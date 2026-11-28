@@ -133,7 +133,7 @@ for (const f of ['src/components/NavCard.tsx', 'src/components/FieldPopupNav.tsx
   // ★★★ beta96 FULL IS TABBED: START (the top bar) → the SERVER | RADIO tabs → OPEN ALL / CLOSE ALL → the tab's headers
   const iTop = sm.indexOf('{serverChoiceTop}'), iTabs = sm.indexOf('<SetupTabs'), iAll = sm.indexOf('<SectionAllRow'),
         iSrv = sm.indexOf("{tabNow === 'server' && secRender(serverSecs, SERVER_ORDER)}"),
-        iRad = sm.indexOf("{tabNow === 'radio' && secRender(radioSecs, RADIO_ORDER)}");
+        iRad = sm.indexOf("{tabNow === 'radio' && secRender(radioSecs, RADIO_GROUPS)}");
   ok(iTop > 0 && iTop < iTabs && iTabs < iAll && iAll < iSrv && iSrv < iRad,
      'ServerModeScreen: D-pad order — START, the SERVER | RADIO tabs, OPEN ALL / CLOSE ALL, then the chosen tab\'s headers');
   ok((t.match(/focusable=\{Platform\.OS === 'android'\}/g) || []).length >= 3 && /accessibilityRole="tab"/.test(t)
