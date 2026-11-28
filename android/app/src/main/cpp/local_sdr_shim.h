@@ -437,6 +437,11 @@ public:
     /** ★★ V12 beta94 THE COMMUNITY MAP (vibe_community.h): the owner's "Share to the VibeSDR community map" switch — default
      *  OFF. On: GET /vibeserver/community.json answers, and vibeserver.json says "communityMap":true (the directory lists it). */
     static void setCommunityMap(bool on);
+    /** ★★ V12 beta98 maps + gallery on the landing screen / the directory (vibe_landing_viewers.h): "off" | "maps" |
+     *  "maps+gallery", and "landing" | "landing+directory". MACHINE-level; unknown words = the defaults. */
+    static void setLandingLinks(const std::string& what, const std::string& where);
+    /** `,"landingMaps":…,"landingGallery":…,"dirMaps":…,"dirGallery":…` — the resolved flags (the door's /vibeserver/radios). */
+    static std::string landingLinksJson();
     /** ★★ …and the modes the owner leaves out of it (comma-separated layer words: adsb acars vdl2 hfdl ndb vor ais dsc navtex
      *  sondes aprs mesh). "" = every mode the server runs. */
     static void setCommunityModesOff(const std::string& csv);

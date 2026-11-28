@@ -242,6 +242,7 @@ import FkaSplash from '../components/FkaSplash';
 import { shortcutsSuppressed, regionCaptured, noteTouchInteraction, useKeyboardMode, noteKeyForFka, useNavFocus, useListNav, NavRing, revealIn, useOverlay, useOverlayOpen, overlayOpenNow } from '../components/PanelNav';
 import { chooserItems, chooserRowOf, chooserStart, chooserActivate, type ChooserRadio } from '../utils/radioChooserNav';
 import { airSeaOffer, type AirSeaOffer } from '../services/airSeaViewer';
+import { landingButtonOn } from '../utils/landingLinks';   // ★★ V12 beta98 the owner's "Show maps and gallery on the landing screen"
 import { galleryOffer, type GalleryOffer } from '../services/galleryOffer';   // ★★★ beta96 the chooser's GALLERY
 import { AircraftDeltaStore } from '../services/aircraftDelta';   // ★★ beta96 the shared aircraft table as deltas   // ★★★ beta96 the landing's AIR & SEA MAP (the standalone map)
 import { openAirSeaScreen } from './AirSeaScreen';
@@ -15481,9 +15482,9 @@ export default function SDRScreen({ route, navigation }: Props) {
     void airSeaOffer(async (path) => {
       try { const r = await fetch(withReadAuth(`${baseUrl.replace(/\/+$/, '')}${path}`, auth), { cache: 'no-store' } as any); return r.ok ? await r.json() : null; }
       catch { return null; }
-    }).then((o) => { if (live) setAsOffer(o.show ? o : null); }).catch(() => {});
+    }).then((o) => { if (live) setAsOffer(landingButtonOn(door?.landingMaps, o.show) ? o : null); }).catch(() => {});   // ★★ beta98 the owner's setting
     return () => { live = false; };
-  }, [pickOn, baseUrl]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pickOn, baseUrl, door?.landingMaps]);   // eslint-disable-line react-hooks/exhaustive-deps
   const openAirSea = useCallback(() => {
     openAirSeaScreen(navigation, { baseUrl, name: door?.name ?? instanceName ?? '', authSuffix: radioAuthSuffix || route.params.authSuffix || '', tab: asOffer?.tab });
   }, [navigation, baseUrl, door?.name, instanceName, radioAuthSuffix, asOffer?.tab]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -15502,9 +15503,9 @@ export default function SDRScreen({ route, navigation }: Props) {
     void galleryOffer(async (path) => {
       try { const r = await fetch(withReadAuth(`${baseUrl.replace(/\/+$/, '')}${path}`, auth), { cache: 'no-store' } as any); return r.ok ? await r.json() : null; }
       catch { return null; }
-    }).then((o) => { if (live) setGalOffer(o.show ? o : null); }).catch(() => {});
+    }).then((o) => { if (live) setGalOffer(landingButtonOn(door?.landingGallery, o.show) ? o : null); }).catch(() => {});   // ★★ beta98 the owner's setting
     return () => { live = false; };
-  }, [pickOn, baseUrl]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pickOn, baseUrl, door?.landingGallery]);   // eslint-disable-line react-hooks/exhaustive-deps
   const openGalleryViewer = useCallback(() => { setGalleryViewer(true); setGalleryOpen(true); }, []);
   const pickItems = chooserItems(pickRadios, pickShowPin, !!asOffer, !!galOffer);
   const pickScrollRef = useRef<ScrollView | null>(null);

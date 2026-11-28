@@ -3,6 +3,7 @@
 #include "vibe_port_names.h"   // ★ V12: the owner's per-port antenna names (header-only)
 #include "vibe_serial.h"       // ★ configSerial — a serial with a space (an Icom's) migrated on read
 #include "vibe_keep_store.h"   // ★★★ beta96 the landing map + keep-running modes (header-only, no DSP)
+#include "vibe_landing_viewers.h"   // ★★ V12 beta98 maps + gallery on the landing / directory (the rule)
 #include "vibe_feeds.h"        // ★★ beta96 server-level aircraft feeds + the flight-tracker hub (the migration from feed radios)
 #include <vector>
 #include <algorithm>
@@ -979,6 +980,7 @@ std::string toJson(const ServerConfig& c) {
     // ★★ V12 the gallery — machine-level, read below too.
     N("galleryMb", c.galleryMb); B("galleryPublic", c.galleryPublic); B("gallerySaveLive", c.gallerySaveLive);
     B("communityMap", c.communityMap);   // ★★ V12 beta94 the community map — off unless the owner says
+    S("landingLinks", c.landingLinks); S("landingLinksWhere", c.landingLinksWhere);   // ★★ V12 beta98 maps + gallery on the landing / directory
     S("communityOff", c.communityOff);
     S("aircraftFeeds", c.aircraftFeeds); S("adsbShare", c.adsbShare);   // ★★ V12 beta96 server-level feeds + flight-tracker hub
     N("mapViewers", c.mapViewers); N("mapTimeMin", c.mapTimeMin);   // ★★ V12 beta96 the standalone AIR & SEA map's limits
@@ -1140,6 +1142,9 @@ bool fromJson(const std::string& j, ServerConfig& c, std::string& err) {
     c.rttySkimWorkers = std::max(0, std::min(8, c.rttySkimWorkers));
     I("galleryMb", c.galleryMb); B("galleryPublic", c.galleryPublic); B("gallerySaveLive", c.gallerySaveLive);
     B("communityMap", c.communityMap); S("communityOff", c.communityOff);
+    S("landingLinks", c.landingLinks); S("landingLinksWhere", c.landingLinksWhere);   // ★★ V12 beta98 (vibe_landing_viewers.h)
+    c.landingLinks = vibe::landingview::normWhat(c.landingLinks);
+    c.landingLinksWhere = vibe::landingview::normWhere(c.landingLinksWhere);
     S("aircraftFeeds", c.aircraftFeeds); S("adsbShare", c.adsbShare);
     if (c.aircraftFeeds.size() > 8000) c.aircraftFeeds.clear();
     if (c.adsbShare.size() > 8000) c.adsbShare.clear();

@@ -3540,6 +3540,7 @@ int main(int argc, char** argv) {
             // ★★ V12 the gallery is the machine's — every process applies it from the saved file.
             LocalSdrShim::setGallery(vsDataDir() + "/gallery", next.galleryMb, next.galleryPublic, next.gallerySaveLive);
             LocalSdrShim::setCommunityMap(next.communityMap);   // ★★ V12 beta94 the community map (the radios re-read the file)
+            LocalSdrShim::setLandingLinks(next.landingLinks, next.landingLinksWhere);   // ★★ V12 beta98 maps + gallery on the landing / directory
             LocalSdrShim::setAirSeaViewers(next.mapViewers, next.mapTimeMin);   // ★★ V12 beta96 the standalone AIR & SEA map's limits, live
             LocalSdrShim::setCommunityModesOff(next.communityOff);
             if (g_amFrontDoor.load()) applyCommunityDoorRadios(next);   // ★★ beta95 a radio's modes changed: the door's feed follows
@@ -4113,6 +4114,8 @@ int main(int argc, char** argv) {
             if (!srv.landingLinkLabel.empty())
                 j += ",\"landingLinkLabel\":\"" + jsonEscape(srv.landingLinkLabel) + "\"";
         }
+        // ★★ V12 beta98 maps + gallery on the landing screen (vibe_landing_viewers.h): the door's landing reads this file
+        j += LocalSdrShim::landingLinksJson();
         j += ",\"radios\":[";
         bool first = true;
         /* ★★ IN THE OWNER'S DISPLAY ORDER (RadioConfig::order), stable, array order when unset. Every
@@ -5769,6 +5772,7 @@ int main(int argc, char** argv) {
             LocalSdrShim::setGallery(vsDataDir() + "/gallery", o.galleryMb >= 0 ? o.galleryMb : g_serverConfig.galleryMb,
                                      g_serverConfig.galleryPublic, g_serverConfig.gallerySaveLive);
             LocalSdrShim::setCommunityMap(g_serverConfig.communityMap);   // ★★ V12 beta94 the community map — off unless the owner says
+            LocalSdrShim::setLandingLinks(g_serverConfig.landingLinks, g_serverConfig.landingLinksWhere);   // ★★ V12 beta98 maps + gallery on the landing / directory
             LocalSdrShim::setCommunityModesOff(g_serverConfig.communityOff);
             // ★★ V12 2026-11-16 THE SHARED AIRCRAFT TABLE (vibe_aircraft_share.h): every radio process of this machine writes
             //    ADS-B, ACARS, VDL2 and HFDL into one file in the RUNTIME directory (a tmpfs here: /run/vibeserver), so the
@@ -6439,6 +6443,7 @@ int main(int argc, char** argv) {
                                 LocalSdrShim::instance().setIcomPowerOptions(mine->icomPowerOn, mine->icomAutoOff, mine->icomOffDelayMin);
                             LocalSdrShim::setGalleryRedact(gallerySerials(fresh));
                             LocalSdrShim::setCommunityMap(fresh.communityMap);   // ★★ V12 beta94 live (it ignores an unchanged value)
+                            LocalSdrShim::setLandingLinks(fresh.landingLinks, fresh.landingLinksWhere);   // ★★ V12 beta98 live
                             LocalSdrShim::setCommunityModesOff(fresh.communityOff);
                             if (!frontDoorOnly) applySpotReporting(fresh, mine);   // ★ V12 beta90 PSK Reporter, live
                             const std::string gk = std::to_string(fresh.galleryMb) + (fresh.galleryPublic ? "p" : "-") + (fresh.gallerySaveLive ? "l" : "-");

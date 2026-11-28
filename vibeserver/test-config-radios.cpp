@@ -73,6 +73,7 @@ int main() {
         //    "hz"/"from"/"to" must not leak into the flat reader of this radio or the next (hf's freq is checked below).
         hf.bgDecode = R"({"on":true,"waitMin":5,"profiles":[{"centre":500000,"from":"00:00","to":"00:00","vfos":[{"hz":489500,"mode":"usb","dec":"navtex"},{"hz":517500,"mode":"lsb","dec":"navtex"}]}]})";
         s.galleryMb = 250; s.galleryPublic = false; s.gallerySaveLive = false;
+        s.landingLinks = "maps"; s.landingLinksWhere = "landing+directory";   // ★★ V12 beta98
         s.radios = {hf, fm, rtl};
 
         const std::string j = toJson(s);
@@ -95,7 +96,24 @@ int main() {
                "★ …and the profile's own numbers do not leak into the radio's fields");
         }
         ok(back.galleryMb == 250 && !back.galleryPublic && !back.gallerySaveLive, "the gallery's size and switches round-trip");
+        ok(back.landingLinks == "maps" && back.landingLinksWhere == "landing+directory",
+           "★★ beta98 maps + gallery on the landing / directory round-trips", back.landingLinks + " / " + back.landingLinksWhere);
         ok(back.adminPass == "Test123", "the shared password is stated once");
+    }
+    {
+        std::string err;
+        // ★★ V12 beta98: every word of both dropdowns round-trips; absent = today's behaviour; a hand-typed word = the default
+        for (const char* w : { "off", "maps", "maps+gallery" }) for (const char* wh : { "landing", "landing+directory" }) {
+            ServerConfig s, back; s.landingLinks = w; s.landingLinksWhere = wh;
+            ok(fromJson(toJson(s), back, err) && back.landingLinks == w && back.landingLinksWhere == wh,
+               (std::string("★★ beta98 landingLinks ") + w + " / " + wh + " round-trips").c_str());
+        }
+        ServerConfig a;
+        ok(fromJson(R"({"radios":[]})", a, err) && a.landingLinks == "maps+gallery" && a.landingLinksWhere == "landing",
+           "★★ beta98 an older config: maps + gallery on the landing only (today's behaviour)", a.landingLinks + " / " + a.landingLinksWhere);
+        ServerConfig b;
+        ok(fromJson(R"({"landingLinks":"everything","landingLinksWhere":"moon","radios":[]})", b, err) && b.landingLinks == "maps+gallery" && b.landingLinksWhere == "landing",
+           "★★ beta98 unknown words read as the defaults", b.landingLinks + " / " + b.landingLinksWhere);
     }
 
     std::printf("\nComposing what one radio's process actually runs\n");

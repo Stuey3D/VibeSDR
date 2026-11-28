@@ -32,7 +32,7 @@ export const SERVER_GROUPS: readonly SetupGroup[] = [
   { id: 'security',    title: 'Security',       keys: ['devicePassword', 'security'] },
   { id: 'networking',  title: 'Networking',     keys: ['network', 'proxy', 'connections', 'webClient'] },   // ★ beta98 connections: server-wide, beside the proxy (Stuart)
   { id: 'location',    title: 'Location',       keys: ['location'] },
-  { id: 'sharing',     title: 'Sharing & maps', keys: ['community', 'airSeaMap', 'aircraftFeeds', 'adsbFeed', 'pskr'] },
+  { id: 'sharing',     title: 'Sharing & maps', keys: ['landingLinks', 'community', 'airSeaMap', 'aircraftFeeds', 'adsbFeed', 'pskr'] },
   // ★ beta98 (Stuart 11-28) the decoder limits and the gallery together — "all are related settings"; the CPU priority joins
   //   them at integration (b97-cpu-budget)
   { id: 'decoders',    title: 'Decoders',       keys: ['decoders', 'bgPriority', 'gallery'] },

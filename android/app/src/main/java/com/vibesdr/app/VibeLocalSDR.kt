@@ -405,6 +405,10 @@ object VibeLocalSDR {
     /** ★★ V12 beta94 THE COMMUNITY MAP (vibe_community.h): the owner's switch — off by default. Live. */
     fun setCommunityMap(on: Boolean) { ensureLoaded(); nativeSetCommunityMap(on) }
     private external fun nativeSetCommunityMap(on: Boolean)
+    /** ★★ V12 beta98 MAPS AND GALLERY ON THE LANDING SCREEN / THE DIRECTORY (vibe_landing_viewers.h): "off" | "maps" |
+     *  "maps+gallery", and "landing" | "landing+directory". Live. */
+    fun setLandingLinks(what: String, where: String) { ensureLoaded(); nativeSetLandingLinks(what, where) }
+    private external fun nativeSetLandingLinks(what: String, where: String)
     fun setCommunityModesOff(csv: String) { ensureLoaded(); nativeSetCommunityModesOff(csv) }
     private external fun nativeSetCommunityModesOff(csv: String)
     /** ★★ V12 beta90 PSK REPORTER (vibe_spot_report.h): the owner's switch, the receiver callsign (required), the

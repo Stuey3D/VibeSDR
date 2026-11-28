@@ -396,6 +396,8 @@ object VibeServerBoot {
                                 cfg.s("radioLabel").trim().ifEmpty { lastUsbModel }, lastUsbSerial)
         // ★★ V12 beta94 THE COMMUNITY MAP (vibe_community.h): the owner's "Share to the VibeSDR community map" — absent = OFF.
         VibeLocalSDR.setCommunityMap(cfg.b("communityMap", false))
+        // ★★ V12 beta98 maps + gallery on the landing screen / the directory — absent = "maps+gallery" on the landing only (today)
+        VibeLocalSDR.setLandingLinks(cfg.s("landingLinks").ifEmpty { "maps+gallery" }, cfg.s("landingLinksWhere").ifEmpty { "landing" })
         VibeLocalSDR.setCommunityModesOff(cfg.s("communityOff"))   // ★ the modes the owner leaves out ("" = all)
         /* ★★ V12 beta90 PSK REPORTER / WSPRnet / THE DMR ID LOOKUP (Server mode → PSK REPORTER) — the calls main.cpp makes
          *  from the server's pskrOn / pskrCall / pskrAntenna / wsprnetOn / dmrIdLookup. Always a definite value: absent =

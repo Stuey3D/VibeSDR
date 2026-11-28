@@ -24,7 +24,7 @@ const wantServer = ['Radio order', 'What this box can carry', 'Processor', "This
   'Wi-Fi', 'On your network', 'Network port', 'Behind a reverse proxy', 'Connections from one browser', 'Advertise on VibeSDR.net', 'SSH',
   'Where this receiver is',
   // ★★ beta96 b96-sbsfeed: the standalone map's limits, the server-level feed sources and the flight-tracker hub, before PSK Reporter
-  'VibeSDR community map', 'Air & sea map', 'Aircraft feeds from other receivers', 'Share ADS-B with flight trackers', 'PSK Reporter',
+  'Maps and gallery on the landing screen', 'VibeSDR community map', 'Air & sea map', 'Aircraft feeds from other receivers', 'Share ADS-B with flight trackers', 'PSK Reporter',
   // ★ beta98 DECODERS (Stuart 11-28: the decoder limits, the CPU priority and the gallery together)
   'Decoders at once', 'Gallery storage',
   'Audio', 'Frame rate', 'Shortwave schedule', 'Message on the landing screen'];
@@ -74,7 +74,7 @@ const WANT_SG = [
   ['This server', ['Radio order', 'What this box can carry', 'Processor', "This phone's server", 'Start with Windows']],
   ['Networking', ['Wi-Fi', 'On your network', 'Network port', 'Behind a reverse proxy', 'Connections from one browser', 'Advertise on VibeSDR.net', 'SSH']],
   ['Location', ['Where this receiver is']],
-  ['Sharing & maps', ['VibeSDR community map', 'Air & sea map', 'Aircraft feeds from other receivers', 'Share ADS-B with flight trackers', 'PSK Reporter']],
+  ['Sharing & maps', ['Maps and gallery on the landing screen', 'VibeSDR community map', 'Air & sea map', 'Aircraft feeds from other receivers', 'Share ADS-B with flight trackers', 'PSK Reporter']],
   ['Decoders', ['Decoders at once', 'Gallery storage']],
   ['For listeners', ['Audio', 'Frame rate', 'Shortwave schedule', 'Message on the landing screen']],
 ];

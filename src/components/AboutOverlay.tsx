@@ -59,6 +59,15 @@ const VERSION_HISTORY: { v: string; detail: string }[] = [
   //    control on screen that does nothing on their radio: they conclude the FEATURE is broken,
   //    not that it was never theirs. Same rule as AGENTS.md's "a control that only works on one
   //    radio should not be there".
+  // ★★ V12 beta98 2026-11-28 — MAPS AND GALLERY ON THE LANDING SCREEN AND THE DIRECTORY (b98-landing-links; Stuart: "sharing and
+  //     maps need an option for showing the gallery and map buttons on the landing screen, and I am thinking of adding a direct
+  //     link in the directory too"). Checked against the code: the Setup page's SHARING & MAPS → "Maps and gallery on the landing
+  //     screen" (#landingLinksCard: #landingLinks, #landingLinksWhere, #landingLinksNote) and the Android server screen's same
+  //     section (ServerModeScreen secBody_landingLinks); the rule vibe_landing_viewers.h; the flags in vibeserver.json, the
+  //     door's /vibeserver/radios and hwinfo; the landing's AIR & SEA MAP / GALLERY (web main.ts splashViewersOffer, app
+  //     SDRScreen chooser); ?open=map / ?open=gallery (landingOpenFromLink); the directory's MAPS / GALLERY beside LISTEN
+  //     (dir-landing-links, needs the Worker deployed).
+  { v: 'V12 (experimental)', detail: 'SERVER OWNERS: CHOOSE WHETHER THE LANDING SCREEN SHOWS YOUR MAPS AND GALLERY, AND LINK THEM FROM THE DIRECTORY. On the Setup page, SERVER tab, SHARING & MAPS now starts with “Show maps and gallery on the landing screen and directory?”: Off, Maps only, or Maps and gallery (the default, which is what the landing screen did before). Unless it is Off, “Where?” follows: Landing screen only (the default), or Landing screen and VibeSDR.net directory, which puts MAPS and GALLERY links beside LISTEN on your server’s directory entry, going straight to the AIR & SEA MAP or the gallery on your own server, without taking a radio. Maps and gallery still needs “Everyone may see the gallery” (DECODERS → Gallery storage); if that is off, the setting says so and only the maps are shown. Either button, and either link, appears only once there is something to show. The same setting is on the Android server screen. The landing screen follows it in the app and on the web page; all of it needs a VibeServer that has it, and the directory links need the directory updated.' },
   // ★★★ V12 beta97 2026-11-27 — THE SATELLITE DIGITAL-MODE SKIMMER (b97-sat-skim; Stuart: "skim the whole transponder passband
   //     live"). UNRELEASED until it has had a real pass. Checked against the code: the SKIM FT8/FT4 key and the heard list are in
   //     the SATELLITE box's transponder rows (web satellites.ts paintXpdr, app SatellitePanel), the words src/services/xpdr.ts

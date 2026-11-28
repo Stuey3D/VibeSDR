@@ -1016,6 +1016,13 @@ struct ServerConfig {
      *  /vibeserver/community.json, and the directory lists the server as a contributor. A PIN or a private gallery still
      *  rules (vibe_community.h). */
     bool        communityMap = false;
+    /** ★★ V12 beta98 MAPS AND GALLERY ON THE LANDING SCREEN AND THE DIRECTORY (Stuart 11-28) — MACHINE-level, one setting
+     *  and its "Where?" (vibe_landing_viewers.h holds the rule). `landingLinks`: "off" · "maps" · "maps+gallery" (default:
+     *  today's behaviour, both buttons on the landing where there is something to show). `landingLinksWhere`: "landing" ·
+     *  "landing+directory" (the VibeSDR.net directory links straight to them; default off). The gallery needs
+     *  galleryPublic as well. Unknown words read as the defaults. */
+    std::string landingLinks = "maps+gallery";
+    std::string landingLinksWhere = "landing";
     /** ★ The modes the owner leaves OUT of the community map (comma-separated: adsb acars vdl2 hfdl ndb vor ais dsc navtex
      *  sondes aprs mesh). "" = every mode this server runs (the default). */
     std::string communityOff;

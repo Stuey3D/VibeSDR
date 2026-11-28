@@ -40,6 +40,7 @@ nothing told it to. This branch ports them, end to end, plus the other V12 setti
 | Save refused in the engine's words | (`vibe::bg::validate`) | **ports** | `LocalSdrShim::validateBackgroundDecoding` (new JNI): the sentence shows under the profiles as they are edited, and **Start refuses** those profiles with it — the Setup page refuses the save. |
 | Gallery size [N] MB + free space | `ServerConfig::galleryMb` | **ports** | SERVER SETTINGS → GALLERY (Setup: Server tab after "Decoders at once"). Free space and what the gallery holds from `galleryDisk` (Kotlin). Default 100. |
 | Everyone may see the gallery | `galleryPublic` | **ports** | Default on. |
+| Maps and gallery on the landing screen (and Where?) | `landingLinks`, `landingLinksWhere` | **ports** | beta98. Default maps+gallery, landing only. |
 | Keep listeners' decodes in the gallery too | `gallerySaveLive` | **ports** | Default on. |
 | (gallery directory, radio label, serial redaction) | — | **ports** | `VibeServerBoot` → `setGallery(files/gallery, …)`, label = SDR display name or the USB model, the USB serial kept out of every item (as `main.cpp`'s `gallerySerials`). |
 | (private DAB scan engine) | `bgDecode` | — | `privateScanConfig` drops `bgDecode`: a scan never runs the owner's profiles. |

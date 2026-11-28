@@ -996,6 +996,32 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       <div class="setGrp" id="grp-server-sharing" data-grp="server:sharing">
       <h3 class="grpHead">Sharing &amp; maps</h3>
 
+      <!-- ★★ V12 beta98 MAPS AND GALLERY ON THE LANDING SCREEN AND THE DIRECTORY (Stuart 11-28; vibe_landing_viewers.h holds the
+           rule). ONE setting and its "Where?": ServerConfig::landingLinks (off · maps · maps+gallery, default maps+gallery =
+           what the landing always did) and landingLinksWhere (landing · landing+directory, default landing). "Where?" is drawn
+           only when the first is not Off. "Maps and gallery" needs "Everyone may see the gallery" (DECODERS → Gallery storage):
+           without it the note beside the setting says the maps only are shown (landingLinksSync). -->
+      <div class="card" id="landingLinksCard">
+        <h2>Maps and gallery on the landing screen</h2>
+        <p class="why">The landing screen can offer this server&rsquo;s <b>AIR &amp; SEA MAP</b> and its <b>GALLERY</b> to anyone,
+          without taking a radio &mdash; and the VibeSDR.net directory can link straight to them.</p>
+        <label><span class="lbl">Show maps and gallery on the landing screen and directory?</span>
+          <select id="landingLinks">
+            <option value="off">Off</option>
+            <option value="maps">Maps only</option>
+            <option value="maps+gallery">Maps and gallery</option>
+          </select>
+          <div class="hint" id="landingLinksNote" hidden></div></label>
+        <label id="landingLinksWhereRow"><span class="lbl">Where?</span>
+          <select id="landingLinksWhere">
+            <option value="landing">Landing screen only</option>
+            <option value="landing+directory">Landing screen and VibeSDR.net directory</option>
+          </select>
+          <div class="hint">Each button appears only once there is something to show. The directory links (<b>MAPS</b>,
+            <b>GALLERY</b> beside LISTEN) need this server listed (<b>Advertise on VibeSDR.net</b>, under Networking) and go
+            straight to this server&rsquo;s own page. A PIN on the server still asks for the PIN first.</div></label>
+      </div>
+
       <!-- ★★ V12 beta94 THE VibeSDR COMMUNITY MAP (docs/v12/COMMUNITY-MAP.md, vibe_community.h). MACHINE-level, OFF by
            default — the owner's choice. Beside the gallery because it is the same question: where what the decoders hear goes. -->
       <div class="card" id="communityCard">
@@ -1035,7 +1061,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       <div class="card" id="airSeaCard">
         <h2>Air &amp; sea map</h2>
         <p class="why">The landing page&rsquo;s <b>AIR &amp; SEA MAP</b> shows this server&rsquo;s aircraft, ships, radiosondes and
-          VOR stations to anyone, live, without taking a radio. Each person looking at it uses some of your upload.</p>
+          VOR stations to anyone, live, without taking a radio (when <b>Maps and gallery on the landing screen</b>, above, shows the maps). Each person looking at it uses some of your upload.</p>
         <label><span class="lbl">Map viewers</span>
           <input type="number" id="mapViewers" min="0" max="1000" step="1" value="20" style="max-width:110px">
           <div class="hint">How many may have the map open at once. 0 = no limit. The next one is told &ldquo;The map is full
@@ -1264,7 +1290,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           <input type="number" id="galleryMb" min="0" max="100000" step="10" style="max-width:120px"> <span>MB</span>
           <span class="hint" id="galleryDisk" style="margin:0"></span></span>
         <div class="hint">NAVTEX messages, RTTY and later charts and pictures, kept for anyone to look back through
-          (<b>GALLERY</b> under VIEWS in the decoders menu, and on the landing page once there is something in it). The gallery keeps <b>everything</b> until this space is
+          (<b>GALLERY</b> under VIEWS in the decoders menu, and on the landing page once there is something in it, unless <b>Maps and gallery on the landing screen</b> under Sharing &amp; maps says otherwise). The gallery keeps <b>everything</b> until this space is
           full, then removes the <b>oldest</b> items first, so the newest night is always there. There is no limit on
           the number of items, only on the space (which counts the gallery's own index too). <b>0</b> keeps nothing.
           On an SD card, a modest figure saves the card: 100 MB holds about 50,000 NAVTEX messages.</div></label>
@@ -8749,6 +8775,13 @@ function fill() {
   $("gallerySaveLive").checked = cfg.gallerySaveLive !== false;
   // ★★ V12 beta94 the community map — absent = OFF (what an older config means)
   if ($("communityMap")) $("communityMap").checked = cfg.communityMap === true;
+  // ★★ V12 beta98 maps + gallery on the landing / directory — absent = "maps+gallery" on the landing only (what an older config means)
+  if ($("landingLinks")) {
+    $("landingLinks").value = ["off", "maps", "maps+gallery"].includes(cfg.landingLinks) ? cfg.landingLinks : "maps+gallery";
+    $("landingLinksWhere").value = cfg.landingLinksWhere === "landing+directory" ? "landing+directory" : "landing";
+    for (const id of ["landingLinks", "galleryPublic"]) if (!$(id).__llWired) { $(id).__llWired = 1; $(id).addEventListener("change", landingLinksSync); }   // ★ wired where loaded
+    landingLinksSync();
+  }
   if ($("mapViewers")) { $("mapViewers").value = String(Number.isFinite(cfg.mapViewers) ? cfg.mapViewers : 20); $("mapTimeMin").value = String(Number.isFinite(cfg.mapTimeMin) ? cfg.mapTimeMin : 0); asMapCost();
     for (const id of ["mapViewers", "mapTimeMin"]) if (!$(id).__asWired) { $(id).__asWired = 1; $(id).addEventListener("input", asMapCost); }   // ★ wired where loaded, never a top-level document listener (the bg/satpass/ism tests eval that stretch with a bare document)
   }
@@ -10041,6 +10074,17 @@ function feedsDraw() {
  *      when the map opens, AS_MAP_PAGE_KB the landing page itself on a first visit (cached after). Update them with a new run. */
 const AS_MAP_KBS = 1.9, AS_MAP_OPEN_KB = 150, AS_MAP_PAGE_KB = 700;
 function asMapNum(id, def, max) { const el = $(id); if (!el) return def; const v = parseInt(el.value, 10); return Number.isFinite(v) ? Math.max(0, Math.min(max, v)) : def; }
+/* ★★ V12 beta98 "Where?" only when something is shown; "Maps and gallery" with a private gallery says the maps only are shown
+ *  (the server publishes no gallery button while "Everyone may see the gallery" is off — vibe_landing_viewers.h). */
+function landingLinksSync() {
+  if (!$("landingLinks")) return;
+  const w = $("landingLinks").value;
+  $("landingLinksWhereRow").hidden = w === "off";
+  const note = $("landingLinksNote");
+  const priv = w === "maps+gallery" && !$("galleryPublic").checked;
+  note.hidden = !priv;
+  note.textContent = priv ? "The gallery is only yours (Everyone may see the gallery is off, under Decoders \u2192 Gallery storage), so only the maps are shown." : "";
+}
 function asMapCost() {
   const el = $("mapCostHint"); if (!el) return;
   const n = asMapNum("mapViewers", 20, 1000);
@@ -10941,6 +10985,7 @@ function stashServer() {
   cfg.galleryPublic = $("galleryPublic").checked;
   cfg.gallerySaveLive = $("gallerySaveLive").checked;
   if ($("communityMap")) cfg.communityMap = $("communityMap").checked;
+  if ($("landingLinks")) { cfg.landingLinks = $("landingLinks").value; cfg.landingLinksWhere = $("landingLinksWhere").value; }   // ★★ V12 beta98
   if ($("mapViewers")) { cfg.mapViewers = asMapNum("mapViewers", 20, 1000); cfg.mapTimeMin = asMapNum("mapTimeMin", 0, 1440); }   // ★★ beta96 the AIR & SEA map's limits
   if ($("feedsCard") && !feedsWhy()) cfg.aircraftFeeds = feedsBlob(feedsModel);   // ★★ beta96 server-level aircraft feeds
   if ($("adsbFeedCard") && afCfg && !afCollect().error) cfg.adsbShare = afCollect().blob;   // ★★ beta96 the flight-tracker hub
@@ -10990,6 +11035,7 @@ function collect() {
     galleryPublic:    $("galleryPublic").checked,
     gallerySaveLive:  $("gallerySaveLive").checked,
     communityMap:     $("communityMap") ? $("communityMap").checked : false,   // ★★ V12 beta94 the community map
+    ...($("landingLinks") ? { landingLinks: $("landingLinks").value, landingLinksWhere: $("landingLinksWhere").value } : {}),   // ★★ V12 beta98
     ...($("mapViewers") ? { mapViewers: asMapNum("mapViewers", 20, 1000), mapTimeMin: asMapNum("mapTimeMin", 0, 1440) } : {}),   // ★★ beta96 the AIR & SEA map's limits
     ...($("feedsCard") && !feedsWhy() ? { aircraftFeeds: feedsBlob(feedsModel) } : {}),   // ★★ beta96 server-level aircraft feeds
     ...($("adsbFeedCard") && afCfg && !afCollect().error ? { adsbShare: afCollect().blob } : {}),   // ★★ beta96 the flight-tracker hub
@@ -13100,6 +13146,9 @@ const SEC_SUM = {
   "server:behind-a-reverse-proxy": () => secV("trustedProxies") ? "Trusting " + secShort(secV("trustedProxies"), 40) : "No proxy",
   "server:advertise-on-vibesdr-net": () => secC("dirList") ? "Listed" + (secV("dirName") ? " as " + secV("dirName") : "") : "Not listed",
   "server:ssh": () => WIFI && WIFI.ssh ? secOnOff(WIFI.ssh.on, "On") : "",
+  "server:maps-and-gallery-on-the-landing-screen": () => { const w = secV("landingLinks"); if (w === "off") return "Off";
+    const what = w === "maps" || !secC("galleryPublic") ? "Maps" : "Maps and gallery";
+    return what + (secV("landingLinksWhere") === "landing+directory" ? " · landing screen and directory" : " · landing screen only"); },
   "server:vibesdr-community-map": () => secOnOff(secC("communityMap"), "Sharing to the community map", "Not sharing"),
   "server:air-sea-map": () => { const n = asMapNum("mapViewers", 20, 1000), m = asMapNum("mapTimeMin", 0, 1440);
     return (n ? "Up to " + n + " viewers" : "No viewer limit") + (m ? " · " + m + " min each" : ""); },

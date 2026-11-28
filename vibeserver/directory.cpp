@@ -693,6 +693,13 @@ std::string buildStatus(int port) {
         }
         j += ",\"communityMap\":true,\"communityLayers\":[" + layers + "]";
     }
+    /* ★★ V12 beta98 THE DIRECTORY'S MAPS / GALLERY LINKS (vibe_landing_viewers.h): the server's resolved answer — true only
+     *  when the owner chose "Landing screen and VibeSDR.net directory", the gallery is public (for GALLERY) and there is
+     *  something to show. Always both, so the Worker can tell an older server (neither: no links). The links go straight
+     *  to this server's own page (?open=map / ?open=gallery); the directory makes no request for them. */
+    if (ident.find("\"dirMaps\":") != std::string::npos)
+        j += std::string(",\"dirMaps\":") + (jsonBool(ident, "dirMaps") ? "true" : "false")
+           + ",\"dirGallery\":" + (jsonBool(ident, "dirGallery") ? "true" : "false");
     // ★ The contract this server speaks (docs/PROTOCOL.md) — a client greys a server out by these.
     if (jsonNum(ident, "proto", -1) >= 0)
         j += ",\"proto\":" + std::to_string((int)jsonNum(ident, "proto", 0))

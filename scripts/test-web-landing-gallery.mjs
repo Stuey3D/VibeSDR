@@ -148,7 +148,10 @@ else {
     ok(await B.until(`!!${G} && !${G}.hidden`, 15000), 'GALLERY is drawn on a PIN server');
     await sleep(1500);
     const as = await B.ev(`document.getElementById('splashAirSea').hidden ? null : document.getElementById('splashAirSea').textContent`);
-    ok(await B.ev(`${G}.textContent`) === 'GALLERY' && as === 'AIR & SEA MAP', `…with NO count, beside AIR & SEA MAP with none ("${await B.ev(`${G}.textContent`)}", "${as}")`);
+    // ★★ beta98: the keys follow the server's landingMaps / landingGallery (vibe_landing_viewers.h) even behind a PIN — this
+    //    server's gallery has items but nothing the AIR & SEA map draws (no aircraft, ship positions, sondes or VOR), so the
+    //    map key is no longer drawn as a dead key (test-web-landing-links covers a PIN-free map).
+    ok(await B.ev(`${G}.textContent`) === 'GALLERY' && as == null, `…with NO count, and no AIR & SEA MAP (nothing on the map here) ("${await B.ev(`${G}.textContent`)}", "${as}")`);
     const leaked = B.netlog.urls.filter((u) => /gallery\.json|aircraft\.json|ais-ships|airsea\/join/.test(u));
     ok(leaked.length === 0, `nothing is read before the PIN (${leaked.length} gallery / aircraft requests)`);
     await B.shot('04-pin-landing.png');

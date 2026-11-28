@@ -1,0 +1,71 @@
+/* ★★ V12 beta98 MAPS AND GALLERY ON THE LANDING SCREEN AND THE DIRECTORY (Stuart 11-28) — the clients' half of
+ * android/app/src/main/cpp/vibe_landing_viewers.h (the server's rule; the words and defaults MUST match it).
+ *
+ *   landingLinks       'off' · 'maps' · 'maps+gallery'          (default 'maps+gallery' — what the landing always did)
+ *   landingLinksWhere  'landing' · 'landing+directory'           (default 'landing')
+ *
+ * The server publishes the resolved flags (vibeserver.json, the door's /vibeserver/radios, hwinfo): landingMaps,
+ * landingGallery, dirMaps, dirGallery. The landing (web main.ts splashViewersOffer, the app's SDRScreen chooser) draws a
+ * button only where its flag allows AND its offer has something; an OLDER server sends no flag, which means today's
+ * behaviour (the offer alone). Pure — tested in node (scripts/test_landing_links.ts).
+ */
+export type LandingLinks = 'off' | 'maps' | 'maps+gallery';
+export type LandingLinksWhere = 'landing' | 'landing+directory';
+
+export const LANDING_LINKS_OPTIONS: ReadonlyArray<readonly [LandingLinks, string]> = [
+  ['off', 'Off'], ['maps', 'Maps only'], ['maps+gallery', 'Maps and gallery'],
+];
+export const LANDING_WHERE_OPTIONS: ReadonlyArray<readonly [LandingLinksWhere, string]> = [
+  ['landing', 'Landing screen only'], ['landing+directory', 'Landing screen and VibeSDR.net directory'],
+];
+
+export function normLandingLinks(v: unknown): LandingLinks {
+  return v === 'off' || v === 'maps' ? v : 'maps+gallery';
+}
+export function normLandingWhere(v: unknown): LandingLinksWhere {
+  return v === 'landing+directory' ? 'landing+directory' : 'landing';
+}
+
+/** The note beside the setting: "Maps and gallery" with a private gallery shows the maps only. '' = no note. */
+export function landingLinksNote(what: LandingLinks, galleryPublic: boolean): string {
+  return what === 'maps+gallery' && !galleryPublic
+    ? 'The gallery is only yours (Everyone may see the gallery is off, under Decoders → Gallery storage), so only the maps are shown.'
+    : '';
+}
+
+/** The section's one-line summary (the Setup page's summaries say the same). */
+export function landingLinksSummary(what: LandingLinks, where: LandingLinksWhere, galleryPublic: boolean): string {
+  if (what === 'off') return 'Off';
+  const w = what === 'maps' || !galleryPublic ? 'Maps' : 'Maps and gallery';
+  return `${w} · ${where === 'landing+directory' ? 'landing screen and directory' : 'landing screen only'}`;
+}
+
+/** The server's rule, mirrored (vibe_landing_viewers.h shown()) — for tests and the app's own server preview. */
+export function landingShown(what: LandingLinks, where: LandingLinksWhere, galleryPublic: boolean, galleryHas: boolean, mapsHas: boolean) {
+  const landingMaps = what !== 'off' && mapsHas;
+  const landingGallery = what === 'maps+gallery' && galleryPublic && galleryHas;
+  const dir = where === 'landing+directory';
+  return { landingMaps, landingGallery, dirMaps: dir && landingMaps, dirGallery: dir && landingGallery };
+}
+
+/** ★ The landing's gate for one button: the server's published flag (false = never; absent = an older server, the offer
+ *  alone) AND the offer's "something to show". */
+export function landingButtonOn(flag: unknown, offerShows: boolean): boolean {
+  return flag !== false && offerShows;
+}
+
+/** The published flags from a vibeserver.json / /vibeserver/radios / hwinfo answer: booleans only, absent stays absent. */
+export function landingFlagsOf(j: any): { maps?: boolean; gallery?: boolean } {
+  const out: { maps?: boolean; gallery?: boolean } = {};
+  if (j && typeof j.landingMaps === 'boolean') out.maps = j.landingMaps;
+  if (j && typeof j.landingGallery === 'boolean') out.gallery = j.landingGallery;
+  return out;
+}
+
+/** ★ A deep link from the directory (?open=map / ?open=gallery) — which viewer to open on arrival, or ''. */
+export function landingOpenOf(search: string): 'map' | 'gallery' | '' {
+  try {
+    const v = new URLSearchParams(search).get('open');
+    return v === 'map' || v === 'gallery' ? v : '';
+  } catch { return ''; }
+}

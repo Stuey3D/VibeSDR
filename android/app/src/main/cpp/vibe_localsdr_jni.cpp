@@ -1896,6 +1896,10 @@ Java_com_vibesdr_app_VibeLocalSDR_nativeSetCommunityMap(JNIEnv*, jobject, jboole
     vibe::LocalSdrShim::setCommunityMap(on == JNI_TRUE);   // ★★ V12 beta94 the community map (vibe_community.h)
 }
 extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeLocalSDR_nativeSetLandingLinks(JNIEnv* env, jobject, jstring what, jstring where) {
+    vibe::LocalSdrShim::setLandingLinks(jstr(env, what), jstr(env, where));   // ★★ V12 beta98 (vibe_landing_viewers.h)
+}
+extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeSetCommunityModesOff(JNIEnv* env, jobject, jstring csv) {
     vibe::LocalSdrShim::setCommunityModesOff(jstr(env, csv));
 }
