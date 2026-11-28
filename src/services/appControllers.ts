@@ -39,6 +39,7 @@ export interface AppCtlHost {
 
 const STORE_KEY = 'vibe.controllers';
 const MIDI_WANTED = 'vibe.midiWanted';
+const BT_ASKED = 'vibe.midiBtAsked';
 
 export function createAppControllers(native: MidiNative | null, kv: KV, now: () => number = () => Date.now()) {
   const registry = new TargetRegistry(now);
@@ -197,6 +198,29 @@ export function createAppControllers(native: MidiNative | null, kv: KV, now: () 
     get started() { return started; },
     get devices() { return devices; },
     get lastInput() { return lastInput; },
+    /**
+     * ★★ BLUETOOTH MIDI, JUST IN TIME (Android 12+ asks for BLUETOOTH_CONNECT — never at app start; the Controllers card
+     * calls this when it connects MIDI, with `request` = the system prompt and its plain reason). Asked ONCE: a refusal
+     * is remembered and USB MIDI goes on working; the card then says Bluetooth MIDI is off.
+     * → 'on' (paired controllers opened) · 'refused' · 'off' (Bluetooth switched off) · 'native' (iOS / Mac: nothing to
+     *   ask) · 'unavailable' (no BLE / no MIDI / not declared).
+     */
+    async ensureBluetooth(request: () => Promise<boolean>): Promise<'on' | 'refused' | 'off' | 'native' | 'unavailable'> {
+      let st = '';
+      try { st = native?.bluetoothState?.() ?? ''; } catch { st = ''; }
+      if (st === 'native') return 'native';
+      if (st === 'off') return 'off';
+      if (st === 'ok') { try { native?.openBluetooth?.(); } catch { /* */ } return 'on'; }
+      if (st !== 'denied') return 'unavailable';
+      const asked = await kv.getItem(BT_ASKED).catch(() => null);
+      if (asked === '1') return 'refused';
+      await kv.setItem(BT_ASKED, '1').catch(() => {});
+      let granted = false;
+      try { granted = await request(); } catch { granted = false; }
+      if (!granted) return 'refused';
+      try { if (native?.bluetoothState?.() === 'ok') { native?.openBluetooth?.(); return 'on'; } } catch { /* */ }
+      return 'refused';
+    },
     /** 'ok' / 'undeclared' / 'denied' / 'off' / 'none' (Android) · 'native' (iOS / Mac) · '' (no module). */
     get bluetooth() { try { return native?.bluetoothState?.() ?? ''; } catch { return ''; } },
     start, stop, startOutput, registerTargets, kick, padReport, keyIn,

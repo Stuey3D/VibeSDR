@@ -147,6 +147,31 @@ function fakeKv(init: Record<string, string> = {}) {
       acb.stop();
     }
   }
+  // ── ★★ Bluetooth MIDI asked JUST IN TIME, once: granted / refused / undeclared ──
+  {
+    const mk = (state: string) => { const fb = fakeNative(); const o = { state, opened: 0 };
+      (fb.nat as any).bluetoothState = () => o.state; (fb.nat as any).openBluetooth = () => { o.opened++; return 1; }; return { fb, o }; };
+    { const { fb, o } = mk('denied'); const kvb = fakeKv(); const a = createAppControllers(fb.nat, kvb); await a.ready; a.start();
+      ok(o.opened === 0, 'start never asks for Bluetooth (just in time only)');
+      let asked = 0;
+      const r = await a.ensureBluetooth(async () => { asked++; o.state = 'ok'; return true; });
+      ok(r === 'on' && asked === 1 && o.opened === 1, 'GRANTED: the prompt once, then the paired BLE-MIDI controllers are opened');
+      a.stop(); }
+    { const { fb, o } = mk('denied'); const kvb = fakeKv(); const a = createAppControllers(fb.nat, kvb); await a.ready; a.start();
+      let asked = 0;
+      const r1 = await a.ensureBluetooth(async () => { asked++; return false; });
+      const r2 = await a.ensureBluetooth(async () => { asked++; return false; });
+      ok(r1 === 'refused' && r2 === 'refused' && asked === 1 && o.opened === 0, 'REFUSED: asked once only, Bluetooth stays off (the card says so)');
+      fb.emit('onMidi', { device: 'Teensy MIDI', data: [0xb0, 35, 127] });
+      ok(!!a.engine.store.devices['Teensy MIDI']?.bindings.length, '…and USB MIDI still works (the Teensy got its preset)');
+      a.stop(); }
+    { const { fb } = mk('undeclared'); const a = createAppControllers(fb.nat, fakeKv()); await a.ready; a.start();
+      let asked = 0;
+      ok(await a.ensureBluetooth(async () => { asked++; return true; }) === 'unavailable' && asked === 0, 'UNDECLARED: never prompts');
+      a.stop(); }
+    { const { fb } = mk('native'); const a = createAppControllers(fb.nat, fakeKv()); await a.ready;
+      ok(await a.ensureBluetooth(async () => true) === 'native', 'iOS / Mac: nothing to ask (paired BLE MIDI is a CoreMIDI source)'); }
+  }
   // no native module (Expo Go / the web build of the app)
   const ac3 = createAppControllers(null, fakeKv());
   ac3.start();

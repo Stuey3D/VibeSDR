@@ -14,7 +14,7 @@
  * ★ The popups' chassis, as PadGuide: PopupScrim, the card opaque with Transparency OFF, dome keys on silver / black.
  */
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, PermissionsAndroid, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -71,6 +71,22 @@ function Card({ initialDev, onClose }: { initialDev?: string; onClose: () => voi
   const [when, setWhen] = useState('');
   const [macName, setMacName] = useState('');
   const [msg, setMsg] = useState('');
+  const [bt, setBt] = useState<string>('');
+  /** ★★ Bluetooth MIDI just in time: the system prompt with its reason, once (appControllers.ensureBluetooth). */
+  const connect = useCallback(async () => {
+    ac.start();
+    const r = await ac.ensureBluetooth(async () => {
+      if (Platform.OS !== 'android' || Number(Platform.Version) < 31) return true;
+      const res = await PermissionsAndroid.request('android.permission.BLUETOOTH_CONNECT' as any, {
+        title: 'Bluetooth MIDI controllers',
+        message: 'VibeSDR asks for Bluetooth only to use a paired Bluetooth MIDI controller. USB controllers work without it.',
+        buttonPositive: 'Allow', buttonNegative: 'Not now' });
+      return res === PermissionsAndroid.RESULTS.GRANTED;
+    });
+    setBt(r);
+  }, [ac]);
+  // ★ connected in an earlier session: the card's first look asks too (once ever — a refusal is remembered)
+  useEffect(() => { if (ac.started && !bt) void connect(); }, []);
   // ★ the controls list listens to a pad's buttons while it fills ("Move every control once")
   useEffect(() => { ac.setScanning(scan && dev ? dev : null); return () => ac.setScanning(null); }, [scan, dev, ac]);
   const undo = useRef<string[]>([]);
@@ -104,7 +120,12 @@ function Card({ initialDev, onClose }: { initialDev?: string; onClose: () => voi
     body.push(<T key="ns" style={{ color: dim }}>MIDI controllers need the full VibeSDR app (this build has no MIDI). The web page in Chrome or Edge has them too.</T>);
   } else if (!ac.started) {
     body.push(<View key="cn" style={s.box}><T>Plug in a MIDI controller — knobs, faders, jog wheels, a DIY box — and drive the receiver with it.</T>
-      <Key label="CONNECT MIDI CONTROLLERS" on onPress={() => ac.start()} /></View>);
+      <Key label="CONNECT MIDI CONTROLLERS" on onPress={() => { void connect(); }} /></View>);
+  }
+  if (ac.started && (bt === 'refused' || bt === 'off')) {
+    body.push(<T key="bt" style={{ color: dim }}>{bt === 'off'
+      ? 'Bluetooth is switched off, so Bluetooth MIDI controllers are off. USB MIDI controllers still work.'
+      : 'Bluetooth MIDI is off (no permission). USB MIDI controllers still work. To use a paired Bluetooth controller, allow Nearby devices for VibeSDR in Android Settings.'}</T>);
   }
   if (devs.length) body.push(<View key="dv" style={s.row}>{devs.map((d) => <Key key={d} label={d} on={d === sel} onPress={() => { setDev(d); setScan(false); setSuggest(false); }} />)}</View>);
   else if (ac.started) body.push(<T key="nd" style={{ color: dim }}>No MIDI controller found. Plug one in (USB, or Bluetooth paired in Settings).</T>);
