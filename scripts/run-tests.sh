@@ -1537,6 +1537,7 @@ if node --no-warnings scripts/test_wf_row_target.ts; then pass=$((pass+1)); else
 #    + slope cap on a fast run of tune/zoom steps.
 if node --no-warnings scripts/test_wf_speed_cap.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if node --no-warnings scripts/test_wf_fixed_clock.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+if node --no-warnings scripts/test_same_list.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if node --no-warnings scripts/test_wf_zoomout_fan.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if node --no-warnings scripts/test_wf_spin.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ THE WATERFALL WAITS FOR THE SOUND (src/assets/wfAvSync.ts, V12 2026-10-30): the fixed clock's frames held by the

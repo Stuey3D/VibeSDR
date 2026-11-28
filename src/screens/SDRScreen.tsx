@@ -83,6 +83,7 @@ import IsmPanel from '../components/IsmPanel';
 import AvdataPanel from '../components/AvdataPanel';   // ★ V12 the aircraft datalink box
 import SondesPanel from '../components/SondesPanel';   // ★ V12 the radiosondes box
 import SatellitePanel, { SatRemindBanner, type SatRemindToast } from '../components/SatellitePanel';
+import { sameList } from '../assets/sameList';   // ★★ b98 the 1 s reminder timer renders only on a change
 // ★★★ beta96 SCHEDULE A PASS (Stuart 11-26) — one set of rules with the web (src/services/satSchedule.ts)
 import { SAT_SCHED_FULL, SAT_SCHED_IDLE, SAT_SCHED_KEY, SAT_SCHED_OVERLAP_RULE, SAT_SCHED_REMIND_NOTE, SatSchedule, satPassKey, satSchedDegradedText,
          satSchedNowText, satSchedPlan, satSchedRemindDue, satSchedStep, satSchedWhy, satSession, satSessionLine, satKeyKind, satOnSharedDial, SAT_SCHED_SHARED_NOTE,
@@ -2898,6 +2899,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★ 2026-11-24 the ORBCOMM pick's slice + carriers on the waterfall (from each status — it follows the dial) */
   /** ★★★ beta94 the transponder finder's rows for this pick (services/xpdr.ts) */
   const [satXp, setSatXp] = useState<XpdrStatus | null>(null);
+  const satXpKeyRef = useRef('');   // ★★ b98 the last finder report shown (onXpdr skips an identical one)
   /* ★★★ beta94 THE BOX FOLLOWS THE DECODER (services/orbcomm.ts orbFollowChoice — Stuart 11-25): an ORBCOMM pick whose pass
    *  is over shows the bird its whole-band decoder hears now (else the next ORBCOMM bird to rise) — name, pass, half-globe,
    *  arrows — with no new pick. Recomputed every render (each status is one a second; the box ticks every second too). */
@@ -3003,7 +3005,11 @@ export default function SDRScreen({ route, navigation }: Props) {
         ts = [{ r, why: satRemindWhy(satListRef.current, r) }, ...ts];
       }
       ts = ts.filter((x) => now < x.r.los);   // ★ a pass that is over takes its banner with it
-      satSetToasts(ts);
+      // ★★ b98 (the XCover "laggy and sticking" waterfall, 11-28): only when the list CHANGED. The filter above makes a
+      //    new array every second, and handing it to setState re-rendered the whole screen once a second for as long as
+      //    a reminder or a schedule exists — on the Mac / iOS the waterfall's clock is pumped from this JS thread
+      //    (WaterfallView pumpClock), so each render was a stall in the scroll. src/assets/sameList.ts.
+      if (!sameList(ts, satToastsRef.current)) satSetToasts(ts);
       setSatRemN(satRemRef.current.size);
     }, 1000);
     return () => clearInterval(t);
@@ -6707,7 +6713,9 @@ export default function SDRScreen({ route, navigation }: Props) {
       onStatus: (s: string)  => { decStateText.current = s; if (!tuneHintText.current) queueDecoderStatus(s); },
       onSatTelemetry: (t) => { if (satDecRef.current) setSatTlm((prev) => satTelemetryMerge(prev, t)); },
       onOrbcomm: (m) => { if (satDecRef.current === 'orbcomm') setSatOrb((prev) => orbViewMerge(prev, m)); },
-      onXpdr: (st) => { if (satDecRef.current === 'xpdr') setSatXp(st); },   // ★★★ beta94 the transponder finder   // ★★ 2026-11-24 ORBCOMM   // ★★ SATELLITE-BEST 1.3 (fctlm; aprs T# / SONATE-2)
+      // ★★ b98: the finder reports once a second; an unchanged report must not re-render the screen (and through
+      //    satOrbOverlay the waterfall) — the Mac's waterfall clock runs on this JS thread. A few hundred bytes compared.
+      onXpdr: (st) => { if (satDecRef.current !== 'xpdr') return; const k = JSON.stringify(st); if (k === satXpKeyRef.current) return; satXpKeyRef.current = k; setSatXp(st); },   // ★★★ beta94 the transponder finder   // ★★ 2026-11-24 ORBCOMM   // ★★ SATELLITE-BEST 1.3 (fctlm; aprs T# / SONATE-2)
       onTuneHint: (audioHz: number) => {
         tuneHintText.current = tuneHintLabel(audioHz, String(client.current?.getStatus().mode ?? ''));
         queueDecoderStatus(tuneHintText.current || decStateText.current);
@@ -8647,7 +8655,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         const orbToOrb = satPickedRef.current?.decoder === 'orbcomm' && pk.decoder === 'orbcomm';
         if (orbToOrb) satZoomedPickRef.current = `${pk.norad}/${pk.tx}`;
         setSatPicked((prev) => {
-          if (!prev || prev.norad !== pk.norad || prev.tx !== pk.tx) { setSatPicture(false); setSatPictureDone(false); setSatCwText(''); satVfoBReset(); if (!orbToOrb) setSatOrb(null); setSatXp(null); }
+          if (!prev || prev.norad !== pk.norad || prev.tx !== pk.tx) { setSatPicture(false); setSatPictureDone(false); setSatCwText(''); satVfoBReset(); if (!orbToOrb) setSatOrb(null); setSatXp(null); satXpKeyRef.current = ''; }
           return pk;
         });
         /* ★★ beta92 LRPT at the symbol rate the server attached it with, so the app JOINS the pick's run instead of
