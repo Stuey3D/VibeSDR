@@ -849,6 +849,28 @@ public:
         qCv_.notify_one();
     }
 
+    /** ★★ b98 (2026-11-28) A HOLE IN THE AUDIO, `sec` long, upstream of this host (IQ the radio side or a listener's queue
+     *  dropped). A PICTURE decoder (SSTV, WEFAX) places every pixel by the time since the picture began, so a hole simply
+     *  left out slides the rest of the picture left by its length — on the Pi 500's V4 every Scottie came out in shifted
+     *  bands, a 100 ms hole being one colour channel of an S2 line. Fed back as SILENCE of its length the picture keeps its
+     *  shape (replayed: PSNR vs the clean decode 6-8 dB left out, 21-28 dB bridged; BgRunner::bridgePicture is the same for
+     *  a background VFO). Every other decoder re-finds its own clock and is left alone. Bounded: a hole past
+     *  kHoleBridgeMaxSec is not bridged — that picture is lost anyway. ★ The silence joins this host's queue at once, so
+     *  it can land up to a demodulator block (a few ms) ahead of audio still inside the pipeline: the total, which is
+     *  what the geometry hangs on, is exact. Any thread. */
+    static constexpr double kHoleBridgeMaxSec = 3.0;
+    static bool isPictureDecoder(const std::string& ext) { return ext == "sstv" || ext == "wefax"; }
+    void bridgeHole(double sec) {
+        if (!(sec > 0) || sec > kHoleBridgeMaxSec) return;
+        { std::lock_guard<std::mutex> lk(decMtx_); if (!isPictureDecoder(name_)) return; }
+        int n = (int)std::lround(sec * 48000.0);
+        static const std::vector<float> zeros(4800, 0.0f);
+        bridged_.fetch_add((uint64_t)n, std::memory_order_relaxed);
+        while (n > 0) { const int k = std::min(n, (int)zeros.size()); feed(zeros.data(), k); n -= k; }
+    }
+    /** Frames of silence bridgeHole has fed (48 kHz) — tests, diagnostics. */
+    uint64_t bridgedFrames() const { return bridged_.load(std::memory_order_relaxed); }
+
     // ── what the admin page reads ──────────────────────────────────────────────────────────────
     std::string name() { std::lock_guard<std::mutex> lk(decMtx_); return name_; }
     /** ★ V12 SATELLITE MODE: the running decoder's identity (ext + its parameters, "" = none) — a pick's drop detaches
@@ -3189,7 +3211,7 @@ private:
     size_t qFrames_ = 0;
     bool   qStop_ = false;
     std::thread qThread_;
-    std::atomic<uint64_t> fed_{0}, dropped_{0};
+    std::atomic<uint64_t> fed_{0}, dropped_{0}, bridged_{0};   // ★ b98 bridged_: see bridgeHole
     std::atomic<uint64_t> cpuNs_{0};
     // ★ the developer capture (vibe_dec_dump.h): its own leaf lock — taken under decMtx_ (start, clear) or alone (loop_)
     std::mutex dumpMtx_;
@@ -3247,6 +3269,21 @@ public:
         std::shared_ptr<DecoderHost> h;
         { std::lock_guard<std::mutex> lk(m_); h = shared_; }
         if (h) h->feed(pcm, count, stride);
+    }
+    /** ★★ b98 a hole `sec` long before a listener's next audio / the one pipeline's — a picture decoder bridges it
+     *  (DecoderHost::bridgeHole); any other does nothing. */
+    void bridgeSession(const std::string& session, double sec) {
+        if (!anyPer_.load(std::memory_order_relaxed)) return;
+        std::shared_ptr<DecoderHost> h;
+        { std::lock_guard<std::mutex> lk(m_);
+          auto it = bySession_.find(session);
+          if (it != bySession_.end()) h = it->second; }
+        if (h) h->bridgeHole(sec);
+    }
+    void bridgeShared(double sec) {
+        std::shared_ptr<DecoderHost> h;
+        { std::lock_guard<std::mutex> lk(m_); h = shared_; }
+        if (h) h->bridgeHole(sec);
     }
     /** ★★ PAGING (V12): a listener's channel IQ (per-VFO). One relaxed load when nothing pages anywhere. */
     void feedChannelIqSession(const std::string& session, const std::complex<float>* iq, int n, double rate) {

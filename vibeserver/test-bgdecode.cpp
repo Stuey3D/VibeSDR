@@ -670,6 +670,25 @@ static void pictureHoleBridged() {
     r.stop();
 }
 
+// ── 6d. ★★ b98 — A LISTENER'S picture decoder: DecoderHost::bridgeHole (the shim calls it per hole, see clientThread) ──
+static void hostBridgeHole() {
+    std::printf("── ★★ b98: a listener's SSTV host bridges a hole with silence; NAVTEX and a 5 s hole are left alone ──\n");
+    DecoderHost::Env env;
+    env.dialHz = [] { return 14230000.0; };
+    auto sstv = std::make_shared<DecoderHost>(env, "sess-sstv");
+    auto nav = std::make_shared<DecoderHost>(env, "sess-nav");
+    ok(sstv->start("sstv", "{}") == DecoderHost::Start::Ok && nav->start("navtex", "{}") == DecoderHost::Start::Ok, "SSTV and NAVTEX hosts started");
+    const uint64_t f0 = sstv->fedSamples();
+    sstv->bridgeHole(0.1);
+    ok(sstv->bridgedFrames() == 4800 && sstv->fedSamples() - f0 == 4800, "★★ a 100 ms hole → 4800 frames of silence into the SSTV decoder ("
+       + std::to_string((unsigned long long)sstv->bridgedFrames()) + ")");
+    sstv->bridgeHole(5.0);
+    ok(sstv->bridgedFrames() == 4800, "a 5 s hole is NOT bridged (past kHoleBridgeMaxSec: that picture is lost anyway)");
+    nav->bridgeHole(0.1);
+    ok(nav->bridgedFrames() == 0, "NAVTEX: nothing bridged (it re-finds its own bit clock)");
+    sstv->stop(); nav->stop();
+}
+
 // ── 7. phase 2: pictures, FT8 summaries, the decoders' demodulators ─────────────────────────────────────────────
 static std::vector<uint8_t> be32(uint32_t v) { return { (uint8_t)(v >> 24), (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v }; }
 static std::string readFile(const std::string& p) {
@@ -1279,6 +1298,7 @@ int main() {
     runner();
     lenovoBusyQueue();
     pictureHoleBridged();
+    hostBridgeHole();
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;
 }
