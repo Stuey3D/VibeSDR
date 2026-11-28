@@ -69,7 +69,7 @@ import { liveChrome, livePresent, liveChips, liveLayerOn, liveLayersOf, liveProf
          LIVE_CHIP_COLOUR, type LiveLayerId, type LiveMode, type LiveTab, type AircraftSort, type LiveMsg } from '../../../src/services/liveMaps';
 import { avMerge, avNowRule, avHave, avName, type AvLayerId } from '../../../src/services/aviationMap';
 import { parseAvBands, hfdlStatusText, HFDL_HINT, type AvBand, type AvReport } from '../../../src/services/aviation';
-import { parseLrptStatus, lrptStatusText, lrptAttachParams, LRPT_HINT } from '../../../src/services/lrpt';   // ★ V12 METEOR LRPT
+import { parseLrptStatus, lrptStatusText, lrptAttachParams } from '../../../src/services/lrpt';   // ★ V12 METEOR LRPT
 import { sondeCard, sondeIcon, sondeItems,  sondeRows, sondeStatus, sondeTrail } from './sondes';   // ★ V12 radiosondes
 import { parseSondeBands, type SondeBand, type SondeReport } from '../../../src/services/sondes';
 import { airSeaOffer, AirSeaViewer, type AirSeaOffer } from '../../../src/services/airSeaViewer';
@@ -17657,7 +17657,7 @@ function syncDecButtons() {
 }
 
 function showDecBox(what: string) {
-  const image = what === 'wefax' || what === 'sstv' || what === 'hell' || what === 'lrpt';
+  const image = what === 'wefax' || what === 'sstv' || what === 'hell';   // ★★★ beta98 METEOR is the SATELLITES panel's alone
   const isSpots = what === 'spots';
   const isRds = what === 'rds';
   $('decBox').classList.add('open');
@@ -17676,7 +17676,6 @@ function showDecBox(what: string) {
                             : what === 'hell'  ? 'FELD HELL'
                             : what === 'balloon' ? 'BALLOONS'
                             : what === 'tones' ? 'DTMF / 5-TONE'
-                            : what === 'lrpt'  ? 'METEOR LRPT'
                             : what === 'vor' ? 'VOR / ILS'
                             : what === 'sarsat' ? '406 MHz BEACONS'
                             : what.toUpperCase();
@@ -17728,7 +17727,6 @@ function showDecBox(what: string) {
   else if (what === 'sarsat') { sarsatLast = null; decStateText = sarsatStateText(0, null); $('decStatus').textContent = decStateText; $('decStatus').title = SARSAT_HINT; }
   else if (what === 'tones') { tonesLast = null; decStateText = tonesStateText(0, null); $('decStatus').textContent = decStateText; $('decStatus').title = TONES_HINT; }
   else if (what === 'selcal') { decStateText = selcalStateText(0); $('decStatus').textContent = decStateText; $('decStatus').title = SELCAL_HINT; }
-  else if (what === 'lrpt') { decStateText = lrptStatusText(null); $('decStatus').textContent = decStateText; $('decStatus').title = LRPT_HINT; }
   else if (what === 'ale') { aleLast = null; decStateText = aleStateText(0); $('decStatus').textContent = decStateText; $('decStatus').title = ALE_HINT; }
   else if (what === 'hfdl') { decStateText = hfdlStatusText(null); $('decStatus').textContent = decStateText; $('decStatus').title = HFDL_HINT; }
   else if (what === 'hell') { hellPager.reset(); decStateText = hellStatusText(null); $('decStatus').textContent = decStateText; $('decStatus').title = HELL_HINT; }

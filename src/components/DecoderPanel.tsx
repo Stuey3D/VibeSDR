@@ -35,8 +35,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NativeEventEmitter, NativeModules } from 'react-native';
 import { screenNavRef } from './ScreenNav';
 import { captureRegion, useAnnounce, useKeyboardMode, noteTouchInteraction, useRepeatingKeys, NAV_REPEAT_KEYS, PANEL_IDLE_MS, useNavFocus, NAV_ADJUST } from './PanelNav';
-import { useLrptOutline, nextLrptPickNow } from '../services/lrptOutlineLive';   // ★ V12 METEOR LRPT's MAP OUTLINE switch (+ beta96 the channel key)
-import { outlineKeyLabel, outlineKeyA11y } from '../utils/lrptOutline';
 import DecoderImageCanvas, { type DecoderImageHandle } from './DecoderImageCanvas';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File, Paths } from 'expo-file-system';
@@ -88,7 +86,7 @@ const RETUNE_NEW_CHART_HZ = 3000;
 export type DecoderType = 'rtty' | 'navtex' | 'wefax' | 'sstv' | 'morse' | 'whisper' | 'ft8'
                         | 'time' | 'transcribe' | 'cw' | 'psk' | 'jtty' | 'ncdxf' | 'balloon' | 'tones' | 'lrpt' | 'vor' | 'sarsat' | 'dsc' | 'sitora' | 'same' | 'selcal' | 'ale' | 'mfsk' | 'hell' | 'paging' | 'scanner' | 'aprs' | 'hfdl' | 'fctlm' | 'orbcomm' | 'xpdr' | null;
 // ★ V12 FELD HELL is drawn, so it is a picture here (PREV, SAVE, CLR, zoom) — plainly, without WEFAX's ADJ
-const IMAGE_DECODERS: DecoderType[] = ['wefax', 'sstv', 'hell', 'lrpt'];   // ★ V12 METEOR LRPT: the preview in the picture box
+const IMAGE_DECODERS: DecoderType[] = ['wefax', 'sstv', 'hell'];   // ★★★ beta98 METEOR's picture is the SATELLITES panel's
 
 export interface DecoderPanelProps {
   /** Called with true while the box is open and not minimised — the screen hides the station strip then. */
@@ -337,7 +335,9 @@ const SkimWaitRow = React.memo(function SkimWaitRow({ sg, font, expanded, plain,
   );
 });
 
-const DECODER_LABELS: Record<NonNullable<DecoderType>, string> = {
+/* ★★★ beta98 no satellite decoder (lrpt, fctlm, orbcomm, xpdr) ever opens this box — SATELLITES is the one-stop shop
+ *  (services/satDecoders.ts), so they have no label here. */
+const DECODER_LABELS: Partial<Record<NonNullable<DecoderType>, string>> = {
   rtty:    'RTTY',
   navtex:  'NAVTEX',
   wefax:   'WEFAX',
@@ -364,10 +364,6 @@ const DECODER_LABELS: Record<NonNullable<DecoderType>, string> = {
   selcal:  'SELCAL',
   ale:     'ALE',   // ★ V12 2G HF ALE (services/aleDecoder.ts)
   tones:   'DTMF / 5-TONE',   // ★ V12 DTMF + 5-tone selective calling
-  lrpt:    'METEOR LRPT',     // ★ V12 METEOR-M weather-satellite pictures (services/lrpt.ts)
-  fctlm:   'TELEMETRY',       // ★ SATELLITE-BEST 1.2: AO-73's FUNcube telemetry (only ever attached by a SATELLITE pick)
-  orbcomm: 'ORBCOMM',         // ★★ 2026-11-24 ORBCOMM housekeeping (only ever attached by a SATELLITE pick — services/orbcomm.ts)
-  xpdr:    'TRANSPONDER',     // ★★★ beta94 the transponder finder (only ever attached by a SATELLITE pick — services/xpdr.ts)
   vor:     'VOR / ILS',       // ★ V12 VOR radial / ILS deviation
   sarsat:  '406 MHz BEACONS', // ★ V12 COSPAS-SARSAT
   // ★ V12: a VibeServer's HFDL on the listener's USB dial — one line per message; the aircraft go on the HFDL MAP
@@ -531,7 +527,6 @@ export default function DecoderPanel({
   // Canvas header state — fed by DecoderImageCanvas callbacks (skin parity)
   const [imageInfo,   setImageInfo]   = useState('');
   const [hasPrev,     setHasPrev]     = useState(false);
-  const lrptOl = useLrptOutline();   // ★ V12 the live METEOR picture's map outline + the viewer's switch
   const [viewingPrev, setViewingPrev] = useState(false);
   const onTogglePrev = () => {
     if (viewingPrev) imageRef?.current?.showLive();
@@ -1437,9 +1432,6 @@ export default function DecoderPanel({
               ref={imageRef}
               maxHeight={maxH}
               decoderName={activeDecoder ?? 'image'}
-              outline={activeDecoder === 'lrpt' && lrptOl.on ? lrptOl.outline : null}
-              gaps={activeDecoder === 'lrpt' ? lrptOl.gaps : undefined}
-              rot180={activeDecoder === 'lrpt' && lrptOl.rot === 180}
               zoom={IMG_ZOOMS[imgZoomI]}
               onInfo={setImageInfo}
               onStatus={(s: string) => onImageStatus?.(s)}
@@ -1965,22 +1957,6 @@ export default function DecoderPanel({
             <HBtn run hitSlop={6}
               onPress={(e: any) => { e?.stopPropagation(); onSave?.(); }}>
               <DecoderKeyLabel tone="accent">SAVE</DecoderKeyLabel>
-            </HBtn>
-          )}
-          {/* ★ V12 METEOR LRPT: MAP OUTLINE: OFF / ON — only once the server has sent an outline for this picture (no dead
-              key); one choice with the gallery's and the SATELLITE box's (src/services/lrptOutlineLive.ts) */}
-          {/* ★★★ beta96 the live picture's CHANNEL — AUTO (composite by day, infrared at night) · COMPOSITE · CH 1 · CH 2 · CH 4…
-              (src/utils/lrptChannels.ts); only once the server sends channels and the pass has a choice */}
-          {activeDecoder === 'lrpt' && lrptOl.chan.show && !viewingPrev && (
-            <HBtn run hitSlop={6} accessibilityLabel={`Picture channel: ${lrptOl.chan.label}. ${lrptOl.chan.hint}`}
-              onPress={(e: any) => { e?.stopPropagation(); nextLrptPickNow(); }}>
-              <DecoderKeyLabel tone={lrptOl.chan.picked ? 'accent' : undefined}>{lrptOl.chan.label}</DecoderKeyLabel>
-            </HBtn>
-          )}
-          {activeDecoder === 'lrpt' && !!lrptOl.outline && !viewingPrev && (
-            <HBtn run hitSlop={6} accessibilityLabel={outlineKeyA11y(lrptOl.on)}
-              onPress={(e: any) => { e?.stopPropagation(); lrptOl.toggle(); }}>
-              <DecoderKeyLabel tone={lrptOl.on ? 'accent' : undefined}>{outlineKeyLabel(lrptOl.on)}</DecoderKeyLabel>
             </HBtn>
           )}
           {/* ★★ CLR — image decoders too (2026-10-07, Stuart: "we need a clear button like we used to have and like we do
