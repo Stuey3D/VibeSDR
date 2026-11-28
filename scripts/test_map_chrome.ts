@@ -4,9 +4,10 @@
 // the app's spectrum rule under a map, the mini waterfall's crop and budget, the pill's short words.
 //   npx tsx scripts/test_map_chrome.ts
 import { readFileSync } from 'node:fs';
+import { adsbRowSizes } from '../src/services/adsbList';
 import { avHave, avHavePos } from '../src/services/aviationMap';
 import { chromeGeom, cardBox, listRowsFor, listWidthFor, liveBadges, rateRows, rateChip, gainRowFor, mapSpecWanted, mwfCrop, mwfDue, mwfDims, mwfX,
-         pillWords, layerCountText, layerPosWords, padOrder, listFlowStep, chromeScale, chromeGeomAt, cardBoxAt, CHIP_ORDER, TAB_H, serversRows, sourceRows, layerOthers, fitGroupOf, fitGroups, fitMainOf, BR_ROW_W, GAP, cardRise, listStops, layerOtherCounts, layerSplit, layerFamilies as layerFamiliesX, pillLeft, feedNotice, type ChipId, type ChromeGeom } from '../src/utils/mapChrome';
+         pillWords, padOrder, listFlowStep, chromeScale, chromeGeomAt, cardBoxAt, CHIP_ORDER, TAB_H, serversRows, sourceRows, layerOthers, fitGroupOf, fitGroups, fitMainOf, BR_ROW_W, GAP, cardRise, itemCardArea, listStops, layerCountText, layerPosWords, FTAB_H, LIST_CHIP_H, layerOtherCounts, layerSplit, layerFamilies as layerFamiliesX, pillBox, feedNotice, type ChipId, type ChromeGeom } from '../src/utils/mapChrome';
 import { scopeRadioOk, scopeList } from '../src/services/mapScope';
 import { wfModelChannels, wfModelNdb } from '../src/utils/mapWfModel';
 import { revealScrollTarget } from '../src/utils/navReveal';
@@ -214,8 +215,9 @@ ok(mapSpecWanted({ mapUp: true, live: true, wfOpen: true }), 'a LIVE map with th
   ok(!layerSplit({ n: 12, live: true }).split && layerSplit({ n: 12, live: true }).total === 12, 'one source: one badge / count as before');
   const fam = layerFamiliesX([row, { id: 'navst', n: 46 }], {});
   ok(fam.length === 2 && fam[0].glyph === 'aircraft' && fam[0].n === 33 && fam[1].n === 46, `the LAYERS chip: ✈ 33 over NAVTEX 46 — a family never vanishes because this radio has 0 (${JSON.stringify(fam)})`);
-  ok(pillLeft({ x: 80, w: 1000 }, 300, 1200) === 450, 'the pill centred on the WINDOW (not its band)');
-  ok(pillLeft({ x: 80, w: 300 }, 280, 1200) === 100, 'slid only as far as it must to stay inside its band');
+  ok(pillBox({ x: 80, w: 1000 }, 300, 1200).left === 450, 'the pill centred on the WINDOW (not its band)');
+  const nb = pillBox({ x: 80, w: 600 }, 500, 1200);
+  ok(nb.left + nb.w / 2 === 600 && nb.w === 2 * (680 - 600) / 1 && nb.left >= 80, 'a band that cannot hold it centred: it NARROWS about the centre, never slides');
   ok(feedNotice('UberSDR HFDL lost — reconnecting · PiAware still live')?.title === 'AIRCRAFT FEED' && feedNotice('')=== null && feedNotice('Map time: 4 min on the map')?.title === 'TIME LIMIT', 'the notice\'s heading from its words; nothing to say → no strip');
   const mo = readFileSync(new URL('../src/components/MapOverlay.tsx', import.meta.url), 'utf8');
   const mc = readFileSync(new URL('../src/components/MapChrome.tsx', import.meta.url), 'utf8');
@@ -234,8 +236,8 @@ ok(mapSpecWanted({ mapUp: true, live: true, wfOpen: true }), 'a LIVE map with th
   const facts = Number(/kv: \{ fontFamily: F, fontSize: ([0-9.]+),/.exec(mc)?.[1]);
   ok(pt >= sub && pt >= facts, `LIST rows (aircraft, messages, ships, spots — every TrackRow): the chip ${pt} pt ≥ the subtitle ${sub} and the facts ${facts}`);
   ok(/<SnrChip mode=\{r\.snrMode as SnrMode\} db=\{r\.snr\} size=\{LIST_SNR_PT \* k\} \/>/.test(mc), '…at the chrome\'s scale (k)');
-  const info = Number(/info: +\{ fontFamily: F, fontSize: ([0-9.]+),/.exec(al)?.[1]);
-  ok(/<SnrChip mode="adsb" db=\{r\.snr\} size=\{11\.5 \* snrK\} \/>/.test(al) && 11.5 >= info && /const snrK = chromeScale\(win\.width, win\.height\);/.test(al), `the ADS-B LIVE rows too (≥ their info line ${info} pt, at the same scale)`);
+  // ★★★ the ADS-B LIVE rows: their own size table (adsbRowSizes) — the pill at the SUBTITLE's size, never the title's (Stuart, Mac)
+  ok(/<SnrChip mode="adsb" db=\{r\.snr\} size=\{z\.snr\} \/>/.test(al) && adsbRowSizes(1).snr === adsbRowSizes(1).sub, 'the ADS-B LIVE rows: the pill at their second line\'s size, at the same scale (adsbRowSizes)');
 }
 
 // ── ★★★ beta97 the TUNE gain row (Stuart, build 587: "gain controls bring up the main menu instead") ──
@@ -259,6 +261,96 @@ ok(mapSpecWanted({ mapUp: true, live: true, wfOpen: true }), 'a LIVE map with th
      'the extras are the hardware panel\'s own body (per radio.driver, hwinfo-driven) — the map never opens the controls sheet');
   ok(/if \(p\.inline\) return <View style=\{styles\.inlineBody\}>\{body\}<\/View>;/.test(lhp), 'LocalHardwarePanel draws its body alone, inline (no Modal, no keys of its own)');
   ok(/agcName: drv === 'sdrplay' && rspIfAgc !== false && \(rspVagcRunning !== undefined/.test(sdr) && /\? vagcIfOwner\(!!rspVagcRunning\) : undefined,/.test(sdr), 'the name from the server\'s report (rspstat vagc → VibeAGC / SDRplay)');
+}
+
+// ── ★★★ beta97 hotfix: a map item's own card (mesh node, ship, station…) never under the chips (Stuart 11-28) ──
+{
+  const chips = ['servers', 'tune', 'layers', 'stats', 'map', 'chat', 'rate'] as ChipId[];
+  const ins = { top: 62, bottom: 34, left: 0, right: 0 };
+  const g = chromeGeom({ w: 402, h: 874, insets: ins, chips });
+  const a = itemCardArea(g, { winW: 402, winH: 874, insets: ins, k: 1, listH: 160, listW: 402, listShown: true, brTop: 150 });
+  const boxes = Object.values(g.boxes) as Array<{ x: number; y: number; w: number; h: number }>;
+  const cardL = 402 - a.right - Math.min(340, 402 - a.right - a.left), cardR = 402 - a.right;
+  const under = boxes.filter((b) => b.x < cardR && b.x + b.w > cardL && b.y < 874 - a.bottom && b.y + b.h > a.top);
+  ok(under.length === 0, `iPhone: the card's room touches no chip (top ${a.top}, right ${a.right}, left ${a.left}, bottom ${a.bottom})`);
+  ok(a.top >= g.boxes.exit!.h && a.top >= g.boxes.rate!.h && a.top >= g.pill.y + g.pill.h, 'below the ✕ / RATE corners and the pill (the × reachable)');
+  ok(a.bottom >= 160 && a.bottom >= 150, 'above a full-width LIST and the bottom-right group');
+  const s2 = chromeGeom({ w: 956, h: 376, insets: { top: 0, bottom: 20, left: 62, right: 62 }, chips });
+  const b2 = itemCardArea(s2, { winW: 956, winH: 376, insets: { top: 0, bottom: 20, left: 62, right: 62 }, k: 1, listH: 300, listW: s2.list.w, listShown: true, brTop: 60 });
+  ok(b2.top >= 44 && b2.left >= s2.list.x + s2.list.w && b2.right >= 62, 'short landscape: under the top row, right of the side panel, inside the notch');
+  const mo = readFileSync(new URL('../src/components/MapOverlay.tsx', import.meta.url), 'utf8');
+  ok(/\.vtl-card\{top:var\(--caT,10px\)!important;right:var\(--caR,10px\)!important;/.test(mo) && /max-height:calc\(100% - var\(--caT,10px\) - var\(--caB,10px\)\)!important;/.test(mo),
+     'the page places the track layer\'s card in that room; its body scrolls inside it');
+  ok(/\.vtl-card \.vtl-x\{position:sticky!important;top:-10px;float:right;margin:-8px -10px 0 6px;min-width:40px;min-height:40px;/.test(mo), 'its × stays at the top while the body scrolls, a full-size target');
+  ok(/onItemCardArea=\{\(a\) => p\.pageCall\('__cardsArea'/.test(mo) && /window\.__cardsArea=function\(t,r,b,l\)/.test(mo), 'React Native tells the page (on every change of the chrome)');
+}
+
+// ── ★★★ beta97 hotfix the LIST and its folder tabs never on a chip, at any list height (Stuart, TestFlight 589) ──
+{
+  const chips = ['servers', 'tune', 'layers', 'stats', 'map', 'chat', 'rate', 'health'] as ChipId[];
+  const wins = [{ n: 'iPhone 17', w: 402, h: 874, ins: { top: 62, bottom: 34, left: 0, right: 0 }, k: 1 },
+                { n: 'iPhone SE', w: 375, h: 667, ins: { top: 20, bottom: 0, left: 0, right: 0 }, k: 1 },
+                { n: 'iPad', w: 820, h: 1180, ins: { top: 24, bottom: 20, left: 0, right: 0 }, k: chromeScale(820, 1180) },
+                { n: 'Mac window', w: 1440, h: 900, ins: { top: 28, bottom: 0, left: 0, right: 0 }, k: chromeScale(1440, 900) }];
+  for (const W of wins) {
+    const { g } = chromeGeomAt({ w: W.w, h: W.h, insets: W.ins, chips, layersTallH: 110 }, W.k);
+    let worst = '';
+    for (let listH = LIST_CHIP_H * W.k; listH <= g.list.maxH + 0.5; listH += 8) {
+      const top = W.h - listH - FTAB_H * W.k;   // the tabs' top edge (the drawer sits on the window's foot, tall layout)
+      for (const [id, b] of Object.entries(g.boxes) as Array<[string, { x: number; y: number; w: number; h: number }]>) {
+        const xOverlap = b.x < g.list.w && b.x + b.w > 0;
+        if (xOverlap && b.y + b.h > top + 0.5) { worst = `${id} at list ${Math.round(listH)} (chip foot ${Math.round(b.y + b.h)} > tabs ${Math.round(top)})`; break; }
+      }
+      if (worst) break;
+    }
+    ok(!worst, `${W.n}: the drawer and its ≋ / ⌃ tabs stay below every chip they run under, up to the maximised list${worst ? ' — ' + worst : ''}`);
+  }
+  const mc = readFileSync(new URL('../src/components/MapChrome.tsx', import.meta.url), 'utf8');
+  ok((mc.match(/top: -FTAB_H \* k/g) ?? []).length === 2 && /ftab: \{ position: 'absolute', width: 34, height: FTAB_H,/.test(mc), 'the tabs drawn at the height the layout allows for (FTAB_H)');
+}
+
+// ── ★★★ beta97 hotfix the ADS-B LIVE rows (Stuart, Mac: "adsb list is a bit broken") — the web's proportions, at the chrome's scale ──
+{
+  for (const [name, k] of [['iPhone', chromeScale(402, 874)], ['iPad', chromeScale(820, 1180)], ['Mac window', chromeScale(1440, 900)]] as Array<[string, number]>) {
+    const z = adsbRowSizes(k);
+    ok(z.snrLine <= z.callLine && z.snr <= z.call, `${name} (×${k.toFixed(2)}): the dB pill (${z.snr.toFixed(1)} pt, line ${z.snrLine}) never taller than the callsign's line (${z.call.toFixed(1)} pt, ${z.callLine})`);
+    ok(z.sub >= 10 * k - 1e-9, `${name}: the second line ${z.sub.toFixed(1)} pt ≥ 10 pt × the scale`);
+    const pad = (z.rowH - z.callLine - z.subLine - 1 * z.k) / 2;
+    ok(pad >= 0 && pad + z.callLine + 1 * z.k + z.subLine <= z.rowH + 1e-9 && (z.rowH - 2 * z.subLine) / 2 >= 0,
+       `${name}: both lines fit inside the ${z.rowH}-pt row (top ${pad.toFixed(1)}) — nothing reaches the next row`);
+    ok(z.cell >= z.sub && z.cell <= z.call, `${name}: the altitude / speed / range cells (${z.cell.toFixed(1)} pt) readable, on the callsign's line`);
+  }
+  const al = readFileSync(new URL('../src/components/AdsbLiveList.tsx', import.meta.url), 'utf8');
+  const sc = readFileSync(new URL('../src/components/SnrChip.tsx', import.meta.url), 'utf8');
+  ok(/<SnrChip mode="adsb" db=\{r\.snr\} size=\{z\.snr\} \/>/.test(al) && /lineHeight: Math\.round\(size \* 1\.3\)/.test(sc), 'the row draws the pill at z.snr (its line = round(size × 1.3) = snrLine)');
+  ok(/row: +\{ height: z\.rowH,/.test(al) && /call: +\{ fontFamily: F, fontSize: z\.call, lineHeight: z\.callLine,/.test(al) && /info: +\{ fontFamily: F, fontSize: z\.sub, lineHeight: z\.subLine,/.test(al)
+     && /cell: +\{ fontFamily: F, fontSize: z\.cell, lineHeight: z\.callLine,/.test(al), 'every size in the row from adsbRowSizes (none fixed)');
+  ok(/const lay = useMemo\(\(\) => adsbRowLayout\(listW \/ z\.k\), \[listW, z\.k\]\);/.test(al), 'the column layout judged in base points (the list\'s width ÷ the scale), then drawn × the scale');
+}
+
+// ── ★★★ beta97 hotfix the pill EXACTLY centred, whatever the LIST and RATE do (Stuart, Mac 2380 px: 270 px left) ──
+{
+  const sizes = [{ n: 'Mac 2380', w: 2380, h: 1300, ins: { top: 32, bottom: 0, left: 0, right: 0 } }, { n: 'Mac 1440', w: 1440, h: 900, ins: { top: 28, bottom: 0, left: 0, right: 0 } },
+                 { n: 'iPad', w: 820, h: 1180, ins: { top: 24, bottom: 20, left: 0, right: 0 } }, { n: 'iPhone', w: 402, h: 874, ins: { top: 62, bottom: 34, left: 0, right: 0 } },
+                 { n: 'iPhone landscape', w: 956, h: 376, ins: { top: 0, bottom: 20, left: 62, right: 62 } }];
+  const rateWs = [60, 100, 130, 150];   // "ADS-B 210/s", "VDL2 36/min +2" … the RATE corner's width follows its words (MapChrome caps it at 150)
+  let worst = 0, where = '';
+  for (const S of sizes) for (const rateW of rateWs) for (const listOpen of [false, true]) {
+    const k = chromeScale(S.w, S.h);
+    const { g } = chromeGeomAt({ w: S.w, h: S.h, insets: S.ins, chips: ['servers', 'tune', 'layers', 'stats', 'map', 'chat', 'rate'] as ChipId[], rateW, layersTallH: 110 }, k);
+    void listOpen;   // the pill's band never reads the LIST in the tall layout; the short one's band is its side panel's (open or not)
+    for (const text of ['Shared VFO: Ask before changing mode or exiting 2/5', 'SHARED TUNER · FREE TO EXIT', 'Ask · 2/5']) {
+      const room = pillBox(g.pill, Infinity, S.w).room;
+      const words = pillWords(text, Math.floor((room - 24 * k) / (7.2 * k)));
+      const b = pillBox(g.pill, Math.max(80 * k, (words.length * 7.2 + 26) * k), S.w);
+      const off = Math.abs(b.left + b.w / 2 - S.w / 2);
+      if (off > worst) { worst = off; where = `${S.n} RATE ${rateW}`; }
+      if (b.left < g.pill.x - 0.5 || b.left + b.w > g.pill.x + g.pill.w + 0.5) { worst = 999; where = `${S.n} RATE ${rateW}: outside its band`; }
+    }
+  }
+  ok(worst < 1, `|pill centre − window centre| < 1 pt on every size, RATE width and LIST state, never outside its band${where ? ' (worst ' + worst.toFixed(2) + ' at ' + where + ')' : ''}`);
+  const mc = readFileSync(new URL('../src/components/MapChrome.tsx', import.meta.url), 'utf8');
+  ok(/left: box\.left,/.test(mc) && !/pillLeft/.test(mc), 'the pill is placed by pillBox only (centred), never slid');
 }
 
 // ── ★★★ beta97 hotfix ON THE MAP / HEARD (Stuart: ✈ 28 with nothing drawn — "25 aircraft 0 position messages") ──

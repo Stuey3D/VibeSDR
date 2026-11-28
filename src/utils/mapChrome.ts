@@ -41,6 +41,8 @@ export const LIST_MAX_ROWS = 7;
 export const LIST_FRAC = 0.22;
 /** The collapsed LIST chip's height. */
 export const LIST_CHIP_H = 40;
+/** The LIST drawer's folder tabs (≋ swap, ⌃ maximise): this tall, standing above the drawer's top edge. */
+export const FTAB_H = 26;
 /** The shared-tuner pill's height. */
 export const PILL_H = 30;
 /** The short layout's bottom-right row (scale bar ≤ 80 · [− +] 78 · ? 36 · (i) 36 + its margins and gaps): what the pill
@@ -104,11 +106,16 @@ export interface ChromeGeom {
 
 const finite = (v: number, d = 0) => (Number.isFinite(v) ? v : d);
 
-/** ★★★ beta97 (Stuart, build 587: the pill sat left of centre on the Mac) the pill CENTRED ON THE WINDOW, slid only as far
- *  as it must to stay inside its band (clear of the ✕ / RATE corners, or the side panel and the bottom-right row). */
-export function pillLeft(band: { x: number; w: number }, w: number, winW: number): number {
-  const lo = band.x, hi = band.x + Math.max(0, band.w - w);
-  return Math.max(lo, Math.min(hi, winW / 2 - w / 2));
+/** ★★★ beta97 hotfix THE PILL IS ALWAYS EXACTLY CENTRED ON THE WINDOW (Stuart, Mac, 2380 px: "still off centre and on a
+ *  notched mac looks especially stupid" — it sat 270 px left). It was SLID to stay inside its band, and the band's right
+ *  edge is the RATE corner, whose width follows its words ("VDL2 36/min +2"): a wider RATE pushed the pill left. Now it is
+ *  never moved: it NARROWS symmetrically about the centre to the room its nearer corner leaves (and its words shorten to
+ *  fit — pillWords' short forms). On a notched Mac / an iPhone island it hangs centred under the notch. */
+export function pillBox(band: { x: number; w: number }, wantW: number, winW: number): { left: number; w: number; room: number } {
+  const cx = winW / 2;
+  const room = Math.max(0, 2 * Math.min(cx - band.x, band.x + band.w - cx));   // the widest centred box inside the band
+  const w = Math.max(0, Math.min(wantW, room));
+  return { left: cx - w / 2, w, room };
 }
 
 /** ★★★ beta97 a map's NOTICE (the feed lost, the time limit, the antenna) in the cards' own layout — never the page's banner
@@ -117,6 +124,28 @@ export function feedNotice(w: string | null | undefined): { title: string; text:
   const t = String(w ?? '').trim();
   if (!t) return null;
   return { title: /on the map|Map time/.test(t) ? 'TIME LIMIT' : /reconnecting|lost/.test(t) ? 'AIRCRAFT FEED' : 'CHECK THE ANTENNA', text: t };
+}
+
+/** ★★★ beta97 hotfix (Stuart, 11-28: a MeshCore node's card stuck UNDER the chips, its × out of reach) THE ROOM FOR A MAP
+ *  ITEM'S OWN CARD (the track layer's .vtl-card — AIS, APRS, DSC, ISM / mesh, NAVTEX, sondes, datalink): inside the safe
+ *  area, below the top corners (and a top pill), clear of BOTH chip columns, above the LIST and the bottom-right group —
+ *  as the aircraft card already sits. Distances in screen points from each window edge; the page reads them as CSS. */
+export function itemCardArea(g: ChromeGeom, o: { winW: number; winH: number; insets: Insets; k: number; listH: number; listW: number; listShown: boolean; brTop: number }): { top: number; right: number; bottom: number; left: number } {
+  const gap = GAP * o.k;
+  const boxes = Object.values(g.boxes).filter((b): b is Box => !!b);
+  if (g.short) {
+    const top = Math.max(o.insets.top, ...boxes.map((b) => b.y + b.h)) + gap;
+    const left = o.listShown && g.list.side ? g.list.x + o.listW + gap : o.insets.left + gap;
+    return { top, right: o.insets.right + gap, bottom: Math.max(o.insets.bottom, g.pill.h, o.brTop) + gap, left };
+  }
+  const leftCol = boxes.filter((b) => b.x < o.winW / 2), rightCol = boxes.filter((b) => b.x >= o.winW / 2);
+  const corner = Math.max(o.insets.top, ...boxes.filter((b) => b.y <= 1).map((b) => b.y + b.h), g.pill.at === 'top' ? g.pill.y + g.pill.h : 0);
+  const left = Math.max(o.insets.left, ...leftCol.map((b) => b.x + b.w)) + gap;
+  const right = Math.max(o.insets.right, ...rightCol.map((b) => o.winW - b.x)) + gap;
+  // ★ the LIST at the foot: a full-width drawer, or one under the card's column, holds the card above it
+  const listUnder = o.listShown && !g.list.side && (o.listW >= o.winW - right - 40);
+  const bottom = Math.max(o.insets.bottom, o.brTop, listUnder ? o.listH : 0) + gap;
+  return { top: corner + gap, right, bottom, left };
 }
 
 /** ★★★ THE LAYOUT, from the window and the real insets. */
@@ -190,7 +219,11 @@ export function chromeGeom(p: ChromeIn): ChromeGeom {
   const exitR = boxes.exit.w + GAP, rateL = boxes.rate ? boxes.rate.x - GAP : w - ins.right - GAP;
   return {
     short, oneSide: one, famCompact: false, safe, boxes, cardFrom,
-    list: { x: 0, bottom: 0, w: listWidthFor(w), rows: listRowsFor(h), maxH: Math.max(LIST_CHIP_H, h - leftFoot - GAP), side: false, top: 0 },
+    /* ★★★ beta97 hotfix (Stuart, TestFlight 589: a tall LIST's swap tab sat on the MAP CONTROLS chip's bottom edge) the drawer
+     *  AND its folder tabs (FTAB_H above its top edge) stop below the lowest chip of every column the drawer reaches — the left
+     *  one always, the right one where the drawer runs under it — at any list height */
+    list: { x: 0, bottom: 0, w: listWidthFor(w), rows: listRowsFor(h), side: false, top: 0,
+            maxH: Math.max(LIST_CHIP_H, h - Math.max(leftFoot, listWidthFor(w) > w - (CHIP + ins.right) - GAP ? ry : 0) - GAP - FTAB_H) },
     pill: { x: exitR, w: Math.max(0, rateL - exitR), y: 0, at: 'top', h: PILL_H + ins.top, pad: ins.top },
     br: { right: ins.right + GAP, bottom: ins.bottom + GAP, horizontal: false },
     zoomTop: ry,
@@ -417,6 +450,15 @@ export function mwfCrop(bins: ArrayLike<number>, centreHz: number, spanHz: numbe
     out[c] = m;
   }
   return out;
+}
+/** ★★★ beta97 hotfix THE MINIMUM SPAN (the web's rule too): the drawer never shows fewer than this many of the frame's
+ *  bins — a narrower view on a wide capture is widened about its centre, so there is always signal structure to see. */
+export const MWF_MIN_BINS = 16;
+export function mwfMinSpan(lo: number, hi: number, binHz: number, minBins = MWF_MIN_BINS): { lo: number; hi: number } {
+  const want = binHz > 0 && Number.isFinite(binHz) ? binHz * minBins : 0;
+  if (!(hi > lo) || !(hi - lo < want)) return { lo, hi };
+  const c = (lo + hi) / 2;
+  return { lo: c - want / 2, hi: c + want / 2 };
 }
 /** A marker's x (0…1 of the drawer) — null when it falls outside the span. */
 export function mwfX(hz: number, lo: number, hi: number): number | null { return hi > lo && hz >= lo && hz <= hi ? (hz - lo) / (hi - lo) : null; }

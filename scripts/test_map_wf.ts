@@ -3,8 +3,11 @@
 // changes); a DECODED ident is stamped at its frequency when it is read (again on a later reading), never before the
 // view opened, never a listed one.   npx tsx scripts/test_map_wf.ts
 import { readFileSync } from 'node:fs';
-import { mwfCrop } from '../src/utils/mapChrome';
-import { avBandFor, wfModelVor, wfModelNdb, wfModelChannels, wfModelVfo, wfModelIsm, WF_SPAN_MIN, WF_SPAN_MAX, type WfSeen } from '../src/utils/mapWfModel';
+import { mwfCrop, mwfMinSpan, MWF_MIN_BINS } from '../src/utils/mapChrome';
+import { mwfStoreNew, pushRow, mwfPaint, mwfClampToCapture, LUT_STRIDE, LEVEL_IDX } from '../src/utils/mapWfPaint';
+import { getColorLUT } from '../src/assets/colormapUtils';
+import { ismSanitise } from '../src/services/ism';
+import { avBandFor, wfModelIsm, wfModelVor, wfModelNdb, wfModelChannels, wfModelVfo, WF_SPAN_MIN, WF_SPAN_MAX, type WfSeen } from '../src/utils/mapWfModel';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -113,6 +116,110 @@ console.log('── ★★★ beta97 the swap needs a beta97 server ("specPause"
   ok(wfModelIsm({ centre: 0 }) === null, 'nothing to go on: null (the caller falls back)');
   const v = wfModelVfo({ frequency: 868.6e6, mode: 'usb', bandwidthLow: 0, bandwidthHigh: 2700 }, 16 * (2.4e6 / 1024));
   ok(v.hi - v.lo >= 16 * (2.4e6 / 1024) - 1, `the dial's slice is never narrower than 16 of the radio's bins (${Math.round(v.hi - v.lo)} Hz)`);
+}
+
+console.log('── ★★★ beta97 hotfix the minimum span: never fewer than 16 of the frame\'s bins (the web\'s rule too) ──');
+{
+  const bin = 6e6 / 2048;   // a wide capture's bins (~2.9 kHz)
+  const v = mwfMinSpan(869.5e6 - 6500, 869.5e6 + 6500, bin);
+  ok(MWF_MIN_BINS === 16 && Math.abs(v.hi - v.lo - 16 * bin) < 1e-6 && Math.abs((v.lo + v.hi) / 2 - 869.5e6) < 1e-6, `a 13 kHz view on ${(bin / 1e3).toFixed(1)} kHz bins widens to 16 bins (${((v.hi - v.lo) / 1e3).toFixed(1)} kHz), about its centre`);
+  const w = mwfMinSpan(136.6e6, 137.1e6, bin);
+  ok(w.lo === 136.6e6 && w.hi === 137.1e6, 'a view already wider than 16 bins is untouched (VDL2\'s channels)');
+  ok(mwfMinSpan(1, 2, 0).lo === 1, 'no bin width known: untouched');
+  const mw = readFileSync(new URL('../src/components/MapMiniWaterfall.tsx', import.meta.url), 'utf8');
+  ok(/const v = mwfClampToCapture\(mwfMinSpan\(m\.lo, m\.hi, f\.bins\.length \? f\.spanHz \/ f\.bins\.length : 0\), f\.centreHz, f\.spanHz\);/.test(mw) && /mwfCrop\(f\.bins, f\.centreHz, f\.spanHz, v\.lo, v\.hi, z\.cols\)/.test(mw)
+     && /\{ \.\.\.model, lo: s\.vlo, hi: s\.vhi \}/.test(mw), 'the drawer crops to the widened span, and its markers and stamps are placed on it');
+}
+
+console.log('── ★★★ beta97 hotfix ISM / LoRa: the decoder\'s channels (lora.chs), else the capture — the web\'s rule, its module ──');
+{
+  // a type:"ism" report as the hotfix server sends it (868 band, three running channels)
+  const raw = { type: 'ism', band: '868', bandName: '868 MHz', centre: 868.6e6, rate: 2.4e6, devices: [],
+    lora: { chans: 3, plan: 8, dets: 0, frames: 0, badCrc: 0, texts: 0, mapped: 0, dropped: 0, found: 3, foundKnown: 3,
+            chs: [{ hz: 869618000, bw: 62500, net: 'meshcore' }, { hz: 869525000, bw: 250000, net: 'meshtastic' }, { hz: 868100000, bw: 125000, net: 'lorawan' }, { hz: 'x' }, { hz: -5 }] } };
+  const rep = ismSanitise(raw)!;
+  ok(rep.lora?.chs?.length === 3 && rep.lora.chs[0].net === 'meshcore', `lora.chs read and checked (bad entries dropped: ${rep.lora?.chs?.length})`);
+  const m = wfModelIsm(rep)!;
+  ok(m.marks.length === 3 && m.marks.some((k) => k.label === 'MeshCore 869.618') && m.marks.some((k) => k.label === 'Meshtastic 869.525') && m.marks.some((k) => k.label === 'LoRaWAN 868.100'),
+     `one labelled marker per running channel (${m.marks.map((k) => k.label).join(' · ')})`);
+  ok(m.lo < 868.1e6 - 62.5e3 && m.hi > 869.525e6 + 125e3, `the span holds the whole channel set and a margin (${m.info})`);
+  const old = ismSanitise({ ...raw, lora: { ...raw.lora, chs: undefined } })!;
+  const mo = wfModelIsm(old)!;
+  ok(mo.marks.length === 0 && mo.lo === 868.6e6 - 1.2e6 && mo.hi === 868.6e6 + 1.2e6, 'an older server (no list): the whole capture, centre ± rate / 2');
+  const v = wfModelVfo({ frequency: 868.6e6, mode: 'usb', bandwidthLow: 0, bandwidthHigh: 2600 }, 16 * 2.4e6 / 2048);
+  ok(v.hi - v.lo >= 16 * 2.4e6 / 2048 - 1, 'the dial slice is never narrower than 16 of the radio\'s bins');
+  const sdr = readFileSync(new URL('../src/screens/SDRScreen.tsx', import.meta.url), 'utf8');
+  const i1 = sdr.indexOf('?? (ismOn && ismReport ? wfModelIsm(ismReport) : null)'), i2 = sdr.indexOf("?? (adsbLiveHere ? { lo: 1089e6, hi: 1091e6, key: 'adsb'"), i3 = sdr.indexOf('status.binBandwidth > 0 ? status.binBandwidth * 16 : 0');
+  ok(i1 > 0 && i2 > i1 && i3 > i2, 'the app picks in the web\'s order: VOR · NDB · datalink · ISM · ADS-B (1090 ± 1 MHz) · the dial slice (16-bin floor)');
+  const shared = readFileSync(new URL('../src/utils/mapWfModel.ts', import.meta.url), 'utf8');
+  ok(/export function wfModelIsm\(/.test(shared) && /export function wfModelVfo\(v: \{ frequency: number; mode: string; bandwidthLow: number; bandwidthHigh: number \}, minSpan = 0\)/.test(shared), 'one shared module (src/utils/mapWfModel.ts) for the app and the web');
+}
+
+console.log('── ★★★ beta97 hotfix REAL FRAMES (Stuart, TestFlight 589: rainbow speckle) — captured through the app\'s own client ──');
+{
+  const fx = JSON.parse(readFileSync(new URL('./fixtures/map_wf_frames.json', import.meta.url), 'utf8')) as { frames: Array<{ raw: string; bins: number[]; centreHz: number; spanHz: number; freq: number }> };
+  ok(fx.frames.length >= 4, `${fx.frames.length} real frames (a beta97 server's binary8 spectrum, received by VibeServerClient)`);
+  // ★ the documented binary8 rule, from the raw bytes: magic, version 2 (a 30-byte header with its Hz-per-bin), flags 3 = a
+  //   full u8 frame, dBFS = byte − 256, then the FFT's halves swapped (negative frequencies first)
+  let same = true, inRange = true;
+  for (const f of fx.frames) {
+    const raw = Buffer.from(f.raw, 'base64');
+    const ver = raw[4], flags = raw[5], hdr = ver === 2 ? 30 : 22, n = raw.length - hdr, half = n >> 1;
+    if (flags !== 3 || n !== f.bins.length) { same = false; continue; }
+    for (let i = 0; i < n; i++) {
+      const wrapped = i < half ? half + i : i - half;   // display index → wrapped (server) index
+      const db = raw[hdr + wrapped] - 256;
+      if (Math.abs(db - f.bins[i]) > 1e-6) same = false;
+      if (!(db >= -160 && db <= 0)) inRange = false;
+    }
+  }
+  ok(same, 'the bins the app hands its waterfall sinks == the raw frame decoded by the binary8 rule (dBFS = u8 − 256, halves unwrapped)');
+  ok(inRange, 'every value is a dBFS level (−160 … 0) — never raw bytes, never another message read as bins');
+  const sdr = readFileSync(new URL('../src/screens/SDRScreen.tsx', import.meta.url), 'utf8');
+  ok(/wfFrameSink\.current\?\.\(newBins, s\);/.test(sdr) && /if \(mapWfSink\.current\) mapWfSink\.current\(\{ bins: newBins, centreHz: s\.trueCenterHz \?\? s\.centerHz, spanHz: s\.trueBwHz \?\? s\.bwHz \}\);/.test(sdr),
+     'the drawer and the main waterfall get the SAME decoded array from the same onSpectrum call (one decode, never a second parser)');
+  // ★ the drawer's own path on them: crop → level → paint, with the user's palette
+  const st = mwfStoreNew(); st.cols = 240; st.rows = 400; st.ring = new Uint8Array(st.cols * st.rows);
+  for (const f of fx.frames) pushRow(st, mwfCrop(Float32Array.from(f.bins), f.centreHz, f.spanHz, f.centreHz - 600e3, f.centreHz + 600e3, st.cols));
+  const idx = Array.from(st.ring.subarray(0, st.cols * fx.frames.length));
+  const lo = Math.min(...idx), hi = Math.max(...idx);
+  ok(lo >= 1 && hi <= 254 && hi - lo <= 60, `the fake radio's flat noise (a few dB) stays a narrow band of the palette round the floor (indices ${lo}–${hi}, floor ${LEVEL_IDX})`);
+  for (const name of ['gqrx', 'turbo', 'viridis']) {
+    const lut = getColorLUT(name);
+    ok(lut.length === 256 * LUT_STRIDE, `${name}: the palette is RGBA (${lut.length / 256} bytes an entry) — the drawer reads it ${LUT_STRIDE} at a time`);
+    const px = mwfPaint(st, 40, lut);
+    let exact = true;
+    for (let y = 0; y < fx.frames.length; y++) for (let c = 0; c < st.cols; c++) {
+      const v = st.ring[((st.seq - 1 - y) % st.rows) * st.cols + c], p = (y * st.cols + c) * 4;
+      if (px[p] !== lut[v * 4] || px[p + 1] !== lut[v * 4 + 1] || px[p + 2] !== lut[v * 4 + 2]) exact = false;
+    }
+    ok(exact, `${name}: every pixel is EXACTLY its level's palette entry (the old 3-byte read straddled two entries: rainbow speckle)`);
+    const tail = px.subarray(fx.frames.length * st.cols * 4, fx.frames.length * st.cols * 4 + 4);
+    ok(tail[0] === 0 && tail[1] === 0 && tail[2] === 0 && tail[3] === 255, `${name}: below the history so far BLACK until it draws in (Stuart, TF 590)`);
+  }
+}
+
+console.log('── ★★★ beta97 hotfix the left-edge strip (Stuart, TF 590): the drawer\'s span stays INSIDE the capture ──');
+{
+  const fx = JSON.parse(readFileSync(new URL('./fixtures/map_wf_frames.json', import.meta.url), 'utf8')) as { frames: Array<{ bins: number[]; centreHz: number; spanHz: number }> };
+  const f = fx.frames[0], f0 = f.centreHz - f.spanHz / 2, f1 = f.centreHz + f.spanHz / 2;
+  // a span that starts below the frame's lowest bin (a channel set near the capture's edge, plus its margin)
+  const want = { lo: f0 - 120e3, hi: f0 + 1.0e6 };
+  const before = mwfCrop(Float32Array.from(f.bins), f.centreHz, f.spanHz, want.lo, want.hi, 715);
+  const blank = before.findIndex((v) => Number.isFinite(v));
+  ok(blank > 40, `the old way: the first ${blank} of 715 columns had no data (the black strip down the left)`);
+  const v = mwfClampToCapture(want, f.centreHz, f.spanHz);
+  ok(v.lo === f0 && Math.abs(v.hi - v.lo - (want.hi - want.lo)) < 1e-6, 'slid inside the frame, its width kept');
+  const after = mwfCrop(Float32Array.from(f.bins), f.centreHz, f.spanHz, v.lo, v.hi, 715);
+  ok(after.every((x) => Number.isFinite(x)), 'every column now has data — no strip at either edge');
+  ok(mwfClampToCapture({ lo: f1 - 1e5, hi: f1 + 3e5 }, f.centreHz, f.spanHz).hi === f1, 'the high edge the same way');
+  const wide = mwfClampToCapture({ lo: f0 - 1e6, hi: f1 + 1e6 }, f.centreHz, f.spanHz);
+  ok(wide.lo === f0 && wide.hi === f1, 'wider than the capture: exactly the capture');
+  ok(mwfClampToCapture({ lo: f0 + 1e5, hi: f0 + 2e5 }, f.centreHz, f.spanHz).lo === f0 + 1e5, 'inside already: untouched');
+  const mw = readFileSync(new URL('../src/components/MapMiniWaterfall.tsx', import.meta.url), 'utf8');
+  ok(/const v = mwfClampToCapture\(mwfMinSpan\(m\.lo, m\.hi, f\.bins\.length \? f\.spanHz \/ f\.bins\.length : 0\), f\.centreHz, f\.spanHz\);/.test(mw),
+     'the drawer crops to the clamped span (the markers are placed on it — s.vlo / s.vhi)');
+  ok(!/Spectrum|specH/.test(mw), 'waterfall only — no spectrum in the drawer (Stuart: it would run too slowly at the map\'s rate)');
 }
 
 console.log(`test_map_wf: ${pass} passed, ${fail} failed`);
