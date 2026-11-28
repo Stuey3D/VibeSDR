@@ -122,14 +122,14 @@ static int runAll(const char* wavPath, const std::string& prefix, bool autoSync)
     };
     const int BLOCK = rate / 100;
     for (size_t i = 0; i < pcm.size(); i += BLOCK) {
-        while (dec.pendingSamples() > 1500) std::this_thread::yield();
+        while (dec.pendingSamples() > std::max(1500, dec.aheadWantedSamples())) std::this_thread::yield();
         const int n = (int)std::min((size_t)BLOCK, pcm.size() - i);
         { std::lock_guard<std::mutex> l(mu); fed = i + n; }
         dec.process(&pcm[i], n);
     }
     // The last picture may still be decoding: give it a few seconds of silence to finish on.
     std::vector<int16_t> tail(BLOCK, 0);
-    for (int k = 0; k < 600; k++) { while (dec.pendingSamples() > 1500) std::this_thread::yield(); dec.process(tail.data(), (int)tail.size()); }
+    for (int k = 0; k < 600; k++) { while (dec.pendingSamples() > std::max(1500, dec.aheadWantedSamples())) std::this_thread::yield(); dec.process(tail.data(), (int)tail.size()); }
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
     std::lock_guard<std::mutex> l(mu);
     printf("# n\tstart_s\tmode\tlines\tredraw\tstatus\n");

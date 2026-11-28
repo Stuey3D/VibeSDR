@@ -9045,7 +9045,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  see GainStepSmoother::noteStepAtStart. */
     /** `pllHz`: the R82xx tuning step to take out of THIS buffer (rtlPllStamp, stamped when it was captured, so a
      *  retune changes it at the buffer the new tune produced). 0 = nothing to take out. */
-    struct IqBuf { std::vector<cf32> v; bool gap = false; bool gainStep = false; float pllHz = 0.0f; };
+    /** ★★ b98 `gapN`: HOW MANY samples the hole before this buffer was (when this queue made it — dropOldestLocked); 0 = a
+     *  hole of unknown length (the source's own) or none. A picture decoder bridges exactly that much (DecoderHost::bridgeHole). */
+    struct IqBuf { std::vector<cf32> v; bool gap = false; bool gainStep = false; float pllHz = 0.0f; size_t gapN = 0; };
     std::deque<IqBuf> iqQueue;
     /** ★★ SPENT IQ BUFFERS, KEPT FOR THE NEXT BLOCK (efficiency audit 2026-10-03). Every block
      *  used to be a fresh std::vector — ~600 KB at 2.4 Msps, ~31 a second — value-initialised
@@ -9078,9 +9080,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     }
     /** ★ A drop emptied the queue: the NEXT buffer pushed follows the hole. Guarded by iqMtx. */
     bool iqGapNext = false;
+    size_t iqGapNextN = 0;   ///< ★ b98: …and how many samples that hole was (see IqBuf::gapN)
     /** ★ The channelizer holds samples across calls, so a hole must mark the first BLOCK it emits
      *  after the hole, however many feed() calls that takes. DSP thread only. */
     bool chanGapPending_ = false;
+    size_t chanGapPendingN_ = 0;   ///< ★ b98: the hole's length in samples, carried the same way (Block::gapN)
     std::mutex iqMtx;
     std::condition_variable iqCv;
     std::condition_variable iqSpaceCv;          // TCP reader waits here when full
@@ -11120,7 +11124,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::mutex                                    qm;
         std::condition_variable                       qcv;
         // ★ The block AND which block it was — the phase correction is meaningless without it.
-        struct Block { std::vector<cf32> bins; long long index; bool gap = false; bool gainGuard = false; };
+        struct Block { std::vector<cf32> bins; long long index; bool gap = false; bool gainGuard = false; size_t gapN = 0; };
         std::deque<std::shared_ptr<const Block>> q;
         std::atomic<bool>                             run{true};
         std::atomic<uint64_t>                         dropped{0};
@@ -11888,6 +11892,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             timespec c0{}, c1{};
             clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c0);
             if (blk->gainGuard) { std::lock_guard<std::mutex> gl(c->mtx); if (c->rx) c->rx->noteGainStep(0.1); }
+            /* ★★ b98 A LISTENER'S PICTURE DECODER gets the hole back as silence of its length (DecoderHost::bridgeHole): the
+             *  radio side's (blk->gapN) plus the blocks this listener's own queue dropped, `missing` hops each — before the
+             *  block that follows it, so the silence lands where the samples were. */
+            if (hole && sampleRate > 0) {
+                // ★ a block's hop from its own size (handBlockToListeners' rule) — chan_ belongs to the DSP thread
+                const size_t nb = blk->bins.size(), hop = nb - nb / vibedsp::Channelizer::OVERLAP_DIV;
+                const double holeSec = ((double)blk->gapN + (double)missing * (double)hop) / sampleRate;
+                if (holeSec > 0) decoders_.bridgeSession(c->session, holeSec);
+            }
             feedOneClient(c, blk->bins.data(), blk->index, hole, int(std::min<long long>(missing, 1 << 20)));
             clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c1);
             c->dspNanos.fetch_add(
@@ -36395,7 +36408,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 dropOldestLocked();                       // USB: bounded by chunk count
             }
             iqQueuedSamples += v.size();
-            iqQueue.push_back(IqBuf{std::move(v), std::exchange(iqGapNext, false), false, (float)rtlPllStamp()});
+            iqQueue.push_back(IqBuf{std::move(v), std::exchange(iqGapNext, false), false, (float)rtlPllStamp(), std::exchange(iqGapNextN, (size_t)0)});
             if (iqMaxSamples == 0) noteIqLag((double)iqQueue.size() / (double)IQ_QUEUE_MAX);   // ★ V12 easing: the DSP's lag
         }
         iqCv.notify_one();
@@ -36444,7 +36457,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 }
             }
             iqQueuedSamples += v.size();
-            iqQueue.push_back(IqBuf{std::move(v), gapBefore || std::exchange(iqGapNext, false), gainStep});
+            iqQueue.push_back(IqBuf{std::move(v), gapBefore || std::exchange(iqGapNext, false), gainStep, 0.0f, std::exchange(iqGapNextN, (size_t)0)});
             if (iqMaxSamples == 0)   // ★ V12 easing: the DSP's lag
                 noteIqLag((double)iqQueuedSamples / (double)std::max<size_t>(262144, (size_t)(sampleRate > 0 ? sampleRate * 0.25 : 0)));
         }
@@ -36493,7 +36506,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 }
             }
             iqQueuedSamples += v.size();
-            iqQueue.push_back(IqBuf{std::move(v), gapBefore || std::exchange(iqGapNext, false)});
+            iqQueue.push_back(IqBuf{std::move(v), gapBefore || std::exchange(iqGapNext, false), false, 0.0f, std::exchange(iqGapNextN, (size_t)0)});
             if (iqMaxSamples == 0)   // ★ V12 easing: the DSP's lag
                 noteIqLag((double)iqQueuedSamples / (double)std::max<size_t>(262144, (size_t)(sampleRate > 0 ? sampleRate * 0.25 : 0)));
         }
@@ -36505,6 +36518,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     void dropOldestLocked() {
         if (iqQueue.empty()) return;
         size_t n = iqQueue.front().v.size();
+        const size_t holeN = n + iqQueue.front().gapN;   // ★ b98: this buffer, and the hole it already followed
         const bool lostStep = iqQueue.front().gainStep;
         iqQueuedSamples -= n;
         recycleIqLocked(std::move(iqQueue.front().v));   // ★ see iqFree_
@@ -36514,7 +36528,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         iqDroppedSamples.fetch_add(n, std::memory_order_relaxed);
         vibe::capq::noteLostSamples(vibe::capq::kCapture, n, sampleRate);   // ★★ beta98 the gallery's "lost on our side"
         // ★ Whatever is consumed next follows the hole this just made — see IqBuf.
-        if (!iqQueue.empty()) iqQueue.front().gap = true; else iqGapNext = true;
+        if (!iqQueue.empty()) { iqQueue.front().gap = true; iqQueue.front().gapN += holeN; }
+        else { iqGapNext = true; iqGapNextN += holeN; }
     }
 
     // ── DSP consumer (dedicated thread, OFF the libusb path) ────────────────
@@ -37894,7 +37909,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //       only has to be taken ONCE however many listeners there are.
             // ★ The first block out after a hole carries it — see chanGapPending_.
             const bool blockGap = std::exchange(chanGapPending_, false);
-            handBlockToListeners(cs, bins, nbins, blockGap);
+            handBlockToListeners(cs, bins, nbins, blockGap, std::exchange(chanGapPendingN_, (size_t)0));
             if (bgBlocks) {   // ★★★ b97: background decoding cuts its slices from THIS block (a copy, never a wait)
                 const long long bi = chan_->blockIndex();
                 const long long endIdx = std::min(bgInEnd, std::max(bgInStart, (bi + 1) * bgHop));
@@ -38006,7 +38021,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
 
     /** Copy this block once and post it to every listener's queue. Never blocks. */
     void handBlockToListeners(const std::vector<std::shared_ptr<ClientDsp>>& cs,
-                              const cf32* bins, int nbins, bool gap = false) {
+                              const cf32* bins, int nbins, bool gap = false, size_t gapN = 0) {
         // ★ Nothing to hand out: skip the copy entirely. The wide path still runs above (that is
         //   the point of getting here with no listeners), but copying a 32k block for an empty
         //   list every round would be pure waste on an idle server.
@@ -38015,6 +38030,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         blk->bins.assign(bins, bins + nbins);
         blk->index = chan_->blockIndex();     // ★ the phase reference travels WITH the samples
         blk->gap = gap;                       // ★ …and so does a hole upstream of it
+        blk->gapN = gapN;                     // ★ b98: …and its length, when known
         blk->gainGuard = gainStepGuard_;      // ★ …and a gain step still gliding — see smoothGainSteps
         /* ★★★ THE SLACK IS ~40 ms AT EVERY RATE, NOT FOUR BLOCKS (2026-10-07) — see
          *  vibe_listener_queue.h. Four blocks was 41 ms on an RTL and 12 ms on an RSP at 8 MS/s, where
@@ -38184,6 +38200,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 ~IqReturn() { std::lock_guard<std::mutex> lk(self->iqMtx); self->recycleIqLocked(std::move(b)); }
             } iqReturn{this, buf};
             bool gap = false, gainStepFlag = false;
+            size_t gapN = 0;   // ★ b98: the hole's length, when this queue made it (IqBuf::gapN)
             float pllStamp = 0.0f;   // ★ beta79: this buffer's R82xx tuning step (IqBuf::pllHz)
             {
                 std::unique_lock<std::mutex> lk(iqMtx);
@@ -38204,6 +38221,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (!dspRunning.load()) break;
                 buf = std::move(iqQueue.front().v);
                 gap = iqQueue.front().gap;
+                gapN = iqQueue.front().gapN;
                 gainStepFlag = iqQueue.front().gainStep;
                 pllStamp = iqQueue.front().pllHz;
                 iqQueue.pop_front();
@@ -38220,6 +38238,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 g_pipelineDisturbedAt.store(Impl::nowSecs(), std::memory_order_relaxed);
                 rx.noteInputGap();
                 chanGapPending_ = true;
+                chanGapPendingN_ += gapN;
+                // ★★ b98 THE ONE PIPELINE'S PICTURE DECODER (a shared dial, or one listener's direct chain) gets the hole back
+                //    as silence of its length, or the rest of its picture slides left by it (DecoderHost::bridgeHole).
+                if (gapN > 0 && sampleRate > 0) decoders_.bridgeShared((double)gapN / sampleRate);
             }
             // ★ The wait for the lock is measured SEPARATELY from the work done under it. Same
             //   scope as the lock_guard this replaces; unique_lock only so the acquisition can be
