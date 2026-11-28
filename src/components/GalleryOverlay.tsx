@@ -50,6 +50,9 @@ import { SnrLogText } from './SnrChip';   // ★ beta96 the day logs' kept SNRs
 import { SNR_LOG_MODE } from '../utils/snrColour';   // ★★ beta96 NAVTEX decode quality + SNR
 import { fileBodyStart, fileTextBase, navtexSnrLine, snrOfItem, snrRanges, splitOfItem, type NavtexQualityFields } from '../utils/navtexQuality';   // ★★ 2026-11-24 THE SKY PLOT (src/utils/skyPlot.ts)
 import { parseSkyPlotJson, skyPlotQuery, skySummaryFor, SKY_PLOT_WHAT, type SkyMode, type SkyPlotData } from '../utils/skyPlot';
+// ★★ beta98 WAS IT THE SIGNAL OR US? every item's SNR chip + ⚠, a picture's strip, the open item's verdict (captureQuality.ts)
+import { CAPTURE_HELP, QUALITY_FILTERS, captureOf, qualityQuery, type QualityFilter } from '../utils/captureQuality';
+import { CaptureChipInline, CaptureStrip, CaptureVerdict } from './CaptureQuality';
 
 export interface GalleryItem extends NavtexQualityFields {   // ★ beta96 NAVTEX decode quality + SNR timeline (navtexQuality.ts)
   f: string; k: string; o: string; t: number; hz: number; m: string; d: string; p: string; r: string;
@@ -62,6 +65,8 @@ export interface GalleryItem extends NavtexQualityFields {   // ★ beta96 NAVTE
   ri?: string;
   /** ★ V12 METEOR LRPT: the pass's map outline item ("geo"), or why it has none ("gw") — lrptOutline.ts outlineOfItem. */
   geo?: string; gw?: string;
+  /** ★★ beta98 the SNR + capture health record (src/utils/captureQuality.ts captureOf); absent = none. */
+  cq?: unknown;
 }
 const KINDS: { id: string; label: string }[] = [
   { id: '', label: 'ALL' }, { id: 'navtex', label: 'NAVTEX' }, { id: 'rtty', label: 'RTTY' },
@@ -152,6 +157,12 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
     setRange(id); setPage(1);
     AsyncStorage.setItem(GALLERY_RANGE_KEY, id).catch(() => {});
   };
+  /* ★★ beta98 THE QUALITY FILTERS (the web's rule): COMPLETE and the signal keys, on each item's OWN scale — views of the
+   *  server's list, drawn only when it answers "qf":true (an older server: no dead keys). For this opening only. */
+  const [qf, setQf] = useState<QualityFilter>('');
+  const [complete, setComplete] = useState(false);
+  const [qfOk, setQfOk] = useState(false);
+  const [qHelp, setQHelp] = useState(false);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
   const [items, setItems] = useState<GalleryItem[] | null>(null);
@@ -183,9 +194,10 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const load = useCallback(async () => {
     setItems(null); setNote('');
     try {
-      let r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?${galleryPageQuery(page, kind)}${radioQuery(radio)}${galleryRangeQuery(range)}`, readAuth), { cache: 'no-store' } as any);
+      let r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?${galleryPageQuery(page, kind)}${radioQuery(radio)}${galleryRangeQuery(range)}${qualityQuery(qf, complete)}`, readAuth), { cache: 'no-store' } as any);
       let j = await r.json();
       setRangeOk(r.ok && galleryKnowsRange(j || {}));
+      setQfOk(r.ok && j?.qf === true);   // ★★ beta98 (an older server ignores the params: the keys are not drawn)
       {   // ★ beta92 the radio chips: a pick no longer offered (one radio left in this kind) falls back to ALL
         const choices = logRadioChoices(j?.radios);
         setRadios(choices);
@@ -211,10 +223,10 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
         : galleryRangeFooter(j, kind, KINDS.find((k) => k.id === kind)?.label || kind.toUpperCase(), range, size));
       setRangeShown(j.since ? range : 'all');
     } catch { setItems([]); setNote(pagesRef.current > 1 ? 'That page did not load — try again, or pick another page.' : 'This server has no gallery (it may need updating).'); }
-  }, [b, kind, page, readAuth, radio, range]);
+  }, [b, kind, page, readAuth, radio, range, qf, complete]);
   // ★ Loaded on opening, a filter and a page — NOT on BACK from an item (the list under it is still there).
   useEffect(() => { if (visible && rangeLoaded) void load(); }, [visible, load, rangeLoaded]);
-  useEffect(() => { if (!visible) { setOpen(null); setPage(1); setRadio(''); } }, [visible]);
+  useEffect(() => { if (!visible) { setOpen(null); setPage(1); setRadio(''); setQf(''); setComplete(false); setQHelp(false); } }, [visible]);
 
   // ★ the NAVTEX stations row: asked once per opening, on page 1 of ALL / NAVTEX
   const [navSum, setNavSum] = useState<NavReport | null>(null);
@@ -307,6 +319,22 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
       .then((r) => (r.ok ? r.text() : null)).then((t) => { if (live && t) setOpenOutline(parseOutline(t)); }).catch(() => {});
     return () => { live = false; };
   }, [open, b, readAuth, openOl.geo]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /* ★★ beta98 the open item's record, and for a picture its drawn height (the strip beside it is exactly as tall: the box
+   *  takes the picture's OWN aspect ratio, so the picture fills it with no letterbox and the strip lines up line for line). */
+  const openQ = useMemo(() => (open ? captureOf(open) : null), [open]);
+  const [imgAR, setImgAR] = useState<number | null>(null);
+  const [imgH, setImgH] = useState(0);
+  const [capAt, setCapAt] = useState('');
+  const [panelW, setPanelW] = useState(320);
+  useEffect(() => {
+    setImgAR(null); setCapAt('');
+    if (!open || !isImage(open)) return;
+    let live = true;
+    Image.getSize(fileUrl(open), (w, h) => { if (live && w > 0 && h > 0) setImgAR(w / h); }, () => {});
+    return () => { live = false; };
+  }, [open]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const stripOn = !!open && isImage(open) && !!openQ?.strip;
+  const picAR = imgAR ?? (openOutline ? openOutline.w / openOutline.h : null);
   const show = async (it: GalleryItem) => {
     setOpen(it); setText(''); setTextOk(false);
     if (isImage(it)) return;
@@ -403,6 +431,11 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                  + galleryOriginWords(open)
                  + (open.partial ? ' · PARTIAL' : '')}
               </Text>
+              {/* ★★ beta98 WAS IT THE SIGNAL OR US? the verdict, DETAILS (figures, the SNR over time, what the colours mean) */}
+              <View onLayout={(e) => setPanelW(e.nativeEvent.layout.width)}>
+                <CaptureVerdict q={openQ} color={pt.ink.text} dim={pt.ink.textDim} keyStyle={s.key} keyText={s.keyText} width={panelW} />
+                {!!capAt && <Text style={s.meta}>{capAt}</Text>}
+              </View>
               {isTlmPass(open) && tlmPass ? (
                 <ScrollView style={s.textBox} contentContainerStyle={scrollLane}>
                   <TlmCharts pass={tlmPass} live={false} across={tlmAcross}
@@ -411,9 +444,12 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
               ) : isImage(open) ? (
                 <ScrollView style={{ flex: 1 }} contentContainerStyle={[scrollLane, { alignItems: 'center' }]} maximumZoomScale={4}>
                   {!openOl.geo && !!openOl.why && <Text style={s.meta}>{outlineWhyLine(openOl.why)}</Text>}
-                  <View style={[s.imageBox, openOutline && { aspectRatio: openOutline.w / openOutline.h }]}
-                        onLayout={(e) => setImgW(e.nativeEvent.layout.width)}>
-                    <Image source={{ uri: fileUrl(open) }} style={[s.image, openOutline && { aspectRatio: openOutline.w / openOutline.h }]} resizeMode="contain" />
+                  {/* ★★ beta98 the strip down the LEFT, as tall as the picture is drawn (the box keeps the picture's own shape) */}
+                  <View style={[{ width: '100%' }, stripOn && { paddingLeft: 11 }]}>
+                  <CaptureStrip q={stripOn ? openQ : null} height={imgH} onPick={setCapAt} />
+                  <View style={[s.imageBox, picAR ? { aspectRatio: picAR } : null]}
+                        onLayout={(e) => { setImgW(e.nativeEvent.layout.width); setImgH(e.nativeEvent.layout.height); }}>
+                    <Image source={{ uri: fileUrl(open) }} style={[s.image, picAR ? { aspectRatio: picAR } : null]} resizeMode="contain" />
                     {!!openOutline && ol.on && (
                       <Svg style={StyleSheet.absoluteFill} viewBox={`0 0 ${openOutline.w} ${openOutline.h}`} preserveAspectRatio="none" pointerEvents="none">
                         {!!openOutline.grid && <SvgPath d={openOutline.grid} stroke={OUTLINE_INK.grid} strokeWidth={1} vectorEffect="non-scaling-stroke" strokeDasharray="4 3" fill="none" />}
@@ -427,6 +463,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                         })}
                       </Svg>
                     )}
+                  </View>
                   </View>
                 </ScrollView>
               ) : (
@@ -461,6 +498,14 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                                   accessibilityLabel={openOutline && ol.on ? 'Open or save the picture with its map outline' : undefined}>
                   <Text style={s.keyText}>OPEN / SAVE</Text>
                 </TouchableOpacity>
+                {/* ★★ beta98 the picture WITH its SNR strip down the left — the server draws it (?strip=1) */}
+                {stripOn && /\.png$/i.test(open.f) && (
+                  <TouchableOpacity onPress={() => { void Linking.openURL(`${fileUrl(open)}${fileUrl(open).includes('?') ? '&' : '?'}download=1&strip=1`); }}
+                                    style={[s.key, { alignSelf: 'flex-start' }]} accessibilityRole="button"
+                                    accessibilityLabel="Open or save the picture with its SNR strip down the left">
+                    <Text style={s.keyText}>OPEN / SAVE WITH STRIP</Text>
+                  </TouchableOpacity>
+                )}
                 {!!openOutline && (
                   <TouchableOpacity onPress={ol.toggle} accessibilityRole="switch" accessibilityState={{ checked: ol.on }}
                                     accessibilityLabel={outlineKeyA11y(ol.on)}
@@ -536,6 +581,27 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   ))}
                 </View>
               )}
+              {qfOk && (
+                <View style={s.filters} accessibilityRole="toolbar" accessibilityLabel="Filter by signal quality">
+                  <TouchableOpacity onPress={() => { setComplete((v) => !v); setPage(1); }} accessibilityRole="button" accessibilityState={{ selected: complete }}
+                                    accessibilityLabel="Only items received to their end (no partial pictures or messages)"
+                                    style={[s.key, complete && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                    <Text style={[s.keyText, complete && { color: pt.ink.selected }]}>COMPLETE</Text>
+                  </TouchableOpacity>
+                  {QUALITY_FILTERS.map((f) => (
+                    <TouchableOpacity key={f.id || 'any'} onPress={() => { setQf(f.id); setPage(1); }} accessibilityRole="button"
+                                      accessibilityState={{ selected: qf === f.id }} accessibilityLabel={f.title}
+                                      style={[s.key, qf === f.id && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                      <Text style={[s.keyText, qf === f.id && { color: pt.ink.selected }]}>{f.label}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  <TouchableOpacity onPress={() => setQHelp((v) => !v)} accessibilityRole="button" accessibilityState={{ expanded: qHelp }}
+                                    accessibilityLabel="What the SNR colours and the warning sign mean" style={s.key}>
+                    <Text style={s.keyText}>{qHelp ? 'HIDE HELP' : '?'}</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+              {qfOk && qHelp && <Text style={[s.dim, { marginTop: 0, marginBottom: 6 }]}>{CAPTURE_HELP}</Text>}
               {items == null ? <ActivityIndicator style={{ marginTop: 24 }} /> : (
                 <FlatList ref={listRef} data={items} keyExtractor={(it) => it.f} contentContainerStyle={scrollLane}
                   ListFooterComponent={pages > 1 ? (
@@ -628,6 +694,8 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                       <View style={{ flex: 1 }}>
                         <Text style={s.name}>{it.title || it.k.toUpperCase()}
                           <Text style={s.tag}>{`  ${galleryOriginTag(it)}${it.partial ? ' · PARTIAL' : ''}`}</Text>
+                          {/* ★★ beta98 the SNR chip (THE chip's colours, the item's own scale) and ⚠ when capture was lost on OUR side */}
+                          <CaptureChipInline q={captureOf(it)} />
                         </Text>
                         {/* ★ only the parts an item has (an ISM day has no demodulator) — the web client's rule */}
                         <Text style={s.dim}>{[galleryWhen(it.t), (it.m || '').toUpperCase(), it.d, it.p, heardByText(it.ri, radios) || it.r, size(it.bytes),
