@@ -642,6 +642,10 @@ struct Picture {
      *  the left) — said in the PNG's own Comment, its name, and the outline's "rot". 0 = as scanned. Never turned twice:
      *  only renderPictures turns it, once, and everything after reads the turned picture. */
     int rot = 0;
+    /** ★★ beta98 the gallery's SNR strip (vibe_capture_quality.h): when each 8-line strip of the picture, TOP TO BOTTOM AS
+     *  DRAWN (turned with it), first landed — OUR capture clock, UTC seconds; NaN = never decoded (a gap: its time is
+     *  read between its neighbours'). Set on the pass's first picture only (they share the line grid). */
+    std::vector<double> stripUtc;
 };
 /** ★★★ beta96 the note a turned picture carries (PNG tEXt Comment) — what says it was turned, so nothing turns it again. */
 constexpr const char* kRotatedNote = "VibeSDR: rotated 180 degrees (northbound pass), north up";

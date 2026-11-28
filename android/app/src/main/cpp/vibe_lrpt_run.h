@@ -270,6 +270,7 @@ public:
             if (o_.rateAuto && o_.satSymbolRate && rx_->rateGroups() > 1) rx_->preferRate(o_.satSymbolRate());
             if (snrDb_ > kQuietDb) lastSignalSec_ = fedSec_;
             sumSecond();
+            markStrips_(std::isfinite(captureUtc) && captureUtc > 0 ? captureUtc : now());   // ★★ beta98 the gallery strip's clock
             // ★ beta92 THE PASS SUMMARY at LOS when there is no picture to save (the "nearly" pass — passOver below only
             //   runs for a pass that has pictures); with pictures it comes with them, just below
             if (prevInRange_ == 1 && inRange_ == 0 && !havePictures_) summary("LOS \xe2\x80\x94 the satellite has set");
@@ -383,6 +384,7 @@ private:
         if (o_.made) o_.made(*rx_);
         seenVersion_ = 0; previewVersion_ = 0; havePictures_ = false; sentRows_ = 0; previewOpen_ = false; lastFrameSec_ = fedSec_;
         wallAt_ = 0; wallStamp_ = -1; lastGeoSec_ = -1; geoStrips_ = 0; heading_ = -1; headingAsked_ = -1; dark_.clear();
+        stripSeen_.assign(kMaxStrips, 0.0);
         lastSignalSec_ = fedSec_; snrAcc_ = 0; snrN_ = 0;
         if (o_.log) o_.log("lrpt: receiver at " + std::to_string(int(rate_)) + " S/s, "
                            + (o_.rateAuto ? std::string("72k / 80k AUTO") : std::to_string(int(o_.symbolRate)) + " sym/s" + (o_.interleaved ? " (80k interleaved)" : "")));
@@ -402,6 +404,7 @@ private:
             if (o_.log) o_.log(ov.ok ? "lrpt: map outline made (" + std::to_string(ov.points) + " points)" + (ov.note.empty() ? "" : " \xe2\x80\x94 " + ov.note)
                                    : "lrpt: no map outline \xe2\x80\x94 " + ov.why);
         }
+        if (!pics.empty()) pics.front().stripUtc = stripTimes_(rot);   // ★★ beta98 the gallery's SNR strip
         if (!pics.empty() && o_.pictures) o_.pictures(pics, partial);
         havePictures_ = false;
     }
@@ -577,7 +580,7 @@ private:
     void status(const std::string& why) {
         // ★ the second's average of the demodulator's Es/N0 → (S+N)/N in dB: what the waterfall shows over its floor at
         //   the top of the signal's hump, and ≈ 0 on noise (the estimate is signed, so the average sits at 0 there)
-        if (snrN_ > 0) { const double es = snrAcc_ / snrN_; snrDb_ = 10 * std::log10(std::max(1.0, 1.0 + es)); snrAcc_ = 0; snrN_ = 0; }
+        if (snrN_ > 0) { const double es = snrAcc_ / snrN_; snrDb_ = 10 * std::log10(std::max(1.0, 1.0 + es)); snrAcc_ = 0; snrN_ = 0; readSeq_++; }
         if (!o_.json) return;
         std::string j = "{\"type\":\"lrpt_status\",\"data\":{\"on\":true";
         { char b[96]; std::snprintf(b, sizeof b, ",\"snrDb\":%.1f,\"needDb\":%.1f,\"saved\":%d,\"inRange\":%d", snrDb_, kNeedDb, saved_, inRange_); j += b; }
@@ -626,6 +629,34 @@ private:
     double wallAt_ = 0, lastGeoSec_ = -1; int32_t wallStamp_ = -1; int geoStrips_ = 0;   // ★ the map outline
     int heading_ = -1; double headingAsked_ = -1;   // ★★★ beta96 1 northbound (north up = turned), 0 southbound, −1 not known
     std::vector<int> dark_;   // ★★★ beta96 the live visible channels with no sunlight in them (preview, kDarkHi)
+    /* ★★ beta98 THE GALLERY'S SNR STRIP (vibe_capture_quality.h): when each strip of this receiver first held picture, OUR
+     *  capture clock (0 = not yet). Checked once a second over the newest 64 strips only (they land in order; a gap strip
+     *  never fills) — ≤ 64 × 3 × 196 bit tests a second. 800 doubles (6.4 KB). */
+    std::vector<double> stripSeen_ = std::vector<double>(kMaxStrips, 0.0);
+    uint64_t readSeq_ = 0;
+    void markStrips_(double utc) {
+        if (!rx_) return;
+        int s0, s1; rx_->stripRange(s0, s1);
+        for (int s = std::max(s0, s1 - 64); s < s1 && s < (int)stripSeen_.size(); s++)
+            if (s >= 0 && stripSeen_[(size_t)s] <= 0 && stripDecoded(s)) stripSeen_[(size_t)s] = utc;
+    }
+    /** The strips of the saved pictures, top to bottom as drawn: when each landed (NaN = a gap, never decoded). */
+    std::vector<double> stripTimes_(bool rot) const {
+        std::vector<double> out;
+        if (!rx_) return out;
+        int s0, s1; rx_->stripRange(s0, s1);
+        for (int s = s0; s < s1; s++) {
+            const double t = s >= 0 && s < (int)stripSeen_.size() ? stripSeen_[(size_t)s] : 0.0;
+            out.push_back(t > 0 ? t : NAN);
+        }
+        if (rot) std::reverse(out.begin(), out.end());
+        return out;
+    }
+public:
+    /** ★★ beta98 the signal reading ((S+N)/N, dB) and a count bumped each second it is new — the host's gallery tick. */
+    double readingDb() const { return snrDb_; }
+    uint64_t readingSeq() const { return readSeq_; }
+private:
 };
 
 } // namespace vibelrpt

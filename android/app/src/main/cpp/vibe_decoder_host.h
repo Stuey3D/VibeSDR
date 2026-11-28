@@ -79,6 +79,7 @@
 #include "vibe_bg_fullcpu.h"   // ★★★ beta94 nobody listening: background decoding may use the whole machine
 #include "vibe_spot_report.h"   // ★ V12 beta90: the spots to PSK Reporter / WSPRnet (owner switch, off by default)
 #include "vibe_thread.h"
+#include "vibe_capture_quality.h"   // ★ beta98 a gallery item's SNR + capture health (the tap's capture tick)
 
 #include <algorithm>
 #include <array>
@@ -290,6 +291,14 @@ struct DecoderTap {
     /** ★ Items this tap has written to the gallery so far (a picture tap counts its pictures; 0 = it does not count) —
      *  the background WEFAX VFO's hourly log line reads it ("charts saved"). */
     virtual size_t savedCount() const { return 0; }
+    /** ★★ beta98 WAS IT THE SIGNAL OR US? (vibe_capture_quality.h): before each block the host decodes — the process's
+     *  capture losses as they stand, this host's own queue losses, the block's capture time, and the SNR measured on it
+     *  when there is one (SSTV / WEFAX's tone meter, LRPT's reading). Called on the decode thread, before the block's
+     *  frames; at most ~4 a second for a decoder with no SNR of its own. */
+    virtual void capture(const capq::Tick& /*t*/) {}
+    /** ★★ beta98 LRPT: when each `rowsPerUnit`-line strip of the pass's pictures landed, top to bottom as drawn (UTC; NaN =
+     *  a gap) — handed over just before the pictures, so the tap can lay the pass's SNR and our losses down the strip. */
+    virtual void pictureTimes(const std::vector<double>& /*unitUtc*/, int /*rowsPerUnit*/) {}
 };
 using DecoderTapPtr = std::shared_ptr<DecoderTap>;
 
@@ -735,7 +744,7 @@ public:
                 const IqBlock& f = qi_.front();
                 qiFrames_ -= f.v.size();
                 if (f.slice == 0) qiMainSec_ -= (double)(f.v.size() + (size_t)f.gapN) / f.rate;
-                dropped_.fetch_add(f.v.size(), std::memory_order_relaxed);
+                dropped_.fetch_add(f.v.size(), std::memory_order_relaxed); if (f.slice == 0) noteLost_(f.v.size() + (size_t)f.gapN, f.rate);
                 iqDropped_.fetch_add(1, std::memory_order_relaxed);
                 qi_.pop_front();
             }
@@ -803,7 +812,7 @@ public:
             qc_.push_back(std::move(b));
             while (qc_.size() > 1 && qcSec_ > 2.0) {
                 qcSec_ -= (double)qc_.front().v.size() / qc_.front().rate;
-                dropped_.fetch_add(qc_.front().v.size(), std::memory_order_relaxed);
+                dropped_.fetch_add(qc_.front().v.size(), std::memory_order_relaxed); noteLost_(qc_.front().v.size(), qc_.front().rate);
                 qc_.pop_front();
             }
         }
@@ -841,7 +850,7 @@ public:
             //   audio, and 4 s is a whole WEFAX line and more than an FT8 symbol run.
             while (qFrames_ > kMaxFrames && q_.size() > 1) {
                 qFrames_ -= q_.front().size();
-                dropped_.fetch_add(q_.front().size(), std::memory_order_relaxed);
+                dropped_.fetch_add(q_.front().size(), std::memory_order_relaxed); noteLost_(q_.front().size(), 48000.0);
                 q_.pop_front();
                 qUtc_.pop_front();
             }
@@ -1201,6 +1210,7 @@ private:
         fskState_.store(-1, std::memory_order_relaxed);
         delete wefax_; wefax_ = nullptr;
         delete sstv_;  sstv_ = nullptr;
+        toneMeter_.reset();
         delete time_;  time_ = nullptr;
         if (cwIq_.exchange(false)) skimmersRunning().fetch_sub(1);
         cw_.reset();
@@ -1410,6 +1420,7 @@ private:
             cfg.autoStop   = msg.find("\"auto_stop\":true")    != std::string::npos;
             cfg.autoStart  = msg.find("\"auto_start\":true")   != std::string::npos;
             wefax_ = new WefaxDecoder(48000, cfg);
+            toneMeter_.reset(new capq::ToneMeter(capq::ToneMeter::wefax()));   // ★★ beta98 the gallery strip's SNR
             imageKind_.store(1, std::memory_order_relaxed);
             wefax_->onLine = [this](uint32_t ln, uint32_t w, const uint8_t* px) {
                 std::vector<uint8_t> m(9 + w);
@@ -1437,6 +1448,7 @@ private:
             // ★ autoSync ON — see the long note that lived in the shim's startSstv (redrawFromLuminance
             //   measures HOW FAR a correction overruns; proven on the four Essex Ham recordings).
             sstv_ = new SstvDecoder(12000, /*autoSync=*/true);
+            toneMeter_.reset(new capq::ToneMeter(capq::ToneMeter::sstv()));    // ★★ beta98 the gallery strip's SNR
             imageKind_.store(2, std::memory_order_relaxed);
             sstvDecim_ = 0; sstvAcc_ = 0.0f;
             sstv_->onImageStart = [this](int w, int h) {
@@ -1816,6 +1828,7 @@ private:
             DecoderTapPtr t = tap();
             if (!t) return;
             if (!ps.empty() && (!ps.front().geoJson.empty() || !ps.front().geoWhy.empty())) t->outline(ps.front().geoJson, ps.front().geoWhy);
+            if (!ps.empty() && !ps.front().stripUtc.empty()) t->pictureTimes(ps.front().stripUtc, 8);   // ★★ beta98 the SNR strip
             for (const auto& p : ps) t->picture(p.name, p.png, p.w, p.h, partial);
         };
         /* ★★ V12 THE MAP OUTLINE (vibe_lrpt_overlay.h): which METEOR it may be — the pick's, if this listener's dial is the
@@ -2735,7 +2748,12 @@ private:
                     if (b.gapN == 0 && b.slice == 0 && cw_ && cw_->skimmer()) cw_->feedIq(b.v.data(), (int)b.v.size(), b.rate, b.centre, b.aim);
                     if (b.gapN == 0 && b.slice == 0 && psk_ && psk_->skimmer()) psk_->feedIq(b.v.data(), (int)b.v.size(), b.rate, b.centre);
                     if (b.gapN == 0 && b.slice == 0 && rttySkim_) rttySkim_->feedIq(b.v.data(), (int)b.v.size(), b.rate, b.centre);
-                    if (b.gapN == 0 && b.slice == 0 && lrpt_) lrpt_->feedIq(b.v.data(), (int)b.v.size(), b.rate, b.centre, lrptCaptureUtc_(b.utc));   // ★★★ b96-satgrace the CAPTURE time (its clock check)
+                    if (b.gapN == 0 && b.slice == 0 && lrpt_) {
+                        lrpt_->feedIq(b.v.data(), (int)b.v.size(), b.rate, b.centre, lrptCaptureUtc_(b.utc));   // ★★★ b96-satgrace the CAPTURE time (its clock check)
+                        // ★★ beta98 the pass's reading, once a second, to the gallery's copy (the strip beside its pictures)
+                        if (lrpt_->readingSeq() != lrptReadSeq_) { lrptReadSeq_ = lrpt_->readingSeq(); capTick_(b.utc, true, true, std::pow(10.0, lrpt_->readingDb() / 10.0), 1.0); }
+                    }
+                    if (b.slice == 0) capTick_(b.utc, false);   // ★★ beta98 capture health (≤ 4 a second)
                     if (b.gapN == 0 && b.slice == 0 && orbcomm_) orbcomm_->feedIq(b.v.data(), (int)b.v.size(), b.rate, b.centre);
                     if (b.gapN == 0 && b.slice == 0 && xpdr_) xpdr_->feedIq(b.v.data(), (int)b.v.size(), b.rate, b.centre, b.utc);   // ★★★ beta97 + the capture time (the skimmer's slots)
                     if (b.gapN == 0 && b.slice == 0 && fctlm_ && fctlmIq_) fctlm_->feedIq(b.v.data(), (int)b.v.size(), b.rate, b.centre, b.aim, fctlmIqOffHz_);   // ★★★ beta94
@@ -2780,6 +2798,7 @@ private:
             const uint64_t c0 = vibeThreadCpuNs();
             decUtc_ = utc;   // ★ V12 the block's capture UTC, for a decoder on a UTC schedule (NCDXF)
             if (std::shared_ptr<vibedec::DecDump> d = dumpNow_()) dumpAudio_(*d, v.data(), (int)v.size());   // ★ VIBE_DEC_AUDIO_DUMP only
+            capTick_(utc, false);   // ★★ beta98 capture health to the gallery's taps (≤ 4 a second; SSTV / WEFAX tick per block)
             decode_(v.data(), (int)v.size());
             spots_(v.data(), (int)v.size(), utc);
             cpuNs_.fetch_add(vibeThreadCpuNs() - c0, std::memory_order_relaxed);
@@ -2819,6 +2838,7 @@ private:
             std::lock_guard<std::mutex> lk(decMtx_);
             if (!running_()) return;
             if (sstv_) {
+                toneTick_(data, count);   // ★★ beta98 the gallery's SNR + capture health, before the lines it decodes
                 // SSTV runs at 12 kHz — box-average 4 and feed.
                 std::vector<int16_t> dec; dec.reserve((size_t)count / 4 + 1);
                 for (int i = 0; i < count; i++) {
@@ -2928,6 +2948,7 @@ private:
                 mono[(size_t)i] = (int16_t)(s < -32768 ? -32768 : (s > 32767 ? 32767 : s));
             }
             if (wefax_) {
+                toneTick_(data, count);   // ★★ beta98 the gallery's SNR + capture health, before the lines it decodes
                 wefax_->process(mono.data(), count);
                 if (!env_.wefaxHourly.empty()) {
                     const auto now = std::chrono::steady_clock::now();
@@ -3190,6 +3211,42 @@ private:
     bool   qStop_ = false;
     std::thread qThread_;
     std::atomic<uint64_t> fed_{0}, dropped_{0};
+    /** ★★ beta98 this host's queue losses as TIME (µs) and how many drops — the gallery's "the decoder fell behind". */
+    std::atomic<uint64_t> lostUs_{0}, lostEv_{0};
+    void noteLost_(size_t samples, double rate) {
+        if (!samples || !(rate > 0)) return;
+        lostUs_.fetch_add((uint64_t)std::llround(samples * 1e6 / rate), std::memory_order_relaxed);
+        lostEv_.fetch_add(1, std::memory_order_relaxed);
+    }
+    /** ★★ beta98 SSTV / WEFAX's tone meter (decode thread, under decMtx_), made with the decoder. */
+    std::unique_ptr<capq::ToneMeter> toneMeter_;
+    double capTickAt_ = 0;
+    uint64_t lrptReadSeq_ = 0;
+    /** SSTV / WEFAX: the block through the tone meter, then a tick EVERY block (with the SNR when the meter has one). */
+    void toneTick_(const float* data, int count) {
+        if (!toneMeter_) return;
+        toneMeter_->feed48k(data, count);
+        double s = 0, n = 0;
+        const bool h = toneMeter_->take(s, n);
+        capTick_(decUtc_, true, h, s, n);
+    }
+    /** The capture tick to the gallery's taps. `force` = every block (a picture decoder: its lines need the loss where it
+     *  happened); otherwise at most 4 a second. Decode thread; no host lock held but decMtx_ may be. */
+    void capTick_(double utc, bool force, bool haveSnr = false, double sig = 0, double noise = 0) {
+        const double now = std::isfinite(utc) && utc > 0 ? utc : vibeUtcNow();
+        if (!force && !haveSnr && now - capTickAt_ < 0.25 && now >= capTickAt_) return;
+        capTickAt_ = now;
+        DecoderTapPtr a, b, c;
+        { std::lock_guard<std::mutex> tl(tapMtx_); a = tap_; b = spotTap_; c = cwTap_; }
+        if (!a && !b && !c) return;
+        capq::Tick t;
+        t.utc = now; t.proc = capq::snap();
+        t.hostLostSec = lostUs_.load(std::memory_order_relaxed) / 1e6; t.hostEvents = lostEv_.load(std::memory_order_relaxed);
+        t.haveSnr = haveSnr; t.sig = sig; t.noise = noise;
+        if (a) a->capture(t);
+        if (b) b->capture(t);
+        if (c) c->capture(t);
+    }
     std::atomic<uint64_t> cpuNs_{0};
     // ★ the developer capture (vibe_dec_dump.h): its own leaf lock — taken under decMtx_ (start, clear) or alone (loop_)
     std::mutex dumpMtx_;

@@ -52,6 +52,7 @@
 
 #include "vibe_station_store.h"
 #include "vibe_navtex_stations.h"
+#include "vibe_capture_quality.h"   // ★★ beta98 the record's scale edges (the quality filters)
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -178,6 +179,9 @@ struct Meta {
      *  index line as they are — navtexQualityJson(). Empty = an older build's message, or no measure: the clients show
      *  nothing for what is not there. */
     std::string qualJson;
+    /** ★★ beta98 WAS IT THE SIGNAL OR US? (vibe_capture_quality.h Quality::json): ",\"cq\":{…}" — the SNR, the strip and
+     *  OUR capture losses during the item, appended as formed. Empty = an older build's item, or nothing measured. */
+    std::string capJson;
 };
 
 // ── Who started a decoder: a listener, or the server on its own ────────────────────────────────────────────────
@@ -297,6 +301,9 @@ inline bool cardSegmentOk(const std::string& n) {
 
 class Store {
 public:
+    /* ★★ beta98 THE QUALITY FILTERS (gallery.json ?complete=1 &q=amber|green|clean) — a table row's bits beside kDead / kSlot:
+     *  from the line's "partial" and its record ("cq": the SNR on its own scale, OUR losses), so a filtered page reads nothing. */
+    static constexpr uint8_t kPartial = 4, kSnr = 8, kAmber = 16, kGreen = 32, kOurs = 64;
     static constexpr size_t   kMaxItems    = 1000000;           // ★ a BACKSTOP only (logged if hit): the SIZE governs
     static constexpr size_t   kKindFloor   = 50;                // ★ each kind keeps its newest 50 while anything else can go
     static constexpr uint64_t kRunMaxBytes = 1024 * 1024;       // ★ one RTTY run file — then a new one
@@ -642,7 +649,10 @@ public:
      *  and "radios" stays the kind's whole list — so the radio chips never vanish because one hour was quiet. A row
      *  with no time (t 0) shows only under ALL. Kept 400 days at most, as the other since= params (more = all). */
     std::string listJson(const std::string& kind, size_t limit, long offset = -1, const std::string& radio = std::string(),
-                         long sinceSec = 0) const {
+                         long sinceSec = 0, uint8_t need = 0, uint8_t none = 0) const {
+        // ★★ beta98 `need` / `none`: quality bits every listed item must have / must not have (kPartial, kAmber, kGreen, kOurs)
+        const bool qfilter = need || none;
+        auto qOk = [need, none](const Row& r) { return (r.flags & need) == need && !(r.flags & none); };
         if (sinceSec < 0 || sinceSec > 400L * 86400) sinceSec = 0;
         const int64_t cutoff = sinceSec ? nowUtc() - sinceSec : 0;
         auto inRange = [cutoff](const Row& r) { return !cutoff || (r.t && (int64_t)r.t >= cutoff); };
@@ -674,13 +684,13 @@ public:
                         if (!r.radios) ++unknown;
                         for (size_t b = 0; b < per.size(); b++) if ((r.radios >> b) & 1u) ++per[b];
                         const bool timeOk = inRange(r);
-                        if (rfilter && timeOk && (!r.radios || (r.radios & rbit))) ++inView;
+                        if (timeOk && qOk(r) && (!rfilter || !r.radios || (r.radios & rbit))) ++inView;
                         if (timeOk) ++inTime;
                     }
                     std::vector<std::pair<std::string, uint64_t>> counts;
                     for (size_t b = 0; b < per.size(); b++) counts.push_back({ c.rids[b], per[b] });
                     radios = vibe::logradio::radiosJson(counts, unknown);
-                    if (rfilter) matched = inView;
+                    if (rfilter || qfilter) matched = inView;
                     else if (cutoff) matched = inTime;
                 }
                 for (size_t k = 0; k < c.kinds.size(); k++) {
@@ -697,6 +707,7 @@ public:
                     if ((r.flags & kDead) || (want >= 0 && r.kind != want)) continue;
                     if (rfilter && r.radios && !(r.radios & rbit)) continue;   // ★ beta92 the radio filter (a view)
                     if (!inRange(r)) continue;                                  // ★ beta92 the time range (a view)
+                    if (!qOk(r)) continue;                                      // ★★ beta98 the quality filters (a view)
                     if (skip) { --skip; continue; }
                     if (!lineAt(fd, r, l)) continue;
                     const std::string f = lineStr(l, "f");
@@ -973,7 +984,7 @@ private:
             + pinText(m) + (m.level >= 0 ? ",\"lv\":" + std::to_string(m.level) : std::string())
             + (m.geo.empty() ? std::string() : ",\"geo\":\"" + jsonEsc(m.geo) + "\"")
             + (m.geoWhy.empty() ? std::string() : ",\"gw\":\"" + jsonEsc(printable(m.geoWhy, 160)) + "\"")
-            + m.qualJson
+            + m.qualJson + m.capJson
             + [&ri] { const std::string r = vibe::logradio::joinIds(vibe::logradio::splitIds(ri)); return r.empty() ? std::string() : ",\"ri\":\"" + r + "\""; }()
             + (re ? ",\"re\":" + std::to_string(re) : std::string()) + "}\n";
         return l;
@@ -985,7 +996,7 @@ private:
     }
 
     // ── the compact table ─────────────────────────────────────────────────────────────────────────────────────────
-    enum : uint8_t { kDead = 1, kSlot = 2 };
+    enum : uint8_t { kDead = 1, kSlot = 2 };   // ★★ beta98 + the public quality bits (kPartial … kOurs, above)
     /** ★ 16 bytes an item: where its CURRENT line is in index.jsonl, a hash of its name (a match is always confirmed by
      *  reading the line), its kind, its bytes. Never the line itself.
      *  ★ beta92: + `radios` — which radios heard it, as bits of THIS process's Cache::rids (never written anywhere; 0 =
@@ -1100,6 +1111,24 @@ private:
         return hit;
     }
     /** One line of the index, at `off`, into the table. */
+    /** ★★ beta98 a line's quality bits: kPartial; kSnr (+ kAmber from the amber band, + kGreen) from its record's mean on its
+     *  own scale (capq::scaleThr — the clients' snrColour edges); kOurs when OUR side lost ≥ capq::kOursBadSec. */
+    static uint8_t qualityFlags(const std::string& l) {
+        uint8_t f = l.find(",\"partial\":true") != std::string::npos ? kPartial : 0;
+        const size_t c = l.find(",\"cq\":{");
+        if (c == std::string::npos) return f;
+        const size_t e = l.find('}', c);
+        const std::string q = l.substr(c + 6, e == std::string::npos ? std::string::npos : e - c - 5);
+        double thr = 0;
+        if (q.find("\"a\":") != std::string::npos && capq::scaleThr(lineStr(q, "sm"), thr)) {
+            const double m = lineNum(q, "a") - thr;
+            f |= kSnr;
+            if (m >= 3) f |= kAmber;
+            if (m >= 6) f |= kGreen;
+        }
+        if (lineNum(q, "ls") >= capq::kOursBadSec) f |= kOurs;
+        return f;
+    }
     void ingest(const std::string& dir, uint64_t off, const std::string& l) const {
         Cache& c = cache_;
         if (l.empty() || l[0] != '{') return;
@@ -1125,7 +1154,7 @@ private:
         struct stat st{};
         if (::stat(itemPath(dir, f).c_str(), &st) != 0) { if (prev >= 0) kill((size_t)prev); return; }
         Row n; n.h = nameHash(f); n.off = (uint32_t)off; n.len = (uint16_t)l.size();
-        n.kind = kindId(k); n.flags = l.find(",\"s\":\"") == std::string::npos ? 0 : kSlot;
+        n.kind = kindId(k); n.flags = (uint8_t)((l.find(",\"s\":\"") == std::string::npos ? 0 : kSlot) | qualityFlags(l));
         n.bytes = (uint32_t)std::min<uint64_t>((uint64_t)st.st_size, 0xffffffffu);
         n.radios = radioBits(l);
         { const double t = lineNum(l, "t"); n.t = t > 0 && t < 4294967295.0 ? (uint32_t)t : 0; }   // ★ beta92 the time range
