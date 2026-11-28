@@ -14,7 +14,9 @@
  * ★ The popups' chassis, as PadGuide: PopupScrim, the card opaque with Transparency OFF, dome keys on silver / black.
  */
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
+import * as FileSystem from 'expo-file-system/legacy';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../contexts/ThemeContext';
 import { noteTouchInteraction } from './PanelNav';
@@ -22,8 +24,8 @@ import { usePopupStyles, usePopupTheme, usePopupSurface, usePopupFrame, onMetal,
          PopupKey, PopupPlate, PopupScrim, PopupWindow, POPUP_FONT, type PopupTokens } from './PopupShell';
 import { appControllers, addControllersCardListener } from '../services/appControllers';
 import { ruleText as ruleTextRaw, quickActions, suggestLayout, rowTargets, plainControlName, plainDetected, controlName, TYPE_WORDS,
-         type Action, type ControlRow, type CtlType, type Detected } from '../utils/controllers/wizard';
-import { srcLabel, type Binding } from '../utils/controllers/engine';
+         WHEN_CHOICES, type Action, type ControlRow, type CtlType, type Detected } from '../utils/controllers/wizard';
+import { srcLabel, exportProfile, exportAll, importJson, type Binding } from '../utils/controllers/engine';
 import { PRESETS, presetFor, presetProfile } from '../utils/controllers/presets';
 import { VIBESDR_DISPLAY } from '../utils/controllers/output';
 
@@ -66,6 +68,11 @@ function Card({ initialDev, onClose }: { initialDev?: string; onClose: () => voi
   const [q, setQ] = useState('');
   const [scan, setScan] = useState<boolean>(!!initialDev && !ac.engine.hasProfile(initialDev));
   const [suggest, setSuggest] = useState(false);
+  const [when, setWhen] = useState('');
+  const [macName, setMacName] = useState('');
+  const [msg, setMsg] = useState('');
+  // ★ the controls list listens to a pad's buttons while it fills ("Move every control once")
+  useEffect(() => { ac.setScanning(scan && dev ? dev : null); return () => ac.setScanning(null); }, [scan, dev, ac]);
   const undo = useRef<string[]>([]);
   const snap = () => { undo.current.push(ac.snapshot()); if (undo.current.length > 20) undo.current.shift(); };
   const w = ac.wizard;
@@ -106,12 +113,17 @@ function Card({ initialDev, onClose }: { initialDev?: string; onClose: () => voi
     // ── the wizard ──
     const box: React.ReactNode[] = [<Text key="h" style={[s.h3, { fontFamily: ff, color: amber }]}>MAP CONTROLS TO VIBESDR</Text>];
     if (w.step === 'type') {
-      box.push(<T key="t">{w.words()}</T>, <View key="k" style={s.row}>{(['button', 'encoder', 'slider'] as CtlType[]).map((ty) => <Key key={ty} label={TYPE_WORDS[ty]} onPress={() => { snap(); w.begin(ty); }} />)}</View>);
+      box.push(<T key="t">{w.words()}</T>, <View key="k" style={s.row}>{(['button', 'encoder', 'slider', 'axis'] as CtlType[]).map((ty) => <Key key={ty} label={TYPE_WORDS[ty]} onPress={() => { snap(); w.begin(ty); }} />)}</View>);
     } else if (w.step === 'assign' && w.detected) {
       const d = w.detected;
       box.push(<T key="d" style={{ color: green }}>{advanced ? d.words : plainDetected(d)}</T>,
                <T key="q" style={s.bold}>{d.type === 'slider' && !d.dir ? w.words() : 'What should it do?'}</T>);
-      const pick = (a: Action) => w.assign(a);
+      const pick = (a: Action) => w.assign(a, when || undefined);
+      if (advanced) {
+        const modes = (ac.registry.get('mode')?.options?.() ?? []).map((m) => [`mode:${m.toLowerCase()}`, `mode is ${m}`] as [string, string]);
+        box.push(<Text key="wh" style={[s.h4, { color: dim, fontFamily: ff }]}>WHEN</Text>,
+                 <View key="whk" style={s.row}>{[...WHEN_CHOICES, ...modes].map(([v, l]) => <Key key={v || 'always'} label={l} on={when === v} onPress={() => setWhen(v)} />)}</View>);
+      }
       const quick = quickActions(d, ac.registry);
       if (!more && quick.length) {
         box.push(<View key="qa" style={s.row}>{quick.map((a, i) => <Key key={i} label={a.label} onPress={() => pick(a)} />)}</View>,
@@ -194,7 +206,7 @@ function Card({ initialDev, onClose }: { initialDev?: string; onClose: () => voi
     if (advanced) {
       const prof = ac.engine.store.devices[sel];
       body.push(<Text key="mt" style={[s.sub, { color: dim, fontFamily: ff }]}>MAP BY TYPE</Text>,
-        <View key="mtk" style={s.row}>{(['button', 'encoder', 'slider'] as CtlType[]).map((ty) => <Key key={ty} label={TYPE_WORDS[ty]} onPress={() => { snap(); setMore(false); w.begin(ty); }} />)}</View>,
+        <View key="mtk" style={s.row}>{(['button', 'encoder', 'slider', 'axis'] as CtlType[]).map((ty) => <Key key={ty} label={TYPE_WORDS[ty]} onPress={() => { snap(); setMore(false); w.begin(ty); }} />)}</View>,
         <Text key="ru" style={[s.sub, { color: dim, fontFamily: ff }]}>RULES</Text>);
       (prof?.bindings ?? []).forEach((b, i) => {
         const rel = (b.enc && b.enc !== 'abs' && b.enc !== 'button') || b.src.startsWith('btn:');
@@ -217,6 +229,45 @@ function Card({ initialDev, onClose }: { initialDev?: string; onClose: () => voi
         <View key="slk" style={s.row}><Key label={prof?.outputOn ? 'ON' : 'OFF'} on={!!prof?.outputOn} onPress={() => {
           snap(); const p = ac.engine.profile(sel); p.outputOn = !p.outputOn; if (p.outputOn && !p.output) p.output = VIBESDR_DISPLAY;
           ac.engine.resetFeedback(sel); ac.engine.setProfile(sel, p); ac.startOutput(); }} /></View>,
+        <Text key="hd" style={[s.sub, { color: dim, fontFamily: ff }]}>HIDE THE ON-SCREEN CONTROLS</Text>,
+        <T key="hdt" style={{ color: dim }}>While this controller tunes and zooms, hide the controls for a clean waterfall. One touch brings them back (that touch does nothing else).</T>,
+        <View key="hdk" style={s.row}><Key label={prof?.hideControls ? 'ON' : 'OFF'} on={!!prof?.hideControls} onPress={() => {
+          snap(); const p = ac.engine.profile(sel); p.hideControls = !p.hideControls; ac.engine.setProfile(sel, p); }} /></View>,
+        <Text key="mc" style={[s.sub, { color: dim, fontFamily: ff }]}>MACROS</Text>,
+        <T key="mct" style={{ color: dim }}>One button, a whole set-up ("40 m FT8": band, mode, filter). RECORD, then use the controller's own controls in order; the macro keeps where each one ended.</T>,
+        ac.engine.recordingSteps !== null
+          ? <View key="mcr" style={s.row}><T>Recording: {ac.engine.recordingSteps} steps</T>
+              <Key label="SAVE MACRO" on onPress={() => { snap(); const steps = ac.engine.recordStop(); ac.engine.saveMacro({ id: `m${Date.now().toString(36)}`, name: macName.trim() || `Macro ${ac.engine.store.macros.length + 1}`, steps }); setMacName(''); redraw(); }} />
+              <Key label="CANCEL" onPress={() => { ac.engine.recordStop(); redraw(); }} /></View>
+          : <View key="mcn" style={s.row}>
+              <TextInput value={macName} onChangeText={setMacName} placeholder="Name (e.g. 40 m FT8)" placeholderTextColor={dim} maxLength={40}
+                         style={[s.search, { flex: 1, minWidth: 140, color: ink, borderColor: pt.ink.keyBorder, fontFamily: ff }]} />
+              <Key label="RECORD" onPress={() => {
+                const mode = ac.registry.get('mode'); const i = mode?.get?.() ?? -1; const opt = mode?.options?.()[i];
+                const hz = ac.registry.get('freq:set')?.getRaw?.();
+                ac.engine.recordStart([...(opt ? [{ target: 'mode', op: 'option' as const, option: opt }] : []), ...(hz ? [{ target: 'freq:set', op: 'raw' as const, raw: hz }] : [])]);
+                redraw(); }} /></View>,
+        ...ac.engine.store.macros.map((m) => <View key={'m' + m.id} style={s.row}><T>{m.name} — {m.steps.length} steps</T>
+          <Key label="RUN" onPress={() => { ac.engine.runMacro(m.id, Date.now()); ac.kick(); }} />
+          <Key label="DELETE" danger onPress={() => { snap(); ac.engine.deleteMacro(m.id); }} /></View>),
+        <Text key="fl" style={[s.sub, { color: dim, fontFamily: ff }]}>FILES</Text>,
+        <View key="flk" style={s.row}>
+          <Key label="SHARE THIS CONTROLLER" onPress={() => { void Share.share({ title: `VibeSDR controller: ${sel}`, message: exportProfile(ac.engine.store, sel) }).catch(() => {}); }} />
+          <Key label="SHARE ALL" onPress={() => { void Share.share({ title: 'VibeSDR controllers', message: exportAll(ac.engine.store) }).catch(() => {}); }} />
+          <Key label="IMPORT…" onPress={() => { void (async () => {
+            try {
+              const res = await DocumentPicker.getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
+              if (res.canceled || !res.assets?.length) return;
+              const r = importJson(await FileSystem.readAsStringAsync(res.assets[0].uri));
+              if (!r) { setMsg('That file is not a VibeSDR controller profile.'); return; }
+              snap();
+              if (r.kind === 'all') ac.restore(JSON.stringify({ kind: 'vibesdr-controllers', ...r.store }));
+              else { ac.engine.setProfile(sel, r.profile); for (const m of r.macros) ac.engine.saveMacro(m); }
+              ac.startOutput(); setMsg('Imported.');
+            } catch { setMsg('Could not read that file.'); }
+          })(); }} />
+        </View>,
+        ...(msg ? [<T key="msg" style={{ color: green }}>{msg}</T>] : []),
         <Text key="pr" style={[s.sub, { color: dim, fontFamily: ff }]}>PRESETS</Text>,
         <View key="prk" style={s.row}>{PRESETS.map((p) => <Key key={p.id} label={p.name} onPress={() => { snap(); ac.engine.setProfile(sel, presetProfile(p)); ac.startOutput(); }} />)}</View>,
         <View key="rs" style={s.row}><Key label="SCAN CONTROLS" onPress={() => setScan(true)} /><Key label="SUGGEST A LAYOUT" onPress={() => setSuggest(true)} />

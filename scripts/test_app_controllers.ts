@@ -90,6 +90,53 @@ function fakeKv(init: Record<string, string> = {}) {
   await ac2.ready; await sleep(20);
   ok(!!ac2.engine.store.devices['Mystery Box']?.bindings.length && f2.started() === 1, 'a new launch reads the rules back and reconnects by itself');
   ac2.stop();
+  // ── ★★ Phase 2: pads and keys learn too; learnt buttons override the default scheme for that pad only ──
+  {
+    const f3 = fakeNative(); const ac4 = createAppControllers(f3.nat, fakeKv()); await ac4.ready;
+    let tuned = 0, swaps = 0;
+    ac4.registerTargets([
+      { id: 'tune', label: 'Tune', category: 'TUNING', kind: 'step', radio: true, step: (k) => { tuned += k; } },
+      { id: 'vfo:swap', label: 'Swap', category: 'VFO', kind: 'press', press: () => { swaps++; } },
+    ]);
+    // Sloper's wheel arrives as pad buttons: START (bit 1024, index 9) right, SELECT (bit 2048, index 8) left
+    ac4.engine.setBinding('pad:Sloper', { src: 'btn:9', target: 'tune', mode: 'up' });
+    ac4.engine.setBinding('pad:Sloper', { src: 'btn:8', target: 'tune', mode: 'down' });
+    const pass = ac4.padReport({ id: 'Sloper', b: 1024 | 16 });       // START (learnt) + south (not learnt)
+    ok(tuned === 1 && pass !== null && pass.b === 16, `a learnt pad button tunes and is MASKED from the default scheme; south passes on (b=${pass?.b})`);
+    ac4.padReport({ id: 'Sloper', b: 0 });
+    const other = ac4.padReport({ id: 'Another pad', b: 1024 });
+    ok(other?.b === 1024 && tuned === 1, 'another pad: its START is still the default scheme’s');
+    let t0 = 0;
+    for (let i = 0; i < 12; i++) { ac4.padReport({ id: 'Sloper', b: 2048 }); await sleep(4); ac4.padReport({ id: 'Sloper', b: 0 }); await sleep(4); }
+    t0 = tuned;
+    ok(t0 < -13, `SELECT pressed fast tunes down faster (12 presses: ${t0 - 1} steps)`);
+    // the wizard listening: the whole report is dropped (nothing else acts)
+    ac4.wizard.begin(null);
+    ok(ac4.padReport({ id: 'Sloper', b: 16 }) === null && ac4.wizard.step === 'assign', 'while learning, the pad acts on nothing else and the press is learnt');
+    ac4.wizard.assign({ target: 'vfo:swap', label: 'Swap', category: 'VFO' });
+    ac4.padReport({ id: 'Sloper', b: 0 }); ac4.padReport({ id: 'Sloper', b: 16 });
+    ok(swaps === 1, 'IF Button 0 is pressed THEN Swap VFO');
+    // keys
+    ac4.engine.setBinding('keyboard', { src: 'key:F5', target: 'vfo:swap' });
+    ok(ac4.keyIn('F5', true, false) && swaps === 2, 'a learnt key acts and is the controller layer’s');
+    ok(!ac4.keyIn('ArrowUp', true, false), 'an unlearnt key stays the default scheme’s');
+    ok(!ac4.keyIn('F5', true, true), 'typing in a field is never taken');
+    // sticks as a tuning knob: an axis pair learnt → the default jog no longer sees those axes
+    ac4.engine.setBinding('pad:Sloper', { src: 'axes:0,1', target: 'tune', enc: 'pair', accel: false });
+    const st = ac4.padReport({ id: 'Sloper', b: 0, lx: 0.9, ly: 0.1 });
+    ok(st?.lx === 0 && st?.ly === 0, 'a learnt stick is centred for the default scheme (no double tuning)');
+    // hide hook
+    let hid = '';
+    ac4.setHideHook((d) => { hid = d; });
+    ac4.padReport({ id: 'Sloper', b: 1024 }); ac4.padReport({ id: 'Sloper', b: 0 });
+    ok(hid === 'pad:Sloper', 'a controller action tells the screen (it hides its controls if that device asks)');
+    // recording a macro from the controller's actions
+    ac4.engine.recordStart();
+    ac4.padReport({ id: 'Sloper', b: 16 }); ac4.padReport({ id: 'Sloper', b: 0 });
+    const steps = ac4.engine.recordStop();
+    ok(steps.length === 1 && steps[0].target === 'vfo:swap', 'RECORD in the app: the controller’s actions become the macro');
+    ac4.stop();
+  }
   // no native module (Expo Go / the web build of the app)
   const ac3 = createAppControllers(null, fakeKv());
   ac3.start();

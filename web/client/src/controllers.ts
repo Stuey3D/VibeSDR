@@ -88,7 +88,8 @@ const undo: string[] = [];
 let scanning: string | null = null;      // the device being scanned ("move every control once")
 let suggestFor: string | null = null;
 const offered = new Set<string>();      // devices already asked "Set it up?" this session
-let recording: { id: string; name: string; steps: { target: string; op: 'press' | 'set' | 'option' | 'raw'; v?: number; option?: string; raw?: number | string }[] } | null = null;
+/** A macro being recorded: its id and name; the steps are the engine's (engine.recordStart — page clicks AND controller actions). */
+let recording: { id: string; name: string } | null = null;
 
 // ── Store ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -513,8 +514,8 @@ function recordClick(ev: Event) {
   if (!el || el.closest('#ctlCard')) return;
   const seg = el.closest('.seg');
   const sid = seg && (seg.id || seg.closest<HTMLElement>('.mrow[id]')?.id);
-  if (sid && registry.known(`seg:${sid}`) && el.hasAttribute('data-v')) { recording.steps.push({ target: `seg:${sid}`, op: 'option', option: textOf(el) }); render(); return; }
-  if (el.id && registry.known(`dom:${el.id}`)) { recording.steps.push({ target: `dom:${el.id}`, op: 'press' }); render(); }
+  if (sid && registry.known(`seg:${sid}`) && el.hasAttribute('data-v')) { engine.recordPush({ target: `seg:${sid}`, op: 'option', option: textOf(el) }); render(); return; }
+  if (el.id && registry.known(`dom:${el.id}`)) { engine.recordPush({ target: `dom:${el.id}`, op: 'press' }); render(); }
 }
 function recordChange(ev: Event) {
   if (!recording) return;
@@ -522,8 +523,8 @@ function recordChange(ev: Event) {
   if (!el?.id || el.closest('#ctlCard')) return;
   const t = registry.known(`dom:${el.id}`);
   if (!t) return;
-  if (t.kind === 'level') recording.steps.push({ target: t.id, op: 'set', v: +(t.get?.() ?? 0).toFixed(3) });
-  else if (t.kind === 'choice' && el instanceof HTMLSelectElement) recording.steps.push({ target: t.id, op: 'option', option: el.options[el.selectedIndex]?.text });
+  if (t.kind === 'level') engine.recordPush({ target: t.id, op: 'set', v: +(t.get?.() ?? 0).toFixed(3) });
+  else if (t.kind === 'choice' && el instanceof HTMLSelectElement) engine.recordPush({ target: t.id, op: 'option', option: el.options[el.selectedIndex]?.text });
   render();
 }
 
@@ -720,7 +721,7 @@ function advancedHtml(dev: string): string {
   });
   // macros
   h.push(`<h3 class="ctlSub">MACROS</h3><p class="ctlDim">One button, a whole set-up: "40 m FT8" = band, mode, filter, decoder. Record, then press the page's own controls in order.</p>`);
-  if (recording) h.push(`<p>Recording “${esc(recording.name)}”: ${recording.steps.length} step${recording.steps.length === 1 ? '' : 's'}</p><button class="btn on" id="ctlRecStop">SAVE MACRO</button> <button class="btn" id="ctlRecCancel">CANCEL</button>`);
+  if (recording) h.push(`<p>Recording “${esc(recording.name)}”: ${engine.recordingSteps ?? 0} step${engine.recordingSteps === 1 ? '' : 's'}</p><button class="btn on" id="ctlRecStop">SAVE MACRO</button> <button class="btn" id="ctlRecCancel">CANCEL</button>`);
   else h.push(`<input id="ctlMacName" placeholder="Name (e.g. 40 m FT8)" maxlength="40"> <button class="btn" id="ctlRec">RECORD</button>`);
   for (const m of engine.store.macros) h.push(`<div class="ctlRule"><div>${esc(m.name)} — ${m.steps.length} steps</div><div class="ctlRuleKeys"><button class="btn" data-mrun="${esc(m.id)}">RUN</button><button class="btn" data-mdel="${esc(m.id)}">DELETE</button></div></div>`);
   // output
@@ -795,12 +796,13 @@ function wire(c: HTMLElement, dev: string) {
   });
   // macros
   on('#ctlRec', () => { const n = (c.querySelector('#ctlMacName') as HTMLInputElement | null)?.value.trim() || `Macro ${engine.store.macros.length + 1}`;
-    recording = { id: `m${Date.now().toString(36)}`, name: n, steps: [] };
-    // ★ the dial and the mode as they are now are the macro's first steps
-    if (R) { recording.steps.push({ target: 'mode', op: 'option', option: R.mode().toUpperCase() }, { target: 'freq:set', op: 'raw', raw: R.freq() }); }
+    recording = { id: `m${Date.now().toString(36)}`, name: n };
+    // ★ the dial and the mode as they are now are the macro's first steps; then the page's clicks and the controller's
+    //   own actions (engine.recordStart) in order
+    engine.recordStart(R ? [{ target: 'mode', op: 'option', option: R.mode().toUpperCase() }, { target: 'freq:set', op: 'raw', raw: R.freq() }] : []);
     toast('Recording: press the controls the macro should press, then SAVE MACRO'); render(); });
-  on('#ctlRecStop', () => { if (recording) { snapshot(); engine.saveMacro({ id: recording.id, name: recording.name, steps: recording.steps.map((s) => ({ ...s })) }); recording = null; render(); } });
-  on('#ctlRecCancel', () => { recording = null; render(); });
+  on('#ctlRecStop', () => { if (recording) { snapshot(); engine.saveMacro({ id: recording.id, name: recording.name, steps: engine.recordStop() }); recording = null; render(); } });
+  on('#ctlRecCancel', () => { engine.recordStop(); recording = null; render(); });
   on('[data-mrun]', (el) => { engine.runMacro(el.dataset.mrun!, performance.now()); kick(); });
   on('[data-mdel]', (el) => { snapshot(); engine.deleteMacro(el.dataset.mdel!); render(); });
   // output

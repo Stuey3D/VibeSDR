@@ -452,5 +452,24 @@ eq(guessEncoding([127, 127, 127, 127]), 'pulse', "guess a one-direction pulse CC
      'a button can be given any function (step, level, toggle, choice, press)');
 }
 
+// ── ★★ Phase 2: recording a macro from what the controls DO; hideControls kept in the profile ──
+{
+  const r = rig();
+  r.eng.setBinding('d', { src: 'cc:1:16', target: 'mode', enc: 'twos' });
+  r.eng.setBinding('d', { src: 'cc:1:7', target: 'audio:volume', enc: 'abs', takeover: 'jump' });
+  r.eng.setBinding('d', { src: 'note:1:1', target: 'vfo:swap' });
+  r.eng.recordStart([{ target: 'tune', op: 'raw', raw: 7_074_000 }]);
+  r.midi('d', 0xb0, 16, 1); r.midi('d', 0xb0, 16, 1);                 // mode → LSB
+  for (const v of [10, 40, 90]) r.midi('d', 0xb0, 7, v);              // a fader swept: ONE step, its final value
+  r.midi('d', 0x90, 1, 100);
+  const steps = r.eng.recordStop();
+  eq(steps.map((x) => `${x.target}:${x.op}:${x.option ?? x.v ?? x.raw ?? ''}`),
+     ['tune:raw:7074000', 'mode:option:LSB', 'audio:volume:set:0.709', 'vfo:swap:press:'],
+     'a recorded macro keeps where each control ENDED (the mode it chose, the fader once at its final value), in order');
+  ok(r.eng.recordingSteps === null, 'recording stops');
+  const back = importJson(JSON.stringify({ kind: 'vibesdr-controller', v: 1, profile: { bindings: [], hideControls: true, outputOn: true } }));
+  ok(back?.kind === 'profile' && back.profile.hideControls === true && back.profile.outputOn === true, 'HIDE and the screen switch travel with a profile');
+}
+
 console.log(`\n${n - fails}/${n} passed`);
 if (fails) { console.log(`${fails} FAILED`); process.exit(1); }

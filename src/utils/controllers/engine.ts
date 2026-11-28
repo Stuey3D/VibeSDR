@@ -347,10 +347,12 @@ export class CtlEngine {
         }
         acted = drive(t, { type: 'rel', d: down * m }, { ...b, mode: undefined, invert: false }, st!, now);
       });
+      if (acted) this.recordStep(t);
       return acted;
     }
     let acted = false;
     this.gated(t, () => { acted = drive(t, ev, { ...b, mode: b.mode ?? defaultMode(t) }, st!, now); });
+    if (acted) this.recordStep(t);
     if (st.repeat && ev.type === 'button') this.held.set(key, { b, dev, next: now + REPEAT_DELAY });
     return acted;
   }
@@ -388,6 +390,37 @@ export class CtlEngine {
   busy(): boolean { return this.held.size > 0 || !!this.macroRun || !!this.capture; }
 
   // ── Macros ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  // ── Recording a macro from what the controls DO (the app has no page to click; the web page records clicks too) ──
+  private rec: MacroStep[] | null = null;
+  /** Start recording: every action a rule then performs becomes a step, as its RESULT (the mode it chose, the level it
+   *  set), so playing it back lands in the same state however the controls were moved. `first` = the starting steps
+   *  (the dial and the mode as they are now). */
+  recordStart(first: MacroStep[] = []) { this.rec = first.slice(); }
+  recordStop(): MacroStep[] { const r = this.rec ?? []; this.rec = null; return r; }
+  get recordingSteps(): number | null { return this.rec ? this.rec.length : null; }
+  /** Add a step by hand (the web page's clicks on its own controls). */
+  recordPush(s: MacroStep) { this.rec?.push(s); }
+  private recordStep(t: Target) {
+    if (!this.rec || t.id.startsWith('macro:') || t.id === SHIFT_ID || t.id === LAYER_ID) return;
+    const last = this.rec[this.rec.length - 1];
+    let s: MacroStep | null = null;
+    switch (t.kind) {
+      case 'choice': { const i = t.get?.() ?? -1; const o = t.options?.()[i]; if (o !== undefined) s = { target: t.id, op: 'option', option: o }; break; }
+      case 'level': case 'toggle': { const v = t.get?.(); if (v !== undefined) s = { target: t.id, op: 'set', v: +v.toFixed(3) }; else if (t.kind === 'toggle') s = { target: t.id, op: 'press' }; break; }
+      case 'step': {
+        // ★ a tune: the dial where it ended (raw), if the target can say — never forty single steps
+        const raw = t.getRaw?.();
+        if (raw !== undefined) s = { target: t.id, op: 'raw', raw }; else s = { target: t.id, op: 'step', v: 1 };
+        break;
+      }
+      default: s = { target: t.id, op: 'press' };
+    }
+    if (!s) return;
+    // ★ the same control moved again replaces its step (a fader swept = one step, its final value)
+    if (last && last.target === s.target && last.op === s.op && s.op !== 'press' && s.op !== 'step') this.rec[this.rec.length - 1] = s;
+    else if (this.rec.length < 64) this.rec.push(s);
+  }
 
   saveMacro(m: Macro) {
     const i = this.store.macros.findIndex((x) => x.id === m.id);

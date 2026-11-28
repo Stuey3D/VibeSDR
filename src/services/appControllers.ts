@@ -84,6 +84,7 @@ export function createAppControllers(native: MidiNative | null, kv: KV, now: () 
     if (!e || !Array.isArray(e.data)) return;
     const used = engine.input({ dev: e.device, midi: e.data }, now());
     kick();
+    if (used && !engine.capture && !engine.identify) hideHook?.(e.device);
     if (!used && !engine.hasProfile(e.device) && !offered.has(e.device)) { offered.add(e.device); offerSubs.forEach((f) => f(e.device)); }
   }
 
@@ -126,6 +127,56 @@ export function createAppControllers(native: MidiNative | null, kv: KV, now: () 
     }
   }
 
+  // ── ★★ Phase 2: GAME CONTROLLERS AND KEYS learn too (hardwareKeys calls these before its own scheme) ──
+  /** The pad's buttons by POSITION (padActions PAD_BIT) → the Gamepad API's standard indices, so a profile made on
+   *  the web page (btn:9 = START) means the same button here. */
+  const PAD_INDEX: [number, number][] = [[16, 0], [32, 1], [64, 2], [128, 3], [256, 4], [512, 5], [2048, 8], [1024, 9], [1, 12], [2, 13], [4, 14], [8, 15]];
+  const padWas = new Map<string, number>();
+  /**
+   * One pad report. Learnt buttons and axes are this layer's; the rest goes on to the default scheme (PadMapper).
+   * Returns null = drop the whole report (the wizard is listening), else the report with the owned buttons masked out
+   * and the owned sticks centred.
+   */
+  function padReport<R extends { id: string; b?: number; lx?: number; ly?: number; rx?: number; ry?: number; gone?: boolean }>(r: R): R | null {
+    const dev = `pad:${r.id}`;
+    const b = r.gone ? 0 : r.b ?? 0;
+    const was = padWas.get(dev) ?? 0;
+    padWas.set(dev, b);
+    const listening = !!engine.capture || engine.identify;
+    const p = engine.store.devices[dev];
+    if (!listening && !p?.bindings.length && scanning !== dev) return r;
+    const t = now();
+    let mask = 0;
+    for (const [bit, idx] of PAD_INDEX) {
+      const src = `btn:${idx}`;
+      const d = !!(b & bit);
+      if (d !== !!(was & bit)) { const used = engine.input({ dev, button: src, down: d }, t); if (used && d && !listening) hideHook?.(dev); }
+      if (engine.owns(dev, src)) mask |= bit;
+    }
+    const axes = [r.lx ?? 0, r.ly ?? 0, r.rx ?? 0, r.ry ?? 0];
+    const bound = engine.boundAxes(dev);
+    if (listening || bound.size || scanning === dev) engine.input({ dev, axes }, t);
+    kick(); notify();
+    if (listening) return null;
+    const out = { ...r, b: b & ~mask };
+    if (bound.has(0) || bound.has(1)) { out.lx = 0; out.ly = 0; }
+    if (bound.has(2) || bound.has(3)) { out.rx = 0; out.ry = 0; }
+    return out;
+  }
+  /** A hardware key (VibeKeyWindow's DOM name). True = a learnt key or the wizard listening: the default scheme skips it. */
+  function keyIn(key: string, down: boolean, typing: boolean): boolean {
+    if (typing || !key) return false;
+    if (engine.capture && (key === 'Escape' || key === 'Backspace')) return false;   // ★ the way out of the wizard stays
+    const src = `key:${key.replace(/[^\w.,\-+=<>/\\;'\[\]`#]/g, '').slice(0, 24) || 'Unknown'}`;
+    if (!engine.owns('keyboard', src)) return false;
+    if (down) { const used = engine.input({ dev: 'keyboard', button: src, down: true }, now()); if (used && !engine.capture) hideHook?.('keyboard'); kick(); }
+    else engine.input({ dev: 'keyboard', button: src, down: false }, now());
+    notify();
+    return true;
+  }
+  let scanning: string | null = null;
+  let hideHook: ((dev: string) => void) | null = null;
+
   /** Register the screen's targets; returns the unregister. */
   function registerTargets(ts: Target[]): () => void {
     const offs = ts.map((t) => registry.register(t));
@@ -141,7 +192,11 @@ export function createAppControllers(native: MidiNative | null, kv: KV, now: () 
     get started() { return started; },
     get devices() { return devices; },
     get lastInput() { return lastInput; },
-    start, stop, startOutput, registerTargets, kick,
+    start, stop, startOutput, registerTargets, kick, padReport, keyIn,
+    /** The controls list is filling for this device ("Move every control once"): its pad inputs are listened to. */
+    setScanning(dev: string | null) { scanning = dev; },
+    /** ★ Phase 2: the receiver screen hides its controls while a controller with hideControls drives. */
+    setHideHook(f: ((dev: string) => void) | null) { hideHook = f; },
     snapshot: () => saveStoreText(engine.store),
     restore: (s: string) => { engine.store = loadStore(s); engine.host.save?.(engine.store); registry.invalidate(); notify(); },
     subscribe(f: () => void) { subs.add(f); return () => { subs.delete(f); }; },

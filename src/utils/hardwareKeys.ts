@@ -54,12 +54,13 @@ function ensureNative() {
     //   still says a keyboard is in use.
     em.addListener('VibeKeyDown', (r: any) => {
       if (r?.key) inputSource.set('keyboard');
+      if (r?.key && hwExt?.keyIn(String(r.key), true, !!r.typing)) return;
       // ★★ DIRECT NUMBER ENTRY: a digit is text for the frequency card, not an action — it goes to its own listeners
       //    (never while a field has the cursor: the native side sends a digit only when nobody is typing)
       if (keyDigit(r?.key)) { if (!r?.typing) digitListeners.forEach((f) => { try { f(r.key); } catch { /* a listener's fault */ } }); return; }
       bus.dispatch('down', r);
     }),
-    em.addListener('VibeKeyUp', (r: any) => { if (!keyDigit(r?.key)) bus.dispatch('up', r); }),
+    em.addListener('VibeKeyUp', (r: any) => { if (r?.key && hwExt?.keyIn(String(r.key), false, !!r.typing)) return; if (!keyDigit(r?.key)) bus.dispatch('up', r); }),
     em.addListener('VibePad', (r: any) => onPad(r)),
   ];
 }
@@ -81,8 +82,21 @@ function loadPadChoice(): Promise<void> {
   return AsyncStorage.getItem(PAD_PROFILE_KEY).then((v) => { if (v === 'sticks' || v === 'buttons') pad.setChosen(v); }).catch(() => {});
 }
 
+/** ★★ beta98 CONTROLLERS (src/services/appControllers.ts): learnt pad buttons / sticks and keys are taken first —
+ *  they OVERRIDE this scheme for that device only; while the learn wizard listens nothing here acts. Set by the
+ *  receiver screen (it owns the app's controller instance). */
+export interface HwExtension {
+  /** null = drop the report; else the report with the learnt buttons masked out and learnt sticks centred. */
+  padReport<R extends PadReport>(r: R): R | null;
+  /** true = a learnt key (or the wizard listening): not this scheme's. */
+  keyIn(key: string, down: boolean, typing: boolean): boolean;
+}
+let hwExt: HwExtension | null = null;
+export function setHwExtension(x: HwExtension | null) { hwExt = x; }
+
 function onPad(r: (PadReport & { typing?: boolean }) | null | undefined) {
   if (!r || typeof r.id !== 'string') return;
+  if (hwExt) { const x = hwExt.padReport(r); if (!x) return; r = x; }
   void loadPadChoice();
   padTyping = !!r.typing;
   runPad(pad.feed(r, Date.now()));
