@@ -11,7 +11,7 @@
  *   the keyboard reach them as they reach the box's other keys. */
 import {
   CONSTELLATION_HELP, CONSTELLATION_OPEN_KEY, ConstPersist, constCodeText, constFramesText, constModeText, constPixels,
-  constSnrText, constTargets, constVerdict, parseConstFrame, sparkPath, type ConstFrame, type ConstHealth,
+  constClusters, constShapeWords, constSnrText, constTargets, constVerdict, parseConstFrame, sparkPath, type ConstFrame, type ConstHealth,
 } from '../../../src/services/constellation';
 
 export const CONST_CSS = `
@@ -34,8 +34,8 @@ export const CONST_CSS = `
 :is(#satPanel,#decBox) .sat-cst .cst-t{color:var(--text-dim);overflow-wrap:anywhere}
 :is(#satPanel,#decBox) .sat-cst .cst-help{font-size:12px;color:var(--text-dim);margin-top:4px}
 :is(#satPanel,#decBox) .sat-cst .cst-help[hidden]{display:none}
-/* ★ a phone: the scatter above the words */
-@media (max-width:520px){:is(#satPanel,#decBox) .sat-cst .cst-b{grid-template-columns:minmax(0,1fr)}:is(#satPanel,#decBox) .sat-cst canvas.cst-sc{width:120px;height:120px;margin:0 auto}}
+/* ★ a phone: still side by side, smaller — the card must never push the decoder's own picture out of the box */
+@media (max-width:520px){:is(#satPanel,#decBox) .sat-cst canvas.cst-sc{width:96px;height:96px}:is(#satPanel,#decBox) .sat-cst .cst-r{font-size:11px;line-height:1.3}:is(#satPanel,#decBox) .sat-cst canvas.cst-sp{height:20px}:is(#satPanel,#decBox) .sat-cst .cst-l span{font-size:9px;padding:0 4px}}
 /* ★ in the decoder box (a hand-started METEOR / FUNcube / ORBCOMM decoder): the box's own key style, a little room */
 #decBox .sat-cst{margin:4px 6px 6px}
 `;
@@ -129,7 +129,7 @@ export class ConstellationCard {
       c.clearRect(0, 0, S, S);
       c.strokeStyle = ink.dim; c.globalAlpha = 0.35; c.lineWidth = 1;
       c.beginPath(); c.moveTo(S / 2, 0); c.lineTo(S / 2, S); c.moveTo(0, S / 2); c.lineTo(S, S / 2); c.stroke();
-      c.globalAlpha = 0.6; c.setLineDash([3, 3]);
+      c.strokeStyle = ink.text; c.globalAlpha = 0.45; c.lineWidth = 2; c.setLineDash([6, 6]);
       for (const [x, y] of constTargets(f.clusters, S)) { c.beginPath(); c.arc(x, y, S * 0.07, 0, 2 * Math.PI); c.stroke(); }
       c.setLineDash([]);
       c.fillStyle = ink.pt;
@@ -140,6 +140,11 @@ export class ConstellationCard {
         for (let i = 0; i < px.length; i += 2) c.fillRect(px[i] - r / 2, px[i + 1] - r / 2, r, r);
       }
       c.globalAlpha = 1;
+      // ★ the scatter in words for a screen reader (and its figures, which the end-to-end test reads)
+      const cs = constClusters(f.pts, f.clusters);
+      this.sc.setAttribute('aria-label', `Constellation: ${constShapeWords(f.pts, f.clusters)} (${f.clusters} expected)`);
+      this.sc.dataset.evm = cs.evm.toFixed(1); this.sc.dataset.balance = cs.balance.toFixed(2); this.sc.dataset.clusters = String(f.clusters);
+      this.sc.dataset.frames = String((Number(this.sc.dataset.frames) || 0) + 1);
     }
     // ── the sparkline ──
     const s = this.sp.getContext('2d');

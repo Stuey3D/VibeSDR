@@ -1840,6 +1840,20 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 printf '\n\033[1m── METEOR map outline in the gallery (end to end, headless) ──\033[0m\n'
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-web-lrpt-outline.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ beta98 THE CONSTELLATION CARD end to end: a synthetic METEOR clip (test-constellation --write-clip, good Es/N0 12 dB and
+#    poor −3 dB) through the real server and the built page — four tight clusters vs a smear, the lights, ~4 frames a second,
+#    the card closed = the server stops, the gallery's pass record above a picture and above a no-picture report, 390 px.
+#    ~90 s, silent (headless Edge --mute-audio --disable-audio-output).
+printf '\n\033[1m── the constellation card (end to end, headless) ──\033[0m\n'
+if [ -x "$OUT/test-constellation" ] && [ -n "${VIBESERVER_BIN:-}" ] \
+   && "$OUT/test-constellation" --write-clip "$OUT/const-good.u8" 960000 137900000 137900000 12 14 >/dev/null \
+   && "$OUT/test-constellation" --write-clip "$OUT/const-poor.u8" 960000 137900000 137900000 -3 14 >/dev/null; then
+  VIBE_CONST_GOOD="$OUT/const-good.u8" VIBE_CONST_POOR="$OUT/const-poor.u8" node --max-old-space-size=512 scripts/test-web-constellation.mjs; rc=$?
+  if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+  rm -f "$OUT/const-good.u8" "$OUT/const-poor.u8"
+else
+  echo '   not run — needs VIBESERVER_BIN and the test-constellation build'; notrun=$((notrun+1))
+fi
 printf '\n\033[1m── background decoding: the admin line (end to end) ──\033[0m\n'
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-bg-decode-admin.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi

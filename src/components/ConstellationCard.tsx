@@ -19,7 +19,7 @@ import { Canvas, Circle, DashPathEffect, Path, Points, Rect, Skia } from '@shopi
 import { DecoderKey, DECODER_FONT, useDecoderTokens } from './DecoderShell';
 import {
   CONSTELLATION_HELP, CONSTELLATION_OPEN_KEY, ConstPersist, constCodeText, constFramesText, constModeText, constPixels,
-  constSnrText, constTargets, constVerdict, constellationBus, type ConstFrame,
+  constShapeWords, constSnrText, constTargets, constVerdict, constellationBus, type ConstFrame,
 } from '../services/constellation';
 
 export interface ConstellationCardProps {
@@ -53,8 +53,8 @@ export default function ConstellationCard({ visible, onWant, big }: Constellatio
   const toggle = () => { const v = !open; setOpen(v); void AsyncStorage.setItem(CONSTELLATION_OPEN_KEY, v ? '1' : '0').catch(() => {}); };
   if (!visible) return null;
 
-  const S = big ? 160 : width < 380 ? 104 : 128;
-  const narrow = width < 360;
+  // ★ a phone: still side by side, smaller — the card must never push the decoder's own picture out of the box
+  const S = big ? 160 : width < 420 ? 88 : 128;
   const h = frame?.health ?? null;
   const verdict = h ? constVerdict(h) : open ? 'waiting for the decoder…' : '';
   return (
@@ -67,9 +67,9 @@ export default function ConstellationCard({ visible, onWant, big }: Constellatio
         <DecoderKey label="?" active={help} onPress={() => setHelp((v) => !v)} accessibilityLabel="What this shows" accessibilityState={{ expanded: help }} />
       </View>
       {open && (
-        <View style={[st.body, narrow && { flexDirection: 'column', alignItems: 'center' }]}>
+        <View style={st.body}>
           <Scatter frame={frame} persist={persist} size={S} />
-          <View style={[st.words, narrow && { alignSelf: 'stretch' }]}>
+          <View style={st.words}>
             {!!h && (
               <View style={st.lights}>
                 {h.lights.map((l) => (
@@ -82,7 +82,7 @@ export default function ConstellationCard({ visible, onWant, big }: Constellatio
               </View>
             )}
             {!!h && <Text style={[st.line, { color: tk.value }]}>{constSnrText(h)}</Text>}
-            <Spark hist={hist} need={h?.need ?? null} width={narrow ? Math.min(width - 60, 300) : 170} />
+            <Spark hist={hist} need={h?.need ?? null} width={width < 420 ? 140 : 170} />
             {!!h && !!constModeText(h) && <Text style={[st.line, { color: tk.muted }]}>{constModeText(h)}</Text>}
             {!!h && !!constCodeText(h) && <Text style={[st.line, { color: tk.muted }]}>{constCodeText(h)}</Text>}
             {!!h && <Text style={[st.line, { color: tk.muted }]}>{constFramesText(h)}</Text>}
@@ -108,7 +108,7 @@ const Scatter = React.memo(function Scatter({ frame, persist, size }: { frame: C
   const targets = constTargets(frame?.clusters ?? 4, size);
   return (
     <Canvas style={{ width: size, height: size, borderRadius: 6 }}
-            accessibilityLabel={frame ? `Constellation, ${frame.clusters} clusters expected` : 'Constellation: no points yet'}>
+            accessibilityLabel={frame ? `Constellation: ${constShapeWords(frame.pts, frame.clusters)} (${frame.clusters} expected)` : 'Constellation: no points yet'}>
       <Rect x={0} y={0} width={size} height={size} color={tk.plot} />
       <Rect x={size / 2 - 0.5} y={0} width={1} height={size} color={tk.axisFaint} />
       <Rect x={0} y={size / 2 - 0.5} width={size} height={1} color={tk.axisFaint} />
@@ -161,6 +161,6 @@ const st = StyleSheet.create({
   light: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: StyleSheet.hairlineWidth, borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   lightText: { fontFamily: DECODER_FONT, fontSize: 10, letterSpacing: 0.5 },
-  line: { fontFamily: DECODER_FONT, fontSize: 12, lineHeight: 16, fontVariant: ['tabular-nums'] },
+  line: { fontFamily: DECODER_FONT, fontSize: 11, lineHeight: 15, fontVariant: ['tabular-nums'] },
   help: { fontFamily: DECODER_FONT, fontSize: 12, lineHeight: 16, marginTop: 4 },
 });

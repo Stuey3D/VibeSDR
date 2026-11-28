@@ -381,7 +381,7 @@ private:
         prevSt_ = ss;
         const bool demodOk = rx_->demodLocked() || rx_->syncLocked();
         const unsigned lights = (demodOk ? 1u : 0u) | (vitLight_ == 2 ? 2u : 0u) | (rx_->syncLocked() ? 4u : 0u) | (framesThisSecond > 0 ? 8u : 0u);
-        if (rec_.empty() && rec_.startUnix() <= 0) rec_.reset(now());
+        if (rec_.empty()) rec_.setStart(now());   // ★ the record's start is its first second, not the last pass's end
         rec_.second(snrDb_, lights, framesThisSecond);
         if (std::isfinite(snrDb_)) { snrPk_ = std::isfinite(snrPk_) ? std::max(snrPk_, snrDb_) : snrDb_; snrSum_ += snrDb_; snrSecs_++; }
         // ★ a new best (by a dB) is snapshotted now — the peak snapshot is the pass's best moment, not the nearest 20 s tick

@@ -304,6 +304,8 @@ public:
 
     void reset(double unixStart) { secs_.clear(); snaps_.clear(); t0_ = unixStart; lastSnap_ = -1e9; capturing_ = false; snapEverySec = 20; }
     bool empty() const { return secs_.empty(); }
+    /** The pass's first second is here: its start (UTC) — a record is reset at the last pass's summary, long before. */
+    void setStart(double unixStart) { t0_ = unixStart; }
     int seconds() const { return int(secs_.size()); }
     double startUnix() const { return t0_; }
     /** One second: the SNR (dB, NaN none), the stage lights (bit 0 demod, 1 Viterbi, 2 sync, 3 RS — each "locked"), the

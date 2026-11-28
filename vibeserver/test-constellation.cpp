@@ -417,7 +417,7 @@ static void s7() {
 /** `--write-clip FILE RATE CENTRE SIGHZ ESN0 SECONDS`: a METEOR LRPT (72k OQPSK + differential) capture as an RTL's u8 IQ
  *  — for the web end-to-end (scripts/test-web-constellation.mjs: fake-rtl-tcp --hf FILE --hf-centre CENTRE). */
 static int writeClip(const char* path, double rate, double centre, double sigHz, double esn0, double seconds) {
-    const double periods = std::max(2.0, seconds / 1.232);
+    const double periods = std::max(2.0, seconds / 0.465);   // ★ the transmitter's "periods": ≈ 0.465 s of air each (measured)
     vibelrpt::tx::TxConfig t; t.sampleRate = rate; t.esn0Db = esn0; t.oqpsk = true; t.diff = true; t.carrierHz = sigHz - centre; t.seed = 11;
     const auto iq = vibelrpt::tx::modulate(t, vibelrpt::tx::codeBits(t, vibelrpt::tx::buildVcdus(t, int(periods))), 0.2, 0.2);
     FILE* f = std::fopen(path, "wb");

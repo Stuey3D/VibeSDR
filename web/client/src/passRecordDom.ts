@@ -32,7 +32,8 @@ export function passRecordEl(): HTMLElement {
   if (!document.getElementById('galPassCss')) { const st = document.createElement('style'); st.id = 'galPassCss'; st.textContent = CSS; document.head.appendChild(st); }
   el = document.createElement('div'); el.id = 'galPass'; el.hidden = true;
   el.setAttribute('role', 'group'); el.setAttribute('aria-label', 'The pass record: the signal each second and the symbol points');
-  document.getElementById('galImgWrap')?.before(el);
+  // ★ above the item itself: the picture, or the report of a pass with no picture
+  (document.getElementById('galQual') ?? document.getElementById('galWrap') ?? document.getElementById('galImgWrap'))?.before(el);
   return el;
 }
 /** Draw `r` into the viewer's pass-record block. */

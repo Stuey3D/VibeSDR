@@ -126,6 +126,31 @@ export function constTargets(clusters: 2 | 4, size: number): Array<[number, numb
   const h = size / 2, d = h / CONST_SPAN;
   return clusters === 4 ? [[h + d, h - d], [h - d, h - d], [h - d, h + d], [h + d, h + d]] : [[h + d, h], [h - d, h]];
 }
+/** How the points sit against the modulation's ideal — the server's clusterStats (vibe_constellation.h), here for the
+ *  card's spoken label: each point folded onto the first cluster, evm = 10·log10(|centroid|² / spread); `balance` the
+ *  smallest cluster's share × the count (1 = all equally full). */
+export function constClusters(pts: Int8Array, clusters: 2 | 4): { evm: number; balance: number } {
+  const n = pts.length >> 1;
+  if (!n) return { evm: 0, balance: 0 };
+  let sx = 0, sy = 0; const q = [0, 0, 0, 0];
+  for (let k = 0; k < n; k++) {
+    const i = pts[2 * k], v = pts[2 * k + 1];
+    sx += Math.abs(i); sy += clusters === 4 ? Math.abs(v) : (i >= 0 ? v : -v);
+    q[clusters === 4 ? (i >= 0 ? 0 : 1) + (v >= 0 ? 0 : 2) : (i >= 0 ? 0 : 1)]++;
+  }
+  const cI = sx / n, cQ = sy / n; let e = 0;
+  for (let k = 0; k < n; k++) {
+    const i = pts[2 * k], v = pts[2 * k + 1];
+    const fi = Math.abs(i), fq = clusters === 4 ? Math.abs(v) : (i >= 0 ? v : -v);
+    e += (fi - cI) ** 2 + (fq - cQ) ** 2;
+  }
+  return { evm: 10 * Math.log10(Math.max(1e-9, cI * cI + cQ * cQ) / Math.max(1e-9, e / n)), balance: (Math.min(...q.slice(0, clusters)) * clusters) / n };
+}
+/** The scatter in words (its spoken label): "four tight clusters" / "fat clusters" / "a smear". */
+export function constShapeWords(pts: Int8Array, clusters: 2 | 4): string {
+  const s = constClusters(pts, clusters), c = clusters === 4 ? 'four' : 'two';
+  return s.evm >= 8 && s.balance > 0.5 ? `${c} tight clusters` : s.evm >= 4.5 ? `${c} fat clusters` : 'a smear, no clusters';
+}
 /** The persistence: the last CONST_PERSIST frames, oldest first, each with its opacity (newest 1, oldest ≈ 0.15). */
 export class ConstPersist {
   private frames: Int8Array[] = [];
