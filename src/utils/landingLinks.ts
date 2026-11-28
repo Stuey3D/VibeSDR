@@ -55,20 +55,21 @@ export function landingButtonOn(flag: unknown, offerShows: boolean): boolean {
 }
 
 /** The published flags from a vibeserver.json / /vibeserver/radios / hwinfo answer: booleans only, absent stays absent. */
-export function landingFlagsOf(j: any): { maps?: boolean; gallery?: boolean } {
-  const out: { maps?: boolean; gallery?: boolean } = {};
+export function landingFlagsOf(j: any): { maps?: boolean; gallery?: boolean; pin?: boolean } {
+  const out: { maps?: boolean; gallery?: boolean; pin?: boolean } = {};
+  // ★★★ the WHOLE server's PIN (never a radio's own) — absent on an older server (the client asks /vibeserver/auth then)
+  if (j && typeof j.landingPin === 'boolean') out.pin = j.landingPin;
   if (j && typeof j.landingMaps === 'boolean') out.maps = j.landingMaps;
   if (j && typeof j.landingGallery === 'boolean') out.gallery = j.landingGallery;
   return out;
 }
 
 /** ★★ THE DIRECTORY'S LINKS for one listing (the web directory's viewerLinks, the app's picker row): only the server's own
- *  true (an older server sends nothing), and never on a server behind a WHOLE-SERVER PIN (Stuart 11-28: "a whole-server PIN
- *  blocks everything") — the server already sends false then; this is the belt to its braces. A per-radio PIN does not
- *  matter here: the viewers take no radio. */
-export function directoryLinksOf(e: { dirMaps?: unknown; dirGallery?: unknown; pin?: unknown; needsPin?: unknown }): { maps: boolean; gallery: boolean } {
-  const locked = e.pin === true || e.needsPin === true;
-  return { maps: !locked && e.dirMaps === true, gallery: !locked && e.dirGallery === true };
+ *  true (an older server sends nothing). ★★★ The SERVER decides the PIN rule (Stuart 11-28: a whole-server PIN blocks
+ *  everything — it sends false then; a radio's own PIN blocks only that radio — it sends true). The listing's `pin` /
+ *  the row's needsPin are NOT used: on a one-radio server they also mean that radio's own PIN, which must not hide these. */
+export function directoryLinksOf(e: { dirMaps?: unknown; dirGallery?: unknown }): { maps: boolean; gallery: boolean } {
+  return { maps: e.dirMaps === true, gallery: e.dirGallery === true };
 }
 
 /** ★ A deep link from the directory (?open=map / ?open=gallery) — which viewer to open on arrival, or ''. */

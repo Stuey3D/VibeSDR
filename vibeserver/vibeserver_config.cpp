@@ -1082,6 +1082,41 @@ bool migrateAircraftFeeds(ServerConfig& c) {
     return true;
 }
 
+/** ★★★ V12 beta98 `j` with its TOP-LEVEL array `key` emptied ("radios":[…] → "radios":[]) — string- and depth-aware, so a
+ *  machine-level read never lands inside a radio entry. Unchanged when there is no such array. */
+static std::string withoutTopArray(const std::string& j, const char* key) {
+    const std::string want = std::string("\"") + key + "\"";
+    int depth = 0;
+    auto skipStr = [&](size_t i) { for (i = i + 1; i < j.size(); i++) { if (j[i] == '\\') { i++; continue; } if (j[i] == '"') return i; } return j.size(); };
+    for (size_t i = 0; i < j.size(); i++) {
+        const char ch = j[i];
+        if (ch == '"') {
+            if (depth == 1 && j.compare(i, want.size(), want) == 0) {
+                size_t k = i + want.size();
+                while (k < j.size() && isspace((unsigned char)j[k])) k++;
+                if (k < j.size() && j[k] == ':') {
+                    k++;
+                    while (k < j.size() && isspace((unsigned char)j[k])) k++;
+                    if (k < j.size() && j[k] == '[') {
+                        int d = 0;
+                        for (size_t m = k; m < j.size(); m++) {
+                            if (j[m] == '"') { m = skipStr(m); continue; }
+                            if (j[m] == '[' || j[m] == '{') d++;
+                            else if ((j[m] == ']' || j[m] == '}') && --d == 0) return j.substr(0, k + 1) + j.substr(m);
+                        }
+                        return j;
+                    }
+                }
+            }
+            i = skipStr(i);
+            continue;
+        }
+        if (ch == '{' || ch == '[') depth++;
+        else if (ch == '}' || ch == ']') depth--;
+    }
+    return j;
+}
+
 bool fromJson(const std::string& j, ServerConfig& c, std::string& err) {
     AskedKeys asked;   // ★ for the keys to KEEP — see just before the radios are merged
     std::vector<std::string> objs;
@@ -1102,21 +1137,27 @@ bool fromJson(const std::string& j, ServerConfig& c, std::string& err) {
     // ★★ A PATCH MUST NOT HAVE AN OPINION ABOUT FIELDS IT DOES NOT MENTION. Exactly the lesson
     //    the live-persist path learned from the other side, and the same one the TUI learned:
     //    re-read, change only what you were told, write back.
+    /* ★★★ V12 beta98 THE MACHINE'S KEYS ARE READ FROM THE MACHINE'S OBJECT ONLY (Stuart 11-28, the PIN rule). The key finder
+     *  matches a key ANYWHERE in the text, so a file with no top-level "pin" read the first RADIO's "pin" as the SERVER's —
+     *  a radio's own PIN locked the whole server, its gallery, maps and directory links (and "sessionLimitMin" and the other
+     *  keys a radio entry shares did the same). The radios array is blanked first: a key the machine does not state is
+     *  absent, and absent keeps the default (no server PIN). The radios are read from `objs` below, as ever. */
+    const std::string top = haveRadios ? withoutTopArray(j, "radios") : j;
     double n = 0; bool b = false; std::string t;
-    auto S = [&](const char* k, std::string& dst) { if (getStr(j, k, t)) dst = t; };
-    auto I = [&](const char* k, int& dst)         { if (getNum(j, k, n)) dst = (int)n; };
-    auto B = [&](const char* k, bool& dst)        { if (getBool(j, k, b)) dst = b; };
+    auto S = [&](const char* k, std::string& dst) { if (getStr(top, k, t)) dst = t; };
+    auto I = [&](const char* k, int& dst)         { if (getNum(top, k, n)) dst = (int)n; };
+    auto B = [&](const char* k, bool& dst)        { if (getBool(top, k, b)) dst = b; };
     B("configured", c.configured);
     B("fullMode", c.fullMode);
-    if (getStr(j, "sharing", t)) c.sharing = (t == "public") ? Sharing::Public : Sharing::Local;
+    if (getStr(top, "sharing", t)) c.sharing = (t == "public") ? Sharing::Public : Sharing::Local;
     S("name", c.name); S("place", c.place); S("country", c.country);
     S("locator", c.locator); S("lat", c.lat); S("lon", c.lon);
     B("mdnsAdvertise", c.mdnsAdvertise); S("mdnsName", c.mdnsName);
     B("dirList", c.dirList); S("dirName", c.dirName); S("dirPublicUrl", c.dirPublicUrl);
     B("dirAlias", c.dirAlias);
-    { double d2; if (getNum(j, "dirShareSec", d2)) c.dirShareSec = (long long)d2; }
+    { double d2; if (getNum(top, "dirShareSec", d2)) c.dirShareSec = (long long)d2; }
     B("dirResume", c.dirResume);
-    { bool tr; if (getBool(j, "tunnelResume", tr)) c.tunnelResume = tr ? 1 : 0; }
+    { bool tr; if (getBool(top, "tunnelResume", tr)) c.tunnelResume = tr ? 1 : 0; }
     B("locFollow", c.locFollow);
     S("pin", c.pin); S("adminPass", c.adminPass);
     I("sessionLimitMin", c.sessionLimitMin);
@@ -1166,7 +1207,7 @@ bool fromJson(const std::string& j, ServerConfig& c, std::string& err) {
     I("uncompressed", c.uncompressed);
     I("port", c.port); B("web", c.web);
     // ★★★ beta96 b96-setupux the machine's frame rate — a sane rate or the default (a hand-edited 0 / 500 never runs)
-    { double f = 0; if (getNum(j, "fpsDefault", f)) c.fpsDefault = (f >= 1 && f <= 60) ? f : 10; }
+    { double f = 0; if (getNum(top, "fpsDefault", f)) c.fpsDefault = (f >= 1 && f <= 60) ? f : 10; }
 
     // ★★★ THE TOP-LEVEL KEYS THIS VERSION NEVER ASKED FOR, KEPT (11.0.10-4 — going back from a V12 beta must not cost
     //     the owner the settings V12 wrote). Only a document with a radios array: an old single-radio file is

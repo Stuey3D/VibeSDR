@@ -7643,6 +7643,10 @@ function closeGalleryViewer(): void {
 let landingAuthReq: Promise<boolean> | null = null;
 async function landingPinLocked(): Promise<boolean> {
   if (readAuthHeld()) return false;
+  /* ★★★ beta98 THE SERVER SAYS WHETHER ITS OWN PIN IS SET (landingPin, vibe_landing_viewers.h): a radio's own PIN — which
+   *  /vibeserver/auth also calls "required" on that radio's process (a one-radio server) — never hides the map or gallery,
+   *  they take no radio (Stuart 11-28). An older server sends nothing: its challenge decides, as before. */
+  if (landingFlags.pin === false) return false;
   const pp = pinProof();   // ★ the directory's proof for this page (its server PIN path), when it brought one
   if (pp) { setReadAuth(pp); return false; }
   landingAuthReq ??= fetchAuthChallenge(P('')).then((c) => c.required).catch(() => false);
@@ -7693,7 +7697,7 @@ async function tryViewerPin(): Promise<void> {
  *  arrives resolved in vibeserver.json (served by the front door and by every radio): landingMaps / landingGallery. false =
  *  no button, whatever the offer says; absent = an older server, the offer alone (today's behaviour). Read once each time
  *  the landing draws its viewers, never polled. */
-let landingFlags: { maps?: boolean; gallery?: boolean } = {};
+let landingFlags: { maps?: boolean; gallery?: boolean; pin?: boolean } = {};
 async function landingFlagsRead(): Promise<void> {
   try {
     const r = await fetch(readAuthUrl(P('/vibeserver.json')), { cache: 'no-store' });

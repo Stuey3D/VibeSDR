@@ -114,6 +114,21 @@ int main() {
         ServerConfig b;
         ok(fromJson(R"({"landingLinks":"everything","landingLinksWhere":"moon","radios":[]})", b, err) && b.landingLinks == "maps+gallery" && b.landingLinksWhere == "landing",
            "★★ beta98 unknown words read as the defaults", b.landingLinks + " / " + b.landingLinksWhere);
+        // ★★★ beta98 THE MACHINE'S KEYS FROM THE MACHINE'S OBJECT ONLY: a hand-written file with no top-level "pin" and a
+        //     radio that has one — the radio's PIN is the radio's, never the server's (Stuart 11-28: a radio's PIN only
+        //     blocks that radio). The same for a key a radio entry shares (sessionLimitMin).
+        ServerConfig h;
+        ok(fromJson(R"({"configured":true,"name":"Hand written","radios":[{"serial":"AAA","driver":"rtlsdr","pin":"5555","sessionLimitMin":45,"enabled":true,"configured":true}]})", h, err)
+           && h.pin.empty() && h.radios.size() == 1 && h.radios[0].pin == "5555",
+           "★★★ beta98 no top-level \"pin\": NO server PIN; the radio keeps its own", "server pin='" + h.pin + "'");
+        ok(h.sessionLimitMin == ServerConfig().sessionLimitMin, "★★★ beta98 …and a radio's sessionLimitMin is not read as the machine's",
+           std::to_string(h.sessionLimitMin));
+        ServerConfig h2;
+        ok(fromJson(R"({"pin":"1234","radios":[{"serial":"AAA","driver":"rtlsdr","pin":"5555"}]})", h2, err) && h2.pin == "1234" && h2.radios[0].pin == "5555",
+           "★★★ beta98 a top-level \"pin\" is still the server's, beside the radio's own");
+        ServerConfig h3;
+        ok(fromJson(R"({"radios":[{"serial":"AAA","driver":"rtlsdr","pin":"5555","name":"x \"pin\":\"9\" y"}],"pin":"4321"})", h3, err) && h3.pin == "4321",
+           "★★★ beta98 the server's \"pin\" written AFTER the radios (and a radio string that looks like a key) still reads right", h3.pin);
     }
 
     std::printf("\nComposing what one radio's process actually runs\n");

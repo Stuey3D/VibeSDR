@@ -46,15 +46,15 @@ async function server(tag, cfgExtra, { items = true } = {}) {
   const { feed, radioPin, door, ...cfgRest } = cfgExtra;
   // ★ an aircraft feed waiting for a BaseStation sender on a local port: something on the AIR & SEA map that is not the gallery's
   if (feed) cfgRest.aircraftFeeds = JSON.stringify([{ fmt: 'sbs', dir: 'listen', port: await freePort(), label: 'hfdl', name: 'Test feed' }]);
-  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ configured: true, name: 'Landing links test', adminPass: 'llinks-admin', pin: '', ...cfgRest,
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ configured: true, name: 'Landing links test', adminPass: 'llinks-admin', ...cfgRest,   // ★ no top-level "pin" unless a case sets one (a hand-written file)
     radios: [{ serial: 'llinks', label: 'Test radio', enabled: true, configured: true, users: 4, rate: 2048000, ...(radioPin ? { pin: radioPin } : {}) }] }));
   if (feed || door) {
     // ★ a FRONT DOOR (two radios configured, none spawned): the door owns the server-level feeds and serves the landing
     let port = 0;
     for (let i = 0; i < 20 && !port; i++) { const p = await freePort(); if (await new Promise((r) => { const s = net.createServer(); s.once('error', () => r(false)); s.listen(p + 1, '127.0.0.1', () => s.close(() => r(true))); })) port = p; }
     const c = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
-    Object.assign(c, { port, fullMode: true, radios: [{ serial: 'll-a', driver: 'rtlsdr', label: 'A', enabled: true, configured: true, users: 1 },
-                                                      { serial: 'll-b', driver: 'rtlsdr', label: 'B', enabled: true, configured: true, users: 1, ...(radioPin ? { pin: radioPin } : {}) }] });   // ★ the PIN on the second radio (not the door's primary)
+    Object.assign(c, { port, fullMode: true, radios: [{ serial: 'll-a', driver: 'rtlsdr', label: 'A', enabled: true, configured: true, users: 1, ...(radioPin ? { pin: radioPin } : {}) },   // ★ the PRIMARY radio's own PIN (beta98: it no longer locks the door)
+                                                      { serial: 'll-b', driver: 'rtlsdr', label: 'B', enabled: true, configured: true, users: 1 }] });
     fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(c));
     const env = { ...process.env, VIBESERVER_NO_RADIO_SPAWN: '1', VIBESERVER_CONFIG: path.join(dir, 'config.json'), VIBESERVER_DATA_DIR: path.join(dir, 'data'), VIBESERVER_RUNTIME_DIR: path.join(dir, 'run') };
     const srv = spawn(BIN, [], { env, stdio: ['ignore', fs.openSync(path.join(dir, 'door.log'), 'w'), 'ignore'] });
@@ -115,7 +115,8 @@ const CASES = [
   //     PIN is asked from a LAN address; this page is loopback, which is exempt). A RADIO's own PIN: everything as normal.
   ['serverpin', { landingLinks: 'maps+gallery', landingLinksWhere: 'landing+directory', pin: '4242' }, true, [true, true, false, false], 'a WHOLE-SERVER PIN: no directory links', true],
   // ★ a radio's own PIN is only that radio's on a server of several (a one-radio server's radio PIN IS the server's)
-  ['radiopin', { landingLinks: 'maps+gallery', landingLinksWhere: 'landing+directory', radioPin: '5555', door: true }, true, [true, true, true, true], 'only a RADIO has a PIN (a front door of two): links and keys as normal'],
+  ['radiopin', { landingLinks: 'maps+gallery', landingLinksWhere: 'landing+directory', radioPin: '5555', door: true }, true, [true, true, true, true], 'only the PRIMARY radio has a PIN (a front door of two, no top-level "pin"): the door, gallery, maps and links open'],
+  ['radiopin-one', { landingLinks: 'maps+gallery', landingLinksWhere: 'landing+directory', radioPin: '5555' }, true, [true, true, true, true], 'a ONE-radio server whose radio has a PIN: the map and gallery open, the radio locked'],
 ];
 
 for (const [tag, cfg, items, exp, what, flagsOnly] of CASES) {
@@ -127,6 +128,20 @@ for (const [tag, cfg, items, exp, what, flagsOnly] of CASES) {
     const want = exp.join('/');
     ok(flagsOf(vj) === want, `vibeserver.json: ${flagsOf(vj)} (want ${want})`);
     ok(flagsOf(rj) === want, `/vibeserver/radios: ${flagsOf(rj)} (want ${want})`);
+    if (tag === 'radiopin') {
+      const au = await getJson(S.port, '/vibeserver/auth');
+      ok(au && au.required === false, `the door asks no PIN (${JSON.stringify(au)})`);
+      ok(vj && vj.landingPin === false, 'landingPin false: no whole-server PIN');
+      const ra = rj && Array.isArray(rj.radios) ? rj.radios.find((r) => r.label === 'A') : null;
+      ok(!!ra && ra.pinLocked === true, `…while radio A says it is PIN-locked (${JSON.stringify(ra && { pinLocked: ra.pinLocked })})`);
+    }
+    if (tag === 'radiopin-one') {
+      const au = await getJson(S.port, '/vibeserver/auth');
+      ok(au && au.required === true, 'the radio itself still asks for its PIN (listening is locked)');
+      ok(vj && vj.landingPin === false, '…but landingPin is false: no whole-server PIN');
+      // ★ the gallery read from a LAN address (loopback is exempt) is test-web-landing-gallery D
+    }
+    if (tag === 'serverpin') ok(vj && vj.landingPin === true, 'landingPin true: the whole server has a PIN');
     if (flagsOnly) continue;
     await B.send('Page.navigate', { url: `http://127.0.0.1:${S.port}/` });
     await B.until(`document.readyState === 'complete'`, 10000);

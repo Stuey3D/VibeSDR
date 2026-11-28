@@ -55,8 +55,8 @@ async function server(tag, { items = true, pin = '', radioPin = '', door = false
     let port = 0;
     for (let i = 0; i < 20 && !port; i++) { const p = await freePort(); if (await new Promise((r) => { const s = net.createServer(); s.once('error', () => r(false)); s.listen(p + 1, '127.0.0.1', () => s.close(() => r(true))); })) port = p; }
     const c = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
-    Object.assign(c, { port, fullMode: true, radios: [{ serial: 'lgal-a', driver: 'rtlsdr', label: 'A', enabled: true, configured: true, users: 1 },
-                                                      { serial: 'lgal-b', driver: 'rtlsdr', label: 'B', enabled: true, configured: true, users: 1, ...(radioPin ? { pin: radioPin } : {}) }] });   // ★ the PIN on the second radio (not the door's primary)
+    Object.assign(c, { port, fullMode: true, radios: [{ serial: 'lgal-a', driver: 'rtlsdr', label: 'A', enabled: true, configured: true, users: 1, ...(radioPin ? { pin: radioPin } : {}) },   // ★ the PRIMARY radio's own PIN (beta98: it no longer locks the door)
+                                                      { serial: 'lgal-b', driver: 'rtlsdr', label: 'B', enabled: true, configured: true, users: 1 }] });
     fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(c));
     const env = { ...process.env, VIBESERVER_NO_RADIO_SPAWN: '1', VIBESERVER_CONFIG: path.join(dir, 'config.json'), VIBESERVER_DATA_DIR: path.join(dir, 'data'), VIBESERVER_RUNTIME_DIR: path.join(dir, 'run') };
     const srv = spawn(BIN, [], { env, stdio: ['ignore', fs.openSync(path.join(dir, 'door.log'), 'w'), 'ignore'] });

@@ -57,8 +57,10 @@ console.log('── PINs (Stuart 11-28: a whole-server PIN blocks everything; a 
   const none = landingShown('maps+gallery', 'landing+directory', true, true, true, false);
   ok(none.dirMaps && none.dirGallery, 'no server PIN: the links as the owner chose');
   ok(JSON.stringify(directoryLinksOf({ dirMaps: true, dirGallery: true })) === '{"maps":true,"gallery":true}', 'directory row: both');
-  ok(JSON.stringify(directoryLinksOf({ dirMaps: true, dirGallery: true, needsPin: true })) === '{"maps":false,"gallery":false}', 'directory row behind a whole-server PIN (the app\'s needsPin): none');
-  ok(JSON.stringify(directoryLinksOf({ dirMaps: true, dirGallery: true, pin: true })) === '{"maps":false,"gallery":false}', '…or the listing\'s pin: none');
+  ok(JSON.stringify(directoryLinksOf({ dirMaps: false, dirGallery: false })) === '{"maps":false,"gallery":false}', 'a whole-server PIN: the server says false, no links');
+  ok(JSON.stringify(directoryLinksOf({ dirMaps: true, dirGallery: true, needsPin: true, pin: true } as any)) === '{"maps":true,"gallery":true}',
+     'a one-radio server whose RADIO has a PIN (listing pin true): the server\'s true stands — the viewers take no radio');
+  ok((({ maps, gallery, pin }) => maps === true && gallery === true && pin === false)(landingFlagsOf({ landingMaps: true, landingGallery: true, landingPin: false })), 'landingPin read (the whole server\'s PIN)');
   ok(JSON.stringify(directoryLinksOf({ dirMaps: true })) === '{"maps":true,"gallery":false}', 'maps only');
   ok(JSON.stringify(directoryLinksOf({ dirMaps: 'true', dirGallery: 1 })) === '{"maps":false,"gallery":false}' && JSON.stringify(directoryLinksOf({})) === '{"maps":false,"gallery":false}',
      'an older server / non-booleans: none');

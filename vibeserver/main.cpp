@@ -4938,6 +4938,12 @@ int main(int argc, char** argv) {
         }
         frontDoorOnly = true;
         g_amFrontDoor.store(true);
+        /* ★★★ V12 beta98 THE DOOR OWNS NO RADIO, SO IT HAS NO RADIO PIN (Stuart 11-28: "a whole-server PIN blocks everything;
+         *  a radio's PIN only blocks that radio"). Its config was flattened from the PRIMARY radio's entry, which carried that
+         *  radio's own PIN into the door (setVibeServerRadioAuth above): the door then asked for it — the landing, the gallery,
+         *  the maps and the directory links all locked by one radio's PIN. Only the server's PIN guards the door; the radio's
+         *  own process still guards the radio with it. */
+        LocalSdrShim::setVibeServerRadioAuth(std::string());
         applyCommunityDoorRadios(g_serverConfig);   // ★★ beta95 the door's community.json = every radio's layers
         // ★ NOW the port is real — same deferral as the mDNS advert above.
         g_dirPort = port;

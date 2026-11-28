@@ -57,11 +57,14 @@ inline Shown shown(const Opts& o, bool galleryPublic, bool galleryHas, bool maps
     s.dirGallery = o.directory && !serverPin && s.landingGallery;
     return s;
 }
-/** `,"landingMaps":…,"landingGallery":…,"dirMaps":…,"dirGallery":…` — always all four (absent = an older server). */
-inline std::string json(const Shown& s) {
+/** `,"landingMaps":…,"landingGallery":…,"dirMaps":…,"dirGallery":…,"landingPin":…` — always all five (absent = an older
+ *  server). ★★★ landingPin = the WHOLE SERVER's PIN is set (never a radio's own): the landing hides its map and gallery
+ *  keys until it is given. A client must not infer it from /vibeserver/auth, which also answers "required" for a radio's
+ *  own PIN on that radio's process. */
+inline std::string json(const Shown& s, bool serverPin = false) {
     auto b = [](bool v) { return v ? "true" : "false"; };
     return std::string(",\"landingMaps\":") + b(s.landingMaps) + ",\"landingGallery\":" + b(s.landingGallery)
-         + ",\"dirMaps\":" + b(s.dirMaps) + ",\"dirGallery\":" + b(s.dirGallery);
+         + ",\"dirMaps\":" + b(s.dirMaps) + ",\"dirGallery\":" + b(s.dirGallery) + ",\"landingPin\":" + b(serverPin);
 }
 
 }}  // namespace vibe::landingview

@@ -2861,7 +2861,9 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <p class="why">A PIN here opens <b>this radio only</b>. The server PIN &mdash; the one set
            at first setup (at the terminal, or on a pocket box when its admin password was chosen) &mdash; opens <b>every</b>
            radio on this machine, and still does: either key works here. Leave this empty and the
-           radio simply follows the server setting.</p>
+           radio simply follows the server setting. It locks <b>listening on this radio</b> only: the landing
+           screen&rsquo;s map and gallery, and their directory links, stay open (they take no radio). Only the server PIN
+           locks those.</p>
         <label><span class="lbl">PIN for this radio</span>
           <!-- ★★★ DIGITS ONLY. It is a PIN, not a password, and the whole estate has to agree:
                the listener's PIN box is inputmode="numeric", so on a phone it shows a KEYPAD.
