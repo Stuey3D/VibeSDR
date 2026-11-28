@@ -1634,6 +1634,11 @@ if npx tsx scripts/test_web_pad_keyboard.ts; then pass=$((pass+1)); else fail=$(
 
 # ★★★ THE KEYBOARD, ONE SCHEME (Stuart, 2026-10-18): arrows/WASD move, Enter select, Backspace/Escape back, < > tune, - + zoom.
 if npx tsx scripts/test_key_actions.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ beta98 CONTROLLERS (MIDI, pad buttons / axes, keys — src/utils/controllers/): every relative-encoder style,
+#     acceleration, pick-up, the universal-remote adapters, the shared-dial gate, the learn wizard (step pair, slider
+#     range, encoder style, Sloper's separate CCs and pad buttons 7 / 9), rules, SHIFT / WHEN, macros, lights, the
+#     display protocol, presets, export / import, the suggested layout.
+if npx tsx scripts/test_controllers.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 
 # ★★ A PANEL'S HIGHLIGHT: PanelNav's movement rule, and the frequency card drawn as a grid (V12 485: the frequency box
 #    hid after the units, where no arrow went).
@@ -1641,6 +1646,9 @@ if npx tsx scripts/test_nav_move.ts; then pass=$((pass+1)); else fail=$((fail+1)
 
 # ★★★ GAME CONTROLLERS IN THE APP (V12): Stuart's two profiles onto the keyboard's own keys, HOLD START, the jog wheels.
 if npx tsx scripts/test_pad_actions.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ beta98 CONTROLLERS IN THE APP (src/services/appControllers.ts) on the shared engine, with a fake native MIDI module:
+#     Sloper's preset by name, the screen's targets, the ASK TO TUNE gate, an unknown device offered, the store, the screen.
+if npx tsx scripts/test_app_controllers.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ THE RADIO CHOOSER BY PAD (controller audit §1, 2026-10-20): its focus order, where the highlight starts, and Enter
 #     on a blocked radio moving to the box that would open it.
 if npx tsx scripts/test_radio_chooser_nav.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
@@ -2090,6 +2098,13 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 #     < > , . tune, - + = zoom; typing in the frequency field never hijacked; the old shortcuts do nothing.
 printf '\n\033[1m── the keyboard on the served page (real key events, end to end) ──\033[0m\n'
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-web-keyboard.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+
+# ★★★ beta98 CONTROLLERS on the served page (fake Web MIDI + a fake pad, this tree's web/dist, Edge muted): Sloper's Teensy
+#     with no setup, an unknown 2-wheel / 3-fader / 8-button surface usable in 3 taps, the wizard, a slider's range, pad
+#     buttons 9 / 7 tuning faster when pressed fast, the screen SysEx only when ON, Safari with no MIDI drawn. ~90 s.
+printf '\n\033[1m── controllers on the served page (fake Web MIDI + pad, end to end) ──\033[0m\n'
+VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-web-midi.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 
 # ★★★ THE CONTROLLER GUIDE (Stuart approved the prototype 2026-10-19): SELECT opens and closes it, back closes it, the

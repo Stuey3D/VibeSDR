@@ -195,6 +195,8 @@ export interface MenuSheetProps {
   onKeyHelp?: () => void;
   /** Opens the controller guide — see PadGuide.tsx (SELECT on a pad opens it too). */
   onPadGuide?: () => void;
+  /** ★★ beta98 the Controllers card: MIDI controllers, and any key / pad button learnt onto any function. */
+  onControllers?: () => void;
   onDispReset?:      () => void;
   onDispSaveServer?: () => void;
   onDispSaveGlobal?: () => void;
@@ -1312,7 +1314,7 @@ function MenuSheetBody({
   dspFilters = [], dspError = null, onServerDsp, onServerDspFilter, onServerDspParam,
   signalMode = 'snr', onSignalMode,
   displayStyle = 'amber', onDisplayStyle,
-  drumMode = 'normal', onDrumMode, onCentreVfo, vfoLocked = true, onToggleVfoLock, onHideControls, onKeyHelp, onPadGuide,
+  drumMode = 'normal', onDrumMode, onCentreVfo, vfoLocked = true, onToggleVfoLock, onHideControls, onKeyHelp, onPadGuide, onControllers,
   mediaSkip = 'step', onMediaSkip,
   onDispReset, onDispSaveServer, onDispSaveGlobal,
   hapticsEnabled = false, onHaptics, hapticsHardware = true,
@@ -1744,6 +1746,10 @@ function MenuSheetBody({
             <BtnRow>
               <Btn label="CONTROLLER GUIDE" full onPress={onPadGuide} />
             </BtnRow>
+            {/* ★★ beta98 CONTROLLERS: map a MIDI controller's wheels, knobs and buttons to anything (ControllersCard). */}
+            {onControllers && <BtnRow>
+              <Btn label="CONTROLLERS…" full onPress={onControllers} />
+            </BtnRow>}
             <BtnRow>
               <Btn label="▼ HIDE CONTROLS" full onPress={onHideControls} />
             </BtnRow>

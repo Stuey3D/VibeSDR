@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- ★ beta98: MIDI controllers are optional — a phone without the MIDI service still installs the app. -->
+  <uses-feature android:name="android.software.midi" android:required="false" />
+  <!-- ★★ Bluetooth MIDI (Stuart OK'd, 11-28): a controller PAIRED in Android's Bluetooth settings is opened with
+       MidiManager.openBluetoothDevice. Android 12+ needs BLUETOOTH_CONNECT (asked just in time by the Controllers
+       card, never at start); older Android the install-time BLUETOOTH. No BLUETOOTH_SCAN: a paired device is
+       connected, never scanned for. Bluetooth LE is optional hardware. -->
+  <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+  <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+  <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+</manifest>

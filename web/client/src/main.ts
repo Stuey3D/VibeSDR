@@ -111,6 +111,7 @@ import { parseIcomRadio, mergeIcomStatus, icomMayTune, icomFollowNote, icomModeL
 import { renderIcomPanel, icomPassband } from './icomUi';
 import { initPocketConn } from './pocketConn';
 import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput } from './gamepad';
+import { initControllers, openControllers } from './controllers';   // ★★★ beta98 MIDI / pad / key learn (controllers.ts)
 import { padListRow, padListRebuild } from './padList';
 import { initPadKeyboard, kbField } from './padKeyboard';
 import { showPadGuide } from './padGuide';
@@ -12513,6 +12514,19 @@ function aprsMapRender() {
   aprsPushT = setTimeout(() => { aprsPushT = null; pushSpotsToMap(); }, 500);
 }
 
+/** ★ A demodulator picked by the listener — the mode menu, and (beta98) a controller's Mode rule: ONE path, so a MIDI
+ *  "Mode: USB" leaves ADS-B / ISM / AIS / DAB exactly as the menu does. */
+function pickModeFromUser(m: string) {
+  if (icomR) { icomPickMode(m); return; }
+  // ★ ADS-B: leave, and spend the pick on the dial the server gives back (adsbPendingMode).
+  if (adsbOn) { adsbPendingMode = m as SDRMode; adsbSetMode(false); return; }
+  // ★ ISM likewise: the pick waits for the dial the server gives back (adsbApplyPending runs off any config)
+  if (ismOn) { adsbPendingMode = m as SDRMode; ismSetMode(false); return; }
+  // ★ AIS likewise
+  if (aisOn) { adsbPendingMode = m as SDRMode; aisSetMode(false); return; }
+  if (dabOn) dabSetMode(false); setMode(m as SDRMode, true); airbandFollowPassband(); renderFreq();
+}
+
 /** Spend a demodulator picked during ADS-B on the first config out of it (see adsbPendingMode). */
 function adsbApplyPending() {
   if (!adsbPendingMode || adsbOn || !spec) return;
@@ -12850,14 +12864,7 @@ function buildControls() {
      *  ★ Selecting FM plainly MEANS "stop doing DAB", and a picker where one entry is a toggle
      *    and the rest are a radio group is a picker that lies about what it does. */
     modeExtra:  () => icomFilRow() ?? freedvSubRow(),
-    setMode:    (m) => { if (icomR) { icomPickMode(m); return; }
-                         // ★ ADS-B: leave, and spend the pick on the dial the server gives back (adsbPendingMode).
-                         if (adsbOn) { adsbPendingMode = m as SDRMode; adsbSetMode(false); return; }
-                         // ★ ISM likewise: the pick waits for the dial the server gives back (adsbApplyPending runs off any config)
-                         if (ismOn) { adsbPendingMode = m as SDRMode; ismSetMode(false); return; }
-                         // ★ AIS likewise
-                         if (aisOn) { adsbPendingMode = m as SDRMode; aisSetMode(false); return; }
-                         if (dabOn) dabSetMode(false); setMode(m as SDRMode, true); airbandFollowPassband(); renderFreq(); },
+    setMode:    (m) => pickModeFromUser(m),
     openMenu:      () => togglePanel('menu'),
     openAudio:     () => togglePanel('audioPanel'),
     openDecoders:  () => togglePanel('decodersPanel'),
@@ -14827,7 +14834,7 @@ async function attachBookmarkLogo(row: HTMLElement, name: string, itu?: string, 
 // you can only dismiss with its own CLOSE button is a modal that traps people.
 
 const PANELS = ['menu', 'audioPanel', 'decodersPanel', 'recordingsPanel',
-                'bookmarksPanel', 'freqPanel', 'chatPanel', 'padGuide', 'galleryPanel', 'dxLogPanel'];
+                'bookmarksPanel', 'freqPanel', 'chatPanel', 'padGuide', 'galleryPanel', 'dxLogPanel', 'ctlCard'];
 
 /** `reopenChat` = a share pick abandoned this way brings the chat back (see endSharePick). Only togglePanel
  *  passes false: opening another panel is the user moving on, and the chat must not reappear beside it. */
@@ -26503,6 +26510,86 @@ function initKeyboard() {
     // ★ A pad press resumes the audio from the pad's own poll — WPE does not unlock it from the gate's synthetic click.
     activate: () => { void audio?.resume(); },
   });
+  initCtl();
+}
+
+/* ★★★ beta98 CONTROLLERS (controllers.ts) — MIDI, pad buttons / axes, keys and TV-remote keys learnt onto the receiver's
+ *  own actions and onto every control the page draws. Every tune goes through nudge() → SpectrumClient.tune (the eased,
+ *  gated path); every radio action asks dialFree() first — a locked dial is the ASK TO TUNE nudge, nothing sent. */
+let ctlInited = false;
+function initCtl() {
+  if (ctlInited) return;
+  ctlInited = true;
+  initControllers({
+    tune: (n, scale) => ctlTune(n, scale),
+    zoom: (n) => { const mv = mapShOpenView()?.v; if (mv) { mv.zoomBy(n > 0 ? 1 : -1); return; } if (spec) { spec.zoomBy(Math.pow(1.25, n)); updateViewOverlays(); } },
+    volume: () => audio?.volume ?? 0,
+    setVolume: (v) => setVolumePct(v * 100),
+    muted: () => !!audio?.muted,
+    setMuted: (on) => setMuted(on),
+    squelch: () => vsSqlOn(squelchDb) ? Math.max(0.01, Math.min(1, (squelchDb - sqlScaleMin) / Math.max(1, sqlScaleMax - sqlScaleMin))) : 0,
+    setSquelch: (v) => {
+      if (sqlAuto) setSquelchAuto(false);
+      applySquelch(v < 0.01 ? SQL_OFF : Math.round(sqlScaleMin + v * (sqlScaleMax - sqlScaleMin)));
+    },
+    modes: () => icomR ? icomR.modes.map(icomModeLabel) : offeredModes() as unknown as string[],
+    mode: () => spec?.mode ?? '',
+    setMode: (m) => pickModeFromUser(m),
+    steps: () => spec ? stepsForFreq(spec.frequency, ituRegion()) : [],
+    step: () => step,
+    setStep: (hz) => { setStep(hz); syncStep(); },
+    stepLabel: (hz) => formatStep(hz),
+    swapVfo: () => spec?.swapVfo(),
+    abOn: () => !!spec?.abOn,
+    freq: () => spec?.frequency ?? 0,
+    setFreq: (hz) => { if (spec && Number.isFinite(hz) && hz > 0) { spec.tune(clampTune(hz)); syncStep(); renderFreq(); } },
+    openFreqEntry: () => { if (spec) openFreqEntry(); },
+    openMenu: () => togglePanel('menu'),
+    dialFree: () => { if (spec?.isTuneLocked()) { nudgeAsk(); return false; } return true; },
+    isRadioEl: (el) => { try { return askShielded(el, new Event('click')); } catch { return false; } },
+    cond: (w) => w === 'map' ? !!mapShOpenView() : w === 'dab' ? dabOn : w.startsWith('mode:') ? spec?.mode === w.slice(5) : false,
+    outputState: () => {
+      const f = spec?.frequency ?? 0;
+      const k = Math.floor(f / 1000);
+      const dabLabel = dabOn && dabState ? dabState.services.find((x) => x.sid === (dabState!.mine ?? dabState!.sid))?.label : undefined;
+      return {
+        freq: Math.round(f),
+        freqText: `${Math.floor(k / 1000)}.${String(k % 1000).padStart(3, '0')}.${String(Math.round(f % 1000)).padStart(3, '0')}`,
+        freqMHz: (f / 1e6).toFixed(4),
+        mode: dabOn ? 'DAB' : (spec?.mode ?? '').toUpperCase(),
+        dbfs: lastSigDb,
+        smeter: Math.max(0, Math.min(1, (lastSigDb - METER_MIN_DBFS) / (METER_MAX_DBFS - METER_MIN_DBFS))),
+        sunits: toSUnit(lastSigDb),
+        station: (dabLabel ?? rdsPsRaw ?? '').trim(),
+        step: formatStep(step),
+        vfo: spec?.abOn ? spec.abSel : 'A',
+        muted: audio?.muted ? 1 : 0,
+      };
+    },
+    bookmarks: () => [
+      ...getBookmarks().map((b) => ({ name: b.name, frequency: b.frequency, mode: b.mode, bwLo: b.bandwidth_low, bwHi: b.bandwidth_high })),
+      ...getServerBookmarks().map((b) => ({ name: b.name, frequency: b.frequency, mode: b.mode ?? 'wfm', sid: b.sid, bwLo: b.bandwidth_low, bwHi: b.bandwidth_high })),
+    ],
+    tuneBookmark: (b) => tuneTo({ name: b.name, frequency: b.frequency, mode: b.mode, sid: b.sid,
+                                   bandwidthLow: b.bwLo ?? undefined, bandwidthHigh: b.bwHi ?? undefined } as unknown as SearchResult),
+    storeBookmark: () => { (document.getElementById('bmAdd') as HTMLButtonElement | null)?.click(); },
+    togglePanel: (id) => togglePanel(id),
+    isPanelOpen: (id) => isPanelOpen(id),
+  });
+  document.getElementById('btnCtlCard')?.addEventListener('click', () => { closePanels(false); openControllers(); });
+}
+
+/** A controller's tune: n steps of the step × scale. Normal and fast go through nudge() (the step grid, DAB blocks, ISM
+ *  and band-spots steps); FINE is a tenth of the step off the grid, as SDR Console's "Tune Fine" is. On a map, the map's
+ *  own rule first (the gamepad's tune hook). */
+function ctlTune(n: number, scale: number) {
+  if (!spec || !n) return;
+  const mv = mapShOpenView()?.v;
+  if (mv) { if (!mv.canTune) return; const lk = mv.dialLocked; if (lk.why) { mv.onDialLocked?.(lk.why); return; } }
+  if (scale >= 1 || dabOn || ismOn || bandHere() || adsbOn || aisOn) { nudge(n * step * Math.max(1, scale)); return; }
+  spec.tune(clampTune(spec.frequency + Math.round(n * step * scale)));
+  syncStep();
+  renderFreq();
 }
 
 /** ★★ TAKES ANYTHING, NOT JUST A STRING. Almost every value it now guards arrives as JSON from a

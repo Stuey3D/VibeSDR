@@ -1,0 +1,17 @@
+// ★★ beta98 VibeMidi — android.media.midi ports for the controller layer (see ../index.ts). An Expo module, autolinked
+//    from modules/ (expo-module.config.json beside package.json) — the same shape as Expo's own (expo-haptics).
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'net.vibesdr'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.vibemidi"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}

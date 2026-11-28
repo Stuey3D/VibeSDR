@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["VibeMidiModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.vibemidi.VibeMidiModule"]
+  }
+}

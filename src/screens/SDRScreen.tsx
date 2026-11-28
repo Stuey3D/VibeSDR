@@ -252,7 +252,8 @@ import { NavCard, CardKey } from '../components/NavCard';
 import { bookmarkDefaultName } from '../utils/bookmarkName';
 import { serverEditQuery, serverEditError, serverLeftOldRow, applyPersonalEdit, type BookmarkEditValue } from '../utils/bookmarkEdit';
 import { usePadField } from '../components/ControllerKeyboard';
-import { addKeyListener, SCREEN_PRIORITY, keyDirOf, openPadGuide, addSwapVfoListener, addDigitListener } from '../utils/hardwareKeys';
+import { addKeyListener, SCREEN_PRIORITY, keyDirOf, openPadGuide, addSwapVfoListener, addDigitListener, injectKey, setHwExtension } from '../utils/hardwareKeys';
+import { appControllers, openControllersCard } from '../services/appControllers';   // ★★★ beta98 MIDI controllers
 import MenuSheet, { type DspFilterDesc } from '../components/MenuSheet';
 import ServersChip from '../components/ServersChip';
 import DualServerCard from '../components/DualServerCard';
@@ -4117,6 +4118,123 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [abClient]);
   // ★★ The pad's swap — a START tap, or △ on a stick pad (padActions); does nothing while A/B is off.
   useEffect(() => { const sub = addSwapVfoListener(() => onVfoSwap()); return () => sub.remove(); }, [onVfoSwap]);
+  /* ★★★ beta98 CONTROLLERS (src/services/appControllers.ts): this screen's actions as controller targets — the same ids
+   *  as the web page's, so a profile exported there works here. Each goes through the screen's own handler (onVfoStep
+   *  asks askGate itself; the engine asks it first for every radio target too — a locked dial nudges, nothing tunes).
+   *  ★ Refs, registered once: a re-render never re-registers. Level targets (volume, squelch, NR, gains) follow in
+   *    the audio sheet's own registration (phase 2) — absent here, they are simply not offered. */
+  const ctlModesRef = useRef<{ id: string; label?: string }[] | undefined>(undefined);
+  // ★★ Phase 2: the audio / DSP / filter / gain / recording / bookmark actions too — read at call time, never captured
+  const ctlFns = useRef({ onVfoStep: (_d: -1 | 1) => {}, onZoomStep: (_d: -1 | 1) => {}, onMode: (_m: SDRMode) => {}, onVfoSwap: () => {},
+                          askGate: (): boolean => false, onMenuOpen: () => {}, onFreqOpen: () => {}, abOn: (): boolean => false,
+                          status: () => ({ frequency: 0, mode: '' as string, bwLo: 0, bwHi: 0 }),
+                          sqlNorm: (): number => -1, onSquelch: (_v: number) => {},
+                          nrMode: (): 'off' | 'nr' | 'nr2' => 'off', onNrMode: (_m: 'off' | 'nr' | 'nr2') => {},
+                          nb: (): boolean => false, onNb: (_on: boolean) => {},
+                          fmNr: (): boolean | null => null, onFmNr: (_on: boolean) => {},
+                          onFilter: (_lo: number, _hi: number) => {},
+                          gains: (): number[] => [], gain: (): number => 0, onGain: (_t: number) => {},
+                          recording: (): boolean => false, onRecord: () => {},
+                          bookmarks: (): UserBookmark[] => [], tuneTo: (_hz: number, _mode?: string, _bw?: [number, number] | null) => {},
+                          storeBookmark: () => {}, mapOpen: (): boolean => false,
+                          wf: () => ({ bright: 0, contrast: 0, auto: 5 }), setWf: (_k: 'bright' | 'contrast' | 'auto', _v: number) => {} });
+  const [ctlHideTap, setCtlHideTap] = useState(false);
+  useEffect(() => {
+    const ac = appControllers();
+    const F = ctlFns.current;
+    const reps = (n: number, f: (d: -1 | 1) => void) => { const k = Math.min(100, Math.abs(Math.round(n))); for (let i = 0; i < k; i++) f(n > 0 ? 1 : -1); };
+    const modes = () => (ctlModesRef.current ?? []).map((m) => String(m.id));
+    const off = ac.registerTargets([
+      { id: 'tune', label: 'Tune', category: 'TUNING', kind: 'step', radio: true, step: (n) => reps(n, F.onVfoStep), keywords: 'tuning frequency dial wheel' },
+      { id: 'tune:coarse', label: 'Tune fast (step × 10)', category: 'TUNING', kind: 'step', radio: true, step: (n) => reps(n * 10, F.onVfoStep), keywords: 'coarse' },
+      { id: 'zoom', label: 'Zoom', category: 'TUNING', kind: 'step', step: (n) => reps(n, F.onZoomStep), keywords: 'span waterfall' },
+      { id: 'mode', label: 'Mode', category: 'MODE', kind: 'choice', radio: true, available: () => modes().length > 0,
+        options: () => modes().map((m) => m.toUpperCase()), get: () => modes().indexOf(F.status().mode),
+        set: (i) => { const m = modes()[i]; if (m) F.onMode(m as SDRMode); }, keywords: 'demodulator am fm usb lsb cw' },
+      { id: 'vfo:swap', label: 'Swap VFO A / B', category: 'VFO', kind: 'press', available: () => F.abOn(), press: () => F.onVfoSwap(), keywords: 'split ab' },
+      { id: 'freq:entry', label: 'Type a frequency', category: 'TUNING', kind: 'press', press: () => F.onFreqOpen(), keywords: 'keypad entry' },
+      { id: 'nav:menu', label: 'Open the menu', category: 'NAVIGATION', kind: 'press', press: () => F.onMenuOpen(), keywords: 'settings' },
+      { id: 'nav:up', label: 'Highlight up', category: 'NAVIGATION', kind: 'press', press: () => injectKey('ArrowUp') },
+      { id: 'nav:down', label: 'Highlight down', category: 'NAVIGATION', kind: 'press', press: () => injectKey('ArrowDown') },
+      { id: 'nav:left', label: 'Highlight left', category: 'NAVIGATION', kind: 'press', press: () => injectKey('ArrowLeft') },
+      { id: 'nav:right', label: 'Highlight right', category: 'NAVIGATION', kind: 'press', press: () => injectKey('ArrowRight') },
+      { id: 'nav:enter', label: 'Enter (select)', category: 'NAVIGATION', kind: 'press', press: () => injectKey('Enter') },
+      { id: 'nav:back', label: 'Back (close)', category: 'NAVIGATION', kind: 'press', press: () => injectKey('Escape') },
+      // ── ★★ Phase 2: the audio sheet's controls (the same ids as the web page) ──
+      { id: 'audio:squelch', label: 'Squelch', category: 'AUDIO', kind: 'level', keywords: 'sql gate',
+        get: () => Math.max(0, F.sqlNorm()), set: (v) => F.onSquelch(v < 0.01 ? -1 : v) },
+      { id: 'noise:nrmode', label: 'Noise reduction', category: 'NOISE', kind: 'choice', radio: true, keywords: 'nr nr2 denoise',
+        options: () => ['OFF', 'NR', 'NR2'], get: () => ['off', 'nr', 'nr2'].indexOf(F.nrMode()),
+        set: (i) => { const m = (['off', 'nr', 'nr2'] as const)[i]; if (m) F.onNrMode(m); } },
+      { id: 'noise:nb', label: 'Noise blanker', category: 'NOISE', kind: 'toggle', radio: true, keywords: 'nb impulse',
+        get: () => (F.nb() ? 1 : 0), set: (v) => F.onNb(v >= 0.5) },
+      { id: 'noise:fmnr', label: 'FM noise reduction', category: 'NOISE', kind: 'toggle', radio: true, available: () => F.fmNr() !== null,
+        get: () => (F.fmNr() ? 1 : 0), set: (v) => F.onFmNr(v >= 0.5), keywords: 'nr broadcast' },
+      { id: 'filter:width', label: 'Filter width', category: 'FILTER', kind: 'step', radio: true, keywords: 'bandwidth passband if',
+        step: (n) => { const st = F.status(); const c = (st.bwLo + st.bwHi) / 2, h = (st.bwHi - st.bwLo) / 2 * Math.pow(1.1, n);
+                       if (h > 20) F.onFilter(Math.round(c - h), Math.round(c + h)); } },
+      { id: 'filter:shift', label: 'Filter shift', category: 'FILTER', kind: 'step', radio: true, keywords: 'passband tune pbt',
+        step: (n) => { const st = F.status(); F.onFilter(st.bwLo + n * 50, st.bwHi + n * 50); } },
+      // ★ the RF gain only where the radio has a gain LIST (an RTL's, as the TUNE gain row draws it) — an RSP / HF+ never
+      //   sees a control built for another radio (AGENTS.md)
+      { id: 'rx:gain', label: 'RF gain', category: 'RECEIVER', kind: 'level', radio: true, available: () => F.gains().length > 1, keywords: 'rtl tuner lna',
+        get: () => { const g = F.gains(); const i = g.indexOf(F.gain()); return g.length > 1 && i >= 0 ? i / (g.length - 1) : undefined; },
+        set: (v) => { const g = F.gains(); if (g.length > 1) F.onGain(g[Math.round(v * (g.length - 1))]); }, detents: 30 },
+      { id: 'audio:record', label: 'Record', category: 'AUDIO', kind: 'toggle', keywords: 'recording capture',
+        get: () => (F.recording() ? 1 : 0), set: (v) => { if ((v >= 0.5) !== F.recording()) F.onRecord(); } },
+      // ── ★★ Phase 2 BOOKMARKS (this server's and the global ones, as the bookmarks list shows them) ──
+      { id: 'bookmark:step', label: 'Bookmark (next / previous)', category: 'BOOKMARKS', kind: 'step', radio: true,
+        available: () => F.bookmarks().length > 0, keywords: 'memory memories station preset',
+        step: (n) => {
+          const list = F.bookmarks().slice().sort((a, b) => a.frequency - b.frequency); if (!list.length) return;
+          const f = Number(F.status().frequency);
+          let i = n > 0 ? list.findIndex((b) => b.frequency > f + 1) : (() => { let k = -1; list.forEach((b, j) => { if (b.frequency < f - 1) k = j; }); return k; })();
+          if (i < 0) i = n > 0 ? 0 : list.length - 1;
+          i = Math.max(0, Math.min(list.length - 1, i + (n > 0 ? n - 1 : n + 1)));
+          const b = list[i]; F.tuneTo(b.frequency, b.mode, b.bandwidth_low != null && b.bandwidth_high != null ? [b.bandwidth_low, b.bandwidth_high] : null);
+        } },
+      { id: 'bookmark', label: 'Bookmark', category: 'BOOKMARKS', kind: 'choice', radio: true, available: () => F.bookmarks().length > 0,
+        options: () => F.bookmarks().map((b) => b.name), get: () => F.bookmarks().findIndex((b) => Math.abs(b.frequency - Number(F.status().frequency)) < 2),
+        set: (i) => { const b = F.bookmarks()[i]; if (b) F.tuneTo(b.frequency, b.mode, null); }, keywords: 'memory recall station' },
+      ...Array.from({ length: 12 }, (_, k) => ({
+        id: `bookmark:slot${k + 1}`, get label() { const b = F.bookmarks()[k]; return `Bookmark ${k + 1}${b ? ` (${b.name})` : ''}`; },
+        category: 'BOOKMARKS', kind: 'press' as const, radio: true, available: () => F.bookmarks().length > k, keywords: `memory recall slot ${k + 1}`,
+        press: () => { const b = F.bookmarks()[k]; if (b) F.tuneTo(b.frequency, b.mode, null); } })),
+      { id: 'bookmark:store', label: 'Store a bookmark (what is playing now)', category: 'BOOKMARKS', kind: 'press', press: () => F.storeBookmark(), keywords: 'memory save add' },
+      // ── ★★ Phase 2: the waterfall's levels (the menu's DISPLAY sliders, their own ranges) — this listener's own view ──
+      { id: 'wf:bright', label: 'Waterfall brightness', category: 'WATERFALL', kind: 'level', keywords: 'levels',
+        get: () => (F.wf().bright + 20) / 40, set: (v) => F.setWf('bright', Math.round(v * 40 - 20)) },
+      { id: 'wf:contrast', label: 'Waterfall contrast', category: 'WATERFALL', kind: 'level', keywords: 'levels',
+        get: () => (F.wf().contrast + 10) / 20, set: (v) => F.setWf('contrast', Math.round(v * 20 - 10)) },
+      { id: 'wf:auto', label: 'Waterfall auto contrast', category: 'WATERFALL', kind: 'level', keywords: 'levels auto',
+        get: () => F.wf().auto / 20, set: (v) => F.setWf('auto', Math.round(v * 20)) },
+      { id: 'freq:set', label: 'Frequency (macros)', category: 'TUNING', kind: 'press', radio: true, hidden: true, press: () => {},
+        setRaw: (v) => { const hz = +v; if (hz > 0) F.tuneTo(hz); }, getRaw: () => Number(F.status().frequency) },
+    ]);
+    // ★★ Phase 2: pads and keys learn too — learnt buttons / sticks / keys are taken before the default scheme
+    setHwExtension({ padReport: (r) => ac.padReport(r), keyIn: (k, d, ty) => ac.keyIn(k, d, ty) });
+    // ★★ Phase 2 HIDE (per device, off by default): only when the device covers the deck's tuning (tune AND zoom) — the
+    //    app hides the deck whole, so it must not hide what the controller cannot do. One touch brings it back and does
+    //    nothing else (the tap layer below); the restore chevron and Back still work.
+    ac.setHideHook((dev) => {
+      const p = ac.engine.store.devices[dev];
+      if (!p?.hideControls) return;
+      const ts = new Set(p.bindings.map((b) => b.target));
+      const tunes = ['tune', 'tune:fine', 'tune:coarse', 'tune:x100'].some((t) => ts.has(t));
+      if (!tunes || !ts.has('zoom')) return;
+      setControlsHidden(true); setCtlHideTap(true);
+    });
+    ac.host.askGate = () => F.askGate();
+    ac.host.cond = (w) => (w.startsWith('mode:') ? F.status().mode === w.slice(5) : w === 'map' ? F.mapOpen() : false);
+    ac.host.outputState = () => {
+      const st = F.status();
+      const f = Number(st.frequency) || 0;
+      const k = Math.floor(f / 1000);
+      return { freq: Math.round(f), freqText: `${Math.floor(k / 1000)}.${String(k % 1000).padStart(3, '0')}.${String(Math.round(f % 1000)).padStart(3, '0')}`,
+               mode: String(st.mode).toUpperCase(), vfo: 'A' };
+    };
+    return () => { off(); setHwExtension(null); ac.setHideHook(null); ac.host.askGate = null; ac.host.cond = null; ac.host.outputState = null; };
+  }, []);
   /* ★★ Each VFO has its OWN squelch — and from round 3 its own ROW in the Audio menu (Stuart, 2026-10-27: "the 2 VFO's can
    *  they have their own squelch and auto squelch options which show in the audio menu when the 2nd VFO is active"). So
    *  the squelch slider no longer follows a switch: hwSquelch is VFO A's whichever VFO is tuned, B's is its own row. */
@@ -15647,6 +15765,21 @@ export default function SDRScreen({ route, navigation }: Props) {
   kbActions.current = { onVfoStep, onZoomStep, onZoomSweep, vfoSweepRate,
                         onMenuOpen, onStepOpen, onAudioOpen, onModeOpen,
                         onFreqOpen, openChat };
+  // ★★ beta98 the controllers' targets read these at call time (registered once, above)
+  ctlFns.current = { onVfoStep, onZoomStep, onMode, onVfoSwap, askGate, onMenuOpen, onFreqOpen,
+                     abOn: () => !!abClient()?.abInfo?.()?.on,
+                     status: () => ({ frequency: status.frequency, mode: String(status.mode), bwLo: status.bandwidthLow, bwHi: status.bandwidthHigh }),
+                     sqlNorm: () => sqlNormRef.current, onSquelch: (v) => { onSquelchDrag(v); onSquelchDragEnd(); },
+                     nrMode: () => nrMode, onNrMode, nb: () => nb, onNb,
+                     fmNr: () => (vibeFmDsp && !icom ? fmNr : null), onFmNr: (on) => askWrap(onFmNr)(on),
+                     onFilter: onFilterBoth, gains: () => hwGains, gain: () => hwGain, onGain: onHwGain,
+                     recording: () => isRecording, onRecord: toggleRecording,
+                     bookmarks: () => visibleBookmarks,
+                     tuneTo: (hz, mode, bw) => onSearchTuneRef.current?.(hz, mode ?? null, false, false, bw ?? null),
+                     storeBookmark: () => onAddBookmark(bookmarkDefaultName({ rds: liveStation.name, station: vtsMenuName, hz: status.frequency }), false),
+                     mapOpen: () => !!mapKind,
+                     wf: () => ({ bright: wfBrightness, contrast: wfContrast, auto: autoContrast }),
+                     setWf: (k, v) => { if (k === 'bright') setWfBrightness(v); else if (k === 'contrast') setWfContrast(v); else setAutoContrast(v); } };
 
   // ★ THE SCREEN'S HIGHLIGHT (ScreenNav): which control the keyboard is on. Drawn only while the keyboard is in use
   //   and nothing is open over it; a touch hides it (keyboard mode ends).
@@ -17455,6 +17588,12 @@ export default function SDRScreen({ route, navigation }: Props) {
         </TouchableOpacity>
       )}
 
+      {/* ★★ Phase 2: hidden by a CONTROLLER — the first touch anywhere only brings the controls back (a tap on the
+           waterfall must not tune); from then on touches act as ever. */}
+      {ctlHideTap && controlsHidden && (
+        <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Show the controls"
+          onPressIn={() => { setCtlHideTap(false); setControlsHidden(false); }} />
+      )}
       {/* Restore chevron when controls are hidden (full-screen waterfall) */}
       {controlsHidden && (
         <TouchableOpacity ref={screenNavRef('restoreControls', () => setControlsHidden(false))}
@@ -18343,6 +18482,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         onCentreVfo={onCentreVfo}       onHideControls={onHideControls}
         onKeyHelp={() => { setMenuOpen(false); setKeyHelpOpen(true); }}
         onPadGuide={() => { setMenuOpen(false); openPadGuide(); }}
+        onControllers={() => { setMenuOpen(false); openControllersCard(); }}
         vfoLocked={vfoLocked}           onToggleVfoLock={icom ? undefined : onToggleVfoLock}
         onDispReset={onDispReset}       onDispSaveServer={onDispSaveServer}
         onDispSaveGlobal={onDispSaveGlobal}
@@ -18507,7 +18647,7 @@ export default function SDRScreen({ route, navigation }: Props) {
          *  than shown and refused: on an HF-only RSP1B, WFM is not a broken button, it is a mode
          *  that receiver does not have (Stuart, 2026-09-05). Applies to the DEFAULT list too,
          *  which is why the fallback is spelled out here instead of left to ModeSelector. */
-        modes={(() => {
+        modes={(ctlModesRef.current = (() => {
           /* ★★★ AN ICOM: only the client modes its radio modes map to (usb/lsb/am/cwu/cwl/nfm) — never WFM, which
            *  an HF transceiver does not have. The radio's own names (USB-D, RTTY …) are in the radio panel. */
           const icomModes = icom ? new Set(icom.modes.map(icomClientMode)) : null;
@@ -18520,7 +18660,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           if (!base || !blockedModes.size) return isLocal || route.params.serverType === 'owrx' ? base : undefined;
           const kept = base.filter(m => !blockedModes.has(String(m.id).toLowerCase()));
           return kept.length ? kept : base;
-        })()}
+        })())}   /* ★★ beta98: the same list is the controllers' Mode target (ctlModesRef) — one source */
         activeDecoder={route.params.serverType === 'owrx'
           ? (activeDecoder === 'sstv' ? 'sstv' : activeDecoder === 'wefax' ? 'fax' : undefined)
           : undefined}
