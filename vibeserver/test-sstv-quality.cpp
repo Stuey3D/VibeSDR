@@ -239,6 +239,71 @@ static Score score(const std::vector<uint8_t>& img, int W, int H) {
     return sc;
 }
 
+// ── ★★ b98: ROBOT 24, ROBOT B/W 12, AND A VIS ONE BIT WRONG (HA7BJ on 14.230, 2026-11-28) ─────────────────────────
+//  Robot 24 colour (SSTV Handbook table 4.3): Robot 72's line at Y 88 / R-Y 44 / B-Y 44 ms = 200 ms, 120 lines, VIS 4 —
+//  it was a copy of Robot 36. Robot B/W 12 (table 4.1): 7 ms sync + 93 ms scan, 120 lines, VIS 6 (even parity, refused
+//  outright by the old odd-parity exception). And a Robot 24 whose VIS bit 1 is misread arrives as "VIS 6 with VIS 4's
+//  parity bit" — exactly what three of HA7BJ's pictures did — and must still come out as Robot 24 (confirmModeBySync).
+static void robotFamily() {
+    std::printf("── ★★ b98: Robot 24 / Robot B/W 12 timing, and a Robot 24 whose VIS reads 6 ──\n");
+    const int W = 320, H = 120;
+    const Card c = makeCard(W, H);
+    auto r24 = [&](int code, int forceParity) {
+        Sched s;
+        s.add(1900, 0.300); s.add(1200, 0.010); s.add(1900, 0.300); s.add(1200, 0.030);
+        int par = 0;
+        for (int b = 0; b < 7; b++) { const int bit = (code >> b) & 1; par ^= bit; s.add(bit ? 1100 : 1300, 0.030); }
+        if (forceParity >= 0) par = forceParity;
+        s.add(par ? 1100 : 1300, 0.030); s.add(1200, 0.030);
+        for (int y = 0; y < H; y++) {
+            s.add(1200, 9e-3); s.add(1500, 3e-3);
+            for (int x = 0; x < W; x++) { double Y, U, V; yuv(c.px(x, y), Y, U, V); s.add(lumHz(Y), 88e-3 / W); }
+            s.add(1500, 4.5e-3); s.add(1900, 1.5e-3);
+            for (int x = 0; x < W; x += 2) { double Y, U0, V0, U1, V1; yuv(c.px(x, y), Y, U0, V0); yuv(c.px(x+1, y), Y, U1, V1); s.add(lumHz((V0+V1)/2), 88e-3 / W); }
+            s.add(2300, 4.5e-3); s.add(1500, 1.5e-3);
+            for (int x = 0; x < W; x += 2) { double Y, U0, V0, U1, V1; yuv(c.px(x, y), Y, U0, V0); yuv(c.px(x+1, y), Y, U1, V1); s.add(lumHz((U0+U1)/2), 88e-3 / W); }
+        }
+        return s;
+    };
+    auto bw12 = [&]() {
+        Sched s; vis(s, 6, 0.030);
+        for (int y = 0; y < H; y++) { s.add(1200, 7e-3); for (int x = 0; x < W; x++) { double Y, U, V; yuv(c.px(x, y), Y, U, V); s.add(lumHz(Y), 93e-3 / W); } }
+        return s;
+    };
+    struct T { const char* what; Sched s; const char* want; bool colour; };
+    std::vector<T> ts = { {"Robot 24 (VIS 4)", r24(4, -1), "Robot 24", true},
+                          {"Robot 24 whose VIS reads 6 (bit 1 wrong, VIS 4's parity)", r24(6, 1), "Robot 24", true},
+                          {"Robot B/W 12 (VIS 6, even parity)", bw12(), "Robot 12 B/W", false} };
+    for (auto& t : ts) {
+        const auto a = render(t.s, 0.0, 0.05, 7);
+        std::string mode; Decoded d;
+        {
+            // the mode the decoder SETTLED on: the last onMode before the picture opened
+            std::vector<int16_t> pcm; float acc = 0; int n = 0;
+            for (float v : a) { acc += v; if (++n >= 4) { const int s = (int)std::lround(acc / 4.0f * 32767.0f); pcm.push_back((int16_t)std::max(-32768, std::min(32767, s))); n = 0; acc = 0; } }
+            std::mutex mu; std::atomic<int> done{0};
+            SstvDecoder dec(12000, true, true);
+            dec.onMode = [&](uint8_t, const std::string& nm) { std::lock_guard<std::mutex> l(mu); mode = nm; };
+            dec.onImageStart = [&](int w, int h) { std::lock_guard<std::mutex> l(mu); d.W = w; d.H = h; d.live.assign((size_t)w*h*3, 0); };
+            dec.onLine = [&](int y, int w, const uint8_t* rgb) { std::lock_guard<std::mutex> l(mu); if (y >= 0 && y < d.H && w == d.W) std::memcpy(&d.live[(size_t)y*w*3], rgb, (size_t)w*3); };
+            dec.onComplete = [&]() { done++; };
+            for (size_t i = 0; i < pcm.size(); i += 1024) dec.process(&pcm[i], (int)std::min<size_t>(1024, pcm.size() - i));
+            for (int i = 0; i < 600 && done.load() < 1; i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        }
+        ok(mode == t.want && d.W == W && d.H == H, std::string(t.what) + ": decoded as " + (mode.empty() ? "(nothing)" : mode) + " "
+           + std::to_string(d.W) + "×" + std::to_string(d.H) + " (want " + t.want + " 320×120)");
+        if (t.colour && d.W == W && d.H == H) {
+            // bar 1 (yellow) and bar 6 (blue), mid-height of the bars, away from the edges
+            const uint8_t* yl = &d.live[((size_t)(H / 3) * W + W * 3 / 16) * 3];
+            const uint8_t* bl = &d.live[((size_t)(H / 3) * W + W * 13 / 16) * 3];
+            ok(yl[0] > 180 && yl[1] > 180 && yl[2] < 90 && bl[2] > 150 && bl[0] < 90,
+               std::string(t.what) + ": its colour is right (yellow bar " + std::to_string(yl[0]) + "," + std::to_string(yl[1]) + "," + std::to_string(yl[2])
+               + "; blue bar " + std::to_string(bl[0]) + "," + std::to_string(bl[1]) + "," + std::to_string(bl[2]) + ")");
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     const bool report = argc > 1 && !std::strcmp(argv[1], "--report");
     std::printf("SSTV quality — synthetic transmissions with a known transmitter clock error, 20 dB SNR\n");
@@ -307,6 +372,7 @@ int main(int argc, char** argv) {
                       modeName(cases[i].m), cases[i].ppm, tg, F.colMean, F.colMax);
         ok(std::isfinite(F.colMean) && F.colMean < 8.0 && F.colMax < 20.0, what);
     }
+    robotFamily();
     std::printf("%s\n", fails ? "FAILED" : "all passed");
     return fails ? 1 : 0;
 }

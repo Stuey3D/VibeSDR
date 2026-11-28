@@ -234,6 +234,9 @@ public:
      *  replays a 90-minute recording far faster than real time and must not run ahead of the video
      *  thread, or the end-of-picture reset throws away the next picture's VIS. */
     int pendingSamples() { return pcm.available(); }
+    /** ★ b98: how far ahead the video thread is waiting for audio right now (confirmModeBySync reads ~10 lines before a
+     *  picture starts) — an offline feeder pacing on pendingSamples() must let the queue grow to this, or both wait. */
+    int aheadWantedSamples() const { return aheadWanted.load(); }
 
     // Frame callbacks (already big-endian framed payloads where relevant).
     std::function<void(int w, int h)>              onImageStart;
@@ -246,6 +249,10 @@ public:
 private:
     void videoThread();
     void decodePicture();
+    /** ★★ b98: the VIS's mode, or a mode one VIS data bit away whose line period the first lines' sync pulses fit
+     *  clearly better (the .cpp). `why` gets the scores. Video thread. */
+    int confirmModeBySync(int modeIdx, std::string& why);
+    std::atomic<int> aheadWanted{0};
     enum State { WaitingVIS, Decoding };
     double sampleRate; bool autoSync, adaptive;
     SstvBuffer pcm;

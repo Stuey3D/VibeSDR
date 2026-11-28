@@ -31,7 +31,11 @@ static const SstvMode kModes[] = {
     //    commit. pixelTime is the CHROMA pixel; Y is twice it, as Robot 36 has it.
     {"Robot 72",9e-3,3e-3,6e-3,0.215625e-3,300e-3,320,240,1,SSTV_YUV,false},
     {"Robot 36",9e-3,3e-3,6e-3,0.1375e-3,150e-3,320,240,1,SSTV_YUV,false},
-    {"Robot 24",9e-3,3e-3,6e-3,0.1375e-3,150e-3,320,240,1,SSTV_YUV,false},
+    // ★★ b98 (2026-11-28) ROBOT 24 COLOUR IS ROBOT 72'S LINE AT TWO-THIRDS THE LENGTH, 120 LINES (SSTV Handbook
+    //    table 4.3 and the mode list: VIS 4, 24 s, 300 lpm, 4:2:2): 9 sync + 3 porch, Y 88 ms, 4.5 sep + 1.5 porch, R-Y
+    //    44 ms, 4.5 sep + 1.5 porch, B-Y 44 ms = 200 ms. It was a copy of Robot 36 (150 ms × 240 = 36 s), so a real one
+    //    never passed the sync-train gate (HA7BJ's three on 14.230, 2026-11-28, came out as "Robot 12 B/W" instead).
+    {"Robot 24",9e-3,3e-3,6e-3,0.1375e-3,200e-3,320,120,2,SSTV_YUV,false},
     {"Robot 24 B/W",7e-3,0,0,0.291e-3,100e-3,320,240,1,SSTV_BW,false},
     {"Robot 12 B/W",7e-3,0,0,0.291e-3,100e-3,320,120,2,SSTV_BW,false},
     {"Robot 8 B/W",7e-3,0,0,0.1871875e-3,66.9e-3,320,120,2,SSTV_BW,false},
@@ -249,8 +253,10 @@ bool SstvVIS::decideByEnergy(uint8_t& modeOut, int& shiftOut, int& startOffMs) {
         }
         const uint8_t vis = bits[0]|(bits[1]<<1)|(bits[2]<<2)|(bits[3]<<3)|(bits[4]<<4)|(bits[5]<<5)|(bits[6]<<6);
         uint8_t parity = bits[0]^bits[1]^bits[2]^bits[3]^bits[4]^bits[5]^bits[6];
-        if (kVisMap[vis] == M_R12BW) parity = 1 - parity;
-        if (parity != bits[7]) return cd;
+        // ★★ b98 Robot B/W 12 is taken with EITHER parity: the published rule is even (SSTV Handbook 3.6.2), and the old
+        //    odd-only exception refused every standard one (tools/sstv_bench R12BW: no picture even at 20 dB) while it let
+        //    a Robot 24 (VIS 4) with bit 1 misread through as one. The line timing now decides (confirmModeBySync).
+        if (parity != bits[7] && kVisMap[vis] != M_R12BW) return cd;
         const uint8_t mode = sstvModeByVis(vis);
         const SstvMode* ms = mode ? sstvModeByIndex(mode) : nullptr;
         if (!ms || ms->unsupported) return cd;
@@ -338,8 +344,7 @@ bool SstvVIS::process(SstvBuffer& pcm, uint8_t& modeOut, int& shiftOut) {
             uint8_t vis = bits[0]|(bits[1]<<1)|(bits[2]<<2)|(bits[3]<<3)|(bits[4]<<4)|(bits[5]<<5)|(bits[6]<<6);
             uint8_t parityBit = bits[7];
             uint8_t parity = bits[0]^bits[1]^bits[2]^bits[3]^bits[4]^bits[5]^bits[6];
-            if (kVisMap[vis] == M_R12BW) parity = 1 - parity;
-            if (parity != parityBit) continue;
+            if (parity != parityBit && kVisMap[vis] != M_R12BW) continue;   // ★ b98: R12BW either parity (see above)
             uint8_t mode = sstvModeByVis(vis);
             if (mode == 0) continue;
             const SstvMode* ms = sstvModeByIndex(mode);
@@ -381,7 +386,7 @@ std::vector<SstvPixel> SstvVideo::pixelGrid(double rate, int skip) {
     double chanStart[4] = {0,0,0,0}, chanLen[4] = {0,0,0,0};
     int numChans = 3;
     std::string nm = m->name;
-    bool robot = (nm == "Robot 36" || nm == "Robot 24");
+    bool robot = (nm == "Robot 36");
     bool scottie = (nm == "Scottie S1" || nm == "Scottie S2" || nm == "Scottie DX");
     bool pd = isPD(m);
 
@@ -390,7 +395,7 @@ std::vector<SstvPixel> SstvVideo::pixelGrid(double rate, int skip) {
         chanStart[0] = m->syncTime + m->porchTime;
         chanStart[1] = chanStart[0] + chanLen[0] + m->septrTime; chanStart[2] = chanStart[1];
         numChans = 2;
-    } else if (nm == "Robot 72") {
+    } else if (nm == "Robot 72" || nm == "Robot 24") {   // ★ b98: R24 is R72's layout
         chanLen[0] = m->pixelTime*m->imgWidth*2; chanLen[1] = chanLen[2] = m->pixelTime*m->imgWidth;
         chanStart[0] = m->syncTime + m->porchTime;
         chanStart[1] = chanStart[0] + chanLen[0] + m->septrTime;
@@ -545,7 +550,7 @@ void SstvVideo::demodulate(SstvBuffer& pcm, double rate, int skip,
 
     int numChans = 3;
     std::string nm = m->name;
-    if (nm == "Robot 36" || nm == "Robot 24") numChans = 2;
+    if (nm == "Robot 36") numChans = 2;
     else if (isPD(m)) numChans = 4;
     else if (m->color == SSTV_BW) numChans = 1;
 
@@ -670,7 +675,7 @@ void SstvVideo::demodulate(SstvBuffer& pcm, double rate, int skip,
         while (pixelIdx < (int)grid.size() && grid[pixelIdx].time == sampleNum) {
             SstvPixel p = grid[pixelIdx];
             if (p.x < m->imgWidth && p.y < m->numLines) IMG(p.x, p.y, p.channel) = lum;
-            if (p.channel > 0 && (nm == "Robot 36" || nm == "Robot 24") && p.y+1 < m->numLines)
+            if (p.channel > 0 && nm == "Robot 36" && p.y+1 < m->numLines)
                 IMG(p.x, p.y+1, p.channel) = lum;
 
             // ★★ PD NEVER SENT A LIVE LINE (found 2026-10-04 by test-sstv-quality). Its last pixel of a
@@ -765,7 +770,7 @@ std::vector<uint8_t> SstvVideo::redrawFromLuminance(double rate, int skip, bool*
         }
         else continue;
         if (p.x < m->imgWidth && p.y < m->numLines) IMG(p.x,p.y,p.channel) = lum;
-        if (p.channel > 0 && (nm == "Robot 36" || nm == "Robot 24") && p.y+1 < m->numLines)
+        if (p.channel > 0 && nm == "Robot 36" && p.y+1 < m->numLines)
             IMG(p.x,p.y+1,p.channel) = lum;
     }
     lastGoodLines = firstBadLine;
@@ -1304,7 +1309,104 @@ void SstvDecoder::videoThread() {
     }
 }
 
+// \u2605\u2605 b98 (2026-11-28) THE VIS NAMES A MODE; THE SYNC PULSES' SPACING PROVES IT. HA7BJ's Robot 24 (VIS 4) reached the
+//    Pi 500 three times as "Robot 12 B/W" (VIS 6) while UberSDR read 4. One bit apart \u2014 and the R12BW parity exception
+//    (the parity test is inverted for that one mode) makes exactly that single error pass the parity check: 4 = 0000100
+//    sends parity 1, 6 = 0000110 computes 0, inverted to 1. The sync-train gate did not catch it either: a 200 ms line
+//    read as a 100 ms one has its pulse on every OTHER expected line, enough for 5 of 12.
+//    So before a picture starts, its first lines are folded at the line period of the VIS's mode AND of every mode one
+//    data bit away (the only errors parity can miss), and the one whose fold shows a single clean pulse wins:
+//      score(P) = the strongest pulse-wide box of the fold \u2212 the strongest box well clear of it.
+//    The true period gives one pulse at full height and nothing else; half the true period gives a pulse in half the
+//    lines (half height); twice it gives TWO equal pulses (score \u2248 0). The decoded VIS is kept unless another candidate
+//    is clearly better \u2014 a correct VIS costs only the wait for ~10 lines before its picture appears.
+static int sstvVisOf(int modeIdx) { for (int v = 0; v < 128; v++) if (kVisMap[v] == modeIdx) return v; return -1; }
+int SstvDecoder::confirmModeBySync(int modeIdx, std::string& why) {
+    const int vis = sstvVisOf(modeIdx);
+    const SstvMode* m0 = sstvModeByIndex((uint8_t)modeIdx);
+    if (vis < 0 || !m0) return modeIdx;
+    std::vector<int> cands{modeIdx};
+    for (int b = 0; b < 7; b++) {
+        const int mi = kVisMap[vis ^ (1 << b)];
+        const SstvMode* mm = mi ? sstvModeByIndex((uint8_t)mi) : nullptr;
+        if (!mm || mm->unsupported) continue;
+        if (std::fabs(mm->lineTime - m0->lineTime) < 0.03 * m0->lineTime) continue;   // same period: cannot tell, nor need to
+        if (std::find(cands.begin(), cands.end(), mi) == cands.end()) cands.push_back(mi);
+    }
+    if (cands.size() < 2) return modeIdx;
+    double pmax = 0; for (int c : cands) pmax = std::max(pmax, sstvModeByIndex((uint8_t)c)->lineTime);
+    const double needSec = std::min(8.0, std::max(2.5, 10.0 * pmax));
+    // a candidate needs at least 5 of its own lines in the stretch
+    cands.erase(std::remove_if(cands.begin() + 1, cands.end(), [&](int c) { return 5.0 * sstvModeByIndex((uint8_t)c)->lineTime > needSec; }), cands.end());
+    if (cands.size() < 2) return modeIdx;
+    const int need = (int)(needSec * sampleRate);
+    // wait (real time) for the audio \u2014 the picture's own lines, which the decode would wait for anyway
+    aheadWanted.store(need + 1024);   // ★ an offline feeder (tools/) reads this — see pendingSamples
+    for (int i = 0; pcm.available() < need + 1024; i++) {
+        if (abort.load() || interrupt.load() || i > (int)(needSec * 100) + 500) { aheadWanted.store(0); return modeIdx; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    aheadWanted.store(0);
+    std::vector<int16_t> x((size_t)need);
+    pcm.getWindow(0, need, x.data());
+    // sync-ness every 1 ms: 1200 Hz energy against the picture tones', over 5 ms
+    const int hop = std::max(1, (int)std::lround(sampleRate * 1e-3)), L = (int)std::lround(sampleRate * 5e-3);
+    const double fr[4] = {1200.0 + headerShift, 1500.0 + headerShift, 1900.0 + headerShift, 2300.0 + headerShift};
+    std::vector<double> cw[4], sw[4];
+    for (int f = 0; f < 4; f++) {
+        cw[f].resize(L); sw[f].resize(L);
+        for (int i = 0; i < L; i++) {
+            const double w = 0.5 * (1.0 - std::cos(2.0 * M_PI * i / (L - 1)));
+            cw[f][i] = w * std::cos(2.0 * M_PI * fr[f] * i / sampleRate); sw[f][i] = w * std::sin(2.0 * M_PI * fr[f] * i / sampleRate);
+        }
+    }
+    const int nS = (need - L) / hop;
+    std::vector<double> s((size_t)std::max(0, nS));
+    for (int k = 0; k < nS; k++) {
+        const int16_t* p = &x[(size_t)k * hop];
+        double e[4];
+        for (int f = 0; f < 4; f++) { double a = 0, b = 0; for (int i = 0; i < L; i++) { a += p[i] * cw[f][i]; b += p[i] * sw[f][i]; } e[f] = a * a + b * b; }
+        s[(size_t)k] = e[0] / (e[0] + e[1] + e[2] + e[3] + 1e-9);
+    }
+    auto score = [&](const SstvMode* mm) -> double {
+        const double P = mm->lineTime * 1000.0;                      // ms = steps of s
+        const int nb = (int)std::lround(P);
+        std::vector<double> sum((size_t)nb, 0.0); std::vector<int> cnt((size_t)nb, 0);
+        for (int t = 0; t < nS; t++) { const int j = (int)std::fmod((double)t, P) % nb; sum[(size_t)j] += s[(size_t)t]; cnt[(size_t)j]++; }
+        for (int j = 0; j < nb; j++) sum[(size_t)j] = cnt[(size_t)j] ? sum[(size_t)j] / cnt[(size_t)j] : 0;
+        const int S = std::max(3, (int)std::lround(mm->syncTime * 1000.0));
+        std::vector<double> box((size_t)nb, 0.0);
+        for (int j = 0; j < nb; j++) { double a = 0; for (int q = 0; q < S; q++) a += sum[(size_t)((j + q) % nb)]; box[(size_t)j] = a / S; }
+        int jp = 0; for (int j = 1; j < nb; j++) if (box[(size_t)j] > box[(size_t)jp]) jp = j;
+        double second = 0;
+        for (int j = 0; j < nb; j++) {
+            int d = std::abs(j - jp); d = std::min(d, nb - d);
+            if (d > 2 * S) second = std::max(second, box[(size_t)j]);
+        }
+        return box[(size_t)jp] - second;
+    };
+    std::vector<double> sc(cands.size());
+    int best = 0;
+    for (size_t i = 0; i < cands.size(); i++) { sc[i] = score(sstvModeByIndex((uint8_t)cands[i])); if (sc[i] > sc[(size_t)best]) best = (int)i; }
+    char b[200];
+    std::snprintf(b, sizeof b, "line timing: %s %.2f", m0->name, sc[0]);
+    why = b;
+    for (size_t i = 1; i < cands.size(); i++) { std::snprintf(b, sizeof b, ", %s %.2f", sstvModeByIndex((uint8_t)cands[i])->name, sc[i]); why += b; }
+    if (best != 0 && sc[(size_t)best] >= 0.15 && sc[(size_t)best] > 1.5 * std::max(0.0, sc[0]) + 0.05) return cands[(size_t)best];
+    return modeIdx;
+}
+
 void SstvDecoder::decodePicture() {
+    if (!noVisStart) {
+        // \u2605\u2605 b98: the VIS's mode, checked against its lines' sync spacing (confirmModeBySync)
+        std::string why;
+        const int was = sstvIndexOf(mode), got = confirmModeBySync(was, why);
+        if (got != was) {
+            mode = sstvModeByIndex((uint8_t)got);
+            if (onStatus) onStatus(std::string("the VIS said ") + sstvModeByIndex((uint8_t)was)->name + ", its lines say " + mode->name + " (" + why + ")");
+            if (onMode) onMode((uint8_t)got, mode->name);
+        }
+    }
     if (onStatus) onStatus(std::string("Decoding ") + mode->name + (noVisStart ? " (no VIS \u2014 found by its sync)..." : "..."));
     noVisStart = false;
     SstvVideo video(mode, sampleRate, headerShift, adaptive);

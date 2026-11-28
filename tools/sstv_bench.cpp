@@ -85,7 +85,7 @@ static void yuv(const uint8_t* p, double& Y, double& U, double& V) {
 struct ModeDef { const char* tag; int vis, W, H; };
 static const ModeDef kDefs[] = {
     {"M1",44,320,256},{"M2",40,320,256},{"S1",60,320,256},{"S2",56,320,256},
-    {"R36",8,320,240},{"R72",12,320,240},{"PD50",93,320,256},{"PD120",95,640,496},
+    {"R36",8,320,240},{"R72",12,320,240},{"R24",4,320,120},{"R12BW",6,320,120},{"R24v6",6,320,120},{"PD50",93,320,256},{"PD120",95,640,496},
 };
 static const ModeDef* defOf(const std::string& t) { for (auto& d : kDefs) if (t == d.tag) return &d; return nullptr; }
 
@@ -95,6 +95,7 @@ static std::vector<Seg> schedule(const std::string& m, const Img& c) {
     add(1900, 0.300); add(1200, 0.010); add(1900, 0.300); add(1200, 0.030);
     int par = 0;
     for (int b = 0; b < 7; b++) { const int bit = (d->vis >> b) & 1; par ^= bit; add(bit ? 1100 : 1300, 0.030); }
+    if (m == "R24v6") par = 1;   // ★ VIS 4's parity bit as sent; bit 1 read wrong — passes the R12BW parity exception
     add(par ? 1100 : 1300, 0.030); add(1200, 0.030);
     const int W = c.W, H = c.H;
     auto chan = [&](int y, int ch, double pxT) { for (int x = 0; x < W; x++) add(lumHz(c.px(x, y)[ch]), pxT); };
@@ -121,16 +122,23 @@ static std::vector<Seg> schedule(const std::string& m, const Img& c) {
                 add(lumHz((y & 1) ? (U0+U1)/2 : (V0+V1)/2), 0.275e-3);
             }
         }
-    } else if (m == "R72") {
-        // The Dayton spec (and MMSSTV): 9 sync, 3 porch, Y 138 ms, 4.5 sep + 1.5 porch, R-Y 69 ms,
-        // 4.5 sep + 1.5 porch, B-Y 69 ms = 300 ms. Chroma at half horizontal resolution, every line.
+    } else if (m == "R24" || m == "R24v6" || m == "R72") {   // ★ b98 R24v6: a Robot 24 whose VIS reads 6 (one bit wrong — HA7BJ, 2026-11-28)
+        // R72 (the Dayton spec, MMSSTV): 9 sync, 3 porch, Y 138 ms, 4.5 sep + 1.5 porch, R-Y 69, 4.5 + 1.5, B-Y 69 = 300 ms.
+        // ★ b98 R24 (SSTV Handbook table 4.3): the same line with Y 88 ms and R-Y / B-Y 44 ms = 200 ms, 120 lines.
+        const double yT = m != "R72" ? 88e-3 : 138e-3, cT = yT / 2;
         for (int y = 0; y < H; y++) {
             add(1200, 9e-3); add(1500, 3e-3);
-            for (int x = 0; x < W; x++) { double Y, U, V; yuv(c.px(x, y), Y, U, V); add(lumHz(Y), 138e-3 / W); }
+            for (int x = 0; x < W; x++) { double Y, U, V; yuv(c.px(x, y), Y, U, V); add(lumHz(Y), yT / W); }
             add(1500, 4.5e-3); add(1900, 1.5e-3);
-            for (int x = 0; x < W; x += 2) { double Y, U0, V0, U1, V1; yuv(c.px(x, y), Y, U0, V0); yuv(c.px(x+1, y), Y, U1, V1); add(lumHz((V0+V1)/2), 138e-3 / W); }
+            for (int x = 0; x < W; x += 2) { double Y, U0, V0, U1, V1; yuv(c.px(x, y), Y, U0, V0); yuv(c.px(x+1, y), Y, U1, V1); add(lumHz((V0+V1)/2), 2 * cT / W); }
             add(2300, 4.5e-3); add(1500, 1.5e-3);
-            for (int x = 0; x < W; x += 2) { double Y, U0, V0, U1, V1; yuv(c.px(x, y), Y, U0, V0); yuv(c.px(x+1, y), Y, U1, V1); add(lumHz((U0+U1)/2), 138e-3 / W); }
+            for (int x = 0; x < W; x += 2) { double Y, U0, V0, U1, V1; yuv(c.px(x, y), Y, U0, V0); yuv(c.px(x+1, y), Y, U1, V1); add(lumHz((U0+U1)/2), 2 * cT / W); }
+        }
+    } else if (m == "R12BW") {
+        // ★ b98 Robot B&W 12 (SSTV Handbook table 4.1): 7 ms sync, 93 ms scan = 100 ms a line, 120 lines.
+        for (int y = 0; y < H; y++) {
+            add(1200, 7e-3);
+            for (int x = 0; x < W; x++) { double Y, U, V; yuv(c.px(x, y), Y, U, V); add(lumHz(Y), 93e-3 / W); }
         }
     } else {   // PD
         const double pt = m == "PD50" ? 0.286e-3 : 0.19e-3;
@@ -215,24 +223,25 @@ static std::vector<int16_t> transmit(const std::vector<Seg>& sc, double ppm, dou
 }
 
 // ── Decode, paced like the harness (pendingSamples) ──────────────────────────────────────────
-struct Pic { int W = 0, H = 0; std::vector<uint8_t> img; bool redrew = false; std::string status; };
+struct Pic { int W = 0, H = 0; std::vector<uint8_t> img; bool redrew = false; std::string status, mode; };
 // ★ every decode the decoder began, and every one it dropped as "no picture followed" (a false VIS)
 static int gIgnored = 0, gDecodes = 0; static size_t gFed = 0;
 static std::vector<Pic> decodeAll(const std::vector<int16_t>& pcm) {
     if (const char* wp = getenv("SSTV_BENCH_WAV")) { FILE* f = fopen(wp, "wb"); uint32_t n = (uint32_t)pcm.size() * 2, r = 12000, br = 24000, c16 = 16, sz = 36 + n; uint16_t one = 1, ba = 2, bits = 16; fwrite("RIFF", 1, 4, f); fwrite(&sz, 4, 1, f); fwrite("WAVEfmt ", 1, 8, f); fwrite(&c16, 4, 1, f); fwrite(&one, 2, 1, f); fwrite(&one, 2, 1, f); fwrite(&r, 4, 1, f); fwrite(&br, 4, 1, f); fwrite(&ba, 2, 1, f); fwrite(&bits, 2, 1, f); fwrite("data", 1, 4, f); fwrite(&n, 4, 1, f); fwrite(pcm.data(), 2, pcm.size(), f); fclose(f); }
-    std::vector<Pic> pics; std::mutex mu;
+    std::vector<Pic> pics; std::mutex mu; std::string curMode;
     SstvDecoder dec(FS, true, true);
-    dec.onImageStart = [&](int w, int h) { std::lock_guard<std::mutex> l(mu); Pic p; p.W = w; p.H = h; p.img.assign((size_t)w*h*3, 0); pics.push_back(p); };
+    dec.onMode = [&](uint8_t, const std::string& n) { std::lock_guard<std::mutex> l(mu); curMode = n; };   // ★ b98: which mode it decided
+    dec.onImageStart = [&](int w, int h) { std::lock_guard<std::mutex> l(mu); Pic p; p.W = w; p.H = h; p.mode = curMode; p.img.assign((size_t)w*h*3, 0); pics.push_back(p); };
     dec.onLine = [&](int y, int w, const uint8_t* rgb) { std::lock_guard<std::mutex> l(mu); if (pics.empty()) return; auto& p = pics.back(); if (y >= 0 && y < p.H && w == p.W) std::memcpy(&p.img[(size_t)y*w*3], rgb, (size_t)w*3); };
     dec.onRedrawStart = [&]() { std::lock_guard<std::mutex> l(mu); if (!pics.empty()) pics.back().redrew = true; };
     dec.onStatus = [&](const std::string& s) { std::lock_guard<std::mutex> l(mu); if (getenv("SSTV_DBG")) fprintf(stderr, "STATUS @fed %zu %s\n", gFed, s.c_str()); if (s.rfind("ignored", 0) == 0) gIgnored++; if (s.rfind("Decoding", 0) == 0) gDecodes++; if (!pics.empty() && s.rfind("Decoding", 0) != 0) { auto& st = pics.back().status; if (!st.empty()) st += " | "; st += s; } };
     const int B = 120;
     for (size_t i = 0; i < pcm.size(); i += B) {
-        while (dec.pendingSamples() > 1500) std::this_thread::yield();
+        while (dec.pendingSamples() > std::max(1500, dec.aheadWantedSamples())) std::this_thread::yield();
         dec.process(&pcm[i], (int)std::min<size_t>(B, pcm.size() - i)); gFed = i + B;
     }
     std::vector<int16_t> z(B, 0);
-    for (int k = 0; k < 300; k++) { while (dec.pendingSamples() > 1500) std::this_thread::yield(); dec.process(z.data(), B); }
+    for (int k = 0; k < 300; k++) { while (dec.pendingSamples() > std::max(1500, dec.aheadWantedSamples())) std::this_thread::yield(); dec.process(z.data(), B); }
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     std::lock_guard<std::mutex> l(mu);
     return pics;
@@ -371,8 +380,8 @@ int main(int argc, char** argv) {
             if (noVis) sched.erase(sched.begin(), sched.begin() + 13);   // ★ the VIS lost (13 segments)
             const auto pcm = transmit(sched, ppm, snr, fade != 0, 1234 + sd * 7919 + (unsigned)(snr * 10));
             const auto pics = decodeAll(pcm);
-            Score s; std::string st = "NO PICTURE";
-            if (!pics.empty() && pics[0].W == d->W && pics[0].H == d->H) { s = score(truth, pics[0].img); st = pics[0].status; }
+            Score s; std::string st = pics.empty() ? "NO PICTURE" : "[" + pics[0].mode + "] WRONG SIZE";
+            if (!pics.empty() && pics[0].W == d->W && pics[0].H == d->H) { s = score(truth, pics[0].img); st = "[" + pics[0].mode + "] " + pics[0].status; }
             printf("%s\t%.0f\t%.0f\t%d\t%d\t%zu\t%.1f\t%.3f\t%.3f\t%d\t%d\t%s\n", m.c_str(), snr, ppm, fade, sd, pics.size(),
                    s.rmse, s.ssim, s.streak, s.dx, s.dy, st.c_str());
             fflush(stdout);
