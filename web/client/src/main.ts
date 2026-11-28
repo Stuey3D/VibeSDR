@@ -26418,6 +26418,13 @@ function initCtl() {
         muted: audio?.muted ? 1 : 0,
       };
     },
+    bookmarks: () => [
+      ...getBookmarks().map((b) => ({ name: b.name, frequency: b.frequency, mode: b.mode, bwLo: b.bandwidth_low, bwHi: b.bandwidth_high })),
+      ...getServerBookmarks().map((b) => ({ name: b.name, frequency: b.frequency, mode: b.mode ?? 'wfm', sid: b.sid, bwLo: b.bandwidth_low, bwHi: b.bandwidth_high })),
+    ],
+    tuneBookmark: (b) => tuneTo({ name: b.name, frequency: b.frequency, mode: b.mode, sid: b.sid,
+                                   bandwidthLow: b.bwLo ?? undefined, bandwidthHigh: b.bwHi ?? undefined } as unknown as SearchResult),
+    storeBookmark: () => { (document.getElementById('bmAdd') as HTMLButtonElement | null)?.click(); },
     togglePanel: (id) => togglePanel(id),
     isPanelOpen: (id) => isPanelOpen(id),
   });

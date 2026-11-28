@@ -28,7 +28,7 @@ import { LearnWizard, ruleText as ruleTextRaw, quickActions, suggestLayout, cont
          type Action, type ControlRow, type CtlType, type Detected } from '../../../src/utils/controllers/wizard';
 import { OutputPump, VIBESDR_DISPLAY, MACKIE_LCD, deriveLines, type OutputState, type OutputTemplate } from '../../../src/utils/controllers/output';
 import { PRESETS, presetFor, presetProfile } from '../../../src/utils/controllers/presets';
-import { setPadExtension, padAct, noteControllerDrive, pushBack } from './gamepad';
+import { setPadExtension, padAct, noteControllerDrive, noteHandInput, onDriveInput, pushBack } from './gamepad';
 import type { KeyAction } from '../../../src/utils/keyActions';
 
 /** What the receiver gives the controller layer (main.ts). */
@@ -54,10 +54,17 @@ export interface CtlReceiver {
   cond(when: string): boolean;
   /** For the controller's screen. */
   outputState(): OutputState;
+  /** ★★ Phase 2 BOOKMARKS: the listener's list as the bookmarks card shows it (this browser's, then the receiver's). */
+  bookmarks(): CtlBookmark[];
+  tuneBookmark(b: CtlBookmark): void;
+  /** Save what is playing now as a bookmark in this browser (the card's ADD). */
+  storeBookmark(): void;
   /** Open / close the card as a panel (main.ts PANELS). */
   togglePanel(id: string): void;
   isPanelOpen(id: string): boolean;
 }
+
+export interface CtlBookmark { name: string; frequency: number; mode?: string; sid?: number; bwLo?: number | null; bwHi?: number | null }
 
 const STORE_KEY = 'vibe.controllers';
 const MIDI_WANTED = 'vibe.midiWanted';
@@ -111,6 +118,7 @@ export function initControllers(r: CtlReceiver): void {
   wizard = new LearnWizard(engine, registry);
   wizard.onChange = () => { kick(); render(); };
   setPadExtension({ frame: padFrame, key: keyIn });
+  initHide();
   window.addEventListener('keyup', (e) => { if (!R || typing(e.target)) return; const src = keySrc(e); if (engine.owns('keyboard', src)) engine.input({ dev: 'keyboard', button: src, down: false }, performance.now()); }, true);
   // ★ recording a macro: the page's own controls, as they are pressed
   document.addEventListener('click', recordClick, true);
@@ -171,6 +179,30 @@ function registerNamed(r: CtlReceiver) {
   nav('up', 'Highlight up'); nav('down', 'Highlight down'); nav('left', 'Highlight left'); nav('right', 'Highlight right');
   nav('enter', 'Enter (select)'); nav('back', 'Back (close)');
   T({ id: 'nav:menu', label: 'Open the menu', category: 'NAVIGATION', kind: 'press', press: () => r.openMenu(), keywords: 'settings' });
+  // ★★ Phase 2 BOOKMARKS: next / previous by frequency from the dial, recall a slot (its place in the list), store
+  const bms = () => r.bookmarks();
+  const byFreq = () => bms().slice().sort((a, b) => a.frequency - b.frequency);
+  T({ id: 'bookmark:step', label: 'Bookmark (next / previous)', category: 'BOOKMARKS', kind: 'step', radio: true,
+      available: () => bms().length > 0, keywords: 'memory memories station preset',
+      step: (n) => {
+        const list = byFreq(); if (!list.length) return;
+        const f = r.freq();
+        // ★ from the dial, not from a remembered index: the next one above (or below) where you are now
+        let i = n > 0 ? list.findIndex((b) => b.frequency > f + 1) : (() => { let k = -1; list.forEach((b, j) => { if (b.frequency < f - 1) k = j; }); return k; })();
+        if (i < 0) i = n > 0 ? 0 : list.length - 1;                      // wrap round, as the mode key does
+        i = Math.max(0, Math.min(list.length - 1, i + (n > 0 ? n - 1 : n + 1)));
+        r.tuneBookmark(list[i]);
+      } });
+  T({ id: 'bookmark', label: 'Bookmark', category: 'BOOKMARKS', kind: 'choice', radio: true, available: () => bms().length > 0,
+      options: () => bms().map((b) => b.name), keywords: 'memory recall station',
+      get: () => { const f = r.freq(); return bms().findIndex((b) => Math.abs(b.frequency - f) < 2); },
+      set: (i) => { const b = bms()[i]; if (b) r.tuneBookmark(b); } });
+  for (let n = 1; n <= 12; n++) {
+    T({ id: `bookmark:slot${n}`, get label() { const b = bms()[n - 1]; return `Bookmark ${n}${b ? ` (${b.name})` : ''}`; }, category: 'BOOKMARKS', kind: 'press', radio: true,
+        available: () => bms().length >= n, keywords: `memory recall slot ${n}`, press: () => { const b = bms()[n - 1]; if (b) r.tuneBookmark(b); },
+        get: () => { const b = bms()[n - 1]; return b && Math.abs(b.frequency - r.freq()) < 2 ? 1 : 0; } });
+  }
+  T({ id: 'bookmark:store', label: 'Store a bookmark (what is playing now)', category: 'BOOKMARKS', kind: 'press', press: () => r.storeBookmark(), keywords: 'memory save add' });
   // ★ well-known names for the page's own controls (the short list and presets use these; the DOM scan has them too)
   alias('noise:nr', 'nr', 'Noise reduction', 'NOISE', 'nr denoise');
   alias('wf:contrast', 'contrast', 'Waterfall contrast', 'WATERFALL', 'levels');
@@ -290,7 +322,7 @@ function padFrame(id: string, down: boolean[], axes: readonly number[], now: num
   const owned = new Set<number>();
   down.forEach((d, i) => {
     const src = `btn:${i}`;
-    if (d !== !!was[i]) { engine.input({ dev, button: src, down: d }, now); kick(); }
+    if (d !== !!was[i]) { const u = engine.input({ dev, button: src, down: d }, now); kick(); if (u && d && !listening) maybeHide(dev); }
     if (engine.owns(dev, src)) owned.add(i);
   });
   const bound = engine.boundAxes(dev);
@@ -350,7 +382,7 @@ function hookInputs() {
 function onMidi(dev: string, data: Uint8Array) {
   if (!engine) return;
   const used = engine.input({ dev, midi: data }, performance.now());
-  if (used && !engine.capture && !engine.identify) noteControllerDrive();
+  if (used && !engine.capture && !engine.identify) { noteControllerDrive(); maybeHide(dev); }
   kick();
   if (isOpen() || scanning) render(true);
   else if (!used) maybeOffer(dev);
@@ -373,6 +405,63 @@ function maybeOffer(dev: string) {
   offered.add(dev);
   // ★ SET UP goes straight to "move every control once" — then the suggested layout (three taps in all)
   toast(`New controller found: ${dev}. Set it up?`, 'SET UP', () => { selDev = dev; scanning = dev; suggestFor = null; openControllers(); });
+}
+
+// ── Hide the on-screen controls while a controller drives (Phase 2, per device, off by default) ──────────────────
+
+/**
+ * ★★ A CLEAN WATERFALL WHILE THE CONTROLLER DRIVES (Stuart: "when a mapped controller is in use, the on-screen controls
+ * can be FULLY HIDDEN … any mouse movement, touch or keyboard press brings them straight back").
+ *  • Only a control some rule of THIS device covers is hidden (the tune keys when a wheel tunes; the mode key when
+ *    something changes the mode …) — never one the controller cannot do. All of them covered: the whole card goes.
+ *  • The exits are never touched: only the control card's own keys are candidates (panels, ✕, back are not).
+ *  • visibility + opacity only — the card floats over the waterfall, so nothing resizes, redraws or freezes.
+ *  • A touch or click while hidden ONLY REVEALS: that pointer's down / up / click never reach the page (a tap on the
+ *    waterfall must not tune). A mouse that really moves, a wheel or a key press reveal too (gamepad.ts's "hand" rule).
+ */
+const HIDE_COVER: [string, string[]][] = [
+  ['mVfoDial', ['tune', 'tune:fine', 'tune:coarse', 'tune:x100', 'bookmark:step']], ['mZoomDial', ['zoom']], ['mStep', ['step']],
+  ['mMenu', ['nav:menu']], ['mMode', ['mode']], ['mAudio', ['audio:mute', 'audio:volume']], ['mChat', ['dom:mChat']],
+  ['mFreqBox', ['freq:entry']],
+];
+let hidden = false;
+let swallowUntil = 0;
+function coveredIds(dev: string): string[] {
+  const ts = new Set((engine.store.devices[dev]?.bindings ?? []).map((b) => b.target));
+  return HIDE_COVER.filter(([id, cover]) => cover.some((t) => ts.has(t)) || ts.has(`dom:${id}`)).map(([id]) => id);
+}
+function maybeHide(dev: string) {
+  if (!engine.store.devices[dev]?.hideControls || hidden) return;
+  const ids = coveredIds(dev);
+  if (!ids.length) return;
+  hidden = true;
+  for (const id of ids) document.getElementById(id)?.classList.add('ctlHid');
+  document.body.classList.toggle('ctlHideAll', ids.length === HIDE_COVER.length);
+  document.body.classList.add('ctlHide');
+}
+function reveal() {
+  if (!hidden) return;
+  hidden = false;
+  document.body.classList.remove('ctlHide', 'ctlHideAll');
+  document.querySelectorAll('.ctlHid').forEach((e) => e.classList.remove('ctlHid'));
+  noteHandInput();
+}
+/** Whether the controls are hidden now (the e2e). */
+export function ctlHidden(): boolean { return hidden; }
+function initHide() {
+  const eat = (e: Event) => {
+    if (hidden && (e.type === 'pointerdown' || e.type === 'mousedown' || e.type === 'touchstart')) {
+      swallowUntil = performance.now() + 700;
+      reveal();
+    } else if (performance.now() > swallowUntil) return;
+    // ★ FIRST TAP = REVEAL ONLY: this pointer's whole gesture stops here
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.type === 'click' || e.type === 'touchend') swallowUntil = 0;
+  };
+  for (const t of ['pointerdown', 'mousedown', 'touchstart', 'pointerup', 'mouseup', 'touchend', 'click']) window.addEventListener(t, eat, { capture: true, passive: false });
+  window.addEventListener('keydown', (e) => { if (hidden && !engine.owns('keyboard', keySrc(e))) reveal(); }, true);
+  // ★ a mouse that has really travelled or a wheel: gamepad.ts calls that a hand — the same rule brings them back
+  onDriveInput((d) => { if (d === null) reveal(); });
 }
 
 // ── Output: the screen and the lights ───────────────────────────────────────────────────────────────────────────
@@ -643,6 +732,8 @@ function advancedHtml(dev: string): string {
       <option value="mackie"${tpl?.name === MACKIE_LCD.name ? ' selected' : ''}>${esc(MACKIE_LCD.name!)}</option>${tpl && tpl.name !== VIBESDR_DISPLAY.name && tpl.name !== MACKIE_LCD.name ? `<option value="own" selected>${esc(tpl.name ?? 'This device\'s own')}</option>` : ''}</select>
       ${midi && !midi.sysexEnabled && tpl?.items.some((i) => i.sysex) ? '<p class="ctlDim">The screen needs SysEx permission: <button class="btn" id="ctlSysex">ALLOW</button></p>' : ''}`);
   }
+  h.push(`<h3 class="ctlSub">HIDE THE ON-SCREEN CONTROLS</h3><p class="ctlDim">While this controller is in use, hide the keys it can do — a clean waterfall. Moving the mouse, a key or a touch brings them back (that first touch only brings them back). Keys it cannot do stay.</p>
+    <div class="seg"><button class="btn${prof?.hideControls ? ' on' : ''}" id="ctlHideTg">${prof?.hideControls ? 'ON' : 'OFF'}</button></div>`);
   // presets, import / export, start again
   h.push(`<h3 class="ctlSub">PRESETS AND FILES</h3><select id="ctlPre"><option value="">Load a preset…</option>${PRESETS.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select>
     <div class="ctlBar"><button class="btn" id="ctlExp">EXPORT THIS CONTROLLER</button><button class="btn" id="ctlExpAll">EXPORT ALL</button>
@@ -717,6 +808,7 @@ function wire(c: HTMLElement, dev: string) {
     if (p.outputOn && wantSysex() && midi && !midi.sysexEnabled) void connectMidi(true, true);
     startOutput(); render(); });
   on('#ctlSysex', () => { void connectMidi(true, true); });
+  on('#ctlHideTg', () => { snapshot(); const p = engine.profile(dev); p.hideControls = !p.hideControls; engine.setProfile(dev, p); if (!p.hideControls) reveal(); render(); });
   const tplSel = c.querySelector<HTMLSelectElement>('#ctlTpl');
   if (tplSel) tplSel.onchange = () => { snapshot(); const p = engine.profile(dev); const v = tplSel.value;
     p.output = v === 'vibesdr' ? VIBESDR_DISPLAY : v === 'mackie' ? MACKIE_LCD : v === 'own' ? p.output : null; pumps.delete(dev); engine.setProfile(dev, p); startOutput(); render(); };

@@ -472,6 +472,8 @@ export function setPadExtension(x: PadExtension | null) { padExt = x; }
 export function padAct(a: KeyAction) { act(a); }
 /** A MIDI / HID controller is driving: the same "driven" state a pad sets (the tune and zoom keys tuck away). */
 export function noteControllerDrive() { setDriven('pad'); mouseTravel = 0; }
+/** A hand again (the controls the controller hid were brought back by a touch that the controller layer swallowed). */
+export function noteHandInput() { setDriven(null); }
 
 /** One action, from whichever device. */
 function act(a: KeyAction) {

@@ -60,6 +60,8 @@ export interface DeviceProfile {
   controls?: ControlRow[];
   /** ★ Send the screen / lights (off by default, per device — never blocks input). */
   outputOn?: boolean;
+  /** ★ Hide the on-screen controls this device covers while it drives (off by default). */
+  hideControls?: boolean;
 }
 
 export interface MacroStep { target: string; op: 'press' | 'set' | 'step' | 'raw' | 'option'; v?: number; raw?: number | string; option?: string; wait?: number }
@@ -577,6 +579,7 @@ export function checkProfile(x: unknown): DeviceProfile | null {
   if (typeof r.preset === 'string') p.preset = r.preset.slice(0, 60);
   if (r.off === true) p.off = true;
   if (r.outputOn === true) p.outputOn = true;
+  if (r.hideControls === true) p.hideControls = true;
   if (Array.isArray(r.controls) && r.controls.length <= 256) {
     const rows: ControlRow[] = [];
     for (const c of r.controls) {

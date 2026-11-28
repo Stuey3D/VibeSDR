@@ -239,6 +239,63 @@ try {
   ok(await p.js(`!document.getElementById("mAudio")?.classList.contains("muted")`), "…and unmutes");
   ok(await p.until(`/IF Button \\d+ is pressed THEN Mute: on \\/ off/.test(document.getElementById("ctlLast")?.textContent || "")`, 2000), `touching it shows its rule in plain words: ${await p.js(`document.getElementById("ctlLast")?.textContent`)}`);
 
+  // ── 3b BOOKMARKS (phase 2): store, next / previous from the dial, recall a slot ──
+  const mapVia = async (note, search, label) => {
+    await p.tap("#ctlMap", false);
+    await send(p, "Test Surface", 0x90, note, 100); await send(p, "Test Surface", 0x80, note, 0);
+    await p.until(`!!document.getElementById("ctlMore")`, 2000);
+    await p.tap("#ctlMore", false);
+    await p.js(`(() => { const s = document.getElementById("ctlSearch"); s.value = ${JSON.stringify(search)}; s.dispatchEvent(new Event("input")); })(); 1`);
+    await sleep(200);
+    const found = await p.js(`(() => { const b = [...document.querySelectorAll("#ctlWiz [data-act]")].find((x) => x.textContent.startsWith(${JSON.stringify(label)})); if (b) b.id = "__act"; return !!b; })()`);
+    if (found) { await p.tap("#__act", false); await p.until(`!!document.querySelector("#ctlWiz .ctlOk")`, 2000); await p.tap("#ctlWizDone", false); }
+    return found;
+  };
+  ok(await mapVia(70, "store", "Store a bookmark"), "the list has “Store a bookmark (what is playing now)”");
+  const bmA = await freq(p);
+  await send(p, "Test Surface", 0x90, 70, 100); await send(p, "Test Surface", 0x80, 70, 0); await sleep(300);
+  for (let i = 0; i < 3; i++) { await send(p, "Test Surface", 0xb0, 16, 1); await sleep(350); }
+  await sleep(500);
+  const bmB = await freq(p);
+  await send(p, "Test Surface", 0x90, 70, 100); await send(p, "Test Surface", 0x80, 70, 0); await sleep(300);
+  ok(bmB > bmA, `two bookmarks stored (${bmA}, ${bmB} MHz)`);
+  ok(await mapVia(71, "bookmark next", "Bookmark (next / previous): down"), "“Bookmark (next / previous): down” mapped");
+  await send(p, "Test Surface", 0x90, 71, 100); await send(p, "Test Surface", 0x80, 71, 0); await sleep(800);
+  ok(Math.abs(await freq(p) - bmA) < 0.0005, `previous bookmark from the dial: back to ${bmA} (${await freq(p)})`);
+  ok(await mapVia(72, "bookmark 2", "Bookmark 2"), "“Bookmark 2 (…)” — a slot — mapped");
+  await send(p, "Test Surface", 0x90, 72, 100); await send(p, "Test Surface", 0x80, 72, 0); await sleep(800);
+  ok(Math.abs(await freq(p) - bmB) < 0.0005, `slot 2 recalls the second bookmark (${await freq(p)})`);
+
+  // ── 3c HIDE THE ON-SCREEN CONTROLS while the controller drives (phase 2): covered keys only, first tap only reveals ──
+  await p.tap("#ctlAdv", false);
+  await p.tap("#ctlHideTg", false);
+  ok(await p.js(`document.getElementById("ctlHideTg")?.textContent === "ON"`), "ADVANCED: HIDE THE ON-SCREEN CONTROLS → ON (off by default)");
+  await p.tap("#ctlAdv", false);
+  await p.js(`document.getElementById("ctlClose").click(); 1`); await sleep(400);
+  const wfBox0 = await p.js(`JSON.stringify([...document.querySelectorAll("canvas")].map((c) => [c.width, c.height, c.getBoundingClientRect().height]))`);
+  await send(p, "Test Surface", 0xb0, 16, 1); await sleep(500);
+  ok(await p.js(`document.body.classList.contains("ctlHide") && getComputedStyle(document.getElementById("mVfoDial")).visibility === "hidden"`), "the wheel drives: the tune keys it covers are hidden");
+  ok(await p.js(`getComputedStyle(document.getElementById("mChat")).visibility !== "hidden"`), "CHAT, which no rule covers, stays on screen");
+  ok(await p.js(`JSON.stringify([...document.querySelectorAll("canvas")].map((c) => [c.width, c.height, c.getBoundingClientRect().height]))`) === wfBox0, "the waterfall and spectrum canvases kept their size (nothing resized)");
+  await p.shot("ctl-12-hidden.png");
+  const hf0 = await freq(p);
+  await p.tapXY(300, 330); await sleep(700);
+  ok(await p.js(`!document.body.classList.contains("ctlHide") && getComputedStyle(document.getElementById("mVfoDial")).visibility !== "hidden"`), "a tap brings them back…");
+  ok(await freq(p) === hf0, `…and that first tap did NOT tune (${hf0})`);
+  await p.tapXY(300, 330); await sleep(900);
+  ok(await freq(p) !== hf0, `the second tap acts: it tunes (${hf0} → ${await freq(p)})`);
+  await send(p, "Test Surface", 0xb0, 16, 1); await sleep(400);
+  ok(await p.js(`document.body.classList.contains("ctlHide")`), "the wheel again: hidden again");
+  await p.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 200, y: 200 }); await p.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 260, y: 260 }); await sleep(300);
+  ok(await p.js(`!document.body.classList.contains("ctlHide")`), "moving the mouse brings them back");
+  await send(p, "Test Surface", 0xb0, 16, 1); await sleep(300);
+  await p.call("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Shift", windowsVirtualKeyCode: 16 }); await p.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Shift", windowsVirtualKeyCode: 16 }); await sleep(300);
+  ok(await p.js(`!document.body.classList.contains("ctlHide")`), "a key press brings them back");
+  await p.js(`document.getElementById("btnCtlCard").click(); 1`); await sleep(300);
+  await p.js(`document.querySelector("[data-dev='Test Surface']")?.click(); 1`); await sleep(200);
+  // ★ off again: the rest of this test taps the page, and a hidden card would (rightly) eat the first tap
+  await p.tap("#ctlAdv", false); await p.tap("#ctlHideTg", false); await p.tap("#ctlAdv", false);
+
   // ── 4 a slider by type: lowest / highest, then Volume across that range ──
   await p.tap("#ctlAdv", false);
   await p.tap("#ctlCard .ctlAdv [data-type='slider']", false);

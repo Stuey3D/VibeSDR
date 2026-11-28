@@ -4069,6 +4069,11 @@ select.btn { padding: 6px 8px; }
   border-radius: 6px; padding: 6px 8px; font: inherit; max-width: 100%; box-sizing: border-box; }
 #ctlCard input[type=search] { width: 100%; }
 #ctlCard .ctlHelp { margin-top: 14px; padding-top: 8px; border-top: 1px solid var(--bar-border, rgba(255,180,60,0.2)); color: var(--dim, #8d8173); font-size: 12px; }
+/* ★★ Phase 2: the control card's keys a controller covers, hidden while it drives (controllers.ts maybeHide) —
+   visibility + opacity only: the card floats over the waterfall, nothing resizes or redraws. */
+#mMain .ctlHid, #mStatus .ctlHid { transition: opacity .18s ease, visibility 0s .18s; }
+body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity .18s ease, visibility 0s .18s; }
 #ctlToast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 9600; max-width: min(92vw, 560px);
   background: var(--ov-warn, rgba(40,10,0,0.94)); color: #ffb833; border: 1px solid rgba(255,120,0,0.6); border-radius: 8px;
   padding: 8px 14px; font: 13px ui-monospace, monospace; text-align: center; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
