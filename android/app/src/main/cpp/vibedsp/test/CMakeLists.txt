@@ -142,3 +142,9 @@ target_compile_options(vibedsp_iq_replay PRIVATE -O2 -Wall)
 add_executable(vibedsp_nan_tests test_nan_recovery.cpp ${DSP_SRC})
 target_include_directories(vibedsp_nan_tests PRIVATE ${DSP})
 target_compile_options(vibedsp_nan_tests PRIVATE -O2 -Wall)
+
+# ★★★ beta98 a locked-range listener's VIEW channel (vibedsp::zoomViewChannelHz): no phantom from a strong signal just
+# outside the view, and a flat picture to its edges, at every zoom — the proof behind narrowing it (Stuart 11-28).
+add_executable(vibedsp_view_channel_tests test_view_channel.cpp ${DSP_SRC})
+target_include_directories(vibedsp_view_channel_tests PRIVATE ${DSP})
+target_compile_options(vibedsp_view_channel_tests PRIVATE -O2 -Wall)

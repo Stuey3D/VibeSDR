@@ -12,6 +12,7 @@
 //   Phase 4  WFM stereo (MPX)
 //   Phase 5  RDS (redsea)
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
@@ -412,6 +413,17 @@ private:
     int chanBins_ = 0, centreBin_ = 0;
     std::vector<cf32> chanOut_;
 };
+
+/** ★★★ beta98 HOW WIDE A LOCKED-RANGE LISTENER'S VIEW CHANNEL MUST BE (Stuart 11-28: keep-sharp should cost little there).
+ *  The view is cut from the radio's bank by Channelizer::extract, which rolls the outer QUARTER of the slice off at each
+ *  edge (the raised cosine that keeps the impulse response inside the overlap), so only the middle HALF is flat. The view
+ *  must sit inside that half: the channel needs at least 2× the view's span — 2.1× so the crop never touches the first
+ *  tapered bin. That is the whole margin: nothing outside the slice exists in it (no fold-in), and the view's own
+ *  ZoomSpectrum keeps its octave of anti-alias room (zoomspec.cpp "ONE OCTAVE OF MARGIN") inside the channel it is fed.
+ *  It was span × 1.25 × 2.5 (3.125×), which at a shallow zoom took a 1 MHz channel for a 200 kHz view: ~13 % of a Pi 500
+ *  core per view. The floor (24 kHz) is the listeners' channel floor. scripts/test_view_channel (vibedsp test) proves no
+ *  phantom and a flat passband at every zoom; the shim sizes the channel with this and nothing else. */
+inline double zoomViewChannelHz(double spanHz) { return std::max(spanHz * 2.1, 24000.0); }
 
 // ── Rational resampler (real/mono) ───────────────────────────────────────--
 // Polyphase up-by-L / down-by-M resampler giving an output rate of exactly

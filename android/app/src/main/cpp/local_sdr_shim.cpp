@@ -12184,7 +12184,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //        added AFTER this, and it is the fix — this was the scaffolding, left standing.
         //     ★ Lesson: when a later fix subsumes an earlier workaround, take the workaround OUT.
         //       Two fixes for one problem is how a cheap operation becomes a 30x one.
-        const int want = chanBinsFor(c->viewSpanHz * 1.25);
+        // ★★★ beta98 2.1× THE VIEW, NOT 3.125× (vibedsp::zoomViewChannelHz): extract()'s roll-off leaves the middle half
+        //     flat, and that half is all the view needs — the old ×1.25 × chanBinsFor's ×2.5 took a 1 MHz channel for a
+        //     200 kHz view, ~13 % of a Pi 500 core per zoomed listener (measured 11-28). test_view_channel proves no phantom.
+        int want = 64;
+        { const double need = vibedsp::zoomViewChannelHz(c->viewSpanHz);
+          while (want < fftSize && sampleRate * (double)want / (double)fftSize < need) want <<= 1;
+          want = std::min(want, fftSize); }
         if (want != c->viewChanBins || !c->viewRx) {
             c->viewChanBins = want;
             c->viewChanRate = sampleRate * (double)want / (double)fftSize;
