@@ -20,11 +20,13 @@ const pos = (h) => radio.indexOf(h);
 ok(pos('Where new listeners land') === pos('Background decoding') - 1, '10 where new listeners land, then 11 background decoding');
 const server = heads(pane('serverPane', 'radioPane'));
 // ★★★ beta98 b98-setup-groups: location moved out of networking into its own group, after it (Stuart 11-28)
-const wantServer = ['Radio order', 'What this box can carry', 'Background decoding priority', 'Processor', "This phone's server", 'Start with Windows',
-  'Wi-Fi', 'On your network', 'Network port', 'Behind a reverse proxy', 'Advertise on VibeSDR.net', 'SSH',
+const wantServer = ['Radio order', 'What this box can carry', 'Processor', "This phone's server", 'Start with Windows',
+  'Wi-Fi', 'On your network', 'Network port', 'Behind a reverse proxy', 'Connections from one browser', 'Advertise on VibeSDR.net', 'SSH',
   'Where this receiver is',
   // ★★ beta96 b96-sbsfeed: the standalone map's limits, the server-level feed sources and the flight-tracker hub, before PSK Reporter
   'VibeSDR community map', 'Air & sea map', 'Aircraft feeds from other receivers', 'Share ADS-B with flight trackers', 'PSK Reporter',
+  // ★ beta98 DECODERS (Stuart 11-28: the decoder limits, the CPU priority and the gallery together)
+  'Decoders at once', 'Background decoding priority', 'Gallery storage',
   'Audio', 'Frame rate', 'Shortwave schedule', 'Message on the landing screen'];
 ok(inOrder(server, wantServer), `server tab: ${server.join(' · ')}`);
 // the moves
@@ -69,10 +71,11 @@ function groupsOf(html) {
 }
 const SG = groupsOf(pane('serverPane', 'radioPane')), RG = groupsOf(pane('radioPane'));
 const WANT_SG = [
-  ['This server', ['Radio order', 'What this box can carry', 'Background decoding priority', 'Processor', "This phone's server", 'Start with Windows']],
-  ['Networking', ['Wi-Fi', 'On your network', 'Network port', 'Behind a reverse proxy', 'Advertise on VibeSDR.net', 'SSH']],
+  ['This server', ['Radio order', 'What this box can carry', 'Processor', "This phone's server", 'Start with Windows']],
+  ['Networking', ['Wi-Fi', 'On your network', 'Network port', 'Behind a reverse proxy', 'Connections from one browser', 'Advertise on VibeSDR.net', 'SSH']],
   ['Location', ['Where this receiver is']],
   ['Sharing & maps', ['VibeSDR community map', 'Air & sea map', 'Aircraft feeds from other receivers', 'Share ADS-B with flight trackers', 'PSK Reporter']],
+  ['Decoders', ['Decoders at once', 'Background decoding priority', 'Gallery storage']],
   ['For listeners', ['Audio', 'Frame rate', 'Shortwave schedule', 'Message on the landing screen']],
 ];
 const WANT_RG = [
@@ -90,10 +93,28 @@ for (const [label, G, WANT] of [['server', SG, WANT_SG], ['radio', RG, WANT_RG]]
 }
 // the networking ones Stuart named, explicitly
 { const net = SG.out.find((g) => g.title === 'Networking'); ok(!!net && ['On your network', 'Behind a reverse proxy', 'Advertise on VibeSDR.net'].every((c) => net.cards.includes(c)), 'reverse proxy, mDNS (On your network) and Advertise on VibeSDR.net are under NETWORKING'); }
+// ★★★ beta98 THE GALLERY'S OWN CARD (Stuart 11-28: he could not find the size) — its controls in it, by their ids, and gone from the proxy card
+{
+  const sp = pane('serverPane', 'radioPane');
+  const gc = sp.indexOf('id="galleryCard"'), gEnd = sp.indexOf('id="grp-server-listeners"');
+  // ★★★ beta98 DECODERS: the limits in their own card, the priority's home between it and the gallery, the per-browser rule under FOR LISTENERS
+  const dl = sp.indexOf('id="decoderLimitsCard"'), home = sp.indexOf('id="bgPrioHome"');
+  for (const id of ['decoderMax', 'rttySkimWorkers'])
+    ok(sp.indexOf(`id="${id}"`) > dl && sp.indexOf(`id="${id}"`) < home && (src.match(new RegExp(`id="${id}"`, 'g')) || []).length === 1, `#${id} is in Decoders at once, once`);
+  ok(dl > sp.indexOf('id="grp-server-decoders"') && home > dl && gc > home && gc < gEnd, '#bgPrioHome (Background decoding priority, at integration) sits between the limits and the gallery');
+  const pb = sp.indexOf('id="perBrowserCard"');
+  ok(pb > sp.indexOf('<h2>Behind a reverse proxy</h2>') && pb < sp.indexOf('<h2>Advertise on VibeSDR.net</h2>') && sp.indexOf('id="maxRadiosPerIp"') > pb
+     && sp.indexOf('id="maxRadiosPerIp"') < sp.indexOf('<h2>Advertise on VibeSDR.net</h2>'), 'Connections from one browser: its own card in NETWORKING, right after the proxy (server-wide — Stuart)');
+  for (const id of ['galleryMb', 'galleryDisk', 'galleryPublic', 'gallerySaveLive'])
+    ok(sp.indexOf(`id="${id}"`) > gc && sp.indexOf(`id="${id}"`) < gEnd && (src.match(new RegExp(`id="${id}"`, 'g')) || []).length === 1, `#${id} is in Gallery storage, once`);
+  const proxyCard = sp.slice(sp.indexOf('<h2>Behind a reverse proxy</h2>'), sp.indexOf('id="perBrowserCard"'));
+  ok(!/gallery|decoderMax|rttySkimWorkers|maxRadiosPerIp/i.test(proxyCard.replace(/<!--[\s\S]*?-->/g, '')), 'nothing but the proxy left in "Behind a reverse proxy"');
+  ok(/"server:gallery-storage": \(\) =>/.test(src), 'its header says the size, the space left and who sees it');
+}
 // every card keeps its id (links, tests and the section memory use them)
 for (const id of ['orderCard', 'benchCard', 'wifiCard', 'sshCard', 'communityCard', 'airSeaCard', 'feedsCard', 'adsbFeedCard', 'pskrCard', 'fpsDefaultCard',
                   'androidDevCard', 'androidSrvCard', 'winAutoCard', 'usageCard', 'rangeCard', 'zoomCard', 'icomCard', 'radioStartCard', 'radioHwCard',
-                  'bandCard', 'gainCard', 'modeCard', 'rawIqCard', 'startCard', 'bgCard', 'radioPinCard', 'fmDefCard'])
+                  'bandCard', 'gainCard', 'modeCard', 'rawIqCard', 'startCard', 'bgCard', 'radioPinCard', 'fmDefCard', 'galleryCard'])
   ok((src.match(new RegExp(`id="${id}"`, 'g')) || []).length === 1, `#${id} still there, once`);
 // the app draws the same groups, same names, same order (a group the page has no card for — Security, Power — is the app's own)
 {

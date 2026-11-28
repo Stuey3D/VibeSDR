@@ -32126,6 +32126,42 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             reply("200 OK", vibeadsb::rangeStore().json(vibeadsb::kRangeAdsb, utc));
             return;
+        /* ★★★ b97-cpu-budget THE BACKGROUND DECODING PRIORITY LIST for the app's SERVER screen (the Setup page uses sdr-change
+         *  "bgstate" / "bgorder" on a front door, which also saves the config). GET = the rows and their state, plus "active"
+         *  (false where no box-wide budget runs — a single-process server with no shared decoder-slot dir, e.g. the phone's own:
+         *  the app then draws no list, never a dead one); POST {"order":[keys]} = the new order, live at the next health tick
+         *  (the caller keeps it — the app's settings). Loopback = the owner (vsAdminHttpOk), as adsb-feed. */
+        } else if ((reqLine.rfind("GET /vibeserver/bg-priority", 0) == 0 || reqLine.rfind("POST /vibeserver/bg-priority", 0) == 0)) {
+            if (!vsAdminHttpOk(sock, reqLine)) { sock->close(); return; }   // ★ it already said 401
+            auto reply = [&](const char* status, const std::string& body) {
+                sock->sendstr(std::string("HTTP/1.1 ") + status + "\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
+                              "X-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body);
+                sock->close();
+            };
+            if (reqLine.rfind("POST", 0) == 0) {
+                const long long clen = contentLength;
+                if (clen <= 0 || clen > 16 * 1024) { reply("400 Bad Request", "{\"error\":\"missing or oversized body\"}"); return; }
+                std::string body((size_t)clen, '\0');
+                size_t got = 0;
+                while (got < body.size()) { int k = sock->recv((uint8_t*)&body[got], body.size() - got, false, 5000); if (k <= 0) break; got += (size_t)k; }
+                if (got != body.size()) { reply("400 Bad Request", "{\"error\":\"short body\"}"); return; }
+                std::string ids;
+                const size_t a = body.find("\"order\""), lb = a == std::string::npos ? a : body.find('[', a), rb = lb == std::string::npos ? lb : body.find(']', lb);
+                if (rb == std::string::npos) { reply("400 Bad Request", "{\"error\":\"no order given\"}"); return; }
+                const std::string arr = body.substr(lb + 1, rb - lb - 1);
+                for (size_t q0 = arr.find('"'); q0 != std::string::npos; ) {
+                    const size_t q1 = arr.find('"', q0 + 1);
+                    if (q1 == std::string::npos) break;
+                    const std::string one = arr.substr(q0 + 1, q1 - q0 - 1);
+                    if (!one.empty() && one.find(',') == std::string::npos) ids += (ids.empty() ? "" : ",") + one;
+                    q0 = arr.find('"', q1 + 1);
+                }
+                LocalSdrShim::setBgPriority(ids, true);
+            }
+            std::string j = LocalSdrShim::bgPriorityJson();
+            if (!j.empty() && j.back() == '}') { j.pop_back(); j += std::string(",\"active\":") + (vsDecoderSlotDir().empty() ? "false" : "true") + "}"; }
+            reply("200 OK", j);
+            return;
         /* ★★ V12 beta96 …and the flight-tracker sharing status for the app's SERVER screen on the phone that IS this server
          *  (loopback = the owner, vsAdminHttpOk), as adsb-range above. GET /vibeserver/adsb-feed. */
         } else if (reqLine.rfind("GET /vibeserver/adsb-feed", 0) == 0 && (reqLine.size() == 25 || reqLine[25] == '?' || reqLine[25] == ' ')) {

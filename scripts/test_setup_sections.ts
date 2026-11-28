@@ -13,7 +13,7 @@ const ok = (c: boolean, m: string) => { if (c) pass++; else { fail++; console.lo
 ok(RADIO_ORDER.slice(0, 12).join() === 'name,opMode,zoom,listeners,antenna,hardware,whereTune,gainLimits,modes,rawIq,landing,background',
    'radio: name · operating mode · zoom (the page\'s Spectrum detail) · listeners · antenna · rate+gain · where listeners may tune · gain limits · modes · raw IQ · landing · background');
 // ── ★★★ beta98 b98-setup-groups the GROUPS (Stuart 11-28: "reverse proxy, mDNS, advertise on vibesdr … go under networking") ──
-ok(SERVER_GROUPS.map((g) => g.title).join() === 'This server,Security,Networking,Location,Sharing & maps,For listeners',
+ok(SERVER_GROUPS.map((g) => g.title).join() === 'This server,Security,Networking,Location,Sharing & maps,Decoders,For listeners',
    `server groups in order (${SERVER_GROUPS.map((g) => g.title).join(' · ')})`);
 ok(RADIO_GROUPS.map((g) => g.title).join() === 'Basics,Hardware & limits,Modes & decoders,For listeners,Power',
    `radio groups in order (${RADIO_GROUPS.map((g) => g.title).join(' · ')})`);
@@ -21,6 +21,9 @@ ok(RADIO_GROUPS.map((g) => g.title).join() === 'Basics,Hardware & limits,Modes &
   const inGrp = (gs: typeof SERVER_GROUPS, id: string) => gs.find((g) => g.id === id)!.keys;
   ok(['network', 'proxy', 'webClient'].every((k) => inGrp(SERVER_GROUPS, 'networking').includes(k)), 'mDNS (on your network), reverse proxy, web client under NETWORKING');
   ok(['community', 'airSeaMap', 'aircraftFeeds', 'adsbFeed', 'pskr'].every((k) => inGrp(SERVER_GROUPS, 'sharing').includes(k)), 'maps, feeds and PSK Reporter under SHARING & MAPS');
+  ok(inGrp(SERVER_GROUPS, 'decoders').join() === 'decoders,bgPriority,gallery', 'beta98: DECODERS — the limits, the CPU priority (at integration), the gallery (as the Setup page)');
+  ok(inGrp(SERVER_GROUPS, 'networking').join() === 'network,proxy,connections,webClient' && !inGrp(SERVER_GROUPS, 'listeners').includes('connections'),
+     'beta98: connections from one browser in NETWORKING, after the proxy — server-wide (Stuart)');
   ok(SERVER_GROUPS.flatMap((g) => g.keys).length === new Set(SERVER_GROUPS.flatMap((g) => g.keys)).size
      && RADIO_GROUPS.flatMap((g) => g.keys).length === new Set(RADIO_GROUPS.flatMap((g) => g.keys)).size,
      'no section is in two groups');
@@ -175,6 +178,16 @@ ok(/must: blockOf\('security'\)/.test(S) && /must: blockOf\('adsbFeed'\)/.test(S
 // the hooks live before the screen's early returns
 const hookAt = S.indexOf('useState<SectionMemo>'), early = S.indexOf("if (Platform.OS !== 'android' || !vibeServerSupported)");
 ok(hookAt > 0 && hookAt < early, 'the section memory is a hook declared before the early returns');
+// ★★★ b97-cpu-budget the background decoding priority: the Setup page's list, in DECODERS, drawn only where the budget runs
+{
+  const bp = S.indexOf("key: 'bgPriority'"), dec = S.indexOf("key: 'decoders'"), gal = S.indexOf("key: 'gallery'");
+  ok(bp > dec && bp < gal, "the 'bgPriority' section sits between Decoders at once and Gallery storage (its slot in DECODERS)");
+  ok(/const secBody_bgPriority = bgPrio && bgPrio\.active \?/.test(S), 'it is drawn only where the box-wide budget runs (active) — never a list that does nothing');
+  ok(/\/vibeserver\/bg-priority/.test(S) && /Listeners and satellite passes — always first/.test(S) && /bgPrioMove\(r\.key, -1\)/.test(S),
+     'it reads the same rows (GET /vibeserver/bg-priority), shows the fixed first row, and moves rows with ▲▼ (a TV remote)');
+  const hb = S.indexOf('const [bgPrio, setBgPrio]');
+  ok(hb > 0 && hb < early, 'its state is a hook declared before the early returns');
+}
 
 console.log(`setup sections (app): ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

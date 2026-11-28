@@ -9,7 +9,7 @@
  *
  *  ★★ STUART'S ORDER, the same as the Setup page's (vibe_setup_page.h; scripts/test-setup-order.mjs), in beta98's GROUPS
  *    (SERVER_GROUPS / RADIO_GROUPS below):
- *    server: THIS SERVER benchmark, protocol, battery · SECURITY · NETWORKING · LOCATION · SHARING & MAPS · FOR LISTENERS;
+ *    server: THIS SERVER benchmark, protocol, battery · SECURITY · NETWORKING · LOCATION · SHARING & MAPS · DECODERS · FOR LISTENERS;
  *    radio:  BASICS name, operating mode, zoom, listeners, antenna · HARDWARE & LIMITS rate + gain + notches + direct
  *            sampling, where listeners may tune, gain / IF limits · MODES & DECODERS modes, raw IQ, where new listeners
  *            land, background decoding · FOR LISTENERS · POWER.
@@ -30,9 +30,12 @@ export type SetupGroup = { id: string; title: string; keys: readonly string[] };
 export const SERVER_GROUPS: readonly SetupGroup[] = [
   { id: 'this-server', title: 'This server',    keys: ['bench', 'protocol', 'battery'] },
   { id: 'security',    title: 'Security',       keys: ['devicePassword', 'security'] },
-  { id: 'networking',  title: 'Networking',     keys: ['network', 'proxy', 'webClient'] },
+  { id: 'networking',  title: 'Networking',     keys: ['network', 'proxy', 'connections', 'webClient'] },   // ★ beta98 connections: server-wide, beside the proxy (Stuart)
   { id: 'location',    title: 'Location',       keys: ['location'] },
-  { id: 'sharing',     title: 'Sharing & maps', keys: ['community', 'airSeaMap', 'aircraftFeeds', 'adsbFeed', 'pskr', 'gallery'] },
+  { id: 'sharing',     title: 'Sharing & maps', keys: ['community', 'airSeaMap', 'aircraftFeeds', 'adsbFeed', 'pskr'] },
+  // ★ beta98 (Stuart 11-28) the decoder limits and the gallery together — "all are related settings"; the CPU priority joins
+  //   them at integration (b97-cpu-budget)
+  { id: 'decoders',    title: 'Decoders',       keys: ['decoders', 'bgPriority', 'gallery'] },
   { id: 'listeners',   title: 'For listeners',  keys: ['audio', 'frameRate', 'eibi', 'landingMsg'] },
 ];
 export const RADIO_GROUPS: readonly SetupGroup[] = [
