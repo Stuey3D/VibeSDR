@@ -1019,7 +1019,8 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           </select>
           <div class="hint">Each button appears only once there is something to show. The directory links (<b>MAPS</b>,
             <b>GALLERY</b> beside LISTEN) need this server listed (<b>Advertise on VibeSDR.net</b>, under Networking) and go
-            straight to this server&rsquo;s own page. A PIN on the server still asks for the PIN first.</div></label>
+            straight to this server&rsquo;s own page. A PIN on the <b>whole server</b> hides both buttons and the directory links until
+            the PIN is given; a radio&rsquo;s own PIN does not (the map and the gallery take no radio).</div></label>
       </div>
 
       <!-- ★★ V12 beta94 THE VibeSDR COMMUNITY MAP (docs/v12/COMMUNITY-MAP.md, vibe_community.h). MACHINE-level, OFF by

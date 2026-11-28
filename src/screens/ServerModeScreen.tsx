@@ -3883,8 +3883,9 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               ))}
               <Text style={[styles.hint, { color: C.textDim, fontFamily: F }]}>
                 Each button appears only once there is something to show. The directory links (MAPS, GALLERY beside LISTEN) need
-                this server listed (Advertise on VibeSDR.net) and go straight to this server{'’'}s own page. A PIN on the server
-                still asks for the PIN first.
+                this server listed (Advertise on VibeSDR.net) and go straight to this server{'’'}s own page. A PIN on the whole server
+                hides both buttons and the directory links until the PIN is given; a radio{'’'}s own PIN does not (the map and the
+                gallery take no radio).
               </Text>
             </>)}
   </>);

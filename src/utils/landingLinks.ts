@@ -41,10 +41,10 @@ export function landingLinksSummary(what: LandingLinks, where: LandingLinksWhere
 }
 
 /** The server's rule, mirrored (vibe_landing_viewers.h shown()) — for tests and the app's own server preview. */
-export function landingShown(what: LandingLinks, where: LandingLinksWhere, galleryPublic: boolean, galleryHas: boolean, mapsHas: boolean) {
+export function landingShown(what: LandingLinks, where: LandingLinksWhere, galleryPublic: boolean, galleryHas: boolean, mapsHas: boolean, serverPin = false) {
   const landingMaps = what !== 'off' && mapsHas;
   const landingGallery = what === 'maps+gallery' && galleryPublic && galleryHas;
-  const dir = where === 'landing+directory';
+  const dir = where === 'landing+directory' && !serverPin;   // ★★★ a whole-server PIN: no directory links
   return { landingMaps, landingGallery, dirMaps: dir && landingMaps, dirGallery: dir && landingGallery };
 }
 
@@ -60,6 +60,15 @@ export function landingFlagsOf(j: any): { maps?: boolean; gallery?: boolean } {
   if (j && typeof j.landingMaps === 'boolean') out.maps = j.landingMaps;
   if (j && typeof j.landingGallery === 'boolean') out.gallery = j.landingGallery;
   return out;
+}
+
+/** ★★ THE DIRECTORY'S LINKS for one listing (the web directory's viewerLinks, the app's picker row): only the server's own
+ *  true (an older server sends nothing), and never on a server behind a WHOLE-SERVER PIN (Stuart 11-28: "a whole-server PIN
+ *  blocks everything") — the server already sends false then; this is the belt to its braces. A per-radio PIN does not
+ *  matter here: the viewers take no radio. */
+export function directoryLinksOf(e: { dirMaps?: unknown; dirGallery?: unknown; pin?: unknown; needsPin?: unknown }): { maps: boolean; gallery: boolean } {
+  const locked = e.pin === true || e.needsPin === true;
+  return { maps: !locked && e.dirMaps === true, gallery: !locked && e.dirGallery === true };
 }
 
 /** ★ A deep link from the directory (?open=map / ?open=gallery) — which viewer to open on arrival, or ''. */

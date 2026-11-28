@@ -10,7 +10,7 @@
  * Silent, no network. */
 import fs from 'node:fs';
 import {
-  landingShown, landingButtonOn, landingFlagsOf, landingOpenOf, landingLinksNote, landingLinksSummary, normLandingLinks, normLandingWhere,
+  landingShown, landingButtonOn, directoryLinksOf, landingFlagsOf, landingOpenOf, landingLinksNote, landingLinksSummary, normLandingLinks, normLandingWhere,
   LANDING_LINKS_OPTIONS, LANDING_WHERE_OPTIONS, type LandingLinks, type LandingLinksWhere,
 } from '../src/utils/landingLinks';
 
@@ -49,6 +49,21 @@ ok(combos === 48 && !bad.length, `48 combinations follow the rule${bad.length ? 
   ok(!empty.landingMaps && !empty.landingGallery && !empty.dirMaps && !empty.dirGallery, 'nothing to show: no button and no directory link (never an empty viewer)');
 }
 
+console.log('── PINs (Stuart 11-28: a whole-server PIN blocks everything; a radio PIN only its radio) ──');
+{
+  const sp = landingShown('maps+gallery', 'landing+directory', true, true, true, true);
+  ok(!sp.dirMaps && !sp.dirGallery, 'a WHOLE-SERVER PIN: no directory links');
+  ok(sp.landingMaps && sp.landingGallery, '…while landingMaps / landingGallery still say what there is (for a page that has the PIN; the landing hides its keys)');
+  const none = landingShown('maps+gallery', 'landing+directory', true, true, true, false);
+  ok(none.dirMaps && none.dirGallery, 'no server PIN: the links as the owner chose');
+  ok(JSON.stringify(directoryLinksOf({ dirMaps: true, dirGallery: true })) === '{"maps":true,"gallery":true}', 'directory row: both');
+  ok(JSON.stringify(directoryLinksOf({ dirMaps: true, dirGallery: true, needsPin: true })) === '{"maps":false,"gallery":false}', 'directory row behind a whole-server PIN (the app\'s needsPin): none');
+  ok(JSON.stringify(directoryLinksOf({ dirMaps: true, dirGallery: true, pin: true })) === '{"maps":false,"gallery":false}', '…or the listing\'s pin: none');
+  ok(JSON.stringify(directoryLinksOf({ dirMaps: true })) === '{"maps":true,"gallery":false}', 'maps only');
+  ok(JSON.stringify(directoryLinksOf({ dirMaps: 'true', dirGallery: 1 })) === '{"maps":false,"gallery":false}' && JSON.stringify(directoryLinksOf({})) === '{"maps":false,"gallery":false}',
+     'an older server / non-booleans: none');
+}
+
 console.log('── the landing gate ──');
 ok(landingButtonOn(undefined, true) && !landingButtonOn(undefined, false), 'an older server (no flag): the offer alone, as before');
 ok(!landingButtonOn(false, true), 'the owner said no (false): hidden even with something to show');
@@ -79,7 +94,7 @@ console.log('── the server\'s rule says the same (vibe_landing_viewers.h) �
   const h = read('android/app/src/main/cpp/vibe_landing_viewers.h');
   ok(/s\.landingMaps = o\.what != What::Off && mapsHas;/.test(h), 'C++: the map wherever it is not Off and there is something');
   ok(/s\.landingGallery = o\.what == What::MapsGallery && galleryPublic && galleryHas;/.test(h), 'C++: the gallery only for Maps and gallery, public, with something in it');
-  ok(/s\.dirMaps = o\.directory && s\.landingMaps;/.test(h) && /s\.dirGallery = o\.directory && s\.landingGallery;/.test(h), 'C++: the directory only for landing+directory, never more than the landing');
+  ok(/s\.dirMaps = o\.directory && !serverPin && s\.landingMaps;/.test(h) && /s\.dirGallery = o\.directory && !serverPin && s\.landingGallery;/.test(h), 'C++: the directory only for landing+directory, never behind a server PIN, never more than the landing');
   ok(/if \(s == "off"\) return What::Off;/.test(h) && /if \(s == "maps"\) return What::Maps;/.test(h) && /return What::MapsGallery;/.test(h), 'C++: the same words, the same default');
   ok(/return s == "landing\+directory";/.test(h), 'C++: Where? the same');
 }
@@ -89,7 +104,8 @@ console.log('── the wiring ──');
   const m = read('web/client/src/main.ts');
   ok(/b\.hidden = !landingButtonOn\(landingFlags\.maps, !!o\?\.show\)/.test(m), 'web: AIR & SEA MAP gated by landingMaps');
   ok(/b\.hidden = !landingButtonOn\(landingFlags\.gallery, !!o\?\.show\)/.test(m), 'web: GALLERY gated by landingGallery');
-  ok(/as\.hidden = landingFlags\.maps === false/.test(m) && /gb\.hidden = landingFlags\.gallery === false/.test(m), 'web: behind a server PIN, the plain keys follow the flags too');
+  ok(/if \(as\) \{ as\.hidden = true;/.test(m) && /if \(gb\) \{ gb\.hidden = true;/.test(m), 'web: behind a whole-server PIN, no keys at all');
+  ok(/serverPin = !g_vsSecret\.empty\(\)/.test(read('android/app/src/main/cpp/local_sdr_shim.cpp')), 'server: the whole-server PIN (g_vsSecret, not the radio\'s) turns the directory flags off');
   ok(/landingOpenFromLink\(true\)/.test(m) && /landingOpenFromLink\(false\)/.test(m), 'web: the ?open= link handled on both paths');
   const a = read('src/screens/SDRScreen.tsx');
   ok(/setAsOffer\(landingButtonOn\(door\?\.landingMaps, o\.show\)/.test(a) && /setGalOffer\(landingButtonOn\(door\?\.landingGallery, o\.show\)/.test(a), 'app: the chooser\'s AIR & SEA MAP and GALLERY gated by the door\'s flags');
@@ -101,6 +117,12 @@ console.log('── the wiring ──');
   const sm = read('src/screens/ServerModeScreen.tsx');
   ok(/secBody_landingLinks/.test(sm) && /landingLinks !== 'off'/.test(sm), 'app Server mode: the card, Where? only when not Off');
   ok(/landingLinks: live\.current\.landingLinks, landingLinksWhere: live\.current\.landingLinksWhere/.test(sm), 'app Server mode: both carried to the engine');
+  const pk = read('src/screens/InstancePickerScreen.tsx');
+  ok(/const dl = directoryLinksOf\(inst\);/.test(pk) && /openAirSeaScreen\(navigation, \{ baseUrl: inst\.url/.test(pk) && /setDirGallery\(\{ base: inst\.url/.test(pk),
+     'app directory list: MAPS opens the AIR & SEA screen, GALLERY the gallery, from the row\'s flags');
+  ok(/<GalleryOverlay visible=\{!!dirGallery\}/.test(pk) && /onNodesMap=\{null\} onNavtexMap=\{null\} onShipMap=\{null\} onDigiMap=\{null\}/.test(pk), 'app directory list: the gallery with no MAP keys (no radio)');
+  const dd = read('src/services/directories.ts');
+  ok(/s\.dirMaps === true \? \{ dirMaps: true \}/.test(dd) && /s\.dirGallery === true \? \{ dirGallery: true \}/.test(dd), 'app directory parse: strict booleans');
   const boot = read('android/app/src/main/java/com/vibesdr/app/VibeServerBoot.kt');
   ok(/VibeLocalSDR\.setLandingLinks\(cfg\.s\("landingLinks"\)/.test(boot), 'Android: VibeServerBoot applies them');
   const tun = read('android/app/src/main/java/com/vibesdr/app/VibeTunnel.kt');

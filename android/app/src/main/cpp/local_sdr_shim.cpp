@@ -8161,7 +8161,8 @@ static std::string vsLandingLinksJson() {
             if (!mapHas && gal) mapHas = !g.names("sondes").empty() || !g.names("vormap").empty();
         }
     }
-    return vibe::landingview::json(vibe::landingview::shown(o, gal, galHas, mapHas));
+    bool serverPin; { std::lock_guard<std::mutex> lk(g_vsMtx); serverPin = !g_vsSecret.empty(); }   // ★★★ the WHOLE server's PIN, not a radio's
+    return vibe::landingview::json(vibe::landingview::shown(o, gal, galHas, mapHas, serverPin));
 }
 /** ★ Called by the housekeeping tick (every ~2 s): starts the warm-up thread once, then kicks it. Costs a few atomics. */
 static void vsNavWarmTick() {

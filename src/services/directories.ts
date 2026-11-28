@@ -237,6 +237,9 @@ async function fetchVibeServers(lat?: number, lon?: number): Promise<SDRInstance
       // ★★★ V12 SAME NETWORK → GO DIRECT — present only when the directory saw us on this server's network; checked
       //     here (parseLanOffer) and PROVED before use (openDirectoryVibeServer). See src/utils/lanDirect.ts.
       lan: parseLanOffer(s.lan) ?? undefined,
+      // ★★ V12 beta98 MAPS / GALLERY straight from the row (the server's resolved answer; strict booleans)
+      ...(s.dirMaps === true ? { dirMaps: true } : {}),
+      ...(s.dirGallery === true ? { dirGallery: true } : {}),
     };
   }).filter((i: SDRInstance) => !!i.url);
 }

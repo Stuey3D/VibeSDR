@@ -43,18 +43,18 @@ async function server(tag, cfgExtra, { items = true } = {}) {
     add('20261127-100000-vormap-113m6-1002.json', JSON.stringify({ stations: [] }), { k: 'vormap', t: now - 3600, title: 'VOR map', hz: 113600000, m: 'am' });
   }
   fs.writeFileSync(path.join(g, 'index.jsonl'), index);
-  const { feed, ...cfgRest } = cfgExtra;
+  const { feed, radioPin, door, ...cfgRest } = cfgExtra;
   // ★ an aircraft feed waiting for a BaseStation sender on a local port: something on the AIR & SEA map that is not the gallery's
   if (feed) cfgRest.aircraftFeeds = JSON.stringify([{ fmt: 'sbs', dir: 'listen', port: await freePort(), label: 'hfdl', name: 'Test feed' }]);
-  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ configured: true, name: 'Landing links test', adminPass: 'llinks-admin', ...cfgRest,
-    radios: [{ serial: 'llinks', label: 'Test radio', enabled: true, configured: true, users: 4, rate: 2048000 }] }));
-  if (feed) {
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ configured: true, name: 'Landing links test', adminPass: 'llinks-admin', pin: '', ...cfgRest,
+    radios: [{ serial: 'llinks', label: 'Test radio', enabled: true, configured: true, users: 4, rate: 2048000, ...(radioPin ? { pin: radioPin } : {}) }] }));
+  if (feed || door) {
     // ★ a FRONT DOOR (two radios configured, none spawned): the door owns the server-level feeds and serves the landing
     let port = 0;
     for (let i = 0; i < 20 && !port; i++) { const p = await freePort(); if (await new Promise((r) => { const s = net.createServer(); s.once('error', () => r(false)); s.listen(p + 1, '127.0.0.1', () => s.close(() => r(true))); })) port = p; }
     const c = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
     Object.assign(c, { port, fullMode: true, radios: [{ serial: 'll-a', driver: 'rtlsdr', label: 'A', enabled: true, configured: true, users: 1 },
-                                                      { serial: 'll-b', driver: 'rtlsdr', label: 'B', enabled: true, configured: true, users: 1 }] });
+                                                      { serial: 'll-b', driver: 'rtlsdr', label: 'B', enabled: true, configured: true, users: 1, ...(radioPin ? { pin: radioPin } : {}) }] });   // ★ the PIN on the second radio (not the door's primary)
     fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(c));
     const env = { ...process.env, VIBESERVER_NO_RADIO_SPAWN: '1', VIBESERVER_CONFIG: path.join(dir, 'config.json'), VIBESERVER_DATA_DIR: path.join(dir, 'data'), VIBESERVER_RUNTIME_DIR: path.join(dir, 'run') };
     const srv = spawn(BIN, [], { env, stdio: ['ignore', fs.openSync(path.join(dir, 'door.log'), 'w'), 'ignore'] });
@@ -111,9 +111,14 @@ const CASES = [
   ['private', { landingLinks: 'maps+gallery', landingLinksWhere: 'landing+directory', galleryPublic: false, feed: true }, true, [true, false, true, false], 'Maps and gallery with a PRIVATE gallery: the maps only'],
   ['private-nomap', { landingLinks: 'maps+gallery', landingLinksWhere: 'landing+directory', galleryPublic: false }, true, [false, false, false, false], 'a PRIVATE gallery and nothing else on the map: nothing (the map would be empty)'],
   ['empty', { landingLinks: 'maps+gallery', landingLinksWhere: 'landing+directory' }, false, [false, false, false, false], 'nothing to show: no flag, no button'],
+  // ★★★ PINs (Stuart 11-28). A WHOLE-SERVER PIN: no directory links (the landing's keys are test-web-landing-gallery C — the
+  //     PIN is asked from a LAN address; this page is loopback, which is exempt). A RADIO's own PIN: everything as normal.
+  ['serverpin', { landingLinks: 'maps+gallery', landingLinksWhere: 'landing+directory', pin: '4242' }, true, [true, true, false, false], 'a WHOLE-SERVER PIN: no directory links', true],
+  // ★ a radio's own PIN is only that radio's on a server of several (a one-radio server's radio PIN IS the server's)
+  ['radiopin', { landingLinks: 'maps+gallery', landingLinksWhere: 'landing+directory', radioPin: '5555', door: true }, true, [true, true, true, true], 'only a RADIO has a PIN (a front door of two): links and keys as normal'],
 ];
 
-for (const [tag, cfg, items, exp, what] of CASES) {
+for (const [tag, cfg, items, exp, what, flagsOnly] of CASES) {
   console.log(`── ${what} ──`);
   const S = await server(tag, cfg, { items });
   const B = await browser(S.dir);
@@ -122,6 +127,7 @@ for (const [tag, cfg, items, exp, what] of CASES) {
     const want = exp.join('/');
     ok(flagsOf(vj) === want, `vibeserver.json: ${flagsOf(vj)} (want ${want})`);
     ok(flagsOf(rj) === want, `/vibeserver/radios: ${flagsOf(rj)} (want ${want})`);
+    if (flagsOnly) continue;
     await B.send('Page.navigate', { url: `http://127.0.0.1:${S.port}/` });
     await B.until(`document.readyState === 'complete'`, 10000);
     await B.until(SETTLED, 12000);

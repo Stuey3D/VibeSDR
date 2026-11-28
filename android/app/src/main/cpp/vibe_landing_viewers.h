@@ -19,6 +19,10 @@
 // ★ Each also needs something to show (the server's cheap answer, cached a minute), so a button or a directory link never
 //   opens an empty viewer. The landing pages still ask their own offer (galleryOffer / airSeaOffer) for the caption.
 // ★ Gallery without maps cannot be chosen: the maps draw from what the gallery and the decoders hold.
+// ★★★ A WHOLE-SERVER PIN BLOCKS EVERYTHING (Stuart 11-28): no directory links at all (dirMaps / dirGallery false while the
+//     server's PIN is set), no keys on the landing until the PIN is given (the clients: landingPinLocked), and the viewers'
+//     reads refuse without it (vsServerPinHttpOk). landingMaps / landingGallery still say what there is, for a page that
+//     HAS the PIN. A PER-RADIO PIN only guards that radio: the viewers take no radio, so it changes nothing here.
 #pragma once
 
 #include <string>
@@ -45,12 +49,12 @@ inline std::string normWhere(const std::string& s) { return whereWord(directoryO
 
 /** What the server publishes. `galleryPublic` = "Everyone may see the gallery" and a gallery is kept (a folder);
  *  `galleryHas` / `mapsHas` = there is something in each. */
-inline Shown shown(const Opts& o, bool galleryPublic, bool galleryHas, bool mapsHas) {
+inline Shown shown(const Opts& o, bool galleryPublic, bool galleryHas, bool mapsHas, bool serverPin = false) {
     Shown s;
     s.landingMaps = o.what != What::Off && mapsHas;
     s.landingGallery = o.what == What::MapsGallery && galleryPublic && galleryHas;
-    s.dirMaps = o.directory && s.landingMaps;
-    s.dirGallery = o.directory && s.landingGallery;
+    s.dirMaps = o.directory && !serverPin && s.landingMaps;
+    s.dirGallery = o.directory && !serverPin && s.landingGallery;
     return s;
 }
 /** `,"landingMaps":…,"landingGallery":…,"dirMaps":…,"dirGallery":…` — always all four (absent = an older server). */

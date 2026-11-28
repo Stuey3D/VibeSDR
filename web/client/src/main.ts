@@ -7712,12 +7712,16 @@ function landingOpenFromLink(pinLocked: boolean): void {
   const qs = new URLSearchParams(location.search);
   qs.delete('open');
   history.replaceState(null, '', `${location.pathname}${qs.toString() ? '?' + qs.toString() : ''}${location.hash}`);
-  const b = document.getElementById(want === 'map' ? 'splashAirSea' : 'splashGallery') as HTMLButtonElement | null;
-  if (!b || b.hidden) {
-    showPill(want === 'map' ? 'This server is not showing its map on the landing screen just now.' : 'This server is not showing its gallery on the landing screen just now.', 8000);
-    return;
-  }
-  const open = want === 'map' ? () => openAirSeaViewer() : () => openGalleryViewer();
+  const key = () => document.getElementById(want === 'map' ? 'splashAirSea' : 'splashGallery') as HTMLButtonElement | null;
+  const open = async () => {
+    const b = key();
+    if (!b || b.hidden) {
+      showPill(want === 'map' ? 'This server is not showing its map on the landing screen just now.' : 'This server is not showing its gallery on the landing screen just now.', 8000);
+      return;
+    }
+    if (want === 'map') await openAirSeaViewer(); else openGalleryViewer();
+  };
+  // ★★★ behind a whole-server PIN the keys are hidden: ask for the PIN first (tryViewerPin re-reads the offers), then open
   if (pinLocked) askViewerPin(open); else void open();
 }
 /** The landing's two viewer keys: behind a server PIN with none given, both plain and asking; otherwise each by its offer.
@@ -7727,8 +7731,11 @@ async function splashViewersOffer(): Promise<void> {
   if (await landingPinLocked()) {
     const as = document.getElementById('splashAirSea') as HTMLButtonElement | null;
     const gb = document.getElementById('splashGallery') as HTMLButtonElement | null;
-    if (as) { as.hidden = landingFlags.maps === false; as.textContent = 'AIR & SEA MAP'; as.onclick = () => askViewerPin(() => openAirSeaViewer()); }
-    if (gb) { gb.hidden = landingFlags.gallery === false; gb.textContent = 'GALLERY'; gb.onclick = () => askViewerPin(() => openGalleryViewer()); }
+    /* ★★★ beta98 A WHOLE-SERVER PIN BLOCKS EVERYTHING (Stuart 11-28): no MAP or GALLERY key until the PIN is given — a
+     *  directory link (?open=) asks for it, then opens what the owner shows. A radio's own PIN never gets here (the viewers
+     *  take no radio): landingPinLocked asks the SERVER's challenge. */
+    if (as) { as.hidden = true; as.onclick = () => askViewerPin(() => openAirSeaViewer()); }
+    if (gb) { gb.hidden = true; gb.onclick = () => askViewerPin(() => openGalleryViewer()); }
     landingOpenFromLink(true);
     return;
   }
