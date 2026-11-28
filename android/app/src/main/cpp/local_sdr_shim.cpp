@@ -292,6 +292,7 @@ static void vsSendSetupPage(const std::shared_ptr<net::Socket>& sock) {
 #include "vibe_mapdata.h"   // the bundled vector map, served from DISK — see the header
 #include "vibe_mapgl.h"     // the GPU map's files (renderer, style, glyphs, PMTiles) — see the header
 #include "vibe_proxy.h"
+#include "vibe_landing_viewers.h"  // ★★ V12 beta98 maps + gallery on the landing screen and the directory (the rule)
 #include "vibe_community.h"     // ★ V12 beta94 the COMMUNITY MAP: what this server shares, when the owner says so
 #include "vibe_cors.h"          // ★ beta93: who may read this server cross-origin (the page reads direct)
 #include "vibe_admin_ticket.h"
@@ -7221,6 +7222,10 @@ static std::atomic<bool>   g_galleryPublic{true};     // ★ the gallery is ever
 /** ★★ V12 beta94 THE COMMUNITY MAP (vibe_community.h, docs/v12/COMMUNITY-MAP.md): the owner's "Share to the VibeSDR community
  *  map" switch — OFF unless the owner turns it on. One build of what is shared per vibecommunity::kCacheSec, per process. */
 static std::atomic<bool>   g_communityMap{false};
+/** ★★ V12 beta98 MAPS AND GALLERY ON THE LANDING SCREEN AND THE DIRECTORY (vibe_landing_viewers.h): the owner's setting,
+ *  MACHINE-level — what (off / maps / maps+gallery, default maps+gallery = today) and where (landing / +directory). */
+static std::mutex                   g_landingLinksMtx;
+static vibe::landingview::Opts      g_landingLinks;
 // ★ This server's position, for the FT8 summary's "furthest" (setReceiverPosition). NaN = none set.
 static std::atomic<double> g_bgLat{NAN}, g_bgLon{NAN};
 /** ★★ V12 beta90 THE STATION STORE (vibe_station_store.h, docs/v12/DIGI-MODES-MAP.md): every station this radio's
@@ -8129,6 +8134,39 @@ static std::string vsCommunityStatusJson() {
         for (size_t i = 0; i < layers.size(); i++) j += (i ? ",\"" : "\"") + layers[i] + "\"";
         return j + "]";
     }
+}
+/** ★★ V12 beta98 THE FOUR LANDING / DIRECTORY FLAGS (vibe_landing_viewers.h) for vibeserver.json, the front door's
+ *  /vibeserver/radios, hwinfo and so the directory listing. "Something to show" is worked out at most once a minute per
+ *  process, whoever asks (the directory page reads vibeserver.json often): the gallery holds an item; the map has an
+ *  aircraft heard in the last hour, an aircraft feed, a positioned ship in the shipping map's window, or remembered
+ *  radiosondes / VOR stations — airSeaOffer's four reads, answered here. */
+static std::string vsLandingLinksJson() {
+    vibe::landingview::Opts o;
+    { std::lock_guard<std::mutex> lk(g_landingLinksMtx); o = g_landingLinks; }
+    auto& g = vibe::gallery::shared();
+    const bool gal = g_galleryPublic.load() && !g.dir().empty();
+    static std::mutex m; static int64_t at = -1; static bool galHas = false, mapHas = false;
+    const int64_t now = vibeavshare::wallMs() / 1000;
+    {
+        std::lock_guard<std::mutex> lk(m);
+        // ★ a minute while there is something; 15 s while there is not (the first aircraft or item shows soon)
+        const int64_t ttl = galHas && mapHas ? 60 : 15;
+        if (o.what != vibe::landingview::What::Off && (at < 0 || now - at >= ttl || now < at)) {
+            at = now;
+            galHas = !g.dir().empty() && g.itemCount() > 0;
+            std::string fj, fw; feedsPublic(fj, fw);
+            mapHas = !fj.empty() && fj != "[]";
+            if (!mapHas) { const int64_t ms = vibeavshare::wallMs(); mapHas = !vibeavshare::table().read(ms, ms - 3600 * 1000).empty(); }
+            if (!mapHas && gal) {
+                vibeais::store::Query q;
+                q.sinceUtc = now - vibecommunity::kShipsSinceSec; q.rangeKm = 0; q.rxLat = NAN; q.rxLon = NAN; q.tracks = false; q.limit = 8;
+                for (const auto& rec : vibeais::store::read(g.dir(), q)) if (rec.lat != vibeais::store::kNoPos) { mapHas = true; break; }
+            }
+            if (!mapHas && gal) mapHas = !g.names("sondes").empty() || !g.names("vormap").empty();
+        }
+    }
+    bool serverPin; { std::lock_guard<std::mutex> lk(g_vsMtx); serverPin = !g_vsSecret.empty(); }   // ★★★ the WHOLE server's PIN, not a radio's
+    return vibe::landingview::json(vibe::landingview::shown(o, gal, galHas, mapHas, serverPin), serverPin);
 }
 /** ★ Called by the housekeeping tick (every ~2 s): starts the warm-up thread once, then kicks it. Costs a few atomics. */
 static void vsNavWarmTick() {
@@ -28297,6 +28335,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (dabBandScanWhyNot(sock).empty()) j += ",\"dabScan\":true";
         // ★★★ V12: the DX Log is offered here (dxLogOffered) — absent = no DX LOG key; an older client never looks for it
         if (dxLogOffered(adminNow(sock))) j += ",\"dxLog\":true";
+        j += vsLandingLinksJson();   // ★★ V12 beta98 maps + gallery on the landing / directory (vibe_landing_viewers.h)
         // ★★ THE COUNTDOWN NEEDS A DEADLINE AT CONNECT, not just the two warnings. The first
         // cut drove the client's timer ENTIRELY from session_warning at T-120 and T-30 — so on
         // a 30-minute limit the listener saw nothing at all for 28 minutes and concluded the
@@ -31105,6 +31144,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                              // ★ Both omitted when unset; a client must read absence as "nothing
                              //   to show", exactly as it does for `frontDoor`.
                              + vsLandingJson()
+                             + vsLandingLinksJson()   // ★★ V12 beta98 maps + gallery on the landing / directory
                              + "}";
             sock->sendstr("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
                           "Access-Control-Allow-Origin: *\r\n"
@@ -46472,6 +46512,17 @@ void LocalSdrShim::setGallery(const std::string& dir, double limitMb, bool publi
     //    After the first pass this is one stat().
     vibe::ndbgal::cleanUniformIdents(g);
 }
+void LocalSdrShim::setLandingLinks(const std::string& what, const std::string& where) {
+    vibe::landingview::Opts o;
+    o.what = vibe::landingview::whatOf(what);
+    o.directory = vibe::landingview::directoryOf(where);
+    std::lock_guard<std::mutex> lk(g_landingLinksMtx);
+    if (g_landingLinks.what != o.what || g_landingLinks.directory != o.directory)
+        LOGI("landing screen: %s%s", o.what == vibe::landingview::What::Off ? "no maps or gallery" : o.what == vibe::landingview::What::Maps ? "maps" : "maps and gallery",
+             o.what == vibe::landingview::What::Off ? "" : o.directory ? ", linked from the VibeSDR.net directory" : " (not in the directory)");
+    g_landingLinks = o;
+}
+std::string LocalSdrShim::landingLinksJson() { return vsLandingLinksJson(); }
 void LocalSdrShim::setCommunityMap(bool on) {
     if (g_communityMap.exchange(on) != on) {
         LOGI("community map: %s", on ? "this server SHARES what it hears (aircraft, ships, DSC, NAVTEX, NDB) to the VibeSDR community map"

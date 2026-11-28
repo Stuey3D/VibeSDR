@@ -159,6 +159,9 @@ import RecordingsOverlay from '../components/RecordingsOverlay';
 import { appAlert } from '../components/AppAlert';
 import { abandon as abandonDual, dualScreenOf, isSolo, returnToSolo, useDual } from '../services/dualServer';
 import { forgetListenerId } from '../services/listenerId';
+import { directoryLinksOf } from '../utils/landingLinks';   // ★★ V12 beta98 MAPS / GALLERY on a directory row
+import { openAirSeaScreen } from './AirSeaScreen';
+import GalleryOverlay from '../components/GalleryOverlay';
 
 // Per-backend logo for the directory cards + per-instance type icon (receiverbook
 // mixes OWRX + Kiwi, so the row icon tells them apart at a glance).
@@ -2408,6 +2411,8 @@ export default function InstancePickerScreen({ navigation, route }: Props) {
 
   // ── A row's own buttons by pad (controller audit group C) — see renderItem's `subOn`. ──
   const [rowSub, setRowSub] = useState(0);
+  /** ★★ V12 beta98 a directory row's GALLERY (the server's own gallery, no radio taken): the server it reads */
+  const [dirGallery, setDirGallery] = useState<{ base: string; name: string } | null>(null);
   const rowSubRef = useRef(0); rowSubRef.current = rowSub;
   const rowSubs = useRef<Record<number, Array<() => void>>>({});
   const listLenRef = useRef(listData.length); listLenRef.current = listData.length;
@@ -2827,6 +2832,31 @@ export default function InstancePickerScreen({ navigation, route }: Props) {
                 </Text>
               ) : null}
             </View>
+            {/* ★★ V12 beta98 MAPS AND GALLERY STRAIGHT FROM THE DIRECTORY (Stuart 11-28) — the owner chose "Landing screen
+                and VibeSDR.net directory" and the server has something to show (its dirMaps / dirGallery). Each opens the
+                same viewer as the landing's keys, with no radio taken: the AIR & SEA MAP screen, or the gallery over this
+                list. Never on a server behind a whole-server PIN (directoryLinksOf). */}
+            {(() => {
+              if (inst.serverType !== 'vibeserver') return null;
+              const dl = directoryLinksOf(inst);
+              if (!dl.maps && !dl.gallery) return null;
+              const openMap = () => openAirSeaScreen(navigation, { baseUrl: inst.url, name: inst.name, authSuffix: '' });
+              const openGal = () => setDirGallery({ base: inst.url, name: inst.name });
+              const key = (label: string, fn: () => void, id: string) => (
+                <TouchableOpacity key={id} testID={id} accessibilityRole="button"
+                  accessibilityLabel={label === 'MAPS' ? `Open ${inst.name}'s air and sea map — no radio is used` : `Open ${inst.name}'s gallery — no radio is used`}
+                  style={[{ borderWidth: 1, borderColor: C.key, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 3, marginRight: 8 }, subRing(subOn(fn))]}
+                  onPress={fn} disabled={connecting}>
+                  <Text style={{ fontFamily: F, fontSize: fs(11.5), color: C.key, letterSpacing: 1 }}>{label}</Text>
+                </TouchableOpacity>
+              );
+              return (
+                <View style={{ flexDirection: 'row', marginTop: 6 }}>
+                  {dl.maps && key('MAPS', openMap, 'dirMaps')}
+                  {dl.gallery && key('GALLERY', openGal, 'dirGallery')}
+                </View>
+              );
+            })()}
             {inst.bestSnr != null ? (
               <Text style={{ fontFamily: F, fontSize: fs(11), color: snrColor(inst.bestSnr, C), marginTop: 2 }}>
                 {snrLabel(inst.bestSnr)}
@@ -3662,6 +3692,9 @@ export default function InstancePickerScreen({ navigation, route }: Props) {
 
       {/* First-run guided tour (dismissable) */}
       {pickerTour.overlay}
+      {/* ★★ V12 beta98 a directory row's GALLERY — the same panel as the landing's, no radio, no MAP keys (they need a radio) */}
+      <GalleryOverlay visible={!!dirGallery} base={dirGallery?.base ?? ''} readAuth="" onClose={() => setDirGallery(null)}
+        onNodesMap={null} onNavtexMap={null} onShipMap={null} onDigiMap={null} />
       <RecordingsOverlay visible={recordingsOpen} onClose={() => setRecordingsOpen(false)} />
     </SafeAreaView>
   );

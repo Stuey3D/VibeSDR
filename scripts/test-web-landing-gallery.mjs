@@ -7,9 +7,10 @@
 //      with NO radio — no WebSocket at all, the server's listener count stays 0; no MAP keys (they need a live map); a text
 //      item and a picture open; BACK; CLOSE returns to the landing; Escape does too.
 //   B. an empty gallery: no GALLERY key.
-//   C. a SERVER PIN, the page asked from this Mac's LAN address (loopback is exempt): GALLERY and AIR & SEA MAP drawn with
-//      NO count and no gallery / aircraft read made; a press asks for the PIN and opens nothing; a wrong PIN says so; the
-//      right PIN opens the gallery, and the caption comes back after it.
+//   C. a WHOLE-SERVER PIN (beta98: it blocks everything), the page from this Mac's LAN address (loopback is exempt): NO keys;
+//      no gallery / aircraft read made; a directory link (?open=gallery) asks for the PIN and opens nothing; a wrong PIN says
+//      so; the right PIN opens the gallery, and GALLERY with its caption is there after it.
+//   D. only the RADIO has a PIN: GALLERY as normal, opened with no PIN asked (the viewers take no radio).
 // Screenshots: $SHOTS (default: the OS temp dir).  usage: VIBESERVER_BIN=… node scripts/test-web-landing-gallery.mjs
 import net from 'node:net';
 import fs from 'node:fs';
@@ -34,7 +35,7 @@ process.on('exit', () => { for (const k of kids) { try { k.kill('SIGTERM'); } ca
 // ★ a 2×2 PNG (a METEOR picture stands in)
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP4z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==', 'base64');
 
-async function server(tag, { items = true, pin = '' } = {}) {
+async function server(tag, { items = true, pin = '', radioPin = '', door = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `vs-lgal-${tag}-`)); dirs.push(dir);
   for (const d of ['data', 'run', 'edge']) fs.mkdirSync(path.join(dir, d));
   const g = path.join(dir, 'data', 'gallery'); fs.mkdirSync(g);
@@ -48,7 +49,21 @@ async function server(tag, { items = true, pin = '' } = {}) {
   }
   fs.writeFileSync(path.join(g, 'index.jsonl'), index);
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ configured: true, name: 'Landing gallery test', adminPass: 'lgal-admin', pin,
-    radios: [{ serial: 'lgal', label: 'Test radio', enabled: true, configured: true, users: 4, rate: 2048000 }] }));
+    radios: [{ serial: 'lgal', label: 'Test radio', enabled: true, configured: true, users: 4, rate: 2048000, ...(radioPin ? { pin: radioPin } : {}) }] }));
+  if (door) {
+    // ★ a FRONT DOOR of two radios (none spawned): a radio's own PIN is only that radio's on a server of several
+    let port = 0;
+    for (let i = 0; i < 20 && !port; i++) { const p = await freePort(); if (await new Promise((r) => { const s = net.createServer(); s.once('error', () => r(false)); s.listen(p + 1, '127.0.0.1', () => s.close(() => r(true))); })) port = p; }
+    const c = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
+    Object.assign(c, { port, fullMode: true, radios: [{ serial: 'lgal-a', driver: 'rtlsdr', label: 'A', enabled: true, configured: true, users: 1, ...(radioPin ? { pin: radioPin } : {}) },   // ★ the PRIMARY radio's own PIN (beta98: it no longer locks the door)
+                                                      { serial: 'lgal-b', driver: 'rtlsdr', label: 'B', enabled: true, configured: true, users: 1 }] });
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(c));
+    const env = { ...process.env, VIBESERVER_NO_RADIO_SPAWN: '1', VIBESERVER_CONFIG: path.join(dir, 'config.json'), VIBESERVER_DATA_DIR: path.join(dir, 'data'), VIBESERVER_RUNTIME_DIR: path.join(dir, 'run') };
+    const srv = spawn(BIN, [], { env, stdio: ['ignore', fs.openSync(path.join(dir, 'door.log'), 'w'), 'ignore'] });
+    kids.push(srv);
+    for (let i = 0; i < 120; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/vibeserver.json`)).ok) break; } catch {} await sleep(250); }
+    return { port, dir, srv };
+  }
   const rtlPort = await freePort(), port = await freePort();
   kids.push(spawn(process.execPath, [path.join(root, 'vibeserver/fake-rtl-tcp.mjs'), '--port', String(rtlPort), '--rate', '2048000'], { stdio: 'ignore' }));
   await sleep(300);
@@ -138,34 +153,48 @@ console.log('── B. an empty gallery ──');
     ok(await B.ev(`!!${G} && ${G}.hidden`) === true, 'nothing kept: no GALLERY key');
   } finally { B.close(); S.srv.kill('SIGTERM'); }
 }
-console.log(`── C. a SERVER PIN (the page from ${LAN || 'no LAN address'}) ──`);
+console.log(`── C. a WHOLE-SERVER PIN (the page from ${LAN || 'no LAN address'}) — it blocks everything (Stuart 11-28) ──`);
 if (!LAN) console.log('   (not run — no LAN address; loopback is exempt from the PIN)');
 else {
   const S = await server('pin', { pin: '4242' });
   const B = await browser(S.dir);
   try {
     await B.send('Page.navigate', { url: `http://${LAN}:${S.port}/` });
-    ok(await B.until(`!!${G} && !${G}.hidden`, 15000), 'GALLERY is drawn on a PIN server');
-    await sleep(1500);
-    const as = await B.ev(`document.getElementById('splashAirSea').hidden ? null : document.getElementById('splashAirSea').textContent`);
-    ok(await B.ev(`${G}.textContent`) === 'GALLERY' && as === 'AIR & SEA MAP', `…with NO count, beside AIR & SEA MAP with none ("${await B.ev(`${G}.textContent`)}", "${as}")`);
+    await B.until(`!!document.getElementById('btnConnect')`, 15000);
+    await sleep(3000);
+    ok(await B.ev(`${G}.hidden && document.getElementById('splashAirSea').hidden`) === true, '★★★ no GALLERY and no AIR & SEA MAP on the landing while the server PIN is not given');
     const leaked = B.netlog.urls.filter((u) => /gallery\.json|aircraft\.json|ais-ships|airsea\/join/.test(u));
     ok(leaked.length === 0, `nothing is read before the PIN (${leaked.length} gallery / aircraft requests)`);
     await B.shot('04-pin-landing.png');
-    await B.ev(`${G}.click()`);
-    ok(await B.until(`!document.getElementById('splashViewPin').hidden`, 3000), 'a press asks for the PIN');
+    // ★ the directory's link (?open=gallery) asks for the PIN first
+    await B.send('Page.navigate', { url: `http://${LAN}:${S.port}/?open=gallery` });
+    ok(await B.until(`!document.getElementById('splashViewPin').hidden`, 15000), 'a directory link (?open=gallery) asks for the PIN');
     ok(await B.ev(`!${PANEL_OPEN} && ${SPLASH_UP}`) === true, '…and opens nothing');
     ok(await B.ev(`document.activeElement?.id`) === 'splashViewPinInput', '…the PIN box focused');
     await B.shot('05-pin-asked.png');
     await B.ev(`document.getElementById('splashViewPinInput').value = '1111'; document.getElementById('splashViewPinGo').click(); true`);
     ok(await B.until(`/does not open anything here/.test(document.getElementById('splashViewPinMsg').textContent)`, 6000), 'a wrong PIN: "That PIN does not open anything here."');
-    ok(await B.ev(`!${PANEL_OPEN} && ${G}.textContent === 'GALLERY'`) === true, '…still nothing open, still no count');
+    ok(await B.ev(`!${PANEL_OPEN}`) === true, '…still nothing open');
     await B.ev(`document.getElementById('splashViewPinInput').value = '4242'; document.getElementById('splashViewPinGo').click(); true`);
     ok(await B.until(`${PANEL_OPEN} && document.querySelectorAll('#galList .sres[role=button]').length >= 3`, 8000), 'the right PIN opens the gallery with its items');
     ok(await B.ev(`document.getElementById('splashViewPinInput').value`) === '', 'the PIN is off the screen');
     await B.shot('06-pin-gallery-open.png');
     await B.ev(`document.getElementById('galClose').click()`);
-    ok(await B.until(`${SPLASH_UP} && /^GALLERY · 3 today/.test(${G}.textContent)`, 5000), `back on the landing, the caption now shows ("${await B.ev(`${G}.textContent`)}")`);
+    ok(await B.until(`${SPLASH_UP} && !${G}.hidden && /^GALLERY · 3 today/.test(${G}.textContent)`, 5000), `back on the landing with the PIN given: GALLERY and its caption ("${await B.ev(`${G}.textContent`)}")`);
+    ok(await B.ev(`window.__ws`) === 0 && await listeners(S.port) === 0, 'no WebSocket, no listener');
+  } finally { B.close(); S.srv.kill('SIGTERM'); }
+}
+console.log(`── D. only a RADIO has a PIN, on a front door of two (the page from ${LAN || 'no LAN address'}) — the viewers take no radio ──`);
+if (!LAN) console.log('   (not run — no LAN address)');
+else {
+  const S = await server('radiopin', { radioPin: '5555', door: true });
+  const B = await browser(S.dir);
+  try {
+    await B.send('Page.navigate', { url: `http://${LAN}:${S.port}/` });
+    ok(await B.until(`!!${G} && !${G}.hidden && /^GALLERY · 3 today/.test(${G}.textContent)`, 15000), `GALLERY shown normally, with its caption ("${await B.ev(`${G}.textContent`)}")`);
+    await B.ev(`${G}.click()`);
+    ok(await B.until(`${PANEL_OPEN} && document.querySelectorAll('#galList .sres[role=button]').length >= 3`, 8000), 'it opens with no PIN asked');
+    ok(await B.ev(`document.getElementById('splashViewPin').hidden`) === true, '…the PIN form never appeared');
     ok(await B.ev(`window.__ws`) === 0 && await listeners(S.port) === 0, 'no WebSocket, no listener');
   } finally { B.close(); S.srv.kill('SIGTERM'); }
 }

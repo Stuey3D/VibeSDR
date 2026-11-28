@@ -273,6 +273,7 @@ import DeviceCredentials from '../components/DeviceCredentials';
 import DeviceReset from '../components/DeviceReset';
 import { saveAdminPasswordOnDevice, savePinOnDevice } from '../services/serverChoiceStore';
 import { mdnsLabel } from '../utils/serverChoice';
+import { LANDING_LINKS_OPTIONS, LANDING_WHERE_OPTIONS, landingLinksNote, landingLinksSummary, normLandingLinks, normLandingWhere, type LandingLinks, type LandingLinksWhere } from '../utils/landingLinks';   // ★★ V12 beta98
 // ★★★ beta96 b96-setupux the screen in collapsible sections, in Stuart's order (src/utils/setupSections.ts)
 import SetupSection, { SectionAllRow, SetupGroupHead, SetupTabs } from '../components/SetupSection';
 import { EMPTY_MEMO, RADIO_GROUPS, SECTIONS_KEY, SERVER_GROUPS, groupSections, type SetupGroup, locationMust, mustCleared, opModeSummary, parseStored,
@@ -458,6 +459,8 @@ const K = {
   galleryMb: 'vs_gallerymb', galleryPublic: 'vs_gallerypublic', gallerySaveLive: 'vs_gallerysavelive',
   /** ★★ V12 beta94 the COMMUNITY MAP (vibe_community.h) — the owner's switch. Absent = off. */
   communityMap: 'vs_communitymap', communityOff: 'vs_communityoff',
+  /** ★★ V12 beta98 maps + gallery on the landing screen / the directory (vibe_landing_viewers.h). Absent = maps+gallery, landing only. */
+  landingLinks: 'vs_landinglinks', landingLinksWhere: 'vs_landinglinkswhere',
   /** ★★ V12 beta90 PSK Reporter (switch, receiver callsign, antenna text), "Also send WSPR spots to WSPRnet", and the
    *  DMR ID lookup (RadioID.net). Absent = off / empty. */
   pskrOn: 'vs_pskron', pskrCall: 'vs_pskrcall', pskrAntenna: 'vs_pskrantenna', wsprnetOn: 'vs_wsprneton', wsprnetCall: 'vs_wsprnetcall', dmrIdLookup: 'vs_dmridlookup',
@@ -741,6 +744,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   const [galleryPublic, setGalleryPublic] = useState(true);
   const [gallerySaveLive, setGallerySaveLive] = useState(true);
   const [communityMap, setCommunityMap] = useState(false);   // ★★ V12 beta94 off unless the owner says
+  const [landingLinks, setLandingLinks] = useState<LandingLinks>('maps+gallery');   // ★★ V12 beta98 (today's behaviour)
+  const [landingLinksWhere, setLandingLinksWhere] = useState<LandingLinksWhere>('landing');
   const [communityOff, setCommunityOff] = useState('');      // ★ the modes left out ('' = all)
   const [galDisk, setGalDisk] = useState<{ freeBytes: number; usedBytes: number } | null>(null);
   /** ★★ V12 beta90 PSK REPORTER — off by default; the callsign is required (nothing is sent without one). */
@@ -1945,6 +1950,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
           { const gp = g(K.galleryPublic); if (gp != null) setGalleryPublic(gp !== '0'); }
           { const gs = g(K.gallerySaveLive); if (gs != null) setGallerySaveLive(gs !== '0'); }
           { const cm = g(K.communityMap); if (cm != null) setCommunityMap(cm === '1'); }
+          { const ll = g(K.landingLinks); if (ll != null) setLandingLinks(normLandingLinks(ll));
+            const lw = g(K.landingLinksWhere); if (lw != null) setLandingLinksWhere(normLandingWhere(lw)); }   // ★★ V12 beta98
           { const co = g(K.communityOff); if (co != null) setCommunityOff(co); }
           // ★★ V12 beta90 PSK Reporter / WSPRnet / the DMR ID lookup — absent = off
           setPskrOn(g(K.pskrOn) === '1'); setPskrCall(g(K.pskrCall) ?? ''); setPskrAntenna(g(K.pskrAntenna) ?? '');
@@ -2654,6 +2661,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     landingDabCh, landingDabSid, landingDabSvc, radioLabel, decoderMax, rttySkimWorkers, antSwitch, antRanges, antFilters, antNames,
     landingAdsb, adsbKeep, fmDef, mapOn, mapModes, mapKeep, mapWhich, bgWhole, singleSend: singleEff || singleMode,
     bgJson, bgProblem, galleryMb, galleryPublic, gallerySaveLive, communityMap, communityOff, rspVibeAgc, nbWide,   // ★★ V12 — read here, never stale
+    landingLinks, landingLinksWhere,   // ★★ V12 beta98
     pskrOn, pskrCall, pskrAntenna, wsprnetOn, wsprnetCall, dmrIdLookup,   // ★★ V12 beta90
     dxJson, afJson, afProblem,   // ★★ beta96
     feedsJson: feedsBlob(feeds), mapViewers, mapTimeMin,   // ★★ beta96 feed sources + the AIR & SEA map's limits
@@ -2721,6 +2729,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     aircraftFeeds: live.current.feedsJson, mapViewers: live.current.mapViewers, mapTimeMin: live.current.mapTimeMin,
     galleryMb: live.current.galleryMb, galleryPublic: live.current.galleryPublic, gallerySaveLive: live.current.gallerySaveLive,
     communityMap: live.current.communityMap, communityOff: live.current.communityOff,   // ★★ V12 beta94
+    // ★★ V12 beta98 maps + gallery on the landing / directory — VibeServerBoot applies them (setLandingLinks)
+    landingLinks: live.current.landingLinks, landingLinksWhere: live.current.landingLinksWhere,
     // ★★ V12 beta90 PSK Reporter / WSPRnet / the DMR ID lookup — VibeServerBoot applies them on every start
     pskrOn: live.current.pskrOn, pskrCall: live.current.pskrCall, pskrAntenna: live.current.pskrAntenna,
     wsprnetOn: live.current.wsprnetOn, wsprnetCall: live.current.wsprnetCall, dmrIdLookup: live.current.dmrIdLookup,
@@ -2908,6 +2918,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       [K.mapViewers, String(live.current.mapViewers)], [K.mapTimeMin, String(live.current.mapTimeMin)], [K.galleryMb, String(live.current.galleryMb)],
       [K.galleryPublic, live.current.galleryPublic ? '1' : '0'], [K.gallerySaveLive, live.current.gallerySaveLive ? '1' : '0'],
       [K.communityMap, live.current.communityMap ? '1' : '0'], [K.communityOff, live.current.communityOff],
+      [K.landingLinks, live.current.landingLinks], [K.landingLinksWhere, live.current.landingLinksWhere],   // ★★ V12 beta98
       [K.pskrOn, live.current.pskrOn ? '1' : '0'], [K.pskrCall, live.current.pskrCall], [K.pskrAntenna, live.current.pskrAntenna],
       [K.wsprnetOn, live.current.wsprnetOn ? '1' : '0'], [K.wsprnetCall, live.current.wsprnetCall], [K.dmrIdLookup, live.current.dmrIdLookup ? '1' : '0'],
       [K.rspVibeAgc, String(live.current.rspVibeAgc)], [K.nbWide, String(live.current.nbWide)],
@@ -3898,6 +3909,34 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 listener. Nothing in the gallery says where this server is beyond what the stations themselves sent.
               </Text>
             </View>
+  </>);
+  /* ★★ V12 beta98 MAPS AND GALLERY ON THE LANDING SCREEN AND THE DIRECTORY — the Setup page's card (#landingLinksCard), the
+   *  same words: one choice, and "Where?" once it is not Off. Saved on the next Start, like its neighbours. */
+  const llNote = landingLinksNote(landingLinks, galleryPublic);
+  const secBody_landingLinks = (<>
+            <Text style={[styles.hint, { color: C.textDim, fontFamily: F }]}>
+              The landing screen can offer this server{'’'}s AIR &amp; SEA MAP and its GALLERY to anyone, without taking a radio {'—'} and
+              the VibeSDR.net directory can link straight to them.
+            </Text>
+            <Text style={[styles.section, { color: C.section, fontFamily: F }]}>SHOW MAPS AND GALLERY ON THE LANDING SCREEN AND DIRECTORY?</Text>
+            {LANDING_LINKS_OPTIONS.map(([v, label]) => (
+              <OptRow key={v} C={C} F={F} active={landingLinks === v} label={label}
+                onPress={() => { setLandingLinks(v); AsyncStorage.setItem(K.landingLinks, v); }} />
+            ))}
+            {!!llNote && <Text style={[styles.hint, { color: C.textDim, fontFamily: F }]} testID="landingLinksNote">{llNote}</Text>}
+            {landingLinks !== 'off' && (<>
+              <Text style={[styles.section, { color: C.section, fontFamily: F }]}>WHERE?</Text>
+              {LANDING_WHERE_OPTIONS.map(([v, label]) => (
+                <OptRow key={v} C={C} F={F} active={landingLinksWhere === v} label={label}
+                  onPress={() => { setLandingLinksWhere(v); AsyncStorage.setItem(K.landingLinksWhere, v); }} />
+              ))}
+              <Text style={[styles.hint, { color: C.textDim, fontFamily: F }]}>
+                Each button appears only once there is something to show. The directory links (MAPS, GALLERY beside LISTEN) need
+                this server listed (Advertise on VibeSDR.net) and go straight to this server{'’'}s own page. A PIN on the whole server
+                hides both buttons and the directory links until the PIN is given; a radio{'’'}s own PIN does not (the map and the
+                gallery take no radio).
+              </Text>
+            </>)}
   </>);
   const secBody_community = (<>
             {/* ★★ V12 beta94 THE VibeSDR COMMUNITY MAP (docs/v12/COMMUNITY-MAP.md) — the Setup page's card, the same words.
@@ -6035,6 +6074,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       summary: proxies.trim() ? 'Trusting ' + proxies.trim() : 'No proxy', must: '' },
     { key: 'webClient', title: 'Web client', body: vs ? secBody_webClient : null,
       summary: webServer ? 'Browsers can connect' : 'The app only', must: '' },
+    { key: 'landingLinks', title: 'Maps and gallery on the landing screen', body: vs ? secBody_landingLinks : null,
+      summary: landingLinksSummary(landingLinks, landingLinksWhere, galleryPublic), must: '' },
     { key: 'community', title: 'VibeSDR community map', body: vs ? secBody_community : null,
       summary: communityMap ? 'Sharing to the community map' : 'Not sharing', must: '' },
     { key: 'airSeaMap', title: 'Air & sea map', body: vs ? secBody_airSeaMap : null,

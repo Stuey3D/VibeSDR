@@ -663,6 +663,9 @@ object VibeTunnel {
                 j.optString(k).takeIf { it.isNotEmpty() }?.let { out.put(k, it) }
             // ★ The machine — CPU, cores, clock, RAM, instruction set — as the server measured it (vibe_hwinfo.h).
             j.optJSONObject("hw")?.let { out.put("hw", it) }
+            /* ★★ V12 beta98 THE DIRECTORY'S MAPS / GALLERY LINKS (vibe_landing_viewers.h) — the server's resolved answer, copied as
+             *  directory.cpp does: both or neither (an older server sends neither, and the directory draws no links). */
+            if (j.has("dirMaps")) { out.put("dirMaps", j.optBoolean("dirMaps", false)); out.put("dirGallery", j.optBoolean("dirGallery", false)) }
             /* ★★ V12 beta94 THE COMMUNITY MAP (vibe_community.h): present only while the owner shares — copied as directory.cpp
              *  does, the known layer words only, so the directory lists this phone as a contributor. */
             if (j.optBoolean("communityMap", false)) {

@@ -95,6 +95,10 @@ export interface VibeFrontDoor {
   landingMessage?: string;
   landingLinkUrl?: string;
   landingLinkLabel?: string;
+  /** ★★ V12 beta98 the owner's "Show maps and gallery on the landing screen…" resolved by the server (vibe_landing_viewers.h):
+   *  false = no AIR & SEA MAP / GALLERY on the chooser; absent = an older server (the offers alone, as before). */
+  landingMaps?: boolean;
+  landingGallery?: boolean;
 }
 
 const num = (v: any, d = 0) => (typeof v === 'number' && isFinite(v) ? v : d);
@@ -156,6 +160,8 @@ export async function fetchFrontDoor(
       //    app's scheme a server chose for us (security, 2026-10-03).
       landingLinkUrl: safeUrl(j.landingLinkUrl, HTTP_SCHEMES) || undefined,
       landingLinkLabel: cleanText(j.landingLinkLabel, 80) || undefined,
+      ...(typeof j.landingMaps === 'boolean' ? { landingMaps: j.landingMaps } : {}),   // ★★ V12 beta98
+      ...(typeof j.landingGallery === 'boolean' ? { landingGallery: j.landingGallery } : {}),
     };
   } catch {
     return null;                             // offline, or not a VibeServer — same answer either way

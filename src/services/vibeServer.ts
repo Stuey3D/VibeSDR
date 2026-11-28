@@ -1,3 +1,4 @@
+import { normLandingLinks, normLandingWhere } from '../utils/landingLinks';   // ★★ V12 beta98
 import { NativeModules, Platform } from 'react-native';
 import { loadActiveEibi } from './eibi';
 import { getUserLocation } from './instancesApi';
@@ -187,6 +188,10 @@ export type VibeServerConfig = {
   gallerySaveLive?: boolean;
   /** ★★ V12 beta94 THE COMMUNITY MAP (vibe_community.h): the owner's "Share to the VibeSDR community map" (default OFF). */
   communityMap?: boolean;
+  /** ★★ V12 beta98 maps + gallery on the landing screen / the directory (vibe_landing_viewers.h, utils/landingLinks.ts):
+   *  'off' | 'maps' | 'maps+gallery' (default), and 'landing' (default) | 'landing+directory'. */
+  landingLinks?: string;
+  landingLinksWhere?: string;
   /** …and the modes the owner leaves out of it (comma-separated layer words; '' = every mode the server runs). */
   communityOff?: string;
   /** ★★ V12 beta90 PSK Reporter: the owner's switch (default off), the receiver callsign (required), the antenna text
@@ -434,6 +439,8 @@ export function nativeServerConfig(cfg: VibeServerConfig): Record<string, unknow
     galleryPublic: cfg.galleryPublic !== false,
     gallerySaveLive: cfg.gallerySaveLive !== false,
     communityMap: cfg.communityMap === true,   // ★★ V12 beta94 absent = OFF
+    landingLinks: normLandingLinks(cfg.landingLinks),   // ★★ V12 beta98 (VibeServerBoot: setLandingLinks)
+    landingLinksWhere: normLandingWhere(cfg.landingLinksWhere),
     communityOff: (cfg.communityOff ?? '').replace(/[^a-z0-9,]/g, '').slice(0, 200),
     pskrOn: cfg.pskrOn === true,
     // ★ the RECEIVER's name as typed — case kept, letters/digits/'/'/'-', ≤ 20 (vibe_spot_report.h cleanCall; Stuart 11-21)

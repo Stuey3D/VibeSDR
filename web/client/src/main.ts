@@ -75,6 +75,7 @@ import { parseLrptStatus, lrptStatusText, lrptAttachParams } from '../../../src/
 import { sondeCard, sondeIcon, sondeItems,  sondeRows, sondeStatus, sondeTrail } from './sondes';   // ★ V12 radiosondes
 import { parseSondeBands, type SondeBand, type SondeReport } from '../../../src/services/sondes';
 import { airSeaOffer, AirSeaViewer, type AirSeaOffer } from '../../../src/services/airSeaViewer';
+import { landingButtonOn, landingFlagsOf, landingOpenOf } from '../../../src/utils/landingLinks';   // ★★ V12 beta98 the owner's landing setting
 import { galleryOffer, type GalleryOffer } from '../../../src/services/galleryOffer';   // ★★★ beta96 the landing's GALLERY key
 import { AircraftDeltaStore } from '../../../src/services/aircraftDelta';   // ★★ beta96 the shared aircraft table as deltas   // ★★ beta96 the standalone AIR & SEA map: its gate, tickets, deltas
 import { vorMapItems, vorMapRows, vorMapStatus, VORMAP_LEGEND, VORMAP_ROW_CSS } from './vormap';   // ★ V12 the VOR / ILS map
@@ -7543,7 +7544,7 @@ async function splashAirSeaOffer(): Promise<void> {
   let o: AirSeaOffer | null = null;
   try { o = await airSeaOffer(asGet); } catch { o = null; }
   asOffer = o;
-  b.hidden = !o?.show;
+  b.hidden = !landingButtonOn(landingFlags.maps, !!o?.show);   // ★★ beta98 the owner's "Show maps and gallery…" (absent = an older server: the offer alone)
   b.textContent = o?.line ? `AIR & SEA MAP \u00b7 ${o.line}` : 'AIR & SEA MAP';
   b.onclick = () => { void openAirSeaViewer(); };
 }
@@ -7612,7 +7613,7 @@ async function splashGalleryOffer(): Promise<void> {
   if (!b) return;
   let o: GalleryOffer | null = null;
   try { o = await galleryOffer(asGet); } catch { o = null; }
-  b.hidden = !o?.show;
+  b.hidden = !landingButtonOn(landingFlags.gallery, !!o?.show);   // ★★ beta98 the owner's setting (and a private gallery: never)
   b.textContent = o?.line ? `GALLERY · ${o.line}` : 'GALLERY';
   b.onclick = () => openGalleryViewer();
 }
@@ -7648,6 +7649,10 @@ function closeGalleryViewer(): void {
 let landingAuthReq: Promise<boolean> | null = null;
 async function landingPinLocked(): Promise<boolean> {
   if (readAuthHeld()) return false;
+  /* ★★★ beta98 THE SERVER SAYS WHETHER ITS OWN PIN IS SET (landingPin, vibe_landing_viewers.h): a radio's own PIN — which
+   *  /vibeserver/auth also calls "required" on that radio's process (a one-radio server) — never hides the map or gallery,
+   *  they take no radio (Stuart 11-28). An older server sends nothing: its challenge decides, as before. */
+  if (landingFlags.pin === false) return false;
   const pp = pinProof();   // ★ the directory's proof for this page (its server PIN path), when it brought one
   if (pp) { setReadAuth(pp); return false; }
   landingAuthReq ??= fetchAuthChallenge(P('')).then((c) => c.required).catch(() => false);
@@ -7693,17 +7698,59 @@ async function tryViewerPin(): Promise<void> {
   const then = viewPinThen; viewPinThen = null;
   if (then) await then();
 }
-/** The landing's two viewer keys: behind a server PIN with none given, both plain and asking; otherwise each by its offer. */
+/* ★★ V12 beta98 MAPS AND GALLERY ON THE LANDING SCREEN AND THE DIRECTORY (Stuart 11-28; vibe_landing_viewers.h, the server's
+ *  rule; src/utils/landingLinks.ts, the clients'). The owner's "Show maps and gallery on the landing screen and directory?"
+ *  arrives resolved in vibeserver.json (served by the front door and by every radio): landingMaps / landingGallery. false =
+ *  no button, whatever the offer says; absent = an older server, the offer alone (today's behaviour). Read once each time
+ *  the landing draws its viewers, never polled. */
+let landingFlags: { maps?: boolean; gallery?: boolean; pin?: boolean } = {};
+async function landingFlagsRead(): Promise<void> {
+  try {
+    const r = await fetch(readAuthUrl(P('/vibeserver.json')), { cache: 'no-store' });
+    landingFlags = r.ok ? landingFlagsOf(await r.json()) : {};
+  } catch { landingFlags = {}; }
+}
+/** ★★ beta98 THE DIRECTORY'S LINKS LAND HERE: ?open=map / ?open=gallery opens that viewer on arrival (once — the URL is
+ *  cleaned, so a reload or a CLOSE does not reopen it). Only where the landing would draw the button; behind a server PIN
+ *  the PIN is asked first, as a press would. Otherwise the landing as it is, and a pill says why. */
+let landingOpenDone = false;
+function landingOpenFromLink(pinLocked: boolean): void {
+  if (landingOpenDone) return;
+  landingOpenDone = true;
+  const want = landingOpenOf(location.search);
+  if (!want) return;
+  const qs = new URLSearchParams(location.search);
+  qs.delete('open');
+  history.replaceState(null, '', `${location.pathname}${qs.toString() ? '?' + qs.toString() : ''}${location.hash}`);
+  const key = () => document.getElementById(want === 'map' ? 'splashAirSea' : 'splashGallery') as HTMLButtonElement | null;
+  const open = async () => {
+    const b = key();
+    if (!b || b.hidden) {
+      showPill(want === 'map' ? 'This server is not showing its map on the landing screen just now.' : 'This server is not showing its gallery on the landing screen just now.', 8000);
+      return;
+    }
+    if (want === 'map') await openAirSeaViewer(); else openGalleryViewer();
+  };
+  // ★★★ behind a whole-server PIN the keys are hidden: ask for the PIN first (tryViewerPin re-reads the offers), then open
+  if (pinLocked) askViewerPin(open); else void open();
+}
+/** The landing's two viewer keys: behind a server PIN with none given, both plain and asking; otherwise each by its offer.
+ *  ★ beta98 either way, only where the owner's setting allows it (landingFlags). */
 async function splashViewersOffer(): Promise<void> {
+  await landingFlagsRead();
   if (await landingPinLocked()) {
     const as = document.getElementById('splashAirSea') as HTMLButtonElement | null;
     const gb = document.getElementById('splashGallery') as HTMLButtonElement | null;
-    if (as) { as.hidden = false; as.textContent = 'AIR & SEA MAP'; as.onclick = () => askViewerPin(() => openAirSeaViewer()); }
-    if (gb) { gb.hidden = false; gb.textContent = 'GALLERY'; gb.onclick = () => askViewerPin(() => openGalleryViewer()); }
+    /* ★★★ beta98 A WHOLE-SERVER PIN BLOCKS EVERYTHING (Stuart 11-28): no MAP or GALLERY key until the PIN is given — a
+     *  directory link (?open=) asks for it, then opens what the owner shows. A radio's own PIN never gets here (the viewers
+     *  take no radio): landingPinLocked asks the SERVER's challenge. */
+    if (as) { as.hidden = true; as.onclick = () => askViewerPin(() => openAirSeaViewer()); }
+    if (gb) { gb.hidden = true; gb.onclick = () => askViewerPin(() => openGalleryViewer()); }
+    landingOpenFromLink(true);
     return;
   }
-  void splashAirSeaOffer();
-  void splashGalleryOffer();
+  await Promise.all([splashAirSeaOffer(), splashGalleryOffer()]);
+  landingOpenFromLink(false);
 }
 async function showSplashRadios(): Promise<void> {
   void splashViewersOffer();

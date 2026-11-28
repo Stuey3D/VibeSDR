@@ -66,6 +66,11 @@ export interface SDRInstance {
    *  sends it ONLY when this phone is on the server's own network (directory/src/index.js lanColumnsFor); the
    *  picker proves it (src/utils/lanDirect.ts) and connects there instead of through the tunnel. Absent = tunnel. */
   lan?: LanOffer;
+  /** ★★ V12 beta98 the owner's "Landing screen and VibeSDR.net directory" (vibe_landing_viewers.h): the server's AIR & SEA
+   *  MAP / GALLERY may be opened straight from this row, no radio taken. True only when the server said so (and there is
+   *  something to show); absent on an older server. See utils/landingLinks.ts directoryLinksOf. */
+  dirMaps?: boolean;
+  dirGallery?: boolean;
 }
 
 const BASE_URL = 'https://instances.ubersdr.org/api/instances?conditions=true';

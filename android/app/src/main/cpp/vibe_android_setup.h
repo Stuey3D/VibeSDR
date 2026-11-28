@@ -22,6 +22,7 @@
 // ★ The JSON reader below is small and strict: it accepts what JSON.stringify and org.json write, and refuses the rest.
 #pragma once
 
+#include "vibe_landing_viewers.h"   // ★★ V12 beta98 maps + gallery on the landing / directory (the words)
 #include "vibe_keep_store.h"   // ★★★ beta96 the landing map + keep-running modes (migration, the mirrored ADS-B pair)
 
 #include <algorithm>
@@ -280,6 +281,8 @@ inline const std::vector<Control>& controlTable() {
         { "galleryMb galleryPublic gallerySaveLive",     D_ANY,   0 },
         // ★★ V12 beta94 the community map (vibe_community.h) — the owner's switch, off by default
         { "communityMap communityModes",                 D_ANY,   0 },
+        // ★★ V12 beta98 maps + gallery on the landing screen / the directory (vibe_landing_viewers.h) — machine-level
+        { "landingLinks landingLinksWhere",              D_ANY,   0 },
         // ★★ V12 beta96 the standalone AIR & SEA map's limits and the server-level aircraft feed sources (vibe_feeds.h) — every
         //    radio: nothing is tuned
         { "mapViewers mapTimeMin",                       D_ANY,   0 },
@@ -475,6 +478,9 @@ inline std::string pageConfig(const std::string& raw) {
     out.set("gallerySaveLive", J::boolean(boolOr(S("gallerySaveLive"), true)));
     out.set("communityMap", J::boolean(boolOr(S("communityMap"), false)));   // ★★ V12 beta94 absent = OFF
     out.set("communityOff", J::str(strOr(S("communityOff"), "")));
+    // ★★ V12 beta98 maps + gallery on the landing / directory — absent = "maps+gallery" on the landing only (today)
+    out.set("landingLinks", J::str(vibe::landingview::normWhat(strOr(S("landingLinks"), ""))));
+    out.set("landingLinksWhere", J::str(vibe::landingview::normWhere(strOr(S("landingLinksWhere"), ""))));
     // ★★ V12 beta96 the server-level aircraft feed sources, the flight-tracker hub (the page's server-level adsbShare is the
     //    phone's one adsbFeed) and the standalone AIR & SEA map's limits — absent = none / off / 20 viewers, no time limit
     out.set("aircraftFeeds", J::str(strOr(S("aircraftFeeds"), "")));
@@ -734,6 +740,9 @@ inline bool settingsPatch(const std::string& body, const std::string& current, s
     flag(&b, "galleryPublic", "galleryPublic");
     flag(&b, "gallerySaveLive", "gallerySaveLive");
     flag(&b, "communityMap", "communityMap");   // ★★ V12 beta94 the community map
+    // ★★ V12 beta98 maps + gallery on the landing / directory: only the known words are stored (unknown = the default)
+    if (const J* v = b.get("landingLinks"); v && v->t == J::Str) p.set("landingLinks", J::str(vibe::landingview::normWhat(v->s)));
+    if (const J* v = b.get("landingLinksWhere"); v && v->t == J::Str) p.set("landingLinksWhere", J::str(vibe::landingview::normWhere(v->s)));
     // ★★ V12 beta96 the standalone AIR & SEA map's limits; the feed sources (a JSON LIST — the engine checks each again)
     if (on("mapViewers")) { num(&b, "mapViewers", "mapViewers", 0, 1000); num(&b, "mapTimeMin", "mapTimeMin", 0, 1440); }
     if (on("feedFmt")) if (const J* v = b.get("aircraftFeeds"); v && v->t == J::Str) {

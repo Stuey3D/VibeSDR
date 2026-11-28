@@ -138,6 +138,21 @@ int main(int argc, char** argv) {
         ok(settingsPatch(R"({"batteryPauseAt":0})", patch, restart, err) && parsed(patch).get("batteryResumeAt")->n == 40,
            "no pause → resume 40, the phone's default");
         ok(!settingsPatch("[1,2]", patch, restart, err) && !settingsPatch("{", patch, restart, err), "non-object bodies are refused");
+        // ★★ V12 beta98 maps + gallery on the landing / directory: the words kept, a stranger's word stored as the default
+        for (const char* w : { "off", "maps", "maps+gallery" }) for (const char* wh : { "landing", "landing+directory" }) {
+            const std::string body = std::string("{\"landingLinks\":\"") + w + "\",\"landingLinksWhere\":\"" + wh + "\"}";
+            const bool sv = settingsPatch(body, patch, restart, err);
+            const J pj = parsed(patch);
+            ok(sv && pj.get("landingLinks") && pj.get("landingLinks")->s == w && pj.get("landingLinksWhere") && pj.get("landingLinksWhere")->s == wh,
+               (std::string("beta98 landingLinks ") + w + " / " + wh + " saved").c_str(), patch);
+        }
+        { const bool sv = settingsPatch(R"({"landingLinks":"<b>","landingLinksWhere":"x"})", patch, restart, err);
+          const J pj = parsed(patch);
+          ok(sv && pj.get("landingLinks") && pj.get("landingLinks")->s == "maps+gallery" && pj.get("landingLinksWhere")->s == "landing",
+             "beta98 an unknown word is stored as the default", patch); }
+        { const J pg = parsed(pageConfig("{}"));
+          ok(pg.get("landingLinks") && pg.get("landingLinks")->s == "maps+gallery" && pg.get("landingLinksWhere") && pg.get("landingLinksWhere")->s == "landing",
+             "beta98 a phone that never set it: the page shows maps + gallery, landing only"); }
         std::string big = "{\"landingMessage\":\"" + std::string(5000, 'x') + "\"}";
         ok(settingsPatch(big, patch, restart, err) && parsed(patch).get("landingMessage")->s.size() == 500, "text is cut to the phone's length");
     }
@@ -148,7 +163,7 @@ int main(int argc, char** argv) {
         return std::string(R"({
         "name":"Allotment Moto","advertise":false,"landingMessage":"Hello","landingLinkUrl":"https://example.org",
         "landingLinkLabel":"Club","uncompressedAudio":1,"trustedProxies":"10.0.0.0/8","oneRadioPerIp":false,
-        "decoderMax":3,"rttySkimWorkers":2,"galleryMb":250,"galleryPublic":false,"gallerySaveLive":false,"communityMap":true,"communityOff":"vor,aprs",
+        "decoderMax":3,"rttySkimWorkers":2,"galleryMb":250,"galleryPublic":false,"gallerySaveLive":false,"communityMap":true,"communityOff":"vor,aprs","landingLinks":"maps","landingLinksWhere":"landing+directory",
         "aircraftFeeds":"[{\"fmt\":\"sbs\",\"dir\":\"listen\",\"port\":32010,\"label\":\"hfdl\",\"name\":\"UberSDR HFDL\"}]","mapViewers":5,"mapTimeMin":30,
         "batteryPauseAt":15,"batteryResumeAt":35,
         "pskrOn":true,"pskrCall":"G4ABC","pskrAntenna":"Discone on the mast","wsprnetOn":true,"wsprnetCall":"G4ABC","dmrIdLookup":true,
@@ -376,7 +391,7 @@ int main(int argc, char** argv) {
             {"name","name"},{"mdns","mdnsAdvertise"},{"landingMessage","landingMessage"},{"landingLinkUrl","landingLinkUrl"},
             {"landingLinkLabel","landingLinkLabel"},{"uncompressed","uncompressed"},{"trustedProxies","trustedProxies"},
             {"maxRadiosPerIp","maxRadiosPerIp"},{"decoderMax","decoderMax"},{"rttySkimWorkers","rttySkimWorkers"},{"galleryMb","galleryMb"},
-            {"galleryPublic","galleryPublic"},{"gallerySaveLive","gallerySaveLive"},{"communityMap","communityMap"},{"communityModes","communityOff"},{"batteryPauseAt","batteryPauseAt"},
+            {"galleryPublic","galleryPublic"},{"gallerySaveLive","gallerySaveLive"},{"communityMap","communityMap"},{"communityModes","communityOff"},{"landingLinks","landingLinks"},{"landingLinksWhere","landingLinksWhere"},{"batteryPauseAt","batteryPauseAt"},
             // ★★ V12 beta96 the standalone AIR & SEA map's limits and the server-level aircraft feed sources
             {"mapViewers","mapViewers"},{"mapTimeMin","mapTimeMin"},{"feedFind","aircraftFeeds"},{"feedFmt","aircraftFeeds"},{"feedDir","aircraftFeeds"},{"feedAddr","aircraftFeeds"},
             {"feedPort","aircraftFeeds"},{"feedLabel","aircraftFeeds"},{"feedName","aircraftFeeds"},{"feedOffsite","aircraftFeeds"},

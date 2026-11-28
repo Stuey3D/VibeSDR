@@ -3544,6 +3544,7 @@ int main(int argc, char** argv) {
             // ★★ V12 the gallery is the machine's — every process applies it from the saved file.
             LocalSdrShim::setGallery(vsDataDir() + "/gallery", next.galleryMb, next.galleryPublic, next.gallerySaveLive);
             LocalSdrShim::setCommunityMap(next.communityMap);   // ★★ V12 beta94 the community map (the radios re-read the file)
+            LocalSdrShim::setLandingLinks(next.landingLinks, next.landingLinksWhere);   // ★★ V12 beta98 maps + gallery on the landing / directory
             LocalSdrShim::setAirSeaViewers(next.mapViewers, next.mapTimeMin);   // ★★ V12 beta96 the standalone AIR & SEA map's limits, live
             LocalSdrShim::setCommunityModesOff(next.communityOff);
             if (g_amFrontDoor.load()) applyCommunityDoorRadios(next);   // ★★ beta95 a radio's modes changed: the door's feed follows
@@ -4142,6 +4143,8 @@ int main(int argc, char** argv) {
             if (!srv.landingLinkLabel.empty())
                 j += ",\"landingLinkLabel\":\"" + jsonEscape(srv.landingLinkLabel) + "\"";
         }
+        // ★★ V12 beta98 maps + gallery on the landing screen (vibe_landing_viewers.h): the door's landing reads this file
+        j += LocalSdrShim::landingLinksJson();
         j += ",\"radios\":[";
         bool first = true;
         /* ★★ IN THE OWNER'S DISPLAY ORDER (RadioConfig::order), stable, array order when unset. Every
@@ -4964,6 +4967,12 @@ int main(int argc, char** argv) {
         }
         frontDoorOnly = true;
         g_amFrontDoor.store(true);
+        /* ★★★ V12 beta98 THE DOOR OWNS NO RADIO, SO IT HAS NO RADIO PIN (Stuart 11-28: "a whole-server PIN blocks everything;
+         *  a radio's PIN only blocks that radio"). Its config was flattened from the PRIMARY radio's entry, which carried that
+         *  radio's own PIN into the door (setVibeServerRadioAuth above): the door then asked for it — the landing, the gallery,
+         *  the maps and the directory links all locked by one radio's PIN. Only the server's PIN guards the door; the radio's
+         *  own process still guards the radio with it. */
+        LocalSdrShim::setVibeServerRadioAuth(std::string());
         applyCommunityDoorRadios(g_serverConfig);   // ★★ beta95 the door's community.json = every radio's layers
         // ★ NOW the port is real — same deferral as the mDNS advert above.
         g_dirPort = port;
@@ -5798,6 +5807,7 @@ int main(int argc, char** argv) {
             LocalSdrShim::setGallery(vsDataDir() + "/gallery", o.galleryMb >= 0 ? o.galleryMb : g_serverConfig.galleryMb,
                                      g_serverConfig.galleryPublic, g_serverConfig.gallerySaveLive);
             LocalSdrShim::setCommunityMap(g_serverConfig.communityMap);   // ★★ V12 beta94 the community map — off unless the owner says
+            LocalSdrShim::setLandingLinks(g_serverConfig.landingLinks, g_serverConfig.landingLinksWhere);   // ★★ V12 beta98 maps + gallery on the landing / directory
             LocalSdrShim::setCommunityModesOff(g_serverConfig.communityOff);
             // ★★ V12 2026-11-16 THE SHARED AIRCRAFT TABLE (vibe_aircraft_share.h): every radio process of this machine writes
             //    ADS-B, ACARS, VDL2 and HFDL into one file in the RUNTIME directory (a tmpfs here: /run/vibeserver), so the
@@ -6471,6 +6481,7 @@ int main(int argc, char** argv) {
                                 LocalSdrShim::instance().setIcomPowerOptions(mine->icomPowerOn, mine->icomAutoOff, mine->icomOffDelayMin);
                             LocalSdrShim::setGalleryRedact(gallerySerials(fresh));
                             LocalSdrShim::setCommunityMap(fresh.communityMap);   // ★★ V12 beta94 live (it ignores an unchanged value)
+                            LocalSdrShim::setLandingLinks(fresh.landingLinks, fresh.landingLinksWhere);   // ★★ V12 beta98 live
                             LocalSdrShim::setCommunityModesOff(fresh.communityOff);
                             if (!frontDoorOnly) applySpotReporting(fresh, mine);   // ★ V12 beta90 PSK Reporter, live
                             const std::string gk = std::to_string(fresh.galleryMb) + (fresh.galleryPublic ? "p" : "-") + (fresh.gallerySaveLive ? "l" : "-");
