@@ -19,11 +19,13 @@ ok(inOrder(radio, wantRadio), `radio tab: ${radio.join(' · ')}`);
 const pos = (h) => radio.indexOf(h);
 ok(pos('Where new listeners land') === pos('Background decoding') - 1, '10 where new listeners land, then 11 background decoding');
 const server = heads(pane('serverPane', 'radioPane'));
-const wantServer = ['Radio order', 'Background decoding priority', 'What this box can carry', 'Processor', 'Wi-Fi', 'On your network', 'Where this receiver is', 'Network port',
-  'Behind a reverse proxy', 'Advertise on VibeSDR.net', 'SSH', 'VibeSDR community map',
+// ★★★ beta98 b98-setup-groups: location moved out of networking into its own group, after it (Stuart 11-28)
+const wantServer = ['Radio order', 'What this box can carry', 'Background decoding priority', 'Processor', "This phone's server", 'Start with Windows',
+  'Wi-Fi', 'On your network', 'Network port', 'Behind a reverse proxy', 'Advertise on VibeSDR.net', 'SSH',
+  'Where this receiver is',
   // ★★ beta96 b96-sbsfeed: the standalone map's limits, the server-level feed sources and the flight-tracker hub, before PSK Reporter
-  'Air & sea map', 'Aircraft feeds from other receivers', 'Share ADS-B with flight trackers', 'PSK Reporter',
-  'Audio', 'Frame rate', 'Shortwave schedule', "This phone's server", 'Start with Windows', 'Message on the landing screen'];
+  'VibeSDR community map', 'Air & sea map', 'Aircraft feeds from other receivers', 'Share ADS-B with flight trackers', 'PSK Reporter',
+  'Audio', 'Frame rate', 'Shortwave schedule', 'Message on the landing screen'];
 ok(inOrder(server, wantServer), `server tab: ${server.join(' · ')}`);
 // the moves
 const rp = pane('radioPane');
@@ -38,5 +40,73 @@ ok(/id="landKindPlain"/.test(rp) && /id="landKindDab"/.test(rp) && /id="landKind
 // layout rules
 ok(!/[;{\s]order\s*:\s*-?\d/.test(src.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')), 'no CSS order: phone width keeps the DOM order');
 ok(!/insertBefore\(start, range\.nextSibling\)/.test(src), 'a locked radio no longer moves the landing card');
+
+// ── ★★★ beta98 b98-setup-groups THE GROUPS (Stuart 11-28, the Pi 500: "needs options grouping such as reverse proxy, mDNS,
+//    advertise on vibesdr — these go under networking"). Every card of both panes sits under exactly one group heading; the
+//    groups are in order; each holds its cards; the names match the app's SERVER_GROUPS / RADIO_GROUPS (same order). ──
+const unent = (t) => t.replace(/<[^>]+>/g, '').replace(/&rsquo;/g, "'").replace(/&amp;/g, '&').trim();
+/** The pane's direct `.setGrp` children: [{ id, title, cards:[h2…] }], plus any card title (h2) found OUTSIDE a group. */
+function groupsOf(html) {
+  const out = [], loose = [];
+  let depth = 0, grp = null, grpDepth = -1;
+  const stack = [];   // ★ one title per card: its FIRST h2 (the Wi-Fi card's inner "own hotspot" / "Finish" headings are not cards)
+  const re = /<(\/?)(div|section|details)\b([^>]*)>|<h2(?: [^>]*)?>([\s\S]*?)<\/h2>|<h3 class="grpHead">([\s\S]*?)<\/h3>/g;
+  for (let m; (m = re.exec(html)); ) {
+    if (m[2]) {
+      if (m[1]) { depth--; stack.pop(); if (grp && depth === grpDepth) grp = null; continue; }
+      stack.push({ card: /class="card\b/.test(m[3]), titled: false });
+      if (depth === 1 && /class="setGrp"/.test(m[3])) { grp = { id: (m[3].match(/id="([^"]+)"/) || [])[1], title: '', cards: [] }; out.push(grp); grpDepth = depth; }
+      depth++;
+    } else if (m[5] !== undefined) { if (grp && !grp.title) grp.title = unent(m[5]); else loose.push('h3:' + unent(m[5])); }
+    else {
+      const c = [...stack].reverse().find((x) => x.card);
+      if (c && c.titled) continue;
+      if (c) c.titled = true;
+      (grp ? grp.cards : loose).push(unent(m[4]));
+    }
+  }
+  return { out, loose };
+}
+const SG = groupsOf(pane('serverPane', 'radioPane')), RG = groupsOf(pane('radioPane'));
+const WANT_SG = [
+  ['This server', ['Radio order', 'What this box can carry', 'Processor', "This phone's server", 'Start with Windows']],
+  ['Networking', ['Wi-Fi', 'On your network', 'Network port', 'Behind a reverse proxy', 'Advertise on VibeSDR.net', 'SSH']],
+  ['Location', ['Where this receiver is']],
+  ['Sharing & maps', ['VibeSDR community map', 'Air & sea map', 'Aircraft feeds from other receivers', 'Share ADS-B with flight trackers', 'PSK Reporter']],
+  ['For listeners', ['Audio', 'Frame rate', 'Shortwave schedule', 'Message on the landing screen']],
+];
+const WANT_RG = [
+  ['Basics', ['SDR display name', 'Operating mode', 'Range', 'Spectrum detail', 'Listeners', 'Antenna']],
+  ['Hardware & limits', ['Icom transceiver', 'Radio', "This radio's hardware", 'Where listeners may tune', 'Gain limits']],
+  ['Modes & decoders', ['Modes and decoders', 'Raw IQ', 'Where new listeners land', 'Background decoding']],
+  ['For listeners', ['PIN for this radio', 'Broadcast FM defaults', 'Time limit']],
+];
+for (const [label, G, WANT] of [['server', SG, WANT_SG], ['radio', RG, WANT_RG]]) {
+  ok(G.loose.length === 0, `${label} tab: every card sits under a group heading${G.loose.length ? ' — loose: ' + G.loose.join(', ') : ''}`);
+  ok(G.out.map((g) => g.title).join('|') === WANT.map((w) => w[0]).join('|'), `${label} tab: groups in order — ${G.out.map((g) => g.title).join(' · ')}`);
+  ok(G.out.every((g) => g.title && g.cards.length), `${label} tab: every group has a heading and at least one card`);
+  for (const [t, cards] of WANT) { const g = G.out.find((x) => x.title === t); ok(!!g && g.cards.join('|') === cards.join('|'), `${label} · ${t.toUpperCase()}: ${g ? g.cards.join(' · ') : '(missing)'}`); }
+  ok(new Set(G.out.map((g) => g.id)).size === G.out.length && G.out.every((g) => /^grp-(server|radio)-[a-z-]+$/.test(g.id || '')), `${label} tab: each group has its own id`);
+}
+// the networking ones Stuart named, explicitly
+{ const net = SG.out.find((g) => g.title === 'Networking'); ok(!!net && ['On your network', 'Behind a reverse proxy', 'Advertise on VibeSDR.net'].every((c) => net.cards.includes(c)), 'reverse proxy, mDNS (On your network) and Advertise on VibeSDR.net are under NETWORKING'); }
+// every card keeps its id (links, tests and the section memory use them)
+for (const id of ['orderCard', 'benchCard', 'wifiCard', 'sshCard', 'communityCard', 'airSeaCard', 'feedsCard', 'adsbFeedCard', 'pskrCard', 'fpsDefaultCard',
+                  'androidDevCard', 'androidSrvCard', 'winAutoCard', 'usageCard', 'rangeCard', 'zoomCard', 'icomCard', 'radioStartCard', 'radioHwCard',
+                  'bandCard', 'gainCard', 'modeCard', 'rawIqCard', 'startCard', 'bgCard', 'radioPinCard', 'fmDefCard'])
+  ok((src.match(new RegExp(`id="${id}"`, 'g')) || []).length === 1, `#${id} still there, once`);
+// the app draws the same groups, same names, same order (a group the page has no card for — Security, Power — is the app's own)
+{
+  const ts = fs.readFileSync(new URL('../src/utils/setupSections.ts', import.meta.url), 'utf8');
+  const appTitles = (name) => { const a = ts.indexOf(`export const ${name}`); const b = ts.indexOf('];', a); return [...ts.slice(a, b).matchAll(/title: '([^']+)'/g)].map((m) => m[1]); };
+  const sub = (page, app) => { let i = 0; for (const t of app) if (t === page[i]) i++; return i === page.length; };
+  const as = appTitles('SERVER_GROUPS'), ar = appTitles('RADIO_GROUPS');
+  ok(as.length && sub(SG.out.map((g) => g.title), as), `app SERVER_GROUPS has the page's groups in the page's order (${as.join(' · ')})`);
+  ok(ar.length && sub(RG.out.map((g) => g.title), ar), `app RADIO_GROUPS has the page's groups in the page's order (${ar.join(' · ')})`);
+}
+// the Wi-Fi-first hotspot page still shows ONLY the Wi-Fi card, now it sits in a group
+ok(/body\.wifiFirst #serverPane > \*:not\(#grp-server-networking\), body\.wifiFirst #grp-server-networking > \*:not\(#wifiCard\)/.test(src), 'Wi-Fi first: only the Wi-Fi card (its group, nothing else in it)');
+ok(/function grpRefresh\(\)/.test(src) && /secEnsure\(\);\n  grpRefresh\(\);/.test(src), 'an empty group (nothing shown on this server) draws no heading: grpRefresh, every pass');
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

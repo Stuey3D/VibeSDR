@@ -146,7 +146,7 @@ for (const c of CASES) {
 {
   const { doc } = render({ driver: 'rtl', tunnel: true }, { webServer: true, compressAudio: false, advanced: false });
   const card = doc.getElementById('androidSrvCard');
-  ok(!!card && card.parentElement && card.parentElement.id === 'serverPane', 'the "This phone\'s server" card is drawn on the server tab');
+  ok(!!card && card.closest('#serverPane') && card.closest('#grp-server-this-server'), 'the "This phone\'s server" card is drawn on the server tab');
   ok(doc.getElementById('androidWebServer').checked && !doc.getElementById('androidCompress').checked && !doc.getElementById('androidAdvanced'),
      '…filled from the phone (web on, compression off), and no Simple / Advanced choice (beta96)');
   ok(!hiddenByPrune(doc.getElementById('users')) && !hiddenByPrune(doc.getElementById('gainMax')), 'web client on: the full set (listeners, gain limits) is shown');
@@ -159,7 +159,7 @@ for (const c of CASES) {
 {
   const { doc } = render({ driver: 'icom', tunnel: true });
   const dev = doc.getElementById('androidDevCard');
-  ok(!!dev && dev.parentElement && dev.parentElement.id === 'serverPane', 'the "This phone" card is drawn on the server tab');
+  ok(!!dev && dev.closest('#serverPane') && dev.closest('#grp-server-this-server'), 'the "This phone" card is drawn on the server tab');
   ok(dev && dev.querySelectorAll('input,select,textarea,button').length === 0, '…read-only: no controls in it');
   const t = dev ? dev.textContent : '';
   ok(/Battery optimisation/.test(t) && /Android may stop the server/.test(t), '…battery optimisation ON is said, with what it means');
