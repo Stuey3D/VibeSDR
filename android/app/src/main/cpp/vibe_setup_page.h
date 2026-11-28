@@ -4086,6 +4086,10 @@ const FT8_DEEP_HINT = "More FT8, FT4 and FT2 decodes from the same audio \u2014 
   + "server has CPU to spare; a busy server decodes as it does without it. Every FT8 / FT4 decode on this radio uses it: the "
   + "spots, Band and a listener's decoder.";
 /* ★★ V12 the message-text opt-in's notice (DECODER-RESEARCH.md §4.3). ONE TEXT, TWO READERS: ServerModeScreen.tsx. */
+/* ★★ b98 under "Keep public mesh messages in the gallery". ONE TEXT, TWO READERS: ServerModeScreen.tsx MESHLOG_NOTICE. */
+const MESHLOG_NOTICE = "Every public-channel message the LoRa decoder shows (MeshCore, Meshtastic, MeshCom, FANET, LoRa APRS "
+  + "bulletins) is kept in the gallery, one list per network per hour. Anyone who can open the gallery can read them. "
+  + "Direct and private messages are never decoded, so they are never kept.";
 const AVDATA_TEXT_NOTICE = "ACARS messages are not meant for the public. Reading them is an offence in the UK (Wireless "
   + "Telegraphy Act 2006, s.48) and in many other countries, and restricted in others. Only switch this on if the law "
   + "where this server is allows it. The text is shown only to you, the owner \u2014 never to listeners, never in the gallery.";
@@ -4189,6 +4193,10 @@ const BLOCKABLE = [
   { id: "loraaprs", label: "LoRa APRS (amateur trackers and iGates, 433.775 MHz)", parent: "lora" },
   { id: "meshcom",  label: "MeshCom (amateur mesh, 433.175 MHz)", parent: "lora" },
   { id: "fanet",    label: "FANET (paragliders and gliders, 868.2 MHz)", parent: "lora" },
+  /* ★★ b98 (Stuart 2026-11-28) THE MESH NETWORKS' PUBLIC MESSAGES IN THE GALLERY (vibe_mesh_gallery.h): an item per network
+   *  per UTC hour. Default ON — "lora-meshlog" is IN the list when UNticked (the "ft8-deep" shape: an option, never a new
+   *  mode). The owner's settings only. ONE TEXT, TWO READERS: ServerModeScreen.tsx BLOCKABLE + MESHLOG_NOTICE. */
+  { id: "lora-meshlog", label: "Keep public mesh messages in the gallery", parent: "lora" },
   /* ★ V12 CW — the listener's decoder and the skimmer (docs/v12/CW-SKIMMER.md), ONE switch: the skimmer is the same
    *  decoder across a wider slice, and the server enforces both with "cw" (cwskim → cw). */
   { id: "cw",     label: "CW decoder and skimmer" },
@@ -4485,7 +4493,7 @@ const MODE_GENS = {
 };
 /** The options' generations — evidence of when a list was written, never a NEW switch themselves. */
 const MODE_GEN_OPTIONS = { "lora+all": 63, "tones+digits": 80, "avdata+text": 80, "dvsig+ids": 87, "ale+amd": 87,
-                           "ft8+deep": 91, "ft8-deep": 91, "avdata+8m": 93, "ais+8m": 96 };
+                           "ft8+deep": 91, "ft8-deep": 91, "avdata+8m": 93, "ais+8m": 96, "lora-meshlog": 96 };
 const LISTEN_DEMODS = ["wfm", "nfm", "am", "sam", "sau", "sal", "ecssu", "ecssl", "amst", "usb", "lsb", "cwu", "cwl",
                        "drm", "freedv", "m17", "dvsig"];
 const WHOLE_MODES = ["dab", "adsb", "ism", "ndb", "ais", "avdata", "sondes", "vormap"];
@@ -4879,6 +4887,8 @@ function modeBlockRender() {
     let h = box(m);
     if (m.id === "lora+all") h = `<div style="flex:1 1 100%">${h}<div class="hint" id="loraAllHint" style="margin:2px 0 0 24px">`
                                 + loraAllHint() + `</div></div>`;
+    if (m.id === "lora-meshlog") h = `<div style="flex:1 1 100%">${h}<div class="hint" id="meshlogHint" style="margin:2px 0 0 24px">`
+                                    + esc(MESHLOG_NOTICE) + `</div></div>`;
     if (m.id === "ft8+deep") h = `<div style="flex:1 1 100%">${h}<div class="hint" id="ft8DeepHint" style="margin:2px 0 0 24px">`
                                 + ft8DeepHint() + `</div></div>`;
     if (m.id === "avdata+text") h = `<div style="flex:1 1 100%">${h}<div class="hint" id="avdataTextHint" style="margin:2px 0 0 24px">`

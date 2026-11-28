@@ -87,6 +87,9 @@ const BLOCKABLE: ModeEntry[] = [
   { id: 'loraaprs', label: 'LoRa APRS (amateur trackers and iGates, 433.775 MHz)', parent: 'lora' },
   { id: 'meshcom', label: 'MeshCom (amateur mesh, 433.175 MHz)', parent: 'lora' },
   { id: 'fanet', label: 'FANET (paragliders and gliders, 868.2 MHz)', parent: 'lora' },
+  // ★★ b98 the mesh networks' public messages in the gallery, an item per network per hour (vibe_mesh_gallery.h) — default
+  //   ON: "lora-meshlog" is in the list when UNticked (an option, never a new mode), as on the setup page
+  { id: 'lora-meshlog', label: 'Keep public mesh messages in the gallery', parent: 'lora' },
   { id: 'cw', label: 'CW decoder and skimmer' }, { id: 'psk', label: 'PSK decoder and skimmer (PSK31/63/125, QPSK31/63)' },
   { id: 'dsc', label: 'DSC' }, { id: 'sitora', label: 'SITOR-A' },
   { id: 'same', label: 'EAS / SAME' }, { id: 'selcal', label: 'SELCAL' },
@@ -154,6 +157,10 @@ function ft8DeepAutoFrom(rows: any[]): boolean | null {
   if (d) return false;
   return null;
 }
+/** ★★ b98 ONE TEXT, TWO READERS: vibe_setup_page.h MESHLOG_NOTICE. */
+const MESHLOG_NOTICE = 'Every public-channel message the LoRa decoder shows (MeshCore, Meshtastic, MeshCom, FANET, LoRa APRS '
+  + 'bulletins) is kept in the gallery, one list per network per hour. Anyone who can open the gallery can read them. '
+  + 'Direct and private messages are never decoded, so they are never kept.';
 const AVDATA_TEXT_NOTICE = 'ACARS messages are not meant for the public. Reading them is an offence in the UK (Wireless '
   + 'Telegraphy Act 2006, s.48) and in many other countries, and restricted in others. Only switch this on if the law '
   + 'where this server is allows it. The text is shown only to you, the owner \u2014 never to listeners, never in the gallery.';
@@ -204,7 +211,7 @@ function modeOffAncestor(tree: ModeEntry[], id: string, off: Set<string>): ModeE
 /** ★ What an Icom can never offer, so its server screen never offers to block it (the rest work on its audio). Band spots
  *  need IQ, which an Icom's audio is not; ISM / LoRa / NDB / AIS / ADS-B / DRM / tone ID need IQ too; the Icom
  *  demodulates the AM family itself. */
-const ICOM_NEVER_MODES = ['wfm', 'dab', 'dabScan', 'rds', 'spotsband', 'bandModes', 'ism', 'lora', 'lora+all', 'loraaprs', 'meshcom', 'fanet', 'ndb', 'ais', 'aisstore', 'adsb', 'commb', 'drm', 'tone',
+const ICOM_NEVER_MODES = ['wfm', 'dab', 'dabScan', 'rds', 'spotsband', 'bandModes', 'ism', 'lora', 'lora+all', 'lora-meshlog', 'loraaprs', 'meshcom', 'fanet', 'ndb', 'ais', 'aisstore', 'adsb', 'commb', 'drm', 'tone',
   'avdata', 'avdata+text', 'avdata+8m', 'ais+8m', 'sondes', 'vormap',
   'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst'];
 import {
@@ -5704,6 +5711,11 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                             <Text style={[styles.hint, { color: C.keyAct, fontFamily: F }]}>Back to automatic</Text>
                           </TouchableOpacity>
                         )}
+                      </View>
+                    ) : m.id === 'lora-meshlog' ? (
+                      <View key={m.id} style={{ flexBasis: '100%', gap: 4 }}>
+                        {chip(m, inert)}
+                        <Text style={[styles.hint, { color: C.textDim, fontFamily: F, opacity: inert ? 0.45 : 1 }]}>{MESHLOG_NOTICE}</Text>
                       </View>
                     ) : m.id === 'avdata+text' ? (
                       <View key={m.id} style={{ flexBasis: '100%', gap: 4 }}>
