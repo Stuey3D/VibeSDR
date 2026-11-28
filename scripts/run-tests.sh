@@ -1609,6 +1609,11 @@ if npx tsx scripts/test_web_pad_keyboard.ts; then pass=$((pass+1)); else fail=$(
 
 # ★★★ THE KEYBOARD, ONE SCHEME (Stuart, 2026-10-18): arrows/WASD move, Enter select, Backspace/Escape back, < > tune, - + zoom.
 if npx tsx scripts/test_key_actions.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ beta98 CONTROLLERS (MIDI, pad buttons / axes, keys — src/utils/controllers/): every relative-encoder style,
+#     acceleration, pick-up, the universal-remote adapters, the shared-dial gate, the learn wizard (step pair, slider
+#     range, encoder style, Sloper's separate CCs and pad buttons 7 / 9), rules, SHIFT / WHEN, macros, lights, the
+#     display protocol, presets, export / import, the suggested layout.
+if npx tsx scripts/test_controllers.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 
 # ★★ A PANEL'S HIGHLIGHT: PanelNav's movement rule, and the frequency card drawn as a grid (V12 485: the frequency box
 #    hid after the units, where no arrow went).
