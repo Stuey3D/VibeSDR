@@ -1,7 +1,10 @@
 package expo.modules.vibemidi
 
+import android.Manifest
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.ParcelUuid
 import android.media.midi.MidiDevice
 import android.media.midi.MidiDeviceInfo
 import android.media.midi.MidiInputPort
@@ -41,6 +44,11 @@ class VibeMidiModule : Module() {
     Function("stop") { stop() }
     Function("send") { device: String, bytes: List<Int> -> send(device, bytes) }
     Function("devices") { deviceList() }
+    // ★★ Phase 2 BLUETOOTH MIDI: a controller PAIRED in Android's Bluetooth settings is opened here (MidiManager
+    //    .openBluetoothDevice). Needs the Bluetooth permission (BLUETOOTH_CONNECT on Android 12+), which this build does
+    //    NOT declare yet — bluetoothState() says so, and the card draws no Bluetooth key until it can work.
+    Function("bluetoothState") { bluetoothState() }
+    Function("openBluetooth") { openBluetooth() }
     OnDestroy { stop() }
   }
 
@@ -67,6 +75,38 @@ class VibeMidiModule : Module() {
     if (Build.VERSION.SDK_INT >= 33) m.getDevicesForTransport(MidiManager.TRANSPORT_MIDI_BYTE_STREAM).toList()
     else m.devices.toList()
 
+  /** 'ok' · 'undeclared' (the manifest has no Bluetooth permission) · 'denied' (declared, not granted) · 'off' · 'none' */
+  private fun bluetoothState(): String {
+    val c = ctx() ?: return "none"
+    if (!c.packageManager.hasSystemFeature(PackageManager.FEATURE_MIDI) ||
+        !c.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) return "none"
+    val perm = if (Build.VERSION.SDK_INT >= 31) Manifest.permission.BLUETOOTH_CONNECT else Manifest.permission.BLUETOOTH
+    val declared = try {
+      c.packageManager.getPackageInfo(c.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions?.contains(perm) == true
+    } catch (_: Exception) { false }
+    if (!declared) return "undeclared"
+    if (c.checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) return "denied"
+    val bm = c.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return "none"
+    return if (bm.adapter?.isEnabled == true) "ok" else "off"
+  }
+
+  /** Open every PAIRED device that offers the BLE-MIDI service; returns how many were opened. */
+  @Suppress("MissingPermission")
+  private fun openBluetooth(): Int {
+    if (bluetoothState() != "ok") return 0
+    val m = mm ?: return 0
+    val c = ctx() ?: return 0
+    val bm = c.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return 0
+    var n = 0
+    for (d in bm.adapter?.bondedDevices ?: emptySet()) {
+      val uuids = d.uuids ?: continue
+      if (uuids.none { it == BLE_MIDI }) continue
+      n++
+      m.openBluetoothDevice(d, { dev -> if (dev != null) opened(dev, d.name ?: "Bluetooth MIDI") }, main)
+    }
+    return n
+  }
+
   private fun stop() {
     val m = mm ?: return
     cb?.let { m.unregisterDeviceCallback(it) }
@@ -87,19 +127,27 @@ class VibeMidiModule : Module() {
     if (open.containsKey(info.id)) return
     // ★ only devices that send (output ports) or receive (input ports) something
     if (info.outputPortCount == 0 && info.inputPortCount == 0) return
-    m.openDevice(info, { dev ->
-      if (dev == null) return@openDevice
-      val name = nameOf(info)
-      val outs = ArrayList<MidiOutputPort>()
-      for (i in 0 until info.outputPortCount) {
-        val port = dev.openOutputPort(i) ?: continue
-        port.connect(Splitter(name))
-        outs.add(port)
-      }
-      val inPort = if (info.inputPortCount > 0) dev.openInputPort(0) else null
-      open[info.id] = Opened(name, dev, outs, inPort)
-      announce()
-    }, main)
+    m.openDevice(info, { dev -> if (dev != null) opened(dev, nameOf(info)) }, main)
+  }
+
+  /** A device is open (USB or Bluetooth): read its outputs, keep its first input for sending. */
+  private fun opened(dev: MidiDevice, name: String) {
+    val info = dev.info
+    if (open.containsKey(info.id)) { try { dev.close() } catch (_: Exception) {}; return }
+    val outs = ArrayList<MidiOutputPort>()
+    for (i in 0 until info.outputPortCount) {
+      val port = dev.openOutputPort(i) ?: continue
+      port.connect(Splitter(name))
+      outs.add(port)
+    }
+    val inPort = if (info.inputPortCount > 0) dev.openInputPort(0) else null
+    open[info.id] = Opened(name, dev, outs, inPort)
+    announce()
+  }
+
+  companion object {
+    /** The BLE-MIDI service (the MIDI Association's Bluetooth LE MIDI spec). */
+    val BLE_MIDI: ParcelUuid = ParcelUuid.fromString("03B80E5A-EDE8-4B33-A751-6CE34EC4C700")
   }
 
   private fun closeDevice(id: Int) {

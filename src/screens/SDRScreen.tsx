@@ -4134,7 +4134,8 @@ export default function SDRScreen({ route, navigation }: Props) {
                           gains: (): number[] => [], gain: (): number => 0, onGain: (_t: number) => {},
                           recording: (): boolean => false, onRecord: () => {},
                           bookmarks: (): UserBookmark[] => [], tuneTo: (_hz: number, _mode?: string, _bw?: [number, number] | null) => {},
-                          storeBookmark: () => {}, mapOpen: (): boolean => false });
+                          storeBookmark: () => {}, mapOpen: (): boolean => false,
+                          wf: () => ({ bright: 0, contrast: 0, auto: 5 }), setWf: (_k: 'bright' | 'contrast' | 'auto', _v: number) => {} });
   const [ctlHideTap, setCtlHideTap] = useState(false);
   useEffect(() => {
     const ac = appControllers();
@@ -4198,6 +4199,13 @@ export default function SDRScreen({ route, navigation }: Props) {
         category: 'BOOKMARKS', kind: 'press' as const, radio: true, available: () => F.bookmarks().length > k, keywords: `memory recall slot ${k + 1}`,
         press: () => { const b = F.bookmarks()[k]; if (b) F.tuneTo(b.frequency, b.mode, null); } })),
       { id: 'bookmark:store', label: 'Store a bookmark (what is playing now)', category: 'BOOKMARKS', kind: 'press', press: () => F.storeBookmark(), keywords: 'memory save add' },
+      // ── ★★ Phase 2: the waterfall's levels (the menu's DISPLAY sliders, their own ranges) — this listener's own view ──
+      { id: 'wf:bright', label: 'Waterfall brightness', category: 'WATERFALL', kind: 'level', keywords: 'levels',
+        get: () => (F.wf().bright + 20) / 40, set: (v) => F.setWf('bright', Math.round(v * 40 - 20)) },
+      { id: 'wf:contrast', label: 'Waterfall contrast', category: 'WATERFALL', kind: 'level', keywords: 'levels',
+        get: () => (F.wf().contrast + 10) / 20, set: (v) => F.setWf('contrast', Math.round(v * 20 - 10)) },
+      { id: 'wf:auto', label: 'Waterfall auto contrast', category: 'WATERFALL', kind: 'level', keywords: 'levels auto',
+        get: () => F.wf().auto / 20, set: (v) => F.setWf('auto', Math.round(v * 20)) },
       { id: 'freq:set', label: 'Frequency (macros)', category: 'TUNING', kind: 'press', radio: true, hidden: true, press: () => {},
         setRaw: (v) => { const hz = +v; if (hz > 0) F.tuneTo(hz); }, getRaw: () => Number(F.status().frequency) },
     ]);
@@ -15766,7 +15774,9 @@ export default function SDRScreen({ route, navigation }: Props) {
                      bookmarks: () => visibleBookmarks,
                      tuneTo: (hz, mode, bw) => onSearchTuneRef.current?.(hz, mode ?? null, false, false, bw ?? null),
                      storeBookmark: () => onAddBookmark(bookmarkDefaultName({ rds: liveStation.name, station: vtsMenuName, hz: status.frequency }), false),
-                     mapOpen: () => !!mapKind };
+                     mapOpen: () => !!mapKind,
+                     wf: () => ({ bright: wfBrightness, contrast: wfContrast, auto: autoContrast }),
+                     setWf: (k, v) => { if (k === 'bright') setWfBrightness(v); else if (k === 'contrast') setWfContrast(v); else setAutoContrast(v); } };
 
   // ★ THE SCREEN'S HIGHLIGHT (ScreenNav): which control the keyboard is on. Drawn only while the keyboard is in use
   //   and nothing is open over it; a touch hides it (keyboard mode ends).

@@ -21,6 +21,10 @@ export interface VibeMidiNative {
   stop(): void;
   send(device: string, bytes: number[]): boolean;
   devices(): MidiDeviceInfo[];
+  /** Android: 'ok' | 'undeclared' | 'denied' | 'off' | 'none'; iOS / Mac: 'native' (paired BLE MIDI is a CoreMIDI source). */
+  bluetoothState?(): string;
+  /** Android: open every PAIRED BLE-MIDI device; how many. */
+  openBluetooth?(): number;
   addListener(event: 'onMidi', f: (e: { device: string; data: number[] }) => void): { remove(): void };
   addListener(event: 'onDevices', f: (e: { devices: MidiDeviceInfo[] }) => void): { remove(): void };
 }

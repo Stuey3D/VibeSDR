@@ -24,6 +24,8 @@ export interface MidiNative {
   stop(): void;
   send(device: string, bytes: number[]): boolean;
   devices(): { name: string; input: boolean; output: boolean }[];
+  bluetoothState?(): string;
+  openBluetooth?(): number;
   addListener(event: string, f: (e: any) => void): { remove(): void };
 }
 export interface KV { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> }
@@ -97,6 +99,9 @@ export function createAppControllers(native: MidiNative | null, kv: KV, now: () 
     ];
     native.start();
     try { devices = native.devices(); devices.forEach((d) => d.input && plugged(d.name)); } catch { /* none yet */ }
+    // ★★ Phase 2 BLUETOOTH MIDI (Android): open the PAIRED BLE-MIDI controllers too — only where the app may (the state
+    //    says; iOS / Mac list them as ordinary CoreMIDI sources already)
+    try { if (native.bluetoothState?.() === 'ok') native.openBluetooth?.(); } catch { /* none */ }
     void kv.setItem(MIDI_WANTED, '1').catch(() => {});
     startOutput();
     notify();
@@ -192,6 +197,8 @@ export function createAppControllers(native: MidiNative | null, kv: KV, now: () 
     get started() { return started; },
     get devices() { return devices; },
     get lastInput() { return lastInput; },
+    /** 'ok' / 'undeclared' / 'denied' / 'off' / 'none' (Android) · 'native' (iOS / Mac) · '' (no module). */
+    get bluetooth() { try { return native?.bluetoothState?.() ?? ''; } catch { return ''; } },
     start, stop, startOutput, registerTargets, kick, padReport, keyIn,
     /** The controls list is filling for this device ("Move every control once"): its pad inputs are listened to. */
     setScanning(dev: string | null) { scanning = dev; },

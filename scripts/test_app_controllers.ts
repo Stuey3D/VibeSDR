@@ -137,6 +137,16 @@ function fakeKv(init: Record<string, string> = {}) {
     ok(steps.length === 1 && steps[0].target === 'vfo:swap', 'RECORD in the app: the controller’s actions become the macro');
     ac4.stop();
   }
+  // ── ★★ Phase 2 Bluetooth MIDI: paired BLE-MIDI controllers are opened at start, only where the app may ──
+  {
+    for (const [state, want] of [['ok', 1], ['undeclared', 0], ['denied', 0]] as const) {
+      const fb = fakeNative(); let opened = 0;
+      (fb.nat as any).bluetoothState = () => state; (fb.nat as any).openBluetooth = () => { opened++; return 1; };
+      const acb = createAppControllers(fb.nat, fakeKv()); await acb.ready; acb.start();
+      ok(opened === want && acb.bluetooth === state, `Bluetooth ${state}: paired BLE-MIDI ${want ? 'opened' : 'left alone (no dead control)'}`);
+      acb.stop();
+    }
+  }
   // no native module (Expo Go / the web build of the app)
   const ac3 = createAppControllers(null, fakeKv());
   ac3.start();

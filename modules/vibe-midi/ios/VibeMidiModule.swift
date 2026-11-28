@@ -36,6 +36,10 @@ public class VibeMidiModule: Module {
     Function("devices") { () -> [[String: Any]] in
       return self.deviceList()
     }
+    // ★ Bluetooth MIDI on iPhone / iPad / Mac: a device connected in a Bluetooth MIDI pairing is a CoreMIDI source like
+    //   any other — nothing to open here (the same names as Android's, so JS needs no platform check).
+    Function("bluetoothState") { () -> String in "native" }
+    Function("openBluetooth") { () -> Int in 0 }
     OnDestroy { self.stop() }
   }
 
