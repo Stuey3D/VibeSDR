@@ -3274,6 +3274,11 @@ public:
      *  cascade on every sample at the capture rate. See the note at the return in feed(). */
     void setSpectrumOnly(bool on) { spectrumOnly_.store(on, std::memory_order_relaxed); }
     bool spectrumOnly() const { return spectrumOnly_.load(std::memory_order_relaxed); }
+    /** ★★ b98 PROTOTYPE (vibe_unlocked_bank.h): the DISPLAY half off — no wide FFT, no zoom spectrum — because the
+     *  host draws both from its own shared bank and this pipeline only demodulates. The mirror of setSpectrumOnly.
+     *  Default off: every existing host is unchanged. */
+    void setDisplayOff(bool on) { displayOff_.store(on, std::memory_order_relaxed); }
+    bool displayOff() const { return displayOff_.load(std::memory_order_relaxed); }
     void setSharedChannels(bool shared) { sharedChannels_ = shared; }
     bool sharedChannels() const { return sharedChannels_; }
 
@@ -3679,6 +3684,7 @@ private:
     bool applySmoothBandwidth();
     // config
     std::atomic<bool> spectrumOnly_{false};
+    std::atomic<bool> displayOff_{false};   // ★ b98 setDisplayOff
     double sampleRate_ = 0.0, fftRate_ = 20.0, offsetHz_ = 0.0, bwHz_ = 10000.0;
     int fftSize_ = 1024, outRate_ = 48000;
     Mode mode_ = Mode::AM;

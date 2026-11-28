@@ -953,7 +953,8 @@ void RxPipeline::feed(const cf32* iq, int n) {
 
     // ── Spectrum ───────────────────────────────────────────────────────────
     // Gather fftSize contiguous samples for a frame, then skip to the next slot.
-    if (cb_.spectrum) {
+    const bool displayOff = displayOff_.load(std::memory_order_relaxed);   // ★ b98: the host's bank draws it (setDisplayOff)
+    if (cb_.spectrum && !displayOff) {
         // Gather fftSize contiguous samples into a frame, FFT + emit, then DROP the
         // remaining (specStride - fftSize) samples to honour the frame rate. This is
         // O(n) — never the per-sample buffer shift (O(n*fftSize)) that can't keep up
@@ -1025,7 +1026,7 @@ void RxPipeline::feed(const cf32* iq, int n) {
     // Runs only while a view is set (i.e. the user has zoomed past what the wide FFT can
     // resolve), so it costs nothing in the common case. Configured HERE, on the DSP thread,
     // rather than from whichever thread moved the view: it rebuilds filter state.
-    if (cb_.zoomSpectrum) {
+    if (cb_.zoomSpectrum && !displayOff) {
         if (zoomDirty_.exchange(false, std::memory_order_acq_rel)) {
             const double span = zoomSpanReq_.load(std::memory_order_relaxed);
             if (span <= 0.0) {

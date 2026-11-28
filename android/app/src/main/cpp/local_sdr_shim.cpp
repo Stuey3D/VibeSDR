@@ -124,6 +124,7 @@
 #include "vibedsp/simd_internal.h"  // convI16ToF32 — the 16-bit radios' IQ conversion, vectorised
 #include "vibedsp/gainstep.h"       // GainStepSmoother — our own gain steps made level-continuous
 #include "vibe_wide_tap.h"          // ★ V12: a CW skimmer's slice on a one-pipeline radio
+#include "vibe_unlocked_bank.h"     // ★ b98 PROTOTYPE: the shared bank on an UNLOCKED radio (default off)
 #include "net_shim.h"
 #include "spyserver/spyserver_client.h"               // V5 clean-room GPL-free TCP socket wrapper
 #include "decoders/fsk_decoder.h"   // RTTY/NAVTEX (audio-extension decoder)
@@ -2267,6 +2268,11 @@ static std::atomic<double> g_vsLockedCentre{0.0};
 static std::atomic<bool>   g_dabLrNow{false};
 // Channel method: false = Direct (per-client DDC), true = Shared (fast convolution). Startup only.
 static std::atomic<bool>   g_vsSharedChannels{false};
+/* ★★ b98 PROTOTYPE — THE SHARED BANK ON AN UNLOCKED RADIO (vibe_unlocked_bank.h). Default OFF. When on, a radio whose centre
+ *  moves draws its wide waterfall and its zoom views from ONE continuous Channelizer instead of the pipeline's display FFT +
+ *  a full-rate zoom DDC; the pipeline only demodulates (RxPipeline::setDisplayOff). Startup only, like the channel method:
+ *  --unlocked-bank on the CLI, or VIBE_UNLOCKED_BANK=1 for a test. Read by Impl::unlockedBank(). */
+static std::atomic<bool>   g_vsUnlockedBank{false};
 // Zoom spectrum on/off. It SUPPRESSES the wide path while active, so it needs an off switch.
 static std::atomic<bool>   g_vsZoomSpectrum{true};
 // ★ Operator-declared RSP front-end filters. OFF by default: the RF notch covers broadcast FM
@@ -15493,7 +15499,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★★ `fftRate` is the CLIENT-facing rate. rx's own fftRate_ is FFT_AVG times higher —
         //    the wide path averages that back down, the zoom path does not, so passing the engine
         //    rate here emitted FFT_AVG frames for every one asked for.
-        if (want) rx.setZoomView(viewCenter.load() - rtlCenter.load() - hwOffsetHz(), shown, fftRate);
+        if (unlockedBank()) {
+            // ★★ b98: the bank draws the view (ubankFeed applies it on the DSP thread); the pipeline's own zoom stays off
+            ubViewHz_.store(viewCenter.load(), std::memory_order_relaxed);
+            ubViewSpan_.store(want ? shown : 0.0, std::memory_order_relaxed);
+            ubViewBins_.store(wireBins(), std::memory_order_relaxed);
+            ubViewFps_.store(fftRate, std::memory_order_relaxed);
+            ubViewGen_.fetch_add(1, std::memory_order_release);
+            rx.setZoomView(0.0, 0.0, fftRate);
+        }
+        else if (want) rx.setZoomView(viewCenter.load() - rtlCenter.load() - hwOffsetHz(), shown, fftRate);
         else      rx.setZoomView(0.0, 0.0, fftRate);
         // Speaks on the TRANSITION only. The wide path is suppressed while the zoom path owns the
         // waterfall, so "zoom engaged" and "no frames" together means a BLANK display — which is
@@ -15514,6 +15529,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     // A zoom frame, in the SAME wire format as onSpectrum's — same SPEC header, same bin count,
     // same dB offset — so the client needs no new code path and simply sees a sharper picture.
     void onZoomSpectrum(const float* db, int nb) {
+        onZoomSpectrumAt(db, nb, rtlCenter.load() + hwOffsetHz() + rx.zoomOffsetHz(), rx.zoomSpanHz());
+    }
+    /** ★★ b98: the same frame from a row whose built centre and span the CALLER knows — the pipeline's zoom (above) or
+     *  the unlocked bank's shared view (ubankFeed), which carries both with the row. */
+    void onZoomSpectrumAt(const float* db, int nb, const double builtCentre, const double builtSpan) {
         const float specComp = g_specCompDb.load(std::memory_order_relaxed);   // ★ vibe_agc_rules.h §7
         // ★ One radio, one view — every listener sees the SAME spectrum. What can differ is the
         //   WIDTH each asked to receive it at, so build one frame per distinct width.
@@ -15541,10 +15561,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  actually configured with, set on the DSP thread that produced this row.
          *  ★ And a change of built centre EMPTIES the slow average: averaging rows from two views is
          *    a picture of neither. */
-        const double builtCentre = rtlCenter.load() + hwOffsetHz() + rx.zoomOffsetHz();
         // ★★ …and the SPAN it was built for (rx.zoomSpanHz(), set on this thread with the channel): the frame says it
         //    (sendSpecFrame), and averaging rows of two spans is a picture of neither, exactly as for two centres.
-        const double builtSpan = rx.zoomSpanHz();
+        //    (both now arrive as arguments — see onZoomSpectrumAt)
         if (builtCentre != zoomSlowCentre_ || builtSpan != zoomSlowSpan_) {
             zoomSlow_.ring.clear(); zoomSlowCentre_ = builtCentre; zoomSlowSpan_ = builtSpan; }
         slowPush(zoomSlow_, db, nb);        // every engine frame, before the gate (see SlowAvg)
@@ -15883,6 +15902,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //   empty, and until its first frame the wide spectrum carries on — a magnified, softer row instead of NO row
         //   (Stuart, 2026-10-28: zooming stuttered on the Lenovo, the feed dipping to 9 fps).
         if (emit && rx.zoomSpanHz() > 0.0 && rx.zoomPrimed()) emit = false;
+        if (emit && ubViewLive_.load(std::memory_order_relaxed)) emit = false;   // ★ b98: the bank's view owns it, likewise
 
         // ★★★ PER-LISTENER RATE, applied HERE and not in the engine. The engine runs at the
         //     fastest rate anyone asked for (recomputeEngineRate); this drops the frames a slower
@@ -37861,6 +37881,52 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  onSpectrum exactly as the pipeline's own FFT used to. */
     std::vector<float> wideRow_;
     int wideDecim_ = 0;
+
+    // ── ★★ b98 PROTOTYPE: THE SHARED BANK ON AN UNLOCKED RADIO (vibe_unlocked_bank.h, g_vsUnlockedBank) ──────────────
+    /** The gate: the owner's switch, a centre that is NOT locked (a locked one already has the bank: perClientDsp), and a
+     *  radio whose IQ we hold (not a SpyServer's, not an Icom's scope). */
+    bool unlockedBank() const {
+        return g_vsUnlockedBank.load(std::memory_order_relaxed) && g_vsLockedCentre.load() <= 0.0 && !useSpy() && !useIcom();
+    }
+    vibe::UnlockedBank ubank_;            // DSP thread only
+    bool ubankWired_ = false;             // DSP thread only
+    unsigned ubViewSeen_ = 0;             // DSP thread only
+    /* The shared dial's view as updateZoomView last asked for it (any thread → the DSP thread, by generation). */
+    std::atomic<double> ubViewHz_{0.0}, ubViewSpan_{0.0}, ubViewFps_{0.0};
+    std::atomic<int> ubViewBins_{0};
+    std::atomic<unsigned> ubViewGen_{0};
+    /** The bank's view is DELIVERING (primed): the wide row stands down for it, as for rx.zoomPrimed(). */
+    std::atomic<bool> ubViewLive_{false};
+    /** One capture buffer through the bank: the wide row (→ onSpectrum, exactly where the pipeline's display FFT went)
+     *  and the shared view (→ onZoomSpectrumAt, with the centre and span it was built for). The centre handed in is the
+     *  PHYSICAL DC of THESE samples, so every view's slice follows a retune on the very next block. */
+    void ubankFeed(const cf32* iq, int n) {
+        ubank_.configure(sampleRate, fftSize, std::max(1.0, fftRate * FFT_AVG));
+        ubank_.setRowRate(std::max(1.0, fftRate * FFT_AVG));
+        if (!ubankWired_) {
+            ubankWired_ = true;
+            ubank_.onWide([this](const float* db, int nb, double, bool) { onSpectrum(db, nb); });   // ★ onSpectrum settles a straddling row itself (kTuneSettleS)
+            ubank_.onView([this](int id, const float* db, int nb, double built, double span) {
+                if (id == 0) { ubViewLive_.store(true, std::memory_order_relaxed); onZoomSpectrumAt(db, nb, built, span); }
+            });
+            LOGI("channel method: SHARED BANK on an unlocked radio (b98 prototype) — FFT %d, %.1f Hz bins, the wide row and "
+                 "the zoom view from it; the pipeline demodulates only", fftSize, sampleRate / (double)fftSize);
+        }
+        const unsigned g = ubViewGen_.load(std::memory_order_acquire);
+        if (g != ubViewSeen_) {
+            ubViewSeen_ = g;
+            const double span = ubViewSpan_.load(std::memory_order_relaxed);
+            if (span > 0.0) ubank_.setView(0, ubViewHz_.load(std::memory_order_relaxed), span,
+                                           std::max(64, ubViewBins_.load(std::memory_order_relaxed)),
+                                           std::max(1.0, ubViewFps_.load(std::memory_order_relaxed)));
+            else { ubank_.removeView(0); ubViewLive_.store(false, std::memory_order_relaxed); }
+            // ★ a NEW view keeps the wide row going until its first frame (the RxPipeline::zoomPrimed rule)
+            if (span > 0.0 && !ubank_.viewPrimed(0)) ubViewLive_.store(false, std::memory_order_relaxed);
+        }
+        ubank_.feed(iq, n, rtlCenter.load() + hwOffsetHz());
+        // ★ a change of decimation inside the view empties its window: the wide row carries on until it refills
+        ubViewLive_.store(ubViewSpan_.load(std::memory_order_relaxed) > 0.0 && ubank_.viewPrimed(0), std::memory_order_relaxed);
+    }
     void emitWideFromBins(const cf32* bins, int n) {
         // ★ MATCH THE OLD RATE. The pipeline's FFT ran at fftRate*FFT_AVG; this block callback
         //   runs far faster (hop is 3/4 of the FFT, so ~325/s at 8 MSPS). Feeding onSpectrum every
@@ -38173,6 +38239,19 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  RTL-SDR the tuner's IF bandwidth FOLLOWS the zoom, and narrowing it cuts the mux. */
             /* ★★★ ADS-B TAKES THE WHOLE CHAIN TOO — every sample to the decoder's queue (it copies and returns; the
              *  decoder has its own thread), and the spectrum still runs, for the same reasons as DAB's below. */
+            /* ★★ b98 PROTOTYPE: THE SHARED BANK ON AN UNLOCKED RADIO draws the display in the ORDINARY chain only — every
+             *  whole-chain mode below (ADS-B, ISM, AIS, datalink, VOR map, sondes, DAB) keeps the pipeline's own display,
+             *  so their zoom rules are untouched. The switch is asserted every block, like DAB's spectrum-only flag. */
+            const bool bankNow = !perClientDsp() && unlockedBank()
+                && !g_adsbMode.load(std::memory_order_relaxed) && !g_ismMode.load(std::memory_order_relaxed)
+                && !g_aisMode.load(std::memory_order_relaxed) && !g_avMode.load(std::memory_order_relaxed)
+                && !g_vorMode.load(std::memory_order_relaxed) && !g_sdMode.load(std::memory_order_relaxed)
+                && !g_dabMode.load(std::memory_order_relaxed);
+            if (rx.displayOff() != bankNow) {
+                rx.setDisplayOff(bankNow);
+                if (!bankNow) ubViewLive_.store(false, std::memory_order_relaxed);
+                LOGI("display: %s", bankNow ? "from the shared bank (b98 prototype)" : "the pipeline's own (DIRECT)");
+            }
             if (g_adsbMode.load(std::memory_order_relaxed)) {
                 g_adsb.feed(buf.data(), buf.size());
                 adsbTick();
@@ -38331,7 +38410,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                          idle ? "idling" : "restarting");
                 }
             }
-            if (!perClientDsp()) rx.feed(buf.data(), (int)buf.size());
+            if (!perClientDsp()) {
+                if (bankNow) ubankFeed(buf.data(), (int)buf.size());   // ★ b98: the wide row + the view, from the bank
+                rx.feed(buf.data(), (int)buf.size());                  // …and the pipeline demodulates (display off)
+            }
             watchFeedFull(buf.data(), (int)buf.size());   // ★★ V12 VFO A/B on a one-pipeline radio: a copy per active set
             const auto tMid = std::chrono::steady_clock::now();
             // ★★★ PER-CLIENT DEMOD. The shared `rx` above still produces the WIDE waterfall
@@ -47453,6 +47535,8 @@ void LocalSdrShim::setVibeServerBlockedModes(const std::string& csv) {
 
 void LocalSdrShim::setVibeServerLockedCentre(double hz) { g_vsLockedCentre.store(hz > 0 ? hz : 0.0); }
 void LocalSdrShim::setVibeServerSharedChannels(bool shared) { g_vsSharedChannels.store(shared); }
+void LocalSdrShim::setVibeServerUnlockedBank(bool on) { g_vsUnlockedBank.store(on); }
+bool LocalSdrShim::vibeServerUnlockedBank() { return g_vsUnlockedBank.load(); }
 void LocalSdrShim::setVibeServerZoomSpectrum(bool on) { g_vsZoomSpectrum.store(on); }
 void LocalSdrShim::setVibeServerIdleGrace(double sec) { g_vsIdleGraceSec.store(sec < 0 ? 0 : sec); }
 void LocalSdrShim::setVibeServerIcomOffDelayScale(double s) { g_vsIcomOffDelayScale.store(s > 0 ? s : 60.0); }

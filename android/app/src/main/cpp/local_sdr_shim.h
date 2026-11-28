@@ -581,6 +581,10 @@ public:
     static void setVibeServerLockedCentre(double hz);
     /** Channel extraction method — see ZoomSpectrum. Set once at startup, never live. */
     static void setVibeServerSharedChannels(bool shared);
+    /** ★★ b98 PROTOTYPE: an UNLOCKED radio on the shared bank (sharper zoom where keep-sharp is off, independent views,
+     *  slices for the skimmer / background decoding) instead of DIRECT. Default off; startup only. */
+    static void setVibeServerUnlockedBank(bool on);
+    static bool vibeServerUnlockedBank();
     /** Zoom spectrum on/off. It SUPPRESSES the wide path while active, so a fault in it takes
      *  the waterfall with it — hence a switch that restores the previous behaviour outright. */
     static void setVibeServerZoomSpectrum(bool on);

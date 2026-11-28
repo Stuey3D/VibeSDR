@@ -331,6 +331,7 @@ struct Opts {
     // suppressed the wide waterfall and stuttered on a rebuild; the wide path now carries on until the zoom view is
     // primed (RxPipeline::zoomPrimed). The setup benchmark switches it off where its zoom_2048 row grades red.
     bool        zoomSpectrum = true;
+    bool        unlockedBank = false;   // ★ b98 PROTOTYPE: an UNLOCKED radio on the shared bank (default OFF)
     // ★★ Ask before tuning on a shared dial (docs/TUNING-ETIQUETTE.md). Normally per radio in config.json
     //    (RadioConfig::askBeforeTuning); this flag is for a server run from the command line, and the tests.
     bool        askBeforeTuning = false;
@@ -617,6 +618,7 @@ bool parse(int argc, char** argv, Opts& o) {
         else if (a == "--users")     o.users    = std::atoi(need(i));
         else if (a == "--channels")  o.channels = need(i);
         else if (a == "--no-zoom-spectrum") o.zoomSpectrum = false;
+        else if (a == "--unlocked-bank")    o.unlockedBank = true;    // ★ b98 PROTOTYPE (vibe_unlocked_bank.h)
         else if (a == "--zoom-spectrum")    o.zoomSpectrum = true;
         else if (a == "--ask-before-tuning") o.askBeforeTuning = true;
         else if (a == "--bg-decode")      o.bgDecode        = need(i);
@@ -2850,6 +2852,13 @@ int main(int argc, char** argv) {
                     o.lockFreq / 1e6, (o.lockFreq - o.rate / 2) / 1e6, (o.lockFreq + o.rate / 2) / 1e6);
     }
     LocalSdrShim::setVibeServerSharedChannels(shared);
+    /* ★★ b98 PROTOTYPE — "Channel method: shared (sharper zoom, independent zoom/pan for every listener) / direct" for a radio
+     *  whose centre MOVES. Default OFF; --unlocked-bank, or VIBE_UNLOCKED_BANK=1 for a test. Startup only (like the channel
+     *  method above). A locked centre already runs the bank — this changes nothing there. */
+    {   const char* e = std::getenv("VIBE_UNLOCKED_BANK");
+        const bool ub = o.unlockedBank || (e && e[0] == '1');
+        LocalSdrShim::setVibeServerUnlockedBank(ub);
+        if (ub && o.lockFreq <= 0.0) std::printf("VibeServer: unlocked radio on the SHARED BANK (b98 prototype)\n"); }
     // ★★ THE HANDHELD: NO KEEP-SHARP ZOOM (Stuart, 2026-11-07: "the keep sharp when zoomed wasnt in use for the longest
     //    time on the servers and they worked well enough, on a 640x480 tiny screen I think we can get away with it off and
     //    save processing power"). It filters every sample of the capture down to the zoomed span for its own FFT; off, a
