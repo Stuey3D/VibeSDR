@@ -1098,6 +1098,10 @@
     const az = new AutoZoom();
     let labelled = new Set(), labelAt = 0;
     let rafId = 0, lastFlush = 0;
+    // ★ b97-integrate: declared HERE, not beside frame() — glSetup runs synchronously when the style is already loaded
+    //   (gl.isStyleLoaded) and its kick() / the GPU markers' onReady / onFail touched them before their let ran: a TDZ
+    //   ReferenceError ('Cannot access forceFlush before initialization') that killed the layer (test-web-ac-icons 0/92).
+    let waitT = 0, forceFlush = true;
     let firstCamera = true;
 
     /* ── the control: AUTO · FIT · RINGS · ⌖, inside the map ──────────────────────────────────── */
@@ -1808,7 +1812,9 @@
         setTimeout(() => cardClear(p), 60);
         // ★ again once the camera settles (a row's choice glides to the aircraft — the clear at 60 ms was mid-glide) and once
         //   its pictures have loaded (the card grows): the avmap e2e at 390 px found it under the zoom keys after both
-        gl.once('moveend', () => setTimeout(() => cardClear(p), 30));
+        // ★ every settle while the card is open (the camera follows the chosen aircraft — a one-off check came mid-glide)
+        const onSettle = () => setTimeout(() => cardClear(p), 30);
+        gl.on('moveend', onSettle); p.on('close', () => { try { gl.off('moveend', onSettle); } catch (e) { /* gone */ } });
         setTimeout(() => cardClear(p), 900);
       } else {
         const p = LL.popup({ className: 'vsadsb-pop-' + th, maxWidth: 280, offset: [0, -10], autoPan: false, closeOnClick: false })
@@ -2130,7 +2136,6 @@
       return lm ? 500 : 33;   // ★ with the GPU drawing the icons this loop only moves the labels — only what is on screen, at the half-pixel rule
     }
     const MOVE_PX = 0.5, TURN_DEG = 2;
-    let waitT = 0, forceFlush = true;
     function kick() { if (!rafId && !waitT && !destroyed) rafId = requestAnimationFrame(frame); }
     let lastT = 0;
     function frame() {
