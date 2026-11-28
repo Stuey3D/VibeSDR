@@ -29,6 +29,19 @@
 //         nice -n 19 ./bench-gpufft --paced <rsp|four|lora|q<k>|r<k>|idle> <cpu|gpu> <seconds>
 //                                                   the scenario in REAL TIME (one tick per batch period, sleeping in
 //                                                   between) — prints this process's CPU %, for the power runs
+//
+// ★★ MEASURED, Pi 500 (V3D 7.1 / Mesa 26.2.7 v3dv, Vulkan 1.3; A76 2.2 GHz; the box LIVE at load ≈ 4.5–5.9, so CPU rows
+//    are contended — the --paced rows are the honest sustained numbers), 2026-11-28:
+//    • ONE memory type: DEVICE_LOCAL|HOST_VISIBLE|COHERENT, NOT cached → reading bins back runs at ~0.45 GB/s.
+//    • 32k C2C: GPU ≈ 0.90–0.97 ms per FFT whatever the batch (1–32), PFFFT ≈ 0.27–0.33 ms best slice. The V3D is
+//      ~3× SLOWER than one A76 core at 32k; it wins only past the CPU's cache cliff (≥ 64k).
+//    • --paced rsp (32k @ 8 MS/s): CPU path 20.5–21.3 % of a core, GPU path 13.9–14.1 % (the copies), PMIC total
+//      3.37–3.58 W vs 3.68–3.84 W — the GPU path DRAWS MORE (+0.1–0.5 W), V3D at 960 MHz throughout.
+//    • --paced q128 (128k @ 8 MS/s, 61 Hz bins): CPU 90 % and FALLS BEHIND (16.7 of 20.3 ticks/s); GPU keeps up at
+//      14 % CPU, 4.0–4.24 W vs 4.30–4.31 W.
+//    • --paced r32 (a continuous 32k bank at an RTL's 2.4 MS/s, 73 Hz bins): CPU 6.6 %, GPU 4.7 %. r128 (18 Hz bins):
+//      CPU 16.7 %, GPU 4.5 % (3.57 W vs 3.82 W).
+//    • VkFFT vs PFFFT relative L2 error 2.4e-7 … 3.6e-7 at every size: float-exact for a waterfall or a decoder.
 #include "vkFFT.h"
 #include "vibedsp/third_party/pffft/pffft.h"
 
