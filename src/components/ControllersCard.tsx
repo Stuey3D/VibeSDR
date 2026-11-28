@@ -21,7 +21,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { useTheme } from '../contexts/ThemeContext';
 import { noteTouchInteraction } from './PanelNav';
 import { usePopupStyles, usePopupTheme, usePopupSurface, usePopupFrame, onMetal, engraveText,
-         PopupKey, PopupPlate, PopupScrim, PopupWindow, POPUP_FONT, type PopupTokens } from './PopupShell';
+         PopupKey, PopupPlate, PopupScrim, PopupWindow, POPUP_FONT, scrollLane, type PopupTokens } from './PopupShell';
 import { appControllers, addControllersCardListener } from '../services/appControllers';
 import { ruleText as ruleTextRaw, quickActions, suggestLayout, rowTargets, plainControlName, plainDetected, controlName, TYPE_WORDS,
          WHEN_CHOICES, type Action, type ControlRow, type CtlType, type Detected } from '../utils/controllers/wizard';
@@ -313,7 +313,7 @@ function Card({ initialDev, onClose }: { initialDev?: string; onClose: () => voi
             <Key label="CLOSE" onPress={close} />
           </View>
           <PopupWindow style={s.bodyWrap} metalStyle={s.bodyWin}>
-            <ScrollView style={s.body} contentContainerStyle={s.bodyIn} keyboardShouldPersistTaps="handled">{body}</ScrollView>
+            <ScrollView style={s.body} contentContainerStyle={[s.bodyIn, scrollLane]} keyboardShouldPersistTaps="handled">{body}</ScrollView>
           </PopupWindow>
         </View>
       </View>

@@ -199,7 +199,7 @@ export function LiveBox({ rows, children, testID }: { rows: number; children: Re
   return (
     <ScrollView style={{ height: rows * LIVE_ROW_H + 4, flexGrow: 0 }} nestedScrollEnabled testID={testID}
                 maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 6 }}
-                showsVerticalScrollIndicator>
+                contentContainerStyle={scrollLane} showsVerticalScrollIndicator>
       {children}
     </ScrollView>
   );

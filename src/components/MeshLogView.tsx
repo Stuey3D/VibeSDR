@@ -13,6 +13,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import type { PopupTokens } from './PopupShell';
+import { scrollLane } from '../constants/popupTokens';
 import { ModeLabel } from './ModeIcon';
 import { MESH_VIEW_MAX, filterMeshRows, hhmmss, meshChannels, meshExportName, meshHopsText, meshIsLive, meshLogCsv, meshLogTitle,
          meshLogTxt, meshNetIconId, meshNetName, meshNetOf, meshNetsOf, meshShownLine, mergeMeshRows, parseMeshLog, sameHourItems,
@@ -116,7 +117,7 @@ export default function MeshLogView({ item, body, readItem, listItems, pt }: {
         {chip('EXPORT .TXT', false, 'Share the messages shown as text', () => share('txt'))}
         {chip('EXPORT .CSV', false, 'Share the messages shown as a spreadsheet (CSV)', () => share('csv'))}
       </View>
-      <FlatList ref={listRef} style={s.list} contentContainerStyle={{ paddingVertical: 6 }} data={shown.slice(-MESH_VIEW_MAX)}
+      <FlatList ref={listRef} style={s.list} contentContainerStyle={[{ paddingVertical: 6 }, scrollLane]} data={shown.slice(-MESH_VIEW_MAX)}
                 keyExtractor={(r, i) => `${r.t}-${r.net}-${i}`} renderItem={renderRow}
                 initialNumToRender={40} windowSize={9} keyboardShouldPersistTaps="handled"
                 onScroll={(e) => { const { contentOffset: o, contentSize: c, layoutMeasurement: l } = e.nativeEvent; atBottom.current = c.height - o.y - l.height < 24; }}
