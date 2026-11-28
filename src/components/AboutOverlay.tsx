@@ -59,6 +59,11 @@ const VERSION_HISTORY: { v: string; detail: string }[] = [
   //    control on screen that does nothing on their radio: they conclude the FEATURE is broken,
   //    not that it was never theirs. Same rule as AGENTS.md's "a control that only works on one
   //    radio should not be there".
+  // ★★ V12 beta98 2026-11-28 — ISM CHANNELS LABELLED (b98-ism-labels; src/utils/ismChannels.ts, knownSignals.ts labelLayout).
+  //     Locations checked against the code: the labels sit on the spectrum's label rows at its foot, stacking up (where the signal labels go — web
+  //     waterfall.ts _drawKnown, app WaterfallView knownPlaced), only while ISM runs, from the report's lora.chs; the map's
+  //     live waterfall = the drawer's swap tab (.lSwap / .lSwapC), its labels mapWfLabelLayout. Display only: no tap.
+  { v: 'V12 (experimental)', detail: 'ISM CHANNELS LABELLED \u2014 while ISM runs, every channel the decoder is listening on (MeshCore, Meshtastic, LoRaWAN, FANET, LoRa APRS, MeshCom) is named at its exact frequency along the foot of the spectrum, just above the waterfall, the way the map\u2019s live waterfall names them, and the name is brighter on a channel where a packet was decoded in the last minute. Where channels sit close together the names stack, then shorten (\u201cMC 868.163\u201d, then just the frequency) and never overlap; zoomed in, every one has its full name. The map\u2019s live waterfall uses the same layout, so its labels no longer run into each other, and in the app it now spans ISM\u2019s channels rather than a slice around the dial.' },
   // ★★★ V12 beta97 2026-11-27 — THE SATELLITE DIGITAL-MODE SKIMMER (b97-sat-skim; Stuart: "skim the whole transponder passband
   //     live"). UNRELEASED until it has had a real pass. Checked against the code: the SKIM FT8/FT4 key and the heard list are in
   //     the SATELLITE box's transponder rows (web satellites.ts paintXpdr, app SatellitePanel), the words src/services/xpdr.ts
