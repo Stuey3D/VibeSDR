@@ -5963,7 +5963,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       summary: (FPS_TIERS.find((t) => t.key === fps) || { label: '' }).label, must: '' },
     { key: 'eibi', title: 'Shortwave schedule', body: vs ? secBody_eibi : null,
       summary: (eibiMsg || 'Downloaded when the server starts').split('\n')[0], must: '' },
-    { key: 'gallery', title: 'Gallery', body: vs ? secBody_gallery : null,
+    { key: 'gallery', title: 'Gallery storage', body: vs ? secBody_gallery : null,
       summary: `${n(galleryMb)} MB` + (galleryPublic ? ' · public' : ' · only you'), must: '' },
     { key: 'landingMsg', title: 'Landing screen message', body: vs ? secBody_landingMsg : null,
       summary: landingMsg.trim() ? landingMsg.trim().slice(0, 60) : 'None', must: '' },

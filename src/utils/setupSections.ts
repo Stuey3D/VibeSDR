@@ -9,7 +9,7 @@
  *
  *  ★★ STUART'S ORDER, the same as the Setup page's (vibe_setup_page.h; scripts/test-setup-order.mjs), in beta98's GROUPS
  *    (SERVER_GROUPS / RADIO_GROUPS below):
- *    server: THIS SERVER benchmark, protocol, battery · SECURITY · NETWORKING · LOCATION · SHARING & MAPS · FOR LISTENERS;
+ *    server: THIS SERVER benchmark, protocol, battery · SECURITY · NETWORKING · LOCATION · SHARING & MAPS · GALLERY · FOR LISTENERS;
  *    radio:  BASICS name, operating mode, zoom, listeners, antenna · HARDWARE & LIMITS rate + gain + notches + direct
  *            sampling, where listeners may tune, gain / IF limits · MODES & DECODERS modes, raw IQ, where new listeners
  *            land, background decoding · FOR LISTENERS · POWER.
@@ -32,7 +32,8 @@ export const SERVER_GROUPS: readonly SetupGroup[] = [
   { id: 'security',    title: 'Security',       keys: ['devicePassword', 'security'] },
   { id: 'networking',  title: 'Networking',     keys: ['network', 'proxy', 'webClient'] },
   { id: 'location',    title: 'Location',       keys: ['location'] },
-  { id: 'sharing',     title: 'Sharing & maps', keys: ['community', 'airSeaMap', 'aircraftFeeds', 'adsbFeed', 'pskr', 'gallery'] },
+  { id: 'sharing',     title: 'Sharing & maps', keys: ['community', 'airSeaMap', 'aircraftFeeds', 'adsbFeed', 'pskr'] },
+  { id: 'gallery',     title: 'Gallery',        keys: ['gallery'] },   // ★ beta98 its own group (Stuart could not find the size)
   { id: 'listeners',   title: 'For listeners',  keys: ['audio', 'frameRate', 'eibi', 'landingMsg'] },
 ];
 export const RADIO_GROUPS: readonly SetupGroup[] = [

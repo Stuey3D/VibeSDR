@@ -436,6 +436,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
              NETWORKING     Wi-Fi · on your network (mDNS) · network port · reverse proxy · VibeSDR.net · SSH
              LOCATION       where this receiver is
              SHARING & MAPS community map · air & sea map · aircraft feeds · flight trackers · PSK Reporter
+             GALLERY        gallery storage (size beside the disk's free space · who may see it · listeners' decodes too)
              FOR LISTENERS  audio · frame rate · shortwave schedule · landing-screen message
            (admin password / PIN: set at first setup, no second control here.) scripts/test-setup-order.mjs pins it. -->
       <div class="setGrp" id="grp-server-this-server" data-grp="server:this-server">
@@ -807,27 +808,6 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           speed, shift and polarity in turn. This is how many it works out at the same time &mdash; one on a Raspberry
           Pi 2 or a handheld, two on a Pi 4 or 5, four on a PC or Mac. The benchmark above sets it for you; blank uses
           the figure for this hardware.</div></label>
-      <!-- ★★ V12 THE GALLERY (2026-10-22): what the decoders heard — background decoding's, and a listener's own.
-           MACHINE-level: one folder every radio writes into. The owner sets its size beside the space left on the
-           disk (Stuart: "showing the REMAINING disk/SD space beside it"); when it is full the OLDEST items go. ★ 2026-11-01:
-           the space is THE limit — no item count ("we want the limit to be the assigned space"). -->
-      <label><span class="lbl">Gallery size</span>
-        <span style="display:flex;gap:10px;align-items:center">
-          <input type="number" id="galleryMb" min="0" max="100000" step="10" style="max-width:120px"> <span>MB</span>
-          <span class="hint" id="galleryDisk" style="margin:0"></span></span>
-        <div class="hint">NAVTEX messages, RTTY and later charts and pictures, kept for anyone to look back through
-          (the <b>GALLERY</b> button in the decoders menu). The gallery keeps <b>everything</b> until this space is
-          full, then removes the <b>oldest</b> items first, so the newest night is always there. There is no limit on
-          the number of items, only on the space (which counts the gallery's own index too). <b>0</b> keeps nothing.
-          On an SD card, a modest figure saves the card: 100 MB holds about 50,000 NAVTEX messages.</div></label>
-      <label style="display:flex;gap:8px;align-items:center">
-        <input type="checkbox" id="galleryPublic" style="width:16px;height:16px;accent-color:var(--amber)">
-        <span>Everyone may see the gallery</span></label>
-      <label style="display:flex;gap:8px;align-items:center">
-        <input type="checkbox" id="gallerySaveLive" style="width:16px;height:16px;accent-color:var(--amber)">
-        <span>Keep listeners' decodes in the gallery too</span></label>
-      <div class="hint">Off: only background decoding is kept. Each item says whether it was decoded in the background
-        or by a listener. Nothing in the gallery says where this server is beyond what the stations themselves sent.</div>
     </div>
 
       <div class="card">
@@ -1248,6 +1228,37 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           box always works. A talker alias, when the radio sends one, still comes first. RadioID.net asks that a public
           service using its data has its approval: leave this off on a public server until that is given.</div>
     </div>
+      </div>
+      <!-- ★★★ beta98 THE GALLERY, ITS OWN GROUP AND CARD (Stuart 11-28: he could not find the gallery's size). These rows sat at
+           the foot of "Behind a reverse proxy", where nobody looks for storage. Same ids, so saving and loading are unchanged. -->
+      <div class="setGrp" id="grp-server-gallery" data-grp="server:gallery">
+      <h3 class="grpHead">Gallery</h3>
+      <div class="card" id="galleryCard">
+      <h2>Gallery storage</h2>
+      <p class="why">What the decoders hear and keep &mdash; background decoding&rsquo;s, and listeners&rsquo; if you allow it &mdash;
+         in one folder every radio on this machine writes into. Its size, beside the space left on this disk, and who may see it.</p>
+      <!-- ★★ V12 THE GALLERY (2026-10-22): what the decoders heard — background decoding's, and a listener's own.
+           MACHINE-level: one folder every radio writes into. The owner sets its size beside the space left on the
+           disk (Stuart: "showing the REMAINING disk/SD space beside it"); when it is full the OLDEST items go. ★ 2026-11-01:
+           the space is THE limit — no item count ("we want the limit to be the assigned space"). -->
+      <label><span class="lbl">Gallery size</span>
+        <span style="display:flex;gap:10px;align-items:center">
+          <input type="number" id="galleryMb" min="0" max="100000" step="10" style="max-width:120px"> <span>MB</span>
+          <span class="hint" id="galleryDisk" style="margin:0"></span></span>
+        <div class="hint">NAVTEX messages, RTTY and later charts and pictures, kept for anyone to look back through
+          (<b>GALLERY</b> under VIEWS in the decoders menu, and on the landing page once there is something in it). The gallery keeps <b>everything</b> until this space is
+          full, then removes the <b>oldest</b> items first, so the newest night is always there. There is no limit on
+          the number of items, only on the space (which counts the gallery's own index too). <b>0</b> keeps nothing.
+          On an SD card, a modest figure saves the card: 100 MB holds about 50,000 NAVTEX messages.</div></label>
+      <label style="display:flex;gap:8px;align-items:center">
+        <input type="checkbox" id="galleryPublic" style="width:16px;height:16px;accent-color:var(--amber)">
+        <span>Everyone may see the gallery</span></label>
+      <label style="display:flex;gap:8px;align-items:center">
+        <input type="checkbox" id="gallerySaveLive" style="width:16px;height:16px;accent-color:var(--amber)">
+        <span>Keep listeners' decodes in the gallery too</span></label>
+      <div class="hint">Off: only background decoding is kept. Each item says whether it was decoded in the background
+        or by a listener. Nothing in the gallery says where this server is beyond what the stations themselves sent.</div>
+      </div>
       </div>
       <div class="setGrp" id="grp-server-listeners" data-grp="server:listeners">
       <h3 class="grpHead">For listeners</h3>
@@ -13074,6 +13085,9 @@ const SEC_SUM = {
   "server:vibesdr-community-map": () => secOnOff(secC("communityMap"), "Sharing to the community map", "Not sharing"),
   "server:air-sea-map": () => { const n = asMapNum("mapViewers", 20, 1000), m = asMapNum("mapTimeMin", 0, 1440);
     return (n ? "Up to " + n + " viewers" : "No viewer limit") + (m ? " · " + m + " min each" : ""); },
+  "server:gallery-storage": () => { const mb = parseInt(secV("galleryMb"), 10); return (mb > 0 ? mb + " MB" : "Keeps nothing")
+    + (secTx("galleryDisk") ? " · " + secShort(secTx("galleryDisk").split(" \u00b7 ")[0], 30) : "") + " · " + (secC("galleryPublic") ? "everyone sees it" : "only you")
+    + (secC("gallerySaveLive") ? "" : " · background only"); },
   "server:psk-reporter": () => secC("pskrOn") ? "On · " + (pskrCallValue() || "?") + (secC("wsprnetOn") ? " · WSPRnet" : "") : "Off",
   "server:share-ads-b-with-flight-trackers": () => [secC("afServe") ? "Beast out :" + (secV("afPort") || "30005") : "", secC("afPush") ? "Feeding trackers" : ""].filter(Boolean).join(" · ") || "Off",
   "server:aircraft-feeds-from-other-receivers": () => feedsModel.length ? feedsModel.map(f => f.name || feedsTitle(f)).join(" · ") : "None",
