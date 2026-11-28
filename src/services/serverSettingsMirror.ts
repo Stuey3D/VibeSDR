@@ -53,6 +53,8 @@ export const REMOTE_KEYS: RemoteKey[] = [
   { native: 'galleryMb',        storage: 'vs_gallerymb',       enc: 'num' },
   { native: 'galleryPublic',    storage: 'vs_gallerypublic',   enc: 'bool01' },
   { native: 'gallerySaveLive',  storage: 'vs_gallerysavelive', enc: 'bool01' },
+  { native: 'landingLinks',     storage: 'vs_landinglinks',    enc: 'str' },      // ★★ V12 beta98 (vibe_landing_viewers.h normWhat)
+  { native: 'landingLinksWhere', storage: 'vs_landinglinkswhere', enc: 'str' },  // ★★ V12 beta98 (normWhere)
   { native: 'communityMap',     storage: 'vs_communitymap',    enc: 'bool01' },   // ★★ V12 beta94 the community map
   { native: 'communityOff',     storage: 'vs_communityoff',    enc: 'str' },
   // ★ V12 beta90 PSK Reporter / WSPRnet / the DMR ID lookup
