@@ -131,6 +131,9 @@ flags_for() {
     # ★ V12 METEOR LRPT (beta91): optimised as ctest builds it (-O3 there) — unoptimised the suite took 42 s, and the
     #   live-pass cases (a 35 s fade through the server's Run, twice) would double that.
     test-lrpt)             echo "-O2" ;;
+    # ★★ beta98 THE CONSTELLATION VIEW (vibe_constellation.h, docs/v12/CONSTELLATION.md): the ring, LRPT / FUNcube / ORBCOMM at good and
+    #    poor SNR, subscribe → silence, the pass record, the cost. test-constellation-host (with test-lrpt-host's deps): per socket + gallery.
+    test-constellation)    echo "-O2 -lpthread" ;;
     # ★★★ V12 PAGING's gate (vibe_paging_gate.h): built in, as the desktop VibeServer now is for the R36S — and still dormant
     #     outside the Android app / the handheld's radio process.
     test-paging-gate)      echo "-O2 -DVIBE_PAGING=1 -I android/app/src/main/cpp/ft8_lib -lpthread" ;;
@@ -148,7 +151,7 @@ flags_for() {
     test-vfo-dc)           echo "-O2" ;;
     # ★★ BACKGROUND DECODING + THE GALLERY (V12, 2026-10-22): the real DSP chain AND the real decoders, end to end.
     # ★★ …and the RTTY skimmer (V12 2026-11-14, test-rtty-skimmer): the engine and "rttyskim" through a DecoderHost.
-    test-bgdecode|test-navtex-quality|test-lrpt-host|test-lrpt-geo|test-fctlm-gallery|test-bg-priority|test-bg-heavy|test-bg-band|test-bg-skim|test-cw|test-dsc|test-sitora|test-psk|test-jtty|test-rtty-skimmer) echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp/ft8_lib" ;;
+    test-bgdecode|test-navtex-quality|test-lrpt-host|test-constellation-host|test-lrpt-geo|test-fctlm-gallery|test-bg-priority|test-bg-heavy|test-bg-band|test-bg-skim|test-cw|test-dsc|test-sitora|test-psk|test-jtty|test-rtty-skimmer) echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp/ft8_lib" ;;
     # ★★ V12 2026-10-27: …and the NDB skimmer as a background VFO, beside NAVTEX on one capture (ndb_synth.h's beacons)
     test-bg-ndb)           echo "-O2 -I $VDSP -I $KISS -I android/app/src/main/cpp/ft8_lib -I tools/ndb-bench -lpthread" ;;
     test-decfeed-resampler) echo "-O2 -I android/app/src/main/cpp" ;;
@@ -447,7 +450,7 @@ deps_for() {
     # ★ No $KISS here: the ft8 C objects (cobjs_for) already carry kiss_fft, and two copies do not link — nor pffft,
     #   which they carry too since monitor.c's STFT runs through it (2026-10-25).
     # ★ V12 2026-10-27: test-bg-ndb — the same, plus the NDB skimmer (the background NDB skimmer VFO, vibe_bgdecode_ndb.h)
-    test-bgdecode|test-navtex-quality|test-lrpt-host|test-lrpt-geo|test-fctlm-gallery|test-bg-priority|test-bg-heavy|test-bg-band|test-bg-skim|test-bg-ndb|test-cw|test-dsc|test-sitora|test-psk|test-jtty|test-rtty-skimmer) echo "android/app/src/main/cpp/decoders/ndb_skimmer.cpp $VDSP/pipeline.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
+    test-bgdecode|test-navtex-quality|test-lrpt-host|test-constellation-host|test-lrpt-geo|test-fctlm-gallery|test-bg-priority|test-bg-heavy|test-bg-band|test-bg-skim|test-bg-ndb|test-cw|test-dsc|test-sitora|test-psk|test-jtty|test-rtty-skimmer) echo "android/app/src/main/cpp/decoders/ndb_skimmer.cpp $VDSP/pipeline.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
                               $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $VDSP/iqclean.cpp \
                               $VDSP/zoomspec.cpp \
                               android/app/src/main/cpp/decoders/fsk_decoder.cpp android/app/src/main/cpp/decoders/rtty_auto.cpp \
@@ -599,7 +602,7 @@ deps_for() {
 FT8C=android/app/src/main/cpp/ft8_lib
 cobjs_for() {
   case "$1" in
-    test-decoder-hosts|test-dec-dump|test-paging-gate|test-bench-decoders|test-digi-spots|test-band-slice|test-band-dc|test-decoder-hardening|test-sstv-quality|test-ft8-callhash|test-ft8-passes|test-ft8-fast|test-ft8-hunt|test-ftx-sensitivity|test-js8|test-ft2|test-q65|test-fst4|test-msk144|test-bgdecode|test-navtex-quality|test-lrpt-host|test-lrpt-geo|test-fctlm-gallery|test-bg-priority|test-bg-heavy|test-bg-band|test-bg-skim|test-bg-ndb|test-cw|test-dsc|test-sitora|test-psk|test-jtty|test-rtty-skimmer|test-shared-decoders|test-sat-ft4|test-sat-skim|test-sat-skim-host)
+    test-decoder-hosts|test-dec-dump|test-paging-gate|test-bench-decoders|test-digi-spots|test-band-slice|test-band-dc|test-decoder-hardening|test-sstv-quality|test-ft8-callhash|test-ft8-passes|test-ft8-fast|test-ft8-hunt|test-ftx-sensitivity|test-js8|test-ft2|test-q65|test-fst4|test-msk144|test-bgdecode|test-navtex-quality|test-lrpt-host|test-constellation-host|test-lrpt-geo|test-fctlm-gallery|test-bg-priority|test-bg-heavy|test-bg-band|test-bg-skim|test-bg-ndb|test-cw|test-dsc|test-sitora|test-psk|test-jtty|test-rtty-skimmer|test-shared-decoders|test-sat-ft4|test-sat-skim|test-sat-skim-host)
       local d="$OUT/cobj-ft8"; mkdir -p "$d"
       # ★ + pffft.c: monitor.c's STFT runs through PFFFT (2026-10-25). ★ Rebuilt when any ft8_lib header is newer
       #   too: ldpc_tables.h / vibe_simd4.h changes would otherwise leave a stale object passing the tests.
@@ -1128,6 +1131,13 @@ if npx tsx scripts/test_sat_tune.ts; then pass=$((pass+1)); else fail=$((fail+1)
 # ★ V12 METEOR LRPT's MAP OUTLINE, the clients' rule (src/utils/lrptOutline.ts): OFF by default, the switch remembered, the
 #   outline parsed defensively, "geo" / "gw", outline items never listed, DOWNLOAD following the switch.
 if npx tsx scripts/test_lrpt_outline.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ beta98 THE CONSTELLATION CARD, the clients' half (src/services/constellation.ts, shared by the web card and the app's):
+#    the server's own frames and pass records (test/fixtures/constellation, from test-constellation --write-fixtures) — four
+#    clusters vs a smear, the lights by the server's names, the words, the plan, the pass record, hostile input refused.
+# ★★★ beta98 SATELLITES IS THE ONE-STOP SHOP (src/services/satDecoders.ts): no decoder menu lists a satellite decoder (web, app,
+#     handheld), a shared room's one is never followed into a decoder box, an old key opens SATELLITES.
+if npx tsx scripts/test_sat_decoders.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+if npx tsx scripts/test_constellation_app.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 2026-11-24 ORBCOMM + THE SKY PLOT, the clients' half (src/services/orbcomm.ts, src/utils/skyPlot.ts): orbcomm_status /
 #    orbcomm_pkt parsed defensively, subscriber messages shown as "not decoded" with raw bytes only, the dome's geometry and the
 #    server's SNR ramp, skyplot.json with radio ids and grey dots, an ORBCOMM pick's decoder and listening mode
@@ -1841,6 +1851,20 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 printf '\n\033[1m── METEOR map outline in the gallery (end to end, headless) ──\033[0m\n'
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-web-lrpt-outline.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ beta98 THE CONSTELLATION CARD end to end: a synthetic METEOR clip (test-constellation --write-clip, good Es/N0 12 dB and
+#    poor −3 dB) through the real server and the built page — four tight clusters vs a smear, the lights, ~4 frames a second,
+#    the card closed = the server stops, the gallery's pass record above a picture and above a no-picture report, 390 px.
+#    ~90 s, silent (headless Edge --mute-audio --disable-audio-output).
+printf '\n\033[1m── the constellation card (end to end, headless) ──\033[0m\n'
+if [ -x "$OUT/test-constellation" ] && [ -n "${VIBESERVER_BIN:-}" ] \
+   && "$OUT/test-constellation" --write-clip "$OUT/const-good.u8" 960000 137900000 137900000 12 14 >/dev/null \
+   && "$OUT/test-constellation" --write-clip "$OUT/const-poor.u8" 960000 137900000 137900000 -3 14 >/dev/null; then
+  VIBE_CONST_GOOD="$OUT/const-good.u8" VIBE_CONST_POOR="$OUT/const-poor.u8" node --max-old-space-size=512 scripts/test-web-constellation.mjs; rc=$?
+  if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+  rm -f "$OUT/const-good.u8" "$OUT/const-poor.u8"
+else
+  echo '   not run — needs VIBESERVER_BIN and the test-constellation build'; notrun=$((notrun+1))
+fi
 printf '\n\033[1m── background decoding: the admin line (end to end) ──\033[0m\n'
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-bg-decode-admin.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi

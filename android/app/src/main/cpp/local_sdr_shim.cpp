@@ -36042,6 +36042,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                  *  the default); off stops new slots, what is queued is still decoded. Anything else running ignores it. */
                 const bool on = payload.find("\"on\":true") != std::string::npos || payload.find("\"on\":1") != std::string::npos;
                 if (host) host->xpdrSkim(on);
+            } else if (type == "constellation") {
+                /* ★★ beta98 THE CONSTELLATION VIEW (vibe_constellation.h, docs/v12/CONSTELLATION.md): this socket's card is open
+                 *  ("on":true, "points" 64–512) or closed / hidden ("on":false). Only the sockets that asked get the frames;
+                 *  with nobody asking the satellite decoders copy nothing. VFO B's host when the message says "vfo":"B". */
+                const bool on = payload.find("\"on\":true") != std::string::npos || payload.find("\"on\":1") != std::string::npos;
+                double pts = 0;
+                { const size_t k = payload.find("\"points\":"); if (k != std::string::npos) pts = std::strtod(payload.c_str() + k + 9, nullptr); }
+                if (!std::isfinite(pts)) pts = 0;
+                std::shared_ptr<DecoderHost> h = wantsB(payload) && hostB ? hostB : host;
+                if (h) h->constellation(peer, on, (int)pts);
             } else if (type == "subscribe_digital_spots") {
                 /* ★★★ b97-integrate: this line was lost when b97-sat-skim (ec3aa188c) added xpdr_skim above it — the whole
                  *  spots subscribe ran only on an xpdr_skim message, so NO listener could start digital spots (Single or

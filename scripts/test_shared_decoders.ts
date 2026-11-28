@@ -32,7 +32,7 @@ console.log('the message');
 console.log('the server\'s extension → the box');
 {
   const m: Record<string, string | null> = { fsk: 'rtty', rttyskim: 'rtty', cwskim: 'cw', cw: 'cw', pskskim: 'psk', msf: 'time', wwv: 'time',
-    tdf: 'time', time: 'time', aprs: 'aprs', lrpt: 'lrpt', navtex: 'navtex', wefax: 'wefax', paging: null, rds: null, dab: null, nope: null };
+    tdf: 'time', time: 'time', aprs: 'aprs', lrpt: null, fctlm: null, orbcomm: null, xpdr: null, navtex: 'navtex', wefax: 'wefax', paging: null, rds: null, dab: null, nope: null };
   for (const [ext, box] of Object.entries(m)) ok(sharedDecoderKey(ext) === box, `${ext} → ${box}`);
 }
 

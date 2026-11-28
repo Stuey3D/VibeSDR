@@ -30,6 +30,8 @@
 #include <functional>
 #include <vector>
 
+#include "vibe_constellation.h"   // ★ beta98 the constellation view's ring
+
 #if defined(__ARM_NEON) && !defined(VIBE_FORCE_SCALAR)
 #include <arm_neon.h>
 #define VIBE_BPSK_NEON 1
@@ -152,6 +154,9 @@ public:
     /** One soft symbol (≈ ±1 when locked) — called on the caller's thread, from feed(). */
     std::function<void(float)> onSymbol;
     bool forceScalar = false;     ///< test seam (SIMD vs scalar)
+    /** ★★ beta98 THE CONSTELLATION VIEW (vibe_constellation.h): each decided symbol, AGC-normalised (±1 on I when the Costas
+     *  loop holds), goes to this ring while it is armed. Null = none. Not owned; NOT copied by a rebuild — set it again. */
+    vibe::constel::Tap* ctap = nullptr;
 
     explicit Rx(const Cfg& c = RxCfg()) : c_(c) {
         range_ = std::max(100.0, std::min(4000.0, c_.afcRangeHz));
@@ -259,6 +264,7 @@ private:
         pow_ = pow_ * 0.995f + p * 0.005f;
         const float g = 1.0f / std::sqrt(std::max(pow_, 1e-12f));
         const float sr = sNow.real() * g, si = sNow.imag() * g;
+        if (ctap) ctap->push(sr, si);   // ★ beta98 (a relaxed load and a return unless someone is looking)
         // timing error (Gardner), normalised
         const float te = (prev_.real() - sr) * (sMid.real() * g);
         prev_ = std::complex<float>(sr, si);

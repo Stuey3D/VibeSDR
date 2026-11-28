@@ -38,6 +38,8 @@
 #include <cstring>
 #include <functional>
 #include <map>
+
+#include "vibe_constellation.h"   // ★ beta98 the constellation view's ring
 #include <memory>
 #include <string>
 #include <vector>
@@ -379,6 +381,10 @@ public:
         acq_.reserve(kAcqN);
     }
     std::function<void(const Packet&, const Chan&)> onPacket;
+    /** ★★ beta98 THE CONSTELLATION VIEW (vibe_constellation.h): this carrier's differential symbol steps, turned a quarter
+     *  so the two data steps (±90°) sit on the I axis, power-normalised (±1), go to this ring while it is armed. Null = none;
+     *  the Receiver gives it to one carrier at a time (setConstellationTap). */
+    vibe::constel::Tap* ctap = nullptr;
 
     /** Feed slice samples (the slice's own block). */
     void feed(const std::complex<float>* x, int n) {
@@ -487,6 +493,7 @@ private:
 #endif
         const std::complex<float> rot(std::cos(-th), std::sin(-th));
         const std::complex<float> dr = d * rot;
+        if (ctap && pAvg_ > 0) ctap->push(float(dr.imag() / pAvg_), float(-dr.real() / pAvg_));   // ★ beta98
         /* ★★★ THE BIT IS THE PHASE STEP ITSELF (Kenny's own table: 1 = −90°, 0 = +90°; the step from symbol to symbol IS
          *  the differential coding he calls NRZ-M). The first build XORed successive steps as well — our transmitter did the
          *  same, so every synthetic test passed while the live FM116 pass (2026-11-24 15:09) never found a sync. */
@@ -786,6 +793,20 @@ public:
         return v;
     }
     const std::vector<Scanner::Peak>& peaks() const { return scan_.peaks(); }
+    /** ★★ beta98 THE CONSTELLATION VIEW's carrier: the locked one with the best SNR, else the best acquired one — its
+     *  points go to `t`, every other carrier's to nothing. Returns its id (0 = none); `out` its state. */
+    struct ViewChan { int id = 0; double rfHz = 0, offsetHz = 0, snrDb = -10, stepMean = 0; bool locked = false, acquired = false; uint64_t ok = 0, bad = 0; };
+    ViewChan setConstellationTap(vibe::constel::Tap* t) {
+        ViewChan v; Chan* best = nullptr;
+        auto score = [](const Chan& c) { return (c.locked() ? 1000.0 : c.acquired() ? 500.0 : 0.0) + c.snrDb(); };
+        for (auto& c : chans_) { if (c->rejected()) continue; if (!best || score(*c) > score(*best)) best = c.get(); }
+        for (auto& c : chans_) c->ctap = c.get() == best ? t : nullptr;
+        if (!best) return v;
+        v.id = best->id; v.rfHz = centre_ + best->offsetHz(); v.offsetHz = best->offsetHz(); v.snrDb = best->snrDb();
+        v.stepMean = best->stepMean(); v.locked = best->locked(); v.acquired = best->acquired();
+        v.ok = best->stats().ok; v.bad = best->stats().bad;
+        return v;
+    }
     /** What the receiver is being fed (the status's "slice": a live log shows whether IQ arrives at all, and where). */
     double sliceRate() const { return fs_; }
     double sliceCentre() const { return centre_; }

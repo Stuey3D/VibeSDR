@@ -44,6 +44,7 @@
  *                [{ completed, text }, …] — append completed segment text
  */
 
+import { CONSTELLATION_OP, constellationMsg, parseConstFrame, type ConstFrame } from './constellation';   // ★★ beta98
 import { parseSpotVia } from './satTune';   // ★★★ beta97 spots via a satellite
 import { noteDecision } from './protocolLog';
 import { USER_AGENT } from '../constants/version';
@@ -271,6 +272,8 @@ export interface DecoderCallbacks {
   /** ★ V12 balloons (VibeServer): the report on every decode and every 5 s, and each SSDV picture as it grows. */
   onBalloon?:        (r: BalloonReport) => void;
   onBalloonPicture?: (p: BalloonPicture) => void;
+  /** ★★ beta98 THE CONSTELLATION CARD's frame (op 0xC5, services/constellation.ts) — only sent after constellation(true) */
+  onConstellation?: (f: ConstFrame) => void;
   /** ★ V12 DSC (VibeServer): one call (a repeat comes again with the same id and a higher count). */
   onDscCall?:     (call: DscCall) => void;
   /** ★ V12 BAND GOVERNOR: Band's per-mode state (active / light / idle / shed / off), when it changes and every 15 s. */
@@ -617,6 +620,14 @@ export class DecoderClient {
     if (this.active !== 'xpdr' || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(JSON.stringify({ type: 'xpdr_follow', id: id.slice(0, 12) }));
   }
+  /** ★★ beta98 THE CONSTELLATION CARD is open and on screen (on) or not: the server sends its frames to THIS socket only
+   *  while on. Remembered, so a reconnect / a new attach asks again (the server forgets a socket that went). */
+  constellation(on: boolean) {
+    if (on === this.constOn) return;
+    this.constOn = on;
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(constellationMsg(on)));
+  }
+  private constOn = false;
   /** ★★★ beta97 the SATELLITE box's SKIM switch: the finder's FT8 / FT4 skimmer on or off. Only while the finder is attached. */
   xpdrSkim(on: boolean) {
     if (this.active !== 'xpdr' || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
@@ -746,7 +757,11 @@ export class DecoderClient {
       // JSON traffic on this WS (DX spots, attach acks) — acks update status
       else if (typeof e.data === 'string') {
         guardJson('decoder', e.data, (m: any) => {
-          if (m.type === 'audio_extension_attached') this.cb.onStatus('attached');
+          if (m.type === 'audio_extension_attached') {
+            this.cb.onStatus('attached');
+            // ★★ beta98 a (re)attached decoder: the card asks again (a reconnected socket is a new subscriber to the server)
+            if (this.constOn && this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(constellationMsg(true)));
+          }
           // ★★ A VibeServer REFUSED the decoder — most often every decoder slot on the server is
           //    in use ("All 4 decoder slots on this server are in use — try again shortly"). The
           //    server's own words go in the status line verbatim (one definition, every client),
@@ -1108,6 +1123,8 @@ export class DecoderClient {
   private _handleBin(u8: Uint8Array) {
     const name = this.active;
     if (!name || u8.length === 0) return;
+    // ★★ beta98 the constellation card's frame, whatever decoder runs (sent only to a socket that asked)
+    if (u8[0] === CONSTELLATION_OP) { if (this.constOn) { const f = parseConstFrame(u8); if (f) this.cb.onConstellation?.(f); } return; }
     const v = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
     const t = u8[0];
 

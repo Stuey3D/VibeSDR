@@ -478,11 +478,15 @@ int main() {
             tap.picture("channel 1 visible", png, 1568, 800, false);
         }
         const std::string list = store.listJson("", 50);
-        size_t geoAt = list.find("\"k\":\"lrptgeo\"");
-        CHECK(geoAt != std::string::npos, "the outline is its own item (kind lrptgeo): %s", list.substr(0, 400).c_str());
+        /* ★★ beta98 the outline is a DATA item (gallery::dataKind): never a row of the ALL list — listed when asked for by
+         *  its kind (the clients had always left it out themselves; an older client listed it as a row of JSON) */
+        CHECK(list.find("\"k\":\"lrptgeo\"") == std::string::npos, "the outline is not a row of ALL");
+        const std::string geoList = store.listJson("lrptgeo", 50);
+        size_t geoAt = geoList.find("\"k\":\"lrptgeo\"");
+        CHECK(geoAt != std::string::npos, "the outline is its own item (kind lrptgeo): %s", geoList.substr(0, 400).c_str());
         // its file name, from that item's line
         std::string geoName;
-        { size_t a = list.rfind("{\"f\":\"", geoAt); if (a != std::string::npos) { a += 6; geoName = list.substr(a, list.find('"', a) - a); } }
+        { size_t a = geoList.rfind("{\"f\":\"", geoAt); if (a != std::string::npos) { a += 6; geoName = geoList.substr(a, geoList.find('"', a) - a); } }
         CHECK(!geoName.empty() && geoName.size() > 5 && geoName.compare(geoName.size() - 5, 5, ".json") == 0, "a .json item: %s", geoName.c_str());
         int named = 0; size_t p = 0; while ((p = list.find("\"geo\":\"" + geoName + "\"", p)) != std::string::npos) { named++; p++; }
         CHECK(named == 2, "both pictures name it (%d)", named);

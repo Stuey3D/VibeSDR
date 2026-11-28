@@ -28,6 +28,7 @@
 #include "vibe_lrpt_demod.h"
 #include "vibe_lrpt_fec.h"
 #include "vibe_lrpt_image.h"
+#include "vibe_constellation.h"   // ★ beta98 the constellation view's ring
 
 namespace vibelrpt {
 
@@ -36,6 +37,11 @@ struct Stats {
     int lastVit = 0;        ///< Viterbi path metric per step ×100 of the last CADU (lower is cleaner)
     int scid = -1;          ///< spacecraft id from the last good VCDU
     uint32_t vcduCounter = 0;
+    /* ★★ beta98 the constellation view's health (vibe_constellation.h): the Viterbi's channel errors (re-encoded vs the
+     *  hard decisions, lrpt_fec channelErrors) over every CADU decoded, and each of the four interleaved RS(255,223)
+     *  words' results — a frame that fails on ONE word is a different fault from one that fails on all four. */
+    uint64_t berErr = 0, berBits = 0;
+    uint64_t rsWordOk[4] = {0, 0, 0, 0}, rsWordFail[4] = {0, 0, 0, 0};
 };
 
 /** ── Sync + Viterbi + RS: one soft stream in, verified 892-byte VCDUs out. ─────────────────────────────────────── */
@@ -64,6 +70,8 @@ public:
     /** ★ Locked AND confirmed — the marker seen again one CADU on, or Reed–Solomon passed (2026-11-24: with kFind 44 a
      *  noise window matches now and then; that unconfirmed find is not reported as "sync" to the status or the summary). */
     bool locked() const { return locked_ && confirmed_; }
+    /** ★ beta98 an ASM has been found and is being followed, not yet confirmed (the sync light's amber). */
+    bool trying() const { return locked_ && !confirmed_; }
     /** ★ Reed–Solomon passed within the last 8 CADUs — the only proof the carrier is really locked (an ASM can be "found"
      *  with the carrier 400 Hz out at Es/N0 3 dB; holding the acquisition on that kept it out for the whole run). */
     /* ★★★ COUNTED IN SOFT VALUES ARRIVING, NOT IN CADUs TRIED (2026-11-22, the live pass's "never relocked"). It counted
@@ -195,10 +203,12 @@ private:
         if (!joint_) {
             bits_.resize(kCaduBits);
             st_.lastVit = vit_.decode(soft_.data(), nSoft / 2, kLead / 2, kCaduBits, bits_.data());
+            berE_ = berT_ = 0; channelErrors(soft_.data(), kLead / 2, bits_.data(), kCaduBits, berE_, berT_);   // ★ beta98
         } else {
             // one bit before the CADU too: u = u′ ⊕ u′ delayed
             acc_.resize(kCaduBits + 1); bits_.resize(kCaduBits);
             st_.lastVit = vit_.decode(soft_.data(), nSoft / 2, kLead / 2 - 1, kCaduBits + 1, acc_.data());
+            berE_ = berT_ = 0; channelErrors(soft_.data(), kLead / 2 - 1, acc_.data(), kCaduBits + 1, berE_, berT_);   // ★ beta98 (u′ is what was coded)
             for (int i = 0; i < kCaduBits; i++) bits_[size_t(i)] = uint8_t(acc_[size_t(i + 1)] ^ acc_[size_t(i)]);
         }
         for (int i = 0; i < kCaduBytes; i++) {
@@ -222,15 +232,18 @@ private:
             if (e < 0) {   // ★ the other relative sign (once per lock in practice)
                 uint8_t c2[kCaduBytes]; int pw2[4];
                 const int vit = st_.lastVit;
+                const uint64_t be = berE_, bt = berT_;
                 softJoint(p, nSoft, -rel_);
                 const int e2 = tryDecode(c2, pw2);
                 if (e2 >= 0) { rel_ = -rel_; e = e2; std::memcpy(cadu, c2, sizeof cadu); std::memcpy(pw, pw2, sizeof pw); }
-                else st_.lastVit = vit;
+                else { st_.lastVit = vit; berE_ = be; berT_ = bt; }
             }
         }
         st_.cadus++;
         uint8_t* f = cadu + kAsmBytes;
         if (caduDiag) caduDiag(syncScore(windowAt(p), x_), x_, st_.lastVit, pw);
+        st_.berErr += berE_; st_.berBits += berT_;   // ★ beta98 the health view
+        for (int k = 0; k < 4; k++) { if (pw[k] >= 0) st_.rsWordOk[k]++; else st_.rsWordFail[k]++; }
         if (e < 0) { st_.rsFail++; return; }
         softSinceGood_ = 0; confirmed_ = true;
         st_.rsOk++; st_.rsFixed += uint64_t(e);
@@ -248,6 +261,7 @@ private:
     int x_ = 0, misses_ = 0;
     uint64_t softSinceGood_ = uint64_t(1) << 40;
     bool locked_ = false, confirmed_ = false;
+    uint64_t berE_ = 0, berT_ = 0;   ///< ★ beta98 the last tryDecode's channel errors / bits
     Stats st_;
 };
 
@@ -389,10 +403,12 @@ public:
 
     /** Feed interleaved float IQ. */
     void feedIq(const float* iq, size_t n) {
+        const Chain* ld = ctap_ && ctap_->armed() && !chains_.empty() ? &lead() : nullptr;   // ★ beta98 whose points are shown
         for (auto& ch : chains_) {
             soft_.clear();
             ch->demod->setHold(ch->decoding());
             ch->demod->feed(iq, n, soft_);
+            if (ch.get() == ld) ctap_->pushPairs(soft_.data(), soft_.size());
             chainSoft(*ch, soft_.data(), soft_.size());
         }
         samples_ += n;
@@ -473,6 +489,23 @@ public:
     double symbolRate() const { return lead().sym; }
     bool interleaved() const { return lead().front != nullptr; }
     int diffWinner() const { const Chain& c = lead(); return c.winner < 0 ? -1 : c.paths[c.winner].diff ? 1 : 0; }
+    /** ★★ beta98 THE CONSTELLATION VIEW (vibe_constellation.h): the lead demodulator's soft pairs (±45 nominal, after
+     *  timing and carrier recovery — what the Viterbi is fed) go to `t` while it is armed. Null = none (the default). */
+    void setConstellationTap(vibe::constel::Tap* t) { ctap_ = t; }
+    /** ★★ beta98 the frame sync the lead demodulator's picture comes through — its chosen path (plain or differential),
+     *  else the one following an ASM, else the plain one: the Viterbi's BER, the RS words, the sync light. `trying` =
+     *  an ASM is being followed, not yet confirmed. */
+    Stats leadSyncStats(bool* trying = nullptr) const {
+        if (trying) *trying = false;
+        if (chains_.empty()) return Stats{};
+        const Chain& c = lead();
+        int k = c.winner;
+        if (k < 0) for (int i = 0; i < 2 && k < 0; i++) if (c.paths[i].sync && (c.paths[i].sync->locked() || c.paths[i].sync->trying())) k = i;
+        if (k < 0) for (int i = 0; i < 2 && k < 0; i++) if (c.paths[i].sync) k = i;
+        if (k < 0) return Stats{};
+        if (trying) *trying = c.paths[k].sync->trying();
+        return const_cast<FrameSync&>(*c.paths[k].sync).stats();
+    }
     /** ★ How many demodulators are running (2 while AUTO's contest is on) — the CPU figure's context. */
     size_t chains() const { return chains_.size(); }
     /** ★ Bumped whenever a strip lands — a service re-renders its preview when this moves. */
@@ -621,6 +654,7 @@ private:
     double dop_ = 0;
     std::unique_ptr<PacketAssembler> asm_;
     std::vector<int8_t> soft_, deint_, tmp_;
+    vibe::constel::Tap* ctap_ = nullptr;   // ★ beta98 (not owned)
     uint64_t samples_ = 0, swapAt_ = 0;
     bool anyFrame_ = false, markerSeen_ = false;
     bool haveCtr_ = false; uint32_t lastCtr_ = 0;

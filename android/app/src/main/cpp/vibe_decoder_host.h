@@ -284,6 +284,10 @@ struct DecoderTap {
     virtual void picture(const std::string& /*name*/, const std::string& /*png*/, int /*w*/, int /*h*/, bool /*partial*/) {}
     /** ★ V12 METEOR LRPT: the pass's map outline JSON (empty + `why` = none), handed over just before its pictures. */
     virtual void outline(const std::string& /*json*/, const std::string& /*why*/) {}
+    /** ★★ beta98 THE PASS RECORD (vibe_constellation.h PassRecord): the pass's health timeline + constellation snapshots as
+     *  JSON, at the pass's summary, with the summary's line. `picturesFollow`: its pictures come next (they name it); else the pass decoded no
+     *  picture and the record stands on its own. */
+    virtual void passHealth(const std::string& /*json*/, const std::string& /*summary*/, bool /*picturesFollow*/) {}
     /** ★★ V12 beta91 TELEMETRY CHARTS: one good FUNcube frame, parsed, with its time and pass (vibe_fctlm_gallery.h —
      *  the per-pass CSV and the day's log). */
     virtual void satTlm(const vibefc::Decoded& /*frame*/, const vibefc::TlmCtx& /*ctx*/) {}
@@ -427,6 +431,26 @@ public:
         if (!on && iqKeep_) { iqKeep_->close(); iqKeep_.reset(); }   // ★ the kept IQ is the skimmed audio: it ends with the skim
         return true;
     }
+    /** ★★ beta98 {"type":"constellation","on":true|false,"points":N} from a decoder socket — THE CONSTELLATION VIEW
+     *  (vibe_constellation.h): this socket wants (or no longer wants) the running PSK satellite decoder's symbol points
+     *  and health, ~4 frames a second. Per SOCKET: only those that asked get the frames (never broadcast, never replayed,
+     *  never the gallery's); a socket that closes drops out by itself. With nobody asking the decoders copy nothing.
+     *  Its own leaf lock — never decMtx_, so the socket thread never waits for a decode. */
+    void constellation(const DecoderPeerPtr& p, bool on, int points) {
+        if (!p) return;
+        std::lock_guard<std::mutex> lk(constMtx_);
+        pruneConstLocked_();
+        auto it = std::find_if(constSubs_.begin(), constSubs_.end(), [&](const ConstSub& c) { return c.peer.lock().get() == p.get(); });
+        if (on) {
+            const int n = vibe::constel::clampPoints(points > 0 ? points : vibe::constel::kDefaultPoints);
+            if (it != constSubs_.end()) it->points = n;
+            else if (constSubs_.size() < 64) constSubs_.push_back({ p, n });   // ★ bounded
+        } else if (it != constSubs_.end()) constSubs_.erase(it);
+        constRecalcLocked_();
+    }
+    /** ★★ beta98 how many points the subscribers want now (0 = nobody — the decoders copy nothing); tests. */
+    int constellationPoints() const { return constPts_.load(std::memory_order_relaxed); }
+    size_t constellationSubscribers() { std::lock_guard<std::mutex> lk(constMtx_); pruneConstLocked_(); constRecalcLocked_(); return constSubs_.size(); }
     /** ★★★ beta97 the skimmer now (tests, the admin line); null = none. */
     std::shared_ptr<satskim::Skimmer> satSkimmer() { std::lock_guard<std::mutex> dl(decMtx_); return skim_; }
     /** Seconds of IQ waiting for the decode thread (tests pace a fast feed by it). */
@@ -1835,6 +1859,10 @@ private:
         o.hostClockChecked = [] { return clockMeasured().load(std::memory_order_relaxed); };   // ★★★ b97-lrpt-clock
         o.log = [this](const std::string& l) { log(l); };
         if (env_.satGainNote) o.gainNote = env_.satGainNote;   // ★ beta92 the per-pass summary's "gain"
+        // ★★ beta98 THE CONSTELLATION VIEW (to the sockets that asked) and THE PASS RECORD (to the gallery's tap)
+        o.constellationPoints = [this] { return constPts_.load(std::memory_order_relaxed); };
+        o.constellation = [this](const uint8_t* d, size_t n) { sendConstellation_(d, n); };
+        o.passHealth = [this](const std::string& j, const std::string& sum, bool picturesFollow) { if (DecoderTapPtr t = tap()) t->passHealth(j, sum, picturesFollow); };
         lrpt_.reset(new vibelrpt::Run(std::move(o)));
         imageKind_.store(2, std::memory_order_relaxed);   // ★ the SSTV frame shapes: a joiner is caught up on the picture
         cwWidth_.store(vibelrpt::Run::kSliceWidthHz, std::memory_order_relaxed);
@@ -1854,6 +1882,8 @@ private:
     vibefc::Run::Out fctlmOut_() {
         vibefc::Run::Out o;
         o.json = [this](const std::string& j) { broadcastText(j); };
+        o.constellationPoints = [this] { return constPts_.load(std::memory_order_relaxed); };   // ★★ beta98
+        o.constellation = [this](const uint8_t* d, size_t n) { sendConstellation_(d, n); };
         o.line = [this](const std::string& l) { if (DecoderTapPtr t = tap()) t->text(l + "\n"); };
         o.satName = [s = session_]() {
             const vibe::sat::DecoderView dv = vibe::sat::decoderView(s);
@@ -2048,6 +2078,8 @@ private:
             if (DecoderTapPtr t = tap()) t->picture(name, png, pw, ph, partial);
         };
         o.log = [this](const std::string& l) { log(l); };
+        o.constellationPoints = [this] { return constPts_.load(std::memory_order_relaxed); };   // ★★ beta98
+        o.constellation = [this](const uint8_t* d, size_t n) { sendConstellation_(d, n); };
         orbcomm_.reset(new vibeorb::Run(std::move(o)));
         cwWidth_.store(std::max(20000.0, std::min(640000.0, w)), std::memory_order_relaxed);
         if (!cwIq_.exchange(true)) skimmersRunning().fetch_add(1);
@@ -2988,6 +3020,30 @@ private:
 
     std::mutex peerMtx_;
     std::vector<DecoderPeerPtr> peers_;
+
+    /* ── ★★ beta98 THE CONSTELLATION VIEW's subscribers (constellation()) — leaf lock ─────────────────────────────── */
+    struct ConstSub { std::weak_ptr<DecoderPeer> peer; int points = 0; };
+    std::mutex constMtx_;
+    std::vector<ConstSub> constSubs_;
+    std::atomic<int> constPts_{0};
+    void pruneConstLocked_() {
+        constSubs_.erase(std::remove_if(constSubs_.begin(), constSubs_.end(), [](const ConstSub& c) {
+            auto q = c.peer.lock(); return !q || !q->open(); }), constSubs_.end());
+    }
+    void constRecalcLocked_() {
+        int mx = 0; for (auto& c : constSubs_) mx = std::max(mx, c.points);
+        constPts_.store(mx, std::memory_order_relaxed);
+    }
+    /** A frame to the sockets that asked (decode thread). A closed one is dropped here, and with it the cost. */
+    void sendConstellation_(const uint8_t* d, size_t n) {
+        std::vector<DecoderPeerPtr> to;
+        { std::lock_guard<std::mutex> lk(constMtx_);
+          const size_t was = constSubs_.size();
+          pruneConstLocked_();
+          if (constSubs_.size() != was) constRecalcLocked_();
+          for (auto& c : constSubs_) if (auto q = c.peer.lock()) to.push_back(q); }
+        for (auto& q : to) q->binary(d, n);
+    }
 
     std::mutex decMtx_;
     std::string name_, startKey_;

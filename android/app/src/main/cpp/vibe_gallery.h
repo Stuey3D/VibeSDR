@@ -174,11 +174,18 @@ struct Meta {
      *  "lrptgeo", JSON — the clients draw it over this picture when their MAP OUTLINE toggle is on) as "geo", or why the
      *  pass has none as "gw" (a caption line). Both empty = not attempted (an older build's picture: plain). */
     std::string geo, geoWhy;
+    /** ★★ beta98 THE PASS RECORD (vibe_constellation.h PassRecord): the name of the pass's record item (kind "sathealth",
+     *  JSON — its health timeline and constellation snapshots, drawn by the item viewer) as "hl". Empty = none. */
+    std::string hl;
     /** ★★ beta96 NAVTEX decode quality + SNR (Stuart 11-26): JSON members ALREADY FORMED (",\"nqc\":…") appended to the
      *  index line as they are — navtexQualityJson(). Empty = an older build's message, or no measure: the clients show
      *  nothing for what is not there. */
     std::string qualJson;
 };
+
+/** ★★ beta98 the kinds that are DATA for another item, not things to list in "all" (listJson): a METEOR pass's map outline
+ *  and a satellite pass's record. */
+inline bool dataKind(const std::string& k) { return k == "lrptgeo" || k == "sathealth"; }
 
 // ── Who started a decoder: a listener, or the server on its own ────────────────────────────────────────────────
 /* ★★ beta97 (Stuart, Sony beta96, METEOR filter): EVERY Meteor picture read LISTENER — the 02:44 UTC pass too, caught by
@@ -659,6 +666,11 @@ public:
                 int want = -2;                                                // -2 = all
                 if (!kind.empty()) { want = -1; for (size_t k = 0; k < c.kinds.size(); k++) if (c.kinds[k] == kind) want = (int)k; }
                 matched = want == -2 ? c.live : want < 0 ? 0 : c.kindN[(size_t)want];
+                /* ★★ beta98 DATA ITEMS ARE NOT LISTED IN "ALL" (dataKind: a pass's map outline, a pass record) — they are read
+                 *  by the items that name them. The clients already left the outline out themselves; an older client would
+                 *  have listed a pass record as a row of JSON. Asked for by kind, they list as any item. */
+                std::vector<bool> hide(c.kinds.size(), false);
+                if (want == -2) for (size_t k = 0; k < c.kinds.size(); k++) if (dataKind(c.kinds[k])) { hide[k] = true; matched -= std::min<size_t>(matched, c.kindN[k]); }
                 // ★ beta92 the radios this view holds (from the table — no file read), and the filter's bit
                 uint32_t rbit = 0; bool rfilter = false;
                 if (vibe::logradio::validId(radio)) {
@@ -671,6 +683,7 @@ public:
                     for (size_t i = c.firstLive; want != -1 && i < c.rows.size(); i++) {
                         const Row& r = c.rows[i];
                         if ((r.flags & kDead) || (want >= 0 && r.kind != want)) continue;
+                        if (r.kind < hide.size() && hide[r.kind]) continue;   // ★ beta98
                         if (!r.radios) ++unknown;
                         for (size_t b = 0; b < per.size(); b++) if ((r.radios >> b) & 1u) ++per[b];
                         const bool timeOk = inRange(r);
@@ -695,6 +708,7 @@ public:
                 for (size_t i = c.rows.size(); fd >= 0 && limit > 0 && i-- > c.firstLive;) {
                     const Row& r = c.rows[i];
                     if ((r.flags & kDead) || (want >= 0 && r.kind != want)) continue;
+                    if (r.kind < hide.size() && hide[r.kind]) continue;         // ★ beta98 a data item (dataKind)
                     if (rfilter && r.radios && !(r.radios & rbit)) continue;   // ★ beta92 the radio filter (a view)
                     if (!inRange(r)) continue;                                  // ★ beta92 the time range (a view)
                     if (skip) { --skip; continue; }
@@ -973,6 +987,7 @@ private:
             + pinText(m) + (m.level >= 0 ? ",\"lv\":" + std::to_string(m.level) : std::string())
             + (m.geo.empty() ? std::string() : ",\"geo\":\"" + jsonEsc(m.geo) + "\"")
             + (m.geoWhy.empty() ? std::string() : ",\"gw\":\"" + jsonEsc(printable(m.geoWhy, 160)) + "\"")
+            + (m.hl.empty() ? std::string() : ",\"hl\":\"" + jsonEsc(m.hl) + "\"")
             + m.qualJson
             + [&ri] { const std::string r = vibe::logradio::joinIds(vibe::logradio::splitIds(ri)); return r.empty() ? std::string() : ",\"ri\":\"" + r + "\""; }()
             + (re ? ",\"re\":" + std::to_string(re) : std::string()) + "}\n";

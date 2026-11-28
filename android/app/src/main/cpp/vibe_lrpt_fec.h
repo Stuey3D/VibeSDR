@@ -63,6 +63,25 @@ inline int convEncode(const uint8_t* bits, size_t n, int state, std::vector<uint
     }
     return state;
 }
+/** ★★ beta98 THE VITERBI's CHANNEL BIT-ERROR RATE (the constellation view's health, vibe_constellation.h): the decoded
+ *  bits re-encoded and compared with the hard decision (sign) of each soft value the Viterbi was fed. `soft` = 2 values a
+ *  step in G1, G2 order and sign; `bits` = the decoded steps [lead, lead + n). The first six steps are not counted (their
+ *  encoder state lies before the decoded run); a 0 soft value (no opinion) is not counted. Adds to `err` / `tot`.
+ *  ★ On a frame that decoded this is the channel's error rate before the code (≈ 0.0x at a decodable Es/N0); on noise
+ *  the Viterbi still outputs a path and the figure sits near 0.3–0.5 — which is the point: the light reads it. */
+inline void channelErrors(const int8_t* soft, int lead, const uint8_t* bits, int n, uint64_t& err, uint64_t& tot) {
+    int state = 0;
+    for (int i = 0; i < n; i++) {
+        const int b = bits[i] & 1;
+        if (i >= 6) {
+            const int o = convOut(state, b);
+            const int8_t s1 = soft[2 * (lead + i)], s2 = soft[2 * (lead + i) + 1];
+            if (s1) { tot++; if ((s1 > 0) != ((o >> 1) & 1)) err++; }
+            if (s2) { tot++; if ((s2 > 0) != (o & 1)) err++; }
+        }
+        state = (state >> 1) | (b << 5);
+    }
+}
 
 // ── The sync word, as it is on the air (coded), and its eight ambiguities ───────────────────────────────────────────
 /** ★★ The coded ASM's LAST 52 bits (26 of its 32 bit-steps): the first six steps' outputs depend on the six bits before

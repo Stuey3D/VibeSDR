@@ -108,9 +108,13 @@ inline void encodeFrame(const uint8_t* data, uint8_t* out5200) {
 }
 
 // ── The decoder ──────────────────────────────────────────────────────────────────────────────────────────────────
+/** ★★ beta98 what a frame's decode saw (the constellation view's health, vibe_constellation.h): each of the two RS
+ *  words (corrected bytes, −1 failed — a correction into the zero padding counts as failed) and the Viterbi's channel
+ *  errors (lrpt_fec channelErrors) — of the coder order that decoded, else of the order that came closest. */
+struct FrameDiag { int word[2] = { -1, -1 }; uint64_t berErr = 0, berBits = 0; };
 /** 5200 soft channel values in transmission order (POSITIVE = bit 1) → 256 data bytes. Returns RS bytes corrected
  *  (≥ 0), or −1. Tries both coder output orders. */
-inline int decodeFrame(const int8_t* soft, uint8_t* data256, int* orderOut = nullptr) {
+inline int decodeFrame(const int8_t* soft, uint8_t* data256, int* orderOut = nullptr, FrameDiag* diag = nullptr) {
     std::vector<int8_t> c((size_t)kCoded);
     for (int k = 0; k < kCoded; ++k) { const int r = 1 + k / kCols, col = k % kCols; c[(size_t)k] = soft[col * kRows + r]; }
     static thread_local vibelrpt::Viterbi vit;
@@ -127,6 +131,8 @@ inline int decodeFrame(const int8_t* soft, uint8_t* data256, int* orderOut = nul
             pair[(size_t)(2 * t + 1)] = int8_t(b == -128 ? 127 : -b);   // G2 inverted on the air
         }
         vit.decode(pair.data(), steps, 0, steps, bits.data());
+        uint64_t be = 0, bb = 0;
+        if (diag) vibelrpt::channelErrors(pair.data(), 0, bits.data(), steps, be, bb);   // ★ beta98
         uint8_t words[2][255];
         for (int w = 0; w < 2; ++w) std::memset(words[w], 0, kPad);
         for (int i = 0; i < kRsBytes; ++i) {
@@ -135,11 +141,18 @@ inline int decodeFrame(const int8_t* soft, uint8_t* data256, int* orderOut = nul
             words[i & 1][kPad + (i >> 1)] = uint8_t(b ^ pn[i % 255]);
         }
         int fixed = 0; bool ok = true;
-        for (int w = 0; w < 2 && ok; ++w) {
+        int wr[2] = { -1, -1 };
+        for (int w = 0; w < 2 && (ok || diag); ++w) {   // ★ beta98 with a diag both words are judged (the health's per-block light)
             const int e = rs.decode(words[w]);
-            if (e < 0) { ok = false; break; }
-            for (int i = 0; i < kPad; ++i) if (words[w][i]) { ok = false; break; }   // ★ a "correction" into the padding
+            bool pad = e >= 0;
+            if (pad) for (int i = 0; i < kPad; ++i) if (words[w][i]) { pad = false; break; }   // ★ a "correction" into the padding
+            if (!pad) { ok = false; continue; }
+            wr[w] = e;
             fixed += e;
+        }
+        if (diag) {
+            const int had = (diag->word[0] >= 0) + (diag->word[1] >= 0), now = (wr[0] >= 0) + (wr[1] >= 0);
+            if (order == 0 || ok || now > had) { diag->word[0] = wr[0]; diag->word[1] = wr[1]; diag->berErr = be; diag->berBits = bb; }
         }
         if (!ok) continue;
         for (int i = 0; i < 128; ++i) { data256[2 * i] = words[0][kPad + i]; data256[2 * i + 1] = words[1][kPad + i]; }
@@ -528,6 +541,15 @@ public:
     uint64_t failed() const { return failed_; }
     /** Symbols since the last good frame (a lock indicator for the demodulator's hunt). */
     uint64_t sinceGood() const { return n_ - lastGood_; }
+    /** ★★ beta98 the health view: symbols since the sync vector last matched (a large figure before the first); the
+     *  Viterbi's channel errors / bits over every frame tried; each RS word's passes and failures; how many of the last
+     *  frame's two words passed. */
+    uint64_t sinceSync() const { return lastSyncAt_ ? n_ - lastSyncAt_ : ~uint64_t(0) >> 1; }
+    uint64_t berErr() const { return berErr_; }
+    uint64_t berBits() const { return berBits_; }
+    uint64_t wordOk(int w) const { return wordOk_[w & 1]; }
+    uint64_t wordFail(int w) const { return wordFail_[w & 1]; }
+    int lastWordsOk() const { return lastWordsOk_; }
 
 private:
     static constexpr size_t kRing = 8192;   // > 5200, a power of two
@@ -554,7 +576,11 @@ private:
             soft[i] = int8_t(std::max(-127.0, std::min(127.0, std::round(v))));
         }
         uint8_t data[kDataBytes];
-        const int e = decodeFrame(soft, data);
+        FrameDiag dg;
+        const int e = decodeFrame(soft, data, nullptr, &dg);
+        lastSyncAt_ = n_; berErr_ += dg.berErr; berBits_ += dg.berBits;   // ★ beta98 the health view
+        for (int w = 0; w < 2; ++w) { if (dg.word[w] >= 0) ++wordOk_[w]; else ++wordFail_[w]; }
+        lastWordsOk_ = (dg.word[0] >= 0) + (dg.word[1] >= 0);
         if (e < 0) { ++failed_; hold_ = 0; if (onFail) onFail(); return; }
         ++good_; lastGood_ = n_;
         hold_ = kSyms - 200;   // ★ the next frame starts ≥ 5200 symbols on (frames are 5 s apart)
@@ -564,6 +590,8 @@ private:
     float last_ = 0;
     uint64_t n_ = 0, syncs_ = 0, good_ = 0, failed_ = 0, lastGood_ = 0;
     int hold_ = 0;
+    uint64_t lastSyncAt_ = 0, berErr_ = 0, berBits_ = 0, wordOk_[2] = { 0, 0 }, wordFail_[2] = { 0, 0 };   // ★ beta98
+    int lastWordsOk_ = 0;
 };
 
 // ── ★★ V12 beta91: where and when a frame was heard (the gallery's per-pass log) ────────────────────────────────
@@ -645,10 +673,17 @@ public:
         std::function<void(double target)> trimTo;
         /** A line for the server's log (the follow's moves). Optional. */
         std::function<void(const std::string&)> log;
+        /** ★★ beta98 THE CONSTELLATION VIEW (vibe_constellation.h): the sockets that asked — how many points (0 = nobody:
+         *  nothing is copied), and where a frame goes. Both optional. */
+        std::function<int()> constellationPoints;
+        std::function<void(const uint8_t*, size_t)> constellation;
     };
+    Run(const Run&) = delete;              // ★ beta98 the receiver points at this run's ring
+    Run& operator=(const Run&) = delete;
     Run(const vibebpsk::Rx::Cfg& cfg, bool invert, Out o) : cfg_(cfg), rx_(cfg), inv_(invert), o_(std::move(o)) {
         prevRate_ = cfg.rate > 0 ? cfg.rate : 48000;
         rx_.onSymbol = [this](float s) { fr_.push(inv_ ? -s : s); };
+        rx_.ctap = &em_.tap;   // ★ beta98
         fr_.onFrame = [this](const uint8_t* d, int fixed, int form) { frame(d, fixed, form); };
     }
     void feedAudio(const float* x, int n) {
@@ -672,6 +707,7 @@ public:
             const uint64_t was = rx_.samples();
             rx_ = vibebpsk::Rx(c);
             rx_.onSymbol = [this](float s) { fr_.push(inv_ ? -s : s); };
+            rx_.ctap = &em_.tap; em_.tap.clear();   // ★ beta98 a rebuilt receiver's points are its own
             base_ += (double)was / prevRate_;   // ★ the run's clock (status, follow) carries on across a rebuild
             lastStatus_ = 0; prevRate_ = rate;
         }
@@ -718,8 +754,51 @@ private:
         //   first frame, so without good() > 0 a fresh run thought itself locked for its first 10 s and never found a
         //   signal more than the Costas loop's ~60 Hz off (the benchmark row decoded 0; 20 ms blocks lost frames).
         rx_.setLocked(fr_.good() > 0 && fr_.sinceGood() < 12000);
-        if ((double)(rx_.samples() - lastStatus_) >= prevRate_) { lastStatus_ = rx_.samples(); follow(); status(); }
+        if ((double)(rx_.samples() - lastStatus_) >= prevRate_) { lastStatus_ = rx_.samples(); follow(); status(); healthSecond(); }
+        constTick();
     }
+    /* ── ★★ beta98 THE CONSTELLATION VIEW (vibe_constellation.h) ─────────────────────────────────────────────────── */
+    vibe::constel::Emitter em_;
+    double snrPk_ = NAN, snrSum_ = 0; int snrSecs_ = 0;
+    uint64_t prevBerE_ = 0, prevBerB_ = 0; double berWin_ = NAN, berAt_ = -1e9;
+    void healthSecond() {
+        const double snr = rx_.snrDb(), t = clockSec();
+        snrPk_ = std::isfinite(snrPk_) ? std::max(snrPk_, snr) : snr; snrSum_ += snr; snrSecs_++;
+        em_.second(snr);
+        // the Viterbi's BER: a frame is tried every 5 s at most — the last one's figure stands for 8 s
+        if (fr_.berBits() > prevBerB_ + 1000) {
+            berWin_ = double(fr_.berErr() - prevBerE_) / double(fr_.berBits() - prevBerB_); berAt_ = t;
+            prevBerE_ = fr_.berErr(); prevBerB_ = fr_.berBits();
+        } else if (t - berAt_ > 8.0) berWin_ = NAN;
+    }
+    void constTick() {
+        const int pts = o_.constellation && o_.constellationPoints ? o_.constellationPoints() : 0;
+        if (!em_.due(pts, clockSec(), 1200.0, 48.f)) return;
+        const std::vector<uint8_t> f = em_.build(2, health());
+        o_.constellation(f.data(), f.size());
+    }
+public:
+    /** ★★ beta98 the health now (the constellation frame's JSON; tests). */
+    vibe::constel::Health health() {
+        vibe::constel::Health h;
+        h.dec = "fctlm"; h.mod = "BPSK"; h.symbolRate = rx_.baudHz();
+        const double snr = rx_.snrDb();
+        h.snrDb = snr; h.snrPeakDb = snrPk_; h.snrAvgDb = snrSecs_ > 0 ? snrSum_ / snrSecs_ : NAN;
+        h.offsetHz = rx_.afcHz();
+        const bool syncRecent = fr_.sinceSync() < 6 * 1200;
+        h.demod = snr >= 6 ? 2 : snr >= 2 ? 1 : 0;   // ★ the I/Q power ratio IS the Costas lock (unlocked: I² ≈ Q², 0 dB)
+        h.vit = !std::isfinite(berWin_) ? 0 : berWin_ < 0.10 ? 2 : berWin_ < 0.16 ? 1 : 0;
+        h.sync = locked() ? 2 : syncRecent ? 1 : 0;
+        h.rs = locked() ? 2 : syncRecent && fr_.lastWordsOk() > 0 ? 1 : 0;
+        h.ber = berWin_;
+        h.rsBlocks = 2;
+        for (int w = 0; w < 2; ++w) { h.rsOk[w] = fr_.wordOk(w); h.rsFail[w] = fr_.wordFail(w); }
+        h.frames = fr_.good(); h.failed = fr_.failed();
+        h.hist = em_.takeHist();
+        return h;
+    }
+    const vibe::constel::Tap& constellationTap() const { return em_.tap; }
+private:
     /** ★★★ beta92 once a second: the locked decoder's offset → the lock's trim (TrimFollow says when and how far). */
     void follow() {
         if (!o_.trimNow || !o_.trimTo) return;
