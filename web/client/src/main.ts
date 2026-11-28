@@ -87,7 +87,7 @@ import { SatPanel, satSchedStored } from './satellites';
 import { SatStepKeeper, satAnchorCentreHz, satAnchorStale, satAnchorX, satClickDialHz, satPassbandOf, spotBandCell, spotViaText, type SatPassband } from '../../../src/services/satTune';   // ★★★ beta97 tuning inside a pass
 import { satSingleWatch, SAT_SINGLE_WHY, type SatHybridInfo } from '../../../src/services/satSingle';   // ★★★ beta96 single mode: satellites   // ★★★ V12 SATELLITE mode — the window (timetable, pick box, half-globe, AUTO DOPPLER)
 import { parseSatTelemetry, satCapFrom, satDopplerBadge, satMarkerShiftHz, satPacketBaud, SAT_BEACON_AUDIO_HALF_HZ, SAT_BEACON_SKIM_HZ, type SatDopBadge, type SatPicked, type SatTx, type SatVfoB } from '../../../src/services/satellites';
-import { fitDefault, rateWords } from '../../../src/utils/mapCards';
+import { fitDefault, rateUnit, rateUnitWord } from '../../../src/utils/mapCards';
 import { acTagsFor, acTagHtml } from '../../../src/utils/acTags';   // ★★★ beta96 MIL / emergency tags, one source   // ★★★ beta96 the map control cards' shared rules
 import { TrackView, compass8 as adsbCompass, aisIcon, aisLabel, aisCard, aisRows, aisStatus, aisSafetyHtml, aprsIcon,   aprsSanitise, type AisReport, type AprsList } from './tracks';
 import { AudioPlayer } from './audio';
@@ -11723,15 +11723,19 @@ function asRender() {
 const FIT_LABEL: Record<string, string> = { adsb: 'ADS-B', datalink: 'DATALINK', ships: 'SHIPS', dsc: 'DSC', navst: 'NAVTEX STATIONS', warnings: 'WARNINGS',
   weather: 'WEATHER', vor: 'VOR', sondes: 'SONDES', other: 'OTHER' };
 const FIT_ORDER = ['adsb', 'datalink', 'ships', 'dsc', 'navst', 'warnings', 'weather', 'vor', 'sondes', 'other'];
-const fmtRate = rateWords;   // ★ mapCards.ts — the app's map says it the same way
-/** The live mode's messages per minute (per second for ADS-B), top right — '' = nothing live. */
-function asRateText(): { text: string; title: string } {
+/** The live mode's message rate, top right — '' = nothing live. ★★★ b98 in its own unit (mapCards.ts rateUnit: 1 a second or
+ *  more a second, under that a minute — never "0.0/s"); `name` / `rate` the chip's parts, `perSec` for ordering. */
+function asRateText(): { text: string; title: string; name: string; rate: string } {
+  const say = (name: string, perSec: number, what: string) => {
+    const rate = rateUnit(perSec);
+    return { text: `${name} ${rate}`, name, rate, title: `${what} per ${rateUnitWord(perSec)} on this radio` };
+  };
   if (adsbOn && adsbReport && typeof adsbReport.msgRate === 'number' && isFinite(adsbReport.msgRate))
-    return { text: `ADS-B ${fmtRate(adsbReport.msgRate)}/s`, title: 'ADS-B messages decoded per second on this radio' };
+    return say('ADS-B', adsbReport.msgRate, 'ADS-B messages decoded');
   if (avOn && avReport && typeof avReport.msgRate === 'number' && isFinite(avReport.msgRate))
-    return { text: `${avReport.bandName || 'DATALINK'} ${fmtRate(avReport.msgRate)} msg/min`, title: 'Datalink messages per minute on this radio' };
-  if (aisOn && aisReport) return { text: `AIS ${fmtRate(aisReport.msgRate)} msg/min`, title: 'AIS messages per minute on this radio' };
-  return { text: '', title: '' };
+    return say(avReport.bandName || 'DATALINK', avReport.msgRate / 60, 'Datalink messages');   // ★ the report's rate is a minute's
+  if (aisOn && aisReport) return say('AIS', (aisReport.msgRate || 0) / 60, 'AIS messages');
+  return { text: '', title: '', name: '', rate: '' };
 }
 /* ★★★ beta96 THE STATS CARD (Stuart 14:20): per mode, never competing — NEWEST (the latest to appear, named, after the
  *  map opened), FURTHEST (from the receiver), FURTHEST TRACKED (the distance flown while THIS mode heard it, since the
@@ -11857,14 +11861,15 @@ function asCardsSync(v: TrackView, x: { items: any[]; rx: { lat: number; lon: nu
   { // ★★★ the RATE chip (Stuart 12:52): this radio's live rate, then each feed (aircraft and live / stalled — a feed's
     //     message rate is not in the server's table, so its aircraft stand in)
     const rr: Array<{ name: string; rate: string; live: boolean; words?: string; mine?: boolean }> = [];
-    const m = /^(.*?)\s+([\d.,]+)\s*(?:msg\/)?(\/?s|\/?min)$/.exec(rate.text);
     // ★ Stuart 15:40: on a live map the chip is THIS radio's mode — first, and marked as yours; the others follow
-    if (rate.text) rr.push({ name: m ? m[1] : rate.text, rate: m ? `${m[2]}/${m[3].replace('/', '')}` : '', live: true, words: rate.title, mine: true });
-    // ★ Stuart 13:00 ("needs to be messages per min, not a simple counter"): a feed's own messages a second, never a count;
-    //   a feed without one is left out, and no rate at all hides the chip
-    for (const f of avShared?.feeds ?? []) if (typeof f.perSec === 'number') rr.push({ name: f.title, rate: `${fmtRate(f.perSec)}/s`, live: /connected|listening|live|ok/i.test(f.state), words: `${(f.label || 'adsb').toUpperCase()} feed \u00b7 ${f.state || 'unknown'} \u00b7 messages a second` });
-    // the busiest first when this radio has no live mode (the viewer)
-    if (!rate.text) rr.sort((a, b) => (parseFloat(b.rate.replace(/,/g, '')) || 0) - (parseFloat(a.rate.replace(/,/g, '')) || 0));
+    if (rate.text) rr.push({ name: rate.name, rate: rate.rate, live: true, words: rate.title, mine: true });
+    // ★ Stuart 13:00 ("needs to be messages per min, not a simple counter"): a feed's own rate, never a count; a feed without
+    //   one is left out, and no rate at all hides the chip. ★★★ b98 each in its own unit (a slow HFDL feed "12/min", never "0.0/s")
+    const fr: Array<{ row: (typeof rr)[number]; ps: number }> = [];
+    for (const f of avShared?.feeds ?? []) if (typeof f.perSec === 'number' && isFinite(f.perSec)) fr.push({ ps: f.perSec, row: { name: f.title, rate: rateUnit(f.perSec), live: /connected|listening|live|ok/i.test(f.state), words: `${(f.label || 'adsb').toUpperCase()} feed \u00b7 ${f.state || 'unknown'} \u00b7 messages a ${rateUnitWord(f.perSec)}` } });
+    // the busiest first when this radio has no live mode (the viewer) — by the number, never the text (units differ)
+    if (!rate.text) fr.sort((a, b) => b.ps - a.ps);
+    for (const f of fr) rr.push(f.row);
     v.setRateRows(rr);
   }
   // ── TUNE: the live mode's own line (its frequency, gain, capture) ──
@@ -20793,11 +20798,20 @@ function statsSync(st, aw, ak) {
 /* ── RATE: what THIS radio decodes a minute (this page's own live spots, the last 5 min), by mode; the others — background
  *  decoding and the server's other radios (the store's stations last heard in the last 5 min) — in its card. Nothing live:
  *  no chip. ── */
+/* ★★★ b98 each source in its own unit — mapCards.ts rateUnit, said again here (this window's own page text): 1 a second or
+ *  more a second, under that a minute, "0/min" only for nothing, "<1/min" for a trickle */
+function rateU(ps) {
+  var n = isFinite(ps) && ps > 0 ? ps : 0;
+  if (n >= 1) return (n >= 100 ? Math.round(n).toLocaleString('en-GB') : n.toFixed(n < 10 ? 1 : 0)) + '/s';
+  var m = n * 60;
+  return m === 0 ? '0/min' : m < 0.5 ? '<1/min' : Math.round(m) + '/min';
+}
 function rateSync() {
   const nowMs = Date.now(), W = 300000;
   const mine = new Map();
   for (const s of live) if (s.timestamp && nowMs - s.timestamp <= W) { const f = s.fam || s.mode || '?'; mine.set(f, (mine.get(f) || 0) + 1); }
-  const rows = Array.from(mine).sort((a, b) => b[1] - a[1]).map(([f, c]) => ({ name: f, rate: Math.max(1, Math.round(c / 5)) + '/min', live: true, mine: true, words: f + ': stations this radio decoded a minute (the last 5 minutes)' }));
+  // ★★★ b98 in its own unit (rateUnit: a minute under 1 a second) — c spots in the last 300 s
+  const rows = Array.from(mine).sort((a, b) => b[1] - a[1]).map(([f, c]) => ({ name: f, rate: rateU(c / 300), live: true, mine: true, words: f + ': stations this radio decoded a ' + (c / 300 >= 1 ? 'second' : 'minute') + ' (the last 5 minutes)' }));
   const nowS = srvNow || nowMs / 1000, oth = new Map();
   const liveCalls = new Set(live.map((s) => s.callsign));
   for (const s of stored.values()) {
@@ -20806,7 +20820,7 @@ function rateSync() {
     const name = ids.length ? ((radios || []).find((r) => r.id === ids[0]) || { name: ids[0] }).name : (s.src & 1 ? 'Background decoding' : 'This server');
     oth.set(name, (oth.get(name) || 0) + 1);
   }
-  for (const [name, c] of Array.from(oth).sort((a, b) => b[1] - a[1])) rows.push({ name, rate: Math.max(1, Math.round(c / 5)) + '/min', live: true, words: name + ': stations heard a minute (the last 5 minutes)' });
+  for (const [name, c] of Array.from(oth).sort((a, b) => b[1] - a[1])) rows.push({ name, rate: rateU(c / 300), live: true, words: name + ': stations heard a ' + (c / 300 >= 1 ? 'second' : 'minute') + ' (the last 5 minutes)' });
   MC.rate(rows);
 }
 /** ★ the card system, once: the map is made in its holder (makeMap) when it shows. */

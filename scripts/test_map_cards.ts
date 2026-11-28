@@ -3,7 +3,7 @@
 // the defaults, FIT's outlier rule and its default layer.   npx tsx scripts/test_map_cards.ts
 import { mapBarLine } from '../src/services/dialChat';
 import { acTagsFor, acTagHtml } from '../src/utils/acTags';
-import { CARD_IDS, cardDefaults, cardLimit, cardPlace, cardSide, cardToggle, fitDefault, oneSide, rateWords, trimOutliers, MAP_HELP, MAP_HELP_NOTES, shortMap, type CardId } from '../src/utils/mapCards';
+import { CARD_IDS, cardDefaults, cardLimit, cardPlace, cardSide, cardToggle, fitDefault, oneSide, rateWords, rateUnit, rateUnitWord, trimOutliers, MAP_HELP, MAP_HELP_NOTES, shortMap, type CardId } from '../src/utils/mapCards';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -59,6 +59,13 @@ ok(fitDefault({ navst: 25, warnings: 19 }, '') === '', 'only stations and warnin
 ok(fitDefault({ other: 9 }, '') === '', 'only unnamed items: none');
 // ── the rate's words ──
 ok(rateWords(1425.4) === '1,425' && rateWords(98.6) === '99' && rateWords(4.25) === '4.3', `the rate: ${rateWords(1425.4)} · ${rateWords(98.6)} · ${rateWords(4.25)}`);
+// ── ★★★ b98 each source in its own unit (Stuart 11-28: "UberSDR HFDL 0.0/s" is useless — under 1/s say a minute) ──
+{
+  const cases: Array<[number, string]> = [[0, '0/min'], [0.02, '1/min'], [0.99, '59/min'], [1, '1.0/s'], [785, '785/s'],
+    [0.004, '<1/min'], [0.5, '30/min'], [0.999, '60/min'], [42.5, '43/s'], [1425.4, '1,425/s'], [-3, '0/min'], [NaN, '0/min'], [Infinity, '0/min']];
+  for (const [n, want] of cases) ok(rateUnit(n) === want, `rateUnit(${n}) = "${rateUnit(n)}" (want "${want}")`);
+  ok(rateUnitWord(0.99) === 'minute' && rateUnitWord(1) === 'second' && rateUnitWord(0) === 'minute', 'the title\'s word follows the unit');
+}
 // ── tweak 2: the bar's shared line, in Stuart's words ──
 const L = (o: any) => mapBarLine({ shared: true, listeners: 2, max: 5, exitMoves: true, ...o });
 ok(L({}).text === 'Shared VFO: Ask before changing mode or exiting 2/5', `others listening: "${L({}).text}"`);

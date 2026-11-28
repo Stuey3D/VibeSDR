@@ -2,7 +2,7 @@
 // from REAL vibeservers, headless Edge with --mute-audio (tests are silent), at 390×844, 820×1180 and 1440×900:
 //   A. a FRONT DOOR with two sources — a synthetic Beast feed (a local port, never a real receiver) and a fake-RTL radio
 //      replaying a synthetic VDL2 capture in the DATALINK mode: the always-on items (EXIT, the SHARED TUNER line, CHAT, the
-//      live rate top right "VDL2 … msg/min"), each card opens and shuts (LIST · TUNE · VIEW · MAP · KEY · SOURCES), a
+//      live rate top right "VDL2 …/min" — b98: each source in its own unit, a minute under 1/s), each card opens and shuts (LIST · TUNE · VIEW · MAP · KEY · SOURCES), a
 //      phone-width window holds ONE card, wider ones several (never the whole map), SOURCES present (2 sources), Escape
 //      shuts the top card, FIT never greyed, no sideways scroll, the map ≥ 75 % of the window with no card open, the
 //      choice remembered (localStorage) per narrow / wide; the VIEWER from the door's landing: no TUNE, no rate.
@@ -120,7 +120,7 @@ async function sizeChecks(p, tag, w, h, o) {
     ok(L.map.t <= 1 && Math.abs(L.map.h - L.vh) <= 1, `${tag} ${w}: no header — the map runs the full height (${L.map.t}, ${L.map.h} of ${L.vh})`);
     ok(L.x && L.x.l <= 1 && L.x.t <= 1 && L.x.r - L.x.l >= 44, `${tag} ${w}: the X is the top-left corner piece, ≥ 44 px (${JSON.stringify(L.x)})`);
     ok(L.servers && L.x && L.servers.t >= L.x.b + 8, `${tag} ${w}: SERVERS under the X with a gap`);
-    ok(L.rate && L.rate.t <= 1 && L.rate.r >= w - 1 && /\/min$/.test(L.rateTxt) && (narrow || /VDL2/.test(L.rateName)), `${tag} ${w}: RATE the top-right corner piece — THIS radio's mode first (${L.rateName}${L.rateTxt})`);
+    ok(L.rate && L.rate.t <= 1 && L.rate.r >= w - 1 && /\/(min|s)$/.test(L.rateTxt) && (narrow || /VDL2/.test(L.rateName)), `${tag} ${w}: RATE the top-right corner piece — THIS radio's mode first (${L.rateName}${L.rateTxt})`);
     ok(L.chat && L.rate && L.chat.t >= L.rate.b - 1, `${tag} ${w}: CHAT under RATE`);
     const hit = (a, b) => a && b && a.l < b.r - 1 && a.r > b.l + 1 && a.t < b.b - 1 && a.b > b.t + 1;
     ok(!hit(L.pill, L.x) && !hit(L.pill, L.rate) && !hit(L.pill, L.chat) && !hit(L.zoom, L.rate) && !hit(L.zoom, L.chat) && !hit(L.zoom, L.pill),
@@ -288,7 +288,7 @@ if (PART.includes('A')) {
   try {
     ok(await radioDatalink(p, `http://127.0.0.1:${P}/r/${rid}/`), 'the DATALINK map is up (the radio page, AIR & SEA LIVE)');
     ok(await p.until(`!!${V}?.querySelector('.lSwapC') && !${V}.querySelector('.lSwapC').hidden`, 5000), 'a live map over a radio: the ≋ waterfall tab is offered');
-    ok(await p.until(`/msg\\/min/.test(${V}?.querySelector('.trkTop .rate')?.textContent || '')`, 30000), 'the datalink report came (the rate shows)');
+    ok(await p.until(`/\\d\\/(min|s)$/.test(${V}?.querySelector('.trkTop .rate')?.textContent || '')`, 30000), 'the datalink report came (the rate shows)');
     ok(await p.until(`!${V}?.querySelector('.srcSect')?.hidden`, 20000), 'two sources (the feed and the radio): SOURCES is offered in MAP CONTROLS');
     for (const [w, h, m] of SIZES) { await p.size(w, h, m); await sleep(800); await sizeChecks(p, 'DATALINK', w, h, { radio: true, multi: true, want: ['servers', 'tune', 'layers', 'map', 'list'], not: [] }); }
     // ── the listener's CONTROL COLOURS (the web's skins: background, button, font, transparency — controlColours.ts) never
@@ -680,7 +680,7 @@ if (PART.includes('B')) {
   const p = await browser(dir);
   try {
     ok(await radioDatalink(p, `http://127.0.0.1:${port}/`), 'the DATALINK map is up');
-    ok(await p.until(`/msg\\/min/.test(${V}?.querySelector('.trkTop .rate')?.textContent || '')`, 30000), 'the datalink report came');
+    ok(await p.until(`/\\d\\/(min|s)$/.test(${V}?.querySelector('.trkTop .rate')?.textContent || '')`, 30000), 'the datalink report came');
     await sleep(4000);   // ★ aircraft.json polled (every 3 s): long enough for a second source to show if there were one
     await p.size(1440, 900, false);
     ok(await p.ev(`${V}.querySelector('.srcSect').hidden`), `one source: no SOURCES section (${await p.ev(`${V}.querySelectorAll('.srcRow').length`)} rows)`);

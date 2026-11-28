@@ -2074,12 +2074,13 @@ export class TrackView {
     if (ti) { const f = entries[0]; ti.innerHTML = LAYER_GLYPH[f?.glyph ?? 'aircraft'] ?? LAYER_GLYPH.dot; ti.style.color = f?.colour ?? ''; }
     this.cardsLayout();   // ★ tweak 5: measure and anchor only — an open card stays put (layoutSig untouched)
   }
-  /** The live rate, top right ("ADS-B 1,425 msg/s" · "VDL2 153 msg/min") — '' = none (a viewer, nothing live). */
+  /** The live rate, top right ("ADS-B 1,425/s" · "HFDL 12/min" — each in its own unit) — '' = none (a viewer, nothing live). */
   setRate(text: string, title = '') {
     const el = this.root.querySelector('.trkTop .rate') as HTMLElement;
     if (el.textContent !== text) el.textContent = text;
     el.title = title;
-    if (!this.rateRowsHost) this.setRateRows(text ? [{ name: text.replace(/\s+[\d.,]+\s*(msg\/min|\/s|msg\/s|\/min)$/, ''), rate: (/[\d.,]+\s*(msg\/min|\/s|msg\/s|\/min)$/.exec(text)?.[0] ?? '').replace('msg/', '/'), live: true, words: title }] : [], false);
+    // ★ b98 "<1/min" too (mapCards.ts rateUnit: a trickle is never a false zero)
+    if (!this.rateRowsHost) this.setRateRows(text ? [{ name: text.replace(/\s+<?[\d.,]+\s*(msg\/min|\/s|msg\/s|\/min)$/, ''), rate: (/<?[\d.,]+\s*(msg\/min|\/s|msg\/s|\/min)$/.exec(text)?.[0] ?? '').replace('msg/', '/'), live: true, words: title }] : [], false);
   }
   /* ★★★ Stuart 12:52 THE RATE CHIP, top-right: the main live rate ("VDL2 153/min", "ADS-B 1,425/s"; a phone shows only
    *  the number and unit). ONE source: a static reading, not a button. SEVERAL (this radio, a PiAware feed …): the main

@@ -122,7 +122,7 @@ async function radioDatalink(p, url) {
   const WF = `(window.__vibeMapWf ? window.__vibeMapWf() : null)`;
   try {
     ok(await radioDatalink(p, url), 'the DATALINK map is up');
-    ok(await p.until(`/msg\\/min/.test(${V}?.querySelector('.trkTop .rate')?.textContent || '')`, 30000), 'the datalink report came');
+    ok(await p.until(`/\\d\\/(min|s)$/.test(${V}?.querySelector('.trkTop .rate')?.textContent || '')`, 30000), 'the datalink report came');
     for (const [w, h] of (process.env.LS_SIZES ? process.env.LS_SIZES.split(',').map((x) => x.split('x').map(Number)) : [[932, 370], [932, 430], [852, 340], [667, 320]])) {
       const tag = `${w}×${h}`;
       await p.size(w, h, true); await sleep(1800);
