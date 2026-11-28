@@ -419,6 +419,7 @@ private:
     int chanBins_ = 0, centreBin_ = 0;
     std::vector<cf32> chanOut_;
     Channelizer::ExtractCtx ectx_;   ///< ★★★ beta98 the Shared view's own scratch, CAUSAL (see ExtractCtx::causal)
+    bool sharedResid_ = false;       ///< ★★★ beta98 the view centre is off the bank's bin grid: nco_ mixes the residual out
 };
 
 // ── Rational resampler (real/mono) ───────────────────────────────────────--

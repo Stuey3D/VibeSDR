@@ -119,6 +119,15 @@ void ZoomSpectrum::configure(double offsetHz, double spanHz, double rateHz) {
         const double binHz = sampleRate_ / (double)kSharedFft;
         centreBin_ = (int)llround(offsetHz_ / binHz);
         chanBins_  = kSharedFft / decim_;
+        /* ★★★ beta98 THE RESIDUAL — THE VIEW CENTRE IS NOT A BIN CENTRE. extract() can only centre the channel on a whole bin of
+         *  the bank (244 Hz at 8 MS/s), so the view sat up to half a bank bin off where it was asked to be. At a wide view that
+         *  is a fraction of an output bin; at a 20 kHz view (19.5 Hz a bin) it drew every tone 2–3 bins low, deeper still worse,
+         *  and the shift pushed one edge of the view into the channel's roll-off (5 kHz: one edge 37 dB low). The listener
+         *  views always took the residual out (the shim's `resid`); this one never did. Mix it out of the channel, at the
+         *  channel's own rate — one complex multiply a sample, at the decimated rate. */
+        const double resid = offsetHz_ - (double)centreBin_ * binHz;
+        nco_.setFreq(resid / (sampleRate_ / (double)decim_));
+        sharedResid_ = std::fabs(resid) > 1e-9;
     }
 
     if (!sameShape) rebuild_();
@@ -271,6 +280,7 @@ void ZoomSpectrum::feed(const cf32* iq, int n,
         // ★★★ beta98 its own CAUSAL scratch: a strong signal just outside a deep view no longer smears across it (ExtractCtx::causal)
         ectx_.causal = true;
         const int got = chan_->extract(bins, centreBin_, chanBins_, chanOut_.data(), ectx_);
+        if (got > 0 && sharedResid_) nco_.mix(chanOut_.data(), chanOut_.data(), got);   // ★ beta98 the residual (configure)
         if (got > 0) push_(chanOut_.data(), got, onFrame);
     });
 }
