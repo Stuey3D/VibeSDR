@@ -56,6 +56,8 @@ export interface Target {
   getRaw?(): number | string | undefined;
   /** Extra words the learn card's search matches ('noise reduction' for NR). */
   keywords?: string;
+  /** Never offered in the lists (a macro-only target: the dial's frequency) — get() still finds it. */
+  hidden?: boolean;
 }
 
 export type Provider = () => Target[];
@@ -107,7 +109,7 @@ export class TargetRegistry {
 
   /** Every available target, in category then label order. */
   list(): Target[] {
-    return [...this.all().values()].filter(isAvailable)
+    return [...this.all().values()].filter((t) => !t.hidden && isAvailable(t))
       .sort((a, b) => catRank(a.category) - catRank(b.category) || a.category.localeCompare(b.category) || a.label.localeCompare(b.label));
   }
   /** The learn card's search: every word must match the label, category, id or keywords. */

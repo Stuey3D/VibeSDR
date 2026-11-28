@@ -203,7 +203,7 @@ export class CtlEngine {
   /** Axes with a rule on this device (the pad's stick-rotate jog then leaves them alone). */
   boundAxes(dev: string): Set<number> {
     const s = new Set<number>();
-    for (const b of this.store.devices[dev]?.bindings ?? []) for (const i of axesOf(b.src) ?? []) s.add(i);
+    for (const b of this.store.devices[dev]?.bindings ?? []) for (const i of axesOf(b.src) ?? []) if (i !== undefined) s.add(i);
     return s;
   }
 
@@ -216,7 +216,7 @@ export class CtlEngine {
       const m = parseMidi(r.midi);
       if (!m || m.type === 'sysex') return false;
       const src = midiKey(m)!;
-      if (m.type !== 'note' || m.on) this.inventory.note(r.dev, src, m.type, 'value' in m ? m.value : m.type === 'note' ? m.vel : 1, now);
+      if (m.type !== 'note' || m.on) this.inventory.note(r.dev, src, m.type, m.type === 'cc' || m.type === 'pb' || m.type === 'at' ? m.value : m.type === 'note' ? m.vel : 1, now);
       if (this.capture) { this.capture({ dev: r.dev, src, kind: 'midi', msg: m, t: now }); return true; }
       return this.run(r.dev, src, (b) => this.midiEvent(m, b, src), now);
     }

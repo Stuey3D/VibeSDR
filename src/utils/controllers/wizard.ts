@@ -425,10 +425,10 @@ export function groupActions(list: Action[]): [string, Action[]][] {
 // ── IF … THEN … WHEN … ─────────────────────────────────────────────────────────────────────────────────────────────
 
 /** The control's part: "IF Fader CC 3 moves up", "IF Button 5 is pressed", "IF Slider CC 7 moves". */
-export function triggerText(b: Binding, type?: CtlType): string {
+export function triggerText(b: Binding, type?: CtlType, nameOf?: (b: Binding) => string | undefined): string {
   const k = b.src.split(':')[0];
   const ty: CtlType = type ?? typeOfBinding(b);
-  const name = b.name ?? controlName(b.src, ty, b.src2);
+  const name = b.name ?? nameOf?.(b) ?? controlName(b.src, ty, b.src2);
   if (b.enc === 'pulse') return `IF ${name} sends`;
   if (ty === 'updown') return `IF ${name} turns`;
   if (k === 'btn' || k === 'key' || k === 'note' || k === 'pc' || b.enc === 'button') return `IF ${name} is pressed`;
@@ -482,8 +482,8 @@ export function whenText(when: string | undefined, layer?: number): string {
 }
 
 /** ★ The whole rule, as the list shows it. */
-export function ruleText(b: Binding, reg: TargetRegistry): string {
-  return `${triggerText(b)} THEN ${actionText(b, reg.known(b.target))}${whenText(b.when, b.layer)}`;
+export function ruleText(b: Binding, reg: TargetRegistry, nameOf?: (b: Binding) => string | undefined): string {
+  return `${triggerText(b, undefined, nameOf)} THEN ${actionText(b, reg.known(b.target))}${whenText(b.when, b.layer)}`;
 }
 
 export function typeOfBinding(b: Binding): CtlType {
@@ -539,13 +539,16 @@ export class Inventory {
     let row = list.find((r) => r.src === src || r.src2 === src);
     const type: CtlType = kind === 'note' || kind === 'pc' || kind === 'button' ? 'button'
       : kind === 'axis' ? 'axis' : kind === 'pb' || kind === 'at' ? 'slider' : ccType(h);
+    // ★ a CC's encoding goes with its row — a suggested layout or a tapped row must read it the same way
+    const enc = kind === 'cc' ? (type === 'slider' ? 'abs' : guessEncoding(h)) : kind === 'pb' || kind === 'at' ? 'abs' : undefined;
     if (!row) {
       row = { src, type };
+      if (enc) row.enc = enc;
       list.push(row);
       this.pairUp(dev, row);
       this.changed();
-    } else if (!row.src2 && row.type !== type && kind === 'cc' && h.length >= 3 && !row.name) {
-      row.type = type; this.pairUp(dev, row); this.changed();
+    } else if (!row.src2 && kind === 'cc' && h.length >= 3 && !row.name && (row.type !== type || row.enc !== enc)) {
+      row.type = type; if (enc) row.enc = enc; this.pairUp(dev, row); this.changed();
     }
     return row;
   }
@@ -587,6 +590,7 @@ export class Inventory {
     if (!mate) return;
     const [a, b] = +mate.src.split(':')[2] < +m[3] ? [mate, row] : [row, mate];
     a.src2 = b.src;
+    a.enc = 'incdec';
     p.controls = list.filter((r) => r !== b);
   }
 }
@@ -614,7 +618,10 @@ export const QUICK_TARGETS = ['tune', 'tune:coarse', 'zoom', 'audio:volume', 'au
 
 export function quickActions(d: Detected, reg: TargetRegistry): Action[] {
   const ts = QUICK_TARGETS.map((id) => reg.get(id)).filter((t): t is Target => !!t);
-  return actionsFor(d, ts);
+  // ★ SHORT: the plain up / down, next / previous, on / off of each — every mode by name, "toggle full / off", "while
+  //   held" and the rest are one tap away under MORE…
+  return actionsFor(d, ts).filter((a) => !(a.mode === 'set' && a.option !== undefined) && a.mode !== 'momentary'
+    && !(a.mode === 'toggle' && a.value !== undefined) && !(a.mode === 'set' && a.value !== undefined));
 }
 
 /**

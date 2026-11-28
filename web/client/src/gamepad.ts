@@ -460,6 +460,19 @@ function listEdge(dir: Dir, cur: HTMLElement | null, list: HTMLElement[]): HTMLE
   return null;
 }
 
+/** ★★ beta98 CONTROLLERS (controllers.ts): learnt rules on a pad's buttons / axes or a key OVERRIDE this scheme for that
+ *  device only — and while the learn wizard listens, nothing here acts at all. */
+export interface PadExtension {
+  frame(id: string, down: boolean[], axes: readonly number[], now: number): { all: boolean; owned: Set<number>; axes: Set<number> };
+  key(e: KeyboardEvent): boolean;
+}
+let padExt: PadExtension | null = null;
+export function setPadExtension(x: PadExtension | null) { padExt = x; }
+/** The D-pad / enter / back actions for a controller rule (a MIDI button bound to "Highlight up"). */
+export function padAct(a: KeyAction) { act(a); }
+/** A MIDI / HID controller is driving: the same "driven" state a pad sets (the tune and zoom keys tuck away). */
+export function noteControllerDrive() { setDriven('pad'); mouseTravel = 0; }
+
 /** One action, from whichever device. */
 function act(a: KeyAction) {
   const d = keyDir(a);
@@ -482,6 +495,8 @@ function typingIn(t: EventTarget | null): t is HTMLElement {
 }
 
 function onKey(e: KeyboardEvent) {
+  // ★★ beta98: a learnt key (or the learn wizard listening) is the controller layer's, not this scheme's
+  if (padExt?.key(e)) { e.preventDefault(); setDriven('keyboard'); mouseTravel = 0; return; }
   if (capture) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const a = e.key === 'PageUp' ? 'zoomIn' : e.key === 'PageDown' ? 'zoomOut' : keyAction(e.key, { ctrl: false, meta: false, alt: false });
@@ -595,9 +610,14 @@ function poll() {
     lastSticks.set(gp.index, sticks);
     if (rising.some(Boolean) || sticks.some((v, i) => v && !sWas[i])) { notePadInput(); setDriven('pad'); mouseTravel = 0; }
     if (rising.some(Boolean)) { try { hooks?.activate?.(); } catch { /* never blocks the press */ } }
+    // ★★ beta98 CONTROLLERS: learnt buttons / axes are the controller layer's; while it learns, nothing below acts
+    let ext: ReturnType<PadExtension['frame']> | null = null;
+    try { ext = padExt?.frame(gp.id, down, gp.axes, performance.now()) ?? null; } catch { ext = null; }
+    if (ext?.all) continue;
     // ★★ A PAD PRESS WHILE A TEXT BOX HAS THE CURSOR (kbHandover: system / in place + pad).
     if (rising.some(Boolean) && padWhileTyping(rising[prof === 'buttons' ? B_L1 : B_EAST])) suppressHeld();
     const btn = (i: number) => {
+      if (ext?.owned.has(i)) return false;
       const k = id + i;
       if (suppressed.has(k)) { if (!down[i]) suppressed.delete(k); return false; }
       return down[i];
@@ -635,9 +655,11 @@ function poll() {
       press(id + 'swapab', btn(B_NORTH), () => hooks?.swapVfo?.(), false);   // ★★ V12 VFO A/B — △
       // ★ With the time, so the jog's rate follows the stick's speed — slow to land, fast to cross (gamepadNav Jog).
       const now = performance.now();
-      const t = tuneJog.feed(gp.axes[0] ?? 0, gp.axes[1] ?? 0, now);
+      // ★ an axis learnt in the Controllers card is that rule's, not the stick-rotate jog's
+      const ax = ext?.axes;
+      const t = ax && (ax.has(0) || ax.has(1)) ? 0 : tuneJog.feed(gp.axes[0] ?? 0, gp.axes[1] ?? 0, now);
       for (let k = 0; k < Math.abs(t); k++) hooks?.tune(t > 0 ? 1 : -1);
-      const z = zoomJog.feed(gp.axes[2] ?? 0, gp.axes[3] ?? 0, now);
+      const z = ax && (ax.has(2) || ax.has(3)) ? 0 : zoomJog.feed(gp.axes[2] ?? 0, gp.axes[3] ?? 0, now);
       for (let k = 0; k < Math.abs(z); k++) hooks?.zoom(z > 0 ? 1 : -1);
     }
   }
