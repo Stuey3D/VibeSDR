@@ -33,6 +33,8 @@ import DecoderImageCanvas, { type DecoderImageHandle } from './DecoderImageCanva
 import { useLrptOutline, nextLrptPickNow } from '../services/lrptOutlineLive';   // ★ V12 METEOR LRPT's MAP OUTLINE switch (+ beta96 the channel key)
 import { outlineKeyLabel, outlineKeyA11y } from '../utils/lrptOutline';
 import TlmCharts from './TlmCharts';
+import ConstellationCard from './ConstellationCard';   // ★★ beta98
+import { constellationFor } from '../services/constellation';
 import { tlmLivePass, tlmLoadPasses, type TlmPass } from '../utils/tlmCharts';
 import { scrollLane } from '../constants/popupTokens';
 import SkyPlotView from './SkyPlotView';   // ★★ 2026-11-24 the ORBCOMM sky plot
@@ -167,6 +169,8 @@ export interface SatellitePanelProps {
   onXpdrListen?: (row: XpdrRow) => void;
   /** ★★★ beta97 SKIM FT8/FT4: the finder's digital-mode skimmer on / off (services/xpdr.ts xpdrSkimMsg) */
   onXpdrSkim?: (on: boolean) => void;
+  /** ★★ beta98 THE CONSTELLATION CARD (ConstellationCard.tsx): its frames on / off ({"type":"constellation"}). Absent = no card. */
+  onConstellation?: (on: boolean) => void;
   orbMax?: number;
   onOrbMax?: (k: number) => void;
   /** ★★ beta94 SHOW (Stuart 11-25): which satellites' passes the list shows (null = All) and its change — the screen keeps it
@@ -716,6 +720,10 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                     </View>}
                   </>}
                 </View>
+              )}
+              {/* ★★ beta98 THE CONSTELLATION CARD — a PSK satellite decoder's points and lights; frames only while it is shown */}
+              {confirmed && !!p.onConstellation && constellationFor(p.picked?.decoder) && (
+                <ConstellationCard visible={showA && !minimised} onWant={p.onConstellation} big={big} />
               )}
               {/* ★★★ beta94 THE TRANSPONDER FINDER (Stuart 11-24): every signal found — voices first while on air, each with
                    LISTEN (VFO A snaps there and follows the person), every CW row with what it decoded (the beacon one of

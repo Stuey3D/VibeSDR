@@ -12,6 +12,9 @@ import { portLabel, portNamesFrom } from '../../../src/utils/antennaPortNames';
 import { landingMarkupHtml } from '../../../src/utils/landingMarkup';
 import { meshSortParse, meshSortOffered, MESH_SORT_KEY, type MeshSort } from '../../../src/utils/meshRoute';   // ★★ beta96 the NODES list's order
 // ★ V12 METEOR LRPT's MAP OUTLINE (the rule: src/utils/lrptOutline.ts; the drawing: lrptOutlineDom.ts)
+import { ConstellationCard } from './constellationCard';   // ★★ beta98
+import { passRecordHide, passRecordSetup } from './passRecordDom';   // ★★ beta98 the pass record in the gallery viewer
+import { constellationFor } from '../../../src/services/constellation';
 import { parseOutline, parseLiveOutline, outlineOfItem, isOutlineItem, outlineKeyLabel, outlineKeyA11y, outlineWhyLine, outlineDownloadUrl, type Outline } from '../../../src/utils/lrptOutline';
 import { drawOutline, outlineOn, setOutlineOn } from './lrptOutlineDom';
 // ★★★ beta96 METEOR LRPT's live preview: gaps squashed to short bands, FIT / FOLLOW in the SATELLITE box (shared with the app)
@@ -12055,6 +12058,23 @@ function satMarkerOffset(): number {
 }
 let satCap: { ok: boolean; why: string } | null = null;
 let satPanel: SatPanel | null = null;
+/* ★★ beta98 THE CONSTELLATION CARD (constellationCard.ts, docs/v12/CONSTELLATION.md): the SATELLITE box has one (a pick's
+ *  decoder); the decoder box has the other, for a METEOR / FUNcube / ORBCOMM decoder started by hand — shown only while the
+ *  SATELLITE box is not already showing one. The server is asked for frames while EITHER is open and on screen. */
+let cstSatWant = false, cstDecWant = false, cstSent = false;
+function cstPush() { const w = cstSatWant || cstDecWant; if (w !== cstSent) { cstSent = w; decoders?.constellation(w); } }
+let decCst: ConstellationCard | null = null;
+function decCstSync() {
+  if (!decCst) {
+    const wrap = document.getElementById('decImgWrap');
+    if (!wrap) return;
+    ConstellationCard.ensureCss();
+    decCst = new ConstellationCard((on) => { cstDecWant = on; cstPush(); }, 'btn');
+    wrap.before(decCst.el);
+  }
+  decCst.setShown(document.getElementById('decBox')?.classList.contains('open') === true && constellationFor(activeDec) && !satPanel?.cst.visible);
+}
+window.setInterval(decCstSync, 1000);   // ★ cheap: a class test and a compare; the card does nothing until shown
 /** ★ SATELLITE has the receiver — safe to call from code above this declaration, even during start-up (the VTS). */
 function satActiveSafe(): boolean { try { return !!satPanel?.active; } catch { return false; } }
 function satReadCap(j: any) {
@@ -12100,6 +12120,8 @@ function satPanelGet(): SatPanel | null {
       },
       // ★★★ beta97 SKIM: the finder's FT8 / FT4 skimmer on or off (decoders/sat_skim.h)
       xpdrSkim: (on) => { decoders?.xpdrSkim(on); },
+      // ★★ beta98 THE CONSTELLATION CARD: its frames while it is open and on screen (constellationCard.ts)
+      constellation: (on) => { cstSatWant = on; cstPush(); },
       // ★★ 2026-11-24 ORBCOMM: CARRIERS AUTO / 1–6 re-attaches with "max_carriers"; the sky plot of THIS radio (its /r/<id>)
       orbMax: (k) => {
         satOrbMax = k;
@@ -16634,6 +16656,7 @@ function initDecoders(host: string, auth: AuthState) {
       satPanel?.xpdr(d);
       if (wf) wf.orbOverlay = xpdrOverlayFrom(satPanel?.xpdrNow());
     },
+    onConstellation: (buf) => { satPanel?.cst.frame(buf); decCst?.frame(buf); },   // ★★ beta98 the constellation card(s)
     onOrbcomm: (type, d) => {
       if (satDec !== 'orbcomm' || activeDec !== 'orbcomm') return;
       satPanel?.orbcomm(type, d);
@@ -17607,7 +17630,8 @@ function decWhyPaint() {
 }
 
 function syncDecButtons() {
-  decStep('silentDecoderSync', silentDecoderSync);   // ★★ APRS and METEOR LRPT are silent decoders
+  decStep('silentDecoderSync', silentDecoderSync);
+  decStep('decCstSync', decCstSync);   // ★★ beta98 the constellation card follows the decoder   // ★★ APRS and METEOR LRPT are silent decoders
   decStep('syncCwPlain', syncCwPlain);         // ★ V12 the CW box's PLAIN key follows the decoder (CW only)
   decStep('decWhyPaint', decWhyPaint);
   decStep('keys lit', () => {
@@ -21837,6 +21861,7 @@ function renderGalleryPager(pages: number) {
 }
 /** ★ BACK: the list as it was — same page, same scroll, the row that was opened focused — no reload. */
 function galleryBack() {
+  passRecordHide();   // ★★ beta98 the pass record goes with BACK
   if (!$('galList').childElementCount) { void renderGallery(); return; }
   $('galView').hidden = true; $('galList').hidden = false; $('galFilter').hidden = false;
   galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24 the sky plot view goes with BACK
@@ -21859,6 +21884,8 @@ async function openGalleryItem(it: GalleryItem) {
   // ★ A chart or a picture is shown as itself; the browser fetches it (same origin, the same read auth).
   const img = $('galImg') as HTMLImageElement;
   galOutlineSetup(it, url);
+  // ★★ beta98 the pass record (a METEOR pass's signal timeline + constellation snapshots), when the item names one
+  passRecordSetup(it as { hl?: unknown }, (n) => fetch(galUrl(`/vibeserver/gallery/file/${encodeURIComponent(n)}`), { cache: 'no-store' }).then((r) => (r.ok ? r.text() : null)));
   galQualSetup(null, null);
   if (/\.(png|jpg)$/i.test(it.f)) {   // ★ V12 balloons: SSDV pictures are JPEGs
     galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24

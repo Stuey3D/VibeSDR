@@ -1123,6 +1123,10 @@ if npx tsx scripts/test_sat_tune.ts; then pass=$((pass+1)); else fail=$((fail+1)
 # ★ V12 METEOR LRPT's MAP OUTLINE, the clients' rule (src/utils/lrptOutline.ts): OFF by default, the switch remembered, the
 #   outline parsed defensively, "geo" / "gw", outline items never listed, DOWNLOAD following the switch.
 if npx tsx scripts/test_lrpt_outline.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ beta98 THE CONSTELLATION CARD, the clients' half (src/services/constellation.ts, shared by the web card and the app's):
+#    the server's own frames and pass records (test/fixtures/constellation, from test-constellation --write-fixtures) — four
+#    clusters vs a smear, the lights by the server's names, the words, the plan, the pass record, hostile input refused.
+if npx tsx scripts/test_constellation_app.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 2026-11-24 ORBCOMM + THE SKY PLOT, the clients' half (src/services/orbcomm.ts, src/utils/skyPlot.ts): orbcomm_status /
 #    orbcomm_pkt parsed defensively, subscriber messages shown as "not decoded" with raw bytes only, the dome's geometry and the
 #    server's SNR ramp, skyplot.json with radio ids and grey dots, an ORBCOMM pick's decoder and listening mode

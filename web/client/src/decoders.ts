@@ -81,7 +81,8 @@
  * frames can only be parsed against the decoder currently attached. Never sniff.
  */
 
-import { xpdrSkimMsg } from '../../../src/services/xpdr';   // ★★★ beta97 the satellite skimmer's SKIM switch
+import { xpdrSkimMsg } from '../../../src/services/xpdr';
+import { CONSTELLATION_OP, constellationMsg } from '../../../src/services/constellation';   // ★★ beta98   // ★★★ beta97 the satellite skimmer's SKIM switch
 import { parseSpotVia } from '../../../src/services/satTune';   // ★★★ beta97 spots via a satellite
 import { withAuth, type AuthState } from './auth';
 import { wsBase } from './origin';
@@ -190,6 +191,8 @@ export interface DecoderCallbacks {
    *  SSDV picture as it grows (src/services/balloons.ts). */
   onBalloon?: (data: unknown) => void;
   onBalloonPicture?: (buf: ArrayBuffer) => void;
+  /** ★★ beta98 THE CONSTELLATION CARD's frames (op 0xC5, src/services/constellation.ts) — only ever sent after constellation(true) */
+  onConstellation?: (buf: ArrayBuffer) => void;
   /** ★ V12 NCDXF beacons: the grid and the last slot, every 10 s (src/services/ncdxf.ts). */
   onNcdxf?: (data: unknown) => void;
   /** ★ V12 DTMF + 5-tone: the status (amateur or not here, what runs) on attach and when the dial changes band (src/services/tones.ts). */
@@ -420,6 +423,14 @@ export class DecoderClient {
     if (this.mode !== 'xpdr') return;
     this._send(xpdrSkimMsg(on));
   }
+  /** ★★ beta98 THE CONSTELLATION CARD is open (on) or not: the server sends its frames to THIS socket only while on. Kept,
+   *  so a reconnect or a new attach asks again (the server forgets a socket that went). */
+  constellation(on: boolean) {
+    if (on === this.constOn) return;
+    this.constOn = on;
+    this._send({ ...constellationMsg(on), ...(this.decVfo === 'B' ? { vfo: 'B' } : {}) });
+  }
+  private constOn = false;
   private _send(o: Record<string, unknown>) {
     const ws = this.ws;
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(o));
@@ -498,6 +509,8 @@ export class DecoderClient {
   }
 
   private _handleMessage(msg: any) {
+    // ★★ beta98 a (re)attached decoder: the card's ask again — a reconnected socket is a new subscriber to the server
+    if (msg.type === 'audio_extension_attached' && this.constOn) this._send({ ...constellationMsg(true), ...(this.decVfo === 'B' ? { vfo: 'B' } : {}) });
     if (msg.type === 'decoder_refused') {
       // ★★ FORGET WHAT WAS REFUSED, so a reconnect does not ask again and again: the onopen handler
       //    re-asserts `mode` and `spotsOn`, which is exactly right for a decoder that was RUNNING and
@@ -702,6 +715,8 @@ export class DecoderClient {
     if (buf.byteLength < 1) return;
     const dv = new DataView(buf);
     const op = dv.getUint8(0);
+    // ★★ beta98 the constellation card's frame — whatever decoder runs (only sent to a socket that asked)
+    if (op === CONSTELLATION_OP) { if (this.constOn) this.cb.onConstellation?.(buf); return; }
 
     // Frames are only meaningful against the attached decoder — 0x01 means
     // "text" for FSK, "greyscale line" for WEFAX and "RGB line" for SSTV.

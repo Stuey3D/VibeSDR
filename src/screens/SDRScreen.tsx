@@ -14,6 +14,7 @@
  *   └── AudioPlayer           (renderless; plays Opus stream)
  */
 
+import { constellationBus } from '../services/constellation';   // ★★ beta98 the constellation card's frames
 import { TEXT_FAMILIES, isTextFamily, textModeStatusText, type TextFamily, type TextMode } from '../services/textModes';   // ★ V12 MFSK / OLIVIA / THOR
 import { hellStatusText } from '../services/feldHell';   // ★ V12 FELD HELL
 import { hfdlStatusText, parseAvReport, type AvBand, type AvReport } from '../services/aviation';   // ★ V12 aviation
@@ -6704,6 +6705,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       onStatus: (s: string)  => { decStateText.current = s; if (!tuneHintText.current) queueDecoderStatus(s); },
       onSatTelemetry: (t) => { if (satDecRef.current) setSatTlm((prev) => satTelemetryMerge(prev, t)); },
       onOrbcomm: (m) => { if (satDecRef.current === 'orbcomm') setSatOrb((prev) => orbViewMerge(prev, m)); },
+      onConstellation: (f) => constellationBus.emit(f),   // ★★ beta98 straight to the card (never the screen's state)
       onXpdr: (st) => { if (satDecRef.current === 'xpdr') setSatXp(st); },   // ★★★ beta94 the transponder finder   // ★★ 2026-11-24 ORBCOMM   // ★★ SATELLITE-BEST 1.3 (fctlm; aprs T# / SONATE-2)
       onTuneHint: (audioHz: number) => {
         tuneHintText.current = tuneHintLabel(audioHz, String(client.current?.getStatus().mode ?? ''));
@@ -16940,6 +16942,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         <DecoderPanel
           /* ★★★ SATELLITE owns the decoder it follows: its box is the view, so the decoder box stays shut for it */
           activeDecoder={satOn && satDec && activeDecoder === satDecoderKey(satDec) ? null : activeDecoder}
+          onConstellation={(on) => { decoderClient.current?.constellation(on); }}   // ★★ beta98 a hand-started METEOR / FUNcube
           onNavtexMap={!IS_APPLE_TV && navAvail ? () => { markInteract(); navFromGallery.current = false; setNavMapOpen(true); } : null}
           tunedHz={status.frequency}
           receiverPos={serverPos ?? recvLoc}
@@ -17911,6 +17914,7 @@ export default function SDRScreen({ route, navigation }: Props) {
             decoderClient.current?.xpdrFollow(l.follow.id);
           }}
           onXpdrSkim={(on) => { markInteract(); decoderClient.current?.xpdrSkim(on); }}   // ★★★ beta97 SKIM FT8/FT4
+          onConstellation={(on) => { decoderClient.current?.constellation(on); }}   // ★★ beta98 the constellation card's frames
           orbMax={satOrbMax}
           onOrbMax={(k) => {   // ★★ 2026-11-24 the manual fallback under AUTO: re-attach with "max_carriers" (0 = AUTO)
             markInteract();

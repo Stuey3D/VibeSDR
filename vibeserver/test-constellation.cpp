@@ -414,7 +414,66 @@ static void s7() {
                 (8 + 256 * 2 + 420) * 4 / 1000.0, bytes * 4 / 1000.0);
 }
 
-int main() {
+/** `--write-clip FILE RATE CENTRE SIGHZ ESN0 SECONDS`: a METEOR LRPT (72k OQPSK + differential) capture as an RTL's u8 IQ
+ *  — for the web end-to-end (scripts/test-web-constellation.mjs: fake-rtl-tcp --hf FILE --hf-centre CENTRE). */
+static int writeClip(const char* path, double rate, double centre, double sigHz, double esn0, double seconds) {
+    const double periods = std::max(2.0, seconds / 1.232);
+    vibelrpt::tx::TxConfig t; t.sampleRate = rate; t.esn0Db = esn0; t.oqpsk = true; t.diff = true; t.carrierHz = sigHz - centre; t.seed = 11;
+    const auto iq = vibelrpt::tx::modulate(t, vibelrpt::tx::codeBits(t, vibelrpt::tx::buildVcdus(t, int(periods))), 0.2, 0.2);
+    FILE* f = std::fopen(path, "wb");
+    if (!f) return 2;
+    // the transmitter's noise is set by Es/N0 against a unit signal; the RTL's u8 wants ±1 → ±127: scale so peaks fit
+    float pk = 1e-6f; for (size_t i = 0; i < iq.size(); i += 97) pk = std::max(pk, std::fabs(iq[i]));
+    const float g = 0.5f / pk;
+    std::vector<uint8_t> out; out.reserve(1 << 20);
+    for (size_t i = 0; i < iq.size(); i++) {
+        out.push_back(uint8_t(std::max(0.0f, std::min(255.0f, std::round(127.5f + 127.0f * iq[i] * g)))));
+        if (out.size() >= (1 << 20)) { std::fwrite(out.data(), 1, out.size(), f); out.clear(); }
+    }
+    std::fwrite(out.data(), 1, out.size(), f);
+    std::fclose(f);
+    std::printf("wrote %s: %.1f s of LRPT at %.0f S/s, %.3f MHz (centre %.3f), Es/N0 %.1f dB\n", path, iq.size() / 2 / rate, rate, sigHz / 1e6, centre / 1e6, esn0);
+    return 0;
+}
+/** `--write-fixtures DIR`: real frames and pass records for the clients' tests (test/fixtures/constellation). */
+static int writeFixtures(const std::string& dir) {
+    auto put = [&](const std::string& name, const void* d, size_t n) {
+        FILE* f = std::fopen((dir + "/" + name).c_str(), "wb"); if (!f) return false;
+        std::fwrite(d, 1, n, f); std::fclose(f); return true;
+    };
+    const double rate = 150000;
+    auto bin = [&](const char* name, double esn0, uint32_t seed) {
+        std::vector<std::vector<uint8_t>> raw;
+        vibelrpt::Run::Opts o; o.mod = vibelrpt::ReceiverConfig::Oqpsk; o.diff = vibelrpt::ReceiverConfig::DiffOn;
+        o.constellationPoints = [] { return 256; };
+        o.constellation = [&](const uint8_t* d, size_t n) { raw.emplace_back(d, d + n); };
+        vibelrpt::Run run(std::move(o));
+        const auto x = lrptIq(rate, 16, esn0, seed);
+        for (size_t at = 0; at < x.size(); at += 7500) run.feedIq(x.data() + at, int(std::min<size_t>(7500, x.size() - at)), rate, 137.9e6);
+        // the frame with the strongest reading AND its sparkline (the one-a-second frame)
+        size_t best = 0; double bs = -1e9;
+        for (size_t k = 0; k < raw.size(); k++) { Frame f; if (!parseFrame(raw[k].data(), raw[k].size(), f)) continue;
+            const double s = jnum(f.json, "snr"); if (f.json.find("\"hist\"") != std::string::npos && std::isfinite(s) && s > bs) { bs = s; best = k; } }
+        return !raw.empty() && put(name, raw[best].data(), raw[best].size());
+    };
+    bool ok = bin("lrpt-good.bin", 12, 3) && bin("lrpt-poor.bin", -3, 4);
+    {   // a pass record with pictures, and one with none
+        LrptRun r(true); r.pts = 0; r.inRange = 1;
+        r.feed(noiseIq(rate, 6, 11), rate); r.feed(lrptIq(rate, 16, 12, 6), rate); r.feed(noiseIq(rate, 26, 12), rate);
+        r.inRange = 0; r.feed(noiseIq(rate, 8, 13), rate);
+        ok = ok && !r.records.empty() && put("pass-record.json", r.records[0].data(), r.records[0].size());
+        LrptRun q(true); q.pts = 0; q.inRange = 1;
+        q.feed(noiseIq(rate, 70, 21), rate); q.inRange = 0; q.feed(noiseIq(rate, 3, 22), rate);
+        ok = ok && !q.records.empty() && put("pass-record-nopicture.json", q.records[0].data(), q.records[0].size());
+    }
+    std::printf("%s fixtures in %s\n", ok ? "wrote" : "FAILED to write", dir.c_str());
+    return ok ? 0 : 1;
+}
+
+int main(int argc, char** argv) {
+    if (argc >= 8 && std::string(argv[1]) == "--write-clip")
+        return writeClip(argv[2], std::atof(argv[3]), std::atof(argv[4]), std::atof(argv[5]), std::atof(argv[6]), std::atof(argv[7]));
+    if (argc >= 3 && std::string(argv[1]) == "--write-fixtures") return writeFixtures(argv[2]);
     s1(); s2(); s3(); s4(); s5(); s6(); s7();
     std::printf("\ntest-constellation: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

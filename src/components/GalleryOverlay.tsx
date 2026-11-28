@@ -41,6 +41,8 @@ import { dscGalSummary, dscPinsFromGallery, DSC_GAL_WORDS } from '../services/sh
 import { digiGalCard, digiGalQuery, digiGalItemWindow, DIGI_GAL_KINDS } from '../utils/digiMapShared';
 // ★ V12 METEOR LRPT's MAP OUTLINE (src/utils/lrptOutline.ts — the web page's rule; the switch is lrptOutlineLive.ts's)
 import Svg, { Path as SvgPath, Text as SvgText } from 'react-native-svg';
+import PassRecordView from './PassRecordView';   // ★★ beta98 the pass record
+import { parsePassRecord, passRecordOfItem, type PassRecord } from '../services/constellation';
 import { parseOutline, outlineOfItem, isOutlineItem, outlineKeyLabel, outlineKeyA11y, outlineWhyLine, outlineDownloadUrl,
          outlineLabelSize, OUTLINE_INK, type Outline } from '../utils/lrptOutline';
 import { useLrptOutline } from '../services/lrptOutlineLive';   // ★ beta92 the DIGI MODES MAP row (the web's words)
@@ -307,6 +309,19 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
       .then((r) => (r.ok ? r.text() : null)).then((t) => { if (live && t) setOpenOutline(parseOutline(t)); }).catch(() => {});
     return () => { live = false; };
   }, [open, b, readAuth, openOl.geo]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /* ★★ beta98 THE PASS RECORD (services/constellation.ts): a METEOR pass's signal timeline + constellation snapshots, from
+   *  the record item its "hl" names — above the picture, or above the short report of a pass with no picture. */
+  const [passRec, setPassRec] = useState<PassRecord | null>(null);
+  const [recW, setRecW] = useState(0);
+  const openHl = open ? passRecordOfItem(open as { hl?: unknown }) : '';
+  useEffect(() => {
+    setPassRec(null);
+    if (!openHl) return;
+    let live = true;
+    fetch(withReadAuth(`${b}/vibeserver/gallery/file/${encodeURIComponent(openHl)}`, readAuth), { cache: 'no-store' } as any)
+      .then((r) => (r.ok ? r.text() : null)).then((t) => { if (live && t) setPassRec(parsePassRecord(t)); }).catch(() => {});
+    return () => { live = false; };
+  }, [openHl, b, readAuth]);   // eslint-disable-line react-hooks/exhaustive-deps
   const show = async (it: GalleryItem) => {
     setOpen(it); setText(''); setTextOk(false);
     if (isImage(it)) return;
@@ -410,6 +425,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                 </ScrollView>
               ) : isImage(open) ? (
                 <ScrollView style={{ flex: 1 }} contentContainerStyle={[scrollLane, { alignItems: 'center' }]} maximumZoomScale={4}>
+                  {!!passRec && <View style={{ alignSelf: 'stretch' }} onLayout={(e) => setRecW(e.nativeEvent.layout.width)}><PassRecordView rec={passRec} width={recW || 320} /></View>}
                   {!openOl.geo && !!openOl.why && <Text style={s.meta}>{outlineWhyLine(openOl.why)}</Text>}
                   <View style={[s.imageBox, openOutline && { aspectRatio: openOutline.w / openOutline.h }]}
                         onLayout={(e) => setImgW(e.nativeEvent.layout.width)}>
@@ -439,6 +455,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   )}
                   {/* ★★ beta96 a NAVTEX message: its quality bar and SNR timeline (the file's head says the figures in
                       words), and the strip down the left of the text — over the file as received, not a translation */}
+                  {!!passRec && <View onLayout={(e) => setRecW(e.nativeEvent.layout.width)}><PassRecordView rec={passRec} width={recW || 320} /></View>}
                   {open.k === 'navtex' && !!text && (
                     <NavtexQualityRow split={splitOfItem(open)} snr={snrOfItem(open)} color={pt.ink.textDim} words={false} />
                   )}

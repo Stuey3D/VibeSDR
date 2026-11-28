@@ -54,6 +54,8 @@ import { SAT_SCHED_CANCEL_WHAT, SAT_SCHED_FULL, SAT_SCHED_IDLE, SAT_SCHED_KEY, S
 import { SAT_SINGLE_ONLY, SAT_SINGLE_WHY, satHybridText, satSingleHead, satSingleLastText, satSinglePlanRows, satSingleSub,
          type SatHybridInfo, type SatSingle } from '../../../src/services/satSingle';
 import { parseXpdrStatus, xpdrAgo, xpdrFaded, xpdrFollowText, xpdrFreqText, xpdrHeardText, xpdrHint, xpdrListenable, xpdrListenLabel, xpdrRowsSorted, xpdrSkimLine, xpdrWhat, XPDR_SKIM_TITLE, type XpdrRow, type XpdrStatus } from '../../../src/services/xpdr';
+import { ConstellationCard } from './constellationCard';   // ★★ beta98 the constellation + decoder-health card
+import { constellationFor } from '../../../src/services/constellation';
 import { parseSkyPlotJson, skyCellsAddDots, skyModeOf, skyModesHtml, skyPlotMerge, skyPlotQuery, skyPlotSvg, skySceneFor, skySummaryFor, SKY_LEGEND, SKY_PLOT_WHAT, type SkyCells, type SkyDot, type SkyMode } from '../../../src/utils/skyPlot';
 
 export interface SatPanelDeps {
@@ -61,6 +63,8 @@ export interface SatPanelDeps {
   xpdrListen?: (row: XpdrRow) => void;
   /** ★★★ beta97 SKIM: the finder's FT8 / FT4 skimmer on / off ({"type":"xpdr_skim"}) */
   xpdrSkim?: (on: boolean) => void;
+  /** ★★ beta98 THE CONSTELLATION CARD wants its frames (on) or not — {"type":"constellation"} on the decoder socket */
+  constellation?: (on: boolean) => void;
   list: () => void;
   /** {"op":"pick"} (spectrum.ts satPick — false = the ask-before-tuning gate held it). */
   pick: (norad: number, tx: number, doppler: boolean) => boolean;
@@ -429,6 +433,14 @@ export class SatPanel {
   private oTxtKey = ''; private oSkyKey = ''; private oPkKey = '';
   /** ★★★ beta97 PASS PREVIEW — ▶ on a future pass plays it out on the globe and a sky plot (satPreviewWeb.ts) */
   readonly pv: PassPreviewView;
+  /** ★★ beta98 THE CONSTELLATION CARD (constellationCard.ts): shown while the box shows a PSK satellite decoder's area */
+  readonly cst: ConstellationCard;
+  private cstA = false;
+  /** Whether the card is on screen now: the box open and not minimised, the pick's decoder one that sends it, its area
+   *  shown (not VFO B's), no pass preview over it. Asked whenever any of those can change. */
+  private cstSync() {
+    this.cst.setShown(this.open && !this.min && this.cstA && !!this.picked && constellationFor(this.picked.decoder) && !this.pv.active);
+  }
 
   constructor(private deps: SatPanelDeps) {
     if (!document.getElementById('satPanelCss')) {
@@ -474,6 +486,10 @@ export class SatPanel {
     this.sVb = q('vb'); this.sCw = q('cw'); this.sBImg = q('bimg'); this.bCanvas = this.sBImg.querySelector('canvas') as HTMLCanvasElement;
     this.sOrb = q('orb');
     this.sXp = q('xp');
+    // ★★ beta98 THE CONSTELLATION CARD — under the decoder's own lines (telemetry / the picture), above ORBCOMM's panel
+    ConstellationCard.ensureCss();
+    this.cst = new ConstellationCard((on) => this.deps.constellation?.(on));
+    this.sTlm.after(this.cst.el);
     this.sWatch = q('watch'); this.sOnly = q('only');
     this.oTxt = this.sOrb.querySelector('[data-o="txt"]') as HTMLElement; this.oSky = this.sOrb.querySelector('[data-o="sky"]') as HTMLElement;
     this.oPk = this.sOrb.querySelector('[data-o="pk"]') as HTMLElement;
@@ -548,6 +564,7 @@ export class SatPanel {
     this.on = false;
     this.pv.stop(undefined, true);   // ★★★ beta97
     this.el.hidden = true;
+    this.cstA = false; this.cstSync();   // ★★ beta98 the card stops its frames with the box
     if (this.timer) { clearInterval(this.timer); this.timer = 0; }
     if (was) this.deps.drop();
     this.clearPick();
@@ -867,6 +884,7 @@ export class SatPanel {
 
   private setMin(on: boolean) {
     this.min = on; this.el.classList.toggle('min', on);
+    this.cstSync();   // ★★ beta98 minimised = no frames
     const b = this.sHead.querySelector('[data-act="min"]') as HTMLButtonElement;
     b.textContent = on ? '□' : '–'; b.title = on ? 'Restore' : 'Minimise'; b.setAttribute('aria-label', b.title);
     if (this.open) this.render();
@@ -1034,6 +1052,7 @@ export class SatPanel {
     const pend = this.pending ? this.list?.sats.find(s => s.norad === this.pending!.norad) : undefined;
     if (!t || !sat) {
       this.lend(false);
+      this.cstA = false; this.cstSync();   // ★★ beta98
       this.sBox.hidden = !pend;
       if (pend) {
         const pt = pend.tx[this.pending!.tx];
@@ -1120,6 +1139,7 @@ export class SatPanel {
     // ★★ 2026-11-24 ORBCOMM — its own panel
     this.paintOrb(showA && this.picked?.decoder === 'orbcomm');
     this.paintXpdr(showA && this.picked?.decoder === 'xpdr');   // ★★★ beta94
+    this.cstA = showA; this.cstSync();   // ★★ beta98 the constellation card
     // ★★ 1.9 the MAP key — a packet downlink, once a station with a position is heard (no dead key)
     this.sMap.hidden = !satMapOffered(t, this.deps.mapStations?.() ?? 0) || !this.deps.openMap;
     // ★★★ beta92 after A's area: B's line, and B's area when B's line is the one shown (A's parts are hidden then)
