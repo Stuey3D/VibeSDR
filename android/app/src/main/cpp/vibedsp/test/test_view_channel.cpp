@@ -12,8 +12,8 @@
 //     span outside came through as a skirt across the picture at −54…−58 dBc (shallow zoom: −70…−82). Fixed by making the
 //     VIEW's cut causal (ExtractCtx::causal) — a pure delay.
 //   • FLAT, PLACED: mid-bin tones at the centre and ±45 % of the span within 0.5 dB of each other (Direct 0.6: its own decimator),
-//     and the SHARED view drawing every tone exactly where the listener view does and within a bin of the Direct one (it drew
-//     2–3 bins low and a few dB uneven below 50 kHz until its residual was mixed out). The common crop offset is noted below.
+//     each on its EXACT bin on every path (the crop was rounding its start and group edges down: one bin right everywhere, two at
+//     a deep view's low edge; the SHARED view also drew 2–3 bins low until its residual was mixed out).
 //   cmake -S android/app/src/main/cpp/vibedsp/test -B build && cmake --build build --target vibedsp_view_channel_tests
 #include "vibedsp.h"
 #include <algorithm>
@@ -101,16 +101,13 @@ int main() {
             // ★★★ beta98 HARD at every zoom, every path (Stuart 11-28): within ±0.5 dB, on the exact bin. The SHARED view used to draw
             //     2–3 bins low and a few dB uneven below a 50 kHz view (the view centre's offset from the bank's bin grid was never
             //     mixed out — ZoomSpectrum::configure, the residual).
-            // ★★ THE ONE CROP, EVERY PATH: push_() crops a 4×-oversampled FFT to the span and peak-holds it down to 1024 bins, and
-            //    its integer start (lo = (fftN − keep)/2) and group edges put a mid-bin tone up to one output bin (two at a deep
-            //    view's low edge) right of the exact bin — the SAME on all three paths, the Direct one included, and the same as
-            //    on air today. Moving it would move every signal on every display (Stuart 11-28: nothing changes how signals are
-            //    displayed), so it is recorded here, not changed: the paths are held to EACH OTHER — the Shared view must draw
-            //    exactly where the listener view does and within a bin of the Direct one — and to ±0.5 dB.
+            // ★★★ beta98 EXACT, EVERY PATH (Stuart 11-28): a mid-bin tone peaks in ITS bin — the crop in push_() on the true grid
+            //     (it drew one bin right on every path, two at a deep view's low edge, until its start and group edges stopped
+            //     being rounded down). Flat within ±0.5 dB (Direct ±0.6: its own last decimator ripples +0.55 dB at ±45 %, unchanged).
             placed[p][si][0] = lo.second; placed[p][si][1] = c0.second; placed[p][si][2] = hi.second;
-            const double flatTol = path == DIRECT ? 0.6 : 0.5;   // ★ Direct's own last decimator ripples +0.55 dB at ±45 % (unchanged)
+            const double flatTol = path == DIRECT ? 0.6 : 0.5;
             check(std::fabs(lo.first - c0.first) <= flatTol && std::fabs(hi.first - c0.first) <= flatTol
-                  && std::abs(lo.second) <= 2 && std::abs(c0.second) <= 1 && std::abs(hi.second) <= 1, w);
+                  && lo.second == 0 && c0.second == 0 && hi.second == 0, w);
             // no leak
             auto rf = frame(path, viewC, span, { { viewC, 0.5f } });
             double ref = -1e9; for (float d : rf) ref = std::max(ref, (double)d);
@@ -126,13 +123,13 @@ int main() {
             check(worst < -70.0, w);
         }
     }
-    // ★★★ beta98 the SHARED view draws every tone exactly where the LISTENER view does, and within one bin of the DIRECT view
+    // ★★★ beta98 every path draws every tone in the same bin — the exact one
     std::printf("── the paths against each other ──\n");
     const double spans[5] = { 200000.0, 50000.0, 20000.0, 10000.0, 5000.0 };
     for (int si = 0; si < 5; ++si) {
         char w[200];
         bool same = true, near = true;
-        for (int t = 0; t < 3; ++t) { same = same && placed[SHARED][si][t] == placed[LISTENER][si][t]; near = near && std::abs(placed[SHARED][si][t] - placed[DIRECT][si][t]) <= 1; }
+        for (int t = 0; t < 3; ++t) { same = same && placed[SHARED][si][t] == placed[LISTENER][si][t]; near = near && placed[SHARED][si][t] == placed[DIRECT][si][t]; }
         std::snprintf(w, sizeof w, "span %6.1f kHz: Shared %+d/%+d/%+d = listener %+d/%+d/%+d, Direct %+d/%+d/%+d", spans[si] / 1e3,
                       placed[SHARED][si][0], placed[SHARED][si][1], placed[SHARED][si][2], placed[LISTENER][si][0], placed[LISTENER][si][1], placed[LISTENER][si][2],
                       placed[DIRECT][si][0], placed[DIRECT][si][1], placed[DIRECT][si][2]);

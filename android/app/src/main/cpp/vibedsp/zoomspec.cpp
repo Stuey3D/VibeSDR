@@ -197,15 +197,23 @@ void ZoomSpectrum::push_(const cf32* x, int n, const std::function<void(const fl
             //     decimation, so >= the request); the frame must cover EXACTLY reqSpanHz_ or the
             //     client's scale is wrong by the ratio between them, which reads as the spectrum
             //     drifting sideways the further you zoom in.
-            int keep = (int)llround((double)fftN_ * (reqSpanHz_ / spanHz_));
-            if (keep > fftN_) keep = fftN_;
-            if (keep < bins_) keep = bins_;          // never stretch: downsample only
-            const int lo = (fftN_ - keep) / 2;
+            double keepF = (double)fftN_ * (reqSpanHz_ / spanHz_);
+            if (keepF > (double)fftN_) keepF = (double)fftN_;
+            if (keepF < (double)bins_) keepF = (double)bins_;   // never stretch: downsample only
+            /* ★★★ beta98 THE CROP ON THE TRUE GRID (Stuart 11-28: "it's a real error"). Output bin o shows −span/2 + o·span/bins …
+             *  +(o+1)·span/bins; FFT bin j (DC at fftN/2) is centred at (j − fftN/2)·rawSpan/fftN. Bin o must peak-hold exactly
+             *  the FFT bins whose CENTRES fall in its interval. The old crop rounded the width to whole FFT bins, then truncated
+             *  the start (lo = (fftN − keep)/2) and every group edge (o·keep/bins) down — so a tone in the middle of bin o was
+             *  drawn in bin o+1 on every path (Direct included), and up to two right at a deep view's low edge. Fractional width
+             *  and start; each group starts at the first FFT bin whose centre is at or past its lower edge. Same FFT, same
+             *  peak-hold, same count of FFT bins per output bin on average: sharpness, flatness and cost are unchanged. */
+            const double x0 = (double)fftN_ / 2.0 - keepF / 2.0, g = keepF / (double)bins_;
             // Peak-hold down to the output width — the same rule the wide path uses, so a narrow
             // carrier cannot fall between two output bins and vanish.
             for (int o = 0; o < bins_; ++o) {
-                const int a = lo + (int)((long long)o * keep / bins_);
-                int b       = lo + (int)((long long)(o + 1) * keep / bins_);
+                int a = (int)std::ceil(x0 + (double)o * g - 1e-9);
+                int b = (int)std::ceil(x0 + (double)(o + 1) * g - 1e-9);
+                if (a < 0) a = 0;
                 if (b <= a) b = a + 1;
                 float best = -1e30f;
                 for (int k = a; k < b && k < fftN_; ++k) if (db_[k] > best) best = db_[k];
