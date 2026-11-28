@@ -8,6 +8,16 @@ how many cards can be open follows the window; a phone shows one at a time.
 
 ## RESUME HERE
 
+- ★ beta98 OPEN (11-28, after the beta97 release run):
+  - test-web-shipping-map: Humber's near-gale arrow is not drawn after ONE zoom step (the zoom now steps 3.87 → 4.87 —
+    a zoom-key press pauses AUTO since 7898615eb). LEAD: with the LIST card over part of the map AUTO frames the UK tighter,
+    so the step lands where the arrow yields to a name / the declutter — check the arrow's yield rules (tracklayer
+    vtl-yhid / vtl-clhid / vtl-zhid) at that zoom, and whether the test's one step is still the right step.
+  - test-web-avmap: at 390 px the aircraft card stays under the zoom keys (card 99–382 × 120–496, zoom keys 346–390 ×
+    170–244). The clamp (adsblayer.js cardClear, now moving the card by its offset) does not take effect there — the
+    WIP branch b98-avmap-clamp (re-run on every moveend) did not fix it either; check whether cardClear runs at all for a
+    LIST-row choice (the popup may be made by another path than select()).
+
 - Branch `b96-mapcards` (off v12-experimental 567de0bd4) + b96-rangefeed's 62d82dcc7 and f7838c6cf cherry-picked (the
   viewer's receiver position, RINGS / FIT / RANGE enable rules, the range outline shape). Rebase onto b96-rangefeed /
   b96-asklock / b96-feedtest when they merge: the only shared lines are main.ts `adsbChromeMount` / `openAirSeaViewer`,
