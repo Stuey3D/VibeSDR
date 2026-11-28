@@ -64,7 +64,7 @@ try {
              after: prev && prev.querySelector(".grpHead").textContent, before: next && next.querySelector(".grpHead").textContent,
              ids: ["galleryMb", "galleryDisk", "galleryPublic", "gallerySaveLive"].every(i => document.getElementById(i) && document.getElementById(i).closest("#galleryCard")),
              sum: document.querySelector("#galleryCard .secSum").textContent }; })()`);
-  ok(!!g && g.head === 'Decoders' && g.shown && g.cards.join() === 'Decoders at once,Gallery storage', `a DECODERS heading over "Decoders at once" and "Gallery storage" (${g && g.cards.join()})`);
+  ok(!!g && g.head === 'Decoders' && g.shown && g.cards.join() === 'Decoders at once,Background decoding priority,Gallery storage', `a DECODERS heading over "Decoders at once", the CPU priority (b97-cpu-budget) and "Gallery storage" (${g && g.cards.join()})`);
   ok(!!g && g.after === 'Sharing & maps' && g.before === 'For listeners', `…between SHARING & MAPS and FOR LISTENERS (${g && g.after} → ${g && g.before})`);
   ok(!!g && g.ids, 'the size, the free space, "Everyone may see the gallery" and "Keep listeners\' decodes" are in it');
   ok(!!g && /^100 MB/.test(g.sum) && /everyone sees it/.test(g.sum), `its header says the size and who sees it ("${g && g.sum}")`);
