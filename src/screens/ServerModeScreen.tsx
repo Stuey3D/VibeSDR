@@ -3703,6 +3703,40 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               80m is 3.5–3.8 MHz in Region 1 but 3.5–4.0 in Region 2.
             </Text>
   </>);
+  /* ★★★ beta98 its own section in NETWORKING, after the proxy (it sat inside "Behind a reverse proxy") — server-wide, and it
+   *  leans on the proxy naming real addresses (Stuart 11-28). The Setup page's same move. */
+  const secBody_connections = (<>
+            {/* ★★★ SEVERAL RADIOS FROM ONE ADDRESS. Alongside the proxy setting because they are
+                the same subject — what the server takes an ADDRESS to mean — and an owner thinking
+                about one is thinking about the other.
+                ★★ Default REFUSE, which is what a public receiver needs: a single visitor once
+                   took BOTH radios of one by opening a tab on each. But it is also what makes a
+                   phone and its watch look like one greedy visitor, since they leave by the same
+                   address (GitHub #21), and on a SHARED receiver it is the difference between a
+                   household being one listener and being three — which is why the switch exists
+                   rather than the rule simply being hard-wired.
+                ★ Wired through VibeServerBoot like every other server setting, so it survives a
+                  restart and a crash-restore by construction. */}
+            <View style={[styles.rowBetween, { marginTop: 14 }]}>
+              <Text style={[styles.value, { color: C.text, fontFamily: F, flex: 1, paddingRight: 12 }]}>
+                Allow several connections from one browser
+              </Text>
+              <Switch value={!oneRadioPerIp}
+                onValueChange={(v) => { setOneRadioPerIp(!v);
+                                        AsyncStorage.setItem(K.oneRadioPerIp, !v ? '1' : '0'); }}
+                trackColor={{ false: C.trackOff, true: C.trackOn }} thumbColor={C.thumb} />
+            </View>
+            <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 6 }]}>
+              {oneRadioPerIp
+                ? 'Off — a second tab from a browser that is already listening is refused, and told '
+                  + 'so. Counted per browser, not per address, so a household or a mobile network '
+                  + 'sharing one address still gets in. Right for a public receiver: one person cannot '
+                  + 'open a tab per slot.'
+                : 'On — one browser may hold several connections at once (several tabs, several '
+                  + 'VFOs). Unwise on a public receiver, where one person could occupy every slot you '
+                  + 'have.'}
+            </Text>
+  </>);
   const secBody_proxy = (<>
             {/* ★★★ NOT AN ADVANCED SETTING. This lived under Advanced, but a SIMPLE server put on
                 the internet through a tunnel needs it just as much — and without it every visitor
@@ -3739,36 +3773,6 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               </Text>
             ) : null}
 
-            {/* ★★★ SEVERAL RADIOS FROM ONE ADDRESS. Alongside the proxy setting because they are
-                the same subject — what the server takes an ADDRESS to mean — and an owner thinking
-                about one is thinking about the other.
-                ★★ Default REFUSE, which is what a public receiver needs: a single visitor once
-                   took BOTH radios of one by opening a tab on each. But it is also what makes a
-                   phone and its watch look like one greedy visitor, since they leave by the same
-                   address (GitHub #21), and on a SHARED receiver it is the difference between a
-                   household being one listener and being three — which is why the switch exists
-                   rather than the rule simply being hard-wired.
-                ★ Wired through VibeServerBoot like every other server setting, so it survives a
-                  restart and a crash-restore by construction. */}
-            <View style={[styles.rowBetween, { marginTop: 14 }]}>
-              <Text style={[styles.value, { color: C.text, fontFamily: F, flex: 1, paddingRight: 12 }]}>
-                Allow several connections from one browser
-              </Text>
-              <Switch value={!oneRadioPerIp}
-                onValueChange={(v) => { setOneRadioPerIp(!v);
-                                        AsyncStorage.setItem(K.oneRadioPerIp, !v ? '1' : '0'); }}
-                trackColor={{ false: C.trackOff, true: C.trackOn }} thumbColor={C.thumb} />
-            </View>
-            <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 6 }]}>
-              {oneRadioPerIp
-                ? 'Off — a second tab from a browser that is already listening is refused, and told '
-                  + 'so. Counted per browser, not per address, so a household or a mobile network '
-                  + 'sharing one address still gets in. Right for a public receiver: one person cannot '
-                  + 'open a tab per slot.'
-                : 'On — one browser may hold several connections at once (several tabs, several '
-                  + 'VFOs). Unwise on a public receiver, where one person could occupy every slot you '
-                  + 'have.'}
-            </Text>
 
             {/* Bookmarks. The server LEARNS stations from RDS as clients tune, so the
                 list grows on its own — which means it also needs a way to be emptied,
@@ -5269,7 +5273,6 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                     OWN frequency now, so the device's CPU — not the listener count — is what limits
                     them. The benchmark times each decoder here and sets this at first setup; the
                     next decoder past it is refused with a message the listener sees. */}
-                <Text style={[styles.section, { color: C.section, fontFamily: F }]}>DECODERS</Text>
                 <View style={[styles.card, { borderColor: C.border }]}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                     <Text style={{ color: C.textDim, fontFamily: F, fontSize: 12 }}>At once</Text>
@@ -5928,7 +5931,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   const n = (v: any) => Number(v) || 0;
   const rangeCount = (csv: string) => String(csv || '').split(',').map((x) => x.trim()).filter(Boolean).length;
   const serverSecs: SecDef[] = [
-    { key: 'bench', title: 'What this device can carry', body: (<>{secBody_bench}{vs && secBody_decoders}</>),
+    { key: 'bench', title: 'What this device can carry', body: secBody_bench,
       summary: benchBusy ? 'Measuring…' : benchRows.length ? `Measured · ${benchRows.length} decoders timed` : 'Not measured yet', must: '' },
     { key: 'protocol', title: 'Protocol', body: secBody_protocol, summary: protoEff === 'vibeserver' ? 'VibeServer' : 'RTL-TCP', must: '' },
     ...(serverChoiceSections.devicePassword ? [serverChoiceSections.devicePassword] : []),
@@ -5963,6 +5966,11 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       summary: (FPS_TIERS.find((t) => t.key === fps) || { label: '' }).label, must: '' },
     { key: 'eibi', title: 'Shortwave schedule', body: vs ? secBody_eibi : null,
       summary: (eibiMsg || 'Downloaded when the server starts').split('\n')[0], must: '' },
+    // ★★★ beta98 DECODERS (the Setup page's group): the limits, then the gallery
+    { key: 'decoders', title: 'Decoders at once', body: vs ? secBody_decoders : null,
+      summary: (decoderMax > 0 ? `${decoderMax} at once` : 'Automatic') + (rttySkimWorkers > 0 ? ` · RTTY skimmer ${rttySkimWorkers} at a time` : ''), must: '' },
+    { key: 'connections', title: 'Connections from one browser', body: vs ? secBody_connections : null,
+      summary: oneRadioPerIp ? 'One per browser' : 'Several allowed', must: '' },
     { key: 'gallery', title: 'Gallery storage', body: vs ? secBody_gallery : null,
       summary: `${n(galleryMb)} MB` + (galleryPublic ? ' · public' : ' · only you'), must: '' },
     { key: 'landingMsg', title: 'Landing screen message', body: vs ? secBody_landingMsg : null,

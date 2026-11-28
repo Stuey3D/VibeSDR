@@ -433,10 +433,11 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
            this server (a phone's, Windows') draws no heading (grpRefresh). The SAME groups, names and order as the app's
            server screen (src/utils/setupSections.ts SERVER_GROUPS):
              THIS SERVER    radio order · benchmark · processor · (this phone's server · start with Windows)
-             NETWORKING     Wi-Fi · on your network (mDNS) · network port · reverse proxy · VibeSDR.net · SSH
+             NETWORKING     Wi-Fi · on your network (mDNS) · network port · reverse proxy · connections from one browser ·
+                            VibeSDR.net · SSH
              LOCATION       where this receiver is
              SHARING & MAPS community map · air & sea map · aircraft feeds · flight trackers · PSK Reporter
-             GALLERY        gallery storage (size beside the disk's free space · who may see it · listeners' decodes too)
+             DECODERS       decoders at once (+ RTTY skimmer workers) · [#bgPrioHome: background decoding priority] · gallery storage
              FOR LISTENERS  audio · frame rate · shortwave schedule · landing-screen message
            (admin password / PIN: set at first setup, no second control here.) scripts/test-setup-order.mjs pins it. -->
       <div class="setGrp" id="grp-server-this-server" data-grp="server:this-server">
@@ -757,6 +758,13 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           they liked and walk straight through the ban list. Nothing is read from it until you
           name the proxy you trust. Addresses or ranges, separated by commas.</div></label>
 
+    </div>
+
+      <!-- ★★★ beta98 its own card in NETWORKING, straight after the proxy (it sat inside "Behind a reverse proxy"). Stuart
+           11-28: a SERVER-wide rule — how many connections one browser (or address) may hold across every radio — and it
+           leans on the proxy naming real addresses, so it lives beside it. Same id (maxRadiosPerIp). -->
+      <div class="card" id="perBrowserCard">
+      <h2>Connections from one browser</h2>
       <!-- ★★★ "CONNECTIONS", NOT "RADIOS". The rule is one radio per address, but the phone's
            server has exactly ONE radio, so "several radios" described nothing an Android owner
            could do — and even on a multi-radio machine what an owner is really deciding is how
@@ -788,27 +796,9 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           one person could occupy every radio you own.
           <br>★ Two legitimate reasons to allow it. An <b>Apple Watch shares its paired iPhone's
           address</b>, so the pair count as one listener even though they are two devices. And
-          <b>behind a proxy you have not named above</b>, every listener arrives as the proxy — so
+          <b>behind a proxy you have not named</b> (in <b>Behind a reverse proxy</b>, just above), every listener arrives as the proxy — so
           the rule would refuse everyone after the first. Naming the proxy is the better fix.</div></label>
-      <!-- ★★★ DECODERS AT ONCE (B6, 2026-09-30). On a locked range every listener now runs their OWN
-           decoder on their OWN frequency, so it is the machine's CPU — across every radio on it —
-           that limits them. The benchmark times each decoder here and fills this in at first setup. -->
-      <label><span class="lbl">Decoders at once</span>
-        <input type="number" id="decoderMax" min="0" max="64" placeholder="automatic">
-        <div class="hint">How many decoders &mdash; RTTY, NAVTEX, WEFAX, SSTV, time signals, FT8 &mdash; this
-          machine runs at the same time, across all its radios. On a locked range each listener
-          decodes their own frequency; on a shared dial everyone shares one decoder, which counts
-          once. The next one past the limit is refused and the listener is told why. The benchmark
-          above measures each decoder on this machine and sets this for you; blank uses a cautious
-          figure for this hardware.</div></label>
-      <!-- ★★ V12 THE RTTY SKIMMER'S SEARCH WORKERS (docs/v12/RTTY-SKIMMER.md §3). The benchmark fills it in at first setup. -->
-      <label><span class="lbl">RTTY skimmer: signals set up at once</span>
-        <input type="number" id="rttySkimWorkers" min="0" max="8" placeholder="automatic">
-        <div class="hint">The RTTY skimmer lists every RTTY signal it hears straight away, then works out each one's
-          speed, shift and polarity in turn. This is how many it works out at the same time &mdash; one on a Raspberry
-          Pi 2 or a handheld, two on a Pi 4 or 5, four on a PC or Mac. The benchmark above sets it for you; blank uses
-          the figure for this hardware.</div></label>
-    </div>
+      </div>
 
       <div class="card">
         <h2>Advertise on VibeSDR.net</h2>
@@ -1229,10 +1219,38 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           service using its data has its approval: leave this off on a public server until that is given.</div>
     </div>
       </div>
-      <!-- ★★★ beta98 THE GALLERY, ITS OWN GROUP AND CARD (Stuart 11-28: he could not find the gallery's size). These rows sat at
-           the foot of "Behind a reverse proxy", where nobody looks for storage. Same ids, so saving and loading are unchanged. -->
-      <div class="setGrp" id="grp-server-gallery" data-grp="server:gallery">
-      <h3 class="grpHead">Gallery</h3>
+      <!-- ★★★ beta98 THE DECODERS GROUP (Stuart 11-28: "the gallery options should perhaps live with the decoders and go in with
+           the new CPU priority slider since all are related settings"). How many decoders the machine runs, the RTTY skimmer's
+           workers, background decoding's CPU priority, and where what they decode is kept. The two limits and the gallery's
+           rows sat at the foot of "Behind a reverse proxy", where nobody looked for them. Same ids: saving is unchanged. -->
+      <div class="setGrp" id="grp-server-decoders" data-grp="server:decoders">
+      <h3 class="grpHead">Decoders</h3>
+      <div class="card" id="decoderLimitsCard">
+      <h2>Decoders at once</h2>
+      <p class="why">How much decoding this machine takes on at the same time, across all its radios. The benchmark sets both.</p>
+      <!-- ★★★ DECODERS AT ONCE (B6, 2026-09-30). On a locked range every listener now runs their OWN
+           decoder on their OWN frequency, so it is the machine's CPU — across every radio on it —
+           that limits them. The benchmark times each decoder here and fills this in at first setup. -->
+      <label><span class="lbl">Decoders at once</span>
+        <input type="number" id="decoderMax" min="0" max="64" placeholder="automatic">
+        <div class="hint">How many decoders &mdash; RTTY, NAVTEX, WEFAX, SSTV, time signals, FT8 &mdash; this
+          machine runs at the same time, across all its radios. On a locked range each listener
+          decodes their own frequency; on a shared dial everyone shares one decoder, which counts
+          once. The next one past the limit is refused and the listener is told why. The benchmark
+          above measures each decoder on this machine and sets this for you; blank uses a cautious
+          figure for this hardware.</div></label>
+      <!-- ★★ V12 THE RTTY SKIMMER'S SEARCH WORKERS (docs/v12/RTTY-SKIMMER.md §3). The benchmark fills it in at first setup. -->
+      <label><span class="lbl">RTTY skimmer: signals set up at once</span>
+        <input type="number" id="rttySkimWorkers" min="0" max="8" placeholder="automatic">
+        <div class="hint">The RTTY skimmer lists every RTTY signal it hears straight away, then works out each one's
+          speed, shift and polarity in turn. This is how many it works out at the same time &mdash; one on a Raspberry
+          Pi 2 or a handheld, two on a Pi 4 or 5, four on a PC or Mac. The benchmark above sets it for you; blank uses
+          the figure for this hardware.</div></label>
+      </div>
+      <!-- ★★★ THE HOME OF "Background decoding priority" (#bgPrioCard — the CPU priority card being built on b97-cpu-budget,
+           456fe6bdb). At integration that card goes HERE, inside this anchor (or replaces it), so it sits between the decoder
+           limits and the gallery in the DECODERS group. Empty until then: it draws nothing and has no heading of its own. -->
+      <div id="bgPrioHome"></div>
       <div class="card" id="galleryCard">
       <h2>Gallery storage</h2>
       <p class="why">What the decoders hear and keep &mdash; background decoding&rsquo;s, and listeners&rsquo; if you allow it &mdash;
@@ -2640,7 +2658,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           <span id="bgIsmLine">Or let a profile decode ISM sensors (weather stations, tyre sensors, doorbells, and on 868 MHz
           water, heat and gas meters) on a whole band instead.</span>
           <br>The moment anybody connects, background decoding stops and the radio goes back to exactly where it was
-          left. What it decodes is kept in the gallery (Server tab).</p>
+          left. What it decodes is kept in the gallery (Server tab, under Decoders).</p>
         <!-- ★★ Stuart, 2026-10-22: background VFOs still inside the radio's window keep decoding while listeners are on;
              the radio is never moved for them. Default ON. -->
         <label style="display:flex;gap:8px;align-items:center;margin:6px 0">
@@ -2669,7 +2687,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
             <option value="10">10&deg;</option><option value="20">20&deg;</option><option value="30">30&deg;</option>
             <option value="45">45&deg;</option></select>
           and nobody is listening, the radio follows it &mdash; tuned, Doppler-corrected and decoding &mdash; and what it
-          decodes goes to the gallery (Server tab). A pass waits until nobody has been connected for a while (the same
+          decodes goes to the gallery (Server tab, under Decoders). A pass waits until nobody has been connected for a while (the same
           wait a listener whose connection drops is given &mdash; up to a minute, or the time their place is kept), so a
           blink in somebody's WiFi never loses them the radio. Background decoding, or a mode kept running, pauses for the
           pass and carries on when the satellite has set. The moment anybody connects, the pass is given up, a mode it
@@ -13085,6 +13103,9 @@ const SEC_SUM = {
   "server:vibesdr-community-map": () => secOnOff(secC("communityMap"), "Sharing to the community map", "Not sharing"),
   "server:air-sea-map": () => { const n = asMapNum("mapViewers", 20, 1000), m = asMapNum("mapTimeMin", 0, 1440);
     return (n ? "Up to " + n + " viewers" : "No viewer limit") + (m ? " · " + m + " min each" : ""); },
+  "server:decoders-at-once": () => (secV("decoderMax") ? secV("decoderMax") + " at once" : "Automatic")
+    + (secV("rttySkimWorkers") ? " · RTTY skimmer " + secV("rttySkimWorkers") + " at a time" : ""),
+  "server:connections-from-one-browser": () => secT("maxRadiosPerIp"),
   "server:gallery-storage": () => { const mb = parseInt(secV("galleryMb"), 10); return (mb > 0 ? mb + " MB" : "Keeps nothing")
     + (secTx("galleryDisk") ? " · " + secShort(secTx("galleryDisk").split(" \u00b7 ")[0], 30) : "") + " · " + (secC("galleryPublic") ? "everyone sees it" : "only you")
     + (secC("gallerySaveLive") ? "" : " · background only"); },

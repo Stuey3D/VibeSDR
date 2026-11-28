@@ -57,14 +57,14 @@ try {
     await sleep(500);
   };
   await signIn();
-  const g = await js(`(() => { const grp = document.getElementById("grp-server-gallery"); if (!grp) return null;
+  const g = await js(`(() => { const grp = document.getElementById("grp-server-decoders"); if (!grp) return null;
     const cards = [...grp.querySelectorAll(".card.sec")].map(c => c.querySelector(".secTitle").textContent);
     const prev = grp.previousElementSibling, next = grp.nextElementSibling;
     return { head: grp.querySelector(".grpHead").textContent, shown: !grp.classList.contains("grpEmpty") && grp.offsetParent !== null, cards,
              after: prev && prev.querySelector(".grpHead").textContent, before: next && next.querySelector(".grpHead").textContent,
              ids: ["galleryMb", "galleryDisk", "galleryPublic", "gallerySaveLive"].every(i => document.getElementById(i) && document.getElementById(i).closest("#galleryCard")),
              sum: document.querySelector("#galleryCard .secSum").textContent }; })()`);
-  ok(!!g && g.head === 'Gallery' && g.shown && g.cards.join() === 'Gallery storage', `a GALLERY heading over one card, "Gallery storage" (${g && g.cards.join()})`);
+  ok(!!g && g.head === 'Decoders' && g.shown && g.cards.join() === 'Decoders at once,Gallery storage', `a DECODERS heading over "Decoders at once" and "Gallery storage" (${g && g.cards.join()})`);
   ok(!!g && g.after === 'Sharing & maps' && g.before === 'For listeners', `…between SHARING & MAPS and FOR LISTENERS (${g && g.after} → ${g && g.before})`);
   ok(!!g && g.ids, 'the size, the free space, "Everyone may see the gallery" and "Keep listeners\' decodes" are in it');
   ok(!!g && /^100 MB/.test(g.sum) && /everyone sees it/.test(g.sum), `its header says the size and who sees it ("${g && g.sum}")`);

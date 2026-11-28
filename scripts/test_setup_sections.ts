@@ -13,7 +13,7 @@ const ok = (c: boolean, m: string) => { if (c) pass++; else { fail++; console.lo
 ok(RADIO_ORDER.slice(0, 12).join() === 'name,opMode,zoom,listeners,antenna,hardware,whereTune,gainLimits,modes,rawIq,landing,background',
    'radio: name · operating mode · zoom (the page\'s Spectrum detail) · listeners · antenna · rate+gain · where listeners may tune · gain limits · modes · raw IQ · landing · background');
 // ── ★★★ beta98 b98-setup-groups the GROUPS (Stuart 11-28: "reverse proxy, mDNS, advertise on vibesdr … go under networking") ──
-ok(SERVER_GROUPS.map((g) => g.title).join() === 'This server,Security,Networking,Location,Sharing & maps,Gallery,For listeners',
+ok(SERVER_GROUPS.map((g) => g.title).join() === 'This server,Security,Networking,Location,Sharing & maps,Decoders,For listeners',
    `server groups in order (${SERVER_GROUPS.map((g) => g.title).join(' · ')})`);
 ok(RADIO_GROUPS.map((g) => g.title).join() === 'Basics,Hardware & limits,Modes & decoders,For listeners,Power',
    `radio groups in order (${RADIO_GROUPS.map((g) => g.title).join(' · ')})`);
@@ -21,7 +21,9 @@ ok(RADIO_GROUPS.map((g) => g.title).join() === 'Basics,Hardware & limits,Modes &
   const inGrp = (gs: typeof SERVER_GROUPS, id: string) => gs.find((g) => g.id === id)!.keys;
   ok(['network', 'proxy', 'webClient'].every((k) => inGrp(SERVER_GROUPS, 'networking').includes(k)), 'mDNS (on your network), reverse proxy, web client under NETWORKING');
   ok(['community', 'airSeaMap', 'aircraftFeeds', 'adsbFeed', 'pskr'].every((k) => inGrp(SERVER_GROUPS, 'sharing').includes(k)), 'maps, feeds and PSK Reporter under SHARING & MAPS');
-  ok(inGrp(SERVER_GROUPS, 'gallery').join() === 'gallery', 'beta98: the gallery is its own GALLERY group (as the Setup page)');
+  ok(inGrp(SERVER_GROUPS, 'decoders').join() === 'decoders,bgPriority,gallery', 'beta98: DECODERS — the limits, the CPU priority (at integration), the gallery (as the Setup page)');
+  ok(inGrp(SERVER_GROUPS, 'networking').join() === 'network,proxy,connections,webClient' && !inGrp(SERVER_GROUPS, 'listeners').includes('connections'),
+     'beta98: connections from one browser in NETWORKING, after the proxy — server-wide (Stuart)');
   ok(SERVER_GROUPS.flatMap((g) => g.keys).length === new Set(SERVER_GROUPS.flatMap((g) => g.keys)).size
      && RADIO_GROUPS.flatMap((g) => g.keys).length === new Set(RADIO_GROUPS.flatMap((g) => g.keys)).size,
      'no section is in two groups');
