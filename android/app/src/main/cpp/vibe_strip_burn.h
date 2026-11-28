@@ -48,7 +48,9 @@ inline std::string withStrip(const std::string& png, const std::string& st, cons
     for (int y = 0; y < h; y++) {
         const size_t g = std::min(n - 1, (size_t)((double)y * n / h));
         uint8_t c[3]; colourOf(strip[g], sm, c);
-        const bool lost = capq::packedLost(strip[g]);
+        // ★ one lost line in a tall picture is still seen: a pixel row either side of a lost group is striped too
+        auto lostAt = [&](int yy) { if (yy < 0 || yy >= h) return false; return capq::packedLost(strip[std::min(n - 1, (size_t)((double)yy * n / h))]); };
+        const bool lost = lostAt(y) || lostAt(y - 1) || lostAt(y + 1);
         uint8_t* row = &out[(size_t)y * W * 3];
         for (int x = 0; x < sw; x++) {
             // ★ OURS: black diagonal stripes, 3 px wide every 6 — readable on red, amber, green and grey alike

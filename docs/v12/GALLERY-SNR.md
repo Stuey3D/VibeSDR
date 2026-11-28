@@ -70,7 +70,7 @@ Only the seconds a counter says were thrown away (`capq` ledger, one per radio p
   means no measure; black stripes mean we lost capture. Tap it for "Lines 120–127 · 2 dB (red) · capture lost on our side
   here". DOWNLOAD WITH STRIP is `?strip=1` (`vibe_strip_burn.h`, drawn on request, nothing stored).
 - **Filters** (`gallery.json ?complete=1&q=amber|green|clean`, from the in-memory table, so there are no extra reads):
-  COMPLETE · ANY SIGNAL · SNR ≥ AMBER · SNR GREEN · NOTHING LOST. They are judged on each item's OWN scale (a dB figure
+  COMPLETE · ANY SNR · ≥ AMBER · GREEN · NO LOSS. They are judged on each item's OWN scale (a dB figure
   across modes means nothing). The keys are drawn only when the server answers `"qf":true`.
 
 ## Not done (said, not hidden)

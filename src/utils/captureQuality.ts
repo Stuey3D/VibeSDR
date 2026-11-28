@@ -197,10 +197,10 @@ function snrScaleThr(m: SnrMode): number { return SNR_SCALES[m].thr; }
 /** ★ The gallery's quality filters (gallery.json ?complete=1 &q=…), drawn only when the server answered "qf":true. */
 export type QualityFilter = '' | 'amber' | 'green' | 'clean';
 export const QUALITY_FILTERS: ReadonlyArray<{ id: QualityFilter; label: string; title: string }> = [
-  { id: '', label: 'ANY SIGNAL', title: 'Every item, whatever its signal' },
-  { id: 'amber', label: 'SNR ≥ AMBER', title: 'Only items whose SNR was at least amber on their own mode’s scale' },
-  { id: 'green', label: 'SNR GREEN', title: 'Only items whose SNR was green (solid) on their own mode’s scale' },
-  { id: 'clean', label: 'NOTHING LOST', title: 'Hide items where capture was lost on our side' },
+  { id: '', label: 'ANY SNR', title: 'Every item, whatever its signal' },
+  { id: 'amber', label: '≥ AMBER', title: 'Only items whose SNR was at least amber on their own mode’s scale' },
+  { id: 'green', label: 'GREEN', title: 'Only items whose SNR was green (solid) on their own mode’s scale' },
+  { id: 'clean', label: 'NO LOSS', title: 'Hide items where capture was lost on our side' },
 ];
 export function qualityQuery(q: QualityFilter, completeOnly: boolean): string {
   return `${completeOnly ? '&complete=1' : ''}${q ? `&q=${q}` : ''}`;

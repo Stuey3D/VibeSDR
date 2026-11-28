@@ -93,7 +93,7 @@ export function CaptureStrip({ q, height, onPick, width = 8 }: { q: CaptureQuali
         {runs.map((r, i) => (
           <React.Fragment key={i}>
             <Rect x={0} y={r.top * height} width={width} height={Math.max(0.5, r.height * height)} fill={r.colour} />
-            {r.lost && <Rect x={0} y={r.top * height} width={width} height={Math.max(1, r.height * height)} fill="url(#capOurs)" />}
+            {r.lost && <Rect x={0} y={r.top * height} width={width} height={Math.max(3, r.height * height)} fill="url(#capOurs)" />}
           </React.Fragment>
         ))}
       </Svg>

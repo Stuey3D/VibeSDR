@@ -588,13 +588,17 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                                     style={[s.key, complete && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
                     <Text style={[s.keyText, complete && { color: pt.ink.selected }]}>COMPLETE</Text>
                   </TouchableOpacity>
-                  {QUALITY_FILTERS.map((f) => (
+                  {/* ★ compact on a phone: the signal keys as ONE joined segment (the time range's look) */}
+                  <View style={[s.range, { marginBottom: 6, marginRight: 6 }]}>
+                  {QUALITY_FILTERS.map((f, i) => (
                     <TouchableOpacity key={f.id || 'any'} onPress={() => { setQf(f.id); setPage(1); }} accessibilityRole="button"
                                       accessibilityState={{ selected: qf === f.id }} accessibilityLabel={f.title}
-                                      style={[s.key, qf === f.id && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                                      style={[s.key, s.rangeKey, i === 0 && s.rangeFirst, i === QUALITY_FILTERS.length - 1 && s.rangeLast,
+                                              qf === f.id && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
                       <Text style={[s.keyText, qf === f.id && { color: pt.ink.selected }]}>{f.label}</Text>
                     </TouchableOpacity>
                   ))}
+                  </View>
                   <TouchableOpacity onPress={() => setQHelp((v) => !v)} accessibilityRole="button" accessibilityState={{ expanded: qHelp }}
                                     accessibilityLabel="What the SNR colours and the warning sign mean" style={s.key}>
                     <Text style={s.keyText}>{qHelp ? 'HIDE HELP' : '?'}</Text>

@@ -21495,20 +21495,24 @@ function renderGalQf(ok: boolean) {
   row.hidden = !ok; $('galQHelp').hidden = !ok;
   $('galQHelpText').textContent = CAPTURE_HELP;
   const sync = () => {
-    for (const b of Array.from(row.children) as HTMLElement[]) {
+    for (const b of Array.from(row.querySelectorAll('.btn')) as HTMLElement[]) {
       const on = b.dataset.qf === 'complete' ? galComplete : b.dataset.qf === galQf;
       b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
   };
   if (row.childElementCount) { sync(); return; }
-  const key = (id: string, label: string, title: string, go: () => void) => {
+  const key = (into: HTMLElement, id: string, label: string, title: string, go: () => void) => {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.dataset.qf = id;
     b.textContent = label; b.title = title; b.setAttribute('aria-label', title);
     b.onclick = () => { go(); galPage = 1; galScroll = 0; galOpenedRow = -1; sync(); void renderGallery(1); };
-    row.appendChild(b);
+    into.appendChild(b);
   };
-  key('complete', 'COMPLETE', 'Only items received to their end (no partial pictures or messages)', () => { galComplete = !galComplete; });
-  for (const f of QUALITY_FILTERS) key(f.id, f.label, f.title, () => { galQf = f.id; });
+  // ★ compact on a phone: COMPLETE, then the signal keys as ONE joined segment (the time range's look) — two short lines
+  // (each in its own .qseg — never the global .seg, whose buttons are 11 px)
+  const one = document.createElement('span'); one.className = 'qseg'; row.appendChild(one);
+  key(one, 'complete', 'COMPLETE', 'Only items received to their end (no partial pictures or messages)', () => { galComplete = !galComplete; });
+  const seg = document.createElement('span'); seg.className = 'qseg'; row.appendChild(seg);
+  for (const f of QUALITY_FILTERS) key(seg, f.id, f.label, f.title, () => { galQf = f.id; });
   sync();
 }
 function renderGalRange(ok: boolean) {

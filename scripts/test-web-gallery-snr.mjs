@@ -6,7 +6,7 @@
 //   · OPEN a picture: the verdict in words, the strip down its LEFT exactly as tall as the picture (top and bottom within a
 //     pixel, at both widths), the striped run where we lost capture at its line, a tap on the strip names the lines,
 //     DETAILS (lines n of m, what we lost, the graph), DOWNLOAD WITH STRIP = the server's ?strip=1 PNG (wider by the strip).
-//   · FILTERS: NOTHING LOST hides the ⚠ item, SNR GREEN only greens, COMPLETE hides the partial one — the server's counts.
+//   · FILTERS: NO LOSS hides the ⚠ item, GREEN only greens, COMPLETE hides the partial one — the server's counts.
 //   · 390 px: no sideways scroll anywhere.
 //   VIBESERVER_BIN=… node scripts/test-web-gallery-snr.mjs     [VIBE_SHOT_DIR=… for the screenshots]
 import fs from 'node:fs';
@@ -94,7 +94,7 @@ try {
   const sstv = g.items.find((it) => it.f === 'sstv-ours.png');
   ok(sstv?.cq?.ls === 22 && sstv?.cq?.sm === 'sstv', 'the record is served as written');
   const tot = async (q) => (await fetch(`${H}/vibeserver/gallery.json?offset=0&limit=25${q}`).then((r) => r.json())).total;
-  ok(await tot('&q=clean') === 4, 'q=clean (nothing lost on our side): 4 — the ⚠ one goes');
+  ok(await tot('&q=clean') === 4, 'q=clean (NO LOSS on our side): 4 — the ⚠ one goes');
   ok(await tot('&q=green') === 3, 'q=green: SSTV 17 · METEOR 13 · NAVTEX 21 = 3');
   ok(await tot('&q=amber') === 4, 'q=amber (at least amber): the 3 greens + the amber chart = 4');
   ok(await tot('&complete=1') === 4, 'complete=1: the partial METEOR picture goes');
@@ -157,7 +157,7 @@ try {
       const x = (geo.sl + geo.sr) / 2, y = geo.it + ih * 50.5 / 256;
       await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
-      ok(await until(`/^Line 51 · 2 dB \\(amber\\)/.test(document.getElementById('galCapAt').textContent)`, 2000),
+      ok(await until(`/^Line 51 · 2 dB \\(red\\)/.test(document.getElementById('galCapAt').textContent)`, 2000),
          `a tap on the strip names the line: "${await ev(`document.getElementById('galCapAt').textContent`)}"`);
     }
     ok(await ev(`!document.getElementById('galDlStrip').hidden && /strip=1/.test(document.getElementById('galDlStrip').href)`), 'DOWNLOAD WITH STRIP is there (?strip=1)');
@@ -188,9 +188,9 @@ try {
     // ── the filters drive the list ──
     await ev(`[...document.querySelectorAll('#galQf .btn')].find(b => b.dataset.qf === 'clean').click()`);
     ok(await until(`document.querySelectorAll('#galList .sres[role=button]').length === 4 && ![...document.querySelectorAll('#galList .sres')].some(r => /Martin M2/.test(r.textContent))`, 5000),
-       'NOTHING LOST: the ⚠ picture leaves the list');
+       'NO LOSS: the ⚠ picture leaves the list');
     await ev(`[...document.querySelectorAll('#galQf .btn')].find(b => b.dataset.qf === 'green').click()`);
-    ok(await until(`document.querySelectorAll('#galList .sres[role=button]').length === 3`, 5000), 'SNR GREEN: 3');
+    ok(await until(`document.querySelectorAll('#galList .sres[role=button]').length === 3`, 5000), 'GREEN: 3');
     await ev(`[...document.querySelectorAll('#galQf .btn')].find(b => b.dataset.qf === 'complete').click()`);
     ok(await until(`document.querySelectorAll('#galList .sres[role=button]').length === 2 && ![...document.querySelectorAll('#galList .sres')].some(r => /METEOR/.test(r.textContent))`, 5000),
        'COMPLETE as well: the partial METEOR picture goes (2)');
@@ -198,7 +198,7 @@ try {
     await shot(`gallery-snr-filters-${W}.png`);
     await ev(`[...document.querySelectorAll('#galQf .btn')].find(b => b.dataset.qf === '').click()`);
     await ev(`[...document.querySelectorAll('#galQf .btn')].find(b => b.dataset.qf === 'complete').click()`);
-    ok(await until(`document.querySelectorAll('#galList .sres[role=button]').length === 5`, 5000), 'ANY SIGNAL, COMPLETE off: all 5 again');
+    ok(await until(`document.querySelectorAll('#galList .sres[role=button]').length === 5`, 5000), 'ANY SNR, COMPLETE off: all 5 again');
   }
   ok(errs.length === 0, `no page errors (${errs.slice(0, 2).join(' | ')})`);
 } catch (e) { ok(false, `threw: ${e && e.stack || e}`); }

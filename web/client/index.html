@@ -1878,7 +1878,7 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 #galCapStrip { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; border-radius: 2px; overflow: hidden; cursor: pointer; background: #5a5a5a; }
 #galCapStrip[hidden] { display: none; }
 #galCapStrip i { position: absolute; left: 0; right: 0; display: block; }
-#galCapStrip i.ours { background-image: repeating-linear-gradient(135deg, #000 0 3px, transparent 3px 6px); }
+#galCapStrip i.ours { background-image: repeating-linear-gradient(135deg, #000 0 3px, transparent 3px 6px); min-height: 3px; }   /* ★ one lost line in a tall picture is still seen */
 #galCap { margin: 6px 0 2px; }
 #galCap[hidden] { display: none; }
 .galVerdict { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; color: var(--btn-text); }
@@ -1902,6 +1902,10 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 #galQf { gap: 4px; }
 #galQf[hidden], #galQHelp[hidden] { display: none; }
 #galQf .btn { padding: 6px 8px; white-space: nowrap; }
+#galQf .qseg { display: inline-flex; flex-wrap: nowrap; }
+#galQf .qseg .btn { border-radius: 0; margin: 0 0 0 -1px; }
+#galQf .qseg .btn:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+#galQf .qseg .btn:last-child { border-radius: 0 6px 6px 0; }
 .galQHelp { margin: 2px 0 6px; font-size: 12px; color: var(--unit); }
 .galQHelp summary { cursor: pointer; letter-spacing: 1px; font-size: 11px; padding: 4px 0; }
 .galQHelp summary:focus-visible { outline: 2px solid var(--accent, #ffd23f); outline-offset: 2px; }
