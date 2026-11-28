@@ -47,7 +47,7 @@ struct NodeFix {
 /** ★★ b98 (Stuart 2026-11-28: "store these public messages in a time stamped list in the gallery split every hour"): one
  *  PUBLIC-CHANNEL text message, the first time this process heard it (vibelora::MeshTable folds a flood's relayed copies
  *  and a sender's retries, 10 minutes). Only what the list already shows as public reaches here — a broadcast on a
- *  published channel (Meshtastic's default key, MeshCore's Public and hashtag channels found on air, MeshCom "*" or a
+ *  published channel (Meshtastic's default key, MeshCore's Public channel, MeshCom "*" or a
  *  group, a FANET broadcast, a LoRa APRS bulletin). A direct message, or one on a private channel, never does: its text
  *  is never decoded (vibelora::publicText is the one test). The gallery's hourly mesh log (vibe_mesh_gallery.h) keeps it. */
 struct MeshText {

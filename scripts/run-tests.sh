@@ -2205,6 +2205,11 @@ if [ -x "$OUT/test-lora" ] && [ -n "${VIBESERVER_BIN:-}" ]; then
   rm -f "$OUT/lora-found-clip.u8"
   VIBE_LORA_CLIP="$OUT/lora-clip.u8" node scripts/test-web-lora.mjs; rc=$?
   if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+  # ★★ b98 THE HOURLY MESH LOG end to end: the owner's switch off = nothing kept; on = one item per network for the hour,
+  #    no private / direct text anywhere; then the web gallery's MESH chip, the list view (networks, channels, search,
+  #    LOCAL / UTC, exports), 390 px. Silent (--mute-audio --disable-audio-output). ~1.5 min.
+  VIBE_LORA_CLIP="$OUT/lora-clip.u8" node scripts/test-web-mesh-gallery.mjs; rc=$?
+  if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
   # ★★ V12 the ISM map (2026-11-01): icons by type, approximate people, position links, the time filter, a live push,
   #    the gallery's "stations received" MAP — fake nodes added to the real reports in the page, a seeded gallery.
   VIBE_LORA_CLIP="$OUT/lora-clip.u8" VIBE_LORA_NODES_BIN="$OUT/test-lora-nodes" node scripts/test-web-ism-map.mjs; rc=$?
