@@ -37,8 +37,6 @@ import { screenNavRef } from './ScreenNav';
 import { captureRegion, useAnnounce, useKeyboardMode, noteTouchInteraction, useRepeatingKeys, NAV_REPEAT_KEYS, PANEL_IDLE_MS, useNavFocus, NAV_ADJUST } from './PanelNav';
 import { useLrptOutline, nextLrptPickNow } from '../services/lrptOutlineLive';   // ★ V12 METEOR LRPT's MAP OUTLINE switch (+ beta96 the channel key)
 import { outlineKeyLabel, outlineKeyA11y } from '../utils/lrptOutline';
-import ConstellationCard from './ConstellationCard';   // ★★ beta98
-import { constellationFor } from '../services/constellation';
 import DecoderImageCanvas, { type DecoderImageHandle } from './DecoderImageCanvas';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File, Paths } from 'expo-file-system';
@@ -123,9 +121,6 @@ export interface DecoderPanelProps {
   /** ★ V12 2026-11-01: MAP — the NAVTEX stations this server has received (its gallery). Null = no key (no map, or a
    *  server that keeps no NAVTEX). */
   onNavtexMap?:  (() => void) | null;
-  /** ★★ beta98 THE CONSTELLATION CARD for a METEOR / FUNcube / ORBCOMM decoder started by hand (a SATELLITE pick's is in
-   *  the SATELLITE box): its frames on / off. Absent = no card. */
-  onConstellation?: (on: boolean) => void;
   /** ★ V12: the RECEIVING server's position — with the dial, what names a NAVTEX station ("B · Oostende, Belgium 🇧🇪").
    *  null/absent → the letter only ("Station B"), as before. */
   receiverPos?:  { lat: number; lon: number } | null;
@@ -401,7 +396,7 @@ const FONT = DECODER_FONT;
 
 export default function DecoderPanel({
   activeDecoder, decoderText, aircraft, decoderStatus, decoding, notice,
-  bottomOffset, onClear, onClose, navtex, onNavtexMap, onConstellation,
+  bottomOffset, onClear, onClose, navtex, onNavtexMap,
   imageRef, onImageStatus,
   morseQuality = 'all', onMorseQuality,
   spotsKind = null, spots = [], onTuneHz,
@@ -2081,10 +2076,6 @@ export default function DecoderPanel({
           <View style={dp.bodyContent}>
             {imageCanvas(bodyH)}
           </View>
-        )}
-        {/* ★★ beta98 the constellation card (frames only while it is shown) */}
-        {!minimised && !!onConstellation && constellationFor(activeDecoder) && (
-          <View style={dp.bodyContent}><ConstellationCard visible onWant={onConstellation} /></View>
         )}
         {/* ADS-B gets a real table rather than the text blob.
             HEIGHT, not maxHeight: dp.body only caps the height, and AircraftPanel is

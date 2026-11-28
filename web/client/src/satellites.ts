@@ -497,7 +497,7 @@ export class SatPanel {
     this.pv = new PassPreviewView({
       host: this.el, rxPos: () => this.deps.rxPos(), rxName: () => this.deps.rxName?.() || '',
       track: this.deps.track, skyGet: this.deps.skyGet, skyRadio: this.deps.skyRadio,
-      changed: () => { if (this.open) this.render(); },
+      changed: () => { this.cstSync(); if (this.open) this.render(); },   // ★★ beta98 the constellation card stands aside while a preview plays
     });
     this.sBox.before(this.pv.note, this.pv.el);
     // ★ 1.6 the reminders' pop-ups — their own place at the top of the window (they fire with the mode off too)

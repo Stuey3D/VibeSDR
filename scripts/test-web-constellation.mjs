@@ -1,15 +1,17 @@
-// test-web-constellation.mjs — ★★ V12 beta98 THE CONSTELLATION CARD through a real vibeserver and the REAL built web page
-// (docs/v12/CONSTELLATION.md). A fake rtl_tcp replays a synthetic METEOR LRPT clip (vibeserver/test-constellation
-// --write-clip: 72k OQPSK + differential at 137.9 MHz) — a GOOD one (Es/N0 12 dB) and a POOR one (Es/N0 −3 dB). Headless
-// Edge then:
-//   • the METEOR decoder opens its box (its key re-added in the test page only, as test-web-lrpt-channels does) and the
-//     SIGNAL card appears in it; the page asks {"type":"constellation","on":true}; frames (op 0xC5) arrive ~4 a second;
-//   • GOOD: the scatter is FOUR TIGHT CLUSTERS (the card's own figures: EVM ≥ 8.5 dB, all four full), every light green;
-//   • the card closed (SIGNAL): {"on":false} goes out and the server's frames STOP (none for 3 s); opened: they resume;
-//   • POOR: a smear (EVM < 4.5 dB), the Viterbi and RS lights off;
-//   • the GALLERY: a METEOR picture naming a pass record ("hl") shows the record (summary, timeline, two snapshots) above it,
-//     and a pass with NO picture (its report) shows the record above the text; the record item is not a row;
-//   • 390 px: no sideways scroll; no exception. Screenshots to $VIBE_SHOT_DIR.
+// test-web-constellation.mjs — ★★ V12 beta98 THE CONSTELLATION CARD IN THE SATELLITES PANEL, through a real vibeserver and the
+// REAL built web page (docs/v12/CONSTELLATION.md). The server holds a satellite list (the 2026-11-19 sats.json fixture, its
+// epochs an hour ago — no network) and a fake rtl_tcp replays a synthetic METEOR LRPT clip (vibeserver/test-constellation
+// --write-clip: 72k OQPSK + differential at 137.9 MHz) — a GOOD one (Es/N0 12 dB) and a POOR one (Es/N0 −3 dB). Headless Edge:
+//   • ★★★ SATELLITES IS THE ONE-STOP SHOP (Stuart 11-28): an old METEOR decoder key (injected into the DECODERS menu here,
+//     as a cached page would have it) opens the SATELLITES panel — never a decoder box; the menu itself lists no satellite
+//     decoder;
+//   • AUTO DOPPLER off (the clip has none), METEOR-M2-4 picked from the timetable: the server attaches its decoder, the
+//     SIGNAL card appears in the panel under the decoder's lines; the page asks {"type":"constellation","on":true}; ~4 a second;
+//   • GOOD: FOUR TIGHT CLUSTERS (the card's own figures), every light green; folded (SIGNAL) / minimised / the page hidden:
+//     {"on":false} and the server's frames STOP; back: they resume; a pass preview playing hides the card (and stops it);
+//   • POOR: a smear, the Viterbi and RS lights off;
+//   • the GALLERY: the pass record above a METEOR picture and above a no-picture report; the records are not rows;
+//   • 390 px: no sideways scroll; no exception. Screenshots to $VIBE_SHOT_DIR (satpanel-constellation-*.png).
 // ★ SILENT: headless Edge with --mute-audio and --disable-audio-output.
 //   VIBESERVER_BIN=…/vibeserver VIBE_CONST_GOOD=good.u8 VIBE_CONST_POOR=poor.u8 node scripts/test-web-constellation.mjs
 //   (the clips: test-constellation --write-clip good.u8 960000 137900000 137900000 12 14, …poor.u8 … -3 14)
@@ -62,6 +64,15 @@ async function run(clip, label, body) {
   fs.writeFileSync(path.join(gdir, picA.f), png(784, 200));
   fs.writeFileSync(path.join(gdir, txtB.f), 'METEOR LRPT — a pass with no picture\n\nlrpt pass summary (LOS — the satellite has set): 1 min 09 s · nothing heard\n');
   fs.writeFileSync(path.join(gdir, 'index.jsonl'), [recA, picA, recB, txtB].map((x) => JSON.stringify(x)).join('\n') + '\n');
+  // the satellite list: the fixture with its epochs an hour ago, the sync "just checked" (the server asks the network nothing)
+  fs.mkdirSync(path.join(dir, 'data', 'sat'), { recursive: true });
+  { const iso = new Date(Date.now() - 3600e3).toISOString().replace('Z', '');
+    const d = JSON.parse(fs.readFileSync(path.join(root, 'vibeserver/testdata-sat/sats-6digit-2026-11-19.json'), 'utf8'));
+    for (const x of d.satellites) if (x.omm) x.omm.EPOCH = iso;
+    for (const g of Object.keys(d.orbits)) d.orbits[g].fetched = new Date(Date.now() - 2 * 3600e3).toISOString();
+    fs.writeFileSync(path.join(dir, 'data', 'sat', 'sats.json'), JSON.stringify(d));
+    const t = Math.floor(Date.now() / 1000);
+    fs.writeFileSync(path.join(dir, 'data', 'sat', 'sync-state'), `checked ${t}\nattempt ${t}\nseed 0\n`); }
 
   const rtlPort = await freePort(), port = await freePort(), cdp = await freePort();
   const rtl = spawn(process.execPath, [path.join(root, 'vibeserver/fake-rtl-tcp.mjs'), '--port', String(rtlPort), '--rate', String(RATE),
@@ -111,7 +122,7 @@ async function run(clip, label, body) {
     };
     await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable');
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `new MutationObserver((_, o) => { const p = document.getElementById('decodersPanel');
-      if (p && !p.querySelector('[data-dec="lrpt"]')) { const b = document.createElement('button'); b.className = 'btn'; b.dataset.dec = 'lrpt'; b.textContent = 'METEOR LRPT'; p.appendChild(b); o.disconnect(); } })
+      if (p && !p.querySelector('[data-dec="lrpt"]')) { const b = document.createElement('button'); b.className = 'btn'; b.dataset.dec = 'lrpt'; b.dataset.injected = '1'; b.textContent = 'METEOR LRPT'; p.appendChild(b); o.disconnect(); } })
       .observe(document, { childList: true, subtree: true });` });
     /* ★ headless Edge reports the page HIDDEN a few seconds in — and a hidden page's card rightly stops its frames. The test
      *  page's visibility is its own switch (window.__hidden), so the card is tested both ways. Nothing in the product changes. */
@@ -129,10 +140,18 @@ async function run(clip, label, body) {
       await trustedClick('#audioGate button');
       await until(`!document.getElementById('audioGate') || document.getElementById('audioGate').style.display === 'none' || !document.getElementById('audioGate').isConnected`, 8000);
       await sleep(2500);
-      await until(`!document.querySelector('#decodersPanel [data-dec="lrpt"]').hidden`, 8000);
+      // ★★★ the old way in: a METEOR decoder key (a cached page's) opens SATELLITES, never a decoder box
+      ok(await ev(`[...document.querySelectorAll('#decodersPanel [data-dec]')].filter(b => !b.dataset.injected).every(b => !['lrpt','fctlm','orbcomm','xpdr'].includes(b.dataset.dec))`),
+         `${label}: the DECODERS menu lists no satellite decoder`);
       await ev(`document.querySelector('#decodersPanel [data-dec="lrpt"]').click()`);
-      ok(await until(`document.getElementById('decBox').classList.contains('open')`, 6000), `${label}: the METEOR box opens`);
+      ok(await until(`!!document.getElementById('satPanel') && !document.getElementById('satPanel').hidden`, 6000), `${label}: an old METEOR key opens the SATELLITES panel`);
+      ok(await ev(`!document.getElementById('decBox').classList.contains('open')`), `${label}: …and no decoder box`);
       await ev(`document.getElementById('decodersPanel').classList.remove('open')`);
+      // AUTO DOPPLER off (the clip has no Doppler), then METEOR-M2-4 from the timetable
+      await ev(`(() => { const b = document.querySelector('#satPanel button[data-act="doppler"]'); if (b && b.classList.contains('on')) b.click(); return true; })()`);
+      ok(await until(`!!document.querySelector('#satPanel button.sat-row[data-norad="59051"]')`, 10000), `${label}: METEOR-M2-4 in the timetable`);
+      await ev(`document.querySelector('#satPanel button.sat-row[data-norad="59051"]').click()`);
+      ok(await until(`/Meteor-M2-4/.test(document.querySelector('#satPanel [data-s="name"]')?.textContent || '')`, 8000), `${label}: METEOR-M2-4 picked`);
     };
     T.start = start;
     await body(T);
@@ -150,8 +169,8 @@ async function run(clip, label, body) {
   }
 }
 
-const card = `document.querySelector('#decBox .sat-cst')`;
-const stats = `(() => { const c = document.querySelector('#decBox .sat-cst canvas.cst-sc'); const k = document.querySelector('#decBox .sat-cst');
+const card = `document.querySelector('#satPanel .sat-cst')`;
+const stats = `(() => { const c = document.querySelector('#satPanel .sat-cst canvas.cst-sc'); const k = document.querySelector('#satPanel .sat-cst');
   if (!c || !k) return null; return JSON.stringify({ shown: !k.hidden && !!k.offsetParent, evm: Number(c.dataset.evm), bal: Number(c.dataset.balance), cl: Number(c.dataset.clusters),
   fr: Number(c.dataset.frames) || 0, label: c.getAttribute('aria-label'), lights: [...k.querySelectorAll('.cst-l span')].map(s => s.className + ':' + s.textContent).join(' '),
   verdict: k.querySelector('[data-c="verdict"]').textContent, snr: k.querySelector('[data-c="snr"]').textContent }); })()`;
@@ -159,11 +178,12 @@ const stats = `(() => { const c = document.querySelector('#decBox .sat-cst canva
 console.log('── GOOD: a clean METEOR signal ──');
 await run(GOOD, 'good', async ({ ev, until, shot, trustedClick, send, wire, start, H }) => {
   await start();
-  ok(await until(`${card} && !${card}.hidden`, 8000), 'the SIGNAL card is in the decoder box');
-  ok(await until(`Number(document.querySelector('#decBox .sat-cst canvas.cst-sc')?.dataset.frames || 0) >= 12`, 40000), 'frames draw on the card');
+  ok(await until(`${card} && !${card}.hidden`, 15000), 'the SIGNAL card is in the SATELLITES panel');
+  ok(await ev(`(() => { const st = document.querySelector('#satPanel [data-s="state"]'), c = ${card}; return !!st && !!c && (st.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0; })()`), 'under the decoder\'s lines');
+  ok(await until(`Number(document.querySelector('#satPanel .sat-cst canvas.cst-sc')?.dataset.frames || 0) >= 12`, 40000), 'frames draw on the card');
   ok(wire.sentOn >= 1, `the page asked for them ({"type":"constellation","on":true} × ${wire.sentOn})`);
   // ★ the best moment of the clip: wait for every light green, then read the scatter
-  const green = await until(`(() => { const k = document.querySelector('#decBox .sat-cst'); const s = k ? [...k.querySelectorAll('.cst-l span')] : []; return s.length === 4 && s.every(x => x.className === 's2'); })()`, 40000);
+  const green = await until(`(() => { const k = document.querySelector('#satPanel .sat-cst'); const s = k ? [...k.querySelectorAll('.cst-l span')] : []; return s.length === 4 && s.every(x => x.className === 's2'); })()`, 40000);
   const st = JSON.parse((await ev(stats)) || '{}');
   console.log(`   card: ${JSON.stringify(st)}`);
   ok(green, `every light green: ${st.lights}`);
@@ -173,16 +193,16 @@ await run(GOOD, 'good', async ({ ev, until, shot, trustedClick, send, wire, star
   const rate = (wire.c5 - n0) / ((Date.now() - t0) / 1000);
   console.log(`   (lrpt_status in the same 4 s: ${wire.status - s0}; asked on ${wire.sentOn}, off ${wire.sentOff})`);
   ok(rate >= 2.5 && rate <= 6, `~4 frames a second (${rate.toFixed(1)}/s, ${Math.round(wire.c5Bytes / Math.max(1, wire.c5))} bytes each)`);
-  const s1 = await shot('constellation-good.png');
+  const s1 = await shot('satpanel-constellation-desktop-good.png');
   console.log('── the card closed: the server stops ──');
-  await trustedClick('#decBox .sat-cst [data-cst="tog"]');
+  await trustedClick('#satPanel .sat-cst [data-cst="tog"]');
   await sleep(1500);
   const n1 = wire.c5; await sleep(3000);
   ok(wire.sentOff >= 1, `{"type":"constellation","on":false} sent (× ${wire.sentOff})`);
   ok(wire.c5 === n1, `no frame for 3 s after (${n1} → ${wire.c5})`);
   ok(await ev(`localStorage.getItem('vibe.constOpen') === '0'`), 'the choice is kept in this browser');
-  const s2 = await shot('constellation-closed.png');
-  await trustedClick('#decBox .sat-cst [data-cst="tog"]');
+  const s2 = await shot('constellation-folded.png');
+  await trustedClick('#satPanel .sat-cst [data-cst="tog"]');
   const n2 = wire.c5;
   for (let i = 0; i < 24 && wire.c5 <= n2 + 3; i++) await sleep(250);
   ok(wire.c5 > n2 + 3, `opened again: frames resume (${wire.c5 - n2} in ${'≤'}6 s)`);
@@ -196,11 +216,31 @@ await run(GOOD, 'good', async ({ ev, until, shot, trustedClick, send, wire, star
   const h2 = wire.c5;
   for (let i = 0; i < 24 && wire.c5 <= h2 + 3; i++) await sleep(250);
   ok(wire.c5 > h2 + 3, `visible again: frames resume (${wire.c5 - h2})`);
+  console.log('── minimised: the server stops ──');
+  { const off0 = wire.sentOff;
+    await ev(`document.querySelector('#satPanel button[data-act="min"]').click()`); await sleep(1200);
+    const m1 = wire.c5; await sleep(2500);
+    ok(wire.sentOff > off0 && wire.c5 === m1, `minimised: {"on":false} and no frame (${m1} → ${wire.c5})`);
+    await ev(`document.querySelector('#satPanel button[data-act="min"]').click()`);
+    const m2 = wire.c5; for (let i = 0; i < 24 && wire.c5 <= m2 + 3; i++) await sleep(250);
+    ok(wire.c5 > m2 + 3, `restored: frames resume (${wire.c5 - m2})`); }
+  console.log('── a pass preview playing: the card stands aside ──');
+  { const off0 = wire.sentOff;
+    const started = await ev(`(() => { document.querySelector('#satPanel details.sat-list').open = true; const b = [...document.querySelectorAll('#satPanel button[data-act="pv"]')].find(x => x.offsetParent); if (b) b.click(); return !!b; })()`);
+    ok(started, 'a pass row\'s ▶ (pass preview) pressed');
+    ok(await until(`${card}.hidden`, 6000), 'the card hides while the preview plays');
+    await sleep(1500);
+    const p1 = wire.c5; await sleep(2000);
+    ok(wire.sentOff > off0 && wire.c5 === p1, `…and its frames stop (${p1} → ${wire.c5})`);
+    await shot('satpanel-constellation-desktop-preview.png');
+    await ev(`(() => { const b = document.querySelector('#satPanel button[data-act="pvx"]'); if (b) b.click(); return !!b; })()`);
+    ok(await until(`!${card}.hidden`, 8000), 'preview stopped: the card is back'); }
   console.log('── phone width ──');
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-  await sleep(1200);
+  await sleep(2500);
   ok(await ev(`document.documentElement.scrollWidth <= window.innerWidth + 1`), `390 px: no sideways scroll (${await ev('document.documentElement.scrollWidth')})`);
-  const s3 = await shot('constellation-phone.png');
+  await ev(`${card}.scrollIntoView({ block: 'center' })`); await sleep(600);
+  const s3 = await shot('satpanel-constellation-phone-good.png');
   console.log('── the gallery: the pass record ──');
   await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 900, deviceScaleFactor: 1, mobile: false });
   await ev(`document.getElementById('galleryBtn').click(); true`);
@@ -223,16 +263,20 @@ await run(GOOD, 'good', async ({ ev, until, shot, trustedClick, send, wire, star
 });
 
 console.log('── POOR: too weak to decode ──');
-await run(POOR, 'poor', async ({ ev, until, shot, wire, start }) => {
+await run(POOR, 'poor', async ({ ev, until, shot, wire, start, send }) => {
   await start();
-  ok(await until(`Number(document.querySelector('#decBox .sat-cst canvas.cst-sc')?.dataset.frames || 0) >= 16`, 40000), 'frames draw on the card');
+  ok(await until(`Number(document.querySelector('#satPanel .sat-cst canvas.cst-sc')?.dataset.frames || 0) >= 8`, 40000), "frames draw on the card in SATELLITES");
   await new Promise((r) => setTimeout(r, 3000));
   const st = JSON.parse((await ev(stats)) || '{}');
   console.log(`   card: ${JSON.stringify(st)} (asked on ${wire.sentOn}, off ${wire.sentOff}, ${wire.c5} on the wire)`);
   ok(st.evm < 4.5, `A SMEAR, not four clusters (EVM ${st.evm} dB) — "${st.label}"`);
   ok(!/s2:VITERBI|s2:RS/.test(st.lights), `the Viterbi and RS lights are not green: ${st.lights}`);
   ok(wire.c5 > 10, `frames on the wire (${wire.c5})`);
-  console.log(`   screenshot: ${await shot('constellation-poor.png')}`);
+  console.log(`   screenshot: ${await shot('satpanel-constellation-desktop-poor.png')}`);
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await sleep(2500);
+  await ev(`${card}.scrollIntoView({ block: 'center' })`); await sleep(600);
+  console.log(`   screenshot: ${await shot('satpanel-constellation-phone-poor.png')}`);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

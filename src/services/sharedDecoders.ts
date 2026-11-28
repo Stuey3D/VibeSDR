@@ -74,7 +74,9 @@ export function parseDecShared(msg: unknown): SharedDecoder[] | null {
 
 const TIME_EXTS = ['time', 'msf', 'dcf77', 'rwm', 'wwv', 'wwvb', 'jjy', 'tdf'];
 const SAME_NAME = ['navtex', 'wefax', 'sstv', 'cw', 'psk', 'aprs', 'dsc', 'sitora', 'same', 'selcal', 'mfsk', 'hell', 'jtty', 'ncdxf',
-                   'balloon', 'tones', 'vor', 'sarsat', 'hfdl', 'lrpt', 'ale', 'fctlm'];
+                   'balloon', 'tones', 'vor', 'sarsat', 'hfdl', 'ale'];
+/* ★★★ beta98 the satellite decoders (lrpt, fctlm, orbcomm, xpdr — satDecoders.ts) are NEVER followed into a decoder box:
+ *  SATELLITES is the one-stop shop (Stuart 11-28). A room running one is a satellite pick; the SATELLITES panel shows it. */
 
 /** The server's extension → the decoder key both clients use for its box (RTTY's one-signal decoder is 'fsk', its skimmer
  *  'rttyskim' — both the RTTY box; a time station is TIME's). null = not one a listener follows (PAGING runs only on the

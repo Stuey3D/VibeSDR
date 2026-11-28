@@ -5,8 +5,11 @@ from SatDump or any other decoder — the look is the house's (the SATELLITE box
 
 ## What a person sees
 
-A **SIGNAL** card under the decoder's own lines in the SATELLITE box, for a METEOR LRPT, FUNcube or ORBCOMM pick (and in
-the decoder box for a METEOR decoder started by hand — FUNcube and ORBCOMM have no hand key):
+A **SIGNAL** card under the decoder's own lines in the SATELLITES panel, for a METEOR LRPT, FUNcube or ORBCOMM pick —
+and only there. ★★★ Stuart 11-28: "it should all be handled by the one-stop-shop SATELLITES button" — the satellite decoders
+(lrpt, fctlm, orbcomm, xpdr: `src/services/satDecoders.ts`) are in no decoder menu (web, app, handheld), a shared room's one
+is never followed into a decoder box, and an older way in (a cached page's key) opens SATELLITES instead (web `satOpenFor`).
+The server still decodes them for the satellite engine and the unattended passes.
 
 - the **constellation**: the symbol points the decoder decides on, after timing and carrier recovery, the last six frames
   drawn fading (persistence), faint dashed rings where the clusters should be — **4** for QPSK / OQPSK, **2** for BPSK and

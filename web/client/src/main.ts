@@ -12,9 +12,8 @@ import { portLabel, portNamesFrom } from '../../../src/utils/antennaPortNames';
 import { landingMarkupHtml } from '../../../src/utils/landingMarkup';
 import { meshSortParse, meshSortOffered, MESH_SORT_KEY, type MeshSort } from '../../../src/utils/meshRoute';   // ★★ beta96 the NODES list's order
 // ★ V12 METEOR LRPT's MAP OUTLINE (the rule: src/utils/lrptOutline.ts; the drawing: lrptOutlineDom.ts)
-import { ConstellationCard } from './constellationCard';   // ★★ beta98
 import { passRecordHide, passRecordSetup } from './passRecordDom';   // ★★ beta98 the pass record in the gallery viewer
-import { constellationFor } from '../../../src/services/constellation';
+import { decoderEntry, satRedirectNote } from '../../../src/services/satDecoders';   // ★★★ beta98 SATELLITES is the one-stop shop
 import { parseOutline, parseLiveOutline, outlineOfItem, isOutlineItem, outlineKeyLabel, outlineKeyA11y, outlineWhyLine, outlineDownloadUrl, type Outline } from '../../../src/utils/lrptOutline';
 import { drawOutline, outlineOn, setOutlineOn } from './lrptOutlineDom';
 // ★★★ beta96 METEOR LRPT's live preview: gaps squashed to short bands, FIT / FOLLOW in the SATELLITE box (shared with the app)
@@ -1122,8 +1121,6 @@ async function loadAudioPolicy(httpBase: string) {
     { const b = document.querySelector('#timeStation [data-station="tdf"]') as HTMLElement | null;
       if (b) b.hidden = j.timeTdf !== true; }   // ★ V12 TDF: a station of TIME, only on a server that reads it
     lrptCap = j.lrpt === true || !!decWhy.lrpt;   // ★ V12 METEOR LRPT: decoded by this server (greyed with why off 137 MHz; absent on an Icom)
-    { const b = document.querySelector('#decodersPanel [data-dec="lrpt"]') as HTMLElement | null;
-      if (b) b.hidden = !lrptCap || blockedModes.has('lrpt'); }
     tonesCap = j.tones === true;   // ★ V12 DTMF + 5-tone: decoded by this server, any frequency (what is SHOWN is the server's rule)
     { const b = document.querySelector('#decodersPanel [data-dec="tones"]') as HTMLElement | null;
       if (b) b.hidden = !tonesCap || blockedModes.has('tones'); }
@@ -2439,7 +2436,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
        *  is not what an HF radio wants to say about WFM. */
       for (const b of Array.from(document.querySelectorAll('[data-dec]')) as HTMLElement[]) {
         const id = (b.dataset.dec || '').toLowerCase();
-        b.hidden = blockedModes.has(id) || (id === 'cw' && !cwCap) || (id === 'psk' && !pskCap) || (id === 'aprs' && !aprsCap) || (id === 'dsc' && !dscCap) || (id === 'sitora' && !sitoraCap) || (id === 'same' && !sameCap) || (id === 'selcal' && !selcalCap) || (id === 'hfdl' && !hfdlCap) || (isTextFamily(id) && !tmCaps[id]) || (id === 'hell' && !hellCap) || (id === 'jtty' && !jttyCap) || (id === 'ncdxf' && !ncdxfCap) || (id === 'balloon' && !balloonCap) || (id === 'tones' && !tonesCap) || (id === 'lrpt' && !lrptCap) || (id === 'vor' && !vorCap) || (id === 'sarsat' && !sarsatCap) || (id === 'ale' && !aleCap);
+        b.hidden = blockedModes.has(id) || (id === 'cw' && !cwCap) || (id === 'psk' && !pskCap) || (id === 'aprs' && !aprsCap) || (id === 'dsc' && !dscCap) || (id === 'sitora' && !sitoraCap) || (id === 'same' && !sameCap) || (id === 'selcal' && !selcalCap) || (id === 'hfdl' && !hfdlCap) || (isTextFamily(id) && !tmCaps[id]) || (id === 'hell' && !hellCap) || (id === 'jtty' && !jttyCap) || (id === 'ncdxf' && !ncdxfCap) || (id === 'balloon' && !balloonCap) || (id === 'tones' && !tonesCap) || (id === 'vor' && !vorCap) || (id === 'sarsat' && !sarsatCap) || (id === 'ale' && !aleCap);
       }
       if (isPanelOpen('decodersPanel')) queueMicrotask(() => layoutDecoderBands(spec?.frequency ?? NaN));   // ★ V12 tabs follow what is drawn
       /* ★ DIGITAL SPOTS AND THE MAP ARE ONE OWNER SWITCH ('spots'). A receiver held to FM and
@@ -12058,23 +12055,6 @@ function satMarkerOffset(): number {
 }
 let satCap: { ok: boolean; why: string } | null = null;
 let satPanel: SatPanel | null = null;
-/* ★★ beta98 THE CONSTELLATION CARD (constellationCard.ts, docs/v12/CONSTELLATION.md): the SATELLITE box has one (a pick's
- *  decoder); the decoder box has the other, for a METEOR / FUNcube / ORBCOMM decoder started by hand — shown only while the
- *  SATELLITE box is not already showing one. The server is asked for frames while EITHER is open and on screen. */
-let cstSatWant = false, cstDecWant = false, cstSent = false;
-function cstPush() { const w = cstSatWant || cstDecWant; if (w !== cstSent) { cstSent = w; decoders?.constellation(w); } }
-let decCst: ConstellationCard | null = null;
-function decCstSync() {
-  if (!decCst) {
-    const wrap = document.getElementById('decImgWrap');
-    if (!wrap) return;
-    ConstellationCard.ensureCss();
-    decCst = new ConstellationCard((on) => { cstDecWant = on; cstPush(); }, 'btn');
-    wrap.before(decCst.el);
-  }
-  decCst.setShown(document.getElementById('decBox')?.classList.contains('open') === true && constellationFor(activeDec) && !satPanel?.cst.visible);
-}
-window.setInterval(decCstSync, 1000);   // ★ cheap: a class test and a compare; the card does nothing until shown
 /** ★ SATELLITE has the receiver — safe to call from code above this declaration, even during start-up (the VTS). */
 function satActiveSafe(): boolean { try { return !!satPanel?.active; } catch { return false; } }
 function satReadCap(j: any) {
@@ -12121,7 +12101,7 @@ function satPanelGet(): SatPanel | null {
       // ★★★ beta97 SKIM: the finder's FT8 / FT4 skimmer on or off (decoders/sat_skim.h)
       xpdrSkim: (on) => { decoders?.xpdrSkim(on); },
       // ★★ beta98 THE CONSTELLATION CARD: its frames while it is open and on screen (constellationCard.ts)
-      constellation: (on) => { cstSatWant = on; cstPush(); },
+      constellation: (on) => { decoders?.constellation(on); },   // ★★ beta98 the card lives only here (SATELLITES)
       // ★★ 2026-11-24 ORBCOMM: CARRIERS AUTO / 1–6 re-attaches with "max_carriers"; the sky plot of THIS radio (its /r/<id>)
       orbMax: (k) => {
         satOrbMax = k;
@@ -12376,6 +12356,15 @@ function satImgFollowStart(wrap: HTMLElement) {
 }
 /** Leave SATELLITE (another whole-radio mode is starting) — the drop is sent, the decoder stops. */
 function satModeOff() { if (satPanel?.active) satPanel.exit(); }
+/** ★★★ beta98 a satellite decoder asked for the old way (satDecoders.ts): into SATELLITES, which says where it went. */
+function satOpenFor(d: string) {
+  $('decodersPanel').classList.remove('open');
+  const sp = satCap ? satPanelGet() : null;   // ★ the panel is made on first use
+  if (!sp || !satCap) { showPill('Satellite decoders are in SATELLITES \u2014 not available on this receiver', 6000); return; }
+  if (!sp.active) toggleSatMode();
+  const note = satRedirectNote(d);
+  if (note) showPill(note, 8000);
+}
 /** The SATELLITE key: in (leaving whichever whole-radio mode is on, as each of them does) or out. */
 /* ★★★ beta96 SINGLE MODE: SATELLITES (src/services/satSingle.ts, docs/v12/SAT-SINGLE.md) — a listener on a SATELLITES radio
  *  lands straight in SATELLITE and WATCHES: no EXIT (a note says why), no picks; the radio makes them. The signed-in admin is
@@ -16656,7 +16645,7 @@ function initDecoders(host: string, auth: AuthState) {
       satPanel?.xpdr(d);
       if (wf) wf.orbOverlay = xpdrOverlayFrom(satPanel?.xpdrNow());
     },
-    onConstellation: (buf) => { satPanel?.cst.frame(buf); decCst?.frame(buf); },   // ★★ beta98 the constellation card(s)
+    onConstellation: (buf) => { satPanel?.cst.frame(buf); },   // ★★ beta98 the SATELLITES panel's constellation card
     onOrbcomm: (type, d) => {
       if (satDec !== 'orbcomm' || activeDec !== 'orbcomm') return;
       satPanel?.orbcomm(type, d);
@@ -16819,7 +16808,11 @@ function initDecoders(host: string, auth: AuthState) {
   { const b = document.getElementById('avMapBtn'); if (b) addModeIcon(b, 'aircraft'); }   // ★ beta96 VIEWS' AIR & SEA key (the viewer)
   for (const b of Array.from($('decodersPanel').querySelectorAll('[data-dec]')) as HTMLButtonElement[]) {
     b.onclick = () => {
-      const mode = b.dataset.dec as 'rtty' | 'navtex' | 'wefax' | 'sstv' | 'rds' | 'cw' | 'psk' | 'aprs' | 'dsc' | 'sitora' | 'same' | 'selcal' | 'mfsk' | 'hell' | 'jtty' | 'ncdxf' | 'balloon' | 'tones' | 'vor' | 'sarsat' | 'hfdl' | 'lrpt' | 'ale';
+      /* ★★★ beta98 SATELLITES IS THE ONE-STOP SHOP (Stuart 11-28): a satellite decoder (METEOR LRPT, FUNcube, ORBCOMM, the
+       *  transponder finder — src/services/satDecoders.ts) has no key here; a key for one from anywhere older (a cached page,
+       *  an injected key) opens the SATELLITES panel instead of a decoder box. */
+      if (decoderEntry(b.dataset.dec) === 'satellites') { satOpenFor(b.dataset.dec || ''); return; }
+      const mode = b.dataset.dec as 'rtty' | 'navtex' | 'wefax' | 'sstv' | 'rds' | 'cw' | 'psk' | 'aprs' | 'dsc' | 'sitora' | 'same' | 'selcal' | 'mfsk' | 'hell' | 'jtty' | 'ncdxf' | 'balloon' | 'tones' | 'vor' | 'sarsat' | 'hfdl' | 'ale';
       if (activeDec === mode) { stopDecoder(); return; }
       // ★★★ V12 out of this radio's reach: the press says why and starts nothing (decWhyPaint draws the key greyed)
       if (decWhy[mode]) { showPill(`${(b.textContent || mode).trim()} unavailable \u2014 ${decWhy[mode]}`, 8000); return; }
@@ -17630,8 +17623,7 @@ function decWhyPaint() {
 }
 
 function syncDecButtons() {
-  decStep('silentDecoderSync', silentDecoderSync);
-  decStep('decCstSync', decCstSync);   // ★★ beta98 the constellation card follows the decoder   // ★★ APRS and METEOR LRPT are silent decoders
+  decStep('silentDecoderSync', silentDecoderSync);   // ★★ APRS and METEOR LRPT are silent decoders
   decStep('syncCwPlain', syncCwPlain);         // ★ V12 the CW box's PLAIN key follows the decoder (CW only)
   decStep('decWhyPaint', decWhyPaint);
   decStep('keys lit', () => {

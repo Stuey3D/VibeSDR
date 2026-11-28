@@ -3,7 +3,8 @@
 // --write-clip: channels 1, 2, 4 as Meteor-M2-3 sends them, channels 1 and 2 DARK — the sensor's noise, as NickB's 19:43 UTC
 // pass) at 137.9 MHz. Headless Edge then:
 //   • the wire: every 0x01 preview row is followed by its 0x09 (R = ch 2, B = ch 1, + ch 4);
-//   • METEOR LRPT opens as a picture (its key re-added in the test page only — see addScriptToEvaluateOnNewDocument); the channel key appears beside MAP OUTLINE and reads "AUTO · CH 4 IR (NIGHT)";
+//   • ★★★ beta98 an old METEOR key (re-added in the test page only) opens SATELLITES, where METEOR-M2-4 is picked (the
+//     satellite fixture on the server); the channel key appears beside MAP OUTLINE and reads "AUTO · CH 4 IR (NIGHT)";
 //     the visible picture is GREY (R = G = B) with a picture in it — channel 4, not the speckled composite;
 //   • the key cycles COMPOSITE (colour: R ≠ B somewhere) → CH 1 → CH 2 → CH 4 IR → AUTO, the whole pass redrawn each time;
 //   • the pick is remembered (localStorage) across a reload; no exception; 390 px: no sideways scroll.
@@ -33,6 +34,16 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-weblrptch-'));
 for (const d of ['data', 'run']) fs.mkdirSync(path.join(dir, d));
 fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ configured: true, name: 'METEOR channel test', locator: 'IO92nh', adminPass: 'wlc-admin',
   radios: [{ serial: 'wlc', label: 'Test radio', enabled: true, configured: true }] }));
+// ★★★ beta98 METEOR is a SATELLITES pick only (Stuart 11-28: "the one-stop-shop SATELLITES button"): the server holds the
+//     2026-11-19 satellite fixture (epochs an hour ago, the sync "just checked" — no network) so the page can pick it
+fs.mkdirSync(path.join(dir, 'data', 'sat'), { recursive: true });
+{ const iso = new Date(Date.now() - 3600e3).toISOString().replace('Z', '');
+  const d = JSON.parse(fs.readFileSync(path.join(root, 'vibeserver/testdata-sat/sats-6digit-2026-11-19.json'), 'utf8'));
+  for (const x of d.satellites) if (x.omm) x.omm.EPOCH = iso;
+  for (const g of Object.keys(d.orbits)) d.orbits[g].fetched = new Date(Date.now() - 2 * 3600e3).toISOString();
+  fs.writeFileSync(path.join(dir, 'data', 'sat', 'sats.json'), JSON.stringify(d));
+  const t = Math.floor(Date.now() / 1000);
+  fs.writeFileSync(path.join(dir, 'data', 'sat', 'sync-state'), `checked ${t}\nattempt ${t}\nseed 0\n`); }
 const rtlPort = await freePort(), port = await freePort(), cdp = await freePort();
 const rtl = spawn(process.execPath, [path.join(root, 'vibeserver/fake-rtl-tcp.mjs'), '--port', String(rtlPort), '--rate', String(RATE),
                                      '--hf', CLIP, '--hf-centre', String(DIAL)], { stdio: 'ignore' });
@@ -97,9 +108,13 @@ try {
     await trustedClick('#audioGate button');
     await until(`!document.getElementById('audioGate') || document.getElementById('audioGate').style.display === 'none' || !document.getElementById('audioGate').isConnected`, 8000);
     await sleep(2500);
-    ok(await until(`!document.querySelector('#decodersPanel [data-dec="lrpt"]').hidden`, 8000), 'the METEOR LRPT key is offered at 137.9 MHz');
+    // ★★★ beta98 an old METEOR key opens SATELLITES (never a decoder box); there METEOR-M2-4 is picked, AUTO DOPPLER off
     await ev(`document.querySelector('#decodersPanel [data-dec="lrpt"]').click()`);
-    ok(await until(`document.getElementById('decBox').classList.contains('open') && document.getElementById('decImage').classList.contains('on')`, 6000), 'the box opens as a picture');
+    ok(await until(`!!document.getElementById('satPanel') && !document.getElementById('satPanel').hidden && !document.getElementById('decBox').classList.contains('open')`, 6000), 'an old METEOR key opens SATELLITES, no decoder box');
+    await ev(`(() => { const b = document.querySelector('#satPanel button[data-act="doppler"]'); if (b && b.classList.contains('on')) b.click(); return true; })()`);
+    await until(`!!document.querySelector('#satPanel button.sat-row[data-norad="59051"]')`, 10000);
+    await ev(`document.querySelector('#satPanel button.sat-row[data-norad="59051"]').click()`);
+    ok(await until(`document.getElementById('decImage').classList.contains('on')`, 15000), 'METEOR-M2-4 picked in SATELLITES: its picture box');
     await ev(`document.getElementById('decodersPanel').classList.remove('open')`);
   };
   // the visible canvas: how grey it is (R = G = B everywhere?) and how much picture (spread of values)

@@ -15,29 +15,27 @@ import {
 } from '../../../src/services/constellation';
 
 export const CONST_CSS = `
-:is(#satPanel,#decBox) .sat-cst{margin-top:6px;border-top:1px solid var(--bar-border,var(--btn-border));padding-top:4px}
-:is(#satPanel,#decBox) .sat-cst[hidden]{display:none}
-:is(#satPanel,#decBox) .sat-cst .cst-h{display:flex;align-items:center;gap:6px;font-size:12px}
-:is(#satPanel,#decBox) .sat-cst .cst-h button{min-height:28px;padding:1px 9px;font-size:11px;letter-spacing:.06em}
-:is(#satPanel,#decBox) .sat-cst .cst-h .cst-v{color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 auto}
-:is(#satPanel,#decBox) .sat-cst .cst-b{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;align-items:start;margin-top:4px}
-:is(#satPanel,#decBox) .sat-cst .cst-b[hidden]{display:none}
-:is(#satPanel,#decBox) .sat-cst canvas.cst-sc{width:132px;height:132px;display:block;border:1px solid var(--btn-border);border-radius:6px}
+#satPanel .sat-cst{margin-top:6px;border-top:1px solid var(--bar-border,var(--btn-border));padding-top:4px}
+#satPanel .sat-cst[hidden]{display:none}
+#satPanel .sat-cst .cst-h{display:flex;align-items:center;gap:6px;font-size:12px}
+#satPanel .sat-cst .cst-h button{min-height:28px;padding:1px 9px;font-size:11px;letter-spacing:.06em}
+#satPanel .sat-cst .cst-h .cst-v{color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 auto}
+#satPanel .sat-cst .cst-b{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;align-items:start;margin-top:4px}
+#satPanel .sat-cst .cst-b[hidden]{display:none}
+#satPanel .sat-cst canvas.cst-sc{width:132px;height:132px;display:block;border:1px solid var(--btn-border);border-radius:6px}
 #satPanel.big .sat-cst canvas.cst-sc{width:172px;height:172px}
-:is(#satPanel,#decBox) .sat-cst .cst-r{min-width:0;font-size:12px;line-height:1.35;font-variant-numeric:tabular-nums}
-:is(#satPanel,#decBox) .sat-cst .cst-l{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 4px}
-:is(#satPanel,#decBox) .sat-cst .cst-l span{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--btn-border);border-radius:5px;padding:1px 5px;font-size:10px;letter-spacing:.05em}
-:is(#satPanel,#decBox) .sat-cst .cst-l i{width:8px;height:8px;border-radius:50%;background:var(--btn-border);display:inline-block}
-:is(#satPanel,#decBox) .sat-cst .cst-l .s1 i{background:var(--amber)}
-:is(#satPanel,#decBox) .sat-cst .cst-l .s2 i{background:#5fd38a;box-shadow:0 0 4px #5fd38a}
-:is(#satPanel,#decBox) .sat-cst canvas.cst-sp{width:100%;height:28px;display:block;margin:2px 0}
-:is(#satPanel,#decBox) .sat-cst .cst-t{color:var(--text-dim);overflow-wrap:anywhere}
-:is(#satPanel,#decBox) .sat-cst .cst-help{font-size:12px;color:var(--text-dim);margin-top:4px}
-:is(#satPanel,#decBox) .sat-cst .cst-help[hidden]{display:none}
+#satPanel .sat-cst .cst-r{min-width:0;font-size:12px;line-height:1.35;font-variant-numeric:tabular-nums}
+#satPanel .sat-cst .cst-l{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 4px}
+#satPanel .sat-cst .cst-l span{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--btn-border);border-radius:5px;padding:1px 5px;font-size:10px;letter-spacing:.05em}
+#satPanel .sat-cst .cst-l i{width:8px;height:8px;border-radius:50%;background:var(--btn-border);display:inline-block}
+#satPanel .sat-cst .cst-l .s1 i{background:var(--amber)}
+#satPanel .sat-cst .cst-l .s2 i{background:#5fd38a;box-shadow:0 0 4px #5fd38a}
+#satPanel .sat-cst canvas.cst-sp{width:100%;height:28px;display:block;margin:2px 0}
+#satPanel .sat-cst .cst-t{color:var(--text-dim);overflow-wrap:anywhere}
+#satPanel .sat-cst .cst-help{font-size:12px;color:var(--text-dim);margin-top:4px}
+#satPanel .sat-cst .cst-help[hidden]{display:none}
 /* ★ a phone: still side by side, smaller — the card must never push the decoder's own picture out of the box */
-@media (max-width:520px){:is(#satPanel,#decBox) .sat-cst canvas.cst-sc{width:96px;height:96px}:is(#satPanel,#decBox) .sat-cst .cst-r{font-size:11px;line-height:1.3}:is(#satPanel,#decBox) .sat-cst canvas.cst-sp{height:20px}:is(#satPanel,#decBox) .sat-cst .cst-l span{font-size:9px;padding:0 4px}}
-/* ★ in the decoder box (a hand-started METEOR / FUNcube / ORBCOMM decoder): the box's own key style, a little room */
-#decBox .sat-cst{margin:4px 6px 6px}
+@media (max-width:520px){#satPanel .sat-cst canvas.cst-sc{width:96px;height:96px}#satPanel .sat-cst .cst-r{font-size:11px;line-height:1.3}#satPanel .sat-cst canvas.cst-sp{height:20px}#satPanel .sat-cst .cst-l span{font-size:9px;padding:0 4px}}
 `;
 
 export class ConstellationCard {
@@ -54,8 +52,7 @@ export class ConstellationCard {
   private wanted = false;         // what we last told the server
   private key = '';               // the words last written (written only when they change)
   /** `want(on)` tells the server (the decoder socket) to start / stop the frames. */
-  /** `btnClass`: the host box's key class (the decoder box's "btn"; the SATELLITE box styles bare buttons). */
-  constructor(private want: (on: boolean) => void, btnClass = '') {
+  constructor(private want: (on: boolean) => void) {
     try { this.openPref = localStorage.getItem(CONSTELLATION_OPEN_KEY) !== '0'; } catch { /* private window: open */ }
     this.el = document.createElement('div');
     this.el.className = 'sat-cst'; this.el.hidden = true;
@@ -66,7 +63,6 @@ export class ConstellationCard {
       + `<canvas class="cst-sp" width="480" height="56" role="img" aria-label="Signal over the last minute"></canvas>`
       + `<div class="cst-t" data-c="mode"></div><div class="cst-t" data-c="code"></div><div class="cst-t" data-c="frames"></div></div></div>`
       + `<div class="cst-help" data-c="help" hidden>${CONSTELLATION_HELP}</div>`;
-    if (btnClass) for (const b of Array.from(this.el.querySelectorAll('button'))) b.classList.add(btnClass);
     const q = (n: string) => this.el.querySelector(`[data-c="${n}"]`) as HTMLElement;
     this.body = q('body'); this.lights = q('lights'); this.snr = q('snr'); this.mode = q('mode'); this.code = q('code'); this.frames = q('frames');
     this.verdictEl = q('verdict'); this.help = q('help');
@@ -87,9 +83,9 @@ export class ConstellationCard {
   /** The decoder socket came back (a reconnect, a new attach): the server forgot us — ask again if we want it. */
   resubscribe() { if (this.wanted) this.want(true); }
   get streaming(): boolean { return this.wanted; }
-  /** On screen now (whatever the open / shut choice) — the decoder box's card stands aside while the SATELLITE box shows one. */
+  /** On screen now (whatever the open / shut choice). */
   get visible(): boolean { return this.shown; }
-  /** The CSS once (the SATELLITE box adds it with its own; a page with only a decoder box needs it too). */
+  /** The CSS once (the SATELLITES panel calls it as it builds the card). */
   static ensureCss() {
     if (document.getElementById('constCardCss')) return;
     const st = document.createElement('style'); st.id = 'constCardCss'; st.textContent = CONST_CSS; document.head.appendChild(st);
