@@ -165,6 +165,9 @@ import { bodyTextBase, fileBodyStart, fileTextBase, navtexQualityDetail, navtexQ
          type NavtexQualityFields } from '../../../src/utils/navtexQuality';
 import { snrChipHtml, snrLogHtml, spotSnrMode } from '../../../src/utils/snrColour';   // ★ beta96 the colour-coded SNR per message
 import { paintSnrStrip, qualityBar, snrHBar, watchSnrStrip } from './navtexSnrDom';
+// ★★ beta98 WAS IT THE SIGNAL OR US? every gallery item's SNR chip + ⚠, the picture's strip, the open item's verdict
+import { CAPTURE_HELP, QUALITY_FILTERS, captureDetail, captureOf, captureVerdict, qualityQuery, type QualityFilter } from '../../../src/utils/captureQuality';
+import { capChipEl, paintGraph, paintStrip } from './captureQualityDom';
 import { SLANT_STEP, chartAlignStep, drawnAlign, parseAlign, wefaxAlignKey, wefaxFormat, wefaxOffset, wefaxPreset, type ChartAlignState, type WefaxAlign } from '../../../src/utils/wefaxAlign';
 import { channelExcessDb, SQL_NEAR_CEIL_DB, SQL_NEAR_FLOOR_DB, SQL_NEAR_SMOOTH, SQL_AUTO_SEED_RISE } from '../../../src/services/squelchNeighbours';
 import { SqlAutoTrack } from '../../../src/utils/sqlAutoTrack';
@@ -21465,7 +21468,9 @@ interface GalleryItem extends NavtexQualityFields {   // ★ beta96 NAVTEX decod
                         /** ★ V12 METEOR LRPT: the pass's map outline item, or why it has none (lrptOutline.ts outlineOfItem). */
                         geo?: string; gw?: string;
                         /** ★★ b98 an hourly mesh log (kind "meshlog"): its network, messages kept, past the cap (meshLog.ts). */
-                        mnet?: string; mn?: number; mx?: number }
+                        mnet?: string; mn?: number; mx?: number;
+                        /** ★★ beta98 the SNR + capture health record (src/utils/captureQuality.ts captureOf); absent = none. */
+                        cq?: unknown }
 let galKind = '';
 /** ★ beta92 the gallery kinds that show this server's PSK Reporter / WSPR ranking card (ALL + the spot kinds). */
 const RANK_KINDS = ['', 'ft8', 'cw', 'psk'];
@@ -21496,6 +21501,40 @@ function renderGalRadioRow(choices: LogRadio[] | null) {
  *  says it knows since= ("since" in its answer) — an older server would ignore it, and keys that change nothing are dead. */
 let galRange = galleryRangeOf((() => { try { return localStorage.getItem(GALLERY_RANGE_KEY); } catch { return null; } })());
 let galRangeOk = false;
+/* ★★ beta98 THE QUALITY FILTERS (Stuart 11-28: words, not dB): COMPLETE ONLY, NO LOSS ON OUR SIDE and GOOD · MODERATE · POOR —
+ *  each item's OWN per-mode colour band (a dB figure across modes means nothing: −15 is a good FT8 and a lost AIS). Views
+ *  of the server's list (gallery.json ?complete=1 &clean=1 &q=good|moderate|poor), drawn only on "qf":true. This visit only. */
+let galQf: QualityFilter = '';
+let galComplete = false, galNoLoss = false;
+let galQfOk = false;
+function renderGalQf(ok: boolean) {
+  const row = $('galQf');
+  galQfOk = ok;
+  row.hidden = !ok; $('galQHelp').hidden = !ok;
+  $('galQHelpText').textContent = CAPTURE_HELP;
+  const sync = () => {
+    for (const b of Array.from(row.querySelectorAll('.btn')) as HTMLElement[]) {
+      const on = b.dataset.qf === 'complete' ? galComplete : b.dataset.qf === 'noloss' ? galNoLoss : b.dataset.qf === galQf;
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  };
+  if (row.childElementCount) { sync(); return; }
+  const key = (into: HTMLElement, id: string, label: string, title: string, go: () => void) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.dataset.qf = id;
+    b.textContent = label; b.title = title; b.setAttribute('aria-label', title);
+    b.onclick = () => { go(); galPage = 1; galScroll = 0; galOpenedRow = -1; sync(); void renderGallery(1); };
+    into.appendChild(b);
+  };
+  // ★ compact on a phone: COMPLETE ONLY and NO LOSS ON OUR SIDE (switches), then ALL · GOOD · MODERATE · POOR as ONE joined segment
+  // (each in its own .qseg — never the global .seg, whose buttons are 11 px)
+  const one = document.createElement('span'); one.className = 'qseg'; row.appendChild(one);
+  key(one, 'complete', 'COMPLETE ONLY', 'Only items received to their end (no partial pictures or messages)', () => { galComplete = !galComplete; });
+  const two = document.createElement('span'); two.className = 'qseg'; row.appendChild(two);
+  key(two, 'noloss', 'NO LOSS ON OUR SIDE', 'Hide items where capture was lost on our side (⚠)', () => { galNoLoss = !galNoLoss; });
+  const seg = document.createElement('span'); seg.className = 'qseg'; row.appendChild(seg);
+  for (const f of QUALITY_FILTERS) key(seg, f.id, f.label, f.title, () => { galQf = f.id; });
+  sync();
+}
 function renderGalRange(ok: boolean) {
   const row = $('galRange');
   galRangeOk = ok;
@@ -21579,7 +21618,8 @@ function galSkyEl(): HTMLElement {
 async function openGallerySky() {
   const el = galSkyEl();
   const seq = ++galSkySeq;
-  $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
+  $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
+  $('galCap').hidden = true; $('galCapStrip').hidden = true; $('galImgWrap').classList.remove('strip'); $('galDlStrip').hidden = true;   // ★★ beta98
   $('galText').hidden = true; ($('galImg') as HTMLImageElement).hidden = true; galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
   galMeshHide();
   galTrReset();
@@ -21658,11 +21698,18 @@ async function renderGallery(page = galPage) {
   host.innerHTML = '<div class="sres"><span class="n">Loading…</span></div>';
   pager.hidden = true;
   try {
-    let r = await fetch(galUrl(`/vibeserver/gallery.json?${galleryPageQuery(page, galKind)}${radioQuery(galRadio)}${galleryRangeQuery(galRange)}`), { cache: 'no-store' });
+    let r = await fetch(galUrl(`/vibeserver/gallery.json?${galleryPageQuery(page, galKind)}${radioQuery(galRadio)}${galleryRangeQuery(galRange)}`
+      + (galQfOk ? qualityQuery(galQf, galComplete, galNoLoss) : '')), { cache: 'no-store' });
     type GJ = { items?: GalleryItem[]; enabled?: boolean; error?: string; count?: number; usedBytes?: number; total?: number; kinds?: GalleryKinds;
-                radios?: LogRadio[]; since?: number };
+                radios?: LogRadio[]; since?: number; qf?: boolean };
     let j = await r.json() as GJ;
     renderGalRange(r.ok && galleryKnowsRange(j));
+    {   // ★★ beta98 the quality keys — only for a server that knows them; the first answer tells us, then the page is re-asked
+      const ok = r.ok && j.qf === true;
+      const was = galQfOk;
+      renderGalQf(ok);
+      if (ok && !was && (galQf || galComplete || galNoLoss)) { void renderGallery(page); return; }
+    }
     {   // ★ beta92 the radio chips: only with items from 2+ radios; a pick no longer offered falls back to ALL
       const choices = logRadioChoices(j.radios);
       const kept = keepRadioPick(galRadio, choices);
@@ -21746,8 +21793,11 @@ async function renderGallery(page = galPage) {
       if (isMeshLog(it)) { const g = document.createElement('span'); addModeIcon(g, meshNetIconId(meshNetOf(it))); n.appendChild(g); }
       n.appendChild(document.createTextNode(isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : it.title || it.k.toUpperCase()));
       const tag = (t: string) => { const s = document.createElement('span'); s.className = 'tag'; s.textContent = t; n.appendChild(s); };
+      // ★★ beta98 (Stuart 11-28) the ORIGIN badge and the SNR chip side by side — how it was decoded and how good the signal
+      //    was, read together; ⚠ when capture was lost on OUR side. No record: the badge alone (never a fake value)
       tag(galOriginTag(it));
       if (isMeshLog(it) && meshIsLive(it, Date.now() / 1000)) tag('THIS HOUR');
+      { const ch = capChipEl(captureOf(it)); if (ch) n.appendChild(ch); }
       if (it.partial) tag('PARTIAL');
       n.appendChild(document.createElement('br'));
       const src = document.createElement('span'); src.className = 'src';
@@ -21977,7 +22027,7 @@ function galleryBack() {
   if (!$('galList').childElementCount) { void renderGallery(); return; }
   $('galView').hidden = true; $('galList').hidden = false; $('galFilter').hidden = false;
   galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24 the sky plot view goes with BACK
-  $('galRadio').hidden = !galRadios; $('galRange').hidden = !galRangeOk;   // ★ beta92 the filters back with the list
+  $('galRadio').hidden = !galRadios; $('galRange').hidden = !galRangeOk; $('galQf').hidden = !galQfOk; $('galQHelp').hidden = !galQfOk;   // ★ beta92 the filters back with the list
   $('galPager').hidden = $('galPager').childElementCount === 0;
   $('galleryPanel').scrollTop = galScroll;
   const row = $('galList').children[galOpenedRow] as HTMLElement | undefined;
@@ -21990,7 +22040,7 @@ async function openGalleryItem(it: GalleryItem) {
   $('galViewMeta').textContent = `${isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000, true) : it.title} · ${galFreq(it.hz)}${it.m ? ` ${it.m.toUpperCase()}` : ''} · ${galWhen(it.t)}`
     + ` · ${galOriginWords(it)}`;
   galMeshHide();
-  $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
+  $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
   $('galleryPanel').scrollTop = 0;
   $('galBack').focus({ preventScroll: true });
   galTrReset();
@@ -22000,6 +22050,7 @@ async function openGalleryItem(it: GalleryItem) {
   // ★★ beta98 the pass record (a METEOR pass's signal timeline + constellation snapshots), when the item names one
   passRecordSetup(it as { hl?: unknown }, (n) => fetch(galUrl(`/vibeserver/gallery/file/${encodeURIComponent(n)}`), { cache: 'no-store' }).then((r) => (r.ok ? r.text() : null)));
   galQualSetup(null, null);
+  galCapSetup(it, url);   // ★★ beta98 the verdict, the details, the strip beside a picture, DOWNLOAD WITH STRIP
   if (/\.(png|jpg)$/i.test(it.f)) {   // ★ V12 balloons: SSDV pictures are JPEGs
     galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24
     $('galText').hidden = true; img.hidden = false; img.src = url;
@@ -22044,6 +22095,39 @@ function galQualSetup(it: GalleryItem | null, body: string | null) {
     galQualMo = new MutationObserver(() => requestAnimationFrame(() => galQualPaint()));
     galQualMo.observe(pre, { childList: true, characterData: true, subtree: true });
   }
+}
+/* ★★ beta98 WAS IT THE SIGNAL OR US? (src/utils/captureQuality.ts) — every item: the verdict line (THE SNR chip, ⚠, the
+ *  words), DETAILS (SNR avg / lowest / highest, when, the lines, what we lost and where; the SNR over time). A picture: the
+ *  strip down its left, line by line, striped where we lost capture (a tap names the lines), and DOWNLOAD WITH STRIP. No
+ *  record (an older server or item): nothing — never a fake value. */
+function galCapSetup(it: GalleryItem, url: string) {
+  const q = captureOf(it);
+  const box = $('galCap'), strip = $('galCapStrip'), wrap = $('galImgWrap'), at = $('galCapAt');
+  const dl = $('galDlStrip') as HTMLAnchorElement;
+  box.hidden = false; at.hidden = true; at.textContent = '';   // ★ (Stuart 11-28) always: the origin badge, the chip beside it when measured
+  $('galCapMore').hidden = !q; $('galCapWords').textContent = '';
+  ($('galCapMore') as HTMLDetailsElement).open = false;
+  const chip = $('galCapChip'); chip.textContent = '';
+  { const o = document.createElement('span'); o.className = 'tag galCapOrigin'; o.textContent = galOriginTag(it); chip.appendChild(o); }
+  const isPic = /\.(png|jpg)$/i.test(it.f);
+  const hasStrip = !!q && isPic && !!q.strip;
+  wrap.classList.toggle('strip', hasStrip);
+  paintStrip(strip, hasStrip ? q : null, (w) => { at.textContent = w; at.hidden = false; });
+  dl.hidden = !(hasStrip && /\.png$/i.test(it.f));
+  if (!dl.hidden) {
+    dl.href = `${url}${url.includes('?') ? '&' : '?'}download=1&strip=1`;
+    dl.download = (it.dn || it.f).replace(/\.png$/i, '') + ' SNR strip.png';
+  }
+  if (!q) return;
+  const c = capChipEl(q); if (c) chip.appendChild(c);
+  $('galCapWords').textContent = captureVerdict(q);
+  const det = $('galCapDetail'); det.textContent = '';
+  for (const l of captureDetail(q)) { const d = document.createElement('div'); d.textContent = l; det.appendChild(d); }
+  $('galCapHelp').textContent = CAPTURE_HELP;
+  const svg = $('galCapGraph') as unknown as SVGSVGElement;
+  const draw = () => paintGraph(svg, q, Math.max(160, Math.min(520, Math.round(($('galView').clientWidth || 320) - 8))));
+  draw();
+  ($('galCapMore') as HTMLDetailsElement).ontoggle = draw;   // ★ laid out once open (its width)
 }
 let galQualPaint: () => void = () => {};
 let galQualMo: MutationObserver | null = null;

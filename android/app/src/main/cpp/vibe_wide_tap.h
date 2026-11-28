@@ -45,6 +45,8 @@
 #include "vibe_band_slice.h"
 #include "vibe_clock.h"
 #include "vibe_thread.h"
+#include "vibe_capture_quality.h"   // ★★ beta98 the gallery's "lost on our side"
+#include "vibe_capture_quality.h"   // ★★ beta98
 #include "decoders/digi_activity.h"
 
 #include <atomic>
@@ -124,6 +126,7 @@ public:
             // ★ the oldest goes — and the next chunk carries how much went, so the slices can be bridged (see gapBefore)
             while (qn_ > cap && q_.size() > 1) {
                 const size_t lost = q_.front().v.size() + q_.front().gapBefore;
+                vibe::capq::noteLostSamples(vibe::capq::kSlice, q_.front().v.size(), rate);   // ★★ beta98 the gallery's "ours"
                 qn_ -= q_.front().v.size(); q_.pop_front(); dropped_.fetch_add(1);
                 q_.front().gapBefore += lost;
             }

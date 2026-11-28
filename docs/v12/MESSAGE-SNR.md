@@ -107,6 +107,14 @@ scratch copy of the tree; the "Cost" column says where.
 | WSPR (`wspr`) | same | same | −28 | **PUBLISHED** (WSJT-X); not benched on our decoder yet | None |
 | JTTY (`jtty`) | same | same | −15 | JTTY.md: 50 % at about −15.3 for a single frame | None |
 
+### Gallery pictures (beta98, docs/v12/GALLERY-SNR.md)
+
+| Mode (key) | Source (server) | What the number is | `thr` (dB) | Where `thr` came from | Cost |
+|---|---|---|---|---|---|
+| SSTV (`sstv`) | `vibe_capture_quality.h` `ToneMeter::sstv` in the decoder host | The tones (1050–2450 Hz) over the noise density below them (250–850 Hz), SNR in 2500 Hz. Within ±1.5 dB from 0 to 10; reads LOW above ~12 (FM sidebands in the noise band) | 0 | tools/sstv_bench M1 / M2 / S1 / PD120: SSIM holds to ~6 dB, falls from 3, halves at 0, no picture at −6 | 0.16 ms a second of audio |
+| WEFAX (`wefax`) | same, `ToneMeter::wefax` (1350–2450 Hz) | same | 0 | tools/wefax-bench/wefax_snr_bench (120 LPM): lines 119 / 117 / 91 / 0 of 120 at 6 / 3 / 0 / −3 dB; quality worse from 3 | same |
+| METEOR LRPT (`lrpt`) | `vibe_lrpt_run.h` reading (the pass summary's) | (S+N)/N from the demodulator's Es/N0, a second's mean | 4 | `kNeedDb`, LRPT-SENSITIVITY.md: 50 % of frames at 3.9 | None new |
+
 ## Where it shows
 
 ### Aviation and maritime

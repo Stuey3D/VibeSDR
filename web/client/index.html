@@ -1863,13 +1863,55 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 #galRange .btn:last-child { border-radius: 0 6px 6px 0; }
 #galList .sres .n { white-space: normal; }
 #galList .tag { font-size: 10px; letter-spacing: 1px; color: var(--unit); border: 1px solid var(--btn-border);
-                border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+                border-radius: 4px; padding: 0 4px; margin-left: 4px; white-space: nowrap; display: inline-block; }   /* ★ beta98 "BACKGROUND + LISTENER" never breaks inside its box */
 #galImg { display: block; max-width: 100%; max-height: 60vh; margin: 8px auto; border-radius: 6px; background: #fff; image-rendering: auto; }
 /* ★ V12 METEOR LRPT's MAP OUTLINE over the picture: the SVG sits exactly on the image (viewBox = the picture's pixels) */
 #galImgWrap { position: relative; width: fit-content; max-width: 100%; margin: 8px auto; }
 #galImgWrap #galImg { margin: 0; }
 #galGeo { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 #galGeo[hidden] { display: none; }
+/* ★★ beta98 THE SNR STRIP down the LEFT of a picture (captureQualityDom.ts paintStrip): the wrap makes room for it, the strip
+ *  spans the picture's box top to bottom, each run placed in % of it — so it lines up line for line at any size. Striped
+ *  (black, the server's ?strip=1 PNG the same) where capture was lost on OUR side. The outline SVG keeps to the picture. */
+#galImgWrap.strip { padding-left: 11px; }
+#galImgWrap.strip #galGeo { left: 11px; width: calc(100% - 11px); }
+#galCapStrip { position: absolute; left: 0; top: 0; bottom: 0; width: 8px; border-radius: 2px; overflow: hidden; cursor: pointer; background: #5a5a5a; }
+#galCapStrip[hidden] { display: none; }
+#galCapStrip i { position: absolute; left: 0; right: 0; display: block; }
+#galCapStrip i.ours { background-image: repeating-linear-gradient(135deg, #000 0 3px, transparent 3px 6px); min-height: 3px; }   /* ★ one lost line in a tall picture is still seen */
+#galCap { margin: 6px 0 2px; }
+#galCap[hidden] { display: none; }
+.galVerdict { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; color: var(--btn-text); }
+#galCapChip { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+#galCapChip .galCapOrigin { font-size: 10px; letter-spacing: 1px; color: var(--unit); border: 1px solid var(--btn-border); border-radius: 4px; padding: 0 4px; }
+#galCapChip .capChip { margin-left: 0; }
+.galVerdict .snrChip { margin-left: 0; font-size: 12px; line-height: 16px; padding: 0 5px; }
+#galCapMore { margin-top: 4px; font-size: 12px; color: var(--unit); }
+#galCapMore summary { cursor: pointer; letter-spacing: 1px; font-size: 11px; padding: 4px 0; }
+#galCapMore summary:focus-visible { outline: 2px solid var(--accent, #ffd23f); outline-offset: 2px; }
+#galCapDetail div { margin: 2px 0; color: var(--btn-text); overflow-wrap: anywhere; }
+#galCapGraph { display: block; width: 100%; max-width: 520px; height: 64px; margin: 6px 0; background: rgba(0,0,0,0.25); border-radius: 4px; }
+#galCapGraph[hidden] { display: none; }
+#galCapGraph .mean { fill: none; stroke: #e8e8e8; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+#galCapGraph .band { fill: rgba(232,232,232,0.18); stroke: none; }
+#galCapGraph .lost { fill: rgba(229,72,77,0.28); }
+#galCapGraph .edge { stroke-width: 1; stroke-dasharray: 3 3; opacity: 0.8; vector-effect: non-scaling-stroke; }
+#galCapGraph .lab { fill: var(--unit); font-size: 9px; }
+/* ★★ beta98 the LIST's chip: THE SNR chip + the ⚠ "ours" badge, kept together and never shrunk */
+.capChip { display: inline-flex; align-items: center; gap: 3px; margin-left: 5px; vertical-align: 1px; white-space: nowrap; }
+.capChip .snrChip { margin-left: 0; }
+.capOurs { display: inline-block; font-size: 12px; line-height: 13px; padding: 0 3px; border-radius: 3px; background: #111; color: #ffd23f;
+           border: 1px solid #ffd23f; font-weight: 700; }
+#galQf { gap: 4px; }
+#galQf[hidden], #galQHelp[hidden] { display: none; }
+#galQf .btn { padding: 6px 8px; white-space: nowrap; }
+#galQf .qseg { display: inline-flex; flex-wrap: nowrap; }
+#galQf .qseg .btn { border-radius: 0; margin: 0 0 0 -1px; }
+#galQf .qseg .btn:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+#galQf .qseg .btn:last-child { border-radius: 0 6px 6px 0; }
+.galQHelp { margin: 2px 0 6px; font-size: 12px; color: var(--unit); }
+.galQHelp summary { cursor: pointer; letter-spacing: 1px; font-size: 11px; padding: 4px 0; }
+.galQHelp summary:focus-visible { outline: 2px solid var(--accent, #ffd23f); outline-offset: 2px; }
 /* ★ beta96 (Stuart 11-26): MAP OUTLINE ON took button.btn.on's yellow fill AND a yellow text colour here = yellow on yellow. The fill now carries the dark text like every other ON key. */
 #galOutline.on, .satOutline.on { color: #0c0f0c; }
 #galWrap { margin: 8px 0; }
@@ -5931,6 +5973,10 @@ select.btn { padding: 6px 8px; }
   <!-- ★★ V12 beta92 THE TIME RANGE (main.ts renderGalRange; Stuart: "last hour last day last week last month"): the maps'
        keys, remembered in this browser; drawn only when the server says it knows since= (no dead keys on an older one). -->
   <div class="btnRow" id="galRange" role="group" aria-label="Show what was kept in the last…" hidden></div>
+  <!-- ★★ beta98 THE QUALITY FILTERS (src/utils/captureQuality.ts QUALITY_FILTERS; main.ts renderGalQf): COMPLETE + the signal
+       keys, drawn only when the server answers "qf":true; and what the chip and the ⚠ mean. -->
+  <div class="btnRow" id="galQf" role="group" aria-label="Filter by signal quality" hidden></div>
+  <details class="galQHelp" id="galQHelp" hidden><summary>WHAT THE COLOURS MEAN</summary><p class="hint" id="galQHelpText"></p></details>
   <div id="galList"></div>
   <!-- ★ V12 beta 4: pages (main.ts renderGalleryPager) — "‹ Newer · 1 … 6 7 8 … 14 · Older ›", "Page 7 of 14". -->
   <div class="btnRow" id="galPager" hidden></div>
@@ -5938,6 +5984,8 @@ select.btn { padding: 6px 8px; }
     <div class="btnRow">
       <button class="btn" id="galBack">&#8592; BACK</button>
       <a class="btn" id="galDl" href="#" download>DOWNLOAD</a>
+      <!-- ★★ beta98 the picture WITH its SNR strip down the left (the server draws it: ?strip=1) — only where there is one. -->
+      <a class="btn" id="galDlStrip" href="#" download hidden>DOWNLOAD WITH STRIP</a>
       <!-- ★ V12 METEOR LRPT: the MAP OUTLINE switch (src/utils/lrptOutline.ts) — drawn only on a picture whose pass has one. -->
       <button class="btn" id="galOutline" hidden aria-pressed="false">MAP OUTLINE: OFF</button>
       <!-- ★ V12 2026-10-23: TRANSLATE — the browser's own Translator; drawn only where it exists and can do the pair. -->
@@ -5948,8 +5996,15 @@ select.btn { padding: 6px 8px; }
     <!-- ★★ beta96 a NAVTEX message's decode-quality bar, and the SNR strip down the left of its text (navtexSnrDom.ts) -->
     <div id="galQual" hidden><span class="nqBar" id="galQBar" hidden></span><span class="snrBar" id="galSnrBar" hidden></span></div>
     <div class="snrWrap" id="galWrap"><pre id="galText"></pre><div class="snrStrip" id="galStrip"></div></div>
+    <!-- ★★ beta98 WAS IT THE SIGNAL OR US? the verdict (chip, ⚠, words) and, on DETAILS, the figures and the SNR over time -->
+    <div id="galCap" hidden>
+      <div class="galVerdict"><span id="galCapChip"></span><span id="galCapWords"></span></div>
+      <details id="galCapMore"><summary>DETAILS</summary><div id="galCapDetail"></div><svg id="galCapGraph" hidden></svg>
+        <p class="hint" id="galCapHelp"></p></details>
+      <div class="hint" id="galCapAt" hidden></div>
+    </div>
     <div class="hint" id="galOutlineWhy" hidden></div>
-    <div id="galImgWrap"><img id="galImg" alt="" hidden><svg id="galGeo" hidden aria-hidden="true"></svg></div>
+    <div id="galImgWrap"><div id="galCapStrip" hidden></div><img id="galImg" alt="" hidden><svg id="galGeo" hidden aria-hidden="true"></svg></div>
   </div>
   <p class="hint" id="galNote"></p>
 </div>

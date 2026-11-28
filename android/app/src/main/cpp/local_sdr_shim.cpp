@@ -245,6 +245,7 @@ static void feedsPublic(std::string& feedsJson, std::string& warn) {
 #include "vibe_dxscan_fm.h"         // ★★★ V12: …and its FM hop (RDS on every station of one capture)
 #include "vibe_bgdecode.h"          // ★★ V12: background decoding + the gallery (2026-10-22) — see the header
 #include "vibe_lrpt_burn.h"         // ★ V12 METEOR LRPT: a picture with its map outline burnt in (?outline=1)
+#include "vibe_strip_burn.h"        // ★★ beta98 a picture with its SNR strip down the left (?strip=1)
 #include "vibe_bgdecode_ndb.h"      // ★★ V12: …its NDB skimmer VFO (the listener's NDB service, fed the runner's slice)
 #include "vibe_skim_bands.h"        // ★★ V12 beta90: the skimmers' per-band windows (CW / RTTY / PSK, per IARU region)
 #include "vibe_log_latch.h"         // ★ on-change logging: LogLatch, AudioAudit (B6)
@@ -3808,6 +3809,9 @@ static void noteUsbDrop(unsigned long long samples, unsigned long long events = 
     g_usbDropEvents.fetch_add(events, std::memory_order_relaxed);
     if (reported) g_usbReportedEvents.fetch_add(events, std::memory_order_relaxed);
     g_usbDropSamples.fetch_add(samples, std::memory_order_relaxed);
+    // ★★ beta98 the gallery's "lost on our side" (the capture rate) — REPORTED drops only (Stuart 11-28): the RSP's inferred
+    //    holes (SampleSeqWatch) are still diagnostic, unverified on his Pi 500; counting them could put a false ⚠ on items
+    if (reported) vibe::capq::noteLostSamples(vibe::capq::kRadio, samples);
     g_usbLastDropAt.store((double)::time(nullptr), std::memory_order_relaxed);
 }
 /** ★★ BLOCKS A LISTENER'S OWN DSP THREAD HAD TO THROW AWAY, all listeners together, since start.
@@ -31892,9 +31896,22 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 //    absent = every item (the old request, unchanged); past 400 days = all, as the other since= params.
                 long since = std::max(0L, std::atol(qv("since").c_str()));
                 if (since > 400L * 86400) since = 0;
-                std::string j = g.listJson(kind.substr(0, 16), (size_t)limit, offset, rad, since);
+                /* ★★ beta98 THE QUALITY FILTERS — views, as radio= and since=: ?complete=1 (no partial items), ?clean=1 (nothing lost on our side), ?q=good|moderate|poor
+                 *  (the item's own per-mode band: green / amber / red). The answer says "qf":true so a
+                 *  client draws the keys only for a server that knows them (an older one ignores the params). */
+                uint8_t need = 0, none = 0;
+                if (qv("complete") == "1") none |= vibe::gallery::Store::kPartial;
+                // ★ Stuart 11-28: the signal filter in WORDS — good / moderate / poor = the item's own per-mode colour band
+                //   (green / amber / red); clean=1 (no loss on our side) is its own switch beside complete=1
+                { using S = vibe::gallery::Store;
+                  const std::string q = qv("q");
+                  if (q == "good") need |= S::kGreen;
+                  else if (q == "moderate") { need |= S::kAmber; none |= S::kGreen; }
+                  else if (q == "poor") { need |= S::kSnr; none |= S::kAmber; }
+                  if (qv("clean") == "1") none |= S::kOurs; }
+                std::string j = g.listJson(kind.substr(0, 16), (size_t)limit, offset, rad, since, need, none);
                 // ★ Plus whether this server keeps anything at all — a client shows "this server keeps no gallery" honestly.
-                j.insert(1, std::string("\"enabled\":") + (g.enabled() ? "true" : "false") + ",");
+                j.insert(1, std::string("\"enabled\":") + (g.enabled() ? "true" : "false") + ",\"qf\":true,");
                 // ★ beta92 a client that asked since= (even 0 = ALL) is told this server knows it — it draws the range keys
                 //   only then (an older server ignores since=, and keys that change nothing are dead controls).
                 if (!since && !qv("since").empty()) j.insert(1, "\"since\":0,");
@@ -32016,11 +32033,26 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     else std::fprintf(stderr, "[gallery] outline for %s not drawn: %s\n", name.c_str(), err.c_str());
                 }
             }
+            /* ★★ beta98 ?strip=1 on a picture whose record has an SNR strip ("cq"."st") = the picture with the strip down its
+             *  left, made now (vibe_strip_burn.h) — the viewer's "DOWNLOAD WITH STRIP". No strip: served plain. */
+            bool striped = false;
+            if (qv("strip") == "1" && name.size() > 4 && name.compare(name.size() - 4, 4, ".png") == 0) {
+                const std::string st = g.field(name, "st");
+                if (!st.empty()) {
+                    std::string err;
+                    std::string s = vibe::stripburn::withStrip(body, st, g.field(name, "sm"), err);
+                    if (!s.empty()) { body.swap(s); striped = true; }
+                    else std::fprintf(stderr, "[gallery] SNR strip for %s not drawn: %s\n", name.c_str(), err.c_str());
+                }
+            }
             // ★ V12 2026-10-25: an item may carry its own download name ("ISM 433.92 2026-10-25.txt", Meta::dlName) —
             //   only letters, digits, spaces and . - _ ( ) (downloadSafe, again here), so the header cannot be broken.
             std::string dn = vibe::gallery::downloadSafe(g.field(name, "dn"));
             if (dn.empty()) dn = name;
-            if (outlined) { const size_t dot = dn.rfind('.'); dn = vibe::gallery::downloadSafe((dot == std::string::npos ? dn : dn.substr(0, dot)) + " map outline.png"); }
+            if (outlined || striped) {
+                const size_t dot = dn.rfind('.');
+                dn = vibe::gallery::downloadSafe((dot == std::string::npos ? dn : dn.substr(0, dot)) + (outlined ? " map outline" : "") + (striped ? " SNR strip" : "") + ".png");
+            }
             reply("200 OK", ctype.c_str(), body, qv("download") == "1"
                   ? "Content-Disposition: attachment; filename=\"" + dn + "\"\r\n" : "Content-Disposition: inline\r\n");
             return;
@@ -36211,6 +36243,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     void enqueueIq(const uint8_t* buf, int sampCount, bool blockIfFull = false) {
         if (sampCount <= 0) return;
         g_iqInSamples.fetch_add((unsigned long long)sampCount, std::memory_order_relaxed);
+        vibe::capq::setCaptureRate(sampleRate);   // ★★ beta98 samples → seconds for the gallery's ledger (one relaxed store)
         if (sampCount > STREAM_BUFFER_SIZE) sampCount = STREAM_BUFFER_SIZE;
         std::vector<cf32> v = takeIqBuf((size_t)sampCount);   // ★ recycled — see iqFree_
         // ★★★ ADC OVERLOAD, MEASURED WHILE WE ARE ALREADY HERE. See AdcStats: this is the RTL's
@@ -36375,6 +36408,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         bool gainStep = false) {
         if (sampCount <= 0) return;
         g_iqInSamples.fetch_add((unsigned long long)sampCount, std::memory_order_relaxed);
+        vibe::capq::setCaptureRate(sampleRate);   // ★★ beta98 samples → seconds for the gallery's ledger (one relaxed store)
         if (sampCount > STREAM_BUFFER_SIZE) sampCount = STREAM_BUFFER_SIZE;
         std::vector<cf32> v = takeIqBuf((size_t)sampCount);   // ★ recycled — see iqFree_
         constexpr float kInv = 1.0f / 32768.0f;
@@ -36425,6 +36459,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     void enqueueIqFloat(const float* interleaved, int sampCount, bool blockIfFull, bool gapBefore = false) {
         if (sampCount <= 0) return;
         g_iqInSamples.fetch_add((unsigned long long)sampCount, std::memory_order_relaxed);
+        vibe::capq::setCaptureRate(sampleRate);   // ★★ beta98 samples → seconds for the gallery's ledger (one relaxed store)
         if (sampCount > STREAM_BUFFER_SIZE) sampCount = STREAM_BUFFER_SIZE;
         std::vector<cf32> v = takeIqBuf((size_t)sampCount);   // ★ recycled — see iqFree_
         std::memcpy(v.data(), interleaved, (size_t)sampCount * sizeof(cf32));
@@ -36477,6 +36512,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★ A gain step flagged in the dropped buffer has still happened: the next one carries it.
         if (lostStep && !iqQueue.empty()) iqQueue.front().gainStep = true;
         iqDroppedSamples.fetch_add(n, std::memory_order_relaxed);
+        vibe::capq::noteLostSamples(vibe::capq::kCapture, n, sampleRate);   // ★★ beta98 the gallery's "lost on our side"
         // ★ Whatever is consumed next follows the hole this just made — see IqBuf.
         if (!iqQueue.empty()) iqQueue.front().gap = true; else iqGapNext = true;
     }
@@ -38180,6 +38216,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  AGC's before/after comparison, exactly as the dongle's own overrun already did. */
             if (gap) {
                 g_iqGaps.fetch_add(1, std::memory_order_relaxed);
+                vibe::capq::noteGap();   // ★★ beta98
                 g_pipelineDisturbedAt.store(Impl::nowSecs(), std::memory_order_relaxed);
                 rx.noteInputGap();
                 chanGapPending_ = true;

@@ -100,6 +100,7 @@ public:
         followDial();
         const int64_t now = gallery::nowUtc();
         if (navtex_) { saveHeld(false); asm_.push(t, gallery::nowUtcMs()); return; }
+        if (buf_.empty()) bufAt_ = now;   // ★★ beta98 when this run's text began (its record's span)
         buf_ += t;
         if (buf_.size() >= 8192 || now - lastFlush_ >= 60) flushRun(now);
     }
@@ -144,10 +145,12 @@ public:
         done_ = true;
         if (navtex_) { asm_.flush(); saveHeld(true, interrupted); return; }
         flushRun(gallery::nowUtc());
-        if (!run_.empty()) store_.close(run_);
+        if (!run_.empty()) { runHealth(gallery::nowUtc(), true); store_.close(run_); }
     }
     size_t saved() const { std::lock_guard<std::mutex> lk(m_); return saved_; }
     std::string lastName() const { std::lock_guard<std::mutex> lk(m_); return lastName_; }
+    /** ★★ beta98 OUR losses over time (vibe_capture_quality.h LossClock) — a message's / a run's span is read from it. */
+    void capture(const capq::Tick& t) override { std::lock_guard<std::mutex> lk(m_); if (!done_) clock_.tick(t, meta_.origin == "background"); }
     /** Background decoding's taps say what they see (lock transitions) under the VFO's name. */
     void setLog(std::function<void(const std::string&)> f, std::string tag) { std::lock_guard<std::mutex> lk(m_); log_ = std::move(f); tag_ = std::move(tag); }
 
@@ -157,7 +160,7 @@ private:
         const double d = dial_();
         if (std::fabs(d - meta_.freqHz) < 100.0) return;
         if (navtex_) { saveHeld(true); asm_.clearLive(); }
-        else { flushRun(gallery::nowUtc()); if (!run_.empty()) store_.close(run_); run_.clear(); }
+        else { flushRun(gallery::nowUtc()); if (!run_.empty()) { runHealth(gallery::nowUtc(), true); store_.close(run_); } run_.clear(); }
         meta_.freqHz = d;
     }
     std::string where() const {
@@ -190,6 +193,14 @@ private:
             mm.utc = m.startedAt;
             mm.title = gallery::NavtexAsm::title(m);
             mm.qualJson = gallery::navtexQualityJson(m);   // ★ beta96: the FEC split + SNR timeline, when measured
+            // ★★ beta98 the record every gallery item carries: NAVTEX's own SNR (its scale) + OUR losses while it came
+            { capq::Quality q; q.sm = "navtex";
+              if (m.haveSnr && !m.tl.empty()) {
+                  q.have = q.haveSnr = true; q.avg = m.snr; q.lo = m.minSnr; q.hi = *std::max_element(m.tl.begin(), m.tl.end());
+                  q.n = (int)m.tl.size() * std::max(1, m.sliceSec);
+              }
+              clock_.between((double)m.startedAt, 0, q);   // to the latest tick
+              mm.capJson = q.json(); }
             mm.partial = m.startLost || m.endLost || (partialTail && i + 1 == held_.size());
             const std::string n = store_.add(mm, "txt", gallery::NavtexAsm::fileText(m, where()));
             if (!n.empty()) { ++saved_; lastName_ = n; }
@@ -201,9 +212,11 @@ private:
         // ★ A new file at UTC midnight, and past the run cap — none grows for ever.
         const int64_t day = now / 86400;
         if (!run_.empty() && (day != runDay_ || store_.sizeOf(run_) + buf_.size() > gallery::Store::kRunMaxBytes)) {
+            runHealth(now, true);
             store_.close(run_); run_.clear();
         }
-        if (run_.empty() || !store_.append(run_, buf_)) {
+        if (!run_.empty() && store_.append(run_, buf_)) runHealth(now, false);
+        else {
             if (!run_.empty()) store_.close(run_);
             gallery::Meta mm = meta_;
             mm.utc = now;
@@ -213,17 +226,31 @@ private:
             mm.title = what + " \xc2\xb7 " + gallery::freqText(meta_.freqHz) + " " + upper(meta_.mode);
             const std::string head = what + " \xc2\xb7 " + where() + "\nStarted " + gallery::utcStamp(now, "%Y-%m-%d %H:%M UTC") + "\n\n";
             run_ = store_.create(mm, "txt", head + buf_);
-            runDay_ = day;
+            runDay_ = day; runMeta_ = mm; runStart_ = bufAt_ ? bufAt_ : now; runLostWritten_ = 0; runCapWritten_ = false;
             if (!run_.empty()) { ++saved_; lastName_ = run_; }
         }
         buf_.clear();
         lastFlush_ = now;
     }
 
+    /** ★★ beta98 a run's record: OUR losses since it began, on its index line (one line appended — Store::retag) when they
+     *  grew by kOursBadSec since last written, and once as it closes. Never more often than a flush (a minute). */
+    void runHealth(int64_t now, bool closing) {
+        if (run_.empty() || !clock_.have()) return;
+        capq::Quality q;
+        clock_.between((double)runStart_, closing ? 0.0 : (double)now, q);
+        const double ls = q.lostTotal();
+        if (!closing && ls < runLostWritten_ + capq::kOursBadSec) return;
+        if (closing && runCapWritten_ && ls < runLostWritten_ + 0.05) return;
+        runMeta_.capJson = q.json();
+        if (store_.retag(run_, runMeta_)) { runLostWritten_ = ls; runCapWritten_ = true; }
+    }
     gallery::Store& store_;
     gallery::Meta meta_;
     std::function<double()> dial_;
     mutable std::mutex m_;
+    capq::LossClock clock_;                 // ★★ beta98
+    gallery::Meta runMeta_; int64_t runStart_ = 0, bufAt_ = 0; double runLostWritten_ = 0; bool runCapWritten_ = false;
     bool navtex_ = false, done_ = false;
     gallery::NavtexAsm asm_;
     std::function<void(const std::string&)> log_;
@@ -330,10 +357,13 @@ public:
     size_t savedCount() const override { return saved(); }
     /** ★ Listener strips dropped (no start tone, no phasing, under kChartLines) — for the tests. */
     size_t dropped() const { std::lock_guard<std::mutex> lk(m_); return dropped_; }
+    /** ★★ beta98 the capture tick: the tone meter's SNR and OUR losses, before the block's lines (vibe_capture_quality.h). */
+    void capture(const capq::Tick& t) override { std::lock_guard<std::mutex> lk(m_); if (!done_) rec_.tick(t); }
 
 private:
     void begin(uint32_t w, uint32_t h) {
         open_ = true; px_.clear(); got_.clear(); lines_ = 0; maxRow_ = 0; started_ = gallery::nowUtc();
+        rec_.begin(sstv_ ? "sstv" : "wefax", !listener_, (double)gallery::nowUtcMs() / 1000.0);   // ★★ beta98
         marked_ = pendingMark_; pendingMark_ = false;
         w_ = w > kMaxWidth ? 0 : w; h_ = h > 2000 ? 0 : h;
         if (sstv_ && w_ && h_) px_.assign((size_t)w_ * h_ * 3, 0);
@@ -345,6 +375,7 @@ private:
         if (!sstv_) { if (got_.size() < (size_t)row + 1) got_.resize((size_t)row + 1, 0); got_[row] = 1; }   // ★ which lines came
         lines_++;
         if (row + 1 > maxRow_) maxRow_ = row + 1;
+        rec_.line((int)row);   // ★★ beta98 this line's SNR and whether we lost capture while it came
     }
     /** Write what is held, once. `partial`: it did not reach its end. */
     void save(bool partial) {
@@ -370,6 +401,9 @@ private:
         gallery::Meta m = meta_;
         m.utc = started_;
         m.partial = partial;
+        // ★★ beta98 WAS IT THE SIGNAL OR US? the picture's SNR, its strip (a byte a line group) and OUR losses while it came
+        { const capq::Quality q = rec_.end((double)gallery::nowUtcMs() / 1000.0, (int)h, sstv_ && h_ ? (int)h_ : -1);
+          m.capJson = q.json(); lastQ_ = q; }
         m.title = (sstv_ ? "SSTV" + (mode_.empty() ? std::string() : " \xc2\xb7 " + mode_)
                          : meta_.station.empty() ? std::string("WEFAX chart") : "WEFAX \xc2\xb7 " + meta_.station)
                 + " \xc2\xb7 " + std::to_string(w_) + "\xc3\x97" + std::to_string(h);
@@ -385,6 +419,11 @@ private:
     uint32_t w_ = 0, h_ = 0, lines_ = 0, maxRow_ = 0;
     std::vector<uint8_t> px_;
     std::vector<uint8_t> got_;   // ★ WEFAX: line y was received (a line never sent is filled or left, as the client does)
+    capq::Recorder rec_;         // ★★ beta98 the picture's SNR + strip + capture health
+    capq::Quality lastQ_;        // …the last one saved (tests)
+public:
+    capq::Quality lastQuality() const { std::lock_guard<std::mutex> lk(m_); return lastQ_; }
+private:
     std::string mode_;
     int64_t started_ = 0;
     size_t saved_ = 0;
@@ -397,13 +436,67 @@ private:
 class LrptGalleryTap : public DecoderTap {
 public:
     LrptGalleryTap(gallery::Store& store, gallery::Meta meta, std::string what = "METEOR LRPT")
-        : store_(store), meta_(std::move(meta)), what_(std::move(what)), started_(gallery::nowUtc()) {}
+        : store_(store), meta_(std::move(meta)), what_(std::move(what)), started_(gallery::nowUtc()) {
+        lrpt_ = meta_.kind == "lrpt";
+        if (lrpt_) rec_.begin("lrpt", meta_.origin == "background", (double)gallery::nowUtcMs() / 1000.0, /*sliceFed=*/true);
+    }
+    /** ★★ beta98 the pass's reading (once a second) and OUR losses — a new pass's recorder starts after the last one's
+     *  pictures were filed. */
+    void capture(const capq::Tick& t) override {
+        if (!lrpt_) return;
+        std::lock_guard<std::mutex> lk(m_);
+        if (filed_) { filed_ = false; capJson_.clear(); rows_ = 0; rec_.begin("lrpt", meta_.origin == "background", t.utc > 0 ? t.utc : (double)gallery::nowUtcMs() / 1000.0, /*sliceFed=*/true); }
+        rec_.tick(t);
+    }
+    /** ★★ beta98 when each strip of the pass's pictures landed: each strip takes the WORST second of its span (from halfway
+     *  to the strip before to halfway to the one after — a gap strip, never decoded, spans the time between its decoded
+     *  neighbours) and any second WE lost capture in. */
+    void pictureTimes(const std::vector<double>& unitUtc, int rowsPerUnit) override {
+        if (!lrpt_ || unitUtc.empty() || rowsPerUnit <= 0) return;
+        std::lock_guard<std::mutex> lk(m_);
+        if (filed_ || !rec_.on()) return;
+        rec_.flushSecond((double)gallery::nowUtcMs() / 1000.0);
+        const size_t n = unitUtc.size();
+        std::vector<double> t(n, NAN);
+        // known times; a gap between two known ones is spread evenly; before the first / after the last: theirs
+        int prev = -1;
+        for (size_t i = 0; i < n; i++) {
+            if (!std::isfinite(unitUtc[i])) continue;
+            t[i] = unitUtc[i];
+            if (prev >= 0 && i - (size_t)prev > 1)
+                for (size_t k = (size_t)prev + 1; k < i; k++) t[k] = unitUtc[(size_t)prev] + (unitUtc[i] - unitUtc[(size_t)prev]) * double(k - (size_t)prev) / double(i - (size_t)prev);
+            prev = (int)i;
+        }
+        if (prev < 0) return;   // nothing decoded: no strip
+        { double first = NAN; for (size_t i = 0; i < n; i++) if (std::isfinite(t[i])) { first = t[i]; break; }
+          for (size_t i = 0; i < n && !std::isfinite(t[i]); i++) t[i] = first;
+          for (size_t i = n; i-- > 0 && !std::isfinite(t[i]);) t[i] = t[(size_t)prev]; }
+        for (size_t i = 0; i < n; i++) {
+            // the pictures may be turned (northbound): times then run backwards down the picture — the span is either way
+            const double a = i ? (t[i - 1] + t[i]) / 2 : t[i], b = i + 1 < n ? (t[i] + t[i + 1]) / 2 : t[i];
+            const double lo = std::min(a, b), hi = std::max(a, b);
+            double worst = NAN; bool lost = false;
+            for (double s = std::floor(lo); s <= hi + 1e-9; s += 1.0) {
+                const double d = rec_.snrAt(s);
+                if (std::isfinite(d) && !(worst <= d)) worst = d;
+                lost |= rec_.lostAt(s);
+            }
+            const uint8_t byte = capq::packDb(std::isfinite(worst) ? worst : 0, lost, std::isfinite(worst) && std::isfinite(unitUtc[i]));
+            for (int k = 0; k < rowsPerUnit; k++) rec_.setRow((int)i * rowsPerUnit + k, byte);
+        }
+        rows_ = (int)n * rowsPerUnit;
+    }
     void picture(const std::string& name, const std::string& png, int w, int h, bool partial) override {
         if (png.empty()) return;
         std::lock_guard<std::mutex> lk(m_);
         gallery::Meta m = meta_;
         m.utc = started_;
         m.partial = partial;
+        // ★★ beta98 every picture of the pass carries the pass's record (they share the line grid)
+        if (lrpt_) {
+            if (!filed_) { const capq::Quality q = rec_.end((double)gallery::nowUtcMs() / 1000.0, rows_ > 0 ? rows_ : 0, -1); capJson_ = q.json(); lastQ_ = q; filed_ = true; }
+            m.capJson = capJson_;
+        }
         m.title = what_ + " \xc2\xb7 " + gallery::printable(name, 40) + " \xc2\xb7 " + std::to_string(w) + "\xc3\x97" + std::to_string(h);
         m.geo = geoName_; m.geoWhy = geoWhy_;
         if (gallery::nowUtc() - hlAt_ < 300) m.hl = hlName_;   // ★★ beta98 the pass record (filed just before its pictures)
@@ -461,6 +554,14 @@ private:
     std::string geoName_, geoWhy_;
     std::string hlName_;   // ★★ beta98 the pass record the next pictures name
     int64_t hlAt_ = 0;
+    // ★★ beta98 the pass's SNR + strip + capture health (LRPT only; the ORBCOMM sky plot is a chart, not a capture)
+    bool lrpt_ = false, filed_ = false;
+    capq::Recorder rec_;
+    capq::Quality lastQ_;
+    std::string capJson_;
+    int rows_ = 0;
+public:
+    capq::Quality lastQuality() const { std::lock_guard<std::mutex> lk(m_); return lastQ_; }
 };
 
 // ── FT8 / FT4: a SUMMARY, not the spots ─────────────────────────────────────────────────────────────────────────
@@ -730,6 +831,10 @@ public:
         if (meta_.liveSpots) meta_.liveSpots->store(runSpots_, std::memory_order_relaxed);
         if (meta_.liveCountries) meta_.liveCountries->store(runCountries_.size(), std::memory_order_relaxed);
     }
+    /** ★★ beta98 OUR losses over time: an hour card says whether WE lost capture in its hour (a quiet hour from a hole in
+     *  the IQ is not a quiet band). The last-10 card is the server's (every radio) and carries none. */
+    void capture(const capq::Tick& t) override { std::lock_guard<std::mutex> lk(m_); if (!done_) loss_.tick(t, meta_.origin == "background", sliceFed_()); }
+    bool sliceFed_() const { const std::string& d = meta_.decoder; return d == "ft8band" || d == "cwskim" || d == "pskskim" || d == "rttyskim"; }
     /** ★ The decode thread's clock: the hour closes on a quiet band too, and the window ages spots out. */
     void tick() override {
         std::lock_guard<std::mutex> lk(m_);
@@ -826,6 +931,7 @@ private:
         m.utc = hourFrom_;
         m.partial = !(hourFrom_ % kHourSec == 0 && to - hourFrom_ >= kHourSec);
         m.title = labelFor(hour_) + " " + gallery::utcStamp(hourFrom_, "%H:%M") + "\xe2\x80\x93" + gallery::utcStamp(to, "%H:%M UTC") + " \xc2\xb7 " + hour_.headline();
+        { capq::Quality q; loss_.between((double)hourFrom_, (double)to, q); m.capJson = q.json(); }   // ★★ beta98
         store_.add(m, "txt", hourText(to));
     }
     void trim(int64_t t) {
@@ -918,6 +1024,7 @@ private:
     }
     gallery::Store& store_;
     gallery::Meta meta_;
+    capq::LossClock loss_;   // ★★ beta98
     bool cw_ = false;
     std::string label_ = "FT8";
     bool psk_ = false;
@@ -986,6 +1093,8 @@ public:
     ~BalloonGalleryTap() override { finish(true); }
     void text(const std::string& t) override { text_.text(t); }
     void tick() override { text_.tick(); }
+    /** ★★ beta98 OUR losses: a picture's missing packets from a hole in OUR capture are said as ours. */
+    void capture(const capq::Tick& t) override { text_.capture(t); std::lock_guard<std::mutex> lk(m_); if (!done_) loss_.tick(t, meta_.origin == "background"); }
     void frame(const uint8_t* d, size_t n) override {
         if (n < 12 || d[0] != 0x0B) return;
         const size_t kl = d[1];
@@ -1027,12 +1136,14 @@ private:
         const std::string call = gallery::printable(key.substr(0, key.find('#')), 12);
         m.title = "SSDV \xc2\xb7 " + call + " \xc2\xb7 " + std::to_string(e.w) + "\xc3\x97" + std::to_string(e.h)
                 + (partial ? " \xc2\xb7 " + std::to_string(e.have) + (e.expected ? " of " + std::to_string(e.expected) : std::string()) + " packets" : std::string());
+        { capq::Quality q; loss_.between((double)e.started, 0, q); m.capJson = q.json(); }   // ★★ beta98
         store_.add(m, "jpg", e.jpg);
     }
     gallery::Store& store_;
     gallery::Meta meta_;
     GalleryTap text_;
     std::mutex m_;
+    capq::LossClock loss_;   // ★★ beta98
     bool done_ = false;
     std::map<std::string, Held> held_;
 };
@@ -1684,6 +1795,7 @@ public:
                     heldSamples_ -= k;
                     missed_.fetch_add(k + held_.front().missBefore, std::memory_order_relaxed);
                     dropped_.fetch_add((uint64_t)k, std::memory_order_relaxed);
+                    capq::noteLostSamples(capq::kBackground, (uint64_t)k, p_.sampleRate);   // ★★ beta98
                     busyDrops_.fetch_add(1, std::memory_order_relaxed);
                     held_.pop_front();
                 }
@@ -1701,6 +1813,7 @@ public:
                 const size_t k = q_.front().worth();
                 qSamples_ -= k;
                 dropped_.fetch_add(k, std::memory_order_relaxed);
+                capq::noteLostSamples(capq::kBackground, k, p_.sampleRate);   // ★★ beta98
                 gapSamples_ += k + q_.front().missBefore;   // ★ the oldest go — so the hole is just before the new front
                 q_.pop_front();
                 gap_ = true;

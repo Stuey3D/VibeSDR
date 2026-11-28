@@ -94,6 +94,16 @@ export const SNR_SCALES = {
    *  frameSnr_) — reads ~CNR(12.5 kHz) + 1.5 dB. A frame heard only on a listener's audio has no SNR (none is claimed). */
   aprs: { thr: 6, what: 'carrier over the noise floor in the channel filter',
           src: 'test-aprs-onair --curve (flat ±3 kHz): 50 % at CNR 3.6 dB, where packets report ~6 dB' },
+  /** ★★ beta98 THE GALLERY'S PICTURES (vibe_capture_quality.h, docs/v12/GALLERY-SNR.md). SSTV and WEFAX: the server's tone
+   *  meter — the picture's tone band over the noise density below it, as SNR in 2500 Hz (tools/sstv_bench's own scale;
+   *  test-gallery-quality: true to ±1.5 dB from 0 to 10 dB, reads LOW above ~12 on busy pictures — a ceiling, never high). */
+  sstv: { thr: 0, what: 'picture tones over the noise, SNR in 2500 Hz (the server’s tone meter)',
+          src: 'tools/sstv_bench (M1, M2, S1, PD120; 2 seeds): SSIM holds to ~6 dB, falls from 3 dB, halves at 0 dB; −6 dB = no picture' },
+  wefax: { thr: 0, what: 'chart tones over the noise, SNR in 2500 Hz (the server’s tone meter)',
+           src: 'tools/wefax-bench/wefax_snr_bench (120 LPM chart): flat to 6 dB, worse from 3, lines lost at 0, nothing at −3 — the SSTV shape' },
+  /** METEOR LRPT: the demodulator's Es/N0 as (S+N)/N, a second's mean (vibe_lrpt_run.h — the pass summary's reading). */
+  lrpt: { thr: 4, what: 'the satellite carrier’s (S+N)/N from the demodulator’s Es/N0, a second’s mean',
+          src: 'vibe_lrpt_run.h kNeedDb / docs/v12/LRPT-SENSITIVITY.md: 50 % of frames at (S+N)/N 3.9 dB' },
 } satisfies Record<string, SnrScale>;
 export type SnrMode = keyof typeof SNR_SCALES;
 
