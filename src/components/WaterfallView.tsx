@@ -95,7 +95,7 @@ import { cadenceGap, uiDisplayMaxHz, uiFrameCapHz, uiPanelMaxHz } from '../servi
 import { watchProvider } from '../services/watchProvider';
 import { BAND_PLAN_DRAW_ORDER, BAND_HEX, type Band } from '../constants/bandPlan';
 import { orbOverlayLayout, ORB_OVERLAY_COLOUR, ORB_GUESS_COLOUR, ORB_SLICE_LABEL, type OrbOverlay } from '../utils/orbcommView';   // ★★ 2026-11-24
-import { labelStems, estimateLabelWidth, knownLabelHit, isLabelTap, KNOWN_LABEL_COLOUR, KNOWN_LABEL_BOX, DX_LABEL_COLOUR, isDxLabel, dxDialHint, isTagLabel, VARA_TAG_HINT, isSatLabel, satLabelHint, SAT_LABEL_COLOUR, SAT_GUESS_COLOUR, knownLabelColour, type KnownSignal, type BlockedBox } from '../utils/knownSignals';
+import { labelStems, estimateLabelWidth, knownLabelHit, isLabelTap, KNOWN_LABEL_COLOUR, KNOWN_LABEL_BOX, DX_LABEL_COLOUR, isDxLabel, dxDialHint, isTagLabel, VARA_TAG_HINT, isSatLabel, isIsmLabel, satLabelHint, SAT_LABEL_COLOUR, SAT_GUESS_COLOUR, knownLabelColour, type KnownSignal, type BlockedBox } from '../utils/knownSignals';
 import { isSkimLabel, skimLabelHint } from '../services/bandSkim';   // ★★ beta92 the band skimmer's marks
 import { withDabBlocks, isDabBlockSignal, dabWideView, dabBlockHit, isDabWideList, dabLabelLayout, dabBlockBoxX, DAB_GRADE_COLOUR, dabGradeText, type DabBlockSignal } from '../utils/dabBlockView';
 import { screenNavRef } from './ScreenNav';
@@ -3539,9 +3539,9 @@ function WaterfallView({
           return (
             <React.Fragment key={'kt' + i + ':' + s.hz}>
               <View pointerEvents="none" style={[styles.knownTick, { left: st.x, top: Math.min(st.y0, st.y1), height: Math.max(1, Math.abs(st.y1 - st.y0)) },
-                                                 isDxLabel(s) && styles.knownDxTick, isSatLabel(s) && styles.knownSatTick, s.sat?.guess && styles.knownSatGuessTick, isSkimLabel(s) && { backgroundColor: knownLabelColour(s) }]} />
+                                                 isDxLabel(s) && styles.knownDxTick, isSatLabel(s) && styles.knownSatTick, s.sat?.guess && styles.knownSatGuessTick, isSkimLabel(s) && { backgroundColor: knownLabelColour(s) }, isIsmLabel(s) && { backgroundColor: knownLabelColour(s) }]} />
               {bx1 - bx0 >= 3 && specShow && specH > 40 && (
-                <View pointerEvents="none" style={[styles.knownSpan, { left: bx0, width: bx1 - bx0, top: wfTop - 2 }, isSatLabel(s) && styles.knownSatTick, s.sat?.guess && styles.knownSatGuessTick]} />
+                <View pointerEvents="none" style={[styles.knownSpan, { left: bx0, width: bx1 - bx0, top: wfTop - 2 }, isSatLabel(s) && styles.knownSatTick, s.sat?.guess && styles.knownSatGuessTick, isIsmLabel(s) && { backgroundColor: knownLabelColour(s) }]} />
               )}
             </React.Fragment>
           );
@@ -3572,7 +3572,8 @@ function WaterfallView({
           //    colour (stampCol) and dark halo
           const dab = isDabBlockSignal(s) ? s : null;
           const hi = i === tunedHi || !!dab?.dabCurrent;
-          const tapLabel = dab ? (onDabBlockTap ? () => onDabBlockTap(dab.dabIdx) : undefined) : onKnownTap ? () => onKnownTap(s) : undefined;
+          // ★★ b98 an ISM channel is display only (ISM holds the whole radio): no tap, no nav stop
+          const tapLabel = dab ? (onDabBlockTap ? () => onDabBlockTap(dab.dabIdx) : undefined) : onKnownTap && !isIsmLabel(s) ? () => onKnownTap(s) : undefined;
           // ★★ V12 A DX CATCH (knownSignals.ts dxDialSignals): ITALIC in its own colour — on a DAB block named only by one,
           //    just the name line. Slanted with a skew, not fontStyle: the display faces have no italic cut to fall back on.
           const dx = isDxLabel(s);
@@ -3581,7 +3582,7 @@ function WaterfallView({
           return (
             <React.Fragment key={'ks' + i + ':' + s.hz}>
               {/* ★ A screen-nav stop when tappable (ScreenNav — Enter = the tap); one id per slot (all of Band III on a wide DAB view). */}
-              <View pointerEvents="none" accessible accessibilityLabel={(isTagLabel(s) ? VARA_TAG_HINT : isSatLabel(s) ? satLabelHint(s) : isSkimLabel(s) ? skimLabelHint(s) : dx && !dab ? dxDialHint(s, nowS) : s.label.replace(' · ', ', ').replace(' — ', ', '))
+              <View pointerEvents="none" accessible accessibilityLabel={(isIsmLabel(s) ? `${s.label}${s.ism?.heard ? ', heard in the last minute' : ''}` : isTagLabel(s) ? VARA_TAG_HINT : isSatLabel(s) ? satLabelHint(s) : isSkimLabel(s) ? skimLabelHint(s) : dx && !dab ? dxDialHint(s, nowS) : s.label.replace(' · ', ', ').replace(' — ', ', '))
                                                                          + (dab && dx ? '. ' + dxDialHint(s, nowS) : '')
                                                                          + (dab?.grade ? '. ' + dabGradeText(dab.grade, nowS) : '')}
                     accessibilityRole={tapLabel ? 'button' : undefined}
@@ -3597,9 +3598,9 @@ function WaterfallView({
                   <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 2, backgroundColor: DAB_GRADE_COLOUR[dab.grade.g] }} />
                 )}
                 {p.lines ? p.lines.map((t, li) => (
-                  <Text key={li} numberOfLines={1} style={[styles.knownText, { fontFamily, lineHeight: 14, textAlign: 'center' }, dxLine(li) && styles.knownDxText, hi && [styles.knownHiText, { color: stampCol }]]}>{t}</Text>
+                  <Text key={li} numberOfLines={1} style={[styles.knownText, { fontFamily, lineHeight: 14, textAlign: 'center' }, dxLine(li) && styles.knownDxText, isIsmLabel(s) && { color: knownLabelColour(s) }, hi && [styles.knownHiText, { color: stampCol }]]}>{t}</Text>
                 )) : (
-                  <Text numberOfLines={1} style={[styles.knownText, { fontFamily }, dxLine(0) && styles.knownDxText, isSatLabel(s) && styles.knownSatText, s.sat?.guess && styles.knownSatGuessText, isSkimLabel(s) && { color: knownLabelColour(s) }, hi && [styles.knownHiText, { color: stampCol }]]}>{s.label}</Text>
+                  <Text numberOfLines={1} style={[styles.knownText, { fontFamily }, dxLine(0) && styles.knownDxText, isSatLabel(s) && styles.knownSatText, s.sat?.guess && styles.knownSatGuessText, isSkimLabel(s) && { color: knownLabelColour(s) }, isIsmLabel(s) && { color: knownLabelColour(s) }, hi && [styles.knownHiText, { color: stampCol }]]}>{s.label}</Text>
                 )}
               </View>
             </React.Fragment>

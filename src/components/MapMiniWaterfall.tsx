@@ -21,7 +21,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import { AlphaType, Canvas, ColorType, Image as SkImage, Skia, type SkImage as SkImageT } from '@shopify/react-native-skia';
 import { getColorLUT } from '../assets/colormapUtils';
 import { mwfCrop, mwfDims, mwfDue, mwfX } from '../utils/mapChrome';
-import type { MapWfModel } from '../utils/mapWfModel';
+import { mapWfLabelLayout, type MapWfModel } from '../utils/mapWfModel';
+import { estimateLabelWidth } from '../utils/knownSignals';
 import { DECODER_FONT } from './DecoderShell';
 
 /** The history, owned by the map (one per map session) so it outlives this view while the list is showing. */
@@ -40,6 +41,8 @@ export function mwfStoreNew(): MwfStore { return { cols: 0, rows: 0, ring: new U
 export type MwfFrame = { bins: Float32Array; centreHz: number; spanHz: number };
 
 const GAP = 255;
+/** The labels' size and row pitch (the web's .mwLbl: 9.5 px on 13-px rows). */
+const MWF_FONT = 9.5, MWF_ROW = 13;
 const LEVEL_IDX = 70, LEVEL_SPAN_DB = 40;
 
 export default function MapMiniWaterfall({ width, height, screenW, screenH, model, colormap, store, sinkRef }: {
@@ -127,6 +130,8 @@ export default function MapMiniWaterfall({ width, height, screenW, screenH, mode
 
   const m = model;
   const s = store.current;
+  const placed = useMemo(() => (m ? mapWfLabelLayout(m.marks, m.lo, m.hi, width, (t) => estimateLabelWidth(t, MWF_FONT, 2, 0.62)) : []),
+    [m, width]);
   return (
     <View style={[mw.wrap, { width, height }]} pointerEvents="none" accessibilityLabel={m?.info ?? 'Live waterfall'}>
       {img && <Canvas style={StyleSheet.absoluteFill}><SkImage image={img} x={0} y={0} width={width} height={height} fit="fill" /></Canvas>}
@@ -137,10 +142,14 @@ export default function MapMiniWaterfall({ width, height, screenW, screenH, mode
           <React.Fragment key={`${k.hz}:${i}`}>
             {lo != null && hi != null && <View style={[mw.band, { left: lo * width, width: Math.max(1, (hi - lo) * width) }]} />}
             <View style={[mw.mark, { left: x * width, opacity: k.active ? 0.9 : 0.4 }]} />
-            {!!k.label && <Text style={[mw.label, { left: Math.min(width - 90, Math.max(2, x * width + 3)), top: 2 + (i % 3) * 12 }]} numberOfLines={1}>{k.label}</Text>}
           </React.Fragment>
         );
       })}
+      {/* ★★ b98 (Stuart 11-28: labels over labels on the MESH map) the web's layout exactly — mapWfModel.ts mapWfLabelLayout:
+          centred on the channel, three rows, then the short form, else left off; never overlapping, never past the edge */}
+      {placed.map((p) => (
+        <Text key={`l${p.mark.hz}`} style={[mw.label, { left: p.lx, width: p.w, top: 2 + p.row * MWF_ROW }, p.mark.active && mw.labelOn]} numberOfLines={1}>{p.text}</Text>
+      ))}
       {s.stamps.map((sp, i) => {
         const y = s.seq - 1 - sp.seq; if (y < 0 || y > height - 12) return null;
         return <Text key={`st${i}`} style={[mw.stamp, { left: Math.min(width - 50, Math.max(2, sp.x * width + 3)), top: y }]} numberOfLines={1}>{sp.text}</Text>;
@@ -174,6 +183,7 @@ const mw = StyleSheet.create({
   wrap:  { overflow: 'hidden', backgroundColor: '#000' },
   band:  { position: 'absolute', top: 0, bottom: 0, backgroundColor: 'rgba(255,255,255,0.10)' },
   mark:  { position: 'absolute', top: 0, bottom: 0, width: 1, backgroundColor: '#ffd34d' },
-  label: { position: 'absolute', fontFamily: DECODER_FONT, fontSize: 9.5, color: '#ffe9a8', backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 2, maxWidth: 88 },
+  label: { position: 'absolute', fontFamily: DECODER_FONT, fontSize: MWF_FONT, lineHeight: 12, color: '#cfd9e3', backgroundColor: 'rgba(0,0,0,0.62)', paddingHorizontal: 2, borderRadius: 3, overflow: 'hidden', textAlign: 'center' },
+  labelOn: { color: '#ffb347' },
   stamp: { position: 'absolute', fontFamily: DECODER_FONT, fontSize: 10, fontWeight: '700', color: '#fff', backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 2 },
 });

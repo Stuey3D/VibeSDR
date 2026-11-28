@@ -296,6 +296,7 @@ import { freedvOffered, freedvVts, freedvPassband, freedvSidebandAt, FREEDV_NAME
 import { m17Offered, m17Vts, m17Info, type M17State } from '../../../src/services/m17';
 // ★★ V12 digital-voice ID — DMR, D-STAR, YSF, NXDN, dPMR, never the voice (src/services/dvsig.ts — the app and the R36S share it)
 import { MapWf, type MapWfFrame } from './mapWf';
+import { ismChannelSignals, ismChannelsKey, withIsmChannels } from '../../../src/utils/ismChannels';   // ★★ b98 ISM channel labels
 import { wfModelVor, wfModelNdb, wfModelChannels, wfModelVfo, wfModelIsm, avBandFor, type MapWfModel } from '../../../src/utils/mapWfModel';   // ★★★ V12 the map drawer's live waterfall
 import { rankCard } from '../../../src/utils/spotRanks';   // ★ V12 beta90 the gallery's ranking card
 import { dvsigOffered, dvsigVts, dvsigInfo, dvsigMapPoints, dvRow, dvTime, DV_PINS, DVSIG_NAME, DVSIG_HINT, type DvState } from '../../../src/services/dvsig';
@@ -10364,6 +10365,7 @@ function ismUiOff() {
   ismOn = false; setTimeout(drmBoxSync, 0);
   syncAudioQuiet();
   ismReport = null;
+  ismChSync();   // ★★ b98 the channel labels go with the mode
   ismChipClear();   // ★ beta94 the ISM AUTO chip goes with the mode; hwinfo repaints the ordinary one
   ismHopReset();   // ★ V12: a burst still settling goes with the mode — never a band sent after it
   if (spec) spec.ismHeld = false;
@@ -10509,6 +10511,7 @@ function onIsmReport(r: IsmReport | null) {
   const bandChanged = r.band !== ismReport?.band || r.custom !== ismReport?.custom;
   ismReport = r;
   if (!ismOn) ismUiOn();   // ★ somebody else put the receiver in ISM (or we joined it)
+  ismChSync();   // ★★ b98 the channels on the spectrum (only when one changes)
   ismChipPaint();   // ★ beta94 the ISM AUTO chip
   audio?.holdHealing(8000);   // ★ nothing to hear on a band: the server sends no audio (as in ADS-B)
   const n = ismNeighbours();
@@ -22479,7 +22482,8 @@ function applyKnownSignals() {
   /* ★★ beta92 THE BAND SKIMMER'S MARKS (Stuart: "show where CW has been detected on the waterfall, like the real CW
    *  skimmer"): every CW / RTTY signal it follows, by callsign (or its mode until one is read), in its mode's colour —
    *  while Band runs, whether or not SIGNAL LABELS is on (they are the decoder's own output, as its list is). */
-  const marks = bandSpots ? bandSkimLabels(bandSkim) : [];
+  // ★★ b98 + the ISM decoder's channels while ISM runs (ismChSync) — the decoder's own, so whether or not SIGNAL LABELS is on
+  const marks = withIsmChannels(bandSpots ? bandSkimLabels(bandSkim) : [], ismChList) ?? [];
   if (!knownLabelsOn) { wf.knownSignals = marks.length ? marks : null; wf.knownGen++; if (dxDialList.length) { dxDialList = []; dabBlocksSync(); } return; }
   const d = new Date();
   // ★★ + this browser's own bookmarks, the server owner's saved ones and the FM names it learnt from RDS (GET /bookmarks
@@ -22501,6 +22505,20 @@ function applyKnownSignals() {
   wf.knownGen++;
   if (hadDx || dxDialList.length) dabBlocksSync();
 }
+/* ★★ b98 THE ISM DECODER'S CHANNELS ON THE SPECTRUM (src/utils/ismChannels.ts — Stuart 11-28: "the ism band could do with
+ *  the frequency labels that the mini waterfall gets"): each running channel from the report's own list (the map drawer's
+ *  waterfall reads the same), named at its frequency, brighter where a packet was decoded in the last minute. Handed to
+ *  the label layer only when a channel or its heard state changes — never on every report; [] once ISM ends. */
+let ismChList: KnownSignal[] = [];
+let ismChKeyNow = '';
+function ismChSync() {
+  const list = ismOn && ismReport ? ismChannelSignals(ismReport) : [];
+  const key = ismChannelsKey(list);
+  if (key === ismChKeyNow) return;
+  ismChKeyNow = key; ismChList = list;
+  applyKnownSignals();
+}
+(window as any).__vibeIsmChannels = () => ismChList.map((c) => ({ hz: c.hz, label: c.label, heard: !!c.ism?.heard }));
 /* ★★★ V12 SIGNAL TAGS (knownSignals.ts sigTagSignals, vibe_varatag.h): the server's `sigtags` message — today only the
  *     VARA HF tag, "VARA HF (proprietary — not decoded)": identified from its shape, NEVER decoded. Held until the next
  *     message, and dropped SIGTAG_STALE_MS after the last one (the server repeats them every 10 s while any are up), so a

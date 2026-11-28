@@ -296,7 +296,8 @@ import { mwfStoreNew, type MwfFrame, type MwfStore } from '../components/MapMini
 import type { MapCardsIn } from '../components/MapChrome';
 import { gainRowFor, rateRows, rateChip, mapSpecWanted, serversRows, sourceRows, layerOthers, layerOtherCounts, layerPosWords } from '../utils/mapChrome';
 import { statsSeen, statsSections, statsObsOfShared, type StatsStore } from '../utils/mapStats';
-import { avBandFor, wfModelChannels, wfModelNdb, wfModelVfo, wfModelVor, type MapWfModel, type WfSeen } from '../utils/mapWfModel';
+import { avBandFor, wfModelChannels, wfModelIsm, wfModelNdb, wfModelVfo, wfModelVor, type MapWfModel, type WfSeen } from '../utils/mapWfModel';
+import { ismChannelSignals, ismChannelsKey, withIsmChannels } from '../utils/ismChannels';
 import PanelBoundary from '../components/PanelBoundary';
 import CityPickerModal from '../components/CityPickerModal';
 import BrowserOverlay from '../components/BrowserOverlay';
@@ -14039,8 +14040,17 @@ export default function SDRScreen({ route, navigation }: Props) {
   /* ★★ beta92 + THE BAND SKIMMER'S MARKS (Stuart: "show where CW has been detected on the waterfall, like the real CW
    *  skimmer"): every CW / RTTY signal it follows, by call (or mode until one is read), in its mode's colour — while Band
    *  runs, whether or not the signal labels are on (the decoder's own output, as its list is). The web's applyKnownSignals. */
-  const knownSignals = useMemo(() => withSkimLabels(knownWithSats, spotsBandOn ? bandSkimLabels(bandSkim) : []),
+  const knownWithSkim = useMemo(() => withSkimLabels(knownWithSats, spotsBandOn ? bandSkimLabels(bandSkim) : []),
     [knownWithSats, spotsBandOn, bandSkim]);
+  /* ★★ b98 + THE ISM DECODER'S CHANNELS (utils/ismChannels.ts — Stuart 11-28: "the ism band could do with the frequency
+   *  labels that the mini waterfall gets"): each running channel named at its frequency, brighter where a packet was decoded
+   *  in the last minute — from the report's own channel list (the drawer's waterfall reads the same), only while ISM runs,
+   *  whether or not SIGNAL LABELS is on (the decoder's own channels, as the skimmer's marks are). The list is rebuilt only
+   *  when a channel or its heard state changes (ismChannelsKey), never on every report. */
+  const ismChSigs = useMemo(() => (ismOn ? ismChannelSignals(ismReport) : []), [ismOn, ismReport]);
+  const ismChKey = ismChannelsKey(ismChSigs);
+  const ismChStable = useMemo(() => ismChSigs, [ismChKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const knownSignals = useMemo(() => withIsmChannels(knownWithSkim, ismChStable), [knownWithSkim, ismChStable]);
 
   /* ★★ V12 DAB BLOCK LABELS AND THE BLOCK SWAPPER (utils/dabBlockView.ts — Stuart, 2026-11-15, the Almere B210 at 56 MS/s
    *  showing all of Band III: "add the spectrum labels to show the blocks and, if in the memory, show the MUX name next to
@@ -16242,6 +16252,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         ?? (vmOn && vmReport ? wfModelVor(vmReport, mapWfSeen.current, !mapWfShown) : null)
         // ★★★ NDB: the band the radio holds, each beacon whose ident was decoded on air marked and stamped (never a listed one)
         ?? (ndbOn && ndbReport ? wfModelNdb(ndbReport, mapWfSeen.current, !mapWfShown) : null)
+        // ★★ b98 ISM / LoRa: the decoder's channels (the web's beta97 hotfix rule), never the dial's 13 kHz slice
+        ?? (ismOn && ismReport ? wfModelIsm(ismReport) : null)
         ?? wfModelVfo({ frequency: status.frequency, mode: String(status.mode), bandwidthLow: status.bandwidthLow, bandwidthHigh: status.bandwidthHigh });
     }
     return {
