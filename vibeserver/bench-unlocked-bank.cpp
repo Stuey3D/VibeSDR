@@ -22,7 +22,21 @@
 //                   $(sed -n 's/^\([a-z_]*\.cpp\)$/android\/app\/src\/main\/cpp\/vibedsp\/\1/p' android/app/src/main/cpp/vibedsp/SOURCES) \
 //                   android/app/src/main/cpp/vibedsp/third_party/kissfft/kiss_fft.c android/app/src/main/cpp/vibedsp/third_party/kissfft/kiss_fftr.c \
 //                   android/app/src/main/cpp/vibedsp/third_party/pffft/pffft.c -lpthread -o bench-unlocked-bank
-//   run:          nice -n 19 ./bench-unlocked-bank [seconds=8] [rate=all|2400000] [fft=auto|32768] [fps=20]
+//   run:          nice -n 19 ./bench-unlocked-bank [seconds=8] [rate=all|2400000] [fft=auto|32768] [fps=20] [quick]
+//
+// ★★ MEASURED 2026-11-28 (b98-shared-unlocked), 2.4 MS/s, bank 32768 (73 Hz bins), 20 fps, % of ONE core, 0/1/3/10 listeners:
+//                              Pi 500 (A76, nice 19, box at load ~11)   Pi 2 (A7 900 MHz, armhf -marm)      Mac M5 Pro
+//   direct (shared view)       16.5  27.3  27.0  25.2                   145  221  218  214                  0.66 1.71 1.78 1.72
+//   direct-indep (N views)     15.3  26.6  42.0  87.0                   134  214  330  727                  0.74 1.85 3.51 9.87
+//   shared-slice               18.4  21.7  29.0  48.3                   202  228  277  408                  1.19 1.35 1.89 3.05
+//   direct-indep + skimmer     35.3  45.5  60.9 110.1                   263  348  468  852                  1.34 2.41 3.92 8.95
+//   shared-slice + skimmer     19.8  22.9  29.2  45.8                   196  220  281  411                  1.26 1.47 1.91 3.12
+//   idle floor 2 fps, 0 lis    direct 2.9 / shared 14.3                 direct 15.8 / shared 129            0.09 / 0.65
+//   ★ The bank's fixed price is the continuous forward FFT (98/s at 2.4 MS/s) — paid with NOBODY connected, where the
+//     DIRECT display FFT drops to the idle floor's 8/s. On the Pi 2 that FFT alone is ~1.3 cores: a 32k bank at 2.4 MS/s
+//     cannot run on one thread there (see the quick sizing runs in the b98 report).
+//   ★ Retune continuity, every box: steady / 1 kHz-per-50 ms sweep / 300 kHz jumps = the SAME frame count both ways;
+//     the bank's frame gaps are quantised by its hop (10.2 ms at 2.4 MS/s): 41-55 ms vs DIRECT's 48-55 ms at 20 fps.
 #include "vibe_unlocked_bank.h"
 
 #include <chrono>
@@ -198,6 +212,7 @@ int main(int argc, char** argv) {
     if (argc > 2 && std::string(argv[2]) != "all") rates = {std::atof(argv[2])};
     const int fftForce = argc > 3 && std::string(argv[3]) != "auto" ? std::atoi(argv[3]) : 0;
     const double fps = argc > 4 ? std::atof(argv[4]) : 20.0;
+    const bool quick = argc > 5 && std::string(argv[5]) == "quick";   // ★ the Pi 2's sizing run: direct, shared-slice, idle
     std::printf("bench-unlocked-bank: %.0f s of capture per run, %g fps, 20 kHz deep-zoom views, NFM audio; %% of ONE core\n", secs, fps);
     for (double fs : rates) {
         Cfg c{fs, fftForce ? fftForce : fftSizeForRate(fs), fps, secs};
@@ -211,18 +226,18 @@ int main(int argc, char** argv) {
             std::printf("\n");
         };
         row("direct (shared view)",       [&](int n) { return runDirect(c, iq, n, false, false); });
-        row("direct, keep-sharp OFF",     [&](int n) { return runDirect(c, iq, n, false, false, false); });
-        row("direct-indep (N views)",     [&](int n) { return runDirect(c, iq, n, true, false); });
-        row("shared (audio full-rate)",   [&](int n) { return runShared(c, iq, n, false, false); });
+        if (!quick) row("direct, keep-sharp OFF",     [&](int n) { return runDirect(c, iq, n, false, false, false); });
+        if (!quick) row("direct-indep (N views)",     [&](int n) { return runDirect(c, iq, n, true, false); });
+        if (!quick) row("shared (audio full-rate)",   [&](int n) { return runShared(c, iq, n, false, false); });
         row("shared-slice (audio slice)", [&](int n) { return runShared(c, iq, n, true, false); });
-        row("direct-indep + skimmer",     [&](int n) { return runDirect(c, iq, n, true, true); });
-        row("shared-slice + skimmer",     [&](int n) { return runShared(c, iq, n, true, true); });
+        if (!quick) row("direct-indep + skimmer",     [&](int n) { return runDirect(c, iq, n, true, true); });
+        if (!quick) row("shared-slice + skimmer",     [&](int n) { return runShared(c, iq, n, true, true); });
         {   Cfg ci = c; ci.fps = 2.0;   // the idle floor: nobody connected
             std::printf("%-26s %7.2f%% (direct)  %7.2f%% (shared)\n", "idle floor 2 fps, 0 lis", runDirect(ci, iq, 0, false, false), runShared(ci, iq, 0, false, false)); }
         // continuity
         Cfg cc = c; cc.secs = std::min(secs, 6.0);
         const char* pn[] = {"steady", "sweep 1 kHz/50 ms", "jump 300 kHz/0.5 s"};
-        for (int p = 0; p < 3; ++p) {
+        for (int p = 0; p < (quick ? 0 : 3); ++p) {
             const Cont s = contShared(cc, iq, p), d = contDirect(cc, iq, p);
             std::printf("continuity %-20s shared %lld frames gap %.4f-%.4f s, centre errs %d | direct %lld frames gap %.4f-%.4f s\n",
                         pn[p], s.frames, s.minGap, s.maxGap, s.centreErrs, d.frames, d.minGap, d.maxGap);
