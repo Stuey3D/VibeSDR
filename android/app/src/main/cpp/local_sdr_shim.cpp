@@ -12206,6 +12206,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             c->viewChanBins = want;
             c->viewChanRate = sampleRate * (double)want / (double)fftSize;
             c->viewSlice.assign((size_t)want, cf32{0.0f, 0.0f});
+            // ★★★ beta98 the VIEW's cut is causal: at a deep zoom a strong signal just outside no longer smears across the
+            //     picture at −54 dBc (vibedsp ExtractCtx::causal, test_view_channel). The audio cut (ectx) is unchanged.
+            c->vectx.causal = true;
             c->viewRx.reset(new vibedsp::RxPipeline());
             vibedsp::RxPipeline::Callbacks vcb{};
             vcb.ctx = c;

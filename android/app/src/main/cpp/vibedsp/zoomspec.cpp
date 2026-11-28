@@ -124,6 +124,15 @@ void ZoomSpectrum::configure(double offsetHz, double spanHz, double rateHz) {
         const double binHz = sampleRate_ / (double)kSharedFft;
         centreBin_ = (int)llround(offsetHz_ / binHz);
         chanBins_  = kSharedFft / decim_;
+        /* ★★★ beta98 THE RESIDUAL — THE VIEW CENTRE IS NOT A BIN CENTRE. extract() can only centre the channel on a whole bin of
+         *  the bank (244 Hz at 8 MS/s), so the view sat up to half a bank bin off where it was asked to be. At a wide view that
+         *  is a fraction of an output bin; at a 20 kHz view (19.5 Hz a bin) it drew every tone 2–3 bins low, deeper still worse,
+         *  and the shift pushed one edge of the view into the channel's roll-off (5 kHz: one edge 37 dB low). The listener
+         *  views always took the residual out (the shim's `resid`); this one never did. Mix it out of the channel, at the
+         *  channel's own rate — one complex multiply a sample, at the decimated rate. */
+        const double resid = offsetHz_ - (double)centreBin_ * binHz;
+        nco_.setFreq(resid / (sampleRate_ / (double)decim_));
+        sharedResid_ = std::fabs(resid) > 1e-9;
     }
 
     if (!sameShape) rebuild_();
@@ -193,15 +202,23 @@ void ZoomSpectrum::push_(const cf32* x, int n, const std::function<void(const fl
             //     decimation, so >= the request); the frame must cover EXACTLY reqSpanHz_ or the
             //     client's scale is wrong by the ratio between them, which reads as the spectrum
             //     drifting sideways the further you zoom in.
-            int keep = (int)llround((double)fftN_ * (reqSpanHz_ / spanHz_));
-            if (keep > fftN_) keep = fftN_;
-            if (keep < bins_) keep = bins_;          // never stretch: downsample only
-            const int lo = (fftN_ - keep) / 2;
+            double keepF = (double)fftN_ * (reqSpanHz_ / spanHz_);
+            if (keepF > (double)fftN_) keepF = (double)fftN_;
+            if (keepF < (double)bins_) keepF = (double)bins_;   // never stretch: downsample only
+            /* ★★★ beta98 THE CROP ON THE TRUE GRID (Stuart 11-28: "it's a real error"). Output bin o shows −span/2 + o·span/bins …
+             *  +(o+1)·span/bins; FFT bin j (DC at fftN/2) is centred at (j − fftN/2)·rawSpan/fftN. Bin o must peak-hold exactly
+             *  the FFT bins whose CENTRES fall in its interval. The old crop rounded the width to whole FFT bins, then truncated
+             *  the start (lo = (fftN − keep)/2) and every group edge (o·keep/bins) down — so a tone in the middle of bin o was
+             *  drawn in bin o+1 on every path (Direct included), and up to two right at a deep view's low edge. Fractional width
+             *  and start; each group starts at the first FFT bin whose centre is at or past its lower edge. Same FFT, same
+             *  peak-hold, same count of FFT bins per output bin on average: sharpness, flatness and cost are unchanged. */
+            const double x0 = (double)fftN_ / 2.0 - keepF / 2.0, g = keepF / (double)bins_;
             // Peak-hold down to the output width — the same rule the wide path uses, so a narrow
             // carrier cannot fall between two output bins and vanish.
             for (int o = 0; o < bins_; ++o) {
-                const int a = lo + (int)((long long)o * keep / bins_);
-                int b       = lo + (int)((long long)(o + 1) * keep / bins_);
+                int a = (int)std::ceil(x0 + (double)o * g - 1e-9);
+                int b = (int)std::ceil(x0 + (double)(o + 1) * g - 1e-9);
+                if (a < 0) a = 0;
                 if (b <= a) b = a + 1;
                 float best = -1e30f;
                 for (int k = a; k < b && k < fftN_; ++k) if (db_[k] > best) best = db_[k];
@@ -273,7 +290,10 @@ void ZoomSpectrum::feed(const cf32* iq, int n,
     // Shared: one forward FFT of the whole band, then a slice. The forward FFT here is the SAME
     // work every other listener's channel is taken from — that is the entire economic argument.
     chan_->feed(iq, n, [&](const cf32* bins, int) {
-        const int got = chan_->extract(bins, centreBin_, chanBins_, chanOut_.data());
+        // ★★★ beta98 its own CAUSAL scratch: a strong signal just outside a deep view no longer smears across it (ExtractCtx::causal)
+        ectx_.causal = true;
+        const int got = chan_->extract(bins, centreBin_, chanBins_, chanOut_.data(), ectx_);
+        if (got > 0 && sharedResid_) nco_.mix(chanOut_.data(), chanOut_.data(), got);   // ★ beta98 the residual (configure)
         if (got > 0) push_(chanOut_.data(), got, onFrame);
     });
 }

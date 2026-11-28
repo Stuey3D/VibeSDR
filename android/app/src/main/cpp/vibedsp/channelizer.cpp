@@ -124,7 +124,9 @@ int Channelizer::extract(const cf32* bins, int centreBin, int chanBins, cf32* ou
      *  e^(−j2π·k·d/chanBins), d = chanBins/(2·OVERLAP_DIV) — and both halves land inside the discarded head. Cost: one
      *  complex multiply a bin (cached per size), and d output samples of constant latency (1.7 ms at 75 kHz). The
      *  listeners' channels (a quarter) are left exactly as they were. */
-    if (taperDiv != 4) {
+    // ★★★ beta98 …and a quarter's roll-off too when the caller asks (ExtractCtx::causal — the zoom VIEWS): "short enough not
+    //     to matter much" was −54 dBc of a strong signal just outside a deep-zoom view, smeared across the picture.
+    if (taperDiv != 4 || ctx.causal) {
         if ((int)ctx.lin.size() != chanBins) {
             ctx.lin.resize((size_t)chanBins);
             const int d = chanBins / (2 * OVERLAP_DIV);
