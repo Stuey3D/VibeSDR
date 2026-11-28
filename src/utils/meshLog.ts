@@ -92,8 +92,8 @@ export function parseMeshLog(body: string, hourT: number, net: string): MeshRow[
   }
   return out;
 }
-/** Several items' rows (one hour, every network), newest first. */
-export function mergeMeshRows(lists: MeshRow[][]): MeshRow[] { return lists.flat().sort((a, b) => b.t - a.t || a.net.localeCompare(b.net)); }
+/** Several items' rows (one hour, every network), OLDEST FIRST — a chat thread, read down to the newest (Stuart 11-28). */
+export function mergeMeshRows(lists: MeshRow[][]): MeshRow[] { return lists.flat().sort((a, b) => a.t - b.t || a.net.localeCompare(b.net)); }
 /** The channels the rows hold, the busiest first. */
 export function meshChannels(rows: MeshRow[]): string[] {
   const n = new Map<string, number>();

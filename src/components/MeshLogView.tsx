@@ -2,13 +2,15 @@
  * MeshLogView — THE HOURLY MESH LOG in the app's gallery (b98; Stuart 2026-11-28: "store these public messages in a time
  * stamped list in the gallery split every hour. same with the other mesh network public channel messages"). The web
  * viewer's twin (web/client/src/meshLogDom.ts); the rules are src/utils/meshLog.ts, shared by both.
- * An item of kind "meshlog" (vibe_mesh_gallery.h) opens as its messages, newest first: LOCAL / UTC, the network chips
+ * An item of kind "meshlog" (vibe_mesh_gallery.h) opens as its messages as a CHAT THREAD (Stuart 11-28: "like an SMS chat
+ * thread on a phone") — oldest at the top, the newest at the bottom, a bubble each with the sender and time above the
+ * text; the running hour opens at its newest and new messages arrive below (the place is kept if you have scrolled up); LOCAL / UTC, the network chips
  * (when the same hour holds more than one network — ALL NETWORKS joins them), the channel chips, a search box, and
  * EXPORT .TXT / .CSV of exactly what is shown, handed to the phone's share sheet (save to Files, mail, …).
  * The hour still running grows: read again once a minute while it is open.
  * ★ Text from the air is shown as text — never parsed for links.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import type { PopupTokens } from './PopupShell';
 import { ModeLabel } from './ModeIcon';
@@ -31,6 +33,15 @@ export default function MeshLogView({ item, body, readItem, listItems, pt }: {
   const [channel, setChannel] = useState('');
   const [query, setQuery] = useState('');
   const [utc, setUtc] = useState(false);
+  /* ★ where the thread sits: the running hour at its newest (the bottom), a finished hour at its start; a re-read keeps the
+   *  reader's place unless they were at the bottom (then the new messages come into view) — the web's rule (meshLogDom.ts) */
+  const listRef = useRef<FlatList<MeshRow>>(null);
+  const atBottom = useRef(true);
+  const follow = useRef(meshIsLive(item, Date.now() / 1000));
+  useEffect(() => {   // ★ a new view (a chip, the search, LOCAL/UTC): the running hour to its newest, a finished one to its start
+    follow.current = meshIsLive(item, Date.now() / 1000); atBottom.current = true;
+    if (follow.current) listRef.current?.scrollToEnd({ animated: false }); else listRef.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [net, channel, query, utc]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     let live = true, timer: ReturnType<typeof setTimeout> | null = null;
     const others = async () => {
@@ -70,17 +81,16 @@ export default function MeshLogView({ item, body, readItem, listItems, pt }: {
     </TouchableOpacity>
   );
   const renderRow = ({ item: r }: { item: MeshRow }) => {
-    const j = meshHopsText(r);
+    const meta = [sources.length > 1 && !netNow ? meshNetName(r.net) : '', r.channel, meshHopsText(r), r.snr != null ? `SNR ${r.snr} dB` : '']
+      .filter((x) => !!x).join('  ·  ');
     return (
-      <View style={s.row} accessible accessibilityLabel={`${hhmmss(r.t, utc)}, ${r.from || r.id || 'unknown sender'}${r.channel ? ` on ${r.channel}` : ''}: ${r.text}`}>
-        <Text style={s.head}>
+      <View style={s.bubble} accessible accessibilityLabel={`${r.from || r.id || 'unknown sender'}, ${hhmmss(r.t, utc)}${r.channel ? `, on ${r.channel}` : ''}: ${r.text}`}>
+        <View style={s.head}>
+          <Text style={s.from} numberOfLines={1}>{r.from || r.id || 'unknown sender'}</Text>
           <Text style={s.time}>{hhmmss(r.t, utc)}</Text>
-          {sources.length > 1 && !netNow ? `  ${meshNetName(r.net)}` : ''}
-          {r.channel ? `  ${r.channel}` : ''}
-          {'  '}<Text style={s.from}>{r.from || r.id || 'unknown sender'}</Text>
-          {j ? `  ${j}` : ''}{r.snr != null ? `  SNR ${r.snr} dB` : ''}
-        </Text>
+        </View>
         <Text style={s.text} selectable>{r.text}</Text>
+        {!!meta && <Text style={s.meta}>{meta}</Text>}
       </View>
     );
   };
@@ -106,11 +116,15 @@ export default function MeshLogView({ item, body, readItem, listItems, pt }: {
         {chip('EXPORT .TXT', false, 'Share the messages shown as text', () => share('txt'))}
         {chip('EXPORT .CSV', false, 'Share the messages shown as a spreadsheet (CSV)', () => share('csv'))}
       </View>
-      <FlatList style={s.list} data={shown.slice(0, MESH_VIEW_MAX)} keyExtractor={(r, i) => `${r.t}-${r.net}-${i}`} renderItem={renderRow}
-                initialNumToRender={30} windowSize={7} keyboardShouldPersistTaps="handled"
+      <FlatList ref={listRef} style={s.list} contentContainerStyle={{ paddingVertical: 6 }} data={shown.slice(-MESH_VIEW_MAX)}
+                keyExtractor={(r, i) => `${r.t}-${r.net}-${i}`} renderItem={renderRow}
+                initialNumToRender={40} windowSize={9} keyboardShouldPersistTaps="handled"
+                onScroll={(e) => { const { contentOffset: o, contentSize: c, layoutMeasurement: l } = e.nativeEvent; atBottom.current = c.height - o.y - l.height < 24; }}
+                scrollEventThrottle={100}
+                onContentSizeChange={() => { if (follow.current && atBottom.current) listRef.current?.scrollToEnd({ animated: false }); }}
                 ListEmptyComponent={<Text style={[s.dim, { padding: 10 }]}>{rows.length ? 'No message matches.' : 'No messages in this item.'}</Text>} />
       <Text style={s.dim}>{meshShownLine(shown.length, byNet.length, utc)
-        + (shown.length > MESH_VIEW_MAX ? ` · the first ${MESH_VIEW_MAX} drawn — search to narrow, or EXPORT for all` : '')}</Text>
+        + (shown.length > MESH_VIEW_MAX ? ` · the newest ${MESH_VIEW_MAX} drawn — search to narrow, or EXPORT for all` : '')}</Text>
     </View>
   );
 }
@@ -123,11 +137,14 @@ function makeStyles(pt: PopupTokens) {
     search: { flexGrow: 1, flexBasis: 160, minWidth: 0, borderWidth: 1, borderColor: pt.ink.keyBorder, borderRadius: 6, paddingHorizontal: 8,
               paddingVertical: 5, marginRight: 6, marginBottom: 6, color: pt.ink.text, fontSize: 13 },
     list: { flex: 1, borderWidth: 1, borderColor: pt.ink.border, borderRadius: 8, backgroundColor: 'rgba(0,0,0,0.25)' },
-    row: { paddingHorizontal: 10, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: pt.ink.divider },
-    head: { color: pt.ink.textDim, fontSize: 12 },
-    time: { color: pt.gold.readout, fontVariant: ['tabular-nums'] },
-    from: { color: pt.ink.selected },
-    text: { color: pt.ink.text, fontSize: 14, marginTop: 2 },
+    // ★ a chat bubble: the sender and time above the text, the channel / hops / SNR small below
+    bubble: { alignSelf: 'flex-start', maxWidth: '88%', minWidth: '45%', marginHorizontal: 8, marginBottom: 6, paddingHorizontal: 10, paddingVertical: 6,
+              borderWidth: 1, borderColor: pt.ink.keyBorder, borderRadius: 12, borderBottomLeftRadius: 3, backgroundColor: 'rgba(255,255,255,0.04)' },
+    head: { flexDirection: 'row', alignItems: 'baseline' },
+    from: { color: pt.ink.selected, fontSize: 12, fontWeight: '600', flexShrink: 1, marginRight: 10 },
+    time: { color: pt.gold.readout, fontSize: 12, fontVariant: ['tabular-nums'], marginLeft: 'auto' },
+    text: { color: pt.ink.text, fontSize: 14, marginTop: 2, lineHeight: 19 },
+    meta: { color: pt.ink.textDim, fontSize: 11, marginTop: 3 },
     dim: { color: pt.ink.textDim, fontSize: 12, marginVertical: 4 },
   });
 }

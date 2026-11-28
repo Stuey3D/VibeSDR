@@ -158,8 +158,8 @@ function ft8DeepAutoFrom(rows: any[]): boolean | null {
   return null;
 }
 /** ★★ b98 ONE TEXT, TWO READERS: vibe_setup_page.h MESHLOG_NOTICE. */
-const MESHLOG_NOTICE = 'Every public-channel message the LoRa decoder shows (MeshCore, Meshtastic, MeshCom, FANET, LoRa APRS '
-  + 'bulletins) is kept in the gallery, one list per network per hour. Anyone who can open the gallery can read them. '
+const MESHLOG_NOTICE = 'This radio: every public-channel message its LoRa decoder shows (MeshCore, Meshtastic, MeshCom, FANET, LoRa APRS '
+  + 'bulletins) is kept in the server\u2019s gallery, one list per network per hour (other radios have their own switch). Anyone who can open the gallery can read them. '
   + 'Direct and private messages are never decoded, so they are never kept.';
 const AVDATA_TEXT_NOTICE = 'ACARS messages are not meant for the public. Reading them is an offence in the UK (Wireless '
   + 'Telegraphy Act 2006, s.48) and in many other countries, and restricted in others. Only switch this on if the law '

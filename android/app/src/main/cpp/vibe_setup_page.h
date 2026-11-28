@@ -4087,8 +4087,8 @@ const FT8_DEEP_HINT = "More FT8, FT4 and FT2 decodes from the same audio \u2014 
   + "spots, Band and a listener's decoder.";
 /* ★★ V12 the message-text opt-in's notice (DECODER-RESEARCH.md §4.3). ONE TEXT, TWO READERS: ServerModeScreen.tsx. */
 /* ★★ b98 under "Keep public mesh messages in the gallery". ONE TEXT, TWO READERS: ServerModeScreen.tsx MESHLOG_NOTICE. */
-const MESHLOG_NOTICE = "Every public-channel message the LoRa decoder shows (MeshCore, Meshtastic, MeshCom, FANET, LoRa APRS "
-  + "bulletins) is kept in the gallery, one list per network per hour. Anyone who can open the gallery can read them. "
+const MESHLOG_NOTICE = "This radio: every public-channel message its LoRa decoder shows (MeshCore, Meshtastic, MeshCom, FANET, LoRa APRS "
+  + "bulletins) is kept in the server\u2019s gallery, one list per network per hour (other radios have their own switch). Anyone who can open the gallery can read them. "
   + "Direct and private messages are never decoded, so they are never kept.";
 const AVDATA_TEXT_NOTICE = "ACARS messages are not meant for the public. Reading them is an offence in the UK (Wireless "
   + "Telegraphy Act 2006, s.48) and in many other countries, and restricted in others. Only switch this on if the law "

@@ -13,7 +13,8 @@
 //      (other SNR, other hops) is one line — also across the turn of the hour; the same text 20 minutes on is a new one.
 //    · ★★★ PUBLIC ONLY: through the real vibelora::MeshTable → DayLog chain, a LoRa APRS message to a callsign and a MeshCom
 //      message to a callsign (both shown in the live list) are NOT stored; a broadcast is.
-//    · THE CAP: 2,100 in an hour → 2,000 lines, a note, "100 more not stored" in the title and "mx":100.
+//    · THE CAP (measured on the Pi 500: busiest hour 58): 600 in an hour → 500 lines, a note, "100 more not stored" and
+//      "mx":100; and by BYTES — the longest lines stop at 256 KB.
 //    · THE SWITCH: off ("lora-meshlog" in the list) → nothing kept. Origin: background then a listener → "both".
 //   clang++ -std=c++17 -O2 -I android/app/src/main/cpp -o /tmp/test-mesh-gallery vibeserver/test-mesh-gallery.cpp -lpthread
 #include "vibe_ism_service.h"
@@ -259,15 +260,33 @@ int main() {
         const std::string dir = tmpDir("cap");
         int64_t clk = H14 + 10;
         Box b(dir, &clk);
-        for (int i = 0; i < 2100; ++i) { b.log->add(mc("Spam", "message number " + std::to_string(i) + " with some padding to look like chat"), "background"); if (i % 2 == 0) clk += 1; b.log->tick(); }
+        for (int i = 0; i < 600; ++i) { b.log->add(mc("Spam", "message number " + std::to_string(i) + " with some padding to look like chat"), "background"); if (i % 2 == 0) clk += 1; b.log->tick(); }
         b.log->flush();
         auto v = items(b.st);
         const std::string body = v.empty() ? "" : bodyOf(b.st, v[0]);
-        ok(v.size() == 1 && msgLines(body) == 2000, "2,100 heard → 2,000 lines kept (" + std::to_string(msgLines(body)) + ")");
-        ok(!v.empty() && gallery::lineNum(v[0], "mx") == 100 && gallery::lineStr(v[0], "title").find("2000 messages \xc2\xb7 100 more not stored") != std::string::npos,
+        ok(v.size() == 1 && msgLines(body) == 500, "600 heard → 500 lines kept (" + std::to_string(msgLines(body)) + ")");
+        ok(!v.empty() && gallery::lineNum(v[0], "mx") == 100 && gallery::lineStr(v[0], "title").find("500 messages \xc2\xb7 100 more not stored") != std::string::npos,
            "the title and \"mx\" say 100 more were not stored: " + (v.empty() ? std::string() : gallery::lineStr(v[0], "title")));
-        ok(body.find("This hour keeps the first 2000 messages") != std::string::npos, "…and the item says so");
-        ok(body.size() < 600 * 1024, "the hour's item is bounded (" + std::to_string(body.size() / 1024) + " KB)");
+        ok(countOf(body, "This hour's list is full") == 1, "…and the item says so, once");
+        rmrf(dir);
+    }
+    {
+        std::printf(" bounded by bytes too: %zu KB of messages an hour\n", meshgal::HourLog::kMaxBytes / 1024);
+        const std::string dir = tmpDir("capb");
+        int64_t clk = H14 + 10;
+        Box b(dir, &clk);
+        // ★ the longest a line can be: a 400-byte message, a 200-byte route, 48-byte names
+        vibeism::MeshText big = mc(std::string(60, 'S'), std::string(450, 'x'), 7);
+        big.route = std::string(250, 'a'); big.node = std::string(30, 'n'); big.channel = std::string(40, 'c');
+        for (int i = 0; i < 600; ++i) { big.text = std::to_string(i) + std::string(450, 'x'); b.log->add(big, "background"); b.log->tick(); clk += 1; }
+        b.log->flush();
+        auto v = items(b.st);
+        const std::string body = v.empty() ? "" : bodyOf(b.st, v[0]);
+        const int kept = msgLines(body);
+        ok(v.size() == 1 && kept > 300 && kept < 500, "long lines: the byte cap binds first (" + std::to_string(kept) + " kept)");
+        ok(body.size() <= meshgal::HourLog::kMaxBytes + 2048, "the hour's item stays within " + std::to_string(meshgal::HourLog::kMaxBytes / 1024)
+           + " KB (+ its head): " + std::to_string(body.size() / 1024) + " KB");
+        ok(!v.empty() && (int)gallery::lineNum(v[0], "mx") == 600 - kept, "the rest counted as not stored (" + std::to_string((int)gallery::lineNum(v[0], "mx")) + ")");
         rmrf(dir);
     }
     // ── 8. the owner's switch ───────────────────────────────────────────────────────────────────────────────────────

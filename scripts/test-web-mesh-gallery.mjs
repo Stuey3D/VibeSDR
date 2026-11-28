@@ -146,7 +146,8 @@ try {
   ok(await until(`!document.getElementById('galMesh').hidden && document.querySelectorAll('#galMeshList .mlRow').length >= 1`), 'the item opens as a LIST of messages');
   ok(await ev(`document.getElementById('galText').hidden`), '…not the raw lines');
   ok(await until(`[...document.querySelectorAll('#galMesh .mlBar button')].some(b => b.textContent === 'ALL NETWORKS')`), 'the hour\'s two networks: the network chips');
-  const st = () => ev(`JSON.stringify({ rows: [...document.querySelectorAll('#galMeshList .mlRow')].map(r => r.textContent), foot: document.getElementById('galMeshFoot').textContent,
+  const st = () => ev(`JSON.stringify({ rows: [...document.querySelectorAll('#galMeshList .mlRow')].map(r => r.textContent),
+    times: [...document.querySelectorAll('#galMeshList .mlRow .mlTime')].map(r => r.textContent), foot: document.getElementById('galMeshFoot').textContent,
     keys: [...document.querySelectorAll('#galMesh .mlBar button')].map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')) })`).then(JSON.parse);
   let s = await st();
   ok(s.keys.includes('MeshCore*') && s.rows.every((x) => !x.includes('Racecourse')) && s.rows.some((x) => x.includes('anyone on the mesh tonight?')),
@@ -155,10 +156,10 @@ try {
   s = await st();
   ok(s.rows.some((x) => x.includes('Hello from the Racecourse')) && s.rows.some((x) => x.includes('anyone on the mesh tonight?')) && /times in America\/New_York/.test(s.foot),
      `ALL NETWORKS: both, times in the viewer's zone ("${s.foot}")`);
-  const t0 = s.rows[0].slice(0, 8);
+  const t0 = s.times[0];
   await ev(`[...document.querySelectorAll('#galMesh .mlBar button')].find(b => b.textContent === 'LOCAL').click()`);
   s = await st();
-  ok(s.keys.includes('UTC*') && s.rows[0].slice(0, 8) !== t0 && /times in UTC/.test(s.foot), `LOCAL → UTC: ${t0} → ${s.rows[0].slice(0, 8)}`);
+  ok(s.keys.includes('UTC*') && s.times[0] !== t0 && /times in UTC/.test(s.foot), `LOCAL → UTC: ${t0} → ${s.times[0]}`);
   await ev(`(() => { const q = document.getElementById('galMeshSearch'); q.value = 'racecourse'; q.dispatchEvent(new Event('input')); })()`);
   s = await st();
   ok(s.rows.length === 1 && s.rows[0].includes('Hello from the Racecourse') && /^1 of 2 messages/.test(s.foot), `the search: "${s.foot}"`);
@@ -183,6 +184,46 @@ try {
   await shot('mesh-gallery-phone-item.png');
   await ev(`document.getElementById('galBack').click()`);
   ok(await until(`document.getElementById('galMesh').hidden && !document.getElementById('galList').hidden && ${rowsX}.length === 2`), 'BACK: the list again, the mesh view gone');
+  console.log('── 4. a chat thread: oldest at the top, the running hour opened at its newest, new messages below ──');
+  {
+    // ★ a busy MeshCom hour seeded beside the live ones (this hour, 120 messages) — the gallery reads its index's new tail
+    await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    const p2 = (n) => String(n).padStart(2, '0');
+    const d = new Date(hour * 1000), stamp = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}-${p2(d.getUTCHours())}`;
+    const nowSec = Math.floor(Date.now() / 1000) - hour;
+    const line = (i, s0) => { const sec = Math.min(3599, s0); return `${p2(Math.floor(sec / 3600) + d.getUTCHours())}:${p2(Math.floor(sec / 60) % 60)}:${p2(sec % 60)} · all · G4XYZ-${i % 7} · G4XYZ-${i % 7} · 1 · - · 3.0 · - · 433.175 · seeded message ${i}`; };
+    const f = `${stamp.replace(/-/g, '').slice(0, 8)}-${p2(d.getUTCHours())}0000-meshlog-433175k0-beef.txt`;
+    let body = 'MeshCom public messages · seeded\n\n';
+    for (let i = 0; i < 120; i++) body += line(i, Math.floor(i * Math.max(1, nowSec - 5) / 120)) + '\n';
+    fs.writeFileSync(path.join(S.gdir, f), body);
+    fs.appendFileSync(path.join(S.gdir, 'index.jsonl'), JSON.stringify({ f, k: 'meshlog', o: 'background', t: hour, hz: 433175000, m: '', d: 'lora', p: 'Profile 1', r: '',
+      title: 'MeshCom public · seeded', s: `meshlog-meshcom-${stamp}`, mnet: 'meshcom', mn: 120, mx: 0 }) + '\n');
+    await ev(`document.querySelector('#galFilter [data-kind="meshlog"]').click()`);
+    ok(await until(`${rowsX}.length === 3`), 'the seeded MeshCom hour is listed');
+    await ev(`${rowsX}.find(r => /MeshCom public/.test(r.textContent)).click()`);
+    ok(await until(`document.querySelectorAll('#galMeshList .mlRow').length === 120`), 'it opens: 120 bubbles');
+    const L = `document.getElementById('galMeshList')`;
+    const pos = () => ev(`JSON.stringify({ top: ${L}.scrollTop, gap: ${L}.scrollHeight - ${L}.scrollTop - ${L}.clientHeight, n: ${L}.querySelectorAll('.mlRow').length,
+      first: ${L}.querySelector('.mlRow .mlText').textContent, last: [...${L}.querySelectorAll('.mlRow .mlText')].pop().textContent,
+      head: ${L}.querySelector('.mlRow .mlHead').textContent })`).then(JSON.parse);
+    await sleep(600);
+    let q = await pos();
+    ok(q.first === 'seeded message 0' && q.last === 'seeded message 119', `OLDEST at the top, the newest at the bottom ("${q.first}" … "${q.last}")`);
+    ok(/^G4XYZ-0\d\d:\d\d:\d\d$/.test(q.head), `each bubble: the sender and the time above the text ("${q.head}")`);
+    ok(q.gap < 24 && q.top > 0, `★ the running hour opens at its NEWEST — scrolled to the bottom (gap ${q.gap} px)`);
+    await shot('mesh-gallery-thread.png');
+    // scrolled up → a re-read adds below and keeps the place; at the bottom → the new ones come into view
+    await ev(`${L}.scrollTop = 200`);
+    fs.appendFileSync(path.join(S.gdir, f), line(120, nowSec + 2) + '\n' + line(121, nowSec + 3) + '\n');
+    ok(await until(`document.querySelectorAll('#galMeshList .mlRow').length === 122`, 75000), 'the minute\'s re-read: 2 new messages');
+    q = await pos();
+    ok(q.last === 'seeded message 121' && Math.abs(q.top - 200) < 2, `scrolled up: they are added at the bottom and the reader's place is kept (top ${q.top})`);
+    await ev(`${L}.scrollTop = ${L}.scrollHeight`);
+    fs.appendFileSync(path.join(S.gdir, f), line(122, nowSec + 4) + '\n');
+    ok(await until(`document.querySelectorAll('#galMeshList .mlRow').length === 123`, 75000), 'the next re-read: 1 new message');
+    q = await pos();
+    ok(q.gap < 24, `at the bottom: the new message comes into view (gap ${q.gap} px)`);
+  }
   ok(errs.length === 0, `no exception in the page${errs.length ? ': ' + errs[0] : ''}`);
   console.log(`   screenshots: ${SHOTS}`);
 } catch (e) {

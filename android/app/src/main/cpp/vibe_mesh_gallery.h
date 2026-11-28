@@ -32,8 +32,12 @@
 //
 // ★★ NEVER A WRITE PER MESSAGE (the RAM-buffered rule of every continuous decoder): held in RAM, appended every minute or
 //    8 KB, at the hour's end and when ISM stops (finish → flush). A power cut loses at most a minute.
-// ★★ BOUNDED (256 MB boards, feedback_memory_floor_256mb): at most kMaxPerHour messages an item (~400 KB at most); past
-//    that they are counted ("… N more not stored"), never written. The RAM buffer holds at most kMaxPending lines. Every
+// ★★ BOUNDED (256 MB boards, feedback_memory_floor_256mb): at most kMaxPerHour messages AND kMaxBytes an item; past
+//    either they are counted ("… N more not stored"), never written.
+//    ★ THE CAP IS MEASURED, NOT GUESSED (Stuart 11-28: "could be overkill or nowhere near enough"). The Pi 500's own daily
+//      ISM logs (2026-11-23 → 11-28, 39 hours of ISM on 868, read over HTTP, nothing changed): MeshCore only — 548 public
+//      messages in 34 hours, busiest hour 58, p95 39, median 13; the longest line 205 bytes. kMaxPerHour 500 is 8.6× the
+//      busiest hour seen; kMaxBytes 256 KB holds 500 long messages (~500 B each at the line's own field caps). The RAM buffer holds at most kMaxPending lines. Every
 //    item counts against the owner's gallery space like any other and goes oldest first.
 #pragma once
 #include "vibe_gallery.h"
@@ -115,8 +119,9 @@ inline std::string keyOf(const Parsed& p) { return p.channel + "\x1f" + p.from +
 
 class HourLog {
 public:
-    static constexpr size_t  kMaxPerHour = 2000;   ///< ★ messages kept in one network's hour (the rest are counted)
-    static constexpr size_t  kMaxPending = 2000;   ///< ★ lines held in RAM between writes (one network)
+    static constexpr size_t  kMaxPerHour = 500;    ///< ★ messages kept in one network's hour (the rest are counted)
+    static constexpr size_t  kMaxBytes   = 256 * 1024;   ///< ★ …and the bytes of its messages
+    static constexpr size_t  kMaxPending = 1000;   ///< ★ lines held in RAM between writes (one network)
     static constexpr int64_t kFlushSec   = 60;
     static constexpr size_t  kFlushBytes = 8192;
     static constexpr int     kDupSec     = 600;    ///< ★ the same message within this = one (vibelora::MeshTable's fold)
@@ -189,7 +194,7 @@ private:
         double freqHz = 0;
     };
     /** The hour's shared counts: messages kept, past the cap, the item's origin and frequency. */
-    struct State { uint64_t n = 0, x = 0; std::string o; double hz = 0; bool had = false; };
+    struct State { uint64_t n = 0, x = 0, b = 0; std::string o; double hz = 0; bool had = false; };
 
     int64_t now() const { return o_.clock ? o_.clock() : gallery::nowUtc(); }
     /** ★ An hour that has ended is let go (Store::close): evictable like anything else. The current hour's item stays held
@@ -203,14 +208,14 @@ private:
         State s;
         const std::string t = gallery::sharedday::readState(st, slot, 4096);
         if (t.empty()) return s;
-        unsigned long long n = 0, x = 0; char o[16] = {0}; double hz = 0;
-        if (std::sscanf(t.c_str(), "n %llu x %llu o %15s hz %lf", &n, &x, o, &hz) >= 3) { s.n = n; s.x = x; s.o = o; s.hz = hz; s.had = true; }
+        unsigned long long n = 0, x = 0, b = 0; char o[16] = {0}; double hz = 0;
+        if (std::sscanf(t.c_str(), "n %llu x %llu o %15s hz %lf b %llu", &n, &x, o, &hz, &b) >= 3) { s.n = n; s.x = x; s.o = o; s.hz = hz; s.b = b; s.had = true; }
         return s;
     }
     static void writeState(const gallery::Store& st, const std::string& slot, const State& s) {
-        char b[96];
-        std::snprintf(b, sizeof b, "n %llu x %llu o %s hz %.0f\n", (unsigned long long)s.n, (unsigned long long)s.x,
-                      s.o.empty() ? "live" : s.o.c_str(), s.hz);
+        char b[128];
+        std::snprintf(b, sizeof b, "n %llu x %llu o %s hz %.0f b %llu\n", (unsigned long long)s.n, (unsigned long long)s.x,
+                      s.o.empty() ? "live" : s.o.c_str(), s.hz, (unsigned long long)s.b);
         gallery::sharedday::writeState(st, slot, b);
     }
     gallery::Meta metaOf(const std::string& net, int64_t hour, const State& s, const std::string& profile) const {
@@ -267,7 +272,7 @@ private:
         std::string name = hit != held_.end() ? hit->second.name : sh::adopt(store_, probe);
         State s = readState(store_, slot);
         if (name.empty()) s = State{};                                   // ★ no item (new, or evicted): its counts start again
-        else if (!s.had) { std::string body; if (store_.readItem(name, body)) s.n = countLines(body); s.o = store_.field(name, "o"); }
+        else if (!s.had) { std::string body; if (store_.readItem(name, body)) { s.n = countLines(body); s.b = body.size(); } s.o = store_.field(name, "o"); }
         if (s.hz <= 0) s.hz = hz;
         s.o = s.o.empty() || s.o == origin ? origin : "both";
         // ★ the dedupe: this hour's tail, and the previous hour's when a message is within kDupSec of the turn
@@ -293,16 +298,18 @@ private:
                 if (dup) { dupes_++; continue; }
                 seen.emplace(k, at);
             }
-            if (s.n >= kMaxPerHour) { s.x++; continue; }
+            const bool full = s.n >= kMaxPerHour || s.b + l.size() + 1 > kMaxBytes;
+            if (full) { if (s.x == 0) capped = true; s.x++; continue; }   // ★ the note once, at the first refused
             add += l; add += '\n';
-            if (++s.n == kMaxPerHour) capped = true;
+            ++s.n; s.b += l.size() + 1;
         }
         s.x += over;
-        if (capped) add += "(This hour keeps the first " + std::to_string(kMaxPerHour) + " messages; any later ones are counted in the title, not stored.)\n";
+        if (capped) add += "(This hour's list is full - it keeps " + std::to_string(kMaxPerHour) + " messages or " + std::to_string(kMaxBytes / 1024)
+                         + " KB at most; any later ones are counted in the title, not stored.)\n";
         bool ok = false;
         if (!name.empty()) {
             ok = add.empty() || store_.append(name, add);
-            if (!ok) { store_.close(name); held_.erase(slot); name.clear(); s = State{}; s.o = origin; s.hz = hz; s.n = countLines(add); s.x = over; }
+            if (!ok) { store_.close(name); held_.erase(slot); name.clear(); s = State{}; s.o = origin; s.hz = hz; s.n = countLines(add); s.b = add.size(); s.x = over; }
         }
         if (!ok) {
             if (add.empty()) { writeState(store_, slot, s); return; }    // ★ every line was another radio's: nothing to make

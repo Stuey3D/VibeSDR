@@ -56,7 +56,9 @@ ok(isMeshLog(it) && !isMeshLog({ k: 'ism' }), 'isMeshLog');
 console.log('filters');
 const mt = parseMeshLog('14:20:00 · LongFast · Dave · !a1b2c3d4 · 1 · - · -3.3 · - · 869.525 · LongFast check\n', H14, 'meshtastic');
 const all = mergeMeshRows([rows, mt]);
-ok(all.length === 4 && all[0].text === 'LongFast check', 'merged, newest first');
+ok(all.length === 4 && all[0].text === 'hello from the hill' && all[3].text === 'LongFast check', 'merged OLDEST first — a chat thread, the newest at the bottom');
+ok(meshLogCsv(all).trim().split('\r\n')[1].includes('hello from the hill') && /LongFast check: |LongFast check$/m.test(meshLogTxt(all, 'h', true).trim().split('\n').pop() || ''),
+   'the exports in the same order (oldest first)');
 ok(meshNetsOf(all).join() === 'meshcore,meshtastic' && filterMeshRows(all, { net: 'meshtastic' }).length === 1, 'the network chips');
 ok(meshChannels(rows).join() === 'Public,#hamradio' && filterMeshRows(rows, { channel: '#hamradio' }).length === 1, 'the channel chips, busiest first');
 ok(filterMeshRows(all, { query: 'HILL' }).length === 1 && filterMeshRows(all, { query: 'a1b2' }).length === 1 && filterMeshRows(all, { query: 'zzz' }).length === 0,
