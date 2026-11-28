@@ -268,7 +268,9 @@ void ZoomSpectrum::feed(const cf32* iq, int n,
     // Shared: one forward FFT of the whole band, then a slice. The forward FFT here is the SAME
     // work every other listener's channel is taken from — that is the entire economic argument.
     chan_->feed(iq, n, [&](const cf32* bins, int) {
-        const int got = chan_->extract(bins, centreBin_, chanBins_, chanOut_.data());
+        // ★★★ beta98 its own CAUSAL scratch: a strong signal just outside a deep view no longer smears across it (ExtractCtx::causal)
+        ectx_.causal = true;
+        const int got = chan_->extract(bins, centreBin_, chanBins_, chanOut_.data(), ectx_);
         if (got > 0) push_(chanOut_.data(), got, onFrame);
     });
 }

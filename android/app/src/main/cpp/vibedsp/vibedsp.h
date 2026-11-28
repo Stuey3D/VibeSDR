@@ -156,6 +156,13 @@ public:
         std::vector<cf32> slice;
         std::map<int, std::unique_ptr<ComplexFFT>> inv;
         std::vector<cf32> lin;   ///< ★ the causal shift's per-bin phases (narrow roll-off only — see extract)
+        /** ★★★ beta98 make the quarter roll-off CAUSAL too (the delay a narrow roll-off always gets — see extract). For a
+         *  ZOOM VIEW's channel: without it the zero-phase filter's anti-causal half wraps onto the kept tail of each block,
+         *  and at a deep zoom (5–20 kHz views: 32–128-bin channels) a strong signal just outside the view came through as
+         *  a skirt across it at −54…−58 dBc (test_view_channel). Causal: −90 dBc or better. A pure delay (chanBins/8
+         *  samples): same magnitude, same placement, one complex multiply a bin. The listeners' AUDIO channels leave it
+         *  off — they are exactly as they were. */
+        bool causal = false;
     };
 
     /** One channel taken from a transformed block.
@@ -411,6 +418,7 @@ private:
     std::unique_ptr<Channelizer> chan_;
     int chanBins_ = 0, centreBin_ = 0;
     std::vector<cf32> chanOut_;
+    Channelizer::ExtractCtx ectx_;   ///< ★★★ beta98 the Shared view's own scratch, CAUSAL (see ExtractCtx::causal)
 };
 
 // ── Rational resampler (real/mono) ───────────────────────────────────────--
