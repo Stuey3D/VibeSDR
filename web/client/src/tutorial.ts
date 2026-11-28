@@ -174,7 +174,9 @@ const STEPS: Step[] = [
         + 'spike, and WHAT IS THE DC SPIKE? under the Signal ID Wiki link in this menu explains it. Under that link, QRZ.COM '
         + 'opens the callsign lookup site and CW TERMS GUIDE explains the codes heard in Morse and RTTY (QTH, 73, RST, QTC, RYRY '
         + 'and the rest); in the CW, PSK, RTTY skimmer, JTTY and digital spots lists a callsign opens its QRZ.com page, and in '
-        + 'the CW and RTTY boxes EXPLAIN shows the codes in plain English (RAW goes back).',
+        + 'the CW, RTTY and PSK boxes EXPLAIN shows the codes in plain English (RAW goes back). In the digital spots and band '
+        + 'skimmer box EXPLAIN does the same for every message (FT8, FT4, FT2, JS8, WSPR, FST4W, CW, RTTY, PSK): who is '
+        + 'calling whom, the signal reports, 73s and contest exchanges in words, with the message as sent kept under it.',
   },
   {
     ids: ['mMenu'],

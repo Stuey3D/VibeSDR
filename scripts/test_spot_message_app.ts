@@ -42,7 +42,8 @@ eq('a band skimmer\'s own text wins (CW / RTTY): no message line', spotMsgLine('
 const dc = readFileSync(new URL('../src/services/DecoderClient.ts', import.meta.url), 'utf8');
 const dp = readFileSync(new URL('../src/components/DecoderPanel.tsx', import.meta.url), 'utf8');
 ok('DecoderClient\'s digital_spot reads msg through spotMsgOf', /m\.type === 'digital_spot'[\s\S]{0,1500}msg: spotMsgOf\(d\)/.test(dc));
-ok('DecoderPanel draws the message on its own line, expanded only', /expanded && !!spotMsgLine\(s\.msg, skimText\) &&/.test(dp));
+// ★★ beta98 RAW draws it as before; EXPLAIN puts the plain reading above it (scripts/test_amateur_explain.ts)
+ok('DecoderPanel draws the message on its own line, expanded only', /const rawMsg = spotMsgLine\(s\.msg, skimText\)/.test(dp) && /expanded && !!rawMsg && /.test(dp));
 ok('…and no longer inside the one-line detail', !/\[\s*s\.msg,\s*s\.grid/.test(dp));
 
 // ── one rule, two readers: the web's parser on the same frames ──

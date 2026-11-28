@@ -193,6 +193,9 @@ export interface SpotRow {
    *  distinguishes a CQ from a signal report from a completed QSO. UberSDR has always sent this
    *  and we discarded it. ★★ beta94 a VibeServer sends it too (`msg`, the slotted modes) — utils/spotMessage.ts. */
   msg?:     string;
+  /** ★★ beta98 what a skimmer heard the station doing ("CQ", "TEST", "DE", "QSO" — PSK / JTTY / CW spots, which carry no
+   *  message): EXPLAIN says it in words (utils/amateurExplain explainHow). Absent from an older server and UberSDR. */
+  how?:     string;
   /** ★★★ beta97 the satellite it was heard through ("JO-97") — a VibeServer spot from a channel with a live Doppler lock
    *  (satTune.ts spotViaText); absent otherwise. */
   via?:     string;
@@ -784,6 +787,7 @@ export class DecoderClient {
               // ★★ beta94 a VibeServer sends `msg` (the slotted modes' decoded text) — cleaned and bounded
               // there (utils/spotMessage.ts): it came off the air.
               msg: spotMsgOf(d),
+              ...(typeof d.how === 'string' && /^[A-Z]{1,8}$/.test(d.how) ? { how: d.how } : {}),   // ★★ beta98 for EXPLAIN
               ...(parseSpotVia(d.via) ? { via: parseSpotVia(d.via) } : {}),   // ★★★ beta97 via a satellite
               bearing: spotNum(d.bearing ?? d.bearing_deg ?? d.azimuth),
             });

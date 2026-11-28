@@ -13,6 +13,9 @@
 
 import { spotBandCell, spotViaText } from '../services/satTune';   // ★★★ beta97 spots via a satellite
 import { plainEnglish } from '../utils/cwVocab';
+// ★★ beta98 EXPLAIN for every amateur messaging mode — the web's explainer (web/client/src/main.ts spotMsgHtml)
+import { explainSpot, explainFreeText, showRawUnder } from '../utils/amateurExplain';
+import { countryForCallsign } from '../services/callsignCountry';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { spotRowKey, skimWaitKey, spotsNavKey, spotsNavFollow, type SpotsZone } from '../utils/spotsNav';
 import { digiModeStyle } from '../utils/digiModes';
@@ -215,7 +218,7 @@ function fmtSpotTimeSec(t: number): string {
 
 // Memoized spot row — with FlatList virtualization only the ~12 visible rows
 // render, and unchanged rows skip re-render entirely when new spots flush in.
-const SpotRowView = React.memo(function SpotRowView({ s, isCW, font, callColor, onTuneHz, expanded, skimText, skimColour, hl, compact = false }: {
+const SpotRowView = React.memo(function SpotRowView({ s, isCW, font, callColor, onTuneHz, expanded, skimText, skimColour, hl, compact = false, explain = false }: {
   s: SpotRow; isCW: boolean; font: string; callColor: string; expanded: boolean;
   onTuneHz?: (hz: number) => void;
   /** ★★★ beta92 the pad / keyboard / remote highlight (utils/spotsNav): the focus tint, as DAB's rows draw it. */
@@ -225,8 +228,16 @@ const SpotRowView = React.memo(function SpotRowView({ s, isCW, font, callColor, 
   /** ★ Half-open lower panel (~300 pt): tighter cells and no country column — it moves to the expanded line — so the
    *  CALLSIGN keeps its room (at full width it was left ~30 pt). Everywhere else false: the row as always. */
   compact?: boolean;
+  /** ★★ beta98 EXPLAIN (the box's EXPLAIN ↔ RAW key, every amateur mode): the message in plain English with the message
+   *  as decoded kept under it; RAW (false) draws exactly what it always did. */
+  explain?: boolean;
 }) {
   const dp = useDecoderStyles(makeDp);
+  // ★★ beta98 the plain readings (utils/amateurExplain — the web's): the spot's message (or, with none, what a skimmer
+  //    heard it doing), and a band skimmer signal's text once its settings are known (skimColour is set then)
+  const rawMsg = spotMsgLine(s.msg, skimText);
+  const xMsg = explain && expanded && !skimText ? explainSpot({ mode: s.mode, msg: rawMsg, how: s.how, call: s.call }, undefined, countryForCallsign) : '';
+  const xSkim = explain && expanded && !!skimText && !!skimColour && skimText !== '\u2026' ? explainFreeText(skimText) : '';
   // Line 1: Time · Call · Band · Mode · SNR · Country · Distance.
   //
   // Call moved from fifth to second (2026-07-22): it is the IDENTITY of the row, and reading it
@@ -295,13 +306,17 @@ const SpotRowView = React.memo(function SpotRowView({ s, isCW, font, callColor, 
       {/* ★★ beta94 THE MESSAGE on its own line under the detail line (Stuart 11-25, UberSDR's "Message" column) — it led
           the one-line detail and was cut off there; now WRAPPED, dim, as the web draws it (main.ts spotMsgHtml). A
           VibeServer sends it for the slotted modes, UberSDR for its spots; none = no line, no gap. */}
-      {expanded && !!spotMsgLine(s.msg, skimText) && (
-        <Text style={[dp.spotMsg, { fontFamily: font }]}>{spotMsgLine(s.msg, skimText)}</Text>
+      {expanded && !!xMsg && <Text style={dp.spotExplain}>{xMsg}</Text>}
+      {expanded && !!rawMsg && (!xMsg || showRawUnder(rawMsg, xMsg)) && (
+        <Text style={[dp.spotMsg, { fontFamily: font }, xMsg ? dp.spotRawUnder : null]}>{xMsg ? `as sent: ${rawMsg}` : rawMsg}</Text>
       )}
       {/* ★★ beta92 BAND SKIMMER (Stuart: "when expanded we should also be able to read the cw message like we do in the
           cw skimmer, same for rtty"): the message, WRAPPED, in its signal's confidence colour (the CW skimmer's). */}
       {expanded && !!skimText && (
-        <Text style={[dp.skimText, { fontFamily: font }, skimColour ? { color: skimColour } : null]}>{skimText}</Text>
+        <Text style={[dp.skimText, { fontFamily: font }, skimColour ? { color: skimColour } : null]}>{xSkim || skimText}</Text>
+      )}
+      {expanded && !!xSkim && showRawUnder(skimText!, xSkim) && (
+        <Text style={[dp.spotMsg, { fontFamily: font }, dp.spotRawUnder]}>{`as sent: ${skimText}`}</Text>
       )}
     </TouchableOpacity>
   );
@@ -330,8 +345,12 @@ const SkimWaitRow = React.memo(function SkimWaitRow({ sg, font, expanded, plain,
       </View>
       {expanded && (
         <Text style={[dp.skimText, { fontFamily: font }, wait ? dp.skimWaitText : { color: CW_Q_COLOURS[sg.q] }]}>
-          {wait ? t : (plain ? plainEnglish(t) : t) || '\u2026'}
+          {wait ? t : (plain ? explainFreeText(t) : t) || '\u2026'}
         </Text>
+      )}
+      {/* ★★ beta98 EXPLAIN keeps the text as sent visible under the plain reading */}
+      {expanded && !wait && plain && showRawUnder(t, explainFreeText(t)) && (
+        <Text style={[dp.spotMsg, { fontFamily: font }, dp.spotRawUnder]}>{`as sent: ${t}`}</Text>
       )}
     </TouchableOpacity>
   );
@@ -569,14 +588,21 @@ export default function DecoderPanel({
    *  the same choice in its own localStorage). CW only — PSK's text is typed, not abbreviated Morse. */
   /* ★★ V12 (2026-11-14) …and RTTY's (Stuart: "RTTY seems to use the same abbreviation codes as CW"): the same key, the
    *  same setting, the same dictionary — RTTY's one-signal text, and the RTTY skimmer's rows and card. */
-  const isCwOnly = (isCw && activeDecoder === 'cw') || activeDecoder === 'rtty';
-  const what = activeDecoder === 'rtty' ? 'RTTY' : 'CW';
+  /* ★★ beta98 …and PSK's, and EVERY amateur spots list's messages (Stuart 2026-11-28: "explain/raw should apply to all amateur
+   *  messaging modes including ft8 etc") — FT8, FT4, FT2, JS8, WSPR, FST4W, Q65, MSK144, PSK, JTTY, CW, RTTY: one key, one
+   *  setting, one explainer (utils/amateurExplain, the web's too). */
+  const isCwOnly = (isCw && (activeDecoder === 'cw' || activeDecoder === 'psk')) || activeDecoder === 'rtty';
+  const what = activeDecoder === 'rtty' ? 'RTTY' : activeDecoder === 'psk' ? 'PSK' : 'CW';
+  /** The spots list shows messages (EXPAND) — where EXPLAIN reads them. */
+  const explainSpots = isSpotsMode && spotsKind === 'digi';
   useEffect(() => {
     AsyncStorage.getItem(CW_PLAIN_KEY).then((v: string | null) => { if (v === '1') setCwPlain(true); }).catch(() => {});
   }, []);
   const toggleCwPlain = () => {
     const next = !cwPlain;
     setCwPlain(next);
+    // ★★ beta98 the explanations are on the EXPANDED rows — EXPLAIN on a collapsed list opens them (never a dead press)
+    if (next && explainSpots && !spotsExpanded) setSpotsExpanded(true);
     AsyncStorage.setItem(CW_PLAIN_KEY, next ? '1' : '0').catch(() => {});
   };
   const [nvViewPrev, setNvViewPrev] = useState(false);
@@ -964,8 +990,8 @@ export default function DecoderPanel({
       <SpotRowView s={item} isCW={spotsKind === 'cw'} font={FONT}
                    callColor={tk.accent}
                    onTuneHz={onTuneHz} expanded={spotsExpanded}
-                   skimText={sg ? ((cwPlain && sg.set ? plainEnglish(t) : t) || '\u2026') : undefined}
-                   skimColour={sg && sg.set ? CW_Q_COLOURS[sg.q] : undefined}
+                   skimText={sg ? (t || '\u2026') : undefined}
+                   skimColour={sg && sg.set ? CW_Q_COLOURS[sg.q] : undefined} explain={cwPlain}
                    hl={spotHlKey !== null && spotRowKey(item) === spotHlKey ? spotHlTint : undefined} compact={spotsCompact} />
     );
   }, [spotsKind, onTuneHz, spotsExpanded, tk.accent, bandSkim, cwPlain, spotHlKey, spotHlTint, spotsCompact]);
@@ -1891,9 +1917,9 @@ export default function DecoderPanel({
           {/* ★★ V12 EXPLAIN ↔ RAW — CW in plain English (see cwPlain). Beside CLR. The legend names what a press DOES
            *  (Stuart, 2026-10-30: it "changes to RAW to switch back to RAW cw"); not TRANSLATE (reads as another
            *  language) nor DECODE (reads as a decoder like RTTY). Never lit — the legend carries the state. */}
-          {(isCwOnly || (isSpotsMode && !!bandSkim)) && (   /* ★★ beta92 + the band skimmer's CW / RTTY text */
+          {(isCwOnly || explainSpots) && (   /* ★★ beta92 + the band skimmer's CW / RTTY text — ★★ beta98 every spots list */
             <HBtn run hitSlop={6}
-              accessibilityLabel={cwPlain ? `Show the ${isCwOnly ? what : 'CW and RTTY'} as sent` : `Explain the ${isCwOnly ? what : 'CW and RTTY'} in plain English`}
+              accessibilityLabel={cwPlain ? `Show the ${isCwOnly ? what : 'messages'} as sent` : `Explain the ${isCwOnly ? what : 'messages'} in plain English`}
               accessibilityState={{ selected: cwPlain }}
               onPress={(e: any) => { e?.stopPropagation(); toggleCwPlain(); }}>
               <DecoderKeyLabel>{cwPlain ? 'RAW' : 'EXPLAIN'}</DecoderKeyLabel>
@@ -2309,6 +2335,9 @@ const makeDp = (T: DecoderTokens) => StyleSheet.create({
   skimWaitText: { color: T.muted, fontStyle: 'italic' },
   // ★★ beta94 an expanded spot's decoded message: the skim line's size and wrap, the detail line's dim colour
   spotMsg:     { fontSize: 12, lineHeight: 16, marginLeft: 44, marginTop: 3, color: T.muted },
+  // ★★ beta98 EXPLAIN: the plain reading in the box's body type (prose, to be read), the message as sent dimmer under it
+  spotExplain: { fontSize: 12.5, lineHeight: 17, marginLeft: 44, marginTop: 3, color: T.value },
+  spotRawUnder: { fontSize: 11, lineHeight: 14, opacity: 0.75, fontStyle: 'italic' },
   /* ★ NAVTEX's title line: what the message is on the left, how it arrived on the right; wraps rather than
    *  clipping on the SE. A hairline under it, as the list rows have. */
   nvHead:      { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 10, rowGap: 2,

@@ -282,6 +282,8 @@ import {
 } from '../../../src/services/vtsLine';
 import { WholeModeResume, holdLapsed, WHOLE_LABEL, type WholeKind, type ResumeStep } from '../../../src/services/wholeModeResume';
 import { plainEnglish } from '../../../src/utils/cwVocab';
+// ★★ beta98 EXPLAIN for every amateur messaging mode (FT8 … WSPR, JS8, CW / RTTY / PSK): ONE explainer, the app's too
+import { explainSpot, explainFreeText, showRawUnder } from '../../../src/utils/amateurExplain';
 import { cwHasWpmRange, cwWpmText } from '../../../src/utils/cwFormat';
 import { RTTY_WAITING, rttyShort, rttyJoin } from './rttySkim';   // ★★ V12 the RTTY skimmer's rows and card
 import { callHtml, wireQrz } from './qrzLink';
@@ -15935,12 +15937,17 @@ function cwRead(t: string): string { return cwPlainOn && explainHere() ? plainEn
 /** ★★ V12 (2026-11-14) EXPLAIN is CW's AND RTTY's — RTTY uses the same codes (Stuart: "the same CW translator needs to
  *  be added as RTTY seems to use the same abbreviation codes as CW"): ONE dictionary (src/utils/cwVocab), one key, one
  *  setting — the one-signal text, the skimmer's rows and its card. */
-function explainHere(): boolean { return activeDec === 'cw' || activeDec === 'rtty' || bandSkimShown(); }   // ★★ beta92 + the band skimmer's CW / RTTY
+/* ★★ beta98 (Stuart 2026-11-28: "explain/raw should apply to all amateur messaging modes including ft8 etc") — and PSK's
+ *  text, and EVERY spots list (FT8, FT4, FT2, JS8, WSPR, FST4/FST4W, Q65, MSK144, PSK, JTTY, CW, RTTY): one key, one
+ *  setting (vibe.cwPlain), one explainer (src/utils/amateurExplain). RAW is the message exactly as decoded. */
+function explainHere(): boolean { return activeDec === 'cw' || activeDec === 'rtty' || activeDec === 'psk' || spotsShown(); }
+/** The spots list is the box's body (a spots decoder, or the band skimmer). */
+function spotsShown(): boolean { return $('decBox').classList.contains('open') && $('spotList').classList.contains('on'); }
 /** The PLAIN key, the box's class and ONE SIGNAL's plain text, to the current state. */
 function syncCwPlain() {
   const key = document.getElementById('cwPlain');
   const cw = explainHere();
-  const what = bandSkimShown() && activeDec !== 'cw' && activeDec !== 'rtty' ? 'CW and RTTY' : activeDec === 'rtty' ? 'RTTY' : 'CW';
+  const what = spotsShown() ? 'messages' : activeDec === 'rtty' ? 'RTTY' : activeDec === 'psk' ? 'PSK' : 'CW';
   // ★ EXPLAIN ↔ RAW: the legend names what a press does (Stuart, 2026-10-30) — never lit, the legend carries the state.
   if (key) {
     key.style.display = cw ? '' : 'none'; key.setAttribute('aria-pressed', String(cwPlainOn));
@@ -15968,10 +15975,13 @@ function queueCwPlainText() {
 function toggleCwPlain() {
   cwPlainOn = !cwPlainOn;
   try { localStorage.setItem(CW_PLAIN_KEY, cwPlainOn ? '1' : '0'); } catch { /* private mode */ }
+  // ★★ beta98 the explanations are drawn on the EXPANDED rows' message lines — EXPLAIN on a collapsed list opens them
+  //    (otherwise the press would change nothing visible: a dead control, AGENTS.md)
+  if (cwPlainOn && spotsShown() && !spotsExpanded) $('sfExpand').click();
   syncCwPlain();
   renderCw();
   renderRttyCard();
-  if (bandSpots) renderSpots();   // ★★ beta92 the band skimmer's rows read through it too
+  if (bandSpots || spotsShown()) renderSpots();   // ★★ beta92 the band skimmer's rows — ★★ beta98 and every spots list's
 }
 /* ★★ PSK31/63 (V12, 2026-10-26) — the server's own (decoders/psk_skimmer.h), CW's two views exactly: ONE SIGNAL decodes
  *  the passband ('psk' — the signal nearest the middle of it is the box's, a PSK program's cursor) and lists every PSK
@@ -19933,6 +19943,13 @@ function renderSpotsRowsInto(host: HTMLElement) {
  *  none (an older server, a skimmer's spot), so no empty gap. */
 function spotMsgHtml(sp: Spot): string {
   const m = typeof sp.msg === 'string' ? sp.msg.trim() : '';
+  // ★★ beta98 EXPLAIN: the message in plain English, the message as sent kept under it (dim); a skimmer's spot with no
+  //    message says what the skimmer heard it doing (its `how`: CQ, TEST, DE, QSO). RAW: exactly as now.
+  if (cwPlainOn && explainHere()) {
+    const x = explainSpot({ mode: sp.mode, msg: m, how: sp.how, callsign: sp.callsign }, undefined, countryForCallsign);
+    if (x) return `<span class="smsg sexpl"><bdi>${escapeHtml(x)}</bdi></span>`
+      + (showRawUnder(m, x) ? `<span class="smsg sraw" title="As decoded"><bdi>${escapeHtml(m)}</bdi></span>` : '');
+  }
   return m ? `<span class="smsg"><bdi>${escapeHtml(m)}</bdi></span>` : '';
 }
 /** ★★ beta92 an expanded CW / RTTY row's message line: its text in the signal's confidence colour (the CW skimmer's rule),
@@ -19940,7 +19957,13 @@ function spotMsgHtml(sp: Spot): string {
 function bandSkimTextHtml(sg: BandSkimSignal): string {
   const t = bandSkimText(sg);
   const wait = sg.mode === 'RTTY' && !sg.set;
-  return `<span class="sskim q-${sg.q}${wait ? ' wait' : ''}"><bdi>${escapeHtml(wait ? t : cwRead(t) || '…')}</bdi></span>`;
+  // ★★ beta98 EXPLAIN: the plain reading (a garbled line stays as sent — amateurExplain isGarbled), the text as sent under it
+  if (!wait && t && cwPlainOn && explainHere()) {
+    const x = explainFreeText(t);
+    return `<span class="sskim q-${sg.q}"><bdi>${escapeHtml(x)}</bdi></span>`
+      + (showRawUnder(t, x) ? `<span class="smsg sraw" title="As decoded"><bdi>${escapeHtml(t)}</bdi></span>` : '');
+  }
+  return `<span class="sskim q-${sg.q}${wait ? ' wait' : ''}"><bdi>${escapeHtml(wait ? t : t || '…')}</bdi></span>`;
 }
 /** ★★ beta92 a band skimmer signal with no callsign yet: its FREQUENCY where a spot has its time, its mode, band and SNR,
  *  "waiting for callsign", its speed (CW) or settings (RTTY); EXPANDED, its text. A tap tunes it, as a spot's does. */

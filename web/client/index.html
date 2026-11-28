@@ -3498,6 +3498,11 @@ a.qrz:hover { text-decoration-thickness: 2px; }
 @container decbox (max-width: 400px) {
   #spotList .sskim, #spotList .smsg { flex: 1 1 100%; }
 }
+/* ★★ beta98 EXPLAIN (every amateur mode — main.ts spotMsgHtml / bandSkimTextHtml, src/utils/amateurExplain): the plain
+   reading at full brightness, in the page's own type (prose, to be read); the message as decoded kept under it, dim. */
+#spotList .smsg.sexpl { color: var(--text); font-family: inherit; font-size: 12.5px; }
+#spotList .smsg.sraw { opacity: 0.75; font-size: 11px; }
+#spotList .smsg.sraw::before { content: 'as sent: '; font-family: inherit; font-style: italic; }
 
 /* Recordings. */
 #recsList .sres { flex-wrap: wrap; }
@@ -4274,8 +4279,8 @@ select.btn { padding: 6px 8px; }
     <!-- ★ V12 2026-11-16 the AVIATION MAP (HFDL first): every aircraft this server's radios hear, each once -->
     <button class="btn" id="hfdlMapBtn" title="The AVIATION MAP: the aircraft heard on HFDL here, with ADS-B and the datalink from any radio of this server" aria-label="Aviation map" style="display:none">MAP</button>
     <button class="btn" id="decClr" title="Clear output">CLR</button>
-    <!-- ★★ V12 PLAIN — the CW box's codes in plain English (main.ts syncCwPlain); CW only, lit while on. -->
-    <button class="btn" id="cwPlain" title="Explain the CW in plain English (press again for the CW as sent)" aria-pressed="false" style="display:none">EXPLAIN</button>
+    <!-- ★★ V12 EXPLAIN ↔ RAW — CW / RTTY / PSK codes, and (beta98) every amateur spots list's messages, in plain English (main.ts syncCwPlain, src/utils/amateurExplain). -->
+    <button class="btn" id="cwPlain" title="Explain the messages in plain English (press again for them as sent)" aria-pressed="false" style="display:none">EXPLAIN</button>
     <!-- ★ DAB: CLR clears a text pane DAB does not have, so in DAB this stands in its place
          (Stuart, 2026-09-07): the stations this receiver has learnt, bookmarks filtered to DAB. -->
     <button class="btn" id="dabBm" title="DAB stations heard by this receiver" style="display:none"><svg viewBox="0 0 12 14" aria-hidden="true" width="11" height="13"><path d="M2 1.5 H10 V12.5 L6 9.5 L2 12.5 Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
