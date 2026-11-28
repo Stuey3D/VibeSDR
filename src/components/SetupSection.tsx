@@ -70,12 +70,26 @@ const s = StyleSheet.create({
   title: { fontSize: 12, letterSpacing: 1, lineHeight: 18 },
   sum: { fontSize: 11.5, lineHeight: 16, marginTop: 1 },
   body: { paddingHorizontal: 12, paddingBottom: 12 },
+  grpHead: { borderBottomWidth: StyleSheet.hairlineWidth, paddingBottom: 6, paddingHorizontal: 2, marginBottom: 2 },
   allRow: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 8 },
   allBtn: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
   tabRow: { flexDirection: 'row', gap: 8, marginTop: 14 },
   tab: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 10,
          paddingHorizontal: 12, paddingVertical: 12, minHeight: 48 },
 });
+
+/** ★★★ beta98 b98-setup-groups A GROUP'S HEADING (Stuart 11-28: "options grouping such as reverse proxy, mDNS, advertise on
+ *  vibesdr — these go under networking"). A quiet label over its sections, the web Setup page's `.grpHead`: dim, spaced
+ *  capitals over a hairline. Not a touchable (nothing to press, so no D-pad stop — the remote still steps section to
+ *  section); a heading to a screen reader. */
+export function SetupGroupHead({ C, F, title, first }: { C: any; F: string; title: string; first?: boolean }) {
+  return (
+    <View accessibilityRole="header" testID={`setup-group-${title}`}
+      style={[s.grpHead, { borderBottomColor: C.border, marginTop: first ? 14 : 24 }]}>
+      <Text style={{ color: C.textDim, fontFamily: F, fontSize: 11.5, letterSpacing: 2, fontWeight: '700' }}>{title.toUpperCase()}</Text>
+    </View>
+  );
+}
 
 /** ★★★ OPEN ALL / CLOSE ALL — at the top of the screen; two D-pad stops with their own focus ring. */
 export function SectionAllRow({ C, F, onAll }: { C: any; F: string; onAll: (open: boolean) => void }) {

@@ -2,7 +2,7 @@
 // (src/utils/setupSections.ts + src/screens/ServerModeScreen.tsx). Silent, no phone.
 //   node --no-warnings scripts/test_setup_sections.ts
 import { readFileSync } from 'node:fs';
-import { EMPTY_MEMO, RADIO_ORDER, SERVER_ORDER, headerLine, locationMust, mustCleared, opModeSummary, orderSections, parseStored,
+import { EMPTY_MEMO, RADIO_ORDER, SERVER_ORDER, SERVER_GROUPS, RADIO_GROUPS, OTHER_GROUP, groupSections, headerLine, locationMust, mustCleared, opModeSummary, orderSections, parseStored,
          sectionOpen, setAllSections, toggleSection, secState, startRefusal, triedAfterStart, triedPrune, reopenFor, RULES, rulesAgree,
          FULL_TABS, radioTabLabel, pskrAdvice, pskrNameOk } from '../src/utils/setupSections.ts';
 
@@ -10,8 +10,26 @@ let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) pass++; else { fail++; console.log('  FAIL ' + m); } };
 
 // ── Stuart's order ──
-ok(RADIO_ORDER.slice(0, 11).join() === 'name,opMode,listeners,antenna,hardware,whereTune,gainLimits,modes,rawIq,landing,background',
-   'radio: name · operating mode · listeners · antenna · rate+gain · where listeners may tune · gain limits · modes · raw IQ · landing · background');
+ok(RADIO_ORDER.slice(0, 12).join() === 'name,opMode,zoom,listeners,antenna,hardware,whereTune,gainLimits,modes,rawIq,landing,background',
+   'radio: name · operating mode · zoom (the page\'s Spectrum detail) · listeners · antenna · rate+gain · where listeners may tune · gain limits · modes · raw IQ · landing · background');
+// ── ★★★ beta98 b98-setup-groups the GROUPS (Stuart 11-28: "reverse proxy, mDNS, advertise on vibesdr … go under networking") ──
+ok(SERVER_GROUPS.map((g) => g.title).join() === 'This server,Security,Networking,Location,Sharing & maps,For listeners',
+   `server groups in order (${SERVER_GROUPS.map((g) => g.title).join(' · ')})`);
+ok(RADIO_GROUPS.map((g) => g.title).join() === 'Basics,Hardware & limits,Modes & decoders,For listeners,Power',
+   `radio groups in order (${RADIO_GROUPS.map((g) => g.title).join(' · ')})`);
+{
+  const inGrp = (gs: typeof SERVER_GROUPS, id: string) => gs.find((g) => g.id === id)!.keys;
+  ok(['network', 'proxy', 'webClient'].every((k) => inGrp(SERVER_GROUPS, 'networking').includes(k)), 'mDNS (on your network), reverse proxy, web client under NETWORKING');
+  ok(['community', 'airSeaMap', 'aircraftFeeds', 'adsbFeed', 'pskr'].every((k) => inGrp(SERVER_GROUPS, 'sharing').includes(k)), 'maps, feeds and PSK Reporter under SHARING & MAPS');
+  ok(SERVER_GROUPS.flatMap((g) => g.keys).length === new Set(SERVER_GROUPS.flatMap((g) => g.keys)).size
+     && RADIO_GROUPS.flatMap((g) => g.keys).length === new Set(RADIO_GROUPS.flatMap((g) => g.keys)).size,
+     'no section is in two groups');
+  ok(SERVER_ORDER.join() === SERVER_GROUPS.flatMap((g) => g.keys).join() && RADIO_ORDER.join() === RADIO_GROUPS.flatMap((g) => g.keys).join(),
+     'the ORDER lists are the groups, flattened');
+  const g = groupSections([{ key: 'pskr' }, { key: 'zzNew' }, { key: 'proxy' }, { key: 'bench' }, { key: 'network' }], SERVER_GROUPS);
+  ok(g.map((x) => x.group.id + ':' + x.items.map((i) => i.key).join('+')).join(' ') === 'this-server:bench networking:network+proxy sharing:pskr other:zzNew',
+     `groupSections: empty groups left out, Stuart's order inside, an unknown key last under ${OTHER_GROUP.title} (${g.map((x) => x.group.id).join(' ')})`);
+}
 ok(SERVER_ORDER.indexOf('bench') < SERVER_ORDER.indexOf('devicePassword') && SERVER_ORDER.indexOf('devicePassword') < SERVER_ORDER.indexOf('location')
    && SERVER_ORDER.indexOf('location') < SERVER_ORDER.indexOf('community') && SERVER_ORDER.indexOf('community') < SERVER_ORDER.indexOf('audio')
    && SERVER_ORDER.indexOf('audio') < SERVER_ORDER.indexOf('frameRate') && SERVER_ORDER.indexOf('frameRate') < SERVER_ORDER.indexOf('eibi'),
@@ -69,8 +87,10 @@ ok(srv.length >= 15 && srv.every((k) => SERVER_ORDER.includes(k)), `every server
 ok(rad.length >= 17 && rad.every((k) => RADIO_ORDER.includes(k)), `every radio section has a place in RADIO_ORDER (${rad.join(' ')})`);
 ok(orderSections(rad.map((key) => ({ key })), RADIO_ORDER).map((s) => s.key).join() === RADIO_ORDER.filter((k) => rad.includes(k)).join(),
    'the radio sections come out in Stuart\'s order');
-ok(/\{tabNow === 'server' && secRender\(serverSecs, SERVER_ORDER\)\}/.test(S) && /\{tabNow === 'radio' && secRender\(radioSecs, RADIO_ORDER\)\}/.test(S),
-   'both groups are drawn through the order — each on its own TAB (SERVER | RADIO)');
+ok(/\{tabNow === 'server' && secRender\(serverSecs, SERVER_GROUPS\)\}/.test(S) && /\{tabNow === 'radio' && secRender\(radioSecs, RADIO_GROUPS\)\}/.test(S),
+   'both tabs are drawn through their groups — each on its own TAB (SERVER | RADIO)');
+ok(/groupSections\(list\.filter\(\(s\) => !!s\.body\), groups\)/.test(S) && /<SetupGroupHead C=\{C\} F=\{F\} title=\{group\.title\}/.test(S),
+   'beta98: each group drawn with its heading, then its sections');
 ok(/serverChoiceSections\.devicePassword \? \[serverChoiceSections\.devicePassword\]/.test(S), 'b96-serverchoice: the device password section has its slot');
 const top = S.indexOf('{serverChoiceTop}'), all = S.indexOf('<SectionAllRow'), firstSec = S.indexOf("{tabNow === 'server' && secRender(serverSecs");
 ok(top > 0 && top < all && all < firstSec, 'b96-serverchoice: the TOP BAR slot is above OPEN ALL / CLOSE ALL and every section');
