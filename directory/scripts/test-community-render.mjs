@@ -309,7 +309,20 @@ try {
     await until(`window.__cmTrail && window.__cmTrail.src === 'server'`, 6000);
     ok(trailHits.length <= 4 && (await js('window.__cmTrail')).src === 'server', `…its trail back at once, not asked again within ${30} s (${trailHits.length} requests in all)`);
     await js(`gl.jumpTo({ center: [-1.6, 51.7], zoom: 7.6 }); true`);
-    await js(`document.querySelector('.maplibregl-popup-close-button').click(); true`); await sleep(300);
+    /* ★★★ b98 (Stuart 11-28, a card's × that did not close it): the card's × is on a frame that does not scroll (MapLibre puts
+     *  it INSIDE .maplibregl-popup-content, which scrolled and carried it away on a long card) — squeezed so the body scrolls,
+     *  scrolled to its end, the × stays put, is under its own centre, and a REAL mouse press on it closes the card */
+    const xs = async () => JSON.parse(await js(`JSON.stringify((() => { const x = document.querySelector('.maplibregl-popup-close-button'); if (!x) return null; const b = x.getBoundingClientRect(), cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2;
+      const h = document.elementFromPoint(cx, cy), c = document.querySelector('.maplibregl-popup-content'), sc = c && [c, ...c.querySelectorAll('*')].find((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY));
+      return { x: cx, y: cy, hit: !!h && (h === x || x.contains(h)), scrolls: !!sc, inside: !!sc && sc.contains(x) }; })())`));
+    await js(`(() => { const c = document.querySelector('.maplibregl-popup-content'); c.style.maxHeight = '90px'; return 1; })()`); await sleep(150);
+    const x0 = await xs();
+    await js(`(() => { const s = document.querySelector('.maplibregl-popup-content .cmSc') || document.querySelector('.maplibregl-popup-content'); s.scrollTop = s.scrollHeight; return 1; })()`); await sleep(150);
+    const x1 = await xs();
+    ok(x1 && x1.scrolls && !x1.inside && x1.hit && Math.abs(x1.y - x0.y) < 1, `★ b98 a long card scrolls under its ×: the × stays put and takes the press (${JSON.stringify([x0, x1])})`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', { type, x: x1.x, y: x1.y, button: 'left', clickCount: 1 });
+    await sleep(300);
+    ok(await js(`!document.querySelector('.maplibregl-popup')`), '★ b98 …a real mouse press on the × closes it');
     ok(await js(`window.__cmTrail === null && gl.getSource('cm-trail').serialize().data.features.length === 0`), '★ the card closed: the track CLEARED');
 
     // ★ BAW697: adsbdb says "unknown callsign" — said plainly; asked once however many times the card opens

@@ -24,9 +24,13 @@
   a { color: var(--accent); }
   /* the popups (the servers' own cards) */
   .maplibregl-popup { z-index: 6; }
-  .maplibregl-popup-content { background: var(--panel); color: var(--text); border: 1px solid var(--line); font-family: ui-monospace, Menlo, monospace; font-size: 12px; max-height: 60vh; overflow: auto; }
+  /* ★★★ b98 (Stuart 11-28: a card's × that did not close it): the card is a frame that does not scroll — MapLibre puts its ×
+   *  INSIDE .maplibregl-popup-content, so a scrolling content box carried the × away with a long card (a NAVTEX message, the
+   *  heard-by list). The body scrolls in .cmSc; the × stays on the frame. */
+  .maplibregl-popup-content { background: var(--panel); color: var(--text); border: 1px solid var(--line); font-family: ui-monospace, Menlo, monospace; font-size: 12px; max-height: 60vh; overflow: hidden; display: flex; flex-direction: column; }
+  .maplibregl-popup-content > .cmSc { overflow: auto; min-height: 0; flex: 0 1 auto; overscroll-behavior: contain; }
   .maplibregl-popup-tip { border-top-color: var(--line) !important; border-bottom-color: var(--line) !important; }
-  .maplibregl-popup-close-button { color: var(--dim); font-size: 16px; }
+  .maplibregl-popup-close-button { color: var(--dim); font-size: 16px; z-index: 2; background: var(--panel); border-radius: 0 3px 0 6px; min-width: 24px; min-height: 24px; }
   .pc .t, .trkCard .t { font-weight: 700; color: var(--accent); margin-bottom: 4px; }
   .pc .r, .trkCard .r { display: flex; gap: 8px; } .pc .k, .trkCard .k { color: var(--dim); min-width: 70px; }
   .pc .src { font-size: 10px; color: var(--dim); margin: 1px 0 3px; line-height: 1.35; }
@@ -602,7 +606,7 @@ function showCard(key, ll) {
   if (!it || !gl) return;
   const now = Math.floor(Date.now() / 1000);
   if (popup) popup.remove();
-  popup = new maplibregl.Popup({ maxWidth: `${Math.min(340, window.innerWidth - 24)}px`, focusAfterOpen: false }).setLngLat(ll).setHTML(cardOf(it, now) + heardBlock(it, now)).addTo(gl);
+  popup = new maplibregl.Popup({ maxWidth: `${Math.min(340, window.innerWidth - 24)}px`, focusAfterOpen: false }).setLngLat(ll).setHTML('<div class="cmSc">' + cardOf(it, now) + heardBlock(it, now) + '</div>').addTo(gl);
   // ★★ 11-28 focusAfterOpen off: the card never steals the focus — the pad / keyboard highlight is the one place (the
   //   chrome's own LIST flow, padIntoCard, moves it INTO this card and BACK brings it back to the row), and an Escape is
   //   the controller layer's, not the map view's own (which would shut the LIST under the card).
