@@ -1118,6 +1118,10 @@ if npx tsx scripts/test_lrpt_app.ts; then pass=$((pass+1)); else fail=$((fail+1)
 # ★★ beta97 who a gallery item came from (src/utils/galleryOrigin.ts, web + app): an unattended satellite pass's items
 #   read BACKGROUND, a listener's LISTENER
 if npx tsx scripts/test_gallery_origin.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b98 THE HOURLY MESH LOG, the clients' half (src/utils/meshLog.ts, web + app): the server's lines parsed, the title in the
+#   viewer's zone (BST / GMT / New York, UTC on request), network glyphs, filters, the .txt / .csv exports (CSV injection
+#   defused), and the MESH chip / viewers / switch wired in both clients
+if npx tsx scripts/test_mesh_log.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta97 tuning inside a satellite pass (src/services/satTune.ts, web + app): the 500 Hz step and the listener's own
 #   step back on the way out; a waterfall tap with the lock live takes the Doppler shift off and never snaps out of the passband
 if npx tsx scripts/test_sat_tune.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
