@@ -2201,6 +2201,10 @@ if [ -x "$OUT/test-lora" ] && [ -n "${VIBESERVER_BIN:-}" ]; then
   #    the gallery's "stations received" MAP — fake nodes added to the real reports in the page, a seeded gallery.
   VIBE_LORA_CLIP="$OUT/lora-clip.u8" VIBE_LORA_NODES_BIN="$OUT/test-lora-nodes" node scripts/test-web-ism-map.mjs; rc=$?
   if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+  # ★★★ b98 (Stuart 11-28, Mac Safari): an item's card shut by its × — a REAL mouse press and a tap, scrolled to its end, a
+  #    mesh ROUTE card (the route goes with it), Escape with the focus off the map, a card opened from its marker; at 1280 and 390
+  VIBE_LORA_CLIP="$OUT/lora-clip.u8" VIBE_LORA_NODES_BIN="$OUT/test-lora-nodes" node scripts/test-web-map-card-close.mjs; rc=$?
+  if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
   # ★★ V12 the NAVTEX map (2026-11-01): the stations received, the warnings (icons, shapes, clusters, the card with its
   #    text and TRANSLATE, keyboard focus, live pulse) and the met labels, from a gallery of real NAVTEX (scripts/navtex-fixtures)
   node scripts/test-web-navtex-map.mjs; rc=$?

@@ -26342,8 +26342,11 @@ function initKeyboard() {
       if (admin && !admin.hidden) { closeAdmin(); return true; }
       // ★ the map's own chips (the open LIST's .open) are not a panel over the map
       const anyOpen = [...document.querySelectorAll('.open')].some((e) => !e.closest('.trkView'));
-      // ★★★ beta96 map cards: with nothing over the map, BACK shuts the map's top card before anything leaves the mode
-      if (!anyOpen) { const mv = mapShOpenView()?.v; if (mv?.closeTopCard()) return true; }
+      // ★★★ beta96 map cards: with nothing over the map, BACK shuts the map's top card before anything leaves the mode.
+      // ★★★ b98 (Stuart 11-28): an ITEM's card counts — a mesh node's (and its route), a ship's, an aircraft's: the map's own
+      //     Escape rule (backPress), not closeTopCard alone, which leaves a chosen item to its caller — this caller never
+      //     cleared it, so Escape / B with focus off the map did nothing on a node's card and LEFT ADS-B with an aircraft's open
+      if (!anyOpen) { const mv = mapShOpenView()?.v; if (mv?.backPress()) return true; }
       closePanels();
       /* ★★ ADS-B: back with nothing else open LEAVES IT — the map is the mode, and its back closes it, as the
        *  HFDL map's does in the app. One layer at a time: a panel over the map closes first. */

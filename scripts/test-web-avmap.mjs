@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { distEdgeFlags, distOverride } from './lib/web-dist-override.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = process.env.VIBESERVER_BIN || '', CLIP = process.env.VIBE_VDL2_CLIP || '', ADSB = process.env.VIBE_ADSB_SYN_CLIP || '';
@@ -79,7 +80,7 @@ async function browse(tag, port, dir, run) {
   fs.mkdirSync(path.join(dir, 'edge'), { recursive: true });
   const dbg = await freePort();
   const edge = spawn(EDGE, ['--headless=new', '--mute-audio', '--disable-audio-output', `--remote-debugging-port=${dbg}`, '--no-first-run', '--no-default-browser-check',
-    `--user-data-dir=${path.join(dir, 'edge')}`, '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' });
+    `--user-data-dir=${path.join(dir, 'edge')}`, '--window-size=1280,900', ...distEdgeFlags(), 'about:blank'], { stdio: 'ignore' });
   let wsC;
   try {
     await sleep(3000);
@@ -93,6 +94,7 @@ async function browse(tag, port, dir, run) {
     const shot = async (name) => { const s = await send('Page.captureScreenshot', { format: 'png' }); const f = path.join(os.tmpdir(), `vibesdr-avmap-${name}.png`); fs.writeFileSync(f, Buffer.from(s.result.data, 'base64')); return f; };
     const until = async (x, ms) => { for (let i = 0; i < ms / 250; i++) { if (await ev(x)) return true; await sleep(250); } return false; };
     await send('Page.enable'); await send('Runtime.enable');
+    await distOverride(send, wsC, port);   // ★ b98 VIBE_WEB_DIST: a fresh build-web against this binary
     await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
     await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
     await until(`!![...document.querySelectorAll('button')].find(x => /^START$/i.test(x.textContent.trim()))`, 15000);
@@ -347,7 +349,24 @@ try {
       ok(await until(`!!${V}.querySelector('.trkRow.sel[data-key="${key}"]')`, 3000), '…and its row is lit');
       await sleep(2500);
       ok(await ev(`!!${V}.querySelector('.trkRow.sel[data-key="${key}"]')`), '…still lit after more reports');
-      await ev(`document.querySelectorAll('.vsadsb-pop-dark .maplibregl-popup-close-button').forEach(b => b.click())`);
+      /* ★★★ b98 (Stuart 11-28, a card's × that did not close it): the aircraft's × pressed with a REAL mouse — the card
+       *  goes and the row is no longer lit; then Escape with the focus off the map (the page's one back — gamepad.ts → main.ts
+       *  hooks.back) closes an aircraft's card and does NOT leave ADS-B (it left the mode with the card still up) */
+      const mouseAt = async (sel) => { const r = JSON.parse(await ev(`JSON.stringify((() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const b = e.getBoundingClientRect(); return { x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2 }; })())`));
+        if (!r) return false;
+        for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: r.x, y: r.y, button: 'left', clickCount: 1 });
+        return true; };
+      const xHit = await ev(`(() => { const x = document.querySelector('.vsadsb-pop-dark .maplibregl-popup-close-button, .vsadsb-pop-dark .leaflet-popup-close-button'); if (!x) return 'no × in ' + (document.querySelector('.vsadsb-pop-dark')?.outerHTML || 'no card').slice(0, 300); const b = x.getBoundingClientRect(); const h = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2);
+        return (h === x || x.contains(h) ? 'x' : h ? h.tagName + '.' + String(h.className).slice(0, 60) : 'none') + ' @' + Math.round(b.left) + ',' + Math.round(b.top) + ' ' + Math.round(b.width) + '×' + Math.round(b.height); })()`);
+      ok(await mouseAt('.vsadsb-pop-dark .maplibregl-popup-close-button, .vsadsb-pop-dark .leaflet-popup-close-button') && await until(`!document.querySelector('.vsadsb-pop-dark')`, 3000), `the aircraft card's × (a real mouse press) closes it (under its centre: ${xHit})`);
+      ok(await until(`!${V}.querySelector('.trkRow.sel')`, 2000), '…and its row is no longer lit');
+      await ev(`(() => { const r = [...${AROW}].find(x => !x.classList.contains('nopos')); r && r.click(); return 1; })()`);
+      ok(await until(`!!document.querySelector('.vsadsb-pop-dark')`, 5000), 'the row again: its card again');
+      await ev(`(() => { document.activeElement?.blur?.(); return 1; })()`);
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await sleep(800);
+      ok(!(await ev(`!!document.querySelector('.vsadsb-pop-dark')`)) && await ev(`!${V}.querySelector('.trkRow.sel')`), 'Escape (focus off the map) closes the aircraft\'s card, nothing chosen');
+      ok(await ev(`!!${V}`), '…and the ADS-B map is still up (the first back shuts the card, it does not leave the mode)');
       console.log('   screenshot', await shot('adsb-mode'));
       await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
       await sleep(1500);

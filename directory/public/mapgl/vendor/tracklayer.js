@@ -78,11 +78,18 @@
     '.vtl-mk:hover .vtl-lb.vtl-lbhide,.vtl-mk.vtl-sel .vtl-lb.vtl-lbhide{display:block}',
     '.vtl-mk:hover{z-index:10000 !important}',
     '.vtl-rx{pointer-events:none}',
+    /* ★★★ b98 (Stuart 11-28, Mac Safari: a MeshCore node's ROUTE card, scrolled, whose × did not close it) THE CARD IS A
+     *  FRAME THAT DOES NOT SCROLL: its body scrolls inside it (.vtl-sc) and the × sits on the frame, outside the scroller.
+     *  It used to be one scrolling box with the × made sticky inside it (mapChrome.ts) — drawn at the top, but a sticky
+     *  element in a scrolled box is not reliably where the browser looks for a press (Safari); nothing scrolls under the ×
+     *  now. A float the ×'s size at the top of the body (.vtl-xsp) keeps the first lines clear of it. */
     '.vtl-card{position:absolute;right:10px;top:10px;z-index:900;max-width:min(320px,calc(100% - 20px));max-height:calc(100% - 20px);',
-    'overflow:auto;background:rgba(10,14,20,.94);color:#dfe7ef;border:1px solid #2c3a4a;border-radius:8px;padding:10px 12px 10px;',
+    'display:flex;flex-direction:column;overflow:hidden;background:rgba(10,14,20,.94);color:#dfe7ef;border:1px solid #2c3a4a;border-radius:8px;',
     'font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;box-shadow:0 6px 24px rgba(0,0,0,.5)}',
     '.vtl-card[hidden]{display:none}',
-    '.vtl-card .vtl-x{position:absolute;right:6px;top:4px;background:none;border:0;color:#9fb0c2;font-size:16px;cursor:pointer;padding:2px 6px}',
+    '.vtl-card .vtl-sc{flex:0 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:10px 12px 10px}',
+    '.vtl-card .vtl-xsp{float:right;width:22px;height:18px}',
+    '.vtl-card .vtl-x{position:absolute;right:4px;top:3px;z-index:2;background:rgba(10,14,20,.94);border:0;border-radius:6px;color:#9fb0c2;font-size:16px;cursor:pointer;padding:2px 6px}',
     '.vtl-card .vtl-x:hover,.vtl-card .vtl-x:focus-visible{color:#fff}',
     // ★ a marker is a button: a ring round it while it has the keyboard / gamepad / TV focus
     '.vtl-mk:focus{outline:none}',
@@ -121,11 +128,14 @@
     var card = doc.createElement('div');
     card.className = 'vtl-card'; card.hidden = true;
     card.setAttribute('role', 'dialog');
+    var sc = doc.createElement('div'); sc.className = 'vtl-sc';   // ★★★ b98 the part that scrolls (the × stays on the frame)
+    var xsp = doc.createElement('div'); xsp.className = 'vtl-xsp'; xsp.setAttribute('aria-hidden', 'true');
     var cardBody = doc.createElement('div');
     var x = doc.createElement('button');
     x.className = 'vtl-x'; x.type = 'button'; x.textContent = '×'; x.title = 'Close'; x.setAttribute('aria-label', 'Close');
     x.onclick = function () { select(null, true); };
-    card.appendChild(x); card.appendChild(cardBody);
+    sc.appendChild(xsp); sc.appendChild(cardBody);
+    card.appendChild(x); card.appendChild(sc);
     cont.appendChild(card);
     ['mousedown', 'touchstart', 'wheel', 'dblclick', 'click', 'pointerdown'].forEach(function (ev) {
       card.addEventListener(ev, function (e) { e.stopPropagation(); }, { passive: true });
@@ -494,12 +504,14 @@
       var e = sel ? items.get(sel) : null;
       if (!e || !opts.card) { card.hidden = true; cardHtml = ''; cardKey = null; return; }
       var h = opts.card(e.item);
+      var fresh = cardKey !== sel;   // ★ another item's card (or one opened again) starts at its top
       if (h !== cardHtml || cardKey !== sel) {
         cardBody.innerHTML = h; cardHtml = h; cardKey = sel;
         card.setAttribute('aria-label', opts.aria ? String(opts.aria(e.item) || '') : (opts.label ? opts.label(e.item) : ''));
         if (opts.onCard) { try { opts.onCard(sel, cardBody); } catch (err) { console.error('[tracklayer] onCard', err); } }
       }
       card.hidden = false;
+      if (fresh) sc.scrollTop = 0;   // (after it is shown: a hidden box keeps no scroll to set)
     }
     function select(key, fromMap) {
       if (destroyed) return;
