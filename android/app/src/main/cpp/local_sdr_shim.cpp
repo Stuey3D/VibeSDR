@@ -22019,10 +22019,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     best.offsetHz = ppm * best.blockHz / 1e6;   // ★ the strongest multiplex's reading, carrying the combined offset
                     if (now - lrClkLogAt_ > 60.0) {
                         lrClkLogAt_ = now;
-                        LOGI("[DAB-LR] clock: %zu multiplex%s, MER-weighted median %+.3f ppm â the radio's one reading (auto-PPM)",
+                        LOGI("[DAB-LR] clock: %zu multiplex%s, MER-weighted median %+.3f ppm — the radio's one reading (auto-PPM)",
                              rs.size(), rs.size() == 1 ? "" : "es", ppm);
                     }
-                    if (dropped) LOGI("[DAB-LR] clock: %d of %zu multiplexes disagree by more than 2 ppm â left out (a weak one, or a transmitter off frequency)", dropped, rs.size());
+                    if (dropped) LOGI("[DAB-LR] clock: %d of %zu multiplexes disagree by more than 2 ppm — left out (a weak one, or a transmitter off frequency)", dropped, rs.size());
                     std::lock_guard<std::mutex> lk(lrClkMtx_);
                     lrClk_ = best; lrClkFresh_ = true;
                 }

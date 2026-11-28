@@ -231,7 +231,7 @@ inline Gate gateNeed(const Hw& hw, Need n) {
             break;
         case Need::Dvsig:
             if (!any([](const Radio& r) { return r.driver != "icom" && (touches(r, 136e6, 174e6) || touches(r, 400e6, 470e6)); }))
-                return no("no radio here reaches DMR / D-STAR / YSF (VHF 136â" "174 or UHF 400â" "470 MHz)");
+                return no("no radio here reaches DMR / D-STAR / YSF (VHF 136–" "174 or UHF 400–" "470 MHz)");
             break;
         case Need::Spots:
             if (!any([](const Radio& r) { return hasHf(r) || touches(r, 28e6, 29.7e6) || touches(r, 50e6, 54e6) || touches(r, 144e6, 148e6); }))
