@@ -1863,7 +1863,7 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 #galRange .btn:last-child { border-radius: 0 6px 6px 0; }
 #galList .sres .n { white-space: normal; }
 #galList .tag { font-size: 10px; letter-spacing: 1px; color: var(--unit); border: 1px solid var(--btn-border);
-                border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+                border-radius: 4px; padding: 0 4px; margin-left: 4px; white-space: nowrap; display: inline-block; }   /* ★ beta98 "BACKGROUND + LISTENER" never breaks inside its box */
 #galImg { display: block; max-width: 100%; max-height: 60vh; margin: 8px auto; border-radius: 6px; background: #fff; image-rendering: auto; }
 /* ★ V12 METEOR LRPT's MAP OUTLINE over the picture: the SVG sits exactly on the image (viewBox = the picture's pixels) */
 #galImgWrap { position: relative; width: fit-content; max-width: 100%; margin: 8px auto; }
@@ -1882,6 +1882,9 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 #galCap { margin: 6px 0 2px; }
 #galCap[hidden] { display: none; }
 .galVerdict { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; color: var(--btn-text); }
+#galCapChip { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+#galCapChip .galCapOrigin { font-size: 10px; letter-spacing: 1px; color: var(--unit); border: 1px solid var(--btn-border); border-radius: 4px; padding: 0 4px; }
+#galCapChip .capChip { margin-left: 0; }
 .galVerdict .snrChip { margin-left: 0; font-size: 12px; line-height: 16px; padding: 0 5px; }
 #galCapMore { margin-top: 4px; font-size: 12px; color: var(--unit); }
 #galCapMore summary { cursor: pointer; letter-spacing: 1px; font-size: 11px; padding: 4px 0; }

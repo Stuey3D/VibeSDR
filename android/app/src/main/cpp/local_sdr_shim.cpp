@@ -3809,7 +3809,9 @@ static void noteUsbDrop(unsigned long long samples, unsigned long long events = 
     g_usbDropEvents.fetch_add(events, std::memory_order_relaxed);
     if (reported) g_usbReportedEvents.fetch_add(events, std::memory_order_relaxed);
     g_usbDropSamples.fetch_add(samples, std::memory_order_relaxed);
-    vibe::capq::noteLostSamples(vibe::capq::kRadio, samples);   // ★★ beta98 the gallery's "lost on our side" (the capture rate)
+    // ★★ beta98 the gallery's "lost on our side" (the capture rate) — REPORTED drops only (Stuart 11-28): the RSP's inferred
+    //    holes (SampleSeqWatch) are still diagnostic, unverified on his Pi 500; counting them could put a false ⚠ on items
+    if (reported) vibe::capq::noteLostSamples(vibe::capq::kRadio, samples);
     g_usbLastDropAt.store((double)::time(nullptr), std::memory_order_relaxed);
 }
 /** ★★ BLOCKS A LISTENER'S OWN DSP THREAD HAD TO THROW AWAY, all listeners together, since start.
@@ -31866,15 +31868,19 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 //    absent = every item (the old request, unchanged); past 400 days = all, as the other since= params.
                 long since = std::max(0L, std::atol(qv("since").c_str()));
                 if (since > 400L * 86400) since = 0;
-                /* ★★ beta98 THE QUALITY FILTERS — views, as radio= and since=: ?complete=1 (no partial items), ?q=amber (the SNR
-                 *  at least amber on its own scale), q=green, q=clean (nothing lost on our side). The answer says "qf":true so a
+                /* ★★ beta98 THE QUALITY FILTERS — views, as radio= and since=: ?complete=1 (no partial items), ?clean=1 (nothing lost on our side), ?q=good|moderate|poor
+                 *  (the item's own per-mode band: green / amber / red). The answer says "qf":true so a
                  *  client draws the keys only for a server that knows them (an older one ignores the params). */
                 uint8_t need = 0, none = 0;
                 if (qv("complete") == "1") none |= vibe::gallery::Store::kPartial;
-                { const std::string q = qv("q");
-                  if (q == "amber") need |= vibe::gallery::Store::kAmber;
-                  else if (q == "green") need |= vibe::gallery::Store::kGreen;
-                  else if (q == "clean") none |= vibe::gallery::Store::kOurs; }
+                // ★ Stuart 11-28: the signal filter in WORDS — good / moderate / poor = the item's own per-mode colour band
+                //   (green / amber / red); clean=1 (no loss on our side) is its own switch beside complete=1
+                { using S = vibe::gallery::Store;
+                  const std::string q = qv("q");
+                  if (q == "good") need |= S::kGreen;
+                  else if (q == "moderate") { need |= S::kAmber; none |= S::kGreen; }
+                  else if (q == "poor") { need |= S::kSnr; none |= S::kAmber; }
+                  if (qv("clean") == "1") none |= S::kOurs; }
                 std::string j = g.listJson(kind.substr(0, 16), (size_t)limit, offset, rad, since, need, none);
                 // ★ Plus whether this server keeps anything at all — a client shows "this server keeps no gallery" honestly.
                 j.insert(1, std::string("\"enabled\":") + (g.enabled() ? "true" : "false") + ",\"qf\":true,");

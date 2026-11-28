@@ -194,20 +194,27 @@ export function graphGeometry(q: CaptureQuality | null | undefined, w: number, h
 }
 function snrScaleThr(m: SnrMode): number { return SNR_SCALES[m].thr; }
 
-/** ★ The gallery's quality filters (gallery.json ?complete=1 &q=…), drawn only when the server answered "qf":true. */
-export type QualityFilter = '' | 'amber' | 'green' | 'clean';
+/** ★ The gallery's quality filters, drawn only when the server answered "qf":true. ★ Stuart 11-28: the signal filter is in
+ *  WORDS — GOOD · MODERATE · POOR — each the item's OWN per-mode colour band (green / amber / red on its snrColour scale, so
+ *  a mode that decodes fine at a low SNR is not "poor" for it); COMPLETE ONLY and NO LOSS ON OUR SIDE are switches of their
+ *  own. gallery.json ?q=good|moderate|poor &complete=1 &clean=1. */
+export type QualityFilter = '' | 'good' | 'moderate' | 'poor';
 export const QUALITY_FILTERS: ReadonlyArray<{ id: QualityFilter; label: string; title: string }> = [
-  { id: '', label: 'ANY SNR', title: 'Every item, whatever its signal' },
-  { id: 'amber', label: '≥ AMBER', title: 'Only items whose SNR was at least amber on their own mode’s scale' },
-  { id: 'green', label: 'GREEN', title: 'Only items whose SNR was green (solid) on their own mode’s scale' },
-  { id: 'clean', label: 'NO LOSS', title: 'Hide items where capture was lost on our side' },
+  { id: '', label: 'ALL', title: 'Every item, whatever its signal' },
+  { id: 'good', label: 'GOOD', title: 'Only items received with a good signal (green on their own mode’s scale)' },
+  { id: 'moderate', label: 'MODERATE', title: 'Only items received with a moderate signal (amber on their own mode’s scale)' },
+  { id: 'poor', label: 'POOR', title: 'Only items received with a poor signal (red on their own mode’s scale)' },
 ];
-export function qualityQuery(q: QualityFilter, completeOnly: boolean): string {
-  return `${completeOnly ? '&complete=1' : ''}${q ? `&q=${q}` : ''}`;
+/** The band each signal word stands for — the chip's colours. */
+export const QUALITY_BAND: Readonly<Record<Exclude<QualityFilter, ''>, SnrBand>> = { good: 'green', moderate: 'amber', poor: 'red' };
+export function qualityQuery(q: QualityFilter, completeOnly: boolean, noLoss = false): string {
+  return `${completeOnly ? '&complete=1' : ''}${noLoss ? '&clean=1' : ''}${q ? `&q=${q}` : ''}`;
 }
 /** The help line under the gallery's filters / in the open item (the tour's words): what the chip and the badge mean. */
-export const CAPTURE_HELP = 'The coloured chip is the signal’s SNR while it was received, on that mode’s own scale: green solid, '
-  + 'amber marginal, red weak. ⚠ means capture was lost on OUR side (the server or its radio fell behind) — a poor picture '
-  + 'with ⚠ is ours, not the signal’s. On a picture, the strip down its left is the same colours line by line; striped '
-  + 'lines are where we lost capture.';
+export const CAPTURE_HELP = 'The coloured chip is the signal’s SNR while it was received, graded on that mode’s own scale: '
+  + 'green good, amber moderate, red poor (a mode that decodes at a low SNR is not marked poor for it). ⚠ means capture was lost '
+  + 'on OUR side (the server or its radio fell behind) — a poor picture with ⚠ is ours, not the signal’s. On a picture, the '
+  + 'strip down its left is the same colours line by line; striped lines are where we lost capture. A listener’s decode '
+  + 'is measured through that listener’s own settings: a filter set narrower than about 350–2700 Hz can make a picture’s '
+  + 'SNR read high.';
 export { SNR_CHIP_TEXT };

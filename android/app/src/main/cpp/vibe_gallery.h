@@ -301,7 +301,7 @@ inline bool cardSegmentOk(const std::string& n) {
 
 class Store {
 public:
-    /* ★★ beta98 THE QUALITY FILTERS (gallery.json ?complete=1 &q=amber|green|clean) — a table row's bits beside kDead / kSlot:
+    /* ★★ beta98 THE QUALITY FILTERS (gallery.json ?complete=1 &clean=1 &q=good|moderate|poor) — a table row's bits beside kDead / kSlot:
      *  from the line's "partial" and its record ("cq": the SNR on its own scale, OUR losses), so a filtered page reads nothing. */
     static constexpr uint8_t kPartial = 4, kSnr = 8, kAmber = 16, kGreen = 32, kOurs = 64;
     static constexpr size_t   kMaxItems    = 1000000;           // ★ a BACKSTOP only (logged if hit): the SIZE governs

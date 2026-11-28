@@ -6,7 +6,7 @@
 //   C++ source for the threshold table and the ⚠ figure, so the two cannot drift apart silently.
 import { readFileSync } from 'node:fs';
 import {
-  OURS_BAD_SEC, STRIP_NONE, CAPTURE_HELP, QUALITY_FILTERS, captureBand, captureChip, captureDetail, captureOf, captureOurs, captureVerdict,
+  OURS_BAD_SEC, STRIP_NONE, CAPTURE_HELP, QUALITY_FILTERS, QUALITY_BAND, captureBand, captureChip, captureDetail, captureOf, captureOurs, captureVerdict,
   graphGeometry, qualityQuery, stripAt, stripCellWords, stripColour, stripRuns, unb64,
 } from '../src/utils/captureQuality.ts';
 import { SNR_COLOURS, SNR_SCALES } from '../src/utils/snrColour.ts';
@@ -98,8 +98,20 @@ ok(Array.from(unb64('-_8')).join(',') === '251,255', 'base64url: - and _ (the se
 ok(Array.from(unb64('+/8')).join(',') === '251,255', '…and + / read too');
 
 // ── filters ───────────────────────────────────────────────────────────────────────────────────────────────────────────
-ok(qualityQuery('', false) === '' && qualityQuery('green', true) === '&complete=1&q=green', 'the query');
-ok(QUALITY_FILTERS.map((f) => f.id).join(',') === ',amber,green,clean', 'the signal keys: any · ≥ amber · green · nothing lost');
+ok(qualityQuery('', false) === '' && qualityQuery('good', true) === '&complete=1&q=good' && qualityQuery('poor', false, true) === '&clean=1&q=poor', 'the query (words; clean=1 its own switch)');
+ok(QUALITY_FILTERS.map((f) => f.id).join(',') === ',good,moderate,poor' && QUALITY_FILTERS.map((f) => f.label).join(' · ') === 'ALL · GOOD · MODERATE · POOR',
+   'the signal keys are WORDS: ALL · GOOD · MODERATE · POOR (Stuart 11-28)');
+ok(QUALITY_BAND.good === 'green' && QUALITY_BAND.moderate === 'amber' && QUALITY_BAND.poor === 'red', '…each the chip\'s per-mode band');
+ok(CAPTURE_HELP.includes('own scale') && /filter set narrower/.test(CAPTURE_HELP), 'the help says per-mode grading and the listener-filter caveat');
+// ★ Stuart 11-28: every scale the server can write on a gallery item is a per-mode scale here (and its edge the server's)
+{
+  const bg = readFileSync(new URL('../android/app/src/main/cpp/vibe_bgdecode.h', import.meta.url), 'utf8');
+  const sms = new Set<string>();
+  for (const m of bg.matchAll(/rec_\.begin\((?:sstv_ \? "(\w+)" : "(\w+)"|"(\w+)")/g)) for (const k of [m[1], m[2], m[3]]) if (k) sms.add(k);
+  for (const m of bg.matchAll(/q\.sm = "(\w+)"/g)) sms.add(m[1]);
+  ok(sms.size >= 4 && ['sstv', 'wefax', 'lrpt', 'navtex'].every((k) => sms.has(k)), `the server's item scales found: ${[...sms].join(', ')}`);
+  for (const k of sms) ok(!!(SNR_SCALES as Record<string, unknown>)[k], `${k}: graded on its own per-mode scale (snrColour.ts SNR_SCALES)`);
+}
 ok(CAPTURE_HELP.includes('⚠') && CAPTURE_HELP.includes('striped'), 'the help line explains the chip, the ⚠ and the stripes');
 
 // ── parity with the server ────────────────────────────────────────────────────────────────────────────────────────────

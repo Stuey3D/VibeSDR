@@ -327,6 +327,10 @@ static void testIndex() {
     ok(total(S::kGreen, 0) == 3 && !has(S::kGreen, 0, "amber clean"), "SNR GREEN: the three greens");
     ok(total(0, S::kOurs) == 6 && !has(0, S::kOurs, "green ours"), "CLEAN CAPTURE: the one we lost 22 s of goes");
     ok(total(S::kGreen, S::kOurs | S::kPartial) == 1 && has(S::kGreen, S::kOurs | S::kPartial, "green clean"), "together: green, complete, clean = 1");
+    // ★ Stuart 11-28: the WORDS the route maps (local_sdr_shim.cpp gallery.json q=good|moderate|poor) — each one band
+    ok(total(S::kGreen, 0) == 3, "GOOD (q=good → green): 3");
+    ok(total(S::kAmber, S::kGreen) == 1 && has(S::kAmber, S::kGreen, "amber clean"), "MODERATE (q=moderate → amber, not green): the amber one");
+    ok(total(S::kSnr, S::kAmber) == 1 && has(S::kSnr, S::kAmber, "red clean"), "POOR (q=poor → measured, under amber): the red one — never an item with no SNR");
     rmTree(d2);
 }
 

@@ -52,7 +52,7 @@ Only the seconds a counter says were thrown away (`capq` ledger, one per radio p
 
 | Source | Where it is counted |
 |---|---|
-| The radio's library | `noteUsbDrop`. This includes the RSP's INFERRED holes (SampleSeqWatch, still diagnostic). See "For Stuart" |
+| The radio's library | `noteUsbDrop`, REPORTED drops only (Stuart 11-28): the RSP's inferred holes (SampleSeqWatch) stay out until verified on his Pi 500 |
 | Our capture queue overflowing | `enqueueIq*` drop |
 | Background decoding's front end | `BgRunner::feedIq` busy and queue drops (background items only) |
 | An IQ slice tap | `vibe_wide_tap.h` (only items fed by a slice: LRPT, Band spots and skimmer cards) |
@@ -69,8 +69,8 @@ Only the seconds a counter says were thrown away (`capq` ledger, one per radio p
 - **The strip** beside a picture: runs in fractions of the picture's height, so it lines up row for row at any scale. Grey
   means no measure; black stripes mean we lost capture. Tap it for "Lines 120–127 · 2 dB (red) · capture lost on our side
   here". DOWNLOAD WITH STRIP is `?strip=1` (`vibe_strip_burn.h`, drawn on request, nothing stored).
-- **Filters** (`gallery.json ?complete=1&q=amber|green|clean`, from the in-memory table, so there are no extra reads):
-  COMPLETE · ANY SNR · ≥ AMBER · GREEN · NO LOSS. They are judged on each item's OWN scale (a dB figure
+- **Filters** (`gallery.json ?complete=1&clean=1&q=good|moderate|poor`, from the in-memory table, so there are no extra reads):
+  COMPLETE ONLY · NO LOSS ON OUR SIDE · ALL · GOOD · MODERATE · POOR (Stuart 11-28: words, each the item's own per-mode band; `q=good|moderate|poor`, `clean=1`). They are judged on each item's OWN scale (a dB figure
   across modes means nothing). The keys are drawn only when the server answers `"qf":true`.
 
 ## Not done (said, not hidden)

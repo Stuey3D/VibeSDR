@@ -37,10 +37,11 @@ export function CaptureChipInline({ q, size = 11 }: { q: CaptureQuality | null; 
 }
 
 /** The open item's verdict and its DETAILS (the figures, the graph, what the colours mean). */
-export function CaptureVerdict({ q, color, dim, keyStyle, keyText, width }:
-  { q: CaptureQuality | null; color: string; dim: string; keyStyle: any; keyText: any; width: number }) {
+export function CaptureVerdict({ q, origin, originStyle, color, dim, keyStyle, keyText, width }:
+  { q: CaptureQuality | null; origin?: string; originStyle?: any; color: string; dim: string; keyStyle: any; keyText: any; width: number }) {
   const [more, setMore] = useState(false);
-  if (!q) return null;
+  // ★★ (Stuart 11-28) the ORIGIN badge always — beside the chip when measured, alone when the item has no record
+  if (!q) return origin ? <View style={st.verdict}><Text style={originStyle}>{origin}</Text></View> : null;
   const c = captureChip(q);
   const gw = Math.max(160, Math.min(520, Math.round(width)));
   const g = more ? graphGeometry(q, gw, 64) : null;
@@ -48,6 +49,7 @@ export function CaptureVerdict({ q, color, dim, keyStyle, keyText, width }:
     <View style={st.verdict}>
       <View style={st.vRow}>
         <Text style={[st.vWords, { color }]}>
+          {!!origin && <Text style={originStyle}>{`${origin}  `}</Text>}
           {!!c?.snr && <Text accessibilityLabel={c.snr.title} style={[st.inline, { fontSize: 13, backgroundColor: c.snr.bg, color: c.snr.fg }]}>{` ${c.snr.text} `}</Text>}
           {!!c?.ours && <Text accessibilityLabel={c.oursTitle} style={[st.inline, { fontSize: 13, backgroundColor: OURS_BADGE.bg, color: OURS_BADGE.fg }]}>{' ⚠ '}</Text>}
           {`${c ? '  ' : ''}${captureVerdict(q)}`}

@@ -161,6 +161,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
    *  server's list, drawn only when it answers "qf":true (an older server: no dead keys). For this opening only. */
   const [qf, setQf] = useState<QualityFilter>('');
   const [complete, setComplete] = useState(false);
+  const [noLoss, setNoLoss] = useState(false);
   const [qfOk, setQfOk] = useState(false);
   const [qHelp, setQHelp] = useState(false);
   const [page, setPage] = useState(1);
@@ -194,7 +195,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const load = useCallback(async () => {
     setItems(null); setNote('');
     try {
-      let r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?${galleryPageQuery(page, kind)}${radioQuery(radio)}${galleryRangeQuery(range)}${qualityQuery(qf, complete)}`, readAuth), { cache: 'no-store' } as any);
+      let r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?${galleryPageQuery(page, kind)}${radioQuery(radio)}${galleryRangeQuery(range)}${qualityQuery(qf, complete, noLoss)}`, readAuth), { cache: 'no-store' } as any);
       let j = await r.json();
       setRangeOk(r.ok && galleryKnowsRange(j || {}));
       setQfOk(r.ok && j?.qf === true);   // ★★ beta98 (an older server ignores the params: the keys are not drawn)
@@ -223,10 +224,10 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
         : galleryRangeFooter(j, kind, KINDS.find((k) => k.id === kind)?.label || kind.toUpperCase(), range, size));
       setRangeShown(j.since ? range : 'all');
     } catch { setItems([]); setNote(pagesRef.current > 1 ? 'That page did not load — try again, or pick another page.' : 'This server has no gallery (it may need updating).'); }
-  }, [b, kind, page, readAuth, radio, range, qf, complete]);
+  }, [b, kind, page, readAuth, radio, range, qf, complete, noLoss]);
   // ★ Loaded on opening, a filter and a page — NOT on BACK from an item (the list under it is still there).
   useEffect(() => { if (visible && rangeLoaded) void load(); }, [visible, load, rangeLoaded]);
-  useEffect(() => { if (!visible) { setOpen(null); setPage(1); setRadio(''); setQf(''); setComplete(false); setQHelp(false); } }, [visible]);
+  useEffect(() => { if (!visible) { setOpen(null); setPage(1); setRadio(''); setQf(''); setComplete(false); setNoLoss(false); setQHelp(false); } }, [visible]);
 
   // ★ the NAVTEX stations row: asked once per opening, on page 1 of ALL / NAVTEX
   const [navSum, setNavSum] = useState<NavReport | null>(null);
@@ -433,7 +434,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
               </Text>
               {/* ★★ beta98 WAS IT THE SIGNAL OR US? the verdict, DETAILS (figures, the SNR over time, what the colours mean) */}
               <View onLayout={(e) => setPanelW(e.nativeEvent.layout.width)}>
-                <CaptureVerdict q={openQ} color={pt.ink.text} dim={pt.ink.textDim} keyStyle={s.key} keyText={s.keyText} width={panelW} />
+                <CaptureVerdict q={openQ} origin={galleryOriginTag(open)} originStyle={s.tag} color={pt.ink.text} dim={pt.ink.textDim} keyStyle={s.key} keyText={s.keyText} width={panelW} />
                 {!!capAt && <Text style={s.meta}>{capAt}</Text>}
               </View>
               {isTlmPass(open) && tlmPass ? (
@@ -586,7 +587,12 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   <TouchableOpacity onPress={() => { setComplete((v) => !v); setPage(1); }} accessibilityRole="button" accessibilityState={{ selected: complete }}
                                     accessibilityLabel="Only items received to their end (no partial pictures or messages)"
                                     style={[s.key, complete && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
-                    <Text style={[s.keyText, complete && { color: pt.ink.selected }]}>COMPLETE</Text>
+                    <Text style={[s.keyText, complete && { color: pt.ink.selected }]}>COMPLETE ONLY</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => { setNoLoss((v) => !v); setPage(1); }} accessibilityRole="button" accessibilityState={{ selected: noLoss }}
+                                    accessibilityLabel="Hide items where capture was lost on our side"
+                                    style={[s.key, noLoss && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                    <Text style={[s.keyText, noLoss && { color: pt.ink.selected }]}>NO LOSS ON OUR SIDE</Text>
                   </TouchableOpacity>
                   {/* ★ compact on a phone: the signal keys as ONE joined segment (the time range's look) */}
                   <View style={[s.range, { marginBottom: 6, marginRight: 6 }]}>
@@ -697,9 +703,10 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                       <Text style={s.freq}>{galleryFreq(it.hz)}</Text>
                       <View style={{ flex: 1 }}>
                         <Text style={s.name}>{it.title || it.k.toUpperCase()}
-                          <Text style={s.tag}>{`  ${galleryOriginTag(it)}${it.partial ? ' · PARTIAL' : ''}`}</Text>
-                          {/* ★★ beta98 the SNR chip (THE chip's colours, the item's own scale) and ⚠ when capture was lost on OUR side */}
+                          <Text style={s.tag}>{`  ${galleryOriginTag(it)}`}</Text>
+                          {/* ★★ beta98 (Stuart 11-28) the ORIGIN badge and the SNR chip side by side (THE chip's colours, the item's own scale), ⚠ when we lost capture */}
                           <CaptureChipInline q={captureOf(it)} />
+                          {!!it.partial && <Text style={s.tag}>{"  PARTIAL"}</Text>}
                         </Text>
                         {/* ★ only the parts an item has (an ISM day has no demodulator) — the web client's rule */}
                         <Text style={s.dim}>{[galleryWhen(it.t), (it.m || '').toUpperCase(), it.d, it.p, heardByText(it.ri, radios) || it.r, size(it.bytes),

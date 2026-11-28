@@ -21483,11 +21483,11 @@ function renderGalRadioRow(choices: LogRadio[] | null) {
  *  says it knows since= ("since" in its answer) — an older server would ignore it, and keys that change nothing are dead. */
 let galRange = galleryRangeOf((() => { try { return localStorage.getItem(GALLERY_RANGE_KEY); } catch { return null; } })());
 let galRangeOk = false;
-/* ★★ beta98 THE QUALITY FILTERS (Stuart's UberSDR reference: "Complete · ≥3.3 dB"): COMPLETE (no partial items) and the
- *  signal keys — on each item's OWN scale (a dB figure across modes means nothing: −15 is a good FT8 and a lost AIS). Views
- *  of the server's list (gallery.json ?complete=1 &q=…), drawn only when it answers "qf":true. For this visit only. */
+/* ★★ beta98 THE QUALITY FILTERS (Stuart 11-28: words, not dB): COMPLETE ONLY, NO LOSS ON OUR SIDE and GOOD · MODERATE · POOR —
+ *  each item's OWN per-mode colour band (a dB figure across modes means nothing: −15 is a good FT8 and a lost AIS). Views
+ *  of the server's list (gallery.json ?complete=1 &clean=1 &q=good|moderate|poor), drawn only on "qf":true. This visit only. */
 let galQf: QualityFilter = '';
-let galComplete = false;
+let galComplete = false, galNoLoss = false;
 let galQfOk = false;
 function renderGalQf(ok: boolean) {
   const row = $('galQf');
@@ -21496,7 +21496,7 @@ function renderGalQf(ok: boolean) {
   $('galQHelpText').textContent = CAPTURE_HELP;
   const sync = () => {
     for (const b of Array.from(row.querySelectorAll('.btn')) as HTMLElement[]) {
-      const on = b.dataset.qf === 'complete' ? galComplete : b.dataset.qf === galQf;
+      const on = b.dataset.qf === 'complete' ? galComplete : b.dataset.qf === 'noloss' ? galNoLoss : b.dataset.qf === galQf;
       b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
     }
   };
@@ -21507,10 +21507,12 @@ function renderGalQf(ok: boolean) {
     b.onclick = () => { go(); galPage = 1; galScroll = 0; galOpenedRow = -1; sync(); void renderGallery(1); };
     into.appendChild(b);
   };
-  // ★ compact on a phone: COMPLETE, then the signal keys as ONE joined segment (the time range's look) — two short lines
+  // ★ compact on a phone: COMPLETE ONLY and NO LOSS ON OUR SIDE (switches), then ALL · GOOD · MODERATE · POOR as ONE joined segment
   // (each in its own .qseg — never the global .seg, whose buttons are 11 px)
   const one = document.createElement('span'); one.className = 'qseg'; row.appendChild(one);
-  key(one, 'complete', 'COMPLETE', 'Only items received to their end (no partial pictures or messages)', () => { galComplete = !galComplete; });
+  key(one, 'complete', 'COMPLETE ONLY', 'Only items received to their end (no partial pictures or messages)', () => { galComplete = !galComplete; });
+  const two = document.createElement('span'); two.className = 'qseg'; row.appendChild(two);
+  key(two, 'noloss', 'NO LOSS ON OUR SIDE', 'Hide items where capture was lost on our side (⚠)', () => { galNoLoss = !galNoLoss; });
   const seg = document.createElement('span'); seg.className = 'qseg'; row.appendChild(seg);
   for (const f of QUALITY_FILTERS) key(seg, f.id, f.label, f.title, () => { galQf = f.id; });
   sync();
@@ -21678,7 +21680,7 @@ async function renderGallery(page = galPage) {
   pager.hidden = true;
   try {
     let r = await fetch(galUrl(`/vibeserver/gallery.json?${galleryPageQuery(page, galKind)}${radioQuery(galRadio)}${galleryRangeQuery(galRange)}`
-      + (galQfOk ? qualityQuery(galQf, galComplete) : '')), { cache: 'no-store' });
+      + (galQfOk ? qualityQuery(galQf, galComplete, galNoLoss) : '')), { cache: 'no-store' });
     type GJ = { items?: GalleryItem[]; enabled?: boolean; error?: string; count?: number; usedBytes?: number; total?: number; kinds?: GalleryKinds;
                 radios?: LogRadio[]; since?: number; qf?: boolean };
     let j = await r.json() as GJ;
@@ -21687,7 +21689,7 @@ async function renderGallery(page = galPage) {
       const ok = r.ok && j.qf === true;
       const was = galQfOk;
       renderGalQf(ok);
-      if (ok && !was && (galQf || galComplete)) { void renderGallery(page); return; }
+      if (ok && !was && (galQf || galComplete || galNoLoss)) { void renderGallery(page); return; }
     }
     {   // ★ beta92 the radio chips: only with items from 2+ radios; a pick no longer offered falls back to ALL
       const choices = logRadioChoices(j.radios);
@@ -21770,10 +21772,11 @@ async function renderGallery(page = galPage) {
       const n = document.createElement('span'); n.className = 'n';
       n.appendChild(document.createTextNode(it.title || it.k.toUpperCase()));
       const tag = (t: string) => { const s = document.createElement('span'); s.className = 'tag'; s.textContent = t; n.appendChild(s); };
+      // ★★ beta98 (Stuart 11-28) the ORIGIN badge and the SNR chip side by side — how it was decoded and how good the signal
+      //    was, read together; ⚠ when capture was lost on OUR side. No record: the badge alone (never a fake value)
       tag(galOriginTag(it));
-      if (it.partial) tag('PARTIAL');
-      // ★★ beta98 the SNR chip (THE chip, on the item's own scale) and ⚠ when capture was lost on OUR side — none: nothing
       { const ch = capChipEl(captureOf(it)); if (ch) n.appendChild(ch); }
+      if (it.partial) tag('PARTIAL');
       n.appendChild(document.createElement('br'));
       const src = document.createElement('span'); src.className = 'src';
       // ★ only the parts an item has (an ISM day has no demodulator)
@@ -22037,9 +22040,11 @@ function galCapSetup(it: GalleryItem, url: string) {
   const q = captureOf(it);
   const box = $('galCap'), strip = $('galCapStrip'), wrap = $('galImgWrap'), at = $('galCapAt');
   const dl = $('galDlStrip') as HTMLAnchorElement;
-  box.hidden = !q; at.hidden = true; at.textContent = '';
+  box.hidden = false; at.hidden = true; at.textContent = '';   // ★ (Stuart 11-28) always: the origin badge, the chip beside it when measured
+  $('galCapMore').hidden = !q; $('galCapWords').textContent = '';
   ($('galCapMore') as HTMLDetailsElement).open = false;
   const chip = $('galCapChip'); chip.textContent = '';
+  { const o = document.createElement('span'); o.className = 'tag galCapOrigin'; o.textContent = galOriginTag(it); chip.appendChild(o); }
   const isPic = /\.(png|jpg)$/i.test(it.f);
   const hasStrip = !!q && isPic && !!q.strip;
   wrap.classList.toggle('strip', hasStrip);
