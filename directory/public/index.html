@@ -1184,6 +1184,10 @@ function viewerUrl(s, what) {
 }
 function viewerLinks(s) {
   if (!s || s.demo || s.unreachable) return '';
+  /* ★★★ A WHOLE-SERVER PIN BLOCKS EVERYTHING (Stuart 11-28): no MAPS / GALLERY links while the server's own PIN is set (`pin`;
+   *  the server already sends dirMaps / dirGallery false then — this is the belt to its braces). A radio's own PIN does not
+   *  matter here (`pinLocked` on a radio): the viewers take no radio. */
+  if (s.pin === true) return '';
   const key = (what, label, title) => {
     const u = viewerUrl(s, what);
     return u ? `<a class="viewKey" href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="${esc(title)}">${label}</a>` : '';

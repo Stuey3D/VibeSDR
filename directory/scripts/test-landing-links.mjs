@@ -70,7 +70,9 @@ console.log('\nThe page draws them only when allowed');
   ok(viewerLinks(srv({ dirMaps: 'true', dirGallery: 1 })) === '', 'only a real true draws a link');
   const galOnly = viewerLinks(srv({ dirMaps: false, dirGallery: true }));
   ok(labels(galOnly).join(',') === 'Gallery', 'each drawn on its own flag (the server ties them, the page does not)');
-  ok(labels(viewerLinks(srv({ pin: true, dirMaps: true, dirGallery: true }))).length === 2, 'a PIN-locked server keeps them (its landing asks for the PIN)');
+  ok(viewerLinks(srv({ pin: true, dirMaps: true, dirGallery: true })) === '', '★★★ a WHOLE-SERVER PIN: no links at all (Stuart 11-28: it blocks everything)');
+  ok(labels(viewerLinks(srv({ radios: [{ id: 'a', pinLocked: true }, { id: 'b', pinLocked: true }], dirMaps: true, dirGallery: true }))).length === 2,
+     '★★ every RADIO behind its own PIN: the links stay (the viewers take no radio)');
   ok(viewerLinks(srv({ demo: true, dirMaps: true, dirGallery: true })) === '', 'the simulated demo entry: none');
   ok(viewerLinks(srv({ unreachable: true, dirMaps: true, dirGallery: true })) === '', 'a server not responding: none');
 }
