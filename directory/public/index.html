@@ -231,6 +231,13 @@
   /* ★ Locked: the same shape so the card does not jump when it opens, but plainly not a button. */
   .listen.locked { background: transparent; color: var(--accent); border: 1px dashed var(--line);
                    cursor: default; opacity: .7; }
+  /* ★★ beta98 GALLERY / MAPS beside LISTEN — straight to the server's own landing viewers (viewerLinks). Outlined, the
+     page's secondary style: LISTEN stays the one filled thing on the card. Same height as LISTEN so the row lines up. */
+  .viewKey { display: inline-block; margin: 10px 0 0 8px; padding: 6px 14px; border-radius: 7px;
+             border: 1px solid var(--accent); color: var(--accent); text-decoration: none; font-weight: 600;
+             font-size: 12px; letter-spacing: .12em; text-transform: uppercase; font-family: inherit; }
+  .viewKey:hover { background: rgba(255,184,51,0.12); }
+  .viewKey:focus-visible, .listen:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   /* ★ Green says "room for you"; a full or silent receiver must not borrow it. */
   .rcStateRow { margin-top: 6px; display:flex; justify-content:flex-end; }
   .rcState.full { color: var(--busy); }
@@ -1161,6 +1168,30 @@ function listenUrl(s) {
   return s.address ? `https://${s.address}/` : s.url;
 }
 
+/** ★★ beta98 THE SERVER'S LANDING VIEWERS, LINKED FROM HERE (Stuart 11-28: "sharing and maps need an option for showing the
+ *  gallery and map buttons on the landing screen, and I am thinking of adding a direct link in the directory too").
+ *  The server says in its listing whether the directory may link its MAPS and its GALLERY (dirMaps / dirGallery — its
+ *  effective answer: the owner chose "Landing screen and VibeSDR.net directory", the gallery public, something to show).
+ *  Each link is the LISTEN address with ?open=map / ?open=gallery, which the server's own page opens as the landing's
+ *  viewer (no radio taken). NO REQUEST from here: the flags came in the listing the page already has, and the click goes
+ *  straight to the server's own page.
+ *  ★ An older server sends neither flag: no links. A PIN-locked server keeps them — its landing asks for the PIN.
+ *  ★ Each drawn on its own flag (the server's rule ties them; the page does not second-guess it). */
+function viewerUrl(s, what) {
+  const base = listenUrl(s);
+  if (typeof base !== 'string' || !/^https?:\/\//i.test(base)) return '';
+  try { const u = new URL(base); u.searchParams.set('open', what); return u.toString(); } catch { return ''; }
+}
+function viewerLinks(s) {
+  if (!s || s.demo || s.unreachable) return '';
+  const key = (what, label, title) => {
+    const u = viewerUrl(s, what);
+    return u ? `<a class="viewKey" href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="${esc(title)}">${label}</a>` : '';
+  };
+  return (s.dirMaps === true ? key('map', 'Maps', "This server's aircraft and ships, live, on its map. No radio is used") : '')
+       + (s.dirGallery === true ? key('gallery', 'Gallery', "What this server's decoders have kept — pictures, messages, logs. No radio is used") : '');
+}
+
 /** ★★ A RADIO'S OWN DOOR. /r/<id>/?join=1 is the front door's route to one receiver, and ?join
  *  is the landing page's "open THIS one" — the same link its own cards use. The door stays the
  *  only way in; we simply walk the visitor through it. If the radio has been taken since the
@@ -1840,7 +1871,7 @@ function serverBlock(s) {
                //     Listen is exactly the refused connection the PIN box exists to prevent.
                ? `<span class="listen locked" title="This server needs a PIN — enter it above">\u{1F512} PIN REQUIRED</span>`
                : `<a class="listen" href="${esc(listenUrl(s))}" target="_blank" rel="noopener noreferrer"
-                     ${s.pin === true ? `data-unlocked-srv="${esc(s.address)}"` : ''}>Listen</a>`}
+                     ${s.pin === true ? `data-unlocked-srv="${esc(s.address)}"` : ''}>Listen</a>`}${viewerLinks(s)}
     </div>
   </details>`;
 }

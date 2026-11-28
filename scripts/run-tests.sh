@@ -229,6 +229,9 @@ if node --no-warnings directory/scripts/test-fork.mjs; then pass=$((pass+1)); el
 # ★★★ "In use by another app" through the directory (2026-10-18): the listing carries it, a held radio is never FREE,
 #     and a radio whose process did not answer (503) does not borrow the door's 0 listeners and read FREE either.
 if node --no-warnings directory/scripts/test-in-use.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ beta98 MAPS / GALLERY beside LISTEN: the listing keeps dirMaps / dirGallery as strict booleans, the card links them only
+#    when true (an older server: none), straight to the server's own address with ?open=map / ?open=gallery, no request.
+if node --no-warnings directory/scripts/test-landing-links.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ THE DIRECTORY PAGE (2026-10-13): this check existed but was never run here, so it failed for a month after the dial gained
 #    its second marker and nobody saw. The directory is what everyone meets first, with nothing to download.
 if node scripts/check-directory-page.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi

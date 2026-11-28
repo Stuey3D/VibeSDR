@@ -1048,6 +1048,8 @@ async function list(env, url, request) {
       ...forkOf(status),
       // ★★ V12 beta94 THE COMMUNITY MAP — said by the server only while its owner shares (see communityOf).
       ...communityOf(status),
+      // ★★ beta98 THE LANDING'S GALLERY / MAPS KEYS, as direct links beside LISTEN (see landingViewersOf).
+      ...landingViewersOf(status),
       /* ★ V11 betas carry a label — 11.0.0~b1 (dpkg's pre-release form). Digits and dots only threw
        *  away every B1 server's version the moment the estate moved (2026-09-28). */
       version: typeof status.version === 'string' && /^[0-9][0-9.]{0,15}(~[A-Za-z0-9]{1,8})?$/.test(status.version)
@@ -1138,6 +1140,21 @@ export function communityOf(status) {
   if (!status || status.communityMap !== true) return {};
   const said = Array.isArray(status.communityLayers) ? status.communityLayers : [];
   return { communityMap: true, communityLayers: COMMUNITY_LAYERS.filter((l) => said.includes(l)) };
+}
+/* ★★ beta98 THE LANDING'S VIEWERS AS DIRECTORY LINKS (Stuart 11-28: "sharing and maps need an option for showing the gallery
+ *  and map buttons on the landing screen, and I am thinking of adding a direct link in the directory too"). The server says,
+ *  in the status it already sends when it lists itself, whether the directory may link its MAPS and its GALLERY
+ *  (`dirMaps` / `dirGallery`) — its EFFECTIVE answer, resolved by the server: the owner chose "Landing screen and
+ *  VibeSDR.net directory", the gallery is public, there is something to show. The page draws MAPS / GALLERY links beside
+ *  LISTEN that go STRAIGHT to the server's own page (?open=map, ?open=gallery): no new endpoint, no extra request through
+ *  this Worker (feedback: the Worker only establishes the connection).
+ *  ★ Strict booleans only; absent (an older server) stays absent and draws no link. Each is kept as said — the server's
+ *    rule already ties them; this Worker does not second-guess it. */
+export function landingViewersOf(status) {
+  const out = {};
+  if (status && typeof status.dirMaps === 'boolean') out.dirMaps = status.dirMaps;
+  if (status && typeof status.dirGallery === 'boolean') out.dirGallery = status.dirGallery;
+  return out;
 }
 /** {radios:[id, …]} for a server with two or more addressable radios (ids as /r/<id>/ takes them, at most 8); else {}. */
 export function radioIdsOf(status) {
