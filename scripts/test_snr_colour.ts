@@ -32,6 +32,9 @@ const typical: Record<SnrMode, { good: number; edge: number; some: number }> = {
   m20: { good: 10, edge: 1, some: 4 },
   ism: { good: 25, edge: 7, some: 10 },
   aprs: { good: 15, edge: 7, some: 10 },
+  sstv: { good: 12, edge: 1, some: 4 },           // ★ beta98 sstv_bench: 6 dB pictures look like 15 dB ones; 0 dB is halved
+  wefax: { good: 12, edge: 1, some: 4 },
+  lrpt: { good: 14, edge: 5, some: 8 },           // NickB's 20:00 pass 11-26: 16 dB
   wspr: { good: -18, edge: -27, some: -24 },
   jtty: { good: -6, edge: -14, some: -11 },
   lora7: { good: -2, edge: -8, some: -5.5 },      // Pi 500 recordings 10-27: −12.8 … 0 dB (below the noise, as LoRa is)
