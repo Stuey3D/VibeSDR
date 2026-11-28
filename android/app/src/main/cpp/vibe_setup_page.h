@@ -463,24 +463,6 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       </div>
 
 
-      <!-- ★★★ b97-cpu-budget BACKGROUND PRIORITY (vibe_bg_budget.h; Stuart 11-28: "a drag-to-order priority list"). ONE CARD,
-           its own anchor (#bgPrioCard) and its own script (bgPrio*), so the Setup grouping work can move it whole into the
-           THIS BOX / performance group. Shown only when a radio here has a background profile. The order is the MACHINE's:
-           every radio's background decoding sheds by it (lowest first). Saved at once (sdr-change "bgorder"), live at the
-           radios' next health tick. ▲▼ and the arrow keys as well as drag — a TV remote and a keyboard reach it. -->
-      <div class="card" id="bgPrioCard" style="display:none">
-      <h2>Background decoding priority</h2>
-      <p class="why">When this machine runs short of CPU, background decoding gives way in this order &mdash; the
-         <b>bottom row first</b>. A row gives up decode depth first (fewer weak and deep decodes), then its extra
-         modes (CW, RTTY, wide PSK), and only then whole bands or decoders. The top row keeps its full depth longest.
-         Satellite passes and anything a listener is decoding always come before all of these, and the DSC and NAVTEX
-         distress watches are never cut. Press and hold a row, then drag it (or select it and use the arrow keys, or
-         &#9650;&#9660;). Applies to every radio on this machine.</p>
-      <div id="bgPrioPower" class="hint"></div>
-      <div id="bgPrioList" role="list" aria-label="Background decoding priority, top first"></div>
-      <div class="hint" id="bgPrioMsg"></div>
-      </div>
-
       <div class="card" id="benchCard">
       <h2>What this box can carry</h2>
       <p class="why">Measures this machine with the real receiver, so the settings below can be set to what it
@@ -543,6 +525,36 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
             enough in CPU that the saving was small even when it worked.
          ★ The owner's real lever is untouched and is the one that matters on small hardware — the
            FRAME RATE setting, which caps the whole machine (a Pi Zero is happier at 5). -->
+
+      <!-- ★★★ b97-cpu-budget BACKGROUND DECODING PRIORITY (vibe_bg_budget.h; Stuart 11-28). ON THE SERVER'S PERFORMANCE
+           CARDS (this group, under "What this box can carry"), never on a radio's tab: it is the MACHINE's CPU. A fixed
+           first row (listeners and satellite passes always come first), then EVERY background decoder set up on the box's
+           radios — "RSP1B · Band skimmer 40 m", "V4L · ISM 868 MHz (kept running)" — dragged (or ▲▼ / arrow keys: a TV
+           remote and a keyboard reach it) into the owner's order; under load the bottom row sheds first. Distress watches
+           (DSC, NAVTEX) are listed, fixed: never cut. Each radio's Background decoding section links here (#bgPrioCard).
+           Self-contained: its own anchor, script (bgPrio*) and save (sdr-change "bgorder"). -->
+      <div class="card" id="bgPrioCard">
+      <h2>Background decoding priority</h2>
+      <p class="why">When this machine runs short of CPU, background decoding on all its radios gives way in this order
+         &mdash; the <b>bottom row first</b>. A decoder gives up decode depth first (fewer weak and deep decodes), then its
+         extra modes (CW, RTTY, wide PSK), and only then pauses; it comes back by itself once the machine has been calm for
+         three minutes. Drag a row (press and hold), or select it and use the arrow keys or &#9650;&#9660;.</p>
+      <div id="bgPrioPower" class="hint"></div>
+      <div id="bgPrioFixedTop" class="ordItem" style="cursor:default;opacity:.85" aria-label="Listeners and satellite passes: always first, not movable">
+        <span class="ordGrip" aria-hidden="true">&#128274;</span>
+        <span style="flex:1"><b>Listeners and satellite passes &mdash; always first</b><br>
+          <span class="hint" style="margin:0">Anything a listener is decoding, and every satellite pass, comes before all of the rows below.</span></span>
+      </div>
+      <div id="bgPrioSafety"></div>
+      <div id="bgPrioList" role="list" aria-label="Background decoders, highest priority first"></div>
+      <div class="hint" id="bgPrioEmpty" style="display:none">No background decoding is running on this machine's radios right
+         now. Set it up on a radio's tab (Background decoding); its decoders appear here while they run.</div>
+      <div class="row" style="margin-top:6px">
+        <span class="note" id="bgPrioDefault"></span>
+        <button type="button" class="ghost" id="bgPrioReset" style="display:none">Back to the default order</button>
+      </div>
+      <div class="hint" id="bgPrioMsg"></div>
+      </div>
 
       <div class="card">
       <h2>Processor</h2>
@@ -2635,6 +2647,10 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <!-- ★ Stuart's headline (2026-10-22), above his own text, which stays as it is. -->
         <p class="why" style="margin-bottom:4px"><b>Background Decoding — make your radios work while the server is idle.</b></p>
         <p class="hint" style="margin:0 0 4px">Digital spots it hears can also go to PSK Reporter &mdash; <b>Server</b> tab, <b>PSK Reporter</b>.</p>
+        <!-- ★★★ b97-cpu-budget (Stuart 11-28): the CPU order is the MACHINE's — said here, set on the server page. -->
+        <p class="hint" id="bgPrioNote" style="margin:0 0 4px">How these share the CPU with the other radios is set on the
+          server page &rarr; <a href="#bgPrioCard" id="bgPrioLink" onclick="return bgPrioGo()">Background decoding priority</a>.
+          Set it up there; until you do, VibeServer uses its default order.</p>
         <p class="why">When the last user leaves the server after
           <select id="bgWait" style="width:auto;display:inline-block">
             <option value="1">1 minute</option><option value="2">2 minutes</option>
@@ -11318,21 +11334,18 @@ async function sdrAct(action, serial, newSerial) {
 
 
 // ── ★★★ b97-cpu-budget BACKGROUND DECODING PRIORITY — the box's order (vibe_bg_budget.h) ─────────────────────────────
-// Self-contained: its own card (#bgPrioCard), state, save and drag. The rows and their live state come from the front
-// door ("bgstate"); a reorder is saved at once ("bgorder"). Refreshed every 10 s while the page is visible.
-let BGPRIO = {rows: [], timer: 0, drag: null, keyTimer: 0, busy: false};
-function bgPrioWanted() { return (cfg.radios || []).some(r => r && r.bgDecode && String(r.bgDecode).length > 2); }
+// Self-contained: its own card (#bgPrioCard, the server tab's THIS SERVER group), state, save and drag. Rows (every
+// background decoder across the box's radios) and their live state come from the front door ("bgstate"); a reorder is
+// saved at once ("bgorder"; an empty order = the default). Refreshed every 10 s while the page is visible.
+let BGPRIO = {rows: [], timer: 0, drag: null, keyTimer: 0, busy: false, saved: false};
 function bgPrioRender() {
-  const card = $("bgPrioCard");
-  if (!card) return;
-  const want = bgPrioWanted();
-  card.style.display = want ? "" : "none";
-  if (!want) { clearInterval(BGPRIO.timer); BGPRIO.timer = 0; return; }
+  if (!$("bgPrioCard")) return;
   if (!BGPRIO.timer) { bgPrioLoad(); BGPRIO.timer = setInterval(() => { if (!document.hidden && !BGPRIO.drag) bgPrioLoad(); }, 10000); }
 }
 async function bgPrioPost(body) {
   const r = await fetch("/vibeserver/sdr-change?" + await authQuery(), {method: "POST", body: JSON.stringify(body)});
   const j = await r.json().catch(() => ({}));
+  if (r.status === 501) { const c = $("bgPrioCard"); if (c) c.style.display = "none"; const n = $("bgPrioNote"); if (n) n.style.display = "none"; throw new Error("not on this server"); }
   if (!r.ok) throw new Error(r.status === 403 ? "this server refused it from here" : (j.error || ("error " + r.status)));
   return j;
 }
@@ -11341,23 +11354,33 @@ async function bgPrioLoad() {
   try { bgPrioShow(await bgPrioPost({action: "bgstate"})); }
   catch (e) { $("bgPrioMsg").textContent = "Could not read the priority list — " + ((e && e.message) || e); }
 }
-function bgPrioShow(j) {
-  if (!j || !Array.isArray(j.rows)) return;
-  BGPRIO.rows = j.rows;
-  $("bgPrioPower").textContent = j.power ? ("Note: " + j.power + " — the budget measures what it can actually do.") : "";
-  const list = $("bgPrioList");
-  const focusId = document.activeElement && document.activeElement.closest && document.activeElement.closest(".ordItem")
-                ? document.activeElement.closest(".ordItem").getAttribute("data-id") : null;
-  list.innerHTML = j.rows.map((r, i) =>
-    `<div class="ordItem" role="listitem" tabindex="0" data-id="${esc(r.id)}"`
-    + ` aria-label="${i + 1}: ${esc(r.label)} — ${esc(r.state)}. Press and hold to drag, or use the arrow keys">`
+function bgPrioRowHtml(r, i, fixed) {
+  const name = `${esc(r.radio)} · ${esc(r.label)}`;
+  if (fixed) return `<div class="ordItem" style="cursor:default;opacity:.85" data-key="${esc(r.key)}" aria-label="${name} — ${esc(r.state)}. Not movable">`
+    + `<span class="ordGrip" aria-hidden="true">&#128274;</span><span style="flex:1">${name}<br><span class="hint" style="margin:0">${esc(r.state)}</span></span></div>`;
+  return `<div class="ordItem" role="listitem" tabindex="0" data-key="${esc(r.key)}"`
+    + ` aria-label="${i + 1}: ${name} — ${esc(r.state)}. Press and hold to drag, or use the arrow keys">`
     + `<span class="ordGrip" aria-hidden="true">≡</span>`
     + `<span style="min-width:1.4em;color:var(--dim)">${i + 1}</span>`
-    + `<span style="flex:1">${esc(r.label)}<br><span class="hint" style="margin:0">${esc(r.state)}</span></span>`
+    + `<span style="flex:1">${name}<br><span class="hint" style="margin:0">${esc(r.state)}</span></span>`
     + `<button type="button" class="ordMv ghost" data-mv="-1" aria-label="Move up">▲</button>`
-    + `<button type="button" class="ordMv ghost" data-mv="1" aria-label="Move down">▼</button></div>`).join("");
+    + `<button type="button" class="ordMv ghost" data-mv="1" aria-label="Move down">▼</button></div>`;
+}
+function bgPrioShow(j) {
+  if (!j || !Array.isArray(j.rows)) return;
+  BGPRIO.rows = j.rows; BGPRIO.saved = !!j.saved;
+  $("bgPrioPower").textContent = j.power ? ("Note: " + j.power + " — the budget measures what it can actually do.") : "";
+  const movable = j.rows.filter(r => !r.fixed), fixed = j.rows.filter(r => r.fixed);
+  $("bgPrioSafety").innerHTML = fixed.map(r => bgPrioRowHtml(Object.assign({}, r, {state: r.state}), 0, true)).join("");
+  const list = $("bgPrioList");
+  const fa = document.activeElement, focusKey = fa && fa.closest && fa.closest("#bgPrioList .ordItem") ? fa.closest(".ordItem").getAttribute("data-key") : null;
+  list.innerHTML = movable.map((r, i) => bgPrioRowHtml(r, i, false)).join("");
   Array.from(list.children).forEach(bgPrioWire);
-  if (focusId) { const el = list.querySelector(`[data-id="${focusId}"]`); if (el) el.focus(); }
+  if (focusKey) { const el = Array.from(list.children).find(c => c.getAttribute("data-key") === focusKey); if (el) el.focus(); }
+  $("bgPrioEmpty").style.display = j.rows.length ? "none" : "";
+  $("bgPrioDefault").textContent = BGPRIO.saved ? "Your order (saved for every radio on this machine)."
+    : "Default order — all-band skimmers first, then single skimmers, kept-running modes, text decoders, pictures last. Drag to set your own.";
+  $("bgPrioReset").style.display = BGPRIO.saved ? "" : "none";
 }
 function bgPrioMove(el, dir) {
   const list = el.parentNode;
@@ -11410,21 +11433,30 @@ function bgPrioWire(el) {
     if (bgPrioMove(el, e.key === "ArrowUp" ? -1 : 1)) { el.focus(); bgPrioSoon(); }
   });
 }
-async function bgPrioSave() {
-  const order = Array.from($("bgPrioList").children).map(c => c.getAttribute("data-id"));
+async function bgPrioSave(reset) {
+  const order = reset ? [] : Array.from($("bgPrioList").children).map(c => c.getAttribute("data-key"));
   const msg = $("bgPrioMsg");
-  msg.textContent = "Saving the order…";
+  msg.textContent = reset ? "Going back to the default order…" : "Saving the order…";
   BGPRIO.busy = true;
   try {
     const j = await bgPrioPost({action: "bgorder", order});
     BGPRIO.busy = false;
     bgPrioShow(j);
-    msg.textContent = "Saved — every radio follows the new order within a few seconds.";
+    msg.textContent = reset ? "Default order — every radio follows it within a few seconds."
+                            : "Saved — every radio follows the new order within a few seconds.";
   } catch (e) {
     BGPRIO.busy = false;
     msg.textContent = "Could not save the order — " + ((e && e.message) || e);
     bgPrioLoad();
   }
+}
+if ($("bgPrioReset")) $("bgPrioReset").addEventListener("click", () => bgPrioSave(true));
+/** ★ A radio tab's "set it up on the server page" link: the server tab, then the card. */
+function bgPrioGo() {
+  const srv = document.querySelector('#radioTabs button[data-i="-1"]');
+  if (srv && curRadio >= 0) srv.click();
+  setTimeout(() => { const c = $("bgPrioCard"); if (c) { c.scrollIntoView({behavior: "smooth", block: "start"}); const f = c.querySelector(".ordItem[tabindex]"); if (f) f.focus({preventScroll: true}); } }, 60);
+  return false;
 }
 
 // ── ★★ RADIO ORDER — display only (RadioConfig::order) ───────────────────────────────────────────

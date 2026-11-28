@@ -1140,7 +1140,7 @@ bool fromJson(const std::string& j, ServerConfig& c, std::string& err) {
     I("rttySkimWorkers", c.rttySkimWorkers);
     c.rttySkimWorkers = std::max(0, std::min(8, c.rttySkimWorkers));
     S("bgPriority", c.bgPriority);   // ★★★ b97
-    if (c.bgPriority.size() > 200) c.bgPriority.clear();
+    if (c.bgPriority.size() > 16000) c.bgPriority.clear();
     I("galleryMb", c.galleryMb); B("galleryPublic", c.galleryPublic); B("gallerySaveLive", c.gallerySaveLive);
     B("communityMap", c.communityMap); S("communityOff", c.communityOff);
     S("aircraftFeeds", c.aircraftFeeds); S("adsbShare", c.adsbShare);

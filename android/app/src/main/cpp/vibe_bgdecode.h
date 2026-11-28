@@ -1571,7 +1571,7 @@ public:
         decodingNow_.store(0); degrading_.store(false);
         easeTaken_.clear(); easePaused_.store(0); easeChips_.store(0); easeDepth_.store(false);
         if (ladder_) { ladder_->forceMin(false); ladder_->setFloor(0); }
-        for (auto& v : budgetTaken_) v.clear();
+        budgetTaken_.clear();
         if (was && p_.registry) p_.registry->publish({});   // ★ beta94 only a stop that stopped something (see ~BgRunner)
         if (was && sayIt) say("background decoding stopped");
     }
@@ -1847,96 +1847,118 @@ public:
      *  shed enough. The health pill's only reason to mention it (vibe_bg_ease.h PillWatch). */
     bool degradingListener() const { return running_.load() && degrading_.load(); }
 
-    // ── ★★★ b97-cpu-budget THE BOX'S BUDGET (vibe_bg_budget.h): this runner's side ─────────────────────────────────────
-    /** ★ One row's state for the ledger: its VFOs here, the budget's steps on it, the steps it could still take, its cost
-     *  (% of one core, over the easing's ~20 s window of each VFO's own thread clocks). */
-    budget::CatState budgetState(int cat) {
-        std::lock_guard<std::mutex> sl(slotMtx_);
-        std::lock_guard<std::mutex> cl(chanMtx_);
-        budget::CatState s;
-        if (cat < 0 || cat >= budget::kCatN) return s;
-        int canChips = 0, canPause = 0;
-        for (auto& c : chans_) {
-            if (budget::catOf(c->vfo.dec) != cat || !c->inWindow || !c->blockWhy.empty()) continue;
-            if (!c->decoding && !c->budgeted) continue;
-            ++s.vfos;
-            if (!c->decoding) continue;
-            const double k = costOfLocked(c->index);
-            if (k > 0) s.costPct += k;
-            if (cat == budget::kBand && c->hasChips && !c->chipsOff->load()) ++canChips;
-            if (!c->eased) ++canPause;
-        }
-        s.level = (int)budgetTaken_[(size_t)cat].size();
-        const int depthLeft = cat == budget::kBand && s.vfos > 0 ? digi::LoadLadder::kMin - ladder_->floor() : 0;
-        s.maxLevel = s.level + std::max(0, depthLeft) + canChips + canPause;
-        s.nextKind = depthLeft > 0 ? 0 : canChips > 0 ? 1 : 2;
-        return s;
+private:
+    struct Chan;   // ★ b97 (budgetKeyLocked below): defined with the channels
+public:
+    // ── ★★★ b97-cpu-budget THE BOX'S BUDGET (vibe_bg_budget.h): this runner's side — one ITEM per VFO ─────────────────
+    /** ★ The key a VFO is known by in the owner's list: "<serial>:<decoder>@<kHz>" (a Band VFO by its band's centre, the
+     *  WEFAX stations VFO and an NDB skimmer by their row). Stable across restarts and across edits that do not move it. */
+    std::string budgetKeyLocked(const Chan& c, const std::string& serial) const {
+        if (c.fax) return budget::itemKey(serial, c.vfo.dec + "-" + std::to_string(c.index + 1));
+        if (c.ndb) return budget::itemKey(serial, c.vfo.dec, c.ndbLo);
+        return budget::itemKey(serial, c.vfo.dec, c.band ? c.bandCentre : c.vfo.hz);
     }
-    /** ★★ ONE STEP for the box on `cat`, in Stuart's order inside it: depth (a Band row's five), then a band's extra modes
-     *  (CW, RTTY, wide PSK — the lowest row first), then a whole VFO (the lowest row first, idle before mid-picture).
-     *  @return false = nothing left on this row here. `what` says it in plain words. */
-    bool budgetShed(int cat, std::string& what) {
+    std::string budgetLabelLocked(const Chan& c) const {
+        const DecoderDef* d = decoderDef(c.vfo.dec);
+        const std::string lab = d ? d->label : c.vfo.dec;
+        if (c.band) return "Band skimmer " + (c.bandName.empty() ? khz(c.bandCentre) : c.bandName + " (" + khz(c.bandCentre) + ")");
+        if (c.fax) return "WEFAX stations (" + std::to_string(c.subs.size()) + " frequencies)";
+        if (c.ndb) { char b[64]; std::snprintf(b, sizeof b, "%.0f\xe2\x80\x93%.0f kHz", c.ndbLo / 1e3, c.ndbHi / 1e3); return lab + " " + b; }
+        return lab + " " + khz(c.vfo.hz);
+    }
+    /** ★ Every VFO set up on this radio as the box's list shows it: its steps (taken, possible, the next), cost and state. */
+    std::vector<budget::Item> budgetItems(const std::string& serial) {
         std::lock_guard<std::mutex> sl(slotMtx_);
         std::lock_guard<std::mutex> cl(chanMtx_);
-        if (cat < 0 || cat >= budget::kCatN || !running_.load()) return false;
-        auto& st = budgetTaken_[(size_t)cat];
-        bool any = false;
-        for (auto& c : chans_) if (budget::catOf(c->vfo.dec) == cat && c->decoding) any = true;
-        if (!any) return false;
-        if (cat == budget::kBand && ladder_->floor() < digi::LoadLadder::kMin) {
+        std::vector<budget::Item> v;
+        for (auto& cp : chans_) {
+            const Chan& c = *cp;
+            budget::Item it;
+            it.key = budgetKeyLocked(c, serial);
+            it.label = budgetLabelLocked(c);
+            it.cat = budget::catOf(c.vfo.dec);
+            auto f = budgetTaken_.find(c.index);
+            it.level = f == budgetTaken_.end() ? 0 : (int)f->second.size();
+            const bool live = c.decoding && c.inWindow && c.blockWhy.empty();
+            const double k = live ? costOfLocked(c.index) : -1;
+            it.costPct = k > 0 ? k : 0;
+            const int depthLeft = c.band && live ? digi::LoadLadder::kMin - ladder_->floor() : 0;
+            const int chips = c.band && live && c.hasChips && !c.chipsOff->load() ? 1 : 0;
+            const int pause = live && !c.eased ? 1 : 0;
+            it.maxLevel = it.cat == budget::kSafety ? it.level : it.level + std::max(0, depthLeft) + chips + pause;
+            it.nextKind = depthLeft > 0 ? 0 : chips ? 1 : 2;
+            // ── the state, in words ──
+            if (it.cat == budget::kSafety) it.state = live ? "running \xe2\x80\x94 a distress watch, never cut" : (c.pauseWhy.empty() ? "not running now" : c.pauseWhy);
+            else if (c.budgeted) it.state = "paused by the CPU budget";
+            else if (!c.blockWhy.empty()) it.state = c.blockWhy;
+            else if (!c.inWindow) it.state = "outside the radio's window now";
+            else if (!c.decoding) it.state = c.pauseWhy.empty() ? "paused" : c.pauseWhy;
+            else if (c.band) {
+                it.state = ladder_->depth() == digi::LoadLadder::kFull ? std::string("full depth")
+                         : std::string("depth reduced (") + digi::LoadLadder::name(ladder_->depth()) + ")";
+                if (c.chipsOff->load()) it.state += ", CW / RTTY / PSK off";
+            } else it.state = "running";
+            v.push_back(it);
+        }
+        return v;
+    }
+    Chan* budgetFindLocked(const std::string& key, const std::string& serial) {
+        for (auto& c : chans_) if (budgetKeyLocked(*c, serial) == key) return c.get();
+        return nullptr;
+    }
+    /** ★★ ONE STEP on one VFO, in Stuart's order inside it: a Band VFO's depth (the radio's ladder — shared by its Band
+     *  VFOs), then its extra modes (CW, RTTY, wide PSK), then the VFO paused; any other VFO paused (a distress watch
+     *  never). @return false = nothing left on it. `what` says it in plain words. */
+    bool budgetShed(const std::string& key, const std::string& serial, std::string& what) {
+        std::lock_guard<std::mutex> sl(slotMtx_);
+        std::lock_guard<std::mutex> cl(chanMtx_);
+        if (!running_.load()) return false;
+        Chan* c = budgetFindLocked(key, serial);
+        if (!c || budget::catOf(c->vfo.dec) == budget::kSafety || !c->decoding || c->eased) return false;
+        auto& st = budgetTaken_[c->index];
+        if (c->band && ladder_->floor() < digi::LoadLadder::kMin) {
             ladder_->setFloor(ladder_->floor() + 1);
-            st.push_back({ 0, -1 });
-            what = std::string("decode depth on every band to ") + digi::LoadLadder::name(ladder_->depth()) + " (all bands keep decoding)";
+            st.push_back({ 0, c->index });
+            what = std::string("decode depth to ") + digi::LoadLadder::name(ladder_->depth()) + " (this radio's Band skimmers; every band keeps decoding)";
             return true;
         }
-        if (cat == budget::kBand)
-            for (auto it = chans_.rbegin(); it != chans_.rend(); ++it) {
-                Chan& c = **it;
-                if (!c.band || !c.decoding || !c.hasChips || c.chipsOff->load()) continue;
-                c.chipsOff->store(true);
-                st.push_back({ 1, c.index });
-                what = "VFO " + name(c) + ": its extra modes (CW, RTTY, wide PSK) off, FT8/FT4/WSPR carry on";
-                return true;
-            }
-        Chan* low = nullptr; Chan* idle = nullptr;
-        for (auto& c : chans_) {
-            if (budget::catOf(c->vfo.dec) != cat || !c->decoding || c->eased) continue;
-            low = c.get(); if (!busy(*c)) idle = c.get();
+        if (c->band && c->hasChips && !c->chipsOff->load()) {
+            c->chipsOff->store(true);
+            st.push_back({ 1, c->index });
+            what = budgetLabelLocked(*c) + ": its extra modes (CW, RTTY, wide PSK) off, FT8/FT4/WSPR carry on";
+            return true;
         }
-        Chan* pick = idle ? idle : low;
-        if (!pick) return false;
-        pauseOne(*pick, "paused by the box's CPU budget", false);
-        pick->budgeted = true;
-        st.push_back({ 2, pick->index });
-        what = "VFO " + name(*pick) + " paused";
+        pauseOne(*c, "paused by the box's CPU budget", false);
+        c->budgeted = true;
+        st.push_back({ 2, c->index });
+        what = budgetLabelLocked(*c) + " paused";
         publish();
         return true;
     }
-    /** ★ Give the last step on `cat` back. @return false = none taken. */
-    bool budgetRestore(int cat, std::string& what) {
+    /** ★ Give the last step on one VFO back. @return false = none taken. */
+    bool budgetRestore(const std::string& key, const std::string& serial, std::string& what) {
         std::lock_guard<std::mutex> sl(slotMtx_);
         std::lock_guard<std::mutex> cl(chanMtx_);
-        if (cat < 0 || cat >= budget::kCatN) return false;
-        auto& st = budgetTaken_[(size_t)cat];
-        if (st.empty()) return false;
-        const BudgetStep b = st.back();
-        st.pop_back();
+        Chan* c = budgetFindLocked(key, serial);
+        if (!c) return false;
+        auto f = budgetTaken_.find(c->index);
+        if (f == budgetTaken_.end() || f->second.empty()) return false;
+        const BudgetStep b = f->second.back();
+        f->second.pop_back();
         if (b.kind == 0) {
             ladder_->setFloor(std::max(0, ladder_->floor() - 1));
             what = std::string("decode depth back up to ") + digi::LoadLadder::name(ladder_->depth());
             return true;
         }
-        if (b.vfo < 0 || (size_t)b.vfo >= chans_.size()) return true;
-        Chan& c = *chans_[(size_t)b.vfo];
-        if (b.kind == 1) { c.chipsOff->store(false); what = "VFO " + name(c) + ": its extra modes back on"; return true; }
-        c.budgeted = false;
-        if (!c.decoding) c.pauseWhy = "back from the box's CPU budget \xe2\x80\x94 resuming";
+        if (b.kind == 1) { c->chipsOff->store(false); what = budgetLabelLocked(*c) + ": its extra modes back on"; return true; }
+        c->budgeted = false;
+        if (!c->decoding) c->pauseWhy = "back from the box's CPU budget \xe2\x80\x94 resuming";
         lastResume_ = {};
-        what = "VFO " + name(c) + " resuming";
+        what = budgetLabelLocked(*c) + " resuming";
         publish();
         return true;
     }
-    int budgetStepsForTest(int cat) { std::lock_guard<std::mutex> sl(slotMtx_); return cat >= 0 && cat < budget::kCatN ? (int)budgetTaken_[(size_t)cat].size() : 0; }
+    int budgetStepsForTest(int vfo) { std::lock_guard<std::mutex> sl(slotMtx_); auto f = budgetTaken_.find(vfo); return f == budgetTaken_.end() ? 0 : (int)f->second.size(); }
     bool vfoBudgetedForTest(int i) { std::lock_guard<std::mutex> sl(slotMtx_); return i >= 0 && (size_t)i < chans_.size() && chans_[(size_t)i]->budgeted; }
 
     /** ★ The health card's line while eased, "" when not: "eased for listeners (3 of 9 paused)". Fixed words, no user text. */
@@ -2663,7 +2685,7 @@ private:
     std::unique_ptr<BgSlots> bgSlots_;   // ★ beta94: p_.slots points here while p_.cpu is set
     bool idleSkipped_ = false;   // ★ b97: the worker skipped the channeliser while nothing decoded (loop)
     struct BudgetStep { int kind = 0; int vfo = -1; };   // ★ b97: 0 depth, 1 a band's chips, 2 a VFO paused
-    std::array<std::vector<BudgetStep>, budget::kCatN> budgetTaken_;
+    std::map<int, std::vector<BudgetStep>> budgetTaken_;   // ★ b97: per VFO (its index), the steps the box's budget took
     std::deque<std::pair<int64_t, uint64_t>> frontHist_;   // ★ b97: (ms, dropped_) — frontEndWatch, under slotMtx_
     std::atomic<double> frontDropPerMin_{0.0};
     std::shared_ptr<digi::LoadLadder> ladder_ = std::make_shared<digi::LoadLadder>();   // ★ beta94: every Band VFO's

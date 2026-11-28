@@ -69,7 +69,7 @@ function groupsOf(html) {
 }
 const SG = groupsOf(pane('serverPane', 'radioPane')), RG = groupsOf(pane('radioPane'));
 const WANT_SG = [
-  ['This server', ['Radio order', 'What this box can carry', 'Processor', "This phone's server", 'Start with Windows']],
+  ['This server', ['Radio order', 'What this box can carry', 'Background decoding priority', 'Processor', "This phone's server", 'Start with Windows']],
   ['Networking', ['Wi-Fi', 'On your network', 'Network port', 'Behind a reverse proxy', 'Advertise on VibeSDR.net', 'SSH']],
   ['Location', ['Where this receiver is']],
   ['Sharing & maps', ['VibeSDR community map', 'Air & sea map', 'Aircraft feeds from other receivers', 'Share ADS-B with flight trackers', 'PSK Reporter']],
