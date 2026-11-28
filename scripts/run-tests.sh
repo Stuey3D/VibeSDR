@@ -280,6 +280,10 @@ flags_for() {
     # ★★ V12 ISM IN THE GALLERY (vibe_ism_gallery.h, 2026-10-25): the day's log (the line, the RAM buffer, the fold, parts),
     #    the summary card, one file per UTC day per band, a restart, the privacy rule in every file, the ISM profile config.
     test-ism-gallery)      echo "-O2 -lpthread" ;;
+    # ★★ b98 THE MESH NETWORKS' PUBLIC MESSAGES IN THE GALLERY (vibe_mesh_gallery.h): an item per network per UTC hour, the
+    #    turn of the hour, an empty hour, the clock change, a restart, two radios = one log (dedupe), public only through
+    #    the real MeshTable, the 2,000 cap, the owner's switch. Fast.
+    test-mesh-gallery)     echo "-O2 -lpthread" ;;
     # ★★★ beta96 maps2 THE DAY's SONDES AND VOR STATIONS (vibe_posgal.h): one card per kind per UTC day, never a write per report,
     #     the 10-field table, newest position / first heard / highest kept, a restart, midnight, the 300-row bound. Fast.
     test-posgal)           echo "-O2 -lpthread" ;;
@@ -1114,6 +1118,10 @@ if npx tsx scripts/test_lrpt_app.ts; then pass=$((pass+1)); else fail=$((fail+1)
 # ★★ beta97 who a gallery item came from (src/utils/galleryOrigin.ts, web + app): an unattended satellite pass's items
 #   read BACKGROUND, a listener's LISTENER
 if npx tsx scripts/test_gallery_origin.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b98 THE HOURLY MESH LOG, the clients' half (src/utils/meshLog.ts, web + app): the server's lines parsed, the title in the
+#   viewer's zone (BST / GMT / New York, UTC on request), network glyphs, filters, the .txt / .csv exports (CSV injection
+#   defused), and the MESH chip / viewers / switch wired in both clients
+if npx tsx scripts/test_mesh_log.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta97 tuning inside a satellite pass (src/services/satTune.ts, web + app): the 500 Hz step and the listener's own
 #   step back on the way out; a waterfall tap with the lock live takes the Doppler shift off and never snaps out of the passband
 if npx tsx scripts/test_sat_tune.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
@@ -2196,6 +2204,11 @@ if [ -x "$OUT/test-lora" ] && [ -n "${VIBESERVER_BIN:-}" ]; then
   if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
   rm -f "$OUT/lora-found-clip.u8"
   VIBE_LORA_CLIP="$OUT/lora-clip.u8" node scripts/test-web-lora.mjs; rc=$?
+  if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+  # ★★ b98 THE HOURLY MESH LOG end to end: the owner's switch off = nothing kept; on = one item per network for the hour,
+  #    no private / direct text anywhere; then the web gallery's MESH chip, the list view (networks, channels, search,
+  #    LOCAL / UTC, exports), 390 px. Silent (--mute-audio --disable-audio-output). ~1.5 min.
+  VIBE_LORA_CLIP="$OUT/lora-clip.u8" node scripts/test-web-mesh-gallery.mjs; rc=$?
   if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
   # ★★ V12 the ISM map (2026-11-01): icons by type, approximate people, position links, the time filter, a live push,
   #    the gallery's "stations received" MAP — fake nodes added to the real reports in the page, a seeded gallery.

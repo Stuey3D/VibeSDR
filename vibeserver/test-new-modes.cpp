@@ -127,7 +127,7 @@ int main() {
         for (const auto& m : modeGens()) {
             CHECK(seen.insert(m.id).second, "%s listed once", m.id);
             CHECK(m.gen >= 0 && m.gen <= kModeGenNow, "%s generation in range", m.id);
-            CHECK((std::string(m.id).find('+') != std::string::npos || std::string(m.id) == "ft8-deep") == m.option, "%s option flag", m.id);
+            CHECK((std::string(m.id).find('+') != std::string::npos || std::string(m.id) == "ft8-deep" || std::string(m.id) == "lora-meshlog") == m.option, "%s option flag", m.id);
         }
         for (const char* d : listeningDemods()) CHECK(modeGen(d) != nullptr, "demodulator %s has a generation", d);
         for (const char* w : wholeRadioModes()) CHECK(modeGen(w) != nullptr, "whole-radio mode %s has a generation", w);

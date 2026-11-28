@@ -33,6 +33,7 @@
 #include "vibe_station_sink.h"   // ★ beta96 snrToken (" · SNR 18 dB")
 #include "vibe_gallery.h"
 #include "vibe_ism_sink.h"
+#include "vibe_mesh_gallery.h"   // b98: the mesh networks public messages, an item per network per hour
 
 #include <algorithm>
 #include <cmath>
@@ -224,6 +225,9 @@ public:
         std::string profile;       ///< "Profile 1" (background), "" (a listener) — said in the card, not in the index
         std::function<int64_t()> clock;     ///< UTC seconds (tests); empty = the wall clock
         double      rxLat = NAN, rxLon = NAN;   ///< ★ this server's own position (the card's "furthest"); NaN = not set
+        /** ★★ b98 the process's hourly mesh log (vibe_mesh_gallery.h) — it outlives this run (a band change, a listener
+         *  arriving); this run hands it the public messages with its origin. Null = not kept (the owner's switch, no gallery). */
+        std::shared_ptr<meshgal::HourLog> mesh;
     };
 
     DayLog(gallery::Store& store, Options o) : store_(store), o_(std::move(o)) {
@@ -294,7 +298,14 @@ public:
             nodesDropped_++;
         }
     }
+    /** ★★ b98 a public mesh message: into the server's hourly mesh log, with this run's origin (never this day's files). */
+    void meshText(const vibeism::MeshText& x) override {
+        std::shared_ptr<meshgal::HourLog> mesh;
+        { std::lock_guard<std::mutex> lk(m_); if (done_) return; mesh = o_.mesh; }
+        if (mesh) mesh->add(x, o_.origin, o_.profile);
+    }
     void tick() override {
+        if (o_.mesh) o_.mesh->tick();
         std::lock_guard<std::mutex> lk(m_);
         if (done_) return;
         const int64_t t = now();
@@ -304,6 +315,7 @@ public:
         if (nodesDirty_ && t - nodesWrite_ >= kCardSec) writeNodes(t);
     }
     void finish() override {
+        if (o_.mesh) o_.mesh->flush();   // ★★ b98 ISM stops: the mesh messages held are written too
         std::lock_guard<std::mutex> lk(m_);
         if (done_) return;
         done_ = true;

@@ -299,6 +299,10 @@ inline const std::vector<ModeGen>& modeGens() {
         {"ais+8m",96,true},
         // 96 — SATELLITE mode as its own switch (it ran from beta90, with no switch)
         {"sat",96,false},
+        // ★★ b98 "Keep public mesh messages in the gallery" (vibe_mesh_gallery.h) — IN the list when OFF, as "ft8-deep": an
+        //   option, never a new mode. Dated 96 (the newest generation this table has): a list naming it was written by a
+        //   b98 page, so it has seen 96 at least — evidence that is never wrong.
+        {"lora-meshlog",96,true},
     };
     return t;
 }

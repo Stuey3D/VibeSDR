@@ -1823,7 +1823,7 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
      ★ Every overflow-y: auto container belongs in this list — scripts/test-web-scrollbar-lane.mjs
        measures them with classic scrollbars forced on. */
 #menu, #bookmarksPanel, #decodersPanel, #recordingsPanel, #audioPanel, #freqPanel, #chatPanel, #galleryPanel, #dxLogPanel,
-#galText, #searchResults, #chatLog, #decText, #cwPlainText, #decBody, #rdsPanel, #adminPanelBody, #actLog, #cwGuideList {
+#galText, #galMeshList, #searchResults, #chatLog, #decText, #cwPlainText, #decBody, #rdsPanel, #adminPanelBody, #actLog, #cwGuideList {
   scrollbar-gutter: stable;
 }
 #splash { scrollbar-gutter: stable both-edges; }
@@ -5903,6 +5903,8 @@ select.btn { padding: 6px 8px; }
     <button class="btn" data-kind="psk">PSK</button>
     <!-- ★★ V12 2026-10-25: ISM — each band's day as a .txt of readings, and the day's summary card. -->
     <button class="btn" data-kind="ism">ISM</button>
+    <!-- ★★ b98 MESH — the mesh networks' public messages, one list per network per UTC hour (vibe_mesh_gallery.h). -->
+    <button class="btn" data-kind="meshlog">MESH</button>
     <!-- ★★ V12 2026-10-26: NDB — each day's heard log (a card) and its map (a picture). -->
     <button class="btn" data-kind="ndb">NDB</button>
     <!-- ★★ V12: AIS (ships) and APRS (stations) — each a day's log of messages and a summary card of who was heard. -->

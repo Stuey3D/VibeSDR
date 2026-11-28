@@ -18888,8 +18888,20 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         vibe::ismgal::DayLog::Options o;
         o.bandId = b.id; o.bandName = b.name; o.bandHz = b.centreHz; o.origin = ismOrigin_; o.profile = ismProfile_;
         o.rxLat = g_bgLat.load(); o.rxLon = g_bgLon.load();   // ★ V12: the "stations received" card's furthest node (NaN = not set)
+        /* ★★ b98 THE MESH NETWORKS' PUBLIC MESSAGES, an item per network per UTC hour (vibe_mesh_gallery.h; Stuart
+         *  2026-11-28). ONE log for the process, outliving each run (a band change, a listener arriving); every radio
+         *  process of the box writes the same hour's item. The owner's switch — "Keep public mesh messages in the
+         *  gallery", blocked-modes token "lora-meshlog" under LoRa — is read at every message, so unticking stops it at once. */
+        std::lock_guard<std::mutex> mlk(ismLogMtx_);
+        if (!meshLog_) {
+            vibe::meshgal::HourLog::Options mo;
+            mo.on = [] { return !vsModeBlocked("lora-meshlog"); };
+            meshLog_ = std::make_shared<vibe::meshgal::HourLog>(g, mo);
+        }
+        o.mesh = meshLog_;
         return std::make_shared<vibe::ismgal::DayLog>(g, o);
     }
+    std::shared_ptr<vibe::meshgal::HourLog> meshLog_;   // ★★ b98 made once, on the ISM thread's first run (ismMakeLog)
 
     /** Can this radio tune the whole of `b`? (The HF+ reaches none: ISM is then not offered at all — AGENTS.md.) */
     static bool ismReach(const vibeism::Band& b) { return vsIsmReach(b); }

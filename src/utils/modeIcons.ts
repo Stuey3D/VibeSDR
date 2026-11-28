@@ -30,6 +30,7 @@
 export type ModeIconName =
   | 'aircraft' | 'ship' | 'beacon' | 'sensor' | 'aprs' | 'tv' | 'fax' | 'teleprinter'
   | 'morseKey' | 'keyboard' | 'spots' | 'broadcast' | 'clock' | 'radio' | 'map' | 'picture' | 'pager' | 'balloon' | 'satellite'
+  | 'meshChat' | 'meshHex' | 'meshTri' | 'meshHam' | 'paraglider'
   | 'servers' | 'list' | 'navtex' | 'zoomAuto' | 'zoomPause' | 'zoomLens' | 'noEntry' | 'nearest' | 'stats' | 'statsLine' | 'waterfall';
 
 /** One primitive of a glyph. `fill` = solid in the label colour; otherwise stroked (`w` = stroke width, default 1.8). */
@@ -39,6 +40,33 @@ export type ModeIconPart =
   | { r: [number, number, number, number, number]; fill?: boolean; w?: number };
 
 export const MODE_ICONS: Record<ModeIconName, ModeIconPart[]> = {
+  /* ★★ b98 THE MESH LOG's glyphs (the gallery's MESH chip and each network's hourly item, vibe_mesh_gallery.h) — our own
+   *  drawings in the house line style, never a network's logo (Stuart's rule). ONE source for the web and the app. */
+  meshChat: [   // the MESH chip: a speech bubble holding three linked nodes — the public chat of a mesh
+    { d: 'M4.5 4.5h15a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-8l-4.5 3.5V17h-2.5a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2Z' },
+    { d: 'M8 12.5l4-4 4 4', w: 1.4 },
+    { c: [8, 12.5, 1.5], fill: true }, { c: [12, 8.5, 1.5], fill: true }, { c: [16, 12.5, 1.5], fill: true },
+  ],
+  meshHex: [    // MeshCore: a hexagonal cell, its repeater at the middle reaching three corners
+    { d: 'M12 2.8l8 4.6v9.2l-8 4.6-8-4.6V7.4Z' },
+    { d: 'M12 12V2.8M12 12l8 4.6M12 12l-8 4.6', w: 1.3 },
+    { c: [12, 12, 2], fill: true },
+  ],
+  meshTri: [    // Meshtastic: three handheld nodes in a ring, each linked to the other two, a wave from the top one
+    { c: [12, 8, 2.2] }, { c: [5.5, 18, 2.2] }, { c: [18.5, 18, 2.2] },
+    { d: 'M10.8 9.9 6.7 16.1M13.2 9.9l4.1 6.2M7.7 18h8.6', w: 1.4 },
+    { d: 'M9 3.6a4.5 4.5 0 0 1 6 0', w: 1.4 },
+  ],
+  meshHam: [    // MeshCom: an amateur mast (the A-frame) with a speech bubble beside it
+    { d: 'M5 21 7.5 9 10 21M6.1 16.5h2.8' },
+    { d: 'M13 3.5h7a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5h-3.8L13.5 14v-2.5h-.5A1.5 1.5 0 0 1 11.5 10V5A1.5 1.5 0 0 1 13 3.5Z', w: 1.5 },
+    { d: 'M4.5 7.2a4 4 0 0 1 6 0', w: 1.4 },
+  ],
+  paraglider: [ // FANET: a paraglider's canopy, its lines down to the pilot
+    { d: 'M2.8 9.5C5.5 4.6 18.5 4.6 21.2 9.5' },
+    { d: 'M3.5 9.4 12 18.5M20.5 9.4 12 18.5M8.5 7.4 12 18.5M15.5 7.4 12 18.5', w: 1.1 },
+    { c: [12, 19.6, 1.6], fill: true },
+  ],
   /* ★★★ beta96 the SERVERS glyph — network nodes — ONE source: the app's ServersChip (SectionIcon 'instance' draws these
    *  parts) and the web map's SERVERS chip (Stuart 11-27: "servers glyph is not the one we use everywhere else") */
   servers: [
@@ -221,6 +249,13 @@ export function modeIconFor(id: string): ModeIconName | null {
     case 'ndb': case 'ncdxf': case 'vor': case 'ils': case 'vormap': return 'beacon';   // ★ V12 NCDXF / IARU beacons · VOR / ILS (a ground navaid, as an NDB)
     case 'sarsat': case 'epirb': case 'elt': case 'plb': return 'ship';  // ★ V12 406 MHz beacons (EPIRBs, mostly)
     case 'ism': return 'sensor';
+    // ★★ b98 the gallery's hourly mesh logs: the MESH chip, and each network's own glyph ("meshlog-<net>")
+    case 'meshlog': return 'meshChat';
+    case 'meshlogmeshcore': return 'meshHex';
+    case 'meshlogmeshtastic': return 'meshTri';
+    case 'meshlogmeshcom': return 'meshHam';
+    case 'meshlogfanet': return 'paraglider';
+    case 'meshlogloraaprs': return 'aprs';
     case 'sondes': case 'sonde': case 'rs41': case 'radiosonde': return 'balloon';   // ★ V12 radiosondes
     case 'balloon': return 'balloon';   // ★ V12 amateur balloons (UKHAS / Horus / SSDV) — the same glyph
     case 'paging': case 'pocsag': case 'flex': case 'pager': return 'pager';   // ★ V12 PAGING (and OpenWebRX's POCSAG)

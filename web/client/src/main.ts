@@ -99,7 +99,9 @@ import { RspAgcWatch, rspAgcSampleOf, vagcAutoNote, vagcChoiceText, vagcIfOwner,
 (window as unknown as { __vibeFaults: () => unknown }).__vibeFaults =
   () => ({ total: faultTotal(), faults: faultSummary() });
 import { initMobileControls, modeLegendWeb as modeLegend } from './mobile';
-import { addModeIcon } from './modeIconDom';   // ★ V12 mode icons
+import { addModeIcon } from './modeIconDom';
+import { meshLogView, type MeshLogSource } from './meshLogDom';   // ★★ b98 the hourly mesh log's viewer
+import { isMeshLog, meshIsLive, meshLogTitle, meshNetIconId, meshNetOf, parseMeshLog, sameHourItems } from '../../../src/utils/meshLog';   // ★ V12 mode icons
 import { layoutDecoderBands, decoderBandsDial, setWholeRadioKeys, placeOptions, sizeKeys } from './decoderBandsDom';   // ★ V12 decoder panel by band
 // ★★★ AN ICOM (driver "icom", RECEIVE ONLY) — the contract module the app reads too, and the browser's panel.
 import { parseIcomRadio, mergeIcomStatus, icomMayTune, icomFollowNote, icomModeLabel, icomClientMode, icomBanner, ICOM_SCOPE_FLOOR_DB,
@@ -21447,7 +21449,9 @@ interface GalleryItem extends NavtexQualityFields {   // ★ beta96 NAVTEX decod
                         /** ★ V12 beta92 the radio(s) that heard it ("a1b2c3d4[,…]"; absent = unknown — vibe_log_radio.h). */
                         ri?: string;
                         /** ★ V12 METEOR LRPT: the pass's map outline item, or why it has none (lrptOutline.ts outlineOfItem). */
-                        geo?: string; gw?: string }
+                        geo?: string; gw?: string;
+                        /** ★★ b98 an hourly mesh log (kind "meshlog"): its network, messages kept, past the cap (meshLog.ts). */
+                        mnet?: string; mn?: number; mx?: number }
 let galKind = '';
 /** ★ beta92 the gallery kinds that show this server's PSK Reporter / WSPR ranking card (ALL + the spot kinds). */
 const RANK_KINDS = ['', 'ft8', 'cw', 'psk'];
@@ -21563,6 +21567,7 @@ async function openGallerySky() {
   const seq = ++galSkySeq;
   $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
   $('galText').hidden = true; ($('galImg') as HTMLImageElement).hidden = true; galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
+  galMeshHide();
   galTrReset();
   $('galViewMeta').textContent = 'SKY PLOT · ORBCOMM';
   el.hidden = false;
@@ -21723,9 +21728,12 @@ async function renderGallery(page = galPage) {
       row.tabIndex = 0; row.setAttribute('role', 'button');
       const f = document.createElement('span'); f.className = 'f'; f.textContent = galFreq(it.hz);
       const n = document.createElement('span'); n.className = 'n';
-      n.appendChild(document.createTextNode(it.title || it.k.toUpperCase()));
+      // ★★ b98 an hourly mesh log: its network's glyph, and its hour in THIS viewer's time ("MeshCore public · 14:00–15:00 · 37 messages")
+      if (isMeshLog(it)) { const g = document.createElement('span'); addModeIcon(g, meshNetIconId(meshNetOf(it))); n.appendChild(g); }
+      n.appendChild(document.createTextNode(isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : it.title || it.k.toUpperCase()));
       const tag = (t: string) => { const s = document.createElement('span'); s.className = 'tag'; s.textContent = t; n.appendChild(s); };
       tag(galOriginTag(it));
+      if (isMeshLog(it) && meshIsLive(it, Date.now() / 1000)) tag('THIS HOUR');
       if (it.partial) tag('PARTIAL');
       n.appendChild(document.createElement('br'));
       const src = document.createElement('span'); src.className = 'src';
@@ -21913,7 +21921,44 @@ function renderGalleryPager(pages: number) {
   pager.hidden = false;
 }
 /** ★ BACK: the list as it was — same page, same scroll, the row that was opened focused — no reload. */
+/* ★★ b98 THE HOURLY MESH LOG (vibe_mesh_gallery.h; src/utils/meshLog.ts the rules, meshLogDom.ts the drawing): a "meshlog"
+ *  item opens as its messages in #galMesh (made here, beside #galText) — the same hour's other networks joined to it (the
+ *  ALL NETWORKS chip), channel chips, a search, LOCAL / UTC and the exports. DOWNLOAD still saves the server's .txt. The
+ *  hour still running is read again once a minute while it stays open. */
+let galMeshSeq = 0;
+function galMeshEl(): HTMLElement {
+  let el = document.getElementById('galMesh');
+  if (!el) { el = document.createElement('div'); el.id = 'galMesh'; el.hidden = true; $('galWrap').parentElement!.insertBefore(el, $('galWrap')); }
+  return el;
+}
+function galMeshHide() { galMeshSeq++; const el = document.getElementById('galMesh'); if (el) { el.hidden = true; el.innerHTML = ''; } }
+function galShowMesh(it: GalleryItem, body: string) {
+  const el = galMeshEl();
+  const seq = ++galMeshSeq;
+  $('galText').hidden = true; el.hidden = false;
+  const src = (x: GalleryItem, b: string): MeshLogSource => ({ it: x, net: meshNetOf(x), body: b });
+  const repaint = meshLogView(el, src(it, body), (s) => parseMeshLog(s.body, s.it.t, s.net));
+  const read = async (x: GalleryItem) => { try { const r = await fetch(galUrl(`/vibeserver/gallery/file/${encodeURIComponent(x.f)}`), { cache: 'no-store' }); return r.ok ? await r.text() : null; } catch { return null; } };
+  const others = async () => {
+    try {
+      const r = await fetch(galUrl('/vibeserver/gallery.json?kind=meshlog&limit=60'), { cache: 'no-store' });
+      const j = r.ok ? await r.json() : null;
+      const list: GalleryItem[] = Array.isArray(j?.items) ? j.items : [];
+      const same = sameHourItems(list.find((x) => x.f === it.f) || it, list);
+      const got: MeshLogSource[] = [];
+      for (const x of same) { const b = x.f === it.f && !meshIsLive(x, Date.now() / 1000) ? body : await read(x); if (b != null) got.push(src(x, b)); }
+      if (seq === galMeshSeq && got.length) repaint(got);
+    } catch { /* the opened item alone */ }
+  };
+  void others();
+  // ★ the running hour grows: read again once a minute while this item stays open
+  if (meshIsLive(it, Date.now() / 1000)) {
+    const again = () => setTimeout(() => { if (seq !== galMeshSeq || el.hidden) return; void others().then(() => { if (meshIsLive(it, Date.now() / 1000)) again(); }); }, 60000);
+    again();
+  }
+}
 function galleryBack() {
+  galMeshHide();
   if (!$('galList').childElementCount) { void renderGallery(); return; }
   $('galView').hidden = true; $('galList').hidden = false; $('galFilter').hidden = false;
   galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24 the sky plot view goes with BACK
@@ -21927,8 +21972,9 @@ async function openGalleryItem(it: GalleryItem) {
   const url = galUrl(`/vibeserver/gallery/file/${encodeURIComponent(it.f)}`);
   ($('galDl') as HTMLAnchorElement).href = url + (url.includes('?') ? '&' : '?') + 'download=1';
   ($('galDl') as HTMLAnchorElement).download = it.dn || it.f;   // ★ "ISM 433.92 2026-10-25.txt" where the item names one
-  $('galViewMeta').textContent = `${it.title} · ${galFreq(it.hz)}${it.m ? ` ${it.m.toUpperCase()}` : ''} · ${galWhen(it.t)}`
+  $('galViewMeta').textContent = `${isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000, true) : it.title} · ${galFreq(it.hz)}${it.m ? ` ${it.m.toUpperCase()}` : ''} · ${galWhen(it.t)}`
     + ` · ${galOriginWords(it)}`;
+  galMeshHide();
   $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
   $('galleryPanel').scrollTop = 0;
   $('galBack').focus({ preventScroll: true });
@@ -21956,6 +22002,7 @@ async function openGalleryItem(it: GalleryItem) {
     if (snrHtml) $('galText').innerHTML = snrHtml; else $('galText').textContent = body;
     if (r.ok) galQualSetup(it, body);   // ★ beta96 NAVTEX: the quality bar and the SNR strip beside the text
     if (r.ok && it.k === 'fctlm' && /\.csv$/i.test(it.f) && galShowTlm(it, body)) return;   // ★★ beta91 charts, not a CSV wall
+    if (r.ok && isMeshLog(it)) { galShowMesh(it, body); return; }   // ★★ b98 a readable list, not the raw lines
     if (r.ok) void galTranslateSetup(it, body);
   } catch { $('galText').textContent = 'Could not reach the server.'; }
 }

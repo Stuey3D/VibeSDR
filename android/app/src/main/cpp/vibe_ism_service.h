@@ -1066,14 +1066,19 @@ private:
                 const double tl = now();
                 std::vector<vibelora::Event> ev;
                 std::vector<vibelora::Fix> fx;
-                for (const auto& h : lh) mesh_.accept(h.m, tl, sink_ ? &ev : nullptr, sink_ ? &fx : nullptr);
-                if ((!ev.empty() || !fx.empty()) && sink_) {
+                std::vector<vibelora::PubText> pt;   // ★★ b98 public messages, for the gallery's hourly mesh log
+                for (const auto& h : lh) mesh_.accept(h.m, tl, sink_ ? &ev : nullptr, sink_ ? &fx : nullptr, sink_ ? &pt : nullptr);
+                if ((!ev.empty() || !fx.empty() || !pt.empty()) && sink_) {
                     auto s = sink_; lk.unlock();
                     for (const auto& e : ev) { Heard hd; hd.kind = e.kind; hd.name = e.name; hd.line = e.line; hd.freqHz = e.freqHz; s->heard(hd); }
                     // ★ V12: positioned mesh nodes — the gallery's "stations received" card (vibe_ism_gallery.h NodeCard)
                     for (const auto& f : fx) {
                         NodeFix n; n.net = f.net; n.type = f.type; n.name = f.name; n.node = f.node; n.lat = f.lat; n.lon = f.lon;
                         n.approx = f.approx; n.hops = f.hops; n.snr = f.snr; n.freqHz = f.freqHz; n.relays = f.relays; s->node(n);
+                    }
+                    for (const auto& p : pt) {
+                        MeshText x; x.net = p.net; x.channel = p.channel; x.from = p.from; x.node = p.node; x.text = p.text;
+                        x.hops = p.hops; x.route = p.route; x.snr = p.snr; x.level = p.level; x.freqHz = p.freqHz; s->meshText(x);
                     }
                     lk.lock();
                 }

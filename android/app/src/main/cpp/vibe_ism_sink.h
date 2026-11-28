@@ -44,6 +44,25 @@ struct NodeFix {
     std::string relays;   ///< ★ beta96 MeshCore: the relays its newest flood packet came through ("a3 9f 1c"), first first
 };
 
+/** ★★ b98 (Stuart 2026-11-28: "store these public messages in a time stamped list in the gallery split every hour"): one
+ *  PUBLIC-CHANNEL text message, the first time this process heard it (vibelora::MeshTable folds a flood's relayed copies
+ *  and a sender's retries, 10 minutes). Only what the list already shows as public reaches here — a broadcast on a
+ *  published channel (Meshtastic's default key, MeshCore's Public channel, MeshCom "*" or a
+ *  group, a FANET broadcast, a LoRa APRS bulletin). A direct message, or one on a private channel, never does: its text
+ *  is never decoded (vibelora::publicText is the one test). The gallery's hourly mesh log (vibe_mesh_gallery.h) keeps it. */
+struct MeshText {
+    std::string net;      ///< "meshcore" | "meshtastic" | "meshcom" | "fanet" | "loraaprs"
+    std::string channel;  ///< "Public", "LongFast", "#test", "all", "BLN1" … ("" = not said)
+    std::string from;     ///< the sender as decoded (MeshCore's name as written in the message, a node's long name, a callsign)
+    std::string node;     ///< the sender's id where the network carries one ("!a1b2c3d4", a key prefix, a callsign)
+    std::string text;     ///< the message, printable UTF-8 (≤ 240 bytes)
+    int hops = -1;        ///< hops travelled (-1 = not known)
+    std::string route;    ///< MeshCore: the relays it came through, first first ("a3 9f 1c"); MeshCom / APRS: the path
+    double snr = NAN;     ///< dB (LoRa's in-band SNR)
+    double level = NAN;   ///< the frame's level, dBFS (the receiver's own scale — not an RSSI in dBm)
+    double freqHz = 0;
+};
+
 /** ★ Called on the ISM decoder's OWN thread (never the DSP thread): heard() for each new reading, tick() about once a
  *  second, finish() once when the service stops (a band change, leaving ISM, a clean shutdown). */
 class Sink {
@@ -52,6 +71,8 @@ public:
     virtual void heard(const Heard& h) = 0;
     /** ★ V12: a mesh node with a position was heard (every packet, not only news — the card counts them). */
     virtual void node(const NodeFix&) {}
+    /** ★★ b98: a public mesh message, heard for the first time (see MeshText). */
+    virtual void meshText(const MeshText&) {}
     virtual void tick() {}
     virtual void finish() {}
 };

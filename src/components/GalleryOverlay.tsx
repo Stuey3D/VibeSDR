@@ -45,6 +45,10 @@ import { parseOutline, outlineOfItem, isOutlineItem, outlineKeyLabel, outlineKey
          outlineLabelSize, OUTLINE_INK, type Outline } from '../utils/lrptOutline';
 import { useLrptOutline } from '../services/lrptOutlineLive';   // ★ beta92 the DIGI MODES MAP row (the web's words)
 import SkyPlotView from './SkyPlotView';
+import MeshLogView from './MeshLogView';   // ★★ b98 the hourly mesh log, as a list
+import ModeIcon from './ModeIcon';
+import { isMeshLog, meshIsLive, meshLogTitle, meshNetIconId, meshNetOf } from '../utils/meshLog';
+import { modeIconFor } from '../utils/modeIcons';
 import { NavtexQualityRow, SnrStripText, SnrTimeline } from './NavtexQuality';
 import { SnrLogText } from './SnrChip';   // ★ beta96 the day logs' kept SNRs
 import { SNR_LOG_MODE } from '../utils/snrColour';   // ★★ beta96 NAVTEX decode quality + SNR
@@ -62,6 +66,8 @@ export interface GalleryItem extends NavtexQualityFields {   // ★ beta96 NAVTE
   ri?: string;
   /** ★ V12 METEOR LRPT: the pass's map outline item ("geo"), or why it has none ("gw") — lrptOutline.ts outlineOfItem. */
   geo?: string; gw?: string;
+  /** ★★ b98 an hourly mesh log (kind "meshlog", vibe_mesh_gallery.h): its network, messages kept, past the cap. */
+  mnet?: string; mn?: number; mx?: number;
 }
 const KINDS: { id: string; label: string }[] = [
   { id: '', label: 'ALL' }, { id: 'navtex', label: 'NAVTEX' }, { id: 'rtty', label: 'RTTY' },
@@ -74,6 +80,8 @@ const KINDS: { id: string; label: string }[] = [
   { id: 'psk', label: 'PSK' },
   // ★★ V12 2026-10-25: ISM — each band's day as a .txt of readings, and the day's summary card (vibe_ism_gallery.h)
   { id: 'ism', label: 'ISM' },
+  // ★★ b98 MESH: the mesh networks' public messages, one list per network per UTC hour (vibe_mesh_gallery.h, MeshLogView)
+  { id: 'meshlog', label: 'MESH' },
   // ★★ V12 2026-10-26: NDB — each day's heard log (a card) and its map (a picture) (vibe_ndb_gallery.h)
   { id: 'ndb', label: 'NDB' },
   // ★★ V12: AIS (ships) and APRS (stations) — each a day's log of messages and a summary card of who was heard (the web's chips)
@@ -319,7 +327,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   // ★ Whether to draw TRANSLATE for the item now open — worked out once its text is here.
   useEffect(() => {
     setTrPlan(null); setTrText(null); setShowTr(false); setTrBusy(false); setTrNote('');
-    if (!open || !textOk || !text || isImage(open)) return;
+    if (!open || !textOk || !text || isImage(open) || isMeshLog(open)) return;   // ★★ b98 a mesh log is a list (no TRANSLATE key)
     let dead = false;
     void planGalleryTranslate(text, open.k, open.title, translateTo).then((pl) => { if (!dead && pl) setTrPlan(pl); }).catch(() => {});
     return () => { dead = true; };
@@ -399,11 +407,16 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
           {open && (
             <View style={{ flex: 1 }}>
               <Text style={s.meta}>
-                {`${open.title} · ${galleryFreq(open.hz)}${open.m ? ` ${open.m.toUpperCase()}` : ''} · ${galleryWhen(open.t)} · `
+                {`${isMeshLog(open) ? meshLogTitle(open, Date.now() / 1000, true) : open.title} · ${galleryFreq(open.hz)}${open.m ? ` ${open.m.toUpperCase()}` : ''} · ${galleryWhen(open.t)} · `
                  + galleryOriginWords(open)
                  + (open.partial ? ' · PARTIAL' : '')}
               </Text>
-              {isTlmPass(open) && tlmPass ? (
+              {isMeshLog(open) && textOk ? (
+                <MeshLogView item={open} body={text} pt={pt}
+                             readItem={async (f) => { try { const r = await fetch(withReadAuth(`${b}/vibeserver/gallery/file/${encodeURIComponent(f)}`, readAuth), { cache: 'no-store' } as any); return r.ok ? await r.text() : null; } catch { return null; } }}
+                             listItems={async () => { const r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?kind=meshlog&limit=60`, readAuth), { cache: 'no-store' } as any);
+                                                      const j = r.ok ? await r.json() : null; return Array.isArray(j?.items) ? j.items : []; }} />
+              ) : isTlmPass(open) && tlmPass ? (
                 <ScrollView style={s.textBox} contentContainerStyle={scrollLane}>
                   <TlmCharts pass={tlmPass} live={false} across={tlmAcross}
                              ink={{ text: pt.ink.text, muted: pt.ink.textDim, line: pt.gold.readout, grid: pt.ink.divider }} />
@@ -626,9 +639,15 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                                               it.k === 'dsc' && typeof it.plat === 'number' && (it.lv === 0 || it.lv === 1) && { borderLeftWidth: 3, borderLeftColor: it.lv === 1 ? '#E8C547' : '#9fb3c8', paddingLeft: 6 }]}>
                       <Text style={s.freq}>{galleryFreq(it.hz)}</Text>
                       <View style={{ flex: 1 }}>
-                        <Text style={s.name}>{it.title || it.k.toUpperCase()}
-                          <Text style={s.tag}>{`  ${galleryOriginTag(it)}${it.partial ? ' · PARTIAL' : ''}`}</Text>
-                        </Text>
+                        {/* ★★ b98 an hourly mesh log: its network's glyph and its hour in THIS phone's time */}
+                        <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+                          {isMeshLog(it) && !!modeIconFor(meshNetIconId(meshNetOf(it))) && (
+                            <View style={{ marginTop: 2, marginRight: 5 }}><ModeIcon name={modeIconFor(meshNetIconId(meshNetOf(it)))!} size={14} color={pt.ink.text} /></View>
+                          )}
+                          <Text style={[s.name, { flexShrink: 1 }]}>{isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : it.title || it.k.toUpperCase()}
+                            <Text style={s.tag}>{`  ${galleryOriginTag(it)}${it.partial ? ' · PARTIAL' : ''}${isMeshLog(it) && meshIsLive(it, Date.now() / 1000) ? ' · THIS HOUR' : ''}`}</Text>
+                          </Text>
+                        </View>
                         {/* ★ only the parts an item has (an ISM day has no demodulator) — the web client's rule */}
                         <Text style={s.dim}>{[galleryWhen(it.t), (it.m || '').toUpperCase(), it.d, it.p, heardByText(it.ri, radios) || it.r, size(it.bytes),
                                               it.k === 'navtex' ? navtexSnrLine(snrOfItem(it)) : null].filter((x) => !!x).join(' · ')}</Text>
