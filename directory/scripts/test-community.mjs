@@ -313,5 +313,42 @@ console.log('== 4. furthest by fix source, units');
   ok(CM.MODE.mesh.colour === '#ff9f43', 'MeshCore’s colour is the map marker’s own orange (ism.ts MAP_COLOURS.meshcore), not a green');
 }
 
+// ── 5. Stuart 11-28: an aircraft with no track faces along its last two fixes of ONE source ("like UberSDR does for HFDL") ──
+console.log('== 5. facing from two fixes');
+{
+  const sandbox = {};
+  vm.runInNewContext(readFileSync(new URL('public/community-map.js', dir), 'utf8'), sandbox);
+  const CM = sandbox.CommunityMap;
+  const sv = { id: 'is', name: 'Iceland', lat: 64, lon: -22 };
+  const E = 0.5 / Math.cos(55.25 * Math.PI / 180);
+  const T = 1_800_000_000;
+  const hf = (k, lat, lon, now, age = 0, extra = []) => CM.merge([CM.itemsOf({ on: true, now, a: [[k, lat, lon, age, 37000, null, 470, 8, 'BAW1', '', '', '', 8].concat(extra)] }, sv)]);
+  const mem = new Map();
+  let it = hf('406D4D', 55.0, -20.0, T); CM.headingNote(mem, it, T);
+  ok(it[0].d.face === null && CM.acFacing(it[0]) === 0, 'one HFDL fix: the default orientation');
+  it = hf('406D4D', 55.5, -20.0 + E, T + 600); CM.headingNote(mem, it, T + 600);
+  ok(Math.abs(it[0].d.face - 45) < 1.5 && Math.abs(CM.acFacing(it[0]) - 45) < 1.5, `★★ two HFDL fixes NE of each other: faces ≈ 45° (${it[0].d.face && it[0].d.face.toFixed(1)})`);
+  it = hf('406D4D', 55.505, -20.0 + E - 0.005, T + 660); CM.headingNote(mem, it, T + 660);
+  ok(Math.abs(it[0].d.face - 45) < 1.5, `a fix 1 km on: the heading unchanged (${it[0].d.face && it[0].d.face.toFixed(1)})`);
+  const m2 = new Map();
+  CM.headingNote(m2, hf('406D4E', 51.0, 0, T), T); it = hf('406D4E', 51.009, 0, T + 60); CM.headingNote(m2, it, T + 60);
+  ok(it[0].d.face === null, 'two fixes 1 km apart: no derived heading');
+  CM.headingNote(m2, hf('406D4F', 50, 0, T), T); it = hf('406D4F', 51, 1, T + 31 * 60); CM.headingNote(m2, it, T + 31 * 60);
+  ok(it[0].d.face === null, 'the previous fix over 30 min old: no derived heading');
+  // a reported track wins
+  CM.headingNote(m2, hf('406D50', 50, 0, T), T);
+  it = CM.merge([CM.itemsOf({ on: true, now: T + 60, a: [['406D50', 50.5, 0.5, 0, 37000, 270, 470, 8, 'BAW2', '', '', '', 8, 0]] }, sv)]); CM.headingNote(m2, it, T + 60);
+  ok(CM.acFacing(it[0]) === 270 && it[0].d.face === null && !it[0].d.trkDerived, 'a reported track wins');
+  // the server's own derived heading (field 5 + field 13 = 1): taken as the facing, marked
+  it = CM.merge([CM.itemsOf({ on: true, now: T, a: [['406D51', 50, 0, 0, 37000, 135, 470, 8, 'BAW3', '', '', '', 8, 1]] }, sv)]); CM.headingNote(m2, it, T);
+  ok(CM.acFacing(it[0]) === 135 && it[0].d.trkDerived === true, 'the server’s derived heading (field 13 = 1) is the facing, marked derived');
+  // two sources never pair: an ADS-B fix then a VDL2 fix of the same hex
+  const m3 = new Map();
+  CM.headingNote(m3, CM.merge([CM.itemsOf({ on: true, now: T, a: [['406D52', 50, 0, 0, 1, null, 1, 4, 'X', '', '', '', 4]] }, sv)]), T);
+  it = CM.merge([CM.itemsOf({ on: true, now: T + 60, a: [['406D52', 50.5, 0.5, 0, 1, null, 1, 2, 'X', '', '', '', 2]] }, sv)]); CM.headingNote(m3, it, T + 60);
+  ok(it[0].d.face === null, 'a VDL2 fix then an ACARS fix: different sources, no derived heading');
+  ok(CM.derivedFace({ lat: 50, lon: 0, t: 0 }, { lat: 51, lon: 0, t: 60 }, 'adsb') === null, 'ADS-B never derives (it reports its track)');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

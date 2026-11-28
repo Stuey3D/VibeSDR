@@ -262,7 +262,7 @@ const acGlyph = (cls, colour, size) => (KIT && KIT.aircraftIconSvg ? KIT.aircraf
 /** The icon an item draws, and its rotation — the servers' own (kit), aircraft its class's glyph in its mode's colour. */
 function iconOf(it) {
   const m = CM.MODE[CM.primaryMode(it, F.off)];   // ★ the same rule as the pills' totals
-  if (it.kind === 'aircraft') { const c = acClass(it.d); return { ic: icon(acGlyph(c, m.colour)), rot: AC_NO_ROT.has(c) ? 0 : (it.d.trk || 0) }; }
+  if (it.kind === 'aircraft') { const c = acClass(it.d); return { ic: icon(acGlyph(c, m.colour)), rot: AC_NO_ROT.has(c) ? 0 : CM.acFacing(it) }; }
   if (!KIT) return { ic: icon(`<svg width="12" height="12" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="${m.colour}" stroke="#000"/></svg>`), rot: 0 };
   let h;
   if (it.kind === 'ship') h = KIT.aisIcon({ kind: it.d.vkind, family: it.d.family, sog: it.d.sog, cog: it.d.cog, mmsi: it.d.mmsi }).html;
@@ -467,6 +467,7 @@ let fitted = false;
 async function render() {
   const now = Math.floor(Date.now() / 1000);
   ITEMS = CM.merge([...DATA.values()].map((d) => d.items || []));
+  CM.headingNote(HEADINGS, ITEMS, now);   // ★★ 11-28 the way each datalink aircraft faces, from its own two fixes (older servers)
   CM.trackNote(TRACKS, ITEMS, now);   // ★ every aircraft's fixes since the page opened (bounded) — the track when no server has one
   PRESENT = CM.modesPresent(SERVERS, ITEMS);
   SHOWN = CM.filter(ITEMS, { groups: F.groups, modes: new Set(layersOn()), maxAge: F.maxAge, server: F.server, nav: F.nav }, now);
@@ -571,7 +572,9 @@ function cardOf(it, now) {
     // ★ filled when the card opens (lookRoute / openAircraft): where it is flying from and to, and the track drawn
     rows.push(`<div class="r"><span class="k">Route</span><span data-rt>looking up…</span></div><div class="src" data-rts></div>`);
     add('Reg', d.reg); add('Type', d.type);
-    if (d.alt !== null) add('Altitude', d.alt.toLocaleString('en-GB') + ' ft'); if (d.gs !== null) add('Speed', `${d.gs} kt${d.trk !== null ? ' · ' + d.trk + '°' : ''}`);
+    if (d.alt !== null) add('Altitude', d.alt.toLocaleString('en-GB') + ' ft'); if (d.gs !== null) add('Speed', `${d.gs} kt${d.trk !== null && !d.trkDerived ? ' · ' + d.trk + '°' : ''}`);
+    { const h = d.trk !== null && d.trkDerived ? d.trk : d.trk === null && d.face !== null && d.face !== undefined ? Math.round(d.face) : null;   // ★★ 11-28
+      if (h !== null) add('Heading', `${h}° (from its last two positions)`); }
     add('Position', `${it.modes.map((m) => CM.MODE[m].label).join(', ')}${d.adsc ? ' (ADS-C)' : ''}, ${CM.ago(now - it.t)} ago`);
     rows.push(`<div class="r"><span class="k">Track</span><span data-trk>looking…</span></div>`); }
   else if (it.kind === 'ship') { add('MMSI', d.mmsi); add('Call', d.call); add('Type', d.family); if (d.sog !== null) add('Speed', `${d.sog} kn${d.cog !== null ? ' · ' + Math.round(d.cog) + '°' : ''}`); add('Heard', CM.ago(now - it.t) + ' ago'); }
@@ -614,6 +617,7 @@ function showCard(key, ll) {
 /* ══ AN AIRCRAFT's ROUTE AND TRACK — looked up only when its card opens (community-map.js ROUTE: why, where from, the limits).
  *  ★★★ Never through the directory's Worker: the server's own tunnel, and adsbdb.com, straight from this browser. ══ */
 const TRACKS = new Map();   // item key → [[lat, lon, t]] — the fixes this page has seen (CM.trackNote)
+const HEADINGS = new Map();   // ★★ 11-28 item key → its newest fix per mode and the face derived from them (CM.headingNote)
 let OPEN = null;            // the aircraft card open: { key, popup, pts, src, who, colour, gs, serverPts }
 /** A GET with a timeout: { status, j } (status 0 = no answer). */
 async function getJson(url, ms) {

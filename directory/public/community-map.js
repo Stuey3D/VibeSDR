@@ -97,7 +97,9 @@
       const k = str(r[0], 32), t = now - Math.max(0, num(r[3]) || 0), fs = fixSrcOf(mask, num(r[12]));
       out.push({ key: 'a:' + k, kind: 'aircraft', modes, lat, lon, t, title: str(r[8], 10) || str(r[9], 10) || k,
         fix: fs ? { [fs]: [{ sid: sv.id, lat, lon, t }] } : {},   // ★★ 11-28 the position, under the ONE source that gave it
-        d: Object.assign({ icao: /^[0-9A-F]{6}$/.test(k) ? k : '', alt: num(r[4]), trk: num(r[5]), gs: num(r[6]), flight: str(r[8], 10), reg: str(r[9], 10), type: str(r[10], 8), adsc: !!(mask & 16) },
+        d: Object.assign({ icao: /^[0-9A-F]{6}$/.test(k) ? k : '', alt: num(r[4]), trk: num(r[5]), gs: num(r[6]),
+                           trkDerived: r[13] === 1 && num(r[5]) !== null,   // ★★ 11-28 field 13: the server DERIVED it from two fixes
+                           flight: str(r[8], 10), reg: str(r[9], 10), type: str(r[10], 8), adsc: !!(mask & 16) },
                          whatOf(r[11])),
         heard: [seen(t)] });
     }
@@ -609,6 +611,47 @@
     }
     return tracks;
   }
+  /* ★★ 11-28 FACING ITS WAY FROM TWO FIXES (Stuart: "with HFDL, UberSDR shows the planes pointing the correct direction
+   *  when they have provided a couple of messages" — VDL2, ACARS and ADS-C too). The server derives it (field 5 with field
+   *  13 = 1, vibe_aircraft_share.h derivedTrack); for an OLDER server this page applies the same rule to the fixes it has
+   *  seen: per aircraft and per MODE (its own fixes only — it.fix), the initial bearing from the previous fix to the newest,
+   *  at least DERIVE_MIN_KM apart, the previous no more than DERIVE_MAX_GAP_SEC older; a hop too short keeps the face it
+   *  had. A reported track always wins. It turns the icon only (it.d.face) — this page never moves an aircraft on it. */
+  const DERIVE_MIN_KM = 2, DERIVE_MAX_GAP_SEC = 1800;
+  /** prev / next {lat, lon, t (s)} of ONE mode → degrees, or null. ADS-B reports its track: never derived. */
+  function derivedFace(prev, next, mode) {
+    if (!prev || !next || mode === 'adsb' || !(next.t > prev.t) || next.t - prev.t > DERIVE_MAX_GAP_SEC) return null;
+    if (gcNm(prev.lat, prev.lon, next.lat, next.lon) * 1.852 < DERIVE_MIN_KM) return null;
+    const r = Math.PI / 180, p1 = prev.lat * r, p2 = next.lat * r, dl = (next.lon - prev.lon) * r;
+    const b = Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)) / r;
+    return (b + 360) % 360;
+  }
+  /** Every aircraft item just merged: its newest fix per mode noted in `mem` (Map key → {mode → {lat, lon, t, face}},
+   *  bounded as the tracks are), and `it.d.face` set from the mode whose fix it is drawn at — when no track came. */
+  function headingNote(mem, items, now) {
+    for (const it of items) {
+      if (it.kind !== 'aircraft' || !it.fix) continue;
+      let m = mem.get(it.key);
+      if (!m) { m = {}; mem.set(it.key, m); }
+      for (const mode in it.fix) {
+        const f = it.fix[mode].reduce((a, b) => (b.t > a.t ? b : a));
+        const p = m[mode];
+        if (p && f.t <= p.t) continue;
+        let face = derivedFace(p, f, mode);
+        if (face === null && p && p.face !== null && f.t - p.t <= DERIVE_MAX_GAP_SEC && gcNm(p.lat, p.lon, f.lat, f.lon) * 1.852 < DERIVE_MIN_KM) face = p.face;
+        m[mode] = { lat: f.lat, lon: f.lon, t: f.t, face };
+      }
+      m._t = it.t;
+      if (it.d.trk !== null && it.d.trk !== undefined) { it.d.face = null; continue; }   // ★ a reported (or the server's derived) track wins
+      const drawn = Object.keys(it.fix).find((mode) => it.fix[mode].some((f) => f.lat === it.lat && f.lon === it.lon));
+      it.d.face = drawn && m[drawn] ? m[drawn].face : null;
+    }
+    for (const [k, m] of mem) if (!(m._t >= now - TRACK_KEEP_SEC)) mem.delete(k);
+    if (mem.size > TRACK_AIRCRAFT_MAX) for (const [k] of [...mem].sort((a, b) => a[1]._t - b[1]._t).slice(0, mem.size - TRACK_AIRCRAFT_MAX)) mem.delete(k);
+    return mem;
+  }
+  /** The way an aircraft's icon points: its track (reported, or the server's derived), else the face from its two fixes, else 0. */
+  const acFacing = (it) => (it.d && it.d.trk !== null && it.d.trk !== undefined ? it.d.trk : it.d && it.d.face !== null && it.d.face !== undefined ? it.d.face : 0);
   /** ★ A track → GeoJSON lines: the flown runs SOLID, every gap DASHED (gap: 1). `pts` [[lat, lon, t|null]]. A gap is over
    *  TRACK_GAP_SEC between fixes; a server trail carries no times, so there a step longer than TRACK_GAP_SEC flown at the
    *  aircraft's speed (`gsKt`, else 450 kt) is one — its points are 0.3 NM apart while it is heard. */
@@ -705,7 +748,7 @@
                 itemsOf, merge, mergeRadios, fixSrcOf, fixJoin, nearestRx, furthest, distWords, modeCounts, primaryMode, shipsCombined, serverLayers, targets, askFor, textSource, filter, modesPresent, navtexFacets, perServer, listenUrl, dataBase, dataUrl, textUrl, stateOf,
                 dueLayers, noteResult, sectionsOf, ago, fade, esc, modeTip, ADDRESS_OK, SEA, seaSeverity, seaForecasts, seaShown, seaAttribution,
                 ROUTE, SERVER_AC_SEC, TRAIL_FETCH_MAX, TRAIL_CACHE_SEC, TRACK_MAX, TRACK_KEEP_SEC, TRACK_GAP_SEC, TRACK_AIRCRAFT_MAX,
-                callsignOf, parseAdsbdb, serverRoute, routeJudge, routeLine, airportWords, gcNm, trackNote, trackLines, parseTrail, trailUrls, aircraftTableUrl, tableRow };
+                callsignOf, parseAdsbdb, serverRoute, routeJudge, routeLine, airportWords, gcNm, trackNote, derivedFace, headingNote, acFacing, DERIVE_MIN_KM, DERIVE_MAX_GAP_SEC, trackLines, parseTrail, trailUrls, aircraftTableUrl, tableRow };
   root.CommunityMap = api;
   if (typeof module === 'object' && module && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

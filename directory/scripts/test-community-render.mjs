@@ -189,6 +189,22 @@ try {
       o[k] = { cls, glyph: !!ft && rev.get(ft.properties.ic) === KIT.aircraftIconSvg(cls, col, 34, 0), rot: ft && ft.properties.rot, type: it.d.type, wtc: it.d.wtc || '' }; }
     return o; })()`);
   ok(acs && acs['a:4CA000'].cls === 'heavy' && acs['a:4CA000'].type === 'B77W' && acs['a:4CA000'].wtc === 'H', `★★ BAW696 (B77W, wake H — a beta96 server's field 11) draws the HEAVY glyph; the XCover's newer row with no type did not blank it (${JSON.stringify(acs && acs['a:4CA000'])})`);
+  // ★★ 11-28 FACING FROM TWO FIXES (Stuart: "with HFDL, UberSDR shows the planes pointing the correct direction"): a
+  //    synthetic receiver's HFDL aircraft with no track, answered twice (NE), is DRAWN turned ≈ 45°; the server's own
+  //    derived heading (field 13 = 1) is drawn as sent; nothing derived from one fix
+  const face = await js(`(async () => { const now = Math.floor(Date.now() / 1000), E = 0.5 / Math.cos(55.25 * Math.PI / 180);
+    const put = (a) => { const items = CM.itemsOf({ on: true, now, a }, { id: 'synh', name: 'Synthetic HF', rid: '' }); DATA.set('synh', { radios: new Map([['', { sections: { a }, items }]]), items }); render(); };
+    const rot = (k) => { const f = gl.getSource('cm-d-aircraft').serialize().data.features.find((x) => x.properties.id === k); return f ? f.properties.rot : null; };
+    put([['A0F001', 55.0, -20.0, 600, 37000, null, 470, 8, 'HFD1', '', '', '', 8], ['A0F002', 54.0, -25.0, 0, 37000, 135, 470, 8, 'HFD2', '', '', '', 8, 1]]);
+    await new Promise((r) => setTimeout(r, 400));
+    const one = rot('a:A0F001');
+    put([['A0F001', 55.5, -20.0 + E, 0, 37000, null, 470, 8, 'HFD1', '', '', '', 8], ['A0F002', 54.0, -25.0, 0, 37000, 135, 470, 8, 'HFD2', '', '', '', 8, 1]]);
+    await new Promise((r) => setTimeout(r, 400));
+    const two = rot('a:A0F001'), srv = rot('a:A0F002');
+    DATA.delete('synh'); HEADINGS.delete('a:A0F001'); HEADINGS.delete('a:A0F002'); render();
+    return { one, two, srv }; })()`);
+  ok(face && face.one === 0 && Math.abs(face.two - 45) < 1.5 && face.srv === 135,
+     `★★ an HFDL aircraft with no track: one fix drawn at 0°, two fixes NE drawn ≈ 45°; the server's derived 135° drawn as sent (${JSON.stringify(face)})`);
   ok(acs && acs['a:4CA001'].cls === 'heli', `★★ an EC35 (description letter H) draws the HELICOPTER (${JSON.stringify(acs && acs['a:4CA001'])})`);
   ok(acs && acs['a:4CA002'].cls === 'jet', `nothing known: the jet (${JSON.stringify(acs && acs['a:4CA002'])})`);
   ok(acs && acs['a:A1B2C3'].cls === 'heavy', `★ an older server's row (no field 11): its type alone, B77W → heavy (${JSON.stringify(acs && acs['a:A1B2C3'])})`);
