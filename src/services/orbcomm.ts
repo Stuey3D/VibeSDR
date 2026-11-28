@@ -291,6 +291,9 @@ export function orbSatLines(b: OrbSat, clockOff?: number, heldSecs?: number, gue
 }
 /** A packet's line in the list: "08:41:03 · FM114 · position 51.20N 0.40W, …" — a subscriber message ALWAYS reads
  *  "Subscriber message — not decoded" (its part, if the server said it); its bytes are shown apart (orbPktHex). */
+/** ★★★ beta98 a packet's stable key in the RECENT PACKETS box (its time, carrier and bytes) — what keeps the reader's place
+ *  as new packets arrive above it (web liveRepaint, app maintainVisibleContentPosition). */
+export function orbPktKey(p: OrbPkt): string { return `${p.t}|${Math.round(p.rf)}|${p.hex}`; }
 export function orbPktLine(p: OrbPkt): string {
   const d = new Date(p.t * 1000);
   const p2 = (x: number) => String(x).padStart(2, '0');

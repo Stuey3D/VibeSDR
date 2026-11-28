@@ -33,6 +33,7 @@ import DecoderImageCanvas, { type DecoderImageHandle } from './DecoderImageCanva
 import { useLrptOutline, nextLrptPickNow } from '../services/lrptOutlineLive';   // ★ V12 METEOR LRPT's MAP OUTLINE switch (+ beta96 the channel key)
 import { outlineKeyLabel, outlineKeyA11y } from '../utils/lrptOutline';
 import TlmCharts from './TlmCharts';
+import { LIVE_ROW_H, lineKeys } from '../utils/liveList';   // ★★★ beta98 the live lists' fixed boxes
 import ConstellationCard from './ConstellationCard';   // ★★ beta98
 import { constellationFor } from '../services/constellation';
 import { tlmLivePass, tlmLoadPasses, type TlmPass } from '../utils/tlmCharts';
@@ -43,7 +44,7 @@ import { passHistoryKinds, passLiveNow, passPreviewPress, passPreviewRow, passKe
          PASS_GRADE_CSS, PASS_LIVE_NOW, PASS_PREVIEW_HINT, PASS_PREVIEW_STOP, PASS_START_DELAY_MS, PASS_VERDICT_ROWS, type PassPreviewRow, type PassTrack, type SkyHistory } from '../services/satPreview';
 import { addKeyListener } from '../utils/hardwareKeys';
 import { SnrChip } from './SnrChip';   // ★ beta96 the colour-coded SNR per packet
-import { ORB_CARRIER_CHOICES, ORB_CAVEAT, orbCarriersLabel, orbCountsText, orbFollowText, orbHeadText, orbNoteText, orbPktHex, orbPktLine, orbSatLines, orbShownSats,
+import { ORB_CARRIER_CHOICES, ORB_CAVEAT, orbCarriersLabel, orbCountsText, orbFollowText, orbHeadText, orbNoteText, orbPktHex, orbPktKey, orbPktLine, orbSatLines, orbShownSats,
          type OrbFollow, type OrbView } from '../services/orbcomm';
 import { ORB_NO_TUNE, ORB_GUESS_COLOUR, orbRowGuess, type OrbLabelPlan } from '../utils/orbcommView';
 // ★★★ beta94 THE TRANSPONDER FINDER — one set of words and rules with the web page (services/xpdr.ts)
@@ -189,6 +190,21 @@ export interface SatellitePanelProps {
    *  user (CLEAR offered). Kept on this phone, never published (services/localPlace.ts). */
   place?: SatPlaceProps;
 }
+/* ★★★ beta98 A LIVE LIST NEVER MOVES THE PANEL (Stuart 11-28, ORBCOMM on the XCover, Mac app: scrolling down to the pass
+ *  list, RECENT PACKETS grew a few rows a second above it and the panel "bounced about" under his finger). Every list that
+ *  updates while the panel is open sits in a box of FIXED height with its own scroll — its growth never changes the panel's
+ *  height — and keeps the reader's place (maintainVisibleContentPosition: scrolled down, the row being read stays put as rows
+ *  arrive above it; within a few px of the top, new rows show). Rows carry STABLE keys (the packet, not its index). */
+export function LiveBox({ rows, children, testID }: { rows: number; children: React.ReactNode; testID?: string }) {
+  return (
+    <ScrollView style={{ height: rows * LIVE_ROW_H + 4, flexGrow: 0 }} nestedScrollEnabled testID={testID}
+                maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 6 }}
+                showsVerticalScrollIndicator>
+      {children}
+    </ScrollView>
+  );
+}
+
 export interface SatPlaceProps {
   need: boolean;
   line: string;
@@ -638,8 +654,8 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                   {!!stateLine && (sw
                     ? <Pressable onPress={() => setView('A')} accessibilityRole="button" accessibilityState={{ selected: shown === 'A' }}
                                  accessibilityLabel={`${stateLine}. Show VFO A's decoder in the box`} style={[s.ln, shown === 'A' && s.lnOn]}>
-                        <Text style={[s.detail, s.lnTxt, shown === 'A' && s.lnTxtOn]}>{stateLine}</Text></Pressable>
-                    : <Text style={s.detail}>{stateLine}</Text>)}
+                        <Text style={[s.detail, s.lnTxt, shown === 'A' && s.lnTxtOn, s.state2]} numberOfLines={2}>{stateLine}</Text></Pressable>
+                    : <Text style={[s.detail, s.state2]} numberOfLines={2}>{stateLine}</Text>)}
                   {/* ★★★ beta92 B's line (tappable only while the switch exists) and the OPEN IN VFO B key(s) */}
                   {!!vb && (sw
                     ? <Pressable onPress={() => setView('B')} accessibilityRole="button" accessibilityState={{ selected: shown === 'B' }}
@@ -691,16 +707,16 @@ export default function SatellitePanel(p: SatellitePanelProps) {
               {/* ★★ 1.3 the telemetry, as values with units (a channel with no published calibration says "raw") */}
               {/* ★ beta92 a CW beacon on A: its decoded text, as CW shows it elsewhere */}
               {confirmed && showA && p.picked?.decoder === 'cw' && (
-                <View style={s.pk}><Text style={s.mono} selectable>{satCwTail(p.cwText ?? '') || 'no characters yet'}</Text></View>
+                <View style={s.pk}><LiveBox rows={4}><Text style={s.mono} selectable>{satCwTail(p.cwText ?? '') || 'no characters yet'}</Text></LiveBox></View>
               )}
               {/* ★★ beta92 a skimmed beacon: the signals in its 24 kHz, nearest the prediction first, each with its offset */}
               {confirmed && showA && p.picked?.decoder === 'cwskim' && (
-                <View style={s.pk}><Text style={s.mono} selectable>{satBeaconText(p.beacon) || SAT_BEACON_EMPTY}</Text></View>
+                <View style={s.pk}><LiveBox rows={6}><Text style={s.mono} selectable>{satBeaconText(p.beacon) || SAT_BEACON_EMPTY}</Text></LiveBox></View>
               )}
               {confirmed && showA && tlmDec && (
                 <View style={s.pk}>
                   <View style={s.nameRow}>
-                    <Text style={[s.mono, { flexShrink: 1 }]}>{satTelemetryHead(p.telemetry ?? null)}</Text>
+                    <Text style={[s.mono, { flexShrink: 1 }]} numberOfLines={1}>{satTelemetryHead(p.telemetry ?? null)}</Text>
                     <View style={s.keys}>
                       {/* ★★ beta91 CHARTS: this pass and the last passes, a small chart a channel (TlmCharts) */}
                       <DecoderKey label="CHARTS" active={tlmCharts} onPress={() => { setTlmCharts((v) => !v); setTlmRaw(false); }}
@@ -714,10 +730,10 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                   : <>
                     {/* ★★ beta94 a board whose data-valid flag is off: said, not shown as zeros */}
                     {!!satTelemetryAbsentText(p.telemetry ?? null) && <Text style={s.detailNp}>{satTelemetryAbsentText(p.telemetry ?? null)}</Text>}
-                    {!!p.telemetry?.values.length && <View style={s.tlmGrid}>
-                      {p.telemetry.values.map((v, i) => <Text key={i} style={[s.mono, s.tlmCell]} numberOfLines={1}
+                    {!!p.telemetry?.values.length && <LiveBox rows={7}><View style={s.tlmGrid}>
+                      {p.telemetry.values.map((v, i) => <Text key={v.name || i} style={[s.mono, s.tlmCell]} numberOfLines={1}
                         accessibilityLabel={v.note ? `${satTelemetryLine(v)}: ${v.note}` : undefined}>{satTelemetryLine(v)}</Text>)}
-                    </View>}
+                    </View></LiveBox>}
                   </>}
                 </View>
               )}
@@ -743,11 +759,13 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                                         accessibilityLabel={XPDR_SKIM_TITLE} />
                           </View>
                         )}
-                        <Text style={[s.detailNp, { flexShrink: 1 }]}>{xpdrSkimLine(p.xpdr.skim)}</Text>
+                        <Text style={[s.detailNp, { flexShrink: 1 }]} numberOfLines={1}>{xpdrSkimLine(p.xpdr.skim)}</Text>
                       </View>
-                      {p.xpdr.skim.heard.slice(0, 8).map((hd, i) => (
-                        <Text key={`${hd.t}-${hd.call}-${i}`} style={[s.mono, hd.late && s.orbHeld]} numberOfLines={1}>{xpdrHeardText(hd)}</Text>
-                      ))}
+                      <LiveBox rows={6} testID="satXpdrHeard">
+                        {p.xpdr.skim.heard.slice(0, 8).map((hd) => (
+                          <Text key={`${hd.t}-${hd.call}-${xpdrHeardText(hd)}`} style={[s.mono, hd.late && s.orbHeld]} numberOfLines={1}>{xpdrHeardText(hd)}</Text>
+                        ))}
+                      </LiveBox>
                     </View>
                   )}
                   {(p.xpdr?.rows ?? []).some((r) => r.kind === 'cw' && !!r.text) && (
@@ -757,6 +775,7 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                                   accessibilityLabel={cwPlain ? 'Show the CW as sent' : 'Explain the CW in plain English (press again for the CW as sent)'} />
                     </View>
                   )}
+                  <LiveBox rows={11} testID="satXpdrRows">
                   {xpdrRowsSorted(p.xpdr?.rows ?? []).slice(0, 16).map((r) => {
                     const following = p.xpdr?.follow?.id === r.id;
                     return (
@@ -777,6 +796,7 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                     );
                   })}
                   {!(p.xpdr?.rows.length) && <Text style={s.detailNp}>no signals found yet</Text>}
+                  </LiveBox>
                 </View>
               )}
               {/* ★★ 2026-11-24 ORBCOMM: the birds, their housekeeping, the carriers' manual fallback, the sky plot and the
@@ -792,8 +812,10 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                   </View>
                   <Text style={[s.detailNp, s.caveat]}>{ORB_NO_TUNE}</Text>
                   <Text style={[s.detailNp, s.caveat]}>{ORB_CAVEAT}</Text>
-                  {!!orbNoteText(orbStatus) && <Text style={s.detailNp}>{orbNoteText(orbStatus)}</Text>}
-                  {!!orbCountsText(orbStatus?.counts) && <Text style={s.detailNp}>{`Packets: ${orbCountsText(orbStatus?.counts)}`}</Text>}
+                  {/* ★★★ beta98 always one line each (never appear / go, never wrap) */}
+                  <Text style={s.detailNp} numberOfLines={1}>{orbNoteText(orbStatus) || ' '}</Text>
+                  <Text style={s.detailNp} numberOfLines={1}>{orbCountsText(orbStatus?.counts) ? `Packets: ${orbCountsText(orbStatus?.counts)}` : ' '}</Text>
+                  <LiveBox rows={9} testID="satOrbBirds">
                   {/* ★★ the birds listed now, then the held ones dimmed with their age (a carrier drop no longer blanks one) */}
                   {orbShownSats(p.orbcomm).map(({ sat: b, heldSecs }) => {
                     const guess = !b.norad && heldSecs == null ? orbRowGuess(p.orbPlan, b.carrier) : '';   // ★★ b97 amber, as the label
@@ -805,6 +827,7 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                     </View>
                     );
                   })}
+                  </LiveBox>
                   {/* ★ the manual fallback under AUTO: how many carriers the decoder follows at most (AUTO = the server's 4) */}
                   {!!p.onOrbMax && (
                     <View style={s.leadRowNp}>
@@ -825,8 +848,9 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                     </View>
                   )}
                   <Text style={[s.detailNp, s.orbHead]}>RECENT PACKETS</Text>
-                  {p.orbcomm?.pkts.length ? p.orbcomm.pkts.slice(0, 20).map((k, i) => (
-                    <View key={`${k.t}.${i}`}>
+                  <LiveBox rows={8} testID="satOrbPackets">
+                  {p.orbcomm?.pkts.length ? p.orbcomm.pkts.map((k) => (
+                    <View key={orbPktKey(k)}>
                       {/* ★ beta96 the packet's SNR (Es/N0), colour-coded by its margin over ORBCOMM's threshold */}
                       <View style={s.orbPktRow}>
                         <Text style={[s.mono, s.orbPktTxt]} numberOfLines={2}>{orbPktLine(k)}</Text>
@@ -835,12 +859,15 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                       {k.raw && !!orbPktHex(k) && <Text style={[s.mono, s.hex]} selectable>{orbPktHex(k)}</Text>}
                     </View>
                   )) : <Text style={s.detailNp}>no packets yet</Text>}
+                  </LiveBox>
                 </View>
               )}
               {confirmed && showA && use === 'packet' && !tlmDec && !orbDec && satDecView(p.picked?.decoder) !== 'text' && (
                 <View style={s.pk}>
-                  {p.packets.length ? p.packets.slice(0, 12).map((l, i) => <Text key={i} style={s.mono} numberOfLines={2}>{l}</Text>)
+                  <LiveBox rows={8} testID="satPackets">
+                  {p.packets.length ? ((ls) => { const ks = lineKeys(ls); return ls.map((l, i) => <Text key={ks[i]} style={s.mono} numberOfLines={2}>{l}</Text>); })(p.packets.slice(0, 12))
                     : <Text style={s.detail}>no packets yet</Text>}
+                  </LiveBox>
                 </View>
               )}
               {/* ★★★ beta92 B's decoder area — only while B's line is the one shown. B's picture canvas is mounted from the
@@ -853,13 +880,15 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                 </View>
               )}
               {(bView === 'text' || bView === 'telemetry' || bView === 'orbcomm') && (
-                <View style={s.pk}><Text style={s.mono} selectable>{vb?.decoder === 'cwskim' ? satBeaconText(p.bBeacon) || SAT_BEACON_EMPTY
-                  : satCwTail(p.bText ?? '', bView === 'telemetry' ? 6 : 4) || (bView === 'text' ? 'no characters yet' : 'no frames yet')}</Text></View>
+                <View style={s.pk}><LiveBox rows={6}><Text style={s.mono} selectable>{vb?.decoder === 'cwskim' ? satBeaconText(p.bBeacon) || SAT_BEACON_EMPTY
+                  : satCwTail(p.bText ?? '', bView === 'telemetry' ? 6 : 4) || (bView === 'text' ? 'no characters yet' : 'no frames yet')}</Text></LiveBox></View>
               )}
               {bView === 'packet' && (
                 <View style={s.pk}>
-                  {p.bPackets?.length ? p.bPackets.slice(0, 12).map((l, i) => <Text key={i} style={s.mono} numberOfLines={2}>{l}</Text>)
+                  <LiveBox rows={8}>
+                  {p.bPackets?.length ? ((ls) => { const ks = lineKeys(ls); return ls.map((l, i) => <Text key={ks[i]} style={s.mono} numberOfLines={2}>{l}</Text>); })(p.bPackets.slice(0, 12))
                     : <Text style={s.detail}>no packets yet</Text>}
+                  </LiveBox>
                 </View>
               )}
             </View>
@@ -1048,6 +1077,7 @@ const makeStyles = (T: DecoderTokens) => StyleSheet.create({
   globeSide: { flexShrink: 0 },                         // ★★ beta96 beside the words: its own width, never over them
   globeUnder:{ alignSelf: 'center' },                   // ★★ beta96 too narrow for both: under the words
   mono:    { fontFamily: F, fontSize: 11, lineHeight: 15, color: T.value },
+  state2:  { minHeight: 2 * 15 },   // ★★★ beta98 the decoder's line: always two lines high, never more (numberOfLines 2)
   sumRow:  { paddingHorizontal: 10, paddingVertical: 8, minHeight: 36, justifyContent: 'center' },
   // ★★ beta94 SHOW — the drop-down above the rows
   show:    { marginHorizontal: 8, marginBottom: 4, borderRadius: 6, borderWidth: StyleSheet.hairlineWidth, borderColor: T.muted },

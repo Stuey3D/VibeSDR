@@ -31,7 +31,11 @@ export const CONST_CSS = `
 #satPanel .sat-cst .cst-l .s1 i{background:var(--amber)}
 #satPanel .sat-cst .cst-l .s2 i{background:#5fd38a;box-shadow:0 0 4px #5fd38a}
 #satPanel .sat-cst canvas.cst-sp{width:100%;height:28px;display:block;margin:2px 0}
-#satPanel .sat-cst .cst-t{color:var(--text-dim);overflow-wrap:anywhere}
+#satPanel .sat-cst .cst-t{color:var(--text-dim)}
+/* ★★★ beta98 the readouts never change the card's height (Stuart 11-28: a live panel must not bounce under the finger):
+   each line is one line (ellipsis), always there (empty = an empty line), the lights row a fixed height */
+#satPanel .sat-cst .cst-r > div{min-height:1.35em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#satPanel .sat-cst .cst-r > .cst-l{white-space:normal;min-height:2.9em;align-content:flex-start}
 #satPanel .sat-cst .cst-help{font-size:12px;color:var(--text-dim);margin-top:4px}
 #satPanel .sat-cst .cst-help[hidden]{display:none}
 /* ★ a phone: still side by side, smaller — the card must never push the decoder's own picture out of the box */
@@ -161,8 +165,9 @@ export class ConstellationCard {
     this.lights.innerHTML = lights;
     this.snr.textContent = constSnrText(h);
     this.mode.textContent = constModeText(h);
-    const code = constCodeText(h); this.code.textContent = code; this.code.hidden = !code;
+    const code = constCodeText(h); this.code.textContent = code;   // ★★★ beta98 never hidden: an empty line keeps the height
     this.frames.textContent = constFramesText(h);
+    for (const e of [this.snr, this.mode, this.code, this.frames]) e.title = e.textContent || '';   // ★ the whole line, where a narrow card cut it
     this.verdictEl.textContent = constVerdict(h);
   }
 }

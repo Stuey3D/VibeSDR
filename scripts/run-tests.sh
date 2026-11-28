@@ -1140,6 +1140,11 @@ if npx tsx scripts/test_lrpt_outline.ts; then pass=$((pass+1)); else fail=$((fai
 #    clusters vs a smear, the lights by the server's names, the words, the plan, the pass record, hostile input refused.
 # ★★★ beta98 SATELLITES IS THE ONE-STOP SHOP (src/services/satDecoders.ts): no decoder menu lists a satellite decoder (web, app,
 #     handheld), a shared room's one is never followed into a decoder box, an old key opens SATELLITES.
+# ★★★ beta98 A LIVE LIST NEVER MOVES THE SATELLITES PANEL (Stuart 11-28, ORBCOMM packets made it "bounce about"): the app's
+#     LiveBox boxes, stable keys and one-line readouts; and the web's, measured in a real browser at 5 packets a second.
+if npx tsx scripts/test_sat_scroll_app.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+node --max-old-space-size=512 scripts/test-web-sat-scroll.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if npx tsx scripts/test_sat_decoders.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if npx tsx scripts/test_constellation_app.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 2026-11-24 ORBCOMM + THE SKY PLOT, the clients' half (src/services/orbcomm.ts, src/utils/skyPlot.ts): orbcomm_status /

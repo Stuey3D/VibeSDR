@@ -70,9 +70,9 @@ export default function ConstellationCard({ visible, onWant, big }: Constellatio
         <View style={st.body}>
           <Scatter frame={frame} persist={persist} size={S} />
           <View style={st.words}>
-            {!!h && (
+            {(
               <View style={st.lights}>
-                {h.lights.map((l) => (
+                {(h?.lights ?? []).map((l) => (
                   <View key={l.name} style={[st.light, { borderColor: tk.axis }]}
                         accessibilityLabel={`${l.name}: ${l.state === 2 ? 'locked' : l.state === 1 ? 'part of the way' : 'not yet'}`}>
                     <View style={[st.dot, { backgroundColor: l.state === 2 ? tk.good : l.state === 1 ? tk.warn : tk.axis }]} />
@@ -81,11 +81,12 @@ export default function ConstellationCard({ visible, onWant, big }: Constellatio
                 ))}
               </View>
             )}
-            {!!h && <Text style={[st.line, { color: tk.value }]}>{constSnrText(h)}</Text>}
+            {/* ★★★ beta98 every line always there and one line long: a live readout never changes the panel's height */}
+            <Text style={[st.line, { color: tk.value }]} numberOfLines={1}>{h ? constSnrText(h) : ' '}</Text>
             <Spark hist={hist} need={h?.need ?? null} width={width < 420 ? 140 : 170} />
-            {!!h && !!constModeText(h) && <Text style={[st.line, { color: tk.muted }]}>{constModeText(h)}</Text>}
-            {!!h && !!constCodeText(h) && <Text style={[st.line, { color: tk.muted }]}>{constCodeText(h)}</Text>}
-            {!!h && <Text style={[st.line, { color: tk.muted }]}>{constFramesText(h)}</Text>}
+            <Text style={[st.line, { color: tk.muted }]} numberOfLines={1}>{(h && constModeText(h)) || ' '}</Text>
+            <Text style={[st.line, { color: tk.muted }]} numberOfLines={1}>{(h && constCodeText(h)) || ' '}</Text>
+            <Text style={[st.line, { color: tk.muted }]} numberOfLines={1}>{h ? constFramesText(h) : ' '}</Text>
           </View>
         </View>
       )}
@@ -157,7 +158,7 @@ const st = StyleSheet.create({
   verdict: { flex: 1, fontFamily: DECODER_FONT, fontSize: 12 },
   body: { flexDirection: 'row', gap: 10, marginTop: 4, alignItems: 'flex-start' },
   words: { flex: 1, minWidth: 0 },
-  lights: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginBottom: 3 },
+  lights: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginBottom: 3, minHeight: 40 },   // ★ room for two rows always
   light: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: StyleSheet.hairlineWidth, borderRadius: 5, paddingHorizontal: 5, paddingVertical: 1 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   lightText: { fontFamily: DECODER_FONT, fontSize: 10, letterSpacing: 0.5 },

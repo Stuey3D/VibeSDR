@@ -41,7 +41,7 @@ import {
   satPickTlm,   // ★★★ beta94 a finder that decodes the telemetry too
 } from '../../../src/services/satellites';
 // ★★ 2026-11-24 ORBCOMM + the sky plot — the app's words and dome (src/services/orbcomm.ts, src/utils/skyPlot.ts)
-import { ORB_CARRIER_CHOICES, ORB_CAVEAT, orbCarriersLabel, orbCountsText, orbFollowChoice, orbFollowText, orbHeadText, orbNoteText, orbPktLine, orbSatLines, orbShownSats, orbViewMerge,
+import { ORB_CARRIER_CHOICES, ORB_CAVEAT, orbCarriersLabel, orbCountsText, orbFollowChoice, orbFollowText, orbHeadText, orbNoteText, orbPktKey, orbPktLine, orbSatLines, orbShownSats, orbViewMerge,
          parseOrbcommPkt, parseOrbcommStatus, type OrbFollow, type OrbView } from '../../../src/services/orbcomm';
 import { ORB_NO_TUNE, ORB_GUESS_COLOUR, orbLabelPlan, orbRowGuess } from '../../../src/utils/orbcommView';
 import type { SatLabelEntry } from '../../../src/utils/knownSignals';
@@ -57,6 +57,29 @@ import { parseXpdrStatus, xpdrAgo, xpdrFaded, xpdrFollowText, xpdrFreqText, xpdr
 import { ConstellationCard } from './constellationCard';   // ★★ beta98 the constellation + decoder-health card
 import { constellationFor } from '../../../src/services/constellation';
 import { parseSkyPlotJson, skyCellsAddDots, skyModeOf, skyModesHtml, skyPlotMerge, skyPlotQuery, skyPlotSvg, skySceneFor, skySummaryFor, SKY_LEGEND, SKY_PLOT_WHAT, type SkyCells, type SkyDot, type SkyMode } from '../../../src/utils/skyPlot';
+
+/** ★★★ beta98 Replace a live area's markup keeping each fixed-height list's place (.sat-live, named by data-live): a list
+ *  scrolled down keeps the row being read (its data-k) at the same spot as rows arrive above it; at the top, new rows show.
+ *  Exported for the end-to-end test. */
+export function liveRepaint(host: HTMLElement, html: string) {
+  const boxes = (h: HTMLElement) => [...(h.matches('.sat-live') ? [h] : []), ...Array.from(h.querySelectorAll<HTMLElement>('.sat-live'))];
+  const keep = new Map<string, { top: number; key: string; off: number }>();
+  for (const b of boxes(host)) {
+    const top = b.scrollTop;
+    let key = '', off = 0;
+    if (top > 1) for (const c of Array.from(b.children) as HTMLElement[]) {
+      if (c.offsetTop + c.offsetHeight > top) { key = c.dataset.k || ''; off = c.offsetTop - top; break; }
+    }
+    keep.set(b.dataset.live || '', { top, key, off });
+  }
+  host.innerHTML = html;
+  for (const b of boxes(host)) {
+    const k = keep.get(b.dataset.live || '');
+    if (!k || k.top <= 1) continue;
+    const row = k.key ? (Array.from(b.children) as HTMLElement[]).find((c) => c.dataset.k === k.key) : undefined;
+    b.scrollTop = row ? row.offsetTop - k.off : k.top;
+  }
+}
 
 export interface SatPanelDeps {
   /** ★★★ beta94 the transponder finder's LISTEN on a voice row: tune VFO A there (USB) and ask the finder to follow it */
@@ -198,10 +221,18 @@ const CSS = `
 #satPanel .sat-ln{border-radius:6px;padding:2px 6px;margin:0 -6px}
 #satPanel .sat-ln.sw{cursor:pointer;border:1px solid transparent}
 #satPanel .sat-ln.sw.on{border-color:var(--btn-active-bdr);background:var(--btn-active-bg);color:var(--btn-active-tx)}
-#satPanel .sat-cw{margin-top:6px;white-space:pre-wrap;word-break:break-word;font:12px/1.35 ui-monospace,Menlo,monospace;max-height:6.8em;overflow:auto}
+#satPanel .sat-cw{margin-top:6px;white-space:pre-wrap;word-break:break-word;font:12px/1.35 ui-monospace,Menlo,monospace;height:6.8em;overflow:auto}
 #satPanel .sat-cw[hidden]{display:none}
 #satPanel .sat-bimg canvas{display:block;width:100%;max-height:min(52vh,440px);object-fit:contain;image-rendering:auto}
-#satPanel .sat-pk{margin-top:6px;max-height:9.5em;overflow:auto;font:12px/1.35 ui-monospace,Menlo,monospace}
+#satPanel .sat-pk{margin-top:6px;height:9.5em;overflow:auto;font:12px/1.35 ui-monospace,Menlo,monospace}
+/* ★★★ beta98 A LIVE LIST NEVER MOVES THE PANEL (Stuart 11-28, ORBCOMM on the XCover: "bounces about" — RECENT PACKETS grew a
+   few rows a second above the pass list he was scrolling to). Every list that updates while the panel is open sits in a box
+   of FIXED height with its own scroll (.sat-live) — its growth never changes the panel's height — and keeps the reader's
+   place inside it (liveRepaint: scrolled down, the row being read stays put; at the top new rows appear). One-line
+   readouts never wrap to a second line (.sat-1l). */
+#satPanel .sat-live{position:relative;overflow-y:auto;overscroll-behavior:contain}
+#satPanel .sat-1l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#satPanel [data-s="state"]{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;min-height:2.7em}
 #satPanel .sat-pk[hidden]{display:none}
 #satPanel .sat-sync{margin:4px 0}
 #satPanel details.sat-list > summary{cursor:pointer;padding:4px 0;letter-spacing:.06em;list-style:none}
@@ -266,7 +297,7 @@ const CSS = `
 #satPanel .sat-tlm{margin-top:6px;font:12px/1.35 ui-monospace,Menlo,monospace}
 #satPanel .sat-tlm[hidden]{display:none}
 #satPanel .sat-tlm .sat-tk{display:inline-flex;gap:6px;margin-left:6px}
-#satPanel .sat-tlm .sat-tv{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:1px 12px;margin-top:3px}
+#satPanel .sat-tlm .sat-tv{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:1px 12px;margin-top:3px;height:8.4em;align-content:start}
 /* ★★★ beta94 THE TRANSPONDER FINDER: a row per signal — frequency, what it is, SNR and when heard; LISTEN on a voice; a CW
    row's decoded text under it; a row unheard for a minute faded; the followed row lit */
 #satPanel .sat-xp{margin-top:6px;font:12px/1.35 ui-monospace,Menlo,monospace}
@@ -302,7 +333,10 @@ const CSS = `
 #satPanel .sat-orb .sat-leg i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:-1px}
 #satPanel .sat-orb .sat-skys{text-align:center;font:11px system-ui,sans-serif;color:var(--text-dim)}
 #satPanel .sat-orb .sat-pkh{font-family:system-ui,sans-serif;letter-spacing:.06em;color:var(--text-dim);margin-top:6px}
-#satPanel .sat-orb .sat-pks{max-height:12em;overflow:auto}
+#satPanel .sat-orb .sat-pks{height:9.8em}
+#satPanel .sat-orb .sat-birds{height:10.8em}
+#satPanel .sat-xp .sat-xhs{height:8.6em}
+#satPanel .sat-xp .sat-xrs{height:13.5em}
 #satPanel .sat-orb .sat-hex{color:var(--text-dim);padding-left:10px;word-break:break-all}
 /* ★ the pop-ups: decoder-box styles, top of the window, newest on top, three at most ("+2 more") */
 #satRemind{position:fixed;z-index:60;top:calc(env(safe-area-inset-top,0px) + 10px);left:50%;transform:translateX(-50%);
@@ -465,7 +499,7 @@ export class SatPanel {
       +   `<div class="sat-cd" data-s="cd"></div><div class="sat-dim sat-ln" data-s="state"></div><div class="sat-vb" data-s="vb" hidden></div></div>`
       +   `<div><canvas class="sat-globe" data-s="globe" width="640" height="300" aria-label="Where the satellite is: above the globe, its beam to the ground, the pass's orbit dotted with arrows for its direction"></canvas>`
       +   `<div class="sat-key sat-dim" data-s="key" hidden></div></div></div>`
-      + `<div class="sat-img" data-s="img" hidden></div><div class="sat-cw" data-s="cw" hidden></div><div class="sat-pk" data-s="pk" hidden></div><div class="sat-tlm" data-s="tlm" hidden></div>`
+      + `<div class="sat-img" data-s="img" hidden></div><div class="sat-cw" data-s="cw" hidden></div><div class="sat-pk sat-live" data-s="pk" data-live="pk" hidden></div><div class="sat-tlm" data-s="tlm" hidden></div>`
       + `<div class="sat-orb" data-s="orb" hidden><div data-o="txt"></div><div class="sat-sky" data-o="sky"></div><div data-o="pk"></div></div>`
       + `<div class="sat-xp" data-s="xp" hidden></div>`
       + `<div class="sat-img sat-bimg" data-s="bimg" hidden><canvas width="320" height="256" aria-label="The picture VFO B is receiving"></canvas></div></div>`
@@ -1120,13 +1154,13 @@ export class SatPanel {
     // packet: the APRS lines
     const pkt = showA && use === 'packet' && this.picked?.decoder !== 'fctlm' && this.picked?.decoder !== 'orbcomm' && satDecView(this.picked?.decoder) !== 'text';   // ★ telemetry shows values; CW its text
     this.sPk.hidden = !pkt;
-    if (pkt) this.sPk.innerHTML = this.packets.length ? this.packets.slice(0, 12).map(l => `<div>${esc(l)}</div>`).join('') : `<div class="sat-dim">no packets yet</div>`;
+    if (pkt) liveRepaint(this.sPk, this.packets.length ? this.packets.slice(0, 12).map(l => `<div data-k="${esc(l)}">${esc(l)}</div>`).join('') : `<div class="sat-dim">no packets yet</div>`);
     // ★★ 1.3 the telemetry, as values with units (a channel with no published calibration says "raw")
     const tl = showA && (satPickTlm(this.picked) || !!this.tlm?.values.length);   // ★★★ beta94 + a finder that decodes the telemetry too
     this.sTlm.hidden = !tl;
     if (tl) {
       const hex = satTelemetryHex(this.tlm);
-      this.sTlm.innerHTML = `<div>${esc(satTelemetryHead(this.tlm))}<span class="sat-tk">`
+      liveRepaint(this.sTlm, `<div class="sat-1l">${esc(satTelemetryHead(this.tlm))}<span class="sat-tk">`
         + `<button data-act="tlmcharts" class="${this.tlmCharts ? 'on' : ''}" aria-pressed="${this.tlmCharts}" title="Telemetry charts: this pass, and the last passes saved in the gallery">CHARTS</button>`
         + `${hex ? `<button data-act="tlmraw" class="${this.tlmRaw ? 'on' : ''}" aria-pressed="${this.tlmRaw}" title="The frame's bytes as received">RAW</button>` : ''}</span></div>`
         + (this.tlmCharts ? tlmChartsHtml({ pass: tlmLivePass(this.tlm?.hist, this.tlm?.sat || ''), live: true, across: this.tlmAcross,
@@ -1134,7 +1168,7 @@ export class SatPanel {
           : this.tlmRaw && hex ? `<div class="sat-dim" style="word-break:break-all">${esc(hex)}</div>`
           // ★★ beta94 values in their units; a raw one carries its reason (title); a board with no valid data is SAID
           : (satTelemetryAbsentText(this.tlm) ? `<div class="sat-dim">${esc(satTelemetryAbsentText(this.tlm))}</div>` : '')
-            + (this.tlm?.values.length ? `<div class="sat-tv">${this.tlm.values.map((v) => `<span${v.note ? ` title="${esc(v.note)}"` : ''}>${esc(satTelemetryLine(v))}</span>`).join('')}</div>` : ''));
+            + (this.tlm?.values.length ? `<div class="sat-tv sat-live" data-live="tv">${this.tlm.values.map((v) => `<span${v.note ? ` title="${esc(v.note)}"` : ''}>${esc(satTelemetryLine(v))}</span>`).join('')}</div>` : '')));
     }
     // ★★ 2026-11-24 ORBCOMM — its own panel
     this.paintOrb(showA && this.picked?.decoder === 'orbcomm');
@@ -1165,8 +1199,10 @@ export class SatPanel {
      *  may), its state in one line, and what it heard, newest first — compact; the spots list and the map have them too */
     const sk = st?.skim ?? null;
     if (sk) {
-      h += `<div class="sat-xs"><span class="sat-tk"><button data-act="xskim" class="${sk.on ? 'on' : ''}" aria-pressed="${sk.on}" title="${esc(XPDR_SKIM_TITLE)}">SKIM FT8/FT4</button></span> <span class="sat-dim">${esc(xpdrSkimLine(sk))}</span></div>`;
-      for (const hd of sk.heard.slice(0, 8)) h += `<div class="sat-xh${hd.late ? ' faded' : ''}">${esc(xpdrHeardText(hd))}</div>`;
+      h += `<div class="sat-xs sat-1l"><span class="sat-tk"><button data-act="xskim" class="${sk.on ? 'on' : ''}" aria-pressed="${sk.on}" title="${esc(XPDR_SKIM_TITLE)}">SKIM FT8/FT4</button></span> <span class="sat-dim">${esc(xpdrSkimLine(sk))}</span></div>`;
+      h += `<div class="sat-live sat-xhs" data-live="xh">`;
+      for (const hd of sk.heard.slice(0, 8)) h += `<div class="sat-xh${hd.late ? ' faded' : ''}" data-k="${esc(xpdrHeardText(hd))}">${esc(xpdrHeardText(hd))}</div>`;
+      h += `</div>`;
     }
     const rows = xpdrRowsSorted(st?.rows ?? []);
     /* ★★ beta96 (Stuart 11-26: "we need the raw/explain here for the cw"): EXPLAIN ↔ RAW over the CW rows — the CW box's key,
@@ -1174,10 +1210,11 @@ export class SatPanel {
     const plain = xpdrCwPlain();
     if (rows.some((r) => r.kind === 'cw' && r.text))
       h += `<div class="sat-tk"><button data-act="xexplain" aria-pressed="${plain}" title="${plain ? 'Show the CW as sent' : 'Explain the CW in plain English (press again for the CW as sent)'}">${plain ? 'RAW' : 'EXPLAIN'}</button></div>`;
+    h += `<div class="sat-live sat-xrs" data-live="xr">`;
     if (!rows.length) h += `<div class="sat-dim">no signals found yet</div>`;
     for (const r of rows.slice(0, 16)) {
       const following = st?.follow?.id === r.id;
-      h += `<div class="sat-xr${xpdrFaded(r) ? ' faded' : ''}${following ? ' on' : ''}" data-xid="${esc(r.id)}">`
+      h += `<div class="sat-xr${xpdrFaded(r) ? ' faded' : ''}${following ? ' on' : ''}" data-xid="${esc(r.id)}" data-k="${esc(r.id)}">`
         + `<span class="sat-xf">${esc(xpdrFreqText(r))}</span> <b>${esc(xpdrWhat(r))}</b> <span class="sat-dim">${esc(`${Math.round(r.snr)} dB · ${xpdrAgo(r)}`)}</span>`
         + (xpdrListenable(r) && this.deps.xpdrListen   // ★★★ beta94 voices and the telemetry
           ? ` <button data-act="xlisten" data-xid="${esc(r.id)}" class="${following ? 'on' : ''}" aria-pressed="${following}" title="${esc(xpdrListenLabel(r))}">${following ? 'LISTENING' : 'LISTEN'}</button>`
@@ -1185,7 +1222,8 @@ export class SatPanel {
         + (r.kind === 'cw' && r.text ? `<div class="sat-xt">${esc(plain ? plainEnglish(r.text) : r.text)}</div>` : '')
         + `</div>`;
     }
-    if (h !== this.xpKey) { this.xpKey = h; this.sXp.innerHTML = h; }
+    h += `</div>`;
+    if (h !== this.xpKey) { this.xpKey = h; liveRepaint(this.sXp, h); }
   }
   private paintOrb(show: boolean) {
     this.sOrb.hidden = !show;
@@ -1194,22 +1232,24 @@ export class SatPanel {
     let h = `<div>${esc(orbHeadText(st))}<span class="sat-tk"><button data-act="orbsky" class="${this.orbSky ? 'on' : ''}" aria-pressed="${this.orbSky}" title="The sky plot: where this aerial hears the ORBCOMM satellites">SKY PLOT</button></span></div>`
       + `<div class="sat-cav">${esc(ORB_NO_TUNE)}</div><div class="sat-cav">${esc(ORB_CAVEAT)}</div>`;
     const note = orbNoteText(st);
-    if (note) h += `<div class="sat-note">${esc(note)}</div>`;
+    h += `<div class="sat-note sat-1l">${esc(note || '\u00a0')}</div>`;   // ★★★ beta98 always one line (never appears / goes)
     const counts = orbCountsText(st?.counts);
-    if (counts) h += `<div class="sat-note">Packets: ${esc(counts)}</div>`;
+    h += `<div class="sat-note sat-1l" title="${esc(counts)}">${counts ? `Packets: ${esc(counts)}` : '\u00a0'}</div>`;
+    h += `<div class="sat-live sat-birds" data-live="birds">`;
     // ★★ the birds listed now, then the held ones (last heard a while ago) dimmed — a carrier drop no longer blanks a bird
     // ★★ b97 an unnamed row whose carrier sits on a predicted channel: "probably FM116?" in amber — the label's own guess
     const plan = orbLabelPlan(this.deps.satLabels?.() ?? [], st);
     for (const { sat: b, heldSecs } of orbShownSats(v)) {
       const guess = !b.norad && heldSecs == null ? orbRowGuess(plan, b.carrier) : '';
-      h += `<div class="sat-bird${heldSecs != null ? ' held' : ''}">${orbSatLines(b, v?.clockOff[b.norad], heldSecs, guess)
+      h += `<div class="sat-bird${heldSecs != null ? ' held' : ''}" data-k="${b.norad}.${b.carrier}">${orbSatLines(b, v?.clockOff[b.norad], heldSecs, guess)
         .map((l, i) => (i === 0 && guess ? `<div class="sat-guess" style="color:${ORB_GUESS_COLOUR}">${esc(l)}</div>` : `<div>${esc(l)}</div>`)).join('')}</div>`;
     }
+    h += `</div>`;
     if (this.deps.orbMax)
       h += `<div class="sat-car" role="group" aria-label="Carriers the decoder follows at most"><span>CARRIERS</span>`
         + ORB_CARRIER_CHOICES.map((k) => `<button data-act="orbmax" data-v="${k}" class="${k === this.orbMaxK ? 'on' : ''}" aria-pressed="${k === this.orbMaxK}"`
           + ` title="${k ? `Follow at most ${k} ORBCOMM carrier${k === 1 ? '' : 's'}` : 'AUTO: the decoder follows up to four'}">${orbCarriersLabel(k)}</button>`).join('') + `</div>`;
-    if (h !== this.oTxtKey) { this.oTxtKey = h; this.oTxt.innerHTML = h; }
+    if (h !== this.oTxtKey) { this.oTxtKey = h; liveRepaint(this.oTxt, h); }
     this.oSky.hidden = !this.orbSky;
     if (this.orbSky) {
       const now = Math.floor(Date.now() / 10000) * 10, norad = this.picked?.norad ?? 0;
@@ -1223,10 +1263,10 @@ export class SatPanel {
           + `<div class="sat-skys">${esc(sum)}</div>` + (this.big ? `<div class="sat-skys">${esc(SKY_PLOT_WHAT)}</div>` : '');
       }
     }
-    const pk = `<div class="sat-pkh">RECENT PACKETS</div><div class="sat-pks">`
-      + (v?.pkts.length ? v.pkts.slice(0, 20).map((k) => `<div>${esc(orbPktLine(k))}${snrChipHtml('orbcomm', k.snr)}</div>` + (k.raw && k.hex ? `<div class="sat-hex">${esc(k.hex)}</div>` : '')).join('')
+    const pk = `<div class="sat-pkh">RECENT PACKETS</div><div class="sat-pks sat-live" data-live="opk">`
+      + (v?.pkts.length ? v.pkts.map((k) => `<div data-k="${esc(orbPktKey(k))}"><div>${esc(orbPktLine(k))}${snrChipHtml('orbcomm', k.snr)}</div>` + (k.raw && k.hex ? `<div class="sat-hex">${esc(k.hex)}</div>` : '') + `</div>`).join('')
         : `<div class="sat-dim">no packets yet</div>`) + `</div>`;
-    if (pk !== this.oPkKey) { this.oPkKey = pk; this.oPk.innerHTML = pk; }
+    if (pk !== this.oPkKey) { this.oPkKey = pk; liveRepaint(this.oPk, pk); }
   }
 
   /** ★★★ beta92 the VFO B part of the box: OPEN IN VFO B key(s) for the downlinks the server offered, B's line once it is
@@ -1258,7 +1298,7 @@ export class SatPanel {
     }
     if (v === 'packet') {
       this.sPk.hidden = false;
-      this.sPk.innerHTML = this.bPackets.length ? this.bPackets.slice(0, 12).map(l => `<div>${esc(l)}</div>`).join('') : `<div class="sat-dim">no packets yet</div>`;
+      liveRepaint(this.sPk, this.bPackets.length ? this.bPackets.slice(0, 12).map(l => `<div data-k="${esc(l)}">${esc(l)}</div>`).join('') : `<div class="sat-dim">no packets yet</div>`);
     }
   }
 
