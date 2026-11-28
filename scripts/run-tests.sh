@@ -280,6 +280,10 @@ flags_for() {
     # ★★ V12 ISM IN THE GALLERY (vibe_ism_gallery.h, 2026-10-25): the day's log (the line, the RAM buffer, the fold, parts),
     #    the summary card, one file per UTC day per band, a restart, the privacy rule in every file, the ISM profile config.
     test-ism-gallery)      echo "-O2 -lpthread" ;;
+    # ★★ b98 THE MESH NETWORKS' PUBLIC MESSAGES IN THE GALLERY (vibe_mesh_gallery.h): an item per network per UTC hour, the
+    #    turn of the hour, an empty hour, the clock change, a restart, two radios = one log (dedupe), public only through
+    #    the real MeshTable, the 2,000 cap, the owner's switch. Fast.
+    test-mesh-gallery)     echo "-O2 -lpthread" ;;
     # ★★★ beta96 maps2 THE DAY's SONDES AND VOR STATIONS (vibe_posgal.h): one card per kind per UTC day, never a write per report,
     #     the 10-field table, newest position / first heard / highest kept, a restart, midnight, the 300-row bound. Fast.
     test-posgal)           echo "-O2 -lpthread" ;;

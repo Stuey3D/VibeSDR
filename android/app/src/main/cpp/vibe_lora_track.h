@@ -26,6 +26,13 @@ inline std::string f1(double v, int dp) { char b[32]; std::snprintf(b, sizeof b,
 /** What the gallery is handed for one new event (the ISM Heard's fields). */
 struct Event { std::string kind, name, line; double freqHz = 0; };
 
+/** ★★ b98 THE ONE TEST of a PUBLIC message — what the gallery's hourly mesh log may keep (vibe_mesh_gallery.h): text the
+ *  parser decoded, sent to everyone (a broadcast / bulletin / "*" or a group), not on a private channel. A Meshtastic
+ *  text to one node, a FANET unicast, a LoRa APRS or MeshCom message addressed to a callsign: never. */
+inline bool publicText(const Msg& m) { return !m.text.empty() && m.broadcast && !m.privateCh; }
+/** ★★ b98 a public message for the hourly mesh log (vibeism::MeshText's fields). */
+struct PubText { std::string net, channel, from, node, text, route; int hops = -1; double snr = NAN, level = NAN, freqHz = 0; };
+
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 // ★★★ PRIVACY — WHERE A NODE IS PLOTTED (Stuart, 2026-11-01, the ISM map; docs/v12/LORA-MESH.md §Privacy).
 //   · REPEATERS, ROOM SERVERS and fixed SENSORS (MeshCore), ROUTERS / REPEATERS / SENSORS (Meshtastic) are infrastructure
@@ -100,7 +107,8 @@ public:
     static constexpr double kMeshKeepSec = 24 * 3600.0;
 
     /** Take one decoded frame at time `t`. Returns true when the list changed; `ev` gets the gallery's line for news. */
-    bool accept(const Msg& m, double t, std::vector<Event>* ev = nullptr, std::vector<Fix>* fixes = nullptr) {
+    bool accept(const Msg& m, double t, std::vector<Event>* ev = nullptr, std::vector<Fix>* fixes = nullptr,
+                std::vector<PubText>* texts = nullptr) {
         ++frames_[m.proto];
         std::string key;
         if (m.proto == "meshtastic") key = "mt:" + m.node;
@@ -169,6 +177,15 @@ public:
             if (ev) ev->push_back({"meshmsg", x.from.empty() ? std::string(makeOf(m.proto)) : x.from,
                                    std::string(makeOf(m.proto)) + mkDot() + (x.channel.empty() ? "" : x.channel + mkDot())
                                    + (x.from.empty() ? "" : x.from + ": ") + "\xe2\x80\x9c" + x.text + "\xe2\x80\x9d", m.freqHz});
+            // ★★ b98 the hourly mesh log: a PUBLIC message only (publicText), with what the frame says of its journey
+            if (texts && publicText(m)) {
+                PubText p; p.net = m.proto; p.channel = x.channel; p.from = x.from; p.node = m.node; p.text = m.text;
+                if (m.pathLen >= 0) p.hops = m.pathLen;
+                else if (m.hopStart >= 0 && m.hopLimit >= 0 && m.hopStart >= m.hopLimit) p.hops = m.hopStart - m.hopLimit;
+                p.route = m.proto == "meshcore" ? m.relays : m.path;
+                p.snr = m.snrDb; p.level = m.levelDb > -99 ? m.levelDb : NAN; p.freqHz = m.freqHz;
+                texts->push_back(std::move(p));
+            }
         }
         if (m.what == "position" || m.what == "advert" || m.what == "nodeinfo") news = news || fresh;
         r.line = lineOf(r);
