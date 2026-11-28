@@ -24,7 +24,7 @@
  */
 import { TargetRegistry, normOf, rawOf, type Target } from '../../../src/utils/controllers/targets';
 import { CtlEngine, loadStore, saveStoreText, exportProfile, exportAll, importJson, srcLabel, type Binding, type CtlStore, type EngineEvent } from '../../../src/utils/controllers/engine';
-import { LearnWizard, ruleText as ruleTextRaw, quickActions, suggestLayout, controlName, rowTargets, typeOfBinding, TYPE_WORDS, WHEN_CHOICES,
+import { LearnWizard, ruleText as ruleTextRaw, quickActions, suggestLayout, controlName, rowTargets, typeOfBinding, TYPE_WORDS, WHEN_CHOICES, plainControlName, plainDetected,
          type Action, type ControlRow, type CtlType, type Detected } from '../../../src/utils/controllers/wizard';
 import { OutputPump, VIBESDR_DISPLAY, MACKIE_LCD, deriveLines, type OutputState, type OutputTemplate } from '../../../src/utils/controllers/output';
 import { PRESETS, presetFor, presetProfile } from '../../../src/utils/controllers/presets';
@@ -565,16 +565,10 @@ function ruleText(b: Binding, reg: TargetRegistry, dev = selDev): string {
     return r ? (r.name ?? plainName(r, dev)) : undefined;
   });
 }
-/** ★ Plain words unless ADVANCED is open: "Wheel A", "Slider 2", "Button 5" — numbered by kind in the order found. */
+/** ★ Plain words unless ADVANCED is open: "Wheel A", "Slider 2", "Button 5" (wizard.ts plainControlName). */
 function plainName(r: ControlRow, dev = selDev): string {
   if (advanced || !dev) return controlName(r.src, r.type, r.src2);
-  const rows = engine.inventory.rows(dev);
-  const same = rows.filter((x) => kindWord(x) === kindWord(r));
-  const i = same.findIndex((x) => x.src === r.src);
-  return kindWord(r) === 'Wheel' ? `Wheel ${String.fromCharCode(65 + Math.max(0, i))}` : `${kindWord(r)} ${i + 1}`;
-}
-function kindWord(r: ControlRow): string {
-  return r.type === 'button' ? 'Button' : r.type === 'slider' ? 'Slider' : r.type === 'axis' ? 'Joystick' : 'Wheel';
+  return plainControlName(engine.inventory.rows(dev), r);
 }
 
 function wizardHtml(dev: string): string {
@@ -605,12 +599,7 @@ function wizardHtml(dev: string): string {
   return h.join('');
 }
 /** No "CC 35" unless ADVANCED is open (Stuart: plain words). */
-function plainWords(d: Detected): string {
-  const kind = d.type === 'button' ? 'A button' : d.type === 'updown' ? 'A wheel' : d.type === 'encoder' ? 'A knob' : d.type === 'slider' ? 'A slider' : 'A joystick';
-  const how = d.dir ? (d.type === 'slider' ? (d.dir > 0 ? ' moved up' : ' moved down') : d.type === 'axis' ? (d.dir > 0 ? ' moved +' : ' moved −') : d.dir > 0 ? ' turned right' : ' turned left')
-    : d.type === 'button' ? ' pressed' : d.type === 'slider' && d.lo !== undefined ? `, from ${Math.round(d.lo * 100)}% to ${Math.round((d.hi ?? 1) * 100)}%` : '';
-  return `${kind}${how}.`;
-}
+const plainWords = plainDetected;
 function whenChoices(): [string, string][] {
   const modes = R?.modes() ?? [];
   return [...WHEN_CHOICES, ...modes.map((m) => [`mode:${m}`, `mode is ${m.toUpperCase()}`] as [string, string])];

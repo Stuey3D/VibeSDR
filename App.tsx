@@ -37,6 +37,7 @@ const watchServerCache = new Map<string, SDRInstance>();
 import InstancePickerScreen from './src/screens/InstancePickerScreen';
 import PadNotice from './src/components/PadNotice';
 import PadGuide from './src/components/PadGuide';
+import ControllersCard from './src/components/ControllersCard';   // ★★★ beta98 MIDI controllers
 import PanelBoundary from './src/components/PanelBoundary';
 import { AppAlertHost, appAlert } from './src/components/AppAlert';
 import { ControllerKeyboardHost } from './src/components/ControllerKeyboard';
@@ -1124,6 +1125,7 @@ export default function App() {
         <PanelBoundary name="Controller notice" tail="the app is still running" autoRetry><PadNotice /></PanelBoundary>
         {/* ★ The controller guide (2026-10-19) — SELECT on a pad, or the menu's CONTROLLER GUIDE key; nothing until then. */}
         <PanelBoundary name="Controller guide" tail="the app is still running" autoRetry><PadGuide /></PanelBoundary>
+        <PanelBoundary name="Controllers" tail="the app is still running" autoRetry><ControllersCard /></PanelBoundary>
         {/* ★ appAlert's in-app dialog for a pad or keyboard (controller audit, 2026-10-20). */}
         <PanelBoundary name="Message box" tail="the app is still running" autoRetry><AppAlertHost /></PanelBoundary>
         {/* ★ The controller keyboard — text entry for a pad or TV remote (brief, decided 2026-10-20). */}

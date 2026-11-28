@@ -1,0 +1,10 @@
+{
+  "name": "vibe-midi",
+  "version": "1.0.0",
+  "description": "VibeSDR: MIDI controllers in the app (CoreMIDI on iPhone / iPad / Mac, android.media.midi) — reports messages, sends lights and screen SysEx. The mapping lives in src/utils/controllers/.",
+  "main": "index.ts",
+  "license": "MIT",
+  "author": "VibeSDR",
+  "homepage": "https://vibesdr.net",
+  "private": true
+}

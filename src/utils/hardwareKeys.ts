@@ -194,6 +194,15 @@ export function addKeyListener(kind: 'down' | 'up', f: (e: HwKeyEvent) => boolea
   return bus.add(kind, f, opts?.priority ?? 0);
 }
 
+/** ★★ beta98 CONTROLLERS: a MIDI / controller rule bound to a D-pad action ("Highlight up", "Enter", "Back") presses
+ *  that key through the same bus as a pad's — down then up, `pad: true` (never counted as a keyboard by the FKA detector). */
+export function injectKey(key: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight' | 'Enter' | 'Escape' | '.' | ',' | '+' | '-') {
+  ensureNative();
+  inputSource.set('pad');
+  bus.dispatch('down', { key, plain: false, typing: false, pad: true });
+  bus.dispatch('up', { key, plain: false, typing: false, pad: true });
+}
+
 /** The priority a SCREEN's own listener takes, so every panel and box over it hears a key first. */
 export const SCREEN_PRIORITY = -1;
 

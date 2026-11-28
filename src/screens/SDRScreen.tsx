@@ -250,7 +250,8 @@ import { NavCard, CardKey } from '../components/NavCard';
 import { bookmarkDefaultName } from '../utils/bookmarkName';
 import { serverEditQuery, serverEditError, serverLeftOldRow, applyPersonalEdit, type BookmarkEditValue } from '../utils/bookmarkEdit';
 import { usePadField } from '../components/ControllerKeyboard';
-import { addKeyListener, SCREEN_PRIORITY, keyDirOf, openPadGuide, addSwapVfoListener, addDigitListener } from '../utils/hardwareKeys';
+import { addKeyListener, SCREEN_PRIORITY, keyDirOf, openPadGuide, addSwapVfoListener, addDigitListener, injectKey } from '../utils/hardwareKeys';
+import { appControllers, openControllersCard } from '../services/appControllers';   // ★★★ beta98 MIDI controllers
 import MenuSheet, { type DspFilterDesc } from '../components/MenuSheet';
 import ServersChip from '../components/ServersChip';
 import DualServerCard from '../components/DualServerCard';
@@ -4115,6 +4116,48 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [abClient]);
   // ★★ The pad's swap — a START tap, or △ on a stick pad (padActions); does nothing while A/B is off.
   useEffect(() => { const sub = addSwapVfoListener(() => onVfoSwap()); return () => sub.remove(); }, [onVfoSwap]);
+  /* ★★★ beta98 CONTROLLERS (src/services/appControllers.ts): this screen's actions as controller targets — the same ids
+   *  as the web page's, so a profile exported there works here. Each goes through the screen's own handler (onVfoStep
+   *  asks askGate itself; the engine asks it first for every radio target too — a locked dial nudges, nothing tunes).
+   *  ★ Refs, registered once: a re-render never re-registers. Level targets (volume, squelch, NR, gains) follow in
+   *    the audio sheet's own registration (phase 2) — absent here, they are simply not offered. */
+  const ctlModesRef = useRef<{ id: string; label?: string }[] | undefined>(undefined);
+  const ctlFns = useRef({ onVfoStep: (_d: -1 | 1) => {}, onZoomStep: (_d: -1 | 1) => {}, onMode: (_m: SDRMode) => {}, onVfoSwap: () => {},
+                          askGate: (): boolean => false, onMenuOpen: () => {}, onFreqOpen: () => {}, abOn: (): boolean => false,
+                          status: () => ({ frequency: 0, mode: '' as string }) });
+  useEffect(() => {
+    const ac = appControllers();
+    const F = ctlFns.current;
+    const reps = (n: number, f: (d: -1 | 1) => void) => { const k = Math.min(100, Math.abs(Math.round(n))); for (let i = 0; i < k; i++) f(n > 0 ? 1 : -1); };
+    const modes = () => (ctlModesRef.current ?? []).map((m) => String(m.id));
+    const off = ac.registerTargets([
+      { id: 'tune', label: 'Tune', category: 'TUNING', kind: 'step', radio: true, step: (n) => reps(n, F.onVfoStep), keywords: 'tuning frequency dial wheel' },
+      { id: 'tune:coarse', label: 'Tune fast (step × 10)', category: 'TUNING', kind: 'step', radio: true, step: (n) => reps(n * 10, F.onVfoStep), keywords: 'coarse' },
+      { id: 'zoom', label: 'Zoom', category: 'TUNING', kind: 'step', step: (n) => reps(n, F.onZoomStep), keywords: 'span waterfall' },
+      { id: 'mode', label: 'Mode', category: 'MODE', kind: 'choice', radio: true, available: () => modes().length > 0,
+        options: () => modes().map((m) => m.toUpperCase()), get: () => modes().indexOf(F.status().mode),
+        set: (i) => { const m = modes()[i]; if (m) F.onMode(m as SDRMode); }, keywords: 'demodulator am fm usb lsb cw' },
+      { id: 'vfo:swap', label: 'Swap VFO A / B', category: 'VFO', kind: 'press', available: () => F.abOn(), press: () => F.onVfoSwap(), keywords: 'split ab' },
+      { id: 'freq:entry', label: 'Type a frequency', category: 'TUNING', kind: 'press', press: () => F.onFreqOpen(), keywords: 'keypad entry' },
+      { id: 'nav:menu', label: 'Open the menu', category: 'NAVIGATION', kind: 'press', press: () => F.onMenuOpen(), keywords: 'settings' },
+      { id: 'nav:up', label: 'Highlight up', category: 'NAVIGATION', kind: 'press', press: () => injectKey('ArrowUp') },
+      { id: 'nav:down', label: 'Highlight down', category: 'NAVIGATION', kind: 'press', press: () => injectKey('ArrowDown') },
+      { id: 'nav:left', label: 'Highlight left', category: 'NAVIGATION', kind: 'press', press: () => injectKey('ArrowLeft') },
+      { id: 'nav:right', label: 'Highlight right', category: 'NAVIGATION', kind: 'press', press: () => injectKey('ArrowRight') },
+      { id: 'nav:enter', label: 'Enter (select)', category: 'NAVIGATION', kind: 'press', press: () => injectKey('Enter') },
+      { id: 'nav:back', label: 'Back (close)', category: 'NAVIGATION', kind: 'press', press: () => injectKey('Escape') },
+    ]);
+    ac.host.askGate = () => F.askGate();
+    ac.host.cond = (w) => (w.startsWith('mode:') ? F.status().mode === w.slice(5) : false);
+    ac.host.outputState = () => {
+      const st = F.status();
+      const f = Number(st.frequency) || 0;
+      const k = Math.floor(f / 1000);
+      return { freq: Math.round(f), freqText: `${Math.floor(k / 1000)}.${String(k % 1000).padStart(3, '0')}.${String(Math.round(f % 1000)).padStart(3, '0')}`,
+               mode: String(st.mode).toUpperCase(), vfo: 'A' };
+    };
+    return () => { off(); ac.host.askGate = null; ac.host.cond = null; ac.host.outputState = null; };
+  }, []);
   /* ★★ Each VFO has its OWN squelch — and from round 3 its own ROW in the Audio menu (Stuart, 2026-10-27: "the 2 VFO's can
    *  they have their own squelch and auto squelch options which show in the audio menu when the 2nd VFO is active"). So
    *  the squelch slider no longer follows a switch: hwSquelch is VFO A's whichever VFO is tuned, B's is its own row. */
@@ -15644,6 +15687,9 @@ export default function SDRScreen({ route, navigation }: Props) {
   kbActions.current = { onVfoStep, onZoomStep, onZoomSweep, vfoSweepRate,
                         onMenuOpen, onStepOpen, onAudioOpen, onModeOpen,
                         onFreqOpen, openChat };
+  // ★★ beta98 the controllers' targets read these at call time (registered once, above)
+  ctlFns.current = { onVfoStep, onZoomStep, onMode, onVfoSwap, askGate, onMenuOpen, onFreqOpen,
+                     abOn: () => !!abClient()?.abInfo?.()?.on, status: () => ({ frequency: status.frequency, mode: String(status.mode) }) };
 
   // ★ THE SCREEN'S HIGHLIGHT (ScreenNav): which control the keyboard is on. Drawn only while the keyboard is in use
   //   and nothing is open over it; a touch hides it (keyboard mode ends).
@@ -18333,6 +18379,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         onCentreVfo={onCentreVfo}       onHideControls={onHideControls}
         onKeyHelp={() => { setMenuOpen(false); setKeyHelpOpen(true); }}
         onPadGuide={() => { setMenuOpen(false); openPadGuide(); }}
+        onControllers={() => { setMenuOpen(false); openControllersCard(); }}
         vfoLocked={vfoLocked}           onToggleVfoLock={icom ? undefined : onToggleVfoLock}
         onDispReset={onDispReset}       onDispSaveServer={onDispSaveServer}
         onDispSaveGlobal={onDispSaveGlobal}
@@ -18497,7 +18544,7 @@ export default function SDRScreen({ route, navigation }: Props) {
          *  than shown and refused: on an HF-only RSP1B, WFM is not a broken button, it is a mode
          *  that receiver does not have (Stuart, 2026-09-05). Applies to the DEFAULT list too,
          *  which is why the fallback is spelled out here instead of left to ModeSelector. */
-        modes={(() => {
+        modes={(ctlModesRef.current = (() => {
           /* ★★★ AN ICOM: only the client modes its radio modes map to (usb/lsb/am/cwu/cwl/nfm) — never WFM, which
            *  an HF transceiver does not have. The radio's own names (USB-D, RTTY …) are in the radio panel. */
           const icomModes = icom ? new Set(icom.modes.map(icomClientMode)) : null;
@@ -18510,7 +18557,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           if (!base || !blockedModes.size) return isLocal || route.params.serverType === 'owrx' ? base : undefined;
           const kept = base.filter(m => !blockedModes.has(String(m.id).toLowerCase()));
           return kept.length ? kept : base;
-        })()}
+        })())}   /* ★★ beta98: the same list is the controllers' Mode target (ctlModesRef) — one source */
         activeDecoder={route.params.serverType === 'owrx'
           ? (activeDecoder === 'sstv' ? 'sstv' : activeDecoder === 'wefax' ? 'fax' : undefined)
           : undefined}

@@ -610,6 +610,23 @@ export function rowTargets(engine: CtlEngine, reg: TargetRegistry, dev: string, 
   return rules.map((b) => `${b.dir ? (b.dir > 0 ? '▲ ' : '▼ ') : b.src === r.src2 ? '▼ ' : r.src2 && b.src === r.src && !b.src2 ? '▲ ' : ''}${actionText(b, reg.known(b.target))}${whenText(b.when, b.layer)}`).join(' · ');
 }
 
+/** ★ Plain words (Stuart: no "CC 35" unless ADVANCED is open): "Wheel A", "Slider 2", "Button 5", numbered by kind in
+ *  the order the controls were found. Shared by the web card and the app's. */
+export function plainControlName(rows: ControlRow[], r: ControlRow): string {
+  const kind = (x: ControlRow) => x.type === 'button' ? 'Button' : x.type === 'slider' ? 'Slider' : x.type === 'axis' ? 'Joystick' : 'Wheel';
+  const same = rows.filter((x) => kind(x) === kind(r));
+  const i = Math.max(0, same.findIndex((x) => x.src === r.src));
+  return kind(r) === 'Wheel' ? `Wheel ${String.fromCharCode(65 + i)}` : `${kind(r)} ${i + 1}`;
+}
+
+/** The wizard's detected control in plain words: "A slider moved up.", "A button pressed.", "A wheel turned right." */
+export function plainDetected(d: Detected): string {
+  const kind = d.type === 'button' ? 'A button' : d.type === 'updown' ? 'A wheel' : d.type === 'encoder' ? 'A knob' : d.type === 'slider' ? 'A slider' : 'A joystick';
+  const how = d.dir ? (d.type === 'slider' ? (d.dir > 0 ? ' moved up' : ' moved down') : d.type === 'axis' ? (d.dir > 0 ? ' moved +' : ' moved −') : d.dir > 0 ? ' turned right' : ' turned left')
+    : d.type === 'button' ? ' pressed' : d.type === 'slider' && d.lo !== undefined ? `, from ${Math.round(d.lo * 100)}% to ${Math.round((d.hi ?? 1) * 100)}%` : '';
+  return `${kind}${how}.`;
+}
+
 // ── Plug and play ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** ★ "What should it do?" — the short list first (Stuart: easy to set up); "More…" opens everything. Ids the host
