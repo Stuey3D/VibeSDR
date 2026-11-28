@@ -267,8 +267,8 @@ import DeviceReset from '../components/DeviceReset';
 import { saveAdminPasswordOnDevice, savePinOnDevice } from '../services/serverChoiceStore';
 import { mdnsLabel } from '../utils/serverChoice';
 // ★★★ beta96 b96-setupux the screen in collapsible sections, in Stuart's order (src/utils/setupSections.ts)
-import SetupSection, { SectionAllRow, SetupTabs } from '../components/SetupSection';
-import { EMPTY_MEMO, RADIO_ORDER, SECTIONS_KEY, SERVER_ORDER, locationMust, mustCleared, opModeSummary, orderSections, parseStored,
+import SetupSection, { SectionAllRow, SetupGroupHead, SetupTabs } from '../components/SetupSection';
+import { EMPTY_MEMO, RADIO_GROUPS, SECTIONS_KEY, SERVER_GROUPS, groupSections, type SetupGroup, locationMust, mustCleared, opModeSummary, parseStored,
          sectionOpen, setAllSections, toggleSection, type SectionMemo,
          secState, startRefusal, triedAfterStart, triedPrune, reopenFor, FULL_TABS, radioTabLabel, type FullTab,
          type SectionGroup, pskrAdvice } from '../utils/setupSections';
@@ -1586,6 +1586,48 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     const t = setInterval(() => void look(), 30000);
     return () => { gone = true; clearInterval(t); };
   }, [running, afJson]);
+  /* ★★★ b97-cpu-budget BACKGROUND DECODING PRIORITY (vibe_bg_budget.h; the Setup page's #bgPrioCard, the same list): from the
+   *  running server (GET /vibeserver/bg-priority over loopback = the owner), every 15 s. "active" false = this server runs
+   *  no box-wide budget (one process, no shared decoder-slot dir — the phone's own today): the section is not drawn at all,
+   *  never a list that does nothing. A reorder is POSTed at once and kept here (vs_bgpriority) for the next start. */
+  type BgPrioRow = { key: string; radio: string; label: string; state: string; fixed: boolean };
+  const [bgPrio, setBgPrio] = useState<{ active: boolean; saved: boolean; rows: BgPrioRow[] } | null>(null);
+  const [bgPrioMsg, setBgPrioMsg] = useState('');
+  useEffect(() => {
+    if (!running) { setBgPrio(null); return; }
+    let gone = false;
+    const look = async () => {
+      try {
+        const r = await fetch(`http://127.0.0.1:${running.port}/vibeserver/bg-priority`, { cache: 'no-store' });
+        const j = r.ok ? await r.json() : null;
+        if (!gone) setBgPrio(j && Array.isArray(j.rows) ? { active: !!j.active, saved: !!j.saved, rows: j.rows } : null);
+      } catch { if (!gone) setBgPrio(null); }
+    };
+    void look();
+    const t = setInterval(() => void look(), 15000);
+    return () => { gone = true; clearInterval(t); };
+  }, [running]);
+  const bgPrioSave = useCallback(async (order: string[]) => {
+    if (!running) return;
+    setBgPrioMsg('Saving the order…');
+    try {
+      const r = await fetch(`http://127.0.0.1:${running.port}/vibeserver/bg-priority`, { method: 'POST', body: JSON.stringify({ order }) });
+      const j = await r.json();
+      if (Array.isArray(j.rows)) setBgPrio({ active: !!j.active, saved: !!j.saved, rows: j.rows });
+      AsyncStorage.setItem('vs_bgpriority', order.join(','));
+      setBgPrioMsg(order.length ? 'Saved — every radio follows the new order within a few seconds.' : 'Default order.');
+    } catch (e: any) { setBgPrioMsg('Could not save the order — ' + String((e && e.message) || e)); }
+  }, [running]);
+  const bgPrioMove = useCallback((key: string, dir: -1 | 1) => {
+    if (!bgPrio) return;
+    const keys = bgPrio.rows.filter((r) => !r.fixed).map((r) => r.key);
+    const i = keys.indexOf(key), k = i + dir;
+    if (i < 0 || k < 0 || k >= keys.length) return;
+    [keys[i], keys[k]] = [keys[k], keys[i]];
+    const byKey = Object.fromEntries(bgPrio.rows.map((r) => [r.key, r]));
+    setBgPrio({ ...bgPrio, rows: [...keys.map((x) => byKey[x]), ...bgPrio.rows.filter((r) => r.fixed)] });
+    void bgPrioSave(keys);
+  }, [bgPrio, bgPrioSave]);
   /* ★★ V12 beta94 THE ADS-B RANGE OUTLINE (vibe_adsb_range.h; Stuart 11-25: "an option to reset the adsb range ring") —
    *  read from the running server (GET /adsb/range over loopback) when the screen opens and every minute; RESET and the
    *  window go to POST /vibeserver/adsb-range, which takes loopback as the owner (the host is the operator). */
@@ -3703,6 +3745,40 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               80m is 3.5–3.8 MHz in Region 1 but 3.5–4.0 in Region 2.
             </Text>
   </>);
+  /* ★★★ beta98 its own section in NETWORKING, after the proxy (it sat inside "Behind a reverse proxy") — server-wide, and it
+   *  leans on the proxy naming real addresses (Stuart 11-28). The Setup page's same move. */
+  const secBody_connections = (<>
+            {/* ★★★ SEVERAL RADIOS FROM ONE ADDRESS. Alongside the proxy setting because they are
+                the same subject — what the server takes an ADDRESS to mean — and an owner thinking
+                about one is thinking about the other.
+                ★★ Default REFUSE, which is what a public receiver needs: a single visitor once
+                   took BOTH radios of one by opening a tab on each. But it is also what makes a
+                   phone and its watch look like one greedy visitor, since they leave by the same
+                   address (GitHub #21), and on a SHARED receiver it is the difference between a
+                   household being one listener and being three — which is why the switch exists
+                   rather than the rule simply being hard-wired.
+                ★ Wired through VibeServerBoot like every other server setting, so it survives a
+                  restart and a crash-restore by construction. */}
+            <View style={[styles.rowBetween, { marginTop: 14 }]}>
+              <Text style={[styles.value, { color: C.text, fontFamily: F, flex: 1, paddingRight: 12 }]}>
+                Allow several connections from one browser
+              </Text>
+              <Switch value={!oneRadioPerIp}
+                onValueChange={(v) => { setOneRadioPerIp(!v);
+                                        AsyncStorage.setItem(K.oneRadioPerIp, !v ? '1' : '0'); }}
+                trackColor={{ false: C.trackOff, true: C.trackOn }} thumbColor={C.thumb} />
+            </View>
+            <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 6 }]}>
+              {oneRadioPerIp
+                ? 'Off — a second tab from a browser that is already listening is refused, and told '
+                  + 'so. Counted per browser, not per address, so a household or a mobile network '
+                  + 'sharing one address still gets in. Right for a public receiver: one person cannot '
+                  + 'open a tab per slot.'
+                : 'On — one browser may hold several connections at once (several tabs, several '
+                  + 'VFOs). Unwise on a public receiver, where one person could occupy every slot you '
+                  + 'have.'}
+            </Text>
+  </>);
   const secBody_proxy = (<>
             {/* ★★★ NOT AN ADVANCED SETTING. This lived under Advanced, but a SIMPLE server put on
                 the internet through a tunnel needs it just as much — and without it every visitor
@@ -3739,36 +3815,6 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               </Text>
             ) : null}
 
-            {/* ★★★ SEVERAL RADIOS FROM ONE ADDRESS. Alongside the proxy setting because they are
-                the same subject — what the server takes an ADDRESS to mean — and an owner thinking
-                about one is thinking about the other.
-                ★★ Default REFUSE, which is what a public receiver needs: a single visitor once
-                   took BOTH radios of one by opening a tab on each. But it is also what makes a
-                   phone and its watch look like one greedy visitor, since they leave by the same
-                   address (GitHub #21), and on a SHARED receiver it is the difference between a
-                   household being one listener and being three — which is why the switch exists
-                   rather than the rule simply being hard-wired.
-                ★ Wired through VibeServerBoot like every other server setting, so it survives a
-                  restart and a crash-restore by construction. */}
-            <View style={[styles.rowBetween, { marginTop: 14 }]}>
-              <Text style={[styles.value, { color: C.text, fontFamily: F, flex: 1, paddingRight: 12 }]}>
-                Allow several connections from one browser
-              </Text>
-              <Switch value={!oneRadioPerIp}
-                onValueChange={(v) => { setOneRadioPerIp(!v);
-                                        AsyncStorage.setItem(K.oneRadioPerIp, !v ? '1' : '0'); }}
-                trackColor={{ false: C.trackOff, true: C.trackOn }} thumbColor={C.thumb} />
-            </View>
-            <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 6 }]}>
-              {oneRadioPerIp
-                ? 'Off — a second tab from a browser that is already listening is refused, and told '
-                  + 'so. Counted per browser, not per address, so a household or a mobile network '
-                  + 'sharing one address still gets in. Right for a public receiver: one person cannot '
-                  + 'open a tab per slot.'
-                : 'On — one browser may hold several connections at once (several tabs, several '
-                  + 'VFOs). Unwise on a public receiver, where one person could occupy every slot you '
-                  + 'have.'}
-            </Text>
 
             {/* Bookmarks. The server LEARNS stations from RDS as clients tune, so the
                 list grows on its own — which means it also needs a way to be emptied,
@@ -5264,12 +5310,44 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                   </Text>
                 </View>
   </>) : null;
+  // ★★★ b97-cpu-budget the background decoding priority list — the Setup page's card, the same rows, ▲▼ for a remote
+  const secBody_bgPriority = bgPrio && bgPrio.active ? (<>
+                <View style={[styles.card, { borderColor: C.border }]}>
+                  <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginBottom: 8 }]}>
+                    When this machine runs short of CPU, background decoding on all its radios gives way in this order — the
+                    bottom row first: decode depth first, then extra modes, then the decoder pauses; it comes back by itself.
+                  </Text>
+                  <Text style={{ color: C.text, fontFamily: F, fontSize: 13, marginBottom: 6 }}>🔒 Listeners and satellite passes — always first</Text>
+                  {bgPrio.rows.filter((r) => r.fixed).map((r) => (
+                    <Text key={r.key} style={{ color: C.textDim, fontFamily: F, fontSize: 12, marginBottom: 4 }}>🔒 {r.radio} · {r.label} — {r.state}</Text>))}
+                  {bgPrio.rows.filter((r) => !r.fixed).map((r, i, all) => (
+                    <View key={r.key} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 }}>
+                      <Text style={{ color: C.textDim, fontFamily: F, fontSize: 12, minWidth: 18 }}>{i + 1}</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: C.text, fontFamily: F, fontSize: 13 }}>{r.radio} · {r.label}</Text>
+                        <Text style={{ color: C.textDim, fontFamily: F, fontSize: 11 }}>{r.state}</Text>
+                      </View>
+                      <TouchableOpacity disabled={i === 0} onPress={() => bgPrioMove(r.key, -1)} accessibilityLabel={`Move ${r.label} up`}
+                        style={[styles.card, { borderColor: C.border, paddingHorizontal: 10, paddingVertical: 6, marginBottom: 0, opacity: i === 0 ? 0.4 : 1 }]}>
+                        <Text style={{ color: C.key, fontFamily: F }}>▲</Text></TouchableOpacity>
+                      <TouchableOpacity disabled={i === all.length - 1} onPress={() => bgPrioMove(r.key, 1)} accessibilityLabel={`Move ${r.label} down`}
+                        style={[styles.card, { borderColor: C.border, paddingHorizontal: 10, paddingVertical: 6, marginBottom: 0, opacity: i === all.length - 1 ? 0.4 : 1 }]}>
+                        <Text style={{ color: C.key, fontFamily: F }}>▼</Text></TouchableOpacity>
+                    </View>))}
+                  <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 8 }]}>
+                    {bgPrio.saved ? 'Your order (saved for every radio on this machine).' : 'Default order — all-band skimmers first, pictures last.'}
+                  </Text>
+                  {bgPrio.saved ? (
+                    <TouchableOpacity onPress={() => void bgPrioSave([])} style={[styles.card, { borderColor: C.border, paddingVertical: 8, marginTop: 6, marginBottom: 0 }]}>
+                      <Text style={{ color: C.key, fontFamily: F, fontSize: 12 }}>Back to the default order</Text></TouchableOpacity>) : null}
+                  {bgPrioMsg ? <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 6 }]}>{bgPrioMsg}</Text> : null}
+                </View>
+  </>) : null;
   const secBody_decoders = (advanced) ? (<>
                 {/* ★★★ DECODERS AT ONCE (B6). Every listener on a locked range runs their OWN decoder on their
                     OWN frequency now, so the device's CPU — not the listener count — is what limits
                     them. The benchmark times each decoder here and sets this at first setup; the
                     next decoder past it is refused with a message the listener sees. */}
-                <Text style={[styles.section, { color: C.section, fontFamily: F }]}>DECODERS</Text>
                 <View style={[styles.card, { borderColor: C.border }]}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                     <Text style={{ color: C.textDim, fontFamily: F, fontSize: 12 }}>At once</Text>
@@ -5911,7 +5989,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
    *  setting, the server runs without it (amber). Neither = green. */
   type SecDef = { key: string; title: string; summary: string; must: string; advise?: string; body: React.ReactNode };
   /* ★★★ b96-serverchoice HOOKS: `serverChoiceTop` is drawn at the very top of the screen (the TOP BAR); a section put in
-   *  `serverChoiceSections.devicePassword` is drawn in the SERVER group at SERVER_ORDER's 'devicePassword' slot (after the
+   *  `serverChoiceSections.devicePassword` is drawn in SERVER_GROUPS' Security group at its 'devicePassword' slot (after the
    *  benchmark and protocol, before the admin password and PIN). Both empty on this branch. */
   // ★ SC beta96 filled: START first (the same checks as the bottom START — pressStart) and the device-only password / PIN.
   const serverChoiceTop: React.ReactNode = (
@@ -5928,7 +6006,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   const n = (v: any) => Number(v) || 0;
   const rangeCount = (csv: string) => String(csv || '').split(',').map((x) => x.trim()).filter(Boolean).length;
   const serverSecs: SecDef[] = [
-    { key: 'bench', title: 'What this device can carry', body: (<>{secBody_bench}{vs && secBody_decoders}</>),
+    { key: 'bench', title: 'What this device can carry', body: secBody_bench,
       summary: benchBusy ? 'Measuring…' : benchRows.length ? `Measured · ${benchRows.length} decoders timed` : 'Not measured yet', must: '' },
     { key: 'protocol', title: 'Protocol', body: secBody_protocol, summary: protoEff === 'vibeserver' ? 'VibeServer' : 'RTL-TCP', must: '' },
     ...(serverChoiceSections.devicePassword ? [serverChoiceSections.devicePassword] : []),
@@ -5963,7 +6041,15 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       summary: (FPS_TIERS.find((t) => t.key === fps) || { label: '' }).label, must: '' },
     { key: 'eibi', title: 'Shortwave schedule', body: vs ? secBody_eibi : null,
       summary: (eibiMsg || 'Downloaded when the server starts').split('\n')[0], must: '' },
-    { key: 'gallery', title: 'Gallery', body: vs ? secBody_gallery : null,
+    // ★★★ beta98 DECODERS (the Setup page's group): the limits, then the gallery
+    { key: 'decoders', title: 'Decoders at once', body: vs ? secBody_decoders : null,
+      summary: (decoderMax > 0 ? `${decoderMax} at once` : 'Automatic') + (rttySkimWorkers > 0 ? ` · RTTY skimmer ${rttySkimWorkers} at a time` : ''), must: '' },
+    // ★★★ b97-cpu-budget (setupSections 'bgPriority', between the limits and the gallery): drawn only where the box-wide budget runs
+    { key: 'bgPriority', title: 'Background decoding priority', body: vs ? secBody_bgPriority : null,
+      summary: bgPrio && bgPrio.active ? (bgPrio.saved ? 'Your order' : 'Default order') + ` · ${bgPrio.rows.filter((r) => !r.fixed).length} decoders` : '', must: '' },
+    { key: 'connections', title: 'Connections from one browser', body: vs ? secBody_connections : null,
+      summary: oneRadioPerIp ? 'One per browser' : 'Several allowed', must: '' },
+    { key: 'gallery', title: 'Gallery storage', body: vs ? secBody_gallery : null,
       summary: `${n(galleryMb)} MB` + (galleryPublic ? ' · public' : ' · only you'), must: '' },
     { key: 'landingMsg', title: 'Landing screen message', body: vs ? secBody_landingMsg : null,
       summary: landingMsg.trim() ? landingMsg.trim().slice(0, 60) : 'None', must: '' },
@@ -6015,15 +6101,21 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   const tabNow: FullTab = vs ? fullTab : 'server';
   const redOf = (s: SecDef) => secState({ summary: s.summary, block: s.must, advise: s.advise ?? '', tried: !!secTried[s.key] });
   const secShownNow = (tabNow === 'server' ? serverSecs : radioSecs).filter((s) => !!s.body);
-  const secRender = (list: SecDef[], order: readonly string[]) => orderSections(list.filter((s) => !!s.body), order).map((s) => {
-    const st = redOf(s);
-    return (
-    <SetupSection key={s.key} sectionKey={s.key} title={s.title} summary={st.line} must={st.must} tone={st.tone}
-      open={sectionOpen(secMemo, s.key, st.must)}
-      onToggle={(k) => secPersist(toggleSection(secMemo, k, st.must))}
-      onMustCleared={(k) => setSecMemo((m) => mustCleared(m, k))} C={C} F={F}>{s.body}</SetupSection>
-    );
-  });
+  // ★★★ beta98 b98-setup-groups the sections under their group headings — the web Setup page's groups, names and order
+  const secRender = (list: SecDef[], groups: readonly SetupGroup[]) => groupSections(list.filter((s) => !!s.body), groups).map(({ group, items }, gi) => (
+    <React.Fragment key={'grp-' + group.id}>
+      <SetupGroupHead C={C} F={F} title={group.title} first={gi === 0} />
+      {items.map((s) => {
+        const st = redOf(s);
+        return (
+        <SetupSection key={s.key} sectionKey={s.key} title={s.title} summary={st.line} must={st.must} tone={st.tone}
+          open={sectionOpen(secMemo, s.key, st.must)}
+          onToggle={(k) => secPersist(toggleSection(secMemo, k, st.must))}
+          onMustCleared={(k) => setSecMemo((m) => mustCleared(m, k))} C={C} F={F}>{s.body}</SetupSection>
+        );
+      })}
+    </React.Fragment>
+  ));
   /** The tab's mark: red when a START was refused for a section on it, amber when one advises, green otherwise. */
   const tabTone = (t: FullTab) => {
     const tones = (t === 'server' ? serverSecs : radioSecs).filter((s) => !!s.body).map((s) => redOf(s).tone);
@@ -6102,10 +6194,10 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
         )}
         <SectionAllRow C={C} F={F}
           onAll={(open) => secPersist(setAllSections(secMemo, secShownNow.map((s) => ({ key: s.key, must: redOf(s).must })), open))} />
-        {tabNow === 'server' && secRender(serverSecs, SERVER_ORDER)}
+        {tabNow === 'server' && secRender(serverSecs, SERVER_GROUPS)}
         {protoEff === 'vibeserver' ? (
           <>
-            {tabNow === 'radio' && secRender(radioSecs, RADIO_ORDER)}
+            {tabNow === 'radio' && secRender(radioSecs, RADIO_GROUPS)}
             {/* ★★★ WARN WHILE SERVING, AND ONLY THEN. The phone is a SIMPLE-mode server: plug in
                 and share, which is the behaviour people like, so a password is NOT forced here.
                 But an owner who never opened this screen met the consequence as a stranger's

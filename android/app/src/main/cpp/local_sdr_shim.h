@@ -383,6 +383,9 @@ public:
      *  copy when `live` (the front door). */
     static void setBgPriority(const std::string& order, bool live = false);
     static std::string bgPriority();
+    /** ★ b97 this radio process's serial — the list's item keys ("<serial>:<decoder>@<kHz>"). "" on a front door. */
+    static void setBudgetSerial(const std::string& serial);
+    static std::string budgetSerial();
     /** ★ The Setup page's card: the order, each row's label and its live state across the box (the ledger), the power words. */
     static std::string bgPriorityJson();
     /** ★★ V12 beta90 PSK REPORTER (vibe_spot_report.h, docs/v12/PSK-REPORTER.md): the owner's switch (OFF by default),

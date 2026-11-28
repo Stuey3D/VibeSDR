@@ -18658,6 +18658,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (stopping.load() || restarting.load() || frontDoorOnly || decoderOnly) return;
         if (g_vsBgKind.load(std::memory_order_relaxed) == vibekeep::None) { mapKeepLoggedWhy_ = false; return; }   // ★ b96-bgsplit the BACKGROUND mode
         if (g_benchHold.load()) return;   // ★★★ never takes the radio back while a benchmark measures the machine
+        if (budgetKeepHeld_.load()) return;   // ★★★ b97 the box's CPU budget paused it (bgBudgetTick gives it back)
         // ★★ a satellite pass has the radio (or is taking it): the kept mode comes back when its session ends
         if (satPassBusy_.load() || satWantsRadio_.load()) return;
         if (bgModeOnNow()) {
@@ -32140,6 +32141,42 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             reply("200 OK", vibeadsb::rangeStore().json(vibeadsb::kRangeAdsb, utc));
             return;
+        /* ★★★ b97-cpu-budget THE BACKGROUND DECODING PRIORITY LIST for the app's SERVER screen (the Setup page uses sdr-change
+         *  "bgstate" / "bgorder" on a front door, which also saves the config). GET = the rows and their state, plus "active"
+         *  (false where no box-wide budget runs — a single-process server with no shared decoder-slot dir, e.g. the phone's own:
+         *  the app then draws no list, never a dead one); POST {"order":[keys]} = the new order, live at the next health tick
+         *  (the caller keeps it — the app's settings). Loopback = the owner (vsAdminHttpOk), as adsb-feed. */
+        } else if ((reqLine.rfind("GET /vibeserver/bg-priority", 0) == 0 || reqLine.rfind("POST /vibeserver/bg-priority", 0) == 0)) {
+            if (!vsAdminHttpOk(sock, reqLine)) { sock->close(); return; }   // ★ it already said 401
+            auto reply = [&](const char* status, const std::string& body) {
+                sock->sendstr(std::string("HTTP/1.1 ") + status + "\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
+                              "X-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body);
+                sock->close();
+            };
+            if (reqLine.rfind("POST", 0) == 0) {
+                const long long clen = contentLength;
+                if (clen <= 0 || clen > 16 * 1024) { reply("400 Bad Request", "{\"error\":\"missing or oversized body\"}"); return; }
+                std::string body((size_t)clen, '\0');
+                size_t got = 0;
+                while (got < body.size()) { int k = sock->recv((uint8_t*)&body[got], body.size() - got, false, 5000); if (k <= 0) break; got += (size_t)k; }
+                if (got != body.size()) { reply("400 Bad Request", "{\"error\":\"short body\"}"); return; }
+                std::string ids;
+                const size_t a = body.find("\"order\""), lb = a == std::string::npos ? a : body.find('[', a), rb = lb == std::string::npos ? lb : body.find(']', lb);
+                if (rb == std::string::npos) { reply("400 Bad Request", "{\"error\":\"no order given\"}"); return; }
+                const std::string arr = body.substr(lb + 1, rb - lb - 1);
+                for (size_t q0 = arr.find('"'); q0 != std::string::npos; ) {
+                    const size_t q1 = arr.find('"', q0 + 1);
+                    if (q1 == std::string::npos) break;
+                    const std::string one = arr.substr(q0 + 1, q1 - q0 - 1);
+                    if (!one.empty() && one.find(',') == std::string::npos) ids += (ids.empty() ? "" : ",") + one;
+                    q0 = arr.find('"', q1 + 1);
+                }
+                LocalSdrShim::setBgPriority(ids, true);
+            }
+            std::string j = LocalSdrShim::bgPriorityJson();
+            if (!j.empty() && j.back() == '}') { j.pop_back(); j += std::string(",\"active\":") + (vsDecoderSlotDir().empty() ? "false" : "true") + "}"; }
+            reply("200 OK", j);
+            return;
         /* ★★ V12 beta96 …and the flight-tracker sharing status for the app's SERVER screen on the phone that IS this server
          *  (loopback = the owner, vsAdminHttpOk), as adsb-range above. GET /vibeserver/adsb-feed. */
         } else if (reqLine.rfind("GET /vibeserver/adsb-feed", 0) == 0 && (reqLine.size() == 25 || reqLine[25] == '?' || reqLine[25] == ' ')) {
@@ -39729,6 +39766,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  decision names acts: one step box-wide per FT8 slot, in the owner's order (the lowest row first; inside a row depth,
      *  then extra modes, then whole VFOs), back the other way when the box has been calm for 3 minutes. Never waits: a
      *  start/stop in progress, or a pass's lock held, skips this tick. */
+    /** ★★★ b97 THE KEPT MODE as a row of the box's list (ISM 868, VDL2, AIS… kept running with nobody connected): the
+     *  budget may pause it (one step) and give it back. Held here so the keep tick stands aside (mapKeepTick). */
+    std::atomic<bool> budgetKeepHeld_{false};
+    std::string budgetKeepName_;
     void bgBudgetTick(int64_t nowMs, double machineBusyPct, int cores, bool throttled) {
         namespace bb = vibe::bg::budget;
         const std::string dir = vsDecoderSlotDir();
@@ -39736,9 +39777,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const std::string id = std::to_string((long long)::getpid());
         if (!bgBudgetBoard_.isOpen()) bgBudgetBoard_.open(dir, id);
         if (!bgBudgetBoard_.isOpen()) return;
+        const std::string serial = LocalSdrShim::budgetSerial();
         bb::Entry me;
         me.id = id;
-        me.name = !g_vsRadioLabel.empty() ? g_vsRadioLabel : std::string("radio ") + id;
+        { std::lock_guard<std::mutex> lk(g_vsRadioLabelMtx); me.name = g_vsRadioLabel; }
+        if (me.name.empty()) me.name = serial.empty() ? std::string("radio ") + id : serial;
         // ★ a satellite pass on this radio: its line says so (never a victim), and its decoder's dropped input is URGENT
         {
             std::unique_lock<std::recursive_mutex> pl(satPassMtx_, std::try_to_lock);
@@ -39747,20 +39790,36 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const uint64_t tapD = skimTap_.droppedBlocks();
         if (me.cls == bb::kPass && skimTap_.running() && tapD > bgBudgetTapLast_) me.urgentDrop = true;
         bgBudgetTapLast_ = tapD;
-        if (me.cls != bb::kPass && s_streamingCached.load(std::memory_order_relaxed) > 0) me.cls = bb::kListener;
-        bool acting = false;
+        const bool someone = s_streamingCached.load(std::memory_order_relaxed) > 0;
+        if (me.cls != bb::kPass && someone) me.cls = bb::kListener;
+        // ── the kept mode's row ──
+        const bool keptNow = mapKeptNow() && !someone;
+        if (keptNow) budgetKeepName_ = vsBgEntry().name;
+        if (keptNow || budgetKeepHeld_.load()) {
+            bb::Item k;
+            k.key = bb::itemKey(serial.empty() ? id : serial, "keep");
+            k.label = (budgetKeepName_.empty() ? std::string("kept-running mode") : budgetKeepName_) + " (kept running)";
+            k.cat = bb::kKeep;
+            k.level = budgetKeepHeld_.load() ? 1 : 0;
+            k.maxLevel = k.level + (keptNow ? 1 : 0);
+            k.nextKind = 2;
+            k.state = budgetKeepHeld_.load() ? "paused by the CPU budget" : "running";
+            me.items.push_back(k);
+        }
+        std::string keepAct;   // "shed" / "restore": done below, OUTSIDE bgOpMtx_ (handleControl takes its own locks)
+        bb::Decision d;
         {
             std::unique_lock<std::mutex> op(bgOpMtx_, std::try_to_lock);
             if (!op.owns_lock()) return;
-            if (bgActive_.load() && bgRun_.running()) {
-                acting = true;
+            const bool running = bgActive_.load() && bgRun_.running();
+            if (running) {
                 me.frontDropPerMin = bgRun_.frontDropPerMin();
                 double pct = 0;
-                for (int c = 0; c < bb::kCatN; ++c) { me.cat[(size_t)c] = bgRun_.budgetState(c); pct += me.cat[(size_t)c].costPct; }
+                for (auto& it : bgRun_.budgetItems(serial.empty() ? id : serial)) { pct += it.costPct; me.items.push_back(it); }
                 me.bgCores = pct / 100.0;
             }
             bgBudgetBoard_.publish(me);
-            if (!acting) return;
+            if (me.items.empty()) return;
             bb::Box box;
             box.nowMs = vibeUtcNow() * 1000.0 > 0 ? (int64_t)(vibeUtcNow() * 1000.0) : nowMs;   // ★ wall clock: shared by every process
             box.cores = cores > 0 ? cores : (int)std::max(1u, std::thread::hardware_concurrency());
@@ -39772,19 +39831,38 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             std::string ord = bb::Board::readOrder(dir);
             if (ord.empty()) ord = LocalSdrShim::bgPriority();
             const bb::Order order = bb::parseOrder(ord);
-            const auto all = bb::Board::all(dir);
-            const bb::Decision d = bgBudgetPolicy_.tick(box, all, order);
+            d = bgBudgetPolicy_.tick(box, bb::Board::all(dir), order);
             (void)nowMs;
             if (d.act == bb::Act::None || d.id != id) return;
-            std::string what;
-            const bool did = d.act == bb::Act::Shed ? bgRun_.budgetShed(d.cat, what) : bgRun_.budgetRestore(d.cat, what);
-            if (!did) return;
-            bb::Board::noteStep(dir, box.nowMs);
-            LOGI("background decoding on %s: %s %s \xe2\x80\x94 %s (%s, row %d of %d in the owner's priority list)", me.name.c_str(),
-                 d.act == bb::Act::Shed ? "shed" : "gave back", what.c_str(), d.why.c_str(), bb::catLabel(d.cat),
-                 order.rankOf(d.cat) + 1, bb::kCatN);
-            for (int c = 0; c < bb::kCatN; ++c) me.cat[(size_t)c] = bgRun_.budgetState(c);
-            bgBudgetBoard_.publish(me);
+            bool isKeep = false;
+            for (auto& it : me.items) if (it.key == d.key && it.cat == bb::kKeep) isKeep = true;
+            if (isKeep) keepAct = d.act == bb::Act::Shed ? "shed" : "restore";
+            else {
+                std::string what;
+                const bool did = d.act == bb::Act::Shed ? bgRun_.budgetShed(d.key, serial.empty() ? id : serial, what)
+                                                        : bgRun_.budgetRestore(d.key, serial.empty() ? id : serial, what);
+                if (!did) return;
+                bb::Board::noteStep(dir, box.nowMs);
+                LOGI("background decoding on %s: %s %s \xe2\x80\x94 %s (row %d of %d in the server's background priority list)", me.name.c_str(),
+                     d.act == bb::Act::Shed ? "shed" : "gave back", what.c_str(), d.why.c_str(), d.row, d.rows);
+                return;
+            }
+        }
+        // ── the kept mode: paused like a pass pauses it, back by the keep tick ──
+        if (keepAct == "shed" && !budgetKeepHeld_.load() && mapKeptNow()) {
+            const vibekeep::Entry ke = vsBgEntry();
+            budgetKeepHeld_.store(true);
+            satPassInternal() = true;
+            handleControl(nullptr, "{\"type\":\"" + ke.kindWord() + "\",\"on\":0}");
+            satPassInternal() = false;
+            vibe::bg::budget::Board::noteStep(dir, (int64_t)(vibeUtcNow() * 1000.0));
+            LOGI("background decoding on %s: shed %s (kept running) paused \xe2\x80\x94 %s (row %d of %d in the server's background priority list)",
+                 me.name.c_str(), ke.name.c_str(), d.why.c_str(), d.row, d.rows);
+        } else if (keepAct == "restore" && budgetKeepHeld_.load()) {
+            budgetKeepHeld_.store(false);
+            vibe::bg::budget::Board::noteStep(dir, (int64_t)(vibeUtcNow() * 1000.0));
+            LOGI("background decoding on %s: gave back %s (kept running) \xe2\x80\x94 it resumes on the next keep tick \xe2\x80\x94 %s",
+                 me.name.c_str(), budgetKeepName_.c_str(), d.why.c_str());
         }
     }
     /** ★★ V12 2026-11-24 the admin line's honest CPU figure: the background threads counted, the busiest named, the cores. */
@@ -46073,6 +46151,9 @@ void LocalSdrShim::setBgPriority(const std::string& order, bool live) {
     LOGI("background priority (top first): %s", o.str().c_str());
 }
 std::string LocalSdrShim::bgPriority() { std::lock_guard<std::mutex> lk(g_vsBgPriorityMtx); return g_vsBgPriority; }
+static std::string g_vsBudgetSerial;   // ★ b97 this process's radio serial (the list's keys)
+void LocalSdrShim::setBudgetSerial(const std::string& serial) { std::lock_guard<std::mutex> lk(g_vsBgPriorityMtx); g_vsBudgetSerial = serial; }
+std::string LocalSdrShim::budgetSerial() { std::lock_guard<std::mutex> lk(g_vsBgPriorityMtx); return g_vsBudgetSerial; }
 std::string LocalSdrShim::bgPriorityJson() {
     namespace bb = vibe::bg::budget;
     const std::string dir = vsDecoderSlotDir();
@@ -46080,24 +46161,25 @@ std::string LocalSdrShim::bgPriorityJson() {
     if (ord.empty()) ord = bgPriority();
     const bb::Order o = bb::parseOrder(ord);
     const auto all = bb::Board::all(dir);
+    const auto rows = bb::ordered(all, o);
     bb::Box box; bb::readClock(box.curGHz, box.maxGHz);
     box.clockFrac = box.maxGHz > 0 && box.curGHz > 0 ? box.curGHz / box.maxGHz : 1.0;
-    std::string j = "{\"order\":[";
-    for (int i = 0; i < bb::kCatN; ++i) j += std::string(i ? "," : "") + "\"" + bb::catId(o.top[(size_t)i]) + "\"";
-    j += "],\"rows\":[";
-    for (int i = 0; i < bb::kCatN; ++i) {
-        const int c = o.top[(size_t)i];
-        j += std::string(i ? "," : "") + "{\"id\":\"" + bb::catId(c) + "\",\"label\":\"" + vibe::gallery::jsonEsc(bb::catLabel(c))
-           + "\",\"state\":\"" + vibe::gallery::jsonEsc(bb::stateWords(c, all)) + "\"}";
+    auto E = [](const std::string& t) { return vibe::gallery::jsonEsc(t); };
+    std::string j = std::string("{\"saved\":") + (o.keys.empty() ? "false" : "true") + ",\"rows\":[";
+    bool first = true;
+    for (const auto& r : rows) {
+        std::string st = r.it->state;
+        if (r.e->cls == bb::kPass && r.it->cat != bb::kSafety) st += " (this radio is on the " + r.e->passName + " pass)";
+        j += std::string(first ? "" : ",") + "{\"key\":\"" + E(r.it->key) + "\",\"radio\":\"" + E(r.e->name) + "\",\"label\":\"" + E(r.it->label)
+           + "\",\"state\":\"" + E(st) + "\",\"fixed\":" + (r.it->cat == bb::kSafety ? "true" : "false") + "}";
+        first = false;
     }
     j += "],\"radios\":[";
     for (size_t i = 0; i < all.size(); ++i) {
         char b[96]; std::snprintf(b, sizeof b, ",\"bgCores\":%.2f,\"frontDropPerMin\":%.1f,\"cls\":%d", all[i].bgCores, all[i].frontDropPerMin, all[i].cls);
-        j += std::string(i ? "," : "") + "{\"name\":\"" + vibe::gallery::jsonEsc(all[i].name) + "\"" + b
-           + (all[i].passName.empty() ? "" : ",\"pass\":\"" + vibe::gallery::jsonEsc(all[i].passName) + "\"") + "}";
+        j += std::string(i ? "," : "") + "{\"name\":\"" + E(all[i].name) + "\"" + b + (all[i].passName.empty() ? "" : ",\"pass\":\"" + E(all[i].passName) + "\"") + "}";
     }
-    const std::string pw = bb::powerWords(box);
-    j += "],\"power\":\"" + vibe::gallery::jsonEsc(pw) + "\"}";
+    j += "],\"power\":\"" + E(bb::powerWords(box)) + "\"}";
     return j;
 }
 int LocalSdrShim::rttySkimWorkers() {

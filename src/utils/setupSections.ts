@@ -7,12 +7,12 @@
  *  with "!" and the reason, opens by itself, and clears live — and once the owner has fixed it, it stays open under their
  *  hands until they close it.
  *
- *  ★★ STUART'S ORDER, the same as the Setup page's (vibe_setup_page.h; scripts/test-setup-order.mjs):
- *    server: benchmark/CPU · [the device password section — b96-serverchoice] · networking incl. location · sharing ·
- *            audio · frame rate · EiBi · then the rest in their old order;
- *    radio:  name · operating mode · listeners · antenna · rate + gain + notches + direct sampling · where listeners may
- *            tune · gain / IF limits · modes and decoders · raw IQ · where new listeners land · background decoding ·
- *            then the rest in their old order.
+ *  ★★ STUART'S ORDER, the same as the Setup page's (vibe_setup_page.h; scripts/test-setup-order.mjs), in beta98's GROUPS
+ *    (SERVER_GROUPS / RADIO_GROUPS below):
+ *    server: THIS SERVER benchmark, protocol, battery · SECURITY · NETWORKING · LOCATION · SHARING & MAPS · DECODERS · FOR LISTENERS;
+ *    radio:  BASICS name, operating mode, zoom, listeners, antenna · HARDWARE & LIMITS rate + gain + notches + direct
+ *            sampling, where listeners may tune, gain / IF limits · MODES & DECODERS modes, raw IQ, where new listeners
+ *            land, background decoding · FOR LISTENERS · POWER.
  *  ★ A key not in the list is drawn AFTER the listed ones, in the order it was given — so a section another branch adds
  *    (b96-serverchoice's device password) is never lost, only placed; adding its key here puts it where it belongs. */
 
@@ -20,19 +20,47 @@ export type SectionGroup = 'server' | 'radio';
 
 /** ★★★ b96-serverchoice HOOK: 'devicePassword' is the slot for the device-only "Change admin password / PIN" section —
  *  ServerModeScreen renders `serverChoiceSections.devicePassword` there when that branch provides it. */
-export const SERVER_ORDER: readonly string[] = [
-  'bench', 'protocol', 'devicePassword', 'security',
-  'network', 'location', 'proxy', 'webClient',
-  'community', 'airSeaMap', 'aircraftFeeds', 'adsbFeed', 'pskr',
-  'audio', 'frameRate', 'eibi',
-  // the rest, in their old order
-  'gallery', 'landingMsg', 'battery',
+/* ══ ★★★ beta98 b98-setup-groups THE SECTIONS IN GROUPS (Stuart 11-28, the Pi 500's Setup page: "needs options grouping such as
+ *  reverse proxy, mDNS, advertise on vibesdr — these go under networking"). A group is a heading with its sections beneath;
+ *  each section keeps its own header, line and open/closed memory. The SAME names in the SAME order as the web Setup page's
+ *  `.setGrp` headings (vibe_setup_page.h; scripts/test-setup-order.mjs compares the two lists). A group with no section drawn
+ *  here draws no heading — the app has a Security group the page does not (its admin password is set at first setup), the
+ *  page's SSH / Wi-Fi / radio order are its own. The ORDER lists below are these groups, flattened. */
+export type SetupGroup = { id: string; title: string; keys: readonly string[] };
+export const SERVER_GROUPS: readonly SetupGroup[] = [
+  { id: 'this-server', title: 'This server',    keys: ['bench', 'protocol', 'battery'] },
+  { id: 'security',    title: 'Security',       keys: ['devicePassword', 'security'] },
+  { id: 'networking',  title: 'Networking',     keys: ['network', 'proxy', 'connections', 'webClient'] },   // ★ beta98 connections: server-wide, beside the proxy (Stuart)
+  { id: 'location',    title: 'Location',       keys: ['location'] },
+  { id: 'sharing',     title: 'Sharing & maps', keys: ['community', 'airSeaMap', 'aircraftFeeds', 'adsbFeed', 'pskr'] },
+  // ★ beta98 (Stuart 11-28) the decoder limits and the gallery together — "all are related settings"; the CPU priority joins
+  //   them at integration (b97-cpu-budget)
+  { id: 'decoders',    title: 'Decoders',       keys: ['decoders', 'bgPriority', 'gallery'] },
+  { id: 'listeners',   title: 'For listeners',  keys: ['audio', 'frameRate', 'eibi', 'landingMsg'] },
 ];
-export const RADIO_ORDER: readonly string[] = [
-  'name', 'opMode', 'listeners', 'antenna', 'hardware', 'whereTune', 'gainLimits', 'modes', 'rawIq', 'landing', 'background',
-  // the rest, in their old order
-  'fmDefaults', 'timeLimit', 'power', 'idle', 'dropout', 'zoom',
+export const RADIO_GROUPS: readonly SetupGroup[] = [
+  // ★ 'zoom' is the page's "Spectrum detail", which sits under the operating mode / range there
+  { id: 'basics',      title: 'Basics',            keys: ['name', 'opMode', 'zoom', 'listeners', 'antenna'] },
+  { id: 'hardware',    title: 'Hardware & limits', keys: ['hardware', 'whereTune', 'gainLimits'] },
+  { id: 'modes',       title: 'Modes & decoders',  keys: ['modes', 'rawIq', 'landing', 'background'] },
+  { id: 'listeners',   title: 'For listeners',     keys: ['fmDefaults', 'timeLimit'] },
+  { id: 'power',       title: 'Power',             keys: ['power', 'idle', 'dropout'] },
 ];
+/** A section no group names (another branch's new one): drawn last, under this heading, never lost. */
+export const OTHER_GROUP: SetupGroup = { id: 'other', title: 'More', keys: [] };
+
+export const SERVER_ORDER: readonly string[] = SERVER_GROUPS.flatMap((g) => g.keys);
+export const RADIO_ORDER: readonly string[] = RADIO_GROUPS.flatMap((g) => g.keys);
+
+/** The sections in their groups, Stuart's order inside each; empty groups left out; unknown keys in OTHER_GROUP, as given. */
+export function groupSections<T extends { key: string }>(list: T[], groups: readonly SetupGroup[]): Array<{ group: SetupGroup; items: T[] }> {
+  const order = groups.flatMap((g) => g.keys);
+  const sorted = orderSections(list, order);
+  const out = groups.map((g) => ({ group: g, items: sorted.filter((s) => g.keys.includes(s.key)) }));
+  const rest = sorted.filter((s) => !order.includes(s.key));
+  if (rest.length) out.push({ group: OTHER_GROUP, items: rest });
+  return out.filter((x) => x.items.length > 0);
+}
 
 export const SECTIONS_KEY = 'vs_setup_sections';
 

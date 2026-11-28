@@ -3850,11 +3850,12 @@ int main(int argc, char** argv) {
                 const size_t rb = lb == std::string::npos ? lb : body.find(']', lb);
                 if (rb == std::string::npos) return fail(400, "no order given");
                 const std::string arr = body.substr(lb + 1, rb - lb - 1);
-                if (arr.size() > 200) return fail(400, "too long");
+                if (arr.size() > 16000) return fail(400, "too long");
                 for (size_t p = arr.find('"'); p != std::string::npos; ) {
                     const size_t q = arr.find('"', p + 1);
                     if (q == std::string::npos) break;
-                    ids += (ids.empty() ? "" : ",") + arr.substr(p + 1, q - p - 1);
+                    const std::string one = arr.substr(p + 1, q - p - 1);
+                    if (!one.empty() && one.find(',') == std::string::npos) ids += (ids.empty() ? "" : ",") + one;
                     p = arr.find('"', q + 1);
                 }
                 next.bgPriority = vibe::bg::budget::parseOrder(ids).str();
@@ -5838,6 +5839,7 @@ int main(int argc, char** argv) {
             if (!frontDoorOnly) {
                 LocalSdrShim::setSpotReportStatusDir(handoffDir());
                 vibe::spotreport::Reporter::shared().setRadioLabel(mine ? (mine->label.empty() ? mine->driver : mine->label) : std::string());
+                LocalSdrShim::setBudgetSerial(mine ? mine->serial : std::string());   // ★★★ b97 the background priority list's keys
                 applySpotReporting(g_serverConfig, mine);
             } else applySpotReporting(g_serverConfig, nullptr);   // ★ the front door SERVES the gallery: its ranking card
         }

@@ -75,6 +75,14 @@ console.log('── a LOCKED range (shared, 4 users): runs at once and alongside
   ok(!/background decoding stopped/.test(log), '★★★ three listeners on: background decoding never stopped');
   ok(!/paused — a listener took this radio's last user slot/.test(log) && !/VFO \d+ \([^)]*\) paused/.test(log),
      '★★★ …and no VFO paused for them (no user-slot cap on a shared locked radio)');
+  // ★★★ b97 the priority list's rows from the running radio (the app's GET /vibeserver/bg-priority, loopback = the owner)
+  let pj = null;
+  for (let t = 0; t < 10 && !(pj && pj.rows && pj.rows.length); t++) {
+    try { pj = await (await fetch(`http://127.0.0.1:${s.port}/vibeserver/bg-priority`)).json(); } catch { pj = null; }
+    if (!(pj && pj.rows && pj.rows.length)) await sleep(1000);
+  }
+  ok(!!pj && pj.active === true && pj.saved === false && pj.rows.filter((r) => /bglock:aprs@/.test(r.key)).length === 4,
+     `GET /vibeserver/bg-priority: active, the default order, one row per VFO (${pj ? pj.rows.map((r) => r.key).join(' ') : 'no answer'})`);
   ls.forEach((l) => l.close());
   await s.stop();
 }

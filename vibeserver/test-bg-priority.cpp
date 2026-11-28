@@ -592,6 +592,37 @@ static void sharedFront() {
     q.stop();
 }
 
+// ── ★★★ b97-cpu-budget: the runner's ROWS for the box's list — one per VFO, shed and given back by key ─────────────
+static void budgetRows() {
+    std::printf("── b97: every VFO is a row of the server's list (key, kind, state); the budget sheds and gives back by key ──\n");
+    const std::string dir = tmpDir("brows");
+    FileSlots sl(dir, [] { return 8; });
+    bg::BgRegistry reg; reg.open(dir, "B");
+    bg::BgRunner r;
+    bg::BgRunner::Params p; p.sampleRate = 250000; p.centreHz = 500000; p.fftSize = 8192; p.slots = &sl; p.registry = &reg;
+    p.profile.centreHz = 500000;
+    p.profile.vfos = { bg::Vfo{490000, "usb", "navtex"}, bg::Vfo{505000, "usb", "rtty-weather"}, bg::Vfo{512000, "usb", "wefax"} };
+    p.log = [](const std::string&) {};
+    r.start(p);
+    auto items = r.budgetItems("SER1");
+    ok(items.size() == 3 && items[0].key == "SER1:navtex@490.0" && items[1].key == "SER1:rtty-weather@505.0" && items[2].key == "SER1:wefax@512.0",
+       "★ one row per VFO, keyed <serial>:<decoder>@<kHz> (" + (items.empty() ? std::string("none") : items[0].key) + " …)");
+    ok(items[0].cat == bg::budget::kSafety && items[0].maxLevel == 0 && items[0].state.find("never cut") != std::string::npos,
+       "NAVTEX is a distress watch: listed, nothing to shed (\"" + items[0].state + "\")");
+    ok(items[2].cat == bg::budget::kPictures && items[2].maxLevel == 1 && items[2].state == "running", "WEFAX: one step (paused), running now");
+    std::string what;
+    ok(!r.budgetShed("SER1:navtex@490.0", "SER1", what), "★ the budget can never pause a distress watch");
+    ok(r.budgetShed("SER1:wefax@512.0", "SER1", what) && !r.vfoDecodingForTest(2) && what.find("paused") != std::string::npos, "shed by key: " + what);
+    items = r.budgetItems("SER1");
+    ok(items[2].level == 1 && items[2].maxLevel == 1 && items[2].state == "paused by the CPU budget", "its row says so: \"" + items[2].state + "\"");
+    for (int i = 0; i < 6; i++) r.slotTickForTest();
+    ok(!r.vfoDecodingForTest(2), "the ordinary resume path leaves a budget-paused VFO alone");
+    ok(r.budgetRestore("SER1:wefax@512.0", "SER1", what) && what.find("resuming") != std::string::npos, "given back by key: " + what);
+    ok(waitFor([&] { r.slotTickForTest(); return r.vfoDecodingForTest(2); }, 6000), "...and it decodes again");
+    ok(!r.budgetRestore("SER1:wefax@512.0", "SER1", what), "nothing more to give back");
+    r.stop();
+}
+
 // ── ★★★ b97: with the box-wide budget on, background takes its decoder slots AT ONCE (the Pi 500 V4, 11-28 17:25) ──
 static void boxBudgetSlots() {
     std::printf("── b97: the box-wide budget on — every VFO gets its decoder at once, over the box's limit; a listener still gets one ──\n");
@@ -623,6 +654,7 @@ static void boxBudgetSlots() {
 
 int main() {
     boxBudgetSlots();
+    budgetRows();
     sharedFront();
     frontEnd();
     fullCpu();

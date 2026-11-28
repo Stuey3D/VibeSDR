@@ -1005,8 +1005,9 @@ struct ServerConfig {
      *  (vibe::rttySkimDefaultWorkers: Pi 2 / R36S 1, Pi 4-5 2, PCs and Macs 4). The owner can change it. */
     int         rttySkimWorkers = 0;
     /** ★★★ b97-cpu-budget THE OWNER'S BACKGROUND PRIORITY LIST (vibe_bg_budget.h): the box's background modes, top first,
-     *  comma-separated row ids ("band,skim,text,pictures"). Under load the LOWEST sheds first (depth, then modes, then
-     *  bands). MACHINE-level: one list for every radio. "" = the default order. Written only by the Setup page's own card
+     *  comma-separated item keys ("<serial>:<decoder>@<kHz>", "<serial>:keep" — one per background VFO / kept mode across
+     *  every radio). Under load the LOWEST sheds first (depth, then modes, then the VFO). MACHINE-level: one list for every
+     *  radio. "" = the default order (by kind: Band skimmers first, pictures last). Written only by the Setup page's own card
      *  (sdr-change "bgorder"); the full settings save keeps what is on disk. */
     std::string bgPriority;
     /** ★★ V12 THE GALLERY (vibe_gallery.h): what the decoders heard — background decoding's, and a listener's own
