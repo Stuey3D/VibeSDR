@@ -96,7 +96,7 @@ ok('the action names who', hideLabel('User2381') === 'Hide User2381');
     ok(`${f}: hidden set per connection`, new RegExp(`useHiddenChatUsers\\(${key}\\)`).test(s));
     ok(`${f}: drawer wired`, /onHideUser=/.test(s) && /onShowHidden=/.test(s) && /hiddenUsers=/.test(s));
     ok(`${f}: hidden sender never lights unread`, /chatHiddenRef\.current\.has\(/.test(s));
-    ok(`${f}: nothing persisted`, !/AsyncStorage[^\n]*[Hh]idden/.test(s));
+    ok(`${f}: nothing persisted`, !/AsyncStorage[^\n]*[Hh]idden/.test(s.replace(/AsyncStorage\.(get|set)Item\('lsv_map_sources_hidden'/g, '')));   // ★ the map's SOURCES card's hidden list is not chat
   }
 }
 
