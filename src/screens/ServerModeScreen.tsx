@@ -267,8 +267,8 @@ import DeviceReset from '../components/DeviceReset';
 import { saveAdminPasswordOnDevice, savePinOnDevice } from '../services/serverChoiceStore';
 import { mdnsLabel } from '../utils/serverChoice';
 // ★★★ beta96 b96-setupux the screen in collapsible sections, in Stuart's order (src/utils/setupSections.ts)
-import SetupSection, { SectionAllRow, SetupTabs } from '../components/SetupSection';
-import { EMPTY_MEMO, RADIO_ORDER, SECTIONS_KEY, SERVER_ORDER, locationMust, mustCleared, opModeSummary, orderSections, parseStored,
+import SetupSection, { SectionAllRow, SetupGroupHead, SetupTabs } from '../components/SetupSection';
+import { EMPTY_MEMO, RADIO_GROUPS, SECTIONS_KEY, SERVER_GROUPS, groupSections, type SetupGroup, locationMust, mustCleared, opModeSummary, parseStored,
          sectionOpen, setAllSections, toggleSection, type SectionMemo,
          secState, startRefusal, triedAfterStart, triedPrune, reopenFor, FULL_TABS, radioTabLabel, type FullTab,
          type SectionGroup, pskrAdvice } from '../utils/setupSections';
@@ -5911,7 +5911,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
    *  setting, the server runs without it (amber). Neither = green. */
   type SecDef = { key: string; title: string; summary: string; must: string; advise?: string; body: React.ReactNode };
   /* ★★★ b96-serverchoice HOOKS: `serverChoiceTop` is drawn at the very top of the screen (the TOP BAR); a section put in
-   *  `serverChoiceSections.devicePassword` is drawn in the SERVER group at SERVER_ORDER's 'devicePassword' slot (after the
+   *  `serverChoiceSections.devicePassword` is drawn in SERVER_GROUPS' Security group at its 'devicePassword' slot (after the
    *  benchmark and protocol, before the admin password and PIN). Both empty on this branch. */
   // ★ SC beta96 filled: START first (the same checks as the bottom START — pressStart) and the device-only password / PIN.
   const serverChoiceTop: React.ReactNode = (
@@ -6015,15 +6015,21 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   const tabNow: FullTab = vs ? fullTab : 'server';
   const redOf = (s: SecDef) => secState({ summary: s.summary, block: s.must, advise: s.advise ?? '', tried: !!secTried[s.key] });
   const secShownNow = (tabNow === 'server' ? serverSecs : radioSecs).filter((s) => !!s.body);
-  const secRender = (list: SecDef[], order: readonly string[]) => orderSections(list.filter((s) => !!s.body), order).map((s) => {
-    const st = redOf(s);
-    return (
-    <SetupSection key={s.key} sectionKey={s.key} title={s.title} summary={st.line} must={st.must} tone={st.tone}
-      open={sectionOpen(secMemo, s.key, st.must)}
-      onToggle={(k) => secPersist(toggleSection(secMemo, k, st.must))}
-      onMustCleared={(k) => setSecMemo((m) => mustCleared(m, k))} C={C} F={F}>{s.body}</SetupSection>
-    );
-  });
+  // ★★★ beta98 b98-setup-groups the sections under their group headings — the web Setup page's groups, names and order
+  const secRender = (list: SecDef[], groups: readonly SetupGroup[]) => groupSections(list.filter((s) => !!s.body), groups).map(({ group, items }, gi) => (
+    <React.Fragment key={'grp-' + group.id}>
+      <SetupGroupHead C={C} F={F} title={group.title} first={gi === 0} />
+      {items.map((s) => {
+        const st = redOf(s);
+        return (
+        <SetupSection key={s.key} sectionKey={s.key} title={s.title} summary={st.line} must={st.must} tone={st.tone}
+          open={sectionOpen(secMemo, s.key, st.must)}
+          onToggle={(k) => secPersist(toggleSection(secMemo, k, st.must))}
+          onMustCleared={(k) => setSecMemo((m) => mustCleared(m, k))} C={C} F={F}>{s.body}</SetupSection>
+        );
+      })}
+    </React.Fragment>
+  ));
   /** The tab's mark: red when a START was refused for a section on it, amber when one advises, green otherwise. */
   const tabTone = (t: FullTab) => {
     const tones = (t === 'server' ? serverSecs : radioSecs).filter((s) => !!s.body).map((s) => redOf(s).tone);
@@ -6102,10 +6108,10 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
         )}
         <SectionAllRow C={C} F={F}
           onAll={(open) => secPersist(setAllSections(secMemo, secShownNow.map((s) => ({ key: s.key, must: redOf(s).must })), open))} />
-        {tabNow === 'server' && secRender(serverSecs, SERVER_ORDER)}
+        {tabNow === 'server' && secRender(serverSecs, SERVER_GROUPS)}
         {protoEff === 'vibeserver' ? (
           <>
-            {tabNow === 'radio' && secRender(radioSecs, RADIO_ORDER)}
+            {tabNow === 'radio' && secRender(radioSecs, RADIO_GROUPS)}
             {/* ★★★ WARN WHILE SERVING, AND ONLY THEN. The phone is a SIMPLE-mode server: plug in
                 and share, which is the behaviour people like, so a password is NOT forced here.
                 But an owner who never opened this screen met the consequence as a stranger's

@@ -251,6 +251,13 @@ static const char* const kVibeSetupPage = R"HTML(<!doctype html>
 #adminLapse .alErr{color:#ff8a7d;font-size:13px;margin-top:6px}
 #adminLapse .alErr:empty{display:none}
 #secAllRow button{padding:6px 12px;font-size:12.5px;letter-spacing:.06em}
+/* ★★★ beta98 b98-setup-groups THE GROUP HEADINGS — a quiet label over its cards, never a card itself (the card titles are the
+   amber ones). Standard font, like every menu (display font = the radio's controls only). */
+.setGrp{margin:0}
+.setGrp.grpEmpty{display:none}
+.grpHead{margin:28px 2px 10px;padding:0 0 6px;border-bottom:1px solid var(--line);color:var(--dim);font-size:12.5px;
+         font-weight:700;letter-spacing:.16em;text-transform:uppercase}
+.setGrp.grpFirst .grpHead{margin-top:6px}
 /* ★ The finish panel points at the step still missing: a short glow, then back to normal. */
 @keyframes needsYou { 0%,100% { box-shadow: 0 0 0 0 rgba(245,185,66,0); } 30%,70% { box-shadow: 0 0 0 4px rgba(245,185,66,.75); } }
 .needsYou { animation: needsYou 1.4s ease-in-out 2; }
@@ -261,7 +268,7 @@ static const char* const kVibeSetupPage = R"HTML(<!doctype html>
    box is on the owner's network. Not on the owner's own fallback hotspot — out in the field that is
    the only way in, so the whole page is there. */
 body.wifiFirst #setup > *:not(#serverPane) { display: none !important; }
-body.wifiFirst #serverPane > *:not(#wifiCard) { display: none !important; }
+body.wifiFirst #serverPane > *:not(#grp-server-networking), body.wifiFirst #grp-server-networking > *:not(#wifiCard) { display: none !important; }
 body.wifiFirst #bar { display: none !important; }
 .wifiFirstOnly { display: none; }
 body.joining > *:not(#wifiJoining):not(script):not(style) { display: none !important; }
@@ -420,11 +427,19 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
          which does all things server related ... anything not specifically radio hardware related").
          ★ The shortwave schedule lives here too: it is ONE download shared by every radio. -->
     <div id="serverPane">
-      <!-- ★★★ b96-bgsplit THE SERVER TAB ORDER (Stuart 11-26): radio order · benchmark + processor · (admin password / PIN:
-           set at first setup, no second control here) · networking and location (Wi-Fi, network, location, port, reverse
-           proxy, the directory, SSH) · sharing (community map, PSK Reporter, ADS-B feeders) · audio · (frame rate: per radio,
-           on each radio's tab since 2026-10-11) · shortwave schedule (EiBi); then this phone's / Windows' own cards and the
-           landing-screen message. scripts/test-setup-order.mjs pins it. -->
+      <!-- ★★★ beta98 b98-setup-groups THE SERVER TAB IN GROUPS (Stuart 11-28, the Pi 500's Setup page: "needs options grouping
+           such as reverse proxy, mDNS, advertise on vibesdr — these go under networking"). Each group is a heading with its
+           cards beneath (each card keeps its own header, summary line and open/closed state); a group with no card shown on
+           this server (a phone's, Windows') draws no heading (grpRefresh). The SAME groups, names and order as the app's
+           server screen (src/utils/setupSections.ts SERVER_GROUPS):
+             THIS SERVER    radio order · benchmark · processor · (this phone's server · start with Windows)
+             NETWORKING     Wi-Fi · on your network (mDNS) · network port · reverse proxy · VibeSDR.net · SSH
+             LOCATION       where this receiver is
+             SHARING & MAPS community map · air & sea map · aircraft feeds · flight trackers · PSK Reporter
+             FOR LISTENERS  audio · frame rate · shortwave schedule · landing-screen message
+           (admin password / PIN: set at first setup, no second control here.) scripts/test-setup-order.mjs pins it. -->
+      <div class="setGrp" id="grp-server-this-server" data-grp="server:this-server">
+      <h3 class="grpHead">This server</h3>
 
       <!-- ★★ ONE SHARING SWITCH (Stuart, 2026-10-16). The Portable had its own "Share with the world" card here —
            "Enable the tunnel" was the same switch as "List this server publicly", without the name. It went;
@@ -534,6 +549,40 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           <b>full speed</b> or <b>the processor's own scaling</b>. Only what this machine offers is listed.</div></label>
       <div class="hint" id="govNow"></div>
     </div>
+      <!-- ★★ beta88: AN ANDROID PHONE'S SERVER ONLY (androidPrune shows them; .androidOnly is never drawn elsewhere).
+           What only the phone can change, read-only (androidDeviceCard), and the phone's own three server settings. -->
+      <div class="card androidOnly" id="androidDevCard"></div>
+      <div class="card androidOnly" id="androidSrvCard">
+        <h2>This phone's server</h2>
+        <label><input type="checkbox" id="androidWebServer"> <span class="lbl">Serve the web client</span>
+          <div class="hint">Off: browsers get nothing &mdash; only the VibeSDR app can connect. This page stays.</div></label>
+        <label><input type="checkbox" id="androidCompress"> <span class="lbl">Compress the spectrum and audio for the app</span>
+          <div class="hint">On is right for nearly everyone; off sends far more data.</div></label>
+        <!-- ★★★ beta96 (Stuart 11-26) the phone's old Simple / Advanced choice is gone: the phone's Full server is always the
+             full screen, with the web client (its admin page) on; "Simple" is only the app's VibeServer Simple entry. One
+             listener or many is the radio tab's Listeners and Operating mode. -->
+      </div>
+      <!-- ★★★ WINDOWS: START WHEN WINDOWS STARTS (Stuart, 2026-10-26: "we need a button to start on boot"). Only on a
+           Windows server. "Starts at boot" = a Scheduled Task as Windows' restricted LOCAL SERVICE account, nobody
+           signed in (one permission prompt to turn on, one to turn off); "starts when you sign in" = the owner's own
+           sign-in list, no prompt. ON by default at the first "Save and start". -->
+      <div class="card hide" id="winAutoCard">
+        <h2>Start with Windows</h2>
+        <label style="display:flex;align-items:center;gap:10px;margin:0">
+          <input type="checkbox" id="winAutoOn" style="width:16px;height:16px;accent-color:var(--amber)">
+          <span>Start VibeServer when Windows starts</span>
+        </label>
+        <p class="why" id="winAutoWhat" style="margin:10px 0 0"></p>
+        <div class="hint" id="winAutoHint"></div>
+        <p style="margin:8px 0 0" id="winAutoAlt" class="hide">
+          <button type="button" class="ghost" id="winAutoSignin" style="padding:6px 12px;font-size:13px">Start when I sign in instead</button>
+          <button type="button" class="ghost" id="winAutoBoot" style="padding:6px 12px;font-size:13px">Start at boot instead</button>
+        </p>
+        <div class="hint" id="winAutoMsg"></div>
+      </div>
+      </div>
+      <div class="setGrp" id="grp-server-networking" data-grp="server:networking">
+      <h3 class="grpHead">Networking</h3>
       <!-- ★★★ THE POCKET BOX'S WI-FI (2026-10-10) — drawn ONLY on the pocket image (the server says so
            at /vibeserver/pocket/hello); every other install never sees it. FIRST on the Server tab,
            because on a pocket box it is the one question that decides whether the owner can find the
@@ -680,63 +729,6 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       <label><span class="lbl">Name</span>
         <input type="text" id="name" placeholder="e.g. Coastal SDR — 60 m vertical"></label>
       <div class="hint" id="addrLine"></div>
-    </div>
-
-      <div class="card">
-      <h2>Where this receiver is</h2>
-      <p class="why">This is its <b>home location</b>. Published to listeners. It sets the flag and the ITU band plan, centres the
-         map, and is what lets RDS name a station's country — with no location set, every station
-         shows a blank country.</p>
-      <div class="row">
-        <label><span class="lbl">Town or area</span>
-          <input type="text" id="place" placeholder="e.g. Cardiff"></label>
-        <label><span class="lbl">Country code</span>
-          <input type="text" id="country" maxlength="2" placeholder="GB"></label>
-      </div>
-      <label><span class="lbl">Maidenhead locator</span>
-        <div class="row" style="gap:8px">
-          <input type="text" id="locator" maxlength="8" placeholder="e.g. IO81jm" style="flex:1 1 160px">
-          <!-- ★★★ NOBODY SHOULD HAVE TO KNOW WHAT A MAIDENHEAD LOCATOR IS TO LIST A RECEIVER. The
-               directory REQUIRES one — no locator, no listing — and this page asked for it as a
-               bare six-character code with an example and no way to arrive at it. Stuart,
-               2026-08-28: "there are going to be a lot of people who may not know what a maidenhead
-               locator is, I didnt until recently."
-               ★★ THE APP HAS ALWAYS BEEN ABLE TO DO THIS and Linux could not — Android and macOS
-               can take a device fix or geocode a typed city and call latLonToGrid(); a Pi owner
-               setting up in a browser had neither. Same product, two answers, and the harder one
-               fell to the people least likely to cope with it.
-               ★ The lookup happens in the OWNER'S BROWSER, against the same Nominatim endpoint the
-               app already uses — the server gains no dependency, makes no outbound call of its own,
-               and a machine with no internet is no worse off than it was. -->
-          <button type="button" class="ghost" id="locFind" style="flex:0 0 auto">Work it out for me</button>
-        </div>
-        <div class="hint" id="locHint">Deliberately coarse — about 4 km. A receiver's position is
-          published, so this is usually the right amount to give away.
-          <br>Don't know yours? Type your town above and press <b>Work it out for me</b>, or enter
-          latitude and longitude below and it will be filled in.</div></label>
-      <div class="row">
-        <label><span class="lbl">Latitude (optional)</span>
-          <input type="text" id="lat" placeholder="52.24"></label>
-        <label><span class="lbl">Longitude (optional)</span>
-          <input type="text" id="lon" placeholder="-0.90"></label>
-      </div>
-      <div class="hint">Exact coordinates win over the locator. Leave them blank to publish only
-        the square.</div>
-      <!-- ★★★ ON THE MOVE (Stuart, 2026-10-11, for RC39 — wording his: it MUST say it is only ever the nearest
-           large population centre, a general region where there is none, and WHY — privacy if the server is
-           public while moving). The box looks the town up itself: see vibeserver/moveloc.h. -->
-      <label class="row" style="gap:8px;margin-top:14px">
-        <input type="checkbox" id="locFollow" style="width:16px;height:16px;accent-color:var(--amber)">
-        <span>Update this server&rsquo;s location as I move about</span></label>
-      <div class="note">It will only ever be tagged with the <b>nearest large population centre</b> &mdash;
-         a large village, town or city &mdash; to maintain your privacy, never where you actually are.
-         Where there isn&rsquo;t one nearby (the middle of the outback, say) it shows a <b>general
-         region</b> instead. This protects your privacy in case you make the server publicly accessible
-         while you are on the move. With this off, the server always shows its home location above.
-         <br>How: every 15 minutes and whenever it joins a network, the server looks up the Wi-Fi networks
-         it can see (BeaconDB) and names the place from OpenStreetMap, so it needs Wi-Fi and an internet
-         connection; without them it keeps the last place it found, or shows the home location. Only the
-         place is kept.</div>
     </div>
 
       <div class="card">
@@ -970,6 +962,69 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       <button type="button" class="ghost hide" id="sshOffBtn">Turn SSH off</button>
       <span class="note" id="sshMsg" style="margin-left:10px"></span>
       </div>
+      </div>
+      <div class="setGrp" id="grp-server-location" data-grp="server:location">
+      <h3 class="grpHead">Location</h3>
+
+      <div class="card">
+      <h2>Where this receiver is</h2>
+      <p class="why">This is its <b>home location</b>. Published to listeners. It sets the flag and the ITU band plan, centres the
+         map, and is what lets RDS name a station's country — with no location set, every station
+         shows a blank country.</p>
+      <div class="row">
+        <label><span class="lbl">Town or area</span>
+          <input type="text" id="place" placeholder="e.g. Cardiff"></label>
+        <label><span class="lbl">Country code</span>
+          <input type="text" id="country" maxlength="2" placeholder="GB"></label>
+      </div>
+      <label><span class="lbl">Maidenhead locator</span>
+        <div class="row" style="gap:8px">
+          <input type="text" id="locator" maxlength="8" placeholder="e.g. IO81jm" style="flex:1 1 160px">
+          <!-- ★★★ NOBODY SHOULD HAVE TO KNOW WHAT A MAIDENHEAD LOCATOR IS TO LIST A RECEIVER. The
+               directory REQUIRES one — no locator, no listing — and this page asked for it as a
+               bare six-character code with an example and no way to arrive at it. Stuart,
+               2026-08-28: "there are going to be a lot of people who may not know what a maidenhead
+               locator is, I didnt until recently."
+               ★★ THE APP HAS ALWAYS BEEN ABLE TO DO THIS and Linux could not — Android and macOS
+               can take a device fix or geocode a typed city and call latLonToGrid(); a Pi owner
+               setting up in a browser had neither. Same product, two answers, and the harder one
+               fell to the people least likely to cope with it.
+               ★ The lookup happens in the OWNER'S BROWSER, against the same Nominatim endpoint the
+               app already uses — the server gains no dependency, makes no outbound call of its own,
+               and a machine with no internet is no worse off than it was. -->
+          <button type="button" class="ghost" id="locFind" style="flex:0 0 auto">Work it out for me</button>
+        </div>
+        <div class="hint" id="locHint">Deliberately coarse — about 4 km. A receiver's position is
+          published, so this is usually the right amount to give away.
+          <br>Don't know yours? Type your town above and press <b>Work it out for me</b>, or enter
+          latitude and longitude below and it will be filled in.</div></label>
+      <div class="row">
+        <label><span class="lbl">Latitude (optional)</span>
+          <input type="text" id="lat" placeholder="52.24"></label>
+        <label><span class="lbl">Longitude (optional)</span>
+          <input type="text" id="lon" placeholder="-0.90"></label>
+      </div>
+      <div class="hint">Exact coordinates win over the locator. Leave them blank to publish only
+        the square.</div>
+      <!-- ★★★ ON THE MOVE (Stuart, 2026-10-11, for RC39 — wording his: it MUST say it is only ever the nearest
+           large population centre, a general region where there is none, and WHY — privacy if the server is
+           public while moving). The box looks the town up itself: see vibeserver/moveloc.h. -->
+      <label class="row" style="gap:8px;margin-top:14px">
+        <input type="checkbox" id="locFollow" style="width:16px;height:16px;accent-color:var(--amber)">
+        <span>Update this server&rsquo;s location as I move about</span></label>
+      <div class="note">It will only ever be tagged with the <b>nearest large population centre</b> &mdash;
+         a large village, town or city &mdash; to maintain your privacy, never where you actually are.
+         Where there isn&rsquo;t one nearby (the middle of the outback, say) it shows a <b>general
+         region</b> instead. This protects your privacy in case you make the server publicly accessible
+         while you are on the move. With this off, the server always shows its home location above.
+         <br>How: every 15 minutes and whenever it joins a network, the server looks up the Wi-Fi networks
+         it can see (BeaconDB) and names the place from OpenStreetMap, so it needs Wi-Fi and an internet
+         connection; without them it keeps the last place it found, or shows the home location. Only the
+         place is kept.</div>
+    </div>
+      </div>
+      <div class="setGrp" id="grp-server-sharing" data-grp="server:sharing">
+      <h3 class="grpHead">Sharing &amp; maps</h3>
 
       <!-- ★★ V12 beta94 THE VibeSDR COMMUNITY MAP (docs/v12/COMMUNITY-MAP.md, vibe_community.h). MACHINE-level, OFF by
            default — the owner's choice. Beside the gallery because it is the same question: where what the decoders hear goes. -->
@@ -1193,6 +1248,9 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           box always works. A talker alias, when the radio sends one, still comes first. RadioID.net asks that a public
           service using its data has its approval: leave this off on a public server until that is given.</div>
     </div>
+      </div>
+      <div class="setGrp" id="grp-server-listeners" data-grp="server:listeners">
+      <h3 class="grpHead">For listeners</h3>
       <div class="card">
         <h2>Audio</h2>
         <p class="why">How listeners receive sound, on every radio.</p>
@@ -1255,37 +1313,6 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
             every VibeServer (CelesTrak asks that its data is fetched once and shared, not by every receiver).</div>
         </div>
       </div>
-      <!-- ★★ beta88: AN ANDROID PHONE'S SERVER ONLY (androidPrune shows them; .androidOnly is never drawn elsewhere).
-           What only the phone can change, read-only (androidDeviceCard), and the phone's own three server settings. -->
-      <div class="card androidOnly" id="androidDevCard"></div>
-      <div class="card androidOnly" id="androidSrvCard">
-        <h2>This phone's server</h2>
-        <label><input type="checkbox" id="androidWebServer"> <span class="lbl">Serve the web client</span>
-          <div class="hint">Off: browsers get nothing &mdash; only the VibeSDR app can connect. This page stays.</div></label>
-        <label><input type="checkbox" id="androidCompress"> <span class="lbl">Compress the spectrum and audio for the app</span>
-          <div class="hint">On is right for nearly everyone; off sends far more data.</div></label>
-        <!-- ★★★ beta96 (Stuart 11-26) the phone's old Simple / Advanced choice is gone: the phone's Full server is always the
-             full screen, with the web client (its admin page) on; "Simple" is only the app's VibeServer Simple entry. One
-             listener or many is the radio tab's Listeners and Operating mode. -->
-      </div>
-      <!-- ★★★ WINDOWS: START WHEN WINDOWS STARTS (Stuart, 2026-10-26: "we need a button to start on boot"). Only on a
-           Windows server. "Starts at boot" = a Scheduled Task as Windows' restricted LOCAL SERVICE account, nobody
-           signed in (one permission prompt to turn on, one to turn off); "starts when you sign in" = the owner's own
-           sign-in list, no prompt. ON by default at the first "Save and start". -->
-      <div class="card hide" id="winAutoCard">
-        <h2>Start with Windows</h2>
-        <label style="display:flex;align-items:center;gap:10px;margin:0">
-          <input type="checkbox" id="winAutoOn" style="width:16px;height:16px;accent-color:var(--amber)">
-          <span>Start VibeServer when Windows starts</span>
-        </label>
-        <p class="why" id="winAutoWhat" style="margin:10px 0 0"></p>
-        <div class="hint" id="winAutoHint"></div>
-        <p style="margin:8px 0 0" id="winAutoAlt" class="hide">
-          <button type="button" class="ghost" id="winAutoSignin" style="padding:6px 12px;font-size:13px">Start when I sign in instead</button>
-          <button type="button" class="ghost" id="winAutoBoot" style="padding:6px 12px;font-size:13px">Start at boot instead</button>
-        </p>
-        <div class="hint" id="winAutoMsg"></div>
-      </div>
 
       <div class="card">
         <h2>Message on the landing screen</h2>
@@ -1308,6 +1335,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           links are accepted &mdash; anything else is dropped when you save.</div>
         <p class="why">Shown to strangers on the landing screen, so nothing private here.</p>
       </div>
+      </div>
     </div>
 
     <!-- ★★★ MODE FIRST, BECAUSE IT DECIDES THE REST. "How will it be used?" changes which of the
@@ -1315,7 +1343,14 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
          single-user one has neither and gets the allow/block lists instead. Asking it last, as
          this page used to, means answering questions that the next answer makes irrelevant. -->
     <div id="radioPane">
-      <!-- ★★★ b96-bgsplit THE PER-RADIO ORDER (Stuart 11-26): name · operating mode · listeners · antenna · sample rate, gain, notches, direct sampling and this radio's hardware · bands · gain limits · modes · raw IQ · where new listeners land · background decoding; then the PIN, flight trackers, FM defaults and the time limit. scripts/test-setup-order.mjs pins it. -->
+      <!-- ★★★ b96-bgsplit THE PER-RADIO ORDER (Stuart 11-26), in beta98's groups (the app's RADIO_GROUPS, same names):
+             BASICS            name · operating mode · range · spectrum detail · listeners · antenna
+             HARDWARE & LIMITS (Icom) · radio · this radio's hardware (rate, gain, notches, direct sampling) · bands · gain limits
+             MODES & DECODERS  modes · raw IQ · where new listeners land · background decoding
+             FOR LISTENERS     the PIN · FM defaults · the time limit
+           scripts/test-setup-order.mjs pins it. -->
+      <div class="setGrp" id="grp-radio-basics" data-grp="radio:basics">
+      <h3 class="grpHead">Basics</h3>
       <!-- ★★★ THE RADIO'S NAME — what listeners see on the waterfall, in the radio list and in the
            directory. Display only: nothing is written to the device. It was always stored (the
            `label` in config.json) but could only be changed by editing that file by hand, which is
@@ -1560,6 +1595,9 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
             socket is in use, greyed, with the reason.</div>
         </div>
       </div>
+      </div>
+      <div class="setGrp" id="grp-radio-hardware" data-grp="radio:hardware">
+      <h3 class="grpHead">Hardware &amp; limits</h3>
       <!-- ★★★ OUTSIDE #lockedOnly, AND THAT IS THE WHOLE FIX. This card sat INSIDE it, so the
            entire Radio section — the RF and DAB notches, and everything added to them — was
            hidden on any receiver whose RF centre is not locked. The Pi's RSP is locked and showed
@@ -2301,6 +2339,9 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
              Bands without a rule keep every control.</span></div></label>
         </div><!-- #gainRows -->
       </div>
+      </div>
+      <div class="setGrp" id="grp-radio-modes" data-grp="radio:modes">
+      <h3 class="grpHead">Modes &amp; decoders</h3>
 
       <div class="card" id="modeCard">
         <h2>Modes and decoders</h2>
@@ -2735,6 +2776,9 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <p class="why hide" id="dxBenchNote" style="border-left:3px solid var(--amber);padding-left:8px"></p>
       </div>
       </div>
+      </div>
+      <div class="setGrp" id="grp-radio-listeners" data-grp="radio:listeners">
+      <h3 class="grpHead">For listeners</h3>
       <!-- ★★★ A PIN THAT OPENS ONE RADIO, NOT THE MACHINE. A club with one receiver pointed at a
            band its members are licensed for, or a radio on loan, wants a door of its own: the
            server PIN cannot express that, because it is one answer for every radio on the box.
@@ -2886,6 +2930,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       <!-- (the separate "streams at once" cap moved INTO the raw IQ row above; it only ever
            meant something on a locked window) -->
     </div>
+      </div>
     </div>
 
 
@@ -13131,8 +13176,31 @@ function secSchedule() {
   const run = () => { secPending = 0; secRefresh(); };
   secPending = typeof requestAnimationFrame === "function" ? requestAnimationFrame(run) : setTimeout(run, 16);
 }
+/** ★★★ beta98 b98-setup-groups A GROUP WITH NOTHING SHOWN DRAWS NO HEADING (a Windows box has no phone card, a phone no SSH,
+ *  a radio no Icom). Judged on each card's OWN display up to its group — never offsetParent, which a hidden group would turn
+ *  off for every card inside it and so keep it hidden for good. The first group drawn sits tight under the tabs. */
+function grpCardShown(card, grp) {
+  for (let e = card; e && e !== grp; e = e.parentElement) {
+    if (e.hidden) return false;
+    try { if (getComputedStyle(e).display === "none") return false; } catch (x) { /* no styles: count it */ }
+  }
+  return true;
+}
+function grpRefresh() {
+  for (const pane of ["serverPane", "radioPane"]) {
+    let first = true;
+    for (const g of document.querySelectorAll("#" + pane + " > .setGrp")) {
+      const empty = ![...g.querySelectorAll(".card")].some(c => !(c.parentElement && c.parentElement.closest(".card")) && grpCardShown(c, g));
+      if (g.classList.contains("grpEmpty") !== empty) g.classList.toggle("grpEmpty", empty);
+      const isFirst = !empty && first;
+      if (g.classList.contains("grpFirst") !== isFirst) g.classList.toggle("grpFirst", isFirst);
+      if (!empty) first = false;
+    }
+  }
+}
 function secRefresh() {
   secEnsure();
+  grpRefresh();
   for (const card of secCards()) {
     const key = card.dataset.sec, b = secHeadOf(card);
     if (!b) continue;
