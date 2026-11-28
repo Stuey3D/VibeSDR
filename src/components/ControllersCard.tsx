@@ -19,7 +19,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../contexts/ThemeContext';
-import { noteTouchInteraction } from './PanelNav';
+import { NavCtx, NavRing, NavRow, RowCtx, noteTouchInteraction, useNavButton, useNavFocus, usePanelNav } from './PanelNav';
 import { usePopupStyles, usePopupTheme, usePopupSurface, usePopupFrame, onMetal, engraveText,
          PopupKey, PopupPlate, PopupScrim, PopupWindow, POPUP_FONT, scrollLane, type PopupTokens } from './PopupShell';
 import { appControllers, addControllersCardListener } from '../services/appControllers';
@@ -30,6 +30,39 @@ import { PRESETS, presetFor, presetProfile } from '../utils/controllers/presets'
 import { VIBESDR_DISPLAY } from '../utils/controllers/output';
 
 const CARD_BG = 'rgba(8,6,2,0.98)';
+
+/* ★★ beta98 THE CARD ON A D-PAD / TV REMOTE / KEYBOARD (test_nav_coverage): every key and every "Your controller" row
+ *  registers with the card's PanelNav (up / down / left / right step them in reading order, Enter presses, a ring shows
+ *  where you are). Key is a MODULE-level component (an inline one remounted every render and lost its focus); the
+ *  card's styles reach it through CcCtx. */
+type CcStyle = { pt: ReturnType<typeof usePopupTheme>; s: ReturnType<typeof usePopupStyles<ReturnType<typeof makeS>>>; font: string };
+const CcCtx = React.createContext<CcStyle | null>(null);
+type KeyProps = { label: string; on?: boolean; onPress: () => void; danger?: boolean };
+/** A row of its own unless its caller already put it in one (Toggle's rule in AudioSheet). */
+function inRow(el: React.ReactElement, row: number) { return row >= 0 ? el : <NavRow>{el}</NavRow>; }
+function Key(p: KeyProps) { return inRow(<KeyIn {...p} />, React.useContext(RowCtx)); }
+function KeyIn({ label, on, onPress, danger }: KeyProps) {
+  const c = React.useContext(CcCtx)!;
+  const { pt, s } = c;
+  const { focused, viewRef } = useNavButton(onPress);
+  const { ring } = useNavFocus();
+  return pt.metal
+    ? <PopupKey ref={viewRef} label={label} active={on} primary={on} danger={danger} onPress={onPress} height={34} style={s.keyMetal} focused={focused} />
+    : <Pressable ref={viewRef} onPress={onPress} accessibilityRole="button"
+                 style={[s.key, on ? { borderColor: pt.gold.selBorder, backgroundColor: pt.ink.keyBgAct } : { borderColor: pt.ink.keyBorder }]}>
+        <Text style={[s.keyTxt, { fontFamily: c.font, color: danger ? '#ff6b5a' : on ? pt.gold.sel : pt.ink.key }]}>{label}</Text>
+        <NavRing on={focused} color={ring} radius={8} />
+      </Pressable>;
+}
+/** A pressable row (the live "Your controller" list), registered like a key. */
+function NavPress({ onPress, style, children }: { onPress: () => void; style: object; children: React.ReactNode }) {
+  return inRow(<NavPressIn onPress={onPress} style={style}>{children}</NavPressIn>, React.useContext(RowCtx));
+}
+function NavPressIn({ onPress, style, children }: { onPress: () => void; style: object; children: React.ReactNode }) {
+  const { focused, viewRef } = useNavButton(onPress);
+  const { ring } = useNavFocus();
+  return <Pressable ref={viewRef} accessibilityRole="button" onPress={onPress} style={style}>{children}<NavRing on={focused} color={ring} radius={8} /></Pressable>;
+}
 
 export default function ControllersCard() {
   const [open, setOpen] = useState(false);
@@ -107,12 +140,8 @@ function Card({ initialDev, onClose }: { initialDev?: string; onClose: () => voi
   const nameOf = (r: ControlRow) => r.name ?? (advanced ? controlName(r.src, r.type, r.src2) : plainControlName(rows, r));
   const ruleText = (b: Binding) => ruleTextRaw(b, ac.registry, (x) => { const r = sel ? ac.engine.inventory.rowOf(sel, x.src) : undefined; return r ? nameOf(r) : undefined; });
 
-  const Key = ({ label, on, onPress, danger }: { label: string; on?: boolean; onPress: () => void; danger?: boolean }) => pt.metal
-    ? <PopupKey label={label} active={on} primary={on} danger={danger} onPress={onPress} height={34} style={s.keyMetal} />
-    : <Pressable onPress={onPress} accessibilityRole="button"
-                 style={[s.key, on ? { borderColor: pt.gold.selBorder, backgroundColor: pt.ink.keyBgAct } : { borderColor: pt.ink.keyBorder }]}>
-        <Text style={[s.keyTxt, { fontFamily: t.font, color: danger ? '#ff6b5a' : on ? pt.gold.sel : pt.ink.key }]}>{label}</Text>
-      </Pressable>;
+  const cc = useMemo<CcStyle>(() => ({ pt, s, font: t.font }), [pt, s, t.font]);
+  const { navCtx, scrollProps } = usePanelNav(true);
   const T = ({ children, style }: { children: React.ReactNode; style?: object }) => <Text style={[s.txt, { fontFamily: ff, color: ink }, style]}>{children}</Text>;
 
   const body: React.ReactNode[] = [];
@@ -211,14 +240,14 @@ function Card({ initialDev, onClose }: { initialDev?: string; onClose: () => voi
     const now = Date.now();
     for (const r of rows) {
       const live = ac.engine.inventory.active(sel, r, now, 400);
-      body.push(<Pressable key={'r' + r.src} accessibilityRole="button" onPress={() => { snap(); setMore(false); setQ(''); w.begin(null, rowDetected(sel, r, nameOf(r))); }}
-                           style={[s.ctlRow, { borderColor: live ? green : pt.ink.keyBorder }]}>
+      body.push(<NavPress key={'r' + r.src} onPress={() => { snap(); setMore(false); setQ(''); w.begin(null, rowDetected(sel, r, nameOf(r))); }}
+                          style={[s.ctlRow, { borderColor: live ? green : pt.ink.keyBorder }]}>
         <View style={[s.led, { backgroundColor: live ? green : '#3a332b' }]} />
         <View style={{ flex: 1 }}>
           <Text style={[s.bold, s.txt, { fontFamily: ff, color: ink }]} numberOfLines={1}>{nameOf(r)}  <Text style={{ color: dim, fontWeight: '400' }}>{TYPE_WORDS[r.type]}{advanced ? ` · ${srcLabel(r.src)}${r.src2 ? ' / ' + srcLabel(r.src2) : ''}` : ''}</Text></Text>
           <Text style={[s.txt, { fontFamily: ff, color: dim }]}>→ {rowTargets(ac.engine, ac.registry, sel, r)}</Text>
         </View>
-      </Pressable>);
+      </NavPress>);
     }
   }
   // ── ADVANCED ──
@@ -299,6 +328,7 @@ function Card({ initialDev, onClose }: { initialDev?: string; onClose: () => voi
     Built your own controller? Send us a MIDI monitor dump of every control — both directions — and what its screen accepts, and we will add it as a preset.</Text>);
 
   return (
+    <CcCtx.Provider value={cc}><NavCtx.Provider value={navCtx}>
     <Modal visible transparent animationType="fade" onRequestClose={close}
            supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}>
       <PopupScrim style={s.backdrop} color="rgba(0,0,0,0.6)" onPress={close} onTouchStart={noteTouchInteraction} />
@@ -313,11 +343,12 @@ function Card({ initialDev, onClose }: { initialDev?: string; onClose: () => voi
             <Key label="CLOSE" onPress={close} />
           </View>
           <PopupWindow style={s.bodyWrap} metalStyle={s.bodyWin}>
-            <ScrollView style={s.body} contentContainerStyle={[s.bodyIn, scrollLane]} keyboardShouldPersistTaps="handled">{body}</ScrollView>
+            <ScrollView {...scrollProps} style={s.body} contentContainerStyle={[s.bodyIn, scrollLane]} keyboardShouldPersistTaps="handled">{body}</ScrollView>
           </PopupWindow>
         </View>
       </View>
     </Modal>
+    </NavCtx.Provider></CcCtx.Provider>
   );
 }
 

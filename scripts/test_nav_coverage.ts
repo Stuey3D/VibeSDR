@@ -132,7 +132,7 @@ for (const f of ['src/components/NavCard.tsx', 'src/components/FieldPopupNav.tsx
   const sm = readFileSync(path.join(root, 'src/screens/ServerModeScreen.tsx'), 'utf8');
   // ★★★ beta96 FULL IS TABBED: START (the top bar) → the SERVER | RADIO tabs → OPEN ALL / CLOSE ALL → the tab's headers
   const iTop = sm.indexOf('{serverChoiceTop}'), iTabs = sm.indexOf('<SetupTabs'), iAll = sm.indexOf('<SectionAllRow'),
-        iSrv = sm.indexOf("{tabNow === 'server' && secRender(serverSecs, SERVER_ORDER)}"),
+        iSrv = sm.indexOf("{tabNow === 'server' && secRender(serverSecs, SERVER_GROUPS)}"),
         iRad = sm.indexOf("{tabNow === 'radio' && secRender(radioSecs, RADIO_GROUPS)}");
   ok(iTop > 0 && iTop < iTabs && iTabs < iAll && iAll < iSrv && iSrv < iRad,
      'ServerModeScreen: D-pad order — START, the SERVER | RADIO tabs, OPEN ALL / CLOSE ALL, then the chosen tab\'s headers');
