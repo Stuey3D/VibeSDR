@@ -182,6 +182,14 @@ public:
         std::function<std::vector<geo::Candidate>()> geoCandidates;
         std::function<bool(vibe::sat::Observer&)> geoObserver;
         std::function<double()> nowUnix;
+        /** ★★ beta98 THE CONSTELLATION VIEW (vibe_constellation.h): how many points the sockets that asked want (0 = nobody:
+         *  nothing is copied at all), asked once per IQ block; and where a frame goes (those sockets only). Both null = off. */
+        std::function<int()> constellationPoints;
+        std::function<void(const uint8_t*, size_t)> constellation;
+        /** ★★ beta98 THE PASS RECORD (vibe_constellation.h PassRecord): the pass's health timeline and its constellation
+         *  snapshots as JSON, at the pass's summary (and its summary line) — `picturesFollow`: the pass's pictures come next (they name it), else it
+         *  is a pass that decoded no picture and the record stands alone. Null = not kept. */
+        std::function<void(const std::string& json, const std::string& summary, bool picturesFollow)> passHealth;
     };
     /** ★ The live preview's outline is recomputed at most this often while the picture grows. */
     static constexpr double kLiveGeoSec = 20.0;
@@ -244,6 +252,8 @@ public:
         dump_.write(iq, n, rate, dop, fedSec_, *rx_);   // ★ developer capture only (VIBE_LRPT_IQ_DUMP); nothing when unset
         rx_->feedIq(reinterpret_cast<const float*>(iq), size_t(n));
         fedSec_ += n / rate;
+        snrQAcc_ += rx_->esn0(); snrQN_++;
+        constTick();   // ★★ beta98 the constellation view + the pass record's snapshots
         // ── progressive preview: every new strip that has landed ──
         if (rx_->version() != seenVersion_) {
             seenVersion_ = rx_->version(); lastFrameSec_ = fedSec_;
@@ -344,12 +354,85 @@ private:
         const double sr = rx_->symbolRate();
         sum_.rates |= sr >= 76000 ? 2u : 1u;
         const Stats st = rx_->stats();
+        const uint64_t okBefore = sumOk_;
         if (st.rsOk >= sumOk_) { sum_.frames += st.rsOk - sumOk_; sumOk_ = st.rsOk; }
         if (st.rsFail >= sumBad_) { sum_.bad += st.rsFail - sumBad_; sumBad_ = st.rsFail; }
+        healthSecond(st.rsOk >= okBefore ? unsigned(st.rsOk - okBefore) : 0u);
     }
+    /* ── ★★ beta98 THE CONSTELLATION VIEW + THE PASS RECORD (vibe_constellation.h, docs/v12/CONSTELLATION.md) ───────── */
+    vibe::constel::Emitter em_;
+    vibe::constel::PassRecord rec_;
+    bool snapArmed_ = false; uint64_t snapTotal_ = 0;
+    double snrQAcc_ = 0; int snrQN_ = 0; double snrQ_ = NAN;   // the quarter-second SNR ("now")
+    double snrPk_ = NAN, snrSum_ = 0; int snrSecs_ = 0;        // the pass's peak and average (per second)
+    double recPeak_ = -1e9;                                     // the best SNR a snapshot was forced at
+    Stats prevSt_; double berWin_ = NAN; int rsLight_ = 0, vitLight_ = 0, rsWordsWin_ = 0;
+    /** Once a second (sumSecond): the last second's Viterbi BER and RS results → the lights; the pass record's second. */
+    void healthSecond(unsigned framesThisSecond) {
+        bool trying = false;
+        const Stats ss = rx_->leadSyncStats(&trying);
+        const uint64_t dE = ss.berErr >= prevSt_.berErr ? ss.berErr - prevSt_.berErr : 0, dB = ss.berBits >= prevSt_.berBits ? ss.berBits - prevSt_.berBits : 0;
+        berWin_ = dB > 1000 ? double(dE) / double(dB) : NAN;
+        int wordsOk = 0;
+        for (int k = 0; k < 4; k++) wordsOk += int(ss.rsWordOk[k] >= prevSt_.rsWordOk[k] ? ss.rsWordOk[k] - prevSt_.rsWordOk[k] : 0);
+        rsWordsWin_ = wordsOk;
+        rsLight_ = framesThisSecond > 0 ? 2 : wordsOk > 0 ? 1 : 0;
+        vitLight_ = !std::isfinite(berWin_) ? 0 : berWin_ < 0.10 ? 2 : berWin_ < 0.16 ? 1 : 0;
+        prevSt_ = ss;
+        const bool demodOk = rx_->demodLocked() || rx_->syncLocked();
+        const unsigned lights = (demodOk ? 1u : 0u) | (vitLight_ == 2 ? 2u : 0u) | (rx_->syncLocked() ? 4u : 0u) | (framesThisSecond > 0 ? 8u : 0u);
+        if (rec_.empty() && rec_.startUnix() <= 0) rec_.reset(now());
+        rec_.second(snrDb_, lights, framesThisSecond);
+        if (std::isfinite(snrDb_)) { snrPk_ = std::isfinite(snrPk_) ? std::max(snrPk_, snrDb_) : snrDb_; snrSum_ += snrDb_; snrSecs_++; }
+        // ★ a new best (by a dB) is snapshotted now — the peak snapshot is the pass's best moment, not the nearest 20 s tick
+        if (o_.passHealth && std::isfinite(snrDb_) && snrDb_ > kQuietDb && snrDb_ > recPeak_ + 1.0 && rec_.forceSnap(fedSec_)) recPeak_ = snrDb_;
+        em_.second(snrDb_);
+    }
+    /** Each IQ block: the subscribers' frame (4 a second, only while anyone asked) and the pass record's snapshot. */
+    void constTick() {
+        if (!rx_) return;
+        const int pts = o_.constellationPoints ? o_.constellationPoints() : 0;
+        const bool snap = o_.passHealth && rec_.wantSnap(fedSec_);
+        const bool due = em_.due(o_.constellation ? pts : 0, fedSec_, rx_->symbolRate(), 45.f, snap);
+        if (snap && !snapArmed_) { snapArmed_ = true; snapTotal_ = em_.tap.total(); }
+        else if (snapArmed_) {
+            rec_.takeSnap(em_.tap, fedSec_, snrDb_, snapTotal_);
+            if (!rec_.capturing()) snapArmed_ = false;
+        }
+        if (!due) return;
+        if (snrQN_ > 0) { snrQ_ = 10 * std::log10(std::max(1.0, 1.0 + snrQAcc_ / snrQN_)); snrQAcc_ = 0; snrQN_ = 0; }
+        const std::vector<uint8_t> f = em_.build(4, health());
+        o_.constellation(f.data(), f.size());
+    }
+public:
+    /** ★★ beta98 the health now (the constellation frame's JSON; tests). */
+    vibe::constel::Health health() {
+        vibe::constel::Health h;
+        h.dec = "lrpt";
+        if (!rx_) return h;
+        h.mod = rx_->modeName(); h.symbolRate = rx_->symbolRate();
+        h.snrDb = snrQ_; h.snrPeakDb = snrPk_; h.snrAvgDb = snrSecs_ > 0 ? snrSum_ / snrSecs_ : NAN; h.needDb = kNeedDb;
+        h.offsetHz = rx_->carrierHz(); h.lockMetric = rx_->lockMetric();
+        bool trying = false;
+        const Stats ss = rx_->leadSyncStats(&trying);
+        const Stats st = rx_->stats();
+        h.demod = rx_->demodLocked() || rx_->syncLocked() ? 2 : rx_->lockMetric() > 0.70 ? 1 : 0;
+        h.vit = vitLight_; h.sync = rx_->syncLocked() ? 2 : trying ? 1 : 0; h.rs = rsLight_;
+        h.ber = berWin_; h.vitMetric = st.lastVit;
+        h.rsBlocks = 4;
+        for (int k = 0; k < 4; k++) { h.rsOk[k] = ss.rsWordOk[k]; h.rsFail[k] = ss.rsWordFail[k]; }
+        h.frames = st.rsOk; h.failed = st.rsFail;
+        h.hist = em_.takeHist();
+        return h;
+    }
+    /** ★ tests: the pass record and the ring. */
+    const vibe::constel::PassRecord& passRecord() const { return rec_; }
+    const vibe::constel::Tap& constellationTap() const { return em_.tap; }
+private:
     void summary(const std::string& why) {
         if (sum_.secs <= 0) return;
         const int lines = sum_.lines + curLines();
+        const bool wasHeard = sum_.heard || sum_.carrierSec > 0 || sum_.frames > 0;
         auto rateName = [](unsigned b) { return b == 3u ? std::string("72k and 80k") : b == 2u ? std::string("80k") : std::string("72k"); };
         std::string rate = o_.rateAuto ? "AUTO, tried " + rateName(sum_.rates)
                                        : std::to_string(int(o_.symbolRate / 1000)) + "k" + (o_.interleaved ? " interleaved" : "");
@@ -367,6 +450,17 @@ private:
                       (unsigned long long)sum_.bad, lines, lines == 1 ? "" : "s", verdict, gain.c_str());
         lastSummary_ = b;
         if (o_.log) o_.log(lastSummary_);
+        /* ★★ beta98 THE PASS RECORD: filed with the pictures — or alone, for a pass that decoded none, so a failed pass
+         *  shows WHY (heard but never locked, a smear vs four clusters). Not for a hand-started decoder that heard nothing
+         *  for a few seconds: a known pass (the engine said in range / set), or a minute with something heard. */
+        if (o_.passHealth && !rec_.empty()) {
+            const bool known = inRange_ != -1 || prevInRange_ != -1;
+            if (havePictures_ || (sum_.secs >= 60 && (known || wasHeard))) {
+                std::string mod = rx_ ? rx_->modeName() : "QPSK";
+                o_.passHealth(rec_.json("lrpt", mod, 4, em_.tap.scale(), kNeedDb, std::string(verdict) + " \xc2\xb7 " + why), lastSummary_, havePictures_);
+            }
+        }
+        rec_.reset(now()); snapArmed_ = false; snrPk_ = NAN; snrSum_ = 0; snrSecs_ = 0; recPeak_ = -1e9;
         summarised_ = true;
         sum_ = PassSum{};
         // ★ the current receiver's lines and frames are this pass's: the next pass counts only what comes after
@@ -377,6 +471,8 @@ private:
         sumOk_ = sumBad_ = 0;
         ReceiverConfig c; c.sampleRate = rate_; c.symbolRate = o_.symbolRate; c.mod = o_.mod; c.diff = o_.diff; c.interleaved = o_.interleaved; c.rateAuto = o_.rateAuto;
         rx_ = std::make_unique<Receiver>(c);
+        rx_->setConstellationTap(&em_.tap); em_.tap.clear(); snapArmed_ = false;   // ★ beta98
+        prevSt_ = Stats{}; berWin_ = NAN; rsLight_ = 0; vitLight_ = 0;
         if (o_.made) o_.made(*rx_);
         seenVersion_ = 0; previewVersion_ = 0; havePictures_ = false; sentRows_ = 0; previewOpen_ = false; lastFrameSec_ = fedSec_;
         wallAt_ = 0; wallStamp_ = -1; lastGeoSec_ = -1; geoStrips_ = 0; heading_ = -1; headingAsked_ = -1; dark_.clear();

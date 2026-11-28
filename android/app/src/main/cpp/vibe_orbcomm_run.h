@@ -59,6 +59,10 @@ public:
         std::function<std::string(std::string& title)> skyPng;           ///< this radio's ORBCOMM plot as PNG (pass end)
         std::function<void(const std::string&, const std::string&, int, int, bool)> picture;
         std::function<void(const std::string&)> log;
+        /** ★★ beta98 THE CONSTELLATION VIEW (vibe_constellation.h): the sockets that asked — how many points (0 = nobody:
+         *  nothing is copied), and where a frame goes. The points are ONE carrier's (Receiver::setConstellationTap). */
+        std::function<int()> constellationPoints;
+        std::function<void(const uint8_t*, size_t)> constellation;
     };
     explicit Run(Opts o) : o_(std::move(o)) {
         Receiver::Cfg c;
@@ -88,7 +92,29 @@ public:
         }
         rx_.feed(iq, n, rate, centreHz, t - n / rate);
         if (t - statusAt_ >= 1.0) { statusAt_ = t; tick_(t); }
+        constTick_();   // ★★ beta98
     }
+    /** ★★ beta98 the health now (the constellation frame's JSON; tests). */
+    vibe::constel::Health health() {
+        vibe::constel::Health h;
+        h.dec = "orbcomm"; h.mod = "SDPSK"; h.symbolRate = kBaud;
+        h.names = "DEMOD,,SYNC,CHECK";
+        const auto& v = view_;
+        if (v.id) {
+            h.snrDb = v.snrDb;   // ★ no offset: the carrier is named instead (its place in the slice says nothing to a person)
+            char b[40]; std::snprintf(b, sizeof b, "%.4f MHz", v.rfHz / 1e6); h.carrierName = b;
+        }
+        h.snrPeakDb = snrPk_; h.snrAvgDb = snrSecs_ > 0 ? snrSum_ / snrSecs_ : NAN;
+        h.demod = !v.id ? 0 : v.acquired && v.stepMean >= 0.78 ? 2 : v.acquired ? 1 : 0;
+        h.vit = -1;                                       // no convolutional code on ORBCOMM
+        h.sync = !v.id ? 0 : v.locked ? 2 : 0;
+        h.rs = !v.id ? 0 : okWin_ > 0 ? 2 : badWin_ > 0 ? 1 : 0;   // the packets' Fletcher check
+        h.frames = v.ok; h.failed = v.bad;
+        h.carriers = int(rx_.channels().size());
+        h.hist = em_.takeHist();
+        return h;
+    }
+    const vibe::constel::Tap& constellationTap() const { return em_.tap; }
     /** The pass is over (or the decoder stops): flush the dots, the gallery's sky plot. */
     void finish(bool partial) {
         if (finished_) return;
@@ -284,6 +310,7 @@ private:
         for (auto it = sats_.begin(); it != sats_.end();) { if (t - it->second.last > 600) { lastEph_.erase(it->first); buckets_.erase(it->first); it = sats_.erase(it); } else ++it; }   // ★ bounded
         quietDot_(t);
         flushDots_(t);
+        constSecond_();   // ★★ beta98 the constellation view's carrier and its second
         const int up = o_.satInRange ? o_.satInRange() : -1;
         if (lastUp_ == 1 && up != 1) passEnd_(false);   // the pick has set — ★ beta94: or its lock stopped at LOS (1 → −1)
         lastUp_ = up;
@@ -424,6 +451,29 @@ private:
             const std::string png = o_.skyPng(title);
             if (!png.empty()) o_.picture(title.empty() ? "sky plot" : title, png, 520, 584, partial);
         }
+    }
+
+    /* ── ★★ beta98 THE CONSTELLATION VIEW (vibe_constellation.h) ───────────────────────────────────────────────── */
+    vibe::constel::Emitter em_;
+    Receiver::ViewChan view_;
+    double snrPk_ = NAN, snrSum_ = 0; int snrSecs_ = 0;
+    uint64_t okPrev_ = 0, badPrev_ = 0, okWin_ = 0, badWin_ = 0;
+    void constSecond_() {
+        const int was = view_.id;
+        view_ = rx_.setConstellationTap(&em_.tap);
+        if (view_.id != was) { em_.tap.clear(); okPrev_ = view_.ok; badPrev_ = view_.bad; }
+        okWin_ = view_.ok >= okPrev_ ? view_.ok - okPrev_ : 0; badWin_ = view_.bad >= badPrev_ ? view_.bad - badPrev_ : 0;
+        okPrev_ = view_.ok; badPrev_ = view_.bad;
+        const double snr = view_.id ? view_.snrDb : NAN;
+        if (std::isfinite(snr)) { snrPk_ = std::isfinite(snrPk_) ? std::max(snrPk_, snr) : snr; snrSum_ += snr; snrSecs_++; }
+        em_.second(snr);
+    }
+    void constTick_() {
+        const int pts = o_.constellation && o_.constellationPoints ? o_.constellationPoints() : 0;
+        if (!em_.due(pts, rx_.secondsFed(), kBaud, 48.f)) return;
+        if (pts > 0 && !view_.id) view_ = rx_.setConstellationTap(&em_.tap);   // ★ the first frame need not wait a second
+        const std::vector<uint8_t> f = em_.build(2, health());
+        o_.constellation(f.data(), f.size());
     }
 
     Opts o_;

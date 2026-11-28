@@ -404,6 +404,7 @@ public:
         m.partial = partial;
         m.title = what_ + " \xc2\xb7 " + gallery::printable(name, 40) + " \xc2\xb7 " + std::to_string(w) + "\xc3\x97" + std::to_string(h);
         m.geo = geoName_; m.geoWhy = geoWhy_;
+        if (gallery::nowUtc() - hlAt_ < 300) m.hl = hlName_;   // ★★ beta98 the pass record (filed just before its pictures)
         if (!store_.add(m, "png", png).empty()) ++saved_;
     }
     /* ★★ V12 2026-11-24 THE MAP OUTLINE (vibe_lrpt_overlay.h, docs/v12/LRPT-MAP-OVERLAY.md). Called once per pass, BEFORE
@@ -421,6 +422,32 @@ public:
         geoName_ = store_.add(m, "json", json);
         if (geoName_.empty()) geoWhy_ = "the map outline could not be saved";
     }
+    /* ★★ beta98 THE PASS RECORD (vibe_constellation.h PassRecord, docs/v12/CONSTELLATION.md §Pass): the pass's health
+     *  timeline and its constellation snapshots, filed as their own small item (kind "sathealth", JSON — a data item,
+     *  never listed in "all": gallery::dataKind) which the pass's pictures name ("hl"). A pass that decoded NO picture
+     *  gets a short readable report in the METEOR list instead (text: the summary line), naming the record — so a failed
+     *  pass shows why (heard but never locked, the points a ring, a smear or four clusters). */
+    void passHealth(const std::string& json, const std::string& summary, bool picturesFollow) override {
+        if (json.empty()) return;
+        std::lock_guard<std::mutex> lk(m_);
+        gallery::Meta m = meta_;
+        m.kind = "sathealth";
+        m.utc = started_;
+        m.title = what_ + " \xc2\xb7 pass record";
+        hlName_ = store_.add(m, "json", json); hlAt_ = gallery::nowUtc();
+        if (picturesFollow || hlName_.empty()) return;
+        gallery::Meta r = meta_;
+        r.utc = started_;
+        r.hl = hlName_;
+        std::string verdict;
+        { const size_t k = json.find("\"verdict\":\""); if (k != std::string::npos) { const size_t e = json.find('"', k + 11); if (e != std::string::npos) verdict = json.substr(k + 11, e - k - 11); } }
+        const size_t dot = verdict.find(" \xc2\xb7 ");
+        r.title = what_ + " \xc2\xb7 no picture \xe2\x80\x94 " + gallery::printable(dot == std::string::npos ? verdict : verdict.substr(0, dot), 60);
+        std::string text = what_ + " \xe2\x80\x94 a pass with no picture\n\n" + summary + "\n\n"
+            "The pass record (the signal each second, which stages locked, the symbol points at the best moment and mid-pass) is drawn above this text in the gallery.\n";
+        if (!store_.add(r, "txt", text).empty()) ++saved_;
+        hlName_.clear();   // ★ the next pass's pictures are not this record's
+    }
     size_t saved() const { std::lock_guard<std::mutex> lk(m_); return saved_; }
 private:
     gallery::Store& store_;
@@ -430,6 +457,8 @@ private:
     int64_t started_ = 0;
     size_t saved_ = 0;
     std::string geoName_, geoWhy_;
+    std::string hlName_;   // ★★ beta98 the pass record the next pictures name
+    int64_t hlAt_ = 0;
 };
 
 // ── FT8 / FT4: a SUMMARY, not the spots ─────────────────────────────────────────────────────────────────────────
