@@ -287,6 +287,8 @@ flags_for() {
     #    turn of the hour, an empty hour, the clock change, a restart, two radios = one log (dedupe), public only through
     #    the real MeshTable, the 2,000 cap, the owner's switch. Fast.
     test-mesh-gallery)     echo "-O2 -lpthread" ;;
+    # ★★ b100 the WEFAX CLEAN view (vibe_wefax_clean.h): ink never lighter, nothing that touches anything removed, noise not harsher
+    test-wefax-clean)      echo "-O2" ;;
     # ★★★ beta96 maps2 THE DAY's SONDES AND VOR STATIONS (vibe_posgal.h): one card per kind per UTC day, never a write per report,
     #     the 10-field table, newest position / first heard / highest kept, a restart, midnight, the 300-row bound. Fast.
     test-posgal)           echo "-O2 -lpthread" ;;
