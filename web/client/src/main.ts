@@ -123,8 +123,11 @@ import { parseIcomRadio, mergeIcomStatus, icomMayTune, icomFollowNote, icomModeL
 import { renderIcomPanel, icomPassband } from './icomUi';
 import { initPocketConn } from './pocketConn';
 import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput } from './gamepad';
-import { initControllers, openControllers, ctlStoreNow, ctlStoreAdopt, ctlStoreReload } from './controllers';
-import { buildSettingsFile, parseSettingsFile, settingsCountWords, PERSONAL_LS_KEYS } from '../../../src/utils/settingsFile';   // ★★ b100 EXPORT / IMPORT SETTINGS   // ★★★ beta98 MIDI / pad / key learn (controllers.ts)
+import type { CtlReceiver } from './controllers';   // ★★ b100 page diet: the module itself on first use (ctlMod)
+import { PERSONAL_LS_KEYS } from '../../../src/utils/settingsKeys';
+/** ★★ b100 page diet: the SETTINGS FILE's reader / writer (and the controller engine it checks mappings with) — fetched
+ *  when EXPORT / IMPORT is pressed (warmed on the press itself, so the click finds it in). */
+const settingsFileMod = lazyModule(() => import('../../../src/utils/settingsFile'), 'the settings file');   // ★★ b100 EXPORT / IMPORT SETTINGS   // ★★★ beta98 MIDI / pad / key learn (controllers.ts)
 import { padListRow, padListRebuild } from './padList';
 import { initPadKeyboard, kbField } from './padKeyboard';
 import { showPadGuide } from './padGuide';
@@ -1595,7 +1598,7 @@ async function connect(host: string, pin: string) {
   if (await portableReady()) {
     const lp = localPrefs();
     if (honourReset(lp)) localStorage.setItem(LS_PREFS, JSON.stringify(lp));
-    if (portableCtlAdopted()) ctlStoreReload();   // ★★ b100 the mappings SAVE FOR ALL carried here (portable.ts adoptExtras)
+    if (portableCtlAdopted()) { ctlMod.now()?.ctlStoreReload(); ctlStartIfStored(); }   // ★★ b100 the mappings SAVE FOR ALL carried here (portable.ts adoptExtras)
   }
   // ★ The CONTROLS look (and, on an older browser with no choice stored, SOLID) from the very first frame
   //   — not only once the menu is built. controlColours.ts.
@@ -23570,10 +23573,16 @@ function buildMenu() {
     for (const k of PERSONAL_LS_KEYS) { try { const v = localStorage.getItem(k); if (v) o[k] = v; } catch { /* private mode */ } }
     return o;
   };
-  $('settingsExport').onclick = () => {
+  // ★★ b100 page diet: the file's code and the controllers' store are fetched on the press (warmed on pointerdown)
+  const warmSettings = () => { void settingsFileMod.load().catch(() => {}); void ctlMod.load().catch(() => {}); };
+  $('settingsExport').onpointerdown = warmSettings;
+  $('settingsImport').onpointerdown = warmSettings;
+  $('settingsExport').onclick = async () => {
+    let SF: typeof import('../../../src/utils/settingsFile'), CT: typeof import('./controllers');
+    try { [SF, CT] = await Promise.all([settingsFileMod.load(), ctlMod.load()]); } catch { showPill('Export did not load \u2014 try again', 5000); return; }
     let bms: unknown[] = [];
     try { bms = JSON.parse(exportBookmarks()); } catch { bms = []; }
-    const text = buildSettingsFile({ view: prefs(), viewKeys: VIEW_KEYS, ls: personalLs(), bookmarks: bms, controllers: ctlStoreNow(), from: 'web page' });
+    const text = SF.buildSettingsFile({ view: prefs(), viewKeys: VIEW_KEYS, ls: personalLs(), bookmarks: bms, controllers: CT.ctlStoreNow(), from: 'web page' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
     a.download = `vibesdr-settings-${new Date().toISOString().slice(0, 10)}.json`;
@@ -23586,18 +23595,20 @@ function buildMenu() {
   impFile.onchange = async () => {
     const f = impFile.files?.[0]; if (!f) return;
     if (f.size > 2 * 1024 * 1024) { showPill('That file is too big to be a VibeSDR settings file', 5000); return; }
-    const r = parseSettingsFile(await f.text(), VIEW_KEYS);
+    let SF: typeof import('../../../src/utils/settingsFile'), CT: typeof import('./controllers');
+    try { [SF, CT] = await Promise.all([settingsFileMod.load(), ctlMod.load()]); } catch { showPill('Import did not load \u2014 try again', 5000); return; }
+    const r = SF.parseSettingsFile(await f.text(), VIEW_KEYS);
     if (!r.ok) { showPill(r.why, 6000); return; }
     const { file, counts } = r;
     if (counts.bookmarks) { try { await importBookmarks(JSON.stringify(file.bookmarks)); } catch { counts.bookmarks = 0; } }
-    if (file.controllers) ctlStoreAdopt(file.controllers, true);
+    if (file.controllers) CT.ctlStoreAdopt(file.controllers, true);
     for (const [k, v] of Object.entries(file.ls)) { try { localStorage.setItem(k, v); } catch { /* private mode */ } }
     if (counts.view) {
       const lp = localPrefs();
       Object.assign(lp, file.view);
       localStorage.setItem(LS_PREFS, JSON.stringify(lp));
     }
-    try { sessionStorage.setItem('vsSettingsImported', settingsCountWords(counts)); } catch { /* private mode: no pill after the reload */ }
+    try { sessionStorage.setItem('vsSettingsImported', SF.settingsCountWords(counts)); } catch { /* private mode: no pill after the reload */ }
     location.reload();
   };
   try {
@@ -23612,7 +23623,9 @@ function buildMenu() {
     $('dispSaveAll').onclick = async () => {
       const cur = prefs();
       // ★★ b100 + every controller mapping and the personal settings (portable.ts saveViewForAll)
-      const ctl = ctlStoreNow();
+      let CT: typeof import('./controllers');
+      try { CT = await ctlMod.load(); } catch { showPill('Could not load the controller mappings \u2014 try again', 5000); return; }   // ★★ b100 page diet
+      const ctl = CT.ctlStoreNow();
       const ctlText = Object.keys(ctl.devices).length || ctl.macros.length ? JSON.stringify({ kind: 'vibesdr-controllers', ...ctl }) : null;
       if (!(await saveViewForAll(cur, { controllers: ctlText, ls: personalLs() }))) { showPill('Could not reach the VibeSDR.net settings store', 5000); return; }
       const lp = localPrefs();
@@ -26887,11 +26900,39 @@ function initKeyboard() {
 /* ★★★ beta98 CONTROLLERS (controllers.ts) — MIDI, pad buttons / axes, keys and TV-remote keys learnt onto the receiver's
  *  own actions and onto every control the page draws. Every tune goes through nudge() → SpectrumClient.tune (the eased,
  *  gated path); every radio action asks dialFree() first — a locked dial is the ASK TO TUNE nudge, nothing sent. */
+/* ★★★ b100 page diet — THE CONTROLLERS' LEARN CODE ON FIRST NEED (controllers.ts + the engine, the wizard: ~25 KB of gzip).
+ *  The D-pad / gamepad NAVIGATION is gamepad.ts and stays in the page from the first frame; only the MAPPING layer waits.
+ *  It loads at once when this browser has anything for it to do (a mapping or macro stored, MIDI asked for or granted),
+ *  else the first time a game controller is seen or the CONTROLLERS card is opened. With nothing stored and no card open
+ *  the layer does nothing at all (controllers.ts padFrame / keyIn: no bindings, not listening), so waiting changes nothing. */
+const ctlMod = lazyModule(() => import('./controllers'), 'CONTROLLERS');
+let ctlRecv: CtlReceiver | null = null;
+let ctlStarted = false;
+function ctlStart(then?: () => void) {
+  if (!ctlRecv) return;
+  ctlMod.when((m) => {
+    if (!ctlStarted) { ctlStarted = true; m.initControllers(ctlRecv!); }
+    then?.();
+  });
+}
+/** Something stored for the layer to act on (the same keys controllers.ts reads: STORE_KEY, MIDI_WANTED). */
+function ctlStartIfStored() {
+  let any = false;
+  try {
+    if (localStorage.getItem('vibe.midiWanted') === '1') any = true;
+    const j = JSON.parse(localStorage.getItem('vibe.controllers') || 'null');
+    if (j && (Object.keys(j.devices ?? {}).length || (Array.isArray(j.macros) && j.macros.length))) any = true;
+  } catch { /* no storage, or not JSON — loadStore would read it as empty too */ }
+  if (any) { ctlStart(); return; }
+  // ★ MIDI the browser already granted this page: controllers.ts connects quietly — so it must be here to
+  const p = (navigator as any).permissions?.query?.({ name: 'midi' });
+  if (p && typeof p.then === 'function') p.then((st: PermissionStatus) => { if (st.state === 'granted') ctlStart(); }).catch(() => {});
+}
 let ctlInited = false;
 function initCtl() {
   if (ctlInited) return;
   ctlInited = true;
-  initControllers({
+  ctlRecv = ({
     tune: (n, scale) => ctlTune(n, scale),
     zoom: (n) => { const mv = mapShOpenView()?.v; if (mv) { mv.zoomBy(n > 0 ? 1 : -1); return; } if (spec) { spec.zoomBy(Math.pow(1.25, n)); updateViewOverlays(); } },
     volume: () => audio?.volume ?? 0,
@@ -26947,7 +26988,9 @@ function initCtl() {
     togglePanel: (id) => togglePanel(id),
     isPanelOpen: (id) => isPanelOpen(id),
   });
-  document.getElementById('btnCtlCard')?.addEventListener('click', () => { closePanels(false); openControllers(); });
+  document.getElementById('btnCtlCard')?.addEventListener('click', () => { closePanels(false); ctlStart(() => ctlMod.now()?.openControllers()); });
+  ctlStartIfStored();
+  window.addEventListener('gamepadconnected', () => ctlStart());   // ★ a pad seen: its mappings (and HIDE) are ready for it
 }
 
 /** A controller's tune: n steps of the step × scale. Normal and fast go through nudge() (the step grid, DAB blocks, ISM

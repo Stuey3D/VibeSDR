@@ -48,7 +48,7 @@ export const VIEW_KEYS = [
   'wfBoost', 'wfData', 'knownLabels', 'wheelAction', 'ptrFreq', 'padTuck',
 ] as const;
 
-import { PERSONAL_LS_KEYS } from '../../../src/utils/settingsFile';
+import { PERSONAL_LS_KEYS } from '../../../src/utils/settingsKeys';   // ★★ b100 page diet: not the whole settings file
 
 const DIRECTORY = 'https://vibeserver.vibesdr.net';
 const EPOCH_KEY = 'vsPortableEpoch';          // this origin's copy of the last reset it has honoured

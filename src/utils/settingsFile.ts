@@ -21,9 +21,8 @@ export const SETTINGS_KIND = 'vibesdr-settings';
 export const SETTINGS_V = 1;
 /** A file bigger than this is not ours (bookmarks are capped at 1 MB by the store, controllers at 512 KB by importJson). */
 export const SETTINGS_MAX_BYTES = 2 * 1024 * 1024;
-/** ★ Personal settings the web keeps in their own localStorage keys rather than the menu's prefs: the game controller's
- *  chosen button layout (gamepad.ts) and the phone layout's meter style (mobile.ts). Short strings only. */
-export const PERSONAL_LS_KEYS = ['vibe.padProfile', 'vibe.mMeterMode'] as const;
+import { PERSONAL_LS_KEYS } from './settingsKeys';
+export { PERSONAL_LS_KEYS };   // ★ its own file since b100 (settingsKeys.ts — why)
 
 export interface SettingsFile {
   kind: typeof SETTINGS_KIND; v: typeof SETTINGS_V;
