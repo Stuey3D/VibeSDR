@@ -122,10 +122,69 @@ export function ctlStoreReload(): void { if (engine) { engine.store = readStore(
 /** Before every change the user makes: one level of undo each (up to 20). */
 function snapshot() { undo.push(saveStoreText(engine.store)); if (undo.length > 20) undo.shift(); }
 
+/* ★★ b100 page diet (Stuart 11-29): the card's CSS travels with this file instead of every first visit's page (it was
+ *  index.html's; moved verbatim). In the document before the card is ever made, so its open transition is unchanged. */
+const CTL_CSS = `/* ── ★★★ beta98 THE CONTROLLERS CARD (controllers.ts) — a panel like the guide: back, Escape and a click away close it ── */
+#ctlCard {
+  position: fixed; top: 50%; left: 50%; z-index: 110;
+  width: min(96vw, 760px); max-height: 92vh; max-height: 92dvh; overflow-y: auto; scrollbar-gutter: stable;
+  background: var(--ov-panel98, rgba(8,6,2,0.98)); border: 1px solid var(--btn-border);
+  border-radius: 12px; padding: 12px 16px 16px; box-sizing: border-box;
+  box-shadow: var(--ov-panel-shadow, 0 24px 60px rgba(0,0,0,0.7), 0 0 0 100vmax rgba(0,0,0,0.55));
+  transform: translate(-50%, -48%) scale(0.97); opacity: 0; visibility: hidden;
+  transition: opacity .14s ease-out, transform .14s ease-out, visibility .14s;
+  color: var(--text, #e9dcc6); font-size: 14px; line-height: 1.45;
+}
+#ctlCard.open { opacity: 1; visibility: visible; transform: translate(-50%, -50%) scale(1); }
+#ctlCard .ctlHead { display: flex; justify-content: space-between; align-items: center; color: var(--amber); letter-spacing: .14em; font-weight: 700; }
+#ctlCard h3 { margin: 4px 0 6px; color: var(--amber); font-size: 15px; letter-spacing: .06em; }
+#ctlCard h4 { margin: 8px 0 4px; color: var(--dim, #8d8173); font-size: 12px; letter-spacing: .1em; }
+#ctlCard .ctlSub { margin-top: 14px; font-size: 12px; letter-spacing: .14em; color: var(--dim, #8d8173); }
+#ctlCard .ctlBox { border: 1px solid var(--bar-border, rgba(255,180,60,0.25)); border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
+#ctlCard .ctlBox p { margin: 4px 0 8px; }
+#ctlCard .ctlDim { color: var(--dim, #8d8173); font-size: 13px; }
+#ctlCard .ctlOk { color: #7cff9b; font-weight: 700; }
+#ctlCard .ctlStep { font-size: 16px; font-weight: 700; }
+#ctlCard .ctlDet { color: #7cff9b; }
+#ctlCard .ctlBar, #ctlCard .ctlActs, #ctlCard .ctlDevs { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+#ctlCard .ctlLast { min-height: 1.4em; margin: 4px 0; color: #7cff9b; font-size: 13px; }
+#ctlCard .ctlRows { display: flex; flex-direction: column; gap: 4px; }
+#ctlCard .ctlRow { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; grid-template-areas: "led name type" "led to to";
+  gap: 0 8px; align-items: center; text-align: left; background: transparent; color: inherit; font: inherit;
+  border: 1px solid var(--bar-border, rgba(255,180,60,0.25)); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+#ctlCard .ctlRow:hover { border-color: var(--amber); }
+#ctlCard .ctlLed { grid-area: led; width: 10px; height: 10px; border-radius: 50%; background: #3a332b; transition: background .08s; }
+#ctlCard .ctlRow.ctlLive { border-color: #7cff9b; }
+#ctlCard .ctlRow.ctlLive .ctlLed { background: #7cff9b; box-shadow: 0 0 8px #7cff9b; }
+#ctlCard .ctlName { grid-area: name; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#ctlCard .ctlType { grid-area: type; color: var(--dim, #8d8173); font-size: 12px; }
+#ctlCard .ctlTo { grid-area: to; color: var(--dim, #8d8173); font-size: 13px; overflow-wrap: anywhere; }
+#ctlCard .ctlRule { border-top: 1px solid var(--bar-border, rgba(255,180,60,0.2)); padding: 6px 0; }
+#ctlCard .ctlRuleKeys { display: flex; gap: 6px; margin-top: 4px; }
+#ctlCard .ctlSl { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim, #8d8173); margin: 4px 0; }
+#ctlCard .ctlSl input[type=range] { flex: 1; min-width: 0; }
+#ctlCard .ctlAdvTg { margin-top: 14px; }
+#ctlCard .ctlAdv .seg, #ctlCard .ctlWiz .seg { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-start; }
+#ctlCard .ctlRules { padding-left: 18px; margin: 6px 0 10px; }
+#ctlCard input[type=search], #ctlCard input:not([type]) , #ctlCard select { background: var(--well, #1a1713); color: inherit; border: 1px solid var(--btn-border);
+  border-radius: 6px; padding: 6px 8px; font: inherit; max-width: 100%; box-sizing: border-box; }
+#ctlCard input[type=search] { width: 100%; }
+#ctlCard .ctlHelp { margin-top: 14px; padding-top: 8px; border-top: 1px solid var(--bar-border, rgba(255,180,60,0.2)); color: var(--dim, #8d8173); font-size: 12px; }
+#ctlToast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 9600; max-width: min(92vw, 560px);
+  background: var(--ov-warn, rgba(40,10,0,0.94)); color: #ffb833; border: 1px solid rgba(255,120,0,0.6); border-radius: 8px;
+  padding: 8px 14px; font: 13px ui-monospace, monospace; text-align: center; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
+@media (max-width: 520px) { #ctlCard { padding: 10px 12px 14px; } #ctlCard .ctlRow { grid-template-areas: "led name name" "led type type" "led to to"; } }
+`;
+function injectCss() {
+  if (document.getElementById('ctlCss')) return;
+  const st = document.createElement('style'); st.id = 'ctlCss'; st.textContent = CTL_CSS; document.head.appendChild(st);
+}
+
 // ── Init ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export function initControllers(r: CtlReceiver): void {
   R = r;
+  injectCss();
   registerNamed(r);
   registry.provide(domTargets);
   engine = new CtlEngine({
