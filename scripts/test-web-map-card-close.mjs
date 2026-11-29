@@ -185,7 +185,7 @@ try {
   ok(await until(`!!${view} && ${view}.querySelectorAll('.trkRow').length >= ${FAKE.length}`, 10000), 'MAP opens with the nodes in its list');
   await sleep(3000);
 
-  for (const [w, h] of [[1280, 900], [390, 844]]) {
+  for (const [w, h] of [[1280, 480], [390, 560]]) {   // ★ beta98 short windows: since b98-mesh-route-guess the route card is ONE likely chain (shorter), and this test needs a card taller than its room
     await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: w < 500 ? 2 : 1, mobile: false }); await sleep(1500);
     console.log(`── ${w}×${h}: a ROUTE card, scrolled to its end, shut by its × with the MOUSE ──`);
     ok(await pick('Long Route'), 'Long Route picked: its card is open');
