@@ -348,8 +348,35 @@ export const RATE_OPTIONS_RSP = [
   { label: '6 MS/s (14-bit top)',        value: 6_000_000 },
   { label: '8 MS/s (12-bit, heavy)',     value: 8_000_000 },
 ];
-// Airspy HF+ Discovery / Dual Port. ★ The radio's own list still wins once it is running —
-// this is which menu to draw, not a claim about the hardware.
+/* ★★★ b100 the HF+'s menu, from what its running server says about the firmware (ahfHw — see the screen). */
+export type AhfHw = { firmware: string; fwKnown: boolean; fwR6: boolean; rateNow: number; shownHz: number; rateWhy: string;
+                      rateOffer?: number[]; rateOfferShown?: number[]; rateAuto?: number; ratePinned?: boolean; autoValue?: number };
+export const AHF_HW_KEY = 'vs_ahfhw';
+export function ahfHwParse(t: string | null | undefined): AhfHw | null {
+  if (!t) return null;
+  try {
+    const j = JSON.parse(t);
+    if (!j || typeof j !== 'object' || typeof j.fwR6 !== 'boolean') return null;
+    const nums = (a: unknown) => Array.isArray(a) ? a.filter((x): x is number => typeof x === 'number' && x > 0 && x < 1e8) : undefined;
+    return { firmware: String(j.firmware ?? '').slice(0, 32), fwKnown: !!j.fwKnown, fwR6: j.fwR6, rateNow: Number(j.rateNow) || 0,
+             shownHz: Number(j.shownHz) || 0, rateWhy: String(j.rateWhy ?? '').slice(0, 200), rateOffer: nums(j.rateOffer),
+             rateOfferShown: nums(j.rateOfferShown), rateAuto: Number(j.rateAuto) || undefined, ratePinned: !!j.ratePinned,
+             autoValue: Number(j.autoValue) || undefined };
+  } catch { return null; }
+}
+const kS = (hz: number) => `${Math.round(hz / 1000)} kS/s`, kHzShown = (hz: number) => `${Math.round(hz / 1000)} kHz shown`;
+/** R6: Automatic + the offer (each with its span shown). Older firmware: its one rate, said. Not known yet: one line. */
+export function ahfRateOptions(h: AhfHw | null): { label: string; value: number }[] {
+  if (h?.fwR6 && h.rateOffer?.length) {
+    const auto = h.autoValue || 912_000;
+    return [{ label: `Automatic${h.rateAuto ? ` · ${kS(h.rateAuto)} on this phone` : ''}`, value: auto },
+            ...h.rateOffer.map((r, i) => ({ label: `${kS(r)} · ${kHzShown(h.rateOfferShown?.[i] || 0)}`, value: r }))];
+  }
+  if (h && h.rateNow > 0) return [{ label: `${kS(h.rateNow)} · ${kHzShown(h.shownHz)} (firmware ${h.firmware || 'older'}: one rate)`, value: 912_000 }];
+  return [{ label: 'Set by the radio\u2019s firmware (shown once the server has opened it)', value: 912_000 }];
+}
+export function ahfTopLabel(h: AhfHw | null): string { return h && h.shownHz > 0 ? `${Math.round(h.shownHz / 1000)} kHz` : 'the radio\u2019s span'; }
+// Airspy HF+ Discovery / Dual Port — ✗ b100: no longer drawn (ahfRateOptions); kept for any old reader.
 export const RATE_OPTIONS_AHF = [
   { label: 'Client-controlled', value: 0 },
   { label: 'Full · 912 kHz',  value: 912_000 },
@@ -1130,8 +1157,15 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   // ★ Which radio is attached, so the menus match it. VID/PID only — see getConnectedRadio.
   const [radio, setRadio] = useState<AndroidConnectedRadio | null>(null);
   useEffect(() => { void getConnectedRadio().then(setRadio); }, []);
+  /* ★★★ b100 THE HF+'s RATE MENU COMES FROM THE RADIO'S FIRMWARE (Airspy R6.0.0, 2026-11-28: 1475 / 1024 / 768 …, no 912).
+   *  The old fixed list (912 / 768 / 384) misdescribed an R6 radio — 912 and 384 silently meant Automatic and a stored 768
+   *  pinned 768 kS/s (614 kHz shown). The running server says what this radio's firmware offers (/vibeserver/hardware →
+   *  ahf: firmware, fwR6, rateOffer, rateOfferShown, rateAuto, autoValue); the last answer is kept, so the menu is right while
+   *  the server is stopped too. No answer yet: one honest line, no choices (AGENTS.md: no control that cannot work). */
+  const [ahfHw, setAhfHw] = useState<AhfHw | null>(null);
+  useEffect(() => { void AsyncStorage.getItem(AHF_HW_KEY).then((t) => { const h = ahfHwParse(t); if (h) setAhfHw((cur) => cur ?? h); }); }, []);
   // ★ THREE RADIOS, THREE MENUS — not a two-way choice with a default any more.
-  const rateOptionsAll = radio?.driver === 'airspyhf' ? RATE_OPTIONS_AHF
+  const rateOptionsAll = radio?.driver === 'airspyhf' ? ahfRateOptions(ahfHw)
                        : radio?.driver === 'sdrplay'  ? RATE_OPTIONS_RSP
                        : radio?.driver === 'hackrf'   ? RATE_OPTIONS_HRF
                        : radio?.driver === 'airspy'   ? RATE_OPTIONS_ASP
@@ -1223,7 +1257,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
    *   and the dongle is the overwhelmingly common case. Same convention as LocalHardwarePanel. */
   const isRtl = !radio || radio.driver === 'rtl';
   // The rate ceiling to quote in prose, so the hint cannot drift from the list above it.
-  const topRateLabel = radio?.driver === 'airspyhf' ? '912 kHz'
+  const topRateLabel = radio?.driver === 'airspyhf' ? ahfTopLabel(ahfHw)
                      : radio?.driver === 'hackrf'   ? '8 MS/s'
                      : radio?.driver === 'sdrplay'  ? '8 MS/s'
                      : radio?.driver === 'airspy'   ? '10 MS/s'
@@ -1561,6 +1595,22 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   /** ★ The read is past its first few seconds — said plainly, never as an error. */
   const [prefsSlow, setPrefsSlow] = useState(false);
   const [running, setRunning] = useState<VibeServerInfo | null>(null);
+  // ★★★ b100 the HF+'s firmware and rate offer, from the running server (see ahfHw above); kept for when it is stopped
+  useEffect(() => {
+    if (radio?.driver !== 'airspyhf' || !running?.port) return;
+    let alive = true;
+    const get = async () => {
+      try {
+        const r = await fetch(`http://127.0.0.1:${running.port}/vibeserver/hardware`, { cache: 'no-store' });
+        const j = r.ok ? await r.json() : null;
+        const h = ahfHwParse(j && j.ahf ? JSON.stringify(j.ahf) : null);
+        if (alive && h) { setAhfHw(h); void AsyncStorage.setItem(AHF_HW_KEY, JSON.stringify(h)); }
+      } catch { /* the server is starting: the next look */ }
+    };
+    void get();
+    const t = setInterval(() => { void get(); }, 20_000);
+    return () => { alive = false; clearInterval(t); };
+  }, [radio?.driver, running?.port]);
   /* ★★ V12 beta90 the PSK Reporter status line ("412 spots sent in the last hour, last 16:40"), from the running server
    *  (its read-only /vibeserver/gallery/spotreport.json), every minute while it runs with reporting on. */
   useEffect(() => {
