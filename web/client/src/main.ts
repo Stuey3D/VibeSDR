@@ -308,7 +308,8 @@ import { freedvOffered, freedvVts, freedvPassband, freedvSidebandAt, FREEDV_NAME
 import { m17Offered, m17Vts, m17Info, type M17State } from '../../../src/services/m17';
 // ★★ V12 digital-voice ID — DMR, D-STAR, YSF, NXDN, dPMR, never the voice (src/services/dvsig.ts — the app and the R36S share it)
 import { MapWf, type MapWfFrame } from './mapWf';
-import { ismChannelSignals, ismChannelsKey, withIsmChannels, ismChsHold, type IsmChsHeld } from '../../../src/utils/ismChannels';   // ★★ b98 ISM channel labels
+import { ismChannelSignals, ismChannelsKey, withIsmChannels, ismChsHold, type IsmChsHeld } from '../../../src/utils/ismChannels';
+import { LandedMapLatch, landedSanitise } from '../../../src/utils/landedMap';   // ★★ b98-2 the owner's landing map, opened   // ★★ b98 ISM channel labels
 import { wfModelVor, wfModelNdb, wfModelChannels, wfModelVfo, wfModelIsm, avBandFor, type MapWfModel } from '../../../src/utils/mapWfModel';   // ★★★ V12 the map drawer's live waterfall
 import { rankCard } from '../../../src/utils/spotRanks';   // ★ V12 beta90 the gallery's ranking card
 import { dvsigOffered, dvsigVts, dvsigInfo, dvsigMapPoints, dvRow, dvTime, DV_PINS, DVSIG_NAME, DVSIG_HINT, type DvState } from '../../../src/services/dvsig';
@@ -1851,7 +1852,13 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
         //    receiver on the owner's default.
         // ★★★ AN ICOM IS ALWAYS ADOPTED, shared or not: the radio is where its owner left it, and a remembered dial
         //     restored from here would retune the owner's transceiver (or bounce off the owner lock) on page load.
-        const adoptOnly = srvSharedDial || cfg.icom === true;
+        // ★★★ b98-2 AND A LISTENER THE SERVER HAS JUST LANDED ON A MAP MODE ADOPTS IT (Stuart 11-29, Pi 500 V4L: "[ISM] a band
+        //     change asked by a client … (an exact frequency)" straight after the landing). The landing's ISM puts the dial on
+        //     the band's centre; this block then TUNED there (or to a remembered dial), and in ISM a spectrum socket's `tune` is
+        //     an exact frequency — the capture left the band plan, LoRa stopped (no channels, no labels, "(the capture)"). The
+        //     server's {"type":"landed"} comes before this config (src/utils/landedMap.ts): the radio is where the owner said.
+        const landedHere = landedLatch.pending !== '' || landedLatch.used;
+        const adoptOnly = srvSharedDial || cfg.icom === true || landedHere;
         const adopt = adoptOnly ? (cfg.serverVfo ?? cfg.centerFreq) : (last?.hz ?? cfg.serverVfo ?? cfg.centerFreq);
         spec!.frequency = clampTune(adopt);
         // Server's mode wins over the client's built-in default on a fresh visit — the owner can
@@ -2142,6 +2149,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     onAdsb: (r) => onAdsbReport(r),
     onIsm: (r) => onIsmReport(r),
     onIsmError: (why: string) => { showPill(why, 7000); if (ismOn && !ismReport) ismUiOff(); },
+    onLanded: (m) => { const l = landedSanitise(m); if (l && landedLatch.landed(l, Date.now(), l.mode === 'ism' && ismOn && !!ismReport)) ismMapOpen(); },   // ★★ b98-2
     onNdb: (r) => onNdbReport(r),
     onNdbError: (why: string) => { showPill(why, 7000); if (ndbOn && !ndbReport) ndbUiOff(); },
     onNdbFound: (m) => ndbView?.found_(m),
@@ -10332,6 +10340,7 @@ let ismCap: { ok: boolean; why: string; bands: IsmBand[]; landing: string } | nu
 let ismOn = false;
 let ismReport: IsmReport | null = null;
 let ismChsHeld: IsmChsHeld | null = null;   // ★★ b98-2 the last LoRa channel list, held over a decoder restart (ismChsHold)
+const landedLatch = new LandedMapLatch();   // ★★ b98-2 the owner's landing map: opened once per page (src/utils/landedMap.ts)
 let ismBox: IsmBox | null = null;
 function ismReadCap(j: any) {
   const bands: IsmBand[] = Array.isArray(j?.ismBands)
@@ -10579,6 +10588,9 @@ function onIsmReport(r0: IsmReport | null) {
   ismBox?.update(r, !!(n.prev || n.next), ismStoredBand === r.band && ismStored.length > 0);   // ★ beta72: BANDS while there is another band
   if (r.band && r.band !== ismStoredBand && !ismStoredBusy) void ismStoredLoad();   // ★ beta92 this band's remembered nodes
   ismMapRender();
+  /* ★★ b98-2 THE OWNER'S LANDING MAP (src/utils/landedMap.ts): landed on ISM by the server → its map opens on the first report,
+   *  once per page; a reconnect, a re-entry or a later report never re-opens it (a closed map stays closed) */
+  if (landedLatch.modeOn('ism', Date.now()) && !ismMapView?.open) ismMapOpen();
   // ★ V12: the band the arrows show lets go to the server's once it names ours, the hold runs out, or a third band shows
   //   somebody else moved the dial — never mid-burst (see ismStepperFor).
   let hopLet = false;

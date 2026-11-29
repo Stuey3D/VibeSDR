@@ -303,6 +303,7 @@ import { gainRowFor, rateRows, rateChip, mapSpecWanted, serversRows, sourceRows,
 import { statsSeen, statsSections, statsObsOfShared, type StatsStore } from '../utils/mapStats';
 import { avBandFor, wfModelChannels, wfModelIsm, wfModelNdb, wfModelVfo, wfModelVor, type MapWfModel, type WfSeen } from '../utils/mapWfModel';
 import { ismChannelSignals, ismChannelsKey, withIsmChannels, ismChsHold, type IsmChsHeld } from '../utils/ismChannels';
+import { LandedMapLatch, landedSanitise } from '../utils/landedMap';   // ★★ b98-2 the owner's landing map, opened
 import PanelBoundary from '../components/PanelBoundary';
 import CityPickerModal from '../components/CityPickerModal';
 import BrowserOverlay from '../components/BrowserOverlay';
@@ -3176,6 +3177,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [ismOn, setIsmOn] = useState(false);
   const ismOnRef = useRef(false);
   const ismChsHeld = useRef<IsmChsHeld | null>(null);   // ★★ b98-2 the last LoRa channel list, held over a decoder restart (ismChsHold)
+  const landedLatch = useRef(new LandedMapLatch());   // ★★ b98-2 the owner's landing map: opened once per screen (utils/landedMap.ts)
   const [ismReport, setIsmReport] = useState<IsmReport | null>(null);
   const [ismError, setIsmError] = useState<string | undefined>(undefined);
   const [ismBoxOpen, setIsmBoxOpen] = useState(false);
@@ -8666,6 +8668,11 @@ export default function SDRScreen({ route, navigation }: Props) {
       },
       /* ★ V12 ISM: a report (on — whoever put the receiver there: arriving MEANS ISM is on), the server's ism_off (null), or a
        *  refusal (the reason in the box, CLOSE puts it away). */
+      onLanded: (m) => {   // ★★ b98-2 (utils/landedMap.ts) — ISM already showing: open now; else the first report does
+        if (destroyed.current) return;
+        const l = landedSanitise(m);
+        if (l && landedLatch.current.landed(l, Date.now(), l.mode === 'ism' && ismOnRef.current) && !IS_APPLE_TV) { setIsmFocus(''); setIsmMapOpen(true); }
+      },
       onIsm: (r0, why) => {
         if (destroyed.current) return;
         if (why || !r0) ismChsHeld.current = null;
@@ -8678,6 +8685,9 @@ export default function SDRScreen({ route, navigation }: Props) {
         if (!ismOnRef.current) { ismOnRef.current = true; setIsmBoxOpen(true); setIsmError(undefined); }
         setIsmOn(true);
         setIsmReport(r);
+        /* ★★ b98-2 THE OWNER'S LANDING MAP (utils/landedMap.ts — the web's rule): landed on ISM by the server → its map opens on
+         *  the first report, once per screen; a reconnect, a re-entry or a later report never re-opens it */
+        if (!IS_APPLE_TV && landedLatch.current.modeOn('ism', Date.now())) { setIsmFocus(''); setIsmMapOpen(true); }
         /* ★★ beta94 THE ISM AUTO STATUS ITEM (Stuart 11-24 on the Sony: the gain item went blank in ISM — "VibeAGC not
          *  reporting"). ISM turns VibeAGC off and runs its own gain rule; the report's gain is the truth, in the same place.
          *  '' where the report has no gain (no gain list for the rule to walk) — nothing claimed (AGENTS.md). */

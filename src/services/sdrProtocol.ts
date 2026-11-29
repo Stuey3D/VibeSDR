@@ -475,6 +475,8 @@ export interface SDRCallbacks {
   /** ★ V12 ISM, VIBESERVER-ONLY: a report about once a second while the receiver is in ISM (its arrival MEANS ISM is on,
    *  on the band it names); null = it ended (`ism_off`); `err` = the refusal (`ism_error`). */
   onIsm?:       (r: IsmReport | null, err?: string) => void;
+  /** ★★ b98-2 the server LANDED this listener on a map mode (utils/landedMap.ts) — the raw message, checked there */
+  onLanded?:    (msg: unknown) => void;
   /** ★ V12 NDB, VIBESERVER-ONLY: a report about once a second while the receiver is in NDB (its arrival MEANS NDB is on);
    *  null = it ended (`ndb_off`); `err` = the refusal (`ndb_error`). Find NDB and the stats answer the asker only. */
   onNdb?:       (r: import('./ndb').NdbReport | null, err?: string) => void;

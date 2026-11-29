@@ -518,6 +518,9 @@ export class VibeServerClient extends VibeServerWsClient {
         this.ismHeld = false;
         this.callbacks.onIsm?.(null);
         return true;
+      case 'landed':   // ★★ b98-2 the owner's landing map: this listener was landed, not joined (utils/landedMap.ts)
+        this.callbacks.onLanded?.(msg);
+        return true;
       case 'ism_error':
         this.ismHeld = false;
         this.callbacks.onIsm?.(null, dabSafeText(msg.why, 200) || 'ISM is not available on this receiver');
