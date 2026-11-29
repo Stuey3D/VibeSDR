@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { distEdgeFlags, distOverride } from './lib/web-dist-override.mjs';   // ★ b98-2 VIBE_WEB_DIST: a fresh web/dist against a built server
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = process.env.VIBESERVER_BIN || '', CLIP = process.env.VIBE_LORA_CLIP || '', SEED = process.env.VIBE_LORA_NODES_BIN || '';
@@ -45,7 +46,7 @@ const env = { ...process.env, VIBESERVER_MAPGL_DIR: MAPGL, VIBESERVER_MAPDATA_DI
 const srv = spawn(BIN, ['--tcp', `127.0.0.1:${rtlPort}`, '--port', String(port), '--rate', '2400000', '--freq', '96100000', '--mode', 'wfm', '--users', '1'],
                   { env, stdio: ['ignore', fs.openSync(path.join(dir, 'server.log'), 'w'), 'ignore'] });
 const edge = spawn(EDGE, ['--headless=new', '--mute-audio', '--disable-audio-output', `--remote-debugging-port=${dbg}`, '--no-first-run', '--no-default-browser-check',
-  `--user-data-dir=${path.join(dir, 'edge')}`, '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' });
+  `--user-data-dir=${path.join(dir, 'edge')}`, '--window-size=1280,900', ...distEdgeFlags(), 'about:blank'], { stdio: 'ignore' });
 
 /* ★ The fake nodes, as the SERVER would send them (vibe_lora_track.h rowJson): a companion's position already rounded and
  *  approx, its line "approx.". One carries a public message — it must never reach the map. */
@@ -103,6 +104,7 @@ try {
   const key = async (k, code) => { await send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, windowsVirtualKeyCode: k === 'Enter' ? 13 : 0, text: k === 'Enter' ? '\r' : undefined }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code }); };
   await send('Page.enable'); await send('Runtime.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: INJECT });
+  await distOverride(send, wsC, port);
   await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await until(`!![...document.querySelectorAll('button')].find(x => /^START$/i.test(x.textContent.trim()))`, 15000);
@@ -281,26 +283,19 @@ try {
   const inView = (pts) => `JSON.stringify((() => { const m = window.__vibeTrkMap, h = document.querySelector('.trkMapHost').getBoundingClientRect();
     return ${JSON.stringify(pts)}.filter(p => { const q = m.latLngToContainerPoint(p); return !(q.x >= 0 && q.y >= 0 && q.x <= h.width && q.y <= h.height); }).length; })())`;
   const routeBtn = `(document.querySelector('.vtl-card:not([hidden]) .vmrBtn') || null)`;
-  // ★★ (Stuart 11-26 refinement) a pick opens the card and ZOOMS IN — it never draws the route itself
-  const z0 = JSON.parse(await ev(cam)).z;
+  // ★★★ b98-2 (Stuart 11-29) a pick opens the card AND DRAWS ITS LINES — hop by hop, the view fitted to the WHOLE PATH (node,
+  //   the placed hops M0SWM and Benson, the receiver); no key to press first
   await ev(`(() => { const r = [...${view}.querySelectorAll('.trkRow')].find(x => /Route Test/.test(x.textContent)); r && r.click(); })()`);
-  await sleep(2000);
+  await sleep(2600);
   const rcard = await ev(`(document.querySelector('.vtl-card:not([hidden])') || {}).textContent || ''`);
-  const zp = JSON.parse(await ev(cam));
-  ok(zp.z >= Math.max(z0, 10) && Math.abs(zp.lat - 51.95) < 0.02 && Math.abs(zp.lng + 0.75) < 0.02, `a NODES pick: zoomed in on the node (${z0} → ${zp.z})`);
-  ok(await ev(`document.querySelectorAll('.vmr-bd').length === 0 && document.querySelectorAll('.vmr-ar').length === 0`), '…no route drawn by the pick');
-  ok(await ev(`!!${routeBtn} && ${routeBtn}.textContent === 'ROUTE' && ${routeBtn}.getAttribute('aria-pressed') === 'false'`), '…its card has a ROUTE key (this node\'s packet carried relays)');
   ok(/route: 4 hops, 2 known, 1 likely, 1 not placed/.test(rcard) && /1 · 9f · M0SWM AL3 7/.test(rcard) && /2 · a3 · likely MeshCore Repeater; could also be: Kettering Hill/.test(rcard)
      && /unknown repeater 0x5e/.test(rcard) && /4 · c1 · Benson/.test(rcard) && /some relays can.t be told apart/.test(rcard), `the route card: ${rcard.slice(rcard.indexOf('route:'), rcard.indexOf('route:') + 260)}`);
   ok(/ mi [NESW]/.test(rcard), '…the card in miles');
-  // ROUTE: drawn hop by hop, and the view fits the WHOLE PATH (node, the placed hops M0SWM and Benson, the receiver)
-  await ev(`${routeBtn}.click()`);
-  await sleep(2600);
   const lit = JSON.parse(await ev(`JSON.stringify({ bd: document.querySelectorAll('.vmr-bd').length, ar: document.querySelectorAll('.vmr-ar').length, nums: [...document.querySelectorAll('.vmr-bd')].map(b => b.textContent).join(' ') })`));
-  ok(lit.bd === 3 && lit.ar === 4 && lit.nums === '1 2 likely 4', `ROUTE: ONE chain, hop by hop: ${lit.bd} badges (${lit.nums}), ${lit.ar} arrowheads (node→9f, 9f→a3, a3→c1 over the unknown, c1→receiver) — never a fan`);
+  ok(lit.bd === 3 && lit.ar === 4 && lit.nums === '1 2 likely 4', `a NODES pick DRAWS the ROUTE at once: ONE chain, hop by hop: ${lit.bd} badges (${lit.nums}), ${lit.ar} arrowheads (node→9f, 9f→a3, a3→c1 over the unknown, c1→receiver) — never a fan`);
   const outside = Number(await ev(inView([[51.95, -0.75], [51.799, -0.3967], [52.206, -0.908], [51.6223, -1.1028], [52.3125, -0.875]])));
   ok(outside === 0, `…and the view fits the whole path: node, placed hops and receiver all in view (${outside} outside, zoom ${JSON.parse(await ev(cam)).z})`);
-  ok(await ev(`${routeBtn}.textContent === 'HIDE ROUTE' && ${routeBtn}.getAttribute('aria-pressed') === 'true'`), '…the key says HIDE ROUTE');
+  ok(await ev(`!!${routeBtn} && ${routeBtn}.textContent === 'HIDE ROUTE' && ${routeBtn}.getAttribute('aria-pressed') === 'true'`), '…its key says HIDE ROUTE');
   console.log('   screenshot', await shot('ismmap-route.png'));
   const c1 = await ev(cam);
   await ev(`window.__fakeAdd(${JSON.stringify(node('f12', 'meshcore', 'Far North Rptr', 'repeater', 'repeater', 53.9, -1.5, 6, 1))})`);   // a refresh with a node outside the view
@@ -323,23 +318,26 @@ try {
   await sleep(1500);
   const hcard = await ev(`(document.querySelector('.vtl-card:not([hidden])') || {}).textContent || ''`);
   ok(/heard first-hand by 3 stations \(its packets over the last 24 h\): M0SWM AL3 7 ×5, Benson ×1, this receiver ×3/.test(hcard), `HEARD BY card: ${hcard.slice(hcard.indexOf('heard first-hand'), hcard.indexOf('heard first-hand') + 140)}`);
-  ok(await ev(`${routeBtn}.textContent === 'HEARD BY'`), '…its key says HEARD BY');
-  await ev(`${routeBtn}.click()`);
-  await sleep(1500);
+  // ★★★ b98-2 drawn WITH the card (no key pressed): blue to each first-hand hearer, ×N below it; and its PROBABLE ROUTE in
+  //   amber — its advert came 9f → here: M0SWM (its first leg IS the blue line to M0SWM, drawn once), then M0SWM → receiver
+  ok(/\(blue lines\)/.test(hcard) && /probable route here: 1 hop, 1 known \(amber line, numbered hops\)/.test(hcard), `…and its probable route: ${hcard.slice(hcard.indexOf('probable'), hcard.indexOf('probable') + 80)}`);
   const hb = JSON.parse(await ev(`JSON.stringify({ bd: [...document.querySelectorAll('.vmr-bd')].map(b => b.textContent).join(' '), ar: document.querySelectorAll('.vmr-ar').length, key: ${routeBtn}.textContent })`));
-  ok(hb.bd === '×5 ×1 ×3' && hb.ar === 3 && hb.key === 'HIDE HEARD BY', `HEARD BY drawn: badges ${hb.bd}, ${hb.ar} lines, key ${hb.key}`);
+  ok(hb.bd === '×5 1 ×1 ×3' && hb.ar === 4 && hb.key === 'HIDE HEARD BY', `HEARD BY + ROUTE drawn at once: badges ${hb.bd}, ${hb.ar} lines (3 blue, 1 amber), key ${hb.key}`);
   console.log('   screenshot', await shot('ismmap-heardby.png'));
   await ev(`${routeBtn}.click()`);
   await sleep(400);
+  ok(await ev(`document.querySelectorAll('.vmr-bd').length === 0 && ${routeBtn}.textContent === 'HEARD BY'`), 'HIDE HEARD BY: the lines go, the card stays');
+  await sleep(4000);
+  ok(await ev(`document.querySelectorAll('.vmr-bd').length === 0`), '…and the data ticks never bring them back');
   await ev(`(() => { const r = [...${view}.querySelectorAll('.trkRow')].find(x => /Route Test/.test(x.textContent)); r && r.click(); })()`);
-  await sleep(1500);
-  await ev(`${routeBtn}.click()`);
   await sleep(1800);
+  ok(await ev(`document.querySelectorAll('.vmr-bd').length > 0 && ${routeBtn}.textContent === 'HIDE ROUTE'`), 'another node chosen: its lines drawn at once');
   // a node whose packets carried no relays: no ROUTE key at all (no dead control); choosing it clears the other's route
   await ev(`(() => { const r = [...${view}.querySelectorAll('.trkRow')].find(x => /Moulton Rptr/.test(x.textContent)); r && r.click(); })()`);
   await sleep(1500);
-  ok(await ev(`/Moulton/.test((document.querySelector('.vtl-card:not([hidden])') || {}).textContent || '') && (!${routeBtn} || ${routeBtn}.textContent === 'HEARD BY')`), 'a node with no path: its card has no ROUTE key (a repeater heard first-hand may offer HEARD BY)');
-  ok(await ev(`document.querySelectorAll('.vmr-bd').length === 0`), '…and choosing it cleared the other node\'s route');
+  ok(await ev(`/Moulton/.test((document.querySelector('.vtl-card:not([hidden])') || {}).textContent || '') && (!${routeBtn} || /^(HIDE )?HEARD BY$/.test(${routeBtn}.textContent))`), 'a node with no path: its card has no ROUTE key (a repeater heard first-hand may offer HEARD BY)');
+  // ★★★ b98-2 Moulton (heard first-hand) draws its own HEARD BY with the card — only "×N" badges; Route Test's numbered hops are gone
+  ok(await ev(`[...document.querySelectorAll('.vmr-bd')].every(b => /^×/.test(b.textContent))`), '…and choosing it cleared the other node\'s route');
   ok(await ev(`${view}.querySelector('.fit').classList.contains('paused')`), 'chosen: the view held');
   // a tap on a marker: its card AND a zoom in
   await ev(`(() => { const m = window.__vibeTrkMap; m.setView([52.1, -0.8], 7); return true; })()`);

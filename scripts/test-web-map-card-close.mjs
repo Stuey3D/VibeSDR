@@ -170,7 +170,8 @@ try {
   const routeOn = `document.querySelectorAll('.vmr-bd').length > 0`;
   const selNone = `!document.querySelector('.trkView:not([hidden]) .trkRow.sel')`;
   const pick = async (name) => { await ev(`(() => { const r = [...${view}.querySelectorAll('.trkRow')].find(x => x.textContent.includes(${JSON.stringify(name)})); r && r.click(); return !!r; })()`); return until(cardOpen, 4000); };
-  const routeShow = async () => { await ev(`document.querySelector('.vtl-card:not([hidden]) .vmrBtn')?.click()`); const on = await until(routeOn, 4000); await sleep(2500); return on; };
+  // ★★★ b98-2 the route is drawn as the card opens (mapChrome.ts markSel); its key is pressed only if it is not already on
+  const routeShow = async () => { await ev(`(() => { const b = document.querySelector('.vtl-card:not([hidden]) .vmrBtn'); if (b && !/^HIDE /.test(b.textContent)) b.click(); })()`); const on = await until(routeOn, 4000); await sleep(2500); return on; };
   /** the card is shut, the route gone, nothing chosen — and it stays shut through the next data ticks */
   const shut = async (what) => {
     await sleep(600);
@@ -189,7 +190,7 @@ try {
     await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: w < 500 ? 2 : 1, mobile: false }); await sleep(1500);
     console.log(`── ${w}×${h}: a ROUTE card, scrolled to its end, shut by its × with the MOUSE ──`);
     ok(await pick('Long Route'), 'Long Route picked: its card is open');
-    ok(await routeShow(), 'ROUTE: drawn');
+    ok(await routeShow(), 'ROUTE: drawn (with the card)');
     const x0 = await xInfo();
     await scrollCard('end'); await sleep(300);
     const xi = await xInfo();
@@ -205,7 +206,7 @@ try {
     console.log(`── ${w}×${h}: the same with a TOUCH ──`);
     await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
     ok(await pick('Long Route'), 'Long Route picked again');
-    ok(await routeShow(), 'ROUTE: drawn');
+    ok(await routeShow(), 'ROUTE: drawn (with the card)');
     ok(await ev(`(() => { const c = ${card}; return c.querySelector('.vtl-sc') ? c.querySelector('.vtl-sc').scrollTop === 0 : true; })()`), '…a card opened again starts at its top');
     await scrollCard('end'); await sleep(300);
     const xt = await xInfo();
@@ -215,7 +216,7 @@ try {
 
     console.log(`── ${w}×${h}: Escape (the keyboard / the pad's B) ──`);
     ok(await pick('Long Route'), 'Long Route picked again');
-    ok(await routeShow(), 'ROUTE: drawn');
+    ok(await routeShow(), 'ROUTE: drawn (with the card)');
     await key('Escape', 'Escape');
     await shut('Escape');
 
@@ -232,6 +233,23 @@ try {
     if (xp) await mouse(xp.x, xp.y);
     await shut('mouse on a plain card\'s ×');
   }
+  /* ★★★ b98-2 (Stuart 11-29, Mac Safari, the Pi 500 — the × STILL did not close it): the right column as a LISTENER over the
+   *  internet has it — SERVER HEALTH and, under it, the TIME tab of a session limit. Each dock's BOX is its card's size even
+   *  while tucked (only its 30 px tab showing), and with pointer-events on the dock itself a tucked TIME (155 px wide) lay
+   *  over the item card's ×. This test's own server has no session limit, so the right column had only SERVER HEALTH, above
+   *  the × — the reason the b98 run passed. Here the countdown is started as the server's would (main.ts __vibeSessionLeft). */
+  await send('Emulation.setDeviceMetricsOverride', { width: 1790, height: 1000, deviceScaleFactor: 1, mobile: false }); await sleep(1500);
+  console.log('── 1790×1000 with a SESSION LIMIT: SERVER HEALTH and TIME tucked in the right column, beside the card ──');
+  await ev(`window.__vibeSessionLeft(413)`); await sleep(1500);
+  ok(await ev(`(() => { const d = document.querySelector('.trkView:not([hidden]) .mChipsR [data-dock="time"]'); return !!d && !d.hidden && d.classList.contains('tucked') && d.getClientRects().length > 0; })()`), 'the TIME tab shows, tucked, in the right column');
+  ok(await pick('Long Route'), 'Long Route picked: its card is open');
+  const xs = await xInfo();
+  ok(xs && xs.hit === 'x', `…its × is what is under its centre, not a tucked chip's box (${xs && xs.hit})`);
+  const tabs = await ev(`(() => { const r = []; for (const d of document.querySelectorAll('.trkView:not([hidden]) .mChipsR > .edgeDock.tucked')) { if (!d.getClientRects().length) continue; const t = d.querySelector('.hTab'); const b = t.getBoundingClientRect(); const h = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); r.push((d.id || d.dataset.dock) + ':' + (h && (h === t || t.contains(h)) ? 'tab' : 'covered')); } return r.join(' '); })()`);
+  ok(/srvHealth:tab/.test(tabs) && /time:tab/.test(tabs) && !/covered/.test(tabs), `…and each tucked tab still takes its own press (${tabs})`);
+  if (SHOTS) await shot('cardclose-sessionlimit.png');
+  if (xs) await mouse(xs.x, xs.y);
+  await shut('mouse on the × beside a tucked TIME tab');
   await send('Emulation.clearDeviceMetricsOverride', {}); await sleep(800);
 } catch (e) { fail++; console.log('   FAIL', e?.message || e); }
 finally {

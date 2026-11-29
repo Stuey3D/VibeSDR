@@ -403,12 +403,17 @@ body.askLocked .mapGainHost .gRow{opacity:.45}
 @media (prefers-reduced-motion:reduce){.trkView .askPulse{animation:trkAskFlash .6s ease-out 1}.trkView .askPulse::after{animation:none}}
 @keyframes trkAskFlash{0%{opacity:.5}100%{opacity:1}}
 /* ★★ the radio page's SERVER HEALTH chip, lent to the map's right column (main.ts mapChromeAdopt) — in the flow, not fixed */
-.trkView .mChipsR #srvHealth{position:relative!important;top:auto!important;right:auto!important;left:auto!important;bottom:auto!important;transform:none!important;pointer-events:auto;align-self:flex-end}
+/* ★★★ b98-2 (Stuart 11-29, Mac Safari, the Pi 500's mesh map: "x worked on aircraft before meshcore broken") NO pointer-events
+ *  on the DOCK ITSELF — only on what it shows (index.html: .hCard while out, .hTab while tucked). The dock's box is its card's
+ *  size even while TUCKED (the card slid out of sight, only the 30 px tab showing): with pointer-events:auto here, a tucked
+ *  SERVER HEALTH (135 px) and TIME (155 px — a listener with a session limit) were invisible panes over the item card's top
+ *  right corner, and took every press meant for its × */
+.trkView .mChipsR #srvHealth{position:relative!important;top:auto!important;right:auto!important;left:auto!important;bottom:auto!important;transform:none!important;pointer-events:none;align-self:flex-end}
 .trkView .mChipsR #rxBadge{position:relative!important;top:auto!important;right:auto!important;align-self:flex-end;padding-right:12px;margin-top:-4px}
 /* ★ Stuart 15:09: TIME is a slim tab on the edge ("Guaranteed time 6:53", vertical); a tap pops a small card — the time,
  *  and what the limit means — that folds itself after 9 s or on a second tap */
 /* ★ the TIME EdgeChip: SessionClock's caption and number (Atkinson where the page has it), the frame in the stage's colour */
-.trkView .mChipsR .mTime{position:relative;align-self:flex-end;pointer-events:auto;--tc:rgba(255,160,0,.45);--tn:#ffb833;--tcap:rgba(255,160,0,.65)}
+.trkView .mChipsR .mTime{position:relative;align-self:flex-end;pointer-events:none;--tc:rgba(255,160,0,.45);--tn:#ffb833;--tcap:rgba(255,160,0,.65)}
 .trkView .mChipsR .mTime[data-stage="1"]{--tc:rgba(255,225,77,.7);--tn:#ffe14d;--tcap:rgba(255,225,77,.9)}
 .trkView .mChipsR .mTime[data-stage="2"]{--tc:rgba(255,90,90,.75);--tn:#ff6b6b;--tcap:rgba(255,140,140,.95)}
 .mTime .hCard{border-color:var(--tc)!important}
@@ -2849,7 +2854,8 @@ export class TrackView {
   get routeShown(): boolean { return !!this.rtH; }
   /* ★★ beta96 THE CARD's ROUTE BUTTON (meshRoute.ts meshRouteButtonHtml): `routeOf` gives a node's route; ROUTE draws it
    *  (and fits the path), ROUTE again or the selection changing / clearing (the card closing) takes it away. The host
-   *  passes routeCard() as the view's onCard. */
+   *  passes routeCard() as the view's onCard. ★★★ b98-2 the lines are drawn as the node is chosen (markSel) — the key now
+   *  starts as HIDE, and brings them back after a hide. */
   private rtKey = '';
   private routeOf: ((key: string) => unknown | null) | null = null;
   setRouteSource(f: (key: string) => unknown | null) { this.routeOf = f; }
@@ -2901,6 +2907,15 @@ export class TrackView {
     if (k && k !== this.sel) this.selPause(); else if (!k && this.sel) this.selResume();
     if (k !== this.sel) try { this.onSel?.(k); } catch (e) { console.error('[tracks] onSel', e); }
     if (this.rtKey && k !== this.rtKey) { this.rtKey = ''; this.showRoute(null); this.routeBtn(); }   // ★★ beta96 the card closed / another chosen
+    /* ★★★ b98-2 THE LINES COME WITH THE CARD (Stuart 11-29: HEARD BY on EVERY repeater card, "the text is only a backup"; the
+     *  probable route "without the user opening anything first"): a node newly chosen — a row, a tap on its marker — draws its
+     *  lines at once and fits the view to both ends (meshRouteDraw's fit, a moment after the layer's own fly to the node, so
+     *  it wins). Its key then HIDES them; a data tick (the same node again) never brings them back. */
+    if (k && k !== this.sel && k !== this.rtKey && this.routeOf) {
+      let rt: unknown | null = null;
+      try { rt = this.routeOf(k); } catch (e) { console.error('[tracks] route', e); }
+      if (rt) { this.rtKey = k; this.showRoute(rt); this.routeBtn(); }
+    }
     // ★★ beta96 a tap zooms in too (the layer's own focus: the fly, the rings — select() on the same key does nothing more)
     if (this.o.zoomOnSelect && k && k !== this.sel) setTimeout(() => { if (this.sel === k) try { this.layer?.focus(k); } catch { /* gone */ } }, 0);
     this.sel = k;

@@ -157,10 +157,14 @@ export type MeshHop =
 /** A joining line, lit at tick `t`: from a towards b (the arrowhead's way — towards the receiver; on HEARD BY, towards
  *  the relay that heard it). `dash` = a best guess (LIKELY) or a one-off link; `gap` = it jumps over relays that cannot
  *  be placed, or a link out of reach (dotted, dimmer). */
-export interface MeshSeg { t: number; a: LL; b: LL; dash: boolean; gap: boolean }
+export interface MeshSeg { t: number; a: LL; b: LL; dash: boolean; gap: boolean; col?: string }
+/** ★★★ b98-2 (Stuart 11-29) a repeater's card draws BOTH at once — who heard it first-hand AND its probable route here —
+ *  so they are told apart by colour: HEARD BY sky blue, the ROUTE the map's amber (the default when a part has none). */
+export const MESH_COL_ROUTE = '#ffd34d', MESH_COL_HEARD = '#6fd3ff';
 /** A numbered badge, lit at tick `t`; `g` = a best guess ("likely"); `x` = the badge's text instead of the hop number
  *  (HEARD BY: "×14"). */
-export interface MeshMark { t: number; p: LL; i: number; g: boolean; x?: string }
+export interface MeshMark { t: number; p: LL; i: number; g: boolean; x?: string; col?: string; dn?: boolean }
+/* `dn` = the badge sits BELOW its point (HEARD BY's "×N"), so a repeater that is both a hearer and the route's hop 1 shows both */
 /** One first-hand hearer of a repeater (HEARD BY). */
 export interface MeshLink { h: string; n: number; name: string; p: LL | null; sure: boolean; also: string[] }
 export interface MeshRoute {
@@ -377,14 +381,14 @@ export function meshHeardBy(rep: { lat: number; lon: number; node?: string; nbrs
     links.push({ h: e.h, n: e.n, name: best.k.name, p, sure, also: reach.slice(1, 1 + MESH_CANDS_MAX).map((x) => x.k.name) });
     if (sure) placed++; else likely++;
     t++;
-    seg.push({ t, a: o, b: p, dash: !sure || e.n < MESH_NBR_SOLID, gap: false });
-    marks.push({ t, p, i: t, g: !sure, x: `×${e.n}` });
+    seg.push({ t, a: o, b: p, dash: !sure || e.n < MESH_NBR_SOLID, gap: false, col: MESH_COL_HEARD });
+    marks.push({ t, p, i: t, g: !sure, x: `×${e.n}`, col: MESH_COL_HEARD, dn: true });
     fit.push(p);
   }
   if (dirN >= 0 && rxp) {
     t++;
-    seg.push({ t, a: o, b: rxp, dash: dirN > 0 && dirN < MESH_NBR_SOLID, gap: false });
-    if (dirN > 0) marks.push({ t, p: rxp, i: t, g: false, x: `×${dirN}` });
+    seg.push({ t, a: o, b: rxp, dash: dirN > 0 && dirN < MESH_NBR_SOLID, gap: false, col: MESH_COL_HEARD });
+    if (dirN > 0) marks.push({ t, p: rxp, i: t, g: false, x: `×${dirN}`, col: MESH_COL_HEARD, dn: true });
     fit.push(rxp);
   }
   const said = links.map((l) => l.p
@@ -396,6 +400,26 @@ export function meshHeardBy(rep: { lat: number; lon: number; node?: string; nbrs
   if (guess) words.push(MESH_ROUTE_WHY);
   return { kind: 'heard', label: 'HEARD BY', o, rx: rxp, hops: [], links, seg, marks, ticks: Math.max(1, t), fit,
            placed, likely, unknown, words };
+}
+
+/** ★★★ b98-2 A REPEATER's LINES (Stuart 11-29: HEARD BY "yes that is what i thought was built", the probable route "yes if
+ *  possible"): who heard it first-hand (meshHeardBy, sky blue, "×N" badges) AND the ONE likely route its newest advert took
+ *  to this receiver (meshRoute, amber, numbered hops; a hop with no known position jumped over by a dotted line), drawn
+ *  together and fitted together. Either part may be missing; null when both are. The card's words: HEARD BY first, then
+ *  the route's, each saying its colour. Its key keeps the HEARD BY word (the lines a repeater is about). */
+export function meshNodeLines(heard: MeshRoute | null, route: MeshRoute | null): MeshRoute | null {
+  if (!heard || !route) return heard ?? route;
+  // the route's first leg usually IS a first-hand link (its first relay heard it): drawn once, in HEARD BY's blue — an amber
+  // line on top of it hid it (the hop's number badge stays)
+  const same = (a: LL, b: LL) => a[0] === b[0] && a[1] === b[1];
+  const rseg = route.seg.filter((x) => !(heard.o && same(x.a, heard.o) && heard.seg.some((h) => same(h.a, x.a) && same(h.b, x.b))));
+  const fit: LL[] = [...heard.fit];
+  for (const p of route.fit) if (!fit.some((q) => q[0] === p[0] && q[1] === p[1])) fit.push(p);
+  return { kind: 'heard', label: 'HEARD BY', o: heard.o, rx: heard.rx ?? route.rx, hops: route.hops, links: heard.links,
+           seg: [...heard.seg, ...rseg], marks: [...heard.marks, ...route.marks], ticks: Math.max(heard.ticks, route.ticks), fit,
+           placed: heard.placed, likely: heard.likely, unknown: heard.unknown,
+           words: [`${heard.words[0]} (blue lines)`, ...heard.words.slice(1).filter((w) => w !== MESH_ROUTE_WHY),
+                   `probable route here: ${route.words[0].replace(/^route: /, '')} (amber line, numbered hops)`, ...route.words.slice(1)] };
 }
 
 /** ★★ (Stuart 11-26, the refinement) THE ROUTE IS A BUTTON ON THE CARD: a tap on a node opens its card and zooms to it;
@@ -438,17 +462,18 @@ function meshRouteDraw(map,L,rt){
   function ll(p){return (p&&p.length===2)?[num(p[0]),num(p[1])]:null;}
   function add(l){if(dead)return l;try{l.addTo(map);layers.push(l);}catch(e){}return l;}
   function merc(p){var r=Math.PI/180;return [p[1]*r,Math.log(Math.tan(Math.PI/4+Math.max(-1.5,Math.min(1.5,p[0]*r))/2))];}
-  function arrow(a,b,dim){var A=merc(a),B=merc(b);var ang=Math.atan2(-(B[1]-A[1]),B[0]-A[0])*180/Math.PI;
-    var html='<svg width="12" height="12" viewBox="0 0 12 12" style="display:block;transform:rotate('+ang.toFixed(1)+'deg);opacity:'+(dim?0.5:1)+'"><path d="M2 2 L10 6 L2 10 Z" fill="'+COL+'" stroke="#1a1200" stroke-width="1"/></svg>';
+  function col(c){return (typeof c==='string'&&/^#[0-9a-f]{6}$/i.test(c))?c:COL;}
+  function arrow(a,b,dim,c){var A=merc(a),B=merc(b);var ang=Math.atan2(-(B[1]-A[1]),B[0]-A[0])*180/Math.PI;
+    var html='<svg width="12" height="12" viewBox="0 0 12 12" style="display:block;transform:rotate('+ang.toFixed(1)+'deg);opacity:'+(dim?0.5:1)+'"><path d="M2 2 L10 6 L2 10 Z" fill="'+c+'" stroke="#1a1200" stroke-width="1"/></svg>';
     add(L.marker([(a[0]+b[0])/2,(a[1]+b[1])/2],{icon:L.divIcon({className:'vmr-ar',html:html,iconSize:[12,12],iconAnchor:[6,6]}),interactive:false,keyboard:false}));}
-  function seg(s){var a=ll(s.a),b=ll(s.b);if(!a||!b)return;var st={color:COL,weight:s.gap?2:3,opacity:s.gap?0.6:0.95,fill:false};
+  function seg(s){var a=ll(s.a),b=ll(s.b);if(!a||!b)return;var c=col(s.col);var st={color:c,weight:s.gap?2:3,opacity:s.gap?0.6:0.95,fill:false};
     if(s.gap)st.dashArray='2 7';else if(s.dash)st.dashArray='8 6';
-    add(L.polyline([a,b],st));arrow(a,b,!!s.gap);}
+    add(L.polyline([a,b],st));arrow(a,b,!!s.gap,c);}
   function badge(m){var p=ll(m.p);if(!p)return;
     var tx=(m.x!=null)?String(m.x).replace(/[^0-9a-z ×?]/gi,'').slice(0,12):String(Math.round(num(m.i)));if(m.g)tx+=' likely';
-    var w=Math.max(18,8+tx.length*6.2);
-    var html='<span style="display:block;white-space:nowrap;min-width:16px;height:16px;padding:0 4px;box-sizing:border-box;border-radius:8px;background:'+(m.g?'#1a1200':COL)+';color:'+(m.g?COL:'#111')+';border:'+(m.g?'1.5px dashed '+COL:'0')+';font:700 10px/'+(m.g?'13px':'16px')+' ui-monospace,Menlo,Consolas,monospace;text-align:center;box-shadow:0 0 0 1.5px #0b1420">'+tx+'</span>';
-    add(L.marker(p,{icon:L.divIcon({className:'vmr-bd',html:html,iconSize:[w,16],iconAnchor:[w/2,24]}),interactive:false,keyboard:false}));}
+    var w=Math.max(18,8+tx.length*6.2),c=col(m.col);
+    var html='<span style="display:block;white-space:nowrap;min-width:16px;height:16px;padding:0 4px;box-sizing:border-box;border-radius:8px;background:'+(m.g?'#1a1200':c)+';color:'+(m.g?c:'#111')+';border:'+(m.g?'1.5px dashed '+c:'0')+';font:700 10px/'+(m.g?'13px':'16px')+' ui-monospace,Menlo,Consolas,monospace;text-align:center;box-shadow:0 0 0 1.5px #0b1420">'+tx+'</span>';
+    add(L.marker(p,{icon:L.divIcon({className:'vmr-bd',html:html,iconSize:[w,16],iconAnchor:[w/2,m.dn?-8:24]}),interactive:false,keyboard:false}));}
   var segs=(rt&&rt.seg)||[],marks=(rt&&rt.marks)||[],n=Math.min(70,Math.max(1,Math.round(num(rt&&rt.ticks))));
   function tick(t){if(dead)return;var i;for(i=0;i<segs.length&&i<600;i++)if(segs[i].t===t)seg(segs[i]);for(i=0;i<marks.length&&i<400;i++)if(marks[i].t===t)badge(marks[i]);}
   /* the view: the WHOLE PATH (rt.fit — meshRouteFit), a moment after the press so it follows (and replaces) the layer's

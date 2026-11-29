@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import * as web from '../web/client/src/ism.ts';
 import * as app from '../src/services/ism.ts';
 import { meshName, meshPlausible, meshKm, meshDist, meshFurthest, meshFarText, meshRelays, meshRoute, MESH_ROUTE_JS,
-         meshSortRows, meshSortOffered, meshSortParse, meshChain, meshHeardBy, meshNbrs, MESH_ROUTE_WHY, type MeshKnown } from '../src/utils/meshRoute.ts';
+         meshSortRows, meshSortOffered, meshSortParse, meshChain, meshHeardBy, meshNbrs, meshNodeLines, MESH_ROUTE_WHY, MESH_COL_HEARD, MESH_COL_ROUTE, MESH_ROUTE_JS, type MeshKnown } from '../src/utils/meshRoute.ts';
 import { amMeshPoints, amListRows } from '../src/utils/amateurMap.ts';
 
 let pass = 0, fail = 0;
@@ -351,7 +351,14 @@ eq('…ticks with a line: every placed hop + the receiver (not the two unplaced)
   const items = app.ismGalItems(ga.nodes, ga.rx);
   const it = items.find((i) => i.key === g.nodes[0].key)!;
   // ★★★ beta98 MW3ASG is a REPEATER: its card shows HEARD BY — on a day card, its newest packet's first relay (Syston)
-  eq('the gallery map item: a repeater carries HEARD BY', [it._rt?.label, it._rt?.words[0]], ['HEARD BY', 'heard first-hand by one station (its newest packet): Syston Repeater | Brist ×1']);
+  // ★★★ b98-2 …AND its probable route here (meshNodeLines): Syston (70) → 0x0e (unknown, jumped, dotted) → N-Ise (92) → receiver
+  eq('the gallery map item: a repeater carries HEARD BY, then its probable route', [it._rt?.label, it._rt?.words[0], it._rt?.words[1]],
+     ['HEARD BY', 'heard first-hand by one station (its newest packet): Syston Repeater | Brist ×1 (blue lines)',
+      'probable route here: 3 hops, 2 known, 1 not placed (amber line, numbered hops)']);
+  eq('…its lines: the blue hearer (also the route\'s first leg — drawn once, blue), then the amber chain (the unknown hop jumped, dotted)', it._rt?.seg.map((x) => [x.t, x.b, x.dash, x.gap, x.col ?? 'amber']),
+     [[1, [51.467898, -2.505826], true, false, MESH_COL_HEARD], [3, [52.271268, -0.645521], false, true, 'amber'], [4, [52.3125, -0.875], false, false, 'amber']]);
+  eq('…badges: the count BELOW the hearer, the hop numbers above', it._rt?.marks.map((m) => [m.x ?? m.i, !!m.dn, m.col ?? 'amber']), [['×1', true, MESH_COL_HEARD], [1, false, 'amber'], [3, false, 'amber']]);
+  eq('…fitted to both ends: the repeater, every placed hop and this receiver', it._rt?.fit, [[51.533397, -3.094019], [51.467898, -2.505826], [52.271268, -0.645521], [52.3125, -0.875]]);
   ok('…its card says it, with the HEARD BY key', /heard first-hand by one station \(its newest packet\): Syston Repeater \| Brist ×1/.test(it._cd) && /data-lbl="HEARD BY"/.test(it._cd));
   ok('the web gallery card too', /heard first-hand by one station/.test(web.ismGalCard(g.nodes[0], g.rx, false, web.ismRouteOf(g.nodes[0], web.ismRouteKnown(g.nodes, g.rx), g.rx))));
   // a companion with the same day-card route: ONE likely chain, the unknown hop jumped
@@ -402,15 +409,19 @@ eq('meshDist', [meshDist(16.09), meshDist(16.09, true), meshDist(5), meshDist(5,
   const mo = readFileSync(new URL('../src/components/MapOverlay.tsx', import.meta.url), 'utf8');
   const am = readFileSync(new URL('../src/utils/amateurMap.ts', import.meta.url), 'utf8');
   ok('app ISM page: MESH_ROUTE_JS carried on the ism page', mo.includes("${kind === 'ism' ? MESH_ROUTE_JS : ''}"));
-  ok('app ISM page: a tap opens the card and ZOOMS IN (the layer\'s focus), and clears another node\'s route — it never draws one',
-     mo.includes("if(KIND==='ism'){if(trkRtKey&&String(k)!==trkRtKey)trkRoute(null);") && mo.includes("if(k!=null)setTimeout(function(){try{if(trkLayer)trkLayer.focus(String(k));}catch(e){}},0);}"));
+  // ★★★ b98-2 (Stuart 11-29) the lines come WITH the card: a tap (onSelect) or a LIST row (__trkFocus) draws them at once
+  ok('app ISM page: a tap opens the card and ZOOMS IN (the layer\'s focus), clears another node\'s route and DRAWS its own (b98-2)',
+     mo.includes("if(KIND==='ism'){if(trkRtKey&&String(k)!==trkRtKey)trkRoute(null);") && mo.includes("if(k!=null)setTimeout(function(){try{if(trkLayer)trkLayer.focus(String(k));}catch(e){}},0);\n            trkRouteOn(k);}}"));
+  ok('app ISM page: a LIST row\'s node draws its lines too', mo.includes("if(!l||!l.focus(String(k)))trkWantFocus=String(k);else trkRouteOn(k);"));
+  ok('app ISM page: trkRouteOn draws only a node not already drawn (never toggles it off)', mo.includes("function trkRouteOn(k){if(KIND!=='ism'||k==null)return;k=String(k);if(trkRtKey!==k&&trkRt[k])trkRoute(k);}"));
   ok('app ISM page: the card\'s ROUTE key toggles it', mo.includes("rb.addEventListener('click',function(ev){ev.stopPropagation();trkRoute(rb.getAttribute('data-rtk'));});"));
   ok('app: the pad\'s ROUTE key in the list, only for a node with a route', /route=\{kind === 'ism' && trkSel && trk\.items\.some\(\(it\) => it\.key === trkSel && !!\(it as \{ _rt\?: unknown \}\)\._rt\)/.test(mo)
      && readFileSync(new URL('../src/components/MapChrome.tsx', import.meta.url), 'utf8').includes("{!!L.route && <NavRow>"));   // ★★★ beta97 the cards' LIST drawer
   ok('app AMATEUR: the pad\'s ROUTE key for a chosen mesh node with a route', mo.includes('route: amSel && amateur?.mesh.some((x) => x.key === amSel && !!x.rt)'));
   ok('app ISM page: each item\'s _rt kept by key', /trkRt\[String\(a\[r0\]\.key\)\]=a\[r0\]\._rt/.test(mo));
   ok('AMATEUR pages: MESH_ROUTE_JS rides with AMATEUR_JS', /export const AMATEUR_JS = MESH_ROUTE_JS \+/.test(am));
-  ok('AMATEUR pages: a mesh marker tap opens its card and zooms in (amMeshPick) — no route yet', am.includes("AM_MK[n.key].on('click',function(){amMeshPick(n);})") && mo.includes('amRouteBind();'));
+  ok('AMATEUR pages: a mesh marker tap opens its card, zooms in (amMeshPick) and draws its lines (b98-2)', am.includes("AM_MK[n.key].on('click',function(){amMeshPick(n);})") && mo.includes('amRouteBind();')
+     && am.includes("if(n.rt&&AM_RT_KEY!==n.key)amRouteShow(n);}"));
   ok('AMATEUR: the card\'s ROUTE only on a node with a path', am.includes("+(n.rt?'<div class=\"vmrRow\"><button type=\"button\" class=\"vmrBtn\" data-amk=\"'+esc(n.key)"));
   ok('AMATEUR: a chosen node holds the auto fit; the card closing (or the empty map) clears the route and resumes it',
      /function amCardClosed\(\)\{if\(Date\.now\(\)-AM_SEL_AT<400\)return;if\(AM_RT\)amRouteShow\(null\);amRelease\(\);\}/.test(am) && /map\.on\('popupclose',amCardClosed\)/.test(am));
@@ -458,6 +469,34 @@ eq('meshDist', [meshDist(16.09), meshDist(16.09, true), meshDist(5), meshDist(5,
   ok('web: remembered in localStorage (lsGet / lsSet — try/catch)', mt.includes('let meshSort: MeshSort = meshSortParse(lsGet(MESH_SORT_KEY));') && mt.includes('lsSet(MESH_SORT_KEY, meshSort)'));
   ok('web: the chip names its rows for a screen reader', tk.includes("setSort(sort: string | null, onSort: (s: string) => void, what = 'aircraft')") && tk.includes('host.setAttribute(\'aria-label\', `Sort the ${what}`);'));
   ok('web AIR & SEA keeps its chip (aircraft — ADS-B live too since the one LIST, purge 11-27)', /v\.setSort\(tab === 'aircraft' \? asSort : null, /.test(mt));
+}
+
+// ── 11. ★★★ b98-2 A REPEATER's LINES, ALL AT ONCE (Stuart 11-29, the Pi 500's "Long Furlong Omni", 12 hops, 102 mi S) ──────────
+{
+  const rx = { lat: 52.3125, lon: -0.875 };
+  const til = K('75b1e499', 'Tilehurst South', 51.44732, -1.02781), har = K('75000002', 'Mesh Harston', 52.138, 0.083);
+  const ben = K('c1c2c3c4', 'Benson', 51.6223, -1.1028), hay = { ...K('340bd912', 'Haystack Daventry', 52.28021, -1.161), direct: true };
+  const lf = { lat: 50.856056, lon: -0.429854, node: 'c36f5f29' };
+  const heard = meshHeardBy({ ...lf, nbrs: [{ h: '75', n: 2 }] }, [til, har, ben, hay], rx);
+  const route = meshRoute({ ...lf, relays: ['75', 'ee', 'c1', '34'] }, [til, har, ben, hay], rx);
+  const both = meshNodeLines(heard, route)!;
+  eq('meshNodeLines: the key word stays HEARD BY', [both.kind, both.label], ['heard', 'HEARD BY']);
+  eq('…HEARD BY in sky blue to Tilehurst (likely: Mesh Harston shares 75), the count below it',
+     both.seg.filter((x) => x.col === MESH_COL_HEARD).map((x) => [x.b, x.dash]), [[[51.44732, -1.02781], true]]);
+  eq('…the probable route in amber: (its first leg is the blue line) Tilehurst → (0xee jumped, dotted) → Benson → Haystack → this receiver',
+     both.seg.filter((x) => !x.col).map((x) => [x.t, x.b, x.gap]), [[3, [51.6223, -1.1028], true], [4, [52.28021, -1.161], false], [5, [52.3125, -0.875], false]]);
+  eq('…its hop badges still number every placed hop, 1 at the hearer', both.marks.filter((m) => !m.col).map((m) => [m.i, m.p]), [[1, [51.44732, -1.02781]], [3, [51.6223, -1.1028]], [4, [52.28021, -1.161]]]);
+  eq('…fitted to BOTH ENDS (the repeater, its hearer, the route\'s hops and this receiver)', both.fit,
+     [[50.856056, -0.429854], [51.44732, -1.02781], [51.6223, -1.1028], [52.28021, -1.161], [52.3125, -0.875]]);
+  ok('…words: HEARD BY first (blue), then the route (amber), the newcomer\'s line once',
+     /^heard first-hand by one station .*likely Tilehurst South ×2 \(or Mesh Harston\) \(blue lines\)$/.test(both.words[0])
+     && /^probable route here: 4 hops, .*\(amber line, numbered hops\)$/.test(both.words.find((w) => w.startsWith('probable')) ?? '')
+     && both.words.filter((w) => w.includes(MESH_ROUTE_WHY)).length === 1);
+  eq('…ticks: the longer of the two', both.ticks, Math.max(heard!.ticks, route!.ticks));
+  eq('either part alone is itself', [meshNodeLines(heard, null) === heard, meshNodeLines(null, route) === route, meshNodeLines(null, null)], [true, true, null]);
+  ok('the drawing takes each part\'s colour (a bad one falls back to amber) and puts a "dn" badge below its point',
+     MESH_ROUTE_JS.includes("function col(c){return (typeof c==='string'&&/^#[0-9a-f]{6}$/i.test(c))?c:COL;}") && MESH_ROUTE_JS.includes("var c=col(s.col);var st={color:c")
+     && MESH_ROUTE_JS.includes('iconAnchor:[w/2,m.dn?-8:24]') && MESH_COL_ROUTE === '#ffd34d' && MESH_ROUTE_JS.includes("COL='#ffd34d'"));
 }
 
 console.log(`test_mesh_route: ${pass} passed, ${fail} failed`);

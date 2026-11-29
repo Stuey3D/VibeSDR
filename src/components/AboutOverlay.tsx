@@ -59,6 +59,12 @@ const VERSION_HISTORY: { v: string; detail: string }[] = [
   //    control on screen that does nothing on their radio: they conclude the FEATURE is broken,
   //    not that it was never theirs. Same rule as AGENTS.md's "a control that only works on one
   //    radio should not be there".
+  // ★★★ V12 b98-2 2026-11-29 — THE MESH CARD's LINES COME WITH IT, AND ITS × WORKS (b98-2-mesh-cards). Checked against the code:
+  //     web mapChrome.ts markSel (the ISM mesh map + the gallery's LoRa nodes map), the app's MapOverlay page (trkRouteOn: a tap or
+  //     a LIST row) and the AMATEUR pages (amMeshPick) draw on selection; meshRoute.ts meshNodeLines joins HEARD BY (blue) and the
+  //     route (amber) for a repeater / room server; the key keeps its words (ROUTE / HEARD BY, HIDE … while drawn). The × fix is
+  //     the web map's right column (mapChrome.ts: SERVER HEALTH / TIME docks) — the app's map has no such column.
+  { v: 'V12 (experimental)', detail: 'MESH MAP: A NODE\u2019S LINES ARE DRAWN AS SOON AS YOU PICK IT, AND ITS CARD\u2019S \u00d7 CLOSES IT AGAIN. Pick a MeshCore node \u2014 from the list or its marker \u2014 and its lines appear at once, the map fitted to show both ends, even when the far end is off the screen: on a REPEATER (or room server), blue lines to every repeater that heard it first-hand (\u201c\u00d72\u201d beside each), and in amber, numbered hop by hop, the ONE likely route its latest advert took to your receiver (a relay with no known position is jumped over with a dotted line); on anyone else, that route. The card says which colour is which. The key on the card now hides them (HIDE HEARD BY / HIDE ROUTE) and brings them back. And on the web page, a listener with a time limit could not close a node\u2019s card: the tucked TIME tab beside it was invisibly in the way of the \u00d7. Fixed. On the ISM mesh map, the gallery\u2019s LoRa nodes map and the AMATEUR map, in the app and on the web page.' },
   // ★★ b98 2026-11-28 — THE MESH NETWORKS' PUBLIC MESSAGES IN THE GALLERY (b98-mesh-gallery; Stuart: "store these public
   //     messages in a time stamped list in the gallery split every hour"). Checked against the code: the MESH chip is
   //     index.html #galFilter data-kind="meshlog" and GalleryOverlay KINDS; the list view is web meshLogDom.ts / app

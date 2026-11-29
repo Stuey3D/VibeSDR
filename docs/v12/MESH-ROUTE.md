@@ -110,3 +110,26 @@ packet's first relay is the one observation ("its newest packet"). The gallery d
 Tests: `scripts/test_mesh_route.ts` §4 (Stuart's card, unique, reach, close call, impossible hop, unknown/suspect sender,
 receiver range, recency, first-hand, solver), §4i HEARD BY, §5 the drawing; `vibeserver/test-lora-nodes.cpp` (counted,
 bounded, direct-routed ignored); `scripts/test-web-ism-map.mjs` (one chain: 3 badges / 4 arrows; HEARD BY ×5 ×1 ×3).
+
+## ★★★ b98-2 — THE LINES COME WITH THE CARD; A REPEATER SHOWS BOTH (branch b98-2-mesh-cards, Stuart 11-29)
+
+Stuart, the Pi 500's map in Mac Safari ("Long Furlong Omni", 12 hops, 102 mi S): HEARD BY — "yes that is what i thought was
+built": a line on the map to each repeater that heard it first hand, on EVERY repeater card, "the text is only a backup"; the
+probable route — "yes if possible", without opening anything first.
+
+- **Drawn on selection.** A node chosen (a LIST row, a tap on its marker) draws its lines at once and fits the view to all of
+  them (meshRouteDraw's fit, 60 ms after the layer's own fly to the node, so it wins) — the far end off the screen is brought
+  in. Web: `mapChrome.ts markSel` (the ISM mesh map, the gallery's LoRa nodes map). App: `MapOverlay.tsx trkRouteOn` (onSelect
+  and `__trkFocus`). AMATEUR pages: `amMeshPick`. The card's key keeps its words and now starts as HIDE …; a data tick (the
+  same node again) never redraws lines the person hid.
+- **A repeater shows both** (`meshNodeLines`): HEARD BY in sky blue (`MESH_COL_HEARD`, "×N" badges BELOW the point — `dn`)
+  and the probable route of its newest advert in amber (`MESH_COL_ROUTE`, numbered hops above the point; a relay with no
+  position jumped with a dotted line, a guess dashed). The route's first leg is normally a first-hand link already: it is
+  drawn once, blue (its hop badge stays). Fitted to the union. The card: the HEARD BY line "(blue lines)", then "probable
+  route here: N hops, … (amber line, numbered hops)" and the hops.
+- **Why the lines did not show on the Pi 500 (11-29): not reproduced.** With the Pi 500's own day card replayed (283 MeshCore
+  nodes, its routes), the detail pack, at Stuart's window size, in WebKit 18.4 and Edge, pressing HEARD BY drew the line to
+  Tilehurst South and fitted the view every time. What changed for him: no press is needed any more, and the drawing is
+  re-tested by `test-web-ism-map` (drawn with the card) and `test-web-map-card-close` (with a session limit).
+- **The × (same day): the cause was the web map's right column**, not the card — see the commit "Map item card: its × is no
+  longer under a TUCKED chip's invisible box".
