@@ -53,6 +53,11 @@ and its React Native chrome follows the same rules (docs/v12/MAP-CONTROL-CARDS.m
    change (`{ id, lat, lon, t, gs, track, maxDrMs, key, hdgFrom, hdgTo, hdgT0, corr, shownAt, goneAt, bornAt, rgb,
    label: { l1, l2, c2, col, halo, at }, z }`); `pick(point, r)` on a tap. If `ok` is false (or it fails over), draw
    with symbol layers at the throttled rate — never leave markers invisible.
+   ★ b100: the markers draw on their OWN canvas over the map (`stats().mode === 'overlay'`), so a frame where only
+   they move does not redraw the basemap; the map's frames hand it their matrix, the timer reuses the last one. A
+   visible style layer added above the hook, a lost or refused context, `?acov=0` or `overlay: false` → it draws in
+   the map as before (`mode 'map'`). Layers it may ignore above it: `overlayIgnoreAbove: [ids]`
+   (scripts/test-web-acoverlay.mjs).
 3. Static layers: ordinary MapLibre sources, `setData` at the data rate.
 4. Add it to `trackViewUp()` if it covers the radio page.
 

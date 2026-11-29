@@ -1584,7 +1584,7 @@
     let gpu = null, gpuOn = false, gpuSig = '';
     function gpuStart() {
       if (gpu || !GpuMarkers || /[?&]gpu=0\b/.test((global.location && global.location.search) || '')) return;
-      gpu = GpuMarkers.create(gl, { id: 'vsadsb-gpu', iconBox: ICON_BOX, dpr: DPR, beforeId: 'vsadsb-labels',
+      gpu = GpuMarkers.create(gl, { id: 'vsadsb-gpu', iconBox: ICON_BOX, dpr: DPR, beforeId: 'vsadsb-labels', overlayIgnoreAbove: ['vsadsb-labels'],
         iconFor: (key) => { const k = key.split('|'); return iconImage(k[0], TONE[k[1]], k[1] === 'ground' ? 0.8 : 0.92, k[2] === 'g', DPR); },
         onReady: () => { if (!gpu || !gpu.ok || destroyed) return; gpuOn = true; gpuSig = ''; symVis('none'); forceFlush = true; kick(); },
         onFail: () => { gpuOn = false; symVis('visible'); forceFlush = true; if (!destroyed) kick(); } });
@@ -2610,79 +2610,215 @@
       return a;
     }
 
+    /* ★★★ b100 THE OVERLAY CANVAS (Stuart 11-29: "lower ram phones would have low end cpu's so if this saves cpu it might
+     *  be worth doing as long as they dont get desynchronised from the map when panning/zooming"). The markers draw on
+     *  their OWN WebGL canvas laid exactly over the map's, so a frame where only the aircraft move costs this layer's
+     *  2 draws instead of the whole basemap (300–570 draws, ~50 ms a frame on a software GPU). It never desyncs because
+     *  it NEVER works out a camera of its own:
+     *    • the custom layer stays in the map's style as a HOOK — MapLibre calls its render() in every map frame with that
+     *      frame's matrix; the hook copies it (and the bearing, the canvas size) and draws the overlay at once, in the
+     *      same task, so both canvases reach the screen in the same composite;
+     *    • between map frames (the camera still) the timer draws the overlay with the matrix of the LAST map frame — the
+     *      one the map's canvas is showing — never the transform's current one.
+     *  The overlay sits straight after the map's canvas in its container: over every map layer (the aircraft were the
+     *  top drawn layer), under every DOM marker and popup, as before; pointer-events none — picking is pick() as ever.
+     *  FALLBACK to today's in-map drawing, automatically: no second context (or the page already has many maps — a
+     *  browser past its context cap loses the OLDEST, which could be the waterfall's; OV_MAX_GL), a lost overlay context (back
+     *  when it is restored), a visible style layer added above the markers, ?acov=0, o.overlay === false. */
+    /* ★ THE CONTEXT BUDGET: a browser past its cap (16 in Chromium and WebKit; plan for 8) LOSES ITS OLDEST CONTEXT — which
+     *  could be the waterfall's. A context cannot be counted without risking creating one, so the GL canvases we know of
+     *  are counted (every MapLibre map, every overlay), two kept for the waterfall and spectrum, one for this overlay:
+     *  more than OV_MAX_GL known → no overlay, the in-map path. (The AIR & SEA page measured 1: its map; the page's
+     *  other 11 canvases are 2-D or unused.) */
+    const OV_MAX_GL = 5;
     function create(map, o) {
       const ML = (typeof window !== 'undefined' && window.maplibregl) || null;
       const box = o.iconBox || 40, dpr = o.dpr || 1, S = Math.ceil(box * dpr);
       const LW = o.labelW || 120, LH = o.labelH || 28;
-      let drawN = 0, lastErr = '', checked = false;
-      const api = { ok: false, fps: 0, pxs: 0, set, pick, poke, destroy,
-                    stats: () => ({ n, labels: nl, ok: api.ok, draws: drawN, err: lastErr, fps: api.fps || 0, pxs: api.pxs || 0, why: api.why }) };
-      function fail(why) { lastErr = why; console.error('gpumarkers: ' + why + ' — the symbol path draws the markers'); if (api.ok) { api.ok = false; o.onFail && o.onFail(new Error(why)); } }
+      let drawN = 0, lastErr = '', checked = false, ovDraws = 0, mapFrames = 0, why0 = '';
+      const api = { ok: false, fps: 0, pxs: 0, set, pick, poke, destroy, mode: 'map',
+                    stats: () => ({ n, labels: nl, ok: api.ok, draws: drawN, err: lastErr, fps: api.fps || 0, pxs: api.pxs || 0, why: api.why,
+                                    mode: api.mode, overlayDraws: ovDraws, mapFrames, noOverlay: why0 }) };
+      function fail(why) {
+        lastErr = why; console.error('gpumarkers: ' + why + ' — the symbol path draws the markers');
+        if (api.ok) { api.ok = false; clearOverlay(); o.onFail && o.onFail(new Error(why)); }
+      }
       if (!ML || !ML.MercatorCoordinate) return api;
       const merc = (lon, lat) => { const m = ML.MercatorCoordinate.fromLngLat({ lng: lon, lat }); return [m.x, m.y]; };
       const T0 = nowMs();
-      let glc = null, prog = null, bufI = null, bufL = null, texI = null, texL = null, loc = {}, n = 0, nl = 0, dead = false;
+      let n = 0, nl = 0, dead = false, fI = new Float32Array(0), fL = new Float32Array(0);
       let markers = [];
       const icons = Atlas(S, S, 8), iconSlot = new Map();
       const labels = Atlas(Math.ceil(LW * dpr), Math.ceil(LH * dpr), 16), labelSlot = new Map();   // id → { s, sig }
       let tickT = 0, rafT = 0, held = 0, downAt = 0;
+      /** The program, buffers and textures on ONE context (the map's, or the overlay's). Throws if it cannot. */
+      function makeR(g) {
+        const sh = (type, src) => { const s = g.createShader(type); g.shaderSource(s, src); g.compileShader(s); if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s) || 'shader'); return s; };
+        const prog = g.createProgram(); g.attachShader(prog, sh(g.VERTEX_SHADER, VS)); g.attachShader(prog, sh(g.FRAGMENT_SHADER, FS)); g.linkProgram(prog);
+        if (!g.getProgramParameter(prog, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(prog) || 'link');
+        const loc = {};
+        for (const [a] of ATTRS) loc[a] = g.getAttribLocation(prog, a);
+        for (const u of ['u_mvp', 'u_now', 'u_px', 'u_bearing', 'u_tex']) loc[u] = g.getUniformLocation(prog, u);
+        icons.full = labels.full = true;   // ★ a new context has none of the atlas: all of it goes up on its first draw
+        return { g, prog, loc, bufI: g.createBuffer(), bufL: g.createBuffer(), texI: g.createTexture(), texL: g.createTexture(), bufDirty: true };
+      }
+      let RM = null, RO = null;   // the renderer on the map's context / on the overlay's
+      let ov = null, ovG = null, ovHas = false, ovRaf = 0, ovAt = -1e9, frame = null, aboveT = 0;
+      /** Draw the markers with renderer R, from frame F (its matrix, bearing and sizes). */
+      function drawOn(R, F) {
+        const g = R.g;
+        if (!checked && markers.length) {   // ★ once per data set: an on-screen marker must land on screen, or fail over
+          checked = true;
+          const b = map.getBounds(), mk = markers.find((x) => b && b.contains([x.lon, x.lat]));
+          if (mk) { const p = merc(mk.lon, mk.lat), M = F.mvp, c = [0, 1, 3].map((r) => M[r] * p[0] + M[4 + r] * p[1] + M[12 + r]);
+            if (!(Math.abs(c[0] / c[2]) <= 1.2 && Math.abs(c[1] / c[2]) <= 1.2)) { fail('the projection put an on-screen marker off-screen'); return; } }
+        }
+        if (R.bufDirty) {
+          g.bindBuffer(g.ARRAY_BUFFER, R.bufI); g.bufferData(g.ARRAY_BUFFER, fI, g.DYNAMIC_DRAW);
+          g.bindBuffer(g.ARRAY_BUFFER, R.bufL); g.bufferData(g.ARRAY_BUFFER, fL, g.DYNAMIC_DRAW);
+          R.bufDirty = false;
+        }
+        const loc = R.loc;
+        g.useProgram(R.prog);
+        const pr = g.drawingBufferWidth / Math.max(1, F.cw);
+        g.uniformMatrix4fv(loc.u_mvp, false, F.mvp);
+        g.uniform1f(loc.u_now, nowMs() - T0);
+        g.uniform2f(loc.u_px, 2 * pr / g.drawingBufferWidth, 2 * pr / g.drawingBufferHeight);
+        g.uniform1f(loc.u_bearing, F.bearing * Math.PI / 180);
+        g.uniform1i(loc.u_tex, 0); g.activeTexture(g.TEXTURE0);
+        g.enable(g.BLEND); g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA); g.disable(g.DEPTH_TEST); g.disable(g.STENCIL_TEST); g.disable(g.CULL_FACE); g.colorMask(true, true, true, true);
+        const pass = (buf, tex, atlas, count) => {
+          if (!count) return;
+          if (atlas.full || atlas.dirty.length) atlas.upload(g, tex);
+          g.bindTexture(g.TEXTURE_2D, tex);
+          g.bindBuffer(g.ARRAY_BUFFER, buf);
+          let off = 0;
+          for (const [a, k] of ATTRS) { if (loc[a] >= 0) { g.enableVertexAttribArray(loc[a]); g.vertexAttribPointer(loc[a], k, g.FLOAT, false, FLOATS * 4, off * 4); } off += k; }
+          g.drawArrays(g.TRIANGLES, 0, count * 6);
+          for (const [a] of ATTRS) if (loc[a] >= 0) g.disableVertexAttribArray(loc[a]);
+        };
+        pass(R.bufI, R.texI, icons, n);
+        pass(R.bufL, R.texL, labels, nl);
+        drawN++;
+        { const e = g.getError(); if (e) fail('WebGL error ' + e); }
+      }
+      /** The overlay's frame: sized to the map canvas the last map frame drew, cleared, the markers drawn. */
+      function drawOverlay() {
+        if (!RO || !frame || api.mode !== 'overlay') return;
+        const F = frame, g = ovG;
+        if (ov.width !== F.bw || ov.height !== F.bh) { ov.width = F.bw; ov.height = F.bh; }
+        if (ov.style.width !== F.sw) ov.style.width = F.sw;
+        if (ov.style.height !== F.sh) ov.style.height = F.sh;
+        if (!n && !nl && !ovHas) return;   // ★ nothing drawn, nothing to clear
+        g.viewport(0, 0, g.drawingBufferWidth, g.drawingBufferHeight);
+        g.clearColor(0, 0, 0, 0); g.clear(g.COLOR_BUFFER_BIT);
+        ovHas = !!(n || nl);
+        if (ovHas && api.ok) drawOn(RO, F);
+        ovDraws++; ovAt = nowMs();
+        if (global.__vsAcovTap) global.__vsAcovTap(F, 'overlay');
+      }
+      function clearOverlay() {
+        if (!ovG || ovG.isContextLost()) return;
+        ovG.viewport(0, 0, ovG.drawingBufferWidth, ovG.drawingBufferHeight); ovG.clearColor(0, 0, 0, 0); ovG.clear(ovG.COLOR_BUFFER_BIT); ovHas = false;
+      }
+      /** Is a visible style layer drawn above the markers' hook? Then the overlay would cover it: draw in the map. */
+      function anyAbove() {
+        try {
+          const ids = map.getLayersOrder ? map.getLayersOrder() : [];
+          const i = ids.indexOf(layer.id), skip = new Set(o.overlayIgnoreAbove || []);
+          if (i < 0) return false;
+          for (const id of ids.slice(i + 1)) if (!skip.has(id) && map.getLayoutProperty(id, 'visibility') !== 'none') return true;
+        } catch (e) { /* an older MapLibre: assume none */ }
+        return false;
+      }
+      function toMap(why) {
+        if (api.mode === 'map') return;
+        api.mode = 'map'; api.why0 = why; why0 = why;
+        clearOverlay(); if (ov) ov.style.display = 'none';
+        if (RM) RM.bufDirty = true; icons.full = labels.full = true;
+        map.triggerRepaint();
+      }
+      function toOverlay() {
+        if (api.mode === 'overlay' || !RO || dead) return;
+        if (anyAbove()) { why0 = 'a style layer above the markers'; return; }
+        api.mode = 'overlay'; why0 = '';
+        ov.style.display = '';
+        RO.bufDirty = true; icons.full = labels.full = true;
+        map.triggerRepaint();   // ★ the map's next frame without them, the overlay's with them — the same frame
+      }
+      function makeOverlay(g) {
+        const no = (w) => { why0 = w; return false; };
+        if (o.overlay === false) return no('off (option)');
+        if (/[?&]acov=0\b/.test((global.location && global.location.search) || '')) return no('off (?acov=0)');
+        const cv = map.getCanvas(), parent = cv && cv.parentNode;
+        if (!parent || typeof document === 'undefined') return no('no canvas container');
+        const nGl = document.querySelectorAll('canvas.maplibregl-canvas, canvas.vs-gpu-overlay').length;
+        if (nGl > OV_MAX_GL) return no('the page has ' + nGl + ' map WebGL canvases already');
+        let ma = null; try { ma = g.getContextAttributes(); } catch (e) { ma = null; }
+        const attrs = { alpha: true, premultipliedAlpha: true, antialias: !!(ma && ma.antialias), depth: false, stencil: false,
+                        preserveDrawingBuffer: false, powerPreference: (ma && ma.powerPreference) || 'default' };
+        const c = document.createElement('canvas');
+        c.className = 'vs-gpu-overlay'; c.setAttribute('aria-hidden', 'true');
+        c.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;display:none';
+        c.width = 1; c.height = 1;
+        const x = (global.WebGL2RenderingContext && c.getContext('webgl2', attrs)) || c.getContext('webgl', attrs);
+        if (!x) return no('no second WebGL context');
+        try { RO = makeR(x); } catch (e) { try { const l = x.getExtension('WEBGL_lose_context'); if (l) l.loseContext(); } catch (e2) { /* gone */ } return no('overlay program: ' + (e && e.message || e)); }
+        ov = c; ovG = x;
+        parent.insertBefore(c, cv.nextSibling);
+        c.addEventListener('webglcontextlost', (e) => { e.preventDefault(); RO = null; toMap('the overlay context was lost'); }, false);
+        c.addEventListener('webglcontextrestored', () => { if (dead) return; try { RO = makeR(ovG); toOverlay(); } catch (e) { why0 = 'restore: ' + (e && e.message || e); } }, false);
+        return true;
+      }
       const layer = {
         id: o.id || 'vs-gpu-markers', type: 'custom', renderingMode: '2d',
         onAdd(m, g) {
           try {
-            glc = g;
-            const sh = (type, src) => { const s = g.createShader(type); g.shaderSource(s, src); g.compileShader(s); if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s) || 'shader'); return s; };
-            prog = g.createProgram(); g.attachShader(prog, sh(g.VERTEX_SHADER, VS)); g.attachShader(prog, sh(g.FRAGMENT_SHADER, FS)); g.linkProgram(prog);
-            if (!g.getProgramParameter(prog, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(prog) || 'link');
-            for (const [a] of ATTRS) loc[a] = g.getAttribLocation(prog, a);
-            for (const u of ['u_mvp', 'u_now', 'u_px', 'u_bearing', 'u_tex']) loc[u] = g.getUniformLocation(prog, u);
-            bufI = g.createBuffer(); bufL = g.createBuffer(); texI = g.createTexture(); texL = g.createTexture();
+            RM = makeR(g);   // ★ the in-map path is always ready (the fallback must not need a context of its own)
             api.ok = true;
+            if (ov ? RO : makeOverlay(g)) toOverlay();   // ★ onAdd again (the map's context restored): the overlay we have
             o.onReady && setTimeout(o.onReady, 0);
           } catch (e) { lastErr = String(e && e.message || e); console.error('gpumarkers: no GPU layer — the symbol path stays', e); api.ok = false; o.onFail && o.onFail(e); }
         },
         render(g, args) {
-          if (!api.ok || (!n && !nl)) return;
+          if (!api.ok) return;
           /* ★ the matrix that takes MERCATOR [0,1] to clip space: v5 hands it as defaultProjectionData.mainMatrix (its
            *  modelViewProjectionMatrix is in world pixels — the planes drew 17 screens off, Stuart 13:51); v3/v4 the matrix */
           const mvp = args && args.defaultProjectionData && args.defaultProjectionData.mainMatrix ? args.defaultProjectionData.mainMatrix
             : args && args.length === 16 ? args : null;
           if (!mvp) { fail('no projection matrix from this MapLibre'); return; }
-          if (!checked && markers.length) {   // ★ once per data set: an on-screen marker must land on screen, or fail over
-            checked = true;
-            const b = map.getBounds(), mk = markers.find((x) => b && b.contains([x.lon, x.lat]));
-            if (mk) { const p = merc(mk.lon, mk.lat), M = mvp, c = [0, 1, 3].map((r) => M[r] * p[0] + M[4 + r] * p[1] + M[12 + r]);
-              if (!(Math.abs(c[0] / c[2]) <= 1.2 && Math.abs(c[1] / c[2]) <= 1.2)) { fail('the projection put an on-screen marker off-screen'); return; } }
-          }
-          g.useProgram(prog);
-          const cv = map.getCanvas(), pr = g.drawingBufferWidth / Math.max(1, cv.clientWidth || cv.width);
-          g.uniformMatrix4fv(loc.u_mvp, false, mvp);
-          g.uniform1f(loc.u_now, nowMs() - T0);
-          g.uniform2f(loc.u_px, 2 * pr / g.drawingBufferWidth, 2 * pr / g.drawingBufferHeight);
-          g.uniform1f(loc.u_bearing, (map.getBearing() || 0) * Math.PI / 180);
-          g.uniform1i(loc.u_tex, 0); g.activeTexture(g.TEXTURE0);
-          g.enable(g.BLEND); g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA); g.disable(g.DEPTH_TEST); g.disable(g.STENCIL_TEST); g.disable(g.CULL_FACE); g.colorMask(true, true, true, true);
-          const pass = (buf, tex, atlas, count) => {
-            if (!count) return;
-            if (atlas.full || atlas.dirty.length) atlas.upload(g, tex);
-            g.bindTexture(g.TEXTURE_2D, tex);
-            g.bindBuffer(g.ARRAY_BUFFER, buf);
-            let off = 0;
-            for (const [a, k] of ATTRS) { if (loc[a] >= 0) { g.enableVertexAttribArray(loc[a]); g.vertexAttribPointer(loc[a], k, g.FLOAT, false, FLOATS * 4, off * 4); } off += k; }
-            g.drawArrays(g.TRIANGLES, 0, count * 6);
-            for (const [a] of ATTRS) if (loc[a] >= 0) g.disableVertexAttribArray(loc[a]);
-          };
-          pass(bufI, texI, icons, n);
-          pass(bufL, texL, labels, nl);
-          drawN++;
-          { const e = g.getError(); if (e) fail('WebGL error ' + e); }
+          // ★ THIS frame's camera, kept: the overlay draws only ever with the matrix the map's canvas is showing
+          const cv = map.getCanvas();
+          frame = { mvp: Float32Array.from(mvp), bearing: map.getBearing() || 0, cw: cv.clientWidth || cv.width,
+                    bw: cv.width, bh: cv.height, sw: cv.style.width, sh: cv.style.height, seq: (frame ? frame.seq : 0) + 1 };
+          mapFrames++;
+          if (global.__vsAcovTap) global.__vsAcovTap(frame, 'map');
+          if (api.mode === 'overlay') { drawOverlay(); return; }
+          if (!n && !nl) return;
+          if (!RM || RM.g !== g) { try { RM = makeR(g); } catch (e) { fail('in-map program: ' + (e && e.message || e)); return; } }
+          drawOn(RM, frame);
         },
-        onRemove() { dead = true; if (tickT) clearTimeout(tickT); if (rafT) cancelAnimationFrame(rafT); }
+        onRemove() { dead = true; if (tickT) clearTimeout(tickT); if (rafT) cancelAnimationFrame(rafT); if (ovRaf) cancelAnimationFrame(ovRaf); }
       };
       try { map.addLayer(layer, o.beforeId && map.getLayer(o.beforeId) ? o.beforeId : undefined); }
       catch (e) { console.error('gpumarkers: addLayer', e); return api; }
       const onMove = () => poke();
       map.on('moveend', onMove); map.on('zoomend', onMove);
+      // ★ a resize clears the map's canvas until its next frame: the overlay goes blank with it, not a frame stale
+      const onResize = () => {
+        if (api.mode !== 'overlay' || !ov) return;
+        clearOverlay(); const cv = map.getCanvas(); ov.width = cv.width; ov.height = cv.height; ov.style.width = cv.style.width; ov.style.height = cv.style.height;
+        frame = null;   // ★ no timer frame from the old size and camera: the map's next frame draws both
+      };
+      // ★ the z-order rule kept: a visible layer added above the markers → they draw in the map, under it, as before
+      const onStyle = () => { if (aboveT || dead) return; aboveT = setTimeout(() => { aboveT = 0; if (dead) return; if (api.mode === 'overlay' && anyAbove()) toMap('a style layer above the markers'); else if (api.mode === 'map' && RO && !anyAbove()) toOverlay(); }, 50); };
+      map.on('resize', onResize); map.on('styledata', onStyle);
+      /** A frame of the markers alone: the overlay on the next display frame (the map is not asked), else the map's. */
+      function paint() {
+        if (api.mode !== 'overlay' || !frame) { map.triggerRepaint(); return; }
+        if (ovRaf) return;
+        ovRaf = requestAnimationFrame(() => { ovRaf = 0; if (dead) return; if (nowMs() - ovAt < 6) return; drawOverlay(); });   // ★ a map frame just drew it
+      }
 
       function iconUv(key) {
         let s = iconSlot.get(key);
@@ -2736,7 +2872,7 @@
       }
       /** The markers, written as attributes (only on a data change — the shader moves them between). */
       function set(list) {
-        if (!api.ok || !glc) return;
+        if (!api.ok) return;
         markers = list.slice().sort((a, b) => (a.z || 0) - (b.z || 0)); checked = false;
         // labels whose aircraft went: their slots back to the free list
         const keep = new Set(markers.filter((m) => m.label).map((m) => m.id));
@@ -2746,7 +2882,7 @@
         // slots first (an atlas may grow and change every uv)
         for (const mk of markers) iconUv(mk.key);
         for (const mk of withLbl) labelUv(mk);
-        const fI = new Float32Array((rings.length + markers.length) * 6 * FLOATS), fL = new Float32Array(withLbl.length * 6 * FLOATS);
+        const fIn = new Float32Array((rings.length + markers.length) * 6 * FLOATS), fLn = new Float32Array(withLbl.length * 6 * FLOATS);
         let i = 0, j = 0;
         const cache = new Map();
         const geo = (mk) => {
@@ -2762,21 +2898,22 @@
         const fadeOf = (mk) => [mk.shownAt != null ? mk.shownAt - T0 : -1, mk.goneAt != null ? mk.goneAt - T0 : -1, mk.fadeInMs || 600, mk.fadeOutMs || 900];
         for (const mk of rings) {   // the new aircraft's three rings, under the icons
           const g = geo(mk), c = mk.rgb || [255, 255, 255];
-          i = put(fI, i, mk, g.p, g.v, g.corr, [0, 0, 0, 1], [0, 0, 0, 0], [mk.bornAt - T0, -1, 1, 1], [0, 0, 40, 40], [2, c[0], c[1], c[2]]);
+          i = put(fIn, i, mk, g.p, g.v, g.corr, [0, 0, 0, 1], [0, 0, 0, 0], [mk.bornAt - T0, -1, 1, 1], [0, 0, 40, 40], [2, c[0], c[1], c[2]]);
         }
         for (const mk of markers) {
           const g = geo(mk), u = icons.uv(iconSlot.get(mk.key));
           const rot = [mk.hdgFrom != null ? mk.hdgFrom : (mk.hdgTo || 0), mk.hdgTo || 0, (mk.hdgT0 || 0) - T0, mk.noRotate ? 1 : 0];
-          i = put(fI, i, mk, g.p, g.v, g.corr, rot, u, fadeOf(mk), [0, 0, box / 2, box / 2], [0, 0, 0, 0]);
+          i = put(fIn, i, mk, g.p, g.v, g.corr, rot, u, fadeOf(mk), [0, 0, box / 2, box / 2], [0, 0, 0, 0]);
         }
         for (const mk of withLbl) {   // the label: upright, its left edge 12.5 px right of the icon's centre (MapLibre's 1.25 em)
           const g = geo(mk), u = labels.uv(labelSlot.get(mk.id).s);
           const lf = [mk.label.at != null ? mk.label.at - T0 : -1, mk.goneAt != null ? mk.goneAt - T0 : -1, 400, mk.fadeOutMs || 900];
-          j = put(fL, j, mk, g.p, g.v, g.corr, [0, 0, 0, 1], u, lf, [12.5 + LW / 2 - 2, 0, LW / 2, LH / 2], [1, 0, 0, 0]);
+          j = put(fLn, j, mk, g.p, g.v, g.corr, [0, 0, 0, 1], u, lf, [12.5 + LW / 2 - 2, 0, LW / 2, LH / 2], [1, 0, 0, 0]);
         }
-        glc.bindBuffer(glc.ARRAY_BUFFER, bufI); glc.bufferData(glc.ARRAY_BUFFER, fI, glc.DYNAMIC_DRAW);
-        glc.bindBuffer(glc.ARRAY_BUFFER, bufL); glc.bufferData(glc.ARRAY_BUFFER, fL, glc.DYNAMIC_DRAW);
+        fI = fIn; fL = fLn;   // ★ uploaded by whichever context draws next (inside its frame, never between)
+        if (RM) RM.bufDirty = true; if (RO) RO.bufDirty = true;
         n = rings.length + markers.length; nl = withLbl.length;
+        if (api.mode === 'overlay') paint();   // ★ new data is drawn even with nothing moving (a glow, the last one gone)
         poke();
       }
       /* ★ the frame policy (Stuart 13:58): ADAPTIVE — fast enough that no on-screen marker steps more than ~1.5 px a frame
@@ -2819,7 +2956,7 @@
         fps = held;
         api.fps = fps; api.pxs = Math.round(fastest); api.why = why;
         if (!fps) return;   // ★ nothing on screen moves: no frames
-        map.triggerRepaint();
+        paint();   // ★ b100 the overlay alone (the basemap is not redrawn), or the map's frame on the in-map path
         if (fps >= 50) rafT = requestAnimationFrame(tick);
         else tickT = setTimeout(tick, 1000 / fps);
       }
@@ -2841,7 +2978,11 @@
         }
         return best;
       }
-      function destroy() { dead = true; if (tickT) clearTimeout(tickT); if (rafT) cancelAnimationFrame(rafT); try { map.off('moveend', onMove); map.off('zoomend', onMove); if (map.getLayer(layer.id)) map.removeLayer(layer.id); } catch (e) { /* gone with the map */ } }
+      function destroy() {
+        dead = true; if (tickT) clearTimeout(tickT); if (rafT) cancelAnimationFrame(rafT); if (ovRaf) cancelAnimationFrame(ovRaf); if (aboveT) clearTimeout(aboveT);
+        try { map.off('moveend', onMove); map.off('zoomend', onMove); map.off('resize', onResize); map.off('styledata', onStyle); if (map.getLayer(layer.id)) map.removeLayer(layer.id); } catch (e) { /* gone with the map */ }
+        if (ov) { try { ov.remove(); const l = ovG && ovG.getExtension('WEBGL_lose_context'); if (l) l.loseContext(); } catch (e) { /* gone */ } ov = null; ovG = null; RO = null; }
+      }
       if (typeof window !== 'undefined') (window.__vsGpu = window.__vsGpu || []).push(api);
       return api;
     }
