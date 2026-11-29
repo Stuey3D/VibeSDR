@@ -119,7 +119,9 @@ export function wfModelIsm(r: IsmChannelSource & { band?: string; bandName?: str
     const lo0 = Math.min(...chs.map((c) => c.hz - c.bw / 2)), hi0 = Math.max(...chs.map((c) => c.hz + c.bw / 2));
     const pad = Math.max(25e3, (hi0 - lo0) * 0.08);
     const marks = chs.map((c) => ({ hz: c.hz, label: c.label, alts: ismChannelAlts(c), active: c.heard, loHz: c.hz - c.bw / 2, hiHz: c.hz + c.bw / 2 }));
-    return { lo: lo0 - pad, hi: hi0 + pad, marks, key: `ism${r.band ?? ''}${chs.length}`, stamps: [],
+    /* ★★ b98-2 keyed on the SPAN, never on how many channels: a found channel coming or going inside the span is a marker,
+     *  not a retune — the key's change clears the history (mapWf.ts), and the count changing cleared it every few seconds */
+    return { lo: lo0 - pad, hi: hi0 + pad, marks, key: `ism${r.band ?? ''}:${Math.round(lo0 - pad)}-${Math.round(hi0 + pad)}`, stamps: [],
              info: `${r.bandName ?? 'ISM'} · ${chs.length} LoRa channel${chs.length === 1 ? '' : 's'} · ${mhz3(lo0)}–${mhz3(hi0)} MHz` };
   }
   if (!(r.centre > 0) || !(r.rate && r.rate > 0)) return null;

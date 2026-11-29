@@ -302,7 +302,7 @@ import type { MapCardsIn } from '../components/MapChrome';
 import { gainRowFor, rateRows, rateChip, mapSpecWanted, serversRows, sourceRows, layerOthers, layerOtherCounts, layerPosWords } from '../utils/mapChrome';
 import { statsSeen, statsSections, statsObsOfShared, type StatsStore } from '../utils/mapStats';
 import { avBandFor, wfModelChannels, wfModelIsm, wfModelNdb, wfModelVfo, wfModelVor, type MapWfModel, type WfSeen } from '../utils/mapWfModel';
-import { ismChannelSignals, ismChannelsKey, withIsmChannels } from '../utils/ismChannels';
+import { ismChannelSignals, ismChannelsKey, withIsmChannels, ismChsHold, type IsmChsHeld } from '../utils/ismChannels';
 import PanelBoundary from '../components/PanelBoundary';
 import CityPickerModal from '../components/CityPickerModal';
 import BrowserOverlay from '../components/BrowserOverlay';
@@ -3175,6 +3175,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [ismCap, setIsmCap] = useState<IsmCap | undefined>(undefined);
   const [ismOn, setIsmOn] = useState(false);
   const ismOnRef = useRef(false);
+  const ismChsHeld = useRef<IsmChsHeld | null>(null);   // ★★ b98-2 the last LoRa channel list, held over a decoder restart (ismChsHold)
   const [ismReport, setIsmReport] = useState<IsmReport | null>(null);
   const [ismError, setIsmError] = useState<string | undefined>(undefined);
   const [ismBoxOpen, setIsmBoxOpen] = useState(false);
@@ -8665,10 +8666,15 @@ export default function SDRScreen({ route, navigation }: Props) {
       },
       /* ★ V12 ISM: a report (on — whoever put the receiver there: arriving MEANS ISM is on), the server's ism_off (null), or a
        *  refusal (the reason in the box, CLOSE puts it away). */
-      onIsm: (r, why) => {
+      onIsm: (r0, why) => {
         if (destroyed.current) return;
+        if (why || !r0) ismChsHeld.current = null;
         if (why) { ismUiOff(true); setIsmError(why); setIsmBoxOpen(true); return; }
-        if (!r) { ismUiOff(); return; }
+        if (!r0) { ismUiOff(); return; }
+        // ★★ b98-2 the channel list held over a LoRa restart's reports (utils/ismChannels.ts ismChsHold — the web's rule)
+        const h = ismChsHold(ismChsHeld.current, r0, Date.now());
+        ismChsHeld.current = h.held;
+        const r = h.report;
         if (!ismOnRef.current) { ismOnRef.current = true; setIsmBoxOpen(true); setIsmError(undefined); }
         setIsmOn(true);
         setIsmReport(r);

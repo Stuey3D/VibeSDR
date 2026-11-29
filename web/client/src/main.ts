@@ -308,7 +308,7 @@ import { freedvOffered, freedvVts, freedvPassband, freedvSidebandAt, FREEDV_NAME
 import { m17Offered, m17Vts, m17Info, type M17State } from '../../../src/services/m17';
 // ★★ V12 digital-voice ID — DMR, D-STAR, YSF, NXDN, dPMR, never the voice (src/services/dvsig.ts — the app and the R36S share it)
 import { MapWf, type MapWfFrame } from './mapWf';
-import { ismChannelSignals, ismChannelsKey, withIsmChannels } from '../../../src/utils/ismChannels';   // ★★ b98 ISM channel labels
+import { ismChannelSignals, ismChannelsKey, withIsmChannels, ismChsHold, type IsmChsHeld } from '../../../src/utils/ismChannels';   // ★★ b98 ISM channel labels
 import { wfModelVor, wfModelNdb, wfModelChannels, wfModelVfo, wfModelIsm, avBandFor, type MapWfModel } from '../../../src/utils/mapWfModel';   // ★★★ V12 the map drawer's live waterfall
 import { rankCard } from '../../../src/utils/spotRanks';   // ★ V12 beta90 the gallery's ranking card
 import { dvsigOffered, dvsigVts, dvsigInfo, dvsigMapPoints, dvRow, dvTime, DV_PINS, DVSIG_NAME, DVSIG_HINT, type DvState } from '../../../src/services/dvsig';
@@ -10331,6 +10331,7 @@ function onAdsbReport(r: AdsbReport | null) {
 let ismCap: { ok: boolean; why: string; bands: IsmBand[]; landing: string } | null = null;
 let ismOn = false;
 let ismReport: IsmReport | null = null;
+let ismChsHeld: IsmChsHeld | null = null;   // ★★ b98-2 the last LoRa channel list, held over a decoder restart (ismChsHold)
 let ismBox: IsmBox | null = null;
 function ismReadCap(j: any) {
   const bands: IsmBand[] = Array.isArray(j?.ismBands)
@@ -10420,7 +10421,7 @@ function ismUiOn() {
 function ismUiOff() {
   ismOn = false; setTimeout(drmBoxSync, 0);
   syncAudioQuiet();
-  ismReport = null;
+  ismReport = null; ismChsHeld = null;
   ismChSync();   // ★★ b98 the channel labels go with the mode
   ismChipClear();   // ★ beta94 the ISM AUTO chip goes with the mode; hwinfo repaints the ordinary one
   ismHopReset();   // ★ V12: a burst still settling goes with the mode — never a band sent after it
@@ -10562,8 +10563,12 @@ function ismChipClear() {
   chip.classList.remove('set', 'easing', 'fault');
 }
 /** ★ A report (on) or the server's `ism_off` (null). */
-function onIsmReport(r: IsmReport | null) {
-  if (!r) { if (ismOn) { audio?.holdHealing(6000); ismUiOff(); } return; }
+function onIsmReport(r0: IsmReport | null) {
+  if (!r0) { ismChsHeld = null; if (ismOn) { audio?.holdHealing(6000); ismUiOff(); } return; }
+  // ★★ b98-2 the channel list held over a LoRa restart's reports (src/utils/ismChannels.ts ismChsHold)
+  const h = ismChsHold(ismChsHeld, r0, Date.now());
+  ismChsHeld = h.held;
+  const r = h.report;
   const bandChanged = r.band !== ismReport?.band || r.custom !== ismReport?.custom;
   ismReport = r;
   if (!ismOn) ismUiOn();   // ★ somebody else put the receiver in ISM (or we joined it)

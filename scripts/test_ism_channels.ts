@@ -5,7 +5,7 @@
 // Proves: names / short forms / heard from the report alone; never two boxes overlapping, never one past the edge, never a
 // box over another label's line; full labels where there is room, then "MC 868.163", then "868.163", then left off (the
 // quiet ones first); the x is the channel's exact frequency at any zoom; display only (no tap).   npx tsx scripts/test_ism_channels.ts
-import { ismChannels, ismChannelSignals, ismChannelsKey, withIsmChannels, ISM_HEARD_S, ISM_PRIO_HEARD, ISM_PRIO_QUIET } from '../src/utils/ismChannels';
+import { ismChannels, ismChannelSignals, ismChannelsKey, withIsmChannels, ismChsHold, ISM_CHS_HOLD_MS, ISM_HEARD_S, ISM_PRIO_HEARD, ISM_PRIO_QUIET, type IsmChsHeld } from '../src/utils/ismChannels';
 import { labelLayout, knownLabelHit, knownLabelColour, ISM_LABEL_COLOUR, ISM_QUIET_COLOUR, ISM_LABEL_MAX, LABEL_GAP, LABEL_ROWS_MAX, type KnownSignal, type PlacedLabel } from '../src/utils/knownSignals';
 import { wfModelIsm, wfModelChannels, mapWfLabelLayout, MWF_LABEL_ROWS, type MapWfPlaced } from '../src/utils/mapWfModel';
 import { vfoLabelLayout } from '../src/utils/tunedStation';
@@ -192,6 +192,30 @@ for (const W of [710, 316]) {   // Stuart's drawer (710 px) and a phone's narrow
   checkMw('VDL2 drawer 316 px', placed, 316, mv.lo, mv.hi);
   ok(placed.length === 12, `VDL2 at 316 px: all 12 channels labelled (${placed.map((p) => p.text).join(' ')})`);
   ok(placed.some((p) => /^\d+$/.test(p.text)) || placed.every((p) => p.text.startsWith('Ch')), 'crowded VDL2 falls back to the bare channel number');
+}
+
+// ── ★★ b98-2 the list HELD over a LoRa restart (Stuart 11-29 10:56: labels gone, the drawer's history wiped) ──
+{
+  const t0 = 1_000_000;
+  const noLora = { centre: REPORT.centre, rate: REPORT.rate, band: '868', bandName: '868 MHz SRD', devices: REPORT.devices, msgs: [] };
+  let h = ismChsHold(null, REPORT, t0);
+  ok(h.report === REPORT && h.held?.chs.length === 19, 'a report with the list: passed through untouched, the list kept');
+  const a = ismChsHold(h.held, noLora, t0 + 5_000);
+  ok(ismChannels(a.report).length === 19 && ismChannelSignals(a.report).length === 19, 'a report WITHOUT it (the engine restarting) 5 s later: the same 19 channels');
+  const mA = wfModelIsm(REPORT)!, mB = wfModelIsm(a.report)!;
+  ok(mA.key === mB.key && mB.marks.length === 19, `…and the drawer's key is unchanged, so its history is kept (${mA.key})`);
+  ok(!('heldChs' in noLora), 'the report itself is never written to');
+  const late = ismChsHold(a.held, noLora, t0 + ISM_CHS_HOLD_MS + 1);
+  ok(ismChannels(late.report).length === 0, `past ${ISM_CHS_HOLD_MS / 1000} s with no list: let go (the server's word stands)`);
+  const other = ismChsHold(h.held, { ...noLora, band: '433', centre: 433_920_000 }, t0 + 1_000);
+  ok(ismChannels(other.report).length === 0 && other.held === null, 'another band: nothing carried over');
+  const typed = ismChsHold(h.held, { ...noLora, custom: 1 }, t0 + 1_000);
+  ok(ismChannels(typed.report).length === 0 && typed.held === null, 'a typed frequency (no LoRa there): nothing carried over');
+  const fewer = { ...REPORT, lora: { chs: CHS.slice(0, 18) } };
+  h = ismChsHold(h.held as IsmChsHeld, fewer, t0 + 2_000);
+  ok(h.report === fewer && h.held?.chs.length === 18, "a new list replaces the held one at once (the server's list rules)");
+  const fewerChs = CHS.filter((c) => c.hz !== 868_731_000);
+  ok(wfModelIsm({ ...REPORT, lora: { chs: fewerChs } })!.key === mA.key, 'a channel inside the span coming or going is a marker, not a retune: the key holds');
 }
 
 console.log(`\ntest_ism_channels: ${pass} passed, ${fail} failed`);

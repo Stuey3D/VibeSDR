@@ -36,13 +36,15 @@ export interface IsmChannelSource {
   lora?: { chs?: ReadonlyArray<{ hz: number; bw?: number; net?: string }> } | null;
   devices?: ReadonlyArray<{ kind: string; freq: number; seen: number }>;
   msgs?: ReadonlyArray<{ freq?: number; ago: number }>;
+  /** ★★ b98-2 the list held over a report that came without one (ismChsHold) — read only when `lora.chs` is empty */
+  heldChs?: ReadonlyArray<{ hz: number; bw?: number; net?: string }>;
 }
 
 const mhz3 = (hz: number) => (hz / 1e6).toFixed(3);
 
 /** The running channels, sorted by frequency, each named and marked heard or not. [] = no list (an older server, no LoRa). */
 export function ismChannels(r: IsmChannelSource | null | undefined): IsmChannel[] {
-  const raw = (r?.lora?.chs ?? []).filter((c) => c && Number.isFinite(c.hz) && c.hz > 0);
+  const raw = (r?.lora?.chs?.length ? r.lora.chs : r?.heldChs ?? []).filter((c) => c && Number.isFinite(c.hz) && c.hz > 0);
   if (!raw.length) return [];
   const chs = raw.map((c) => ({ hz: c.hz, bw: c.bw && c.bw > 0 ? c.bw : DEF_BW, net: c.net ?? '' })).sort((a, b) => a.hz - b.hz);
   const heard = new Array<boolean>(chs.length).fill(false);
@@ -84,4 +86,24 @@ export function ismChannelsKey(list: readonly KnownSignal[]): string {
 export function withIsmChannels(list: readonly KnownSignal[] | null, chs: readonly KnownSignal[]): KnownSignal[] | null {
   if (!chs.length) return list as KnownSignal[] | null;
   return [...(list ?? []), ...chs].sort((a, b) => a.hz - b.hz);
+}
+
+/* ★★ b98-2 THE CHANNEL LIST HELD THROUGH A DECODER RESTART (Stuart 11-29 10:56, Pi 500 V4L on ISM 868: "labels missing off
+ * waterfall here even though they were there this morning"). The server's LoRa engine RESTARTS itself whenever its found-on-air
+ * channels change (vibe_ism_service.h discoverStep → vibe_lora_service.h start(): stop() and join every lane, then build
+ * again) — on a busy Pi that takes seconds, and every report sent meanwhile says lora_.running() false: NO `lora` section, NO
+ * `chs`. Each such report took every channel label off the spectrum and the drawer, and changed the drawer waterfall's key,
+ * which CLEARS ITS HISTORY (mapWf.ts "a retune breaks the history") — the drawer showed a few seconds of waterfall over a
+ * black void, which read as an empty list. So: the last list the server sent stays for the SAME band at the SAME centre (a
+ * typed frequency is another capture) for ISM_CHS_HOLD_MS after it was last sent. The server's list still rules: any report
+ * that carries one replaces it at once; a different band, a typed frequency or ISM ending lets it go. */
+export const ISM_CHS_HOLD_MS = 120_000;
+export interface IsmChsHeld { band: string; centre: number; chs: ReadonlyArray<{ hz: number; bw?: number; net?: string }>; at: number }
+export function ismChsHold<R extends IsmChannelSource & { band?: string; centre: number; custom?: number }>(
+  held: IsmChsHeld | null, r: R, nowMs: number): { report: R; held: IsmChsHeld | null } {
+  const band = r.band ?? '';
+  if (r.lora?.chs?.length) return { report: r, held: { band, centre: r.centre, chs: r.lora.chs, at: nowMs } };
+  if (!held || held.band !== band || held.centre !== r.centre || (r.custom ?? 0) > 0) return { report: r, held: null };
+  if (nowMs - held.at > ISM_CHS_HOLD_MS) return { report: r, held };
+  return { report: { ...r, heldChs: held.chs }, held };
 }
