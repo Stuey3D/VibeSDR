@@ -4370,6 +4370,8 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <button class="btn" id="decZoomOut" title="Zoom out" aria-label="Zoom out" style="display:none">−</button>
     <button class="btn" id="decZoomIn" title="Zoom in" aria-label="Zoom in" style="display:none">+</button>
     <button class="btn" id="decAdj" title="Align the chart and set its slant" style="display:none">ADJ</button>
+    <!-- ★★ b100 WEFAX CLEAN on the live picture (src/utils/wefaxClean.ts cleanBand) — the same switch as the gallery's -->
+    <button class="btn" id="decClean" aria-pressed="false" style="display:none">CLEAN</button>
     <button class="btn" id="aprsMapBtn" title="The stations heard, on the map" style="display:none">MAP</button>
     <!-- ★ V12 NAVTEX: the stations this server has received (its gallery), on the map (main.ts navMapOpen) -->
     <button class="btn" id="nvMapBtn" title="The NAVTEX stations this server has received, on the map" aria-label="NAVTEX stations received, on the map" style="display:none">MAP</button>
@@ -6048,6 +6050,8 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <a class="btn" id="galDlStrip" href="#" download hidden>DOWNLOAD WITH STRIP</a>
       <!-- ★ V12 METEOR LRPT: the MAP OUTLINE switch (src/utils/lrptOutline.ts) — drawn only on a picture whose pass has one. -->
       <button class="btn" id="galOutline" hidden aria-pressed="false">MAP OUTLINE: OFF</button>
+      <!-- ★★ b100 WEFAX CLEAN (src/utils/wefaxClean.ts, the server's ?clean=1): a WEFAX chart only; OFF until switched, remembered -->
+      <button class="btn" id="galClean" hidden aria-pressed="false">CLEAN: OFF</button>
       <!-- ★ V12 2026-10-23: TRANSLATE — the browser's own Translator; drawn only where it exists and can do the pair. -->
       <button class="btn" id="galTr" hidden>TRANSLATE</button>
     </div>

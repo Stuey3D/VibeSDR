@@ -149,6 +149,7 @@ import { airbandStepFrom, snapToStep, airbandChannel, airbandEntry, airbandPassb
          type AirDesig, type AirChannel } from '../../../src/utils/airband';
 import { limiter } from '../../../src/utils/limit';
 import { addToHist, crispLevels, crispLine, fillLostLines, newHist } from '../../../src/utils/wefaxCrisp';
+import { cleanBand, cleanUrl, cleanKeyLabel, CLEAN_KEY_TITLE, CLEAN_PREF_KEY, BAND_MARGIN } from '../../../src/utils/wefaxClean';   // ★★ b100 WEFAX CLEAN
 import { tuneHintLabel } from '../../../src/utils/tuneHint';
 import { rttyFraming, RTTY_WEATHER, type RttyParity } from '../../../src/utils/rttySpec';
 import { tlmLoadPasses, tlmParseCsv, tlmSatOfTitle, type TlmPass } from '../../../src/utils/tlmCharts';   // ★★ beta91 TELEMETRY CHARTS
@@ -17266,6 +17267,11 @@ function initDecoders(host: string, auth: AuthState) {
   // ★ Adjusting means correcting: MARGIN / SLANT take RAW off (the correction underneath comes back first).
   const unRaw = () => { if (decRaw) { decRaw = false; redrawDecAlign(); } };
   $('decAlign').onclick = () => { unRaw(); setDecAdjMode('align'); };
+  // ★★ b100 WEFAX CLEAN on the live picture: the whole chart repainted at once (on: cleaned; off: as drawn)
+  $('decClean').onclick = () => {
+    setWefaxCleanOn(!wefaxCleanOn()); decCleanPaintKey();
+    if (decLiveCv && decLiveMaxY >= 0 && !decIsRgb) paintDecRows(0, decLiveMaxY, decLiveCv.width);
+  };
   $('decSlant').onclick = () => { unRaw(); setDecAdjMode('slant'); };
   $('decRaw').onclick = () => { decRaw = !decRaw; updateDecAdjLabels(); redrawDecAlign(); };
   $('decAlignDone').onclick = () => setDecAdjMode('summary');
@@ -17921,6 +17927,8 @@ function showDecBox(what: string) {
   setDecZoom(0);   // ★ a new decoder opens at FIT
   wefaxPhaseKnown = false;
   $('decAdj').style.display = what === 'wefax' ? '' : 'none';
+  $('decClean').style.display = what === 'wefax' ? '' : 'none';   // ★★ b100 WEFAX CLEAN (live)
+  decCleanPaintKey();
   if (what !== 'wefax') $('decAdj').classList.remove('on');
   decAligning = false; setDecAligning(false);   // ★ a decoder opens with ALIGN closed (and the rows hidden unless ADJ is on)
   if (what === 'wefax') { decAlignKey = ''; loadDecAlign(); }
@@ -19660,7 +19668,7 @@ function startDecImage(w: number, h: number) {
   decLiveComplete = false;
   decLiveMaxY = -1;
   decLrptGaps = []; decLrptPlan = null; decLrptView = 'auto'; decLrptRot = false;   // ★ beta96 a new picture: its own gaps, AUTO fit / follow
-  decLiveRaw = []; decLiveAl = []; decLiveHist = newHist();
+  decLiveRaw = []; decLiveAl = []; decLiveHist = newHist(); decLiveCrisp = [];
   decAuto = {}; decManualShift = null; decRaw = false;   // ★ a new chart finds its own margin / border, unRAW
   decSlantTouched = false;                                // …and measures its own slant (2026-10-07)
   if (activeDec === 'wefax') updateDecAdjLabels();
@@ -19675,6 +19683,12 @@ let decLiveMaxY = -1;   // the highest line drawn into the live image (see drawD
 let decLiveRaw: Uint8Array[] = [];   // WEFAX lines as received — a SHIFT / SLANT change redraws from these
 let decLiveAl: Uint8Array[] = [];    // …and after SHIFT / SLANT: what the crisp rendering smooths (wefaxCrisp)
 let decLiveHist = newHist();         // every raw pixel of this chart — its own paper and ink levels
+/* ★★ b100 WEFAX CLEAN (src/utils/wefaxClean.ts — Stuart 11-29: "in the gallery/live view for wefax a clean button"): ONE
+ *  switch for the live picture and the gallery, OFF until pressed, remembered in this browser (like MAP OUTLINE). The live
+ *  rows are cleaned from the crisp rows as drawn (decLiveCrisp) — what is received and aligned is never changed. */
+let decLiveCrisp: Uint8Array[] = [];
+function wefaxCleanOn(): boolean { try { return localStorage.getItem(CLEAN_PREF_KEY) === '1'; } catch { return false; } }
+function setWefaxCleanOn(on: boolean) { try { localStorage.setItem(CLEAN_PREF_KEY, on ? '1' : '0'); } catch { /* private mode: this page only */ } }
 let decAlign: WefaxAlign = { shift: 0, slant: 0 };   // ★ the SLANT is the station's (saved); shift below is per chart
 /* ★★ SHIFT IS PER CHART (Stuart, 2026-10-04, from FLDigi: the margin "had shifted again and needed setting every
  *  time"): found per chart by chartAlignStep (margin, else blank border; slant measured); ALIGN moves THIS chart only. */
@@ -19887,14 +19901,29 @@ function paintDecRows(y0: number, y1: number, w: number) {
   for (let y = ys; y <= y1; y++) {
     const al = decLiveAl[y]; if (!al) continue;
     if (lv) crispLine(row, y, w, lv, out); else out.set(al.subarray(0, w));
+    decLiveCrisp[y] = out.slice(0, w);   // ★★ b100 what CLEAN cleans
     const o0 = (y - ys) * w * 4;
     for (let x = 0; x < w; x++) { const v = out[x], o = o0 + (x << 2); img.data[o] = img.data[o + 1] = img.data[o + 2] = v; img.data[o + 3] = 255; }
   }
   decLiveCtx.putImageData(img, 0, ys);
+  let shown = img, shownY = ys;
+  /* ★★ b100 CLEAN: these rows and the BAND_MARGIN above them again, cleaned from the crisp rows round them — a row is final
+   *  once BAND_MARGIN rows below it have arrived (until then it is redone as they come). */
+  if (wefaxCleanOn()) {
+    const ca = Math.max(0, ys - BAND_MARGIN), cImg = decLiveCtx.createImageData(w, y1 - ca + 1);
+    cleanBand((j) => (j >= 0 && j <= last ? decLiveCrisp[j] : undefined), ca, y1, w, (y, line) => {
+      const o0 = (y - ca) * w * 4;
+      for (let x = 0; x < w; x++) { const o = o0 + (x << 2); cImg.data[o] = cImg.data[o + 1] = cImg.data[o + 2] = line[x]; cImg.data[o + 3] = 255; }
+    });
+    // ★ a row with no crisp line yet (a hole) stays as painted above: copy it across
+    for (let y = ca; y <= y1; y++) if (!decLiveCrisp[y]) { const o0 = (y - ca) * w * 4; cImg.data.set(decLiveCtx.getImageData(0, y, w, 1).data, o0); }
+    decLiveCtx.putImageData(cImg, 0, ca);
+    shown = cImg; shownY = ca;
+  }
   if (!decViewingPrev && !decDragging) {   // ★ mid-drag the visible canvas is ALIGN's slid preview — blitted on release
     const vis = $<HTMLCanvasElement>('decImage');
     if (vis.width !== decLiveCv.width || vis.height !== decLiveCv.height) blitToVisible(decLiveCv);
-    else vis.getContext('2d')?.putImageData(img, 0, ys);
+    else vis.getContext('2d')?.putImageData(shown, 0, shownY);
   }
 }
 function drawDecLine(y: number, w: number, px: Uint8Array, rgb: boolean) {
@@ -22238,13 +22267,14 @@ async function openGalleryItem(it: GalleryItem) {
   // ★ A chart or a picture is shown as itself; the browser fetches it (same origin, the same read auth).
   const img = $('galImg') as HTMLImageElement;
   galOutlineSetup(it, url);
+  const shownUrl = galCleanSetup(it, url);   // ★★ b100 WEFAX CLEAN: the clean copy when the switch is ON
   // ★★ beta98 the pass record (a METEOR pass's signal timeline + constellation snapshots), when the item names one
   passRecordSetup(it as { hl?: unknown }, (n) => fetch(galUrl(`/vibeserver/gallery/file/${encodeURIComponent(n)}`), { cache: 'no-store' }).then((r) => (r.ok ? r.text() : null)));
   galQualSetup(null, null);
   galCapSetup(it, url);   // ★★ beta98 the verdict, the details, the strip beside a picture, DOWNLOAD WITH STRIP
   if (/\.(png|jpg)$/i.test(it.f)) {   // ★ V12 balloons: SSDV pictures are JPEGs
     galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24
-    $('galText').hidden = true; img.hidden = false; img.src = url;
+    $('galText').hidden = true; img.hidden = false; img.src = shownUrl;
     galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
     return;
   }
@@ -22338,6 +22368,34 @@ function galOutlineHide() {
   ($('galOutline') as HTMLButtonElement).hidden = true;
   ($('galGeo') as unknown as SVGSVGElement).setAttribute('hidden', '');
   const why = $('galOutlineWhy'); why.hidden = true; why.textContent = '';
+}
+/** ★★ b100 the CLEAN keys (live and gallery) say the one switch's state. */
+function decCleanPaintKey() {
+  const on = wefaxCleanOn();
+  for (const id of ['decClean', 'galClean']) {
+    const b = document.getElementById(id); if (!b) continue;
+    b.textContent = id === 'decClean' ? (on ? 'CLEAN \u2713' : 'CLEAN') : cleanKeyLabel(on);
+    b.setAttribute('aria-pressed', String(on)); b.classList.toggle('on', on); b.title = CLEAN_KEY_TITLE;
+  }
+}
+/** ★★ b100 a WEFAX chart in the gallery: the CLEAN key, the picture and DOWNLOAD from the server's ?clean=1 copy when ON. */
+let galCleanUrl = '';
+function galCleanSetup(it: GalleryItem, url: string): string {
+  const isFax = it.k === 'wefax' && /\.png$/i.test(it.f);
+  $('galClean').hidden = !isFax;
+  galCleanUrl = isFax ? url : '';
+  if (!isFax) return url;
+  decCleanPaintKey();
+  const on = wefaxCleanOn();
+  ($('galDl') as HTMLAnchorElement).href = cleanUrl(url + (url.includes('?') ? '&' : '?') + 'download=1', on);
+  return cleanUrl(url, on);
+}
+function galCleanToggle() {
+  if (!galCleanUrl) return;
+  setWefaxCleanOn(!wefaxCleanOn()); decCleanPaintKey();
+  const on = wefaxCleanOn();
+  ($('galImg') as HTMLImageElement).src = cleanUrl(galCleanUrl, on);
+  ($('galDl') as HTMLAnchorElement).href = cleanUrl(galCleanUrl + (galCleanUrl.includes('?') ? '&' : '?') + 'download=1', on);
 }
 function galOutlineSetup(it: GalleryItem, url: string) {
   const seq = ++galOutlineSeq;
@@ -22452,7 +22510,8 @@ function initGalleryPanel() {
   galPanelInited = true;
   $('galClose').onclick = () => { if (galStandalone) closeGalleryViewer(); else $('galleryPanel').classList.remove('open'); };
   $('galBack').onclick = () => { galTrReset(); galleryBack(); };
-  $('galOutline').onclick = () => galOutlineToggle();   // ★ V12 METEOR LRPT's MAP OUTLINE switch
+  $('galOutline').onclick = () => galOutlineToggle();
+  $('galClean').onclick = () => galCleanToggle();   // ★★ b100 WEFAX CLEAN   // ★ V12 METEOR LRPT's MAP OUTLINE switch
   for (const b of Array.from($('galFilter').querySelectorAll('[data-kind]')) as HTMLButtonElement[]) {
     b.onclick = () => {
       galKind = b.dataset.kind || '';

@@ -1891,6 +1891,9 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 printf '\n\033[1m── METEOR map outline in the gallery (end to end, headless) ──\033[0m\n'
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-web-lrpt-outline.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b100 WEFAX CLEAN in the gallery: ?clean=1, the key only on a chart, OFF by default, remembered (vibe_wefax_clean.h)
+VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-web-wefax-clean.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ beta98 THE CONSTELLATION CARD end to end: a synthetic METEOR clip (test-constellation --write-clip, good Es/N0 12 dB and
 #    poor −3 dB) through the real server and the built page — four tight clusters vs a smear, the lights, ~4 frames a second,
 #    the card closed = the server stops, the gallery's pass record above a picture and above a no-picture report, 390 px.
