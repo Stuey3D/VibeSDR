@@ -369,6 +369,15 @@ try {
   ok(pills.meshtastic === '3 of 5' && pills.ais === '2 of 4' && pills.mesh === String(c.byKind.mesh), `"3 of 5" Meshtastic, "2 of 4" AIS; MeshCore (not trimmed) a plain count (${pills.meshtastic}, ${pills.ais}, ${pills.mesh})`);
   ok(await js(`/of 5 heard: a receiver held more/.test(document.querySelector('.trkCard2 [data-tgl="meshtastic"] .n').title) && /hold 2 more than they share/.test(document.querySelector('.trkCard2 [data-tgl="meshtastic"]').title)`),
      '…its tooltip says why (the count\'s title and the row\'s)');
+  // ★★ beta98 a receiver that LEFT a section OUT of its answer (over its cap, "dropped"): the row says so, with its reason
+  const dropRow = await js(`(() => { const one = DATA.get('xcover').radios.get(''); one.dropped = Object.assign({}, one.dropped, { mt: true }); render();
+    const r = document.querySelector('.trkCard2 [data-tgl="meshtastic"]'), n = r.querySelector('.n');
+    const res = { n: n.textContent, title: n.title, row: r.title, mesh: document.querySelector('.trkCard2 [data-tgl="mesh"] .n').textContent };
+    delete one.dropped.mt; render(); res.after = document.querySelector('.trkCard2 [data-tgl="meshtastic"] .n').textContent; return JSON.stringify(res); })()`);
+  const dj = JSON.parse(dropRow);
+  ok(/not sent: too large this time/.test(dj.n) && /not sent by one receiver this time: its answer was too large/.test(dj.title) && !/not sent/.test(dj.mesh),
+     `a dropped section's row: "${dj.n}" + its reason in the tooltip; other rows untouched`);
+  ok(!/not sent/.test(dj.after), `…gone again once the receiver sends it (${dj.after})`);
   const stl = await js(`document.querySelector('.trkCard2[data-card="list"] .facts').textContent`);
   ok(/\b4 aircraft \(all sources combined\)/.test(stl) && new RegExp(`\\b${P(pills.ais) + P(pills.dsc)} ships \\(AIS \\+ DSC combined\\)`).test(stl) && !/\d DSC\b/.test(stl),
      `the LIST's facts give COMBINED totals, the chips their breakdown (${stl.slice(0, 120)}…)`);

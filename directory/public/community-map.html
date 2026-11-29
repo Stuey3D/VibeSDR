@@ -861,8 +861,12 @@ function drawLayers(now) {
   const c = CM.modeCounts(ITEMS, { maxAge: F.maxAge, server: F.server, nav: F.nav, off: F.off }, now);
   window.__cmCounts = c;
   // ★★ beta98 HONEST TOTALS: what the receivers held but did not send (each trims to its cap) — "300 of 412", never silent
-  const cut = CM.trimmed([...DATA.entries()].filter(([sid]) => !F.server || sid === F.server).flatMap(([, d]) => [...d.radios.values()]));
+  const tg = [...DATA.entries()].filter(([sid]) => !F.server || sid === F.server).flatMap(([, d]) => [...d.radios.values()]);
+  const cut = CM.trimmed(tg);
   window.__cmTrimmed = cut;
+  // ★★ beta98 a section a receiver LEFT OUT of its answer (too large this time): its row says so, never a silent empty layer
+  const gone = CM.droppedModes(tg);
+  window.__cmDropped = gone;
   const layers = [], shown = {};
   for (const g of CM.GROUPS) {
     const ms = PRESENT.filter((id) => CM.MODE[id].group === g.id);
@@ -874,9 +878,11 @@ function drawLayers(now) {
       // ★ the aircraft section ('a') is every aviation mode at once: its cut is said in the words, never as one mode's "of"
       const own = m.sec === 'a' ? 0 : cut[id] || 0, miss = m.sec === 'a' ? cut.aircraft || 0 : own;
       const n = c.by[id] || 0;
+      const lost = gone[m.sec === 'a' ? 'aircraft' : id] || 0;
       layers.push(Object.assign({ id, label: m.label, n, colour: m.colour, glyph: GLYPH[id] || 'dot',
-        words: CM.modeTip(m) + (miss ? ` — the receivers hold ${miss.toLocaleString('en-GB')} more${m.sec === 'a' ? ' aircraft' : ''} than they share at once (each sends up to its limit)` : '') },
-        own ? { of: n + own } : {}));
+        words: CM.modeTip(m) + (miss ? ` — the receivers hold ${miss.toLocaleString('en-GB')} more${m.sec === 'a' ? ' aircraft' : ''} than they share at once (each sends up to its limit)` : '')
+          + (lost ? ` — not sent by ${lost === 1 ? 'one receiver' : lost + ' receivers'} this time: its answer was too large (it is asked again each minute)` : '') },
+        own ? { of: n + own } : {}, lost ? { note: 'not sent: too large this time' } : {}));
       shown[id] = !F.off.has(id) && F.groups.has(g.id);
     }
     // ★ SEA AREAS: the chart, not something heard — its own switch in MARITIME (on by default), as on the server's map

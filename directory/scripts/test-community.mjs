@@ -341,6 +341,13 @@ console.log('== 4. furthest by fix source, units');
   ok(one.tot.zz === undefined && one.tot.mt === undefined, 'a total for a section not held, or not a number, is ignored');
   const nwOne = CM.applyAnswer({ sections: {} }, { v: 2, on: true, now, nw: { now, warnings: [{}, {}] }, nx: [[1], [2], [3]], tot: { nw: 5, nx: 3 } }, ['navtex']);
   ok(CM.trimmed([nwOne]).navtex === 3, 'NAVTEX warnings counted from their list (2 sent of 5), messages in full');
+  // ★★ beta98 a section LEFT OUT over the server's cap ("dropped"): remembered per target until an answer for it comes back
+  const dr = CM.applyAnswer({ sections: {} }, { v: 2, on: true, now, layers: ['adsb'], a: [], dropped: ['mt', 'nm', '<x>', 7] }, ['adsb', 'meshtastic', 'navtex']);
+  ok(dr.dropped.mt && dr.dropped.nm && Object.keys(dr.dropped).length === 2 && !('dropped' in dr.sections), `dropped kept (mt, nm), junk ignored, never a section (${JSON.stringify(dr.dropped)})`);
+  const dm = CM.droppedModes([dr, CM.applyAnswer({ sections: {} }, { v: 2, on: true, now, dropped: ['mt'] }, ['meshtastic'])]);
+  ok(dm.meshtastic === 2 && dm.navtex === 1 && !dm.mesh, `per mode, how many receivers left it out (${JSON.stringify(dm)})`);
+  CM.applyAnswer(dr, { v: 2, on: true, now, mt: [] }, ['meshtastic']);
+  ok(!dr.dropped.mt && dr.dropped.nm, 'an answer that carries Meshtastic again clears its flag (NAVTEX\'s stays)');
   // ★ the page never cuts below the server's caps (vibe_community.h: m / mt 1000, s 500, a 600, d 150, b 300, o / p 400 / 600, z 64)
   const many = (n, f) => Array.from({ length: n }, (_, i) => f(i));
   const big = CM.itemsOf({ on: true, now, mt: many(1000, (i) => ['!' + i, 'N' + i, 'repeater', 50 + i / 1e3, 1, now, 1, 0, 0]), m: many(1000, (i) => ['k' + i, 'N' + i, 'repeater', 50 + i / 1e3, 2, now, 1, 0]),

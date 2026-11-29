@@ -434,15 +434,26 @@
   const NOT_SECTIONS = ['v', 'on', 'now', 'layers', 'dropped', 'tot'];
   /** `one` (a target's {sections, tot}) ← the answer `j` to a request for `layers`. */
   function applyAnswer(one, j, layers) {
-    one.sections = one.sections || {}; one.tot = one.tot || {};
-    for (const k of sectionsOf(layers)) { delete one.sections[k]; delete one.tot[k]; }   // ★ what was asked and is absent is now empty
+    one.sections = one.sections || {}; one.tot = one.tot || {}; one.dropped = one.dropped || {};
+    for (const k of sectionsOf(layers)) { delete one.sections[k]; delete one.tot[k]; delete one.dropped[k]; }   // ★ what was asked and is absent is now empty
+    // ★★ beta98 a section the server LEFT OUT (over its 640 KB cap — "dropped"): remembered, so its layer says so
+    for (const k of Array.isArray(j.dropped) ? j.dropped.slice(0, 32) : []) if (typeof k === 'string' && /^[a-z]{1,3}$/.test(k)) one.dropped[k] = true;
     for (const k of Object.keys(j)) if (!NOT_SECTIONS.includes(k)) one.sections[k] = j[k];
     const tot = j.tot && typeof j.tot === 'object' ? j.tot : {};
     for (const k of Object.keys(tot)) { const n = num(tot[k]); if (n !== null && n >= 0 && k in one.sections) one.tot[k] = Math.min(1e7, Math.round(n)); }
     return one;
   }
   /** Which mode a section's total speaks for (the aircraft section is every aviation mode at once: 'aircraft'). */
-  const TOT_MODE = { a: 'aircraft', s: 'ais', d: 'dsc', b: 'ndb', o: 'vor', z: 'sondes', p: 'aprs', m: 'mesh', mt: 'meshtastic', nw: 'navtex', nx: 'navtex' };
+  const TOT_MODE = { a: 'aircraft', s: 'ais', d: 'dsc', b: 'ndb', o: 'vor', z: 'sondes', p: 'aprs', m: 'mesh', mt: 'meshtastic', nw: 'navtex', nx: 'navtex', ns: 'navtex', nm: 'navtex' };
+  /** ★★ beta98 How many receivers left each mode's section out of their last answer ('aircraft' for the aviation section). */
+  function droppedModes(targets) {
+    const out = {};
+    for (const one of targets) {
+      const seen = new Set();
+      for (const k of Object.keys((one && one.dropped) || {})) { const m = TOT_MODE[k]; if (m && !seen.has(m)) { seen.add(m); out[m] = (out[m] || 0) + 1; } }
+    }
+    return out;
+  }
   /** The rows the servers HELD but did not send, per mode ('aircraft' for the aviation section): Σ over every target of
    *  max(0, total − rows sent). `targets` = [{sections, tot}]. Only what was cut — 0 / absent means nothing was. */
   function trimmed(targets) {
@@ -746,7 +757,7 @@
 
   const api = { GROUPS, MODES, MODE, AGES, ADSB_STALE_SEC, FAST_SEC, SLOW_SEC, RETRY_SEC, RETRY_MAX_SEC, LIST_SEC, FETCH_TIMEOUT_MS, CONCURRENT,
                 itemsOf, merge, mergeRadios, fixSrcOf, fixJoin, nearestRx, furthest, distWords, modeCounts, primaryMode, shipsCombined, serverLayers, targets, askFor, textSource, filter, modesPresent, navtexFacets, perServer, listenUrl, dataBase, dataUrl, textUrl, stateOf,
-                dueLayers, noteResult, sectionsOf, applyAnswer, trimmed, TOT_MODE, ago, fade, esc, modeTip, ADDRESS_OK, SEA, seaSeverity, seaForecasts, seaShown, seaAttribution,
+                dueLayers, noteResult, sectionsOf, applyAnswer, trimmed, droppedModes, TOT_MODE, ago, fade, esc, modeTip, ADDRESS_OK, SEA, seaSeverity, seaForecasts, seaShown, seaAttribution,
                 ROUTE, SERVER_AC_SEC, TRAIL_FETCH_MAX, TRAIL_CACHE_SEC, TRACK_MAX, TRACK_KEEP_SEC, TRACK_GAP_SEC, TRACK_AIRCRAFT_MAX,
                 callsignOf, parseAdsbdb, serverRoute, routeJudge, routeLine, airportWords, gcNm, trackNote, trackLines, parseTrail, trailUrls, aircraftTableUrl, tableRow };
   root.CommunityMap = api;
