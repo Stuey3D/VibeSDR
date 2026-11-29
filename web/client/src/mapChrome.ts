@@ -2374,7 +2374,7 @@ export class TrackView {
   }
   private tglSig = '';
   /** ★★ V12 2026-11-02 the layer toggles, redrawn (only when they changed — a poll must not steal a focused button). */
-  setToggles(toggles: Array<{ id: string; label: string; words: string; group?: string; live?: boolean; n?: number; nPos?: number; colour?: string; others?: string[]; nMine?: number; glyph?: LayerGlyph; of?: number }>, toggled: Record<string, boolean>) {
+  setToggles(toggles: Array<{ id: string; label: string; words: string; group?: string; live?: boolean; n?: number; nPos?: number; colour?: string; others?: string[]; nMine?: number; glyph?: LayerGlyph; of?: number; note?: string }>, toggled: Record<string, boolean>) {
     const host = this.root.querySelector('.tgl') as HTMLElement;
     // ★★★ beta96 SHOW (Stuart 11-26): the counts change every second — written in place (below), never a redraw, so a poll
     //   cannot steal a focused chip
@@ -2393,9 +2393,12 @@ export class TrackView {
         /* ★★ beta98 HONEST TOTALS (the community map): `of` = what the sources HOLD where they sent fewer (a server trims to its
          *  cap) — "300 of 412", never a silent cut */
         const ofT = x.n != null && x.of != null && x.of > x.n;
-        const t = x.n != null ? (ofT ? `${x.n} of ${x.of}` : sp ? String(Math.max(0, x.n - (x.nMine ?? 0))) : layerCountText(x.n, x.nPos)) : '';
+        const t0 = x.n != null ? (ofT ? `${x.n} of ${x.of}` : sp ? String(Math.max(0, x.n - (x.nMine ?? 0))) : layerCountText(x.n, x.nPos)) : '';
+        // ★★ beta98 a note (the community map: "not sent: too large this time") — after the count, or alone when nothing is drawn
+        const t = x.note ? (x.n ? `${t0} \u00b7 ${x.note}` : x.note) : t0;
         if (n && n.textContent !== t) n.textContent = t;
-        if (n && ofT) n.title = `${x.n} on the map of ${x.of} heard: a receiver held more than it shares at once (each sends up to its limit, fixed stations first)`;
+        if (n && x.note) n.title = x.words;
+        else if (n && ofT) n.title = `${x.n} on the map of ${x.of} heard: a receiver held more than it shares at once (each sends up to its limit, fixed stations first)`;
         else if (n && x.n != null && x.nPos != null && x.nPos !== x.n) n.title = `${x.nPos} of ${x.n} with a position — on the map`; else if (n) n.removeAttribute('title');
         if (nm) { const tm = sp ? String(x.nMine) : ''; if (nm.textContent !== tm) nm.textContent = tm; }
       }
