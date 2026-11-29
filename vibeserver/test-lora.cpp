@@ -11,6 +11,7 @@
 //   · pure noise decodes nothing; a CPU row (the default set, everything)
 //   test-lora --write-clip <out.u8> <centre Hz> <rate>   writes a synthetic 868 MHz clip for the server test
 // Build: g++ -std=c++17 -O2 -I android/app/src/main/cpp -o test-lora vibeserver/test-lora.cpp -lpthread
+#include <atomic>
 #include "vibe_ism_service.h"
 #include <chrono>
 #include <thread>
@@ -162,7 +163,39 @@ static std::vector<cf> render(const std::vector<Tx>& txs, double fs, double cent
     return x;
 }
 
+/* ★★★ beta98-2 A RESTART IS NOT AN OFF, AND THE REPORT'S VIEW IS LOCKED (found by the b98-2-landing-map agent): a change of
+ *  found-on-air channels restarts the engine; the report read chosen_ unlocked while start() rebuilt it on another thread,
+ *  and said no `lora` at all for the restart's length. A reader hammers every report accessor while the engine restarts
+ *  30 times: the set is never empty, shown() never false; stop() then withdraws it. Build with -fsanitize=thread too. */
+static void raceTest() {
+    std::printf("── beta98-2: the report's view of the engine through 30 restarts (shown, spans, names, counts, dropped) ──\n");
+    Engine e;
+    std::vector<FoundCh> found;
+    const size_t n0 = e.start("868", 868.8e6, 2.4e6, INFINITY, 0.45, vibeism::Region::Unknown, &found, 0);
+    ok(n0 > 0 && e.shown() && !e.channelSpans().empty(), "started: " + std::to_string(n0) + " channels, shown");
+    std::atomic<bool> go{true};
+    std::atomic<long> reads{0}, gaps{0}, mism{0};
+    std::thread rd([&] {
+        while (go.load()) {
+            const auto sp = e.channelSpans(); const auto nm = e.channelNames();
+            uint64_t a, b, c; e.counts(a, b, c); (void)e.dropped(); (void)e.detectors(); (void)e.planSize(); (void)e.foundRun();
+            if (!e.shown() || sp.empty()) ++gaps;
+            if (sp.size() != nm.size()) ++mism;
+            for (const auto& x : sp) if (!x.net || !(x.hz > 860e6)) ++mism;
+            ++reads;
+        }
+    });
+    for (int i = 0; i < 30; ++i) e.start("868", 868.8e6, 2.4e6, i % 2 ? INFINITY : 0.0, 0.45, vibeism::Region::Unknown, &found, 0);
+    go = false; rd.join();
+    ok(gaps.load() == 0, "through 30 restarts the report never saw LoRa off or an empty channel set (" + std::to_string(reads.load()) + " reads, "
+       + std::to_string(gaps.load()) + " gaps)");
+    ok(mism.load() == 0, "…and every read was one whole set (names and spans agree, each span a real 868 channel)");
+    e.stop();
+    ok(!e.shown() && e.channelSpans().empty() && e.channelNames().empty(), "stop(): the set is withdrawn (the report says no LoRa)");
+}
+
 int main(int argc, char** argv) {
+    if (argc >= 2 && std::string(argv[1]) == "--race") { raceTest(); std::printf("%s\n", fails ? "FAILED" : "all passed"); return fails ? 1 : 0; }
     if (argc >= 5 && std::string(argv[1]) == "--write-clip") {
         const double centre = std::atof(argv[3]), rate = std::atof(argv[4]);
         std::mt19937 rng(11);
@@ -696,6 +729,7 @@ int main(int argc, char** argv) {
         std::printf("    CPU the found-on-air search: %.2f %% of one core at 2.4 MS/s\n", 100 * cpu / secs);
     }
 
+    raceTest();
     std::printf("%s\n", fails ? "FAILED" : "all passed");
     return fails ? 1 : 0;
 }

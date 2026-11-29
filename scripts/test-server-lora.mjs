@@ -59,6 +59,17 @@ try {
   ok(await until(() => !!last && last.band === '868', 5000), `on the 868 band: ${last && last.bandName}`);
   ok(await until(() => !!last && !!last.lora, 5000), `the report carries a lora block: ${JSON.stringify(last && last.lora)}`);
   ok(last.lora && last.lora.chans >= 5 && last.lora.dets >= 20, `channels and detectors running (${last.lora && last.lora.chans} / ${last.lora && last.lora.dets})`);
+  // ★★★ beta98-2 A TUNE TO WHERE ISM ALREADY IS (an older page / a client that tunes on arrival): nothing moves — still the
+  //     band (not an exact frequency), LoRa still running with its channels
+  {
+    const at = last.centre;
+    ws.send(JSON.stringify({ type: 'tune', frequency: at }));
+    await sleep(2500);
+    ok(last.band === '868' && !last.custom && last.lora && Array.isArray(last.lora.chs) && last.lora.chs.length >= 5,
+       `a tune to the dial (${at}) is a no-op: still the 868 band, custom ${last.custom}, ${last.lora && last.lora.chs ? last.lora.chs.length : 0} LoRa channels`);
+    const lg = fs.readFileSync(path.join(dir, 'server.log'), 'utf8');
+    ok(/a tune to 868\.600 MHz is where ISM already is/.test(lg) && !/an exact frequency\)/.test(lg), 'the log says so, and no "(an exact frequency)" band change was made');
+  }
   const row = (f) => last && last.devices.find(f);
   const base = () => row((d) => d.kind === 'meshtastic' && d.node === '!1a2b3c4d');
   ok(await until(() => { const b = base(); return b && b.long === 'Northampton Base' && b.lat !== undefined; }, 40000),
@@ -91,6 +102,23 @@ try {
   ok(leak === 0, `no LoRaWAN payload byte on the wire, in any form (${leak})`);
   ws.send(JSON.stringify({ type: 'ism', on: 0 }));
   ok(await until(() => off, 5000), 'ism_off arrives');
+  // ★★★ beta98-2 (Stuart 11-29, the Pi 500: "all 358 meshcore nodes just disappeared"): leaving ISM and ENTERING it again —
+  //     what a listener arriving at a background-ISM radio does (pause → landing → their ISM) — keeps every node. The FIRST
+  //     report after the entry already holds them (none of them heard again yet: `seen` counts on from before).
+  const before = last.devices.filter((d) => d.kind === 'meshtastic' || d.kind === 'meshcore').map((d) => d.node || d.long).sort();
+  await sleep(3000);
+  last = null;
+  ws.send(JSON.stringify({ type: 'ism', on: 1, band: '433' }));
+  ok(await until(() => !!last && last.band === '433', 5000), 'entered again — on 433 (the Pi 500\'s 10:34:17)');
+  const first = last;
+  const mesh = (r) => r.devices.filter((d) => d.kind === 'meshtastic' || d.kind === 'meshcore');
+  ok(mesh(first).length === before.length && mesh(first).every((d) => d.seen >= 3), `the first report on entry holds all ${before.length} mesh nodes, not heard again (seen ${mesh(first).map((d) => d.seen).join(',')})`);
+  ok(first.meshKeep === 604800 && first.meshRecent === 86400 && first.meshCap >= 2500, `the report says the 7-day keep, the 24 h line and the RAM ceiling (${first.meshCap})`);
+  last = null;
+  ws.send(JSON.stringify({ type: 'ism', on: 1, band: '868' }));
+  ok(await until(() => !!last && last.band === '868', 5000), 'a band change back to 868 (the Pi 500\'s 10:34:29)');
+  ok(mesh(last).map((d) => d.node || d.long).sort().join('|') === before.join('|'), 'every mesh node is still there');
+  ws.send(JSON.stringify({ type: 'ism', on: 0 }));
   ws.close();
 } finally {
   srv.kill('SIGTERM'); rtl.kill('SIGTERM');

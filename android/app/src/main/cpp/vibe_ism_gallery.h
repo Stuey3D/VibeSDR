@@ -218,7 +218,11 @@ public:
      *  reaches the log the first time it is heard in the day, when its reading or status changes (the line without
      *  signal and interval — Heard::core), or once per this many seconds otherwise. */
     static constexpr int64_t  kMeterEverySec = 15 * 60;
-    static constexpr size_t   kMaxNodes      = 500;            // ★ the "stations received" card's table (the least recently heard go)
+    static constexpr size_t   kCardReadCap   = 2u << 20;       // ★ beta98-2 a card read for the seed (5000 rows ≈ 800 KB)
+    static constexpr int      kSeedDays      = 7;              // ★ beta98-2 the mesh keep (vibelora::MeshTable::kMeshKeepSec)
+    /** ★★★ beta98-2 was 500 (Stuart 11-29: "any limits like that on any map need to be removed"): a day's card holds
+     *  5000 nodes (~300 B each in RAM, ≤ 1.5 MB; ~160 B a line on disk, ≤ 800 KB) — past it, "Not listed: N" says so. */
+    static constexpr size_t   kMaxNodes      = 5000;            // ★ the "stations received" card's table (the least recently heard go)
 
     struct Options {
         std::string bandId;        ///< "433"
@@ -307,6 +311,66 @@ public:
         std::shared_ptr<meshgal::HourLog> mesh;
         { std::lock_guard<std::mutex> lk(m_); if (done_) return; mesh = o_.mesh; }
         if (mesh) mesh->add(x, o_.origin, o_.profile);
+    }
+    /** ★★★ beta98-2 THE LIVE NODE LIST'S SEED (Service::start — Stuart 11-29: "there were 358 nodes picked up over the
+     *  last 2 days all gone"): this band's nodes from TODAY's card (already read back: nodes_, "A RESTART") and each of
+     *  the kSeedDays before it (found by its slot, read, let go — never written), merged per node (last heard the latest, its fields
+     *  the newest; first heard the earliest; times heard summed), last heard at or after `sinceUtc`, newest first, at most
+     *  `cap`. Bounded: one card read at a time (≤ kCardReadCap), the merge never above twice `cap`. */
+    /** ★★★ beta98-2 one card's nodes (tests and tools: how many a seed would bring back from a real card). */
+    static std::map<std::string, NodeRow> cardNodes(const std::string& body, int64_t day) {
+        std::map<std::string, NodeRow> m; parseNodes(body, day, "live", m); return m;
+    }
+    std::vector<vibeism::NodeSeed> recentNodes(int64_t sinceUtc, size_t cap) override {
+        std::map<std::string, NodeRow> all;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            if (done_) return {};
+            for (const auto& kv : nodes_) if (kv.second.last >= sinceUtc) all.insert(kv);
+            // ★ the days before today, newest first, while a card could still hold a node inside the keep (7 days)
+            for (int64_t yday = day_ - 1; yday >= day_ - kSeedDays && (yday + 1) * 86400 > sinceUtc; --yday) {
+                gallery::Meta m = meta("ismnodes-" + o_.bandId + "-" + date(yday), o_.origin);
+                m.utc = yday * 86400;
+                const std::string name = store_.adoptSlot(m, /*anyOrigin=*/true);
+                if (name.empty()) continue;
+                std::string body;
+                const bool got = store_.readItem(name, body, kCardReadCap);
+                store_.close(name);
+                if (!got) continue;
+                std::map<std::string, NodeRow> y;
+                parseNodes(body, yday, o_.origin, y);
+                body.clear(); body.shrink_to_fit();
+                for (auto& kv : y) {
+                    if (kv.second.last < sinceUtc) continue;
+                    auto it = all.find(kv.first);
+                    if (it == all.end()) { all.insert(std::move(kv)); continue; }
+                    NodeRow& t = it->second;   // ★ the newer day's fields win; an older day adds its first heard and its count
+                    t.first = std::min(t.first, kv.second.first);
+                    t.count += kv.second.count;
+                }
+                // ★ bounded while it reads (256 MB boards): never more than twice the ceiling held at once
+                if (all.size() > 2 * cap) {
+                    std::vector<std::pair<int64_t, std::string>> by; by.reserve(all.size());
+                    for (const auto& kv : all) by.push_back({kv.second.last, kv.first});
+                    std::sort(by.begin(), by.end(), [](const auto& x, const auto& y2) { return x.first > y2.first; });
+                    for (size_t i = cap; i < by.size(); ++i) all.erase(by[i].second);
+                }
+            }
+        }
+        std::vector<const NodeRow*> v; v.reserve(all.size());
+        for (const auto& kv : all) if (!kv.second.node.empty()) v.push_back(&kv.second);
+        std::sort(v.begin(), v.end(), [](const NodeRow* a, const NodeRow* b) { return a->last > b->last; });
+        if (v.size() > cap) v.resize(cap);
+        std::vector<vibeism::NodeSeed> out; out.reserve(v.size());
+        for (const NodeRow* n : v) {
+            vibeism::NodeSeed x;
+            x.fix.net = n->net; x.fix.type = n->type; x.fix.name = n->name; x.fix.node = n->node;
+            x.fix.lat = n->lat; x.fix.lon = n->lon; x.fix.approx = n->approx; x.fix.hops = n->hops; x.fix.snr = n->snr;
+            x.fix.freqHz = n->freqHz; x.fix.relays = n->relays; x.fix.prec = n->prec;
+            x.first = n->first; x.last = n->last; x.count = n->count;
+            out.push_back(std::move(x));
+        }
+        return out;
     }
     void tick() override {
         if (o_.mesh) o_.mesh->tick();
@@ -689,12 +753,18 @@ private:
     }
     /** ★ The card is its own record (the summary's rule): a damaged row costs that row, never the process. */
     void restoreNodes(const std::string& body) {
+        parseNodes(body, day_, o_.origin, nodes_);
+        if (const size_t np = body.find("Not listed:"); np != std::string::npos) { unsigned long long d = 0; if (std::sscanf(body.c_str() + np, "Not listed: %llu", &d) == 1) nodesDropped_ = d; }
+    }
+    /** ★★★ beta98-2 one day card's table (and its Routes / Position precision sections) into `out`, keyed as nodes_ is.
+     *  `day` = the card's UTC day (its rows say only the time). At most kMaxNodes rows — the card never holds more. */
+    static void parseNodes(const std::string& body, int64_t day, const std::string& defOrigin, std::map<std::string, NodeRow>& out) {
         const size_t at = body.find("Each node, most recent first");
         if (at == std::string::npos) return;
         auto hms = [&](const std::string& s, int64_t& out) {
             int h, m, sec;
             if (s.size() != 8 || std::sscanf(s.c_str(), "%2d:%2d:%2d", &h, &m, &sec) != 3) return false;
-            out = day_ * 86400 + h * 3600 + m * 60 + sec;
+            out = day * 86400 + h * 3600 + m * 60 + sec;
             return true;
         };
         const std::string dot = kDot;
@@ -710,7 +780,7 @@ private:
             if (!hms(f[0], n.last) || !hms(f[1], n.first)) continue;
             n.count = std::strtoull(f[2].c_str(), nullptr, 10);
             if (!n.count) continue;
-            n.origin = f[3] == "background" || f[3] == "live" || f[3] == "both" ? f[3] : o_.origin;
+            n.origin = f[3] == "background" || f[3] == "live" || f[3] == "both" ? f[3] : defOrigin;
             n.net = netFromWord(f[4]); n.type = typeFromWord(f[5]);
             if (n.net.empty() || n.type.empty()) continue;
             n.name = f[6]; n.node = f[7] == "-" ? std::string() : f[7];
@@ -721,7 +791,8 @@ private:
             }
             n.hops = f[9] == "-" ? -1 : std::atoi(f[9].c_str());
             n.snr = float(std::atof(f[10].c_str())); n.freqHz = std::atof(f[11].c_str()) * 1e6;
-            nodes_[n.net + "|" + (n.node.empty() ? n.name : n.node)] = n;
+            if (out.size() >= kMaxNodes) break;
+            out[n.net + "|" + (n.node.empty() ? n.name : n.node)] = n;
         }
         // ★ beta96 the routes section (after the table): "<id> · a3 9f 1c"
         if (const size_t rp = body.find("\nRoutes heard ("); rp != std::string::npos) {
@@ -732,8 +803,8 @@ private:
                 q = e;
                 const size_t d = row.find(dot);
                 if (d == std::string::npos) continue;
-                auto it = nodes_.find("meshcore|" + row.substr(0, d));
-                if (it != nodes_.end()) it->second.relays = relaysSafe(row.substr(d + dot.size()));
+                auto it = out.find("meshcore|" + row.substr(0, d));
+                if (it != out.end()) it->second.relays = relaysSafe(row.substr(d + dot.size()));
             }
         }
         // ★ beta98 the precision section: "<id> · 13"
@@ -746,11 +817,10 @@ private:
                 const size_t d = row.find(dot);
                 if (d == std::string::npos) continue;
                 const int bits = std::atoi(row.c_str() + d + dot.size());
-                auto it = nodes_.find("meshtastic|" + row.substr(0, d));
-                if (it != nodes_.end() && bits > 0 && bits < 32) it->second.prec = bits;
+                auto it = out.find("meshtastic|" + row.substr(0, d));
+                if (it != out.end() && bits > 0 && bits < 32) it->second.prec = bits;
             }
         }
-        if (const size_t np = body.find("Not listed:"); np != std::string::npos) { unsigned long long d = 0; if (std::sscanf(body.c_str() + np, "Not listed: %llu", &d) == 1) nodesDropped_ = d; }
     }
     void writeNodes(int64_t t) {
         nodesWrite_ = t; nodesDirty_ = false;

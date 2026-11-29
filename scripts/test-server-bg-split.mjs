@@ -12,6 +12,8 @@
 //   5. the RATE GATE: bg ACARS + VDL2 at 2.4 MS/s cannot run — said why, the radio idles; the FM landing is untouched.
 //   6. SINGLE MODE overrides both: singleMode vdl2 over bg AIS + landing FM → VDL2, never AIS, a listener joins VDL2.
 //   7. manual (no bgMode, no keep words): nothing whole-radio enters.
+//   8, 9. ★★★ beta98-2 background ISM and the mesh nodes (VIBE_LORA_CLIP): joined when the landing is ISM; re-entry and a
+//      Setup-save restart keep every node (see the cases).
 // ★ SILENT: no audio socket is opened.
 //   usage: VIBESERVER_BIN=vibeserver/build/vibeserver node --max-old-space-size=512 scripts/test-server-bg-split.mjs
 import net from 'node:net';
@@ -71,9 +73,10 @@ function ws(port, pathq) {
 const parsed = (st, type) => st.txt.filter((x) => x.s.includes(`"type":"${type}"`)).map((x) => { try { return { t: x.t, ...JSON.parse(x.s) }; } catch { return { t: x.t }; } });
 const centreOf = (c) => c.center_freq ?? c.centerFreq ?? 0;
 
-async function server(radio, tag, rate = 2400000, extraEnv = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `vs-bgsplit-${tag}-`));
-  for (const d of ['data', 'run']) fs.mkdirSync(path.join(dir, d));
+async function server(radio, tag, rate = 2400000, extraEnv = {}, o = {}) {
+  // ★ beta98-2 o.dir: the same server directory again (a restart — its gallery kept); o.rtlArgs: e.g. ['--ism868', clip]
+  const dir = o.dir || fs.mkdtempSync(path.join(os.tmpdir(), `vs-bgsplit-${tag}-`));
+  for (const d of ['data', 'run']) fs.mkdirSync(path.join(dir, d), { recursive: true });
   const rtlPort = await freePort(), port = await freePort(), front = await freePort();
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     configured: true, fullMode: true, sharing: 'local', port: front,
@@ -81,11 +84,11 @@ async function server(radio, tag, rate = 2400000, extraEnv = {}) {
                landingFreq: LAND, users: 1, ...radio }],
   }));
   const rtl = spawn(process.execPath, [path.join(root, 'vibeserver/fake-rtl-tcp.mjs'), '--port', String(rtlPort),
-                                       '--rate', String(rate)], { stdio: 'ignore' });
+                                       '--rate', String(rate), ...(o.rtlArgs || [])], { stdio: 'ignore' });
   await sleep(800);
   const env = { ...process.env, VIBESERVER_CONFIG: path.join(dir, 'config.json'), VIBESERVER_DATA_DIR: path.join(dir, 'data'),
                 VIBESERVER_RUNTIME_DIR: path.join(dir, 'run'), ...extraEnv };
-  const log = fs.openSync(path.join(dir, 'server.log'), 'w');
+  const log = fs.openSync(path.join(dir, 'server.log'), o.dir ? 'a' : 'w');
   const srv = spawn('nice', ['-n', '19', BIN, '--tcp', `127.0.0.1:${rtlPort}`, '--port', String(port), '--rate', String(rate),
                              '--idle-grace', '0', '--admin-pass', 'bg-split-test'], { env, stdio: ['ignore', log, log] });
   for (let i = 0; i < 100; i++) {
@@ -94,7 +97,8 @@ async function server(radio, tag, rate = 2400000, extraEnv = {}) {
     await sleep(100);
   }
   return { port, dir, log: () => { try { return fs.readFileSync(path.join(dir, 'server.log'), 'utf8'); } catch { return ''; } },
-           stop: () => { srv.kill('SIGTERM'); rtl.kill('SIGTERM'); } };
+           stop: () => { srv.kill('SIGTERM'); rtl.kill('SIGTERM'); },
+           gone: () => new Promise((r) => { if (srv.exitCode !== null) return r(); srv.once('exit', () => r()); setTimeout(r, 15000); }) };
 }
 const spectrum = (port, sid) => ws(port, `/ws/user-spectrum?user_session_id=${sid}&mode=binary8&bins=256&proto=1`);
 const waitFor = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { if (fn()) return true; await sleep(100); } return fn(); };
@@ -105,6 +109,8 @@ const quiet = (st, type, fromT) => parsed(st, type).filter((m) => m.t >= fromT).
 const lastCfg = (st) => { const c = parsed(st, 'config'); return c[c.length - 1] || {}; };
 const vfoOf = (c) => c.vfo ?? c.frequency ?? 0;
 
+const ISM_ONLY = process.env.BGSPLIT_ISM_ONLY === '1';   // ★ beta98-2 run cases 8 and 9 alone
+if (!ISM_ONLY) {
 // ── 1. bg AIS + landing FM ──────────────────────────────────────────────────────────────────────────────────────────
 console.log('\nBackground AIS, landing 96.1 MHz WFM (Listen-Amateur\'s case)');
 {
@@ -228,6 +234,76 @@ console.log('\nManual background decoding (no bgMode, no keep words)');
     await sleep(4000);
     ok(!/\[(AIS|ADS-B|AVDATA|ISM|VORMAP)\] mode ON/.test(S.log()) && !/keep running[: ]/.test(S.log().replace(/keep running either way/g, '')), 'no whole-radio mode enters with nobody here');
   } finally { S.stop(); }
+}
+
+}   // ISM_ONLY
+// ── 8 + 9. ★★★ beta98-2 BACKGROUND ISM AND THE MESH NODES (Stuart 11-29, the Pi 500: "all 358 meshcore nodes just
+//     disappeared … they were there when i entered and then they disappeared") ────────────────────────────────────────────
+//   8. bg ISM 868 + land on the Amateur map in ISM 868: the listener JOINS the warm run — no pause, no OFF, the nodes there.
+//   9. bg ISM 868 + the plain landing (the Pi 500 at 10:34): the arrival pauses ISM (the 11-26 rule), the client enters
+//      ISM again → its FIRST report holds every node (the table is no longer wiped on entry). Then THE SETUP SAVE: the
+//      owner sets the landing to the Amateur map in ISM 868 and the radio restarts (10:53-10:54) — on a radio that now
+//      hears NOTHING (noise only), the first report still holds the positioned nodes: seeded from the gallery's day card.
+const LORA_CLIP = process.env.VIBE_LORA_CLIP || '';
+const meshOf = (r) => (r.devices || []).filter((d) => d.kind === 'meshcore' || d.kind === 'meshtastic');
+if (!LORA_CLIP || !fs.existsSync(LORA_CLIP)) console.log('\n(8, 9 not run — set VIBE_LORA_CLIP: test-lora --write-clip clip.u8 868800000 2400000)');
+else {
+  console.log('\nBackground ISM 868 + land on the Amateur map in ISM 868 (joined, never paused)');
+  {
+    const S = await server({ bgMode: 'ism:868', landingMap: 'amateur', landingModes: 'ism:868' }, 'ismsame', 2400000, {}, { rtlArgs: ['--ism868', LORA_CLIP] });
+    try {
+      await waitFor(() => /\[ISM\] mode ON 868/.test(S.log()), 8000);
+      await sleep(45000);   // ★ the clip's nodes heard by the background run, with nobody here
+      const A = spectrum(S.port, crypto.randomUUID());
+      await waitFor(() => parsed(A, 'ism').length > 0, 6000);
+      const first = parsed(A, 'ism')[0] || {};
+      ok(!/the background mode\) pauses/.test(S.log()) && !/\[ISM\] mode OFF/.test(S.log()), '★ the listener joins the warm ISM run: nothing paused, ISM never OFF');
+      ok(meshOf(first).length >= 3, `…and its first ISM report already holds the background run's nodes (${meshOf(first).length})`);
+      A.close();
+    } finally { S.stop(); await S.gone(); }
+  }
+  console.log('\nBackground ISM 868 + the plain landing, then a Setup save to the ISM landing that restarts the radio');
+  {
+    let S = await server({ bgMode: 'ism:868' }, 'ismplain', 2400000, {}, { rtlArgs: ['--ism868', LORA_CLIP] });
+    const dir = S.dir;
+    let heard = [];
+    try {
+      await waitFor(() => /\[ISM\] mode ON 868/.test(S.log()), 8000);
+      await sleep(45000);
+      const A = spectrum(S.port, crypto.randomUUID());
+      await waitFor(() => /ISM 868 MHz SRD \(the background mode\) pauses/.test(S.log()) && /\[ISM\] mode OFF/.test(S.log()), 6000);
+      ok(/ISM 868 MHz SRD \(the background mode\) pauses/.test(S.log()), 'the arrival pauses background ISM (the landing is not ISM — the 11-26 rule)');
+      await sleep(2000);
+      const t0 = Date.now() - A.t0;   // ★ the socket's own clock (parsed(): t = ms since it opened)
+      A.send({ type: 'ism', on: 1, band: '868' });   // ★ the client brings ISM back (the Pi 500's 10:34:17-29)
+      await waitFor(() => parsed(A, 'ism').some((m) => m.t >= t0), 6000);
+      const first = parsed(A, 'ism').find((m) => m.t >= t0) || {};
+      if (!meshOf(first).length) console.log('      (ism reports: ' + parsed(A, 'ism').map((m) => `${m.t - t0} ms ${m.band} ${meshOf(m).length}/${(m.devices || []).length}`).join(' | ') + ')');
+      heard = meshOf(first).filter((d) => d.lat !== undefined).map((d) => d.node).sort();
+      ok(meshOf(first).length >= 3 && meshOf(first).every((d) => d.seen >= 1),
+         `★ the FIRST report after entering again holds every node the background heard (${meshOf(first).length}; seen ${meshOf(first).map((d) => d.seen).join(',')})`);
+      A.close();
+      await sleep(1500);
+    } finally { S.stop(); await S.gone(); }
+    // ★ THE SETUP SAVE: the landing becomes the Amateur map in ISM 868, the radio restarts — and now hears only noise
+    const cfgP = path.join(dir, 'config.json');
+    const cfg = JSON.parse(fs.readFileSync(cfgP, 'utf8'));
+    Object.assign(cfg.radios[0], { landingMap: 'amateur', landingModes: 'ism:868' });
+    fs.writeFileSync(cfgP, JSON.stringify(cfg));
+    const mark = S.log().length;
+    S = await server({ bgMode: 'ism:868', landingMap: 'amateur', landingModes: 'ism:868' }, 'ismplain', 2400000, {}, { dir });
+    try {
+      await waitFor(() => /\[ISM\] mode ON 868/.test(S.log().slice(mark)), 8000);
+      const A = spectrum(S.port, crypto.randomUUID());
+      await waitFor(() => parsed(A, 'ism').length > 0, 6000);
+      const first = parsed(A, 'ism')[0] || {};
+      const back = meshOf(first).map((d) => d.node).sort();
+      ok(heard.length >= 2 && heard.every((n) => back.includes(n)) && meshOf(first).every((d) => d.seen >= 3),
+         `★★ after the restart, on a silent radio, the first report holds the ${heard.length} positioned nodes (seeded from the day card: ${back.join(' ')})`);
+      ok(!/the background mode\) pauses/.test(S.log().slice(mark)), '…and the listener joined the run (the landing is now ISM 868)');
+      A.close();
+    } finally { S.stop(); await S.gone(); }
+  }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

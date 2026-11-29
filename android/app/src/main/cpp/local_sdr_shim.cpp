@@ -19162,7 +19162,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         /* ★★ V12 wM-Bus (WMBUS-DECODER.md §5.5, measured by test-wmbus): a meter's row is ~480 bytes, so a street of 300
          *  meters made the once-a-second report 141 KB/s for EVERY listener. Past 16 KB the full list goes every 5 s
          *  instead (a joiner still gets it at once); the clients age "last heard" between reports themselves. */
-        if (t - ismLastReport_ >= (ismLastSize_ > 16384 ? 5.0 : 1.0)) { ismLastReport_ = t; ismLastSize_ = sendIsmAll(); }
+        // ★★★ beta98-2 a 7-day mesh list can be big (~700 B a node): past 256 KB the report goes every 15 s (the list's
+        //     "heard N ago" ages itself on the client in between), past 16 KB every 5 s, else every second
+        if (t - ismLastReport_ >= (ismLastSize_ > (256u << 10) ? 15.0 : ismLastSize_ > 16384 ? 5.0 : 1.0)) { ismLastReport_ = t; ismLastSize_ = sendIsmAll(); }
         if (t - ismLastGain_ < 2.0) return;
         ismLastGain_ = t;
         if (ismGains_.empty() || ismGainIdx_ < 0) return;
@@ -26942,6 +26944,19 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             double f = 0;
             if (jsonNum(msg, "frequency", f) && f > 0) {
+                /* ★★★ beta98-2 A TUNE TO WHERE ISM ALREADY IS IS NOT A CHANGE (found by the b98-2-landing-map agent): a client
+                 *  that tunes on arrival (an older page, the app's restatement) sent the dial the config gave it, and it was
+                 *  taken as an EXACT FREQUENCY — the held band dropped onto a typed one, LoRa stopped (no lora.chs), the
+                 *  labels and waterfall broke. Within 1 kHz of the dial (the band's centre, or the exact frequency in use):
+                 *  nothing moves; the asker just gets the report. */
+                const double dial = ismCustomHz_ > 0 ? ismCustomHz_ : (ismBand_ ? ismBand_->centreHz : 0.0);
+                const double shown = audioFreq.load();
+                if ((dial > 0 && std::fabs(f - dial) < 1000.0) || (shown > 0 && std::fabs(f - shown) < 1000.0)) {
+                    LOGI("[ISM] a tune to %.3f MHz is where ISM already is — nothing moves (%s kept)", f / 1e6,
+                         ismCustomHz_ > 0 ? "the exact frequency" : ismBand_ ? ismBand_->name : "the band");
+                    if (sock) sendText(sock, g_ism.report());
+                    return;
+                }
                 char b[96]; std::snprintf(b, sizeof b, "{\"type\":\"ism\",\"on\":1,\"hz\":%.0f}", f);
                 ismControl(sock, b);
             }

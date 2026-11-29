@@ -10646,7 +10646,7 @@ let ismStoredBand = '';
 let ismSess = false;   // ★★★ beta96 THIS SESSION on the mesh map (this visit's own)
 let ismSessSt: { mode: string; t0: number } | null = null;
 let ismStoredTimer: ReturnType<typeof setInterval> | null = null;
-const ISM_STORED_SEC = 24 * 3600;
+const ISM_STORED_SEC = 7 * 86400;   // ★★★ beta98-2 the receiver's mesh keep (was 24 h)
 let ismStoredBusy = false;
 async function ismStoredLoad() {
   const band = ismReport?.band || '';
@@ -10658,7 +10658,7 @@ async function ismStoredLoad_(band: string) {
   const now = Math.floor(Date.now() / 1000);
   const cards = (await ismGalCards(band)).filter((c) => c.t >= Math.floor((now - ISM_STORED_SEC) / 86400) * 86400);
   const per: IsmGalNode[][] = [];
-  for (const c of cards.slice(0, 2)) {   // ★ one at a time: a live server
+  for (const c of cards.slice(0, 8)) {   // ★ one at a time: a live server (★★★ beta98-2 up to 8 day cards: 7 days)
     const p = await ismGalFetch(c);
     const ri = radiosOf(c.ri);   // ★★★ beta96 the card's radios on its nodes (the OTHER RADIOS switch)
     if (p) per.push(ri.length ? p.nodes.map((n) => ({ ...n, radios: ri })) : p.nodes);
@@ -20864,7 +20864,8 @@ function listSync() {
       second: [s.mode, s.band, s.country, s.stored ? amSrcWords(s.src) : 'Heard by this page’s decoder'].filter(Boolean).join(' · '), pill: [s.km != null ? s.km + ' km' : '', s.snr != null ? (s.snr > 0 ? '+' : '') + s.snr + ' dB' : ''], age: amAgo((nowMs - s.timestamp) / 1000) }));
   else if (tab === 'aprs') rows = aprsIn().slice().sort((a, b) => by(a, b, a.km, b.km) || a.age - b.age).slice(0, 300).map((a) => ({ key: a.key, colour: '#88CCEE', name: a.call,
       second: [a.symName || 'APRS', a.comment].filter(Boolean).join(' · '), pill: [a.km != null ? a.km + ' km' : ''], age: amAgo(a.age) }));
-  else if (tab === 'mesh') rows = meshIn().slice().sort((a, b) => by(a, b, parseFloat(a.dist) || null, parseFloat(b.dist) || null) || a.age - b.age).slice(0, 300).map((x) => ({ key: x.key, colour: AM_MESH_COL[x.net] || '#67ea94', name: x.name,
+  // ★★★ beta98-2 every mesh node (was the first 300)
+  else if (tab === 'mesh') rows = meshIn().slice().sort((a, b) => by(a, b, parseFloat(a.dist) || null, parseFloat(b.dist) || null) || a.age - b.age).map((x) => ({ key: x.key, colour: AM_MESH_COL[x.net] || '#67ea94', name: x.name,
       second: [x.net, x.what, x.live ? 'heard now' : 'remembered'].filter(Boolean).join(' · '), pill: [x.dist || ''], age: amAgo(x.age) }));
   else rows = beaconsIn().slice().sort((a, b) => a.age - b.age).map((x) => ({ key: x.key, colour: '#d2a8ff', name: x.call, second: x.where + ' · ' + x.bands.join(' '), age: amAgo(x.age) }));
   const html = rows.map((r) => VibeMapChrome.mapRowHtml(r)).join('') || '<div class="trkRow" style="cursor:default"><span class="id"><small>' + esc(tab === 'mesh' ? 'No mesh node with a position in this window — ISM mode hears MeshCore and Meshtastic.'

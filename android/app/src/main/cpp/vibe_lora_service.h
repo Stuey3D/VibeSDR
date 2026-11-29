@@ -384,7 +384,10 @@ public:
     /** Start on `band` ("868"…) with the radio at `hwCentreHz`, `rateHz`. Returns the channels that run. */
     size_t start(const std::string& band, double hwCentreHz, double rateHz, double budgetUnits, double edge = 0.45,
                  vibeism::Region region = vibeism::Region::Unknown, const std::vector<FoundCh>* found = nullptr, double now = 0) {
-        stop();
+        /* ★★★ beta98-2 A RESTART IS NOT AN OFF (a change of found-on-air channels restarts the engine): the threads stop
+         *  and start again, but what the report says — the channel set, the plan, the detectors — is the last SNAPSHOT
+         *  (publish()) until the new one is ready, and shown() stays true. Only stop() from outside ends it. */
+        stopThreads();
         std::lock_guard<std::mutex> lk(mtx_);
         hc_ = hwCentreHz; rate_ = rateHz;
         chans_.clear(); demods_.clear(); streams_.clear(); names_.clear();
@@ -407,12 +410,13 @@ public:
         chosen_ = choose(plan, hwCentreHz, rateHz, budgetUnits, edge, region, &foundPlan_);
         foundRun_ = 0; for (auto* c : chosen_) foundRun_ += c->found;
         if (discover_) { std::lock_guard<std::mutex> sl(shapeMtx_); shaper_.reset(rateHz, hwCentreHz); shapes_.clear(); }
-        if (chosen_.empty() && !discover_) return 0;
+        if (chosen_.empty() && !discover_) { publish(); return 0; }
         if (chosen_.empty()) {   // ★ nothing to decode yet, but the capture is still searched for LoRa (one thread)
-            ch_.reset(); lanes_.clear(); nLanes_ = 1;
+            ch_.reset(); { std::lock_guard<std::mutex> il(infoMtx_); lanes_.clear(); } nLanes_ = 1;
             queue_.clear(); queued_ = 0; dropped_ = 0;
             run_ = true;
             worker_ = std::thread([this] { loop(); });
+            publish();
             return 0;
         }
         ch_.reset(new Channeliser(rateHz));
@@ -440,6 +444,7 @@ public:
          *  (and every detector on them). One lane is exactly the old vibe-lora2 + vibe-lora3. "lora+all" (13 of 16 868
          *  channels) had both near 80 % of a Pi 2 core; two lanes halve each. Lanes from the channel count AND the cores:
          *  one per 7 channels, at most half the cores (each lane is two threads), never more than 2; 1 on ≤ 3 cores. */
+        std::unique_lock<std::mutex> il(infoMtx_);   // ★★★ beta98-2 lanes_ is read by dropped() / counts() from the report
         lanes_.clear();
         nLanes_ = lanesOverride_ > 0 ? lanesOverride_
                 : std::max(1, std::min({ 2, int(std::thread::hardware_concurrency()) / 2, int((streams_.size() + 6) / 7) }));
@@ -470,6 +475,7 @@ public:
             L->chipCap = size_t(0.5 * bw) + 1;                     // half a second of its channels' chips
         }
         ch_->setLazySlices(nLanes_ > 1);   // ★ with lanes, each lane slices its own channels too
+        il.unlock();
         run_ = true;
         worker_ = std::thread([this] { loop(); });
         for (int l = 0; l < nLanes_; ++l) {
@@ -477,9 +483,19 @@ public:
             L->t2 = std::thread([this, L, l] { loop2(*L, l); });
             L->t3 = std::thread([this, L, l] { loop3(*L, l); });
         }
+        publish();
         return chosen_.size();
     }
+    /** The engine off (ISM leaves, a band change): the threads stopped AND the snapshot withdrawn — the report says no LoRa. */
     void stop() {
+        stopThreads();
+        std::lock_guard<std::mutex> il(infoMtx_);
+        snap_ = Snap{}; shown_ = false;
+    }
+    /** ★★★ beta98-2 true from a start() until stop() — through a restart too (the report keeps its `lora` section). */
+    bool shown() const { return shown_.load(std::memory_order_relaxed); }
+private:
+    void stopThreads() {
         { std::lock_guard<std::mutex> lk(mtx_); if (!run_) return; run_ = false; }
         cv_.notify_all(); space_.notify_all();
         for (auto& L : lanes_) {
@@ -489,6 +505,7 @@ public:
         if (worker_.joinable()) worker_.join();
         for (auto& L : lanes_) { if (L->t2.joinable()) L->t2.join(); if (L->t3.joinable()) L->t3.join(); }
     }
+public:
     /** ★ Tests and ism-offline only, before start(): full queues WAIT instead of dropping. */
     void setLossless(bool on) { lossless_ = on; }
     /** Benches / tests: force the lane count (0 = from the channels and the cores). */
@@ -523,15 +540,19 @@ public:
     uint64_t dropped() {
         uint64_t n = 0;
         { std::lock_guard<std::mutex> lk(mtx_); n += dropped_; }
+        std::lock_guard<std::mutex> il(infoMtx_);   // ★★★ beta98-2 start() rebuilds lanes_ on another thread
         for (auto& L : lanes_) {
             { std::lock_guard<std::mutex> lk(L->sMtx); n += L->droppedSpec; }
             { std::lock_guard<std::mutex> lk(L->cMtx); n += L->droppedChip; }
         }
         return n;
     }
-    size_t channelsRun() const { return chosen_.size(); }
+    /* ★★★ beta98-2 THE REPORT'S VIEW, LOCKED (a data race found by the b98-2-landing-map agent: channelSpans() walked
+     *  chosen_ — pointers into planOn_ / foundPlan_ — while discoverStep's start() rebuilt them on the housekeeping
+     *  thread). Every one of these reads the snapshot start() publishes, under infoMtx_, never the live vectors. */
+    size_t channelsRun() const { std::lock_guard<std::mutex> il(infoMtx_); return snap_.names.size(); }
     /** ★ V12 found on air: how many of channelsRun() are found channels; search the capture for LoRa-shaped bursts. */
-    size_t foundRun() const { return foundRun_; }
+    size_t foundRun() const { std::lock_guard<std::mutex> il(infoMtx_); return snap_.foundRun; }
     void setDiscover(bool on) { discover_ = on; }
     /** ★ V12 networks the owner switched off ("loraaprs", "fanet", "meshcom"): their plan channels are left out. */
     void setNetsOff(std::vector<std::string> nets) { std::lock_guard<std::mutex> lk(mtx_); netsOff_ = std::move(nets); }
@@ -539,15 +560,16 @@ public:
     bool discovering() const { return discover_; }
     std::vector<Shape> takeShapes() { std::lock_guard<std::mutex> sl(shapeMtx_); std::vector<Shape> v; v.swap(shapes_); return v; }
     Shaper::Counts shapeCounts() { std::lock_guard<std::mutex> sl(shapeMtx_); return shaper_.counts(); }
-    size_t planSize() const { return planSize_; }
-    size_t detectors() const { return demods_.size(); }
-    std::vector<std::string> channelNames() const { std::vector<std::string> v; for (auto* c : chosen_) v.push_back(c->name); return v; }
+    size_t planSize() const { std::lock_guard<std::mutex> il(infoMtx_); return snap_.plan; }
+    size_t detectors() const { std::lock_guard<std::mutex> il(infoMtx_); return snap_.dets; }
+    std::vector<std::string> channelNames() const { std::lock_guard<std::mutex> il(infoMtx_); return snap_.names; }
     /** ★★ beta97 hotfix: each running channel's centre and width (Hz) and its network — the map drawer's waterfall fits them */
     struct ChOut { double hz, bw; const char* net; };
-    std::vector<ChOut> channelSpans() const { std::vector<ChOut> v; for (auto* c : chosen_) v.push_back({ c->hz, c->bw, c->net }); return v; }
+    std::vector<ChOut> channelSpans() const { std::lock_guard<std::mutex> il(infoMtx_); return snap_.spans; }
     /** Frames with a good CRC / headers that failed / CRCs that failed, across every detector (for the status). */
     void counts(uint64_t& ok, uint64_t& badHdr, uint64_t& badCrc) {
         std::lock_guard<std::mutex> lk(statMtx_); ok = okN_; badHdr = hdrN_; badCrc = crcN_;
+        std::lock_guard<std::mutex> il(infoMtx_);   // ★★★ beta98-2 lanes_ (see dropped)
         for (auto& L : lanes_) { badHdr += L->hdrN; badCrc += L->crcN; }
     }
 
@@ -575,7 +597,7 @@ public:
     void startInline(const std::string& band, double hwCentreHz, double rateHz, double budgetUnits, double edge = 0.45,
                      vibeism::Region region = vibeism::Region::Unknown, const std::vector<FoundCh>* found = nullptr, double now = 0) {
         start(band, hwCentreHz, rateHz, budgetUnits, edge, region, found, now);
-        stop();      // the worker is not wanted; the channels and detectors stay built
+        stopThreads();   // the worker is not wanted; the channels and detectors stay built (and the view: channelsRun …)
     }
 
 private:
@@ -728,6 +750,25 @@ private:
     }
 
     std::mutex mtx_, outMtx_, statMtx_;
+    /** ★★★ beta98-2 what the report reads: published at the end of each start(), withdrawn by stop(). `net` points at the
+     *  plan's static network words ("meshtastic", "meshcore" …), never at the engine's own storage. */
+    struct Snap { std::vector<std::string> names; std::vector<ChOut> spans; size_t plan = 0, dets = 0, foundRun = 0; };
+    mutable std::mutex infoMtx_;   ///< snap_ and the lanes_ vector itself (lock order: mtx_ → infoMtx_ → a lane's own)
+    Snap snap_;
+    std::atomic<bool> shown_{false};
+    /** Called by start() with mtx_ held, the new set built. */
+    void publish() {
+        Snap n; n.plan = planSize_; n.dets = demods_.size(); n.foundRun = foundRun_;
+        for (const PlanCh* c : chosen_) { n.names.push_back(c->name); n.spans.push_back({ c->hz, c->bw, netWord(c->net) }); }
+        std::lock_guard<std::mutex> il(infoMtx_);
+        snap_ = std::move(n); shown_ = run_.load();
+    }
+    /** A network's static word (a found channel's PlanCh lives in foundPlan_, rebuilt by the next start). */
+    static const char* netWord(const char* n) {
+        static const char* w[] = { "meshtastic", "meshcore", "lorawan", "fanet", "meshcom", "loraaprs" };
+        if (n) for (const char* x : w) if (std::strcmp(n, x) == 0) return x;
+        return "";
+    }
     std::condition_variable cv_, space_;
     std::thread worker_;
     bool lossless_ = false, busy1_ = false;
