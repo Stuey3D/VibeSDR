@@ -4,7 +4,7 @@
 // passband). The model end to end: tune +12.3 kHz into RS-44's passband mid-pass, the Doppler moves −3 kHz, the channel
 // (dial + shift) stays on the signal. The server's half (a mode change keeps the lock) is scripts/test-server-sat.mjs.
 // Silent. Run: npx tsx scripts/test_sat_tune.ts
-import { SAT_STEP_HZ, SatStepKeeper, satAnchorCentreHz, satAnchorStale, satAnchorX, satClickDialHz, satPassbandOf, parseSpotVia, spotViaText, spotBandCell } from '../src/services/satTune';
+import { SAT_STEP_HZ, SatStepKeeper, satAnchorCentreHz, satAnchorStale, satAnchorX, satFollowCentreHz, satViewMove, satClickDialHz, satPassbandOf, parseSpotVia, spotViaText, spotBandCell } from '../src/services/satTune';
 import { satMarkerShiftHz, type SatReadout } from '../src/services/satellites';
 
 let fail = 0, pass = 0;
@@ -90,6 +90,78 @@ console.log('── the dial beside the satellite box ──');
   ok(c === Math.round(145861500 - 280 * 100000 / 1440), `the view centre that puts it there (${c})`);
   ok(!satAnchorStale(c, c + 400, 100000, 1440), 'a 400 Hz drift (≈6 px) leaves the view alone');
   ok(satAnchorStale(c, c + 700, 100000, 1440), 'a 700 Hz drift (≈10 px) moves it');
+}
+
+console.log('── ★★★ b100 the view and the line agree: LOCKED / FREE wins (Stuart 11-29, JO-97 on the XCover) ──');
+{
+  // The recording: 1200 px view, ~127 kHz span, the box to x 610 (anchor 905), USB on 145.869 with the lock's shift
+  // +2.62 kHz (LISTEN 145.871 62), stepping DOWN 500 Hz a press. One step = the step's own follow (tune) and then the
+  // once-a-second tick. Counted: how often the view moves, and whether it ever moves BACK (the tearing).
+  const W = 1200, SPAN = 127000, COVER = 610, ax = satAnchorX(W, COVER)!, SHIFT = 2620;
+  ok(ax === 905, `the recording's geometry: anchor x ${ax}`);
+  type Run = { moves: number; reversals: number; centres: number[]; lineX: number[] };
+  const px = (hz: number, c: number) => (hz - c) * (W / SPAN) + W / 2;
+  function run(follow: (dial: number) => number | null, tick: (line: number, c: number) => number | null, steps: number, dop = 0): Run {
+    let dial = 145869000, shift = SHIFT, c = satAnchorCentreHz(dial + shift, SPAN, W, ax);
+    const r: Run = { moves: 0, reversals: 0, centres: [c], lineX: [] };
+    let lastDir = 0;
+    const move = (to: number | null) => {
+      if (to == null || Math.abs(to - c) < 1) return;
+      const d = Math.sign(to - c);
+      if (lastDir && d !== lastDir) r.reversals++;
+      lastDir = d; c = to; r.moves++; r.centres.push(c);
+    };
+    for (let k = 0; k < steps; k++) {
+      dial -= 500; shift += dop;
+      move(follow(dial));                 // the step's follow
+      move(tick(dial + shift, c));        // the tick a second later
+      r.lineX.push(px(dial + shift, c));
+    }
+    return r;
+  }
+  // ✗ beta98, as main.ts + spectrum.ts were: tune() centred the DIAL (LOCKED); the tick held the line beside the box
+  //   whatever LOCKED/FREE said (satAnchorStale → satAnchorCentreHz).
+  const b98Tick = (line: number, c: number) => { const w = satAnchorCentreHz(line, SPAN, W, ax); return satAnchorStale(c, w, SPAN, W) ? w : null; };
+  const b98 = run((d) => d, b98Tick, 4);
+  ok(b98.reversals >= 7, `REPRODUCED beta98 LOCKED: 4 steps = ${b98.moves} view moves, ${b98.reversals} of them BACK the way it came (the fight)`);
+  // ✓ b100 LOCKED: the step's follow lands where the tick wants it
+  const lockFollow = (d: number) => satFollowCentreHz(d + SHIFT, SPAN, W, ax);
+  const lockTick = (line: number, c: number) => satViewMove({ locked: true, lineHz: line, centreHz: c, spanHz: SPAN, viewW: W, anchorX: ax, coverRightPx: COVER });
+  const b100L = run(lockFollow, lockTick, 4);
+  ok(b100L.reversals === 0 && b100L.moves === 4, `b100 LOCKED: one move per step, all the same way (${b100L.moves} moves, ${b100L.reversals} back)`);
+  ok(b100L.lineX.every((x) => Math.abs(x - ax) <= 1), `…the line stays at the anchor x ${ax} (${b100L.lineX.map((x) => x.toFixed(0)).join(', ')})`);
+  // ✓ b100 FREE: the view stays put, the line moves
+  const freeTick = (line: number, c: number) => satViewMove({ locked: false, lineHz: line, centreHz: c, spanHz: SPAN, viewW: W, anchorX: ax, coverRightPx: COVER });
+  const b100F = run(() => null, freeTick, 4);
+  ok(b100F.moves === 0, `b100 FREE: 4 steps, the view never moves (${b100F.moves} moves)`);
+  ok(b100F.lineX[3] < b100F.lineX[0] - 10, `…the line walks left instead (${b100F.lineX.map((x) => x.toFixed(0)).join(' → ')})`);
+  // FREE with the Doppler on top: the line is let go until it nears the box edge, then the view rides it, never back
+  const b100FD = run(() => null, freeTick, 60, -100);
+  ok(b100FD.moves > 0 && b100FD.reversals === 0, `b100 FREE, 60 steps + Doppler: the view rides the edge (${b100FD.moves} moves, ${b100FD.reversals} back)`);
+  ok(b100FD.lineX.every((x) => x >= COVER), `…and the line is never under the box (min x ${Math.min(...b100FD.lineX).toFixed(0)})`);
+  // LOCKED with only the Doppler: the view follows in small steps, all one way
+  {
+    let c = satAnchorCentreHz(145871620, SPAN, W, ax), moves = 0, back = 0, last = 0, maxJump = 0;
+    for (let t = 1; t <= 60; t++) {
+      const line = 145871620 - 40 * t;   // −40 Hz/s
+      const to = lockTick(line, c);
+      if (to != null) { const d = Math.sign(to - c); if (last && d !== last) back++; last = d; maxJump = Math.max(maxJump, Math.abs(to - c) * W / SPAN); c = to; moves++; }
+    }
+    ok(moves > 0 && back === 0 && maxJump < 12, `b100 LOCKED, Doppler only: ${moves} eased moves, ${back} back, the largest ${maxJump.toFixed(1)} px`);
+  }
+  // the edges of FREE
+  {
+    const c = 145870000;
+    const m = (x: number, locked = false, anchor: number | null = ax) =>
+      satViewMove({ locked, lineHz: c + (x - W / 2) * SPAN / W, centreHz: c, spanHz: SPAN, viewW: W, anchorX: anchor, coverRightPx: anchor != null ? COVER : 0 });
+    ok(m(900) === null && m(650) === null && m(1150) === null, 'FREE: anywhere comfortably in sight, the view stays');
+    ok(m(400) === satFollowCentreHz(c + (400 - W / 2) * SPAN / W, SPAN, W, ax), 'FREE: a line under the box is brought back beside it, once');
+    ok(m(-50, false, null) != null && m(30, false, null) != null && m(300, false, null) === null, 'FREE, no box (minimised / phone): only the view\'s own edges count');
+    const r = m(1190)!;
+    ok(r != null && Math.abs((c + (1190 - W / 2) * SPAN / W - r) * (W / SPAN) + W / 2 - (W - Math.max(24, (W - COVER) * 0.08))) < 1, 'FREE: at the right edge the view rides the line, held just inside it');
+    ok(m(905, true) === null && m(600, true) != null, 'LOCKED: the line belongs at the anchor; at the dial-centre (x 600) it is moved');
+    ok(m(600, true, null) === null && m(700, true, null) != null, 'LOCKED, no anchor: the line belongs in the middle');
+  }
 }
 
 console.log('── spots via a satellite ──');
