@@ -178,7 +178,15 @@ try {
     const words = await ev(`document.querySelector('#galList .galDsc')?.textContent || ''`);
     ok(/SHIPPING MAP · DSC calls with a position: 2 · 1 distress/.test(words), `…its words: ${words.slice(0, 90)}`);
     const sG = await shot('dsc-gallery-shipmap-row-desktop.png'); shots88.push(sG);
+    // ★★★ b100 (Stuart 11-29, screen recording: an empty map) — this browser had switched DSC, ships and the sea areas OFF
+    //     before; the DSC card's MAP must still show the DSC calls: their layer comes back on, the others stay as set
+    await ev(`localStorage.setItem('vibesdr.airSeaLayers', JSON.stringify({ dsc: false, ships: false, areas: false })), 1`);
     await trustedClick('#galDscMap');
+    {
+      const L = await until(`/"dsc":true/.test(localStorage.getItem('vibesdr.airSeaLayers') || '')`, 8000);
+      const st = await ev(`localStorage.getItem('vibesdr.airSeaLayers') || ''`);
+      ok(L && /"areas":false/.test(st), `b100: DSC switched off before → the DSC card's MAP switches DSC back on, the sea areas stay off (${st})`);
+    }
     const V = `document.querySelector('.trkView:not([hidden])')`;
     ok(await until(`!!${V} && /AVIATION & MARITIME · DSC/.test(${V}.querySelector('.ttl')?.textContent || '')`, 8000),
      `MAP opens AVIATION & MARITIME in its DSC state (${await ev(`${V}?.querySelector('.ttl')?.textContent || 'none'`)})`);   // ★ beta96 b96-onemap

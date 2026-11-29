@@ -10967,6 +10967,16 @@ function shipViewOpts() {
 /** ★★ Open the SHIPPING MAP with `focus`'s layer first (NAVTEX's MAP: 'navtex'; a DSC call: 'dsc'; an AIS gallery row:
  *  'ships'), on `key` when given (a DSC call pressed). */
 async function navMapOpen(focus: ShipFocus = 'navtex', key = '') {
+  /* ★★★ b100 THE CARD'S OWN LAYER IS ON (Stuart 11-29, screen recording: DSC's MAP opened an empty map — "somehow entering the
+   *  map by pressing a dsc card entered with dsc and shipping areas disabled"). The layer switches are remembered per browser
+   *  (AS_LAYERS_KEY), so a layer switched off once stayed off for the card that asks for exactly it. Opening from a DSC /
+   *  NAVTEX / ship card switches THAT layer on (and remembers it, as the switch itself would); every other layer — the sea
+   *  areas included — is left as the viewer set it. */
+  const want: LiveLayerId = focus === 'dsc' ? 'dsc' : focus === 'ships' ? 'ships' : 'navst';
+  if (asToggled[want] === false) {
+    asToggled = { ...asToggled, [want]: true };
+    try { localStorage.setItem(AS_LAYERS_KEY, JSON.stringify(asToggled)); } catch { /* private */ }
+  }
   // ★★ beta96 the AIR & SEA map, on its SHIPS / NAVTEX tab (the box it came from is live while the map is open from it)
   asOpen({ box: focus === 'navtex' ? 'navtex' : focus === 'dsc' ? 'dsc' : '', tab: focus === 'navtex' ? 'navtex' : 'ships', key });
 }
@@ -11328,6 +11338,7 @@ function asViewOpts() {
     ...ship,
     title: MAP_TITLE.airsea, exitLabel: 'CLOSE MAP', listTitle: 'AIRCRAFT',
     onExit: () => asExit(),
+    onDisplaced: () => asClose(),   // ★★★ b100 one map at a time: put away, the radio's mode carries on
     // ★ the track layer's zooms are the shipping map's (its items are ships, NAVTEX, HFDL stations — the aircraft are the
     //   ADS-B layer's, with its own label rules)
     labelZoom: 3, focusZoom: 6, nautical: true, profile: 'airsea',

@@ -209,6 +209,21 @@ try {
   await ev(`(() => { for (const v of document.querySelectorAll('.trkView:not([hidden])')) v.querySelector('.trkClose, [aria-label="Close map"], [aria-label="CLOSE MAP"]')?.click(); return 1; })()`);
   await sleep(800);
 
+  // ★★★ b100 ONE MAP AT A TIME (Stuart 11-29: in ISM the mesh map stayed in front of the AIR & SEA map a DSC card asked for)
+  console.log('── one map at a time ──');
+  {
+    const up = `[...document.querySelectorAll('.trkView')].filter(v => !v.hidden).map(v => v.querySelector('.ttl')?.textContent || '?')`;
+    await ev(`document.getElementById('ismMap')?.click(); 1`);
+    ok(await until(`(${up}).length === 1 && /mesh nodes/.test((${up})[0])`, 10000), `the mesh map open (${await ev(`JSON.stringify(${up})`)})`);
+    await ev(`document.getElementById('avMapBtn')?.click(); 1`);
+    ok(await until(`(${up}).length === 1 && /AVIATION & MARITIME/.test((${up})[0])`, 12000), `AIR & SEA opened over it → the mesh map put away, one map up (${await ev(`JSON.stringify(${up})`)})`);
+    ok(await ev(`!!document.getElementById('ismBox') && !document.getElementById('ismBox').hidden`), '…and the radio is still in ISM (a map put away never ends the mode)');
+    await ev(`document.getElementById('ismMap')?.click(); 1`);
+    ok(await until(`(${up}).length === 1 && /mesh nodes/.test((${up})[0])`, 10000), `the mesh map again → AIR & SEA put away (${await ev(`JSON.stringify(${up})`)})`);
+    await ev(`(() => { for (const v of document.querySelectorAll('.trkView:not([hidden])')) v.querySelector('.exit')?.click(); return 1; })()`);
+    await sleep(800);
+  }
+
   console.log('── leaving ISM ──');
   await ev(`document.getElementById('ismExit')?.click(); 1`);
   ok(await until(`document.getElementById('ismBox')?.hidden !== false`, 8000), 'ISM left');

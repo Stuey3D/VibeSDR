@@ -923,6 +923,10 @@ const AC_KEYS: Array<[string, string, string]> = [
 export { CARD_IDS, type CardId, trimOutliers };
 
 export interface TrackViewOpts {
+  /** ★★★ b100 ONE MAP AT A TIME (Stuart 11-29: "yes one map at a time per user"): another map opening puts this one away
+   *  through THIS (the host's own close — the AIR & SEA map's asClose parks NDB's layer; never a mode's exit: the radio's
+   *  mode carries on). Absent: hide(). */
+  onDisplaced?: () => void;
   /** ★★ AUTO FIT (Stuart 2026-11-21, ISM: "the map needs the auto fit"; 2026-11-23, every map: "an auto fit that gently
    *  glides the zoom in and out like the adsb maps"). ✗ No longer an option: since beta92 EVERY track view runs the shared
    *  auto fit (src/utils/mapAutoFit.ts — the ADS-B map's camera) and its FIT key is the AUTO key. Kept so callers compile. */
@@ -1069,7 +1073,10 @@ export class TrackView {
   private acKeys = new Map<string, string>();        // item key → its hex, and back
   private acHex = new Map<string, string>();
 
+  /** ★★★ b100 every view made on this page — so a map opening can put the others away (show) */
+  private static views = new Set<TrackView>();
   constructor(private o: TrackViewOpts) {
+    TrackView.views.add(this);
     addCss();
     const r = document.createElement('div');
     r.className = 'trkView'; r.hidden = true;
@@ -3001,6 +3008,10 @@ export class TrackView {
   }
 
   show(rx: LatLon | null) {
+    /* ★★★ b100 ONE MAP AT A TIME (Stuart 11-29). The ISM mode's landing map was open when a DSC card's MAP opened AVIATION &
+     *  MARITIME, and the mesh map stayed in front of the map asked for. Any other open map is put away first, through its
+     *  host's own close (onDisplaced), BEFORE this one takes the screen — the page sees a close, then an open. */
+    if (!this.open) for (const v of TrackView.views) if (v !== this && v.open) { try { (v.o.onDisplaced ?? (() => v.hide()))(); } catch (e) { console.error('[tracks] put away', e); } if (v.open) v.hide(); }
     document.body.classList.add('trkMapUp');
     TrackView.coverOn(true);
     this.fitViewport();
