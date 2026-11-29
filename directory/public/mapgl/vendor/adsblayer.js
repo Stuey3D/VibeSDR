@@ -2782,6 +2782,7 @@
       /* ★ the frame policy (Stuart 13:58): ADAPTIVE — fast enough that no on-screen marker steps more than ~1.5 px a frame
        *  (5 fps far out, the display's own rate up close), a glide / turn / fade / ring at least 30 fps; nothing moving →
        *  no frames. High rates ride the display's frame clock, low ones a timer, so a slow scene lets the panel drop. */
+      const PASSIVE_FPS_MAX = 30;   // ★★ b100 the ceiling with nobody touching the map (see tick)
       function poke() { if (tickT) { clearTimeout(tickT); tickT = 0; } if (rafT) { cancelAnimationFrame(rafT); rafT = 0; } tick(); }
       function tick() {
         tickT = 0; rafT = 0;
@@ -2806,7 +2807,11 @@
           fastest = Math.max(fastest, (mk.gs * 1.852 / 3600 / 111.32) * ky);   // CSS px a second
         }
         const want = Math.max(fastest / 1.5, need, fixed ? 12 : 0);   // ★ a ring / fade / label easing in: 12 fps is smooth enough for opacity and a 19 px/s swell
-        let fps = want > 0 ? Math.min(120, Math.max(5, Math.ceil(want))) : 0;
+        /* ★★ b100 (Stuart 11-29: "the vrr should be on user interaction the 30 fps is user sat on the maps passively"): this
+         *  timer is the PASSIVE clock — at most 30 fps, however fast a turn or glide is (it reached 120 in bursts). A finger,
+         *  wheel or drag on the map runs MapLibre's own render loop at the display's full rate (VRR), which draws this layer
+         *  as it goes — that path is untouched. */
+        let fps = want > 0 ? Math.min(PASSIVE_FPS_MAX, Math.max(5, Math.ceil(want))) : 0;
         void easing;
         // ★ hysteresis (Stuart 14:07 "it drops to 5 fps every so often"): up at once, down only after a second below
         if (fps >= held) { held = fps; downAt = 0; }

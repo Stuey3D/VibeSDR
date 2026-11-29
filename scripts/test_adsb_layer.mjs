@@ -542,5 +542,8 @@ const VIEW = { w: 800, h: 600, pad: 48, tileSize: 512, minZoom: 1.5, maxZoom: 10
      'iconSvg still draws the layer\'s 40 px rgba glyph');
 }
 
+// ★★ b100 (Stuart 11-29): VRR only while someone touches the map (MapLibre's own loop); sat watching, at most 30 fps
+ok(/const PASSIVE_FPS_MAX = 30;/.test(src) && /Math\.min\(PASSIVE_FPS_MAX, Math\.max\(5, Math\.ceil\(want\)\)\)/.test(src) && !/Math\.min\(120, Math\.max\(5/.test(src),
+   'b100: the passive frame clock is capped at 30 fps (no 120 fps bursts while aircraft turn)');
 console.log(`${fails ? 'FAILED' : 'ok'} — ${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);
