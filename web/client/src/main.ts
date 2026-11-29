@@ -68,6 +68,8 @@ import {  AV_EMPTY,  avCompose, avLegendHtml,  sharedSanitise,
 import { liveChrome, livePresent, liveChips, liveLayerOn, liveLayersOf, liveProfile, liveTabs, liveTabPick, avLayersFrom, avLayerOf, shipLayerOf,
          aircraftOrder, msgFeedUpdate, msgFilter, avSnrByKey, MAP_TITLE, TAB_LABEL, SHIP_ID, LIVE_ROW_CAP,
          LIVE_CHIP_COLOUR, type LiveLayerId, type LiveMode, type LiveTab, type AircraftSort, type LiveMsg } from '../../../src/services/liveMaps';
+import { listMoreWords } from '../../../src/utils/mapCeiling';   // ★★ beta98-2 a list that draws fewer rows than it has says so
+import { mapRows } from './memBudget';   // ★★ beta98-2 a report's bound: this browser's map ceiling
 import { avMerge, avNowRule, avHave, avHavePos, avName, type AvLayerId } from '../../../src/services/aviationMap';
 import { layerPosWords } from '../../../src/utils/mapChrome';   // ★★★ beta97 hotfix ON THE MAP / HEARD
 import { parseAvMsgs, avMsgsQuery, avMsgMerge, avMsgCeiling, avMsgWindowS, avMsgInWindow, avMsgToLive, avMsgLabel, AV_MSGS_POLL_MS, AV_MSGS_PAGE, type AvMsg } from '../../../src/services/avMsgs';   // ★★★ beta97 hotfix
@@ -10307,6 +10309,17 @@ function adsbSetMode(on: boolean) {
 }
 
 /** ★ A report (on) or the server's `adsb_off` (null). */
+/** ★★★ beta98-2 (Stuart 11-29: nothing cut silently) a LIST that draws fewer rows than it has says so, as a row of its own:
+ *  "Showing the first 300 of 3,000 aircraft — every one is on the map". '' when nothing was cut. `top`: at the head. */
+function listMoreHtml(shown: number, total: number, noun: string, onMap = true, _top = false): string {
+  const w = listMoreWords(shown, total, noun, onMap);
+  return w ? `<div class="trkEmpty trkMore">${escapeHtml(w)}</div>` : '';
+}
+/** The rows of a stored layer, LIVE_ROW_CAP drawn, the rest said. */
+function listCutHtml<T>(all: T[], noun: string): string {
+  const shown = all.slice(0, LIVE_ROW_CAP);
+  return shown.map((x) => trkRowHtml(x as any)).join('') + listMoreHtml(shown.length, all.length, noun);
+}
 function onAdsbReport(r: AdsbReport | null) {
   if (!r) {
     if (adsbOn) { audio?.holdHealing(6000); adsbUiOff(); }
@@ -10865,8 +10878,10 @@ function shipCompose(focus: ShipFocus, liveView: boolean, over?: { present: Ship
       items.push(...seaCompose(rx, m ?? null, on('weather'), 'web').items);
     } else if (id === 'warnings' && w) {
       items.push(...fgTag('warnings', navWarnItems(navWarnVisible(w, navRange), now, 'web')));
-      const list = navWarnVisible(w, navRange).slice().sort((a, b) => Number(!!navWarnTag(a)) - Number(!!navWarnTag(b)) || b.last - a.last).slice(0, 300);
+      const listAll = navWarnVisible(w, navRange).slice().sort((a, b) => Number(!!navWarnTag(a)) - Number(!!navWarnTag(b)) || b.last - a.last);
+      const list = listAll.slice(0, LIVE_ROW_CAP);   // ★★ beta98-2 the rows drawn; the map draws every one, and the list says so
       if (list.length) out.push(sec('WARNINGS'));
+      if (listAll.length > list.length) out.push(listMoreHtml(list.length, listAll.length, 'warnings'));
       for (const x of list) out.push(`<div class="trkRow${navWarnTag(x) ? ' nopos' : ''}" role="button" tabindex="0" data-key="${escapeHtml(x.key)}">`
         + `<span class="id"><b><i class="sw" style="background:${navWarnTag(x) ? '#9aa6b2' : NAV_HAZARD_COLOURS[x.cls === 'navaid' ? 'light' : (x.cls as keyof typeof NAV_HAZARD_COLOURS)] ?? '#d7dee6'}"></i>${escapeHtml(x.id)} · ${escapeHtml(navWarnSummary({ ...x, hit: '', lang: '' }))}</b>`
         + `<small>${escapeHtml([x.st ? navName(x.st, x.sc) : '', navWarnTag(x)].filter(Boolean).join(' · '))}</small></span>`
@@ -11750,19 +11765,21 @@ function asRender() {
      *  this radio's own and the feeds', is a row of the same kind, nearest or latest. This radio's live ones keep the map
      *  item's key (adsb:<hex>), so a tap still finds the plane on the map. The licence credit is HELP's (setCredit). */
     void otherPlanes;
-    const sorted = aircraftOrder(avc.planes.map((p) => {
+    const sortedAll = aircraftOrder(avc.planes.map((p) => {
       const nm = rx && p.lat != null && p.lon != null ? adsbRangeBearing(rx, p.lat, p.lon).nm : null;
       return { key: `a:${p.key}`, icao: p.icao, mil: !!p.info?.mil, em: false, nm, age: Math.min(p.age, ...Object.values(p.srcAge)) };
-    }), asSort).slice(0, LIVE_ROW_CAP);
+    }), asSort);
+    const sorted = sortedAll.slice(0, LIVE_ROW_CAP);   // ★★ beta98-2 the LIST draws LIVE_ROW_CAP rows (DOM); the MAP draws every one — and the list SAYS so
     // ★ this radio's live ADS-B rows keep their reply SNR chip (the old table's, beta96 message SNR)
     const liveSnr = new Map<string, number>();
     if (adsbOn && adsbR) for (const ac of adsbR.aircraft as any[]) { const h = cleanHex(ac.hex); const v = Number(ac.snr); if (h && Number.isFinite(v)) liveSnr.set(h, v); }
     rows = sorted.map((x) => { const r = byKey.get(x.key); if (!r) return ''; if (!isLiveAc(x.icao)) return trkRowHtml(r); const h = cleanHex(x.icao);
       return trkRowHtml({ ...r, key: `adsb:${h}`, ...(liveSnr.has(h) ? { snr: liveSnr.get(h), snrMode: 'adsb' } : {}) }); }).join('');
+    rows += listMoreHtml(sorted.length, sortedAll.length, 'aircraft');
     if (!rows) rows = `<div class="trkEmpty">${escapeHtml(avShared?.off ? 'The owner of this server has switched the aircraft decoders off.' : avOn && !avReport ? 'Taking the receiver to the aircraft datalink…' : AV_EMPTY)}</div>`;
   } else if (tab === 'messages') {
     const list = msgsAll.slice(0, LIVE_ROW_CAP);
-    rows = list.map((m) => `<div class="trkRow trkMsg" role="button" tabindex="0" data-key="m:${escapeHtml(m.id)}" data-focus="${escapeHtml(m.key)}">`
+    rows = listMoreHtml(list.length, msgsAll.length, 'messages', false, true) + list.map((m) => `<div class="trkRow trkMsg" role="button" tabindex="0" data-key="m:${escapeHtml(m.id)}" data-focus="${escapeHtml(m.key)}">`
       + `<span class="id"><b><i class="sw" style="background:${avSrcColour(m.src)}"></i>${escapeHtml(m.who)}</b><small><span class="lbl">${escapeHtml(m.label)}</span>${m.labelName ? ' · ' + escapeHtml(m.labelName) : ''} · ${escapeHtml(m.src)}</small>`
       + (m.text ? `<small class="avText">${escapeHtml(m.text)}</small>` : '') + `</span><span class="sp">${snrChipHtml(m.snrMode, m.snr)}</span><span class="rg"></span><span class="ag">${escapeHtml(utcHm(m.t))}</span></div>`).join('')
       || `<div class="trkEmpty">${avOn ? `Listening on every ${escapeHtml(avReport?.bandName || 'datalink')} channel. Messages appear here as they are heard — ACARS and VDL2 are bursts, so a quiet minute is normal.` : 'No datalink messages yet. ACARS, VDL2 and HFDL each add theirs — on any radio of this server.'}</div>`;
@@ -11775,10 +11792,10 @@ function asRender() {
     // ★ stage 8 the VOR map's list (the FIX's words first), keyed as its map items
     rows = vmOn ? vorMapRows(vmR).replace(/data-key="/g, 'data-key="vor:')
       : (ndbOn && ndbView ? asSec('NDB — BEACONS HEARD') + ndbView.rowsHtml() : '')   // ★★★ beta97 the beacons are rows of the ONE LIST
-        + (on('vor') && vmSt.length ? asSec('VOR STATIONS — REMEMBERED') + storedVorRows(vmSt, nowStored, rx).slice(0, LIVE_ROW_CAP).map(trkRowHtml).join('') : '');
+        + (on('vor') && vmSt.length ? asSec('VOR STATIONS — REMEMBERED') + listCutHtml(storedVorRows(vmSt, nowStored, rx), 'VOR stations') : '');
   } else if (tab === 'sondes') {
     rows = sdOn ? sondeRows(sdR).replace(/data-key="/g, 'data-key="sd:')
-      : on('sondes') ? storedSondeRows(sdSt, nowStored, rx).slice(0, LIVE_ROW_CAP).map(trkRowHtml).join('') : '';
+      : on('sondes') ? listCutHtml(storedSondeRows(sdSt, nowStored, rx), 'sondes') : '';
   }
   // ── the KEY: the aircraft's, the ships' and NAVTEX's for the layers present ──
   const avPresent = present.map((id) => avLayerOf(id)).filter((x): x is AvLayerId => !!x);
@@ -20586,7 +20603,7 @@ function okNum(v) { const n = Number(v); return isFinite(n) ? n : 0; }
 function okColour(v) { return /^#[0-9a-fA-F]{3,8}$/.test(String(v)) ? String(v) : '#aaaaaa'; }
 function cleanSpots(list) {
   if (!Array.isArray(list)) return [];
-  return list.slice(0, 5000).filter(function (s) { return s && typeof s === 'object'; }).map(function (s) {
+  return list.slice(0, ${mapRows()}).filter(function (s) { return s && typeof s === 'object'; }).map(function (s) {
     const lat = okNum(s.lat), lon = okNum(s.lon);
     return {
       callsign: okStr(s.callsign, /[^A-Za-z0-9/\\-]/g, 16),
@@ -20612,7 +20629,7 @@ live = cleanSpots(live);
 function cleanStations(list) {
   if (!Array.isArray(list)) return [];
   const out = [];
-  for (const s of list.slice(0, 6000)) {
+  for (const s of list.slice(0, ${mapRows()})) {
     if (!s || typeof s !== 'object') continue;
     const callsign = okStr(s.call, /[^A-Za-z0-9/\-]/g, 16);
     if (!callsign) continue;

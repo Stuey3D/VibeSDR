@@ -19,6 +19,7 @@
 
 import { parseWide, WIDE_MAGIC, type WideRow } from './wfWide';
 import { guard, guardCallbacks, noteFault, msgKind } from '../../../src/services/faultLog';
+import { mapRows } from './memBudget';
 import { DabAssembler } from '../../../src/services/dabAssemble';
 import { AdsbInfoStore, type AdsbInfo } from '../../../src/services/adsbInfo';
 import { AdsbDeltaStore } from '../../../src/services/adsbDelta';   // ★★ V12 beta96 ADS-B as deltas
@@ -397,6 +398,8 @@ export interface AdsbAircraft extends AdsbInfo {
 /** ★ The ADS-B report, once a second while the receiver is in ADS-B (docs/v12/ADSB.md). */
 export interface AdsbReport {
   now?: number; messages?: number; aircraft: AdsbAircraft[];
+  /** ★★ beta98-2 how many aircraft the server held when it (or this browser, past its map ceiling) sent fewer — "N of M" */
+  acTotal?: number;
   rate?: number; noise?: number; msgRate?: number; dropped?: number;
   /** ★ % of the promised samples the server's decoder RECEIVED over ~10 s; -1 until known (vibe_adsb_capture.h). */
   capture?: number;
@@ -1459,7 +1462,9 @@ export class SpectrumClient {
         this.wholeLastAt.adsb = Date.now();
         const list = Array.isArray(msg.aircraft) ? msg.aircraft.filter((a: any) => a && typeof a === 'object' && typeof a.hex === 'string') : [];
         // ★ each aircraft with what it IS (registration, type, operator, route) — sent once, kept here per hex
-        this.cb.onAdsb?.({ ...msg, aircraft: this.adsbInfo.apply(list.slice(0, 2000)) } as AdsbReport);
+        // ★★ beta98-2 this browser's map ceiling (memBudget mapRows: 4 096 … 32 768), never a fixed 2000 — and a cut is SAID
+        const cap = mapRows(), held = Math.max(list.length, Number(msg.acTotal) || 0);
+        this.cb.onAdsb?.({ ...msg, aircraft: this.adsbInfo.apply(list.slice(0, cap)), ...(held > Math.min(cap, list.length) ? { acTotal: held } : { acTotal: undefined }) } as AdsbReport);
         return;
       }
       /* ★★ V12 aircraft data: what each aircraft is, new or changed ones only (full:1 = all, to a joiner). Arrives just

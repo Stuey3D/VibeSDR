@@ -12,6 +12,7 @@
 import { AV_EMPTY, AV_SRC, avCompose, avHave, avHavePos, avNowRule, avMerge, type AvLayers, type SharedAircraft } from './aviationMap';
 import { liveChrome, livePresent, liveChips, liveProfile, liveTabs, liveTabPick, aircraftOrder, msgFeedUpdate, msgFilter, avLayerOf, shipLayerOf,
          AV_ID, SHIP_ID, TAB_LABEL, LIVE_ROW_CAP, LIVE_CHIP_COLOUR, type LiveLayerId, type LiveTab, type AircraftSort, type LiveMsg } from './liveMaps';
+import { listMoreWords } from '../utils/mapCeiling';   // ★★ beta98-2 a list that draws fewer rows than it has says so
 import { shipLayersFor, shipToggle, shipLayersPresent, shipOn, shipShips, shipItems, shipRows, shipStatus,
          dscInRange, dscPinItems, dscPinRows, dscStatus, type ShipLayers, type ShipLayerId, type StoredShips, type DscPin } from './shippingMap';
 import { navItems, navListRows, navStatus, navName, NAV_RANGES, NAV_RANGE_HINT, type NavReport } from './navtexMap';
@@ -111,7 +112,7 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
     ...listed.slice().sort((a, b) => Number(a.stale) - Number(b.stale) || Number(navFcGale(b.fc[0])) - Number(navFcGale(a.fc[0])) || b.fc[0].t - a.fc[0].t).map((a) => ({
       key: a.key, colour: a.stale ? '#9aa6b2' : navFcGale(a.fc[0]) ? '#ff6b5a' : '#5d8fb8', flag: '', name: a.name, second: navMetRowWords(a), sp: '', trend: 0 as const,
       range: '', brg: '', noPos: a.stale, age: ago(Math.max(0, now - a.fc[0].t)), em: false })),
-    ...warns.slice().sort((a, b) => Number(!!navWarnTag(a)) - Number(!!navWarnTag(b)) || b.last - a.last).slice(0, 300).map((w) => ({
+    ...warns.slice().sort((a, b) => Number(!!navWarnTag(a)) - Number(!!navWarnTag(b)) || b.last - a.last).map((w) => ({   // ★ beta98-2 every warning (the list cut below says so)
       key: w.key, colour: navWarnTag(w) ? '#9aa6b2' : NAV_HAZARD_COLOURS[w.cls === 'navaid' ? 'light' : (w.cls as keyof typeof NAV_HAZARD_COLOURS)] ?? '#d7dee6', flag: '',
       name: `${w.id} · ${navWarnSummary({ ...w, hit: '', lang: '' })}`, second: [w.st ? navName(w.st, w.sc) : '', navWarnTag(w)].filter(Boolean).join(' · '),
       sp: '', trend: 0 as const, range: '', brg: '', noPos: false, age: ago(Math.max(0, now - w.last)), em: false })),
@@ -135,7 +136,9 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
     if (rx && p.lat != null && p.lon != null) { const d2r = Math.PI / 180; const hv = Math.sin((p.lat - rx.lat) * d2r / 2) ** 2 + Math.cos(rx.lat * d2r) * Math.cos(p.lat * d2r) * Math.sin((p.lon - rx.lon) * d2r / 2) ** 2;
       nm = 2 * 6371.0088 * Math.asin(Math.min(1, Math.sqrt(hv))) / 1.852; }
     return { key: `a:${p.key}`, mil: !!p.info?.mil, em: false, nm, age: Math.min(p.age, ...Object.values(p.srcAge)) };
-  }), st.sort).slice(0, LIVE_ROW_CAP);
+  }), st.sort);
+  const orderAllN = order.length;   // ★★ beta98-2 the LIST draws LIVE_ROW_CAP rows, the MAP every one — the status says so
+  order.length = Math.min(order.length, LIVE_ROW_CAP);
   const acRows = order.map((x) => byKey.get(x.key)).filter((r): r is TrackRow => !!r);
   const shipTabRows = (on('ships') || on('dsc')) ? shipRowsA : [];
   const vorRows = vmMem && on('vor') ? storedVorRows(st.vmStored, nowStored, rx) : [];
@@ -146,6 +149,10 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
   const tab = liveTabPick(tabs, st.picked, live, st.opened) ?? 'aircraft';
   const rows = tab === 'aircraft' ? acRows : tab === 'messages' ? msgRows : tab === 'ships' ? shipTabRows.slice(0, LIVE_ROW_CAP)
     : tab === 'navaids' ? vorRows.slice(0, LIVE_ROW_CAP) : tab === 'sondes' ? sondeRowsA.slice(0, LIVE_ROW_CAP) : navRows.slice(0, LIVE_ROW_CAP);
+  const msgAllN = msgFilter(msgs.feed, st.msgKey).length;
+  const tabAllN = tab === 'aircraft' ? orderAllN : tab === 'messages' ? msgAllN : tab === 'ships' ? shipTabRows.length : tab === 'navaids' ? vorRows.length
+    : tab === 'sondes' ? sondeRowsA.length : navRows.length;
+  const listMore = listMoreWords(rows.length, tabAllN, tab === 'navaids' ? 'stations' : tab, tab !== 'messages');
   const msgWho = st.msgKey ? (msgs.feed.find((m) => m.key === st.msgKey)?.who ?? st.msgKey.replace(/^a:/, '')) : '';
   const maritime = present.some((id) => shipLayerOf(id) != null && id !== 'areas');
   return {
@@ -154,7 +161,7 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
     items: [...(vmMem && on('vor') ? storedVorItems(st.vmStored, nowStored) : []), ...(sdMem && on('sondes') ? storedSondeItems(st.sdStored, nowStored) : []),
             ...(aviationAny ? (av.items as TrackItem[]) : []), ...shipItemsA, ...navItemsA],
     rows,
-    status: [st.clock, vmMem && on('vor') ? storedStatus('vormap', st.vmStored.length) : '', sdMem && on('sondes') ? storedStatus('sondes', st.sdStored.length) : '',
+    status: [listMore, st.clock, vmMem && on('vor') ? storedStatus('vormap', st.vmStored.length) : '', sdMem && on('sondes') ? storedStatus('sondes', st.sdStored.length) : '',
              aviationAny ? av.status : '', shipStatusLine].filter(Boolean).join(' \u00b7 '),
     empty: tab === 'aircraft' ? AV_EMPTY : tab === 'messages' ? 'No datalink messages yet. ACARS, VDL2 and HFDL each add theirs \u2014 on any radio of this server.' : tab === 'ships' ? AIS_EMPTY : 'Nothing here in this time.',
     note: building,

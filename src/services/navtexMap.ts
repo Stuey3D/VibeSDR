@@ -11,6 +11,7 @@
 import { navtexSubject } from '../utils/navtex';
 import { MODE_ICONS } from '../utils/modeIcons';
 import { radiosOf } from './mapScope';
+import { clientMapRows } from '../utils/mapCeiling';   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
 
 export interface NavCand { name: string; iso: string; lat: number; lon: number; km?: number }
 export interface NavRecent { t: number; id: string; f: string }
@@ -41,7 +42,7 @@ export function navSanitise(j: any): NavReport | null {
   if (!j || typeof j !== 'object' || !Array.isArray(j.stations)) return null;
   const now = num(j.now) ?? Math.floor(Date.now() / 1000);
   const stations: NavStation[] = [];
-  for (const s of j.stations.slice(0, 400)) {
+  for (const s of j.stations.slice(0, clientMapRows())) {
     if (!s || typeof s !== 'object' || !okLat(s.lat) || !okLon(s.lon)) continue;
     const b1 = /^[A-Z]$/.test(s.b1) ? s.b1 : '';
     if (!b1) continue;

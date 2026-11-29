@@ -150,6 +150,9 @@ export interface ListIn {
   extraCount?: number;
   empty: string;
   status?: string;
+  /** ★★ beta98-2 (Stuart 11-29: nothing cut silently) under the rows when the list draws fewer than it has:
+   *  "Showing the first 300 of 3,000 aircraft — every one is on the map" (src/utils/mapCeiling.ts listMoreWords) */
+  more?: string;
   tabs?: Array<{ id: string; label: string; n: number }>; tab?: string; onTab?: (id: string) => void;
   sort?: string | null; onSort?: (s: string) => void;
   filter?: string; onFilterClear?: () => void;
@@ -992,6 +995,7 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
             {rows.map((r) => <NavRow key={r.key}><ListRow r={r} sel={!!L.selected && L.selected === r.key} preferred={r.key === firstPlaced}
                                                           onPress={() => pickRow(r)} onEnter={() => enterRow(r)} /></NavRow>)}
             {!count && <Text style={styles.empty} numberOfLines={4}>{L.empty}</Text>}
+            {!!count && !!L.more && <Text style={styles.empty} numberOfLines={3}>{L.more}</Text>}
             {L.foot}
           </ScrollView>
           </NavCtx.Provider>

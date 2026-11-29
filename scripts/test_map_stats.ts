@@ -1,7 +1,7 @@
 // test_map_stats.ts — ★★★ beta97 THE STATS CARD in the app (src/utils/mapStats.ts — the web's asStatsSync rule): per mode,
 // NEWEST / FURTHEST / FURTHEST TRACKED / LONGEST TRACKED; modes never compete; bounded and forgotten.
 //   npx tsx scripts/test_map_stats.ts
-import { statsSeen, statsSections, statsObsOfShared, nmBetween, STATS_CAP, type StatsStore } from '../src/utils/mapStats';
+import { statsSeen, statsSections, statsObsOfShared, nmBetween, statsCap, type StatsStore } from '../src/utils/mapStats';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -35,8 +35,8 @@ statsSections(st, rx, t0 + 20 * 60000, t0);
 ok(!st.get('VDL2')?.size, 'forgotten 10 min after the last sighting');
 // bounded
 const big: StatsStore = new Map();
-statsSeen(big, Array.from({ length: STATS_CAP + 50 }, (_, i) => ({ mode: 'ADS-B', key: `k${i}`, lat: 50, lon: i / 1000, name: '' })), t0);
-ok(big.get('ADS-B')!.size === STATS_CAP, `≤ ${STATS_CAP} a mode`);
+statsSeen(big, Array.from({ length: statsCap() + 50 }, (_, i) => ({ mode: 'ADS-B', key: `k${i}`, lat: 50, lon: i / 1000, name: '' })), t0);
+ok(big.get('ADS-B')!.size === statsCap(), `≤ ${statsCap()} a mode (★ beta98-2 the map ceiling)`);
 ok(Math.abs(nmBetween({ lat: 0, lon: 0 }, { lat: 1, lon: 0 }) - 60) < 0.2, 'a degree of latitude ≈ 60 NM');
 ok(statsSections(new Map(), null, t0, t0).length === 0, 'nothing heard: no sections (the STATS chip is not offered)');
 // ★★ 11-28 each mode its OWN fixes: heard on ADS-B (near), then moved to HFDL far away — ADS-B's FURTHEST never takes the HFDL fix

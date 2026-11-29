@@ -14,6 +14,7 @@
  *    3-bar signal meter; the live list streams the readings like the CW skimmer's; the waterfall is throttled behind the
  *    map (the server's 1 fps) and the whole band is skimmed at once. ★★★ beta96: on the AIR & SEA map (see THE VIEW).
  */
+import { mapRows } from './memBudget';   // ★ beta98-2 this browser's map ceiling, not a fixed 200 / 300 / 400
 
 export interface NdbDb { k: 'match' | 'near' | 'cand'; ident: string; name: string; cc: string; hz: number; lat: number; lon: number; km: number; brg: number; own?: boolean }
 /** ★★ V12 2026-11-04 — the server's "Suspected …" clue for a beacon heard but not in the published list (vibe_ndb_suspect.h):
@@ -53,7 +54,7 @@ export function ndbSanitise(m: any): NdbReport | null {
         ...(Array.isArray(x.alt) ? { alt: x.alt.slice(0, 2).map((a: any) => ({ icao: code(a?.icao, 4), name: str(a?.name, 60), km: num(a?.km, -1), why: str(a?.why, 200) })) } : {}) }
     : undefined;
   const extra = (o: any) => ({ ...(sus(o.sus) ? { sus: sus(o.sus) } : {}), ...(typeof o.unlikely === 'string' && o.unlikely ? { unlikely: str(o.unlikely, 200) } : {}) });
-  const beacons: NdbBeacon[] = (Array.isArray(m.beacons) ? m.beacons : []).slice(0, 200).map((b: any) => ({
+  const beacons: NdbBeacon[] = (Array.isArray(m.beacons) ? m.beacons : []).slice(0, mapRows()).map((b: any) => ({
     id: num(b.id), hz: num(b.hz), snr: num(b.snr), lvl: num(b.lvl), tone: num(b.tone), tsnr: num(b.tsnr), a1a: b.a1a === true, wpm: num(b.wpm),
     ident: ident(b.ident), votes: num(b.votes), ballots: num(b.ballots), read: ident(b.read), active: b.active === true,
     first: num(b.first), last: num(b.last), idAt: num(b.idAt), lastId: num(b.lastId), db: db(b.db),
@@ -62,7 +63,7 @@ export function ndbSanitise(m: any): NdbReport | null {
     harm: b.harm && typeof b.harm === 'object' ? { id: num(b.harm.id), ident: ident(b.harm.ident), hz: num(b.harm.hz) } : undefined,
     copy: str(b.copy, 80).replace(/[^A-Z0-9? ]/g, ''), ...extra(b),
   }));
-  const log: NdbLog[] = (Array.isArray(m.log) ? m.log : []).slice(0, 300).map((e: any) => ({
+  const log: NdbLog[] = (Array.isArray(m.log) ? m.log : []).slice(0, mapRows()).map((e: any) => ({
     ident: ident(e.ident), hz: num(e.hz), name: str(e.name, 60), cc: str(e.cc, 2), km: num(e.km, -1), brg: num(e.brg),
     lat: num(e.lat), lon: num(e.lon), best: num(e.best), first: num(e.first), last: num(e.last), ...extra(e),
   }));
@@ -475,7 +476,7 @@ export class NdbView {
   }
   /** The server's answer to Find NDB (an empty query also feeds the map's faint unheard beacons). */
   found_(m: any) {
-    const list: NdbFound[] = (Array.isArray(m?.list) ? m.list : []).slice(0, 400).map((f: any) => ({
+    const list: NdbFound[] = (Array.isArray(m?.list) ? m.list : []).slice(0, mapRows()).map((f: any) => ({
       ident: ident(f.ident), hz: num(f.hz), name: str(f.name, 60), cc: str(f.cc, 2), lat: num(f.lat), lon: num(f.lon), km: num(f.km, -1), brg: num(f.brg), heard: f.heard === true }));
     if (!m?.q) { this.found = list; if (this.last) this.renderMap(this.last); }
     if (this.dlg !== 'find') return;
@@ -499,7 +500,7 @@ export class NdbView {
   stats_(m: any) {
     if (this.dlg !== 'stats') return;
     const hours: { t: number; heard: number; far: number }[] = (Array.isArray(m?.hours) ? m.hours : []).map((h: any) => ({ t: num(h.t), heard: num(h.heard), far: num(h.far) }));
-    const beacons = (Array.isArray(m?.beacons) ? m.beacons : []).slice(0, 400).map((b: any) => ({
+    const beacons = (Array.isArray(m?.beacons) ? m.beacons : []).slice(0, mapRows()).map((b: any) => ({
       ident: ident(b.ident), hz: num(b.hz), name: str(b.name, 60), cc: str(b.cc, 2), km: num(b.km, -1), minutes: num(b.minutes), mean: num(b.mean), best: num(b.best), last: num(b.last),
       snr: (Array.isArray(b.snr) ? b.snr : []).slice(-300).map((p: any) => [num(p?.[0]), num(p?.[1])] as [number, number]) }));
     if (!hours.length && !beacons.length) { this.openDlg('<h3>RECEPTION STATS</h3><div class="ndbEmpty">No history yet — it builds up a minute at a time while NDB runs (kept in memory, at most 7 days).</div>'); this.dlg = 'stats'; return; }

@@ -16,6 +16,7 @@ import { snrChipHtml } from '../../../src/utils/snrColour';   // ★ beta96 the 
 import { aprsColour, aprsIcon as aprsSymIcon, aprsAltPlausible } from '../../../src/utils/aprsSymbols';
 import { aisDxSanitise, aisDxState, aisDxWords, AIS_DX_COLOUR, AIS_DX_SHORT } from '../../../src/services/aisDx';
 import { esc, ago, type LatLon } from './mapChrome';
+import { mapRows } from './memBudget';   // ★ beta98-2 the bound on a report: this browser's map ceiling, not a fixed 1500 / 600
 // ★ the map card system moved to mapChrome.ts (11-27); this file keeps what a ship or a station LOOKS like, and re-exports
 //   the chrome so its importers are unchanged
 export * from './mapChrome';
@@ -88,7 +89,7 @@ const str = (v: unknown, n: number) => String(v ?? '').slice(0, n);
 export function aisSanitise(m: any): AisReport | null {
   if (!m || m.type !== 'ais' || !Array.isArray(m.vessels)) return null;
   const vs: AisVessel[] = [];
-  for (const v of m.vessels.slice(0, 1500)) {
+  for (const v of m.vessels.slice(0, mapRows())) {
     const mmsi = num(v?.mmsi);
     if (mmsi == null || mmsi <= 0) continue;
     vs.push({
@@ -118,7 +119,7 @@ export function aisSanitise(m: any): AisReport | null {
 export function aprsSanitise(d: any): AprsList | null {
   if (!d || !Array.isArray(d.stations)) return null;
   const st: AprsStation[] = [];
-  for (const s of d.stations.slice(0, 600)) {
+  for (const s of d.stations.slice(0, mapRows())) {
     const key = str(s?.key, 40);
     if (!key) continue;
     const wx: Record<string, number> = {};

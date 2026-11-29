@@ -14,6 +14,8 @@
  * ★ The display itself is never cut: whatever the budget, the waterfall still fills the screen (callers clamp to it).
  */
 
+import { MAP_ROWS, setClientMapRows } from '../../../src/utils/mapCeiling';
+
 export type MemClass = 'tiny' | 'small' | 'medium' | 'full';
 
 export interface MemSignals { deviceMemory?: number; screenW?: number; screenH?: number }
@@ -66,3 +68,10 @@ export function ringRowsFor(bytesPerRow: number, minRows: number, maxRows: numbe
   const want = Math.floor(budget / Math.max(1, bytesPerRow));
   return Math.max(minRows, Math.min(maxRows, want));
 }
+
+/** ★★★ beta98-2 (Stuart 11-29: busy days must display) how many items one map report may carry on this browser — a bound
+ *  on untrusted input far above any busy day (src/utils/mapCeiling.ts): 4 096 tiny … 32 768 full. Never a design limit. */
+export function mapRows(): number { return MAP_ROWS[memClass()]; }
+// ★★ beta98-2 the shared parsers (src/services/*) read the same ceiling — set once, as this module loads (it loads first:
+//   spectrum.ts imports it), before any report arrives.
+try { setClientMapRows(mapRows()); } catch { /* the tiny default stands */ }

@@ -14,6 +14,7 @@
 import { radiosOf } from './mapScope';
 import { compass8, rangeBearing, type LatLon, type TrackItem, type TrackRow } from './tracks';
 import { fadeOf } from './liveMaps';
+import { clientMapRows } from '../utils/mapCeiling';
 /** ★ beta96 a stored sonde's scale from its card type ("RS41-SGP", "DFM-09", "M10+", "M20") — src/utils/snrColour.ts. */
 export function sondeTypeSnrMode(type: string): 'rs41' | 'dfm' | 'm10' | 'm20' | null {
   const t = String(type || '').toUpperCase();
@@ -31,7 +32,10 @@ export interface GalPos {
   snr?: number;
 }
 export type StoredKind = 'sondes' | 'vormap';
+/** ★★ beta98-2 (Stuart 11-29) the old fixed 300 is the FLOOR: a card holds what the server's day card holds (vibe_posgal.h
+ *  maxRows(), its RAM share, ≤ 8 192), bounded here by this device's map ceiling. */
 export const STORED_ROWS_MAX = 300;
+export function storedRowsMax(): number { return Math.max(STORED_ROWS_MAX, clientMapRows()); }
 export const STORED_SPEC: Record<StoredKind, { slot: RegExp; keepSec: number; cards: number }> = {
   sondes: { slot: /^sondes-\d{4}-\d\d-\d\d$/, keepSec: 86400, cards: 2 },
   vormap: { slot: /^vor-\d{4}-\d\d-\d\d$/, keepSec: 7 * 86400, cards: 8 },
@@ -52,14 +56,14 @@ export function galPosParse(body: string, dayUtc: number, nowSec: number): GalPo
   // ★ beta96 the card's SNR block below the table ("id · dB" lines after vibe_posgal.h kSnrHead) — two fields, never a row
   const snr = new Map<string, number>();
   const sAt = body.indexOf(SNR_HEAD);
-  if (sAt >= 0) for (const ln of body.slice(sAt).split('\n').slice(1, 1 + STORED_ROWS_MAX)) {
+  if (sAt >= 0) for (const ln of body.slice(sAt).split('\n').slice(1, 1 + storedRowsMax())) {
     const f = ln.split(DOT);
     if (f.length !== 2) continue;
     const v = Number(f[1]);
     if (/^-?\d{1,3}(\.\d)?$/.test(f[1]) && v > -100 && v < 200) snr.set(f[0], v);
   }
   for (const ln of body.slice(at, sAt > at ? sAt : undefined).split('\n').slice(1)) {
-    if (out.length >= STORED_ROWS_MAX) break;
+    if (out.length >= storedRowsMax()) break;
     const f = ln.split(DOT);
     if (f.length !== 10) continue;
     const last = hms(f[0]), first = hms(f[1]);
@@ -97,7 +101,7 @@ export function storedMerge(per: readonly GalPos[][], kind: StoredKind, nowSec: 
     by.set(r.id, { ...newer, first: Math.min(had.first, r.first), top: tops.length ? Math.max(...tops) : null, ...(snr != null ? { snr } : {}), ...(radios.length && had.radios && r.radios ? { radios } : { radios: undefined }) });
   }
   const since = nowSec - STORED_SPEC[kind].keepSec;
-  return [...by.values()].filter((r) => r.last >= since).sort((a, b) => b.last - a.last).slice(0, STORED_ROWS_MAX);
+  return [...by.values()].filter((r) => r.last >= since).sort((a, b) => b.last - a.last).slice(0, storedRowsMax());
 }
 /** ★ The loader (web and app alike): `list(kind)` = the gallery's items of that kind, `text(f)` = one card's body. Null while a
  *  load runs or when the gallery did not answer (keep what is drawn). */
@@ -177,7 +181,7 @@ const rangeOf = (rx: LatLon | null, r: GalPos) => (rx ? rangeBearing(rx, r.lat, 
 const nm = (v: number) => `${v < 10 ? v.toFixed(1) : Math.round(v)} NM`;
 /** ★ The list's rows (TrackLiveList / the web's trkRowHtml): newest first, faded words ("remembered"). */
 export function storedSondeRows(rows: readonly GalPos[], nowSec: number, rx: LatLon | null): TrackRow[] {
-  return rows.slice(0, STORED_ROWS_MAX).map((r) => {
+  return rows.slice(0, storedRowsMax()).map((r) => {
     const rb = rangeOf(rx, r);
     return { key: `sds:${r.id}`, colour: SONDE_COLOUR, flag: '', name: r.id, second: [r.type, 'remembered', r.alt != null ? mFmt(r.alt) : ''].filter(Boolean).join(' · '),
       sp: r.mhz != null ? `${r.mhz.toFixed(3)}` : '', trend: 0, range: rb ? nm(rb.nm) : '', brg: rb ? compass8(rb.brg) : '', noPos: false, age: storedAgo(nowSec - r.last), em: false,
@@ -185,7 +189,7 @@ export function storedSondeRows(rows: readonly GalPos[], nowSec: number, rx: Lat
   });
 }
 export function storedVorRows(rows: readonly GalPos[], nowSec: number, rx: LatLon | null): TrackRow[] {
-  return rows.slice(0, STORED_ROWS_MAX).map((r) => {
+  return rows.slice(0, storedRowsMax()).map((r) => {
     const rb = rangeOf(rx, r);
     return { key: `vos:${r.id}`, colour: VOR_COLOUR, flag: '', name: r.id.split('/')[0],
       second: [`${r.mhz != null ? r.mhz.toFixed(2) + ' ' : ''}${r.type === 'loc' ? 'LOC' : 'VOR'}`, r.name, 'remembered'].filter(Boolean).join(' · '),

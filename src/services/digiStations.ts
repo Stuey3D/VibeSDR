@@ -9,6 +9,7 @@
 // ★ Every field came off the air: cut to allow-lists here, as the web's map window does (main.ts cleanStations).
 import type { SpotRow } from './DecoderClient';
 import { entryRadios, logRadioChoices, type LogRadio } from '../utils/logRadio';
+import { clientMapRows } from '../utils/mapCeiling';   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
 
 export interface StoredStation {
   call: string; grid: string; mode: string; band: string; freq: number; count: number; snr: number; lastSnr: number;
@@ -61,7 +62,7 @@ export function digiStationsSanitise(j: any): StoredStations | null {
   if (j.off) return { now: okNum(j.now), total: 0, truncated: false, off: true, stations: [], radios: null };
   if (!Array.isArray(j.stations)) return null;
   const stations: StoredStation[] = [];
-  for (const s of j.stations.slice(0, 6000)) {
+  for (const s of j.stations.slice(0, clientMapRows())) {
     if (!s || typeof s !== 'object') continue;
     const call = okStr(s.call, /[^A-Za-z0-9/-]/g, 16);
     if (!call) continue;

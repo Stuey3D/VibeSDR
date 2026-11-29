@@ -8,6 +8,7 @@
  *   the numeric fields (ismLine) — one rule, the same order as the server's readable(). */
 
 import { meshSuspect, meshSuspectWords } from '../../../src/utils/meshPlausible';
+import { mapRows } from './memBudget';   // ★ beta98-2 the bound on a report: this browser's map ceiling
 import { snrChipHtml, ismSnrMode, loraSnrMode } from '../../../src/utils/snrColour';   // ★ beta96 the colour-coded SNR per message
 import { meshName, meshPlausible, meshKm, meshDist, meshRelays, meshRoute, meshFurthest, meshFarText, meshHopsForRule, meshRouteButtonHtml, meshSortRows, meshHeardBy, meshNbrs, meshIsDirect, type MeshNbr,
          type MeshKnown, type MeshRoute, type MeshSort } from '../../../src/utils/meshRoute';
@@ -102,8 +103,9 @@ export function ismSanitise(msg: any): IsmReport | null {
   const num = (v: any) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
   const str = (v: any, n = 120) => (typeof v === 'string' ? v.slice(0, n) : undefined);
   const devices: IsmDevice[] = [];
-  // ★ 800: the server keeps 300 sensors AND its own 500 meters (vibe_ism_service.h Tracker::kMaxMeters)
-  for (const d of Array.isArray(msg.devices) ? msg.devices.slice(0, 800) : []) {
+  // ★ beta98-2 the server keeps sensors and meters to ITS RAM (vibe_ism_service.h maxDevices / maxMeters, ≤ 8 192 each):
+  //   this browser's map ceiling bounds the report, never a fixed 800
+  for (const d of Array.isArray(msg.devices) ? msg.devices.slice(0, mapRows()) : []) {
     if (!d || typeof d !== 'object' || typeof d.line !== 'string') continue;
     devices.push({
       key: str(d.key, 24) ?? '', kind: str(d.kind, 16) ?? 'sensor', make: str(d.make, 40) ?? '', model: str(d.model, 60) ?? '',
