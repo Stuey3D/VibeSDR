@@ -196,7 +196,10 @@ try {
   {
     const chan = fo.n + fo.off + fo.rate * Math.min(1, fo.dt);   // where the channel really is
     ok(Math.abs(fo.vfo - chan) <= Math.abs(fo.rate) + 50, `★ the marker sits on the channel, the follow not counted twice (${Math.round(fo.vfo)} vs ${Math.round(chan)}; twice would be ${Math.round(chan + fo.f)})`);
-    ok(fo.nom === fo.dial, 'the dashed nominal line sits on the (following) dial');
+    // ★ beta98: read the line and the dial in the SAME evaluation, rounded alike, a few times — a sat message between two
+    //   separate reads moved the dial (the follow is fractional), which made this check flip under load
+    const nomOk = await until(`(() => { const v = window.__vibeWf(); return !!v && Math.round(v.wf.nominalHz) === Math.round(v.spec.vfoA().frequency); })()`, 3000);
+    ok(nomOk, `the dashed nominal line sits on the (following) dial (${fo.nom} vs ${fo.dial})`);
   }
   // a manual step: '>' tunes one step from the followed position — and ends the follow
   // the finest step (the menu on #mStep), so the step's landing shows where it was taken from
