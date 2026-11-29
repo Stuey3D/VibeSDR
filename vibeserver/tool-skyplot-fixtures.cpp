@@ -3,6 +3,10 @@
 //   tool-skyplot-fixtures heat.json tracks.json                — the clients' fixtures (test/fixtures/skyplot/, T fixed)
 //   tool-skyplot-fixtures --dirs <heatGalleryDir> <tracksGalleryDir> — seeded gallery folders (skyplot.dat + skycells.dat)
 //                                                                for scripts/shot-web-skyplot.mjs, timed from now
+//   tool-skyplot-fixtures --all <galleryDir>                    — ★★★ b100 EVERY BIRD: the ORBCOMM heat + passes, and
+//                                                                SYNTHETIC Meteor passes (through the zenith and the low
+//                                                                north ORBCOMM never filled), FUNcube passes (RS bytes) and a
+//                                                                UHF carrier — for scripts/shot-web-skyplot-sources.mjs
 // c++ -std=c++17 -I android/app/src/main/cpp vibeserver/tool-skyplot-fixtures.cpp -o tool-skyplot-fixtures
 #include "vibe_skyplot.h"
 #include <cstdio>
@@ -36,7 +40,35 @@ static std::vector<Dot> sky(uint32_t T) {
     std::sort(v.begin(), v.end(), [](const Dot& a, const Dot& b) { return a.t < b.t; });
     return v;
 }
+/** ★★★ b100 near-polar passes north → south, through the zenith band ORBCOMM's synthetic sky leaves empty */
+static std::vector<Dot> birdPasses(uint32_t T, uint8_t kind, uint8_t band, uint32_t norad, int n, double az0, double elMax, int snrTop, int days) {
+    std::vector<Dot> v;
+    for (int p = 0; p < n; p++) for (int k = 0; k <= 150; k++) {
+        const double f = k / 150.0, az = std::fmod(az0 + p * 9 + 360 + (f < 0.5 ? 0 : 180), 360);
+        const double el = elMax * std::sin(f * M_PI) * (0.75 + 0.25 * std::cos(p * 1.3));
+        Dot d; d.azDeg = float(az); d.elDeg = float(std::max(0.5, el)); d.t = T - 86400 * uint32_t(p % days) - 3600 * uint32_t(p) - 600 + uint32_t(k) * 5;
+        d.kind = kind; d.band = band; d.norad = norad + uint32_t(p % 2); d.radio = "aaaa1111";
+        const int s = int(std::lround(2 + (snrTop - 2) * std::pow(std::max(0.0, el) / elMax, 0.7)));
+        if (el < 8) { d.snr = kNothing; d.count = 0; }
+        else { d.snr = int8_t(s); d.count = uint16_t(kind == kMeteor ? 16 + (k % 3) * 8 : kind == kFuncube ? 1 : 0); d.fec = uint8_t(kind == kFuncube ? (s < 8 ? 6 : 1) : 0); }
+        if (kind == kMeteor && el >= 8 && el < 14) { d.kind = kCarrier; d.count = 0; }   // ★ heard low down, not decoded: a CARRIER dot
+        v.push_back(d);
+    }
+    return v;
+}
 int main(int argc, char** argv) {
+    if (argc == 3 && std::strcmp(argv[1], "--all") == 0) {
+        const uint32_t T = uint32_t(std::time(nullptr));
+        Store h; h.setDir(argv[2]);
+        auto s = sky(T); auto p = passes(T); s.insert(s.end(), p.begin(), p.end());
+        for (auto& x : birdPasses(T, kMeteor, kVhf, 57166, 10, 350, 86, 16, 9)) s.push_back(x);
+        for (auto& x : birdPasses(T, kFuncube, kVhf, 39444, 4, 20, 60, 12, 5)) s.push_back(x);
+        for (auto& x : birdPasses(T, kCarrier, kUhf, 44909, 3, 300, 50, 9, 4)) s.push_back(x);
+        std::sort(s.begin(), s.end(), [](const Dot& a, const Dot& b) { return a.t < b.t; });
+        h.add(s); h.flushCells();
+        std::printf("seeded %zu dots: ORBCOMM, Meteor, FUNcube, a UHF carrier\n", s.size());
+        return 0;
+    }
     if (argc == 4 && std::strcmp(argv[1], "--dirs") == 0) {
         const uint32_t T = uint32_t(std::time(nullptr));
         Store h; h.setDir(argv[2]); auto s = sky(T); auto p = passes(T); s.insert(s.end(), p.begin(), p.end()); h.add(s); h.flushCells();
