@@ -151,3 +151,36 @@ export function cardOpenRule(open: CardId[], id: CardId, on: boolean): CardId[] 
   if (on) { if (!STICKY_CARDS.has(id)) out = out.filter((x) => STICKY_CARDS.has(x)); out.push(id); }
   return out;
 }
+
+/* ★★★ b100 THE TIME INDICATOR ON THE MAP CHIP (Stuart 11-29: "on the chip for map control next to the auto zoom icon can you
+ *  add a time icon. 1h 1d 7d TS" — then: "it doesnt need to cycle or change, the box itself does that, but just an
+ *  indication of the timescale selected"). READ-ONLY: a clock glyph under the auto-zoom state with the window the map's own
+ *  TIME box (MAP CONTROLS) is set to, in the chips' monospace: 1H · 1D · 7D · 30D · ALL (15M / 6H on the community map).
+ *  THIS SESSION is not a length of time, so it gets no number: the SESSION MARK (a bar and a play triangle — "from the
+ *  start of this visit"). Pressing it is pressing the MAP chip: it opens the card that holds the box. A map with no time
+ *  window draws nothing (never a dead indicator). The web (mapChrome.ts TrackView) and the app (MapChrome.tsx) both use this. */
+export type TimeChip = { kind: 'span'; text: string; words: string } | { kind: 'session'; text: ''; words: string };
+/** The chip's short form of a range (its id + its label in the TIME box), or null for none. */
+export function timeChipOf(r: { id: string; label: string; words?: string } | null | undefined): TimeChip | null {
+  if (!r) return null;
+  const words = r.words || r.label;
+  if (r.id === 'session' || /SESSION/i.test(r.label)) return { kind: 'session', text: '', words: 'This session' };
+  const l = String(r.label || '').toUpperCase().replace(/\s+/g, ' ').trim();
+  if (!l) return null;
+  if (l === 'ALL') return { kind: 'span', text: 'ALL', words };
+  const m = /^(\d+)\s*(MIN|MINS|M|H|HR|HRS|HOURS?|D|DAYS?|W|WEEKS?)$/.exec(l);
+  if (!m) return { kind: 'span', text: l.replace(/\s/g, '').slice(0, 4), words };
+  const n = Number(m[1]), u = m[2][0];
+  if (u === 'H' && n % 24 === 0) return { kind: 'span', text: `${n / 24}D`, words };   // ★ 24 H reads 1D (Stuart's "1d")
+  if (u === 'W') return { kind: 'span', text: `${n * 7}D`, words };
+  return { kind: 'span', text: `${n}${u === 'M' ? 'M' : u}`, words };
+}
+/** The chip's short form for the CURRENT range of a list (null: no list, or the current one is not in it). */
+export function timeChipFor(ranges: ReadonlyArray<{ id: string; label: string; words?: string }> | null | undefined, current: string | null | undefined): TimeChip | null {
+  if (!ranges?.length) return null;
+  return timeChipOf(ranges.find((r) => r.id === current) ?? null);
+}
+/** A screen reader's / tooltip's words for it ("Time window: Heard in the last 7 days"). */
+export function timeChipWords(t: TimeChip | null): string {
+  return !t ? '' : t.kind === 'session' ? 'Time window: this session — only what was first heard since you opened it' : `Time window: ${t.words}`;
+}

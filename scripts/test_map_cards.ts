@@ -3,7 +3,11 @@
 // the defaults, FIT's outlier rule and its default layer.   npx tsx scripts/test_map_cards.ts
 import { mapBarLine } from '../src/services/dialChat';
 import { acTagsFor, acTagHtml } from '../src/utils/acTags';
-import { CARD_IDS, cardDefaults, cardLimit, cardPlace, cardSide, cardToggle, fitDefault, oneSide, rateWords, rateUnit, rateUnitWord, trimOutliers, MAP_HELP, MAP_HELP_NOTES, shortMap, type CardId } from '../src/utils/mapCards';
+import { CARD_IDS, cardDefaults, cardLimit, cardPlace, cardSide, cardToggle, fitDefault, oneSide, rateWords, rateUnit, rateUnitWord, trimOutliers, MAP_HELP, MAP_HELP_NOTES, shortMap, timeChipOf, timeChipFor, timeChipWords, type CardId } from '../src/utils/mapCards';
+import { ISM_LIVE_RANGES, ISM_RANGES } from '../src/services/ism';
+import { NAV_RANGES } from '../src/services/navtexMap';
+import { DIGI_WINDOWS } from '../src/utils/digiMapShared';
+import { withSession } from '../src/services/mapScope';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -82,5 +86,18 @@ ok(/class="tag mil"[^>]*>MIL</.test(acTagHtml('mil')) && /class="tag em"[^>]*>EM
 // ── ★★★ V12 short landscape: the side-panel layout by the map's own size, never the device ──
 ok(shortMap(932, 370) && shortMap(667, 320) && shortMap(852, 340) && shortMap(932, 430), 'short landscape: 932×370, 932×430, 852×340, 667×320');
 ok(!shortMap(390, 844) && !shortMap(1440, 900) && !shortMap(932, 480) && !shortMap(400, 420), 'not: a portrait phone, a desktop, 480 high or more, a window taller than wide');
+// ── ★★★ b100 THE TIME INDICATOR on the MAP chip (Stuart 11-29): read-only, the TIME box's choice in short form ──
+const tc = (r: Array<{ id: string; label: string; words?: string }>, cur: string) => { const t = timeChipFor(r, cur); return !t ? '' : t.kind === 'session' ? 'S' : t.text; };
+ok(ISM_LIVE_RANGES.map((r) => tc(ISM_LIVE_RANGES, r.id)).join() === '1H,1D,7D', `the mesh map: 1 H · 24 H · 7 DAYS read 1H · 1D · 7D (${ISM_LIVE_RANGES.map((r) => tc(ISM_LIVE_RANGES, r.id))})`);
+ok(ISM_RANGES.map((r) => tc(ISM_RANGES, r.id)).join() === '1H,1D,7D,30D,ALL', 'the gallery map: … 30D · ALL');
+ok(NAV_RANGES.map((r) => tc(NAV_RANGES, r.id)).join() === '1H,1D,7D,30D,ALL', 'the NAVTEX map: the same');
+ok(DIGI_WINDOWS.map((r) => tc(DIGI_WINDOWS, r.id)).join() === '1H,1D,7D,30D,ALL', `the AMATEUR map's 1H · 24H · 7D (${DIGI_WINDOWS.map((r) => tc(DIGI_WINDOWS, r.id))})`);
+{ const H = 3600, ages = [{ s: 900, label: '15 MIN' }, { s: H, label: '1 H' }, { s: 6 * H, label: '6 H' }, { s: 24 * H, label: '24 H' }].map((a) => ({ id: String(a.s), label: a.label }));
+  ok(ages.map((a) => tc(ages, a.id)).join() === '15M,1H,6H,1D', `the community map (24 h max): ${ages.map((a) => tc(ages, a.id))}`); }
+const ws = withSession(ISM_LIVE_RANGES, true);
+ok(tc(ws, 'session') === 'S' && timeChipFor(ws, 'session')?.text === '', 'THIS SESSION: the session mark, no number');
+ok(/this session/i.test(timeChipWords(timeChipFor(ws, 'session'))) && timeChipWords(timeChipFor(ISM_LIVE_RANGES, '7d')) === 'Time window: Heard in the last 7 days', 'its words for a screen reader / tooltip');
+ok(timeChipFor([], 'all') === null && timeChipFor(undefined, '7d') === null && timeChipFor(ISM_LIVE_RANGES, 'nope') === null && timeChipOf(null) === null, 'no window (or an unknown choice): nothing drawn — never a dead indicator');
+ok(timeChipOf({ id: 'all', label: 'ALL' })?.text === 'ALL' && timeChipOf({ id: 'x', label: '2 WEEKS' })?.text === '14D', 'ALL stays ALL; weeks read in days');
 console.log(`test_map_cards: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
