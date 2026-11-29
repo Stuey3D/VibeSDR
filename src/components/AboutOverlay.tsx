@@ -59,6 +59,12 @@ const VERSION_HISTORY: { v: string; detail: string }[] = [
   //    control on screen that does nothing on their radio: they conclude the FEATURE is broken,
   //    not that it was never theirs. Same rule as AGENTS.md's "a control that only works on one
   //    radio should not be there".
+  // ★★ V12 beta98 2026-11-29 — MESHTASTIC ON THE COMMUNITY MAP + THE MESH MAPS' NETWORK PAIR (b98-community-meshtastic). Checked
+  //     against the code: the server's community.json "mt" section and "tot" counts (vibe_community.h), the Setup page's
+  //     "Meshtastic nodes" tick box (#communityModes data-cm="meshtastic") and the app's ServerModeScreen COMMUNITY_MODES; the
+  //     mesh maps' LAYERS rows MESHCORE / MESHTASTIC (src/services/meshNets.ts, web main.ts ismMapRender / ismGalMapOpen, app
+  //     SDRScreen ismTrk / ismGalTrk) — drawn only when both networks have nodes.
+  { v: 'V12 (experimental)', detail: 'MESHTASTIC ON THE COMMUNITY MAP, AND A NETWORK SWITCH ON THE MESH MAPS — a server that shares to the community map now shares the Meshtastic nodes it heard as well as the MeshCore ones: their own MESHTASTIC row in LAYERS, in green, beside MESHCORE. What is shared is what the nodes broadcast in public (positions on the default channel; nothing from a private channel or a direct message), and a person’s node, or a node that sends its own position coarsely on purpose, is rounded to about 1 km and marked approximate. The owner can leave Meshtastic out with its own tick box (Setup page and the app’s server screen → community map). Each server now shares up to 1,000 nodes of each network from the last 24 hours (repeaters and room servers kept first), and where a server had more of anything than it could send, the community map says so (“300 of 412”) instead of leaving them out silently. On the server’s own mesh map (ISM → MAP, and the gallery’s LoRa nodes MAP) LAYERS gains MESHCORE and MESHTASTIC, each with its count: switch one off to see only the other network, on the map, in the NODES list and in the routes. It is offered only when both networks have been heard, and the choice is remembered on this device.' },
   // ★★★ V12 beta97 2026-11-27 — THE SATELLITE DIGITAL-MODE SKIMMER (b97-sat-skim; Stuart: "skim the whole transponder passband
   //     live"). UNRELEASED until it has had a real pass. Checked against the code: the SKIM FT8/FT4 key and the heard list are in
   //     the SATELLITE box's transponder rows (web satellites.ts paintXpdr, app SatellitePanel), the words src/services/xpdr.ts
