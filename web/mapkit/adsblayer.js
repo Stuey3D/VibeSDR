@@ -2219,12 +2219,13 @@
           if (!s.fl) { moved = true; continue; }
           const px = Math.max(Math.abs(s.disp.lon - s.fl.lon) * ppd, Math.abs(s.disp.lat - s.fl.lat) * ky);
           if (px >= MOVE || (!gpuOn && Math.abs(angleTo(s.fl.h || 0, s.hdg || 0)) >= TURN_DEG)) moved = true;
+          if (s.fl.k !== s.kind) moved = true;   // ★ beta98 a glyph re-picked by data that arrived later (type → glider) shows without a move
           if (s.fix && s.fix.gs > 0) fastest = Math.max(fastest, (s.fix.gs * 1.852 / 3600 / 111.32) * ky);   // px a second
         }
         if (moved) {
           forceFlush = false;
           flushGl(t);
-          for (const s of ac.values()) if (s.disp) s.fl = { lat: s.disp.lat, lon: s.disp.lon, h: s.hdg || 0 };
+          for (const s of ac.values()) if (s.disp) s.fl = { lat: s.disp.lat, lon: s.disp.lon, h: s.hdg || 0, k: s.kind };
         } else if (animating && fastest > 0) {
           // nothing visible yet: sleep until the fastest aircraft is due its next half pixel (≤ 2 s)
           const wait = Math.min(2000, Math.max(33, (MOVE / fastest) * 1000));

@@ -37,14 +37,16 @@ const PAGE = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewp
 const FILES = { '/v/maplibre-gl.css': 'directory/public/mapgl/vendor/maplibre-gl.css', '/v/maplibre-gl.js': 'directory/public/mapgl/vendor/maplibre-gl.js',
                 '/v/adsblayer.js': 'web/mapkit/adsblayer.js' };
 const srv = http.createServer((q, r) => {
-  if (q.url === '/') { r.setHeader('content-type', 'text/html'); return r.end(PAGE); }
+  if (q.url === '/' || q.url.startsWith('/?')) { r.setHeader('content-type', 'text/html'); return r.end(PAGE); }
   if (q.url === '/v/av.js') { r.setHeader('content-type', 'text/javascript'); return r.end(av); }
   const f = FILES[q.url];
   if (!f) { r.statusCode = 404; return r.end(); }
   r.setHeader('content-type', f.endsWith('.css') ? 'text/css' : 'text/javascript'); r.end(fs.readFileSync(path.join(root, f)));
 });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-const url = `http://127.0.0.1:${srv.address().port}/`;
+// ★ beta98: ?gpu=0 — since the GPU marker layer (GpuMarkers) draws the icons, the symbol source carries no aircraft; the
+//   glyph CHOICE (iconImage's kind key) is the same on both paths, so the symbol path is the one that can be read back here.
+const url = `http://127.0.0.1:${srv.address().port}/?gpu=0`;
 const dbg = await freePort();
 const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-acicons-'));
 const edge = spawn(EDGE, ['--headless=new', '--mute-audio', '--disable-audio-output', `--remote-debugging-port=${dbg}`, '--no-first-run', '--no-default-browser-check',
