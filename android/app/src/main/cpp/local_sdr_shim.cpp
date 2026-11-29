@@ -33713,6 +33713,22 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (preTuned)
                 LOGI("session [%s] already tuned to %.3f kHz %s — landing skipped",
                      session.c_str(), audioFreq.load() / 1e3, mode.c_str());
+            /* ★★ b98-2 THE LANDING'S "landed" REACHES THE PAGE'S OWN SOCKET (Stuart 11-29, Pi 500 V4L: landed on ISM 868, the map
+             *  stayed shut). The web page opens its spectrum socket TWICE at START, 14 ms apart, and closes the first — the one the
+             *  landing ran on — so a one-shot message sent there was lost (headless Edge on the real server: OPEN, OPEN, CLOSE;
+             *  config and ism on the second only). The same session's next spectrum socket within 30 s of the landing is told too;
+             *  the clients open the map once whatever they are told (src/utils/landedMap.ts). Recorded in the landOnMap block. */
+            static std::mutex s_landedMtx;
+            static std::map<std::string, std::pair<std::string, std::chrono::steady_clock::time_point>> s_landed;   // session → message, when
+            {
+                std::string again;
+                { std::lock_guard<std::mutex> lk(s_landedMtx);
+                  const auto nowT = std::chrono::steady_clock::now();
+                  for (auto it = s_landed.begin(); it != s_landed.end();) it = nowT - it->second.second > std::chrono::seconds(30) ? s_landed.erase(it) : std::next(it);
+                  const auto f = session.empty() ? s_landed.end() : s_landed.find(session);
+                  if (f != s_landed.end()) again = f->second.first; }
+                if (!again.empty() && sock) sendText(sock, again);
+            }
             /* ★★★ AND NEVER LAND A SHARED DIAL — NOT EVEN WHEN NOBODY IS LISTENING.
              *
              * On a shared VFO the dial belongs to the RADIO, not to a session: it is where the
@@ -33970,6 +33986,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         const std::string pa = sock->peerAddress();
                         if (pa == "127.0.0.1" || pa == "::1" || pa.rfind("127.", 0) == 0)
                             g_vsLoopbackSessions.fetch_add(1);
+                        /* ★★ b98-2 SAY IT WAS A LANDING (Stuart 11-29, Pi 500 V4L: landed on ISM 868, the map stayed shut). A mode
+                         *  whose screen is not its map (ISM: the box; the mesh map opens on a press) cannot tell a landing from a
+                         *  join, so this one listener is told, once: {"type":"landed","map":"amateur","mode":"ism","band":"868"}.
+                         *  The clients open the mode's map on it (src/utils/landedMap.ts — once, never forced back); an older
+                         *  client ignores an unknown type. */
+                        const std::string landedJ = "{\"type\":\"landed\",\"map\":\"" + mapE.map + "\",\"mode\":\"" + mapE.kindWord()
+                                                  + "\",\"band\":\"" + vibe::gallery::jsonEsc(mapE.band) + "\"}";
+                        sendText(sock, landedJ);
+                        if (!session.empty()) { std::lock_guard<std::mutex> lk(s_landedMtx); s_landed[session] = { landedJ, std::chrono::steady_clock::now() }; }
                     }
                 }
             }

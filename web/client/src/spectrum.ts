@@ -774,6 +774,8 @@ export interface SpectrumCallbacks {
    *  joining — its arrival MEANS ISM is on, on the band it names. null = the server left ISM (`ism_off`). */
   onIsm?: (r: IsmReport | null) => void;
   onIsmError?: (why: string) => void;
+  /** ★★ b98-2 the server LANDED this listener on a map mode (src/utils/landedMap.ts) — the raw message, checked there */
+  onLanded?: (msg: unknown) => void;
   /** ★★ NDB (V12): a report (on) or null (`ndb_off`); refusals; Find NDB / stats answers. */
   onNdb?: (r: NdbReport | null) => void;
   onNdbError?: (why: string) => void;
@@ -1501,6 +1503,9 @@ export class SpectrumClient {
         this.cb.onIsm?.(null);
         return;
       }
+      case 'landed':   // ★★ b98-2 the owner's landing map: this listener was landed, not joined (src/utils/landedMap.ts)
+        this.cb.onLanded?.(msg);
+        return;
       case 'ism_error':
         this.cb.onIsmError?.(String(msg.why ?? 'ISM is not available on this receiver'));
         return;
