@@ -147,6 +147,42 @@
       dcRaf = raf(function () { dcRaf = 0; declutter(); });
     }
     function hit(a, b) { return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; }
+    /* ★★★ CITY NAMES ARE PLACED BEFORE ANY ITEM'S LABEL (beta98, Stuart 11-29 — the Pi 500's mesh map: "BS1 Repeater"
+     *  written over "Bristol"). The basemap's names of tier 0-2 (capitals and cities over 100k: scripts/lib/place-labels.mjs
+     *  CITY_TIER — a national capital, or a population band of 3 or less) seed the declutter as already-placed rects,
+     *  so an item's label goes to its icon's other side, or gives up its name (never its icon), rather than cover the
+     *  city. Towns and villages are not obstacles: the item is what the map is FOR, a suburb is context.
+     *  GPU map: the place layers' symbols MapLibre placed (queryRenderedFeatures), boxed by their text size and the
+     *  monospace advance (JetBrains Mono, 0.6 em), 0.8 em above the dot — the anchor the style gives a city first.
+     *  Leaflet map: vibemap.js's own city labels (.mapLbl.major / .capital), measured. */
+    var PLACE_LAYERS = ['places-a', 'places-b', 'places-c', 'places-d'];
+    function cityRects() {
+      var out = [], gl = map._gl, i;
+      try {
+        if (gl && gl.queryRenderedFeatures) {
+          var ids = PLACE_LAYERS.filter(function (id) { return !!gl.getLayer(id); });
+          if (!ids.length) return out;
+          var box = gl.getContainer().getBoundingClientRect();
+          var fs = gl.queryRenderedFeatures({ layers: ids });
+          for (i = 0; i < fs.length; i++) {
+            var f = fs[i], pr = f.properties || {};
+            var band = pr.pr != null ? Number(pr.pr) : pr.rank != null ? Number(pr.rank) : 9;
+            if (!(Number(pr.kind) === 1 || band <= 3)) continue;
+            var c = f.geometry && f.geometry.coordinates;
+            if (!c) continue;
+            var pt = gl.project(c), lay = (f.layer && f.layer.layout) || {};
+            var size = typeof lay['text-size'] === 'number' ? lay['text-size'] : 16;
+            var name = String(pr.name || ''), w = name.length * size * 0.62 + 4, h = size * 1.2;
+            var cx = box.left + pt.x, by = box.top + pt.y - size * 0.8;
+            out.push({ left: cx - w / 2, right: cx + w / 2, top: by - h, bottom: by + 2 });
+          }
+          return out;
+        }
+        var els = cont.querySelectorAll('.mapLbl.major span, .mapLbl.capital span');
+        for (i = 0; i < els.length; i++) { var r = els[i].getBoundingClientRect(); if (r.width) out.push(r); }
+      } catch (e) { /* a map without the place layers */ }
+      return out;
+    }
     /* ★★ CLUSTERS (2026-11-01, the NAVTEX warnings: hundreds of them along one coast). Below clusterZoom, the items the
      *  host puts in a group gather on the screen: best first (the selected one, then opts.labelRank), each within
      *  CL_PX of one already standing joins it; the one standing shows the count, the others are hidden. Screen space, so
@@ -233,9 +269,10 @@
         }
         cont.setAttribute('data-vtl-yielded', String(nHid));
       };
-      if (!on) { yieldPass([]); return; }
+      var cities = cityRects();
+      if (!on) { yieldPass(cities); return; }
       arr.sort(function (a, b) { return b.rank - a.rank; });
-      var placed = [];
+      var placed = cities.slice();
       var clash = function (a, r) {
         for (var j = 0; j < placed.length; j++) if (hit(r, placed[j])) return true;
         for (var m = 0; m < icons.length; m++) if (icons[m].k !== a.k && hit(r, icons[m].r)) return true;
@@ -256,6 +293,8 @@
       yieldPass(placed);
     }
     map.on('moveend', declutterSoon);
+    // ★ beta98 MapLibre places its names a moment after the camera stops: place the items' labels again once it has
+    try { if (map._gl) map._gl.on('idle', declutterSoon); } catch (e) { /* not the GPU map */ }
     // ★ beta96 the map's box changed size (the AIR & SEA map's top bar grows and shrinks with its chips): place again
     try { map.on('resize', declutterSoon); } catch (e) { /* a map without the event */ }
     map.on('movestart', nogOn); map.on('zoomstart', nogOn);
@@ -586,7 +625,7 @@
       items.clear();
       if (trailLine) try { trailLine.remove(); } catch (err) { /* gone with the map */ }
       if (rxMk) try { rxMk.remove(); } catch (err) { /* gone with the map */ }
-      try { map.off('movestart', nogOn); map.off('zoomstart', nogOn); map.off('moveend', nogOff); map.off('zoomend', nogOff); map.off('zoomend', zoomed); map.off('moveend', declutterSoon); map.off('moveend', vbSoon); } catch (err) { /* gone */ }
+      try { map.off('movestart', nogOn); map.off('zoomstart', nogOn); map.off('moveend', nogOff); map.off('zoomend', nogOff); map.off('zoomend', zoomed); map.off('moveend', declutterSoon); map.off('moveend', vbSoon); if (map._gl) map._gl.off('idle', declutterSoon); } catch (err) { /* gone */ }
       if (vbTimer) { clearTimeout(vbTimer); vbTimer = 0; }
       lastList = null;
       if (card.parentNode) card.parentNode.removeChild(card);

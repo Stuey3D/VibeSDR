@@ -64,6 +64,19 @@ inline int mapTierFor(const std::string& what, int z) {
     return z >= (it == step.end() ? 8 : it->second) ? 2 : 1;
 }
 
+/** ★★★ THE PLACE-NAME HIERARCHY (beta98, Stuart 11-29: "Bristol needs to be in larger font … villages and tiny towns get
+ *  smaller"). The tiers of scripts/lib/place-labels.mjs — the GPU style is generated from it, and
+ *  scripts/test-place-labels.mjs holds these colours equal to it: 0 capital / >5M · 1 >500k · 2 city >100k ·
+ *  3 large town >50k · 4 town / suburb >10k · 5 village. A tier comes from the POPULATION band (a place row's 6th
+ *  field for Natural Earth places, the rank itself for GeoNames towns), never NE's scalerank (Bristol 8, Dover 7). */
+struct PlaceTierLook { uint32_t rgb; float a; };
+inline constexpr PlaceTierLook kPlaceTier[6] = {
+    {0xf4faf6, 1.f}, {0xf0f8f3, 1.f}, {0xe8f6ec, 0.97f}, {0xdaeee0, 0.9f}, {0xcde4d4, 0.8f}, {0xc0d8c8, 0.68f}};
+inline int placeTier(float band, int cap) {
+    if (cap == 1 || band <= 0) return 0;
+    return band <= 2 ? 1 : band <= 3 ? 2 : band <= 4 ? 3 : band <= 6 ? 4 : 5;
+}
+
 /** The map's own faces: Atkinson Hyperlegible at the label sizes (loaded on first use). */
 struct MapFonts {
     Font reg13, bold13, bold15, bold18, reg11, bold22;
@@ -722,7 +735,12 @@ private:
         const auto fs = resolve("places", mapTierFor("places", z_), 2);
         const int z = z_;
         const int rankCut = P_.places == 1 ? 3 : z <= 5 ? 4 : z <= 6 ? 6 : 9;
-        auto rk = [](const MapFile&, const MapRow& r) { return std::isfinite(r.n[2]) ? r.n[2] : 9.f; };
+        // ★ beta98 placed by TIER first (a city before its suburbs wins the collision), then by population band
+        auto rk = [](const MapFile&, const MapRow& r) {
+            const float rank = std::isfinite(r.n[2]) ? r.n[2] : 9.f, band = std::isfinite(r.n[4]) ? r.n[4] : rank;
+            const int cap = std::isfinite(r.n[3]) ? (int)r.n[3] : 0;
+            return placeTier(band, cap) * 100.f + band * 10.f + rank * 0.1f - (cap == 1 ? 1000.f : 0.f);
+        };
         auto keep = [&](const MapFile&, const MapRow& r) {
             const float rank = std::isfinite(r.n[2]) ? r.n[2] : 9;
             const int cap = std::isfinite(r.n[3]) ? (int)r.n[3] : 0;
@@ -734,22 +752,31 @@ private:
             const MapRow& r = *pr.second;
             const float rank = std::isfinite(r.n[2]) ? r.n[2] : 9;
             const int cap = std::isfinite(r.n[3]) ? (int)r.n[3] : 0;
-            const bool major = rank <= 2, shout = cap == 1 || rank == 0, big = shout && z >= 7;
+            // ★ beta98: size, weight and colour from the place's TIER (population), not its scalerank
+            const int tier = placeTier(std::isfinite(r.n[4]) ? r.n[4] : rank, cap);
+            const bool big = tier == 0 && z >= 7, above = tier <= 2;
             const std::string name = big ? up(pr.first->str(r, 0)) : pr.first->str(r, 0);
-            const Font& font = big ? (z >= 9 ? mf.bold22 : mf.bold18) : shout ? mf.bold15 : major ? mf.bold13 : mf.reg13;
+            // The faces are fixed atlases (11 / 13 / 15 / 18 / 22 px): a city climbs them as you close in on it (Leaflet
+            // zooms here — MapLibre's plus one), a town keeps 13, a village drops to 11. Never a suburb above its city.
+            const Font& font = big ? (z >= 9 ? mf.bold22 : mf.bold18)
+                : tier == 0 ? mf.bold15
+                : tier == 1 ? (z >= 8 ? mf.bold18 : mf.bold15)
+                : tier == 2 ? (z >= 9 ? mf.bold15 : mf.bold13)
+                : tier <= 4 ? mf.reg13 : mf.reg11;
             const int w = tc.width(font, name);
             const float fh = (float)font.lineHeight();
             const float x = sxNear(r.x), y = sy(r.y);
             const float pad = z <= 5 ? 5.f : 2.f;
+            // ★ A city's name sits centred ABOVE its dot (the GPU style's first anchor for tier 0-2), towns to the right.
             float bx, by;
-            if (big) { bx = x - w / 2.f - pad; by = y - fh * 1.25f - pad; }
+            if (above) { bx = x - w / 2.f - pad; by = y - fh * 1.25f - pad; }
             else { bx = x + 4 - pad; by = y - fh / 2 - pad; }
-            if (!place(bx, by, w + 2 * pad + (big ? 0 : 2), fh + 2 * pad)) continue;
-            const Rgba col = cap == 1 ? mp::capital : cap == 2 ? rgb(0xd2ebd7, 0.8f) : mp::label;
-            const float rad = cap == 1 ? 3.2f : major ? 2.8f : 2.1f;
+            if (!place(bx, by, w + 2 * pad + (above ? 0 : 2), fh + 2 * pad)) continue;
+            const Rgba col = cap == 1 ? mp::capital : rgb(kPlaceTier[tier].rgb, kPlaceTier[tier].a);
+            const float rad = cap == 1 ? 3.2f : tier <= 1 ? 2.9f : tier == 2 ? 2.7f : tier == 3 ? 2.4f : tier == 4 ? 2.1f : 1.8f;
             if (cap == 1) { g_.circle(x, y, rad + 0.6f, 1.2f, mp::capital); g_.circle(x, y, rad - 0.6f, 0, rgb(0xf0c56a, 0.55f)); }
             else g_.circle(x, y, rad, 0, rgb(0x9ec9a8, 0.92f));
-            if (big) halo(tc, font, name, x, y - fh * 1.25f, col, 1);
+            if (above) halo(tc, font, name, x, y - fh * 1.25f, col, 1);
             else halo(tc, font, name, x + 6, y - fh / 2, col);
             poi.push_back({bx, by, (float)w + 2 * pad, fh + 2 * pad, pr.first->str(r, 0), cap == 1 ? "capital" : "place", mercLat(r.y), mercLon(r.x)});
             n++;

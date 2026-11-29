@@ -514,8 +514,10 @@
    *  moving label pops in and out as its neighbours slide past. Decided here instead, twice a second:
    *  a label sits right of its icon and is kept only if it overlaps no kept label and no OTHER
    *  aircraft. Labels already shown go first (sticky), then by priority (lower = more important).
-   *  items: [{ id, x, y, w, h, pri }] in CSS px (x,y = the icon's centre). Returns a Set of ids. */
-  function placeLabels(items, prev, vw, vh, max) {
+   *  items: [{ id, x, y, w, h, pri }] in CSS px (x,y = the icon's centre). Returns a Set of ids.
+   *  ★ beta98 obstacles: [{ x0, x1, y0, y1 }] — the basemap's CITY names (cityBoxes), placed before any aircraft's
+   *  label: a label that would cover one is not drawn, unless it is the selected aircraft's or an emergency's. */
+  function placeLabels(items, prev, vw, vh, max, obstacles) {
     const ICON_HALF = 9, GAP = 12;
     const order = items.slice().sort((a, b) => {
       const pa = prev && prev.has(a.id) ? 0 : 1, pb = prev && prev.has(b.id) ? 0 : 1;
@@ -532,6 +534,7 @@
         if (o.id === it.id) continue;
         if (o.x + ICON_HALF > box.x0 && o.x - ICON_HALF < box.x1 && o.y + ICON_HALF > box.y0 && o.y - ICON_HALF < box.y1) { hit = true; break; }
       }
+      if (!hit && obstacles && it.pri >= 0) for (const k of obstacles) if (box.x0 < k.x1 && box.x1 > k.x0 && box.y0 < k.y1 && box.y1 > k.y0) { hit = true; break; }
       if (hit) continue;
       kept.push(box); out.add(it.id);
     }
@@ -2250,6 +2253,28 @@
       return altColour(num(s.a.alt_baro) != null ? num(s.a.alt_baro) : num(s.a.alt_geom), th);
     }
     function labelText(s) { const al = labelAlt(s); return al ? labelName(s) + '\n' + al : labelName(s); }
+    /* ★★ beta98 THE CITY NAMES WIN (Stuart 11-29: "Bristol" under a marker's label on the mesh map — the same rule on
+     *  every map). The basemap's capitals and cities over 100k (scripts/lib/place-labels.mjs CITY_TIER: a national
+     *  capital, or a population band of 3 or less) that MapLibre has placed, boxed above their dot — the anchor the
+     *  style gives a city first — by their text size and the monospace advance (JetBrains Mono, 0.6 em). */
+    function cityBoxes() {
+      const out = [];
+      if (!gl || !gl.queryRenderedFeatures) return out;
+      try {
+        const ids = ['places-a', 'places-b', 'places-c', 'places-d'].filter((id) => !!gl.getLayer(id));
+        if (!ids.length) return out;
+        for (const f of gl.queryRenderedFeatures({ layers: ids })) {
+          const pr = f.properties || {};
+          const band = pr.pr != null ? Number(pr.pr) : pr.rank != null ? Number(pr.rank) : 9;
+          if (!(Number(pr.kind) === 1 || band <= 3) || !f.geometry || !f.geometry.coordinates) continue;
+          const pt = gl.project(f.geometry.coordinates), lay = (f.layer && f.layer.layout) || {};
+          const size = typeof lay['text-size'] === 'number' ? lay['text-size'] : 16;
+          const w = String(pr.name || '').length * size * 0.62 + 4, by = pt.y - size * 0.8;
+          out.push({ x0: pt.x - w / 2, x1: pt.x + w / 2, y0: by - size * 1.2, y1: by + 2 });
+        }
+      } catch (e) { /* the style without its place layers */ }
+      return out;
+    }
     function decideLabels() {
       const v = viewSize(), items = [];
       for (const s of ac.values()) {
@@ -2264,7 +2289,7 @@
           : rx ? distNm(rx.lat, rx.lon, s.disp.lat, s.disp.lon) : (num(s.a.seen) || 0);
         items.push({ id: s.hex, x: p.x, y: p.y, w, h, pri });
       }
-      labelled = placeLabels(items, labelled, v.w, v.h, LABEL_MAX);
+      labelled = placeLabels(items, labelled, v.w, v.h, LABEL_MAX, cityBoxes());
       for (const s of ac.values()) s.lblWant = labelled.has(s.hex);
       kick();
     }
