@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { adsbRowSizes } from '../src/services/adsbList';
 import { avHave, avHavePos } from '../src/services/aviationMap';
 import { chromeGeom, cardBox, listRowsFor, listWidthFor, liveBadges, rateRows, rateChip, gainRowFor, mapSpecWanted, mwfCrop, mwfDue, mwfDims, mwfX,
-         pillWords, padOrder, listFlowStep, chromeScale, chromeGeomAt, cardBoxAt, CHIP_ORDER, TAB_H, serversRows, sourceRows, layerOthers, fitGroupOf, fitGroups, fitMainOf, BR_ROW_W, GAP, cardRise, itemCardArea, listStops, layerCountText, layerPosWords, FTAB_H, LIST_CHIP_H, layerOtherCounts, layerSplit, layerFamilies as layerFamiliesX, pillBox, feedNotice, type ChipId, type ChromeGeom } from '../src/utils/mapChrome';
+         pillWords, padOrder, listFlowStep, chromeScale, chromeGeomAt, cardBoxAt, CHIP_ORDER, TAB_H, serversRows, sourceRows, layerOthers, fitGroupOf, fitGroups, fitMainOf, BR_ROW_W, MAP_TIME_H, MAP_TIME_W, GAP, cardRise, itemCardArea, listStops, layerCountText, layerPosWords, FTAB_H, LIST_CHIP_H, layerOtherCounts, layerSplit, layerFamilies as layerFamiliesX, pillBox, feedNotice, type ChipId, type ChromeGeom } from '../src/utils/mapChrome';
 import { scopeRadioOk, scopeList } from '../src/services/mapScope';
 import { wfModelChannels, wfModelNdb } from '../src/utils/mapWfModel';
 import { revealScrollTarget } from '../src/utils/navReveal';
@@ -527,5 +527,16 @@ ok(mapSpecWanted({ mapUp: true, live: true, wfOpen: true }), 'a LIVE map with th
   ok(wide.boxes.layers!.w > 44, 'a five-figure count widens it');
 }
 
+// ── ★★★ b100 the MAP chip's TIME INDICATOR: the chip grows to hold it — under the glyph (tall), beside it (short row) ──
+{
+  const ins = { top: 62, bottom: 34, left: 0, right: 0 };
+  const a = chromeGeom({ w: 440, h: 956, insets: ins, chips: ALL }), b = chromeGeom({ w: 440, h: 956, insets: ins, chips: ALL, mapTime: true });
+  ok(b.boxes.map!.h === a.boxes.map!.h + MAP_TIME_H && b.boxes.map!.w === a.boxes.map!.w && !overlaps(b) && inside(b), `tall: MAP ${a.boxes.map!.h} → ${b.boxes.map!.h} high, nothing overlaps`);
+  const f = chromeGeom({ w: 375, h: 560, insets: { top: 20, bottom: 0, left: 0, right: 0 }, chips: ALL, mapTime: true });
+  ok(!overlaps(f) && (f.cardFrom.map === 'R' ? f.boxes.map!.y + f.boxes.map!.h <= (f.boxes.health?.y ?? 1e9) : true), `flanking (SE): MAP on the right still clears HEALTH below it`);
+  const s0 = chromeGeom({ w: 932, h: 370, insets: { top: 0, bottom: 21, left: 59, right: 59 }, chips: ALL }), s1 = chromeGeom({ w: 932, h: 370, insets: { top: 0, bottom: 21, left: 59, right: 59 }, chips: ALL, mapTime: true });
+  ok(s1.short && s1.boxes.map!.w === s0.boxes.map!.w + MAP_TIME_W && s1.boxes.map!.h === TAB_H && !overlaps(s1) && inside(s1), `short row: MAP ${s0.boxes.map!.w} → ${s1.boxes.map!.w} wide, still one row inside the safe rectangle`);
+  ok(/timeChipFor\(p\.map\.ranges, p\.map\.range\)/.test(readFileSync('src/components/MapChrome.tsx', 'utf8')) && /<TimeMark /.test(readFileSync('src/components/MapChrome.tsx', 'utf8')), 'MapChrome draws it from the MAP card\'s own ranges (read-only — no press of its own)');
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

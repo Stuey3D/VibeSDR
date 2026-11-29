@@ -98,6 +98,7 @@ const ws = withSession(ISM_LIVE_RANGES, true);
 ok(tc(ws, 'session') === 'S' && timeChipFor(ws, 'session')?.text === '', 'THIS SESSION: the session mark, no number');
 ok(/this session/i.test(timeChipWords(timeChipFor(ws, 'session'))) && timeChipWords(timeChipFor(ISM_LIVE_RANGES, '7d')) === 'Time window: Heard in the last 7 days', 'its words for a screen reader / tooltip');
 ok(timeChipFor([], 'all') === null && timeChipFor(undefined, '7d') === null && timeChipFor(ISM_LIVE_RANGES, 'nope') === null && timeChipOf(null) === null, 'no window (or an unknown choice): nothing drawn — never a dead indicator');
+ok(['2 MIN', '15 MIN', '3 H'].map((l) => timeChipOf({ id: l, label: l })?.text).join() === '2M,15M,3H', 'the app\'s spot ages: 2M · 15M · 3H');
 ok(timeChipOf({ id: 'all', label: 'ALL' })?.text === 'ALL' && timeChipOf({ id: 'x', label: '2 WEEKS' })?.text === '14D', 'ALL stays ALL; weeks read in days');
 console.log(`test_map_cards: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

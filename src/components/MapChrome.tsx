@@ -32,7 +32,7 @@ import { SnrChip } from './SnrChip';
 import EdgeChip, { HealthTabIcon, ClockTabIcon } from './EdgeChip';
 import MapMiniWaterfall, { type MwfFrame, type MwfStore } from './MapMiniWaterfall';
 import { addKeyListener } from '../utils/hardwareKeys';
-import { CARD_IDLE_MS, MAP_HELP, MAP_HELP_NOTES } from '../utils/mapCards';
+import { CARD_IDLE_MS, MAP_HELP, MAP_HELP_NOTES, timeChipFor, timeChipWords, type TimeChip } from '../utils/mapCards';
 import { chromeGeom, chromeGeomAt, cardBoxAt, cardRise, itemCardArea, layerSplit, layerCountText, pillBox, chromeScale, liveBadges, rateChip, pillWords, ASK_PULSE_MS, GAP, CHIP, FTAB_H, LIST_CHIP_H, ROW_H,
          type ChipId, type Insets, type GainRow, type RateRow } from '../utils/mapChrome';
 import { TUNE_GROUP_LABEL, TUNE_ICON_PATH, type AirSeaTuneRow } from '../services/airSeaTune';
@@ -225,12 +225,14 @@ export default function MapChrome(p: MapChromeProps) {
   // ★★★ beta97 hotfix each family's count as drawn: "0/25" (on the map / heard) when they differ — the chip sizes itself to it
   const famCount = (f: { n: number; pos?: number }) => (f.n > 999 ? '999+' : layerCountText(f.n, f.pos));
   const famText = p.layers?.fam.map(famCount) ?? [];
+  // ★★★ b100 the MAP chip's TIME INDICATOR (Stuart 11-29): read-only, the window MAP's TIME row is set to; none without one
+  const timeNow = timeChipFor(p.map.ranges, p.map.range);
   const k = chromeScale(p.winW, p.winH);
   const geo = chromeGeomAt({ w: p.winW, h: p.winH, insets: p.insets, chips,
                              layersW: 30 + famText.reduce((a, t) => a + 18 + t.length * 7, 0), layersCompactW: 30 + (famText[0]?.length ?? 1) * 7 + 18,
                              // ★ tall: each family an icon over its count, the chip as tall and as wide as they need
                              layersTallH: famText.length ? famText.length * 31 + 10 : 44, layersTallW: 16 + Math.max(15, ...famText.map((t) => t.length * 7.2)),
-                             rateW: Math.min(150, 26 + rc.text.length * 6.6 + (rc.more ? 26 : 0)) }, k);
+                             rateW: Math.min(150, 26 + rc.text.length * 6.6 + (rc.more ? 26 : 0)), mapTime: !!timeNow }, k);
   const g = geo.g;
 
   // ── transient cards: one at a time; idle / map tap / another card fold it ──
@@ -295,10 +297,14 @@ export default function MapChrome(p: MapChromeProps) {
       case 'stats': return <ModeIcon name="stats" size={22 * k} color={col} />;
       /* ★ MAP: the folded map with the camera's state on it — AUTO on (magnifier + A), paused (the pause), off (no entry) */
       case 'map': return (
-        <View>
-          <ModeIcon name="map" size={22 * k} color={col} />
-          <View style={s.mapState}><ModeIcon name={p.map.ctl.auto === 'on' ? 'zoomAuto' : p.map.ctl.auto === 'paused' ? 'zoomPause' : 'noEntry'} size={12 * k}
-                                             color={p.map.ctl.auto === 'off' ? '#ff6b5e' : p.map.ctl.auto === 'paused' ? '#ffb833' : C.live} /></View>
+        <View style={timeNow ? (g.short ? s.mapTimeRow : s.mapTimeCol) : undefined}>
+          <View>
+            <ModeIcon name="map" size={22 * k} color={col} />
+            <View style={s.mapState}><ModeIcon name={p.map.ctl.auto === 'on' ? 'zoomAuto' : p.map.ctl.auto === 'paused' ? 'zoomPause' : 'noEntry'} size={12 * k}
+                                               color={p.map.ctl.auto === 'off' ? '#ff6b5e' : p.map.ctl.auto === 'paused' ? '#ffb833' : C.live} /></View>
+          </View>
+          {/* ★★★ b100 under the glyph (beside it in the short row): a muted clock over the window, or the session mark */}
+          {timeNow && <TimeMark t={timeNow} short={g.short} />}
         </View>);
       case 'chat': return <ChatGlyph col={col} />;
       default: return null;
@@ -429,7 +435,7 @@ export default function MapChrome(p: MapChromeProps) {
     const tuneLocked = id === 'tune' && locked;
     return (
       <ChipKey key={id} style={[s.chip, shape, pos, isOpen && s.chipOpen, tuneLocked && s.dim]}
-               words={id === 'tune' && tuneLocked ? `Tune — ${p.lockWhy}` : `${CHIP_WORDS[id]}${isOpen ? ' — close' : ''}`}
+               words={id === 'tune' && tuneLocked ? `Tune — ${p.lockWhy}` : `${CHIP_WORDS[id]}${id === 'map' && timeNow ? `. ${timeChipWords(timeNow)}` : ''}${isOpen ? ' — close' : ''}`}
                onPress={() => (tuneLocked ? refuse() : toggle(id))}>
         {chipIcon(id, col)}
       </ChipKey>
@@ -483,6 +489,19 @@ export default function MapChrome(p: MapChromeProps) {
   }
 }
 
+/** ★★★ b100 THE TIME INDICATOR on the MAP chip (mapCards.ts timeChipOf; the web's .tst): a muted clock, then the window in
+ *  the chips' font, bright — or, for THIS SESSION (not a length of time), the session mark: a bar and a play triangle. */
+function TimeMark({ t, short }: { t: TimeChip; short: boolean }) {
+  const k = useContext(KCtx), s = scaledStyles(k);
+  return (
+    <View style={[s.timeMark, short && s.timeMarkShort]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <ModeIcon name="clock" size={12 * k} color={C.dim} />
+      {t.kind === 'session'
+        ? <Svg width={12 * k} height={9 * k} viewBox="0 0 12 9"><Path d="M1.6 0.5h0.8a0.6 0.6 0 0 1 0.6 0.6v6.8a0.6 0.6 0 0 1-0.6 0.6h-0.8a0.6 0.6 0 0 1-0.6-0.6V1.1a0.6 0.6 0 0 1 0.6-0.6zM5 0.6v7.8L11.2 4.5z" fill={C.ink} /></Svg>
+        : <Text style={s.timeTxt} numberOfLines={1}>{t.text}</Text>}
+    </View>
+  );
+}
 const CHIP_WORDS: Partial<Record<ChipId, string>> = { servers: 'Servers — leave, or switch radio', tune: 'Tune — mode and gain', layers: 'Layers',
   stats: 'Stats — newest, furthest, longest tracked', map: 'Map controls', chat: 'Chat' };
 
@@ -1193,6 +1212,12 @@ const RAW = {
   drawerIn: { borderColor: '#ffd34d' },
   itemCard: { zIndex: 60, paddingBottom: 8 },
   mapState: { position: 'absolute', right: -7, bottom: -6, backgroundColor: 'rgba(12,14,12,0.95)', borderRadius: 7 },
+  // ★★★ b100 the MAP chip's time indicator (TimeMark): under the glyph (tall), beside it (short row), a rim-coloured rule between
+  mapTimeCol: { alignItems: 'center', gap: 9 },
+  mapTimeRow: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  timeMark: { alignItems: 'center', gap: 1, borderTopWidth: 1, borderTopColor: C.rim, paddingTop: 3, minWidth: 26 },
+  timeMarkShort: { borderTopWidth: 0, paddingTop: 0, borderLeftWidth: 1, borderLeftColor: C.rim, paddingLeft: 5, minWidth: 0 },
+  timeTxt: { fontFamily: F, fontSize: 10, fontWeight: '700', color: C.ink },
   drawerFlush: { borderLeftWidth: 0, borderBottomWidth: 0, borderBottomLeftRadius: 0, borderTopLeftRadius: 0 },
   ftab: { position: 'absolute', width: 34, height: FTAB_H, backgroundColor: C.ground, borderWidth: 1, borderBottomWidth: 0, borderColor: C.rim, borderTopLeftRadius: 8, borderTopRightRadius: 8, alignItems: 'center', justifyContent: 'center' },
   ftabTxt: { color: C.ink, fontSize: 13 },
