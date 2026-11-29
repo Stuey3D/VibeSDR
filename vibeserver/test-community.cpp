@@ -191,7 +191,7 @@ int main() {
         CHECK(c.get(now - 1000, kCacheSec, build).body == "{\"n\":4}", "a clock that went back rebuilds rather than serving for ever");
     }
 
-    std::printf("== 7. MeshCore nodes from the ISM gallery card — MeshCore only, a person rounded, no receiver line\n");
+    std::printf("== 7. MeshCore nodes from the ISM gallery card — each network its own rows, a person rounded, no receiver line\n");
     {
         const char* dot = " \xc2\xb7 ";
         auto row = [&](std::vector<std::string> f) { std::string o; for (size_t i = 0; i < f.size(); i++) o += (i ? dot : "") + f[i]; return o + "\n"; };
@@ -202,13 +202,144 @@ int main() {
             + "Acurite 5n1 weather sensor at 52.3, -1.2\n";
         const int64_t day = now / 86400;
         const auto nodes = meshNodesOfCard(card, day);
-        CHECK(nodes.size() == 2, "two MeshCore nodes, the Meshtastic one and the sensor left out (%zu)", nodes.size());
-        CHECK(nodes.size() == 2 && std::fabs(nodes[1].lat - 52.99) < 1e-9 && std::fabs(nodes[1].lon + 1.11) < 1e-9 && nodes[1].approx, "a companion (a person) rounded to 0.01°");
-        CHECK(nodes.size() == 2 && std::fabs(nodes[0].lat - 52.12345) < 1e-9, "a repeater exact");
+        CHECK(nodes.size() == 3, "two MeshCore nodes and the Meshtastic one; the sensor left out (%zu)", nodes.size());
+        CHECK(nodes.size() == 3 && std::fabs(nodes[1].lat - 52.99) < 1e-9 && std::fabs(nodes[1].lon + 1.11) < 1e-9 && nodes[1].approx, "a companion (a person) rounded to 0.01°");
+        CHECK(nodes.size() == 3 && std::fabs(nodes[0].lat - 52.12345) < 1e-9, "a repeater exact");
         const std::string j = meshRows(nodes, now);
         CHECK(count(j, "[\"") == 2 && j.find("52.3456") == std::string::npos && j.find("Receiver") == std::string::npos, "rows: no receiver position: %s", j.c_str());
+        CHECK(j.find("MT node") == std::string::npos, "the MeshCore rows carry no Meshtastic node");
+        const std::string jt = meshRows(nodes, now, "Meshtastic");
+        CHECK(count(jt, "[\"") == 1 && jt.find("\"MT node\"") != std::string::npos && jt.find("Hilltop") == std::string::npos, "the Meshtastic rows: its node only: %s", jt.c_str());
+        CHECK(jt.find(",0,0]") != std::string::npos, "a Meshtastic row: approx 0, precision 0 (full / not said): %s", jt.c_str());
         CHECK(meshRows(nodes, now + 2 * 86400).empty(), "older than the 24 h window → nothing");
     }
+    std::printf("== 7b. beta98 Meshtastic precision, the 1000 cap, infrastructure first, honest totals\n");
+    {
+        const char* dot = " \xc2\xb7 ";
+        auto row = [&](std::vector<std::string> f) { std::string o; for (size_t i = 0; i < f.size(); i++) o += (i ? dot : "") + f[i]; return o + "\n"; };
+        const std::string head = "Each node, most recent first (last heard \xc2\xb7 first heard \xc2\xb7 times heard \xc2\xb7 heard by \xc2\xb7 network \xc2\xb7 type \xc2\xb7 name \xc2\xb7 id \xc2\xb7 position \xc2\xb7 hops \xc2\xb7 SNR dB \xc2\xb7 MHz):\n";
+        const std::string card = head
+            + row({ "11:50:00", "08:00:00", "4\xc3\x97", "live", "Meshtastic", "repeater", "Coarse RTR", "!0c0ffee0", "52.240123, -0.895456", "0", "3.0", "869.525" })
+            + row({ "11:49:00", "08:00:00", "2\xc3\x97", "live", "Meshtastic", "companion", "Pocket", "!12345678", "52.25, -0.90 approx", "1", "1.0", "869.525" })
+            + row({ "11:48:00", "08:00:00", "2\xc3\x97", "live", "Meshtastic", "repeater", "Exact RTR", "!0e0e0e0e", "52.300000, -0.700000", "0", "1.0", "869.525" })
+            + "\nRoutes heard (id \xc2\xb7 relays):\nabcd \xc2\xb7 5a 9f\n"
+            + "\nPosition precision (id \xc2\xb7 bits):\n!0c0ffee0 \xc2\xb7 13\n!12345678 \xc2\xb7 99\n";
+        const auto nodes = meshNodesOfCard(card, now / 86400);
+        CHECK(nodes.size() == 3, "three Meshtastic nodes (%zu)", nodes.size());
+        const MeshNode* coarse = nullptr; for (const auto& n : nodes) if (n.node == "!0c0ffee0") coarse = &n;
+        CHECK(coarse && coarse->prec == 13 && coarse->approx && std::fabs(coarse->lat - 52.24) < 1e-9 && std::fabs(coarse->lon + 0.90) < 1e-9,
+              "★ a node that keeps its position coarse (13 bits): approximate, rounded to 0.01°, its bits kept");
+        const std::string jt = meshRows(nodes, now, "Meshtastic");
+        CHECK(jt.find("\"!0c0ffee0\",\"Coarse RTR\",\"repeater\",52.2400,-0.9000,") != std::string::npos && jt.find(",1,13]") != std::string::npos,
+              "its row: rounded, approx 1, precision 13: %s", jt.c_str());
+        CHECK(jt.find("\"Exact RTR\",\"repeater\",52.3000,-0.7000,") != std::string::npos, "a full-precision repeater exact");
+        CHECK(jt.find(",99]") == std::string::npos, "a nonsense precision (99) is ignored");
+
+        // ★★ the cap: 1200 MeshCore nodes, 200 repeaters among them all OLDER than the companions — trimmed to 1000 the
+        //    repeaters are all kept (fixed infrastructure first), the total says 1200
+        std::vector<MeshNode> many;
+        for (int i = 0; i < 1200; ++i) {
+            MeshNode n; n.net = "MeshCore"; n.node = "k" + std::to_string(i); n.name = "N" + std::to_string(i);
+            n.type = i < 200 ? "repeater" : i < 210 ? "room server" : "companion"; n.lat = 51 + i * 1e-3; n.lon = -1; n.count = 1;
+            n.last = i < 210 ? now - 80000 + i : now - 1000 + i % 900;
+            many.push_back(n);
+        }
+        size_t total = 0;
+        const std::string jm = meshRows(many, now, "MeshCore", kMeshMax, kMeshSinceSec, &total);
+        CHECK(kMeshMax == 1000 && total == 1200 && count(jm, "[\"") == 1000, "1200 nodes → 1000 rows, total 1200 (%zu rows, total %zu)", count(jm, "[\""), total);
+        CHECK(count(jm, "\"repeater\"") == 200 && count(jm, "\"room server\"") == 10, "every repeater and room server kept though they are the oldest");
+        CHECK(jm.rfind("[\"k", 0) == 0 && jm.find("\"repeater\"") < jm.find("\"companion\""), "infrastructure first in the rows");
+        CHECK(jm.size() <= kMeshBytes, "within the section's byte cap (%zu)", jm.size());
+        // the byte cap: 1000 worst-case rows (names of 40 quote marks) stop at kMeshBytes, counted honestly
+        std::vector<MeshNode> fat;
+        for (int i = 0; i < 1000; ++i) { MeshNode n; n.net = "MeshCore"; n.node = "0123456789abcde" + std::to_string(i % 10); n.node += std::to_string(i);
+                                         n.name = std::string(40, '"'); n.type = "room server"; n.lat = -45.1234; n.lon = -123.1234; n.count = 123456; n.last = now - i; fat.push_back(n); }
+        size_t ft = 0;
+        const std::string jf = meshRows(fat, now, "MeshCore", kMeshMax, kMeshSinceSec, &ft);
+        CHECK(jf.size() <= kMeshBytes && ft == 1000, "worst-case rows stay within %zu bytes (%zu), total 1000", kMeshBytes, jf.size());
+
+        // ★★ assemble: each section's total in "tot"; ships / aircraft the same pattern
+        std::vector<std::string> layers;
+        Section sm { "m", "[" + jm + "]", { "mesh" }, 1200 }, ss { "s", "[[1]]", { "ais" }, 412 }, sn { "b", "[[\"X\"]]", { "ndb" } };
+        const std::string a = assemble(now, { sm, ss, sn }, kMaxBytes, &layers);
+        CHECK(a.find(",\"tot\":{\"m\":1200,\"s\":412}") != std::string::npos, "tot: {m:1200, s:412}; an uncounted section absent");
+        Section mt { "mt", "[" + jt + "]", { "meshtastic" }, 3 };
+        const std::string a2 = assemble(now, { sm, mt }, kMaxBytes, &layers);
+        CHECK(layers.size() == 2 && layers[0] == "mesh" && layers[1] == "meshtastic", "the meshtastic layer after mesh");
+        CHECK(sectionsOfLayer("meshtastic").size() == 1 && sectionsOfLayer("meshtastic")[0] == "mt" && sectionTtl("mt") == 30, "meshtastic → section mt, live 30 s");
+        CHECK(layerAllowed("meshtastic", [](const char* m) { return std::string(m) == "ism"; }) == false
+              && layerAllowed("meshtastic", [](const char*) { return false; }), "ISM blocked → no Meshtastic, as MeshCore");
+        CHECK(offSet("meshtastic").count("meshtastic") == 1, "the owner can leave Meshtastic out");
+        (void)a2;
+    }
+
+    std::printf("== 7e. beta98 over the 640 KB cap: TRIM the largest first, drop whole only by priority, never silently\n");
+    {
+        auto rowsOf = [](int n, size_t pad, const char* tag) { std::string o = "["; for (int i = 0; i < n; ++i) o += (i ? "," : "") + std::string("[\"") + tag + std::to_string(i) + "\",\"" + std::string(pad, 'x') + "\",[1,2]]"; return o + "]"; };
+        CHECK(topRows("[[1,\"a,]\",[2]],[3],4,\"x\"]").size() == 4 && topRows("{\"a\":[1]}").empty() && topRows("[]").empty(), "topRows: elements, strings and nesting respected");
+        // three sections: a big mesh (1000 × ~120 B), ships (500 × ~110 B), a small NDB — capped at 100 KB
+        std::vector<std::string> layers;
+        const Section m { "m", rowsOf(1000, 100, "k"), { "mesh" }, 1200 }, s { "s", rowsOf(500, 90, "s"), { "ais" } }, b { "b", rowsOf(10, 20, "b"), { "ndb" } };
+        const std::string j = assemble(now, { m, s, b }, 100 * 1024, &layers);
+        CHECK(j.size() <= 100 * 1024 && utf8Valid(j), "within the cap (%zu)", j.size());
+        CHECK(j.find("\"dropped\"") == std::string::npos && layers.size() == 3, "nothing dropped: every section still there (%s)", j.substr(j.size() - 80).c_str());
+        const size_t pm = j.find("\"m\":["), ps = j.find("\"s\":["), pb = j.find("\"b\":[");
+        CHECK(pm != std::string::npos && ps != std::string::npos && pb != std::string::npos, "m, s and b all present");
+        CHECK(count(j, "\"b") >= 10, "the small section untouched");
+        CHECK(j.find("\"k0\"") != std::string::npos && j.find("\"k999\"") == std::string::npos, "the big one trimmed from its END (its first rows — the kept order — stay)");
+        CHECK(j.find(",\"tot\":{\"m\":1200,\"s\":500}") != std::string::npos, "tot: the mesh's real 1200, the ships' 500 (trimmed: its count added)");
+        // a section that cannot be trimmed (an object) and too big: dropped by priority (nm before a), named
+        const Section nm { "nm", "{\"areas\":[" + std::string(80000, ' ') + "]}", { "navtex" } }, a { "a", rowsOf(30, 50, "a"), { "adsb" } };
+        const std::string j2 = assemble(now, { a, nm }, 60 * 1024, &layers);
+        CHECK(j2.find("\"dropped\":[\"nm\"]") != std::string::npos && j2.find("\"a\":[") != std::string::npos && j2.size() <= 60 * 1024, "the forecasts (an object) go, named; the aircraft stay");
+        // trimming floor: kTrimKeepRows, then whole sections by rank
+        const std::string j3 = assemble(now, { Section{ "p", rowsOf(100, 400, "p"), { "aprs" } }, Section{ "a", rowsOf(100, 400, "a"), { "adsb" } } }, 12 * 1024, &layers);
+        CHECK(j3.size() <= 12 * 1024 && j3.find("\"dropped\":[\"p\"]") != std::string::npos && j3.find("\"a\":[") != std::string::npos, "both at their floor and still over: APRS goes before the aircraft (%zu)", j3.size());
+    }
+
+    std::printf("== 7c. beta98 UTF-8: every cut on a code point, every answer valid\n");
+    {
+        const std::string dotc = "\xc2\xb7";
+        CHECK(utf8Prefix("ab" + dotc + "cd", 3) == "ab" && utf8Prefix("ab" + dotc + "cd", 4) == "ab" + dotc, "utf8Prefix never splits ·");
+        CHECK(utf8Prefix("\xe2\x80\x9cxy", 2).empty() && utf8Prefix("\xf0\x9f\x93\xa1!", 4) == "\xf0\x9f\x93\xa1", "3- and 4-byte characters whole or not at all");
+        const std::string torn = "J3E telephony \xc2\xb7 10\xc2\xb0" "14'N 107\xc2\xb0" "01'E \xc2";   // ★ the Pi 500's DSC title (11-29)
+        CHECK(!utf8Valid(torn) && utf8Valid(utf8Scrub(torn)) && utf8Scrub(torn) == torn.substr(0, torn.size() - 1), "the torn tail is left out");
+        CHECK(utf8Valid(jsonEsc(torn)) && utf8Valid(jsonEsc("a\xff" "b\xed\xa0\x80" "c")), "jsonEsc's output is valid UTF-8 (a stray byte, a surrogate)");
+        const std::string a = assemble(now, { { "d", "[[1,2,3,1,\"" + torn + "\",\"f.txt\"]]", { "dsc" } } });
+        CHECK(utf8Valid(a) && a.find("107\xc2\xb0" "01'E \",\"f.txt\"") != std::string::npos, "a section built from an older index line leaves valid: %s", a.c_str());
+        // the gallery's own index writer (the source of the torn title)
+        const std::string t120 = std::string(118, 'x') + dotc + "y";
+        CHECK(vibe::gallery::printable(t120, 120).size() == 120 && utf8Valid(vibe::gallery::printable(t120, 120)), "printable: · that fits is kept");
+        CHECK(vibe::gallery::printable(t120, 119) == std::string(118, 'x'), "printable: · that would pass the cap is left out whole");
+        CHECK(vibe::gallery::printable("\xe2\x80\x9cquote\xe2\x80\x9d", 2).empty() && vibe::gallery::printable("ab\x01" + dotc, 4) == "ab" + dotc,
+              "printable: a 3-byte character past the cap, control characters still dropped");
+        // aircraft keys / names cut then escaped
+        vibeavshare::Row w = plane(0, nowMs, true); w.icao = 0; w.reg = "G-\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9"; w.flight = "\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9";
+        CHECK(utf8Valid(aircraftCompact({ w }, nowMs)), "an aircraft row with long accented fields is valid UTF-8");
+    }
+
+    std::printf("== 7d. beta98 totals of the other capped readers\n");
+    {
+        size_t t = 0;
+        const std::string rows = "[\"S1\",1,100],[\"S2\",1,300],[\"S1\",1,200],[\"S3\",1,50]";
+        CHECK(rowsDedupe(rows, 0, 2, 2, &t) == "[\"S2\",1,300],[\"S1\",1,200]" && t == 3, "rowsDedupe: 2 shown of 3 keys (%zu)", t);
+        std::vector<NdbRow> nd;
+        for (int i = 0; i < 400; ++i) { NdbRow x; x.ident = "N" + std::to_string(i); x.hz = 300000 + i * 1000; x.lat = 51; x.lon = 0; x.last = now - i; nd.push_back(x); }
+        size_t nt = 0;
+        const std::string nr = ndbRows(nd, now, kNdbMax, kNdbSinceSec, &nt);
+        CHECK(count(nr, "[\"") == kNdbMax && nt == 400, "ndbRows: %zu of 400 (total %zu)", count(nr, "[\""), nt);
+        std::vector<vibeavshare::Row> ac;
+        for (uint32_t i = 0; i < 700; ++i) ac.push_back(plane(0x400000 + i, nowMs - i * 10, true));
+        size_t at = 0;
+        CHECK(aircraftRows(ac, nowMs, kAircraftMax, kAircraftAgeSec, kAircraftDatalinkAgeSec, &at).size() == kAircraftMax && at == 700, "aircraftRows: 600 of 700");
+        std::vector<NavMsg> lots;
+        for (int i = 0; i < 400; i++) { NavMsg x; x.id = "GA" + std::to_string(i % 100); x.khz = i; x.last = now - i; x.file = "f"; lots.push_back(x); }
+        size_t xt = 0;
+        navMsgRows(lots, kNavMsgMax, kNavMsgBytes, &xt);
+        CHECK(xt == 400, "navMsgRows: total 400");
+        CHECK(kShipsMax == 500, "ships 500");
+    }
+
     std::printf("== 8. NAVTEX messages: one per id, the cleanest copy, a title, bounded\n");
     {
         std::vector<NavMsg> cs;
@@ -273,7 +404,7 @@ int main() {
         const auto off = offSet("vor, APRS,bogus,ndb");
         CHECK(off.size() == 3 && off.count("vor") && off.count("aprs") && off.count("ndb"), "communityOff read, unknown words dropped");
         const auto all = sectionsOfQuery("");
-        CHECK(all.size() == 12, "no ?s= = every section (%zu)", all.size());
+        CHECK(all.size() == 13, "no ?s= = every section, Meshtastic's mt with them (%zu)", all.size());
         const auto some = sectionsOfQuery("adsb,acars,navtex");
         CHECK(some.size() == 5 && some[0] == "a", "adsb+acars = one aircraft section; navtex = four");
         CHECK(sectionTtl("a") == 30 && sectionTtl("nx") == 120 && sectionTtl("z") == 120, "live 30 s, slow 120 s");

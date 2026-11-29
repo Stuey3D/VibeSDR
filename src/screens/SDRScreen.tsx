@@ -98,7 +98,7 @@ import { navSanitise, navItems, navListRows, navStatus, navRangeOf, navSince, na
 import { navWarnSanitise, navWarnVisible, navWarnItems, navWarnStatus, navWarnSummary, navWarnTag, navMetSanitise, navMetVisible, navMetListed, navMetRowWords, navMetItems,
          navMetStatus, navFcLabel, navFcGale, navBuilding, navLayersOf, NAV_LAYERS, type NavWarnReport, type NavMetReport, type NavLayers } from '../services/navtexWarn';
 import { NAV_HAZARD_COLOURS } from '../services/navtexIcons';
-import { ismMapItems, ismMapRows, ismMapStatus, ISM_MAP_EMPTY, ismGalItems, ismGalRows, ismGalStatus, ismInRange, ismRangeOf,
+import { ismMapItems, ismMapRows, ismMapStatus, ISM_MAP_EMPTY, ismGalItems, ismGalRows, ismGalStatus, ismInRange, ismRangeOf, ismPlotted,
          ISM_RANGES, ISM_LIVE_RANGES, ISM_RANGE_HINT_LIVE, ISM_RANGE_HINT_GAL, type IsmCap, type IsmReport, type IsmGalNode,
          ismIsNodeCard, ismNodeCardBand, ismNodesParse, ismGalMerge, ismGalCard, ismGainChip,
          ismRouteKnown, ismRouteOf, ismMilesGet, ismMilesSet, ismMilesOn, parseIsmPrefs, ISM_PREF_KEY } from '../services/ism';
@@ -320,6 +320,7 @@ import { usePocketWifi } from '../hooks/usePocketWifi';
 import { IS_TV, IS_APPLE_TV } from '../utils/tv';
 import { shownMapOf } from '../utils/mapPage';
 import { meshSortParse, meshSortOffered, MESH_SORT_STORE, type MeshSort } from '../utils/meshRoute';   // ★★ beta96 the NODES list's order
+import { meshNetsParse, meshNetsSerial, meshNetFilter, meshNetToggles, meshNetsToggle, MESH_NETS_KEY, type MeshNets } from '../services/meshNets';   // ★★ beta98 MESHCORE / MESHTASTIC
 import { STEP_833, airbandStepFrom, snapToStep, airbandChannel, airbandEntry, airbandPassband,
          type AirDesig } from '../utils/airband';
 import VTSBar, { type VtsNotifData } from '../components/VTSBar';
@@ -3348,9 +3349,13 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  gallery's (meshRoute.ts meshSortRows; the web's meshSort). Offered only while the receiver's position is known. */
   const [meshSort, setMeshSort] = useState<MeshSort>('nearest');
   const meshSortSet = useCallback((v: string) => { const m = meshSortParse(v); setMeshSort(m); AsyncStorage.setItem(MESH_SORT_STORE, m).catch(() => {}); }, []);
+  /* ★★ beta98 the mesh maps' MESHCORE / MESHTASTIC pair (Stuart 11-29; src/services/meshNets.ts — the web's the same): LAYERS
+   *  rows, offered only when both networks have nodes; this viewer's own, remembered */
+  const [meshNets, setMeshNets] = useState<MeshNets>(meshNetsParse(null));
+  const meshNetsSet = useCallback((n: MeshNets) => { setMeshNets(n); AsyncStorage.setItem(MESH_NETS_KEY, meshNetsSerial(n)).catch(() => {}); }, []);
   useEffect(() => {
-    AsyncStorage.multiGet(['lsv_ism_map_range', 'lsv_ism_gal_range', MESH_SORT_STORE]).then((kv) => {
-      setIsmRange(ismRangeOf(kv[0][1], true)); setIsmGalRange(ismRangeOf(kv[1][1], false)); setMeshSort(meshSortParse(kv[2][1]));
+    AsyncStorage.multiGet(['lsv_ism_map_range', 'lsv_ism_gal_range', MESH_SORT_STORE, MESH_NETS_KEY]).then((kv) => {
+      setIsmRange(ismRangeOf(kv[0][1], true)); setIsmGalRange(ismRangeOf(kv[1][1], false)); setMeshSort(meshSortParse(kv[2][1])); setMeshNets(meshNetsParse(kv[3][1]));
     }).catch(() => {});
   }, []);
   // ★ LIVE in the gallery's map: today's card fetched again each minute while the map is open
@@ -12759,11 +12764,14 @@ export default function SDRScreen({ route, navigation }: Props) {
     const storedBy = new Map(stored.map((n) => [n.key, n]));
     const storedS = stored.filter((n) => scopeRadioOk(n.radios, isc) && (!isc.t0 || n.first >= isc.t0 - 2));
     const liveS = isc.t0 ? (ismReport?.devices ?? []).filter((d) => nowC - d.age >= isc.t0 - 2) : (ismReport?.devices ?? []);
-    const r = ismReport ? { ...ismReport, devices: isc.t0 ? [...liveS, ...storedS] : ismInRange([...liveS, ...storedS], range) } : null;
+    const r0 = ismReport ? { ...ismReport, devices: isc.t0 ? [...liveS, ...storedS] : ismInRange([...liveS, ...storedS], range) } : null;
+    // ★★ beta98 MESHCORE / MESHTASTIC: the rows from what this time filter holds; the markers, list, counts and routes filtered
+    const netT = meshNetToggles((r0?.devices ?? []).filter((d) => ismPlotted(d, trkRx)));
+    const r = r0 ? { ...r0, devices: meshNetFilter(r0.devices, meshNets) } : null;
     const note = [othersOk && !isc.others ? 'Only this radio\u2019s own decodes' : '', isc.t0 ? `Only what was first heard since ${new Date(isc.t0 * 1000).toISOString().slice(11, 16)} UTC (this session)` : ''].filter(Boolean).join(' \u00b7 ');
     // ★★ beta96 the repeaters a route may place: every node this map holds (live + remembered), not only the time filter's
     //    (nor the scope's: a route through another radio's repeater still draws)
-    const known = ismRouteKnown([...(ismReport?.devices ?? []), ...stored], trkRx);
+    const known = ismRouteKnown(netT.length ? meshNetFilter([...(ismReport?.devices ?? []), ...stored], meshNets) : [...(ismReport?.devices ?? []), ...stored], trkRx);
     return {
       items: ismMapItems(r, trkRx, ismMiles, known).map((it) => { const n = storedBy.get(it.key); return n ? { ...it, _cd: ismGalCard(n, trkRx, ismMiles, ismRouteOf(n, known, trkRx)) } : it; }),
       rows: ismMapRows(r, trkRx, ismMiles, meshSort), status: [note, ismMapStatus(r, trkRx, ismMiles)].filter(Boolean).join(' \u00b7 '),
@@ -12775,11 +12783,12 @@ export default function SDRScreen({ route, navigation }: Props) {
         setIsmSess(false); setIsmRange(id); setIsmFocus(''); AsyncStorage.setItem('lsv_ism_map_range', id).catch(() => {});
       },
       // ★★★ beta96 OTHER RADIOS ON THIS SERVER (2+ sources only)
-      toggles: othersOk ? [{ id: OTHER_RADIOS_CHIP, label: OTHER_RADIOS_LABEL, words: OTHER_RADIOS_WORDS }] : undefined,
-      toggled: othersOk ? { [OTHER_RADIOS_CHIP]: mapOthers } : undefined,
-      onToggle: (id: string, v: boolean) => { if (id === OTHER_RADIOS_CHIP) mapOthersSet(v); },
+      // ★★ beta98 + MESHCORE / MESHTASTIC (both networks on the map only)
+      toggles: othersOk || netT.length ? [...netT, ...(othersOk ? [{ id: OTHER_RADIOS_CHIP, label: OTHER_RADIOS_LABEL, words: OTHER_RADIOS_WORDS }] : [])] : undefined,
+      toggled: othersOk || netT.length ? { ...(othersOk ? { [OTHER_RADIOS_CHIP]: mapOthers } : {}), meshcore: meshNets.meshcore, meshtastic: meshNets.meshtastic } : undefined,
+      onToggle: (id: string, v: boolean) => { if (id === OTHER_RADIOS_CHIP) { mapOthersSet(v); return; } const n = meshNetsToggle(meshNets, id, v); if (n) meshNetsSet(n); },
     };
-  }, [ismReport, ismStored, trkRx?.lat, trkRx?.lon, ismFocus, ismRange, ismMiles, mapRadio, mapOthers, mapOthersSet, ismSess, ismSessSt, meshSort, meshSortSet]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ismReport, ismStored, trkRx?.lat, trkRx?.lon, ismFocus, ismRange, ismMiles, mapRadio, mapOthers, mapOthersSet, ismSess, ismSessSt, meshSort, meshSortSet, meshNets, meshNetsSet]);   // eslint-disable-line react-hooks/exhaustive-deps
   /* ★★★ beta96 the mesh map's THIS SESSION: (re)opened, or a new band = re-entry; closed = the pick forgotten */
   const ismMapUp = shownMap === 'ism' && !ismGal;
   useEffect(() => {
@@ -12942,13 +12951,18 @@ export default function SDRScreen({ route, navigation }: Props) {
   } : null), [localMapOpen, digiStorePolling, ismReport, ismStored, amMeshStored, ncdxfReport, activeDecoder, spotsKind, ismOn, digiOpenedOn]);   // eslint-disable-line react-hooks/exhaustive-deps
   const ismGalTrk = useMemo(() => {
     const rx = trkRx ?? ismGal?.rx ?? null;
-    const nodes = ismInRange(ismGal?.nodes ?? [], ismGalRange);
-    const known = ismRouteKnown(ismGal?.nodes ?? [], rx);   // ★★ beta96 every day's repeaters may place a route
+    const nodes0 = ismInRange(ismGal?.nodes ?? [], ismGalRange);
+    // ★★ beta98 MESHCORE / MESHTASTIC, as the live mesh map
+    const netT = meshNetToggles(nodes0.filter((d) => ismPlotted(d, rx)));
+    const nodes = meshNetFilter(nodes0, meshNets);
+    const known = ismRouteKnown(netT.length ? meshNetFilter(ismGal?.nodes ?? [], meshNets) : ismGal?.nodes ?? [], rx);   // ★★ beta96 every day's repeaters may place a route
     return { items: ismGalItems(nodes, rx, ismMiles, known), rows: ismGalRows(nodes, rx, ismMiles, meshSort), sort: meshSortOffered(meshSort, rx), onSort: meshSortSet, sortWhat: 'nodes', status: `${ismGalStatus(nodes, rx, ismMiles)}${ismGal ? ' · ' + ismGal.title.split(' · ').slice(2).join(' · ') : ''}`,
              empty: 'Nothing heard with a position in this time.', focus: '', trail: () => Promise.resolve([] as [number, number][]),
              ranges: ISM_RANGES, range: ismGalRange, rangeHint: ISM_RANGE_HINT_GAL,
-             onRange: (id: string) => { setIsmGalRange(id); AsyncStorage.setItem('lsv_ism_gal_range', id).catch(() => {}); } };
-  }, [ismGal, trkRx?.lat, trkRx?.lon, ismGalRange, ismMiles, meshSort, meshSortSet]);   // eslint-disable-line react-hooks/exhaustive-deps
+             onRange: (id: string) => { setIsmGalRange(id); AsyncStorage.setItem('lsv_ism_gal_range', id).catch(() => {}); },
+             toggles: netT.length ? netT : undefined, toggled: netT.length ? { meshcore: meshNets.meshcore, meshtastic: meshNets.meshtastic } : undefined,
+             onToggle: (id: string, v: boolean) => { const n = meshNetsToggle(meshNets, id, v); if (n) meshNetsSet(n); } };
+  }, [ismGal, trkRx?.lat, trkRx?.lon, ismGalRange, ismMiles, meshSort, meshSortSet, meshNets, meshNetsSet]);   // eslint-disable-line react-hooks/exhaustive-deps
   const navFetch = useCallback(async (range: string): Promise<NavReport | null> => {
     try {
       const r = await fetch(withReadAuth(`${connectBase.replace(/\/+$/, '')}/vibeserver/gallery/navtex-stations.json?since=${navSince(range)}`,

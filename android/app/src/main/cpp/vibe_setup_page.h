@@ -1047,7 +1047,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           <label><input type="checkbox" data-cm="navtex"> NAVTEX</label>
           <b style="width:100%;font-size:11px;letter-spacing:.08em">MISC</b>
           <label><input type="checkbox" data-cm="sondes"> Radiosondes</label><label><input type="checkbox" data-cm="aprs"> APRS</label>
-          <label><input type="checkbox" data-cm="mesh"> MeshCore nodes</label>
+          <label><input type="checkbox" data-cm="mesh"> MeshCore nodes</label><label><input type="checkbox" data-cm="meshtastic"> Meshtastic nodes</label>
         </div>
         <div class="hint">Shared: what the stations themselves broadcast &mdash; aircraft and ships' own positions, the
           NAVTEX stations and NDB beacons this server heard, and positions sent in DSC calls &mdash; with this server's

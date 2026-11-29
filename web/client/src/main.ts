@@ -11,6 +11,7 @@ import { onlyModeFrom, onlyModeNote, onlyModeWhy } from './onlyMode';   // ★�
 import { portLabel, portNamesFrom } from '../../../src/utils/antennaPortNames';
 import { landingMarkupHtml } from '../../../src/utils/landingMarkup';
 import { meshSortParse, meshSortOffered, MESH_SORT_KEY, type MeshSort } from '../../../src/utils/meshRoute';   // ★★ beta96 the NODES list's order
+import { meshNetsParse, meshNetsSerial, meshNetFilter, meshNetToggles, meshNetsToggle, MESH_NETS_KEY, type MeshNets } from '../../../src/services/meshNets';   // ★★ beta98
 // ★ V12 METEOR LRPT's MAP OUTLINE (the rule: src/utils/lrptOutline.ts; the drawing: lrptOutlineDom.ts)
 import { passRecordHide, passRecordSetup } from './passRecordDom';   // ★★ beta98 the pass record in the gallery viewer
 import { decoderEntry, satRedirectNote } from '../../../src/services/satDecoders';   // ★★★ beta98 SATELLITES is the one-stop shop
@@ -10594,6 +10595,15 @@ let ismMapRange = ismRangeOf(lsGet(ISM_RANGE_LIVE_KEY), true);
  *  (meshRoute.ts meshSortRows); the key is offered only while the receiver's position is known. */
 let meshSort: MeshSort = meshSortParse(lsGet(MESH_SORT_KEY));
 function meshSortSet(v: string, redraw: () => void) { meshSort = meshSortParse(v); lsSet(MESH_SORT_KEY, meshSort); redraw(); }
+/* ★★ beta98 the mesh maps' MESHCORE / MESHTASTIC pair (Stuart 11-29, src/services/meshNets.ts): LAYERS rows, offered only when
+ *  both networks have nodes on the map; applied to the markers, the NODES list, the counts and the routes; per viewer. */
+let meshNets: MeshNets = meshNetsParse(lsGet(MESH_NETS_KEY));
+function meshNetsOnToggle(id: string, on: boolean, redraw: () => void): boolean {
+  const n = meshNetsToggle(meshNets, id, on);
+  if (!n) return false;
+  meshNets = n; lsSet(MESH_NETS_KEY, meshNetsSerial(n)); redraw();
+  return true;
+}
 /** ★ `key`: a node's position link in the list (Stuart, 2026-11-01: "make the coordinates clickable") — the map opens on
  *  it, selected, pulsing, its card open. Empty = the MAP key: every node, fitted. */
 function ismMapOpen(key = '') {
@@ -10608,6 +10618,7 @@ function ismMapOpen(key = '') {
     onRange: (id) => { if (id === SESSION_ID) { ismSess = true; ismMapRender(); return; } ismSess = false; ismMapRange = id; lsSet(ISM_RANGE_LIVE_KEY, id); ismMapRender(); },
     // ★★ beta96 a tap opens the card AND zooms in; the card's ROUTE draws the route and fits the path (meshRoute.ts)
     zoomOnSelect: true, onCard: (k, el) => ismMapView?.routeCard(k, el),
+    onToggle: (id, on) => { meshNetsOnToggle(id, on, ismMapRender); },   // ★★ beta98 MESHCORE / MESHTASTIC
   });
   ismMapView.setRouteSource((k) => { const d = ismMapDevs.find((x) => x.key === k); return d ? ismRouteOf(d, ismKnown, myPos()) : null; });
   if (!ismMapView.open) { ismSessSt = sessionStart(null, `ism:${ismReport?.band || ''}`, Math.floor(Date.now() / 1000), true); ismSess = false; }   // ★★★ beta96 re-entry
@@ -10964,8 +10975,11 @@ async function ismGalMapOpen(it0: GalleryItem) {
   let known: ReturnType<typeof ismRouteKnown> = [], shown: IsmGalNode[] = [];
   const draw = () => {
     const all = ismGalMerge([...per.values()], Math.floor(Date.now() / 1000));
-    known = ismRouteKnown(all, rx);   // ★★ beta96 every day's repeaters may place a route
-    const nodes = ismInRange(all, range).filter((d) => ismPlotted(d, rx));
+    const inR = ismInRange(all, range).filter((d) => ismPlotted(d, rx));
+    const netT = meshNetToggles(inR);   // ★★ beta98 MESHCORE / MESHTASTIC, as the live mesh map
+    ismGalView?.setToggles(netT, { meshcore: meshNets.meshcore, meshtastic: meshNets.meshtastic });
+    known = ismRouteKnown(netT.length ? meshNetFilter(all, meshNets) : all, rx);   // ★★ beta96 every day's repeaters may place a route
+    const nodes = netT.length ? meshNetFilter(inR, meshNets) : inR;
     ismMarkSuspects(nodes, known, rx);   // ★★ a suspect claimed position: "?", never the furthest or framed
     shown = nodes;
     const mi = ismMilesPref();
@@ -10984,6 +10998,7 @@ async function ismGalMapOpen(it0: GalleryItem) {
     ranges: ISM_RANGES, range, rangeHint: ISM_RANGE_HINT_GAL,
     onRange: (id) => { range = id; lsSet(ISM_RANGE_GAL_KEY, id); draw(); },
     zoomOnSelect: true, onCard: (k, el) => ismGalView?.routeCard(k, el),   // ★★ beta96 a tap zooms in; the card's ROUTE
+    onToggle: (id, on) => { meshNetsOnToggle(id, on, draw); },   // ★★ beta98 MESHCORE / MESHTASTIC
   });
   ismGalView.setRouteSource((k) => { const d = shown.find((x) => x.key === k); return d ? ismRouteOf(d, known, rx) : null; });
   ismGalView.show(rx);
@@ -11021,8 +11036,12 @@ function ismMapRender() {
   const storedS = stored.filter((n) => scopeRadioOk(n.radios, isc) && (!isc.t0 || n.first >= isc.t0 - 2));
   const liveS = isc.t0 ? (r0?.devices ?? []).filter((d) => nowC - d.age >= isc.t0 - 2) : (r0?.devices ?? []);
   // ★★ beta96 the repeaters a route may place: every node this map holds (live + remembered), not only the time filter's
-  ismKnown = ismRouteKnown([...(r0?.devices ?? []), ...stored], myPos());
-  const r = r0 ? { ...r0, devices: isc.t0 ? [...liveS, ...storedS] : ismInRange([...liveS, ...storedS], ismMapRange) } : null;   // ★ the time filter
+  const r1 = r0 ? { ...r0, devices: isc.t0 ? [...liveS, ...storedS] : ismInRange([...liveS, ...storedS], ismMapRange) } : null;   // ★ the time filter
+  // ★★ beta98 MESHCORE / MESHTASTIC: offered from what the time filter holds; everything below sees the chosen networks only
+  const netT = meshNetToggles((r1?.devices ?? []).filter((d) => ismPlotted(d, myPos())));
+  const r = r1 ? { ...r1, devices: meshNetFilter(r1.devices, meshNets) } : null;
+  ismMapView.setToggles(netT, { meshcore: meshNets.meshcore, meshtastic: meshNets.meshtastic });
+  ismKnown = ismRouteKnown(netT.length ? meshNetFilter([...(r0?.devices ?? []), ...stored], meshNets) : [...(r0?.devices ?? []), ...stored], myPos());
   ismMapView.setRanges(withSession(ISM_LIVE_RANGES, sessOk), isc.t0 ? SESSION_ID : ismMapRange, '', ISM_RANGE_HINT_LIVE + (sessOk ? ' THIS SESSION: ' + SESSION_WORDS + '.' : ''));
   ismMapView.setScope(othersOk ? { label: OTHER_RADIOS_LABEL, words: OTHER_RADIOS_WORDS, on: mapOthers } : null, (on) => mapOthersSet(on, ismMapRender));
   ismMapView.setScopeNote(asScopeWords(isc, othersOk));

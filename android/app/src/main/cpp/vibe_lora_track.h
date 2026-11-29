@@ -99,6 +99,10 @@ inline PubPos publishedPos(const std::string& proto, const std::string& role, do
 struct Fix {
     std::string net, type, name, node; double lat = NAN, lon = NAN; bool approx = false; int hops = -1; float snr = 0; double freqHz = 0;
     std::string relays;   ///< ★ beta96 MeshCore: this packet's relays, first relay first (Msg::relays); empty = none / first-hand
+    /** ★ beta98 Meshtastic: the position's precision_bits as the node sent it (1-31 = the node itself keeps its position coarse,
+     *  on purpose; 0 / 32 = not said / full). The gallery card keeps it in its own section; the community map marks such a
+     *  position approximate. */
+    int prec = 0;
 };
 
 class MeshTable {
@@ -220,6 +224,7 @@ public:
             const PubPos p = publishedPos(r.proto, r.role, r.lat, r.lon);
             Fix f; f.net = r.proto; f.type = nodeType(r.proto, r.role); f.name = r.longName.empty() ? r.node : r.longName; f.node = r.node;
             f.lat = p.lat; f.lon = p.lon; f.approx = p.approx; f.hops = r.hops; f.snr = r.snr; f.freqHz = r.freq; f.relays = r.relays;
+            if (r.proto == "meshtastic" && r.prec > 0 && r.prec < 32) f.prec = r.prec;   // ★ beta98 the node's own coarseness
             fixes->push_back(std::move(f));
         }
         prune(t);

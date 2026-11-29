@@ -913,6 +913,20 @@ export function ismNodesParse(body: string, dayUtc: number, nowSec: number): { n
       if (n && r) n.relays = r;
     }
   }
+  // ★ beta98 the card's POSITION PRECISION section (vibe_ism_gallery.h): "<id> · 13" — a Meshtastic node that keeps its own
+  //   position coarse on purpose (precision_bits 1-31): its card says so, as the live map's does
+  const pa = body.indexOf('\nPosition precision (');
+  if (pa >= 0) {
+    const byId = new Map<string, IsmGalNode>();
+    for (const n of out) if (n.kind === 'meshtastic' && n.node) byId.set(n.node, n);
+    for (const ln of body.slice(pa + 1).split('\n').slice(1, 502)) {
+      if (!ln) break;
+      const f = ln.split(' · ');
+      const b = f.length === 2 ? parseInt(f[1], 10) : NaN;
+      const n = byId.get(f[0]);
+      if (n && b > 0 && b < 32) n.prec = b;
+    }
+  }
   return { nodes: out, rx };
 }
 const galOrigin = (o: string) => (o === 'background' ? 'heard in the background' : o === 'live' ? 'heard live' : o === 'both' ? 'heard in the background and live' : '');
@@ -927,7 +941,9 @@ export function ismGalCard(d: IsmGalNode, rx: { lat: number; lon: number } | nul
   if (d.node) lines.push(d.kind === 'meshcore' ? `key ${d.node}…` : d.node);
   let p = `${d.lat!.toFixed(d.approx ? 2 : 4)}, ${d.lon!.toFixed(d.approx ? 2 : 4)}`;
   if (rx) { const k = rangeKm(rx, d.lat!, d.lon!); p += ` · ${meshDist(k.km, miles)} ${compass(k.brg)}`; if (!ismPlausibleAt(d, k.km)) p += ' · position implausible (not plotted)'; }
-  if (d.approx) p += ' · approximate (~1 km): a companion node is a person';
+  if (d.approx && ismNodeType(d) === 'companion') p += ' · approximate (~1 km): a companion node is a person';
+  else if (d.prec && d.prec < 32) p += ' · position deliberately approximate';   // ★ beta98 the node's own precision
+  else if (d.approx) p += ' · approximate';
   lines.push(p);
   if (route) lines.push(...route.words);   // ★★ beta96 the route card
   return `<div class="pop"><b>${escM(d.name)}</b><br>${escM(ismNetName(d.kind))} ${escM(t)} · ${escM(galOrigin(d.origin))}<br>`

@@ -403,7 +403,7 @@ const ANT_ICONS = [
 
 /** ★★ V12 beta94 the community map's modes, as the Setup page lists them (AVIATION · MARITIME · MISC). */
 const COMMUNITY_MODES: Array<[string, string]> = [['adsb', 'ADS-B'], ['acars', 'ACARS'], ['vdl2', 'VDL2'], ['hfdl', 'HFDL'], ['ndb', 'NDB'], ['vor', 'VOR map'],
-  ['ais', 'AIS'], ['dsc', 'DSC'], ['navtex', 'NAVTEX'], ['sondes', 'Radiosondes'], ['aprs', 'APRS'], ['mesh', 'MeshCore']];
+  ['ais', 'AIS'], ['dsc', 'DSC'], ['navtex', 'NAVTEX'], ['sondes', 'Radiosondes'], ['aprs', 'APRS'], ['mesh', 'MeshCore'], ['meshtastic', 'Meshtastic']];
 const K = {
   proto: 'vs_proto', advertise: 'vs_advertise', pinMode: 'vs_pinmode',
   pin: 'vs_pin', rate: 'vs_rate', fps: 'vs_fps', compress: 'vs_compress',

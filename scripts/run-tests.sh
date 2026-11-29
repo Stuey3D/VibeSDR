@@ -1084,6 +1084,8 @@ if npx tsx scripts/test_amateur_map.ts; then pass=$((pass+1)); else fail=$((fail
 #    path, matching, the ordered drawing + the path fit, the card's ROUTE key (only with a path), km / miles, the app pages
 if npx tsx scripts/test_mesh_route.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if npx tsx scripts/test_mesh_plausible.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ beta98 the mesh maps' MESHCORE / MESHTASTIC pair (src/services/meshNets.ts) + the nodes card's Position precision section
+if npx tsx scripts/test_mesh_nets.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta96 maps2 STORED SONDES AND VOR STATIONS on the AIR & SEA map (src/services/storedLayers.ts — the gallery's day cards)
 if npx tsx scripts/test_stored_layers.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta96 THE MAP FOLLOWS THE MODE (Mac Ha 11-26: the AIS map's title over the ADS-B aircraft list) — the app's map page

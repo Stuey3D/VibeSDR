@@ -21,7 +21,10 @@ import type { CardId } from '../../../src/utils/mapCards';
 export type { CardId, LatLon, LayerGlyph, MapHost };
 /** What the map draws: its title and exit words, and how an item looks (icon, label, card) — TrackViewOpts. */
 export type MapChromeOpts = TrackViewOpts;
-export interface MapLayer { id: string; label: string; words: string; group?: string; live?: boolean; n?: number; colour?: string; glyph?: LayerGlyph }
+/** ★★ beta98 `of`: the layer's REAL total where the sources held more than they sent (each server trims to its cap) — the
+ *  row reads "300 of 412" and says why; absent = n is the whole story. `note`: a short word in place of / after the count
+ *  ("not sent: too large this time") — a layer a source left out of its answer is SAID, never an empty row. */
+export interface MapLayer { id: string; label: string; words: string; group?: string; live?: boolean; n?: number; colour?: string; glyph?: LayerGlyph; of?: number; note?: string }
 export interface MapListSource { items: any[]; rowsHtml: string; status: string; count: number; rx?: LatLon | null; safety?: string }
 export interface MapRateRow { name: string; rate: string; live: boolean; words?: string; mine?: boolean }
 export interface MapStatsSection { mode: string; rows: Array<{ key: string; label: string; value: string; name: string; lat?: number; lon?: number }> }

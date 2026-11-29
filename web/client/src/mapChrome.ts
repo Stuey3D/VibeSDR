@@ -867,25 +867,27 @@ const CARDS_KEY = 'vibesdr.mapCards';
 const CARD_SIDE_NOTE = 'mapCards.cardSide';
 /** ★★★ tweak 3 the LAYERS chip's glyphs — the shapes the map draws: the aircraft and ship silhouettes (airSeaTune's,
  *  as the TUNE list draws them), the NAVTEX station's disc and mast (navtexMap.ts navIcon), the balloon, the beacon. */
-export type LayerGlyph = 'aircraft' | 'ship' | 'navtex' | 'balloon' | 'beacon' | 'navaid' | 'mesh' | 'dot';
+export type LayerGlyph = 'aircraft' | 'ship' | 'navtex' | 'balloon' | 'beacon' | 'navaid' | 'mesh' | 'meshtastic' | 'dot';
 /** ★★ 11-28 (Stuart, the community map: "the MeshCore layer is shown with a plain GREEN DOT"): the MeshCore layer wears the
  *  map's own MeshCore marker — the orange box with the repeater mast (src/services/ism.ts ismMapIcon, ONE source) — at
  *  16 px, in its OWN colours (never currentColor: the box is the marker). */
 const markerSvg16 = (html: string) => html.replace(/\swidth="[^"]*"/, ' width="16"').replace(/\sheight="[^"]*"/, ' height="16"').replace(/\sstyle="[^"]*"/, '');
 /** The glyphs that are a map marker in their own colours: in a LAYERS card row they take the colour dot's place. */
-const MARKER_GLYPHS: ReadonlySet<LayerGlyph> = new Set<LayerGlyph>(['mesh']);
+const MARKER_GLYPHS: ReadonlySet<LayerGlyph> = new Set<LayerGlyph>(['mesh', 'meshtastic']);
 const P16 = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;
 const LAYER_GLYPH: Record<LayerGlyph, string> = {
   aircraft: P16(TUNE_ICON_PATH.aircraft), ship: P16(TUNE_ICON_PATH.ship), balloon: P16(TUNE_ICON_PATH.balloon),
   beacon: P16(TUNE_ICON_PATH.beacon), navaid: P16(TUNE_ICON_PATH.navaid),
   navtex: modeIconSvg('navtex', 'lgI'),   // ★★★ Stuart's NAVTEX glyph (modeIcons.ts — one source)
   mesh: markerSvg16(ismMapIcon({ kind: 'meshcore', ntype: 'repeater', seen: 0 } as Parameters<typeof ismMapIcon>[0]).html),
+  // ★★ beta98 Meshtastic (Stuart 11-29): its own marker — the GREEN box with the mast, the servers' mesh maps' colour
+  meshtastic: markerSvg16(ismMapIcon({ kind: 'meshtastic', ntype: 'repeater', seen: 0 } as Parameters<typeof ismMapIcon>[0]).html),
   dot: '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="currentColor"/></svg>',
 };
 /** A SHOW toggle's layer id → its glyph (the maps whose host gives no summary: the ISM maps). */
 function glyphOf(id: string): LayerGlyph {
   return /^(adsb|acars|vdl2|hfdl|adsc|aircraft)/.test(id) ? 'aircraft' : /^(ships|ais|dsc)/.test(id) ? 'ship' : /^(navst|navtex)/.test(id) ? 'navtex'
-    : /sonde/.test(id) ? 'balloon' : /^(ndb|beacon)/.test(id) ? 'beacon' : /^vor/.test(id) ? 'navaid' : /^(mesh|meshcore)$/.test(id) ? 'mesh' : 'dot';
+    : /sonde/.test(id) ? 'balloon' : /^(ndb|beacon)/.test(id) ? 'beacon' : /^vor/.test(id) ? 'navaid' : /^(mesh|meshcore)$/.test(id) ? 'mesh' : id === 'meshtastic' ? 'meshtastic' : 'dot';
 }
 /** ★ the SERVERS and LIST chips' glyphs — the house set (modeIcons.ts): the servers glyph IS the app's ServersChip's */
 const SERVERS_SVG = modeIconSvg('servers', 'mIco');
@@ -2375,7 +2377,7 @@ export class TrackView {
   }
   private tglSig = '';
   /** ★★ V12 2026-11-02 the layer toggles, redrawn (only when they changed — a poll must not steal a focused button). */
-  setToggles(toggles: Array<{ id: string; label: string; words: string; group?: string; live?: boolean; n?: number; nPos?: number; colour?: string; others?: string[]; nMine?: number; glyph?: LayerGlyph }>, toggled: Record<string, boolean>) {
+  setToggles(toggles: Array<{ id: string; label: string; words: string; group?: string; live?: boolean; n?: number; nPos?: number; colour?: string; others?: string[]; nMine?: number; glyph?: LayerGlyph; of?: number; note?: string }>, toggled: Record<string, boolean>) {
     const host = this.root.querySelector('.tgl') as HTMLElement;
     // ★★★ beta96 SHOW (Stuart 11-26): the counts change every second — written in place (below), never a redraw, so a poll
     //   cannot steal a focused chip
@@ -2391,9 +2393,16 @@ export class TrackView {
         const sp = split(x);
         /* ★★★ beta97 hotfix ON THE MAP / HEARD (Stuart: ✈ 28 with no aircraft drawn): "0/25" where fewer can be drawn than were
          *  heard (layerCountText, the app's rule); its title says it in words */
-        const t = x.n != null ? (sp ? String(Math.max(0, x.n - (x.nMine ?? 0))) : layerCountText(x.n, x.nPos)) : '';
+        /* ★★ beta98 HONEST TOTALS (the community map): `of` = what the sources HOLD where they sent fewer (a server trims to its
+         *  cap) — "300 of 412", never a silent cut */
+        const ofT = x.n != null && x.of != null && x.of > x.n;
+        const t0 = x.n != null ? (ofT ? `${x.n} of ${x.of}` : sp ? String(Math.max(0, x.n - (x.nMine ?? 0))) : layerCountText(x.n, x.nPos)) : '';
+        // ★★ beta98 a note (the community map: "not sent: too large this time") — after the count, or alone when nothing is drawn
+        const t = x.note ? (x.n ? `${t0} \u00b7 ${x.note}` : x.note) : t0;
         if (n && n.textContent !== t) n.textContent = t;
-        if (n && x.n != null && x.nPos != null && x.nPos !== x.n) n.title = `${x.nPos} of ${x.n} with a position — on the map`; else if (n) n.removeAttribute('title');
+        if (n && x.note) n.title = x.words;
+        else if (n && ofT) n.title = `${x.n} on the map of ${x.of} heard: a receiver held more than it shares at once (each sends up to its limit, fixed stations first)`;
+        else if (n && x.n != null && x.nPos != null && x.nPos !== x.n) n.title = `${x.nPos} of ${x.n} with a position — on the map`; else if (n) n.removeAttribute('title');
         if (nm) { const tm = sp ? String(x.nMine) : ''; if (nm.textContent !== tm) nm.textContent = tm; }
       }
     };
