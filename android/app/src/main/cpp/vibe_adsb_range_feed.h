@@ -48,7 +48,7 @@ public:
     static constexpr int64_t kFreshSec = 10;     ///< a position older than this when read proves nothing about range now
     static constexpr int64_t kForgetSec = 120;   ///< an aircraft unheard this long starts its pair again
     static constexpr double kMaxKt = 1200;       ///< the posOk rule's flying limit (vibe_adsb.h, adsblayer.js RANGE_MAX_KT)
-    static constexpr size_t kMaxTracked = 2 * vibeavshare::kCap;
+    static size_t maxTracked() { return 2 * (size_t)vibeavshare::cap(); }
     static constexpr double kEverySec = 2.0;     ///< the table's own write rate (vibeavshare::kFlushSec)
 
     /** One look at the table's rows. `ownBit`: this radio's bit in the table's registry (0 = unknown / none — then every
@@ -78,7 +78,7 @@ public:
         for (auto it = last_.begin(); it != last_.end();) {
             if (nowMs - it->second.posMs > kForgetSec * 1000) it = last_.erase(it); else ++it;
         }
-        if (last_.size() > kMaxTracked) last_.clear();   // ★ never grows past its bound (a pair simply starts again)
+        if (last_.size() > maxTracked()) last_.clear();   // ★ never grows past its bound (a pair simply starts again)
         if (grew) *grew = g;
         return offered;
     }

@@ -20,7 +20,7 @@
 //    marked non-ICAO ('~' first, as readsb writes TIS-B / anonymous ones), is skipped. Never throws, never grows.
 // ★ POSITIONS ARE ABSOLUTE (no CPR): checked for range, for (0,0), and for a jump no aircraft could fly (over 1,200 kt
 //   since the row's last fix — the fix is dropped, counted, and the row keeps its old one).
-// ★ BOUNDED: kMaxRows aircraft per source; the row heard longest ago gives its place up. Rows unheard for an hour (a
+// ★ BOUNDED: maxRows() aircraft per source (the box's RAM share); the row heard longest ago gives its place up. Rows unheard for an hour (a
 //   datalink source; ADS-B: 5 min) are forgotten.
 #pragma once
 
@@ -35,12 +35,14 @@
 #include <vector>
 
 #include "vibe_aircraft_share.h"
+#include "vibe_map_ceiling.h"
 
 namespace vibe {
 namespace sbs {
 
 constexpr size_t kMaxLine = 512;      ///< a BaseStation line is ~120 bytes; anything past this is not one
-constexpr size_t kMaxRows = 2000;     ///< aircraft per source
+/** ★★ beta98-2 aircraft per source: the box's RAM share (vibe_map_ceiling.h, ≈ 768 B a row), at least the old 2000. */
+inline size_t maxRows() { return vibe::mapceil::rows(768, 2000, 16384); }
 
 /** One parsed MSG record. Only the fields the line carried are set (has*). */
 struct Msg {
@@ -217,7 +219,7 @@ public:
     bool apply(const Msg& m, int64_t nowMs) {
         auto it = rows_.find(m.icao);
         if (it == rows_.end()) {
-            if (rows_.size() >= kMaxRows) evictOldest_();
+            if (rows_.size() >= maxRows()) evictOldest_();
             it = rows_.emplace(m.icao, Row()).first;
             it->second.firstMs = nowMs;
         }
@@ -267,7 +269,7 @@ public:
             } else if (r.hasAlt) { u.hasAlt = true; u.altFt = r.altFt; }
             u.count = r.msgs - r.msgsShared; r.msgsShared = r.msgs;
             out.push_back(std::move(u));
-            if (out.size() >= vibeavshare::kCap) break;
+            if (out.size() >= vibeavshare::cap()) break;
         }
     }
     size_t size() const { return rows_.size(); }

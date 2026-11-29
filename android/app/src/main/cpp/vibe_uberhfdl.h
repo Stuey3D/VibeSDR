@@ -11,7 +11,7 @@
 //     flight or registration), at 0,0, or with a fix older than the window is skipped.
 // ★★ POLITE AND BOUNDED: one GET every kPollSec (5 s, a floor — never faster), HTTP/1.0 with Connection: close and no
 //    compression asked for, a plain User-Agent naming the software only, connect/read deadlines, the body capped at
-//    kMaxBody (2 MB), at most sbs::kMaxRows rows read. On the source's own thread (Network), never audio/DSP.
+//    kMaxBody (2 MB), at most sbs::maxRows() rows read. On the source's own thread (Network), never audio/DSP.
 // ★ Also the small, deadline-bounded network helpers the feed test uses (feednet::resolve / connectTo / httpGet).
 #pragma once
 
@@ -222,7 +222,7 @@ inline bool parse(const std::string& body, int64_t nowMs, int64_t keepMs, Parsed
             if (c == '"') str = true; else if (c == '{' || c == '[') ++depth; else if (c == '}' || c == ']') { if (--depth == 0) { ++i; break; } }
         }
         if (depth != 0 || i - a > 8192) { err = "not UberSDR HFDL JSON"; out = Parsed(); return false; }
-        if (elems.size() < sbs::kMaxRows) elems.push_back(body.substr(a, i - a));
+        if (elems.size() < sbs::maxRows()) elems.push_back(body.substr(a, i - a));
         ws();
         if (i < body.size() && body[i] == ',') { ++i; ws(); }
     }

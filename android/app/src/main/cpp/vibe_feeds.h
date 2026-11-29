@@ -391,9 +391,9 @@ public:
             const uint32_t c = a.messages; auto& sent = shareSent_[a.icao];
             u.count = c >= sent ? c - sent : c; sent = c;
             out.push_back(std::move(u));
-            if (out.size() >= vibeavshare::kCap) break;
+            if (out.size() >= vibeavshare::cap()) break;
         }
-        if (shareSent_.size() > 4 * vibeavshare::kCap) shareSent_.clear();
+        if (shareSent_.size() > 4 * vibeavshare::cap()) shareSent_.clear();
     }
     /** Age out rows (once a second from the set's housekeeping). */
     void housekeep() {
@@ -599,7 +599,7 @@ public:
         if (!want.empty()) {
             vibeavshare::sharer().provide("feeds", [this](int64_t since, std::vector<vibeavshare::Update>& out, std::vector<vibeavshare::GsHeard>&) {
                 std::lock_guard<std::mutex> lk(m_);
-                for (auto& s : src_) { std::vector<vibeavshare::Update> u; s->shareSince(since, u); out.insert(out.end(), u.begin(), u.end()); if (out.size() >= vibeavshare::kCap) break; }
+                for (auto& s : src_) { std::vector<vibeavshare::Update> u; s->shareSince(since, u); out.insert(out.end(), u.begin(), u.end()); if (out.size() >= vibeavshare::cap()) break; }
             }, kFeedRadioId);   // ★★ beta96 written as the radio "feed" (b96-mapchat's per-client OTHER RADIOS switch hides them)
             vibeavshare::sharer().adsbLiveExtra("feeds", [this] { return adsbLive(); });
             startHousekeeping();

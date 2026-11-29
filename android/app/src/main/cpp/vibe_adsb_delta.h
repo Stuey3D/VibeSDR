@@ -40,11 +40,12 @@
 //
 // What each aircraft IS (registration, type, operator, route, country) is not here: `adsb_info` already sends it once.
 //
-// Bounded: one encoder per radio, its table no bigger than the tracker's (capped at kMaxRows). Built ONCE per tick and
+// Bounded: one encoder per radio, its table no bigger than the tracker's (capped at maxRows(), the box's RAM share). Built ONCE per tick and
 // the same bytes go to every delta listener.
 #pragma once
 #include "vibe_adsb.h"
 #include "vibe_adsb_commb.h"
+#include "vibe_map_ceiling.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -69,7 +70,10 @@ enum Col {
 constexpr int kNumCols = cFlight;                    // columns 0 … kNumCols-1 are numbers
 constexpr uint32_t kDiffCols = (1u << cLat) | (1u << cLon) | (1u << cPosAt) | (1u << cSeenAt) | (1u << cMsgs);
 constexpr int64_t kGround = INT64_MIN / 2;           // cAlt's value for "ground"
-constexpr size_t kMaxRows = 2000;                    // the web client's cap (spectrum.ts slice(0, 2000))
+/** ★★★ beta98-2 THE ROWS (Stuart 11-29: busy days must display): no longer a fixed 2000 — the box's RAM share
+ *  (vibe_map_ceiling.h) at ≈ 512 B a row (the Row and the encoder's copy): 4 096 at 256 MB … 16 384 from 1 GB. Past it the
+ *  rows heard longest ago are left out and the header says so ("acTotal", the client's "N of M"). */
+inline size_t maxRows() { return vibe::mapceil::rows(512, 2000, 16384); }
 constexpr int kKeyframeTicks = 60;                   // a keyframe for everyone every 60 s
 
 /** A value printed as the report prints it ("%.*f"), read back as an integer in units of 10^-dp — so a quantity is
@@ -151,12 +155,29 @@ inline Row rowOf(const Aircraft& a, double now, double phi) {
     return r;
 }
 
-/** Every aircraft, sorted by key (a stable order for the client's table). Call under the tracker's lock. */
-inline void rowsOf(const Tracker& t, double now, double phi, std::vector<Row>& out) {
+/** Every aircraft, sorted by key (a stable order for the client's table). Call under the tracker's lock. Returns how
+ *  many the tracker holds; ★ beta98-2 past maxRows() the most recently heard are kept (never the hash order's first). */
+inline size_t rowsOf(const Tracker& t, double now, double phi, std::vector<Row>& out, size_t cap = maxRows()) {
     out.clear();
-    out.reserve(t.aircraft().size());
-    for (const auto& kv : t.aircraft()) { out.push_back(rowOf(kv.second, now, phi)); if (out.size() >= kMaxRows) break; }
+    const size_t total = t.aircraft().size();
+    std::vector<const Aircraft*> ac;
+    ac.reserve(total);
+    for (const auto& kv : t.aircraft()) ac.push_back(&kv.second);
+    if (ac.size() > cap) {
+        std::nth_element(ac.begin(), ac.begin() + (long)cap, ac.end(), [](const Aircraft* x, const Aircraft* y) { return x->seen > y->seen; });
+        ac.resize(cap);
+    }
+    out.reserve(ac.size());
+    for (const Aircraft* a : ac) out.push_back(rowOf(*a, now, phi));
     std::sort(out.begin(), out.end(), [](const Row& x, const Row& y) { return x.key < y.key; });
+    return total;
+}
+/** ★ beta98-2 the header with "acTotal":N added when rows were left out (an object's text; unchanged otherwise). */
+inline std::string headerWithTotal(const std::string& headerObj, size_t total, size_t sent) {
+    if (total <= sent || headerObj.size() < 2 || headerObj.back() != '}') return headerObj;
+    std::string h = headerObj; h.pop_back();
+    if (h.size() > 1) h += ',';
+    return h + "\"acTotal\":" + std::to_string(total) + "}";
 }
 
 /** The top-level keys of a JSON object and each value's raw text ("type" and "aircraft" left out). Small and strict
