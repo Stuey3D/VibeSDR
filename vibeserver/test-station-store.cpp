@@ -282,11 +282,11 @@ static void testRadios() {
     CHECK(row.find("\"radios\":[\"aa11bb22\"]") != std::string::npos, "G4ONEA lists only its radio: %s", row.c_str());
     CHECK(j.find("{\"id\":\"aa11bb22\",\"name\":\"RSP1A HF\",\"n\":2}") != std::string::npos
           && j.find("{\"id\":\"cc33dd44\",\"name\":\"RTL VHF\",\"n\":2}") != std::string::npos, "the radios list, named, with counts: %s", j.substr(0, 400).c_str());
-    std::string f = r.mapJson(vs::kDaySec, 0, NAN, NAN, vs::kMaxOut, "cc33dd44");
+    std::string f = r.mapJson(vs::kDaySec, 0, NAN, NAN, vs::maxOut(), "cc33dd44");
     CHECK(count(f, "\"call\":") == 2 && f.find("G4ONEA") == std::string::npos && f.find("M0TWOB") != std::string::npos && f.find("G4BOTH") != std::string::npos,
           "radio=cc33dd44: G4BOTH + M0TWOB only: %s", f.c_str());
     CHECK(f.find("\"radio\":\"cc33dd44\"") != std::string::npos, "the answer says the filter");
-    f = r.mapJson(vs::kDaySec, 0, NAN, NAN, vs::kMaxOut, "../etc");
+    f = r.mapJson(vs::kDaySec, 0, NAN, NAN, vs::maxOut(), "../etc");
     CHECK(count(f, "\"call\":") == 3, "a junk radio= is ignored (all)");
     // ★ the OLD FILE: a beta90/91 record has 0 in the mask's bytes → unknown, shown under every radio
     {
@@ -305,7 +305,7 @@ static void testRadios() {
     row = g == std::string::npos ? "" : j.substr(g, j.find('}', g) - g);
     CHECK(!row.empty() && row.find("\"radios\"") == std::string::npos, "an old row reads, with no radios (unknown): %s", row.c_str());
     CHECK(num(j, "radioUnknown") == 1, "the unknown are counted: %ld", num(j, "radioUnknown"));
-    f = r.mapJson(vs::kDaySec, 0, NAN, NAN, vs::kMaxOut, "aa11bb22");
+    f = r.mapJson(vs::kDaySec, 0, NAN, NAN, vs::maxOut(), "aa11bb22");
     CHECK(f.find("OH2OLD") != std::string::npos && f.find("M0TWOB") == std::string::npos, "an unknown row passes every filter");
     // ★ one radio only: the list has one entry (the clients then draw no filter)
     lr::setMachineRadios(nullptr);
