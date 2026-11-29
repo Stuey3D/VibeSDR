@@ -195,7 +195,7 @@ int main() {
         const bool ok = s.openFd(kotlinFd, asked, 648000, -1, err);
         CHECK(ok, "openFd (%s) failed: %s", ver, err.c_str());
     };
-    g_rates = { 192000, 256000, 512000, 650000, 768000, 1024000, 1475000 };   // R6's list, unsorted order irrelevant
+    g_rates = { 1475000, 1024000, 768000, 650000, 512000, 256000, 192000 };   // ★ R6.0.0-CD's real list, in its order (2026-11-29)
     {
         vibe::ahffw::Bench none; vibe::ahffw::benchVerdict(&none);
         vibe::AirspyHfSource s; takeLog();
@@ -242,7 +242,7 @@ int main() {
         g_versionFails = false;
     }
     {
-        g_rates = { 192000, 228000, 256000, 384000, 456000, 650000, 768000, 912000 };
+        g_rates = { 912000, 768000, 650000, 456000, 384000, 228000, 192000 };   // ★ R5.0.1-CD's real list (2026-11-29)
         vibe::ahffw::Bench strong; strong.have = true; strong.pct1475 = 20; strong.cores = 4;
         vibe::ahffw::benchVerdict(&strong);
         vibe::AirspyHfSource o; takeLog();

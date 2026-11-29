@@ -1,7 +1,19 @@
 # Airspy HF+ firmware R6.0.0: what VibeServer does, and how to check it on a radio
 
-Written 2026-11-29 for b100. Branch `b100-hfr6`. **Nobody on the VibeSDR side has had an R6 radio yet.** Everything below
-was built from Airspy's changelog and the library source. These checks are how we find out whether it is right.
+Written 2026-11-29 for b100. Branch `b100-hfr6`.
+
+**Confirmed on hardware so far** (the owner's HF+ Discovery, flashed R5.0.1-CD → R6.0.0-CD on the evening of 2026-11-29, read
+through libairspyhf):
+
+- The version string is exactly `R6.0.0-CD`. It was `R5.0.1-CD`.
+- The rate lists, in the radio's order:
+  - R6: 1475000, 1024000, 768000, 650000, 512000, 256000, 192000
+  - R5: 912000, 768000, 650000, 456000, 384000, 228000, 192000
+- R6 drops 912, 456, 384 and 228. `vibeserver/test-airspyhf-fw.cpp` and `test-airspyhf-restart.cpp` use these exact lists.
+- Calibration reads 0 ppb on both firmwares, so the flash does not touch it.
+
+**Not yet run on hardware:** VibeServer itself with this branch on R6, which covers the span, the edges, the tuning, the CPU
+and Meteor. The checks below are how that gets done.
 
 ## What changed in the firmware (Airspy's changelog, R6.0.0, 2026-11-28)
 

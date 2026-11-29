@@ -67,6 +67,10 @@ typedef int bool;
  *     64 x 2.2 ms = 144 ms of slack at the top rate (more at the lower ones). Buffers only fill
  *     while the consumer is BEHIND, so it adds no latency in steady state; the cost is 56 more
  *     8 KB buffers = 448 KB per open radio, which the 1 GB floor does not notice.
+ *   ★ b100 firmware R6 (1475 kS/s top, confirmed on hardware 2026-11-29): one buffer is 1.39 ms, so the ring is 89 ms
+ *     of slack there. Nothing else in this file depends on the rate: the rate list and the per-rate IF architecture
+ *     come from the radio, the fine-tuning rotator uses current_samplerate, transfers are a fixed 2048 samples.
+ *     usbDropSamples at 1475 is one of the R6 checks (docs/v12/AIRSPY-HF-R6.md) — raise this if it is not 0.
  *   ★ MUST STAY A POWER OF TWO — head and tail are masked with (RAW_BUFFER_COUNT - 1). */
 #define RAW_BUFFER_COUNT (64)
 #define AIRSPYHF_SERIAL_SIZE (28)

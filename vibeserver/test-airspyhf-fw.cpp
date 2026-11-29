@@ -94,8 +94,9 @@ int main() {
         }
     }
 
-    const std::vector<uint32_t> oldList = { 192000, 228000, 256000, 384000, 456000, 650000, 768000, 912000 };
-    const std::vector<uint32_t> r6List  = { 192000, 256000, 512000, 650000, 768000, 1024000, 1475000 };
+    // ★ THE REAL LISTS, read from the owner's HF+ Discovery before and after flashing (2026-11-29), in the radio's order.
+    const std::vector<uint32_t> oldList = { 912000, 768000, 650000, 456000, 384000, 228000, 192000 };              // R5.0.1-CD
+    const std::vector<uint32_t> r6List  = { 1475000, 1024000, 768000, 650000, 512000, 256000, 192000 };           // R6.0.0-CD
     std::printf("── the R6 offer ──\n");
     {
         auto o = r6Offer(r6List);
