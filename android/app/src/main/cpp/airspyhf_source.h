@@ -26,8 +26,10 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <vector>
+#include "vibe_airspyhf_fw.h"   // ★ b100 the firmware rules: R6's rates and crop (pure, tested without a radio)
 
 namespace vibe {
 
@@ -79,6 +81,28 @@ public:
      *  preference from a different radio can still ask for something impossible. */
     uint32_t nearestRate(double hz) const;
     bool setSampleRate(double hz);
+    /** ★★ b100 THE RATE THIS HANDLE RUNS AT — the one every request resolves to (setSampleRate). The DSP must be built
+     *  for THIS, never for nearestRate(request): on a radio pinned to one rate the two differ. 0 before an open. */
+    uint32_t rateInForce() const { return hwRate_ ? hwRate_ : runRate_; }
+
+    /** ★★★ b100 THE FIRMWARE, read from the radio at open (airspyhf_version_string_read) — see vibe_airspyhf_fw.h.
+     *  Unreadable = `known` false = the old rules. `firmwareR6()` is cached for the shim's crop, which asks per frame.
+     *  ★ Copies under their own small lock: a reopen rewrites them while hwinfo reads them from another thread. */
+    ahffw::Fw firmware() const { std::lock_guard<std::mutex> lk(infoMtx_); return fw_; }
+    bool firmwareR6() const { return fwR6_.load(std::memory_order_relaxed); }
+    /** The choice made at open: its rate, why, and (R6 only) what Automatic picks. */
+    ahffw::Choice rateChoice() const { std::lock_guard<std::mutex> lk(infoMtx_); return choice_; }
+    /** ★ What the owner may pick (R6 only — widest first); EMPTY on older firmware, where there is no choice to draw. */
+    /** ★★ b100 DEVELOPER SWITCH, FIRMWARE R6 ONLY: the library's host-side IQ correction (its image balancer) on/off —
+     *  the IF shift and fine tuning stay. For the A/B in docs/v12/AIRSPY-HF-R6.md; the default stays ON until that
+     *  measurement decides. Set by VIBE_AHF_HOST_IQ=0 in the environment (read at every open) or live by the admin's
+     *  {"type":"ahf_control","hostIq":0|1}. Refused (false) on older firmware or a library without the switch. */
+    bool setHostIqCorrection(bool on);
+    bool hostIqCorrection() const { return hostIq_.load(std::memory_order_relaxed); }
+    std::vector<uint32_t> rateOffer() const {
+        std::lock_guard<std::mutex> lk(infoMtx_);
+        return fwR6_.load(std::memory_order_relaxed) ? ahffw::r6Offer(rates_) : std::vector<uint32_t>{};
+    }
 
     /** ★ The single gain slider every client already has, mapped onto this radio's controls.
      *  See the note in the .cpp: it drives the ATTENUATOR, because on an HF+ the useful range
@@ -196,6 +220,12 @@ private:
     std::vector<uint32_t> rates_;
     bool open_ = false, streaming_ = false, lost_ = false, paused_ = false;
     uint32_t hwRate_ = 0;        // the rate THIS handle is programmed at; 0 = none yet (setSampleRate)
+    uint32_t runRate_ = 0;       // ★ b100 the rate chosen at open (chooseRate) — every request resolves to it
+    ahffw::Fw fw_;               // ★ b100 the radio's firmware, read at open (under infoMtx_)
+    std::atomic<bool> fwR6_{false};
+    std::atomic<bool> hostIq_{true};   // ★ b100 the library's IQ correction (setHostIqCorrection) — survives a reopen
+    ahffw::Choice choice_;       // (under infoMtx_)
+    mutable std::mutex infoMtx_;
     int  fd_ = -1;             // our dup of the Android USB descriptor; -1 = none (see openFd)
     bool fdOpened_ = false;
     bool wantStreaming_ = false; // start() sets, stop() clears — survives a dead handle (reopenOnFd)

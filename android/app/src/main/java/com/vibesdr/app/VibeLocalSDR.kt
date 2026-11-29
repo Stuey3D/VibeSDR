@@ -55,6 +55,16 @@ object VibeLocalSDR {
         return nativeStartSpectrum(fd, vid, pid, centerFreq, sampleRate, gainTenthDb, fftSize, fftRate, mode)
     }
 
+    /**
+     * ★★ b100 THE SAVED BENCHMARK, handed to the native side BEFORE a radio opens — the Airspy HF+ on firmware R6 picks
+     * 1475 or 1024 kS/s from it (vibe_airspyhf_fw.h). Empty/absent = no verdict = 1024, the conservative rate, so a phone
+     * that has never been measured is never left at 1475. Call it before [startSpectrum].
+     */
+    fun setBenchmarkResult(json: String?) {
+        ensureLoaded()
+        try { nativeSetBenchmarkResult(json ?: "") } catch (_: Throwable) { }
+    }
+
     // RTL-TCP: IQ from an rtl_tcp server over the network (host:port) — no USB.
     fun startTcp(
         host: String, port: Int,
@@ -656,6 +666,7 @@ object VibeLocalSDR {
     private external fun nativeStopRtlTcpDoor()
     private external fun nativeGetServerStatus(): String
     private external fun nativeGetVibeServerStatus(): String
+    private external fun nativeSetBenchmarkResult(json: String)
     private external fun nativeRunBenchmark(clipPath: String, adsbClipPath: String, decoderClipPath: String, uplinkKBps: Double,
                                             ownRadio: Boolean): String
 }

@@ -14,6 +14,7 @@
 #include <vector>
 #include <rtl-sdr.h>
 #include <cmath>
+#include "vibe_airspyhf_fw.h"   // ★ b100 the HF+ R6 rate from the benchmark
 #include "decoders/cw_callbook.h"   // ★★ b100 the CW skimmers' known calls
 #include "vibe_spot_report.h"   // ★ V12 beta90 PSK Reporter (gridOf, the status line)
 #include "vibe_port_names.h"
@@ -1201,6 +1202,17 @@ Java_com_vibesdr_app_VibeLocalSDR_nativeGetServerStatus(JNIEnv* env, jobject) {
  *     measuring while capturing measures the two fighting each other.
  *  ★ `clipPath` is the DAB clip Kotlin downloaded (empty = no DAB rows, never a guessed figure) and `uplinkKBps`
  *    is the upload speed Kotlin measured, because the C++ path shells out to curl, which Android does not have. */
+/** ★★ b100 THE SAVED BENCHMARK, before a radio opens (VibeLocalSDR.setBenchmarkResult): the Airspy HF+ on R6 chooses
+ *  1475 / 1024 kS/s from it (vibe_airspyhf_fw.h benchFromJson). "" = no verdict = 1024. */
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeLocalSDR_nativeSetBenchmarkResult(JNIEnv* env, jobject, jstring json) {
+    std::string j;
+    if (json) { const char* c = env->GetStringUTFChars(json, nullptr); if (c) { j = c; env->ReleaseStringUTFChars(json, c); } }
+    const vibe::ahffw::Bench hb = vibe::ahffw::benchFromJson(j);
+    vibe::ahffw::benchVerdict(&hb);
+    LOGI("benchmark verdict for the Airspy HF+: %s", hb.have ? "measured" : "none (an R6 HF+ opens at 1024 kS/s)");
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeRunBenchmark(JNIEnv* env, jobject, jstring clipPath, jstring adsbClipPath,
                                                      jstring decoderClipPath, jdouble uplinkKBps, jboolean ownRadio) {
@@ -1239,6 +1251,9 @@ Java_com_vibesdr_app_VibeLocalSDR_nativeRunBenchmark(JNIEnv* env, jobject, jstri
                                      for (auto& a : vibe::runAdsbRows(adsbClip, 6.0)) r.push_back(a);
                                      return r; }, 7, decoderClip);
     } catch (...) { j.clear(); }
+    /* ★★ b100 THE AIRSPY HF+'s R6 RATE from this run (vibe_airspyhf_fw.h): taken at the radio's next open, this session
+     *  only — the result is kept by the app, not here, so a fresh process opens at 1024 kS/s until the next run. */
+    if (!j.empty()) { const vibe::ahffw::Bench hb = vibe::ahffw::benchFromJson(j); vibe::ahffw::benchVerdict(&hb); }
     // ★ Back on the air: the take-back is given time (libusb letting go — vsBenchBringBack's lesson), then the idle work.
     if (released) {
         std::string err;

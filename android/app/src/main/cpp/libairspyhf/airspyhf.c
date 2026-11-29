@@ -67,6 +67,10 @@ typedef int bool;
  *     64 x 2.2 ms = 144 ms of slack at the top rate (more at the lower ones). Buffers only fill
  *     while the consumer is BEHIND, so it adds no latency in steady state; the cost is 56 more
  *     8 KB buffers = 448 KB per open radio, which the 1 GB floor does not notice.
+ *   ★ b100 firmware R6 (1475 kS/s top, confirmed on hardware 2026-11-29): one buffer is 1.39 ms, so the ring is 89 ms
+ *     of slack there. Nothing else in this file depends on the rate: the rate list and the per-rate IF architecture
+ *     come from the radio, the fine-tuning rotator uses current_samplerate, transfers are a fixed 2048 samples.
+ *     usbDropSamples at 1475 is one of the R6 checks (docs/v12/AIRSPY-HF-R6.md) — raise this if it is not 0.
  *   ★ MUST STAY A POWER OF TWO — head and tail are masked with (RAW_BUFFER_COUNT - 1). */
 #define RAW_BUFFER_COUNT (64)
 #define AIRSPYHF_SERIAL_SIZE (28)
@@ -126,6 +130,7 @@ typedef struct airspyhf_device
 	volatile int32_t calibration_ppb;
 	volatile float optimal_point;
 	uint8_t enable_dsp;
+	volatile uint8_t enable_iq_correction;   /* ★ VibeSDR b100 — see airspyhf_set_iq_correction */
 	uint8_t is_low_if;
 	float filter_gain;
 	airspyhf_complex_float_t vec;
@@ -341,7 +346,7 @@ static void convert_samples(airspyhf_device_t* device, airspyhf_complex_int16_t 
 
 	if (device->enable_dsp)
 	{
-		if (!device->is_low_if)
+		if (!device->is_low_if && device->enable_iq_correction)
 		{
 			// Zero IF requires external IQ correction
 			iq_balancer_process(device->iq_balancer, dest, count);
@@ -681,7 +686,11 @@ static int airspyhf_read_samplerate_architectures_from_fw(airspyhf_device_t* dev
 		0,
 		len,
 		(unsigned char*) buffer,
-		(len > 0 ? len : 1) * (int16_t) sizeof(uint32_t),
+		/* ★★★ VibeSDR (b100, 2026-11-29): ONE BYTE PER RATE, not four — upstream's own fix, 057f287 "Fix heap overflow
+		 *  when reading samplerate architectures" (2026-11-24, four days before firmware R6.0.0). The buffer is
+		 *  `count` bytes and wLength said count * 4, so a radio that answered more than one byte per rate wrote past
+		 *  it. R6 lists seven rates; the old length would have let it write 28 bytes into 7. */
+		(len > 0 ? len : 1) * (int16_t) sizeof(uint8_t),
 		AIRSPYHF_CTRL_TIMEOUT_MS);
 
 	if (result < 1)
@@ -1037,17 +1046,28 @@ static int airspyhf_open_init_ex(airspyhf_device_t** device, uint64_t serial_num
 	lib_device->streaming = false;
 	lib_device->stop_requested = false;
 
+	lib_device->enable_iq_correction = 1;   /* ★ VibeSDR b100: on, as upstream always is */
 	lib_device->supported_samplerates = NULL;
 	lib_device->samplerate_architectures = NULL;
 
 	result = airspyhf_read_samplerates_from_fw(lib_device, &lib_device->supported_samplerate_count, 0);
+	/* ★★ VibeSDR (b100): a count of 0, or past the index range set_samplerate accepts, is a bad answer — upstream 057f287
+	 *  rejects it the same way, which lands on the one-default-rate fallback below rather than a zero-size malloc. */
+	if (result == AIRSPYHF_SUCCESS && (lib_device->supported_samplerate_count == 0 ||
+	                                   lib_device->supported_samplerate_count > MAX_SAMPLERATE_INDEX))
+	{
+		result = AIRSPYHF_ERROR;
+	}
 	if (result == AIRSPYHF_SUCCESS)
 	{
 		lib_device->supported_samplerates = (uint32_t *)malloc(lib_device->supported_samplerate_count * sizeof(uint32_t));
 		result = airspyhf_read_samplerates_from_fw(lib_device, lib_device->supported_samplerates, lib_device->supported_samplerate_count);
 		if (result == AIRSPYHF_SUCCESS)
 		{
-			lib_device->samplerate_architectures = (uint8_t *)malloc(lib_device->supported_samplerate_count * sizeof(uint8_t));
+			/* ★★ VibeSDR (b100): ZEROED. The reply can be shorter than one byte per rate (result >= 1 is all the read
+			 *  checks), and an unwritten byte was heap garbage — read as "Low-IF" for that rate, which turns OFF the 5 kHz
+			 *  IF shift and the IQ balancer (convert_samples / set_freq). Zero is the library's own "assume Zero IF". */
+			lib_device->samplerate_architectures = (uint8_t *)calloc(lib_device->supported_samplerate_count, sizeof(uint8_t));
 			result = airspyhf_read_samplerate_architectures_from_fw(lib_device, lib_device->samplerate_architectures, lib_device->supported_samplerate_count);
 			if (result != AIRSPYHF_SUCCESS)
 			{
@@ -1546,6 +1566,10 @@ int ADDCALL airspyhf_version_string_read(airspyhf_device_t* device, char* versio
 {
 	int result;
 	char version_local[MAX_VERSION_STRING_SIZE];
+	/* ★★ VibeSDR (b100): zeroed, and only what arrived is copied — the reply need not be NUL-terminated, and the copy
+	 *  below took length - 1 bytes whatever the radio sent, so the tail was stack garbage. VibeServer reads this string
+	 *  at every open now (the firmware decides the rate rules — vibe_airspyhf_fw.h). */
+	memset(version_local, 0, sizeof(version_local));
 
 	result = libusb_control_transfer(
 		device->usb_device,
@@ -1565,7 +1589,9 @@ int ADDCALL airspyhf_version_string_read(airspyhf_device_t* device, char* versio
 	{
 		if (length > 0)
 		{
-			memcpy(version, version_local, length - 1);
+			size_t n = (size_t) result < (size_t) (length - 1) ? (size_t) result : (size_t) (length - 1);
+			memset(version, 0, length);
+			memcpy(version, version_local, n);
 			version[length - 1] = 0;
 			return AIRSPYHF_SUCCESS;
 		}
@@ -1690,6 +1716,27 @@ int ADDCALL airspyhf_set_lib_dsp(airspyhf_device_t* device, const uint8_t flag)
 {
 	device->enable_dsp = flag;
 	return AIRSPYHF_SUCCESS;
+}
+
+/* ★★ VibeSDR (b100): THE IQ BALANCER ALONE, without the rest of the library DSP. airspyhf_set_lib_dsp(0) also drops the
+ *  5 kHz IF shift and the fine-tuning rotator, which would mis-tune every Zero-IF rate by up to 5.5 kHz; this switches
+ *  off ONLY the host-side image correction (iq_balancer_process — DC removal, the per-sample phase/amplitude fix and its
+ *  FFT search), for measuring whether firmware R6's own DSP makes it redundant (docs/v12/AIRSPY-HF-R6.md). Default on.
+ *  Safe while streaming: the consumer thread reads the flag once per buffer. */
+int ADDCALL airspyhf_set_iq_correction(airspyhf_device_t* device, const uint8_t flag)
+{
+	device->enable_iq_correction = flag ? 1 : 0;
+	return AIRSPYHF_SUCCESS;
+}
+
+/* ★★ VibeSDR (b100): the radio's own Zero-IF (0) / Low-IF (1) flag for rate `index` (the index into
+ *  airspyhf_get_samplerates' list), as read at open — so the host can log what the firmware reports for each rate.
+ *  -1 = no such index. */
+int ADDCALL airspyhf_get_samplerate_architecture(airspyhf_device_t* device, uint32_t index)
+{
+	if (!device->samplerate_architectures || index >= device->supported_samplerate_count)
+		return -1;
+	return device->samplerate_architectures[index];
 }
 
 //#include "special.c"

@@ -49,6 +49,7 @@
 #include "hackrf_source.h"
 #include "usrp_source.h"   // ★ V12 Ettus USRP B2xx (inline stub on a build without UHD)
 #include "vibe_usrp_caps.h"   // ★ V12 the USRP owner options' save check (validateSaved)
+#include "vibe_airspyhf_fw.h"   // ★ b100 the HF+ firmware rules: its R6 rate from the saved benchmark (vsApplyRateGate)
 #include "vibe_radio_caps.h"  // ★★ V12 what each radio can do — the Setup page's per-radio tabs (radioCaps below)
 #include "airspy_source.h"
 #include "sdrplay_source.h"
@@ -1349,6 +1350,10 @@ static void vsApplyRateGate(bool locked) {
     vibe::benchhw::gateFromBenchJson(vsBenchLoad(), l, f);
     auto& g = vibe::usrpcaps::rateGate();
     g.lockedHz = l; g.fullHz = f; g.locked = locked;
+    /* ★★ b100 AND THE AIRSPY HF+'s, from the same file at the same moments (vibe_airspyhf_fw.h benchFromJson): on firmware
+     *  R6 it decides 1475 vs 1024 kS/s when the radio opens. No result = `have` false = 1024, the conservative rate. */
+    const vibe::ahffw::Bench hb = vibe::ahffw::benchFromJson(vsBenchLoad());
+    vibe::ahffw::benchVerdict(&hb);
 }
 
 /** ★★ THE RADIO BACK ON THE AIR after a benchmark (the quick one and the wide one alike) — see the note inside. */

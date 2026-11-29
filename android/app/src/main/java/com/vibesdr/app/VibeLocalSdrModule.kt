@@ -1039,6 +1039,7 @@ class VibeLocalSdrModule(private val reactContext: ReactApplicationContext) :
         val fftRate    = if (opts.hasKey("fftRate")) opts.getDouble("fftRate") else 20.0
         val mode       = if (opts.hasKey("mode")) opts.getString("mode") ?: "nfm" else "nfm"
 
+        VibeLocalSDR.setBenchmarkResult(VibeBenchmark.last(reactContext)?.toString())   // ★ b100 the HF+ R6 rate
         val port = VibeLocalSDR.startSpectrum(
             fd, dev.vendorId, dev.productId, centerFreq, sampleRate, gain, fftSize, fftRate, mode)
         if (port <= 0) {

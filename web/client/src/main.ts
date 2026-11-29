@@ -2334,6 +2334,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       // ★ The answer to LOCK's own credential-less request: the lock it asked for, not a refused password.
       if (adminLocking && !ok) { adminLocking = false; adminUnlocked = false; refreshAdminRow(); syncMediaSkip(); return; }
       adminUnlocked = ok;
+      ahfHostIqFromHash(ok);   // ★★ b100 the HF+ R6 developer switch (#ahfhostiq=on|off)
       syncDabOnly();   // ★★ V12 the admin keeps EXIT DAB
       syncOnlyMode();  // ★★ …and every other EXIT
       satSingleSync(); // ★★★ beta96 …and SATELLITE's (single mode: satellites)
@@ -23552,6 +23553,15 @@ let radioCaps: import('./spectrum').RadioCaps | null = null;
 // ── Airspy HF+ ───────────────────────────────────────────────────────────────
 const AHF_PREFS = { ahfAtt: 'ahf_att', ahfPpb: 'ahf_ppb' } as const;
 
+/** ★★ b100 THE AIRSPY HF+ R6 DEVELOPER SWITCH — the library's host IQ correction, for the A/B in docs/v12/AIRSPY-HF-R6.md.
+ *  No control draws it (it is a measurement, not a setting): open the receiver page with #ahfhostiq=off (or =on) and sign
+ *  in as the admin; it is sent once the server says admin, and the server refuses it on anything but an R6 HF+. */
+function ahfHostIqFromHash(admin: boolean) {
+  if (!admin) return;
+  const m = /(?:^|[#&])ahfhostiq=(on|off|1|0)\b/i.exec(location.hash || '');
+  if (!m) return;
+  ahfSend({ hostIq: /^(on|1)$/i.test(m[1]) ? 1 : 0 });
+}
 function ahfSend(msg: Record<string, unknown>) { spec?.send({ type: 'ahf_control', ...msg }); }
 
 /** Push every current HF+ setting. Called when the radio announces itself, so a reconnect or a
