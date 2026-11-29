@@ -240,7 +240,10 @@ const CSS = `
 .trkCard2 .mRow .nm b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .trkCard2 .mRow .nm small{font:500 11px/1.25 system-ui,sans-serif;color:#93a3b4}
 .trkCard2 .mRow .n{margin-left:auto;font:700 12.5px/1 ui-monospace,Menlo,monospace;color:#ffd34d;white-space:nowrap}
-.trkCard2 .mRow::after{content:"ON";flex:none;box-sizing:border-box;width:30px;text-align:center;font:800 9px/1 ui-monospace,Menlo,monospace;letter-spacing:.1em;padding:3px 5px;border-radius:4px;background:#1e3a26;color:#7ee787}
+/* ★★ b100 the ON/OFF pill only on rows that ARE switches ([aria-pressed]: SOURCES, LAYERS). The page has no doctype, so it runs in
+   quirks mode where class selectors ignore case — .mRow also matched the menu's .mrow rows (the HF+ gain rows in TUNE showed a
+   meaningless "ON", Stuart 11-29). */
+.trkCard2 .mRow[aria-pressed]::after{content:"ON";flex:none;box-sizing:border-box;width:30px;text-align:center;font:800 9px/1 ui-monospace,Menlo,monospace;letter-spacing:.1em;padding:3px 5px;border-radius:4px;background:#1e3a26;color:#7ee787}
 .trkCard2 .mRow[aria-pressed="false"]{color:#7f93a7}
 .trkCard2 .mRow[aria-pressed="false"] .n{color:#7f93a7}
 .trkCard2 .mRow[aria-pressed="false"] .dot{background:transparent!important;border:1px solid currentColor}
@@ -792,7 +795,7 @@ body.trkMapUp > :not(.trkView) *,body.trkMapUp > :not(.trkView){animation-play-s
 .trkCard2[data-card="layers"] .tgl .btn.chip .n{margin-left:auto;font:700 13px/1 ui-monospace,Menlo,monospace;opacity:1;color:#ffd34d;display:inline-block!important;min-width:4.5ch;text-align:right}
 /* ★ Stuart 12:00 ("the on buttons are misaligned when no numbers are there"): one grid for every row — the count a fixed,
  *  right-aligned column (empty when none), the ON / OFF tag a fixed column after it */
-.trkCard2[data-card="layers"] .tgl .btn.chip::after,.trkCard2 .mRow::after{min-width:3.2ch;text-align:center;box-sizing:content-box}
+.trkCard2[data-card="layers"] .tgl .btn.chip::after,.trkCard2 .mRow[aria-pressed]::after{min-width:3.2ch;text-align:center;box-sizing:content-box}
 .trkCard2 .mRow .n{min-width:4.5ch;text-align:right}
 .trkCard2[data-card="layers"] .tgl .btn.chip[aria-pressed="false"]{color:#7f93a7}
 .trkCard2[data-card="layers"] .tgl .btn.chip[aria-pressed="false"] .n{color:#7f93a7}
