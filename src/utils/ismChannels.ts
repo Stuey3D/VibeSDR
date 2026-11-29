@@ -30,6 +30,10 @@ export interface IsmChannel {
   label: string; short: string; freq: string;
   /** a packet decoded on it in the last ISM_HEARD_S */
   heard: boolean;
+  /** ★★ b100 THE MAP DRAWER'S NAME (Stuart 11-29, the Pi 500's 868 drawer: "it already shows the frequency span at the
+   *  bottom so the labels just need to say lora ch1 meshcore ch1 etc"): the channel's number within its network, counted
+   *  up the band (1-based), and "MeshCore Ch1" / "MC Ch1". The radio's own spectrum keeps the frequency (label / short). */
+  ch: number; chLabel: string; chShort: string;
 }
 /** What is read from a report (the web's and the app's IsmReport both fit). */
 export interface IsmChannelSource {
@@ -57,14 +61,19 @@ export function ismChannels(r: IsmChannelSource | null | undefined): IsmChannel[
   };
   for (const d of r?.devices ?? []) if (LORA_KINDS.has(d.kind) && d.seen <= ISM_HEARD_S) mark(d.freq);
   for (const m of r?.msgs ?? []) if (m.ago <= ISM_HEARD_S) mark(m.freq);
+  const perNet = new Map<string, number>();
   return chs.map((c, i) => {
-    const f = mhz3(c.hz);
-    return { ...c, label: `${ISM_NET_NAME[c.net] ?? 'LoRa'} ${f}`, short: `${ISM_NET_SHORT[c.net] ?? 'LoRa'} ${f}`, freq: f, heard: heard[i] };
+    const f = mhz3(c.hz), name = ISM_NET_NAME[c.net] ?? 'LoRa', short = ISM_NET_SHORT[c.net] ?? 'LoRa';
+    const ch = (perNet.get(name) ?? 0) + 1; perNet.set(name, ch);   // ★ by NAME: '' and 'lora' are both "LoRa"
+    return { ...c, label: `${name} ${f}`, short: `${short} ${f}`, freq: f, heard: heard[i],
+             ch, chLabel: `${name} Ch${ch}`, chShort: `${short} Ch${ch}` };
   });
 }
 
 /** The shorter forms a crowded view falls back to, in order (knownSignals.ts labelLayout `alts`). */
 export function ismChannelAlts(c: IsmChannel): string[] { return [c.short, c.freq]; }
+/** ★★ b100 the map drawer's shorter form when crowded: "MC Ch1" (the span under it says where the band is). */
+export function ismChannelDrawerAlts(c: IsmChannel): string[] { return [c.chShort]; }
 
 /** The channels as spectrum labels (sorted by hz): heard ones win a collision, display only (no tap, no decoder). */
 export const ISM_PRIO_HEARD = 6, ISM_PRIO_QUIET = 5;

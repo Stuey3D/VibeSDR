@@ -52,7 +52,14 @@ const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`  $
   ok(m3.stamps.length === 0, 'the same reading again → not stamped twice');
   const m4 = wfModelVor({ ...base, now: 190, window: 0, beacons: [{ ...old, reads: 2, last: 128 }, { hz: 109.5e6, ident: '', reads: 0, votes: 0, last: 185, fresh: true }] }, seen, false);
   ok(m4.key !== m3.key && m4.lo === 108e6 && m4.hi === 110e6, `the next window → a new key (the history breaks) and its own span (${m4.key})`);
-  ok(m4.marks.length === 1 && m4.marks[0].hz === 109.5e6 && m4.marks[0].label === '', 'only the stations inside the window; an unidentified one is an unlabelled line');
+  ok(m4.marks.length === 1 && m4.marks[0].hz === 109.5e6 && m4.marks[0].label === '109.50', `only the stations inside the window; b100: an unidentified one says its frequency ("${m4.marks[0]?.label}")`);
+  // ★★ b100 LOGGED stations (the gallery's VOR cards) label their channel before this run reads them (Stuart 11-29)
+  const L = [{ id: 'DTY/116400', mhz: 116.4 }, { id: 'HON/113650', mhz: 113.65 }, { id: 'LON/117300', mhz: 117.3 }, { id: 'IBB/109500', mhz: 109.5 }];
+  const g1 = wfModelVor({ ...base, now: 500, window: 2, beacons: [{ hz: 116.4e6, ident: '', reads: 0, votes: 0, last: 499, fresh: true }] }, new Map(), false, L);
+  ok(g1.marks.map((k) => k.label).join() === 'DTY 116.40,LON 117.30', `b100: heard but not read yet → the logged ident; a logged station not heard yet → its own quiet marker; outside the window → none (${g1.marks.map((k) => k.label).join(' | ')})`);
+  ok(g1.marks.find((k) => k.label.startsWith('LON'))!.active === false && g1.stamps.length === 0, 'b100: a logged-only marker is quiet and never stamped as a reading');
+  const g2 = wfModelVor({ ...base, now: 500, window: 0, beacons: [{ hz: 109.5e6, ident: 'IBX', reads: 1, votes: 3, last: 499, fresh: true }] }, new Map(), true, L);
+  ok(g2.marks.length === 1 && g2.marks[0].label === 'IBX 109.50', 'b100: what this run reads beats the log (one marker per channel)');
   const m5 = wfModelVor({ ...base, now: 400, window: 2, beacons: [{ ...old, reads: 3, last: 395 }] }, seen, false);
   ok(m5.stamps.length === 1 && m5.stamps[0].hz === 116.4e6, 'back round the sweep, read again → stamped again at the same frequency');
 }
@@ -110,7 +117,7 @@ console.log('── ★★★ beta97 the swap needs a beta97 server ("specPause"
   const chs = [{ hz: 868.1e6, bw: 125e3, net: 'lorawan' }, { hz: 869.525e6, bw: 250e3, net: 'meshtastic' }, { hz: 869.618e6, bw: 62.5e3, net: 'meshcore' }];
   const m = wfModelIsm({ band: '868', bandName: '868 MHz', centre: 868.95e6, rate: 2.4e6, lora: { chs } })!;
   ok(!!m && m.lo <= 868.1e6 - 62.5e3 && m.hi >= 869.618e6 + 31.25e3, `ISM: the span holds every LoRa channel's width (${m && Math.round(m.lo)}–${m && Math.round(m.hi)})`);
-  ok(m.marks.length === 3 && /^LoRaWAN 868\.100$/.test(m.marks[0].label) && /^MeshCore 869\.618$/.test(m.marks[2].label), `one labelled marker per channel (${m.marks.map((x) => x.label).join(' | ')})`);
+  ok(m.marks.length === 3 && m.marks[0].label === 'LoRaWAN Ch1' && m.marks[2].label === 'MeshCore Ch1', `one labelled marker per channel (${m.marks.map((x) => x.label).join(' | ')})`);
   const c = wfModelIsm({ band: '868', bandName: '868 MHz', centre: 868.6e6, rate: 2.4e6 })!;
   ok(!!c && c.hi - c.lo === 2.4e6, 'an older server (no channel list): the capture the decoder reads, never the dial\'s slice');
   ok(wfModelIsm({ centre: 0 }) === null, 'nothing to go on: null (the caller falls back)');
@@ -140,7 +147,7 @@ console.log('── ★★★ beta97 hotfix ISM / LoRa: the decoder\'s channels 
   const rep = ismSanitise(raw)!;
   ok(rep.lora?.chs?.length === 3 && rep.lora.chs[0].net === 'meshcore', `lora.chs read and checked (bad entries dropped: ${rep.lora?.chs?.length})`);
   const m = wfModelIsm(rep)!;
-  ok(m.marks.length === 3 && m.marks.some((k) => k.label === 'MeshCore 869.618') && m.marks.some((k) => k.label === 'Meshtastic 869.525') && m.marks.some((k) => k.label === 'LoRaWAN 868.100'),
+  ok(m.marks.length === 3 && m.marks.some((k) => k.label === 'MeshCore Ch1') && m.marks.some((k) => k.label === 'Meshtastic Ch1') && m.marks.some((k) => k.label === 'LoRaWAN Ch1'),
      `one labelled marker per running channel (${m.marks.map((k) => k.label).join(' · ')})`);
   ok(m.lo < 868.1e6 - 62.5e3 && m.hi > 869.525e6 + 125e3, `the span holds the whole channel set and a margin (${m.info})`);
   const old = ismSanitise({ ...raw, lora: { ...raw.lora, chs: undefined } })!;

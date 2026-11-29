@@ -48,6 +48,14 @@ ok(at(869_525_000).label === 'Meshtastic 869.525' && at(869_525_000).short === '
 ok(at(867_900_000).label === 'LoRaWAN 867.900' && at(867_900_000).short === 'LW 867.900', 'LoRaWAN 867.900 / LW');
 ok(at(868_200_000).label === 'FANET 868.200', 'FANET 868.200');
 ok(at(869_850_000).label === 'LoRa 869.850', 'no network named → LoRa 869.850');
+// ★★ b100 the map drawer's names (Stuart 11-29: "the labels just need to say lora ch1 meshcore ch1 etc")
+{
+  const mcs = chs.filter((c) => c.net === 'meshcore');
+  ok(mcs.length > 0 && mcs.every((c, i) => c.ch === i + 1 && c.chLabel === `MeshCore Ch${i + 1}` && c.chShort === `MC Ch${i + 1}`), `b100: MeshCore channels numbered up the band (${mcs.map((c) => c.chLabel).join(', ')})`);
+  const loras = chs.filter((c) => !['meshcore', 'meshtastic', 'lorawan', 'loraaprs', 'fanet', 'meshcom'].includes(c.net));
+  ok(loras.every((c, i) => c.chLabel === `LoRa Ch${i + 1}`), `b100: un-named channels count as one LoRa network (${loras.map((c) => c.chLabel).join(', ')})`);
+  ok(chs.every((c) => c.label.endsWith(c.freq)), 'b100: the radio\'s spectrum labels keep the frequency');
+}
 ok(at(868_163_000).heard, 'a frame 1.2 kHz off the channel, 3 s ago → heard');
 ok(at(869_525_000).heard, 'a public message on it 20 s ago → heard');
 ok(!at(869_618_000).heard, `a frame ${400} s ago (> ${ISM_HEARD_S} s) → quiet`);
@@ -173,7 +181,7 @@ function checkMw(name: string, placed: readonly MapWfPlaced[], width: number, lo
 const m = wfModelIsm(REPORT)!;
 ok(!!m && m.marks.length === 19 && m.marks.every((k) => !!k.alts?.length), 'the drawer\'s model: 19 marks from the same list, each with its short forms');
 ok(m.marks.filter((k) => k.active).length === 2, 'the drawer\'s bright ones = the heard ones');
-ok(m.marks.find((k) => k.hz === 868_163_000)!.label === mc.label, 'the drawer and the spectrum say the same name');
+{ const c = at(868_163_000); ok(m.marks.find((k) => k.hz === 868_163_000)!.label === c.chLabel && c.label === mc.label, `b100: the same channel — the drawer says ${c.chLabel}, the spectrum ${mc.label}`); }
 for (const W of [710, 316]) {   // Stuart's drawer (710 px) and a phone's narrow panel
   const placed = mapWfLabelLayout(m.marks, m.lo, m.hi, W, MW);
   checkMw(`ISM drawer ${W} px`, placed, W, m.lo, m.hi);

@@ -3297,6 +3297,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [avShared, setAvShared] = useState<SharedAircraft | null>(null);
   const [sdStored, setSdStored] = useState<GalPos[]>([]);
   const [vmStored, setVmStored] = useState<GalPos[]>([]);
+  const [vmLearnt, setVmLearnt] = useState<GalPos[]>([]);   // ★★ b100 logged VOR stations for the drawer's labels while the VOR map runs (the web's vmLearnt)
   const [asViewer, setAsViewer] = useState(false);   // ★ VIEWS' AIR & SEA: the map as a viewer (no TUNE, no shared line)
   const [mapRadio, setMapRadio] = useState<{ mine: string; count: number }>({ mine: '', count: 0 });
   const [mapOthers, setMapOthers] = useState(true);
@@ -13245,6 +13246,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       const now = Math.floor(Date.now() / 1000);
       if (!sdOn) { const r = await storedLoads.sd(now); if (live && r) setSdStored(r); }
       if (!vmOn) { const r = await storedLoads.vm(now); if (live && r) setVmStored(r); }
+      else { const r = await storedLoads.vm(now); if (live && r) setVmLearnt(r); }   // ★★ b100 the drawer's logged VOR labels
     };
     void go();
     const t = setInterval(() => { void go(); }, 120_000);
@@ -16462,7 +16464,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       const band = avOn && avReport ? avBandFor(avCap?.bands, avReport) : undefined;   // ★★★ beta97 the decoder's channels
       wfModel = (band ? wfModelChannels(band) : null)
         /* ★ prime while the drawer is hidden: an ident read then is not "now" when it opens (mapWfModel's rule) */
-        ?? (vmOn && vmReport ? wfModelVor(vmReport, mapWfSeen.current, !mapWfShown) : null)
+        ?? (vmOn && vmReport ? wfModelVor(vmReport, mapWfSeen.current, !mapWfShown, vmLearnt) : null)   // ★★ b100 + logged stations
         // ★★★ NDB: the band the radio holds, each beacon whose ident was decoded on air marked and stamped (never a listed one)
         ?? (ndbOn && ndbReport ? wfModelNdb(ndbReport, mapWfSeen.current, !mapWfShown) : null)
         // ★★★ beta97 hotfix (the web's rule, its order): ISM / LoRa — the decoder's channels (lora.chs), else the capture

@@ -38,7 +38,7 @@ export interface MapWfModel {
 /** A station's last ident reading, so only a NEW reading is stamped. Kept by the caller, fresh each time the view opens. */
 export type WfSeen = Map<string, string>;
 
-import { ismChannels, ismChannelAlts, type IsmChannelSource } from './ismChannels';
+import { ismChannels, ismChannelDrawerAlts, type IsmChannelSource } from './ismChannels';
 import { labelLayout, type KnownSignal } from './knownSignals';
 
 const mhz3 = (hz: number) => (hz / 1e6).toFixed(3);
@@ -53,16 +53,37 @@ function noter(seen: WfSeen, prime: boolean, stamps: MapWfModel['stamps']) {
 
 export interface WfVorBeacon { hz: number; ident: string; reads: number; votes: number; last: number; fresh: boolean }
 export interface WfVorReport { now: number; window: number; windows: number; wins: Array<[number, number]>; wlo: number; whi: number; dwell: number; beacons: WfVorBeacon[] }
-export function wfModelVor(r: WfVorReport, seen: WfSeen, prime: boolean): MapWfModel {
+/** ★★ b100 a station this server has LOGGED (the gallery's VOR day cards — storedLayers.ts GalPos, id "IDENT/khz"). */
+export interface WfVorLearnt { id: string; mhz: number | null }
+/* ★★ b100 (Stuart 11-29: "on stuff without defined channels then show the frequency such as vor/ils and then show learnt vor
+ *  stations on the waterfall after we have logged them"): VOR / ILS has no channel numbers, so its labels keep the frequency —
+ *  a beacon heard but not yet identified says its frequency ("113.90") instead of nothing, and a station the gallery has
+ *  logged on a channel in this window is labelled from the log ("DTY 116.40", quiet) until this run reads it again. */
+export function wfModelVor(r: WfVorReport, seen: WfSeen, prime: boolean, learnt: readonly WfVorLearnt[] = []): MapWfModel {
   const stamps: MapWfModel['stamps'] = [], note = noter(seen, prime, stamps);
   const w = r.wins[r.window];
   const lo = w ? w[0] : r.wlo, hi = w ? w[1] : r.whi;
   const marks: MapWfMark[] = [];
+  const f2 = (hz: number) => (hz / 1e6).toFixed(2);
+  const logged = new Map<number, string>();   // kHz → the logged ident (the newest card's first: storedMerge's order)
+  for (const l of learnt) {
+    const ident = String(l.id ?? '').split('/')[0], khz = l.mhz && l.mhz > 0 ? Math.round(l.mhz * 1000) : 0;
+    if (ident && khz && !logged.has(khz)) logged.set(khz, ident);
+  }
+  const named = new Set<number>();
   for (const b of r.beacons) {
     if (b.hz < lo || b.hz > hi) continue;
-    marks.push({ hz: b.hz, label: b.ident ? `${b.ident} ${(b.hz / 1e6).toFixed(2)}` : '', active: b.fresh && r.now - b.last < Math.max(5, r.dwell) });
+    const khz = Math.round(b.hz / 1000), ident = b.ident || logged.get(khz) || '';
+    marks.push({ hz: b.hz, label: ident ? `${ident} ${f2(b.hz)}` : f2(b.hz), active: b.fresh && r.now - b.last < Math.max(5, r.dwell) });
+    named.add(khz);
     if (b.ident) note(`vor${b.hz}`, `${b.ident}|${b.reads}|${b.votes}|${b.last}`, b.hz, b.ident);
   }
+  for (const [khz, ident] of logged) {
+    const hz = khz * 1000;
+    if (named.has(khz) || hz < lo || hz > hi) continue;
+    marks.push({ hz, label: `${ident} ${f2(hz)}`, active: false });
+  }
+  marks.sort((a, b) => a.hz - b.hz);
   return { lo, hi, marks, key: `vor${r.window}|${lo}`, stamps,
            info: `VOR / ILS · window ${r.window + 1} of ${r.windows || r.wins.length || 1} · ${(lo / 1e6).toFixed(2)}–${(hi / 1e6).toFixed(2)} MHz` };
 }
@@ -118,7 +139,8 @@ export function wfModelIsm(r: IsmChannelSource & { band?: string; bandName?: str
   if (chs.length) {
     const lo0 = Math.min(...chs.map((c) => c.hz - c.bw / 2)), hi0 = Math.max(...chs.map((c) => c.hz + c.bw / 2));
     const pad = Math.max(25e3, (hi0 - lo0) * 0.08);
-    const marks = chs.map((c) => ({ hz: c.hz, label: c.label, alts: ismChannelAlts(c), active: c.heard, loHz: c.hz - c.bw / 2, hiHz: c.hz + c.bw / 2 }));
+    /* ★★ b100 "MeshCore Ch1", "LoRa Ch2" — no frequencies: the span under the drawer says where the band is (Stuart 11-29) */
+    const marks = chs.map((c) => ({ hz: c.hz, label: c.chLabel, alts: ismChannelDrawerAlts(c), active: c.heard, loHz: c.hz - c.bw / 2, hiHz: c.hz + c.bw / 2 }));
     /* ★★ b98-2 keyed on the SPAN, never on how many channels: a found channel coming or going inside the span is a marker,
      *  not a retune — the key's change clears the history (mapWf.ts), and the count changing cleared it every few seconds */
     return { lo: lo0 - pad, hi: hi0 + pad, marks, key: `ism${r.band ?? ''}:${Math.round(lo0 - pad)}-${Math.round(hi0 + pad)}`, stamps: [],

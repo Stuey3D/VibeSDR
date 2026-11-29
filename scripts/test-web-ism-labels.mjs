@@ -189,7 +189,7 @@ try {
     ok(over === 0, `drawer: no two labels overlap (${mw.ls.length} labels: ${mw.ls.map((l) => l.t).join(' | ')})${pairs.length ? ' — ' + pairs.join(', ') : ''}`);
     ok(mw.ls.every((l) => l.x0 >= mw.box.x0 - 0.5 && l.x1 <= mw.box.x1 + 0.5), 'drawer: every label inside the panel');
     ok(mw.ls.every((l) => l.sw <= l.cw + 1), 'drawer: no label\'s text clipped inside its box (measured in its own font)');
-    ok(mw.ls.some((l) => /868\.163/.test(l.t)), 'drawer: the heard MeshCore 868.163 is labelled');
+    ok(mw.ls.some((l) => /^(MeshCore|MC) Ch\d+$/.test(l.t)) && !mw.ls.some((l) => /\d{3}\.\d{3}/.test(l.t)), 'drawer (b100): channels named "MeshCore Ch1" / "MC Ch1", no frequencies (the span line says them)');
     console.log('   screenshot', await shot(`${PREFIX}-drawer-desktop.png`));
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: false });
     await sleep(2500);

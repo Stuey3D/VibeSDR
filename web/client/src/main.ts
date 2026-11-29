@@ -4430,7 +4430,7 @@ function mapWfFeed(fr: MapWfFrame) {
 /** The waterfall's span, markers and stamps for what the radio is doing now (src/utils/mapWfModel.ts — one rule for both
  *  clients). `prime` only notes the idents already read, so they are not stamped as if decoded now. */
 function mapWfModel(prime: boolean): MapWfModel | null {
-  if (vmOn && vmReport) return wfModelVor(vmReport, mapWfSeen, prime);
+  if (vmOn && vmReport) return wfModelVor(vmReport, mapWfSeen, prime, vmLearnt);   // ★★ b100 + the stations already logged
   if (ndbOn && ndbReport) return wfModelNdb(ndbReport, mapWfSeen, prime);
   // ★★ beta97 hotfix: the live band by id, else name, else the frequency its channels hold (avBandFor — the app's rule)
   if (avOn && avReport) { const band = avBandFor(avBands, avReport as any); const m = band ? wfModelChannels(band) : null; if (m) return m; }
@@ -11369,6 +11369,9 @@ function asOpen(o: { by?: 'mode' | 'map'; box?: LiveMode; tab?: LiveTab | null; 
  *  24 h, VOR stations 7 days). Read when the map opens and every 2 minutes while it is open and this page is visible (the
  *  cards are rewritten at most every 5 minutes); one request at a time; this server's own HTTP, never the Worker. */
 let sdStored: GalPos[] = [], vmStored: GalPos[] = [];
+/* ★★ b100 the stations this server has LOGGED, read the same way WHILE the VOR map runs — only for the drawer's waterfall
+ *  labels (mapWfModel.ts wfModelVor `learnt`; Stuart 11-29). Kept apart from vmStored, which the map draws only with VOR off. */
+let vmLearnt: GalPos[] = [];
 let asStoredT: ReturnType<typeof setInterval> | null = null;
 async function storedGalList(kind: StoredKind): Promise<GalleryItem[] | null> {
   try { const r = await fetch(galUrl(`/vibeserver/gallery.json?kind=${kind}&limit=60`), { cache: 'no-store' });
@@ -11386,6 +11389,7 @@ async function asStoredPoll() {
   let changed = false;
   if (!sdOn) { const r = await sdStoredLoad(now); if (r) { sdStored = r; changed = true; } }   // ★ one at a time: a live server
   if (!vmOn) { const r = await vmStoredLoad(now); if (r) { vmStored = r; changed = true; } }
+  else { const r = await vmStoredLoad(now); if (r) vmLearnt = r; }   // ★★ b100 the drawer's logged VOR labels
   if (changed && asView?.open) asRender();
 }
 function asStoredStart() {
