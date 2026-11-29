@@ -1210,7 +1210,7 @@ Java_com_vibesdr_app_VibeLocalSDR_nativeSetBenchmarkResult(JNIEnv* env, jobject,
     if (json) { const char* c = env->GetStringUTFChars(json, nullptr); if (c) { j = c; env->ReleaseStringUTFChars(json, c); } }
     const vibe::ahffw::Bench hb = vibe::ahffw::benchFromJson(j);
     vibe::ahffw::benchVerdict(&hb);
-    LOGI("benchmark verdict for the Airspy HF+: %s", hb.have ? "measured" : "none (an R6 HF+ opens at 1024 kS/s)");
+    LOGI("benchmark verdict for the Airspy HF+: %s", hb.have ? vibe::ahffw::benchWords(hb).c_str() : "none (an R6 HF+ opens at 1024 kS/s)");
 }
 
 extern "C" JNIEXPORT jstring JNICALL

@@ -112,25 +112,87 @@ int main() {
     std::printf("── benchmark verdict ──\n");
     {
         ok(!benchFromJson("").have, "no file = no verdict");
-        const std::string weak =
-            "{\"v\":1,\"rows\":[{\"id\":\"nfm_2048\",\"label\":\"NFM @ 912 kS/s\",\"rate\":912000,\"pct\":45.0,\"grade\":\"green\","
+        // ★ An HF+ row as vibe_benchmark.h writes it (vibe_benchmark_ahf.h), at a given % of a core.
+        auto ahfRow = [](double pct) {
+            char b[256];
+            std::snprintf(b, sizeof b, "{\"id\":\"ahf_iq_1475\",\"label\":\"Airspy HF+ sample path @ 1475 kS/s\",\"rate\":1475000,"
+                                       "\"pct\":%.1f,\"grade\":\"green\",\"thread\":\"vibe-ahf-iq\",\"threads\":{\"vibe-ahf-iq (Zero-IF: IQ balancer + rotator)\":%.1f}}",
+                          pct, pct);
+            return std::string(b);
+        };
+        const std::string weakRows =
+            "{\"id\":\"nfm_2048\",\"label\":\"NFM @ 912 kS/s\",\"rate\":912000,\"pct\":45.0,\"grade\":\"green\","
             "\"thread\":\"vibe-dsp\",\"threads\":{\"vibe-dsp\":45.0}},{\"id\":\"am_2048\",\"label\":\"AM @ 912 kS/s\",\"rate\":912000,"
-            "\"pct\":48.0,\"grade\":\"green\",\"thread\":\"vibe-dsp\",\"threads\":{}}],\"cores\":4}";
+            "\"pct\":48.0,\"grade\":\"green\",\"thread\":\"vibe-dsp\",\"threads\":{}}";
+        const std::string weak = "{\"v\":1,\"rows\":[" + weakRows + "],\"cores\":4}";
         Bench b = benchFromJson(weak);
-        ok(b.have && std::fabs(b.pct1475 - 48.0 * 1475000 / 912000) < 0.01 && b.from == "am_2048" && b.cores == 4,
-           "worst row projected to 1475 (AM 48 % at 912 -> 77.6 %)");
-        ok(!strongHost(b), "77.6 % at 1475 is not headroom");
-        const std::string strong =
-            "{\"rows\":[{\"id\":\"ssb_2048\",\"label\":\"SSB\",\"rate\":912000,\"pct\":12.0,\"threads\":{}},"
+        ok(b.have && std::fabs(b.demod1475 - 48.0 * 1475000 / 912000) < 0.01 && b.from == "am_2048" && b.cores == 4,
+           "demod: worst row projected to 1475 (AM 48 % at 912 -> 77.6 %)");
+        ok(b.estimated && b.iq1475 < 0 && std::fabs(b.pct1475 - b.demod1475 * kNoIqRowFactor) < 0.01,
+           "no ahf_iq_1475 row: verdict = demod x 3.5, marked estimated");
+        ok(!strongHost(b), "weak host, old file: not headroom");
+        b = benchFromJson("{\"v\":1,\"rows\":[" + weakRows + "," + ahfRow(20.0) + "],\"cores\":4}");
+        ok(b.have && !b.estimated && std::fabs(b.iq1475 - 20.0) < 0.01 && std::fabs(b.pct1475 - b.demod1475) < 0.01 && !strongHost(b),
+           "weak host with a light HF+ row: the demod (77.6 %) is the worse — still not headroom");
+
+        // ★★ THE XCOVER, as measured 2026-11-29: the demod rows project 15 % (wfm_1024) and the HF+ thread ran at 53 %.
+        const std::string xcRows = "{\"id\":\"wfm_1024\",\"label\":\"WFM\",\"rate\":1024000,\"pct\":10.4,\"threads\":{}}";
+        b = benchFromJson("{\"rows\":[" + xcRows + "],\"cores\":8}");
+        ok(b.have && b.estimated && std::fabs(b.demod1475 - 10.4 * 1475000 / 1024000) < 0.01 && b.from == "wfm_1024",
+           "XCover, old file: demod 15 % projected (wfm_1024)");
+        ok(std::fabs(b.pct1475 - 15.0 * 3.5) < 0.5 && strongHost(b), "…x3.5 = 52 % estimated: still headroom on 8 cores");
+        b = benchFromJson("{\"rows\":[" + xcRows + "," + ahfRow(53.0) + "],\"cores\":8}");
+        ok(!b.estimated && std::fabs(b.pct1475 - 53.0) < 0.01 && strongHost(b), "XCover with the row at 53 %: verdict 53 %, headroom");
+        b = benchFromJson("{\"rows\":[" + xcRows + "," + ahfRow(75.0) + "],\"cores\":8}");
+        ok(!b.estimated && std::fabs(b.pct1475 - 75.0) < 0.01 && !strongHost(b),
+           "★ the case this exists for: demod 15 % but the HF+ thread 75 % -> NOT headroom (the old rule said 15 %)");
+
+        const std::string strongRows =
+            "{\"id\":\"ssb_2048\",\"label\":\"SSB\",\"rate\":912000,\"pct\":12.0,\"threads\":{}},"
             "{\"id\":\"wfm_2400\",\"label\":\"WFM\",\"rate\":2400000,\"pct\":30.0,\"threads\":{}},"
-            "{\"id\":\"zoom_2048\",\"label\":\"zoom\",\"rate\":2048000,\"pct\":99.0,\"threads\":{}}],\"cores\":4}";
-        b = benchFromJson(strong);
-        ok(b.have && strongHost(b) && b.pct1475 < 20, "fast host: ~19 % projected — strong (rows it does not read ignored)");
+            "{\"id\":\"zoom_2048\",\"label\":\"zoom\",\"rate\":2048000,\"pct\":99.0,\"threads\":{}}";
+        b = benchFromJson("{\"rows\":[" + strongRows + "],\"cores\":4}");
+        ok(b.have && b.demod1475 < 20 && b.estimated && std::fabs(b.pct1475 - b.demod1475 * 3.5) < 0.01 && strongHost(b),
+           "fast host, old file: ~19 % demod x3.5 = 68 % — still (just) headroom (rows it does not read ignored)");
+        b = benchFromJson("{\"rows\":[" + strongRows + "," + ahfRow(4.0) + "],\"cores\":4}");
+        ok(!b.estimated && std::fabs(b.pct1475 - b.demod1475) < 0.01 && strongHost(b), "fast host with the row (4 %): the demod is the worse, headroom");
+        b = benchFromJson("{\"rows\":[" + ahfRow(30.0) + "],\"cores\":4}");
+        ok(b.have && !b.estimated && b.demod1475 < 0 && std::fabs(b.pct1475 - 30.0) < 0.01 && strongHost(b),
+           "the HF+ row alone (no demod rows ran): it is the verdict");
+        b = benchFromJson("{\"rows\":[{\"id\":\"ahf_iq_1475\",\"rate\":1475000,\"pct\":-1}]}");
+        ok(!b.have, "an HF+ row that could not be measured (pct -1) is not read");
+
         const std::string single = "{\"rows\":[{\"id\":\"nfm_2048\",\"rate\":912000,\"pct\":36.0}],\"cores\":1}";
         b = benchFromJson(single);
-        ok(b.have && b.cores == 1 && !strongHost(b), "one core: 58 % projected is not headroom (50 % line)");
+        ok(b.have && b.cores == 1 && !strongHost(b), "one core: 58 % projected (x3.5 estimated) is not headroom (50 % line)");
+        b = benchFromJson("{\"rows\":[{\"id\":\"nfm_2048\",\"rate\":912000,\"pct\":5.0}," + ahfRow(45.0) + "],\"cores\":1}");
+        ok(b.have && b.cores == 1 && std::fabs(b.pct1475 - 45.0) < 0.01 && strongHost(b), "one core, the HF+ row 45 %: under the 50 % line");
+        b = benchFromJson("{\"rows\":[{\"id\":\"nfm_2048\",\"rate\":912000,\"pct\":5.0}," + ahfRow(55.0) + "],\"cores\":1}");
+        ok(!strongHost(b), "one core, the HF+ row 55 %: over the 50 % line");
+        b = benchFromJson("{\"rows\":[{\"id\":\"nfm_2048\",\"rate\":912000,\"pct\":12.0}],\"cores\":1}");
+        ok(b.estimated && std::fabs(b.pct1475 - 12.0 * 1475 / 912 * 3.5) < 0.01 && !strongHost(b), "one core, old file: 19 % x3.5 = 68 % > 50");
         b = benchFromJson("{\"rows\":[{\"id\":\"nfm_2048\",\"rate\":0,\"pct\":10}]}");
         ok(!b.have, "a row with no rate is not read");
+
+        // ★ the words the log line carries
+        b = benchFromJson("{\"rows\":[" + xcRows + "," + ahfRow(22.0) + "],\"cores\":8}");
+        std::string w = benchWords(b);
+        ok(w.find("HF+ sample path 22% of a core at 1475 (measured)") != std::string::npos && w.find("demod 15% (wfm_1024)") != std::string::npos,
+           "words, measured: \"" + w + "\"");
+        b = benchFromJson("{\"rows\":[" + xcRows + "],\"cores\":8}");
+        w = benchWords(b);
+        ok(w.find("not measured") != std::string::npos && w.find("x3.5 = 52%") != std::string::npos && w.find("estimated") != std::string::npos
+           && w.find("re-run the benchmark") != std::string::npos, "words, estimated: \"" + w + "\"");
+    }
+
+    std::printf("── the IQ balancer override (one place: the source and the benchmark row) ──\n");
+    {
+        const BalancerCfg bc = balancerOverride();
+#if defined(__aarch64__) && defined(__linux__) && !defined(__ANDROID__)
+        ok(bc.apply && bc.buffersToSkip == 4 && bc.fftIntegration == 2 && bc.fftOverlap == 1 && bc.corrIntegration == 4, "arm64 Linux: the light settings");
+#else
+        ok(!bc.apply, "this platform: the library's own settings (no override)");
+#endif
     }
 
     std::printf("── rate choice ──\n");
@@ -166,6 +228,23 @@ int main() {
         ok(c.rate == 1475000, "nothing at or below the target -> the widest offered");
         c = chooseRate({ 192000, 256000, 300000 }, r6cd, strong, kAutoRate);
         ok(c.rate == 300000 && c.autoRate == 0, "R6 with an unexpected list: its own top rate, no choice");
+
+        // ★ the why text through chooseRate, measured and estimated
+        Bench meas = benchFromJson("{\"rows\":[{\"id\":\"wfm_1024\",\"rate\":1024000,\"pct\":10.4},"
+                                   "{\"id\":\"ahf_iq_1475\",\"rate\":1475000,\"pct\":22.0}],\"cores\":8}");
+        c = chooseRate(r6List, r6cd, meas, kAutoRate);
+        ok(c.rate == 1475000 && c.why.find("(measured)") != std::string::npos && c.why.find("headroom for 1475") != std::string::npos,
+           "R6, measured row 22 %: 1475 — \"" + c.why + "\"");
+        Bench est = benchFromJson("{\"rows\":[{\"id\":\"wfm_1024\",\"rate\":1024000,\"pct\":10.4}],\"cores\":8}");
+        c = chooseRate(r6List, r6cd, est, kAutoRate);
+        ok(c.rate == 1475000 && c.why.find("estimated") != std::string::npos, "R6, old file (52 % estimated): 1475, said as estimated");
+        Bench heavy = benchFromJson("{\"rows\":[{\"id\":\"wfm_1024\",\"rate\":1024000,\"pct\":10.4},"
+                                    "{\"id\":\"ahf_iq_1475\",\"rate\":1475000,\"pct\":75.0}],\"cores\":8}");
+        c = chooseRate(r6List, r6cd, heavy, kAutoRate);
+        ok(c.rate == 1024000 && c.why.find("not enough headroom") != std::string::npos, "R6, the HF+ row 75 %: 1024 — \"" + c.why + "\"");
+        Bench pi2 = benchFromJson("{\"rows\":[{\"id\":\"nfm_2048\",\"rate\":912000,\"pct\":30.0}],\"cores\":4}");
+        c = chooseRate(r6List, r6cd, pi2, kAutoRate);
+        ok(c.rate == 1024000, "R6, a Pi 2-class old file (demod 49 %, x3.5 = 170 %): 1024 — the old rule said 1475");
 
         bool oldIgnores = true;
         for (const Fw* fw : { &r5, &unk })
