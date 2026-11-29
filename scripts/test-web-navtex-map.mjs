@@ -232,6 +232,25 @@ try {
     ok(d.o === 0, `declutter (${look}): ${d.met} weather labels shown, ${d.yielded} gave way, ${d.other} other markers, ${d.names} names — no weather label over a marker or a name (${d.o})`);
     console.log('   screenshot', await shot(`navtex-map-declutter-${look}.png`));
   }
+  { /* ★★ b100 (Stuart 11-29: Safari 1,350 wake-ups a second on the AIR & SEA map) — MapLibre fires 'idle' after EVERY lone
+     *  frame, and the GPU aircraft layer draws up to 30 a second with the camera still: the declutter (a layout read per
+     *  label) ran on each. Sixty frames with nothing moved re-place them no more often than the same time left alone (the
+     *  map's own 2 s polls re-place them too). Each pass writes data-vtl-yielded, so a MutationObserver counts them. */
+    const passes = (repaint) => ev(`new Promise((res) => { const g = window.__vibeTrkMap && window.__vibeTrkMap._gl, host = document.querySelector('[data-vtl-yielded]');
+      if (!g || !host) { res('null'); return; }
+      let n = 0; const mo = new MutationObserver((l) => { n += l.length; }); mo.observe(host, { attributes: true, attributeFilter: ['data-vtl-yielded'] });
+      let k = 0; const t = setInterval(() => { if (${repaint}) g.triggerRepaint(); if (++k >= 60) { clearInterval(t); setTimeout(() => { mo.disconnect(); res(JSON.stringify({ n, frames: k })); }, 400); } }, 33); })`).then(JSON.parse);
+    await sleep(1500);
+    const still = await passes(false), r = await passes(true);
+    ok(!!r && !!still && r.n <= still.n + 1, `frames with the camera still do not re-place the labels: ${r && r.frames} repaints → ${r && r.n} declutter passes (${still && still.n} in the same time without them)`);
+    // …and a camera move still does (the idle after it)
+    const m = JSON.parse(await ev(`new Promise((res) => { const g = window.__vibeTrkMap && window.__vibeTrkMap._gl, host = document.querySelector('[data-vtl-yielded]');
+      if (!g || !host) { res('null'); return; }
+      let n = 0; const mo = new MutationObserver((l) => { n += l.length; }); mo.observe(host, { attributes: true, attributeFilter: ['data-vtl-yielded'] });
+      g.panBy([40, 0], { duration: 0 }); setTimeout(() => { mo.disconnect(); g.panBy([-40, 0], { duration: 0 }); res(JSON.stringify({ n })); }, 1500); })`));
+    ok(!!m && m.n >= 1, `…a camera move still does (${m && m.n} passes)`);
+    await sleep(1500);
+  }
   /* ★★ THE CLOSE-UP COAST (Stuart, 2026-11-02: "some of the alert markers are on land" — Belgian buoys 0.5 km off the beach
    *  drawn ashore). With the detail pack installed (VIBE_DETAIL_PACK=<path to vibemap-detail.pmtiles>), the map zoomed to
    *  the KYCN buoy (BA15: 51-09.88N 002-43.00E) must paint SEA there: the detail land fill takes only the OSM coast's land,
