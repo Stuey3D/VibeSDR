@@ -57,5 +57,14 @@ for (let y0 = 0; y0 < H; y0 += 23) cleanBand(rows, y0, Math.min(H - 1, y0 + 22),
 ok(bandBad === 0, `band by band (BAND_MARGIN ${BAND_MARGIN}) is exactly the whole picture's clean (${bandBad} pixels differ)`);
 ok(cleanUrl('/vibeserver/gallery/file/a.png', true) === '/vibeserver/gallery/file/a.png?clean=1' && cleanUrl('/x?download=1', true) === '/x?download=1&clean=1' && cleanUrl('/x', false) === '/x', 'the gallery URL (?clean=1 only when ON)');
 ok(cleanKeyLabel(true) === 'CLEAN: ON' && cleanKeyLabel(false) === 'CLEAN: OFF', 'the switch says ON / OFF (MAP OUTLINE\'s form)');
+// ── the clients' wiring (source checks — the app is not run here) ──
+import fs from 'node:fs';
+const rd = (f: string) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+const canvas = rd('src/components/DecoderImageCanvas.tsx'), panel = rd('src/components/DecoderPanel.tsx'), gal = rd('src/components/GalleryOverlay.tsx'), web = rd('web/client/src/main.ts'), html = rd('web/client/index.html');
+ok(/crisp\.set\(out\.subarray\(0, w\), y \* w\)/.test(canvas) && /if \(wefaxCleanNow\(\)\)[\s\S]{0,300}cleanBand\(crow, Math\.max\(0, y0 - BAND_MARGIN\)/.test(canvas), 'app live: the crisp rows kept, the band re-cleaned when ON');
+ok(/\}, \[clean\.on\]\);/.test(canvas) && /redrawAll\(buf, effAlign\(buf\)\);\s*if \(!viewingPrev\) rebuild\(buf, true\);\s*\/\/ eslint-disable-next-line react-hooks\/exhaustive-deps\s*\}, \[clean\.on\]\)/.test(canvas), 'app live: switching repaints the whole chart');
+ok(/isImageMode && isWefax && \(\s*\/\* ★★ b100 WEFAX CLEAN/.test(panel), 'app: the live CLEAN key only for WEFAX, beside ADJ');
+ok(/const openFax = !!open && open\.k === 'wefax'/.test(gal) && /cleanUrl\(fileUrl\(open\), openFax && wc\.on\)/.test(gal) && /cleanUrl\(outlineDownloadUrl\(fileUrl\(open\), ol\.on, !!openOutline\), openFax && wc\.on\)/.test(gal), 'app gallery: a WEFAX chart only; the picture and OPEN / SAVE follow the switch');
+ok(/decLiveCrisp\[y\] = out\.slice\(0, w\)/.test(web) && /if \(wefaxCleanOn\(\)\) \{\s*const ca = Math\.max\(0, ys - BAND_MARGIN\)/.test(web) && /id="decClean"/.test(html) && /id="galClean"/.test(html), 'web: the live rows kept and re-cleaned; both keys in the page');
 console.log(`test_wefax_clean: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

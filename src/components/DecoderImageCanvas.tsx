@@ -26,6 +26,8 @@ import { PanResponder, Pressable, ScrollView, Share, StyleSheet, Text, View, use
 import { File, Paths } from 'expo-file-system';
 import { WEFAX_ALIGN_ZERO, chartAlignStep, drawnAlign, wefaxOffset, type ChartAlignState, type WefaxAlign, type WefaxFormat } from '../utils/wefaxAlign';
 import { addToHist, crispLevels, crispLine, fillLostLines, newHist } from '../utils/wefaxCrisp';
+import { cleanBand, BAND_MARGIN } from '../utils/wefaxClean';                 // ★★ b100 WEFAX CLEAN (the web's, the server's)
+import { useWefaxClean, wefaxCleanNow } from '../services/wefaxCleanLive';
 import { HELL_STRIP_ROWS, HellPager } from '../services/feldHell';   // ★ V12 FELD HELL: a page of strips
 import { OUTLINE_INK, type Outline } from '../utils/lrptOutline';   // ★ V12 METEOR LRPT's MAP OUTLINE on the live picture
 // ★★★ beta96 METEOR LRPT's live preview with its gaps squashed to short bands + FIT / FOLLOW (src/utils/lrptGaps.ts)
@@ -68,6 +70,8 @@ interface PixBuf {
   /** ★ WEFAX: 1 per line that ARRIVED — a lost line is drawn as the one above (wefaxCrisp fillLostLines), never
    *  counted as received (2026-10-05). */
   got?: Uint8Array;
+  /** ★★ b100 WEFAX: each row as DRAWN crisp (greyscale) — what CLEAN cleans; the received rows are never touched. */
+  crisp?: Uint8Array;
 }
 
 // Persistent per-decoder image store. The live/prev buffers live OUTSIDE the
@@ -185,14 +189,27 @@ function paintRows(buf: PixBuf, y0: number, y1: number) {
   if (crispTmp.out.length < w) crispTmp.out = new Uint8Array(w);
   const out = crispTmp.out;
   const row = (j: number) => (j >= 0 && j <= last && j < buf.h ? al.subarray(j * w, (j + 1) * w) : undefined);
+  if (!buf.crisp || buf.crisp.length !== w * buf.h) { const c = new Uint8Array(w * buf.h); if (buf.crisp) c.set(buf.crisp.subarray(0, Math.min(c.length, buf.crisp.length))); buf.crisp = c; }
+  const crisp = buf.crisp;
   for (let y = Math.max(0, y0); y <= y1 && y < buf.h; y++) {
     if (lv) crispLine(row, y, w, lv, out);
     else out.set(al.subarray(y * w, (y + 1) * w));
+    crisp.set(out.subarray(0, w), y * w);
     const o0 = y * w * 4;
     for (let x = 0; x < w; x++) {
       const v = out[x], o = o0 + x * 4;
       buf.data[o] = v; buf.data[o + 1] = v; buf.data[o + 2] = v; buf.data[o + 3] = 255;
     }
+  }
+  /* ★★ b100 CLEAN (utils/wefaxClean.ts cleanBand): these rows and the BAND_MARGIN above them again, cleaned from the crisp
+   *  rows round them — a row is final once BAND_MARGIN rows below it have arrived. */
+  if (wefaxCleanNow()) {
+    const top = Math.min(y1, buf.h - 1, last);
+    const crow = (j: number) => (j >= 0 && j <= top ? crisp.subarray(j * w, (j + 1) * w) : undefined);
+    cleanBand(crow, Math.max(0, y0 - BAND_MARGIN), top, w, (y, line) => {
+      const o0 = y * w * 4;
+      for (let x = 0; x < w; x++) { const v = line[x], o = o0 + x * 4; buf.data[o] = v; buf.data[o + 1] = v; buf.data[o + 2] = v; }
+    });
   }
 }
 
@@ -364,6 +381,18 @@ const DecoderImageCanvas = forwardRef<DecoderImageHandle, DecoderImageCanvasProp
       if (!viewingPrev) rebuild(buf, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [alignKey]);
+
+    // ★★ b100 WEFAX CLEAN switched (here, in the gallery or on another panel): the whole live chart repainted
+    const clean = useWefaxClean();
+    const firstClean = useRef(true);
+    useEffect(() => {
+      if (firstClean.current) { firstClean.current = false; return; }
+      const buf = live.current;
+      if (!buf?.raw) return;
+      redrawAll(buf, effAlign(buf));
+      if (!viewingPrev) rebuild(buf, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [clean.on]);
 
     // ★ beta96 new gaps (once a second at most, with lrpt_status): the live picture redrawn with them
     const gapsKey = gaps ? gaps.map((g) => `${g.r0}-${g.r1}-${g.lines}-${g.patchy ? 1 : 0}`).join(',') : '';

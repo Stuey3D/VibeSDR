@@ -79,6 +79,8 @@ import ScannerPanel, { type ScannerPanelProps, type ScannerNav } from './Scanner
 import { useLinkedList } from './LinkedList';   // ★ beta96 DSC's one list across the crease
 import { bigOffered } from '../utils/decoderShellLayout';
 import type { ScanSource } from '../services/scanner';
+import { useWefaxClean } from '../services/wefaxCleanLive';   // ★★ b100 WEFAX CLEAN
+import { CLEAN_KEY_TITLE } from '../utils/wefaxClean';
 /** ★ A tuning move this large (Hz) while WEFAX or NAVTEX is open is a different transmission — see the retune effects.
  *  It is wider than a USB passband, so the tones have left it; fine-tuning a station onto its tones stays under it. */
 const RETUNE_NEW_CHART_HZ = 3000;
@@ -678,6 +680,7 @@ export default function DecoderPanel({
   const [align, setAlign] = useState<WefaxAlign>(() => wefaxPreset(tunedHz));
   const [alignSaved, setAlignSaved] = useState(false);
   const [adjOpen, setAdjOpen] = useState(false);
+  const wefaxClean = useWefaxClean();   // ★★ b100 the CLEAN key (live picture)
   const [autoAl, setAutoAl] = useState<WefaxAlign | null>(null);   // ★ this chart's own (margin / border + slant)
   const autoShift = autoAl ? autoAl.shift : null;
   /* ★★ SHIFT IS PER CHART, SLANT PER STATION (Stuart, 2026-10-04, from FLDigi: "slant correction dialled in … you
@@ -2019,6 +2022,13 @@ export default function DecoderPanel({
               <DecoderKeyLabel active={adjOpen || savedSlantShown}>
                 {savedSlantShown ? `ADJ · SLANT ${signedSlant(drawSlant)} SAVED` : 'ADJ'}
               </DecoderKeyLabel>
+            </HBtn>
+          )}
+          {isImageMode && isWefax && (
+            /* ★★ b100 WEFAX CLEAN on the live picture (one switch with the gallery's — services/wefaxCleanLive.ts) */
+            <HBtn run hitSlop={6} accessibilityRole="switch" accessibilityState={{ checked: wefaxClean.on }} accessibilityLabel={CLEAN_KEY_TITLE}
+              onPress={(e: any) => { e?.stopPropagation(); wefaxClean.toggle(); }}>
+              <DecoderKeyLabel active={wefaxClean.on}>{wefaxClean.on ? 'CLEAN \u2713' : 'CLEAN'}</DecoderKeyLabel>
             </HBtn>
           )}
           {isImageMode && imgZoomI < IMG_ZOOMS.length - 1 && (
