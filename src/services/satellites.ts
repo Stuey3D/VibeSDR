@@ -21,7 +21,7 @@
  */
 import { tlmAbsentText, tlmLivePush, type TlmLiveFrame } from '../utils/tlmCharts';
 import { GLOBE_COAST } from './globeCoast';
-import { ORB_LISTENING } from './orbcomm';
+import { ORB_LISTENING } from './orbAttach';   // ★ b100 the small file: the page's start-up code needs no ORBCOMM view
 
 export type SatLockState = 'OFF' | 'ARMED' | 'TRACK' | 'COAST' | 'ENDED';
 

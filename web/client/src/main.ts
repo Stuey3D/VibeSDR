@@ -156,10 +156,10 @@ import { cleanBand, cleanKeyLabel, CLEAN_KEY_TITLE, CLEAN_PREF_KEY, BAND_MARGIN 
 import { tuneHintLabel } from '../../../src/utils/tuneHint';
 import { rttyFraming, RTTY_WEATHER, type RttyParity } from '../../../src/utils/rttySpec';
 import { radioPasses } from '../../../src/utils/logRadio';
-import { orbAttachParams } from '../../../src/services/orbcomm';
+import { orbAttachParams } from '../../../src/services/orbAttach';
 import { orbOverlayFrom, orbLabelPlan } from '../../../src/utils/orbcommView';
 import { xpdrListen, xpdrOverlayFrom } from '../../../src/services/xpdr';   // ★★★ beta94 the transponder finder (its slice + arrows, LISTEN)   // ★★ 2026-11-24 the ORBCOMM slice on the waterfall   // ★★ 2026-11-24 ORBCOMM (the SATELLITE pick's attach + max_carriers)
-import { skyRadioFromBase } from '../../../src/utils/skyPlot';   // ★★ 2026-11-24 THE SKY PLOT
+import { skyRadioFromBase } from '../../../src/utils/skyRadio';   // ★★ 2026-11-24 THE SKY PLOT
 import { DX_SORTS, dxEmptyLine, dxFooter, dxNewAlerts, dxPageCount, dxQuery, dxSubline, dxSuspectLine, dxTags, dxTitle,
          dxTuneTarget, dxWhen, dxWhere, type DxAlert, type DxEntry, type DxPage, type DxSort } from '../../../src/utils/dxLog';
 import { galleryCanTranslate, galleryGuessLanguage, galleryHintLanguage, galleryTranslatableText, galleryTranslate,

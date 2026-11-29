@@ -313,16 +313,10 @@ export function orbPktHex(p: OrbPkt): string { return p.hex; }
 /** 0 = AUTO (the server's 4), else 1–6. */
 export const ORB_CARRIER_CHOICES = [0, 1, 2, 3, 4, 5, 6] as const;
 export const orbCarriersLabel = (k: number) => (k ? String(k) : 'AUTO');
-/** The attach parameters: the pick's own (so the page JOINS its run), with "max_carriers" when one is set by hand. */
-export function orbAttachParams(pick: Record<string, unknown> | null | undefined, maxCarriers: number): Record<string, unknown> {
-  const p: Record<string, unknown> = { ...(pick ?? {}) };
-  delete p.max_carriers;
-  const k = Math.floor(maxCarriers);
-  if (k >= 1 && k <= 6) p.max_carriers = k;
-  return p;
-}
-/** The decoder's word before it has said anything. */
-export const ORB_LISTENING = 'listening for ORBCOMM carriers';
+/** The attach parameters (orbAttach.ts — ★ b100 its own small file, the web page's decoder code asks it). */
+export { orbAttachParams } from './orbAttach';
+/** The decoder's word before it has said anything (orbAttach.ts, with the attach parameters). */
+export { ORB_LISTENING } from './orbAttach';
 
 // ── ★★★ beta94 THE BOX FOLLOWS THE DECODER (Stuart 11-25) ─────────────────────────────────────────────────────────────
 /* "i left an expired pass open and the next pass started decoding as expected but when i selected the correct pass to see
