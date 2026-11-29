@@ -201,8 +201,11 @@ for (const g of load('tier0', 'geolines'))
 
 /* ── Points ──────────────────────────────────────────────────────────────────────────────── */
 for (const tier of ['tier0', 'tier1', 'tier2']) {
-  for (const [name, lon, lat, rank, kind] of load(tier, 'places'))
-    emit(packFor(tier), 'places', range(tier, 'places'), { type: 'Point', coordinates: [lon, lat] }, { name, rank, kind: kind ?? 0 });
+  /* ★ pr = the population band the labels are sized by (scripts/lib/place-labels.mjs): NE's own 6th field for tier0/1,
+   *  and tier2's rank IS one already (geonamesRank) — so every place in every pack carries it. */
+  for (const [name, lon, lat, rank, kind, band] of load(tier, 'places'))
+    emit(packFor(tier), 'places', range(tier, 'places'), { type: 'Point', coordinates: [lon, lat] },
+         { name, rank, kind: kind ?? 0, pr: band ?? rank });
   for (const [icao, lon, lat, cls, iata, name] of load(tier, 'airports'))
     emit(packFor(tier), 'airports', range(tier, 'airports'), { type: 'Point', coordinates: [lon, lat] }, { icao, cls, iata: iata || '', name: name || '' });
 }

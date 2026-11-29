@@ -134,9 +134,29 @@
     if (p.places === 'major' && P._majorFilter) {
       for (const id of P._placeLayers || []) {
         const l = st.layers.find((x) => x.id === id);
-        if (l) l.filter = P._majorFilter;
+        if (l) l.filter = majorFor(l, P);
       }
     }
+    if (p.poiOverPlaces) liftPoi(st.layers, P);
+  }
+  /* ★★ beta98 ON THE AIRCRAFT AND SHIP MAPS THE AIRFIELDS AND PORTS WIN OVER PLACE NAMES (scripts/lib/place-labels.mjs
+   *  POI_OVER_PLACES): MapLibre places the higher layers first, so the airport/port layers (_poiLayers) move to just
+   *  above the last place layer. The names keep the room left; everywhere else they stay above. */
+  /** ★ beta98 a 'major' profile's filter, ANDed with the layer's own tier clause (places-x = tiers 1-5, places-x-top = tier 0). */
+  function majorFor(l, P) {
+    const c = l && l.metadata && l.metadata['vibesdr:tierClause'];
+    return c ? ['all', P._majorFilter, c] : P._majorFilter;
+  }
+  function liftPoi(layers, P) {
+    const poi = new Set(P._poiLayers || []), places = P._placeLayers || [];
+    const moved = layers.filter((l) => poi.has(l.id));
+    if (!moved.length || !places.length) return;
+    for (const l of moved) layers.splice(layers.indexOf(l), 1);
+    // ★ just above the last tier 1-5 name layer, below the tier-0 (-top) ones: a capital still wins
+    let at = -1;
+    for (const id of places) if (!/-top$/.test(id)) at = Math.max(at, layers.findIndex((l) => l.id === id));
+    if (at < 0) { layers.push(...moved); return; }
+    layers.splice(at + 1, 0, ...moved);
   }
 
   /* ══ THE GREYLINE — where it is night right now ══════════════════════════════════════════════════
@@ -188,8 +208,22 @@
       attributionControl: { compact: true }, fadeDuration: 0,
       renderWorldCopies: true,          // ★ the world repeats sideways, as worldOffsets() drew by hand
       maxPitch: 0, dragRotate: false, pitchWithRotate: false, touchPitch: false,
+      /* ★ MEMORY (Stuart 14:06: Safari at 1.9 GB with only the map open): MapLibre keeps ~5 screens of tiles per source
+       *  by default — on a full-screen Retina window hundreds, the relief's 512-px rasters among them. A fixed cap per
+       *  source, and never more than 2× pixels (a 3× phone draws 2.25× fewer for the same sharpness at map scale). */
+      maxTileCacheSize: 60,
+      pixelRatio: Math.min(2, global.devicePixelRatio || 1),
     });
     map.touchZoomRotate.disableRotation();
+    /* ★ a layer may ask for one of OUR icons before its PNG has arrived (Stuart 14:10: 'Image "vs-port" could not be
+     *  loaded'): an empty stand-in at once, the real one in its place when it lands; any other missing image is
+     *  logged once (window.__vsMissingImages — the e2e fails on it) */
+    const placeholder = new Set(), missingSeen = new Set();
+    map.on('styleimagemissing', (e) => {
+      const id = e && e.id; if (!id || map.hasImage(id)) return;
+      if (ICONS.includes(id)) { placeholder.add(id); try { map.addImage(id, { width: 1, height: 1, data: new Uint8Array(4) }, { sdf: true }); } catch (x) { /* raced */ } return; }
+      if (!missingSeen.has(id)) { missingSeen.add(id); console.warn('vibemapgl: the style asked for image "' + id + '", which no one provides'); (global.__vsMissingImages = global.__vsMissingImages || []).push(id); }
+    });
     /* ★★ SAFARI'S TRACKPAD PINCH ZOOMS THE MAP, NOT THE PAGE. On a Mac, Safari reports a pinch as its own
      *  gesturestart/gesturechange/gestureend events (Chrome sends ctrl+wheel, which MapLibre handles);
      *  MapLibre does not listen for them, so Safari zoomed the WHOLE PAGE (Stuart, 2026-09-28, the spots
@@ -322,10 +356,11 @@
       if (attrib) attrib.classList.remove('maplibregl-compact-show');
       // ★ The icons are white SDFs: the style tints them (airports amber, heliports grey, aircraft by age).
       for (const n of ICONS) {
-        if (map.hasImage(n)) continue;
+        if (map.hasImage(n) && !placeholder.has(n)) continue;
         const buf = await o.load(base + 'icons/' + n + '.png', 'arraybuffer');
         if (!buf) continue;
         const bmp = await createImageBitmap(new Blob([buf], { type: 'image/png' }));
+        if (placeholder.has(n)) { placeholder.delete(n); try { map.removeImage(n); } catch (e) { /* gone */ } }
         map.addImage(n, bmp, { sdf: true, pixelRatio: 2 });
       }
       installAirportNames();
@@ -374,7 +409,20 @@
         for (const id of P._placeLayers || []) {
           if (!map.getLayer(id)) continue;
           const orig = o.style.layers.find((x) => x.id === id);
-          map.setFilter(id, P[name].places === 'major' ? P._majorFilter : (orig && orig.filter) || null);
+          map.setFilter(id, P[name].places === 'major' ? majorFor(orig, P) : (orig && orig.filter) || null);
+        }
+        // ★ beta98 the airports / ports above or below the names, as this profile wants (liftPoi)
+        const placeIds = (P._placeLayers || []).filter((id) => !/-top$/.test(id) && map.getLayer(id));
+        if (placeIds.length) {
+          const all = map.getStyle().layers.map((l) => l.id);
+          const lastPlace = Math.max(...placeIds.map((id) => all.indexOf(id)));
+          const firstPlace = Math.min(...placeIds.map((id) => all.indexOf(id)));
+          const above = all.slice(lastPlace + 1).find((id) => !(P._poiLayers || []).includes(id));   // the first -top layer
+          for (const id of P._poiLayers || []) {
+            if (!map.getLayer(id)) continue;
+            if (P[name].poiOverPlaces) map.moveLayer(id, above);            // above = undefined -> to the top
+            else map.moveLayer(id, all[firstPlace]);
+          }
         }
         return true;
       },

@@ -99,6 +99,31 @@
    *    nudges from MAP_LAND (see the note above), and a foreign colour here would shout. */
   const MAP_BORDER = '#b5dcc0';
   const MAP_TOWN = '#9ec9a8', MAP_LABEL = 'rgba(210,235,215,0.82)';   // MAP_LABEL: see .mapLbl below
+  /* ★★★ THE PLACE-NAME HIERARCHY (beta98, Stuart 11-29: "Bristol needs to be in larger font here as it's the major
+   *  city … villages and tiny towns get smaller"). A COPY of scripts/lib/place-labels.mjs TIERS — the GPU style is
+   *  generated from that file, and scripts/test-place-labels.mjs holds this copy equal to it. Zooms are MapLibre's
+   *  (this map's Leaflet zoom minus one); sizes are the GPU style's before its 1.2 textScale.
+   *  tier: 0 capital / >5M · 1 >500k · 2 city >100k · 3 large town >50k · 4 town / suburb >10k · 5 village. */
+  const PLACE_ZOOMS = [4, 6, 8, 10, 12];
+  const PLACE_TIERS = [
+    { sizes: [11, 13, 16, 19, 22], bold: true, colour: 'rgba(244,250,246,1)', dot: 2.6 },
+    { sizes: [10, 11.5, 13.5, 15.5, 17], bold: true, colour: 'rgba(240,248,243,1)', dot: 2.4 },
+    { sizes: [9.5, 10.5, 12, 13.5, 14.5], bold: true, colour: 'rgba(232,246,236,0.97)', dot: 2.2 },
+    { sizes: [9, 9.5, 10, 11, 12], bold: false, colour: 'rgba(218,238,224,0.9)', dot: 1.8 },
+    { sizes: [8.5, 9, 9, 9.5, 10], bold: false, colour: 'rgba(205,228,212,0.8)', dot: 1.5 },
+    { sizes: [8, 8, 8.5, 8.5, 9], bold: false, colour: 'rgba(192,216,200,0.68)', dot: 1.3 },
+  ];
+  /** band = the population band (the record's 6th field for NE places, the rank itself for GeoNames towns). */
+  function placeTier(band, cap) {
+    if (cap === 1 || band <= 0) return 0;
+    return band <= 2 ? 1 : band <= 3 ? 2 : band <= 4 ? 3 : band <= 6 ? 4 : 5;
+  }
+  function placeSize(tier, mlZoom) {
+    const s = PLACE_TIERS[tier].sizes, Z = PLACE_ZOOMS;
+    if (mlZoom <= Z[0]) return s[0];
+    for (let i = 1; i < Z.length; i++) if (mlZoom <= Z[i]) return s[i - 1] + (s[i] - s[i - 1]) * (mlZoom - Z[i - 1]) / (Z[i] - Z[i - 1]);
+    return s[s.length - 1];
+  }
 
   /* ══ THE LABEL STYLESHEET ══════════════════════════════════════════════════════════════════════
    * ★ Place labels: small, dim, and non-interactive -- the map is CONTEXT, the receivers are the
@@ -113,6 +138,8 @@
    *  is not a landform, so it cannot be mistaken for terrain. */
   .mapLbl.capital { font-size: 12px; font-weight: 700; color: ${MAP_CAPITAL} !important;
                     opacity: 1; letter-spacing: 0.6px; }
+  /* ★ A city's name centred above its dot (beta98 place hierarchy), with a firmer shadow than a village's. */
+  .mapLbl.above { transform: translate(-50%, -140%); text-shadow: 0 0 3px #000, 0 1px 3px #000; }
   /* ★ Centred over the place, with a heavy shadow so it stays readable across terrain. */
   .mapLbl.shout { transform: translate(-50%, -140%); letter-spacing: 2px; font-weight: 700;
                   text-shadow: 0 0 5px #000, 0 0 9px #000, 0 1px 2px #000; }
@@ -1230,8 +1257,9 @@
        *  ★ Capital flag: 1 = national, 2 = regional. Absent means 0 -- the generator omits it rather
        *  than write seven thousand trailing zeroes. */
       /* ★ Candidates come in rank order so the placer's greedy pass is also an importance pass. */
-      const cands = pick(places, box, CAP.places, (r) => r[3] ?? 9)
-        .sort((a, b) => (a[3] ?? 9) - (b[3] ?? 9));
+      /* ★ beta98: in TIER order (population), not scalerank — a city is placed before its suburbs and wins the room. */
+      const pkey = (r) => placeTier(r[5] ?? r[3] ?? 9, r[4]) * 100 + (r[5] ?? r[3] ?? 9) * 10 + (r[3] ?? 9) * 0.1 - (r[4] === 1 ? 1000 : 0);
+      const cands = pick(places, box, CAP.places, pkey).sort((a, b) => pkey(a) - pkey(b));
       /* ★★ PADDING SCALES WITH ZOOM. At world view a label needs breathing room measured in DEGREES,
        *  not pixels: two capitals 300 km apart are adjacent on screen at z3, and a 2 px gap between
        *  them still reads as a smear. Close in, tight packing is fine and wanted. */
@@ -1249,43 +1277,44 @@
       if (!rung('cities', z)) return;           // ★ the ladder decides, not a per-site zoom check
       const rankCut = P.places === 'major' ? 3
         : z <= 5 ? 4 : z <= 6 ? 6 : 9;
-      for (const [name, lon, lat, rank, cap] of cands) {
-        if ((rank ?? 9) > rankCut && cap !== 1) continue;
+      for (const [name, lon, lat, rank, cap, band] of cands) {
+        // ★ beta98 a 'major' profile keeps the CITIES by population (band <= 3, the GPU style's _majorFilter), not
+        //   scalerank <= 3 — which dropped Bristol (scalerank 8) from every aviation / marine map without the detail pack
+        //   (> 500k below MapLibre z6 = this map's z7, as the style's _majorFilter)
+        if ((P.places === 'major' ? (band ?? rank ?? 9) : (rank ?? 9)) > (P.places === 'major' && z < 7 ? 2 : rankCut) && cap !== 1) continue;
         // ★ Even capitals thin at the very top: Vaduz and San Marino are not world-view cities.
         if (cap === 1 && z <= 3 && (rank ?? 9) > 3) continue;
         const r = rank ?? 9;
         const major = r <= 2;
-        const cls = cap === 1 ? 'mapLbl capital' : major ? 'mapLbl major' : cap === 2 ? 'mapLbl admin1' : 'mapLbl';
-        /* ★★★ A MAJOR CITY'S LABEL GROWS WITH ZOOM. Stuart at z9 over the south-east: "at this level
-         *  London needs a big LONDON label over it." He is right, and a fixed 12 px could never do it
-         *  -- at world view that is already shouting, and at z9 it whispers. The size is therefore a
-         *  function of BOTH rank and zoom: important places get louder as you close in on them, the
-         *  way a real map's type does.
-         *  ★ Uppercase and centred above the dot for the top tier only: it is a label for a REGION of
-         *  the map at that point, not a pin for a point on it. */
-        const shout = cap === 1 || r === 0;
-        const px = shout ? Math.min(22, 11 + Math.max(0, z - 5) * 1.5)
-          : major ? Math.min(14, 10 + Math.max(0, z - 6) * 0.6) : 0;
-        /* ★★★ THE DOT FOLLOWS THE LABEL, NEVER THE REVERSE. An unlabelled dot on a world map says
-         *  "something is here" and nothing more -- pure noise. Drawing it first meant every place the
-         *  placer REJECTED still left its mark, so the thinning was invisible. */
-        const big = shout && z >= 7;
+        /* ★★★ SIZE, WEIGHT AND BRIGHTNESS FOLLOW THE PLACE'S TIER (PLACE_TIERS above — the GPU style's own table), from
+         *  its POPULATION band, not NE's scalerank: Bristol (a city, tier 2) now reads above Kingswood and Keynsham
+         *  (suburbs, tier 4) at every zoom, Northampton above Brixworth. A city's type grows as you close in on it. */
+        const tier = placeTier(band ?? r, cap);
+        const T = PLACE_TIERS[tier];
+        const city = tier <= 2;
+        const cls = cap === 1 ? 'mapLbl capital' : city ? 'mapLbl major' : cap === 2 ? 'mapLbl admin1' : 'mapLbl';
+        /* ★ Uppercase and centred above the dot for the top tier only, from z7: a label for a REGION of the map. The
+         *  other cities sit centred ABOVE their dot too, so an item marker on the city centre (a repeater in BS1)
+         *  leaves the name readable; towns and villages keep the right-hand side. */
+        const big = tier === 0 && z >= 7;
+        const above = city;
         const text = big ? String(name).toUpperCase() : String(name);
-        const fontPx = px || (major ? 11 : 9);
+        const fontPx = Math.round(placeSize(tier, z - 1) * 10) / 10;
         const wantLabel = z >= 4 || major || cap === 1;
-        if (!wantLabel || !place([lat, lon], text, fontPx, big ? 'centre' : 'right')) continue;
+        if (!wantLabel || !place([lat, lon], text, fontPx, above ? 'centre' : 'right')) continue;
         L.circleMarker([lat, lon], inPane('place', {
-          radius: cap === 1 ? 2.6 : major ? 2.2 : 1.5,
+          radius: T.dot,
           weight: cap === 1 ? 1 : 0, color: MAP_CAPITAL,
           fillColor: cap === 1 ? MAP_CAPITAL : MAP_TOWN,
           fillOpacity: cap === 1 ? 0.55 : 0.9,
         })).addTo(placeLayer);
-        /* ★ The size is inline because it is computed from rank AND zoom together; a CSS class can
-         *  express one or the other but not the product. */
+        /* ★ The size and colour are inline because they are computed from tier AND zoom together; a CSS class can
+         *  express one or the other but not the product. A capital's gold stays its class's (!important). */
         L.marker([lat, lon], { interactive: false, icon: L.divIcon({
-          className: cls + (big ? ' shout' : ''),
-          html: '<span style="font-size:' + fontPx.toFixed(1) + 'px">' + esc(text) + '</span>',
-          iconSize: [0, 0], iconAnchor: big ? [0, 0] : [-5, 6],
+          className: cls + (big ? ' shout' : above ? ' above' : ''),
+          html: '<span data-tier="' + tier + '" style="font-size:' + fontPx.toFixed(1) + 'px' + (cap === 1 ? '' : ';color:' + T.colour)
+            + ';font-weight:' + (T.bold ? 700 : 400) + '">' + esc(text) + '</span>',
+          iconSize: [0, 0], iconAnchor: above ? [0, 0] : [-5, 6],
         }) }).addTo(placeLayer);
       }
     }

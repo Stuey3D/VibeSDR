@@ -925,7 +925,8 @@ function buildCountries(gj, dp, label) {
 }
 
 /**
- * Natural Earth populated places -> [name, lon, lat, rank, flag]; rank is NE's scalerank (0 = biggest).
+ * Natural Earth populated places -> [name, lon, lat, rank, flag, band]; rank is NE's scalerank (0 = biggest), band the
+ * population band (geonamesRank of pop_min) the labels are sized by.
  * ★★ `flag` is 1 for a NATIONAL capital, 2 for a regional one, 0 otherwise. A capital is not just
  *   a big city -- it is the one a listener orients by, and on a dark map the cheapest way to say
  *   so is colour, which needs this one extra number. NE's own `adm0cap`/`featurecla` carry it.
@@ -945,7 +946,14 @@ function buildNePlaces(gj, dp, maxScalerank) {
     const cap = Number(p.adm0cap ?? p.ADM0CAP ?? 0) === 1 ? 1
       : /Admin-1 capital/i.test(String(p.featurecla ?? p.FEATURECLA ?? '')) ? 2 : 0;
     const rec = [String(name), round(g.coordinates[0], dp), round(g.coordinates[1], dp), rank];
-    if (cap) rec.push(cap);        // ★ omitted when zero: 7,000 trailing 0s for nothing
+    /* ★★ beta98 THE POPULATION BAND, written beside scalerank (Stuart 11-29: "Bristol needs to be in larger font").
+     *  scalerank is a cartographer's SELECTION order — Bristol 8, Dover 7, Bath 7 — so sizing by it drew Bristol
+     *  smaller than Bath. The 6th field is the same band tier2's GeoNames rank uses (geonamesRank), from NE's
+     *  pop_min (the city proper, as GeoNames counts it: Bristol 430k -> 3, the same as tier2 gives it, so its type
+     *  does not jump at the z7 tier change). `rank` still picks WHICH places a zoom shows; the band picks how loud
+     *  each one is drawn (scripts/lib/place-labels.mjs). The capital flag is written (0) when the band follows. */
+    const pop = Number(p.pop_min ?? p.POP_MIN ?? 0) || Number(p.pop_max ?? p.POP_MAX ?? 0) || 0;
+    rec.push(cap, pop > 0 ? geonamesRank(pop) : Math.min(8, rank));
     out.push(rec);
   }
   if (!out.length) die(`places: nothing survived scalerank <= ${maxScalerank}.`);

@@ -4,6 +4,6 @@
  *     its in-app VibeServer serves, unpacked to mapgl-bundled/ by VibeMapGL.kt. Same version as mapglAssets.ts.
  *     check-map-overlay.mjs fails when this file is stale. */
 /* eslint-disable */
-export const MAPGL_BYTES = 33411680;
-export const MAPGL_VERSION = "33411680-75-1c2686be3a49";
+export const MAPGL_BYTES = 33447631;
+export const MAPGL_VERSION = "33447631-75-78d46799703d";
 export const MAPGL_FILES: ReadonlyArray<readonly [string, number]> = [];
