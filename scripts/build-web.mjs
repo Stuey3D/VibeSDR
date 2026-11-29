@@ -17,6 +17,7 @@
 
 import { build } from 'esbuild';
 import { shrinkHtml } from './lib/shrink-html.mjs';
+import { checkPageBudget } from './lib/page-budget.mjs';
 import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
@@ -368,9 +369,64 @@ async function bundle() {
               + (a.path && !a.eager ? '  (on demand)' : ''));
   }
 
+  // ★★★ THE FIRST VISIT'S SIZE BUDGET (scripts/lib/page-budget.mjs — why). The page + every eager script, gz AND br.
+  const keyOf = (name) => {
+    if (name.startsWith('app-')) return 'app';
+    const o = res.metafile.outputs[outKey(name)];
+    const big = Object.entries(o.inputs).sort((a, b) => b[1].bytesInOutput - a[1].bytesInOutput)[0];
+    return 'chunk:' + (big ? big[0].replace(/^(\.\.\/)+/, '') : name);
+  };
+  const enc = (a, k) => (a[k] ?? (k === 'br' ? a.gz : null) ?? a.raw).length;   // what a browser that asks for it gets
+  const first = [{ key: 'page', name: 'vibesdr.html', raw: assets[0].raw.length, gz: enc(assets[0], 'gz'), br: enc(assets[0], 'br') },
+                 ...assets.filter((a) => a.eager).map((a) => { const name = path.basename(a.path);
+                   return { key: keyOf(name), name, raw: a.raw.length, gz: enc(a, 'gz'), br: enc(a, 'br') }; })];
+  await writeFile(path.join(OUT_DIR, 'first-visit.json'), JSON.stringify({ budget: PAGE_BUDGET, files: first }, null, 1));
+  const verdict = checkPageBudget(first, PAGE_BUDGET);
+  for (const l of verdict.lines) (verdict.ok ? console.log : console.error)((verdict.ok ? '' : '✗ ') + l);
+  // ★ a --dev build is unminified on purpose (readable in devtools): measured and said, never failed
+  if (!verdict.ok && DEV) console.error('✗ (a --dev build — unminified, so not held to the budget)');
+  else if (!verdict.ok) {
+    if (process.env.VIBE_PAGE_BUDGET_OVERRIDE === '1') {
+      console.error('✗ VIBE_PAGE_BUDGET_OVERRIDE=1 — built anyway. An emergency only: put the page back under its budget, or raise PAGE_BUDGET with a reason.');
+    } else {
+      console.error('\n✗ the first visit is over its budget — nothing was written to vibe_web_page.h. Move the new weight behind an import()'
+                  + ' (web/client/src/lazy/), or raise PAGE_BUDGET in scripts/build-web.mjs with a reason. Emergency: VIBE_PAGE_BUDGET_OVERRIDE=1');
+      process.exit(1);
+    }
+  }
+
   await emitCppHeader(assets);
   return assets;
 }
+
+/**
+ * ★★★ THE FIRST VISIT'S SIZE BUDGET — Stuart, 2026-11-29: "we need to do an audit of the actual web page for vibeserver so
+ *     that it hasnt gotten too big and bloated again … so that poor internet connections and low end devices can handle it".
+ *     The b100 page diet's first step (features fetched on first use — web/client/src/lazy/) took the first visit from
+ *     942.7 KB gz / 775.5 KB br (page 60.4 / 50.9, app.js 840.8 / 687.8, one eager chunk
+ *     40.9 / 36.3) to 683.4 KB gz / 566.8 KB br; this is what it achieved plus ~5 % headroom. The build FAILS above it
+ *     (scripts/lib/page-budget.mjs names the files that grew). The target is still FernSDR-class (~130 KB): the deep split
+ *     of main.ts is the next release's — LOWER these numbers as it lands, never raise them to fit a feature in.
+ *  ★ `files` is each file's size when the budget was set (gz / br bytes), so a failure says what grew; its keys are
+ *    'page', 'app' and 'chunk:<its biggest source>' (build-web's keyOf).
+ *  ★ EMERGENCY ONLY: VIBE_PAGE_BUDGET_OVERRIDE=1 builds anyway (and says so). scripts/test_page_budget.mjs proves the check.
+ */
+const PAGE_BUDGET = {
+  // achieved 683.4 KB gz / 566.8 KB br on 2026-11-29 (b100-page-diet), + ~5 %
+  gz: 735232, br: 610304,
+  files: {
+    "page": { gz: 61280, br: 51637 },
+    "app": { gz: 522280, br: 427147 },
+    "chunk:web/client/src/tutorialSeen.ts": { gz: 158, br: 131 },
+    "chunk:src/utils/navtexStations.generated.ts": { gz: 69299, br: 59585 },
+    "chunk:src/utils/dabQuality.ts": { gz: 7010, br: 6099 },
+    "chunk:src/utils/meshRoute.ts": { gz: 19690, br: 17685 },
+    "chunk:web/client/src/portable.ts": { gz: 5295, br: 4767 },
+    "chunk:web/client/src/gamepad.ts": { gz: 14145, br: 12760 },
+    "chunk:src/utils/settingsKeys.ts": { gz: 100, br: 100 },
+    "chunk:<define:__VS_LEAFLET__>": { gz: 566, br: 517 },
+  },
+};
 
 /**
  * ★★★ THE CHUNKS EVERY VibeSDR.net SERVER SHARES THROUGH THE DIRECTORY'S STORE (chunkCache.ts) —

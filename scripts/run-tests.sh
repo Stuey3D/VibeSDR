@@ -990,6 +990,10 @@ if node scripts/test-web-markup-nesting.mjs; then pass=$((pass+1)); else fail=$(
 # ★★ THE WEB MEMORY BUDGET (memBudget.ts): a 1 GB Pi or a small-screen handheld gets a small waterfall history, an
 #    unknown desktop keeps today's 2560-row ring, and the ring never drops below the display (2026-11-01).
 if node --no-warnings scripts/test-web-mem-budget.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ b100 THE FIRST VISIT'S SIZE BUDGET (Stuart 11-29: "so that it hasnt gotten too big and bloated again"): the check fires
+#     on an over-budget first visit and names what grew; the REAL build (web/dist/first-visit.json) is within PAGE_BUDGET.
+printf '\n\033[1m── test_page_budget ──\033[0m\n'
+if node --no-warnings scripts/test_page_budget.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ THE DESKTOP BAR STAYS GONE. The compact card (#mcard) is the web layout at every width; the old
 #     bar shipped hidden for months, still wired, and fixes landed on it that reached nobody. Checks the
 #     BUILT page (web/dist — run node scripts/build-web.mjs): no removed id as an element, a selector or
