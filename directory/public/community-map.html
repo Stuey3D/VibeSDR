@@ -372,6 +372,20 @@ function ensureLayers() {
   }
   sym('cm-pts', 'cm-pts');
   sym('cm-rx', 'cm-rx');
+  /* ★★ beta98 CITY NAMES OVER ITEM LABELS (Stuart 11-29: "BS1 Repeater" written over "Bristol"). MapLibre places the higher
+   *  layers first, and these item layers were added above the basemap's names, so an item's label took a city's room. From
+   *  ALL_ZOOM, where every icon is drawn regardless (cm-dpa: icon-allow-overlap + ignore-placement, text-optional), the
+   *  basemap's name layers sit ABOVE the items: a city's name is placed first and an item's LABEL gives way — its icon
+   *  never does. Below ALL_ZOOM the items are thinned by collision (cm-dp: icons collide), so those layers go back above
+   *  the names: a name never removes an icon. cm-dp and cm-dpa never draw at the same zoom, so the two orders do not
+   *  meet. The clusters, points and receivers stay on top as before. */
+  (() => {
+    const ids = gl.getStyle().layers.map((l) => l.id);
+    const anchor = ids.find((id) => id.startsWith('cm-cl-')) || 'cm-pts';
+    const names = ids.filter((id) => /^places-[a-d](-top)?$/.test(id));
+    for (const id of names) gl.moveLayer(id, anchor);
+    for (const id of ids.filter((x) => x.startsWith('cm-dp-'))) gl.moveLayer(id, anchor);
+  })();
   // ★★ ONE click handler, in PRIORITY order (Stuart 11-26: an aircraft over a NAVTEX area opened the area's card — each layer's
   //    own handler fired and the area's, registered last, replaced the aircraft's). Receivers, then points (aircraft, ships,
   //    stations…) with a few px of slack so a small glyph is easy to hit, then lines, and areas only when nothing else is there.

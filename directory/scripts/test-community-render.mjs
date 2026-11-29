@@ -216,6 +216,16 @@ try {
   ok(seaHits === 1, `the sea-areas file fetched ONCE, from beside the page (${seaHits})`);
   const order = await js(`gl.getStyle().layers.map(l => l.id)`);
   ok(order.indexOf('cm-sea-name-s') < order.indexOf('cm-area') && order.indexOf('cm-sea-line-s') < order.indexOf('cm-dp-mesh') && order.indexOf('cm-sea-red') < order.indexOf('cm-rx'), 'its layers sit UNDER the warnings, the markers and the receivers');
+  // ★ beta98 place-name hierarchy: city names above every-icon item layers (cm-dpa: their LABELS give way), below the
+  //   collision-thinned ones (cm-dp: a name never removes an icon), below the clusters / points / receivers
+  {
+    const nm = order.filter((id) => /^places-[a-d](-top)?$/.test(id)).map((id) => order.indexOf(id));
+    const dpa = order.filter((id) => id.startsWith('cm-dpa-')).map((id) => order.indexOf(id));
+    const dp = order.filter((id) => id.startsWith('cm-dp-')).map((id) => order.indexOf(id));
+    const cl = order.filter((id) => id.startsWith('cm-cl-')).map((id) => order.indexOf(id));
+    ok(nm.length >= 2 && dpa.length && Math.min(...nm) > Math.max(...dpa) && Math.max(...nm) < Math.min(...dp) && Math.max(...dp) < Math.min(...cl, order.indexOf('cm-pts')),
+       `place names above cm-dpa-* (item labels give way from zoom 9), below cm-dp-* and the clusters (${nm.length} name layers)`);
+  }
   await hold(); await js(`gl.jumpTo({ center: [-4, 55.5], zoom: 4.6 }); true`); await sleep(2500);
   const seaIds = await js(`[...new Set(gl.queryRenderedFeatures({ layers: ['cm-sea-line-s', 'cm-sea-line-c', 'cm-sea-red', 'cm-sea-amber'] }).map(f => f.properties.id))]`);
   ok(['dogger', 'fisher', 'shannon', 'rockall', 'malin', 'irishsea', 'gbight'].every((x) => seaIds.includes(x)), `around the UK, Ireland and the North Sea: ${seaIds.length} areas outlined (${seaIds.slice(0, 12).join(', ')}…)`);
