@@ -41,6 +41,7 @@
 //   answer past kMaxBytes, naming it in "dropped". One body in RAM per process (the cache), at most kMaxBytes.
 #pragma once
 #include "vibe_aircraft_share.h"
+#include "vibe_map_ceiling.h"
 
 #include <algorithm>
 #include <cctype>
@@ -61,19 +62,31 @@
 namespace vibecommunity {
 
 static constexpr int64_t kCacheSec = 30;                 ///< one build per 30 s per process, whoever asks
-static constexpr size_t  kMaxBytes = 640 * 1024;          ///< the whole answer, at most
-static constexpr size_t  kAircraftMax = 600;
+/* ── ★★★ beta98-2 NO FIXED COUNT CAPS (Stuart 11-29: "any limits like that on any map need to be removed so that if on a
+ *    strong day loads come in such as aircraft etc then they need to display"). The k…Max numbers below are the OLD caps,
+ *    kept as FLOORS; each section's rows are now its function (aircraftMax() …): the box's RAM share (vibe_map_ceiling.h) —
+ *    in practice everything the machine's own tables hold. What still bounds an answer is its BYTES, maxBytes(): RAM/128
+ *    within 640 KB … 2 MB (2 MB from a 256 MB box up; gzip makes it ~300 KB on the wire). Over it, rows are trimmed from the
+ *    largest section and "tot" says how many it had — the map's "N of M", never a silent cut. The time windows (24 h …)
+ *    are unchanged (Stuart 11-29: "community map stays 24h same as navtex etc"). ── */
+static constexpr size_t  kMaxBytes = 640 * 1024;          ///< the OLD whole-answer cap: maxBytes()'s floor
+inline size_t maxBytes() { return vibe::mapceil::bytes(128, kMaxBytes, 2u << 20); }
+static constexpr size_t  kAircraftMax = 600;              ///< the old cap (a floor): aircraftMax() is the table's own ceiling
+inline size_t aircraftMax() { return std::max<size_t>(kAircraftMax, vibeavshare::cap()); }
 static constexpr int64_t kAircraftAgeSec = 300;          ///< ★ live: an ADS-B position older than 5 min is not "now" (Stuart 11-25)
 /** ★★ beta96 (Stuart 11-26: "hold them for 30 is fine faded to show older"): a position that came by DATALINK (ACARS, VDL2,
  *  HFDL, ADS-C — posSrc not ADS-B) is reported minutes apart, often once an oceanic waypoint, so 5 min dropped nearly all
  *  of them. They are kept 30 min; the row's position age (aircraftCompact field 3) lets the map fade them by age. */
 static constexpr int64_t kAircraftDatalinkAgeSec = 1800;
-static constexpr size_t  kShipsMax = 500;                 ///< ★ beta98 300 → 500 (~110 B a row: ≈ 55 KB at the cap)
+static constexpr size_t  kShipsMax = 500;                 ///< the old cap (a floor)
+inline size_t shipsMax() { return vibe::mapceil::rows(1024, kShipsMax, 16384); }   ///< ★ beta98-2 the ship store's own ceiling
 static constexpr int64_t kShipsSinceSec = 6 * 3600;      ///< the shipping map's own SHIP_KEEP_SEC
-static constexpr size_t  kDscMax = 150;
+static constexpr size_t  kDscMax = 150;                   ///< the old cap (a floor)
+inline size_t dscMax() { return vibe::mapceil::rows(1024, kDscMax, 4096); }
 static constexpr int64_t kDscSinceSec = 86400;           ///< ★ 24 h (Stuart 11-25: "optimise everything")
 static constexpr int64_t kNavtexSinceSec = 86400;         ///< ★ NAVTEX: the last 24 h only (Stuart 11-25)
-static constexpr size_t  kNdbMax = 300;
+static constexpr size_t  kNdbMax = 300;                   ///< the old cap (a floor)
+inline size_t ndbMax() { return vibe::mapceil::rows(1024, kNdbMax, 4096); }
 static constexpr int64_t kNdbSinceSec = 86400;
 
 /** The layer names, in the order the page lists them. */
@@ -180,7 +193,7 @@ static constexpr size_t kTrimKeepRows = 20;   ///< ★ a trimmed section keeps a
  *  kTrimKeepRows, and the section's "tot" says how many it had ("300 of 412"); only if that is not enough does a whole
  *  section go — by dropRank (least important first), named in "dropped" (its layers with it). An empty section json is
  *  skipped silently. `layersOut` receives the layers actually present, in layerOrder(). */
-inline std::string assemble(int64_t now, const std::vector<Section>& in, size_t maxBytes = kMaxBytes,
+inline std::string assemble(int64_t now, const std::vector<Section>& in, size_t maxBytes = vibecommunity::maxBytes(),
                             std::vector<std::string>* layersOut = nullptr) {
     struct S { std::string key, json; std::vector<std::string> layers; long long total; std::vector<std::pair<size_t, size_t>> rows; size_t keep; bool gone = false; };
     std::vector<S> v;
@@ -252,9 +265,9 @@ inline std::string offJson(const std::string& why) {
 /** ★ A position from a datalink (not ADS-B)? An unknown source counts as ADS-B — the shorter hold. */
 inline bool aircraftPosDatalink(const vibeavshare::Row& w) { return w.posSrc > vibeavshare::kAdsb && w.posSrc < vibeavshare::kNSrc; }
 /** ★ The aircraft to share: positioned, position no older than kAircraftAgeSec (ADS-B) or kAircraftDatalinkAgeSec (a
- *  datalink position), newest first, at most kAircraftMax. */
+ *  datalink position), newest first, at most aircraftMax() (the table's own ceiling). */
 inline std::vector<vibeavshare::Row> aircraftRows(std::vector<vibeavshare::Row> rows, int64_t nowMs,
-                                                   size_t maxRows = kAircraftMax, int64_t ageSec = kAircraftAgeSec,
+                                                   size_t maxRows = aircraftMax(), int64_t ageSec = kAircraftAgeSec,
                                                    int64_t datalinkAgeSec = kAircraftDatalinkAgeSec, size_t* total = nullptr) {
     rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const vibeavshare::Row& w) {
         const int64_t keep = aircraftPosDatalink(w) ? datalinkAgeSec : ageSec;
@@ -287,7 +300,7 @@ struct NdbRow {
 };
 /** ★ Compact NDB rows — [ident, hz, lat, lon, last, name, cc] — placed beacons heard within `sinceSec`, newest first, one
  *  per ident + frequency, at most `maxRows`; "" when there are none. No distance or bearing from the receiver. */
-inline std::string ndbRows(std::vector<NdbRow> rows, int64_t now, size_t maxRows = kNdbMax, int64_t sinceSec = kNdbSinceSec, size_t* total = nullptr) {
+inline std::string ndbRows(std::vector<NdbRow> rows, int64_t now, size_t maxRows = ndbMax(), int64_t sinceSec = kNdbSinceSec, size_t* total = nullptr) {
     rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const NdbRow& r) {
         return r.ident.empty() || !std::isfinite(r.lat) || !std::isfinite(r.lon) || now - r.last > sinceSec;
     }), rows.end());
@@ -441,20 +454,26 @@ inline std::set<std::string> offSet(const std::string& csv) {
     return out;
 }
 
-static constexpr size_t kSondesMax = 32, kSondePts = 120;
+static constexpr size_t kSondesMax = 32, kSondePts = 120;   ///< kSondesMax: the old cap (a floor)
+inline size_t sondesMax() { return vibe::mapceil::rows(4096, kSondesMax, 1024); }   ///< ★ beta98-2 a row carries its track (~3 KB)
 static constexpr int64_t kSondesSinceSec = 12 * 3600;  // ★ the current and the last flight (Stuart 11-25)
-static constexpr size_t kAprsMax = 300;
+static constexpr size_t kAprsMax = 300;                     ///< the old cap (a floor)
+inline size_t aprsMax() { return vibe::mapceil::rows(512, kAprsMax, 16384); }
 static constexpr int64_t kAprsSinceSec = 6 * 3600;
 static constexpr size_t kMeshMax = 1000;   ///< ★ beta98 300 → 1000 a network (the Pi 500 had exactly 300 at 21.6 h of 24)
 static constexpr int64_t kMeshSinceSec = 86400;
-static constexpr size_t kVorMax = 200;
-static constexpr size_t kNavWarnMax = 300;
+static constexpr size_t kVorMax = 200;                      ///< the old cap (a floor)
+inline size_t vorMax() { return vibe::mapceil::rows(512, kVorMax, 4096); }
+static constexpr size_t kNavWarnMax = 300;                  ///< the old cap (a floor)
+inline size_t navWarnMax() { return vibe::mapceil::rows(2048, kNavWarnMax, 8000); }
 static constexpr int64_t kNavWarnSinceSec = 86400;
 static constexpr int64_t kNavMetSinceSec = 86400;
-static constexpr size_t kNavMsgMax = 300;
+static constexpr size_t kNavMsgMax = 300;                   ///< the old cap (a floor)
+inline size_t navMsgMax() { return vibe::mapceil::rows(4096, kNavMsgMax, 4096); }
 static constexpr int64_t kNavMsgSinceSec = 86400;
 static constexpr size_t kNavMsgText = 1600;              ///< one message's text, at most (a real one: 560 B mean, 3.2 KB max)
-static constexpr size_t kNavMsgBytes = 220 * 1024;       ///< the messages section, at most (a real Lenovo day: ~150 KB)
+static constexpr size_t kNavMsgBytes = 220 * 1024;       ///< the OLD messages-section cap (a real Lenovo day: ~150 KB): navMsgBytes()'s floor
+inline size_t navMsgBytes() { return vibe::mapceil::bytes(256, kNavMsgBytes, 1u << 20); }   ///< ★ beta98-2 RAM/256, ≤ 1 MB
 
 /* ── THE REMEMBERED SECTIONS: sondes, APRS and the VOR map are decoded inside ONE radio PROCESS (a whole-radio mode, a
  *    decoder run) and have no store of their own in the gallery. So each radio keeps what it last decoded as one small file
@@ -463,7 +482,11 @@ static constexpr size_t kNavMsgBytes = 220 * 1024;       ///< the messages secti
  *    server shows its recent sondes and APRS stations after a restart, and while the mode is not running, within each
  *    section's window (the rows carry their own times). A file is comma-joined compact ROWS ("[…],[…]"), ≤ kLiveFileMax;
  *    one untouched for kLiveDropSec is removed. No gallery: this process's own memory alone. ── */
-static constexpr size_t kLiveFileMax = 192 * 1024;
+static constexpr size_t kLiveFileMax = 192 * 1024;   ///< the OLD file cap: liveFileMax()'s floor
+/** ★★ beta98-2 one remembered-rows file, at most: RAM/256 within 192 KB … 1 MB (it was a fixed 192 KB, and a file over it
+ *  was simply NOT WRITTEN — a busy APRS day vanished from the map after a restart). writeLive() now keeps the newest rows
+ *  that fit instead of refusing. */
+inline size_t liveFileMax() { return vibe::mapceil::bytes(256, kLiveFileMax, 1u << 20); }
 static constexpr int64_t kLiveWriteSec = 120;
 static constexpr int64_t kLiveDropSec = 2 * 86400;
 inline std::string liveTag(const std::string& raw) {
@@ -478,18 +501,29 @@ inline bool writeLive(const std::string& dir, const std::string& section, const 
     ::mkdir(dir.c_str(), 0755);
     const std::string path = dir + "/" + liveName(section, tag);
     if (body.empty()) { ::unlink(path.c_str()); return true; }
-    if (body.size() > kLiveFileMax) return false;
+    const std::string* bp = &body;
+    std::string cut;
+    if (body.size() > liveFileMax()) {
+        // ★★ beta98-2 the rows that fit (they come newest first), never a refusal: cut at a row boundary
+        const auto rows = topRows(body);
+        size_t k = 0;
+        while (k < rows.size() && rows[k].second + 1 <= liveFileMax()) ++k;
+        if (!k) return false;
+        cut = body.substr(0, rows[k - 1].second) + "]";
+        bp = &cut;
+    }
     const std::string tmp = path + ".tmp";
     const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
     if (fd < 0) return false;
     size_t done = 0;
-    while (done < body.size()) { const ssize_t n = ::write(fd, body.data() + done, body.size() - done); if (n <= 0) break; done += (size_t)n; }
+    const std::string& b = *bp;
+    while (done < b.size()) { const ssize_t n = ::write(fd, b.data() + done, b.size() - done); if (n <= 0) break; done += (size_t)n; }
     ::close(fd);
-    if (done != body.size() || ::rename(tmp.c_str(), path.c_str()) != 0) { ::unlink(tmp.c_str()); return false; }
+    if (done != b.size() || ::rename(tmp.c_str(), path.c_str()) != 0) { ::unlink(tmp.c_str()); return false; }
     return true;
 }
 /** Every radio's rows for `section`, comma-joined — at most `maxBytes` (whole files only). */
-inline std::string readLive(const std::string& dir, const std::string& section, int64_t nowSec, size_t maxBytes = 2 * kLiveFileMax) {
+inline std::string readLive(const std::string& dir, const std::string& section, int64_t nowSec, size_t maxBytes = 2 * liveFileMax()) {
     std::string out;
     if (dir.empty()) return out;
     DIR* d = ::opendir(dir.c_str());
@@ -501,7 +535,7 @@ inline std::string readLive(const std::string& dir, const std::string& section, 
         if (n.rfind(pre, 0) != 0 || n.size() < 5 || n.compare(n.size() - 5, 5, ".json") != 0 || ++files > 32) continue;
         const std::string path = dir + "/" + n;
         struct stat st{};
-        if (::lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || (size_t)st.st_size > kLiveFileMax) continue;
+        if (::lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || (size_t)st.st_size > liveFileMax()) continue;
         if (nowSec - (int64_t)st.st_mtime > kLiveDropSec) { ::unlink(path.c_str()); continue; }
         if (out.size() + (size_t)st.st_size + 1 > maxBytes) continue;
         const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
@@ -822,7 +856,7 @@ inline std::string navTitle(const std::string& text) {
  *  newest first, pinned ones (named by a shared warning or forecast) first in line, at most `maxRows` / `maxBytes`.
  *  ★★ beta96: + [clean %, FEC %, lost %] when the copy has the FEC split, then + [SNR dB, lowest slice dB, % weak] when it
  *  has the SNR too — 14 or 17 members; an older record's row stays 11 (nothing invented). */
-inline std::string navMsgRows(std::vector<NavMsg> v, size_t maxRows = kNavMsgMax, size_t maxBytes = kNavMsgBytes, size_t* total = nullptr) {
+inline std::string navMsgRows(std::vector<NavMsg> v, size_t maxRows = navMsgMax(), size_t maxBytes = navMsgBytes(), size_t* total = nullptr) {
     if (total) *total = v.size();   // ★★ beta98 before the cap
     std::stable_sort(v.begin(), v.end(), [](const NavMsg& a, const NavMsg& b) { return a.pinned != b.pinned ? a.pinned : a.last > b.last; });
     std::string o;

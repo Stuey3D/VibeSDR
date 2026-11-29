@@ -7849,9 +7849,9 @@ static void communityLiveTick() {
     last = now;
     if (!g_communityMap.load()) return;
     std::string rows[3];
-    if (g_sd.running()) rows[0] = g_sd.tracker().communityRows((double)vibeavshare::wallMs() / 1000.0, vibecommunity::kSondesSinceSec, vibecommunity::kSondesMax, 60);
-    rows[1] = vibeaprs::communityTable().rows((double)now, vibecommunity::kAprsSinceSec, vibecommunity::kAprsMax);
-    if (g_vormap.running()) rows[2] = g_vormap.communityRows(now - 86400, vibecommunity::kVorMax);
+    if (g_sd.running()) rows[0] = g_sd.tracker().communityRows((double)vibeavshare::wallMs() / 1000.0, vibecommunity::kSondesSinceSec, vibecommunity::sondesMax(), 60);
+    rows[1] = vibeaprs::communityTable().rows((double)now, vibecommunity::kAprsSinceSec, vibecommunity::aprsMax());
+    if (g_vormap.running()) rows[2] = g_vormap.communityRows(now - 86400, vibecommunity::vorMax());
     static const char* kSec[3] = { "z", "p", "o" };
     const std::string dir = communityLiveDir();
     for (int i = 0; i < 3; ++i) {
@@ -7867,7 +7867,7 @@ static std::string communityLive(int i, int64_t now, size_t* total = nullptr) {
     static const char* kSec[3] = { "z", "p", "o" };
     static const int kTimeField[3] = { 6, 4, 4 };
     static const int64_t kWin[3] = { vibecommunity::kSondesSinceSec, vibecommunity::kAprsSinceSec, 86400 };
-    static const size_t kMax[3] = { vibecommunity::kSondesMax, vibecommunity::kAprsMax, vibecommunity::kVorMax };
+    const size_t kMax[3] = { vibecommunity::sondesMax(), vibecommunity::aprsMax(), vibecommunity::vorMax() };   // ★ beta98-2 the box's RAM share
     std::string rows = vibecommunity::readLive(communityLiveDir(), kSec[i], now);
     { std::lock_guard<std::mutex> lk(g_communityMtx); if (!g_liveRows[i].empty()) rows = rows.empty() ? g_liveRows[i] : g_liveRows[i] + "," + rows; }
     // ★★ beta95 every radio's rows (and this process's own twice: memory + its file) → ONE per key, the newest
@@ -7901,7 +7901,7 @@ static void posGalTick() {
     } else if (g_sdCard) { g_sdCard->finish(); g_sdCard.reset(); }
     if (keep && g_vormap.running()) {
         if (!g_vorCard) g_vorCard.reset(new vibe::posgal::DayCard(g, { vibe::posgal::vorSpec(), {} }));
-        for (const auto& h : g_vormap.heardStations(now - 120, vibe::posgal::DayCard::kMaxRows)) {
+        for (const auto& h : g_vormap.heardStations(now - 120, vibe::posgal::DayCard::maxRows())) {
             vibe::posgal::Row r;
             r.id = h.ident + "/" + std::to_string((long long)(h.hz / 1000));   // ★ an ident and its channel (two stations can share an ident)
             r.name = h.name; r.type = h.kind; r.cc = h.cc; r.lat = h.lat; r.lon = h.lon; r.mhz = (double)h.hz / 1e6;
@@ -7937,11 +7937,11 @@ static void communityNavtex(int64_t now, std::map<std::string, CommunitySec>& ou
     if (sr.pending == 0 || ns.placedKey.empty()) navPlacedFreshLocked(navKey(g.kindStamp("navtex")));
     const auto& placed = ns.placed;
     std::set<std::string> pinned;
-    // warnings: the newest kNavWarnMax heard in the window (cancelled / replaced / expired ones are marked; the page never draws them)
+    // warnings: the newest navWarnMax() heard in the window (cancelled / replaced / expired ones are marked; the page never draws them)
     {
         auto q = vibe::navwarn::query(g.dir() + "/navtex-warn.idx", live, now - kNavWarnSinceSec, now);
         const long long nwTotal = (long long)q.shown.size();   // ★★ beta98 before the cap
-        if (q.shown.size() > kNavWarnMax) q.shown.resize(kNavWarnMax);
+        if (q.shown.size() > navWarnMax()) q.shown.resize(navWarnMax());
         for (const auto& w : q.shown) pinned.insert(w.best);
         std::string j = q.shown.empty() ? std::string() : vibe::navwarn::toJson(q, now, sr, &placed);
         out["nw"] = { j, j.empty() ? std::vector<std::string>() : std::vector<std::string>{ "navtex" } };
@@ -7968,7 +7968,7 @@ static void communityNavtex(int64_t now, std::map<std::string, CommunitySec>& ou
             const std::string f = vibe::gallery::lineStr(l, "f");
             if (f.empty() || (t < now - kNavMsgSinceSec && !pinned.count(f))) return;
             NavMsg q; navQualityFrom(q, l, vibe::gallery::lineNum);   // ★ beta96: its decode quality, when recorded
-            if (copies.size() < 4000) copies.push_back({ f, t, vibe::gallery::lineNum(l, "hz"), q });
+            if (copies.size() < 8 * navMsgMax()) copies.push_back({ f, t, vibe::gallery::lineNum(l, "hz"), q });
         });
         std::vector<NavMsg> cs;
         for (const auto& c : copies) {
@@ -7982,7 +7982,7 @@ static void communityNavtex(int64_t now, std::map<std::string, CommunitySec>& ou
             cs.push_back(std::move(m));
         }
         size_t nxTotal = 0;
-        std::string rows = navMsgRows(navFold(cs), kNavMsgMax, kNavMsgBytes, &nxTotal);
+        std::string rows = navMsgRows(navFold(cs), navMsgMax(), navMsgBytes(), &nxTotal);
         out["nx"] = { communityRowsOrEmpty(rows), rows.empty() ? std::vector<std::string>() : std::vector<std::string>{ "navtex" } };
         if (!rows.empty()) out["nx"].total = (long long)nxTotal;
     }
@@ -8007,16 +8007,16 @@ static CommunitySec communitySection(const std::string& k, int64_t now, const st
         for (auto& w : rows) w.srcMask &= keep;
         rows.erase(std::remove_if(rows.begin(), rows.end(), [](const vibeavshare::Row& w) { return !(w.srcMask & 0x0F); }), rows.end());
         r.total = (long long)rows.size();
-        if (rows.size() > kAircraftMax) rows.resize(kAircraftMax);
+        if (rows.size() > aircraftMax()) rows.resize(aircraftMax());
         const std::string c = aircraftCompact(rows, nowMs, vibeavinfo::extraFn());   // ★ beta96 + the glyph's inputs
         if (!c.empty()) { r.json = "[" + c + "]"; r.layers = aircraftLayers(rows); }
     } else if (k == "s" && gal && communityLayerOk("ais", off)) {
         vibeais::store::Query q;
-        q.sinceUtc = now - kShipsSinceSec; q.rangeKm = 0; q.rxLat = NAN; q.rxLon = NAN; q.tracks = false; q.limit = kShipsMax * 4;   // ★★ beta98 read past the cap to COUNT (4× bounded)
+        q.sinceUtc = now - kShipsSinceSec; q.rangeKm = 0; q.rxLat = NAN; q.rxLon = NAN; q.tracks = false; q.limit = 4 * shipsMax();   // ★★ beta98 read past the cap to COUNT (bounded; ★ beta98-2 the store holds ≤ its own ceiling)
         std::string o; char b[200]; size_t n = 0, total = 0;
         for (const auto& rec : vibeais::store::read(g.dir(), q)) {
             if (rec.lat == vibeais::store::kNoPos) continue;
-            if (++total > kShipsMax) continue;
+            if (++total > shipsMax()) continue;
             const vibeais::Vessel v = vibeais::store::toVessel(rec);
             auto opt = [](double x, char* t, size_t m) { if (std::isfinite(x)) std::snprintf(t, m, "%.1f", x); else std::snprintf(t, m, "null"); };
             char sog[16], cog[16]; opt(v.sog, sog, sizeof sog); opt(v.cog, cog, sizeof cog);
@@ -8042,11 +8042,13 @@ static CommunitySec communitySection(const std::string& k, int64_t now, const st
             rows.push_back(b + title + "\",\"" + vibe::gallery::lineStr(l, "f") + "\"]");
         });
         // ★★ beta95 two radios of one machine that heard the same call each filed it: one row per call (same title and
-        //    position within 2 min), the newest copy. Bounded: kDscMax rows are kept, each compared with those kept.
+        //    position within 2 min), the newest copy. Bounded: dscMax() rows are kept, each compared with those kept under its key.
         std::string o;
-        std::vector<std::pair<std::string, int64_t>> kept;
+        // ★ beta98-2 the kept calls by key (it was a linear list compared with every row: O(n²) once the cap is the box's)
+        std::unordered_map<std::string, std::vector<int64_t>> kept;
+        const size_t dMax = dscMax();
         size_t n = 0, i = rows.size();
-        for (; i-- > 0 && n < 4 * kDscMax;) {   // ★★ beta98 deduped past the cap to COUNT (4× bounded), kDscMax shown
+        for (; i-- > 0 && n < 4 * dMax;) {   // ★★ beta98 deduped past the cap to COUNT (4× bounded), dscMax() shown
             const std::string& row = rows[i];
             const size_t c1 = row.find(','), c2 = row.find(",\"");
             const int64_t t = std::atoll(row.c_str() + 1);
@@ -8054,10 +8056,11 @@ static CommunitySec communitySection(const std::string& k, int64_t now, const st
             std::string k2 = key;
             if (const size_t lf = k2.rfind(",\""); lf != std::string::npos && lf > 0) k2.resize(lf);   // ★ less the file name
             bool dup = false;
-            for (const auto& kk : kept) if (kk.first == k2 && std::llabs(kk.second - t) <= 120) { dup = true; break; }
+            auto& ts = kept[k2];
+            for (const int64_t tt : ts) if (std::llabs(tt - t) <= 120) { dup = true; break; }
             if (dup) continue;
-            kept.push_back({ k2, t });
-            if (n++ >= kDscMax) continue;
+            ts.push_back(t);
+            if (n++ >= dMax) continue;
             if (n > 1) o += ',';
             o += row;
         }
@@ -8079,7 +8082,7 @@ static CommunitySec communitySection(const std::string& k, int64_t now, const st
             }
         }
         size_t total = 0;
-        const std::string c = ndbRows(std::move(rows), now, kNdbMax, kNdbSinceSec, &total);
+        const std::string c = ndbRows(std::move(rows), now, ndbMax(), kNdbSinceSec, &total);
         if (!c.empty()) { r.json = "[" + c + "]"; r.layers = { "ndb" }; r.total = (long long)total; }
     } else if ((k == "m" && gal && communityLayerOk("mesh", off)) || (k == "mt" && gal && communityLayerOk("meshtastic", off))) {
         // ★★ beta98 MeshCore ("m") and Meshtastic ("mt", Stuart 11-29) — the same day cards, one network a section
@@ -8136,7 +8139,7 @@ static std::string communityBody(const std::vector<std::string>& want, std::vect
         }
         if (!it->second.json.empty()) secs.push_back({ k, it->second.json, it->second.layers, it->second.total });
     }
-    return assemble(now, secs, kMaxBytes, layersOut);
+    return assemble(now, secs, maxBytes(), layersOut);
 }
 /** ★ What vibeserver.json says (and the directory publishes): `,"communityMap":true,"communityLayers":[…]` — only while the
  *  server shares; the layers from a full build at most 10 minutes old. Nothing at all when it does not share. */
@@ -31813,7 +31816,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 std::string rad = qv("radio");
                 if (!vibe::logradio::validId(rad)) rad.clear();   // ★ all of it or none: a filtered-down junk value is not an id
                 body = vsStations().mapJson(vibestations::windowSec(w.substr(0, 4)), (int64_t)since, g_bgLat.load(), g_bgLon.load(),
-                                            vibestations::kMaxOut, rad);
+                                            vibestations::maxOut(), rad);
             }
             sock->sendstr(std::string("HTTP/1.1 ") + status + "\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\n"
                           "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: "

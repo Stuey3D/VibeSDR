@@ -31,6 +31,7 @@
 //    already named (nickFloor → Tracker::reserveNicks), so "TPMS #2" never means two cars on one card.
 #pragma once
 #include "vibe_station_sink.h"   // ★ beta96 snrToken (" · SNR 18 dB")
+#include "vibe_map_ceiling.h"
 #include "vibe_gallery.h"
 #include "vibe_ism_sink.h"
 #include "vibe_mesh_gallery.h"   // b98: the mesh networks public messages, an item per network per hour
@@ -212,7 +213,7 @@ public:
      *  (the day's log still appends every minute). A busy 868 band: ≤ 12 rewrites an hour per card. */
     static constexpr int64_t  kCardSec      = 300;             // ★ the cards are rewritten at most this often
     static constexpr uint64_t kPartMaxBytes = 4ull << 20;      // ★ a day's log splits into parts past this
-    static constexpr size_t   kMaxRows      = 2000;            // ★ the card's device table (the least recently heard go)
+    static size_t maxRows() { return vibe::mapceil::rows(1024, 2000, 16384); }   // ★ beta98-2 the card's device table: the box's RAM share, ≥ the old 2000 (the least recently heard go)
     static constexpr double   kFoldSec      = 3.0;             // ★ Tracker's own fold, repeated here
     /** ★★ V12 METERS ARE THROTTLED: a meter sends every 16 s, so a street of 50 would write 270 000 lines a day. Its line
      *  reaches the log the first time it is heard in the day, when its reading or status changes (the line without
@@ -524,7 +525,7 @@ private:
         // ★ only when one stands out — "most heard (1×)" out of a tie of ones would name a device at random
         if (const Dev* d = mostHeard(); d && d->count > 1) o += "Most heard:   " + shown(*d) + " (" + std::to_string((unsigned long long)d->count) + kTimes + ")\n";
         if (const Dev* d = newest()) o += "Newest:       " + shown(*d) + " (first heard " + gallery::utcStamp(d->first, "%H:%M:%S") + ")\n";
-        if (dropped_) o += "Not listed:   " + std::to_string((unsigned long long)dropped_) + " (this card keeps the " + std::to_string(kMaxRows) + " most recently heard)\n";
+        if (dropped_) o += "Not listed:   " + std::to_string((unsigned long long)dropped_) + " (this card keeps the " + std::to_string(maxRows()) + " most recently heard)\n";
         o += "\nThe last reading of each device, most recent first (last heard \xc2\xb7 first heard \xc2\xb7 readings \xc2\xb7 kind \xc2\xb7 reading):\n";
         for (const Dev* d : byLast())
             o += gallery::utcStamp(d->last, "%H:%M:%S") + kDot + gallery::utcStamp(d->first, "%H:%M:%S") + kDot
@@ -570,7 +571,7 @@ private:
         if (const size_t np = body.find("Not listed:"); np != std::string::npos) { unsigned long long n = 0; if (std::sscanf(body.c_str() + np, "Not listed: %llu", &n) == 1) dropped_ = n; }
     }
     void trimRows() {
-        while (devs_.size() > kMaxRows) {
+        while (devs_.size() > maxRows()) {
             auto old = devs_.begin();
             for (auto it = devs_.begin(); it != devs_.end(); ++it) if (it->second.last < old->second.last) old = it;
             devs_.erase(old);

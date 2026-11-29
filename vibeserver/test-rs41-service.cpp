@@ -43,6 +43,7 @@ static void run(Service& sv, double fs, double hw, std::vector<vibers41tx::Sonde
 }
 
 int main() {
+    ::setenv("VIBE_MAP_RAM_MB", "128", 1);   // ★ beta98-2 the row ceilings follow the box's RAM: run as the smallest box (the old caps)
     std::printf("1. the bands\n");
     {
         for (const auto& b : bands()) {
@@ -104,7 +105,7 @@ int main() {
         Tracker t;
         Frame f; f.statusOk = true; f.posOk = true; f.lat = 50; f.lon = 0; f.alt = 100; f.vE = f.vN = 0; f.vU = 5;
         for (int i = 0; i < 100; ++i) { char b[9]; std::snprintf(b, sizeof b, "S%07d", i); f.serial = b; t.add(f, 1000 + i); }
-        CHECK(t.size() == Tracker::kMaxRows, "%zu rows (64 at most)", t.size());
+        CHECK(t.size() == Tracker::maxRows(), "%zu rows (64 at most)", t.size());
         const std::string j = t.json(1100);
         CHECK(!has(j, "S0000000") && has(j, "S0000099"), "the oldest went");
         Tracker u;

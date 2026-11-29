@@ -18,9 +18,10 @@
 // ★★ STRICT POSITIONS (navtex::positions, the resolver's own parser): degrees, minutes (two digits), optional decimals, a
 //    hemisphere letter, a clean gap. "39-56.45NK000-00.90E", "39-53:54N 000-0.(1E", "39-5.89N 200-00.02E" are refused —
 //    a false position is worse than none (test-navtex-warn).
-// ★ Bounded: a request answers the newest kMaxMarkers warnings ("showing the newest 1,000 of N"), groups ≤ kMaxGroups.
+// ★ Bounded: a request answers the newest maxMarkers() warnings (the box's RAM share) ("showing the newest 1,000 of N"), groups ≤ kMaxGroups.
 #pragma once
 #include "vibe_navtex_map.h"
+#include "vibe_map_ceiling.h"
 #include "vibe_navtex_met.h"   // ★ the met labels: a forecast's areas are parsed once, beside its index line
 
 #include <algorithm>
@@ -42,7 +43,9 @@
 namespace vibe {
 namespace navwarn {
 
-static constexpr size_t kMaxMarkers = 1000;
+/** ★★ beta98-2 the warnings answered: the box's RAM share at ≈ 2 KB a warning (its group and JSON), never fewer than the
+ *  old 1 000 — 4 096 at 1 GB, at most 8 000 (still "showing the newest N of M" past it). */
+inline size_t maxMarkers() { return vibe::mapceil::rows(2048, 1000, 8000); }
 static constexpr size_t kMaxGroups = 20000;
 static constexpr int64_t kExpireSec = 72 * 3600;
 static constexpr int64_t kReuseSec = 30 * 86400;
@@ -853,7 +856,7 @@ inline Query query(const std::string& idxPath, const std::unordered_set<uint64_t
     q.withPos = withPos.size();
     std::sort(withPos.begin(), withPos.end(), [&](size_t a, size_t b) { return gs[a].last > gs[b].last; });
     q.total = withPos.size();
-    for (size_t k = 0; k < withPos.size() && k < kMaxMarkers; ++k) q.shown.push_back(gs[withPos[k]]);
+    for (size_t k = 0; k < withPos.size() && k < maxMarkers(); ++k) q.shown.push_back(gs[withPos[k]]);
     return q;
 }
 /** ★ `placed`: the stations map's placement of each message (navmap::scan's Placed) — the card's station and decode

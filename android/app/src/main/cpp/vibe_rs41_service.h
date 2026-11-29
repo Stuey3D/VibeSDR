@@ -10,6 +10,7 @@
 //     says how many ("calibration 17 of 51"). Humidity and pressure are not decoded (RS41.md says why).
 #pragma once
 #include "vibe_rs41_rx.h"
+#include "vibe_map_ceiling.h"
 
 #include <algorithm>
 #include <atomic>
@@ -82,14 +83,17 @@ struct SondeRow {
 
 class Tracker {
 public:
-    static constexpr size_t kMaxRows = 64, kMaxTrack = 400;
+    static constexpr size_t kMaxTrack = 400;
+    /** ★★ beta98-2 (Stuart 11-29) sondes at once: the box's RAM share at ≈ 16 KB a sonde (a full kMaxTrack track), never
+     *  fewer than the old 64 — 128 at 256 MB, 512 at 1 GB, at most 1 024. */
+    static size_t maxRows() { return vibe::mapceil::rows(16384, 64, 1024); }
     void add(const Frame& f, double now) {
         std::lock_guard<std::mutex> lk(m_);
         ++frames_;
         SondeRow* r = nullptr;
         for (auto& x : rows_) if (x.serial == f.serial && !std::strcmp(x.kind, f.kind)) { r = &x; break; }
         if (!r) {
-            if (rows_.size() >= kMaxRows) {
+            if (rows_.size() >= maxRows()) {
                 auto old = std::min_element(rows_.begin(), rows_.end(), [](const SondeRow& a, const SondeRow& b) { return a.last < b.last; });
                 rows_.erase(old);
             }
