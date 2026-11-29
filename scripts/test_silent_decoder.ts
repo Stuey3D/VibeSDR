@@ -167,9 +167,15 @@ ok(/\{isLocal && externalMuteBanner\(muteCause\) && !dataSaverOff/.test(app) && 
 ok(/decoderHolds: silentMute\.mutedByDecoder,/.test(app) && /bandHolds: preBandMuteRef\.current !== null && !bandListenerSpokeRef\.current/.test(app),
   'app: the cause is the decoder\'s / Band\'s hold, ended by the listener\'s unmute');
 ok(/if \(!e\.muted && preBandMuteRef\.current !== null\) bandListenerSpokeRef\.current = true;/.test(app), 'app: an unmute during Band ends Band\'s hold');
-ok(/decoderStatus=\{withMuteNote\(decoderStatus, muteNote\)\}/.test(app) && /muteNote=\{satDec && activeDecoder === satDec \? muteNote : ''\}/.test(app),
-  'app: the decoder box and the SATELLITE box say "audio muted" in context');
-ok(/decWord, p\.muteNote\]\.filter\(Boolean\)/.test(read('src/components/SatellitePanel.tsx')), 'SATELLITE box: the note on its state line');
+ok(/muteNote=\{muteNote\} onUnmute=\{unmute\}/.test(app) && /muteNote=\{satDec && activeDecoder === satDec \? muteNote : ''\} onUnmute=\{unmute\}/.test(app),
+  'app: the decoder box and the SATELLITE box say "audio muted" in context, and it unmutes with the old banner\'s action');
+// ★ the in-app unmute is not lost: the note is the key (unmute → native setMuted(false) → VibeMuted → listenerUnmuted ends the hold)
+ok(/const unmute = useCallback\(\(\) => \{\s+\(NativeModules\.VibePowerModule[\s\S]{0,80}?\?\.setMuted\?\.\(false\);/.test(app), 'app: unmute is the native unmute, so it is the listener\'s');
+const satP = read('src/components/SatellitePanel.tsx'), decP = read('src/components/DecoderPanel.tsx');
+ok(/<Text style=\{s\.muteTap\} onPress=\{p\.onUnmute\} accessibilityRole="button"/.test(satP) && /\{stateLine\}\{muteTail\}<\/Text>/.test(satP)
+   && /tap to unmute/.test(satP), 'SATELLITE box: "audio muted · tap to unmute" inline on its state line, a key');
+ok(/<Text style=\{dp\.muteTap\} onPress=\{onUnmute\} accessibilityRole="button"/.test(decP) && /\$\{muteNote\} · tap to unmute/.test(decP),
+  'decoder box: the same key inline after its status');
 const about = read('src/components/AboutOverlay.tsx');
 ok(/METEOR LRPT MUTES THE SPEAKER/.test(about) && /comes back exactly as it was/.test(about), 'About: the beta91 note');
 ok(!/\b(color|center|analyze|behavior)\b/i.test(read('src/services/silentDecoder.ts').replace(/^import.*$/gm, '')), 'UK English');

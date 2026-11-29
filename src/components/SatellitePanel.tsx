@@ -88,6 +88,8 @@ export interface SatellitePanelProps {
   decLine: string;
   /** ★ beta98-2 the app's own mute while this decoder runs ("audio muted") — said on the state line, never a banner */
   muteNote?: string;
+  /** ★ beta98-2 the note is the in-app unmute key (the old banner's action: the listener's unmute ends the hold) */
+  onUnmute?: () => void;
   /** APRS lines heard on a packet downlink, newest first */
   packets: string[];
   /** the receiver (server) position — null = no globe */
@@ -578,7 +580,11 @@ export default function SatellitePanel(p: SatellitePanelProps) {
   // the folded header still says the pick: "ISS · UP · 6:12 left"
   const selRow = sat ? rows.find((r) => r.sat.norad === sat.norad) : undefined;
   const headLine = minimised && sat ? (selRow ? `${sat.name} · ${satWhenText(selRow, now)}` : sat.name) : '';
-  const stateLine0 = [folSat ? orbFollowText(p.follow, folSat.name) : confirmed ? lockWord : '', decWord, p.muteNote].filter(Boolean).join(' · ');
+  const stateLine0 = [folSat ? orbFollowText(p.follow, folSat.name) : confirmed ? lockWord : '', decWord].filter(Boolean).join(' · ');
+  /* ★ beta98-2 the app's own mute, INLINE on the state line and tappable to unmute (the old banner's key, in context) */
+  const muteTail = p.muteNote ? (
+    <Text style={s.muteTap} onPress={p.onUnmute} accessibilityRole="button" accessibilityLabel="Audio muted. Tap to unmute">
+      {`${stateLine0 ? ' · ' : ''}${p.muteNote} · tap to unmute`}</Text>) : null;
   const stateLine = sw ? `VFO A · ${stateLine0 || tx?.label || ''}` : stateLine0;
   // ★ beta91 "In range for 4:12 · heading south" — from the pick's track (time order), only where certain
   const countdown = satCountdownText(sat, now, confirmed ? p.orbit : null);
@@ -653,11 +659,11 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                   {/* ★ beta91 which frequency is which: the big one is the downlink; the uplink (where to call) under it */}
                   {!!satUplinkText(tx) && <Text style={s.detail}>{`${satUplinkText(tx)} · the frequency above is the downlink`}</Text>}
                   <Text style={s.txt}>{countdown}</Text>
-                  {!!stateLine && (sw
+                  {(!!stateLine || !!muteTail) && (sw
                     ? <Pressable onPress={() => setView('A')} accessibilityRole="button" accessibilityState={{ selected: shown === 'A' }}
                                  accessibilityLabel={`${stateLine}. Show VFO A's decoder in the box`} style={[s.ln, shown === 'A' && s.lnOn]}>
-                        <Text style={[s.detail, s.lnTxt, shown === 'A' && s.lnTxtOn, s.state2]} numberOfLines={2}>{stateLine}</Text></Pressable>
-                    : <Text style={[s.detail, s.state2]} numberOfLines={2}>{stateLine}</Text>)}
+                        <Text style={[s.detail, s.lnTxt, shown === 'A' && s.lnTxtOn, s.state2]} numberOfLines={2}>{stateLine}{muteTail}</Text></Pressable>
+                    : <Text style={[s.detail, s.state2]} numberOfLines={2}>{stateLine}{muteTail}</Text>)}
                   {/* ★★★ beta92 B's line (tappable only while the switch exists) and the OPEN IN VFO B key(s) */}
                   {!!vb && (sw
                     ? <Pressable onPress={() => setView('B')} accessibilityRole="button" accessibilityState={{ selected: shown === 'B' }}
@@ -1079,6 +1085,7 @@ const makeStyles = (T: DecoderTokens) => StyleSheet.create({
   globeSide: { flexShrink: 0 },                         // ★★ beta96 beside the words: its own width, never over them
   globeUnder:{ alignSelf: 'center' },                   // ★★ beta96 too narrow for both: under the words
   mono:    { fontFamily: F, fontSize: 11, lineHeight: 15, color: T.value },
+  muteTap: { textDecorationLine: 'underline' },   // ★ beta98-2 the "audio muted · tap to unmute" key, inline
   state2:  { minHeight: 2 * 15 },   // ★★★ beta98 the decoder's line: always two lines high, never more (numberOfLines 2)
   sumRow:  { paddingHorizontal: 10, paddingVertical: 8, minHeight: 36, justifyContent: 'center' },
   // ★★ beta94 SHOW — the drop-down above the rows

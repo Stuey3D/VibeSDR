@@ -117,6 +117,10 @@ export interface DecoderPanelProps {
   onClear?:      () => void;
   /** ★ A line with one action key above the text (TRANSCRIBE: "this station is believed to be Mandarin … DOWNLOAD"). */
   notice?:       { text: string; action?: string; onAction?: () => void } | null;
+  /** ★ beta98-2 the app's own mute ("audio muted" — a silent decoder, PAGE, Band): inline after the status, tap = unmute
+   *  (the old banner's action; the listener's unmute ends the hold — services/silentDecoder.ts). Never a banner. */
+  muteNote?:     string;
+  onUnmute?:     () => void;
   /** ★ NAVTEX: the stream cut into messages (utils/navtex), fed by SDRScreen as text arrives. */
   navtex?:       NavtexAssembler | null;
   /** ★ V12 2026-11-01: MAP — the NAVTEX stations this server has received (its gallery). Null = no key (no map, or a
@@ -410,7 +414,7 @@ const FONT = DECODER_FONT;
 // ── Component ──────────────────────────────────────────────────────────────────
 
 export default function DecoderPanel({
-  activeDecoder, decoderText, aircraft, decoderStatus, decoding, notice,
+  activeDecoder, decoderText, aircraft, decoderStatus, decoding, notice, muteNote, onUnmute,
   bottomOffset, onClear, onClose, navtex, onNavtexMap,
   imageRef, onImageStatus,
   morseQuality = 'all', onMorseQuality,
@@ -1803,6 +1807,9 @@ export default function DecoderPanel({
               // ★ NAVTEX says where it is in the broadcast; a refusal or an error still speaks for itself.
               : isNavtex && !/^(error|not started)/.test(decoderStatus) ? (nvReceiving ? 'receiving' : 'standing by')
               : decoderStatus}
+            {!!muteNote && (
+              <Text style={dp.muteTap} onPress={onUnmute} accessibilityRole="button" accessibilityLabel="Audio muted. Tap to unmute">
+                {` · ${muteNote} · tap to unmute`}</Text>)}
           </Text>
 
           {/* ── The scrolling control run ─────────────────────────────────────────────────
@@ -2283,6 +2290,7 @@ const makeDp = (T: DecoderTokens) => StyleSheet.create({
   // The status in the HEADER sits on the metal under OFF on silver / black: engraved (§10.2).
   hdrStatus:  { color: T.hdrMuted, fontFamily: FONT, ...engraveStyle(T) },
   statusGrow: { flex: 1 },
+  muteTap:    { textDecorationLine: 'underline' },   // ★ beta98-2 "audio muted · tap to unmute", inline after the status
   // Spots table
   // The cells now live in the inner `spotLine`, so the row box itself must NOT be a row — a nested
   // row would shrink to its content and the right-hand cells would lose their alignment.

@@ -201,7 +201,7 @@ import { shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent, shipToggles
          type ShipLayers, type ShipLayerId, type ShipFocus, type StoredShips, type DscPin } from '../services/shippingMap';
 import type { PagingMode } from '../services/paging';   // ★ V12 PAGING (Android local hardware only)
 import { PAGING_LAW_NOTICE, pagingRecSilent } from '../services/paging';   // ★ V12 PAGE: the law, REC silent
-import { SilentMute, isSilentDecoder, externalMuteBanner, appMuteNote, withMuteNote } from '../services/silentDecoder';   // ★★ APRS + METEOR LRPT mute (one rule, web and app)
+import { SilentMute, isSilentDecoder, externalMuteBanner, appMuteNote } from '../services/silentDecoder';   // ★★ APRS + METEOR LRPT mute (one rule, web and app)
 import { SharedFollower, roomSettingsOf, type SharedAction, type SharedDecoder } from '../services/sharedDecoders';   // ★★★ the room's decoder (2026-11-24)
 import { sessionChoice, setSessionChoice } from '../services/decoderSession';   // ★★★ AUTO first; manual for the session only
 import { fullModeName } from '../services/autoModes';   // ★★★ AUTO's fallback rows (RTTY's pattern)
@@ -17188,7 +17188,8 @@ export default function SDRScreen({ route, navigation }: Props) {
           /* ★ VibeServer ADS-B has its own screen (the map + live list); the shared `aircraft` must not also turn a running
            *  client decoder's box into a second copy of the table. OWRX's ADS-B (adsbOn never set) is unchanged. */
           aircraft={adsbOn || adsbViewOpen ? undefined : aircraft}
-          decoderStatus={withMuteNote(decoderStatus, muteNote)}   // ★ beta98-2 the app's own mute, said in context
+          decoderStatus={decoderStatus}
+          muteNote={muteNote} onUnmute={unmute}   // ★ beta98-2 the app's own mute, said in context — tap = the old banner's unmute
           decoding={activeDecoder === 'scanner' ? (scanner.ctl.state === 'STOPPED' || scanner.ctl.state === 'HOLD') : decoding}
           // Sit ABOVE the VTS bar (which shows the live station) rather than covering it —
           // both visible, VTS between the box and the controls. Lift by the measured VTS height.
@@ -18137,7 +18138,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           watch={satWatch ? { single: satSingle, hybrid: satHybrid, onGallery: () => { markInteract(); setGalleryOpen(true); } } : null}
           picture={satPicture} pictureDone={satPictureDone}
           decLine={satDec && activeDecoder === satDec ? satDecLineShown(decoderStatus) : ''}
-          muteNote={satDec && activeDecoder === satDec ? muteNote : ''}   /* ★ beta98-2 ORBCOMM / LRPT / APRS: "audio muted" here, not a banner */
+          muteNote={satDec && activeDecoder === satDec ? muteNote : ''} onUnmute={unmute}   /* ★ beta98-2 ORBCOMM / LRPT / APRS: "audio muted" here, not a banner */
           packets={satDec === 'aprs' ? aprsLog.map((x) => x.line) : []}
           rxPos={serverPos ?? recvLoc ?? null}
           rxName={instanceName ?? ''}
