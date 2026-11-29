@@ -128,9 +128,37 @@ async function mapglRev() {
   return h.digest('hex').slice(0, 10);
 }
 
+/**
+ * ★★★ b100 PAGE DIET — BIG DATA TABLES ON FIRST USE (Stuart 11-29: "an audit of the actual web page for vibeserver so that it
+ *     hasnt gotten too big and bloated again … so that poor internet connections and low end devices can handle it").
+ *     A shared module (src/) that the app bundles whole imports its generated table statically; for the WEB build that one
+ *     import is answered by a stand-in under web/client/src/lazy/ whose `let` exports start empty and are filled by its own
+ *     import() of the real table — which esbuild then makes a chunk of its own, fetched only when the feature opens.
+ *  ★ The stand-in's OWN import() of the real file is the one import not redirected (it is how the real table is reached).
+ *  ★ Every consumer must treat an empty table as "not here yet" (see each stand-in's header for who re-draws when it lands).
+ */
+const LAZY_DATA = {
+  'src/utils/seaAreas.generated.ts': 'web/client/src/lazy/seaAreasData.ts',   // 144 KB gz — only the AIR & SEA map draws it
+};
+const lazyDataPlugin = {
+  name: 'vibe-lazy-data',
+  setup(b) {
+    const real = new Map(Object.entries(LAZY_DATA).map(([k, v]) => [path.join(root, k), path.join(root, v)]));
+    const stands = new Set(real.values());
+    b.onResolve({ filter: /\.generated(\.ts)?$/ }, (args) => {
+      if (stands.has(args.importer)) return undefined;   // the stand-in fetching the real table
+      let p = path.resolve(args.resolveDir, args.path);
+      if (!p.endsWith('.ts')) p += '.ts';
+      const to = real.get(p);
+      return to ? { path: to } : undefined;
+    });
+  },
+};
+
 async function bundle() {
   const leaflet = await leafletFiles();
   const res = await build({
+    plugins: [lazyDataPlugin],
     define: {
       __VS_MAPGL_REV__: JSON.stringify(await mapglRev()),
       __VS_LEAFLET__: JSON.stringify({ js: JS_DIR + leaflet.js.name, css: JS_DIR + leaflet.css.name,
