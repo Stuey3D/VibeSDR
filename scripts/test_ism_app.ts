@@ -236,7 +236,7 @@ eq('pressure cycles psi → kPa → bar → psi', [app.nextPressure('psi'), app.
      /<rect[^>]*fill="#ff9f43"/.test(web.ismMapIcon(wn.devices[0]).html) && /<circle cx="11" cy="11" r="9.5" fill="#ff9f43"/.test(web.ismMapIcon(wn.devices[1]).html)
      && /stroke-dasharray/.test(web.ismMapIcon(wn.devices[1]).html) && !/stroke-dasharray/.test(web.ismMapIcon(wn.devices[0]).html), true);
   eq('MeshCore orange, Meshtastic green', /#67ea94/.test(web.ismMapIcon(wn.devices[2]).html), true);
-  eq('fades with age: fresh 1, 11 h ~0.7, 24 h 0.35', [web.ismAgeOpacity(30), Math.round(web.ismAgeOpacity(40000) * 100) / 100, web.ismAgeOpacity(90000)], [1, 0.7, 0.35]);
+  eq('fades with age: fresh 1, 11 h ~0.7, 24 h 0.35, past 24 h 0.25 (kept 7 days)', [web.ismAgeOpacity(30), Math.round(web.ismAgeOpacity(40000) * 100) / 100, web.ismAgeOpacity(86400), web.ismAgeOpacity(90000), app.ismAgeOpacity(90000)], [1, 0.7, 0.35, 0.25, 0.25]);
   eq('a person is labelled approximate', [web.ismMapLabel(wn.devices[1]), app.ismMapLabel(an.devices[1])], ['Alice (approximate)', 'Alice (approximate)']);
   eq('NO MESSAGE ON THE MAP — web card', web.ismMapCard(wn.devices[0], rx).includes('SECRET-ON-THE-MAP'), false);
   eq('NO MESSAGE ON THE MAP — app card', app.ismMapCard(an.devices[0], rx).includes('SECRET-ON-THE-MAP'), false);
@@ -270,9 +270,9 @@ eq('pressure cycles psi → kPa → bar → psi', [app.nextPressure('psi'), app.
   eq('gallery status', web.ismGalStatus(gw.nodes, gw.rx), app.ismGalStatus(ga.nodes, ga.rx));
   eq('…words', /^3 nodes heard · 1 repeater · furthest via mesh: Benson 7\d km$/.test(web.ismGalStatus(gw.nodes, gw.rx)), true);   // ★★ beta96 Benson at 7 hops
   // ── the time filter ──
-  eq('ranges, both', [app.ISM_RANGES.map((r) => r.id), app.ISM_LIVE_RANGES.map((r) => r.id)], [web.ISM_RANGES.map((r) => r.id), ['1h', '24h']]);
+  eq('ranges, both', [app.ISM_RANGES.map((r) => r.id), app.ISM_LIVE_RANGES.map((r) => r.id)], [web.ISM_RANGES.map((r) => r.id), ['1h', '24h', '7d']]);
   eq('in range: 1 h keeps the fresh, 24 h the day', [web.ismInRange(wn.devices, '1h').map((d) => d.key), web.ismInRange(wn.devices, '24h').map((d) => d.key)], [['n1', 'n3'], ['n1', 'n2', 'n3']]);
-  eq('defaults: 24 h live, ALL in the gallery; a live map never takes 7 days', [web.ismRangeOf(null, true), web.ismRangeOf(null, false), web.ismRangeOf('7d', true), app.ismRangeOf('30d', false)], ['24h', 'all', '24h', '30d']);
+  eq('defaults: 7 days live (beta98-2, the receiver\'s keep), ALL in the gallery; a live map takes 7 days, never 30', [web.ismRangeOf(null, true), app.ismRangeOf(null, true), web.ismRangeOf(null, false), web.ismRangeOf('7d', true), web.ismRangeOf('30d', true), app.ismRangeOf('30d', false)], ['7d', '7d', 'all', '7d', '7d', '30d']);
   const day2 = '11:00:00 · 08:00:00 · 3× · background · MeshCore · repeater · Benson · 01020304 · 51.622300, -1.102800 · 6 · 7.0 · 869.618\n';
   const c2 = web.ismNodesParse('Each node, most recent first (…):\n' + day2, D - 86400, D + 86000).nodes;
   const mg = web.ismGalMerge([gw.nodes, c2], D + 86000);

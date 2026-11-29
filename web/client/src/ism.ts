@@ -103,7 +103,9 @@ export function ismSanitise(msg: any): IsmReport | null {
   const str = (v: any, n = 120) => (typeof v === 'string' ? v.slice(0, n) : undefined);
   const devices: IsmDevice[] = [];
   // ★ 800: the server keeps 300 sensors AND its own 500 meters (vibe_ism_service.h Tracker::kMaxMeters)
-  for (const d of Array.isArray(msg.devices) ? msg.devices.slice(0, 800) : []) {
+  // ★★★ beta98-2 was 800 — a SILENT cut once the server kept 7 days of mesh nodes: now the server's own most (sensors 300 +
+  //     meters 500 + the mesh table's RAM ceiling ≤ 20000), a backstop against a broken answer only
+  for (const d of Array.isArray(msg.devices) ? msg.devices.slice(0, 21000) : []) {
     if (!d || typeof d !== 'object' || typeof d.line !== 'string') continue;
     devices.push({
       key: str(d.key, 24) ?? '', kind: str(d.kind, 16) ?? 'sensor', make: str(d.make, 40) ?? '', model: str(d.model, 60) ?? '',
@@ -773,6 +775,7 @@ export const NODE_TYPE_WORD: Record<string, string> = { repeater: 'repeater', ro
 /** ★ How strongly a node is drawn by how long since it was heard: full for 15 min, then down to 0.35 at 24 h. */
 export function ismAgeOpacity(seen: number): number {
   if (!(seen > 900)) return 1;
+  if (seen > 86400) return 0.25;   // ★★★ beta98-2 not heard for 24 h (kept 7 days): plainly older
   return Math.max(0.35, 1 - 0.65 * Math.min(1, (seen - 900) / (86400 - 900)));
 }
 /** The glyph of each type, drawn on a 22-px disc (stroke = the dark ink). */
@@ -978,8 +981,10 @@ export const ISM_RANGES = [
   { id: '30d', label: '30 DAYS', words: 'Heard in the last 30 days', sec: 30 * 86400 },
   { id: 'all', label: 'ALL', words: 'Everything still in the gallery', sec: Infinity },
 ];
-export const ISM_LIVE_RANGES = ISM_RANGES.slice(0, 2);
-export const ISM_RANGE_HINT_LIVE = 'The receiver keeps 24 hours of nodes; the GALLERY keeps the days before.';
+/** ★★★ beta98-2 (Stuart 11-29: "map could do with a 7 day option"): the receiver keeps 7 days of mesh nodes — the live map
+ *  offers 1 H · 24 H · 7 DAYS, 7 DAYS by default; a node not heard for 24 h is drawn faded (ismAgeOpacity). */
+export const ISM_LIVE_RANGES = ISM_RANGES.slice(0, 3);
+export const ISM_RANGE_HINT_LIVE = 'The receiver keeps 7 days of nodes; one not heard for 24 hours is drawn faded. The GALLERY keeps the days before.';
 export const ISM_RANGE_HINT_GAL = 'ALL is every day still in the gallery — the oldest go when it is full.';
 /** The rows heard within the range (`seen` = seconds since last heard). */
 export function ismInRange<T extends { seen: number }>(rows: T[], range: string): T[] {
@@ -989,7 +994,7 @@ export function ismInRange<T extends { seen: number }>(rows: T[], range: string)
 /** A remembered choice, or the default (24 h live, ALL in the gallery). */
 export function ismRangeOf(saved: string | null | undefined, live: boolean): string {
   const ok = (live ? ISM_LIVE_RANGES : ISM_RANGES).some((r) => r.id === saved);
-  return ok ? (saved as string) : live ? '24h' : 'all';
+  return ok ? (saved as string) : live ? '7d' : 'all';   // ★★★ beta98-2 live: 7 days (the receiver's keep)
 }
 /** ★ Several day cards → one node per network + id (or name): first heard the earliest, last heard the latest (its
  *  position, name and radio side the latest), times heard summed, background / live merged. Bounded: 2000 nodes. */
