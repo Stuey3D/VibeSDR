@@ -162,3 +162,86 @@ Pictures (SYNTHETIC data, `vibeserver/tool-skyplot-fixtures.cpp`): `skyplot-web-
 AUTO, the heatmap PNG's pixels, reset), `scripts/test_skyplot_heat.ts` (cells parsed, the grid the server's, AUTO, pick → live
 track over the heatmap → LOS → heatmap only, overrides, paths), `scripts/shot-web-skyplot.mjs` (the real server + headless
 Edge, both modes).
+
+## ★★★ b100 — EVERY BIRD WE GET A READING OFF
+
+Stuart (11-29): "shouldnt the heatmap apply to all satellites we can get a reading off such as meteor etc?" · "funcube
+telemetry is another good metric for the heatmap" · on the pass list: "that through sky line reads weird. A simpler no
+reception history through this quadrant or something along those lines would be better".
+
+### One store, kind + band (decided)
+
+**One store for every source**, not one a kind: the same `skyplot.dat` (≤ 60,000 dots, 1.4 MB) and `skycells.dat`
+(≤ 25,000 records, 400 KB) whatever runs, one flock, one owner's reset, and every view filters in one pass. Separate stores
+would multiply the bound by the number of kinds on a 256 MB box for no gain — the views always want them filtered, never
+apart. Nothing grew: the new fields live in bits that were always zero.
+
+| field | where | before b100 |
+|---|---|---|
+| **kind** | dot byte 9 low nibble; cell byte 13 low 3 bits | ORBCOMM only |
+| **band** | dot byte 9 high nibble; cell minutes' top 3 bits (≤ 4,320 minutes needs 13) | 0 → read as VHF |
+| **fec** (FEC-corrected bytes) | dot byte 15 (NORAD fits 24 bits, alpha-5's 339,999 included) | 0 |
+
+Kinds: `orbcomm` 1 (packets), `meteor` 2 (LRPT good frames + picture lines), `aprs` 3 (AX.25 frames off a packet bird),
+`funcube` 4 (good telemetry frames + the RS bytes they needed), `cw` 5 (a beacon's Morse read), `carrier` 6 (the downlink or
+beacon over 3 dB with NOTHING decoded — the weakest evidence). 7 is spare. NOAA APT: there is no APT decoder in the server
+(NOAA-15/18/19 are retired), so there is no APT kind; one would get a kind of its own when a decoder exists.
+
+Bands: HF < 30 MHz, **VHF 30–300 MHz (137 and 145 MHz together — one aerial on most stations)**, UHF 300–1000 MHz, ≥ 1 GHz.
+
+### The Feeder (`vibe_skyplot.h`)
+
+What every satellite decoder but ORBCOMM's (which buckets its own, unchanged) calls, through `DecoderHost::skyNote_` with the
+locked bird's az/el from the satellite engine. One dot per bird per 5 s on the 5 s grid:
+
+- decoded anything → a dot of the decoder's kind, coloured by the best SNR among the DECODED readings; count = units, fec;
+- nothing decoded, the carrier ≥ 3 dB (the ORBCOMM watcher's floor) → a **CARRIER** dot;
+- nothing → grey of the decoder's kind; a packet bird's silence means nothing (users transmit when they like) → no dot.
+
+| decoder | reading | when |
+|---|---|---|
+| METEOR LRPT (`vibe_lrpt_run.h` `Opts::sky`) | SNR (Es/N0 → dB), good frames, picture lines in completed strips, sync | once a second |
+| FUNcube (`vibe_fctlm.h` `Out::sky`) — a telemetry pick, and the transponder finder's telemetry at ITS frequency | Costas SNR, good frames, RS bytes fixed | once a second |
+| Transponder finder beacon (`vibe_xpdr_run.h` `Opts::sky`) | the beacon row's SNR, new Morse text = decoded | once a second |
+| CW beacon skimmer (`vibe_cw_run.h` `Out::sky`, only AIMED on a lock) | the strongest signal's SNR, characters read | once a second |
+| AX.25 (`vibe_aprs_run.h` `Opts::sky`) | the frame's SNR (IQ path), FX.25/IL2P bytes fixed | each good frame |
+
+Guards: only a host with a station store (live or background — never the benchmark's or the decoder-only sidecar's, whose
+audio is not this server's aerial); only while the bird is above the horizon; only when the host's dial is within 250 kHz
+of the lock's downlink (the lock may be the room's — a hand-started APRS on 144.800 is not the ISS digipeater). Dots go to the
+store in batches (30 s / 64 dots / the decoder's stop); two listeners' decoders on one bird write one dot a bucket. Bounded:
+≤ 32 open buckets a host.
+
+### The views
+
+`skyplot.json?kind=all` = every source (an older server does not know `all` and answers ORBCOMM's, so a new client still
+works); `&band=hf|vhf|uhf|shf`; every answer carries `"sources":[{"kind","band","n","grey","last"}…]` (what the store holds
+for that radio in 30 days) and `"band"`; `&split=1` adds `"cellsByKind":{"meteor":{cells}…}`. Dots gain `band` and `fec` as
+their 9th and 10th fields.
+
+**The plot** (web SATELLITE box + gallery, app SatellitePanel + GalleryOverlay — `skyPlot.ts` `skySourceChips`): ALL by
+default (Meteor beside ORBCOMM). A row of kind keys (ALL · ORBCOMM · METEOR · FUNCUBE · AX.25 · CW BEACON · CARRIER) only when
+the store holds two or more kinds, and VHF / UHF keys only with two or more bands — only sources actually heard get a key
+(never a dead control); a choice the store no longer holds falls back to ALL. Under the colour key, one line per shown source
+says what its dots mean (`SKY_KIND_WHAT`), and the summary adds the dots by source with FUNcube's RS bytes a frame. Live
+ORBCOMM dots join only a plot that shows ORBCOMM. The server's PNG follows `?kind=&band=`. The gallery's SKY PLOT row now
+also stands on page 1 of METEOR and FUNCUBE.
+
+### The pass rating
+
+From **every source in the pass's band** (`satPreview.ts` `passHistoryBand` / `passHistoryQuery` / `passHistoryFrom`): a
+Meteor or 2 m pass from all VHF history (ORBCOMM, Meteor, FUNcube, AX.25, beacons), a 70 cm pass only from UHF. One read a
+band (`?kind=all&band=…&split=1&dots=0`), every 10 min. A decoded source's dots count in full; a carrier dot counts
+`PASS_CARRIER_WEIGHT` = 0.4 (heard, not usable — FUNcube frames, Meteor lines and ORBCOMM packets weigh above bare carrier
+SNR, Stuart 11-29). The line under it: "from this station's VHF reception history: ORBCOMM 12,300 · METEOR 420 dots, 30 days"
+(+ "a carrier alone counts 0.4 of a decode" when carriers are in it).
+
+The words, one form for every grade: **"Good reception in this quadrant (S) · max 19°"**, "Marginal reception in this
+quadrant (E)", "Weak reception in this quadrant (NW)" ("Low pass, weak reception …" under 15°), **"No reception history in
+this quadrant (NW) · max 10°"**, "Mixed: good to the S, no history to the NW · max 30°", and with no history at all "No
+reception history yet: geometry only".
+
+Tests: `test-skyplot-sources` (records old and new, the Feeder, views, JSON, reset, a day of every source inside the bounds),
+`test-lrpt-host` (a synthetic Meteor pass through the host → decoded Meteor dots at the bird's az/el; noise → grey only),
+`test-fctlm` §4 (the sky second's good frames = the decoder's), `scripts/test_sat_preview.ts` (band history, carrier weight,
+an older server, the words), `scripts/test_skyplot_heat.ts` (kinds/bands/FEC read, chips, legend, queries).

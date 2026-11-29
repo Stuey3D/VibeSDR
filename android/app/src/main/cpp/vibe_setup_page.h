@@ -2819,11 +2819,11 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <p class="why hide" id="spMapKeepNote" style="border-left:3px solid var(--amber);padding-left:8px"></p>
         <p class="why hide" id="spLockedNote" style="border-left:3px solid var(--amber);padding-left:8px">This radio's range
           is locked, so passes are not followed on it in this version (a pass has to move the radio).</p>
-        <!-- ★★★ beta94 the owner's reset of this radio's ORBCOMM sky plot (POST /vibeserver/admin/skyplot-reset, answered by
+        <!-- ★★★ beta94 the owner's reset of this radio's sky plot (★★★ b100 every source, not only ORBCOMM) (POST /vibeserver/admin/skyplot-reset, answered by
              the radio): a new aerial, or a plot started on the wrong one. Every other radio's plot stays. -->
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
           <button type="button" class="btn" id="spSkyReset">Clear this radio's sky plot</button>
-          <span class="why" id="spSkyResetNote" style="margin:0">For a new aerial: the ORBCOMM dots and the heatmap start again.</span></div>
+          <span class="why" id="spSkyResetNote" style="margin:0">For a new aerial: every satellite's dots (ORBCOMM, Meteor, FUNcube, beacons) and the heatmap start again.</span></div>
       </div>
       <!-- ★★★ V12 THE IDLE DX SCANNER (Stuart's brief, 2026-11-04 — docs/v12/DX-SCANNER.md). Beside Background Decoding:
            the same question, what this radio does when nobody is listening. Default OFF per radio. Its options sit UNDER
@@ -4649,7 +4649,7 @@ async function afcButton(qs) {
 }
 /* ★★★ beta94 the sky plot's reset — this radio only, after a confirm (it cannot be undone) */
 if ($("spSkyReset")) $("spSkyReset").addEventListener("click", async () => {
-  if (!confirm("Clear this radio's sky plot? Every ORBCOMM dot and the heatmap built from them go; other radios keep theirs.")) return;
+  if (!confirm("Clear this radio's sky plot? Every dot (ORBCOMM, Meteor, FUNcube, beacons and carriers) and the heatmap built from them go; other radios keep theirs.")) return;
   const note = $("spSkyResetNote");
   try {
     const r = await fetch(`${HW_PREFIX}/vibeserver/admin/skyplot-reset?${await authQuery()}`, {method: "POST", cache: "no-store"});

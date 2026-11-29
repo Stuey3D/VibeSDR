@@ -677,6 +677,10 @@ public:
          *  nothing is copied), and where a frame goes. Both optional. */
         std::function<int()> constellationPoints;
         std::function<void(const uint8_t*, size_t)> constellation;
+        /** ★★★ b100 THE SKY PLOT (vibe_skyplot.h Feeder, Stuart 11-29: "funcube telemetry is another good metric for the
+         *  heatmap"): once a second — the SNR (the Costas I/Q ratio, dB), the good frames since the last call and the RS
+         *  bytes they needed fixed. Optional. */
+        std::function<void(double snrDb, unsigned goodFrames, unsigned fecFixed)> sky;
     };
     Run(const Run&) = delete;              // ★ beta98 the receiver points at this run's ring
     Run& operator=(const Run&) = delete;
@@ -754,7 +758,14 @@ private:
         //   first frame, so without good() > 0 a fresh run thought itself locked for its first 10 s and never found a
         //   signal more than the Costas loop's ~60 Hz off (the benchmark row decoded 0; 20 ms blocks lost frames).
         rx_.setLocked(fr_.good() > 0 && fr_.sinceGood() < 12000);
-        if ((double)(rx_.samples() - lastStatus_) >= prevRate_) { lastStatus_ = rx_.samples(); follow(); status(); healthSecond(); }
+        if ((double)(rx_.samples() - lastStatus_) >= prevRate_) {
+            lastStatus_ = rx_.samples(); follow(); status(); healthSecond();
+            if (o_.sky) {   // ★★★ b100
+                const uint64_t g = fr_.good();
+                o_.sky(rx_.snrDb(), unsigned(g >= skyGood_ ? g - skyGood_ : 0), skyFec_);
+                skyGood_ = g; skyFec_ = 0;
+            }
+        }
         constTick();
     }
     /* ── ★★ beta98 THE CONSTELLATION VIEW (vibe_constellation.h) ─────────────────────────────────────────────────── */
@@ -820,7 +831,9 @@ private:
             o_.log(b);
         }
     }
+    uint64_t skyGood_ = 0; unsigned skyFec_ = 0;   // ★★★ b100 the sky plot's second
     void frame(const uint8_t* d, int fixed, int form) {
+        if (fixed > 0) skyFec_ += unsigned(fixed);
         std::string sat = o_.satName ? o_.satName() : std::string();
         if (sat.empty()) sat = "AO-73";
         const Decoded p = parse(d, sat);   // ★ beta94 the pick's name picks the layout of an extended id not yet known

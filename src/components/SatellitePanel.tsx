@@ -40,7 +40,7 @@ import { tlmLivePass, tlmLoadPasses, type TlmPass } from '../utils/tlmCharts';
 import { scrollLane } from '../constants/popupTokens';
 import SkyPlotView from './SkyPlotView';   // ★★ 2026-11-24 the ORBCOMM sky plot
 import SatPassPreview, { PassPlayGlyph } from './SatPassPreview';   // ★★★ beta97 PASS PREVIEW
-import { passHistoryKinds, passLiveNow, passPreviewPress, passPreviewRow, passKey, passTrackFrom, passVerdict, previewId, skyHistory,
+import { passHistoryBand, passHistoryFrom, passHistoryQuery, passLiveNow, passPreviewPress, passPreviewRow, passKey, passTrackFrom, passVerdict, previewId,
          PASS_GRADE_CSS, PASS_LIVE_NOW, PASS_PREVIEW_HINT, PASS_PREVIEW_STOP, PASS_START_DELAY_MS, PASS_VERDICT_ROWS, type PassPreviewRow, type PassTrack, type SkyHistory } from '../services/satPreview';
 import { addKeyListener } from '../utils/hardwareKeys';
 import { SnrChip } from './SnrChip';   // ★ beta96 the colour-coded SNR per packet
@@ -49,7 +49,8 @@ import { ORB_CARRIER_CHOICES, ORB_CAVEAT, orbCarriersLabel, orbCountsText, orbFo
 import { ORB_NO_TUNE, ORB_GUESS_COLOUR, orbRowGuess, type OrbLabelPlan } from '../utils/orbcommView';
 // ★★★ beta94 THE TRANSPONDER FINDER — one set of words and rules with the web page (services/xpdr.ts)
 import { xpdrAgo, xpdrFaded, xpdrFollowText, xpdrFreqText, xpdrHeardText, xpdrHint, xpdrListenable, xpdrListenLabel, xpdrRowsSorted, xpdrSkimLine, xpdrWhat, XPDR_SKIM_TITLE, type XpdrRow, type XpdrStatus } from '../services/xpdr';
-import { parseSkyPlotJson, skyCellsAddDots, skyPlotMerge, skyPlotQuery, skySummaryFor, SKY_PLOT_WHAT, type SkyCells, type SkyDot, type SkyMode } from '../utils/skyPlot';
+import { parseSkyPlotJson, skyCellsAddDots, skyDotIn, skyPlotMerge, skyPlotQuery, skySelKind, skySelValid, skySourcesLine, skySummaryFor, SKY_PLOT_WHAT, SKY_SEL_ALL,
+         type SkyCells, type SkyDot, type SkyMode, type SkySel, type SkySource } from '../utils/skyPlot';
 import { SAT_SCHED_CANCEL_WHAT, SAT_SCHED_PRIO_WHAT, SAT_SCHED_SHARED_NOTE, satPassKey, satSchedKeyText, satSchedPrioText, satSchedRowText,
          type SatSchedEntry, type SatSchedSlot, type SatSessionKind } from '../services/satSchedule';
 import { SAT_SINGLE_ONLY, SAT_SINGLE_WHY, satHybridText, satSingleHead, satSingleLastText, satSinglePlanRows, satSingleSub,
@@ -455,24 +456,33 @@ export default function SatellitePanel(p: SatellitePanelProps) {
   // ★★★ beta94 the sky by position + the view (AUTO: the heatmap once there is enough, the live pass as a track on top)
   const [skyCells, setSkyCells] = useState<SkyCells | null>(null);
   const [skyMode, setSkyMode] = useState<SkyMode>('auto');
+  // ★★★ b100 every bird's history: what the store holds, and the plot's choice (ALL by default — Meteor beside ORBCOMM)
+  const [skySources, setSkySources] = useState<SkySource[]>([]);
+  const [skySel, setSkySel] = useState<SkySel>(SKY_SEL_ALL);
   const skyGet = p.skyGet;
   useEffect(() => {
     setSkyDots([]); setSkyNote(''); setSkyCells(null);
     if (!orbDec) return;
     if (!skyGet) { setSkyNote('This server has no sky plot to read'); return; }
     let live = true;
-    skyGet(skyPlotQuery('orbcomm', p.skyRadio ?? '')).then((txt) => {
+    skyGet(skyPlotQuery(skySelKind(skySel), p.skyRadio ?? '', 0, 0, false, 'auto', false, { band: skySel.band })).then((txt) => {
       if (!live) return;
       let d = null; try { d = txt ? parseSkyPlotJson(JSON.parse(txt)) : null; } catch { d = null; }
-      if (d) { setSkyDots((prev) => skyPlotMerge(d!.dots, prev)); setSkyCells(d.cells); } else setSkyNote('The stored sky plot could not be read — live dots only');
+      if (d) {
+        setSkyDots((prev) => skyPlotMerge(d!.dots, prev)); setSkyCells(d.cells); setSkySources(d.sources);
+        const v = skySelValid(skySel, d.sources);
+        if (d.sources.length && (v.kind !== skySel.kind || v.band !== skySel.band)) setSkySel(v);   // ★ a chip that went away → ALL
+      } else setSkyNote('The stored sky plot could not be read — live dots only');
     }).catch(() => { if (live) setSkyNote('The stored sky plot could not be read — live dots only'); });
     return () => { live = false; };
-  }, [orbDec, p.picked?.norad, p.picked?.tx, skyGet, p.skyRadio]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [orbDec, p.picked?.norad, p.picked?.tx, skyGet, p.skyRadio, skySel.kind, skySel.band]);   // eslint-disable-line react-hooks/exhaustive-deps
   const orbStatus = p.orbcomm?.status ?? null;
   useEffect(() => {
     if (!orbDec || !orbStatus?.dots.length) return;
-    setSkyDots((prev) => skyPlotMerge(prev, orbStatus.dots));
-    setSkyCells((c) => skyCellsAddDots(c, orbStatus.dots));   // ★★★ beta94 the live pass joins the heatmap as it is heard
+    const live = orbStatus.dots.filter((d) => skyDotIn(d, skySel));   // ★★★ b100 live ORBCOMM dots only on a plot that shows ORBCOMM
+    if (!live.length) return;
+    setSkyDots((prev) => skyPlotMerge(prev, live));
+    setSkyCells((c) => skyCellsAddDots(c, live));   // ★★★ beta94 the live pass joins the heatmap as it is heard
   }, [orbStatus]);   // eslint-disable-line react-hooks/exhaustive-deps
   const skyNow = Math.floor(now / 10) * 10;   // ★ the live pass judged to 10 s (the heatmap is not re-laid every second)
   const ground = tk.window?.bg ?? tk.solidBg ?? '#070605';
@@ -508,27 +518,23 @@ export default function SatellitePanel(p: SatellitePanelProps) {
   // the station's history: the sky plot's cells, read once per kind (again after 10 min) — ?dots=0, the cells only
   const histRef = useRef(new Map<string, { h: SkyHistory | null; at: number; busy: boolean }>());
   const [histV, setHistV] = useState(0);
-  const histFor = (decoder: string | undefined): { kind: string; h: SkyHistory | null; ready: boolean } => {
-    const kinds = passHistoryKinds(decoder);
-    let ready = true;
-    for (const k of kinds) {
-      const e = histRef.current.get(k);
-      if (!e || (!e.busy && Date.now() - e.at > 600_000)) {
-        if (!skyGet) histRef.current.set(k, { h: null, at: Date.now(), busy: false });
-        else {
-          histRef.current.set(k, { h: e?.h ?? null, at: Date.now(), busy: true });
-          skyGet(skyPlotQuery(k, p.skyRadio ?? '', 0, 0, false, 'auto', true)).then((txt) => {
-            let h: SkyHistory | null = null;
-            try { h = txt ? skyHistory(parseSkyPlotJson(JSON.parse(txt))?.cells) : null; } catch { h = null; }
-            histRef.current.set(k, { h, at: Date.now(), busy: false });
-          }, () => histRef.current.set(k, { h: null, at: Date.now(), busy: false })).then(() => setHistV((n) => n + 1));
-        }
+  // ★★★ b100 every source's cells in the pass's BAND (VHF: ORBCOMM + Meteor + FUNcube …; UHF its own) — one read a band
+  const histFor = (hz: number): { band: string; h: SkyHistory | null; ready: boolean } => {
+    const band = passHistoryBand(hz);
+    const e = histRef.current.get(band);
+    if (!e || (!e.busy && Date.now() - e.at > 600_000)) {
+      if (!skyGet) histRef.current.set(band, { h: null, at: Date.now(), busy: false });
+      else {
+        histRef.current.set(band, { h: e?.h ?? null, at: Date.now(), busy: true });
+        skyGet(passHistoryQuery(band, p.skyRadio ?? '')).then((txt) => {
+          let h: SkyHistory | null = null;
+          try { h = txt ? passHistoryFrom(parseSkyPlotJson(JSON.parse(txt)), band) : null; } catch { h = null; }
+          histRef.current.set(band, { h, at: Date.now(), busy: false });
+        }, () => histRef.current.set(band, { h: null, at: Date.now(), busy: false })).then(() => setHistV((n) => n + 1));
       }
-      if (histRef.current.get(k)?.busy) ready = false;
     }
-    for (const k of kinds) { const h = histRef.current.get(k)?.h; if (h && h.dots >= 30) return { kind: k, h, ready }; }
-    for (const k of kinds) { const h = histRef.current.get(k)?.h; if (h) return { kind: k, h, ready }; }
-    return { kind: kinds[kinds.length - 1], h: null, ready };
+    const x = histRef.current.get(band);
+    return { band, h: x?.h ?? null, ready: !!x && !x.busy };
   };
   void histV;
   const ptCache = useRef(new Map<string, { t: SatTrack; pt: PassTrack | null }>());
@@ -550,7 +556,7 @@ export default function SatellitePanel(p: SatellitePanelProps) {
     for (const r of pvRowsAll.slice(0, PASS_VERDICT_ROWS)) {
       const k = passKey(r.norad, r.aos);
       if (p.tracks?.has(k) || pvAsked.current.has(k)) continue;
-      pvAsked.current.add(k); histFor(r.decoder); p.onTrack(r.norad, r.aos, r.los);
+      pvAsked.current.add(k); histFor(r.hz); p.onTrack(r.norad, r.aos, r.los);
       return;
     }
   });
@@ -644,7 +650,7 @@ export default function SatellitePanel(p: SatellitePanelProps) {
           {!!pvNote && <Text style={[s.note, { color: tk.accent }]}>{pvNote}</Text>}
           {!!pvRow && !!p.rxPos && (
             <View onLayout={(e) => { pvY.current = e.nativeEvent.layout.y; }}>
-              <SatPassPreview row={pvRow} pt={ptFor(pvRow)} hist={histFor(pvRow.decoder)} rx={p.rxPos} rxName={p.rxName}
+              <SatPassPreview row={pvRow} pt={ptFor(pvRow)} hist={histFor(pvRow.hz)} rx={p.rxPos} rxName={p.rxName}
                               ink={tk.value} beam={tk.accent} ground={ground} startAt={pvStartAt} onStop={() => setPvRow(null)} />
             </View>
           )}
@@ -850,8 +856,9 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                     <View style={s.orbSky}>
                       <SkyPlotView dots={skyDots} ink={tk.value} muted={tk.muted} font={F} maxW={big ? 360 : 260} maxDraw={1500}
                                    cells={skyCells} mode={skyMode} onMode={setSkyMode} nowSec={skyNow} norad={p.picked?.norad ?? 0}
-                                   label="Sky plot: where this aerial hears the ORBCOMM satellites" />
-                      <Text style={[s.detailNp, s.center]}>{[skySummaryFor(skyMode, skyCells, skyDots, skyNow, false, p.picked?.norad ?? 0) || 'No dots yet — they appear as the birds are heard', skyNote].filter(Boolean).join(' · ')}</Text>
+                                   sources={skySources} sel={skySel} onSel={setSkySel}
+                                   label="Sky plot: where this aerial hears the satellites" />
+                      <Text style={[s.detailNp, s.center]}>{[skySummaryFor(skyMode, skyCells, skyDots, skyNow, false, p.picked?.norad ?? 0) || 'No dots yet — they appear as the birds are heard', skySourcesLine(skyDots), skyNote].filter(Boolean).join(' · ')}</Text>
                       {big && <Text style={[s.detailNp, s.center]}>{SKY_PLOT_WHAT}</Text>}
                     </View>
                   )}
@@ -968,7 +975,7 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                 const pr = greyed ? null : passPreviewRow(r, !!p.rxPos);
                 const pvOn = !!pr && pvId === previewId(pr);
                 const ptR = pr ? ptFor(pr) : undefined;
-                const hR = pr && ptR ? histFor(pr.decoder) : null;
+                const hR = pr && ptR ? histFor(pr.hz) : null;
                 const vd = ptR && hR?.ready ? passVerdict(ptR, hR.h) : null;
                 return (
                   <View key={`${r.sat.norad}.${r.i}.${r.pass?.aos ?? 0}`} style={s.rw}>

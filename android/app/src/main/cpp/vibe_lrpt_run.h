@@ -193,6 +193,9 @@ public:
          *  snapshots as JSON, at the pass's summary (and its summary line) — `picturesFollow`: the pass's pictures come next (they name it), else it
          *  is a pass that decoded no picture and the record stands alone. Null = not kept. */
         std::function<void(const std::string& json, const std::string& summary, bool picturesFollow)> passHealth;
+        /** ★★★ b100 THE SKY PLOT (vibe_skyplot.h Feeder): once a second — the SNR (dB over the floor), the good frames (RS
+         *  passed) and the picture lines decoded this second, and whether the sync is locked. Null = not fed. */
+        std::function<void(double snrDb, unsigned frames, unsigned lines, bool sync)> sky;
     };
     /** ★ The live preview's outline is recomputed at most this often while the picture grows. */
     static constexpr double kLiveGeoSec = 20.0;
@@ -362,7 +365,15 @@ private:
         if (st.rsOk >= sumOk_) { sum_.frames += st.rsOk - sumOk_; sumOk_ = st.rsOk; }
         if (st.rsFail >= sumBad_) { sum_.bad += st.rsFail - sumBad_; sumBad_ = st.rsFail; }
         healthSecond(st.rsOk >= okBefore ? unsigned(st.rsOk - okBefore) : 0u);
+        if (o_.sky) {   // ★★★ b100 the sky plot's second: lines = strips completed since the last second that carry picture
+            int s0, s1; rx_->stripRange(s0, s1);
+            if (skyStrip_ < s0 || skyStrip_ > s1) skyStrip_ = s0;
+            unsigned lines = 0;
+            for (; skyStrip_ < s1 - 1; skyStrip_++) if (stripDecoded(skyStrip_)) lines += 8;   // ★ the newest strip is still filling
+            o_.sky(snrDb_, st.rsOk >= okBefore ? unsigned(st.rsOk - okBefore) : 0u, lines, rx_->syncLocked());
+        }
     }
+    int skyStrip_ = 0;
     /* ── ★★ beta98 THE CONSTELLATION VIEW + THE PASS RECORD (vibe_constellation.h, docs/v12/CONSTELLATION.md) ───────── */
     vibe::constel::Emitter em_;
     vibe::constel::PassRecord rec_;

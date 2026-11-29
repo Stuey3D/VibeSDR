@@ -380,6 +380,8 @@ flags_for() {
     test-orbcomm-sky)      echo "-O2" ;;
     # ★★★ beta94 the sky plot by POSITION (vibe_skyplot.h cells): grid, aggregation, expiry, ≤ 400 KB, AUTO, the heatmap PNG, reset
     test-skyplot-cells)    echo "-O2" ;;
+    # ★★★ b100 the sky plot for EVERY bird: kind + band in the records, the Feeder (decoded / carrier / grey), views, bounds
+    test-skyplot-sources)  echo "-O2" ;;
     test-sat-pass-sched)   echo "-O2 -lpthread" ;;
     # ★★★ beta96 the landing map + keep-running modes (vibe_keep_run.h): migration, the rate gate, the shared 137 MHz capture
     test-keep-run)         echo "-O2 -lpthread" ;;

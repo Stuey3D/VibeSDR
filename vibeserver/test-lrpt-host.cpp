@@ -77,6 +77,10 @@ static void testHost() {
     env.tap = [tap](const std::string& ext, const std::string&) -> DecoderTapPtr { return ext == "lrpt" ? tap : nullptr; };
     std::atomic<int> dopplerAsked{0};
     env.satDopplerHz = [&dopplerAsked] { dopplerAsked++; return 0.0; };
+    // ★★★ b100 THE SKY PLOT FOR EVERY BIRD: a locked Meteor at az 120 / el 40 — its dots to this sink
+    std::mutex skyM; std::vector<vibe::skyplot::Dot> sky;
+    env.satSky = [](long long& n, double& az, double& el, double& hz) { n = 57166; az = 120; el = 40; hz = 137.9e6; return true; };
+    env.skySink = [&](const std::vector<vibe::skyplot::Dot>& v) { std::lock_guard<std::mutex> lk(skyM); sky.insert(sky.end(), v.begin(), v.end()); };
     {
         DecoderHost h(env, "s1");
         h.addPeer(peer);
@@ -108,6 +112,14 @@ static void testHost() {
         std::printf("\n");
     }
     { std::lock_guard<std::mutex> lk(peer->m); CHECK(peer->completes == 1, "0x05 complete at the end: %d", peer->completes); }
+    {
+        std::lock_guard<std::mutex> lk(skyM);
+        unsigned decoded = 0, units = 0;
+        for (auto& d : sky) if (d.kind == vibe::skyplot::kMeteor && d.snr != vibe::skyplot::kNothing) { decoded++; units += d.count; }
+        CHECK(decoded >= 1 && units >= 10, "★★★ b100 the sky plot: Meteor dots with frames decoded (%u dots, %u frames/lines, %zu in all)", decoded, units, sky.size());
+        bool placed = !sky.empty(); for (auto& d : sky) placed = placed && std::fabs(d.azDeg - 120) < 0.2 && std::fabs(d.elDeg - 40) < 0.2 && d.norad == 57166 && d.band == vibe::skyplot::kVhf;
+        CHECK(placed, "…at the bird's az / el, its NORAD, VHF");
+    }
 }
 
 static void testPassEndAndGallery() {
@@ -162,6 +174,9 @@ static void testNoise() {
     DecoderHost::Env env;
     env.dialHz = [] { return 137.1e6; };
     env.tap = [tap](const std::string&, const std::string&) -> DecoderTapPtr { return tap; };
+    std::mutex skyM; std::vector<vibe::skyplot::Dot> sky;   // ★★★ b100 noise on a locked bird: grey, never a decoded dot
+    env.satSky = [](long long& n, double& az, double& el, double& hz) { n = 57167; az = 200; el = 20; hz = 137.1e6; return true; };
+    env.skySink = [&](const std::vector<vibe::skyplot::Dot>& v) { std::lock_guard<std::mutex> lk(skyM); sky.insert(sky.end(), v.begin(), v.end()); };
     {
         DecoderHost h(env, "s3"); h.addPeer(peer);
         CHECK(h.start("lrpt", kAttach) == DecoderHost::Start::Ok, "start");
@@ -173,6 +188,9 @@ static void testNoise() {
     }
     std::lock_guard<std::mutex> lk(peer->m), lk2(tap->m);
     CHECK(peer->starts == 0 && peer->rows == 0 && tap->names.empty(), "30 s of noise: %d starts, %d rows, %zu pictures", peer->starts, peer->rows, tap->names.size());
+    std::lock_guard<std::mutex> lk3(skyM);
+    bool grey = !sky.empty(); for (auto& d : sky) grey = grey && d.snr == vibe::skyplot::kNothing && d.kind == vibe::skyplot::kMeteor;
+    CHECK(grey, "★★★ b100 noise on a locked Meteor: grey dots only (%zu), never a decoded or CARRIER one", sky.size());
 }
 
 static void testReach() {

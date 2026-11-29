@@ -7,12 +7,12 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path, Text as SvgText } from 'react-native-svg';
-import { SKY_LEGEND, SKY_MODES, skySceneFor, type SkyCells, type SkyDot, type SkyMode } from '../utils/skyPlot';
+import { SKY_LEGEND, SKY_MODES, skyLegendSources, skySceneFor, skySourceChips, type SkyCells, type SkyDot, type SkyMode, type SkySel, type SkySource } from '../utils/skyPlot';
 
 /** The drawing's own units (viewBox); on screen it is the width it is given, capped at maxW. */
 const SIZE = 300;
 
-function SkyPlotViewInner({ dots, ink, muted, font, maxW = 320, label = 'Sky plot', maxDraw = 3000, cells = null, mode = 'auto', onMode, nowSec = 0, norad = 0 }: {
+function SkyPlotViewInner({ dots, ink, muted, font, maxW = 320, label = 'Sky plot', maxDraw = 3000, cells = null, mode = 'auto', onMode, nowSec = 0, norad = 0, sources, sel, onSel }: {
   dots: SkyDot[]; ink: string; muted: string; font?: string; maxW?: number; label?: string;
   /** the newest this many dots are drawn (each is a native view: the live box keeps it lower — 1 GB phones) */
   maxDraw?: number;
@@ -22,7 +22,16 @@ function SkyPlotViewInner({ dots, ink, muted, font, maxW = 320, label = 'Sky plo
   mode?: SkyMode; onMode?: (m: SkyMode) => void;
   /** the clock the live pass is judged by (a second's tick in the live box; 0 = nothing is live) and the picked bird */
   nowSec?: number; norad?: number;
+  /** ★★★ b100 every bird's history: what the store holds (the chips — only sources with data, none for one source) and the
+   *  choice; the parent re-reads the store on a change. Absent = no chips (an older server). */
+  sources?: SkySource[]; sel?: SkySel; onSel?: (s: SkySel) => void;
 }) {
+  const chips = useMemo(() => (sources && sel && onSel ? skySourceChips(sources) : null), [sources, sel, onSel]);
+  const legendSrc = useMemo(() => {
+    if (!sources || !sel) return [];
+    const l = skyLegendSources(sources, sel);
+    return l.length === 1 && l[0].kind === 'orbcomm' ? [] : l;
+  }, [sources, sel]);
   const scene = useMemo(() => skySceneFor(mode, cells, dots, nowSec, SIZE, maxDraw, norad), [dots, maxDraw, cells, mode, nowSec, norad]);
   const [w, setW] = useState(maxW);
   const fs = 11 * SIZE / Math.max(80, w);   // ★ labels sized on SCREEN, so they read at any width
@@ -56,6 +65,26 @@ function SkyPlotViewInner({ dots, ink, muted, font, maxW = 320, label = 'Sky plo
           ))}
         </View>
       )}
+      {!!chips && !!sel && !!onSel && chips.kinds.length > 0 && (
+        <View style={st.modes} accessibilityRole="radiogroup" accessibilityLabel="Which satellites the plot shows">
+          {chips.kinds.map((k) => (
+            <Pressable key={k.id} onPress={() => onSel({ ...sel, kind: k.id })} accessibilityRole="radio" accessibilityState={{ selected: sel.kind === k.id }}
+                       accessibilityLabel={`${k.label}, ${k.n} dots`} style={[st.mode, { borderColor: sel.kind === k.id ? ink : muted, opacity: sel.kind === k.id ? 1 : 0.7 }]}>
+              <Text style={[st.kt, { color: sel.kind === k.id ? ink : muted, fontFamily: font }]}>{k.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+      {!!chips && !!sel && !!onSel && chips.bands.length > 0 && (
+        <View style={st.modes} accessibilityRole="radiogroup" accessibilityLabel="Which band the plot shows">
+          {chips.bands.map((b) => (
+            <Pressable key={b.id || 'all'} onPress={() => onSel({ ...sel, band: b.id })} accessibilityRole="radio" accessibilityState={{ selected: sel.band === b.id }}
+                       style={[st.mode, { borderColor: sel.band === b.id ? ink : muted, opacity: sel.band === b.id ? 1 : 0.7 }]}>
+              <Text style={[st.kt, { color: sel.band === b.id ? ink : muted, fontFamily: font }]}>{b.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
       <View style={st.legend} accessibilityLabel="Colour key: SNR from 0 dB, blue, to 18 dB or more, yellow; grey means tracked but nothing decoded">
         {SKY_LEGEND.map((k) => (
           <View key={k.label} style={st.key}>
@@ -64,6 +93,9 @@ function SkyPlotViewInner({ dots, ink, muted, font, maxW = 320, label = 'Sky plo
           </View>
         ))}
       </View>
+      {legendSrc.map((x) => (
+        <Text key={x.kind} style={[st.kt, st.srcLine, { color: muted, fontFamily: font }]}>{`${x.text} · ${x.n.toLocaleString('en-GB')}`}</Text>
+      ))}
     </View>
   );
 }
@@ -76,6 +108,7 @@ const st = StyleSheet.create({
   key:    { flexDirection: 'row', alignItems: 'center', gap: 4 },
   sw:     { width: 9, height: 9, borderRadius: 5 },
   kt:     { fontSize: 10, lineHeight: 14 },
-  modes:  { flexDirection: 'row', justifyContent: 'center', gap: 6, marginTop: 4 },
+  modes:  { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6, marginTop: 4 },
   mode:   { borderWidth: 1, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2 },
+  srcLine: { textAlign: 'center' },
 });

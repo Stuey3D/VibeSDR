@@ -32,6 +32,23 @@
 //   · Built from the dot log the first time it is missing (a server updated to beta94 keeps what it had).
 //   · The dot log stays as it was and now feeds only the recent TRACKS view.
 //   · An owner's reset (resetRadio) clears one radio's dots and cells.
+//
+// ★★★ b100 EVERY BIRD WE GET A READING OFF (Stuart 11-29: "shouldnt the heatmap apply to all satellites we can get a
+//     reading off such as meteor etc?" · "funcube telemetry is another good metric for the heatmap"). docs/v12/SKY-PLOT.md
+//     §"b100". ONE store for every source — the same files, the same bounds — told apart by KIND (what was measured) and
+//     BAND (which aerial heard it):
+//   · kinds: orbcomm (packets), meteor (LRPT good frames + lines), aprs (AX.25 frames off a packet bird), funcube (good
+//     telemetry frames, FEC-corrected bytes), cw (a beacon's Morse decoded), carrier (a beacon or downlink carrier over the
+//     floor with NOTHING decoded — the weakest evidence, said so in the legend). 3 bits in the cell record: 7 is spare.
+//   · band (vibe::skyplot Band): HF / VHF (137 + 145 MHz — one aerial on most stations) / UHF (435) / ≥ 1 GHz. It lives in
+//     bits that were always zero — the top nibble of a dot's kind byte and the top 3 bits of a cell's minutes-into-bucket
+//     (≤ 4,320 needs 13) — so files from before read as band 0 = VHF (only ORBCOMM was ever written), and nothing grew.
+//   · a FUNcube dot also keeps the RS bytes its frames needed fixed (the top byte of the catalogue number — NORAD fits 24
+//     bits, alpha-5's 339,999 included).
+//   · Feeder (below): what every decoder but ORBCOMM's calls — one dot per bird per 5 s at its az/el: decoded → its kind,
+//     coloured by SNR; nothing decoded but the carrier over kCarrierFloorDb → a CARRIER dot; nothing → grey of its kind.
+//   · Why one store (not one a kind): one bound (1.4 MB + 400 KB) for the whole machine whatever runs, one flock, one reset,
+//     and the views filter by kind/band in one pass. Separate stores would multiply the bound by the kinds.
 #pragma once
 
 #include <algorithm>
@@ -42,6 +59,8 @@
 #include <cctype>
 #include <cstring>
 #include <ctime>
+#include <functional>
+#include <tuple>
 #include <map>
 #include <mutex>
 #include <set>
@@ -60,14 +79,28 @@
 namespace vibe {
 namespace skyplot {
 
-enum Kind : uint8_t { kOrbcomm = 1, kMeteor = 2, kAprs = 3, kFuncube = 4 };
+enum Kind : uint8_t { kOrbcomm = 1, kMeteor = 2, kAprs = 3, kFuncube = 4, kCw = 5, kCarrier = 6 };
+constexpr int kKinds = 6;
 inline const char* kindName(int k) {
-    switch (k) { case kOrbcomm: return "orbcomm"; case kMeteor: return "meteor"; case kAprs: return "aprs"; case kFuncube: return "funcube"; default: return "other"; }
+    switch (k) { case kOrbcomm: return "orbcomm"; case kMeteor: return "meteor"; case kAprs: return "aprs"; case kFuncube: return "funcube";
+                 case kCw: return "cw"; case kCarrier: return "carrier"; default: return "other"; }
 }
 inline int kindOf(const std::string& s) {
     if (s == "orbcomm") return kOrbcomm; if (s == "meteor") return kMeteor; if (s == "aprs") return kAprs; if (s == "funcube") return kFuncube;
+    if (s == "cw") return kCw; if (s == "carrier") return kCarrier;
     return 0;
 }
+/** ★★★ b100 a DECODED source (frames, lines, packets, Morse) — the pass rating weighs these above a bare carrier. */
+inline bool decodedKind(int k) { return k >= kOrbcomm && k <= kCw; }
+/** ★★★ b100 THE BAND — which aerial heard it (0 in a file from before = VHF: only ORBCOMM was ever written). */
+enum Band : uint8_t { kBandAny = 0, kHf = 1, kVhf = 2, kUhf = 3, kShf = 4 };
+inline int bandOfHz(double hz) { return !(hz > 0) ? kVhf : hz < 30e6 ? kHf : hz < 300e6 ? kVhf : hz < 1000e6 ? kUhf : kShf; }
+inline const char* bandName(int b) { switch (b) { case kHf: return "hf"; case kVhf: return "vhf"; case kUhf: return "uhf"; case kShf: return "shf"; default: return ""; } }
+inline int bandOf(const std::string& s) { return s == "hf" ? kHf : s == "vhf" ? kVhf : s == "uhf" ? kUhf : s == "shf" ? kShf : 0; }
+/** A stored band as read: 0 (before b100) → VHF. */
+inline int effBand(int b) { return b >= kHf && b <= kShf ? b : kVhf; }
+/** ★★★ b100 a carrier this far over the floor counts as HEARD with nothing decoded (the ORBCOMM watcher's own floor). */
+constexpr double kCarrierFloorDb = 3.0;
 constexpr int8_t kNothing = -128;          ///< "tracked, nothing decoded" (a grey dot)
 constexpr size_t kMaxDots = 60000, kKeepDots = 50000, kMaxOut = 20000;
 constexpr double kBucketSec = 5;           ///< the aggregation a decoder should use (one dot per bird per 5 s)
@@ -78,7 +111,9 @@ struct Dot {
     int8_t snr = kNothing;   ///< dB (−127 … 127), kNothing = none decoded
     uint8_t kind = 0;
     uint16_t count = 0;      ///< decodes in the bucket
-    uint32_t norad = 0;
+    uint32_t norad = 0;      ///< ≤ 24 bits on disk
+    uint8_t band = 0;        ///< ★★★ b100 Band (0 = before b100: VHF)
+    uint8_t fec = 0;         ///< ★★★ b100 FEC-corrected bytes in the bucket (FUNcube's RS; saturating)
     std::string radio;       ///< vibe_log_radio id ("" = unknown)
 };
 
@@ -90,13 +125,15 @@ inline void pack(const Dot& d, uint8_t* o) {
     p32(0, d.t);
     p16(4, uint16_t(std::lround(std::fmod(std::fmod(d.azDeg, 360.0) + 360.0, 360.0) * 10) % 3600));
     p16(6, uint16_t(int16_t(std::lround(std::max(-90.f, std::min(90.f, d.elDeg)) * 10))));
-    o[8] = uint8_t(d.snr); o[9] = d.kind; p16(10, d.count); p32(12, d.norad);
+    // ★★★ b100 kind in the low nibble, band the high; NORAD in 24 bits, the FEC count in the top byte (always 0 before)
+    o[8] = uint8_t(d.snr); o[9] = uint8_t((d.kind & 15) | (d.band & 15) << 4); p16(10, d.count); p32(12, (d.norad & 0xFFFFFFu) | uint32_t(d.fec) << 24);
     for (size_t i = 0; i < 8 && i < d.radio.size(); i++) o[16 + i] = uint8_t(d.radio[i]);
 }
 inline Dot unpack(const uint8_t* o) {
     auto g32 = [&](size_t at) { return uint32_t(o[at]) | uint32_t(o[at + 1]) << 8 | uint32_t(o[at + 2]) << 16 | uint32_t(o[at + 3]) << 24; };
     auto g16 = [&](size_t at) { return uint16_t(o[at] | o[at + 1] << 8); };
-    Dot d; d.t = g32(0); d.azDeg = g16(4) / 10.f; d.elDeg = int16_t(g16(6)) / 10.f; d.snr = int8_t(o[8]); d.kind = o[9]; d.count = g16(10); d.norad = g32(12);
+    Dot d; d.t = g32(0); d.azDeg = g16(4) / 10.f; d.elDeg = int16_t(g16(6)) / 10.f; d.snr = int8_t(o[8]); d.kind = o[9] & 15; d.band = o[9] >> 4; d.count = g16(10);
+    d.norad = g32(12) & 0xFFFFFFu; d.fec = o[15];
     for (size_t i = 0; i < 8 && o[16 + i]; i++) d.radio += char(o[16 + i]);
     if (!vibe::logradio::validId(d.radio)) d.radio.clear();
     return d;
@@ -226,7 +263,7 @@ public:
         if (n > kMaxDots) compact_(path);
         // ★★★ beta94 the cells: counted in RAM, written every kCellFlushSec (the first add builds the file if missing)
         const bool fresh = ::stat((dir_ + "/skycells.dat").c_str(), &st) != 0;
-        if (!fresh) for (auto& d : dots) cells::addDot(pending_[CellKey{ d.radio, d.kind, cells::bucketOf(d.t), uint16_t(cells::index(d.azDeg, d.elDeg)) }], d.snr, d.t);
+        if (!fresh) for (auto& d : dots) cells::addDot(pending_[keyOf_(d)], d.snr, d.t);
         const uint32_t now = nowUtc_();
         if (fresh || now - lastCellFlush_ >= kCellFlushSec || pending_.size() >= kPendingMax) flushCellsLocked_(now);
         return ok;
@@ -240,31 +277,41 @@ public:
     }
     /** ★★★ beta94 the cells of `kind` heard by `radio` ('' = every radio) in the last `days` (≤ the 30-day window), with
      *  what this process has not written yet. `heardSince` (optional): the newest dot's time among them. */
-    cells::Map readCells(int kind, const std::string& radio, int days = cells::kWindowDays) const {
+    cells::Map readCells(int kind, const std::string& radio, int days = cells::kWindowDays, int band = kBandAny) const {
         cells::Map m;
-        std::lock_guard<std::mutex> lk(m_);
-        if (dir_.empty()) return m;
-        const uint16_t first = cells::firstBucket(nowUtc_(), days > 0 ? days : cells::kWindowDays);
-        auto want = [&](const std::string& r, uint8_t k, uint16_t b) {
-            return (!kind || k == kind) && b >= first && (radio.empty() || r.empty() || r == radio);   // ★ untagged pass (the logs' rule)
-        };
-        {
-            FLock fl(dir_);
-            struct stat st{};
-            if (::stat((dir_ + "/skycells.dat").c_str(), &st) != 0) const_cast<Store*>(this)->flushCellsLocked_(nowUtc_());
-            CellFile cf; loadCells_(dir_ + "/skycells.dat", cf);
-            for (auto& r : cf.recs) if (want(r.first.radio, r.first.kind, r.first.bucket)) cells::merge(m[r.first.cell], r.second);
-        }
-        for (auto& kv : pending_) if (want(kv.first.radio, kv.first.kind, kv.first.bucket)) cells::merge(m[kv.first.cell], kv.second);
+        eachCell_(radio, days, [&](const CellKey& k, const cells::Agg& a) {
+            if ((!kind || k.kind == kind) && (!band || effBand(k.band) == band)) cells::merge(m[k.cell], a);
+        });
         return m;
+    }
+    /** ★★★ b100 the cells of every kind at once (kind → cells), `band` 0 = every band — the pass rating's one read. */
+    std::map<int, cells::Map> readCellsByKind(const std::string& radio, int days = cells::kWindowDays, int band = kBandAny) const {
+        std::map<int, cells::Map> m;
+        eachCell_(radio, days, [&](const CellKey& k, const cells::Agg& a) {
+            if (!band || effBand(k.band) == band) cells::merge(m[k.kind][k.cell], a);
+        });
+        return m;
+    }
+    /** ★★★ b100 WHAT THE STORE HOLDS for `radio` in the window, per kind and band: the plot's filter chips (only sources
+     *  with data are offered — never a dead chip) and the legend's counts. */
+    struct Source { int kind = 0, band = 0; uint64_t n = 0, grey = 0; uint32_t lastT = 0; };
+    std::vector<Source> sources(const std::string& radio, int days = cells::kWindowDays) const {
+        std::map<std::pair<int, int>, Source> m;
+        eachCell_(radio, days, [&](const CellKey& k, const cells::Agg& a) {
+            Source& s = m[{ k.kind, effBand(k.band) }];
+            s.kind = k.kind; s.band = effBand(k.band); s.n += a.n; s.grey += a.grey; s.lastT = std::max(s.lastT, a.lastT);
+        });
+        std::vector<Source> v;
+        for (auto& kv : m) if (kv.second.n + kv.second.grey) v.push_back(kv.second);
+        return v;
     }
     /** ★★★ beta94 THE OWNER'S RESET: `radio`'s dots and cells of `kind` gone (radio '' = every radio's). Returns the dots
      *  removed. Untagged dots stay unless every radio is reset. */
-    size_t resetRadio(const std::string& radio, int kind = kOrbcomm) {
+    size_t resetRadio(const std::string& radio, int kind = 0) {   // ★★★ b100 kind 0 = every source (the sky plot is every bird's now)
         std::lock_guard<std::mutex> lk(m_);
         if (dir_.empty()) return 0;
         FLock fl(dir_);
-        auto gone = [&](const std::string& r, int k) { return k == kind && (radio.empty() || r == radio); };
+        auto gone = [&](const std::string& r, int k) { return (!kind || k == kind) && (radio.empty() || r == radio); };
         const std::string path = dir_ + "/skyplot.dat";
         std::vector<Dot> v = load_(path), keep;
         for (auto& d : v) if (!gone(d.radio, d.kind)) keep.push_back(d);
@@ -296,7 +343,7 @@ public:
     /** ≤ 25,000 × 16 B = 400 KB; compacted to ≤ 23,000 — one radio's whole sky (2,292 cells) for all 10 buckets fits */
     static constexpr size_t kMaxCellRecs = 25000, kKeepCellRecs = 23000, kPendingMax = 3000;
     static constexpr uint32_t kCellFlushSec = 600;
-    struct Filter { int kind = 0; std::string radio; uint32_t since = 0; long long norad = 0; };
+    struct Filter { int kind = 0; std::string radio; uint32_t since = 0; long long norad = 0; int band = 0; };
     /** Newest first, at most `max`. `radios` (optional): how many dots each radio holds under the other filters. */
     std::vector<Dot> read(const Filter& fl, size_t max = kMaxOut, std::map<std::string, uint64_t>* radios = nullptr) const {
         std::vector<Dot> all;
@@ -312,6 +359,7 @@ public:
             if (fl.kind && d.kind != fl.kind) continue;
             if (fl.since && d.t < fl.since) continue;
             if (fl.norad && d.norad != uint32_t(fl.norad)) continue;
+            if (fl.band && effBand(d.band) != fl.band) continue;   // ★★★ b100
             if (radios) (*radios)[d.radio]++;
             if (!fl.radio.empty() && !d.radio.empty() && d.radio != fl.radio) continue;   // ★ untagged dots pass (the logs' rule)
             if (out.size() < max) out.push_back(d);
@@ -355,14 +403,33 @@ private:
     }
     // ── ★★★ beta94 the cell file ──
     struct CellKey {
-        std::string radio; uint8_t kind = 0; uint16_t bucket = 0; uint16_t cell = 0;
+        std::string radio; uint8_t kind = 0; uint16_t bucket = 0; uint16_t cell = 0; uint8_t band = 0;   ///< ★★★ b100 band
         bool operator<(const CellKey& o) const {
             if (bucket != o.bucket) return bucket < o.bucket;
             if (radio != o.radio) return radio < o.radio;
             if (kind != o.kind) return kind < o.kind;
+            if (band != o.band) return band < o.band;
             return cell < o.cell;
         }
     };
+    static CellKey keyOf_(const Dot& d) {
+        return CellKey{ d.radio, uint8_t(d.kind & 7), cells::bucketOf(d.t), uint16_t(cells::index(d.azDeg, d.elDeg)), uint8_t(effBand(d.band)) };
+    }
+    /** Every cell record of `radio` ('' = every radio) in the window — the file's and this process's unwritten ones. */
+    template <class F> void eachCell_(const std::string& radio, int days, F f) const {
+        std::lock_guard<std::mutex> lk(m_);
+        if (dir_.empty()) return;
+        const uint16_t first = cells::firstBucket(nowUtc_(), days > 0 ? days : cells::kWindowDays);
+        auto want = [&](const CellKey& k) { return k.bucket >= first && (radio.empty() || k.radio.empty() || k.radio == radio); };   // ★ untagged pass (the logs' rule)
+        {
+            FLock fl(dir_);
+            struct stat st{};
+            if (::stat((dir_ + "/skycells.dat").c_str(), &st) != 0) const_cast<Store*>(this)->flushCellsLocked_(nowUtc_());
+            CellFile cf; loadCells_(dir_ + "/skycells.dat", cf);
+            for (auto& r : cf.recs) if (want(r.first)) f(r.first, r.second);
+        }
+        for (auto& kv : pending_) if (want(kv.first)) f(kv.first, kv.second);
+    }
     struct CellFile { std::vector<std::string> radios; std::vector<std::pair<CellKey, cells::Agg>> recs; };
     uint32_t nowUtc_() const { return testNow_ ? testNow_ : uint32_t(std::time(nullptr)); }
     static void loadCells_(const std::string& path, CellFile& cf) {
@@ -383,7 +450,9 @@ private:
             const uint8_t slot = uint8_t(o[13] >> 3);
             k.radio = slot < cf.radios.size() ? cf.radios[slot] : std::string();
             cells::Agg a; a.n = g16(4); a.grey = g16(6); a.sum = int32_t(g32(8)); a.maxSnr = int8_t(o[12]);
-            a.lastT = uint32_t(k.bucket) * 86400u * uint32_t(cells::kBucketDays) + uint32_t(g16(14)) * 60u;   // ★ minutes into the bucket
+            // ★ minutes into the bucket (≤ 4,320: 13 bits); ★★★ b100 the band in the top 3 (always 0 before)
+            k.band = uint8_t(effBand(g16(14) >> 13));   // ★ 0 (before b100) read as VHF, so old and new records of a cell merge
+            a.lastT = uint32_t(k.bucket) * 86400u * uint32_t(cells::kBucketDays) + uint32_t(g16(14) & 0x1FFF) * 60u;
             cf.recs.push_back({ k, a });
         }
         std::fclose(f);
@@ -400,7 +469,7 @@ private:
         p32(8, uint32_t(int32_t(std::max<int64_t>(INT32_MIN, std::min<int64_t>(INT32_MAX, sum)))));
         o[12] = uint8_t(int8_t(std::max(-128, std::min(127, a.maxSnr)))); o[13] = uint8_t((k.kind & 7) | (slot & 15) << 3);
         const uint32_t b0 = uint32_t(k.bucket) * 86400u * uint32_t(cells::kBucketDays);
-        p16(14, uint16_t(std::min<uint32_t>(65535, a.lastT > b0 ? (a.lastT - b0) / 60u : 0)));   // ★ minutes into the bucket (a 3-day bucket: ≤ 4,320)
+        p16(14, uint16_t(std::min<uint32_t>(0x1FFF, a.lastT > b0 ? (a.lastT - b0) / 60u : 0) | uint32_t(k.band & 7) << 13));   // ★ minutes into the bucket (≤ 4,320) + ★★★ b100 the band
     }
     /** The whole file from `all`: expired buckets out, then the oldest until ≤ kKeepCellRecs; ≤ kMaxCellRadios radios
      *  (the least recently heard go first). */
@@ -444,7 +513,7 @@ private:
         if (::stat(path.c_str(), &st) != 0) {
             std::map<CellKey, cells::Agg> all;
             for (auto& d : load_(dir_ + "/skyplot.dat"))
-                cells::addDot(all[CellKey{ d.radio, d.kind, cells::bucketOf(d.t), uint16_t(cells::index(d.azDeg, d.elDeg)) }], d.snr, d.t);
+                cells::addDot(all[keyOf_(d)], d.snr, d.t);
             pending_.clear();
             writeCells_(path, all);
             return;
@@ -478,8 +547,123 @@ private:
 };
 inline Store& shared() { static Store s; return s; }
 
-/** The view's JSON: {"v":1,"kind":…,"dots":[[az10,el10,snr|null,t,kind,norad,count,radioIndex]…],"radioIds":[…],
- *  "radios":[{"id","name","n"}…],"count":N,"truncated":bool}. snr null = tracked, nothing decoded. */
+/** ★★★ b100 THE FEEDER — what every satellite decoder but ORBCOMM's (which buckets its own) calls, once a second or per
+ *  frame, with the bird's az/el from the satellite engine. One dot per bird per kBucketSec on the 5 s grid (ORBCOMM's):
+ *   · decoded anything in the bucket (units > 0) → a dot of the decoder's KIND, coloured by the best SNR among the decoded
+ *     readings; count = the units (frames / lines / packets / characters), fec = the bytes FEC put right;
+ *   · nothing decoded but the carrier ≥ kCarrierFloorDb at some reading → a CARRIER dot (its best SNR): the aerial heard
+ *     the bird, the decoder could not use it — weaker evidence, its own kind so the legend and the rating say so;
+ *   · nothing at all → GREY of the decoder's kind ("tracked, nothing decoded" — the blocked directions are the point),
+ *     unless the source's silence means nothing (a packet bird is quiet between its users' packets: greyWhenQuiet false).
+ *  Only while the bird is above the horizon. Bounded: ≤ kMaxBirds open buckets; dots go to the sink in batches (every
+ *  kBatchSec or kBatchMax dots, and at flushAll / destruction), so the store's file is not written every 5 s. Two
+ *  decoders in one process on the same bird (two listeners) write ONE dot a bucket (a process-wide recent-key set).
+ *  Thread: the caller's (a decoder thread — never the audio thread); its own mutex. */
+class Feeder {
+public:
+    using Sink = std::function<void(const std::vector<Dot>&)>;
+    struct Reading {
+        double t = 0;              ///< UTC seconds
+        uint32_t norad = 0;
+        double azDeg = 0, elDeg = -90;
+        double hz = 0;             ///< the downlink heard (→ the band)
+        uint8_t kind = 0;          ///< the decoder's kind (meteor, funcube, aprs, cw …)
+        double snrDb = NAN;        ///< the decoder's SNR now (NaN = not measured)
+        uint32_t units = 0;        ///< decoded since the last reading (frames, lines, packets, characters)
+        uint32_t fec = 0;          ///< FEC-corrected bytes since the last reading
+        bool greyWhenQuiet = true; ///< nothing heard in a bucket → a grey dot (false: no dot)
+    };
+    static constexpr size_t kMaxBirds = 32, kBatchMax = 64;
+    static constexpr double kBatchSec = 30;
+    explicit Feeder(Sink s = nullptr) : sink_(std::move(s)) {}
+    ~Feeder() { flushAll(); }
+    Feeder(const Feeder&) = delete;
+    Feeder& operator=(const Feeder&) = delete;
+    void note(const Reading& r) {
+        std::vector<Dot> out;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            if (!(r.t > 0) || !r.norad || !r.kind || !std::isfinite(r.elDeg) || !std::isfinite(r.azDeg)) return;
+            for (auto it = open_.begin(); it != open_.end();)   // ★ every bucket this reading's time has passed
+                if (r.t - it->second.t0 >= kBucketSec || r.t < it->second.t0 - 60) { close_(it->second); it = open_.erase(it); } else ++it;
+            if (r.elDeg >= 0) {
+                const auto key = std::make_pair(r.norad, r.kind);
+                auto it = open_.find(key);
+                if (it == open_.end()) {
+                    if (open_.size() >= kMaxBirds) { close_(open_.begin()->second); open_.erase(open_.begin()); }
+                    B b; b.t0 = std::floor(r.t / kBucketSec) * kBucketSec; b.norad = r.norad; b.kind = r.kind; b.grey = r.greyWhenQuiet;
+                    it = open_.emplace(key, b).first;
+                }
+                B& b = it->second;
+                b.az = r.azDeg; b.el = r.elDeg; b.band = uint8_t(bandOfHz(r.hz));
+                b.units += r.units; b.fec += r.fec;
+                if (std::isfinite(r.snrDb)) {
+                    if (r.units > 0) b.decSnr = std::isfinite(b.decSnr) ? std::max(b.decSnr, r.snrDb) : r.snrDb;
+                    b.carSnr = std::isfinite(b.carSnr) ? std::max(b.carSnr, r.snrDb) : r.snrDb;
+                }
+            }
+            if (!batch_.empty() && (batch_.size() >= kBatchMax || r.t - batchT0_ >= kBatchSec || r.t < batchT0_)) out.swap(batch_);
+        }
+        give_(out);
+    }
+    /** Every open bucket closed and every dot to the sink now (a decoder stopping, a pass's end, the tests). */
+    void flushAll() {
+        std::vector<Dot> out;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            for (auto& kv : open_) close_(kv.second);
+            open_.clear();
+            out.swap(batch_);
+        }
+        give_(out);
+    }
+    /** Dots handed to the sink so far (the tests, the admin line). */
+    uint64_t dotsOut() const { std::lock_guard<std::mutex> lk(m_); return given_; }
+private:
+    struct B { double t0 = 0; uint32_t norad = 0; uint8_t kind = 0, band = 0; bool grey = true; double az = 0, el = 0, decSnr = NAN, carSnr = NAN; uint32_t units = 0, fec = 0; };
+    static int8_t snr8_(double v) { return int8_t(std::max(-127L, std::min(127L, std::lround(v)))); }
+    /** m_ held */
+    void close_(const B& b) {
+        Dot d; d.t = uint32_t(b.t0); d.azDeg = float(b.az); d.elDeg = float(b.el); d.norad = b.norad; d.band = b.band;
+        if (b.units > 0) {
+            d.kind = b.kind; d.snr = std::isfinite(b.decSnr) ? snr8_(b.decSnr) : std::isfinite(b.carSnr) ? snr8_(b.carSnr) : int8_t(0);
+            if (d.snr == kNothing) d.snr = -127;
+            d.count = uint16_t(std::min<uint32_t>(65535, b.units)); d.fec = uint8_t(std::min<uint32_t>(255, b.fec));
+        } else if (std::isfinite(b.carSnr) && b.carSnr >= kCarrierFloorDb) {
+            d.kind = kCarrier; d.snr = snr8_(b.carSnr); d.count = 0;
+        } else if (b.grey) {
+            d.kind = b.kind; d.snr = kNothing;
+        } else return;
+        if (!firstSeen_(d)) return;
+        if (batch_.empty()) batchT0_ = b.t0;
+        batch_.push_back(d);
+    }
+    /** ★ one dot a bird, kind and bucket per process, whichever decoder closes it first */
+    static bool firstSeen_(const Dot& d) {
+        static std::mutex mx; static std::set<std::tuple<uint32_t, uint8_t, uint32_t>> seen; static std::vector<std::tuple<uint32_t, uint8_t, uint32_t>> order;
+        std::lock_guard<std::mutex> lk(mx);
+        const auto k = std::make_tuple(d.norad, d.kind == kCarrier ? uint8_t(kCarrier) : d.kind, d.t);
+        if (!seen.insert(k).second) return false;
+        order.push_back(k);
+        if (order.size() > 512) { for (size_t i = 0; i < 256; i++) seen.erase(order[i]); order.erase(order.begin(), order.begin() + 256); }
+        return true;
+    }
+    void give_(std::vector<Dot>& out) {
+        if (out.empty()) return;
+        { std::lock_guard<std::mutex> lk(m_); given_ += out.size(); }
+        if (sink_) sink_(out); else shared().add(out);
+    }
+    mutable std::mutex m_;
+    Sink sink_;
+    std::map<std::pair<uint32_t, uint8_t>, B> open_;
+    std::vector<Dot> batch_;
+    double batchT0_ = 0;
+    uint64_t given_ = 0;
+};
+
+/** The view's JSON: {"v":1,"kind":…,"dots":[[az10,el10,snr|null,t,kind,norad,count,radioIndex,band,fec]…],"radioIds":[…],
+ *  "radios":[{"id","name","n"}…],"count":N,"truncated":bool}. snr null = tracked, nothing decoded. ★★★ b100 band (Band,
+ *  1–4) and fec (FEC-corrected bytes) appended — an older client reads the first eight. */
 inline std::string json(const std::vector<Dot>& dots, const std::map<std::string, uint64_t>& radios, const std::string& kind, bool truncated) {
     std::vector<std::string> ids;
     std::map<std::string, int> idx;
@@ -491,9 +675,9 @@ inline std::string json(const std::vector<Dot>& dots, const std::map<std::string
             auto it = idx.find(d.radio);
             if (it == idx.end()) { ri = int(ids.size()); idx[d.radio] = ri; ids.push_back(d.radio); } else ri = it->second;
         }
-        char b[128];
-        if (d.snr == kNothing) std::snprintf(b, sizeof b, "%s[%d,%d,null,%u,%d,%u,%u,%d]", i ? "," : "", int(std::lround(d.azDeg * 10)), int(std::lround(d.elDeg * 10)), d.t, d.kind, d.norad, d.count, ri);
-        else std::snprintf(b, sizeof b, "%s[%d,%d,%d,%u,%d,%u,%u,%d]", i ? "," : "", int(std::lround(d.azDeg * 10)), int(std::lround(d.elDeg * 10)), int(d.snr), d.t, d.kind, d.norad, d.count, ri);
+        char b[144];
+        if (d.snr == kNothing) std::snprintf(b, sizeof b, "%s[%d,%d,null,%u,%d,%u,%u,%d,%d,%u]", i ? "," : "", int(std::lround(d.azDeg * 10)), int(std::lround(d.elDeg * 10)), d.t, d.kind, d.norad, d.count, ri, effBand(d.band), unsigned(d.fec));
+        else std::snprintf(b, sizeof b, "%s[%d,%d,%d,%u,%d,%u,%u,%d,%d,%u]", i ? "," : "", int(std::lround(d.azDeg * 10)), int(std::lround(d.elDeg * 10)), int(d.snr), d.t, d.kind, d.norad, d.count, ri, effBand(d.band), unsigned(d.fec));
         o += b;
     }
     o += "],\"radioIds\":[";
@@ -532,6 +716,28 @@ inline std::string json(const std::vector<Dot>& dots, const std::map<std::string
     std::string o = json(dots, radios, kind, truncated);
     o.pop_back();
     return o + ",\"cells\":" + cellsJson(m, days) + "}";
+}
+/** ★★★ b100 "sources":[{"kind","band","n","grey","last"}…] — what the store holds (≤ kinds × bands rows). */
+inline std::string sourcesJson(const std::vector<Store::Source>& v) {
+    std::string o = "[";
+    for (size_t i = 0; i < v.size(); i++) {
+        char b[160];
+        std::snprintf(b, sizeof b, "%s{\"kind\":\"%s\",\"band\":\"%s\",\"n\":%llu,\"grey\":%llu,\"last\":%u}", i ? "," : "", kindName(v[i].kind), bandName(v[i].band),
+                      (unsigned long long)v[i].n, (unsigned long long)v[i].grey, v[i].lastT);
+        o += b;
+    }
+    return o + "]";
+}
+/** ★★★ b100 "cellsByKind":{"orbcomm":{cells},"meteor":{cells}…} — the pass rating weighs each kind (≤ 6 × 2,292 rows). */
+inline std::string cellsByKindJson(const std::map<int, cells::Map>& m, int days) {
+    std::string o = "{";
+    bool first = true;
+    for (auto& kv : m) {
+        if (kv.second.empty()) continue;
+        o += std::string(first ? "" : ",") + "\"" + kindName(kv.first) + "\":" + cellsJson(kv.second, days);
+        first = false;
+    }
+    return o + "}";
 }
 
 /** The SNR colour ramp (dB): 0 → deep blue, 6 → teal, 12 → green, 18+ → yellow. Grey = nothing decoded. The clients

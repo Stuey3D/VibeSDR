@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import {
   parseSkyPlotJson, skyCellIndex, skyCellBounds, skyCellsAddDots, skyCellsHeatDue, skyLivePass, skyViewOf, skySceneFor, skyPlotSvg,
   skyStrongest, skySummaryFor, skyHeatPaths, skyModesHtml, skyModeOf, skyPlotQuery, SKY_LIVE_SEC, type SkyDot,
+  skySourceChips, skySourceChipsHtml, skySelValid, skySelWith, skyDotIn, skySourcesLine, skyLegendSources, skyLegendSourcesHtml, skyBandOfHz,
+  SKY_KIND_WHAT, SKY_SEL_ALL, parseSkyDotsLive,
 } from '../src/utils/skyPlot.ts';
 
 let pass = 0, fail = 0;
@@ -77,6 +79,39 @@ console.log('── the drawing ──');
   const svgT = skyPlotSvg(skySceneFor('tracks', heat.cells, heat.dots, T + 86400), 'x');
   ok((svg.match(/data-heat="1"/g) || []).length === p.length && !/<circle[^>]+r="2/.test(svg.replace(/<circle cx="150.0" cy="150.0"[^>]*>/g, '')), 'the heatmap SVG: the paths, no track dots');
   ok(!svgT.includes('data-heat') && (svgT.match(/<circle/g) || []).length > 300, 'the tracks SVG: dots, no paths');
+}
+console.log('── ★★★ b100 every bird: kinds, bands, the chips, the legend ──');
+{
+  // a dot as the b100 server sends it: [az10, el10, snr, t, kind, norad, count, radioIndex, band, fec]
+  const d = parseSkyPlotJson({ v: 1, kind: 'all', band: '', dots: [[900, 300, 9, T, 4, 39444, 1, -1, 2, 7], [1800, 200, null, T, 2, 57166, 0, -1, 2, 0],
+    [100, 400, 6, T, 6, 44909, 0, -1, 3, 0], [500, 500, 12, T, 1, 41189, 3, -1]], radioIds: [], radios: [], count: 4, truncated: false,
+    sources: [{ kind: 'orbcomm', band: 'vhf', n: 400, grey: 80, last: T }, { kind: 'meteor', band: 'vhf', n: 30, grey: 12, last: T },
+              { kind: 'funcube', band: 'vhf', n: 20, grey: 4, last: T }, { kind: 'carrier', band: 'uhf', n: 9, grey: 0, last: T }, { kind: 'bogus', band: 'vhf', n: 1 }] })!;
+  ok(d.dots[0].kind === 'funcube' && d.dots[0].band === 'vhf' && d.dots[0].fec === 7 && d.dots[1].kind === 'meteor' && d.dots[1].snr == null && d.dots[2].band === 'uhf', 'kind / band / FEC read off each dot');
+  ok(d.dots[3].kind === 'orbcomm' && d.dots[3].band === 'vhf' && d.dots[3].fec === undefined, 'a dot from an older server: ORBCOMM, VHF');
+  ok(d.sources.length === 4, `sources: the four real ones (an unknown kind dropped) — ${d.sources.length}`);
+  const c = skySourceChips(d.sources);
+  ok(c.kinds.map((k) => k.id).join() === 'all,orbcomm,meteor,funcube,carrier' && c.kinds[0].n === 400 + 80 + 30 + 12 + 20 + 4 + 9, `kind chips: ${c.kinds.map((k) => k.label).join(' · ')}`);
+  ok(c.bands.map((b) => b.id).join() === ',vhf,uhf', `band chips: ${c.bands.map((b) => b.label).join(' · ')}`);
+  ok(skySourceChips([{ kind: 'orbcomm', band: 'vhf', n: 5, grey: 0, last: 0 }]).kinds.length === 0 && skySourceChipsHtml([{ kind: 'orbcomm', band: 'vhf', n: 5, grey: 0, last: 0 }], SKY_SEL_ALL) === '',
+     'one source: no chips at all (nothing to choose — never a dead control)');
+  ok(skySourceChips([]).kinds.length === 0, 'an older server (no sources): no chips');
+  const html = skySourceChipsHtml(d.sources, { kind: 'meteor', band: '' });
+  ok(/data-act="skysrc" data-k="meteor" class="btn on"/.test(html) && /data-act="skyband" data-b="uhf"/.test(html) && !/data-k="aprs"/.test(html), 'the web chips: the choice on, only held sources');
+  ok(JSON.stringify(skySelValid({ kind: 'aprs', band: 'shf' }, d.sources)) === JSON.stringify(SKY_SEL_ALL), 'a choice the store cannot answer falls back to ALL');
+  ok(skySelWith(SKY_SEL_ALL, 'kind', 'funcube').kind === 'funcube' && skySelWith({ kind: 'funcube', band: 'vhf' }, 'band', '').band === '' && skySelWith(SKY_SEL_ALL, 'kind', 'nope').kind === 'all', 'a chip press → the choice');
+  const live = parseSkyDotsLive([[900, 300, 9, T, 41189]]);
+  ok(skyDotIn(live[0], SKY_SEL_ALL) && skyDotIn(live[0], { kind: 'orbcomm', band: 'vhf' }) && !skyDotIn(live[0], { kind: 'meteor', band: '' }) && !skyDotIn(live[0], { kind: 'all', band: 'uhf' }),
+     'a live ORBCOMM dot joins ALL / ORBCOMM / VHF only');
+  const line = skySourcesLine(d.dots);
+  ok(line === 'ORBCOMM 1 · METEOR 1 · FUNCUBE 1 (7.0 RS bytes fixed a frame) · CARRIER 1', `the by-source line: ${line}`);
+  ok(skySourcesLine(few.dots) === '', 'ORBCOMM alone: no by-source line (the plot as before)');
+  const leg = skyLegendSources(d.sources, { kind: 'all', band: 'vhf' });
+  ok(leg.map((x) => x.kind).join() === 'orbcomm,meteor,funcube' && /NOTHING decoded/.test(SKY_KIND_WHAT.carrier), 'the legend: the VHF sources; CARRIER says nothing was decoded');
+  ok(skyLegendSourcesHtml([{ kind: 'orbcomm', band: 'vhf', n: 5, grey: 0, last: 0 }], SKY_SEL_ALL) === '' && /CARRIER: /.test(skyLegendSourcesHtml(d.sources, SKY_SEL_ALL)), 'legend lines only when there is more than ORBCOMM');
+  ok(skyPlotQuery('all', 'ab12', 0, 0, false, 'auto', false, { band: 'uhf' }) === '/vibeserver/skyplot.json?kind=all&band=uhf&radio=ab12'
+     && skyPlotQuery('all', '', 0, 0, true, 'heatmap', false, { band: 'vhf', split: true }) === '/vibeserver/skyplot.png?kind=all&band=vhf&mode=heatmap', 'the query: kind=all, band; split never on the PNG');
+  ok(skyBandOfHz(137.9e6) === 'vhf' && skyBandOfHz(435.6e6) === 'uhf' && skyBandOfHz(29.4e6) === 'hf' && skyBandOfHz(2.2e9) === 'shf', 'bands by frequency (the server\'s bandOfHz)');
 }
 console.log(`\ntest_skyplot_heat: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

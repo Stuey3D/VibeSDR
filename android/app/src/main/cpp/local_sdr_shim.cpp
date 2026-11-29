@@ -30682,8 +30682,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (frontDoorOnly || decoderOnly) { reply(200, "OK", "{\"none\":true}"); return; }
                 if (!isPost) { reply(405, "Method Not Allowed", "{\"error\":\"POST to reset\"}"); return; }
                 const std::string me = vibe::logradio::mine();
-                const size_t n = vibe::skyplot::shared().resetRadio(me, vibe::skyplot::kOrbcomm);
-                LOGI("admin page: the ORBCOMM sky plot of radio %s reset by %s \xe2\x80\x94 %zu dots and its cells cleared", me.empty() ? "(untagged)" : me.c_str(), ip.c_str(), n);
+                const size_t n = vibe::skyplot::shared().resetRadio(me, 0);   // ★★★ b100 every source's dots (the plot is every bird's now)
+                LOGI("admin page: the sky plot of radio %s reset by %s \xe2\x80\x94 %zu dots and its cells cleared", me.empty() ? "(untagged)" : me.c_str(), ip.c_str(), n);
                 reply(200, "OK", "{\"ok\":true,\"dots\":" + std::to_string(n) + ",\"radio\":\"" + jsonEscape(me) + "\"}");
                 return;
             }
@@ -31841,7 +31841,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         } else if (reqLine.rfind("GET /vibeserver/skyplot.json", 0) == 0 || reqLine.rfind("GET /vibeserver/skyplot.png", 0) == 0) {
             /* ★★ V12 2026-11-24 THE SKY PLOT (vibe_skyplot.h, docs/v12/SKY-PLOT.md): where this machine's aerials hear
              *  satellites — one dot per satellite per 5 s of decodes (ORBCOMM first), at its az/el, coloured by SNR; grey =
-             *  tracked, nothing decoded. ?kind=orbcomm|meteor|aprs|funcube (default orbcomm) · ?dots=0 (beta97: the cells only) · ?radio=<id> (the logs'
+             *  tracked, nothing decoded. ?kind=orbcomm|meteor|aprs|funcube|cw|carrier|all (default orbcomm) · ★★★ b100 ?band=hf|vhf|uhf|shf ·
+             *  ?split=1 (cellsByKind) · "sources" always · ?dots=0 (beta97: the cells only) · ?radio=<id> (the logs'
              *  filter: a sky plot is about an AERIAL) · ?days=N (default all kept) · ?norad=N. .json for the clients'
              *  own drawing, .png the server's picture (the same one the gallery keeps). Satellite positions and SNRs only;
              *  the gallery's privacy applies. */
@@ -31869,7 +31870,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 vibe::skyplot::Store::Filter f;
                 std::string k = qv("kind"); if (k.empty()) k = "orbcomm";
                 f.kind = vibe::skyplot::kindOf(k);
-                if (!f.kind) { f.kind = vibe::skyplot::kOrbcomm; k = "orbcomm"; }
+                // ★★★ b100 ?kind=all = every source (ORBCOMM, Meteor, FUNcube, AX.25, CW, carrier); ?band=hf|vhf|uhf|shf narrows it
+                if (!f.kind && k != "all") { f.kind = vibe::skyplot::kOrbcomm; k = "orbcomm"; }
+                f.band = vibe::skyplot::bandOf(qv("band"));
                 f.radio = qv("radio");
                 if (!vibe::logradio::validId(f.radio)) f.radio.clear();
                 const long long days = std::atoll(qv("days").c_str());
@@ -31882,15 +31885,25 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 const bool trunc = !noDots && dots.size() > vibe::skyplot::kMaxOut;
                 std::vector<vibe::skyplot::Dot> v(dots.begin(), dots.begin() + (long)(noDots ? 0 : std::min(dots.size(), vibe::skyplot::kMaxOut)));
                 // ★★★ beta94 the cells (storage by sky position — 30 days, whatever the dot log still holds): ?mode=auto|tracks|heatmap for the PNG
-                const vibe::skyplot::cells::Map cm = vibe::skyplot::shared().readCells(f.kind, f.radio, days > 0 ? (int)std::min(days, 3650LL) : vibe::skyplot::cells::kWindowDays);
+                const int cdays = days > 0 ? (int)std::min(days, 3650LL) : vibe::skyplot::cells::kWindowDays;
+                const vibe::skyplot::cells::Map cm = vibe::skyplot::shared().readCells(f.kind, f.radio, cdays, f.band);
                 const std::string md = qv("mode");
                 const int mode = md == "tracks" ? vibe::skyplot::kTracks : md == "heatmap" ? vibe::skyplot::kHeatmap : vibe::skyplot::kAuto;
                 if (asPng) {
-                    std::string title = k + " SKY PLOT - " + std::to_string(v.size()) + " DOTS";
+                    std::string title = (k == "all" ? std::string("ALL SATELLITES") : k) + " SKY PLOT - " + std::to_string(v.size()) + " DOTS";
                     if (!f.radio.empty()) title += " - RADIO " + f.radio;
                     for (auto& ch : title) ch = (char)std::toupper((unsigned char)ch);
                     body = vibe::skyplot::png(v, title, 520, &cm, mode, days > 0 ? (int)std::min(days, 30LL) : vibe::skyplot::cells::kWindowDays);
-                } else body = vibe::skyplot::json(v, radios, k, trunc, cm, days > 0 ? (int)std::min(days, 30LL) : vibe::skyplot::cells::kWindowDays);
+                } else {
+                    const int jd = days > 0 ? (int)std::min(days, 30LL) : vibe::skyplot::cells::kWindowDays;
+                    body = vibe::skyplot::json(v, radios, k, trunc, cm, jd);
+                    body.pop_back();
+                    // ★★★ b100 what the store holds (the plot's filter chips: only sources with data), and ?split=1 the cells
+                    //     a kind at a time (the pass rating weighs decoded sources above a bare carrier)
+                    body += ",\"band\":\"" + std::string(vibe::skyplot::bandName(f.band)) + "\",\"sources\":" + vibe::skyplot::sourcesJson(vibe::skyplot::shared().sources(f.radio, cdays));
+                    if (qv("split") == "1") body += ",\"cellsByKind\":" + vibe::skyplot::cellsByKindJson(vibe::skyplot::shared().readCellsByKind(f.radio, cdays, f.band), jd);
+                    body += "}";
+                }
             }
             /* ★ beta93: SAVE PNG sends ?download=1, and the page now reads this server DIRECT — cross-origin, where a
              *  browser ignores <a download>. Saying "attachment" here keeps it a download rather than a navigation away. */

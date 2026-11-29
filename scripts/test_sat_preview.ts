@@ -3,14 +3,15 @@
 // engine on the 2026-11-19 CelesTrak fixtures): AOS / MAX / LOS and the elevations match the server's pass prediction,
 // the Doppler matches the engine's dopplerFor; the look angles match Skyfield (testdata-sat/reference-passes.txt); the
 // player (≈10 s a pass, stops at LOS, replay, pause, seek, no frames when paused); the verdicts — a pass through a
-// high-history sector is "good", one through a sector with no history says "geometry only", no history at all says so;
+// high-history sector is "good", one through a sector with no history says "No reception history in this quadrant" (★★★ b100,
+// Stuart 11-29), no history at all says so; ★★★ b100 the history is every source in the pass's BAND, a carrier counted at 0.4;
 // the trail's runs; the live-pass priority; the words.
 // Silent: no audio. Run: TZ=UTC npx tsx scripts/test_sat_preview.ts
 import fs from 'node:fs';
 import { parseSatTrack, type SatList, type SatTrack } from '../src/services/satellites';
-import { parseSkyCells, skyCellIndex, type SkyCells } from '../src/utils/skyPlot';
+import { parseSkyCells, parseSkyPlotJson, skyCellIndex, type SkyCells } from '../src/utils/skyPlot';
 import {
-  dopplerHzFor, PassPlayer, passHistoryKinds, passKey, passLiveNow, passMomentsText, passReadout, passSampleAt, passSkyPaths,
+  dopplerHzFor, PassPlayer, passHistoryBand, passHistoryFrom, passHistoryQuery, passHistorySource, PASS_CARRIER_WEIGHT, passKey, passLiveNow, passMomentsText, passReadout, passSampleAt, passSkyPaths,
   passStripText, passTrackFrom, passTrailRuns, passVerdict, PASS_NO_HISTORY, PASS_PLAY_SEC, skyGradeAt, skyHistory, lookAt, geodeticToEcef,
   passPreviewPress, passPreviewRow, previewId, PASS_LIVE_NOW, PASS_START_DELAY_MS, type PassTrack,
 } from '../src/services/satPreview';
@@ -117,7 +118,9 @@ console.log('── readouts and the words ──');
   ok(/^AOS \d\d:\d\d [NESW]{1,2} · MAX 5[67]° \d\d:\d\d · LOS \d\d:\d\d [NESW]{1,2} · \d+:\d\d$/.test(m), `moments: ${m}`);
   ok(passStripText('ISS', pt.aos).startsWith('▶ PREVIEW ISS · '), passStripText('ISS', pt.aos));
   ok(passKey(25544, 1795609400.7) === '25544:1795609401', 'pass key');
-  ok(passHistoryKinds('lrpt').join() === 'meteor,orbcomm' && passHistoryKinds('').join() === 'orbcomm', 'history kinds: the decoder\'s own, then ORBCOMM');
+  // ★★★ b100 the history is the pass's BAND: 137 and 145 MHz both VHF (one aerial on most stations), 435 MHz UHF
+  ok(passHistoryBand(137.9e6) === 'vhf' && passHistoryBand(145.935e6) === 'vhf' && passHistoryBand(435.64e6) === 'uhf', 'history band: Meteor + 2 m = VHF, 70 cm = UHF');
+  ok(passHistoryQuery('uhf', 'abcd1234') === '/vibeserver/skyplot.json?kind=all&band=uhf&split=1&dots=0&radio=abcd1234', `one read a band: ${passHistoryQuery('uhf', 'abcd1234')}`);
 }
 
 console.log('── the verdict from the station\'s history ──');
@@ -143,16 +146,17 @@ const inArc = (az: number, lo: number, hi: number) => (lo <= hi ? az >= lo && az
   // a station that hears this pass's side of the sky well (decodes in 9 of 10 buckets) and the other side never
   const good = skyHistory(cellsWith((az) => (inArc(az, lo, hi) ? [9, 1] : [0, 6])));
   const v = passVerdict(pt, good);
-  ok(v.grade === 'good' && /^Mostly over your good sector \([NESW]{1,2}\) · max 9°$/.test(v.text), `high-history sector → good: "${v.text}"`);
+  ok(v.grade === 'good' && /^Good reception in this quadrant \([NESW]{1,2}\) · max 9°$/.test(v.text), `high-history sector → good: "${v.text}"`);
   ok(skyGradeAt(good, mid, 5) === 'good' && skyGradeAt(good, (mid + 180) % 360, 5) === 'poor', 'the grade at a point follows its cell');
   // the opposite station: this side tracked, never decoded
   const weak = skyHistory(cellsWith((az) => (inArc(az, lo, hi) ? [0, 8] : [9, 1])));
   const vw = passVerdict(pt, weak);
-  ok(vw.grade === 'poor' && /^Low and through your weak sector/.test(vw.text), `tracked-but-never-heard sector → weak: "${vw.text}"`);
+  ok(vw.grade === 'poor' && /^Low pass, weak reception in this quadrant \([NESW]{1,2}\) · max 9°$/.test(vw.text), `tracked-but-never-heard sector → weak: "${vw.text}"`);
   // history only on the OTHER side of the sky: this pass's sector has none
   const other = skyHistory(cellsWith((az) => (inArc(az, lo, hi) ? null : [9, 1])));
   const vo = passVerdict(pt, other);
-  ok(vo.grade === 'none' && /geometry only/.test(vo.text), `a sector with no history → geometry only: "${vo.text}"`);
+  ok(vo.grade === 'none' && /^No reception history in this quadrant \([NESW]{1,2}\) · max 9°$/.test(vo.text), `a sector with no history (Stuart's words): "${vo.text}"`);
+  ok(!/Through sky|good sector|weak sector|marginal sector/.test([v.text, vw.text, vo.text].join()), 'none of the old wording is left');
   // no history at all
   const vn = passVerdict(pt, skyHistory(cellsWith(() => null)));
   ok(vn.grade === 'none' && vn.text.startsWith(PASS_NO_HISTORY) && !vn.history, `no history → "${vn.text}"`);
@@ -162,13 +166,41 @@ const inArc = (az: number, lo: number, hi: number) => (lo <= hi ? az >= lo && az
   ok(skyGradeAt(sparse, mid, 5) === 'good', 'sparse: one dot per cell — its sector\'s sum grades it');
   // marginal: decodes in a third of the buckets
   const fair = skyHistory(cellsWith((az) => (inArc(az, lo, hi) ? [3, 6] : [0, 6])));
-  ok(passVerdict(pt, fair).grade === 'fair', `a third heard → marginal: "${passVerdict(pt, fair).text}"`);
+  ok(passVerdict(pt, fair).grade === 'fair' && /^Low pass, marginal reception in this quadrant/.test(passVerdict(pt, fair).text), `a third heard → marginal: "${passVerdict(pt, fair).text}"`);
+  ok(PASS_NO_HISTORY === 'No reception history yet: geometry only', 'the no-history line');
+
+  // ★★★ b100 EVERY SOURCE IN THE BAND: a station with no ORBCOMM this side, but Meteor frames decoded there → good;
+  //     the same sky heard only as a CARRIER counts 0.4 a dot (weaker evidence): one dot a cell is then too thin alone
+  const cellsJson = (fill: (az: number, el: number) => [number, number] | null) => {
+    const c = cellsWith(fill); const rows: unknown[] = [];
+    for (const [i, x] of c.cells) rows.push([i, x.n, x.grey, x.n ? 120 : null, x.n ? 15 : null, 1795600000]);
+    return { ...grid, c: rows };
+  };
+  const both = parseSkyPlotJson({ v: 1, kind: 'all', dots: [], cells: cellsJson(() => null), band: 'vhf',
+    sources: [{ kind: 'orbcomm', band: 'vhf', n: 100, grey: 0, last: 0 }, { kind: 'meteor', band: 'vhf', n: 50, grey: 5, last: 0 }],
+    cellsByKind: { orbcomm: cellsJson((az) => (inArc(az, lo, hi) ? null : [9, 1])), meteor: cellsJson((az) => (inArc(az, lo, hi) ? [9, 1] : null)) } });
+  const hb = passHistoryFrom(both, 'vhf');
+  ok(!!hb && passVerdict(pt, hb).grade === 'good', `Meteor's history fills ORBCOMM's gap → good: "${hb ? passVerdict(pt, hb).text : ''}"`);
+  ok(/^from this station's VHF reception history: ORBCOMM [\d,]+ · METEOR [\d,]+ dots, 30 days$/.test(passHistorySource(hb)), `the source line: ${passHistorySource(hb)}`);
+  const carOnly = parseSkyPlotJson({ v: 1, kind: 'all', dots: [], cells: cellsJson(() => null), band: 'vhf', sources: [],
+    cellsByKind: { carrier: cellsJson((az) => (inArc(az, lo, hi) ? [1, 0] : null)) } });
+  const hc = passHistoryFrom(carOnly, 'vhf');
+  ok(!!hc && Math.abs(hc.cells.cells.values().next().value!.n - PASS_CARRIER_WEIGHT) < 1e-9, `a carrier dot counts ${PASS_CARRIER_WEIGHT}`);
+  ok(/a carrier alone counts 0\.4 of a decode/.test(passHistorySource(hc)), `the source line names the carrier's weight: ${passHistorySource(hc)}`);
+  const decOnly = parseSkyPlotJson({ v: 1, kind: 'all', dots: [], cells: cellsJson(() => null), band: 'vhf', sources: [],
+    cellsByKind: { funcube: cellsJson((az) => (inArc(az, lo, hi) ? [1, 0] : null)) } });
+  const hd = passHistoryFrom(decOnly, 'vhf');
+  ok(!!hd && !!hc && hd.dots > hc.dots, 'the same sky decoded (FUNcube frames) weighs more than heard as a carrier');
+  // an older server: kind=all is not a kind it knows — it answers ORBCOMM's cells, no cellsByKind
+  const old = parseSkyPlotJson({ v: 1, kind: 'orbcomm', dots: [], cells: cellsJson((az) => (inArc(az, lo, hi) ? [9, 1] : null)) });
+  const ho = passHistoryFrom(old, 'vhf');
+  ok(!!ho && passVerdict(pt, ho).grade === 'good' && /ORBCOMM/.test(passHistorySource(ho)), 'an older server: its ORBCOMM cells, as before');
   // a high pass that crosses both: mixed
   const hp = tracks['ISS Sao Paulo 56'];
   const hmid = passSampleAt(hp, hp.aos).az;
   const mixed = skyHistory(cellsWith((az) => (Math.abs(((az - hmid + 540) % 360) - 180) < 90 ? [9, 1] : [0, 8])));
   const vm = passVerdict(hp, mixed);
-  ok(/^Mixed: |^Mostly|^Through/.test(vm.text) && vm.history, `a pass across both halves: "${vm.text}"`);
+  ok(/^Mixed: |reception in this quadrant/.test(vm.text) && vm.history, `a pass across both halves: "${vm.text}"`);
   // the trail's runs: contiguous, coloured by grade, ending at the time asked
   const runs = passTrailRuns(hp, mixed, hp.tca);
   ok(runs.length >= 1 && runs.every((r, i) => !i || r.pts[0].t === runs[i - 1].pts[runs[i - 1].pts.length - 1].t), `trail runs join end to end (${runs.map((r) => r.grade).join(' → ')})`);

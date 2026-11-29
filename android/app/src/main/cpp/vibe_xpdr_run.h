@@ -101,6 +101,10 @@ public:
         std::function<void(const cf32* x, int n, double rate, double captureUtc, bool locked)> turned;
         /** ★★★ beta97 more of the status object ("\"skim\":{…}" — no leading comma; "" = nothing), asked once a second. */
         std::function<std::string()> statusExtra;
+        /** ★★★ b100 THE SKY PLOT (vibe_skyplot.h Feeder): once a second, the BEACON — its listed figure (satellite frame),
+         *  its row's SNR (NaN = no row: not heard), and whether Morse was read off it this second. Null = not fed; no beacon
+         *  listed = never called. */
+        std::function<void(double beaconHz, double snrDb, bool decoded)> sky;
     };
     explicit Run(Opts o) : o_(std::move(o)) {
         if (o_.tlmHz > 0) {
@@ -194,6 +198,7 @@ public:
     }
 
 private:
+    std::string skyText_;   // ★★★ b100 the beacon's text last second (new text = Morse read this second)
     struct Row {
         std::string id; bool voice = false, on = false, beacon = false, tlm = false;
         double car = 0; unsigned long long frames = 0;
@@ -337,6 +342,15 @@ private:
         if (tlm_) j += ",\"tlm\":" + num_(o_.tlmHz, 0);   // ★★★ beta94 the listed telemetry (satellite frame)
         j += ",\"dop\":" + num_(dop_, 1) + ",\"rows\":[";
         auto rows = rows_();
+        if (o_.sky && o_.beaconHz > 0) {   // ★★★ b100 the beacon to the sky plot: decoded Morse, else its carrier, else nothing heard
+            const Row* bk = nullptr;
+            for (const auto& r : rows) if (r.beacon) { bk = &r; break; }
+            const bool heard = bk && bk->on;
+            const std::string txt = bk ? bk->call + "|" + bk->text : std::string();
+            const bool decoded = heard && !txt.empty() && txt != "|" && txt != skyText_;
+            skyText_ = txt;
+            o_.sky(o_.beaconHz, heard ? double(bk->snr) : NAN, decoded);
+        }
         // ★ bounded: the 40 freshest
         std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { if (a.on != b.on) return a.on; return a.ago < b.ago; });
         if (rows.size() > 40) rows.resize(40);

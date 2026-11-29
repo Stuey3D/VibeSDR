@@ -30,7 +30,7 @@ export interface SatPassPreviewProps {
   row: PassPreviewRow;
   /** the pass from the server's track (undefined = still coming; null = none to play) */
   pt: PassTrack | null | undefined;
-  hist: { kind: string; h: SkyHistory | null };
+  hist: { band: string; h: SkyHistory | null };
   rx: { lat: number; lon: number };
   rxName?: string;
   ink: string; beam: string; ground: string;
@@ -251,7 +251,7 @@ export default function SatPassPreview(p: SatPassPreviewProps) {
           <Text style={[s.txt, s.vTxt]} testID="satPassVerdict">{v.text}</Text>
         </View>
       )}
-      {!!p.hist.h && <Text style={s.detail}>{passHistorySource(p.hist.kind, p.hist.h)}</Text>}
+      {!!p.hist.h && <Text style={s.detail}>{passHistorySource(p.hist.h)}</Text>}
       {!!p.hist.h && <Text style={s.detail}>{PASS_KEY_TEXT}</Text>}
     </View>
   );
