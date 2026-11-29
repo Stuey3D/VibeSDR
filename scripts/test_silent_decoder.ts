@@ -9,7 +9,7 @@
  * Run: npx tsx scripts/test_silent_decoder.ts
  */
 import { readFileSync } from 'node:fs';
-import { SilentMute, isSilentDecoder, silentMutedBanner, SILENT_DECODERS, type SilentState } from '../src/services/silentDecoder';
+import { SilentMute, isSilentDecoder, silentDecoderName, SILENT_DECODERS, externalMuteBanner, appHoldsMute, appMuteNote, withMuteNote, type SilentState, type MuteCause } from '../src/services/silentDecoder';
 import type { VfoId } from '../src/services/vfoAB';
 
 let fails = 0, passes = 0;
@@ -31,11 +31,33 @@ function rig(startMuted: boolean | null = false) {
 
 // ── which decoders ──
 ok(SILENT_DECODERS.length === 3 && isSilentDecoder('aprs') && isSilentDecoder('lrpt') && isSilentDecoder('orbcomm'), 'APRS, METEOR LRPT and ORBCOMM are silent');
-ok(silentMutedBanner('orbcomm').includes('ORBCOMM'), 'the banner names ORBCOMM');
+ok(silentDecoderName('orbcomm') === 'ORBCOMM', 'ORBCOMM by name');
 ok(!isSilentDecoder('paging') && !isSilentDecoder('sstv') && !isSilentDecoder('rtty') && !isSilentDecoder(null) && !isSilentDecoder(''),
   'nothing else (PAGE has its own, unbreakable mute; SSTV, RTTY are listenable)');
-ok(silentMutedBanner('lrpt') === '\u{1F507} AUDIO MUTED WHILE METEOR LRPT RUNS — TAP TO UNMUTE'
-   && silentMutedBanner('aprs') === '\u{1F507} AUDIO MUTED WHILE APRS RUNS — TAP TO UNMUTE', 'the app banner names it and is a key');
+
+// ── ★★★ beta98-2 THE BANNER IS FOR SOMETHING ELSE'S MUTE (Stuart 11-29: "only when an external influence such as airpods
+//    or a phone call has muted the audio"; Mac Ha: the ORBCOMM banner could not be dismissed without unmuting) ──
+{
+  const c = (o: Partial<MuteCause>): MuteCause => ({ muted: true, paging: false, decoderHolds: false, bandHolds: false, ...o });
+  ok(externalMuteBanner(c({})), 'muted by nothing of the app\'s (AirPods out, a call, focus lost, lock-screen pause): the banner');
+  ok(!externalMuteBanner(c({ decoderHolds: true })) && appMuteNote(c({ decoderHolds: true })) === 'audio muted',
+    'ORBCOMM / LRPT / APRS holding the mute: NO banner, "audio muted" on its own line');
+  ok(!externalMuteBanner(c({ paging: true })) && !externalMuteBanner(c({ bandHolds: true })), 'PAGE and Band: no banner either');
+  ok(!externalMuteBanner(c({ muted: false })) && !appHoldsMute(c({ muted: false, decoderHolds: true })) && appMuteNote(c({ muted: false, paging: true })) === '',
+    'not muted: neither banner nor note');
+  ok(withMuteNote('decoding 2 ORBCOMM birds', 'audio muted') === 'decoding 2 ORBCOMM birds · audio muted'
+     && withMuteNote('', 'audio muted') === 'audio muted' && withMuteNote('listening…', '') === 'listening…', 'the note follows the status line');
+  // the decoder's hold ends when the listener unmutes: an AirPods-out mute after that IS external → banner
+  const r = rig(false);
+  r.sync({ dec: 'orbcomm' });
+  ok(r.st.spk === true && r.sm.mutedByDecoder && !externalMuteBanner(c({ decoderHolds: r.sm.mutedByDecoder })), 'ORBCOMM mutes: the decoder holds it, no banner');
+  r.st.spk = false; r.sm.listenerUnmuted(); r.sync({ dec: 'orbcomm', reassert: true });
+  ok(r.st.spk === false && !r.sm.mutedByDecoder && r.sm.holdsSpeaker, 'the listener unmutes: it stands, the decoder no longer holds the mute');
+  r.st.spk = true;   // AirPods out
+  ok(externalMuteBanner(c({ decoderHolds: r.sm.mutedByDecoder })), 'then AirPods out mutes it: that is external — the banner');
+  const q = rig(false); q.sync({ dec: 'lrpt' }); q.st.spk = false; q.sync({ dec: 'lrpt', reassert: true });
+  ok(q.st.spk === true && q.sm.mutedByDecoder, 'a reconnect\'s unmute (not the listener) is re-muted and still the decoder\'s');
+}
 
 // ── LRPT in and out, speaker unmuted before ──
 {
@@ -140,7 +162,14 @@ ok(/setVfoMute: \(v, m\) => \{ abClient\(\)\?\.abSetMute\?\.\(v, m\); \}/.test(a
 ok(/\}, \[silentOn, abOn, decVfo, isMuted, abClient, silentMute\]\);/.test(app), 'app: re-run on the decoder, B, its VFO and every mute change');
 ok(/if \(!e\.muted\) silentMute\.listenerUnmuted\(\);/.test(app), 'app: any unmute the listener makes (banner, lock screen, watch) stands');
 ok(/const pagingOn = activeDecoder === 'paging';/.test(app), 'app: PAGE\'s unbreakable mute is PAGE\'s alone now');
-ok(/isSilentDecoder\(activeDecoder\) && silentMute\.holdsSpeaker \? silentMutedBanner\(activeDecoder\)/.test(app), 'app: the banner names APRS / METEOR LRPT and is the tap-to-unmute key');
+ok(/\{isLocal && externalMuteBanner\(muteCause\) && !dataSaverOff/.test(app) && !/silentMutedBanner|AUDIO MUTED WHILE/.test(app),
+  'app (iOS, Mac, Android): the tap-to-unmute banner only for an external mute; no decoder banner left');
+ok(/decoderHolds: silentMute\.mutedByDecoder,/.test(app) && /bandHolds: preBandMuteRef\.current !== null && !bandListenerSpokeRef\.current/.test(app),
+  'app: the cause is the decoder\'s / Band\'s hold, ended by the listener\'s unmute');
+ok(/if \(!e\.muted && preBandMuteRef\.current !== null\) bandListenerSpokeRef\.current = true;/.test(app), 'app: an unmute during Band ends Band\'s hold');
+ok(/decoderStatus=\{withMuteNote\(decoderStatus, muteNote\)\}/.test(app) && /muteNote=\{satDec && activeDecoder === satDec \? muteNote : ''\}/.test(app),
+  'app: the decoder box and the SATELLITE box say "audio muted" in context');
+ok(/decWord, p\.muteNote\]\.filter\(Boolean\)/.test(read('src/components/SatellitePanel.tsx')), 'SATELLITE box: the note on its state line');
 const about = read('src/components/AboutOverlay.tsx');
 ok(/METEOR LRPT MUTES THE SPEAKER/.test(about) && /comes back exactly as it was/.test(about), 'About: the beta91 note');
 ok(!/\b(color|center|analyze|behavior)\b/i.test(read('src/services/silentDecoder.ts').replace(/^import.*$/gm, '')), 'UK English');

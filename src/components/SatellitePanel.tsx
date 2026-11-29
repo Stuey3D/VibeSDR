@@ -86,6 +86,8 @@ export interface SatellitePanelProps {
   pictureDone: boolean;
   /** the decoder's own line (LRPT's carrier / lines, SSTV's mode, APRS listening) */
   decLine: string;
+  /** ★ beta98-2 the app's own mute while this decoder runs ("audio muted") — said on the state line, never a banner */
+  muteNote?: string;
   /** APRS lines heard on a packet downlink, newest first */
   packets: string[];
   /** the receiver (server) position — null = no globe */
@@ -576,7 +578,7 @@ export default function SatellitePanel(p: SatellitePanelProps) {
   // the folded header still says the pick: "ISS · UP · 6:12 left"
   const selRow = sat ? rows.find((r) => r.sat.norad === sat.norad) : undefined;
   const headLine = minimised && sat ? (selRow ? `${sat.name} · ${satWhenText(selRow, now)}` : sat.name) : '';
-  const stateLine0 = [folSat ? orbFollowText(p.follow, folSat.name) : confirmed ? lockWord : '', decWord].filter(Boolean).join(' · ');
+  const stateLine0 = [folSat ? orbFollowText(p.follow, folSat.name) : confirmed ? lockWord : '', decWord, p.muteNote].filter(Boolean).join(' · ');
   const stateLine = sw ? `VFO A · ${stateLine0 || tx?.label || ''}` : stateLine0;
   // ★ beta91 "In range for 4:12 · heading south" — from the pick's track (time order), only where certain
   const countdown = satCountdownText(sat, now, confirmed ? p.orbit : null);

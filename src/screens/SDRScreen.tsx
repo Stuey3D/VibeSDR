@@ -200,8 +200,8 @@ import { shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent, shipToggles
          dscPinsFromCalls, dscPinsFromGallery, dscPinsMerge, dscInRange, dscPinItems, dscPinRows, dscStatus, DSC_SHIP_EMPTY,
          type ShipLayers, type ShipLayerId, type ShipFocus, type StoredShips, type DscPin } from '../services/shippingMap';
 import type { PagingMode } from '../services/paging';   // ★ V12 PAGING (Android local hardware only)
-import { PAGING_LAW_NOTICE, pagingRecSilent, pagingMutedBanner } from '../services/paging';   // ★ V12 PAGE: the law, REC silent
-import { SilentMute, isSilentDecoder, silentMutedBanner } from '../services/silentDecoder';   // ★★ APRS + METEOR LRPT mute (one rule, web and app)
+import { PAGING_LAW_NOTICE, pagingRecSilent } from '../services/paging';   // ★ V12 PAGE: the law, REC silent
+import { SilentMute, isSilentDecoder, externalMuteBanner, appMuteNote, withMuteNote } from '../services/silentDecoder';   // ★★ APRS + METEOR LRPT mute (one rule, web and app)
 import { SharedFollower, roomSettingsOf, type SharedAction, type SharedDecoder } from '../services/sharedDecoders';   // ★★★ the room's decoder (2026-11-24)
 import { sessionChoice, setSessionChoice } from '../services/decoderSession';   // ★★★ AUTO first; manual for the session only
 import { fullModeName } from '../services/autoModes';   // ★★★ AUTO's fallback rows (RTTY's pattern)
@@ -4301,9 +4301,9 @@ export default function SDRScreen({ route, navigation }: Props) {
      *  (noteStatus `band` → dualMix.sideHasAudio) and the other comes to both ears. */
     const wantSpk = spotsBandOn && !abOn && dualShape.phase === 'off', wantA = spotsBandOn && abOn;
     if (wantSpk && preBandMuteRef.current === null) {
-      preBandMuteRef.current = isMutedRef.current; VM?.setMuted?.(true); setIsMuted(true);
+      preBandMuteRef.current = isMutedRef.current; bandListenerSpokeRef.current = false; VM?.setMuted?.(true); setIsMuted(true);
     } else if (!wantSpk && preBandMuteRef.current !== null) {
-      const back = preBandMuteRef.current; preBandMuteRef.current = null; VM?.setMuted?.(back); setIsMuted(back);
+      const back = preBandMuteRef.current; preBandMuteRef.current = null; bandListenerSpokeRef.current = false; VM?.setMuted?.(back); setIsMuted(back);
     }
     const mv = bandMutedARef.current;
     if (wantA && mv !== spotsVfo) {
@@ -4770,6 +4770,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   /* ★★ BAND MUTES THE SPEAKER, as on the web (Stuart, 2026-10-27: "you cannot hear anything anyway"): muted when Band
    *  starts, and put back as it was when Band ends. Declared after spotsBandOn — see the effect below it. */
   const preBandMuteRef = useRef<boolean | null>(null);
+  /** ★ beta98-2 the listener unmuted while Band held the speaker — a mute after that is not Band's (externalMuteBanner). */
+  const bandListenerSpokeRef = useRef(false);
   // Mute the live SDR while a recording plays so they don't fight over the audio
   // session; restore the prior mute state when the browser closes.
   const preRecMuteRef = useRef(false);
@@ -6227,6 +6229,10 @@ export default function SDRScreen({ route, navigation }: Props) {
       setVfoMute: (v, m) => { abClient()?.abSetMute?.(v, m); },
     });
   }, [silentOn, abOn, decVfo, isMuted, abClient, silentMute]);
+  /** ★★★ beta98-2 who holds the mute — the banner only for something else's (services/silentDecoder.ts externalMuteBanner). */
+  const muteCause = { muted: isMuted, paging: pagingOn, decoderHolds: silentMute.mutedByDecoder,
+    bandHolds: preBandMuteRef.current !== null && !bandListenerSpokeRef.current };
+  const muteNote = appMuteNote(muteCause);
   useEffect(() => () => {
     silentMute.release({ setSpeaker: (m) => (NativeModules.VibePowerModule as { setMuted?: (m: boolean) => void })?.setMuted?.(m) });
   }, [silentMute]);
@@ -8184,6 +8190,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         return;
       }
       if (!e.muted) silentMute.listenerUnmuted();   // ★★ APRS / LRPT: the listener's unmute stands (silentDecoder.ts)
+      if (!e.muted && preBandMuteRef.current !== null) bandListenerSpokeRef.current = true;   // ★ beta98-2 and Band's
       setIsMuted(!!e.muted);
       // OWRX: pause releases the lock-screen controls (native) and disconnects —
       // there's no play-to-reconnect because an OWRX reconnect resets the server
@@ -17181,7 +17188,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           /* ★ VibeServer ADS-B has its own screen (the map + live list); the shared `aircraft` must not also turn a running
            *  client decoder's box into a second copy of the table. OWRX's ADS-B (adsbOn never set) is unchanged. */
           aircraft={adsbOn || adsbViewOpen ? undefined : aircraft}
-          decoderStatus={decoderStatus}
+          decoderStatus={withMuteNote(decoderStatus, muteNote)}   // ★ beta98-2 the app's own mute, said in context
           decoding={activeDecoder === 'scanner' ? (scanner.ctl.state === 'STOPPED' || scanner.ctl.state === 'HOLD') : decoding}
           // Sit ABOVE the VTS bar (which shows the live station) rather than covering it —
           // both visible, VTS between the box and the controls. Lift by the measured VTS height.
@@ -17605,19 +17612,15 @@ export default function SDRScreen({ route, navigation }: Props) {
       {/* Local hardware muted (media-control pause): the RTL/waterfall keep running,
           only audio is muted. Tap unmutes + clears the media-control paused state.
           (Network instances disconnect on pause, so this is local-only.) */}
-      {/* ★★ V12 PAGING mutes the speaker while PAGE runs: the banner says so and is not a key (an unmute would be undone at
-          once — a control whose every use is a no-op is not offered). Closing PAGE puts the audio back as it was. */}
-      {isLocal && isMuted && pagingOn && !dataSaverOff && !reconnectFailedUi && (
-        <View style={[styles.mutedBanner, { top: bannerTop }]} pointerEvents="none">
-          <Text style={styles.mutedBannerText}>{pagingMutedBanner(isRecording)}</Text>
-        </View>
-      )}
-      {/* ★★ APRS / METEOR LRPT: the banner names the decoder and stays a key — the listener may unmute (silentDecoder.ts) */}
-      {isLocal && isMuted && !pagingOn && !dataSaverOff && !reconnectFailedUi && (
+      {/* ★★★ beta98-2 THE BANNER IS FOR SOMETHING ELSE'S MUTE ONLY (Stuart, 2026-11-29: "only when an external influence
+          such as airpods or a phone call has muted the audio") — AirPods out, a call, an interruption, lost Bluetooth,
+          another app's audio, a lock-screen / watch pause. The app's own mutes (APRS / METEOR LRPT / ORBCOMM, PAGE, Band)
+          say "audio muted" on their own status line instead (muteCause / appMuteNote, services/silentDecoder.ts). */}
+      {isLocal && externalMuteBanner(muteCause) && !dataSaverOff && !reconnectFailedUi && (
         <TouchableOpacity style={[styles.mutedBanner, { top: bannerTop }]}
           ref={screenNavRef('mutedBanner', unmute)}
           onPress={unmute} activeOpacity={0.85}>
-          <Text style={styles.mutedBannerText}>{isSilentDecoder(activeDecoder) && silentMute.holdsSpeaker ? silentMutedBanner(activeDecoder) : '🔇 AUDIO MUTED — TAP TO UNMUTE'}</Text>
+          <Text style={styles.mutedBannerText}>🔇 AUDIO MUTED — TAP TO UNMUTE</Text>
         </TouchableOpacity>
       )}
 
@@ -18134,6 +18137,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           watch={satWatch ? { single: satSingle, hybrid: satHybrid, onGallery: () => { markInteract(); setGalleryOpen(true); } } : null}
           picture={satPicture} pictureDone={satPictureDone}
           decLine={satDec && activeDecoder === satDec ? satDecLineShown(decoderStatus) : ''}
+          muteNote={satDec && activeDecoder === satDec ? muteNote : ''}   /* ★ beta98-2 ORBCOMM / LRPT / APRS: "audio muted" here, not a banner */
           packets={satDec === 'aprs' ? aprsLog.map((x) => x.line) : []}
           rxPos={serverPos ?? recvLoc ?? null}
           rxName={instanceName ?? ''}

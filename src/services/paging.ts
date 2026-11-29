@@ -46,10 +46,8 @@ export const PAGING_REC_NOTE =
   'recorded and decoded later. Normal audio comes back when PAGE stops.';
 /** Is REC silent now? Only while PAGE itself runs (APRS mutes the speaker but its audio records as ever). */
 export function pagingRecSilent(activeDecoder: string | null | undefined): boolean { return activeDecoder === 'paging'; }
-/** The banner while PAGE runs (it is not a key: an unmute would be undone at once) — and REC's state when it records. */
-export function pagingMutedBanner(recording: boolean): string {
-  return recording ? '\u{1F507} AUDIO MUTED \u00b7 REC SILENT WHILE PAGE RUNS' : '\u{1F507} AUDIO MUTED WHILE PAGE RUNS';
-}
+/* ★ beta98-2: no banner while PAGE runs — its mute is the app's own, so PAGE's status line says "audio muted"
+ *  (silentDecoder.ts appMuteNote; Stuart 2026-11-29: the banner is for an external mute only). REC says it is silent. */
 /** The hint under PAGE, with the client's names for its two rows (the app: protocol / rate; the R36S: PROTOCOL / RATE). */
 export function pagingHintFor(protocolRow: string, rateRow: string): string {
   return PAGING_LAW_NOTICE + ' Tune a paging channel in NFM with the filter at 12.5 kHz or wider. AUTO finds the protocol ' +
