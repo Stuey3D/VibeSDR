@@ -276,8 +276,7 @@ import { VOR_HINT, SARSAT_HINT, SARSAT_NOTE, vorSanitise, vorStateText, navCardS
 import { NCDXF_BANDS, NCDXF_HINT, NCDXF_FOLLOW_HINT, NCDXF_CALLS, ncdxfSanitise, ncdxfRows, ncdxfStatus, ncdxfStepColour, ncdxfFollowBand,
          ncdxfFollowAllowed, ncdxfFollowTunedAway, ncdxfBeaconOn, ncdxfSlot, type NcdxfReport } from '../../../src/services/ncdxf';   // ★ V12 NCDXF beacons
 import { JTTY_DIALS, JttySpots, jttySignalsFromJson, jttySpotFromJson, jttyTuneFor, renderJttyRows, renderJttySpots, type JttySignal } from './jtty';
-import { DSC_DISTRESS, DscCalls, dscFromJson, dscMapHtml, dscParams, dscTuneFor, renderDscRows, dscBandOf, dscBandLabel, dscBandChannels,
-         dscChannelsForDial, dscChannelOn, dscTuneOffer, dscKeyTitle, type DscCall, type DscPin, type DscChannel } from './dsc';
+import { DSC_DISTRESS, DscCalls, dscFromJson, dscParams, dscTuneFor, renderDscRows, dscBandOf, dscBandLabel, dscBandChannels, dscChannelsForDial, dscChannelOn, dscTuneOffer, dscKeyTitle, type DscCall, type DscPin, type DscChannel } from './dsc';
 import { parseSitorStatus, sitorStatusText, SITORA_HINT, type SitorStatus } from '../../../src/services/sitora';
 import { SAME_HINT, SELCAL_HINT, sameStateText, selcalStateText } from '../../../src/services/alertDecoders';   // ★ V12 EAS / SAME, SELCAL
 import { ALE_HINT, aleStateText, parseAleStatus } from '../../../src/services/aleDecoder';   // ★ V12 2G HF ALE
@@ -16136,9 +16135,10 @@ function openPinsMap(pins: DscPin[]) {
   // ★ beta93: the script from wherever the page's scripts come from, the DATA from the receiver directly (origin.ts).
   const jsOrigin = origin ? (assetOrigin() || origin) : '';
   const leaflet = LEAFLET_ASSET ? { js: jsOrigin + LEAFLET_ASSET.js, css: jsOrigin + LEAFLET_ASSET.css, jsSri: LEAFLET_ASSET.jsSri, cssSri: LEAFLET_ASSET.cssSri } : null;
-  void Promise.all([probeMapGL(), loadVibemapSource()]).then(([kit, m]) => {
+  // ★★ b100 main.ts split: the window's page itself (dscMapPage.ts) comes with the renderer — never part of the first visit
+  void Promise.all([probeMapGL(), loadVibemapSource(), import('./dscMapPage')]).then(([kit, m, pg]) => {
     if (w.closed) return;
-    w.document.write(dscMapHtml(kit, m.VIBEMAP_JS, pins, myPos(), leaflet, origin ? dataUrl(origin + '/mapdata/v1/') : '/mapdata/v1/'));
+    w.document.write(pg.dscMapHtml(kit, m.VIBEMAP_JS, pins, myPos(), leaflet, origin ? dataUrl(origin + '/mapdata/v1/') : '/mapdata/v1/'));
     w.document.close();
   }).catch((e) => {
     console.error('[map] the map could not load', e);
