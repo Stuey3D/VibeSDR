@@ -476,7 +476,7 @@ export const SKY_LEGEND: { label: string; css: string }[] = [
 /** A CSS gradient of the ramp (the web legend's strip). */
 export const SKY_RAMP_CSS = `linear-gradient(to right,${SKY_SNR_STOPS.map(([db, c]) => `${rgbCss(c)} ${Math.round(db / 18 * 100)}%`).join(',')})`;
 /** What the plot is, in one line (under it, both clients). */
-export const SKY_PLOT_WHAT = 'Where this aerial hears the satellites: one dot per bird per 5 s at its place in the sky, coloured by SNR — N up, E right, the rim is the horizon. Every bird with a decoder feeds it (ORBCOMM, Meteor, FUNcube, AX.25, CW beacons; a carrier heard with nothing decoded counts too, marked CARRIER). Grey = tracked, nothing heard.';
+export const SKY_PLOT_WHAT = 'Where this aerial hears the satellites: one dot per bird per 5 s at its place in the sky, coloured by SNR — N up, E right, the rim is the horizon. Every bird with a decoder feeds it (ORBCOMM, Meteor, FUNcube, AX.25, CW beacons; a carrier heard with nothing decoded counts too, marked CARRIER). Grey = tracked, nothing decoded.';
 /** ★★★ b100 the selection as the server's query kind ('all' or the kind) */
 export const skySelKind = (sel: SkySel) => (sel.kind === 'all' ? 'all' : sel.kind);
 
