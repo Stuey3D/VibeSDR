@@ -3289,12 +3289,15 @@ export class TrackView {
   private zoomStateSync() {
     let st: { on?: boolean; paused?: boolean } | null = null;
     try { st = this.af?.state?.() ?? null; } catch { st = null; }
-    const z: 'on' | 'off' | 'paused' | '' = !st ? '' : this.movedWhilePaused && (this.cardPausedFit || this.selPaused) ? 'off'
+    /* ★★ b100 (Stuart 11-29: "the auto zoom icon should appear but with a red circle and line through it like a stop sign to
+     *  indicate its not enabled"): never an EMPTY slot — no auto fit running here reads as OFF (the lens + the red no-entry).
+     *  Only the aviation-only map, whose ADS-B layer owns its own AUTO key, leaves the slot to that layer. */
+    const z: 'on' | 'off' | 'paused' | '' = !st ? (this.acLayer && !this.o.mixed ? '' : 'off') : this.movedWhilePaused && (this.cardPausedFit || this.selPaused) ? 'off'
       : this.cardPausedFit || this.selPaused ? 'paused' : st.on && !st.paused ? 'on' : 'off';
     if (z === this.zoomStateNow) return;
     this.zoomStateNow = z;
     const dk = this.root.querySelector('.mDock[data-dock="map"]') as HTMLElement | null;
-    const words = z === 'on' ? 'Auto zoom on' : z === 'paused' ? 'Auto zoom paused while a card is open' : z === 'off' ? 'Auto zoom off \u2014 you moved the map; press FIT or AUTO to resume' : '';
+    const words = z === 'on' ? 'Auto zoom on' : z === 'paused' ? 'Auto zoom paused while a card is open' : z === 'off' ? (st ? 'Auto zoom off \u2014 you moved the map; press FIT or AUTO to resume' : 'Auto zoom off') : '';
     if (dk) {
       if (z) dk.dataset.zoom = z; else delete dk.dataset.zoom;
       const zs = dk.querySelector('.zst') as HTMLElement | null;

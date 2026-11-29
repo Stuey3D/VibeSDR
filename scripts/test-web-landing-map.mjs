@@ -138,6 +138,10 @@ try {
     else if (tag === 'land') {
       await sleep(2500);
       console.log('   screenshot', await S.shot('landing-map-opened.png'));
+      // ★★ b100 (Stuart 11-29, this screenshot: the auto-zoom icon was missing beside the time) — never an empty slot; with no
+      //    auto fit running it is the zoom lens under the red no-entry
+      ok(await S.ev(`(() => { const z = document.querySelector('.trkView:not([hidden]) .mDock[data-dock="map"] .zst'); return !!z && z.innerHTML.trim() !== '' && z.getBoundingClientRect().height > 4; })()`) === true,
+         `b100: the MAP chip shows the auto-zoom state beside the time (${await S.ev(`document.querySelector('.trkView:not([hidden]) .mDock[data-dock="map"]')?.dataset.zoom || 'none'`)})`);
       // ── 3. the list: the nodes are rows ──
       console.log('── 3. the list shows its rows ──');
       await S.ev(`(() => { const v = ${VIEW}; if (v.querySelector('.trkList')?.dataset.pane === 'wf') v.querySelector('.lSwap')?.click(); if (!v.querySelector('.trkList')?.getClientRects().length) v.querySelector('.lSwapC, .mDock[data-dock="list"] .hTab, .mDock[data-dock="list"] button')?.click(); return 1; })()`);

@@ -300,8 +300,11 @@ export default function MapChrome(p: MapChromeProps) {
         <View style={timeNow ? (g.short ? s.mapTimeRow : s.mapTimeCol) : undefined}>
           <View>
             <ModeIcon name="map" size={22 * k} color={col} />
-            <View style={s.mapState}><ModeIcon name={p.map.ctl.auto === 'on' ? 'zoomAuto' : p.map.ctl.auto === 'paused' ? 'zoomPause' : 'noEntry'} size={12 * k}
-                                               color={p.map.ctl.auto === 'off' ? '#ff6b5e' : p.map.ctl.auto === 'paused' ? '#ffb833' : C.live} /></View>
+            {/* ★★ b100 (Stuart 11-29): OFF is the zoom lens with the red no-entry over it (the web's form), not the sign alone */}
+            <View style={s.mapState}>{p.map.ctl.auto === 'on' || p.map.ctl.auto === 'paused'
+              ? <ModeIcon name={p.map.ctl.auto === 'on' ? 'zoomAuto' : 'zoomPause'} size={12 * k} color={p.map.ctl.auto === 'paused' ? '#ffb833' : C.live} />
+              : <View><ModeIcon name="zoomLens" size={12 * k} color="#9fb0c2" />
+                  <View style={StyleSheet.absoluteFill}><ModeIcon name="noEntry" size={12 * k} color="#ff5a4d" /></View></View>}</View>
           </View>
           {/* ★★★ b100 under the glyph (beside it in the short row): a muted clock over the window, or the session mark */}
           {timeNow && <TimeMark t={timeNow} short={g.short} />}

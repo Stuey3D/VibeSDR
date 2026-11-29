@@ -155,6 +155,8 @@ try {
   await M.js(`MC.card('map', false); MC.card('list', false); true`); await sleep(400);
   ok(await tchip() === '1D', `the map's default window (24 H) reads 1D on the chip (${await tchip()})`);
   ok(await M.js(`(() => { const t = document.querySelector('.mDock[data-dock="map"] .tst'), z = document.querySelector('.mDock[data-dock="map"] .zst'); return !!t && !!z && t.parentElement === z.parentElement && t.previousElementSibling === z && t.getBoundingClientRect().top >= z.getBoundingClientRect().bottom - 1; })()`), 'it sits directly under the auto-zoom glyph, in the same chip');
+  // ★★ b100 (Stuart 11-29: the zoom icon was missing beside the time) — the auto-zoom glyph is NEVER an empty slot: on, paused, or the lens with the red no-entry
+  ok(await M.js(`(() => { const z = document.querySelector('.mDock[data-dock="map"] .zst'); return !!z && z.innerHTML.trim() !== '' && z.getBoundingClientRect().height > 4; })()`), `b100: the auto-zoom glyph is drawn beside the time (${await M.js(`document.querySelector('.mDock[data-dock="map"]')?.dataset.zoom || 'none'`)})`);
   ok(await M.js(`!document.querySelector('.mDock[data-dock="map"] .tst button, .mDock[data-dock="map"] .hCard > button:not(.mchip)') && document.querySelector('.mDock[data-dock="map"] .tst').closest('.mchip') !== null`), 'read-only: no button of its own — it is part of the MAP chip\'s one button');
   ok(/Time window: the last 24 hours/.test(await M.js(`document.querySelector('.mDock[data-dock="map"] .mchip').getAttribute('aria-label')`)), 'the MAP chip\'s name says the window (screen readers, the tooltip)');
   await chipShot('1d');
