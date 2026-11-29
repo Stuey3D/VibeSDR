@@ -16,11 +16,11 @@
  *     transform. */
 import { globeFrame, globeLabels, globeLayers, globeScene, type SatTrack } from '../../../src/services/satellites';
 import {
-  passHistoryKinds, passHistorySource, passKey, passMomentsText, passReadout, passSampleAt, passSkyPaths, passStripText, passTrackFrom,
+  passHistoryBand, passHistoryFrom, passHistoryQuery, passHistorySource, passKey, passMomentsText, passReadout, passSampleAt, passSkyPaths, passStripText, passTrackFrom,
   passTrailRuns, passVerdict, PassPlayer, PASS_GRADE_CSS, PASS_KEY_TEXT, PASS_LIVE_NOW, PASS_PREVIEW_STOP, PASS_SPEEDS, PASS_START_DELAY_MS, PASS_VERDICT_ROWS,
-  passPreviewPress, previewId, skyHistory, type PassGrade, type PassPreviewRow, type PassTrack, type PassVerdict, type SkyHistory,
+  passPreviewPress, previewId, type PassGrade, type PassPreviewRow, type PassTrack, type PassVerdict, type SkyHistory,
 } from '../../../src/services/satPreview';
-import { parseSkyPlotJson, skyPlotQuery, skyPlotScene, skyPlotXY } from '../../../src/utils/skyPlot';
+import { parseSkyPlotJson, skyPlotScene, skyPlotXY } from '../../../src/utils/skyPlot';
 import { paintGlobe } from './globePaint';
 import { pushBack } from './gamepad';
 
@@ -91,7 +91,7 @@ export class PassPreviewView {
   private q: Record<string, HTMLElement> = {};
   private cv: HTMLCanvasElement;
   private seek: HTMLInputElement;
-  private histUsed: { kind: string; h: SkyHistory | null } = { kind: '', h: null };
+  private histUsed: { band: string; h: SkyHistory | null } = { band: '', h: null };
   /** frames drawn (tests: none while paused / stopped) */
   frames = 0;
 
@@ -151,28 +151,22 @@ export class PassPreviewView {
     this.d.track(norad, aos, los);
   }
 
-  // ── the station's history (the sky plot's cells — read once per kind, again after 10 min) ─────────────────────────
-  private historyFor(decoder: string | undefined): { kind: string; h: SkyHistory | null; ready: boolean } {
-    const kinds = passHistoryKinds(decoder);
-    let ready = true;
-    for (const k of kinds) {
-      const e = this.hist.get(k);
-      if (!e || (!e.busy && Date.now() - e.at > 600_000)) this.loadHistory(k);
-      if (!this.hist.get(k) || this.hist.get(k)!.busy) ready = false;
-    }
-    // the bird's own decoder's history when it has a fair amount, else ORBCOMM's (the aerial's general picture)
-    for (const k of kinds) { const h = this.hist.get(k)?.h; if (h && h.dots >= 30) return { kind: k, h, ready }; }
-    for (const k of kinds) { const h = this.hist.get(k)?.h; if (h) return { kind: k, h, ready }; }
-    return { kind: kinds[kinds.length - 1], h: null, ready };
+  // ── the station's history (★★★ b100 every source's cells in the pass's BAND — read once per band, again after 10 min) ──
+  private historyFor(hz: number): { band: string; h: SkyHistory | null; ready: boolean } {
+    const band = passHistoryBand(hz);
+    const e = this.hist.get(band);
+    if (!e || (!e.busy && Date.now() - e.at > 600_000)) this.loadHistory(band);
+    const x = this.hist.get(band);
+    return { band, h: x?.h ?? null, ready: !!x && !x.busy };
   }
-  private loadHistory(kind: string) {
-    if (!this.d.skyGet) { this.hist.set(kind, { h: null, at: Date.now(), busy: false }); return; }
-    this.hist.set(kind, { h: this.hist.get(kind)?.h ?? null, at: Date.now(), busy: true });
-    this.d.skyGet(skyPlotQuery(kind, this.d.skyRadio?.() ?? '', 0, 0, false, 'auto', true)).then((txt) => {
+  private loadHistory(band: ReturnType<typeof passHistoryBand>) {
+    if (!this.d.skyGet) { this.hist.set(band, { h: null, at: Date.now(), busy: false }); return; }
+    this.hist.set(band, { h: this.hist.get(band)?.h ?? null, at: Date.now(), busy: true });
+    this.d.skyGet(passHistoryQuery(band, this.d.skyRadio?.() ?? '')).then((txt) => {
       let h: SkyHistory | null = null;
-      try { h = txt ? skyHistory(parseSkyPlotJson(JSON.parse(txt))?.cells) : null; } catch { h = null; }
-      this.hist.set(kind, { h, at: Date.now(), busy: false });
-    }, () => this.hist.set(kind, { h: null, at: Date.now(), busy: false })).then(() => {
+      try { h = txt ? passHistoryFrom(parseSkyPlotJson(JSON.parse(txt)), band) : null; } catch { h = null; }
+      this.hist.set(band, { h, at: Date.now(), busy: false });
+    }, () => this.hist.set(band, { h: null, at: Date.now(), busy: false })).then(() => {
       if (this.cur?.pt) this.paintStatic();
       this.d.changed();
     });
@@ -182,7 +176,7 @@ export class PassPreviewView {
   verdictFor(r: PassPreviewRow): PassVerdict | null {
     const pt = this.ptFor(r.norad, r.aos, r.los);
     if (!pt) return null;
-    const h = this.historyFor(r.decoder);
+    const h = this.historyFor(r.hz);
     return h.ready ? passVerdict(pt, h.h) : null;
   }
   /** Ask the server for the first few hearable future passes' tracks — ONE a call (the panel renders once a second). */
@@ -190,7 +184,7 @@ export class PassPreviewView {
     for (const r of rows.slice(0, PASS_VERDICT_ROWS)) {
       const k = passKey(r.norad, r.aos);
       if (this.tracks.has(k) || this.asked.has(k)) continue;
-      this.historyFor(r.decoder);
+      this.historyFor(r.hz);
       this.ask(r.norad, r.aos, r.los);
       return;
     }
@@ -211,7 +205,7 @@ export class PassPreviewView {
     // ★★ Stuart: the pass list can be far below the globe — bring the preview into view FIRST, then play
     this.el.scrollIntoView({ block: 'start', inline: 'nearest' });
     this.readInk();
-    this.historyFor(r.decoder);
+    this.historyFor(r.hz);
     if (this.tracks.has(k)) this.build();
     else { this.blank('Fetching this pass from the server…'); this.asked.delete(k); this.ask(r.norad, r.aos, r.los); }
     this.d.changed();
@@ -267,7 +261,7 @@ export class PassPreviewView {
     const c = this.cur; const rx = this.d.rxPos();
     if (!c?.pt || !rx) return;
     const pt = c.pt, W = this.cv.width, H = this.cv.height;
-    this.histUsed = this.historyFor(c.decoder);
+    this.histUsed = this.historyFor(c.hz);
     const h = this.histUsed.h;
     this.bg = document.createElement('canvas'); this.bg.width = W; this.bg.height = H;
     const g0 = globeScene(W, H, rx, null, pt.geo, pt.tcaIdx);
@@ -299,7 +293,7 @@ export class PassPreviewView {
     const v = passVerdict(pt, h);
     this.q.verdict.innerHTML = `<span class="sat-pvd g-${v.grade}"></span>${esc(v.text)}`;
     this.q.verdict.dataset.grade = v.grade;
-    this.q.src.textContent = passHistorySource(this.histUsed.kind, h);
+    this.q.src.textContent = passHistorySource(h);
     this.q.key.hidden = !h;
     this.draw();
   }

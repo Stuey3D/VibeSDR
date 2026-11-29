@@ -41,6 +41,10 @@ public:
         std::function<void(const std::string&)> json;       ///< a JSON text frame
         /** A spot, with its RF frequency — for the gallery's summary (DecoderTap::spot). */
         std::function<void(const cw::Spot&, double rfHz)> spot;
+        /** ★★★ b100 THE SKY PLOT (vibe_skyplot.h Feeder): once a second while the skimmer is AIMED on a satellite lock (a
+         *  beacon pick) — the strongest signal in the window: its SNR (NaN = nothing heard) and the characters read off it
+         *  this second. Null = not fed. */
+        std::function<void(double snrDb, unsigned chars)> sky;
     };
     /** `skimmer`: IQ in (feedIq), else 48 kHz listener audio (feedAudio). `widthHz`: the skimmer's segment (clamped to
      *  what the IQ carries). `rfOfAudio`: a listener's audio Hz → RF Hz (their dial and mode); null = audio only. */
@@ -213,7 +217,16 @@ private:
         const uint8_t st = conf > 0 ? 3 : sk_->tracked() > 0 ? 1 : 0;
         if (st != state_) { state_ = st; if (out_.state) out_.state(st); }
         if (now - lastListAt_ >= 1000) { lastListAt_ = now; sendList(v); }
+        if (skim_ && aimed_ && out_.sky && now - lastSkyAt_ >= 1000) {   // ★★★ b100
+            lastSkyAt_ = now;
+            const cw::SignalView* best = nullptr;
+            for (auto& sv : v) if (sv.active && (!best || sv.snrDb > best->snrDb)) best = &sv;
+            unsigned ch = 0;
+            if (best) { if (best->id == skyId_ && best->chars >= skyChars_) ch = best->chars - skyChars_; skyId_ = best->id; skyChars_ = best->chars; }
+            out_.sky(best ? double(best->snrDb) : NAN, ch);
+        }
     }
+    int64_t lastSkyAt_ = 0; int skyId_ = -1; unsigned skyChars_ = 0;   // ★★★ b100
     void flushText() {
         if (pend_.empty()) return;
         if (out_.text) out_.text(clean(pend_, 4096));

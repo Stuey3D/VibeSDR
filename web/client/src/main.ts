@@ -157,7 +157,8 @@ import { logRadioChoices, keepRadioPick, radioQuery, radioPasses, heardByText, r
 import { orbAttachParams } from '../../../src/services/orbcomm';
 import { orbOverlayFrom, orbLabelPlan } from '../../../src/utils/orbcommView';
 import { xpdrListen, xpdrOverlayFrom } from '../../../src/services/xpdr';   // ★★★ beta94 the transponder finder (its slice + arrows, LISTEN)   // ★★ 2026-11-24 the ORBCOMM slice on the waterfall   // ★★ 2026-11-24 ORBCOMM (the SATELLITE pick's attach + max_carriers)
-import { parseSkyPlotJson, skyModeOf, skyModesHtml, skyPlotQuery, skyPlotSvg, skyRadioFromBase, skySceneFor, skySummaryFor, SKY_LEGEND, SKY_PLOT_WHAT, type SkyMode, type SkyPlotData } from '../../../src/utils/skyPlot';   // ★★ 2026-11-24 THE SKY PLOT
+import { parseSkyPlotJson, skyLegendSourcesHtml, skyModeOf, skyModesHtml, skyPlotQuery, skyPlotSvg, skyRadioFromBase, skySceneFor, skySelKind, skySelValid, skySelWith, skySourceChipsHtml, skySourcesLine,
+  skySummaryFor, SKY_LEGEND, SKY_PLOT_WHAT, SKY_SEL_ALL, type SkyMode, type SkyPlotData, type SkySel } from '../../../src/utils/skyPlot';   // ★★ 2026-11-24 THE SKY PLOT
 import { galleryOriginTag, galleryOriginWords } from '../../../src/utils/galleryOrigin';
 import { DX_SORTS, dxEmptyLine, dxFooter, dxNewAlerts, dxPageCount, dxQuery, dxSubline, dxSuspectLine, dxTags, dxTitle,
          dxTuneTarget, dxWhen, dxWhere, type DxAlert, type DxEntry, type DxPage, type DxSort } from '../../../src/utils/dxLog';
@@ -21711,6 +21712,7 @@ function galShowTlm(it: GalleryItem, body: string): boolean {
  *  (its /r/<id>) when it is one of them. DOWNLOAD saves the server's own PNG of the same view. */
 let galSkyRadio: string | null = null;   // null = not chosen yet: this radio when it is a choice
 let galSkyMode: SkyMode = 'auto';          // ★★★ beta94 AUTO / TRACKS / HEATMAP
+let galSkySel: SkySel = SKY_SEL_ALL;         // ★★★ b100 every source by default; the chips narrow it
 let galSkySeq = 0;
 function galSkyEl(): HTMLElement {
   let el = document.getElementById('galSky');
@@ -21723,7 +21725,8 @@ function galSkyEl(): HTMLElement {
       + `#galSky .galSkyLeg i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:-1px}`
       + `#galSky .galSkySum{text-align:center;margin-top:4px}`
       + `#galSky .sky-modes{display:flex;justify-content:center;gap:6px;margin:4px 0}`
-      + `#galSky .sky-modes .btn{font-size:12px;padding:2px 10px;min-height:0}`;
+      + `#galSky .sky-modes .btn{font-size:12px;padding:2px 10px;min-height:0}`
+      + `#galSky .sky-srcleg{font:11px system-ui,sans-serif;opacity:.75;text-align:center;line-height:1.35;margin-top:2px}`;
     document.head.appendChild(st);
   }
   return el;
@@ -21736,14 +21739,14 @@ async function openGallerySky() {
   $('galText').hidden = true; ($('galImg') as HTMLImageElement).hidden = true; galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
   galMeshHide();
   galTrReset();
-  $('galViewMeta').textContent = 'SKY PLOT · ORBCOMM';
+  $('galViewMeta').textContent = 'SKY PLOT · ' + (galSkySel.kind === 'all' ? 'EVERY SATELLITE' : galSkySel.kind.toUpperCase());
   el.hidden = false;
   el.innerHTML = '<div class="hint">Loading…</div>';
   const mine = skyRadioFromBase(BASE_PATH);
   const pick = galSkyRadio ?? mine;
   let d: SkyPlotData | null = null, err = '';
   try {
-    const r = await fetch(galUrl(skyPlotQuery('orbcomm', pick)), { cache: 'no-store' });
+    const r = await fetch(galUrl(skyPlotQuery(skySelKind(galSkySel), pick, 0, 0, false, 'auto', false, { band: galSkySel.band })), { cache: 'no-store' });
     const j = await r.json().catch(() => null);
     d = parseSkyPlotJson(j);
     if (!d) err = String((j as any)?.error || 'The sky plot could not be read.');
@@ -21752,10 +21755,12 @@ async function openGallerySky() {
   // ★ the chips: this radio first time when it is one of them; a pick no longer offered → every radio
   const ok = (id: string) => !!d?.radios && d.radios.some((x) => x.id === id);
   if (d && pick && !ok(pick) && d.radios) { galSkyRadio = ''; void openGallerySky(); return; }
+  // ★★★ b100 a source / band chip the store no longer holds → every source
+  if (d && d.sources.length) { const v = skySelValid(galSkySel, d.sources); if (v.kind !== galSkySel.kind || v.band !== galSkySel.band) { galSkySel = v; void openGallerySky(); return; } }
   const shown = d?.radios ? pick : '';
   const dl = $('galDl') as HTMLAnchorElement;
-  const png = galUrl(skyPlotQuery('orbcomm', pick, 0, 0, true, galSkyMode));
-  dl.href = png + (png.includes('?') ? '&' : '?') + 'download=1'; dl.download = 'ORBCOMM sky plot.png';
+  const png = galUrl(skyPlotQuery(skySelKind(galSkySel), pick, 0, 0, true, galSkyMode, false, { band: galSkySel.band }));
+  dl.href = png + (png.includes('?') ? '&' : '?') + 'download=1'; dl.download = 'Sky plot.png';
   el.innerHTML = '';
   if (!d) { const h = document.createElement('div'); h.className = 'hint'; h.textContent = err; el.appendChild(h); return; }
   if (d.radios) {
@@ -21773,13 +21778,21 @@ async function openGallerySky() {
   }
   const fig = document.createElement('div');
   const now = Date.now() / 1000;
-  fig.innerHTML = skyPlotSvg(skySceneFor(galSkyMode, d.cells, d.dots, now, 300, 6000), 'Sky plot: where this aerial hears the ORBCOMM satellites')
+  fig.innerHTML = skyPlotSvg(skySceneFor(galSkyMode, d.cells, d.dots, now, 300, 6000), 'Sky plot: where this aerial hears the satellites')
     + (d.cells ? skyModesHtml(galSkyMode) : '')
-    + `<div class="galSkyLeg">${SKY_LEGEND.map((k) => `<span><i style="background:${k.css}"></i>${k.label.replace(/[<>&]/g, '')}</span>`).join('')}</div>`;
-  fig.onclick = (e) => { const b = (e.target as HTMLElement).closest('button[data-act="skymode"]') as HTMLButtonElement | null; if (b) { galSkyMode = skyModeOf(b.dataset.v); void openGallerySky(); } };
+    + skySourceChipsHtml(d.sources, galSkySel)   // ★★★ b100 ALL · ORBCOMM · METEOR · FUNCUBE … (only what the store holds)
+    + `<div class="galSkyLeg">${SKY_LEGEND.map((k) => `<span><i style="background:${k.css}"></i>${k.label.replace(/[<>&]/g, '')}</span>`).join('')}</div>`
+    + skyLegendSourcesHtml(d.sources, galSkySel);
+  fig.onclick = (e) => {
+    const b = (e.target as HTMLElement).closest('button[data-act]') as HTMLButtonElement | null;
+    if (!b) return;
+    if (b.dataset.act === 'skymode') { galSkyMode = skyModeOf(b.dataset.v); void openGallerySky(); }
+    else if (b.dataset.act === 'skysrc') { galSkySel = skySelWith(galSkySel, 'kind', b.dataset.k); void openGallerySky(); }
+    else if (b.dataset.act === 'skyband') { galSkySel = skySelWith(galSkySel, 'band', b.dataset.b); void openGallerySky(); }
+  };
   el.appendChild(fig);
   const sum = document.createElement('div'); sum.className = 'hint galSkySum';
-  sum.textContent = skySummaryFor(galSkyMode, d.cells, d.dots, now, d.truncated) || 'No dots for this radio yet.';
+  sum.textContent = [skySummaryFor(galSkyMode, d.cells, d.dots, now, d.truncated) || 'No dots for this radio yet.', skySourcesLine(d.dots)].filter(Boolean).join(' · ');
   el.appendChild(sum);
   const what = document.createElement('div'); what.className = 'hint';
   what.textContent = SKY_PLOT_WHAT + (d.radios && !shown ? ' Every radio together is only meaningful when they share an aerial.' : '');
@@ -21855,16 +21868,16 @@ async function renderGallery(page = galPage) {
     const skyRow = () => {
       /* ★★ 2026-11-24 THE SKY PLOT — a standing row on the first page of ALL and ORBCOMM once the server holds dots (an older
        *  server, or none yet: no row). VIEW opens the dome (openGallerySky). */
-      if ((galKind === '' || galKind === 'orbcomm') && galPage === 1) {
+      if ((galKind === '' || galKind === 'orbcomm' || galKind === 'lrpt' || galKind === 'fctlm') && galPage === 1) {   // ★★★ b100 Meteor + FUNcube feed it too
         const kindAt = galKind;
-        void fetch(galUrl(skyPlotQuery('orbcomm')), { cache: 'no-store' })
+        void fetch(galUrl(skyPlotQuery('all')), { cache: 'no-store' })   // ★★★ b100 every bird's
           .then((r) => (r.ok ? r.json() : null)).then((j) => {
             const d = parseSkyPlotJson(j);
             if (!d || !d.dots.length || host.querySelector('.galSky') || galKind !== kindAt || galPage !== 1 || !$('galView').hidden) return;
             const row = document.createElement('div'); row.className = 'sres galSky'; row.tabIndex = 0; row.setAttribute('role', 'button');
             const f = document.createElement('span'); f.className = 'f'; f.textContent = 'SKY PLOT';
             const n = document.createElement('span'); n.className = 'n';
-            n.appendChild(document.createTextNode(`ORBCOMM · ${skySummaryFor('auto', d.cells, d.dots, Date.now() / 1000, d.truncated)}`));
+            n.appendChild(document.createTextNode(`${skySourcesLine(d.dots) || (d.kind === 'all' ? 'EVERY SATELLITE' : 'ORBCOMM')} · ${skySummaryFor('auto', d.cells, d.dots, Date.now() / 1000, d.truncated)}`));
             n.appendChild(document.createElement('br'));
             const src = document.createElement('span'); src.className = 'src';
             src.textContent = 'Where this server’s aerials hear the satellites, by SNR — grey where tracked but nothing decoded';

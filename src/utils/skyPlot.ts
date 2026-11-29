@@ -19,6 +19,109 @@ export interface SkyDot {
   count?: number;
   /** the radio id that heard it ('' = unknown — written before radios were recorded) */
   radio?: string;
+  /** ★★★ b100 what was measured (SKY_KINDS: 'orbcomm', 'meteor', 'funcube', 'aprs', 'cw', 'carrier'); absent = orbcomm (a live
+   *  ORBCOMM dot, an older server) */
+  kind?: SkyKind;
+  /** ★★★ b100 which aerial heard it ('hf' | 'vhf' | 'uhf' | 'shf') */
+  band?: SkyBand;
+  /** ★★★ b100 FEC-corrected bytes in the bucket (FUNcube's RS, an AX.25 frame's FX.25 / IL2P) */
+  fec?: number;
+}
+
+/* ══ ★★★ b100 THE SKY PLOT FOR EVERY BIRD (Stuart 11-29: "shouldnt the heatmap apply to all satellites we can get a reading
+ *  off such as meteor etc?" · "funcube telemetry is another good metric for the heatmap"). The server keeps ONE store for
+ *  every source (vibe_skyplot.h), each dot tagged with what was measured (its KIND) and which aerial heard it (its BAND).
+ *  The plot shows every source by default and offers a chip per source and per band THE STORE HOLDS (never a dead chip);
+ *  the legend says what each source's dots mean. ══ */
+export type SkyKind = 'orbcomm' | 'meteor' | 'aprs' | 'funcube' | 'cw' | 'carrier';
+export type SkyBand = 'hf' | 'vhf' | 'uhf' | 'shf';
+/** The wire's kind numbers (vibe_skyplot.h Kind) */
+export const SKY_KINDS: SkyKind[] = ['orbcomm', 'meteor', 'aprs', 'funcube', 'cw', 'carrier'];
+const kindOfNum = (k: unknown): SkyKind | undefined => (fin(k) && k >= 1 && k <= SKY_KINDS.length ? SKY_KINDS[Math.floor(k) - 1] : undefined);
+const BANDS: SkyBand[] = ['hf', 'vhf', 'uhf', 'shf'];
+const bandOfNum = (b: unknown): SkyBand | undefined => (fin(b) && b >= 1 && b <= 4 ? BANDS[Math.floor(b) - 1] : undefined);
+export const isSkyKind = (k: unknown): k is SkyKind => typeof k === 'string' && (SKY_KINDS as string[]).includes(k);
+export const isSkyBand = (b: unknown): b is SkyBand => typeof b === 'string' && (BANDS as string[]).includes(b);
+/** The band a downlink is heard in (vibe_skyplot.h bandOfHz): 137 and 145 MHz are both VHF — one aerial on most stations. */
+export function skyBandOfHz(hz: number): SkyBand {
+  return !(hz > 0) ? 'vhf' : hz < 30e6 ? 'hf' : hz < 300e6 ? 'vhf' : hz < 1000e6 ? 'uhf' : 'shf';
+}
+/** A source DECODED something (frames, lines, packets, Morse) — the pass rating weighs these above a bare carrier. */
+export const skyKindDecoded = (k: SkyKind) => k !== 'carrier';
+/** The chips' names */
+export const SKY_KIND_LABEL: Record<SkyKind, string> = {
+  orbcomm: 'ORBCOMM', meteor: 'METEOR', aprs: 'AX.25', funcube: 'FUNCUBE', cw: 'CW BEACON', carrier: 'CARRIER',
+};
+export const SKY_BAND_LABEL: Record<SkyBand, string> = { hf: 'HF', vhf: 'VHF', uhf: 'UHF', shf: '1 GHz+' };
+/** ★★ THE LEGEND'S WORDS — what a dot of each source MEANS (one line each, shown for the sources present). */
+export const SKY_KIND_WHAT: Record<SkyKind, string> = {
+  orbcomm: 'ORBCOMM: packets decoded in the 5 s (137 MHz), coloured by the carrier’s SNR',
+  meteor: 'METEOR: LRPT frames and picture lines decoded, coloured by the demodulator’s SNR',
+  aprs: 'AX.25: a packet bird’s frames decoded (a quiet bird leaves no grey: silence is not a miss)',
+  funcube: 'FUNCUBE: telemetry frames decoded, coloured by SNR (the RS bytes they needed are counted)',
+  cw: 'CW BEACON: the beacon’s Morse read, coloured by its SNR',
+  carrier: 'CARRIER: the downlink or beacon heard over the floor but NOTHING decoded — the weakest evidence',
+};
+/** What the store holds for the radio (skyplot.json "sources"): the chips and the legend come from this. */
+export interface SkySource { kind: SkyKind; band: SkyBand; n: number; grey: number; last: number }
+export function parseSkySources(v: unknown): SkySource[] {
+  if (!Array.isArray(v)) return [];
+  const out: SkySource[] = [];
+  for (const x of v.slice(0, 64)) {
+    const o = x as Record<string, unknown> | null;
+    if (!o || !isSkyKind(o.kind) || !isSkyBand(o.band)) continue;
+    out.push({ kind: o.kind, band: o.band, n: fin(o.n) && o.n > 0 ? Math.floor(o.n) : 0, grey: fin(o.grey) && o.grey > 0 ? Math.floor(o.grey) : 0, last: fin(o.last) ? o.last : 0 });
+  }
+  return out;
+}
+/** The plot's choice: every source ('all') or one kind; every band ('') or one. */
+export interface SkySel { kind: SkyKind | 'all'; band: SkyBand | '' }
+export const SKY_SEL_ALL: SkySel = { kind: 'all', band: '' };
+/** The chips to offer: a kind row only when the store holds two or more kinds, a band row only with two or more bands
+ *  (one source = nothing to choose: no chips). Counts are the 30-day dots (heard + grey). */
+export function skySourceChips(src: SkySource[]): { kinds: { id: SkyKind | 'all'; label: string; n: number }[]; bands: { id: SkyBand | ''; label: string; n: number }[] } {
+  const byKind = new Map<SkyKind, number>(), byBand = new Map<SkyBand, number>();
+  for (const s of src) { byKind.set(s.kind, (byKind.get(s.kind) ?? 0) + s.n + s.grey); byBand.set(s.band, (byBand.get(s.band) ?? 0) + s.n + s.grey); }
+  const total = [...byKind.values()].reduce((a, b) => a + b, 0);
+  const kinds = byKind.size >= 2
+    ? [{ id: 'all' as const, label: 'ALL', n: total }, ...SKY_KINDS.filter((k) => byKind.has(k)).map((k) => ({ id: k, label: SKY_KIND_LABEL[k], n: byKind.get(k)! }))]
+    : [];
+  const bands = byBand.size >= 2
+    ? [{ id: '' as const, label: 'ALL BANDS', n: total }, ...BANDS.filter((b) => byBand.has(b)).map((b) => ({ id: b, label: SKY_BAND_LABEL[b], n: byBand.get(b)! }))]
+    : [];
+  return { kinds, bands };
+}
+/** A choice the store can still answer (a chip that went away falls back to ALL). */
+export function skySelValid(sel: SkySel, src: SkySource[]): SkySel {
+  const kind = sel.kind === 'all' || src.some((s) => s.kind === sel.kind) ? sel.kind : 'all';
+  const band = !sel.band || src.some((s) => s.band === sel.band) ? sel.band : '';
+  return { kind, band };
+}
+/** The legend's source lines for what is shown (the sources present under the choice). */
+export function skyLegendSources(src: SkySource[], sel: SkySel = SKY_SEL_ALL): { kind: SkyKind; text: string; n: number }[] {
+  const by = new Map<SkyKind, number>();
+  for (const s of src) if ((sel.kind === 'all' || s.kind === sel.kind) && (!sel.band || s.band === sel.band)) by.set(s.kind, (by.get(s.kind) ?? 0) + s.n + s.grey);
+  return SKY_KINDS.filter((k) => by.has(k)).map((k) => ({ kind: k, text: SKY_KIND_WHAT[k], n: by.get(k)! }));
+}
+/** A dot passes the choice (live ORBCOMM dots carry no kind: orbcomm, VHF). */
+export function skyDotIn(d: SkyDot, sel: SkySel): boolean {
+  return (sel.kind === 'all' || (d.kind ?? 'orbcomm') === sel.kind) && (!sel.band || (d.band ?? 'vhf') === sel.band);
+}
+/** "ORBCOMM 12,300 · METEOR 420 · FUNCUBE 96 (1.4 RS bytes fixed a frame)" — the dots shown, by source (tracks view). */
+export function skySourcesLine(dots: SkyDot[]): string {
+  const by = new Map<SkyKind, { n: number; fec: number; units: number }>();
+  for (const d of dots) {
+    const k = d.kind ?? 'orbcomm';
+    const x = by.get(k) ?? { n: 0, fec: 0, units: 0 };
+    x.n++; if (d.snr != null) { x.fec += d.fec ?? 0; x.units += d.count ?? 0; }
+    by.set(k, x);
+  }
+  if (by.size < 2 && !by.has('funcube')) return '';
+  return SKY_KINDS.filter((k) => by.has(k)).map((k) => {
+    const x = by.get(k)!;
+    const fec = k === 'funcube' && x.units > 0 ? ` (${(x.fec / x.units).toFixed(1)} RS bytes fixed a frame)` : '';
+    return `${SKY_KIND_LABEL[k]} ${x.n.toLocaleString('en-GB')}${fec}`;
+  }).join(' · ');
 }
 
 export type Rgb = [number, number, number];
@@ -82,6 +185,12 @@ export interface SkyPlotData {
   count: number; truncated: boolean;
   /** ★★★ beta94 the sky by POSITION (30 days, whatever the dot log still holds) — null = an older server */
   cells: SkyCells | null;
+  /** ★★★ b100 what the store holds, every kind and band ([] = an older server: ORBCOMM only) */
+  sources: SkySource[];
+  /** ★★★ b100 the band asked for ('' = every band) */
+  band: SkyBand | '';
+  /** ★★★ b100 ?split=1 — the cells a kind at a time; null = not asked / an older server */
+  cellsByKind: Map<SkyKind, SkyCells> | null;
 }
 /** The stored view's cap (vibe_skyplot.h kMaxOut). */
 export const SKY_MAX_DOTS = 20000;
@@ -99,7 +208,17 @@ export function parseSkyPlotJson(j: unknown): SkyPlotData | null {
     if (fin(d[6]) && d[6] >= 0) x.count = Math.floor(d[6]);
     const ri = fin(d[7]) ? Math.floor(d[7]) : -1;
     x.radio = ri >= 0 && ri < ids.length ? ids[ri] : '';
+    // ★★★ b100 kind, band, FEC (an older server sends the kind only; its dots are ORBCOMM's, VHF)
+    const k = kindOfNum(d[4]); if (k) x.kind = k;
+    x.band = bandOfNum(d[8]) ?? 'vhf';
+    if (fin(d[9]) && d[9] > 0) x.fec = Math.floor(d[9]);
     dots.push(x);
+  }
+  // ★★★ b100 the cells a kind at a time (?split=1 — the pass rating)
+  let byKind: Map<SkyKind, SkyCells> | null = null;
+  if (o.cellsByKind && typeof o.cellsByKind === 'object') {
+    byKind = new Map();
+    for (const [k, v] of Object.entries(o.cellsByKind as Record<string, unknown>)) { const c = isSkyKind(k) ? parseSkyCells(v) : null; if (c) byKind.set(k as SkyKind, c); }
   }
   return {
     kind: typeof o.kind === 'string' ? o.kind.replace(/[^a-z]/g, '').slice(0, 16) : '',
@@ -107,6 +226,9 @@ export function parseSkyPlotJson(j: unknown): SkyPlotData | null {
     radioUnknown: fin(o.radioUnknown) && o.radioUnknown > 0 ? Math.floor(o.radioUnknown) : 0,
     count: fin(o.count) && o.count >= 0 ? Math.floor(o.count) : dots.length, truncated: o.truncated === true,
     cells: parseSkyCells(o.cells),
+    sources: parseSkySources(o.sources),
+    band: isSkyBand(o.band) ? o.band : '',
+    cellsByKind: byKind,
   };
 }
 
@@ -257,9 +379,13 @@ export function skyPlotMerge(prev: SkyDot[], add: SkyDot[], max = SKY_MAX_DOTS):
   return out.length > max ? out.slice(0, max) : out;
 }
 
-/** "/vibeserver/skyplot.json?kind=orbcomm&radio=a1b2c3d4" (radio '' = every radio; days 0 = all kept). */
-export function skyPlotQuery(kind: string, radio = '', days = 0, norad = 0, png = false, mode: SkyMode = 'auto', cellsOnly = false): string {
+/** "/vibeserver/skyplot.json?kind=orbcomm&radio=a1b2c3d4" (radio '' = every radio; days 0 = all kept). ★★★ b100 kind
+ *  'all' = every source; `x.band` one band; `x.split` the cells a kind at a time (the pass rating). */
+export function skyPlotQuery(kind: string, radio = '', days = 0, norad = 0, png = false, mode: SkyMode = 'auto', cellsOnly = false,
+                             x: { band?: SkyBand | ''; split?: boolean } = {}): string {
   let q = `/vibeserver/skyplot.${png ? 'png' : 'json'}?kind=${encodeURIComponent(kind || 'orbcomm')}`;
+  if (x.band && isSkyBand(x.band)) q += `&band=${x.band}`;
+  if (x.split && !png) q += '&split=1';
   if (cellsOnly && !png) q += '&dots=0';   // ★★★ beta97 the pass preview's verdict: the heat map's cells, no dots (an older server sends them anyway)
   if (png && mode !== 'auto') q += `&mode=${mode}`;   // ★★★ beta94 the server's picture in the view chosen
   if (radio && /^[0-9a-z]{1,16}$/.test(radio)) q += `&radio=${radio}`;
@@ -350,7 +476,9 @@ export const SKY_LEGEND: { label: string; css: string }[] = [
 /** A CSS gradient of the ramp (the web legend's strip). */
 export const SKY_RAMP_CSS = `linear-gradient(to right,${SKY_SNR_STOPS.map(([db, c]) => `${rgbCss(c)} ${Math.round(db / 18 * 100)}%`).join(',')})`;
 /** What the plot is, in one line (under it, both clients). */
-export const SKY_PLOT_WHAT = 'Where this aerial hears the satellites: one dot per 5 s of decodes at the bird’s place in the sky, coloured by SNR — N up, E right, the rim is the horizon. Grey = tracked, nothing decoded.';
+export const SKY_PLOT_WHAT = 'Where this aerial hears the satellites: one dot per bird per 5 s at its place in the sky, coloured by SNR — N up, E right, the rim is the horizon. Every bird with a decoder feeds it (ORBCOMM, Meteor, FUNcube, AX.25, CW beacons; a carrier heard with nothing decoded counts too, marked CARRIER). Grey = tracked, nothing heard.';
+/** ★★★ b100 the selection as the server's query kind ('all' or the kind) */
+export const skySelKind = (sel: SkySel) => (sel.kind === 'all' ? 'all' : sel.kind);
 
 /** "1,240 dots · 3 satellites · since 21 Nov" — '' when empty. */
 export function skyPlotSummary(dots: SkyDot[], truncated = false): string {
@@ -381,3 +509,30 @@ export function skyModesHtml(mode: SkyMode): string {
 }
 /** The SKY_MODES value of a button's data-v ('auto' when not one). */
 export const skyModeOf = (v: string | undefined): SkyMode => (v === 'tracks' || v === 'heatmap' ? v : 'auto');
+
+/** ★★★ b100 the web page's source chips (data-act="skysrc" data-k = 'all' | a kind; data-act="skyband" data-b = '' | a
+ *  band) — only what the store holds, and nothing at all for a single source. Same rules as the app (skySourceChips). */
+export function skySourceChipsHtml(src: SkySource[], sel: SkySel): string {
+  const c = skySourceChips(src);
+  const e = (t: string) => t.replace(/[<>&"]/g, '');
+  let h = '';
+  if (c.kinds.length) h += '<div class="sky-modes sky-src" role="group" aria-label="Which satellites the plot shows">'
+    + c.kinds.map((k) => `<button type="button" data-act="skysrc" data-k="${k.id}" class="btn${k.id === sel.kind ? ' on' : ''}" aria-pressed="${k.id === sel.kind}"`
+      + ` title="${e(k.id === 'all' ? 'Every satellite this aerial has heard' : SKY_KIND_WHAT[k.id])} · ${k.n.toLocaleString('en-GB')} dots">${k.label}</button>`).join('') + '</div>';
+  if (c.bands.length) h += '<div class="sky-modes sky-band" role="group" aria-label="Which band the plot shows">'
+    + c.bands.map((b) => `<button type="button" data-act="skyband" data-b="${b.id}" class="btn${b.id === sel.band ? ' on' : ''}" aria-pressed="${b.id === sel.band}"`
+      + ` title="${b.id ? `Only what was heard in ${SKY_BAND_LABEL[b.id]} (another aerial on most stations)` : 'Every band'} · ${b.n.toLocaleString('en-GB')} dots">${b.label}</button>`).join('') + '</div>';
+  return h;
+}
+/** ★★★ b100 the legend's source lines under the plot (web): what each shown source's dots mean. '' = one ORBCOMM source
+ *  (the plot as before — its one-line "what" says it). */
+export function skyLegendSourcesHtml(src: SkySource[], sel: SkySel): string {
+  const l = skyLegendSources(src, sel);
+  if (!l.length || (l.length === 1 && l[0].kind === 'orbcomm')) return '';
+  return '<div class="sky-srcleg">' + l.map((x) => `<div data-k="${x.kind}">${x.text.replace(/[<>&"]/g, '')} · ${x.n.toLocaleString('en-GB')}</div>`).join('') + '</div>';
+}
+/** ★★★ b100 a chip's click → the new choice (the web page and the app). */
+export function skySelWith(sel: SkySel, what: 'kind' | 'band', v: string | undefined): SkySel {
+  if (what === 'kind') return { ...sel, kind: isSkyKind(v) ? v : 'all' };
+  return { ...sel, band: isSkyBand(v) ? v : '' };
+}

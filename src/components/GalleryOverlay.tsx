@@ -55,7 +55,7 @@ import { NavtexQualityRow, SnrStripText, SnrTimeline } from './NavtexQuality';
 import { SnrLogText } from './SnrChip';   // ★ beta96 the day logs' kept SNRs
 import { SNR_LOG_MODE } from '../utils/snrColour';   // ★★ beta96 NAVTEX decode quality + SNR
 import { fileBodyStart, fileTextBase, navtexSnrLine, snrOfItem, snrRanges, splitOfItem, type NavtexQualityFields } from '../utils/navtexQuality';   // ★★ 2026-11-24 THE SKY PLOT (src/utils/skyPlot.ts)
-import { parseSkyPlotJson, skyPlotQuery, skySummaryFor, SKY_PLOT_WHAT, type SkyMode, type SkyPlotData } from '../utils/skyPlot';
+import { parseSkyPlotJson, skyPlotQuery, skySelKind, skySelValid, skySourcesLine, skySummaryFor, SKY_PLOT_WHAT, SKY_SEL_ALL, type SkyMode, type SkyPlotData, type SkySel } from '../utils/skyPlot';
 // ★★ beta98 WAS IT THE SIGNAL OR US? every item's SNR chip + ⚠, a picture's strip, the open item's verdict (captureQuality.ts)
 import { CAPTURE_HELP, QUALITY_FILTERS, captureOf, qualityQuery, type QualityFilter } from '../utils/captureQuality';
 import { CaptureChipInline, CaptureStrip, CaptureVerdict } from './CaptureQuality';
@@ -108,7 +108,7 @@ const KINDS: { id: string; label: string }[] = [
   { id: 'sondes', label: 'SONDES' }, { id: 'vormap', label: 'VOR' },
 ];
 /** ★★ 2026-11-24 the gallery kinds whose first page carries the SKY PLOT row */
-const SKY_KINDS = ['', 'orbcomm'];
+const SKY_KINDS = ['', 'orbcomm', 'lrpt', 'fctlm'];   // ★★★ b100 Meteor and FUNcube feed it too
 /** ★★ beta91 a FUNcube pass item (its CSV) — drawn as charts, not as text */
 export const isTlmPass = (it: { k: string; f: string }) => it.k === 'fctlm' && /\.csv$/i.test(it.f);
 /** ★★ beta91 TELEMETRY CHARTS: a server's gallery as a reader — a path ("/vibeserver/gallery.json?…") → its text, or
@@ -395,13 +395,14 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const [sky, setSky] = useState<SkyPlotData | null>(null);
   const [skyNote, setSkyNote] = useState('');
   const [skyMode, setSkyMode] = useState<SkyMode>('auto');   // ★★★ beta94 AUTO / TRACKS / HEATMAP
+  const [skySel, setSkySel] = useState<SkySel>(SKY_SEL_ALL);   // ★★★ b100 every bird by default; the chips narrow it
   useEffect(() => {
     if (!visible || page !== 1 || !SKY_KINDS.includes(kind)) { setSkyRow(null); return; }
     let live = true;
-    fetch(withReadAuth(`${b}${skyPlotQuery('orbcomm')}`, readAuth), { cache: 'no-store' } as any)
+    fetch(withReadAuth(`${b}${skyPlotQuery('all')}`, readAuth), { cache: 'no-store' } as any)   // ★★★ b100 every bird's
       .then((r) => (r.ok ? r.json() : null)).then((j) => {
         const d = parseSkyPlotJson(j);
-        if (live) setSkyRow(d && d.dots.length ? skySummaryFor('auto', d.cells, d.dots, Date.now() / 1000, d.truncated) : null);
+        if (live) setSkyRow(d && d.dots.length ? [skySourcesLine(d.dots), skySummaryFor('auto', d.cells, d.dots, Date.now() / 1000, d.truncated)].filter(Boolean).join(' · ') : null);
       }).catch(() => { if (live) setSkyRow(null); });
     return () => { live = false; };
   }, [visible, kind, page, b, readAuth]);
@@ -410,7 +411,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
     let live = true;
     setSkyNote('');
     const pick = skyRadio ?? radioNow;
-    fetch(withReadAuth(`${b}${skyPlotQuery('orbcomm', pick)}`, readAuth), { cache: 'no-store' } as any)
+    fetch(withReadAuth(`${b}${skyPlotQuery(skySelKind(skySel), pick, 0, 0, false, 'auto', false, { band: skySel.band })}`, readAuth), { cache: 'no-store' } as any)
       .then((r) => (r.ok ? r.json() : null)).then((j) => {
         if (!live) return;
         const d = parseSkyPlotJson(j);
@@ -419,13 +420,15 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
         const ok = (id: string) => !!d.radios && d.radios.some((x) => x.id === id);
         if (skyRadio == null && pick && !ok(pick) && d.radios) { setSkyRadio(''); return; }
         if (skyRadio && !ok(skyRadio)) { setSkyRadio(''); return; }
+        const v = skySelValid(skySel, d.sources);   // ★★★ b100 a chip the store no longer holds → every source
+        if (d.sources.length && (v.kind !== skySel.kind || v.band !== skySel.band)) { setSkySel(v); return; }
         setSky(d);
       }).catch(() => { if (live) setSkyNote('Could not reach the server.'); });
     return () => { live = false; };
-  }, [visible, skyOpen, skyRadio, radioNow, b, readAuth]);
+  }, [visible, skyOpen, skyRadio, radioNow, b, readAuth, skySel.kind, skySel.band]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!visible) { setSkyOpen(false); setSkyRadio(null); setSky(null); } }, [visible]);
   const skyPick = sky?.radios ? (skyRadio ?? radioNow) : '';
-  const skyPngUrl = withReadAuth(`${b}${skyPlotQuery('orbcomm', skyRadio ?? radioNow, 0, 0, true, skyMode)}`, readAuth);
+  const skyPngUrl = withReadAuth(`${b}${skyPlotQuery(skySelKind(skySel), skyRadio ?? radioNow, 0, 0, true, skyMode, false, { band: skySel.band })}`, readAuth);
   const skyNow = Math.floor(Date.now() / 10000) * 10;
   const close = () => { setOpen(null); setSkyOpen(false); onClose(); };
 
@@ -549,7 +552,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
           )}
           {skyOpen && !open && (
             <ScrollView style={{ flex: 1 }} contentContainerStyle={scrollLane}>
-              <Text style={s.meta}>SKY PLOT · ORBCOMM</Text>
+              <Text style={s.meta}>{`SKY PLOT · ${skySel.kind === 'all' ? 'EVERY SATELLITE' : skySel.kind.toUpperCase()}`}</Text>
               {!!sky?.radios && (
                 <View style={s.filters} accessibilityRole="toolbar" accessibilityLabel="Sky plot: which radio's aerial">
                   {[{ id: '', name: 'ALL RADIOS' } as LogRadio, ...sky.radios].map((r) => (
@@ -565,8 +568,9 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
               {sky ? (<>
                 <SkyPlotView dots={sky.dots} ink={pt.ink.text} muted={pt.ink.textDim} maxW={420}
                              cells={sky.cells} mode={skyMode} onMode={setSkyMode} nowSec={skyNow}
-                             label="Sky plot: where this aerial hears the ORBCOMM satellites" />
-                <Text style={[s.dim, { textAlign: 'center' }]}>{skySummaryFor(skyMode, sky.cells, sky.dots, skyNow, sky.truncated) || 'No dots for this radio yet.'}</Text>
+                             sources={sky.sources} sel={skySel} onSel={setSkySel}
+                             label="Sky plot: where this aerial hears the satellites" />
+                <Text style={[s.dim, { textAlign: 'center' }]}>{[skySummaryFor(skyMode, sky.cells, sky.dots, skyNow, sky.truncated) || 'No dots for this radio yet.', skySourcesLine(sky.dots)].filter(Boolean).join(' · ')}</Text>
                 <Text style={s.dim}>{SKY_PLOT_WHAT}</Text>
                 {!!sky.radios && !skyPick && <Text style={s.dim}>Every radio together is only meaningful when they share an aerial.</Text>}
                 <TouchableOpacity onPress={() => { void Linking.openURL(skyPngUrl); }} style={[s.key, { alignSelf: 'flex-start', marginTop: 8 }]} accessibilityRole="button"
@@ -669,10 +673,10 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   ListHeaderComponent={(navSum && navSum.stations.length > 0 && onNavtexMap) || (dscSum && onShipMap) || rankC || (digiC && onDigiMap) || skyRow ? (<>
                   {!!skyRow && (
                     <TouchableOpacity onPress={() => setSkyOpen(true)} accessibilityRole="button"
-                                      accessibilityLabel={`ORBCOMM sky plot: ${skyRow}. Open it`} style={s.row}>
+                                      accessibilityLabel={`Sky plot: ${skyRow}. Open it`} style={s.row}>
                       <Text style={s.freq}>SKY PLOT</Text>
                       <View style={{ flex: 1 }}>
-                        <Text style={s.name}>{`ORBCOMM · ${skyRow}`}</Text>
+                        <Text style={s.name}>{skyRow}</Text>
                         <Text style={s.dim}>Where this server's aerials hear the satellites, by SNR — grey where tracked but nothing decoded</Text>
                       </View>
                       <View style={[s.key, s.mapKey]}><Text style={s.keyText}>VIEW</Text></View>

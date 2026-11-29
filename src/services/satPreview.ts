@@ -6,8 +6,12 @@
  *  ★★ THE POINT (Stuart): judging whether a MARGINAL pass is worth trying. His station hears passes to the EAST well, so
  *     the preview lays the station's OWN reception history (the sky plot's heat map — vibe_skyplot.h cells, the same data
  *     the ORBCOMM sky plot draws) under the pass, colours the trail by it (green: this station usually decodes there,
- *     amber: marginal, grey: rarely) and says it in one line: "Mostly over your good sector (E) · max 23°". With no history
- *     it SAYS so ("No reception history yet; this shows geometry only") — never a guess.
+ *     amber: marginal, grey: rarely) and says it in one line: "Good reception in this quadrant (E) · max 23°". With no history
+ *     it SAYS so ("No reception history yet: geometry only") — never a guess.
+ *  ★★★ b100 THE HISTORY IS EVERY BIRD'S IN THE PASS'S BAND (Stuart 11-29): the same aerial hears ORBCOMM, Meteor and a 2 m
+ *     FUNcube bird, so a VHF pass is rated from every VHF source; a 435 MHz pass only from UHF history (another aerial on
+ *     most stations). Decoded sources (frames, lines, packets, Morse) count in full; a carrier heard with nothing decoded
+ *     counts PASS_CARRIER_WEIGHT of a dot — weaker evidence of a usable signal.
  *
  *  ★★ NO SECOND PROPAGATOR. The positions are the server's own SGP4 — the {"type":"sat_list","op":"track"} reply's `geo`
  *     (sub-satellite point + height every geoStep s, AOS − 10 min … LOS + 10 min). This file only does GEOMETRY on them:
@@ -18,7 +22,8 @@
  *
  *  ★ Pure: no DOM, no React — scripts/test_sat_preview.ts. */
 import type { GeoPt, SatList, SatPass, SatReadout, SatTrack } from './satellites';
-import { skyCellBounds, skyCellIndex, skyPlotXY, type SkyCells } from '../utils/skyPlot';
+import { skyBandOfHz, skyCellBounds, skyCellIndex, skyKindDecoded, skyPlotQuery, skyPlotXY, SKY_BAND_LABEL, SKY_KIND_LABEL, SKY_KINDS,
+  type SkyBand, type SkyCell, type SkyCells, type SkyKind, type SkyPlotData } from '../utils/skyPlot';
 
 const DEG = Math.PI / 180;
 const C_KM_S = 299792.458;
@@ -265,9 +270,11 @@ export type PassGrade = 'good' | 'fair' | 'poor' | 'none';
  *  (drawn in the panel's own ink, faint). */
 export const PASS_GRADE_CSS: Record<Exclude<PassGrade, 'none'>, string> = { good: 'rgb(60,200,80)', fair: 'rgb(240,170,40)', poor: 'rgb(130,130,130)' };
 export const PASS_GRADE_WORD: Record<PassGrade, string> = { good: 'usually decodes', fair: 'marginal', poor: 'rarely decodes', none: 'no history' };
-export const PASS_NO_HISTORY = 'No reception history yet; this shows geometry only';
-/** The history: the cells, and per 45° sector × elevation band sums for where a cell alone is too thin. */
-export interface SkyHistory { cells: SkyCells; sectors: Map<string, { n: number; grey: number; snr: number }>; dots: number }
+export const PASS_NO_HISTORY = 'No reception history yet: geometry only';
+/** The history: the cells, and per 45° sector × elevation band sums for where a cell alone is too thin. ★★★ b100 `parts`:
+ *  the sources it was built from (dots each), `band` the band it is. */
+export interface SkyHistory { cells: SkyCells; sectors: Map<string, { n: number; grey: number; snr: number }>; dots: number;
+                              parts?: { kind: SkyKind; dots: number }[]; band?: SkyBand }
 const EL_BANDS = [0, 20, 45, 90];
 const bandOf = (el: number) => (el < EL_BANDS[1] ? 0 : el < EL_BANDS[2] ? 1 : 2);
 const sectorOf = (az: number) => Math.floor((((az % 360) + 360) % 360 + 22.5) / 45) % 8;
@@ -313,6 +320,8 @@ function meanAz(az: number[]): number {
 }
 export interface PassVerdict { grade: PassGrade; text: string; frac: Record<PassGrade, number>; history: boolean }
 /** ★★ THE ONE-LINE VERDICT (the row and the preview): where the pass spends its time against this station's history. */
+/* ★★★ b100 THE WORDS (Stuart 11-29: "that through sky line reads weird. A simpler no reception history through this quadrant
+ *  or something along those lines would be better") — one plain form for every grade: "<how well> in this quadrant (<dir>)". */
 export function passVerdict(pt: PassTrack, h: SkyHistory | null): PassVerdict {
   const m = `max ${pt.maxEl.toFixed(0)}°`;
   const frac: Record<PassGrade, number> = { good: 0, fair: 0, poor: 0, none: 0 };
@@ -323,25 +332,65 @@ export function passVerdict(pt: PassTrack, h: SkyHistory | null): PassVerdict {
   for (const k of Object.keys(frac) as PassGrade[]) frac[k] /= n;
   const dir = (g: PassGrade) => compass8(meanAz(az[g]));
   const low = pt.maxEl < 15;
-  if (frac.good >= 0.5) return { grade: 'good', text: `Mostly over your good sector (${dir('good')}) · ${m}`, frac, history: true };
-  if (frac.poor >= 0.5) return { grade: 'poor', text: `${low ? 'Low and through' : 'Through'} your weak sector (${dir('poor')}) · ${m}`, frac, history: true };
-  if (frac.none >= 0.5) return { grade: 'none', text: `Through sky this station has no history for (${dir('none')}): geometry only · ${m}`, frac, history: true };
-  if (frac.fair >= 0.5) return { grade: 'fair', text: `${low ? 'Low and mostly' : 'Mostly'} through your marginal sector (${dir('fair')}) · ${m}`, frac, history: true };
+  const lowPass = low ? 'Low pass, ' : '';
+  if (frac.good >= 0.5) return { grade: 'good', text: `Good reception in this quadrant (${dir('good')}) · ${m}`, frac, history: true };
+  if (frac.poor >= 0.5) return { grade: 'poor', text: `${lowPass}${low ? 'weak' : 'Weak'} reception in this quadrant (${dir('poor')}) · ${m}`, frac, history: true };
+  if (frac.none >= 0.5) return { grade: 'none', text: `No reception history in this quadrant (${dir('none')}) · ${m}`, frac, history: true };
+  if (frac.fair >= 0.5) return { grade: 'fair', text: `${lowPass}${low ? 'marginal' : 'Marginal'} reception in this quadrant (${dir('fair')}) · ${m}`, frac, history: true };
   const parts = ([['good', 'good'], ['fair', 'marginal'], ['poor', 'weak'], ['none', 'no history']] as Array<[PassGrade, string]>)
     .filter(([g]) => frac[g] >= 0.2).map(([g, w]) => `${w} to the ${dir(g)}`);
   return { grade: frac.good >= 0.3 ? 'fair' : frac.poor >= 0.3 ? 'poor' : 'fair', text: `Mixed: ${parts.join(', ')} · ${m}`, frac, history: true };
 }
-/** Which sky plot kind to read for a bird's history: its own decoder's when it has one stored, else ORBCOMM's (the
- *  aerial's general picture — ORBCOMM is up nearly all the time, so it fills the dome first). */
-export function passHistoryKinds(decoder: string | undefined): string[] {
-  const own = decoder === 'lrpt' ? 'meteor' : decoder === 'aprs' ? 'aprs' : decoder === 'fctlm' ? 'funcube' : '';
-  return own ? [own, 'orbcomm'] : ['orbcomm'];
+/** ★★★ b100 a carrier heard with NOTHING decoded counts this much of a dot in the rating (a decoded frame, line, packet or
+ *  Morse character counts 1): the aerial heard the bird, but not well enough to use — weaker evidence. */
+export const PASS_CARRIER_WEIGHT = 0.4;
+/** ★★★ b100 the history a pass is rated from: its downlink's BAND (137 and 145 MHz are both VHF — one aerial on most
+ *  stations; 435 MHz is UHF, usually another). */
+export const passHistoryBand = (hz: number): SkyBand => skyBandOfHz(hz);
+/** The one read for a band's history: every source's cells, a kind at a time (an older server answers with ORBCOMM's). */
+export const passHistoryQuery = (band: SkyBand, radio = '') => skyPlotQuery('all', radio, 0, 0, false, 'auto', true, { band, split: true });
+/** ★★★ b100 skyplot.json (?kind=all&split=1) → the rating's history: every kind's cells added, a decoded source's dots in
+ *  full, a carrier's at PASS_CARRIER_WEIGHT. An older server (no cellsByKind) → its cells as they are (ORBCOMM's). */
+export function passHistoryFrom(d: SkyPlotData | null | undefined, band: SkyBand = 'vhf'): SkyHistory | null {
+  if (!d) return null;
+  if (!d.cellsByKind) {
+    const h = skyHistory(d.cells);
+    return h ? { ...h, parts: [{ kind: (SKY_KINDS as string[]).includes(d.kind) ? d.kind as SkyKind : 'orbcomm', dots: h.dots }], band } : null;
+  }
+  let grid: SkyCells | null = null;
+  const acc = new Map<number, { n: number; grey: number; sum: number; max: number | null; lastT: number }>();
+  const parts: { kind: SkyKind; dots: number }[] = [];
+  for (const k of SKY_KINDS) {
+    const c = d.cellsByKind.get(k);
+    if (!c) continue;
+    grid = grid ?? c;
+    const w = skyKindDecoded(k) ? 1 : PASS_CARRIER_WEIGHT;
+    let dots = 0;
+    for (const [i, x] of c.cells) {
+      dots += x.n + x.grey;
+      const a = acc.get(i) ?? { n: 0, grey: 0, sum: 0, max: null, lastT: 0 };
+      a.n += w * x.n; a.grey += w * x.grey; a.sum += w * x.n * (x.mean ?? 0);
+      if (x.max != null) a.max = Math.max(a.max ?? -128, x.max);
+      a.lastT = Math.max(a.lastT, x.lastT);
+      acc.set(i, a);
+    }
+    if (dots) parts.push({ kind: k, dots });
+  }
+  if (!grid || !parts.length) return null;
+  const cells = new Map<number, SkyCell>();
+  for (const [i, a] of acc) cells.set(i, { n: a.n, grey: a.grey, mean: a.n > 0 ? a.sum / a.n : null, max: a.max, lastT: a.lastT });
+  const h = skyHistory({ ...grid, cells });
+  return h ? { ...h, parts, band } : null;
 }
-/** "from ORBCOMM reception history" — which history the verdict used (the line under it) */
-export function passHistorySource(kind: string, h: SkyHistory | null): string {
+/** "from this station's VHF reception history: ORBCOMM 12,300 · METEOR 420 · CARRIER 80 dots (a carrier alone counts 0.4),
+ *  30 days" — which history the verdict used (the line under it) */
+export function passHistorySource(h: SkyHistory | null): string {
   if (!h) return '';
-  const name = kind === 'meteor' ? 'Meteor' : kind === 'aprs' ? 'APRS' : kind === 'funcube' ? 'FUNcube' : 'ORBCOMM';
-  return `from this station's ${name} reception history (${h.dots.toLocaleString('en-GB')} dots, 30 days)`;
+  const parts = h.parts?.length ? h.parts : [{ kind: 'orbcomm' as SkyKind, dots: h.dots }];
+  const band = h.band ? `${SKY_BAND_LABEL[h.band]} ` : '';
+  const list = parts.map((p) => `${SKY_KIND_LABEL[p.kind]} ${p.dots.toLocaleString('en-GB')}`).join(' · ');
+  const car = parts.some((p) => p.kind === 'carrier') ? ` (a carrier alone counts ${PASS_CARRIER_WEIGHT} of a decode)` : '';
+  return `from this station's ${band}reception history: ${list} dots${car}, 30 days`;
 }
 /** The key under the preview: what the trail's colours mean */
 export const PASS_KEY_TEXT = 'trail: green = this station usually decodes there · amber = marginal · grey = rarely · faint = no history';

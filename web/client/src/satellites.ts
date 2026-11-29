@@ -56,7 +56,8 @@ import { SAT_SINGLE_ONLY, SAT_SINGLE_WHY, satHybridText, satSingleHead, satSingl
 import { parseXpdrStatus, xpdrAgo, xpdrFaded, xpdrFollowText, xpdrFreqText, xpdrHeardText, xpdrHint, xpdrListenable, xpdrListenLabel, xpdrRowsSorted, xpdrSkimLine, xpdrWhat, XPDR_SKIM_TITLE, type XpdrRow, type XpdrStatus } from '../../../src/services/xpdr';
 import { ConstellationCard } from './constellationCard';   // ★★ beta98 the constellation + decoder-health card
 import { constellationFor } from '../../../src/services/constellation';
-import { parseSkyPlotJson, skyCellsAddDots, skyModeOf, skyModesHtml, skyPlotMerge, skyPlotQuery, skyPlotSvg, skySceneFor, skySummaryFor, SKY_LEGEND, SKY_PLOT_WHAT, type SkyCells, type SkyDot, type SkyMode } from '../../../src/utils/skyPlot';
+import { parseSkyPlotJson, skyCellsAddDots, skyDotIn, skyLegendSourcesHtml, skyModeOf, skyModesHtml, skyPlotMerge, skyPlotQuery, skyPlotSvg, skySceneFor, skySelKind, skySelValid, skySelWith,
+  skySourceChipsHtml, skySourcesLine, skySummaryFor, SKY_LEGEND, SKY_PLOT_WHAT, SKY_SEL_ALL, type SkyCells, type SkyDot, type SkyMode, type SkySel, type SkySource } from '../../../src/utils/skyPlot';
 
 /** ★★★ beta98 Replace a live area's markup keeping each fixed-height list's place (.sat-live, named by data-live): a list
  *  scrolled down keeps the row being read (its data-k) at the same spot as rows arrive above it; at the top, new rows show.
@@ -330,6 +331,8 @@ const CSS = `
 #satPanel .sat-orb .sky-modes{display:flex;justify-content:center;gap:6px;margin:4px 0;font-family:system-ui,sans-serif;font-size:12px}
 #satPanel .sat-orb .sky-modes button{min-height:26px;padding:1px 8px}
 #satPanel .sat-orb .sat-leg{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 10px;font:11px system-ui,sans-serif;color:var(--text-dim);margin-top:2px}
+#satPanel .sat-orb .sky-srcleg{font:11px system-ui,sans-serif;color:var(--text-dim);text-align:center;margin-top:2px;line-height:1.35}
+#satPanel .sat-orb .sky-src button,#satPanel .sat-orb .sky-band button{font-size:11px}
 #satPanel .sat-orb .sat-leg i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:-1px}
 #satPanel .sat-orb .sat-skys{text-align:center;font:11px system-ui,sans-serif;color:var(--text-dim)}
 #satPanel .sat-orb .sat-pkh{font-family:system-ui,sans-serif;letter-spacing:.06em;color:var(--text-dim);margin-top:6px}
@@ -464,6 +467,9 @@ export class SatPanel {
   private skyCells: SkyCells | null = null;
   private skyMode: SkyMode = 'auto';
   private skySeq = 0;
+  // ★★★ b100 every bird's history: what the store holds and the plot's choice (ALL by default — Meteor beside ORBCOMM)
+  private skySources: SkySource[] = [];
+  private skySel: SkySel = SKY_SEL_ALL;
   private oTxtKey = ''; private oSkyKey = ''; private oPkKey = '';
   /** ★★★ beta97 PASS PREVIEW — ▶ on a future pass plays it out on the globe and a sky plot (satPreviewWeb.ts) */
   readonly pv: PassPreviewView;
@@ -757,7 +763,9 @@ export class SatPanel {
       const st = parseOrbcommStatus(data);
       if (!st) return;
       this.orb = orbViewMerge(this.orb, { status: st });
-      if (st.dots.length) { this.skyDots = skyPlotMerge(this.skyDots, st.dots); this.skyCells = skyCellsAddDots(this.skyCells, st.dots); }
+      // ★★★ b100 the live ORBCOMM dots join only a plot that shows ORBCOMM (VHF)
+      const live = st.dots.filter((d) => skyDotIn(d, this.skySel));
+      if (live.length) { this.skyDots = skyPlotMerge(this.skyDots, live); this.skyCells = skyCellsAddDots(this.skyCells, live); }
     } else {
       const pk = parseOrbcommPkt(data);
       if (!pk) return;
@@ -781,10 +789,16 @@ export class SatPanel {
   private skyLoad() {
     const seq = ++this.skySeq;
     if (!this.deps.skyGet) { this.skyNote = 'This server has no sky plot to read'; return; }
-    this.deps.skyGet(skyPlotQuery('orbcomm', this.deps.skyRadio?.() ?? '')).then((txt) => {
+    // ★★★ b100 every source by default (an older server answers ORBCOMM's: kind=all is not a kind it knows)
+    this.deps.skyGet(skyPlotQuery(skySelKind(this.skySel), this.deps.skyRadio?.() ?? '', 0, 0, false, 'auto', false, { band: this.skySel.band })).then((txt) => {
       if (seq !== this.skySeq) return;
       let d = null; try { d = txt ? parseSkyPlotJson(JSON.parse(txt)) : null; } catch { d = null; }
-      if (d) { this.skyDots = skyPlotMerge(d.dots, this.skyDots); this.skyCells = d.cells; } else this.skyNote = 'The stored sky plot could not be read — live dots only';
+      if (d) {
+        this.skyDots = skyPlotMerge(d.dots, this.skyDots.filter((x) => x.kind == null && skyDotIn(x, this.skySel)));   // ★ live dots kept
+        this.skyCells = d.cells; this.skySources = d.sources;
+        const v = skySelValid(this.skySel, d.sources);
+        if (d.sources.length && (v.kind !== this.skySel.kind || v.band !== this.skySel.band)) { this.skySel = v; this.skyLoad(); return; }
+      } else this.skyNote = 'The stored sky plot could not be read — live dots only';
       if (this.open) this.paintPick();
     }).catch(() => { if (seq === this.skySeq) { this.skyNote = 'The stored sky plot could not be read — live dots only'; if (this.open) this.paintPick(); } });
   }
@@ -843,6 +857,11 @@ export class SatPanel {
     if (act === 'tlmall') { this.tlmAll = !this.tlmAll; this.paintPick(); return; }
     if (act === 'orbsky') { this.orbSky = !this.orbSky; this.paintPick(); return; }
     if (act === 'skymode') { this.skyMode = skyModeOf(b.dataset.v); this.paintPick(); return; }
+    // ★★★ b100 the source / band chips: a new read of the store for that choice
+    if (act === 'skysrc' || act === 'skyband') {
+      this.skySel = skySelWith(this.skySel, act === 'skysrc' ? 'kind' : 'band', act === 'skysrc' ? b.dataset.k : b.dataset.b);
+      this.skyDots = []; this.skyCells = null; this.oSkyKey = ''; this.skyLoad(); this.paintPick(); return;
+    }
     if (act === 'xexplain') { xpdrCwPlainSet(!xpdrCwPlain()); this.xpKey = ''; this.render(); return; }   // ★★ beta96
     if (act === 'xskim') { const k = this.xp?.skim; if (k && this.deps.xpdrSkim) { this.deps.xpdrSkim(!k.on); k.on = !k.on; this.xpKey = ''; this.render(); } return; }   // ★★★ beta97
     if (act === 'xlisten') { const r = this.xp?.rows.find((x) => x.id === b.dataset.xid); if (r && this.deps.xpdrListen) this.deps.xpdrListen(r); return; }
@@ -1254,13 +1273,17 @@ export class SatPanel {
     if (this.orbSky) {
       const now = Math.floor(Date.now() / 10000) * 10, norad = this.picked?.norad ?? 0;
       const sum = [skySummaryFor(this.skyMode, this.skyCells, this.skyDots, now, false, norad) || 'No dots yet — they appear as the birds are heard', this.skyNote].filter(Boolean).join(' · ');
-      const key = `${this.skyDots.length}|${this.skyDots[0]?.t ?? 0}|${sum}|${this.big ? 1 : 0}|${this.skyMode}|${now}|${this.skyCells?.cells.size ?? -1}`;
+      const bySrc = skySourcesLine(this.skyDots);   // ★★★ b100 "ORBCOMM 12,300 · METEOR 420 · FUNCUBE 96 (1.4 RS bytes fixed a frame)"
+      const key = `${this.skyDots.length}|${this.skyDots[0]?.t ?? 0}|${sum}|${bySrc}|${this.big ? 1 : 0}|${this.skyMode}|${now}|${this.skyCells?.cells.size ?? -1}|${this.skySel.kind}|${this.skySel.band}|${this.skySources.length}`;
       if (key !== this.oSkyKey) {
         this.oSkyKey = key;
-        this.oSky.innerHTML = skyPlotSvg(skySceneFor(this.skyMode, this.skyCells, this.skyDots, now, 300, 3000, norad), 'Sky plot: where this aerial hears the ORBCOMM satellites')
+        this.oSky.innerHTML = skyPlotSvg(skySceneFor(this.skyMode, this.skyCells, this.skyDots, now, 300, 3000, norad), 'Sky plot: where this aerial hears the satellites')
           + (this.skyCells ? skyModesHtml(this.skyMode) : '')
+          + skySourceChipsHtml(this.skySources, this.skySel)
           + `<div class="sat-leg">${SKY_LEGEND.map((k) => `<span><i style="background:${k.css}"></i>${esc(k.label)}</span>`).join('')}</div>`
-          + `<div class="sat-skys">${esc(sum)}</div>` + (this.big ? `<div class="sat-skys">${esc(SKY_PLOT_WHAT)}</div>` : '');
+          + skyLegendSourcesHtml(this.skySources, this.skySel)
+          + `<div class="sat-skys">${esc(sum)}</div>` + (bySrc ? `<div class="sat-skys" data-s="bysrc">${esc(bySrc)}</div>` : '')
+          + (this.big ? `<div class="sat-skys">${esc(SKY_PLOT_WHAT)}</div>` : '');
       }
     }
     const pk = `<div class="sat-pkh">RECENT PACKETS</div><div class="sat-pks sat-live" data-live="opk">`

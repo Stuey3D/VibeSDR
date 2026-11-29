@@ -132,6 +132,9 @@ public:
         /** ★ V12: the satellite engine's name for what this listener is locked on, asked per frame (vibe::sat::decoderView
          *  in the host — docs/v12/SATELLITE-ENGINE.md "the decoder hook"); empty / "" = none. */
         std::function<std::string()> satName;
+        /** ★★★ b100 THE SKY PLOT (vibe_skyplot.h Feeder): each good AX.25 frame — its SNR (NaN = audio-only, not measured)
+         *  and the FEC-corrected bytes. The host feeds it only while a satellite is locked. Null = not fed. */
+        std::function<void(double snrDb, unsigned fecFixed)> sky;
     };
     /** One entry of the frame log. */
     struct LogEntry { double t; std::string from, to, path, ctl, sat, hex, text; int pid = -1, fec = 0, fixed = 0, len = 0; bool crc = false, aprs = false;
@@ -348,6 +351,7 @@ private:
         if (e.sat.empty()) e.sat = vibesat::byCallsign(ax.src.call);
         if (e.sat.empty()) for (const Addr& d : ax.digis) if (d.h) { const std::string n = vibesat::byCallsign(d.call); if (!n.empty()) e.sat = n; }
         e.fec = f.fec; e.fixed = f.fixed; e.crc = f.crc; e.aprs = aprs; e.len = int(ax.info.size()); e.snr = curSnr_;
+        if (o_.sky) o_.sky(double(curSnr_), unsigned(std::max(0, int(f.fixed))));   // ★★★ b100 the sky plot
         static const char* hx = "0123456789abcdef";
         const size_t n = std::min(ax.info.size(), kHexMax);
         for (size_t i = 0; i < n; ++i) {

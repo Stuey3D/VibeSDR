@@ -388,6 +388,12 @@ public:
         std::function<std::vector<vibelrpt::geo::Candidate>()> lrptGeoCandidates;
         std::function<bool(vibe::sat::Observer&)> lrptGeoObserver;
         std::function<double()> nowUnix;
+        /** ★★★ b100 THE SKY PLOT FOR EVERY BIRD (vibe_skyplot.h Feeder): tests — the locked bird (NORAD, az / el, the downlink
+         *  Hz; false = none) and where the dots go. Empty = the satellite engine's decoderView and the machine's store. The
+         *  feed runs only on a host with a station store (`stations` — a live or background host): never the benchmark's or
+         *  the decoder-only sidecar's (a network radio's audio is not this server's aerial). */
+        std::function<bool(long long& norad, double& azDeg, double& elDeg, double& hz)> satSky;
+        std::function<void(const std::vector<vibe::skyplot::Dot>&)> skySink;
         /** ★ V12 VOR / ILS: the server's place (lat, lon; false = not given) — the nearest published station on a channel,
          *  and the owner's check of how far a radial passes from here. Never sent to a listener as such. */
         std::function<bool(double&, double&)> position;
@@ -1246,6 +1252,7 @@ private:
         // ★ LRPT hands the gallery its pass's pictures as it finishes, so it goes before the gallery's copy is closed
         if (lrpt_) lrpt_->finish(true);
         if (orbcomm_) orbcomm_->finish(true);   // ★ ORBCOMM's sky plot picture, the same way
+        skyFlush_();   // ★★★ b100 the other birds' last dots to the store now
         // ★ The gallery's copy is finished FIRST, while nothing more can arrive: what it holds is written now.
         { DecoderTapPtr t; { std::lock_guard<std::mutex> tl(tapMtx_); t.swap(tap_); }
           if (t) t->finish(running_());
@@ -1608,6 +1615,8 @@ private:
                 const vibe::sat::DecoderView v = vibe::sat::decoderView(s);
                 return v.on ? v.satName.substr(0, 40) : std::string();
             };
+            // ★★★ b100 THE SKY PLOT: a packet bird's frames (silence between users' packets means nothing: no grey dots)
+            o.sky = [this](double snr, unsigned fec) { skyNote_(vibe::skyplot::kAprs, snr, 1, fec, false); };
             aprs_.reset(new vibeaprs::Run(baud, std::move(o)));
             // ★ 9600 / AUTO read the listener's channel IQ (feedChannelIq): the shim hands it over while this is set
             if (aprs_->wantsIq()) { if (!packetIq_.exchange(true)) packetIqRunning().fetch_add(1); }
@@ -1734,6 +1743,8 @@ private:
             }
             toStations_("CW", sp.call, std::string(), std::isfinite(sp.snrDb) ? (int)std::lround(sp.snrDb) : 0, rfHz, sp.utcMs / 1000);
         };
+        // ★★★ b100 THE SKY PLOT: a beacon pick's skimmer (aimed on the lock) — Morse read, else the carrier, else grey
+        if (skimmer) o.sky = [this](double snr, unsigned chars) { skyNote_(vibe::skyplot::kCw, snr, chars, 0); };
         std::function<double(double)> rf;
         if (!skimmer) {
             auto rfOf = env_.rfOfAudio; auto dial = env_.dialHz;
@@ -1898,6 +1909,8 @@ private:
         o.constellationPoints = [this] { return constPts_.load(std::memory_order_relaxed); };
         o.constellation = [this](const uint8_t* d, size_t n) { sendConstellation_(d, n); };
         o.passHealth = [this](const std::string& j, const std::string& sum, bool picturesFollow) { if (DecoderTapPtr t = tap()) t->passHealth(j, sum, picturesFollow); };
+        // ★★★ b100 THE SKY PLOT: a Meteor dot per 5 s — good frames (+ picture lines) decoded, else the carrier, else grey
+        o.sky = [this](double snr, unsigned frames, unsigned lines, bool) { skyNote_(vibe::skyplot::kMeteor, snr, frames ? std::max(frames, lines) : 0u, 0); };
         lrpt_.reset(new vibelrpt::Run(std::move(o)));
         imageKind_.store(2, std::memory_order_relaxed);   // ★ the SSTV frame shapes: a joiner is caught up on the picture
         cwWidth_.store(vibelrpt::Run::kSliceWidthHz, std::memory_order_relaxed);
@@ -1934,8 +1947,12 @@ private:
             if (dv.on) cx.elDeg = dv.elDeg;
         };
         o.log = [this](const std::string& l) { log(l); };
+        // ★★★ b100 THE SKY PLOT (Stuart 11-29: "funcube telemetry is another good metric"): good frames, the RS bytes fixed,
+        //     the SNR — at the telemetry's own frequency (the transponder finder's tlm sits beside its span)
+        o.sky = [this, hz = tlmHzForSky_](double snr, unsigned good, unsigned fec) { skyNote_(vibe::skyplot::kFuncube, snr, good, fec, true, hz); };
         return o;
     }
+    double tlmHzForSky_ = 0;   // ★★★ b100 set by the transponder finder around fctlmOut_ (its telemetry's frequency)
     void buildXpdrLocked_(const std::string& msg) {
         vibexpdr::Run::Opts o;
         double w = 100000; num(msg, "width", w);
@@ -1951,8 +1968,12 @@ private:
         // ★★★ beta94 the bird's FUNcube telemetry inside the span: decoded from the same slice (sat_tlm, fctlm_status)
         if (num(msg, "tlm", v) && v > 1e6 && (!(o.spanHiHz > o.spanLoHz) || (v >= o.spanLoHz - 3000 && v <= o.spanHiHz + 3000))) {
             o.tlmHz = v;
+            tlmHzForSky_ = v;
             o.tlmOut = fctlmOut_();
+            tlmHzForSky_ = 0;
         }
+        // ★★★ b100 THE SKY PLOT: the beacon — its Morse read (cw), else its carrier over the floor (carrier), else grey
+        o.sky = [this](double hz, double snr, bool decoded) { skyNote_(vibe::skyplot::kCw, snr, decoded ? 1u : 0u, 0, true, hz); };
         if (!(o.centreHz > 0)) { o.centreHz = env_.dialHz ? env_.dialHz() : 0.0; }
         if (!(o.spanHiHz > o.spanLoHz)) { o.spanLoHz = o.centreHz - o.widthHz / 4; o.spanHiHz = o.centreHz + o.widthHz / 4; }
         iqFixed_.store(o.centreHz > 1e6 ? o.centreHz : 0.0, std::memory_order_relaxed);   // ★ the span's centre: the slice stays there
@@ -3152,6 +3173,37 @@ private:
         return env_.nowUnix() - std::max(0.0, vibeUtcNow() - blockUtc);
     }
     std::unique_ptr<vibelrpt::Run> lrpt_;      // ★ V12 METEOR-M LRPT (buildLrptLocked_) — shares cwIq_/cwWidth_
+    /** ★★★ b100 THE SKY PLOT FOR EVERY BIRD (Stuart 11-29): one feeder per host — Meteor, FUNcube, AX.25, a beacon's Morse
+     *  or carrier, at the locked bird's az / el (ORBCOMM's run buckets its own). Built on first use (the sink chosen then). */
+    std::unique_ptr<vibe::skyplot::Feeder> skyFeed_;
+    std::mutex skyFeedMtx_;
+    /** One reading of `kind` for the bird this host's satellite lock is on (nothing when no lock, below the horizon, or a
+     *  host without a station store). `hz` the downlink measured (0 = the lock's nominal) — it picks the BAND. */
+    void skyNote_(uint8_t kind, double snrDb, unsigned units, unsigned fec, bool greyWhenQuiet = true, double hz = 0) {
+        if (!env_.stations && !env_.satSky) return;
+        long long norad = 0; double az = 0, el = -90, dl = 0;
+        if (env_.satSky) { if (!env_.satSky(norad, az, el, dl)) return; }
+        else {
+            const vibe::sat::DecoderView v = vibe::sat::decoderView(session_);
+            if (!v.on) return;
+            norad = v.norad; az = v.azDeg; el = v.elDeg; dl = v.downlinkHz;
+            // ★ the lock may be the ROOM's (decoderView falls back to the shared dial): only a decoder whose dial is on that
+            //   downlink is hearing that bird — a hand-started APRS on 144.800 is not the ISS's digipeater
+            const double dial = env_.dialHz ? env_.dialHz() : 0.0;
+            if (dial > 0 && dl > 0 && std::fabs(dial - dl) > 250e3) return;
+        }
+        if (norad <= 0 || el < 0) return;
+        vibe::skyplot::Feeder::Reading r;
+        r.t = env_.nowUnix ? env_.nowUnix() : vibeUtcNow();
+        r.norad = uint32_t(norad); r.azDeg = az; r.elDeg = el; r.hz = hz > 0 ? hz : dl;
+        r.kind = kind; r.snrDb = snrDb; r.units = units; r.fec = fec; r.greyWhenQuiet = greyWhenQuiet;
+        vibe::skyplot::Feeder* f;
+        { std::lock_guard<std::mutex> lk(skyFeedMtx_);
+          if (!skyFeed_) skyFeed_.reset(new vibe::skyplot::Feeder(env_.skySink ? vibe::skyplot::Feeder::Sink(env_.skySink) : vibe::skyplot::Feeder::Sink()));
+          f = skyFeed_.get(); }
+        f->note(r);
+    }
+    void skyFlush_() { std::lock_guard<std::mutex> lk(skyFeedMtx_); if (skyFeed_) skyFeed_->flushAll(); }
     int   sstvDecim_ = 0; float sstvAcc_ = 0.0f;
     int   textSlot_ = -1;
     std::atomic<bool> active_{false};
