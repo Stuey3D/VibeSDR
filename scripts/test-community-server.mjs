@@ -193,9 +193,9 @@ try {
     }));
     ok(raw.enc === 'gzip' && raw.n < text.length / 3, `gzip on the wire: ${raw.n} bytes for ${text.length} (${(100 * raw.n / text.length).toFixed(0)} %)`);
     SIZES.full = { raw: text.length, gz: raw.n };
-    for (const k of Object.keys(j).filter((k) => !['v', 'on', 'now', 'layers'].includes(k))) SIZES[k] = JSON.stringify(j[k]).length;
+    for (const k of Object.keys(j).filter((k) => !['v', 'on', 'now', 'layers', 'tot', 'dropped'].includes(k))) SIZES[k] = JSON.stringify(j[k]).length;
     const only = await (await getC({}, '?s=navtex')).json();
-    ok(Object.keys(only).filter((k) => !['v', 'on', 'now', 'layers'].includes(k)).sort().join() === 'nm,ns,nw,nx', '?s=navtex builds only the NAVTEX sections');
+    ok(Object.keys(only).filter((k) => !['v', 'on', 'now', 'layers', 'tot', 'dropped'].includes(k)).sort().join() === 'nm,ns,nw,nx', '?s=navtex builds only the NAVTEX sections');
     const st2 = await status();
     ok(st2.communityMap === true && JSON.stringify(st2.communityLayers) === JSON.stringify(j.layers), `vibeserver.json: communityMap + layers (${JSON.stringify(st2.communityLayers)})`);
     const tags = new Set();

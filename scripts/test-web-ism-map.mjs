@@ -201,7 +201,7 @@ try {
   const kms = JSON.parse(await ev(kmOrder));
   ok(kms.length >= 9 && kms.every((k, i) => i === 0 || k >= kms[i - 1]), `NEAREST (the default): distances never go down: ${kms.join(', ')}`);
   await ev(`${view}.querySelector('.hd .srt .srtT').click()`);
-  const LATE = ['f1', 'f6', 'f11', 'f3', 'f8', 'f2', 'f7', 'f4', 'f5', 'f9'];   // their seen: 40 60 90 120 200 300 600 900 1800 72000
+  const LATE = ['f1', 'f13', 'f6', 'f11', 'f3', 'f8', 'f2', 'f7', 'f4', 'f5', 'f9'];   // their seen: 40 50 60 90 120 200 300 600 900 1800 72000 (f13 = b98-mesh-route-guess's HEARD BY repeater)
   ok(await until(`${fakeOrder} === ${JSON.stringify(JSON.stringify(LATE))}`, 4000), `LATEST: the most recently heard first: ${await ev(fakeOrder)}`);
   ok(await ev(`${view}.querySelector('.hd .srt .srtT')?.dataset.srt === 'latest' && localStorage.getItem('vibesdr.meshListSort') === 'latest'`), '…the toggle now on LATEST, and remembered for this viewer');
   ok(/\d+ on the map · \d+ repeaters/.test(await ev(`${view}.querySelector('.st').textContent`)) && await ev(`document.querySelectorAll('.vtl-mk:not(.vtl-gone)').length`) === n24,
