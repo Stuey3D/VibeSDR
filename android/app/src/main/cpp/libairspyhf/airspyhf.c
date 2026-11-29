@@ -681,7 +681,11 @@ static int airspyhf_read_samplerate_architectures_from_fw(airspyhf_device_t* dev
 		0,
 		len,
 		(unsigned char*) buffer,
-		(len > 0 ? len : 1) * (int16_t) sizeof(uint32_t),
+		/* ★★★ VibeSDR (b100, 2026-11-29): ONE BYTE PER RATE, not four — upstream's own fix, 057f287 "Fix heap overflow
+		 *  when reading samplerate architectures" (2026-11-24, four days before firmware R6.0.0). The buffer is
+		 *  `count` bytes and wLength said count * 4, so a radio that answered more than one byte per rate wrote past
+		 *  it. R6 lists seven rates; the old length would have let it write 28 bytes into 7. */
+		(len > 0 ? len : 1) * (int16_t) sizeof(uint8_t),
 		AIRSPYHF_CTRL_TIMEOUT_MS);
 
 	if (result < 1)
@@ -1041,13 +1045,23 @@ static int airspyhf_open_init_ex(airspyhf_device_t** device, uint64_t serial_num
 	lib_device->samplerate_architectures = NULL;
 
 	result = airspyhf_read_samplerates_from_fw(lib_device, &lib_device->supported_samplerate_count, 0);
+	/* ★★ VibeSDR (b100): a count of 0, or past the index range set_samplerate accepts, is a bad answer — upstream 057f287
+	 *  rejects it the same way, which lands on the one-default-rate fallback below rather than a zero-size malloc. */
+	if (result == AIRSPYHF_SUCCESS && (lib_device->supported_samplerate_count == 0 ||
+	                                   lib_device->supported_samplerate_count > MAX_SAMPLERATE_INDEX))
+	{
+		result = AIRSPYHF_ERROR;
+	}
 	if (result == AIRSPYHF_SUCCESS)
 	{
 		lib_device->supported_samplerates = (uint32_t *)malloc(lib_device->supported_samplerate_count * sizeof(uint32_t));
 		result = airspyhf_read_samplerates_from_fw(lib_device, lib_device->supported_samplerates, lib_device->supported_samplerate_count);
 		if (result == AIRSPYHF_SUCCESS)
 		{
-			lib_device->samplerate_architectures = (uint8_t *)malloc(lib_device->supported_samplerate_count * sizeof(uint8_t));
+			/* ★★ VibeSDR (b100): ZEROED. The reply can be shorter than one byte per rate (result >= 1 is all the read
+			 *  checks), and an unwritten byte was heap garbage — read as "Low-IF" for that rate, which turns OFF the 5 kHz
+			 *  IF shift and the IQ balancer (convert_samples / set_freq). Zero is the library's own "assume Zero IF". */
+			lib_device->samplerate_architectures = (uint8_t *)calloc(lib_device->supported_samplerate_count, sizeof(uint8_t));
 			result = airspyhf_read_samplerate_architectures_from_fw(lib_device, lib_device->samplerate_architectures, lib_device->supported_samplerate_count);
 			if (result != AIRSPYHF_SUCCESS)
 			{
@@ -1546,6 +1560,10 @@ int ADDCALL airspyhf_version_string_read(airspyhf_device_t* device, char* versio
 {
 	int result;
 	char version_local[MAX_VERSION_STRING_SIZE];
+	/* ★★ VibeSDR (b100): zeroed, and only what arrived is copied — the reply need not be NUL-terminated, and the copy
+	 *  below took length - 1 bytes whatever the radio sent, so the tail was stack garbage. VibeServer reads this string
+	 *  at every open now (the firmware decides the rate rules — vibe_airspyhf_fw.h). */
+	memset(version_local, 0, sizeof(version_local));
 
 	result = libusb_control_transfer(
 		device->usb_device,
@@ -1565,7 +1583,9 @@ int ADDCALL airspyhf_version_string_read(airspyhf_device_t* device, char* versio
 	{
 		if (length > 0)
 		{
-			memcpy(version, version_local, length - 1);
+			size_t n = (size_t) result < (size_t) (length - 1) ? (size_t) result : (size_t) (length - 1);
+			memset(version, 0, length);
+			memcpy(version, version_local, n);
 			version[length - 1] = 0;
 			return AIRSPYHF_SUCCESS;
 		}
