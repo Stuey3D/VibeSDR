@@ -433,19 +433,36 @@ async function bundle() {
  *  ★ EMERGENCY ONLY: VIBE_PAGE_BUDGET_OVERRIDE=1 builds anyway (and says so). scripts/test_page_budget.mjs proves the check.
  */
 const PAGE_BUDGET = {
-  // achieved 683.4 KB gz / 566.8 KB br on 2026-11-29 (b100-page-diet), + ~5 %
-  gz: 735232, br: 610304,
+  // achieved 683.4 KB gz / 566.8 KB br on 2026-11-29 (b100-page-diet); then 612.2 KB gz / 515.6 KB br the same day (b100-mainsplit:
+  // the amateur map's and the DSC map's window pages, the GALLERY, EXPLAIN + the CW terms guide, NDB's view, the sky plot and
+  // ORBCOMM view out of the first visit), + ~5 %. ★ Only ever lowered (Stuart's rule).
+  gz: 658432, br: 553984,
   files: {
-    "page": { gz: 61280, br: 51637 },
-    "app": { gz: 522280, br: 427147 },
+    "page": { gz: 35267, br: 29150 },
+    "app": { gz: 405126, br: 334599 },
+    "chunk:src/utils/amateurMap.ts": { gz: 5763, br: 5281 },
+    "chunk:web/client/src/ism.ts": { gz: 47325, br: 41453 },
+    "chunk:src/utils/aprsSymbols.ts": { gz: 5055, br: 4565 },
+    "chunk:src/utils/cwFormat.ts": { gz: 576, br: 495 },
     "chunk:web/client/src/tutorialSeen.ts": { gz: 158, br: 131 },
-    "chunk:src/utils/navtexStations.generated.ts": { gz: 69299, br: 59585 },
+    "chunk:web/client/src/ndb.ts": { gz: 2343, br: 2174 },
+    "chunk:src/services/satellites.ts": { gz: 31854, br: 27607 },
+    "chunk:src/utils/navtexStations.generated.ts": { gz: 20009, br: 17706 },
+    "chunk:src/utils/logRadio.ts": { gz: 585, br: 526 },
+    "chunk:src/services/callsignCountry.ts": { gz: 2344, br: 1951 },
+    "chunk:web/client/src/memBudget.ts": { gz: 513, br: 453 },
+    "chunk:src/utils/mapCeiling.ts": { gz: 342, br: 319 },
     "chunk:src/utils/dabQuality.ts": { gz: 7010, br: 6099 },
-    "chunk:src/utils/meshRoute.ts": { gz: 19690, br: 17685 },
-    "chunk:web/client/src/portable.ts": { gz: 5295, br: 4767 },
+    "chunk:src/utils/mapCards.ts": { gz: 6791, br: 6066 },
+    "chunk:src/utils/modeIcons.ts": { gz: 3003, br: 2687 },
+    "chunk:src/utils/meshRoute.ts": { gz: 6012, br: 5465 },
+    "chunk:web/client/src/portable.ts": { gz: 3259, br: 2930 },
+    "chunk:web/client/src/leafletAsset.ts": { gz: 435, br: 364 },
     "chunk:web/client/src/gamepad.ts": { gz: 14145, br: 12760 },
     "chunk:src/utils/settingsKeys.ts": { gz: 100, br: 100 },
+    "chunk:web/client/src/origin.ts": { gz: 2154, br: 1895 },
     "chunk:<define:__VS_LEAFLET__>": { gz: 566, br: 517 },
+    "css": { gz: 26208, br: 22703 },
   },
 };
 
