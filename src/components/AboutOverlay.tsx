@@ -59,7 +59,14 @@ const VERSION_HISTORY: { v: string; detail: string }[] = [
   //    control on screen that does nothing on their radio: they conclude the FEATURE is broken,
   //    not that it was never theirs. Same rule as AGENTS.md's "a control that only works on one
   //    radio should not be there".
-  // ★★★ V12 b98-2 2026-11-29 — THE MESH CARD's LINES COME WITH IT, AND ITS × WORKS (b98-2-mesh-cards). Checked against the code:
+  // ★★★ V12 beta99 2026-11-29 — MESH NODES KEPT 7 DAYS, NO FIXED MAP CAPS, THE LANDING MAP OPENS, ISM LABELS HELD (b98-2-mesh-keep,
+  //     b98-2-map-caps, b98-2-landing-map). Checked against the code: the 1 H / 24 H / 7 DAYS key is ism.ts ISM_RANGES (web + app,
+  //     '7d' the live default, ismAgeOpacity fades past 24 h); the node table is vibe_lora_track.h MeshTable (kMeshKeepSec 7 days,
+  //     maxRows() by RAM) seeded from vibe_ism_gallery.h's day cards; the caps are vibe_map_ceiling.h (server) and
+  //     src/utils/mapCeiling.ts (clients) with "N of M" list rows; the landing is local_sdr_shim.cpp landOnMap's {"type":"landed"}
+  //     + src/utils/landedMap.ts; the held labels are ismChannels.ts ismChsHold + the server's lora_.shown().
+  { v: 'V12 (experimental)', detail: 'BETA99 \u2014 THE MESH NODES STAY, AND BUSY DAYS ARE DRAWN IN FULL. The mesh nodes ISM mode has heard are now kept for 7 days and survive leaving ISM and coming back, a restart and an update: the server rebuilds the list from the gallery\u2019s day cards, and there is no fixed 400-node limit any more (the ceiling is sized from the server\u2019s memory). The live mesh map has a 1 H \u00b7 24 H \u00b7 7 DAYS key, 7 DAYS by default; a node not heard for 24 hours is drawn faded. EVERY MAP: the fixed limits on how many aircraft, ships, APRS stations, sensors and meters a map shows are gone \u2014 the server and the app size them from the memory they have, so a busy day shows everything heard; a list that shows fewer rows than the map now says so (\u201cShowing the first 300 of 3,000 aircraft \u2014 every one is on the map\u201d). THE OWNER\u2019S LANDING MAP: a server set to land listeners on ISM with the mesh map now opens that map once when you arrive (close it and it stays closed), and arriving no longer knocks the radio off the band plan. ISM channel labels and the map drawer\u2019s waterfall no longer vanish for a few seconds whenever the LoRa decoder restarts to pick up a channel it found on the air. Needs a VibeServer updated to beta99; in the app and on the web page.' },
+  // ★★★ V12 beta99 2026-11-29 — THE MESH CARD's LINES COME WITH IT, AND ITS × WORKS (b98-2-mesh-cards). Checked against the code:
   //     web mapChrome.ts markSel (the ISM mesh map + the gallery's LoRa nodes map), the app's MapOverlay page (trkRouteOn: a tap or
   //     a LIST row) and the AMATEUR pages (amMeshPick) draw on selection; meshRoute.ts meshNodeLines joins HEARD BY (blue) and the
   //     route (amber) for a repeater / room server; the key keeps its words (ROUTE / HEARD BY, HIDE … while drawn). The × fix is
