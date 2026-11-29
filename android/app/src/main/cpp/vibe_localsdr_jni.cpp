@@ -1202,6 +1202,17 @@ Java_com_vibesdr_app_VibeLocalSDR_nativeGetServerStatus(JNIEnv* env, jobject) {
  *     measuring while capturing measures the two fighting each other.
  *  ★ `clipPath` is the DAB clip Kotlin downloaded (empty = no DAB rows, never a guessed figure) and `uplinkKBps`
  *    is the upload speed Kotlin measured, because the C++ path shells out to curl, which Android does not have. */
+/** ★★ b100 THE SAVED BENCHMARK, before a radio opens (VibeLocalSDR.setBenchmarkResult): the Airspy HF+ on R6 chooses
+ *  1475 / 1024 kS/s from it (vibe_airspyhf_fw.h benchFromJson). "" = no verdict = 1024. */
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeLocalSDR_nativeSetBenchmarkResult(JNIEnv* env, jobject, jstring json) {
+    std::string j;
+    if (json) { const char* c = env->GetStringUTFChars(json, nullptr); if (c) { j = c; env->ReleaseStringUTFChars(json, c); } }
+    const vibe::ahffw::Bench hb = vibe::ahffw::benchFromJson(j);
+    vibe::ahffw::benchVerdict(&hb);
+    LOGI("benchmark verdict for the Airspy HF+: %s", hb.have ? "measured" : "none (an R6 HF+ opens at 1024 kS/s)");
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeRunBenchmark(JNIEnv* env, jobject, jstring clipPath, jstring adsbClipPath,
                                                      jstring decoderClipPath, jdouble uplinkKBps, jboolean ownRadio) {

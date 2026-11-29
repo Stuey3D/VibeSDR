@@ -564,6 +564,8 @@ object VibeServerBoot {
         VibeLocalSDR.setVibeServerLockedRate(cfg.n("lockedRate", 0.0))
         VibeLocalSDR.setServeOnLan(serveOnLan)
 
+        // ★★ b100 the saved benchmark (VibeBenchmark's file) before the radio opens: an R6 HF+ picks 1475 / 1024 from it
+        VibeLocalSDR.setBenchmarkResult(try { File(filesDir, "benchmark.json").takeIf { it.exists() }?.readText() } catch (_: Throwable) { null })
         val port = VibeLocalSDR.startSpectrum(
             fd, vendorId, productId, centerFreq, sampleRate, gain, fftSize, fftRate, mode)
 
