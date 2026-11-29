@@ -236,6 +236,12 @@ public:
         /** ★★ b98 the process's hourly mesh log (vibe_mesh_gallery.h) — it outlives this run (a band change, a listener
          *  arriving); this run hands it the public messages with its origin. Null = not kept (the owner's switch, no gallery). */
         std::shared_ptr<meshgal::HourLog> mesh;
+        /** ★★ b100 (Stuart 11-29, the Pi 500's MESH list: "meshcore messages all seem to get tagged listener yet these are
+         *  all background for the most part"). A listener's ISM run outlives the listener — the radio stays in ISM (the
+         *  owner's landing, an only-mode server, a listener who simply left) and decodes on with nobody here, and every
+         *  message was filed "live". When set, a "live" run's message or node heard while this says nobody is connected is
+         *  "background". Empty = the run's own origin, always (tests, older callers). Must be lock-free: the decoder thread. */
+        std::function<bool()> listenerHere;
     };
 
     DayLog(gallery::Store& store, Options o) : store_(store), o_(std::move(o)) {
@@ -298,7 +304,8 @@ public:
         if (f.hops >= 0) n.relays = relaysSafe(f.relays);   // ★ the newest packet's route (empty when it came first-hand)
         n.snr = f.snr; n.freqHz = f.freqHz;
         n.prec = f.net == "meshtastic" && f.prec > 0 && f.prec < 32 ? f.prec : 0;   // ★ beta98 the newest position's
-        n.origin = n.origin.empty() || n.origin == o_.origin ? o_.origin : "both";
+        const std::string on = originNow();   // ★★ b100 who was actually here
+        n.origin = n.origin.empty() || n.origin == on ? on : "both";
         nodesDirty_ = true;
         while (nodes_.size() > kMaxNodes) {
             auto old = nodes_.begin();
@@ -311,7 +318,12 @@ public:
     void meshText(const vibeism::MeshText& x) override {
         std::shared_ptr<meshgal::HourLog> mesh;
         { std::lock_guard<std::mutex> lk(m_); if (done_) return; mesh = o_.mesh; }
-        if (mesh) mesh->add(x, o_.origin, o_.profile);
+        if (mesh) mesh->add(x, originNow(), o_.profile);   // ★★ b100 who was actually here when it was heard
+    }
+    /** ★★ b100 the run's origin, except a "live" run with nobody connected now is "background" (Options::listenerHere). */
+    std::string originNow() const {
+        if (o_.origin == "live" && o_.listenerHere && !o_.listenerHere()) return "background";
+        return o_.origin;
     }
     /** ★★★ beta98-2 THE LIVE NODE LIST'S SEED (Service::start — Stuart 11-29: "there were 358 nodes picked up over the
      *  last 2 days all gone"): this band's nodes from TODAY's card (already read back: nodes_, "A RESTART") and each of

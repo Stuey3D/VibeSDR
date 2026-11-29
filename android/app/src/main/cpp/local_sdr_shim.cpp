@@ -18966,6 +18966,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         vibe::ismgal::DayLog::Options o;
         o.bandId = b.id; o.bandName = b.name; o.bandHz = b.centreHz; o.origin = ismOrigin_; o.profile = ismProfile_;
         o.rxLat = g_bgLat.load(); o.rxLon = g_bgLon.load();   // ★ V12: the "stations received" card's furthest node (NaN = not set)
+        o.listenerHere = [] { return s_listenersCached.load(std::memory_order_relaxed) > 0; };   // ★★ b100 nobody here = background (lock-free)
         /* ★★ b98 THE MESH NETWORKS' PUBLIC MESSAGES, an item per network per UTC hour (vibe_mesh_gallery.h; Stuart
          *  2026-11-28). ONE log for the process, outliving each run (a band change, a listener arriving); every radio
          *  process of the box writes the same hour's item. The owner's switch — "Keep public mesh messages in the

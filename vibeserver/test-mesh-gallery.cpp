@@ -254,6 +254,29 @@ int main() {
         ok(countOf(everything(dir), "PUBLIC hello LongFast") == 1, "a flood's relayed copy (the list folds it) is not a second line");
         rmrf(dir);
     }
+    {
+        // ★★ b100 (Stuart 11-29: "meshcore messages all seem to get tagged listener yet these are all background for the most
+        //    part") a LISTENER's ISM run goes on after they leave: what it hears with nobody connected is background
+        std::printf(" who was here (DayLog::Options::listenerHere)\n");
+        const std::string dir = tmpDir("whohere");
+        int64_t clk = H14 + 300; bool here = false;
+        gallery::Store st; st.setDir(dir); st.setLimitBytes(50ull << 20);
+        meshgal::HourLog::Options mo; mo.clock = [&clk] { return clk; };
+        auto mesh = std::make_shared<meshgal::HourLog>(st, mo);
+        ismgal::DayLog::Options o; const vibeism::Band* band = vibeism::bandById("868");
+        o.bandId = band->id; o.bandName = band->name; o.bandHz = band->centreHz; o.origin = "live"; o.clock = [&clk] { return clk; }; o.mesh = mesh;
+        o.listenerHere = [&here] { return here; };
+        auto day = std::make_shared<ismgal::DayLog>(st, o);
+        auto say = [&](const char* t) { vibeism::MeshText x; x.net = "meshcore"; x.channel = "Public"; x.from = "Alice"; x.text = t; x.freqHz = 869.618e6; day->meshText(x); clk += 2; };
+        say("heard with nobody here");                       // 14:05, nobody connected
+        clk = H14 + 3600 + 300; here = true; say("heard with a listener here");   // 15:05, a listener on
+        clk += 61; mesh->flush();
+        std::string o14, o15;
+        for (auto& l : items(st)) { const std::string sl = gallery::lineStr(l, "s"); (sl.find("-14") == sl.size() - 3 ? o14 : o15) = gallery::lineStr(l, "o"); }
+        ok(o14 == "background", "a listener's run, nobody connected: the hour is background (" + o14 + ")");
+        ok(o15 == "live", "…with somebody connected: live (" + o15 + ")");
+        day = nullptr; rmrf(dir);
+    }
     // ── 7. the cap ──────────────────────────────────────────────────────────────────────────────────────────────────
     {
         std::printf(" bounded: %zu messages an hour\n", meshgal::HourLog::kMaxPerHour);
