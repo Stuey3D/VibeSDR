@@ -121,6 +121,30 @@ export function variableAnchorOffset() {
     ['literal', ['left', [0.55, 0], 'right', [-0.55, 0], 'top', [0, 0.55], 'bottom', [0, -0.55]]]];
 }
 
+/** ★ The 'major' profiles' filter (aviation, AIR & SEA, marine, the community map: "large cities however far you zoom in")
+ *  — a national capital, or a city by POPULATION: > 500k (band <= 2) below z6, then every city > 100k (band <= 3). It was
+ *  NE's scalerank <= 3, which without High Detail Maps dropped Bristol (scalerank 8) from the community map altogether.
+ *  The z4-5 cut keeps the world view as sparse as before (528 tier0 / 748 tier1 candidates, was 544 / 556). */
+export const MAJOR_BAND_LOW = 2, MAJOR_BAND = 3, MAJOR_ZOOM = 6;
+export function majorFilter() {
+  return ['any', ['==', KIND, 1], ['<=', BAND, MAJOR_BAND_LOW], ['all', ['>=', ['zoom'], MAJOR_ZOOM], ['<=', BAND, MAJOR_BAND]]];
+}
+
+/** ★★ ON THE AIRCRAFT AND SHIP MAPS THE AIRFIELDS AND PORTS STILL WIN. A bigger, bolder city name takes more room, and the
+ *  place layers sit above the airports/ports in the style, so MapLibre placed them first: at z5 over England, Birmingham
+ *  took BHX's spot, London took LTN and LGW, Glasgow GLA (the render comparison, 11-29). On these profiles the airport
+ *  and port layers are lifted above the names (vibemapgl.js poiOverPlaces) — the airfield is the subject there; the
+ *  city is how you find it. Every other map (spots, mesh, APRS, the directory) keeps the names first. */
+export const POI_OVER_PLACES = ['aero', 'aero-plain', 'airsea', 'airsea-plain', 'marine'];
+export const POI_LAYERS = ['ports', 'airports-4', 'airports-6', 'airports-7', 'airports-8'];
+/** ★ …but a CAPITAL / megacity (tier 0) still wins over an airfield — London stays on the aviation map with LHR, LGW and
+ *  LTN around it. Each place symbol layer is split: `<id>` draws tiers 1-5, `<id>-top` (above the lifted airports) draws
+ *  tier 0. Their own filter clause rides in the layer's metadata (vibesdr:tierClause), so a 'major' profile's filter is
+ *  ANDed with it (vibemapgl.js) rather than replacing it. */
+export const TOP_SUFFIX = '-top';
+export const TIER0 = ['==', TIER, 0];
+export const NOT_TIER0 = ['!=', TIER, 0];
+
 /** Write the hierarchy into one place SYMBOL layer (in place). Filters, zooms and the source are left alone. */
 export function applyToSymbolLayer(l) {
   l.layout['text-font'] = textFont();

@@ -134,9 +134,29 @@
     if (p.places === 'major' && P._majorFilter) {
       for (const id of P._placeLayers || []) {
         const l = st.layers.find((x) => x.id === id);
-        if (l) l.filter = P._majorFilter;
+        if (l) l.filter = majorFor(l, P);
       }
     }
+    if (p.poiOverPlaces) liftPoi(st.layers, P);
+  }
+  /* ★★ beta98 ON THE AIRCRAFT AND SHIP MAPS THE AIRFIELDS AND PORTS WIN OVER PLACE NAMES (scripts/lib/place-labels.mjs
+   *  POI_OVER_PLACES): MapLibre places the higher layers first, so the airport/port layers (_poiLayers) move to just
+   *  above the last place layer. The names keep the room left; everywhere else they stay above. */
+  /** ★ beta98 a 'major' profile's filter, ANDed with the layer's own tier clause (places-x = tiers 1-5, places-x-top = tier 0). */
+  function majorFor(l, P) {
+    const c = l && l.metadata && l.metadata['vibesdr:tierClause'];
+    return c ? ['all', P._majorFilter, c] : P._majorFilter;
+  }
+  function liftPoi(layers, P) {
+    const poi = new Set(P._poiLayers || []), places = P._placeLayers || [];
+    const moved = layers.filter((l) => poi.has(l.id));
+    if (!moved.length || !places.length) return;
+    for (const l of moved) layers.splice(layers.indexOf(l), 1);
+    // ★ just above the last tier 1-5 name layer, below the tier-0 (-top) ones: a capital still wins
+    let at = -1;
+    for (const id of places) if (!/-top$/.test(id)) at = Math.max(at, layers.findIndex((l) => l.id === id));
+    if (at < 0) { layers.push(...moved); return; }
+    layers.splice(at + 1, 0, ...moved);
   }
 
   /* ══ THE GREYLINE — where it is night right now ══════════════════════════════════════════════════
@@ -389,7 +409,20 @@
         for (const id of P._placeLayers || []) {
           if (!map.getLayer(id)) continue;
           const orig = o.style.layers.find((x) => x.id === id);
-          map.setFilter(id, P[name].places === 'major' ? P._majorFilter : (orig && orig.filter) || null);
+          map.setFilter(id, P[name].places === 'major' ? majorFor(orig, P) : (orig && orig.filter) || null);
+        }
+        // ★ beta98 the airports / ports above or below the names, as this profile wants (liftPoi)
+        const placeIds = (P._placeLayers || []).filter((id) => !/-top$/.test(id) && map.getLayer(id));
+        if (placeIds.length) {
+          const all = map.getStyle().layers.map((l) => l.id);
+          const lastPlace = Math.max(...placeIds.map((id) => all.indexOf(id)));
+          const firstPlace = Math.min(...placeIds.map((id) => all.indexOf(id)));
+          const above = all.slice(lastPlace + 1).find((id) => !(P._poiLayers || []).includes(id));   // the first -top layer
+          for (const id of P._poiLayers || []) {
+            if (!map.getLayer(id)) continue;
+            if (P[name].poiOverPlaces) map.moveLayer(id, above);            // above = undefined -> to the top
+            else map.moveLayer(id, all[firstPlace]);
+          }
         }
         return true;
       },

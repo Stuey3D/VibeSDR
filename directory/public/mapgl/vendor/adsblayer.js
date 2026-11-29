@@ -2261,7 +2261,7 @@
       const out = [];
       if (!gl || !gl.queryRenderedFeatures) return out;
       try {
-        const ids = ['places-a', 'places-b', 'places-c', 'places-d'].filter((id) => !!gl.getLayer(id));
+        const ids = ['places-a', 'places-b', 'places-c', 'places-d', 'places-a-top', 'places-b-top', 'places-c-top', 'places-d-top'].filter((id) => !!gl.getLayer(id));
         if (!ids.length) return out;
         for (const f of gl.queryRenderedFeatures({ layers: ids })) {
           const pr = f.properties || {};

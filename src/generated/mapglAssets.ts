@@ -5,8 +5,8 @@
  * ★★ MAPGL_VERSION is a CONTENT HASH (scripts/lib/mapgl-manifest.mjs): change any byte of the pack and the
  *    app copies it again. check-map-overlay.mjs fails when this file is stale. */
 /* eslint-disable */
-export const MAPGL_BYTES = 33444920;
-export const MAPGL_VERSION = "33444920-75-bea0624222f1";
+export const MAPGL_BYTES = 33447069;
+export const MAPGL_VERSION = "33447069-75-7085b82229ba";
 export const MAPGL_FILES: ReadonlyArray<readonly [string, number]> = [
   ["fonts/JetBrains Mono Bold/0-255.pbf", require("../../assets/mapgl/fonts/JetBrains_Mono_Bold/0-255.pbf")],
   ["fonts/JetBrains Mono Bold/1024-1279.pbf", require("../../assets/mapgl/fonts/JetBrains_Mono_Bold/1024-1279.pbf")],

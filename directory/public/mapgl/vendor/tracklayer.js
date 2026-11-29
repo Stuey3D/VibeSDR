@@ -155,7 +155,7 @@
      *  GPU map: the place layers' symbols MapLibre placed (queryRenderedFeatures), boxed by their text size and the
      *  monospace advance (JetBrains Mono, 0.6 em), 0.8 em above the dot — the anchor the style gives a city first.
      *  Leaflet map: vibemap.js's own city labels (.mapLbl.major / .capital), measured. */
-    var PLACE_LAYERS = ['places-a', 'places-b', 'places-c', 'places-d'];
+    var PLACE_LAYERS = ['places-a', 'places-b', 'places-c', 'places-d', 'places-a-top', 'places-b-top', 'places-c-top', 'places-d-top'];
     function cityRects() {
       var out = [], gl = map._gl, i;
       try {

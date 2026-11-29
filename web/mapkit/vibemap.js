@@ -1278,7 +1278,10 @@
       const rankCut = P.places === 'major' ? 3
         : z <= 5 ? 4 : z <= 6 ? 6 : 9;
       for (const [name, lon, lat, rank, cap, band] of cands) {
-        if ((rank ?? 9) > rankCut && cap !== 1) continue;
+        // ★ beta98 a 'major' profile keeps the CITIES by population (band <= 3, the GPU style's _majorFilter), not
+        //   scalerank <= 3 — which dropped Bristol (scalerank 8) from every aviation / marine map without the detail pack
+        //   (> 500k below MapLibre z6 = this map's z7, as the style's _majorFilter)
+        if ((P.places === 'major' ? (band ?? rank ?? 9) : (rank ?? 9)) > (P.places === 'major' && z < 7 ? 2 : rankCut) && cap !== 1) continue;
         // ★ Even capitals thin at the very top: Vaduz and San Marino are not world-view cities.
         if (cap === 1 && z <= 3 && (rank ?? 9) > 3) continue;
         const r = rank ?? 9;

@@ -34,8 +34,11 @@ function ev(e, f, z) {
     case 'zoom': return z;
     case 'coalesce': for (const x of a) { const r = v(x); if (r !== null && r !== undefined) return r; } return null;
     case '==': return v(a[0]) === v(a[1]);
+    case '!=': return v(a[0]) !== v(a[1]);
+    case '!': return !v(a[0]);
     case '<=': return v(a[0]) <= v(a[1]);
     case '>': return v(a[0]) > v(a[1]);
+    case '>=': return v(a[0]) >= v(a[1]);
     case '+': return a.reduce((s, x) => s + v(x), 0);
     case '*': return a.reduce((s, x) => s * v(x), 1);
     case 'any': return a.some((x) => v(x));
@@ -115,6 +118,40 @@ for (let z = 6; z <= 13; z++) {
   const b = look('places-c', nef(neBristol), z), a = look('places-c', nef(neBath), z), d = look('places-c', nef(neDover), z);
   ok(b.shown && b.px > a.px && b.px > d.px && b.key < a.key && b.key < d.key,
      `basic pack z${z}: Bristol (scalerank 8) ${b.px.toFixed(1)} px outranks Bath ${a.px.toFixed(1)} / Dover ${d.px.toFixed(1)}`);
+}
+// ★ The 'major' maps (aviation, AIR & SEA, marine, the community map) keep cities by POPULATION: Bristol's NE row
+//   (scalerank 8) passes; Bath / Dover (towns) and Kingswood do not; a capital always does
+const MF = style.metadata['vibesdr:profiles']._majorFilter;
+ok(JSON.stringify(MF) === JSON.stringify(PL.majorFilter()), 'style _majorFilter == the table\'s');
+ok(ev(MF, nef(neBristol), 8) && ev(MF, nef(neCardiff), 8) && ev(MF, detail.Northampton, 10), "major maps keep Bristol (NE row), Cardiff, Northampton");
+ok(!ev(MF, nef(neBath), 8) && !ev(MF, nef(neDover), 8) && !ev(MF, detail.Kingswood, 10) && !ev(MF, detail.Brixworth, 10), 'major maps drop Bath (NE), Dover, Kingswood, Brixworth');
+ok(ev(MF, { rank: 9, kind: 1, pr: 8 }, 8), 'major maps keep a small national capital');
+ok(!ev(MF, nef(neBristol), 5) && ev(MF, { rank: 4, kind: 0, pr: 2 }, 5), 'major maps below z6: > 500k only (the world view as sparse as before)');
+ok(/P\.places === 'major' \? \(band \?\? rank \?\? 9\) : \(rank \?\? 9\)\) > \(P\.places === 'major' && z < 7 \? 2 : rankCut\)/.test(readFileSync(path.join(root, 'web/mapkit/vibemap.js'), 'utf8')), "vibemap.js 'major' cut by population band");
+ok(/\(P_\.places == 1 \? band : rank\) > \(P_\.places == 1 && z < 7 \? 2 : rankCut\)/.test(readFileSync(path.join(root, 'handheld-ui/src/map_render.h'), 'utf8')), "map_render.h 'major' cut by population band");
+// ★ Aircraft / ship maps: airfields and ports are lifted above the names (vibemapgl.js liftPoi); the rest keep names first
+const PRF = style.metadata['vibesdr:profiles'];
+for (const [n, p] of Object.entries(PRF)) if (!n.startsWith('_')) ok(!!p.poiOverPlaces === PL.POI_OVER_PLACES.includes(n), `profile ${n}: poiOverPlaces ${!!p.poiOverPlaces}`);
+{
+  const vg = readFileSync(path.join(root, 'web/mapkit/vibemapgl.js'), 'utf8');
+  const lift = new Function(/function liftPoi\(layers, P\) \{[\s\S]*?\n  \}/.exec(vg)[0] + '; return liftPoi;')();
+  const ls = JSON.parse(JSON.stringify(style.layers)); lift(ls, PRF);
+  const ix = (id) => ls.findIndex((l) => l.id === id);
+  ok(PRF._poiLayers.every((id) => ix(id) > ix('places-d') && ix(id) < ix('places-a-top')), 'liftPoi: airports and ports above the tier 1-5 names, below the capitals (-top)');
+  // ★ every place is drawn by exactly one of <id> / <id>-top: tier 0 by -top, the rest by the base layer
+  for (const id of ['places-a', 'places-b', 'places-c', 'places-d']) for (let band = 0; band <= 9; band++) for (const kind of [0, 1, 2]) {
+    const f = { rank: Math.min(band, 4), kind, pr: band }, z = 8;
+    const a = ev(layer(id).filter, f, z), b = ev(layer(id + '-top').filter, f, z);
+    ok(a !== b && b === (PL.placeTier(f) === 0), `${id} band ${band} kind ${kind}: drawn once (${a ? id : id + '-top'})`);
+    const lt = layer(id + '-top'), lb = layer(id);
+    ok(JSON.stringify(lt.layout) === JSON.stringify(lb.layout) && JSON.stringify(lt.paint) === JSON.stringify(lb.paint) && lt.minzoom === lb.minzoom && lt.maxzoom === lb.maxzoom && lt.source === lb.source, `${id}-top looks like ${id}`);
+    // a 'major' profile ANDs its filter with the layer's tier clause (vibemapgl.js majorFor)
+    const mf = (l) => ['all', PRF._majorFilter, l.metadata['vibesdr:tierClause']];
+    ok(!(ev(mf(lb), f, z) && ev(mf(lt), f, z)), `${id} band ${band} kind ${kind}: major profile still draws it once`);
+  }
+  ok(/function majorFor\(l, P\)/.test(vg) && /l\.filter = majorFor\(l, P\)/.test(vg), 'vibemapgl.js ANDs the major filter with the tier clause');
+  ok(PRF.admin.hide.includes('places-a-top') && style.metadata['vibesdr:basicOnlyExtend'].includes('places-c-top'), '-top layers hidden / extended with their base layers');
+  ok(PRF._poiLayers.every((id) => style.layers.findIndex((l) => l.id === id) < style.layers.findIndex((l) => l.id === 'place-dots-a')), 'the style itself keeps the names above the airports (spots, mesh, directory)');
 }
 // An old basic pack without pr: falls back to rank — a label, never a hole
 ok(look('places-c', { rank: 8, kind: 0 }, 8).px > 0, 'a row without pr still gets a size (falls back to rank)');

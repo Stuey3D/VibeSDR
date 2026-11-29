@@ -744,7 +744,10 @@ private:
         auto keep = [&](const MapFile&, const MapRow& r) {
             const float rank = std::isfinite(r.n[2]) ? r.n[2] : 9;
             const int cap = std::isfinite(r.n[3]) ? (int)r.n[3] : 0;
-            if (rank > rankCut && cap != 1) return false;
+            // ★ beta98 a 'major' profile keeps cities by POPULATION (band <= 3), as the GPU style's _majorFilter
+            const band = std::isfinite(r.n[4]) ? r.n[4] : rank;
+            // (> 500k below Leaflet z7 = MapLibre z6, as the style's _majorFilter)
+            if ((P_.places == 1 ? band : rank) > (P_.places == 1 && z < 7 ? 2 : rankCut) && cap != 1) return false;
             if (cap == 1 && z <= 3 && rank > 3) return false;
             return true;
         };
