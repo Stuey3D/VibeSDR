@@ -31,10 +31,31 @@ export function isSilentDecoder(d: string | null | undefined): d is SilentDecode
 /** Its name for the muted banner. */
 export function silentDecoderName(d: SilentDecoder): string { return d === 'lrpt' ? 'METEOR LRPT' : d === 'orbcomm' ? 'ORBCOMM' : 'APRS'; }
 
-/** The app's banner while a silent decoder holds the speaker — a key: the listener may unmute, and it stands. */
-export function silentMutedBanner(d: SilentDecoder): string {
-  return `\u{1F507} AUDIO MUTED WHILE ${silentDecoderName(d)} RUNS — TAP TO UNMUTE`;
+/* ★★★ beta98-2 THE MUTED BANNER IS FOR SOMETHING ELSE'S MUTE (Stuart, 2026-11-29: "that banner about muted audio should
+ *  only happen when an external influence such as airpods or a phone call has muted the audio"). Mac Ha's ORBCOMM nag —
+ *  "AUDIO MUTED WHILE ORBCOMM RUNS — TAP TO UNMUTE", no way to dismiss it but to unmute. The app's OWN deliberate mutes
+ *  (a silent decoder, PAGE, Band digital spots) raise no banner: the decoder's own status line says "audio muted",
+ *  small and in context. AirPods out, a call, an audio interruption, lost Bluetooth, another app taking the audio, a
+ *  lock-screen / watch pause keep the banner (the tap-to-unmute key). A listener who unmuted during a held mute has
+ *  taken the speaker back, so a mute after that is not the app's and does raise it. */
+export interface MuteCause {
+  /** The speaker is muted now. */
+  muted: boolean;
+  /** PAGE runs (its mute is the law's — it always holds). */
+  paging: boolean;
+  /** A silent decoder muted the speaker and the listener has not unmuted since (SilentMute.mutedByDecoder). */
+  decoderHolds: boolean;
+  /** Band digital spots muted the speaker and the listener has not unmuted since. */
+  bandHolds: boolean;
 }
+/** The app's own mode holds the mute. */
+export function appHoldsMute(c: MuteCause): boolean { return c.muted && (c.paging || c.decoderHolds || c.bandHolds); }
+/** The tap-to-unmute banner: muted, and not by the app's own mode. */
+export function externalMuteBanner(c: MuteCause): boolean { return c.muted && !appHoldsMute(c); }
+/** The quiet note on the decoder's own status line while the app's mode holds the mute ('' = none). */
+export function appMuteNote(c: MuteCause): string { return appHoldsMute(c) ? 'audio muted' : ''; }
+/** A status line with the note after it. */
+export function withMuteNote(line: string, note: string): string { return note ? (line ? `${line} \u00b7 ${note}` : note) : line; }
 
 export interface SilentMuteIO {
   /** Mute (true) or put back (false / the saved state) the client's own speaker. */
@@ -67,6 +88,8 @@ export class SilentMute {
   private listenerSpoke = false;
 
   get holdsSpeaker(): boolean { return this.from !== null; }
+  /** It holds the speaker AND the listener has not unmuted since — the mute is the decoder's (externalMuteBanner). */
+  get mutedByDecoder(): boolean { return this.from !== null && !this.listenerSpoke; }
   get holdsVfo(): VfoId | null { return this.vfo; }
   /** The speaker state that will come back when the decoder closes (null = not holding it). */
   get savedSpeaker(): boolean | null { return this.from; }

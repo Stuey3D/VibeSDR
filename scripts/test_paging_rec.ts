@@ -17,7 +17,7 @@
  */
 import { readFileSync } from 'node:fs';
 import {
-  PAGING_HINT, PAGING_LAW_NOTICE, PAGING_REC_SILENT, PAGING_REC_NOTE, pagingHintFor, pagingRecSilent, pagingMutedBanner,
+  PAGING_HINT, PAGING_LAW_NOTICE, PAGING_REC_SILENT, PAGING_REC_NOTE, pagingHintFor, pagingRecSilent,
 } from '../src/services/paging';
 
 let fails = 0, passes = 0;
@@ -39,8 +39,6 @@ ok(!/\b(color|center|analyze)\b/i.test(PAGING_HINT + PAGING_REC_NOTE + PAGING_LA
 ok(pagingRecSilent('paging') === true, 'PAGE open: REC silent');
 ok(pagingRecSilent('aprs') === false && pagingRecSilent('rtty') === false && pagingRecSilent(null) === false && pagingRecSilent(undefined) === false,
   'anything else: REC records the audio');
-ok(pagingMutedBanner(false) === '\u{1F507} AUDIO MUTED WHILE PAGE RUNS', 'the banner, not recording');
-ok(pagingMutedBanner(true) === '\u{1F507} AUDIO MUTED · REC SILENT WHILE PAGE RUNS', 'the banner says so while recording');
 
 // ── the app shows them where PAGE is offered or described ──
 const sdr = read('src/screens/SDRScreen.tsx'), about = read('src/components/AboutOverlay.tsx');
@@ -54,7 +52,7 @@ ok(aboutPaging.includes('PAGING_LAW_NOTICE') && /recording made while PAGE runs 
   'About: the law, and REC silent on Android and on the R36S');
 ok(/pagingRecSilent=\{pagingRecSilent\(activeDecoder\)\}/.test(sdr) && /\{PAGING_REC_SILENT\}\. \{PAGING_REC_NOTE\}/.test(audio),
   'the Audio sheet says REC is silent while PAGE runs');
-ok(/pagingMutedBanner\(isRecording\)/.test(sdr), 'the banner follows the recording');
+ok(!/pagingMutedBanner/.test(sdr) && /paging: pagingOn,/.test(sdr), 'beta98-2: no PAGE banner — PAGE holds the mute, its status line says so');
 
 // ── ★★★ THE ENGINE: what the Android recorder (and the R36S's tap) records is silence while PAGE runs ──
 const shim = read('android/app/src/main/cpp/local_sdr_shim.cpp');
