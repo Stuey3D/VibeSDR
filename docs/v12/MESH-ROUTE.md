@@ -100,7 +100,8 @@ repeaters heard that one first hand"). On a node's own adverts (full key known) 
 first-hand; a copy with no relays = this receiver did. The server counts them over the 24 h node store
 (`vibe_lora_track.h` Row::nbrs, ≤ 8 codes a row, least recently seen evicted — ~77 KB worst case over 400 rows; `dirN`), sent
 as `"nbrs":"5d:14:120 82:2:3600"` (code : copies : s since) and `"dirN":5`. Each code resolves among the matches within
-`MESH_LINK_KM` of the repeater (nearest + recent first; "likely" on a close call); lines from the repeater to each hearer —
+`MESH_LINK_KM` of the repeater (nearest + recent first; certain when the only one in reach or the next is at least twice
+as far +30 km and 50 km further — a first-hand link is short; otherwise "likely"); lines from the repeater to each hearer —
 solid when seen ≥ 2 times and certain, dashed for a one-off or a guess; a code nothing in reach answers is listed, not drawn.
 Card: "heard first-hand by 4 stations (its packets over the last 24 h): Haddenham (Bucks) ×14, likely MagpiesNest ×2 (or …),
 0x3e ×1 (not heard advertising here), this receiver ×5". Without `nbrs` (an older server, the gallery's day card) the newest

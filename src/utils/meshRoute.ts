@@ -370,7 +370,9 @@ export function meshHeardBy(rep: { lat: number; lon: number; node?: string; nbrs
     const reach = ms.map((k) => ({ k, d: kmLL(o, [k.lat, k.lon]) })).filter((x) => x.d <= MESH_LINK_KM)
       .map((x) => ({ ...x, s: x.d + meshStaleKm(x.k.seen) })).sort((a, b) => a.s - b.s);
     if (!reach.length) { links.push({ h: e.h, n: e.n, name: '', p: null, sure: false, also: ms.slice(0, MESH_CANDS_MAX).map((k) => k.name) }); unknown++; continue; }
-    const best = reach[0], sure = reach.length === 1 || reach[1].s - best.s >= Math.max(MESH_CLEAR_KM, 0.5 * best.d);
+    // sure: the only one in reach, or clearly the nearest — the next at least twice as far (+30 km) and 50 km further
+    //   (a first-hand link is short: 23 km vs 80 km is a clear answer; 20 km vs 22 km is not)
+    const best = reach[0], sure = reach.length === 1 || reach[1].s >= Math.max(2 * best.s + 30, best.s + 50);
     const p: LL = [best.k.lat, best.k.lon];
     links.push({ h: e.h, n: e.n, name: best.k.name, p, sure, also: reach.slice(1, 1 + MESH_CANDS_MAX).map((x) => x.k.name) });
     if (sure) placed++; else likely++;

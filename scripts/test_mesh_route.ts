@@ -228,6 +228,9 @@ eq('…nothing usable → undefined', [meshNbrs(''), meshNbrs(42), meshNbrs('x'.
      [[1, P(hadd), false], [2, P(mag), true], [3, [RX.lat, RX.lon], false]]);
   ok('…every line starts at the repeater', hb.seg.every((s) => s.a[0] === 52.0 && s.a[1] === -1.0));
   eq('…badges carry the counts', hb.marks.map((m) => [m.x, m.g]), [['×14', false], ['×2', true], ['×5', false]]);
+  const edge = K('3e000001', 'Edgehill Daventry', 52.1, -1.2), sn12 = K('3e000004', 'SN-12 RPT 6FQ', 51.36, -2.0);
+  const cl = meshHeardBy({ ...me, nbrs: [{ h: '3e', n: 4 }] }, [edge, sn12], RX)!;
+  eq('a hearer clearly the nearest (18 km vs 107 km) is certain, the other not drawn', [cl.links[0].name, cl.links[0].sure, cl.seg.length], ['Edgehill Daventry', true, 1]);
   const one = meshHeardBy({ ...me, nbrs: [{ h: '5d', n: 1 }] }, [hadd], RX)!;
   ok('a one-off link is dashed even when the hearer is certain', one.seg[0].dash && !one.marks[0].g);
   const fb = meshHeardBy({ ...me, relays: ['5d', '99'] }, [hadd], RX)!;
