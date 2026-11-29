@@ -60,9 +60,19 @@ int airspyhf_close(airspyhf_device_t* d) {
     delete d;
     return AIRSPYHF_SUCCESS;
 }
+// ★ b100: the radio's rate list and firmware string are set per scenario (old firmware: one 912 rate, "R5.0.1-CD").
+static std::vector<uint32_t> g_rates = { 912000 };
+static std::string g_version = "R5.0.1-CD";
+static bool g_versionFails = false;
 int airspyhf_get_samplerates(airspyhf_device_t*, uint32_t* buf, const uint32_t len) {
-    if (len == 0) { *buf = 1; return AIRSPYHF_SUCCESS; }
-    buf[0] = 912000; return AIRSPYHF_SUCCESS;
+    if (len == 0) { *buf = (uint32_t)g_rates.size(); return AIRSPYHF_SUCCESS; }
+    for (uint32_t i = 0; i < len && i < g_rates.size(); ++i) buf[i] = g_rates[i];
+    return AIRSPYHF_SUCCESS;
+}
+int airspyhf_version_string_read(airspyhf_device_t*, char* version, uint8_t length) {
+    if (g_versionFails || length == 0) return AIRSPYHF_ERROR;
+    std::snprintf(version, length, "%s", g_version.c_str());
+    return AIRSPYHF_SUCCESS;
 }
 int airspyhf_set_lib_dsp(airspyhf_device_t*, const uint8_t) { return AIRSPYHF_SUCCESS; }
 int airspyhf_iq_balancer_configure(airspyhf_device_t*, int, int, int, int) { return AIRSPYHF_SUCCESS; }
@@ -176,6 +186,70 @@ int main() {
         // close() (destructor) follows; Kotlin's fd must survive it.
     }
     CHECK(fdOpen(kotlinFd), "the source closed KOTLIN's fd — it must only ever close its own dup");
+
+    /* ★★★ b100 FIRMWARE R6.0.0 (vibe_airspyhf_fw.h): the rate is chosen at open from the firmware, the benchmark and the
+     *  saved rate — and then held: a request never re-rates the radio, a reopen keeps the rate the DSP was built for. */
+    std::printf("firmware R6: rate chosen at open, held across requests and reopens; old firmware unchanged\n");
+    auto openWith = [&](const char* ver, double asked, vibe::AirspyHfSource& s) {
+        g_version = ver;
+        const bool ok = s.openFd(kotlinFd, asked, 648000, -1, err);
+        CHECK(ok, "openFd (%s) failed: %s", ver, err.c_str());
+    };
+    g_rates = { 192000, 256000, 512000, 650000, 768000, 1024000, 1475000 };   // R6's list, unsorted order irrelevant
+    {
+        vibe::ahffw::Bench none; vibe::ahffw::benchVerdict(&none);
+        vibe::AirspyHfSource s; takeLog();
+        openWith("R6.0.0-CD", 912000, s);                     // a config from the old firmware = Automatic
+        auto log = takeLog();
+        CHECK(countOf(log, "set_samplerate 5 1024000") == 1, "R6, no benchmark: did not open at 1024000");
+        CHECK(s.rateInForce() == 1024000 && s.nearestRate(0) == 1024000, "rateInForce %u, want 1024000", s.rateInForce());
+        CHECK(s.firmwareR6() && s.firmware().raw == "R6.0.0-CD", "firmware not read (%s)", s.firmware().raw.c_str());
+        CHECK(s.rateOffer().size() == 3 && s.rateOffer()[0] == 1475000, "R6 offer wrong");
+        CHECK(!s.rateChoice().pinned && s.rateChoice().autoRate == 1024000, "Automatic not reported");
+        CHECK(s.setSampleRate(1475000), "setSampleRate(1475000) returned false");
+        log = takeLog();
+        CHECK(countOf(log, "set_samplerate") == 0, "a request re-rated the radio live (%d calls)", countOf(log, "set_samplerate"));
+        CHECK(s.rateInForce() == 1024000, "a request changed the rate in force to %u", s.rateInForce());
+        const int f2 = ::open("/dev/null", O_RDONLY);
+        vibe::ahffw::Bench strong; strong.have = true; strong.pct1475 = 20; strong.cores = 4;
+        vibe::ahffw::benchVerdict(&strong);                   // a new verdict must NOT change a reopen's rate
+        CHECK(s.reopenOnFd(f2, err), "reopenOnFd: %s", err.c_str());
+        log = takeLog();
+        CHECK(countOf(log, "set_samplerate 6 1024000") == 1, "a reopen did not keep 1024000");
+        ::close(f2);
+    }
+    {
+        vibe::ahffw::Bench strong; strong.have = true; strong.pct1475 = 20; strong.cores = 4;
+        vibe::ahffw::benchVerdict(&strong);
+        vibe::AirspyHfSource a; takeLog();
+        openWith("R6.0.0-CD", 912000, a);
+        CHECK(a.rateInForce() == 1475000, "R6 CD strong host: %u, want 1475000", a.rateInForce());
+        a.close();
+        vibe::AirspyHfSource b; takeLog();
+        openWith("R6.0.0-BB", 912000, b);
+        CHECK(b.rateInForce() == 1024000, "R6 BB strong host: %u, want 1024000", b.rateInForce());
+        b.close();
+        vibe::AirspyHfSource c; takeLog();
+        openWith("R6.0.0-CD", 768000, c);
+        CHECK(c.rateInForce() == 768000 && c.rateChoice().pinned, "owner's 768000 not honoured (%u)", c.rateInForce());
+        c.close();
+        // ★ an unreadable version on an R6 list: the OLD rules — its top rate, no offer
+        g_versionFails = true;
+        vibe::AirspyHfSource d; takeLog();
+        openWith("", 1024000, d);
+        CHECK(d.rateInForce() == 1475000 && !d.firmwareR6() && d.rateOffer().empty(), "unreadable: %u", d.rateInForce());
+        d.close();
+        g_versionFails = false;
+    }
+    {
+        g_rates = { 192000, 228000, 256000, 384000, 456000, 650000, 768000, 912000 };
+        vibe::ahffw::Bench strong; strong.have = true; strong.pct1475 = 20; strong.cores = 4;
+        vibe::ahffw::benchVerdict(&strong);
+        vibe::AirspyHfSource o; takeLog();
+        openWith("R5.0.1-CD", 768000, o);
+        CHECK(o.rateInForce() == 912000 && !o.firmwareR6() && o.rateOffer().empty(), "old firmware: %u, want 912000, no offer", o.rateInForce());
+        o.close();
+    }
     ::close(kotlinFd);
 
     if (fails) { std::printf("%d FAILED\n", fails); return 1; }

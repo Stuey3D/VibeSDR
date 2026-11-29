@@ -613,7 +613,7 @@ bool AirspyHfSource::setSampleRate(double hz) {
     //   tuning applied to every radio (9882df1b3, "at every sample rate"), not the rate. The single-rate rule stays for
     //   the crop and for the still-unexplained 7.8 kHz at 228 kS/s on old firmware. docs/v12/AIRSPY-HF-R6.md has the rest.
     const uint32_t r = nearestRate(0);
-    if (hz > 0 && (uint32_t)hz != r)
+    if (hz > 0 && (uint32_t)hz != r && hwRate_)   // ★ a live request; at open the "open ok" line says why
         std::fprintf(stderr, "airspyhf: asked for %.0f Hz, using the rate chosen at open, %u Hz "
                              "(the HF+ is never re-rated live)\n", hz, r);
     if (!r) return false;
