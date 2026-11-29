@@ -24,6 +24,7 @@
  */
 import { TargetRegistry, normOf, rawOf, type Target } from '../../../src/utils/controllers/targets';
 import { CtlEngine, loadStore, saveStoreText, exportProfile, exportAll, importJson, srcLabel, type Binding, type CtlStore, type EngineEvent } from '../../../src/utils/controllers/engine';
+import { mergeCtlStores } from '../../../src/utils/settingsFile';   // ★★ b100 the settings file's import adds
 import { LearnWizard, ruleText as ruleTextRaw, quickActions, suggestLayout, controlName, rowTargets, typeOfBinding, TYPE_WORDS, WHEN_CHOICES, plainControlName, plainDetected,
          type Action, type ControlRow, type CtlType, type Detected } from '../../../src/utils/controllers/wizard';
 import { OutputPump, VIBESDR_DISPLAY, MACKIE_LCD, deriveLines, type OutputState, type OutputTemplate } from '../../../src/utils/controllers/output';
@@ -99,6 +100,25 @@ function readStore(): CtlStore {
 function writeStore(s: CtlStore) {
   try { localStorage.setItem(STORE_KEY, saveStoreText(s)); } catch { /* private window: this session only */ }
 }
+/* ★★ b100 SAVE FOR ALL AND THE SETTINGS FILE (portable.ts, src/utils/settingsFile.ts — Stuart 11-29: "all mapped midi
+ *  controls need to transfer too"). The mappings as the store keeps them, and a way in for ones that came from elsewhere. */
+/** Every mapping and macro now (the engine's, or what is saved before the engine starts). */
+export function ctlStoreNow(): CtlStore { return engine ? engine.store : readStore(); }
+/** Put in mappings from the all-servers store or a settings file: `merge` adds them (a controller in them replaces the
+ *  same controller here), else they replace what is here. UNDO brings back what was here. Saved, and in use at once. */
+export function ctlStoreAdopt(s: CtlStore, merge: boolean): void {
+  if (!engine) { writeStore(merge ? mergeCtlStores(readStore(), s) : s); return; }
+  snapshot();
+  engine.store = merge ? mergeCtlStores(engine.store, s) : s;
+  writeStore(engine.store);
+  registry.invalidate();
+  pumps.clear();
+  startOutput();
+  render();
+}
+/** The store's saved text was written under us (portable.ts adoptExtras at load): read it again. */
+export function ctlStoreReload(): void { if (engine) { engine.store = readStore(); registry.invalidate(); pumps.clear(); startOutput(); render(); } }
+
 /** Before every change the user makes: one level of undo each (up to 20). */
 function snapshot() { undo.push(saveStoreText(engine.store)); if (undo.length > 20) undo.shift(); }
 

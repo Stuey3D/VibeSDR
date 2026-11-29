@@ -48,8 +48,9 @@ type Step = {
 };
 /** ★ The radio menu has the SDRplay AGC row (renderRspVagc drew it: an RSP whose server reports the choice). */
 const onVagcRow = (): boolean => { const r = document.getElementById('rowRspVagc'); return !!r && !r.hidden; };
-/** ★ SAVE FOR ALL is offered (main.ts shows #saveAllBlock only on a *.vibeserver.vibesdr.net address). */
-const saveAllShown = () => document.getElementById('saveAllBlock')?.hidden === false;
+/** ★ SAVE FOR ALL is offered (main.ts shows its row only on a *.vibeserver.vibesdr.net address). ★★ b100 the ALL SERVERS
+ *  block itself is on every server now (EXPORT / IMPORT SETTINGS), so the test is the SAVE row. */
+const saveAllShown = () => document.getElementById('dispAllRow')?.hidden === false;
 /** ★ SERVER (the owner's password box / SERVER ADMIN) is offered — main.ts refreshAdminRow shows #srvBlock on a receiver
  *  with an admin password. */
 const serverShown = () => document.getElementById('srvBlock')?.hidden === false;
@@ -208,10 +209,13 @@ const STEPS: Step[] = [
             + 'radio controls, and then finds SERVER ADMIN and LOCK.'
           : '')
         + (saveAllShown()
-          ? ' SAVE FOR ALL VIBESDR.NET SERVERS, just above ABOUT, makes these settings your default on every VibeSDR.net '
-            + 'server \u2014 never the radio\u2019s hardware, which belongs to each server \u2014 and RESET beside it clears '
-            + 'those defaults and puts this server\u2019s menu back to how it came.'
-          : ''),
+          ? ' SAVE FOR ALL VIBESDR.NET SERVERS, under ALL SERVERS just above ABOUT, makes these settings, your controller '
+            + 'mappings and bookmarks your default on every VibeSDR.net server \u2014 never the radio\u2019s hardware, which '
+            + 'belongs to each server \u2014 and RESET beside it clears those defaults and puts this server\u2019s menu back to '
+            + 'how it came. EXPORT SETTINGS under it saves them to a file for a server on its own address or a home network, '
+            + 'which IMPORT SETTINGS there reads.'
+          : ' EXPORT SETTINGS under ALL SERVERS, just above ABOUT, saves these settings, your controller mappings and '
+            + 'bookmarks to a file; IMPORT SETTINGS on any other VibeServer\u2019s page sets it up the same.'),
   },
   {
     ids: ['mAudio'],

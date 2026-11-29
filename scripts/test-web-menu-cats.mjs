@@ -174,6 +174,9 @@ const js = async (expression, extra = {}) => {
   return r.result?.result?.value;
 };
 const until = async (expr, ms = 10000) => { for (let t = 0; t < ms; t += 150) { if (await js(expr) === true) return true; await sleep(150); } return false; };
+// ★★ b100 one learnt MIDI rule and a macro (engine.ts CtlStore) — SAVE FOR ALL carries them to every vibesdr.net server
+const CTL_A = { kind: 'vibesdr-controllers', v: 1, devices: { 'midi:Arturia BeatStep': { bindings: [{ src: 'cc:1:10', target: 'tune', enc: 'twos' }] } },
+                macros: [{ id: 'm1', name: 'Go 40 m', steps: [{ target: 'tune', op: 'set', v: 7074000 }] }] };
 const inStore = async (expr) => {
   const ctx = contexts.find((c) => c.origin === 'https://vibeserver.vibesdr.net');
   return ctx ? js(expr, { contextId: ctx.id }) : { error: 'no store frame' };
@@ -242,7 +245,8 @@ try {
      `portable.ts VIEW_KEYS and store.html's copy are the same list (${VIEW_KEYS.length} keys)`);
 
   await visit('a');
-  ok(await js(`!!document.getElementById('saveAllBlock') && !document.getElementById('saveAllBlock').hidden`), 'on a *.vibeserver.vibesdr.net page the save block is offered');
+  ok(await js(`!!document.getElementById('saveAllBlock') && !document.getElementById('saveAllBlock').hidden && !document.getElementById('dispAllRow').hidden`), 'on a *.vibeserver.vibesdr.net page the save block is offered (b100: its SAVE row)');
+  ok(await js(`!document.getElementById('settingsFileRow').hidden && !!document.getElementById('settingsExport') && !!document.getElementById('settingsImport')`), 'b100: EXPORT / IMPORT SETTINGS beside it');
   await js(`(() => { try { localStorage.removeItem('vibesdr_menu_cat_v1'); } catch {} return 1; })()`);
   await send('Page.reload'); await visit('a');
 
@@ -311,6 +315,8 @@ try {
   await hdr('hw');
   await hdr('display');
   await closeMenu();
+  // ★★ b100 a MIDI mapping and the pad's layout on A before the reload (controllers.ts reads its store at start) — SAVE FOR ALL must carry them to B
+  await js(`(() => { localStorage.setItem('vibe.controllers', JSON.stringify(${JSON.stringify(CTL_A)})); localStorage.setItem('vibe.padProfile', 'sticks'); return 1; })()`);
   await send('Page.reload'); await visit('a'); await openMenu();
   ok((await state()).display.shown && !(await state()).hw.shown, 'a reload comes back with DISPLAY open (localStorage)');
   await hdr('display');
@@ -352,8 +358,11 @@ try {
     localStorage.setItem('vibesdr_web_prefs_v1', JSON.stringify(p)); return 1; })()`);
   const onA = await js(READ_CONTROLS);
   await js(`document.getElementById('dispSaveAll').click(); 1`);
-  const said = await until(`/menu settings are now your default/.test(document.body.innerText)`, 6000);
-  ok(said, 'SAVE FOR ALL says it saved the menu settings');
+  const said = await until(`/now open on every VibeSDR\\.net server/.test(document.body.innerText)`, 6000);
+  ok(said, 'SAVE FOR ALL says it saved the settings, mappings and bookmarks');
+  const stCtl = await inStore(`(JSON.parse(localStorage.getItem('vsPortable') || 'null') || {}).controllers || ''`);
+  ok(/Arturia BeatStep/.test(stCtl) && /Go 40 m/.test(stCtl), 'b100: the store holds the controller mappings and the macro');
+  ok(await inStore(`JSON.stringify((JSON.parse(localStorage.getItem('vsPortable') || 'null') || {}).ls || {})`) === '{"vibe.padProfile":"sticks"}', 'b100: …and the pad layout, nothing else of localStorage');
   const view = await inStore(`(JSON.parse(localStorage.getItem('vsPortable') || 'null') || {}).view || {}`);
   const lost = wanted.filter((k) => !(k in view) || JSON.stringify(view[k]) !== JSON.stringify(local[k]));
   ok(lost.length === 0, `the store holds every listed setting, as set (${lost.join(', ') || wanted.length + ' of ' + wanted.length})`);
@@ -367,6 +376,7 @@ try {
   const diff = Object.keys(onA).filter((k) => onA[k] !== onB[k]);
   ok(diff.length === 0, `server B opens with every one of them (${diff.map((k) => `${k}: ${onA[k]} ≠ ${onB[k]}`).join('; ') || Object.keys(onA).length + ' controls the same'})`);
   ok(await js(`!('ppm' in JSON.parse(localStorage.getItem('vibesdr_web_prefs_v1') || '{}'))`), "…and none of A's hardware prefs");
+  ok(await js(`/Arturia BeatStep/.test(localStorage.getItem('vibe.controllers') || '') && localStorage.getItem('vibe.padProfile') === 'sticks'`), "b100: server B has A's controller mappings and pad layout");
 
   // ── 5. Keyboard: headers are stops, a folded body's rows are not ──
   console.log('── keyboard and pad ──');

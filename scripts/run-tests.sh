@@ -1331,6 +1331,8 @@ if npx tsx scripts/test_map_cards.ts; then pass=$((pass+1)); else fail=$((fail+1
 if npx tsx scripts/test_map_wf.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ b98 the ISM decoder's channels on the spectrum + the drawer, and the ONE label layout both use (ismChannels.ts, labelLayout)
 if npx tsx scripts/test_ism_channels.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ b100 EXPORT / IMPORT SETTINGS (src/utils/settingsFile.ts): what travels and nothing else; store.html's key list in step
+if npx tsx scripts/test_settings_file.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★ …and V12 aircraft data on the clients (adsbInfo.ts): the adsb_info sanitiser + store, and the web list's rows with it.
 # ★★ V12 beta96 THE ADS-B DELTA PROTOCOL end to end (vibe_adsb_delta.h → src/services/adsbDelta.ts): the table rebuilt from
 #    the deltas equals the full report at every tick of a 150-aircraft sky — from the start, joining mid-stream, after a

@@ -48,6 +48,8 @@ export const VIEW_KEYS = [
   'wfBoost', 'wfData', 'knownLabels', 'wheelAction', 'ptrFreq', 'padTuck',
 ] as const;
 
+import { PERSONAL_LS_KEYS } from '../../../src/utils/settingsFile';
+
 const DIRECTORY = 'https://vibeserver.vibesdr.net';
 const EPOCH_KEY = 'vsPortableEpoch';          // this origin's copy of the last reset it has honoured
 /* ★★★ THE VIEW EPOCH IS ITS OWN, AND MUST STAY THAT WAY. "Save view settings for all" has to reach
@@ -85,8 +87,30 @@ function writeCopy(c: MasterCopy | null) {
 }
 
 export interface Portable { view: Record<string, unknown>; bookmarks: unknown[] | null; resetAt: number; viewAt: number;
-                           clearedAt: number }
-let master: Portable = { view: {}, bookmarks: null, resetAt: 0, viewAt: 0, clearedAt: 0 };
+                           clearedAt: number;
+                           /** ★★ b100 the controller mappings (engine.ts saveStoreText) and PERSONAL_LS_KEYS, saved with the view */
+                           controllers: string | null; ls: Record<string, string> }
+let master: Portable = { view: {}, bookmarks: null, resetAt: 0, viewAt: 0, clearedAt: 0, controllers: null, ls: {} };
+/* ★★ b100 THE CONTROLLER MAPPINGS FOLLOW SAVE FOR ALL (Stuart 11-29: "if sloper saves his settings on his vibeserver they
+ *  should port across to every vibesdr.net server" · "all mapped midi controls need to transfer too"). They live in their
+ *  own localStorage key (controllers.ts STORE_KEY), not the prefs, so the prefs' layering cannot carry them. The rule is
+ *  the view's: a SAVE FOR ALL done since this server last looked (viewPending) replaces this server's own; a server with
+ *  none of its own takes the saved ones. Adopted here, as the store answers — controllers.ts reloads its engine when
+ *  told (portableCtlAdopted). The two personal settings (settingsFile.ts PERSONAL_LS_KEYS) go the same way. */
+const CTL_KEY = 'vibe.controllers';
+let ctlAdopted = false;
+function adoptExtras() {
+  const take = (k: string, v: string) => {
+    let here: string | null = null;
+    try { here = localStorage.getItem(k); } catch { return false; }
+    if (here === v || (here && !viewPending)) return false;
+    try { localStorage.setItem(k, v); return true; } catch { return false; }
+  };
+  if (master.controllers) ctlAdopted = take(CTL_KEY, master.controllers);
+  for (const k of PERSONAL_LS_KEYS) { const v = master.ls[k]; if (typeof v === 'string') take(k, v); }
+}
+/** True once, when the store's mappings were written into this server's storage at load — reload the engine then. */
+export function portableCtlAdopted(): boolean { const a = ctlAdopted; ctlAdopted = false; return a; }
 /** ★ Decided ONCE, when the store loads, before anything can write the epoch: was the directory reset since
  *  this origin last looked? Settings (honourReset) and bookmarks (search.ts) both act on this one answer —
  *  deciding it twice raced, and the second reader saw the epoch the first had already written. */
@@ -139,7 +163,7 @@ export function portableReady(): Promise<boolean> {
      *  never answers leaves the page on the listener's view, not on the defaults. No epochs move: a
      *  copy is only what we already knew, so it must never drop anything. */
     const copy = readCopy();
-    if (copy) master = { view: copy.view, bookmarks: null, resetAt: copy.resetAt, viewAt: copy.viewAt, clearedAt: 0 };
+    if (copy) master = { view: copy.view, bookmarks: null, resetAt: copy.resetAt, viewAt: copy.viewAt, clearedAt: 0, controllers: null, ls: {} };
     window.addEventListener('message', (e) => {
       if (e.origin !== DIRECTORY || !e.data || typeof e.data.id !== 'number') return;
       const cb = waiting.get(e.data.id); if (cb) { waiting.delete(e.data.id); cb(e.data); }
@@ -159,7 +183,9 @@ export function portableReady(): Promise<boolean> {
     }
     const fresh: Portable = { view: got.data.view || {}, bookmarks: got.data.bookmarks ?? null,
                               resetAt: Number(got.data.resetAt) || 0, viewAt: Number(got.data.viewAt) || 0,
-                              clearedAt: Number(got.data.clearedAt) || 0 };
+                              clearedAt: Number(got.data.clearedAt) || 0,
+                              controllers: typeof got.data.controllers === 'string' ? got.data.controllers : null,
+                              ls: got.data.ls && typeof got.data.ls === 'object' ? got.data.ls : {} };
     const storeEmpty = !Object.keys(fresh.view).length;
     // ★ Emptied ON PURPOSE since this copy was taken: the menu's RESET (clearedAt) or the directory's (resetAt).
     const clearedSince = fresh.resetAt > (copy?.resetAt ?? 0) || fresh.clearedAt > (copy?.viewAt ?? 0);
@@ -181,6 +207,7 @@ export function portableReady(): Promise<boolean> {
     viewPending  = master.viewAt  > seenView;
     if (resetPending) try { localStorage.setItem(EPOCH_KEY, String(master.resetAt)); } catch { /* private mode */ }
     if (viewPending)  try { localStorage.setItem(VIEW_EPOCH_KEY, String(master.viewAt)); } catch { /* private mode */ }
+    adoptExtras();   // ★★ b100 the controller mappings and personal settings
     return true;
   })();
   return ready;
@@ -203,12 +230,14 @@ export function honourReset(local: Record<string, unknown>): boolean {
 export function portableWasReset(): boolean { return resetPending; }
 
 /** "Save view settings for all VibeSDR.net servers": the given values become MASTER. */
-export async function saveViewForAll(values: Record<string, unknown>): Promise<boolean> {
+export async function saveViewForAll(values: Record<string, unknown>, extra?: { controllers: string | null; ls: Record<string, string> }): Promise<boolean> {
   const view: Record<string, unknown> = {};
   for (const k of VIEW_KEYS) if (values[k] !== undefined) view[k] = values[k];
-  const r = await ask({ op: 'setView', view });
+  // ★★ b100 + the controller mappings and personal settings (store.html cleanCtl / cleanLs keep only what is theirs)
+  const r = await ask(extra ? { op: 'setView', view, controllers: extra.controllers ?? '', ls: extra.ls } : { op: 'setView', view });
   if (r?.ok) {
     master.view = view;
+    if (extra) { master.controllers = extra.controllers; master.ls = extra.ls; }
     writeCopy({ view, resetAt: master.resetAt, viewAt: Date.now() });
     /* ★ This page has just deleted its own overrides, so it is already in step with the master it
      *  wrote; record the stamp it caused so its NEXT load does not treat its own save as news. */
@@ -224,6 +253,7 @@ export async function clearViewForAll(): Promise<boolean> {
   const r = await ask({ op: 'clearView' });
   if (r?.ok) {
     master.view = {};
+    master.ls = {};   // ★★ b100 the store drops them with the view; the controller mappings stay
     master.clearedAt = Date.now();
     writeCopy(null);
   }

@@ -22,7 +22,7 @@ import { drawOutline, outlineOn, setOutlineOn } from './lrptOutlineDom';
 import { LRPT_PICK_KEY, LrptRows, lrptChoices, lrptPickHint, lrptPickLabel, nextLrptPick, parseLrptChanFrame, pickFromStored, pickToStored, resolveLrptView, type LrptPick, type LrptView as LrptChanView } from '../../../src/utils/lrptChannels';
 import { bandPixels, lrptFitNow, lrptViewHint, lrptViewToggle, mapOutline, sameGaps, squashPlan, turnedTop, type LrptGap, type LrptView, type SquashPlan } from '../../../src/utils/lrptGaps';
 import { healthTuckBody, healthTuckLevel, healthTuckOnMap } from './healthTuck';
-import { portableReady, masterView, honourReset, onVibeDomain, saveViewForAll, clearViewForAll, VIEW_KEYS } from './portable';
+import { portableReady, masterView, honourReset, onVibeDomain, saveViewForAll, clearViewForAll, VIEW_KEYS, portableCtlAdopted } from './portable';
 import { initMenuCats, revealServerUnlock } from './menuCats';
 import { lanOfferFromPage, lanHopAtBoot, offerLanOnSplash } from './lanHop';
 import { isWfSpeedSetting, loadWfSpeed, speedNumbers, DATA_FLOOR_FPS, dataModeFromWebRate, linkModeFor, lowDataRungFor, type DataMode, type WfSpeedSetting } from '../../../src/assets/wfSpeedCap.ts';
@@ -115,7 +115,8 @@ import { parseIcomRadio, mergeIcomStatus, icomMayTune, icomFollowNote, icomModeL
 import { renderIcomPanel, icomPassband } from './icomUi';
 import { initPocketConn } from './pocketConn';
 import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput } from './gamepad';
-import { initControllers, openControllers } from './controllers';   // ★★★ beta98 MIDI / pad / key learn (controllers.ts)
+import { initControllers, openControllers, ctlStoreNow, ctlStoreAdopt, ctlStoreReload } from './controllers';
+import { buildSettingsFile, parseSettingsFile, settingsCountWords, PERSONAL_LS_KEYS } from '../../../src/utils/settingsFile';   // ★★ b100 EXPORT / IMPORT SETTINGS   // ★★★ beta98 MIDI / pad / key learn (controllers.ts)
 import { padListRow, padListRebuild } from './padList';
 import { initPadKeyboard, kbField } from './padKeyboard';
 import { showPadGuide } from './padGuide';
@@ -1585,6 +1586,7 @@ async function connect(host: string, pin: string) {
   if (await portableReady()) {
     const lp = localPrefs();
     if (honourReset(lp)) localStorage.setItem(LS_PREFS, JSON.stringify(lp));
+    if (portableCtlAdopted()) ctlStoreReload();   // ★★ b100 the mappings SAVE FOR ALL carried here (portable.ts adoptExtras)
   }
   // ★ The CONTROLS look (and, on an older browser with no choice stored, SOLID) from the very first frame
   //   — not only once the menu is built. controlColours.ts.
@@ -21801,6 +21803,7 @@ async function openGallerySky() {
   $('galText').hidden = true; ($('galImg') as HTMLImageElement).hidden = true; galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
   galMeshHide();
   galTrReset();
+  galOutlineHide();   // ★★ b100 a METEOR picture's map outline (and its MAP OUTLINE switch) never stays over the sky plot
   $('galViewMeta').textContent = 'SKY PLOT · ' + (galSkySel.kind === 'all' ? 'EVERY SATELLITE' : galSkySel.kind.toUpperCase());
   el.hidden = false;
   el.innerHTML = '<div class="hint">Loading…</div>';
@@ -22327,6 +22330,15 @@ let galQualMo: MutationObserver | null = null;
 let galOutlineSeq = 0;
 let galOutlineNow: Outline | null = null;
 let galOutlineUrl = '';
+/** ★★ b100 (Stuart 11-29, ORBCOMM's SKY PLOT in the gallery: "not sure what this is … it looks like remnants of a meteor
+ *  image" — the "40°W 35°W" lines and the MAP OUTLINE: ON key were the last METEOR picture's outline): a view that is not a
+ *  picture puts the outline away, and a fetch still on its way for the old picture is dropped (the seq). */
+function galOutlineHide() {
+  galOutlineSeq++; galOutlineNow = null; galOutlineUrl = '';
+  ($('galOutline') as HTMLButtonElement).hidden = true;
+  ($('galGeo') as unknown as SVGSVGElement).setAttribute('hidden', '');
+  const why = $('galOutlineWhy'); why.hidden = true; why.textContent = '';
+}
 function galOutlineSetup(it: GalleryItem, url: string) {
   const seq = ++galOutlineSeq;
   const key = $('galOutline') as HTMLButtonElement, svg = $('galGeo') as unknown as SVGSVGElement, why = $('galOutlineWhy');
@@ -23438,15 +23450,64 @@ function buildMenu() {
    *  *.vibeserver.vibesdr.net server, and this server's own overrides go — it now follows the master too.
    *  ★★ 2026-11-12: below every category, just above ABOUT, and it carries the WHOLE menu's listener settings
    *     (VIEW_KEYS) — display, waterfall, spectrum, VFO, control colours, mouse and controller — never hardware. */
+  /* ★★★ b100 EXPORT / IMPORT SETTINGS (src/utils/settingsFile.ts — Stuart 11-29): on EVERY server, beside SAVE FOR ALL.
+   *  The file carries the menu's listener settings (VIEW_KEYS), the two personal ones (PERSONAL_LS_KEYS), YOUR bookmarks
+   *  and every controller mapping. IMPORT ADDS: bookmarks merge, a controller in the file replaces the same controller
+   *  here, display settings become THIS server's own; then the page reloads to apply them, as RESET does. */
+  const personalLs = (): Record<string, string> => {
+    const o: Record<string, string> = {};
+    for (const k of PERSONAL_LS_KEYS) { try { const v = localStorage.getItem(k); if (v) o[k] = v; } catch { /* private mode */ } }
+    return o;
+  };
+  $('settingsExport').onclick = () => {
+    let bms: unknown[] = [];
+    try { bms = JSON.parse(exportBookmarks()); } catch { bms = []; }
+    const text = buildSettingsFile({ view: prefs(), viewKeys: VIEW_KEYS, ls: personalLs(), bookmarks: bms, controllers: ctlStoreNow(), from: 'web page' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = `vibesdr-settings-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    showPill('Settings exported \u2014 IMPORT SETTINGS on any VibeServer\u2019s page sets it up the same', 5000);
+  };
+  const impFile = $<HTMLInputElement>('settingsImportFile');
+  $('settingsImport').onclick = () => { impFile.value = ''; impFile.click(); };
+  impFile.onchange = async () => {
+    const f = impFile.files?.[0]; if (!f) return;
+    if (f.size > 2 * 1024 * 1024) { showPill('That file is too big to be a VibeSDR settings file', 5000); return; }
+    const r = parseSettingsFile(await f.text(), VIEW_KEYS);
+    if (!r.ok) { showPill(r.why, 6000); return; }
+    const { file, counts } = r;
+    if (counts.bookmarks) { try { await importBookmarks(JSON.stringify(file.bookmarks)); } catch { counts.bookmarks = 0; } }
+    if (file.controllers) ctlStoreAdopt(file.controllers, true);
+    for (const [k, v] of Object.entries(file.ls)) { try { localStorage.setItem(k, v); } catch { /* private mode */ } }
+    if (counts.view) {
+      const lp = localPrefs();
+      Object.assign(lp, file.view);
+      localStorage.setItem(LS_PREFS, JSON.stringify(lp));
+    }
+    try { sessionStorage.setItem('vsSettingsImported', settingsCountWords(counts)); } catch { /* private mode: no pill after the reload */ }
+    location.reload();
+  };
+  try {
+    const done = sessionStorage.getItem('vsSettingsImported');
+    if (done !== null) { sessionStorage.removeItem('vsSettingsImported'); showPill(`Settings imported \u2014 ${done || 'nothing new'}`, 6000); }
+  } catch { /* private mode */ }
+
   if (onVibeDomain()) {
-    $('saveAllBlock').hidden = false;
+    // ★★ b100 SAVE FOR ALL, its caption and its words here only; the file row and its own words cover every other server
+    for (const id of ['dispAllRow', 'dispAllCaption', 'dispAllHint']) $(id).hidden = false;
+    $('settingsFileHint').hidden = true;
     $('dispSaveAll').onclick = async () => {
       const cur = prefs();
-      if (!(await saveViewForAll(cur))) { showPill('Could not reach the VibeSDR.net settings store', 5000); return; }
+      // ★★ b100 + every controller mapping and the personal settings (portable.ts saveViewForAll)
+      const ctl = ctlStoreNow();
+      const ctlText = Object.keys(ctl.devices).length || ctl.macros.length ? JSON.stringify({ kind: 'vibesdr-controllers', ...ctl }) : null;
+      if (!(await saveViewForAll(cur, { controllers: ctlText, ls: personalLs() }))) { showPill('Could not reach the VibeSDR.net settings store', 5000); return; }
       const lp = localPrefs();
       for (const k of VIEW_KEYS) delete lp[k];
       localStorage.setItem(LS_PREFS, JSON.stringify(lp));
-      showPill('Saved — these menu settings are now your default on every VibeSDR.net server', 5000);
+      showPill('Saved \u2014 your settings, controller mappings and bookmarks now open on every VibeSDR.net server', 5000);
     };
     /* ★★ RESET (Stuart, 2026-11-12: "clear defaults + this server"). Asked in the page (index.html #resetAllAsk) —
      *  a native confirm() is out of reach of a pad or a remote. YES: the store drops the all-servers defaults
