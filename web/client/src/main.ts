@@ -131,7 +131,7 @@ const settingsFileMod = lazyModule(() => import('../../../src/utils/settingsFile
 import { padListRow, padListRebuild } from './padList';
 import { initPadKeyboard, kbField } from './padKeyboard';
 import { showPadGuide } from './padGuide';
-import { startTutorial, tutorialSeen, endTutorial } from './tutorial';
+import { startTutorial, tutorialSeen, endTutorial } from './lazy/tourLazy';   // ★★ b100 page diet: the tour on first use
 import { Waterfall, setRenderScale, renderDpr } from './waterfall';
 import { earTags, needleAlpha, decStartVfo, decTagFor } from './vfoAB';
 // ★★★ beta93 NR / notch / blanker: reports PAINT, never send (the echo ring), and a second set for VFO B (vfoDsp.ts)

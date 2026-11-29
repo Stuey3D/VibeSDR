@@ -23,14 +23,9 @@
  */
 import { pushBack } from './gamepad';
 
-/** ★ Recorded, but never consulted to gate the tour — see the header. It exists so a future
- *  "you have not seen the tutorial" nudge has something to read, and so the button can say
- *  "View tutorial again" to somebody who has. */
-const SEEN_KEY = 'vibe.webTutorialSeen';
+import { SEEN_KEY, tutorialSeen } from './tutorialSeen';   // ★★ b100 page diet: its own file (the gate reads it without the tour)
+export { tutorialSeen };
 
-export function tutorialSeen(): boolean {
-  try { return localStorage.getItem(SEEN_KEY) === '1'; } catch { return false; }
-}
 function markSeen() {
   try { localStorage.setItem(SEEN_KEY, '1'); } catch { /* private mode; the tour still ran */ }
 }

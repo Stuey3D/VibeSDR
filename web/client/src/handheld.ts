@@ -23,7 +23,7 @@
  */
 import { initMenuCats, addMenuCat, menuCatBody, onMenuCatOpen, setMenuCat } from './menuCats';
 import { openPadTest } from './handheldPadTest';
-import { startTutorial } from './tutorial';
+import { startTutorial } from './lazy/tourLazy';   // ★★ b100 page diet: the tour on first use
 import { openMapPick, locatorToLatLon } from './handheldMap';
 import type { Spot, TimeSync } from './decoders';
 
