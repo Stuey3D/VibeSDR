@@ -25,6 +25,10 @@
     const DZ = (opts && opts.leafletZoomOffset != null) ? opts.leafletZoomOffset : 1;
     const ll = (a) => (Array.isArray(a) ? { lat: a[0], lng: a[1] } : { lat: a.lat, lng: a.lng != null ? a.lng : a.lon });
 
+    /* ★★★ b98 (Stuart 11-28, the × of a mesh card): Leaflet tells the MAP when a popup closes ('popupclose') — the spots /
+     *  amateur map clears a mesh node's ROUTE on it (amateurMap.ts amRouteBind). MapLibre tells only the popup, so on the
+     *  GPU map a card's × closed the card and left its route drawn. Every popup made here passes its close on to the map. */
+    const pop = (p) => { p.on('close', () => { try { gl.fire('popupclose', { popup: p }); } catch (err) { console.error('popupclose', err); } }); return p; };
     // ── The glide switch: held for any camera movement ──────────────────────────────────────────
     let nogT = null;
     gl.on('movestart', () => { clearTimeout(nogT); document.body.classList.add('nog'); });
@@ -75,7 +79,7 @@
       m.setIcon = (icon) => { applyIcon(m, icon); return m; };
       m.getElement = () => m._el;
       m.bindPopup = (html, po) => {
-        m._popup = new ml.Popup({ maxWidth: ((po && po.maxWidth) || 240) + 'px', offset: m._popupAnchor || [0, 0], closeButton: true })
+        m._popup = pop(new ml.Popup({ maxWidth: ((po && po.maxWidth) || 240) + 'px', offset: m._popupAnchor || [0, 0], closeButton: true }))
           .setHTML(html);
         m._mk.setPopup(m._popup); return m;
       };
@@ -116,7 +120,7 @@
         paint: { 'text-color': ['coalesce', ['get', 'labelColor'], '#000000'] } });
       gl.on('click', 'lc-circles', (e) => {
         const f = e.features && e.features[0]; const c = f && circles.get(f.properties._id);
-        if (c && c.html) new ml.Popup({ maxWidth: (c.maxWidth || 200) + 'px' }).setLngLat([c.ll.lng, c.ll.lat]).setHTML(c.html).addTo(gl);
+        if (c && c.html) pop(new ml.Popup({ maxWidth: (c.maxWidth || 200) + 'px' })).setLngLat([c.ll.lng, c.ll.lat]).setHTML(c.html).addTo(gl);
         if (c && c.click) { try { c.click({ latlng: c.ll }); } catch (err) { console.error('circle click', err); } }   // ★★ beta96 .on('click') (a mesh route)
       });
       flushCircles();
@@ -136,7 +140,7 @@
         // ★★ beta96 Leaflet's layer.on('click', fn) — the one event a page asks of a circle (the AMATEUR map's mesh route)
         on: (ev, fn) => { if (String(ev) === 'click' && typeof fn === 'function') c.click = fn; return h; },
         // ★ As Leaflet's circleMarker.openPopup — the spots pill opens the newest spot's card with it.
-        openPopup: () => { if (c.html) new ml.Popup({ maxWidth: (c.maxWidth || 200) + 'px' }).setLngLat([c.ll.lng, c.ll.lat]).setHTML(c.html).addTo(gl); return h; },
+        openPopup: () => { if (c.html) pop(new ml.Popup({ maxWidth: (c.maxWidth || 200) + 'px' })).setLngLat([c.ll.lng, c.ll.lat]).setHTML(c.html).addTo(gl); return h; },
       };
       return h;
     }
@@ -277,7 +281,7 @@
         },
         setZIndexOffset: (z) => { m.z = z; queueSyms(); return h; },
         bindPopup: (html, po) => {
-          m.popup = new ml.Popup({ maxWidth: ((po && po.maxWidth) || 240) + 'px', offset: m.popupAnchor, closeButton: true }).setHTML(html);
+          m.popup = pop(new ml.Popup({ maxWidth: ((po && po.maxWidth) || 240) + 'px', offset: m.popupAnchor, closeButton: true })).setHTML(html);
           return h;
         },
         getPopup: () => m.popup,

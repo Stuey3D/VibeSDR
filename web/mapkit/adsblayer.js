@@ -2402,6 +2402,9 @@
         paused = false; az.reset(); paintCtl(); drawRings();
         if (prefs.autoZoom) cameraStep(true);
       },
+      /** ★★★ b98 an aircraft's card shut from outside (the map's Escape / the pad's BACK with an aircraft chosen): the card
+       *  closes and the selection goes, as its own × does. Nothing chosen: nothing happens. */
+      deselect() { if (selected || popup) select(null); },
       focus(hex) {
         const h = cleanHex(hex);
         if (!ac.has(h) || !ac.get(h).disp) return false;

@@ -105,6 +105,13 @@ for (const prof of [{ name: 'Stuart’s 17 Pro Max', w: 956, h: 376, ins: { top:
   ok(viewer[0].name === 'B', 'a viewer (nothing of its own): the busiest first');
   ok(!rateChip(rateRows({ feeds: [{ title: 'A', state: 'stalled', perSec: 0 }] })).show && !rateChip([]).show, 'nothing live → hidden');
   ok(rateChip(rateRows({ mine: { name: 'ADS-B', perSec: 210 } })).more === 0, 'one source = a static reading (no card)');
+  // ★★★ b98 (Stuart 11-28, the Lenovo: "PiAware 785/s · UberSDR HFDL 0.0/s"): each row in its own unit
+  const st = rateRows({ feeds: [{ title: 'PiAware', state: 'connected', perSec: 785 }, { title: 'UberSDR HFDL', state: 'connected', perSec: 0.2 }, { title: 'Quiet', state: 'connected', perSec: 0 }] });
+  ok(st.map((r) => `${r.name} ${r.rate}`).join(' · ') === 'PiAware 785/s · UberSDR HFDL 12/min · Quiet 0/min', `slow sources a minute, never 0.0/s: ${st.map((r) => `${r.name} ${r.rate}`).join(' · ')}`);
+  ok(/messages a minute/.test(st[1].words || '') && /messages a second/.test(st[0].words || ''), 'each row\'s title says its unit');
+  const mixed = rateRows({ feeds: [{ title: 'Slow', state: 'connected', perSec: 0.9 }, { title: 'Fast', state: 'connected', perSec: 2 }] });
+  ok(mixed[0].name === 'Fast', `the busiest first by the number, not the text ("54/min" is not more than "2.0/s"): ${mixed.map((r) => r.name + ' ' + r.rate).join(' · ')}`);
+  ok(rateRows({ mine: { name: 'ADS-B', perSec: 0.5 } })[0].rate === '30/min' && rateRows({ mine: { name: 'VDL2', perMin: 120 } })[0].rate === '2.0/s', 'this radio\'s own row follows the same rule (a quiet ADS-B 30/min, a busy VDL2 2.0/s)');
 }
 // ── the gain row, per driver ──
 {

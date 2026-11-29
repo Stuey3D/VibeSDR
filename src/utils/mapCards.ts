@@ -103,6 +103,18 @@ export function fitDefault(counts: Record<string, number>, main: string): string
 }
 /** The live message rate's words, top right: ADS-B per second, the rest per minute ('' = nothing live). */
 export function rateWords(n: number): string { return n >= 100 ? Math.round(n).toLocaleString('en-GB') : n.toFixed(n < 10 ? 1 : 0); }
+/** ★★★ b98 EACH SOURCE PICKS ITS OWN UNIT (Stuart 11-28, the Lenovo's aviation map: "UberSDR HFDL 0.0/s" — "on slower modes
+ *  messages per minute is also fine"): a rate of 1 a second or more stays a second ("785/s", "1.0/s"); under that it is said
+ *  a MINUTE ("12/min", "59/min"); "0/min" only when nothing at all came in (a trickle under half a message a minute is
+ *  "<1/min", never a false zero). Input: messages a SECOND (a per-minute source divides by 60). */
+export function rateUnit(perSec: number): string {
+  const n = Number.isFinite(perSec) && perSec > 0 ? perSec : 0;
+  if (n >= 1) return `${rateWords(n)}/s`;
+  const m = n * 60;
+  return m === 0 ? '0/min' : m < 0.5 ? '<1/min' : `${Math.round(m)}/min`;
+}
+/** The unit rateUnit chose, in words for a title ("messages per second" / "messages per minute"). */
+export function rateUnitWord(perSec: number): 'second' | 'minute' { return Number.isFinite(perSec) && perSec >= 1 ? 'second' : 'minute'; }
 
 /** ★★★ THE MAP HELP (Stuart 11-27: "a little floating ? Help button to explain the cards") — one place for the words, the
  *  web page's ? card (tracks.ts) and the app's port alike. UK English, plain, one line each. */

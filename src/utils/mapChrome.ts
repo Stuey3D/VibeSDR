@@ -15,7 +15,7 @@
  *    TIME, RATE last; cards drop down; LIST / waterfall a left side panel under the row; the pill at the bottom centre.
  * Pure — no React — so scripts/test_map_chrome.ts proves it.
  */
-import { CARD_NARROW_W, oneSide as oneSideRule, shortMap } from './mapCards';
+import { CARD_NARROW_W, oneSide as oneSideRule, shortMap, rateUnit, rateUnitWord } from './mapCards';
 
 export interface Insets { top: number; bottom: number; left: number; right: number }
 export interface Box { x: number; y: number; w: number; h: number }
@@ -281,20 +281,21 @@ export interface RateIn { mine?: { name: string; perMin?: number; perSec?: numbe
                           feeds?: Array<{ title: string; label?: string; state?: string; perSec?: number | null }> }
 const LIVE_STATE = /connected|listening|live|ok/i;
 export function fmtRate(n: number): string { return n >= 100 ? Math.round(n).toLocaleString('en-GB') : n.toFixed(n < 10 ? 1 : 0); }
+/* ★★★ b98 each row in ITS OWN unit (mapCards.ts rateUnit: under 1 a second → a minute) — the title says which */
 export function rateRows(x: RateIn): RateRow[] {
   const out: RateRow[] = [];
   const m = x.mine;
   if (m && (typeof m.perSec === 'number' || typeof m.perMin === 'number')) {
-    const rate = typeof m.perSec === 'number' ? `${fmtRate(m.perSec)}/s` : `${fmtRate(m.perMin as number)}/min`;
-    out.push({ name: m.name, rate, live: true, mine: true, words: m.words });
+    const ps = typeof m.perSec === 'number' ? m.perSec : (m.perMin as number) / 60;
+    out.push({ name: m.name, rate: rateUnit(ps), live: true, mine: true, words: m.words });
   }
-  const feeds: RateRow[] = [];
+  const feeds: Array<RateRow & { ps: number }> = [];
   for (const f of x.feeds ?? []) if (typeof f.perSec === 'number' && Number.isFinite(f.perSec)) {
-    feeds.push({ name: f.title, rate: `${fmtRate(f.perSec)}/s`, live: LIVE_STATE.test(f.state ?? ''),
-                 words: `${(f.label || 'adsb').toUpperCase()} feed · ${f.state || 'unknown'} · messages a second` });
+    feeds.push({ name: f.title, rate: rateUnit(f.perSec), live: LIVE_STATE.test(f.state ?? ''), ps: f.perSec,
+                 words: `${(f.label || 'adsb').toUpperCase()} feed · ${f.state || 'unknown'} · messages a ${rateUnitWord(f.perSec)}` });
   }
-  if (!out.length) feeds.sort((a, b) => (parseFloat(b.rate.replace(/,/g, '')) || 0) - (parseFloat(a.rate.replace(/,/g, '')) || 0));
-  return [...out, ...feeds];
+  if (!out.length) feeds.sort((a, b) => b.ps - a.ps);   // the busiest first (by the number, never the text: units differ)
+  return [...out, ...feeds.map(({ ps: _ps, ...r }) => r)];
 }
 /** What the chip shows: nothing (no live source), one reading (static — no card), or the first + "+N" ⌄ (a card). */
 export function rateChip(rows: RateRow[]): { show: boolean; text: string; more: number } {

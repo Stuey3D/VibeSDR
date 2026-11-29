@@ -275,12 +275,14 @@ const CSS = `
  *  and a chip's own lit / open state only */
 .trkView{--chip-rim:rgba(120,200,120,.45)}
 /* ★★★ beta97 hotfix: an item's card (track layer) in the chip-free rectangle (noteTop), a smaller max height, its body
- *  scrolling and its × always reachable at the top (sticky) */
+ *  scrolling and its × always reachable at the top. ★★★ b98 (Stuart 11-28, Mac Safari: a scrolled ROUTE card's × did not
+ *  close it): the × is no longer sticky INSIDE the scrolling box — tracklayer.js's card is a frame that does not scroll,
+ *  the × on it, the body (.vtl-sc) scrolling under; here only its size (a finger's 30 px) and the room kept for it */
 .trkView .vtl-card{top:var(--trk-vtl-t,10px)!important;right:var(--trk-vtl-r,10px)!important;left:auto!important;
   max-width:min(320px,calc(100% - var(--trk-vtl-l,10px) - var(--trk-vtl-r,10px)))!important;
-  max-height:min(46vh,calc(100% - var(--trk-vtl-t,10px) - var(--trk-vtl-b,10px)))!important;overscroll-behavior:contain}
-.trkView .vtl-card .vtl-x{position:sticky!important;float:right;top:-6px!important;right:auto!important;margin:-6px -8px 0 6px;z-index:2;
-  background:rgba(10,14,20,.94);border-radius:6px;min-width:30px;min-height:30px}
+  max-height:min(46vh,calc(100% - var(--trk-vtl-t,10px) - var(--trk-vtl-b,10px)))!important}
+.trkView .vtl-card .vtl-x{top:2px;right:2px;min-width:30px;min-height:30px}
+.trkView .vtl-card .vtl-xsp{width:24px;height:20px}
 /* ★★ map notices: a strip under the pill, between the chip columns (noteTop) — never over the pill or a chip */
 .trkView .trkMapHost .trkNote{top:var(--trk-note-top,12px)!important;max-width:calc(100% - var(--trk-note-l,12px) - var(--trk-note-r,12px))}
 .trkView #adsbFeedWarn,.trkView #adsbGainPop{top:var(--trk-note-top,8px)!important;left:var(--trk-note-l,12px)!important;right:var(--trk-note-r,12px)!important}
@@ -2072,12 +2074,13 @@ export class TrackView {
     if (ti) { const f = entries[0]; ti.innerHTML = LAYER_GLYPH[f?.glyph ?? 'aircraft'] ?? LAYER_GLYPH.dot; ti.style.color = f?.colour ?? ''; }
     this.cardsLayout();   // ★ tweak 5: measure and anchor only — an open card stays put (layoutSig untouched)
   }
-  /** The live rate, top right ("ADS-B 1,425 msg/s" · "VDL2 153 msg/min") — '' = none (a viewer, nothing live). */
+  /** The live rate, top right ("ADS-B 1,425/s" · "HFDL 12/min" — each in its own unit) — '' = none (a viewer, nothing live). */
   setRate(text: string, title = '') {
     const el = this.root.querySelector('.trkTop .rate') as HTMLElement;
     if (el.textContent !== text) el.textContent = text;
     el.title = title;
-    if (!this.rateRowsHost) this.setRateRows(text ? [{ name: text.replace(/\s+[\d.,]+\s*(msg\/min|\/s|msg\/s|\/min)$/, ''), rate: (/[\d.,]+\s*(msg\/min|\/s|msg\/s|\/min)$/.exec(text)?.[0] ?? '').replace('msg/', '/'), live: true, words: title }] : [], false);
+    // ★ b98 "<1/min" too (mapCards.ts rateUnit: a trickle is never a false zero)
+    if (!this.rateRowsHost) this.setRateRows(text ? [{ name: text.replace(/\s+<?[\d.,]+\s*(msg\/min|\/s|msg\/s|\/min)$/, ''), rate: (/<?[\d.,]+\s*(msg\/min|\/s|msg\/s|\/min)$/.exec(text)?.[0] ?? '').replace('msg/', '/'), live: true, words: title }] : [], false);
   }
   /* ★★★ Stuart 12:52 THE RATE CHIP, top-right: the main live rate ("VDL2 153/min", "ADS-B 1,425/s"; a phone shows only
    *  the number and unit). ONE source: a static reading, not a button. SEVERAL (this radio, a PiAware feed …): the main
@@ -2895,7 +2898,12 @@ export class TrackView {
     const cssEsc = (globalThis as any).CSS?.escape as ((v: string) => string) | undefined;
     if (k) this.rowsEl.querySelector(`.trkRow[data-key="${cssEsc ? cssEsc(k) : k.replace(/["\\]/g, '')}"]`)?.classList.add('sel');
   }
-  private select(k: string) { this.layer?.select(k || null); this.markSel(k); }
+  private select(k: string) {
+    this.layer?.select(k || null);
+    // ★★★ b98 nothing chosen = no card: an AIRCRAFT's card is the ADS-B layer's own, and Escape / BACK left it open
+    if (!k) try { this.acLayer?.deselect?.(); } catch (e) { console.error('[tracks] deselect', e); }
+    this.markSel(k);
+  }
   private wantFocus = '';
   private refit = false;
   /** ★★★ beta92 THE AUTO FIT (src/utils/mapAutoFit.ts): one per map shown, made in attach, gone in hide. Not on the aviation

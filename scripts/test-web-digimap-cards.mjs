@@ -140,7 +140,7 @@ try {
   ok(await M.js(`/UTC \\d\\d:\\d\\d:\\d\\d/.test(document.getElementById('amClock').textContent)`), 'the clock (UTC) in MAP CONTROLS');
   ok(await M.js(`!document.querySelector('.trkCard2[data-card="map"] .fit').hidden && !document.querySelector('.trkCard2[data-card="map"] .fitOnce').hidden`), 'AUTO and FIT keys in MAP CONTROLS (the shared auto fit on this map)');
   ok(await M.js(`/Colour \\+ letter = mode/.test(document.querySelector('.trkKey .kb').textContent) && !document.querySelector('.keySect').hidden`), 'the KEY (the modes\' colours and letters) in MAP CONTROLS');
-  ok(await M.js(`!document.querySelector('.mDock[data-dock="rate"]').hidden && /\\/min/.test(document.querySelector('.mDock[data-dock="rate"]').textContent)`), 'RATE: stations a minute, from the store\'s recent ones');
+  ok(await M.js(`!document.querySelector('.mDock[data-dock="rate"]').hidden && /\\/(min|s)/.test(document.querySelector('.mDock[data-dock="rate"]').textContent)`), 'RATE: stations a minute (a second when 1/s or more — b98), from the store\'s recent ones');
   ok(await M.js(`document.querySelector('.mDock[data-dock="tune"]').hidden && document.querySelector('.mDock[data-dock="chat"]').hidden && document.querySelector('.lSwap').hidden`), 'no TUNE, no CHAT, no waterfall (not over a radio)');
 
   console.log('── the LIST ──');

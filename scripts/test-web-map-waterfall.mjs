@@ -81,7 +81,7 @@ async function radioDatalink(p, url) {
     // every message the page sends, for "a tap never tunes"
     await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => { const s = WebSocket.prototype.send; window.__sent = []; WebSocket.prototype.send = function (d) { try { if (typeof d === 'string') window.__sent.push(d); } catch {} return s.call(this, d); }; })();` });
     ok(await radioDatalink(p, `http://127.0.0.1:${port}/`), 'the DATALINK map is up');
-    ok(await p.until(`/msg\\/min/.test(${V}?.querySelector('.trkTop .rate')?.textContent || '')`, 30000), 'the datalink report came');
+    ok(await p.until(`/\\d\\/(min|s)$/.test(${V}?.querySelector('.trkTop .rate')?.textContent || '')`, 30000), 'the datalink report came');
     await p.size(1440, 900, false); await sleep(1500);
     const WF = `(window.__vibeMapWf ? window.__vibeMapWf() : null)`;
     ok(await p.ev(`!!${V}.querySelector('.lSwapC') && !${V}.querySelector('.lSwapC').hidden`), 'a live map over a radio offers the waterfall (the ≋ tab)');
