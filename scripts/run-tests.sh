@@ -1206,6 +1206,9 @@ if node scripts/check-icom-servermode.mjs; then pass=$((pass+1)); else fail=$((f
 #     engine applying it, or listed as not ported with why — Background Decoding sat on the Setup page from beta3
 #     with the phone never hearing of it. A new Setup control fails here until it is classified.
 if node scripts/check-android-settings-parity.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b98 THE ANDROID LISTING NAMES THE AERIAL THE SERVER SERVES — top-level antenna from /vibeserver.json, not the value
+#    frozen at publish(); a /setup save republishes at once (Stuart 11-29, the Xcover still said "YouLoop").
+if node scripts/check-directory-antenna.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ …and the model behind the phone's Background Decoding editor: the bgDecode JSON both ways, the window rules.
 if node --no-warnings scripts/test_rsp_card.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if node --no-warnings scripts/test_bg_decode_model.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
