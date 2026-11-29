@@ -80,8 +80,15 @@ inline std::string jsonEsc(const std::string& s) {
 inline std::string printable(const std::string& s, size_t cap) {
     // ★ Bytes ≥ 0x80 pass (our titles carry '·'; an owner's radio label may be in any script) — control characters,
     //   which would break a line of the index or a JSON reader, never do.
+    // ★★ beta98 the cut is on a CODE POINT boundary (the Pi 500's DSC title, 11-29, ended in half a "·" — the community
+    //   feed and every JSON reader saw invalid UTF-8): a multi-byte character that would pass `cap` is left out whole.
     std::string o;
-    for (unsigned char c : s) { if (o.size() >= cap) break; if (c >= 0x20 && c != 0x7f) o += (char)c; }
+    for (unsigned char c : s) { if (o.size() >= cap && (c & 0xC0) != 0x80) break; if (c >= 0x20 && c != 0x7f) o += (char)c; }
+    if (o.size() > cap) {   // ★ the last character ran past the cap: drop it whole
+        size_t k = o.size();
+        while (k > 0 && ((unsigned char)o[k - 1] & 0xC0) == 0x80) --k;
+        o.resize(k > 0 && (unsigned char)o[k - 1] >= 0xC0 ? k - 1 : std::min(k, cap));
+    }
     return o;
 }
 inline std::string utcStamp(int64_t t, const char* fmt) {
