@@ -16,7 +16,9 @@
 
 import { SIGID_HOME } from '../../../src/services/dialChat';
 import { pushBack } from './gamepad';
-import { openCwGuide } from './cwGuide';
+import { lazyModule } from './lazy/lazyModule';
+/** ★★ b100 main.ts split: the CW TERMS GUIDE (and the dictionary it searches, src/utils/cwVocab) comes when it is opened. */
+const cwGuideMod = lazyModule(() => import('./cwGuide'), 'the CW terms guide');
 import { QRZ_HOME, QRZ_SIGN_IN_NOTE } from '../../../src/utils/cwFormat';
 import { DAB_SEARCHING, type DabQuality } from '../../../src/utils/dabQuality';
 import { DRM_SEARCHING, drmBoxReading, type DrmQuality } from '../../../src/utils/drmQuality';
@@ -516,7 +518,7 @@ export function initMobileControls(deps: MobileDeps) {
     guide.id = 'mModeCwTerms';
     guide.textContent = 'CW TERMS GUIDE';
     guide.title = 'Q-codes, abbreviations and prosigns used in Morse contacts, searchable';
-    guide.onclick = () => { close(); openCwGuide(); };
+    guide.onclick = () => { close(); cwGuideMod.when((g) => g.openCwGuide()); };
     pair.append(qrz, guide);
     menu.appendChild(pair);
     const qrzNote = document.createElement('div');

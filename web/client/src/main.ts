@@ -13,9 +13,8 @@ import { landingMarkupHtml } from '../../../src/utils/landingMarkup';
 import { meshSortParse, meshSortOffered, MESH_SORT_KEY, type MeshSort } from '../../../src/utils/meshRoute';   // ★★ beta96 the NODES list's order
 import { meshNetsParse, meshNetsSerial, meshNetFilter, meshNetToggles, meshNetsToggle, MESH_NETS_KEY, type MeshNets } from '../../../src/services/meshNets';   // ★★ beta98
 // ★ V12 METEOR LRPT's MAP OUTLINE (the rule: src/utils/lrptOutline.ts; the drawing: lrptOutlineDom.ts)
-import { passRecordHide, passRecordSetup } from './passRecordDom';   // ★★ beta98 the pass record in the gallery viewer
 import { decoderEntry, satRedirectNote } from '../../../src/services/satDecoders';   // ★★★ beta98 SATELLITES is the one-stop shop
-import { parseOutline, parseLiveOutline, outlineOfItem, isOutlineItem, outlineKeyLabel, outlineKeyA11y, outlineWhyLine, outlineDownloadUrl, type Outline } from '../../../src/utils/lrptOutline';
+import { parseLiveOutline, outlineKeyLabel, outlineKeyA11y, outlineWhyLine, type Outline } from '../../../src/utils/lrptOutline';
 import { drawOutline, outlineOn, setOutlineOn } from './lrptOutlineDom';
 // ★★★ beta96 METEOR LRPT's live preview: gaps squashed to short bands, FIT / FOLLOW in the SATELLITE box (shared with the app)
 // ★★★ beta96 METEOR LRPT: the viewer's channel picker (AUTO = composite by day, infrared at night)
@@ -49,17 +48,17 @@ import { IsmBox, type IsmReport, type IsmBand, ismGainChip, ismMapIcon, ismMapLa
          ismIsNodeCard, ismNodesParse, ismGalCard, ismGalRows, ismGalStatus, ismMapHeard, ismMapRank, ismInRange, ismRangeOf, ismGalMerge,
          ismNodeCardBand, ISM_RANGES, ISM_LIVE_RANGES, ISM_RANGE_HINT_LIVE, ISM_RANGE_HINT_GAL, type IsmGalNode,
          ismPlotted, ismRouteKnown, ismRouteOf, ismMarkSuspects, ismMilesPref, ISM_UNITS_EVENT, type IsmDevice } from './ism';
-import { NdbView, NDB_DLG_CSS, type NdbReport } from './ndb';
-import { navSanitise, navRows, navStatus, navRangeOf, navSince, navSiteColour, navSites, navRowAge, navName, navItems,
-         NAV_RANGES, NAV_RANGE_HINT, NAV_EMPTY, type NavReport, type NavStation } from '../../../src/services/navtexMap';
+import type { NdbReport } from './ndb';
+import type { NdbView } from './ndbView';
+/** ★★ b100 main.ts split: NDB's view (ndbView.ts — the beacon layer's driver, the card, the dialogs) comes when NDB first
+ *  goes live (ndbUiOn); a report that arrives meanwhile is kept (ndbReport) and drawn when it lands. */
+const ndbMod = lazyModule(() => import('./ndbView'), 'NDB');
+import { navSanitise, navRows, navStatus, navRangeOf, navSince, navSiteColour, navRowAge, navName, navItems, NAV_RANGES, NAV_RANGE_HINT, NAV_EMPTY, type NavReport } from '../../../src/services/navtexMap';
 import { navWarnSanitise, navWarnVisible, navWarnItems, navWarnStatus, navWarnSummary, navWarnTag, navMetSanitise, navMetVisible, navMetListed, navMetRowWords, navMetItems,
          navMetStatus,  navFcGale, navBuilding,   type NavWarnReport, type NavMetReport } from '../../../src/services/navtexWarn';
 import { NAV_HAZARD_COLOURS, NAV_HAZARDS, NAV_MARK_ROWS, navGlyphSvg, navMarkRowSvg } from '../../../src/services/navtexIcons';
 // ★★ V12 2026-11-02 THE SHIPPING MAP — the rules both clients share (docs/v12/SHIPPING-MAP.md)
-import {  shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent,  shipOn, storeSanitise, shipShips, shipItems, shipRows, shipStatus,
-         dscPinsFromCalls, dscPinsFromGallery, dscPinsMerge, dscInRange, dscPinItems, dscPinRows, dscStatus, shipLegendHtml, windLegendRows,
-         dscGalSummary, DSC_GAL_WORDS, DSC_SHIP_EMPTY,
-         type ShipLayers, type ShipLayerId, type ShipFocus, type ShipHave, type StoredShips, type DscPin as DscPin2 } from '../../../src/services/shippingMap';
+import { shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent, shipOn, storeSanitise, shipShips, shipItems, shipRows, shipStatus, dscPinsFromCalls, dscPinsFromGallery, dscPinsMerge, dscInRange, dscPinItems, dscPinRows, dscStatus, shipLegendHtml, windLegendRows, DSC_SHIP_EMPTY, type ShipLayers, type ShipLayerId, type ShipFocus, type ShipHave, type StoredShips, type DscPin as DscPin2 } from '../../../src/services/shippingMap';
 import { seaCompose, seaAreasFor, seaAreasInView, seaPlaceMet, seaLegendHtml, seaAttribution } from '../../../src/services/seaAreas';   // ★ V12 the SEA AREAS
 import { loadSeaAreaData, seaAreaDataReady } from './lazy/seaAreasData';   // ★★ b100 page diet: their table on first use
 import type { TrackView } from './mapChrome';
@@ -72,7 +71,6 @@ import { liveChrome, livePresent, liveChips, liveLayerOn, liveLayersOf, liveProf
          aircraftOrder, msgFeedUpdate, msgFilter, avSnrByKey, MAP_TITLE, TAB_LABEL, SHIP_ID, LIVE_ROW_CAP,
          LIVE_CHIP_COLOUR, type LiveLayerId, type LiveMode, type LiveTab, type AircraftSort, type LiveMsg } from '../../../src/services/liveMaps';
 import { listMoreWords } from '../../../src/utils/mapCeiling';   // ★★ beta98-2 a list that draws fewer rows than it has says so
-import { mapRows } from './memBudget';   // ★★ beta98-2 a report's bound: this browser's map ceiling
 import { avMerge, avNowRule, avHave, avHavePos, avName, type AvLayerId } from '../../../src/services/aviationMap';
 import { layerPosWords } from '../../../src/utils/mapChrome';   // ★★★ beta97 hotfix ON THE MAP / HEARD
 import { parseAvMsgs, avMsgsQuery, avMsgMerge, avMsgCeiling, avMsgWindowS, avMsgInWindow, avMsgToLive, avMsgLabel, AV_MSGS_POLL_MS, AV_MSGS_PAGE, type AvMsg } from '../../../src/services/avMsgs';   // ★★★ beta97 hotfix
@@ -114,8 +112,6 @@ import { RspAgcWatch, rspAgcSampleOf, vagcAutoNote, vagcChoiceText, vagcIfOwner,
   () => ({ total: faultTotal(), faults: faultSummary() });
 import { initMobileControls, modeLegendWeb as modeLegend } from './mobile';
 import { addModeIcon } from './modeIconDom';
-import { meshLogView, type MeshLogSource } from './meshLogDom';   // ★★ b98 the hourly mesh log's viewer
-import { isMeshLog, meshIsLive, meshLogTitle, meshNetIconId, meshNetOf, parseMeshLog, sameHourItems } from '../../../src/utils/meshLog';   // ★ V12 mode icons
 import { layoutDecoderBands, decoderBandsDial, setWholeRadioKeys, placeOptions, sizeKeys } from './decoderBandsDom';   // ★ V12 decoder panel by band
 // ★★★ AN ICOM (driver "icom", RECEIVE ONLY) — the contract module the app reads too, and the browser's panel.
 import { parseIcomRadio, mergeIcomStatus, icomMayTune, icomFollowNote, icomModeLabel, icomClientMode, icomBanner, ICOM_SCOPE_FLOOR_DB,
@@ -160,33 +156,23 @@ import { airbandStepFrom, snapToStep, airbandChannel, airbandEntry, airbandPassb
          type AirDesig, type AirChannel } from '../../../src/utils/airband';
 import { limiter } from '../../../src/utils/limit';
 import { addToHist, crispLevels, crispLine, fillLostLines, newHist } from '../../../src/utils/wefaxCrisp';
-import { cleanBand, cleanUrl, cleanKeyLabel, CLEAN_KEY_TITLE, CLEAN_PREF_KEY, BAND_MARGIN } from '../../../src/utils/wefaxClean';   // ★★ b100 WEFAX CLEAN
+import { cleanBand, cleanKeyLabel, CLEAN_KEY_TITLE, CLEAN_PREF_KEY, BAND_MARGIN } from '../../../src/utils/wefaxClean';   // ★★ b100 WEFAX CLEAN
 import { tuneHintLabel } from '../../../src/utils/tuneHint';
 import { rttyFraming, RTTY_WEATHER, type RttyParity } from '../../../src/utils/rttySpec';
-import { tlmLoadPasses, tlmParseCsv, tlmSatOfTitle, type TlmPass } from '../../../src/utils/tlmCharts';   // ★★ beta91 TELEMETRY CHARTS
-import { tlmChartsHtml, tlmEnsureCss } from './tlmChartsWeb';
-import { galleryClampPage, galleryPageCount, galleryPageLabel, galleryPageQuery, galleryPagerSlots, type GalleryKinds,
-         GALLERY_RANGES, GALLERY_RANGE_KEY, GALLERY_RANGE_HINT, galleryRangeOf, galleryRangeQuery, galleryRangePhrase, galleryKnowsRange,
-         galleryRangeFooter } from '../../../src/utils/galleryPager';
-import { logRadioChoices, keepRadioPick, radioQuery, radioPasses, heardByText, radioChipLabel, type LogRadio } from '../../../src/utils/logRadio';
-import { orbAttachParams } from '../../../src/services/orbcomm';
+import { radioPasses } from '../../../src/utils/logRadio';
+import { orbAttachParams } from '../../../src/services/orbAttach';
 import { orbOverlayFrom, orbLabelPlan } from '../../../src/utils/orbcommView';
 import { xpdrListen, xpdrOverlayFrom } from '../../../src/services/xpdr';   // ★★★ beta94 the transponder finder (its slice + arrows, LISTEN)   // ★★ 2026-11-24 the ORBCOMM slice on the waterfall   // ★★ 2026-11-24 ORBCOMM (the SATELLITE pick's attach + max_carriers)
-import { parseSkyPlotJson, skyLegendSourcesHtml, skyModeOf, skyModesHtml, skyPlotQuery, skyPlotSvg, skyRadioFromBase, skySceneFor, skySelKind, skySelValid, skySelWith, skySourceChipsHtml, skySourcesLine,
-  skySummaryFor, SKY_LEGEND, SKY_PLOT_WHAT, SKY_SEL_ALL, type SkyMode, type SkyPlotData, type SkySel } from '../../../src/utils/skyPlot';   // ★★ 2026-11-24 THE SKY PLOT
-import { galleryOriginTag, galleryOriginWords } from '../../../src/utils/galleryOrigin';
+import { skyRadioFromBase } from '../../../src/utils/skyRadio';   // ★★ 2026-11-24 THE SKY PLOT
 import { DX_SORTS, dxEmptyLine, dxFooter, dxNewAlerts, dxPageCount, dxQuery, dxSubline, dxSuspectLine, dxTags, dxTitle,
          dxTuneTarget, dxWhen, dxWhere, type DxAlert, type DxEntry, type DxPage, type DxSort } from '../../../src/utils/dxLog';
 import { galleryCanTranslate, galleryGuessLanguage, galleryHintLanguage, galleryTranslatableText, galleryTranslate,
          galleryTranslateLines } from '../../../src/utils/galleryTranslate';
 import { NavtexAssembler, navtexBody, navtexFileName, navtexFileText, navtexLostPct, navtexStationWhy, navtexTitle, type NavtexPlace } from '../../../src/utils/navtex';
-import { bodyTextBase, fileBodyStart, fileTextBase, navtexQualityDetail, navtexQualityLine, navtexSnrLine, snrColour, snrOfItem, snrRanges, splitOfItem,
-         type NavtexQualityFields } from '../../../src/utils/navtexQuality';
-import { snrChipHtml, snrLogHtml, spotSnrMode } from '../../../src/utils/snrColour';   // ★ beta96 the colour-coded SNR per message
+import { bodyTextBase, navtexQualityDetail, navtexQualityLine, navtexSnrLine, snrColour, snrRanges } from '../../../src/utils/navtexQuality';
+import { snrChipHtml, spotSnrMode } from '../../../src/utils/snrColour';   // ★ beta96 the colour-coded SNR per message
 import { paintSnrStrip, qualityBar, snrHBar, watchSnrStrip } from './navtexSnrDom';
 // ★★ beta98 WAS IT THE SIGNAL OR US? every gallery item's SNR chip + ⚠, the picture's strip, the open item's verdict
-import { CAPTURE_HELP, QUALITY_FILTERS, captureDetail, captureOf, captureVerdict, qualityQuery, type QualityFilter } from '../../../src/utils/captureQuality';
-import { capChipEl, paintGraph, paintStrip } from './captureQualityDom';
 import { SLANT_STEP, chartAlignStep, drawnAlign, parseAlign, wefaxAlignKey, wefaxFormat, wefaxOffset, wefaxPreset, type ChartAlignState, type WefaxAlign } from '../../../src/utils/wefaxAlign';
 import { channelExcessDb, SQL_NEAR_CEIL_DB, SQL_NEAR_FLOOR_DB, SQL_NEAR_SMOOTH, SQL_AUTO_SEED_RISE } from '../../../src/services/squelchNeighbours';
 import { SqlAutoTrack } from '../../../src/utils/sqlAutoTrack';
@@ -208,17 +194,15 @@ import { countryForCallsign } from '../../../src/services/callsignCountry';
 import { abbrCountry } from '../../../src/assets/countryAbbr';
 import { gridToLatLon, haversineKm } from '../../../src/services/grid';
 import { rxFromLocation, rxApproxWords, doorRadioId, type RxFrom } from '../../../src/services/rxPosition';   // ★ b96-rangefeed the maps' receiver
-import { fmtSpotTime, FMT_SPOT_TIME_JS } from '../../../src/utils/spotTime';   // ★ HH:MM:SS UTC, the slot's start (one helper, web + app)
-import { setDigiModesMapOpener, openDigiModesMap, digiAprsPoints, digiOverlayClean, digiWindowOf, DIGI_WINDOWS, type DigiMapOpts, type DigiMapOverlay, type DigiMapLayer } from './digiMap';
-import { amMeshPoints, amBeaconPoints, amLiveOf, amMeshLoader, AMATEUR_JS, AM_LAYER_COLOUR, type AmLayer, type AmMeshPoint, type AmBeaconPoint } from '../../../src/utils/amateurMap';   // ★★★ beta96 stage 7 THE AMATEUR MAP
-import { DIGI_FIT_JS, DIGI_FIT_MAX_ZOOM } from '../../../src/utils/digiMapShared';
-import { DIGI_STATS_JS } from '../../../src/utils/digiMapStats';
-import { digiGalCard, digiGalQuery, digiGalItemWindow } from '../../../src/utils/digiMapShared';   // ★ beta92 the gallery's digi map row (the app's same words)   // ★ beta92 the digi map's stats / legend / summary (the app's same code)   // ★ beta92 the digi map's FIT key (the app's same code)
+import { fmtSpotTime } from '../../../src/utils/spotTime';   // ★ HH:MM:SS UTC, the slot's start (one helper, web + app)
+import type { DigiMapPage } from './digiMapPage';
+import type { GalleryItem } from './galleryPanel';   // ★★ b100 main.ts split: the gallery panel, fetched when it opens   // ★★ b100 main.ts split: the map window's page, fetched with the map
+import { setDigiModesMapOpener, openDigiModesMap, digiAprsPoints, digiOverlayClean, digiWindowOf, type DigiMapOpts, type DigiMapOverlay, type DigiMapLayer } from './digiMap';
+import { amMeshPoints, amBeaconPoints, amLiveOf, amMeshLoader, type AmLayer, type AmMeshPoint, type AmBeaconPoint } from '../../../src/utils/amateurMap';   // ★★★ beta96 stage 7 THE AMATEUR MAP
 import { bandLabelPieces } from '../../../src/utils/bandLabelPiece';   // ★ beta95 the band strip's label room (the app's rule)
 import { MAP_AUTOFIT_JS } from '../../../src/utils/mapAutoFit';   // ★★★ beta92 ONE auto fit for every map — the ADS-B map's glide
-import { APRS_LEGEND, aprsIcon as aprsLegendIcon } from '../../../src/utils/aprsSymbols';   // ★ beta92 the APRS symbols' legend
 import { bandSkimTitle, bandSkimPassband, bandSkimLabels, withSkimLabels, bandSkimPending, bandSkimSignalFor, bandSkimText, BAND_SKIM_WAITING, type BandSkim, type BandSkimSignal } from '../../../src/services/bandSkim';   // ★★ beta92 the BAND SKIMMER
-import { DIGI_MARKER_RIM, DIGI_MODE_STYLE, digiModeStyle, digiModeFamily, spotsListModes, readSpotBands, spotBandAt, stepSpotBand, landingSpotBand, bandPassband, type SpotBand } from '../../../src/utils/digiModes';
+import { digiModeStyle, digiModeFamily, spotsListModes, readSpotBands, spotBandAt, stepSpotBand, landingSpotBand, bandPassband, type SpotBand } from '../../../src/utils/digiModes';
 import { lookupStationLogo, tidyStationName } from '../../../src/services/stationLogo';
 import { dabSlideQuery } from '../../../src/services/dabSlide';
 import { knownSignalList, eibiKnownSignals, bookmarkSignals, knownTapPlan, isLabelTap, dxDialSignals, dxServerNow, DX_DIAL_FETCH_MS, parseSigTags, sigTagSignals, withSigTags, SIGTAG_STALE_MS, type KnownSignal, type KnownAvail, type DxDialEntry, type SigTagEntry, parseSatLabels, satLabelSignals, withSatLabels, SATLABEL_STALE_MS, type SatLabelEntry } from '../../../src/utils/knownSignals';   // ★★ known-signal labels
@@ -282,7 +266,7 @@ import {
 /* ★ The shared vector-basemap renderer, carried as a string — see ensureVibeMap(). ★★ FETCHED ONLY
  *  WHEN A MAP OPENS (openSpotsMap): ~98 KB that most listeners never use, so it is its own file and
  *  the page does not carry it (build-web.mjs splits every import() into one). */
-import { mapglVendor, probeMapGL, type MapGLKit } from './mapgl';
+import { probeMapGL } from './mapgl';
 import { loadVibemapSource } from './chunkCache';
 import { LEAFLET_ASSET } from './leafletAsset';
 import { BALLOON_AUTO, BALLOON_BAUDS, BALLOON_BITS, BALLOON_HINT, BALLOON_POLARITY, BALLOON_SHIFTS, BALLOON_SPACINGS, balloonLine, balloonMerge, balloonParams,
@@ -292,8 +276,7 @@ import { VOR_HINT, SARSAT_HINT, SARSAT_NOTE, vorSanitise, vorStateText, navCardS
 import { NCDXF_BANDS, NCDXF_HINT, NCDXF_FOLLOW_HINT, NCDXF_CALLS, ncdxfSanitise, ncdxfRows, ncdxfStatus, ncdxfStepColour, ncdxfFollowBand,
          ncdxfFollowAllowed, ncdxfFollowTunedAway, ncdxfBeaconOn, ncdxfSlot, type NcdxfReport } from '../../../src/services/ncdxf';   // ★ V12 NCDXF beacons
 import { JTTY_DIALS, JttySpots, jttySignalsFromJson, jttySpotFromJson, jttyTuneFor, renderJttyRows, renderJttySpots, type JttySignal } from './jtty';
-import { DSC_DISTRESS, DscCalls, dscFromJson, dscMapHtml, dscParams, dscTuneFor, renderDscRows, dscBandOf, dscBandLabel, dscBandChannels,
-         dscChannelsForDial, dscChannelOn, dscTuneOffer, dscKeyTitle, type DscCall, type DscPin, type DscChannel } from './dsc';
+import { DSC_DISTRESS, DscCalls, dscFromJson, dscParams, dscTuneFor, renderDscRows, dscBandOf, dscBandLabel, dscBandChannels, dscChannelsForDial, dscChannelOn, dscTuneOffer, dscKeyTitle, type DscCall, type DscPin, type DscChannel } from './dsc';
 import { parseSitorStatus, sitorStatusText, SITORA_HINT, type SitorStatus } from '../../../src/services/sitora';
 import { SAME_HINT, SELCAL_HINT, sameStateText, selcalStateText } from '../../../src/services/alertDecoders';   // ★ V12 EAS / SAME, SELCAL
 import { ALE_HINT, aleStateText, parseAleStatus } from '../../../src/services/aleDecoder';   // ★ V12 2G HF ALE
@@ -307,9 +290,10 @@ import {
   vtsHex, vtsLine, vtsLineSegments, vtsFit, VTS_DROP_ORDER, type VtsDroppable, type VtsLineParts,
 } from '../../../src/services/vtsLine';
 import { WholeModeResume, holdLapsed, WHOLE_LABEL, type WholeKind, type ResumeStep } from '../../../src/services/wholeModeResume';
-import { plainEnglish } from '../../../src/utils/cwVocab';
 // ★★ beta98 EXPLAIN for every amateur messaging mode (FT8 … WSPR, JS8, CW / RTTY / PSK): ONE explainer, the app's too
-import { explainSpot, explainFreeText, showRawUnder } from '../../../src/utils/amateurExplain';
+/** ★★ b100 main.ts split: EXPLAIN's readers (cwVocab + amateurExplain, lazy/explainText.ts) come the first time a box
+ *  EXPLAIN can read shows (syncCwPlain → explainNow). Until they land a line shows as sent — then every view redraws. */
+const explainMod = lazyModule(() => import('./lazy/explainText'), 'EXPLAIN');
 import { cwHasWpmRange, cwWpmText } from '../../../src/utils/cwFormat';
 import { RTTY_WAITING, rttyShort, rttyJoin } from './rttySkim';   // ★★ V12 the RTTY skimmer's rows and card
 import { callHtml, wireQrz } from './qrzLink';
@@ -327,7 +311,6 @@ import { MapWf, type MapWfFrame } from './mapWf';
 import { ismChannelSignals, ismChannelsKey, withIsmChannels, ismChsHold, type IsmChsHeld } from '../../../src/utils/ismChannels';
 import { LandedMapLatch, landedSanitise } from '../../../src/utils/landedMap';   // ★★ b98-2 the owner's landing map, opened   // ★★ b98 ISM channel labels
 import { wfModelVor, wfModelNdb, wfModelChannels, wfModelVfo, wfModelIsm, avBandFor, type MapWfModel } from '../../../src/utils/mapWfModel';   // ★★★ V12 the map drawer's live waterfall
-import { rankCard } from '../../../src/utils/spotRanks';   // ★ V12 beta90 the gallery's ranking card
 import { dvsigOffered, dvsigVts, dvsigInfo, dvsigMapPoints, dvRow, dvTime, DV_PINS, DVSIG_NAME, DVSIG_HINT, type DvState } from '../../../src/services/dvsig';
 
 /* ★★ b100 page audit (Stuart 11-29: "fix what you find"): /vibeserver.json was fetched FOUR times on every visit (each part of
@@ -7669,8 +7652,7 @@ function openGalleryViewer(): void {
   $('splash').classList.add('hidden');
   for (const id of PANELS) document.getElementById(id)?.classList.remove('open');
   $('galleryPanel').classList.add('open');
-  galPage = 1; galScroll = 0; galOpenedRow = -1;
-  void renderGallery(1);
+  galWith((g) => { g.galFromTop(); void g.renderGallery(1); });
   ($('galClose') as HTMLButtonElement).focus({ preventScroll: true });
 }
 /** ★ Back to the landing — from CLOSE, and from closePanels (back, Escape, a click away all land there). */
@@ -7679,7 +7661,7 @@ function closeGalleryViewer(): void {
   galStandalone = false;
   document.body.classList.remove('galViewer');
   $('galleryPanel').classList.remove('open');
-  galTrReset(); galSkySeq++; galTlmSeq++;
+  galMod.now()?.galClosed();   // ★★ b100 main.ts split: nothing to drop if the gallery's code never came
   $('splash').classList.remove('hidden');
   (document.getElementById('splashGallery') as HTMLButtonElement | null)?.focus({ preventScroll: true });
 }
@@ -10535,8 +10517,21 @@ function ndbUiOn() {
   wholeRadioLock(true, 'NDB');
   applyRateOptions();
   populateHw();
-  if (!document.getElementById('ndbDlgCss')) { const st = document.createElement('style'); st.id = 'ndbDlgCss'; st.textContent = NDB_DLG_CSS; document.head.appendChild(st); }
-  if (!ndbView) ndbView = new NdbView({
+  ndbViewMake();
+  closePanels();
+  /* ★★★ beta96 stage 8: NDB is a live state of the AIR & SEA map: the beacons at their published positions with the 3-bar
+   *  meter (ndblayer.js on the map's own map), RINGS · UNHEARD in its top bar, the tiles, HEARD LOG · FIND NDB · STATS and
+   *  the beacon list under NAVAIDS, the card over the map, EXIT NDB — and every other layer this server holds beside them */
+  asOpen({ by: 'mode', tab: 'navaids', sort: 'nearest' });
+  updateVts();
+}
+/** ★★ b100 the view made once its code is here (at once when it is): the report that waited drawn, the map told. */
+function ndbViewMake() {
+  if (ndbView) return;
+  const M = ndbMod.now();
+  if (!M) { ndbMod.when(() => { if (ndbOn && !ndbView) { ndbViewMake(); if (ndbReport) ndbView!.update(ndbReport); asRender(); } }); return; }
+  if (!document.getElementById('ndbDlgCss')) { const st = document.createElement('style'); st.id = 'ndbDlgCss'; st.textContent = M.NDB_DLG_CSS; document.head.appendChild(st); }
+  ndbView = new M.NdbView({
     onExit: () => ndbSetMode(false),
     find: (q) => spec?.ndbFind(q, q ? 120 : 300),
     stats: () => spec?.ndbStats(),
@@ -10544,12 +10539,6 @@ function ndbUiOn() {
     owner: () => adminUnlocked,
     decide: (act, ident, hz, airfield) => spec?.ndbConfirm(act, ident, hz, airfield),
   });
-  closePanels();
-  /* ★★★ beta96 stage 8: NDB is a live state of the AIR & SEA map: the beacons at their published positions with the 3-bar
-   *  meter (ndblayer.js on the map's own map), RINGS · UNHEARD in its top bar, the tiles, HEARD LOG · FIND NDB · STATS and
-   *  the beacon list under NAVAIDS, the card over the map, EXIT NDB — and every other layer this server holds beside them */
-  asOpen({ by: 'mode', tab: 'navaids', sort: 'nearest' });
-  updateVts();
 }
 function ndbUiOff() {
   ndbOn = false; setTimeout(drmBoxSync, 0);
@@ -12412,7 +12401,7 @@ function satPanelGet(): SatPanel | null {
       here: () => ({ hz: Math.round(spec?.frequency ?? 0), mode: String(spec?.mode ?? '') }),
       back: (hz, mode) => { if (spec && hz > 0) { spec.tune(clampTune(hz), (mode || spec.mode) as SDRMode, { recenter: true, retarget: true }); updateViewOverlays(); } },
       // ★★★ beta96 single mode: satellites — the watch view's GALLERY key
-      openGallery: () => { if (!isPanelOpen('galleryPanel')) { togglePanel('galleryPanel'); galPage = 1; void renderGallery(1); } },
+      openGallery: () => { if (!isPanelOpen('galleryPanel')) { togglePanel('galleryPanel'); galWith((g) => { g.galPageOne(); void g.renderGallery(1); }); } },
     });
     satPanel.setCap(satCap);
   }
@@ -16146,9 +16135,10 @@ function openPinsMap(pins: DscPin[]) {
   // ★ beta93: the script from wherever the page's scripts come from, the DATA from the receiver directly (origin.ts).
   const jsOrigin = origin ? (assetOrigin() || origin) : '';
   const leaflet = LEAFLET_ASSET ? { js: jsOrigin + LEAFLET_ASSET.js, css: jsOrigin + LEAFLET_ASSET.css, jsSri: LEAFLET_ASSET.jsSri, cssSri: LEAFLET_ASSET.cssSri } : null;
-  void Promise.all([probeMapGL(), loadVibemapSource()]).then(([kit, m]) => {
+  // ★★ b100 main.ts split: the window's page itself (dscMapPage.ts) comes with the renderer — never part of the first visit
+  void Promise.all([probeMapGL(), loadVibemapSource(), import('./dscMapPage')]).then(([kit, m, pg]) => {
     if (w.closed) return;
-    w.document.write(dscMapHtml(kit, m.VIBEMAP_JS, pins, myPos(), leaflet, origin ? dataUrl(origin + '/mapdata/v1/') : '/mapdata/v1/'));
+    w.document.write(pg.dscMapHtml(kit, m.VIBEMAP_JS, pins, myPos(), leaflet, origin ? dataUrl(origin + '/mapdata/v1/') : '/mapdata/v1/'));
     w.document.close();
   }).catch((e) => {
     console.error('[map] the map could not load', e);
@@ -16175,7 +16165,20 @@ let cwPlainQueued = false;
 /* ★★ beta96 the satellite panel's transponder rows switch the same setting (satellites.ts xpdrCwPlainSet): follow it */
 window.addEventListener('vibe:cwplain', (e) => { cwPlainOn = !!(e as CustomEvent).detail; try { syncCwPlain(); } catch { /* the box not built yet */ } });
 /** A row's text as the PLAIN key says to show it. */
-function cwRead(t: string): string { return cwPlainOn && explainHere() ? plainEnglish(t) : t; }
+function cwRead(t: string): string { if (!(cwPlainOn && explainHere())) return t; const x = explainNow(); return x ? x.plainEnglish(t) : t; }
+/** ★★ b100 EXPLAIN's readers if they are here; else fetched (once) and every explained view redrawn when they land. */
+let explainAsked = false;
+function explainNow(): typeof import('./lazy/explainText') | null {
+  const x = explainMod.now();
+  if (x || explainAsked) return x;
+  explainAsked = true;
+  explainMod.when(() => {
+    if (!(cwPlainOn && explainHere())) return;
+    syncCwPlain(); renderCw(); renderRttyCard();
+    if (bandSpots || spotsShown()) renderSpots();
+  }, () => { explainAsked = false; });
+  return null;
+}
 /** ★★ V12 (2026-11-14) EXPLAIN is CW's AND RTTY's — RTTY uses the same codes (Stuart: "the same CW translator needs to
  *  be added as RTTY seems to use the same abbreviation codes as CW"): ONE dictionary (src/utils/cwVocab), one key, one
  *  setting — the one-signal text, the skimmer's rows and its card. */
@@ -16189,6 +16192,9 @@ function spotsShown(): boolean { return $('decBox').classList.contains('open') &
 function syncCwPlain() {
   const key = document.getElementById('cwPlain');
   const cw = explainHere();
+  // ★★ b100 main.ts split: a box EXPLAIN can read is showing — its readers are fetched now (once), so the key's first press
+  //    explains at once, as it did when they were part of the page
+  if (cw) explainNow();
   const what = spotsShown() ? 'messages' : activeDec === 'rtty' ? 'RTTY' : activeDec === 'psk' ? 'PSK' : 'CW';
   // ★ EXPLAIN ↔ RAW: the legend names what a press does (Stuart, 2026-10-30) — never lit, the legend carries the state.
   if (key) {
@@ -16210,7 +16216,8 @@ function queueCwPlainText() {
     if (!(cwPlainOn && explainHere())) { if (out.textContent) out.textContent = ''; return; }
     const raw = document.getElementById('decText')?.textContent || '';
     const atBottom = out.scrollHeight - out.scrollTop - out.clientHeight < 24;
-    out.textContent = plainEnglish(raw);
+    const x = explainNow();   // ★★ b100 the readers on their way: the text as sent meanwhile (redrawn when they land)
+    out.textContent = x ? x.plainEnglish(raw) : raw;
     if (atBottom) out.scrollTop = out.scrollHeight;
   });
 }
@@ -20218,10 +20225,11 @@ function spotMsgHtml(sp: Spot): string {
   const m = typeof sp.msg === 'string' ? sp.msg.trim() : '';
   // ★★ beta98 EXPLAIN: the message in plain English, the message as sent kept under it (dim); a skimmer's spot with no
   //    message says what the skimmer heard it doing (its `how`: CQ, TEST, DE, QSO). RAW: exactly as now.
-  if (cwPlainOn && explainHere()) {
-    const x = explainSpot({ mode: sp.mode, msg: m, how: sp.how, callsign: sp.callsign }, undefined, countryForCallsign);
+  const ex = cwPlainOn && explainHere() ? explainNow() : null;   // ★★ b100 null while the readers are on their way
+  if (ex) {
+    const x = ex.explainSpot({ mode: sp.mode, msg: m, how: sp.how, callsign: sp.callsign }, undefined, countryForCallsign);
     if (x) return `<span class="smsg sexpl"><bdi>${escapeHtml(x)}</bdi></span>`
-      + (showRawUnder(m, x) ? `<span class="smsg sraw" title="As decoded"><bdi>${escapeHtml(m)}</bdi></span>` : '');
+      + (ex.showRawUnder(m, x) ? `<span class="smsg sraw" title="As decoded"><bdi>${escapeHtml(m)}</bdi></span>` : '');
   }
   return m ? `<span class="smsg"><bdi>${escapeHtml(m)}</bdi></span>` : '';
 }
@@ -20231,10 +20239,11 @@ function bandSkimTextHtml(sg: BandSkimSignal): string {
   const t = bandSkimText(sg);
   const wait = sg.mode === 'RTTY' && !sg.set;
   // ★★ beta98 EXPLAIN: the plain reading (a garbled line stays as sent — amateurExplain isGarbled), the text as sent under it
-  if (!wait && t && cwPlainOn && explainHere()) {
-    const x = explainFreeText(t);
+  const ex = !wait && t && cwPlainOn && explainHere() ? explainNow() : null;   // ★★ b100 null while the readers are on their way
+  if (ex) {
+    const x = ex.explainFreeText(t);
     return `<span class="sskim q-${sg.q}"><bdi>${escapeHtml(x)}</bdi></span>`
-      + (showRawUnder(t, x) ? `<span class="smsg sraw" title="As decoded"><bdi>${escapeHtml(t)}</bdi></span>` : '');
+      + (ex.showRawUnder(t, x) ? `<span class="smsg sraw" title="As decoded"><bdi>${escapeHtml(t)}</bdi></span>` : '');
   }
   return `<span class="sskim q-${sg.q}${wait ? ' wait' : ''}"><bdi>${escapeHtml(wait ? t : t || '…')}</bdi></span>`;
 }
@@ -20529,9 +20538,10 @@ function openDigiModesMapImpl(o: DigiMapOpts = {}) {
   // ★ The renderer source comes with the map, not with the page (see the import note at the top).
   //   Fetched even when the GPU map is on offer: the window falls back to it if MapLibre fails there.
   // ★★★ b97 and the MAP CARD SYSTEM (mapChrome.ts as one plain script — gen-mapchrome-source.mjs), loaded with the map
-  void Promise.all([probeMapGL(), loadVibemapSource(), import('./generated/mapChromeSource')]).then(([kit, m, mc]) => {
+  // ★★ b100 main.ts split: the window's page itself (digiMapPage.ts) comes with them too — never part of the first visit
+  void Promise.all([probeMapGL(), loadVibemapSource(), import('./generated/mapChromeSource'), import('./digiMapPage')]).then(([kit, m, mc, pg]) => {
     if (w.closed) return;
-    w.document.write(spotsMapHtml(kit, m.VIBEMAP_JS, { layer, focus: o.focus || '', window: win }, mc.MAP_CHROME_JS));
+    w.document.write(pg.spotsMapHtml(digiMapPageNow(), kit, m.VIBEMAP_JS, { layer, focus: o.focus || '', window: win }, mc.MAP_CHROME_JS));
     w.document.close();
   }).catch((e) => {
     // ★ A dropped link while the map's code was on its way. Say so in the window that is open,
@@ -20542,6 +20552,20 @@ function openDigiModesMapImpl(o: DigiMapOpts = {}) {
       + 'font:14px monospace;padding:2em">The map did not finish loading. Close this window and try again.');
     w.document.close();
   });
+}
+
+/** ★★ b100 main.ts split: what digiMapPage.ts's page is written with — read when the window's code has landed, as the page
+ *  read it itself before it moved (spotsMapHtml ran in this same .then). */
+function digiMapPageNow(): DigiMapPage {
+  const clk = srvClockNow();
+  return {
+    me: myPos(), pts: spotsMapPoints(), aprsPts: aprsMapPoints(), am: amExtras(),
+    // ★ This server's station store (vibe_station_store.h), absolute — the window is about:blank. readAuthUrl: a private
+    //   gallery's stations need the owner's read ticket, as the gallery's own requests do.
+    srvUrl: /^https?:$/.test(location.protocol) ? new URL(galUrl('/vibeserver/stations.json'), location.href).href : '',
+    overlay: digiOverlay, mine: mapMine, radioCount: mapRadioCount, onRadio: !!spec, spotModes,
+    tzOff: clk?.offsetMin ?? null, tzAbbr: clk?.abbr ?? '',
+  };
 }
 
 /** The old name: the spots map is the DIGI MODES MAP, on its SPOTS layer. */
@@ -20555,965 +20579,6 @@ addEventListener('message', (ev) => {
 setDigiModesMapOpener(openDigiModesMapImpl);
 (window as any).__vibeOpenDigiMap = openDigiModesMapImpl;   // ★ b97 for the drivers (scripts/test-web-digimap-cards.mjs), as __vibeOpenAirSeaViewer
 
-function spotsMapHtml(kit: MapGLKit | null, VIBEMAP_JS: string, open: { layer: DigiMapLayer; focus: string; window: string } = { layer: 'spots', focus: '', window: '24h' }, CHROME_JS = ''): string {
-  const me = myPos();
-  const pts = spotsMapPoints();
-  const aprsPts = aprsMapPoints();
-  const am = amExtras();   // ★ beta96 stage 7 MESH, BEACONS and the live layer
-  // ★ This server's station store (vibe_station_store.h), absolute — the window is about:blank. readAuthUrl: a private
-  //   gallery's stations need the owner's read ticket, as the gallery's own requests do.
-  const srvUrl = /^https?:$/.test(location.protocol) ? new URL(galUrl('/vibeserver/stations.json'), location.href).href : '';
-
-  // Closing tags assembled at runtime — a literal </script> or </style> here would
-  // terminate the page's OWN inline <script> when the bundle is inlined.
-  const ES = '<' + '/script>';
-  const ST = '<' + '/style>';
-
-  // ★ The GPU map's files from THIS server, loaded by the parser in order before the page's script.
-  const glHead = kit ? `<link rel="stylesheet" href="${mapglVendor(kit.base, 'maplibre-gl.css')}">
-<script src="${mapglVendor(kit.base, 'maplibre-gl.js')}">${ES}
-<script src="${mapglVendor(kit.base, 'pmtiles.js')}">${ES}
-<script src="${mapglVendor(kit.base, 'vibemapgl.js')}">${ES}
-<script src="${mapglVendor(kit.base, 'vibemapgl-compat.js')}">${ES}` : '';
-  const safe = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
-
-  return `<!doctype html><meta charset="utf-8"><title>VibeSDR — Amateur Map</title>
-${glHead}
-<style>
-  /* ★★★ b97 THE MAP CARD SYSTEM (docs/v12/MAP-CONTROL-CARDS.md; window.VibeMapChrome = mapChrome.ts, inlined below): the map
-   *  takes the window; ✕ (closes it) top-left; LAYERS / STATS / MAP CONTROLS chips pop out their cards; the LIST drawer
-   *  bottom-left; RATE top-right while this radio decodes; HELP and the scale bottom-right. The old top bar (count, SHOW,
-   *  windows, radios, scope, FIT, the Stats / Summary / Legend / List ticks, the clock) and the stats / legend / summary / list
-   *  panels are DELETED (not hidden). Only what the map itself draws is styled here. */
-  :root{--amber:#ffb833;--dim:rgba(255,160,0,0.45)}
-  html,body{height:100%;margin:0;background:#0b1014}
-  .pop{font:12px ui-monospace,Menlo,monospace;color:#111;line-height:1.5}
-  .mkl{pointer-events:none}
-  .mkl b{display:block;width:12px;height:12px;font:bold 9px/12px ui-monospace,Menlo,monospace;text-align:center}
-  /* ★★ beta92 an APRS symbol (src/utils/aprsSymbols.ts, 28 px) and its callsign under it from zoom 8 (body.aprsLb) */
-  .apk{position:relative;width:28px;height:28px}
-  .apk svg{display:block}
-  .apk .apl{display:none;position:absolute;top:29px;left:50%;transform:translateX(-50%);white-space:nowrap;pointer-events:none;
-    font:bold 11px/1.15 ui-monospace,Menlo,monospace;letter-spacing:.5px;color:#fff;padding:1px 3px;border-radius:3px;
-    background:rgba(8,10,12,0.62);text-shadow:0 0 2px #000,0 1px 2px #000}
-  body.aprsLb .apk .apl{display:block}
-  /* the KEY (digiMapStats.ts legend rows, in MAP CONTROLS) */
-  .lrow{display:flex;align-items:center;gap:7px;padding:2px 0;white-space:nowrap;font-size:12px}
-  .lrow .rx{display:inline-flex;width:12px;height:12px}
-  .lrow .lc{margin-left:auto;padding-left:8px;color:#93a3b4}
-  .lrow.foot{color:#93a3b4;font-size:10px;margin-top:4px}
-  .lrow .asym{display:inline-flex;width:16px;height:16px;flex:0 0 16px}
-  .sw{width:11px;height:11px;border-radius:50%;flex:0 0 11px}
-  .sw.mk{width:14px;height:14px;flex:0 0 14px;box-shadow:0 0 0 1.2px #1a1a1a;font:bold 9px/14px ui-monospace,Menlo,monospace;text-align:center}
-  /* MAP CONTROLS: our filters (band, mode, radio, sources) and the clock */
-  .amSel{display:flex;flex-wrap:wrap;gap:4px}
-  .amClock{font:12px ui-monospace,Menlo,monospace;color:#93a3b4;margin-top:8px}
-  .amNote{color:#ffcf7a;font-size:11px;margin-top:6px}.amNote:empty{display:none}
-  .maplibregl-ctrl-attrib,.maplibregl-ctrl-attrib.maplibregl-compact{background:rgba(0,0,0,0.6);color:#9fb0c2;font-size:9px}
-  .maplibregl-ctrl-attrib a{color:#9fb0c2}
-${ST}
-</head><body>
-<script>${CHROME_JS.replace(/<\/script/gi, '<\\/script')}${ES}
-<script>
-// ★★ MUTABLE, and everything that reads it lives in render(). The page used to be top-level
-//    procedural code over a const, which is exactly why it could never update.
-let spots = [];
-// ★★ beta90 THE DIGI MODES MAP's data: this page's LIVE spots (pushed by the opener), this server's STORED stations
-//    (polled from the station store — every radio, background decoding and listeners), APRS (pushed), an OVERLAY.
-let live = ${safe(pts)};
-let aprs = ${safe(aprsPts)};
-let overlay = ${safe(digiOverlay)};
-/* ★★★ beta96 stage 7 THE AMATEUR MAP (src/utils/amateurMap.ts): MESH and BEACONS (pushed), the LIVE layer (what this
- *  receiver's decoder feeds — emphasised only), and Stuart's rule: EVERY layer shows what was heard in the HEARD IN window,
- *  background decoding's and every listener's alike (amKeep). */
-let mesh = ${safe(am.mesh)};
-let beacons = ${safe(am.beacons)};
-let liveLayer = ${safe(am.live)};
-let openedOn = ${safe(open.layer)};
-let tabPick = '';
-const SRV = ${safe(srvUrl)};
-const WINDOWS = ${safe(DIGI_WINDOWS)};
-let win = ${safe(open.window)};
-const FOCUS0 = ${safe(open.focus)};
-const APRS_LEG = ${safe(APRS_LEGEND.map((r) => ({ svg: aprsLegendIcon(r, 16).html, words: r.words })))};
-let show = { spots: true, aprs: true, mesh: true, beacons: true, overlay: true };   // ★ beta96 every layer in the window
-const AM_DOT = ${safe(AM_LAYER_COLOUR)};   // ★★★ beta96 the SHOW chips' colour dots (amateurMap.ts)
-let stored = new Map(), srvOk = false, srvNow = 0, unplaced = 0;
-/* ★★ beta91 (Stuart: "get the reported totals right"): the server's own counts — every reception today (UTC), the ones the
- *  day's full list could not keep, and how many stations the window holds against how many came in the answer. */
-let decodesToday = -1, notKeptToday = 0, falseToday = 0, srvTotal = 0, srvTrunc = false, spotsSent = 0;
-/* ★★ beta92 THE RADIO FILTER (src/utils/logRadio.ts — the same rule, written out here because this page is its own
- *  document): the store is one per server; each station says which radio(s) heard it, and the server names the radios.
- *  Offered only when 2+ radios hold stations in the window; a view, client-side — a station with no radio (kept before
- *  beta92) and this page's own live spots show under every radio. */
-let radios = null, radioPick = '';
-const RID = /^[0-9a-z]{1,16}$/;
-/* ★★★ beta96 THE MAPS' SCOPE (src/services/mapScope.ts — the same rule, written out here because this page is its own document):
- *  OTHER RADIOS ON THIS SERVER — on by default, remembered in this browser (the opener's key: this window shares its
- *  storage), never sent; off = only THIS radio's own (a station another radio or a feed heard is hidden; an untagged one is
- *  unknown and stays). Drawn only with 2+ sources. THIS SESSION beside the window: only what was first heard since this map
- *  was opened (a new live layer is a re-entry). Both only on a map on a radio. */
-const MINE = ${safe(mapMine)};
-const RADIO_COUNT = ${safe(mapRadioCount)};
-const ON_RADIO = ${safe(!!spec)};
-const OTHERS_KEY = ${safe(OTHER_RADIOS_KEY)};
-const OTHERS_LABEL = ${safe(OTHER_RADIOS_LABEL)};
-const OTHERS_WORDS = ${safe(OTHER_RADIOS_WORDS)};
-const SESSION_WORDS = ${safe(SESSION_WORDS)};
-let others = true; try { others = localStorage.getItem(OTHERS_KEY) !== '0'; } catch (e) { /* private window */ }
-let sess = false, t0 = Math.round(Date.now() / 1000), srvSkew = 0;
-const seenAt = new Map();
-function othersOffered() {
-  if (!ON_RADIO || !MINE) return false;
-  if (RADIO_COUNT >= 2) return true;
-  const other = (l) => l && l.some((id) => id !== MINE);
-  for (const s of stored.values()) if (other(s.radios)) return true;
-  for (const x of mesh) if (other(x.radios)) return true;
-  return false;
-}
-function scopeR(r) { return others || !othersOffered() || !r || !r.length || r.indexOf(MINE) >= 0; }
-/** first heard (s, this page's clock): the entry's own where it says, else when this page first saw it */
-function firstAt(key, f) {
-  if (f != null && isFinite(f) && f > 0) return f;
-  if (!seenAt.has(key)) { if (seenAt.size > 6000) seenAt.clear(); seenAt.set(key, Math.round(Date.now() / 1000)); }
-  return seenAt.get(key);
-}
-function sessOk(f) { return !sess || (f != null && f >= t0 - 2); }
-/** the window the store is asked for: THIS SESSION's covering one while it is picked */
-function fwin() {
-  if (!sess) return win;
-  const sp = Math.round(Date.now() / 1000) - t0 + 60;
-  return sp <= 3600 ? '1h' : sp <= 86400 ? '24h' : sp <= 8 * 86400 ? '7d' : sp <= 31 * 86400 ? '30d' : 'all';
-}
-function cleanRadios(list) {
-  if (!Array.isArray(list)) return null;
-  const out = [];
-  for (const r of list.slice(0, 32)) {
-    if (!r || typeof r !== 'object' || !RID.test(String(r.id || '')) || out.some((o) => o.id === r.id)) continue;
-    const n = Number(r.n);
-    if (isFinite(n) && n <= 0) continue;
-    out.push({ id: String(r.id), name: okStr(r.name, /[<>&"'\`]/g, 60) || String(r.id), n: isFinite(n) ? n : null });
-  }
-  return out.length >= 2 ? out : null;
-}
-function radioOk(s) { return !radioPick || !s.radios || !s.radios.length || s.radios.indexOf(radioPick) >= 0; }
-function heardBy(s) {
-  if (!radios || !s.radios || s.radios.length < 2) return '';
-  const n = s.radios.map((id) => { const r = radios.find((x) => x.id === id); return r ? r.name : id; });
-  return 'Heard by ' + (n.length === 2 ? n.join(' and ') : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1]);
-}
-const STYLE = ${safe(DIGI_MODE_STYLE)};
-${FMT_SPOT_TIME_JS}   // ★ the popups' time: HH:MM:SS UTC, the slot's start (src/utils/spotTime.ts)
-const me = ${safe(me)};
-// ★ V12: the MODES' colours and letters (src/utils/digiModes.ts), for the legend and the BY MODE bars — the markers carry
-//   their own (spotsMapPoints). The rim keeps pale fills readable on a light map.
-const MODES = ${safe(spotsListModes(spotModes).map((m) => ({ m, ...digiModeStyle(m) })))};
-const RIM = ${safe(DIGI_MARKER_RIM)};
-function modeColour(m) { for (const x of MODES) if (x.m === m) return x.colour; const st = styleOf(m); return st ? st.colour : null; }
-// ★ src/utils/digiModes.ts digiModeFamily / digiModeStyle, for a stored station of any mode (CW, RTTY … grey + a letter)
-const FAMS = Array.from(new Set(MODES.map((x) => x.m).concat(Object.keys(STYLE)))).map((x) => String(x).toUpperCase());
-function famOf(mode) {
-  const m = String(mode || '').toUpperCase();
-  if (FAMS.indexOf(m) >= 0) return m;
-  for (const k of FAMS) if (m.indexOf(k + '-') === 0 || (m.indexOf(k) === 0 && /^[0-9]+$/.test(m.slice(k.length)))) return k;
-  return m;
-}
-function styleOf(mode) {
-  const m = String(mode || '').toUpperCase();
-  if (STYLE[m]) return STYLE[m];
-  const f = famOf(m);
-  if (STYLE[f]) return STYLE[f];
-  return { colour: '#9E9E9E', ink: '#000000', letter: (m.match(/[A-Z0-9]/) || ['?'])[0] };
-}
-// ★ The GPU map's kit, from the page that opened this one: where /mapgl/ is, the style, and whether
-//   the detail pack is installed. null = the Leaflet map.
-const GL = ${kit ? safe(kit) : 'null'};
-// ★ The receiver's clock, handed over as it stood when this window opened (the old code read the
-//   opener's variables by name, which do not exist in this window).
-const TZ_OFF = ${safe(srvClockNow()?.offsetMin ?? null)};
-const TZ_ABBR = ${safe(srvClockNow()?.abbr ?? '')};
-// ★ The Leaflet fallback's renderer (web/mapkit/vibemap.js), as a string for a script element.
-const VIBEMAP_SRC = ${safe(VIBEMAP_JS)};
-// ★ Its data, on the server that opened this window — absolute, since this window is about:blank.
-const GL_DATA_BASE = ${safe(/^https?:$/.test(location.protocol) ? dataUrl(location.origin + '/mapdata/v1/') : '/mapdata/v1/')};
-// ★★★ LEAFLET FROM THE SERVER THAT OPENED THIS WINDOW, with its SRI hash — never a CDN. This
-//     window is about:blank and shares the receiver's origin, so a script it loads runs as the owner.
-const LEAFLET = ${safe(LEAFLET_ASSET ? { js: (/^https?:$/.test(location.protocol) ? (assetOrigin() || location.origin) : '') + LEAFLET_ASSET.js,
-                                          css: (/^https?:$/.test(location.protocol) ? (assetOrigin() || location.origin) : '') + LEAFLET_ASSET.css,
-                                          jsSri: LEAFLET_ASSET.jsSri, cssSri: LEAFLET_ASSET.cssSri } : null)};
-// ★ The origin of the page that opened this one. location.origin here is "null" (about:blank), so it is
-//   handed over rather than read.
-const OPENER_ORIGIN = ${safe(location.origin)};
-
-/* ★★★ EVERY FIELD IS UNTRUSTED, AND IS CLEANED AGAIN HERE. The opener sanitises the spots before it
- *     sends them (spotsMapPoints), but this page must not rely on that: a message is checked for its
- *     sender, re-cleaned to the same allow-lists, and every value is escaped where it meets
- *     innerHTML or a popup. Off-air text (callsigns, grids) is whatever a transmitter sent. */
-function esc(v) {
-  return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
-    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-  });
-}
-function okStr(v, re, max) { return String(v == null ? '' : v).replace(re, '').slice(0, max); }
-function okNum(v) { const n = Number(v); return isFinite(n) ? n : 0; }
-function okColour(v) { return /^#[0-9a-fA-F]{3,8}$/.test(String(v)) ? String(v) : '#aaaaaa'; }
-function cleanSpots(list) {
-  if (!Array.isArray(list)) return [];
-  return list.slice(0, ${mapRows()}).filter(function (s) { return s && typeof s === 'object'; }).map(function (s) {
-    const lat = okNum(s.lat), lon = okNum(s.lon);
-    return {
-      callsign: okStr(s.callsign, /[^A-Za-z0-9/\\-]/g, 16),
-      grid: okStr(s.grid, /[^A-Za-z0-9]/g, 8),
-      mode: okStr(s.mode, /[^A-Za-z0-9+-]/g, 12),
-      fam: okStr(s.fam || s.mode, /[^A-Za-z0-9+-]/g, 12),
-      band: okStr(s.band, /[^A-Za-z0-9]/g, 8),
-      snr: okNum(s.snr), frequency: okNum(s.frequency), timestamp: okNum(s.timestamp),
-      lat: Math.max(-90, Math.min(90, lat)), lon: Math.max(-540, Math.min(540, lon)),
-      country: okStr(s.country, /[<>&"'\`]/g, 40),
-      km: s.km == null ? null : Math.round(okNum(s.km)),
-      colour: okColour(s.colour),
-      letter: okStr(s.letter, /[^A-Za-z0-9?]/g, 1),
-      ink: okColour(s.ink),
-    };
-  });
-}
-live = cleanSpots(live);
-
-/* ★★ beta90 THE STORED STATIONS (vibe_station_store.h /vibeserver/stations.json): one entry per call over the window,
- *  cleaned to the same allow-lists as a live spot. A station heard without a grid (CW, PSK, RTTY — no locator on air)
- *  has no place on the map: it is counted ("heard without a locator"), never placed at a guessed spot. */
-function cleanStations(list) {
-  if (!Array.isArray(list)) return [];
-  const out = [];
-  for (const s of list.slice(0, ${mapRows()})) {
-    if (!s || typeof s !== 'object') continue;
-    const callsign = okStr(s.call, /[^A-Za-z0-9/\-]/g, 16);
-    if (!callsign) continue;
-    const mode = okStr(s.mode, /[^A-Za-z0-9+-]/g, 12);
-    const st = styleOf(mode);
-    const placed = s.lat != null && s.lon != null && isFinite(Number(s.lat)) && isFinite(Number(s.lon));
-    out.push({
-      callsign: callsign, grid: okStr(s.grid, /[^A-Za-z0-9]/g, 8), mode: mode, fam: famOf(mode),
-      band: okStr(s.band, /[^A-Za-z0-9]/g, 8), snr: okNum(s.snr), frequency: okNum(s.freq), timestamp: okNum(s.last) * 1000,
-      first: okNum(s.first) * 1000, count: Math.max(0, Math.round(okNum(s.count))), src: okNum(s.src),
-      modes: Array.isArray(s.modes) ? s.modes.slice(0, 8).map((m) => okStr(m, /[^A-Za-z0-9+-]/g, 12)) : [],
-      bands: Array.isArray(s.bands) ? s.bands.slice(0, 8).map((m) => okStr(m, /[^A-Za-z0-9]/g, 8)) : [],
-      lat: placed ? Math.max(-90, Math.min(90, okNum(s.lat))) : null, lon: placed ? Math.max(-180, Math.min(180, okNum(s.lon))) : null,
-      country: okStr(s.country, /[<>&"'\`]/g, 40), km: s.km == null ? null : Math.round(okNum(s.km)),
-      colour: okColour(st.colour), letter: okStr(st.letter, /[^A-Za-z0-9?]/g, 1), ink: okColour(st.ink), stored: true,
-      radios: Array.isArray(s.radios) ? s.radios.slice(0, 8).map(String).filter((x) => RID.test(x)) : [],   // ★ beta92
-    });
-  }
-  return out;
-}
-function winSec() { return win === '1h' ? 3600 : win === '24h' ? 86400 : win === '7d' ? 8 * 86400 : win === '30d' ? 31 * 86400 : 0; }
-/* ★★★ b97 BAND and MODE (MAP CONTROLS): this viewer's own filter of the spots, remembered in this browser */
-const FILT_KEY = 'vibesdr.digiMapFilter';
-let bandOff = new Set(), modeOff = new Set(), FACETS = { bands: [], modes: [] };
-try { const f = JSON.parse(localStorage.getItem(FILT_KEY) || '{}') || {}; bandOff = new Set(Array.isArray(f.bandOff) ? f.bandOff : []); modeOff = new Set(Array.isArray(f.modeOff) ? f.modeOff : []); } catch (e) { /* private window */ }
-function filtSave() { try { localStorage.setItem(FILT_KEY, JSON.stringify({ bandOff: Array.from(bandOff), modeOff: Array.from(modeOff) })); } catch (e) { /* private window */ } }
-/** The bands and modes the window holds (before the filter), most heard first — the BAND and MODE chips. */
-function facetsOf(all) {
-  const b = new Map(), m = new Map();
-  for (const s of all) { const bk = s.band || '?', mk = s.fam || s.mode || '?'; b.set(bk, (b.get(bk) || 0) + 1); m.set(mk, (m.get(mk) || 0) + 1); }
-  const order = (mp) => Array.from(mp).sort((x, y) => y[1] - x[1] || String(x[0]).localeCompare(String(y[0])));
-  return { bands: order(b), modes: order(m) };
-}
-function filtOk(s) { return !bandOff.has(s.band || '?') && !modeOff.has(s.fam || s.mode || '?'); }
-/* ★ STORED + LIVE, each station once: the newer report wins the marker (its mode, band, SNR, time); a stored station
- *  keeps its count and its modes. Live spots are this page's own, all recent, and honour the window too. */
-function mergeSpots() {
-  const by = new Map();
-  const nowMs = srvNow ? srvNow * 1000 : Date.now();
-  const w = sess ? 0 : winSec();
-  // ★ beta96 stage 7 the window holds for a stored station between polls too (the server answers for the window; a station
-  //   that ages out of a sliding window leaves at once, as APRS, MESH and BEACONS do — amKeep)
-  for (const s of stored.values()) if (radioOk(s) && scopeR(s.radios) && (sess ? sessOk((s.first || s.timestamp || 0) / 1000 - srvSkew) : amKeep((nowMs - (s.timestamp || 0)) / 1000, win))) by.set(s.callsign, s);   // ★ beta92 the radio filter (a view); ★★★ beta96 the scope
-  for (const s of live) {
-    const fs0 = firstAt('spot:' + s.callsign, null);   // ★ observed always (THIS SESSION picked later knows what came before)
-    if (sess ? !sessOk(fs0) : (w && s.timestamp && s.timestamp < nowMs - w * 1000)) continue;
-    const o = by.get(s.callsign);
-    if (!o) { by.set(s.callsign, s); continue; }
-    if ((s.timestamp || 0) >= (o.timestamp || 0)) {
-      const m = Object.assign({}, o, s, { count: o.count, modes: o.modes, bands: o.bands, stored: true });
-      if (m.modes && m.modes.indexOf(s.mode) < 0 && m.modes.length < 8) m.modes = m.modes.concat([s.mode]);
-      by.set(s.callsign, m);
-    }
-  }
-  const all = Array.from(by.values());
-  FACETS = facetsOf(all);   // ★★★ b97 BAND and MODE in MAP CONTROLS: a view filter, this viewer's own
-  unplaced = all.filter((s) => (s.lat == null || s.lon == null) && filtOk(s)).length;
-  spots = all.filter((s) => s.lat != null && s.lon != null && filtOk(s));
-  for (const s of spots) { const q = placeIn(s); s.plat = q[0]; s.plon = q[1]; }
-}
-/* ★★ SPREAD ACROSS THE SQUARE, NOT STACKED ON ITS CENTRE (Stuart 2026-11-22: "our map seems rather too neat and
- *  gridlike compared to what we send to pskr"). FT8/FT4/JS8 send a 4-character locator — a square 2° of longitude by 1°
- *  of latitude, ~140 × 110 km here — so every station in IO91 landed on ONE point and Europe drew as a lattice of
- *  stacked markers. Each is now drawn at a point INSIDE its own square, fixed by its callsign (the same call is always
- *  in the same place, a reload does not shuffle the map), never outside it: the square is all the station told us, and
- *  the popup still names it. A 6-character locator (WSPR, some JS8) is already ~9 × 5 km and is drawn where it says.
- *  Distances, bearings and the stats stay on the square's centre — only the marker moves. */
-function placeIn(s) {
-  const g = String(s.grid || '');
-  if (g.length !== 4) return [s.lat, s.lon];
-  let h = 2166136261;
-  const c = String(s.callsign || '');
-  for (let i = 0; i < c.length; i++) { h ^= c.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
-  const u = (h & 0xffff) / 65536, v = (h >>> 16) / 65536;
-  return [s.lat + (v - 0.5) * 0.9, s.lon + (u - 0.5) * 1.8];   // inside the 1° × 2° square, a 5 % margin each side
-}
-mergeSpots();
-
-/* ★★ APRS (the box's stations, pushed by the opener) — cleaned again here, every field. The symbol is our own SVG
- *  (tracks.ts aprsIcon); anything else in its place is dropped for the plain marker. */
-function okSvg(v) {
-  const x = String(v == null ? '' : v);
-  return x.length < 4000 && /^<svg [^]*<\\/svg>$/.test(x) && !/<script|<foreignObject|\\son\\w+\\s*=|javascript:|href\\s*=/i.test(x) ? x : '';
-}
-function cleanAprs(list) {
-  if (!Array.isArray(list)) return [];
-  return list.slice(0, 1000).filter((a) => a && typeof a === 'object' && isFinite(Number(a.lat)) && isFinite(Number(a.lon))).map((a) => ({
-    key: okStr(a.key, /[<>&"'\`]/g, 40), call: okStr(a.call, /[<>&"'\`]/g, 40),
-    lat: Math.max(-90, Math.min(90, okNum(a.lat))), lon: Math.max(-180, Math.min(180, okNum(a.lon))), age: okNum(a.age),
-    kind: okStr(a.kind, /[^A-Za-z0-9 -]/g, 16), symName: okStr(a.symName, /[<>&"'\`]/g, 40),
-    comment: okStr(a.comment, /[<>&"'\`]/g, 120), status: okStr(a.status, /[<>&"'\`]/g, 120), wx: okStr(a.wx, /[<>&"'\`]/g, 120),
-    km: a.km == null ? null : Math.round(okNum(a.km)), speed: a.speed == null ? null : okNum(a.speed),
-    course: a.course == null ? null : okNum(a.course), alt: a.alt == null ? null : okNum(a.alt), svg: okSvg(a.svg), count: Math.max(0, okNum(a.count)),
-    trail: Array.isArray(a.trail) ? a.trail.slice(-200).filter((p) => Array.isArray(p) && isFinite(Number(p[0])) && isFinite(Number(p[1])))
-      .map((p) => [Math.max(-90, Math.min(90, Number(p[0]))), Math.max(-180, Math.min(180, Number(p[1])))]) : [],
-  }));
-}
-aprs = cleanAprs(aprs);
-/* ★ A caller's OVERLAY (digiMap.ts DigiMapOverlay — the satellite client's pass): numbers and short labels only. */
-function cleanOverlay(o) {
-  if (!o || typeof o !== 'object') return null;
-  const ll = (p) => (Array.isArray(p) && isFinite(Number(p[0])) && isFinite(Number(p[1])) ? [Math.max(-90, Math.min(90, Number(p[0]))), Math.max(-540, Math.min(540, Number(p[1])))] : null);
-  const lines = Array.isArray(o.lines) ? o.lines.slice(0, 16).map((l) => (Array.isArray(l) ? l.slice(0, 2000).map(ll).filter(Boolean) : [])).filter((l) => l.length >= 2) : [];
-  const circles = Array.isArray(o.circles) ? o.circles.slice(0, 16).filter((c) => c && isFinite(Number(c.lat)) && isFinite(Number(c.lon)) && isFinite(Number(c.km)))
-    .map((c) => ({ lat: Number(c.lat), lon: Number(c.lon), km: Math.max(0, Math.min(20000, Number(c.km))) })) : [];
-  const points = Array.isArray(o.points) ? o.points.slice(0, 500).filter((p) => p && isFinite(Number(p.lat)) && isFinite(Number(p.lon)))
-    .map((p) => ({ lat: Number(p.lat), lon: Number(p.lon), label: okStr(p.label, /[<>&"'\`]/g, 32) })) : [];
-  if (!lines.length && !circles.length && !points.length) return null;
-  return { label: okStr(o.label, /[<>&"'\`]/g, 24) || 'OVERLAY', lines: lines, circles: circles, points: points,
-           colour: /^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(String(o.colour || '')) ? String(o.colour) : '#88CCEE' };
-}
-overlay = cleanOverlay(overlay);
-
-/* ★★ THE STORE, POLLED WHILE THIS WINDOW IS OPEN: the whole window on opening and on a window change, then every 15 s
- *  only the calls heard since (?since=), merged in — so the map keeps up with background decoding and every listener,
- *  not just this page. An older server (no store) answers 404: no window control, this page's live spots only. */
-let polling = false, pollT = null;
-async function fetchStations(full) {
-  if (!SRV || polling) return;
-  polling = true;
-  try {
-    const q = (SRV.indexOf('?') >= 0 ? '&' : '?') + 'window=' + encodeURIComponent(fwin()) + (!full && srvNow ? '&since=' + (srvNow - 30) : '');
-    const r = await fetch(SRV + q, { cache: 'no-store' });
-    if (!r.ok) { if (full) { srvOk = false; stored = new Map(); } return; }
-    const j = await r.json();
-    if (!j || j.off) { srvOk = false; stored = new Map(); return; }
-    srvOk = true;
-    if (full) stored = new Map();
-    for (const s of cleanStations(j.stations)) stored.set(s.callsign, s);
-    srvNow = okNum(j.now) || Math.round(Date.now() / 1000);
-    srvSkew = srvNow - Date.now() / 1000;   // ★ beta96 the store's clock onto ours (THIS SESSION)
-    if (j.decodesToday != null) decodesToday = Math.max(0, Math.round(okNum(j.decodesToday)));
-    notKeptToday = Math.max(0, Math.round(okNum(j.notKeptToday)));
-    falseToday = Math.max(0, Math.round(okNum(j.falseToday)));   // ★ beta92: false decodes the server set aside (DIGI-MAP-FILTER.md)
-    spotsSent = Math.max(0, Math.round(okNum(j.spotsSent)));     // ★ beta92: reports sent to PSK Reporter over the window
-    if (full) { srvTotal = Math.max(0, Math.round(okNum(j.total))); srvTrunc = okNum(j.truncated) > 0; }
-    // ★ beta92 the radios the window holds (every answer carries them for the whole window); a pick gone → all
-    radios = cleanRadios(j.radios);
-    if (radioPick && !(radios && radios.some((r) => r.id === radioPick))) radioPick = '';
-    // ★ a live poll: the ones that aged out of a sliding window go
-    const w = sess ? 0 : winSec();
-    if (w) for (const [k, s] of stored) if (s.timestamp < (srvNow - w) * 1000) stored.delete(k);
-  } catch (e) { /* a dropped poll: the next one catches up */ }
-  finally { polling = false; mergeSpots(); paintChrome(); render(); }
-}
-function schedulePoll() {
-  clearTimeout(pollT);
-  pollT = setTimeout(() => { if (document.visibilityState === 'visible') fetchStations(false).then(schedulePoll); else schedulePoll(); }, 15000);
-}
-/* ★★★ b97 THE CHROME IS THE MAP CARD SYSTEM (window.VibeMapChrome — mapChrome.ts, docs/v12/MAP-CONTROL-CARDS.md):
- *   LAYERS        SPOTS · APRS · MESH · BEACONS (and a caller's overlay), each with its count; LIVE on what this radio decodes
- *   MAP CONTROLS  TIME (1 H … ALL, THIS SESSION), then ours: SOURCES (other radios), RADIO, BAND, MODE, the clock; AUTO / FIT;
- *                 the KEY
- *   LIST          the stations, in tabs (SPOTS · APRS · MESH · BEACONS), latest or nearest first
- *   STATS         the summary, each mode's newest and furthest, the furthest per band, range and bearing, countries, totals
- *   RATE          stations a minute THIS radio decodes, by mode; the others (background decoding, other radios) in its card
- *  A layer key only for a layer that has something (or that the map was opened on — never a dead key); the time window only
- *  where this server keeps stations. ✕ closes this window. No TUNE, no CHAT, no waterfall: nothing here moves the radio. */
-let MC = null;
-function paintChrome() {
-  if (!MC) return;
-  let have = [];
-  const n = amCounts();
-  if (n.spots || srvOk || liveLayer === 'spots' || openedOn === 'spots') have.push(['spots', 'SPOTS']);
-  if (n.aprs || liveLayer === 'aprs' || openedOn === 'aprs') have.push(['aprs', 'APRS']);
-  if (n.mesh || liveLayer === 'mesh' || openedOn === 'mesh') have.push(['mesh', 'MESH']);
-  if (n.beacons || liveLayer === 'beacons' || openedOn === 'beacons') have.push(['beacons', 'BEACONS']);
-  have = have.filter((h) => h[0] === liveLayer).concat(have.filter((h) => h[0] !== liveLayer));
-  if (overlay) have.push(['overlay', overlay.label]);
-  const WORDS = { spots: 'Digital spots: stations heard with a locator (FT8, FT4, WSPR, JS8 …)', aprs: 'APRS stations with a position', mesh: 'MeshCore and Meshtastic nodes', beacons: 'NCDXF beacons heard' };
-  // ★★★ beta96 SHOW (Stuart 11-26): this viewer's own filter — nothing here tunes the radio (a spot is a station heard)
-  // ★ one layer alone (the spots) draws no LAYERS chip — never a dead key (AGENTS.md)
-  const many = have.length >= 2 || !!(have[0] && have[0][0] !== 'spots');
-  if (many !== paintChrome.many) { paintChrome.many = many; MC.chips({ layers: many }); }
-  MC.layers(many ? have.map((h) => ({ id: h[0], label: h[1], words: WORDS[h[0]] || h[1], live: h[0] === liveLayer,
-    n: h[0] === 'overlay' ? undefined : (n[h[0]] || 0), colour: h[0] === 'overlay' ? overlay.colour : AM_DOT[h[0]], glyph: h[0] === 'beacons' ? 'beacon' : 'dot' })) : [],
-    Object.fromEntries(have.map((h) => [h[0], !!show[h[0]]])), (id, on) => { show[id] = on; paintChrome(); render(); });
-  // ★ TIME (MAP CONTROLS): the store's windows, and THIS SESSION on a map over a radio (beta96) — every layer follows it
-  const wOn = srvOk || aprs.length || mesh.length || beacons.length;
-  MC.ranges(wOn ? WINDOWS.map((w) => ({ id: w.id, label: w.label, words: w.words })).concat(ON_RADIO ? [{ id: 'session', label: 'THIS SESSION', words: SESSION_WORDS }] : []) : [],
-    sess ? 'session' : win, pickWindow, 'Show what was heard in…');
-  ctlSync();
-}
-function pickWindow(id) {
-  if (id === 'session') { if (sess) return; sess = true; mergeSpots(); paintChrome(); render(); fetchStations(true); return; }
-  if (id === win && !sess) return;
-  sess = false;
-  win = id;
-  try { if (window.opener) window.opener.postMessage({ type: 'vibesdr-digimap-window', window: win }, OPENER_ORIGIN); } catch (e) { /* the opener went */ }
-  paintChrome();
-  render();   // ★ beta96 APRS, MESH and BEACONS follow at once (they are this page's); the spots when the store answers
-  fetchStations(true);
-}
-/** Our section of MAP CONTROLS: SOURCES (other radios on this server), RADIO, BAND, MODE (the spots' own filters), the clock. */
-let ctlSig = '';
-function ctlSync() {
-  const host = MC.controls();
-  const offered = othersOffered();
-  const rOn = srvOk && show.spots && !!radios && !(offered && !others);
-  const sig = JSON.stringify([offered, others, rOn && radios, radioPick, FACETS.bands.map((x) => x[0]), FACETS.modes.map((x) => x[0]), Array.from(bandOff), Array.from(modeOff), sess]);
-  if (sig !== ctlSig) {
-    ctlSig = sig;
-    const chip = (attr, id, label, on, title) => '<button type="button" class="btn chip" ' + attr + '="' + esc(id) + '" aria-pressed="' + (on ? 'true' : 'false') + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + esc(label) + '<span class="n"></span></button>';
-    const notes = [];
-    if (offered && !others) notes.push('Only this radio’s own decodes');
-    if (sess) notes.push('Only what was first heard since ' + new Date(t0 * 1000).toISOString().slice(11, 16) + ' UTC (this session)');
-    host.innerHTML = (offered ? '<div class="sh">SOURCES</div><div class="amSel" data-navrow>' + chip('data-others', '1', OTHERS_LABEL, others, OTHERS_WORDS) + '</div>' : '')
-      + (rOn ? '<div class="sh" style="margin-top:8px">RADIO</div><div class="amSel" data-navrow role="group" aria-label="Radio">' + chip('data-radio', '', 'ALL RADIOS', !radioPick, 'Every radio on this server')
-        + radios.map((r) => chip('data-radio', r.id, r.name + (r.n != null ? ' · ' + r.n : ''), r.id === radioPick, 'Only the stations ' + r.name + ' heard')).join('') + '</div>' : '')
-      + (FACETS.bands.length > 1 || bandOff.size ? '<div class="sh" style="margin-top:8px">BAND</div><div class="amSel" data-navrow role="group" aria-label="Bands">'
-        + FACETS.bands.map((x) => chip('data-band', x[0], x[0], !bandOff.has(x[0]), x[1] + ' station' + (x[1] === 1 ? '' : 's') + ' on ' + x[0])).join('') + '</div>' : '')
-      + (FACETS.modes.length > 1 || modeOff.size ? '<div class="sh" style="margin-top:8px">MODE</div><div class="amSel" data-navrow role="group" aria-label="Modes">'
-        + FACETS.modes.map((x) => chip('data-mode', x[0], x[0], !modeOff.has(x[0]), x[1] + ' station' + (x[1] === 1 ? '' : 's') + ' in ' + x[0])).join('') + '</div>' : '')
-      + '<div class="amNote">' + esc(notes.join(' · ')) + '</div><div class="amClock" id="amClock"></div>';
-    tick();
-  }
-  const bn = new Map(FACETS.bands), mn = new Map(FACETS.modes);
-  for (const b of host.querySelectorAll('[data-band] .n')) { const v = String(bn.get(b.parentElement.dataset.band) || 0); if (b.textContent !== v) b.textContent = v; }
-  for (const b of host.querySelectorAll('[data-mode] .n')) { const v = String(mn.get(b.parentElement.dataset.mode) || 0); if (b.textContent !== v) b.textContent = v; }
-}
-function ctlWire() {
-  MC.controls().addEventListener('click', (e) => {
-    const t = e.target.closest('button'); if (!t) return;
-    if (t.dataset.others) {
-      others = !others;
-      try { if (others) localStorage.removeItem(OTHERS_KEY); else localStorage.setItem(OTHERS_KEY, '0'); } catch (e2) { /* private window */ }
-      if (!others) radioPick = '';
-    } else if (t.dataset.radio !== undefined) { if ((t.dataset.radio || '') === radioPick) return; radioPick = t.dataset.radio || ''; }
-    else if (t.dataset.band !== undefined) { const b = t.dataset.band; if (bandOff.has(b)) bandOff.delete(b); else bandOff.add(b); filtSave(); refitWanted = true; }
-    else if (t.dataset.mode !== undefined) { const m = t.dataset.mode; if (modeOff.has(m)) modeOff.delete(m); else modeOff.add(m); filtSave(); refitWanted = true; }
-    else return;
-    mergeSpots(); paintChrome(); render();
-  });
-}
-/* ── THE LIST: a tab per layer with something in the window (and the live one); latest or nearest first; 300 rows a tab ── */
-let listSort = 'latest';
-function listSync() {
-  const n = amCounts();
-  const tabs = ['spots', 'aprs', 'mesh', 'beacons'].filter((t) => n[t] > 0 || t === liveLayer || t === openedOn);
-  const tab = tabs.indexOf(tabPick) >= 0 ? tabPick : tabs.indexOf(liveLayer) >= 0 ? liveLayer : tabs.indexOf(openedOn) >= 0 ? openedOn : tabs[0] || 'spots';
-  const LBL = { spots: 'SPOTS', aprs: 'APRS', mesh: 'MESH', beacons: 'BEACONS' };
-  MC.listTabs(tabs.length > 1 ? tabs.map((t) => ({ id: t, label: LBL[t], n: n[t] })) : [], tab, (id) => { tabPick = id; listSync(); });
-  const nowMs = srvNow ? srvNow * 1000 : Date.now();
-  const near = listSort === 'nearest';
-  const by = (a, b, ka, kb) => (near ? ((ka == null ? 1e9 : ka) - (kb == null ? 1e9 : kb)) : 0);
-  const kmOf = (x) => (x.km != null ? x.km : null);
-  let rows = [];
-  if (tab === 'spots') rows = spots.slice().sort((a, b) => by(a, b, kmOf(a), kmOf(b)) || b.timestamp - a.timestamp).slice(0, 300).map((s) => ({ key: s.callsign, colour: s.colour, name: s.callsign,
-      second: [s.mode, s.band, s.country, s.stored ? amSrcWords(s.src) : 'Heard by this page’s decoder'].filter(Boolean).join(' · '), pill: [s.km != null ? s.km + ' km' : '', s.snr != null ? (s.snr > 0 ? '+' : '') + s.snr + ' dB' : ''], age: amAgo((nowMs - s.timestamp) / 1000) }));
-  else if (tab === 'aprs') rows = aprsIn().slice().sort((a, b) => by(a, b, a.km, b.km) || a.age - b.age).slice(0, 300).map((a) => ({ key: a.key, colour: '#88CCEE', name: a.call,
-      second: [a.symName || 'APRS', a.comment].filter(Boolean).join(' · '), pill: [a.km != null ? a.km + ' km' : ''], age: amAgo(a.age) }));
-  // ★★★ beta98-2 every mesh node (was the first 300)
-  else if (tab === 'mesh') rows = meshIn().slice().sort((a, b) => by(a, b, parseFloat(a.dist) || null, parseFloat(b.dist) || null) || a.age - b.age).map((x) => ({ key: x.key, colour: AM_MESH_COL[x.net] || '#67ea94', name: x.name,
-      second: [x.net, x.what, x.live ? 'heard now' : 'remembered'].filter(Boolean).join(' · '), pill: [x.dist || ''], age: amAgo(x.age) }));
-  else rows = beaconsIn().slice().sort((a, b) => a.age - b.age).map((x) => ({ key: x.key, colour: '#d2a8ff', name: x.call, second: x.where + ' · ' + x.bands.join(' '), age: amAgo(x.age) }));
-  const html = rows.map((r) => VibeMapChrome.mapRowHtml(r)).join('') || '<div class="trkRow" style="cursor:default"><span class="id"><small>' + esc(tab === 'mesh' ? 'No mesh node with a position in this window — ISM mode hears MeshCore and Meshtastic.'
-    : tab === 'beacons' ? 'No NCDXF beacon heard in this window — the NCDXF decoder tracks them.' : tab === 'aprs' ? 'No APRS station with a position in this window.' : 'No station with a locator in this window.') + '</small></span></div>';
-  const shownN = (show.spots ? n.spots : 0) + (show.aprs ? n.aprs : 0) + (show.mesh ? n.mesh : 0) + (show.beacons ? n.beacons : 0);
-  MC.list({ items: [], rowsHtml: html, count: rows.length, status: shownN + ' station' + (shownN === 1 ? '' : 's') + ' on the map' + (unplaced ? ' · ' + unplaced + ' heard without a locator' : '')
-    + (srvOk ? ' · ' + ((WINDOWS.find((w) => w.id === win) || { words: '' }).words) : ''), rx: me });
-  MC.listSort(tab === 'beacons' ? null : listSort, (s2) => { listSort = s2; listSync(); }, 'stations');
-}
-function rowPick(key) { focusKey = key || ''; MC.fitPause(); focusOnce(); }
-/* ── STATS (digiMapStats.ts digiStats — the app's same numbers), as the card system's tabs of rows ── */
-function statsSync(st, aw, ak) {
-  const km = (v) => Math.round(v).toLocaleString('en-GB') + ' km';
-  const who = (x) => [x.grid, x.country, x.band, x.mode].filter(Boolean).join(' · ');
-  const row = (label, value, name, key, x) => ({ key: key || '', label, value: String(value), name: name || '', lat: x && x.lat, lon: x && x.lon });
-  const secs = [];
-  const sum = [];
-  if (st.latest) sum.push(row('LATEST', st.latest.call, who(st.latest), st.latest.call, st.latest));
-  if (st.farthest) sum.push(row('FURTHEST', km(st.farthest.km), st.farthest.call + ' · ' + who(st.farthest), st.farthest.call, st.farthest));
-  if (st.closest) sum.push(row('CLOSEST', km(st.closest.km), st.closest.call + ' · ' + who(st.closest), st.closest.call, st.closest));
-  if (st.rarest) sum.push(row('RAREST', st.rarest[0], st.rarest[1] + ' station' + (st.rarest[1] === 1 ? '' : 's')));
-  sum.push(row('ON THE MAP', st.n, 'transmitters with a locator · ' + st.nCountries + ' countries · ' + st.nBands + ' bands'));
-  if (spotsSent > 0) sum.push(row('SENT', spotsSent.toLocaleString('en-GB'), 'spots to PSK Reporter' + (radioPick ? ' (every radio on this server)' : '')));
-  if (unplaced) sum.push(row('NO LOCATOR', unplaced, 'heard, not drawn: nothing to place them by'));
-  if (srvOk && decodesToday >= 0) sum.push(row('TODAY', decodesToday.toLocaleString('en-GB'), 'decodes (UTC)'));
-  if (srvOk && falseToday > 0) sum.push(row('FALSE', falseToday, 'decodes set aside today: no country holds the call'));
-  if (srvOk && notKeptToday > 0) sum.push(row('NOT KEPT', notKeptToday, 'today: the day’s list was full'));
-  if (srvOk && srvTrunc && srvTotal > stored.size) sum.push(row('DRAWN', stored.size + ' / ' + srvTotal, 'the newest in this window'));
-  secs.push({ mode: 'SUMMARY', rows: sum });
-  // ★ each MODE its newest and its furthest (Stuart's spec: "furthest spot per band/mode, newest")
-  const fams = Array.from(new Set(spots.map((s) => s.fam || s.mode))).sort((a, b) => (st.modeN[b] || 0) - (st.modeN[a] || 0));
-  for (const f of fams.slice(0, 8)) {
-    const its = spots.filter((s) => (s.fam || s.mode) === f);
-    const nw = its.reduce((a, b) => (b.timestamp > a.timestamp ? b : a));
-    const far = its.filter((s) => s.km != null).reduce((a, b) => (!a || b.km > a.km ? b : a), null);
-    secs.push({ mode: f, rows: [row('NEWEST', nw.callsign, who(nw), nw.callsign, nw), far ? row('FURTHEST', km(far.km), far.callsign + ' · ' + who(far), far.callsign, far) : null,
-      row('STATIONS', its.length, '')].filter(Boolean) });
-  }
-  const bands = Array.from(new Set(spots.map((s) => s.band).filter(Boolean)));
-  const fb = bands.map((b) => spots.filter((s) => s.band === b && s.km != null).reduce((a, x) => (!a || x.km > a.km ? x : a), null)).filter(Boolean).sort((a, b) => b.km - a.km);
-  if (fb.length) secs.push({ mode: 'BANDS', rows: fb.map((s) => row(s.band, km(s.km), s.callsign + ' · ' + [s.mode, s.country].filter(Boolean).join(' · '), s.callsign, s)) });
-  const rg = (st.dist || []).map((d) => row(d.lo + '–' + d.hi + ' km', d.n + ' (' + d.pct + '%)', '')).concat((st.bearing || []).map((b) => row('BEARING ' + b.d, b.n + ' (' + b.pct + '%)', '')));
-  if (rg.length) secs.push({ mode: 'RANGE', rows: rg });
-  if (st.countries.length) secs.push({ mode: 'COUNTRIES', rows: st.countries.slice(0, 12).map((c) => row(c[0], c[1], '')) });
-  if (show.aprs && aw.length) secs.push({ mode: 'APRS', rows: [row('STATIONS', aw.length, ''), aw[0] ? row('NEWEST', aw[0].call, aw[0].symName || '', aw[0].key, aw[0]) : null,
-    ak.length ? row('FURTHEST', km(ak[0].km), ak[0].call, ak[0].key, ak[0]) : null].filter(Boolean) });
-  MC.stats(secs.filter((x) => x.rows.length), (key) => { if (key) rowPick(key); });
-}
-/* ── RATE: what THIS radio decodes a minute (this page's own live spots, the last 5 min), by mode; the others — background
- *  decoding and the server's other radios (the store's stations last heard in the last 5 min) — in its card. Nothing live:
- *  no chip. ── */
-/* ★★★ b98 each source in its own unit — mapCards.ts rateUnit, said again here (this window's own page text): 1 a second or
- *  more a second, under that a minute, "0/min" only for nothing, "<1/min" for a trickle */
-function rateU(ps) {
-  var n = isFinite(ps) && ps > 0 ? ps : 0;
-  if (n >= 1) return (n >= 100 ? Math.round(n).toLocaleString('en-GB') : n.toFixed(n < 10 ? 1 : 0)) + '/s';
-  var m = n * 60;
-  return m === 0 ? '0/min' : m < 0.5 ? '<1/min' : Math.round(m) + '/min';
-}
-function rateSync() {
-  const nowMs = Date.now(), W = 300000;
-  const mine = new Map();
-  for (const s of live) if (s.timestamp && nowMs - s.timestamp <= W) { const f = s.fam || s.mode || '?'; mine.set(f, (mine.get(f) || 0) + 1); }
-  // ★★★ b98 in its own unit (rateUnit: a minute under 1 a second) — c spots in the last 300 s
-  const rows = Array.from(mine).sort((a, b) => b[1] - a[1]).map(([f, c]) => ({ name: f, rate: rateU(c / 300), live: true, mine: true, words: f + ': stations this radio decoded a ' + (c / 300 >= 1 ? 'second' : 'minute') + ' (the last 5 minutes)' }));
-  const nowS = srvNow || nowMs / 1000, oth = new Map();
-  const liveCalls = new Set(live.map((s) => s.callsign));
-  for (const s of stored.values()) {
-    if (!s.timestamp || nowS * 1000 - s.timestamp > W || liveCalls.has(s.callsign)) continue;
-    const ids = s.radios && s.radios.length ? s.radios.filter((r) => r !== MINE) : [];
-    const name = ids.length ? ((radios || []).find((r) => r.id === ids[0]) || { name: ids[0] }).name : (s.src & 1 ? 'Background decoding' : 'This server');
-    oth.set(name, (oth.get(name) || 0) + 1);
-  }
-  for (const [name, c] of Array.from(oth).sort((a, b) => b[1] - a[1])) rows.push({ name, rate: rateU(c / 300), live: true, words: name + ': stations heard a ' + (c / 300 >= 1 ? 'second' : 'minute') + ' (the last 5 minutes)' });
-  MC.rate(rows);
-}
-/** ★ the card system, once: the map is made in its holder (makeMap) when it shows. */
-function mountChrome() {
-  MC = VibeMapChrome.mountMapChrome({
-    title: 'AMATEUR MAP', exitLabel: 'Close the map', listTitle: 'STATIONS', profile: 'spots',
-    onExit: () => { window.close(); },
-    // the stations are drawn by this page's own layers (and their popups) — the chrome draws none
-    icon: () => ({ html: '', w: 0, h: 0 }), label: () => '', card: () => '',
-    hostMap: makeMap,
-  });
-  MC.chips({ layers: false, stats: true });
-  MC.onRow(rowPick);
-  ctlWire();
-  MC.show(me);
-}
-/* ★★★ preferCanvas IS AN AUDIO FIX, WHICH IS NOT WHERE ANYONE WOULD LOOK FOR ONE. This map is a
- *     SAME-ORIGIN window.open, so it shares its main thread with the page that is playing the
- *     radio — the audio WebSocket is received and Opus is decoded on that same event loop. Leaflet
- *     defaults circleMarker to SVG, one DOM node per spot, every one of them repositioned on every
- *     pan frame; on a busy band that is hundreds of nodes churning while the audio ring drains.
- *     The playout worklet has its own thread and keeps pulling, so what the listener hears is not
- *     the map stuttering, it is the AUDIO cutting in and out while they drag (Stuart, 2026-08-26,
- *     zooming in on an odd spot location).
- *  ★★ Canvas draws every spot into ONE element instead, which is the same picture for a fraction
- *     of the main-thread work. It does not make the window stop sharing the thread — that would
- *     mean moving audio receive and decode into a Worker — it makes the work small enough to fit
- *     between frames.
- *  ★ updateWhenZooming:false for the same reason and not for the tiles' sake: it stops Leaflet
- *    issuing tile work mid-animation that it is only going to throw away. */
-/* ★ THE LEAFLET FALLBACK'S RENDERER, evaluated once into this page. A script element with
- *  textContent runs synchronously on append, so VibeMap exists by the time attach() is called.
- *  ★★ This used to be the OPENER's TypeScript pasted into this page's template — a type annotation
- *     and the opener's VIBEMAP_JS identifier, neither of which exists here — so the whole script
- *     was a SyntaxError and the page drew NOTHING: no map, no stats, no legend (found 2026-09-28).
- *     Plain JavaScript now, and the source arrives as data (VIBEMAP_SRC above). */
-function ensureVibeMap() {
-  if (window.VibeMap) return;
-  const el = document.createElement('script');
-  el.textContent = VIBEMAP_SRC;
-  document.head.appendChild(el);
-}
-/* ★★★ NO {s} SUBDOMAIN SHARDING. (✗ NO BACKTICKS IN THIS COMMENT: it lives inside a template
- *  literal, and a backtick here CLOSES the string and breaks the build — which it did, silently,
- *  until a type-check hours later. Same trap as MapOverlay.tsx the same morning.) a/b/c.tile.openstreetmap.org is DEPRECATED — the OSM
- *  Foundation asks clients to stop using it, and under HTTP/2 it is actively harmful: three
- *  hostnames means three TLS handshakes and three connection pools for one server that would
- *  have multiplexed the lot down one. We were using it in the web client, the admin page AND
- *  the app.
- *  ★★ WE WERE BLOCKED FOR THIS (2026-09-26). Stuart's PC showed the blocked-tile image while
- *  his Mac still drew the map — same house, same public IP, because the Mac was serving cached
- *  tiles and the PC was asking for fresh ones. A free service we had been hammering.
- *  ★ Attribution is a LICENCE CONDITION, not decoration (ODbL) — it stays whatever we host. */
-/* ★★★ OUR OWN VECTOR BASEMAP — NO TILES, NO THIRD PARTY, AND IT WORKS OFFLINE. The note above
- *  records why this had to change: we were BLOCKED by openstreetmap.org for hammering a free
- *  service from three clients at once. The data is served by this very server at /mapdata/v1/, so
- *  a LAN listener with no internet still gets a map.
- *  ★★ The 'spots' PROFILE: cities and towns and the locator grid, no airports, ports, rail or
- *     roads — for a digital-modes map the question is WHERE SOMEBODY IS (Stuart, 2026-09-27:
- *     "amateur radio spots too ... countries cities and small towns").
- *  ★ ONE renderer for three hosts. The directory loads it as a file, the app injects it into a
- *    WebView, and this page carries it as a string because it is one compiled bundle with no file
- *    server of its own — all three from web/mapkit/vibemap.js via gen-vibemap-source.mjs. */
-
-// ★ Filled by boot below: the GPU adapter's L, or Leaflet's. Everything that draws waits for it.
-let L = null, map = null, spotLayer = null, aprsLayer = null, overlayLayer = null, vm = null, meshLayer = null, beaconLayer = null;
-
-/* ★★★ THE GPU MAP FIRST — every file from the server that opened this window (GL.base). The
- *     adapter (vibemapgl-compat.js) answers the same L.map / circleMarker / circle / layerGroup
- *     calls, so the spots, the receiver and the range rings below are drawn by one piece of code
- *     whichever map is underneath. The spots are GPU circles; the greyline is on (Stuart wants it on
- *     digital spots too — HF propagates differently either side of it). */
-function bootGPU(holder) {
-  if (!GL || !window.VibeMapGL || !window.VibeMapGLCompat) return false;
-  try {
-    const load = (path, kind) => fetch(path).then((r) => {
-      if (!r.ok) { console.error('GPU map: ' + path + ' answered HTTP ' + r.status); return null; }
-      return kind === 'text' ? r.text() : r.arrayBuffer();
-    }).catch((e) => { console.error('GPU map: ' + path + ' could not be fetched', e); return null; });
-    // ★ Created AT the view it opens on (MapLibre zooms are one below Leaflet's).
-    vm = VibeMapGL.createNow(holder, {
-      style: GL.style, load, base: GL.base, rangeBase: GL.base, detail: GL.detail, profile: 'spots', scale: false,   // ★ b97 the SCALE chip draws ours
-      center: me ? [me.lon, me.lat] : [5, 25], zoom: (me ? 4 : 3) - 1,
-    });
-    if (!vm) return false;                         // no WebGL 2 after all
-    L = VibeMapGLCompat.install(vm);
-    vm.ready.catch((e) => console.error('GPU map: the style did not load', e));
-    vm.setNight(true);
-    L.control.zoom({ position: 'topleft' }).addTo();
-    return true;
-  } catch (e) {
-    console.error('GPU map unavailable — using the Leaflet map', e);
-    try { if (vm) vm.destroy(); } catch (e2) { console.error('GPU map: tidy-up failed', e2); }
-    vm = null; L = null;
-    return false;
-  }
-}
-
-/* The Leaflet map — Leaflet from the receiver's own /vs/ (SRI-checked), our vector basemap from /mapdata/v1/. */
-function bootLeaflet(holder, done) {
-  if (!LEAFLET) {
-    MC.view.note('The map could not be loaded — the list and the statistics still update.');
-    done(null);
-    return;
-  }
-  const css = document.createElement('link');
-  css.rel = 'stylesheet'; css.crossOrigin = 'anonymous'; css.href = LEAFLET.css; css.integrity = LEAFLET.cssSri;
-  document.head.appendChild(css);
-  const js = document.createElement('script');
-  js.crossOrigin = 'anonymous'; js.src = LEAFLET.js; js.integrity = LEAFLET.jsSri;
-  js.onload = () => {
-    L = window.L;
-    ensureVibeMap();
-    setupMap(holder);
-    window.VibeMap.attach(map, { dataBase: GL_DATA_BASE, profile: 'spots', scale: false });
-    done(hostOf());
-    render();
-  };
-  js.onerror = () => {
-    console.error('Spots map: Leaflet could not be loaded from this server, and the GPU map is not available here');
-    MC.view.note('The map could not be loaded — the list and the statistics still update.');
-    done(null);
-  };
-  document.head.appendChild(js);
-}
-
-var RX_HOUSE = '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22"><polygon points="11,1 21,10 17,10 17,21 13,21 13,15 9,15 9,21 5,21 5,10 1,10" fill="rgba(255,200,60,0.85)" stroke="rgba(0,0,0,0.5)" stroke-width="1"/></svg>';
-function setupMap(holder) {
-  map = L.map(holder, { worldCopyJump: true, preferCanvas: true });
-  if (!vm) map.setView(me ? [me.lat, me.lon] : [25, 5], me ? 4 : 3);
-  spotLayer = L.layerGroup().addTo(map);
-  // ★ beta90 the other layers, each its own group so a toggle or a redraw touches only it
-  overlayLayer = L.layerGroup().addTo(map);
-  aprsLayer = L.layerGroup().addTo(map);
-  meshLayer = L.layerGroup().addTo(map);      // ★ beta96 stage 7
-  amRouteBind();                              // ★★ beta96 a click on the empty map clears a mesh route
-  beaconLayer = L.layerGroup().addTo(map);
-  map.on('zoomend', aprsLabels); aprsLabels();
-  if (me) {
-    // ★ The receiver is the app's little house (Stuart, 2026-09-28), not a red dot — the same icon on
-    //   every map, anchored at its doorstep.
-    L.marker([me.lat, me.lon], { zIndexOffset: 1000, icon: L.divIcon({ html: RX_HOUSE, className: '',
-      iconSize: [22, 22], iconAnchor: [11, 22], popupAnchor: [0, -20] }) }).addTo(map)
-      .bindPopup('<div class="pop"><b>RX</b><br>Receiver</div>');
-    for (const km of [1000, 2500, 5000]) {
-      L.circle([me.lat, me.lon], { radius: km * 1000, color: 'rgba(255,160,0,0.30)',
-        weight: 1, fill: false, dashArray: '4 6' }).addTo(map);
-    }
-  }
-}
-function radius(snr) {
-  const s = Math.max(-24, Math.min(12, snr));
-  return 4 + ((s + 24) / 36) * 9;
-}
-// Spot markers live in their own layer so a redraw can replace them without touching the
-// receiver marker, the range rings or the tile layer.
-function drawMarkers() {
-  if (!spotLayer) return;                        // the map is still loading; render() runs again then
-  spotLayer.clearLayers();
-  drawAprs();
-  drawOverlay();
-  if (meshLayer) { if (show.mesh) amDrawMesh(meshLayer, mesh, win, liveLayer === 'mesh'); else meshLayer.clearLayers(); }
-  if (beaconLayer) { if (show.beacons) amDrawBeacons(beaconLayer, beacons, win, liveLayer === 'beacons', me); else beaconLayer.clearLayers(); }
-  if (!show.spots) return;
-  for (const s of spots) {
-    // ★★ V12: the MODE's colour, a dark rim, and (on the GPU map) the mode's LETTER inside — colour is never the only cue.
-    L.circleMarker([s.plat, s.plon], {
-      radius: Math.max(6.5, radius(s.snr)), color: RIM, weight: 1.2,
-      fillColor: s.colour, fillOpacity: 0.9, label: s.letter, labelColor: s.ink,
-    }).addTo(spotLayer).bindPopup(
-      '<div class="pop"><b>' + esc(s.callsign) + '</b><br>' +
-      (s.country ? esc(s.country) + '<br>' : '') + esc(s.grid) +
-      (s.km != null ? ' · ' + esc(s.km) + ' km' : '') + '<br>' +
-      esc(s.mode) + ' · ' + esc(s.band) + ' · ' + (s.snr > 0 ? '+' : '') + esc(s.snr) + ' dB<br>' +
-      esc((s.frequency / 1e6).toFixed(3)) + ' MHz<br>' + esc(fmtSpotTime(s.timestamp)) + ' UTC' +
-      // ★ beta90 a stored station: how often, which modes and bands, since when (the window's)
-      (s.stored && s.count ? '<br>Heard ' + esc(s.count) + '×' + (s.modes && s.modes.length > 1 ? ' · ' + esc(s.modes.join(' ')) : '') +
-        (s.bands && s.bands.length > 1 ? ' · ' + esc(s.bands.join(' ')) : '') +
-        (s.first ? '<br>First ' + esc(new Date(s.first).toISOString().slice(0, 16).replace('T', ' ')) + ' UTC' : '') : '') +
-      (heardBy(s) ? '<br>' + esc(heardBy(s)) : '') + '</div>');   // ★ beta92 more than one radio heard it
-  }
-  // ★★ THE LETTER ON THE LEAFLET FALLBACK (no WebGL 2): its canvas circles cannot carry text, so the newest 200 markers get
-  //    a small non-interactive letter above them — a mode is never told by colour alone. Capped, because each is a DOM
-  //    node and this window shares the radio's main thread (the preferCanvas note above): past 200 the legend and the
-  //    colours carry it, as the GPU map's letter layer does for any number.
-  if (!vm) {
-    const recent = spots.slice().sort((a, b) => b.timestamp - a.timestamp).slice(0, 200);
-    for (const s of recent) {
-      if (!s.letter) continue;
-      L.marker([s.plat, s.plon], { interactive: false, keyboard: false, icon: L.divIcon({ className: 'mkl', iconSize: [12, 12],
-        html: '<b style="color:' + okColour(s.ink) + '">' + esc(s.letter) + '</b>' }) }).addTo(spotLayer);
-    }
-  }
-}
-/* ★★ beta90 APRS: each station its symbol (our own SVG) — or a cyan "A" where it has none — its track, and its card. */
-function aprsCard(a) {
-  const ago = a.age < 90 ? Math.round(a.age) + ' s ago' : a.age < 5400 ? Math.round(a.age / 60) + ' min ago' : Math.round(a.age / 3600) + ' h ago';
-  return '<div class="pop"><b>' + esc(a.call) + '</b>' + (a.symName ? ' · ' + esc(a.symName) : '') + '<br>' +
-    (a.wx ? 'Weather: ' + esc(a.wx) + '<br>' : '') +
-    (a.comment ? esc(a.comment) + '<br>' : '') + (a.status ? esc(a.status) + '<br>' : '') +
-    (a.speed != null ? esc(Math.round(a.speed)) + ' km/h' + (a.course != null ? ' · ' + esc(Math.round(a.course)) + '°' : '') + '<br>' : '') +
-    (a.alt != null ? esc(Math.round(a.alt)) + ' m<br>' : '') +
-    (a.km != null ? esc(a.km) + ' km · ' : '') + 'APRS · heard ' + esc(ago) + '</div>';
-}
-function drawAprs() {
-  if (!aprsLayer) return;
-  aprsLayer.clearLayers();
-  if (!show.aprs) return;
-  for (const a of aprsIn()) {
-    if (a.trail && a.trail.length >= 2) L.polyline(a.trail, { color: '#88CCEE', weight: 1.5, opacity: 0.7 }).addTo(aprsLayer);
-    // ★★ beta92 the symbol at 28 px (src/utils/aprsSymbols.ts), its callsign under it from zoom 8 (aprsLabels)
-    const m = a.svg
-      ? L.marker([a.lat, a.lon], { icon: L.divIcon({ html: '<div class="apk">' + a.svg + '<span class="apl">' + esc(a.call) + '</span></div>',
-          className: 'aprsMk', iconSize: [28, 28], iconAnchor: [14, 14], popupAnchor: [0, -13] }) })
-      : L.circleMarker([a.lat, a.lon], { radius: 9, color: RIM, weight: 1.5, fillColor: '#88CCEE', fillOpacity: 0.95, label: 'A', labelColor: '#000000' });
-    m.addTo(aprsLayer).bindPopup(aprsCard(a));
-  }
-}
-/* ★ A caller's overlay (the satellite client's pass): its track, footprint and points. */
-function drawOverlay() {
-  if (!overlayLayer) return;
-  overlayLayer.clearLayers();
-  if (!overlay || !show.overlay) return;
-  const c = overlay.colour;
-  for (const l of overlay.lines) L.polyline(l, { color: c, weight: 2, opacity: 0.85 }).addTo(overlayLayer);
-  for (const k of overlay.circles) L.circle([k.lat, k.lon], { radius: k.km * 1000, color: c, weight: 1.5, fill: true, fillColor: c, fillOpacity: 0.08 }).addTo(overlayLayer);
-  for (const p of overlay.points) L.circleMarker([p.lat, p.lon], { radius: 6, color: RIM, weight: 1.2, fillColor: c, fillOpacity: 0.95 })
-    .addTo(overlayLayer).bindPopup('<div class="pop"><b>' + esc(p.label) + '</b></div>');
-}
-function aprsLabels() { try { document.body.classList.toggle('aprsLb', map.getZoom() >= 8); } catch (e) { /* no map yet */ } }
-/* ★★ beta92 THE FIT KEY (Stuart 11-23: "spots map could do with the auto fit button too") — the app's same code
- *  (src/utils/digiMapShared.ts DIGI_FIT_JS): every station the layers, the window and the radio filter SHOW, padded,
- *  never past zoom DIGI_FIT_MAX_ZOOM. Spots are already the filtered list (mergeSpots); APRS while its layer is on. */
-${DIGI_FIT_JS}
-/* ★★★ beta92 …and AUTO, as the ADS-B map's (src/utils/mapAutoFit.ts, the app's same code): it glides to every station
- *  shown AND the receiver (Stuart 11-23: "include the receiver"), keeps doing so as stations come and go, and pauses when
- *  the map is moved by hand. ★★★ b97 it is the CARD SYSTEM's now (MAP CONTROLS: AUTO and FIT) — the same auto fit, attached
- *  by mountMapChrome to this window's map (hostMap) with these points; never past DIGI_FIT_MAX_ZOOM. */
-let refitWanted = false;
-function digiFitPoints() {
-  return digiShownPoints(show.spots ? spots : [], () => true, aprsIn(), show.aprs)
-    .concat(show.mesh ? meshIn().map((x) => [x.lat, x.lon]) : []).concat(show.beacons ? beaconsIn().map((x) => [x.lat, x.lon]) : []);
-}
-/** The map, made in the card system's holder: the GPU map, else Leaflet. What the chrome needs of it (hostMap's MapHost). */
-function hostOf() {
-  const scaleMap = vm ? { getCenter: () => vm.map.getCenter(), getZoom: () => vm.map.getZoom() + 1,
-    on: (evs, f) => { for (const e of String(evs).split(' ')) if (e) vm.map.on(e === 'zoomend' ? 'zoom' : e === 'moveend' ? 'move' : e, f); } } : map;
-  return { map: scaleMap, fitMap: map, gl: vm, points: digiFitPoints, receiver: () => me, maxZoom: ${DIGI_FIT_MAX_ZOOM}, what: 'station shown',
-           destroy: () => { try { if (vm) vm.destroy(); else if (map) map.remove(); } catch (e) { /* tidy */ } } };
-}
-function makeMap(holder) {
-  if (bootGPU(holder)) { setupMap(holder); setTimeout(render, 0); return hostOf(); }
-  return new Promise((done) => bootLeaflet(holder, done));
-}
-/* ★ OPENED ON SOMETHING (an APRS station row, a call): centred on it, once it is there. */
-let focusKey = FOCUS0;
-function focusOnce() {
-  if (!focusKey || !map) return;
-  const a = aprs.find((x) => x.key === focusKey || x.call === focusKey)
-    || mesh.find((x) => x.key === focusKey || x.name === focusKey) || beacons.find((x) => x.key === focusKey || x.call === focusKey);
-  const s = a ? null : spots.find((x) => x.callsign === focusKey);
-  const p = a || s;
-  if (!p) return;
-  focusKey = '';
-  fitted = true;
-  MC.fitPause();   // ★ a station chosen is where the person wants the map (ADS-B's focus) — FIT brings AUTO back
-  map.setView(s ? [s.plat, s.plon] : [p.lat, p.lon], 9);   // ★ a station: where its marker is drawn
-}
-// ★★★ beta92 NO LONGER "FIT ONCE": re-fitting on every update used to yank the map from under the user every FT8 cycle,
-//     so it fitted once. The shared AUTO FIT (digiFitMake) keeps the map framed WITHOUT that: its hysteresis moves only
-//     when a station leaves the view (out) or the view has been too wide for 4 s (in), with a 2.2 s glide — and any
-//     move by hand pauses it until FIT. (fitted only gates the focus now.)
-let fitted = false;
-function fitOnce() {
-  focusOnce();
-  // ★ the auto fit does the framing (its first view, then its glides); a layer opened again = FIT
-  if (refitWanted) { refitWanted = false; MC.fitNow(); } else MC.fitPoke();
-}
-
-// ── Stats ────────────────────────────────────────────────────────────────────
-/* ★★★ beta92 THE NUMBERS AND THE PANELS ARE src/utils/digiMapStats.ts (DIGI_STATS_JS) — the app's map runs the same text,
- *  so the two cannot drift (Stuart 11-23: the app's map "is missing stuff"). This page maps its spots to the items. */
-${DIGI_STATS_JS}
-function statItems() {
-  return spots.map((s) => ({ call: s.callsign, grid: s.grid, country: s.country, band: s.band, mode: s.mode, fam: s.fam || s.mode,
-    snr: s.snr, km: s.km, lat: s.lat, lon: s.lon, t: s.timestamp }));
-}
-
-// ★ Everything below reads the spots list, so it all has to live in here to be re-runnable.
-// (No backticks in this comment: it sits inside a template literal and would end the string.)
-/* ★★★ beta96 stage 7 THE WINDOW FOR EVERY LAYER (amKeep, src/utils/amateurMap.ts AMATEUR_JS): APRS, MESH and BEACONS
- *  show what was heard in the HEARD IN window — the same window as the spots (whose store answers for it). */
-${AMATEUR_JS}
-// ★★★ beta96 the scope on every layer: APRS and BEACONS are this radio's own decoders (THIS SESSION only); MESH's remembered
-//     nodes carry their card's radios
-// (each entry is OBSERVED on every pass — firstAt — so THIS SESSION picked later knows what came before)
-function aprsIn() { return aprs.filter((a) => { const f = firstAt('aprs:' + a.key, null); return sess ? sessOk(f) : amKeep(a.age, win); }); }
-function meshIn() { return mesh.filter((x) => { const f = firstAt('mesh:' + x.key, x.fa != null ? Math.round(Date.now() / 1000) - x.fa : null); return scopeR(x.radios) && (sess ? sessOk(f) : amKeep(x.age, win)); }); }
-function beaconsIn() { return beacons.filter((x) => { const f = firstAt('bcn:' + x.key, null); return sess ? sessOk(f) : amKeep(x.age, win); }); }
-function amCounts() { return { spots: spots.length, aprs: aprsIn().length, mesh: meshIn().length, beacons: beaconsIn().length }; }
-function cleanMesh(list) {
-  if (!Array.isArray(list)) return [];
-  return list.slice(0, 1000).filter((x) => x && isFinite(Number(x.lat)) && isFinite(Number(x.lon))).map((x) => amMeshExtra(x, {
-    key: okStr(x.key, /[<>&"'\`]/g, 48), name: String(x.name || '?').slice(0, 40), net: x.net === 'MeshCore' ? 'MeshCore' : 'Meshtastic',   // ★★ beta96 the name as advertised (esc() where shown)
-    lat: Math.max(-90, Math.min(90, okNum(x.lat))), lon: Math.max(-180, Math.min(180, okNum(x.lon))), age: Math.max(0, okNum(x.age)),
-    approx: !!x.approx, what: okStr(x.what, /[<>&"'\`]/g, 40), live: !!x.live,
-    radios: Array.isArray(x.radios) ? x.radios.slice(0, 8).map(String).filter((r) => RID.test(r)) : undefined, fa: x.fa != null && isFinite(Number(x.fa)) ? Math.max(0, Number(x.fa)) : null }));
-}
-function cleanBeacons(list) {
-  if (!Array.isArray(list)) return [];
-  return list.slice(0, 18).filter((x) => x && isFinite(Number(x.lat)) && isFinite(Number(x.lon))).map((x) => ({
-    key: okStr(x.key, /[<>&"'\`]/g, 20), call: okStr(x.call, /[^A-Za-z0-9/]/g, 12), where: okStr(x.where, /[<>&"'\`]/g, 60),
-    lat: Math.max(-90, Math.min(90, okNum(x.lat))), lon: Math.max(-180, Math.min(180, okNum(x.lon))), age: Math.max(0, okNum(x.age)),
-    bands: Array.isArray(x.bands) ? x.bands.slice(0, 5).map((b) => okStr(b, /[^0-9a-z ]/g, 8)) : [], best: Math.max(0, Math.min(4, Math.round(okNum(x.best)))) }));
-}
-mesh = cleanMesh(mesh); beacons = cleanBeacons(beacons);
-function render() {
-const nc = amCounts();
-const shown = (show.spots ? nc.spots : 0) + (show.aprs ? nc.aprs : 0) + (show.mesh ? nc.mesh : 0) + (show.beacons ? nc.beacons : 0);
-const emptyWords = shown ? ''
-  : show.aprs && !show.spots ? 'No APRS station with a position in ' + (WINDOWS.find((w) => w.id === win) || { words: 'this window' }).words + ' — leave the APRS decoder running.'
-  : 'No stations with a locator in ' + (WINDOWS.find((w) => w.id === win) || { words: 'this window' }).words + (srvOk ? '' : ' yet') + ' — leave DIGITAL SPOTS running.';
-if (emptyWords !== render.empty) { render.empty = emptyWords; MC.view.note(emptyWords); }
-drawMarkers();
-fitOnce();
-const st = digiStats(statItems(), me);
-const aw = aprsIn();
-const ak = aw.filter((a) => a.km != null).sort((a, b) => b.km - a.km);
-const pan = digiStatsHtml(st, {
-  modes: MODES, modeColour: modeColour,
-  rx: me ? RX_HOUSE.replace('width="22" height="22"', 'width="12" height="12"') : '',
-  aprs: { n: aw.length, on: show.aprs, far: ak.length ? { km: ak[0].km, call: ak[0].call } : null, leg: APRS_LEG,
-          only: !show.spots && show.aprs, newest: aw.length ? aw[0].call : '', today: digiAprsToday(aprs, Date.now()) },   // ★ beta95 · beta96 the window
-  svgOk: okSvg, overlay: overlay,
-  tot: { srvOk: srvOk, winWords: (WINDOWS.find((w) => w.id === win) || { words: '' }).words, drawn: stored.size, total: srvTotal, trunc: srvTrunc,
-         unplaced: unplaced, decodesToday: decodesToday, falseToday: falseToday, notKeptToday: notKeptToday, spotsSent: spotsSent,
-         radioOnly: !!radioPick },
-});
-MC.legend(pan.legend);                           // ★★★ b97 the KEY: a fold in MAP CONTROLS
-statsSync(st, aw, ak);                           // ★★★ b97 STATS: the summary, per mode, per band, range, countries, totals
-listSync();                                      // ★★★ b97 the LIST drawer, in tabs
-rateSync();                                      // ★★★ b97 RATE: what THIS radio decodes a minute, the others in its card
-}
-mountChrome();                                   // ★★★ b97 the card system, and the map in its holder (makeMap)
-render();                                        // the statistics at once, map or no map
-
-// ★★★ LIVE. The opener pushes a fresh point list whenever a spot arrives.
-// ★★★ ONLY FROM THE PAGE THAT OPENED THIS ONE, on its origin — any other window can post here too.
-addEventListener('message', (ev) => {
-  if (!window.opener || ev.source !== window.opener || ev.origin !== OPENER_ORIGIN) return;
-  if (!ev.data || ev.data.type !== 'vibesdr-spots') return;
-  live = cleanSpots(ev.data.spots);
-  if ('aprs' in ev.data) aprs = cleanAprs(ev.data.aprs);
-  if ('overlay' in ev.data) overlay = cleanOverlay(ev.data.overlay);
-  if ('mesh' in ev.data) mesh = cleanMesh(ev.data.mesh);           // ★ beta96 stage 7
-  if ('beacons' in ev.data) beacons = cleanBeacons(ev.data.beacons);
-  if ('live' in ev.data) {
-    const nl = ['spots', 'aprs', 'mesh', 'beacons'].indexOf(ev.data.live) >= 0 ? ev.data.live : '';
-    if (nl !== liveLayer) { t0 = Math.round(Date.now() / 1000); seenAt.clear(); }   // ★★★ beta96 a new live layer = re-entry: THIS SESSION starts again
-    liveLayer = nl;
-  }
-  // ★ opened again from somewhere else: that layer shown (and fitted), its tab, that station centred
-  if (ev.data.layer === 'aprs' || ev.data.layer === 'spots' || ev.data.layer === 'mesh' || ev.data.layer === 'beacons') {
-    const l = ev.data.layer;
-    openedOn = l; tabPick = '';
-    if (!show[l]) { show[l] = true; fitted = false; refitWanted = true; }
-  }
-  if (typeof ev.data.focus === 'string' && ev.data.focus) focusKey = okStr(ev.data.focus, /[<>&"'\`]/g, 40);
-  mergeSpots();
-  paintChrome();
-  render();
-});
-paintChrome();
-fetchStations(true).then(schedulePoll);
-
-// Clock + panel toggles
-function tick() {
-  const d = new Date();
-  let right;
-  if (TZ_OFF === null) {
-    right = d.toLocaleTimeString();                       // no server clock yet — show the browser's
-  } else {
-    /* ★ Shift UTC by the server's offset and read the result back in UTC: that gives the
-     *  receiver's wall clock without needing an IANA zone name or the browser's tz database. */
-    const at = new Date(d.getTime() + TZ_OFF * 60000);
-    const hhmmss = at.toISOString().slice(11, 19);
-    /* ★ The ABBREVIATION IS THE LABEL — no "Server:" prefix and no glyph, so the row costs exactly
-     *  what it did before. On a UK receiver it reads "18:13:22 BST", unchanged and correct; on
-     *  Kiko's it reads "14:13:22 -03", which is unmistakably not your own clock. */
-    const label = TZ_ABBR || (TZ_OFF === 0 ? 'UTC'
-      : (TZ_OFF > 0 ? '+' : '-')
-        + String(Math.floor(Math.abs(TZ_OFF) / 60)).padStart(2, '0')
-        + (Math.abs(TZ_OFF) % 60 ? ':' + String(Math.abs(TZ_OFF) % 60).padStart(2, '0') : ''));
-    right = hhmmss + ' ' + label;
-  }
-  const ck = document.getElementById('amClock');
-  if (ck) ck.textContent = 'UTC ' + d.toISOString().slice(11, 19) + ' · ' + right;
-}
-tick(); setInterval(tick, 1000);
-${ES}`;
-}
 
 
 interface NearStation {
@@ -21740,714 +20805,42 @@ function initRecorder() {
   $('recsClose').onclick = () => $('recordingsPanel').classList.remove('open');
 }
 
-// ── ★★ V12 THE GALLERY (2026-10-22) ──────────────────────────────────────────────────────────────────────────────
-// What THIS SERVER's decoders heard: background decoding while nobody listened (Stuart, for NickB's NAVTEX the night
-// Storm Austen came in), and listeners' own decoders. The server keeps it (vibe_gallery.h) and serves it read-only;
-// this lists it newest first, filters by decoder, opens a text item inline and downloads any item.
-// ★ Text from the air is shown with textContent, never as HTML.
-interface GalleryItem extends NavtexQualityFields {   // ★ beta96 NAVTEX decode quality + SNR timeline (navtexQuality.ts)
-                        f: string; k: string; o: string; t: number; hz: number; m: string; d: string; p: string; r: string;
-                        title: string; partial?: boolean; wl?: boolean; bytes: number; s?: string; dn?: string;
-                        /** ★ V12 DSC: 3 distress · 2 urgency · 1 safety; and the position the item is about, for MAP. */
-                        lv?: number; plat?: number; plon?: number;
-                        /** ★ V12 beta92 the radio(s) that heard it ("a1b2c3d4[,…]"; absent = unknown — vibe_log_radio.h). */
-                        ri?: string;
-                        /** ★ V12 METEOR LRPT: the pass's map outline item, or why it has none (lrptOutline.ts outlineOfItem). */
-                        geo?: string; gw?: string;
-                        /** ★★ b98 an hourly mesh log (kind "meshlog"): its network, messages kept, past the cap (meshLog.ts). */
-                        mnet?: string; mn?: number; mx?: number;
-                        /** ★★ beta98 the SNR + capture health record (src/utils/captureQuality.ts captureOf); absent = none. */
-                        cq?: unknown }
-let galKind = '';
-/** ★ beta92 the gallery kinds that show this server's PSK Reporter / WSPR ranking card (ALL + the spot kinds). */
-const RANK_KINDS = ['', 'ft8', 'cw', 'psk'];
-/* ★★ V12 beta92 THE RADIO FILTER (src/utils/logRadio.ts, docs/v12/LOG-RADIO-FILTER.md): the gallery stays one per server;
- *  a row of radio chips — ALL RADIOS · each radio by its name — appears only when the list holds items from two or more
- *  radios, and asks the server for that radio's items (radio=, a view: nothing is split or deleted). */
-let galRadio = '';
-let galRadios: LogRadio[] | null = null;
-function renderGalRadioRow(choices: LogRadio[] | null) {
-  const row = $('galRadio');
-  galRadios = choices;
-  row.hidden = !choices;
-  row.innerHTML = '';
-  if (!choices) return;
-  const mk = (id: string, label: string) => {
-    const b = document.createElement('button'); b.className = 'btn' + (galRadio === id ? ' on' : ''); b.dataset.radio = id;
-    b.textContent = label; b.setAttribute('aria-pressed', galRadio === id ? 'true' : 'false');
-    b.title = id ? `Only what ${label.split(' · ')[0]} heard (and anything kept before radios were recorded)` : 'Every radio on this server';
-    b.onclick = () => { galRadio = id; galPage = 1; galScroll = 0; galOpenedRow = -1; void renderGallery(1); };
-    row.appendChild(b);
-  };
-  mk('', 'ALL RADIOS');
-  for (const c of choices) mk(c.id, radioChipLabel(c));
-}
-/* ★★ V12 beta92 THE TIME RANGE (Stuart, 2026-11-23: "the gallery needs some sorting last hour last day last week last
- *  month buttons"): the maps' keys — 1 H · 24 H · 7 DAYS · 30 DAYS · ALL — asking the server for since= (a view: the
- *  page and its total narrow; nothing is deleted). Remembered in this browser; default ALL. Drawn only when the server
- *  says it knows since= ("since" in its answer) — an older server would ignore it, and keys that change nothing are dead. */
-let galRange = galleryRangeOf((() => { try { return localStorage.getItem(GALLERY_RANGE_KEY); } catch { return null; } })());
-let galRangeOk = false;
-/* ★★ beta98 THE QUALITY FILTERS (Stuart 11-28: words, not dB): COMPLETE ONLY, NO LOSS ON OUR SIDE and GOOD · MODERATE · POOR —
- *  each item's OWN per-mode colour band (a dB figure across modes means nothing: −15 is a good FT8 and a lost AIS). Views
- *  of the server's list (gallery.json ?complete=1 &clean=1 &q=good|moderate|poor), drawn only on "qf":true. This visit only. */
-let galQf: QualityFilter = '';
-let galComplete = false, galNoLoss = false;
-let galQfOk = false;
-function renderGalQf(ok: boolean) {
-  const row = $('galQf');
-  galQfOk = ok;
-  row.hidden = !ok; $('galQHelp').hidden = !ok;
-  $('galQHelpText').textContent = CAPTURE_HELP;
-  const sync = () => {
-    for (const b of Array.from(row.querySelectorAll('.btn')) as HTMLElement[]) {
-      const on = b.dataset.qf === 'complete' ? galComplete : b.dataset.qf === 'noloss' ? galNoLoss : b.dataset.qf === galQf;
-      b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+/* ── ★★ V12 THE GALLERY (2026-10-22) — ★★ b100 main.ts split: the panel's code is galleryPanel.ts, fetched the first time it
+ *  opens (galMod). What other parts of the page use stays here: the gallery's URLs and text reads, the CLEAN key's paint
+ *  and TRANSLATE (the NAVTEX map's cards use them too). */
+/** ★★ b100 main.ts split: the gallery panel's code, fetched the first time it opens. A key pressed while it is on its way
+ *  does its job when it lands (lazyModule.when — never a dead key; a slow link says "Loading the gallery…"). */
+const galMod = lazyModule(() => import('./galleryPanel'), 'the gallery');
+let galBound = false;
+function galWith(f: (g: typeof import('./galleryPanel')) => void) {
+  galMod.when((g) => {
+    if (!galBound) {
+      galBound = true;
+      g.bindGallery({ P, basePath: BASE_PATH, standalone: () => galStandalone, galUrl, galleryText, navMapOpen, ismGalMapOpen, navFetch,
+                      dscGalFetch, wefaxCleanOn, setWefaxCleanOn, decCleanPaintKey, translateSetup });
     }
-  };
-  if (row.childElementCount) { sync(); return; }
-  const key = (into: HTMLElement, id: string, label: string, title: string, go: () => void) => {
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.dataset.qf = id;
-    b.textContent = label; b.title = title; b.setAttribute('aria-label', title);
-    b.onclick = () => { go(); galPage = 1; galScroll = 0; galOpenedRow = -1; sync(); void renderGallery(1); };
-    into.appendChild(b);
-  };
-  // ★ compact on a phone: COMPLETE ONLY and NO LOSS ON OUR SIDE (switches), then ALL · GOOD · MODERATE · POOR as ONE joined segment
-  // (each in its own .qseg — never the global .seg, whose buttons are 11 px)
-  const one = document.createElement('span'); one.className = 'qseg'; row.appendChild(one);
-  key(one, 'complete', 'COMPLETE ONLY', 'Only items received to their end (no partial pictures or messages)', () => { galComplete = !galComplete; });
-  const two = document.createElement('span'); two.className = 'qseg'; row.appendChild(two);
-  key(two, 'noloss', 'NO LOSS ON OUR SIDE', 'Hide items where capture was lost on our side (⚠)', () => { galNoLoss = !galNoLoss; });
-  const seg = document.createElement('span'); seg.className = 'qseg'; row.appendChild(seg);
-  for (const f of QUALITY_FILTERS) key(seg, f.id, f.label, f.title, () => { galQf = f.id; });
-  sync();
+    f(g);
+  });
 }
-function renderGalRange(ok: boolean) {
-  const row = $('galRange');
-  galRangeOk = ok;
-  row.hidden = !ok;
-  row.title = GALLERY_RANGE_HINT;
-  if (row.childElementCount) {
-    for (const b of Array.from(row.children) as HTMLElement[]) {
-      const on = b.dataset.rng === galRange;
-      b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    }
-    return;
-  }
-  for (const x of GALLERY_RANGES) {
-    const b = document.createElement('button'); b.type = 'button'; b.dataset.rng = x.id;
-    b.className = 'btn' + (galRange === x.id ? ' on' : ''); b.textContent = x.label;
-    b.setAttribute('aria-pressed', galRange === x.id ? 'true' : 'false'); b.setAttribute('aria-label', x.words); b.title = x.words;
-    b.onclick = () => {
-      galRange = x.id;
-      try { localStorage.setItem(GALLERY_RANGE_KEY, x.id); } catch { /* private browsing */ }
-      galPage = 1; galScroll = 0; galOpenedRow = -1;   // ★ a new range starts at its newest page
-      renderGalRange(true);
-      void renderGallery(1);
-    };
-    row.appendChild(b);
+/** ★★★ beta96 the gallery panel's own keys — once, whoever opens it first: the receiver's GALLERY key (initGallery, at
+ *  connect) or the landing's (openGalleryViewer, before any radio). ★★ b100 wired here, so each works on its first press
+ *  even while the panel's code is still on its way. */
+let galPanelInited = false;
+function initGalleryPanel() {
+  if (galPanelInited) return;
+  galPanelInited = true;
+  $('galClose').onclick = () => { if (galStandalone) closeGalleryViewer(); else $('galleryPanel').classList.remove('open'); };
+  $('galBack').onclick = () => galWith((g) => { g.galTrReset(); g.galleryBack(); });
+  $('galOutline').onclick = () => galWith((g) => g.galOutlineToggle());
+  $('galClean').onclick = () => galWith((g) => g.galCleanToggle());   // ★★ b100 WEFAX CLEAN   // ★ V12 METEOR LRPT's MAP OUTLINE switch
+  for (const b of Array.from($('galFilter').querySelectorAll('[data-kind]')) as HTMLButtonElement[]) {
+    b.onclick = () => galWith((g) => g.galSetKind(b));
   }
 }
 function galUrl(path: string): string { return readAuthUrl(P(path)); }
 /** ★★ beta91 TELEMETRY CHARTS: a gallery path → its text, or null (not there / no gallery). */
 async function galleryText(path: string): Promise<string | null> {
   try { const r = await fetch(galUrl(path), { cache: 'no-store' }); return r.ok ? await r.text() : null; } catch { return null; }
-}
-/* ★★ beta91 a FUNcube pass item (its .csv, vibe_fctlm_gallery.h) opens as its charts — the pass, and the passes up to it —
- *  in #galCharts (made here, beside #galText); DOWNLOAD still saves the CSV. */
-let galTlmSeq = 0;
-function galChartsEl(): HTMLElement {
-  let el = document.getElementById('galCharts');
-  if (!el) {
-    el = document.createElement('div'); el.id = 'galCharts'; el.hidden = true;
-    $('galWrap').parentElement!.insertBefore(el, $('galWrap'));
-    tlmEnsureCss();
-  }
-  return el;
-}
-function galShowTlm(it: GalleryItem, body: string): boolean {
-  const pass = tlmParseCsv(body);
-  if (!pass) return false;
-  const el = galChartsEl();
-  const seq = ++galTlmSeq;
-  let across: TlmPass[] | null = null, all = false;
-  const paint = () => { el.innerHTML = tlmChartsHtml({ pass, live: false, across, width: el.clientWidth || $('galView').clientWidth || 320, all }); };
-  el.onclick = (e) => { if ((e.target as HTMLElement).closest('[data-act="tlmall"]')) { all = !all; paint(); } };
-  $('galText').hidden = true; el.hidden = false;
-  paint();
-  void tlmLoadPasses(galleryText, tlmSatOfTitle(it.title), it.t).then((x) => { if (seq === galTlmSeq) { across = x; paint(); } });
-  return true;
-}
-/* ★★ 2026-11-24 THE SKY PLOT in the gallery (docs/v12/SKY-PLOT.md, src/utils/skyPlot.ts — the app draws the same dome):
- *  where this server's aerials hear the satellites, one dot per 5 s of decodes, coloured by SNR, grey where a bird was
- *  tracked but nothing decoded. Opened from its standing row (page 1 of ALL / ORBCOMM) into #galSky (made here, beside
- *  #galText); the radio chips — a sky plot is about an AERIAL — appear when 2+ radios hold dots, and it opens on THIS radio
- *  (its /r/<id>) when it is one of them. DOWNLOAD saves the server's own PNG of the same view. */
-let galSkyRadio: string | null = null;   // null = not chosen yet: this radio when it is a choice
-let galSkyMode: SkyMode = 'auto';          // ★★★ beta94 AUTO / TRACKS / HEATMAP
-let galSkySel: SkySel = SKY_SEL_ALL;         // ★★★ b100 every source by default; the chips narrow it
-let galSkySeq = 0;
-function galSkyEl(): HTMLElement {
-  let el = document.getElementById('galSky');
-  if (!el) {
-    el = document.createElement('div'); el.id = 'galSky'; el.hidden = true;
-    $('galWrap').parentElement!.insertBefore(el, $('galWrap'));
-    const st = document.createElement('style');
-    st.textContent = `#galSky svg{display:block;width:100%;max-width:420px;height:auto;margin:6px auto;color:var(--btn-text,#ddd)}`
-      + `#galSky .galSkyLeg{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 12px;font-size:12px;color:var(--text-dim)}`
-      + `#galSky .galSkyLeg i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:-1px}`
-      + `#galSky .galSkySum{text-align:center;margin-top:4px}`
-      + `#galSky .sky-modes{display:flex;justify-content:center;gap:6px;margin:4px 0}`
-      + `#galSky .sky-modes .btn{font-size:12px;padding:2px 10px;min-height:0}`
-      + `#galSky .sky-srcleg{font:11px system-ui,sans-serif;opacity:.75;text-align:center;line-height:1.35;margin-top:2px}`;
-    document.head.appendChild(st);
-  }
-  return el;
-}
-async function openGallerySky() {
-  const el = galSkyEl();
-  const seq = ++galSkySeq;
-  $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
-  $('galCap').hidden = true; $('galCapStrip').hidden = true; $('galImgWrap').classList.remove('strip'); $('galDlStrip').hidden = true;   // ★★ beta98
-  $('galText').hidden = true; ($('galImg') as HTMLImageElement).hidden = true; galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
-  galMeshHide();
-  galTrReset();
-  galOutlineHide();   // ★★ b100 a METEOR picture's map outline (and its MAP OUTLINE switch) never stays over the sky plot
-  $('galViewMeta').textContent = 'SKY PLOT · ' + (galSkySel.kind === 'all' ? 'EVERY SATELLITE' : galSkySel.kind.toUpperCase());
-  el.hidden = false;
-  el.innerHTML = '<div class="hint">Loading…</div>';
-  const mine = skyRadioFromBase(BASE_PATH);
-  const pick = galSkyRadio ?? mine;
-  let d: SkyPlotData | null = null, err = '';
-  try {
-    const r = await fetch(galUrl(skyPlotQuery(skySelKind(galSkySel), pick, 0, 0, false, 'auto', false, { band: galSkySel.band })), { cache: 'no-store' });
-    const j = await r.json().catch(() => null);
-    d = parseSkyPlotJson(j);
-    if (!d) err = String((j as any)?.error || 'The sky plot could not be read.');
-  } catch { err = 'Could not reach the server.'; }
-  if (seq !== galSkySeq) return;
-  // ★ the chips: this radio first time when it is one of them; a pick no longer offered → every radio
-  const ok = (id: string) => !!d?.radios && d.radios.some((x) => x.id === id);
-  if (d && pick && !ok(pick) && d.radios) { galSkyRadio = ''; void openGallerySky(); return; }
-  // ★★★ b100 a source / band chip the store no longer holds → every source
-  if (d && d.sources.length) { const v = skySelValid(galSkySel, d.sources); if (v.kind !== galSkySel.kind || v.band !== galSkySel.band) { galSkySel = v; void openGallerySky(); return; } }
-  const shown = d?.radios ? pick : '';
-  const dl = $('galDl') as HTMLAnchorElement;
-  const png = galUrl(skyPlotQuery(skySelKind(galSkySel), pick, 0, 0, true, galSkyMode, false, { band: galSkySel.band }));
-  dl.href = png + (png.includes('?') ? '&' : '?') + 'download=1'; dl.download = 'Sky plot.png';
-  el.innerHTML = '';
-  if (!d) { const h = document.createElement('div'); h.className = 'hint'; h.textContent = err; el.appendChild(h); return; }
-  if (d.radios) {
-    const row = document.createElement('div'); row.className = 'btnRow'; row.setAttribute('role', 'group'); row.setAttribute('aria-label', "Sky plot: which radio's aerial");
-    const mk = (id: string, label: string) => {
-      const b = document.createElement('button'); b.className = 'btn' + (shown === id ? ' on' : ''); b.textContent = label;
-      b.setAttribute('aria-pressed', shown === id ? 'true' : 'false');
-      b.title = id ? `Where ${label.split(' · ')[0]}'s aerial hears` : 'Every radio on this server — meaningful only when they share an aerial';
-      b.onclick = () => { galSkyRadio = id; void openGallerySky(); };
-      row.appendChild(b);
-    };
-    mk('', 'ALL RADIOS');
-    for (const c of d.radios) mk(c.id, radioChipLabel(c));
-    el.appendChild(row);
-  }
-  const fig = document.createElement('div');
-  const now = Date.now() / 1000;
-  fig.innerHTML = skyPlotSvg(skySceneFor(galSkyMode, d.cells, d.dots, now, 300, 6000), 'Sky plot: where this aerial hears the satellites')
-    + (d.cells ? skyModesHtml(galSkyMode) : '')
-    + skySourceChipsHtml(d.sources, galSkySel)   // ★★★ b100 ALL · ORBCOMM · METEOR · FUNCUBE … (only what the store holds)
-    + `<div class="galSkyLeg">${SKY_LEGEND.map((k) => `<span><i style="background:${k.css}"></i>${k.label.replace(/[<>&]/g, '')}</span>`).join('')}</div>`
-    + skyLegendSourcesHtml(d.sources, galSkySel);
-  fig.onclick = (e) => {
-    const b = (e.target as HTMLElement).closest('button[data-act]') as HTMLButtonElement | null;
-    if (!b) return;
-    if (b.dataset.act === 'skymode') { galSkyMode = skyModeOf(b.dataset.v); void openGallerySky(); }
-    else if (b.dataset.act === 'skysrc') { galSkySel = skySelWith(galSkySel, 'kind', b.dataset.k); void openGallerySky(); }
-    else if (b.dataset.act === 'skyband') { galSkySel = skySelWith(galSkySel, 'band', b.dataset.b); void openGallerySky(); }
-  };
-  el.appendChild(fig);
-  const sum = document.createElement('div'); sum.className = 'hint galSkySum';
-  sum.textContent = [skySummaryFor(galSkyMode, d.cells, d.dots, now, d.truncated) || 'No dots for this radio yet.', skySourcesLine(d.dots)].filter(Boolean).join(' · ');
-  el.appendChild(sum);
-  const what = document.createElement('div'); what.className = 'hint';
-  what.textContent = SKY_PLOT_WHAT + (d.radios && !shown ? ' Every radio together is only meaningful when they share an aerial.' : '');
-  el.appendChild(what);
-}
-function galWhen(t: number): string {
-  const d = new Date(t * 1000);
-  const p2 = (n: number) => String(n).padStart(2, '0');
-  return `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())} UTC`;
-}
-function galFreq(hz: number): string { return hz < 30e6 ? `${(hz / 1e3).toFixed(1)} kHz` : `${(hz / 1e6).toFixed(4)} MHz`; }
-// ★ V12 2026-10-25: who an item came from — galleryOrigin.ts (an ISM day can be "both"), the app's rule too.
-const galOriginTag = galleryOriginTag, galOriginWords = galleryOriginWords;
-/** ★★ V12 beta 4 — PAGES (galleryPager.ts): 25 a page, newest first, the pager at the bottom; the filter kept across
- *  pages and page 1 on a filter change; BACK from an item returns to the same page AND scroll, with the item's row
- *  focused again (keyboard, D-pad and controller land where they left). An older server without pages answers with no
- *  "total": then the list is its newest 300, as before, and no pager is drawn. */
-let galPage = 1;
-/** ★ V12 2026-11-04 the last page count the server gave — the pager survives an empty page or a failed request (Stuart:
- *  "trying to go back pages … the page buttons disappeared"): one dropped fetch must never strand the list without them. */
-let galPages = 1;
-let galScroll = 0;
-let galOpenedRow = -1;
-async function renderGallery(page = galPage) {
-  const host = $('galList');
-  const note = $('galNote');
-  const pager = $('galPager');
-  $('galView').hidden = true; host.hidden = false; $('galFilter').hidden = false;
-  host.innerHTML = '<div class="sres"><span class="n">Loading…</span></div>';
-  pager.hidden = true;
-  try {
-    let r = await fetch(galUrl(`/vibeserver/gallery.json?${galleryPageQuery(page, galKind)}${radioQuery(galRadio)}${galleryRangeQuery(galRange)}`
-      + (galQfOk ? qualityQuery(galQf, galComplete, galNoLoss) : '')), { cache: 'no-store' });
-    type GJ = { items?: GalleryItem[]; enabled?: boolean; error?: string; count?: number; usedBytes?: number; total?: number; kinds?: GalleryKinds;
-                radios?: LogRadio[]; since?: number; qf?: boolean };
-    let j = await r.json() as GJ;
-    renderGalRange(r.ok && galleryKnowsRange(j));
-    {   // ★★ beta98 the quality keys — only for a server that knows them; the first answer tells us, then the page is re-asked
-      const ok = r.ok && j.qf === true;
-      const was = galQfOk;
-      renderGalQf(ok);
-      if (ok && !was && (galQf || galComplete || galNoLoss)) { void renderGallery(page); return; }
-    }
-    {   // ★ beta92 the radio chips: only with items from 2+ radios; a pick no longer offered falls back to ALL
-      const choices = logRadioChoices(j.radios);
-      const kept = keepRadioPick(galRadio, choices);
-      if (kept !== galRadio) { galRadio = kept; void renderGallery(1); return; }
-      renderGalRadioRow(choices);
-    }
-    let paged = typeof j.total === 'number';
-    if (r.ok && !j.error && !paged) {   // ★ an older server: its newest 300, no pages
-      r = await fetch(galUrl(`/vibeserver/gallery.json?limit=300${galKind ? `&kind=${galKind}` : ''}`), { cache: 'no-store' });
-      j = await r.json() as GJ;
-    }
-    const pages = paged ? galleryPageCount(j.total!) : 1;
-    galPages = pages;
-    if (paged && page > pages && j.total! > 0) { void renderGallery(pages); return; }   // ★ the gallery shrank under us
-    galPage = paged ? galleryClampPage(page, pages) : 1;
-    host.innerHTML = '';
-    if (!r.ok || j.error) {
-      host.innerHTML = ''; note.textContent = j.error || 'This server has no gallery.';
-      if (galPages > 1 && r.status !== 404) renderGalleryPager(galPages);   // ★ a failed page keeps the pager (retry / go back)
-      return;
-    }
-    // ★ V12 a METEOR pass's map outline is data for its pictures, never a row of its own (lrptOutline.ts)
-    const items = (j.items || []).filter((it) => !isOutlineItem(it));
-    // ★★ The footer counts what is SHOWN (galleryPager.ts galleryFooter): the filter's kind, then the whole gallery.
-    const chip = galKind ? $('galFilter').querySelector(`[data-kind="${galKind}"]`) : null;
-    note.textContent = j.enabled === false ? 'This server keeps no gallery.'
-      : galleryRangeFooter(j, galKind, (chip?.textContent || galKind).trim(), galRange, formatSize, items.length);
-    /* ★★★ beta94 the sky plot's row is a function now: an owner whose unattended ORBCOMM monitoring has filled the plot
-     *  before anything else reached the gallery saw "Nothing decoded yet" and no way to the plot. */
-    const skyRow = () => {
-      /* ★★ 2026-11-24 THE SKY PLOT — a standing row on the first page of ALL and ORBCOMM once the server holds dots (an older
-       *  server, or none yet: no row). VIEW opens the dome (openGallerySky). */
-      if ((galKind === '' || galKind === 'orbcomm' || galKind === 'lrpt' || galKind === 'fctlm') && galPage === 1) {   // ★★★ b100 Meteor + FUNcube feed it too
-        const kindAt = galKind;
-        void fetch(galUrl(skyPlotQuery('all')), { cache: 'no-store' })   // ★★★ b100 every bird's
-          .then((r) => (r.ok ? r.json() : null)).then((j) => {
-            const d = parseSkyPlotJson(j);
-            if (!d || !d.dots.length || host.querySelector('.galSky') || galKind !== kindAt || galPage !== 1 || !$('galView').hidden) return;
-            const row = document.createElement('div'); row.className = 'sres galSky'; row.tabIndex = 0; row.setAttribute('role', 'button');
-            const f = document.createElement('span'); f.className = 'f'; f.textContent = 'SKY PLOT';
-            const n = document.createElement('span'); n.className = 'n';
-            n.appendChild(document.createTextNode(`${skySourcesLine(d.dots) || (d.kind === 'all' ? 'EVERY SATELLITE' : 'ORBCOMM')} · ${skySummaryFor('auto', d.cells, d.dots, Date.now() / 1000, d.truncated)}`));
-            n.appendChild(document.createElement('br'));
-            const src = document.createElement('span'); src.className = 'src';
-            src.textContent = 'Where this server’s aerials hear the satellites, by SNR — grey where tracked but nothing decoded';
-            n.appendChild(src);
-            const go = () => { galScroll = $('galleryPanel').scrollTop; galOpenedRow = -1; void openGallerySky(); };
-            const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.textContent = 'VIEW';
-            mb.title = 'The sky plot'; mb.setAttribute('aria-label', 'Open the ORBCOMM sky plot');
-            mb.onclick = (e) => { e.stopPropagation(); go(); };
-            mb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); };
-            row.onclick = go;
-            row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
-            row.appendChild(f); row.appendChild(n); row.appendChild(mb);
-            host.insertBefore(row, host.firstChild);
-          }).catch(() => {});
-      }
-    };
-    if (!items.length) {
-      const row = document.createElement('div'); row.className = 'sres';
-      const n = document.createElement('span'); n.className = 'n';
-      const rangeWords = j.since ? galleryRangePhrase(galRange) : '';
-      n.textContent = rangeWords ? `Nothing ${galKind ? 'from this decoder ' : ''}kept ${rangeWords} — try a longer range.`
-        : galKind ? 'Nothing from this decoder yet.' : 'Nothing decoded yet — background decoding fills this while nobody listens.';
-      row.appendChild(n); host.appendChild(row);
-      skyRow();   // ★★★ beta94 the sky plot can be there when nothing else is
-      if (paged && pages > 1) renderGalleryPager(pages);   // ★ an emptied page still offers the way back
-      return;
-    }
-    items.forEach((it, idx) => {
-      const row = document.createElement('div'); row.className = 'sres';
-      // ★ V12 DSC: a distress or urgency item is coloured as the DSC box colours it.
-      if (typeof it.lv === 'number' && it.lv >= 2) row.classList.add(it.lv >= 3 ? 'galDistress' : 'galUrgency');
-      // ★ beta88 a routine / safety call that sent a position: its own item, coloured as its map pin (DSC_PIN_COLOURS)
-      else if (it.k === 'dsc' && typeof it.lv === 'number' && typeof it.plat === 'number') row.classList.add(it.lv === 1 ? 'galSafety' : 'galRoutine');
-      // ★ A focusable row: Tab / arrows / D-pad reach it, Enter or the controller's A opens it.
-      row.tabIndex = 0; row.setAttribute('role', 'button');
-      const f = document.createElement('span'); f.className = 'f'; f.textContent = galFreq(it.hz);
-      const n = document.createElement('span'); n.className = 'n';
-      // ★★ b98 an hourly mesh log: its network's glyph, and its hour in THIS viewer's time ("MeshCore public · 14:00–15:00 · 37 messages")
-      if (isMeshLog(it)) { const g = document.createElement('span'); addModeIcon(g, meshNetIconId(meshNetOf(it))); n.appendChild(g); }
-      n.appendChild(document.createTextNode(isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : it.title || it.k.toUpperCase()));
-      const tag = (t: string) => { const s = document.createElement('span'); s.className = 'tag'; s.textContent = t; n.appendChild(s); };
-      // ★★ beta98 (Stuart 11-28) the ORIGIN badge and the SNR chip side by side — how it was decoded and how good the signal
-      //    was, read together; ⚠ when capture was lost on OUR side. No record: the badge alone (never a fake value)
-      tag(galOriginTag(it));
-      if (isMeshLog(it) && meshIsLive(it, Date.now() / 1000)) tag('THIS HOUR');
-      { const ch = capChipEl(captureOf(it)); if (ch) n.appendChild(ch); }
-      if (it.partial) tag('PARTIAL');
-      n.appendChild(document.createElement('br'));
-      const src = document.createElement('span'); src.className = 'src';
-      // ★ only the parts an item has (an ISM day has no demodulator)
-      // ★ beta92 an item two or more radios heard (FUNcube's shared day log) says so, by their names
-      src.textContent = [galWhen(it.t), (it.m || '').toUpperCase(), it.d, it.p, heardByText(it.ri, galRadios) || it.r, formatSize(it.bytes)]
-        .filter((x) => !!x).join(' · ');
-      n.appendChild(src);
-      // ★★ beta96 a NAVTEX message's SNR timeline, thin, under its line (an older record: none)
-      if (it.k === 'navtex') {
-        const q = snrOfItem(it);
-        if (q) { const b = document.createElement('span'); b.className = 'snrBar galSnr'; snrHBar(b, q); n.appendChild(b);
-                 src.textContent += ` · ${navtexSnrLine(q)}`; }
-      }
-      row.appendChild(f); row.appendChild(n);
-      // ★ A position the item is about (a DSC distress call): MAP, on this server's own map.
-      // ★★★ beta96 the landing's gallery (galStandalone): no MAP keys — each opens a live map behind a radio
-      if (!galStandalone && typeof it.plat === 'number' && typeof it.plon === 'number' && Math.abs(it.plat) <= 90 && Math.abs(it.plon) <= 180) {
-        const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.textContent = 'MAP';
-        mb.title = 'Show the position this call sent';
-        // ★ V12 2026-11-02: on the SHIPPING MAP, DSC first, on this call (beside the ships and the NAVTEX layers)
-        mb.onclick = (e) => { e.stopPropagation(); void navMapOpen('dsc', `d:g:${it.f}`); };
-        row.appendChild(mb);
-      }
-      // ★ V12 2026-11-02 an AIS day (its log or its card): MAP opens the SHIPPING MAP with the ships first
-      if (it.k === 'ais' && !galStandalone) {
-        const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.textContent = 'MAP';
-        mb.title = 'The ships, on the AVIATION & MARITIME map'; mb.setAttribute('aria-label', 'Show the ships on the aviation and maritime map');
-        mb.onclick = (e) => { e.stopPropagation(); void navMapOpen('ships'); };
-        mb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); };
-        row.appendChild(mb);
-      }
-      // ★★ V12 beta90 a digital-spots / CW / PSK / RTTY summary card: MAP opens the DIGI MODES MAP — every station kept, by
-      //    window (the card's own hour is inside 24 H; an older card's day is inside 7 D / 30 D)
-      if (!galStandalone && (it.k === 'ft8' || it.k === 'cw' || it.k === 'psk' || it.k === 'rttyskim')) {
-        const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.textContent = 'MAP';
-        const w = digiGalItemWindow(it.t, Date.now() / 1000);
-        mb.title = 'The stations heard, on the DIGI MODES MAP'; mb.setAttribute('aria-label', `Show the stations heard on the digi modes map: ${it.title}`);
-        mb.onclick = (e) => { e.stopPropagation(); openDigiModesMap({ layer: 'spots', window: w }); };
-        mb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); };
-        row.appendChild(mb);
-      }
-      // ★ V12 a day's "stations received" (LoRa / MeshCore nodes with positions): MAP, on the ISM map
-      if (ismIsNodeCard(it) && !galStandalone) {
-        const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.textContent = 'MAP';
-        mb.title = 'Every node this card holds, on the map'; mb.setAttribute('aria-label', `Show the nodes heard on the map: ${it.title}`);
-        mb.onclick = (e) => { e.stopPropagation(); void ismGalMapOpen(it); };
-        mb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); };
-        row.appendChild(mb);
-      }
-      const open = () => { galScroll = $('galleryPanel').scrollTop; galOpenedRow = idx; void openGalleryItem(it); };
-      row.onclick = open;
-      row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
-      host.appendChild(row);
-    });
-    /* ★★ V12 2026-11-01 THE NAVTEX MAP in the gallery (Nick's 24/7 background NAVTEX): on the first page of ALL or
-     *  NAVTEX, a standing row "NAVTEX · stations received" with MAP — every station in the gallery's NAVTEX messages. */
-    if ((galKind === '' || galKind === 'navtex') && galPage === 1 && !galStandalone) {
-      void navFetch('all').then((nr) => {
-        if (!nr || !nr.stations.length || host.querySelector('.galNav')) return;
-        const row = document.createElement('div'); row.className = 'sres galNav'; row.tabIndex = 0; row.setAttribute('role', 'button');
-        const f = document.createElement('span'); f.className = 'f'; f.textContent = 'NAVTEX';
-        const n = document.createElement('span'); n.className = 'n';
-        const far = nr.stations.reduce((b, x) => (x.km !== undefined && x.km > (b?.km ?? 0) ? x : b), null as NavStation | null);
-        n.appendChild(document.createTextNode(`AVIATION & MARITIME MAP · NAVTEX stations received: ${navSites(nr).length} sites · ${nr.stations.length} stations · ${nr.messages} messages`
-          + (far ? ` · furthest ${far.name} ${Math.round(far.km! / 1.852).toLocaleString('en-GB')} NM` : '')));   // ★ beta95 NM on the shipping map
-        n.appendChild(document.createElement('br'));
-        const src = document.createElement('span'); src.className = 'src';
-        src.textContent = 'Every NAVTEX message in this gallery, by the station that sent it — a listener’s decoder and background decoding';
-        n.appendChild(src);
-        const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.textContent = 'MAP';
-        mb.title = 'The NAVTEX stations received, on the AVIATION & MARITIME map'; mb.setAttribute('aria-label', 'NAVTEX stations received, on the aviation and maritime map');
-        mb.onclick = (e) => { e.stopPropagation(); void navMapOpen(); };
-        row.onclick = () => void navMapOpen();
-        row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void navMapOpen(); } };
-        row.appendChild(f); row.appendChild(n); row.appendChild(mb);
-        host.insertBefore(row, host.firstChild);
-      });
-    }
-    /* ★★★ V12 beta90 THE DIGI MODES MAP in the gallery — a standing row on the first page of ALL and of the spots kinds:
-     *  every station this server's station store holds (background decoding and every listener), MAP opens it. Drawn
-     *  only when the store answers with a station (an older server, or one that heard nothing: no row). */
-    if ((galKind === '' || galKind === 'ft8' || galKind === 'cw' || galKind === 'psk' || galKind === 'rttyskim') && galPage === 1 && !galStandalone) {
-      const kindAt = galKind;
-      void fetch(galUrl(digiGalQuery(Date.now() / 1000) + radioQuery(galRadio)), { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : null)).then((j) => {
-          const card = digiGalCard(j);   // ★ beta92 src/utils/digiMapShared.ts — the app's gallery says the same
-          if (!card || host.querySelector('.galDigi') || galKind !== kindAt || galPage !== 1 || !$('galView').hidden) return;
-          const row = document.createElement('div'); row.className = 'sres galDigi'; row.tabIndex = 0; row.setAttribute('role', 'button');
-          const f = document.createElement('span'); f.className = 'f'; f.textContent = 'SPOTS';
-          const n = document.createElement('span'); n.className = 'n';
-          n.appendChild(document.createTextNode(card.title));
-          n.appendChild(document.createElement('br'));
-          const src = document.createElement('span'); src.className = 'src';
-          src.textContent = card.src;
-          n.appendChild(src);
-          const go = () => openDigiModesMap({ layer: 'spots', window: 'all' });
-          const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.id = 'galDigiMap'; mb.textContent = 'MAP';
-          mb.title = 'Every station heard, on the DIGI MODES MAP'; mb.setAttribute('aria-label', 'Stations heard, on the digi modes map');
-          mb.onclick = (e) => { e.stopPropagation(); go(); };
-          mb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); };
-          row.onclick = go;
-          row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
-          row.appendChild(f); row.appendChild(n); row.appendChild(mb);
-          host.insertBefore(row, host.firstChild);
-        }).catch(() => {});
-    }
-    skyRow();   // ★★ the sky plot's standing row (below — beta94: also when the gallery is otherwise empty)
-    /* ★★ beta88 THE DSC CALLS WITH A POSITION (Stuart, 2026-11-20: "i have no map button to view them from the gallery on
-     *  the pi500") — NAVTEX's standing row's shape, on the first page of ALL or DSC: MAP opens the SHIPPING MAP, DSC first.
-     *  Drawn only when the gallery holds a pinned DSC call (dscGalSummary; no dead control). */
-    if ((galKind === '' || galKind === 'dsc') && galPage === 1 && !galStandalone) {
-      const kindAt = galKind;
-      void dscGalFetch().then((pins) => {
-        const words = dscGalSummary(pins);
-        // ★ a filter or page changed while it was asked: not this listing's row
-        if (!words || host.querySelector('.galDsc') || galKind !== kindAt || galPage !== 1 || !$('galView').hidden) return;
-        const row = document.createElement('div'); row.className = 'sres galDsc'; row.tabIndex = 0; row.setAttribute('role', 'button');
-        const f = document.createElement('span'); f.className = 'f'; f.textContent = 'DSC';
-        const n = document.createElement('span'); n.className = 'n';
-        n.appendChild(document.createTextNode(words));
-        n.appendChild(document.createElement('br'));
-        const src = document.createElement('span'); src.className = 'src'; src.textContent = DSC_GAL_WORDS;
-        n.appendChild(src);
-        const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.id = 'galDscMap'; mb.textContent = 'MAP';
-        mb.title = 'The DSC calls with a position, on the AVIATION & MARITIME map'; mb.setAttribute('aria-label', 'DSC calls with a position, on the aviation and maritime map');
-        mb.onclick = (e) => { e.stopPropagation(); void navMapOpen('dsc'); };
-        mb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); };
-        row.onclick = () => void navMapOpen('dsc');
-        row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void navMapOpen('dsc'); } };
-        row.appendChild(f); row.appendChild(n); row.appendChild(mb);
-        host.insertBefore(row, host.firstChild);
-      });
-    }
-    /* ★★ V12 beta90 THIS SERVER'S RANKING (src/utils/spotRanks.ts, docs/v12/PSK-REPORTER.md): on page 1 of ALL, while the
-     *  owner reports to PSK Reporter — its places as the directory published them, the source and age named. A card to
-     *  read, nothing to press; the server answers {"on":false} otherwise and nothing is drawn. */
-    // ★ beta92 (Stuart 11-23: top for 60 m / 80 m on PSK Reporter "but no mention of it on the server itself" — he was on
-    //   DIGITAL SPOTS): the card shows on ALL and on the spot kinds the ranking is about (DIGITAL SPOTS, CW, PSK).
-    if (RANK_KINDS.includes(galKind) && galPage === 1) {
-      void fetch(galUrl('/vibeserver/gallery/ranks.json'), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((rj) => {
-        const card = rankCard(rj, Date.now() / 1000);
-        if (!card || host.querySelector('.galRank') || !RANK_KINDS.includes(galKind) || galPage !== 1 || !$('galView').hidden) return;
-        const row = document.createElement('div'); row.className = 'sres galRank'; row.tabIndex = 0;
-        row.setAttribute('aria-label', `${card.title}. ${card.src}`);
-        const f = document.createElement('span'); f.className = 'f'; f.textContent = 'RANK';
-        const n = document.createElement('span'); n.className = 'n';
-        n.appendChild(document.createTextNode(card.title));
-        n.appendChild(document.createElement('br'));
-        const src = document.createElement('span'); src.className = 'src'; src.textContent = card.src;
-        n.appendChild(src);
-        row.appendChild(f); row.appendChild(n);
-        host.insertBefore(row, host.firstChild);
-      }).catch(() => { /* an older server: no card */ });
-    }
-    if (paged && pages > 1) renderGalleryPager(pages);
-  } catch {
-    host.innerHTML = '';
-    // ★ A dropped request on a gallery we have already paged is not "no gallery": say so and keep the pager.
-    if (galPages > 1) { note.textContent = 'That page did not load — try again, or pick another page.'; renderGalleryPager(galPages); }
-    else note.textContent = 'This server has no gallery (it may need updating).';
-  }
-}
-/** "‹ Newer · 1 … 6 7 8 … 14 · Older ›" and "Page 7 of 14" — buttons, so every input reaches them. */
-function renderGalleryPager(pages: number) {
-  const pager = $('galPager');
-  pager.innerHTML = '';
-  const go = (p: number) => { galScroll = 0; galOpenedRow = -1; void renderGallery(p).then(() => { $('galleryPanel').scrollTop = 0; }); };
-  const btn = (label: string, p: number, on = false, aria = '') => {
-    const b = document.createElement('button'); b.className = 'btn' + (on ? ' on' : ''); b.textContent = label;
-    if (aria) b.setAttribute('aria-label', aria);
-    if (on) b.setAttribute('aria-current', 'page');
-    b.disabled = p < 1 || p > pages;
-    b.onclick = () => go(p);
-    pager.appendChild(b);
-  };
-  btn('‹ Newer', galPage - 1, false, 'Newer page');
-  for (const sl of galleryPagerSlots(galPage, pages)) {
-    if (sl === 'gap') { const g = document.createElement('span'); g.className = 'gap'; g.textContent = '…'; pager.appendChild(g); }
-    else btn(String(sl), sl, sl === galPage, `Page ${sl}`);
-  }
-  btn('Older ›', galPage + 1, false, 'Older page');
-  const lab = document.createElement('span'); lab.className = 'lab'; lab.textContent = galleryPageLabel(galPage, pages);
-  pager.appendChild(lab);
-  pager.hidden = false;
-}
-/** ★ BACK: the list as it was — same page, same scroll, the row that was opened focused — no reload. */
-/* ★★ b98 THE HOURLY MESH LOG (vibe_mesh_gallery.h; src/utils/meshLog.ts the rules, meshLogDom.ts the drawing): a "meshlog"
- *  item opens as its messages in #galMesh (made here, beside #galText) — the same hour's other networks joined to it (the
- *  ALL NETWORKS chip), channel chips, a search, LOCAL / UTC and the exports. DOWNLOAD still saves the server's .txt. The
- *  hour still running is read again once a minute while it stays open. */
-let galMeshSeq = 0;
-function galMeshEl(): HTMLElement {
-  let el = document.getElementById('galMesh');
-  if (!el) { el = document.createElement('div'); el.id = 'galMesh'; el.hidden = true; $('galWrap').parentElement!.insertBefore(el, $('galWrap')); }
-  return el;
-}
-function galMeshHide() { galMeshSeq++; const el = document.getElementById('galMesh'); if (el) { el.hidden = true; el.innerHTML = ''; } }
-function galShowMesh(it: GalleryItem, body: string) {
-  const el = galMeshEl();
-  const seq = ++galMeshSeq;
-  $('galText').hidden = true; el.hidden = false;
-  const src = (x: GalleryItem, b: string): MeshLogSource => ({ it: x, net: meshNetOf(x), body: b });
-  const repaint = meshLogView(el, src(it, body), (s) => parseMeshLog(s.body, s.it.t, s.net));
-  const read = async (x: GalleryItem) => { try { const r = await fetch(galUrl(`/vibeserver/gallery/file/${encodeURIComponent(x.f)}`), { cache: 'no-store' }); return r.ok ? await r.text() : null; } catch { return null; } };
-  const others = async () => {
-    try {
-      const r = await fetch(galUrl('/vibeserver/gallery.json?kind=meshlog&limit=60'), { cache: 'no-store' });
-      const j = r.ok ? await r.json() : null;
-      const list: GalleryItem[] = Array.isArray(j?.items) ? j.items : [];
-      const same = sameHourItems(list.find((x) => x.f === it.f) || it, list);
-      const got: MeshLogSource[] = [];
-      for (const x of same) { const b = x.f === it.f && !meshIsLive(x, Date.now() / 1000) ? body : await read(x); if (b != null) got.push(src(x, b)); }
-      if (seq === galMeshSeq && got.length) repaint(got);
-    } catch { /* the opened item alone */ }
-  };
-  void others();
-  // ★ the running hour grows: read again once a minute while this item stays open
-  if (meshIsLive(it, Date.now() / 1000)) {
-    const again = () => setTimeout(() => { if (seq !== galMeshSeq || el.hidden) return; void others().then(() => { if (meshIsLive(it, Date.now() / 1000)) again(); }); }, 60000);
-    again();
-  }
-}
-function galleryBack() {
-  galMeshHide();
-  passRecordHide();   // ★★ beta98 the pass record goes with BACK
-  if (!$('galList').childElementCount) { void renderGallery(); return; }
-  $('galView').hidden = true; $('galList').hidden = false; $('galFilter').hidden = false;
-  galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24 the sky plot view goes with BACK
-  $('galRadio').hidden = !galRadios; $('galRange').hidden = !galRangeOk; $('galQf').hidden = !galQfOk; $('galQHelp').hidden = !galQfOk;   // ★ beta92 the filters back with the list
-  $('galPager').hidden = $('galPager').childElementCount === 0;
-  $('galleryPanel').scrollTop = galScroll;
-  const row = $('galList').children[galOpenedRow] as HTMLElement | undefined;
-  row?.focus({ preventScroll: true });
-}
-async function openGalleryItem(it: GalleryItem) {
-  const url = galUrl(`/vibeserver/gallery/file/${encodeURIComponent(it.f)}`);
-  ($('galDl') as HTMLAnchorElement).href = url + (url.includes('?') ? '&' : '?') + 'download=1';
-  ($('galDl') as HTMLAnchorElement).download = it.dn || it.f;   // ★ "ISM 433.92 2026-10-25.txt" where the item names one
-  $('galViewMeta').textContent = `${isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000, true) : it.title} · ${galFreq(it.hz)}${it.m ? ` ${it.m.toUpperCase()}` : ''} · ${galWhen(it.t)}`
-    + ` · ${galOriginWords(it)}`;
-  galMeshHide();
-  $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
-  $('galleryPanel').scrollTop = 0;
-  $('galBack').focus({ preventScroll: true });
-  galTrReset();
-  // ★ A chart or a picture is shown as itself; the browser fetches it (same origin, the same read auth).
-  const img = $('galImg') as HTMLImageElement;
-  galOutlineSetup(it, url);
-  const shownUrl = galCleanSetup(it, url);   // ★★ b100 WEFAX CLEAN: the clean copy when the switch is ON
-  // ★★ beta98 the pass record (a METEOR pass's signal timeline + constellation snapshots), when the item names one
-  passRecordSetup(it as { hl?: unknown }, (n) => fetch(galUrl(`/vibeserver/gallery/file/${encodeURIComponent(n)}`), { cache: 'no-store' }).then((r) => (r.ok ? r.text() : null)));
-  galQualSetup(null, null);
-  galCapSetup(it, url);   // ★★ beta98 the verdict, the details, the strip beside a picture, DOWNLOAD WITH STRIP
-  if (/\.(png|jpg)$/i.test(it.f)) {   // ★ V12 balloons: SSDV pictures are JPEGs
-    galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24
-    $('galText').hidden = true; img.hidden = false; img.src = shownUrl;
-    galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
-    return;
-  }
-  img.hidden = true; img.removeAttribute('src'); $('galText').hidden = false;
-  galQualSetup(it, null);
-  galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
-  galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24
-  $('galText').textContent = 'Loading…';
-  try {
-    const r = await fetch(url, { cache: 'no-store' });
-    const body = r.ok ? await r.text() : 'This item is no longer on the server (the gallery is full and keeps the newest).';
-    // ★ beta96 a day log's kept SNRs (" · SNR 18 dB" at a line's end) drawn as the chips (AIS, APRS, ISM, ORBCOMM)
-    const snrHtml = r.ok ? snrLogHtml(body, it.k) : '';
-    if (snrHtml) $('galText').innerHTML = snrHtml; else $('galText').textContent = body;
-    if (r.ok) galQualSetup(it, body);   // ★ beta96 NAVTEX: the quality bar and the SNR strip beside the text
-    if (r.ok && it.k === 'fctlm' && /\.csv$/i.test(it.f) && galShowTlm(it, body)) return;   // ★★ beta91 charts, not a CSV wall
-    if (r.ok && isMeshLog(it)) { galShowMesh(it, body); return; }   // ★★ b98 a readable list, not the raw lines
-    if (r.ok) void galTranslateSetup(it, body);
-  } catch { $('galText').textContent = 'Could not reach the server.'; }
-}
-
-/* ★★ beta96 a NAVTEX gallery message: the decode-quality bar and SNR timeline above it (the file's own head says the
- *  figures in words), and the strip down the left of the text — mapped from the record's slices (tl / tc) onto the file
- *  (the message text starts after its ZCZC line). An older record, or anything not NAVTEX: nothing. */
-function galQualSetup(it: GalleryItem | null, body: string | null) {
-  const wrap = $('galWrap'), strip = $('galStrip'), pre = $('galText');
-  const q = it && it.k === 'navtex' ? snrOfItem(it) : null, split = it && it.k === 'navtex' ? splitOfItem(it) : null;
-  $('galQual').hidden = !q && !split;
-  qualityBar($('galQBar'), split);
-  snrHBar($('galSnrBar'), q);
-  const base = body ? fileTextBase(body) : -1, from = body ? fileBodyStart(body) : -1;
-  const ranges = q && body && base >= 0 && from >= 0 ? snrRanges(q, base, body.length, from) : null;
-  // ★ only over the file as received — TRANSLATE replaces the text, and the strip goes until ORIGINAL brings it back
-  const paint = () => { if (pre.textContent === body) paintSnrStrip(wrap, strip, pre, ranges); else paintSnrStrip(wrap, strip, pre, null); };
-  galQualPaint = paint;
-  paint();
-  watchSnrStrip(wrap, () => galQualPaint(), pre);
-  if (!galQualMo && typeof MutationObserver !== 'undefined') {
-    galQualMo = new MutationObserver(() => requestAnimationFrame(() => galQualPaint()));
-    galQualMo.observe(pre, { childList: true, characterData: true, subtree: true });
-  }
-}
-/* ★★ beta98 WAS IT THE SIGNAL OR US? (src/utils/captureQuality.ts) — every item: the verdict line (THE SNR chip, ⚠, the
- *  words), DETAILS (SNR avg / lowest / highest, when, the lines, what we lost and where; the SNR over time). A picture: the
- *  strip down its left, line by line, striped where we lost capture (a tap names the lines), and DOWNLOAD WITH STRIP. No
- *  record (an older server or item): nothing — never a fake value. */
-function galCapSetup(it: GalleryItem, url: string) {
-  const q = captureOf(it);
-  const box = $('galCap'), strip = $('galCapStrip'), wrap = $('galImgWrap'), at = $('galCapAt');
-  const dl = $('galDlStrip') as HTMLAnchorElement;
-  box.hidden = false; at.hidden = true; at.textContent = '';   // ★ (Stuart 11-28) always: the origin badge, the chip beside it when measured
-  $('galCapMore').hidden = !q; $('galCapWords').textContent = '';
-  ($('galCapMore') as HTMLDetailsElement).open = false;
-  const chip = $('galCapChip'); chip.textContent = '';
-  { const o = document.createElement('span'); o.className = 'tag galCapOrigin'; o.textContent = galOriginTag(it); chip.appendChild(o); }
-  const isPic = /\.(png|jpg)$/i.test(it.f);
-  const hasStrip = !!q && isPic && !!q.strip;
-  wrap.classList.toggle('strip', hasStrip);
-  paintStrip(strip, hasStrip ? q : null, (w) => { at.textContent = w; at.hidden = false; });
-  dl.hidden = !(hasStrip && /\.png$/i.test(it.f));
-  if (!dl.hidden) {
-    dl.href = `${url}${url.includes('?') ? '&' : '?'}download=1&strip=1`;
-    dl.download = (it.dn || it.f).replace(/\.png$/i, '') + ' SNR strip.png';
-  }
-  if (!q) return;
-  const c = capChipEl(q); if (c) chip.appendChild(c);
-  $('galCapWords').textContent = captureVerdict(q);
-  const det = $('galCapDetail'); det.textContent = '';
-  for (const l of captureDetail(q)) { const d = document.createElement('div'); d.textContent = l; det.appendChild(d); }
-  $('galCapHelp').textContent = CAPTURE_HELP;
-  const svg = $('galCapGraph') as unknown as SVGSVGElement;
-  const draw = () => paintGraph(svg, q, Math.max(160, Math.min(520, Math.round(($('galView').clientWidth || 320) - 8))));
-  draw();
-  ($('galCapMore') as HTMLDetailsElement).ontoggle = draw;   // ★ laid out once open (its width)
-}
-let galQualPaint: () => void = () => {};
-let galQualMo: MutationObserver | null = null;
-/* ★★ V12 METEOR LRPT's MAP OUTLINE in the gallery viewer (docs/v12/LRPT-MAP-OVERLAY.md). The picture stays the saved
- *  plain PNG; the outline (its own small item, named by the picture's "geo") is an SVG over it, shown when the viewer's
- *  MAP OUTLINE switch is ON (remembered in this browser; OFF until switched — OUTLINE_DEFAULT_ON). DOWNLOAD follows the
- *  switch: ON = the server's copy with the outline burnt in (?outline=1). No key without an outline; a pass that failed
- *  its checks says why ("gw"); a picture from before this feature shows nothing extra. */
-let galOutlineSeq = 0;
-let galOutlineNow: Outline | null = null;
-let galOutlineUrl = '';
-/** ★★ b100 (Stuart 11-29, ORBCOMM's SKY PLOT in the gallery: "not sure what this is … it looks like remnants of a meteor
- *  image" — the "40°W 35°W" lines and the MAP OUTLINE: ON key were the last METEOR picture's outline): a view that is not a
- *  picture puts the outline away, and a fetch still on its way for the old picture is dropped (the seq). */
-function galOutlineHide() {
-  galOutlineSeq++; galOutlineNow = null; galOutlineUrl = '';
-  ($('galOutline') as HTMLButtonElement).hidden = true;
-  ($('galGeo') as unknown as SVGSVGElement).setAttribute('hidden', '');
-  const why = $('galOutlineWhy'); why.hidden = true; why.textContent = '';
 }
 /** ★★ b100 the CLEAN keys (live and gallery) say the one switch's state. */
 function decCleanPaintKey() {
@@ -22458,77 +20851,7 @@ function decCleanPaintKey() {
     b.setAttribute('aria-pressed', String(on)); b.classList.toggle('on', on); b.title = CLEAN_KEY_TITLE;
   }
 }
-/** ★★ b100 a WEFAX chart in the gallery: the CLEAN key, the picture and DOWNLOAD from the server's ?clean=1 copy when ON. */
-let galCleanUrl = '';
-function galCleanSetup(it: GalleryItem, url: string): string {
-  const isFax = it.k === 'wefax' && /\.png$/i.test(it.f);
-  $('galClean').hidden = !isFax;
-  galCleanUrl = isFax ? url : '';
-  if (!isFax) return url;
-  decCleanPaintKey();
-  const on = wefaxCleanOn();
-  ($('galDl') as HTMLAnchorElement).href = cleanUrl(url + (url.includes('?') ? '&' : '?') + 'download=1', on);
-  return cleanUrl(url, on);
-}
-function galCleanToggle() {
-  if (!galCleanUrl) return;
-  setWefaxCleanOn(!wefaxCleanOn()); decCleanPaintKey();
-  const on = wefaxCleanOn();
-  ($('galImg') as HTMLImageElement).src = cleanUrl(galCleanUrl, on);
-  ($('galDl') as HTMLAnchorElement).href = cleanUrl(galCleanUrl + (galCleanUrl.includes('?') ? '&' : '?') + 'download=1', on);
-}
-function galOutlineSetup(it: GalleryItem, url: string) {
-  const seq = ++galOutlineSeq;
-  const key = $('galOutline') as HTMLButtonElement, svg = $('galGeo') as unknown as SVGSVGElement, why = $('galOutlineWhy');
-  galOutlineNow = null; galOutlineUrl = url;
-  key.hidden = true; svg.setAttribute('hidden', ''); why.hidden = true; why.textContent = '';
-  const isPic = /\.png$/i.test(it.f);
-  const oi = isPic ? outlineOfItem(it) : { geo: '', why: '' };
-  if (oi.why && !oi.geo) { why.textContent = outlineWhyLine(oi.why); why.hidden = false; }
-  if (!oi.geo) return;
-  void fetch(galUrl(`/vibeserver/gallery/file/${encodeURIComponent(oi.geo)}`), { cache: 'no-store' })
-    .then((r) => (r.ok ? r.text() : null)).then((t) => {
-      if (seq !== galOutlineSeq || !t) return;
-      const o = parseOutline(t);
-      if (!o) return;
-      galOutlineNow = o;
-      key.hidden = false;
-      galOutlinePaint();
-    }).catch(() => {});
-}
-function galOutlinePaint() {
-  const key = $('galOutline') as HTMLButtonElement, svg = $('galGeo') as unknown as SVGSVGElement, img = $('galImg') as HTMLImageElement;
-  const on = outlineOn();
-  key.textContent = outlineKeyLabel(on); key.setAttribute('aria-pressed', on ? 'true' : 'false');
-  key.setAttribute('aria-label', outlineKeyA11y(on)); key.classList.toggle('on', on);
-  ($('galDl') as HTMLAnchorElement).href = outlineDownloadUrl(galOutlineUrl, on, !!galOutlineNow);
-  if (!galOutlineNow || !on) { svg.setAttribute('hidden', ''); return; }
-  const draw = () => { if (galOutlineNow) drawOutline(svg, galOutlineNow, img.clientWidth); svg.removeAttribute('hidden'); };
-  if (img.complete && img.clientWidth) draw(); else img.addEventListener('load', draw, { once: true });
-}
-function galOutlineToggle() {
-  if (!galOutlineNow) return;
-  setOutlineOn(!outlineOn());
-  galOutlinePaint();
-}
-
-/* ★★ V12 TRANSLATE in the gallery viewer (2026-10-23) — the BROWSER's own on-device Translator and LanguageDetector
- *    (Chrome/Edge 138+). Where the browser has no Translator, or cannot do this pair, the key is never drawn (AGENTS.md:
- *    no dead controls). Line by line, so the layout survives; ZCZC/NNNN, figures, positions, fade markers and garbage
- *    stay as received (src/utils/galleryTranslate.ts — the app's rule). Into the browser's language; shown in place,
- *    marked MACHINE TRANSLATION, and ORIGINAL toggles back. */
-let galTrSeq = 0;
-function galTrReset() {
-  galTrSeq++;
-  $('galTr').hidden = true; $('galTr').classList.remove('on'); $('galTr').textContent = 'TRANSLATE';
-  $('galTrNote').hidden = true; $('galTrNote').textContent = '';
-}
 const langLabel = (id: string) => { try { return new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }).of(id) || id; } catch { return id; } };
-async function galTranslateSetup(it: GalleryItem, body: string) {
-  galTrReset();
-  const seq = galTrSeq;
-  await translateSetup({ kind: it.k, title: it.title, body, btn: $('galTr') as HTMLButtonElement, textEl: $('galText'), note: $('galTrNote'), alive: () => seq === galTrSeq });
-}
 /** ★ The gallery's TRANSLATE, wherever a gallery text is shown (the viewer; the NAVTEX map's cards): its key, the text
  *  it swaps, the note under it, and whether that text is still the one shown (`alive`). */
 async function translateSetup(o: { kind: string; title: string; body: string; btn: HTMLButtonElement; textEl: HTMLElement; note: HTMLElement; alive: () => boolean }) {
@@ -22582,27 +20905,8 @@ async function translateSetup(o: { kind: string; title: string; body: string; bt
     } finally { busy = false; }
   };
 }
-/** ★★★ beta96 the gallery panel's own keys — once, whoever opens it first: the receiver's GALLERY key (initGallery, at
- *  connect) or the landing's (openGalleryViewer, before any radio). */
-let galPanelInited = false;
-function initGalleryPanel() {
-  if (galPanelInited) return;
-  galPanelInited = true;
-  $('galClose').onclick = () => { if (galStandalone) closeGalleryViewer(); else $('galleryPanel').classList.remove('open'); };
-  $('galBack').onclick = () => { galTrReset(); galleryBack(); };
-  $('galOutline').onclick = () => galOutlineToggle();
-  $('galClean').onclick = () => galCleanToggle();   // ★★ b100 WEFAX CLEAN   // ★ V12 METEOR LRPT's MAP OUTLINE switch
-  for (const b of Array.from($('galFilter').querySelectorAll('[data-kind]')) as HTMLButtonElement[]) {
-    b.onclick = () => {
-      galKind = b.dataset.kind || '';
-      for (const o of Array.from($('galFilter').querySelectorAll('[data-kind]'))) o.classList.toggle('on', o === b);
-      galPage = 1; galScroll = 0; galOpenedRow = -1;   // ★ a new filter starts at its newest page
-      void renderGallery(1);
-    };
-  }
-}
 function initGallery() {
-  $('galleryBtn').onclick = () => { togglePanel('galleryPanel'); if (isPanelOpen('galleryPanel')) { galPage = 1; void renderGallery(1); } };
+  $('galleryBtn').onclick = () => { togglePanel('galleryPanel'); if (isPanelOpen('galleryPanel')) galWith((g) => { g.galPageOne(); void g.renderGallery(1); }); };
   initGalleryPanel();
   $('decChan').onclick = () => lrptChanNext();   // ★★★ beta96 METEOR: the picture's channel (AUTO, composite, CH 1, 2, 4 …)
   $('decOutline').onclick = () => { setOutlineOn(!outlineOn()); decOutlinePaint(); };   // ★ …and the live picture's (the same choice)

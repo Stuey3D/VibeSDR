@@ -400,10 +400,7 @@ export function skyPlotQuery(kind: string, radio = '', days = 0, norad = 0, png 
 
 /** The radio a client is on, from its base URL / path: a radio behind a front door lives at …/r/<id>. '' = the root
  *  (a one-radio server: its dots are its own, the filter is not needed). */
-export function skyRadioFromBase(base: string | null | undefined): string {
-  const m = String(base ?? '').match(/\/r\/([0-9a-z]{1,16})\/?(?:[?#].*)?$/);
-  return m ? m[1] : '';
-}
+export { skyRadioFromBase } from './skyRadio';   // ★ b100 its own small file (the web page's start-up code asks it)
 
 // ── the picture (one geometry, drawn by react-native-svg in the app and as an SVG string on the web page) ──────────────
 export interface SkyScene {

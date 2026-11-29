@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { MAP_AUTOFIT_JS, AUTOFIT_CAMERA_MS, AUTOFIT_MAX_ZOOM, AUTOFIT_HYST } from '../src/utils/mapAutoFit';
 import { DIGI_FIT_MAX_ZOOM } from '../src/utils/digiMapShared';
-import { dscMapHtml } from '../web/client/src/dsc';
+import { dscMapHtml } from '../web/client/src/dscMapPage';   // ★ b100 the window's page moved out of dsc.ts
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); if (c) pass++; else fail++; };
@@ -260,9 +260,9 @@ console.log('── every map uses it ──');
 {
   const app = readFileSync('src/components/MapOverlay.tsx', 'utf8');
   const tracksWeb = readFileSync('web/client/src/tracks.ts', 'utf8') + readFileSync('web/client/src/mapChrome.ts', 'utf8');   // ★ the card system moved to mapChrome.ts
-  const main = readFileSync('web/client/src/main.ts', 'utf8');
-  const dsc = readFileSync('web/client/src/dsc.ts', 'utf8');
-  const ndbWeb = readFileSync('web/client/src/ndb.ts', 'utf8');
+  const main = readFileSync('web/client/src/main.ts', 'utf8') + readFileSync('web/client/src/digiMapPage.ts', 'utf8');   // ★ b100 the window's page
+  const dsc = readFileSync('web/client/src/dsc.ts', 'utf8') + readFileSync('web/client/src/dscMapPage.ts', 'utf8');   // ★ b100 the window's page moved
+  const ndbWeb = readFileSync('web/client/src/ndb.ts', 'utf8') + readFileSync('web/client/src/ndbView.ts', 'utf8');   // ★ b100 the view moved to ndbView.ts
   const ndbLayer = readFileSync('web/mapkit/ndblayer.js', 'utf8');
   const trackLayer = readFileSync('web/mapkit/tracklayer.js', 'utf8');
   const ndbList = readFileSync('src/components/NdbLiveList.tsx', 'utf8');

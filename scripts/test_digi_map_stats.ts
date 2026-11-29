@@ -83,7 +83,7 @@ const oneRadio = lib.digiStatsHtml(st, { tot: { ...tot0, spotsSent: 15473, unpla
 ok(oneRadio.stats.includes('reports are not split by radio') && oneRadio.summary.includes('SPOTS · ALL RADIOS'),
    'filtered to one radio: the spots are still said to be every radio\'s, in the panel and the summary');
 ok(oneRadio.summary.includes('from 1,005 transmitters (6 on the map)'), 'the summary counts the unplaced transmitters too (6 + 999)');
-const app94 = readFileSync('src/components/MapOverlay.tsx', 'utf8'), web94 = readFileSync('web/client/src/main.ts', 'utf8');
+const app94 = readFileSync('src/components/MapOverlay.tsx', 'utf8'), web94 = readFileSync('web/client/src/main.ts', 'utf8') + readFileSync('web/client/src/digiMapPage.ts', 'utf8');   // ★ b100 the window's page
 ok(/radioOnly:!!pick/.test(app94) && /radioOnly: !!radioPick/.test(web94), 'both pages tell the panel when the map is filtered to one radio');
 
 const noRx = lib.digiStatsHtml(lib.digiStats(items.map((x) => ({ ...x, km: null })), null), {});
@@ -99,7 +99,7 @@ const evil = lib.digiStatsHtml(lib.digiStats([it('<img src=x onerror=1>', '<b>X<
 ok(!/<img|<b>X/.test(evil.stats + evil.summary + evil.legend), 'off-air text is escaped wherever it lands');
 
 console.log('── both pages run this text ──');
-const app = readFileSync('src/components/MapOverlay.tsx', 'utf8'), web = readFileSync('web/client/src/main.ts', 'utf8');
+const app = readFileSync('src/components/MapOverlay.tsx', 'utf8'), web = readFileSync('web/client/src/main.ts', 'utf8') + readFileSync('web/client/src/digiMapPage.ts', 'utf8');   // ★ b100 the window's page
 ok(/\$\{kind === 'digi' \? DIGI_STATS_JS : ''\}/.test(app) && /digiStatsHtml\(/.test(app), 'the app\'s map embeds DIGI_STATS_JS and draws from it');
 ok(/\$\{DIGI_STATS_JS\}/.test(web) && /digiStatsHtml\(/.test(web), 'the web\'s map embeds DIGI_STATS_JS and draws from it');
 ok(!/function barList\(|function tally\(/.test(web), 'the web keeps no copy of its own (barList / tally gone)');
