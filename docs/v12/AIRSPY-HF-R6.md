@@ -23,7 +23,7 @@ and Meteor. The checks below are how that gets done.
 - "The samples go to USB by optimized DMA since the processing moved to the DSP."
 - AGC: "better gain curves, stability improvements, no clicks at the synthesizer switches".
 - "The HF+ Dual Port (BB tuner) gets the same features, but some old BB dies may not be smooth at the highest sample rate."
-- You flash it with `airspyhf_flash.exe`, which runs on **Windows only**. VibeServer does no flashing.
+- Airspy ship the update as `airspyhf_flash.exe`. The owner flashed his radio from macOS. VibeServer does no flashing.
 
 The firmware images carry `R6.0.0-CD` (HF+ Discovery, STA709 CD tuner) and `R6.0.0-BB` (Dual Port and early Discoveries).
 The radio should report the same string.
@@ -81,8 +81,8 @@ are where the old firmware had its unexplained 7.8 kHz error at 228.
 1. **The log line at open.** `journalctl -u vibeserver | grep 'airspyhf: open ok'` (or the radio's own unit). Expect:
    `airspyhf: open ok — firmware "R6.0.0-CD" (R6+ rules), rate 1024000 Hz: R6 firmware: 1024 kS/s, …; crop 102400 Hz per
    side, 819200 Hz shown; zero-IF; radio lists [192000,256000,…]`
-   **Send the whole line.** It shows the exact version string, the exact rates the radio lists (1475 might really be
-   1474560), and the architecture it reported.
+   **Send the whole line.** It shows the exact version string, the rates the radio lists (the owner's CD unit lists exactly
+   1475000; a BB unit is not confirmed yet), and the Zero-IF / Low-IF architecture it reported for the rate in use.
 2. **Setup → This radio's hardware.** The Span list should read Automatic / 1475 / 1024 / 768. The line under it shows the
    firmware, the rate, the reason and the span. On old firmware there is no list, only the one rate.
 3. **The span on screen.** The waterfall should be about 1180 / 819 / 614 kHz wide. Look at both edges. Is there a dead
