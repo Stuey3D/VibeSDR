@@ -159,6 +159,46 @@
     layers.splice(at + 1, 0, ...moved);
   }
 
+  /* ══ THE TILE CLIPPING MASKS — drawn only when a layer will use them ══════════════════════════════
+   * ★★ b100 (Stuart 11-29: "about 1,000 draw calls per map frame … seems excessive"). Measured on the AIR & SEA map
+   *  (1440×900 @2×, headless Edge, 460 aircraft): of 1,538 WebGL draw calls a frame at z5, 1,250 were MapLibre's tile
+   *  CLIPPING MASKS, not map content (z8: 781 of 1,028; z12: 314 of 413). Each mask fills its tile's area in the stencil
+   *  buffer, so at z5 that was ~100 screens of fill a frame — cheap on a desktop GPU, real on a phone or software GL.
+   *  MapLibre redraws one mask per visible tile whenever the next tile-clipped layer (fill / line / raster) reads a different source than the one before — and it does so (a) for layers hidden at this zoom (the
+   *  style interleaves basic and detail layers, *-b to z6/7 and *-d from z6/7, so every hidden one flips the source),
+   *  (b) in the OPAQUE pass for line and raster layers, which draw nothing there (only fills do), and (c) for a source
+   *  whose tiles are exactly the ones whose masks are already in the stencil buffer (our GeoJSON overlays and the
+   *  basic pack's river source share the base tile grid). None of those masks changes a pixel. So:
+   *   · a layer hidden at this zoom, or a non-fill layer in the opaque pass, draws no masks (it draws nothing);
+   *   · a layer whose tiles (the same keys, the same order) already hold their masks reuses them — the mask a tile
+   *     key gets is a pure function of the key, and every place MapLibre dirties the stencil sets
+   *     currentStencilSource = undefined, which forgets the reuse too (clearStencil each frame, the overlap modes).
+   *  After: z5 312, z8 467, z10 340, z12 209 a frame. Pixel-identical (the frame's own pixels read back, MapLibre's masks
+   *  vs these, z5–z12, Metal and SwiftShader: 0 pixels differ); the map draws the same layers in the same order.
+   *  ★ Written against MapLibre 5.24 (vendor/maplibre-gl.js): Painter._renderTileClippingMasks(layer, coords, rtt),
+   *    currentStencilSource, renderPass. Any other shape (a MapLibre upgrade) and it stays MapLibre's own. */
+  function trimClippingMasks(map) {
+    const p = map && map.painter;
+    if (!p || typeof p._renderTileClippingMasks !== 'function' || p._renderTileClippingMasks.length !== 3 || typeof p.clearStencil !== 'function' || p.__vsMasks) return false;
+    const draw = p._renderTileClippingMasks;
+    let src = p.currentStencilSource, keys = null;
+    Object.defineProperty(p, 'currentStencilSource', { configurable: true, enumerable: true,
+      get() { return src; },
+      set(v) { src = v; if (v === undefined) keys = null; } });
+    p._renderTileClippingMasks = function (layer, coords, rtt) {
+      if (rtt || !layer || src === layer.source || !coords || !coords.length || !layer.isTileClipped()) return draw.call(this, layer, coords, rtt);
+      if (layer.isHidden(this.transform.zoom)) return;                          // renderLayer draws nothing
+      if (this.renderPass === 'opaque' && layer.type !== 'fill') return;        // only fills draw in the opaque pass
+      let k = '';
+      for (let i = 0; i < coords.length; i++) k += coords[i].key + ',';
+      if (k === keys) { src = layer.source; return; }                           // these tiles' masks are already there
+      draw.call(this, layer, coords, rtt);
+      if (src === layer.source) keys = k;
+    };
+    p.__vsMasks = true;
+    return true;
+  }
+
   /* ══ THE GREYLINE — where it is night right now ══════════════════════════════════════════════════
    * ★★ Stuart, 2026-09-27: on the HFDL map too — "be interesting to see how many planes are flying at
    *    night vs the day". For this audience it is information, not decoration: HF propagates differently
@@ -215,6 +255,7 @@
       pixelRatio: Math.min(2, global.devicePixelRatio || 1),
     });
     map.touchZoomRotate.disableRotation();
+    try { trimClippingMasks(map); } catch (e) { /* MapLibre's own masks, as before */ }
     /* ★ a layer may ask for one of OUR icons before its PNG has arrived (Stuart 14:10: 'Image "vs-port" could not be
      *  loaded'): an empty stand-in at once, the real one in its place when it lands; any other missing image is
      *  logged once (window.__vsMissingImages — the e2e fails on it) */
