@@ -28,8 +28,9 @@
 //  5. A tentative signal becomes a SIGNAL only when it has decoded real characters at a real SNR AND its keying is not a
 //     copy of a much stronger neighbour's — sidelobes, key clicks and splatter are keyed by the strong signal, so they
 //     correlate with it; two operators never do. Ghosts are dropped and their bin held off for a while.
-//  6. Callsigns: a call heard in an identifying pattern (CQ … CALL, DE CALL, TEST CALL, CALL TEST, CALL CALL) twice on
-//     the same signal is a SPOT.
+//  6. Callsigns: a call heard in an identifying pattern (CQ … CALL, DE CALL, TEST CALL, CALL TEST, CALL CALL) on the
+//     same signal is a SPOT once it has its copies — ★★ b100 2, 3 or 4 by how likely the call is (known / common pattern /
+//     unseen) and never when it is one edit from a call already spotted there with more copies (decoders/cw_callbook.h).
 //
 // ★ Nothing here allocates per hop, takes a lock or knows about sockets: the caller (vibe_decoder_host.h) owns threads.
 #pragma once
@@ -85,7 +86,12 @@ public:
         double binHz = 46.875;        ///< target bin width; the FFT size is the nearest PFFFT size to rate/binHz
         int    keepGoneSec = 600;     ///< how long a signal that has gone stays in signals() (the "heard" list)
         int    respotSec = 600;       ///< a call is spotted again on the same signal after this
-        int    spotRepeats = 2;       ///< identifying patterns needed before a call is spotted
+        /** Identifying copies a KNOWN call needs before it is spotted; a call whose pattern is common needs one more, any
+         *  other call two more (★★ b100, decoders/cw_callbook.h — CW Skimmer's 2 / 3 / 4). */
+        int    spotRepeats = 2;
+        /** ★★ b100 THE CALL BOOK (decoders/cw_callbook.h): copies by how likely the call is, and the busted rule. Off =
+         *  the old flat spotRepeats and no busted rule (the bench's raw-accuracy runs only; every server path has it on). */
+        bool   callBook = true;
     };
     explicit Skimmer(const Config& c);
     ~Skimmer();
@@ -98,6 +104,11 @@ public:
     /** Decoded text as it arrives, per CONFIRMED signal (text held while it was tentative is sent on confirmation). */
     std::function<void(int id, double offsetHz, const std::string& text)> onText;
     std::function<void(const Spot&)> onSpot;
+    /** ★★ b100 WHERE A SIGNAL IS ON THE AIR (RF Hz) for the busted rule — which compares a call with the calls already
+     *  spotted on "the same frequency" by ANY engine of this process (a listener's skimmer and the band skimmer on one
+     *  band). Called on the feeding thread, only when a call is identified. Null (or ≤ 0 back): the rule compares within
+     *  this engine only, by offset. */
+    std::function<double(int signalId, double offsetHz)> rfOf;
 
     /** Confirmed signals, active first (strongest first), then the recently gone (newest first). */
     std::vector<SignalView> signals(bool includeGone = true) const;
@@ -120,6 +131,8 @@ public:
     uint64_t ghostsDropped() const;      ///< ghosts AND broadband (speech, data) dropped
     uint64_t broadbandDropped() const;   ///< of those, broadband
     uint64_t tentativesDropped() const;
+    /** ★★ b100 calls that had their copies but were held as BUSTS of a call already spotted (cw_callbook.h). */
+    uint64_t bustsHeld() const;
     /** ★ The floor's calibration, for the tests: the mean over the searched bins of (long average ÷ noise estimate).
      *  1.0 on pure noise when kFloorBias is right (cw_bench bias). */
     double noiseCalibration() const;

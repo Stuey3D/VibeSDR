@@ -14,6 +14,7 @@
 #include <vector>
 #include <rtl-sdr.h>
 #include <cmath>
+#include "decoders/cw_callbook.h"   // ★★ b100 the CW skimmers' known calls
 #include "vibe_spot_report.h"   // ★ V12 beta90 PSK Reporter (gridOf, the status line)
 #include "vibe_port_names.h"
 #include "local_sdr_shim.h"
@@ -985,6 +986,8 @@ Java_com_vibesdr_app_VibeLocalSDR_nativeSetBookmarksPath(JNIEnv* env, jobject, j
         const size_t slash = dir.find_last_of('/');
         vibe::LocalSdrShim::loadDabTransmitterLists(
             slash == std::string::npos ? std::string(".") : dir.substr(0, slash));
+        // ★★ b100 …and the CW skimmers' known calls (decoders/cw_callbook.h) beside them — the same "data dir is known" fact
+        vibe::cw::CallBook::shared().setFile((slash == std::string::npos ? std::string(".") : dir.substr(0, slash)) + "/cw-known-calls.txt");
     }
     if (c) env->ReleaseStringUTFChars(path, c);
 }

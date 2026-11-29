@@ -39,6 +39,8 @@ protected:
             c.loHz = lo_ - centreHz; c.hiHz = hi_ - centreHz;
             c.maxSignals = std::max(32, std::min(240, (int)((hi_ - lo_) / 300.0)));   // ★ a signal every 300 Hz at most
             sk_.reset(new cw::Skimmer(c));
+            // ★★ b100 the busted rule judges by RF (decoders/cw_callbook.h), shared with a listener's CW skimmer on the band
+            sk_->rfOf = [this](int, double off) { return centre_ + off; };
             rate_ = rate; centre_ = centreHz; anchored_ = false;
             sk_->onSpot = [this](const cw::Spot& p) {
                 if (!onSpot || p.call.empty()) return;

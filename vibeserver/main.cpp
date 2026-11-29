@@ -109,6 +109,7 @@
 #include "win_autostart.h"// ★ "Start VibeServer when Windows starts" — the boot task, the sign-in entry, the keeper
 #endif
 #include "vibe_port_names.h"   // ★ V12 beta90: a radio's port name as PSK Reporter's antenna text
+#include "decoders/cw_callbook.h"   // ★★ b100 the CW skimmers' known calls (persisted in the data dir)
 #include "vibe_spot_report.h"  // ★ V12 beta90: gridOf / cleanGrid for the receiver's locator
 #include "proc.h"         // vibeproc::run — the High Detail Maps download (curl, no shell)
 #include "pocket.h"        // ★ the pocket image's hotspot + captive portal — inert without its marker
@@ -5848,6 +5849,9 @@ int main(int argc, char** argv) {
             LocalSdrShim::setSpotReportFetcher(spotHttpGet);
             if (!frontDoorOnly) {
                 LocalSdrShim::setSpotReportStatusDir(handoffDir());
+                /* ★★ b100 THE CW CALL BOOK's file (decoders/cw_callbook.h): the calls this server knows (FT8/WSPR/… decodes,
+                 *  clean CW spots), ONE file for every radio process — each merges it on save, so all share what each learnt */
+                vibe::cw::CallBook::shared().setFile(vsDataDir() + "/cw-known-calls.txt");
                 vibe::spotreport::Reporter::shared().setRadioLabel(mine ? (mine->label.empty() ? mine->driver : mine->label) : std::string());
                 LocalSdrShim::setBudgetSerial(mine ? mine->serial : std::string());   // ★★★ b97 the background priority list's keys
                 applySpotReporting(g_serverConfig, mine);
