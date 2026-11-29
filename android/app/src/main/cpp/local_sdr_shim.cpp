@@ -31206,10 +31206,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                              + vsLandingJson()
                              + vsLandingLinksJson()   // ★★ V12 beta98 maps + gallery on the landing / directory
                              + "}";
+            /* ★★ b100 page audit (Stuart 11-29, "fix what you find"): this file was 18 KB UNCOMPRESSED on every visit (and asked
+             *  for several times) — gzip when the client takes it, as the page's other JSON already is (~4 KB on the wire). */
+            const bool vsjGz = acceptsGzip && body.size() > 1024;
+            const std::string vsjBody = vsjGz ? vibegz::gzip(body) : body;
             sock->sendstr("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
                           "Access-Control-Allow-Origin: *\r\n"
-                          "Cache-Control: no-store\r\nConnection: close\r\nContent-Length: "
-                          + std::to_string(body.size()) + "\r\n\r\n" + body);
+                          + std::string(vsjGz ? "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n" : "")
+                          + "Cache-Control: no-store\r\nConnection: close\r\nContent-Length: "
+                          + std::to_string(vsjBody.size()) + "\r\n\r\n" + vsjBody);
             sock->close();
         } else if (reqLine.rfind("GET /location", 0) == 0) {
             if (!vsPinHttpOk(sock, reqLine)) { sock->close(); return; }   // ★ PIN-gated when a PIN is set — see vsPinHttpOk (audit 2026-10-03)
@@ -32457,9 +32462,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             sock->close();
         } else if (reqLine.rfind("GET /icon-512.png", 0) == 0) {
             std::string body((const char*)kVibeIcon512, kVibeIcon512Len);
+            // ★★ b100 page audit: 63 KB (already an optimised palette PNG — re-compressing saves nothing) that the browser
+            //    fetches for the manifest on a first visit; kept a WEEK, not an hour, so a listener back the next day does
+            //    not download it again. It changes about once a year (a new mark: the browser picks it up within the week).
             sock->sendstr("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n"
                           "Access-Control-Allow-Origin: *\r\n"
-                          "Cache-Control: max-age=3600\r\nConnection: close\r\nContent-Length: "
+                          "Cache-Control: max-age=604800\r\nConnection: close\r\nContent-Length: "
                           + std::to_string(body.size()) + "\r\n\r\n" + body);
             sock->close();
         } else if (reqLine.rfind("GET /manifest.webmanifest", 0) == 0) {

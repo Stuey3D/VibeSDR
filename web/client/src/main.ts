@@ -330,6 +330,24 @@ import { wfModelVor, wfModelNdb, wfModelChannels, wfModelVfo, wfModelIsm, avBand
 import { rankCard } from '../../../src/utils/spotRanks';   // ★ V12 beta90 the gallery's ranking card
 import { dvsigOffered, dvsigVts, dvsigInfo, dvsigMapPoints, dvRow, dvTime, DV_PINS, DVSIG_NAME, DVSIG_HINT, type DvState } from '../../../src/services/dvsig';
 
+/* ★★ b100 page audit (Stuart 11-29: "fix what you find"): /vibeserver.json was fetched FOUR times on every visit (each part of
+ *  the page asking on its own, 18 KB each). One request answers every caller that asks for the same address within
+ *  VSJ_SHARE_MS — a poll on a longer interval still gets a fresh copy. Each caller gets its own Response (body read once). */
+const VSJ_SHARE_MS = 2000;
+const vsjShared = new Map<string, { at: number; p: Promise<{ status: number; text: string }> }>();
+function fetchVsJson(url: string): Promise<Response> {
+  let key = url; try { key = new URL(url, location.href).href; } catch { /* as given */ }
+  const now = Date.now();
+  let e = vsjShared.get(key);
+  if (!e || now - e.at > VSJ_SHARE_MS) {
+    const p = fetch(url, { cache: 'no-store' }).then(async (r) => ({ status: r.status, text: await r.text() }));
+    e = { at: now, p };
+    vsjShared.set(key, e);
+    p.catch(() => { if (vsjShared.get(key)?.p === p) vsjShared.delete(key); });
+  }
+  return e.p.then((x) => new Response(x.text, { status: x.status, headers: { 'Content-Type': 'application/json' } }));
+}
+
 /* ★★ THE DAB MARK IN THE STATION BAR (2026-10-02, mirrors the app's DabMark): the official WorldDAB path
  *  (dabplusLogo.ts), in the bar's own colour, split into two electrodes by a thin cut through the box's left
  *  wall — MAIN (radio body, handle, "dab") and PLUS (the "+]"). DAB+ (AAC) lights both; MP2 or a codec not
@@ -645,7 +663,7 @@ function initSplash() {
       if (!adminConfirmed) {
         let busy = false, freeIn = -1;
         try {
-          const r = await fetch(`${httpBase(host)}/vibeserver.json`, { cache: 'no-store' });
+          const r = await fetchVsJson(`${httpBase(host)}/vibeserver.json`);
           const j = await r.json();
           // ★★★ CLAIMABLE IS NOT BUSY. Past the guarantee the slot belongs to whoever wants it,
           //     so warning "connecting will disconnect them" describes the SERVER'S OWN RULE as
@@ -737,7 +755,7 @@ async function shapeSplash(host: string) {
   // ★ The ADMIN button appears only where there is an admin password to enter. `admin` comes
   //   from /vibeserver.json, which the picker already fetches for every server.
   try {
-    const ri = await fetch(`${httpBase(host)}/vibeserver.json`, { cache: 'no-store' });
+    const ri = await fetchVsJson(`${httpBase(host)}/vibeserver.json`);
     const ji = await ri.json();
     if (ji.admin === true) $('btnAdmin').hidden = false;
   } catch { /* not a VibeServer, or unreachable — leave the button hidden */ }
@@ -1036,7 +1054,7 @@ async function loadAudioPolicy(httpBase: string) {
   landingStepDone = false;
   firstConfigDone = false;
   try {
-    const r = await fetch(`${httpBase}/vibeserver.json`, { cache: 'no-store' });
+    const r = await fetchVsJson(`${httpBase}/vibeserver.json`);
     if (!r.ok) return;
     const j = await r.json();
     if (j.uncompressed === 'choice' || j.uncompressed === 'compat' || j.uncompressed === 'off')
@@ -7733,7 +7751,7 @@ async function tryViewerPin(): Promise<void> {
 let landingFlags: { maps?: boolean; gallery?: boolean; pin?: boolean } = {};
 async function landingFlagsRead(): Promise<void> {
   try {
-    const r = await fetch(readAuthUrl(P('/vibeserver.json')), { cache: 'no-store' });
+    const r = await fetchVsJson(readAuthUrl(P('/vibeserver.json')));
     landingFlags = r.ok ? landingFlagsOf(await r.json()) : {};
   } catch { landingFlags = {}; }
 }
@@ -7865,7 +7883,7 @@ async function showSplashRadios(): Promise<void> {
       //     an older server both keep working.
       const rid = encodeURIComponent((r as any).id || r.serial);
       const base = dataUrl(`/r/${rid}`);
-      const resp = await fetch(`${base}/vibeserver.json`, { cache: 'no-store' });
+      const resp = await fetchVsJson(`${base}/vibeserver.json`);
       if (!resp.ok) { latestRadioStatus.delete(r.serial); return null; }
       const j = await resp.json();
       latestRadioStatus.set(r.serial, j);
@@ -8068,7 +8086,7 @@ async function showSplashListeners(): Promise<void> {
   try {
     // ★ /vibeserver.json — NOT /vibeserver/identity, which does not exist and 404s in
     //   silence behind the try/catch. The endpoint is named for the file it pretends to be.
-    const r = await fetch(P('/vibeserver.json'), { cache: 'no-store' });
+    const r = await fetchVsJson(P('/vibeserver.json'));
     if (!r.ok) return;
     const j = await r.json();
     const n = Number(j.listeners) || 0, max = Number(j.maxUsers) || 0, wait = Number(j.waiting) || 0;
@@ -13739,7 +13757,7 @@ async function loadOwnerNotice() {
     //     limit, no aerial and no countdown. The owner's notice is machine-level and came back
     //     correct either way, which is exactly why this went unseen: the one field that worked
     //     hid the ones that could not (Stuart, 2026-08-19: "I never saw the new time message").
-    const r = await fetch(P('/vibeserver.json'), { cache: 'no-store' });
+    const r = await fetchVsJson(P('/vibeserver.json'));
     if (!r.ok) return;
     const j = await r.json();
     if (typeof j?.notice === 'string' && j.notice) showOwnerNotice(j.notice);
