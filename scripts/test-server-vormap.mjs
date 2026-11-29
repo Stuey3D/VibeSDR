@@ -89,6 +89,9 @@ try {
   await L.opened;
   await sleep(1500);
   const before = L.cfg && { c: L.cfg.centerFreq, v: L.cfg.vfo, m: L.cfg.mode };
+  // ★ beta98: the map covers the waterfall, so the client pauses it (spec on:0, as the web / app do under a map since beta97)
+  //   — only then does the map mode take its 1 fps floor (a client that never says counts as watching: ≤ 10 fps)
+  L.send({ type: 'spec', on: 0 });
   L.send({ type: 'vormap', on: 1 });
   ok(await until(() => !!L.last, 5000), 'a vormap report arrives');
   ok(L.last && L.last.windows === 5 && Array.isArray(L.last.wins) && L.last.wins.length === 5, `the windows: ${L.last && JSON.stringify(L.last.wins)}`);

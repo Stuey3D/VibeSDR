@@ -160,7 +160,9 @@ try {
   for (let i = 0; i < 12; i++) { const t = await q.js(`(() => { const m = document.getElementById("mShared"); return m && !m.hidden ? m.textContent : ""; })()`); if (t) lines.add(t.replace(/ · \d+ \/ \d+$/, '')); await sleep(500); }
   ok(lines.has('ADMIN TRIGGERED A SCAN') && lines.has('PLEASE WAIT'), `★ the SHARED TUNER slot alternates its two lines (${[...lines].join(' | ')})`);
   ok(/^PLEASE WAIT · \d+ \/ 41$/.test(await (async () => { for (let i = 0; i < 8; i++) { const t = await q.js(`document.getElementById("mShared").textContent`); if (/^PLEASE/.test(t)) return t; await sleep(500); } return ''; })()), '…with the progress on PLEASE WAIT');
-  ok(Number(await q.js(`getComputedStyle(document.getElementById("mMode")).opacity`)) < 0.5, 'the mode key is dimmed');
+  // ★ since 84820362b (ask-lock) the mode pill OPENS while held back — it is the way to the gallery, the maps and the DX log;
+  //   the demodulator / width / whole-radio / decoder keys INSIDE its menu are the ones locked (index.html body.scanLocked #mModeMenu)
+  ok(Number(await q.js(`getComputedStyle(document.getElementById("mMode")).opacity`)) >= 0.5, 'the mode pill stays lit (it opens to the gallery and the maps)');
   await q.call('Page.captureScreenshot', { format: 'png' }).then((r) => { if (process.env.SHOT_LOCK) fs.writeFileSync(process.env.SHOT_LOCK, Buffer.from(r.result.data, 'base64')); });
   ok(await q.until(`!document.body.classList.contains("scanLocked")`, 200000), 'when the scan ends the lock clears');
   ok(await q.until(`document.getElementById("mShared").textContent !== "PLEASE WAIT" && !/ADMIN TRIGGERED/.test(document.getElementById("mShared").textContent)`, 5000),

@@ -78,6 +78,9 @@ try {
   await sleep(1200);
   const before = lastCfg && { c: lastCfg.centerFreq, v: lastCfg.vfo, m: lastCfg.mode };
 
+  // ★ beta98: the map covers the waterfall, so the client pauses it (spec on:0, as the web / app do under a map since beta97)
+  //   — only then does the map mode take its 1 fps floor (a client that never says counts as watching: ≤ 10 fps)
+  ws.send(JSON.stringify({ type: 'spec', on: 0 }));
   ws.send(JSON.stringify({ type: 'ndb', on: 1 }));
   ok(await until(() => !!last, 5000), 'an ndb report arrives');
   ok(last && last.lo === 190000 && last.hi === 535000, `the band searched: ${last && last.lo}–${last && last.hi}`);
