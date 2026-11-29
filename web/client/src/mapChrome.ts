@@ -21,6 +21,7 @@ import { padRehighlight } from './gamepad';
 import { loadVibemapSource } from './chunkCache';
 import { MAP_AUTOFIT_JS } from '../../../src/utils/mapAutoFit';
 import { MESH_ROUTE_JS } from '../../../src/utils/meshRoute';   // ★★ beta96 a mesh node's route, drawn hop by hop   // ★ beta92 ONE auto fit for every map (the ADS-B map's)
+import { timeChipFor, timeChipWords, type TimeChip } from '../../../src/utils/mapCards';   // ★★★ b100 the time indicator on the MAP chip
 import { CARD_IDS, CARD_NARROW_W, CARD_W, CARD_W_SNUG, CARD_ROOMY_W, cardPlace, oneSide, MAP_HELP, MAP_HELP_NOTES, cardOpenRule, STICKY_CARDS, CARD_IDLE_MS, cardDefaults, cardLimit as cardLimitFor, cardToggle, trimOutliers, type CardId, shortMap } from '../../../src/utils/mapCards';
 import { modeIconSvg } from '../../../src/utils/modeIcons';
 import { layerCountText } from '../../../src/utils/mapChrome';   // ★★★ beta97 hotfix ON THE MAP / HEARD
@@ -749,6 +750,16 @@ body.trkMapUp > :not(.trkView) *,body.trkMapUp > :not(.trkView){animation-play-s
 .mDock[data-zoom="paused"] .zst{color:#ffd34d}
 .mDock[data-zoom="off"] .zst{color:#9fb0c2}
 .mDock .zst .zNo{color:#ff5a4d}
+/* ★★★ b100 the TIME INDICATOR (mapCards.ts timeChipOf): read-only, under the auto-zoom state — a clock over the window the
+ *  MAP card's TIME box is set to (1H · 1D · 7D …), or the clock over the SESSION MARK for THIS SESSION. The chips' monospace. */
+.mDock .tst{display:flex;flex-direction:column;align-items:center;gap:1px;color:#8fa2b5;margin-top:3px;padding-top:4px;border-top:1px solid rgba(120,200,120,.28)}
+.mDock .tst[hidden]{display:none}
+.mDock .tst svg{display:block;width:13px;height:13px}
+.mDock .tst .tsT{font:700 9.5px/1 ui-monospace,Menlo,monospace;letter-spacing:.02em;color:#e8eef5;white-space:nowrap}
+.mDock .tst .tsS{width:12px;height:9px;color:#e8eef5}
+.trkView[data-short] .mChipsL .mDock[data-dock="map"] .hCard,.trkView[data-short] .mChipsR .mDock[data-dock="map"] .hCard{width:auto;min-width:var(--trk-tab-w,44px)!important}
+.trkView[data-short] .mDock[data-dock="map"] .mchip .ic{flex-direction:row!important;align-items:center;gap:4px}
+.trkView[data-short] .mDock .tst{margin:0 0 0 2px;padding:0 0 0 5px;border-top:0;border-left:1px solid rgba(120,200,120,.28)}
 .trkCard2 .fitSect .btn.fit[data-zoom="paused"]{background:#3a2e0e;color:#ffd34d;border-color:#ffd34d}
 .trkCard2 .fitSect .btn.fit[data-zoom="paused"]::after{content:" ‖"}
 .trkCard2 .fitSect .btn.fit[data-zoom="off"]{background:#2a1d1d;color:#ff8a6b;border-color:#8a3434}
@@ -1104,7 +1115,7 @@ export class TrackView {
       + `<div class="edgeDock mTime" data-dock="time" data-side="right" hidden><div class="hCard"><button type="button" class="hTuck" aria-label="Hide the time remaining" title="Tuck away">›</button>`
       + `<div class="hBody tClock" role="timer" aria-live="off"><span class="tCap"></span><span class="tNum"></span></div></div>`
       + `<button type="button" class="hTab" aria-label="Time remaining" title="Time remaining"><span class="tIcon"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 7v5l3.5 2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="hTabChev" aria-hidden="true">‹</span></button></div>`
-      + `${dock('map', 'right', 'MAP', `<span class="ic">${modeIconSvg('map', 'mIco')}<span class="zst" aria-hidden="true"></span></span>`, 'the map controls', false, modeIconSvg('map', 'tIco'))}</div>`
+      + `${dock('map', 'right', 'MAP', `<span class="ic">${modeIconSvg('map', 'mIco')}<span class="zst" aria-hidden="true"></span><span class="tst" aria-hidden="true" hidden></span></span>`, 'the map controls', false, modeIconSvg('map', 'tIco'))}</div>`
       + `<div class="mChips mChipsBL">${dock('list', 'bottom', 'LIST', `<span class="ic">${LIST_SVG}<span class="cn"></span><svg class="arw" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 7.5 6 4l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`, 'the list', false, `${LIST_SVG.replace('mIco', 'tIco')}<span class="tCn"></span>`)}</div>`
       // ★★★ the ? HELP button, bottom-right above the map's attribution (its (i) is the attribution's own — kept)
       // ★★★ the SCALE as its own little edge chip (Stuart 11-27: "scale could be its own little chip on the side of the
@@ -1155,6 +1166,7 @@ export class TrackView {
         const id = b.dataset.rng || '';
         for (const o2 of Array.from(r.querySelectorAll('[data-rng]'))) o2.setAttribute('aria-pressed', String(o2 === b));
         o.onRange?.(id);
+        this.timeSync(id);
         this.refit = true;
       };
     }
@@ -1214,6 +1226,7 @@ export class TrackView {
       for (const ev of ['pointerdown', 'keydown', 'wheel', 'focusin']) c.addEventListener(ev, () => this.idleArm(), { passive: true });
     }
     this.cardsLoad();
+    if (o.ranges?.length) { this.rngList = o.ranges; this.timeSync(o.range ?? ''); }   // ★ b100 the time indicator from the opts' window
     this.setToggles(o.toggles ?? [], o.toggled ?? {});
     for (const id of CARD_IDS) this.cardsAvail(id, this.cardAvail.has(id));
     this.viewSync();
@@ -2644,11 +2657,36 @@ export class TrackView {
         b.onclick = () => {
           for (const o2 of Array.from(host!.querySelectorAll('[data-rng]'))) o2.setAttribute('aria-pressed', String(o2 === b));
           this.o.onRange?.(b.dataset.rng || '');
+          this.timeSync(b.dataset.rng || '');
           this.refit = true;
         };
       }
     }
     if (host) for (const b of Array.from(host.querySelectorAll('[data-rng]')) as HTMLElement[]) b.setAttribute('aria-pressed', String(b.dataset.rng === current));
+    this.rngList = ranges; this.timeSync(current);
+  }
+  /* ★★★ b100 THE TIME INDICATOR on the MAP chip (Stuart 11-29) — read-only: it mirrors the TIME box (setRanges, or a press
+   *  in it) and is hidden on a map with no time window. Its press is the MAP chip's: the card that holds the box opens. */
+  private rngList: Array<{ id: string; label: string; words: string }> = [];
+  private timeNow: TimeChip | null = null;
+  /** For the drivers: the indicator as drawn ('' = none; 'session' = the session mark). */
+  get timeChip(): string { return !this.timeNow ? '' : this.timeNow.kind === 'session' ? 'session' : this.timeNow.text; }
+  private timeSync(current: string) {
+    const t = timeChipFor(this.rngList, current);
+    const dk = this.root.querySelector('.mDock[data-dock="map"]') as HTMLElement | null, el = dk?.querySelector('.tst') as HTMLElement | null;
+    if (!el) return;
+    const sig = t ? `${t.kind}|${t.text}|${t.words}` : '';
+    if (el.dataset.sig === sig) return;
+    el.dataset.sig = sig;
+    this.timeNow = t;
+    el.hidden = !t;
+    if (t) el.dataset.time = t.kind === 'session' ? 'session' : t.text; else delete el.dataset.time;
+    el.innerHTML = !t ? '' : `${modeIconSvg('clock', 'tsC')}${t.kind === 'session'
+      ? '<svg class="tsS" viewBox="0 0 12 9" aria-hidden="true"><rect x="1" y="0.5" width="2" height="8" rx=".6" fill="currentColor"/><path d="M5 0.6v7.8L11.2 4.5z" fill="currentColor"/></svg>'
+      : `<span class="tsT">${esc(t.text)}</span>`}`;
+    const b = dk!.querySelector('.mchip') as HTMLElement | null;
+    if (b) { b.dataset.time = timeChipWords(t); this.chipWords(); }
+    this.cardsLayout();
   }
   private tabSig = '';
   /** ★★ beta96 the list's TABS (AIRCRAFT · MESSAGES · SHIPS …, liveMaps.ts liveTabs) in its header, with their counts.
@@ -3236,6 +3274,15 @@ export class TrackView {
    *  Shown on the MAP chip (under its glyph — a badge in the corner did not read at 16 px) and on the AUTO key. */
   private cardPausedFit = false;
   private zoomStateNow: 'on' | 'off' | 'paused' | '' = '';
+  private zoomWords = '';
+  /** the MAP chip's tooltip / name: the auto-zoom state, then the time window (b100) */
+  private chipWords() {
+    const b = this.root.querySelector('.mDock[data-dock="map"] .mchip') as HTMLElement | null;
+    if (!b) return;
+    const said = [this.zoomWords, b.dataset.time || ''].filter(Boolean).join('. ');
+    b.title = said ? `Map controls \u2014 ${said}` : 'Map controls';
+    b.setAttribute('aria-label', `MAP \u2014 open the map controls${said ? '. ' + said : ''}`);
+  }
   private zoomStateSync() {
     let st: { on?: boolean; paused?: boolean } | null = null;
     try { st = this.af?.state?.() ?? null; } catch { st = null; }
@@ -3249,8 +3296,7 @@ export class TrackView {
       if (z) dk.dataset.zoom = z; else delete dk.dataset.zoom;
       const zs = dk.querySelector('.zst') as HTMLElement | null;
       if (zs) zs.innerHTML = z === 'on' ? modeIconSvg('zoomAuto', 'zIco') : z === 'paused' ? modeIconSvg('zoomPause', 'zIco') : z === 'off' ? `${modeIconSvg('zoomLens', 'zIco')}${modeIconSvg('noEntry', 'zNo')}` : '';
-      const b = dk.querySelector('.mchip') as HTMLElement | null;
-      if (b) { b.title = words ? `Map controls \u2014 ${words}` : 'Map controls'; b.setAttribute('aria-label', `MAP \u2014 open the map controls${words ? '. ' + words : ''}`); }
+      this.zoomWords = words; this.chipWords();
     }
     this.fitBtn.dataset.zoom = z;
     if (words) this.fitBtn.title = words;

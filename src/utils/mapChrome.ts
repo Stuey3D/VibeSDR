@@ -78,7 +78,13 @@ export interface ChromeIn {
    *  "the chip doesn't grow to accommodate it"), never smaller than a chip. */
   layersTallW?: number;
   layersTallH?: number;
+  /** ★★★ b100 the MAP chip carries the TIME INDICATOR (mapCards.ts timeChipOf — the window MAP's TIME row is set to): the
+   *  chip grows to hold it, under the glyph in the tall layout (MAP_TIME_H), beside it in the short row (MAP_TIME_W). */
+  mapTime?: boolean;
 }
+/** ★★★ b100 the room the MAP chip's time indicator adds: tall (under the glyph) / short row (beside it). */
+export const MAP_TIME_H = 26;
+export const MAP_TIME_W = 26;
 export interface ChromeGeom {
   short: boolean;
   /** Tall layout: every chip down the left (MAP included). */
@@ -164,7 +170,7 @@ export function chromeGeom(p: ChromeIn): ChromeGeom {
   if (short) {
     // ── ONE top row hanging from the top edge, inside the safe rectangle; ✕ first, RATE last ──
     const wOf = (id: ChipId, compact: boolean) => id === 'layers' ? Math.max(TAB_W, finite((compact ? p.layersCompactW : p.layersW) ?? TAB_W, TAB_W))
-      : id === 'rate' ? rateW : TAB_W;
+      : id === 'rate' ? rateW : id === 'map' && p.mapTime ? TAB_W + MAP_TIME_W : TAB_W;
     const lay = (compact: boolean) => {
       const out: ChromeGeom['boxes'] = {};
       let x = safe.l;
@@ -202,8 +208,9 @@ export function chromeGeom(p: ChromeIn): ChromeGeom {
   const leftIds: ChipId[] = (['servers', 'tune', 'layers', 'stats'] as ChipId[]).filter(has);
   // the whole stack MAP would join: the ✕, the chips, the LIST chip, their gaps
   const lyH = Math.max(CHIP, finite(p.layersTallH ?? CHIP, CHIP)), lyW = Math.max(CHIP, finite(p.layersTallW ?? CHIP, CHIP));
-  const hOf = (id: ChipId) => (id === 'layers' ? lyH : CHIP);
-  const stackH = boxes.exit.h + GAP + (leftIds.length + 1) * (CHIP + GAP) + (leftIds.includes('layers') ? lyH - CHIP : 0) + LIST_CHIP_H;
+  const mapH = p.mapTime ? CHIP + MAP_TIME_H : CHIP;   // ★★★ b100 the time indicator under the glyph
+  const hOf = (id: ChipId) => (id === 'layers' ? lyH : id === 'map' ? mapH : CHIP);
+  const stackH = boxes.exit.h + GAP + leftIds.length * (CHIP + GAP) + (mapH + GAP) + (leftIds.includes('layers') ? lyH - CHIP : 0) + LIST_CHIP_H;
   const one = has('map') && oneSideRule(h, stackH);
   if (one) leftIds.push('map');
   let y = boxes.exit.h + GAP;
@@ -211,7 +218,7 @@ export function chromeGeom(p: ChromeIn): ChromeGeom {
   const leftFoot = y;
   // the right column under RATE (or under the top inset when no RATE): CHAT, then MAP when flanking; then HEALTH, TIME
   let ry = (boxes.rate ? boxes.rate.h : ins.top) + GAP;
-  for (const id of (['chat', ...(one ? [] : ['map'])] as ChipId[]).filter(has)) { boxes[id] = { x: w - CHIP - ins.right, y: ry, w: CHIP + ins.right, h: CHIP }; cardFrom[id] = 'R'; ry += CHIP + GAP; }
+  for (const id of (['chat', ...(one ? [] : ['map'])] as ChipId[]).filter(has)) { const hh = hOf(id); boxes[id] = { x: w - CHIP - ins.right, y: ry, w: CHIP + ins.right, h: hh }; cardFrom[id] = 'R'; ry += hh + GAP; }
   if (has('health')) { const hh = Math.max(CHIP, finite(p.healthH ?? CHIP, CHIP)); boxes.health = { x: w - CHIP - ins.right, y: ry, w: CHIP + ins.right, h: hh }; cardFrom.health = 'R'; ry += hh + GAP; }
   if (has('time')) { boxes.time = { x: w - CHIP - ins.right, y: ry, w: CHIP + ins.right, h: CHIP }; cardFrom.time = 'R'; ry += CHIP + GAP; }
   if (boxes.rate) cardFrom.rate = 'R';
