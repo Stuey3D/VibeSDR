@@ -304,7 +304,19 @@
     }
     map.on('moveend', declutterSoon);
     // ★ beta98 MapLibre places its names a moment after the camera stops: place the items' labels again once it has
-    try { if (map._gl) map._gl.on('idle', declutterSoon); } catch (e) { /* not the GPU map */ }
+    /* ★★ b100 (Stuart 11-29, Safari: 1,350 wake-ups a second on the AIR & SEA map) — but MapLibre fires 'idle' after
+     *  EVERY lone frame, and the GPU aircraft layer draws up to 30 of those a second with the camera still: the whole
+     *  declutter (a getBoundingClientRect per label between class changes, ~40 forced layouts a pass with the NAVTEX
+     *  items) ran on each one, and its own rAF made a second frame. Now only the idle AFTER something that can move a
+     *  name — the camera, a resize, the style, the basemap's tiles (not our GeoJSON's setData) — re-places them. */
+    var idleDirty = true;
+    function idleWant(e) {
+      if (e && e.type === 'sourcedata') { var gs = null; try { gs = e.sourceId && map._gl.getSource(e.sourceId); } catch (err) { gs = null; } if (gs && gs.type === 'geojson') return; }
+      idleDirty = true;
+    }
+    function onIdle() { if (!idleDirty) return; idleDirty = false; declutterSoon(); }
+    var IDLE_WANT = ['move', 'resize', 'styledata', 'sourcedata'];
+    try { if (map._gl) { map._gl.on('idle', onIdle); IDLE_WANT.forEach(function (n) { map._gl.on(n, idleWant); }); } } catch (e) { /* not the GPU map */ }
     // ★ beta96 the map's box changed size (the AIR & SEA map's top bar grows and shrinks with its chips): place again
     try { map.on('resize', declutterSoon); } catch (e) { /* a map without the event */ }
     map.on('movestart', nogOn); map.on('zoomstart', nogOn);
@@ -637,7 +649,7 @@
       items.clear();
       if (trailLine) try { trailLine.remove(); } catch (err) { /* gone with the map */ }
       if (rxMk) try { rxMk.remove(); } catch (err) { /* gone with the map */ }
-      try { map.off('movestart', nogOn); map.off('zoomstart', nogOn); map.off('moveend', nogOff); map.off('zoomend', nogOff); map.off('zoomend', zoomed); map.off('moveend', declutterSoon); map.off('moveend', vbSoon); if (map._gl) map._gl.off('idle', declutterSoon); } catch (err) { /* gone */ }
+      try { map.off('movestart', nogOn); map.off('zoomstart', nogOn); map.off('moveend', nogOff); map.off('zoomend', nogOff); map.off('zoomend', zoomed); map.off('moveend', declutterSoon); map.off('moveend', vbSoon); if (map._gl) { map._gl.off('idle', onIdle); IDLE_WANT.forEach(function (n) { map._gl.off(n, idleWant); }); } } catch (err) { /* gone */ }
       if (vbTimer) { clearTimeout(vbTimer); vbTimer = 0; }
       lastList = null;
       if (card.parentNode) card.parentNode.removeChild(card);
