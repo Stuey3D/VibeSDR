@@ -2380,6 +2380,8 @@ PODS:
     - React-Core
   - VibeLocalSDR (1.0.0):
     - React-Core
+  - VibeMidi (1.0.0):
+    - ExpoModulesCore
   - VibeTlsTrust (1.0.0):
     - React-Core
   - Yoga (0.0.0)
@@ -2490,6 +2492,7 @@ DEPENDENCIES:
   - RNWorklets (from `../node_modules/react-native-worklets`)
   - VibeICloudKVS (from `../modules/vibe-icloud-kvs`)
   - VibeLocalSDR (from `../modules/vibe-local-sdr`)
+  - VibeMidi (from `../modules/vibe-midi/ios`)
   - VibeTlsTrust (from `../modules/vibe-tls-trust`)
   - Yoga (from `../node_modules/react-native/ReactCommon/yoga`)
 
@@ -2703,6 +2706,8 @@ EXTERNAL SOURCES:
     :path: "../modules/vibe-icloud-kvs"
   VibeLocalSDR:
     :path: "../modules/vibe-local-sdr"
+  VibeMidi:
+    :path: "../modules/vibe-midi/ios"
   VibeTlsTrust:
     :path: "../modules/vibe-tls-trust"
   Yoga:
@@ -2721,7 +2726,7 @@ SPEC CHECKSUMS:
   ExpoHaptics: c6d063c3bfda1c1d6d7fdf237ffb612c4fc09954
   ExpoKeepAwake: 8a96e2075b75641001f55393d7e6600a5b808f09
   ExpoLogBox: b39a76aab749833d58111c3be1264bb90f3b92d4
-  ExpoModulesCore: 6b1107c67d0ffd583481fc431954fa9f60bcd554
+  ExpoModulesCore: 6ba5961b7ff9dec5ad27d2a4dc226a3876c32240
   ExpoModulesJSI: ef7f197a8e7eeb245557f560ade794bfc1abdc79
   ExpoModulesWorklets: 0340ed9a30017f8597b90a1ef9aa210c43e44c4b
   ExpoModulesWorkletsAdapter: 7f3e892ebc321917cbea2612efdcce8ecb6b0a3b
@@ -2813,6 +2818,7 @@ SPEC CHECKSUMS:
   RNWorklets: 43af89f696342f91118a2f1f3a879056e2f47331
   VibeICloudKVS: 479562e95e00badc42d741ee9e7bc8c331eabde8
   VibeLocalSDR: a077c4caa70d3dd4d9f8e5e114d66d3ab6aeed8c
+  VibeMidi: f0501a3861cae5261898e9b0ed7cdc1f08d01f17
   VibeTlsTrust: 399a5982eb5c383c9922c4b615d32f46ed9b4e42
   Yoga: fe50ab299e578f397fef753cf309c6703a4db29b
 
