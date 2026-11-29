@@ -176,7 +176,7 @@ try {
 
   console.log('── the time filter ──');
   { const rng = JSON.parse(await ev(`JSON.stringify([...${view}.querySelectorAll('[data-rng]')].map(b => b.textContent + ':' + b.getAttribute('aria-pressed')))`)).join(' ');
-    ok(rng === '1 H:false 24 H:true THIS SESSION:false', `the live map offers 1 H · 24 H (the receiver keeps 24 h), 24 H chosen, and beta96 THIS SESSION (${rng})`); }
+    ok(rng === '1 H:false 24 H:false 7 DAYS:true THIS SESSION:false', `the live map offers 1 H · 24 H · 7 DAYS (beta99: the receiver keeps 7 days), 7 DAYS chosen, and beta96 THIS SESSION (${rng})`); }
   const n24 = await ev(`document.querySelectorAll('.vtl-mk:not(.vtl-gone)').length`);
   // ★ map cards: the time filter lives in MAP CONTROLS — its card opened first (a hidden key cannot take focus, and focus
   //   left on CLOSE MAP made Enter close the map: '13 → 0', then 'Uncaught')
