@@ -12213,7 +12213,8 @@ function satViewAnchor() {
   const cr = c.getBoundingClientRect(), br = box?.getBoundingClientRect();
   return { lineX: wf.hzToX(spec.frequency + satMarkerOffset(), cr.width), dialX: wf.hzToX(spec.frequency, cr.width), viewW: cr.width,
            boxRight: br && box && !box.hidden ? br.right - cr.left : 0, min: !!box?.classList.contains('min'), anchored: satAnchored,
-           dial: spec.frequency, shift: satMarkerOffset(), left: cr.left, top: cr.top, h: cr.height };
+           dial: spec.frequency, shift: satMarkerOffset(), left: cr.left, top: cr.top, h: cr.height,
+           centre: spec.viewCenterHz(), span: spec.spanHz(), locked: spec.followVfo };   // ★ b100 test-web-sat-vfo.mjs
 };
 function satViewAnchorRun(on: boolean) {
   if (on && !satAnchorTimer) satAnchorTimer = window.setInterval(satViewAnchor, 1000);
