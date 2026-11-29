@@ -287,9 +287,10 @@ import {
   vtsHex, vtsLine, vtsLineSegments, vtsFit, VTS_DROP_ORDER, type VtsDroppable, type VtsLineParts,
 } from '../../../src/services/vtsLine';
 import { WholeModeResume, holdLapsed, WHOLE_LABEL, type WholeKind, type ResumeStep } from '../../../src/services/wholeModeResume';
-import { plainEnglish } from '../../../src/utils/cwVocab';
 // ★★ beta98 EXPLAIN for every amateur messaging mode (FT8 … WSPR, JS8, CW / RTTY / PSK): ONE explainer, the app's too
-import { explainSpot, explainFreeText, showRawUnder } from '../../../src/utils/amateurExplain';
+/** ★★ b100 main.ts split: EXPLAIN's readers (cwVocab + amateurExplain, lazy/explainText.ts) come the first time a box
+ *  EXPLAIN can read shows (syncCwPlain → explainNow). Until they land a line shows as sent — then every view redraws. */
+const explainMod = lazyModule(() => import('./lazy/explainText'), 'EXPLAIN');
 import { cwHasWpmRange, cwWpmText } from '../../../src/utils/cwFormat';
 import { RTTY_WAITING, rttyShort, rttyJoin } from './rttySkim';   // ★★ V12 the RTTY skimmer's rows and card
 import { callHtml, wireQrz } from './qrzLink';
@@ -16153,7 +16154,20 @@ let cwPlainQueued = false;
 /* ★★ beta96 the satellite panel's transponder rows switch the same setting (satellites.ts xpdrCwPlainSet): follow it */
 window.addEventListener('vibe:cwplain', (e) => { cwPlainOn = !!(e as CustomEvent).detail; try { syncCwPlain(); } catch { /* the box not built yet */ } });
 /** A row's text as the PLAIN key says to show it. */
-function cwRead(t: string): string { return cwPlainOn && explainHere() ? plainEnglish(t) : t; }
+function cwRead(t: string): string { if (!(cwPlainOn && explainHere())) return t; const x = explainNow(); return x ? x.plainEnglish(t) : t; }
+/** ★★ b100 EXPLAIN's readers if they are here; else fetched (once) and every explained view redrawn when they land. */
+let explainAsked = false;
+function explainNow(): typeof import('./lazy/explainText') | null {
+  const x = explainMod.now();
+  if (x || explainAsked) return x;
+  explainAsked = true;
+  explainMod.when(() => {
+    if (!(cwPlainOn && explainHere())) return;
+    syncCwPlain(); renderCw(); renderRttyCard();
+    if (bandSpots || spotsShown()) renderSpots();
+  }, () => { explainAsked = false; });
+  return null;
+}
 /** ★★ V12 (2026-11-14) EXPLAIN is CW's AND RTTY's — RTTY uses the same codes (Stuart: "the same CW translator needs to
  *  be added as RTTY seems to use the same abbreviation codes as CW"): ONE dictionary (src/utils/cwVocab), one key, one
  *  setting — the one-signal text, the skimmer's rows and its card. */
@@ -16167,6 +16181,9 @@ function spotsShown(): boolean { return $('decBox').classList.contains('open') &
 function syncCwPlain() {
   const key = document.getElementById('cwPlain');
   const cw = explainHere();
+  // ★★ b100 main.ts split: a box EXPLAIN can read is showing — its readers are fetched now (once), so the key's first press
+  //    explains at once, as it did when they were part of the page
+  if (cw) explainNow();
   const what = spotsShown() ? 'messages' : activeDec === 'rtty' ? 'RTTY' : activeDec === 'psk' ? 'PSK' : 'CW';
   // ★ EXPLAIN ↔ RAW: the legend names what a press does (Stuart, 2026-10-30) — never lit, the legend carries the state.
   if (key) {
@@ -16188,7 +16205,8 @@ function queueCwPlainText() {
     if (!(cwPlainOn && explainHere())) { if (out.textContent) out.textContent = ''; return; }
     const raw = document.getElementById('decText')?.textContent || '';
     const atBottom = out.scrollHeight - out.scrollTop - out.clientHeight < 24;
-    out.textContent = plainEnglish(raw);
+    const x = explainNow();   // ★★ b100 the readers on their way: the text as sent meanwhile (redrawn when they land)
+    out.textContent = x ? x.plainEnglish(raw) : raw;
     if (atBottom) out.scrollTop = out.scrollHeight;
   });
 }
@@ -20196,10 +20214,11 @@ function spotMsgHtml(sp: Spot): string {
   const m = typeof sp.msg === 'string' ? sp.msg.trim() : '';
   // ★★ beta98 EXPLAIN: the message in plain English, the message as sent kept under it (dim); a skimmer's spot with no
   //    message says what the skimmer heard it doing (its `how`: CQ, TEST, DE, QSO). RAW: exactly as now.
-  if (cwPlainOn && explainHere()) {
-    const x = explainSpot({ mode: sp.mode, msg: m, how: sp.how, callsign: sp.callsign }, undefined, countryForCallsign);
+  const ex = cwPlainOn && explainHere() ? explainNow() : null;   // ★★ b100 null while the readers are on their way
+  if (ex) {
+    const x = ex.explainSpot({ mode: sp.mode, msg: m, how: sp.how, callsign: sp.callsign }, undefined, countryForCallsign);
     if (x) return `<span class="smsg sexpl"><bdi>${escapeHtml(x)}</bdi></span>`
-      + (showRawUnder(m, x) ? `<span class="smsg sraw" title="As decoded"><bdi>${escapeHtml(m)}</bdi></span>` : '');
+      + (ex.showRawUnder(m, x) ? `<span class="smsg sraw" title="As decoded"><bdi>${escapeHtml(m)}</bdi></span>` : '');
   }
   return m ? `<span class="smsg"><bdi>${escapeHtml(m)}</bdi></span>` : '';
 }
@@ -20209,10 +20228,11 @@ function bandSkimTextHtml(sg: BandSkimSignal): string {
   const t = bandSkimText(sg);
   const wait = sg.mode === 'RTTY' && !sg.set;
   // ★★ beta98 EXPLAIN: the plain reading (a garbled line stays as sent — amateurExplain isGarbled), the text as sent under it
-  if (!wait && t && cwPlainOn && explainHere()) {
-    const x = explainFreeText(t);
+  const ex = !wait && t && cwPlainOn && explainHere() ? explainNow() : null;   // ★★ b100 null while the readers are on their way
+  if (ex) {
+    const x = ex.explainFreeText(t);
     return `<span class="sskim q-${sg.q}"><bdi>${escapeHtml(x)}</bdi></span>`
-      + (showRawUnder(t, x) ? `<span class="smsg sraw" title="As decoded"><bdi>${escapeHtml(t)}</bdi></span>` : '');
+      + (ex.showRawUnder(t, x) ? `<span class="smsg sraw" title="As decoded"><bdi>${escapeHtml(t)}</bdi></span>` : '');
   }
   return `<span class="sskim q-${sg.q}${wait ? ' wait' : ''}"><bdi>${escapeHtml(wait ? t : t || '…')}</bdi></span>`;
 }

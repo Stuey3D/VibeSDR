@@ -193,11 +193,12 @@ ok('raw not repeated when nothing changed', !showRawUnder('G4ABC 599', 'G4ABC 59
 ok('raw not shown for a spot with no message', !showRawUnder('', 'G4ABC was calling anyone for a contact (CQ).'));
 
 // ── 8. ONE explainer: the web page and the app both read it, behind the CW box's one key ──
-const web = readFileSync(new URL('../web/client/src/main.ts', import.meta.url), 'utf8');
+const web = readFileSync(new URL('../web/client/src/main.ts', import.meta.url), 'utf8')
+  + readFileSync(new URL('../web/client/src/lazy/explainText.ts', import.meta.url), 'utf8');   // ★ b100 the readers load on first use
 const app = readFileSync(new URL('../src/components/DecoderPanel.tsx', import.meta.url), 'utf8');
 const cwv = readFileSync(new URL('../src/components/CwView.tsx', import.meta.url), 'utf8');
 const dcl = readFileSync(new URL('../src/services/DecoderClient.ts', import.meta.url), 'utf8');
-ok('web imports the shared explainer', /from '\.\.\/\.\.\/\.\.\/src\/utils\/amateurExplain'/.test(web));
+ok('web imports the shared explainer', /from '(\.\.\/)+src\/utils\/amateurExplain'/.test(web));   // ★ b100 via lazy/explainText.ts
 ok('web: a spot\'s message line explained (explainSpot), the raw kept under it (sraw)', /function spotMsgHtml[\s\S]{0,900}explainSpot\([\s\S]{0,400}sraw/.test(web));
 ok('web: EXPLAIN on every spots list, PSK too', /activeDec === 'psk' \|\| spotsShown\(\)/.test(web));
 ok('web: EXPLAIN on a collapsed list expands it', /if \(cwPlainOn && spotsShown\(\) && !spotsExpanded\) \$\('sfExpand'\)\.click\(\)/.test(web));
