@@ -25,6 +25,42 @@
 #include "vibe_usrp_caps.h"
 #include "vibe_usrp_images.h"   // ★ V12: the owner's image folder (a clone's own FPGA image) — /vibeserver/usrp-images
 
+/* ★★★ b100 THE AIRSPY HF+'s FIRMWARE AND RATE CHOICE, as JSON fields — told to the apps (hwinfo's `radio`) and the setup
+ *  page (/vibeserver/hardware's `ahf`) from ONE function, so the two cannot drift (vibe_airspyhf_fw.h has the rules).
+ *    firmware   the radio's whole version string ("R6.0.0-CD"), "" if it gave none — shown on the radio's line
+ *    fwKnown    a version number was found in it; fwR6 — R6.0.0 or later
+ *    rateWhy    why it runs at the rate it does (the log line's words); rateNow the rate; shownHz the span shown
+ *  R6 only — older firmware has no choice, so nothing is drawn for one (AGENTS.md):
+ *    rateOffer  what the owner may pick, widest first; rateAuto what Automatic picks on this host; ratePinned the running
+ *               rate is the owner's pick; autoValue the `rate` the page saves for Automatic (ahffw::kAutoRate) */
+static std::string ahfFirmwareJson(const vibe::AirspyHfSource& a) {
+    auto esc = [](const std::string& t) {
+        std::string o;
+        for (char c : t) { if (c == '"' || c == '\\') o += '\\'; if ((unsigned char)c >= 0x20) o += c; }
+        return o;
+    };
+    const vibe::ahffw::Fw fw = a.firmware();
+    const vibe::ahffw::Choice ch = a.rateChoice();
+    std::string j = ",\"firmware\":\"" + esc(fw.raw) + "\",\"fwKnown\":" + (fw.known ? "true" : "false")
+                  + ",\"fwR6\":" + (vibe::ahffw::r6Plus(fw) ? "true" : "false")
+                  + ",\"rateWhy\":\"" + esc(ch.why) + "\""
+                  + ",\"rateNow\":" + std::to_string(a.rateInForce())
+                  // ★ the span shown, from the SAME rule as the crop (never re-derived by a reader)
+                  + ",\"shownHz\":" + std::to_string((long long)std::llround(
+                        vibe::ahffw::shownSpanHz((double)a.rateInForce(), vibe::ahffw::r6Plus(fw))));
+    const auto offer = a.rateOffer();
+    if (!offer.empty()) {
+        j += ",\"rateOffer\":[";
+        for (size_t i = 0; i < offer.size(); ++i) j += (i ? "," : "") + std::to_string(offer[i]);
+        j += "],\"rateOfferShown\":[";   // ★ each one's span shown, by the crop rule itself
+        for (size_t i = 0; i < offer.size(); ++i)
+            j += (i ? "," : "") + std::to_string((long long)std::llround(vibe::ahffw::shownSpanHz((double)offer[i], true)));
+        j += "],\"rateAuto\":" + std::to_string(ch.autoRate) + ",\"ratePinned\":" + (ch.pinned ? "true" : "false")
+           + ",\"autoValue\":" + std::to_string(vibe::ahffw::kAutoRate);
+    }
+    return j;
+}
+
 // Android builds the USB/librtlsdr local-hardware path; iOS builds only the
 // RTL-TCP path (no USB host SDR on iOS). The USB code stays compiled on iOS via a
 // no-op rtl-sdr stub (start() is never invoked there), so the shared DSP/net/
@@ -8630,6 +8666,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  raising the floor just shows a flat cutoff" — cosmetic, and the statistics stay poisoned. */
     double edgeCutoffHz() const {
         if (!ahf) return 0.0;                 // only the HF+ has lobes this wide
+        /* ★★★ b100 THE TABLE NOW LIVES IN vibe_airspyhf_fw.h (ahffw::edgeCutoffHz), BRANCHED ON THE FIRMWARE. Older firmware
+         *  gets exactly the figures below, unchanged (vibeserver/test-airspyhf-fw.cpp holds them to the hertz); R6.0.0 and
+         *  later get Airspy's own "80 % alias-free" — 10 % per side at every rate (1475 → 1180 kHz shown, 1024 → 819).
+         *  Without the branch an R6 radio at 1475 was cropped by this table to 768 kHz: twice the CPU, the old view. */
+        return vibe::ahffw::edgeCutoffHz(sampleRate, ahf->firmwareR6());
+        /* The pre-b100 table, kept as the reasoning for the old-firmware figures (unreachable):
         if (sampleRate <= 192001.0) return 30000.0;
         if (sampleRate <= 256001.0) return 40000.0;
         if (sampleRate <= 384001.0) return 50000.0;
@@ -8646,6 +8688,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //    ★ Brown's 80 kHz is the right figure for "where is it unusable"; this is the right
         //    figure for "what should a person be shown". They are different questions.
         return (sampleRate - 768000.0) / 2.0;   // 72 kHz per side at 912
+        */
     }
     /** The part of the capture that is actually receivable. */
     double usableSpan() const { return std::max(sampleRate * 0.5, sampleRate - 2.0 * edgeCutoffHz()); }
@@ -13966,7 +14009,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //     server too otherwise that breaks all the dead space fix we added").
             // ★ Asked of the RADIO, not hard-coded: an HF+ Dual Port is not a Discovery, and the
             //   highest rate it reports is the right answer for whichever one is plugged in.
+            // ★★★ b100: THE RATE IN FORCE, not the highest listed. They were the same thing until firmware R6.0.0, whose
+            //     highest (1475) is not necessarily the one chosen (vibe_airspyhf_fw.h chooseRate). Still ONE rate: an R6
+            //     owner's choice of 1475 / 1024 / 768 is made in setup from hardware's `ahf.offer`, and takes effect when
+            //     the radio next opens — this list is what clients and the rate-picking code may ASK for, and asking the
+            //     HF+ for anything else is a no-op (it is never re-rated live).
             if (auto* a = ahf.get()) {
+                if (const uint32_t r = a->rateInForce()) return std::to_string(r);
                 const auto& rl = a->sampleRates();
                 if (!rl.empty()) return std::to_string(*std::max_element(rl.begin(), rl.end()));
             }
@@ -27939,10 +27988,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             for (size_t i = rl.size(); i-- > 0; ) out.push_back((double)rl[i]);
             return out;
         }
+        /* ★★★ b100 THE HF+: THE ONE RATE IN FORCE — supportedRatesImpl()'s answer, as the comment there demands. This listed
+         *  EVERY rate the radio advertises, and each was a trap: a listener picking 768 on old firmware had setSampleRate()
+         *  hold the radio at 912 while the DSP was rebuilt for nearestRate(768000) = 768 — a pitch shift by 912/768. On R6
+         *  the list is longer still. The owner's R6 choice is made in setup (hardware's `ahf.offer`), never by a listener. */
         if (useAirspyHf()) {
+            if (const uint32_t r = ahf->rateInForce()) return { (double)r };
             std::vector<double> out;
             const auto& rl = ahf->sampleRates();
-            for (size_t i = rl.size(); i-- > 0; ) out.push_back((double)rl[i]);
+            if (!rl.empty()) out.push_back((double)*std::max_element(rl.begin(), rl.end()));
             return out;
         }
         /* ★ An R2 does 2.5/10 MS/s and a Mini 3/6 — enumerated from the radio, never assumed. */
@@ -29824,6 +29878,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                           + (lost ? "none" : useIcom() ? "icom" : rsp ? "sdrplay" : hf ? "airspyhf" : hrf ? "hackrf" : asp ? "airspy" : usr ? "usrp" : "rtl")
                           + "\",\"present\":" + (lost ? "false" : "true")
                           + ",\"rates\":[" + supportedRates() + "]"
+                          // ★★ b100 an HF+'s firmware and (R6) its rate choice — the setup page's radio line + Span list
+                          + ((!lost && hf && ahf) ? ",\"ahf\":{" + ahfFirmwareJson(*ahf).substr(1) + "}" : std::string())
                           // ★ What the dongle calls itself, so the setup page can warn that a
                           //   Blog V4 does not want automatic direct sampling — see deviceModel().
                           + ",\"model\":\"" + LocalSdrShim::instance().deviceModel() + "\""
@@ -50918,7 +50974,11 @@ int LocalSdrShim::startAirspyHfCommon(int index, int fd,
     // 228 kHz tunes ~7.8 kHz off frequency on the current firmware (open, unexplained).
     // ★ Stuart: "I think we just offer the default on the server too otherwise that breaks all
     // the dead space fix we added." 0 = "ask the radio" — see nearestRate().
-    sampleRate = 0.0;
+    // ★★★ b100: THE OWNER'S SAVED RATE GOES THROUGH NOW, and the SOURCE decides what it means (vibe_airspyhf_fw.h
+    //     chooseRate): old firmware ignores it and runs its top rate, exactly as the `sampleRate = 0.0` that stood here did;
+    //     R6 honours it only when it is one of the R6 offer (1475 / 1024 / 768) and otherwise chooses from the benchmark.
+    //     A stored 912000 — every existing HF+ config — is "Automatic" on R6.
+    if (!(sampleRate > 0.0)) sampleRate = 0.0;
     impl->ahf = std::make_unique<vibe::AirspyHfSource>();
     Impl* self = impl;
     impl->ahf->setSink([self](const float* iq, int n) {
@@ -50938,8 +50998,9 @@ int LocalSdrShim::startAirspyHfCommon(int index, int fd,
     // something impossible — open() has already snapped it to the nearest real one, and
     // everything downstream (FFT size, channel decimation) must be built from THAT, not from
     // what was requested.
-    const auto& rl = impl->ahf->sampleRates();
-    impl->sampleRate = rl.empty() ? sampleRate : (double)impl->ahf->nearestRate(sampleRate);
+    // ★★ b100: the rate IN FORCE — the one chooseRate picked and setSampleRate programmed. nearestRate(request) was the
+    //    same number only while every request resolved to the top rate.
+    impl->sampleRate = impl->ahf->rateInForce() ? (double)impl->ahf->rateInForce() : (double)impl->ahf->nearestRate(0);
     impl->fftSize = fftSizeForRate(impl->sampleRate);
     impl->startEngine();
     impl->buildAudio();
@@ -55559,6 +55620,14 @@ void LocalSdrShim::setSampleRate(double rate) {
      *     THAT — Impl::anySource(), one list, in one place. See the note there. */
     const bool asp = impl->useAirspy();
     if (!impl->anySource()) return;
+    /* ★★ b100 AN HF+ IS NEVER RE-RATED LIVE: every request resolves to the rate chosen at open (AirspyHfSource::setSampleRate).
+     *  So a request is "the rate it is already running" whatever its figure — and that must do nothing (the note below),
+     *  rather than tear the engine down to rebuild it at the same rate. */
+    if (ahf && impl->ahf && impl->ahf->rateInForce() && impl->sampleRate > 0
+        && std::fabs(impl->sampleRate - (double)impl->ahf->rateInForce()) < 1.0) {
+        LOGI("sample rate %.0f asked of the Airspy HF+ — it runs at %u, chosen at open; nothing to do", rate, impl->ahf->rateInForce());
+        return;
+    }
 
     // ★★★ ASKING FOR THE RATE IT IS ALREADY RUNNING AT MUST DO NOTHING. Everything below stops the
     //     IQ source, joins the reader AND the DSP thread, rebuilds the engine and the audio chain
@@ -55732,7 +55801,10 @@ void LocalSdrShim::setSampleRate(double rate) {
         //   ★ REVERTED to the pre-2026-08-02 form along with the rest of the Airspy path — see the
         //   note in airspyhf_source.cpp. The measured-rate and decimation work is in git and will
         //   come back with verification behind it.
-        actual = (uint32_t)impl->ahf->nearestRate(rate);
+        // ★★★ b100: WHAT IS IN FORCE, not nearestRate(rate). setSampleRate() above resolves every request to the rate chosen
+        //     at open, so building the DSP for nearestRate(768000) = 768 while the radio stayed at 912 was a pitch shift by
+        //     the ratio — reachable whenever a client asked for one of the other listed rates.
+        actual = impl->ahf->rateInForce() ? impl->ahf->rateInForce() : (uint32_t)impl->ahf->nearestRate(rate);
         // ★★★ RE-APPLY THE TUNED CENTRE. An HF+ runs LOW-IF at some sample rates and zero-IF at
         //   others (airspyhf_is_low_if reports which, and open() logs it), so the offset the
         //   library applies to reach baseband is RATE-DEPENDENT. Changing the rate could
@@ -56103,9 +56175,12 @@ std::string LocalSdrShim::radioCapsJsonCore() const {
         //     hundred lines up: "the hwinfo rates list, radioCapsJson and resumeCaptureIdle. NAME
         //     EVERY SOURCE." I fixed one of the three in 3.0.0-5 and this was still wrong.
         j += ",\"rates\":[";
-        const auto& rl = a.sampleRates();
-        if (!rl.empty()) j += std::to_string(*std::max_element(rl.begin(), rl.end()));
-        j += "]}";
+        // ★★ b100: the rate IN FORCE — the same one supportedRatesImpl() now gives (R6's highest is not always the one run).
+        if (const uint32_t r = a.rateInForce()) j += std::to_string(r);
+        else { const auto& rl = a.sampleRates(); if (!rl.empty()) j += std::to_string(*std::max_element(rl.begin(), rl.end())); }
+        j += "]";
+        j += ahfFirmwareJson(a);   // ★ b100 the firmware, and on R6 the rate choice — see ahfFirmwareJson
+        j += "}";
         return j;
     }
     // ★★★ AND HACKRF BEFORE THE DONGLE BRANCH, FOR THE REASON WRITTEN DIRECTLY ABOVE. The RTL

@@ -14,6 +14,7 @@
 #include <vector>
 #include <rtl-sdr.h>
 #include <cmath>
+#include "vibe_airspyhf_fw.h"   // ★ b100 the HF+ R6 rate from the benchmark
 #include "decoders/cw_callbook.h"   // ★★ b100 the CW skimmers' known calls
 #include "vibe_spot_report.h"   // ★ V12 beta90 PSK Reporter (gridOf, the status line)
 #include "vibe_port_names.h"
@@ -1239,6 +1240,9 @@ Java_com_vibesdr_app_VibeLocalSDR_nativeRunBenchmark(JNIEnv* env, jobject, jstri
                                      for (auto& a : vibe::runAdsbRows(adsbClip, 6.0)) r.push_back(a);
                                      return r; }, 7, decoderClip);
     } catch (...) { j.clear(); }
+    /* ★★ b100 THE AIRSPY HF+'s R6 RATE from this run (vibe_airspyhf_fw.h): taken at the radio's next open, this session
+     *  only — the result is kept by the app, not here, so a fresh process opens at 1024 kS/s until the next run. */
+    if (!j.empty()) { const vibe::ahffw::Bench hb = vibe::ahffw::benchFromJson(j); vibe::ahffw::benchVerdict(&hb); }
     // ★ Back on the air: the take-back is given time (libusb letting go — vsBenchBringBack's lesson), then the idle work.
     if (released) {
         std::string err;

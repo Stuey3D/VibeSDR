@@ -196,17 +196,41 @@ bool AirspyHfSource::finishOpen(double sampleRateHz, double centreHz,
     // ★ ASK THE RADIO what rates it has. An HF+ Discovery tops out near 912 kHz where a dongle
     // does 2.4 MSPS, so a hard-coded list would offer rates it cannot do — and the failure
     // would be a stream that never starts rather than an error anyone could read.
+    std::vector<uint32_t> rl;
     uint32_t n = 0;
-    if (airspyhf_get_samplerates(impl_->dev, &n, 0) == AIRSPYHF_SUCCESS && n > 0) {
-        rates_.assign(n, 0);
-        if (airspyhf_get_samplerates(impl_->dev, rates_.data(), n) != AIRSPYHF_SUCCESS)
-            rates_.clear();
-        std::sort(rates_.begin(), rates_.end());
+    if (airspyhf_get_samplerates(impl_->dev, &n, 0) == AIRSPYHF_SUCCESS && n > 0 && n <= 100) {
+        rl.assign(n, 0);
+        if (airspyhf_get_samplerates(impl_->dev, rl.data(), n) != AIRSPYHF_SUCCESS)
+            rl.clear();
+        rl.erase(std::remove(rl.begin(), rl.end(), 0u), rl.end());
+        std::sort(rl.begin(), rl.end());
     }
     // ★ A LAST RESORT ONLY — the real list comes from the radio. 912 kHz is the Discovery's
     // top rate (measured on hardware 2026-07-27; earlier comments here said 768, which is
     // the older HF+ Dual Port's ceiling, not this one).
-    if (rates_.empty()) rates_ = { 912000 };
+    if (rl.empty()) rl = { 912000 };
+
+    /* ★★★ b100 THE FIRMWARE DECIDES THE RULES — see vibe_airspyhf_fw.h. Airspy's R6.0.0 (2026-11-28) replaced the rate list
+     *  (1475 / 1024 / 768 / 650 / 512 / 256 / 192 kS/s, "80 % alias-free"; no 912), so the version is read BEFORE the rate
+     *  is chosen. ★ The reply buffer is zeroed and the call's own result checked: an old radio that answers nothing, or
+     *  junk, parses as unknown — and unknown is the old firmware's rules, exactly as shipped. Read on every open (a radio
+     *  re-flashed between a close and a reopen is a different radio). */
+    char ver[64];
+    std::memset(ver, 0, sizeof ver);
+    const int vrc = airspyhf_version_string_read(impl_->dev, ver, (uint8_t)sizeof ver);
+    ahffw::Fw fw = vrc == AIRSPYHF_SUCCESS ? ahffw::parseFw(std::string(ver, strnlen(ver, sizeof ver))) : ahffw::Fw{};
+    /* ★★ THE RATE: chosen once per open, never re-rated live. `sampleRateHz` is what was asked — the owner's saved rate on
+     *  a first open, the rate in force on a reopen (restartStream / reopenOnFd / the shim's reacquire all pass it back), so a
+     *  reopen keeps the rate the DSP was built for. Old firmware ignores it: the top rate, as before. */
+    ahffw::Choice ch = ahffw::chooseRate(rl, fw, ahffw::benchVerdict(), sampleRateHz);
+    {
+        std::lock_guard<std::mutex> lk(infoMtx_);
+        rates_ = rl;
+        fw_ = fw;
+        choice_ = ch;
+        fwR6_.store(ahffw::r6Plus(fw), std::memory_order_relaxed);
+    }
+    runRate_ = ch.rate;
 
     // ★★★ ENABLE THE LIBRARY'S OWN DSP EXPLICITLY, never by inheriting a default. It does the
     // IQ correction AND — the part that matters — the IF SHIFT: an HF+ runs LOW-IF at some
@@ -241,9 +265,19 @@ bool AirspyHfSource::finishOpen(double sampleRateHz, double centreHz,
     // ★ Say what we actually got. The requested rate is a hint (the radio's list wins) and
     // low-IF vs zero-IF changes what the library is doing internally — both are worth having in
     // a log when someone reports the radio being deafer than it should be.
-    std::fprintf(stderr, "airspyhf: open ok, rate %u Hz, %s-IF, %zu rates offered\n",
-                 (unsigned)nearestRate(0),
-                 airspyhf_is_low_if(impl_->dev) ? "LOW" : "zero", rates_.size());
+    /* ★★★ b100 THE ONE LINE A TESTER SENDS BACK: firmware, the rate and why, the crop and the span shown, the IF
+     *  architecture the radio reported for that rate, and every rate it listed. docs/v12/AIRSPY-HF-R6.md asks for it. */
+    {
+        std::string list;
+        for (uint32_t r : rl) { if (!list.empty()) list += ","; list += std::to_string(r); }
+        const double edge = ahffw::edgeCutoffHz((double)runRate_, ahffw::r6Plus(fw));
+        std::fprintf(stderr, "airspyhf: open ok — firmware \"%s\" (%s), rate %u Hz: %s; crop %.0f Hz per side, "
+                             "%.0f Hz shown; %s-IF; radio lists [%s]\n",
+                     fw.raw.empty() ? "?" : fw.raw.c_str(),
+                     !fw.known ? "version unreadable: pre-R6 rules" : ahffw::r6Plus(fw) ? "R6+ rules" : "pre-R6 rules",
+                     (unsigned)runRate_, ch.why.c_str(), edge, ahffw::shownSpanHz((double)runRate_, ahffw::r6Plus(fw)),
+                     airspyhf_is_low_if(impl_->dev) ? "LOW" : "zero", list.c_str());
+    }
     return true;
 }
 
@@ -542,7 +576,9 @@ uint32_t AirspyHfSource::nearestRate(double hz) const {
     // measured at 912 and merely inherited from SDR++ Brown elsewhere, and 228 kHz tunes some
     // 7.8 kHz off frequency on this firmware (2026-08-02, open). Stuart: "I think we just offer
     // the default on the server too otherwise that breaks all the dead space fix we added."
-    if (hz <= 0.0) return *std::max_element(rates_.begin(), rates_.end());
+    // ★★ b100: "the rate it should run at" is now the one chosen at open (chooseRate) — the top rate on old firmware,
+    //    exactly as before; on R6 the benchmark's or the owner's. Before an open, still the highest.
+    if (hz <= 0.0) return runRate_ ? runRate_ : *std::max_element(rates_.begin(), rates_.end());
     uint32_t best = rates_.front();
     double bestErr = std::fabs((double)best - hz);
     for (uint32_t r : rates_) {
@@ -571,10 +607,15 @@ bool AirspyHfSource::setSampleRate(double hz) {
     // ★ An owner upgrading carries a stored 768000 that nothing rewrites, so refusing it HERE is
     //   what fixes an existing install — the setup page no longer offers it, but the config file
     //   still holds it.
+    // ★★ b100: "its own rate" is the one chosen at open — see chooseRate in vibe_airspyhf_fw.h. Chosen ONCE per open;
+    //    a live request never re-rates the radio (the shim builds its DSP from rateInForce(), so they cannot disagree).
+    // ★ The MW note above is history: the 15.00 kHz error turned out, eleven hours later, to be the DONGLE's 15 kHz offset
+    //   tuning applied to every radio (9882df1b3, "at every sample rate"), not the rate. The single-rate rule stays for
+    //   the crop and for the still-unexplained 7.8 kHz at 228 kS/s on old firmware. docs/v12/AIRSPY-HF-R6.md has the rest.
     const uint32_t r = nearestRate(0);
     if (hz > 0 && (uint32_t)hz != r)
-        std::fprintf(stderr, "airspyhf: asked for %.0f Hz, using this radio's own rate %u Hz "
-                             "(other rates change the tuner architecture and mis-tune MW)\n", hz, r);
+        std::fprintf(stderr, "airspyhf: asked for %.0f Hz, using the rate chosen at open, %u Hz "
+                             "(the HF+ is never re-rated live)\n", hz, r);
     if (!r) return false;
     /* ★★★ AN UNCHANGED RATE NEVER REACHES THE LIBRARY (2026-10-05). airspyhf_set_samplerate() begins
      *     with libusb_clear_halt() on the bulk endpoint the stream is reading — a known way to kill a
