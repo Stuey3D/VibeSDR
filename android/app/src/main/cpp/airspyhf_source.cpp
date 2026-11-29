@@ -264,7 +264,6 @@ bool AirspyHfSource::finishOpen(double sampleRateHz, double centreHz,
     // ★ Upstream does default it on, so this is belt-and-braces — but a default we depend on
     // this heavily should be stated, not assumed.
     airspyhf_set_lib_dsp(impl_->dev, 1);
-#if defined(__aarch64__) && defined(__linux__) && !defined(__ANDROID__)
     /* ★★★ THE LIGHT IQ BALANCER ON 64-BIT ARM LINUX TOO. libairspyhf picks its balancer's workload with
      *  `#if defined(__arm__)` (iqbalancer.h) — a macro only 32-bit ARM defines. So a Pi 2 on armhf has always had the
      *  light settings (every 5th buffer, FFT integration 2, overlap 1, correlation 4), and the SAME class of board on a
@@ -273,8 +272,10 @@ bool AirspyHfSource::finishOpen(double sampleRateHz, double centreHz,
      *  ★ Trade-off: the image-rejection search converges more slowly after a retune (the same as every armhf host,
      *    where nobody has reported it); the correction it settles on is the same. Macs, x86 and Android keep the
      *    library's own choice. */
-    airspyhf_iq_balancer_configure(impl_->dev, 4, 2, 1, 4);
-#endif
+    // ★ b100: the override itself lives in vibe_airspyhf_fw.h balancerOverride(), so the benchmark's ahf_iq_1475 row
+    //   (vibe_benchmark_ahf.h) applies exactly what this does. It is set only on 64-bit ARM Linux, as before.
+    if (const ahffw::BalancerCfg bc = ahffw::balancerOverride(); bc.apply)
+        airspyhf_iq_balancer_configure(impl_->dev, bc.buffersToSkip, bc.fftIntegration, bc.fftOverlap, bc.corrIntegration);
 
     if (!setSampleRate(sampleRateHz)) {
         err = "the Airspy HF+ refused that sample rate";

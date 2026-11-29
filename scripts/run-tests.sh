@@ -172,6 +172,9 @@ flags_for() {
     # ★★ b100 the HF+ firmware rules (vibe_airspyhf_fw.h — header-only: version parse, crop per firmware, R6 rate choice);
     #    test-airspyhf-restart below drives the same rules through AirspyHfSource and the stub library.
     test-airspyhf-fw) echo "-O1" ;;
+    # ★★ b100 the benchmark's HF+ sample-path row (vibe_benchmark_ahf.h): the vendored libairspyhf's own convert_samples
+    #    through its bench hook — the C objects below (cobjs_for), so libusb links (no radio is opened).
+    test-bench-ahf) echo "-O2 -DVIBE_AIRSPYHF_HAS_FD -I android/app/src/main/cpp/libairspyhf -lpthread $AHF_USB_LIBS" ;;
     test-airspyhf-restart) echo "-DVIBE_HAVE_AIRSPYHF -DVIBE_AIRSPYHF_HAS_FD -I android/app/src/main/cpp/libairspyhf -lpthread" ;;
     # ★ HackRfSource + AirspySource against STUB libhackrf/libairspy, and vibe_usb_recovery.h's rules
     #   (park-not-release, the fresh-fd back-off, the re-plug advice) — 2026-10-05.
@@ -611,6 +614,13 @@ deps_for() {
 # test name -> C sources it needs. ★ Compiled as C, separately: g++ would compile a .c file as C++,
 #   and ft8_lib is C that C++ refuses (malloc without a cast). Prints the object files built.
 FT8C=android/app/src/main/cpp/ft8_lib
+# ★ libusb for the vendored libairspyhf (test-bench-ahf): pkg-config where there is one (Linux), else Homebrew's.
+if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists libusb-1.0; then
+  AHF_USB_CFLAGS="$(pkg-config --cflags libusb-1.0)"; AHF_USB_LIBS="$(pkg-config --libs libusb-1.0)"
+else
+  AHF_USB_CFLAGS="-I /opt/homebrew/include/libusb-1.0 -I /usr/local/include/libusb-1.0 -I /usr/include/libusb-1.0"
+  AHF_USB_LIBS="-L /opt/homebrew/lib -L /usr/local/lib -lusb-1.0"
+fi
 cobjs_for() {
   case "$1" in
     test-decoder-hosts|test-dec-dump|test-paging-gate|test-bench-decoders|test-digi-spots|test-band-slice|test-band-dc|test-decoder-hardening|test-sstv-quality|test-ft8-callhash|test-ft8-passes|test-ft8-fast|test-ft8-hunt|test-ftx-sensitivity|test-js8|test-ft2|test-q65|test-fst4|test-msk144|test-bgdecode|test-gallery-snr-taps|test-navtex-quality|test-lrpt-host|test-constellation-host|test-lrpt-geo|test-fctlm-gallery|test-bg-priority|test-bg-heavy|test-bg-band|test-bg-skim|test-bg-ndb|test-cw|test-dsc|test-sitora|test-psk|test-jtty|test-rtty-skimmer|test-shared-decoders|test-sat-ft4|test-sat-skim|test-sat-skim-host)
@@ -620,6 +630,15 @@ cobjs_for() {
       for f in $FT8C/ft8/*.c $FT8C/fft/kiss_fft.c $FT8C/fft/kiss_fftr.c $FT8C/common/monitor.c $VDSP/third_party/pffft/pffft.c; do
         local o="$d/$(basename "$f" .c).o"
         { [ "$o" -nt "$f" ] && [ -z "$(find $FT8C -name '*.h' -newer "$o" 2>/dev/null | head -1)" ]; } || cc -O2 -c -I "$FT8C" -o "$o" "$f" || return 1
+        printf '%s ' "$o"
+      done ;;
+    test-bench-ahf)
+      # ★ As the server and the app build it: -O3 -ffp-contract=fast (vibelocalsdr; vibeserver_core is a Release -O3).
+      local d="$OUT/cobj-ahf"; mkdir -p "$d"
+      for f in android/app/src/main/cpp/libairspyhf/airspyhf.c android/app/src/main/cpp/libairspyhf/iqbalancer.c; do
+        local o="$d/$(basename "$f" .c).o"
+        { [ "$o" -nt "$f" ] && [ -z "$(find android/app/src/main/cpp/libairspyhf -name '*.h' -newer "$o" 2>/dev/null | head -1)" ]; } \
+          || cc -O3 -ffp-contract=fast -c $AHF_USB_CFLAGS -o "$o" "$f" || return 1
         printf '%s ' "$o"
       done ;;
     test-vormap|test-ndb|test-ndb-suspect|test-community|test-drm|test-drm-faad|test-drm-signal|test-drm-constellation|test-tone-id|test-textmodes|test-varatag|test-feld-hell|test-dxscan-fm|test-acars|test-acars-apps|test-vdl2|test-hfdl|test-avi-service|test-aircraft-share|test-rs41|test-rs41-service|test-sondes-types|test-dab-bank|test-orbcomm-slice|test-xpdr|test-maritime-combo)

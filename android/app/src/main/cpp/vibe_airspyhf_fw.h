@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -141,31 +142,58 @@ inline std::vector<uint32_t> r6Offer(const std::vector<uint32_t>& rates) {
     return out;
 }
 
-/** ★★ THE BENCHMARK'S VERDICT FOR AN HF+ ON THIS HOST. `pct1475` = the hottest thread, in % of one core, projected to a
- *  1475 kS/s capture; -1 = no benchmark (or none of the rows it reads). See benchFromJson. */
+/** ★★ THE IQ BALANCER OVERRIDE THIS PLATFORM'S AirspyHfSource APPLIES (airspyhf_iq_balancer_configure), in one place so
+ *  the benchmark's ahf_iq_1475 row measures exactly what the radio path runs. libairspyhf picks its balancer's workload at
+ *  compile time with `#if defined(__arm__)` (iqbalancer.h) — a macro only 32-bit ARM defines — so armhf (a Pi 2) and
+ *  32-bit Android get the light settings (every 5th buffer, FFT integration 2, overlap 1, correlation 4) and everything
+ *  else the desktop ones (every buffer, 4 / 2 / 16). We put 64-bit ARM LINUX on the light ones too (the R36S measured
+ *  44 % of an A35 core at 912 kS/s on the desktop settings, 2026-11-06). ★ 64-bit ANDROID keeps the library's own
+ *  (desktop) settings — no override — and so does every Mac and x86 host. */
+struct BalancerCfg { bool apply = false; int buffersToSkip = 0, fftIntegration = 0, fftOverlap = 0, corrIntegration = 0; };
+inline BalancerCfg balancerOverride() {
+    BalancerCfg c;
+#if defined(__aarch64__) && defined(__linux__) && !defined(__ANDROID__)
+    c.apply = true; c.buffersToSkip = 4; c.fftIntegration = 2; c.fftOverlap = 1; c.corrIntegration = 4;
+#endif
+    return c;
+}
+
+/** ★★ THE BENCHMARK'S VERDICT FOR AN HF+ ON THIS HOST. `pct1475` = the HOTTEST THREAD an HF+ at 1475 kS/s would put on
+ *  this host, in % of one core — the worse of the two below; -1 = no benchmark (or none of the rows it reads). */
 struct Bench {
     bool have = false;
-    double pct1475 = -1;
+    double pct1475 = -1;   ///< ★ the verdict's figure: max(demod1475, iq1475), or demod1475 x kNoIqRowFactor (estimated)
     int cores = 0;
-    std::string from;   ///< the row it was projected from, for the log line
+    std::string from;      ///< the demod row it was projected from, for the log line
+    double demod1475 = -1; ///< the demodulator rows' hottest thread, projected to 1475 (vibe-dsp / its workers)
+    double iq1475 = -1;    ///< ★ the MEASURED ahf_iq_1475 row: libairspyhf's own sample thread (vibe-ahf-iq); -1 = absent
+    bool estimated = false;///< no ahf_iq_1475 row in the file (a benchmark from before b100): the factor below was used
 };
+/** ★★★ WHEN THE FILE HAS NO ahf_iq_1475 ROW (every benchmark run before it existed): the demod projection x 3.5. The
+ *  HF+'s sample thread (vibe-ahf-iq — int16 -> float, the IQ balancer, the rotator) is a SEPARATE thread no demod row
+ *  measures, and on the owner's Samsung XCover (Cortex-A53 @ 1.59 GHz, R6.0.0-CD at 1475 kS/s, 2026-11-29) top -H showed
+ *  it at 53 % of a core while the demod rows projected 15 % (wfm_1024): 53 / 15 = 3.5. A cautious figure from one
+ *  measurement, said as an estimate in the log line until the benchmark is re-run and measures it. */
+constexpr double kNoIqRowFactor = 3.5;
 /** ★ Headroom = the projection grades GREEN (< 70 % of a core — the benchmark's own green line); a single-core host
  *  must leave room for everything else on that one core, so 50 % there. */
 inline bool strongHost(const Bench& b) {
     if (!b.have || !(b.pct1475 >= 0)) return false;
     return b.pct1475 < (b.cores == 1 ? 50.0 : 70.0);
 }
-/** ★★★ READ IT FROM THE SAVED benchmark.json (vibe_benchmark.h's rows: {"id":…,"rate":…,"pct":…}). The rows that measure
- *  what an HF+ carries are the narrow modes (nfm/am/ssb_2048 — on an HF+-only host they run at the HF+'s own rate, 912)
- *  and the WFM rate rows. The front end's work grows with the capture rate, so each row's hottest thread is scaled by
- *  1475 k / its rate, and the WORST projection is the verdict.
- *  ★ AN ESTIMATE, AND A PESSIMISTIC ONE: the hottest thread also carries the demodulator, which does not grow with the
- *    rate, so scaling all of it over-states the cost — the right direction for a default. One radio's chain: a box with
- *    several radios is judged as though this were its only one, the same as every other benchmark default. */
+/** ★★★ READ IT FROM THE SAVED benchmark.json (vibe_benchmark.h's rows: {"id":…,"rate":…,"pct":…}). TWO THREADS:
+ *   • the DEMOD — the narrow modes (nfm/am/ssb_2048 — on an HF+-only host they run at the HF+'s own rate, 912) and the
+ *     WFM rate rows. The front end's work grows with the capture rate, so each row's hottest thread is scaled by
+ *     1475 k / its rate, and the worst projection counts. ★ Pessimistic: the hottest thread also carries the
+ *     demodulator, which does not grow with the rate — the right direction for a default.
+ *   • the HF+'s OWN SAMPLE THREAD — the ahf_iq_1475 row (vibe_benchmark_ahf.h), libairspyhf's convert_samples measured
+ *     on this host at 1475 kS/s. Absent (an older file): estimated as demod x kNoIqRowFactor, and marked so.
+ *  The verdict is the WORSE of the two: each is one thread, and either one past a core loses samples.
+ *  ★ One radio's chain: a box with several radios is judged as though this were its only one, the same as every other
+ *    benchmark default. */
 inline Bench benchFromJson(const std::string& j) {
     Bench b;
-    static const char* ids[] = { "nfm_2048", "am_2048", "ssb_2048", "wfm_1024", "wfm_2048", "wfm_2400" };
-    for (const char* id : ids) {
+    auto rowsOf = [&](const char* id, const std::function<void(double rate, double pct)>& f) {
         const std::string key = std::string("{\"id\":\"") + id + "\"";
         for (size_t at = j.find(key); at != std::string::npos; at = j.find(key, at + 1)) {
             const size_t next = j.find("{\"id\":\"", at + 1);
@@ -178,14 +206,52 @@ inline Bench benchFromJson(const std::string& j) {
             };
             double rate = 0, pct = -1;
             if (!num("\"rate\":", rate) || !num("\"pct\":", pct) || !(rate > 0) || !(pct > 0)) continue;
-            const double proj = pct * (double)kR6Wide / rate;
-            if (!b.have || proj > b.pct1475) { b.pct1475 = proj; b.from = id; }
-            b.have = true;
+            f(rate, pct);
         }
+    };
+    static const char* ids[] = { "nfm_2048", "am_2048", "ssb_2048", "wfm_1024", "wfm_2048", "wfm_2400" };
+    for (const char* id : ids)
+        rowsOf(id, [&](double rate, double pct) {
+            const double proj = pct * (double)kR6Wide / rate;
+            if (!(b.demod1475 >= 0) || proj > b.demod1475) { b.demod1475 = proj; b.from = id; }
+        });
+    rowsOf("ahf_iq_1475", [&](double rate, double pct) {
+        const double proj = pct * (double)kR6Wide / rate;   // ★ measured AT 1475; scaled only if a future row is not
+        if (proj > b.iq1475) b.iq1475 = proj;
+    });
+    if (b.iq1475 >= 0) {
+        b.have = true;
+        b.pct1475 = std::max(b.iq1475, b.demod1475);
+    } else if (b.demod1475 >= 0) {
+        b.have = true;
+        b.estimated = true;
+        b.pct1475 = b.demod1475 * kNoIqRowFactor;
     }
     const size_t c = j.find("\"cores\":");
     if (c != std::string::npos) b.cores = std::atoi(j.c_str() + c + 8);
     return b;
+}
+/** ★ The benchmark's half of the log line: "benchmark: HF+ sample path 22% of a core at 1475 (measured), demod 15%
+ *  (wfm_1024)" / "benchmark: demod 15% of a core at 1475 (wfm_1024), HF+ sample path not measured: x3.5 = 52%
+ *  (estimated — re-run the benchmark)". */
+inline std::string benchWords(const Bench& b) {
+    if (!b.have) return "no benchmark result yet";
+    char w[240];
+    if (!b.estimated && !(b.iq1475 >= 0)) {   // ★ a verdict set by hand (a test), not read from a file: the figure alone
+        std::snprintf(w, sizeof w, "benchmark: %.0f%% of a core at 1475%s%s%s", b.pct1475,
+                      b.from.empty() ? "" : " (", b.from.c_str(), b.from.empty() ? "" : ")");
+    } else if (!b.estimated) {
+        if (b.demod1475 >= 0)
+            std::snprintf(w, sizeof w, "benchmark: HF+ sample path %.0f%% of a core at 1475 (measured), demod %.0f%% (%s)",
+                          b.iq1475, b.demod1475, b.from.c_str());
+        else
+            std::snprintf(w, sizeof w, "benchmark: HF+ sample path %.0f%% of a core at 1475 (measured), no demod row", b.iq1475);
+    } else {
+        std::snprintf(w, sizeof w, "benchmark: demod %.0f%% of a core at 1475 (%s), HF+ sample path not measured: x%.1f = %.0f%% "
+                                   "(estimated \xe2\x80\x94 re-run the benchmark)",
+                      b.demod1475, b.from.c_str(), kNoIqRowFactor, b.pct1475);
+    }
+    return w;
 }
 /** ★ THE VERDICT THIS PROCESS OPENS ITS HF+ WITH — set by the host from its saved benchmark (main.cpp at start-up and
  *  after every run; the Android JNI after a run in that session) and read by AirspyHfSource at open. A new verdict takes
@@ -246,15 +312,17 @@ inline Choice chooseRate(const std::vector<uint32_t>& rates, const Fw& fw, const
             }
     }
     c.rate = pick;
+    char w[400];
     if (bb && strong)
-        std::snprintf(b, sizeof b, "R6 firmware, BB tuner die: %.0f kS/s (Airspy: old BB dies may not be smooth at the top rate)", pick / 1e3);
+        std::snprintf(w, sizeof w, "R6 firmware, BB tuner die: %.0f kS/s (Airspy: old BB dies may not be smooth at the top rate); %s",
+                      pick / 1e3, benchWords(bench).c_str());
     else if (strong)
-        std::snprintf(b, sizeof b, "R6 firmware: %.0f kS/s, benchmark projects %.0f%% of a core at 1475 (%s)", pick / 1e3, bench.pct1475, bench.from.c_str());
+        std::snprintf(w, sizeof w, "R6 firmware: %.0f kS/s, %s \xe2\x80\x94 headroom for 1475", pick / 1e3, benchWords(bench).c_str());
     else if (bench.have)
-        std::snprintf(b, sizeof b, "R6 firmware: %.0f kS/s, benchmark projects %.0f%% of a core at 1475 (%s) — not enough headroom", pick / 1e3, bench.pct1475, bench.from.c_str());
+        std::snprintf(w, sizeof w, "R6 firmware: %.0f kS/s, %s \xe2\x80\x94 not enough headroom for 1475", pick / 1e3, benchWords(bench).c_str());
     else
-        std::snprintf(b, sizeof b, "R6 firmware: %.0f kS/s, no benchmark result yet — the conservative choice", pick / 1e3);
-    c.why = b;
+        std::snprintf(w, sizeof w, "R6 firmware: %.0f kS/s, no benchmark result yet \xe2\x80\x94 the conservative choice", pick / 1e3);
+    c.why = w;
     return c;
 }
 

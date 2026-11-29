@@ -23,6 +23,17 @@ int main() {
         for (const char* id : { "wfm_2400", "rdsx_2048", "dab", "adsb", "dec_ais", "dec_rtty", "dec_ndb", "dec_navtex", "lk_wfm", "dec_lora" })
             ok(runs(hw, id), "no radio configured: every row runs");
         ok(benchhw::wideRates(hw).empty(), "no radio configured: no wide rows (the run is what it was)");
+        ok(runs(hw, "ahf_iq_1475"), "no radio configured: the HF+ sample-path row runs (b100)");
+    }
+    // ── ★★ b100 the HF+ sample-path row (vibe_benchmark_ahf.h): only where an HF+ is set up ──
+    {
+        Hw hf; hf.radios.push_back(benchhw::radioFor("airspyhf"));
+        ok(runs(hf, "ahf_iq_1475"), "HF+ here: ahf_iq_1475 runs");
+        Hw rtl; rtl.radios.push_back(benchhw::radioFor("rtl"));
+        ok(!runs(rtl, "ahf_iq_1475") && benchhw::gateRow(rtl, "ahf_iq_1475").why.find("Airspy HF+") != std::string::npos,
+           "RTL only: ahf_iq_1475 not run, and says why");
+        Hw both = rtl; both.radios.push_back(benchhw::radioFor("airspyhf"));
+        ok(runs(both, "ahf_iq_1475"), "an RTL and an HF+: it runs");
     }
     // ── an Airspy HF+ alone ──
     {
