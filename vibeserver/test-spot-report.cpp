@@ -228,11 +228,11 @@ int main() {
         rp.note(s);
         s.snr = -9; s.grid = "JO62"; rp.note(s);              // the same station again in the batch
         s.call = "EA1AA"; s.grid = "IN53"; s.rfHz = 14074900; rp.note(s);
-        Spot ft2 = s; ft2.mode = "FT2"; ft2.call = "F4XYZ"; rp.note(ft2);                  // no ADIF name
+        Spot ft2 = s; ft2.mode = "MFSK8"; ft2.call = "F4XYZ"; rp.note(ft2);                // ★ b100 a mode we never send (FT2 is sent now)
         Spot junk = s; junk.call = "CQ"; rp.note(junk); junk.call = "12345"; rp.note(junk); // not callsigns
         junk.call = "132XQA"; junk.grid = "PC46"; rp.note(junk); junk.call = "1H7IJH"; rp.note(junk);   // ★ beta92: no administration
         Spot hfar = s; hfar.call = "W1AW"; hfar.rfHz = 0; rp.note(hfar);
-        CHECK(rp.pendingCount() == 2, "one record per call + band + mode per batch; FT2, non-callsigns, false decodes (132XQA) and no frequency dropped");
+        CHECK(rp.pendingCount() == 2, "one record per call + band + mode per batch; a mode we never send, non-callsigns, false decodes (132XQA) and no frequency dropped");
         const long first = rp.nextFlushAt();
         CHECK(first - now >= kBatchSec && first - now <= kBatchSec + kStartJitterSec, "the first batch 5 minutes from start, + 0–60 s");
         now += 299; rp.tick();
@@ -482,7 +482,9 @@ int main() {
     CHECK(wsprCallOf("", "Stuey3D-VibeSDR").empty() && wsprCallOf("", "WESSEX").empty(), "…never a name with '-' or no digit");
     CHECK(wsprCallOf("m0xyz", "Stuey3D-VibeSDR") == "M0XYZ" && wsprCallOf("NOTACALL", "G4ABC").empty(), "its own callsign wins; a bad one sends nothing");
     CHECK(cleanHeardCall("g4abc") == "G4ABC" && cleanHeardCall("G4ABC-") == "G4ABC" && plausibleCall(cleanHeardCall("g4abc")), "a heard call is upper-cased and cut to A–Z 0–9 /");
-    CHECK(adifMode("ft8") == "FT8" && adifMode("Q65-60A") == "Q65" && adifMode("FST4W-120") == "FST4W" && adifMode("FT2").empty() && adifMode("JTTY").empty(), "ADIF mode names; FT2 and JTTY have none");
+    CHECK(adifMode("ft8") == "FT8" && adifMode("Q65-60A") == "Q65" && adifMode("FST4W-120") == "FST4W" && adifMode("MFSK8").empty(), "ADIF mode names; a name we never send is empty");
+    CHECK(adifMode("FT2") == "FT2" && adifMode("ft2") == "FT2" && adifMode("JTTY") == "JTTY" && adifMode("jtty") == "JTTY",
+          "b100: FT2 and JTTY are sent under the names PSK Reporter already files them under");
     CHECK(adifMode("CW") == "CW" && adifMode("cw") == "CW", "CW is reported as ADIF CW (beta90: CW skimmer spots go to PSK Reporter)");
     CHECK(adifMode("RTTY") == "RTTY" && adifMode("rtty") == "RTTY", "RTTY is reported as ADIF RTTY (beta90: RTTY skimmer spots go to PSK Reporter)");
     CHECK(adifMode("BPSK31") == "PSK31" && adifMode("BPSK63") == "PSK63", "the PSK skimmer's BPSK31 / BPSK63 are PSK Reporter's PSK31 / PSK63");

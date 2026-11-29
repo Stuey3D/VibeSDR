@@ -216,8 +216,11 @@ inline std::vector<std::vector<uint8_t>> buildDatagrams(const Receiver& rx, cons
 }
 
 // ══ WHAT IS SENT, AND WHAT IS NOT ═════════════════════════════════════════════════════════════════════════════════
-/** "One of the ADIF values for MODE or SUBMODE" (the page). Our decoders' names → ADIF; "" = not an ADIF mode, never
- *  sent (FT2 and JTTY have no ADIF name yet — a made-up mode would be stored as junk). CW is ADIF "CW". */
+/** "One of the ADIF values for MODE or SUBMODE" (the page). Our decoders' names → ADIF; "" = never sent. CW is ADIF "CW".
+ *  ★★ b100 FT2 AND JTTY ARE SENT (Stuart 11-29: "yes can do"). They were held back because ADIF has no name for them yet
+ *  ("a made-up mode would be stored as junk"), but PSK Reporter stores and shows both: its own "Modes over last 2 hours"
+ *  table lists FT2 and JTTY reports from other software (WSJT-X 3.2's JTTY, Decodium's FT2), under exactly these names.
+ *  The page says "should be" an ADIF value and gives no list; these are the names that service already uses. */
 inline std::string adifMode(const std::string& m) {
     std::string u; for (char c : m) u += (char)std::toupper((unsigned char)c);
     if (u == "CW") return "CW";   // ★ V12 beta90: CW skimmer / CW decoder spots (Stuart 2026-11-21)
@@ -230,6 +233,7 @@ inline std::string adifMode(const std::string& m) {
     if (u == "PSK125" || u == "QPSK31" || u == "QPSK63") return u;
     if (u == "FT8" || u == "FT4" || u == "JS8" || u == "WSPR" || u == "MSK144" || u == "PSK31" || u == "PSK63"
         || u == "FST4" || u == "FST4W" || u == "JT65" || u == "JT9") return u;
+    if (u == "FT2" || u == "JTTY") return u;   // ★★ b100 the names PSK Reporter already files them under (see above)
     if (u.rfind("Q65", 0) == 0) return "Q65";
     if (u.rfind("FST4W", 0) == 0) return "FST4W";
     if (u.rfind("FST4", 0) == 0) return "FST4";
