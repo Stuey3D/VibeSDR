@@ -59,6 +59,17 @@ try {
   ok(await until(() => !!last && last.band === '868', 5000), `on the 868 band: ${last && last.bandName}`);
   ok(await until(() => !!last && !!last.lora, 5000), `the report carries a lora block: ${JSON.stringify(last && last.lora)}`);
   ok(last.lora && last.lora.chans >= 5 && last.lora.dets >= 20, `channels and detectors running (${last.lora && last.lora.chans} / ${last.lora && last.lora.dets})`);
+  // ★★★ beta98-2 A TUNE TO WHERE ISM ALREADY IS (an older page / a client that tunes on arrival): nothing moves — still the
+  //     band (not an exact frequency), LoRa still running with its channels
+  {
+    const at = last.centre;
+    ws.send(JSON.stringify({ type: 'tune', frequency: at }));
+    await sleep(2500);
+    ok(last.band === '868' && !last.custom && last.lora && Array.isArray(last.lora.chs) && last.lora.chs.length >= 5,
+       `a tune to the dial (${at}) is a no-op: still the 868 band, custom ${last.custom}, ${last.lora && last.lora.chs ? last.lora.chs.length : 0} LoRa channels`);
+    const lg = fs.readFileSync(path.join(dir, 'server.log'), 'utf8');
+    ok(/a tune to 868\.600 MHz is where ISM already is/.test(lg) && !/an exact frequency\)/.test(lg), 'the log says so, and no "(an exact frequency)" band change was made');
+  }
   const row = (f) => last && last.devices.find(f);
   const base = () => row((d) => d.kind === 'meshtastic' && d.node === '!1a2b3c4d');
   ok(await until(() => { const b = base(); return b && b.long === 'Northampton Base' && b.lat !== undefined; }, 40000),

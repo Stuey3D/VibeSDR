@@ -26944,6 +26944,19 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             double f = 0;
             if (jsonNum(msg, "frequency", f) && f > 0) {
+                /* ★★★ beta98-2 A TUNE TO WHERE ISM ALREADY IS IS NOT A CHANGE (found by the b98-2-landing-map agent): a client
+                 *  that tunes on arrival (an older page, the app's restatement) sent the dial the config gave it, and it was
+                 *  taken as an EXACT FREQUENCY — the held band dropped onto a typed one, LoRa stopped (no lora.chs), the
+                 *  labels and waterfall broke. Within 1 kHz of the dial (the band's centre, or the exact frequency in use):
+                 *  nothing moves; the asker just gets the report. */
+                const double dial = ismCustomHz_ > 0 ? ismCustomHz_ : (ismBand_ ? ismBand_->centreHz : 0.0);
+                const double shown = audioFreq.load();
+                if ((dial > 0 && std::fabs(f - dial) < 1000.0) || (shown > 0 && std::fabs(f - shown) < 1000.0)) {
+                    LOGI("[ISM] a tune to %.3f MHz is where ISM already is — nothing moves (%s kept)", f / 1e6,
+                         ismCustomHz_ > 0 ? "the exact frequency" : ismBand_ ? ismBand_->name : "the band");
+                    if (sock) sendText(sock, g_ism.report());
+                    return;
+                }
                 char b[96]; std::snprintf(b, sizeof b, "{\"type\":\"ism\",\"on\":1,\"hz\":%.0f}", f);
                 ismControl(sock, b);
             }

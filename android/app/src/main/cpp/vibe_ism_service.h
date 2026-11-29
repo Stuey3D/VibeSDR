@@ -751,7 +751,8 @@ public:
         const auto loraRows = mesh_.rowsJson(t);
         o += tracker_.json(t, &loraRows);
         // ★ V12 LoRa: how many plan channels the capture holds and run, what was heard, and the public messages
-        if (lora_.running()) {
+        // ★★★ beta98-2 shown(), not running(): a found-on-air restart keeps the section (the last channel set) throughout
+        if (lora_.shown()) {
             uint64_t ok = 0, bh = 0, bc = 0;
             lora_.counts(ok, bh, bc);
             std::snprintf(b, sizeof b, ",\"lora\":{\"chans\":%zu,\"plan\":%zu,\"dets\":%zu,\"frames\":%llu,\"badCrc\":%llu,\"texts\":%llu,"
