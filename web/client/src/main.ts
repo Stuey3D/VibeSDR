@@ -94,7 +94,7 @@ import { parsePacketCaps, packetChoices, packetDefault, packetFecShown, packetPa
          type PacketCaps, type PacketMode, type PacketFrame } from '../../../src/services/packet';
 import type { SatPanel } from './satellites';
 import { satSchedStored } from './satSchedStored';
-import { lazyModule } from './lazy/lazyModule';   // ★★ b100 page diet: features fetched the first time they are used
+import { lazyModule, lazyNotice, setLazyNotice } from './lazy/lazyModule';   // ★★ b100 page diet: features fetched the first time they are used
 /** ★★ b100 page diet: SATELLITE's window (satellites.ts — the timetable, the half-globe, PASS PREVIEW, the sky plot, the
  *  constellation card: ~45 KB of gzip) is fetched the first time a satellite message or key needs it (satPanelGet). */
 const satMod = lazyModule(() => import('./satellites'), 'SATELLITE');
@@ -11364,7 +11364,7 @@ function asOpen(o: AsOpenArgs) {
   /* ★★ the SEA AREAS' table comes with the first opening, not after it: the map's first draw decides the layer's coast
    *  default (asRender `coastal`) and the view keeps what it was first given — drawn without the table, SEA AREAS stayed
    *  off until another toggle (test-web-navtex-map caught it). A table that will not load opens the map without it. */
-  const sea = loadSeaAreaData().catch(() => {});
+  const sea = lazyNotice('the sea areas', loadSeaAreaData()).catch(() => {});   // ★★ b100 a slow fetch is said (lazyModule.ts)
   whenMapChrome(() => { void sea.then(() => { if (seq === asOpenSeq && !(o.by === 'mode' && !asMode())) asOpenNow(o); }); });
 }
 function asOpenNow(o: AsOpenArgs) {
@@ -14102,6 +14102,8 @@ function showAdminRelocked(idleMin: number) {
  *  rather than stacking, and clears itself; there is no dismiss button because there is
  *  nothing here the user must acknowledge. */
 let pillTimer = 0;
+/* ★★ b100 page diet: a feature still downloading on its first use says so (lazy/lazyModule.ts) — the pill, cleared on arrival */
+setLazyNotice((t) => { if (t) showPill(t, 20000); else document.getElementById('vsPill')?.classList.remove('show'); });
 function showPill(text: string, ms = 9000) {
   let el = document.getElementById('vsPill');
   if (!el) {

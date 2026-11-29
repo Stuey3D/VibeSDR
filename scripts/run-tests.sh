@@ -1340,6 +1340,8 @@ if npx tsx scripts/test_ism_channels.ts; then pass=$((pass+1)); else fail=$((fai
 # ★★★ b100 EXPORT / IMPORT SETTINGS (src/utils/settingsFile.ts): what travels and nothing else; store.html's key list in step
 # ★★ b100 WEFAX CLEAN on the live picture (src/utils/wefaxClean.ts): the server's promises, band = whole
 if npx tsx scripts/test_wefax_clean.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b100 page diet: a feature still downloading on first use says so (lazy/lazyModule.ts) — never a silent, dead-looking key
+if npx tsx scripts/test_lazy_notice.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if npx tsx scripts/test_settings_file.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★ …and V12 aircraft data on the clients (adsbInfo.ts): the adsb_info sanitiser + store, and the web list's rows with it.
 # ★★ V12 beta96 THE ADS-B DELTA PROTOCOL end to end (vibe_adsb_delta.h → src/services/adsbDelta.ts): the table rebuilt from

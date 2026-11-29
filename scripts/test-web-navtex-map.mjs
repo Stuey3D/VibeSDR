@@ -336,9 +336,13 @@ try {
     }
   }
   // layers off and on
-  const before = Number(await ev(`document.querySelectorAll('.vtl-mk').length`));
-  await ev(`${view}.querySelector('[data-tgl="warnings"]').click()`); await sleep(1800);
-  const without = Number(await ev(`document.querySelectorAll('.vtl-mk').length`));
+  /* ★★ b100: count only once the map has SETTLED (the count unchanged for ~1.5 s). The auto fit may still be gliding out when
+   *  this step starts (more markers come into view as it zooms out), so a count taken mid-glide said "WARNINGS off: 158 → 586"
+   *  on the unchanged base 2 runs in 4, and every run once the map window loaded on first use (the page diet). */
+  const settled = async () => { let last = -1, same = 0; for (let i = 0; i < 40 && same < 5; i++) { const n = Number(await ev(`document.querySelectorAll('.vtl-mk').length`)); same = n === last ? same + 1 : 0; last = n; await sleep(300); } return last; };
+  const before = await settled();
+  await ev(`${view}.querySelector('[data-tgl="warnings"]').click()`); await sleep(600);
+  const without = await settled();
   ok(without < before && Number(await ev(`document.querySelector('[data-vtl-shapes]')?.getAttribute('data-vtl-shapes') || 0`)) === 0, `WARNINGS off: ${before} → ${without} markers, no shapes`);
   // ★ V12 2026-11-02: the SHIPPING MAP keeps its layers under its own key (every layer, the NAVTEX ones among them)
   ok(/"warnings":false/.test(await ev(`localStorage.getItem('vibesdr.airSeaLayers') || ''`)) && !/"navst":false/.test(await ev(`localStorage.getItem('vibesdr.airSeaLayers') || ''`)), '…remembered (beta96: the AIR & SEA map\'s toggles)');

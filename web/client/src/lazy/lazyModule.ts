@@ -18,10 +18,25 @@ export interface LazyModule<T> {
   load(): Promise<T>;
   when(f: (m: T) => void, failed?: () => void): void;
 }
+/* ★★ b100 A WAIT IS SAID, NEVER SILENT (the diet's own report: on a slow link the first press of a map key or SATELLITE waited
+ *  for its download with nothing on screen — a key that looks dead; AGENTS.md / "never a dead button"). The page registers how
+ *  to say it (main.ts: its pill); a fetch still going after LAZY_NOTICE_MS says "Loading the map…", clears when it lands, and a
+ *  failure says to press again. A fast link never sees it. */
+export const LAZY_NOTICE_MS = 350;
+let notice: ((text: string | null) => void) | null = null;
+export function setLazyNotice(f: ((text: string | null) => void) | null): void { notice = f; }
+/** Say a wait for `what` if `p` takes longer than LAZY_NOTICE_MS (any fetch — a lazy module or a data table). */
+export function lazyNotice<T>(what: string, p: Promise<T>): Promise<T> {
+  let shown = false;
+  const t = setTimeout(() => { shown = true; notice?.(`Loading ${what}\u2026`); }, LAZY_NOTICE_MS);
+  p.then(() => { clearTimeout(t); if (shown) notice?.(null); },
+         () => { clearTimeout(t); notice?.(`${what.charAt(0).toUpperCase() + what.slice(1)} did not load \u2014 press again`); });
+  return p;
+}
 export function lazyModule<T>(fetch: () => Promise<T>, what = 'a feature'): LazyModule<T> {
   let mod: T | null = null;
   let loading: Promise<T> | null = null;
-  const load = () => loading ??= fetch().then((m) => (mod = m), (e) => { loading = null; throw e; });
+  const load = () => loading ??= lazyNotice(what, fetch()).then((m) => (mod = m), (e) => { loading = null; throw e; });
   return {
     now: () => mod,
     load,
