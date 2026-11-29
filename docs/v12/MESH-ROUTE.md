@@ -73,3 +73,39 @@ Not done / open:
 
 Synthetic data only, plus the Pi 500's public card read (no tuning): its nodes and distances agree (t::1 334 km at 13
 hops plausible); it carries no routes yet.
+
+## ★★★ beta98 — ONE LIKELY CHAIN + HEARD BY (branch b98-mesh-route-guess, Stuart 11-29)
+
+Stuart's Pi 500 map, a three-hop MeshCore message: "route: 3 hops, 0 placed, 3 ambiguous" and a line to EVERY candidate of
+every hop — a spider web across England. He does not know MeshCore; the map must make sense to someone who doesn't.
+
+**The route (meshRoute → meshChain).** Each hop is resolved to the most plausible SINGLE chain: one candidate per hop, the
+shortest total path in which every link is within `MESH_LINK_KM` (300 km), plus `MESH_LINK_GAP_KM` (250 km) for each relay
+between two points that cannot be placed — the same numbers as the suspect-position rule (`MESH_SUSPECT_KM` /
+`MESH_SUSPECT_HOP_KM` now alias them: one place). The first relay must be in reach of the sender (when its position is
+believed: not suspect, and not costing the chain placed hops), the last in reach of this receiver. Preferences, as km added:
+not heard lately (`meshStaleKm`: 0 within the hour → 60 km at a day+), and for the last hop a repeater this receiver has
+never heard first-hand (+80 km). Exact DP over "the last placed point" (≤ 64 hops × 32 candidates). A hop is:
+- **known** — the only match, or the only one in reach, or clearly the best (next-best costs ≥ max(150 km, half the path)):
+  solid line, plain badge;
+- **likely** — a close call: dashed line, badge "2 likely", the card names the others ("likely Haddenham (Bucks); could also
+  be: …");
+- **not placed** — no match heard here, or none in reach: no badge; the line jumps over it, dotted (sender → … → next).
+Alternatives are never drawn and never widen the fit. The card adds one line for newcomers: "MeshCore names each relay by a
+short code, so some relays can't be told apart; the likeliest is shown." (A "show alternatives" toggle was offered as
+optional and is not built — no control until Stuart wants it.)
+
+**HEARD BY (meshHeardBy) — a repeater's / room server's key instead of ROUTE** (Stuart: "change the arrows to which other
+repeaters heard that one first hand"). On a node's own adverts (full key known) the FIRST relay of each copy heard it
+first-hand; a copy with no relays = this receiver did. The server counts them over the 24 h node store
+(`vibe_lora_track.h` Row::nbrs, ≤ 8 codes a row, least recently seen evicted — ~77 KB worst case over 400 rows; `dirN`), sent
+as `"nbrs":"5d:14:120 82:2:3600"` (code : copies : s since) and `"dirN":5`. Each code resolves among the matches within
+`MESH_LINK_KM` of the repeater (nearest + recent first; "likely" on a close call); lines from the repeater to each hearer —
+solid when seen ≥ 2 times and certain, dashed for a one-off or a guess; a code nothing in reach answers is listed, not drawn.
+Card: "heard first-hand by 4 stations (its packets over the last 24 h): Haddenham (Bucks) ×14, likely MagpiesNest ×2 (or …),
+0x3e ×1 (not heard advertising here), this receiver ×5". Without `nbrs` (an older server, the gallery's day card) the newest
+packet's first relay is the one observation ("its newest packet"). The gallery day card does NOT yet keep the counts.
+
+Tests: `scripts/test_mesh_route.ts` §4 (Stuart's card, unique, reach, close call, impossible hop, unknown/suspect sender,
+receiver range, recency, first-hand, solver), §4i HEARD BY, §5 the drawing; `vibeserver/test-lora-nodes.cpp` (counted,
+bounded, direct-routed ignored); `scripts/test-web-ism-map.mjs` (one chain: 3 badges / 4 arrows; HEARD BY ×5 ×1 ×3).

@@ -142,6 +142,31 @@ public:
         //   node heard first-hand "via mesh". And the route of the newest flood packet (Msg::relays).
         if (r.hops >= 0 && (r.minHops < 0 || r.hops < r.minHops)) r.minHops = r.hops;
         if (m.proto == "meshcore" && m.route == "flood") r.relays = m.relays;
+        // ★★★ beta98 HEARD BY (Stuart 11-29: "which other repeaters heard that one first hand"): on a node's OWN packets
+        //   (its adverts — key "mc:<id>", the full key known), the FIRST relay of each copy heard it first-hand; a copy
+        //   with no relays = this receiver did. Counted over the row's life (the 24 h store); BOUNDED: kMaxNbrs codes a
+        //   row, the least recently seen code goes (256 MB boards: 400 rows x 8 x ~24 B, worst case ~77 KB).
+        if (m.proto == "meshcore" && m.what == "advert" && !m.node.empty() && m.pathLen >= 0) {
+            if (m.pathLen == 0) { if (r.dirN < 1000000) ++r.dirN; }
+            else if (m.route == "flood" && !m.relays.empty()) {
+                const std::string h = m.relays.substr(0, m.relays.find(' '));
+                if (h.size() >= 2 && h.size() <= 6) {
+                    Nbr* hit = nullptr;
+                    for (Nbr& x : r.nbrs) if (h == x.h) hit = &x;
+                    if (!hit) {
+                        if (r.nbrs.size() >= kMaxNbrs) {
+                            auto old = r.nbrs.begin();
+                            for (auto it = r.nbrs.begin(); it != r.nbrs.end(); ++it) if (it->last < old->last) old = it;
+                            r.nbrs.erase(old);
+                        }
+                        r.nbrs.push_back(Nbr{}); hit = &r.nbrs.back();
+                        std::snprintf(hit->h, sizeof hit->h, "%s", h.c_str());
+                    }
+                    if (hit->n < 1000000) ++hit->n;
+                    hit->last = t;
+                }
+            }
+        }
         if (!m.channel.empty()) r.channel = m.channel;
         r.found = m.found;   // ★ V12: on a channel found on air (the latest frame says)
         if (m.privateCh) ++r.priv; else ++r.open;
@@ -227,6 +252,9 @@ private:
     struct Text { double t = 0; std::string net, node, from, text, channel; double freq = 0; float snr = NAN; int sf = 0; };   // ★ beta96 snr/sf: the frame's (Frame::snrDb, LoRa's in-band definition)
     /** ★ beta96 a message's SNR and spreading factor (the colour's scale is per SF): ",\"snr\":-7.5,\"sf\":9" or "". */
     static std::string snrJson(const Text& x) { return x.snr == x.snr && x.sf >= 5 ? ",\"snr\":" + f1(x.snr, 1) + ",\"sf\":" + std::to_string(x.sf) : std::string(); }
+    /** ★★ beta98 one first-hand hearer of a node: its key code (1-3 bytes, hex), how many copies, when last */
+    struct Nbr { char h[8] = {0}; int n = 0; double last = 0; };
+    static constexpr size_t kMaxNbrs = 8;
     struct Row {
         uint64_t id = 0; std::string proto, node;
         double first = 0, last = 0, freq = 0; float snr = 0, level = -99; int sf = 0, cr = 0; double bw = 0; uint8_t sync = 0;
@@ -237,6 +265,8 @@ private:
         int hops = -1, fcnt = -1, fport = -1, encLen = -1;
         int minHops = -1;          ///< ★ beta96 the fewest hops it has been heard by (0 = first-hand)
         std::string relays;        ///< ★ beta96 MeshCore: the newest flood packet's relays ("a3 9f 1c")
+        std::vector<Nbr> nbrs;     ///< ★★ beta98 HEARD BY: the first relays seen on its own adverts (≤ kMaxNbrs)
+        int dirN = 0;              ///< ★★ beta98 its adverts heard here with no relays (first-hand)
         bool found = false;
         double speed = NAN, course = NAN, climb = NAN, wind = NAN, windDir = NAN, gust = NAN;
         bool online = false;
@@ -326,6 +356,15 @@ private:
         if (r.hops >= 0) num("hops", r.hops, 0);
         if (r.minHops == 0) o += ",\"direct\":1";   // ★ beta96 heard first-hand at least once (the aerial's reach)
         if (!r.relays.empty()) str("relays", r.relays);
+        // ★★ beta98 HEARD BY: "5d:14:120 82:2:3600" (code : copies : s since), most first; dirN = copies heard first-hand
+        if (!r.nbrs.empty()) {
+            std::vector<const Nbr*> v; for (const Nbr& x : r.nbrs) v.push_back(&x);
+            std::sort(v.begin(), v.end(), [](const Nbr* a, const Nbr* b) { return a->n != b->n ? a->n > b->n : a->last > b->last; });
+            std::string nb;
+            for (const Nbr* x : v) { if (!nb.empty()) nb += ' '; nb += std::string(x->h) + ":" + std::to_string(x->n) + ":" + std::to_string((long long)std::max(0.0, t - x->last)); }
+            str("nbrs", nb);
+        }
+        if (r.dirN > 0) num("dirN", r.dirN, 0);
         if (r.fcnt >= 0) num("fcnt", r.fcnt, 0);
         if (r.fport >= 0) num("fport", r.fport, 0);
         if (r.encLen >= 0) num("encLen", r.encLen, 0);

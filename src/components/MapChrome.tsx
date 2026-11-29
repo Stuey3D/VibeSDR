@@ -157,7 +157,7 @@ export interface ListIn {
   /** under the rows: the data credit … */
   foot?: React.ReactNode;
   /** ★★ the mesh ROUTE key (the ISM maps): only while the chosen node carries a route — no dead control */
-  route?: { name: string; on: boolean } | null;
+  route?: { name: string; on: boolean; heard?: boolean } | null;
   onRoute?: () => void;
 }
 
@@ -969,7 +969,8 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
             <Key label={'× ALL'} words="Show every message" onPress={() => L.onFilterClear?.()} /></View></NavRow>}
           {(L.safety ?? []).map((t, i) => <Text key={i} style={styles.safety} numberOfLines={1}>{t}</Text>)}
           {!!L.route && <NavRow><View style={styles.listBar}>
-            <Key label={L.route.on ? 'HIDE ROUTE' : 'ROUTE'} on={L.route.on} words={`${L.route.on ? 'Hide' : 'Show'} the route ${L.route.name}'s message came by, hop by hop`} onPress={() => L.onRoute?.()} />
+            <Key label={`${L.route.on ? 'HIDE ' : ''}${L.route.heard ? 'HEARD BY' : 'ROUTE'}`} on={L.route.on}
+              words={L.route.heard ? `${L.route.on ? 'Hide' : 'Show'} which relays heard ${L.route.name} first-hand` : `${L.route.on ? 'Hide' : 'Show'} the route ${L.route.name}'s message came by, hop by hop`} onPress={() => L.onRoute?.()} />
             <Text style={styles.status} numberOfLines={1}>{L.route.name}</Text></View></NavRow>}
           {listStop}
           <NavCtx.Provider value={inside ? scope.navCtx : null}>

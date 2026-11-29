@@ -2855,7 +2855,8 @@ export class TrackView {
   private routeBtn() {
     for (const b of Array.from(this.root.querySelectorAll('.vmrBtn[data-rtk]')) as HTMLElement[]) {
       const on = !!this.rtKey && b.dataset.rtk === this.rtKey;
-      b.setAttribute('aria-pressed', String(on)); b.textContent = on ? 'HIDE ROUTE' : 'ROUTE';
+      const lb = b.dataset.lbl === 'HEARD BY' ? 'HEARD BY' : 'ROUTE';   // ★★ beta98 a repeater's key is HEARD BY
+      b.setAttribute('aria-pressed', String(on)); b.textContent = on ? `HIDE ${lb}` : lb;
     }
   }
   /* ★★ beta96 A SELECTION HOLDS THE VIEW (Stuart's 11-26 recording, the ISM mesh map: a node picked from NODES was flown

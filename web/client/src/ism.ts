@@ -9,7 +9,7 @@
 
 import { meshSuspect, meshSuspectWords } from '../../../src/utils/meshPlausible';
 import { snrChipHtml, ismSnrMode, loraSnrMode } from '../../../src/utils/snrColour';   // ★ beta96 the colour-coded SNR per message
-import { meshName, meshPlausible, meshKm, meshDist, meshRelays, meshRoute, meshFurthest, meshFarText, meshHopsForRule, meshRouteButtonHtml, meshSortRows,
+import { meshName, meshPlausible, meshKm, meshDist, meshRelays, meshRoute, meshFurthest, meshFarText, meshHopsForRule, meshRouteButtonHtml, meshSortRows, meshHeardBy, meshNbrs, meshIsDirect, type MeshNbr,
          type MeshKnown, type MeshRoute, type MeshSort } from '../../../src/utils/meshRoute';
 
 export interface IsmDevice {
@@ -40,6 +40,9 @@ export interface IsmDevice {
   /** ★★ beta96 MeshCore (src/utils/meshRoute.ts): the relays of its newest flood packet, first relay first, each a hex
    *  key hash ("5a"); `direct` 1 = heard first-hand at least once (the aerial's reach, though the newest came relayed). */
   relays?: string[]; direct?: number;
+  /** ★★ beta98 HEARD BY (meshRoute.ts meshHeardBy): the first relays seen on this node's own packets over the receiver's
+   *  24 h store (each heard it first-hand: code, count, s since), and how many copies reached here with no relays. */
+  nbrs?: MeshNbr[]; dirN?: number;
 }
 /** A public mesh message (Meshtastic's default channel, MeshCore's Public channel — nothing else is ever sent). */
 export interface IsmMsg { ago: number; from: string; text: string; net?: string; node?: string; ch?: string; freq?: number;
@@ -197,6 +200,7 @@ function loraFields(d: any, num: (v: any) => number | undefined, str: (v: any, n
     sym: str(d.sym, 2), path: str(d.path, 60), online: num(d.online),
     approx: num(d.approx), ntype: NODE_TYPES.includes(d.ntype) ? d.ntype : undefined,
     relays: meshRelays(d.relays), direct: d.direct === 1 ? 1 : undefined,
+    nbrs: meshNbrs(d.nbrs), dirN: typeof d.dirN === 'number' && d.dirN > 0 && d.dirN < 1e7 ? Math.round(d.dirN) : undefined,
   };
 }
 export const NODE_TYPES = ['repeater', 'room', 'sensor', 'companion', 'aircraft'];
@@ -219,7 +223,8 @@ export function ismRouteKnown(devs: readonly IsmDevice[], rx: { lat: number; lon
     if (d.kind !== 'meshcore' || !d.node || !/^[0-9a-fA-F]{2,16}$/.test(d.node) || !ismPlotted(d, rx)) continue;
     const t = ismNodeType(d);
     if (t !== 'repeater' && t !== 'room') continue;
-    out.push({ id: d.node.toLowerCase(), name: ismMapLabel(d), lat: d.lat as number, lon: d.lon as number });
+    out.push({ id: d.node.toLowerCase(), name: ismMapLabel(d), lat: d.lat as number, lon: d.lon as number,
+               seen: Number.isFinite(d.seen) ? d.seen : undefined, direct: meshIsDirect(d) });   // ★★ beta98 the solver prefers the recent / first-hand
   }
   return out;
 }
@@ -234,7 +239,11 @@ export function ismMarkSuspects(devs: readonly IsmDevice[], known: readonly Mesh
 /** ★★ beta96 a node's route on the map (meshRoute), or null — only MeshCore nodes carry one. */
 export function ismRouteOf(d: IsmDevice, known: readonly MeshKnown[], rx: { lat: number; lon: number } | null): MeshRoute | null {
   if (d.kind !== 'meshcore' || !ismOnMap(d)) return null;
-  return meshRoute({ lat: d.lat as number, lon: d.lon as number, relays: d.relays, node: d.node }, known, rx);
+  // ★★★ beta98 (Stuart 11-29) a REPEATER / room server shows who heard it first-hand (HEARD BY) — not its advert's route
+  const t = ismNodeType(d);
+  if (t === 'repeater' || t === 'room') return meshHeardBy({ lat: d.lat as number, lon: d.lon as number, node: d.node, nbrs: d.nbrs, dirN: d.dirN, relays: d.relays, direct: meshIsDirect(d) }, known, rx);
+  // ★★ beta98 ONE likely chain; a suspect position is not believed by the solver
+  return meshRoute({ lat: d.lat as number, lon: d.lon as number, relays: d.relays, node: d.node, trusted: !(d as { _sus?: unknown })._sus }, known, rx);
 }
 /** The network's name as the list says it. */
 export function ismNetName(kind: string): string {
@@ -818,7 +827,7 @@ export function ismMapCard(d: IsmDevice, rx: { lat: number; lon: number } | null
   const t = NODE_TYPE_WORD[ismNodeType(d)];
   return `<div class="pop"><b>${escM(d.long || d.name)}</b>${d.short && d.short !== d.long ? ` (${escM(d.short)})` : ''}<br>`
     + `${escM(ismNetName(d.kind))} ${escM(t)} · heard ${escM(ismAgo(d.seen))}${d.seen >= 2 ? ' ago' : ''} · ${d.count} ${d.count === 1 ? 'packet' : 'packets'}<br>`
-    + lines.map(escM).join('<br>') + (route ? meshRouteButtonHtml('data-rtk', escM(d.key)) : '') + '</div>';
+    + lines.map(escM).join('<br>') + (route ? meshRouteButtonHtml('data-rtk', escM(d.key), route.label) : '') + '</div>';
 }
 /** The map's list: NEAREST or LATEST first (the list's sort key, meshSortRows); with no receiver position, newest first. */
 export function ismMapRows(r: IsmReport, rx: { lat: number; lon: number } | null, miles = false, sort: MeshSort = 'nearest'): string {
@@ -923,7 +932,7 @@ export function ismGalCard(d: IsmGalNode, rx: { lat: number; lon: number } | nul
   if (route) lines.push(...route.words);   // ★★ beta96 the route card
   return `<div class="pop"><b>${escM(d.name)}</b><br>${escM(ismNetName(d.kind))} ${escM(t)} · ${escM(galOrigin(d.origin))}<br>`
     + `first heard ${hhmm(d.first)} · last heard ${hhmm(d.last)} UTC · ${d.count} ${d.count === 1 ? 'time' : 'times'}<br>`
-    + lines.map(escM).join('<br>') + (route ? meshRouteButtonHtml('data-rtk', escM(d.key)) : '') + '</div>';
+    + lines.map(escM).join('<br>') + (route ? meshRouteButtonHtml('data-rtk', escM(d.key), route.label) : '') + '</div>';
 }
 const ORIGIN_TAG: Record<string, string> = { background: 'BG', live: 'LIVE', both: 'BG + LIVE' };
 export function ismGalRows(nodes0: IsmGalNode[], rx: { lat: number; lon: number } | null, miles = false, sort: MeshSort = 'nearest'): string {

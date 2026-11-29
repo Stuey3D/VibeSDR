@@ -6,6 +6,7 @@
 //   test-lora-nodes                          the tests (fast: no DSP)
 //   test-lora-nodes --seed-gallery <dir>     writes a day's "stations received" card into a gallery dir (the web test)
 // Build: g++ -std=c++17 -O2 -I android/app/src/main/cpp -o test-lora-nodes vibeserver/test-lora-nodes.cpp -lpthread
+#include <algorithm>
 #include "vibe_ism_service.h"
 #include "vibe_ism_gallery.h"
 
@@ -303,6 +304,30 @@ int main(int argc, char** argv) {
         std::string j; for (auto& r : t.rowsJson(3)) j += r.second;
         ok(j.find("\"hops\":2") != std::string::npos && j.find("\"direct\":1") != std::string::npos && j.find("\"relays\":\"5a 9f\"") != std::string::npos,
            "heard first-hand then relayed: hops 2 (newest), direct:1 (fewest 0), relays \"5a 9f\"");
+
+        // ★★★ beta98 HEARD BY: the FIRST relay of each copy of its own advert heard it first-hand; counted, bounded
+        auto copy = [&](std::initializer_list<uint8_t> path, double at) {
+            std::vector<uint8_t> c = mcAdvert(0x0a0b0c0d, "Near", 52.27, -0.65, 2, 0); c[1] = uint8_t(path.size()); c.insert(c.begin() + 2, path);
+            Msg x; meshcore::parse(c, x); x.freqHz = 869.618e6; t.accept(x, at);
+        };
+        copy({0x5a, 0x11}, 4); copy({0x5a}, 5); copy({0x77, 0x5a, 0x9f}, 6);
+        { Msg again = m4; again.freqHz = 869.618e6; t.accept(again, 7); }   // first-hand once more
+        std::string jn; for (auto& r : t.rowsJson(10)) jn += r.second;
+        ok(jn.find("\"nbrs\":\"5a:3:5 77:1:4\"") != std::string::npos && jn.find("\"dirN\":2") != std::string::npos,
+           "HEARD BY: first relays counted (5a ×3, 77 ×1, most first, s since), this receiver ×2 first-hand: " + jn.substr(jn.find("\"nbrs\""), 40));
+        for (int k = 0; k < 12; ++k) copy({uint8_t(0xa0 + k)}, 20 + k);
+        std::string jb; for (auto& r : t.rowsJson(40)) jb += r.second;
+        const size_t nb = jb.find("\"nbrs\":\""), ne = jb.find('"', nb + 8);
+        const std::string nbs = jb.substr(nb + 8, ne - nb - 8);
+        ok(std::count(nbs.begin(), nbs.end(), ':') == 2 * 8 && nbs.find("a0:") == std::string::npos && nbs.find("ab:1") != std::string::npos,
+           "HEARD BY is bounded: 8 codes a row, the least recently seen go (" + nbs + ")");
+        // a relayed advert's copies count; a message (mc:traffic) or a direct-routed packet never does
+        {
+            MeshTable t2; std::vector<uint8_t> dr = rel; dr[0] = uint8_t(0x04 << 2 | 0x02);
+            Msg x; meshcore::parse(dr, x); x.freqHz = 869.618e6; t2.accept(x, 1);
+            std::string j2; for (auto& r : t2.rowsJson(2)) j2 += r.second;
+            ok(j2.find("\"nbrs\"") == std::string::npos && j2.find("\"dirN\"") == std::string::npos, "a DIRECT-routed copy is no evidence of who heard it");
+        }
 
         // the gallery's card: furthest DIRECT and VIA MESH; an implausible fix is neither; the routes section round-trips
         vibe::gallery::Store st; const std::string dir = tmpDir("route"); st.setDir(dir); st.setLimitBytes(50ull << 20);

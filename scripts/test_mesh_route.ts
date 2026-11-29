@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import * as web from '../web/client/src/ism.ts';
 import * as app from '../src/services/ism.ts';
 import { meshName, meshPlausible, meshKm, meshDist, meshFurthest, meshFarText, meshRelays, meshRoute, MESH_ROUTE_JS,
-         meshSortRows, meshSortOffered, meshSortParse, type MeshKnown } from '../src/utils/meshRoute.ts';
+         meshSortRows, meshSortOffered, meshSortParse, meshChain, meshHeardBy, meshNbrs, MESH_ROUTE_WHY, type MeshKnown } from '../src/utils/meshRoute.ts';
 import { amMeshPoints, amListRows } from '../src/utils/amateurMap.ts';
 
 let pass = 0, fail = 0;
@@ -114,44 +114,94 @@ eq('the wire (ismSanitise) carries relays and direct', (() => {
   const d = r?.devices[0]; return [d?.relays, d?.direct];
 })(), [['5a', '9f', '1c'], 1]);
 
-// ── 4. MATCHING + THE ORDERED DRAWING ─────────────────────────────────────────────────────────────────────────────────
-// 13 relays like t::1's: 9 that one advertised repeater answers, 2 that two repeaters share a first byte for (ambiguous),
-// 2 that nothing heard answers (unknown). Positions: a chain from Cornwall towards the receiver.
-const ids = ['a1', 'b2', 'c3', 'd4', 'e5', 'f6', '17', '28', '39'];
-const known: MeshKnown[] = ids.map((h, i) => ({ id: `${h}00ff00`, name: `R${i + 1}`, lat: 50.7 + i * 0.15, lon: -4.6 + i * 0.4 }));
-known.push({ id: '4a000001', name: 'Twin A', lat: 51.2, lon: -3.0 }, { id: '4a000002', name: 'Twin B', lat: 51.9, lon: -1.0 });
-known.push({ id: '5b000001', name: 'Pair 1', lat: 51.3, lon: -2.6 }, { id: '5b000002', name: 'Pair 2', lat: 52.0, lon: -2.0 });
-const path13 = ['a1', 'b2', '4a', 'c3', '0e', 'd4', 'e5', '5b', 'f6', '17', '0f', '28', '39'];
-const rt = meshRoute({ lat: t1.lat!, lon: t1.lon!, relays: path13, node: '8d76bb29' }, known, RX)!;
-eq('the route card head', rt.words[0], 'route: 13 hops, 9 placed, 2 ambiguous, 2 unknown');
-eq('the hops, in order', rt.hops.map((h) => `${h.i}${h.k}`), path13.map((_, j) => `${j + 1}${['4a', '5b'].includes(path13[j]) ? 'a' : ['0e', '0f'].includes(path13[j]) ? 'u' : 'p'}`));
-eq('…placed names', rt.hops.filter((h) => h.k === 'p').map((h) => (h as { n: string }).n), ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9']);
-eq('…an unknown hop says its byte', rt.words[5], '5 · 0e · unknown repeater 0x0e');
-eq('…an ambiguous hop names its candidates, nearest the previous stop first', rt.words[3], '3 · 4a · one of Twin A, Twin B');
-// segments: the order, the styles
-eq('segments light in order (tick never goes back)', rt.seg.every((s, i) => i === 0 || s.t >= rt.seg[i - 1].t), true);
-eq('first segment: the node → R1, solid, lit at tick 1', [rt.seg[0].t, rt.seg[0].a, rt.seg[0].b, rt.seg[0].dim, rt.seg[0].dash],
-   [1, [t1.lat, t1.lon], [known[0].lat, known[0].lon], false, false]);
-const at = (t: number) => rt.seg.filter((s) => s.t === t);
-eq('tick 3 (ambiguous 4a): a dimmed line from R2 to EACH candidate', at(3).map((s) => [s.a, s.b, s.dim, s.dash]),
-   [[[known[1].lat, known[1].lon], [51.2, -3.0], true, false], [[known[1].lat, known[1].lon], [51.9, -1.0], true, false]]);
-eq('tick 4 (R3): dimmed from each candidate (still uncertain), solid after', at(4).map((s) => s.dim), [true, true]);
-eq('tick 5 (unknown 0e): nothing drawn yet', at(5).length, 0);
-eq('tick 6 (R4): ONE dashed line across the unknown hop', at(6).map((s) => [s.a, s.b, s.dim, s.dash]), [[[known[2].lat, known[2].lon], [known[3].lat, known[3].lon], false, true]]);
-eq('tick 7 (R5): solid again', at(7).map((s) => [s.dim, s.dash]), [[false, false]]);
-eq('tick 12 (R8, after unknown 0f): dashed', at(12).map((s) => s.dash), [true]);
-eq('the receiver lights last (tick 14), solid from R9', at(14).map((s) => [s.a, s.b, s.dim, s.dash]), [[[known[8].lat, known[8].lon], [RX.lat, RX.lon], false, false]]);
-eq('ticks = hops + 1', rt.ticks, 14);
-eq('badges: one per placed hop, one per candidate (dimmed), none for unknown', [rt.marks.filter((m) => !m.dim).length, rt.marks.filter((m) => m.dim).length], [9, 4]);
-eq('…numbered by hop', rt.marks.map((m) => m.i), [1, 2, 3, 3, 4, 6, 7, 8, 8, 9, 10, 12, 13]);
-eq('total segments (ticks 1…14: 1 1 2 2 0 1 1 2 2 1 0 1 1 1)', rt.seg.length, 16);
-eq('a node is never its own relay', meshRoute({ lat: 50, lon: -4, relays: ['8d'], node: '8d76bb29' }, [{ id: '8d76bb29', name: 'self', lat: 50, lon: -4 }], RX)!.words[0], 'route: 1 hop, 0 placed, 1 unknown');
-eq('no relays → no route', meshRoute({ lat: 50, lon: -4, relays: [] }, known, RX), null);
-eq('no receiver → no last line', meshRoute({ lat: 50, lon: -4, relays: ['a1'] }, known, null)!.seg.length, 1);
-{ // ambiguous candidates capped (6) with "+N more"
-  const many: MeshKnown[] = Array.from({ length: 9 }, (_, i) => ({ id: `77${i}0`, name: `M${i}`, lat: 51 + i * 0.1, lon: -1 }));
-  const r = meshRoute({ lat: 51, lon: -1, relays: ['77'] }, many, RX)!;
-  ok('candidates capped at 6, "+3 more"', /one of M0, M1, M2, M3, M4, M5 \(\+3 more\)$/.test(r.words[1]) && r.marks.length === 6);
+// ── 4. ★★★ beta98 ONE LIKELY CHAIN, NEVER A FAN (Stuart 11-29, his Pi 500: "3 hops has lots of arrows") ─────────────────
+const K = (id: string, name: string, lat: number, lon: number, x: Partial<MeshKnown> = {}): MeshKnown => ({ id, name, lat, lon, seen: 60, ...x });
+const P = (k: MeshKnown): [number, number] => [k.lat, k.lon];
+const kinds = (r: { hops: Array<{ k: string }> }) => r.hops.map((h) => h.k).join('');
+const perTick = (r: { seg: Array<{ t: number }>; ticks: number }) => Array.from({ length: r.ticks }, (_, i) => r.seg.filter((s) => s.t === i + 1).length);
+{ // 4a. Stuart's own card, on a fake-but-real-shaped England: 82 · one of MagpiesNest, NN6 · 5d · one of five · 3e · one of four
+  const magpies = K('82aa0001', 'MagpiesNest', 51.62, -1.26), nn6 = K('82aa0002', 'New Model Repeater NN6', 52.33, -0.98);
+  const m1acb = K('5d000001', 'M1ACB RP', 53.48, -2.24), hadd = K('5d000002', 'Haddenham (Bucks)', 51.77, -0.94), th3 = K('5d000003', 'Th3mi55ingl1nk Repeater', 54.6, -5.9),
+        tb04 = K('5d000004', 'TB04 Yagi-tsbnet.co.uk', 50.37, -4.14), jay = K('5d000005', 'JayCee-Repeater', 52.95, 1.3);
+  const edge = K('3e000001', 'Edgehill Daventry', 52.26, -1.16, { direct: true }), hors = K('3e000002', 'Horsford Repeater', 52.69, 1.24),
+        bish = K('3e000003', 'Bishops Waltham R2', 50.95, -1.21), sn12 = K('3e000004', 'SN-12 RPT 6FQ', 51.36, -2.0);
+  const kn = [magpies, nn6, m1acb, hadd, th3, tb04, jay, edge, hors, bish, sn12];
+  const r = meshRoute({ lat: 51.45, lon: -1.0, relays: ['82', '5d', '3e'], node: 'ffeeddcc' }, kn, RX)!;
+  eq('Stuart\'s route: one candidate per hop', r.hops.map((h) => (h as { n?: string }).n), ['MagpiesNest', 'Haddenham (Bucks)', 'Edgehill Daventry']);
+  eq('…ONE line per tick — never a fan (node→1, 1→2, 2→3, 3→receiver)', perTick(r), [1, 1, 1, 1]);
+  eq('…one badge per hop', r.marks.map((m) => m.i), [1, 2, 3]);
+  ok('…the newcomer\'s line on the card', r.words[1] === MESH_ROUTE_WHY);
+  ok('…the alternatives in words, never drawn', r.words.slice(2).every((w) => /same code:|could also be:/.test(w)));
+  eq('…the view fits only the chain', r.fit.length, 5);
+}
+{ // 4b. UNIQUE: one match → known, solid
+  const a = K('a1000001', 'Alpha', 52.0, -1.0);
+  const r = meshRoute({ lat: 51.9, lon: -1.1, relays: ['a1'] }, [a], RX)!;
+  eq('unique → known', [kinds(r), r.words[0], r.words[1]], ['p', 'route: 1 hop, 1 known', '1 · a1 · Alpha']);
+  eq('…solid lines, no dash, no gap', r.seg.map((s) => [s.dash, s.gap]), [[false, false], [false, false]]);
+  eq('…node → Alpha → receiver', r.seg.map((s) => [s.a, s.b]), [[[51.9, -1.1], P(a)], [P(a), [RX.lat, RX.lon]]]);
+}
+{ // 4c. AMBIGUOUS, resolved by reach: the far twin is 400 km from everything → "the only one in reach", solid
+  const near = K('82000001', 'Near Twin', 52.1, -1.0), far = K('82000002', 'Far Twin', 55.9, -3.2);
+  const r = meshRoute({ lat: 52.0, lon: -1.2, relays: ['82'] }, [near, far], RX)!;
+  eq('the only one in reach → known', [kinds(r), r.words[2]], ['p', '1 · 82 · Near Twin (the only one in reach; same code: Far Twin)']);
+  ok('…drawn solid; Far Twin never drawn', r.seg.every((s) => !s.dash && !s.gap) && !r.seg.some((s) => s.b[0] === 55.9) && r.marks.length === 1);
+}
+{ // 4d. AMBIGUOUS, a close call: two repeaters 8 km apart → LIKELY, dashed, badge "likely", the other named
+  const x = K('5d000001', 'Haddenham (Bucks)', 51.77, -0.94), y = K('5d000002', 'Thame Hill', 51.74, -1.03);
+  const r = meshRoute({ lat: 51.6, lon: -1.0, relays: ['5d'] }, [x, y], RX)!;
+  eq('a close call → likely', [kinds(r), r.words[0]], ['g', 'route: 1 hop, 0 known, 1 likely']);
+  eq('…its words', r.words[2], '1 · 5d · likely Haddenham (Bucks); could also be: Thame Hill');
+  ok('…the lines to and from it dashed, not gaps', r.seg.every((s) => s.dash && !s.gap));
+  ok('…its badge marked as a guess', r.marks.length === 1 && r.marks[0].g);
+}
+{ // 4e. IMPOSSIBLE HOP: the only match is 600 km away → not placed; the line jumps it, dotted; no badge
+  const a = K('a1000001', 'Alpha', 52.0, -1.0), z = K('77000001', 'Shetland', 60.2, -1.2), c = K('c3000001', 'Gamma', 52.2, -0.9);
+  const r = meshRoute({ lat: 51.9, lon: -1.1, relays: ['a1', '77', 'c3'] }, [a, z, c], RX)!;
+  eq('impossible hop → not placed', [kinds(r), r.words[0]], ['pup', 'route: 3 hops, 2 known, 1 not placed']);
+  eq('…its words', r.words.find((w) => w.startsWith('2 · 77')), '2 · 77 · not placed: none of its one match is in reach (Shetland)');
+  eq('…Alpha → Gamma jumps it, dotted, lit with Gamma (tick 3)', r.seg.filter((s) => s.gap).map((s) => [s.t, s.a, s.b]), [[3, P(a), P(c)]]);
+  eq('…no badge for it', r.marks.map((m) => m.i), [1, 3]);
+  ok('…Shetland is never drawn or fitted', !r.seg.some((s) => s.b[0] === 60.2) && !r.fit.some((p) => p[0] === 60.2));
+  const u = meshRoute({ lat: 51.9, lon: -1.1, relays: ['a1', '0e'] }, [a], RX)!;
+  eq('a code no repeater heard here answers', u.words.find((w) => w.startsWith('2 · 0e')), '2 · 0e · unknown repeater 0x0e (not heard advertising here)');
+  eq('…the receiver line jumps it, dotted', u.seg.map((s) => s.gap), [false, true]);
+}
+{ // 4f. UNKNOWN SENDER POSITION: no first line; the first hop is chosen by the second
+  const w1 = K('11000001', 'West One', 51.5, -3.2), e1 = K('11000002', 'East One', 52.2, -0.7), b2 = K('22000001', 'Bee', 52.25, -0.8);
+  const r = meshRoute({ relays: ['11', '22'] }, [w1, e1, b2], RX)!;
+  eq('no position: hop 1 = the one in reach of hop 2', (r.hops[0] as { n: string }).n, 'East One');
+  eq('…drawing starts at hop 1 (no sender line)', r.seg.map((s) => s.t), [2, 3]);
+  eq('…o is null', r.o, null);
+  // a suspect (not believed) position: solved without it; the line from it dotted
+  const s2 = meshRoute({ lat: 40.0, lon: -8.0, relays: ['11', '22'], trusted: false }, [w1, e1, b2], RX)!;
+  eq('suspect position: same pick as unknown', (s2.hops[0] as { n: string }).n, 'East One');
+  ok('…its first line dotted and said in words', s2.seg[0].gap && s2.words[1].includes('out of reach'));
+  // and a believed position that no chain can reach is treated the same (probably old or a joke)
+  const s3 = meshRoute({ lat: 40.0, lon: -8.0, relays: ['11', '22'] }, [w1, e1, b2], RX)!;
+  ok('an unreachable claimed position falls back the same way', (s3.hops[0] as { n: string }).n === 'East One' && s3.seg[0].gap);
+}
+{ // 4g. RECEIVER RANGE: the last hop must be in reach of this receiver; between two good ones, the first-hand one wins
+  const prev = K('a1000001', 'Alpha', 53.9, -1.5);
+  const nearRx = K('3e000001', 'By The Receiver', 52.3, -0.9), farRx = K('3e000002', 'By Alpha', 54.0, -1.4);
+  const r = meshRoute({ lat: 54.1, lon: -1.6, relays: ['a1', '3e'] }, [prev, nearRx, farRx], RX)!;
+  eq('the last hop is the one the receiver can hear', (r.hops[1] as { n: string }).n, 'By The Receiver');
+  const d1 = K('3e000003', 'Heard Here', 52.30, -0.95, { direct: true }), d2 = K('3e000004', 'Never Heard Here', 52.33, -0.92);
+  const r2 = meshRoute({ lat: 52.2, lon: -1.1, relays: ['3e'] }, [d2, d1], RX)!;
+  eq('…of two, the one this receiver hears first-hand', (r2.hops[0] as { n: string }).n, 'Heard Here');
+  const old = K('44000001', 'Silent Three Days', 52.0, -1.0, { seen: 3 * 86400 }), now = K('44000002', 'Heard A Minute Ago', 52.0, -1.02);
+  const r3 = meshRoute({ lat: 51.95, lon: -1.01, relays: ['44', '3e'] }, [old, now, d1], RX)!;
+  eq('…and of two equally near, the one heard recently', (r3.hops[0] as { n: string }).n, 'Heard A Minute Ago');
+}
+{ // 4h. the solver itself, exactly: a skipped hop costs more than any placed chain; reach widens per skipped hop
+  const sol = meshChain([52, -1], [[{ p: [52.1, -1], pen: 0 }], [], [{ p: [52.2, -1], pen: 0 }]], [52.3, -1]);
+  eq('meshChain: picks, one gap (the empty layer)', [sol.pick, sol.gaps], [[0, -1, 0], 1]);
+  eq('a node is never its own relay', meshRoute({ lat: 50, lon: -4, relays: ['8d'], node: '8d76bb29' }, [{ id: '8d76bb29', name: 'self', lat: 50, lon: -4 }], RX)!.words[0], 'route: 1 hop, 0 known, 1 not placed');
+  eq('no relays → no route', meshRoute({ lat: 50, lon: -4, relays: [] }, [], RX), null);
+  eq('no receiver → no last line', meshRoute({ lat: 52, lon: -1, relays: ['a1'] }, [K('a1000001', 'A', 52.1, -1)], null)!.seg.length, 1);
+  const many: MeshKnown[] = Array.from({ length: 9 }, (_, i) => K(`77${i}0`, `M${i}`, 52.0 + i * 0.001, -1));
+  const r = meshRoute({ lat: 52, lon: -1, relays: ['77'] }, many, RX)!;
+  ok('nine near-identical matches: ONE drawn, six named, "+2 more"', r.marks.length === 1 && /could also be: (M\d, ){5}M\d \(\+2 more\)$/.test(r.words[2]));
 }
 // privacy: a companion with a matching key is never a route stop (ismRouteKnown takes repeaters and room servers only)
 {
@@ -159,8 +209,56 @@ eq('no receiver → no last line', meshRoute({ lat: 50, lon: -4, relays: ['a1'] 
   const room = dev({ key: 'c:b2eeeeee', kind: 'meshcore', name: 'Room', node: 'b2eeeeee', ntype: 'room', lat: 52.1, lon: -1.0 });
   const kn = app.ismRouteKnown([comp, room, nise, typo], RX);
   eq('known stops: repeaters and room servers, plotted ones only (no companion, no Sydney)', kn.map((k) => k.name).sort(), ['N-Ise repeater NN29', 'Room']);
+  eq('…carrying when heard and whether first-hand', kn.find((k) => k.name === 'N-Ise repeater NN29'), { id: '92771c35', name: 'N-Ise repeater NN29', lat: 52.271268, lon: -0.645521, seen: 60, direct: true });
   eq('…web the same', web.ismRouteKnown([comp, room, nise, typo] as unknown as web.IsmDevice[], RX), kn);
 }
+
+// ── 4i. ★★★ beta98 HEARD BY (Stuart 11-29: "change the arrows to which other repeaters heard that one first hand") ───────
+eq('meshNbrs reads the wire, most first', meshNbrs('82:2:3600 5d:14:120 zz:1 3e:1'), [{ h: '5d', n: 14, ago: 120 }, { h: '82', n: 2, ago: 3600 }, { h: '3e', n: 1, ago: undefined }]);
+eq('…nothing usable → undefined', [meshNbrs(''), meshNbrs(42), meshNbrs('x'.repeat(2000))], [undefined, undefined, undefined]);
+{
+  const me = { lat: 52.0, lon: -1.0, node: 'abcdef01' };
+  const hadd = K('5d000002', 'Haddenham (Bucks)', 51.77, -0.94), far5d = K('5d000001', 'M1ACB RP', 53.48, -2.24);
+  const mag = K('82aa0001', 'MagpiesNest', 51.92, -1.2), mag2 = K('82aa0002', 'Magpie Two', 51.9, -1.27);
+  const hb = meshHeardBy({ ...me, nbrs: [{ h: '5d', n: 14 }, { h: '82', n: 2 }, { h: '3e', n: 1 }], dirN: 5 }, [hadd, far5d, mag, mag2], RX)!;
+  eq('HEARD BY: the key word', [hb.kind, hb.label], ['heard', 'HEARD BY']);
+  eq('…the card, in words', hb.words[0], 'heard first-hand by 4 stations (its packets over the last 24 h): Haddenham (Bucks) ×14, likely MagpiesNest ×2 (or Magpie Two), 0x3e ×1 (not heard advertising here), this receiver ×5');
+  ok('…the newcomer\'s line (codes shared)', hb.words[1] === MESH_ROUTE_WHY);
+  eq('…lines from the repeater to each hearer: solid for a link seen often, dashed for a guess; the receiver last', hb.seg.map((s) => [s.t, s.b, s.dash]),
+     [[1, P(hadd), false], [2, P(mag), true], [3, [RX.lat, RX.lon], false]]);
+  ok('…every line starts at the repeater', hb.seg.every((s) => s.a[0] === 52.0 && s.a[1] === -1.0));
+  eq('…badges carry the counts', hb.marks.map((m) => [m.x, m.g]), [['×14', false], ['×2', true], ['×5', false]]);
+  const one = meshHeardBy({ ...me, nbrs: [{ h: '5d', n: 1 }] }, [hadd], RX)!;
+  ok('a one-off link is dashed even when the hearer is certain', one.seg[0].dash && !one.marks[0].g);
+  const fb = meshHeardBy({ ...me, relays: ['5d', '99'] }, [hadd], RX)!;
+  eq('no server count (older server / a day card): the newest packet\'s first relay is one observation', fb.words[0], 'heard first-hand by one station (its newest packet): Haddenham (Bucks) ×1');
+  eq('…first-hand only (direct, count unknown)', meshHeardBy({ ...me, direct: true }, [], RX)!.words[0], 'heard first-hand by one station (its newest packet): this receiver');
+  eq('…no evidence at all → no key', meshHeardBy({ ...me }, [hadd], RX), null);
+  // the app / web wiring: a repeater's card offers HEARD BY, a companion's ROUTE
+  const r1 = dev({ key: 'c:5d000002', kind: 'meshcore', name: 'Haddenham (Bucks)', node: '5d000002', ntype: 'repeater', lat: 51.77, lon: -0.94, hops: 0 });
+  const r2 = { ...dev({ key: 'c:abcdef01', kind: 'meshcore', name: 'Hilltop', node: 'abcdef01', ntype: 'repeater', lat: 52.0, lon: -1.0, hops: 1 }), nbrs: [{ h: '5d', n: 3 }], dirN: 2 } as app.IsmDevice;
+  const kn = app.ismRouteKnown([r1, r2], RX);
+  const rt = app.ismRouteOf(r2, kn, RX)!;
+  eq('ismRouteOf(repeater) = HEARD BY', [rt.label, rt.words[0]], ['HEARD BY', 'heard first-hand by 2 stations (its packets over the last 24 h): Haddenham (Bucks) ×3, this receiver ×2']);
+  ok('…its card key says HEARD BY', /data-lbl="HEARD BY"[^>]*>HEARD BY<\/button>/.test(app.ismMapCard(r2, RX, false, rt)));
+  eq('…web the same', web.ismRouteOf(r2 as unknown as web.IsmDevice, kn, RX)!.words, rt.words);
+  eq('the wire carries nbrs and dirN (ismSanitise)', (() => {
+    const s = app.ismSanitise({ type: 'ism', band: '868', devices: [{ key: 'k', kind: 'meshcore', name: 'X', line: '', freq: 869.6e6, level: -90, snr: 3, seen: 1, age: 1, count: 1, node: 'abcdef01', nbrs: '5d:14:120 82:2:3600', dirN: 5 }] });
+    return [s?.devices[0].nbrs, s?.devices[0].dirN];
+  })(), [[{ h: '5d', n: 14, ago: 120 }, { h: '82', n: 2, ago: 3600 }], 5]);
+}
+
+// the 13-hop fixture the drawing tests below play (a chain from Cornwall towards the receiver)
+const ids = ['a1', 'b2', 'c3', 'd4', 'e5', 'f6', '17', '28', '39'];
+const known: MeshKnown[] = ids.map((h, i) => ({ id: `${h}00ff00`, name: `R${i + 1}`, lat: 50.7 + i * 0.15, lon: -4.6 + i * 0.4 }));
+known.push({ id: '4a000001', name: 'Twin A', lat: 51.0, lon: -3.95 }, { id: '4a000002', name: 'Twin B', lat: 51.02, lon: -3.9 });
+known.push({ id: '5b000001', name: 'Pair 1', lat: 51.3, lon: -2.6 }, { id: '5b000002', name: 'Pair 2', lat: 58.0, lon: -2.0 });
+const path13 = ['a1', 'b2', '4a', 'c3', '0e', 'd4', 'e5', '5b', 'f6', '17', '0f', '28', '39'];
+const rt = meshRoute({ lat: 50.55, lon: -4.9, relays: path13, node: '8d76bb29' }, known, RX)!;
+eq('13 hops: 10 known (Pair 1 the only one in reach), 1 likely (the twins), 2 not placed', [kinds(rt), rt.words[0]],
+   ['ppgpupppppupp', 'route: 13 hops, 10 known, 1 likely, 2 not placed']);
+eq('…never more than ONE line a tick', Math.max(...perTick(rt)), 1);
+eq('…ticks with a line: every placed hop + the receiver (not the two unplaced)', perTick(rt), [1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1]);
 
 // ── 5. MESH_ROUTE_JS, PLAYED ON A FAKE MAP ────────────────────────────────────────────────────────────────────────────
 {
@@ -169,7 +267,7 @@ eq('no receiver → no last line', meshRoute({ lat: 50, lon: -4, relays: ['a1'] 
   let tid = 0;
   const layer = (kind: string, st?: any, html?: string) => { const l = { kind, st, html, removed: false };
     return { addTo() { added.push(l); return this; }, remove() { l.removed = true; } }; };
-  const L = { polyline: (_p: unknown, st: any) => layer(st.dashArray ? 'dash' : st.opacity < 0.9 ? 'dim' : 'line', st),
+  const L = { polyline: (_p: unknown, st: any) => layer(st.dashArray === '2 7' ? 'gap' : st.dashArray ? 'dash' : 'line', st),
               marker: (_p: unknown, o: any) => layer(o.icon.options.className, undefined, o.icon.options.html), divIcon: (o: any) => ({ options: o }) };
   const sb: any = { window: {}, Math, Number, String, isFinite, console,
                     setTimeout: (fn: () => void, ms: number) => { const t = { at: ms, fn, id: ++tid, dead: false }; timers.push(t); return t.id; },
@@ -177,9 +275,9 @@ eq('no receiver → no last line', meshRoute({ lat: 50, lon: -4, relays: ['a1'] 
   vm.runInNewContext(MESH_ROUTE_JS + '\nthis.meshRouteDraw = meshRouteDraw;', sb);
   const h = sb.meshRouteDraw({}, L, JSON.parse(JSON.stringify(rt)));
   eq('page text: tick 1 drawn at once (the first line + R1 badge + its arrow)', added.map((a) => a.kind), ['line', 'vmr-ar', 'vmr-bd']);
-  eq('the rest wait, one tick each 300 ms', timers.map((t) => t.at), Array.from({ length: 13 }, (_, i) => (i + 1) * 300));
+  eq('the rest wait, one tick each 300 ms (the hop animation kept)', timers.map((t) => t.at), Array.from({ length: 13 }, (_, i) => (i + 1) * 300));
   for (const t of timers.slice(0, 5)) t.fn();   // ticks 2-6
-  eq('by tick 6: the dashed bridge across the unknown hop is drawn', added.filter((a) => a.kind === 'dash').length, 1);
+  eq('by tick 6: the likely hop\'s two dashed lines and the dotted jump over 0e', [added.filter((a) => a.kind === 'dash').length, added.filter((a) => a.kind === 'gap').length], [2, 1]);
   const c = h; c.clear();
   eq('clear(): every layer removed', added.every((a) => a.removed), true);
   eq('…and the ticks still to come cancelled', timers.slice(5).every((t) => t.dead), true);
@@ -188,18 +286,26 @@ eq('no receiver → no last line', meshRoute({ lat: 50, lon: -4, relays: ['a1'] 
   added.length = 0; timers.length = 0;
   sb.meshRouteDraw({}, L, JSON.parse(JSON.stringify(rt)));
   for (const t of timers) t.fn();
-  eq('played through: one polyline per segment', added.filter((a) => ['line', 'dim', 'dash'].includes(a.kind)).length, rt.seg.length);
+  eq('played through: one polyline per segment', added.filter((a) => ['line', 'dash', 'gap'].includes(a.kind)).length, rt.seg.length);
   eq('…an arrowhead per segment, pointing on (towards the receiver)', added.filter((a) => a.kind === 'vmr-ar').length, rt.seg.length);
-  eq('…a badge per mark, its hop number', added.filter((a) => a.kind === 'vmr-bd').map((a) => Number(/>(\d+)</.exec(a.html!)![1])), rt.marks.map((m) => m.i));
-  eq('…dashed lines = segments across unknown hops', added.filter((a) => a.kind === 'dash').length, rt.seg.filter((s) => s.dash).length);
+  eq('…a badge per hop drawn: its number, "likely" on the guess', added.filter((a) => a.kind === 'vmr-bd').map((a) => />([^<]+)<\/span>/.exec(a.html!)![1]),
+     rt.marks.map((m) => `${m.i}${m.g ? ' likely' : ''}`));
+  eq('…dotted lines = the jumps over unplaced hops', added.filter((a) => a.kind === 'gap').length, rt.seg.filter((s) => s.gap).length);
   ok('no backtick, backslash or closing script tag in the page text', !/[`\\]|<\/script/i.test(MESH_ROUTE_JS));
+  // HEARD BY plays through the same drawing: "×14" badges
+  added.length = 0; timers.length = 0;
+  const hb = meshHeardBy({ lat: 52, lon: -1, nbrs: [{ h: 'a1', n: 14 }] }, [K('a1000001', 'A', 52.1, -1)], RX)!;
+  sb.meshRouteDraw({}, L, JSON.parse(JSON.stringify(hb)));
+  for (const t of timers) t.fn();
+  eq('HEARD BY: a line and a "×14" badge', [added.filter((a) => a.kind === 'line').length, />([^<]+)<\/span>/.exec(added.find((a) => a.kind === 'vmr-bd')!.html!)![1]], [1, '×14']);
+  added.length = 0; timers.length = 0;
+  sb.meshRouteDraw({}, L, { seg: [], marks: [{ t: 1, p: [52, -1], i: 1, g: false, x: '<img src=x onerror=1>' }], ticks: 1, fit: [] });
+  ok('…a badge text is filtered (no markup can ride in it)', !/<img/.test(added[0].html!));
   // reduced motion: everything at once
   added.length = 0; timers.length = 0;
   sb.window.matchMedia = () => ({ matches: true });
   sb.meshRouteDraw({}, L, JSON.parse(JSON.stringify(rt)));
   eq('reduced motion: drawn at once, no timers', [timers.length, added.filter((a) => a.kind === 'vmr-bd').length], [0, rt.marks.length]);
-  // ★★ THE VIEW FITS THE WHOLE PATH when the route is shown (Stuart 11-26): a map that can fly to bounds is asked to, once,
-  //    a moment after the press (so it follows the layer's own fly to the node), with the route's fit points
   sb.window.matchMedia = () => ({ matches: false });
   added.length = 0; timers.length = 0;
   const flown: any[] = [];
@@ -213,19 +319,14 @@ eq('no receiver → no last line', meshRoute({ lat: 50, lon: -4, relays: ['a1'] 
 // ── 5b. WHICH POINTS THE VIEW FITS ─────────────────────────────────────────────────────────────────────────────────────
 {
   const has = (pts: Array<[number, number]>, p: [number, number]) => pts.some((q) => q[0] === p[0] && q[1] === p[1]);
-  ok('the fit holds the node, every placed hop and the receiver', has(rt.fit, rt.o) && rt.hops.every((h) => h.k !== 'p' || has(rt.fit, h.p)) && has(rt.fit, [RX.lat, RX.lon]));
-  ok('…and the ambiguous candidates here (they sit inside the path\'s box)', rt.hops.every((h) => h.k !== 'a' || h.c.every((c) => has(rt.fit, c))));
-  // a candidate far away would blow the view up: left out, the placed hops kept
-  const far2: MeshKnown[] = [{ id: 'a1000000', name: 'Near', lat: 52.0, lon: -1.0 }, { id: '77000001', name: 'Here', lat: 52.1, lon: -0.9 }, { id: '77000002', name: 'Shetland', lat: 60.2, lon: -1.2 }];
-  const r2 = meshRoute({ lat: 51.9, lon: -1.1, relays: ['a1', '77'] }, far2, RX)!;
-  ok('a far candidate (Shetland) is left out of the fit', !has(r2.fit, [60.2, -1.2]) && has(r2.fit, [52.0, -1.0]) && has(r2.fit, [RX.lat, RX.lon]) && has(r2.fit, [51.9, -1.1]));
-  ok('…but still drawn (dimmed) — only the view ignores it', r2.marks.some((m) => m.p[0] === 60.2 && m.dim));
+  ok('the fit holds the node, every hop drawn and the receiver', has(rt.fit, rt.o!) && rt.hops.every((h) => h.k === 'u' || has(rt.fit, h.p)) && has(rt.fit, [RX.lat, RX.lon]));
+  ok('…and never an alternative (Pair 2, Twin B)', !has(rt.fit, [58.0, -2.0]) && !has(rt.fit, [51.02, -3.9]));
 }
 // ── 5c. THE CARD's ROUTE BUTTON — only on a node with a path (no dead control) ────────────────────────────────────────
 {
   const rtT1 = meshRoute({ lat: t1.lat!, lon: t1.lon!, relays: ['92'], node: '8d76bb29' }, app.ismRouteKnown([nise], RX), RX);
   const withBtn = app.ismMapCard(t1, RX, false, rtT1), noBtn = app.ismMapCard(nise, RX, false, null);
-  ok('a node with a path: a ROUTE button keyed to it (app card)', /<button type="button" class="vmrBtn" data-rtk="c:8d76bb29" aria-pressed="false"[^>]*>ROUTE<\/button>/.test(withBtn));
+  ok('a node with a path: a ROUTE button keyed to it (app card)', /<button type="button" class="vmrBtn" data-rtk="c:8d76bb29" data-lbl="ROUTE" aria-pressed="false"[^>]*>ROUTE<\/button>/.test(withBtn));
   ok('a node without one: no button', !/vmrBtn/.test(noBtn));
   ok('the web card the same', /class="vmrBtn" data-rtk="c:8d76bb29"/.test(web.ismMapCard(t1 as unknown as web.IsmDevice, RX, false, rtT1)) && !/vmrBtn/.test(web.ismMapCard(nise as unknown as web.IsmDevice, RX)));
   ok('the key is escaped in the attribute', /data-rtk="c:a&quot;b"/.test(app.ismMapCard({ ...t1, key: 'c:a"b' }, RX, false, rtT1)));
@@ -246,9 +347,15 @@ eq('no receiver → no last line', meshRoute({ lat: 50, lon: -4, relays: ['a1'] 
   eq('…app the same', JSON.stringify(ga), JSON.stringify(g));
   const items = app.ismGalItems(ga.nodes, ga.rx);
   const it = items.find((i) => i.key === g.nodes[0].key)!;
-  eq('the gallery map item carries its route', it._rt?.words[0], 'route: 3 hops, 2 placed, 1 unknown');
-  ok('…its card says it', /route: 3 hops, 2 placed, 1 unknown<br>1 · 70 · Syston Repeater \| Brist<br>2 · 0e · unknown repeater 0x0e<br>3 · 92 · N-Ise repeater NN29/.test(it._cd));
-  ok('the web gallery card too', /route: 3 hops, 2 placed, 1 unknown/.test(web.ismGalCard(g.nodes[0], g.rx, false, web.ismRouteOf(g.nodes[0], web.ismRouteKnown(g.nodes, g.rx), g.rx))));
+  // ★★★ beta98 MW3ASG is a REPEATER: its card shows HEARD BY — on a day card, its newest packet's first relay (Syston)
+  eq('the gallery map item: a repeater carries HEARD BY', [it._rt?.label, it._rt?.words[0]], ['HEARD BY', 'heard first-hand by one station (its newest packet): Syston Repeater | Brist ×1']);
+  ok('…its card says it, with the HEARD BY key', /heard first-hand by one station \(its newest packet\): Syston Repeater \| Brist ×1/.test(it._cd) && /data-lbl="HEARD BY"/.test(it._cd));
+  ok('the web gallery card too', /heard first-hand by one station/.test(web.ismGalCard(g.nodes[0], g.rx, false, web.ismRouteOf(g.nodes[0], web.ismRouteKnown(g.nodes, g.rx), g.rx))));
+  // a companion with the same day-card route: ONE likely chain, the unknown hop jumped
+  const comp = { ...ga.nodes[0], ntype: 'companion', key: 'gc' };
+  const crt = app.ismRouteOf(comp, app.ismRouteKnown(ga.nodes, ga.rx), ga.rx)!;
+  eq('…a companion with that route: the chain', [crt.label, crt.words[0], crt.words.slice(-3)], ['ROUTE', 'route: 3 hops, 2 known, 1 not placed',
+     ['1 · 70 · Syston Repeater | Brist', '2 · 0e · unknown repeater 0x0e (not heard advertising here)', '3 · 92 · N-Ise repeater NN29']]);
   eq('gallery status: furthest direct and via mesh', app.ismGalStatus(ga.nodes, ga.rx), '3 nodes heard · 3 repeaters · furthest direct: Syston Repeater | Brist 146 km · via mesh: MW3ASG Repeater 175 km');
   eq('…web the same', web.ismGalStatus(g.nodes, g.rx), app.ismGalStatus(ga.nodes, ga.rx));
   // merging days: the fewest hops, the newer day's route
@@ -279,8 +386,12 @@ eq('meshDist', [meshDist(16.09), meshDist(16.09, true), meshDist(5), meshDist(5,
   eq('…its list rows show them', amListRows('mesh', { mesh: pts }, 'all', 0, () => '#fff').map((r) => r.range), ['10 mi', '207 mi']);
   const ptsKm = amMeshPoints([nise], [], 0, { rx: RX });
   eq('…km by default', ptsKm[0].dist, '16 km');
-  const withRt = amMeshPoints([{ ...t1, age: 60, relays: ['92'] }, { ...nise, age: 60 }], [], 0, { rx: RX });
-  eq('…a MeshCore node carries its route, matched to the repeaters on the map', withRt.find((p) => p.name === 't::1')?.rw?.slice(0, 2), ['route: 1 hop, 1 placed', '1 · 92 · N-Ise repeater NN29']);
+  const withRt = amMeshPoints([{ ...t1, ntype: 'companion', age: 60, relays: ['92'] }, { ...nise, age: 60 }], [], 0, { rx: RX });
+  const twr = withRt.find((p) => p.name === 't::1')?.rw ?? [];
+  eq('…a MeshCore companion carries its route, matched to the repeaters on the map', [twr[0], twr[twr.length - 1]], ['route: 1 hop, 1 known', '1 · 92 · N-Ise repeater NN29']);
+  ok('…its claimed 318 km first link is out of reach: said, and the line from it dotted', /out of reach/.test(twr[1]) && withRt.find((p) => p.name === 't::1')!.rt!.seg[0].gap);
+  const repRt = amMeshPoints([{ ...nise, age: 60, nbrs: '70:3:60', dirN: 4 }, { ...nise, node: '70504539', name: 'Syston', long: 'Syston', key: 'c:7050', lat: 52.4, lon: -0.7, age: 60 }], [], 0, { rx: RX });
+  eq('…a REPEATER carries HEARD BY (the server\'s nbrs + dirN)', repRt.find((p) => p.name === 'N-Ise repeater NN29')?.rw?.[0], 'heard first-hand by 2 stations (its packets over the last 24 h): Syston ×3, this receiver ×4');
 }
 
 // ── 8. THE APP's MAP PAGES carry it (MapOverlay.tsx is page text: read as source) ─────────────────────────────────────
