@@ -75,6 +75,9 @@ int airspyhf_version_string_read(airspyhf_device_t*, char* version, uint8_t leng
     return AIRSPYHF_SUCCESS;
 }
 int airspyhf_set_lib_dsp(airspyhf_device_t*, const uint8_t) { return AIRSPYHF_SUCCESS; }
+static int g_iqCorr = -1;   // ★ b100 the last airspyhf_set_iq_correction
+int airspyhf_set_iq_correction(airspyhf_device_t*, const uint8_t f) { g_iqCorr = f; return AIRSPYHF_SUCCESS; }
+int airspyhf_get_samplerate_architecture(airspyhf_device_t*, uint32_t i) { return i < g_rates.size() ? 0 : -1; }
 int airspyhf_iq_balancer_configure(airspyhf_device_t*, int, int, int, int) { return AIRSPYHF_SUCCESS; }
 int airspyhf_set_samplerate(airspyhf_device_t* d, uint32_t r) {
     note("set_samplerate " + std::to_string(d->id) + " " + std::to_string(r) + (d->streaming ? " LIVE" : ""));
@@ -240,6 +243,29 @@ int main() {
         CHECK(d.rateInForce() == 1475000 && !d.firmwareR6() && d.rateOffer().empty(), "unreadable: %u", d.rateInForce());
         d.close();
         g_versionFails = false;
+    }
+    {
+        // ★★ b100 the developer switch: R6 only, default ON, survives a reopen, never off on older firmware
+        std::printf("host IQ correction switch: R6 only, default on, kept across a reopen; env var at open\n");
+        g_rates = { 1475000, 1024000, 768000, 650000, 512000, 256000, 192000 };
+        vibe::AirspyHfSource a; takeLog();
+        openWith("R6.0.0-CD", 912000, a);
+        CHECK(g_iqCorr == 1 && a.hostIqCorrection(), "R6 default: IQ correction not on (%d)", g_iqCorr);
+        CHECK(a.setHostIqCorrection(false) && g_iqCorr == 0 && !a.hostIqCorrection(), "R6: switch off refused");
+        const int f3 = ::open("/dev/null", O_RDONLY);
+        CHECK(a.reopenOnFd(f3, err) && g_iqCorr == 0, "a reopen turned the correction back on (%d)", g_iqCorr);
+        ::close(f3);
+        a.close();
+        setenv("VIBE_AHF_HOST_IQ", "0", 1);
+        vibe::AirspyHfSource b; openWith("R6.0.0-CD", 912000, b);
+        CHECK(g_iqCorr == 0 && !b.hostIqCorrection(), "VIBE_AHF_HOST_IQ=0 not applied on R6");
+        b.close();
+        g_rates = { 912000, 768000, 650000, 456000, 384000, 228000, 192000 };
+        vibe::AirspyHfSource c; openWith("R5.0.1-CD", 912000, c);
+        CHECK(g_iqCorr == 1 && c.hostIqCorrection(), "older firmware: the env var turned the correction off");
+        CHECK(!c.setHostIqCorrection(false) && g_iqCorr == 1, "older firmware: the switch was not refused");
+        c.close();
+        unsetenv("VIBE_AHF_HOST_IQ");
     }
     {
         g_rates = { 912000, 768000, 650000, 456000, 384000, 228000, 192000 };   // ★ R5.0.1-CD's real list (2026-11-29)

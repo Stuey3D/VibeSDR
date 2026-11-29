@@ -231,6 +231,30 @@ bool AirspyHfSource::finishOpen(double sampleRateHz, double centreHz,
         fwR6_.store(ahffw::r6Plus(fw), std::memory_order_relaxed);
     }
     runRate_ = ch.rate;
+#ifdef AIRSPYHF_HAS_VIBE_IQ_SWITCH
+    /* ★★ b100 WHAT THE RADIO SAYS EACH RATE IS — Zero-IF (the library runs its IQ balancer and the 5 kHz IF shift on the
+     *  host) or Low-IF (neither). Logged once per open, on every HF+, so R6's answer is on record. */
+    {
+        std::string arch;
+        // ★ in the DEVICE's order — the library indexes the architecture table by it, not by our sorted copy
+        std::vector<uint32_t> dev(n > 0 && n <= 100 ? n : 0, 0);
+        if (!dev.empty() && airspyhf_get_samplerates(impl_->dev, dev.data(), n) != AIRSPYHF_SUCCESS) dev.clear();
+        for (uint32_t i = 0; i < dev.size(); ++i) {
+            const uint32_t r = dev[i];
+            const int a = airspyhf_get_samplerate_architecture(impl_->dev, i);
+            if (!arch.empty()) arch += ", ";
+            arch += std::to_string(r / 1000) + "k " + (a < 0 ? "?" : a ? "low-IF" : "zero-IF");
+        }
+        std::fprintf(stderr, "airspyhf: firmware \"%s\" reports each rate's architecture: %s\n",
+                     fw.raw.empty() ? "?" : fw.raw.c_str(), arch.empty() ? "(none)" : arch.c_str());
+    }
+    // ★★ the developer switch (setHostIqCorrection): the environment's word at open, else what was set before a reopen
+    if (const char* e = std::getenv("VIBE_AHF_HOST_IQ")) hostIq_.store(!(e[0] == '0' || e[0] == 'n' || e[0] == 'N' || e[0] == 'f'));
+    if (!ahffw::r6Plus(fw)) hostIq_.store(true);   // ★ older firmware: never off — the switch is R6's question
+    airspyhf_set_iq_correction(impl_->dev, hostIq_.load() ? 1 : 0);
+    if (!hostIq_.load())
+        std::fprintf(stderr, "airspyhf: HOST IQ CORRECTION OFF (developer switch, R6 only) — IF shift and fine tuning stay on\n");
+#endif
 
     // ★★★ ENABLE THE LIBRARY'S OWN DSP EXPLICITLY, never by inheriting a default. It does the
     // IQ correction AND — the part that matters — the IF SHIFT: an HF+ runs LOW-IF at some
@@ -635,6 +659,25 @@ bool AirspyHfSource::setSampleRate(double hz) {
     return ok;
 }
 
+/** ★★ b100 see the header. R6 only; the IF shift and fine tuning are untouched (airspyhf_set_iq_correction, ours). */
+bool AirspyHfSource::setHostIqCorrection(bool on) {
+    std::lock_guard<std::recursive_mutex> lk(impl_->mtx);
+    if (!fwR6_.load()) {
+        std::fprintf(stderr, "airspyhf: host IQ correction switch refused — firmware is not R6 (it stays on)\n");
+        return false;
+    }
+#ifdef AIRSPYHF_HAS_VIBE_IQ_SWITCH
+    hostIq_.store(on);
+    if (impl_->dev) airspyhf_set_iq_correction(impl_->dev, on ? 1 : 0);
+    std::fprintf(stderr, "airspyhf: host IQ correction %s (developer switch)\n", on ? "ON" : "OFF");
+    return true;
+#else
+    (void)on;
+    std::fprintf(stderr, "airspyhf: host IQ correction switch refused — this libairspyhf has no such call\n");
+    return false;
+#endif
+}
+
 // ── Gain ────────────────────────────────────────────────────────────────────
 // ★★ THE SLIDER DRIVES THE ATTENUATOR, and it runs BACKWARDS relative to a dongle. An HF+ has
 // no variable gain to turn up — it has a fixed front end, a switchable +6 dB preamp and a
@@ -741,5 +784,6 @@ void AirspyHfSource::releaseDeadHandle() {}
 bool AirspyHfSource::reopenOnFd(int, std::string& err) {
     err = "this build has no Airspy HF+ support"; return false;
 }
+bool AirspyHfSource::setHostIqCorrection(bool) { return false; }
 }  // namespace vibe
 #endif

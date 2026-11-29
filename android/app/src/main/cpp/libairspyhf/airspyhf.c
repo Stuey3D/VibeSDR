@@ -130,6 +130,7 @@ typedef struct airspyhf_device
 	volatile int32_t calibration_ppb;
 	volatile float optimal_point;
 	uint8_t enable_dsp;
+	volatile uint8_t enable_iq_correction;   /* ★ VibeSDR b100 — see airspyhf_set_iq_correction */
 	uint8_t is_low_if;
 	float filter_gain;
 	airspyhf_complex_float_t vec;
@@ -345,7 +346,7 @@ static void convert_samples(airspyhf_device_t* device, airspyhf_complex_int16_t 
 
 	if (device->enable_dsp)
 	{
-		if (!device->is_low_if)
+		if (!device->is_low_if && device->enable_iq_correction)
 		{
 			// Zero IF requires external IQ correction
 			iq_balancer_process(device->iq_balancer, dest, count);
@@ -1045,6 +1046,7 @@ static int airspyhf_open_init_ex(airspyhf_device_t** device, uint64_t serial_num
 	lib_device->streaming = false;
 	lib_device->stop_requested = false;
 
+	lib_device->enable_iq_correction = 1;   /* ★ VibeSDR b100: on, as upstream always is */
 	lib_device->supported_samplerates = NULL;
 	lib_device->samplerate_architectures = NULL;
 
@@ -1714,6 +1716,27 @@ int ADDCALL airspyhf_set_lib_dsp(airspyhf_device_t* device, const uint8_t flag)
 {
 	device->enable_dsp = flag;
 	return AIRSPYHF_SUCCESS;
+}
+
+/* ★★ VibeSDR (b100): THE IQ BALANCER ALONE, without the rest of the library DSP. airspyhf_set_lib_dsp(0) also drops the
+ *  5 kHz IF shift and the fine-tuning rotator, which would mis-tune every Zero-IF rate by up to 5.5 kHz; this switches
+ *  off ONLY the host-side image correction (iq_balancer_process — DC removal, the per-sample phase/amplitude fix and its
+ *  FFT search), for measuring whether firmware R6's own DSP makes it redundant (docs/v12/AIRSPY-HF-R6.md). Default on.
+ *  Safe while streaming: the consumer thread reads the flag once per buffer. */
+int ADDCALL airspyhf_set_iq_correction(airspyhf_device_t* device, const uint8_t flag)
+{
+	device->enable_iq_correction = flag ? 1 : 0;
+	return AIRSPYHF_SUCCESS;
+}
+
+/* ★★ VibeSDR (b100): the radio's own Zero-IF (0) / Low-IF (1) flag for rate `index` (the index into
+ *  airspyhf_get_samplerates' list), as read at open — so the host can log what the firmware reports for each rate.
+ *  -1 = no such index. */
+int ADDCALL airspyhf_get_samplerate_architecture(airspyhf_device_t* device, uint32_t index)
+{
+	if (!device->samplerate_architectures || index >= device->supported_samplerate_count)
+		return -1;
+	return device->samplerate_architectures[index];
 }
 
 //#include "special.c"

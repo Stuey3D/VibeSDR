@@ -76,6 +76,81 @@ are where the old firmware had its unexplained 7.8 kHz error at 228.
   228 kS/s on old firmware is still unexplained, which is one reason that rate is not offered.
 - So R6 needs the raster check below at **each** offered rate. That check is how the August error was found.
 
+## Why the HF+ costs more CPU than an RTL at 2.4 MS/s: the library's host DSP
+
+### Baseline (measured)
+
+The owner's Samsung XCover, an Android VibeServer, running beta99 (that is, before this branch) on R6.0.0-CD. It opened at
+**1475 kS/s**, with one listener plus VDL2:
+
+| Thread | What it is | CPU |
+|---|---|---|
+| **`vibe-ahf-iq`** | libairspyhf's consumer thread: int16 → float, the host DSP below, then our `streamCb` | **53 % of one core** |
+| **`vibe-ahf-usb`** | libusb's event thread: completes and resubmits the 16 bulk transfers | **20 % of one core** |
+
+The core is a Cortex-A53 at 1.59 GHz. The whole server process used 173 % of 800 %. The display was still cropped to
+768 kHz, because beta99 has the old rule. Both thread names are set by our hook (`airspyhf_set_thread_hook`, `vibe_thread.h`).
+
+### What `vibe-ahf-iq` does per sample (vendored `libairspyhf/airspyhf.c` `convert_samples`, `iqbalancer.c`)
+
+1. **int16 → float:** two multiplies per sample, always.
+2. **Only when `enable_dsp` (we set it) and the rate is Zero-IF**, as the radio reports in its per-rate architecture table:
+   the **IQ balancer** (`iq_balancer_process`):
+   - DC removal: a one-pole average on I and Q, about 4 multiply-adds per sample.
+   - A copy into a 12 288-sample working buffer.
+   - The **phase/amplitude correction** on every sample, linearly interpolated across the buffer: about 10 flops per sample.
+   - The **imbalance search**: every second working buffer (`BuffersToSkip` 1), `compute_corr` runs twice. Each run does
+     `FFTIntegration` (4) windowed 4096-point FFTs, so **8 scalar radix-2 FFTs per 24 576 samples**, or about 16 butterflies
+     per sample. At 1475 kS/s that is about 24 M butterflies a second, in plain C with no SIMD.
+     - **Android gets the heavy settings.** `iqbalancer.h` chooses the light ones (`BuffersToSkip` 4, `FFTIntegration` 2,
+       `FFTOverlap` 1, `CorrelationIntegration` 4) only `#if defined(__arm__)`, which is 32-bit ARM. Our override to the
+       light settings (`airspyhf_source.cpp`) is for 64-bit ARM *Linux* only. So an arm64 phone like the XCover runs the
+       desktop workload.
+3. **Fine tuning:** whenever the tuned frequency is not on the 1 kHz LO grid (almost always), one complex rotator step and
+   one complex multiply per sample, about 12 flops. This runs on Zero-IF and Low-IF rates alike.
+4. On Zero-IF rates the **5 kHz IF shift** is folded into the LO and that rotation. It adds no extra work.
+
+An RTL at 2.4 MS/s hands us 8-bit samples with none of this, which is why it costs less per sample.
+
+### What the radio reports
+
+At every open, on every HF+, the log now prints each rate's architecture as the firmware reports it:
+
+`airspyhf: firmware "R6.0.0-CD" reports each rate's architecture: 1475k zero-IF, 1024k …`
+
+**If R6 reports Low-IF**, the IQ balancer is already off for that rate, and the cost is items 1 and 3 only. **If it
+reports Zero-IF**, the balancer runs, and the question is whether R6's own DSP has made it redundant. That is the A/B
+below. **Send this line.**
+
+### The developer switch (R6 only; the default stays ON)
+
+`airspyhf_set_iq_correction` is our addition to the vendored library. It switches off **only** the IQ balancer.
+`airspyhf_set_lib_dsp(0)` would also drop the IF shift and the fine tuning, and so mis-tune by up to 5.5 kHz. The switch
+is refused on older firmware.
+
+- **Desktop / Linux:** `VIBE_AHF_HOST_IQ=0` in the radio process's environment, read at every open. For example, a
+  systemd `Environment=` line on the radio's unit, then restart it.
+- **Any server, including the Android one:** sign in as the admin on the receiver page opened with **`#ahfhostiq=off`**
+  (or `=on`) at the end of the URL. The page sends `{"type":"ahf_control","hostIq":0}` once admin is granted. It lasts
+  until the radio process restarts (a reopen keeps it). The current state is in hwinfo's `radio.hostIq`, and the log says
+  `host IQ correction OFF`.
+
+### The A/B to run (the R6 default is decided from these numbers)
+
+At 1475 kS/s, with the same listener load each time, run each test with the correction **ON**, then **OFF**:
+
+1. **CPU:** `vibe-ahf-iq` and `vibe-ahf-usb` in `top -H`, averaged over a minute.
+2. **Image rejection:** tune a strong steady carrier off the centre. For example, an MW or SW broadcaster about +200 kHz
+   from the dial: put the dial 200 kHz below it so it sits at +200 kHz in the capture. Read its level and the level at the
+   mirror frequency (centre − 200 kHz), both in dB on the waterfall or with `scripts/probe-mw-carrier.mjs` (`--freq` at
+   the mirror). **Report carrier − mirror in dB.** Repeat at about ±400 kHz. Make sure the mirror slot is otherwise empty
+   (check it with the carrier's side of the dial moved away).
+3. **The MW 9 kHz raster check** (below) at 1475, with the correction on and off.
+
+If OFF costs no image rejection worth having (the mirror stays under the noise, or within a few dB of ON) and the raster
+check is unchanged, R6's default becomes OFF. Otherwise it stays ON, and the arm64-Android balancer settings get the light
+treatment instead (a separate, measured change).
+
 ## Checks after flashing (the server's owner, not a listener)
 
 1. **The log line at open.** `journalctl -u vibeserver | grep 'airspyhf: open ok'` (or the radio's own unit). Expect:
@@ -142,6 +217,8 @@ fixed attenuation becomes the default. Old firmware keeps today's behaviour eith
 5. Hottest-thread CPU at each rate, the host model and the OS bitness.
 6. `usbDropSamples` after ten minutes at 1475, and whether the unit is CD or BB.
 7. Meteor: the `lrpt pass summary` lines for the A and B passes, with elevation and attenuation.
+8. The `reports each rate's architecture` log line, and the host-IQ A/B: CPU, carrier − mirror in dB, and the raster check,
+   with the correction on and off.
 
 ## If something is wrong
 

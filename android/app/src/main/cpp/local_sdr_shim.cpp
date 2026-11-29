@@ -45,6 +45,7 @@ static std::string ahfFirmwareJson(const vibe::AirspyHfSource& a) {
                   + ",\"fwR6\":" + (vibe::ahffw::r6Plus(fw) ? "true" : "false")
                   + ",\"rateWhy\":\"" + esc(ch.why) + "\""
                   + ",\"rateNow\":" + std::to_string(a.rateInForce())
+                  + ",\"hostIq\":" + (a.hostIqCorrection() ? "true" : "false")
                   // ★ the span shown, from the SAME rule as the crop (never re-derived by a reader)
                   + ",\"shownHz\":" + std::to_string((long long)std::llround(
                         vibe::ahffw::shownSpanHz((double)a.rateInForce(), vibe::ahffw::r6Plus(fw))));
@@ -25383,6 +25384,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 else                 LocalSdrShim::instance().setAhfLna(v != 0);
             }
             if (jsonNum(msg, "thresh", v)) LocalSdrShim::instance().setAhfAgcThreshold(v != 0);
+            // ★★ b100 THE DEVELOPER SWITCH (docs/v12/AIRSPY-HF-R6.md): the library's host IQ correction, R6 only. The
+            //    owner's alone — it changes what every listener hears. No control draws it; the receiver page sends it
+            //    from #ahfhostiq=on|off (main.ts). Its state rides in hwinfo's radio.hostIq.
+            if (jsonNum(msg, "hostIq", v) && adminGate("the HF+ host IQ correction")) {
+                if (!LocalSdrShim::instance().setAhfHostIq(v != 0)) LOGI("host IQ correction switch refused (not an R6 HF+)");
+            }
             // ★ Calibration is protected even though the rest of this message is not:
             // gain a listener can play with, a miscalibrated reference they cannot see.
             if (jsonNum(msg, "ppb", v) && adminGate("calibration")) {
@@ -56477,6 +56484,10 @@ void LocalSdrShim::setAhfAttenuation(int steps) {
     if (!p || !p->useAirspyHf()) return;
     noteOwnGainWrite();
     VIBE_HW_LOCK(); p->ahf->setAttenuation(steps);
+}
+bool LocalSdrShim::setAhfHostIq(bool on) {
+    if (!p || !p->useAirspyHf()) return false;
+    VIBE_HW_LOCK(); return p->ahf->setHostIqCorrection(on);
 }
 void LocalSdrShim::setAhfLna(bool on) {
     g_dsp.ahfLna.store(on ? 1 : 0);

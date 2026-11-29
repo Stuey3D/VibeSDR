@@ -93,6 +93,12 @@ public:
     /** The choice made at open: its rate, why, and (R6 only) what Automatic picks. */
     ahffw::Choice rateChoice() const { std::lock_guard<std::mutex> lk(infoMtx_); return choice_; }
     /** ★ What the owner may pick (R6 only — widest first); EMPTY on older firmware, where there is no choice to draw. */
+    /** ★★ b100 DEVELOPER SWITCH, FIRMWARE R6 ONLY: the library's host-side IQ correction (its image balancer) on/off —
+     *  the IF shift and fine tuning stay. For the A/B in docs/v12/AIRSPY-HF-R6.md; the default stays ON until that
+     *  measurement decides. Set by VIBE_AHF_HOST_IQ=0 in the environment (read at every open) or live by the admin's
+     *  {"type":"ahf_control","hostIq":0|1}. Refused (false) on older firmware or a library without the switch. */
+    bool setHostIqCorrection(bool on);
+    bool hostIqCorrection() const { return hostIq_.load(std::memory_order_relaxed); }
     std::vector<uint32_t> rateOffer() const {
         std::lock_guard<std::mutex> lk(infoMtx_);
         return fwR6_.load(std::memory_order_relaxed) ? ahffw::r6Offer(rates_) : std::vector<uint32_t>{};
@@ -217,6 +223,7 @@ private:
     uint32_t runRate_ = 0;       // ★ b100 the rate chosen at open (chooseRate) — every request resolves to it
     ahffw::Fw fw_;               // ★ b100 the radio's firmware, read at open (under infoMtx_)
     std::atomic<bool> fwR6_{false};
+    std::atomic<bool> hostIq_{true};   // ★ b100 the library's IQ correction (setHostIqCorrection) — survives a reopen
     ahffw::Choice choice_;       // (under infoMtx_)
     mutable std::mutex infoMtx_;
     int  fd_ = -1;             // our dup of the Android USB descriptor; -1 = none (see openFd)

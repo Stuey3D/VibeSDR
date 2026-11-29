@@ -138,6 +138,10 @@ extern ADDAPI int ADDCALL airspyhf_is_streaming(airspyhf_device_t* device);
 extern ADDAPI int ADDCALL airspyhf_is_low_if(airspyhf_device_t* device); /* Tells if the current sample rate is Zero-IF (0) or Low-IF (1) */
 extern ADDAPI int ADDCALL airspyhf_set_freq(airspyhf_device_t* device, const uint32_t freq_hz);
 extern ADDAPI int ADDCALL airspyhf_set_lib_dsp(airspyhf_device_t* device, const uint8_t flag); /* Enables/Disables the IQ Correction, IF shift and Fine Tuning. */
+/* ★ VibeSDR b100: the IQ correction ALONE (IF shift and fine tuning stay), and each rate's reported architecture. */
+#define AIRSPYHF_HAS_VIBE_IQ_SWITCH 1
+extern ADDAPI int ADDCALL airspyhf_set_iq_correction(airspyhf_device_t* device, const uint8_t flag);
+extern ADDAPI int ADDCALL airspyhf_get_samplerate_architecture(airspyhf_device_t* device, uint32_t index);
 extern ADDAPI int ADDCALL airspyhf_get_samplerates(airspyhf_device_t* device, uint32_t* buffer, const uint32_t len);
 extern ADDAPI int ADDCALL airspyhf_set_samplerate(airspyhf_device_t* device, uint32_t samplerate);
 extern ADDAPI int ADDCALL airspyhf_get_calibration(airspyhf_device_t* device, int32_t* ppb);

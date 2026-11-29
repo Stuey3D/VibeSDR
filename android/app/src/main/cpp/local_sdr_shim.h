@@ -1152,6 +1152,9 @@ public:
     void setAhfAgcThreshold(bool high);
     void setAhfAttenuation(int steps);
     void setAhfLna(bool on);
+    /** ★★ b100 developer switch, Airspy HF+ on firmware R6 only: the library's host IQ correction (AirspyHfSource::
+     *  setHostIqCorrection). False = refused (another radio, older firmware). */
+    bool setAhfHostIq(bool on);
     /** ★ HackRF stages. setHackRfAmp is OWNER-ONLY at the message layer — it can destroy the
      *  radio, unlike every other gain control here. See the hackrf_control handler. */
     void setHackRfAmp(bool on);
