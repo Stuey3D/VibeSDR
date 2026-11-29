@@ -178,7 +178,7 @@ try {
   ok(/^▶ PREVIEW ISS · \d\d:\d\d UTC$/.test(marks.strip), `the strip by the globe: "${marks.strip}"`);
   ok(marks.g === 'good' || /^Mixed: good/.test(marks.v), `a pass over the heard side of the sky: "${marks.v}" (${marks.g})`);
   ok(marks.heat && marks.runs.includes('good'), `the history under the sky plot, the route coloured by it (${[...new Set(marks.runs)].join(', ')})`);
-  ok(/ORBCOMM reception history/.test(marks.src), `which history: "${marks.src}"`);
+  ok(/VHF reception history: .*ORBCOMM/.test(marks.src), `which history (b100: the pass's band, then its sources): "${marks.src}"`);
   const rowV = await ev(`[...document.querySelectorAll('#satPanel .sat-vd')].map((e) => e.textContent).join(' | ')`);
   ok(/max 5[67]°/.test(rowV), `the verdict on the ISS row too: "${rowV.slice(0, 120)}"`);
 

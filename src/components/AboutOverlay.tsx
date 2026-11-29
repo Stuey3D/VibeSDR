@@ -76,6 +76,10 @@ const VERSION_HISTORY: { v: string; detail: string }[] = [
   // ★★ b100 2026-11-29 — THE MAP CHIP SAYS WHICH TIME IT SHOWS (b100-map-time-chip). Checked against the code: mapChrome.ts
   //     timeChipFor / timeChipWords (src/utils/mapCards.ts), the app's MAP chip, the community map's 15M–1D; map HELP card.
   { v: 'V12 (experimental)', detail: 'MAPS: THE MAP CONTROLS CHIP SHOWS THE TIME WINDOW. Under the auto-zoom badge, a small clock and the window the map is showing \u2014 1H, 1D, 7D, 30D or ALL, or a mark when it shows only this session \u2014 so a glance says how far back the markers go without opening the TIME card. It follows every TIME choice and is hidden on a map with no time window. On the community map it reads 15M to 1D. In the app and on the web page.' },
+  // ★★ b100 2026-11-29 — THE SKY PLOT ON A METEOR / FUNcube PICK (Stuart: the heatmap for every satellite we can get a reading
+  //     off). Checked against the code: skyPlot.ts skyPickKind / skyPickSel / skyRereadDue (120 s, during the pass only),
+  //     web satellites.ts paintDome (ORBCOMM head, FUNcube beside CHARTS, METEOR's row under the picture), app SatellitePanel.
+  { v: 'V12 (experimental)', detail: 'SATELLITE: THE SKY PLOT ON EVERY SATELLITE THAT FEEDS IT. A METEOR pass and a FUNcube telemetry pick now have the SKY PLOT key ORBCOMM had: where your aerial hears that satellite, built up over every pass. It opens on the satellite you picked, and ALL shows every satellite this aerial has heard. Until its first readings it says \u201cNo dots yet\u201d, and during the pass it fills in every couple of minutes. For METEOR the key sits under the picture, for FUNcube beside CHARTS, and ORBCOMM\u2019s is where it always was. In the app and on the web page; needs a VibeServer updated to this beta.' },
   // ★★★ b100 2026-11-29 — THE SKY PLOT FOR EVERY BIRD (b100-sky-history; Stuart: "shouldnt the heatmap apply to all
   //     satellites we can get a reading off such as meteor etc?" · "funcube telemetry is another good metric" · "that through
   //     sky line reads weird"). Checked against the code: the store is vibe_skyplot.h (one store, kind + band, the Feeder);
