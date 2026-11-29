@@ -22,7 +22,7 @@
 //    SourceCfg::offsite) would stretch the outline toward a receiver somewhere else. Its positions are skipped here
 //    (vibeavshare::offsiteOnly) unless a source at this site heard the same aircraft too; its aircraft stay on every map.
 // ★ BOUNDED: one 264 KB pread of a tmpfs file every kEverySec while ADS-B is live (each radio's writer already reads the
-//   whole table every 2 s), and one small entry per aircraft for at most kForgetSec, never more than kMaxTracked.
+//   whole table every 2 s), and one small entry per aircraft for at most kForgetSec, never more than maxTracked().
 #pragma once
 #include <atomic>
 #include <chrono>

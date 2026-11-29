@@ -143,7 +143,7 @@ static void testRule() {
     std::vector<vibeavshare::Row> many;
     for (uint32_t i = 0; i < 3000; ++i) many.push_back(adsbRow(0x600000 + i, 52.0 + i * 1e-4, 0.5, t0, feed));
     big.tick(many, own, t0 + 100, st, vibeadsb::kRangeAdsb);
-    CHECK(big.tracked() <= vibeadsb::TableRangeFollower::kMaxTracked, "bounded: %zu aircraft tracked of 3000 rows (≤ %zu)", big.tracked(), vibeadsb::TableRangeFollower::kMaxTracked);
+    CHECK(big.tracked() <= vibeadsb::TableRangeFollower::maxTracked(), "bounded: %zu aircraft tracked of 3000 rows (≤ %zu)", big.tracked(), vibeadsb::TableRangeFollower::maxTracked());
     big.tick({}, own, t0 + 200 * 1000, st, vibeadsb::kRangeAdsb);
     CHECK(big.tracked() == 0, "an aircraft unheard for %lld s is forgotten", (long long)vibeadsb::TableRangeFollower::kForgetSec);
 }
