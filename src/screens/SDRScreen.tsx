@@ -90,7 +90,7 @@ import { sameList } from '../assets/sameList';   // ★★ b98 the 1 s reminder 
 import { SAT_SCHED_FULL, SAT_SCHED_IDLE, SAT_SCHED_KEY, SAT_SCHED_OVERLAP_RULE, SAT_SCHED_REMIND_NOTE, SatSchedule, satPassKey, satSchedDegradedText,
          satSchedNowText, satSchedPlan, satSchedRemindDue, satSchedStep, satSchedWhy, satSession, satSessionLine, satKeyKind, satOnSharedDial, SAT_SCHED_SHARED_NOTE,
          type SatSchedPrev, type SatSchedRun } from '../services/satSchedule';   // ★★★ V12 the SATELLITE mode's box (timetable, pick box, half-globe, AUTO DOPPLER)
-import { SatStepKeeper, satClickDialHz, satPassbandOf } from '../services/satTune';   // ★★★ beta97 tuning inside a pass
+import { SatStepKeeper, satClickDialHz, satPassbandOf, satViewMove } from '../services/satTune';   // ★★★ beta97 tuning inside a pass
 import { satDopplerBadge, satMarkerShiftHz, satListEveryMs, satPacketBaud, satMapOffered, satModeRows, satRemindLead, satRemindWhy,
          SatReminders, SAT_REMIND_LEAD_DEFAULT, SAT_SHOW_KEY, satShowParse, satShowStore, type SatShow, satTelemetryMerge, satMapOverlay, satAltKm, satTextAppend, SAT_BEACON_SKIM_HZ, SAT_BEACON_AUDIO_HALF_HZ, satDecoderKey, satDecLineShown, txTuneHz, type GeoPt, type SatList, type SatPicked, type SatReadout, type SatTelemetry, type SatTrack, type SatTx, type SatVfoB } from '../services/satellites';
 import { navSanitise, navItems, navListRows, navStatus, navRangeOf, navSince, navName, NAV_RANGES, NAV_RANGE_HINT, NAV_EMPTY,
@@ -4435,6 +4435,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const keepVfoAtEdge = useCallback((hz: number) => {
     const c = client.current; if (!c) return;
     if (vfoLockedRef.current) return;        // locked already recentres every tune
+    if (satOnRef.current) hz += satMarkerShiftHz(satRoRef.current);   // ★★★ b100 the needle (dial + the lock's shift) rides the edge
     const v = c.getView();
     const span = (v.binBandwidth || 0) * (v.binCount || 0);
     if (!(span > 0) || !v.centerHz) return;
@@ -11035,6 +11036,26 @@ export default function SDRScreen({ route, navigation }: Props) {
     markInteract();
     lastMoveRef.current = Date.now();
   }, [markInteract]);
+
+  /* ★★★ b100 THE VIEW AND THE LINE AGREE IN A SATELLITE PASS (src/services/satTune.ts satViewMove — the web page's rule;
+   *  Stuart 11-29, XCover JO-97: "the off centre vfo is fighting the centred vfo setting in satellite mode"). The needle is
+   *  drawn at dial + the lock's shift. LOCKED: a following view centres on that line (setFollowOffset — a step lands
+   *  there, nothing to correct after it) and follows the Doppler in small eased moves. FREE: the view stays put and the
+   *  line moves, until it nears an edge — then the view rides it. No box covers the app's waterfall: no anchor. */
+  useEffect(() => {
+    const c = client.current; if (!c) return;
+    const shift = satOn ? satMarkerShiftHz(satRo) : 0;
+    c.setFollowOffset?.(shift);
+    if (!satOn || !satRo) return;
+    const v = c.getView();
+    const span = (v.binBandwidth || 0) * (v.binCount || 0);
+    const dial = c.getStatus().frequency;
+    if (!(span > 0) || !v.centerHz || !(dial > 0)) return;
+    const want = satViewMove({ locked: vfoLocked, lineHz: dial + shift, centreHz: v.centerHz, spanHz: span, viewW: screenW, anchorX: null });
+    if (want == null) return;
+    markMove();   // a pan of the view — the waterfall eases it
+    c.pan(want);
+  }, [satOn, satRo, vfoLocked, screenW, markMove]);
 
   /* ★★★ THE IDLE SLOWDOWN IS GONE. Only BACKGROUNDING now saves power.
    *

@@ -294,6 +294,7 @@ export class VibeServerAdapter implements SDRBackend {
   tune(frequency: number, mode?: SDRMode, opts?: { recenter?: boolean }) { this.client.tune(frequency, mode, opts); }
   syncFrequency(frequency: number, mode?: SDRMode) { this.client.syncFrequency(frequency, mode); }
   setFollowMode(follow: boolean) { this.client.setFollowMode(follow); }
+  setFollowOffset(hz: number) { this.client.setFollowOffset(hz); }   // ★★★ b100 see SDRBackend.setFollowOffset
   panSpan() { return this.client.panSpan(); }
   captureBandwidth() { return this.client.captureBandwidth(); }
   rfCenterHz() { return this.client.rfCenterHz(); }

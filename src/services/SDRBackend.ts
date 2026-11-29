@@ -206,6 +206,10 @@ export interface SDRBackend {
   /** Locked (true) = view follows the VFO (today's behaviour). Unlocked = the
    *  waterfall pans independently and tune() leaves the view where it is. */
   setFollowMode(follow: boolean): void;
+  /** ★★★ b100 (src/services/satTune.ts satFollowCentreHz): while a satellite's Doppler lock is live the channel is drawn at
+   *  dial + shift, so a following view centres on dial + `hz`, not the dial. 0 = the ordinary centring. Optional: only a
+   *  VibeServer has a satellite mode. */
+  setFollowOffset?(hz: number): void;
 
   /** Inclusive Hz range the visible window may pan across with no retune /
    *  profile change. movable=false → hard wall (band edge, OWRX profile span,
