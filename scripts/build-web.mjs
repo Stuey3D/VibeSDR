@@ -163,6 +163,9 @@ async function bundle() {
     metafile: true,
     legalComments: 'none',
   });
+  // ★★ b100 page audit (Stuart 11-29: "an audit of the actual web page … so that it hasnt gotten too big and bloated again"):
+  //    VIBE_WEB_META=<file> keeps esbuild's metafile — which source makes up each bundle (scripts/web-page-audit.mjs reads it)
+  if (process.env.VIBE_WEB_META) await writeFile(process.env.VIBE_WEB_META, JSON.stringify(res.metafile));
   const files = res.outputFiles.map((f) => ({ name: path.basename(f.path), bytes: Buffer.from(f.contents) }));
   const js = res.outputFiles.map((f) => f.text).join('\n');
 
