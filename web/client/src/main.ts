@@ -13,9 +13,8 @@ import { landingMarkupHtml } from '../../../src/utils/landingMarkup';
 import { meshSortParse, meshSortOffered, MESH_SORT_KEY, type MeshSort } from '../../../src/utils/meshRoute';   // ★★ beta96 the NODES list's order
 import { meshNetsParse, meshNetsSerial, meshNetFilter, meshNetToggles, meshNetsToggle, MESH_NETS_KEY, type MeshNets } from '../../../src/services/meshNets';   // ★★ beta98
 // ★ V12 METEOR LRPT's MAP OUTLINE (the rule: src/utils/lrptOutline.ts; the drawing: lrptOutlineDom.ts)
-import { passRecordHide, passRecordSetup } from './passRecordDom';   // ★★ beta98 the pass record in the gallery viewer
 import { decoderEntry, satRedirectNote } from '../../../src/services/satDecoders';   // ★★★ beta98 SATELLITES is the one-stop shop
-import { parseOutline, parseLiveOutline, outlineOfItem, isOutlineItem, outlineKeyLabel, outlineKeyA11y, outlineWhyLine, outlineDownloadUrl, type Outline } from '../../../src/utils/lrptOutline';
+import { parseLiveOutline, outlineKeyLabel, outlineKeyA11y, outlineWhyLine, type Outline } from '../../../src/utils/lrptOutline';
 import { drawOutline, outlineOn, setOutlineOn } from './lrptOutlineDom';
 // ★★★ beta96 METEOR LRPT's live preview: gaps squashed to short bands, FIT / FOLLOW in the SATELLITE box (shared with the app)
 // ★★★ beta96 METEOR LRPT: the viewer's channel picker (AUTO = composite by day, infrared at night)
@@ -50,16 +49,12 @@ import { IsmBox, type IsmReport, type IsmBand, ismGainChip, ismMapIcon, ismMapLa
          ismNodeCardBand, ISM_RANGES, ISM_LIVE_RANGES, ISM_RANGE_HINT_LIVE, ISM_RANGE_HINT_GAL, type IsmGalNode,
          ismPlotted, ismRouteKnown, ismRouteOf, ismMarkSuspects, ismMilesPref, ISM_UNITS_EVENT, type IsmDevice } from './ism';
 import { NdbView, NDB_DLG_CSS, type NdbReport } from './ndb';
-import { navSanitise, navRows, navStatus, navRangeOf, navSince, navSiteColour, navSites, navRowAge, navName, navItems,
-         NAV_RANGES, NAV_RANGE_HINT, NAV_EMPTY, type NavReport, type NavStation } from '../../../src/services/navtexMap';
+import { navSanitise, navRows, navStatus, navRangeOf, navSince, navSiteColour, navRowAge, navName, navItems, NAV_RANGES, NAV_RANGE_HINT, NAV_EMPTY, type NavReport } from '../../../src/services/navtexMap';
 import { navWarnSanitise, navWarnVisible, navWarnItems, navWarnStatus, navWarnSummary, navWarnTag, navMetSanitise, navMetVisible, navMetListed, navMetRowWords, navMetItems,
          navMetStatus,  navFcGale, navBuilding,   type NavWarnReport, type NavMetReport } from '../../../src/services/navtexWarn';
 import { NAV_HAZARD_COLOURS, NAV_HAZARDS, NAV_MARK_ROWS, navGlyphSvg, navMarkRowSvg } from '../../../src/services/navtexIcons';
 // ★★ V12 2026-11-02 THE SHIPPING MAP — the rules both clients share (docs/v12/SHIPPING-MAP.md)
-import {  shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent,  shipOn, storeSanitise, shipShips, shipItems, shipRows, shipStatus,
-         dscPinsFromCalls, dscPinsFromGallery, dscPinsMerge, dscInRange, dscPinItems, dscPinRows, dscStatus, shipLegendHtml, windLegendRows,
-         dscGalSummary, DSC_GAL_WORDS, DSC_SHIP_EMPTY,
-         type ShipLayers, type ShipLayerId, type ShipFocus, type ShipHave, type StoredShips, type DscPin as DscPin2 } from '../../../src/services/shippingMap';
+import { shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent, shipOn, storeSanitise, shipShips, shipItems, shipRows, shipStatus, dscPinsFromCalls, dscPinsFromGallery, dscPinsMerge, dscInRange, dscPinItems, dscPinRows, dscStatus, shipLegendHtml, windLegendRows, DSC_SHIP_EMPTY, type ShipLayers, type ShipLayerId, type ShipFocus, type ShipHave, type StoredShips, type DscPin as DscPin2 } from '../../../src/services/shippingMap';
 import { seaCompose, seaAreasFor, seaAreasInView, seaPlaceMet, seaLegendHtml, seaAttribution } from '../../../src/services/seaAreas';   // ★ V12 the SEA AREAS
 import { loadSeaAreaData, seaAreaDataReady } from './lazy/seaAreasData';   // ★★ b100 page diet: their table on first use
 import type { TrackView } from './mapChrome';
@@ -113,8 +108,6 @@ import { RspAgcWatch, rspAgcSampleOf, vagcAutoNote, vagcChoiceText, vagcIfOwner,
   () => ({ total: faultTotal(), faults: faultSummary() });
 import { initMobileControls, modeLegendWeb as modeLegend } from './mobile';
 import { addModeIcon } from './modeIconDom';
-import { meshLogView, type MeshLogSource } from './meshLogDom';   // ★★ b98 the hourly mesh log's viewer
-import { isMeshLog, meshIsLive, meshLogTitle, meshNetIconId, meshNetOf, parseMeshLog, sameHourItems } from '../../../src/utils/meshLog';   // ★ V12 mode icons
 import { layoutDecoderBands, decoderBandsDial, setWholeRadioKeys, placeOptions, sizeKeys } from './decoderBandsDom';   // ★ V12 decoder panel by band
 // ★★★ AN ICOM (driver "icom", RECEIVE ONLY) — the contract module the app reads too, and the browser's panel.
 import { parseIcomRadio, mergeIcomStatus, icomMayTune, icomFollowNote, icomModeLabel, icomClientMode, icomBanner, ICOM_SCOPE_FLOOR_DB,
@@ -159,33 +152,23 @@ import { airbandStepFrom, snapToStep, airbandChannel, airbandEntry, airbandPassb
          type AirDesig, type AirChannel } from '../../../src/utils/airband';
 import { limiter } from '../../../src/utils/limit';
 import { addToHist, crispLevels, crispLine, fillLostLines, newHist } from '../../../src/utils/wefaxCrisp';
-import { cleanBand, cleanUrl, cleanKeyLabel, CLEAN_KEY_TITLE, CLEAN_PREF_KEY, BAND_MARGIN } from '../../../src/utils/wefaxClean';   // ★★ b100 WEFAX CLEAN
+import { cleanBand, cleanKeyLabel, CLEAN_KEY_TITLE, CLEAN_PREF_KEY, BAND_MARGIN } from '../../../src/utils/wefaxClean';   // ★★ b100 WEFAX CLEAN
 import { tuneHintLabel } from '../../../src/utils/tuneHint';
 import { rttyFraming, RTTY_WEATHER, type RttyParity } from '../../../src/utils/rttySpec';
-import { tlmLoadPasses, tlmParseCsv, tlmSatOfTitle, type TlmPass } from '../../../src/utils/tlmCharts';   // ★★ beta91 TELEMETRY CHARTS
-import { tlmChartsHtml, tlmEnsureCss } from './tlmChartsWeb';
-import { galleryClampPage, galleryPageCount, galleryPageLabel, galleryPageQuery, galleryPagerSlots, type GalleryKinds,
-         GALLERY_RANGES, GALLERY_RANGE_KEY, GALLERY_RANGE_HINT, galleryRangeOf, galleryRangeQuery, galleryRangePhrase, galleryKnowsRange,
-         galleryRangeFooter } from '../../../src/utils/galleryPager';
-import { logRadioChoices, keepRadioPick, radioQuery, radioPasses, heardByText, radioChipLabel, type LogRadio } from '../../../src/utils/logRadio';
+import { radioPasses } from '../../../src/utils/logRadio';
 import { orbAttachParams } from '../../../src/services/orbcomm';
 import { orbOverlayFrom, orbLabelPlan } from '../../../src/utils/orbcommView';
 import { xpdrListen, xpdrOverlayFrom } from '../../../src/services/xpdr';   // ★★★ beta94 the transponder finder (its slice + arrows, LISTEN)   // ★★ 2026-11-24 the ORBCOMM slice on the waterfall   // ★★ 2026-11-24 ORBCOMM (the SATELLITE pick's attach + max_carriers)
-import { parseSkyPlotJson, skyLegendSourcesHtml, skyModeOf, skyModesHtml, skyPlotQuery, skyPlotSvg, skyRadioFromBase, skySceneFor, skySelKind, skySelValid, skySelWith, skySourceChipsHtml, skySourcesLine,
-  skySummaryFor, SKY_LEGEND, SKY_PLOT_WHAT, SKY_SEL_ALL, type SkyMode, type SkyPlotData, type SkySel } from '../../../src/utils/skyPlot';   // ★★ 2026-11-24 THE SKY PLOT
-import { galleryOriginTag, galleryOriginWords } from '../../../src/utils/galleryOrigin';
+import { skyRadioFromBase } from '../../../src/utils/skyPlot';   // ★★ 2026-11-24 THE SKY PLOT
 import { DX_SORTS, dxEmptyLine, dxFooter, dxNewAlerts, dxPageCount, dxQuery, dxSubline, dxSuspectLine, dxTags, dxTitle,
          dxTuneTarget, dxWhen, dxWhere, type DxAlert, type DxEntry, type DxPage, type DxSort } from '../../../src/utils/dxLog';
 import { galleryCanTranslate, galleryGuessLanguage, galleryHintLanguage, galleryTranslatableText, galleryTranslate,
          galleryTranslateLines } from '../../../src/utils/galleryTranslate';
 import { NavtexAssembler, navtexBody, navtexFileName, navtexFileText, navtexLostPct, navtexStationWhy, navtexTitle, type NavtexPlace } from '../../../src/utils/navtex';
-import { bodyTextBase, fileBodyStart, fileTextBase, navtexQualityDetail, navtexQualityLine, navtexSnrLine, snrColour, snrOfItem, snrRanges, splitOfItem,
-         type NavtexQualityFields } from '../../../src/utils/navtexQuality';
-import { snrChipHtml, snrLogHtml, spotSnrMode } from '../../../src/utils/snrColour';   // ★ beta96 the colour-coded SNR per message
+import { bodyTextBase, navtexQualityDetail, navtexQualityLine, navtexSnrLine, snrColour, snrRanges } from '../../../src/utils/navtexQuality';
+import { snrChipHtml, spotSnrMode } from '../../../src/utils/snrColour';   // ★ beta96 the colour-coded SNR per message
 import { paintSnrStrip, qualityBar, snrHBar, watchSnrStrip } from './navtexSnrDom';
 // ★★ beta98 WAS IT THE SIGNAL OR US? every gallery item's SNR chip + ⚠, the picture's strip, the open item's verdict
-import { CAPTURE_HELP, QUALITY_FILTERS, captureDetail, captureOf, captureVerdict, qualityQuery, type QualityFilter } from '../../../src/utils/captureQuality';
-import { capChipEl, paintGraph, paintStrip } from './captureQualityDom';
 import { SLANT_STEP, chartAlignStep, drawnAlign, parseAlign, wefaxAlignKey, wefaxFormat, wefaxOffset, wefaxPreset, type ChartAlignState, type WefaxAlign } from '../../../src/utils/wefaxAlign';
 import { channelExcessDb, SQL_NEAR_CEIL_DB, SQL_NEAR_FLOOR_DB, SQL_NEAR_SMOOTH, SQL_AUTO_SEED_RISE } from '../../../src/services/squelchNeighbours';
 import { SqlAutoTrack } from '../../../src/utils/sqlAutoTrack';
@@ -208,10 +191,10 @@ import { abbrCountry } from '../../../src/assets/countryAbbr';
 import { gridToLatLon, haversineKm } from '../../../src/services/grid';
 import { rxFromLocation, rxApproxWords, doorRadioId, type RxFrom } from '../../../src/services/rxPosition';   // ★ b96-rangefeed the maps' receiver
 import { fmtSpotTime } from '../../../src/utils/spotTime';   // ★ HH:MM:SS UTC, the slot's start (one helper, web + app)
-import type { DigiMapPage } from './digiMapPage';   // ★★ b100 main.ts split: the map window's page, fetched with the map
+import type { DigiMapPage } from './digiMapPage';
+import type { GalleryItem } from './galleryPanel';   // ★★ b100 main.ts split: the gallery panel, fetched when it opens   // ★★ b100 main.ts split: the map window's page, fetched with the map
 import { setDigiModesMapOpener, openDigiModesMap, digiAprsPoints, digiOverlayClean, digiWindowOf, type DigiMapOpts, type DigiMapOverlay, type DigiMapLayer } from './digiMap';
 import { amMeshPoints, amBeaconPoints, amLiveOf, amMeshLoader, type AmLayer, type AmMeshPoint, type AmBeaconPoint } from '../../../src/utils/amateurMap';   // ★★★ beta96 stage 7 THE AMATEUR MAP
-import { digiGalCard, digiGalQuery, digiGalItemWindow } from '../../../src/utils/digiMapShared';   // ★ beta92 the gallery's digi map row (the app's same words)   // ★ beta92 the digi map's stats / legend / summary (the app's same code)   // ★ beta92 the digi map's FIT key (the app's same code)
 import { bandLabelPieces } from '../../../src/utils/bandLabelPiece';   // ★ beta95 the band strip's label room (the app's rule)
 import { MAP_AUTOFIT_JS } from '../../../src/utils/mapAutoFit';   // ★★★ beta92 ONE auto fit for every map — the ADS-B map's glide
 import { bandSkimTitle, bandSkimPassband, bandSkimLabels, withSkimLabels, bandSkimPending, bandSkimSignalFor, bandSkimText, BAND_SKIM_WAITING, type BandSkim, type BandSkimSignal } from '../../../src/services/bandSkim';   // ★★ beta92 the BAND SKIMMER
@@ -324,7 +307,6 @@ import { MapWf, type MapWfFrame } from './mapWf';
 import { ismChannelSignals, ismChannelsKey, withIsmChannels, ismChsHold, type IsmChsHeld } from '../../../src/utils/ismChannels';
 import { LandedMapLatch, landedSanitise } from '../../../src/utils/landedMap';   // ★★ b98-2 the owner's landing map, opened   // ★★ b98 ISM channel labels
 import { wfModelVor, wfModelNdb, wfModelChannels, wfModelVfo, wfModelIsm, avBandFor, type MapWfModel } from '../../../src/utils/mapWfModel';   // ★★★ V12 the map drawer's live waterfall
-import { rankCard } from '../../../src/utils/spotRanks';   // ★ V12 beta90 the gallery's ranking card
 import { dvsigOffered, dvsigVts, dvsigInfo, dvsigMapPoints, dvRow, dvTime, DV_PINS, DVSIG_NAME, DVSIG_HINT, type DvState } from '../../../src/services/dvsig';
 
 /* ★★ b100 page audit (Stuart 11-29: "fix what you find"): /vibeserver.json was fetched FOUR times on every visit (each part of
@@ -7666,8 +7648,7 @@ function openGalleryViewer(): void {
   $('splash').classList.add('hidden');
   for (const id of PANELS) document.getElementById(id)?.classList.remove('open');
   $('galleryPanel').classList.add('open');
-  galPage = 1; galScroll = 0; galOpenedRow = -1;
-  void renderGallery(1);
+  galWith((g) => { g.galFromTop(); void g.renderGallery(1); });
   ($('galClose') as HTMLButtonElement).focus({ preventScroll: true });
 }
 /** ★ Back to the landing — from CLOSE, and from closePanels (back, Escape, a click away all land there). */
@@ -7676,7 +7657,7 @@ function closeGalleryViewer(): void {
   galStandalone = false;
   document.body.classList.remove('galViewer');
   $('galleryPanel').classList.remove('open');
-  galTrReset(); galSkySeq++; galTlmSeq++;
+  galMod.now()?.galClosed();   // ★★ b100 main.ts split: nothing to drop if the gallery's code never came
   $('splash').classList.remove('hidden');
   (document.getElementById('splashGallery') as HTMLButtonElement | null)?.focus({ preventScroll: true });
 }
@@ -12409,7 +12390,7 @@ function satPanelGet(): SatPanel | null {
       here: () => ({ hz: Math.round(spec?.frequency ?? 0), mode: String(spec?.mode ?? '') }),
       back: (hz, mode) => { if (spec && hz > 0) { spec.tune(clampTune(hz), (mode || spec.mode) as SDRMode, { recenter: true, retarget: true }); updateViewOverlays(); } },
       // ★★★ beta96 single mode: satellites — the watch view's GALLERY key
-      openGallery: () => { if (!isPanelOpen('galleryPanel')) { togglePanel('galleryPanel'); galPage = 1; void renderGallery(1); } },
+      openGallery: () => { if (!isPanelOpen('galleryPanel')) { togglePanel('galleryPanel'); galWith((g) => { g.galPageOne(); void g.renderGallery(1); }); } },
     });
     satPanel.setCap(satCap);
   }
@@ -20793,714 +20774,42 @@ function initRecorder() {
   $('recsClose').onclick = () => $('recordingsPanel').classList.remove('open');
 }
 
-// ── ★★ V12 THE GALLERY (2026-10-22) ──────────────────────────────────────────────────────────────────────────────
-// What THIS SERVER's decoders heard: background decoding while nobody listened (Stuart, for NickB's NAVTEX the night
-// Storm Austen came in), and listeners' own decoders. The server keeps it (vibe_gallery.h) and serves it read-only;
-// this lists it newest first, filters by decoder, opens a text item inline and downloads any item.
-// ★ Text from the air is shown with textContent, never as HTML.
-interface GalleryItem extends NavtexQualityFields {   // ★ beta96 NAVTEX decode quality + SNR timeline (navtexQuality.ts)
-                        f: string; k: string; o: string; t: number; hz: number; m: string; d: string; p: string; r: string;
-                        title: string; partial?: boolean; wl?: boolean; bytes: number; s?: string; dn?: string;
-                        /** ★ V12 DSC: 3 distress · 2 urgency · 1 safety; and the position the item is about, for MAP. */
-                        lv?: number; plat?: number; plon?: number;
-                        /** ★ V12 beta92 the radio(s) that heard it ("a1b2c3d4[,…]"; absent = unknown — vibe_log_radio.h). */
-                        ri?: string;
-                        /** ★ V12 METEOR LRPT: the pass's map outline item, or why it has none (lrptOutline.ts outlineOfItem). */
-                        geo?: string; gw?: string;
-                        /** ★★ b98 an hourly mesh log (kind "meshlog"): its network, messages kept, past the cap (meshLog.ts). */
-                        mnet?: string; mn?: number; mx?: number;
-                        /** ★★ beta98 the SNR + capture health record (src/utils/captureQuality.ts captureOf); absent = none. */
-                        cq?: unknown }
-let galKind = '';
-/** ★ beta92 the gallery kinds that show this server's PSK Reporter / WSPR ranking card (ALL + the spot kinds). */
-const RANK_KINDS = ['', 'ft8', 'cw', 'psk'];
-/* ★★ V12 beta92 THE RADIO FILTER (src/utils/logRadio.ts, docs/v12/LOG-RADIO-FILTER.md): the gallery stays one per server;
- *  a row of radio chips — ALL RADIOS · each radio by its name — appears only when the list holds items from two or more
- *  radios, and asks the server for that radio's items (radio=, a view: nothing is split or deleted). */
-let galRadio = '';
-let galRadios: LogRadio[] | null = null;
-function renderGalRadioRow(choices: LogRadio[] | null) {
-  const row = $('galRadio');
-  galRadios = choices;
-  row.hidden = !choices;
-  row.innerHTML = '';
-  if (!choices) return;
-  const mk = (id: string, label: string) => {
-    const b = document.createElement('button'); b.className = 'btn' + (galRadio === id ? ' on' : ''); b.dataset.radio = id;
-    b.textContent = label; b.setAttribute('aria-pressed', galRadio === id ? 'true' : 'false');
-    b.title = id ? `Only what ${label.split(' · ')[0]} heard (and anything kept before radios were recorded)` : 'Every radio on this server';
-    b.onclick = () => { galRadio = id; galPage = 1; galScroll = 0; galOpenedRow = -1; void renderGallery(1); };
-    row.appendChild(b);
-  };
-  mk('', 'ALL RADIOS');
-  for (const c of choices) mk(c.id, radioChipLabel(c));
-}
-/* ★★ V12 beta92 THE TIME RANGE (Stuart, 2026-11-23: "the gallery needs some sorting last hour last day last week last
- *  month buttons"): the maps' keys — 1 H · 24 H · 7 DAYS · 30 DAYS · ALL — asking the server for since= (a view: the
- *  page and its total narrow; nothing is deleted). Remembered in this browser; default ALL. Drawn only when the server
- *  says it knows since= ("since" in its answer) — an older server would ignore it, and keys that change nothing are dead. */
-let galRange = galleryRangeOf((() => { try { return localStorage.getItem(GALLERY_RANGE_KEY); } catch { return null; } })());
-let galRangeOk = false;
-/* ★★ beta98 THE QUALITY FILTERS (Stuart 11-28: words, not dB): COMPLETE ONLY, NO LOSS ON OUR SIDE and GOOD · MODERATE · POOR —
- *  each item's OWN per-mode colour band (a dB figure across modes means nothing: −15 is a good FT8 and a lost AIS). Views
- *  of the server's list (gallery.json ?complete=1 &clean=1 &q=good|moderate|poor), drawn only on "qf":true. This visit only. */
-let galQf: QualityFilter = '';
-let galComplete = false, galNoLoss = false;
-let galQfOk = false;
-function renderGalQf(ok: boolean) {
-  const row = $('galQf');
-  galQfOk = ok;
-  row.hidden = !ok; $('galQHelp').hidden = !ok;
-  $('galQHelpText').textContent = CAPTURE_HELP;
-  const sync = () => {
-    for (const b of Array.from(row.querySelectorAll('.btn')) as HTMLElement[]) {
-      const on = b.dataset.qf === 'complete' ? galComplete : b.dataset.qf === 'noloss' ? galNoLoss : b.dataset.qf === galQf;
-      b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+/* ── ★★ V12 THE GALLERY (2026-10-22) — ★★ b100 main.ts split: the panel's code is galleryPanel.ts, fetched the first time it
+ *  opens (galMod). What other parts of the page use stays here: the gallery's URLs and text reads, the CLEAN key's paint
+ *  and TRANSLATE (the NAVTEX map's cards use them too). */
+/** ★★ b100 main.ts split: the gallery panel's code, fetched the first time it opens. A key pressed while it is on its way
+ *  does its job when it lands (lazyModule.when — never a dead key; a slow link says "Loading the gallery…"). */
+const galMod = lazyModule(() => import('./galleryPanel'), 'the gallery');
+let galBound = false;
+function galWith(f: (g: typeof import('./galleryPanel')) => void) {
+  galMod.when((g) => {
+    if (!galBound) {
+      galBound = true;
+      g.bindGallery({ P, basePath: BASE_PATH, standalone: () => galStandalone, galUrl, galleryText, navMapOpen, ismGalMapOpen, navFetch,
+                      dscGalFetch, wefaxCleanOn, setWefaxCleanOn, decCleanPaintKey, translateSetup });
     }
-  };
-  if (row.childElementCount) { sync(); return; }
-  const key = (into: HTMLElement, id: string, label: string, title: string, go: () => void) => {
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.dataset.qf = id;
-    b.textContent = label; b.title = title; b.setAttribute('aria-label', title);
-    b.onclick = () => { go(); galPage = 1; galScroll = 0; galOpenedRow = -1; sync(); void renderGallery(1); };
-    into.appendChild(b);
-  };
-  // ★ compact on a phone: COMPLETE ONLY and NO LOSS ON OUR SIDE (switches), then ALL · GOOD · MODERATE · POOR as ONE joined segment
-  // (each in its own .qseg — never the global .seg, whose buttons are 11 px)
-  const one = document.createElement('span'); one.className = 'qseg'; row.appendChild(one);
-  key(one, 'complete', 'COMPLETE ONLY', 'Only items received to their end (no partial pictures or messages)', () => { galComplete = !galComplete; });
-  const two = document.createElement('span'); two.className = 'qseg'; row.appendChild(two);
-  key(two, 'noloss', 'NO LOSS ON OUR SIDE', 'Hide items where capture was lost on our side (⚠)', () => { galNoLoss = !galNoLoss; });
-  const seg = document.createElement('span'); seg.className = 'qseg'; row.appendChild(seg);
-  for (const f of QUALITY_FILTERS) key(seg, f.id, f.label, f.title, () => { galQf = f.id; });
-  sync();
+    f(g);
+  });
 }
-function renderGalRange(ok: boolean) {
-  const row = $('galRange');
-  galRangeOk = ok;
-  row.hidden = !ok;
-  row.title = GALLERY_RANGE_HINT;
-  if (row.childElementCount) {
-    for (const b of Array.from(row.children) as HTMLElement[]) {
-      const on = b.dataset.rng === galRange;
-      b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    }
-    return;
-  }
-  for (const x of GALLERY_RANGES) {
-    const b = document.createElement('button'); b.type = 'button'; b.dataset.rng = x.id;
-    b.className = 'btn' + (galRange === x.id ? ' on' : ''); b.textContent = x.label;
-    b.setAttribute('aria-pressed', galRange === x.id ? 'true' : 'false'); b.setAttribute('aria-label', x.words); b.title = x.words;
-    b.onclick = () => {
-      galRange = x.id;
-      try { localStorage.setItem(GALLERY_RANGE_KEY, x.id); } catch { /* private browsing */ }
-      galPage = 1; galScroll = 0; galOpenedRow = -1;   // ★ a new range starts at its newest page
-      renderGalRange(true);
-      void renderGallery(1);
-    };
-    row.appendChild(b);
+/** ★★★ beta96 the gallery panel's own keys — once, whoever opens it first: the receiver's GALLERY key (initGallery, at
+ *  connect) or the landing's (openGalleryViewer, before any radio). ★★ b100 wired here, so each works on its first press
+ *  even while the panel's code is still on its way. */
+let galPanelInited = false;
+function initGalleryPanel() {
+  if (galPanelInited) return;
+  galPanelInited = true;
+  $('galClose').onclick = () => { if (galStandalone) closeGalleryViewer(); else $('galleryPanel').classList.remove('open'); };
+  $('galBack').onclick = () => galWith((g) => { g.galTrReset(); g.galleryBack(); });
+  $('galOutline').onclick = () => galWith((g) => g.galOutlineToggle());
+  $('galClean').onclick = () => galWith((g) => g.galCleanToggle());   // ★★ b100 WEFAX CLEAN   // ★ V12 METEOR LRPT's MAP OUTLINE switch
+  for (const b of Array.from($('galFilter').querySelectorAll('[data-kind]')) as HTMLButtonElement[]) {
+    b.onclick = () => galWith((g) => g.galSetKind(b));
   }
 }
 function galUrl(path: string): string { return readAuthUrl(P(path)); }
 /** ★★ beta91 TELEMETRY CHARTS: a gallery path → its text, or null (not there / no gallery). */
 async function galleryText(path: string): Promise<string | null> {
   try { const r = await fetch(galUrl(path), { cache: 'no-store' }); return r.ok ? await r.text() : null; } catch { return null; }
-}
-/* ★★ beta91 a FUNcube pass item (its .csv, vibe_fctlm_gallery.h) opens as its charts — the pass, and the passes up to it —
- *  in #galCharts (made here, beside #galText); DOWNLOAD still saves the CSV. */
-let galTlmSeq = 0;
-function galChartsEl(): HTMLElement {
-  let el = document.getElementById('galCharts');
-  if (!el) {
-    el = document.createElement('div'); el.id = 'galCharts'; el.hidden = true;
-    $('galWrap').parentElement!.insertBefore(el, $('galWrap'));
-    tlmEnsureCss();
-  }
-  return el;
-}
-function galShowTlm(it: GalleryItem, body: string): boolean {
-  const pass = tlmParseCsv(body);
-  if (!pass) return false;
-  const el = galChartsEl();
-  const seq = ++galTlmSeq;
-  let across: TlmPass[] | null = null, all = false;
-  const paint = () => { el.innerHTML = tlmChartsHtml({ pass, live: false, across, width: el.clientWidth || $('galView').clientWidth || 320, all }); };
-  el.onclick = (e) => { if ((e.target as HTMLElement).closest('[data-act="tlmall"]')) { all = !all; paint(); } };
-  $('galText').hidden = true; el.hidden = false;
-  paint();
-  void tlmLoadPasses(galleryText, tlmSatOfTitle(it.title), it.t).then((x) => { if (seq === galTlmSeq) { across = x; paint(); } });
-  return true;
-}
-/* ★★ 2026-11-24 THE SKY PLOT in the gallery (docs/v12/SKY-PLOT.md, src/utils/skyPlot.ts — the app draws the same dome):
- *  where this server's aerials hear the satellites, one dot per 5 s of decodes, coloured by SNR, grey where a bird was
- *  tracked but nothing decoded. Opened from its standing row (page 1 of ALL / ORBCOMM) into #galSky (made here, beside
- *  #galText); the radio chips — a sky plot is about an AERIAL — appear when 2+ radios hold dots, and it opens on THIS radio
- *  (its /r/<id>) when it is one of them. DOWNLOAD saves the server's own PNG of the same view. */
-let galSkyRadio: string | null = null;   // null = not chosen yet: this radio when it is a choice
-let galSkyMode: SkyMode = 'auto';          // ★★★ beta94 AUTO / TRACKS / HEATMAP
-let galSkySel: SkySel = SKY_SEL_ALL;         // ★★★ b100 every source by default; the chips narrow it
-let galSkySeq = 0;
-function galSkyEl(): HTMLElement {
-  let el = document.getElementById('galSky');
-  if (!el) {
-    el = document.createElement('div'); el.id = 'galSky'; el.hidden = true;
-    $('galWrap').parentElement!.insertBefore(el, $('galWrap'));
-    const st = document.createElement('style');
-    st.textContent = `#galSky svg{display:block;width:100%;max-width:420px;height:auto;margin:6px auto;color:var(--btn-text,#ddd)}`
-      + `#galSky .galSkyLeg{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 12px;font-size:12px;color:var(--text-dim)}`
-      + `#galSky .galSkyLeg i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:-1px}`
-      + `#galSky .galSkySum{text-align:center;margin-top:4px}`
-      + `#galSky .sky-modes{display:flex;justify-content:center;gap:6px;margin:4px 0}`
-      + `#galSky .sky-modes .btn{font-size:12px;padding:2px 10px;min-height:0}`
-      + `#galSky .sky-srcleg{font:11px system-ui,sans-serif;opacity:.75;text-align:center;line-height:1.35;margin-top:2px}`;
-    document.head.appendChild(st);
-  }
-  return el;
-}
-async function openGallerySky() {
-  const el = galSkyEl();
-  const seq = ++galSkySeq;
-  $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
-  $('galCap').hidden = true; $('galCapStrip').hidden = true; $('galImgWrap').classList.remove('strip'); $('galDlStrip').hidden = true;   // ★★ beta98
-  $('galText').hidden = true; ($('galImg') as HTMLImageElement).hidden = true; galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
-  galMeshHide();
-  galTrReset();
-  galOutlineHide();   // ★★ b100 a METEOR picture's map outline (and its MAP OUTLINE switch) never stays over the sky plot
-  $('galViewMeta').textContent = 'SKY PLOT · ' + (galSkySel.kind === 'all' ? 'EVERY SATELLITE' : galSkySel.kind.toUpperCase());
-  el.hidden = false;
-  el.innerHTML = '<div class="hint">Loading…</div>';
-  const mine = skyRadioFromBase(BASE_PATH);
-  const pick = galSkyRadio ?? mine;
-  let d: SkyPlotData | null = null, err = '';
-  try {
-    const r = await fetch(galUrl(skyPlotQuery(skySelKind(galSkySel), pick, 0, 0, false, 'auto', false, { band: galSkySel.band })), { cache: 'no-store' });
-    const j = await r.json().catch(() => null);
-    d = parseSkyPlotJson(j);
-    if (!d) err = String((j as any)?.error || 'The sky plot could not be read.');
-  } catch { err = 'Could not reach the server.'; }
-  if (seq !== galSkySeq) return;
-  // ★ the chips: this radio first time when it is one of them; a pick no longer offered → every radio
-  const ok = (id: string) => !!d?.radios && d.radios.some((x) => x.id === id);
-  if (d && pick && !ok(pick) && d.radios) { galSkyRadio = ''; void openGallerySky(); return; }
-  // ★★★ b100 a source / band chip the store no longer holds → every source
-  if (d && d.sources.length) { const v = skySelValid(galSkySel, d.sources); if (v.kind !== galSkySel.kind || v.band !== galSkySel.band) { galSkySel = v; void openGallerySky(); return; } }
-  const shown = d?.radios ? pick : '';
-  const dl = $('galDl') as HTMLAnchorElement;
-  const png = galUrl(skyPlotQuery(skySelKind(galSkySel), pick, 0, 0, true, galSkyMode, false, { band: galSkySel.band }));
-  dl.href = png + (png.includes('?') ? '&' : '?') + 'download=1'; dl.download = 'Sky plot.png';
-  el.innerHTML = '';
-  if (!d) { const h = document.createElement('div'); h.className = 'hint'; h.textContent = err; el.appendChild(h); return; }
-  if (d.radios) {
-    const row = document.createElement('div'); row.className = 'btnRow'; row.setAttribute('role', 'group'); row.setAttribute('aria-label', "Sky plot: which radio's aerial");
-    const mk = (id: string, label: string) => {
-      const b = document.createElement('button'); b.className = 'btn' + (shown === id ? ' on' : ''); b.textContent = label;
-      b.setAttribute('aria-pressed', shown === id ? 'true' : 'false');
-      b.title = id ? `Where ${label.split(' · ')[0]}'s aerial hears` : 'Every radio on this server — meaningful only when they share an aerial';
-      b.onclick = () => { galSkyRadio = id; void openGallerySky(); };
-      row.appendChild(b);
-    };
-    mk('', 'ALL RADIOS');
-    for (const c of d.radios) mk(c.id, radioChipLabel(c));
-    el.appendChild(row);
-  }
-  const fig = document.createElement('div');
-  const now = Date.now() / 1000;
-  fig.innerHTML = skyPlotSvg(skySceneFor(galSkyMode, d.cells, d.dots, now, 300, 6000), 'Sky plot: where this aerial hears the satellites')
-    + (d.cells ? skyModesHtml(galSkyMode) : '')
-    + skySourceChipsHtml(d.sources, galSkySel)   // ★★★ b100 ALL · ORBCOMM · METEOR · FUNCUBE … (only what the store holds)
-    + `<div class="galSkyLeg">${SKY_LEGEND.map((k) => `<span><i style="background:${k.css}"></i>${k.label.replace(/[<>&]/g, '')}</span>`).join('')}</div>`
-    + skyLegendSourcesHtml(d.sources, galSkySel);
-  fig.onclick = (e) => {
-    const b = (e.target as HTMLElement).closest('button[data-act]') as HTMLButtonElement | null;
-    if (!b) return;
-    if (b.dataset.act === 'skymode') { galSkyMode = skyModeOf(b.dataset.v); void openGallerySky(); }
-    else if (b.dataset.act === 'skysrc') { galSkySel = skySelWith(galSkySel, 'kind', b.dataset.k); void openGallerySky(); }
-    else if (b.dataset.act === 'skyband') { galSkySel = skySelWith(galSkySel, 'band', b.dataset.b); void openGallerySky(); }
-  };
-  el.appendChild(fig);
-  const sum = document.createElement('div'); sum.className = 'hint galSkySum';
-  sum.textContent = [skySummaryFor(galSkyMode, d.cells, d.dots, now, d.truncated) || 'No dots for this radio yet.', skySourcesLine(d.dots)].filter(Boolean).join(' · ');
-  el.appendChild(sum);
-  const what = document.createElement('div'); what.className = 'hint';
-  what.textContent = SKY_PLOT_WHAT + (d.radios && !shown ? ' Every radio together is only meaningful when they share an aerial.' : '');
-  el.appendChild(what);
-}
-function galWhen(t: number): string {
-  const d = new Date(t * 1000);
-  const p2 = (n: number) => String(n).padStart(2, '0');
-  return `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())} UTC`;
-}
-function galFreq(hz: number): string { return hz < 30e6 ? `${(hz / 1e3).toFixed(1)} kHz` : `${(hz / 1e6).toFixed(4)} MHz`; }
-// ★ V12 2026-10-25: who an item came from — galleryOrigin.ts (an ISM day can be "both"), the app's rule too.
-const galOriginTag = galleryOriginTag, galOriginWords = galleryOriginWords;
-/** ★★ V12 beta 4 — PAGES (galleryPager.ts): 25 a page, newest first, the pager at the bottom; the filter kept across
- *  pages and page 1 on a filter change; BACK from an item returns to the same page AND scroll, with the item's row
- *  focused again (keyboard, D-pad and controller land where they left). An older server without pages answers with no
- *  "total": then the list is its newest 300, as before, and no pager is drawn. */
-let galPage = 1;
-/** ★ V12 2026-11-04 the last page count the server gave — the pager survives an empty page or a failed request (Stuart:
- *  "trying to go back pages … the page buttons disappeared"): one dropped fetch must never strand the list without them. */
-let galPages = 1;
-let galScroll = 0;
-let galOpenedRow = -1;
-async function renderGallery(page = galPage) {
-  const host = $('galList');
-  const note = $('galNote');
-  const pager = $('galPager');
-  $('galView').hidden = true; host.hidden = false; $('galFilter').hidden = false;
-  host.innerHTML = '<div class="sres"><span class="n">Loading…</span></div>';
-  pager.hidden = true;
-  try {
-    let r = await fetch(galUrl(`/vibeserver/gallery.json?${galleryPageQuery(page, galKind)}${radioQuery(galRadio)}${galleryRangeQuery(galRange)}`
-      + (galQfOk ? qualityQuery(galQf, galComplete, galNoLoss) : '')), { cache: 'no-store' });
-    type GJ = { items?: GalleryItem[]; enabled?: boolean; error?: string; count?: number; usedBytes?: number; total?: number; kinds?: GalleryKinds;
-                radios?: LogRadio[]; since?: number; qf?: boolean };
-    let j = await r.json() as GJ;
-    renderGalRange(r.ok && galleryKnowsRange(j));
-    {   // ★★ beta98 the quality keys — only for a server that knows them; the first answer tells us, then the page is re-asked
-      const ok = r.ok && j.qf === true;
-      const was = galQfOk;
-      renderGalQf(ok);
-      if (ok && !was && (galQf || galComplete || galNoLoss)) { void renderGallery(page); return; }
-    }
-    {   // ★ beta92 the radio chips: only with items from 2+ radios; a pick no longer offered falls back to ALL
-      const choices = logRadioChoices(j.radios);
-      const kept = keepRadioPick(galRadio, choices);
-      if (kept !== galRadio) { galRadio = kept; void renderGallery(1); return; }
-      renderGalRadioRow(choices);
-    }
-    let paged = typeof j.total === 'number';
-    if (r.ok && !j.error && !paged) {   // ★ an older server: its newest 300, no pages
-      r = await fetch(galUrl(`/vibeserver/gallery.json?limit=300${galKind ? `&kind=${galKind}` : ''}`), { cache: 'no-store' });
-      j = await r.json() as GJ;
-    }
-    const pages = paged ? galleryPageCount(j.total!) : 1;
-    galPages = pages;
-    if (paged && page > pages && j.total! > 0) { void renderGallery(pages); return; }   // ★ the gallery shrank under us
-    galPage = paged ? galleryClampPage(page, pages) : 1;
-    host.innerHTML = '';
-    if (!r.ok || j.error) {
-      host.innerHTML = ''; note.textContent = j.error || 'This server has no gallery.';
-      if (galPages > 1 && r.status !== 404) renderGalleryPager(galPages);   // ★ a failed page keeps the pager (retry / go back)
-      return;
-    }
-    // ★ V12 a METEOR pass's map outline is data for its pictures, never a row of its own (lrptOutline.ts)
-    const items = (j.items || []).filter((it) => !isOutlineItem(it));
-    // ★★ The footer counts what is SHOWN (galleryPager.ts galleryFooter): the filter's kind, then the whole gallery.
-    const chip = galKind ? $('galFilter').querySelector(`[data-kind="${galKind}"]`) : null;
-    note.textContent = j.enabled === false ? 'This server keeps no gallery.'
-      : galleryRangeFooter(j, galKind, (chip?.textContent || galKind).trim(), galRange, formatSize, items.length);
-    /* ★★★ beta94 the sky plot's row is a function now: an owner whose unattended ORBCOMM monitoring has filled the plot
-     *  before anything else reached the gallery saw "Nothing decoded yet" and no way to the plot. */
-    const skyRow = () => {
-      /* ★★ 2026-11-24 THE SKY PLOT — a standing row on the first page of ALL and ORBCOMM once the server holds dots (an older
-       *  server, or none yet: no row). VIEW opens the dome (openGallerySky). */
-      if ((galKind === '' || galKind === 'orbcomm' || galKind === 'lrpt' || galKind === 'fctlm') && galPage === 1) {   // ★★★ b100 Meteor + FUNcube feed it too
-        const kindAt = galKind;
-        void fetch(galUrl(skyPlotQuery('all')), { cache: 'no-store' })   // ★★★ b100 every bird's
-          .then((r) => (r.ok ? r.json() : null)).then((j) => {
-            const d = parseSkyPlotJson(j);
-            if (!d || !d.dots.length || host.querySelector('.galSky') || galKind !== kindAt || galPage !== 1 || !$('galView').hidden) return;
-            const row = document.createElement('div'); row.className = 'sres galSky'; row.tabIndex = 0; row.setAttribute('role', 'button');
-            const f = document.createElement('span'); f.className = 'f'; f.textContent = 'SKY PLOT';
-            const n = document.createElement('span'); n.className = 'n';
-            n.appendChild(document.createTextNode(`${skySourcesLine(d.dots) || (d.kind === 'all' ? 'EVERY SATELLITE' : 'ORBCOMM')} · ${skySummaryFor('auto', d.cells, d.dots, Date.now() / 1000, d.truncated)}`));
-            n.appendChild(document.createElement('br'));
-            const src = document.createElement('span'); src.className = 'src';
-            src.textContent = 'Where this server’s aerials hear the satellites, by SNR — grey where tracked but nothing decoded';
-            n.appendChild(src);
-            const go = () => { galScroll = $('galleryPanel').scrollTop; galOpenedRow = -1; void openGallerySky(); };
-            const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.textContent = 'VIEW';
-            mb.title = 'The sky plot'; mb.setAttribute('aria-label', 'Open the ORBCOMM sky plot');
-            mb.onclick = (e) => { e.stopPropagation(); go(); };
-            mb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); };
-            row.onclick = go;
-            row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
-            row.appendChild(f); row.appendChild(n); row.appendChild(mb);
-            host.insertBefore(row, host.firstChild);
-          }).catch(() => {});
-      }
-    };
-    if (!items.length) {
-      const row = document.createElement('div'); row.className = 'sres';
-      const n = document.createElement('span'); n.className = 'n';
-      const rangeWords = j.since ? galleryRangePhrase(galRange) : '';
-      n.textContent = rangeWords ? `Nothing ${galKind ? 'from this decoder ' : ''}kept ${rangeWords} — try a longer range.`
-        : galKind ? 'Nothing from this decoder yet.' : 'Nothing decoded yet — background decoding fills this while nobody listens.';
-      row.appendChild(n); host.appendChild(row);
-      skyRow();   // ★★★ beta94 the sky plot can be there when nothing else is
-      if (paged && pages > 1) renderGalleryPager(pages);   // ★ an emptied page still offers the way back
-      return;
-    }
-    items.forEach((it, idx) => {
-      const row = document.createElement('div'); row.className = 'sres';
-      // ★ V12 DSC: a distress or urgency item is coloured as the DSC box colours it.
-      if (typeof it.lv === 'number' && it.lv >= 2) row.classList.add(it.lv >= 3 ? 'galDistress' : 'galUrgency');
-      // ★ beta88 a routine / safety call that sent a position: its own item, coloured as its map pin (DSC_PIN_COLOURS)
-      else if (it.k === 'dsc' && typeof it.lv === 'number' && typeof it.plat === 'number') row.classList.add(it.lv === 1 ? 'galSafety' : 'galRoutine');
-      // ★ A focusable row: Tab / arrows / D-pad reach it, Enter or the controller's A opens it.
-      row.tabIndex = 0; row.setAttribute('role', 'button');
-      const f = document.createElement('span'); f.className = 'f'; f.textContent = galFreq(it.hz);
-      const n = document.createElement('span'); n.className = 'n';
-      // ★★ b98 an hourly mesh log: its network's glyph, and its hour in THIS viewer's time ("MeshCore public · 14:00–15:00 · 37 messages")
-      if (isMeshLog(it)) { const g = document.createElement('span'); addModeIcon(g, meshNetIconId(meshNetOf(it))); n.appendChild(g); }
-      n.appendChild(document.createTextNode(isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : it.title || it.k.toUpperCase()));
-      const tag = (t: string) => { const s = document.createElement('span'); s.className = 'tag'; s.textContent = t; n.appendChild(s); };
-      // ★★ beta98 (Stuart 11-28) the ORIGIN badge and the SNR chip side by side — how it was decoded and how good the signal
-      //    was, read together; ⚠ when capture was lost on OUR side. No record: the badge alone (never a fake value)
-      tag(galOriginTag(it));
-      if (isMeshLog(it) && meshIsLive(it, Date.now() / 1000)) tag('THIS HOUR');
-      { const ch = capChipEl(captureOf(it)); if (ch) n.appendChild(ch); }
-      if (it.partial) tag('PARTIAL');
-      n.appendChild(document.createElement('br'));
-      const src = document.createElement('span'); src.className = 'src';
-      // ★ only the parts an item has (an ISM day has no demodulator)
-      // ★ beta92 an item two or more radios heard (FUNcube's shared day log) says so, by their names
-      src.textContent = [galWhen(it.t), (it.m || '').toUpperCase(), it.d, it.p, heardByText(it.ri, galRadios) || it.r, formatSize(it.bytes)]
-        .filter((x) => !!x).join(' · ');
-      n.appendChild(src);
-      // ★★ beta96 a NAVTEX message's SNR timeline, thin, under its line (an older record: none)
-      if (it.k === 'navtex') {
-        const q = snrOfItem(it);
-        if (q) { const b = document.createElement('span'); b.className = 'snrBar galSnr'; snrHBar(b, q); n.appendChild(b);
-                 src.textContent += ` · ${navtexSnrLine(q)}`; }
-      }
-      row.appendChild(f); row.appendChild(n);
-      // ★ A position the item is about (a DSC distress call): MAP, on this server's own map.
-      // ★★★ beta96 the landing's gallery (galStandalone): no MAP keys — each opens a live map behind a radio
-      if (!galStandalone && typeof it.plat === 'number' && typeof it.plon === 'number' && Math.abs(it.plat) <= 90 && Math.abs(it.plon) <= 180) {
-        const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.textContent = 'MAP';
-        mb.title = 'Show the position this call sent';
-        // ★ V12 2026-11-02: on the SHIPPING MAP, DSC first, on this call (beside the ships and the NAVTEX layers)
-        mb.onclick = (e) => { e.stopPropagation(); void navMapOpen('dsc', `d:g:${it.f}`); };
-        row.appendChild(mb);
-      }
-      // ★ V12 2026-11-02 an AIS day (its log or its card): MAP opens the SHIPPING MAP with the ships first
-      if (it.k === 'ais' && !galStandalone) {
-        const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.textContent = 'MAP';
-        mb.title = 'The ships, on the AVIATION & MARITIME map'; mb.setAttribute('aria-label', 'Show the ships on the aviation and maritime map');
-        mb.onclick = (e) => { e.stopPropagation(); void navMapOpen('ships'); };
-        mb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); };
-        row.appendChild(mb);
-      }
-      // ★★ V12 beta90 a digital-spots / CW / PSK / RTTY summary card: MAP opens the DIGI MODES MAP — every station kept, by
-      //    window (the card's own hour is inside 24 H; an older card's day is inside 7 D / 30 D)
-      if (!galStandalone && (it.k === 'ft8' || it.k === 'cw' || it.k === 'psk' || it.k === 'rttyskim')) {
-        const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.textContent = 'MAP';
-        const w = digiGalItemWindow(it.t, Date.now() / 1000);
-        mb.title = 'The stations heard, on the DIGI MODES MAP'; mb.setAttribute('aria-label', `Show the stations heard on the digi modes map: ${it.title}`);
-        mb.onclick = (e) => { e.stopPropagation(); openDigiModesMap({ layer: 'spots', window: w }); };
-        mb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); };
-        row.appendChild(mb);
-      }
-      // ★ V12 a day's "stations received" (LoRa / MeshCore nodes with positions): MAP, on the ISM map
-      if (ismIsNodeCard(it) && !galStandalone) {
-        const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.textContent = 'MAP';
-        mb.title = 'Every node this card holds, on the map'; mb.setAttribute('aria-label', `Show the nodes heard on the map: ${it.title}`);
-        mb.onclick = (e) => { e.stopPropagation(); void ismGalMapOpen(it); };
-        mb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); };
-        row.appendChild(mb);
-      }
-      const open = () => { galScroll = $('galleryPanel').scrollTop; galOpenedRow = idx; void openGalleryItem(it); };
-      row.onclick = open;
-      row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
-      host.appendChild(row);
-    });
-    /* ★★ V12 2026-11-01 THE NAVTEX MAP in the gallery (Nick's 24/7 background NAVTEX): on the first page of ALL or
-     *  NAVTEX, a standing row "NAVTEX · stations received" with MAP — every station in the gallery's NAVTEX messages. */
-    if ((galKind === '' || galKind === 'navtex') && galPage === 1 && !galStandalone) {
-      void navFetch('all').then((nr) => {
-        if (!nr || !nr.stations.length || host.querySelector('.galNav')) return;
-        const row = document.createElement('div'); row.className = 'sres galNav'; row.tabIndex = 0; row.setAttribute('role', 'button');
-        const f = document.createElement('span'); f.className = 'f'; f.textContent = 'NAVTEX';
-        const n = document.createElement('span'); n.className = 'n';
-        const far = nr.stations.reduce((b, x) => (x.km !== undefined && x.km > (b?.km ?? 0) ? x : b), null as NavStation | null);
-        n.appendChild(document.createTextNode(`AVIATION & MARITIME MAP · NAVTEX stations received: ${navSites(nr).length} sites · ${nr.stations.length} stations · ${nr.messages} messages`
-          + (far ? ` · furthest ${far.name} ${Math.round(far.km! / 1.852).toLocaleString('en-GB')} NM` : '')));   // ★ beta95 NM on the shipping map
-        n.appendChild(document.createElement('br'));
-        const src = document.createElement('span'); src.className = 'src';
-        src.textContent = 'Every NAVTEX message in this gallery, by the station that sent it — a listener’s decoder and background decoding';
-        n.appendChild(src);
-        const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.textContent = 'MAP';
-        mb.title = 'The NAVTEX stations received, on the AVIATION & MARITIME map'; mb.setAttribute('aria-label', 'NAVTEX stations received, on the aviation and maritime map');
-        mb.onclick = (e) => { e.stopPropagation(); void navMapOpen(); };
-        row.onclick = () => void navMapOpen();
-        row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void navMapOpen(); } };
-        row.appendChild(f); row.appendChild(n); row.appendChild(mb);
-        host.insertBefore(row, host.firstChild);
-      });
-    }
-    /* ★★★ V12 beta90 THE DIGI MODES MAP in the gallery — a standing row on the first page of ALL and of the spots kinds:
-     *  every station this server's station store holds (background decoding and every listener), MAP opens it. Drawn
-     *  only when the store answers with a station (an older server, or one that heard nothing: no row). */
-    if ((galKind === '' || galKind === 'ft8' || galKind === 'cw' || galKind === 'psk' || galKind === 'rttyskim') && galPage === 1 && !galStandalone) {
-      const kindAt = galKind;
-      void fetch(galUrl(digiGalQuery(Date.now() / 1000) + radioQuery(galRadio)), { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : null)).then((j) => {
-          const card = digiGalCard(j);   // ★ beta92 src/utils/digiMapShared.ts — the app's gallery says the same
-          if (!card || host.querySelector('.galDigi') || galKind !== kindAt || galPage !== 1 || !$('galView').hidden) return;
-          const row = document.createElement('div'); row.className = 'sres galDigi'; row.tabIndex = 0; row.setAttribute('role', 'button');
-          const f = document.createElement('span'); f.className = 'f'; f.textContent = 'SPOTS';
-          const n = document.createElement('span'); n.className = 'n';
-          n.appendChild(document.createTextNode(card.title));
-          n.appendChild(document.createElement('br'));
-          const src = document.createElement('span'); src.className = 'src';
-          src.textContent = card.src;
-          n.appendChild(src);
-          const go = () => openDigiModesMap({ layer: 'spots', window: 'all' });
-          const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.id = 'galDigiMap'; mb.textContent = 'MAP';
-          mb.title = 'Every station heard, on the DIGI MODES MAP'; mb.setAttribute('aria-label', 'Stations heard, on the digi modes map');
-          mb.onclick = (e) => { e.stopPropagation(); go(); };
-          mb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); };
-          row.onclick = go;
-          row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
-          row.appendChild(f); row.appendChild(n); row.appendChild(mb);
-          host.insertBefore(row, host.firstChild);
-        }).catch(() => {});
-    }
-    skyRow();   // ★★ the sky plot's standing row (below — beta94: also when the gallery is otherwise empty)
-    /* ★★ beta88 THE DSC CALLS WITH A POSITION (Stuart, 2026-11-20: "i have no map button to view them from the gallery on
-     *  the pi500") — NAVTEX's standing row's shape, on the first page of ALL or DSC: MAP opens the SHIPPING MAP, DSC first.
-     *  Drawn only when the gallery holds a pinned DSC call (dscGalSummary; no dead control). */
-    if ((galKind === '' || galKind === 'dsc') && galPage === 1 && !galStandalone) {
-      const kindAt = galKind;
-      void dscGalFetch().then((pins) => {
-        const words = dscGalSummary(pins);
-        // ★ a filter or page changed while it was asked: not this listing's row
-        if (!words || host.querySelector('.galDsc') || galKind !== kindAt || galPage !== 1 || !$('galView').hidden) return;
-        const row = document.createElement('div'); row.className = 'sres galDsc'; row.tabIndex = 0; row.setAttribute('role', 'button');
-        const f = document.createElement('span'); f.className = 'f'; f.textContent = 'DSC';
-        const n = document.createElement('span'); n.className = 'n';
-        n.appendChild(document.createTextNode(words));
-        n.appendChild(document.createElement('br'));
-        const src = document.createElement('span'); src.className = 'src'; src.textContent = DSC_GAL_WORDS;
-        n.appendChild(src);
-        const mb = document.createElement('button'); mb.className = 'btn galMap'; mb.id = 'galDscMap'; mb.textContent = 'MAP';
-        mb.title = 'The DSC calls with a position, on the AVIATION & MARITIME map'; mb.setAttribute('aria-label', 'DSC calls with a position, on the aviation and maritime map');
-        mb.onclick = (e) => { e.stopPropagation(); void navMapOpen('dsc'); };
-        mb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); };
-        row.onclick = () => void navMapOpen('dsc');
-        row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void navMapOpen('dsc'); } };
-        row.appendChild(f); row.appendChild(n); row.appendChild(mb);
-        host.insertBefore(row, host.firstChild);
-      });
-    }
-    /* ★★ V12 beta90 THIS SERVER'S RANKING (src/utils/spotRanks.ts, docs/v12/PSK-REPORTER.md): on page 1 of ALL, while the
-     *  owner reports to PSK Reporter — its places as the directory published them, the source and age named. A card to
-     *  read, nothing to press; the server answers {"on":false} otherwise and nothing is drawn. */
-    // ★ beta92 (Stuart 11-23: top for 60 m / 80 m on PSK Reporter "but no mention of it on the server itself" — he was on
-    //   DIGITAL SPOTS): the card shows on ALL and on the spot kinds the ranking is about (DIGITAL SPOTS, CW, PSK).
-    if (RANK_KINDS.includes(galKind) && galPage === 1) {
-      void fetch(galUrl('/vibeserver/gallery/ranks.json'), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((rj) => {
-        const card = rankCard(rj, Date.now() / 1000);
-        if (!card || host.querySelector('.galRank') || !RANK_KINDS.includes(galKind) || galPage !== 1 || !$('galView').hidden) return;
-        const row = document.createElement('div'); row.className = 'sres galRank'; row.tabIndex = 0;
-        row.setAttribute('aria-label', `${card.title}. ${card.src}`);
-        const f = document.createElement('span'); f.className = 'f'; f.textContent = 'RANK';
-        const n = document.createElement('span'); n.className = 'n';
-        n.appendChild(document.createTextNode(card.title));
-        n.appendChild(document.createElement('br'));
-        const src = document.createElement('span'); src.className = 'src'; src.textContent = card.src;
-        n.appendChild(src);
-        row.appendChild(f); row.appendChild(n);
-        host.insertBefore(row, host.firstChild);
-      }).catch(() => { /* an older server: no card */ });
-    }
-    if (paged && pages > 1) renderGalleryPager(pages);
-  } catch {
-    host.innerHTML = '';
-    // ★ A dropped request on a gallery we have already paged is not "no gallery": say so and keep the pager.
-    if (galPages > 1) { note.textContent = 'That page did not load — try again, or pick another page.'; renderGalleryPager(galPages); }
-    else note.textContent = 'This server has no gallery (it may need updating).';
-  }
-}
-/** "‹ Newer · 1 … 6 7 8 … 14 · Older ›" and "Page 7 of 14" — buttons, so every input reaches them. */
-function renderGalleryPager(pages: number) {
-  const pager = $('galPager');
-  pager.innerHTML = '';
-  const go = (p: number) => { galScroll = 0; galOpenedRow = -1; void renderGallery(p).then(() => { $('galleryPanel').scrollTop = 0; }); };
-  const btn = (label: string, p: number, on = false, aria = '') => {
-    const b = document.createElement('button'); b.className = 'btn' + (on ? ' on' : ''); b.textContent = label;
-    if (aria) b.setAttribute('aria-label', aria);
-    if (on) b.setAttribute('aria-current', 'page');
-    b.disabled = p < 1 || p > pages;
-    b.onclick = () => go(p);
-    pager.appendChild(b);
-  };
-  btn('‹ Newer', galPage - 1, false, 'Newer page');
-  for (const sl of galleryPagerSlots(galPage, pages)) {
-    if (sl === 'gap') { const g = document.createElement('span'); g.className = 'gap'; g.textContent = '…'; pager.appendChild(g); }
-    else btn(String(sl), sl, sl === galPage, `Page ${sl}`);
-  }
-  btn('Older ›', galPage + 1, false, 'Older page');
-  const lab = document.createElement('span'); lab.className = 'lab'; lab.textContent = galleryPageLabel(galPage, pages);
-  pager.appendChild(lab);
-  pager.hidden = false;
-}
-/** ★ BACK: the list as it was — same page, same scroll, the row that was opened focused — no reload. */
-/* ★★ b98 THE HOURLY MESH LOG (vibe_mesh_gallery.h; src/utils/meshLog.ts the rules, meshLogDom.ts the drawing): a "meshlog"
- *  item opens as its messages in #galMesh (made here, beside #galText) — the same hour's other networks joined to it (the
- *  ALL NETWORKS chip), channel chips, a search, LOCAL / UTC and the exports. DOWNLOAD still saves the server's .txt. The
- *  hour still running is read again once a minute while it stays open. */
-let galMeshSeq = 0;
-function galMeshEl(): HTMLElement {
-  let el = document.getElementById('galMesh');
-  if (!el) { el = document.createElement('div'); el.id = 'galMesh'; el.hidden = true; $('galWrap').parentElement!.insertBefore(el, $('galWrap')); }
-  return el;
-}
-function galMeshHide() { galMeshSeq++; const el = document.getElementById('galMesh'); if (el) { el.hidden = true; el.innerHTML = ''; } }
-function galShowMesh(it: GalleryItem, body: string) {
-  const el = galMeshEl();
-  const seq = ++galMeshSeq;
-  $('galText').hidden = true; el.hidden = false;
-  const src = (x: GalleryItem, b: string): MeshLogSource => ({ it: x, net: meshNetOf(x), body: b });
-  const repaint = meshLogView(el, src(it, body), (s) => parseMeshLog(s.body, s.it.t, s.net));
-  const read = async (x: GalleryItem) => { try { const r = await fetch(galUrl(`/vibeserver/gallery/file/${encodeURIComponent(x.f)}`), { cache: 'no-store' }); return r.ok ? await r.text() : null; } catch { return null; } };
-  const others = async () => {
-    try {
-      const r = await fetch(galUrl('/vibeserver/gallery.json?kind=meshlog&limit=60'), { cache: 'no-store' });
-      const j = r.ok ? await r.json() : null;
-      const list: GalleryItem[] = Array.isArray(j?.items) ? j.items : [];
-      const same = sameHourItems(list.find((x) => x.f === it.f) || it, list);
-      const got: MeshLogSource[] = [];
-      for (const x of same) { const b = x.f === it.f && !meshIsLive(x, Date.now() / 1000) ? body : await read(x); if (b != null) got.push(src(x, b)); }
-      if (seq === galMeshSeq && got.length) repaint(got);
-    } catch { /* the opened item alone */ }
-  };
-  void others();
-  // ★ the running hour grows: read again once a minute while this item stays open
-  if (meshIsLive(it, Date.now() / 1000)) {
-    const again = () => setTimeout(() => { if (seq !== galMeshSeq || el.hidden) return; void others().then(() => { if (meshIsLive(it, Date.now() / 1000)) again(); }); }, 60000);
-    again();
-  }
-}
-function galleryBack() {
-  galMeshHide();
-  passRecordHide();   // ★★ beta98 the pass record goes with BACK
-  if (!$('galList').childElementCount) { void renderGallery(); return; }
-  $('galView').hidden = true; $('galList').hidden = false; $('galFilter').hidden = false;
-  galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24 the sky plot view goes with BACK
-  $('galRadio').hidden = !galRadios; $('galRange').hidden = !galRangeOk; $('galQf').hidden = !galQfOk; $('galQHelp').hidden = !galQfOk;   // ★ beta92 the filters back with the list
-  $('galPager').hidden = $('galPager').childElementCount === 0;
-  $('galleryPanel').scrollTop = galScroll;
-  const row = $('galList').children[galOpenedRow] as HTMLElement | undefined;
-  row?.focus({ preventScroll: true });
-}
-async function openGalleryItem(it: GalleryItem) {
-  const url = galUrl(`/vibeserver/gallery/file/${encodeURIComponent(it.f)}`);
-  ($('galDl') as HTMLAnchorElement).href = url + (url.includes('?') ? '&' : '?') + 'download=1';
-  ($('galDl') as HTMLAnchorElement).download = it.dn || it.f;   // ★ "ISM 433.92 2026-10-25.txt" where the item names one
-  $('galViewMeta').textContent = `${isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000, true) : it.title} · ${galFreq(it.hz)}${it.m ? ` ${it.m.toUpperCase()}` : ''} · ${galWhen(it.t)}`
-    + ` · ${galOriginWords(it)}`;
-  galMeshHide();
-  $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
-  $('galleryPanel').scrollTop = 0;
-  $('galBack').focus({ preventScroll: true });
-  galTrReset();
-  // ★ A chart or a picture is shown as itself; the browser fetches it (same origin, the same read auth).
-  const img = $('galImg') as HTMLImageElement;
-  galOutlineSetup(it, url);
-  const shownUrl = galCleanSetup(it, url);   // ★★ b100 WEFAX CLEAN: the clean copy when the switch is ON
-  // ★★ beta98 the pass record (a METEOR pass's signal timeline + constellation snapshots), when the item names one
-  passRecordSetup(it as { hl?: unknown }, (n) => fetch(galUrl(`/vibeserver/gallery/file/${encodeURIComponent(n)}`), { cache: 'no-store' }).then((r) => (r.ok ? r.text() : null)));
-  galQualSetup(null, null);
-  galCapSetup(it, url);   // ★★ beta98 the verdict, the details, the strip beside a picture, DOWNLOAD WITH STRIP
-  if (/\.(png|jpg)$/i.test(it.f)) {   // ★ V12 balloons: SSDV pictures are JPEGs
-    galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24
-    $('galText').hidden = true; img.hidden = false; img.src = shownUrl;
-    galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
-    return;
-  }
-  img.hidden = true; img.removeAttribute('src'); $('galText').hidden = false;
-  galQualSetup(it, null);
-  galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
-  galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24
-  $('galText').textContent = 'Loading…';
-  try {
-    const r = await fetch(url, { cache: 'no-store' });
-    const body = r.ok ? await r.text() : 'This item is no longer on the server (the gallery is full and keeps the newest).';
-    // ★ beta96 a day log's kept SNRs (" · SNR 18 dB" at a line's end) drawn as the chips (AIS, APRS, ISM, ORBCOMM)
-    const snrHtml = r.ok ? snrLogHtml(body, it.k) : '';
-    if (snrHtml) $('galText').innerHTML = snrHtml; else $('galText').textContent = body;
-    if (r.ok) galQualSetup(it, body);   // ★ beta96 NAVTEX: the quality bar and the SNR strip beside the text
-    if (r.ok && it.k === 'fctlm' && /\.csv$/i.test(it.f) && galShowTlm(it, body)) return;   // ★★ beta91 charts, not a CSV wall
-    if (r.ok && isMeshLog(it)) { galShowMesh(it, body); return; }   // ★★ b98 a readable list, not the raw lines
-    if (r.ok) void galTranslateSetup(it, body);
-  } catch { $('galText').textContent = 'Could not reach the server.'; }
-}
-
-/* ★★ beta96 a NAVTEX gallery message: the decode-quality bar and SNR timeline above it (the file's own head says the
- *  figures in words), and the strip down the left of the text — mapped from the record's slices (tl / tc) onto the file
- *  (the message text starts after its ZCZC line). An older record, or anything not NAVTEX: nothing. */
-function galQualSetup(it: GalleryItem | null, body: string | null) {
-  const wrap = $('galWrap'), strip = $('galStrip'), pre = $('galText');
-  const q = it && it.k === 'navtex' ? snrOfItem(it) : null, split = it && it.k === 'navtex' ? splitOfItem(it) : null;
-  $('galQual').hidden = !q && !split;
-  qualityBar($('galQBar'), split);
-  snrHBar($('galSnrBar'), q);
-  const base = body ? fileTextBase(body) : -1, from = body ? fileBodyStart(body) : -1;
-  const ranges = q && body && base >= 0 && from >= 0 ? snrRanges(q, base, body.length, from) : null;
-  // ★ only over the file as received — TRANSLATE replaces the text, and the strip goes until ORIGINAL brings it back
-  const paint = () => { if (pre.textContent === body) paintSnrStrip(wrap, strip, pre, ranges); else paintSnrStrip(wrap, strip, pre, null); };
-  galQualPaint = paint;
-  paint();
-  watchSnrStrip(wrap, () => galQualPaint(), pre);
-  if (!galQualMo && typeof MutationObserver !== 'undefined') {
-    galQualMo = new MutationObserver(() => requestAnimationFrame(() => galQualPaint()));
-    galQualMo.observe(pre, { childList: true, characterData: true, subtree: true });
-  }
-}
-/* ★★ beta98 WAS IT THE SIGNAL OR US? (src/utils/captureQuality.ts) — every item: the verdict line (THE SNR chip, ⚠, the
- *  words), DETAILS (SNR avg / lowest / highest, when, the lines, what we lost and where; the SNR over time). A picture: the
- *  strip down its left, line by line, striped where we lost capture (a tap names the lines), and DOWNLOAD WITH STRIP. No
- *  record (an older server or item): nothing — never a fake value. */
-function galCapSetup(it: GalleryItem, url: string) {
-  const q = captureOf(it);
-  const box = $('galCap'), strip = $('galCapStrip'), wrap = $('galImgWrap'), at = $('galCapAt');
-  const dl = $('galDlStrip') as HTMLAnchorElement;
-  box.hidden = false; at.hidden = true; at.textContent = '';   // ★ (Stuart 11-28) always: the origin badge, the chip beside it when measured
-  $('galCapMore').hidden = !q; $('galCapWords').textContent = '';
-  ($('galCapMore') as HTMLDetailsElement).open = false;
-  const chip = $('galCapChip'); chip.textContent = '';
-  { const o = document.createElement('span'); o.className = 'tag galCapOrigin'; o.textContent = galOriginTag(it); chip.appendChild(o); }
-  const isPic = /\.(png|jpg)$/i.test(it.f);
-  const hasStrip = !!q && isPic && !!q.strip;
-  wrap.classList.toggle('strip', hasStrip);
-  paintStrip(strip, hasStrip ? q : null, (w) => { at.textContent = w; at.hidden = false; });
-  dl.hidden = !(hasStrip && /\.png$/i.test(it.f));
-  if (!dl.hidden) {
-    dl.href = `${url}${url.includes('?') ? '&' : '?'}download=1&strip=1`;
-    dl.download = (it.dn || it.f).replace(/\.png$/i, '') + ' SNR strip.png';
-  }
-  if (!q) return;
-  const c = capChipEl(q); if (c) chip.appendChild(c);
-  $('galCapWords').textContent = captureVerdict(q);
-  const det = $('galCapDetail'); det.textContent = '';
-  for (const l of captureDetail(q)) { const d = document.createElement('div'); d.textContent = l; det.appendChild(d); }
-  $('galCapHelp').textContent = CAPTURE_HELP;
-  const svg = $('galCapGraph') as unknown as SVGSVGElement;
-  const draw = () => paintGraph(svg, q, Math.max(160, Math.min(520, Math.round(($('galView').clientWidth || 320) - 8))));
-  draw();
-  ($('galCapMore') as HTMLDetailsElement).ontoggle = draw;   // ★ laid out once open (its width)
-}
-let galQualPaint: () => void = () => {};
-let galQualMo: MutationObserver | null = null;
-/* ★★ V12 METEOR LRPT's MAP OUTLINE in the gallery viewer (docs/v12/LRPT-MAP-OVERLAY.md). The picture stays the saved
- *  plain PNG; the outline (its own small item, named by the picture's "geo") is an SVG over it, shown when the viewer's
- *  MAP OUTLINE switch is ON (remembered in this browser; OFF until switched — OUTLINE_DEFAULT_ON). DOWNLOAD follows the
- *  switch: ON = the server's copy with the outline burnt in (?outline=1). No key without an outline; a pass that failed
- *  its checks says why ("gw"); a picture from before this feature shows nothing extra. */
-let galOutlineSeq = 0;
-let galOutlineNow: Outline | null = null;
-let galOutlineUrl = '';
-/** ★★ b100 (Stuart 11-29, ORBCOMM's SKY PLOT in the gallery: "not sure what this is … it looks like remnants of a meteor
- *  image" — the "40°W 35°W" lines and the MAP OUTLINE: ON key were the last METEOR picture's outline): a view that is not a
- *  picture puts the outline away, and a fetch still on its way for the old picture is dropped (the seq). */
-function galOutlineHide() {
-  galOutlineSeq++; galOutlineNow = null; galOutlineUrl = '';
-  ($('galOutline') as HTMLButtonElement).hidden = true;
-  ($('galGeo') as unknown as SVGSVGElement).setAttribute('hidden', '');
-  const why = $('galOutlineWhy'); why.hidden = true; why.textContent = '';
 }
 /** ★★ b100 the CLEAN keys (live and gallery) say the one switch's state. */
 function decCleanPaintKey() {
@@ -21511,77 +20820,7 @@ function decCleanPaintKey() {
     b.setAttribute('aria-pressed', String(on)); b.classList.toggle('on', on); b.title = CLEAN_KEY_TITLE;
   }
 }
-/** ★★ b100 a WEFAX chart in the gallery: the CLEAN key, the picture and DOWNLOAD from the server's ?clean=1 copy when ON. */
-let galCleanUrl = '';
-function galCleanSetup(it: GalleryItem, url: string): string {
-  const isFax = it.k === 'wefax' && /\.png$/i.test(it.f);
-  $('galClean').hidden = !isFax;
-  galCleanUrl = isFax ? url : '';
-  if (!isFax) return url;
-  decCleanPaintKey();
-  const on = wefaxCleanOn();
-  ($('galDl') as HTMLAnchorElement).href = cleanUrl(url + (url.includes('?') ? '&' : '?') + 'download=1', on);
-  return cleanUrl(url, on);
-}
-function galCleanToggle() {
-  if (!galCleanUrl) return;
-  setWefaxCleanOn(!wefaxCleanOn()); decCleanPaintKey();
-  const on = wefaxCleanOn();
-  ($('galImg') as HTMLImageElement).src = cleanUrl(galCleanUrl, on);
-  ($('galDl') as HTMLAnchorElement).href = cleanUrl(galCleanUrl + (galCleanUrl.includes('?') ? '&' : '?') + 'download=1', on);
-}
-function galOutlineSetup(it: GalleryItem, url: string) {
-  const seq = ++galOutlineSeq;
-  const key = $('galOutline') as HTMLButtonElement, svg = $('galGeo') as unknown as SVGSVGElement, why = $('galOutlineWhy');
-  galOutlineNow = null; galOutlineUrl = url;
-  key.hidden = true; svg.setAttribute('hidden', ''); why.hidden = true; why.textContent = '';
-  const isPic = /\.png$/i.test(it.f);
-  const oi = isPic ? outlineOfItem(it) : { geo: '', why: '' };
-  if (oi.why && !oi.geo) { why.textContent = outlineWhyLine(oi.why); why.hidden = false; }
-  if (!oi.geo) return;
-  void fetch(galUrl(`/vibeserver/gallery/file/${encodeURIComponent(oi.geo)}`), { cache: 'no-store' })
-    .then((r) => (r.ok ? r.text() : null)).then((t) => {
-      if (seq !== galOutlineSeq || !t) return;
-      const o = parseOutline(t);
-      if (!o) return;
-      galOutlineNow = o;
-      key.hidden = false;
-      galOutlinePaint();
-    }).catch(() => {});
-}
-function galOutlinePaint() {
-  const key = $('galOutline') as HTMLButtonElement, svg = $('galGeo') as unknown as SVGSVGElement, img = $('galImg') as HTMLImageElement;
-  const on = outlineOn();
-  key.textContent = outlineKeyLabel(on); key.setAttribute('aria-pressed', on ? 'true' : 'false');
-  key.setAttribute('aria-label', outlineKeyA11y(on)); key.classList.toggle('on', on);
-  ($('galDl') as HTMLAnchorElement).href = outlineDownloadUrl(galOutlineUrl, on, !!galOutlineNow);
-  if (!galOutlineNow || !on) { svg.setAttribute('hidden', ''); return; }
-  const draw = () => { if (galOutlineNow) drawOutline(svg, galOutlineNow, img.clientWidth); svg.removeAttribute('hidden'); };
-  if (img.complete && img.clientWidth) draw(); else img.addEventListener('load', draw, { once: true });
-}
-function galOutlineToggle() {
-  if (!galOutlineNow) return;
-  setOutlineOn(!outlineOn());
-  galOutlinePaint();
-}
-
-/* ★★ V12 TRANSLATE in the gallery viewer (2026-10-23) — the BROWSER's own on-device Translator and LanguageDetector
- *    (Chrome/Edge 138+). Where the browser has no Translator, or cannot do this pair, the key is never drawn (AGENTS.md:
- *    no dead controls). Line by line, so the layout survives; ZCZC/NNNN, figures, positions, fade markers and garbage
- *    stay as received (src/utils/galleryTranslate.ts — the app's rule). Into the browser's language; shown in place,
- *    marked MACHINE TRANSLATION, and ORIGINAL toggles back. */
-let galTrSeq = 0;
-function galTrReset() {
-  galTrSeq++;
-  $('galTr').hidden = true; $('galTr').classList.remove('on'); $('galTr').textContent = 'TRANSLATE';
-  $('galTrNote').hidden = true; $('galTrNote').textContent = '';
-}
 const langLabel = (id: string) => { try { return new Intl.DisplayNames([navigator.language || 'en'], { type: 'language' }).of(id) || id; } catch { return id; } };
-async function galTranslateSetup(it: GalleryItem, body: string) {
-  galTrReset();
-  const seq = galTrSeq;
-  await translateSetup({ kind: it.k, title: it.title, body, btn: $('galTr') as HTMLButtonElement, textEl: $('galText'), note: $('galTrNote'), alive: () => seq === galTrSeq });
-}
 /** ★ The gallery's TRANSLATE, wherever a gallery text is shown (the viewer; the NAVTEX map's cards): its key, the text
  *  it swaps, the note under it, and whether that text is still the one shown (`alive`). */
 async function translateSetup(o: { kind: string; title: string; body: string; btn: HTMLButtonElement; textEl: HTMLElement; note: HTMLElement; alive: () => boolean }) {
@@ -21635,27 +20874,8 @@ async function translateSetup(o: { kind: string; title: string; body: string; bt
     } finally { busy = false; }
   };
 }
-/** ★★★ beta96 the gallery panel's own keys — once, whoever opens it first: the receiver's GALLERY key (initGallery, at
- *  connect) or the landing's (openGalleryViewer, before any radio). */
-let galPanelInited = false;
-function initGalleryPanel() {
-  if (galPanelInited) return;
-  galPanelInited = true;
-  $('galClose').onclick = () => { if (galStandalone) closeGalleryViewer(); else $('galleryPanel').classList.remove('open'); };
-  $('galBack').onclick = () => { galTrReset(); galleryBack(); };
-  $('galOutline').onclick = () => galOutlineToggle();
-  $('galClean').onclick = () => galCleanToggle();   // ★★ b100 WEFAX CLEAN   // ★ V12 METEOR LRPT's MAP OUTLINE switch
-  for (const b of Array.from($('galFilter').querySelectorAll('[data-kind]')) as HTMLButtonElement[]) {
-    b.onclick = () => {
-      galKind = b.dataset.kind || '';
-      for (const o of Array.from($('galFilter').querySelectorAll('[data-kind]'))) o.classList.toggle('on', o === b);
-      galPage = 1; galScroll = 0; galOpenedRow = -1;   // ★ a new filter starts at its newest page
-      void renderGallery(1);
-    };
-  }
-}
 function initGallery() {
-  $('galleryBtn').onclick = () => { togglePanel('galleryPanel'); if (isPanelOpen('galleryPanel')) { galPage = 1; void renderGallery(1); } };
+  $('galleryBtn').onclick = () => { togglePanel('galleryPanel'); if (isPanelOpen('galleryPanel')) galWith((g) => { g.galPageOne(); void g.renderGallery(1); }); };
   initGalleryPanel();
   $('decChan').onclick = () => lrptChanNext();   // ★★★ beta96 METEOR: the picture's channel (AUTO, composite, CH 1, 2, 4 …)
   $('decOutline').onclick = () => { setOutlineOn(!outlineOn()); decOutlinePaint(); };   // ★ …and the live picture's (the same choice)
