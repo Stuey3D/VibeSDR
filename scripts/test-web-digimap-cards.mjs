@@ -143,6 +143,49 @@ try {
   ok(await M.js(`!document.querySelector('.mDock[data-dock="rate"]').hidden && /\\/(min|s)/.test(document.querySelector('.mDock[data-dock="rate"]').textContent)`), 'RATE: stations a minute (a second when 1/s or more — b98), from the store\'s recent ones');
   ok(await M.js(`document.querySelector('.mDock[data-dock="tune"]').hidden && document.querySelector('.mDock[data-dock="chat"]').hidden && document.querySelector('.lSwap').hidden`), 'no TUNE, no CHAT, no waterfall (not over a radio)');
 
+  console.log('── ★★★ b100 the TIME INDICATOR on the MAP chip (read-only, under the auto-zoom glyph) ──');
+  const CHIP_SHOTS = process.env.VIBE_TIME_CHIP_SHOTS || '';   // ★ ~/Desktop for Stuart: the chip alone, in each state
+  const tchip = () => M.js(`(() => { const t = document.querySelector('.mDock[data-dock="map"] .tst'); return t && !t.hidden ? t.dataset.time : ''; })()`);
+  const chipShot = async (name) => {
+    if (!CHIP_SHOTS) return;
+    const r = JSON.parse(await M.js(`(() => { const b = document.querySelector('.mDock[data-dock="map"] .hCard').getBoundingClientRect(); return JSON.stringify({ x: Math.max(0, b.x - 10), y: Math.max(0, b.y - 10), w: b.width + 20, h: b.height + 20 }); })()`));
+    const s = await M.call('Page.captureScreenshot', { format: 'png', clip: { x: r.x, y: r.y, width: r.w, height: r.h, scale: 4 } });
+    if (s.result) { fs.writeFileSync(path.join(CHIP_SHOTS, `map-time-chip-${name}.png`), Buffer.from(s.result.data, 'base64')); console.log(`   (screenshot map-time-chip-${name}.png)`); }
+  };
+  await M.js(`MC.card('map', false); MC.card('list', false); true`); await sleep(400);
+  ok(await tchip() === '1D', `the map's default window (24 H) reads 1D on the chip (${await tchip()})`);
+  ok(await M.js(`(() => { const t = document.querySelector('.mDock[data-dock="map"] .tst'), z = document.querySelector('.mDock[data-dock="map"] .zst'); return !!t && !!z && t.parentElement === z.parentElement && t.previousElementSibling === z && t.getBoundingClientRect().top >= z.getBoundingClientRect().bottom - 1; })()`), 'it sits directly under the auto-zoom glyph, in the same chip');
+  ok(await M.js(`!document.querySelector('.mDock[data-dock="map"] .tst button, .mDock[data-dock="map"] .hCard > button:not(.mchip)') && document.querySelector('.mDock[data-dock="map"] .tst').closest('.mchip') !== null`), 'read-only: no button of its own — it is part of the MAP chip\'s one button');
+  ok(/Time window: the last 24 hours/.test(await M.js(`document.querySelector('.mDock[data-dock="map"] .mchip').getAttribute('aria-label')`)), 'the MAP chip\'s name says the window (screen readers, the tooltip)');
+  await chipShot('1d');
+  for (const [id, want] of [['1h', '1H'], ['7d', '7D'], ['30d', '30D'], ['all', 'ALL'], ['24h', '1D']]) {
+    await M.js(`document.querySelector('.trkCard2[data-card="map"] [data-rng="${id}"]').click(); true`); await sleep(350);
+    ok(await tchip() === want, `TIME ${id} pressed in MAP CONTROLS: the chip reads ${want} (${await tchip()})`);
+    if (id !== '24h') await chipShot(want.toLowerCase());
+  }
+  // ★ a map over a radio offers THIS SESSION (main.ts ON_RADIO) — the host's own call, as it makes it there
+  await M.js(`MC.ranges(WINDOWS.map((w) => ({ id: w.id, label: w.label, words: w.words })).concat([{ id: 'session', label: 'THIS SESSION', words: 'Only what was first heard since you opened this mode' }]), 'session'); true`); await sleep(350);
+  ok(await tchip() === 'session' && await M.js(`!!document.querySelector('.mDock[data-dock="map"] .tst .tsS') && !document.querySelector('.mDock[data-dock="map"] .tst .tsT')`), 'THIS SESSION: the clock over the session mark (no number)');
+  await chipShot('session');
+  ok(await M.js(`document.querySelector('.mDock[data-dock="map"] .mchip').click(); !document.querySelector('.trkCard2[data-card="map"]').hidden && !!document.querySelector('.trkCard2[data-card="map"] [data-rng="session"][aria-pressed="true"]')`), 'pressing the chip opens MAP CONTROLS, its TIME box on the same choice');
+  await shot(M, 'digimap-time-chip-open.png');
+  if (CHIP_SHOTS) { const s = await M.call('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 720, height: 520, scale: 2 } }); if (s.result) { fs.writeFileSync(path.join(CHIP_SHOTS, 'map-time-chip-card-open.png'), Buffer.from(s.result.data, 'base64')); console.log('   (screenshot map-time-chip-card-open.png)'); } }
+  await M.js(`MC.card('map', false); true`); await sleep(300);
+  await M.js(`MC.ranges([], ''); true`); await sleep(350);
+  ok(await tchip() === '' && await M.js(`document.querySelector('.mDock[data-dock="map"] .tst').hidden`), 'a map with no time window: no indicator (never a dead one)');
+  await chipShot('none');
+  // ★ the short landscape row (a phone on its side): the indicator beside the glyph in the MAP tab
+  await M.js(`MC.ranges(WINDOWS.map((w) => ({ id: w.id, label: w.label, words: w.words })), '7d'); true`);
+  await M.call('Emulation.setDeviceMetricsOverride', { width: 852, height: 393, deviceScaleFactor: 2, mobile: true }); await sleep(1200);
+  ok(await M.js(`document.querySelector('.trkView').hasAttribute('data-short')`) && await tchip() === '7D', 'short landscape: the MAP tab carries it too (7D)');
+  await chipShot('short-landscape');
+  await M.call('Emulation.setDeviceMetricsOverride', { width: 393, height: 852, deviceScaleFactor: 3, mobile: true }); await sleep(1200);
+  ok(await tchip() === '7D', 'a portrait phone: 7D');
+  await chipShot('phone-portrait');
+  if (CHIP_SHOTS) { const s = await M.call('Page.captureScreenshot', { format: 'png' }); if (s.result) { fs.writeFileSync(path.join(CHIP_SHOTS, 'map-time-chip-phone-full.png'), Buffer.from(s.result.data, 'base64')); console.log('   (screenshot map-time-chip-phone-full.png)'); } }
+  await M.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(800);
+  await M.js(`MC.ranges(WINDOWS.map((w) => ({ id: w.id, label: w.label, words: w.words })), '24h'); true`);
+
   console.log('── the LIST ──');
   await M.js(`MC.card('list', true); true`); await sleep(500);
   ok(await M.js(`document.querySelectorAll('.trkCard2[data-card="list"] .rows .trkRow[data-key]').length`) === ST.length, `a row per station (${ST.length})`);
