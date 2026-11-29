@@ -11353,14 +11353,19 @@ function asViewOpts() {
   };
 }
 /** ★★ Open the AIR & SEA map: `by` the mode (its own screen) or a key / box; on `tab`; on `key` when given. */
-/** ★★ b100 page diet: the map window's code is fetched the first time a map opens (lazy/mapChromeLazy.ts). The LAST open
- *  asked for while it is on its way is the one made when it lands — unless it was a mode's map and the mode has ended. */
+/** ★★ b100 page diet: the map window's code (lazy/mapChromeLazy.ts) and the sea areas' table (lazy/seaAreasData.ts) are
+ *  fetched the first time the AIR & SEA map opens. The LAST open asked for while they are on their way is the one made when
+ *  they land — unless it was a mode's map and the mode has ended. */
 let asOpenSeq = 0;
 type AsOpenArgs = { by?: 'mode' | 'map'; box?: LiveMode; tab?: LiveTab | null; key?: string; sort?: AircraftSort; viewer?: boolean };
 function asOpen(o: AsOpenArgs) {
   const seq = ++asOpenSeq;
-  if (mapChromeNow()) { asOpenNow(o); return; }
-  whenMapChrome(() => { if (seq === asOpenSeq && !(o.by === 'mode' && !asMode())) asOpenNow(o); });
+  if (mapChromeNow() && seaAreaDataReady()) { asOpenNow(o); return; }
+  /* ★★ the SEA AREAS' table comes with the first opening, not after it: the map's first draw decides the layer's coast
+   *  default (asRender `coastal`) and the view keeps what it was first given — drawn without the table, SEA AREAS stayed
+   *  off until another toggle (test-web-navtex-map caught it). A table that will not load opens the map without it. */
+  const sea = loadSeaAreaData().catch(() => {});
+  whenMapChrome(() => { void sea.then(() => { if (seq === asOpenSeq && !(o.by === 'mode' && !asMode())) asOpenNow(o); }); });
 }
 function asOpenNow(o: AsOpenArgs) {
   const MC = mapChromeNow()!;
