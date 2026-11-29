@@ -17,7 +17,9 @@
  *    drawer shows it (the spectrum is off at the server otherwise — main.ts mapWfShow).
  */
 
-import type { MapWfModel } from '../../../src/utils/mapWfModel';
+import { mapWfLabelLayout, type MapWfModel } from '../../../src/utils/mapWfModel';
+/** The drawer labels' font — the same string as .mwLbl in mapChrome.ts (the box is measured in it). */
+export const MW_LABEL_FONT = '600 9.5px ui-monospace, Menlo, monospace';
 export type { MapWfModel, MapWfMark } from '../../../src/utils/mapWfModel';
 /** A frame as the page's waterfall processed it (Waterfall.onProcessed). */
 export interface MapWfFrame { row: Uint8Array; spec: Float32Array; peak: Float32Array | null; centerHz: number; bwHz: number }
@@ -312,47 +314,38 @@ export class MapWf {
     this.marksSig = sig;
     const cw = this.w / this.dpr, pct = (hz: number) => ((hz - lo) / (hi - lo)) * 100;
     const inView = m.marks.filter((k) => k.hz >= lo && k.hz <= hi);
-    // ★ labels stack: sorted by x, each takes the first row (of 3) where it clears the previous label in that row
-    const rows: number[] = [-1e9, -1e9, -1e9];
+    /* ★★ b98 (Stuart 11-28, the MESH map: "FAI LoRaWAN", "MeshCor|Meshtastic" — labels over labels) the SAME layout as the
+     *  radio's spectrum labels (mapWfModel.ts mapWfLabelLayout → knownSignals.ts labelLayout): centred on the channel,
+     *  stacked on three rows, then the short form ("MC 868.163", "868.163"), else left off — never two boxes overlapping,
+     *  never one past the edge. Each text measured in the label's own font (.mwLbl), so a box is the width it is drawn. */
+    const placed = mapWfLabelLayout(inView, lo, hi, cw, (t) => mwMeasure(t) + 6);
     const html: string[] = [];
-    const labels: string[] = [];
-    for (const k of inView.slice().sort((a, b) => a.hz - b.hz)) {
-      const x = (pct(k.hz) / 100) * cw;
-      /* ★ Stuart 16:4x (Ch12 had no label at a 316 px panel): every labelled channel KEEPS a label — the full one where it
-       *  fits in one of the three rows, else its short form ("12", "DTY"), else the short form in the roomiest row */
-      let text = k.label, lw = text.length * 6.2 + 8;
-      let r = text ? rows.findIndex((end) => x - lw / 2 > end + 3) : -1;   // ★ an unlabelled channel is a faint line only
-      if (text && r < 0) {
-        text = shortLabel(k.label); lw = text.length * 6.2 + 8;
-        r = rows.findIndex((end) => x - lw / 2 > end + 3);
-        if (r < 0) r = rows.indexOf(Math.min(...rows));
-      }
-      const shown = !!text && r >= 0;
-      if (shown) rows[r] = Math.max(rows[r], x + lw / 2); else r = 0;
+    for (const k of inView) {
       const band = k.loHz != null && k.hiHz != null && k.hiHz > k.loHz
         ? `<span class="mwBand" style="left:${pct(k.loHz).toFixed(2)}%;width:${(pct(k.hiHz) - pct(k.loHz)).toFixed(2)}%"></span>` : '';
-      html.push(`${band}<span class="mwLine${k.active ? ' on' : ''}" style="left:${pct(k.hz).toFixed(2)}%"></span>`
-        + (shown ? `<span class="mwLbl${k.active ? ' on' : ''}" style="left:${pct(k.hz).toFixed(2)}%;top:${2 + r * 13}px" title="${esc(k.label)}">${esc(text)}</span>` : ''));
-      if (shown) labels.push(text);
+      html.push(`${band}<span class="mwLine${k.active ? ' on' : ''}" style="left:${pct(k.hz).toFixed(2)}%"></span>`);
     }
+    for (const p of placed)
+      html.push(`<span class="mwLbl${p.mark.active ? ' on' : ''}" style="left:${p.lx.toFixed(1)}px;width:${p.w.toFixed(1)}px;top:${2 + p.row * 13}px" title="${esc(p.mark.label)}">${esc(p.text)}</span>`);
     this.marksEl.style.setProperty('--mw-spec', `${(this.specH() || 14) / this.dpr}px`);   // ★ the ticks span the trace only, never the history (no trace: a short tick)
     this.marksEl.innerHTML = html.join('');
-    /* ★ Stuart 16:11: an edge label is shifted INWARD to stay whole (the page's signal labels do the same); its line stays
-     *  at the true frequency. Measured once per rebuild of the markers — they change only with the span or the channels. */
-    let inside = true;
-    for (const el of Array.from(this.marksEl.querySelectorAll('.mwLbl')) as HTMLElement[]) {
-      const lw = el.offsetWidth, x = (parseFloat(el.style.left) / 100) * cw;
-      const left = Math.max(2, Math.min(cw - lw - 2, x - lw / 2));
-      el.style.left = `${left.toFixed(1)}px`; el.style.transform = 'none';
-      if (left < 0 || left + lw > cw) inside = false;
-    }
-    this.stats.inside = inside;
-    this.stats.marks = inView.length; this.stats.labels = labels;
+    this.stats.inside = placed.every((p) => p.lx >= 0 && p.lx + p.w <= cw);
+    this.stats.marks = inView.length; this.stats.labels = placed.map((p) => p.text);
   }
 }
 
-/** A label's short form when crowded: "Ch12 136.975" → "12", "DTY 116.40" → "DTY". */
-function shortLabel(l: string): string { const t = l.split(' ')[0] || l; return /^Ch\d+$/.test(t) ? t.slice(2) : t; }
+/** A label's text width (CSS px) in .mwLbl's font (mapChrome.ts: 600 9.5px ui-monospace) — measured once per text. */
+let mwCtx: CanvasRenderingContext2D | null = null;
+const mwWidths = new Map<string, number>();
+function mwMeasure(t: string): number {
+  let w = mwWidths.get(t);
+  if (w !== undefined) return w;
+  if (!mwCtx) { mwCtx = document.createElement('canvas').getContext('2d'); if (mwCtx) mwCtx.font = MW_LABEL_FONT; }
+  w = mwCtx ? Math.ceil(mwCtx.measureText(t).width) : Math.ceil(t.length * 6.2);
+  if (mwWidths.size > 400) mwWidths.clear();
+  mwWidths.set(t, w);
+  return w;
+}
 
 function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));

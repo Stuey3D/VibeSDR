@@ -585,7 +585,7 @@ body.trkMapUp > :not(.trkView) *,body.trkMapUp > :not(.trkView){animation-play-s
 .mapWf .mwLine{position:absolute;top:0;height:var(--mw-spec,30%);width:1px;margin-left:-.5px;background:rgba(255,211,77,.22)}
 .mapWf .mwLine.on{background:rgba(255,160,40,.4)}   /* ★ Stuart 16:25: faint — a burst on its channel stays readable */
 .mapWf .mwBand{position:absolute;top:0;height:var(--mw-spec,30%);background:rgba(255,160,40,.13)}
-.mapWf .mwLbl{position:absolute;transform:translateX(-50%);padding:0 3px;border-radius:3px;background:rgba(0,0,0,.62);color:#cfd9e3;font:600 9.5px/12px ui-monospace,Menlo,monospace;white-space:nowrap}
+.mapWf .mwLbl{position:absolute;box-sizing:border-box;padding:0 3px;border-radius:3px;background:rgba(0,0,0,.62);color:#cfd9e3;font:600 9.5px/12px ui-monospace,Menlo,monospace;white-space:nowrap;text-align:center;overflow:hidden}   /* ★★ b98 left + width from mapWfLabelLayout (MW_LABEL_FONT measures it) */
 .mapWf .mwLbl.on{color:#ffb347}
 .mChipsBL .mDock[data-dock="list"] .mchip .ic{display:inline-flex!important;flex-direction:row!important;align-items:center;gap:6px}
 .trkView.listOverAttrib .maplibregl-ctrl-attrib,.trkView.listOverAttrib .leaflet-control-attribution{visibility:hidden}

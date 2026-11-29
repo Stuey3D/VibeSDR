@@ -64,7 +64,7 @@ export interface KnownSignal {
   dialHz: number; mode: string;
   /** Higher wins a collision (PRIO_*). */
   prio: number;
-  src: 'table' | 'eibi' | 'personal' | 'server' | 'learnt' | 'dab' | 'dx' | 'tag' | 'sat' | 'skim';   // 'skim' = beta92 a band skimmer CW / RTTY signal (services/bandSkim.ts)   // 'sat' = a satellite in range (beta91 satLabelSignals)   // 'dab' = a Band III block (dabBlockView.ts); 'tag' = the server identified its shape (sigTagSignals)
+  src: 'table' | 'eibi' | 'personal' | 'server' | 'learnt' | 'dab' | 'dx' | 'tag' | 'sat' | 'skim' | 'ism';   // 'ism' = b98 an ISM decoder channel (ismChannels.ts)   // 'skim' = beta92 a band skimmer CW / RTTY signal (services/bandSkim.ts)   // 'sat' = a satellite in range (beta91 satLabelSignals)   // 'dab' = a Band III block (dabBlockView.ts); 'tag' = the server identified its shape (sigTagSignals)
   /** The decoder's settings for this signal, where they are published (curated entries only). */
   preset?: KnownPreset;
   /** ★★ V12 a DX CATCH from the server's DX Log (dxDialSignals) — drawn ITALIC in DX_LABEL_COLOUR. On a wide DAB view a
@@ -79,6 +79,13 @@ export interface KnownSignal {
   sat?: { names: string[]; tx: string; el: number; labelOnly: boolean; guess?: boolean };
   /** ★★ beta92 a BAND SKIMMER signal (services/bandSkim.ts bandSkimLabels): its mode and the callsign read ("" = not yet). */
   skim?: { mode: 'CW' | 'RTTY'; call: string };
+  /** ★★ b98 AN ISM DECODER CHANNEL (utils/ismChannels.ts ismChannelSignals — Stuart 11-28: "the ism band could do with the
+   *  frequency labels that the mini waterfall gets"): its network, its width, and whether a packet was decoded on it in
+   *  the last ISM_HEARD_S (drawn brighter). Display only — never a tap target (ISM holds the whole radio). */
+  ism?: { net: string; bw: number; heard: boolean };
+  /** ★★ b98 SHORTER FORMS of the label, longest first ("MC 868.163", "868.163") — labelLayout tries them, in order, once
+   *  every row is used up, INSTEAD of cutting the name with "…"; one that fits nowhere even so is dropped. */
+  alts?: readonly string[];
 }
 /** What a DX label carries beyond its text: when it was last heard (unix s), its name, and its DAB block (DAB only). */
 export interface DxDialMark {
@@ -108,6 +115,9 @@ export const LABEL_ROWS = 2;
 /** ★★ The most rows the signal labels may STACK on (Stuart, 2026-11-16: closely spaced signals "must still stack, never
  *  overlap or drop a label") — as few as the labels in view need; a name is shortened ("…") only once these are used up. */
 export const LABEL_ROWS_MAX = 4;
+/** ★★ b98 ISM decoder channels are counted apart from LABEL_MAX, against their own cap: a 868 MHz plan runs ~19 channels
+ *  and every one is the decoder's (they replace nothing — on that band nothing else is labelled). */
+export const ISM_LABEL_MAX = 32;
 /** The fewest characters a shortened label keeps (before its "…"). */
 export const LABEL_MIN_CHARS = 3;
 /** Clear space between two labels on one row (px, caller's units). */
@@ -676,7 +686,16 @@ export function withSatLabels(list: readonly KnownSignal[], sats: readonly Known
 }
 /** ★ A label's colour, line and text alike: a DX catch's lemon, a satellite's sky blue, else the labels' lilac. */
 export function knownLabelColour(s: KnownSignal | null | undefined): string {
+  if (s && s.ism) return s.ism.heard ? ISM_LABEL_COLOUR : ISM_QUIET_COLOUR;   // ★★ b98 brighter where a packet was heard
   return s && s.dx ? DX_LABEL_COLOUR : s && s.src === 'sat' ? (s.sat?.guess ? SAT_GUESS_COLOUR : SAT_LABEL_COLOUR) : s && s.skim ? SKIM_LABEL_COLOUR[s.skim.mode] : KNOWN_LABEL_COLOUR;
+}
+/** ★★ b98 an ISM channel's colour: the labels' own lilac family — full where a packet was decoded on it recently, dimmed
+ *  where none was (the same dark box, so the dim text still reads on every palette). */
+export const ISM_LABEL_COLOUR = '#e6d0ff';
+export const ISM_QUIET_COLOUR = 'rgba(217,184,255,0.55)';
+/** True for an ISM decoder channel's label. */
+export function isIsmLabel(s: KnownSignal | null | undefined): boolean {
+  return !!s && s.src === 'ism';
 }
 /** ★★ beta92 a band skimmer mark's colour: its mode's (digiModes.ts — teal CW, olive RTTY; kept equal by test_band_skim). */
 export const SKIM_LABEL_COLOUR: Readonly<Record<'CW' | 'RTTY', string>> = { CW: '#44AA99', RTTY: '#999933' };
@@ -740,7 +759,42 @@ export function labelLayout(list: readonly KnownSignal[], lo: number, span: numb
                             measure: (label: string) => number, dialHz: number,
                             blocked: readonly BlockedBox[] = [], pad = 3, rows = LABEL_ROWS_MAX, gap = LABEL_GAP,
                             max = LABEL_MAX): PlacedLabel[] {
-  void pad;
+  let best = labelLayoutPass(list, lo, span, width, measure, dialHz, blocked, rows, gap, max);
+  /* ★★ b98 A CROWD SHORTENS ITS NEIGHBOURS, NOT ONLY ITS LAST LABEL (Stuart 11-28, the ISM channels: "stack into rows,
+   *  then abbreviate … then frequency-only or hide"). One greedy pass gives the first-placed labels their full names and
+   *  leaves a late one nowhere to go; so where a label carrying `alts` was left off, every label carrying them NEAR it
+   *  (within about one label's width) steps down to its next form ("MeshCore 868.163" → "MC 868.163" → "868.163") and the
+   *  layout is made again — kept only when it shows MORE labels. Far-apart channels keep their full names; nothing is
+   *  done for a list without `alts` (every other label: exactly as before). */
+  if (!list.some((s) => s.alts && s.alts.length)) return best;
+  const orig = new Map<KnownSignal, KnownSignal>();
+  let cur: readonly KnownSignal[] = list;
+  for (let level = 0; level < 3; level++) {
+    const shown = new Set(best.map((p) => orig.get(p.sig) ?? p.sig));
+    const left = cur.filter((s) => s.hz >= lo && s.hz <= lo + span && !shown.has(orig.get(s) ?? s));
+    if (!left.length) break;
+    const reach = (Math.max(...left.map((s) => measure(s.label))) * 1.5) / width * span;
+    let moved = false;
+    cur = cur.map((s) => {
+      if (!s.alts || !s.alts.length || !left.some((d) => Math.abs(d.hz - s.hz) <= reach)) return s;
+      const o = orig.get(s) ?? s;
+      const n: KnownSignal = { ...s, label: s.alts[0], alts: s.alts.slice(1) };
+      orig.set(n, o); moved = true;
+      return n;
+    });
+    if (!moved) break;
+    const next = labelLayoutPass(cur, lo, span, width, measure, dialHz, blocked, rows, gap, max);
+    if (next.length > best.length) best = next;
+  }
+  // the original signal back on each box (taps, the tuned pick and the callers' caches know it), its text in `lines`
+  return best.map((p) => {
+    const o = orig.get(p.sig);
+    return o ? { ...p, sig: o, lines: p.lines ?? [p.sig.label] } : p;
+  });
+}
+function labelLayoutPass(list: readonly KnownSignal[], lo: number, span: number, width: number,
+                         measure: (label: string) => number, dialHz: number,
+                         blocked: readonly BlockedBox[], rows: number, gap: number, max: number): PlacedLabel[] {
   const out: PlacedLabel[] = [];
   if (!(span > 0 && width > 0)) return out;
   const vis = signalsInView(list, lo, lo + span);
@@ -778,10 +832,20 @@ export function labelLayout(list: readonly KnownSignal[], lo: number, span: numb
     }
     return false;
   };
+  let nOther = 0, nIsm = 0;
   for (const sig of vis) {
-    if (out.length >= max) break;
+    // ★★ b98 an ISM channel counts against its own cap (ISM_LABEL_MAX), everything else against `max`
+    if (sig.ism ? nIsm >= ISM_LABEL_MAX : nOther >= max) continue;
     const x = (sig.hz - lo) / span * width;
-    if (tryRows(sig, x, sig.label, measure(sig.label))) continue;
+    const n0 = out.length;
+    placeOne(sig, x);
+    if (out.length > n0) { if (sig.ism) nIsm++; else nOther++; }
+  }
+  return out;
+  function placeOne(sig: KnownSignal, x: number) {
+    if (tryRows(sig, x, sig.label, measure(sig.label))) return;
+    // ★★ b98 the label's own shorter forms first ("MC 868.163", then "868.163"): those that carry them never get "…"
+    if (sig.alts) { for (const t of sig.alts) if (t && tryRows(sig, x, t, measure(t))) return; return; }
     // every row used up: shorten with "…", longest first
     const cps = Array.from(sig.label.replace(/…$/, ''));
     for (let n = cps.length - 1; n >= LABEL_MIN_CHARS; n--) {
@@ -789,7 +853,6 @@ export function labelLayout(list: readonly KnownSignal[], lo: number, span: numb
       if (tryRows(sig, x, t, measure(t))) break;
     }
   }
-  return out;
 }
 
 /** ★★ A label's box: CENTRED on its marker `x`, moved inward only as far as it must to stay within 0..width (a box wider
@@ -876,6 +939,7 @@ export function knownLabelHit(placed: readonly PlacedLabel[] | null | undefined,
   if (!placed || !placed.length || !Number.isFinite(x) || !Number.isFinite(y)) return null;
   let best: PlacedLabel | null = null, bestD = Infinity;
   for (const p of placed) {
+    if (p.sig.ism) continue;   // ★★ b98 an ISM channel is display only: a tap there is the waterfall's as ever
     // ★ a taller box (span > 1) runs from its top row's top down to its lowest row's box bottom
     const t = rowTop(p.row + Math.max(1, p.span ?? 1) - 1), h = rowTop(p.row) - t + boxH, cy = t + h / 2;
     const halfP = Math.max(h, minH) / 2;

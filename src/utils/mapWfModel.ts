@@ -21,6 +21,8 @@ export interface MapWfMark {
   /** the passband, shaded (single-channel modes) */
   loHz?: number;
   hiHz?: number;
+  /** ★★ b98 shorter forms for a crowded drawer, longest first ("MC 868.163", "868.163"); absent = mapWfShortLabel's */
+  alts?: readonly string[];
 }
 export interface MapWfModel {
   lo: number;
@@ -35,6 +37,9 @@ export interface MapWfModel {
 }
 /** A station's last ident reading, so only a NEW reading is stamped. Kept by the caller, fresh each time the view opens. */
 export type WfSeen = Map<string, string>;
+
+import { ismChannels, ismChannelAlts, type IsmChannelSource } from './ismChannels';
+import { labelLayout, type KnownSignal } from './knownSignals';
 
 const mhz3 = (hz: number) => (hz / 1e6).toFixed(3);
 
@@ -106,13 +111,14 @@ export function wfModelChannels(band: { id: string; name: string; chans?: number
  *  bins of a 2.4 MHz capture): ISM / LoRa fits the DECODER's channels — the report's `lora.chs` (each running channel's centre,
  *  width and network; beta97 hotfix server) with one labelled marker each; an older server (no list): the capture it
  *  decodes (centre ± rate / 2), never the dial's passband. */
-const NET_NAME: Record<string, string> = { meshcore: 'MeshCore', meshtastic: 'Meshtastic', lorawan: 'LoRaWAN', loraaprs: 'LoRa APRS', fanet: 'FANET', meshcom: 'MeshCom' };
-export function wfModelIsm(r: { band?: string; bandName?: string; centre: number; rate?: number; lora?: { chs?: Array<{ hz: number; bw?: number; net?: string }> } }): MapWfModel | null {
-  const chs = (r.lora?.chs ?? []).filter((c) => c && c.hz > 0).sort((a, b) => a.hz - b.hz);
+/* ★★ b98 the channels, their names and "heard" come from ismChannels.ts — the SAME list the radio's own spectrum labels
+ *  while ISM runs (one source of truth). A channel a packet was decoded on in the last minute is the bright ("active") one. */
+export function wfModelIsm(r: IsmChannelSource & { band?: string; bandName?: string; centre: number; rate?: number }): MapWfModel | null {
+  const chs = ismChannels(r);
   if (chs.length) {
-    const lo0 = Math.min(...chs.map((c) => c.hz - (c.bw ?? 125e3) / 2)), hi0 = Math.max(...chs.map((c) => c.hz + (c.bw ?? 125e3) / 2));
+    const lo0 = Math.min(...chs.map((c) => c.hz - c.bw / 2)), hi0 = Math.max(...chs.map((c) => c.hz + c.bw / 2));
     const pad = Math.max(25e3, (hi0 - lo0) * 0.08);
-    const marks = chs.map((c) => ({ hz: c.hz, label: `${NET_NAME[c.net ?? ''] ?? 'LoRa'} ${mhz3(c.hz)}`, active: true, loHz: c.hz - (c.bw ?? 125e3) / 2, hiHz: c.hz + (c.bw ?? 125e3) / 2 }));
+    const marks = chs.map((c) => ({ hz: c.hz, label: c.label, alts: ismChannelAlts(c), active: c.heard, loHz: c.hz - c.bw / 2, hiHz: c.hz + c.bw / 2 }));
     return { lo: lo0 - pad, hi: hi0 + pad, marks, key: `ism${r.band ?? ''}${chs.length}`, stamps: [],
              info: `${r.bandName ?? 'ISM'} · ${chs.length} LoRa channel${chs.length === 1 ? '' : 's'} · ${mhz3(lo0)}–${mhz3(hi0)} MHz` };
   }
@@ -120,6 +126,38 @@ export function wfModelIsm(r: { band?: string; bandName?: string; centre: number
   const half = r.rate / 2;
   return { lo: r.centre - half, hi: r.centre + half, marks: [], key: `ism${r.band ?? ''}`, stamps: [],
            info: `${r.bandName ?? 'ISM'} · ${mhz3(r.centre - half)}–${mhz3(r.centre + half)} MHz (the capture)` };
+}
+
+/** A label's short form when crowded: "Ch12 136.975" → "12", "DTY 116.40" → "DTY". */
+export function mapWfShortLabel(l: string): string { const t = l.split(' ')[0] || l; return /^Ch\d+$/.test(t) ? t.slice(2) : t; }
+
+/** ★★ b98 THE DRAWER'S LABELS, LAID OUT (Stuart 11-28, the MESH map: "FAI LoRaWAN", "MeshCor|Meshtastic", "Me Mesh
+ *  MeshCore" — labels over labels). The SAME rule as the radio's spectrum labels (knownSignals.ts labelLayout): each box
+ *  centred on its channel (moved inward at an edge, still over its own channel), stacked onto the first of `rows` rows
+ *  where it overlaps nothing and crosses no other label's line; only then its shorter forms (`alts`, else
+ *  mapWfShortLabel's); a label with no room even so is left off — its line stays. Never two boxes overlapping, never one
+ *  past the panel's edge. Row 0 is the TOP row (the drawer's lines run DOWN to the waterfall — labelLayout's line rule
+ *  read the other way up holds the same). `measure(text)` = the box's width in the caller's px; the bright ("active")
+ *  channels are placed first, then the nearer the middle. */
+export interface MapWfPlaced { mark: MapWfMark; x: number; lx: number; w: number; row: number; text: string }
+export const MWF_LABEL_ROWS = 3;
+export function mapWfLabelLayout(marks: readonly MapWfMark[], lo: number, hi: number, width: number,
+                                 measure: (text: string) => number, rows = MWF_LABEL_ROWS, gap = 4): MapWfPlaced[] {
+  if (!(hi > lo) || !(width > 0)) return [];
+  const by = new Map<KnownSignal, MapWfMark>();
+  const sigs: KnownSignal[] = [];
+  for (const m of marks) {
+    if (!m.label || m.hz < lo || m.hz > hi) continue;
+    const short = mapWfShortLabel(m.label);
+    const alts = m.alts ?? (short && short !== m.label ? [short] : []);
+    const s: KnownSignal = { hz: m.hz, label: m.label, alts, dec: '', dialHz: m.hz, mode: '', prio: m.active ? 1 : 0, src: 'table' };
+    by.set(s, m); sigs.push(s);
+  }
+  if (!sigs.length) return [];
+  sigs.sort((a, b) => a.hz - b.hz);
+  return labelLayout(sigs, lo, hi - lo, width, measure, (lo + hi) / 2, [], 0, rows, gap, sigs.length)
+    .map((p) => ({ mark: by.get(p.sig)!, x: p.x, lx: p.lx, w: p.w, row: p.row, text: p.lines ? p.lines[0] : p.sig.label }))
+    .sort((a, b) => a.x - b.x);
 }
 
 export const WF_SPAN_MIN = 12e3, WF_SPAN_MAX = 1.2e6, WF_SPAN_X = 5;
