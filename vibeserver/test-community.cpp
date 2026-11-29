@@ -273,6 +273,30 @@ int main() {
         (void)a2;
     }
 
+    std::printf("== 7e. beta98 over the 640 KB cap: TRIM the largest first, drop whole only by priority, never silently\n");
+    {
+        auto rowsOf = [](int n, size_t pad, const char* tag) { std::string o = "["; for (int i = 0; i < n; ++i) o += (i ? "," : "") + std::string("[\"") + tag + std::to_string(i) + "\",\"" + std::string(pad, 'x') + "\",[1,2]]"; return o + "]"; };
+        CHECK(topRows("[[1,\"a,]\",[2]],[3],4,\"x\"]").size() == 4 && topRows("{\"a\":[1]}").empty() && topRows("[]").empty(), "topRows: elements, strings and nesting respected");
+        // three sections: a big mesh (1000 × ~120 B), ships (500 × ~110 B), a small NDB — capped at 100 KB
+        std::vector<std::string> layers;
+        const Section m { "m", rowsOf(1000, 100, "k"), { "mesh" }, 1200 }, s { "s", rowsOf(500, 90, "s"), { "ais" } }, b { "b", rowsOf(10, 20, "b"), { "ndb" } };
+        const std::string j = assemble(now, { m, s, b }, 100 * 1024, &layers);
+        CHECK(j.size() <= 100 * 1024 && utf8Valid(j), "within the cap (%zu)", j.size());
+        CHECK(j.find("\"dropped\"") == std::string::npos && layers.size() == 3, "nothing dropped: every section still there (%s)", j.substr(j.size() - 80).c_str());
+        const size_t pm = j.find("\"m\":["), ps = j.find("\"s\":["), pb = j.find("\"b\":[");
+        CHECK(pm != std::string::npos && ps != std::string::npos && pb != std::string::npos, "m, s and b all present");
+        CHECK(count(j, "\"b") >= 10, "the small section untouched");
+        CHECK(j.find("\"k0\"") != std::string::npos && j.find("\"k999\"") == std::string::npos, "the big one trimmed from its END (its first rows — the kept order — stay)");
+        CHECK(j.find(",\"tot\":{\"m\":1200,\"s\":500}") != std::string::npos, "tot: the mesh's real 1200, the ships' 500 (trimmed: its count added)");
+        // a section that cannot be trimmed (an object) and too big: dropped by priority (nm before a), named
+        const Section nm { "nm", "{\"areas\":[" + std::string(80000, ' ') + "]}", { "navtex" } }, a { "a", rowsOf(30, 50, "a"), { "adsb" } };
+        const std::string j2 = assemble(now, { a, nm }, 60 * 1024, &layers);
+        CHECK(j2.find("\"dropped\":[\"nm\"]") != std::string::npos && j2.find("\"a\":[") != std::string::npos && j2.size() <= 60 * 1024, "the forecasts (an object) go, named; the aircraft stay");
+        // trimming floor: kTrimKeepRows, then whole sections by rank
+        const std::string j3 = assemble(now, { Section{ "p", rowsOf(100, 400, "p"), { "aprs" } }, Section{ "a", rowsOf(100, 400, "a"), { "adsb" } } }, 12 * 1024, &layers);
+        CHECK(j3.size() <= 12 * 1024 && j3.find("\"dropped\":[\"p\"]") != std::string::npos && j3.find("\"a\":[") != std::string::npos, "both at their floor and still over: APRS goes before the aircraft (%zu)", j3.size());
+    }
+
     std::printf("== 7c. beta98 UTF-8: every cut on a code point, every answer valid\n");
     {
         const std::string dotc = "\xc2\xb7";

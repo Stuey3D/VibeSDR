@@ -144,32 +144,100 @@ inline std::string jsonEsc(const std::string& s0) {
     return o;
 }
 
-/** ★★ The answer: {"v":1,"on":true,"now":N,"layers":[…],<sections…>,"dropped":[…]}. Sections are taken in the order given;
- *  one that would push the answer past `maxBytes` is left out and named in "dropped" (its layers with it). An empty
- *  section json is skipped silently. `layersOut` receives the layers actually present, in layerOrder(). */
+/** ★★ beta98 The offsets of a JSON ARRAY's top-level elements ("[[…],[…]]" → each "[…]"), strings respected; empty when
+ *  `json` is not an array (an object section — NAVTEX's — is never cut into). Bounded by the input. */
+inline std::vector<std::pair<size_t, size_t>> topRows(const std::string& json) {
+    std::vector<std::pair<size_t, size_t>> out;
+    if (json.size() < 2 || json[0] != '[') return out;
+    int depth = 0; bool str = false; size_t start = std::string::npos;
+    for (size_t i = 0; i < json.size(); ++i) {
+        const char c = json[i];
+        if (str) { if (c == '\\') ++i; else if (c == '"') str = false; continue; }
+        if (c == '"') { str = true; if (depth == 1 && start == std::string::npos) start = i; continue; }
+        if (c == '[' || c == '{') { if (++depth == 2 && start == std::string::npos) start = i; continue; }
+        if (c == ']' || c == '}') {
+            if (--depth == 1 && start != std::string::npos) { out.push_back({ start, i + 1 }); start = std::string::npos; }
+            else if (depth == 0) { if (start != std::string::npos) out.push_back({ start, i }); break; }
+            continue;
+        }
+        if (c == ',' && depth == 1) { if (start != std::string::npos) out.push_back({ start, i }); start = std::string::npos; continue; }
+        if (depth == 1 && start == std::string::npos && c != ' ') start = i;
+    }
+    return out;
+}
+/** ★★ beta98 When a whole section must go after all (an object that cannot be trimmed, or nothing left to trim): the LEAST
+ *  important first — the slow, reference-like layers before the live ones a viewer watches (stated, never key order). */
+inline int dropRank(const std::string& k) {
+    static const char* order[] = { "nm", "ns", "o", "b", "z", "nw", "nx", "p", "d", "mt", "m", "s", "a" };   // first = dropped first
+    for (int i = 0; i < (int)(sizeof order / sizeof order[0]); ++i) if (k == order[i]) return i;
+    return -1;   // ★ an unknown key: dropped before any named one
+}
+static constexpr size_t kTrimKeepRows = 20;   ///< ★ a trimmed section keeps at least this many rows (it never vanishes by trimming)
+
+/** ★★ The answer: {"v":2,"on":true,"now":N,"layers":[…],<sections…>,"tot":{…},"dropped":[…]}. Sections are taken in the
+ *  order given. ★★ beta98 OVER THE CAP, NOTHING VANISHES SILENTLY: rows are TRIMMED from the end of the LARGEST array
+ *  section first (its rows are already in keep order — newest / fixed stations first), repeatedly, never below
+ *  kTrimKeepRows, and the section's "tot" says how many it had ("300 of 412"); only if that is not enough does a whole
+ *  section go — by dropRank (least important first), named in "dropped" (its layers with it). An empty section json is
+ *  skipped silently. `layersOut` receives the layers actually present, in layerOrder(). */
 inline std::string assemble(int64_t now, const std::vector<Section>& in, size_t maxBytes = kMaxBytes,
                             std::vector<std::string>* layersOut = nullptr) {
-    std::string body, dropped, tot;
-    std::vector<std::string> have;
-    size_t budget = maxBytes > 512 ? maxBytes - 512 : 0;   // ★ the envelope's own few hundred bytes
+    struct S { std::string key, json; std::vector<std::string> layers; long long total; std::vector<std::pair<size_t, size_t>> rows; size_t keep; bool gone = false; };
+    std::vector<S> v;
     for (const Section& s : in) {
         if (s.json.empty() || s.key.empty()) continue;
         // ★★ beta98 every section leaves as valid UTF-8, whoever built it (a torn byte from an older index line is left out)
-        const std::string json = utf8Valid(s.json) ? s.json : utf8Scrub(s.json);
-        const std::string t1 = s.total >= 0 ? (tot.empty() ? "" : ",") + std::string("\"") + jsonEsc(s.key) + "\":" + std::to_string(s.total) : std::string();
-        const size_t cost = s.key.size() + json.size() + 4 + t1.size();
-        if (cost > budget) { if (!dropped.empty()) dropped += ','; dropped += "\"" + jsonEsc(s.key) + "\""; continue; }
-        budget -= cost;
-        body += ",\"" + jsonEsc(s.key) + "\":" + json;
-        tot += t1;
-        for (const auto& l : s.layers) if (std::find(have.begin(), have.end(), l) == have.end()) have.push_back(l);
+        S x{ s.key, utf8Valid(s.json) ? s.json : utf8Scrub(s.json), s.layers, s.total, {}, 0 };
+        x.rows = topRows(x.json); x.keep = x.rows.size();
+        v.push_back(std::move(x));
+    }
+    const size_t budget = maxBytes > 512 ? maxBytes - 512 : 0;   // ★ the envelope's own few hundred bytes
+    auto jsonLen = [](const S& x) { return x.keep == x.rows.size() ? x.json.size() : (x.keep ? x.rows[x.keep - 1].second + 1 : 2); };
+    auto cost = [&](const S& x) { return x.gone ? size_t(0) : x.key.size() * 2 + jsonLen(x) + 32; };   // ★ + its "tot" entry
+    auto sum = [&] { size_t t = 0; for (const auto& x : v) t += cost(x); return t; };
+    // 1. trim the largest trimmable section, a slice at a time, until it fits (bounded: each pass removes rows)
+    for (int guard = 0; guard < 4096 && sum() > budget; ++guard) {
+        S* big = nullptr;
+        for (auto& x : v) if (!x.gone && x.keep > kTrimKeepRows && (!big || jsonLen(x) > jsonLen(*big))) big = &x;
+        if (!big) break;
+        const size_t over = sum() - budget;
+        size_t k = big->keep;
+        // remove rows from the end until `over` is covered, but at most down to the next-largest section's size (fairness)
+        size_t next = 0; for (const auto& x : v) if (&x != big && !x.gone) next = std::max(next, jsonLen(x));
+        const size_t start = jsonLen(*big);
+        while (k > kTrimKeepRows) {
+            --k;
+            const size_t now2 = k ? big->rows[k - 1].second + 1 : 2;
+            if (start - now2 >= over || now2 <= next) break;
+        }
+        if (big->total < 0) big->total = (long long)big->rows.size();   // ★ "of" needs the count it had
+        big->keep = k;
+    }
+    // 2. still over: whole sections go, least important first (named)
+    std::string dropped;
+    while (sum() > budget) {
+        S* worst = nullptr;
+        for (auto& x : v) if (!x.gone && (!worst || dropRank(x.key) < dropRank(worst->key) || (dropRank(x.key) == dropRank(worst->key) && cost(x) > cost(*worst)))) worst = &x;   // ★ a tie: the larger
+        if (!worst) break;
+        worst->gone = true;
+        if (!dropped.empty()) dropped += ',';
+        dropped += "\"" + jsonEsc(worst->key) + "\"";
+    }
+    std::string body, tot;
+    std::vector<std::string> have;
+    for (const auto& x : v) {
+        if (x.gone) continue;
+        const std::string json = x.keep == x.rows.size() ? x.json : x.json.substr(0, x.keep ? x.rows[x.keep - 1].second : 1) + "]";
+        body += ",\"" + jsonEsc(x.key) + "\":" + json;
+        if (x.total >= 0) tot += (tot.empty() ? "" : ",") + std::string("\"") + jsonEsc(x.key) + "\":" + std::to_string(x.total);
+        for (const auto& l : x.layers) if (std::find(have.begin(), have.end(), l) == have.end()) have.push_back(l);
     }
     std::vector<std::string> ordered;
     for (const auto& l : layerOrder()) if (std::find(have.begin(), have.end(), l) != have.end()) ordered.push_back(l);
     std::string o = "{\"v\":2,\"on\":true,\"now\":" + std::to_string((long long)now) + ",\"layers\":[";
     for (size_t i = 0; i < ordered.size(); i++) o += (i ? ",\"" : "\"") + ordered[i] + "\"";
     o += "]" + body;
-    if (!tot.empty()) o += ",\"tot\":{" + tot + "}";   // ★★ beta98 each capped section's real row count
+    if (!tot.empty()) o += ",\"tot\":{" + tot + "}";   // ★★ beta98 each capped (or trimmed) section's real row count
     if (!dropped.empty()) o += ",\"dropped\":[" + dropped + "]";
     o += "}";
     if (layersOut) *layersOut = ordered;
