@@ -105,6 +105,14 @@ struct Fix {
     int prec = 0;
 };
 
+/** ★★★ beta98-2 one node as the gallery's day card keeps it (vibe_ism_gallery.h NodeRow), its times already on the
+ *  table's clock — what MeshTable::seed puts back after a restart. The position is the PUBLISHED one. */
+struct SeedRow {
+    std::string net, type, name, node, relays;
+    double lat = NAN, lon = NAN, freqHz = 0, first = 0, last = 0;
+    int hops = -1, prec = 0; float snr = 0; uint64_t count = 0;
+};
+
 class MeshTable {
 public:
     static constexpr size_t kMaxRows = 400, kMaxMsgs = 60;
@@ -125,6 +133,10 @@ public:
         Row& r = rows_[key];
         const bool fresh = r.count == 0;
         if (fresh) { r.id = ++nextId_; r.first = t; r.proto = m.proto; r.node = m.node; }
+        /* ★★★ beta98-2 a row SEEDED from the day card (seed) is new to this run's gallery writer: its first packet here is
+         *  news for the day's summary (a node heard yesterday, first heard today, is today's news) — `first` and the id stay */
+        const bool newHere = fresh || r.seeded;
+        r.seeded = false;
         ++r.count;
         r.last = t; r.freq = m.freqHz; r.snr = m.snrDb; r.level = m.levelDb; r.sf = m.sf; r.bw = m.bw; r.cr = m.cr; r.sync = m.sync;
         if (!m.longName.empty()) r.longName = m.longName;
@@ -218,7 +230,7 @@ public:
         }
         if (m.what == "position" || m.what == "advert" || m.what == "nodeinfo") news = news || fresh;
         r.line = lineOf(r);
-        if (fresh && ev && m.text.empty()) ev->push_back({m.proto, nameOf(r), r.line, m.freqHz});
+        if (newHere && ev && m.text.empty()) ev->push_back({m.proto, nameOf(r), r.line, m.freqHz});
         // ★ every packet from a mesh node whose position we hold: the gallery's map card counts it (times heard, last heard)
         if (fixes && r.lat == r.lat && (r.proto == "meshtastic" || r.proto == "meshcore")) {
             const PubPos p = publishedPos(r.proto, r.role, r.lat, r.lon);
@@ -247,6 +259,41 @@ public:
         }
     }
     void clear() { rows_.clear(); msgs_.clear(); frames_.clear(); texts_ = 0; }
+    /** ★★★ beta98-2 (Stuart 11-29: "there were 358 nodes picked up over the last 2 days all gone"): put back the nodes the
+     *  gallery's day cards remember — after a restart or an update — so the list is WHOLE at once. Only MeshCore and
+     *  Meshtastic nodes with an id (the card's key = this table's), only those this table does not hold already (a live
+     *  row knows more than a card), only inside the mesh keep; then the usual prune, so the cap holds (newest win).
+     *  A card keeps the name, type, published position, fewest hops, SNR, MHz, first / last heard, times heard, the route
+     *  and a Meshtastic node's precision; the rest (hardware, battery, HEARD BY, the messages) comes with its next packet.
+     *  Returns the rows added. */
+    size_t seed(const std::vector<SeedRow>& v, double t) {
+        size_t n = 0;
+        for (const SeedRow& x : v) {
+            if (x.node.empty() || x.node.size() > 40 || !(x.lat == x.lat) || !(x.lon == x.lon)) continue;
+            if (x.net != "meshcore" && x.net != "meshtastic") continue;
+            if (!(x.last <= t + 1) || t - x.last > kMeshKeepSec) continue;
+            const std::string key = (x.net == "meshtastic" ? "mt:" : "mc:") + x.node;
+            if (rows_.count(key)) continue;
+            Row& r = rows_[key];
+            r.id = ++nextId_; r.proto = x.net; r.node = x.node; r.seeded = true;
+            r.last = std::min(x.last, t); r.first = std::min(x.first, r.last);
+            r.count = int(std::min<uint64_t>(x.count ? x.count : 1, 1000000));
+            r.open = 0;
+            r.longName = x.name == x.node ? std::string() : x.name;
+            if (x.net == "meshcore") r.role = x.type == "repeater" ? "repeater" : x.type == "room" ? "room server" : x.type == "sensor" ? "sensor" : "chat node";
+            else r.role = x.type == "repeater" ? "router" : x.type == "sensor" ? "sensor" : "";
+            r.lat = x.lat; r.lon = x.lon; r.posT = r.last;
+            if (x.net == "meshtastic" && x.prec > 0 && x.prec < 32) r.prec = x.prec;
+            r.freq = x.freqHz; r.snr = x.snr;
+            if (x.hops >= 0) { r.hops = x.hops; r.minHops = x.hops; }
+            if (x.net == "meshcore") r.relays = x.relays;
+            r.lastWhat = x.net == "meshcore" ? "advert" : "position";
+            r.line = lineOf(r);
+            ++n;
+        }
+        prune(t);
+        return n;
+    }
     size_t size() const { return rows_.size(); }
     size_t nodesWithPosition() const { size_t n = 0; for (auto& kv : rows_) n += kv.second.lat == kv.second.lat; return n; }
     uint64_t texts() const { return texts_; }
@@ -290,6 +337,7 @@ private:
         std::vector<Nbr> nbrs;     ///< ★★ beta98 HEARD BY: the first relays seen on its own adverts (≤ kMaxNbrs)
         int dirN = 0;              ///< ★★ beta98 its adverts heard here with no relays (first-hand)
         bool found = false;
+        bool seeded = false;       ///< ★★★ beta98-2 put back from the day card (seed) and not heard by this run yet
         double speed = NAN, course = NAN, climb = NAN, wind = NAN, windDir = NAN, gust = NAN;
         bool online = false;
         std::string sym, path, lineHam;
