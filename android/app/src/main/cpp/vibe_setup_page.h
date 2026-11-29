@@ -1797,6 +1797,8 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
            being set up for FM had no way to choose 768 kSPS. -->
       <label id="rateRow"><span class="lbl">Span (sample rate)</span>
         <select id="rate"></select>
+        <!-- ★★ b100 AN AIRSPY HF+'s FIRMWARE, the rate it runs at and why, and the span that shows (ahfFwPaint). -->
+        <div id="ahfFw" class="note hide"></div>
         <!-- ★★★ A CEILING AND A PIN ARE DIFFERENT PROMISES. The dropdown keeps its present meaning
              — the widest window this radio offers, and a listener may choose narrower. This makes
              it the ONLY window: on a shared dial one listener dropping 8 MHz to 2 MHz changes what
@@ -3563,7 +3565,9 @@ function benchApplyDefaults() {
     $("dabScanLabels").value = "0";
     benchNote($("dabScanLabels"), "The station-label scan is off: it measured " + Math.round(scan.pct) + "% of a core here.");
   }
-  if (BENCH.recommendRate && $("rate")) {
+  // ★★ b100 never on an Airspy HF+: its rate is the server's own benchmark rule (vibe_airspyhf_fw.h), and the WFM rows
+  //    behind recommendRate are not its question — a lowered value here would PIN an R6 radio to a rate nobody chose.
+  if (BENCH.recommendRate && $("rate") && String(radio().driver || "") !== "airspyhf") {
     const cur = parseFloat($("rate").value || "0");
     if (cur > BENCH.recommendRate) {
       $("rate").value = String(BENCH.recommendRate);
@@ -6895,6 +6899,45 @@ async function eibiFetch() {
  *  ★ Rates measured from the radios themselves, not copied from a datasheet: an HF+ Discovery
  *    ADVERTISES seven rates and implements three (see the airspyhf notes in the shim).
  */
+/** ★★★ b100 THE AIRSPY HF+ ON FIRMWARE R6 (vibe_airspyhf_fw.h): the server reports `ahf.rateOffer` (the R6 rates the
+ *  radio lists, of 1475 / 1024 / 768 kS/s) only on R6, so older firmware gets no choice at all — it keeps its one rate
+ *  (AGENTS.md: a control that works on one firmware must not appear on the other). AUTOMATIC is the first option and is
+ *  saved as `ahf.autoValue` (912000 — what every HF+ config already holds, so a radio flashed to R6 lands on it): the
+ *  server then runs 1475 where the benchmark measured headroom and 1024 otherwise (and on a BB tuner die). Any saved rate
+ *  that is not in the offer reads as Automatic, which is exactly what the server does with it.
+ *  Pure: (hw, saved rate) → {opts, want} or null. */
+function ahfRateOptions(hw, want) {
+  const a = hw && hw.driver === "airspyhf" && !hw.offline && hw.ahf;
+  if (!a || a.fwR6 !== true || !Array.isArray(a.rateOffer) || !a.rateOffer.length) return null;
+  const k = (rt) => (Number(rt) / 1e3).toFixed(0) + " kS/s";
+  // ★ The span each shows is the SERVER's figure (rateOfferShown, from the crop rule) — never re-derived here.
+  const sh = Array.isArray(a.rateOfferShown) ? a.rateOfferShown : [];
+  const shown = (rt) => { const i = a.rateOffer.findIndex(x => Number(x) === Number(rt));
+                          return i >= 0 && Number(sh[i]) > 0 ? (Number(sh[i]) / 1e3).toFixed(0) + " kHz shown" : "span from the radio"; };
+  const auto = Number(a.autoValue) || 912000;
+  const opts = [{ value: auto, label: "Automatic \u2014 " + k(a.rateAuto) + " on this machine (" + shown(a.rateAuto) + ")" }];
+  for (const rt of a.rateOffer)
+    opts.push({ value: Number(rt), label: k(rt) + " \u2014 " + shown(rt)
+      + (Number(rt) >= 1400000 ? ", the widest; the most CPU" : Number(rt) <= 800000 ? ", the lightest" : "") });
+  const w = Number(want);
+  return { opts, want: String(a.rateOffer.some(rt => Number(rt) === w) ? w : auto) };
+}
+/** ★★ b100 THE HF+'s FIRMWARE LINE under the Span list — the radio's version string, the rate it is running and why (the
+ *  server's own words), and what is shown. Hidden for every other radio and while the HF+ is not running. */
+function ahfFwPaint(hw, r) {
+  const el = $("ahfFw");
+  if (!el) return;
+  const a = hw && hw.driver === "airspyhf" && !hw.offline && hw.ahf;
+  if (!a) { el.classList.add("hide"); el.textContent = ""; return; }
+  const run = Number(a.rateNow) || (Array.isArray(hw.rates) && hw.rates.length ? Number(hw.rates[0]) : 0);
+  const shownHz = Number(a.shownHz) || run;   // ★ the server's own figure — the crop rule is never re-derived here
+  el.textContent = "Airspy HF+ firmware " + (a.firmware ? a.firmware : "(not reported)")
+    + (a.fwKnown ? "" : " \u2014 version unreadable, so the pre-R6 rules apply")
+    + ". Running at " + (run / 1e3).toFixed(0) + " kS/s, " + (shownHz / 1e3).toFixed(0) + " kHz shown"
+    + (a.rateWhy ? " \u2014 " + a.rateWhy : "") + "."
+    + (a.fwR6 ? " A change here takes effect when the radio next starts." : "");
+  el.classList.remove("hide");
+}
 const DRIVER_HW = {
   /* ★ Android's copy is RATE_OPTIONS_RTL in src/screens/ServerModeScreen.tsx — edit both together. */
   rtl:      { rates: [250000, 1024000, 1536000, 1792000, 1920000, 2048000, 2160000, 2400000],
@@ -6913,6 +6956,9 @@ const DRIVER_HW = {
   //    receiver that is simply wrong about where it is listening (Stuart, 2026-08-09). Offering a
   //    choice whose every option is broken is worse than offering none: it reads as a setting the
   //    owner got wrong.
+  // ★★ b100 FIRMWARE R6 (2026-11-28) has no 912 — its rates are 1475 / 1024 / 768 / … The running radio's own answer then
+  //    replaces this (hardware's `ahf.rateOffer` — ahfRateOptions), and a saved 912000 means AUTOMATIC there, so this one
+  //    offline option is right for both firmwares: the old one's only rate, R6's Automatic.
   airspyhf: { rates: [912000],
               biasT: false, rfNotch: false, lnaState: false },
   /* ★ The server's own list (supportedRates in the shim: 2 – 8 MS/s). 10 MS/s was offered here and nowhere else —
@@ -7575,16 +7621,28 @@ async function renderHw() {
      *   converter in full 14-bit mode, which is worth more on a weak multiplex than any span. */
     const adcBits = (hz) => hz <= 6048000 ? 14 : hz <= 8064000 ? 12 : hz <= 9216000 ? 10 : 8;
     const isRsp = ((hw && hw.driver) || r.driver || "") === "sdrplay";
-    rateSel.innerHTML = hw.rates.map(rt =>
-      `<option value="${rt}">${(rt / 1e6).toFixed(3).replace(/0+$/, "").replace(/\.$/, "")} MHz` +
+    const mhz = (rt) => `${(rt / 1e6).toFixed(3).replace(/0+$/, "").replace(/\.$/, "")} MHz`;
+    const ahfOpts = ahfRateOptions(hw, want);
+    if (ahfOpts) {
+      // ★★ b100 an Airspy HF+ on firmware R6: Automatic + the R6 offer (see ahfRateOptions).
+      rateSel.innerHTML = ahfOpts.opts.map(o => `<option value="${o.value}">${o.label}</option>`).join("");
+      want = ahfOpts.want;
+    } else {
+    const ahfOff = ((hw && hw.driver) || r.driver || "") === "airspyhf" && hw && hw.offline;
+    rateSel.innerHTML = hw.rates.map(rt => ahfOff && Number(rt) === 912000
+      // ★★ b100 an HF+ that is not running: its firmware is unknown, so its one option says what it means on both
+      ? `<option value="${rt}">The radio's own rate (912 kS/s; Automatic on firmware R6)</option>`
+      : `<option value="${rt}">${mhz(rt)}` +
       ` &nbsp;(${(rt / 1e6).toFixed(2)} MS/s)` +
       (isRsp ? ` \u2014 ${adcBits(rt)}-bit ADC` : "") + `</option>`).join("");
     if (!hw.rates.some(r => String(r) === want))
       rateSel.insertAdjacentHTML("afterbegin",
         `<option value="${want}">${(+want / 1e6).toFixed(3)} MHz — not offered by this radio</option>`);
+    }
     rateSel.value = want;
     coverage();
   }
+  ahfFwPaint(hw, r);
 
   // ★★★ `present` MEANS "THIS PROCESS HAS THE RADIO OPEN", NOT "THE RADIO EXISTS" — and bailing on
   //     it here threw away the whole point of the driver tables above. During FIRST-TIME SETUP
