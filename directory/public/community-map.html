@@ -974,6 +974,7 @@ const LIST_TABS = [
   { id: 'navtex', label: 'NAVTEX', kinds: ['navst', 'navwarn', 'navmet'] },
   { id: 'other', label: 'OTHER', kinds: ['ndb', 'vor', 'sonde', 'aprs', 'mesh', 'meshtastic'] },
 ];
+const LIST_ROWS = 300;   // ★ the list's DOM rows (the map draws every item)
 let listTab = '';
 const MSG_OPEN = new Set(), MSG_TEXT = new Map();
 function drawListCard(now) {
@@ -981,7 +982,10 @@ function drawListCard(now) {
   const tabs = LIST_TABS.map((t) => ({ t, items: of(t) })).filter((x) => x.items.length);
   const cur = tabs.find((x) => x.t.id === listTab) || tabs[0];
   MC.listTabs(tabs.length > 1 ? tabs.map((x) => ({ id: x.t.id, label: x.t.label, n: x.items.length })) : [], cur ? cur.t.id : '', (id) => { listTab = id; render(); });
-  const items = cur ? cur.items.slice().sort((a, b) => b.t - a.t).slice(0, 300) : [];
+  const items = cur ? cur.items.slice().sort((a, b) => b.t - a.t).slice(0, LIST_ROWS) : [];
+  // ★★ beta98-2 (Stuart 11-29: nothing cut silently) the LIST draws LIST_ROWS rows (DOM, a phone); the MAP draws every one — and says so
+  const more = cur && cur.items.length > items.length
+    ? `<div class="rxEmpty trkMore">${esc(`Showing the newest ${items.length.toLocaleString('en-GB')} of ${cur.items.length.toLocaleString('en-GB')} — every one is on the map`)}</div>` : '';
   const rows = items.map((it) => {
     if (it.kind === 'navmsg') {
       const subj = it.b2 && KIT ? KIT.navtexSubject(it.b2) : '';
@@ -996,7 +1000,7 @@ function drawListCard(now) {
     return VibeMapChrome.mapRowHtml({ key: it.key, colour: m.colour, name: it.title + (sus ? ' ?' : ''), dim: sus,
       second: [it.modes.map((x) => CM.MODE[x].label).join(', '), it.heard[0] ? `heard by ${it.heard[0].name}${it.heard.length > 1 ? ` +${it.heard.length - 1}` : ''}` : ''].filter(Boolean).join(' · '),
       age: CM.ago(now - it.t) });
-  }).join('') || `<div class="rxEmpty">${esc(SERVERS.length ? 'Nothing on the map in this filter.' : 'Finding the receivers that share…')}</div>`;
+  }).join('') + more || `<div class="rxEmpty">${esc(SERVERS.length ? 'Nothing on the map in this filter.' : 'Finding the receivers that share…')}</div>`;
   const st = statusParts();
   MC.list({ items: [], rowsHtml: rows, status: st.text, count: items.length });
   for (const k of MSG_OPEN) if (!MSG_TEXT.has(k)) msgText(k);
