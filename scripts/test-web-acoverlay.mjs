@@ -284,5 +284,22 @@ console.log('── ?acov=0 ──');
 await boot(null, '?acov=0');
 { await syn(6, true); await settle(); await sleep(1500); const s = await stats(); ok(s.mode === 'map' && /acov=0/.test(s.noOverlay || ''), `?acov=0 → the in-map layer (${s.noOverlay})`); }
 
+// ════ 6: ★★ b100 HALF DENSITY ON LOW-MEMORY DEVICES (Stuart 11-29: "yeah 2 sounds good") ════
+console.log('── a low-memory device: the overlay at half density ──');
+await metrics(2);
+await boot(null, '?acovscale=0.5');
+{
+  const s = await stats();
+  const sz = JSON.parse(await ev(`JSON.stringify((() => { const c = document.querySelector('canvas.vs-gpu-overlay'), mc = __m.getCanvas(); return c ? { bw: c.width, bh: c.height, cw: c.clientWidth, ch: c.clientHeight, mw: mc.width, mh: mc.height } : null; })())`));
+  ok(s.mode === 'overlay' && s.ovScale === 0.5 && sz && Math.abs(sz.bw - sz.cw) <= 1 && Math.abs(sz.bh - sz.ch) <= 1 && Math.abs(sz.mw - 2 * sz.cw) <= 2,
+    `2× screen, low memory → the overlay at 1 px per CSS px, the map at 2 (overlay ${sz && sz.bw}×${sz && sz.bh}, map ${sz && sz.mw}×${sz && sz.mh}: a quarter of the pixels)`);
+  const only = ['easeTo pan', 'drag pan (mouse)', 'wheel zoom', 'flyTo glide', 'pinch zoom (touch)'];
+  reportA(await pixelSync(only), only, 'half density, pixels in sync, ');
+}
+await metrics(2);
+await boot(null, '?acovscale=1');
+{ const s = await stats(); ok(s.mode === 'overlay' && s.ovScale === 1, `a device with memory → full density (scale ${s.ovScale})`); }
+await metrics(DPR);
+
 console.log(`\n   ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

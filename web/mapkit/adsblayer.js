@@ -2631,14 +2631,28 @@
      *  more than OV_MAX_GL known → no overlay, the in-map path. (The AIR & SEA page measured 1: its map; the page's
      *  other 11 canvases are 2-D or unused.) */
     const OV_MAX_GL = 5;
+    /* ★★ b100 HALF RESOLUTION ON LOW-MEMORY DEVICES (Stuart 11-29: "yeah 2 sounds good"). A full-screen overlay at the
+     *  screen's density costs ~30 MB on a phone (~100 MB on a 2× Retina Mac). On a device the map kit calls low-memory —
+     *  vibemap.js memoryBand's 'floor': 1 GB or less (navigator.deviceMemory, which Android's WebView and Chromium report),
+     *  or a host that says so (o.lowMemory) — the overlay is drawn at HALF the density, never below one pixel per CSS
+     *  pixel: a quarter of the memory, the icons a little softer. Positions are unaffected: the matrix is clip-space and
+     *  u_px is taken from the canvas's own size. ?acovscale=1 forces full, ?acovscale=0.5 forces half (tests). */
+    function ovDensityScale(dpr, o) {
+      let forced = NaN;
+      try { const q = new URLSearchParams(global.location ? global.location.search : ''); if (q.has('acovscale')) forced = parseFloat(q.get('acovscale')); } catch (e) { /* no URL */ }
+      const nav = global.navigator || {};
+      const low = Number.isFinite(forced) ? forced < 1 : (o.lowMemory === true || (typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 1));
+      return low ? Math.max(1 / Math.max(1, dpr), 0.5) : 1;
+    }
     function create(map, o) {
       const ML = (typeof window !== 'undefined' && window.maplibregl) || null;
       const box = o.iconBox || 40, dpr = o.dpr || 1, S = Math.ceil(box * dpr);
+      const ovScale = ovDensityScale(dpr, o);
       const LW = o.labelW || 120, LH = o.labelH || 28;
       let drawN = 0, lastErr = '', checked = false, ovDraws = 0, mapFrames = 0, why0 = '';
       const api = { ok: false, fps: 0, pxs: 0, set, pick, poke, destroy, mode: 'map',
                     stats: () => ({ n, labels: nl, ok: api.ok, draws: drawN, err: lastErr, fps: api.fps || 0, pxs: api.pxs || 0, why: api.why,
-                                    mode: api.mode, overlayDraws: ovDraws, mapFrames, noOverlay: why0 }) };
+                                    mode: api.mode, overlayDraws: ovDraws, mapFrames, noOverlay: why0, ovScale }) };
       function fail(why) {
         lastErr = why; console.error('gpumarkers: ' + why + ' — the symbol path draws the markers');
         if (api.ok) { api.ok = false; clearOverlay(); o.onFail && o.onFail(new Error(why)); }
@@ -2706,7 +2720,8 @@
       function drawOverlay() {
         if (!RO || !frame || api.mode !== 'overlay') return;
         const F = frame, g = ovG;
-        if (ov.width !== F.bw || ov.height !== F.bh) { ov.width = F.bw; ov.height = F.bh; }
+        const bw = Math.max(1, Math.round(F.bw * ovScale)), bh = Math.max(1, Math.round(F.bh * ovScale));   // ★ b100 low-memory half density
+        if (ov.width !== bw || ov.height !== bh) { ov.width = bw; ov.height = bh; }
         if (ov.style.width !== F.sw) ov.style.width = F.sw;
         if (ov.style.height !== F.sh) ov.style.height = F.sh;
         if (!n && !nl && !ovHas) return;   // ★ nothing drawn, nothing to clear
