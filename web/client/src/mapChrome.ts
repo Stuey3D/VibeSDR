@@ -471,6 +471,9 @@ body.trkMapUp > :not(.trkView) *,body.trkMapUp > :not(.trkView){animation-play-s
 .trkView .mChipsL{top:calc(var(--sai-t) + 52px + 12px)}
 .trkView .mChipsR{top:var(--sai-t);align-items:flex-end}   /* ★ each chip its own width — CHAT is not as wide as RATE */
 .trkView .mChipsR>.mDock{align-self:flex-end}
+/* ★★ b100 (Stuart 11-29, "slight clipping of the title"): SERVER HEALTH first in the column is a whole card, not a top-edge tab
+   as RATE is — flush at the map's top its border and SERVER HEALTH caption were cut; the page's own 8 px gap (#srvHealth top:8px) */
+.trkView:not([data-short]) .mChipsR>#srvHealth:first-child{margin-top:8px}
 .mDock[data-dock="rate"] .hCard{border-top-width:0!important;border-right-width:0!important;border-radius:0 0 0 12px!important;padding-right:var(--sai-r)}
 .trkView.rateOpen .trkCards .sideR{right:0!important;left:auto!important;top:var(--trk-rate-bottom,40px)!important}
 .trkView.rateOpen .trkCards .sideR>.trkCard2[data-card="rate"]{margin:-1.5px -1.5px 0 0;border-radius:0 0 0 12px!important;width:max(var(--trk-rate-w,160px),240px);transform-origin:top right}
