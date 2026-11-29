@@ -88,7 +88,7 @@ import { parsePacketCaps, packetChoices, packetDefault, packetFecShown, packetPa
          parsePacketFrame, packetFrameHead, packetHexGrouped, packetMergeLog, packetStatusExtra,
          type PacketCaps, type PacketMode, type PacketFrame } from '../../../src/services/packet';
 import { SatPanel, satSchedStored } from './satellites';
-import { SatStepKeeper, satAnchorCentreHz, satAnchorStale, satAnchorX, satClickDialHz, satPassbandOf, spotBandCell, spotViaText, type SatPassband } from '../../../src/services/satTune';   // ★★★ beta97 tuning inside a pass
+import { SatStepKeeper, satAnchorX, satFollowCentreHz, satViewMove, satClickDialHz, satPassbandOf, spotBandCell, spotViaText, type SatPassband } from '../../../src/services/satTune';   // ★★★ beta97 tuning inside a pass
 import { satSingleWatch, SAT_SINGLE_WHY, type SatHybridInfo } from '../../../src/services/satSingle';   // ★★★ beta96 single mode: satellites   // ★★★ V12 SATELLITE mode — the window (timetable, pick box, half-globe, AUTO DOPPLER)
 import { parseSatTelemetry, satCapFrom, satDopplerBadge, satMarkerShiftHz, satPacketBaud, SAT_BEACON_AUDIO_HALF_HZ, SAT_BEACON_SKIM_HZ, type SatDopBadge, type SatPicked, type SatTx, type SatVfoB } from '../../../src/services/satellites';
 import { fitDefault, rateUnit, rateUnitWord } from '../../../src/utils/mapCards';
@@ -12169,22 +12169,40 @@ function satStepLeave() {
  *  scrolls under it). EXIT, minimising or a narrow window: the ordinary centring on the dial, once. A move of the view
  *  only (zoomSpan), never a tune. */
 let satAnchored = false, satAnchorAt = 0, satAnchorTimer = 0;
+/* ★★★ b100 THE LISTENER'S LOCKED / FREE WINS (Stuart 11-29, XCover JO-97: "the off centre vfo is fighting the centred
+ *  vfo setting in satellite mode") — src/services/satTune.ts satViewMove. The tick below used to hold the line beside
+ *  the box whatever the lock said, while a step's follow (spectrum.ts tune) centred the DIAL: two moves in opposite
+ *  directions on every press, and a FREE view dragged about by the Doppler. Now LOCKED's follow and this tick share one
+ *  follow point (satFollowCentre — set as spec.followCentre), and FREE leaves the view alone until the line nears an
+ *  edge of what can be seen. A move of the view only (zoomSpan), never a tune; the waterfall eases it. */
+function satViewGeom(): { cr: DOMRect; ax: number | null; cover: number } | null {
+  const box = document.getElementById('satPanel'), c = document.getElementById('wf');
+  if (!c) return null;
+  const cr = c.getBoundingClientRect();
+  const open = !!satPanel?.active && !!box && !box.hidden && !box.classList.contains('min');
+  const br = open ? box!.getBoundingClientRect() : null;
+  const ax = br && br.top < cr.bottom && br.bottom > cr.top ? satAnchorX(cr.width, br.right - cr.left) : null;
+  return { cr, ax, cover: ax != null && br ? br.right - cr.left : 0 };
+}
+/** spec.followCentre while SATELLITE has the receiver: the LINE (dial + the lock's shift) at its anchor. */
+function satFollowCentre(dialHz: number, spanHz: number): number {
+  const g = satViewGeom();
+  if (!g || !(g.cr.width > 0)) return dialHz;
+  return satFollowCentreHz(dialHz + satMarkerOffset(), spanHz, g.cr.width, g.ax);
+}
 function satViewAnchor() {
   if (!spec || !wf) return;
-  const box = document.getElementById('satPanel'), c = document.getElementById('wf');
-  const on = !!satPanel?.active && !!box && !box.hidden && !box.classList.contains('min') && !!c && spec.frequency > 0;
-  const cr = c?.getBoundingClientRect(), br = box?.getBoundingClientRect();
-  const ax = on && cr && br && br.top < cr.bottom && br.bottom > cr.top ? satAnchorX(cr.width, br.right - cr.left) : null;
+  if (spec.followCentre !== satFollowCentre) spec.followCentre = satFollowCentre;   // ★ a reconnect makes a new client
+  const g = satViewGeom();
   const span = spec.spanHz();
-  if (ax == null || !cr || !(span > 0)) {
-    if (satAnchored) { satAnchored = false; spec.zoomSpan(spec.frequency, span); updateViewOverlays(); }
-    return;
-  }
-  const want = satAnchorCentreHz(spec.frequency + satMarkerOffset(), span, cr.width, ax);
-  if (!satAnchorStale(spec.viewCenterHz(), want, span, cr.width)) { satAnchored = true; return; }
+  if (!g || !satPanel?.active || !(spec.frequency > 0) || !(span > 0) || !(g.cr.width > 0)) return;
+  const want = satViewMove({ locked: spec.followVfo, lineHz: spec.frequency + satMarkerOffset(), centreHz: spec.viewCenterHz(),
+                             spanHz: span, viewW: g.cr.width, anchorX: g.ax, coverRightPx: g.cover });
+  satAnchored = g.ax != null;
+  if (want == null) return;
   const now = performance.now();
   if (now - satAnchorAt < 900) return;
-  satAnchorAt = now; satAnchored = true;
+  satAnchorAt = now;
   spec.zoomSpan(want, span);
   updateViewOverlays();
 }
@@ -12199,9 +12217,13 @@ function satViewAnchor() {
 };
 function satViewAnchorRun(on: boolean) {
   if (on && !satAnchorTimer) satAnchorTimer = window.setInterval(satViewAnchor, 1000);
+  if (on && spec) { spec.followCentre = satFollowCentre; satViewAnchor(); }
   if (!on) {
     if (satAnchorTimer) { clearInterval(satAnchorTimer); satAnchorTimer = 0; }
-    if (satAnchored && spec) { satAnchored = false; spec.zoomSpan(spec.frequency, spec.spanHz()); updateViewOverlays(); }
+    if (spec) spec.followCentre = null;
+    // ★★★ b100 LOCKED: the ordinary centring on the dial again; FREE: the view stays where the listener left it
+    if (satAnchored && spec && spec.followVfo) { spec.zoomSpan(spec.frequency, spec.spanHz()); updateViewOverlays(); }
+    satAnchored = false;
   }
 }
 /* ★★ V12 SATELLITES (docs/v12/SATELLITE-ENGINE.md, satellites.ts): the panel is made on first use. */
