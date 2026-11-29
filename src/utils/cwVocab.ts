@@ -187,7 +187,7 @@ export const CW_LOOKALIKES: { title: string; text: string }[] = [
 ];
 
 /** ★ The terms guide's opening lines (app CwTermsGuide + web cwGuide.ts — one wording). */
-export const CW_GUIDE_INTRO = 'The codes and short words used in Morse (CW) and RTTY contacts. The EXPLAIN key in the CW and RTTY boxes reads them for you.';
+export const CW_GUIDE_INTRO = 'The codes and short words used in Morse (CW) and RTTY contacts. The EXPLAIN key in the CW, RTTY and PSK boxes, and in the digital spots and band skimmer lists, reads them for you.';
 export const CW_GUIDE_RST_LINE = 'RST is the signal report: R = readability (1–5), S = strength (1–9), T = tone (1–9). 599 is perfect.';
 export const CW_KIND_LABEL: Record<CwKind, string> = { q: 'Q-CODE', abbr: 'ABBREVIATION', prosign: 'PROSIGN', term: 'TERM', number: 'NUMBER' };
 

@@ -120,13 +120,14 @@ eq('the home page', QRZ_HOME, 'https://www.qrz.com');
   ok(`plain: an RTTY CQ ("${p}")`, /test pattern/.test(p) && /G4ABC/.test(p) && /contest/.test(p));
   ok('plain: QTC and NNNN', /messages/.test(plainEnglish('QTC 62/10')) && /end of message/.test(plainEnglish('73 NNNN')));
   const web = readFileSync(new URL('../web/client/src/main.ts', import.meta.url), 'utf8');
-  ok('web: EXPLAIN is CW\'s and RTTY\'s (and the band skimmer\'s CW / RTTY, beta92)', /function explainHere\(\): boolean \{ return activeDec === 'cw' \|\| activeDec === 'rtty' \|\| bandSkimShown\(\); \}/.test(web)
+  // ★★ beta98 …and PSK's, and every spots list's (scripts/test_amateur_explain.ts holds the readings)
+  ok('web: EXPLAIN is CW\'s, RTTY\'s and PSK\'s (and every spots list\'s, beta98)', /function explainHere\(\): boolean \{ return activeDec === 'cw' \|\| activeDec === 'rtty' \|\| activeDec === 'psk' \|\| spotsShown\(\); \}/.test(web)
      && /cwRead\(sg\.text\.trim\(\)\) : RTTY_WAITING/.test(web) && /pre\.textContent = cwRead\(/.test(web));
   const panel = readFileSync(new URL('../src/components/DecoderPanel.tsx', import.meta.url), 'utf8');
   ok('app: the EXPLAIN key on RTTY too, and its one-signal text read through plainEnglish',
-     /isCwOnly = \(isCw && activeDecoder === 'cw'\) \|\| activeDecoder === 'rtty'/.test(panel) && /activeDecoder === 'rtty' && cwPlain \? plainEnglish\(decoderText\)/.test(panel));
+     /isCwOnly = \(isCw && \(activeDecoder === 'cw' \|\| activeDecoder === 'psk'\)\) \|\| activeDecoder === 'rtty'/.test(panel) && /activeDecoder === 'rtty' && cwPlain \? plainEnglish\(decoderText\)/.test(panel));
   const hh = readFileSync(new URL('../handheld-ui/src/dec_box.h', import.meta.url), 'utf8');
-  ok('R36S: EXPLAIN on RTTY too', /decUi\(\)\.active == "cw" \|\| decUi\(\)\.active == "rtty"/.test(hh) && /view == "cw" \|\| view == "rtty"\) ks\.push_back\(\{"dec\.k\.plain"/.test(hh));
+  ok('R36S: EXPLAIN on RTTY and PSK too', /decUi\(\)\.active == "cw" \|\| decUi\(\)\.active == "rtty" \|\| decUi\(\)\.active == "psk"/.test(hh) && /view == "cw" \|\| view == "rtty" \|\| view == "psk"\) ks\.push_back\(\{"dec\.k\.plain"/.test(hh));
 }
 
 console.log(`${fails ? '✗' : '✓'} test_cw_vocab: ${passes} passed, ${fails} failed`);

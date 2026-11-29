@@ -112,7 +112,7 @@ export interface CwViewProps {
   scrollRef?: React.RefObject<ScrollView | null>;
   onScrollY?: (y: number) => void;
   /** ★★ V12 (2026-10-29) THE PLAIN ENGLISH KEY (DecoderPanel's header): every row's text, and ONE SIGNAL's, read
-   *  through utils/cwVocab plainEnglish — codes in plain words, callsigns / names / numbers as sent. CW only. */
+   *  through utils/cwVocab plainEnglish — codes in plain words, callsigns / names / numbers as sent. CW, RTTY, PSK. */
   plain?: boolean;
   /** ★★ V12 THE RTTY SKIMMER: each signal's whole text so far (by id, joined from the lists — cwList mergeRttyHistory).
    *  Present = the RTTY list: rows show the shift and "waiting for parameter detection" until set, and a row opens its
@@ -138,8 +138,9 @@ export default function CwView({ skim, psk = false, list, spots, text, bodySize,
     part ? (i: number) => (i < sigs.length) === (part === 'upper') : undefined);
 
   const ring = (i: number) => (i === focusIdx ? { borderColor: tk.focus, borderWidth: 2, borderRadius: 6 } : null);
-  // ★ EXPLAIN: CW's and the RTTY skimmer's text (PSK is typed, not abbreviated) — one dictionary, utils/cwVocab
-  const read = (t: string) => (plain && !psk ? plainEnglish(t) : t);
+  // ★ EXPLAIN: CW's and the RTTY skimmer's text — one dictionary, utils/cwVocab. ★★ beta98 and PSK's (Stuart 2026-11-28:
+  //   EXPLAIN for every amateur messaging mode — PSK operators type the same TNX / UR / RST / QTH)
+  const read = (t: string) => (plain ? plainEnglish(t) : t);
   const card = rtty && cardId != null ? sigs.find((s) => s.id === cardId) ?? null : null;
   // ★ A speed RANGE ("17–21 wpm") needs a wider column — only while a row shows one, so an older server's list keeps
   //   its call column as wide as before.
