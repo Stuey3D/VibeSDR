@@ -124,14 +124,17 @@ static void s3() {
     CHECK(f2 == 0, "%d s of white noise through the whole receiver: %d frames", secs, f2);
 }
 
-struct Result { int good = 0; uint64_t syncs = 0, failed = 0; double afc = 0; };
+struct Result { int good = 0; uint64_t syncs = 0, failed = 0; double afc = 0; unsigned skyGood = 0, skyCalls = 0; double skySnrMax = -99; };
 static Result runChain(const tx::Cfg& tc, int nFrames, bool invertRx = false, bool forceScalar = false, std::vector<float>* symsOut = nullptr, size_t blk = 4800) {
     std::vector<std::vector<uint8_t>> fr;
     for (int i = 0; i < nFrames; ++i) fr.push_back(tx::sampleFrame(i % 24, 1000 + (uint32_t)i));
     std::vector<float> audio = tx::modulate(fr, tc);
     vibebpsk::Rx::Cfg c;
     Result r;
-    Run run(c, invertRx, Run::Out{ nullptr, nullptr, nullptr, nullptr });
+    Run::Out o{ nullptr, nullptr, nullptr, nullptr };
+    // ★★★ b100 THE SKY PLOT's second: good frames + RS bytes + SNR (vibe_skyplot.h Feeder, DecoderHost fctlmOut_)
+    o.sky = [&r](double snr, unsigned good, unsigned) { r.skyCalls++; r.skyGood += good; if (snr > r.skySnrMax) r.skySnrMax = snr; };
+    Run run(c, invertRx, std::move(o));
     run.rxMut().forceScalar = forceScalar;
     std::vector<uint8_t> got;
     if (symsOut) { auto& rx = run.rxMut(); auto prev = rx.onSymbol; rx.onSymbol = [prev, symsOut](float s) { symsOut->push_back(s); prev(s); }; }
@@ -146,6 +149,8 @@ static void s4() {
     tx::Cfg c; c.ebn0Db = 99;
     Result r = runChain(c, nf);
     CHECK(r.good >= nf - 1, "clean, on 1200 Hz: %d / %d frames", r.good, nf);
+    CHECK(r.skyGood + 1 >= unsigned(r.good) && r.skyGood <= unsigned(r.good) && r.skyCalls >= unsigned(nf * 5 - 2) && r.skySnrMax > 6,
+          "★★★ b100 the sky plot's seconds: %u good frames reported of %d, %u seconds, SNR up to %.1f dB", r.skyGood, r.good, r.skyCalls, r.skySnrMax);
     /* ★★ THE SERVER's 20 ms BLOCKS, OFF CENTRE (2026-11-21): a fresh run used to think itself locked until its first
      *  frame — one hunt ran only if the first block was ≥ 53 ms, so 960-sample blocks never found ±150 Hz (the benchmark
      *  row decoded 0). Every frame, from the first. */

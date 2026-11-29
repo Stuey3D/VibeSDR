@@ -135,7 +135,9 @@ int main() {
         CHECK(!find(25544, T0) && find(25544, T0 + 25) && find(25544, T0 + 25)->kind == kAprs && find(25544, T0 + 25)->fec == 3, "a quiet packet bird leaves no grey; a frame leaves an APRS dot with its FEC");
         const Dot* fc = find(39444, T0 + 30);
         CHECK(fc && fc->kind == kFuncube && fc->count == 1 && fc->fec == 255 && fc->snr == 9 && fc->band == kVhf, "FUNcube: 1 good frame, 300 RS bytes → 255 (saturating), SNR 9");
-        CHECK(got.size() == 8, "eight dots in all (%zu)", got.size());
+        const Dot* fc2 = find(39444, T0 + 35);
+        CHECK(fc2 && fc2->kind == kCarrier && fc2->snr == 9, "the next FUNcube bucket: no frame but 9 dB → CARRIER (the bird heard between its 5 s frames)");
+        CHECK(got.size() == 7, "seven dots in all (%zu)", got.size());
     }
     {
         // two feeders (two listeners' hosts) on one bird: one dot a bucket
@@ -174,7 +176,7 @@ int main() {
         for (int i = 0; i < 3; i++) mk(kCarrier, kUhf, 10 + i, 30, 5, T0 + i);
         for (int i = 0; i < 2; i++) mk(kMeteor, kVhf, 250, 30, 9, T0 + i, "bbbb2222");
         st.add(v);
-        CHECK(st.readCells(kMeteor, "aaaa1111").size() == 6, "by kind");
+        { uint32_t n = 0; for (auto& kv : st.readCells(kMeteor, "aaaa1111")) n += kv.second.n; CHECK(n == 6, "by kind (%u)", n); }
         size_t vhfAll = 0; for (auto& kv : st.readCells(0, "aaaa1111", 30, kVhf)) vhfAll += kv.second.n;
         CHECK(vhfAll == 20, "every VHF source (%zu)", vhfAll);
         auto byKind = st.readCellsByKind("aaaa1111", 30, kVhf);
@@ -197,7 +199,7 @@ int main() {
         CHECK(cj.find("\"orbcomm\":{") != std::string::npos && cj.find("\"meteor\":{") != std::string::npos && cj.find("\"carrier\"") == std::string::npos, "cellsByKind holds VHF's kinds only");
         // the owner's reset: every source of this radio, the other radio's kept
         const size_t gone = st.resetRadio("aaaa1111");
-        CHECK(gone == 23 && st.readCells(0, "aaaa1111").size() == st.readCells(0, "bbbb2222").size(), "the reset clears all 23 of this radio's dots (%zu); the other radio's stay", gone);
+        CHECK(gone == 23 && st.readCells(0, "aaaa1111").empty() && st.sources("aaaa1111").empty(), "the reset clears all 23 of this radio's dots and every source's cells (%zu)", gone);
         CHECK(!st.readCells(kMeteor, "bbbb2222").empty(), "…bbbb2222's Meteor cells kept");
     }
     rmDir(dir2);
