@@ -30,15 +30,9 @@ import { edgeDockSet, wireEdgeDock } from './healthTuck';
 import { TUNE_ICON_PATH } from '../../../src/services/airSeaTune';
 import { ismMapIcon } from '../../../src/services/ism';   // ★★ 11-28 the MeshCore layer's glyph IS the map's marker
 
-/** ★★ b96-rangefeed `approx`: words for a position that is not exact (the locator square's centre — rxPosition.ts) */
-export type LatLon = { lat: number; lon: number; approx?: string };
-export function esc(v: unknown): string {
-  return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-}
-export function ago(s: number): string {
-  const v = Math.max(0, Math.round(s));
-  return v < 5 ? 'now' : v < 60 ? `${v} s` : v < 3600 ? `${Math.round(v / 60)} min` : `${Math.floor(v / 3600)} h ${Math.round((v % 3600) / 60)} min`;
-}
+// ★★ b100 page diet: esc / ago / LatLon live in mapText.ts (tracks.ts needs them without the map card system); same API here
+import { esc, ago, type LatLon } from './mapText';
+export { esc, ago, type LatLon };
 
 // ── the overlay ───────────────────────────────────────────────────────────────────────────────────────────────────
 const CSS = `

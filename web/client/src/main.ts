@@ -61,6 +61,9 @@ import {  shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent,  shipOn, s
          dscGalSummary, DSC_GAL_WORDS, DSC_SHIP_EMPTY,
          type ShipLayers, type ShipLayerId, type ShipFocus, type ShipHave, type StoredShips, type DscPin as DscPin2 } from '../../../src/services/shippingMap';
 import { seaCompose, seaAreasFor, seaAreasInView, seaPlaceMet, seaLegendHtml, seaAttribution } from '../../../src/services/seaAreas';   // ★ V12 the SEA AREAS
+import { loadSeaAreaData, seaAreaDataReady } from './lazy/seaAreasData';   // ★★ b100 page diet: their table on first use
+import type { TrackView } from './mapChrome';
+import { whenMapChrome, loadMapChrome, mapChromeNow } from './lazy/mapChromeLazy';   // ★★ b100 page diet: the map window on first use
 import { avStatus } from './avdata';   // ★ V12 the aircraft datalink
 import {  AV_EMPTY,  avCompose, avLegendHtml,  sharedSanitise,
          type AvLayers, type AvFocus, type SharedAircraft, avCreditHtml } from '../../../src/services/aviationMap';   // ★ V12 2026-11-16 the AVIATION MAP
@@ -95,7 +98,7 @@ import { satSingleWatch, SAT_SINGLE_WHY, type SatHybridInfo } from '../../../src
 import { parseSatTelemetry, satCapFrom, satDopplerBadge, satMarkerShiftHz, satPacketBaud, SAT_BEACON_AUDIO_HALF_HZ, SAT_BEACON_SKIM_HZ, type SatDopBadge, type SatPicked, type SatTx, type SatVfoB } from '../../../src/services/satellites';
 import { fitDefault, rateUnit, rateUnitWord } from '../../../src/utils/mapCards';
 import { acTagsFor, acTagHtml } from '../../../src/utils/acTags';   // ★★★ beta96 MIL / emergency tags, one source   // ★★★ beta96 the map control cards' shared rules
-import { TrackView, compass8 as adsbCompass, aisIcon, aisLabel, aisCard, aisRows, aisStatus, aisSafetyHtml, aprsIcon,   aprsSanitise, type AisReport, type AprsList } from './tracks';
+import { compass8 as adsbCompass, aisIcon, aisLabel, aisCard, aisRows, aisStatus, aisSafetyHtml, aprsIcon,   aprsSanitise, type AisReport, type AprsList } from './tracks';
 import { AudioPlayer } from './audio';
 import { guard, noteFault, faultSummary, faultTotal } from '../../../src/services/faultLog';
 import { RspAgcWatch, rspAgcSampleOf, vagcAutoNote, vagcChoiceText, vagcIfOwner, vagcTargetText }
@@ -10641,7 +10644,9 @@ function meshNetsOnToggle(id: string, on: boolean, redraw: () => void): boolean 
 /** ★ `key`: a node's position link in the list (Stuart, 2026-11-01: "make the coordinates clickable") — the map opens on
  *  it, selected, pulsing, its card open. Empty = the MAP key: every node, fitted. */
 function ismMapOpen(key = '') {
-  if (!ismMapView) ismMapView = new TrackView({
+  const MC = mapChromeNow();
+  if (!MC) { whenMapChrome(() => ismMapOpen(key)); return; }   // ★★ b100 page diet: the map window on first use
+  if (!ismMapView) ismMapView = new MC.TrackView({
     title: 'ISM · mesh nodes', exitLabel: 'CLOSE MAP', listTitle: 'NODES', onExit: () => ismMapView?.hide(), fitOnOpen: true,   // ★ 11-21 auto fit
     liveIds: ['chatPanel'],   // ★★★ beta96 the SHARED TUNER line's CHAT opens its panel over the map
     icon: ismMapIcon, label: ismMapLabel, labelZoom: 6, focusZoom: 11, heard: ismMapHeard, labelRank: ismMapRank,
@@ -11027,6 +11032,7 @@ async function ismGalMapOpen(it0: GalleryItem) {
   if (ismGalTimer) { clearInterval(ismGalTimer); ismGalTimer = null; }
   const close = () => { if (ismGalTimer) { clearInterval(ismGalTimer); ismGalTimer = null; } ismGalView?.destroy(); ismGalView = null; if (ismGalRedraw === draw) ismGalRedraw = null; };
   const t = `LoRa nodes heard · ${band ? band + ' MHz' : ''}`;
+  const { TrackView } = await loadMapChrome();   // ★★ b100 page diet: the map window on first use
   ismGalView = new TrackView({ fitOnOpen: true,   // ★ 11-21 AUTO fit, as the live mesh map
     title: t, exitLabel: 'CLOSE MAP', listTitle: 'NODES', onExit: close, liveIds: ['chatPanel'],   // ★★★ beta96 the shared line's CHAT
    
@@ -11341,7 +11347,17 @@ function asViewOpts() {
   };
 }
 /** ★★ Open the AIR & SEA map: `by` the mode (its own screen) or a key / box; on `tab`; on `key` when given. */
-function asOpen(o: { by?: 'mode' | 'map'; box?: LiveMode; tab?: LiveTab | null; key?: string; sort?: AircraftSort; viewer?: boolean }) {
+/** ★★ b100 page diet: the map window's code is fetched the first time a map opens (lazy/mapChromeLazy.ts). The LAST open
+ *  asked for while it is on its way is the one made when it lands — unless it was a mode's map and the mode has ended. */
+let asOpenSeq = 0;
+type AsOpenArgs = { by?: 'mode' | 'map'; box?: LiveMode; tab?: LiveTab | null; key?: string; sort?: AircraftSort; viewer?: boolean };
+function asOpen(o: AsOpenArgs) {
+  const seq = ++asOpenSeq;
+  if (mapChromeNow()) { asOpenNow(o); return; }
+  whenMapChrome(() => { if (seq === asOpenSeq && !(o.by === 'mode' && !asMode())) asOpenNow(o); });
+}
+function asOpenNow(o: AsOpenArgs) {
+  const MC = mapChromeNow()!;
   const wasOpen = !!asView?.open;
   if (o.by === 'mode') asBy = 'mode'; else if (!wasOpen) asBy = 'map';
   // ★★★ beta96 the VIEWER (VIEWS' AIR & SEA): no TUNE keys, no shared line — a mode taking the map over ends it
@@ -11353,7 +11369,7 @@ function asOpen(o: { by?: 'mode' | 'map'; box?: LiveMode; tab?: LiveTab | null; 
   // ★★★ beta96 THIS SESSION starts again on a fresh opening (re-entry); the pick itself is this visit's (off when re-opened)
   if (!wasOpen) { asSessSt = sessionStart(null, asMode(), Math.floor(Date.now() / 1000), true); asSess = false; asFirst.clear(); }
   if (!asView) {
-    asView = new TrackView(asViewOpts());
+    asView = new MC.TrackView(asViewOpts());
     // ★★★ beta97 NDB's beacons are LIST rows (ndb:<id>): a tap chooses the beacon — its marker, its card
     asView.onRow = (k) => { if (k.startsWith('ndb:') && !k.startsWith('ndb:tile:')) ndbView?.select(Number(k.slice(4)) || 0, true); };
     // ★★ tap an aircraft (its row or its icon) → MESSAGES shows its messages only; a message row finds its aircraft
@@ -11634,10 +11650,19 @@ function asFeedWarnSync() {
   const tx = document.getElementById('adsbFeedWarnTx');
   if (tx && tx.textContent !== w) tx.textContent = w;
 }
+/** ★★ b100 page diet: the SEA AREAS' table is fetched the first time the AIR & SEA map draws (lazy/seaAreasData.ts) — the
+ *  map draws at once without the outlines and again when they land. One wait, however many draws asked. */
+let seaAreasAsked = false;
+function seaAreasWanted() {
+  if (seaAreaDataReady() || seaAreasAsked) return;
+  seaAreasAsked = true;
+  loadSeaAreaData().then(() => { if (asView?.open) asRender(); }, () => { seaAreasAsked = false; });   // ★ a dropped link: the next draw asks again
+}
 function asRender() {
   asFeedWarnSync();
   const v = asView;
   if (!v?.open) return;
+  seaAreasWanted();
   const mode = asMode();
   /* ★★★ beta96 THE SCOPE FIRST (mapScope.ts / airSeaScope.ts): OTHER RADIOS ON THIS SERVER and THIS SESSION filter the DATA,
    *  so the SHOW counts, the tabs, the items and the rows below all follow from one filter. A mode change is a re-entry. */
