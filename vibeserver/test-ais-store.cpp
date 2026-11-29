@@ -1,3 +1,4 @@
+#include <chrono>
 // test-ais-store.cpp — V12 2026-11-02 THE SHIP STORE (vibe_ais_store.h) for the SHIPPING MAP, docs/v12/SHIPPING-MAP.md.
 //
 //  1. A ship round trip: the state and the track through the 512-byte record, the JSON in the live report's shape.
@@ -359,7 +360,42 @@ static void testScrub() {
     rmDir(d);
 }
 
+/** ★★★ beta98-2 THE BUSY DAY (Stuart 11-29): the store's cap comes from the box's RAM as well as the gallery — 2 000 ships
+ *  all kept on a 1 GB box; a FULL store made on the old 2048 GROWS (every ship copied) when the ceiling allows more. */
+static void testBusyDay() {
+    std::printf("── busy day ──\n");
+    vibe::mapceil::setRamMbForTest(256);
+    CHECK(st::ramCap() == 2048 && st::capFor(100ull << 20) == 2048, "256 MB: 2048 (the old cap)");
+    vibe::mapceil::setRamMbForTest(1024);
+    CHECK(st::ramCap() == 8192 && st::capFor(100ull << 20) == 6400 && st::capFor(1ull << 30) == 8192, "1 GB: 8192, a 100 MB gallery 6400 (%u)", st::capFor(100ull << 20));
+    vibe::mapceil::setRamMbForTest(4096);
+    CHECK(st::ramCap() == 16384, "4 GB: 16384 (the format's bound)");
+    // a full 2048 store (made on the old ceiling), then the box allows more: it grows, nothing lost
+    const std::string d = tmpDir("busy");
+    const uint64_t lim = 1ull << 30;
+    vibe::mapceil::setRamMbForTest(256);
+    std::vector<st::Rec> a; for (uint32_t i = 0; i < 2048; ++i) a.push_back(ship(200000000 + i, 1000 + i, 50 + i * 0.0001, -1));
+    st::write(d, lim, a);
+    CHECK(st::read(d, st::Query()).size() == 2048, "256 MB: full at 2048");
+    vibe::mapceil::setRamMbForTest(1024);
+    std::vector<st::Rec> b; for (uint32_t i = 0; i < 2000; ++i) b.push_back(ship(300000000 + i, 5000 + i, 51 + i * 0.0001, 1));
+    const auto t0 = std::chrono::steady_clock::now();
+    st::write(d, lim, b);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    size_t total = 0;
+    const auto all = st::read(d, st::Query(), &total);
+    std::set<uint32_t> m; for (auto& r : all) m.insert(r.mmsi);
+    std::printf("   1 GB: 2048 + 2000 ships → %zu kept (total %zu), the grow + write %.1f ms, file %.1f MB\n", all.size(), total, ms, fsize(d + "/" + st::kFile) / 1048576.0);
+    CHECK(all.size() == 4048 && m.count(200000000) && m.count(200002047) && m.count(300001999), "the store grew: all 4048 ships kept, the first of the old ones too");
+    CHECK(all.size() > 1 && all[0].seen >= all[1].seen, "newest first");
+    rmDir(d);
+    vibe::mapceil::setRamMbForTest(0);
+}
+
 int main(int argc, char** argv) {
+    // ★ beta98-2 the store's cap now follows the box's RAM: these tests run as the SMALLEST box (256 MB → the old 2048),
+    //   the multi-process children too (the environment is inherited)
+    ::setenv("VIBE_MAP_RAM_MB", "256", 1);
     // ★ `test-ais-store --write <gallery dir>`: three ships in the Solent with tracks, heard now (the web map test's fixture)
     if (argc > 2 && std::string(argv[1]) == "--write") {
         const uint32_t now = (uint32_t)vibe::gallery::nowUtc();
@@ -382,6 +418,7 @@ int main(int argc, char** argv) {
     testMerge();
     testScrub();
     testBounded();
+    testBusyDay();
     testFilters();
     testProcesses();
     testGallery();
