@@ -19457,6 +19457,28 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const int shownG = curG >= 0 && curG != set ? curG : set;
         vibemodegain::appendGain(r, false, shownG, !(shownG != set || manual), std::string());
     }
+    /** ★★★ b100 THE AGC THE BUTTON SHOWS WHILE A BURST MODE OWNS THE GAIN (Stuart 11-29, the ISM mesh map's TUNE card:
+     *  "in ism map mode vibeagc shows off when it is on, it is using a ism specific vibeagc"). hwinfo's `agc` was
+     *  g_vibeAgcRtlOn, the LISTENING VibeAGC, which ADS-B / ISM / AIS / aviation data / sondes park for their own rule
+     *  (adsbTick, vibeism::GainRule, …) — so the page's VIBE AGC button read OFF and offered the slider while the mode's
+     *  own automatic gain was running it. The button already COMMANDS that rule (AUTO → g_gainTarget -1 resumes it, a value
+     *  pauses it); now it READS it too. -1 = no burst mode owns the gain (or the radio has no gain list): VibeAGC's flag.
+     *  ON while the rule runs or AUTO was just asked for (g_gainTarget < 0); OFF once a listener set a gain of their own. */
+    int burstAgcState() const {
+        const int cur = g_gainTarget.load(std::memory_order_relaxed);
+        auto st = [cur](int set, bool manual) { return set < 0 ? -1 : (cur < 0 || (cur == set && !manual)) ? 1 : 0; };
+        if (g_adsbMode.load(std::memory_order_relaxed)) return st(adsbGainSet_, adsbManual_);
+        if (g_ismMode.load(std::memory_order_relaxed))  return st(ismGainSet_, ismManual_);
+        if (g_aisMode.load(std::memory_order_relaxed))  return st(aisGainSet_, aisManual_);
+        if (g_avMode.load(std::memory_order_relaxed))   return st(avGainSet_, avManual_);
+        if (g_sdMode.load(std::memory_order_relaxed))   return st(sdGainSet_, sdManual_);
+        return -1;
+    }
+    /** hwinfo / config's `agc`: the burst mode's own rule while one owns the gain, else VibeAGC. */
+    bool agcShownOn() const {
+        const int b = burstAgcState();
+        return b >= 0 ? b == 1 : g_vibeAgcRtlOn.load(std::memory_order_relaxed);
+    }
     /** ★ The gain list a burst mode steps on this radio — EMPTY on the HF+ (vibemodegain::steps), so it steps nothing. */
     std::vector<int> burstGains() {
         std::vector<int> g = LocalSdrShim::instance().getTunerGains();
@@ -24623,7 +24645,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             (g_tunerBwAuto.load(std::memory_order_relaxed)
                 && !g_dabMode.load(std::memory_order_relaxed)) ? "true" : "false",
             LocalSdrShim::instance().currentGainTenthDb(),
-            g_vibeAgcRtlOn.load(std::memory_order_relaxed) ? 1 : 0,
+            agcShownOn() ? 1 : 0,   // ★★★ b100 a burst mode's own rule (burstAgcState), else VibeAGC
             pbField.c_str());
         // ★ snprintf returns the length it WANTED — a cut config is a deaf client.
         if (cfgLen < 0 || cfgLen >= (int)sizeof buf) { LOGE("config truncated (%d)", cfgLen); return; }
@@ -27330,6 +27352,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     if (cap >= 0 && want > cap) want = cap;
                     LocalSdrShim::instance().setGain(want);
                 }
+                deferHwInfo(nullptr);   // ★★★ b100 every listener's AGC button follows (agcShownOn: the mode's rule on / paused)
                 return;
             }
             if (msg.find("\"auto\":true") != std::string::npos) {
@@ -28130,7 +28153,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                       //     working (Stuart: "not seeing the current gain in the status bar").
                       //     Events say what just happened; hwinfo says what IS, and a readout is a
                       //     state.
-                      + ",\"agc\":" + (g_vibeAgcRtlOn.load(std::memory_order_relaxed) ? "1" : "0")
+                      + ",\"agc\":" + (agcShownOn() ? "1" : "0")   // ★★★ b100 ISM / ADS-B / AIS…: the mode's own rule (burstAgcState)
                       /* ★★★ THE DONGLE'S OWN DIGITAL AGC — THE ONE THE BUTTON ACTUALLY COMMANDS.
                        *     `agc` above is VibeAGC (g_vibeAgcRtlOn). The client's AGC toggle sends {"type":"agc"}, and
                        *     THAT handler calls setAgc() — the RTL2832's DIGITAL AGC. So one button READ one AGC

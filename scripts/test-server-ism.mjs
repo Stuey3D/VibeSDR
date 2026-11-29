@@ -60,7 +60,7 @@ try {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/user-spectrum?user_session_id=ismtest01&bins=256&proto=1`);
   ws.binaryType = 'arraybuffer';
   const msgs = [];
-  let last = null, lastCfg = null, off = false, err = null;
+  let last = null, lastCfg = null, lastHw = null, off = false, err = null;
   ws.onmessage = (e) => {
     if (typeof e.data !== 'string') return;
     msgs.push(e.data);
@@ -69,6 +69,7 @@ try {
     if (j.type === 'ism_off') off = true;
     if (j.type === 'ism_error') err = j.why;
     if (j.type === 'config') lastCfg = j;
+    if (j.type === 'hwinfo') lastHw = j;
   };
   await new Promise((r) => { ws.onopen = r; });
   await sleep(1200);
@@ -77,6 +78,15 @@ try {
   ws.send(JSON.stringify({ type: 'ism', on: 1, band: '433' }));
   ok(await until(() => !!last && last.band === '433', 5000), `an ism report names the band: ${last && last.bandName}`);
   ok(lastCfg && Math.abs(lastCfg.vfo - 433.92e6) < 1, `the dial shows the band centre: vfo ${lastCfg && lastCfg.vfo}, radio ${lastCfg && lastCfg.centerFreq}`);
+  // ★★★ b100 THE AGC BUTTON READS ISM's OWN GAIN RULE (Stuart 11-29: "in ism map mode vibeagc shows off when it is on, it is
+  //     using a ism specific vibeagc") — hwinfo / config `agc` is the rule while it runs, 0 once a listener sets a gain, 1 on AUTO
+  if (await until(() => last && typeof last.gain === 'number', 5000)) {
+    ok(await until(() => lastHw && Number(lastHw.agc) === 1 && lastCfg && Number(lastCfg.agc) === 1, 5000), `b100: in ISM hwinfo + config say the AGC is ON (hwinfo ${lastHw && lastHw.agc}, config ${lastCfg && lastCfg.agc}, report gainAuto ${last.gainAuto})`);
+    ws.send(JSON.stringify({ type: 'gain', value: 100 }));
+    ok(await until(() => lastHw && Number(lastHw.agc) === 0, 6000), `b100: a listener's gain → hwinfo agc 0 (${lastHw && lastHw.agc})`);
+    ws.send(JSON.stringify({ type: 'gain', auto: true }));
+    ok(await until(() => lastHw && Number(lastHw.agc) === 1, 6000), `b100: AUTO → hwinfo agc 1 again, ISM's rule (${lastHw && lastHw.agc})`);
+  } else console.log('   (this radio reports no gain list over rtl_tcp: the AGC-state checks are not run)');
   const want = ['Oregon Scientific THGR810', 'Fine Offset WH1080', 'TPMS #1', 'Doorbell / remote #1'];
   const has = (s) => !!last && last.devices.some((d) => d.line.startsWith(s));
   ok(await until(() => want.every(has), 20000), `all four devices listed: ${last ? last.devices.map((d) => d.line).join(' | ') : '-'}`);
