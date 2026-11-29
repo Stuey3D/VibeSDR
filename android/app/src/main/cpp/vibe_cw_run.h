@@ -136,6 +136,8 @@ private:
         sk_.reset(new cw::Skimmer(c));
         sk_->onText = [this](int id, double off, const std::string& t) { onText(id, off, t); };
         sk_->onSpot = [this](const cw::Spot& s) { onSpot(s); };
+        // ★★ b100 the busted rule judges by RF (decoders/cw_callbook.h): where this signal is — pinned if the segment moved
+        sk_->rfOf = [this](int id, double off) { return rfOf(id, off); };
         primary_ = 0; primaryOff_ = 0; lastList_.clear();
         pinned_.clear();
     }

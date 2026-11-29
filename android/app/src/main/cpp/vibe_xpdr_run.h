@@ -216,6 +216,7 @@ private:
         c.maxSignals = std::max(32, std::min(240, (int)((hi_ - lo_) / 300.0)));
         sk_.reset(new cw::Skimmer(c));
         sk_->onSpot = [this](const cw::Spot& sp) { if (o_.spot) o_.spot(sp, o_.centreHz + dop_ + sp.offsetHz); };
+        // ★ b100: no rfOf — a transponder's signals ride the Doppler, so its busted rule stays within this engine (offsets)
         vf_.reset(new VoiceFinder(rate, lo_, hi_, o_.usb));
         tone_.reset();
     }

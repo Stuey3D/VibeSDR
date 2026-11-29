@@ -46,6 +46,7 @@
 #include "vibe_band_slice.h"   // ★ V12: Band's slice sizing and its extra slices
 #include "vibe_skim_bands.h"   // ★ V12 beta91: the band decode's CW / RTTY windows follow the server's IARU region
 #include "vibe_cw_run.h"
+#include "decoders/cw_callbook.h"   // ★★ b100 checked decodes make calls known to the CW skimmers
 #include "vibe_psk_run.h"
 #include "vibe_rtty_skim_run.h"   // ★ V12 the RTTY skimmer — docs/v12/RTTY-SKIMMER.md
 #include "vibe_aprs_run.h"
@@ -2538,6 +2539,10 @@ private:
             if (v == vibe::callentity::kNoEntity) { toStations_(m, c, g, sp.snr, rfHz, (int64_t)(ts / 1000), via.empty() ? 0 : 1); return; }
             if (v == vibe::callentity::kImplausible) g.clear();
         }
+        /* ★★★ b100 A CHECKED DECODE MAKES A CALL KNOWN to the CW skimmers (decoders/cw_callbook.h): FT8, FT4, WSPR, JS8 …
+         *  pass a CRC/FEC, so their calls are near-certainly real — a CW spot of the same call then needs 2 copies, not 3
+         *  or 4 (CW Skimmer's rule, with this server's own calls as its database). Satellite-heard too: the call is real. */
+        if (vibe::cw::checkedMode(m)) vibe::cw::CallBook::shared().noteKnown(c, (int64_t)ts);
         { DecoderTapPtr t; { std::lock_guard<std::mutex> tl(tapMtx_); t = spotTap_; } if (t) t->spot(m, c, g, sp.snr, rfHz); }
         /* ★★ V12 beta90 PSK REPORTER (vibe_spot_report.h, docs/v12/PSK-REPORTER.md): every spot this server decodes — a
          *  listener's run or background decoding — goes to the process's reporter, which drops it at once unless the owner

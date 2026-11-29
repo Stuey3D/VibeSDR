@@ -4,8 +4,10 @@
 #include "../vibedsp/simd_internal.h"     // ★ VIBE_NEON / VIBE_SSE (and VIBE_FORCE_SCALAR) — the project's one SIMD switch
 #include "../vibedsp/third_party/pffft/pffft.h"
 #include "cw_reader.h"                    // ★ the reader: soft decisions, a beam, the small ham-CW model (V12, 2026-10-29)
+#include "cw_callbook.h"                  // ★★ b100 copies by how likely the call is, and the busted rule
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -375,7 +377,9 @@ struct Skimmer::Impl {
     uint64_t hopN = 0;
     int64_t startMs = 0;
     int nextId = 1;
-    uint64_t ghosts = 0, tentDropped = 0, broadband = 0;
+    uint64_t ghosts = 0, tentDropped = 0, broadband = 0, bustsHeld = 0;
+    /** ★★ b100 this engine's own scope in the busted rule when its host gives no RF (cw_callbook.h: 0 = RF, shared). */
+    const uint64_t bookScope = [] { static std::atomic<uint64_t> n{0}; return ++n; }();
     bool primed = false;           // ★ the trackers are seeded from the first full window's power, not from zero
     uint64_t warmEnd = 0;
 
@@ -1229,18 +1233,46 @@ struct Skimmer::Impl {
             if (isCallsign(shorter) && seen) call = shorter;
             else need = cfg.spotRepeats + 1;
         }
-        int& n = s.callCount[call];
-        ++n;
-        if (s.callCount.size() > 16) s.callCount.erase(s.callCount.begin());
+        const int64_t t = now();
+        CallBook& book = CallBook::shared();
+        /* ★★★ b100 COPIES BY HOW LIKELY THE CALL IS (Stuart 11-29: "we dont want to fake it with duff readings on cw" …
+         *  "do what the other skimmers do"). CW Skimmer's rule, from our own data (cw_callbook.h): 2 copies of a call this
+         *  server KNOWS (heard in FT8/FT4/WSPR/JS8…, or spotted cleanly on CW before), 3 when its three-character pattern
+         *  is common, 4 otherwise. The Pi's CQ WW weekend had 2,466 CW calls the RX888 beside it never heard — most were a
+         *  misreading copied twice. The stray-letter rule above still applies on top. */
+        if (cfg.callBook) need = std::max(need, book.copiesNeeded(call, t, cfg.spotRepeats));
+        const int n = ++s.callCount[call];
+        if (s.callCount.size() > 16) {   // ★ bounded; never the call just counted (a reference into the map would dangle)
+            auto victim = s.callCount.begin();
+            if (victim->first == call) ++victim;
+            s.callCount.erase(victim);
+        }
         if (n < need || !s.confirmed) return;
+        double hz = 0; uint64_t scope = bookScope;
+        const double off = preciseOffset(s);
+        if (cfg.callBook) {
+            const double r = owner->rfOf ? owner->rfOf(s.id, off) : 0.0;
+            if (std::isfinite(r) && r > 0) { hz = r; scope = 0; } else hz = off;
+        }
         auto it = s.callSpotted.find(call);
-        if (it != s.callSpotted.end() && hopN - it->second < hopsFor(cfg.respotSec)) return;
+        if (it != s.callSpotted.end()) {
+            // ★ a copy of a call already spotted on this signal: it stays the reference its busts are judged against, with
+            //   the copies it has now (so the real call keeps ahead of a misreading of it), and three clean copies make it known
+            if (cfg.callBook) { book.noteSpotted(scope, hz, call, n, t); if (n >= CallBook::kCleanCopies) book.noteKnown(call, t); }
+            if (hopN - it->second < hopsFor(cfg.respotSec)) return;
+        }
+        /* ★★★ b100 BUSTED (CT1BOH's cluster rule, one receiver): one edit from a call already spotted within ±150 Hz in the
+         *  last 15 minutes that has MORE copies (or is known and this is not) — SP1DS beside SP1DSP, UR5U beside UR5UE — is
+         *  a misreading of it, not a station. Held, not forgotten: its copies keep counting, so if it is the real one (the
+         *  bust got in first) it is spotted the moment it has more copies than the bust. */
+        if (cfg.callBook && book.busted(scope, hz, call, n, t)) { ++bustsHeld; return; }
         s.callSpotted[call] = hopN;
         s.call = call;
+        if (cfg.callBook) { book.noteSpotted(scope, hz, call, n, t); if (n >= CallBook::kCleanCopies) book.noteKnown(call, t); }
         if (owner->onSpot) {
-            Spot sp; sp.call = call; sp.offsetHz = preciseOffset(s); sp.wpm = wpmOf(s); sp.snrDb = snrOf(s);
+            Spot sp; sp.call = call; sp.offsetHz = off; sp.wpm = wpmOf(s); sp.snrDb = snrOf(s);
             wpmRange(s, sp.wpm, sp.wpmLo, sp.wpmHi);
-            sp.how = how; sp.utcMs = now(); sp.signalId = s.id;
+            sp.how = how; sp.utcMs = t; sp.signalId = s.id;
             owner->onSpot(sp);
         }
     }
@@ -1569,6 +1601,7 @@ int Skimmer::confirmed() const { int n = 0; for (auto& s : d_->sigs) n += s->con
 uint64_t Skimmer::ghostsDropped() const { return d_->ghosts; }
 uint64_t Skimmer::broadbandDropped() const { return d_->broadband; }
 uint64_t Skimmer::tentativesDropped() const { return d_->tentDropped; }
+uint64_t Skimmer::bustsHeld() const { return d_->bustsHeld; }
 double Skimmer::noiseCalibration() const {
     double sum = 0; int n = 0;
     for (int i = kGuard; i < d_->nw - kGuard; ++i) { sum += d_->M[(size_t)i] / (d_->F[(size_t)i] * kFloorBias); ++n; }

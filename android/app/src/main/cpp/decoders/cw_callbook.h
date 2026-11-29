@@ -1,0 +1,330 @@
+// decoders/cw_callbook.h — b100 WHICH CW CALLS ARE LIKELY, AND WHICH ARE BUSTS OF A CALL ALREADY HEARD.
+//
+// ★★★ WHY (Stuart, 2026-11-29, the CQ WW CW weekend): "we dont want to fake it with duff readings on cw" … "do what the
+//     other skimmers do". Our Pi reported 1,632 (80 m) and 1,402 (40 m) CW calls that the RX888 beside it never heard on
+//     any band; ~70 % were reported once and 87 % are ONE EDIT from a call the Pi heard more (SP1DS for SP1DSP, UR5U for
+//     UR5UE, N1K, M2M, Y4L, HF1E), and twelve of its "countries" (Midway, Palmyra, Comoros…) came only from such calls.
+//     Two calls of the same misreading on one signal were enough to spot them. What the established skimmers do instead:
+//
+//  (A) COPIES BY HOW LIKELY THE CALL IS — CW Skimmer / the RBN ("How to get spotted"): "Skimmer may want to 'hear' two,
+//      three, or four repetitions of the call before it will be spotted", by its three-character pattern (the first three
+//      characters, then '#' for a digit and '@' for a letter) and its call database. Ours, from OUR OWN data (their
+//      MASTER.SCP and patt3ch.lst are not ours to ship):
+//        2 — the exact call is KNOWN: heard on this server in a CRC/FEC-checked mode (FT8, FT4, WSPR, JS8, FST4, Q65…) in
+//            the last 30 days, or already spotted cleanly on CW (≥ 3 copies on one signal, not a bust);
+//        3 — its pattern is COMMON: ≥ kCommonAt distinct calls share it (the built-in starter table, cw_patterns_builtin.h,
+//            plus the calls this server has come to know);
+//        4 — anything else.
+//      ★ kCommonAt = 3, from the ADIF replay (2026-11-29: of the Pi's CW calls the RX888 also heard and our CRC modes did
+//        not, a pattern held by ≥ 3 checked calls covers 41 %; of the never-heard ones, 13.5 % — the separation stops
+//        improving past 3, and lower lets 3 % more junk through for 5 % more real calls).
+//
+//  (B) BUSTED — CT1BOH's cluster rule, for one receiver: "a similar spot already tagged Valid, spotted on the same frequency
+//      ±0.1 kHz. 'Similar' = transformable by one character insertion, deletion or substitution." Here: a call ONE EDIT from
+//      a call already SPOTTED within ±kBustHz and the last kBustMs, which has MORE copies than it (or is known and it is
+//      not), is not spotted — yet. Its copies are still counted, so the real call that was read second (the bust got in
+//      first) overtakes the bust and is spotted the moment it has more copies than the bust has. A KNOWN call is never a
+//      bust (G4ABC and G4ABD may both be on the air).
+//      ★ ±150 Hz, 15 min, from the same replay (bust_replay, 15,679 Pi CW reports): the share of junk caught is flat from
+//        ±100 to ±300 Hz (29–30 % on report counts alone; live copies are far denser), while the window widens the
+//        real-call losses: 2.6 % at 10 min, 3.4 % at 15, 5.9 % at 30. 150 Hz is three of the skimmer's 47 Hz bins — the
+//        same station read on a neighbouring bin, or drifting, is still "the same frequency".
+//
+// ★ BOUNDED (the 256 MB floor): the known set is at most kMaxKnown calls (a call packed in 8 bytes, its last-heard time in
+//   4: ~2 MB at the cap), the oldest dropped first; the recent-spot list is kMaxRecent entries. Persisted (setFile) as a
+//   text file of "CALL SECONDS" lines (≤ ~1 MB at the cap), every kSaveEveryMs while it has changed — MERGED with the file
+//   as it is on disk first, so the sibling radio processes of one server share what each has learnt.
+// ★ THREADS: one mutex. Touched only when a call is IDENTIFIED (a few times a second on a busy band) and when a checked
+//   mode spots — never per hop.
+#pragma once
+#include "cw_patterns_builtin.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+#include <unistd.h>
+
+namespace vibe {
+namespace cw {
+
+/** The call proper of a portable form: the longest '/' part ("EA8/G4ABC/P" → "G4ABC"). */
+inline std::string callCore(const std::string& call) {
+    std::string best, cur;
+    for (size_t i = 0; i <= call.size(); ++i) {
+        if (i == call.size() || call[i] == '/') { if (cur.size() > best.size()) best = cur; cur.clear(); }
+        else cur += call[i];
+    }
+    return best;
+}
+/** ★ The RBN three-character pattern: the first three characters of the call, then '#' for each further digit and '@'
+ *  for each further letter — "DL1ABC" → "DL1@@@", "EA5AB" → "EA5@@", "9A1AA" → "9A1@@", "G4ABC/P" → "G4A@@". */
+inline std::string callPattern(const std::string& call) {
+    const std::string c = callCore(call);
+    std::string p = c.substr(0, std::min<size_t>(3, c.size()));
+    for (size_t i = 3; i < c.size(); ++i) p += (c[i] >= '0' && c[i] <= '9') ? '#' : '@';
+    return p;
+}
+/** ★ CT1BOH's "similar": b is a from ONE character inserted, deleted or substituted (never equal). */
+inline bool oneEdit(const std::string& a, const std::string& b) {
+    if (a == b) return false;
+    const size_t la = a.size(), lb = b.size();
+    if (la == lb) { int d = 0; for (size_t i = 0; i < la; ++i) d += a[i] != b[i]; return d == 1; }
+    const std::string& s = la < lb ? a : b;   // the shorter
+    const std::string& l = la < lb ? b : a;
+    if (l.size() - s.size() != 1) return false;
+    size_t i = 0; while (i < s.size() && s[i] == l[i]) ++i;
+    return s.compare(i, std::string::npos, l, i + 1, std::string::npos) == 0;
+}
+/** ★ A mode whose decodes are CRC/FEC-checked, so a call it decodes is near-certainly real (the known set's source).
+ *  Not CW, RTTY or PSK: those calls are what the book judges. */
+inline bool checkedMode(const std::string& m) {
+    static const char* const k[] = { "FT8", "FT4", "FT2", "WSPR", "FST4", "FST4W", "JS8", "Q65", "MSK144", "JTTY", "JT65", "JT9" };
+    for (const char* x : k) if (m == x) return true;
+    return false;
+}
+/** The built-in starter count for a pattern (0 = not in the table). */
+inline int builtinPatternCount(const std::string& p) {
+    unsigned n = 0; const BuiltinPattern* t = builtinPatterns(n);
+    unsigned lo = 0, hi = n;
+    while (lo < hi) {
+        const unsigned mid = (lo + hi) / 2;
+        const int c = std::strcmp(t[mid].p, p.c_str());
+        if (c == 0) return t[mid].n;
+        if (c < 0) lo = mid + 1; else hi = mid;
+    }
+    return 0;
+}
+
+class CallBook {
+public:
+    static constexpr size_t  kMaxKnown    = 50000;                        ///< calls known at once (oldest dropped first)
+    static constexpr int64_t kKnownTtlMs  = 30LL * 24 * 3600 * 1000;      ///< a call stays known this long after it was heard
+    static constexpr int     kCommonAt    = 3;                            ///< distinct calls sharing a pattern → COMMON
+    static constexpr int     kCleanCopies = 3;                            ///< copies on one signal that make a CW spot KNOWN
+    static constexpr double  kBustHz      = 150;                          ///< "the same frequency" for the busted rule
+    static constexpr int64_t kBustMs      = 15LL * 60 * 1000;             ///< …and how long a spot stays a reference
+    static constexpr size_t  kMaxRecent   = 1024;                         ///< recent spots held for the busted rule
+    static constexpr int64_t kSaveEveryMs = 10LL * 60 * 1000;             ///< the file is rewritten at most this often
+
+    /** The process's book (never destroyed: no exit-time destructor racing a decoder thread). */
+    static CallBook& shared() { static CallBook* b = new CallBook(); return *b; }
+
+    /** How many copies a call needs: `base` (the skimmer's spotRepeats, 2) when it is KNOWN, base + 1 when its pattern is
+     *  COMMON, base + 2 otherwise. */
+    int copiesNeeded(const std::string& call, int64_t ms, int base = 2) const {
+        std::lock_guard<std::mutex> l(m_);
+        if (knownLocked_(call, ms)) return base;
+        const std::string p = callPattern(call);
+        return patternCountLocked_(p) >= kCommonAt ? base + 1 : base + 2;
+    }
+    /** ★ A call heard for certain: a CRC/FEC-checked decode, or a clean CW spot. `ms` = UTC ms it was heard. */
+    void noteKnown(const std::string& call, int64_t ms) {
+        bool save = false;
+        {
+            std::lock_guard<std::mutex> l(m_);
+            if (!putLocked_(call, ms)) return;
+            dirty_ = true;
+            const int64_t w = wallMs_();
+            if (!file_.empty() && !saving_ && w - savedAt_ >= kSaveEveryMs) { saving_ = true; save = true; }
+        }
+        if (save) saveNow();
+    }
+    bool known(const std::string& call, int64_t ms) const { std::lock_guard<std::mutex> l(m_); return knownLocked_(call, ms); }
+    /** Distinct calls with this pattern: the built-in table's plus the known set's. */
+    int patternCount(const std::string& pattern) const { std::lock_guard<std::mutex> l(m_); return patternCountLocked_(pattern); }
+    size_t knownSize() const { std::lock_guard<std::mutex> l(m_); return known_.size(); }
+    size_t recentSize() const { std::lock_guard<std::mutex> l(m_); return recent_.size(); }
+
+    /** ★ (B) Would spotting `call` (with `copies` copies) at `hz` be a BUST of a call already spotted? `scope` keeps
+     *  engines that know no RF apart (0 = RF Hz, shared by every engine of the process). */
+    bool busted(uint64_t scope, double hz, const std::string& call, int copies, int64_t ms) const {
+        std::lock_guard<std::mutex> l(m_);
+        if (knownLocked_(call, ms)) return false;   // ★ a known call is never a bust (G4ABC and G4ABD both exist)
+        for (const Recent& e : recent_) {
+            if (e.scope != scope || std::fabs(e.hz - hz) > kBustHz || std::llabs(ms - e.ms) > kBustMs) continue;
+            if (!oneEdit(e.call, call)) continue;
+            if (e.copies > copies || knownLocked_(e.call, ms)) return true;
+        }
+        return false;
+    }
+    /** ★ A call spotted at `hz` (or another copy of one already spotted): it becomes — or stays — the reference the busted
+     *  rule judges its neighbours against. One entry per scope + call + place; the copies are the most any engine had. */
+    void noteSpotted(uint64_t scope, double hz, const std::string& call, int copies, int64_t ms) {
+        std::lock_guard<std::mutex> l(m_);
+        for (Recent& e : recent_)
+            if (e.scope == scope && e.call == call && std::fabs(e.hz - hz) <= kBustHz) {
+                e.hz = hz; e.ms = std::max(e.ms, ms); e.copies = std::max(e.copies, copies);
+                return;
+            }
+        while (!recent_.empty() && (recent_.size() >= kMaxRecent || recent_.front().ms < ms - 2 * kBustMs)) recent_.pop_front();
+        recent_.push_back(Recent{ scope, hz, call, copies, ms });
+    }
+
+    /** ★ Where the known set lives (the server's data dir). Loads it now (merged with anything already known). "" = RAM only. */
+    void setFile(const std::string& path) {
+        { std::lock_guard<std::mutex> l(m_); file_ = path; }
+        if (path.empty()) return;
+        std::vector<std::pair<uint64_t, uint32_t>> disk;
+        readFile_(path, disk);
+        std::lock_guard<std::mutex> l(m_);
+        for (const auto& kv : disk) putKeyLocked_(kv.first, kv.second);
+        savedAt_ = wallMs_();
+    }
+    /** Writes the known set now: the file as it is on disk merged in first (another radio's process may have written it),
+     *  the newest kMaxKnown kept, written to a temporary file and renamed over (never half a file). */
+    bool saveNow() {
+        std::string path;
+        std::vector<std::pair<uint64_t, uint32_t>> mine;
+        {
+            std::lock_guard<std::mutex> l(m_);
+            path = file_; saving_ = true;
+            mine.reserve(known_.size());
+            for (const auto& kv : known_) mine.emplace_back(kv.first, kv.second);
+        }
+        bool ok = false;
+        if (!path.empty()) {
+            std::vector<std::pair<uint64_t, uint32_t>> disk;
+            readFile_(path, disk);
+            std::unordered_map<uint64_t, uint32_t> all(mine.begin(), mine.end());
+            for (const auto& kv : disk) { auto& t = all[kv.first]; t = std::max(t, kv.second); }
+            std::vector<std::pair<uint64_t, uint32_t>> v(all.begin(), all.end());
+            if (v.size() > kMaxKnown) {
+                std::nth_element(v.begin(), v.begin() + kMaxKnown, v.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+                v.resize(kMaxKnown);
+            }
+            std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+            const std::string tmp = path + ".tmp." + std::to_string((long)::getpid());
+            if (FILE* f = std::fopen(tmp.c_str(), "w")) {
+                std::fputs("# VibeServer CW known calls v1: CALL UNIX-SECONDS (decoders/cw_callbook.h)\n", f);
+                char call[16];
+                for (const auto& kv : v) { unpack_(kv.first, call); std::fprintf(f, "%s %u\n", call, kv.second); }
+                ok = std::fflush(f) == 0;
+                ok = std::fclose(f) == 0 && ok;
+                if (ok) ok = std::rename(tmp.c_str(), path.c_str()) == 0;
+                if (!ok) std::remove(tmp.c_str());
+            }
+            std::lock_guard<std::mutex> l(m_);
+            for (const auto& kv : disk) putKeyLocked_(kv.first, kv.second);   // ★ what the other radios learnt, learnt here
+        }
+        std::lock_guard<std::mutex> l(m_);
+        saving_ = false; savedAt_ = wallMs_();
+        if (ok) dirty_ = false;
+        return ok;
+    }
+    /** ★ Tests only: forget everything (the file name too). */
+    void resetForTest() {
+        std::lock_guard<std::mutex> l(m_);
+        known_.clear(); pat_.clear(); recent_.clear(); file_.clear(); dirty_ = false; saving_ = false; savedAt_ = 0;
+    }
+
+    /** ★ A call as 8 bytes: base 38, digits 1–10, letters 11–36, '/' 37 (no character is 0, so no two calls collide), up
+     *  to 12 characters (38^12 < 2^64). 0 = not packable (a longer portable form is simply never "known"). */
+    static uint64_t pack(const std::string& call) {
+        if (call.empty() || call.size() > 12) return 0;
+        uint64_t k = 0;
+        for (char c : call) {
+            int v;
+            if (c >= '0' && c <= '9') v = 1 + (c - '0');
+            else if (c >= 'A' && c <= 'Z') v = 11 + (c - 'A');
+            else if (c == '/') v = 37;
+            else return 0;
+            k = k * 38 + (uint64_t)v;
+        }
+        return k;
+    }
+
+private:
+    struct Recent { uint64_t scope; double hz; std::string call; int copies; int64_t ms; };
+
+    static int64_t wallMs_() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    }
+    static void unpack_(uint64_t k, char out[16]) {
+        char tmp[16]; int n = 0;
+        while (k && n < 15) {
+            const int v = (int)(k % 38); k /= 38;
+            tmp[n++] = v == 37 ? '/' : v >= 11 ? (char)('A' + v - 11) : (char)('0' + v - 1);
+        }
+        for (int i = 0; i < n; ++i) out[i] = tmp[n - 1 - i];
+        out[n] = 0;
+    }
+    bool knownLocked_(const std::string& call, int64_t ms) const {
+        auto ok = [&](const std::string& c) {
+            const uint64_t k = pack(c);
+            if (!k) return false;
+            const auto it = known_.find(k);
+            return it != known_.end() && ms - (int64_t)it->second * 1000 <= kKnownTtlMs;
+        };
+        if (ok(call)) return true;
+        const std::string core = callCore(call);   // ★ G4ABC/P is G4ABC heard portable
+        return core != call && ok(core);
+    }
+    int patternCountLocked_(const std::string& p) const {
+        const auto it = pat_.find(p);
+        return builtinPatternCount(p) + (it != pat_.end() ? it->second : 0);
+    }
+    bool putLocked_(const std::string& call, int64_t ms) {
+        const uint64_t k = pack(call);
+        if (!k || ms <= 0) return false;
+        return putKeyLocked_(k, (uint32_t)std::min<int64_t>(ms / 1000, 0xffffffffLL));
+    }
+    /** Adds or refreshes one call; true when anything changed. Over the cap: the oldest twentieth (and the expired) go. */
+    bool putKeyLocked_(uint64_t k, uint32_t sec) {
+        auto it = known_.find(k);
+        if (it != known_.end()) { if (sec <= it->second) return false; it->second = sec; return true; }
+        char c[16]; unpack_(k, c);
+        known_.emplace(k, sec);
+        ++pat_[callPattern(c)];
+        if (known_.size() > kMaxKnown) evictLocked_();
+        return true;
+    }
+    void evictLocked_() {
+        std::vector<uint32_t> t; t.reserve(known_.size());
+        for (const auto& kv : known_) t.push_back(kv.second);
+        const size_t drop = known_.size() - kMaxKnown * 19 / 20;
+        std::nth_element(t.begin(), t.begin() + (long)(drop - 1), t.end());
+        const uint32_t cut = t[drop - 1];
+        size_t gone = 0;
+        for (auto it = known_.begin(); it != known_.end();) {
+            if (it->second <= cut && gone < drop) {
+                char c[16]; unpack_(it->first, c);
+                auto p = pat_.find(callPattern(c));
+                if (p != pat_.end() && --p->second <= 0) pat_.erase(p);
+                it = known_.erase(it); ++gone;
+            } else ++it;
+        }
+    }
+    static void readFile_(const std::string& path, std::vector<std::pair<uint64_t, uint32_t>>& out) {
+        FILE* f = std::fopen(path.c_str(), "r");
+        if (!f) return;
+        char line[64];
+        while (std::fgets(line, sizeof line, f) && out.size() < kMaxKnown * 2) {
+            if (line[0] == '#') continue;
+            char call[16]; unsigned sec = 0;
+            if (std::sscanf(line, "%15s %u", call, &sec) != 2 || !sec) continue;
+            const uint64_t k = pack(call);
+            if (k) out.emplace_back(k, (uint32_t)sec);
+        }
+        std::fclose(f);
+    }
+
+    mutable std::mutex m_;
+    std::unordered_map<uint64_t, uint32_t> known_;   ///< packed call → UTC seconds last heard
+    std::unordered_map<std::string, int> pat_;       ///< pattern → known calls with it
+    std::deque<Recent> recent_;
+    std::string file_;
+    bool dirty_ = false, saving_ = false;
+    int64_t savedAt_ = 0;
+};
+
+} // namespace cw
+} // namespace vibe
