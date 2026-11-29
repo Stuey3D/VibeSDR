@@ -258,6 +258,9 @@ object VibeServerOps {
                 val name = VibeServerBoot.mdnsName(VibeRemoteSetup.settings(app))
                 if (ip.isNotEmpty()) { acquireMulticastLock(app); VibeLocalSDR.startMdns(hostSlug(name), ip) }
                 Log.i(TAG, "restarted with the settings saved on the remote page")
+                // ★★ The tunnel and its pinger lived through the restart, so the directory would hear the new aerial / ranges
+                //    only at the next renewal (up to 15 min). Tell it now — VibeTunnel.republishNow (b98, Stuart 11-29).
+                VibeTunnel.republishNow()
             }
             try { after?.invoke() } catch (t: Throwable) { Log.w(TAG, "after the remote restart: $t") }
         }, "vibe-remote-restart").start()

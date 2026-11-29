@@ -434,6 +434,19 @@ object VibeTunnel {
         return if (soc.isNotEmpty() && !soc.equals("unknown", true)) "$name $soc" else name
     }
 
+    /**
+     * ★★★ THE AERIAL THE LISTING NAMES IS THE ONE THE SERVER IS SERVING (b98, Stuart 11-29).
+     *     The directory said "YouLoop & nooelec LaNA HF" for the Xcover while its own landing page and /vibeserver.json said
+     *     "Moonraker Super Scan Stick & nooelec LaNA". `antenna` here is the value the app's screen handed publish() the last
+     *     time it ran — captured in the renewal lambda and in prefs (K_ANT) — so an aerial changed on the /setup page (which
+     *     restarts the engine with the new config but leaves the tunnel and its pinger alone) was never seen by any later
+     *     ping. The ranges and filters beside it were already read live from /vibeserver.json, so the card mixed the new
+     *     ranges with the old name. Same rule as radioLabel above: the server's own identity first; the stored value only
+     *     when the server could not be read or names no aerial.
+     */
+    private fun publishedAntenna(ident: JSONObject?, stored: String): String =
+        ident?.optString("antenna", "")?.trim()?.takeIf { it.isNotEmpty() } ?: stored.trim()
+
     private fun buildStatus(port: Int, radioModel: String, radioDriver: String,
                             antenna: String, coverage: String, locked: Boolean): JSONObject {
         val out = JSONObject()
@@ -575,6 +588,9 @@ object VibeTunnel {
                     //   /vibeserver.json (vsLandingJson); same keys as the door branch above.
                     for (k in arrayOf("antennaRanges", "antennaFilters"))
                         it.optString(k).takeIf { s -> s.isNotEmpty() }?.let { s -> put(k, s) }
+                    // ★★ AND THE AERIAL'S NAME, FROM THE SAME PLACE (b98, Stuart 11-29) — the radio line the directory page
+                    //    reads first (r.antenna), as the door branch above and directory.cpp both send. See publishedAntenna.
+                    publishedAntenna(it, "").takeIf { s -> s.isNotEmpty() }?.let { s -> put("antenna", s) }
                 }
                 put("maxListeners", cap)
                 // ★ What this radio is actually allowed to tune, when the owner has narrowed it —
@@ -685,7 +701,7 @@ object VibeTunnel {
         // ★★ SAID, NOT INFERRED. The directory drew a "temporary share" from how far the expiry
         //    sat from the last ping, so an ordinary listing was a yellow diamond on the map.
         out.put("temporary", false)
-        if (antenna.isNotEmpty()) out.put("antenna", antenna)
+        publishedAntenna(ident, antenna).takeIf { it.isNotEmpty() }?.let { out.put("antenna", it) }
         out.put("host", hostModel())
         // ★★ WHAT IT RUNS ON, WITH ITS VERSION — "Android 16", the way the daemon will say
         //   "Debian 13" or "Ubuntu 24.04" from /etc/os-release. A family name alone ("Linux")
@@ -963,6 +979,23 @@ object VibeTunnel {
         } catch (t: Throwable) {
             Log.w(TAG, "could not schedule a tunnel restart: ${t.message}")
         }
+    }
+
+    /**
+     * ★★ SAY IT NOW, NOT AT THE NEXT RENEWAL (b98, Stuart 11-29). A /setup-page save restarts the engine with new settings
+     *    but the tunnel and its pinger carry straight on, so the directory went on showing the old aerial until the next
+     *    ping — up to PING_SEC (15 min) later. One ordinary ping through the same lambda as every renewal; buildStatus reads
+     *    the restarted server's own /vibeserver.json, so it carries what the server now says. No-op when not listed.
+     */
+    fun republishNow() {
+        if (!running.get() || lastPublish == null) return
+        try {
+            pinger.execute {
+                try { if (running.get()) lastPublish?.invoke() } catch (t: Throwable) {
+                    Log.w(TAG, "republish after a settings change failed: ${t.message}")
+                }
+            }
+        } catch (t: Throwable) { Log.w(TAG, "could not schedule a republish: ${t.message}") }
     }
 
     private fun retrySoon() {

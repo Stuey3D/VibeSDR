@@ -318,6 +318,8 @@ object VibeRemoteSetup {
             // ★ The listing after the restart (a restart closes and re-opens the tunnel itself — restoreIfWanted).
             if (restart) VibeServerOps.restartFromSettings(ctx) { if (listingAct != null) applyListing(ctx, listingAct, merged) }
             else if (listingAct != null) applyListing(ctx, listingAct, merged)
+            // ★ A save without a restart can still change what the listing says (VibeTunnel.republishNow, b98 Stuart 11-29).
+            else VibeTunnel.republishNow()
             ""
         } catch (t: Throwable) { Log.w(TAG, "configSetPatch: $t"); "the settings could not be saved (${t.javaClass.simpleName})" }
     }
