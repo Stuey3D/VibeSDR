@@ -114,6 +114,16 @@ static void config() {
        "Nick's profile parses: on, 5 minutes, 1 profile, 2 VFOs");
     ok(c.profiles[0].allDay() && bg::activeProfile(c, 0) == 0 && bg::activeProfile(c, 1439) == 0, "00:00–00:00 is all day");
     ok(bg::validate(c, 768000, err), "...and validates on an Airspy HF+ at 768 kS/s (" + err + ")");
+    {   // ★★★ b100 THE XCOVER (Stuart 11-29): background decoding OFF, satellite passes ON, a blank Profile 1 — Start was refused
+        //     with "Profile 1: set an RF centre". A profile that does not run is a draft: only checked while background is on.
+        const char* xc = R"({"on":false,"waitMin":5,"profiles":[{"from":"00:00","to":"00:00","centre":0,"vfos":[]}],
+                             "satPasses":{"on":true,"minEl":20,"birds":[],"meteor":true})";
+        bg::Config x; std::string e;
+        ok(bg::parse(xc, x, e) && !x.on && x.sat.on && x.profiles.size() == 1, "b100: off + satellite passes on + a blank profile parses (" + e + ")");
+        ok(bg::validate(x, 912000, e) && e.empty(), "b100: …and does NOT refuse a start — the blank profile never runs (" + e + ")");
+        x.on = true; e.clear();
+        ok(!bg::validate(x, 912000, e) && e.find("set an RF centre") != std::string::npos, "b100: switched ON, the same blank profile is refused, in words (" + e + ")");
+    }
     bg::Config back; ok(bg::parse(bg::toJson(c), back, err) && bg::toJson(back) == bg::toJson(c), "...and round-trips: " + bg::toJson(c));
     ok(std::fabs(bg::signalHz(c.profiles[0].vfos[1]) - 518000) < 1, "517.5 USB NAVTEX listens to 518.0 kHz");
     bg::Vfo lsb{518500, "lsb", "navtex"};

@@ -3504,6 +3504,7 @@ int main(int argc, char** argv) {
             vibe::bg::installBandSpan();   // ★ V12: a Band spots VFO is checked against its band's real span
             for (const auto& r : next.radios) {
                 if (r.bgDecode.empty()) continue;
+                if (!r.bgMode.empty()) continue;   // ★★★ b100 a whole-radio background mode: the manual profiles never run (Stuart 11-29)
                 vibe::bg::Config bc; std::string be;
                 const double rate = r.mode == vsconfig::Mode::LockedRange && r.lockRate > 0 ? r.lockRate : r.rate;
                 // ★ A locked radio's window never moves: no RF centre of its own, VFOs inside the lock. And the single-radio

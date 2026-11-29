@@ -28,6 +28,10 @@ import {
 
 type Props = {
   C: any; F: string | undefined;
+  /** ★★★ b100 a whole-radio background mode is chosen: only UNATTENDED SATELLITE PASSES is drawn — they still run (a pass
+   *  takes the radio, or shares its capture), while the manual profiles do not (Stuart 11-29, the XCover: "when in whole radio
+   *  mode the unattended satellites dont show up"). The Setup page keeps the two apart the same way. */
+  satOnly?: boolean;
   model: BgModel;
   /** Every change hands back a NEW model; the screen stores collectBg(model). */
   onChange: (m: BgModel) => void;
@@ -334,6 +338,7 @@ export default function BackgroundDecodingSetup(p: Props) {
   const half = bgHalfWindow(p.rate);
   return (
     <View style={{ gap: 6 }}>
+      {!p.satOnly && (<>
       <View style={[st.row, { justifyContent: 'space-between' }]}>
         <Text style={{ color: C.text, fontFamily: F, fontSize: 15, flex: 1 }}>Background Decoding</Text>
         <Switch value={model.on}
@@ -380,6 +385,7 @@ export default function BackgroundDecodingSetup(p: Props) {
           && link('Want to add another background decoding profile?', () => set((m) => { m.profiles.push(bgNewProfile()); }))}
         {model.profiles.length === 0 && link('+ Add a profile', () => set((m) => { m.profiles.push(bgNewProfile()); }))}
         {!!p.problem && <Text style={badHint}>{p.problem}</Text>}
+      </>)}
       </>)}
       {/* ★★ V12 beta90 UNATTENDED SATELLITE PASSES — its own switch beside Background Decoding (the Setup page's block,
            the same words). The downlinks are the engine's (caps.satPasses); an older engine lists none → not drawn.

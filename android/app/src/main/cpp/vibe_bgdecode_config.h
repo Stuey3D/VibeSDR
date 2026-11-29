@@ -458,6 +458,12 @@ static inline std::string khz(double hz) { char b[32]; std::snprintf(b, sizeof b
 inline bool validate(const Config& c, double rate, std::string& err, int slotCap = 0, double lockCentre = 0, bool ismOk = true, bool ndbOk = true, bool aisOk = true) {
     if (c.profiles.size() > kMaxProfiles) { err = "background decoding: at most " + std::to_string(kMaxProfiles) + " profiles"; return false; }
     if (c.on && c.profiles.empty()) { err = "background decoding is on but has no profile — add one, or switch it off"; return false; }
+    /* ★★★ b100 PROFILES THAT DO NOT RUN ARE NOT CHECKED (Stuart 11-29, the XCover would not start: "! Profile 1: set an RF
+     *  centre" with background decoding switched OFF and VDL2 chosen as the whole-radio mode — "i even disabled the background
+     *  decoding before switching to whole radio mode and its still the same"). An unfinished profile is a draft; it can only
+     *  refuse a start or a save while it would actually run. (A whole-radio background mode — the radio's bgMode — skips this
+     *  check at the callers: its manual profiles never run either.) */
+    if (!c.on) return true;
     for (size_t i = 0; i < c.profiles.size(); i++) {
         const auto& p = c.profiles[i];
         const std::string name = "Profile " + std::to_string(i + 1);

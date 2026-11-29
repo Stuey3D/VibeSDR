@@ -1280,13 +1280,16 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   /* ★ The engine's save rule, as the owner edits — the Setup page refuses a save in these words, so this screen says them
    *  under the profiles and Start refuses the same profiles (start()). */
   useEffect(() => {
+    // ★★★ b100 a whole-radio background mode (VDL2, AIS, ISM …): the manual profiles never run, so they cannot refuse Start
+    //     (Stuart 11-29, the XCover: "! Profile 1: set an RF centre" with VDL2 chosen)
+    if (bgWhole) { setBgProblem(''); return; }
     let alive = true;
     const t = setTimeout(() => {
       void validateBackgroundDecoding(bgJson, bgRate, bgSlotCap, bgLockCentre, bgReachNow)
         .then((e) => { if (alive) setBgProblem(e); });
     }, 300);
     return () => { alive = false; clearTimeout(t); };
-  }, [bgJson, bgRate, bgSlotCap, bgLockCentre, bgReachNow.ismOk, bgReachNow.aisOk, bgReachNow.ndbOk]);
+  }, [bgJson, bgRate, bgSlotCap, bgLockCentre, bgReachNow.ismOk, bgReachNow.aisOk, bgReachNow.ndbOk, bgWhole]);
 
   // ★★★ THE ORDER AN OWNER SETS A LOCKED RECEIVER IN, which is not the order the page grew in.
   //     A pinned window is defined by its CENTRE and its WIDTH together — the centre says where
@@ -5237,9 +5240,10 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 </>)}
               </View>
             </>)}
-            {!isIcom && !!bgCaps && !bgWhole && (
+            {/* ★★★ b100 with a whole-radio mode chosen only its UNATTENDED SATELLITE PASSES (satOnly) — they still run */}
+            {!isIcom && !!bgCaps && (!bgWhole || bgCaps.satPasses.length > 0) && (
               <View key={`bg${bgEpoch}`} style={[styles.card, { borderColor: C.border }]}>
-                <BackgroundDecodingSetup C={C} F={F} model={bgModel} onChange={onBgChange} caps={bgCaps}
+                <BackgroundDecodingSetup C={C} F={F} model={bgModel} onChange={onBgChange} caps={bgCaps} satOnly={!!bgWhole}
                   driver={bgDriver} ismOk={bgReachNow.ismOk} aisOk={bgReachNow.aisOk} ndbOk={bgReachNow.ndbOk}
                   ndbBlocked={bgOff.has('ndb')} bandOk={!bgOff.has('spots') && !bgOff.has('spotsband')}
                   dscOk={!bgOff.has('dsc')} rate={bgRate} lockCentre={bgLockCentre}
