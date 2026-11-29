@@ -2446,6 +2446,10 @@ fi
 # ★ …then the web client (headless Edge, --mute-audio): the SATELLITE entry, the timetable, a pick, the readout beside the digits, 390 px
 node --max-old-space-size=512 scripts/test-web-sat.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ b100 LOCKED / FREE WIN IN SATELLITE MODE (Stuart 11-29, JO-97: the step's follow and the anchor beside the box pulled the
+#     view two ways on every press): LOCKED keeps the line beside the box across steps, FREE leaves the view put. Needs VIBESERVER_BIN.
+node --max-old-space-size=512 scripts/test-web-sat-vfo.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ beta91 SATELLITE LABELS on the waterfall, end to end: a server under the ISS on 2 m (not SATELLITE mode) sends sat_labels
 #    (Doppler-shifted, its capture only, moving), the page draws "ISS Voice/SSTV" in sky blue (headless Edge, --mute-audio),
 #    ORBCOMM in sat_list as regular picks (decoder orbcomm, 2026-11-24), the owner's "satlabels" switch and no location send

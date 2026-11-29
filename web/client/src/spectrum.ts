@@ -1728,13 +1728,14 @@ export class SpectrumClient {
             //     middle — rare enough that a nudged dial does not make the view twitch.
             const n = this.cfg.binCount || 4096;
             const viewSpan = (this.view.binBandwidth || (this.cfg.totalBandwidth / n)) * n;
-            const drifted = Math.abs(this.frequency - this.view.centerHz) > viewSpan * 0.1;
+            const followAt = this.followCentreHz(this.frequency, viewSpan / n);   // ★★★ b100 the same follow point as tune()
+            const drifted = Math.abs(followAt - this.view.centerHz) > viewSpan * 0.1;
             // ★★ NOT ON AN ICOM: its scope follows the radio's VFO by itself, and zoom() there SENDS a span rung — so the
             //    owner turning the knob made every page send its own span back, undoing a span change still in flight
             //    (found by test-web-icom.mjs, 2026-11-04: a 200 kHz tap reverted to 50 kHz by the next knob config).
             if (this.followVfo && !this.icomSpans && (moved > bw || drifted)) {
-              this.view.centerHz = this.frequency;
-              this.zoom(this.frequency, this.view.binBandwidth || (this.cfg.totalBandwidth / n));
+              this.view.centerHz = followAt;
+              this.zoom(followAt, this.view.binBandwidth || (this.cfg.totalBandwidth / n));
             }
             this.cb.onDialMoved?.(this.frequency, this.mode);
           }
@@ -2415,8 +2416,19 @@ export class SpectrumClient {
       } else {
         bb = this.view.binBandwidth || this.cfg.binBandwidth;
       }
-      if (bb) this.zoom(this.frequency, bb);
+      if (bb) this.zoom(this.followCentreHz(this.frequency, bb), bb);   // ★★★ b100 see followCentre
     }
+  }
+
+  /** ★★★ b100 WHERE A FOLLOWING VIEW PUTS ITS CENTRE (src/services/satTune.ts satFollowCentreHz — Stuart 11-29, JO-97: "the
+   *  off centre vfo is fighting the centred vfo setting in satellite mode"). Null = the dial, the ordinary centring. While
+   *  SATELLITE has the receiver the page sets it: the LINE (dial + the lock's shift) beside the box. A step's follow used to
+   *  centre the DIAL and the satellite anchor pulled the view back beside the box a second later — two moves, in opposite
+   *  directions, on every press. Now the follow lands where the anchor wants it, once. */
+  followCentre: ((dialHz: number, spanHz: number) => number) | null = null;
+  private followCentreHz(dialHz: number, binBandwidth: number): number {
+    const c = this.followCentre?.(dialHz, binBandwidth * (this.cfg.binCount || 4096));
+    return c != null && Number.isFinite(c) && c > 0 ? c : dialHz;
   }
 
   setMode(mode: SDRMode) {

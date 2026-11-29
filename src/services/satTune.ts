@@ -85,6 +85,59 @@ export function satAnchorStale(curCentreHz: number, wantCentreHz: number, spanHz
   return spanHz > 0 && viewW > 0 && Math.abs(curCentreHz - wantCentreHz) * (viewW / spanHz) > SAT_ANCHOR_TOL_PX;
 }
 
+/* ★★★ b100 THE VIEW AND THE LINE AGREE — THE LISTENER'S LOCKED / FREE WINS (Stuart 11-29, XCover JO-97 U/v, AUTO DOPPLER,
+ *  stepping the dial: "the off centre vfo is fighting the centred vfo setting in satellite mode"). Every step the view
+ *  went TWICE, in opposite directions: the step's follow (LOCKED: the view centred on the DIAL) put the line in the middle
+ *  of the view, under the box, and a second later the anchor above pulled it back beside the box — the waterfall slid one
+ *  way and then the other on every press. Now there is one place the view belongs and both ask the same question:
+ *   • LOCKED (the view follows the dial — "centred"): the follow point is the LINE (dial + the lock's shift, the channel
+ *     you hear), at the anchor beside the box (satAnchorX) or the view's middle when there is no anchor. A step's own
+ *     follow goes straight there (satFollowCentreHz — the clients' tune() asks it), so nothing is left to correct, and the
+ *     Doppler carrying the line on moves the view after it in small eased steps (SAT_ANCHOR_TOL_PX).
+ *   • FREE (off-centre): the view stays put. A step or the Doppler moves the LINE, not the view, until the line nears an
+ *     edge of the area it can be seen in (the box's right edge on a wide layout, else the view's left; the view's right);
+ *     then the view rides it at that edge. A line hidden altogether (behind the box, off the view) is put back at the
+ *     anchor once. Nothing ever recentres a FREE view on its own.
+ *  PURE — scripts/test_sat_tune.ts; web main.ts satViewAnchor + spectrum.ts tune(), app SDRScreen + VibeServerWsClient. */
+export const SAT_EDGE_FRAC = 0.08;   ///< FREE: the share of the visible area at each side where the line starts to ride the edge
+export const SAT_EDGE_MIN_PX = 24;   ///< …and never less than this
+/** LOCKED's view centre: `lineHz` at `anchorX` (null = the view's middle). */
+export function satFollowCentreHz(lineHz: number, spanHz: number, viewW: number, anchorX: number | null): number {
+  if (!(spanHz > 0) || !(viewW > 0)) return Math.round(lineHz);
+  return satAnchorCentreHz(lineHz, spanHz, viewW, anchorX ?? viewW / 2);
+}
+export interface SatViewIn {
+  /** The listener's LOCKED (the view follows the dial); false = FREE. */
+  locked: boolean;
+  /** Where the channel's line is drawn: the dial + the lock's shift (satMarkerShiftHz). */
+  lineHz: number;
+  /** The view's centre and span now (Hz), and its width (px). */
+  centreHz: number; spanHz: number; viewW: number;
+  /** satAnchorX — the line's place beside the box; null = none (narrow layout, box minimised or shut). */
+  anchorX: number | null;
+  /** The box's right edge over the view (px from its left) while it covers it; 0 = nothing covers it. */
+  coverRightPx?: number;
+}
+/** The view centre (Hz) to move to now, or null: leave the view where it is. */
+export function satViewMove(i: SatViewIn): number | null {
+  const { lineHz, centreHz, spanHz, viewW } = i;
+  if (!(spanHz > 0) || !(viewW > 0) || !(lineHz > 0) || !Number.isFinite(centreHz)) return null;
+  if (i.locked) {
+    const want = satFollowCentreHz(lineHz, spanHz, viewW, i.anchorX);
+    return satAnchorStale(centreHz, want, spanHz, viewW) ? want : null;
+  }
+  const x = (lineHz - centreHz) * (viewW / spanHz) + viewW / 2;
+  const left = i.anchorX != null ? Math.max(0, Math.min(viewW, i.coverRightPx ?? 0)) : 0;
+  if (x < left || x > viewW) return satFollowCentreHz(lineHz, spanHz, viewW, i.anchorX);   // ★ out of sight: back once
+  const margin = Math.max(SAT_EDGE_MIN_PX, (viewW - left) * SAT_EDGE_FRAC);
+  let atX: number | null = null;
+  if (x < left + margin) atX = left + margin;
+  else if (x > viewW - margin) atX = viewW - margin;
+  if (atX == null) return null;                                // ★ FREE: the line moves, the view does not
+  const want = satAnchorCentreHz(lineHz, spanHz, viewW, atX);
+  return satAnchorStale(centreHz, want, spanHz, viewW) ? want : null;   // ride the edge in steps, never a twitch
+}
+
 /* ★★★ beta97 SPOTS VIA A SATELLITE (vibe_decoder_host.h setSatVia): a digital spot decoded on a channel with a live Doppler
  *  lock carries "via" (the bird's catalogue id, "JO-97") and "norad". The band column shows the BIRD instead of the
  *  downlink's band ("2m" would claim a terrestrial reception), and the detail line says "via JO-97". The server holds these

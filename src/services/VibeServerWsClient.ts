@@ -633,8 +633,9 @@ export abstract class VibeServerWsClient {
                        && Math.abs(frequency - refCentre) > viewSpan * 0.5;
     if ((this.followVfo || opts?.recenter || beyondCapture || beyondView) && !sameSpot) {
       const bb = this.view.binBandwidth || this.status.binBandwidth;
-      if (bb) this.zoom(frequency, bb);
-      else    this.pan(frequency); // no geometry known yet — let server keep its bin_bw
+      const at = frequency && this.abActive === 'A' ? frequency + this.followOffsetHz : frequency;   // ★★★ b100 see setFollowOffset
+      if (bb) this.zoom(at, bb);
+      else    this.pan(at); // no geometry known yet — let server keep its bin_bw
     }
   }
 
@@ -669,6 +670,12 @@ export abstract class VibeServerWsClient {
 
   /** Locked (true) = view follows the VFO. See SDRBackend.setFollowMode. */
   setFollowMode(follow: boolean) { this.followVfo = follow; }
+  /** ★★★ b100 THE FOLLOW POINT IN A SATELLITE PASS (Stuart 11-29: "the off centre vfo is fighting the centred vfo setting in
+   *  satellite mode"): the channel is drawn at dial + the lock's shift, so a following view centres THERE — the line, the
+   *  thing you hear — and the page's Doppler follow (SDRScreen, satViewMove) finds nothing left to correct after a step.
+   *  0 = the ordinary centring on the dial. See SDRBackend.setFollowOffset. */
+  private followOffsetHz = 0;
+  setFollowOffset(hz: number) { this.followOffsetHz = Number.isFinite(hz) ? Math.round(hz) : 0; }
 
   /** Real captured bandwidth (Hz) of the local device. The shim reports it as
    *  config.maxBandwidth → maxSpanHz, which tracks the ACTUAL sample rate /
@@ -3522,10 +3529,11 @@ export abstract class VibeServerWsClient {
           //     has drifted more than a tenth of the view from its middle.
           const bbNow = this.view.binBandwidth || this.status.binBandwidth;
           const viewSpan = bbNow ? bbNow * (this.status.binCount || 4096) : 0;
-          const drifted = viewSpan > 0 && Math.abs(sv - this.view.centerHz) > viewSpan * 0.1;
+          const at = sv + this.followOffsetHz;   // ★★★ b100 the same follow point as tune() — see setFollowOffset
+          const drifted = viewSpan > 0 && Math.abs(at - this.view.centerHz) > viewSpan * 0.1;
           if (this.followVfo && this.abActive === 'A' && (moved > bw || drifted)) {
             const bb = this.view.binBandwidth || this.status.binBandwidth;
-            if (bb) this.zoom(sv, bb); else this.pan(sv);
+            if (bb) this.zoom(at, bb); else this.pan(at);
           }
           this.callbacks.onStatus({ ...this.status });
           this._abSlotMoved();

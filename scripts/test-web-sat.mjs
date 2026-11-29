@@ -163,9 +163,11 @@ try {
     const a2 = await at();
     ok(near(a2), `…and still there after 6 s of Doppler (x ${a2 && a2.lineX.toFixed(1)})`);
     await ev(`document.querySelector('#satPanel button[data-act="min"]')?.click()`);
-    await until(`(() => { const a = window.__vibeSatAnchor && window.__vibeSatAnchor(); return !!a && Math.abs(a.dialX - a.viewW / 2) <= 10; })()`, 5000);
+    // ★★★ b100 LOCKED centres the LINE (dial + the lock's shift — what you hear), not the bare dial: the same follow point
+    //     a step uses (satFollowCentreHz), so a step and the Doppler follow never pull the view two ways
+    await until(`(() => { const a = window.__vibeSatAnchor && window.__vibeSatAnchor(); return !!a && Math.abs(a.lineX - a.viewW / 2) <= 10; })()`, 5000);
     const a3 = await at();
-    ok(a3 && a3.min && Math.abs(a3.dialX - a3.viewW / 2) <= 10, `minimised: the ordinary centring on the dial again (dial x ${a3 && a3.dialX.toFixed(1)} of ${a3 && a3.viewW})`);
+    ok(a3 && a3.min && Math.abs(a3.lineX - a3.viewW / 2) <= 10, `minimised: centred on the line (x ${a3 && a3.lineX.toFixed(1)} of ${a3 && a3.viewW})`);
     await ev(`document.querySelector('#satPanel button[data-act="min"]')?.click()`);
     await until(`(() => { const a = window.__vibeSatAnchor && window.__vibeSatAnchor(); return !!a && Math.abs(a.lineX - (a.boxRight + a.viewW) / 2) <= 10; })()`, 5000);
     ok(near(await at()), 'opened again: beside the box again');
