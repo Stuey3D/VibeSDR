@@ -96,7 +96,10 @@ try {
       for (const n of scripts) {
         const s = await get(port, `${prefix}/vs/${n}`, ae);
         const built = fs.readFileSync(path.join(DIST, 'vs', n));
-        ok(s.status === 200 && s.h['content-encoding'] === want && Buffer.compare(decode(s), built) === 0,
+        // ★ b100: a file too small to compress (build-web drops an encoding that is not smaller — the page diet's 100-byte
+        //   settingsKeys chunk) goes out as it is; anything else in the encoding asked for
+        const tiny = zlib.gzipSync(built, { level: 9 }).length >= built.length;
+        ok(s.status === 200 && (s.h['content-encoding'] === want || (tiny && s.h['content-encoding'] !== 'gzip')) && Buffer.compare(decode(s), built) === 0,
            `/vs/${n} [${ae}] → ${s.status}, byte for byte (${s.body.length} B on the wire)`);
         ok(s.h['cache-control'] === 'public, max-age=31536000, immutable' && s.h['vary'] === 'Accept-Encoding'
            && /^text\/javascript; charset=utf-8$/.test(s.h['content-type'] || ''), `/vs/${n}: immutable, Vary, text/javascript`);
