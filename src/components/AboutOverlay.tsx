@@ -59,6 +59,11 @@ const VERSION_HISTORY: { v: string; detail: string }[] = [
   //    control on screen that does nothing on their radio: they conclude the FEATURE is broken,
   //    not that it was never theirs. Same rule as AGENTS.md's "a control that only works on one
   //    radio should not be there".
+  // ★★★ b100 2026-11-29 — WEFAX CLEAN (Stuart: "a despeckling and sharpness pass looks much easier to read" · "I would rather
+  //     leave it than have something that makes images worse" · "treat it like we do the map outline"). Checked against the
+  //     code: vibe_wefax_clean.h (?clean=1, WEFAX charts only), src/utils/wefaxClean.ts (pixel-identical, cleanBand live),
+  //     web index.html #galClean / #decClean, app services/wefaxCleanLive.ts + DecoderPanel / GalleryOverlay.
+  { v: 'V12 (experimental)', detail: 'WEFAX: A CLEAN SWITCH. Beside ADJ on the live chart and beside MAP OUTLINE in the gallery, CLEAN takes the grey speckle off the paper and sharpens the lines, so a chart is easier to read. It only ever removes a speck with clean paper all round it and only lightens the paper away from the ink \u2014 lines, lettering, dashes and decimal points are never touched, and on a chart that is all noise it changes almost nothing. The chart as received is always kept: CLEAN is a view, off until you switch it on, and SAVE / DOWNLOAD give what you are looking at. It works on every WEFAX chart already in a server\u2019s gallery, not only new ones. In the app and on the web page; the gallery copy needs a VibeServer updated to this beta.' },
   // ★★★ b100 2026-11-29 — YOUR SETTINGS FOLLOW YOU (Stuart: "a config exporter so someone switching between vibesdr.net
   //     servers and private ones have a simple file to import … including custom controller mapping too"). Checked against the
   //     code: web only (the app's settings already travel with the app); src/utils/settingsFile.ts (what travels), portable.ts
