@@ -1131,7 +1131,7 @@ async function list(env, url, request) {
  *    directory already shows publicly — and the grid CUT TO FOUR CHARACTERS (≈ 100 × 200 km) with its centre, never the
  *    six-character square or the listing's lat/lon. No LAN address, nothing per visitor. */
 // ★ beta94 pass 2: every mode a server maps (Stuart 11-25) — amateur digital spots excluded (PSK Reporter has them)
-export const COMMUNITY_LAYERS = ['adsb', 'acars', 'vdl2', 'hfdl', 'ndb', 'vor', 'ais', 'dsc', 'navtex', 'sondes', 'aprs', 'mesh'];
+export const COMMUNITY_LAYERS = ['adsb', 'acars', 'vdl2', 'hfdl', 'ndb', 'vor', 'ais', 'dsc', 'navtex', 'sondes', 'aprs', 'mesh', 'meshtastic'];   // ★★ beta98 + Meshtastic (its own layer)
 const CONTRIB_CACHE_SEC = 120;
 /** {communityMap:true, communityLayers:[…known words…]} when the server says it shares; else {} (nothing said). */
 export function communityOf(status) {

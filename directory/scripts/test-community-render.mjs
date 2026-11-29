@@ -155,7 +155,7 @@ try {
   await mockRoutes();
   ok(JSON.stringify(c.groups) === JSON.stringify(['aviation', 'maritime', 'misc']), 'AVIATION, MARITIME and MISC all on by default');
   ok(await js(`['aviation', 'maritime', 'misc'].map(g => document.querySelector('.trkCard2 [data-tgl="g:' + g + '"]')?.getAttribute('aria-pressed')).join()`) === 'true,true,true', 'three independent group toggles (in LAYERS)');
-  ok(JSON.stringify(c.modes) === JSON.stringify(['adsb', 'hfdl', 'ndb', 'ais', 'dsc', 'navtex', 'sondes', 'aprs', 'mesh']), `a chip only for what is shared (${c.modes})`);
+  ok(JSON.stringify(c.modes) === JSON.stringify(['adsb', 'hfdl', 'ndb', 'ais', 'dsc', 'navtex', 'sondes', 'aprs', 'mesh', 'meshtastic']), `a chip only for what is shared (${c.modes})`);
   // ★★ 11-28 (Stuart: "the MeshCore layer is shown with a plain GREEN DOT") — its chip and its card row wear the map's own MeshCore marker
   const mg = await js(`(() => { const mk = KIT.ismMapIcon({ kind: 'meshcore', ntype: 'repeater', seen: 0 }).html;
     const les = [...document.querySelectorAll('.mDock[data-dock="layers"] .lsum .le')];
@@ -167,6 +167,14 @@ try {
              air: !!document.querySelector('.trkCard2 [data-tgl="adsb"] .dot') }; })()`);
   ok(mg.chip, '★★ MESHCORE in the LAYERS chip: the map’s own MeshCore marker (orange box + mast, the kit’s ismMapIcon), not a dot');
   ok(mg.row && mg.air, '★★ …and its LAYERS card row wears that marker in the dot’s place (the aircraft rows keep their dots)');
+  // ★★ beta98 MESHTASTIC: its own LAYERS row, wearing the green Meshtastic marker; its nodes drawn as their own dense layer
+  const mtg = await js(`(() => { const mk = KIT.ismMapIcon({ kind: 'meshtastic', ntype: 'repeater', seen: 0 }).html;
+    const inner = (h) => { const d = document.createElement('div'); d.innerHTML = h; const g = d.querySelector('svg'); return g ? g.innerHTML : ''; };
+    const row = document.querySelector('.trkCard2 [data-tgl="meshtastic"]');
+    return { row: !!row && /MESHTASTIC/.test(row.textContent) && !!row.querySelector('.lgm svg') && inner(row.querySelector('.lgm').innerHTML) === inner(mk) && /#67ea94/.test(row.innerHTML) && !row.querySelector('.dot'),
+             layers: !!gl.getSource('cm-d-meshtastic') && !!gl.getLayer('cm-dp-meshtastic') && !!gl.getLayer('cm-cl-meshtastic') }; })()`);
+  ok(mtg.row, '★★ MESHTASTIC has its own LAYERS row, wearing the green Meshtastic marker');
+  ok(mtg.layers && c.byKind.meshtastic === 3, `…its three nodes drawn, on a dense layer (and clusters) of their own, never MeshCore's (${c.byKind.meshtastic})`);
   ok(await js(`CM.MODES.filter(m => window.__cm.modes.includes(m.id)).every(m => /shared for the last/.test(document.querySelector('.trkCard2 [data-tgl="' + m.id + '"]')?.title || ''))`), 'each LAYERS chip’s tooltip says its window');
   ok(c.heardBy['a:4CA000'] === 2 && Object.entries(c.heardBy).some(([k, n]) => k.startsWith('nw:') && n === 2) && c.heardBy['p:G4ABC-9'] === 2, '★ merged: BAW696, a NAVTEX warning and an APRS station each "heard by 2"');
   ok(['aircraft', 'ship', 'dsc', 'navst', 'navwarn', 'navmet', 'navmsg', 'ndb', 'sonde', 'aprs', 'mesh'].every((k) => c.byKind[k] > 0), `every kind drawn at once: ${JSON.stringify(c.byKind)}`);
@@ -179,7 +187,7 @@ try {
   ok(await js(`[...ITEMS].some(i => i.kind === 'aircraft' && i.heard.some(h => h.sid === 'pi500')) && [...ITEMS].some(i => i.kind === 'dsc' && i.heard.some(h => h.sid === 'pi500'))`) && c.up === 3, `★★ its aircraft (from the V4s, not the front door's DSC radio) are on the map, the server counted ONCE (${c.up} of 3 sharing)`);
   ok(await js(`(() => { const p = [...ITEMS].filter(i => i.heard.some(h => h.sid === 'pi500')); const keys = p.map(i => i.key); return keys.length === new Set(keys).size && p.every(i => i.heard.filter(h => h.sid === 'pi500').length === 1); })()`),
      '★ the two identical V4 answers merged: one item per key, the Pi 500 once in each "heard by"');
-  ok(asked.xcover[0].split(',').sort().join() === 'adsb,ais,aprs,hfdl', `…for the layers it shares and that are on (${asked.xcover[0]})`);
+  ok(asked.xcover[0].split(',').sort().join() === 'adsb,ais,aprs,hfdl,meshtastic', `…for the layers it shares and that are on (${asked.xcover[0]})`);
   // ★★ beta96 EACH AIRCRAFT ITS OWN GLYPH (Stuart 11-26: "the correct icon for the aircraft type like the ADS-B map"): the
   //    ADS-B map's classes (KIT = adsblayer.js iconClassOf + its shapes), from a beta96 row's aircraft data (field 11) or, from
   //    an older server (the XCover's rows: no field 11), the type alone; the merge never blanks what another server knew
@@ -353,11 +361,16 @@ try {
   const PILLS = `Object.fromEntries(CM.MODES.map(m => [m.id, document.querySelector('.trkCard2 [data-tgl="' + m.id + '"] .n')?.textContent]).filter(([, v]) => v !== undefined))`;
   const pills = await js(PILLS);
   c = await cm();
-  ok(Object.values(pills).every((v) => /^\d+$/.test(v)) && Number(pills.ais) === c.byKind.ship && Number(pills.dsc) === c.byKind.dsc && Number(pills.ndb) === c.byKind.ndb && Number(pills.sondes) === c.byKind.sonde
+  const P = (v) => parseInt(v, 10);   // ★★ beta98 "3 of 5" where a receiver held more than it sent
+  ok(Object.values(pills).every((v) => /^\d+( of \d+)?$/.test(v)) && P(pills.ais) === c.byKind.ship && P(pills.meshtastic) === c.byKind.meshtastic && Number(pills.dsc) === c.byKind.dsc && Number(pills.ndb) === c.byKind.ndb && Number(pills.sondes) === c.byKind.sonde
      && Number(pills.aprs) === c.byKind.aprs && Number(pills.mesh) === c.byKind.mesh && Number(pills.navtex) === (c.byKind.navst || 0) + (c.byKind.navwarn || 0) + (c.byKind.navmet || 0),
      `a total in every pill, the status line's numbers (${JSON.stringify(pills)})`);
+  // ★★ beta98 HONEST TOTALS: the XCover sent 3 of its 5 Meshtastic nodes and 2 of its 4 ships ("tot") — said, never cut silently
+  ok(pills.meshtastic === '3 of 5' && pills.ais === '2 of 4' && pills.mesh === String(c.byKind.mesh), `"3 of 5" Meshtastic, "2 of 4" AIS; MeshCore (not trimmed) a plain count (${pills.meshtastic}, ${pills.ais}, ${pills.mesh})`);
+  ok(await js(`/of 5 heard: a receiver held more/.test(document.querySelector('.trkCard2 [data-tgl="meshtastic"] .n').title) && /hold 2 more than they share/.test(document.querySelector('.trkCard2 [data-tgl="meshtastic"]').title)`),
+     '…its tooltip says why (the count\'s title and the row\'s)');
   const stl = await js(`document.querySelector('.trkCard2[data-card="list"] .facts').textContent`);
-  ok(/\b4 aircraft \(all sources combined\)/.test(stl) && new RegExp(`\\b${Number(pills.ais) + Number(pills.dsc)} ships \\(AIS \\+ DSC combined\\)`).test(stl) && !/\d DSC\b/.test(stl),
+  ok(/\b4 aircraft \(all sources combined\)/.test(stl) && new RegExp(`\\b${P(pills.ais) + P(pills.dsc)} ships \\(AIS \\+ DSC combined\\)`).test(stl) && !/\d DSC\b/.test(stl),
      `the LIST's facts give COMBINED totals, the chips their breakdown (${stl.slice(0, 120)}…)`);
   ok(await js(`(() => { const s = MC.view.root.querySelector('.trkCard2[data-card="stats"] .stBody').textContent; return /RECEIVERS/.test(s) && /3\\/3/.test(s) && /AIRCRAFT \\(ALL SOURCES COMBINED\\)/.test(s); })()`), 'STATS: NOW — the receivers sharing and the combined totals');
   ok(await js(`[...document.querySelectorAll('.trkCard2[data-card="stats"] .stTab')].map(b => b.textContent).join() .includes('ADS-B')`), '…and a tab per mode on the map (NEWEST, FURTHEST from the receiver that heard it)');
@@ -456,7 +469,7 @@ try {
   await js(`document.querySelector('.trkCard2[data-card="servers"] [data-only=xcover]').click(); true`);
   ok(await until(`window.__cm.server === 'xcover'`), 'ONLY THIS: the XCover');
   c = await cm();
-  ok(Object.keys(c.byKind).every((k) => ['aircraft', 'ship', 'aprs'].includes(k)), `…what it heard only (${JSON.stringify(c.byKind)})`);
+  ok(Object.keys(c.byKind).every((k) => ['aircraft', 'ship', 'aprs', 'meshtastic'].includes(k)), `…what it heard only (${JSON.stringify(c.byKind)})`);
   ok(await js(`!!document.getElementById('onlyChip')`), '…said in MAP CONTROLS (ONLY XCover ✕)');
   await js(`document.getElementById('onlyChip').click(); true`); await card('servers', false);
   ok(await until(`window.__cm.server === ''`), '…and undone there');
@@ -579,7 +592,7 @@ try {
     ok([8, 7, 6, 5].every((z) => (at(z).inK.mesh || 0) + (at(z).clK.mesh || 0) >= 8 && (at(z).inK.aircraft || 0) + (at(z).clK.aircraft || 0) >= 8), 'mesh AND aircraft stay drawn at every zoom (icons or their own clusters)');
     ok(at(5).ind + at(5).cl >= 40 && at(5).ind + at(5).cl >= Math.round(at(6).ind * 0.6), `zoom 5 (SE England and beyond): ${at(5).ind} icons + ${at(5).cl} kind-glyph clusters — not a few blank discs`);
     ok([8, 7, 6].every((z) => at(z).cl === 0) && at(5).cl > 0, 'clusters only at zoom 5 and below (clusterMaxZoom 5)');
-    ok(rows.every((r) => r.glyphs.every((g) => /^cm-cl-(mesh|aircraft|ship|aprs)$/.test(g.k) && g.img && g.src === 'cm-d-' + g.k.slice(6))), 'every cluster is drawn as its kind\'s GLYPH from its own layer\'s source — mesh with mesh, aircraft with aircraft');
+    ok(rows.every((r) => r.glyphs.every((g) => /^cm-cl-(mesh|meshtastic|aircraft|ship|aprs)$/.test(g.k) && g.img && g.src === 'cm-d-' + g.k.slice(6))), 'every cluster is drawn as its kind\'s GLYPH from its own layer\'s source — mesh with mesh, aircraft with aircraft');
     ok(await js(`clusterLayers().every((l) => gl.getLayer(l.replace('cm-cl-', 'cm-cln-')) && gl.getLayer(l.replace('cm-cl-', 'cm-clb-')))`), '…each with its count badge');
     ok(await js(`(() => { const e = gl.getLayoutProperty('cm-cl-mesh', 'icon-image'); return Array.isArray(e) && e[0] === 'case'; })()`), '…the commonest sub-kind draws it (the repeater square for a repeater cluster)');
     ok(await js(`DENSE_KINDS.every((k) => { const c = gl.getSource('cm-d-' + k).serialize(); return c.cluster === true && c.clusterMaxZoom === 5 && c.clusterRadius === 22; })`), 'per layer, the earlier rule: clusterMaxZoom 5, radius 22');

@@ -38,6 +38,8 @@
     { id: 'sondes', label: 'SONDES', group: 'misc',     colour: '#7fd4ff', sec: 'z', win: 12 * H,  slow: true,  words: 'Radiosondes: the current and the last flight, with tracks' },
     { id: 'aprs',   label: 'APRS',   group: 'misc',     colour: '#facc15', sec: 'p', win: 6 * H,   slow: false, words: 'APRS stations, objects and weather with a position' },
     { id: 'mesh',   label: 'MESHCORE', group: 'misc',   colour: '#ff9f43', sec: 'm', win: 24 * H,  slow: false, words: 'MeshCore nodes, from their own public adverts (a person’s node rounded to ~1 km)' },
+    // ★★ beta98 (Stuart 11-29: "better add Meshtastic to the community map too") — the servers' mesh maps' green (ism.ts MAP_COLOURS)
+    { id: 'meshtastic', label: 'MESHTASTIC', group: 'misc', colour: '#67ea94', sec: 'mt', win: 24 * H, slow: false, words: 'Meshtastic nodes, from their own public position packets (a person’s node, or one that sends its position coarsely, rounded to ~1 km)' },
   ];
   const MODE = Object.fromEntries(MODES.map((m) => [m.id, m]));
   const SRC_BITS = [[1, 'adsb'], [2, 'acars'], [4, 'vdl2'], [8, 'hfdl']];   // ★ 16 = ADS-C: it rides a bearer
@@ -152,6 +154,16 @@
       if (!placed(lat, lon) || !(t > 0) || !(id || name)) continue;
       out.push({ key: 'm:' + (id || 'n:' + name), kind: 'mesh', modes: ['mesh'], lat, lon, t, title: name || id,
         d: { node: id, name, ntype: ['repeater', 'companion', 'room server', 'sensor'].includes(r[2]) ? r[2] : 'companion', approx: r[7] === 1, count: num(r[6]) || 0 }, heard: [seen(t)] });
+    }
+    for (const r of arr(c.mt, 1000)) {                      // ★★ beta98 Meshtastic [id, name, type, lat, lon, last, count, approx, precision bits]
+      if (!Array.isArray(r)) continue;
+      const lat = num(r[3]), lon = num(r[4]), t = num(r[5]), id = str(r[0], 16), name = str(r[1], 40), pb = num(r[8]);
+      if (!placed(lat, lon) || !(t > 0) || !(id || name)) continue;
+      const prec = pb !== null && pb > 0 && pb < 32 ? Math.round(pb) : 0;
+      // ★ a person's node or a node that keeps its position coarse is approximate, whatever a row says (the server marks both)
+      const ntype = ['repeater', 'companion', 'sensor'].includes(r[2]) ? r[2] : 'companion';
+      out.push({ key: 'mt:' + (id || 'n:' + name), kind: 'meshtastic', modes: ['meshtastic'], lat, lon, t, title: name || id,
+        d: { node: id, name, ntype, approx: r[7] === 1 || !!prec || ntype === 'companion', prec, count: num(r[6]) || 0 }, heard: [seen(t)] });
     }
     // ── NAVTEX, in the NAVTEX map's own shapes (sanitised by its own code when the kit is loaded) ──
     const k = K();
@@ -414,8 +426,39 @@
     }
   }
   /** The sections a layer brings (so an answer for some layers replaces only those). */
-  const SECTIONS = { a: ['a'], s: ['s'], d: ['d'], b: ['b'], o: ['o'], z: ['z'], p: ['p'], m: ['m'], n: ['ns', 'nw', 'nm', 'nx'] };
+  const SECTIONS = { a: ['a'], s: ['s'], d: ['d'], b: ['b'], o: ['o'], z: ['z'], p: ['p'], m: ['m'], mt: ['mt'], n: ['ns', 'nw', 'nm', 'nx'] };
   const sectionsOf = (layers) => [...new Set(layers.flatMap((l) => SECTIONS[MODE[l].sec] || []))];
+
+  /* ── ★★ beta98 HONEST TOTALS (community.json "tot", vibe_community.h): each capped section's REAL row count beside its rows.
+   *    A target's answer for some layers replaces only those sections AND their totals. ── */
+  const NOT_SECTIONS = ['v', 'on', 'now', 'layers', 'dropped', 'tot'];
+  /** `one` (a target's {sections, tot}) ← the answer `j` to a request for `layers`. */
+  function applyAnswer(one, j, layers) {
+    one.sections = one.sections || {}; one.tot = one.tot || {};
+    for (const k of sectionsOf(layers)) { delete one.sections[k]; delete one.tot[k]; }   // ★ what was asked and is absent is now empty
+    for (const k of Object.keys(j)) if (!NOT_SECTIONS.includes(k)) one.sections[k] = j[k];
+    const tot = j.tot && typeof j.tot === 'object' ? j.tot : {};
+    for (const k of Object.keys(tot)) { const n = num(tot[k]); if (n !== null && n >= 0 && k in one.sections) one.tot[k] = Math.min(1e7, Math.round(n)); }
+    return one;
+  }
+  /** Which mode a section's total speaks for (the aircraft section is every aviation mode at once: 'aircraft'). */
+  const TOT_MODE = { a: 'aircraft', s: 'ais', d: 'dsc', b: 'ndb', o: 'vor', z: 'sondes', p: 'aprs', m: 'mesh', mt: 'meshtastic', nw: 'navtex', nx: 'navtex' };
+  /** The rows the servers HELD but did not send, per mode ('aircraft' for the aviation section): Σ over every target of
+   *  max(0, total − rows sent). `targets` = [{sections, tot}]. Only what was cut — 0 / absent means nothing was. */
+  function trimmed(targets) {
+    const out = {};
+    for (const one of targets) {
+      if (!one || !one.tot) continue;
+      for (const k of Object.keys(one.tot)) {
+        const v = one.sections && one.sections[k];
+        const sent = Array.isArray(v) ? v.length : v && Array.isArray(v.list) ? v.list.length : v && Array.isArray(v.warnings) ? v.warnings.length : null;
+        if (sent === null || !TOT_MODE[k]) continue;
+        const miss = Math.max(0, one.tot[k] - sent);
+        if (miss) out[TOT_MODE[k]] = (out[TOT_MODE[k]] || 0) + miss;
+      }
+    }
+    return out;
+  }
 
   // ── words ──────────────────────────────────────────────────────────────────────────────────────────────────────────
   function ago(sec) {
@@ -703,7 +746,7 @@
 
   const api = { GROUPS, MODES, MODE, AGES, ADSB_STALE_SEC, FAST_SEC, SLOW_SEC, RETRY_SEC, RETRY_MAX_SEC, LIST_SEC, FETCH_TIMEOUT_MS, CONCURRENT,
                 itemsOf, merge, mergeRadios, fixSrcOf, fixJoin, nearestRx, furthest, distWords, modeCounts, primaryMode, shipsCombined, serverLayers, targets, askFor, textSource, filter, modesPresent, navtexFacets, perServer, listenUrl, dataBase, dataUrl, textUrl, stateOf,
-                dueLayers, noteResult, sectionsOf, ago, fade, esc, modeTip, ADDRESS_OK, SEA, seaSeverity, seaForecasts, seaShown, seaAttribution,
+                dueLayers, noteResult, sectionsOf, applyAnswer, trimmed, TOT_MODE, ago, fade, esc, modeTip, ADDRESS_OK, SEA, seaSeverity, seaForecasts, seaShown, seaAttribution,
                 ROUTE, SERVER_AC_SEC, TRAIL_FETCH_MAX, TRAIL_CACHE_SEC, TRACK_MAX, TRACK_KEEP_SEC, TRACK_GAP_SEC, TRACK_AIRCRAFT_MAX,
                 callsignOf, parseAdsbdb, serverRoute, routeJudge, routeLine, airportWords, gcNm, trackNote, trackLines, parseTrail, trailUrls, aircraftTableUrl, tableRow };
   root.CommunityMap = api;
