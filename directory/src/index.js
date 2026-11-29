@@ -1133,6 +1133,7 @@ async function list(env, url, request) {
  *    directory already shows publicly — and the grid CUT TO FOUR CHARACTERS (≈ 100 × 200 km) with its centre, never the
  *    six-character square or the listing's lat/lon. No LAN address, nothing per visitor. */
 // ★ beta94 pass 2: every mode a server maps (Stuart 11-25) — amateur digital spots excluded (PSK Reporter has them)
+export const COMMUNITY_MAX = 5000;   ///< ★ beta98-2 contributors listed (was a silent 500)
 export const COMMUNITY_LAYERS = ['adsb', 'acars', 'vdl2', 'hfdl', 'ndb', 'vor', 'ais', 'dsc', 'navtex', 'sondes', 'aprs', 'mesh', 'meshtastic'];   // ★★ beta98 + Meshtastic (its own layer)
 const CONTRIB_CACHE_SEC = 120;
 /** {communityMap:true, communityLayers:[…known words…]} when the server says it shares; else {} (nothing said). */
@@ -1158,8 +1159,10 @@ export function landingViewersOf(status) {
 }
 /** {radios:[id, …]} for a server with two or more addressable radios (ids as /r/<id>/ takes them, at most 8); else {}. */
 export function radioIdsOf(status) {
+  // ★★ beta98-2 (Stuart 11-29: nothing hidden) every radio the server lists — up to the 32 its status carries (was 8: a
+  //    ninth radio's aircraft were silently missing from the map)
   const ids = [...new Set((Array.isArray(status && status.radios) ? status.radios : []).slice(0, 32)
-    .map((r) => (r && typeof r.id === 'string' && /^[A-Za-z0-9_-]{1,24}$/.test(r.id) ? r.id : '')).filter(Boolean))].slice(0, 8);
+    .map((r) => (r && typeof r.id === 'string' && /^[A-Za-z0-9_-]{1,24}$/.test(r.id) ? r.id : '')).filter(Boolean))];
   return ids.length > 1 ? { radios: ids } : {};
 }
 /** One contributor as the map page sees it — or null when it cannot be one (not sharing, no usable https address). */
@@ -1199,8 +1202,12 @@ async function community(env, url) {
   const { results } = await withAliasCol((sql) => env.DB.prepare(sql).bind(now()).all(),
     `SELECT id, name, url, grid, country, status_json, updated_at, slug, until /*ALIAS*/
        FROM servers WHERE ${LIVE_WHERE} AND status_json LIKE '%"communityMap":true%' ORDER BY country, name`);
-  const servers = (results || []).map((r) => contributorOf(r, aliasOn(r))).filter(Boolean).slice(0, 500);
-  const res = json({ servers, count: servers.length, layers: COMMUNITY_LAYERS, at: now() }, 200,
+  // ★★ beta98-2 (Stuart 11-29: nothing cut silently) at most COMMUNITY_MAX contributors (was a silent 500): the page reads
+  //    each one itself, so this bounds the page's work, not the Worker's (the list is one cached D1 read). Past it, "total"
+  //    says how many share and the page's status line says "N of M".
+  const all = (results || []).map((r) => contributorOf(r, aliasOn(r))).filter(Boolean);
+  const servers = all.slice(0, COMMUNITY_MAX);
+  const res = json({ servers, count: servers.length, total: all.length, layers: COMMUNITY_LAYERS, at: now() }, 200,
                    { 'cache-control': `public, max-age=${CONTRIB_CACHE_SEC}` });
   try { await cache.put(key, res.clone()); } catch { /* no cache here: answered anyway */ }
   return res;
