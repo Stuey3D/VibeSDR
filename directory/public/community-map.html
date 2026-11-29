@@ -134,12 +134,14 @@ const layersOn = () => PRESENT.filter((m) => F.groups.has(CM.MODE[m].group) && !
 const wantedLayers = () => CM.MODES.filter((m) => F.groups.has(m.group) && !F.off.has(m.id)).map((m) => m.id);
 
 /* ══ READING — /api/community once (then every LIST_SEC), each receiver directly, ≤ CONCURRENT at a time ══ */
+let SERVERS_TOTAL = 0;
 async function loadList() {
   try {
     const r = await fetch('/api/community', { cache: 'no-cache' });
     const j = await r.json();
     const keep = new Map(SERVERS.map((s) => [s.id, s]));
     SERVERS = (Array.isArray(j.servers) ? j.servers : []).filter((s) => s && typeof s.id === 'string').map((s) => Object.assign(keep.get(s.id) || {}, s));
+    SERVERS_TOTAL = typeof j.total === 'number' && j.total > SERVERS.length ? Math.round(j.total) : 0;   // ★★ beta98-2 more share than were listed
     for (const id of [...DATA.keys()]) if (!SERVERS.some((s) => s.id === id)) DATA.delete(id);
     listAt = Date.now();
   } catch { if (!SERVERS.length) MC.view.note('The directory could not be reached. Trying again shortly.'); }
@@ -870,7 +872,7 @@ function statusParts() {
   const air = new Set(SHOWN.filter((i) => i.kind === 'aircraft').flatMap((i) => i.modes)).size > 1 ? 'aircraft (all sources combined)' : 'aircraft';
   const rows = KIND_WORDS.filter(([k]) => by[k]).map(([k, w]) => [k, by[k], k === 'aircraft' ? air : k === 'ship' ? shipWords : w]);
   const only = F.server ? (SERVERS.find((s) => s.id === F.server) || {}).name || '' : '';
-  const text = `${up} of ${SERVERS.length} receiver${SERVERS.length === 1 ? '' : 's'} sharing · ${rows.map(([, n, w]) => `${n} ${w}`).join(' · ') || (up ? 'nothing in this filter' : 'loading…')}`
+  const text = `${up} of ${SERVERS.length} receiver${SERVERS.length === 1 ? '' : 's'} sharing${SERVERS_TOTAL ? ` (${SERVERS.length} of ${SERVERS_TOTAL} listed)` : ''} · ${rows.map(([, n, w]) => `${n} ${w}`).join(' · ') || (up ? 'nothing in this filter' : 'loading…')}`
     + (only ? ` · only ${only}` : '');
   return { up, rows, text };
 }

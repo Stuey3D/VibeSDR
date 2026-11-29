@@ -56,6 +56,12 @@ console.log('== 1. the Worker: who contributes');
   ok(!na || (na.address === null || na.address === 'noalias.vibeserver.vibesdr.net'), 'an owner without the vibesdr.net address gets none (where the column exists)');
   ok(na && JSON.stringify(na.radios) === '["8c02e830","370b773e"]' && s && !('radios' in s), `a MULTI-RADIO server lists its radio ids (deduped, checked); a single-radio one none (${na && na.radios})`);
   ok(/max-age=120/.test(r.headers.get('cache-control') || '') && r.headers.get('access-control-allow-origin') === '*', 'cacheable for two minutes, CORS open');
+  // ★★ beta98-2 nothing silently cut: "total" beside the list; every radio a server lists (was the first 8)
+  ok(j.total === j.servers.length && j.count === j.servers.length, `the list says its total (${j.total})`);
+  const W = await import(new URL('src/index.js', dir));
+  const twelve = W.radioIdsOf({ radios: Array.from({ length: 12 }, (_, i) => ({ id: 'r' + i })) });
+  ok(twelve.radios && twelve.radios.length === 12, `a 12-radio server: all 12 radios read (it stopped at 8) — ${twelve.radios && twelve.radios.length}`);
+  ok(W.COMMUNITY_MAX === 5000, 'contributors listed: up to 5 000 (was a silent 500)');
   await worker.fetch(req('/api/community'), env, {});
   ok(cachePuts === 1, 'the second ask is the edge cache (one D1 read)');
   const d = await (await worker.fetch(req('/api/directory'), env, {})).json();
@@ -354,6 +360,18 @@ console.log('== 4. furthest by fix source, units');
                              s: many(500, (i) => [200000000 + i, 50 + i / 1e3, 1, now, 1, 1, 'cargo', 'A', 'S' + i, '']) }, list[0]);
   ok(big.filter((i) => i.kind === 'meshtastic').length === 1000 && big.filter((i) => i.kind === 'mesh').length === 1000 && big.filter((i) => i.kind === 'ship').length === 500,
      'the page reads every row a server may send (1000 MeshCore, 1000 Meshtastic, 500 ships): no second silent cut');
+  // ★★★ beta98-2 THE BUSY DAY (Stuart 11-29: "on a strong day loads come in such as aircraft etc then they need to display"):
+  //     3 000 aircraft, 2 000 ships, 1 500 APRS, 300 DSC — every one an item; a broken answer past the page's own ceiling
+  //     (the server's hard 16 384) is cut AND counted, never silently
+  const busy = CM.itemsOf({ on: true, now, a: many(3000, (i) => [(0x700000 + i).toString(16).toUpperCase(), 35 + (i % 60) * 0.4, -10 + Math.floor(i / 60) * 0.6, 5, 36000, 90, 450, 1, 'BAW' + i, '', 'A320']),
+                            s: many(2000, (i) => [235000000 + i, 49 + (i % 50) * 0.2, -6 + Math.floor(i / 50) * 0.3, now - i, 12, 231, 'cargo', 'A', 'SHIP ' + i, '']),
+                            p: many(1500, (i) => ['M' + i + '-9', 'M' + i + '-9', 50 + (i % 40) * 0.1, -4 + Math.floor(i / 40) * 0.1, now - i, '/>', 'station', 'moving']),
+                            d: many(300, (i) => [now - i * 60, 50 + i * 0.01, -5 + i * 0.01, 0, `DSC routine from ${232000000 + i}`, 'f' + i]) }, list[0]);
+  const bk = (k) => busy.filter((i) => i.kind === k).length;
+  ok(bk('aircraft') === 3000 && bk('ship') === 2000 && bk('aprs') === 1500 && bk('dsc') === 300, `busy day: every row an item (${bk('aircraft')} aircraft, ${bk('ship')} ships, ${bk('aprs')} APRS, ${bk('dsc')} DSC)`);
+  ok(CM.SECTION_MAX === 16384 && CM.PAGE_CAP.a === 16384 && CM.PAGE_CAP.m === 1000, 'the page reads up to the server\'s own hard ceiling (16 384); mesh keeps its 1000 (b98-2-mesh-keep)');
+  const over = CM.applyAnswer({ sections: {} }, { v: 2, on: true, now, a: many(16400, (i) => [(0x100000 + i).toString(16).toUpperCase(), 50, 1, 1, 1, 1, 1, 1, '', '', '']) }, ['adsb']);
+  ok(CM.itemsOf(Object.assign({ on: true, now }, over.sections), list[0]).length === 16384 && CM.trimmed([over]).aircraft === 16, `past the page's ceiling: 16 384 drawn and the 16 cut COUNTED (${JSON.stringify(CM.trimmed([over]))})`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
