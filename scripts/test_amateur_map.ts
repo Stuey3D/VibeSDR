@@ -185,7 +185,7 @@ const meshDone = (async () => {
 
 /* ── the pages ── */
 {
-  const main = readFileSync('web/client/src/main.ts', 'utf8');
+  const main = readFileSync('web/client/src/main.ts', 'utf8') + readFileSync('web/client/src/digiMapPage.ts', 'utf8');   // ★ b100 the window's page moved to digiMapPage.ts
   ok(/<title>VibeSDR — Amateur Map<\/title>/.test(main) && /title: 'AMATEUR MAP', exitLabel: 'Close the map'/.test(main), 'web: the window is the AMATEUR MAP (b97: the card system\'s title, ✕ closes it)');
   ok(/\$\{AMATEUR_JS\}/.test(main) && /function aprsIn\(\) \{ return aprs\.filter\(\(a\) => \{ const f = firstAt\('aprs:' \+ a\.key, null\); return sess \? sessOk\(f\) : amKeep\(a\.age, win\); \}\); \}/.test(main), 'web: APRS through the window rule');
   ok(/for \(const a of aprsIn\(\)\) \{/.test(main) && /const aw = aprsIn\(\);/.test(main), 'web: APRS drawn and counted from the window');

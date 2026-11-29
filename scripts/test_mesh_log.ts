@@ -78,7 +78,7 @@ ok(lines[3].endsWith(`"'=SUM(A1)"`), '★ a message that looks like a formula is
 ok(meshExportName('meshcore', H14, 'csv', false) === 'MeshCore public 2026-11-28 1400.csv' && meshExportName('', H14, 'txt', true) === 'Mesh public 2026-11-28 1400 UTC.txt', 'the file names');
 
 console.log('wiring');
-const html = fs.readFileSync('web/client/index.html', 'utf8'), main = fs.readFileSync('web/client/src/main.ts', 'utf8');
+const html = fs.readFileSync('web/client/index.html', 'utf8'), main = fs.readFileSync('web/client/src/main.ts', 'utf8') + fs.readFileSync('web/client/src/galleryPanel.ts', 'utf8');   // ★ b100 the gallery's code moved
 const app = fs.readFileSync('src/components/GalleryOverlay.tsx', 'utf8');
 ok(/data-kind="meshlog">MESH</.test(html) && /#galText, #galMeshList/.test(html), 'the web page: the MESH chip; the list scrolls in the scrollbar lane');
 ok(/isMeshLog\(it\)\) \{ galShowMesh\(it, body\); return; \}/.test(main) && /meshLogTitle\(it, Date\.now\(\) \/ 1000\)/.test(main), 'the web: a mesh log opens as its list; its row titled in local time');

@@ -125,7 +125,7 @@ console.log('── beta92 the FIT key: the filtered stations only, and the rece
   ok(fns.digiShownPoints(spots, ft8, aprsP, true).length === 3, 'APRS counted while its key is on');
   ok(DIGI_FIT_MAX_ZOOM <= 10, `one station: a regional view, not a street (cap ${DIGI_FIT_MAX_ZOOM})`);
   ok(!/[`\\]/.test(DIGI_FIT_JS), 'no backtick or backslash (it is embedded in the pages\' template literals)');
-  const app = readFileSync('src/components/MapOverlay.tsx', 'utf8'), web = readFileSync('web/client/src/main.ts', 'utf8');
+  const app = readFileSync('src/components/MapOverlay.tsx', 'utf8'), web = readFileSync('web/client/src/main.ts', 'utf8') + readFileSync('web/client/src/digiMapPage.ts', 'utf8');   // ★ b100 the window's page
   ok(/window\.__mapAuto=\{state:function\(\)\{return digiFit\?digiFit\.state\(\)/.test(app) && /fit:function\(\)\{if\(digiFit\)digiFit\.fitNow\(\);\}/.test(app), 'the app\'s spots maps: AUTO / FIT in MAP CONTROLS, as every map\'s (★★★ beta97 the cards)');
   // ★★★ beta96 stage 7 THE AMATEUR MAP: APRS through the HEARD IN window, then MESH and BEACONS (amateurMap.ts AMATEUR_JS)
   ok(/VibeAutoFit\.attach\(map,\{\s*points:function\(\)\{return digiShownPoints\(spots,function\(s\)\{return !!markers\[key\(s\)\];\},aprsPts\.filter\(function\(a\)\{return amKeep\(a\.age,amWin\(\)\);\}\),aprsOn\)[^]*?receiver:function\(\)\{return \(RX_LAT\|\|RX_LON\)\?\{lat:RX_LAT,lon:RX_LON\}:null;\}/.test(app),

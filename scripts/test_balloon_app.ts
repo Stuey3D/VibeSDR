@@ -81,7 +81,7 @@ ok('…under Amateur on the UHF tab', DECODER_PLACES.uhf.some((g) => g.group ===
 
 // ── both clients wired, and only where the server offers it ──
 const src = (q: string) => readFileSync(new URL('../' + q, import.meta.url), 'utf8');
-const html = src('web/client/index.html'), main = src('web/client/src/main.ts'), dec = src('web/client/src/decoders.ts');
+const html = src('web/client/index.html'), main = src('web/client/src/main.ts') + src('web/client/src/galleryPanel.ts'),   /* ★ b100 the gallery's code moved */ dec = src('web/client/src/decoders.ts');
 ok('web: the BALLOONS key, hidden until the server says so', /data-dec="balloon" hidden/.test(html));
 ok('web: shown only where "balloon"', main.includes('balloonCap = j.balloon === true || !!decWhy.balloon'));
 ok('web: the rows, the pictures and the pins', html.includes('id="balloonRows"') && html.includes('id="balloonPics"') && html.includes('id="balloonBaud"') && main.includes('function renderBalloon'));

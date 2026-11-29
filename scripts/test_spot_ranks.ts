@@ -20,7 +20,8 @@ ok(rankCard({ ...j, ranks: { call: 'G4ABC', psk: { bands: { 'All': { reports: 1 
 // ★ beta92 (Stuart 11-23: in the top on 60 m / 80 m "but no mention of it on the server itself" — he was on DIGITAL SPOTS):
 //   the card shows on ALL and on the spot kinds the ranking is about, in the app and on the web page.
 {
-  const web = require('node:fs').readFileSync(new URL('../web/client/src/main.ts', import.meta.url), 'utf8');
+  const web = require('node:fs').readFileSync(new URL('../web/client/src/main.ts', import.meta.url), 'utf8')
+    + require('node:fs').readFileSync(new URL('../web/client/src/galleryPanel.ts', import.meta.url), 'utf8');   // ★ b100 the gallery's code moved
   const app = require('node:fs').readFileSync(new URL('../src/components/GalleryOverlay.tsx', import.meta.url), 'utf8');
   ok(/const RANK_KINDS = \['', 'ft8', 'cw', 'psk'\];/.test(web) && /if \(RANK_KINDS\.includes\(galKind\) && galPage === 1\)/.test(web),
     'web: the ranking card on ALL, DIGITAL SPOTS, CW and PSK');
