@@ -260,9 +260,9 @@ console.log('── every map uses it ──');
 {
   const app = readFileSync('src/components/MapOverlay.tsx', 'utf8');
   const tracksWeb = readFileSync('web/client/src/tracks.ts', 'utf8') + readFileSync('web/client/src/mapChrome.ts', 'utf8');   // ★ the card system moved to mapChrome.ts
-  const main = readFileSync('web/client/src/main.ts', 'utf8');
+  const main = readFileSync('web/client/src/main.ts', 'utf8') + readFileSync('web/client/src/digiMapPage.ts', 'utf8');   // ★ b100 the window's page
   const dsc = readFileSync('web/client/src/dsc.ts', 'utf8');
-  const ndbWeb = readFileSync('web/client/src/ndb.ts', 'utf8');
+  const ndbWeb = readFileSync('web/client/src/ndb.ts', 'utf8') + readFileSync('web/client/src/ndbView.ts', 'utf8');   // ★ b100 the view moved to ndbView.ts
   const ndbLayer = readFileSync('web/mapkit/ndblayer.js', 'utf8');
   const trackLayer = readFileSync('web/mapkit/tracklayer.js', 'utf8');
   const ndbList = readFileSync('src/components/NdbLiveList.tsx', 'utf8');

@@ -259,7 +259,8 @@ eq('live: quiet', app.ndbRowLive(a.beacons[3], NOW * 1000), false);
      && shim.indexOf('ownerDecide(', at) > shim.indexOf('adminGate(', at));
   const card = readFileSync(new URL('../src/components/NdbLiveList.tsx', import.meta.url), 'utf8');
   ok('app card: the keys only for the owner', card.includes("{!!b.sus && owner && !!onDecide && ("));
-  const wv = readFileSync(new URL('../web/client/src/ndb.ts', import.meta.url), 'utf8');
+  const wv = readFileSync(new URL('../web/client/src/ndb.ts', import.meta.url), 'utf8')
+           + readFileSync(new URL('../web/client/src/ndbView.ts', import.meta.url), 'utf8');   // ★ b100 the view moved to ndbView.ts
   ok('web card: the keys only for the owner', wv.includes("(b.sus && owner ? '<div class=\"own\">"));
 }
 

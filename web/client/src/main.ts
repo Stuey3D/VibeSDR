@@ -48,7 +48,11 @@ import { IsmBox, type IsmReport, type IsmBand, ismGainChip, ismMapIcon, ismMapLa
          ismIsNodeCard, ismNodesParse, ismGalCard, ismGalRows, ismGalStatus, ismMapHeard, ismMapRank, ismInRange, ismRangeOf, ismGalMerge,
          ismNodeCardBand, ISM_RANGES, ISM_LIVE_RANGES, ISM_RANGE_HINT_LIVE, ISM_RANGE_HINT_GAL, type IsmGalNode,
          ismPlotted, ismRouteKnown, ismRouteOf, ismMarkSuspects, ismMilesPref, ISM_UNITS_EVENT, type IsmDevice } from './ism';
-import { NdbView, NDB_DLG_CSS, type NdbReport } from './ndb';
+import type { NdbReport } from './ndb';
+import type { NdbView } from './ndbView';
+/** ★★ b100 main.ts split: NDB's view (ndbView.ts — the beacon layer's driver, the card, the dialogs) comes when NDB first
+ *  goes live (ndbUiOn); a report that arrives meanwhile is kept (ndbReport) and drawn when it lands. */
+const ndbMod = lazyModule(() => import('./ndbView'), 'NDB');
 import { navSanitise, navRows, navStatus, navRangeOf, navSince, navSiteColour, navRowAge, navName, navItems, NAV_RANGES, NAV_RANGE_HINT, NAV_EMPTY, type NavReport } from '../../../src/services/navtexMap';
 import { navWarnSanitise, navWarnVisible, navWarnItems, navWarnStatus, navWarnSummary, navWarnTag, navMetSanitise, navMetVisible, navMetListed, navMetRowWords, navMetItems,
          navMetStatus,  navFcGale, navBuilding,   type NavWarnReport, type NavMetReport } from '../../../src/services/navtexWarn';
@@ -10514,8 +10518,21 @@ function ndbUiOn() {
   wholeRadioLock(true, 'NDB');
   applyRateOptions();
   populateHw();
-  if (!document.getElementById('ndbDlgCss')) { const st = document.createElement('style'); st.id = 'ndbDlgCss'; st.textContent = NDB_DLG_CSS; document.head.appendChild(st); }
-  if (!ndbView) ndbView = new NdbView({
+  ndbViewMake();
+  closePanels();
+  /* ★★★ beta96 stage 8: NDB is a live state of the AIR & SEA map: the beacons at their published positions with the 3-bar
+   *  meter (ndblayer.js on the map's own map), RINGS · UNHEARD in its top bar, the tiles, HEARD LOG · FIND NDB · STATS and
+   *  the beacon list under NAVAIDS, the card over the map, EXIT NDB — and every other layer this server holds beside them */
+  asOpen({ by: 'mode', tab: 'navaids', sort: 'nearest' });
+  updateVts();
+}
+/** ★★ b100 the view made once its code is here (at once when it is): the report that waited drawn, the map told. */
+function ndbViewMake() {
+  if (ndbView) return;
+  const M = ndbMod.now();
+  if (!M) { ndbMod.when(() => { if (ndbOn && !ndbView) { ndbViewMake(); if (ndbReport) ndbView!.update(ndbReport); asRender(); } }); return; }
+  if (!document.getElementById('ndbDlgCss')) { const st = document.createElement('style'); st.id = 'ndbDlgCss'; st.textContent = M.NDB_DLG_CSS; document.head.appendChild(st); }
+  ndbView = new M.NdbView({
     onExit: () => ndbSetMode(false),
     find: (q) => spec?.ndbFind(q, q ? 120 : 300),
     stats: () => spec?.ndbStats(),
@@ -10523,12 +10540,6 @@ function ndbUiOn() {
     owner: () => adminUnlocked,
     decide: (act, ident, hz, airfield) => spec?.ndbConfirm(act, ident, hz, airfield),
   });
-  closePanels();
-  /* ★★★ beta96 stage 8: NDB is a live state of the AIR & SEA map: the beacons at their published positions with the 3-bar
-   *  meter (ndblayer.js on the map's own map), RINGS · UNHEARD in its top bar, the tiles, HEARD LOG · FIND NDB · STATS and
-   *  the beacon list under NAVAIDS, the card over the map, EXIT NDB — and every other layer this server holds beside them */
-  asOpen({ by: 'mode', tab: 'navaids', sort: 'nearest' });
-  updateVts();
 }
 function ndbUiOff() {
   ndbOn = false; setTimeout(drmBoxSync, 0);
