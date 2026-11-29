@@ -16,6 +16,7 @@
 #pragma once
 #include "vibe_dab_own.h"   // ★★ V12 own station: nFromBench — the dabStations block
 #include "vibe_dab_wide.h"  // ★★ V12 Phase 2: dabListeners — the DAB locked-range profile
+#include "vibe_benchmark_ahf.h"   // ★★ b100 the Airspy HF+'s own sample path (ahf_iq_1475) — the R6 rate verdict reads it
 #include "vibedsp/vibedsp.h"
 #include "vibedsp/vibe_denormals.h"
 #if defined(VIBE_HAVE_OPUS)
@@ -472,7 +473,7 @@ inline std::string runBenchmark(const std::function<void(int, int, const std::st
         //   after two more had joined — the bar ran past its end.)
         // ★ V12: the standard and decoder rows count whether or not they run (a skipped one is a step done at once);
         //   the wide rows add their own.
-        p.steps.store(1 + 1 + 7 + 1 + 4 + 7 + 4 + 8 + benchdec::moreDecoderSteps() + (moreRows ? moreRowSteps : 0) + wideSteps
+        p.steps.store(1 + 1 + 7 + 1 + 1 /* ahf_iq_1475 */ + 4 + 7 + 4 + 8 + benchdec::moreDecoderSteps() + (moreRows ? moreRowSteps : 0) + wideSteps
                       + profileSteps);
         { std::lock_guard<std::mutex> lk(p.m); p.label = "starting"; }
     }
@@ -566,6 +567,26 @@ inline std::string runBenchmark(const std::function<void(int, int, const std::st
             const double tz = benchdec::rowClock();
             res.push_back(runOne("zoom_2048", zl, fz, M::WFM, 200000, fmCache[fz], secondsPerScenario, false, 25000.0));
             res.back().ms = (int)std::lround(1000.0 * (benchdec::rowClock() - tz));
+        }
+    }
+    /* ★★★ b100 THE AIRSPY HF+'s OWN SAMPLE PATH at 1475 kS/s (vibe_benchmark_ahf.h). libairspyhf's consumer thread
+     *  (vibe-ahf-iq) is a separate thread from everything above, and on firmware R6 the rate is chosen from this file
+     *  (vibe_airspyhf_fw.h benchFromJson: the worse of this and the demod rows' projection). Only where an HF+ is set up,
+     *  or none is (today's full run); not in a build without the vendored library (the iOS lib). */
+    {
+        const std::string al = "Airspy HF+ sample path @ 1475 kS/s";
+        benchStep(al);
+        if (progress) progress(N - 1, N, al);
+        if (!benchahf::kHaveRow) notRun.push_back({ "ahf_iq_1475", "not run \u2014 this build has no Airspy HF+ driver" });
+        else if (!gated("ahf_iq_1475")) {
+            const benchahf::Figures f = benchahf::measure(std::max(1.5, std::min(3.0, secondsPerScenario / 2)));
+            if (f.zeroIfPct >= 0) {
+                Result r; r.id = "ahf_iq_1475"; r.label = al; r.rate = benchahf::kRate; r.pct = f.zeroIfPct;
+                r.hottest = "vibe-ahf-iq"; r.ms = f.ms;
+                r.threads.push_back({ "vibe-ahf-iq (Zero-IF: IQ balancer + rotator)", f.zeroIfPct });
+                if (f.lowIfPct >= 0) r.threads.push_back({ "vibe-ahf-iq (Low-IF: rotator only)", f.lowIfPct });
+                res.push_back(r);
+            }
         }
     }
     fmCache.clear(); nbCache.clear();   // ★ up to ~50 MB of test signal at the higher rates: not held through the rest

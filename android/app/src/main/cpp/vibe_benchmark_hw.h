@@ -144,6 +144,7 @@ enum class Need {
     Lrpt,        // ★ V12 METEOR LRPT: 137.1 or 137.9 MHz (an IQ slice — never an Icom)
     Pkt9600,     // ★ V12 9600 packet (G3RUH on the channel IQ): 2 m or 70 cm on any SDR, never an Icom (local_sdr_shim pkt9600)
     Dvsig,       // ★ V12 DV signalling: VHF 136–174 or UHF 400–470 MHz on any SDR, never an Icom (vibe_radio_caps.h)
+    AirspyHf,    // ★ b100 an Airspy HF+ here: its own sample path (vibe_benchmark_ahf.h — the R6 rate verdict reads it)
 };
 
 struct Gate { bool run = true; std::string why; };
@@ -233,6 +234,9 @@ inline Gate gateNeed(const Hw& hw, Need n) {
             if (!any([](const Radio& r) { return r.driver != "icom" && (touches(r, 136e6, 174e6) || touches(r, 400e6, 470e6)); }))
                 return no("no radio here reaches DMR / D-STAR / YSF (VHF 136–" "174 or UHF 400–" "470 MHz)");
             break;
+        case Need::AirspyHf:
+            if (!any([](const Radio& r) { return r.driver == "airspyhf"; })) return no("no Airspy HF+ here");
+            break;
         case Need::Spots:
             if (!any([](const Radio& r) { return hasHf(r) || touches(r, 28e6, 29.7e6) || touches(r, 50e6, 54e6) || touches(r, 144e6, 148e6); }))
                 return no("no radio here reaches a digital-spots band (HF, 6 m or 2 m)");
@@ -248,6 +252,7 @@ inline Need needFor(const std::string& id) {
     if (is("wfm_") || is("rdsx_") || is("zoom_") || id == "lk_wfm" || id == "auto_wfm") return Need::Wfm;
     if (id == "dec_dxscan") return Need::Wfm;   // ★★★ V12 the DX scanner's FM sweep: only where a radio reaches Broadcast FM
     if (id == "dab" || is("dab_")) return Need::Dab;
+    if (id == "ahf_iq_1475") return Need::AirspyHf;
     if (is("adsb")) return Need::Adsb;
     if (id == "dec_ais" || id == "dec_aisdsc") return Need::Ais;   // ★ beta96 the maritime combination too
     if (id == "dec_vdl2" || id == "dec_acars") return Need::Avdata;
