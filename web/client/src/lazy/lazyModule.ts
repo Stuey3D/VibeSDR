@@ -1,0 +1,33 @@
+/**
+ * lazy/lazyModule.ts — ONE shape for a feature whose code is fetched the first time it is used (b100 page diet, Stuart
+ * 11-29: a FernSDR-class first visit "so that poor internet connections and low end devices can handle it").
+ *
+ *   const sat = lazyModule(() => import('../satellites'));
+ *   sat.now()     the module if it is in, else null — for a caller that must answer NOW (an event, a draw)
+ *   sat.load()    fetch it, once; a failed fetch (a link that dropped) is forgotten, so the next call tries again
+ *   sat.when(f)   f now if it is in, else once it lands — a key pressed before the chunk arrived still does its job
+ *                 (never a dead key); a failure says so on the console, runs `failed` (a caller's own "asked" flag back)
+ *                 and leaves the key working for another press
+ *
+ * ★★ The chunk is served like every other /vs/ file (build-web.mjs registers every esbuild output in vibe_web_page.h), from
+ *    the page's own server — a vibesdr.net page's chunk URLs resolve against the module's own URL (the tunnel host, never
+ *    the Worker: index.html's loader and origin.ts assetOrigin).
+ */
+export interface LazyModule<T> {
+  now(): T | null;
+  load(): Promise<T>;
+  when(f: (m: T) => void, failed?: () => void): void;
+}
+export function lazyModule<T>(fetch: () => Promise<T>, what = 'a feature'): LazyModule<T> {
+  let mod: T | null = null;
+  let loading: Promise<T> | null = null;
+  const load = () => loading ??= fetch().then((m) => (mod = m), (e) => { loading = null; throw e; });
+  return {
+    now: () => mod,
+    load,
+    when(f, failed) {
+      if (mod) { f(mod); return; }
+      load().then(f, (e) => { console.warn(`${what} did not load — try again`, e); failed?.(); });
+    },
+  };
+}

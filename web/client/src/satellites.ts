@@ -145,10 +145,7 @@ export interface SatPanelDeps {
   /** ★★★ beta96 single mode: satellites — GALLERY on the watch view (the last pass's pictures and packets) */
   openGallery?: () => void;
 }
-/** ★★★ beta96 a schedule is stored for this server — main.ts makes the panel at start-up so it runs with the mode off. */
-export function satSchedStored(server: string): boolean {
-  try { return SatSchedule.fromJSON(localStorage.getItem(SAT_SCHED_KEY), Date.now() / 1000).all(server).length > 0; } catch { return false; }
-}
+export { satSchedStored } from './satSchedStored';   // ★★ b100 page diet: the start-up check, without this file
 /** ★ 1.9: what the MAP key hands the DIGI MODES map (b90-maps' DigiMapOpts shape) — its APRS layer, and an overlay of the
  *  pass's orbit, footprint and the bird ("ISS PASS"); the stations carry "via ISS" from the server (aprs …sat). */
 export interface SatMapOpen { layer: 'aprs'; overlay: SatMapOverlay | null }

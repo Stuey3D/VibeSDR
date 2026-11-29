@@ -92,7 +92,12 @@ import { type VorMapReport } from '../../../src/services/vorMap';
 import { parsePacketCaps, packetChoices, packetDefault, packetFecShown, packetParams, packetTune, packetHint, packetIdle,
          parsePacketFrame, packetFrameHead, packetHexGrouped, packetMergeLog, packetStatusExtra,
          type PacketCaps, type PacketMode, type PacketFrame } from '../../../src/services/packet';
-import { SatPanel, satSchedStored } from './satellites';
+import type { SatPanel } from './satellites';
+import { satSchedStored } from './satSchedStored';
+import { lazyModule } from './lazy/lazyModule';   // ★★ b100 page diet: features fetched the first time they are used
+/** ★★ b100 page diet: SATELLITE's window (satellites.ts — the timetable, the half-globe, PASS PREVIEW, the sky plot, the
+ *  constellation card: ~45 KB of gzip) is fetched the first time a satellite message or key needs it (satPanelGet). */
+const satMod = lazyModule(() => import('./satellites'), 'SATELLITE');
 import { SatStepKeeper, satAnchorX, satFollowCentreHz, satViewMove, satClickDialHz, satPassbandOf, spotBandCell, spotViaText, type SatPassband } from '../../../src/services/satTune';   // ★★★ beta97 tuning inside a pass
 import { satSingleWatch, SAT_SINGLE_WHY, type SatHybridInfo } from '../../../src/services/satSingle';   // ★★★ beta96 single mode: satellites   // ★★★ V12 SATELLITE mode — the window (timetable, pick box, half-globe, AUTO DOPPLER)
 import { parseSatTelemetry, satCapFrom, satDopplerBadge, satMarkerShiftHz, satPacketBaud, SAT_BEACON_AUDIO_HALF_HZ, SAT_BEACON_SKIM_HZ, type SatDopBadge, type SatPicked, type SatTx, type SatVfoB } from '../../../src/services/satellites';
@@ -2168,20 +2173,18 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     onAvdata: (r) => onAvReport(r),
     onAvdataError: (why: string) => { showPill(why, 7000); if (avOn && !avReport) avUiOff(); },
     onSondes: (r) => onSdReport(r),
-    onSatList: (l) => satPanelGet()?.onList(l),
-    onSatSingle: (s1) => { satPanelGet()?.onSingle(s1); },                                    // ★★★ beta96 the watch view
-    onSatHybrid: (h) => { satHybridNow = h; satPanelGet()?.onHybrid(h); },                   // ★★★ beta96 the transponder pass
+    // ★★ b100 page diet: satWith — a message that arrives while the window's code is still on its way waits for it
+    onSatList: (l) => satWith((p) => p.onList(l)),
+    onSatSingle: (s1) => { satWith((p) => p.onSingle(s1)); },                                 // ★★★ beta96 the watch view
+    onSatHybrid: (h) => { satHybridNow = h; satWith((p) => p.onHybrid(h)); },                // ★★★ beta96 the transponder pass
     onSat: (r) => {
-      const p = satPanelGet();
-      const was = !!p?.readout();
-      p?.onReadout(r);
+      satWith((p) => p.onReadout(r));
       // ★ an ending or a refusal says why, once (no flashing, no repeat) — the SATELLITE window says it itself when open
-      if (r.state === 'OFF' && r.why && !p?.open) showPill(r.why, 6000);
-      void was;
+      if (r.state === 'OFF' && r.why && !satPanel?.open) showPill(r.why, 6000);
       renderFreq();
     },
-    onSatTrack: (t) => satPanelGet()?.onTrack(t),
-    onSatPicked: (p) => satPanelGet()?.onPicked(p),   // ★★★ SATELLITE: the server tuned, locked and attached the decoder
+    onSatTrack: (t) => satWith((p) => p.onTrack(t)),
+    onSatPicked: (pk) => satWith((p) => p.onPicked(pk)),   // ★★★ SATELLITE: the server tuned, locked and attached the decoder
     onDecShared: (l) => roomDecIn(l),                  // ★★★ the room's decoder on a shared dial (sharedDecoders.ts)
     onSatVfoB: (b) => satVfoBFollow(b),               // ★★★ beta92 OPEN IN VFO B: B on another downlink of the pick
     onSondesError: (why: string) => { showPill(why, 7000); if (sdOn && !sdReport) sdUiOff(); },
@@ -12310,10 +12313,28 @@ function satReadCap(j: any) {
   satCap = satCapFrom(j); satPanel?.setCap(satCap);
   if (satCap && !satPanel && satSchedStored(location.host)) satPanelGet();   // ★★★ beta96 a stored schedule runs with the mode off
 }
+/** ★★ b100 page diet: what waited for the window's code (satWith), in the order it arrived — a bounded queue. */
+const satPending: Array<(p: SatPanel) => void> = [];
+let satLoadAsked = false;
+function satWith(f: (p: SatPanel) => void) {
+  const p = satPanelGet();
+  if (p) { f(p); return; }
+  if (!satCap) return;
+  if (satPending.length >= 64) satPending.shift();
+  satPending.push(f);
+}
 function satPanelGet(): SatPanel | null {
   if (!satCap) return satPanel;
   if (!satPanel) {
-    satPanel = new SatPanel({
+    const M = satMod.now();
+    if (!M) {   // ★★ b100 page diet: fetch the window's code; make the panel and run what waited when it lands
+      if (!satLoadAsked) {
+        satLoadAsked = true;
+        satMod.when(() => { const p = satPanelGet(); if (p) for (const f of satPending.splice(0)) f(p); }, () => { satLoadAsked = false; });
+      }
+      return null;
+    }
+    satPanel = new M.SatPanel({
       list: () => spec?.satList(),
       pick: (norad, tx, doppler) => !!spec?.satPick(norad, tx, doppler),
       doppler: (on) => spec?.satDoppler(on),
@@ -12542,6 +12563,7 @@ let decodersB: DecoderClient | null = null;
 let decBMode = '';
 function satVfoBFollow(b: SatVfoB) {
   const p = satPanelGet();
+  if (!p && satCap) { satWith(() => satVfoBFollow(b)); return; }   // ★★ b100 page diet: after the window's code lands
   p?.onVfoB(b);
   if (b.refused) return;
   satVfoBDecoder(b.on && p?.active ? b : null);
@@ -12609,6 +12631,7 @@ function satModeOff() { if (satPanel?.active) satPanel.exit(); }
 function satOpenFor(d: string) {
   $('decodersPanel').classList.remove('open');
   const sp = satCap ? satPanelGet() : null;   // ★ the panel is made on first use
+  if (satCap && !sp) { satMod.when(() => satOpenFor(d)); return; }   // ★★ b100 page diet: its code first
   if (!sp || !satCap) { showPill('Satellite decoders are in SATELLITES \u2014 not available on this receiver', 6000); return; }
   if (!sp.active) toggleSatMode();
   const note = satRedirectNote(d);
@@ -12620,16 +12643,20 @@ function satOpenFor(d: string) {
  *  never held. Synced on every hwinfo and when the admin signs in or out. */
 let hwSingleMode = '';
 let satHybridNow: SatHybridInfo | null = null;
+let satSyncQueued = false, satToggleQueued = false;
 function satSingleSync() {
   const watch = satSingleWatch(hwSingleMode, adminUnlocked);
   const p = watch ? satPanelGet() : satPanel;
-  if (!p) return;
+  if (!p) { if (watch && satCap && !satSyncQueued) { satSyncQueued = true; satMod.when(() => { satSyncQueued = false; satSingleSync(); }, () => { satSyncQueued = false; }); } return; }   // ★★ b100 page diet
   p.setWatch(watch);
   if (watch && !p.active) toggleSatMode();
 }
 function toggleSatMode() {
   const p = satPanelGet();
-  if (!p) return;
+  if (!p) {   // ★★ b100 page diet: the key pressed before the window's code is here — it opens when it lands (twice = once)
+    if (satCap && !satToggleQueued) { satToggleQueued = true; satMod.when(() => { satToggleQueued = false; toggleSatMode(); }, () => { satToggleQueued = false; showPill('SATELLITE did not load — press again', 5000); }); }
+    return;
+  }
   if (p.active && p.watching) { showPill(SAT_SINGLE_WHY, 6000); return; }   // ★★★ beta96 no way out for a listener
   if (!p.active) {
     // ★ each switched OFF properly (its own toggle tells the server), not just its view — SATELLITE takes the receiver
