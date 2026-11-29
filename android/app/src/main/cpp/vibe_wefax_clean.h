@@ -12,7 +12,7 @@
 //      no ink (< kInk) within two pixels, and only ever LIGHTER. Ink and the pixels round it are never touched by it.
 //   3. EDGES: a mild unsharp mask (amount kSharpen) only on pixels with ink within one pixel — so the strokes get crisper but
 //      open paper (where it would bring the haze back) is left alone. On ink it can only darken. It tapers off in busy ground
-//      (kBusyFull … kBusyNone), so a noise field is not made harsher.
+//      (kBusyFullPct … kBusyNonePct), so a noise field is not made harsher.
 //   A plain 3×3 median was tried and REJECTED: it fades and blurs thin lettering ("Sea Surface Temperature" on UberSDR's
 //   chart). Filling light holes inside ink was REJECTED: it drew "o" rings.
 //
@@ -39,10 +39,12 @@ constexpr int kHaze = 150;     ///< the haze pass only touches pixels at least t
 constexpr float kSharpen = 1.0f;
 /* ★ The sharpen TAPERS OFF in busy ground (b100 review of all 22 charts: on a pure-noise field — a start-tone band, a weak
  *  8 MHz decode — sharpening the "ink" made the noise harsher, which is worse). The share of the 7×7 round a pixel darker than
- *  kSpeck: round lettering and lines on paper 0.55–0.67 (median), round noise 0.78–1.0. Full strength up to kBusyFull,
- *  none from kBusyNone, a straight line between. Chosen on the charts' noise fields (mean neighbour difference, CLEAN ÷
+ *  kSpeck: round lettering and lines on paper 0.55–0.67 (median), round noise 0.78–1.0. Full strength up to kBusyFullPct,
+ *  none from kBusyNonePct, a straight line between. Chosen on the charts' noise fields (mean neighbour difference, CLEAN ÷
  *  original): 0.60–0.85 left them ×1.02–1.11 rougher; 0.50–0.70 ×1.00–1.04, with the lettering no different to the eye. */
-constexpr float kBusyFull = 0.50f, kBusyNone = 0.70f;
+constexpr int kBusyFullPct = 50, kBusyNonePct = 70;
+// ★ INTEGER arithmetic in the sharpen, on purpose: float there gave different pixels on ARM (fused multiply-add) and x86, and
+//   the web / app live picture (src/utils/wefaxClean.ts) must be pixel-identical to this — test_wefax_clean.ts checks it.
 constexpr uint8_t kPaper = 245;
 
 /** Integral image of (v < thr): (h+1) × (w+1). */
@@ -111,6 +113,7 @@ inline size_t haze(std::vector<uint8_t>& g, int w, int h) {
 /** Pass 3: a mild unsharp mask on pixels with ink within one (never in open paper). */
 inline void edges(std::vector<uint8_t>& g, int w, int h, float amount) {
     if (amount <= 0) return;
+    const int64_t a256max = (int64_t)(amount * 256.0f + 0.5f);
     std::vector<int32_t> I, B;
     integral(g, w, h, kInk, I);
     integral(g, w, h, kSpeck, B);
@@ -120,14 +123,17 @@ inline void edges(std::vector<uint8_t>& g, int w, int h, float amount) {
             if (boxAt(I, w, h, y - 1, x - 1, 3) == 0) continue;
             // the 7×7's area inside the image (an edge pixel's window is clipped)
             const int ay = std::min(h, y + 4) - std::max(0, y - 3), ax = std::min(w, x + 4) - std::max(0, x - 3);
-            const float busy = float(boxAt(B, w, h, y - 3, x - 3, 7)) / float(ay * ax);
-            const float a = amount * std::max(0.0f, std::min(1.0f, (kBusyNone - busy) / (kBusyNone - kBusyFull)));
-            if (a <= 0) continue;
+            // a = amount × clamp((NONE − busy) / (NONE − FULL)), busy = count / area — in 1/256ths, integers only
+            const int64_t area = int64_t(ay) * ax, cnt = boxAt(B, w, h, y - 3, x - 3, 7);
+            const int64_t num = int64_t(kBusyNonePct) * area - 100 * cnt, den = int64_t(kBusyNonePct - kBusyFullPct) * area;
+            if (num <= 0) continue;
+            const int64_t a256 = num >= den ? a256max : a256max * num / den;
+            if (a256 <= 0) continue;
             int s = 0;
             for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) s += at(g, w, h, y + dy, x + dx);
-            const float p = g[size_t(y) * w + x];
-            const float v = p + a * (p - float(s) / 9.0f);
-            out[size_t(y) * w + x] = (uint8_t)std::max(0.0f, std::min(255.0f, v));
+            const int p = g[size_t(y) * w + x];
+            const int64_t v = p + (a256 * (9 * p - s)) / (9 * 256);   // ★ / truncates toward zero (the TS uses Math.trunc)
+            out[size_t(y) * w + x] = (uint8_t)std::max<int64_t>(0, std::min<int64_t>(255, v));
         }
     g.swap(out);
 }

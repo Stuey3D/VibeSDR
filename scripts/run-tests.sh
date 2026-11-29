@@ -1334,6 +1334,8 @@ if npx tsx scripts/test_map_wf.ts; then pass=$((pass+1)); else fail=$((fail+1));
 # ★★ b98 the ISM decoder's channels on the spectrum + the drawer, and the ONE label layout both use (ismChannels.ts, labelLayout)
 if npx tsx scripts/test_ism_channels.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ b100 EXPORT / IMPORT SETTINGS (src/utils/settingsFile.ts): what travels and nothing else; store.html's key list in step
+# ★★ b100 WEFAX CLEAN on the live picture (src/utils/wefaxClean.ts): the server's promises, band = whole
+if npx tsx scripts/test_wefax_clean.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if npx tsx scripts/test_settings_file.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★ …and V12 aircraft data on the clients (adsbInfo.ts): the adsb_info sanitiser + store, and the web list's rows with it.
 # ★★ V12 beta96 THE ADS-B DELTA PROTOCOL end to end (vibe_adsb_delta.h → src/services/adsbDelta.ts): the table rebuilt from
@@ -2452,6 +2454,13 @@ fi
 # ★ …then the web client (headless Edge, --mute-audio): the SATELLITE entry, the timetable, a pick, the readout beside the digits, 390 px
 node --max-old-space-size=512 scripts/test-web-sat.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ b100 THE SATELLITE BOX'S SKY PLOT FOR EVERY BIRD THAT FEEDS IT (Stuart 11-29): a METEOR pick and a FUNcube telemetry
+#     pick get the SKY PLOT key and dome (on their own kind, ALL one key away), an empty store says "No dots yet". The gallery
+#     seeded by tool-skyplot-fixtures --all (SYNTHETIC). Needs VIBESERVER_BIN.
+if [ -n "${VIBESERVER_BIN:-}" ] && c++ -std=c++17 -O1 -I android/app/src/main/cpp -o "$OUT/tool-skyplot-fixtures" vibeserver/tool-skyplot-fixtures.cpp; then
+  SKYFIX_BIN="$OUT/tool-skyplot-fixtures" node --max-old-space-size=512 scripts/test-web-sat-sky.mjs; rc=$?
+  if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+else notrun=$((notrun+1)); fi
 # ★★★ b100 LOCKED / FREE WIN IN SATELLITE MODE (Stuart 11-29, JO-97: the step's follow and the anchor beside the box pulled the
 #     view two ways on every press): LOCKED keeps the line beside the box across steps, FREE leaves the view put. Needs VIBESERVER_BIN.
 node --max-old-space-size=512 scripts/test-web-sat-vfo.mjs; rc=$?
