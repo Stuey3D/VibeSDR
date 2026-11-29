@@ -284,7 +284,21 @@ async function bundle() {
   //    in main.ts). The favicon is a real URL already (Safari refuses data: favicons).
   const dataUri = async (rel, type) =>
     `data:${type};base64,${(await readFile(path.join(root, rel))).toString('base64')}`;
-  const html = html0.replaceAll('__RDS_LOGO__', await dataUri('web/client/rds-logo.webp', 'image/webp'));
+  const html1 = html0.replaceAll('__RDS_LOGO__', await dataUri('web/client/rds-logo.webp', 'image/webp'));
+  /* ★★★ b100 THE PAGE'S STYLES IN THEIR OWN CACHEABLE FILE (Stuart 11-29: "do the cached file thing"; measured against KiwiSDR /
+   *  OpenWebRX+ / the Twente WebSDR, whose repeat visit is 0–30 KB: ours re-downloaded 51 KB of page EVERY visit, because ~126 KB
+   *  of CSS rode inside the HTML, which is never cached). Every <style> block goes, in order, into /vs/page-<hash>.css — served
+   *  like the scripts (immutable; the name changes whenever the styles do), loaded RENDER-BLOCKING in the head (document.write
+   *  of a parser-inserted <link>, so the page never paints unstyled), from the tunnel when the page came through the directory
+   *  (ORIGIN_JS, like the scripts), falling back to this server's /vs/. ONE block stays inline: the handheld boot rule
+   *  (data-hh-boot), which must apply before anything is fetched. */
+  let pageCss = '';
+  const html = html1.replace(/<style>([\s\S]*?)<\/style>/g, (m, body) => {
+    if (/data-hh-boot/.test(body)) return m;
+    pageCss += body + '\n';
+    return '';
+  });
+  const cssName = `page-${createHash('sha256').update(pageCss).digest('hex').slice(0, 12)}.css`;
 
   // ★★★ THE LOADER. The first half is plain markup in the head — modulepreload for the entry and
   //     every chunk it imports statically — so the browser starts the download while the rest of
@@ -308,7 +322,11 @@ async function bundle() {
   const ORIGIN_JS = `var o='',m=document.querySelector('meta[name="vibe-direct-assets"]'),h=m?m.getAttribute('content')||'':'';`
                   + `if(location.protocol==='https:'&&/^[A-Za-z0-9.-]+(:\\d{1,5})?$/.test(h)&&h.toLowerCase()!==location.host.toLowerCase())o='https://'+h;`
                   + `window.__vsJsOrigin=o;`;
+  const cssLocal = JS_DIR + cssName;
   const preload = `<script>(function(){var n=${JSON.stringify(eager)};${ORIGIN_JS}`
+                // ★★★ b100 the styles: parser-inserted (document.write) so they block the first paint as inline CSS did; a
+                //     direct-origin copy that will not load falls back to this server's own /vs/
+                + `document.write('<link rel="stylesheet" href="'+o+${JSON.stringify(cssLocal)}+'"'+(o?' onerror="this.onerror=null;this.href=\\''+${JSON.stringify(cssLocal)}+'\\'"':'')+'>');`
                 + `for(var i=0;i<n.length;i++){var l=document.createElement('link');l.rel='modulepreload';if(o)l.crossOrigin='anonymous';`
                 + `l.href=o+${JSON.stringify(JS_DIR)}+n[i];document.head.appendChild(l)}})()</script>`;
   const run = `<script>(function(){var b=${BASE_JS},o=window.__vsJsOrigin||'',d=[o+${JSON.stringify(JS_DIR)}];if(o)d.push(${JSON.stringify(JS_DIR)});if(b)d.push(b+${JSON.stringify(JS_DIR)});`
@@ -348,6 +366,8 @@ async function bundle() {
     assets.push({ path: JS_DIR + f.name, type: 'text/javascript; charset=utf-8', raw: f.bytes,
                   eager: eager.includes(f.name) });
   }
+  // ★★★ b100 the page's styles (see cssName) — part of every first visit, cached after it
+  assets.push({ path: cssLocal, type: 'text/css; charset=utf-8', raw: Buffer.from(pageCss, 'utf8'), eager: true });
   // ★ Leaflet's two files (see leafletFiles) — on demand, like the map renderer.
   for (const f of Object.values(leaflet)) assets.push({ path: JS_DIR + f.name, type: f.type, raw: f.bytes, eager: false });
   for (const a of assets) {
@@ -372,6 +392,7 @@ async function bundle() {
   // ★★★ THE FIRST VISIT'S SIZE BUDGET (scripts/lib/page-budget.mjs — why). The page + every eager script, gz AND br.
   const keyOf = (name) => {
     if (name.startsWith('app-')) return 'app';
+    if (name.startsWith('page-') && name.endsWith('.css')) return 'css';   // ★★★ b100 the page's styles
     const o = res.metafile.outputs[outKey(name)];
     const big = Object.entries(o.inputs).sort((a, b) => b[1].bytesInOutput - a[1].bytesInOutput)[0];
     return 'chunk:' + (big ? big[0].replace(/^(\.\.\/)+/, '') : name);
