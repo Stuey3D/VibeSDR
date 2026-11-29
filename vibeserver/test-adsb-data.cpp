@@ -304,14 +304,14 @@ static void testDatalinkInfo(const std::string& dir) {
     const size_t before = c.waiting();
     rowJson(dlRow(0, "G-ABCD", "", vibeavshare::kAcars));
     CHECK(c.waiting() == before, "a registration-only row is not queued");
-    // ★★ bounded: the queue at kMax, the answers at kMax (the least recently asked go)
+    // ★★ bounded: the queue at maxRows(), the answers at maxRows() (the RAM ceiling since beta99) (the least recently asked go)
     c.clear();
-    for (uint32_t k = 0; k < vibeavinfo::kMax + 300; ++k) rowJson(dlRow(0x500000 + k, "", ""));
-    CHECK(c.waiting() == vibeavinfo::kMax, "the queue stops at kMax (%zu)", c.waiting());
+    for (uint32_t k = 0; k < vibeavinfo::maxRows() + 300; ++k) rowJson(dlRow(0x500000 + k, "", ""));
+    CHECK(c.waiting() == vibeavinfo::maxRows(), "the queue stops at maxRows() (%zu)", c.waiting());
     c.runPending();
-    for (uint32_t k = 0; k < vibeavinfo::kMax + 300; ++k) rowJson(dlRow(0x500000 + k, "", ""));
+    for (uint32_t k = 0; k < vibeavinfo::maxRows() + 300; ++k) rowJson(dlRow(0x500000 + k, "", ""));
     c.runPending();
-    CHECK(c.size() <= vibeavinfo::kMax && c.size() >= vibeavinfo::kMax / 2, "the answers stop at kMax (%zu)", c.size());
+    CHECK(c.size() <= vibeavinfo::maxRows() && c.size() >= vibeavinfo::maxRows() / 2, "the answers stop at maxRows() (%zu)", c.size());
     // the real thing: the worker thread (decoder priority) answers without runPending — within a deadline
     c.clear(); c.setAsync(true);
     vibeavshare::Row t = dlRow(0x400F01, "", "BAW1", vibeavshare::kHfdl);
