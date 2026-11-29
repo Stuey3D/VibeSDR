@@ -445,7 +445,10 @@ static constexpr size_t kSondesMax = 32, kSondePts = 120;
 static constexpr int64_t kSondesSinceSec = 12 * 3600;  // ★ the current and the last flight (Stuart 11-25)
 static constexpr size_t kAprsMax = 300;
 static constexpr int64_t kAprsSinceSec = 6 * 3600;
-static constexpr size_t kMeshMax = 1000;   ///< ★ beta98 300 → 1000 a network (the Pi 500 had exactly 300 at 21.6 h of 24)
+/** ★★★ beta98-2 NO SMALL ROW CAP (Stuart 11-29: "any limits like that on any map need to be removed"; was 300, then 1000):
+ *  a ceiling the size of the biggest box's live table (vibelora::MeshTable 20000) — the WIRE bounds it (kMeshBytes, then the
+ *  answer's kMaxBytes, trimmed honestly with "tot"). The window stays 24 h (Stuart: "community map stays 24h same as navtex"). */
+static constexpr size_t kMeshMax = 20000;
 static constexpr int64_t kMeshSinceSec = 86400;
 static constexpr size_t kVorMax = 200;
 static constexpr size_t kNavWarnMax = 300;
@@ -646,7 +649,7 @@ inline std::vector<MeshNode> meshNodesOfCard(const std::string& body, int64_t da
     if (at == std::string::npos) return out;
     auto hms = [&](const std::string& s, int64_t& o) { int h, m, sec; if (s.size() != 8 || std::sscanf(s.c_str(), "%2d:%2d:%2d", &h, &m, &sec) != 3) return false; o = day * 86400 + h * 3600 + m * 60 + sec; return true; };
     size_t p = body.find('\n', at);
-    while (p != std::string::npos && p + 1 < body.size() && out.size() < 2000) {
+    while (p != std::string::npos && p + 1 < body.size() && out.size() < 5000) {   // ★ beta98-2 a card's own cap (ismgal::DayLog::kMaxNodes, was 500 → 5000)
         const size_t e = body.find('\n', p + 1);
         const std::string row = body.substr(p + 1, e == std::string::npos ? std::string::npos : e - p - 1);
         p = e;
@@ -691,7 +694,7 @@ inline std::vector<MeshNode> meshNodesOfCard(const std::string& body, int64_t da
 }
 /** ★ Fixed infrastructure first when a network's rows are trimmed (Stuart's map: the repeaters are the network). */
 inline int meshKeepRank(const std::string& type) { return type == "repeater" || type == "room server" ? 0 : type == "sensor" ? 1 : 2; }
-static constexpr size_t kMeshBytes = 160 * 1024;   ///< ★ beta98 one network's section, at most (1000 rows ≈ 85 KB typical, 165 B worst)
+static constexpr size_t kMeshBytes = 400 * 1024;   ///< ★ beta98-2 one network's section, at most (was 160 KB): ~85 B a typical row ≈ 4800 nodes, 165 B worst ≈ 2400
 /** ★ Compact rows of ONE network (`net`: "MeshCore" → section "m", "Meshtastic" → "mt"), one per node id (else name), its
  *  newest sighting, heard within `sinceSec`. ★★ beta98 TRIMMED HONESTLY: at most `maxRows` / `maxBytes`, fixed
  *  infrastructure (repeaters, room servers, then sensors) kept ahead of companions, newest first within each; `total`

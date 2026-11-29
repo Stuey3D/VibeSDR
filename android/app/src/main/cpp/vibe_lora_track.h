@@ -9,6 +9,7 @@
 #pragma once
 #include "vibe_lora_service.h"
 #include <map>
+#include <unistd.h>
 
 namespace vibelora {
 
@@ -115,8 +116,33 @@ struct SeedRow {
 
 class MeshTable {
 public:
-    static constexpr size_t kMaxRows = 400, kMaxMsgs = 60;
-    static constexpr double kMeshKeepSec = 24 * 3600.0;
+    static constexpr size_t kMaxMsgs = 60;
+    /** ★★★ beta98-2 (Stuart 11-29: "map could do with a 7 day option … I want to build a full picture of meshcore"): a
+     *  MeshCore / Meshtastic node is kept SEVEN DAYS since it was last heard (was 24 h) — the maps choose 24 h or 7 days. */
+    static constexpr double kMeshKeepSec = 7 * 86400.0;
+    /** The "recent" line the maps draw by: heard inside 24 h is current, older is drawn faded (still kept). */
+    static constexpr double kMeshRecentSec = 24 * 3600.0;
+    /** ★★★ beta98-2 NO SMALL FIXED CAP (Stuart: "the 400 limit removed … any limits like that on any map need to be removed
+     *  so that if on a strong day loads come in … they need to display"), but never an OOM (256 MB boards exist): the
+     *  table's ceiling is sized by PHYSICAL MEMORY at ~3 KB a row worst case (every string full, 5 messages, 8 HEARD BY
+     *  codes — a typical row is ~1 KB): ≥ 4 GB → 20000 rows (≤ 60 MB) · ≥ 2 GB → 10000 · ≥ 1 GB → 5000 (≤ 15 MB, the Pi 2)
+     *  · less → 2500 (≤ 7.5 MB worst on a 256 / 512 MB board). The Pi 500 held 487 distinct nodes over two days. */
+    static size_t rowCapForRam(uint64_t ram) {
+        const uint64_t g = 1ull << 30;
+        return ram >= 4 * g ? 20000 : ram >= 2 * g ? 10000 : ram >= g ? 5000 : 2500;
+    }
+    static size_t& maxRowsRef() {
+        static size_t cap = [] {
+            const long pages = ::sysconf(_SC_PHYS_PAGES), page = ::sysconf(_SC_PAGESIZE);
+            return rowCapForRam(pages > 0 && page > 0 ? uint64_t(pages) * uint64_t(page) : 0);
+        }();
+        return cap;
+    }
+    static size_t maxRows() { return maxRowsRef(); }
+    /** Tests only: pin the ceiling (the machine running them is not the one modelled). */
+    static void setMaxRowsForTest(size_t n) { maxRowsRef() = n; }
+    /** Rows the ceiling has pushed out since this process started — said on the list, never silent. */
+    uint64_t evicted() const { return evicted_; }
 
     /** Take one decoded frame at time `t`. Returns true when the list changed; `ev` gets the gallery's line for news. */
     bool accept(const Msg& m, double t, std::vector<Event>* ev = nullptr, std::vector<Fix>* fixes = nullptr,
@@ -244,18 +270,19 @@ public:
     }
     void prune(double t) {
         for (auto it = rows_.begin(); it != rows_.end();) {
-            // ★ mesh nodes beacon every 15 min to 12 h (a MeshCore repeater's flood advert is 12 h by default): kept 24 h, so
-            //   the map still has them between adverts. LoRaWAN devices and stray frames: 2 h. Newest wins: past kMaxRows the
-            //   least recently heard row goes — the table never grows past it (256 MB boards).
+            // ★ mesh nodes beacon every 15 min to 12 h (a MeshCore repeater's flood advert is 12 h by default): kept 7 days
+            //   (beta98-2), so the map builds the full picture. LoRaWAN devices and stray frames: 2 h. Newest wins: past
+            //   maxRows() (sized by RAM) the least recently heard row goes, counted in evicted() — never an OOM.
             // ★ LoRa-APRS / MeshCom 6 h (the APRS decoder's keep), FANET 2 h (a flight)
             const std::string& pr = it->second.proto;
             const double keep = (pr == "meshtastic" || pr == "meshcore") ? kMeshKeepSec : amateur(pr) ? 6 * 3600.0 : 2 * 3600.0;
             if (t - it->second.last > keep) it = rows_.erase(it); else ++it;
         }
-        while (rows_.size() > kMaxRows) {
+        while (rows_.size() > maxRows()) {
             auto old = rows_.begin();
             for (auto it = rows_.begin(); it != rows_.end(); ++it) if (it->second.last < old->second.last) old = it;
             rows_.erase(old);
+            ++evicted_;
         }
     }
     void clear() { rows_.clear(); msgs_.clear(); frames_.clear(); texts_ = 0; }
@@ -457,6 +484,7 @@ private:
     }
 
     std::map<std::string, Row> rows_;
+    uint64_t evicted_ = 0;
     std::deque<Text> msgs_;
     std::map<std::string, uint64_t> frames_;
     uint64_t nextId_ = 0, texts_ = 0;

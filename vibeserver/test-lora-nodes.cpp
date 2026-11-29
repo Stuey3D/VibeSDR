@@ -9,6 +9,7 @@
 #include <algorithm>
 #include "vibe_ism_service.h"
 #include "vibe_ism_gallery.h"
+#include "vibe_community.h"   // ★ beta98-2 the community feed's card reader: the two maps must agree
 
 #include <dirent.h>
 #include <cmath>
@@ -140,7 +141,7 @@ static int seedGallery(const std::string& dir) {
 int main(int argc, char** argv) {
     if (argc == 3 && std::strcmp(argv[1], "--seed-gallery") == 0) return seedGallery(argv[2]);
     /* ★★★ beta98-2 `--count-seed <nowUtc> <card>…`: how many nodes the seed would bring back from real day cards (each
-     *  file's UTC day from its name, YYYYMMDD-…), merged as DayLog::recentNodes merges them, inside the 24 h keep. */
+     *  file's UTC day from its name, YYYYMMDD-…), merged as DayLog::recentNodes merges them, inside the 7-day keep. */
     if (argc >= 4 && std::strcmp(argv[1], "--count-seed") == 0) {
         const int64_t now = std::atoll(argv[2]);
         std::map<std::string, int64_t> last;
@@ -155,8 +156,8 @@ int main(int argc, char** argv) {
         }
         size_t in = 0, mc = 0, mt = 0;
         for (const auto& kv : last) if (now - kv.second <= MeshTable::kMeshKeepSec) { ++in; (kv.first.rfind("meshcore|", 0) == 0 ? mc : mt)++; }
-        std::printf("%zu nodes in the cards, %zu inside the 24 h keep (%zu MeshCore, %zu Meshtastic) -> seeded %zu (cap %zu)\n",
-                    last.size(), in, mc, mt, std::min(in, MeshTable::kMaxRows), MeshTable::kMaxRows);
+        std::printf("%zu nodes in the cards, %zu inside the 7-day keep (%zu MeshCore, %zu Meshtastic) -> seeded %zu (ceiling %zu)\n",
+                    last.size(), in, mc, mt, std::min(in, MeshTable::maxRows()), MeshTable::maxRows());
         return 0;
     }
     std::printf("test-lora-nodes — the ISM map's nodes: parsing, the table, privacy, the gallery's card\n");
@@ -209,22 +210,34 @@ int main(int argc, char** argv) {
         ok(sizeof(vibeism::NodeFix) > 0 && s2.fixes[0].name.find("SECRET") == std::string::npos, "… and no field of a fix carries its text");
     }
 
-    std::printf("── the node table: cap, 24 h expiry, newest wins ──\n");
+    std::printf("── the node table: the RAM ceiling, 7-day expiry, newest wins ──\n");
     {
+        // ★★★ beta98-2 the ceiling is sized by RAM (no fixed 400): the numbers, then a pinned 400 to see eviction counted
+        const uint64_t G = 1ull << 30;
+        ok(MeshTable::rowCapForRam(256ull << 20) == 2500 && MeshTable::rowCapForRam(512ull << 20) == 2500 && MeshTable::rowCapForRam(G) == 5000
+           && MeshTable::rowCapForRam(2 * G) == 10000 && MeshTable::rowCapForRam(8 * G) == 20000,
+           "the ceiling by RAM: 256/512 MB 2500 · 1 GB 5000 · 2 GB 10000 · ≥ 4 GB 20000 (≤ ~3 KB a row worst)");
+        ok(MeshTable::maxRows() >= 2500, "this machine's ceiling: " + std::to_string(MeshTable::maxRows()));
+        const size_t keepCap = MeshTable::maxRows();
+        { MeshTable big; for (int i = 0; i < 2000; ++i) big.accept(mc(50000 + i, "B" + std::to_string(i), 52.0 + i * 1e-4, -1.0, 2), double(i));
+          ok(big.size() == 2000 && big.evicted() == 0, "2000 nodes (a strong week): all 2000 kept — the old 400 cap is gone"); }
+        MeshTable::setMaxRowsForTest(400);
         MeshTable t;
         for (int i = 0; i < 450; ++i) t.accept(mc(1000 + i, "Node " + std::to_string(i), 52.0 + i * 1e-3, -1.0, 2), double(i));
-        ok(t.size() == MeshTable::kMaxRows, "450 nodes → the table holds " + std::to_string(t.size()) + " (kMaxRows 400)");
+        ok(t.size() == 400 && t.evicted() == 50, "past the ceiling (pinned at 400): 400 held, the 50 pushed out COUNTED (" + std::to_string(t.evicted()) + ")");
         std::string all; for (auto& r : t.rowsJson(500)) all += r.second;
         ok(all.find("\"long\":\"Node 0\"") == std::string::npos && all.find("\"long\":\"Node 49\"") == std::string::npos
            && all.find("\"long\":\"Node 50\"") != std::string::npos && all.find("\"long\":\"Node 449\"") != std::string::npos,
            "the 50 least recently heard went; the newest stayed");
+        MeshTable::setMaxRowsForTest(keepCap);
         MeshTable e;
+        const double W = 7 * 86400.0;
         e.accept(mc(1, "Benson", 51.6223, -1.1028, 2), 0);
-        e.accept(mc(2, "Other", 51.7, -1.0, 2), 23 * 3600.0);
-        ok(e.size() == 2, "a node heard 23 h ago is still on the map (MeshCore repeaters advertise every 12 h)");
-        e.accept(mc(3, "Third", 51.8, -1.0, 2), 24 * 3600.0 + 5);
-        ok(e.size() == 2 && e.rowsJson(24 * 3600.0 + 5).size() == 2, "past 24 h it expires");
-        std::string ej; for (auto& r : e.rowsJson(24 * 3600.0 + 5)) ej += r.second;
+        e.accept(mc(2, "Other", 51.7, -1.0, 2), W - 3600);
+        ok(e.size() == 2, "a node heard 6 days 23 h ago is still on the map (the 7-day keep)");
+        e.accept(mc(3, "Third", 51.8, -1.0, 2), W + 5);
+        ok(e.size() == 2 && e.rowsJson(W + 5).size() == 2, "past 7 days it expires");
+        std::string ej; for (auto& r : e.rowsJson(W + 5)) ej += r.second;
         ok(ej.find("Benson") == std::string::npos, "…Benson was the one that went");
         MeshTable n;
         n.accept(mc(1, "Benson", 51.6223, -1.1028, 2, 7), 0);
@@ -288,8 +301,8 @@ int main(int argc, char** argv) {
             auto lg = std::make_shared<vibe::ismgal::DayLog>(st, opts("background"));
             ok(lg->nodes() == 3 && lg->nodesText().find("52.24, -0.89 approx") != std::string::npos, "after a restart: 3 nodes, the companion still approx");
             MeshTable t;
-            for (int i = 0; i < 520; ++i) { clk += 1; feed(t, mc(2000 + i, "N" + std::to_string(i), 52.0 + i * 1e-3, -1.0, 2), double(clk), lg.get()); }
-            ok(lg->nodes() == vibe::ismgal::DayLog::kMaxNodes, "523 nodes heard → the card keeps " + std::to_string(lg->nodes()) + " (kMaxNodes)");
+            for (int i = 0; i < int(vibe::ismgal::DayLog::kMaxNodes) + 20; ++i) { clk += 1; feed(t, mc(2000 + i, "N" + std::to_string(i), 52.0 + i * 1e-5, -1.0, 2), double(clk), lg.get()); }
+            ok(lg->nodes() == vibe::ismgal::DayLog::kMaxNodes, std::to_string(vibe::ismgal::DayLog::kMaxNodes + 23) + " nodes heard → the card keeps " + std::to_string(lg->nodes()) + " (kMaxNodes)");
             lg->finish();
             ok(lg->nodesText().find("Not listed:   23") != std::string::npos, "…and says how many it dropped");
         }
@@ -428,7 +441,7 @@ int main(int argc, char** argv) {
         SeedRow old = a; old.node = "0e0e0e0e"; old.name = "Too Old"; old.last = 5000 - MeshTable::kMeshKeepSec - 10; old.first = old.last;
         v.push_back(old);
         SeedRow nid = a; nid.node = ""; nid.name = "No Id"; v.push_back(nid);
-        ok(t.seed(v, 5000) == 1 && t.size() == 1, "seed: the node inside the 24 h keep goes in; one older than it, or with no id, does not");
+        ok(t.seed(v, 5000) == 1 && t.size() == 1, "seed: the node inside the 7-day keep goes in; one older than it, or with no id, does not");
         std::string j; for (auto& r : t.rowsJson(5000)) j += r.second;
         ok(j.find("\"long\":\"Seeded Rptr\"") != std::string::npos && j.find("\"role\":\"repeater\"") != std::string::npos
            && j.find("\"seen\":1000") != std::string::npos && j.find("\"count\":7") != std::string::npos && j.find("\"relays\":\"b0 b1\"") != std::string::npos
@@ -446,26 +459,34 @@ int main(int argc, char** argv) {
         std::vector<SeedRow> many;
         for (int i = 0; i < 600; ++i) { SeedRow x = a; char b[16]; std::snprintf(b, sizeof b, "%08x", 0x10000 + i); x.node = b; x.last = 4000 + i; many.push_back(x); }
         t.seed(many, 5020);
-        ok(t.size() == MeshTable::kMaxRows, "600 seeded: the table still holds " + std::to_string(t.size()) + " (kMaxRows, newest win)");
+        ok(t.size() == 601, "600 more seeded: all 601 held (the ceiling is RAM-sized, " + std::to_string(MeshTable::maxRows()) + " here)");
     }
     {
         const std::string dir = tmpDir("seed");
         vibe::gallery::Store st; st.setDir(dir); st.setLimitBytes(50ull << 20);
         const int64_t now = vibe::gallery::nowUtc(), today0 = now - now % 86400;
-        int64_t clk = today0 - 86400 + 30;   // yesterday 00:00:30 — more than 24 h ago, always
+        int64_t clk = today0 - 8 * 86400 + 30;   // 8 days ago — past the 7-day keep, always
+        std::vector<std::pair<std::string, int64_t>> cards;   // ★ every card written (name, UTC day), for the community check
         auto opts = [&](const char* origin) {
             vibe::ismgal::DayLog::Options o; o.bandId = "868"; o.bandName = "868 MHz SRD"; o.bandHz = 868.6e6; o.origin = origin;
             o.profile = ""; o.clock = [&clk] { return clk; }; o.rxLat = 52.2405; o.rxLon = -0.9027;
             return o;
         };
+        {   // A CARD 8 DAYS AGO (past the keep) and one 3 days ago (inside it)
+            { auto lg8 = std::make_shared<vibe::ismgal::DayLog>(st, opts("background")); MeshTable t8;
+              feed(t8, mc(0x11111111, "Old Yesterday", 52.0, -1.0, 2, 3), double(clk), lg8.get()); lg8->finish(); }
+            clk = today0 - 3 * 86400 + 600;
+            { auto lg3 = std::make_shared<vibe::ismgal::DayLog>(st, opts("background")); MeshTable t3;
+              feed(t3, mc(0x55555555, "Three Days Ago", 52.3, -1.3, 2, 5), double(clk), lg3.get()); lg3->finish(); cards.push_back({lg3->nodesName(), clk / 86400}); }
+        }
         {   // YESTERDAY's card
+            clk = today0 - 86400 + 30;
             auto lg = std::make_shared<vibe::ismgal::DayLog>(st, opts("background"));
             MeshTable t;
-            feed(t, mc(0x11111111, "Old Yesterday", 52.0, -1.0, 2, 3), double(clk), lg.get());
-            clk = today0 - 60;               // yesterday 23:59:00 — inside the 24 h keep
+            clk = today0 - 60;               // yesterday 23:59:00
             feed(t, mc(0x22222222, "Late Yesterday", 52.1, -1.1, 2, 4), double(clk), lg.get());
             feed(t, mc(0x33333333, "Both Days", 52.2, -1.2, 3, 2), double(clk), lg.get());
-            lg->finish();
+            lg->finish(); cards.push_back({lg->nodesName(), clk / 86400});
         }
         clk = std::max(today0 + 1, now - 30);
         {   // TODAY's card
@@ -475,7 +496,7 @@ int main(int argc, char** argv) {
             feed(t, mc(0x44444444, "Alice T-Deck", 52.24137, -0.89211, 1, 1), double(clk), lg.get());
             feed(t, mt(mtUser(0x1a2b3c4d, 0x2001, "Northampton Base", 2)), double(clk), lg.get());
             feed(t, mt(mtPosition(0x1a2b3c4d, 0x2002, 52.2400, -0.8950)), double(clk), lg.get());
-            lg->finish();
+            lg->finish(); cards.push_back({lg->nodesName(), clk / 86400});
         }
         clk = now;
         // ★ THE RESTART: a fresh service and a fresh day writer (an update, a reboot) — the list is back WHOLE at the start
@@ -486,23 +507,38 @@ int main(int argc, char** argv) {
         auto lg = std::make_shared<vibe::ismgal::DayLog>(st, opts("live"));
         svc.start(*b868, 868.8e6, 2.4e6, 0, /*keepList=*/false, lg);
         const std::string r1 = svc.report();
-        ok(svc.seededNodes() == 4 && svc.meshRows() == 4, "after a restart: 4 nodes seeded at once (" + std::to_string(svc.seededNodes()) + ") — not dribbled back advert by advert");
+        ok(svc.seededNodes() == 5 && svc.meshRows() == 5, "after a restart: 5 nodes seeded at once from 3 days' cards (" + std::to_string(svc.seededNodes()) + ") — not dribbled back advert by advert");
+        ok(r1.find("Three Days Ago") != std::string::npos && r1.find("\"meshKeep\":604800") != std::string::npos && r1.find("\"meshRecent\":86400") != std::string::npos,
+           "a node 3 days old is back (the 7-day keep), and the report says the keep and the 24 h line");
         ok(r1.find("Late Yesterday") != std::string::npos && r1.find("Both Days") != std::string::npos && r1.find("Northampton Base") != std::string::npos
            && r1.find("Alice T-Deck") != std::string::npos, "yesterday's late node, a node of both days, today's Meshtastic base and a companion");
-        ok(r1.find("Old Yesterday") == std::string::npos, "a node last heard more than 24 h ago is not brought back (the keep)");
+        ok(r1.find("Old Yesterday") == std::string::npos, "a node last heard 8 days ago is not brought back (past the keep)");
         ok(r1.find("\"lat\":52.24,\"lon\":-0.89,\"approx\":1") != std::string::npos, "the companion stays approximate (~1 km)");
         ok(r1.find("52.241370") == std::string::npos, "…never its exact position");
+        // ★★★ THE TWO MAPS AGREE: the radio's mesh map on its 24 h view == the community feed's MeshCore + Meshtastic totals
+        //     (vibecommunity::meshNodesOfCard over the same cards, its 24 h window — "community map stays 24h", Stuart)
+        {
+            size_t radio24 = 0, p = 0;
+            for (;;) { const size_t q = r1.find("\"seen\":", p); if (q == std::string::npos) break; p = q + 7; if (std::atof(r1.c_str() + p) <= 86400) ++radio24; }
+            std::vector<vibecommunity::MeshNode> nodes;
+            for (const auto& c : cards) { std::string body; if (!c.first.empty() && st.readItem(c.first, body)) for (auto& n : vibecommunity::meshNodesOfCard(body, c.second)) nodes.push_back(std::move(n)); }
+            size_t tmc = 0, tmt = 0;
+            vibecommunity::meshRows(nodes, now, "MeshCore", vibecommunity::kMeshMax, vibecommunity::kMeshSinceSec, &tmc);
+            vibecommunity::meshRows(nodes, now, "Meshtastic", vibecommunity::kMeshMax, vibecommunity::kMeshSinceSec, &tmt);
+            ok(radio24 == tmc + tmt && radio24 == 4, "the radio's 24 h view (" + std::to_string(radio24) + ") == the community feed's mesh count ("
+               + std::to_string(tmc) + " MeshCore + " + std::to_string(tmt) + " Meshtastic); the 7-day view holds 1 more");
+        }
         // ★ RE-ENTRY: what a listener arriving does (pause → landing → ISM again) — the start with keepList=false, no sink
         svc.stop();
         svc.start(*b868, 868.8e6, 2.4e6, 0, /*keepList=*/false, nullptr);
-        ok(svc.meshRows() == 4 && svc.report().find("Late Yesterday") != std::string::npos, "entering ISM again (keepList=false): the 4 nodes are all still there");
+        ok(svc.meshRows() == 5 && svc.report().find("Late Yesterday") != std::string::npos, "entering ISM again (keepList=false): the 5 nodes are all still there");
         // ★ 433 then a step back to 868 (the 10:34:17 → 10:34:29 Pi 500 sequence)
         svc.stop();
         svc.start(*b433, 434.17e6, 2.4e6, 0, false, nullptr);
-        ok(svc.meshRows() == 4, "entering on 433: the 868 nodes are kept (rows carry their own MHz)");
+        ok(svc.meshRows() == 5, "entering on 433: the 868 nodes are kept (rows carry their own MHz)");
         svc.stop();
         svc.start(*b868, 868.8e6, 2.4e6, 0, /*keepList=*/true, nullptr);
-        ok(svc.meshRows() == 4 && svc.report().find("Both Days") != std::string::npos, "…and a band step back to 868: all 4");
+        ok(svc.meshRows() == 5 && svc.report().find("Both Days") != std::string::npos, "…and a band step back to 868: all 5");
         svc.stop();
         lg->finish();
     }

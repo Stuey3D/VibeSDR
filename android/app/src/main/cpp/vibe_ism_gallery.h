@@ -218,8 +218,11 @@ public:
      *  reaches the log the first time it is heard in the day, when its reading or status changes (the line without
      *  signal and interval — Heard::core), or once per this many seconds otherwise. */
     static constexpr int64_t  kMeterEverySec = 15 * 60;
-    static constexpr size_t   kCardReadCap   = 512u << 10;     // ★ beta98-2 a card read for the seed (500 rows ≈ 80 KB)
-    static constexpr size_t   kMaxNodes      = 500;            // ★ the "stations received" card's table (the least recently heard go)
+    static constexpr size_t   kCardReadCap   = 2u << 20;       // ★ beta98-2 a card read for the seed (5000 rows ≈ 800 KB)
+    static constexpr int      kSeedDays      = 7;              // ★ beta98-2 the mesh keep (vibelora::MeshTable::kMeshKeepSec)
+    /** ★★★ beta98-2 was 500 (Stuart 11-29: "any limits like that on any map need to be removed"): a day's card holds
+     *  5000 nodes (~300 B each in RAM, ≤ 1.5 MB; ~160 B a line on disk, ≤ 800 KB) — past it, "Not listed: N" says so. */
+    static constexpr size_t   kMaxNodes      = 5000;            // ★ the "stations received" card's table (the least recently heard go)
 
     struct Options {
         std::string bandId;        ///< "433"
@@ -310,10 +313,10 @@ public:
         if (mesh) mesh->add(x, o_.origin, o_.profile);
     }
     /** ★★★ beta98-2 THE LIVE NODE LIST'S SEED (Service::start — Stuart 11-29: "there were 358 nodes picked up over the
-     *  last 2 days all gone"): this band's nodes from TODAY's card (already read back: nodes_, "A RESTART") and
-     *  YESTERDAY's (found by its slot, read, let go — never written), merged per node (last heard the latest, its fields
+     *  last 2 days all gone"): this band's nodes from TODAY's card (already read back: nodes_, "A RESTART") and each of
+     *  the kSeedDays before it (found by its slot, read, let go — never written), merged per node (last heard the latest, its fields
      *  the newest; first heard the earliest; times heard summed), last heard at or after `sinceUtc`, newest first, at most
-     *  `cap`. Bounded: two cards of at most kMaxNodes rows each, a card read capped at kCardReadCap. */
+     *  `cap`. Bounded: one card read at a time (≤ kCardReadCap), the merge never above twice `cap`. */
     /** ★★★ beta98-2 one card's nodes (tests and tools: how many a seed would bring back from a real card). */
     static std::map<std::string, NodeRow> cardNodes(const std::string& body, int64_t day) {
         std::map<std::string, NodeRow> m; parseNodes(body, day, "live", m); return m;
@@ -324,26 +327,33 @@ public:
             std::lock_guard<std::mutex> lk(m_);
             if (done_) return {};
             for (const auto& kv : nodes_) if (kv.second.last >= sinceUtc) all.insert(kv);
-            const int64_t yday = day_ - 1;
-            if ((yday + 1) * 86400 > sinceUtc) {
+            // ★ the days before today, newest first, while a card could still hold a node inside the keep (7 days)
+            for (int64_t yday = day_ - 1; yday >= day_ - kSeedDays && (yday + 1) * 86400 > sinceUtc; --yday) {
                 gallery::Meta m = meta("ismnodes-" + o_.bandId + "-" + date(yday), o_.origin);
+                m.utc = yday * 86400;
                 const std::string name = store_.adoptSlot(m, /*anyOrigin=*/true);
-                if (!name.empty()) {
-                    std::string body;
-                    const bool got = store_.readItem(name, body, kCardReadCap);
-                    store_.close(name);
-                    if (got) {
-                        std::map<std::string, NodeRow> y;
-                        parseNodes(body, yday, o_.origin, y);
-                        for (auto& kv : y) {
-                            if (kv.second.last < sinceUtc) continue;
-                            auto it = all.find(kv.first);
-                            if (it == all.end()) { all.insert(std::move(kv)); continue; }
-                            NodeRow& t = it->second;   // ★ today's fields are the newer; yesterday adds its first heard and its count
-                            t.first = std::min(t.first, kv.second.first);
-                            t.count += kv.second.count;
-                        }
-                    }
+                if (name.empty()) continue;
+                std::string body;
+                const bool got = store_.readItem(name, body, kCardReadCap);
+                store_.close(name);
+                if (!got) continue;
+                std::map<std::string, NodeRow> y;
+                parseNodes(body, yday, o_.origin, y);
+                body.clear(); body.shrink_to_fit();
+                for (auto& kv : y) {
+                    if (kv.second.last < sinceUtc) continue;
+                    auto it = all.find(kv.first);
+                    if (it == all.end()) { all.insert(std::move(kv)); continue; }
+                    NodeRow& t = it->second;   // ★ the newer day's fields win; an older day adds its first heard and its count
+                    t.first = std::min(t.first, kv.second.first);
+                    t.count += kv.second.count;
+                }
+                // ★ bounded while it reads (256 MB boards): never more than twice the ceiling held at once
+                if (all.size() > 2 * cap) {
+                    std::vector<std::pair<int64_t, std::string>> by; by.reserve(all.size());
+                    for (const auto& kv : all) by.push_back({kv.second.last, kv.first});
+                    std::sort(by.begin(), by.end(), [](const auto& x, const auto& y2) { return x.first > y2.first; });
+                    for (size_t i = cap; i < by.size(); ++i) all.erase(by[i].second);
                 }
             }
         }

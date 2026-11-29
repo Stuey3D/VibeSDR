@@ -569,12 +569,12 @@ public:
      *  (true) or entering the mode (false) — kept for the callers' sake, it no longer decides what is forgotten.
      *  ★★★ beta98-2 (Stuart 11-29, the Pi 500: "there were 358 nodes picked up over the last 2 days all gone"): NOTHING
      *  HEARD IS WIPED ON A START. Every list here already expires by age and is capped (Tracker 15 min / 2 h, 300 + 500;
-     *  MeshTable 24 h for mesh nodes, 400 rows; the unidentified and steady lists their own), so entering the mode, a
+     *  MeshTable 7 days for mesh nodes, a RAM-sized ceiling; the unidentified and steady lists their own), so entering the mode, a
      *  listener arriving at a radio the background ISM run had (b96-bgsplit pauses it and the landing applies — then the
      *  listener's ISM brings it back in), the keep tick re-entering when the last listener leaves, a band step: all of them
      *  keep what was heard. The time base (t0_) is the service's own, set once, so every "last heard" stays true across
      *  runs; the rows are pruned by age here instead. And the mesh table is SEEDED from the gallery's "stations received"
-     *  cards (Sink::recentNodes: today's and yesterday's, inside kMeshKeepSec), so after a restart or an update the
+     *  cards (Sink::recentNodes: the last 7 days' cards, inside kMeshKeepSec), so after a restart or an update the
      *  list comes back whole, at once, never refilling advert by advert. */
     /** ★ V12 2026-10-25 — `sink`: who keeps the readings (the gallery's daily log and summary, vibe_ism_gallery.h). It
      *  lives exactly as long as this run: stop() joins the worker, then calls its finish() (the RAM buffer written). */
@@ -616,14 +616,14 @@ public:
         health_ = Health{};
         // ★ V12 LoRa (vibe_lora_service.h): its own thread and queue; the band's channel plan, only what the capture
         //   holds, as many detectors as the owner's choice and the benchmark allow. Not on a typed frequency.
-        /* ★★★ beta98-2 THE NODE LIST COMES BACK WHOLE: the nodes the gallery's day cards hold for this band (today's and
-         *  yesterday's, heard inside the mesh keep), each one this table does not already hold — after a restart, an
+        /* ★★★ beta98-2 THE NODE LIST COMES BACK WHOLE: the nodes the gallery's day cards hold for this band (the last
+         *  7 days', heard inside the mesh keep), each one this table does not already hold — after a restart, an
          *  update, or a band whose run this process has not had. Bounded by the table's own cap; the card read is the
          *  sink's (vibe_ism_gallery.h DayLog::recentNodes). What a card does not keep (hardware, battery, HEARD BY, the
          *  messages) refills from the node's next packet. */
         if (sink_) {
             const double un = unixNow(), tn = now();
-            const auto seeds = sink_->recentNodes(int64_t(un - vibelora::MeshTable::kMeshKeepSec), vibelora::MeshTable::kMaxRows);
+            const auto seeds = sink_->recentNodes(int64_t(un - vibelora::MeshTable::kMeshKeepSec), vibelora::MeshTable::maxRows());
             std::vector<vibelora::SeedRow> v; v.reserve(seeds.size());
             for (const auto& x : seeds) {
                 vibelora::SeedRow r; r.net = x.fix.net; r.type = x.fix.type; r.name = x.fix.name; r.node = x.fix.node;
@@ -807,6 +807,12 @@ public:
         /* ★★ beta94 UNIDENTIFIED BURSTS, DESCRIBED (vibe_ism_unknown.h): the last 16, newest first, shape only; and the
          *  STEADY CARRIERS — not counted as unidentified (`steadyN` of the bursts
          *  were carriers). */
+        /* ★★★ beta98-2 THE WHOLE LIST, SAID: every mesh row is in `devices` (no cut); `meshKeep` the keep (s) and `meshRecent`
+         *  the line the maps fade older rows by; `meshEvicted` rows the RAM ceiling pushed out (only ever on a box short of
+         *  memory) and `meshCap` that ceiling — a client says "N more not kept" rather than cutting in silence. */
+        { char mb[160]; std::snprintf(mb, sizeof mb, ",\"meshKeep\":%.0f,\"meshRecent\":%.0f,\"meshCap\":%zu", vibelora::MeshTable::kMeshKeepSec,
+                                     vibelora::MeshTable::kMeshRecentSec, vibelora::MeshTable::maxRows()); o += mb;
+          if (mesh_.evicted()) o += ",\"meshEvicted\":" + std::to_string((unsigned long long)mesh_.evicted()); }
         o += ",\"unk\":" + unk_.json(t);
         o += ",\"steady\":" + steady_.json(t);
         o += ",\"steadyN\":" + std::to_string(steadyBursts_);

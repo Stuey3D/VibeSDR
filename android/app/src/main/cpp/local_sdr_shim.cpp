@@ -19162,7 +19162,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         /* ★★ V12 wM-Bus (WMBUS-DECODER.md §5.5, measured by test-wmbus): a meter's row is ~480 bytes, so a street of 300
          *  meters made the once-a-second report 141 KB/s for EVERY listener. Past 16 KB the full list goes every 5 s
          *  instead (a joiner still gets it at once); the clients age "last heard" between reports themselves. */
-        if (t - ismLastReport_ >= (ismLastSize_ > 16384 ? 5.0 : 1.0)) { ismLastReport_ = t; ismLastSize_ = sendIsmAll(); }
+        // ★★★ beta98-2 a 7-day mesh list can be big (~700 B a node): past 256 KB the report goes every 15 s (the list's
+        //     "heard N ago" ages itself on the client in between), past 16 KB every 5 s, else every second
+        if (t - ismLastReport_ >= (ismLastSize_ > (256u << 10) ? 15.0 : ismLastSize_ > 16384 ? 5.0 : 1.0)) { ismLastReport_ = t; ismLastSize_ = sendIsmAll(); }
         if (t - ismLastGain_ < 2.0) return;
         ismLastGain_ = t;
         if (ismGains_.empty() || ismGainIdx_ < 0) return;

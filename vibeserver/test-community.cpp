@@ -246,17 +246,19 @@ int main() {
         }
         size_t total = 0;
         const std::string jm = meshRows(many, now, "MeshCore", kMeshMax, kMeshSinceSec, &total);
-        CHECK(kMeshMax == 1000 && total == 1200 && count(jm, "[\"") == 1000, "1200 nodes → 1000 rows, total 1200 (%zu rows, total %zu)", count(jm, "[\""), total);
+        // ★★★ beta98-2 (Stuart 11-29: "the 400 limit removed … any limits like that on any map need to be removed"): no small
+        //     row cap — 1200 nodes all go; only the section's BYTES bound it, and then "tot" says "N of M"
+        CHECK(kMeshMax >= 20000 && total == 1200 && count(jm, "[\"") == 1200, "1200 nodes → all 1200 rows, total 1200 (%zu rows, total %zu)", count(jm, "[\""), total);
         CHECK(count(jm, "\"repeater\"") == 200 && count(jm, "\"room server\"") == 10, "every repeater and room server kept though they are the oldest");
         CHECK(jm.rfind("[\"k", 0) == 0 && jm.find("\"repeater\"") < jm.find("\"companion\""), "infrastructure first in the rows");
         CHECK(jm.size() <= kMeshBytes, "within the section's byte cap (%zu)", jm.size());
         // the byte cap: 1000 worst-case rows (names of 40 quote marks) stop at kMeshBytes, counted honestly
         std::vector<MeshNode> fat;
-        for (int i = 0; i < 1000; ++i) { MeshNode n; n.net = "MeshCore"; n.node = "0123456789abcde" + std::to_string(i % 10); n.node += std::to_string(i);
+        for (int i = 0; i < 4000; ++i) { MeshNode n; n.net = "MeshCore"; n.node = "0123456789abcde" + std::to_string(i % 10); n.node += std::to_string(i);
                                          n.name = std::string(40, '"'); n.type = "room server"; n.lat = -45.1234; n.lon = -123.1234; n.count = 123456; n.last = now - i; fat.push_back(n); }
         size_t ft = 0;
         const std::string jf = meshRows(fat, now, "MeshCore", kMeshMax, kMeshSinceSec, &ft);
-        CHECK(jf.size() <= kMeshBytes && ft == 1000, "worst-case rows stay within %zu bytes (%zu), total 1000", kMeshBytes, jf.size());
+        CHECK(jf.size() <= kMeshBytes && ft == 4000 && count(jf, "[\"") < 4000, "4000 worst-case rows stop within %zu bytes (%zu), total 4000 said", kMeshBytes, jf.size());
 
         // ★★ assemble: each section's total in "tot"; ships / aircraft the same pattern
         std::vector<std::string> layers;
