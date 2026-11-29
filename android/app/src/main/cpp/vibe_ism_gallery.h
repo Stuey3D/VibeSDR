@@ -146,6 +146,9 @@ struct NodeRow {
     /** ★ beta96 MeshCore: the relays (repeater key hashes, first relay first, "a3 9f 1c") of the newest packet heard —
      *  written in the card's "Routes" section after the table (old readers skip it: two fields, not twelve). */
     std::string relays;
+    /** ★ beta98 Meshtastic: the position's precision_bits when the node keeps it coarse on purpose (1-31), else 0 — in the
+     *  card's own "Position precision" section after the table (old readers skip it: two fields, not twelve). */
+    int prec = 0;
 };
 /** ★ beta96 (Stuart 11-26, "furthest t::1 334 km"): a mesh node's position is PLAUSIBLE when one LoRa hop could span
  *  ~500 km at most (a tropospheric duct across the North Sea does; ground wave is far less): no further than 500 km per
@@ -285,6 +288,7 @@ public:
         if (f.hops >= 0 && (n.hops < 0 || f.hops < n.hops)) n.hops = f.hops;
         if (f.hops >= 0) n.relays = relaysSafe(f.relays);   // ★ the newest packet's route (empty when it came first-hand)
         n.snr = f.snr; n.freqHz = f.freqHz;
+        n.prec = f.net == "meshtastic" && f.prec > 0 && f.prec < 32 ? f.prec : 0;   // ★ beta98 the newest position's
         n.origin = n.origin.empty() || n.origin == o_.origin ? o_.origin : "both";
         nodesDirty_ = true;
         while (nodes_.size() > kMaxNodes) {
@@ -661,6 +665,14 @@ private:
             if (!any) { o += "\nRoutes heard (id " + std::string(kDot) + "the relays of its newest packet, first relay first; each the first byte(s) of a repeater's key):\n"; any = true; }
             o += fieldSafe(n->node) + kDot + n->relays + "\n";
         }
+        // ★ beta98 A MESHTASTIC NODE THAT KEEPS ITS POSITION COARSE (precision_bits 1-31: the node's owner chose it) — its own
+        //   section, two fields a line, so the maps and the community map can say "approximate" (old readers skip it).
+        bool anyP = false;
+        for (const NodeRow* n : v) {
+            if (n->net != "meshtastic" || n->node.empty() || n->prec <= 0 || n->prec >= 32) continue;
+            if (!anyP) { o += "\nPosition precision (id " + std::string(kDot) + "the bits of its position the node itself sends, 32 = exact):\n"; anyP = true; }
+            o += fieldSafe(n->node) + kDot + std::to_string(n->prec) + "\n";
+        }
         return o;
     }
     /** ★ The card is its own record (the summary's rule): a damaged row costs that row, never the process. */
@@ -710,6 +722,20 @@ private:
                 if (d == std::string::npos) continue;
                 auto it = nodes_.find("meshcore|" + row.substr(0, d));
                 if (it != nodes_.end()) it->second.relays = relaysSafe(row.substr(d + dot.size()));
+            }
+        }
+        // ★ beta98 the precision section: "<id> · 13"
+        if (const size_t pp = body.find("\nPosition precision ("); pp != std::string::npos) {
+            size_t q = body.find('\n', pp + 1);
+            while (q != std::string::npos && q + 1 < body.size()) {
+                const size_t e = body.find('\n', q + 1);
+                const std::string row = body.substr(q + 1, e == std::string::npos ? std::string::npos : e - q - 1);
+                q = e;
+                const size_t d = row.find(dot);
+                if (d == std::string::npos) continue;
+                const int bits = std::atoi(row.c_str() + d + dot.size());
+                auto it = nodes_.find("meshtastic|" + row.substr(0, d));
+                if (it != nodes_.end() && bits > 0 && bits < 32) it->second.prec = bits;
             }
         }
         if (const size_t np = body.find("Not listed:"); np != std::string::npos) { unsigned long long d = 0; if (std::sscanf(body.c_str() + np, "Not listed: %llu", &d) == 1) nodesDropped_ = d; }

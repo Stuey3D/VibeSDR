@@ -80,7 +80,8 @@ add({ f: `${stamp(now - (now % 86400))}-ism-868m0-0d01.txt`, k: 'ism', o: 'backg
     `ISM nodes heard${D}868 MHz${D}${ismDay}\nReceiver:     52.3456, -1.2345\n\nEach node, most recent first (last heard${D}first heard${D}times heard${D}heard by${D}network${D}type${D}name${D}id${D}position${D}hops${D}SNR dB${D}MHz):\n`
     + nodeRow([hms(now - 300), hms(now - 3000), '12×', 'background', 'MeshCore', 'repeater', 'Hilltop RPT', 'a1b2c3d4', '52.12345, -1.54321', '0', '7.5', '869.525'])
     + nodeRow([hms(now - 400), hms(now - 3000), '3×', 'live', 'MeshCore', 'companion', "Bob's phone", 'ffee0011', '52.98765, -1.11111', '1', '2.0', '869.525'])
-    + nodeRow([hms(now - 500), hms(now - 3000), '5×', 'live', 'Meshtastic', 'router', 'MT node', '!abcd', '51.50000, -0.10000', '0', '3.0', '869.525']));
+    + nodeRow([hms(now - 500), hms(now - 3000), '5×', 'live', 'Meshtastic', 'repeater', 'MT node', '!abcd', '51.50000, -0.10000', '0', '3.0', '869.525'])
+    + `\nPosition precision (id${D}bits):\n!abcd${D}13\n`);   // ★ beta98 the node keeps its position coarse
 fs.writeFileSync(path.join(gdir, 'index.jsonl'), index);
 // ★ APRS and a sonde REMEMBERED from an earlier run (vibe_community.h writeLive) — no decoder runs in this test
 fs.mkdirSync(path.join(gdir, '.community'), { recursive: true });
@@ -149,7 +150,7 @@ try {
     const j = JSON.parse(text);
     if (FIXTURE_OUT) fs.writeFileSync(FIXTURE_OUT, text);
     ok(j.on === true && j.v === 2 && Math.abs(j.now - now) < 120, 'the envelope: v 2, on, now');
-    ok(JSON.stringify(j.layers) === JSON.stringify(['ndb', 'dsc', 'navtex', 'sondes', 'aprs', 'mesh']), `the layers stored on this server, with no decoder running (${JSON.stringify(j.layers)})`);
+    ok(JSON.stringify(j.layers) === JSON.stringify(['ndb', 'dsc', 'navtex', 'sondes', 'aprs', 'mesh', 'meshtastic']), `the layers stored on this server, with no decoder running (${JSON.stringify(j.layers)})`);
     ok(text.length < 640 * 1024, `bounded (${text.length} bytes)`);
     ok(!('a' in j) && !('s' in j) && !('o' in j), 'no aircraft, ships or VOR (nothing stored) — no empty layer');
     ok(Array.isArray(j.d) && j.d.some((x) => x[1] === 50.75 && x[2] === -1.25 && x[3] === 3), 'DSC: the distress call with its position (compact row)');
@@ -173,6 +174,11 @@ try {
     ok(b.length === 1 && b[0][0] === 'WOD' && b[0][1] === 352000 && Math.abs(b[0][2] - 51.4528) < 0.01 && b[0].length === 7, `NDB: WOD placed from the list (${b.map((x) => x[0])}), no km/brg`);
     const m = j.m || [];
     ok(m.length === 2 && m.every((x) => x[0] !== '!abcd') && m.some((x) => x[0] === 'ffee0011' && x[3] === 52.99 && x[7] === 1), 'MeshCore: two nodes from the remembered card (not the Meshtastic one), the companion rounded');
+    // ★★ beta98 Meshtastic: its own section (mt), its precision kept and the position rounded + marked approximate; honest totals
+    const mt = j.mt || [];
+    ok(mt.length === 1 && mt[0][0] === '!abcd' && mt[0][2] === 'repeater' && mt[0][7] === 1 && mt[0][8] === 13 && mt[0][3] === 51.5 && mt[0][4] === -0.1,
+       `Meshtastic: the node in mt, approx (13 bits) (${JSON.stringify(mt)})`);
+    ok(j.tot && j.tot.m === 2 && j.tot.mt === 1, `tot: the real counts beside the rows (${JSON.stringify(j.tot)})`);
     ok(!/52\.3456/.test(text), 'the ISM card’s receiver line is never shared');
     ok((j.p || []).length === 1 && j.p[0][0] === 'G4ABC-9', 'APRS: the remembered station, the one past its 6 h window left out');
     ok((j.z || []).length === 1 && j.z[0][0] === 'T1234567' && j.z[0][9].length === 3, 'sondes: the remembered flight with its track');
@@ -208,7 +214,7 @@ try {
   console.log('── E. a private gallery shares no gallery section ──');
   {
     ok(await postCfg({ communityMap: true, galleryPublic: false }) === 200, 'gallery made private');
-    ok(await until(async () => { const j = await (await getC()).json().catch(() => ({})); return j.on === true && !j.d && !j.ns && !j.nx && !j.b && !j.m && !j.p && !j.z; }, 20000),
+    ok(await until(async () => { const j = await (await getC()).json().catch(() => ({})); return j.on === true && !j.d && !j.ns && !j.nx && !j.b && !j.m && !j.mt && !j.p && !j.z; }, 20000),
        'no gallery section (DSC, NAVTEX, NDB, MeshCore, the remembered APRS / sondes) once the gallery is private');
   }
 

@@ -42,6 +42,7 @@ struct NodeFix {
     float snr = 0;
     double freqHz = 0;
     std::string relays;   ///< ★ beta96 MeshCore: the relays its newest flood packet came through ("a3 9f 1c"), first first
+    int prec = 0;         ///< ★ beta98 Meshtastic: precision_bits 1-31 = the node keeps its position coarse on purpose; else 0
 };
 
 /** ★ Called on the ISM decoder's OWN thread (never the DSP thread): heard() for each new reading, tick() about once a

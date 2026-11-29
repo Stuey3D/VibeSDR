@@ -47,8 +47,9 @@ static std::vector<uint8_t> mtPacket(uint32_t from, uint32_t id, int port, const
     p.insert(p.end(), ct.begin(), ct.end());
     return p;
 }
-static std::vector<uint8_t> mtPosition(uint32_t from, uint32_t id, double lat, double lon) {
+static std::vector<uint8_t> mtPosition(uint32_t from, uint32_t id, double lat, double lon, int precBits = 0) {
     PbW pos; pos.f32(1, uint32_t(int32_t(std::lround(lat * 1e7)))); pos.f32(2, uint32_t(int32_t(std::lround(lon * 1e7)))); pos.u(3, 90);
+    if (precBits) pos.u(23, uint64_t(precBits));   // ★ beta98 precision_bits (the node keeps its position coarse)
     return mtPacket(from, id, 3, pos.b);
 }
 static std::vector<uint8_t> mtUser(uint32_t from, uint32_t id, const std::string& name, int role) {
@@ -92,7 +93,7 @@ static void feed(MeshTable& t, const Msg& m, double at, vibeism::Sink* s) {
     t.accept(m, at, &ev, &fx);
     for (auto& f : fx) {
         vibeism::NodeFix n; n.net = f.net; n.type = f.type; n.name = f.name; n.node = f.node; n.lat = f.lat; n.lon = f.lon; n.approx = f.approx;
-        n.hops = f.hops; n.snr = f.snr; n.freqHz = f.freqHz; n.relays = f.relays; s->node(n);
+        n.hops = f.hops; n.snr = f.snr; n.freqHz = f.freqHz; n.relays = f.relays; n.prec = f.prec; s->node(n);
     }
 }
 
@@ -337,6 +338,33 @@ int main(int argc, char** argv) {
         }
         ok(vibe::ismgal::relaysSafe("5A 9f zz") == "" && vibe::ismgal::relaysSafe("5A 9f") == "5a 9f" && vibe::ismgal::relaysSafe("5 9f") == "9f",
            "a relays field from a file: hex groups only");
+    }
+
+    std::printf("── beta98: a Meshtastic node's own position precision (precision_bits) kept on the card ──\n");
+    {
+        vibe::gallery::Store st; const std::string dir = tmpDir("prec"); st.setDir(dir); st.setLimitBytes(50ull << 20);
+        int64_t clk = vibe::gallery::nowUtc(); clk = clk - clk % 86400 + 3600;
+        vibe::ismgal::DayLog::Options o; o.bandId = "868"; o.bandName = "868 MHz SRD"; o.bandHz = 868.6e6; o.origin = "live";
+        o.clock = [&clk] { return clk; }; o.rxLat = 52.3125; o.rxLon = -0.875;
+        {
+            auto lg = std::make_shared<vibe::ismgal::DayLog>(st, o);
+            MeshTable tt;
+            feed(tt, mt(mtUser(0x0c0ffee0, 0x3001, "Coarse Router", 2)), double(clk), lg.get());
+            feed(tt, mt(mtPosition(0x0c0ffee0, 0x3002, 52.2400, -0.8950, 13)), double(clk + 1), lg.get());
+            feed(tt, mt(mtUser(0x0e0e0e0e, 0x3003, "Exact Router", 2)), double(clk + 2), lg.get());
+            feed(tt, mt(mtPosition(0x0e0e0e0e, 0x3004, 52.3000, -0.7000, 32)), double(clk + 3), lg.get());
+            clk += 400; lg->tick();
+            const std::string body = lg->nodesText();
+            ok(body.find("\nPosition precision (") != std::string::npos && body.find("!0c0ffee0 \xc2\xb7 13\n") != std::string::npos,
+               "the precision section: !0c0ffee0 · 13");
+            ok(body.find("!0e0e0e0e \xc2\xb7 32") == std::string::npos, "a full-precision node (32) is not listed there");
+            lg->finish();
+        }
+        {
+            auto lg = std::make_shared<vibe::ismgal::DayLog>(st, o);
+            ok(lg->nodesText().find("!0c0ffee0 \xc2\xb7 13\n") != std::string::npos, "after a restart the precision is read back with the table");
+            lg->finish();
+        }
     }
 
     std::printf("%d passed, %d failed\n", passes, fails);

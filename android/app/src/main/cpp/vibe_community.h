@@ -68,7 +68,7 @@ static constexpr int64_t kAircraftAgeSec = 300;          ///< ★ live: an ADS-B
  *  HFDL, ADS-C — posSrc not ADS-B) is reported minutes apart, often once an oceanic waypoint, so 5 min dropped nearly all
  *  of them. They are kept 30 min; the row's position age (aircraftCompact field 3) lets the map fade them by age. */
 static constexpr int64_t kAircraftDatalinkAgeSec = 1800;
-static constexpr size_t  kShipsMax = 300;
+static constexpr size_t  kShipsMax = 500;                 ///< ★ beta98 300 → 500 (~110 B a row: ≈ 55 KB at the cap)
 static constexpr int64_t kShipsSinceSec = 6 * 3600;      ///< the shipping map's own SHIP_KEEP_SEC
 static constexpr size_t  kDscMax = 150;
 static constexpr int64_t kDscSinceSec = 86400;           ///< ★ 24 h (Stuart 11-25: "optimise everything")
@@ -80,19 +80,61 @@ static constexpr int64_t kNdbSinceSec = 86400;
 inline const std::vector<std::string>& layerOrder() {
     // ★ beta94 pass 2 (Stuart 11-25: "anything that we map now should be able to be contributed … sondes etc too" —
     //   "amateur spots excluded"): AVIATION adsb acars vdl2 hfdl ndb vor · MARITIME ais dsc navtex · MISC sondes aprs mesh
-    static const std::vector<std::string> v = { "adsb", "acars", "vdl2", "hfdl", "ndb", "vor", "ais", "dsc", "navtex", "sondes", "aprs", "mesh" };
+    //   ★ beta98 (Stuart 11-29: "better add Meshtastic to the community map too"): "meshtastic" — its own layer, as MeshCore
+    static const std::vector<std::string> v = { "adsb", "acars", "vdl2", "hfdl", "ndb", "vor", "ais", "dsc", "navtex", "sondes", "aprs", "mesh", "meshtastic" };
     return v;
 }
 
 inline std::set<std::string> offSet(const std::string& csv);   // ★ below
 
-/** One part of the answer: its key, its JSON value (an object or array, already built) and the layers it carries. */
+/** One part of the answer: its key, its JSON value (an object or array, already built) and the layers it carries.
+ *  ★★ beta98 HONEST TOTALS: `total` = how many rows the section HAD before its cap (-1 = not counted, or not capped) — the
+ *  answer's "tot" object carries it beside the rows, so the map can say "300 of 412" rather than cut silently. */
 struct Section {
     std::string key, json;
     std::vector<std::string> layers;
+    long long total = -1;
 };
 
-inline std::string jsonEsc(const std::string& s) {
+/* ── ★★ beta98 UTF-8 (the Pi 500's community.json 11-29 was not valid UTF-8: a DSC title cut mid "·" at byte 120 by the
+ *    gallery's index writer). Every cut here is on a code point boundary, and every string leaves as valid UTF-8. ── */
+/** The length of the longest valid UTF-8 sequence at s[i] (1-4), or 0 when the byte there starts nothing valid. */
+inline size_t utf8SeqLen(const std::string& s, size_t i) {
+    const unsigned char c = (unsigned char)s[i];
+    size_t n = c < 0x80 ? 1 : (c >= 0xC2 && c <= 0xDF) ? 2 : (c >= 0xE0 && c <= 0xEF) ? 3 : (c >= 0xF0 && c <= 0xF4) ? 4 : 0;
+    if (!n || i + n > s.size()) return 0;
+    for (size_t k = 1; k < n; ++k) if (((unsigned char)s[i + k] & 0xC0) != 0x80) return 0;
+    if (n == 3) { const unsigned char d = (unsigned char)s[i + 1]; if ((c == 0xE0 && d < 0xA0) || (c == 0xED && d >= 0xA0)) return 0; }   // overlong / surrogate
+    if (n == 4) { const unsigned char d = (unsigned char)s[i + 1]; if ((c == 0xF0 && d < 0x90) || (c == 0xF4 && d >= 0x90)) return 0; }
+    return n;
+}
+/** True when `s` is valid UTF-8 throughout. */
+inline bool utf8Valid(const std::string& s) {
+    for (size_t i = 0; i < s.size();) { const size_t n = utf8SeqLen(s, i); if (!n) return false; i += n; }
+    return true;
+}
+/** `s` with every byte that is not part of a valid UTF-8 sequence left out (a torn tail, a stray byte). */
+inline std::string utf8Scrub(const std::string& s) {
+    if (utf8Valid(s)) return s;
+    std::string o; o.reserve(s.size());
+    for (size_t i = 0; i < s.size();) { const size_t n = utf8SeqLen(s, i); if (!n) { ++i; continue; } o.append(s, i, n); i += n; }
+    return o;
+}
+/** The first `cap` BYTES of `s` at most, never splitting a code point (an invalid byte is left out). */
+inline std::string utf8Prefix(const std::string& s, size_t cap) {
+    std::string o;
+    for (size_t i = 0; i < s.size();) {
+        const size_t n = utf8SeqLen(s, i);
+        if (!n) { ++i; continue; }
+        if (o.size() + n > cap) break;
+        o.append(s, i, n); i += n;
+    }
+    return o;
+}
+
+/** JSON string escape; ★ beta98 the output is valid UTF-8 (bytes of a torn sequence are left out). */
+inline std::string jsonEsc(const std::string& s0) {
+    const std::string& s = utf8Valid(s0) ? s0 : utf8Scrub(s0);
     std::string o; o.reserve(s.size() + 4);
     for (unsigned char c : s) {
         if (c == '"' || c == '\\') { o += '\\'; o += (char)c; }
@@ -107,15 +149,19 @@ inline std::string jsonEsc(const std::string& s) {
  *  section json is skipped silently. `layersOut` receives the layers actually present, in layerOrder(). */
 inline std::string assemble(int64_t now, const std::vector<Section>& in, size_t maxBytes = kMaxBytes,
                             std::vector<std::string>* layersOut = nullptr) {
-    std::string body, dropped;
+    std::string body, dropped, tot;
     std::vector<std::string> have;
     size_t budget = maxBytes > 512 ? maxBytes - 512 : 0;   // ★ the envelope's own few hundred bytes
     for (const Section& s : in) {
         if (s.json.empty() || s.key.empty()) continue;
-        const size_t cost = s.key.size() + s.json.size() + 4;
+        // ★★ beta98 every section leaves as valid UTF-8, whoever built it (a torn byte from an older index line is left out)
+        const std::string json = utf8Valid(s.json) ? s.json : utf8Scrub(s.json);
+        const std::string t1 = s.total >= 0 ? (tot.empty() ? "" : ",") + std::string("\"") + jsonEsc(s.key) + "\":" + std::to_string(s.total) : std::string();
+        const size_t cost = s.key.size() + json.size() + 4 + t1.size();
         if (cost > budget) { if (!dropped.empty()) dropped += ','; dropped += "\"" + jsonEsc(s.key) + "\""; continue; }
         budget -= cost;
-        body += ",\"" + jsonEsc(s.key) + "\":" + s.json;
+        body += ",\"" + jsonEsc(s.key) + "\":" + json;
+        tot += t1;
         for (const auto& l : s.layers) if (std::find(have.begin(), have.end(), l) == have.end()) have.push_back(l);
     }
     std::vector<std::string> ordered;
@@ -123,6 +169,7 @@ inline std::string assemble(int64_t now, const std::vector<Section>& in, size_t 
     std::string o = "{\"v\":2,\"on\":true,\"now\":" + std::to_string((long long)now) + ",\"layers\":[";
     for (size_t i = 0; i < ordered.size(); i++) o += (i ? ",\"" : "\"") + ordered[i] + "\"";
     o += "]" + body;
+    if (!tot.empty()) o += ",\"tot\":{" + tot + "}";   // ★★ beta98 each capped section's real row count
     if (!dropped.empty()) o += ",\"dropped\":[" + dropped + "]";
     o += "}";
     if (layersOut) *layersOut = ordered;
@@ -140,12 +187,13 @@ inline bool aircraftPosDatalink(const vibeavshare::Row& w) { return w.posSrc > v
  *  datalink position), newest first, at most kAircraftMax. */
 inline std::vector<vibeavshare::Row> aircraftRows(std::vector<vibeavshare::Row> rows, int64_t nowMs,
                                                    size_t maxRows = kAircraftMax, int64_t ageSec = kAircraftAgeSec,
-                                                   int64_t datalinkAgeSec = kAircraftDatalinkAgeSec) {
+                                                   int64_t datalinkAgeSec = kAircraftDatalinkAgeSec, size_t* total = nullptr) {
     rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const vibeavshare::Row& w) {
         const int64_t keep = aircraftPosDatalink(w) ? datalinkAgeSec : ageSec;
         return !(w.flags & 1) || !std::isfinite(w.lat) || !std::isfinite(w.lon) || nowMs - w.posMs > keep * 1000;
     }), rows.end());
     std::sort(rows.begin(), rows.end(), [](const vibeavshare::Row& a, const vibeavshare::Row& b) { return a.posMs > b.posMs; });
+    if (total) *total = rows.size();   // ★★ beta98 before the cap
     if (rows.size() > maxRows) rows.resize(maxRows);
     return rows;
 }
@@ -171,25 +219,27 @@ struct NdbRow {
 };
 /** ★ Compact NDB rows — [ident, hz, lat, lon, last, name, cc] — placed beacons heard within `sinceSec`, newest first, one
  *  per ident + frequency, at most `maxRows`; "" when there are none. No distance or bearing from the receiver. */
-inline std::string ndbRows(std::vector<NdbRow> rows, int64_t now, size_t maxRows = kNdbMax, int64_t sinceSec = kNdbSinceSec) {
+inline std::string ndbRows(std::vector<NdbRow> rows, int64_t now, size_t maxRows = kNdbMax, int64_t sinceSec = kNdbSinceSec, size_t* total = nullptr) {
     rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const NdbRow& r) {
         return r.ident.empty() || !std::isfinite(r.lat) || !std::isfinite(r.lon) || now - r.last > sinceSec;
     }), rows.end());
     std::sort(rows.begin(), rows.end(), [](const NdbRow& a, const NdbRow& b) { return a.last > b.last; });
     std::vector<NdbRow> uniq;
+    size_t n = 0;
     for (const auto& r : rows) {
         bool dup = false;
         for (const auto& u : uniq) if (u.ident == r.ident && std::fabs(u.hz - r.hz) < 500) { dup = true; break; }
-        if (!dup) uniq.push_back(r);
-        if (uniq.size() >= maxRows) break;
+        if (!dup) { if (uniq.size() < maxRows) uniq.push_back(r); ++n; }
+        if (n >= 4 * maxRows) break;   // ★ bounded: the count stops at four times the cap (still "more than shown")
     }
+    if (total) *total = n;
     std::string o;
     char b[160];
     for (size_t i = 0; i < uniq.size(); i++) {
         const NdbRow& r = uniq[i];
         std::snprintf(b, sizeof b, "%s[\"%s\",%.0f,%.4f,%.4f,%lld,\"", i ? "," : "", jsonEsc(r.ident).c_str(), r.hz, r.lat, r.lon, (long long)r.last);
         o += b;
-        o += jsonEsc(r.name.substr(0, 60)) + "\",\"" + jsonEsc(r.cc.substr(0, 3)) + "\"]";
+        o += jsonEsc(utf8Prefix(r.name, 60)) + "\",\"" + jsonEsc(utf8Prefix(r.cc, 3)) + "\"]";
     }
     return o;
 }
@@ -223,7 +273,7 @@ inline std::string aircraftCompact(const std::vector<vibeavshare::Row>& rows, in
         const auto& w = rows[i];
         char key[40];
         if (w.icao) std::snprintf(key, sizeof key, "%06X", w.icao);
-        else std::snprintf(key, sizeof key, "%s", jsonEsc(!w.reg.empty() ? "r:" + w.reg : "f:" + w.flight).substr(0, 30).c_str());
+        else std::snprintf(key, sizeof key, "%s", jsonEsc(utf8Prefix(!w.reg.empty() ? "r:" + w.reg : "f:" + w.flight, 15)).c_str());   // ★ beta98 cut, then escaped
         auto opt = [](bool has, double v, char* out, size_t n) { if (has) std::snprintf(out, n, "%.0f", v); else std::snprintf(out, n, "null"); };
         char alt[16], trk[16], gs[16];
         const vibeavshare::Heading hd = vibeavshare::headingOf(w);   // ★★ 11-28 reported, else derived from two fixes
@@ -234,7 +284,7 @@ inline std::string aircraftCompact(const std::vector<vibeavshare::Row>& rows, in
         vibeavshare::Extra ex;
         if (extra) extra(w, ex);
         const std::string& type = w.type.empty() ? ex.type : w.type;
-        o += jsonEsc(w.flight.substr(0, 10)) + "\",\"" + jsonEsc(w.reg.substr(0, 10)) + "\",\"" + jsonEsc(type.substr(0, 8)) + "\",\""
+        o += jsonEsc(utf8Prefix(w.flight, 10)) + "\",\"" + jsonEsc(utf8Prefix(w.reg, 10)) + "\",\"" + jsonEsc(utf8Prefix(type, 8)) + "\",\""
            + jsonEsc(aircraftWhat(ex)) + "\"," + std::to_string(w.posSrc >= 0 && w.posSrc < vibeavshare::kNSrc ? 1u << w.posSrc : 0u) + (hd.derived ? ",1]" : ",0]");
     }
     return o;
@@ -254,6 +304,7 @@ inline std::vector<std::string> sectionsOfLayer(const std::string& l) {
     if (l == "sondes") return { "z" };
     if (l == "aprs") return { "p" };
     if (l == "mesh") return { "m" };
+    if (l == "meshtastic") return { "mt" };   // ★ beta98
     return {};
 }
 /** The sections a request asks for: ?s=adsb,ais,… (layer words); absent or empty = every section. Sorted, unique. */
@@ -266,7 +317,7 @@ inline std::vector<std::string> sectionsOfQuery(const std::string& csv) {
 }
 /** ★ How long a built section is good for: the live ones 30 s, the slow ones (NAVTEX, NDB, VOR, sondes) 120 s. */
 inline int64_t sectionTtl(const std::string& k) {
-    return (k == "a" || k == "s" || k == "d" || k == "p" || k == "m") ? 30 : 120;
+    return (k == "a" || k == "s" || k == "d" || k == "p" || k == "m" || k == "mt") ? 30 : 120;
 }
 
 /** FNV-1a 64 of the body, hex — the ETag. */
@@ -326,7 +377,7 @@ static constexpr size_t kSondesMax = 32, kSondePts = 120;
 static constexpr int64_t kSondesSinceSec = 12 * 3600;  // ★ the current and the last flight (Stuart 11-25)
 static constexpr size_t kAprsMax = 300;
 static constexpr int64_t kAprsSinceSec = 6 * 3600;
-static constexpr size_t kMeshMax = 300;
+static constexpr size_t kMeshMax = 1000;   ///< ★ beta98 300 → 1000 a network (the Pi 500 had exactly 300 at 21.6 h of 24)
 static constexpr int64_t kMeshSinceSec = 86400;
 static constexpr size_t kVorMax = 200;
 static constexpr size_t kNavWarnMax = 300;
@@ -445,7 +496,7 @@ inline bool layerAllowed(const std::string& l, const std::function<bool(const ch
     if (l == "hfdl") return !blocked("hfdl");
     if (l == "ais") return !blocked("ais") && !blocked("aisstore");
     if (l == "vor") return !blocked("vormap") && !blocked("vor");
-    if (l == "mesh") return !blocked("ism");
+    if (l == "mesh" || l == "meshtastic") return !blocked("ism");
     return !blocked(l.c_str());
 }
 /** ★★ beta95 THE FRONT DOOR'S ANSWER IS THE WHOLE MACHINE'S: a layer is shared when ANY of the machine's radios may share it
@@ -460,7 +511,7 @@ inline bool layerAllowedAnyRadio(const std::string& l, const std::vector<std::st
 /** ★★ beta95 ONE MERGED FEED PER MACHINE: the remembered rows of every radio (and a process's own, held in memory AND in its
  *  file) can name the same sonde / APRS station / VOR twice. One row per key (field `keyIdx`, compared as written), the
  *  newest by field `timeIdx`, newest first, at most `maxRows`. Pure; the input is already bounded (readLive). */
-inline std::string rowsDedupe(const std::string& rows, int keyIdx, int timeIdx, size_t maxRows) {
+inline std::string rowsDedupe(const std::string& rows, int keyIdx, int timeIdx, size_t maxRows, size_t* total = nullptr) {
     struct R { std::string key; double t; size_t a, b; };
     std::vector<R> v;
     size_t i = 0;
@@ -490,25 +541,36 @@ inline std::string rowsDedupe(const std::string& rows, int keyIdx, int timeIdx, 
     std::set<std::string> seen;
     std::string out;
     size_t n = 0;
+    size_t uniq = 0;
     for (const auto& r : v) {
-        if (n >= maxRows) break;
         if (!seen.insert(r.key).second) continue;
+        ++uniq;   // ★★ beta98 every key counted (the total), only the first maxRows kept
+        if (n >= maxRows) continue;
         if (n++) out += ',';
         out.append(rows, r.a, r.b - r.a);
     }
+    if (total) *total = uniq;
     return out;
 }
 
-/* ── MESH (the ISM map's MeshCore nodes, Stuart 11-25: "ism is only showing meshcore stations anyway") — from the gallery's
+/* ── MESH (the ISM map's MeshCore nodes, Stuart 11-25: "ism is only showing meshcore stations anyway"; ★ beta98 and the
+ *    Meshtastic ones, Stuart 11-29: "better add Meshtastic to the community map too") — from the gallery's
  *    "ismnodes-<band>-<date>" cards (vibe_ism_gallery.h writeNodes; the same 12 fields its restoreNodes reads). ONLY
- *    MeshCore nodes, which put their own position in a public advert; never any other ISM device, never the card's
- *    "Receiver:" line. A companion (a person) is rounded to 0.01° (~1 km), as every reader of the card does. ── */
+ *    MeshCore and Meshtastic nodes, which put their own position in a public advert / a default-channel position packet
+ *    (vibe_meshtastic.h decrypts nothing but the published default key on a default-named channel: a private channel's
+ *    position never reaches the card); never any other ISM device, never the card's "Receiver:" line. A companion (a
+ *    person) is rounded to 0.01° (~1 km), as every reader of the card does; ★ a Meshtastic node that keeps its own
+ *    position coarse (precision_bits 1-31, the card's "Position precision" section) is approximate too, rounded the same. ── */
 struct MeshNode {
+    std::string net = "MeshCore";   ///< ★ beta98 the card's network word: "MeshCore" | "Meshtastic"
     std::string node, name, type;
     double lat = NAN, lon = NAN, mhz = 0; float snr = 0;
     int hops = -1; bool approx = false;
+    int prec = 0;                   ///< ★ beta98 Meshtastic precision_bits 1-31 (the node's own coarseness), else 0
     int64_t first = 0, last = 0; uint64_t count = 0;
 };
+inline void meshRoundApprox(MeshNode& n) { n.lat = std::round(n.lat * 100) / 100; n.lon = std::round(n.lon * 100) / 100; n.approx = true;
+                                           if (n.lat == 0) n.lat = 0; if (n.lon == 0) n.lon = 0; }
 inline std::vector<MeshNode> meshNodesOfCard(const std::string& body, int64_t day) {
     std::vector<MeshNode> out;
     static const std::string dot = " \xc2\xb7 ";
@@ -522,35 +584,77 @@ inline std::vector<MeshNode> meshNodesOfCard(const std::string& body, int64_t da
         p = e;
         std::vector<std::string> f; size_t q = 0;
         for (;;) { const size_t d = row.find(dot, q); if (d == std::string::npos) { f.push_back(row.substr(q)); break; } f.push_back(row.substr(q, d - q)); q = d + dot.size(); }
-        if (f.size() != 12 || f[4] != "MeshCore") continue;
+        if (f.size() != 12 || (f[4] != "MeshCore" && f[4] != "Meshtastic")) continue;
         MeshNode n;
+        n.net = f[4];
         if (!hms(f[0], n.last) || !hms(f[1], n.first)) continue;
         n.count = std::strtoull(f[2].c_str(), nullptr, 10);
-        n.type = f[5]; n.name = f[6].substr(0, 40); n.node = f[7] == "-" ? std::string() : f[7].substr(0, 16);
+        n.type = f[5]; n.name = utf8Prefix(f[6], 40); n.node = f[7] == "-" ? std::string() : utf8Prefix(f[7], 16);
         n.approx = f[8].find("approx") != std::string::npos;
         if (!n.count || std::sscanf(f[8].c_str(), "%lf, %lf", &n.lat, &n.lon) != 2 || !(std::fabs(n.lat) <= 90) || !(std::fabs(n.lon) <= 180)) continue;
-        if (n.type == "companion") { n.lat = std::round(n.lat * 100) / 100; n.lon = std::round(n.lon * 100) / 100; n.approx = true; }
+        if (n.type == "companion") meshRoundApprox(n);
         n.hops = f[9] == "-" ? -1 : std::atoi(f[9].c_str());
         n.snr = float(std::atof(f[10].c_str())); n.mhz = std::atof(f[11].c_str());
         out.push_back(std::move(n));
     }
+    // ★ beta98 the card's "Position precision" section ("<id> · 13"): a Meshtastic node that keeps its position coarse
+    if (const size_t pp = body.find("\nPosition precision ("); pp != std::string::npos) {
+        std::map<std::string, int> bits;
+        size_t q = body.find('\n', pp + 1);
+        while (q != std::string::npos && q + 1 < body.size() && bits.size() < 2000) {
+            const size_t e = body.find('\n', q + 1);
+            const std::string row = body.substr(q + 1, e == std::string::npos ? std::string::npos : e - q - 1);
+            q = e;
+            if (row.empty()) break;   // ★ the section ends at a blank line
+            const size_t d = row.find(dot);
+            if (d == std::string::npos || d == 0) continue;
+            const int b = std::atoi(row.c_str() + d + dot.size());
+            if (b > 0 && b < 32) bits[utf8Prefix(row.substr(0, d), 16)] = b;
+        }
+        for (auto& n : out) {
+            if (n.net != "Meshtastic" || n.node.empty()) continue;
+            auto it = bits.find(n.node);
+            if (it == bits.end()) continue;
+            n.prec = it->second;
+            if (!n.approx || n.type != "companion") meshRoundApprox(n);   // ★ approximate stays approximate (and marked)
+        }
+    }
     return out;
 }
-/** ★ Compact MeshCore rows — [id, name, type, lat, lon, last, times heard, approx 0|1] — one per node id (else name), the
- *  newest, heard within `sinceSec`, at most `maxRows`. */
-inline std::string meshRows(std::vector<MeshNode> v, int64_t now, size_t maxRows = kMeshMax, int64_t sinceSec = kMeshSinceSec) {
+/** ★ Fixed infrastructure first when a network's rows are trimmed (Stuart's map: the repeaters are the network). */
+inline int meshKeepRank(const std::string& type) { return type == "repeater" || type == "room server" ? 0 : type == "sensor" ? 1 : 2; }
+static constexpr size_t kMeshBytes = 160 * 1024;   ///< ★ beta98 one network's section, at most (1000 rows ≈ 85 KB typical, 165 B worst)
+/** ★ Compact rows of ONE network (`net`: "MeshCore" → section "m", "Meshtastic" → "mt"), one per node id (else name), its
+ *  newest sighting, heard within `sinceSec`. ★★ beta98 TRIMMED HONESTLY: at most `maxRows` / `maxBytes`, fixed
+ *  infrastructure (repeaters, room servers, then sensors) kept ahead of companions, newest first within each; `total`
+ *  receives how many nodes there were before the cap.
+ *    MeshCore   [id, name, type, lat, lon, last, times heard, approx 0|1]
+ *    Meshtastic [id, name, type, lat, lon, last, times heard, approx 0|1, precision bits (0 = full / not said)] */
+inline std::string meshRows(std::vector<MeshNode> v, int64_t now, const std::string& net = "MeshCore", size_t maxRows = kMeshMax,
+                            int64_t sinceSec = kMeshSinceSec, size_t* total = nullptr, size_t maxBytes = kMeshBytes) {
     std::sort(v.begin(), v.end(), [](const MeshNode& a, const MeshNode& b) { return a.last > b.last; });
     std::set<std::string> seen;
+    std::vector<const MeshNode*> keep;
+    for (const auto& x : v) {
+        if (x.net != net || now - x.last > sinceSec || x.last - now > 3600) continue;
+        if (!seen.insert(x.node.empty() ? "n:" + x.name : x.node).second) continue;   // ★ the newest sighting of each node
+        keep.push_back(&x);
+    }
+    if (total) *total = keep.size();
+    std::stable_sort(keep.begin(), keep.end(), [](const MeshNode* a, const MeshNode* b) { return meshKeepRank(a->type) < meshKeepRank(b->type); });
+    const bool mt = net == "Meshtastic";
     std::string o;
     char b[160];
     size_t n = 0;
-    for (const auto& x : v) {
-        if (now - x.last > sinceSec || x.last - now > 3600) continue;
-        if (!seen.insert(x.node.empty() ? "n:" + x.name : x.node).second) continue;
-        o += std::string(n ? "," : "") + "[\"" + jsonEsc(x.node) + "\",\"" + jsonEsc(x.name) + "\",\"" + jsonEsc(x.type) + "\"";
-        std::snprintf(b, sizeof b, ",%.4f,%.4f,%lld,%llu,%d]", x.lat, x.lon, (long long)x.last, (unsigned long long)x.count, x.approx ? 1 : 0);
-        o += b;
-        if (++n >= maxRows) break;
+    for (const MeshNode* x : keep) {
+        if (n >= maxRows) break;
+        std::string one = std::string(n ? "," : "") + "[\"" + jsonEsc(x->node) + "\",\"" + jsonEsc(x->name) + "\",\"" + jsonEsc(x->type) + "\"";
+        std::snprintf(b, sizeof b, ",%.4f,%.4f,%lld,%llu,%d", x->lat, x->lon, (long long)x->last, (unsigned long long)x->count, x->approx ? 1 : 0);
+        one += b;
+        if (mt) one += "," + std::to_string(x->prec > 0 && x->prec < 32 ? x->prec : 0);
+        one += "]";
+        if (o.size() + one.size() > maxBytes) break;
+        o += one; ++n;
     }
     return o;
 }
@@ -650,7 +754,8 @@ inline std::string navTitle(const std::string& text) {
  *  newest first, pinned ones (named by a shared warning or forecast) first in line, at most `maxRows` / `maxBytes`.
  *  ★★ beta96: + [clean %, FEC %, lost %] when the copy has the FEC split, then + [SNR dB, lowest slice dB, % weak] when it
  *  has the SNR too — 14 or 17 members; an older record's row stays 11 (nothing invented). */
-inline std::string navMsgRows(std::vector<NavMsg> v, size_t maxRows = kNavMsgMax, size_t maxBytes = kNavMsgBytes) {
+inline std::string navMsgRows(std::vector<NavMsg> v, size_t maxRows = kNavMsgMax, size_t maxBytes = kNavMsgBytes, size_t* total = nullptr) {
+    if (total) *total = v.size();   // ★★ beta98 before the cap
     std::stable_sort(v.begin(), v.end(), [](const NavMsg& a, const NavMsg& b) { return a.pinned != b.pinned ? a.pinned : a.last > b.last; });
     std::string o;
     size_t n = 0;
