@@ -11,6 +11,7 @@
 #include "vibe_ais.h"
 #include "vibe_ais_asm.h"     // ★ V12 2026-11-16 binary messages 6/8: met/hydro, area notices, text
 #include "vibe_station_sink.h"
+#include "vibe_map_ceiling.h"
 #include "vibe_adsb_capture.h"     // vibeadsb::CaptureMeter — the same live "capture N %" as ADS-B and ISM
 #include "vibe_thread.h"          // ★ beta96 the worker at decoder priority (vibeDecoderThread)
 
@@ -168,7 +169,11 @@ struct PreFront {
 
 class Service {
 public:
-    static constexpr size_t kMaxVessels = 1000;
+    /** ★★ beta98-2 (Stuart 11-29: busy days must display) the vessels this box's RAM affords (vibe_map_ceiling.h) at
+     *  ≈ 4 KB a vessel (its state and a typical hour's trail — a full kTrailMax trail is 8.6 KB): 1 000 (the old cap) up
+     *  to 512 MB, 2 048 at 1 GB, 4 096 at 2 GB, 8 192 at 4 GB, at most 16 384. Past it the vessel heard longest ago gives
+     *  way, as before. */
+    static size_t maxVessels() { return vibe::mapceil::rows(4096, 1000, 16384); }
     static constexpr double kKeepSec = 3600;
     static constexpr size_t kTrailMax = 360;
 
@@ -555,7 +560,8 @@ private:
     }
     void prune_(double t) {
         for (auto it = ships_.begin(); it != ships_.end();) { if (t - it->second.last > kKeepSec) it = ships_.erase(it); else ++it; }
-        while (ships_.size() > kMaxVessels) {
+        const size_t cap = maxVessels();
+        while (ships_.size() > cap) {
             auto old = ships_.begin();
             for (auto it = ships_.begin(); it != ships_.end(); ++it) if (it->second.last < old->second.last) old = it;
             ships_.erase(old);

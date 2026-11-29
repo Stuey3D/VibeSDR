@@ -94,6 +94,7 @@ static std::string index(const std::string& dir) { gallery::Store s; s.setDir(di
 static std::string itemText(gallery::Store& st, const std::string& name) { std::string b; st.readItem(name, b); return b; }
 
 int main() {
+    ::setenv("VIBE_MAP_RAM_MB", "128", 1);   // ★ beta98-2 the row ceilings follow the box's RAM: run as the smallest box (the old caps)
     std::printf("test-ism-gallery — ISM's daily log and summary card in the gallery\n");
     const int64_t day0 = 20386;                                // 2025-10-25 … any day; 17:01:12 on it:
     const int64_t T0 = day0 * 86400 + 17 * 3600 + 1 * 60 + 12;

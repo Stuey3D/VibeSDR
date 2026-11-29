@@ -87,7 +87,9 @@ export function adsbStatus(r: AdsbReport | null): string {
   const sr = num(r.rate), cap = num(r.capture);
   const r2 = sr != null && sr > 0 ? ` · ${(sr / 1e6).toFixed(sr % 1e5 === 0 ? 1 : 2)} MS/s` : '';
   const r3 = cap != null && cap >= ADSB_CAPTURE_WARN_PCT ? ` · capture ${Math.round(cap)} %` : '';
-  return `${r.aircraft.length} heard${r1}${r2}${r3}`;
+  // ★★ beta98-2 a report cut before the map (the server's ceiling, or this browser's) says so: "3,000 of 4,200 heard"
+  const n = r.acTotal && r.acTotal > r.aircraft.length ? `${r.aircraft.length.toLocaleString('en-GB')} of ${r.acTotal.toLocaleString('en-GB')}` : `${r.aircraft.length}`;
+  return `${n} heard${r1}${r2}${r3}`;
 }
 
 /** ★ A chip names an aircraft as the list does: its callsign, else its registration (adsb_info), else its address. */

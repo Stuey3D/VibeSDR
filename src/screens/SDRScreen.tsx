@@ -24,6 +24,7 @@ import { AV_EMPTY, AV_SRC, avCompose, avHave, avHavePos, avLayersOf, avMerge, av
 import { chipHex } from '../services/adsbList';   // ★ beta96 stage 6 the live ADS-B aircraft on the AIR & SEA map
 import { liveChrome, livePresent, liveChips, liveProfile, liveTabs, liveTabPick, aircraftOrder, msgFeedUpdate, msgFilter, avSnrByKey, avLayerOf, shipLayerOf,
          AV_ID, SHIP_ID, TAB_LABEL, LIVE_ROW_CAP, LIVE_CHIP_COLOUR, type LiveLayerId, type LiveMode, type LiveTab, type AircraftSort, type LiveMsg } from '../services/liveMaps';   // ★ V12 2026-11-16 the AVIATION MAP
+import { listMoreWords, setClientMapRows, mapRowsFromDeviceClass } from '../utils/mapCeiling';   // ★★ beta98-2 lists say N of M; the map ceiling from this device's RAM
 import { digiStationsSanitise, digiStationsMerge, digiStationRows, digiTotalsOf, type StoredStation, type DigiTotals } from '../services/digiStations';   // ★ beta90 the DIGI MODES MAP
 import type { LogRadio } from '../utils/logRadio';   // ★ beta92 the logs' radio filter
 import { digiAprsPoints, digiOverlayClean, type DigiMapOverlay } from '../utils/digiMapShared';
@@ -173,6 +174,9 @@ import { watchProvider } from '../services/watchProvider';
  *  A 20fps source gives the gate a frame to choose from whenever it opens, so the
  *  watch gets a STEADY 10fps locked or awake. Headroom is what buys steadiness
  *  here; the frames we drop cost nothing, and the ones we keep are on time. */
+/** ★★ beta98-2 (Stuart 11-29: busy days must display) the map ceiling the shared parsers use, from THIS device's RAM
+ *  (src/utils/mapCeiling.ts: 4 096 on a 1 GB phone … 32 768) — set once, before any report arrives. */
+setClientMapRows(mapRowsFromDeviceClass(readNativeDeviceClass()));
 const WATCH_BG_DIVISOR = 1;
 // How long the status row's gain arrow stays after the gain loop's last step.
 const GAIN_ARROW_MS = 4000;
@@ -13312,7 +13316,9 @@ export default function SDRScreen({ route, navigation }: Props) {
       if (rx && p.lat != null && p.lon != null) { const d2r = Math.PI / 180; const h = Math.sin((p.lat - rx.lat) * d2r / 2) ** 2 + Math.cos(rx.lat * d2r) * Math.cos(p.lat * d2r) * Math.sin((p.lon - rx.lon) * d2r / 2) ** 2;
         nm = 2 * 6371.0088 * Math.asin(Math.min(1, Math.sqrt(h))) / 1.852; }
       return { key: `a:${p.key}`, mil: !!p.info?.mil, em: false, nm, age: Math.min(p.age, ...Object.values(p.srcAge)) };
-    }), asSort).slice(0, LIVE_ROW_CAP);
+    }), asSort);
+    const orderAllN = order.length;   // ★★ beta98-2 the LIST draws LIVE_ROW_CAP rows; the MAP every one — and the status line says so
+    order.length = Math.min(order.length, LIVE_ROW_CAP);
     const acRows = order.map((x) => byKey.get(x.key)).filter((r): r is TrackRow => !!r);
     const shipRows = (on('ships') || on('dsc')) ? (ship.shipRows ?? []) : [];
     const navRows = ship.navRows ?? [];
@@ -13326,6 +13332,10 @@ export default function SDRScreen({ route, navigation }: Props) {
     const rows = tab === 'aircraft' ? acRows : tab === 'messages' ? msgRows : tab === 'ships' ? shipRows.slice(0, LIVE_ROW_CAP)
       : tab === 'navaids' ? vorRows.slice(0, LIVE_ROW_CAP) : tab === 'sondes' ? sondeRowsA.slice(0, LIVE_ROW_CAP) : navRows.slice(0, LIVE_ROW_CAP);
     const msgWho = asMsgKey ? (asMsgs.current.find((m) => m.key === asMsgKey)?.who ?? asMsgKey.replace(/^a:/, '')) : '';
+    // ★★ beta98-2 (Stuart 11-29: nothing cut silently) the tab shown, when it has more rows than the list draws
+    const tabAllN = tab === 'aircraft' ? liveHex.size + orderAllN : tab === 'messages' ? msgsAll.length : tab === 'ships' ? shipRows.length
+      : tab === 'navaids' ? vorRows.length : tab === 'sondes' ? sondeRowsA.length : navRows.length;
+    const listMore = listMoreWords(tab === 'aircraft' ? liveHex.size + acRows.length : rows.length, tabAllN, tab === 'navaids' ? 'stations' : tab, tab !== 'messages');
     return {
       ...ship,
       title: chrome.title, exitLabel,
@@ -13336,7 +13346,7 @@ export default function SDRScreen({ route, navigation }: Props) {
               ...(vmMem && on('vor') ? storedVorItems(vmStoredS, nowStored) : []), ...(sdMem && on('sondes') ? storedSondeItems(sdStoredS, nowStored) : []),   // ★ maps2 remembered
               ...adsbItems, ...(aviationAny ? (av.items as TrackItem[]).filter((it) => !isLiveAc((it._adsb as { hex?: unknown } | undefined)?.hex)) : []), ...ship.items],
       rows,
-      status: [asOthersOffered && !mapOthers ? 'Only this radio\u2019s own decodes' : '',   // ★★★ beta96 what the scope hides, first
+      status: [listMore, asOthersOffered && !mapOthers ? 'Only this radio\u2019s own decodes' : '',   // ★★★ beta96 what the scope hides, first
                // ★★★ beta97 hotfix the aircraft in words where some cannot be drawn: "25 aircraft · 0 with position"
                (() => { const n = (['adsb', 'acars', 'vdl2', 'hfdl', 'adsc'] as LiveLayerId[]).reduce((a, id) => Math.max(a, showN[id] ?? 0), 0);
                         const pn = (['adsb', 'acars', 'vdl2', 'hfdl', 'adsc'] as LiveLayerId[]).reduce((a, id) => Math.max(a, showPos[id] ?? 0), 0);

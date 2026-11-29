@@ -37,10 +37,27 @@
     { id: 'navtex', label: 'NAVTEX', group: 'maritime', colour: '#4fc3f7', sec: 'n', win: 24 * H,  slow: true,  words: 'NAVTEX: the stations heard, warnings and their areas, forecasts, the messages' },
     { id: 'sondes', label: 'SONDES', group: 'misc',     colour: '#7fd4ff', sec: 'z', win: 12 * H,  slow: true,  words: 'Radiosondes: the current and the last flight, with tracks' },
     { id: 'aprs',   label: 'APRS',   group: 'misc',     colour: '#facc15', sec: 'p', win: 6 * H,   slow: false, words: 'APRS stations, objects and weather with a position' },
-    { id: 'mesh',   label: 'MESHCORE', group: 'misc',   colour: '#34d399', sec: 'm', win: 24 * H,  slow: false, words: 'MeshCore nodes, from their own public adverts (a person’s node rounded to ~1 km)' },
+    { id: 'mesh',   label: 'MESHCORE', group: 'misc',   colour: '#ff9f43', sec: 'm', win: 24 * H,  slow: false, words: 'MeshCore nodes, from their own public adverts (a person’s node rounded to ~1 km)' },
+    // ★★ beta98 (Stuart 11-29: "better add Meshtastic to the community map too") — the servers' mesh maps' green (ism.ts MAP_COLOURS)
+    { id: 'meshtastic', label: 'MESHTASTIC', group: 'misc', colour: '#67ea94', sec: 'mt', win: 24 * H, slow: false, words: 'Meshtastic nodes, from their own public position packets (a person’s node, or one that sends its position coarsely, rounded to ~1 km)' },
   ];
   const MODE = Object.fromEntries(MODES.map((m) => [m.id, m]));
   const SRC_BITS = [[1, 'adsb'], [2, 'acars'], [4, 'vdl2'], [8, 'hfdl']];   // ★ 16 = ADS-C: it rides a bearer
+  /** ★★ 11-28 WHICH SOURCE GAVE THE POSITION (Stuart: "ADS-B furthest 2540 km" — an aircraft first heard on ADS-B that
+   *  later moved to HFDL). The row's mask (field 7) is every source that has HEARD the aircraft; the position came from
+   *  ONE. Field 12 (vibe_community.h, b97-hotfix-furthest) says which, as a bit of the same mask (16 = ADS-C → the one
+   *  datalink bearer the mask names). A row without it (an older server): the mask's ONLY source, else nobody's — a fix
+   *  that cannot be pinned to a mode never counts for any mode's FURTHEST. '' = not known. */
+  function fixSrcOf(mask, posBit) {
+    const bearers = SRC_BITS.filter(([b]) => mask & b).map(([, m]) => m);
+    if (typeof posBit === 'number' && posBit > 0) {
+      const one = SRC_BITS.find(([b]) => b === posBit);
+      if (one) return one[1];
+      if (posBit === 16) { const dl = bearers.filter((m) => m !== 'adsb'); return dl.length === 1 ? dl[0] : ''; }
+      return '';
+    }
+    return bearers.length === 1 ? bearers[0] : '';
+  }
   const AGES = [{ s: 900, label: '15 MIN' }, { s: H, label: '1 H' }, { s: 6 * H, label: '6 H' }, { s: 24 * H, label: '24 H' }];
   const ADSB_STALE_SEC = 120;
   const winWords = (s) => (s < H ? `${Math.round(s / 60)} min` : s < 86400 ? `${s / H} h` : `${s / 86400} d`);
@@ -52,6 +69,13 @@
   const str = (x, n = 80) => (typeof x === 'string' ? x.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, n) : '');
   const placed = (lat, lon) => lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0);
   const arr = (x, n) => (Array.isArray(x) ? x.slice(0, n) : []);
+  /* ★★★ beta98-2 (Stuart 11-29: "any limits like that on any map need to be removed so that if on a strong day loads come in
+   *  such as aircraft etc then they need to display") a section's rows, at most SECTION_MAX — the SERVER's own hard ceiling
+   *  per table (vibe_map_ceiling.h: 16 384), so a real answer is never cut here; only a broken one is. Was 1000 / 500 / 64.
+   *  Past it, trimmed() counts what was not drawn — the LAYERS row says "N of M", never a silent cut. (MeshCore / Meshtastic
+   *  keep their own 1000: b98-2-mesh-keep's.) */
+  const SECTION_MAX = 16384;
+  const PAGE_CAP = { a: SECTION_MAX, s: SECTION_MAX, d: SECTION_MAX, b: SECTION_MAX, o: SECTION_MAX, z: SECTION_MAX, p: SECTION_MAX, nx: SECTION_MAX, m: 1000, mt: 1000 };
 
   /** ★★ beta96 an aircraft row's field 11, "wake|description letter|engines|m" (the server's aircraft data — Stuart 11-26:
    *  "the correct icon for the aircraft type like the ADS-B map"): what the glyph rule (CommunityKit.aircraftIconClass, the
@@ -73,19 +97,20 @@
     if (!c || typeof c !== 'object' || c.on !== true) return out;
     const now = num(c.now) || Math.floor(Date.now() / 1000);
     const seen = (t, extra) => Object.assign({ sid: sv.id, name: sv.name, t }, sv.rid ? { rid: sv.rid } : {}, extra || {});   // ★ rid: the radio that answered (a message's text is read there)
-    for (const r of arr(c.a, 1000)) {                       // aircraft [k, lat, lon, age, alt, trk, gs, mask, flight, reg, type, what]
+    for (const r of arr(c.a, PAGE_CAP.a)) {                       // aircraft [k, lat, lon, age, alt, trk, gs, mask, flight, reg, type, what]
       if (!Array.isArray(r)) continue;
       const lat = num(r[1]), lon = num(r[2]), mask = num(r[7]) || 0;
       if (!placed(lat, lon)) continue;
       const modes = SRC_BITS.filter(([b]) => mask & b).map(([, m]) => m);
       if (!modes.length) continue;
-      const k = str(r[0], 32), t = now - Math.max(0, num(r[3]) || 0);
+      const k = str(r[0], 32), t = now - Math.max(0, num(r[3]) || 0), fs = fixSrcOf(mask, num(r[12]));
       out.push({ key: 'a:' + k, kind: 'aircraft', modes, lat, lon, t, title: str(r[8], 10) || str(r[9], 10) || k,
+        fix: fs ? { [fs]: [{ sid: sv.id, lat, lon, t }] } : {},   // ★★ 11-28 the position, under the ONE source that gave it
         d: Object.assign({ icao: /^[0-9A-F]{6}$/.test(k) ? k : '', alt: num(r[4]), trk: num(r[5]), gs: num(r[6]), flight: str(r[8], 10), reg: str(r[9], 10), type: str(r[10], 8), adsc: !!(mask & 16) },
                          whatOf(r[11])),
         heard: [seen(t)] });
     }
-    for (const r of arr(c.s, 1000)) {                       // ships [mmsi, lat, lon, seen UTC, sog, cog, family, kind, name, call]
+    for (const r of arr(c.s, PAGE_CAP.s)) {                       // ships [mmsi, lat, lon, seen UTC, sog, cog, family, kind, name, call]
       if (!Array.isArray(r)) continue;
       const mmsi = num(r[0]), lat = num(r[1]), lon = num(r[2]), t = num(r[3]);
       if (!(mmsi > 0) || !placed(lat, lon) || !(t > 0)) continue;
@@ -93,7 +118,7 @@
         d: { mmsi: String(mmsi), sog: num(r[4]), cog: num(r[5]), family: str(r[6], 12) || 'other', vkind: ['A', 'B', 'base', 'aton', 'sar', 'sart'].includes(r[7]) ? r[7] : 'A', name: str(r[8], 24), call: str(r[9], 8) },
         heard: [seen(t)] });
     }
-    for (const r of arr(c.d, 500)) {                        // DSC [t, lat, lon, level, title, file]
+    for (const r of arr(c.d, PAGE_CAP.d)) {                        // DSC [t, lat, lon, level, title, file]
       if (!Array.isArray(r)) continue;
       const t = num(r[0]), lat = num(r[1]), lon = num(r[2]), lv = Math.max(0, Math.min(3, num(r[3]) || 0));
       if (!(t > 0) || !placed(lat, lon)) continue;
@@ -101,21 +126,21 @@
       out.push({ key: 'd:' + (m ? m[1] : '') + ':' + lat.toFixed(3) + ',' + lon.toFixed(3), kind: 'dsc', modes: ['dsc'], lat, lon, t,
         title: lv >= 3 ? 'DSC DISTRESS' : lv === 2 ? 'DSC URGENCY' : lv === 1 ? 'DSC safety' : 'DSC call', d: { mmsi: m ? m[1] : '', level: lv, line }, heard: [seen(t)] });
     }
-    for (const r of arr(c.b, 500)) {                        // NDB [ident, hz, lat, lon, last, name, cc]
+    for (const r of arr(c.b, PAGE_CAP.b)) {                        // NDB [ident, hz, lat, lon, last, name, cc]
       if (!Array.isArray(r)) continue;
       const lat = num(r[2]), lon = num(r[3]), t = num(r[4]), hz = num(r[1]), id = str(r[0], 6).toUpperCase();
       if (!placed(lat, lon) || !(t > 0) || !id || !(hz > 0)) continue;
       out.push({ key: 'b:' + id + ':' + Math.round(hz / 500), kind: 'ndb', modes: ['ndb'], lat, lon, t, title: `NDB ${id} · ${(hz / 1e3).toFixed(1)} kHz`,
         d: { ident: id, name: str(r[5], 60), cc: str(r[6], 3) }, heard: [seen(t)] });
     }
-    for (const r of arr(c.o, 500)) {                        // VOR [ident, hz, lat, lon, last, name, cc, kind]
+    for (const r of arr(c.o, PAGE_CAP.o)) {                        // VOR [ident, hz, lat, lon, last, name, cc, kind]
       if (!Array.isArray(r)) continue;
       const lat = num(r[2]), lon = num(r[3]), t = num(r[4]), hz = num(r[1]), id = str(r[0], 5).toUpperCase();
       if (!placed(lat, lon) || !(t > 0) || !id || !(hz > 0)) continue;
       out.push({ key: 'o:' + id + ':' + Math.round(hz / 1e4), kind: 'vor', modes: ['vor'], lat, lon, t,
         title: `${r[7] === 'loc' ? 'ILS' : 'VOR'} ${id} · ${(hz / 1e6).toFixed(2)} MHz`, d: { ident: id, name: str(r[5], 60), cc: str(r[6], 3), loc: r[7] === 'loc' }, heard: [seen(t)] });
     }
-    for (const r of arr(c.z, 64)) {                         // sondes [serial, type, lat, lon, alt, climb, last, maxAlt, temp, track]
+    for (const r of arr(c.z, PAGE_CAP.z)) {                         // sondes [serial, type, lat, lon, alt, climb, last, maxAlt, temp, track]
       if (!Array.isArray(r)) continue;
       const lat = num(r[2]), lon = num(r[3]), t = num(r[6]), serial = str(r[0], 16);
       if (!placed(lat, lon) || !(t > 0) || !serial) continue;
@@ -123,7 +148,7 @@
       out.push({ key: 'z:' + serial, kind: 'sonde', modes: ['sondes'], lat, lon, t, title: `${str(r[1], 16) || 'Sonde'} ${serial}`,
         d: { serial, type: str(r[1], 16), alt: num(r[4]), climb: num(r[5]), maxAlt: num(r[7]), temp: num(r[8]), track }, heard: [seen(t)] });
     }
-    for (const r of arr(c.p, 1000)) {                       // APRS [key, from, lat, lon, t, sym, kind, line]
+    for (const r of arr(c.p, PAGE_CAP.p)) {                       // APRS [key, from, lat, lon, t, sym, kind, line]
       if (!Array.isArray(r)) continue;
       const lat = num(r[2]), lon = num(r[3]), t = num(r[4]), k = str(r[0], 24);
       if (!placed(lat, lon) || !(t > 0) || !k) continue;
@@ -136,6 +161,16 @@
       if (!placed(lat, lon) || !(t > 0) || !(id || name)) continue;
       out.push({ key: 'm:' + (id || 'n:' + name), kind: 'mesh', modes: ['mesh'], lat, lon, t, title: name || id,
         d: { node: id, name, ntype: ['repeater', 'companion', 'room server', 'sensor'].includes(r[2]) ? r[2] : 'companion', approx: r[7] === 1, count: num(r[6]) || 0 }, heard: [seen(t)] });
+    }
+    for (const r of arr(c.mt, 1000)) {                      // ★★ beta98 Meshtastic [id, name, type, lat, lon, last, count, approx, precision bits]
+      if (!Array.isArray(r)) continue;
+      const lat = num(r[3]), lon = num(r[4]), t = num(r[5]), id = str(r[0], 16), name = str(r[1], 40), pb = num(r[8]);
+      if (!placed(lat, lon) || !(t > 0) || !(id || name)) continue;
+      const prec = pb !== null && pb > 0 && pb < 32 ? Math.round(pb) : 0;
+      // ★ a person's node or a node that keeps its position coarse is approximate, whatever a row says (the server marks both)
+      const ntype = ['repeater', 'companion', 'sensor'].includes(r[2]) ? r[2] : 'companion';
+      out.push({ key: 'mt:' + (id || 'n:' + name), kind: 'meshtastic', modes: ['meshtastic'], lat, lon, t, title: name || id,
+        d: { node: id, name, ntype, approx: r[7] === 1 || !!prec || ntype === 'companion', prec, count: num(r[6]) || 0 }, heard: [seen(t)] });
     }
     // ── NAVTEX, in the NAVTEX map's own shapes (sanitised by its own code when the kit is loaded) ──
     const k = K();
@@ -162,7 +197,7 @@
           station: a.fc[0].st, d: a, heard: [seen(a.fc[0].t, { f: a.fc[0].f })] });
       }
     }
-    for (const r of arr(c.nx, 1000)) {                      // NAVTEX messages [id, kHz, first, last, n, lost, station, conf, iso, file, title]
+    for (const r of arr(c.nx, PAGE_CAP.nx)) {                      // NAVTEX messages [id, kHz, first, last, n, lost, station, conf, iso, file, title]
       if (!Array.isArray(r)) continue;
       const t = num(r[3]), f = str(r[9], 128);
       if (!(t > 0) || !f) continue;
@@ -181,12 +216,22 @@
   /** An aircraft's fields without the empty strings (an empty type or flight never overwrites a known one; a null — no
    *  altitude in the newer fix — still does, as before). */
   function known(d) { const o = {}; for (const k in d) if (d[k] !== '' && d[k] !== undefined) o[k] = d[k]; return o; }
+  /** ★★ 11-28 an aircraft's fixes joined: per mode, the newest fix from each receiver (a fresh copy — the inputs untouched). */
+  function fixJoin(a, b) {
+    const o = {};
+    for (const src of [a || {}, b || {}]) for (const m in src) for (const f of src[m]) {
+      const l = o[m] || (o[m] = []), i = l.findIndex((x) => x.sid === f.sid);
+      if (i < 0) l.push(f); else if (f.t > l[i].t) l[i] = f;
+    }
+    return o;
+  }
   function merge(lists) {
     const by = new Map(), dsc = [];
     for (const list of lists) for (const it of list) {
       let have = by.get(it.key);
       if (!have && it.kind === 'dsc') have = dsc.find((x) => Math.abs(x.t - it.t) <= 120 && Math.abs(x.lat - it.lat) < 1e-3 && Math.abs(x.lon - it.lon) < 1e-3);
-      if (!have) { const c = Object.assign({}, it, { heard: it.heard.slice(), modes: it.modes.slice() }); by.set(it.key, c); if (it.kind === 'dsc') dsc.push(c); continue; }
+      if (!have) { const c = Object.assign({}, it, { heard: it.heard.slice(), modes: it.modes.slice() }, it.fix ? { fix: fixJoin(it.fix) } : {}); by.set(it.key, c); if (it.kind === 'dsc') dsc.push(c); continue; }
+      if (it.fix) have.fix = fixJoin(have.fix, it.fix);
       for (const h of it.heard) {
         const k = have.heard.findIndex((x) => x.sid === h.sid);
         if (k < 0) have.heard.push(h); else if (h.t > have.heard[k].t) have.heard[k] = h;
@@ -218,7 +263,12 @@
    *  Pi 500's three RTLs alike): one item per key, the newest copy wins; nothing summed (it is one receiver, not two). */
   function mergeRadios(lists) {
     const by = new Map();
-    for (const list of lists) for (const it of list) { const h = by.get(it.key); if (!h || it.t > h.t) by.set(it.key, it); }
+    for (const list of lists) for (const it of list) {
+      const h = by.get(it.key);
+      // ★★ 11-28 the newest copy wins, but an aircraft keeps every radio's fixes (one radio's ADS-B, another's HFDL)
+      if (!h || it.t > h.t) by.set(it.key, h && (h.fix || it.fix) ? Object.assign({}, it, { fix: fixJoin(h.fix, it.fix) }) : it);
+      else if (it.fix) by.set(it.key, Object.assign({}, h, { fix: fixJoin(h.fix, it.fix) }));
+    }
     return [...by.values()];
   }
 
@@ -383,8 +433,53 @@
     }
   }
   /** The sections a layer brings (so an answer for some layers replaces only those). */
-  const SECTIONS = { a: ['a'], s: ['s'], d: ['d'], b: ['b'], o: ['o'], z: ['z'], p: ['p'], m: ['m'], n: ['ns', 'nw', 'nm', 'nx'] };
+  const SECTIONS = { a: ['a'], s: ['s'], d: ['d'], b: ['b'], o: ['o'], z: ['z'], p: ['p'], m: ['m'], mt: ['mt'], n: ['ns', 'nw', 'nm', 'nx'] };
   const sectionsOf = (layers) => [...new Set(layers.flatMap((l) => SECTIONS[MODE[l].sec] || []))];
+
+  /* ── ★★ beta98 HONEST TOTALS (community.json "tot", vibe_community.h): each capped section's REAL row count beside its rows.
+   *    A target's answer for some layers replaces only those sections AND their totals. ── */
+  const NOT_SECTIONS = ['v', 'on', 'now', 'layers', 'dropped', 'tot'];
+  /** `one` (a target's {sections, tot}) ← the answer `j` to a request for `layers`. */
+  function applyAnswer(one, j, layers) {
+    one.sections = one.sections || {}; one.tot = one.tot || {}; one.dropped = one.dropped || {};
+    for (const k of sectionsOf(layers)) { delete one.sections[k]; delete one.tot[k]; delete one.dropped[k]; }   // ★ what was asked and is absent is now empty
+    // ★★ beta98 a section the server LEFT OUT (over its 640 KB cap — "dropped"): remembered, so its layer says so
+    for (const k of Array.isArray(j.dropped) ? j.dropped.slice(0, 32) : []) if (typeof k === 'string' && /^[a-z]{1,3}$/.test(k)) one.dropped[k] = true;
+    for (const k of Object.keys(j)) if (!NOT_SECTIONS.includes(k)) one.sections[k] = j[k];
+    const tot = j.tot && typeof j.tot === 'object' ? j.tot : {};
+    for (const k of Object.keys(tot)) { const n = num(tot[k]); if (n !== null && n >= 0 && k in one.sections) one.tot[k] = Math.min(1e7, Math.round(n)); }
+    return one;
+  }
+  /** Which mode a section's total speaks for (the aircraft section is every aviation mode at once: 'aircraft'). */
+  const TOT_MODE = { a: 'aircraft', s: 'ais', d: 'dsc', b: 'ndb', o: 'vor', z: 'sondes', p: 'aprs', m: 'mesh', mt: 'meshtastic', nw: 'navtex', nx: 'navtex', ns: 'navtex', nm: 'navtex' };
+  /** ★★ beta98 How many receivers left each mode's section out of their last answer ('aircraft' for the aviation section). */
+  function droppedModes(targets) {
+    const out = {};
+    for (const one of targets) {
+      const seen = new Set();
+      for (const k of Object.keys((one && one.dropped) || {})) { const m = TOT_MODE[k]; if (m && !seen.has(m)) { seen.add(m); out[m] = (out[m] || 0) + 1; } }
+    }
+    return out;
+  }
+  /** The rows the servers HELD but did not send, per mode ('aircraft' for the aviation section): Σ over every target of
+   *  max(0, total − rows sent). `targets` = [{sections, tot}]. Only what was cut — 0 / absent means nothing was. */
+  function trimmed(targets) {
+    const out = {};
+    for (const one of targets) {
+      if (!one) continue;
+      const tot = one.tot || {};
+      // ★★ beta98-2 every section, not only those with a "tot": a row this PAGE did not read (past PAGE_CAP) is cut too
+      for (const k of new Set([...Object.keys(tot), ...Object.keys(one.sections || {})])) {
+        const v = one.sections && one.sections[k];
+        const sent = Array.isArray(v) ? v.length : v && Array.isArray(v.list) ? v.list.length : v && Array.isArray(v.warnings) ? v.warnings.length : null;
+        if (sent === null || !TOT_MODE[k]) continue;
+        const drawn = Array.isArray(v) && PAGE_CAP[k] ? Math.min(sent, PAGE_CAP[k]) : sent;
+        const miss = Math.max(0, (typeof tot[k] === 'number' ? Math.max(tot[k], sent) : sent) - drawn);
+        if (miss) out[TOT_MODE[k]] = (out[TOT_MODE[k]] || 0) + miss;
+      }
+    }
+    return out;
+  }
 
   // ── words ──────────────────────────────────────────────────────────────────────────────────────────────────────────
   function ago(sec) {
@@ -629,12 +724,51 @@
     return rows.find((r) => r && r.key === k) || null;
   }
 
+  // ── FURTHEST, per mode (the STATS card) ──────────────────────────────────────────────────────────────────────────────
+  /** ★ km from the nearest receiver (of `sids`, else of every one that heard it) with a position to (lat, lon): {km, s}. */
+  function nearestRx(servers, sids, lat, lon) {
+    let best = null;
+    for (const sid of sids) {
+      const s = servers.find((x) => x.id === sid);
+      if (!s || typeof s.lat !== 'number' || typeof s.lon !== 'number') continue;
+      const km = gcNm(s.lat, s.lon, lat, lon) * 1.852;
+      if (!best || km < best.km) best = { km, s };
+    }
+    return best;
+  }
+  /** ★★ 11-28 THE FURTHEST item of mode `id` among `items` (those shown): {km, it, s, lat, lon} or null. Each mode uses ONLY
+   *  ITS OWN FIXES (Stuart: "ADS-B furthest 2540 km" was an aircraft's HFDL position): an aircraft counts at the fixes that
+   *  mode gave it (`it.fix[id]`, from the receiver that heard each — the nearest such), never at a position another source
+   *  of the same hex gave; an aircraft with no fix of that mode is not a candidate. Anything else (one mode each): its
+   *  position from the nearest receiver that heard it. `skip(it)`: never a candidate (a suspect mesh claim). */
+  function furthest(items, id, servers, skip) {
+    let far = null;
+    for (const it of items) {
+      if (skip && skip(it)) continue;
+      if (it.kind === 'aircraft') {
+        for (const f of (it.fix && it.fix[id]) || []) {
+          const r = nearestRx(servers, [f.sid], f.lat, f.lon);
+          if (r && (!far || r.km > far.km)) far = { km: r.km, it, s: r.s, lat: f.lat, lon: f.lon };
+        }
+        continue;
+      }
+      if (it.lat === null || !it.modes.includes(id)) continue;
+      const r = nearestRx(servers, it.heard.map((h) => h.sid), it.lat, it.lon);
+      if (r && (!far || r.km > far.km)) far = { km: r.km, it, s: r.s, lat: it.lat, lon: it.lon };
+    }
+    return far;
+  }
+  /** ★★ 11-28 a distance in the mode's own unit: NAUTICAL MILES for aviation (Stuart: "aviation distances in nm" — the
+   *  servers' aviation maps' NM), km for the rest. */
+  const distWords = (km, id) => (MODE[id] && MODE[id].group === 'aviation'
+    ? `${Math.round(km / 1.852).toLocaleString('en-GB')} NM` : `${Math.round(km).toLocaleString('en-GB')} km`);
+
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   const api = { GROUPS, MODES, MODE, AGES, ADSB_STALE_SEC, FAST_SEC, SLOW_SEC, RETRY_SEC, RETRY_MAX_SEC, LIST_SEC, FETCH_TIMEOUT_MS, CONCURRENT,
-                itemsOf, merge, mergeRadios, modeCounts, primaryMode, shipsCombined, serverLayers, targets, askFor, textSource, filter, modesPresent, navtexFacets, perServer, listenUrl, dataBase, dataUrl, textUrl, stateOf,
-                dueLayers, noteResult, sectionsOf, ago, fade, esc, modeTip, ADDRESS_OK, SEA, seaSeverity, seaForecasts, seaShown, seaAttribution,
-                ROUTE, SERVER_AC_SEC, TRAIL_FETCH_MAX, TRAIL_CACHE_SEC, TRACK_MAX, TRACK_KEEP_SEC, TRACK_GAP_SEC, TRACK_AIRCRAFT_MAX,
+                itemsOf, merge, mergeRadios, fixSrcOf, fixJoin, nearestRx, furthest, distWords, modeCounts, primaryMode, shipsCombined, serverLayers, targets, askFor, textSource, filter, modesPresent, navtexFacets, perServer, listenUrl, dataBase, dataUrl, textUrl, stateOf,
+                dueLayers, noteResult, sectionsOf, applyAnswer, trimmed, droppedModes, TOT_MODE, ago, fade, esc, modeTip, ADDRESS_OK, SEA, seaSeverity, seaForecasts, seaShown, seaAttribution,
+                SECTION_MAX, PAGE_CAP, ROUTE, SERVER_AC_SEC, TRAIL_FETCH_MAX, TRAIL_CACHE_SEC, TRACK_MAX, TRACK_KEEP_SEC, TRACK_GAP_SEC, TRACK_AIRCRAFT_MAX,
                 callsignOf, parseAdsbdb, serverRoute, routeJudge, routeLine, airportWords, gcNm, trackNote, trackLines, parseTrail, trailUrls, aircraftTableUrl, tableRow };
   root.CommunityMap = api;
   if (typeof module === 'object' && module && module.exports) module.exports = api;

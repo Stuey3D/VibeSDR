@@ -35,6 +35,9 @@ static vibeavshare::Row plane(uint32_t icao, int64_t posMs, bool pos, int src = 
 }
 
 int main() {
+    // ★ beta98-2 the ceilings follow the box's RAM (vibe_map_ceiling.h): these tests run as a 128 MB box; §busy-day below
+    //   sets its own sizes
+    ::setenv("VIBE_MAP_RAM_MB", "128", 1);
     const int64_t now = 1764072000;   // 2025-11-25 12:00:00 UTC
     const int64_t nowMs = now * 1000;
 
@@ -56,7 +59,7 @@ int main() {
         // ★ many sections each near the cap: the total never passes it
         std::vector<Section> many;
         for (int i = 0; i < 20; i++) many.push_back({ "s" + std::to_string(i), "\"" + std::string(60000, 'y') + "\"", { "adsb" } });
-        CHECK(assemble(now, many).size() <= kMaxBytes, "20 × 60 KB sections stay within kMaxBytes");
+        CHECK(assemble(now, many).size() <= maxBytes(), "20 × 60 KB sections stay within maxBytes() (%zu at 128 MB)", maxBytes());
     }
 
     std::printf("== 2. the aircraft to share\n");
@@ -124,8 +127,9 @@ int main() {
         }
         std::vector<vibeavshare::Row> lots;
         for (uint32_t i = 0; i < 1000; i++) lots.push_back(plane(0x500000 + i, nowMs - i * 100, true));
-        const auto capped = aircraftRows(lots, nowMs);
-        CHECK(capped.size() == kAircraftMax && capped.front().icao == 0x500000, "1000 → the newest kAircraftMax");
+        CHECK(aircraftRows(lots, nowMs).size() == 1000, "★ beta98-2 the default ceiling is the table's own: all 1000 kept");
+        const auto capped = aircraftRows(lots, nowMs, kAircraftMax);
+        CHECK(capped.size() == kAircraftMax && capped.front().icao == 0x500000, "1000 asked for 600 → the newest 600");
 
         std::printf("== 3. the aircraft rows — compact, 600 within the cap\n");
         const std::string aj = "[" + aircraftCompact(capped, nowMs) + "]";
@@ -169,7 +173,8 @@ int main() {
         CHECK(ndbRows({}, now).empty(), "nothing → no section");
         std::vector<NdbRow> many;
         for (int i = 0; i < 1000; i++) { NdbRow r = rows[0]; r.ident = "B" + std::to_string(i); r.last = now - i; many.push_back(r); }
-        CHECK(count(ndbRows(many, now), "[\"") == kNdbMax, "capped at kNdbMax");
+        CHECK(count(ndbRows(many, now, kNdbMax), "[\"") == kNdbMax, "capped at the asked 300");
+        CHECK(count(ndbRows(many, now), "[\"") == 1000, "★ beta98-2 the default (the box's RAM share) keeps all 1000");
     }
 
     std::printf("== 5. the cache: one build per TTL\n");
@@ -360,7 +365,7 @@ int main() {
         CHECK(rows.find("\"GA98\",518,") != std::string::npos && rows.find("WIGHT") == std::string::npos, "rows carry the title, never the text: %s", rows.substr(0, 120).c_str());
         std::vector<NavMsg> lots;
         for (int i = 0; i < 1000; i++) { NavMsg x = m[0]; x.id = "GA" + std::to_string(i % 100); x.khz = i; x.last = now - i; lots.push_back(x); }
-        CHECK(count(navMsgRows(lots), "],[") + 1 == (int)kNavMsgMax, "capped at kNavMsgMax");
+        CHECK(count(navMsgRows(lots, kNavMsgMax), "],[") + 1 == (int)kNavMsgMax, "capped at the asked 300");
         CHECK(dropStrField("{\"a\":1,\"txt\":\"x\\\"y\",\"b\":2}", "txt") == "{\"a\":1,\"b\":2}", "a forecast's text taken out of the poll");
         // ★★ beta96: the copies' decode quality (Stuart 11-26: "I hear it with a large red part in the middle, NickB hears it
         //    all green → use NickB's") — ranked weak % first, then clean %, then the lowest slice, then the mean SNR
@@ -410,6 +415,56 @@ int main() {
         const auto some = sectionsOfQuery("adsb,acars,navtex");
         CHECK(some.size() == 5 && some[0] == "a", "adsb+acars = one aircraft section; navtex = four");
         CHECK(sectionTtl("a") == 30 && sectionTtl("nx") == 120 && sectionTtl("z") == 120, "live 30 s, slow 120 s");
+    }
+
+
+    // ★★★ beta98-2 THE BUSY DAY (Stuart 11-29: "if on a strong day loads come in such as aircraft etc then they need to
+    //     display"): 3 000 aircraft, 2 000 ships, 1 500 APRS stations and 300 DSC calls — every one in the answer on a 1 GB
+    //     box; on the smallest a byte ceiling still holds and "tot" says N of M (never a silent cut).
+    std::printf("== busy day: every row shared, the bytes bounded, N of M past them\n");
+    {
+        std::vector<vibeavshare::Row> ac;
+        for (uint32_t i = 0; i < 3000; i++) { auto w = plane(0x700000 + i, nowMs - (i % 250) * 1000, true); w.lat = 35 + (i % 60) * 0.4; w.lon = -10 + (i / 60) * 0.6; w.flight = "BAW" + std::to_string(i); ac.push_back(w); }
+        std::string sh, ap, ds;
+        char b[256];
+        for (int i = 0; i < 2000; i++) {
+            std::snprintf(b, sizeof b, "%s[%d,%.4f,%.4f,%lld,12.3,231.0,\"cargo\",\"A\",\"SHIP %d\",\"CALL%d\"]", i ? "," : "", 235000000 + i, 49 + (i % 50) * 0.2, -6 + (i / 50) * 0.3, (long long)(now - i), i, i % 1000);
+            sh += b;
+        }
+        for (int i = 0; i < 1500; i++) {
+            std::snprintf(b, sizeof b, "%s[\"M%04d-9\",\"M%04d-9\",%.4f,%.4f,%lld,\"/>\",\"station\",\"M%04d-9 · 145.800 · moving\"]", i ? "," : "", i, i, 50 + (i % 40) * 0.1, -4 + (i / 40) * 0.1, (long long)(now - i * 10), i);
+            ap += b;
+        }
+        for (int i = 0; i < 300; i++) {
+            std::snprintf(b, sizeof b, "%s[%lld,%.4f,%.4f,0,\"DSC routine from %09d\",\"dsc-%d.txt\"]", i ? "," : "", (long long)(now - i * 60), 50 + i * 0.01, -5 + i * 0.01, 232000000 + i, i);
+            ds += b;
+        }
+        auto build = [&](size_t cap, size_t* bytes) {
+            const auto rows = aircraftRows(ac, nowMs, aircraftMax());
+            std::vector<Section> secs = { { "a", "[" + aircraftCompact(rows, nowMs) + "]", aircraftLayers(rows), (long long)ac.size() },
+                                          { "s", "[" + sh + "]", { "ais" }, 2000 }, { "p", "[" + ap + "]", { "aprs" }, 1500 }, { "d", "[" + ds + "]", { "dsc" }, 300 } };
+            const std::string j = assemble(now, secs, cap);
+            if (bytes) *bytes = j.size();
+            return j;
+        };
+        vibe::mapceil::setRamMbForTest(1024);
+        CHECK(aircraftMax() == 8192 && shipsMax() == 8192 && aprsMax() == 16384 && dscMax() == 4096, "1 GB ceilings: aircraft %zu, ships %zu, APRS %zu, DSC %zu",
+              aircraftMax(), shipsMax(), aprsMax(), dscMax());
+        size_t bytes = 0;
+        const std::string j = build(maxBytes(), &bytes);
+        const size_t gz = vibegz::gzip(j).size();
+        std::printf("   1 GB: 3000 aircraft + 2000 ships + 1500 APRS + 300 DSC = %zu KB raw, %zu KB gzipped (ceiling %zu KB)\n", bytes / 1024, gz / 1024, maxBytes() / 1024);
+        CHECK(count(j, "[\"7") == 3000 && count(j, "[23") == 2000 && count(j, "[\"M") == 1500 && j.find("\"dropped\"") == std::string::npos,
+              "every aircraft, ship, APRS station and DSC call is in the answer (%zu aircraft)", count(j, "[\"7"));
+        CHECK(maxBytes() == (2u << 20) && bytes < maxBytes(), "within the 2 MB ceiling");
+        if (const char* fx = std::getenv("COMMUNITY_BUSY_FIXTURE")) { std::ofstream(fx) << j; std::printf("   (busy fixture written to %s)\n", fx); }
+        // ★ the smallest box's byte ceiling (RAM/128 of 128 MB = 1 MB — any cap): trimmed from the largest, and SAID
+        const std::string small = build(400 * 1024, nullptr);
+        CHECK(small.size() <= 400 * 1024 && small.find("\"tot\":{") != std::string::npos && small.find("\"a\":3000") != std::string::npos,
+              "over a byte ceiling: trimmed, and \"tot\" says how many each section had (%zu bytes)", small.size());
+        vibe::mapceil::setRamMbForTest(256);
+        CHECK(maxBytes() == (2u << 20) && aircraftMax() == 2048, "256 MB: 2 MB answer, 2048 aircraft (the table's own)");
+        vibe::mapceil::setRamMbForTest(0);
     }
 
     std::printf("== 6. off\n");

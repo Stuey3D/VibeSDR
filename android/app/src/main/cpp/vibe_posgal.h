@@ -7,11 +7,12 @@
 // ★★ SD WEAR (Stuart's rule for continuous decoders): never a write per report. Rows are held in RAM and the card is
 //    rewritten in place (tmp + rename, Store::replace) at most every kCardSec and only when something changed, once more
 //    when the mode stops (finish) and at a UTC midnight. A power cut loses at most kCardSec of positions.
-// ★★ BOUNDED: kMaxRows rows (the least recently heard go, counted on the card); a row is a few fields — no track.
+// ★★ BOUNDED: maxRows() rows (the box's RAM share) (the least recently heard go, counted on the card); a row is a few fields — no track.
 // ★ Public data only: a radiosonde's serial, type and position (meteorological broadcast, published by every tracker);
 //   a VOR's published ident, name and site. Nothing else.
 #pragma once
 #include "vibe_gallery.h"
+#include "vibe_map_ceiling.h"
 
 #include <algorithm>
 #include <cmath>
@@ -68,7 +69,9 @@ inline std::string field(const std::string& s, size_t max = 40) {
 class DayCard {
 public:
     static constexpr int64_t kCardSec = 300;    // ★ rewritten at most this often (and at once when the mode stops)
-    static constexpr size_t  kMaxRows = 300;    // ★ the table (the least recently heard go)
+    /** ★★ beta98-2 (Stuart 11-29) the table: the box's RAM share (vibe_map_ceiling.h, ≈ 512 B a row), never fewer than the
+     *  old 300 — 4 096 at 256 MB, at most 8 192 (the least recently heard go, counted on the card). */
+    static size_t maxRows() { return vibe::mapceil::rows(512, 300, 8192); }
 
     struct Options {
         Spec spec;
@@ -99,7 +102,7 @@ public:
         w.id = field(r.id, 24); w.name = field(r.name); w.type = field(r.type, 24); w.cc = field(r.cc, 4);
         w.first = first; w.last = std::max(last, w.first); w.topM = top;
         dirty_ = true;
-        while (rows_.size() > kMaxRows) {
+        while (rows_.size() > maxRows()) {
             auto old = rows_.begin();
             for (auto it = rows_.begin(); it != rows_.end(); ++it) if (it->second.last < old->second.last) old = it;
             rows_.erase(old);
@@ -166,7 +169,7 @@ private:
         o += "Heard by this server's " + o_.spec.by + ".\n";
         o += "Updated " + gallery::utcStamp(t, "%H:%M UTC") + " \xe2\x80\x94 at most every 5 minutes while " + o_.spec.mode
            + " runs. The AIR & SEA map shows them, faded by age, when " + o_.spec.mode + " is not running.\n";
-        if (dropped_) o += "Not listed:   " + std::to_string((unsigned long long)dropped_) + " (this card keeps the " + std::to_string(kMaxRows) + " most recently heard)\n";
+        if (dropped_) o += "Not listed:   " + std::to_string((unsigned long long)dropped_) + " (this card keeps the " + std::to_string(maxRows()) + " most recently heard)\n";
         o += "\nEach, most recent first (last heard \xc2\xb7 first heard \xc2\xb7 id \xc2\xb7 name \xc2\xb7 type \xc2\xb7 position \xc2\xb7 altitude m \xc2\xb7 highest m \xc2\xb7 MHz \xc2\xb7 country):\n";
         std::vector<const Row*> v;
         for (const auto& kv : rows_) v.push_back(&kv.second);
@@ -214,7 +217,7 @@ private:
             if (std::sscanf(f[5].c_str(), "%lf, %lf", &r.lat, &r.lon) != 2 || std::fabs(r.lat) > 90 || std::fabs(r.lon) > 180) continue;
             r.id = f[2]; r.name = f[3]; r.type = f[4]; r.altM = dbl(f[6]); r.topM = dbl(f[7]);
             const double mhz = dbl(f[8]); r.mhz = std::isfinite(mhz) ? mhz : 0; r.cc = f[9];
-            if (rows_.size() < kMaxRows) rows_[r.id] = r;
+            if (rows_.size() < maxRows()) rows_[r.id] = r;
         }
         // ★ beta96 the SNR block (body): "id · dB" lines after its heading
         if (const size_t sp = b.find(kSnrHead); sp != std::string::npos) {

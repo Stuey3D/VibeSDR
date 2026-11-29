@@ -174,6 +174,7 @@ public:
     std::string deltaTick(const std::string& headerObj, bool& keyAll) {
         keyAll = false;
         std::vector<delta::Row> rows;
+        size_t total = 0;
         double tn, phi;
         {
             std::lock_guard<std::mutex> lk(mtx_);
@@ -181,11 +182,12 @@ public:
             tn = now();
             if (!phiSet_) { phi_ = tn - 0.85; phiSet_ = true; }   // ★ this tick sits 0.85 s into its second (the header)
             phi = phi_;
-            delta::rowsOf(tracker_, tn, phi, rows);
+            total = delta::rowsOf(tracker_, tn, phi, rows);
         }
         const int64_t T = (int64_t)std::floor(tn - phi);
+        const std::string hdr = delta::headerWithTotal(headerObj, total, rows.size());   // ★ beta98-2 "N of M" when trimmed
         std::lock_guard<std::mutex> el(encMtx_);
-        return enc_.tick(std::move(rows), headerObj, T, keyAll);
+        return enc_.tick(std::move(rows), hdr, T, keyAll);
     }
     /** The whole table as the delta listeners hold it after the last tick: a joiner's, a resync's, the 60 s one. */
     std::string deltaKeyframe() { std::lock_guard<std::mutex> el(encMtx_); return enc_.keyframe(); }
@@ -266,9 +268,9 @@ public:
             const uint32_t c = a.messages; auto& sent = shareSent_[a.icao];
             u.count = c >= sent ? c - sent : c; sent = c;
             out.push_back(std::move(u));
-            if (out.size() >= vibeavshare::kCap) break;
+            if (out.size() >= vibeavshare::cap()) break;
         }
-        if (shareSent_.size() > 4 * vibeavshare::kCap) shareSent_.clear();   // ★ bounded: the counts restart, nothing else
+        if (shareSent_.size() > 4 * vibeavshare::cap()) shareSent_.clear();   // ★ bounded: the counts restart, nothing else
     }
 
 private:

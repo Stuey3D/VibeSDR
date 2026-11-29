@@ -5,12 +5,15 @@
  * compete; a row selects that aircraft. Bounded (MAP-TEMPLATE rule 5): ≤ 3 000 a mode, forgotten 10 min after the last
  * sighting; a row counts only while heard in the last 2 min. A jump of 300 NM is a bad fix, never distance flown.
  */
+import { clientMapRows } from './mapCeiling';
 export interface StatsEntry { first: number; at: number; lat: number; lon: number; nm: number; name: string }
 export type StatsStore = Map<string, Map<string, StatsEntry>>;
 export interface StatsObs { mode: string; key: string; lat: number; lon: number; name: string; trackedNm?: number }
 export interface StatsSection { mode: string; rows: Array<{ key: string; label: string; value: string; name: string; lat: number; lon: number }> }
 
+/** ★★ beta98-2 STATS_CAP (3000) is the old fixed cap, now a floor: statsCap() follows this device's map ceiling. */
 export const STATS_CAP = 3000, STATS_FORGET_MS = 600_000, STATS_LIVE_MS = 120_000;
+export function statsCap(): number { return Math.max(STATS_CAP, clientMapRows()); }
 export const STATS_ORDER = ['ADS-B', 'HFDL', 'VDL2', 'ACARS', 'ADS-C'];
 
 const D2R = Math.PI / 180;
@@ -41,7 +44,7 @@ export function statsSeen(store: StatsStore, obs: StatsObs[], now: number): void
     if (!Number.isFinite(o.lat) || !Number.isFinite(o.lon) || !o.key) continue;
     let m = store.get(o.mode); if (!m) { m = new Map(); store.set(o.mode, m); }
     let e = m.get(o.key);
-    if (!e) { if (m.size >= STATS_CAP) continue; e = { first: firstPass ? 0 : now, at: now, lat: o.lat, lon: o.lon, nm: 0, name: o.name }; m.set(o.key, e); }
+    if (!e) { if (m.size >= statsCap()) continue; e = { first: firstPass ? 0 : now, at: now, lat: o.lat, lon: o.lon, nm: 0, name: o.name }; m.set(o.key, e); }
     const d = nmBetween(e, o);
     if (d > 0.05 && d < 300) e.nm += d;
     e.lat = o.lat; e.lon = o.lon; e.at = now; if (o.name) e.name = o.name;

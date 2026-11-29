@@ -20,6 +20,7 @@ import { esc, rangeBearing, compass8, ago, aisIcon, aisName, aisLabel, aisCard, 
          type AisVessel, type AisReport, type LatLon, type TrackItem, type TrackRow } from './tracks';
 import { NAV_LAYERS } from './navtexWarn';
 import { DSC_PIN_COLOURS, type DscCall } from './dsc';
+import { clientMapRows } from '../utils/mapCeiling';   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
 
 export const SHIPPING_TITLE = 'SHIPPING MAP';
 
@@ -101,9 +102,9 @@ export interface StoredShips { now: number; count: number; total: number; off: b
 /** ★ /vibeserver/gallery/ais-ships.json — the live report's vessel shape, sanitised the same way. */
 export function storeSanitise(j: any): StoredShips | null {
   if (!j || typeof j !== 'object' || !Array.isArray(j.vessels)) return null;
-  const r = aisSanitise({ type: 'ais', vessels: j.vessels.slice(0, 2048), snrv: j.snrv });   // ★ beta96 the store keeps each ship's SNR (snrv 2)
+  const r = aisSanitise({ type: 'ais', vessels: j.vessels.slice(0, clientMapRows()), snrv: j.snrv });   // ★ beta96 the store keeps each ship's SNR (snrv 2)
   const pts = new Map<number, [number, number][]>();
-  for (const v of j.vessels.slice(0, 2048)) {
+  for (const v of j.vessels.slice(0, clientMapRows())) {
     const m = Number(v?.mmsi);
     if (!(m > 0) || !Array.isArray(v.pts)) continue;
     const p: [number, number][] = [];
@@ -113,7 +114,7 @@ export function storeSanitise(j: any): StoredShips | null {
   const n = (x: unknown) => (isFinite(Number(x)) ? Number(x) : 0);
   // ★★★ beta96 the radios that heard each ship (mapScope.ts — the maps' OTHER RADIOS switch)
   const rad = new Map<number, string[]>();
-  for (const v of j.vessels.slice(0, 2048)) { const m = Number(v?.mmsi); if (m > 0 && Array.isArray(v.radios)) { const ids = radiosOf(v.radios); if (ids.length) rad.set(m, ids); } }
+  for (const v of j.vessels.slice(0, clientMapRows())) { const m = Number(v?.mmsi); if (m > 0 && Array.isArray(v.radios)) { const ids = radiosOf(v.radios); if (ids.length) rad.set(m, ids); } }
   const vessels = r ? r.vessels.map((v) => (rad.has(v.mmsi) ? { ...v, radios: rad.get(v.mmsi) } : v)) : [];
   return { now: n(j.now), count: n(j.count), total: n(j.total), off: !!j.off, vessels, pts };
 }
@@ -154,7 +155,7 @@ export interface DscPin { key: string; lat: number; lon: number; level: number; 
   radios?: string[] }
 /** The calls this listener's DSC box decoded that sent a position (utc is milliseconds). */
 export function dscPinsFromCalls(calls: readonly DscCall[]): DscPin[] {
-  return calls.filter((c) => c.lat !== null && c.lon !== null).slice(0, 300).map((c) => ({
+  return calls.filter((c) => c.lat !== null && c.lon !== null).slice(0, clientMapRows()).map((c) => ({
     key: `d:${c.id}:${c.rf}`, lat: c.lat as number, lon: c.lon as number, level: c.level, line: c.line, t: Math.floor(c.utc / 1000),
     who: c.distressId || c.self || '', from: 'live' as const,
   }));
@@ -164,7 +165,7 @@ export function dscPinsFromCalls(calls: readonly DscCall[]): DscPin[] {
 export function dscPinsFromGallery(j: any): DscPin[] {
   if (!j || !Array.isArray(j.items)) return [];
   const out: DscPin[] = [];
-  for (const it of j.items.slice(0, 1000)) {
+  for (const it of j.items.slice(0, clientMapRows())) {
     if (!it || it.k !== 'dsc') continue;
     const lat = Number(it.plat), lon = Number(it.plon), t = Number(it.t);
     if (!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || !(t > 0)) continue;
@@ -222,7 +223,7 @@ export function dscCard(p: DscPin, rx: LatLon | null, now: number, wrap: 'web' |
   return wrap === 'app' ? `<div class="trkCard"><div style="white-space:normal;max-width:320px">${body}</div></div>` : `<div class="trkCard">${body}</div>`;
 }
 export function dscPinItems(pins: DscPin[], rx: LatLon | null, now: number, wrap: 'web' | 'app' = 'web'): TrackItem[] {
-  return pins.slice(0, 300).map((p) => ({
+  return pins.slice(0, clientMapRows()).map((p) => ({
     key: p.key, lat: p.lat, lon: p.lon, _ic: dscIcon(p.level), _lb: p.who ? `MMSI ${p.who}` : `DSC ${DSC_WORDS[Math.max(0, Math.min(3, p.level))]}`,
     _cd: dscCard(p, rx, now, wrap), _f: p.f,
     // ★ a distress or urgency call is never hidden by the declutter
@@ -230,7 +231,7 @@ export function dscPinItems(pins: DscPin[], rx: LatLon | null, now: number, wrap
   } as TrackItem));
 }
 export function dscPinRows(pins: DscPin[], rx: LatLon | null, now: number): TrackRow[] {
-  return pins.slice(0, 300).map((p) => {
+  return pins.slice(0, clientMapRows()).map((p) => {
     const rb = rx ? rangeBearing(rx, p.lat, p.lon) : null;
     return {
       key: p.key, colour: DSC_PIN_COLOURS[Math.max(0, Math.min(3, p.level))], flag: '', name: p.who ? `MMSI ${p.who}` : 'DSC call',

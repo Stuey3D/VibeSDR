@@ -34,7 +34,7 @@ console.log('== 1. the Worker: who contributes');
   const add = (id, o) => db.prepare(`INSERT INTO servers (id,key_hash,name,url,kind,grid,lat,lon,country,status_json,created_at,updated_at,expires_at,slug,verified,until)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, createHash('sha256').update(id).digest('hex'), o.name || id, o.url ?? `https://${id}-x.trycloudflare.com`, 'tunnel',
       o.grid || 'IO92NH', 52.32, -1.38, 'GB', JSON.stringify(o.status), T - 86400, T - 60, o.expires ?? T + 1800, id, o.verified ?? 1, 0);
-  add('sharer', { name: 'Sharer', status: { communityMap: true, communityLayers: ['adsb', 'xyz', 'ndb', '<b>', 'sondes', 'mesh'], listeners: 1, maxListeners: 4, radios: [] } });
+  add('sharer', { name: 'Sharer', status: { communityMap: true, communityLayers: ['adsb', 'xyz', 'ndb', '<b>', 'sondes', 'mesh', 'meshtastic'], listeners: 1, maxListeners: 4, radios: [] } });
   add('quiet', { name: 'Not sharing', status: { radios: [], listeners: 0 } });
   add('saidfalse', { name: 'Said false', status: { communityMap: false, communityLayers: ['adsb'] } });
   add('plainhttp', { name: 'Port-forwarded', url: 'http://203.0.113.9:8073', status: { communityMap: true, communityLayers: ['ais'] } });
@@ -48,7 +48,7 @@ console.log('== 1. the Worker: who contributes');
   const ids = j.servers.map((s) => s.id).sort();
   ok(JSON.stringify(ids) === JSON.stringify(['noalias', 'sharer']), `only live, verified, https, sharing servers (${ids})`);
   const s = j.servers.find((x) => x.id === 'sharer');
-  ok(s && JSON.stringify(s.layers) === JSON.stringify(['adsb', 'ndb', 'sondes', 'mesh']), `layers whitelisted (${s && s.layers})`);
+  ok(s && JSON.stringify(s.layers) === JSON.stringify(['adsb', 'ndb', 'sondes', 'mesh', 'meshtastic']), `layers whitelisted (${s && s.layers})`);
   ok(s && s.grid === 'IO92' && s.lat === 52.5 && s.lon === -1, `grid cut to four characters, its centre (${s && s.grid} ${s && s.lat},${s && s.lon})`);
   ok(s && s.address === 'sharer.vibeserver.vibesdr.net' && s.url === 'https://sharer-x.trycloudflare.com', 'the slug address for LISTEN, the tunnel for data');
   ok(s && !('lan' in s) && !('status_json' in s) && !('key_hash' in s), 'no LAN, no raw status, no key');
@@ -56,11 +56,17 @@ console.log('== 1. the Worker: who contributes');
   ok(!na || (na.address === null || na.address === 'noalias.vibeserver.vibesdr.net'), 'an owner without the vibesdr.net address gets none (where the column exists)');
   ok(na && JSON.stringify(na.radios) === '["8c02e830","370b773e"]' && s && !('radios' in s), `a MULTI-RADIO server lists its radio ids (deduped, checked); a single-radio one none (${na && na.radios})`);
   ok(/max-age=120/.test(r.headers.get('cache-control') || '') && r.headers.get('access-control-allow-origin') === '*', 'cacheable for two minutes, CORS open');
+  // ★★ beta98-2 nothing silently cut: "total" beside the list; every radio a server lists (was the first 8)
+  ok(j.total === j.servers.length && j.count === j.servers.length, `the list says its total (${j.total})`);
+  const W = await import(new URL('src/index.js', dir));
+  const twelve = W.radioIdsOf({ radios: Array.from({ length: 12 }, (_, i) => ({ id: 'r' + i })) });
+  ok(twelve.radios && twelve.radios.length === 12, `a 12-radio server: all 12 radios read (it stopped at 8) — ${twelve.radios && twelve.radios.length}`);
+  ok(W.COMMUNITY_MAX === 5000, 'contributors listed: up to 5 000 (was a silent 500)');
   await worker.fetch(req('/api/community'), env, {});
   ok(cachePuts === 1, 'the second ask is the edge cache (one D1 read)');
   const d = await (await worker.fetch(req('/api/directory'), env, {})).json();
   const ds = d.servers.find((x) => x.id === 'sharer'), dq = d.servers.find((x) => x.id === 'quiet'), df = d.servers.find((x) => x.id === 'saidfalse');
-  ok(ds && ds.communityMap === true && JSON.stringify(ds.communityLayers) === JSON.stringify(['adsb', 'ndb', 'sondes', 'mesh']), '/api/directory carries communityMap + layers');
+  ok(ds && ds.communityMap === true && JSON.stringify(ds.communityLayers) === JSON.stringify(['adsb', 'ndb', 'sondes', 'mesh', 'meshtastic']), '/api/directory carries communityMap + layers');
   ok(dq && !('communityMap' in dq) && df && !('communityMap' in df), '…and nothing for a server that does not share');
 }
 
@@ -100,8 +106,8 @@ console.log('== 2. the page logic (public/community-map.js + the server maps\' o
   const kindsOf = (f) => kinds(CM.filter(items, F(f), now));
   ok(kindsOf({ groups: new Set(['aviation']) }) === 'aircraft,ndb', `AVIATION alone: ${kindsOf({ groups: new Set(['aviation']) })}`);
   ok(kindsOf({ groups: new Set(['maritime']) }) === 'dsc,navmet,navmsg,navst,navwarn,ship', `MARITIME alone: ${kindsOf({ groups: new Set(['maritime']) })}`);
-  ok(kindsOf({ groups: new Set(['misc']) }) === 'aprs,mesh,sonde', `MISC alone: ${kindsOf({ groups: new Set(['misc']) })}`);
-  ok(kindsOf({ groups: new Set(['aviation', 'misc']) }) === 'aircraft,aprs,mesh,ndb,sonde', 'any combination of groups');
+  ok(kindsOf({ groups: new Set(['misc']) }) === 'aprs,mesh,meshtastic,sonde', `MISC alone: ${kindsOf({ groups: new Set(['misc']) })}`);
+  ok(kindsOf({ groups: new Set(['aviation', 'misc']) }) === 'aircraft,aprs,mesh,meshtastic,ndb,sonde', 'any combination of groups');
   ok(CM.filter(items, F({ modes: new Set(['ais']) }), now).every((i) => i.kind === 'ship'), 'one chip on: AIS only');
   ok(n({ maxAge: 900 }) < total && n({ maxAge: 900 }) > 0, `age 15 min drops the older items (${n({ maxAge: 900 })} of ${total})`);
   // NAVTEX's own filters
@@ -114,7 +120,7 @@ console.log('== 2. the page logic (public/community-map.js + the server maps\' o
   ok(!nav({}).some((i) => i.kind === 'navwarn' && (i.d.expired || i.d.cancelled || i.d.superseded)), 'a cancelled / replaced / expired warning is never drawn (the NAVTEX map\'s rule)');
   const onlyX = CM.filter(items, F({ server: 'xcover' }), now);
   ok(onlyX.length > 0 && onlyX.every((i) => i.heard.some((h) => h.sid === 'xcover')), 'ONLY THIS receiver: what it heard');
-  ok(JSON.stringify(CM.modesPresent(list, items)) === JSON.stringify(['adsb', 'hfdl', 'ndb', 'ais', 'dsc', 'navtex', 'sondes', 'aprs', 'mesh']), `modes offered = what is shared (${CM.modesPresent(list, items)})`);
+  ok(JSON.stringify(CM.modesPresent(list, items)) === JSON.stringify(['adsb', 'hfdl', 'ndb', 'ais', 'dsc', 'navtex', 'sondes', 'aprs', 'mesh', 'meshtastic']), `modes offered = what is shared (${CM.modesPresent(list, items)})`);
   ok(CM.MODES.every((m) => /shared for the last/.test(CM.modeTip(m))), 'every chip says its window in its tooltip');
   // hostile input
   const evil = CM.itemsOf({ on: true, now, a: [['<img>', 'NaN', 1, 0, null, null, null, 1], ['ABCDEF', 91, 0, 0, null, null, null, 1], ['123456', 10, 10, 0, null, null, null, 1, '<script>']], s: [[-1, 1, 1, now]], p: 'x', nx: [[1, 2]] }, { id: 'e', name: 'E' });
@@ -272,6 +278,100 @@ console.log('== 3. an aircraft\'s route and track');
   ok(S.map((f) => f.properties.gap).join() === '0,1,0', 'a server trail (no times): a 56 NM hole at 450 kt (> 5 min flown) dashed; its 0.3 NM steps solid');
   ok(CM.trackLines([[51, 0, null]], '#fff').length === 0 && CM.trackLines(null).length === 0, 'one point or none: nothing drawn');
   ok(CM.ROUTE.api.startsWith('https://api.adsbdb.com/') && !/vibesdr/.test(CM.ROUTE.api), '★★★ the route source is called direct — never the Worker');
+}
+
+// ── 4. Stuart 11-28: each mode's FURTHEST from its own fixes; aviation in NM; MeshCore's colour is the map's ──
+console.log('== 4. furthest by fix source, units');
+{
+  const sandbox = {};
+  vm.runInNewContext(readFileSync(new URL('public/community-map.js', dir), 'utf8'), sandbox);
+  const CM = sandbox.CommunityMap;
+  const now = 1_800_000_000;
+  const sv = [{ id: 'uk', name: 'UK', lat: 52, lon: 0 }, { id: 'is', name: 'Iceland', lat: 64, lon: -22 }];
+  ok(CM.fixSrcOf(1 | 8, 8) === 'hfdl' && CM.fixSrcOf(1 | 8, 1) === 'adsb' && CM.fixSrcOf(8 | 16, 16) === 'hfdl' && CM.fixSrcOf(1 | 4 | 8 | 16, 16) === '',
+     'field 12 names the position’s source (ADS-C = its one datalink bearer, else nobody’s)');
+  ok(CM.fixSrcOf(1 | 8, undefined) === '' && CM.fixSrcOf(1, undefined) === 'adsb' && CM.fixSrcOf(8, null) === 'hfdl',
+     'an older server’s row (no field 12): the mask’s ONLY source, else nobody’s — a mixed mask is never ADS-B’s');
+  // EIN1: heard on ADS-B 30 NM from the UK receiver; minutes later its only position is an HFDL fix far out over the Atlantic
+  const early = CM.itemsOf({ on: true, now: now - 240, a: [['4CA123', 52.5, 0, 0, 35000, 270, 450, 1, 'EIN1', '', '', '', 1]] }, sv[0]);
+  const late = CM.itemsOf({ on: true, now, a: [['4CA123', 50, -40, 10, 37000, 270, 470, 1 | 8, 'EIN1', '', '', '', 8]] }, sv[0]);
+  const near = CM.itemsOf({ on: true, now, a: [['406A91', 51.8, 0, 2, 5000, 90, 200, 1, 'EZY47', '', '', '', 1]] }, sv[0]);
+  let it = CM.merge([early, late, near]);
+  const ein = it.find((x) => x.key === 'a:4CA123');
+  ok(ein.lat === 50 && ein.modes.join() === 'adsb,hfdl' && ein.fix.adsb.length === 1 && ein.fix.hfdl.length === 1, 'one aircraft: drawn at its newest (HFDL) fix, its ADS-B and HFDL fixes kept apart');
+  let far = CM.furthest(it, 'adsb', sv);
+  ok(far && far.it.key === 'a:4CA123' && Math.round(far.km / 1.852) === 30 && far.lat === 52.5,
+     `★★ ADS-B FURTHEST ignores the HFDL fix: EIN1 at its ADS-B fix, ${far && Math.round(far.km / 1.852)} NM (not ~1 650)`);
+  const fh = CM.furthest(it, 'hfdl', sv);
+  ok(fh && fh.it.key === 'a:4CA123' && fh.km > 2500, `…HFDL's FURTHEST is the HFDL fix (${fh && Math.round(fh.km)} km)`);
+  // the same hex: one server ADS-B only (old server, no field 12), another HFDL far away (field 12) — ADS-B never takes it
+  it = CM.merge([CM.itemsOf({ on: true, now, a: [['4CA999', 52.2, 0, 5, 30000, 0, 400, 1, 'RYR9']] }, sv[0]),
+                 CM.itemsOf({ on: true, now, a: [['4CA999', 40, -50, 1, 30000, 0, 400, 1 | 8, 'RYR9', '', '', '', 8]] }, sv[1])]);
+  far = CM.furthest(it, 'adsb', sv);
+  ok(far && Math.round(far.km / 1.852) === 12 && far.s.id === 'uk', `…across servers too: ADS-B ${far && Math.round(far.km / 1.852)} NM from UK, never the HFDL fix Iceland heard`);
+  ok(!CM.furthest(CM.merge([CM.itemsOf({ on: true, now, a: [['4CA777', 40, -50, 1, 30000, 0, 400, 1 | 8, 'X']] }, sv[0])]), 'adsb', sv),
+     'an older server’s mixed row (ADS-B + HFDL, no field 12) is no mode’s fix');
+  const mr = CM.mergeRadios([CM.itemsOf({ on: true, now: now - 60, a: [['4CA555', 52.3, 0, 0, 1, 0, 1, 1, 'A', '', '', '', 1]] }, sv[0]),
+                              CM.itemsOf({ on: true, now, a: [['4CA555', 45, -30, 0, 1, 0, 1, 1 | 8, 'A', '', '', '', 8]] }, sv[0])]);
+  ok(mr.length === 1 && mr[0].fix.adsb && mr[0].fix.hfdl, 'a multi-radio server’s copies keep each radio’s fix');
+  ok(CM.distWords(1852 * 1.5, 'adsb') === '1,500 NM' && CM.distWords(100, 'hfdl') === '54 NM' && CM.distWords(185.2, 'ndb') === '100 NM' && CM.distWords(100, 'ais') === '100 km' && CM.distWords(12, 'mesh') === '12 km',
+     '★★ aviation distances in NAUTICAL MILES (ADS-B, datalink, NDB, VOR); the rest in km');
+  ok(CM.MODE.mesh.colour === '#ff9f43', 'MeshCore’s colour is the map marker’s own orange (ism.ts MAP_COLOURS.meshcore), not a green');
+
+  // ★★ beta98 MESHTASTIC (Stuart 11-29) — its own layer, its own section, the privacy rules
+  const A = answers(), list = contributors((id) => `https://${id}-x.trycloudflare.com`).servers;
+  ok(CM.MODE.meshtastic && CM.MODE.meshtastic.colour === '#67ea94' && CM.MODE.meshtastic.sec === 'mt' && CM.MODE.meshtastic.group === 'misc',
+     'Meshtastic: its own mode, the servers’ mesh maps’ green, section mt, MISC');
+  ok(JSON.stringify(CM.sectionsOf(['meshtastic'])) === '["mt"]' && JSON.stringify(CM.sectionsOf(['mesh'])) === '["m"]', 'meshtastic asks for mt, mesh for m');
+  const mtI = CM.itemsOf(rebase(A.xcover, now), list[2]).filter((i) => i.kind === 'meshtastic');
+  ok(mtI.length === 3 && mtI.every((i) => i.modes.join() === 'meshtastic' && i.key.startsWith('mt:')), `three Meshtastic nodes read (${mtI.length}), keys of their own`);
+  const coarse = mtI.find((i) => i.d.node === '!0c0ffee0'), base = mtI.find((i) => i.d.node === '!1a2b3c4d'), pocket = mtI.find((i) => i.d.node === '!55667788');
+  ok(coarse && coarse.d.prec === 13 && coarse.d.approx, 'a node that keeps its position coarse (13 bits): approximate, its precision kept');
+  ok(base && !base.d.approx && base.d.ntype === 'repeater' && pocket && pocket.d.approx && pocket.d.ntype === 'companion', 'a router exact, a person approximate');
+  const hostile = CM.itemsOf({ on: true, now, mt: [['!x', 'Fake exact person', 'companion', 52, -1, now, 1, 0, 0], ['!y', 'Bad prec', 'room server', 52, -1, now, 1, 0, 'x'], 'junk', ['!z', 'nowhere', 'repeater', 0, 0, now, 1, 0, 0]] }, list[0]);
+  ok(hostile.length === 2 && hostile[0].d.approx && hostile[1].d.ntype === 'companion' && hostile[1].d.prec === 0,
+     'a row claiming an exact person is still approximate; an unknown type is a person; junk and 0,0 dropped');
+  ok(CM.merge([CM.itemsOf({ on: true, now, m: [['abcd', 'Same name', 'repeater', 52, -1, now, 1, 0]], mt: [['abcd', 'Same name', 'repeater', 52, -1, now, 1, 0, 0]] }, list[0])]).length === 2,
+     'a MeshCore and a Meshtastic node never merge, even with the same id');
+
+  // ★★ beta98 HONEST TOTALS ("tot"): the answer's totals ride with their sections; "3 of 5" where a server trimmed
+  const one = CM.applyAnswer({ sections: {} }, rebase(A.xcover, now), ['adsb', 'hfdl', 'ais', 'aprs', 'meshtastic']);
+  ok(one.tot.mt === 5 && one.tot.s === 4 && one.tot.a === 2 && !('tot' in one.sections), `tot kept beside the sections, never as one (${JSON.stringify(one.tot)})`);
+  const cut = CM.trimmed([one]);
+  ok(cut.meshtastic === 2 && cut.ais === 2 && !cut.aircraft, `trimmed: 2 Meshtastic, 2 ships, no aircraft (2 sent of 2) (${JSON.stringify(cut)})`);
+  CM.applyAnswer(one, { v: 2, on: true, now, layers: ['aprs'], p: [] }, ['aprs']);
+  ok(one.tot.mt === 5 && one.sections.mt, 'an answer for other layers leaves Meshtastic’s rows and total alone');
+  CM.applyAnswer(one, { v: 2, on: true, now, layers: ['meshtastic'], mt: [[ '!q', 'Q', 'repeater', 50, 1, now, 1, 0, 0 ]] }, ['meshtastic']);
+  ok(one.tot.mt === undefined && one.sections.mt.length === 1 && !CM.trimmed([one]).meshtastic, 'a newer answer without a total: no stale "of"');
+  CM.applyAnswer(one, { v: 2, on: true, now, tot: { zz: 9, mt: 'x' } }, []);
+  ok(one.tot.zz === undefined && one.tot.mt === undefined, 'a total for a section not held, or not a number, is ignored');
+  const nwOne = CM.applyAnswer({ sections: {} }, { v: 2, on: true, now, nw: { now, warnings: [{}, {}] }, nx: [[1], [2], [3]], tot: { nw: 5, nx: 3 } }, ['navtex']);
+  ok(CM.trimmed([nwOne]).navtex === 3, 'NAVTEX warnings counted from their list (2 sent of 5), messages in full');
+  // ★★ beta98 a section LEFT OUT over the server's cap ("dropped"): remembered per target until an answer for it comes back
+  const dr = CM.applyAnswer({ sections: {} }, { v: 2, on: true, now, layers: ['adsb'], a: [], dropped: ['mt', 'nm', '<x>', 7] }, ['adsb', 'meshtastic', 'navtex']);
+  ok(dr.dropped.mt && dr.dropped.nm && Object.keys(dr.dropped).length === 2 && !('dropped' in dr.sections), `dropped kept (mt, nm), junk ignored, never a section (${JSON.stringify(dr.dropped)})`);
+  const dm = CM.droppedModes([dr, CM.applyAnswer({ sections: {} }, { v: 2, on: true, now, dropped: ['mt'] }, ['meshtastic'])]);
+  ok(dm.meshtastic === 2 && dm.navtex === 1 && !dm.mesh, `per mode, how many receivers left it out (${JSON.stringify(dm)})`);
+  CM.applyAnswer(dr, { v: 2, on: true, now, mt: [] }, ['meshtastic']);
+  ok(!dr.dropped.mt && dr.dropped.nm, 'an answer that carries Meshtastic again clears its flag (NAVTEX\'s stays)');
+  // ★ the page never cuts below the server's caps (vibe_community.h: m / mt 1000, s 500, a 600, d 150, b 300, o / p 400 / 600, z 64)
+  const many = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  const big = CM.itemsOf({ on: true, now, mt: many(1000, (i) => ['!' + i, 'N' + i, 'repeater', 50 + i / 1e3, 1, now, 1, 0, 0]), m: many(1000, (i) => ['k' + i, 'N' + i, 'repeater', 50 + i / 1e3, 2, now, 1, 0]),
+                             s: many(500, (i) => [200000000 + i, 50 + i / 1e3, 1, now, 1, 1, 'cargo', 'A', 'S' + i, '']) }, list[0]);
+  ok(big.filter((i) => i.kind === 'meshtastic').length === 1000 && big.filter((i) => i.kind === 'mesh').length === 1000 && big.filter((i) => i.kind === 'ship').length === 500,
+     'the page reads every row a server may send (1000 MeshCore, 1000 Meshtastic, 500 ships): no second silent cut');
+  // ★★★ beta98-2 THE BUSY DAY (Stuart 11-29: "on a strong day loads come in such as aircraft etc then they need to display"):
+  //     3 000 aircraft, 2 000 ships, 1 500 APRS, 300 DSC — every one an item; a broken answer past the page's own ceiling
+  //     (the server's hard 16 384) is cut AND counted, never silently
+  const busy = CM.itemsOf({ on: true, now, a: many(3000, (i) => [(0x700000 + i).toString(16).toUpperCase(), 35 + (i % 60) * 0.4, -10 + Math.floor(i / 60) * 0.6, 5, 36000, 90, 450, 1, 'BAW' + i, '', 'A320']),
+                            s: many(2000, (i) => [235000000 + i, 49 + (i % 50) * 0.2, -6 + Math.floor(i / 50) * 0.3, now - i, 12, 231, 'cargo', 'A', 'SHIP ' + i, '']),
+                            p: many(1500, (i) => ['M' + i + '-9', 'M' + i + '-9', 50 + (i % 40) * 0.1, -4 + Math.floor(i / 40) * 0.1, now - i, '/>', 'station', 'moving']),
+                            d: many(300, (i) => [now - i * 60, 50 + i * 0.01, -5 + i * 0.01, 0, `DSC routine from ${232000000 + i}`, 'f' + i]) }, list[0]);
+  const bk = (k) => busy.filter((i) => i.kind === k).length;
+  ok(bk('aircraft') === 3000 && bk('ship') === 2000 && bk('aprs') === 1500 && bk('dsc') === 300, `busy day: every row an item (${bk('aircraft')} aircraft, ${bk('ship')} ships, ${bk('aprs')} APRS, ${bk('dsc')} DSC)`);
+  ok(CM.SECTION_MAX === 16384 && CM.PAGE_CAP.a === 16384 && CM.PAGE_CAP.m === 1000, 'the page reads up to the server\'s own hard ceiling (16 384); mesh keeps its 1000 (b98-2-mesh-keep)');
+  const over = CM.applyAnswer({ sections: {} }, { v: 2, on: true, now, a: many(16400, (i) => [(0x100000 + i).toString(16).toUpperCase(), 50, 1, 1, 1, 1, 1, 1, '', '', '']) }, ['adsb']);
+  ok(CM.itemsOf(Object.assign({ on: true, now }, over.sections), list[0]).length === 16384 && CM.trimmed([over]).aircraft === 16, `past the page's ceiling: 16 384 drawn and the 16 cut COUNTED (${JSON.stringify(CM.trimmed([over]))})`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

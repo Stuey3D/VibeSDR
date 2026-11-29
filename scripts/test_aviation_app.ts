@@ -19,7 +19,7 @@ const hostile = parseAvReport({ type: 'avdata', aircraft: [{ reg: 'A\u0000B\u001
 ok(!!hostile && hostile.aircraft.length === 1 && hostile.aircraft[0].reg === 'AB[31m' && hostile.aircraft[0].lat === undefined
    && hostile.aircraft[0].level === -120 && hostile.aircraft[0].via === '', `hostile fields cleaned: ${JSON.stringify(hostile && hostile.aircraft[0])}`);
 const many = parseAvReport({ type: 'avdata', aircraft: Array.from({ length: 5000 }, () => ({ reg: 'X', level: 0, n: 1, age: 0, via: '' })) });
-ok(!!many && many.aircraft.length === 2000, 'bounded at 2000 rows (the server\'s own table limit)');
+ok(!!many && many.aircraft.length === 4096, '★ beta98-2 bounded at the map ceiling (4 096 before the host says — the tiny class; never a fixed 2000)');
 ok(avLine({ level: 0, n: 0, age: 0, via: '' }) === 'unknown aircraft', 'nothing known: says so');
 const b = parseAvBands([{ id: 'acars', name: 'ACARS', region: 'Europe', hz: 131675000, channels: 4 }, { id: 'vdl2' }, 'x']);
 ok(b.length === 1 && b[0].id === 'acars' && b[0].channels === 4, 'bands: a malformed one dropped');

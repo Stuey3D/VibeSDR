@@ -19,6 +19,7 @@ import { esc, rangeBearing, compass8, ago, heardAgo, type LatLon, type TrackItem
 import { avFix, avRoute, type AvAircraft, type AvReport } from './aviation';
 import { radiosOf } from './mapScope';
 import { cleanAdsbInfo, flagEmoji, routeShort, ADSB_DATA_CREDIT, adsbCreditHtml, type AdsbInfo, type AdsbRoute } from './adsbInfo';
+import { clientMapRows } from '../utils/mapCeiling';   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
 
 export const AVIATION_TITLE = 'AVIATION MAP';
 
@@ -139,7 +140,7 @@ function avInfoOf(a: unknown): AdsbInfo | undefined {
 export function sharedSanitise(j: any): SharedAircraft | null {
   if (!j || typeof j !== 'object' || !Array.isArray(j.aircraft)) return null;
   const aircraft: AvPlane[] = [];
-  for (const a of j.aircraft.slice(0, 2048)) {
+  for (const a of j.aircraft.slice(0, clientMapRows())) {
     if (!a || typeof a !== 'object') continue;
     const key = str(a.key, 24);
     if (!key) continue;
@@ -402,7 +403,7 @@ export function avPlaneAdsb(p: AvPlane): AvAdsbShape | null {
   };
 }
 export function avPlaneItems(planes: AvPlane[], rx: LatLon | null, wrap: 'web' | 'app' = 'web'): TrackItem[] {
-  return planes.filter((p) => p.lat != null && p.lon != null).slice(0, 2048).map((p) => ({
+  return planes.filter((p) => p.lat != null && p.lon != null).slice(0, clientMapRows()).map((p) => ({
     key: `a:${p.key}`, lat: p.lat as number, lon: p.lon as number, _ic: avPlaneIcon(p), _lb: avName(p), _cd: avPlaneCard(p, rx, wrap),
     _adsb: avPlaneAdsb(p),   // ★ beta90 the ADS-B layer draws it (TrackView aircraft:true / the app's aviation page)
     // ★ the declutter: a fresh fix's name above a faded one's; stations and airports' names yield to aircraft
@@ -411,7 +412,7 @@ export function avPlaneItems(planes: AvPlane[], rx: LatLon | null, wrap: 'web' |
   } as TrackItem));
 }
 export function avPlaneRows(planes: AvPlane[], rx: LatLon | null): TrackRow[] {
-  return planes.slice(0, 2048).map((p) => {
+  return planes.slice(0, clientMapRows()).map((p) => {
     const rb = rx && p.lat != null && p.lon != null ? rangeBearing(rx, p.lat, p.lon) : null;
     // ★ beta91 the operator and the flag for every source (the ADS-B list's own: opName, else the badge code)
     const who = [p.reg && p.reg !== avName(p) ? p.reg : '', p.icao && p.icao !== avName(p) ? p.icao : '', p.type ?? '',

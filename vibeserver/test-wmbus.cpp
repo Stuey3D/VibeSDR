@@ -773,6 +773,7 @@ int main(int argc, char** argv) {
 
     printf(" busy street (300 meters every 16 s), the cap, CPU\n");
     {
+        vibe::mapceil::setRamMbForTest(128);   // ★ beta98-2 the smallest box: the old 500 floor
         Tracker tr;
         for (int m = 0; m < 600; ++m) {
             Bytes b = sensusBody(0x68, 0, uint8_t(m));
@@ -780,8 +781,23 @@ int main(int argc, char** argv) {
             Reading r; readingOf(frameA(b), false, r); tr.accept(r, 1.0 + m * 0.05);
         }
         Reading w; w.kind = "weather"; w.make = "Fine Offset"; w.model = "WH2"; w.pubId = "1"; w.tempC = 10; tr.accept(w, 0.5);
-        CHECK(tr.meterCount() == Tracker::kMaxMeters && tr.json(40).find("Fine Offset") != std::string::npos, "600 meters: %zu kept (cap %zu), the weather station stays",
-              tr.meterCount(), Tracker::kMaxMeters);
+        CHECK(tr.meterCount() == Tracker::maxMeters() && tr.json(40).find("Fine Offset") != std::string::npos, "600 meters: %zu kept (cap %zu), the weather station stays",
+              tr.meterCount(), Tracker::maxMeters());
+        // ★★★ beta98-2 THE BUSY DAY (Stuart 11-29): a 1 GB box keeps 3 000 meters — every one listed
+        vibe::mapceil::setRamMbForTest(1024);
+        {
+            Tracker big;
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int m = 0; m < 3000; ++m) {
+                Bytes b = sensusBody(0x68, 0, uint8_t(m));
+                b[4] = uint8_t(m & 0xFF); b[5] = uint8_t(m >> 8);
+                Reading r; readingOf(frameA(b), false, r); big.accept(r, 1.0 + m * 0.01);
+            }
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            printf("   busy day: 3000 meters at 1 GB → %zu kept (cap %zu), %.0f ms to accept them all\n", big.meterCount(), Tracker::maxMeters(), ms);
+            CHECK(big.meterCount() == 3000 && Tracker::maxMeters() == 4096 && Tracker::maxDevices() == 4096, "busy day: 3000 meters all kept at 1 GB (%zu)", big.meterCount());
+        }
+        vibe::mapceil::setRamMbForTest(0);
         Tracker t3;
         for (int m = 0; m < 300; ++m) { Bytes b = sensusBody(0x68, 0, 1); b[4] = uint8_t(m); b[5] = uint8_t(m >> 8); Reading r; readingOf(frameA(b), false, r); t3.accept(r, 1); }
         for (int m = 0; m < 300; ++m) { Bytes b = sensusBody(0x68, 0, 2); b[4] = uint8_t(m); b[5] = uint8_t(m >> 8); Reading r; readingOf(frameA(b), false, r); t3.accept(r, 17); }

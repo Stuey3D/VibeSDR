@@ -8,7 +8,7 @@
 //
 // ── The file: <gallery>/ais-ships.dat ─────────────────────────────────────────────────────────────────────────────
 //   header (64 B) · directory (cap × 8 B: mmsi, last heard) · records (used × 512 B, fixed size)
-//   ★★ BOUNDED BY CONSTRUCTION: at most `cap` ships (≤ kMaxCap = 2048, and never more than a 32nd of the owner's
+//   ★★ BOUNDED BY CONSTRUCTION: at most `cap` ships (≤ ramCap(): the box's RAM share, 2048 at 256 MB … 16384 from 2 GB, and never more than a 32nd of the owner's
 //      gallery space — 1 MB at the default 100 MB), each with at most kTrack track points. Full: the ship heard longest
 //      ago gives its slot to the newcomer. The file only grows as slots are used.
 //   ★★ COUNTED INSIDE THE OWNER'S GALLERY SIZE: vibe_gallery.h Store::sideBytes() adds this file to what the gallery
@@ -22,10 +22,11 @@
 //   ★ NO RAM TABLE: nothing is held between flushes but the AIS service's own (already bounded) list. A read for the
 //     map streams the records it needs, one at a time.
 // ── Read: query() → the map's JSON (the live AIS report's vessel shape, so every client draws it the same way) ──────
-//   ?since=<seconds back> · ?range=<km from the receiver> · ?tracks=1 · ?limit= (newest first, at most 2048)
+//   ?since=<seconds back> · ?range=<km from the receiver> · ?tracks=1 · ?limit= (newest first, at most the store's cap)
 #pragma once
 #include "vibe_ais_service.h"
 #include "vibe_log_radio.h"   // ★ beta92 which radio heard each ship
+#include "vibe_map_ceiling.h"
 
 #include <algorithm>
 #include <cmath>
@@ -49,16 +50,20 @@ static constexpr const char* kFile = "ais-ships.dat";
 static constexpr uint32_t kMagic = 0x31534941;   // "AIS1"
 static constexpr uint32_t kRecSize = 512;
 static constexpr uint32_t kHeader = 64;
-static constexpr uint32_t kMaxCap = 2048;
+static constexpr uint32_t kMaxCap = 16384;   ///< ★ beta98-2 the FORMAT's bound (8 MB of records); the real cap is capFor()
 static constexpr uint32_t kMinCap = 32;
+static constexpr uint32_t kOldMaxCap = 2048; ///< the old fixed ceiling: every box keeps at least this (gallery allowing)
 static constexpr int kTrack = 32;                 ///< track points a ship keeps (a point per 2 min or 300 m — about an hour)
 static constexpr double kTrackMinSec = 120, kTrackMinM = 300;
 static constexpr int32_t kNoPos = INT32_MIN;
 
-/** The slots a gallery of `limitBytes` affords: a 32nd of the space, at most kMaxCap, at least kMinCap. */
+/** ★★ beta98-2 (Stuart 11-29: busy days must display) the ships the box's RAM affords — a read holds every record once
+ *  (512 B) and its directory, ≈ 1 KB a ship: 2 048 at 256 MB (the old cap), 4 096 at 512 MB, 8 192 at 1 GB, 16 384 from 2 GB. */
+inline uint32_t ramCap() { return (uint32_t)vibe::mapceil::rows(1024, kOldMaxCap, kMaxCap); }
+/** The slots a gallery of `limitBytes` affords: a 32nd of the space, at most ramCap() (the box's RAM), at least kMinCap. */
 inline uint32_t capFor(uint64_t limitBytes) {
     const uint64_t c = limitBytes / 32 / kRecSize;
-    return (uint32_t)std::max<uint64_t>(kMinCap, std::min<uint64_t>(kMaxCap, c));
+    return (uint32_t)std::max<uint64_t>(kMinCap, std::min<uint64_t>(ramCap(), c));
 }
 inline uint64_t fileBytesFor(uint32_t cap, uint32_t used) { return kHeader + (uint64_t)cap * 8 + (uint64_t)used * kRecSize; }
 
@@ -273,12 +278,26 @@ inline size_t write(const std::string& dir, uint64_t limitBytes, const std::vect
     if (fd < 0) return 0;
     Header h;
     struct stat st{};
-    const bool fresh = ::fstat(fd, &st) != 0 || (uint64_t)st.st_size < kHeader || !preadAll(fd, &h, sizeof h, 0) || h.magic != kMagic
+    bool fresh = ::fstat(fd, &st) != 0 || (uint64_t)st.st_size < kHeader || !preadAll(fd, &h, sizeof h, 0) || h.magic != kMagic
                     || h.recSize != kRecSize || h.cap < kMinCap || h.cap > kMaxCap || h.used > h.cap
                     || (uint64_t)st.st_size < fileBytesFor(h.cap, h.used);
     // ★ the owner shrank the gallery below what this store may reach: start again at the smaller size (the ships
     //   come back within minutes — AIS repeats every few seconds)
     const uint32_t want = capFor(limitBytes);
+    // ★★ beta98-2 a FULL store that may now be larger (a bigger gallery, the RAM ceiling above the old 2048): it GROWS —
+    //    every record copied to the new layout (the directory is cap-sized, so the records move), nothing lost
+    if (!fresh && h.cap < want && h.used >= h.cap) {
+        std::vector<DirEnt> od(h.used);
+        std::vector<char> recs((size_t)h.used * kRecSize);
+        if (preadAll(fd, od.data(), od.size() * sizeof(DirEnt), kHeader) && preadAll(fd, recs.data(), recs.size(), recAt(h.cap, 0))) {
+            Header nh = h; nh.cap = want;
+            std::vector<DirEnt> nd(want, DirEnt{0, 0});
+            std::copy(od.begin(), od.end(), nd.begin());
+            if (pwriteAll(fd, recs.data(), recs.size(), recAt(want, 0)) && pwriteAll(fd, nd.data(), nd.size() * sizeof(DirEnt), kHeader)
+                && pwriteAll(fd, &nh, sizeof nh, 0)) h = nh;
+            else fresh = true;   // ★ a torn grow: start again (the ships come back within minutes)
+        }
+    }
     if (fresh || h.cap > want) {
         h = Header(); h.cap = want; h.used = 0;
         if (::ftruncate(fd, 0) != 0 || !pwriteAll(fd, &h, sizeof h, 0)) { ::close(fd); return 0; }
@@ -329,7 +348,7 @@ inline size_t write(const std::string& dir, uint64_t limitBytes, const std::vect
 
 /** A read: every ship heard at or after `sinceUtc`, newest first, at most `limit`; within `rangeKm` of (rxLat, rxLon)
  *  when both are given (a ship with no position yet is kept only with no range asked). */
-struct Query { int64_t sinceUtc = 0; double rangeKm = 0, rxLat = NAN, rxLon = NAN; bool tracks = false; size_t limit = kMaxCap; };
+struct Query { int64_t sinceUtc = 0; double rangeKm = 0, rxLat = NAN, rxLon = NAN; bool tracks = false; size_t limit = kMaxCap; };   // ★ the default: every ship the store holds
 inline std::vector<Rec> read(const std::string& dir, const Query& q, size_t* total = nullptr) {
     std::vector<Rec> out;
     if (total) *total = 0;

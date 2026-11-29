@@ -20,6 +20,7 @@
 import { radialFix } from './navaids';
 import { flagEmoji } from './adsbInfo';
 import { type LatLon, type TrackItem, type TrackRow } from './tracks';
+import { clientMapRows } from '../utils/mapCeiling';   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
 
 export interface VorMapStation { ident: string; name: string; cc: string; lat: number; lon: number; variation: number; dme: string; km10: number | null; brg: number | null }
 export interface VorMapBeacon {
@@ -53,7 +54,7 @@ function stationOf(d: any): VorMapStation | null {
 /** ★ The server's report, cut to its fields (null = not one). */
 export function vorMapSanitise(m: any): VorMapReport | null {
   if (!m || typeof m !== 'object' || m.type !== 'vormap') return null;
-  const beacons: VorMapBeacon[] = (Array.isArray(m.beacons) ? m.beacons : []).slice(0, 200).flatMap((b: any) => {
+  const beacons: VorMapBeacon[] = (Array.isArray(m.beacons) ? m.beacons : []).slice(0, clientMapRows()).flatMap((b: any) => {
     if (!b || typeof b !== 'object') return [];
     const hz = num(b.hz, 107.9e6, 118.1e6);
     if (hz == null) return [];

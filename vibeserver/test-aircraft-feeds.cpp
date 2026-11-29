@@ -184,8 +184,8 @@ static void testTable() {
     CHECK(ta.posKeepMs() == 60000, "…and ADS-B's own one-minute position window");
     // bounded
     sbs::Table tb("hfdl");
-    for (uint32_t i = 1; i <= sbs::kMaxRows + 50; ++i) { sbs::Msg x; x.icao = i; x.type = 3; tb.apply(x, now + i); }
-    CHECK(tb.size() == sbs::kMaxRows && !tb.rows().count(1) && tb.rows().count(sbs::kMaxRows + 50), "at most %zu aircraft; the oldest gives way", sbs::kMaxRows);
+    for (uint32_t i = 1; i <= sbs::maxRows() + 50; ++i) { sbs::Msg x; x.icao = i; x.type = 3; tb.apply(x, now + i); }
+    CHECK(tb.size() == sbs::maxRows() && !tb.rows().count(1) && tb.rows().count(sbs::maxRows() + 50), "at most %zu aircraft; the oldest gives way", sbs::maxRows());
     tb.expire(now + 2 * 3600 * 1000);
     CHECK(tb.size() == 0, "rows unheard for an hour are forgotten");
 }

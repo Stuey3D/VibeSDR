@@ -1,10 +1,11 @@
 // test-aircraft-share.cpp — V12 2026-11-16 THE SHARED AIRCRAFT TABLE (vibe_aircraft_share.h): one row per aircraft from every
 // radio on the machine — ADS-B, ACARS, VDL2, HFDL, ADS-C — merged by ICAO address, else registration, else flight ID; the
-// sources each row was heard by; bounded (kCap rows, a fixed file); in memory without a directory; several PROCESSES writing
+// sources each row was heard by; bounded (cap() rows — the box's RAM share, vibe_map_ceiling.h — a fixed file); in memory without a directory; several PROCESSES writing
 // at once under the lock; the datalink table's provider (vibe_avi_service.h Tracker::shareSince); the JSON the map reads.
 // docs/v12/AVIATION.md §The shared table.
 #include "vibe_avi_service.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -37,6 +38,9 @@ static std::string tmpDir() {
 }
 
 int main(int argc, char** argv) {
+    // ★ beta98-2 the row ceiling comes from the box's RAM: these tests run as the SMALLEST box (256 MB → 2 048 rows), the
+    //   children (§5) too — the environment is inherited. §6b below checks the busy-day ceilings at other sizes.
+    ::setenv("VIBE_MAP_RAM_MB", "256", 1);
     // ★ the multi-process writer (§5) re-runs this binary as a child: `--child dir n src`
     if (argc == 5 && !std::strcmp(argv[1], "--child")) {
         Table t; t.setDir(argv[2]);
@@ -59,7 +63,7 @@ int main(int argc, char** argv) {
     // ── 1. merge by ICAO address: ADS-B (address + database registration) and VDL2 (address + ACARS registration) ──
     {
         std::printf("── 1. ADS-B and VDL2 on one aircraft (address) ──\n");
-        std::vector<Row> rows(kCap);
+        std::vector<Row> rows(cap());
         mergeInto(rows, { adsb(0x4CA97B, "RYR12AB", "EI-EST", T, 53.3, -2.2) }, T);
         mergeInto(rows, { dl(kVdl2, 0x4CA97B, "EI-EST", "FR1234", T + 5000) }, T + 5000);
         int used = 0; for (auto& r : rows) used += r.used;
@@ -74,7 +78,7 @@ int main(int argc, char** argv) {
     // ── 2. ACARS first (registration only), then ADS-B (address + registration): one row, adopted ──
     {
         std::printf("── 2. ACARS (registration) then ADS-B (address + registration) ──\n");
-        std::vector<Row> rows(kCap);
+        std::vector<Row> rows(cap());
         mergeInto(rows, { dl(kAcars, 0, ".G-EZWK", "U22416", T) }, T);
         mergeInto(rows, { adsb(0x406B90, "EZY45KL", "G-EZWK", T + 1000, 51.5, -0.4) }, T + 1000);
         int used = 0; for (auto& r : rows) used += r.used;
@@ -85,7 +89,7 @@ int main(int argc, char** argv) {
     // ── 3. two rows that turn out to be one: HFDL logon (address) + an ACARS-only row, joined by a VDL2 frame with both ──
     {
         std::printf("── 3. two rows absorbed into one ──\n");
-        std::vector<Row> rows(kCap);
+        std::vector<Row> rows(cap());
         mergeInto(rows, { dl(kAcars, 0, "D-AIJH", "LH400", T) }, T);
         Update h = dl(kHfdl, 0x3C6548, "", "DLH400", T + 1000);
         h.hasPos = true; h.lat = 60.1; h.lon = -20.5; h.posMs = T + 1000; h.posSrc = kAdsc; h.srcMask |= 1 << kAdsc; h.srcMs[kAdsc] = T + 1000;
@@ -103,13 +107,13 @@ int main(int argc, char** argv) {
     // ── 4. never across two addresses: same flight / registration, different ICAO = two rows ──
     {
         std::printf("── 4. no merge across two addresses ──\n");
-        std::vector<Row> rows(kCap);
+        std::vector<Row> rows(cap());
         mergeInto(rows, { dl(kHfdl, 0x111111, "", "ABC123", T), dl(kHfdl, 0x222222, "", "ABC123", T + 1) }, T + 1);
         mergeInto(rows, { adsb(0x333333, "X", "N123AB", T), adsb(0x444444, "Y", "N123AB", T + 1) }, T + 1);
         int used = 0; for (auto& r : rows) used += r.used;
         CHECK(used == 4, "four rows (got %d)", used);
         // flight alone joins a flight-only row
-        std::vector<Row> r2(kCap);
+        std::vector<Row> r2(cap());
         mergeInto(r2, { dl(kHfdl, 0, "", "BAW117", T) }, T);
         mergeInto(r2, { dl(kHfdl, 0x400F11, "", "BAW117", T + 9) }, T + 9);
         used = 0; for (auto& r : r2) used += r.used;
@@ -118,7 +122,7 @@ int main(int argc, char** argv) {
     // ── 5. the newest position wins, with its source ──
     {
         std::printf("── 5. the newest position ──\n");
-        std::vector<Row> rows(kCap);
+        std::vector<Row> rows(cap());
         mergeInto(rows, { adsb(0x4CA000, "A", "", T, 52.0, 1.0) }, T);
         Update late = dl(kVdl2, 0x4CA000, "", "", T + 60000); late.hasPos = true; late.lat = 54.0; late.lon = 2.0; late.posMs = T + 60000; late.posSrc = kVdl2; late.posTime = "21:20:00";
         mergeInto(rows, { late }, T + 60000);
@@ -132,16 +136,39 @@ int main(int argc, char** argv) {
     // ── 6. bounded: expiry after an hour, eviction of the longest unheard when full ──
     {
         std::printf("── 6. bounded ──\n");
-        std::vector<Row> rows(kCap);
+        std::vector<Row> rows(cap());
         std::vector<Update> ups;
-        for (uint32_t i = 0; i < 1500; ++i) ups.push_back(adsb(0x500000 + i, "", "", T + i));
-        mergeInto(rows, ups, T + 1500);
+        const uint32_t n = cap() + 476;
+        for (uint32_t i = 0; i < n; ++i) ups.push_back(adsb(0x500000 + i, "", "", T + i));
+        mergeInto(rows, ups, T + n);
         int used = 0; for (auto& r : rows) used += r.used;
-        CHECK(used == (int)kCap, "1500 aircraft → %d rows (the cap)", used);
-        CHECK(!find(rows, 0x500000) && find(rows, 0x500000 + 1499), "the longest unheard gave its slot up");
-        mergeInto(rows, {}, T + 1500 + (kKeepSec + 1) * 1000);
+        CHECK(used == (int)cap(), "%u aircraft → %d rows (the cap, %u at 256 MB)", n, used, cap());
+        CHECK(!find(rows, 0x500000) && find(rows, 0x500000 + n - 1), "the longest unheard gave its slot up");
+        mergeInto(rows, {}, T + n + (kKeepSec + 1) * 1000);
         used = 0; for (auto& r : rows) used += r.used;
         CHECK(used == 0, "an hour unheard frees every slot (left %d)", used);
+    }
+    // ── 6b. ★★★ beta98-2 THE BUSY DAY (Stuart 11-29): 3 000 aircraft at once all kept on a 1 GB box; the ceiling per RAM ──
+    {
+        std::printf("── 6b. busy day ──\n");
+        struct { uint64_t mb; uint32_t want; } sizes[] = { { 256, 2048 }, { 512, 4096 }, { 1024, 8192 }, { 4096, 16384 }, { 128, 1024 } };
+        for (const auto& z : sizes) {
+            vibe::mapceil::setRamMbForTest(z.mb);
+            std::printf("   %5llu MB → %5u rows, file %.2f MB\n", (unsigned long long)z.mb, cap(), fileBytes() / 1048576.0);
+            CHECK(cap() == z.want, "%llu MB → %u rows (want %u), file %.1f MB", (unsigned long long)z.mb, cap(), z.want, fileBytes() / 1048576.0);
+            CHECK(fileBytes() <= (z.mb << 20) / 64, "%llu MB: the file is ≤ 1/64 of RAM", (unsigned long long)z.mb);
+        }
+        vibe::mapceil::setRamMbForTest(1024);
+        Table t;   // in memory: the same bytes as the file
+        std::vector<Update> ups;
+        for (uint32_t i = 0; i < 3000; ++i) ups.push_back(adsb(0x600000 + i, "", "", T + i, 40 + i * 0.001, -3 + i * 0.001));
+        const auto t0 = std::chrono::steady_clock::now();
+        t.write(ups, {}, T + 3000);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        const auto all = t.read(T + 3000, 0);
+        std::printf("   3000 aircraft at 1 GB: %zu read back, first write %.1f ms, cap %u\n", all.size(), ms, cap());
+        CHECK(all.size() == 3000, "3000 aircraft → %zu read back (none hidden), first write %.1f ms", all.size(), ms);
+        vibe::mapceil::setRamMbForTest(0);   // back to the environment's 256 MB
     }
     // ── 7. the file: exact size, read back, corrupt → re-made; memory without a directory ──
     {
@@ -151,8 +178,8 @@ int main(int argc, char** argv) {
         t.write({ adsb(0x4CA97B, "RYR12AB", "EI-EST", T, 53.3, -2.2) }, { { 3, T, 8977 } }, T);
         t.write({ dl(kVdl2, 0x4CA97B, "EI-EST", "FR1234", T + 1000) }, {}, T + 1000);
         struct stat st{};
-        CHECK(::stat((d + "/" + kFile).c_str(), &st) == 0 && (uint64_t)st.st_size == kFileBytes, "the file is exactly %llu bytes (got %lld)",
-              (unsigned long long)kFileBytes, (long long)st.st_size);
+        CHECK(::stat((d + "/" + kFile).c_str(), &st) == 0 && (uint64_t)st.st_size == fileBytes(), "the file is exactly %llu bytes (got %lld)",
+              (unsigned long long)fileBytes(), (long long)st.st_size);
         std::vector<GsHeard> gs;
         auto v = t.read(T + 2000, 0, &gs);
         CHECK(v.size() == 1 && v[0].srcMask == ((1 << kAdsb) | (1 << kVdl2)), "read back: one row, both sources");
@@ -160,7 +187,7 @@ int main(int argc, char** argv) {
         CHECK(t.read(T + 2000, T + 1500).empty(), "?since leaves out what was heard before it");
         { FILE* f = std::fopen((d + "/" + kFile).c_str(), "r+b"); if (f) { std::fwrite("garbage!", 1, 8, f); std::fclose(f); } }
         CHECK(t.read(T + 2000, 0).empty(), "a corrupt file reads as empty");
-        CHECK(::stat((d + "/" + kFile).c_str(), &st) == 0 && (uint64_t)st.st_size == kFileBytes, "…and is re-made at its size");
+        CHECK(::stat((d + "/" + kFile).c_str(), &st) == 0 && (uint64_t)st.st_size == fileBytes(), "…and is re-made at its size");
         t.reset(); ::rmdir(d.c_str());
         Table m;
         m.write({ adsb(0x4CA97B, "A", "", T, 1, 1) }, {}, T);
@@ -221,7 +248,7 @@ int main(int argc, char** argv) {
     // ── 10. the JSON ──
     {
         std::printf("── 10. the JSON ──\n");
-        std::vector<Row> rows(kCap);
+        std::vector<Row> rows(cap());
         mergeInto(rows, { adsb(0x4CA97B, "RYR12AB", "EI-EST", T, 53.3, -2.2), dl(kVdl2, 0x4CA97B, "EI-EST", "FR1234", T + 1000) }, T + 1000);
         Update q = dl(kAcars, 0, "G-\"QUOTE", "", T); mergeInto(rows, { q }, T + 1000);
         std::vector<Row> used; for (auto& r : rows) if (r.used) used.push_back(r);
@@ -316,7 +343,7 @@ int main(int argc, char** argv) {
         auto fix = [&](int src, uint32_t icao, int64_t ms, double lat, double lon) {
             Update u = dl(src, icao, nullptr, "BAW1", ms); u.hasPos = true; u.lat = lat; u.lon = lon; u.posMs = ms; u.posSrc = src; return u; };
         const double E = 0.5 / std::cos(55.25 * 3.14159265358979323846 / 180);   // 0.5 degree of latitude, as longitude here
-        std::vector<Row> rows(kCap);
+        std::vector<Row> rows(cap());
         mergeInto(rows, { fix(kHfdl, 0x400001, T, 55.0, -20.0) }, T);
         const Row* r = find(rows, 0x400001);
         CHECK(r && !headingOf(*r).has, "one fix: no heading");

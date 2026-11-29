@@ -8,7 +8,7 @@
 //    · NEWEST POSITION WINS, first heard kept, the highest altitude kept.
 //    · A RESTART: the day's card is found again and its rows read back (a new row joins them, nothing doubles).
 //    · MIDNIGHT: yesterday's card written for the last time, today's is a new item; a row last heard yesterday stays there.
-//    · BOUNDED: kMaxRows rows, the least recently heard go and are counted ("Not listed:").
+//    · BOUNDED: maxRows() rows (the box's RAM share; 300 on the smallest), the least recently heard go and are counted ("Not listed:").
 //    · No position, (0, 0), or out of range: not a row.
 //   clang++ -std=c++17 -O2 -I android/app/src/main/cpp -o /tmp/test-posgal vibeserver/test-posgal.cpp -lpthread
 #include "vibe_posgal.h"
@@ -50,6 +50,7 @@ static posgal::Row sonde(const std::string& serial, double lat, double lon, doub
 }
 
 int main() {
+    ::setenv("VIBE_MAP_RAM_MB", "128", 1);   // ★ beta98-2 the row ceilings follow the box's RAM: run as the smallest box (the old caps)
     const int64_t day = 20418;                 // 2025-11-26 … any UTC day
     int64_t clock = day * 86400 + 10 * 3600;   // 10:00:00 UTC
     auto clk = [&]() { return clock; };
@@ -164,12 +165,15 @@ int main() {
         gallery::Store st; st.setDir(d3); st.setLimitBytes(50ull << 20);
         clock = day * 86400 + 12 * 3600;
         posgal::DayCard c(st, { posgal::sondesSpec(), clk });
-        for (int i = 0; i < 350; ++i) { char id[16]; std::snprintf(id, sizeof id, "X%05d", i); c.seen(sonde(id, 50 + i * 0.01, 1, 100, 100, clock - 350 + i)); }
-        ok(c.rows() == posgal::DayCard::kMaxRows, "at most 300 rows");
+        // ★ beta98-2 the cap is the box's RAM share (2 048 at 128 MB): 50 more than it
+        const int n = (int)posgal::DayCard::maxRows() + 50;
+        for (int i = 0; i < n; ++i) { char id[16]; std::snprintf(id, sizeof id, "X%05d", i); c.seen(sonde(id, 50 + i * 0.01, 1, 100, 100, clock - n + i)); }
+        ok(c.rows() == posgal::DayCard::maxRows(), "at most maxRows() rows (" + std::to_string(posgal::DayCard::maxRows()) + " at 128 MB, the old 300 gone)");
         c.finish();
         const std::string b = itemText(st, c.itemName());
         ok(b.find("Not listed:   50 ") != std::string::npos, "the 50 least recently heard counted, not listed");
-        ok(b.find("X00000") == std::string::npos && b.find("X00349") != std::string::npos, "the oldest went, the newest stayed");
+        char last[16]; std::snprintf(last, sizeof last, "X%05d", n - 1);
+        ok(b.find("X00000") == std::string::npos && b.find(last) != std::string::npos, "the oldest went, the newest stayed");
         rmrf(d3);
     }
     if (const char* out = std::getenv("POSGAL_SAMPLE")) { std::ofstream f(out); f << sample; }

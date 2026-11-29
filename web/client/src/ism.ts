@@ -102,10 +102,10 @@ export function ismSanitise(msg: any): IsmReport | null {
   const num = (v: any) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
   const str = (v: any, n = 120) => (typeof v === 'string' ? v.slice(0, n) : undefined);
   const devices: IsmDevice[] = [];
-  // ★ 800: the server keeps 300 sensors AND its own 500 meters (vibe_ism_service.h Tracker::kMaxMeters)
-  // ★★★ beta98-2 was 800 — a SILENT cut once the server kept 7 days of mesh nodes: now the server's own most (sensors 300 +
-  //     meters 500 + the mesh table's RAM ceiling ≤ 20000), a backstop against a broken answer only
-  for (const d of Array.isArray(msg.devices) ? msg.devices.slice(0, 21000) : []) {
+  // ★★★ beta98-2 (both branches) a backstop against a broken answer only, never a design limit: the server's own most —
+  //     sensors + meters to ITS RAM (vibe_ism_service.h maxDevices / maxMeters, ≤ 8 192 each) and the mesh table's RAM
+  //     ceiling (≤ 20 000, b98-2-mesh-keep) = 36 384. Was a silent 800.
+  for (const d of Array.isArray(msg.devices) ? msg.devices.slice(0, 2 * 8192 + 20000) : []) {
     if (!d || typeof d !== 'object' || typeof d.line !== 'string') continue;
     devices.push({
       key: str(d.key, 24) ?? '', kind: str(d.kind, 16) ?? 'sensor', make: str(d.make, 40) ?? '', model: str(d.model, 60) ?? '',

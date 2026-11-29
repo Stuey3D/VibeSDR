@@ -23,6 +23,7 @@ import { flagEmoji } from './adsbInfo';
 import { cleanText } from '../utils/safeText';
 import { aprsColour, aprsIcon as aprsSymIcon, aprsAltPlausible } from '../utils/aprsSymbols';
 import { aisDxSanitise, aisDxState, aisDxWords, AIS_DX_COLOUR, AIS_DX_SHORT } from './aisDx';
+import { clientMapRows } from '../utils/mapCeiling';   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
 
 export type LatLon = { lat: number; lon: number };
 
@@ -102,7 +103,7 @@ export function esc(v: unknown): string {
 export function aisSanitise(m: any): AisReport | null {
   if (!m || m.type !== 'ais' || !Array.isArray(m.vessels)) return null;
   const vs: AisVessel[] = [];
-  for (const v of m.vessels.slice(0, 1500)) {
+  for (const v of m.vessels.slice(0, clientMapRows())) {
     const mmsi = num(v?.mmsi);
     if (mmsi == null || mmsi <= 0) continue;
     vs.push({
@@ -132,7 +133,7 @@ export function aisSanitise(m: any): AisReport | null {
 export function aprsSanitise(d: any): AprsList | null {
   if (!d || !Array.isArray(d.stations)) return null;
   const st: AprsStation[] = [];
-  for (const s of d.stations.slice(0, 600)) {
+  for (const s of d.stations.slice(0, clientMapRows())) {
     const key = str(s?.key, 40);
     if (!key) continue;
     const wx: Record<string, number> = {};

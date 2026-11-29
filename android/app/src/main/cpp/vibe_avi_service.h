@@ -322,7 +322,7 @@ public:
             }
             u.count = (uint32_t)std::max(0, a.count - a.countShared); a.countShared = a.count;
             out.push_back(std::move(u));
-            if (out.size() >= vibeavshare::kCap) break;
+            if (out.size() >= vibeavshare::cap()) break;
         }
         for (const auto& kv : gs_) if (kv.second.at >= since) {
             vibeavshare::GsHeard g; g.id = kv.first; g.ms = (int64_t)std::llround(kv.second.at * 1000); g.khz = kv.second.khz.empty() ? 0 : kv.second.khz.back();

@@ -18,8 +18,8 @@
 // ★★ ONCE PER AIRCRAFT, AGAIN WHEN IT CHANGES: the answer is kept per row key with the flight and registration it was
 //    made from; a new flight or registration (or a first position, for a route's leg) queues it again; an answer an hour
 //    old is redone (the weekly data update may have replaced the tables).
-// ★★ BOUNDED (the 256 MB board, the 1 GB 32-bit phone): at most kMax answers (the shared table's own kCap) — the least
-//    recently asked go first — and at most kMax rows waiting. Each answer is a few hundred bytes: < 1 MB when full.
+// ★★ BOUNDED (the 256 MB board, the 1 GB 32-bit phone): at most maxRows() answers (the shared table's own cap(), from the box's RAM) — the least
+//    recently asked go first — and at most maxRows() rows waiting. Each answer is a few hundred bytes: < 1 MB at the 1024 floor, a few MB at the 16 384 ceiling (≥ 2 GB boxes).
 #pragma once
 #include "vibe_adsb_data.h"
 #include "vibe_aircraft_share.h"
@@ -38,7 +38,8 @@
 
 namespace vibeavinfo {
 
-static constexpr size_t kMax = vibeavshare::kCap;
+/** ★ beta98-2 the shared table's own row ceiling (vibe_map_ceiling.h, from the box's RAM). */
+inline size_t maxRows() { return vibeavshare::cap(); }
 static constexpr int64_t kRedoMs = 3600 * 1000;
 
 /** The row's identity for the cache: the shared table's own key (the address, else r:REG, else f:FLIGHT). */
@@ -103,7 +104,7 @@ public:
             out = e.ex;
             want = e.flight != w.flight || e.reg != w.reg || now - e.made > kRedoMs || (pos && !e.pos && !e.ex.route.empty());
         }
-        if (want && !queued_.count(key) && q_.size() < kMax) {
+        if (want && !queued_.count(key) && q_.size() < maxRows()) {
             q_.push_back({ key, w.icao, w.flight, w.reg, pos, w.lat, w.lon });
             queued_.insert(key);
             ++queuedTotal_;
@@ -122,7 +123,7 @@ public:
             E& e = map_[x.key];
             e.ex = std::move(ex); e.flight = x.flight; e.reg = x.reg; e.pos = x.pos; e.made = e.used = vibeavshare::wallMs();
             ++lookups_; ++n;
-            if (map_.size() > kMax) evictLocked_();
+            if (map_.size() > maxRows()) evictLocked_();
         }
         return n;
     }
@@ -142,7 +143,7 @@ private:
         std::vector<std::pair<int64_t, std::string>> by;
         by.reserve(map_.size());
         for (const auto& kv : map_) by.push_back({ kv.second.used, kv.first });
-        const size_t drop = map_.size() - kMax * 7 / 8;
+        const size_t drop = map_.size() - maxRows() * 7 / 8;
         std::nth_element(by.begin(), by.begin() + (std::ptrdiff_t)drop, by.end());
         for (size_t k = 0; k < drop; ++k) map_.erase(by[k].second);
     }

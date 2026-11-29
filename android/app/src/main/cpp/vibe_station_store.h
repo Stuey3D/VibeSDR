@@ -21,7 +21,7 @@
 //   ★ NO GALLERY (the Android app's own radio, a test, an owner who switched the gallery off): the same rows in RAM only,
 //     today's and yesterday's, never written.
 // ── Read: mapJson() → the map's JSON — ONE ENTRY PER CALL over a window (1 h · 24 h · 7 d · 30 d · all) ─────────────
-//   ★ Bounded: at most kMaxOut calls (newest days first), each file read with one pread under a shared lock, the
+//   ★ Bounded: at most maxOut() calls (newest days first), each file read with one pread under a shared lock, the
 //     aggregation of the days before today cached (they no longer change) so a live poll every 15 s re-reads one file.
 // ★★ V12 beta92 WHICH RADIO HEARD IT (vibe_log_radio.h, docs/v12/LOG-RADIO-FILTER.md): each row's `radios` — a 32-bit
 //    mask in what were the record's 4 pad bytes (0 in every older file = unknown, shown under every radio), bit n = line n
@@ -56,6 +56,7 @@
 #include <unistd.h>
 
 #include "vibe_callsign_country.h"
+#include "vibe_map_ceiling.h"
 #include "vibe_callsign_entity.h"
 #include "vibe_log_radio.h"
 #include "vibe_thread.h"
@@ -90,7 +91,10 @@ inline uint32_t dayCap() { return dayCapRef(); }
 /** Tests only: pin the cap (the machine running them is not the one being modelled). */
 inline void setDayCapForTest(uint32_t n) { dayCapRef() = n; }
 static constexpr int kKeepDays = 400;
-static constexpr size_t kMaxOut = 5000;            ///< calls in one map answer
+/** ★★ beta98-2 (Stuart 11-29: busy days must display) calls in one map answer: the box's RAM share (vibe_map_ceiling.h)
+ *  at ≈ 512 B a call (the aggregate and its JSON), never fewer than the old 5 000 — 16 384 at 1 GB, 30 000 from 2 GB. Past it
+ *  the answer says "truncated" and its total (the map's "DRAWN n / total"). */
+inline size_t maxOut() { return vibe::mapceil::rows(512, 5000, 30000); }
 static constexpr int kFlushSec = 20;
 static constexpr int64_t kDaySec = 86400;
 
@@ -458,7 +462,7 @@ public:
      *  poll), 0 = every call in the window. `lat`/`lon`: this server (NaN = unknown) for "km". */
     /** `radio` (beta92): only the calls that radio heard (its id; rows with no tag — older files — always pass); "" = all.
      *  The answer's "radios" lists every radio the window holds, with its name, so a client can offer the filter. */
-    std::string mapJson(int64_t window, int64_t changedSince, double lat, double lon, size_t maxOut = kMaxOut,
+    std::string mapJson(int64_t window, int64_t changedSince, double lat, double lon, size_t maxOut = vibestations::maxOut(),
                         const std::string& radio = std::string()) const {
         const int64_t t = now(), today = dayOf(t);
         if (!enabled_.load()) return "{\"now\":" + std::to_string((long long)t) + ",\"count\":0,\"stations\":[],\"off\":1}";

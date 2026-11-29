@@ -12,6 +12,7 @@ import { NAV_HAZARD_COLOURS, navHazardMarker, navGlyphSvg, navPairSvg, type NavH
 import { navWindSanitise, windSvg, windLabel, windColour, windWords, type NavWind } from './navtexWind';   // ★ V12 2026-11-02 the weather arrows
 
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+import { clientMapRows } from '../utils/mapCeiling';   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
 const str = (v: unknown, n: number): string => (typeof v === 'string' ? v.slice(0, n) : '');
 const okLat = (v: unknown) => num(v) !== undefined && Math.abs(v as number) <= 90;
 const okLon = (v: unknown) => num(v) !== undefined && Math.abs(v as number) <= 180;
@@ -43,7 +44,7 @@ export interface NavWarnReport { now: number; total: number; shown: number; rece
 export function navWarnSanitise(j: any): NavWarnReport | null {
   if (!j || typeof j !== 'object' || !Array.isArray(j.warnings)) return null;
   const list: NavWarn[] = [];
-  for (const w of j.warnings.slice(0, 1000)) {
+  for (const w of j.warnings.slice(0, clientMapRows())) {
     if (!w || typeof w !== 'object' || !Array.isArray(w.pts)) continue;
     const pts = w.pts.slice(0, 24).filter((p: any) => Array.isArray(p) && okLat(p[0]) && okLon(p[1])).map((p: any) => [p[0], p[1]] as [number, number]);
     if (!pts.length) continue;

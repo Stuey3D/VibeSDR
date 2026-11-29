@@ -24,6 +24,7 @@
 
 #include "vibe_ism_protocols.h"
 #include "vibe_wmbus.h"        // ★ V12 2026-10-26: Wireless M-Bus meters on the 868 band (docs/v12/WMBUS-DECODER.md)
+#include "vibe_map_ceiling.h"
 #include "vibe_ism_bands.h"    // the four bands, reachability, the landing band
 #include "vibe_ism_sink.h"     // ★ V12 2026-10-25: the gallery's copy of every new reading (vibe_ism_gallery.h)
 #include "vibe_ism_unknown.h"  // ★ beta94: unidentified bursts described (shape only), steady carriers
@@ -298,10 +299,13 @@ struct MeterTrack {
 
 class Tracker {
 public:
-    static constexpr size_t kMaxDevices = 300;
+    /** ★★ beta98-2 (Stuart 11-29: busy days must display) the sensors this box's RAM affords (vibe_map_ceiling.h) at
+     *  ≈ 2 KB a device (its row, line, history): 1 024 at 256 MB, 2 048 at 512 MB, 4 096 at 1 GB, at most 8 192 — never
+     *  fewer than the old 300. */
+    static size_t maxDevices() { return vibe::mapceil::rows(2048, 300, 8192); }
     /** ★ Meters have their own cap: a town street can hold more meters than that within range of a good 868 antenna, and
      *  they must never push the weather station off the list (WMBUS-DECODER.md §5.5). */
-    static constexpr size_t kMaxMeters = 500;
+    static size_t maxMeters() { return vibe::mapceil::rows(2048, 500, 8192); }   ///< ★ beta98-2 the same share, never fewer than the old 500
     Tracker() {
         std::random_device rd;
         k0_ = (uint64_t(rd()) << 32) ^ rd();
@@ -382,7 +386,7 @@ public:
         for (int pass = 0; pass < 2; ++pass) {
             const bool m = pass == 1;
             size_t have = m ? meters : devs_.size() - meters;
-            const size_t cap = m ? kMaxMeters : kMaxDevices;
+            const size_t cap = m ? maxMeters() : maxDevices();
             while (have > cap) {
                 auto old = devs_.end();
                 for (auto it = devs_.begin(); it != devs_.end(); ++it)

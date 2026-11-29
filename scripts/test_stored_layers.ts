@@ -7,7 +7,7 @@
  */
 import { readFileSync, existsSync } from 'node:fs';
 import { SNR_HEAD, sondeTypeSnrMode, galPosParse, storedCardPick, storedMerge, storedLoader, storedSondeItems, storedVorItems, storedSondeRows, storedVorRows, storedStatus,
-         STORED_ROWS_MAX, type GalPos } from '../src/services/storedLayers';
+         STORED_ROWS_MAX, storedRowsMax, type GalPos } from '../src/services/storedLayers';
 
 let pass = 0, fail = 0;
 const ok = (c: unknown, what: string) => { if (c) pass++; else { fail++; console.log(`FAIL ${what}`); } };
@@ -52,8 +52,8 @@ const runAll = async () => {
       + `23:59:00 · 23:00:00 · F · - · t · 50.0000, 1.0000 · - · - · - · -\n`;     // later than now (a clock ahead)
     eq(galPosParse(bad, DAY, DAY + 9 * 3600).map((r) => r.id), ['bE'], 'damaged rows cost only themselves; markup is cleaned');
     eq(galPosParse('no table here', DAY, DAY), [], 'no table, no rows');
-    const big = 'Each, most recent first\n' + Array.from({ length: 400 }, (_, i) => `08:00:00 · 07:00:00 · X${i} · - · t · 50.0000, 1.0000 · - · - · - · -`).join('\n');
-    eq(galPosParse(big, DAY, DAY + 9 * 3600).length, STORED_ROWS_MAX, 'at most 300 rows a card');
+    const big = 'Each, most recent first\n' + Array.from({ length: storedRowsMax() + 100 }, (_, i) => `08:00:00 · 07:00:00 · X${i} · - · t · 50.0000, 1.0000 · - · - · - · -`).join('\n');
+    eq(galPosParse(big, DAY, DAY + 9 * 3600).length, storedRowsMax(), `★ beta98-2 at most the map ceiling a card (${storedRowsMax()}, never below the old ${STORED_ROWS_MAX})`);
   }
 
   /* ── which cards ── */
@@ -74,8 +74,8 @@ const runAll = async () => {
     const r = (id: string, last: number, first: number, top: number | null, lat = 50): GalPos => ({ id, name: '', type: 't', cc: '', lat, lon: 1, alt: 100, top, mhz: 403, first, last });
     const m = storedMerge([[r('S1', now - 60, now - 3000, 9000, 51)], [r('S1', now - 86000, now - 86300, 31000, 49), r('S2', now - 90000, now - 90100, 100)]], 'sondes', now);
     eq(m.map((x) => [x.id, x.lat, x.first, x.top]), [['S1', 51, now - 86300, 31000]], 'one row each: the newest position, the earliest first heard, the highest; one older than 24 h gone');
-    const lots = Array.from({ length: 500 }, (_, i) => r(`V${i}`, now - i, now - i, null));
-    eq(storedMerge([lots], 'vormap', now).length, STORED_ROWS_MAX, 'at most 300 in all');
+    const lots = Array.from({ length: storedRowsMax() + 200 }, (_, i) => r(`V${i}`, now - i, now - i, null));
+    eq(storedMerge([lots], 'vormap', now).length, storedRowsMax(), '★ beta98-2 at most the map ceiling in all');
   }
 
   /* ── the loader: one at a time, past days kept, today's and yesterday's fetched again ── */

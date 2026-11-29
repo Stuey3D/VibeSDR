@@ -17,6 +17,7 @@
 //     aprs_list also carries fx25, il2p (frames each brought), fixed (bytes corrected), "log":[…] (newest 40, to a joiner).
 #pragma once
 #include "vibe_aprs.h"
+#include "vibe_map_ceiling.h"
 #include "vibe_g3ruh.h"       // ★ V12 9600 Bd G3RUH (docs/v12/AX25-9600-FX25-IL2P.md)
 #include "vibe_sat_calls.h"
 #include "vibe_sonate2_tlm.h"   // ★ V12 beta90 SONATE-2 housekeeping
@@ -79,10 +80,11 @@ struct Message { double t; std::string from, to, text, id, kind; };
 
 /* ★★ V12 beta94 THE COMMUNITY MAP (vibe_community.h): every APRS station heard WITH A POSITION by any run in this process
  *  (a listener's decoder or a background VFO), its latest, as a compact row — [key, from, lat, lon, wall time heard, symbol
- *  (2 chars), kind, readable line] — for the owner who shares. Bounded: kMax rows, the oldest out; kKeepSec unheard = gone. */
+ *  (2 chars), kind, readable line] — for the owner who shares. Bounded: maxRows() rows (the box's RAM share), the oldest out; kKeepSec unheard = gone. */
 class CommunityTable {
 public:
-    static constexpr size_t kMax = 600;
+    /** ★★ beta98-2 (Stuart 11-29) the box's RAM share (vibe_map_ceiling.h) at ≈ 512 B a row: 4 096 at 256 MB … 16 384. */
+    static size_t maxRows() { return vibe::mapceil::rows(512, 600, 16384); }
     static constexpr double kKeepSec = 6 * 3600;
     void note(const Station& s, double wall) {
         if (!(s.lat == s.lat) || !(s.lon == s.lon) || s.posAt < 0) return;
@@ -93,7 +95,7 @@ public:
                         + "\",\"" + jsonEsc(utf8Clean(s.line.substr(0, 160))) + "\"]";
         std::lock_guard<std::mutex> lk(m_);
         rows_[s.key] = { wall, std::move(row) };
-        if (rows_.size() > kMax) {
+        if (rows_.size() > maxRows()) {
             auto old = rows_.begin();
             for (auto it = rows_.begin(); it != rows_.end(); ++it) if (it->second.first < old->second.first) old = it;
             rows_.erase(old);
@@ -137,7 +139,10 @@ public:
     struct LogEntry { double t; std::string from, to, path, ctl, sat, hex, text; int pid = -1, fec = 0, fixed = 0, len = 0; bool crc = false, aprs = false;
                       float snr = NAN; };   // ★ beta96 the frame's SNR (NAN = audio-only)
     static constexpr size_t kLogMax = 60, kLogJoin = 40, kHexMax = 256;
-    static constexpr size_t kMaxStations = 500, kTrailMax = 120, kMsgMax = 60;
+    static constexpr size_t kTrailMax = 120, kMsgMax = 60;
+    /** ★★ beta98-2 (Stuart 11-29: busy days must display) the stations this box's RAM affords (vibe_map_ceiling.h) at
+     *  ≈ 4 KB a station (its state, a kTrailMax trail, messages): 512 at 256 MB → 500 floor … 2 048 at 1 GB, at most 8 192. */
+    static size_t maxStations() { return vibe::mapceil::rows(4096, 500, 8192); }
     static constexpr double kKeepSec = 6 * 3600, kDupeSec = 30;
 
     /** `baud` 300, 1200 or ★ V12 9600 (G3RUH — fed the channel IQ, feedIq, or discriminator audio), or ★ 0 = AUTO:
@@ -468,7 +473,8 @@ private:
     }
     void prune(double t) {
         for (auto it = stations_.begin(); it != stations_.end();) { if (t - it->second.last > kKeepSec) it = stations_.erase(it); else ++it; }
-        while (stations_.size() > kMaxStations) {
+        const size_t cap = maxStations();
+        while (stations_.size() > cap) {
             auto old = stations_.begin();
             for (auto it = stations_.begin(); it != stations_.end(); ++it) if (it->second.last < old->second.last) old = it;
             stations_.erase(old);

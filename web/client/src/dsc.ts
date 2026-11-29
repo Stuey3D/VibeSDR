@@ -17,6 +17,7 @@
 import { mapglVendor, type MapGLKit } from './mapgl';
 import { MAP_AUTOFIT_JS } from '../../../src/utils/mapAutoFit';   // ★ beta92 ONE auto fit for every map (the ADS-B map's)
 import { DSC_DISTRESS, dscTuneFor as sharedTuneFor, dscCentreFor } from '../../../src/utils/dscChannels';
+import { mapRows } from './memBudget';   // ★ beta98-2 this browser's map ceiling, not a fixed 300 / 200
 export { DSC_DISTRESS, DSC_ROUTINE, DSC_ALL, dscBandOf, dscBandLabel, dscBandChannels, dscChannelOn, dscChannelsForDial,
          dscReachable, dscTuneOffer, dscKeyTitle, dscDialText, type DscBand, type DscChannel } from '../../../src/utils/dscChannels';
 
@@ -76,7 +77,7 @@ export class DscCalls {
     const i = this.list.findIndex((o) => o.id === c.id && o.rf === c.rf);
     if (i >= 0) this.list.splice(i, 1);
     this.list.unshift(c);
-    if (this.list.length > 300) this.list.length = 300;
+    if (this.list.length > mapRows()) this.list.length = mapRows();
   }
   clear(): void { this.list.length = 0; }
 }
@@ -138,7 +139,7 @@ export function dscMapHtml(kit: MapGLKit | null, VIBEMAP_JS: string, pins: DscPi
 <script src="${mapglVendor(kit.base, 'vibemapgl.js')}">${ES}
 <script src="${mapglVendor(kit.base, 'vibemapgl-compat.js')}">${ES}` : '';
   const clean = pins.filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon) && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180)
-    .slice(0, 200).map((p) => ({ lat: p.lat, lon: p.lon, label: String(p.label).slice(0, 400), colour: PIN_COLOUR[Math.max(0, Math.min(3, p.level))] }));
+    .slice(0, mapRows()).map((p) => ({ lat: p.lat, lon: p.lon, label: String(p.label).slice(0, 400), colour: PIN_COLOUR[Math.max(0, Math.min(3, p.level))] }));
   return `<!doctype html><meta charset="utf-8"><title>VibeSDR — DSC positions</title>
 ${glHead}
 <style>

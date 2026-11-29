@@ -20,8 +20,8 @@
 //   ★ Each row carries WHICH SOURCES heard it (a bit each) and when each last did.
 //
 // ── The file: <runtime dir>/aircraft-live.dat ─────────────────────────────────────────────────────────────────────────
-//   header (64 B) · HFDL ground stations heard (128 × 16 B) · records (kCap × 256 B, fixed) = 264 256 B, made at full size.
-//   ★★ BOUNDED BY CONSTRUCTION: kCap rows. Full: the row heard longest ago gives its slot up. A row unheard for kKeepSec
+//   header (64 B) · HFDL ground stations heard (128 × 16 B) · records (cap() × 256 B, fixed; cap() from the box's RAM, vibe_map_ceiling.h) — 264 256 B at the 1024 floor, made at full size.
+//   ★★ BOUNDED BY CONSTRUCTION: cap() rows. Full: the row heard longest ago gives its slot up. A row unheard for kKeepSec
 //      is free. Nothing grows.
 //   ★★ IN RAM, NOT ON THE SD CARD: the runtime directory (vibeserver/main.cpp handoffDir: /run/vibeserver, a tmpfs, on a
 //      Linux server). ADS-B rewrites its aircraft every couple of seconds — a Pi's card must never see that. Nothing in it
@@ -51,6 +51,7 @@
 
 #include "vibe_thread.h"
 #include "vibe_log_radio.h"
+#include "vibe_map_ceiling.h"
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -67,8 +68,14 @@ inline const char* srcName(int s) { static const char* n[kNSrc] = { "ADS-B", "AC
 static constexpr const char* kFile = "aircraft-live.dat";
 static constexpr uint32_t kMagic = 0x31525641;     // "AVR1"
 static constexpr uint32_t kVersion = 1;
-static constexpr uint32_t kCap = 1024;             ///< rows (≈ 260 KB) — an ADS-B site sees a few hundred, HFDL a few hundred more
+static constexpr uint32_t kCapFloor = 1024;        ///< the old fixed cap: never fewer rows than this, on any box
+static constexpr uint32_t kCapHardMax = 16384;     ///< ≈ 4 MB file — bounds the per-tick O(rows) work on a big box
 static constexpr uint32_t kRecSize = 256;
+/** ★★★ beta98-2 THE ROWS (Stuart 11-29: "on a strong day loads come in such as aircraft etc then they need to display"):
+ *  no longer a fixed 1024 — vibe_map_ceiling.h's share of THIS machine's RAM at ≈ 1 KB a row (the 256 B record, its read
+ *  copy and the Row it becomes): 2 048 on a 256 MB box, 4 096 at 512 MB, 8 192 at 1 GB, 16 384 from 2 GB. Every process of
+ *  one machine reads the same MemTotal, so they agree on the file's size (the header's cap; a mismatch re-makes it). */
+inline uint32_t cap() { return (uint32_t)vibe::mapceil::rows(1024, kCapFloor, kCapHardMax); }
 static constexpr uint32_t kHeader = 64;
 static constexpr uint32_t kGs = 128, kGsSize = 16;
 static constexpr int64_t kKeepSec = 3600;          ///< a row unheard for an hour is free (the datalink table's own keep)
@@ -162,11 +169,11 @@ struct GsRec { int64_t ms; double khz; };
 static_assert(sizeof(GsRec) == kGsSize, "a ground station is 16 bytes");
 /** ★ adsbLiveMs (beta88) sits in what was padding: a file made by an older build reads 0 there = "never", the same file
  *  layout, the same version — an older writer never touches those bytes. */
-struct Header { uint32_t magic = kMagic, version = kVersion, cap = kCap, recSize = kRecSize; int64_t adsbLiveMs = 0; uint32_t pad[10] = {}; };
+struct Header { uint32_t magic = kMagic, version = kVersion, cap = vibeavshare::cap(), recSize = kRecSize; int64_t adsbLiveMs = 0; uint32_t pad[10] = {}; };
 static constexpr uint64_t kAdsbLiveAt = 16;   ///< the byte offset of Header::adsbLiveMs
 static_assert(sizeof(Header) == kHeader, "the header is 64 bytes");
 static_assert(offsetof(Header, adsbLiveMs) == kAdsbLiveAt, "adsbLiveMs is at byte 16");
-static constexpr uint64_t kFileBytes = kHeader + (uint64_t)kGs * kGsSize + (uint64_t)kCap * kRecSize;
+inline uint64_t fileBytes() { return kHeader + (uint64_t)kGs * kGsSize + (uint64_t)cap() * kRecSize; }
 
 inline void putStr(char* dst, size_t n, const std::string& s) { std::memset(dst, 0, n); std::memcpy(dst, s.data(), std::min(n - 1, s.size())); }
 inline std::string getStr(const char* src, size_t n) { size_t k = 0; while (k < n && src[k]) ++k; return std::string(src, k); }
@@ -314,7 +321,7 @@ inline void absorb(Row& a, const Row& b) {
     }
 }
 
-/** ★★ THE MERGE over a whole table: `rows` (kCap, from the file), the updates of one writer; returns the indexes changed. */
+/** ★★ THE MERGE over a whole table: `rows` (cap(), from the file), the updates of one writer; returns the indexes changed. */
 inline std::vector<size_t> mergeInto(std::vector<Row>& rows, const std::vector<Update>& ups, int64_t nowMs) {
     std::vector<char> dirty(rows.size(), 0);
     // expiry: an hour unheard frees the slot
@@ -335,6 +342,7 @@ inline std::vector<size_t> mergeInto(std::vector<Row>& rows, const std::vector<U
         if (!w.flight.empty()) { auto it = byFlight.find(flightKey(w.flight)); if (it != byFlight.end() && it->second == i) byFlight.erase(it); }
     };
     for (size_t i = 0; i < rows.size(); ++i) index(i);
+    size_t freeCur = 0;   // ★ slots below it are known used (an absorbed row's freed slot moves it back)
     auto icaoOk = [&](const Row& w, uint32_t ic) { return !ic || !w.icao || w.icao == ic; };
     auto regOk = [&](const Row& w, const std::string& rk) { return rk.empty() || w.reg.empty() || regKey(w.reg) == rk; };
     for (const Update& u : ups) {
@@ -349,14 +357,14 @@ inline std::vector<size_t> mergeInto(std::vector<Row>& rows, const std::vector<U
         }
         long at = a >= 0 ? a : b >= 0 ? b : c;
         // ★ the update names two rows (its address one, its registration the other): they are one aircraft
-        if (a >= 0 && b >= 0 && a != b) { unindex((size_t)b); absorb(rows[(size_t)a], rows[(size_t)b]); rows[(size_t)b] = Row(); dirty[(size_t)b] = 1; }
+        if (a >= 0 && b >= 0 && a != b) { unindex((size_t)b); absorb(rows[(size_t)a], rows[(size_t)b]); rows[(size_t)b] = Row(); dirty[(size_t)b] = 1; freeCur = std::min(freeCur, (size_t)b); }
         if (at < 0) {
-            // a free slot, else the row heard longest ago
+            // a free slot, else the row heard longest ago. ★ beta98-2 the free slots are found by ONE forward cursor (the
+            // table can be 16 384 rows: a scan from 0 per new aircraft was O(rows²) on a busy start)
             long freeI = -1, oldest = -1;
-            for (size_t i = 0; i < rows.size(); ++i) {
-                if (!rows[i].used) { freeI = (long)i; break; }
-                if (oldest < 0 || rows[i].lastMs < rows[(size_t)oldest].lastMs) oldest = (long)i;
-            }
+            while (freeCur < rows.size() && rows[freeCur].used) ++freeCur;
+            if (freeCur < rows.size()) freeI = (long)freeCur;
+            else for (size_t i = 0; i < rows.size(); ++i) if (oldest < 0 || rows[i].lastMs < rows[(size_t)oldest].lastMs) oldest = (long)i;
             at = freeI >= 0 ? freeI : oldest;
             if (at < 0) continue;
             unindex((size_t)at);
@@ -393,10 +401,10 @@ public:
         if (!io.ok()) return 0;
         if (adsbLive) io.write(kAdsbLiveAt, &nowMs, sizeof nowMs);
         if (ups.empty() && gs.empty()) return 0;
-        std::vector<Row> rows(kCap);
-        std::vector<Rec> recs(kCap);
-        io.read(kHeader + kGs * kGsSize, recs.data(), (size_t)kCap * kRecSize, true);
-        for (uint32_t i = 0; i < kCap; ++i) rows[i] = fromRec(recs[i]);
+        std::vector<Row> rows(cap());
+        std::vector<Rec> recs(cap());
+        io.read(kHeader + kGs * kGsSize, recs.data(), (size_t)cap() * kRecSize, true);
+        for (uint32_t i = 0; i < cap(); ++i) rows[i] = fromRec(recs[i]);
         const std::vector<size_t> d = mergeInto(rows, ups, nowMs);
         for (size_t i : d) { const Rec r = toRec(rows[i]); io.write(kHeader + (uint64_t)kGs * kGsSize + (uint64_t)i * kRecSize, &r, sizeof r); }
         if (!gs.empty()) {
@@ -414,8 +422,8 @@ public:
         Io io(*this, true);
         if (!io.ok()) return out;
         if (adsbLiveMs) { int64_t v = 0; io.readRaw(kAdsbLiveAt, &v, sizeof v); *adsbLiveMs = v > 0 && v <= nowMs + 60000 ? v : 0; }
-        std::vector<Rec> recs(kCap);
-        io.read(kHeader + kGs * kGsSize, recs.data(), (size_t)kCap * kRecSize, true);
+        std::vector<Rec> recs(cap());
+        io.read(kHeader + kGs * kGsSize, recs.data(), (size_t)cap() * kRecSize, true);
         for (const Rec& r : recs) {
             if (r.used != 1) continue;
             Row w = fromRec(r);
@@ -448,7 +456,7 @@ private:
         Io(Table& tt, bool sh) : t(tt), shared(sh), lk(tt.m_) {
             if (t.dir_.empty()) {
                 mem = true;
-                if (t.mem_.size() != kFileBytes) { t.mem_.assign(kFileBytes, 0); Header h; std::memcpy(t.mem_.data(), &h, sizeof h); }
+                if (t.mem_.size() != fileBytes()) { t.mem_.assign(fileBytes(), 0); Header h; std::memcpy(t.mem_.data(), &h, sizeof h); }
                 return;
             }
             lk.unlock();   // ★ the file's own lock serialises writers across processes; the mutex only guards dir_ / mem_
@@ -458,10 +466,10 @@ private:
             ::flock(fd, LOCK_EX);   // ★ the check-and-make below needs it exclusive; a reader downgrades after
             struct stat st{};
             Header h{};
-            const bool good = ::fstat(fd, &st) == 0 && (uint64_t)st.st_size == kFileBytes && ::pread(fd, &h, sizeof h, 0) == (ssize_t)sizeof h
-                              && h.magic == kMagic && h.version == kVersion && h.cap == kCap && h.recSize == kRecSize;
+            const bool good = ::fstat(fd, &st) == 0 && (uint64_t)st.st_size == fileBytes() && ::pread(fd, &h, sizeof h, 0) == (ssize_t)sizeof h
+                              && h.magic == kMagic && h.version == kVersion && h.cap == cap() && h.recSize == kRecSize;
             if (!good) {
-                if (::ftruncate(fd, 0) != 0 || ::ftruncate(fd, (off_t)kFileBytes) != 0) { ::flock(fd, LOCK_UN); ::close(fd); fd = -1; return; }
+                if (::ftruncate(fd, 0) != 0 || ::ftruncate(fd, (off_t)fileBytes()) != 0) { ::flock(fd, LOCK_UN); ::close(fd); fd = -1; return; }
                 Header nh;
                 if (::pwrite(fd, &nh, sizeof nh, 0) != (ssize_t)sizeof nh) { ::flock(fd, LOCK_UN); ::close(fd); fd = -1; return; }
             }
@@ -479,7 +487,7 @@ private:
             // records are kRecSize apart on disk, sizeof(Rec) in memory
             std::vector<char> raw(bytes);
             readRaw(at, raw.data(), bytes);
-            for (uint32_t i = 0; i < kCap; ++i) std::memcpy(&recs[i], raw.data() + (size_t)i * kRecSize, sizeof(Rec));
+            for (uint32_t i = 0; i < cap(); ++i) std::memcpy(&recs[i], raw.data() + (size_t)i * kRecSize, sizeof(Rec));
         }
         void write(uint64_t at, const void* p, size_t n) {
             if (mem) { std::memcpy(t.mem_.data() + at, p, n); return; }
@@ -624,7 +632,7 @@ inline int64_t wallMs() { return std::chrono::duration_cast<std::chrono::millise
 
 /** ★★ THE SHARER: one thread per radio process. Every kFlushSec it asks each provider for what changed since its last
  *  flush (ADS-B's aircraft, the datalink table's rows — each under its own lock, briefly) and writes them, the decoders
- *  never waiting on the file. Bounded: a provider's batch is at most kCap updates. */
+ *  never waiting on the file. Bounded: a provider's batch is at most cap() updates. */
 class Sharer {
 public:
     using Provider = std::function<void(int64_t sinceMs, std::vector<Update>& out, std::vector<GsHeard>& gs)>;
@@ -689,7 +697,7 @@ private:
             std::vector<Update> u;
             // ★ a little overlap: an update stamped just before the last flush's clock read is not lost
             p.second(since[p.first] > 0 ? since[p.first] - 500 : 0, u, gs);
-            if (u.size() > kCap) u.resize(kCap);
+            if (u.size() > cap()) u.resize(cap());
             auto& ups = byAs[asOf[p.first]];
             ups.insert(ups.end(), std::make_move_iterator(u.begin()), std::make_move_iterator(u.end()));
         }

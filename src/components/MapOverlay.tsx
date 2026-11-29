@@ -37,6 +37,7 @@ import { useNdbBody, type NdbBodyInput } from './NdbLiveList';
 import AircraftDataCredit from './AircraftDataCredit';
 import { adsbGainRow, layerFamilies, fitGroupOf, fitGroups, fitMainOf, rateRows, type GainRow } from '../utils/mapChrome';
 import { amStatsClean, amStatsSections, amSortRows, pageRowsClean, pageRowsAsTrack, type AmStatsIn, type PageRow } from '../utils/amCards';
+import { clientMapRows, listMoreWords } from '../utils/mapCeiling';   // ★★ beta98-2 the map ceiling (this device's RAM); lists say N of M
 import { fitDefault } from '../utils/mapCards';
 import type { ModeIconName } from '../utils/modeIcons';
 import { NavCard, CardKey } from './NavCard';
@@ -102,7 +103,7 @@ import { FMT_SPOT_TIME_JS } from '../utils/spotTime';
 import { DIGI_FIT_JS, DIGI_FIT_MAX_ZOOM, DIGI_WINDOWS } from '../utils/digiMapShared';   // ★ beta92 the digi map's FIT key
 import { DIGI_STATS_JS, DIGI_WIDE_PX } from '../utils/digiMapStats';   // ★ beta92 the web's stats / legend / summary
 import { MESH_ROUTE_JS } from '../utils/meshRoute';   // ★★ beta96 a mesh node's route, drawn hop by hop (ISM and AMATEUR maps)
-import { AMATEUR_JS, AM_TAB_LABEL, AM_LAYER_COLOUR, amTabs, amTabNow, amCountsOf, amListRows, amEmptyWords, type AmAprsIn, type AmMeshPoint, type AmBeaconPoint, type AmLayer } from '../utils/amateurMap';
+import { AMATEUR_JS, AM_TAB_LABEL, AM_LAYER_COLOUR, AM_ROWS_MAX, amTabs, amTabNow, amCountsOf, amListRows, amEmptyWords, type AmAprsIn, type AmMeshPoint, type AmBeaconPoint, type AmLayer } from '../utils/amateurMap';
 import { FirstSeen, scopeList, scopeSessionOk, sessionWindow, OTHER_RADIOS_LABEL, OTHER_RADIOS_WORDS, SESSION_ID, SESSION_RANGE, type MapScope } from '../services/mapScope';   // ★★★ beta96 the maps' scope   // ★★★ beta96 stage 7 THE AMATEUR MAP
 import type { DigiTotals } from '../services/digiStations';   // ★ beta92 the window and panel keys (the pad reaches them)
 /* ★★★ beta92 ONE AUTO FIT FOR EVERY MAP (Stuart 11-23: "all maps to have an auto fit that gently glides the zoom in and out
@@ -1143,9 +1144,9 @@ ${LEGEND_READ_JS}
   setTimeout(fold,5000);document.addEventListener('touchstart',fold,{once:true,passive:true});document.addEventListener('mousedown',fold,{once:true});
   document.addEventListener('click',function(e){var t=e.target;if(!t||!t.closest)return;
     if(t.closest('.maplibregl-ctrl-attrib,.leaflet-control-attribution')&&!t.closest('a'))set(false);},true);})();
-var pageRowsSig='',pageRowsT=null,pageRowsFn=null;
+var pageRowsSig='',pageRowsT=null,pageRowsFn=null,pageRowsN=0;   // ★ beta98-2 pageRowsN: how many the list's rows were cut from
 function pageRowsTell(fn){pageRowsFn=fn;if(pageRowsT)return;pageRowsT=setTimeout(function(){pageRowsT=null;try{var rows=pageRowsFn?pageRowsFn():[];
-  var sig=JSON.stringify(rows);if(sig!==pageRowsSig){pageRowsSig=sig;if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage('{"t":"pageRows","rows":'+sig+'}');}}catch(e){}},700);}
+  var sig=JSON.stringify(rows);if(sig!==pageRowsSig){pageRowsSig=sig;if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage('{"t":"pageRows","n":'+(pageRowsN|0)+',"rows":'+sig+'}');}}catch(e){}},700);}
 var toast=document.getElementById('toast');
 
 
@@ -1551,7 +1552,7 @@ if(KIND==='hfdl'){
       var ac=Array.isArray(data)?data:[];
       cnt.textContent=ac.length;
       // ★★★ beta97 the LIST's rows (React Native): newest first
-      pageRowsTell(function(){return ac.filter(function(a){return a&&a.lat!=null&&a.lon!=null;}).sort(function(a,b){return (b.last_seen||0)-(a.last_seen||0);}).slice(0,200).map(function(a){
+      pageRowsTell(function(){var all=ac.filter(function(a){return a&&a.lat!=null&&a.lon!=null;});pageRowsN=all.length;return all.sort(function(a,b){return (b.last_seen||0)-(a.last_seen||0);}).slice(0,200).map(function(a){
         var d=distKm(Number(a.lat),Number(a.lon));return {key:String(a.key||a.flight||a.reg||''),name:String(a.flight||a.reg||a.key||'aircraft').slice(0,16),
           second:[a.reg&&a.reg!==a.flight?String(a.reg):'',a.type?String(a.type):'','HFDL'].filter(Boolean).join(' \u00b7 ').slice(0,60),t:(Number(a.last_seen)||0)*1000,km:d==null?null:d};});});
       /* ★ Decide whether gliding is honest at this many aircraft BEFORE moving any of them, so
@@ -2008,7 +2009,7 @@ if(KIND==='digi'||KIND==='cw'){
   }
   function updateCount(){cnt.textContent=Object.keys(markers).length;
     // ★★★ beta97 the LIST's rows (React Native): the spots the filters show, newest first
-    pageRowsTell(function(){return spots.filter(function(s){return passes(s)&&!!markers[key(s)];}).sort(function(a,b){return (b.t||0)-(a.t||0);}).slice(0,200).map(function(s){
+    pageRowsTell(function(){var all=spots.filter(function(s){return passes(s)&&!!markers[key(s)];});pageRowsN=all.length;return all.sort(function(a,b){return (b.t||0)-(a.t||0);}).slice(0,200).map(function(s){
       return {key:key(s),name:String(s.call||'').slice(0,16),second:[s.mode,spotBand(s),s.country,(typeof s.snr==='number'&&isFinite(s.snr))?(s.snr+' dB'):''].filter(Boolean).join(' \u00b7 ').slice(0,60),
         t:s.t||0,km:(s.distKm==null||!isFinite(s.distKm))?null:Math.round(s.distKm),mode:s.mode};});});}
   /* ★★ THE LETTER ON THE LEAFLET FALLBACK (2026-10-27, as the web client's drawMarkers): Leaflet's canvas circles carry
@@ -2081,7 +2082,7 @@ if(KIND==='digi'||KIND==='cw'){
     if(typeof dQueue==='function')dQueue();
   }
   window.__aprsPush=function(json,focus){try{var a=JSON.parse(json);if(!Array.isArray(a))return;
-    aprsPts=a.filter(function(x){return x&&isFinite(Number(x.lat))&&isFinite(Number(x.lon));}).slice(0,1000).map(function(x){
+    aprsPts=a.filter(function(x){return x&&isFinite(Number(x.lat))&&isFinite(Number(x.lon));}).slice(0,${clientMapRows()}).map(function(x){
       return {key:String(x.key||'').slice(0,40),call:String(x.call||'').slice(0,40),lat:Math.max(-90,Math.min(90,Number(x.lat))),lon:Math.max(-180,Math.min(180,Number(x.lon))),
         symName:String(x.symName||'').slice(0,40),comment:String(x.comment||'').slice(0,120),wx:String(x.wx||'').slice(0,120),km:x.km==null?null:Number(x.km),svg:x.svg,
         age:isFinite(Number(x.age))?Number(x.age):1e9,count:Math.max(0,Number(x.count)||0),
@@ -2175,7 +2176,7 @@ if(KIND==='digi'||KIND==='cw'){
     (Array.isArray(o.lines)?o.lines:[]).slice(0,16).forEach(function(l){var pts=(Array.isArray(l)?l:[]).filter(ok).slice(0,2000);if(pts.length>=2)L.polyline(pts,{color:c,weight:2,opacity:0.85}).addTo(ovGroup);});
     (Array.isArray(o.circles)?o.circles:[]).slice(0,16).forEach(function(k){if(k&&isFinite(Number(k.lat))&&isFinite(Number(k.lon))&&isFinite(Number(k.km)))
       L.circle([Number(k.lat),Number(k.lon)],{radius:Math.max(0,Math.min(20000,Number(k.km)))*1000,color:c,weight:1.5,fill:true,fillColor:c,fillOpacity:0.08}).addTo(ovGroup);});
-    (Array.isArray(o.points)?o.points:[]).slice(0,500).forEach(function(p){if(p&&isFinite(Number(p.lat))&&isFinite(Number(p.lon)))
+    (Array.isArray(o.points)?o.points:[]).slice(0,${clientMapRows()}).forEach(function(p){if(p&&isFinite(Number(p.lat))&&isFinite(Number(p.lon)))
       L.circleMarker([Number(p.lat),Number(p.lon)],{radius:6,color:RIM,weight:1.2,fillColor:c,fillOpacity:0.95}).addTo(ovGroup).bindPopup('<div style="font-size:13px;color:'+c+'">'+esc(String(p.label||'').slice(0,32))+'</div>');});
   }catch(e){console.error('digi overlay',e);}};
   if(window.__pendingOverlay!=null){window.__digiOverlay(window.__pendingOverlay);window.__pendingOverlay=null;}
@@ -2727,6 +2728,7 @@ export default function MapOverlay(
   useEffect(() => { if (!visible) setAmStats(null); }, [visible]);
   /** ★★★ beta97 the LIST of the maps off the track host (HFDL, spots, CW): the page's own rows (pageRowsTell) */
   const [pageRows, setPageRows] = useState<PageRow[]>([]);
+  const [pageRowsN, setPageRowsN] = useState(0);   // ★★ beta98-2 how many the page's list rows were cut from (the list says N of M)
   useEffect(() => { if (!visible) setPageRows([]); }, [visible, kind]);
   const [spotSort, setSpotSort] = useState<'latest' | 'nearest'>('latest');
   const [spotFilter, setSpotFilter] = useState<AmFilterValue>({ mode: 'ALL', band: 'ALL', radio: '' });
@@ -2861,6 +2863,7 @@ export default function MapOverlay(
     const tab = amTabNow(tabs, amPick, amateur.live, amateur.opened ?? '');
     return { tabs: tabs.map((t) => ({ id: t, label: `${amateur.live === t ? '● ' : ''}${AM_TAB_LABEL[t]}`, n: n[t] })), tab,
              rows: amListRows(tab, d, win, now, (m) => digiModeStyle(m).colour), empty: amEmptyWords(tab),
+             more: tab === 'mesh' ? '' : listMoreWords(Math.min(AM_ROWS_MAX, n[tab]), n[tab], AM_TAB_LABEL[tab].toLowerCase()),   // ★★ beta98-2 the list says N of M (mesh: b98-2-mesh-keep's)
              status: [amScope?.offered && !amScope.others ? 'Only this radio\u2019s own decodes' : '',
                       amSc.t0 ? `First heard since ${new Date(amSc.t0 * 1000).toISOString().slice(11, 16)} UTC (this session)` : `Heard in ${DIGI_WINDOWS.find((w) => w.id === win)?.words ?? 'this window'}`,
                       'background decoding and every listener'].filter(Boolean).join(' · ') };
@@ -3011,7 +3014,7 @@ export default function MapOverlay(
             if (m && (m as any).t === 'legend') { setLegendItems(legendClean((m as any).items)); return; }   // ★★★ beta97 the KEY fold's items
             if (m && (m as any).t === 'amStats') { setAmStats(amStatsClean(m)); return; }
             if (m && (m as any).t === 'cardsState' && (m as any).autoOk === false) { /* no camera key on this map */ }
-            if (m && (m as any).t === 'pageRows') { setPageRows(pageRowsClean((m as any).rows)); return; }   // ★★★ beta97 the LIST of the maps off the track host
+            if (m && (m as any).t === 'pageRows') { const pr = pageRowsClean((m as any).rows); setPageRows(pr); setPageRowsN(Math.max(pr.length, Math.min(1e7, Number((m as any).n) || 0))); return; }   // ★★★ beta97 the LIST of the maps off the track host
             if (m && (m as any).t === 'digiWindow') {
               const w = String((m as any).w ?? '');
               if (/^(1h|24h|7d|30d|all)$/.test(w)) onDigiWindow?.(w);
@@ -3201,6 +3204,7 @@ export default function MapOverlay(
                                                    value={spotFilter} onChange={(k, v) => { setSpotFilter((cur) => ({ ...cur, [k]: v })); pageCall('__digiSet', k, v); }} /> : undefined }}
               rate={spotsKind && perMin > 0 ? rateRows({ mine: { name: kind === 'cw' ? 'CW SPOTS' : 'SPOTS', perMin, words: 'Spots a minute' } }) : []}
               list={{ rows: amSortRows(pageRowsAsTrack(pageRows), spotSort), empty: kind === 'hfdl' ? 'Waiting for aircraft with a position\u2026' : 'Waiting for spots\u2026',
+                      more: listMoreWords(pageRows.length, pageRowsN, kind === 'hfdl' ? 'aircraft' : 'spots'),
                       sort: spotSort, onSort: (x) => setSpotSort(x === 'nearest' ? 'nearest' : 'latest'),
                       selected: null, onPick: (row) => pageCall('__pageFocus', row.key) }}
               scale={cardsMpp > 0 ? { mpp: cardsMpp, nm: kind === 'hfdl' } : null}
@@ -3230,7 +3234,7 @@ export default function MapOverlay(
                    extra: <AmFilters modes={spotsListModes(spotModes && spotModes.length ? spotModes : Object.keys(DIGI_MODE_STYLE))} radios={digiRadios ?? null}
                                      value={amFilter} onChange={(k, v) => { setAmFilter((cur) => ({ ...cur, [k]: v })); pageCall('__digiSet', k, v); }} /> }}
             rate={amRate}
-            list={{ rows: amSortRows(amList.rows as unknown as TrackRow[], amSort), empty: amList.empty, status: amList.status,
+            list={{ rows: amSortRows(amList.rows as unknown as TrackRow[], amSort), empty: amList.empty, status: amList.status, more: amList.more,
                     tabs: amList.tabs, tab: amList.tab, onTab: (id) => setAmPick(id as AmLayer), sort: amSort, onSort: (x) => setAmSort(x === 'nearest' ? 'nearest' : 'latest'),
                     selected: amSel, onPick: (row) => amFocus(row.key),
                     route: amSel && amateur?.mesh.some((x) => x.key === amSel && !!x.rt) ? { name: amateur.mesh.find((x) => x.key === amSel)?.name ?? '', on: amRouteKey === amSel, heard: amateur.mesh.find((x) => x.key === amSel)?.rt?.label === 'HEARD BY' } : null,

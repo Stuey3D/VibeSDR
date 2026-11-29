@@ -15,6 +15,7 @@
 import { esc, rangeBearing, compass8, ago, type LatLon, type TrackItem, type TrackRow } from './tracks';
 import { DSC_DISTRESS, dscTuneFor as sharedTuneFor, dscCentreFor, dscReachable, dscBandOf, dscBandChannels,
          type DscBand, type DscChannel } from '../utils/dscChannels';
+import { clientMapRows } from '../utils/mapCeiling';   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
 export { DSC_DISTRESS, DSC_ROUTINE, DSC_ALL, dscBandOf, dscBandLabel, dscBandChannels, dscChannelOn, dscChannelsForDial,
          dscTuneOffer, dscKeyTitle, dscDialText, type DscBand, type DscChannel } from '../utils/dscChannels';
 
@@ -132,7 +133,7 @@ export const DSC_PIN_COLOURS = ['#9fb3c8', '#E8C547', '#FF8A3D', '#FF4B4B'];
 /** One pin per transmission (id + frequency), newest first, only calls with a position. */
 export const dscKey = (c: DscCall) => `${c.id}:${c.rf}`;
 export function dscItems(calls: readonly DscCall[]): TrackItem[] {
-  return calls.filter((c) => c.lat !== null && c.lon !== null).slice(0, 200).map((c) => {
+  return calls.filter((c) => c.lat !== null && c.lon !== null).slice(0, clientMapRows()).map((c) => {
     const col = DSC_PIN_COLOURS[Math.max(0, Math.min(3, c.level))];
     return {
       key: dscKey(c), lat: c.lat as number, lon: c.lon as number,
@@ -144,7 +145,7 @@ export function dscItems(calls: readonly DscCall[]): TrackItem[] {
 }
 /** The live list's rows: the calls with a position, newest first — level, who, the line, range and bearing from here. */
 export function dscListRows(calls: readonly DscCall[], rx: LatLon | null, now: number): TrackRow[] {
-  return calls.filter((c) => c.lat !== null && c.lon !== null).slice(0, 200).map((c) => {
+  return calls.filter((c) => c.lat !== null && c.lon !== null).slice(0, clientMapRows()).map((c) => {
     const rb = rx ? rangeBearing(rx, c.lat as number, c.lon as number) : null;
     return {
       key: dscKey(c), colour: DSC_PIN_COLOURS[Math.max(0, Math.min(3, c.level))], flag: '',

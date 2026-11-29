@@ -19,6 +19,7 @@ import { answers, rebase, contributors, answerFor, radioAnswer, PI500_RADIOS } f
 import { chromeLayoutExpr, setInsetsExpr, MAP_SIZES } from '../../scripts/lib/map-chrome-layout.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const CM_AVI = new Set(['adsb', 'acars', 'vdl2', 'hfdl', 'ndb', 'vor']);   // ★★ 11-28 the aviation group: distances in NM
 const PUB = path.join(here, '..', 'public');
 const SHOTS = process.argv[2] || '';
 const EDGE = process.env.EDGE || '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
@@ -154,7 +155,26 @@ try {
   await mockRoutes();
   ok(JSON.stringify(c.groups) === JSON.stringify(['aviation', 'maritime', 'misc']), 'AVIATION, MARITIME and MISC all on by default');
   ok(await js(`['aviation', 'maritime', 'misc'].map(g => document.querySelector('.trkCard2 [data-tgl="g:' + g + '"]')?.getAttribute('aria-pressed')).join()`) === 'true,true,true', 'three independent group toggles (in LAYERS)');
-  ok(JSON.stringify(c.modes) === JSON.stringify(['adsb', 'hfdl', 'ndb', 'ais', 'dsc', 'navtex', 'sondes', 'aprs', 'mesh']), `a chip only for what is shared (${c.modes})`);
+  ok(JSON.stringify(c.modes) === JSON.stringify(['adsb', 'hfdl', 'ndb', 'ais', 'dsc', 'navtex', 'sondes', 'aprs', 'mesh', 'meshtastic']), `a chip only for what is shared (${c.modes})`);
+  // ★★ 11-28 (Stuart: "the MeshCore layer is shown with a plain GREEN DOT") — its chip and its card row wear the map's own MeshCore marker
+  const mg = await js(`(() => { const mk = KIT.ismMapIcon({ kind: 'meshcore', ntype: 'repeater', seen: 0 }).html;
+    const les = [...document.querySelectorAll('.mDock[data-dock="layers"] .lsum .le')];
+    const le = les.find((e) => /MeshCore/.test(e.title || ''));
+    const row = document.querySelector('.trkCard2 [data-tgl="mesh"]');
+    const inner = (h) => { const d = document.createElement('div'); d.innerHTML = h; const g = d.querySelector('svg'); return g ? g.innerHTML : ''; };   // the DOM's own serialisation, both sides
+    return { chip: !!le && inner(le.querySelector('.lg').innerHTML) === inner(mk) && /#ff9f43/.test(le.innerHTML) && !le.querySelector('circle[r="6"]'),
+             row: !!row && !!row.querySelector('.lgm svg') && inner(row.querySelector('.lgm').innerHTML) === inner(mk) && !row.querySelector('.dot'),
+             air: !!document.querySelector('.trkCard2 [data-tgl="adsb"] .dot') }; })()`);
+  ok(mg.chip, '★★ MESHCORE in the LAYERS chip: the map’s own MeshCore marker (orange box + mast, the kit’s ismMapIcon), not a dot');
+  ok(mg.row && mg.air, '★★ …and its LAYERS card row wears that marker in the dot’s place (the aircraft rows keep their dots)');
+  // ★★ beta98 MESHTASTIC: its own LAYERS row, wearing the green Meshtastic marker; its nodes drawn as their own dense layer
+  const mtg = await js(`(() => { const mk = KIT.ismMapIcon({ kind: 'meshtastic', ntype: 'repeater', seen: 0 }).html;
+    const inner = (h) => { const d = document.createElement('div'); d.innerHTML = h; const g = d.querySelector('svg'); return g ? g.innerHTML : ''; };
+    const row = document.querySelector('.trkCard2 [data-tgl="meshtastic"]');
+    return { row: !!row && /MESHTASTIC/.test(row.textContent) && !!row.querySelector('.lgm svg') && inner(row.querySelector('.lgm').innerHTML) === inner(mk) && /#67ea94/.test(row.innerHTML) && !row.querySelector('.dot'),
+             layers: !!gl.getSource('cm-d-meshtastic') && !!gl.getLayer('cm-dp-meshtastic') && !!gl.getLayer('cm-cl-meshtastic') }; })()`);
+  ok(mtg.row, '★★ MESHTASTIC has its own LAYERS row, wearing the green Meshtastic marker');
+  ok(mtg.layers && c.byKind.meshtastic === 3, `…its three nodes drawn, on a dense layer (and clusters) of their own, never MeshCore's (${c.byKind.meshtastic})`);
   ok(await js(`CM.MODES.filter(m => window.__cm.modes.includes(m.id)).every(m => /shared for the last/.test(document.querySelector('.trkCard2 [data-tgl="' + m.id + '"]')?.title || ''))`), 'each LAYERS chip’s tooltip says its window');
   ok(c.heardBy['a:4CA000'] === 2 && Object.entries(c.heardBy).some(([k, n]) => k.startsWith('nw:') && n === 2) && c.heardBy['p:G4ABC-9'] === 2, '★ merged: BAW696, a NAVTEX warning and an APRS station each "heard by 2"');
   ok(['aircraft', 'ship', 'dsc', 'navst', 'navwarn', 'navmet', 'navmsg', 'ndb', 'sonde', 'aprs', 'mesh'].every((k) => c.byKind[k] > 0), `every kind drawn at once: ${JSON.stringify(c.byKind)}`);
@@ -167,7 +187,7 @@ try {
   ok(await js(`[...ITEMS].some(i => i.kind === 'aircraft' && i.heard.some(h => h.sid === 'pi500')) && [...ITEMS].some(i => i.kind === 'dsc' && i.heard.some(h => h.sid === 'pi500'))`) && c.up === 3, `★★ its aircraft (from the V4s, not the front door's DSC radio) are on the map, the server counted ONCE (${c.up} of 3 sharing)`);
   ok(await js(`(() => { const p = [...ITEMS].filter(i => i.heard.some(h => h.sid === 'pi500')); const keys = p.map(i => i.key); return keys.length === new Set(keys).size && p.every(i => i.heard.filter(h => h.sid === 'pi500').length === 1); })()`),
      '★ the two identical V4 answers merged: one item per key, the Pi 500 once in each "heard by"');
-  ok(asked.xcover[0].split(',').sort().join() === 'adsb,ais,aprs,hfdl', `…for the layers it shares and that are on (${asked.xcover[0]})`);
+  ok(asked.xcover[0].split(',').sort().join() === 'adsb,ais,aprs,hfdl,meshtastic', `…for the layers it shares and that are on (${asked.xcover[0]})`);
   // ★★ beta96 EACH AIRCRAFT ITS OWN GLYPH (Stuart 11-26: "the correct icon for the aircraft type like the ADS-B map"): the
   //    ADS-B map's classes (KIT = adsblayer.js iconClassOf + its shapes), from a beta96 row's aircraft data (field 11) or, from
   //    an older server (the XCover's rows: no field 11), the type alone; the merge never blanks what another server knew
@@ -196,6 +216,16 @@ try {
   ok(seaHits === 1, `the sea-areas file fetched ONCE, from beside the page (${seaHits})`);
   const order = await js(`gl.getStyle().layers.map(l => l.id)`);
   ok(order.indexOf('cm-sea-name-s') < order.indexOf('cm-area') && order.indexOf('cm-sea-line-s') < order.indexOf('cm-dp-mesh') && order.indexOf('cm-sea-red') < order.indexOf('cm-rx'), 'its layers sit UNDER the warnings, the markers and the receivers');
+  // ★ beta98 place-name hierarchy: city names above every-icon item layers (cm-dpa: their LABELS give way), below the
+  //   collision-thinned ones (cm-dp: a name never removes an icon), below the clusters / points / receivers
+  {
+    const nm = order.filter((id) => /^places-[a-d](-top)?$/.test(id)).map((id) => order.indexOf(id));
+    const dpa = order.filter((id) => id.startsWith('cm-dpa-')).map((id) => order.indexOf(id));
+    const dp = order.filter((id) => id.startsWith('cm-dp-')).map((id) => order.indexOf(id));
+    const cl = order.filter((id) => id.startsWith('cm-cl-')).map((id) => order.indexOf(id));
+    ok(nm.length >= 2 && dpa.length && Math.min(...nm) > Math.max(...dpa) && Math.max(...nm) < Math.min(...dp) && Math.max(...dp) < Math.min(...cl, order.indexOf('cm-pts')),
+       `place names above cm-dpa-* (item labels give way from zoom 9), below cm-dp-* and the clusters (${nm.length} name layers)`);
+  }
   await hold(); await js(`gl.jumpTo({ center: [-4, 55.5], zoom: 4.6 }); true`); await sleep(2500);
   const seaIds = await js(`[...new Set(gl.queryRenderedFeatures({ layers: ['cm-sea-line-s', 'cm-sea-line-c', 'cm-sea-red', 'cm-sea-amber'] }).map(f => f.properties.id))]`);
   ok(['dogger', 'fisher', 'shannon', 'rockall', 'malin', 'irishsea', 'gbight'].every((x) => seaIds.includes(x)), `around the UK, Ireland and the North Sea: ${seaIds.length} areas outlined (${seaIds.slice(0, 12).join(', ')}…)`);
@@ -297,7 +327,20 @@ try {
     await until(`window.__cmTrail && window.__cmTrail.src === 'server'`, 6000);
     ok(trailHits.length <= 4 && (await js('window.__cmTrail')).src === 'server', `…its trail back at once, not asked again within ${30} s (${trailHits.length} requests in all)`);
     await js(`gl.jumpTo({ center: [-1.6, 51.7], zoom: 7.6 }); true`);
-    await js(`document.querySelector('.maplibregl-popup-close-button').click(); true`); await sleep(300);
+    /* ★★★ b98 (Stuart 11-28, a card's × that did not close it): the card's × is on a frame that does not scroll (MapLibre puts
+     *  it INSIDE .maplibregl-popup-content, which scrolled and carried it away on a long card) — squeezed so the body scrolls,
+     *  scrolled to its end, the × stays put, is under its own centre, and a REAL mouse press on it closes the card */
+    const xs = async () => JSON.parse(await js(`JSON.stringify((() => { const x = document.querySelector('.maplibregl-popup-close-button'); if (!x) return null; const b = x.getBoundingClientRect(), cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2;
+      const h = document.elementFromPoint(cx, cy), c = document.querySelector('.maplibregl-popup-content'), sc = c && [c, ...c.querySelectorAll('*')].find((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY));
+      return { x: cx, y: cy, hit: !!h && (h === x || x.contains(h)), scrolls: !!sc, inside: !!sc && sc.contains(x) }; })())`));
+    await js(`(() => { const c = document.querySelector('.maplibregl-popup-content'); c.style.maxHeight = '90px'; return 1; })()`); await sleep(150);
+    const x0 = await xs();
+    await js(`(() => { const s = document.querySelector('.maplibregl-popup-content .cmSc') || document.querySelector('.maplibregl-popup-content'); s.scrollTop = s.scrollHeight; return 1; })()`); await sleep(150);
+    const x1 = await xs();
+    ok(x1 && x1.scrolls && !x1.inside && x1.hit && Math.abs(x1.y - x0.y) < 1, `★ b98 a long card scrolls under its ×: the × stays put and takes the press (${JSON.stringify([x0, x1])})`);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', { type, x: x1.x, y: x1.y, button: 'left', clickCount: 1 });
+    await sleep(300);
+    ok(await js(`!document.querySelector('.maplibregl-popup')`), '★ b98 …a real mouse press on the × closes it');
     ok(await js(`window.__cmTrail === null && gl.getSource('cm-trail').serialize().data.features.length === 0`), '★ the card closed: the track CLEARED');
 
     // ★ BAW697: adsbdb says "unknown callsign" — said plainly; asked once however many times the card opens
@@ -341,14 +384,38 @@ try {
   const PILLS = `Object.fromEntries(CM.MODES.map(m => [m.id, document.querySelector('.trkCard2 [data-tgl="' + m.id + '"] .n')?.textContent]).filter(([, v]) => v !== undefined))`;
   const pills = await js(PILLS);
   c = await cm();
-  ok(Object.values(pills).every((v) => /^\d+$/.test(v)) && Number(pills.ais) === c.byKind.ship && Number(pills.dsc) === c.byKind.dsc && Number(pills.ndb) === c.byKind.ndb && Number(pills.sondes) === c.byKind.sonde
+  const P = (v) => parseInt(v, 10);   // ★★ beta98 "3 of 5" where a receiver held more than it sent
+  ok(Object.values(pills).every((v) => /^\d+( of \d+)?$/.test(v)) && P(pills.ais) === c.byKind.ship && P(pills.meshtastic) === c.byKind.meshtastic && Number(pills.dsc) === c.byKind.dsc && Number(pills.ndb) === c.byKind.ndb && Number(pills.sondes) === c.byKind.sonde
      && Number(pills.aprs) === c.byKind.aprs && Number(pills.mesh) === c.byKind.mesh && Number(pills.navtex) === (c.byKind.navst || 0) + (c.byKind.navwarn || 0) + (c.byKind.navmet || 0),
      `a total in every pill, the status line's numbers (${JSON.stringify(pills)})`);
+  // ★★ beta98 HONEST TOTALS: the XCover sent 3 of its 5 Meshtastic nodes and 2 of its 4 ships ("tot") — said, never cut silently
+  ok(pills.meshtastic === '3 of 5' && pills.ais === '2 of 4' && pills.mesh === String(c.byKind.mesh), `"3 of 5" Meshtastic, "2 of 4" AIS; MeshCore (not trimmed) a plain count (${pills.meshtastic}, ${pills.ais}, ${pills.mesh})`);
+  ok(await js(`/of 5 heard: a receiver held more/.test(document.querySelector('.trkCard2 [data-tgl="meshtastic"] .n').title) && /hold 2 more than they share/.test(document.querySelector('.trkCard2 [data-tgl="meshtastic"]').title)`),
+     '…its tooltip says why (the count\'s title and the row\'s)');
+  // ★★ beta98 a receiver that LEFT a section OUT of its answer (over its cap, "dropped"): the row says so, with its reason
+  const dropRow = await js(`(() => { const one = DATA.get('xcover').radios.get(''); one.dropped = Object.assign({}, one.dropped, { mt: true }); render();
+    const r = document.querySelector('.trkCard2 [data-tgl="meshtastic"]'), n = r.querySelector('.n');
+    const res = { n: n.textContent, title: n.title, row: r.title, mesh: document.querySelector('.trkCard2 [data-tgl="mesh"] .n').textContent };
+    delete one.dropped.mt; render(); res.after = document.querySelector('.trkCard2 [data-tgl="meshtastic"] .n').textContent; return JSON.stringify(res); })()`);
+  const dj = JSON.parse(dropRow);
+  ok(/not sent: too large this time/.test(dj.n) && /not sent by one receiver this time: its answer was too large/.test(dj.title) && !/not sent/.test(dj.mesh),
+     `a dropped section's row: "${dj.n}" + its reason in the tooltip; other rows untouched`);
+  ok(!/not sent/.test(dj.after), `…gone again once the receiver sends it (${dj.after})`);
   const stl = await js(`document.querySelector('.trkCard2[data-card="list"] .facts').textContent`);
-  ok(/\b4 aircraft \(all sources combined\)/.test(stl) && new RegExp(`\\b${Number(pills.ais) + Number(pills.dsc)} ships \\(AIS \\+ DSC combined\\)`).test(stl) && !/\d DSC\b/.test(stl),
+  ok(/\b4 aircraft \(all sources combined\)/.test(stl) && new RegExp(`\\b${P(pills.ais) + P(pills.dsc)} ships \\(AIS \\+ DSC combined\\)`).test(stl) && !/\d DSC\b/.test(stl),
      `the LIST's facts give COMBINED totals, the chips their breakdown (${stl.slice(0, 120)}…)`);
   ok(await js(`(() => { const s = MC.view.root.querySelector('.trkCard2[data-card="stats"] .stBody').textContent; return /RECEIVERS/.test(s) && /3\\/3/.test(s) && /AIRCRAFT \\(ALL SOURCES COMBINED\\)/.test(s); })()`), 'STATS: NOW — the receivers sharing and the combined totals');
   ok(await js(`[...document.querySelectorAll('.trkCard2[data-card="stats"] .stTab')].map(b => b.textContent).join() .includes('ADS-B')`), '…and a tab per mode on the map (NEWEST, FURTHEST from the receiver that heard it)');
+  // ★★ 11-28 STATS FURTHEST: aviation in NAUTICAL MILES, each mode from its own fixes (an aircraft's ADS-B furthest is an ADS-B fix)
+  const st = await js(`(() => { const o = MC.stats; let got = null; MC.stats = (s, f) => { got = s; return o(s, f); };
+    try { drawStats(Math.floor(Date.now() / 1000)); } finally { MC.stats = o; }
+    return got.filter((x) => x.mode !== 'NOW').map((x) => { const r = x.rows.find((y) => y.label === 'FURTHEST'); const it = r && ITEM_BY_KEY.get(r.key);
+      const id = CM.MODES.find((m) => m.label === x.mode)?.id;
+      return { mode: x.mode, id, v: r ? r.value : '', own: !r || it.kind !== 'aircraft' || !!(it.fix && it.fix[id] && it.fix[id].some((f) => f.lat === r.lat && f.lon === r.lon)) }; }); })()`);
+  const avi = st.filter((x) => CM_AVI.has(x.id) && x.v);
+  ok(avi.length >= 1 && avi.every((x) => /^\d[\d,]* NM$/.test(x.v)) && st.filter((x) => !CM_AVI.has(x.id) && x.v).every((x) => / km$/.test(x.v)),
+     `★★ STATS FURTHEST: aviation in NM, the rest in km (${st.map((x) => x.mode + ' ' + x.v).join(' · ')})`);
+  ok(st.every((x) => x.own), '★★ …each aircraft mode’s FURTHEST is at one of ITS OWN fixes of that aircraft');
   ok(['adsb', 'acars', 'vdl2', 'hfdl'].reduce((a, m) => a + Number(pills[m] || 0), 0) === c.byKind.aircraft, `…the aviation pills add up to the aircraft on the map (${c.byKind.aircraft}) — each counted once`);
   const navp = await js(`Object.fromEntries([...document.querySelectorAll('.trkCard2 [data-navl]')].map(b => [b.dataset.navl, Number(b.querySelector('.n')?.textContent)]))`);
   ok(navp.stations === c.byKind.navst && navp.warnings === c.byKind.navwarn && navp.weather === c.byKind.navmet && navp.messages === c.byKind.navmsg, `…and in NAVTEX's own (${JSON.stringify(navp)})`);
@@ -434,7 +501,7 @@ try {
   await js(`document.querySelector('.trkCard2[data-card="servers"] [data-only=xcover]').click(); true`);
   ok(await until(`window.__cm.server === 'xcover'`), 'ONLY THIS: the XCover');
   c = await cm();
-  ok(Object.keys(c.byKind).every((k) => ['aircraft', 'ship', 'aprs'].includes(k)), `…what it heard only (${JSON.stringify(c.byKind)})`);
+  ok(Object.keys(c.byKind).every((k) => ['aircraft', 'ship', 'aprs', 'meshtastic'].includes(k)), `…what it heard only (${JSON.stringify(c.byKind)})`);
   ok(await js(`!!document.getElementById('onlyChip')`), '…said in MAP CONTROLS (ONLY XCover ✕)');
   await js(`document.getElementById('onlyChip').click(); true`); await card('servers', false);
   ok(await until(`window.__cm.server === ''`), '…and undone there');
@@ -557,7 +624,7 @@ try {
     ok([8, 7, 6, 5].every((z) => (at(z).inK.mesh || 0) + (at(z).clK.mesh || 0) >= 8 && (at(z).inK.aircraft || 0) + (at(z).clK.aircraft || 0) >= 8), 'mesh AND aircraft stay drawn at every zoom (icons or their own clusters)');
     ok(at(5).ind + at(5).cl >= 40 && at(5).ind + at(5).cl >= Math.round(at(6).ind * 0.6), `zoom 5 (SE England and beyond): ${at(5).ind} icons + ${at(5).cl} kind-glyph clusters — not a few blank discs`);
     ok([8, 7, 6].every((z) => at(z).cl === 0) && at(5).cl > 0, 'clusters only at zoom 5 and below (clusterMaxZoom 5)');
-    ok(rows.every((r) => r.glyphs.every((g) => /^cm-cl-(mesh|aircraft|ship|aprs)$/.test(g.k) && g.img && g.src === 'cm-d-' + g.k.slice(6))), 'every cluster is drawn as its kind\'s GLYPH from its own layer\'s source — mesh with mesh, aircraft with aircraft');
+    ok(rows.every((r) => r.glyphs.every((g) => /^cm-cl-(mesh|meshtastic|aircraft|ship|aprs)$/.test(g.k) && g.img && g.src === 'cm-d-' + g.k.slice(6))), 'every cluster is drawn as its kind\'s GLYPH from its own layer\'s source — mesh with mesh, aircraft with aircraft');
     ok(await js(`clusterLayers().every((l) => gl.getLayer(l.replace('cm-cl-', 'cm-cln-')) && gl.getLayer(l.replace('cm-cl-', 'cm-clb-')))`), '…each with its count badge');
     ok(await js(`(() => { const e = gl.getLayoutProperty('cm-cl-mesh', 'icon-image'); return Array.isArray(e) && e[0] === 'case'; })()`), '…the commonest sub-kind draws it (the repeater square for a repeater cluster)');
     ok(await js(`DENSE_KINDS.every((k) => { const c = gl.getSource('cm-d-' + k).serialize(); return c.cluster === true && c.clusterMaxZoom === 5 && c.clusterRadius === 22; })`), 'per layer, the earlier rule: clusterMaxZoom 5, radius 22');
@@ -567,6 +634,89 @@ try {
     ok(JSON.stringify(rows[0].labelOp) === JSON.stringify(['interpolate', ['linear'], ['zoom'], 7, 0, 8, 1]) && lab85 && await js(`JSON.stringify(gl.getLayoutProperty('cm-dp-mesh', 'text-field')).includes('"step"')`) && await js(`gl.getLayoutProperty('cm-dp-mesh', 'text-optional') === true`),
        'labels fade out first (7 → 8) and are optional — a label never hides an icon');
     await js(`DATA.delete('syn'); render(); true`);
+  }
+  console.log('── ★★ 11-28 the KEYBOARD / PAD drive the map (gamepad.ts, as the radio maps) and HELP is this map\'s own ──');
+  {
+    await call('Emulation.clearDeviceMetricsOverride');
+    await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await call('Page.navigate', { url: PAGE });
+    await until(`window.__cm && window.__cm.up === 3`, 20000); await sleep(1500);
+    await card('list', false); await sleep(500);
+    const KEYS = { ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, '+': 187, '-': 189 };
+    const key = async (k) => {
+      const base = { key: k, code: k.startsWith('Arrow') ? k : k === '+' ? 'Equal' : k === '-' ? 'Minus' : k, windowsVirtualKeyCode: KEYS[k], nativeVirtualKeyCode: KEYS[k] };
+      await call('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, base));
+      if (k.length === 1) await call('Input.dispatchKeyEvent', Object.assign({ type: 'char', text: k }, base));
+      await call('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base));
+      await sleep(140);
+    };
+    const hl = `(() => { const e = document.querySelector('.gpFocus'); if (!e) return ''; return e.dataset.cbtn ? 'chip:' + e.dataset.cbtn : e.dataset.tgl ? 'tgl:' + e.dataset.tgl : e.matches('.trkCard2[data-card="list"]') ? 'list-box' : e.closest('.trkRow') ? 'row' : e.className.split(' ')[0] || e.tagName; })()`;
+    const centre0 = await js(`gl.getCenter().toArray().join()`), zoom0 = await js(`gl.getZoom()`);
+    // the walk: every chip is a stop, and the arrows never pan the map
+    const seen = new Set();
+    for (const k of ['ArrowRight', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowUp', 'ArrowUp']) { await key(k); seen.add(await js(hl)); }
+    const chips = await js(`[...document.querySelectorAll('[data-cbtn]')].filter((b) => b.getClientRects().length && !b.closest('[hidden]')).map((b) => 'chip:' + b.dataset.cbtn)`);
+    ok(chips.length >= 5 && chips.every((c) => seen.has(c)), `★★ arrows walk the highlight to every chip (${chips.filter((c) => !seen.has(c)).join(' ') || 'all ' + chips.length}; walked ${[...seen].join(' ')})`);
+    ok(await js(`gl.getCenter().toArray().join()`) === centre0 && await js(`gl.getZoom()`) === zoom0 && await js(`!gl.keyboard.isEnabled()`), '★★ …and never pan or zoom the map (MapLibre’s own keyboard handler is off)');
+    // LAYERS: onto its chip, Enter opens it, Enter on a row toggles it, Esc shuts it with the highlight back on the chip
+    const goto = async (want, max = 24) => { for (let i = 0; i < max && (await js(hl)) !== want; i++) { const order = ['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft']; await key(order[Math.floor(i / 6) % 4]); } return (await js(hl)) === want; };
+    ok(await goto('chip:layers'), 'the highlight reaches the LAYERS chip');
+    await key('Enter'); await sleep(400);
+    ok(await js(`MC.view.isCardOpen('layers')`), '★★ Enter on LAYERS opens its card');
+    await key('ArrowDown');
+    let h = await js(hl);
+    for (let i = 0; i < 6 && !/^tgl:(adsb|ais|mesh|ndb|aprs)$/.test(h); i++) { await key('ArrowDown'); h = await js(hl); }
+    const was = await js(`document.querySelector('.gpFocus')?.getAttribute('aria-pressed')`);
+    await key('Enter');
+    const now = await js(`document.querySelector('.trkCard2 [data-tgl="${h.slice(4)}"]')?.getAttribute('aria-pressed')`);
+    ok(/^tgl:/.test(h) && was !== now, `★★ …the arrows move into its rows and Enter toggles one (${h}: ${was} → ${now})`);
+    await key('Enter'); await sleep(200);
+    await key('Escape'); await sleep(400);
+    ok(!(await js(`MC.view.isCardOpen('layers')`)) && (await js(hl)) === 'chip:layers', `★★ Esc shuts LAYERS, the highlight back on its chip (${await js(hl)})`);
+    // − + zoom the map (the help's keys)
+    const z1 = await js(`gl.getZoom()`); await key('+'); await sleep(700);
+    const z2 = await js(`gl.getZoom()`); await key('-'); await sleep(700);
+    ok(z2 > z1 && (await js(`gl.getZoom()`)) < z2, `− + zoom the map (${z1.toFixed(2)} → ${z2.toFixed(2)} → ${(await js('gl.getZoom()')).toFixed(2)})`);
+    // the LIST: Enter on its chip opens it, Enter goes into the rows, Enter on a row opens that item's card, Esc shuts the card back onto the row
+    ok(await goto('chip:list'), 'the highlight reaches the LIST chip');
+    await key('Enter'); await sleep(600);
+    // ★ the AIRCRAFT tab (as test-web-map-pad picks its tab): rows with a place on the map (MESSAGES' rows open in place)
+    await js(`(() => { const t = document.querySelector('.trkList .hd .tab[data-tab="air"]'); if (t && t.getAttribute('aria-selected') !== 'true') t.click(); return 1; })()`); await sleep(700);
+    let at = await js(hl);
+    // ★ the radio maps' test-web-map-pad walk: a seeded random walk until the LIST stop is lit (it is ONE stop: no row on the way)
+    let seed = 7, rows = 0, n = 0;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    for (; n < 160 && at !== 'list-box'; n++) { await key(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'][Math.floor(rnd() * 4)]); at = await js(hl); if (at === 'row') rows++; }
+    ok(at === 'list-box' && !rows, `the walk reaches the LIST as ONE stop, never a row on the way (${n} presses, ${rows} rows)`);
+    if (at === 'list-box') { await key('Enter'); at = await js(hl); }
+    ok(at === 'row', `★★ …into the LIST's rows (${at})`);
+    const rowKey = await js(`document.querySelector('.gpFocus')?.closest('[data-key]')?.dataset.key || ''`);
+    await key('Enter'); await sleep(1600);
+    ok(await js(`!!(popup && popup.isOpen())`), `★★ Enter on a row opens its item's card (${rowKey})`);
+    ok(await js(`!!document.querySelector('.maplibregl-popup .gpFocus')`), '★★ …and the highlight moves INTO the card (its first control), as on the radio maps');
+    await key('Escape'); await sleep(500);
+    ok(await js(`!(popup && popup.isOpen())`) && (await js(hl)) === 'row' && await js(`MC.view.isCardOpen('list')`), `★★ Esc shuts the item's card first — the highlight back on its row, the LIST still open (${await js(hl)})`);
+    await key('Escape');
+    const left = await js(hl);
+    // ★ the radio maps' rule (test-web-map-pad): the item chosen from the LIST goes first — BACK clears it, then shuts the card
+    let esc = 0; for (; esc < 3 && await js(`MC.view.isCardOpen('list')`); esc++) await key('Escape');
+    ok(left === 'list-box' && !(await js(`MC.view.isCardOpen('list')`)) && esc <= 2, `…Esc again leaves the rows (${left}), then clears the chosen item and shuts the LIST (${esc} more)`);
+    // HELP: this map's own — a line per chip PRESENT (by its caption), none of the radio map's
+    await card('help'); await sleep(500);
+    const hp = await js(`(() => { const b = document.querySelector('.trkCard2[data-card="help"]'); const rows = [...b.querySelectorAll('.helpBody .hRowH')].map((r) => r.dataset.help);
+      const caps = Object.fromEntries([...document.querySelectorAll('[data-cbtn]')].map((x) => [x.dataset.cbtn, (x.querySelector('.cap')?.textContent || '').trim()]));
+      const named = [...b.querySelectorAll('.helpBody .hRowH b')].map((x) => x.textContent.trim());
+      const shown = [...document.querySelectorAll('.mDock[data-dock]')].filter((d) => !d.hidden && d.getClientRects().length).map((d) => d.dataset.dock).filter((d) => d !== 'scale');
+      return { rows, named, shown, caps, text: b.textContent }; })()`);
+    const chipRows = hp.rows.filter((r) => r !== 'x');
+    ok(hp.rows[0] === 'x' && /directory/.test(hp.text), '★★ HELP: the ✕ = back to the directory');
+    ok(chipRows.every((r) => hp.shown.includes(r)) && hp.shown.every((d) => chipRows.includes(d)), `★★ HELP names every chip the map HAS and no other (help ${chipRows.join(' ')} · chips ${hp.shown.join(' ')})`);
+    ok(chipRows.every((r, i) => !hp.caps[r] || hp.named[i + 1] === hp.caps[r]), `…each under its own caption (${hp.named.join(', ')})`);
+    const radioOnly = ['SERVERS', 'leave this server', 'Leave this server', 'TUNE', 'CHAT', 'SERVER HEALTH', 'TIME (', 'WATERFALL', 'waterfall', 'tune down', '< > tune', 'shares the radio', 'LIVE (in LAYERS)'];
+    ok(radioOnly.every((w) => !hp.text.includes(w)), `★★ none of the radio map's words (${radioOnly.filter((w) => hp.text.includes(w)).join(' | ') || 'none'})`);
+    ok(/grid square/.test(hp.text) && /HEARD IN/.test(hp.text) && /keyboard/.test(hp.text) && /Esc back/.test(hp.text), '…and what this map shows: the grid-square privacy, HEARD IN, the controller / keyboard lines');
+    await shot('community-help.png');
+    await card('help', false);
   }
   ok(errors.length === 0, `no script errors (${errors.slice(0, 3).join(' | ')})`);
 } catch (e) { fail++; console.log('   FAIL ' + (e && e.stack || e)); }

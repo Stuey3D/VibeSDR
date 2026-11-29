@@ -9,6 +9,7 @@
  *   owner's opt-in (`text`). CPDLC is only ever NAMED (`app`).
  */
 import { rangeBearing, type LatLon, type TrackItem, type TrackRow } from './tracks';
+import { clientMapRows } from '../utils/mapCeiling';   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
 
 /** ★ HFDL: where it is heard. A VibeServer decodes the listener's OWN dial (an UberSDR's add-on decodes every channel). */
 export const HFDL_HINT = 'HFDL: aircraft on HF. Tune an HFDL frequency in USB — the published one, e.g. 8977 or 6535 kHz '
@@ -64,7 +65,7 @@ export function parseAvReport(m: unknown): AvReport | null {
   const o = m as Record<string, unknown> | null;
   if (!o || o.type !== 'avdata' || !Array.isArray(o.aircraft)) return null;
   const aircraft: AvAircraft[] = [];
-  for (const a0 of (o.aircraft as unknown[]).slice(0, 2000)) {
+  for (const a0 of (o.aircraft as unknown[]).slice(0, clientMapRows())) {
     const a = a0 as Record<string, unknown>;
     if (!a || typeof a !== 'object') continue;
     const lat = num(a.lat), lon = num(a.lon), alt = num(a.alt);

@@ -1088,6 +1088,8 @@ if npx tsx scripts/test_mesh_plausible.ts; then pass=$((pass+1)); else fail=$((f
 if npx tsx scripts/test_mesh_nets.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta96 maps2 STORED SONDES AND VOR STATIONS on the AIR & SEA map (src/services/storedLayers.ts — the gallery's day cards)
 if npx tsx scripts/test_stored_layers.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ beta98-2 THE CLIENTS' MAP CEILING (src/utils/mapCeiling.ts) + the busy day through the shared parsers: nothing cut at a fixed count
+if npx tsx scripts/test_map_ceiling.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta96 THE MAP FOLLOWS THE MODE (Mac Ha 11-26: the AIS map's title over the ADS-B aircraft list) — the app's map page
 #    kept with its kind and opening (src/utils/mapPage.ts), the screen's map precedence, one whole-radio map at a time (app + web).
 if node --no-warnings scripts/test_map_page_kind.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
