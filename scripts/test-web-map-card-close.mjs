@@ -232,6 +232,23 @@ try {
     if (xp) await mouse(xp.x, xp.y);
     await shut('mouse on a plain card\'s ×');
   }
+  /* ★★★ b98-2 (Stuart 11-29, Mac Safari, the Pi 500 — the × STILL did not close it): the right column as a LISTENER over the
+   *  internet has it — SERVER HEALTH and, under it, the TIME tab of a session limit. Each dock's BOX is its card's size even
+   *  while tucked (only its 30 px tab showing), and with pointer-events on the dock itself a tucked TIME (155 px wide) lay
+   *  over the item card's ×. This test's own server has no session limit, so the right column had only SERVER HEALTH, above
+   *  the × — the reason the b98 run passed. Here the countdown is started as the server's would (main.ts __vibeSessionLeft). */
+  await send('Emulation.setDeviceMetricsOverride', { width: 1790, height: 1000, deviceScaleFactor: 1, mobile: false }); await sleep(1500);
+  console.log('── 1790×1000 with a SESSION LIMIT: SERVER HEALTH and TIME tucked in the right column, beside the card ──');
+  await ev(`window.__vibeSessionLeft(413)`); await sleep(1500);
+  ok(await ev(`(() => { const d = document.querySelector('.trkView:not([hidden]) .mChipsR [data-dock="time"]'); return !!d && !d.hidden && d.classList.contains('tucked') && d.getClientRects().length > 0; })()`), 'the TIME tab shows, tucked, in the right column');
+  ok(await pick('Long Route'), 'Long Route picked: its card is open');
+  const xs = await xInfo();
+  ok(xs && xs.hit === 'x', `…its × is what is under its centre, not a tucked chip's box (${xs && xs.hit})`);
+  const tabs = await ev(`(() => { const r = []; for (const d of document.querySelectorAll('.trkView:not([hidden]) .mChipsR > .edgeDock.tucked')) { if (!d.getClientRects().length) continue; const t = d.querySelector('.hTab'); const b = t.getBoundingClientRect(); const h = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); r.push((d.id || d.dataset.dock) + ':' + (h && (h === t || t.contains(h)) ? 'tab' : 'covered')); } return r.join(' '); })()`);
+  ok(/srvHealth:tab/.test(tabs) && /time:tab/.test(tabs) && !/covered/.test(tabs), `…and each tucked tab still takes its own press (${tabs})`);
+  if (SHOTS) await shot('cardclose-sessionlimit.png');
+  if (xs) await mouse(xs.x, xs.y);
+  await shut('mouse on the × beside a tucked TIME tab');
   await send('Emulation.clearDeviceMetricsOverride', {}); await sleep(800);
 } catch (e) { fail++; console.log('   FAIL', e?.message || e); }
 finally {

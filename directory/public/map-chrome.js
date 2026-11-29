@@ -567,12 +567,17 @@ body.askLocked .mapGainHost .gRow{opacity:.45}
 @media (prefers-reduced-motion:reduce){.trkView .askPulse{animation:trkAskFlash .6s ease-out 1}.trkView .askPulse::after{animation:none}}
 @keyframes trkAskFlash{0%{opacity:.5}100%{opacity:1}}
 /* \u2605\u2605 the radio page's SERVER HEALTH chip, lent to the map's right column (main.ts mapChromeAdopt) \u2014 in the flow, not fixed */
-.trkView .mChipsR #srvHealth{position:relative!important;top:auto!important;right:auto!important;left:auto!important;bottom:auto!important;transform:none!important;pointer-events:auto;align-self:flex-end}
+/* \u2605\u2605\u2605 b98-2 (Stuart 11-29, Mac Safari, the Pi 500's mesh map: "x worked on aircraft before meshcore broken") NO pointer-events
+ *  on the DOCK ITSELF \u2014 only on what it shows (index.html: .hCard while out, .hTab while tucked). The dock's box is its card's
+ *  size even while TUCKED (the card slid out of sight, only the 30 px tab showing): with pointer-events:auto here, a tucked
+ *  SERVER HEALTH (135 px) and TIME (155 px \u2014 a listener with a session limit) were invisible panes over the item card's top
+ *  right corner, and took every press meant for its \xD7 */
+.trkView .mChipsR #srvHealth{position:relative!important;top:auto!important;right:auto!important;left:auto!important;bottom:auto!important;transform:none!important;pointer-events:none;align-self:flex-end}
 .trkView .mChipsR #rxBadge{position:relative!important;top:auto!important;right:auto!important;align-self:flex-end;padding-right:12px;margin-top:-4px}
 /* \u2605 Stuart 15:09: TIME is a slim tab on the edge ("Guaranteed time 6:53", vertical); a tap pops a small card \u2014 the time,
  *  and what the limit means \u2014 that folds itself after 9 s or on a second tap */
 /* \u2605 the TIME EdgeChip: SessionClock's caption and number (Atkinson where the page has it), the frame in the stage's colour */
-.trkView .mChipsR .mTime{position:relative;align-self:flex-end;pointer-events:auto;--tc:rgba(255,160,0,.45);--tn:#ffb833;--tcap:rgba(255,160,0,.65)}
+.trkView .mChipsR .mTime{position:relative;align-self:flex-end;pointer-events:none;--tc:rgba(255,160,0,.45);--tn:#ffb833;--tcap:rgba(255,160,0,.65)}
 .trkView .mChipsR .mTime[data-stage="1"]{--tc:rgba(255,225,77,.7);--tn:#ffe14d;--tcap:rgba(255,225,77,.9)}
 .trkView .mChipsR .mTime[data-stage="2"]{--tc:rgba(255,90,90,.75);--tn:#ff6b6b;--tcap:rgba(255,140,140,.95)}
 .mTime .hCard{border-color:var(--tc)!important}
