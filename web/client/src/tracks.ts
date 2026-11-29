@@ -15,11 +15,12 @@ import { flagEmoji } from '../../../src/services/adsbInfo';
 import { snrChipHtml } from '../../../src/utils/snrColour';   // ★ beta96 the colour-coded SNR per message
 import { aprsColour, aprsIcon as aprsSymIcon, aprsAltPlausible } from '../../../src/utils/aprsSymbols';
 import { aisDxSanitise, aisDxState, aisDxWords, AIS_DX_COLOUR, AIS_DX_SHORT } from '../../../src/services/aisDx';
-import { esc, ago, type LatLon } from './mapChrome';
+import { esc, ago, type LatLon } from './mapText';
 import { mapRows } from './memBudget';   // ★ beta98-2 the bound on a report: this browser's map ceiling, not a fixed 1500 / 600
 // ★ the map card system moved to mapChrome.ts (11-27); this file keeps what a ship or a station LOOKS like, and re-exports
 //   the chrome so its importers are unchanged
-export * from './mapChrome';
+// ★★ b100 page diet: the map card system is NOT re-exported any more — it is loaded when a map first opens (lazy/mapChromeLazy.ts)
+export { esc, ago, type LatLon } from './mapText';
 
 // ── the report shapes (vibe_ais_service.h / vibe_aprs_run.h) ──────────────────────────────────────────────────────
 export interface AisVessel {

@@ -39,6 +39,9 @@ let cache: SeaArea[] | null = null;
 /** ★ Every area, decoded once (lazily — a map that never shows the layer never pays for it). */
 export function seaAreas(): SeaArea[] {
   if (cache) return cache;
+  // ★ b100 page diet: the web loads the table on first use (web/client/src/lazy/seaAreasData.ts) — an empty table is
+  //   "not here yet", never cached, so the map that asked first gets its outlines on its next draw
+  if (!SEA_AREA_ROWS.length) return [];
   cache = SEA_AREA_ROWS.map(([id, kind, src, name, lat, lon, enc]) => {
     const rings = enc.split(' ').filter(Boolean).map(decodeRing).filter((r) => r.length >= 3);
     let a = 90, b = 180, c = -90, d = -180;
@@ -49,7 +52,7 @@ export function seaAreas(): SeaArea[] {
 }
 const byId = () => { const m = new Map<string, SeaArea>(); for (const a of seaAreas()) m.set(a.id, a); return m; };
 let idx: Map<string, SeaArea> | null = null;
-export function seaAreaById(id: string): SeaArea | undefined { return (idx ??= byId()).get(id); }
+export function seaAreaById(id: string): SeaArea | undefined { if (!idx?.size) idx = byId(); return idx.get(id); }
 
 function km(aLat: number, aLon: number, bLat: number, bLon: number): number {
   const r = Math.PI / 180, dLat = (bLat - aLat) * r, dLon = (bLon - aLon) * r;

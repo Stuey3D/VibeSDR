@@ -61,6 +61,9 @@ import {  shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent,  shipOn, s
          dscGalSummary, DSC_GAL_WORDS, DSC_SHIP_EMPTY,
          type ShipLayers, type ShipLayerId, type ShipFocus, type ShipHave, type StoredShips, type DscPin as DscPin2 } from '../../../src/services/shippingMap';
 import { seaCompose, seaAreasFor, seaAreasInView, seaPlaceMet, seaLegendHtml, seaAttribution } from '../../../src/services/seaAreas';   // ★ V12 the SEA AREAS
+import { loadSeaAreaData, seaAreaDataReady } from './lazy/seaAreasData';   // ★★ b100 page diet: their table on first use
+import type { TrackView } from './mapChrome';
+import { whenMapChrome, loadMapChrome, mapChromeNow } from './lazy/mapChromeLazy';   // ★★ b100 page diet: the map window on first use
 import { avStatus } from './avdata';   // ★ V12 the aircraft datalink
 import {  AV_EMPTY,  avCompose, avLegendHtml,  sharedSanitise,
          type AvLayers, type AvFocus, type SharedAircraft, avCreditHtml } from '../../../src/services/aviationMap';   // ★ V12 2026-11-16 the AVIATION MAP
@@ -89,13 +92,18 @@ import { type VorMapReport } from '../../../src/services/vorMap';
 import { parsePacketCaps, packetChoices, packetDefault, packetFecShown, packetParams, packetTune, packetHint, packetIdle,
          parsePacketFrame, packetFrameHead, packetHexGrouped, packetMergeLog, packetStatusExtra,
          type PacketCaps, type PacketMode, type PacketFrame } from '../../../src/services/packet';
-import { SatPanel, satSchedStored } from './satellites';
+import type { SatPanel } from './satellites';
+import { satSchedStored } from './satSchedStored';
+import { lazyModule } from './lazy/lazyModule';   // ★★ b100 page diet: features fetched the first time they are used
+/** ★★ b100 page diet: SATELLITE's window (satellites.ts — the timetable, the half-globe, PASS PREVIEW, the sky plot, the
+ *  constellation card: ~45 KB of gzip) is fetched the first time a satellite message or key needs it (satPanelGet). */
+const satMod = lazyModule(() => import('./satellites'), 'SATELLITE');
 import { SatStepKeeper, satAnchorX, satFollowCentreHz, satViewMove, satClickDialHz, satPassbandOf, spotBandCell, spotViaText, type SatPassband } from '../../../src/services/satTune';   // ★★★ beta97 tuning inside a pass
 import { satSingleWatch, SAT_SINGLE_WHY, type SatHybridInfo } from '../../../src/services/satSingle';   // ★★★ beta96 single mode: satellites   // ★★★ V12 SATELLITE mode — the window (timetable, pick box, half-globe, AUTO DOPPLER)
 import { parseSatTelemetry, satCapFrom, satDopplerBadge, satMarkerShiftHz, satPacketBaud, SAT_BEACON_AUDIO_HALF_HZ, SAT_BEACON_SKIM_HZ, type SatDopBadge, type SatPicked, type SatTx, type SatVfoB } from '../../../src/services/satellites';
 import { fitDefault, rateUnit, rateUnitWord } from '../../../src/utils/mapCards';
 import { acTagsFor, acTagHtml } from '../../../src/utils/acTags';   // ★★★ beta96 MIL / emergency tags, one source   // ★★★ beta96 the map control cards' shared rules
-import { TrackView, compass8 as adsbCompass, aisIcon, aisLabel, aisCard, aisRows, aisStatus, aisSafetyHtml, aprsIcon,   aprsSanitise, type AisReport, type AprsList } from './tracks';
+import { compass8 as adsbCompass, aisIcon, aisLabel, aisCard, aisRows, aisStatus, aisSafetyHtml, aprsIcon,   aprsSanitise, type AisReport, type AprsList } from './tracks';
 import { AudioPlayer } from './audio';
 import { guard, noteFault, faultSummary, faultTotal } from '../../../src/services/faultLog';
 import { RspAgcWatch, rspAgcSampleOf, vagcAutoNote, vagcChoiceText, vagcIfOwner, vagcTargetText }
@@ -115,12 +123,15 @@ import { parseIcomRadio, mergeIcomStatus, icomMayTune, icomFollowNote, icomModeL
 import { renderIcomPanel, icomPassband } from './icomUi';
 import { initPocketConn } from './pocketConn';
 import { initGamepad, pushBack, padAdjuster, activePadLayout,  driveInput, onDriveInput } from './gamepad';
-import { initControllers, openControllers, ctlStoreNow, ctlStoreAdopt, ctlStoreReload } from './controllers';
-import { buildSettingsFile, parseSettingsFile, settingsCountWords, PERSONAL_LS_KEYS } from '../../../src/utils/settingsFile';   // ★★ b100 EXPORT / IMPORT SETTINGS   // ★★★ beta98 MIDI / pad / key learn (controllers.ts)
+import type { CtlReceiver } from './controllers';   // ★★ b100 page diet: the module itself on first use (ctlMod)
+import { PERSONAL_LS_KEYS } from '../../../src/utils/settingsKeys';
+/** ★★ b100 page diet: the SETTINGS FILE's reader / writer (and the controller engine it checks mappings with) — fetched
+ *  when EXPORT / IMPORT is pressed (warmed on the press itself, so the click finds it in). */
+const settingsFileMod = lazyModule(() => import('../../../src/utils/settingsFile'), 'the settings file');   // ★★ b100 EXPORT / IMPORT SETTINGS   // ★★★ beta98 MIDI / pad / key learn (controllers.ts)
 import { padListRow, padListRebuild } from './padList';
 import { initPadKeyboard, kbField } from './padKeyboard';
 import { showPadGuide } from './padGuide';
-import { startTutorial, tutorialSeen, endTutorial } from './tutorial';
+import { startTutorial, tutorialSeen, endTutorial } from './lazy/tourLazy';   // ★★ b100 page diet: the tour on first use
 import { Waterfall, setRenderScale, renderDpr } from './waterfall';
 import { earTags, needleAlpha, decStartVfo, decTagFor } from './vfoAB';
 // ★★★ beta93 NR / notch / blanker: reports PAINT, never send (the echo ring), and a second set for VFO B (vfoDsp.ts)
@@ -1587,7 +1598,7 @@ async function connect(host: string, pin: string) {
   if (await portableReady()) {
     const lp = localPrefs();
     if (honourReset(lp)) localStorage.setItem(LS_PREFS, JSON.stringify(lp));
-    if (portableCtlAdopted()) ctlStoreReload();   // ★★ b100 the mappings SAVE FOR ALL carried here (portable.ts adoptExtras)
+    if (portableCtlAdopted()) { ctlMod.now()?.ctlStoreReload(); ctlStartIfStored(); }   // ★★ b100 the mappings SAVE FOR ALL carried here (portable.ts adoptExtras)
   }
   // ★ The CONTROLS look (and, on an older browser with no choice stored, SOLID) from the very first frame
   //   — not only once the menu is built. controlColours.ts.
@@ -2165,20 +2176,18 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     onAvdata: (r) => onAvReport(r),
     onAvdataError: (why: string) => { showPill(why, 7000); if (avOn && !avReport) avUiOff(); },
     onSondes: (r) => onSdReport(r),
-    onSatList: (l) => satPanelGet()?.onList(l),
-    onSatSingle: (s1) => { satPanelGet()?.onSingle(s1); },                                    // ★★★ beta96 the watch view
-    onSatHybrid: (h) => { satHybridNow = h; satPanelGet()?.onHybrid(h); },                   // ★★★ beta96 the transponder pass
+    // ★★ b100 page diet: satWith — a message that arrives while the window's code is still on its way waits for it
+    onSatList: (l) => satWith((p) => p.onList(l)),
+    onSatSingle: (s1) => { satWith((p) => p.onSingle(s1)); },                                 // ★★★ beta96 the watch view
+    onSatHybrid: (h) => { satHybridNow = h; satWith((p) => p.onHybrid(h)); },                // ★★★ beta96 the transponder pass
     onSat: (r) => {
-      const p = satPanelGet();
-      const was = !!p?.readout();
-      p?.onReadout(r);
+      satWith((p) => p.onReadout(r));
       // ★ an ending or a refusal says why, once (no flashing, no repeat) — the SATELLITE window says it itself when open
-      if (r.state === 'OFF' && r.why && !p?.open) showPill(r.why, 6000);
-      void was;
+      if (r.state === 'OFF' && r.why && !satPanel?.open) showPill(r.why, 6000);
       renderFreq();
     },
-    onSatTrack: (t) => satPanelGet()?.onTrack(t),
-    onSatPicked: (p) => satPanelGet()?.onPicked(p),   // ★★★ SATELLITE: the server tuned, locked and attached the decoder
+    onSatTrack: (t) => satWith((p) => p.onTrack(t)),
+    onSatPicked: (pk) => satWith((p) => p.onPicked(pk)),   // ★★★ SATELLITE: the server tuned, locked and attached the decoder
     onDecShared: (l) => roomDecIn(l),                  // ★★★ the room's decoder on a shared dial (sharedDecoders.ts)
     onSatVfoB: (b) => satVfoBFollow(b),               // ★★★ beta92 OPEN IN VFO B: B on another downlink of the pick
     onSondesError: (why: string) => { showPill(why, 7000); if (sdOn && !sdReport) sdUiOff(); },
@@ -10641,7 +10650,9 @@ function meshNetsOnToggle(id: string, on: boolean, redraw: () => void): boolean 
 /** ★ `key`: a node's position link in the list (Stuart, 2026-11-01: "make the coordinates clickable") — the map opens on
  *  it, selected, pulsing, its card open. Empty = the MAP key: every node, fitted. */
 function ismMapOpen(key = '') {
-  if (!ismMapView) ismMapView = new TrackView({
+  const MC = mapChromeNow();
+  if (!MC) { whenMapChrome(() => ismMapOpen(key)); return; }   // ★★ b100 page diet: the map window on first use
+  if (!ismMapView) ismMapView = new MC.TrackView({
     title: 'ISM · mesh nodes', exitLabel: 'CLOSE MAP', listTitle: 'NODES', onExit: () => ismMapView?.hide(), fitOnOpen: true,   // ★ 11-21 auto fit
     liveIds: ['chatPanel'],   // ★★★ beta96 the SHARED TUNER line's CHAT opens its panel over the map
     icon: ismMapIcon, label: ismMapLabel, labelZoom: 6, focusZoom: 11, heard: ismMapHeard, labelRank: ismMapRank,
@@ -11027,6 +11038,7 @@ async function ismGalMapOpen(it0: GalleryItem) {
   if (ismGalTimer) { clearInterval(ismGalTimer); ismGalTimer = null; }
   const close = () => { if (ismGalTimer) { clearInterval(ismGalTimer); ismGalTimer = null; } ismGalView?.destroy(); ismGalView = null; if (ismGalRedraw === draw) ismGalRedraw = null; };
   const t = `LoRa nodes heard · ${band ? band + ' MHz' : ''}`;
+  const { TrackView } = await loadMapChrome();   // ★★ b100 page diet: the map window on first use
   ismGalView = new TrackView({ fitOnOpen: true,   // ★ 11-21 AUTO fit, as the live mesh map
     title: t, exitLabel: 'CLOSE MAP', listTitle: 'NODES', onExit: close, liveIds: ['chatPanel'],   // ★★★ beta96 the shared line's CHAT
    
@@ -11341,7 +11353,22 @@ function asViewOpts() {
   };
 }
 /** ★★ Open the AIR & SEA map: `by` the mode (its own screen) or a key / box; on `tab`; on `key` when given. */
-function asOpen(o: { by?: 'mode' | 'map'; box?: LiveMode; tab?: LiveTab | null; key?: string; sort?: AircraftSort; viewer?: boolean }) {
+/** ★★ b100 page diet: the map window's code (lazy/mapChromeLazy.ts) and the sea areas' table (lazy/seaAreasData.ts) are
+ *  fetched the first time the AIR & SEA map opens. The LAST open asked for while they are on their way is the one made when
+ *  they land — unless it was a mode's map and the mode has ended. */
+let asOpenSeq = 0;
+type AsOpenArgs = { by?: 'mode' | 'map'; box?: LiveMode; tab?: LiveTab | null; key?: string; sort?: AircraftSort; viewer?: boolean };
+function asOpen(o: AsOpenArgs) {
+  const seq = ++asOpenSeq;
+  if (mapChromeNow() && seaAreaDataReady()) { asOpenNow(o); return; }
+  /* ★★ the SEA AREAS' table comes with the first opening, not after it: the map's first draw decides the layer's coast
+   *  default (asRender `coastal`) and the view keeps what it was first given — drawn without the table, SEA AREAS stayed
+   *  off until another toggle (test-web-navtex-map caught it). A table that will not load opens the map without it. */
+  const sea = loadSeaAreaData().catch(() => {});
+  whenMapChrome(() => { void sea.then(() => { if (seq === asOpenSeq && !(o.by === 'mode' && !asMode())) asOpenNow(o); }); });
+}
+function asOpenNow(o: AsOpenArgs) {
+  const MC = mapChromeNow()!;
   const wasOpen = !!asView?.open;
   if (o.by === 'mode') asBy = 'mode'; else if (!wasOpen) asBy = 'map';
   // ★★★ beta96 the VIEWER (VIEWS' AIR & SEA): no TUNE keys, no shared line — a mode taking the map over ends it
@@ -11353,7 +11380,7 @@ function asOpen(o: { by?: 'mode' | 'map'; box?: LiveMode; tab?: LiveTab | null; 
   // ★★★ beta96 THIS SESSION starts again on a fresh opening (re-entry); the pick itself is this visit's (off when re-opened)
   if (!wasOpen) { asSessSt = sessionStart(null, asMode(), Math.floor(Date.now() / 1000), true); asSess = false; asFirst.clear(); }
   if (!asView) {
-    asView = new TrackView(asViewOpts());
+    asView = new MC.TrackView(asViewOpts());
     // ★★★ beta97 NDB's beacons are LIST rows (ndb:<id>): a tap chooses the beacon — its marker, its card
     asView.onRow = (k) => { if (k.startsWith('ndb:') && !k.startsWith('ndb:tile:')) ndbView?.select(Number(k.slice(4)) || 0, true); };
     // ★★ tap an aircraft (its row or its icon) → MESSAGES shows its messages only; a message row finds its aircraft
@@ -11634,10 +11661,19 @@ function asFeedWarnSync() {
   const tx = document.getElementById('adsbFeedWarnTx');
   if (tx && tx.textContent !== w) tx.textContent = w;
 }
+/** ★★ b100 page diet: the SEA AREAS' table is fetched the first time the AIR & SEA map draws (lazy/seaAreasData.ts) — the
+ *  map draws at once without the outlines and again when they land. One wait, however many draws asked. */
+let seaAreasAsked = false;
+function seaAreasWanted() {
+  if (seaAreaDataReady() || seaAreasAsked) return;
+  seaAreasAsked = true;
+  loadSeaAreaData().then(() => { if (asView?.open) asRender(); }, () => { seaAreasAsked = false; });   // ★ a dropped link: the next draw asks again
+}
 function asRender() {
   asFeedWarnSync();
   const v = asView;
   if (!v?.open) return;
+  seaAreasWanted();
   const mode = asMode();
   /* ★★★ beta96 THE SCOPE FIRST (mapScope.ts / airSeaScope.ts): OTHER RADIOS ON THIS SERVER and THIS SESSION filter the DATA,
    *  so the SHOW counts, the tabs, the items and the rows below all follow from one filter. A mode change is a re-entry. */
@@ -12285,10 +12321,28 @@ function satReadCap(j: any) {
   satCap = satCapFrom(j); satPanel?.setCap(satCap);
   if (satCap && !satPanel && satSchedStored(location.host)) satPanelGet();   // ★★★ beta96 a stored schedule runs with the mode off
 }
+/** ★★ b100 page diet: what waited for the window's code (satWith), in the order it arrived — a bounded queue. */
+const satPending: Array<(p: SatPanel) => void> = [];
+let satLoadAsked = false;
+function satWith(f: (p: SatPanel) => void) {
+  const p = satPanelGet();
+  if (p) { f(p); return; }
+  if (!satCap) return;
+  if (satPending.length >= 64) satPending.shift();
+  satPending.push(f);
+}
 function satPanelGet(): SatPanel | null {
   if (!satCap) return satPanel;
   if (!satPanel) {
-    satPanel = new SatPanel({
+    const M = satMod.now();
+    if (!M) {   // ★★ b100 page diet: fetch the window's code; make the panel and run what waited when it lands
+      if (!satLoadAsked) {
+        satLoadAsked = true;
+        satMod.when(() => { const p = satPanelGet(); if (p) for (const f of satPending.splice(0)) f(p); }, () => { satLoadAsked = false; });
+      }
+      return null;
+    }
+    satPanel = new M.SatPanel({
       list: () => spec?.satList(),
       pick: (norad, tx, doppler) => !!spec?.satPick(norad, tx, doppler),
       doppler: (on) => spec?.satDoppler(on),
@@ -12517,6 +12571,7 @@ let decodersB: DecoderClient | null = null;
 let decBMode = '';
 function satVfoBFollow(b: SatVfoB) {
   const p = satPanelGet();
+  if (!p && satCap) { satWith(() => satVfoBFollow(b)); return; }   // ★★ b100 page diet: after the window's code lands
   p?.onVfoB(b);
   if (b.refused) return;
   satVfoBDecoder(b.on && p?.active ? b : null);
@@ -12584,6 +12639,7 @@ function satModeOff() { if (satPanel?.active) satPanel.exit(); }
 function satOpenFor(d: string) {
   $('decodersPanel').classList.remove('open');
   const sp = satCap ? satPanelGet() : null;   // ★ the panel is made on first use
+  if (satCap && !sp) { satMod.when(() => satOpenFor(d)); return; }   // ★★ b100 page diet: its code first
   if (!sp || !satCap) { showPill('Satellite decoders are in SATELLITES \u2014 not available on this receiver', 6000); return; }
   if (!sp.active) toggleSatMode();
   const note = satRedirectNote(d);
@@ -12595,16 +12651,20 @@ function satOpenFor(d: string) {
  *  never held. Synced on every hwinfo and when the admin signs in or out. */
 let hwSingleMode = '';
 let satHybridNow: SatHybridInfo | null = null;
+let satSyncQueued = false, satToggleQueued = false;
 function satSingleSync() {
   const watch = satSingleWatch(hwSingleMode, adminUnlocked);
   const p = watch ? satPanelGet() : satPanel;
-  if (!p) return;
+  if (!p) { if (watch && satCap && !satSyncQueued) { satSyncQueued = true; satMod.when(() => { satSyncQueued = false; satSingleSync(); }, () => { satSyncQueued = false; }); } return; }   // ★★ b100 page diet
   p.setWatch(watch);
   if (watch && !p.active) toggleSatMode();
 }
 function toggleSatMode() {
   const p = satPanelGet();
-  if (!p) return;
+  if (!p) {   // ★★ b100 page diet: the key pressed before the window's code is here — it opens when it lands (twice = once)
+    if (satCap && !satToggleQueued) { satToggleQueued = true; satMod.when(() => { satToggleQueued = false; toggleSatMode(); }, () => { satToggleQueued = false; showPill('SATELLITE did not load — press again', 5000); }); }
+    return;
+  }
   if (p.active && p.watching) { showPill(SAT_SINGLE_WHY, 6000); return; }   // ★★★ beta96 no way out for a listener
   if (!p.active) {
     // ★ each switched OFF properly (its own toggle tells the server), not just its view — SATELLITE takes the receiver
@@ -23518,10 +23578,16 @@ function buildMenu() {
     for (const k of PERSONAL_LS_KEYS) { try { const v = localStorage.getItem(k); if (v) o[k] = v; } catch { /* private mode */ } }
     return o;
   };
-  $('settingsExport').onclick = () => {
+  // ★★ b100 page diet: the file's code and the controllers' store are fetched on the press (warmed on pointerdown)
+  const warmSettings = () => { void settingsFileMod.load().catch(() => {}); void ctlMod.load().catch(() => {}); };
+  $('settingsExport').onpointerdown = warmSettings;
+  $('settingsImport').onpointerdown = warmSettings;
+  $('settingsExport').onclick = async () => {
+    let SF: typeof import('../../../src/utils/settingsFile'), CT: typeof import('./controllers');
+    try { [SF, CT] = await Promise.all([settingsFileMod.load(), ctlMod.load()]); } catch { showPill('Export did not load \u2014 try again', 5000); return; }
     let bms: unknown[] = [];
     try { bms = JSON.parse(exportBookmarks()); } catch { bms = []; }
-    const text = buildSettingsFile({ view: prefs(), viewKeys: VIEW_KEYS, ls: personalLs(), bookmarks: bms, controllers: ctlStoreNow(), from: 'web page' });
+    const text = SF.buildSettingsFile({ view: prefs(), viewKeys: VIEW_KEYS, ls: personalLs(), bookmarks: bms, controllers: CT.ctlStoreNow(), from: 'web page' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
     a.download = `vibesdr-settings-${new Date().toISOString().slice(0, 10)}.json`;
@@ -23534,18 +23600,20 @@ function buildMenu() {
   impFile.onchange = async () => {
     const f = impFile.files?.[0]; if (!f) return;
     if (f.size > 2 * 1024 * 1024) { showPill('That file is too big to be a VibeSDR settings file', 5000); return; }
-    const r = parseSettingsFile(await f.text(), VIEW_KEYS);
+    let SF: typeof import('../../../src/utils/settingsFile'), CT: typeof import('./controllers');
+    try { [SF, CT] = await Promise.all([settingsFileMod.load(), ctlMod.load()]); } catch { showPill('Import did not load \u2014 try again', 5000); return; }
+    const r = SF.parseSettingsFile(await f.text(), VIEW_KEYS);
     if (!r.ok) { showPill(r.why, 6000); return; }
     const { file, counts } = r;
     if (counts.bookmarks) { try { await importBookmarks(JSON.stringify(file.bookmarks)); } catch { counts.bookmarks = 0; } }
-    if (file.controllers) ctlStoreAdopt(file.controllers, true);
+    if (file.controllers) CT.ctlStoreAdopt(file.controllers, true);
     for (const [k, v] of Object.entries(file.ls)) { try { localStorage.setItem(k, v); } catch { /* private mode */ } }
     if (counts.view) {
       const lp = localPrefs();
       Object.assign(lp, file.view);
       localStorage.setItem(LS_PREFS, JSON.stringify(lp));
     }
-    try { sessionStorage.setItem('vsSettingsImported', settingsCountWords(counts)); } catch { /* private mode: no pill after the reload */ }
+    try { sessionStorage.setItem('vsSettingsImported', SF.settingsCountWords(counts)); } catch { /* private mode: no pill after the reload */ }
     location.reload();
   };
   try {
@@ -23560,7 +23628,9 @@ function buildMenu() {
     $('dispSaveAll').onclick = async () => {
       const cur = prefs();
       // ★★ b100 + every controller mapping and the personal settings (portable.ts saveViewForAll)
-      const ctl = ctlStoreNow();
+      let CT: typeof import('./controllers');
+      try { CT = await ctlMod.load(); } catch { showPill('Could not load the controller mappings \u2014 try again', 5000); return; }   // ★★ b100 page diet
+      const ctl = CT.ctlStoreNow();
       const ctlText = Object.keys(ctl.devices).length || ctl.macros.length ? JSON.stringify({ kind: 'vibesdr-controllers', ...ctl }) : null;
       if (!(await saveViewForAll(cur, { controllers: ctlText, ls: personalLs() }))) { showPill('Could not reach the VibeSDR.net settings store', 5000); return; }
       const lp = localPrefs();
@@ -26835,11 +26905,39 @@ function initKeyboard() {
 /* ★★★ beta98 CONTROLLERS (controllers.ts) — MIDI, pad buttons / axes, keys and TV-remote keys learnt onto the receiver's
  *  own actions and onto every control the page draws. Every tune goes through nudge() → SpectrumClient.tune (the eased,
  *  gated path); every radio action asks dialFree() first — a locked dial is the ASK TO TUNE nudge, nothing sent. */
+/* ★★★ b100 page diet — THE CONTROLLERS' LEARN CODE ON FIRST NEED (controllers.ts + the engine, the wizard: ~25 KB of gzip).
+ *  The D-pad / gamepad NAVIGATION is gamepad.ts and stays in the page from the first frame; only the MAPPING layer waits.
+ *  It loads at once when this browser has anything for it to do (a mapping or macro stored, MIDI asked for or granted),
+ *  else the first time a game controller is seen or the CONTROLLERS card is opened. With nothing stored and no card open
+ *  the layer does nothing at all (controllers.ts padFrame / keyIn: no bindings, not listening), so waiting changes nothing. */
+const ctlMod = lazyModule(() => import('./controllers'), 'CONTROLLERS');
+let ctlRecv: CtlReceiver | null = null;
+let ctlStarted = false;
+function ctlStart(then?: () => void) {
+  if (!ctlRecv) return;
+  ctlMod.when((m) => {
+    if (!ctlStarted) { ctlStarted = true; m.initControllers(ctlRecv!); }
+    then?.();
+  });
+}
+/** Something stored for the layer to act on (the same keys controllers.ts reads: STORE_KEY, MIDI_WANTED). */
+function ctlStartIfStored() {
+  let any = false;
+  try {
+    if (localStorage.getItem('vibe.midiWanted') === '1') any = true;
+    const j = JSON.parse(localStorage.getItem('vibe.controllers') || 'null');
+    if (j && (Object.keys(j.devices ?? {}).length || (Array.isArray(j.macros) && j.macros.length))) any = true;
+  } catch { /* no storage, or not JSON — loadStore would read it as empty too */ }
+  if (any) { ctlStart(); return; }
+  // ★ MIDI the browser already granted this page: controllers.ts connects quietly — so it must be here to
+  const p = (navigator as any).permissions?.query?.({ name: 'midi' });
+  if (p && typeof p.then === 'function') p.then((st: PermissionStatus) => { if (st.state === 'granted') ctlStart(); }).catch(() => {});
+}
 let ctlInited = false;
 function initCtl() {
   if (ctlInited) return;
   ctlInited = true;
-  initControllers({
+  ctlRecv = ({
     tune: (n, scale) => ctlTune(n, scale),
     zoom: (n) => { const mv = mapShOpenView()?.v; if (mv) { mv.zoomBy(n > 0 ? 1 : -1); return; } if (spec) { spec.zoomBy(Math.pow(1.25, n)); updateViewOverlays(); } },
     volume: () => audio?.volume ?? 0,
@@ -26895,7 +26993,9 @@ function initCtl() {
     togglePanel: (id) => togglePanel(id),
     isPanelOpen: (id) => isPanelOpen(id),
   });
-  document.getElementById('btnCtlCard')?.addEventListener('click', () => { closePanels(false); openControllers(); });
+  document.getElementById('btnCtlCard')?.addEventListener('click', () => { closePanels(false); ctlStart(() => ctlMod.now()?.openControllers()); });
+  ctlStartIfStored();
+  window.addEventListener('gamepadconnected', () => ctlStart());   // ★ a pad seen: its mappings (and HIDE) are ready for it
 }
 
 /** A controller's tune: n steps of the step × scale. Normal and fast go through nudge() (the step grid, DAB blocks, ISM
