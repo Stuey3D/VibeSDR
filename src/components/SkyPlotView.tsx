@@ -1,18 +1,18 @@
 /**
  * SkyPlotView — ★★ V12 2026-11-24 THE SKY PLOT in the app (docs/v12/SKY-PLOT.md): the dome src/utils/skyPlot.ts lays out,
- * drawn with react-native-svg — the SATELLITE box's ORBCOMM panel and the gallery's SKY PLOT view both use it, and the web
+ * drawn with react-native-svg — the SATELLITE box (ORBCOMM, ★★★ b100 METEOR and FUNcube picks) and the gallery's SKY PLOT view use it, and the web
  * page draws the same scene as an SVG string. The dome and its lines are in the box's own ink (every faceplate,
  * transparency on / off); the dots in the SNR ramp's colours (the server's PNG's), grey underneath.
  */
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path, Text as SvgText } from 'react-native-svg';
-import { SKY_LEGEND, SKY_MODES, skyLegendSources, skySceneFor, skySourceChips, type SkyCells, type SkyDot, type SkyMode, type SkySel, type SkySource } from '../utils/skyPlot';
+import { SKY_LEGEND, SKY_MODES, skyLegendSources, skySceneFor, skySourceChips, type SkyCells, type SkyDot, type SkyKind, type SkyMode, type SkySel, type SkySource } from '../utils/skyPlot';
 
 /** The drawing's own units (viewBox); on screen it is the width it is given, capped at maxW. */
 const SIZE = 300;
 
-function SkyPlotViewInner({ dots, ink, muted, font, maxW = 320, label = 'Sky plot', maxDraw = 3000, cells = null, mode = 'auto', onMode, nowSec = 0, norad = 0, sources, sel, onSel }: {
+function SkyPlotViewInner({ dots, ink, muted, font, maxW = 320, label = 'Sky plot', maxDraw = 3000, cells = null, mode = 'auto', onMode, nowSec = 0, norad = 0, sources, sel, onSel, keep = null }: {
   dots: SkyDot[]; ink: string; muted: string; font?: string; maxW?: number; label?: string;
   /** the newest this many dots are drawn (each is a native view: the live box keeps it lower — 1 GB phones) */
   maxDraw?: number;
@@ -25,8 +25,10 @@ function SkyPlotViewInner({ dots, ink, muted, font, maxW = 320, label = 'Sky plo
   /** ★★★ b100 every bird's history: what the store holds (the chips — only sources with data, none for one source) and the
    *  choice; the parent re-reads the store on a change. Absent = no chips (an older server). */
   sources?: SkySource[]; sel?: SkySel; onSel?: (s: SkySel) => void;
+  /** ★★★ b100 the SATELLITE box's picked bird's kind: its key stays with nothing stored yet (skySourceChips) */
+  keep?: SkyKind | null;
 }) {
-  const chips = useMemo(() => (sources && sel && onSel ? skySourceChips(sources) : null), [sources, sel, onSel]);
+  const chips = useMemo(() => (sources && sel && onSel ? skySourceChips(sources, keep) : null), [sources, sel, onSel, keep]);
   const legendSrc = useMemo(() => {
     if (!sources || !sel) return [];
     const l = skyLegendSources(sources, sel);

@@ -8,6 +8,7 @@ import {
   skyStrongest, skySummaryFor, skyHeatPaths, skyModesHtml, skyModeOf, skyPlotQuery, SKY_LIVE_SEC, type SkyDot,
   skySourceChips, skySourceChipsHtml, skySelValid, skySelWith, skyDotIn, skySourcesLine, skyLegendSources, skyLegendSourcesHtml, skyBandOfHz,
   SKY_KIND_WHAT, SKY_SEL_ALL, parseSkyDotsLive,
+  skyPickKind, skyPickSel, skyPickTitle, skyAnswerFits, skyRereadDue, SKY_PICK_REREAD_MS,
 } from '../src/utils/skyPlot.ts';
 
 let pass = 0, fail = 0;
@@ -112,6 +113,45 @@ console.log('── ★★★ b100 every bird: kinds, bands, the chips, the lege
   ok(skyPlotQuery('all', 'ab12', 0, 0, false, 'auto', false, { band: 'uhf' }) === '/vibeserver/skyplot.json?kind=all&band=uhf&radio=ab12'
      && skyPlotQuery('all', '', 0, 0, true, 'heatmap', false, { band: 'vhf', split: true }) === '/vibeserver/skyplot.png?kind=all&band=vhf&mode=heatmap', 'the query: kind=all, band; split never on the PNG');
   ok(skyBandOfHz(137.9e6) === 'vhf' && skyBandOfHz(435.6e6) === 'uhf' && skyBandOfHz(29.4e6) === 'hf' && skyBandOfHz(2.2e9) === 'shf', 'bands by frequency (the server\'s bandOfHz)');
+}
+console.log('── ★★★ b100 the SATELLITE box: the SKY PLOT key on a METEOR / FUNcube pick too (Stuart 11-29) ──');
+{
+  ok(skyPickKind('orbcomm') === 'orbcomm' && skyPickKind('lrpt') === 'meteor' && skyPickKind('fctlm') === 'funcube' && skyPickKind('xpdr', true) === 'funcube',
+     'the pick → its kind: ORBCOMM, LRPT = METEOR, a telemetry pick (or a finder decoding it) = FUNCUBE');
+  ok(skyPickKind('sstv') === null && skyPickKind('aprs') === null && skyPickKind('xpdr') === null && skyPickKind('') === null && skyPickKind(undefined) === null,
+     'every other pick: no kind — no SKY PLOT key');
+  ok(JSON.stringify(skyPickSel('orbcomm')) === JSON.stringify(SKY_SEL_ALL) && JSON.stringify(skyPickSel('meteor')) === '{"kind":"meteor","band":""}'
+     && skyPickSel('funcube').kind === 'funcube' && skyPickSel(null).kind === 'all', 'the opening choice: ORBCOMM ALL (as before), METEOR / FUNCUBE their own');
+  ok(/Meteor/.test(skyPickTitle('meteor')) && /FUNcube/.test(skyPickTitle('funcube')) && /ORBCOMM/.test(skyPickTitle('orbcomm')) && /ALL/.test(skyPickTitle('meteor')), 'the key\'s title names the bird (and ALL)');
+  const orbOnly = [{ kind: 'orbcomm' as const, band: 'vhf' as const, n: 400, grey: 20, last: T }];
+  // a Meteor pick on a store of ORBCOMM only: METEOR stays chosen (nothing stored = "No dots yet"), ALL one key away
+  ok(skySelValid(skyPickSel('meteor'), orbOnly, 'meteor').kind === 'meteor' && skySelValid(skyPickSel('meteor'), orbOnly).kind === 'all',
+     'the picked kind is kept with nothing stored (without `keep` it falls to ALL, as the gallery wants)');
+  const ck = skySourceChips(orbOnly, 'meteor');
+  ok(ck.kinds.map((k) => k.id).join() === 'all,orbcomm,meteor' && ck.kinds[2].n === 0, `its keys: ${ck.kinds.map((k) => `${k.label} ${k.n}`).join(' · ')}`);
+  ok(/data-k="meteor" class="btn on"/.test(skySourceChipsHtml(orbOnly, skyPickSel('meteor'), 'meteor')) && /data-k="all"/.test(skySourceChipsHtml(orbOnly, skyPickSel('meteor'), 'meteor')),
+     'the web keys: METEOR on, ALL offered');
+  ok(skySourceChips([], 'funcube').kinds.length === 0 && skySourceChips([{ kind: 'funcube', band: 'vhf', n: 9, grey: 0, last: T }], 'funcube').kinds.length === 0,
+     'an empty store, or FUNcube\'s alone: no keys (nothing else to choose)');
+  ok(skySourceChips(orbOnly, 'orbcomm').kinds.length === 0, 'ORBCOMM\'s pick on its own store: no keys, as before');
+  // an older server answers ORBCOMM's to a kind it does not know
+  const old = parseSkyPlotJson({ v: 1, kind: 'orbcomm', dots: [[900, 300, 9, T, 1, 41189, 1, -1]] })!;
+  ok(!skyAnswerFits(old, skyPickSel('meteor')) && skyAnswerFits(old, SKY_SEL_ALL) && skyAnswerFits(parseSkyPlotJson({ v: 1, kind: 'meteor', dots: [] })!, skyPickSel('meteor')),
+     'an older server\'s ORBCOMM answer never fills a METEOR plot');
+  const t0 = 1_000_000;
+  ok(!skyRereadDue('meteor', true, t0, t0 + SKY_PICK_REREAD_MS - 1) && skyRereadDue('meteor', true, t0, t0 + SKY_PICK_REREAD_MS) && skyRereadDue('funcube', true, t0, t0 + 5 * 60e3),
+     `a live Meteor / FUNcube pass reads the store again every ${SKY_PICK_REREAD_MS / 1000} s, no sooner`);
+  ok(!skyRereadDue('meteor', false, t0, t0 + 1e7) && !skyRereadDue('orbcomm', true, t0, t0 + 1e7) && !skyRereadDue(null, true, t0, t0 + 1e7) && !skyRereadDue('meteor', true, 0, t0),
+     'never between passes, never for ORBCOMM (its live dots come), never before the first read');
+  // both clients wired: the key and the dome on the three picks, one dome each
+  const web = fs.readFileSync(new URL('../web/client/src/satellites.ts', import.meta.url), 'utf8');
+  const app = fs.readFileSync(new URL('../src/components/SatellitePanel.tsx', import.meta.url), 'utf8');
+  ok(/skyKind = this\.deps\.skyGet \? skyPickKind\(p\.decoder, satPickTlm\(p\)\)/.test(web) && (web.match(/skyPlotSvg\(/g) || []).length === 1
+     && /this\.skyKind === 'funcube' \? this\.skyKeyHtml\(\)/.test(web) && /paintSkyB\(/.test(web) && !/data-act="orbsky"/.test(web),
+     'web: the kind from the pick (only with a sky reader), ONE dome, FUNcube\'s key in the telemetry head, Meteor\'s block');
+  ok(/skyKind = skyGet \? skyPickKind\(p\.picked\?\.decoder, satPickTlm\(p\.picked\)\)/.test(app) && (app.match(/<SkyPlotView/g) || []).length === 1
+     && /skyKind === 'funcube' && skyKey/.test(app) && /skyKind === 'meteor' && \(/.test(app) && /keep=\{skyKind\}/.test(app),
+     'app: the kind from the pick (only with a sky reader), ONE SkyPlotView, FUNcube\'s key in the telemetry head, Meteor\'s row');
 }
 console.log(`\ntest_skyplot_heat: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

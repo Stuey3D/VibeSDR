@@ -19,7 +19,7 @@
  * ★★ THE SERVER DOES THE WORK (THE CONTRACT): a row asks {"op":"pick"}; the server tunes, locks and attaches the decoder.
  *    ★ No flashing: COAST dims the readout.
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { plainEnglish } from '../utils/cwVocab';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
@@ -38,7 +38,7 @@ import ConstellationCard from './ConstellationCard';   // ★★ beta98
 import { constellationFor } from '../services/constellation';
 import { tlmLivePass, tlmLoadPasses, type TlmPass } from '../utils/tlmCharts';
 import { scrollLane } from '../constants/popupTokens';
-import SkyPlotView from './SkyPlotView';   // ★★ 2026-11-24 the ORBCOMM sky plot
+import SkyPlotView from './SkyPlotView';   // ★★ 2026-11-24 the sky plot (ORBCOMM; ★★★ b100 METEOR + FUNcube picks too)
 import SatPassPreview, { PassPlayGlyph } from './SatPassPreview';   // ★★★ beta97 PASS PREVIEW
 import { passHistoryBand, passHistoryFrom, passHistoryQuery, passLiveNow, passPreviewPress, passPreviewRow, passKey, passTrackFrom, passVerdict, previewId,
          PASS_GRADE_CSS, PASS_LIVE_NOW, PASS_PREVIEW_HINT, PASS_PREVIEW_STOP, PASS_START_DELAY_MS, PASS_VERDICT_ROWS, type PassPreviewRow, type PassTrack, type SkyHistory } from '../services/satPreview';
@@ -50,6 +50,7 @@ import { ORB_NO_TUNE, ORB_GUESS_COLOUR, orbRowGuess, type OrbLabelPlan } from '.
 // ★★★ beta94 THE TRANSPONDER FINDER — one set of words and rules with the web page (services/xpdr.ts)
 import { xpdrAgo, xpdrFaded, xpdrFollowText, xpdrFreqText, xpdrHeardText, xpdrHint, xpdrListenable, xpdrListenLabel, xpdrRowsSorted, xpdrSkimLine, xpdrWhat, XPDR_SKIM_TITLE, type XpdrRow, type XpdrStatus } from '../services/xpdr';
 import { parseSkyPlotJson, skyCellsAddDots, skyDotIn, skyPlotMerge, skyPlotQuery, skySelKind, skySelValid, skySourcesLine, skySummaryFor, SKY_PLOT_WHAT, SKY_SEL_ALL,
+         skyAnswerFits, skyPickKind, skyPickSel, skyPickTitle, skyRereadDue,   // ★★★ b100 the SKY PLOT key on a Meteor / FUNcube pick too
          type SkyCells, type SkyDot, type SkyMode, type SkySel, type SkySource } from '../utils/skyPlot';
 import { SAT_SCHED_CANCEL_WHAT, SAT_SCHED_PRIO_WHAT, SAT_SCHED_SHARED_NOTE, satPassKey, satSchedKeyText, satSchedPrioText, satSchedRowText,
          type SatSchedEntry, type SatSchedSlot, type SatSessionKind } from '../services/satSchedule';
@@ -450,7 +451,14 @@ export default function SatellitePanel(p: SatellitePanelProps) {
   }, [tlmCharts, galleryGet, tlmSat, p.picked?.norad]);   // eslint-disable-line react-hooks/exhaustive-deps
   // ★★ 2026-11-24 ORBCOMM — the sky plot: this radio's stored dots, read on the pick, then the live ones as they come
   const orbDec = p.picked?.decoder === 'orbcomm';
-  const [orbSky, setOrbSky] = useState(true);
+  /* ★★★ b100 every bird that feeds the sky plot gets its SKY PLOT (Stuart 11-29: "shouldnt the heatmap apply to all
+   *  satellites we can get a reading off such as meteor etc?"): ORBCOMM, a METEOR (LRPT) pick, a FUNcube telemetry pick —
+   *  only where the server can answer skyplot.json (no reader = no key). ORBCOMM opens on ALL as before, the others on their
+   *  own kind with ALL one key away; the choice is the pick's (ORBCOMM bird to ORBCOMM bird keeps it). */
+  const skyGet = p.skyGet;
+  const skyKind = skyGet ? skyPickKind(p.picked?.decoder, satPickTlm(p.picked)) : null;
+  const skyPick = skyKind === 'orbcomm' ? 'orbcomm' : `${skyKind}|${p.picked?.norad}|${p.picked?.tx}`;
+  const [skyOn, setSkyOn] = useState(true);
   const [skyDots, setSkyDots] = useState<SkyDot[]>([]);
   const [skyNote, setSkyNote] = useState('');
   // ★★★ beta94 the sky by position + the view (AUTO: the heatmap once there is enough, the live pass as a track on top)
@@ -458,24 +466,32 @@ export default function SatellitePanel(p: SatellitePanelProps) {
   const [skyMode, setSkyMode] = useState<SkyMode>('auto');
   // ★★★ b100 every bird's history: what the store holds, and the plot's choice (ALL by default — Meteor beside ORBCOMM)
   const [skySources, setSkySources] = useState<SkySource[]>([]);
-  const [skySel, setSkySel] = useState<SkySel>(SKY_SEL_ALL);
-  const skyGet = p.skyGet;
+  const [skySelSt, setSkySelSt] = useState<{ pick: string; sel: SkySel }>({ pick: '', sel: SKY_SEL_ALL });
+  const skySel = skySelSt.pick === skyPick ? skySelSt.sel : skyPickSel(skyKind);
+  const setSkySel = useCallback((v: SkySel) => setSkySelSt({ pick: skyPick, sel: v }), [skyPick]);
+  // ★★★ b100 a Meteor / FUNcube pass has no live dots: its plot is read again while the pass is on (skyRereadDue, floored)
+  const skyReadAt = useRef(0);
+  const skyReread = useRef(false);
+  const [skyRe, setSkyRe] = useState(0);
   useEffect(() => {
-    setSkyDots([]); setSkyNote(''); setSkyCells(null);
-    if (!orbDec) return;
-    if (!skyGet) { setSkyNote('This server has no sky plot to read'); return; }
+    const again = skyReread.current; skyReread.current = false;
+    if (!again) { setSkyDots([]); setSkyNote(''); setSkyCells(null); }
+    if (!skyKind || !skyGet) return;
     let live = true;
+    skyReadAt.current = Date.now();
     skyGet(skyPlotQuery(skySelKind(skySel), p.skyRadio ?? '', 0, 0, false, 'auto', false, { band: skySel.band })).then((txt) => {
       if (!live) return;
       let d = null; try { d = txt ? parseSkyPlotJson(JSON.parse(txt)) : null; } catch { d = null; }
+      if (d && !skyAnswerFits(d, skySel)) { d.dots = []; d.cells = null; }   // ★★★ b100 an older server answers ORBCOMM's only
       if (d) {
-        setSkyDots((prev) => skyPlotMerge(d!.dots, prev)); setSkyCells(d.cells); setSkySources(d.sources);
-        const v = skySelValid(skySel, d.sources);
+        const fresh = d.dots;
+        setSkyDots((prev) => skyPlotMerge(fresh, prev.filter((x) => x.kind == null && skyDotIn(x, skySel)))); setSkyCells(d.cells); setSkySources(d.sources); setSkyNote('');
+        const v = skySelValid(skySel, d.sources, skyKind);   // ★★★ b100 the picked bird's kind stays chosen with nothing stored
         if (d.sources.length && (v.kind !== skySel.kind || v.band !== skySel.band)) setSkySel(v);   // ★ a chip that went away → ALL
       } else setSkyNote('The stored sky plot could not be read — live dots only');
     }).catch(() => { if (live) setSkyNote('The stored sky plot could not be read — live dots only'); });
     return () => { live = false; };
-  }, [orbDec, p.picked?.norad, p.picked?.tx, skyGet, p.skyRadio, skySel.kind, skySel.band]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [skyKind, p.picked?.norad, p.picked?.tx, skyGet, p.skyRadio, skySel.kind, skySel.band, skyRe]);   // eslint-disable-line react-hooks/exhaustive-deps
   const orbStatus = p.orbcomm?.status ?? null;
   useEffect(() => {
     if (!orbDec || !orbStatus?.dots.length) return;
@@ -494,6 +510,9 @@ export default function SatellitePanel(p: SatellitePanelProps) {
   const scrollRef = useRef<ScrollView | null>(null);
   const pvY = useRef(0);
   const pvLive = passLiveNow(p.picked, p.readout, p.list, now);
+  useEffect(() => {   // ★★★ b100 (cheap: a comparison a render; the read itself at most every SKY_PICK_REREAD_MS)
+    if (skyOn && skyRereadDue(skyKind, pvLive, skyReadAt.current, Date.now())) { skyReadAt.current = Date.now(); skyReread.current = true; setSkyRe((n) => n + 1); }
+  });
   const pvId = pvRow ? previewId(pvRow) : null;
   const pvPress = (r: PassPreviewRow) => {
     const res = passPreviewPress(pvId, previewId(r), pvLive);
@@ -594,6 +613,21 @@ export default function SatellitePanel(p: SatellitePanelProps) {
   const stateLine = sw ? `VFO A · ${stateLine0 || tx?.label || ''}` : stateLine0;
   // ★ beta91 "In range for 4:12 · heading south" — from the pick's track (time order), only where certain
   const countdown = satCountdownText(sat, now, confirmed ? p.orbit : null);
+  /* ★★★ b100 THE SKY PLOT's key and dome — ORBCOMM's panel, a FUNcube pick's telemetry head, a Meteor pick's own row: one
+   *  of each, so every bird's plot is the same (the summary says "No dots yet" while the store holds none for the choice) */
+  const skyKey = !!skyKind && (
+    <DecoderKey label="SKY PLOT" active={skyOn} onPress={() => setSkyOn((v) => !v)} accessibilityLabel={skyPickTitle(skyKind)} />
+  );
+  const skyDome = !!skyKind && skyOn && (
+    <View style={s.orbSky}>
+      <SkyPlotView dots={skyDots} ink={tk.value} muted={tk.muted} font={F} maxW={big ? 360 : 260} maxDraw={1500}
+                   cells={skyCells} mode={skyMode} onMode={setSkyMode} nowSec={skyNow} norad={p.picked?.norad ?? 0}
+                   sources={skySources} sel={skySel} onSel={setSkySel} keep={skyKind}
+                   label="Sky plot: where this aerial hears the satellites" />
+      <Text style={[s.detailNp, s.center]}>{[skySummaryFor(skyMode, skyCells, skyDots, skyNow, false, p.picked?.norad ?? 0) || 'No dots yet — they appear as the birds are heard', skySourcesLine(skyDots), skyNote].filter(Boolean).join(' · ')}</Text>
+      {big && <Text style={[s.detailNp, s.center]}>{SKY_PLOT_WHAT}</Text>}
+    </View>
+  );
 
   return (
     <DecoderShell bottom={p.bottomOffset} maxWidth={SAT_MAX_W}>
@@ -718,6 +752,16 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                     onInfo={() => {}} onStatus={() => {}} onPrevState={() => {}} />
                 </View>
               )}
+              {/* ★★★ b100 a METEOR pick's sky plot, under its picture: the key on a row of its own, the dome */}
+              {confirmed && showA && skyKind === 'meteor' && (
+                <View style={s.pk} testID="satSkyMeteor">
+                  <View style={s.nameRow}>
+                    <Text style={[s.detailNp, { flexShrink: 1 }]} numberOfLines={1}>METEOR · where this aerial hears it</Text>
+                    <View style={s.keys}>{skyKey}</View>
+                  </View>
+                  {skyDome}
+                </View>
+              )}
               {/* ★★ 1.3 the telemetry, as values with units (a channel with no published calibration says "raw") */}
               {/* ★ beta92 a CW beacon on A: its decoded text, as CW shows it elsewhere */}
               {confirmed && showA && p.picked?.decoder === 'cw' && (
@@ -736,6 +780,7 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                       <DecoderKey label="CHARTS" active={tlmCharts} onPress={() => { setTlmCharts((v) => !v); setTlmRaw(false); }}
                                   accessibilityLabel="Telemetry charts: this pass, and the last passes saved in the gallery" />
                       {!!tlmHex && <DecoderKey label="RAW" active={tlmRaw} onPress={() => { setTlmRaw((v) => !v); setTlmCharts(false); }} accessibilityLabel="The frame's bytes as received" />}
+                      {skyKind === 'funcube' && skyKey}
                     </View>
                   </View>
                   {tlmCharts ? <TlmCharts pass={tlmLive} live across={tlmAcross} acrossNote={tlmAcrossNote}
@@ -751,6 +796,8 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                   </>}
                 </View>
               )}
+              {/* ★★★ b100 a FUNcube pick's sky plot, under its telemetry (its key is in the telemetry's head) */}
+              {confirmed && showA && tlmDec && skyKind === 'funcube' && skyDome}
               {/* ★★ beta98 THE CONSTELLATION CARD — a PSK satellite decoder's points and lights; frames only while it is shown */}
               {confirmed && !!p.onConstellation && constellationFor(p.picked?.decoder) && (
                 <ConstellationCard visible={showA && !minimised} onWant={p.onConstellation} big={big} />
@@ -820,8 +867,7 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                   <View style={s.nameRow}>
                     <Text style={[s.mono, { flexShrink: 1 }]}>{orbHeadText(orbStatus)}</Text>
                     <View style={s.keys}>
-                      <DecoderKey label="SKY PLOT" active={orbSky} onPress={() => setOrbSky((v) => !v)}
-                                  accessibilityLabel="The sky plot: where this aerial hears the ORBCOMM satellites" />
+                      {skyKey}
                     </View>
                   </View>
                   <Text style={[s.detailNp, s.caveat]}>{ORB_NO_TUNE}</Text>
@@ -852,16 +898,7 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                       ))}
                     </View>
                   )}
-                  {orbSky && (
-                    <View style={s.orbSky}>
-                      <SkyPlotView dots={skyDots} ink={tk.value} muted={tk.muted} font={F} maxW={big ? 360 : 260} maxDraw={1500}
-                                   cells={skyCells} mode={skyMode} onMode={setSkyMode} nowSec={skyNow} norad={p.picked?.norad ?? 0}
-                                   sources={skySources} sel={skySel} onSel={setSkySel}
-                                   label="Sky plot: where this aerial hears the satellites" />
-                      <Text style={[s.detailNp, s.center]}>{[skySummaryFor(skyMode, skyCells, skyDots, skyNow, false, p.picked?.norad ?? 0) || 'No dots yet — they appear as the birds are heard', skySourcesLine(skyDots), skyNote].filter(Boolean).join(' · ')}</Text>
-                      {big && <Text style={[s.detailNp, s.center]}>{SKY_PLOT_WHAT}</Text>}
-                    </View>
-                  )}
+                  {skyDome}
                   <Text style={[s.detailNp, s.orbHead]}>RECENT PACKETS</Text>
                   <LiveBox rows={8} testID="satOrbPackets">
                   {p.orbcomm?.pkts.length ? p.orbcomm.pkts.map((k) => (

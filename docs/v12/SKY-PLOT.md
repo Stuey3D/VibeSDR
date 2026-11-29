@@ -39,7 +39,7 @@ test) pass every filter, as in the logs.
 | `GET /vibeserver/skyplot.png?…` | the server's own picture (520 × 584, the same filters) |
 | `orbcomm_status.dots` | the live plot: dots added since the last status (the SATELLITE box appends them) |
 | the gallery | at each ORBCOMM pass's end (the pick sets) or a stop: this radio's ORBCOMM plot as a PNG item (kind `orbcomm`) |
-| SATELLITE box (ORBCOMM pick), app + web | the plot, loaded from skyplot.json for this radio, live dots appended |
+| SATELLITE box (ORBCOMM, METEOR or FUNcube telemetry pick — ★★★ b100 the last two), app + web | the plot, loaded from skyplot.json for this radio, live ORBCOMM dots appended; a Meteor / FUNcube pick opens on its own kind and is re-read every 2 min during its pass |
 
 Colours (server `snrColour`, clients the same four stops): 0 dB deep blue (50,60,200) · 6 dB teal (30,170,190) · 12 dB
 green (60,200,80) · 18 dB+ yellow (250,225,40); grey (110,110,110) = nothing decoded, drawn underneath.
@@ -245,3 +245,31 @@ Tests: `test-skyplot-sources` (records old and new, the Feeder, views, JSON, res
 `test-lrpt-host` (a synthetic Meteor pass through the host → decoded Meteor dots at the bird's az/el; noise → grey only),
 `test-fctlm` §4 (the sky second's good frames = the decoder's), `scripts/test_sat_preview.ts` (band history, carrier weight,
 an older server, the words), `scripts/test_skyplot_heat.ts` (kinds/bands/FEC read, chips, legend, queries).
+
+### ★★★ b100 — THE SATELLITE BOX'S SKY PLOT ON EVERY BIRD THAT FEEDS IT
+
+Stuart (11-29): the plot should apply to every satellite we get a reading off. The SATELLITE box offered SKY PLOT only on an
+ORBCOMM pick; a **METEOR (LRPT) pick** and a **FUNcube telemetry pick** (`fctlm`, or the transponder finder decoding the
+telemetry — `satPickTlm`) have the same key and dome now, web (`satellites.ts` `paintDome`, one dome for every bird) and app
+(`SatellitePanel.tsx`, one `SkyPlotView`). `skyPlot.ts` `skyPickKind` / `skyPickSel`:
+
+| pick | the key | opens on |
+|---|---|---|
+| ORBCOMM | its panel's head (as before) | ALL (as before; live dots join only a plot that shows ORBCOMM) |
+| METEOR LRPT | a row of its own under the picture ("METEOR · where this aerial hears it") | METEOR |
+| FUNcube telemetry | the telemetry head, beside CHARTS / RAW | FUNCUBE |
+
+- **Only where the server can answer skyplot.json** (the client has a reader: `skyGet`) — no reader, no key, on every pick.
+- The picked bird's kind **keeps its key with nothing stored yet** (`skySelValid` / `skySourceChips` `keep`): a Meteor pick
+  on a store of ORBCOMM only shows ALL · ORBCOMM · METEOR (0) with METEOR on and the dome saying "No dots yet" — never
+  ORBCOMM's dots under Meteor's name; an empty store shows no keys and "No dots yet".
+- An older server answers ORBCOMM's to a kind it does not know (`skyAnswerFits`: its `kind` says so) — that answer never
+  fills a Meteor / FUNcube plot.
+- Meteor and FUNcube have no live dots (the Feeder batches every 30 s), so during the pick's pass the plot is read again
+  every **2 min** (`SKY_PICK_REREAD_MS`, `skyRereadDue`) while it is shown — never between passes, never for ORBCOMM.
+
+Tests: `scripts/test_skyplot_heat.ts` (the pick's kind, the opening choice, the kept key, an older server, the re-read
+floor, both clients wired with one dome each), `scripts/test-web-sat-sky.mjs` (the real server + headless Edge: a Meteor
+pick's row and dome on METEOR then ALL, the key hiding the dome; a FUNcube pick's key beside CHARTS; an empty store's
+"No dots yet").
+

@@ -79,10 +79,13 @@ export interface SkySel { kind: SkyKind | 'all'; band: SkyBand | '' }
 export const SKY_SEL_ALL: SkySel = { kind: 'all', band: '' };
 /** The chips to offer: a kind row only when the store holds two or more kinds, a band row only with two or more bands
  *  (one source = nothing to choose: no chips). Counts are the 30-day dots (heard + grey). */
-export function skySourceChips(src: SkySource[]): { kinds: { id: SkyKind | 'all'; label: string; n: number }[]; bands: { id: SkyBand | ''; label: string; n: number }[] } {
+export function skySourceChips(src: SkySource[], keep: SkyKind | null = null): { kinds: { id: SkyKind | 'all'; label: string; n: number }[]; bands: { id: SkyBand | ''; label: string; n: number }[] } {
   const byKind = new Map<SkyKind, number>(), byBand = new Map<SkyBand, number>();
   for (const s of src) { byKind.set(s.kind, (byKind.get(s.kind) ?? 0) + s.n + s.grey); byBand.set(s.band, (byBand.get(s.band) ?? 0) + s.n + s.grey); }
   const total = [...byKind.values()].reduce((a, b) => a + b, 0);
+  // ★★★ b100 the PICKED bird's kind keeps its key with nothing stored yet ("No dots yet" under it), so ALL stays one tap
+  //   away beside the other birds' history — the one chip that may read 0 (it is the plot of what the box is decoding)
+  if (keep && !byKind.has(keep) && byKind.size >= 1) byKind.set(keep, 0);
   const kinds = byKind.size >= 2
     ? [{ id: 'all' as const, label: 'ALL', n: total }, ...SKY_KINDS.filter((k) => byKind.has(k)).map((k) => ({ id: k, label: SKY_KIND_LABEL[k], n: byKind.get(k)! }))]
     : [];
@@ -91,9 +94,10 @@ export function skySourceChips(src: SkySource[]): { kinds: { id: SkyKind | 'all'
     : [];
   return { kinds, bands };
 }
-/** A choice the store can still answer (a chip that went away falls back to ALL). */
-export function skySelValid(sel: SkySel, src: SkySource[]): SkySel {
-  const kind = sel.kind === 'all' || src.some((s) => s.kind === sel.kind) ? sel.kind : 'all';
+/** A choice the store can still answer (a chip that went away falls back to ALL). ★★★ b100 `keep` = the picked bird's kind
+ *  (skyPickSel): kept with nothing stored, so a Meteor pick on a store of ORBCOMM only says "No dots yet", not ORBCOMM's. */
+export function skySelValid(sel: SkySel, src: SkySource[], keep: SkyKind | null = null): SkySel {
+  const kind = sel.kind === 'all' || sel.kind === keep || src.some((s) => s.kind === sel.kind) ? sel.kind : 'all';
   const band = !sel.band || src.some((s) => s.band === sel.band) ? sel.band : '';
   return { kind, band };
 }
@@ -512,8 +516,8 @@ export const skyModeOf = (v: string | undefined): SkyMode => (v === 'tracks' || 
 
 /** ★★★ b100 the web page's source chips (data-act="skysrc" data-k = 'all' | a kind; data-act="skyband" data-b = '' | a
  *  band) — only what the store holds, and nothing at all for a single source. Same rules as the app (skySourceChips). */
-export function skySourceChipsHtml(src: SkySource[], sel: SkySel): string {
-  const c = skySourceChips(src);
+export function skySourceChipsHtml(src: SkySource[], sel: SkySel, keep: SkyKind | null = null): string {
+  const c = skySourceChips(src, keep);
   const e = (t: string) => t.replace(/[<>&"]/g, '');
   let h = '';
   if (c.kinds.length) h += '<div class="sky-modes sky-src" role="group" aria-label="Which satellites the plot shows">'
@@ -535,4 +539,37 @@ export function skyLegendSourcesHtml(src: SkySource[], sel: SkySel): string {
 export function skySelWith(sel: SkySel, what: 'kind' | 'band', v: string | undefined): SkySel {
   if (what === 'kind') return { ...sel, kind: isSkyKind(v) ? v : 'all' };
   return { ...sel, band: isSkyBand(v) ? v : '' };
+}
+
+/* ★★★ b100 THE SATELLITE BOX'S SKY PLOT FOR EVERY BIRD THAT FEEDS IT (Stuart 11-29: "shouldnt the heatmap apply to all
+ *  satellites we can get a reading off such as meteor etc?"). ORBCOMM's pick had the SKY PLOT key; a METEOR (LRPT) pick and a
+ *  FUNcube telemetry pick (fctlm, or the transponder finder decoding the telemetry) have it too, one dome (the web page's
+ *  satellites.ts skyDomeHtml, the app's SkyPlotView). ORBCOMM opens on ALL (Meteor beside it, as before); the others open
+ *  on their own kind, ALL one key away. */
+/** The sky kind a pick feeds (null = none: no SKY PLOT key). `tlm` = the pick decodes FUNcube telemetry (satPickTlm). */
+export function skyPickKind(decoder: string | null | undefined, tlm = false): SkyKind | null {
+  if (decoder === 'orbcomm') return 'orbcomm';
+  if (decoder === 'lrpt') return 'meteor';
+  if (decoder === 'fctlm' || tlm) return 'funcube';
+  return null;
+}
+/** The plot's opening choice for a pick: ORBCOMM's ALL, the others their own kind. */
+export function skyPickSel(kind: SkyKind | null): SkySel {
+  return !kind || kind === 'orbcomm' ? SKY_SEL_ALL : { kind, band: '' };
+}
+/** The key's title / accessibility label for the pick's kind. */
+export function skyPickTitle(kind: SkyKind | null): string {
+  const who = kind === 'meteor' ? 'the Meteor satellites' : kind === 'funcube' ? 'FUNcube’s telemetry' : 'the ORBCOMM satellites';
+  return `The sky plot: where this aerial hears ${who} (ALL: every satellite it has heard)`;
+}
+/** ★★★ b100 how often a Meteor / FUNcube pick's dome is read again DURING its pass (ORBCOMM's gets live dots; these only
+ *  reach the store in the Feeder's 30 s batches). Floored at 2 min: one skyplot.json a listener a 2 min, a pass only. */
+export const SKY_PICK_REREAD_MS = 120_000;
+export function skyRereadDue(kind: SkyKind | null, passLive: boolean, lastAt: number, nowMs: number): boolean {
+  return (kind === 'meteor' || kind === 'funcube') && passLive && lastAt > 0 && nowMs - lastAt >= SKY_PICK_REREAD_MS;
+}
+/** ★★★ b100 an answer for the choice asked: a server from before b100 answers ORBCOMM's to a kind it does not know (its
+ *  "kind" says so) — a METEOR / FUNCUBE plot then holds nothing, never ORBCOMM's dots under another bird's name. */
+export function skyAnswerFits(d: SkyPlotData, sel: SkySel): boolean {
+  return sel.kind === 'all' || d.kind === sel.kind;
 }

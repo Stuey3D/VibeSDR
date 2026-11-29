@@ -57,6 +57,7 @@ import { parseXpdrStatus, xpdrAgo, xpdrFaded, xpdrFollowText, xpdrFreqText, xpdr
 import { ConstellationCard } from './constellationCard';   // ★★ beta98 the constellation + decoder-health card
 import { constellationFor } from '../../../src/services/constellation';
 import { parseSkyPlotJson, skyCellsAddDots, skyDotIn, skyLegendSourcesHtml, skyModeOf, skyModesHtml, skyPlotMerge, skyPlotQuery, skyPlotSvg, skySceneFor, skySelKind, skySelValid, skySelWith,
+  skyAnswerFits, skyPickKind, skyPickSel, skyPickTitle, skyRereadDue, type SkyKind,   // ★★★ b100 the SKY PLOT key on a Meteor / FUNcube pick too
   skySourceChipsHtml, skySourcesLine, skySummaryFor, SKY_LEGEND, SKY_PLOT_WHAT, SKY_SEL_ALL, type SkyCells, type SkyDot, type SkyMode, type SkySel, type SkySource } from '../../../src/utils/skyPlot';
 
 /** ★★★ beta98 Replace a live area's markup keeping each fixed-height list's place (.sat-live, named by data-live): a list
@@ -460,7 +461,13 @@ export class SatPanel {
   private sXp!: HTMLElement; private xp: XpdrStatus | null = null; private xpKey = '';   // ★★★ beta94 the transponder finder
   private orb: OrbView | null = null;
   private orbMaxK = 0;
-  private orbSky = true;
+  /** ★★★ b100 the dome shown (SKY PLOT key) — one switch for every bird that feeds the plot */
+  private skyOn = true;
+  /** ★★★ b100 the sky kind the pick feeds (skyPickKind: ORBCOMM, METEOR, FUNCUBE) — null = no SKY PLOT key */
+  private skyKind: SkyKind | null = null;
+  private skyReadAt = 0;
+  // ★★★ b100 a Meteor / FUNcube pick's own sky plot (ORBCOMM's sits in its panel): the key row and the dome
+  private sSkyB!: HTMLElement; private bSkyK!: HTMLElement; private bSky!: HTMLElement; private bSkyKKey = ''; private bSkyKey = '';
   private skyDots: SkyDot[] = [];
   private skyNote = '';
   // ★★★ beta94 the sky by position + the view (AUTO: the heatmap once there is enough, the live pass a track on top)
@@ -507,6 +514,7 @@ export class SatPanel {
       +   `<div class="sat-key sat-dim" data-s="key" hidden></div></div></div>`
       + `<div class="sat-img" data-s="img" hidden></div><div class="sat-cw" data-s="cw" hidden></div><div class="sat-pk sat-live" data-s="pk" data-live="pk" hidden></div><div class="sat-tlm" data-s="tlm" hidden></div>`
       + `<div class="sat-orb" data-s="orb" hidden><div data-o="txt"></div><div class="sat-sky" data-o="sky"></div><div data-o="pk"></div></div>`
+      + `<div class="sat-orb sat-skyb" data-s="skyb" hidden><div data-o="skyk"></div><div class="sat-sky" data-o="sky"></div></div>`
       + `<div class="sat-xp" data-s="xp" hidden></div>`
       + `<div class="sat-img sat-bimg" data-s="bimg" hidden><canvas width="320" height="256" aria-label="The picture VFO B is receiving"></canvas></div></div>`
       + `<div class="sat-sync sat-dim" data-s="sync"></div>`
@@ -525,6 +533,7 @@ export class SatPanel {
     this.sKey = q('key'); this.sTlm = q('tlm'); this.sMap = this.el.querySelector('[data-act="map"]') as HTMLButtonElement;
     this.sVb = q('vb'); this.sCw = q('cw'); this.sBImg = q('bimg'); this.bCanvas = this.sBImg.querySelector('canvas') as HTMLCanvasElement;
     this.sOrb = q('orb');
+    this.sSkyB = q('skyb'); this.bSkyK = this.sSkyB.querySelector('[data-o="skyk"]') as HTMLElement; this.bSky = this.sSkyB.querySelector('[data-o="sky"]') as HTMLElement;
     this.sXp = q('xp');
     // ★★ beta98 THE CONSTELLATION CARD — under the decoder's own lines (telemetry / the picture), above ORBCOMM's panel
     ConstellationCard.ensureCss();
@@ -699,7 +708,7 @@ export class SatPanel {
     if (r.pickGone && this.picked) {
       this.picked = null; this.pending = null; this.picture = false; this.pictureDone = false; this.decLine = ''; this.packets = [];
       this.track = null; this.trackAsk = null; this.tlm = null; this.aText = ''; this.aBeacon = null; this.vfobClear(); this.lend(false);
-      this.orb = null; this.xp = null; this.skyDots = []; this.skyCells = null; this.skyNote = ''; this.skySeq++;
+      this.orb = null; this.xp = null; this.skyDots = []; this.skyCells = null; this.skyNote = ''; this.skySeq++; this.skyKind = null;
       this.refusal = r.why || 'The satellite pick ended';
       this.deps.pickGone?.();
       this.sList.open = true;
@@ -717,7 +726,13 @@ export class SatPanel {
     if (changed) { this.aText = ''; this.aBeacon = null; this.vfobClear(); this.picture = false; this.pictureDone = false; this.packets = []; this.decLine = ''; this.sized = false; this.track = null; this.trackAsk = null; this.tlm = null; if (this.big !== this.handBig) this.setBig(this.handBig, false); if (this.tlmCharts) this.tlmLoad(); }
     if (changed && !orbToOrb) { this.orb = null; this.xp = null; this.skyDots = []; this.skyCells = null; this.skyNote = ''; this.skySeq++; }
     this.picked = p; this.pending = null; this.refusal = '';
-    if (changed && !orbToOrb && p.decoder === 'orbcomm') this.skyLoad();
+    /* ★★★ b100 every bird that feeds the sky plot gets its SKY PLOT (Stuart 11-29): ORBCOMM opens on ALL as before, a Meteor or
+     *  FUNcube pick on its own kind — ALL one key away. Only where the server can answer skyplot.json (no reader = no key). */
+    if (changed && !orbToOrb) {
+      this.skyKind = this.deps.skyGet ? skyPickKind(p.decoder, satPickTlm(p)) : null;
+      this.skySel = skyPickSel(this.skyKind); this.skySources = []; this.oSkyKey = ''; this.bSkyKey = '';
+      if (this.skyKind) this.skyLoad();
+    }
     const t = this.pickedTx();
     if (t) this.deps.follow(p.decoder, t, p.params, p.audio);   // ★★ beta92 the server's own parameters (and passband): the page JOINS its run
     if (changed && !orbToOrb && t && p.view) this.deps.zoomView?.(p.viewCentre ?? txTuneHz(t), p.view);   // ★★ an ORBCOMM pick: the band's centre   // ★★ beta93 open at the pick's own view
@@ -785,18 +800,22 @@ export class SatPanel {
   xpdrNow(): XpdrStatus | null { return this.picked?.decoder === 'xpdr' ? this.xp : null; }
   /** the ORBCOMM state now (tests) */
   orbNow(): OrbView | null { return this.orb; }
-  /** This radio's stored ORBCOMM dots (the server's skyplot.json), read once per pick; live dots join as they come. */
+  /** This radio's stored dots (the server's skyplot.json) for the plot's choice, read once per pick (and again on a live
+   *  Meteor / FUNcube pass, skyRereadDue); live ORBCOMM dots join as they come. */
   private skyLoad() {
     const seq = ++this.skySeq;
+    this.skyReadAt = Date.now();
     if (!this.deps.skyGet) { this.skyNote = 'This server has no sky plot to read'; return; }
     // ★★★ b100 every source by default (an older server answers ORBCOMM's: kind=all is not a kind it knows)
     this.deps.skyGet(skyPlotQuery(skySelKind(this.skySel), this.deps.skyRadio?.() ?? '', 0, 0, false, 'auto', false, { band: this.skySel.band })).then((txt) => {
       if (seq !== this.skySeq) return;
       let d = null; try { d = txt ? parseSkyPlotJson(JSON.parse(txt)) : null; } catch { d = null; }
+      if (d && !skyAnswerFits(d, this.skySel)) { d.dots = []; d.cells = null; }   // ★★★ b100 an older server: ORBCOMM's only
       if (d) {
         this.skyDots = skyPlotMerge(d.dots, this.skyDots.filter((x) => x.kind == null && skyDotIn(x, this.skySel)));   // ★ live dots kept
+        this.skyNote = '';
         this.skyCells = d.cells; this.skySources = d.sources;
-        const v = skySelValid(this.skySel, d.sources);
+        const v = skySelValid(this.skySel, d.sources, this.skyKind);   // ★★★ b100 the picked bird's kind stays chosen with nothing stored
         if (d.sources.length && (v.kind !== this.skySel.kind || v.band !== this.skySel.band)) { this.skySel = v; this.skyLoad(); return; }
       } else this.skyNote = 'The stored sky plot could not be read — live dots only';
       if (this.open) this.paintPick();
@@ -833,6 +852,8 @@ export class SatPanel {
     this.pv.tick(this.pvLive());   // ★★★ beta97 a pass really happening on the pick takes priority over a preview
     this.askTrack();
     if (Date.now() - this.listAt > satListEveryMs(this.list)) { this.deps.list(); this.listAt = Date.now(); }
+    // ★★★ b100 a Meteor / FUNcube pass has no live dots: its dome is read again (floored) while the pass is on and shown
+    if (this.skyOn && skyRereadDue(this.skyKind, this.pvLive(), this.skyReadAt, Date.now())) this.skyLoad();
     this.render();
   }
 
@@ -855,12 +876,12 @@ export class SatPanel {
     if (act === 'tlmraw') { this.tlmRaw = !this.tlmRaw; if (this.tlmRaw) this.tlmCharts = false; this.paintPick(); return; }
     if (act === 'tlmcharts') { this.tlmCharts = !this.tlmCharts; if (this.tlmCharts) { this.tlmRaw = false; this.tlmLoad(); } this.paintPick(); return; }
     if (act === 'tlmall') { this.tlmAll = !this.tlmAll; this.paintPick(); return; }
-    if (act === 'orbsky') { this.orbSky = !this.orbSky; this.paintPick(); return; }
+    if (act === 'skyplot') { this.skyOn = !this.skyOn; this.paintPick(); return; }
     if (act === 'skymode') { this.skyMode = skyModeOf(b.dataset.v); this.paintPick(); return; }
     // ★★★ b100 the source / band chips: a new read of the store for that choice
     if (act === 'skysrc' || act === 'skyband') {
       this.skySel = skySelWith(this.skySel, act === 'skysrc' ? 'kind' : 'band', act === 'skysrc' ? b.dataset.k : b.dataset.b);
-      this.skyDots = []; this.skyCells = null; this.oSkyKey = ''; this.skyLoad(); this.paintPick(); return;
+      this.skyDots = []; this.skyCells = null; this.oSkyKey = ''; this.bSkyKey = ''; this.skyLoad(); this.paintPick(); return;
     }
     if (act === 'xexplain') { xpdrCwPlainSet(!xpdrCwPlain()); this.xpKey = ''; this.render(); return; }   // ★★ beta96
     if (act === 'xskim') { const k = this.xp?.skim; if (k && this.deps.xpdrSkim) { this.deps.xpdrSkim(!k.on); k.on = !k.on; this.xpKey = ''; this.render(); } return; }   // ★★★ beta97
@@ -1181,7 +1202,8 @@ export class SatPanel {
       const hex = satTelemetryHex(this.tlm);
       liveRepaint(this.sTlm, `<div class="sat-1l">${esc(satTelemetryHead(this.tlm))}<span class="sat-tk">`
         + `<button data-act="tlmcharts" class="${this.tlmCharts ? 'on' : ''}" aria-pressed="${this.tlmCharts}" title="Telemetry charts: this pass, and the last passes saved in the gallery">CHARTS</button>`
-        + `${hex ? `<button data-act="tlmraw" class="${this.tlmRaw ? 'on' : ''}" aria-pressed="${this.tlmRaw}" title="The frame's bytes as received">RAW</button>` : ''}</span></div>`
+        + `${hex ? `<button data-act="tlmraw" class="${this.tlmRaw ? 'on' : ''}" aria-pressed="${this.tlmRaw}" title="The frame's bytes as received">RAW</button>` : ''}`
+        + (this.skyKind === 'funcube' ? this.skyKeyHtml() : '') + `</span></div>`
         + (this.tlmCharts ? tlmChartsHtml({ pass: tlmLivePass(this.tlm?.hist, this.tlm?.sat || ''), live: true, across: this.tlmAcross,
                                             acrossNote: this.tlmAcrossNote, width: this.sTlm.clientWidth || 300, all: this.tlmAll })
           : this.tlmRaw && hex ? `<div class="sat-dim" style="word-break:break-all">${esc(hex)}</div>`
@@ -1191,6 +1213,7 @@ export class SatPanel {
     }
     // ★★ 2026-11-24 ORBCOMM — its own panel
     this.paintOrb(showA && this.picked?.decoder === 'orbcomm');
+    this.paintSkyB(showA && (this.skyKind === 'meteor' || this.skyKind === 'funcube'), tl);   // ★★★ b100
     this.paintXpdr(showA && this.picked?.decoder === 'xpdr');   // ★★★ beta94
     this.cstA = showA; this.cstSync();   // ★★ beta98 the constellation card
     // ★★ 1.9 the MAP key — a packet downlink, once a station with a position is heard (no dead key)
@@ -1248,7 +1271,7 @@ export class SatPanel {
     this.sOrb.hidden = !show;
     if (!show) return;
     const v = this.orb, st = v?.status ?? null;
-    let h = `<div>${esc(orbHeadText(st))}<span class="sat-tk"><button data-act="orbsky" class="${this.orbSky ? 'on' : ''}" aria-pressed="${this.orbSky}" title="The sky plot: where this aerial hears the ORBCOMM satellites">SKY PLOT</button></span></div>`
+    let h = `<div>${esc(orbHeadText(st))}<span class="sat-tk">${this.skyKind ? this.skyKeyHtml() : ''}</span></div>`
       + `<div class="sat-cav">${esc(ORB_NO_TUNE)}</div><div class="sat-cav">${esc(ORB_CAVEAT)}</div>`;
     const note = orbNoteText(st);
     h += `<div class="sat-note sat-1l">${esc(note || '\u00a0')}</div>`;   // ★★★ beta98 always one line (never appears / goes)
@@ -1269,27 +1292,46 @@ export class SatPanel {
         + ORB_CARRIER_CHOICES.map((k) => `<button data-act="orbmax" data-v="${k}" class="${k === this.orbMaxK ? 'on' : ''}" aria-pressed="${k === this.orbMaxK}"`
           + ` title="${k ? `Follow at most ${k} ORBCOMM carrier${k === 1 ? '' : 's'}` : 'AUTO: the decoder follows up to four'}">${orbCarriersLabel(k)}</button>`).join('') + `</div>`;
     if (h !== this.oTxtKey) { this.oTxtKey = h; liveRepaint(this.oTxt, h); }
-    this.oSky.hidden = !this.orbSky;
-    if (this.orbSky) {
-      const now = Math.floor(Date.now() / 10000) * 10, norad = this.picked?.norad ?? 0;
-      const sum = [skySummaryFor(this.skyMode, this.skyCells, this.skyDots, now, false, norad) || 'No dots yet — they appear as the birds are heard', this.skyNote].filter(Boolean).join(' · ');
-      const bySrc = skySourcesLine(this.skyDots);   // ★★★ b100 "ORBCOMM 12,300 · METEOR 420 · FUNCUBE 96 (1.4 RS bytes fixed a frame)"
-      const key = `${this.skyDots.length}|${this.skyDots[0]?.t ?? 0}|${sum}|${bySrc}|${this.big ? 1 : 0}|${this.skyMode}|${now}|${this.skyCells?.cells.size ?? -1}|${this.skySel.kind}|${this.skySel.band}|${this.skySources.length}`;
-      if (key !== this.oSkyKey) {
-        this.oSkyKey = key;
-        this.oSky.innerHTML = skyPlotSvg(skySceneFor(this.skyMode, this.skyCells, this.skyDots, now, 300, 3000, norad), 'Sky plot: where this aerial hears the satellites')
-          + (this.skyCells ? skyModesHtml(this.skyMode) : '')
-          + skySourceChipsHtml(this.skySources, this.skySel)
-          + `<div class="sat-leg">${SKY_LEGEND.map((k) => `<span><i style="background:${k.css}"></i>${esc(k.label)}</span>`).join('')}</div>`
-          + skyLegendSourcesHtml(this.skySources, this.skySel)
-          + `<div class="sat-skys">${esc(sum)}</div>` + (bySrc ? `<div class="sat-skys" data-s="bysrc">${esc(bySrc)}</div>` : '')
-          + (this.big ? `<div class="sat-skys">${esc(SKY_PLOT_WHAT)}</div>` : '');
-      }
-    }
+    const dome = this.skyOn && !!this.skyKind;
+    this.oSky.hidden = !dome;
+    if (dome) this.oSkyKey = this.paintDome(this.oSky, this.oSkyKey);
     const pk = `<div class="sat-pkh">RECENT PACKETS</div><div class="sat-pks sat-live" data-live="opk">`
       + (v?.pkts.length ? v.pkts.map((k) => `<div data-k="${esc(orbPktKey(k))}"><div>${esc(orbPktLine(k))}${snrChipHtml('orbcomm', k.snr)}</div>` + (k.raw && k.hex ? `<div class="sat-hex">${esc(k.hex)}</div>` : '') + `</div>`).join('')
         : `<div class="sat-dim">no packets yet</div>`) + `</div>`;
     if (pk !== this.oPkKey) { this.oPkKey = pk; liveRepaint(this.oPk, pk); }
+  }
+
+  /** ★★★ b100 the SKY PLOT key (ORBCOMM's head, FUNcube's telemetry head, Meteor's own row) — one switch for the dome */
+  private skyKeyHtml(): string {
+    return `<button data-act="skyplot" class="${this.skyOn ? 'on' : ''}" aria-pressed="${this.skyOn}" title="${esc(skyPickTitle(this.skyKind))}">SKY PLOT</button>`;
+  }
+  /** ★★★ b100 THE DOME — ORBCOMM's panel and a Meteor / FUNcube pick's block draw the same one: the plot (redrawn only when
+   *  its dots, view or choice change), AUTO / TRACKS / HEATMAP, the source and band keys, the legend, the summary ("No dots
+   *  yet" with nothing stored for the choice). Returns the new key. */
+  private paintDome(host: HTMLElement, was: string): string {
+    const now = Math.floor(Date.now() / 10000) * 10, norad = this.picked?.norad ?? 0;
+    const sum = [skySummaryFor(this.skyMode, this.skyCells, this.skyDots, now, false, norad) || 'No dots yet — they appear as the birds are heard', this.skyNote].filter(Boolean).join(' · ');
+    const bySrc = skySourcesLine(this.skyDots);   // ★★★ b100 "ORBCOMM 12,300 · METEOR 420 · FUNCUBE 96 (1.4 RS bytes fixed a frame)"
+    const key = `${this.skyDots.length}|${this.skyDots[0]?.t ?? 0}|${sum}|${bySrc}|${this.big ? 1 : 0}|${this.skyMode}|${now}|${this.skyCells?.cells.size ?? -1}|${this.skySel.kind}|${this.skySel.band}|${this.skySources.length}|${this.skyKind}`;
+    if (key === was) return was;
+    host.innerHTML = skyPlotSvg(skySceneFor(this.skyMode, this.skyCells, this.skyDots, now, 300, 3000, norad), 'Sky plot: where this aerial hears the satellites')
+      + (this.skyCells ? skyModesHtml(this.skyMode) : '')
+      + skySourceChipsHtml(this.skySources, this.skySel, this.skyKind)
+      + `<div class="sat-leg">${SKY_LEGEND.map((k) => `<span><i style="background:${k.css}"></i>${esc(k.label)}</span>`).join('')}</div>`
+      + skyLegendSourcesHtml(this.skySources, this.skySel)
+      + `<div class="sat-skys">${esc(sum)}</div>` + (bySrc ? `<div class="sat-skys" data-s="bysrc">${esc(bySrc)}</div>` : '')
+      + (this.big ? `<div class="sat-skys">${esc(SKY_PLOT_WHAT)}</div>` : '');
+    return key;
+  }
+  /** ★★★ b100 a Meteor / FUNcube pick's sky plot, under its picture / telemetry: the key (in FUNcube's telemetry head when
+   *  that is shown, else a row of its own) and the dome. */
+  private paintSkyB(show: boolean, tlmShown: boolean) {
+    this.sSkyB.hidden = !show;
+    if (!show) return;
+    const k = tlmShown && this.skyKind === 'funcube' ? '' : `<div class="sat-1l sat-dim">${esc(this.skyKind === 'meteor' ? 'METEOR' : 'FUNCUBE')} · where this aerial hears it<span class="sat-tk">${this.skyKeyHtml()}</span></div>`;
+    if (k !== this.bSkyKKey) { this.bSkyKKey = k; this.bSkyK.innerHTML = k; }
+    this.bSky.hidden = !this.skyOn;
+    if (this.skyOn) this.bSkyKey = this.paintDome(this.bSky, this.bSkyKey);
   }
 
   /** ★★★ beta92 the VFO B part of the box: OPEN IN VFO B key(s) for the downlinks the server offered, B's line once it is
