@@ -12,12 +12,13 @@
  * "furthest", STATS' FURTHEST, the FIT / AUTO framing or a range outline; the LIST and LAYERS still count it.
  * One rule for the web's ISM maps and the community map's mesh layer (and the app when it ports).
  */
-import { meshKm, meshDist, meshIsDirect, type MeshKnown } from './meshRoute';
+import { meshKm, meshDist, meshIsDirect, MESH_LINK_KM, MESH_LINK_GAP_KM, type MeshKnown } from './meshRoute';
 
-/** ★ THE CONSTANTS (one place): how far from its first placed repeater a node may claim to be, and the extra per hop of
- *  air we cannot place between them. */
-export const MESH_SUSPECT_KM = 300;
-export const MESH_SUSPECT_HOP_KM = 250;   // ★ Stuart 11-27: every unplaced repeater could be a long sea / hill-top link (the Channel)
+/** ★ THE CONSTANTS: how far from its first placed repeater a node may claim to be, and the extra per hop of air we cannot
+ *  place between them. ★★ beta98 these ARE the route solver's link rule (meshRoute.ts MESH_LINK_KM / MESH_LINK_GAP_KM —
+ *  one place): a claim and a chain are judged by the same reach. */
+export const MESH_SUSPECT_KM = MESH_LINK_KM;
+export const MESH_SUSPECT_HOP_KM = MESH_LINK_GAP_KM;   // ★ Stuart 11-27: every unplaced repeater could be a long sea / hill-top link (the Channel)
 
 export interface MeshSuspect {
   /** what the claim is measured against: the first placed repeater on the route, or the receiver (heard first-hand) */

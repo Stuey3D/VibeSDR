@@ -38,7 +38,7 @@ export function amKeep(ageSec: number, win: string): boolean {
 }
 
 /** The layers and the store's origin bits (vibe_station_store.h Origin). */
-import { meshName, meshKm, meshDist, meshPlausible, meshHopsForRule, meshRelays, meshRoute, MESH_ROUTE_JS, MESH_ROUTE_BTN_STYLE, type MeshKnown, type MeshRoute } from './meshRoute';
+import { meshName, meshKm, meshDist, meshPlausible, meshHopsForRule, meshRelays, meshRoute, meshHeardBy, meshNbrs, meshIsDirect, MESH_ROUTE_JS, MESH_ROUTE_BTN_STYLE, type MeshKnown, type MeshRoute } from './meshRoute';
 
 export type AmLayer = 'spots' | 'aprs' | 'mesh' | 'beacons';
 export const AM_SRC_BACKGROUND = 1;
@@ -107,12 +107,18 @@ export function amMeshPoints(live: readonly any[] | null | undefined, stored: re
   const known: MeshKnown[] = [];
   for (const { p, d } of out) {
     const id = String(d.node || '');
-    if (d.kind === 'meshcore' && (d.ntype === 'repeater' || d.ntype === 'room') && /^[0-9a-fA-F]{2,16}$/.test(id)) known.push({ id: id.toLowerCase(), name: p.name, lat: p.lat, lon: p.lon });
+    if (d.kind === 'meshcore' && (d.ntype === 'repeater' || d.ntype === 'room') && /^[0-9a-fA-F]{2,16}$/.test(id))
+      known.push({ id: id.toLowerCase(), name: p.name, lat: p.lat, lon: p.lon, seen: p.age, direct: meshIsDirect(d) });   // ★★ beta98 recent / first-hand preferred
   }
   for (const { p, d } of out) {
     if (d.kind !== 'meshcore') continue;
     const rel = Array.isArray(d.relays) ? meshRelays(d.relays.join(' ')) : meshRelays(d.relays);
-    const rt = rel ? meshRoute({ lat: p.lat, lon: p.lon, relays: rel, node: String(d.node || '') }, known, rx) : null;
+    // ★★★ beta98 a repeater / room server: HEARD BY (who heard it first-hand); anyone else: the ONE likely route
+    const rep = d.ntype === 'repeater' || d.ntype === 'room';
+    const nb = Array.isArray(d.nbrs) ? undefined : meshNbrs(d.nbrs);
+    const dirN = okNum(d.dirN, 0, 1e7);
+    const rt = rep ? meshHeardBy({ lat: p.lat, lon: p.lon, node: String(d.node || ''), nbrs: nb, dirN: dirN ?? undefined, relays: rel, direct: meshIsDirect(d) }, known, rx)
+      : rel ? meshRoute({ lat: p.lat, lon: p.lon, relays: rel, node: String(d.node || '') }, known, rx) : null;
     if (rt) { p.rt = rt; p.rw = rt.words; }
   }
   return out.map((x) => x.p);
@@ -284,7 +290,7 @@ var AM_MESH_COL={MeshCore:'#ff9f43',Meshtastic:'#67ea94'};
 function amMeshCard(n){var rw='';if(n.rw&&n.rw.length)for(var i=0;i<n.rw.length&&i<70;i++)rw+='<br>'+esc(n.rw[i]);
   return '<div class="pop"><b>'+esc(n.name)+'</b><br>'+esc(n.net)+(n.what?' &middot; '+esc(n.what):'')+(n.dist?' &middot; '+esc(n.dist):'')+'<br>'
   +(n.approx?'Position rounded to about 1 km<br>':'')+(n.live?'Heard now on ISM':'Remembered by this server')+' &middot; '+esc(amAgo(n.age))+rw
-  +(n.rt?'<div class="vmrRow"><button type="button" class="vmrBtn" data-amk="'+esc(n.key)+'" aria-pressed="'+(AM_RT_KEY===n.key)+'" style="'+AM_RT_BTN_STYLE+'">'+(AM_RT_KEY===n.key?'HIDE ROUTE':'ROUTE')+'</button></div>':'')+'</div>';}
+  +(n.rt?'<div class="vmrRow"><button type="button" class="vmrBtn" data-amk="'+esc(n.key)+'" aria-pressed="'+(AM_RT_KEY===n.key)+'" style="'+AM_RT_BTN_STYLE+'">'+amRtLbl(n,AM_RT_KEY===n.key)+'</button></div>':'')+'</div>';}
 /* ★★ beta96 THE ROUTE (meshRoute.ts MESH_ROUTE_JS, carried beside this — Stuart 11-26): a tap on a mesh node opens its card
  *  and zooms in to it; the card's ROUTE (only on a node whose packet carried relays) lights the repeaters it came through,
  *  hop by hop, and fits the view to the whole path; ROUTE again, the card closing or a tap on the empty map clears it.
@@ -296,7 +302,9 @@ function amFitOf(){try{return (typeof digiFit!=='undefined'&&digiFit&&digiFit.st
 function amHold(){var f=amFitOf();try{var s=f&&f.state();if(s&&s.on){if(!s.paused)f.pause();AM_HELD=true;}}catch(e){}}
 function amRelease(){if(!AM_HELD)return;AM_HELD=false;var f=amFitOf();try{var s=f&&f.state();if(s&&s.on&&s.paused)f.resume();}catch(e){}}
 function amRouteBtns(){var bs=document.querySelectorAll('.vmrBtn[data-amk]');for(var i=0;i<bs.length;i++){var on=!!AM_RT_KEY&&bs[i].getAttribute('data-amk')===AM_RT_KEY;
-  bs[i].setAttribute('aria-pressed',String(on));bs[i].textContent=on?'HIDE ROUTE':'ROUTE';}}
+  bs[i].setAttribute('aria-pressed',String(on));bs[i].textContent=amRtLbl(AM_NODES[bs[i].getAttribute('data-amk')],on);}}
+/* ★★ beta98 the key's word: ROUTE for a packet's relays, HEARD BY for a repeater's first-hand hearers */
+function amRtLbl(n,on){var l=(n&&n.rt&&n.rt.label==='HEARD BY')?'HEARD BY':'ROUTE';return on?'HIDE '+l:l;}
 function amRouteShow(n){var was=AM_RT_KEY;try{if(AM_RT)AM_RT.clear();}catch(e){}AM_RT=null;AM_RT_KEY='';
   if(n&&n.rt&&was!==n.key&&typeof meshRouteDraw==='function'){try{AM_RT=meshRouteDraw(map,L,n.rt);AM_RT_KEY=n.key;amHold();}catch(e){console.error('mesh route',e);}}
   amRouteBtns();

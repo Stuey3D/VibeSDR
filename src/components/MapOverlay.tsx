@@ -1687,7 +1687,7 @@ if(KIND==='ais'||KIND==='aprs'||KIND==='dsc'||KIND==='ism'||KIND==='navtex'||KIN
   ${kind === 'ism' ? MESH_ROUTE_JS : ''}
   var trkRt={},trkRtH=null,trkRtKey=null;
   function trkRtBtn(){var bs=document.querySelectorAll('.vmrBtn[data-rtk]');for(var i=0;i<bs.length;i++){var on=!!trkRtKey&&bs[i].getAttribute('data-rtk')===trkRtKey;
-    bs[i].setAttribute('aria-pressed',String(on));bs[i].textContent=on?'HIDE ROUTE':'ROUTE';}}
+    var lb=bs[i].getAttribute('data-lbl')==='HEARD BY'?'HEARD BY':'ROUTE';bs[i].setAttribute('aria-pressed',String(on));bs[i].textContent=on?'HIDE '+lb:lb;}}
   window.__trkRoute=function(k){trkRoute(k==null?null:String(k));};
   /* ★★ beta96 A SELECTION HOLDS THE VIEW (Stuart's 11-26 recording: a node picked on the ISM mesh map was flown to, then the
    *  next refresh glided back out). Any selection — a row (__trkFocus), a tap on the map, a route shown — PAUSES the auto
@@ -3233,7 +3233,7 @@ export default function MapOverlay(
             list={{ rows: amSortRows(amList.rows as unknown as TrackRow[], amSort), empty: amList.empty, status: amList.status,
                     tabs: amList.tabs, tab: amList.tab, onTab: (id) => setAmPick(id as AmLayer), sort: amSort, onSort: (x) => setAmSort(x === 'nearest' ? 'nearest' : 'latest'),
                     selected: amSel, onPick: (row) => amFocus(row.key),
-                    route: amSel && amateur?.mesh.some((x) => x.key === amSel && !!x.rt) ? { name: amateur.mesh.find((x) => x.key === amSel)?.name ?? '', on: amRouteKey === amSel } : null,
+                    route: amSel && amateur?.mesh.some((x) => x.key === amSel && !!x.rt) ? { name: amateur.mesh.find((x) => x.key === amSel)?.name ?? '', on: amRouteKey === amSel, heard: amateur.mesh.find((x) => x.key === amSel)?.rt?.label === 'HEARD BY' } : null,
                     onRoute: () => { if (amSel) pageCall('__amRoute', String(amSel).slice(0, 120)); } }}
             scale={cardsMpp > 0 ? { mpp: cardsMpp, nm: false } : null}
             onZoom={(d) => pageCall('__cardsZoom', d)}
@@ -3249,7 +3249,8 @@ export default function MapOverlay(
                         ctl={cardsCtl} mpp={cardsMpp} mapTapSeq={mapTapSeq} legendItems={legendItems} creditsOn={creditsOn} pageCall={pageCall} onFootprint={trkFootprint}
                         selected={trkSel} onFocus={trkFocus}
                         route={kind === 'ism' && trkSel && trk.items.some((it) => it.key === trkSel && !!(it as { _rt?: unknown })._rt)
-                          ? { name: String(trk.items.find((it) => it.key === trkSel)?._lb ?? ''), on: trkRouteKey === trkSel } : null}
+                          ? { name: String(trk.items.find((it) => it.key === trkSel)?._lb ?? ''), on: trkRouteKey === trkSel,
+                              heard: (trk.items.find((it) => it.key === trkSel) as { _rt?: { label?: string } } | undefined)?._rt?.label === 'HEARD BY' } : null}
                         onRoute={() => { if (trkSel) pageCall('__trkRoute', trkSel); }}
                         adsb={adsbLive && trk.tab === 'aircraft' ? {
                           aircraft: adsbList ?? [], started: !!adsbStarted,
@@ -3305,7 +3306,7 @@ function MapCardsHost(p: {
   winW: number; winH: number; insets: { top: number; bottom: number; left: number; right: number }; ink: { x: string; k: string; kt: string };
   ctl: MapCtlState; mpp: number; mapTapSeq: number; legendItems: LegendItem[]; creditsOn: boolean; pageCall: (fn: string, ...args: unknown[]) => void; onFootprint: (w: number, h: number) => void;
   selected: string | null; onFocus: (key: string) => void;
-  route: { name: string; on: boolean } | null; onRoute: () => void;
+  route: { name: string; on: boolean; heard?: boolean } | null; onRoute: () => void;
   adsb: AdsbBodyInput | null; adsbGain: MapOverlayProps['adsbGain'] | null; adsbCapture: { short: string; rest: string } | null; feedWarn: string;
   ndb: NdbBodyInput | null;
 }) {

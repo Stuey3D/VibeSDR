@@ -64,9 +64,12 @@ const FAKE = [
   node('f7', 'meshtastic', 'Hilltop Router', 'repeater', 'router', 52.3990, -0.7260, 4, 600),
   node('f8', 'meshtastic', 'Bob Handheld', 'companion', 'client', 52.22, -0.94, 2, 200, { approx: 1 }),
   node('f9', 'meshcore', 'Kettering Hill', 'repeater', 'repeater', 52.4300, -0.6400, 5, 72000, { node: 'a3000001' }),
-  // ★★ beta96 THE ROUTE: its advert came 9f → a3 → 5e → c1: M0SWM (placed), a3 = MeshCore Repeater OR Kettering Hill
-  //   (ambiguous), 5e (nobody heard: unknown), Benson (placed)
-  node('f11', 'meshcore', 'Route Test', 'repeater', 'repeater', 51.9500, -0.7500, 4, 90, { node: 'ee112233', relays: '9f a3 5e c1' }),
+  // ★★ beta96 THE ROUTE: its packet came 9f → a3 → 5e → c1: M0SWM (known), a3 = MeshCore Repeater OR Kettering Hill —
+  //   ★★★ beta98 ONE likely chain: MeshCore Repeater (nearer, heard recently), 5e (nobody heard: jumped), Benson (known).
+  //   A COMPANION (a repeater's card now shows HEARD BY instead — the repeater below)
+  node('f11', 'meshcore', 'Route Test', 'companion', 'chat node', 51.9500, -0.7500, 4, 90, { node: 'ee112233', relays: '9f a3 5e c1' }),
+  // ★★★ beta98 HEARD BY: a repeater whose adverts reached here via M0SWM ×5 and Benson ×1, and first-hand ×3
+  node('f13', 'meshcore', 'Heard By Test', 'repeater', 'repeater', 51.7000, -0.6000, 1, 50, { node: 'dd445566', relays: '9f', nbrs: '9f:5:60 c1:1:900', dirN: 3 }),
 ];
 const INJECT = `(() => {
   const FAKE = ${JSON.stringify(FAKE)};
@@ -287,15 +290,15 @@ try {
   ok(zp.z >= Math.max(z0, 10) && Math.abs(zp.lat - 51.95) < 0.02 && Math.abs(zp.lng + 0.75) < 0.02, `a NODES pick: zoomed in on the node (${z0} → ${zp.z})`);
   ok(await ev(`document.querySelectorAll('.vmr-bd').length === 0 && document.querySelectorAll('.vmr-ar').length === 0`), '…no route drawn by the pick');
   ok(await ev(`!!${routeBtn} && ${routeBtn}.textContent === 'ROUTE' && ${routeBtn}.getAttribute('aria-pressed') === 'false'`), '…its card has a ROUTE key (this node\'s packet carried relays)');
-  ok(/route: 4 hops, 2 placed, 1 ambiguous, 1 unknown/.test(rcard) && /1 · 9f · M0SWM AL3 7/.test(rcard) && /one of MeshCore Repeater, Kettering Hill|one of Kettering Hill, MeshCore Repeater/.test(rcard)
-     && /unknown repeater 0x5e/.test(rcard) && /4 · c1 · Benson/.test(rcard), `the route card: ${rcard.slice(rcard.indexOf('route:'), rcard.indexOf('route:') + 160)}`);
+  ok(/route: 4 hops, 2 known, 1 likely, 1 not placed/.test(rcard) && /1 · 9f · M0SWM AL3 7/.test(rcard) && /2 · a3 · likely MeshCore Repeater; could also be: Kettering Hill/.test(rcard)
+     && /unknown repeater 0x5e/.test(rcard) && /4 · c1 · Benson/.test(rcard) && /some relays can.t be told apart/.test(rcard), `the route card: ${rcard.slice(rcard.indexOf('route:'), rcard.indexOf('route:') + 260)}`);
   ok(/ mi [NESW]/.test(rcard), '…the card in miles');
   // ROUTE: drawn hop by hop, and the view fits the WHOLE PATH (node, the placed hops M0SWM and Benson, the receiver)
   await ev(`${routeBtn}.click()`);
   await sleep(2600);
   const lit = JSON.parse(await ev(`JSON.stringify({ bd: document.querySelectorAll('.vmr-bd').length, ar: document.querySelectorAll('.vmr-ar').length, nums: [...document.querySelectorAll('.vmr-bd')].map(b => b.textContent).join(' ') })`));
-  ok(lit.bd === 4 && lit.ar === 6, `ROUTE: drawn hop by hop: ${lit.bd} badges (${lit.nums}), ${lit.ar} arrowheads (node→9f, 9f→each a3, each a3→c1 across the unknown, c1→receiver)`);
-  const outside = Number(await ev(inView([[51.95, -0.75], [51.799, -0.3967], [51.6223, -1.1028], [52.3125, -0.875]])));
+  ok(lit.bd === 3 && lit.ar === 4 && lit.nums === '1 2 likely 4', `ROUTE: ONE chain, hop by hop: ${lit.bd} badges (${lit.nums}), ${lit.ar} arrowheads (node→9f, 9f→a3, a3→c1 over the unknown, c1→receiver) — never a fan`);
+  const outside = Number(await ev(inView([[51.95, -0.75], [51.799, -0.3967], [52.206, -0.908], [51.6223, -1.1028], [52.3125, -0.875]])));
   ok(outside === 0, `…and the view fits the whole path: node, placed hops and receiver all in view (${outside} outside, zoom ${JSON.parse(await ev(cam)).z})`);
   ok(await ev(`${routeBtn}.textContent === 'HIDE ROUTE' && ${routeBtn}.getAttribute('aria-pressed') === 'true'`), '…the key says HIDE ROUTE');
   console.log('   screenshot', await shot('ismmap-route.png'));
@@ -315,10 +318,27 @@ try {
   await ev(`${routeBtn}.click()`);
   await sleep(800);
   ok(await ev(`document.querySelectorAll('.vmr-bd').length > 0`), 'ROUTE again: back');
+  // ★★★ beta98 HEARD BY on a repeater's card: lines to who heard it first-hand, counts on the badges
+  await ev(`(() => { const r = [...${view}.querySelectorAll('.trkRow')].find(x => /Heard By Test/.test(x.textContent)); r && r.click(); })()`);
+  await sleep(1500);
+  const hcard = await ev(`(document.querySelector('.vtl-card:not([hidden])') || {}).textContent || ''`);
+  ok(/heard first-hand by 3 stations \(its packets over the last 24 h\): M0SWM AL3 7 ×5, Benson ×1, this receiver ×3/.test(hcard), `HEARD BY card: ${hcard.slice(hcard.indexOf('heard first-hand'), hcard.indexOf('heard first-hand') + 140)}`);
+  ok(await ev(`${routeBtn}.textContent === 'HEARD BY'`), '…its key says HEARD BY');
+  await ev(`${routeBtn}.click()`);
+  await sleep(1500);
+  const hb = JSON.parse(await ev(`JSON.stringify({ bd: [...document.querySelectorAll('.vmr-bd')].map(b => b.textContent).join(' '), ar: document.querySelectorAll('.vmr-ar').length, key: ${routeBtn}.textContent })`));
+  ok(hb.bd === '×5 ×1 ×3' && hb.ar === 3 && hb.key === 'HIDE HEARD BY', `HEARD BY drawn: badges ${hb.bd}, ${hb.ar} lines, key ${hb.key}`);
+  console.log('   screenshot', await shot('ismmap-heardby.png'));
+  await ev(`${routeBtn}.click()`);
+  await sleep(400);
+  await ev(`(() => { const r = [...${view}.querySelectorAll('.trkRow')].find(x => /Route Test/.test(x.textContent)); r && r.click(); })()`);
+  await sleep(1500);
+  await ev(`${routeBtn}.click()`);
+  await sleep(1800);
   // a node whose packets carried no relays: no ROUTE key at all (no dead control); choosing it clears the other's route
   await ev(`(() => { const r = [...${view}.querySelectorAll('.trkRow')].find(x => /Moulton Rptr/.test(x.textContent)); r && r.click(); })()`);
   await sleep(1500);
-  ok(await ev(`/Moulton/.test((document.querySelector('.vtl-card:not([hidden])') || {}).textContent || '') && !${routeBtn}`), 'a node with no path: its card has no ROUTE key');
+  ok(await ev(`/Moulton/.test((document.querySelector('.vtl-card:not([hidden])') || {}).textContent || '') && (!${routeBtn} || ${routeBtn}.textContent === 'HEARD BY')`), 'a node with no path: its card has no ROUTE key (a repeater heard first-hand may offer HEARD BY)');
   ok(await ev(`document.querySelectorAll('.vmr-bd').length === 0`), '…and choosing it cleared the other node\'s route');
   ok(await ev(`${view}.querySelector('.fit').classList.contains('paused')`), 'chosen: the view held');
   // a tap on a marker: its card AND a zoom in
