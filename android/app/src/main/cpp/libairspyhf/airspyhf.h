@@ -142,6 +142,12 @@ extern ADDAPI int ADDCALL airspyhf_set_lib_dsp(airspyhf_device_t* device, const 
 #define AIRSPYHF_HAS_VIBE_IQ_SWITCH 1
 extern ADDAPI int ADDCALL airspyhf_set_iq_correction(airspyhf_device_t* device, const uint8_t flag);
 extern ADDAPI int ADDCALL airspyhf_get_samplerate_architecture(airspyhf_device_t* device, uint32_t index);
+/* ★★ VibeSDR b100 BENCH HOOK (not the radio path): the host sample path — convert_samples — on synthetic IQ, no radio.
+ *  See airspyhf_bench_create in airspyhf.c; used only by the benchmark's ahf_iq_1475 row (vibe_benchmark_ahf.h). */
+#define AIRSPYHF_HAS_VIBE_BENCH_HOOK 1
+extern ADDAPI airspyhf_device_t* ADDCALL airspyhf_bench_create(uint32_t samplerate, int zero_if, int32_t freq_shift_hz);
+extern ADDAPI void ADDCALL airspyhf_bench_convert(airspyhf_device_t* device, const int16_t* iq, airspyhf_complex_float_t* out, int count);
+extern ADDAPI void ADDCALL airspyhf_bench_destroy(airspyhf_device_t* device);
 extern ADDAPI int ADDCALL airspyhf_get_samplerates(airspyhf_device_t* device, uint32_t* buffer, const uint32_t len);
 extern ADDAPI int ADDCALL airspyhf_set_samplerate(airspyhf_device_t* device, uint32_t samplerate);
 extern ADDAPI int ADDCALL airspyhf_get_calibration(airspyhf_device_t* device, int32_t* ppb);

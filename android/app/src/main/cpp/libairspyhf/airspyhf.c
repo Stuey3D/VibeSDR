@@ -1739,4 +1739,53 @@ int ADDCALL airspyhf_get_samplerate_architecture(airspyhf_device_t* device, uint
 	return device->samplerate_architectures[index];
 }
 
+/* ★★★ VibeSDR (b100, 2026-11-29): THE BENCH HOOK — NOT PART OF THE RADIO PATH. Nothing that streams calls these.
+ *  The server benchmark's "ahf_iq_1475" row (vibe_benchmark_ahf.h) times the HOST'S SAMPLE PATH — what the consumer
+ *  thread (vibe-ahf-iq) does to every buffer: convert_samples() itself (int16 -> float, iq_balancer_process on a Zero-IF
+ *  rate, the fine-tuning rotator) — on synthetic int16 IQ, without a radio. So it runs THIS FILE'S code, compiled for
+ *  THIS platform: the same convert_samples, the same iq_balancer_create defaults (iqbalancer.h picks the light settings
+ *  on 32-bit ARM at compile time), the same device fields airspyhf_open_init_ex + airspyhf_set_freq set. The host applies
+ *  the same airspyhf_iq_balancer_configure override its AirspyHfSource does (vibe::ahffw::balancerOverride).
+ *  The "device" is calloc'd and has no USB: only the fields convert_samples reads are set. */
+airspyhf_device_t* ADDCALL airspyhf_bench_create(uint32_t samplerate, int zero_if, int32_t freq_shift_hz)
+{
+	airspyhf_device_t* d = (airspyhf_device_t*) calloc(1, sizeof(airspyhf_device_t));
+	if (d == NULL)
+		return NULL;
+	d->current_samplerate = samplerate;
+	d->is_low_if = zero_if ? 0 : 1;
+	d->freq_shift = freq_shift_hz;
+	d->vec.re = 1.0f;
+	d->vec.im = 0.0f;
+	d->filter_gain = 1.0f;
+	d->enable_dsp = 1;
+	d->enable_iq_correction = 1;
+	d->iq_balancer = iq_balancer_create(INITIAL_PHASE, INITIAL_AMPLITUDE);
+	if (d->iq_balancer == NULL)
+	{
+		free(d);
+		return NULL;
+	}
+	iq_balancer_set_optimal_point(d->iq_balancer, d->optimal_point);   /* as airspyhf_set_freq does on a retune */
+	return d;
+}
+
+/* `count` complex samples of the radio's own wire format (int16 pairs, Q first — airspyhf_complex_int16_t) in, `count`
+ * complex floats out: exactly convert_samples. */
+void ADDCALL airspyhf_bench_convert(airspyhf_device_t* d, const int16_t* iq, airspyhf_complex_float_t* out, int count)
+{
+	if (d == NULL || iq == NULL || out == NULL || count <= 0)
+		return;
+	convert_samples(d, (airspyhf_complex_int16_t*) iq, out, count);
+}
+
+void ADDCALL airspyhf_bench_destroy(airspyhf_device_t* d)
+{
+	if (d == NULL)
+		return;
+	if (d->iq_balancer)
+		iq_balancer_destroy(d->iq_balancer);
+	free(d);
+}
+
 //#include "special.c"
