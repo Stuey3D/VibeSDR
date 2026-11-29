@@ -3345,7 +3345,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const navFromGallery = useRef(false);
   useEffect(() => { AsyncStorage.getItem('lsv_nav_map_range').then((v) => setNavRange(navRangeOf(v))).catch(() => {}); }, []);
   /* ★★ V12 2026-11-01 THE TIME FILTER (the web's ismMapRange / ismGalRange): 24 h live, ALL in the gallery, remembered. */
-  const [ismRange, setIsmRange] = useState('24h');
+  const [ismRange, setIsmRange] = useState('7d');   // ★★★ beta98-2 the receiver keeps 7 days
   const [ismSess, setIsmSess] = useState(false);   // ★★★ beta96 THIS SESSION on the mesh map (this visit's own)
   const [ismSessSt, setIsmSessSt] = useState<{ mode: string; t0: number } | null>(null);
   const [ismGalRange, setIsmGalRange] = useState('all');
@@ -3381,18 +3381,18 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (!band || !satGalleryGet || ismStoredBusy.current) return;
     ismStoredBusy.current = true;
     try {
-      const now = Math.floor(Date.now() / 1000), from = Math.floor((now - 24 * 3600) / 86400) * 86400;
+      const now = Math.floor(Date.now() / 1000), from = Math.floor((now - 7 * 86400) / 86400) * 86400;   // ★★★ beta98-2 7 days (the receiver's keep)
       const lj = await satGalleryGet('/vibeserver/gallery.json?kind=ism&limit=1000');
       let items: Array<{ s?: string; t: number; f: string; ri?: string }> = [];
       try { items = lj ? (JSON.parse(lj).items ?? []) : []; } catch { items = []; }
-      const cards = items.filter((c) => ismIsNodeCard(c) && ismNodeCardBand(c.s) === band && c.t >= from).sort((a, b) => b.t - a.t).slice(0, 2);
+      const cards = items.filter((c) => ismIsNodeCard(c) && ismNodeCardBand(c.s) === band && c.t >= from).sort((a, b) => b.t - a.t).slice(0, 8);
       const per: IsmGalNode[][] = [];
       for (const c of cards) {   // ★ one at a time: a live server
         const body = await satGalleryGet(`/vibeserver/gallery/file/${encodeURIComponent(c.f)}`);
         const ri = radiosOf(c.ri);   // ★★★ beta96 the card's radios on its nodes (the OTHER RADIOS switch)
         if (body) { const n = ismNodesParse(body, c.t, now).nodes; per.push(ri.length ? n.map((x) => ({ ...x, radios: ri })) : n); }
       }
-      setIsmStored({ band, nodes: ismGalMerge(per, now).filter((n) => n.last >= now - 24 * 3600) });
+      setIsmStored({ band, nodes: ismGalMerge(per, now).filter((n) => n.last >= now - 7 * 86400) });
     } catch { /* keep what we had */ } finally { ismStoredBusy.current = false; }
   }, [satGalleryGet]);
   useEffect(() => { if (ismOn && ismBand && ismStored?.band !== ismBand) void loadIsmStored(ismBand); }, [ismOn, ismBand]);   // eslint-disable-line react-hooks/exhaustive-deps

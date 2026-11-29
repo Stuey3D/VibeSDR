@@ -131,7 +131,9 @@ export function amMeshPoints(live: readonly any[] | null | undefined, stored: re
  *  yesterday's is written once more when its day rolls over); at most
  *  AM_MESH_NODES_MAX nodes. ISM's own live map keeps its band's last 24 h (ismStored) as before. */
 export const AM_MESH_CARDS_MAX = 16;
-export const AM_MESH_NODES_MAX = 1000;
+/** ★★★ beta98-2 (Stuart: "the 400 limit removed … any limits like that on any map need to be removed"): the server's own
+ *  ceiling (vibelora::MeshTable, ≤ 20000 on the biggest box) — a backstop against a broken answer, never a real cut. */
+export const AM_MESH_NODES_MAX = 20000;
 const ISM_NODES_SLOT = /^ismnodes-[^-]+-\d{4}-\d\d-\d\d$/;
 /** The window's days, in seconds back from now ('all' = the gallery's 31 days, as ISM's gallery map). */
 function amSpanSec(win: string): number { return amWinSec(win) || 31 * 86400; }
@@ -265,7 +267,8 @@ export function amListRows(tab: AmLayer, d: AmListIn, win: string, nowMs: number
       [a.symName || 'APRS', a.comment].filter(Boolean).join(' \u00b7 '), kmTxt(a.km), a.age));
   }
   if (tab === 'mesh') {
-    return (d.mesh ?? []).filter((x) => amKeep(x.age, win)).slice(0, AM_ROWS_MAX).map((x) => row(x.key, x.net === 'MeshCore' ? '#ff9f43' : '#67ea94', x.name,
+    // ★★★ beta98-2 every mesh node in the window (no AM_ROWS_MAX)
+    return (d.mesh ?? []).filter((x) => amKeep(x.age, win)).map((x) => row(x.key, x.net === 'MeshCore' ? '#ff9f43' : '#67ea94', x.name,
       [x.net, x.what, x.live ? 'heard now' : 'remembered', x.rt ? `${x.rt.hops.length} hops` : ''].filter(Boolean).join(' \u00b7 '), x.dist || '', x.age));
   }
   return (d.beacons ?? []).filter((x) => amKeep(x.age, win)).slice(0, AM_ROWS_MAX).map((x) => row(x.key, '#d2a8ff', x.call,

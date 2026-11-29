@@ -9,6 +9,7 @@
 #pragma once
 #include "vibe_lora_service.h"
 #include <map>
+#include <unistd.h>
 
 namespace vibelora {
 
@@ -105,10 +106,43 @@ struct Fix {
     int prec = 0;
 };
 
+/** ★★★ beta98-2 one node as the gallery's day card keeps it (vibe_ism_gallery.h NodeRow), its times already on the
+ *  table's clock — what MeshTable::seed puts back after a restart. The position is the PUBLISHED one. */
+struct SeedRow {
+    std::string net, type, name, node, relays;
+    double lat = NAN, lon = NAN, freqHz = 0, first = 0, last = 0;
+    int hops = -1, prec = 0; float snr = 0; uint64_t count = 0;
+};
+
 class MeshTable {
 public:
-    static constexpr size_t kMaxRows = 400, kMaxMsgs = 60;
-    static constexpr double kMeshKeepSec = 24 * 3600.0;
+    static constexpr size_t kMaxMsgs = 60;
+    /** ★★★ beta98-2 (Stuart 11-29: "map could do with a 7 day option … I want to build a full picture of meshcore"): a
+     *  MeshCore / Meshtastic node is kept SEVEN DAYS since it was last heard (was 24 h) — the maps choose 24 h or 7 days. */
+    static constexpr double kMeshKeepSec = 7 * 86400.0;
+    /** The "recent" line the maps draw by: heard inside 24 h is current, older is drawn faded (still kept). */
+    static constexpr double kMeshRecentSec = 24 * 3600.0;
+    /** ★★★ beta98-2 NO SMALL FIXED CAP (Stuart: "the 400 limit removed … any limits like that on any map need to be removed
+     *  so that if on a strong day loads come in … they need to display"), but never an OOM (256 MB boards exist): the
+     *  table's ceiling is sized by PHYSICAL MEMORY at ~3 KB a row worst case (every string full, 5 messages, 8 HEARD BY
+     *  codes — a typical row is ~1 KB): ≥ 4 GB → 20000 rows (≤ 60 MB) · ≥ 2 GB → 10000 · ≥ 1 GB → 5000 (≤ 15 MB, the Pi 2)
+     *  · less → 2500 (≤ 7.5 MB worst on a 256 / 512 MB board). The Pi 500 held 487 distinct nodes over two days. */
+    static size_t rowCapForRam(uint64_t ram) {
+        const uint64_t g = 1ull << 30;
+        return ram >= 4 * g ? 20000 : ram >= 2 * g ? 10000 : ram >= g ? 5000 : 2500;
+    }
+    static size_t& maxRowsRef() {
+        static size_t cap = [] {
+            const long pages = ::sysconf(_SC_PHYS_PAGES), page = ::sysconf(_SC_PAGESIZE);
+            return rowCapForRam(pages > 0 && page > 0 ? uint64_t(pages) * uint64_t(page) : 0);
+        }();
+        return cap;
+    }
+    static size_t maxRows() { return maxRowsRef(); }
+    /** Tests only: pin the ceiling (the machine running them is not the one modelled). */
+    static void setMaxRowsForTest(size_t n) { maxRowsRef() = n; }
+    /** Rows the ceiling has pushed out since this process started — said on the list, never silent. */
+    uint64_t evicted() const { return evicted_; }
 
     /** Take one decoded frame at time `t`. Returns true when the list changed; `ev` gets the gallery's line for news. */
     bool accept(const Msg& m, double t, std::vector<Event>* ev = nullptr, std::vector<Fix>* fixes = nullptr,
@@ -125,6 +159,10 @@ public:
         Row& r = rows_[key];
         const bool fresh = r.count == 0;
         if (fresh) { r.id = ++nextId_; r.first = t; r.proto = m.proto; r.node = m.node; }
+        /* ★★★ beta98-2 a row SEEDED from the day card (seed) is new to this run's gallery writer: its first packet here is
+         *  news for the day's summary (a node heard yesterday, first heard today, is today's news) — `first` and the id stay */
+        const bool newHere = fresh || r.seeded;
+        r.seeded = false;
         ++r.count;
         r.last = t; r.freq = m.freqHz; r.snr = m.snrDb; r.level = m.levelDb; r.sf = m.sf; r.bw = m.bw; r.cr = m.cr; r.sync = m.sync;
         if (!m.longName.empty()) r.longName = m.longName;
@@ -218,7 +256,7 @@ public:
         }
         if (m.what == "position" || m.what == "advert" || m.what == "nodeinfo") news = news || fresh;
         r.line = lineOf(r);
-        if (fresh && ev && m.text.empty()) ev->push_back({m.proto, nameOf(r), r.line, m.freqHz});
+        if (newHere && ev && m.text.empty()) ev->push_back({m.proto, nameOf(r), r.line, m.freqHz});
         // ★ every packet from a mesh node whose position we hold: the gallery's map card counts it (times heard, last heard)
         if (fixes && r.lat == r.lat && (r.proto == "meshtastic" || r.proto == "meshcore")) {
             const PubPos p = publishedPos(r.proto, r.role, r.lat, r.lon);
@@ -232,21 +270,57 @@ public:
     }
     void prune(double t) {
         for (auto it = rows_.begin(); it != rows_.end();) {
-            // ★ mesh nodes beacon every 15 min to 12 h (a MeshCore repeater's flood advert is 12 h by default): kept 24 h, so
-            //   the map still has them between adverts. LoRaWAN devices and stray frames: 2 h. Newest wins: past kMaxRows the
-            //   least recently heard row goes — the table never grows past it (256 MB boards).
+            // ★ mesh nodes beacon every 15 min to 12 h (a MeshCore repeater's flood advert is 12 h by default): kept 7 days
+            //   (beta98-2), so the map builds the full picture. LoRaWAN devices and stray frames: 2 h. Newest wins: past
+            //   maxRows() (sized by RAM) the least recently heard row goes, counted in evicted() — never an OOM.
             // ★ LoRa-APRS / MeshCom 6 h (the APRS decoder's keep), FANET 2 h (a flight)
             const std::string& pr = it->second.proto;
             const double keep = (pr == "meshtastic" || pr == "meshcore") ? kMeshKeepSec : amateur(pr) ? 6 * 3600.0 : 2 * 3600.0;
             if (t - it->second.last > keep) it = rows_.erase(it); else ++it;
         }
-        while (rows_.size() > kMaxRows) {
+        while (rows_.size() > maxRows()) {
             auto old = rows_.begin();
             for (auto it = rows_.begin(); it != rows_.end(); ++it) if (it->second.last < old->second.last) old = it;
             rows_.erase(old);
+            ++evicted_;
         }
     }
     void clear() { rows_.clear(); msgs_.clear(); frames_.clear(); texts_ = 0; }
+    /** ★★★ beta98-2 (Stuart 11-29: "there were 358 nodes picked up over the last 2 days all gone"): put back the nodes the
+     *  gallery's day cards remember — after a restart or an update — so the list is WHOLE at once. Only MeshCore and
+     *  Meshtastic nodes with an id (the card's key = this table's), only those this table does not hold already (a live
+     *  row knows more than a card), only inside the mesh keep; then the usual prune, so the cap holds (newest win).
+     *  A card keeps the name, type, published position, fewest hops, SNR, MHz, first / last heard, times heard, the route
+     *  and a Meshtastic node's precision; the rest (hardware, battery, HEARD BY, the messages) comes with its next packet.
+     *  Returns the rows added. */
+    size_t seed(const std::vector<SeedRow>& v, double t) {
+        size_t n = 0;
+        for (const SeedRow& x : v) {
+            if (x.node.empty() || x.node.size() > 40 || !(x.lat == x.lat) || !(x.lon == x.lon)) continue;
+            if (x.net != "meshcore" && x.net != "meshtastic") continue;
+            if (!(x.last <= t + 1) || t - x.last > kMeshKeepSec) continue;
+            const std::string key = (x.net == "meshtastic" ? "mt:" : "mc:") + x.node;
+            if (rows_.count(key)) continue;
+            Row& r = rows_[key];
+            r.id = ++nextId_; r.proto = x.net; r.node = x.node; r.seeded = true;
+            r.last = std::min(x.last, t); r.first = std::min(x.first, r.last);
+            r.count = int(std::min<uint64_t>(x.count ? x.count : 1, 1000000));
+            r.open = 0;
+            r.longName = x.name == x.node ? std::string() : x.name;
+            if (x.net == "meshcore") r.role = x.type == "repeater" ? "repeater" : x.type == "room" ? "room server" : x.type == "sensor" ? "sensor" : "chat node";
+            else r.role = x.type == "repeater" ? "router" : x.type == "sensor" ? "sensor" : "";
+            r.lat = x.lat; r.lon = x.lon; r.posT = r.last;
+            if (x.net == "meshtastic" && x.prec > 0 && x.prec < 32) r.prec = x.prec;
+            r.freq = x.freqHz; r.snr = x.snr;
+            if (x.hops >= 0) { r.hops = x.hops; r.minHops = x.hops; }
+            if (x.net == "meshcore") r.relays = x.relays;
+            r.lastWhat = x.net == "meshcore" ? "advert" : "position";
+            r.line = lineOf(r);
+            ++n;
+        }
+        prune(t);
+        return n;
+    }
     size_t size() const { return rows_.size(); }
     size_t nodesWithPosition() const { size_t n = 0; for (auto& kv : rows_) n += kv.second.lat == kv.second.lat; return n; }
     uint64_t texts() const { return texts_; }
@@ -290,6 +364,7 @@ private:
         std::vector<Nbr> nbrs;     ///< ★★ beta98 HEARD BY: the first relays seen on its own adverts (≤ kMaxNbrs)
         int dirN = 0;              ///< ★★ beta98 its adverts heard here with no relays (first-hand)
         bool found = false;
+        bool seeded = false;       ///< ★★★ beta98-2 put back from the day card (seed) and not heard by this run yet
         double speed = NAN, course = NAN, climb = NAN, wind = NAN, windDir = NAN, gust = NAN;
         bool online = false;
         std::string sym, path, lineHam;
@@ -409,6 +484,7 @@ private:
     }
 
     std::map<std::string, Row> rows_;
+    uint64_t evicted_ = 0;
     std::deque<Text> msgs_;
     std::map<std::string, uint64_t> frames_;
     uint64_t nextId_ = 0, texts_ = 0;

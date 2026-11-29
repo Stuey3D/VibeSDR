@@ -8,7 +8,6 @@
  *   the numeric fields (ismLine) — one rule, the same order as the server's readable(). */
 
 import { meshSuspect, meshSuspectWords } from '../../../src/utils/meshPlausible';
-import { mapRows } from './memBudget';   // ★ beta98-2 the bound on a report: this browser's map ceiling
 import { snrChipHtml, ismSnrMode, loraSnrMode } from '../../../src/utils/snrColour';   // ★ beta96 the colour-coded SNR per message
 import { meshName, meshPlausible, meshKm, meshDist, meshRelays, meshRoute, meshFurthest, meshFarText, meshHopsForRule, meshRouteButtonHtml, meshSortRows, meshHeardBy, meshNbrs, meshIsDirect, type MeshNbr,
          type MeshKnown, type MeshRoute, type MeshSort } from '../../../src/utils/meshRoute';
@@ -103,9 +102,10 @@ export function ismSanitise(msg: any): IsmReport | null {
   const num = (v: any) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
   const str = (v: any, n = 120) => (typeof v === 'string' ? v.slice(0, n) : undefined);
   const devices: IsmDevice[] = [];
-  // ★ beta98-2 the server keeps sensors and meters to ITS RAM (vibe_ism_service.h maxDevices / maxMeters, ≤ 8 192 each):
-  //   this browser's map ceiling bounds the report, never a fixed 800
-  for (const d of Array.isArray(msg.devices) ? msg.devices.slice(0, mapRows()) : []) {
+  // ★★★ beta98-2 (both branches) a backstop against a broken answer only, never a design limit: the server's own most —
+  //     sensors + meters to ITS RAM (vibe_ism_service.h maxDevices / maxMeters, ≤ 8 192 each) and the mesh table's RAM
+  //     ceiling (≤ 20 000, b98-2-mesh-keep) = 36 384. Was a silent 800.
+  for (const d of Array.isArray(msg.devices) ? msg.devices.slice(0, 2 * 8192 + 20000) : []) {
     if (!d || typeof d !== 'object' || typeof d.line !== 'string') continue;
     devices.push({
       key: str(d.key, 24) ?? '', kind: str(d.kind, 16) ?? 'sensor', make: str(d.make, 40) ?? '', model: str(d.model, 60) ?? '',
@@ -775,6 +775,7 @@ export const NODE_TYPE_WORD: Record<string, string> = { repeater: 'repeater', ro
 /** ★ How strongly a node is drawn by how long since it was heard: full for 15 min, then down to 0.35 at 24 h. */
 export function ismAgeOpacity(seen: number): number {
   if (!(seen > 900)) return 1;
+  if (seen > 86400) return 0.25;   // ★★★ beta98-2 not heard for 24 h (kept 7 days): plainly older
   return Math.max(0.35, 1 - 0.65 * Math.min(1, (seen - 900) / (86400 - 900)));
 }
 /** The glyph of each type, drawn on a 22-px disc (stroke = the dark ink). */
@@ -980,8 +981,10 @@ export const ISM_RANGES = [
   { id: '30d', label: '30 DAYS', words: 'Heard in the last 30 days', sec: 30 * 86400 },
   { id: 'all', label: 'ALL', words: 'Everything still in the gallery', sec: Infinity },
 ];
-export const ISM_LIVE_RANGES = ISM_RANGES.slice(0, 2);
-export const ISM_RANGE_HINT_LIVE = 'The receiver keeps 24 hours of nodes; the GALLERY keeps the days before.';
+/** ★★★ beta98-2 (Stuart 11-29: "map could do with a 7 day option"): the receiver keeps 7 days of mesh nodes — the live map
+ *  offers 1 H · 24 H · 7 DAYS, 7 DAYS by default; a node not heard for 24 h is drawn faded (ismAgeOpacity). */
+export const ISM_LIVE_RANGES = ISM_RANGES.slice(0, 3);
+export const ISM_RANGE_HINT_LIVE = 'The receiver keeps 7 days of nodes; one not heard for 24 hours is drawn faded. The GALLERY keeps the days before.';
 export const ISM_RANGE_HINT_GAL = 'ALL is every day still in the gallery — the oldest go when it is full.';
 /** The rows heard within the range (`seen` = seconds since last heard). */
 export function ismInRange<T extends { seen: number }>(rows: T[], range: string): T[] {
@@ -991,7 +994,7 @@ export function ismInRange<T extends { seen: number }>(rows: T[], range: string)
 /** A remembered choice, or the default (24 h live, ALL in the gallery). */
 export function ismRangeOf(saved: string | null | undefined, live: boolean): string {
   const ok = (live ? ISM_LIVE_RANGES : ISM_RANGES).some((r) => r.id === saved);
-  return ok ? (saved as string) : live ? '24h' : 'all';
+  return ok ? (saved as string) : live ? '7d' : 'all';   // ★★★ beta98-2 live: 7 days (the receiver's keep)
 }
 /** ★ Several day cards → one node per network + id (or name): first heard the earliest, last heard the latest (its
  *  position, name and radio side the latest), times heard summed, background / live merged. Bounded: 2000 nodes. */

@@ -570,7 +570,16 @@ public:
 
     /** Start on `band` with the radio tuned to `hwCentreHz` at `rateHz`. `customHz` > 0: a frequency typed in ISM mode
      *  (an odd device) — the whole capture is searched and the report names that frequency. `keepList`: a band step
-     *  keeps the devices already heard (and the time base, so their "last heard" stays true); entering the mode clears. */
+     *  (true) or entering the mode (false) — kept for the callers' sake, it no longer decides what is forgotten.
+     *  ★★★ beta98-2 (Stuart 11-29, the Pi 500: "there were 358 nodes picked up over the last 2 days all gone"): NOTHING
+     *  HEARD IS WIPED ON A START. Every list here already expires by age and is capped (Tracker 15 min / 2 h, 300 + 500;
+     *  MeshTable 7 days for mesh nodes, a RAM-sized ceiling; the unidentified and steady lists their own), so entering the mode, a
+     *  listener arriving at a radio the background ISM run had (b96-bgsplit pauses it and the landing applies — then the
+     *  listener's ISM brings it back in), the keep tick re-entering when the last listener leaves, a band step: all of them
+     *  keep what was heard. The time base (t0_) is the service's own, set once, so every "last heard" stays true across
+     *  runs; the rows are pruned by age here instead. And the mesh table is SEEDED from the gallery's "stations received"
+     *  cards (Sink::recentNodes: the last 7 days' cards, inside kMeshKeepSec), so after a restart or an update the
+     *  list comes back whole, at once, never refilling advert by advert. */
     /** ★ V12 2026-10-25 — `sink`: who keeps the readings (the gallery's daily log and summary, vibe_ism_gallery.h). It
      *  lives exactly as long as this run: stop() joins the worker, then calls its finish() (the RAM buffer written). */
     void start(const Band& band, double hwCentreHz, double rateHz, double customHz = 0, bool keepList = false,
@@ -593,8 +602,8 @@ public:
             const double mid = band.centreHz - hwCentreHz, half = band.needHz + 40e3;
             det_->setUsableHz(mid - half, mid + half);
         }
-        if (!keepList) { t0_ = std::chrono::steady_clock::now(); tracker_.clear(); bursts_ = 0; unknown_ = 0; steadyBursts_ = 0; wm_ = wmbus::Stats{};
-                         unk_.clear(); steady_.clear(); }
+        (void)keepList;   // ★★★ beta98-2: see above — a start forgets nothing; what is too old goes by age
+        { const double tn = now(); tracker_.prune(tn); steady_.prune(tn); mesh_.prune(tn); }
         fobs_.clear();   // ★ a new front end restarts burst time at 0
         { std::lock_guard<std::mutex> q(qMtx_); queue_.clear(); queued_ = 0; dropped_ = 0; cap_.reset(rateHz, now()); }
         { std::lock_guard<std::mutex> m(mMtx_); mixQ_.clear(); mixQueued_ = 0; droppedMix_ = 0; mixCap_ = size_t(det_->workRate() * 0.5); }
@@ -611,7 +620,24 @@ public:
         health_ = Health{};
         // ★ V12 LoRa (vibe_lora_service.h): its own thread and queue; the band's channel plan, only what the capture
         //   holds, as many detectors as the owner's choice and the benchmark allow. Not on a typed frequency.
-        if (!keepList) mesh_.clear();
+        /* ★★★ beta98-2 THE NODE LIST COMES BACK WHOLE: the nodes the gallery's day cards hold for this band (the last
+         *  7 days', heard inside the mesh keep), each one this table does not already hold — after a restart, an
+         *  update, or a band whose run this process has not had. Bounded by the table's own cap; the card read is the
+         *  sink's (vibe_ism_gallery.h DayLog::recentNodes). What a card does not keep (hardware, battery, HEARD BY, the
+         *  messages) refills from the node's next packet. */
+        if (sink_) {
+            const double un = unixNow(), tn = now();
+            const auto seeds = sink_->recentNodes(int64_t(un - vibelora::MeshTable::kMeshKeepSec), vibelora::MeshTable::maxRows());
+            std::vector<vibelora::SeedRow> v; v.reserve(seeds.size());
+            for (const auto& x : seeds) {
+                vibelora::SeedRow r; r.net = x.fix.net; r.type = x.fix.type; r.name = x.fix.name; r.node = x.fix.node;
+                r.lat = x.fix.lat; r.lon = x.fix.lon; r.hops = x.fix.hops; r.snr = x.fix.snr; r.freqHz = x.fix.freqHz;
+                r.relays = x.fix.relays; r.prec = x.fix.prec; r.count = x.count;
+                r.first = tn - (un - double(x.first)); r.last = tn - (un - double(x.last));
+                v.push_back(std::move(r));
+            }
+            seeded_ = mesh_.seed(v, tn);
+        }
         loraChans_ = 0;
         if (loraOn_ && customHz <= 0) {
             /* ★ V12 2026-11-12 FOUND ON AIR (vibe_lora_discover.h): the capture is searched for LoRa-shaped bursts too, and
@@ -785,6 +811,12 @@ public:
         /* ★★ beta94 UNIDENTIFIED BURSTS, DESCRIBED (vibe_ism_unknown.h): the last 16, newest first, shape only; and the
          *  STEADY CARRIERS — not counted as unidentified (`steadyN` of the bursts
          *  were carriers). */
+        /* ★★★ beta98-2 THE WHOLE LIST, SAID: every mesh row is in `devices` (no cut); `meshKeep` the keep (s) and `meshRecent`
+         *  the line the maps fade older rows by; `meshEvicted` rows the RAM ceiling pushed out (only ever on a box short of
+         *  memory) and `meshCap` that ceiling — a client says "N more not kept" rather than cutting in silence. */
+        { char mb[160]; std::snprintf(mb, sizeof mb, ",\"meshKeep\":%.0f,\"meshRecent\":%.0f,\"meshCap\":%zu", vibelora::MeshTable::kMeshKeepSec,
+                                     vibelora::MeshTable::kMeshRecentSec, vibelora::MeshTable::maxRows()); o += mb;
+          if (mesh_.evicted()) o += ",\"meshEvicted\":" + std::to_string((unsigned long long)mesh_.evicted()); }
         o += ",\"unk\":" + unk_.json(t);
         o += ",\"steady\":" + steady_.json(t);
         o += ",\"steadyN\":" + std::to_string(steadyBursts_);
@@ -802,6 +834,9 @@ public:
     /** Tests: how many unidentified bursts are described. */
     size_t unknownDescCount() const { return unk_.descCount(); }
     size_t deviceCount() { std::lock_guard<std::mutex> lk(mtx_); return tracker_.size() + mesh_.size(); }
+    /** ★★★ beta98-2 the mesh rows the last start() seeded from the gallery's day cards. */
+    size_t seededNodes() { std::lock_guard<std::mutex> lk(mtx_); return seeded_; }
+    size_t meshRows() { std::lock_guard<std::mutex> lk(mtx_); return mesh_.size(); }
 
     /** ★★ ONE FRAME, TWO CHANNELS. A T1/C1 burst is ~200 kHz wide, and the detector can open a second channel on its
      *  skirt; both may decode the same frame. Of the copies of one meter's frame heard within 0.2 s, keep the one best
@@ -1150,7 +1185,9 @@ private:
     uint64_t bursts_ = 0, unknown_ = 0, unknownLocal_ = 0, steadyBursts_ = 0;
     UnknownBook unk_;               ///< ★ beta94 its own lock (report() reads it)
     CarrierList steady_;            ///< ★ beta94 under mtx_
-    std::chrono::steady_clock::time_point t0_;
+    /** ★★★ beta98-2: the service's time base, set ONCE — the lists outlive a start (see start()), so their times must too */
+    std::chrono::steady_clock::time_point t0_ = std::chrono::steady_clock::now();
+    size_t seeded_ = 0;             ///< ★★★ beta98-2 rows the last start seeded from the gallery's cards (tests, the log)
     Tracker tracker_;
     FobWatch fobs_;
     Health health_;

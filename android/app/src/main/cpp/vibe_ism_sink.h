@@ -9,6 +9,7 @@
 #pragma once
 #include <cmath>
 #include <string>
+#include <vector>
 
 namespace vibeism {
 
@@ -64,6 +65,14 @@ struct MeshText {
     double freqHz = 0;
 };
 
+/** ★★★ beta98-2 a mesh node as a day card remembers it, for seeding the live table on a start (Sink::recentNodes): the
+ *  card's fields (the PUBLISHED position — a person's node already ~1 km and approximate) and its UTC first / last heard. */
+struct NodeSeed {
+    NodeFix fix;
+    int64_t first = 0, last = 0;   ///< UTC seconds
+    uint64_t count = 0;
+};
+
 /** ★ Called on the ISM decoder's OWN thread (never the DSP thread): heard() for each new reading, tick() about once a
  *  second, finish() once when the service stops (a band change, leaving ISM, a clean shutdown). */
 class Sink {
@@ -74,6 +83,9 @@ public:
     virtual void node(const NodeFix&) {}
     /** ★★ b98: a public mesh message, heard for the first time (see MeshText). */
     virtual void meshText(const MeshText&) {}
+    /** ★★★ beta98-2: the mesh nodes this sink's records hold for its band, last heard at or after `sinceUtc`, newest
+     *  first, at most `cap`. Called by Service::start (its lock held) — never from the decoder's thread. */
+    virtual std::vector<NodeSeed> recentNodes(int64_t /*sinceUtc*/, size_t /*cap*/) { return {}; }
     virtual void tick() {}
     virtual void finish() {}
 };

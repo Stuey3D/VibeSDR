@@ -160,7 +160,8 @@ const meshDone = (async () => {
   eq(again, null, 'a second load while one runs answers null (keep what is drawn)');
   await busy;
   const big = amMeshLoader<{ key: string; last: number }>({ list: async () => [card('868', 0)], card: async () => Array.from({ length: 1500 }, (_, i) => ({ key: `n${i}`, last: now - i })), merge: (per) => per.flat() });
-  eq((await big('24h', now))?.length, AM_MESH_NODES_MAX, 'at most 1000 nodes');
+  eq((await big('24h', now))?.length, 1500, 'all 1500 nodes (beta98-2: no 1000 cap)');
+  eq(AM_MESH_NODES_MAX >= 20000, true, 'the backstop is the server\'s own ceiling (20000)');
   const none = amMeshLoader({ list: async () => null, card: async () => null, merge: () => [] });
   eq(await none('24h', now), null, 'no gallery: null (the band\'s remembered ones stay)');
 })();
