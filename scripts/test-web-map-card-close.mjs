@@ -170,7 +170,8 @@ try {
   const routeOn = `document.querySelectorAll('.vmr-bd').length > 0`;
   const selNone = `!document.querySelector('.trkView:not([hidden]) .trkRow.sel')`;
   const pick = async (name) => { await ev(`(() => { const r = [...${view}.querySelectorAll('.trkRow')].find(x => x.textContent.includes(${JSON.stringify(name)})); r && r.click(); return !!r; })()`); return until(cardOpen, 4000); };
-  const routeShow = async () => { await ev(`document.querySelector('.vtl-card:not([hidden]) .vmrBtn')?.click()`); const on = await until(routeOn, 4000); await sleep(2500); return on; };
+  // ★★★ b98-2 the route is drawn as the card opens (mapChrome.ts markSel); its key is pressed only if it is not already on
+  const routeShow = async () => { await ev(`(() => { const b = document.querySelector('.vtl-card:not([hidden]) .vmrBtn'); if (b && !/^HIDE /.test(b.textContent)) b.click(); })()`); const on = await until(routeOn, 4000); await sleep(2500); return on; };
   /** the card is shut, the route gone, nothing chosen — and it stays shut through the next data ticks */
   const shut = async (what) => {
     await sleep(600);
@@ -189,7 +190,7 @@ try {
     await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: w < 500 ? 2 : 1, mobile: false }); await sleep(1500);
     console.log(`── ${w}×${h}: a ROUTE card, scrolled to its end, shut by its × with the MOUSE ──`);
     ok(await pick('Long Route'), 'Long Route picked: its card is open');
-    ok(await routeShow(), 'ROUTE: drawn');
+    ok(await routeShow(), 'ROUTE: drawn (with the card)');
     const x0 = await xInfo();
     await scrollCard('end'); await sleep(300);
     const xi = await xInfo();
@@ -205,7 +206,7 @@ try {
     console.log(`── ${w}×${h}: the same with a TOUCH ──`);
     await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
     ok(await pick('Long Route'), 'Long Route picked again');
-    ok(await routeShow(), 'ROUTE: drawn');
+    ok(await routeShow(), 'ROUTE: drawn (with the card)');
     ok(await ev(`(() => { const c = ${card}; return c.querySelector('.vtl-sc') ? c.querySelector('.vtl-sc').scrollTop === 0 : true; })()`), '…a card opened again starts at its top');
     await scrollCard('end'); await sleep(300);
     const xt = await xInfo();
@@ -215,7 +216,7 @@ try {
 
     console.log(`── ${w}×${h}: Escape (the keyboard / the pad's B) ──`);
     ok(await pick('Long Route'), 'Long Route picked again');
-    ok(await routeShow(), 'ROUTE: drawn');
+    ok(await routeShow(), 'ROUTE: drawn (with the card)');
     await key('Escape', 'Escape');
     await shut('Escape');
 

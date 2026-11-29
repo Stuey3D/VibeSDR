@@ -2854,7 +2854,8 @@ export class TrackView {
   get routeShown(): boolean { return !!this.rtH; }
   /* ★★ beta96 THE CARD's ROUTE BUTTON (meshRoute.ts meshRouteButtonHtml): `routeOf` gives a node's route; ROUTE draws it
    *  (and fits the path), ROUTE again or the selection changing / clearing (the card closing) takes it away. The host
-   *  passes routeCard() as the view's onCard. */
+   *  passes routeCard() as the view's onCard. ★★★ b98-2 the lines are drawn as the node is chosen (markSel) — the key now
+   *  starts as HIDE, and brings them back after a hide. */
   private rtKey = '';
   private routeOf: ((key: string) => unknown | null) | null = null;
   setRouteSource(f: (key: string) => unknown | null) { this.routeOf = f; }
@@ -2906,6 +2907,15 @@ export class TrackView {
     if (k && k !== this.sel) this.selPause(); else if (!k && this.sel) this.selResume();
     if (k !== this.sel) try { this.onSel?.(k); } catch (e) { console.error('[tracks] onSel', e); }
     if (this.rtKey && k !== this.rtKey) { this.rtKey = ''; this.showRoute(null); this.routeBtn(); }   // ★★ beta96 the card closed / another chosen
+    /* ★★★ b98-2 THE LINES COME WITH THE CARD (Stuart 11-29: HEARD BY on EVERY repeater card, "the text is only a backup"; the
+     *  probable route "without the user opening anything first"): a node newly chosen — a row, a tap on its marker — draws its
+     *  lines at once and fits the view to both ends (meshRouteDraw's fit, a moment after the layer's own fly to the node, so
+     *  it wins). Its key then HIDES them; a data tick (the same node again) never brings them back. */
+    if (k && k !== this.sel && k !== this.rtKey && this.routeOf) {
+      let rt: unknown | null = null;
+      try { rt = this.routeOf(k); } catch (e) { console.error('[tracks] route', e); }
+      if (rt) { this.rtKey = k; this.showRoute(rt); this.routeBtn(); }
+    }
     // ★★ beta96 a tap zooms in too (the layer's own focus: the fly, the rings — select() on the same key does nothing more)
     if (this.o.zoomOnSelect && k && k !== this.sel) setTimeout(() => { if (this.sel === k) try { this.layer?.focus(k); } catch { /* gone */ } }, 0);
     this.sel = k;

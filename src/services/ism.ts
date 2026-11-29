@@ -8,7 +8,7 @@
 //     no ID, no code. Nothing here could show one; nothing here tries.
 // ★ PURE: no React Native — node runs it.
 
-import { meshName, meshPlausible, meshKm, meshDist, meshRelays, meshRoute, meshFurthest, meshFarText, meshHopsForRule, meshRouteButtonHtml, meshSortRows, meshHeardBy, meshNbrs, meshIsDirect, type MeshNbr,
+import { meshName, meshPlausible, meshKm, meshDist, meshRelays, meshRoute, meshFurthest, meshFarText, meshHopsForRule, meshRouteButtonHtml, meshSortRows, meshHeardBy, meshNodeLines, meshNbrs, meshIsDirect, type MeshNbr,
          type MeshKnown, type MeshRoute, type MeshSort } from '../utils/meshRoute';
 
 export interface IsmDevice {
@@ -266,7 +266,10 @@ export function ismRouteOf(d: IsmDevice, known: readonly MeshKnown[], rx: { lat:
   if (d.kind !== 'meshcore' || !ismOnMap(d)) return null;
   // ★★★ beta98 (Stuart 11-29) a REPEATER / room server shows who heard it first-hand (HEARD BY) — not its advert's route
   const t = ismNodeType(d);
-  if (t === 'repeater' || t === 'room') return meshHeardBy({ lat: d.lat as number, lon: d.lon as number, node: d.node, nbrs: d.nbrs, dirN: d.dirN, relays: d.relays, direct: meshIsDirect(d) }, known, rx);
+  //     ★★★ b98-2 AND the one likely route its newest advert took here (Stuart 11-29 "yes if possible"), drawn with it
+  if (t === 'repeater' || t === 'room') return meshNodeLines(
+    meshHeardBy({ lat: d.lat as number, lon: d.lon as number, node: d.node, nbrs: d.nbrs, dirN: d.dirN, relays: d.relays, direct: meshIsDirect(d) }, known, rx),
+    meshRoute({ lat: d.lat as number, lon: d.lon as number, relays: d.relays, node: d.node, trusted: !(d as { _sus?: unknown })._sus }, known, rx));
   // ★★ beta98 ONE likely chain; a suspect position is not believed by the solver
   return meshRoute({ lat: d.lat as number, lon: d.lon as number, relays: d.relays, node: d.node, trusted: !(d as { _sus?: unknown })._sus }, known, rx);
 }

@@ -38,7 +38,7 @@ export function amKeep(ageSec: number, win: string): boolean {
 }
 
 /** The layers and the store's origin bits (vibe_station_store.h Origin). */
-import { meshName, meshKm, meshDist, meshPlausible, meshHopsForRule, meshRelays, meshRoute, meshHeardBy, meshNbrs, meshIsDirect, MESH_ROUTE_JS, MESH_ROUTE_BTN_STYLE, type MeshKnown, type MeshRoute } from './meshRoute';
+import { meshName, meshKm, meshDist, meshPlausible, meshHopsForRule, meshRelays, meshRoute, meshHeardBy, meshNodeLines, meshNbrs, meshIsDirect, MESH_ROUTE_JS, MESH_ROUTE_BTN_STYLE, type MeshKnown, type MeshRoute } from './meshRoute';
 
 export type AmLayer = 'spots' | 'aprs' | 'mesh' | 'beacons';
 export const AM_SRC_BACKGROUND = 1;
@@ -117,8 +117,10 @@ export function amMeshPoints(live: readonly any[] | null | undefined, stored: re
     const rep = d.ntype === 'repeater' || d.ntype === 'room';
     const nb = Array.isArray(d.nbrs) ? undefined : meshNbrs(d.nbrs);
     const dirN = okNum(d.dirN, 0, 1e7);
-    const rt = rep ? meshHeardBy({ lat: p.lat, lon: p.lon, node: String(d.node || ''), nbrs: nb, dirN: dirN ?? undefined, relays: rel, direct: meshIsDirect(d) }, known, rx)
-      : rel ? meshRoute({ lat: p.lat, lon: p.lon, relays: rel, node: String(d.node || '') }, known, rx) : null;
+    //     ★★★ b98-2 a repeater also draws the one likely route its newest advert took (meshNodeLines: blue + amber)
+    const route = rel ? meshRoute({ lat: p.lat, lon: p.lon, relays: rel, node: String(d.node || '') }, known, rx) : null;
+    const rt = rep ? meshNodeLines(meshHeardBy({ lat: p.lat, lon: p.lon, node: String(d.node || ''), nbrs: nb, dirN: dirN ?? undefined, relays: rel, direct: meshIsDirect(d) }, known, rx), route)
+      : route;
     if (rt) { p.rt = rt; p.rw = rt.words; }
   }
   return out.map((x) => x.p);
@@ -312,7 +314,9 @@ function amRouteShow(n){var was=AM_RT_KEY;try{if(AM_RT)AM_RT.clear();}catch(e){}
 /* the app's list ROUTE key (a pad cannot reach the card's): toggles the chosen node's route */
 if(typeof window!=='undefined')window.__amRoute=function(k){var n=AM_NODES[String(k)];if(n){AM_SEL_AT=Date.now();amRouteShow(n);}};
 function amMeshPick(n){AM_SEL_AT=Date.now();if(AM_RT_KEY&&AM_RT_KEY!==n.key)amRouteShow(null);amHold();
-  try{map.flyTo([n.lat,n.lon],Math.max(map.getZoom(),9),{duration:0.8});}catch(e){}}
+  try{map.flyTo([n.lat,n.lon],Math.max(map.getZoom(),9),{duration:0.8});}catch(e){}
+  /* ★★★ b98-2 the lines come with the card (Stuart 11-29): drawn and fitted at once; the key then hides them */
+  if(n.rt&&AM_RT_KEY!==n.key)amRouteShow(n);}
 function amCardClosed(){if(Date.now()-AM_SEL_AT<400)return;if(AM_RT)amRouteShow(null);amRelease();}
 function amRouteBind(){try{map.on('click',amCardClosed);}catch(e){}try{map.on('popupclose',amCardClosed);}catch(e){}
   document.addEventListener('click',function(ev){var t=ev.target,b=t&&t.closest?t.closest('.vmrBtn[data-amk]'):null;if(!b)return;

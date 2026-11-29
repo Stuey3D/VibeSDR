@@ -1700,6 +1700,9 @@ if(KIND==='ais'||KIND==='aprs'||KIND==='dsc'||KIND==='ism'||KIND==='navtex'||KIN
     var rt=k!=null&&!same&&trkRt[String(k)];
     if(rt&&typeof meshRouteDraw==='function'){trkRtH=meshRouteDraw(map,L,rt);trkRtKey=String(k);}
     window.__trkRouteShown=!!trkRtH;trkRtBtn();if(had!==trkRtKey)trkPost({t:'trkRoute',key:trkRtKey});}catch(e){console.error('mesh route',e);}}
+  /* ★★★ b98-2 THE LINES COME WITH THE CARD (Stuart 11-29 — web mapChrome.ts markSel's rule): a node newly chosen (a tap on its
+   *  marker, a LIST row) draws its HEARD BY / ROUTE lines at once, fitted; the key then hides them */
+  function trkRouteOn(k){if(KIND!=='ism'||k==null)return;k=String(k);if(trkRtKey!==k&&trkRt[k])trkRoute(k);}
   function trkPost(o){if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify(o));}
   function trkMake(){
     if(trkLayer||!window.VibeTrackLayer)return trkLayer;
@@ -1732,7 +1735,8 @@ if(KIND==='ais'||KIND==='aprs'||KIND==='dsc'||KIND==='ism'||KIND==='navtex'||KIN
         },
         onSelect:function(k){trkPost({t:'trkSel',key:k==null?null:String(k)});trkSelFit(k);
           if(KIND==='ism'){if(trkRtKey&&String(k)!==trkRtKey)trkRoute(null);   // ★★ beta96 another node / the card closed: no route
-            if(k!=null)setTimeout(function(){try{if(trkLayer)trkLayer.focus(String(k));}catch(e){}},0);}},   // ★★ a tap zooms in too
+            if(k!=null)setTimeout(function(){try{if(trkLayer)trkLayer.focus(String(k));}catch(e){}},0);
+            trkRouteOn(k);}},   // ★★ a tap zooms in too; ★★★ b98-2 and its lines are drawn
         /* ★★ beta96 THE CLICK ORDER (receiver → points → lines → areas): a press on an AREA's marker (a sea area's name, an
          *  area warning, a forecast arrow) goes to an aircraft under it first (Stuart's community-map bug) */
         yieldClick:function(it,ev){if(!acLayer||!acLayer.pickAt||!it||!(it._nofit||it._cl==='m'||(it._sh&&it._sh.kind==='area')))return false;
@@ -1846,7 +1850,7 @@ if(KIND==='ais'||KIND==='aprs'||KIND==='dsc'||KIND==='ism'||KIND==='navtex'||KIN
   /* ★ A row chosen (the live list, or the APRS box before the map was up): before the first items, when they come. */
   window.__trkFocus=function(k){try{var hx=acKeyHex[String(k)];if(hx&&acLayer){acLayer.focus(hx);return;}
     var l=trkMake();var af=trkFitMake();trkSelFit(String(k));   // ★ a row chosen is where the person wants the map (ADS-B's focus) — held until FIT or the selection is cleared
-    if(!l||!l.focus(String(k)))trkWantFocus=String(k);}catch(e){console.error('tracks focus',e);}};
+    if(!l||!l.focus(String(k)))trkWantFocus=String(k);else trkRouteOn(k);}catch(e){console.error('tracks focus',e);}};   // ★★★ b98-2 a row's node: its lines too
   window.__trkListW=function(w,h){document.documentElement.style.setProperty('--adsbListW',(Math.max(0,Number(w)||0))+'px');
     /* ★ beta96 the aircraft keep out from under the list (the ADS-B map's obstacle: 10 px in from the corner, EDGE) */
     acObst=w>0&&h>0?{corner:'bottom-left',w:Number(w)+20,h:Number(h)+20}:null;
