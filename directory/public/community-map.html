@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Community Map — VibeSDR</title>
-<meta name="description" content="Aircraft, shipping, NAVTEX, radiosondes, APRS and MeshCore heard by VibeServer receivers around the world, on one map.">
+<meta name="description" content="Aircraft, shipping, NAVTEX, radiosondes, APRS, MeshCore and Meshtastic heard by VibeServer receivers around the world, on one map.">
 <!-- ★★★ THE VibeSDR COMMUNITY MAP (Stuart, 2026-11-25). docs/v12/COMMUNITY-MAP.md (v12-experimental) has the design.
      ★★★ THIS PAGE IS THE ONLY THING THE WORKER SERVES FOR IT, plus one small list (/api/community). Everything drawn comes
          STRAIGHT FROM THE RECEIVER THAT HEARD IT, over that receiver's own tunnel (community-map.js dataUrl).
@@ -24,9 +24,13 @@
   a { color: var(--accent); }
   /* the popups (the servers' own cards) */
   .maplibregl-popup { z-index: 6; }
-  .maplibregl-popup-content { background: var(--panel); color: var(--text); border: 1px solid var(--line); font-family: ui-monospace, Menlo, monospace; font-size: 12px; max-height: 60vh; overflow: auto; }
+  /* ★★★ b98 (Stuart 11-28: a card's × that did not close it): the card is a frame that does not scroll — MapLibre puts its ×
+   *  INSIDE .maplibregl-popup-content, so a scrolling content box carried the × away with a long card (a NAVTEX message, the
+   *  heard-by list). The body scrolls in .cmSc; the × stays on the frame. */
+  .maplibregl-popup-content { background: var(--panel); color: var(--text); border: 1px solid var(--line); font-family: ui-monospace, Menlo, monospace; font-size: 12px; max-height: 60vh; overflow: hidden; display: flex; flex-direction: column; }
+  .maplibregl-popup-content > .cmSc { overflow: auto; min-height: 0; flex: 0 1 auto; overscroll-behavior: contain; }
   .maplibregl-popup-tip { border-top-color: var(--line) !important; border-bottom-color: var(--line) !important; }
-  .maplibregl-popup-close-button { color: var(--dim); font-size: 16px; }
+  .maplibregl-popup-close-button { color: var(--dim); font-size: 16px; z-index: 2; background: var(--panel); border-radius: 0 3px 0 6px; min-width: 24px; min-height: 24px; }
   .pc .t, .trkCard .t { font-weight: 700; color: var(--accent); margin-bottom: 4px; }
   .pc .r, .trkCard .r { display: flex; gap: 8px; } .pc .k, .trkCard .k { color: var(--dim); min-width: 70px; }
   .pc .src { font-size: 10px; color: var(--dim); margin: 1px 0 3px; line-height: 1.35; }
@@ -164,9 +168,8 @@ function fetchOne(s, layers, t) {
         const j = text ? JSON.parse(text) : null;
         if (j && j.on === true) {
           const d = entry();
-          const one = d.radios.get(rid) || { sections: {} };
-          for (const k of CM.sectionsOf(layers)) delete one.sections[k];   // ★ what was asked and is absent is now empty
-          for (const k of Object.keys(j)) if (!['v', 'on', 'now', 'layers', 'dropped'].includes(k)) one.sections[k] = j[k];
+          // ★ what was asked and is absent is now empty; ★★ beta98 each capped section's real total ("tot") kept beside it
+          const one = CM.applyAnswer(d.radios.get(rid) || { sections: {} }, j, layers);
           one.items = CM.itemsOf(Object.assign({ on: true, now: j.now }, one.sections), { id: s.id, name: s.name, rid });
           d.radios.set(rid, one); DATA.set(s.id, d);
           if (t !== s && Array.isArray(j.layers)) t.layers = j.layers.filter((l) => CM.MODE[l]);   // ★ what this radio shares
@@ -268,6 +271,7 @@ function iconOf(it) {
   if (it.kind === 'ship') h = KIT.aisIcon({ kind: it.d.vkind, family: it.d.family, sog: it.d.sog, cog: it.d.cog, mmsi: it.d.mmsi }).html;
   else if (it.kind === 'aprs') h = KIT.aprsIcon({ kind: it.d.akind, sym: it.d.sym }).html;
   else if (it.kind === 'mesh') h = KIT.ismMapIcon({ kind: 'meshcore', ntype: it.d.ntype, approx: it.d.approx ? 1 : undefined, seen: 0 }).html;
+  else if (it.kind === 'meshtastic') h = KIT.ismMapIcon({ kind: 'meshtastic', ntype: it.d.ntype, approx: it.d.approx ? 1 : undefined, seen: 0 }).html;   // ★★ beta98 the green box
   else if (it.kind === 'sonde') h = KIT.sondeIcon({ climb: it.d.climb }).html;
   else if (it.kind === 'dsc') h = KIT.dscIcon(it.d.level).html;
   else if (it.kind === 'navst') { const site = KIT.navSites({ stations: [Object.assign({}, it.d, { seen: 0 })] })[0]; h = KIT.navIcon(site).html; }
@@ -285,26 +289,28 @@ function iconOf(it) {
  *   3. ABOVE THE CLUSTERS, COLLISION THINS: individual icons use MapLibre's own placement (no overlap, the newest / the
  *      repeaters first — symbol-sort-key) up to zoom 9, everything drawn from zoom 9 — the map thins, it never collapses;
  *   4. LABELS FADE FIRST: names from zoom 7 (fading in to 8), always optional — a label never hides an icon. */
-const DENSE = new Set(['aircraft', 'ship', 'aprs', 'mesh']);
-const DENSE_KINDS = ['mesh', 'aprs', 'ship', 'aircraft'];   // ★ drawn bottom → top (aircraft placed first in a collision)
+const DENSE = new Set(['aircraft', 'ship', 'aprs', 'mesh', 'meshtastic']);
+const DENSE_KINDS = ['meshtastic', 'mesh', 'aprs', 'ship', 'aircraft'];   // ★★ beta98 Meshtastic clusters on its own, as MeshCore   // ★ drawn bottom → top (aircraft placed first in a collision)
 const ALL_ZOOM = 9;                                         // ★ from here every icon is drawn, overlaps and all
 const MESH_TYPES = ['repeater', 'room server', 'companion', 'sensor'];
+const MESH_KINDS = new Set(['mesh', 'meshtastic']);   // ★★ beta98 the two mesh networks: the same node rules, each its own marker colour
+const meshNetOf = (kind) => (kind === 'meshtastic' ? 'meshtastic' : 'meshcore');
 /** Each dense kind's cluster glyphs: sub-kind id → the glyph (its own image), the commonest one draws the cluster. */
 function clusterGlyphs(kind) {
   if (kind === 'aircraft') return ['adsb', 'acars', 'vdl2', 'hfdl'].map((m) => [m, acGlyph('jet', CM.MODE[m].colour, 30)]);
-  if (kind === 'mesh') return MESH_TYPES.map((t) => [t, KIT ? KIT.ismMapIcon({ kind: 'meshcore', ntype: t, seen: 0 }).html : `<svg width="16" height="16" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="2" fill="${CM.MODE.mesh.colour}" stroke="#000"/></svg>`]);
+  if (MESH_KINDS.has(kind)) return MESH_TYPES.map((t) => [t, KIT ? KIT.ismMapIcon({ kind: meshNetOf(kind), ntype: t, seen: 0 }).html : `<svg width="16" height="16" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="2" fill="${CM.MODE[kind].colour}" stroke="#000"/></svg>`]);
   if (kind === 'ship') return [['ship', KIT ? KIT.aisIcon({ kind: 'vessel', family: 'cargo', sog: 10, cog: 0, mmsi: '0' }).html : `<svg width="16" height="16" viewBox="0 0 16 16"><path d="M8 1 L13 14 L3 14 Z" fill="${CM.MODE.ais.colour}" stroke="#000"/></svg>`]];
   return [['aprs', `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.5" fill="${CM.MODE.aprs.colour}" stroke="#0b1014" stroke-width="1.4"/><text x="10" y="14" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="800" fill="#111">A</text></svg>`]];
 }
 /** A dense item's sub-kind (its cluster vote) — the mode an aircraft is drawn in, a mesh node's type. */
 function subKind(it) {
   if (it.kind === 'aircraft') return CM.primaryMode(it, F.off);
-  if (it.kind === 'mesh') { const t = String(it.d.ntype || '').toLowerCase(); return MESH_TYPES.find((x) => t.includes(x.split(' ')[0])) || 'repeater'; }
+  if (MESH_KINDS.has(it.kind)) { const t = String(it.d.ntype || '').toLowerCase(); return MESH_TYPES.find((x) => t.includes(x.split(' ')[0])) || 'repeater'; }
   return it.kind === 'ship' ? 'ship' : 'aprs';
 }
 /** Placement priority (symbol-sort-key: lower is placed first): repeaters / room servers over companions; then the newest. */
 function sortKey(it, now) {
-  const rank = it.kind === 'mesh' ? Math.max(0, MESH_TYPES.indexOf(subKind(it))) : 0;
+  const rank = MESH_KINDS.has(it.kind) ? Math.max(0, MESH_TYPES.indexOf(subKind(it))) : 0;
   return rank * 1e6 + Math.max(0, Math.min(999999, now - it.t));
 }
 /** A dense item's label (fades in from zoom 7): the flight / reg, the ship's name, the call, the node's name. */
@@ -370,6 +376,20 @@ function ensureLayers() {
   }
   sym('cm-pts', 'cm-pts');
   sym('cm-rx', 'cm-rx');
+  /* ★★ beta98 CITY NAMES OVER ITEM LABELS (Stuart 11-29: "BS1 Repeater" written over "Bristol"). MapLibre places the higher
+   *  layers first, and these item layers were added above the basemap's names, so an item's label took a city's room. From
+   *  ALL_ZOOM, where every icon is drawn regardless (cm-dpa: icon-allow-overlap + ignore-placement, text-optional), the
+   *  basemap's name layers sit ABOVE the items: a city's name is placed first and an item's LABEL gives way — its icon
+   *  never does. Below ALL_ZOOM the items are thinned by collision (cm-dp: icons collide), so those layers go back above
+   *  the names: a name never removes an icon. cm-dp and cm-dpa never draw at the same zoom, so the two orders do not
+   *  meet. The clusters, points and receivers stay on top as before. */
+  (() => {
+    const ids = gl.getStyle().layers.map((l) => l.id);
+    const anchor = ids.find((id) => id.startsWith('cm-cl-')) || 'cm-pts';
+    const names = ids.filter((id) => /^places-[a-d](-top)?$/.test(id));
+    for (const id of names) gl.moveLayer(id, anchor);
+    for (const id of ids.filter((x) => x.startsWith('cm-dp-'))) gl.moveLayer(id, anchor);
+  })();
   // ★★ ONE click handler, in PRIORITY order (Stuart 11-26: an aircraft over a NAVTEX area opened the area's card — each layer's
   //    own handler fired and the area's, registered last, replaced the aircraft's). Receivers, then points (aircraft, ships,
   //    stations…) with a few px of slack so a small glyph is easy to hit, then lines, and areas only when nothing else is there.
@@ -583,6 +603,8 @@ function cardOf(it, now) {
   else if (it.kind === 'aprs') { add('From', d.from); add('Kind', d.akind); add('Last', CM.ago(now - it.t) + ' ago'); if (d.line) rows.push(`<div style="white-space:pre-wrap;margin-top:4px">${esc(d.line)}</div>`); }
   else if (it.kind === 'mesh') { add('Node', d.node ? d.node + '…' : ''); add('Type', d.ntype); add('Heard', `${d.count} times · last ${CM.ago(now - it.t)} ago`); if (d.approx) add('Position', 'approximate (~1 km): a companion node is a person');
     const sus = SUSPECT.get(it.key); if (sus) rows.push(`<div class="sus">${esc(sus)}</div>`); }
+  else if (it.kind === 'meshtastic') { add('Node', d.node); add('Type', d.ntype); add('Heard', `${d.count} times · last ${CM.ago(now - it.t)} ago`);   // ★★ beta98
+    if (d.prec) add('Position', 'approximate: the node itself sends its position coarsely'); else if (d.approx) add('Position', 'approximate (~1 km): a companion node is a person'); }
   return `<div class="pc"><div class="t">${esc(it.title)}</div>${rows.join('')}</div>`;
 }
 let popup = null;
@@ -602,7 +624,7 @@ function showCard(key, ll) {
   if (!it || !gl) return;
   const now = Math.floor(Date.now() / 1000);
   if (popup) popup.remove();
-  popup = new maplibregl.Popup({ maxWidth: `${Math.min(340, window.innerWidth - 24)}px`, focusAfterOpen: false }).setLngLat(ll).setHTML(cardOf(it, now) + heardBlock(it, now)).addTo(gl);
+  popup = new maplibregl.Popup({ maxWidth: `${Math.min(340, window.innerWidth - 24)}px`, focusAfterOpen: false }).setLngLat(ll).setHTML('<div class="cmSc">' + cardOf(it, now) + heardBlock(it, now) + '</div>').addTo(gl);
   // ★★ 11-28 focusAfterOpen off: the card never steals the focus — the pad / keyboard highlight is the one place (the
   //   chrome's own LIST flow, padIntoCard, moves it INTO this card and BACK brings it back to the row), and an Escape is
   //   the controller layer's, not the map view's own (which would shut the LIST under the card).
@@ -833,9 +855,9 @@ function pick(id, open) {
  *   RATE          none: this page polls stored rows a minute apart — there is no live message rate to read (so no chip)
  *  ══ */
 const KIND_WORDS = [['aircraft', 'aircraft'], ['ship', 'ships'], ['dsc', 'DSC'], ['navst', 'NAVTEX stations'], ['navwarn', 'warnings'], ['navmet', 'forecasts'],
-  ['navmsg', 'messages'], ['ndb', 'NDB'], ['vor', 'VOR'], ['sonde', 'sondes'], ['aprs', 'APRS'], ['mesh', 'MeshCore']];
+  ['navmsg', 'messages'], ['ndb', 'NDB'], ['vor', 'VOR'], ['sonde', 'sondes'], ['aprs', 'APRS'], ['mesh', 'MeshCore'], ['meshtastic', 'Meshtastic']];
 const GLYPH = { adsb: 'aircraft', acars: 'aircraft', vdl2: 'aircraft', hfdl: 'aircraft', ais: 'ship', dsc: 'ship', navtex: 'navtex', sondes: 'balloon', ndb: 'beacon', vor: 'navaid',
-  mesh: 'mesh' };   // ★★ 11-28 MeshCore: the map's own marker (the orange box and mast), never a plain dot
+  mesh: 'mesh', meshtastic: 'meshtastic' };   // ★★ beta98 Meshtastic: its own marker, the green box (map-chrome LAYER_GLYPH)   // ★★ 11-28 MeshCore: the map's own marker (the orange box and mast), never a plain dot
 /** The status line (the old #status): receivers sharing, then the COMBINED totals (aircraft one per ICAO address; ships AIS +
  *  DSC by MMSI — CM.shipsCombined) — the LIST's facts and STATS' NOW. */
 function statusParts() {
@@ -856,6 +878,13 @@ function statusParts() {
 function drawLayers(now) {
   const c = CM.modeCounts(ITEMS, { maxAge: F.maxAge, server: F.server, nav: F.nav, off: F.off }, now);
   window.__cmCounts = c;
+  // ★★ beta98 HONEST TOTALS: what the receivers held but did not send (each trims to its cap) — "300 of 412", never silent
+  const tg = [...DATA.entries()].filter(([sid]) => !F.server || sid === F.server).flatMap(([, d]) => [...d.radios.values()]);
+  const cut = CM.trimmed(tg);
+  window.__cmTrimmed = cut;
+  // ★★ beta98 a section a receiver LEFT OUT of its answer (too large this time): its row says so, never a silent empty layer
+  const gone = CM.droppedModes(tg);
+  window.__cmDropped = gone;
   const layers = [], shown = {};
   for (const g of CM.GROUPS) {
     const ms = PRESENT.filter((id) => CM.MODE[id].group === g.id);
@@ -864,7 +893,14 @@ function drawLayers(now) {
     shown['g:' + g.id] = F.groups.has(g.id);
     for (const id of ms) {
       const m = CM.MODE[id];
-      layers.push({ id, label: m.label, words: CM.modeTip(m), n: c.by[id] || 0, colour: m.colour, glyph: GLYPH[id] || 'dot' });
+      // ★ the aircraft section ('a') is every aviation mode at once: its cut is said in the words, never as one mode's "of"
+      const own = m.sec === 'a' ? 0 : cut[id] || 0, miss = m.sec === 'a' ? cut.aircraft || 0 : own;
+      const n = c.by[id] || 0;
+      const lost = gone[m.sec === 'a' ? 'aircraft' : id] || 0;
+      layers.push(Object.assign({ id, label: m.label, n, colour: m.colour, glyph: GLYPH[id] || 'dot',
+        words: CM.modeTip(m) + (miss ? ` — the receivers hold ${miss.toLocaleString('en-GB')} more${m.sec === 'a' ? ' aircraft' : ''} than they share at once (each sends up to its limit)` : '')
+          + (lost ? ` — not sent by ${lost === 1 ? 'one receiver' : lost + ' receivers'} this time: its answer was too large (it is asked again each minute)` : '') },
+        own ? { of: n + own } : {}, lost ? { note: 'not sent: too large this time' } : {}));
       shown[id] = !F.off.has(id) && F.groups.has(g.id);
     }
     // ★ SEA AREAS: the chart, not something heard — its own switch in MARITIME (on by default), as on the server's map
@@ -934,7 +970,7 @@ const LIST_TABS = [
   { id: 'air', label: 'AIRCRAFT', kinds: ['aircraft'] },
   { id: 'sea', label: 'SHIPS', kinds: ['ship', 'dsc'] },
   { id: 'navtex', label: 'NAVTEX', kinds: ['navst', 'navwarn', 'navmet'] },
-  { id: 'other', label: 'OTHER', kinds: ['ndb', 'vor', 'sonde', 'aprs', 'mesh'] },
+  { id: 'other', label: 'OTHER', kinds: ['ndb', 'vor', 'sonde', 'aprs', 'mesh', 'meshtastic'] },
 ];
 let listTab = '';
 const MSG_OPEN = new Set(), MSG_TEXT = new Map();
@@ -1094,6 +1130,8 @@ function keyHtml() {
     + kr(KIT.aprsIcon({ kind: 'weather', sym: '/_' }).html, 'A weather station');
   if (KIT && on.has('mesh')) h += sec('MESHCORE') + ['repeater', 'companion', 'room server', 'sensor'].map((t) => kr(KIT.ismMapIcon({ kind: 'meshcore', ntype: t, seen: 0 }).html, `A MeshCore ${t}`)).join('')
     + kr(KIT.ismMapIcon({ kind: 'meshcore', ntype: 'companion', approx: 1, seen: 0 }).html, 'Approximate (~1 km): a companion node is a person');
+  if (KIT && on.has('meshtastic')) h += sec('MESHTASTIC') + ['repeater', 'companion', 'sensor'].map((t) => kr(KIT.ismMapIcon({ kind: 'meshtastic', ntype: t, seen: 0 }).html, `A Meshtastic ${t === 'repeater' ? 'router / repeater' : t}`)).join('')
+    + kr(KIT.ismMapIcon({ kind: 'meshtastic', ntype: 'companion', approx: 1, seen: 0 }).html, 'Approximate (~1 km): a person’s node, or one that sends its own position coarsely');
   h += `<div class="kr" style="opacity:.75"><span>◐</span><span>Anything faded was heard longer ago, within its mode’s window (HEARD IN)</span></div>`;
   return h;
 }
