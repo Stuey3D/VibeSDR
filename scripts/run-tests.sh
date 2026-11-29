@@ -169,6 +169,9 @@ flags_for() {
     test-ft8-callhash)     echo "-O2 -I android/app/src/main/cpp/ft8_lib" ;;
     # ★ AirspyHfSource against a STUB libairspyhf (the test defines the C API) — the vendored header
     #   for the types, and the fd entry points switched on (2026-10-05).
+    # ★★ b100 the HF+ firmware rules (vibe_airspyhf_fw.h — header-only: version parse, crop per firmware, R6 rate choice);
+    #    test-airspyhf-restart below drives the same rules through AirspyHfSource and the stub library.
+    test-airspyhf-fw) echo "-O1" ;;
     test-airspyhf-restart) echo "-DVIBE_HAVE_AIRSPYHF -DVIBE_AIRSPYHF_HAS_FD -I android/app/src/main/cpp/libairspyhf -lpthread" ;;
     # ★ HackRfSource + AirspySource against STUB libhackrf/libairspy, and vibe_usb_recovery.h's rules
     #   (park-not-release, the fresh-fd back-off, the re-plug advice) — 2026-10-05.
@@ -688,6 +691,9 @@ fi
 printf '\n\033[1m── setup page ──\033[0m\n'
 if node scripts/check-setup-page.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★ V12 the USRP's owner options and its radio AGC, hwinfo → Setup page / app / web, from fake capability objects.
+# ★★ b100 the Airspy HF+ R6 Span choice: hardware's `ahf` → the setup page (R6 only; none on older firmware).
+printf '\n\033[1m── Airspy HF+ R6 span choice (hardware → setup page) ──\033[0m\n'
+if node scripts/check-ahf-r6-options.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 printf '\n\033[1m── USRP options (hwinfo → controls) ──\033[0m\n'
 if node scripts/check-usrp-options.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ The open ‹ Servers menu is the top layer — it opened under the DAB box twice (10-30, beta93).

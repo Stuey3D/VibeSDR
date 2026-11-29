@@ -7608,7 +7608,10 @@ async function renderHw() {
     //    impossible stored rate is right for a rate the OWNER chose (they must see it); for one nobody chose, the
     //    radio's own first rate is the answer (Stuart's HF+, 2026-10-10: offered 2.4 MS/s, "not offered", selected).
     let want = String(radio().rate || hw.rates[0]);
-    if (!radio().configured && !hw.rates.some(x => String(x) === want)) { want = String(hw.rates[0]); radio().rate = hw.rates[0]; }
+    // ★★ b100 an R6 HF+ decides its own (ahfRateOptions): its `rates` is the ONE rate in force, so this rewrite would
+    //    turn Automatic into a pin on the rate Automatic happened to pick.
+    const ahfR6 = !!ahfRateOptions(hw, want);
+    if (!ahfR6 && !radio().configured && !hw.rates.some(x => String(x) === want)) { want = String(hw.rates[0]); radio().rate = hw.rates[0]; }
     /* ★★★ SAY WHAT THE RATE COSTS IN BITS. An RSP's ADC is not 14-bit at every rate — it trades
      *     resolution for bandwidth in hardware (RSP1A specs):
      *         14-bit  2 - 6.048 MS/s      12-bit  6.048 - 8.064
@@ -7622,7 +7625,8 @@ async function renderHw() {
     const adcBits = (hz) => hz <= 6048000 ? 14 : hz <= 8064000 ? 12 : hz <= 9216000 ? 10 : 8;
     const isRsp = ((hw && hw.driver) || r.driver || "") === "sdrplay";
     const mhz = (rt) => `${(rt / 1e6).toFixed(3).replace(/0+$/, "").replace(/\.$/, "")} MHz`;
-    const ahfOpts = ahfRateOptions(hw, want);
+    // ★ the SAVED rate, not `want` (which falls back to the rate in force — a pin nobody chose); none saved = Automatic
+    const ahfOpts = ahfRateOptions(hw, String(radio().rate || 0));
     if (ahfOpts) {
       // ★★ b100 an Airspy HF+ on firmware R6: Automatic + the R6 offer (see ahfRateOptions).
       rateSel.innerHTML = ahfOpts.opts.map(o => `<option value="${o.value}">${o.label}</option>`).join("");
