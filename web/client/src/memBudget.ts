@@ -14,7 +14,7 @@
  * ★ The display itself is never cut: whatever the budget, the waterfall still fills the screen (callers clamp to it).
  */
 
-import { MAP_ROWS, setClientMapRows } from '../../../src/utils/mapCeiling';
+import { MAP_ROWS, setClientMapRows } from '../../../src/utils/mapCeiling.ts';   // ★ .ts: test-web-mem-budget loads this file in Node
 
 export type MemClass = 'tiny' | 'small' | 'medium' | 'full';
 
