@@ -38,6 +38,13 @@ cap ("Showing the newest 300 of 345", "≡ 300 ⌄").
   elements (was 3 812); re-render 246 ms (was 299) at ×1 CPU.
 - App: the pager at 4 000 rows, keys + view: 0.15 ms (page 1) / 0.23 ms (held, re-sorted) on the M5 (node); ≤ 100 ListRows mounted.
 
+## Tests (11-30)
+test_list_pages 79/79 · test-web-map-pages 18/18 (new) · test-web-avmsgs 30/30 (now pages through to the ceiling) ·
+test-web-map-cards 238 + 377 + 9 · test-web-map-pad 51/52 — ④ "DOWN keeps the row in view" is a PRE-EXISTING flake: it failed
+the same way on a v12-experimental page build (1 of 2 runs; this branch 2 of 3, passed alone) · test-web-avmap 90/91 (the
+known 390 px card check) · avdata 28, airsea-standalone 19, map-shared 36, map-waterfall 43, map-landscape 257, map-leaks 7,
+map-scope 23, digimap-cards 81, ism-map 89, map-card-close 70, navtex-map 50 · directory suites all green on V12 and main.
+
 ## RESUME HERE
 - Open: the Leaflet fallback with thousands of aircraft (no-WebGL browsers) is heavy — separate from the list.
 - Open: the app's paging has no on-device run yet (tsc clean; the logic is the shared, tested `ListPager`). Check on the
