@@ -71,7 +71,7 @@ const TABLE = [
   P(['dirList', 'dirName', 'dirPublicUrl', 'tunnelResume', 'dirShareSec'], 'ADVERTISE ON VIBESDR.NET'),
   P(['batteryPauseAt', 'batteryResumeAt'], 'batteryPauseAt', 'batteryPauseAt'),
   P(['landingMessage', 'landingLinkUrl', 'landingLinkLabel'], "title: 'Landing screen message'", 'landingMessage'),
-  P(['trustedProxies'], "title: 'Behind a reverse proxy'", 'trustedProxies'),
+  P(['trustedProxies'], "title: 'Connections', body: vs ? (<>{secBody_proxy}", 'trustedProxies'),   // ★★ b100 the CONNECTIONS card (Stuart 11-30)
   P(['maxRadiosPerIp'], 'oneRadioPerIp', 'oneRadioPerIp'),
   P(['decoderMax'], 'DECODERS', 'decoderMax'),
   P(['rttySkimWorkers'], 'RTTY skimmer', 'rttySkimWorkers'),   // ★ V12 the RTTY skimmer's search workers, under DECODERS
@@ -118,7 +118,7 @@ const TABLE = [
   P(['dabLandOn', 'dabLandBlock', 'dabLandStation'], 'landingDabCh', 'landingDabChannel'),
   P(['landingFreq', 'demodMode'], 'WHERE LISTENERS START', { sent: 'centerFreq: landingHz', applied: 'setVibeServerLanding(centerFreq, mode)' }),
   P(['fmDeemph', 'fmStereo', 'fmNr', 'fmIms', 'fmCeq', 'fmAutoBw', 'fmNb', 'fmReturn', 'fmRemember'], 'BROADCAST FM DEFAULTS', { sent: 'fmDefaultsKeys(cfg.fmDefaults', applied: 'setVibeServerFmDefaults(cfg.toString())' }),
-  P(['sessionLimit', 'sessionLimitMode'], "title: 'Time limit per listener'", 'sessionLimitSoft'),
+  P(['sessionLimit', 'sessionLimitMode'], "key: 'timeLimit', title: secBody_vfoB ? 'Time limit and VFO A/B' : 'Time limit per listener'", 'sessionLimitSoft'),   // ★ b100 LISTENER OPTIONS
   P(['idleKick'], 'IDLE LISTENERS', 'idleKickMin'),
   P(['rawIqOn', 'rawIqLan', 'rawIqStreams', 'rawIqLocalOnly'], 'RAW IQ OUT', 'rawIqLanMaxHz'),
   P(['vfoB'], 'K.vfoB', 'vfoB'),
@@ -152,7 +152,7 @@ const TABLE = [
   // ★★ V12 beta96 share ADS-B with flight trackers (components/AdsbFeedSetup) — one JSON blob, RadioConfig::adsbFeed
   P(['afServe', 'afPort', 'afOpen', 'afPush'], 'SHARE ADS-B WITH FLIGHT TRACKERS', 'adsbFeed'),
   P(['rspVibeAgc'], 'VibeAGC (SDRplay)', 'rspVibeAgc'),
-  P(['nbWide'], 'IMPULSE NOISE BLANKER', 'nbWide'),
+  P(['nbWide'], "title: 'Impulse noise blanker'", 'nbWide'),   // ★ b100 its own section in HARDWARE & DISPLAY
   // ── the SDRplay card (Stuart 2026-11-04: "all the ones currently in Linux go to android") and the HF+ calibration ──
   P(['rfNotch'], 'Broadcast notch', 'rfNotch'),
   P(['dabNotch'], 'DAB notch', 'dabNotch'),

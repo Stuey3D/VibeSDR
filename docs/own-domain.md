@@ -62,7 +62,7 @@ map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 
 Behind a proxy, every listener seems to come from the proxy's address. One ban would block everybody, everyone
 would show the same country, and one wrong admin password could lock out the world. Put the proxy's address in
-**Behind a reverse proxy → Trusted proxy addresses** on the setup page. Use `127.0.0.1, ::1` if it runs on the
+**Connections → Trusted proxy addresses** (Server tab, Networking) on the setup page. Use `127.0.0.1, ::1` if it runs on the
 same machine, or its LAN address if it doesn't. The server then reads the real visitor from `X-Forwarded-For`.
 Leave the box empty if there is no proxy: the header is just text, and anyone could write it.
 

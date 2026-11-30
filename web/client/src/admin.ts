@@ -1219,7 +1219,7 @@ async function renderAdsbFeed(): Promise<void> {
       + adsbFeedLines(d).map((l) => `<p class="wrap">${esc(l)}</p>`).join('')
       + `<p class="dim wrap">Set up on the Setup page, SERVER tab. Only what aircraft broadcast is sent; HFDL, VDL2 and ACARS feeds are never sent to flight trackers; MLAT is not supported.</p></div>`)
       + (!mv.length ? '' : `<div class="admScanRow"><b>AIR &amp; SEA MAP (NO RADIO)</b>` + mv.map((l) => `<p class="wrap">${esc(l)}</p>`).join('')
-      + `<p class="dim wrap">The landing page's map. Limits on the Setup page, SERVER tab, Air &amp; sea map.</p></div>`);
+      + `<p class="dim wrap">The landing page's map. Limits on the Setup page, SERVER tab, Maps and gallery.</p></div>`);
   } finally { feedBusy = false; }
 }
 

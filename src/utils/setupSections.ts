@@ -9,10 +9,11 @@
  *
  *  ★★ STUART'S ORDER, the same as the Setup page's (vibe_setup_page.h; scripts/test-setup-order.mjs), in beta98's GROUPS
  *    (SERVER_GROUPS / RADIO_GROUPS below):
- *    server: THIS SERVER benchmark, protocol, battery · SECURITY · NETWORKING · LOCATION · SHARING & MAPS · DECODERS · FOR LISTENERS;
- *    radio:  BASICS name, operating mode, zoom, listeners, antenna · HARDWARE & LIMITS rate + gain + notches + direct
- *            sampling, where listeners may tune, gain / IF limits · MODES & DECODERS modes, raw IQ, where new listeners
- *            land, background decoding · FOR LISTENERS · POWER.
+ *    server (b100): THIS SERVER name, admin password + PIN, web client, protocol, battery · PERFORMANCE benchmark, decoders at
+ *            once, CPU priority, frame rate, audio · NETWORKING · SHARING & MAPS location, maps and gallery, … · FOR LISTENERS … landing message;
+ *    radio (b100):  BASICS name, operating mode, listeners, antenna · HARDWARE & DISPLAY rate + zoom detail + gain + notches,
+ *            gain limits, impulse noise blanker, FM defaults, where listeners may tune · DECODERS & BACKGROUND modes, raw IQ,
+ *            background decoding · LISTENER OPTIONS where new listeners land, time limit + VFO A/B · POWER.
  *  ★ A key not in the list is drawn AFTER the listed ones, in the order it was given — so a section another branch adds
  *    (b96-serverchoice's device password) is never lost, only placed; adding its key here puts it where it belongs. */
 
@@ -28,23 +29,30 @@ export type SectionGroup = 'server' | 'radio';
  *  page's SSH / Wi-Fi / radio order are its own. The ORDER lists below are these groups, flattened. */
 export type SetupGroup = { id: string; title: string; keys: readonly string[] };
 export const SERVER_GROUPS: readonly SetupGroup[] = [
-  { id: 'this-server', title: 'This server',    keys: ['bench', 'protocol', 'battery'] },
-  { id: 'security',    title: 'Security',       keys: ['devicePassword', 'security'] },
-  { id: 'networking',  title: 'Networking',     keys: ['network', 'proxy', 'connections', 'webClient'] },   // ★ beta98 connections: server-wide, beside the proxy (Stuart)
-  { id: 'location',    title: 'Location',       keys: ['location'] },
-  { id: 'sharing',     title: 'Sharing & maps', keys: ['landingLinks', 'community', 'airSeaMap', 'aircraftFeeds', 'adsbFeed', 'pskr'] },
-  // ★ beta98 (Stuart 11-28) the decoder limits and the gallery together — "all are related settings"; the CPU priority joins
-  //   them at integration (b97-cpu-budget)
-  { id: 'decoders',    title: 'Decoders',       keys: ['decoders', 'bgPriority', 'gallery'] },
-  { id: 'listeners',   title: 'For listeners',  keys: ['audio', 'frameRate', 'eibi', 'landingMsg'] },
+  // ★★★ b100 (Stuart 11-30: "Server name and admin password always at the top"; "… Performance · Networking · sharing · and
+  //    finally the landing screen message") — the Setup page's order. SECURITY joined THIS SERVER (the admin password at the
+  //    top); the benchmark, the decoder limits, the CPU priority and the machine's frame rate are PERFORMANCE; the location
+  //    opens SHARING & MAPS; the landing screen message is last.
+  //    ★ b100 later: "Setup admin password, now do you want to show the client or restrict it to app only, then the performance
+  //      including compressed audio etc" — the web client straight after the password, the audio in PERFORMANCE
+  { id: 'this-server', title: 'This server',    keys: ['serverName', 'devicePassword', 'security', 'webClient', 'protocol', 'battery'] },
+  { id: 'performance', title: 'Performance',    keys: ['bench', 'decoders', 'bgPriority', 'frameRate', 'audio'] },
+  // ★★ b100 'connections' = the Setup page's CONNECTIONS card: the trusted proxies and the per-browser rule, one section
+  { id: 'networking',  title: 'Networking',     keys: ['network', 'connections'] },
+  // ★★★ b100 'mapsGallery' = the Setup page's MAPS AND GALLERY (gallery storage first, the air & sea map viewers, the landing
+  //    screen); the community map its own section, straight above the aircraft feeds / ADS-B and PSK Reporter
+  { id: 'sharing',     title: 'Sharing & maps', keys: ['location', 'mapsGallery', 'community', 'aircraftFeeds', 'adsbFeed', 'pskr'] },
+  { id: 'listeners',   title: 'For listeners',  keys: ['eibi', 'landingMsg'] },
 ];
 export const RADIO_GROUPS: readonly SetupGroup[] = [
-  // ★ 'zoom' is the page's "Spectrum detail", which sits under the operating mode / range there
-  { id: 'basics',      title: 'Basics',            keys: ['name', 'opMode', 'zoom', 'listeners', 'antenna'] },
-  { id: 'hardware',    title: 'Hardware & limits', keys: ['hardware', 'whereTune', 'gainLimits'] },
-  { id: 'modes',       title: 'Modes & decoders',  keys: ['modes', 'rawIq', 'landing', 'background'] },
-  { id: 'listeners',   title: 'For listeners',     keys: ['fmDefaults', 'timeLimit'] },
-  { id: 'power',       title: 'Power',             keys: ['power', 'idle', 'dropout'] },
+  // ★★★ b100 (Stuart 11-30) ONE FLOW: "Hardware/SDR Display settings · Decoders/Background work · Listener settings … sample rate,
+  //    frame rate, spectrum sharpness, gain, allowed/blocked bands, allowed/blocked modes, background decoding, I want my
+  //    listeners to land on a map for instance, then they have 30 mins". 'hardware' carries the zoom detail now.
+  { id: 'basics',      title: 'Basics',                keys: ['name', 'opMode', 'listeners', 'antenna'] },
+  { id: 'hardware',    title: 'Hardware & display',    keys: ['hardware', 'gainLimits', 'nb', 'fmDefaults', 'whereTune'] },
+  { id: 'modes',       title: 'Decoders & background', keys: ['modes', 'rawIq', 'background'] },
+  { id: 'listeners',   title: 'Listener options',      keys: ['landing', 'timeLimit'] },
+  { id: 'power',       title: 'Power',                 keys: ['power', 'idle', 'dropout'] },
 ];
 /** A section no group names (another branch's new one): drawn last, under this heading, never lost. */
 export const OTHER_GROUP: SetupGroup = { id: 'other', title: 'More', keys: [] };

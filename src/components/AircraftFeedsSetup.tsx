@@ -226,7 +226,7 @@ export default function AircraftFeedsSetup({ C, F, list, onChange, status, error
   );
 }
 
-/** ★★ beta96 THE STANDALONE AIR & SEA MAP's limits — the Setup page's "Air & sea map" card (Map viewers, Map time limit). */
+/** ★★ beta96 THE STANDALONE AIR & SEA MAP's limits — the Setup page's "Maps and gallery" card, its Air & sea map viewers part (#airSeaCard: Map viewers, Map time limit; b100). */
 export function AirSeaMapLimits({ C, F, viewers, minutes, onViewers, onMinutes, status }: {
   C: Ink; F?: string; viewers: number; minutes: number; onViewers: (n: number) => void; onMinutes: (n: number) => void; status: string;
 }) {

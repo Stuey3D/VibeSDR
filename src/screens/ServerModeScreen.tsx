@@ -3604,16 +3604,24 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
           desc="Raw IQ for SDR#, SDR++ or SDR Console, with VibeAGC. Local network only. Needs a fast, stable network. No PIN." />
         )}
   </>) : null;
+  /* ★★★ b100 SERVER NAME FIRST (Stuart 11-30: "Server name and admin password always at the top") — the Setup page's
+   *  #serverNameCard. The LOCAL NAME box moved here from Local Network, which keeps the .local address and discovery. */
+  const secBody_serverName = (<>
+        <Text style={[styles.section, { color: C.section, fontFamily: F }]}>LOCAL NAME</Text>
+        <TextInput value={name} onChangeText={setName}
+          placeholder="VibeSDR" placeholderTextColor={C.placeholder}
+          style={[styles.input, { color: C.text, borderColor: C.border, fontFamily: F }]} />
+        <Text style={[styles.hint, { color: C.textDim, fontFamily: F }]}>
+          What this server is called in VibeSDR apps on your network, and the start of its .local address (Local Network,
+          under Networking).
+        </Text>
+  </>);
   const secBody_localName = (<>
         {/* ★★ "LOCAL NAME", not "advertised name" — it names this server ON THIS NETWORK, and
             the .local address is derived from it. It was renamed when public listing arrived
             (Stuart, 2026-08-22): with a PUBLIC name a few rows below, "advertised" no longer said
             WHICH audience, and two name boxes that both claim to be the advertised one is exactly
             the ambiguity that makes somebody type their callsign into the wrong one. */}
-        <Text style={[styles.section, { color: C.section, fontFamily: F }]}>LOCAL NAME</Text>
-        <TextInput value={name} onChangeText={setName}
-          placeholder="VibeSDR" placeholderTextColor={C.placeholder}
-          style={[styles.input, { color: C.text, borderColor: C.border, fontFamily: F }]} />
         {/* ★ SC beta96 THE ADDRESS ON THIS NETWORK — VibeServer Simple's second field, shown here too (Simple ↔ Full keep it). */}
         <Text style={[styles.section, { color: C.section, fontFamily: F }]}>ADDRESS ON THIS NETWORK</Text>
         <TextInput value={mdnsName} onChangeText={(v) => { setMdnsNameSt(v); AsyncStorage.setItem(K.mdnsName, v); }}
@@ -4061,6 +4069,22 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                     onMinutes={(n) => { setMapTimeMin(n); void AsyncStorage.setItem(K.mapTimeMin, String(n)); }} />
                 </View>
   </>);
+  /* ★★★ b100 MAPS AND GALLERY — ONE SECTION (Stuart 11-30: "air and sea map and the maps/gallery on landing screen should be 1
+   *  tab ... Gallery storage gets moved and added to [it], but goes at the top to indicate these are the server main settings
+   *  the stuff below is optional to set"). The Setup page's #galleryCard, in its order: GALLERY STORAGE, then the two optional
+   *  parts. The three bodies are the old sections', unchanged (same keys, same saving). */
+  const secBody_mapsGallery = (<>
+            <Text style={[styles.hint, { color: C.textDim, fontFamily: F }]}>
+              What the decoders keep, and what anyone may look at without taking a radio. Gallery storage, at the top, is the one to
+              set; the map viewers and the landing screen below are optional {'—'} their defaults suit most servers.
+            </Text>
+            <Text style={[styles.section, { color: C.section, fontFamily: F }]}>GALLERY STORAGE</Text>
+            {secBody_gallery}
+            <Text style={[styles.section, { color: C.section, fontFamily: F }]}>AIR &amp; SEA MAP VIEWERS (OPTIONAL)</Text>
+            {secBody_airSeaMap}
+            <Text style={[styles.section, { color: C.section, fontFamily: F }]}>ON THE LANDING SCREEN AND THE DIRECTORY (OPTIONAL)</Text>
+            {secBody_landingLinks}
+  </>);
   const secBody_pskr = (<>
             {/* ★★ V12 beta90 PSK REPORTER / WSPRnet / THE DMR ID LOOKUP (docs/v12/PSK-REPORTER.md, DMR-ID.md) — the Setup
                 page's card, the same words. Saved on the next Start, like its neighbours. */}
@@ -4239,6 +4263,12 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                   </TouchableOpacity>
                 </View>
               )}
+              {/* ★★ b100 (Stuart 11-30) a shared dial: the choices greyed (above) with ONE line; the technical hint only where it can be offered */}
+              {rawIqShared ? (
+              <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 8 }]}>
+                Not available in shared mode {'—'} set users to 1 to enable.
+              </Text>
+              ) : (
               <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 8 }]}>
                 A listener can take the channel they are tuned to as an rtl_tcp stream, for a
                 decoder that does not run in a browser — they switch it on under RAW IQ OUT in the
@@ -4247,10 +4277,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 reliable end to end. On your own network the ceiling is yours: 250 kHz suits any
                 device and any Wi-Fi; the full span is about 40 Mb/s at 2.4 MHz and wants a wired
                 link. The port only opens while somebody has it on, and closes with their session.
-                {rawIqShared
-                  ? '\n\nNOT AVAILABLE IN SHARED VFO MODE: an rtl_tcp client\'s tune would move every listener. Set one listener, or a locked centre, to offer it.'
-                  : ''}
               </Text>
+              )}
             </View>
   </>) : null;
   const secBody_fps = (!isIcom) ? (<>
@@ -4997,11 +5025,31 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               </Text>
             </>)}
 
+  </>);
+  /* ★★ b100 (Stuart 11-30: "inpulse noise blanker goes to hardware along with brodcast FM defaults") its own section in
+   *  HARDWARE & DISPLAY, beside the FM defaults — the Setup page's #nbCard. */
+  /* ★★ b100 LISTENER OPTIONS (Stuart 11-30): the time limit and VFO A/B in one section (the phone's PIN is the server's,
+   *  under Admin password and PIN). VFO A/B moved here from the listener count. */
+  const secBody_vfoB = (!isIcom && capsAllowSetting(radioCapsNow, 'vfoB')) ? (<>
+                {/* ★★ V12 VFO A/B — the owner's switch, in LISTENER OPTIONS (b100); a VFO B takes a listener's place.
+                    ★ Not on an Icom (one physical receiver — watchAvailable) nor wherever the caps say no (vibe_radio_caps.h). */}
+                {!isIcom && capsAllowSetting(radioCapsNow, 'vfoB') && (
+                <OptRow C={C} F={F} active={vfoB}
+                  label="Let listeners use VFO A/B"
+                  hint={'A second frequency on the radio, heard at the same time (lower in the left ear, higher in the right). '
+                    + 'Each VFO B costs about one more listener\u2019s processing, and with a listener limit it takes a listener\u2019s '
+                    + 'place — it gives way when somebody new arrives.\n\nBandwidth: a listener who records both VFOs at once is sent '
+                    + 'two extra stereo audio streams of up to 96 kbit/s each, on top of the one they are listening to \u2014 for as long '
+                    + 'as VFO A/B is on if they keep the record buffer on. If this '
+                    + 'server\u2019s upload is limited, switch VFO A/B off.'}
+                  onPress={() => { const v = !vfoB; setVfoB(v); AsyncStorage.setItem(K.vfoB, v ? '1' : '0'); }} />
+                )}
+  </>) : null;
+  const secBody_nb = (!isIcom && capsAllowSetting(radioCapsNow, 'nbWide')) ? (<>
             {/* ★★ THE WIDE IMPULSE BLANKER (RadioConfig::nbWide: 0 off, 1 auto below 30 MHz — the default, 2 on), the Setup
                 page's words. VibeServerBoot has always applied cfg "nbWide"; the screen never sent it, so every phone ran
                 the default. Not on an Icom: it blanks the IQ capture, which an Icom does not send (AGENTS.md). */}
-            {!isIcom && capsAllowSetting(radioCapsNow, 'nbWide') && (<>
-              <Text style={[styles.section, { color: C.section, fontFamily: F }]}>IMPULSE NOISE BLANKER</Text>
+            
               {([[0, 'Off'], [1, 'Auto (below 30 MHz)'], [2, 'On']] as const).map(([v, label]) => (
                 <OptRow key={v} C={C} F={F} active={nbWide === v} label={label}
                   onPress={() => { setNbWide(v); AsyncStorage.setItem(K.nbWide, String(v)); }} />
@@ -5014,8 +5062,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 below 30 MHz: on a strong VHF broadcast band a blanker trades clicks for damage. Each listener also has their
                 own blanker on their own channel, in the audio menu.
               </Text>
-            </>)}
-  </>);
+  </>) : null;
   const secBody_timeLimit = (<>
             {/* ★★ TIME LIMIT — only earns its place on a PUBLIC receiver. */}
             {([[0, 'Unlimited'], [15, '15 minutes'], [30, '30 minutes'],
@@ -5564,19 +5611,6 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                       + 'to moderate.\n\nOne VFO means the DSP cost barely moves with the number of '
                       + 'listeners. What runs out is UPLINK.'}
                 </Text>
-                {/* ★★ V12 VFO A/B — the owner's switch, beside the count because a VFO B takes a listener's place.
-                    ★ Not on an Icom (one physical receiver — watchAvailable) nor wherever the caps say no (vibe_radio_caps.h). */}
-                {!isIcom && capsAllowSetting(radioCapsNow, 'vfoB') && (
-                <OptRow C={C} F={F} active={vfoB}
-                  label="Let listeners use VFO A/B"
-                  hint={'A second frequency on the radio, heard at the same time (lower in the left ear, higher in the right). '
-                    + 'Each VFO B costs about one more listener\u2019s processing, and with a listener limit it takes a listener\u2019s '
-                    + 'place — it gives way when somebody new arrives.\n\nBandwidth: a listener who records both VFOs at once is sent '
-                    + 'two extra stereo audio streams of up to 96 kbit/s each, on top of the one they are listening to \u2014 for as long '
-                    + 'as VFO A/B is on if they keep the record buffer on. If this '
-                    + 'server\u2019s upload is limited, switch VFO A/B off.'}
-                  onPress={() => { const v = !vfoB; setVfoB(v); AsyncStorage.setItem(K.vfoB, v ? '1' : '0'); }} />
-                )}
                 {/* ★★★ ASK BEFORE TUNING (Stuart, 2026-10-21) — directly after the count, as on the browser's setup page,
                     and only on a shared dial: locked = everybody has their own VFO, one listener = nobody to ask, so
                     the switch would do nothing there (AGENTS.md). Off by default. */}
@@ -6119,21 +6153,21 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       summary: [adminPw.trim() ? 'Admin password set' : 'No admin password', pinMode === 'off' ? 'no PIN' : 'PIN on'].join(' · '),
       must: blockOf('security'),
       advise: remoteAccess ? '' : 'Remote settings off: settings can only be changed on this device' },
-    { key: 'network', title: 'On your network', body: secBody_localName,
+    { key: 'serverName', title: 'Server name', body: secBody_serverName, summary: name.trim() || 'VibeSDR', must: '' },
+    { key: 'network', title: 'Local Network', body: secBody_localName,   // ★ b100 the Setup page's new name (Stuart 11-30)
       summary: (advertise ? 'Advertised as ' : 'Hidden · ') + (name.trim() || 'VibeSDR'), must: '' },
     { key: 'location', title: 'Where this receiver is', body: vs ? secBody_location : null,
       summary: locMoving ? 'On the move' : locMode === 'manual' ? locCity.trim() : 'Not set',
       must: '', advise: locationMust(locMode, !!locCity.trim(), !!locMoving) },
-    { key: 'proxy', title: 'Behind a reverse proxy', body: vs ? secBody_proxy : null,
-      summary: proxies.trim() ? 'Trusting ' + proxies.trim() : 'No proxy', must: '' },
     { key: 'webClient', title: 'Web client', body: vs ? secBody_webClient : null,
       summary: webServer ? 'Browsers can connect' : 'The app only', must: '' },
-    { key: 'landingLinks', title: 'Maps and gallery on the landing screen', body: vs ? secBody_landingLinks : null,
-      summary: landingLinksSummary(landingLinks, landingLinksWhere, galleryPublic), must: '' },
+    // ★★★ b100 MAPS AND GALLERY — the Setup page's one card (Stuart 11-30): the gallery's storage first, then the optional
+    //    air & sea map viewers and the landing screen. One line: the size, who sees it, where it shows.
+    { key: 'mapsGallery', title: 'Maps and gallery', body: vs ? secBody_mapsGallery : null,
+      summary: [`${n(galleryMb)} MB`, galleryPublic ? 'everyone sees it' : 'only you',
+                landingLinksSummary(landingLinks, landingLinksWhere, galleryPublic)].join(' · '), must: '' },
     { key: 'community', title: 'VibeSDR community map', body: vs ? secBody_community : null,
       summary: communityMap ? 'Sharing to the community map' : 'Not sharing', must: '' },
-    { key: 'airSeaMap', title: 'Air & sea map', body: vs ? secBody_airSeaMap : null,
-      summary: (mapViewers ? `Up to ${mapViewers} viewers` : 'No viewer limit') + (mapTimeMin ? ` · ${mapTimeMin} min each` : ''), must: '' },
     { key: 'aircraftFeeds', title: 'Aircraft feeds from other receivers', body: vs ? secBody_aircraftFeeds : null,
       summary: feeds.length ? feeds.map(feedTitle).join(' · ') : 'None', must: '' },
     { key: 'adsbFeed', title: 'Share ADS-B with flight trackers', body: vs ? secBody_adsbFeed : null,
@@ -6148,16 +6182,16 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       summary: (FPS_TIERS.find((t) => t.key === fps) || { label: '' }).label, must: '' },
     { key: 'eibi', title: 'Shortwave schedule', body: vs ? secBody_eibi : null,
       summary: (eibiMsg || 'Downloaded when the server starts').split('\n')[0], must: '' },
-    // ★★★ beta98 DECODERS (the Setup page's group): the limits, then the gallery
+    // ★★★ b100 (Stuart 11-30: "decoders at once needs to go up with the processor governor and benchmark") THIS SERVER, after
+    //    the benchmark — setupSections places them; the CPU priority stays beside them
     { key: 'decoders', title: 'Decoders at once', body: vs ? secBody_decoders : null,
       summary: (decoderMax > 0 ? `${decoderMax} at once` : 'Automatic') + (rttySkimWorkers > 0 ? ` · RTTY skimmer ${rttySkimWorkers} at a time` : ''), must: '' },
-    // ★★★ b97-cpu-budget (setupSections 'bgPriority', between the limits and the gallery): drawn only where the box-wide budget runs
+    // ★★★ b97-cpu-budget (setupSections 'bgPriority', straight after the limits): drawn only where the box-wide budget runs
     { key: 'bgPriority', title: 'Background decoding priority', body: vs ? secBody_bgPriority : null,
       summary: bgPrio && bgPrio.active ? (bgPrio.saved ? 'Your order' : 'Default order') + ` · ${bgPrio.rows.filter((r) => !r.fixed).length} decoders` : '', must: '' },
-    { key: 'connections', title: 'Connections from one browser', body: vs ? secBody_connections : null,
-      summary: oneRadioPerIp ? 'One per browser' : 'Several allowed', must: '' },
-    { key: 'gallery', title: 'Gallery storage', body: vs ? secBody_gallery : null,
-      summary: `${n(galleryMb)} MB` + (galleryPublic ? ' · public' : ' · only you'), must: '' },
+    // ★★ b100 CONNECTIONS — the Setup page's one card (Stuart 11-30): the trusted proxies, then the per-browser rule
+    { key: 'connections', title: 'Connections', body: vs ? (<>{secBody_proxy}{secBody_connections}</>) : null,
+      summary: [proxies.trim() ? 'Proxy ' + proxies.trim() : 'No proxy', oneRadioPerIp ? '1 per browser' : 'several per browser'].join(' · '), must: '' },
     { key: 'landingMsg', title: 'Landing screen message', body: vs ? secBody_landingMsg : null,
       summary: landingMsg.trim() ? landingMsg.trim().slice(0, 60) : 'None', must: '' },
     { key: 'battery', title: 'Battery', body: vs ? secBody_battery : null,
@@ -6172,9 +6206,13 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     { key: 'listeners', title: 'Listeners', body: (secBody_howMany || secBody_idleListeners) ? (<>{secBody_howMany}{secBody_idleListeners}</>) : null,
       summary: `${maxUsers} ${maxUsers === 1 ? 'listener' : 'listeners'}` + (askFirst ? ' · ask before tuning' : ''), must: '' },
     { key: 'antenna', title: 'Antenna', body: secBody_antenna, summary: antenna.trim() ? antenna.trim().slice(0, 60) : 'Not described', must: '' },
+    // ★★ b100 (Stuart 11-30: "spectrum detail goes with the sample rate and fps settings") Zoom detail is part of this section
+    //    now, after the rate; the RSP's notches and gain (RspSetupCard, in secBody_hardware) follow — "the sdrplay notch filters
+    //    go with the gain"
     { key: 'hardware', title: isIcom ? 'Icom transceiver' : 'This radio’s hardware',
-      body: (<>{radioUseEff === 'locked' && rateBlock}{secBody_hardware}</>),
-      summary: isIcom ? (radio?.model || '') : [rate > 0 ? benchRateWords(rate) : 'Listeners choose the span', isRtl ? (rtlAgc ? 'AGC' : 'gain set') : ''].filter(Boolean).join(' · '),
+      body: (<>{radioUseEff === 'locked' && rateBlock}{secBody_zoom}{secBody_hardware}</>),
+      summary: isIcom ? (radio?.model || '') : [rate > 0 ? benchRateWords(rate) : 'Listeners choose the span', isRtl ? (rtlAgc ? 'AGC' : 'gain set') : '',
+        secBody_zoom && zoomSpec ? 'sharp when zoomed' : ''].filter(Boolean).join(' · '),
       must: blockOf('hardware') },
     { key: 'whereTune', title: 'Where listeners may tune', body: secBody_whereTune,
       summary: !rangeCount(allowRanges) && !rangeCount(blockRanges) ? 'Anywhere the radio reaches'
@@ -6194,15 +6232,19 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       summary: bgWhole ? (bgChosen.length ? keepName(bgChosen, BG_ISM_WORDS) : String(bgWhole)) : 'Manual', must: blockOf('background') },
     { key: 'fmDefaults', title: 'Broadcast FM defaults', body: secBody_fmDefaults,
       summary: fmDef.remember ? 'Remembers the last listener’s' : 'Returns to these', must: '' },
-    { key: 'timeLimit', title: 'Time limit per listener', body: secBody_timeLimit,
-      summary: limitMin > 0 ? (limitMin >= 60 ? `${limitMin / 60} h` : `${limitMin} min`) : 'Unlimited', must: '' },
+    // ★★ b100 LISTENER OPTIONS: the time limit and VFO A/B, one section (the Setup page's "PIN, time limit and VFO A/B" — the
+    //    phone has no per-radio PIN: its PIN is the server's, under Admin password and PIN)
+    { key: 'timeLimit', title: secBody_vfoB ? 'Time limit and VFO A/B' : 'Time limit per listener',
+      body: (<>{secBody_timeLimit}{secBody_vfoB && (<><Text style={[styles.section, { color: C.section, fontFamily: F }]}>VFO A/B</Text>{secBody_vfoB}</>)}</>),
+      summary: [limitMin > 0 ? (limitMin >= 60 ? `${limitMin / 60} h` : `${limitMin} min`) : 'Unlimited', secBody_vfoB ? (vfoB ? 'VFO A/B on' : 'VFO A/B off') : ''].filter(Boolean).join(' · '), must: '' },
+    { key: 'nb', title: 'Impulse noise blanker', body: secBody_nb,
+      summary: (['Off', 'Auto (below 30 MHz)', 'On'] as const)[nbWide] ?? '', must: '' },
     { key: 'power', title: 'When power returns', body: secBody_power,
       summary: startOnPowerSupported ? (startOnPower ? 'Starts by itself' : 'Waits for Start') : 'Press Start after a restart', must: '' },
     { key: 'idle', title: 'When nobody is listening', body: secBody_idle,
       summary: idleGrace > 0 ? 'Power down after five minutes' : 'Keeps capturing', must: '' },
     { key: 'dropout', title: 'If the radio drops out', body: secBody_dropout,
       summary: keepAlive ? 'Keep radio alive' : 'Stop after five minutes', must: '' },
-    { key: 'zoom', title: 'Zoom detail', body: secBody_zoom, summary: zoomSpec ? 'Real bins at deep zoom' : 'Off', must: '' },
   ];
   /* ★★★ beta96 the TAB in front of you (SERVER | RADIO); RTL-TCP has no radio tab (no radio settings of its own). */
   const tabNow: FullTab = vs ? fullTab : 'server';

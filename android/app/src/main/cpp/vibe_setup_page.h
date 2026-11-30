@@ -432,16 +432,51 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
            cards beneath (each card keeps its own header, summary line and open/closed state); a group with no card shown on
            this server (a phone's, Windows') draws no heading (grpRefresh). The SAME groups, names and order as the app's
            server screen (src/utils/setupSections.ts SERVER_GROUPS):
-             THIS SERVER    radio order · benchmark · processor · (this phone's server · start with Windows)
-             NETWORKING     Wi-Fi · on your network (mDNS) · network port · reverse proxy · connections from one browser ·
-                            VibeSDR.net · SSH
-             LOCATION       where this receiver is
-             SHARING & MAPS community map · air & sea map · aircraft feeds · flight trackers · PSK Reporter
-             DECODERS       decoders at once (+ RTTY skimmer workers) · [#bgPrioHome: background decoding priority] · gallery storage
-             FOR LISTENERS  audio · frame rate · shortwave schedule · landing-screen message
+           ★★★ b100 (Stuart 11-30: "Newly detected radios · Tab Switcher for the server/radio settings · Performance ·
+           Networking · sharing · and finally the landing screen message"; "Server name and admin password always at the top"):
+             THIS SERVER    server name · (the phone's web client: on, or the app only) · radio order · (start with Windows)
+             PERFORMANCE    benchmark · processor · decoders at once (+ RTTY skimmer workers) ·
+                            [#bgPrioHome: background decoding priority] · frame rate (the machine's) · audio (uncompressed / Opus)
+             NETWORKING     Wi-Fi · local network (mDNS) · network port · connections (proxy + per browser) · VibeSDR.net · SSH
+             SHARING & MAPS where this receiver is · maps and gallery (gallery storage · air & sea map viewers · landing screen) ·
+                            community map · aircraft feeds · flight trackers · PSK Reporter
+             FOR LISTENERS  shortwave schedule · landing-screen message (last)
+             (no DECODERS or LOCATION group any more)
            (admin password / PIN: set at first setup, no second control here.) scripts/test-setup-order.mjs pins it. -->
       <div class="setGrp" id="grp-server-this-server" data-grp="server:this-server">
       <h3 class="grpHead">This server</h3>
+      <!-- ★★★ b100 SERVER NAME FIRST (Stuart 11-30: "Server name and admin password always at the top"). The #name box moved
+           here from LOCAL NAME's old home in Local Network (its .local address line stays there, #addrLine). The admin
+           password has no card on this page — it is chosen at first setup (the claim / one-time-code cards above the tabs),
+           so the top of the tab is the name. Same id: saving unchanged. -->
+      <div class="card" id="serverNameCard">
+      <h2>Server name</h2>
+      <p class="why">What this server is called in VibeSDR apps on your network, and the start of its <b>.local</b> address
+         (<b>Local Network</b>, under Networking).</p>
+      <label><span class="lbl">Name</span>
+        <input type="text" id="name" placeholder="e.g. Coastal SDR — 60 m vertical"></label>
+      </div>
+      <!-- ★★ beta88: AN ANDROID PHONE'S SERVER ONLY (androidPrune shows them; .androidOnly is never drawn elsewhere).
+           What only the phone can change, read-only (androidDeviceCard), and the phone's own three server settings. -->
+      <div class="card androidOnly" id="androidDevCard"></div>
+      <div class="card androidOnly" id="androidSrvCard">
+        <h2>Web client</h2>
+        <!-- ★★★ b100 (Stuart 11-30: "with the password this is where the show vibesdr web client toggle should be as it makes
+             sense in the flow. Setup admin password, now do you want to show the client or restrict it to app only") — the
+             phone's "This phone's server" card held only this switch once the compress switch went and the uncompressed choice
+             returned to Audio (PERFORMANCE), so it is named for it and sits straight after the server name. Phone only
+             (.androidOnly): a Linux / Mac / Windows VibeServer always serves the web client — there is no app-only mode there. -->
+        <p class="why">Web client on, or the VibeSDR app only?</p>
+        <label><input type="checkbox" id="androidWebServer"> <span class="lbl">Serve the VibeSDR web client</span>
+          <div class="hint">On: anyone may listen in a browser as well as in the app. Off: <b>the app only</b> &mdash; browsers
+            get nothing, and this setup page stays.</div></label>
+        <!-- ★★ b100 (Stuart 11-30, "what is that compress spectrum and audio?") the old COMPRESS switch is gone from this page
+             too: the app retired it on 2026-08-21 ("the compressed audio switch has been superceded") — the server only REPORTED
+             it (g_vsCompressAudio feeds status, nothing that encodes); Opus is always on and raw is Performance › Audio. -->
+        <!-- ★★★ beta96 (Stuart 11-26) the phone's old Simple / Advanced choice is gone: the phone's Full server is always the
+             full screen, with the web client (its admin page) on; "Simple" is only the app's VibeServer Simple entry. One
+             listener or many is the radio tab's Listeners and Operating mode. -->
+      </div>
 
       <!-- ★★ ONE SHARING SWITCH (Stuart, 2026-10-16). The Portable had its own "Share with the world" card here —
            "Enable the tunnel" was the same switch as "List this server publicly", without the name. It went;
@@ -465,6 +500,31 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       </div>
 
 
+      <!-- ★★★ WINDOWS: START WHEN WINDOWS STARTS (Stuart, 2026-10-26: "we need a button to start on boot"). Only on a
+           Windows server. "Starts at boot" = a Scheduled Task as Windows' restricted LOCAL SERVICE account, nobody
+           signed in (one permission prompt to turn on, one to turn off); "starts when you sign in" = the owner's own
+           sign-in list, no prompt. ON by default at the first "Save and start". -->
+      <div class="card hide" id="winAutoCard">
+        <h2>Start with Windows</h2>
+        <label style="display:flex;align-items:center;gap:10px;margin:0">
+          <input type="checkbox" id="winAutoOn" style="width:16px;height:16px;accent-color:var(--amber)">
+          <span>Start VibeServer when Windows starts</span>
+        </label>
+        <p class="why" id="winAutoWhat" style="margin:10px 0 0"></p>
+        <div class="hint" id="winAutoHint"></div>
+        <p style="margin:8px 0 0" id="winAutoAlt" class="hide">
+          <button type="button" class="ghost" id="winAutoSignin" style="padding:6px 12px;font-size:13px">Start when I sign in instead</button>
+          <button type="button" class="ghost" id="winAutoBoot" style="padding:6px 12px;font-size:13px">Start at boot instead</button>
+        </p>
+        <div class="hint" id="winAutoMsg"></div>
+      </div>
+      </div>
+      <!-- ★★★ b100 PERFORMANCE (Stuart 11-30: "The server screen should be: Newly detected radios · Tab Switcher for the
+           server/radio settings · Performance · Networking · sharing · and finally the landing screen message"). What this
+           machine can carry and how hard it runs: the benchmark, the processor, the decoder limits, the background CPU
+           order and the machine's frame rate (from FOR LISTENERS — it is the machine's load). Same ids. -->
+      <div class="setGrp" id="grp-server-performance" data-grp="server:performance">
+      <h3 class="grpHead">Performance</h3>
       <div class="card" id="benchCard">
       <h2>What this box can carry</h2>
       <p class="why">Measures this machine with the real receiver, so the settings below can be set to what it
@@ -553,37 +613,99 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           <b>full speed</b> or <b>the processor's own scaling</b>. Only what this machine offers is listed.</div></label>
       <div class="hint" id="govNow"></div>
     </div>
-      <!-- ★★ beta88: AN ANDROID PHONE'S SERVER ONLY (androidPrune shows them; .androidOnly is never drawn elsewhere).
-           What only the phone can change, read-only (androidDeviceCard), and the phone's own three server settings. -->
-      <div class="card androidOnly" id="androidDevCard"></div>
-      <div class="card androidOnly" id="androidSrvCard">
-        <h2>This phone's server</h2>
-        <label><input type="checkbox" id="androidWebServer"> <span class="lbl">Serve the web client</span>
-          <div class="hint">Off: browsers get nothing &mdash; only the VibeSDR app can connect. This page stays.</div></label>
-        <!-- ★★ b100 (Stuart 11-30, "what is that compress spectrum and audio?") the old COMPRESS switch is gone from this page
-             too: the app retired it on 2026-08-21 ("the compressed audio switch has been superceded") — the server only REPORTED
-             it (g_vsCompressAudio feeds status, nothing that encodes); Opus is always on and raw is For listeners › Audio. -->
-        <!-- ★★★ beta96 (Stuart 11-26) the phone's old Simple / Advanced choice is gone: the phone's Full server is always the
-             full screen, with the web client (its admin page) on; "Simple" is only the app's VibeServer Simple entry. One
-             listener or many is the radio tab's Listeners and Operating mode. -->
+      <!-- ★★★ b100 (Stuart 11-30: "decoders at once needs to go up with the processor governor and benchmark") DECODERS AT ONCE
+           sits in PERFORMANCE (THIS SERVER until the b100 regroup), after the benchmark (which fills it in) and the processor; BACKGROUND DECODING PRIORITY (#bgPrioHome)
+           comes with it — beta98 put the two side by side as one subject, the machine's CPU budget ("all are related settings"),
+           and with the gallery gone to MAPS AND GALLERY the DECODERS group would have held that card alone. Same ids. -->
+      <div class="card" id="decoderLimitsCard">
+      <h2>Decoders at once</h2>
+      <p class="why">How much decoding this machine takes on at the same time, across all its radios. The benchmark sets both.</p>
+      <!-- ★★★ DECODERS AT ONCE (B6, 2026-09-30). On a locked range every listener now runs their OWN
+           decoder on their OWN frequency, so it is the machine's CPU — across every radio on it —
+           that limits them. The benchmark times each decoder here and fills this in at first setup. -->
+      <label><span class="lbl">Decoders at once</span>
+        <input type="number" id="decoderMax" min="0" max="64" placeholder="automatic">
+        <div class="hint">How many decoders &mdash; RTTY, NAVTEX, WEFAX, SSTV, time signals, FT8 &mdash; this
+          machine runs at the same time, across all its radios. On a locked range each listener
+          decodes their own frequency; on a shared dial everyone shares one decoder, which counts
+          once. The next one past the limit is refused and the listener is told why. The benchmark
+          above measures each decoder on this machine and sets this for you; blank uses a cautious
+          figure for this hardware.</div></label>
+      <!-- ★★ V12 THE RTTY SKIMMER'S SEARCH WORKERS (docs/v12/RTTY-SKIMMER.md §3). The benchmark fills it in at first setup. -->
+      <label><span class="lbl">RTTY skimmer: signals set up at once</span>
+        <input type="number" id="rttySkimWorkers" min="0" max="8" placeholder="automatic">
+        <div class="hint">The RTTY skimmer lists every RTTY signal it hears straight away, then works out each one's
+          speed, shift and polarity in turn. This is how many it works out at the same time &mdash; one on a Raspberry
+          Pi 2 or a handheld, two on a Pi 4 or 5, four on a PC or Mac. The benchmark above sets it for you; blank uses
+          the figure for this hardware.</div></label>
       </div>
-      <!-- ★★★ WINDOWS: START WHEN WINDOWS STARTS (Stuart, 2026-10-26: "we need a button to start on boot"). Only on a
-           Windows server. "Starts at boot" = a Scheduled Task as Windows' restricted LOCAL SERVICE account, nobody
-           signed in (one permission prompt to turn on, one to turn off); "starts when you sign in" = the owner's own
-           sign-in list, no prompt. ON by default at the first "Save and start". -->
-      <div class="card hide" id="winAutoCard">
-        <h2>Start with Windows</h2>
-        <label style="display:flex;align-items:center;gap:10px;margin:0">
-          <input type="checkbox" id="winAutoOn" style="width:16px;height:16px;accent-color:var(--amber)">
-          <span>Start VibeServer when Windows starts</span>
-        </label>
-        <p class="why" id="winAutoWhat" style="margin:10px 0 0"></p>
-        <div class="hint" id="winAutoHint"></div>
-        <p style="margin:8px 0 0" id="winAutoAlt" class="hide">
-          <button type="button" class="ghost" id="winAutoSignin" style="padding:6px 12px;font-size:13px">Start when I sign in instead</button>
-          <button type="button" class="ghost" id="winAutoBoot" style="padding:6px 12px;font-size:13px">Start at boot instead</button>
-        </p>
-        <div class="hint" id="winAutoMsg"></div>
+      <!-- ★★★ THE HOME OF "Background decoding priority" (#bgPrioCard — the CPU priority card being built on b97-cpu-budget,
+           456fe6bdb). At integration that card went HERE, inside this anchor, so it sits straight
+           after the decoder limits (PERFORMANCE, b100). Empty until then: it draws nothing and has no heading of its own. -->
+      <div id="bgPrioHome">
+      <!-- ★★★ b97-cpu-budget BACKGROUND DECODING PRIORITY (vibe_bg_budget.h; Stuart 11-28). ON THE SERVER TAB
+           (#bgPrioHome, straight after "Decoders at once" in PERFORMANCE — b100; it was DECODERS, Stuart 11-28), never on a radio's tab: it is the MACHINE's CPU. A fixed
+           first row (listeners and satellite passes always come first), then EVERY background decoder set up on the box's
+           radios — "RSP1B · Band skimmer 40 m", "V4L · ISM 868 MHz (kept running)" — dragged (or ▲▼ / arrow keys: a TV
+           remote and a keyboard reach it) into the owner's order; under load the bottom row sheds first. Distress watches
+           (DSC, NAVTEX) are listed, fixed: never cut. Each radio's Background decoding section links here (#bgPrioCard).
+           Self-contained: its own anchor, script (bgPrio*) and save (sdr-change "bgorder"). -->
+      <div class="card" id="bgPrioCard">
+      <h2>Background decoding priority</h2>
+      <p class="why">When this machine runs short of CPU, background decoding on all its radios gives way in this order
+         &mdash; the <b>bottom row first</b>. A decoder gives up decode depth first (fewer weak and deep decodes), then its
+         extra modes (CW, RTTY, wide PSK), and only then pauses; it comes back by itself once the machine has been calm for
+         three minutes. Drag a row (press and hold), or select it and use the arrow keys or &#9650;&#9660;.</p>
+      <div id="bgPrioPower" class="hint"></div>
+      <div id="bgPrioFixedTop" class="ordItem" style="cursor:default;opacity:.85" aria-label="Listeners and satellite passes: always first, not movable">
+        <span class="ordGrip" aria-hidden="true">&#128274;</span>
+        <span style="flex:1"><b>Listeners and satellite passes &mdash; always first</b><br>
+          <span class="hint" style="margin:0">Anything a listener is decoding, and every satellite pass, comes before all of the rows below.</span></span>
+      </div>
+      <div id="bgPrioSafety"></div>
+      <div id="bgPrioList" role="list" aria-label="Background decoders, highest priority first"></div>
+      <div class="hint" id="bgPrioEmpty" style="display:none">No background decoding is running on this machine's radios right
+         now. Set it up on a radio's tab (Background decoding); its decoders appear here while they run.</div>
+      <div class="row" style="margin-top:6px">
+        <span class="note" id="bgPrioDefault"></span>
+        <button type="button" class="ghost" id="bgPrioReset" style="display:none">Back to the default order</button>
+      </div>
+      <div class="hint" id="bgPrioMsg"></div>
+      </div>
+      </div>
+      <!-- ★★★ beta96 b96-setupux THE MACHINE'S FRAME RATE (Stuart 11-26) — ServerConfig::fpsDefault. Every radio whose rate
+           menu says "Use the server's frame rate" runs at it; a radio with its own value keeps it. Not on a phone's page. -->
+      <div class="card" id="fpsDefaultCard">
+        <h2>Frame rate</h2>
+        <p class="why">How many waterfall lines a second each radio sends, unless a radio sets its own beside its sample rate.</p>
+        <label><span class="lbl">Frame rate for every radio</span>
+          <select id="fpsDefault">
+            <option value="20">Smoother &middot; 20 fps</option>
+            <option value="10">Default &middot; 10 fps</option>
+            <option value="5">Half &middot; 5 fps</option>
+          </select>
+          <div class="hint" id="fpsDefaultUse"></div>
+          <div class="hint">10 fps is the default. 20 is smoother but sends about twice the data and costs more processor
+            time &mdash; fine for a 2 MS/s dongle; a very wide radio (a 56 MS/s B210) is happier at 5. Listeners can still
+            choose a slower waterfall. Takes effect when the server restarts.</div></label>
+      </div>
+
+      <!-- ★★ b100 (Stuart 11-30: "then the performance including compressed audio etc") AUDIO in PERFORMANCE — raw audio is
+           upload, the machine's to give; on the phone too (it sat in This phone's server for an evening). Same id. -->
+      <div class="card" id="audioCard">
+        <h2>Audio</h2>
+        <p class="why">How listeners receive sound, on every radio.</p>
+      <label><span class="lbl">Uncompressed audio</span>
+        <select id="uncompressed">
+          <option value="0">Off — everyone gets Opus</option>
+          <option value="1">Listener's choice</option>
+          <option value="2">Only as a fallback for old browsers</option>
+        </select>
+        <div class="hint" id="uncompHint">Raw audio is about twenty times the bandwidth of Opus,
+          out of your upload. Listeners arriving through the Cloudflare tunnel always get Opus,
+          whatever you choose here — raw audio is less reliable over the tunnel and outside its
+          usage terms. Your own network, and direct connections to a port you forward yourself,
+          follow this setting.</div></label>
       </div>
       </div>
       <div class="setGrp" id="grp-server-networking" data-grp="server:networking">
@@ -731,8 +853,6 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
            ★ A placeholder still has to TEACH THE FORMAT — that a locator is six characters, that
              a name can describe the antenna — so these are plausible and clearly generic, not
              blanked out. -->
-      <label><span class="lbl">Name</span>
-        <input type="text" id="name" placeholder="e.g. Coastal SDR — 60 m vertical"></label>
       <div class="hint" id="addrLine"></div>
     </div>
 
@@ -933,8 +1053,10 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       <span class="note" id="sshMsg" style="margin-left:10px"></span>
       </div>
       </div>
-      <div class="setGrp" id="grp-server-location" data-grp="server:location">
-      <h3 class="grpHead">Location</h3>
+      <div class="setGrp" id="grp-server-sharing" data-grp="server:sharing">
+      <h3 class="grpHead">Sharing &amp; maps</h3>
+      <!-- ★★ b100 WHERE THIS RECEIVER IS opens SHARING (it was its own LOCATION group): the directory, the community map and
+           PSK Reporter all carry its grid square. -->
 
       <div class="card">
       <h2>Where this receiver is</h2>
@@ -992,17 +1114,71 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
          connection; without them it keeps the last place it found, or shows the home location. Only the
          place is kept.</div>
     </div>
-      </div>
-      <div class="setGrp" id="grp-server-sharing" data-grp="server:sharing">
-      <h3 class="grpHead">Sharing &amp; maps</h3>
 
+      <!-- ★★★ b100 MAPS AND GALLERY — ONE CARD (Stuart 11-30: "air and sea map and the maps/gallery on landing screen should
+           be 1 tab ... Gallery storage gets moved and added to [it], but goes at the top to indicate these are the server main
+           settings the stuff below is optional to set"). Three cards became one, in SHARING & MAPS: GALLERY STORAGE first (it was
+           in DECODERS — the size every server needs set), then the two OPTIONAL parts — the AIR & SEA MAP's viewer limits and
+           what the landing screen / the directory offer. The title is the landing choice's own words ("Maps and gallery") and
+           names both things the card governs. Same control ids, so saving is unchanged; the old card ids stay as anchors
+           (#galleryCard is this card, #airSeaCard and #landingLinksCard its two optional parts). One summary line
+           ("server:maps-and-gallery"). -->
+      <div class="card" id="galleryCard">
+      <h2>Maps and gallery</h2>
+      <p class="why">What the decoders keep, and what anyone may look at without taking a radio. <b>Gallery storage</b>, at the
+         top, is the one to set; the map viewers and the landing screen below are optional &mdash; their defaults suit most servers.</p>
+      <h3 style="margin-top:14px">Gallery storage</h3>
+      <p class="why">What the decoders hear and keep &mdash; background decoding&rsquo;s, and listeners&rsquo; if you allow it &mdash;
+         in one folder every radio on this machine writes into. Its size, beside the space left on this disk, and who may see it.</p>
+      <!-- ★★ V12 THE GALLERY (2026-10-22): what the decoders heard — background decoding's, and a listener's own.
+           MACHINE-level: one folder every radio writes into. The owner sets its size beside the space left on the
+           disk (Stuart: "showing the REMAINING disk/SD space beside it"); when it is full the OLDEST items go. ★ 2026-11-01:
+           the space is THE limit — no item count ("we want the limit to be the assigned space"). -->
+      <label><span class="lbl">Gallery size</span>
+        <span style="display:flex;gap:10px;align-items:center">
+          <input type="number" id="galleryMb" min="0" max="100000" step="10" style="max-width:120px"> <span>MB</span>
+          <span class="hint" id="galleryDisk" style="margin:0"></span></span>
+        <div class="hint">NAVTEX messages, RTTY and later charts and pictures, kept for anyone to look back through
+          (<b>GALLERY</b> under VIEWS in the decoders menu, and on the landing page once there is something in it, unless <b>On the landing screen and the directory</b>, below in this card, says otherwise). The gallery keeps <b>everything</b> until this space is
+          full, then removes the <b>oldest</b> items first, so the newest night is always there. There is no limit on
+          the number of items, only on the space (which counts the gallery's own index too). <b>0</b> keeps nothing.
+          On an SD card, a modest figure saves the card: 100 MB holds about 50,000 NAVTEX messages.</div></label>
+      <label style="display:flex;gap:8px;align-items:center">
+        <input type="checkbox" id="galleryPublic" style="width:16px;height:16px;accent-color:var(--amber)">
+        <span>Everyone may see the gallery</span></label>
+      <label style="display:flex;gap:8px;align-items:center">
+        <input type="checkbox" id="gallerySaveLive" style="width:16px;height:16px;accent-color:var(--amber)">
+        <span>Keep listeners' decodes in the gallery too</span></label>
+      <div class="hint">Off: only background decoding is kept. Each item says whether it was decoded in the background
+        or by a listener. Nothing in the gallery says where this server is beyond what the stations themselves sent.</div>
+      <!-- ★★ V12 beta96 THE STANDALONE AIR & SEA MAP's LIMITS (Stuart 11-26: "so people on limited or sketchy connections can host
+           it"; vibe_airsea_viewers.h, docs/v12/ADSB-FEED.md). The landing page's AIR & SEA MAP takes no radio, so the radios'
+           listener limits never counted it. ServerConfig::mapViewers (default 20, 0 = no limit) and mapTimeMin (0 = none).
+           The hint quotes the measured cost per viewer (asMapCost) and the total at the number chosen. -->
+      <div id="airSeaCard">
+      <h3 style="margin-top:18px">Air &amp; sea map viewers <span style="font-weight:400;opacity:.7">(optional)</span></h3>
+        <p class="why">The landing page&rsquo;s <b>AIR &amp; SEA MAP</b> shows this server&rsquo;s aircraft, ships, radiosondes and
+          VOR stations to anyone, live, without taking a radio (when <b>On the landing screen and the directory</b>, below, shows the maps). Each person looking at it uses some of your upload.</p>
+        <label><span class="lbl">Map viewers</span>
+          <input type="number" id="mapViewers" min="0" max="1000" step="1" value="20" style="max-width:110px">
+          <div class="hint">How many may have the map open at once. 0 = no limit. The next one is told &ldquo;The map is full
+            &mdash; try again shortly&rdquo;. Counted per open map, not per address, so a household or a mobile network sharing
+            one address is counted properly. You, signed in as the owner, are never turned away. <b>Separate from the radios&rsquo;
+            listeners:</b> 20 map viewers and a radio limited to 5 listeners means up to 25 people in all.</div></label>
+        <label><span class="lbl">Map time limit</span>
+          <input type="number" id="mapTimeMin" min="0" max="1440" step="1" value="0" style="max-width:110px"> minutes
+          <div class="hint">How long one address may keep the map open. 0 = no limit. A minute before the end the map says so;
+            at the end it stops. A new tab or a reload does not start the clock again: the address has to be away for as long
+            as the limit.</div></label>
+        <div class="hint" id="mapCostHint"></div>
+      </div>
       <!-- ★★ V12 beta98 MAPS AND GALLERY ON THE LANDING SCREEN AND THE DIRECTORY (Stuart 11-28; vibe_landing_viewers.h holds the
            rule). ONE setting and its "Where?": ServerConfig::landingLinks (off · maps · maps+gallery, default maps+gallery =
            what the landing always did) and landingLinksWhere (landing · landing+directory, default landing). "Where?" is drawn
-           only when the first is not Off. "Maps and gallery" needs "Everyone may see the gallery" (DECODERS → Gallery storage):
+           only when the first is not Off. "Maps and gallery" needs "Everyone may see the gallery" (at the top of this card):
            without it the note beside the setting says the maps only are shown (landingLinksSync). -->
-      <div class="card" id="landingLinksCard">
-        <h2>Maps and gallery on the landing screen</h2>
+      <div id="landingLinksCard">
+      <h3 style="margin-top:18px">On the landing screen and the directory <span style="font-weight:400;opacity:.7">(optional)</span></h3>
         <p class="why">The landing screen can offer this server&rsquo;s <b>AIR &amp; SEA MAP</b> and its <b>GALLERY</b> to anyone,
           without taking a radio &mdash; and the VibeSDR.net directory can link straight to them.</p>
         <label><span class="lbl">Show maps and gallery on the landing screen and directory?</span>
@@ -1021,6 +1197,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
             <b>GALLERY</b> beside LISTEN) need this server listed (<b>Advertise on VibeSDR.net</b>, under Networking) and go
             straight to this server&rsquo;s own page. A PIN on the <b>whole server</b> hides both buttons and the directory links until
             the PIN is given; a radio&rsquo;s own PIN does not (the map and the gallery take no radio).</div></label>
+      </div>
       </div>
 
       <!-- ★★ V12 beta94 THE VibeSDR COMMUNITY MAP (docs/v12/COMMUNITY-MAP.md, vibe_community.h). MACHINE-level, OFF by
@@ -1053,28 +1230,6 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           this server's radios actually decode appears. A PIN on the server, or a gallery that only you may see, still
           rules: a PIN shares nothing, a private gallery shares aircraft only. The server must be listed in the
           directory (with a tunnel or an https address) for the map to find it.</div>
-      </div>
-
-      <!-- ★★ V12 beta96 THE STANDALONE AIR & SEA MAP's LIMITS (Stuart 11-26: "so people on limited or sketchy connections can host
-           it"; vibe_airsea_viewers.h, docs/v12/ADSB-FEED.md). The landing page's AIR & SEA MAP takes no radio, so the radios'
-           listener limits never counted it. ServerConfig::mapViewers (default 20, 0 = no limit) and mapTimeMin (0 = none).
-           The hint quotes the measured cost per viewer (asMapCost) and the total at the number chosen. -->
-      <div class="card" id="airSeaCard">
-        <h2>Air &amp; sea map</h2>
-        <p class="why">The landing page&rsquo;s <b>AIR &amp; SEA MAP</b> shows this server&rsquo;s aircraft, ships, radiosondes and
-          VOR stations to anyone, live, without taking a radio (when <b>Maps and gallery on the landing screen</b>, above, shows the maps). Each person looking at it uses some of your upload.</p>
-        <label><span class="lbl">Map viewers</span>
-          <input type="number" id="mapViewers" min="0" max="1000" step="1" value="20" style="max-width:110px">
-          <div class="hint">How many may have the map open at once. 0 = no limit. The next one is told &ldquo;The map is full
-            &mdash; try again shortly&rdquo;. Counted per open map, not per address, so a household or a mobile network sharing
-            one address is counted properly. You, signed in as the owner, are never turned away. <b>Separate from the radios&rsquo;
-            listeners:</b> 20 map viewers and a radio limited to 5 listeners means up to 25 people in all.</div></label>
-        <label><span class="lbl">Map time limit</span>
-          <input type="number" id="mapTimeMin" min="0" max="1440" step="1" value="0" style="max-width:110px"> minutes
-          <div class="hint">How long one address may keep the map open. 0 = no limit. A minute before the end the map says so;
-            at the end it stops. A new tab or a reload does not start the clock again: the address has to be away for as long
-            as the limit.</div></label>
-        <div class="hint" id="mapCostHint"></div>
       </div>
 
       <!-- ★★ V12 beta96 AIRCRAFT FEEDS — SERVER-LEVEL SOURCES (Stuart 11-26: "feeds are NOT radios"; vibe_feeds.h,
@@ -1246,129 +1401,8 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           service using its data has its approval: leave this off on a public server until that is given.</div>
     </div>
       </div>
-      <!-- ★★★ beta98 THE DECODERS GROUP (Stuart 11-28: "the gallery options should perhaps live with the decoders and go in with
-           the new CPU priority slider since all are related settings"). How many decoders the machine runs, the RTTY skimmer's
-           workers, background decoding's CPU priority, and where what they decode is kept. The two limits and the gallery's
-           rows sat at the foot of "Behind a reverse proxy", where nobody looked for them. Same ids: saving is unchanged. -->
-      <div class="setGrp" id="grp-server-decoders" data-grp="server:decoders">
-      <h3 class="grpHead">Decoders</h3>
-      <div class="card" id="decoderLimitsCard">
-      <h2>Decoders at once</h2>
-      <p class="why">How much decoding this machine takes on at the same time, across all its radios. The benchmark sets both.</p>
-      <!-- ★★★ DECODERS AT ONCE (B6, 2026-09-30). On a locked range every listener now runs their OWN
-           decoder on their OWN frequency, so it is the machine's CPU — across every radio on it —
-           that limits them. The benchmark times each decoder here and fills this in at first setup. -->
-      <label><span class="lbl">Decoders at once</span>
-        <input type="number" id="decoderMax" min="0" max="64" placeholder="automatic">
-        <div class="hint">How many decoders &mdash; RTTY, NAVTEX, WEFAX, SSTV, time signals, FT8 &mdash; this
-          machine runs at the same time, across all its radios. On a locked range each listener
-          decodes their own frequency; on a shared dial everyone shares one decoder, which counts
-          once. The next one past the limit is refused and the listener is told why. The benchmark
-          above measures each decoder on this machine and sets this for you; blank uses a cautious
-          figure for this hardware.</div></label>
-      <!-- ★★ V12 THE RTTY SKIMMER'S SEARCH WORKERS (docs/v12/RTTY-SKIMMER.md §3). The benchmark fills it in at first setup. -->
-      <label><span class="lbl">RTTY skimmer: signals set up at once</span>
-        <input type="number" id="rttySkimWorkers" min="0" max="8" placeholder="automatic">
-        <div class="hint">The RTTY skimmer lists every RTTY signal it hears straight away, then works out each one's
-          speed, shift and polarity in turn. This is how many it works out at the same time &mdash; one on a Raspberry
-          Pi 2 or a handheld, two on a Pi 4 or 5, four on a PC or Mac. The benchmark above sets it for you; blank uses
-          the figure for this hardware.</div></label>
-      </div>
-      <!-- ★★★ THE HOME OF "Background decoding priority" (#bgPrioCard — the CPU priority card being built on b97-cpu-budget,
-           456fe6bdb). At integration that card goes HERE, inside this anchor (or replaces it), so it sits between the decoder
-           limits and the gallery in the DECODERS group. Empty until then: it draws nothing and has no heading of its own. -->
-      <div id="bgPrioHome">
-      <!-- ★★★ b97-cpu-budget BACKGROUND DECODING PRIORITY (vibe_bg_budget.h; Stuart 11-28). IN THE SERVER TAB'S DECODERS
-           GROUP (#bgPrioHome, between "Decoders at once" and "Gallery storage" — Stuart 11-28), never on a radio's tab: it is the MACHINE's CPU. A fixed
-           first row (listeners and satellite passes always come first), then EVERY background decoder set up on the box's
-           radios — "RSP1B · Band skimmer 40 m", "V4L · ISM 868 MHz (kept running)" — dragged (or ▲▼ / arrow keys: a TV
-           remote and a keyboard reach it) into the owner's order; under load the bottom row sheds first. Distress watches
-           (DSC, NAVTEX) are listed, fixed: never cut. Each radio's Background decoding section links here (#bgPrioCard).
-           Self-contained: its own anchor, script (bgPrio*) and save (sdr-change "bgorder"). -->
-      <div class="card" id="bgPrioCard">
-      <h2>Background decoding priority</h2>
-      <p class="why">When this machine runs short of CPU, background decoding on all its radios gives way in this order
-         &mdash; the <b>bottom row first</b>. A decoder gives up decode depth first (fewer weak and deep decodes), then its
-         extra modes (CW, RTTY, wide PSK), and only then pauses; it comes back by itself once the machine has been calm for
-         three minutes. Drag a row (press and hold), or select it and use the arrow keys or &#9650;&#9660;.</p>
-      <div id="bgPrioPower" class="hint"></div>
-      <div id="bgPrioFixedTop" class="ordItem" style="cursor:default;opacity:.85" aria-label="Listeners and satellite passes: always first, not movable">
-        <span class="ordGrip" aria-hidden="true">&#128274;</span>
-        <span style="flex:1"><b>Listeners and satellite passes &mdash; always first</b><br>
-          <span class="hint" style="margin:0">Anything a listener is decoding, and every satellite pass, comes before all of the rows below.</span></span>
-      </div>
-      <div id="bgPrioSafety"></div>
-      <div id="bgPrioList" role="list" aria-label="Background decoders, highest priority first"></div>
-      <div class="hint" id="bgPrioEmpty" style="display:none">No background decoding is running on this machine's radios right
-         now. Set it up on a radio's tab (Background decoding); its decoders appear here while they run.</div>
-      <div class="row" style="margin-top:6px">
-        <span class="note" id="bgPrioDefault"></span>
-        <button type="button" class="ghost" id="bgPrioReset" style="display:none">Back to the default order</button>
-      </div>
-      <div class="hint" id="bgPrioMsg"></div>
-      </div>
-      </div>
-      <div class="card" id="galleryCard">
-      <h2>Gallery storage</h2>
-      <p class="why">What the decoders hear and keep &mdash; background decoding&rsquo;s, and listeners&rsquo; if you allow it &mdash;
-         in one folder every radio on this machine writes into. Its size, beside the space left on this disk, and who may see it.</p>
-      <!-- ★★ V12 THE GALLERY (2026-10-22): what the decoders heard — background decoding's, and a listener's own.
-           MACHINE-level: one folder every radio writes into. The owner sets its size beside the space left on the
-           disk (Stuart: "showing the REMAINING disk/SD space beside it"); when it is full the OLDEST items go. ★ 2026-11-01:
-           the space is THE limit — no item count ("we want the limit to be the assigned space"). -->
-      <label><span class="lbl">Gallery size</span>
-        <span style="display:flex;gap:10px;align-items:center">
-          <input type="number" id="galleryMb" min="0" max="100000" step="10" style="max-width:120px"> <span>MB</span>
-          <span class="hint" id="galleryDisk" style="margin:0"></span></span>
-        <div class="hint">NAVTEX messages, RTTY and later charts and pictures, kept for anyone to look back through
-          (<b>GALLERY</b> under VIEWS in the decoders menu, and on the landing page once there is something in it, unless <b>Maps and gallery on the landing screen</b> under Sharing &amp; maps says otherwise). The gallery keeps <b>everything</b> until this space is
-          full, then removes the <b>oldest</b> items first, so the newest night is always there. There is no limit on
-          the number of items, only on the space (which counts the gallery's own index too). <b>0</b> keeps nothing.
-          On an SD card, a modest figure saves the card: 100 MB holds about 50,000 NAVTEX messages.</div></label>
-      <label style="display:flex;gap:8px;align-items:center">
-        <input type="checkbox" id="galleryPublic" style="width:16px;height:16px;accent-color:var(--amber)">
-        <span>Everyone may see the gallery</span></label>
-      <label style="display:flex;gap:8px;align-items:center">
-        <input type="checkbox" id="gallerySaveLive" style="width:16px;height:16px;accent-color:var(--amber)">
-        <span>Keep listeners' decodes in the gallery too</span></label>
-      <div class="hint">Off: only background decoding is kept. Each item says whether it was decoded in the background
-        or by a listener. Nothing in the gallery says where this server is beyond what the stations themselves sent.</div>
-      </div>
-      </div>
       <div class="setGrp" id="grp-server-listeners" data-grp="server:listeners">
       <h3 class="grpHead">For listeners</h3>
-      <div class="card">
-        <h2>Audio</h2>
-        <p class="why">How listeners receive sound, on every radio.</p>
-      <label><span class="lbl">Uncompressed audio</span>
-        <select id="uncompressed">
-          <option value="0">Off — everyone gets Opus</option>
-          <option value="1">Listener's choice</option>
-          <option value="2">Only as a fallback for old browsers</option>
-        </select>
-        <div class="hint" id="uncompHint">Raw audio is about twenty times the bandwidth of Opus,
-          out of your upload. Listeners arriving through the Cloudflare tunnel always get Opus,
-          whatever you choose here — raw audio is less reliable over the tunnel and outside its
-          usage terms. Your own network, and direct connections to a port you forward yourself,
-          follow this setting.</div></label>
-      </div>
-
-      <!-- ★★★ beta96 b96-setupux THE MACHINE'S FRAME RATE (Stuart 11-26) — ServerConfig::fpsDefault. Every radio whose rate
-           menu says "Use the server's frame rate" runs at it; a radio with its own value keeps it. Not on a phone's page. -->
-      <div class="card" id="fpsDefaultCard">
-        <h2>Frame rate</h2>
-        <p class="why">How many waterfall lines a second each radio sends, unless a radio sets its own beside its sample rate.</p>
-        <label><span class="lbl">Frame rate for every radio</span>
-          <select id="fpsDefault">
-            <option value="20">Smoother &middot; 20 fps</option>
-            <option value="10">Default &middot; 10 fps</option>
-            <option value="5">Half &middot; 5 fps</option>
-          </select>
-          <div class="hint" id="fpsDefaultUse"></div>
-          <div class="hint">10 fps is the default. 20 is smoother but sends about twice the data and costs more processor
-            time &mdash; fine for a 2 MS/s dongle; a very wide radio (a 56 MS/s B210) is happier at 5. Listeners can still
-            choose a slower waterfall. Takes effect when the server restarts.</div></label>
-      </div>
 
       <!-- ★★★ ONE DOWNLOAD FOR THE WHOLE MACHINE. The schedule is a single file every radio
            process reads, so it belongs to the server and not to whichever radio tab happened to be
@@ -1430,10 +1464,13 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
          this page used to, means answering questions that the next answer makes irrelevant. -->
     <div id="radioPane">
       <!-- ★★★ b96-bgsplit THE PER-RADIO ORDER (Stuart 11-26), in beta98's groups (the app's RADIO_GROUPS, same names):
-             BASICS            name · operating mode · range · spectrum detail · listeners · antenna
-             HARDWARE & LIMITS (Icom) · radio · this radio's hardware (rate, gain, notches, direct sampling) · bands · gain limits
-             MODES & DECODERS  modes · raw IQ · where new listeners land · background decoding
-             FOR LISTENERS     the PIN · FM defaults · the time limit
+             BASICS               name · operating mode · range · listeners · antenna
+             HARDWARE & DISPLAY   (Icom) · this radio's hardware (rate, waterfall rate, spectrum detail, bias-T, ppm …) ·
+                                  radio (RSP notches / gain stages) · gain limits · impulse noise blanker · FM defaults ·
+                                  where listeners may tune
+             DECODERS & BACKGROUND modes and decoders · raw IQ · background decoding
+             LISTENER OPTIONS     where new listeners land · one card: the PIN · the time limit · VFO A/B
+           (b100, Stuart 11-30: "Hardware/SDR Display settings · Decoders/Background work · Listener settings … so a full flow")
            scripts/test-setup-order.mjs pins it. -->
       <div class="setGrp" id="grp-radio-basics" data-grp="radio:basics">
       <h3 class="grpHead">Basics</h3>
@@ -1515,26 +1552,6 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
 
       </div>
     </div><!-- /lockedOnly -->
-      <!-- ★ EVERY MODE, not locked only (2026-09-18): the zoom FFT engages in single-user and shared-VFO
-           modes too, and hiding the switch here left those radios blocky at depth.
-           ★★ beta96 b96-setupux: its own card (Spectrum detail) — it sat loose between two cards, which with the cards
-              folded read as a stray line; a section header now says what it is set to. -->
-      <div class="card" id="zoomCard">
-        <h2>Spectrum detail</h2>
-        <label style="display:flex;align-items:center;gap:10px;margin-top:6px">
-          <input type="checkbox" id="zoomSpectrum" checked
-                 style="width:16px;height:16px;accent-color:var(--amber)">
-          <span>Keep the spectrum sharp when zoomed in</span></label>
-        <div class="hint">Recomputes real detail as listeners zoom, instead of magnifying what is
-          already on screen. Without it a close-in view goes blocky. Costs a little CPU and is
-          what makes a shared receiver worth zooming into.</div>
-        <!-- ★ Stuart, 2026-10-24: off the locked range, each deeper zoom is recomputed on the spot and he saw the
-             pause — the option stays, the owner is told. Not in locked range, where the window's full detail is
-             already being computed for everyone. Shown by setMode(). -->
-        <div class="hint" id="zoomSpectrumSlow">On a slower machine there may be a slight delay when zooming in
-          at the higher zoom levels, while the detail is recalculated.</div>
-      </div>
-
       <!-- ★★★ HOW MANY PEOPLE — AND IT BELONGS TO BOTH MODES. This card lived inside the
            locked-only block, so on an UNLOCKED radio the box was hidden and the count was stuck
            at one. That is the single control the shared dial depends on: the FM-DX arrangement
@@ -1683,7 +1700,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       </div>
       </div>
       <div class="setGrp" id="grp-radio-hardware" data-grp="radio:hardware">
-      <h3 class="grpHead">Hardware &amp; limits</h3>
+      <h3 class="grpHead">Hardware &amp; display</h3>
       <!-- ★★★ OUTSIDE #lockedOnly, AND THAT IS THE WHOLE FIX. This card sat INSIDE it, so the
            entire Radio section — the RF and DAB notches, and everything added to them — was
            hidden on any receiver whose RF centre is not locked. The Pi's RSP is locked and showed
@@ -1781,13 +1798,6 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <p class="why"><b>Only one program can hold the radio&rsquo;s USB port.</b> Close wfview, wfweb, WSJT-X&rsquo;s rig
            control and any logger that talks to the radio, or VibeServer cannot reach it.</p>
       </div>
-      <div class="card" id="radioStartCard">
-        <h2>Radio</h2>
-        <p class="why">How this radio starts, and where its gain is set. Gain itself lives in the
-           client, behind the admin password, where you can see the waterfall while you move it.</p>
-        <div id="hw"></div>
-      </div>
-
       <div class="card" id="radioHwCard">
       <h2>This radio's hardware</h2>
       <p class="why">Settings that stay in the radio itself. Listeners never get these.</p>
@@ -1833,6 +1843,23 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           scroll at the same steady speed whichever you choose. If this machine runs short of processor time
           (DAB on a Pi 2, say), it slows its own waterfall while it must, so the audio keeps going, and climbs
           back when it can.</div></label>
+      <!-- ★★ b100 (Stuart 11-30: "on radio page spectrum detail goes with the sample rate and fps settings") SPECTRUM DETAIL
+           is a row of this card, after the span and the waterfall rate — the three decide what the waterfall costs and shows.
+           Its own card (#zoomCard, b96-setupux) is gone; the id zoomSpectrum is unchanged. Every mode, not locked only
+           (2026-09-18): the zoom FFT engages in single-user and shared-VFO modes too. -->
+
+      <label id="zoomRow" style="display:flex;align-items:center;gap:10px;margin-top:14px">
+        <input type="checkbox" id="zoomSpectrum" checked
+               style="width:16px;height:16px;accent-color:var(--amber)">
+        <span>Keep the spectrum sharp when zoomed in</span></label>
+      <div class="hint">Recomputes real detail as listeners zoom, instead of magnifying what is
+        already on screen. Without it a close-in view goes blocky. Costs a little CPU and is
+        what makes a shared receiver worth zooming into.</div>
+      <!-- ★ Stuart, 2026-10-24: off the locked range, each deeper zoom is recomputed on the spot and he saw the
+           pause — the option stays, the owner is told. Not in locked range, where the window's full detail is
+           already being computed for everyone. Shown by setMode(). -->
+      <div class="hint" id="zoomSpectrumSlow">On a slower machine there may be a slight delay when zooming in
+        at the higher zoom levels, while the detail is recalculated.</div>
       <!-- ★★★ THE DAB OVERRIDE, WHICH THIS PAGE NEVER OFFERED (Stuart, 2026-09-19, setting up the first
            VibeServer Lite: "I didnt see the override option for DAB"). The config has carried
            dabRateBoost per radio for weeks and the phone app's server screen has the switch; this
@@ -2093,61 +2120,16 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       </div>
     </div>
 
-      <div class="card hide" id="bandCard">
-        <h2>Where listeners may tune</h2>
-        <p class="why">Leave both empty and this radio tunes anywhere it can hear.</p>
-
-        <label><span class="lbl">Allowed — only these, if you list any</span>
-          <div class="row" style="gap:8px">
-            <select id="allowPick" style="flex:1 1 200px"></select>
-            <!-- ★★★ TWO BOXES, BECAUSE A RANGE IS TWO NUMBERS. One field holding
-                 "87.5MHz - 108MHz" asks the owner to know that the separator is a hyphen, that
-                 both halves take a unit, and whether a space is allowed — none of which is on
-                 screen, and none of which they are told until the server refuses the whole
-                 string. A pair with "to" between them cannot be typed wrong that way. The string
-                 SAVED is unchanged, so nothing downstream knows this moved. -->
-            <input type="text" id="allowLo" placeholder="from, e.g. 87.5MHz" style="flex:1 1 120px">
-            <span class="lbl" style="flex:0 0 auto;align-self:center">to</span>
-            <input type="text" id="allowHi" placeholder="to, e.g. 108MHz" style="flex:1 1 120px">
-            <button type="button" class="ghost" id="allowAdd" style="flex:0 0 auto">Add</button>
-          </div>
-          <div id="allowList" class="bandList"></div></label>
-
-        <label style="margin-top:14px"><span class="lbl">Blocked — never these</span>
-          <div class="row" style="gap:8px">
-            <select id="blockPick" style="flex:1 1 200px"></select>
-            <!-- ★★★ TWO BOXES, BECAUSE A RANGE IS TWO NUMBERS. One field holding
-                 "108MHz - 137MHz" asks the owner to know that the separator is a hyphen, that
-                 both halves take a unit, and whether a space is allowed — none of which is on
-                 screen, and none of which they are told until the server refuses the whole
-                 string. A pair with "to" between them cannot be typed wrong that way. The string
-                 SAVED is unchanged, so nothing downstream knows this moved. -->
-            <input type="text" id="blockLo" placeholder="from, e.g. 108MHz" style="flex:1 1 120px">
-            <span class="lbl" style="flex:0 0 auto;align-self:center">to</span>
-            <input type="text" id="blockHi" placeholder="to, e.g. 137MHz" style="flex:1 1 120px">
-            <button type="button" class="ghost" id="blockAdd" style="flex:0 0 auto">Add</button>
-          </div>
-          <div id="blockList" class="bandList"></div></label>
-
-        <div class="note" id="bandNote"></div>
-        <div class="row" id="bandCopyRow" style="gap:8px;margin-top:6px">
-          <select id="bandCopyFrom" style="flex:1 1 200px"></select>
-          <button type="button" class="ghost" id="bandCopy" style="flex:0 0 auto">Copy these lists</button>
-        </div>
-        <div class="hint">A listener who tunes to the edge of an allowed band stops there and is
-          told why; tuning the same way again jumps to the next allowed band. That is exactly how
-          this receiver already handles a gap the hardware cannot cover, so it is one behaviour to
-          learn rather than two.
-          <br><b>The server enforces this as well as the page</b>, so it holds for any client, not
-          just this one.</div>
+      <!-- ★★ b100 (Stuart 11-30: "the sdrplay notch filters go with the gain in the hardware section") THE RADIO card — #hw:
+           the RSP's notches (rspCaps-gated, RSP only), the other radios' gain stages and how each starts — sits straight after
+           the span / waterfall / spectrum detail card and beside the GAIN LIMITS. Same ids. -->
+      <div class="card" id="radioStartCard">
+        <h2>Radio</h2>
+        <p class="why">How this radio starts, and where its gain is set. Gain itself lives in the
+           client, behind the admin password, where you can see the waterfall while you move it.</p>
+        <div id="hw"></div>
       </div>
-      <!-- ★★★ WHERE LISTENERS MAY TUNE THIS RADIO. Single-user only: in shared mode the locked
-           range IS the limit, so offering these there would be two answers to one question
-           (Stuart, 2026-08-08: "blocked bands wont be needed in shared mode as the locked nature
-           of it is the block/allow").
-           ★★ ALLOW says what is reachable; BLOCK carves holes out of it. Leaving ALLOW empty means
-           the whole radio, so somebody who only wants to keep listeners off the airband does not
-           have to enumerate everything else first. -->
+
       <!-- ★★★ WHAT A LISTENER MAY DO TO THE FRONT END.
            A CEILING, NOT A LOCK: the gain control stays the listener's to move, it simply cannot
            go past what the owner allows on that band. The admin gate already takes gain away
@@ -2427,9 +2409,122 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
              Bands without a rule keep every control.</span></div></label>
         </div><!-- #gainRows -->
       </div>
+      <!-- ★★ b100 (Stuart 11-30: "inpulse noise blanker goes to hardware along with brodcast FM defaults") THE IMPULSE NOISE
+           BLANKER, its own card beside the FM defaults: it works on the whole capture, before the waterfall and every
+           listener's channel. Hidden with its row where the radio has no IQ (an Icom): capsApply. Same id (nbWide). -->
+      <div class="card" id="nbCard">
+      <h2>Impulse noise blanker</h2>
+      <label style="margin-top:6px" id="nbWideRow"><span class="lbl">Blank impulse noise on the whole capture</span>
+        <select id="nbWide">
+          <option value="0">Off</option>
+          <option value="1">Auto (below 30 MHz)</option>
+          <option value="2">On</option>
+        </select>
+        <div class="hint">Blanks impulse noise &mdash; distant lightning, power-line hash, ignition,
+          switch-mode supplies &mdash; on the <b>whole capture</b>, before the waterfall and before
+          any listener's channel, so everybody benefits at once. Impulses are microseconds long and
+          wideband, which is why this works far better here than after a channel filter has smeared
+          them. On a clean signal it blanks nothing. <b>Auto</b> engages it only when the radio is
+          below 30 MHz: on a strong VHF broadcast band a blanker trades clicks for damage. Each
+          listener also has their own blanker on their own channel, in the audio menu.</div></label>
+      </div>
+      <!-- ★★★ BROADCAST FM DEFAULTS, AND REMEMBER vs RETURN (Stuart, 2026-11-03: "can the Broadcast FM options be able to
+           be set by the owner in the setup and have an option so that the server either remembers what the last user
+           set or defaults back to the server set defaults"). Per radio; the rules are vibe_fm_defaults.h and the server
+           enforces them — listeners still change these for themselves in the audio menu's BROADCAST FM row. Not drawn
+           for an Icom (it demodulates in the radio) or where WFM is blocked: a control with nothing to act on is worse
+           than none (AGENTS.md). -->
+      <div class="card" id="fmDefCard">
+        <h2>Broadcast FM defaults</h2>
+        <p class="why">What a listener starts with in the BROADCAST FM row of the audio menu. They can still change any
+          of these for themselves.</p>
+        <label><span class="lbl">FM de-emphasis</span>
+          <select id="fmDeemph">
+            <option value="-1">By region (50&nbsp;&micro;s, or 75&nbsp;&micro;s in the Americas)</option>
+            <option value="50">50&nbsp;&micro;s</option>
+            <option value="75">75&nbsp;&micro;s</option>
+            <option value="0">Off</option>
+          </select></label>
+        <div class="hint" id="fmDeemphHint"></div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px">
+          <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmStereo"> <span>ST &mdash; stereo</span></label>
+          <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmNr"> <span>NR &mdash; weak-signal noise treatment</span></label>
+          <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmIms"> <span>IMS &mdash; multipath suppression</span></label>
+          <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmCeq"> <span>CEQ &mdash; channel equaliser</span></label>
+          <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmAutoBw"> <span>AUTO BW &mdash; automatic bandwidth</span></label>
+          <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmNb"> <span>NB &mdash; noise blanker</span></label>
+        </div>
+        <div class="hint">Out of the box everything is on except NR, which only helps a weak, hissy station.
+          AUTO BW applies where listeners share one dial; on a locked range each listener's channel has its own width.</div>
+        <div style="margin-top:12px">
+          <label style="display:flex;align-items:center;gap:10px"><input type="radio" name="fmPolicy" id="fmReturn">
+            <span>Return to these defaults for each new listener</span></label>
+          <label style="display:flex;align-items:center;gap:10px;margin-top:6px"><input type="radio" name="fmPolicy" id="fmRemember">
+            <span>Remember the last listener&rsquo;s settings</span></label>
+        </div>
+        <div class="hint" id="fmPolicyHint"></div>
+      </div>
+      <!-- ★★ b100 (Stuart 11-30, the flow: "sample rate, frame rate, spectrum sharpness, gain, allowed/blocked bands, allowed/
+           blocked modes, background decoding, I want my listeners to land on a map, then they have 30 mins") WHERE LISTENERS
+           MAY TUNE closes HARDWARE & DISPLAY. -->
+      <div class="card hide" id="bandCard">
+        <h2>Where listeners may tune</h2>
+        <p class="why">Leave both empty and this radio tunes anywhere it can hear.</p>
+
+        <label><span class="lbl">Allowed — only these, if you list any</span>
+          <div class="row" style="gap:8px">
+            <select id="allowPick" style="flex:1 1 200px"></select>
+            <!-- ★★★ TWO BOXES, BECAUSE A RANGE IS TWO NUMBERS. One field holding
+                 "87.5MHz - 108MHz" asks the owner to know that the separator is a hyphen, that
+                 both halves take a unit, and whether a space is allowed — none of which is on
+                 screen, and none of which they are told until the server refuses the whole
+                 string. A pair with "to" between them cannot be typed wrong that way. The string
+                 SAVED is unchanged, so nothing downstream knows this moved. -->
+            <input type="text" id="allowLo" placeholder="from, e.g. 87.5MHz" style="flex:1 1 120px">
+            <span class="lbl" style="flex:0 0 auto;align-self:center">to</span>
+            <input type="text" id="allowHi" placeholder="to, e.g. 108MHz" style="flex:1 1 120px">
+            <button type="button" class="ghost" id="allowAdd" style="flex:0 0 auto">Add</button>
+          </div>
+          <div id="allowList" class="bandList"></div></label>
+
+        <label style="margin-top:14px"><span class="lbl">Blocked — never these</span>
+          <div class="row" style="gap:8px">
+            <select id="blockPick" style="flex:1 1 200px"></select>
+            <!-- ★★★ TWO BOXES, BECAUSE A RANGE IS TWO NUMBERS. One field holding
+                 "108MHz - 137MHz" asks the owner to know that the separator is a hyphen, that
+                 both halves take a unit, and whether a space is allowed — none of which is on
+                 screen, and none of which they are told until the server refuses the whole
+                 string. A pair with "to" between them cannot be typed wrong that way. The string
+                 SAVED is unchanged, so nothing downstream knows this moved. -->
+            <input type="text" id="blockLo" placeholder="from, e.g. 108MHz" style="flex:1 1 120px">
+            <span class="lbl" style="flex:0 0 auto;align-self:center">to</span>
+            <input type="text" id="blockHi" placeholder="to, e.g. 137MHz" style="flex:1 1 120px">
+            <button type="button" class="ghost" id="blockAdd" style="flex:0 0 auto">Add</button>
+          </div>
+          <div id="blockList" class="bandList"></div></label>
+
+        <div class="note" id="bandNote"></div>
+        <div class="row" id="bandCopyRow" style="gap:8px;margin-top:6px">
+          <select id="bandCopyFrom" style="flex:1 1 200px"></select>
+          <button type="button" class="ghost" id="bandCopy" style="flex:0 0 auto">Copy these lists</button>
+        </div>
+        <div class="hint">A listener who tunes to the edge of an allowed band stops there and is
+          told why; tuning the same way again jumps to the next allowed band. That is exactly how
+          this receiver already handles a gap the hardware cannot cover, so it is one behaviour to
+          learn rather than two.
+          <br><b>The server enforces this as well as the page</b>, so it holds for any client, not
+          just this one.</div>
+      </div>
+      <!-- ★★★ WHERE LISTENERS MAY TUNE THIS RADIO. Single-user only: in shared mode the locked
+           range IS the limit, so offering these there would be two answers to one question
+           (Stuart, 2026-08-08: "blocked bands wont be needed in shared mode as the locked nature
+           of it is the block/allow").
+           ★★ ALLOW says what is reachable; BLOCK carves holes out of it. Leaving ALLOW empty means
+           the whole radio, so somebody who only wants to keep listeners off the airband does not
+           have to enumerate everything else first. -->
       </div>
       <div class="setGrp" id="grp-radio-modes" data-grp="radio:modes">
-      <h3 class="grpHead">Modes &amp; decoders</h3>
+      <h3 class="grpHead">Decoders &amp; background</h3>
 
       <div class="card" id="modeCard">
         <h2>Modes and decoders</h2>
@@ -2541,7 +2636,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <label class="row" id="rawIqLocalRow" style="gap:8px;align-items:center;margin-top:6px">
           <input type="checkbox" id="rawIqLocalOnly" style="width:16px;height:16px;accent-color:var(--amber)">
           <span>Local network only &mdash; not through the tunnel</span></label>
-        <div class="hint">Lets a listener take the channel they are tuned to as an
+        <div class="hint" id="rawIqHint">Lets a listener take the channel they are tuned to as an
           <b>rtl_tcp</b> stream, for a decoder that does not run in a browser: DSD, a DMR/P25
           decoder, a data mode, a trunking app. <b>Through the tunnel it is always 48 kHz</b>
           (paired by a six-character code in the VibeIQ bridge) &mdash; that rate is what stays
@@ -2551,126 +2646,11 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           the capture rate is within the one you pick. 2.4 MHz is about 40 Mb/s, which Wi-Fi will
           not carry cleanly; a wired Pi 4 or better manages it. The port only
           opens while somebody has it on and closes with their session, and a stream being read
-          counts as using the radio.
-          <br><b id="rawIqShared" class="hide">Not available on a shared dial: with one VFO for
-          everybody an rtl_tcp client's tune would move every listener. Set Listeners to 1, or lock
-          the centre, to offer it.</b></div></label>
-      </div>
-      <div class="card" id="startCard">
-        <h2>Where new listeners land</h2>
-        <p class="why">What someone sees the moment they connect. (What the radio does while nobody is connected is
-           <b>Background decoding</b>, below &mdash; a separate choice.)</p>
-        <!-- ★★★ b96-bgsplit ONE CHOICE OF THREE (Stuart 11-26): on a frequency, a DAB station, or a MAP starting on a decoder.
-             The radios drive the existing switches (mapLandOn / dabLandOn), which stay the page's own state. -->
-        <div id="landKindRow" style="margin-bottom:10px">
-          <label style="display:flex;align-items:center;gap:10px"><input type="radio" name="landKind" id="landKindPlain" value="plain">
-            <span>On a frequency and mode</span></label>
-          <label style="display:flex;align-items:center;gap:10px;margin-top:6px" id="landKindDabLbl"><input type="radio" name="landKind" id="landKindDab" value="dab">
-            <span>On a DAB station</span></label>
-          <label style="display:flex;align-items:center;gap:10px;margin-top:6px" id="landKindMapLbl"><input type="radio" name="landKind" id="landKindMap" value="map">
-            <span>On a map, starting on a decoder</span></label>
-        </div>
-        <!-- ★★★ A DAB STATION AS THE LANDING (Stuart, 2026-09-28, in his words: "just above the entry
-             for frequency and demod selector have a use DAB station as landing station? tap yes and
-             then a block selector pops up and you choose a block … then next to that a quick station
-             scan and then a selection box for the station"). Drawn ONLY for a radio that can do DAB —
-             an Airspy HF+ never sees it (AGENTS.md: no control that cannot act). When DAB is blocked
-             on the radio the toggle is not offered, and the note below says why the landing went. -->
-        <!-- ★★★ V12: ADS-B AS THE LANDING (Stuart, 2026-10-24: "can we set ADSB as a landing page for an SDR and when it
-             is set that way have a tick box to keep it running when nobody is connected that way a new connection
-             instantly sees a list of planes and a full map"). Drawn only where ADS-B can run on this radio (adsbLandOffer
-             — AGENTS.md); where only a setting stands in the way, #adsbLandNote says which. The keep-running tick box
-             lives only beneath the choice, and is OFF unless ticked. One landing at a time: choosing it hides the DAB one. -->
-        <!-- ★★★ beta96 THE LANDING MAP AND ITS KEEP-RUNNING MODES (Stuart 11-26 on the Sony: "I thought I'd be able to set
-             VDL2 as the Sony's background mode"; memory map_landing_toggles.md). One map — Aviation & Maritime — and the mode it
-             opens in, ticked from the SERVER's own list for this radio (hwinfo mapModes): a mode this radio can never do is not
-             drawn (AGENTS.md); one it cannot do now is greyed with the server's reason. At an ordinary rate ONE mode at a time
-             (the rest greyed, with the rate); ACARS + VDL2 together only where the capture holds both (~6.1 MS/s). Picking
-             VDL2 is the whole setup: the centre and every channel come from the mode. beta95's ADS-B landing / keep-running
-             migrated into this unchanged (vibe_keep_store.h). The old ADS-B controls below stay in the page, hidden — their
-             rules (adsbLandOffer) still decide the ADS-B row. -->
-        <div id="mapLandWrap" class="hide">
-          <label style="display:none;align-items:center;gap:10px">
-            <input type="checkbox" id="mapLandOn">
-            <span>Start new listeners on a <b>map</b>?</span></label>
-          <div id="mapLandBox" class="hide" style="margin-top:10px">
-            <!-- ★★ beta96 (Stuart 11-26): the AMATEUR map's ISM too — 868 MHz all day for MeshCore repeaters, the band from ISM's own plan -->
-            <label><span class="lbl">Map</span>
-              <select id="mapLandWhich"><option value="avmar">Aviation &amp; Maritime</option><option value="amateur">Amateur</option></select></label>
-            <div class="hint">Tick the decoder the map starts on. The radio is set up from the mode itself &mdash; VDL2 is every
-              25&nbsp;kHz channel from 136.700 to 136.975&nbsp;MHz, ISM is the band you pick from its own plan &mdash; so there are
-              no frequencies to type. EXIT takes a listener to the frequency below.</div>
-            <div class="hint" id="mapRateNote" style="margin-top:8px"></div>
-            <div id="mapModeList" style="margin-top:6px"></div>
-            <!-- ★ b96-bgsplit "keep it running" is now BACKGROUND DECODING → a whole-radio mode (the card below) -->
-            <div class="hint" id="mapBgNote"></div>
-          </div>
-        </div>
-        <div class="hint" id="mapLandNote"></div>
-        <div id="adsbLegacy" style="display:none">
-        <div id="adsbLandWrap" class="hide">
-          <label style="display:flex;align-items:center;gap:10px">
-            <input type="checkbox" id="adsbLandOn">
-            <span>Use ADS-B (the aircraft map) as the landing page?</span></label>
-          <div id="adsbLandBox" class="hide" style="margin-top:10px">
-            <div class="hint">A new listener goes straight to the full-screen map of aircraft, with the list beside it.
-              EXIT ADS-B takes them to the frequency below. Where several people share one dial it keeps whatever it
-              was left on, but after the server restarts the first listener always starts here.</div>
-            <label style="display:flex;align-items:center;gap:10px;margin-top:10px">
-              <input type="checkbox" id="adsbKeep">
-              <span>Keep ADS-B running when nobody is connected</span></label>
-            <div class="hint" id="adsbKeepNote">A new listener sees every aircraft at once, instead of a map that fills
-              over the next minute. <b>It costs CPU all the time</b> (about 13&nbsp;% of a Pi&nbsp;3 core) and this radio
-              never idles: it is not parked or handed to another program, and its Background Decoding does not run.
-              Unattended satellite passes still run: a pass takes the radio, ADS-B pauses for it (about 10&ndash;15 min)
-              and resumes after.</div>
-          </div>
-        </div>
-        <div class="hint" id="adsbLandNote"></div>
-        </div><!-- /adsbLegacy -->
-        <div id="dabLandWrap" class="hide">
-          <label style="display:none;align-items:center;gap:10px">
-            <input type="checkbox" id="dabLandOn">
-            <span>Use a DAB station as the landing station?</span></label>
-          <div id="dabLandBox" class="hide" style="margin-top:10px">
-            <div class="row" style="align-items:flex-end">
-              <label><span class="lbl">Block</span>
-                <select id="dabLandBlock"></select></label>
-              <button type="button" class="ghost" id="dabLandScan" style="flex:0 0 auto">Quick station scan</button>
-            </div>
-            <div class="hint" id="dabLandScanMsg"></div>
-            <label style="margin-top:10px"><span class="lbl">Station</span>
-              <select id="dabLandStation"></select></label>
-            <div class="hint">A new listener is put straight onto this station. DAB takes a few
-              seconds to lock onto a multiplex, so they hear it shortly after they arrive. Where
-              several people share one dial it keeps whatever it was left on, but after the server
-              restarts the first listener always starts here.</div>
-          </div>
-        </div>
-        <div class="hint" id="dabLandNote"></div>
-        <!-- ★★ V12 2026-11-04 THE DAB BAND SCAN MOVED to SERVER ADMIN (Stuart: "remove the DAB scan from the Setup and
-             leave it only in the admin page" — here it ran only on an idle radio and failed "radio not running"; the
-             admin page's DAB SCAN runs on the live radio). AGENTS.md: the old home says where the control went. -->
-        <div class="hint" style="margin-top:12px">To find the DAB multiplexes this aerial hears, open the receiver, sign in as
-          admin and use <b>SERVER ADMIN &rarr; What this receiver has learned &rarr; DAB SCAN</b> &mdash; it adds every station
-          found to this server&rsquo;s bookmarks.</div>
-        <div class="hint" id="plainLandHead" style="display:none;margin-top:10px">If the DAB station
-          cannot be opened &mdash; the radio busy on something that stops it reaching DAB &mdash;
-          listeners start here instead:</div>
-        <div class="hint" id="adsbPlainHead" style="display:none;margin-top:10px">EXIT ADS-B goes here, and
-          listeners start here whenever ADS-B cannot be opened:</div>
-        <div class="hint" id="mapPlainHead" style="display:none;margin-top:10px">EXIT goes here, and listeners start here
-          whenever the map's mode cannot be opened:</div>
-        <div class="row" id="plainLandRow">
-          <label><span class="lbl">Frequency (kHz)</span>
-            <input type="number" id="landingFreq" step="0.1"></label>
-          <label><span class="lbl">Mode</span>
-            <select id="demodMode">
-              <option value="am">AM</option><option value="lsb">LSB</option>
-              <option value="usb">USB</option><option value="nfm">NFM</option>
-              <option value="wfm">WFM</option><option value="cw">CW</option>
-            </select></label>
-        </div>
+          counts as using the radio.</div></label>
+        <!-- ★★ b100 (Stuart 11-30: "raw IQ out can simply grey out on shared VFO servers and simply say Not available in
+             shared mode, set users to 1 to enable") — the tick shown greyed with one line, the long paragraph gone; the
+             technical hint above is shown only where it can be offered (rawIqAvail). A locked centre still offers it. -->
+        <div class="hint hide" id="rawIqShared">Not available in shared mode &mdash; set users to 1 to enable.</div>
       </div>
       <!-- ★★★ b96-bgsplit BACKGROUND DECODING — what this radio does when NOBODY is connected, a choice of its own, SEPARATE from
            where new listeners land (Stuart 11-26: "Listen-Amateur uses FM radio as his landing zone, so if he enabled background
@@ -2680,7 +2660,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       <div class="card" id="bgCard">
         <h2>Background decoding</h2>
         <p class="why">What this radio does when nobody is connected. When the first listener arrives it pauses and they land
-           where <b>Where new listeners land</b> (above) says; when the last one leaves it carries on.</p>
+           where <b>Where new listeners land</b> (below, under Listener options) says; when the last one leaves it carries on.</p>
         <div id="bgKindRow">
           <label style="display:flex;align-items:center;gap:10px"><input type="radio" name="bgKind" id="bgKindManual" value="manual">
             <span><b>Manual</b> &mdash; an RF centre with your choice of VFOs and decoders</span></label>
@@ -2721,7 +2701,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           <span id="bgIsmLine">Or let a profile decode ISM sensors (weather stations, tyre sensors, doorbells, and on 868 MHz
           water, heat and gas meters) on a whole band instead.</span>
           <br>The moment anybody connects, background decoding stops and the radio goes back to exactly where it was
-          left. What it decodes is kept in the gallery (Server tab, under Decoders).</p>
+          left. What it decodes is kept in the gallery (Server tab, Sharing &amp; maps &rsaquo; Maps and gallery).</p>
         <!-- ★★ Stuart, 2026-10-22: background VFOs still inside the radio's window keep decoding while listeners are on;
              the radio is never moved for them. Default ON. -->
         <label style="display:flex;gap:8px;align-items:center;margin:6px 0">
@@ -2750,7 +2730,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
             <option value="10">10&deg;</option><option value="20">20&deg;</option><option value="30">30&deg;</option>
             <option value="45">45&deg;</option></select>
           and nobody is listening, the radio follows it &mdash; tuned, Doppler-corrected and decoding &mdash; and what it
-          decodes goes to the gallery (Server tab, under Decoders). A pass waits until nobody has been connected for a while (the same
+          decodes goes to the gallery (Server tab, Sharing &amp; maps &rsaquo; Maps and gallery). A pass waits until nobody has been connected for a while (the same
           wait a listener whose connection drops is given &mdash; up to a minute, or the time their place is kept), so a
           blink in somebody's WiFi never loses them the radio. Background decoding, or a mode kept running, pauses for the
           pass and carries on when the satellite has set. The moment anybody connects, the pass is given up, a mode it
@@ -2869,8 +2849,131 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       </div>
       </div>
       </div>
+      <!-- ★★★ b100 LISTENER OPTIONS (Stuart 11-30: "The Listeners section gets named Listener options and is simply one card
+           with PIN, Time Limit, and VFO A/B toggle"). One card: the radio's PIN (#radioPinCard, now a part — drawn only on a
+           several-radio box, or with a PIN set, or on a phone), the time limit with its meaning and the gone-away disconnect,
+           and the VFO A/B switch (#vfoBRow). BROADCAST FM DEFAULTS and the IMPULSE NOISE BLANKER went to HARDWARE & DISPLAY
+           ("for some reason impulse noise blanker and VFO A/B have been lumped in with time limit"). Same ids. -->
       <div class="setGrp" id="grp-radio-listeners" data-grp="radio:listeners">
-      <h3 class="grpHead">For listeners</h3>
+      <h3 class="grpHead">Listener options</h3>
+      <!-- ★★ b100 (Stuart 11-30: "the listeners land on section moves to the Listeners tab at the end so everything flows")
+           WHERE NEW LISTENERS LAND opens LISTENER OPTIONS, after Background decoding. Same ids. -->
+      <div class="card" id="startCard">
+        <h2>Where new listeners land</h2>
+        <p class="why">What someone sees the moment they connect. (What the radio does while nobody is connected is
+           <b>Background decoding</b>, above &mdash; a separate choice.)</p>
+        <!-- ★★★ b96-bgsplit ONE CHOICE OF THREE (Stuart 11-26): on a frequency, a DAB station, or a MAP starting on a decoder.
+             The radios drive the existing switches (mapLandOn / dabLandOn), which stay the page's own state. -->
+        <div id="landKindRow" style="margin-bottom:10px">
+          <label style="display:flex;align-items:center;gap:10px"><input type="radio" name="landKind" id="landKindPlain" value="plain">
+            <span>On a frequency and mode</span></label>
+          <label style="display:flex;align-items:center;gap:10px;margin-top:6px" id="landKindDabLbl"><input type="radio" name="landKind" id="landKindDab" value="dab">
+            <span>On a DAB station</span></label>
+          <label style="display:flex;align-items:center;gap:10px;margin-top:6px" id="landKindMapLbl"><input type="radio" name="landKind" id="landKindMap" value="map">
+            <span>On a map, starting on a decoder</span></label>
+        </div>
+        <!-- ★★★ A DAB STATION AS THE LANDING (Stuart, 2026-09-28, in his words: "just above the entry
+             for frequency and demod selector have a use DAB station as landing station? tap yes and
+             then a block selector pops up and you choose a block … then next to that a quick station
+             scan and then a selection box for the station"). Drawn ONLY for a radio that can do DAB —
+             an Airspy HF+ never sees it (AGENTS.md: no control that cannot act). When DAB is blocked
+             on the radio the toggle is not offered, and the note below says why the landing went. -->
+        <!-- ★★★ V12: ADS-B AS THE LANDING (Stuart, 2026-10-24: "can we set ADSB as a landing page for an SDR and when it
+             is set that way have a tick box to keep it running when nobody is connected that way a new connection
+             instantly sees a list of planes and a full map"). Drawn only where ADS-B can run on this radio (adsbLandOffer
+             — AGENTS.md); where only a setting stands in the way, #adsbLandNote says which. The keep-running tick box
+             lives only beneath the choice, and is OFF unless ticked. One landing at a time: choosing it hides the DAB one. -->
+        <!-- ★★★ beta96 THE LANDING MAP AND ITS KEEP-RUNNING MODES (Stuart 11-26 on the Sony: "I thought I'd be able to set
+             VDL2 as the Sony's background mode"; memory map_landing_toggles.md). One map — Aviation & Maritime — and the mode it
+             opens in, ticked from the SERVER's own list for this radio (hwinfo mapModes): a mode this radio can never do is not
+             drawn (AGENTS.md); one it cannot do now is greyed with the server's reason. At an ordinary rate ONE mode at a time
+             (the rest greyed, with the rate); ACARS + VDL2 together only where the capture holds both (~6.1 MS/s). Picking
+             VDL2 is the whole setup: the centre and every channel come from the mode. beta95's ADS-B landing / keep-running
+             migrated into this unchanged (vibe_keep_store.h). The old ADS-B controls below stay in the page, hidden — their
+             rules (adsbLandOffer) still decide the ADS-B row. -->
+        <div id="mapLandWrap" class="hide">
+          <label style="display:none;align-items:center;gap:10px">
+            <input type="checkbox" id="mapLandOn">
+            <span>Start new listeners on a <b>map</b>?</span></label>
+          <div id="mapLandBox" class="hide" style="margin-top:10px">
+            <!-- ★★ beta96 (Stuart 11-26): the AMATEUR map's ISM too — 868 MHz all day for MeshCore repeaters, the band from ISM's own plan -->
+            <label><span class="lbl">Map</span>
+              <select id="mapLandWhich"><option value="avmar">Aviation &amp; Maritime</option><option value="amateur">Amateur</option></select></label>
+            <div class="hint">Tick the decoder the map starts on. The radio is set up from the mode itself &mdash; VDL2 is every
+              25&nbsp;kHz channel from 136.700 to 136.975&nbsp;MHz, ISM is the band you pick from its own plan &mdash; so there are
+              no frequencies to type. EXIT takes a listener to the frequency below.</div>
+            <div class="hint" id="mapRateNote" style="margin-top:8px"></div>
+            <div id="mapModeList" style="margin-top:6px"></div>
+            <!-- ★ b96-bgsplit "keep it running" is now BACKGROUND DECODING → a whole-radio mode (the card below) -->
+            <div class="hint" id="mapBgNote"></div>
+          </div>
+        </div>
+        <div class="hint" id="mapLandNote"></div>
+        <div id="adsbLegacy" style="display:none">
+        <div id="adsbLandWrap" class="hide">
+          <label style="display:flex;align-items:center;gap:10px">
+            <input type="checkbox" id="adsbLandOn">
+            <span>Use ADS-B (the aircraft map) as the landing page?</span></label>
+          <div id="adsbLandBox" class="hide" style="margin-top:10px">
+            <div class="hint">A new listener goes straight to the full-screen map of aircraft, with the list beside it.
+              EXIT ADS-B takes them to the frequency below. Where several people share one dial it keeps whatever it
+              was left on, but after the server restarts the first listener always starts here.</div>
+            <label style="display:flex;align-items:center;gap:10px;margin-top:10px">
+              <input type="checkbox" id="adsbKeep">
+              <span>Keep ADS-B running when nobody is connected</span></label>
+            <div class="hint" id="adsbKeepNote">A new listener sees every aircraft at once, instead of a map that fills
+              over the next minute. <b>It costs CPU all the time</b> (about 13&nbsp;% of a Pi&nbsp;3 core) and this radio
+              never idles: it is not parked or handed to another program, and its Background Decoding does not run.
+              Unattended satellite passes still run: a pass takes the radio, ADS-B pauses for it (about 10&ndash;15 min)
+              and resumes after.</div>
+          </div>
+        </div>
+        <div class="hint" id="adsbLandNote"></div>
+        </div><!-- /adsbLegacy -->
+        <div id="dabLandWrap" class="hide">
+          <label style="display:none;align-items:center;gap:10px">
+            <input type="checkbox" id="dabLandOn">
+            <span>Use a DAB station as the landing station?</span></label>
+          <div id="dabLandBox" class="hide" style="margin-top:10px">
+            <div class="row" style="align-items:flex-end">
+              <label><span class="lbl">Block</span>
+                <select id="dabLandBlock"></select></label>
+              <button type="button" class="ghost" id="dabLandScan" style="flex:0 0 auto">Quick station scan</button>
+            </div>
+            <div class="hint" id="dabLandScanMsg"></div>
+            <label style="margin-top:10px"><span class="lbl">Station</span>
+              <select id="dabLandStation"></select></label>
+            <div class="hint">A new listener is put straight onto this station. DAB takes a few
+              seconds to lock onto a multiplex, so they hear it shortly after they arrive. Where
+              several people share one dial it keeps whatever it was left on, but after the server
+              restarts the first listener always starts here.</div>
+          </div>
+        </div>
+        <div class="hint" id="dabLandNote"></div>
+        <!-- ★★ V12 2026-11-04 THE DAB BAND SCAN MOVED to SERVER ADMIN (Stuart: "remove the DAB scan from the Setup and
+             leave it only in the admin page" — here it ran only on an idle radio and failed "radio not running"; the
+             admin page's DAB SCAN runs on the live radio). AGENTS.md: the old home says where the control went. -->
+        <div class="hint" style="margin-top:12px">To find the DAB multiplexes this aerial hears, open the receiver, sign in as
+          admin and use <b>SERVER ADMIN &rarr; What this receiver has learned &rarr; DAB SCAN</b> &mdash; it adds every station
+          found to this server&rsquo;s bookmarks.</div>
+        <div class="hint" id="plainLandHead" style="display:none;margin-top:10px">If the DAB station
+          cannot be opened &mdash; the radio busy on something that stops it reaching DAB &mdash;
+          listeners start here instead:</div>
+        <div class="hint" id="adsbPlainHead" style="display:none;margin-top:10px">EXIT ADS-B goes here, and
+          listeners start here whenever ADS-B cannot be opened:</div>
+        <div class="hint" id="mapPlainHead" style="display:none;margin-top:10px">EXIT goes here, and listeners start here
+          whenever the map's mode cannot be opened:</div>
+        <div class="row" id="plainLandRow">
+          <label><span class="lbl">Frequency (kHz)</span>
+            <input type="number" id="landingFreq" step="0.1"></label>
+          <label><span class="lbl">Mode</span>
+            <select id="demodMode">
+              <option value="am">AM</option><option value="lsb">LSB</option>
+              <option value="usb">USB</option><option value="nfm">NFM</option>
+              <option value="wfm">WFM</option><option value="cw">CW</option>
+            </select></label>
+        </div>
+      </div>
       <!-- ★★★ A PIN THAT OPENS ONE RADIO, NOT THE MACHINE. A club with one receiver pointed at a
            band its members are licensed for, or a radio on loan, wants a door of its own: the
            server PIN cannot express that, because it is one answer for every radio on the box.
@@ -2892,8 +2995,10 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
            PIN remains the answer there, and the directory still takes it before anyone connects.
            ★ Same rule as AGENTS.md's "a control that only works in one scenario should not be
              there": a redundant control is not free, it is a question with no right answer. -->
-      <div class="card" id="radioPinCard">
-        <h2>PIN for this radio</h2>
+      <div class="card" id="listenerOptsCard">
+      <h2>PIN, time limit and VFO A/B</h2>
+      <div id="radioPinCard">
+        <h3 style="margin-top:6px">PIN for this radio</h3>
         <p class="why">A PIN here opens <b>this radio only</b>. The server PIN &mdash; the one set
            at first setup (at the terminal, or on a pocket box when its admin password was chosen) &mdash; opens <b>every</b>
            radio on this machine, and still does: either key works here. Leave this empty and the
@@ -2916,44 +3021,9 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           <input type="checkbox" id="radioPinClear">
           <span>Remove the PIN from this radio</span></label>
       </div>
-      <!-- ★★★ BROADCAST FM DEFAULTS, AND REMEMBER vs RETURN (Stuart, 2026-11-03: "can the Broadcast FM options be able to
-           be set by the owner in the setup and have an option so that the server either remembers what the last user
-           set or defaults back to the server set defaults"). Per radio; the rules are vibe_fm_defaults.h and the server
-           enforces them — listeners still change these for themselves in the audio menu's BROADCAST FM row. Not drawn
-           for an Icom (it demodulates in the radio) or where WFM is blocked: a control with nothing to act on is worse
-           than none (AGENTS.md). -->
-      <div class="card" id="fmDefCard">
-        <h2>Broadcast FM defaults</h2>
-        <p class="why">What a listener starts with in the BROADCAST FM row of the audio menu. They can still change any
-          of these for themselves.</p>
-        <label><span class="lbl">FM de-emphasis</span>
-          <select id="fmDeemph">
-            <option value="-1">By region (50&nbsp;&micro;s, or 75&nbsp;&micro;s in the Americas)</option>
-            <option value="50">50&nbsp;&micro;s</option>
-            <option value="75">75&nbsp;&micro;s</option>
-            <option value="0">Off</option>
-          </select></label>
-        <div class="hint" id="fmDeemphHint"></div>
-        <div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px">
-          <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmStereo"> <span>ST &mdash; stereo</span></label>
-          <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmNr"> <span>NR &mdash; weak-signal noise treatment</span></label>
-          <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmIms"> <span>IMS &mdash; multipath suppression</span></label>
-          <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmCeq"> <span>CEQ &mdash; channel equaliser</span></label>
-          <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmAutoBw"> <span>AUTO BW &mdash; automatic bandwidth</span></label>
-          <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fmNb"> <span>NB &mdash; noise blanker</span></label>
-        </div>
-        <div class="hint">Out of the box everything is on except NR, which only helps a weak, hissy station.
-          AUTO BW applies where listeners share one dial; on a locked range each listener's channel has its own width.</div>
-        <div style="margin-top:12px">
-          <label style="display:flex;align-items:center;gap:10px"><input type="radio" name="fmPolicy" id="fmReturn">
-            <span>Return to these defaults for each new listener</span></label>
-          <label style="display:flex;align-items:center;gap:10px;margin-top:6px"><input type="radio" name="fmPolicy" id="fmRemember">
-            <span>Remember the last listener&rsquo;s settings</span></label>
-        </div>
-        <div class="hint" id="fmPolicyHint"></div>
-      </div>
-      <div class="card">
-      <h2>Time limit</h2>
+      <div id="timeLimitPart">
+      <h3 style="margin-top:18px">Time limit</h3>
+
       <p class="why">How long one listener may keep this radio.</p>
       <label><span class="lbl">Minutes (0 = no limit)</span>
         <input type="number" id="sessionLimit" min="0">
@@ -2991,24 +3061,12 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           <br><b>15 minutes is the shortest it will accept</b> &mdash; enough to hear a block of
           music before the ad break. Only offered on a radio with several slots: a one-at-a-time
           receiver has nobody to reclaim it for.</div></label>
-      <!-- ★ RAW IQ moved to its own card (b96-bgsplit, Stuart's per-radio order: section 9). -->
-      <label style="margin-top:12px" id="nbWideRow"><span class="lbl">Impulse noise blanker</span>
-        <select id="nbWide">
-          <option value="0">Off</option>
-          <option value="1">Auto (below 30 MHz)</option>
-          <option value="2">On</option>
-        </select>
-        <div class="hint">Blanks impulse noise &mdash; distant lightning, power-line hash, ignition,
-          switch-mode supplies &mdash; on the <b>whole capture</b>, before the waterfall and before
-          any listener's channel, so everybody benefits at once. Impulses are microseconds long and
-          wideband, which is why this works far better here than after a channel filter has smeared
-          them. On a clean signal it blanks nothing. <b>Auto</b> engages it only when the radio is
-          below 30 MHz: on a strong VHF broadcast band a blanker trades clicks for damage. Each
-          listener also has their own blanker on their own channel, in the audio menu.</div></label>
+      </div>
       <!-- ★★ V12 VFO A/B — the owner's switch. On by default: one VFO B costs about one more listener.
            ★ Raw IQ, the impulse blanker and this row are hidden on a radio with no IQ capture (an Icom): capsApply(). -->
       <div id="vfoBRow">
-      <label style="display:flex;align-items:center;gap:10px;margin-top:14px">
+      <h3 style="margin-top:18px">VFO A/B</h3>
+      <label style="display:flex;align-items:center;gap:10px;margin-top:6px">
         <input type="checkbox" id="vfoB" checked style="width:16px;height:16px;accent-color:var(--amber)">
         <span>Let listeners use VFO A/B (two frequencies at once)</span></label>
       <div class="hint">A listener can turn on a second VFO in the tuning menu and hear both at once &mdash; the lower
@@ -3021,9 +3079,8 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         for as long as VFO A/B is on if they keep the record buffer on. If this
         server&rsquo;s upload is limited, switch VFO A/B off.</div>
       </div>
-      <!-- (the separate "streams at once" cap moved INTO the raw IQ row above; it only ever
-           meant something on a locked window) -->
-    </div>
+      </div>
+      </div>
       </div>
     </div>
 
@@ -4140,9 +4197,17 @@ function rawIqAvail() {
   const shared = !locked && n > 1;
   const single = !shared && !locked;
   // ★ display, not a class: these spans carry .row (display:flex), which a .hide class loses to.
-  $("rawIqSingle").style.display = single ? "" : "none";
+  // ★★ b100 (Stuart 11-30: "raw IQ out can simply grey out on shared VFO servers and simply say Not available in shared
+  //    mode, set users to 1 to enable") the tick is SHOWN on a shared dial, greyed and off, with that one line; the owner's
+  //    own tick comes back with the count at 1 (it was never saved: collectRadio sends off on a shared dial).
+  $("rawIqSingle").style.display = (single || shared) ? "" : "none";
   $("rawIqLocked").style.display = (locked && !shared) ? "" : "none";
   $("rawIqShared").classList.toggle("hide", !shared);
+  if ($("rawIqHint")) $("rawIqHint").classList.toggle("hide", shared);
+  { const t = $("rawIqOn");
+    if (shared) { if (!t.disabled) t.dataset.was = t.checked ? "1" : "0"; t.checked = false; t.disabled = true; }
+    else if (!shared && t.disabled) { t.disabled = false; t.checked = t.dataset.was === "1"; }
+    $("rawIqSingle").style.opacity = shared ? ".5" : ""; }
   // ★ The streams dropdown is built from the listener count, so it can never offer more streams
   //   than there are people to hold them.
   if (locked) {
@@ -4672,6 +4737,7 @@ function capsApply() {
   show("rawIqRow", capSet("rawIq"));
   if ($("rawIqCard")) show("rawIqCard", capSet("rawIq"));   // ★ b96-bgsplit its own card now
   show("nbWideRow", capSet("nbWide"));
+  show("nbCard", capSet("nbWide"));   // ★ b100 its own card in HARDWARE & DISPLAY: no IQ (an Icom), no card
   show("vfoBRow", capSet("vfoB"));
   if ($("fmDefCard")) show("fmDefCard", capSet("fmDefaults") && String(r.driver || "") !== "icom" && !modeBlockSet().has("wfm"));
   if ($("hwBg")) show("hwBg", capSet("bgDecode") && String(r.driver || "") !== "icom");
@@ -4964,12 +5030,8 @@ function androidSrvCard() {
   card.__filled = 1;
   const s = (cfg.android && cfg.android.server) || {};
   $("androidWebServer").checked = s.webServer !== false;
-  /* ★★ b100 (Stuart 11-30: "move the compressed audio to that tab as well please") on the PHONE the UNCOMPRESSED AUDIO choice
-   *  lives in THIS PHONE'S SERVER, where the retired compress switch was: the same <label> and the same #uncompressed select
-   *  moved (loading and saving unchanged), and the Audio card it leaves empty is hidden. The Linux / Mac page keeps For
-   *  listeners › Audio as it is (this function runs only on the phone — androidPrune). */
-  { const u = $("uncompressed"), lab = u && u.closest("label"), from = lab && lab.closest(".card");
-    if (lab && from && from !== card) { card.appendChild(lab); if (!from.querySelector("input,select,textarea")) from.classList.add("hide"); } }
+  /* ★★ b100 (Stuart 11-30, later the same evening: "then the performance including compressed audio etc") the UNCOMPRESSED
+   *  AUDIO choice is no longer moved into this card on the phone: it stays in Audio, under PERFORMANCE, as on every server. */
   // ★ The phone's rule: no web client, no admin page — so the sharing / banning / limits rows go with it (androidPrune)
   $("androidWebServer").addEventListener("change", () => { androidPrune(); });
 }
@@ -9118,6 +9180,7 @@ function fill() {
   if ($("vfoB"))     $("vfoB").checked = r.vfoB === undefined || r.vfoB === null ? true : !!r.vfoB;   // ★ absent = on (the default)
   if ($("rawIqOn")) {
     // ★ One stored shape (rawIq 0/1/2 + rawIqMax + rawIqLanMaxHz), two faces: see rawIqAvail.
+    $("rawIqOn").disabled = false;   // ★ b100 a fresh radio's own value, never the greyed state of the last tab's
     $("rawIqOn").checked = (r.rawIq || 0) > 0;
     $("rawIqLocalOnly").checked = (r.rawIq || 0) === 1;
     rawIqAvail();
@@ -10198,7 +10261,7 @@ function landingLinksSync() {
   const note = $("landingLinksNote");
   const priv = w === "maps+gallery" && !$("galleryPublic").checked;
   note.hidden = !priv;
-  note.textContent = priv ? "The gallery is only yours (Everyone may see the gallery is off, under Decoders \u2192 Gallery storage), so only the maps are shown." : "";
+  note.textContent = priv ? "The gallery is only yours (Everyone may see the gallery is off, at the top of this card), so only the maps are shown." : "";
 }
 function asMapCost() {
   const el = $("mapCostHint"); if (!el) return;
@@ -11490,7 +11553,7 @@ async function sdrAct(action, serial, newSerial) {
 
 
 // ── ★★★ b97-cpu-budget BACKGROUND DECODING PRIORITY — the box's order (vibe_bg_budget.h) ─────────────────────────────
-// Self-contained: its own card (#bgPrioCard, the server tab's THIS SERVER group), state, save and drag. Rows (every
+// Self-contained: its own card (#bgPrioCard, the server tab's PERFORMANCE group), state, save and drag. Rows (every
 // background decoder across the box's radios) and their live state come from the front door ("bgstate"); a reorder is
 // saved at once ("bgorder"; an empty order = the default). Refreshed every 10 s while the page is visible.
 let BGPRIO = {rows: [], timer: 0, drag: null, keyTimer: 0, busy: false, saved: false};
@@ -13383,58 +13446,61 @@ const SEC_SUM = {
   "server:radio-order": () => radioList().map(r => r.label || r.driver).join(" · "),
   "server:what-this-box-can-carry": () => secTx("benchWhen") || (BENCH ? "Measured" : "Not measured yet"),
   "server:processor": () => secT("cpuGovernor"),
+  "server:server-name": () => secV("name") || "Not named yet",   // ★ b100 at the top of the tab
   "server:wi-fi": () => !WIFI ? "" : WIFI.wired ? "Wired network" : WIFI.mode === "client" && WIFI.ssid ? "On " + WIFI.ssid : WIFI.mode === "setup-ap" ? "Setup hotspot" : "",
   "server:local-network": () => secC("mdns") ? "Advertised as " + (secV("name") || "VibeServer") + ".local" : "Not advertised",
   "server:where-this-receiver-is": () => [secV("place"), secV("country"), secV("locator")].filter(Boolean).join(" · ") || (secC("locFollow") ? "Follows the phone" : (secV("lat") ? secV("lat") + ", " + secV("lon") : "")),
   "server:network-port": () => "Port " + (secV("srvPort") || "8073"),
   "server:advertise-on-vibesdr-net": () => secC("dirList") ? "Listed" + (secV("dirName") ? " as " + secV("dirName") : "") : "Not listed",
   "server:ssh": () => WIFI && WIFI.ssh ? secOnOff(WIFI.ssh.on, "On") : "",
-  "server:maps-and-gallery-on-the-landing-screen": () => { const w = secV("landingLinks"); if (w === "off") return "Off";
-    const what = w === "maps" || !secC("galleryPublic") ? "Maps" : "Maps and gallery";
-    return what + (secV("landingLinksWhere") === "landing+directory" ? " · landing screen and directory" : " · landing screen only"); },
+  // ★★★ b100 ONE card, ONE line (Stuart 11-30): the gallery's size and who sees it, then where the maps / gallery show
+  "server:maps-and-gallery": () => { const mb = parseInt(secV("galleryMb"), 10), w = secV("landingLinks");
+    const where = w === "off" ? "not on the landing screen"
+      : (w === "maps" || !secC("galleryPublic") ? "maps" : "maps and gallery")
+        + (secV("landingLinksWhere") === "landing+directory" ? " on the landing screen and directory" : " on the landing screen");
+    return [mb > 0 ? mb + " MB" : "Keeps nothing", secC("galleryPublic") ? "everyone sees it" : "only you", where].join(" · "); },
   "server:vibesdr-community-map": () => secOnOff(secC("communityMap"), "Sharing to the community map", "Not sharing"),
-  "server:air-sea-map": () => { const n = asMapNum("mapViewers", 20, 1000), m = asMapNum("mapTimeMin", 0, 1440);
-    return (n ? "Up to " + n + " viewers" : "No viewer limit") + (m ? " · " + m + " min each" : ""); },
   "server:decoders-at-once": () => (secV("decoderMax") ? secV("decoderMax") + " at once" : "Automatic")
     + (secV("rttySkimWorkers") ? " · RTTY skimmer " + secV("rttySkimWorkers") + " at a time" : ""),
   "server:connections": () => [secV("trustedProxies") ? "Proxy " + secShort(secV("trustedProxies"), 30) : "No proxy",
     (secV("maxRadiosPerIp") === "0" ? "no limit" : secV("maxRadiosPerIp") + " per browser")].join(" · "),
-  "server:gallery-storage": () => { const mb = parseInt(secV("galleryMb"), 10); return (mb > 0 ? mb + " MB" : "Keeps nothing")
-    + (secTx("galleryDisk") ? " · " + secShort(secTx("galleryDisk").split(" \u00b7 ")[0], 30) : "") + " · " + (secC("galleryPublic") ? "everyone sees it" : "only you")
-    + (secC("gallerySaveLive") ? "" : " · background only"); },
   "server:psk-reporter": () => secC("pskrOn") ? "On · " + (pskrCallValue() || "?") + (secC("wsprnetOn") ? " · WSPRnet" : "") : "Off",
   "server:share-ads-b-with-flight-trackers": () => [secC("afServe") ? "Beast out :" + (secV("afPort") || "30005") : "", secC("afPush") ? "Feeding trackers" : ""].filter(Boolean).join(" · ") || "Off",
   "server:aircraft-feeds-from-other-receivers": () => feedsModel.length ? feedsModel.map(f => f.name || feedsTitle(f)).join(" · ") : "None",
   "server:audio": () => secT("uncompressed"),
   "server:frame-rate": () => secT("fpsDefault"),
   "server:shortwave-schedule": () => secShort(secTx("eibiState"), 70),
-  "server:this-phones-server": () => [secOnOff(secC("androidWebServer"), "Web client on", "Web client off"),
-    ({ "0": "Opus", "1": "Opus or raw (listener's choice)", "2": "raw only for old browsers" })[($("uncompressed") || {}).value || "0"] || "Opus"].join(" · "),
+  "server:web-client": () => secOnOff(secC("androidWebServer"), "Browsers and the app", "The app only"),   // ★ b100 the phone's
   "server:start-with-windows": () => secOnOff(secC("winAutoOn"), "On"),
   "server:message-on-the-landing-screen": () => secShort(secV("landingMessage"), 50) || "None",
   "radio:sdr-display-name": () => secV("radioName") || (radio().label || radio().driver || ""),
   "radio:operating-mode": () => { const r = radio(); const s = r.singleMode && r.singleMode !== "general" ? r.singleMode : "";
     if (s) return "Single use · " + singleWords(s); return r.mode === "locked" ? "Locked" + (secRange() ? " " + secRange() : "") : "Unlocked"; },
   "radio:range": () => secRange(),
-  "radio:spectrum-detail": () => secC("zoomSpectrum") ? "Sharp when zoomed in" : "Magnified (cheaper)",
   "radio:listeners": () => { const n = parseInt(secV("users"), 10) || 1; return n + (n === 1 ? " listener" : " listeners") + (secC("askFirst") ? " · ask before tuning" : ""); },
   "radio:antenna": () => secShort(secV("antenna"), 60) || "Not described",
   "radio:icom-transceiver": () => secTx("icomModel"),
   "radio:radio": () => [radio().driver, radio().serial].filter(Boolean).join(" · "),
-  "radio:this-radios-hardware": () => [secT("rate"), secC("rateLock") ? "locked" : "", secV("maxFps") === "server" ? "server’s " + fpsServerNow() + " fps" : secT("maxFps")].filter(Boolean).join(" · "),
+  "radio:this-radios-hardware": () => [secT("rate"), secC("rateLock") ? "locked" : "", secV("maxFps") === "server" ? "server’s " + fpsServerNow() + " fps" : secT("maxFps"),
+    secC("zoomSpectrum") ? "sharp when zoomed" : ""].filter(Boolean).join(" · "),   // ★ b100 + Spectrum detail (Stuart 11-30)
   "radio:where-listeners-may-tune": () => { const r = radio(); const a = (r.allowRanges || "").split(",").filter(Boolean).length, b = (r.blockRanges || "").split(",").filter(Boolean).length;
     return !a && !b ? "Anywhere the radio reaches" : [a ? a + " allowed" : "", b ? b + " blocked" : ""].filter(Boolean).join(" · "); },
   "radio:gain-limits": () => { const n = (radio().gainLimits || "").split(",").filter(Boolean).length; return n ? n + (n === 1 ? " band limit" : " band limits") : "No limits"; },
   "radio:modes-and-decoders": () => { const r = radio(); if (r.singleMode && r.singleMode !== "general") return "Only " + singleWords(r.singleMode);
     const off = [...modeBlockSet()].filter(id => !/[+-]/.test(id)).length; return off ? off + " switched off" : "Everything on"; },
-  "radio:raw-iq": () => secOnOff(secC("rawIqOn"), "On" + (secV("rawIqStreams") ? " · " + secV("rawIqStreams") + " streams" : "")),
+  "radio:raw-iq": () => radio().mode !== "locked" && (parseInt(secV("users"), 10) || 1) > 1 ? "Not available in shared mode"   // ★ b100
+    : secOnOff(secC("rawIqOn"), "On" + (secV("rawIqStreams") ? " · " + secV("rawIqStreams") + " streams" : "")),
   "radio:where-new-listeners-land": () => secC("landKindMap") ? "Map · " + secT("mapLandWhich") : secC("landKindDab") ? "DAB · " + secT("dabLandStation")
     : (secV("landingFreq") ? secV("landingFreq") + " kHz " + secT("demodMode") : "Where the last listener left it"),
   "radio:background-decoding": () => { const r = radio(); const ids = keepParse(r.bgMode || ""); if (ids.length) return ids.map(keepTokName).join(" + ");
     return secC("bgOn") ? "Manual profiles" : "Off"; },
-  "radio:pin-for-this-radio": () => radio().pin || secV("radioPin") ? "PIN set" : "No PIN",
   "radio:broadcast-fm-defaults": () => secT("fmDeemph"),
-  "radio:time-limit": () => { const m = parseInt(secV("sessionLimit"), 10) || 0; return m ? m + " min · " + secT("sessionLimitMode") : "No limit"; },
+  "radio:impulse-noise-blanker": () => secT("nbWide"),
+  // ★★★ b100 LISTENER OPTIONS, one card (Stuart 11-30): the PIN (only where its part is drawn), the time limit, VFO A/B
+  "radio:pin-time-limit-and-vfo-a-b": () => { const m = parseInt(secV("sessionLimit"), 10) || 0;
+    const pinShown = $("radioPinCard") && $("radioPinCard").style.display !== "none";
+    return [pinShown ? (radio().pin || secV("radioPin") ? "PIN set" : "No PIN") : "", m ? m + " min · " + secT("sessionLimitMode") : "No time limit",
+      $("vfoBRow") && !$("vfoBRow").classList.contains("hide") ? (secC("vfoB") ? "VFO A/B on" : "VFO A/B off") : ""].filter(Boolean).join(" · "); },
 };
 
 /* ── ★★★ beta96 (Stuart 11-26) THREE STATES — GREEN set up / nothing needed · AMBER worth setting, the server runs without it ·

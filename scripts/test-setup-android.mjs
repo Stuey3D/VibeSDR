@@ -146,10 +146,11 @@ for (const c of CASES) {
 {
   const { doc } = render({ driver: 'rtl', tunnel: true }, { webServer: true, compressAudio: false, advanced: false });
   const card = doc.getElementById('androidSrvCard');
-  ok(!!card && card.closest('#serverPane') && card.closest('#grp-server-this-server'), 'the "This phone\'s server" card is drawn on the server tab');
+  ok(!!card && card.closest('#serverPane') && card.closest('#grp-server-this-server'), 'the phone\'s "Web client" card (was This phone\'s server) is drawn on the server tab, in THIS SERVER');
   ok(doc.getElementById('androidWebServer').checked && !doc.getElementById('androidCompress') && !doc.getElementById('androidAdvanced'),
      '…filled from the phone (web on), no compress switch (b100: it did nothing) and no Simple / Advanced choice (beta96)');
-  ok(!!card.querySelector('#uncompressed'), '…and the uncompressed-audio choice is IN this card on the phone (b100, Stuart 11-30)');
+  ok(!card.querySelector('#uncompressed') && !!doc.querySelector('#audioCard #uncompressed') && !!doc.querySelector('#grp-server-performance #audioCard'),
+     '…and the uncompressed-audio choice stays in Audio, under PERFORMANCE (b100, Stuart 11-30: "then the performance including compressed audio")');
   ok(!hiddenByPrune(doc.getElementById('users')) && !hiddenByPrune(doc.getElementById('gainMax')), 'web client on: the full set (listeners, gain limits) is shown');
   doc.getElementById('androidWebServer').checked = false;
   doc.getElementById('androidWebServer').dispatchEvent(new doc.defaultView.Event('change'));
