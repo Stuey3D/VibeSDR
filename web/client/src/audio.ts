@@ -42,6 +42,7 @@ if (typeof AudioDecoder === 'undefined') void loadOpusModule().catch(() => { /* 
 import { AudioSelfHeal, type HealDecision } from '../../../src/services/audioSelfHeal';
 import { VS_SQL_OFF, vsSqlOn } from '../../../src/services/vibeSquelch';
 import { initSegment, mediaSegment } from './fmp4';
+import { heartbeat } from './keepAlive';
 import { guard, guardCallbacks, guardJson, noteFault } from '../../../src/services/faultLog';
 
 /** How much audio to hold before playout starts, in seconds. This is also very nearly
@@ -1353,15 +1354,28 @@ export class AudioPlayer {
     this.workerOpen = false;
   }
 
+  private stopWsPing: (() => void) | null = null;
   private _openWs() {
     this.closedByUs = false;
     const ws = new WebSocket(this.url);
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
 
-    ws.onopen = () => this.cb.onStatus?.('open');
+    ws.onopen = () => {
+      this.cb.onStatus?.('open');
+      /* ★★★ THE MAIN-THREAD AUDIO SOCKET PINGS TOO (2026-11-30). Only the audio WORKER pinged its socket; a page whose
+       *  audio runs here (no worklet on a plain-http LAN page, no WebCodecs, #legacyaudio, a worker that failed) left
+       *  the session's liveness to the spectrum socket alone — and that one's beat could die for good (keepAlive.ts
+       *  `ticking`). Same message and period as the worker's, on the same worker clock. */
+      this.stopWsPing?.();
+      this.stopWsPing = heartbeat(10000, () => {
+        if (this.ws !== ws || ws.readyState !== 1 || this.closedByUs) return;
+        try { ws.send('{"type":"ping","ka":1}'); } catch { /* closing */ }
+      });
+    };
     ws.onerror = () => this.cb.onStatus?.('error', 'audio websocket error');
     ws.onclose = () => {
+      if (this.ws === ws) { this.stopWsPing?.(); this.stopWsPing = null; }
       this.cb.onStatus?.('closed');
       if (!this.closedByUs) setTimeout(() => this._openWs(), 3000);
     };
