@@ -219,8 +219,8 @@ export function amTabNow(tabs: readonly AmLayer[], pick: AmLayer | '' | null | u
 /* ★★★ beta96 maps2 THE APP's LIST, IN TABS (TrackLiveList over the 'digi' page — React Native, so a pad walks it): the same
  *  rows as the web window's amList (main.ts) — a spot says who heard it (the store's src: background decoding / a
  *  listener's decoder; one not yet stored is this app's own decoder's), APRS its symbol and comment, MESH its network,
- *  BEACONS its site and bands — every one through the HEARD IN window (amKeep), at most AM_ROWS_MAX a tab. */
-export const AM_ROWS_MAX = 300;
+ *  BEACONS its site and bands — every one through the HEARD IN window (amKeep). ★★★ 11-30 no cap (Stuart: no fixed count
+ *  caps on any list): the LIST draws a page of 100 at a time (MapChrome, src/utils/listPages.ts). */
 /** A spot as the list reads it (the app's SpotRow: time in ms; `src` set on a station from the store). */
 export interface AmSpotIn { call: string; mode: string; band: string; time: number; distKm?: number; country?: string; src?: number }
 /** An APRS station as the list reads it (digiMapShared.ts DigiAprsPoint: age = since last heard, s). */
@@ -260,20 +260,19 @@ export function amListRows(tab: AmLayer, d: AmListIn, win: string, nowMs: number
   const row = (key: string, colour: string, name: string, second: string, range: string, ageSec: number): AmRow =>
     ({ key, colour, flag: '', name, second, sp: '', trend: 0, range, brg: '', noPos: false, age: amAgoShort(ageSec), em: false });
   if (tab === 'spots') {
-    return spotsIn(d.spots, win, nowMs).slice(0, AM_ROWS_MAX).map((s) => row(amSpotKey(s.call, s.band, s.mode), colourOf(s.mode), s.call,
+    return spotsIn(d.spots, win, nowMs).map((s) => row(amSpotKey(s.call, s.band, s.mode), colourOf(s.mode), s.call,
       [String(s.mode || '').toUpperCase(), s.band, s.country, s.src != null ? amSrcWords(s.src) : 'Heard by this app\u2019s decoder'].filter(Boolean).join(' \u00b7 '),
       kmTxt(s.distKm), (nowMs - s.time) / 1000));
   }
   if (tab === 'aprs') {
-    return (d.aprs ?? []).filter((a) => amKeep(a.age, win)).slice(0, AM_ROWS_MAX).map((a) => row(`aprs:${a.key}`, '#88CCEE', a.call,
+    return (d.aprs ?? []).filter((a) => amKeep(a.age, win)).map((a) => row(`aprs:${a.key}`, '#88CCEE', a.call,
       [a.symName || 'APRS', a.comment].filter(Boolean).join(' \u00b7 '), kmTxt(a.km), a.age));
   }
   if (tab === 'mesh') {
-    // ★★★ beta98-2 every mesh node in the window (no AM_ROWS_MAX)
     return (d.mesh ?? []).filter((x) => amKeep(x.age, win)).map((x) => row(x.key, x.net === 'MeshCore' ? '#ff9f43' : '#67ea94', x.name,
       [x.net, x.what, x.live ? 'heard now' : 'remembered', x.rt ? `${x.rt.hops.length} hops` : ''].filter(Boolean).join(' \u00b7 '), x.dist || '', x.age));
   }
-  return (d.beacons ?? []).filter((x) => amKeep(x.age, win)).slice(0, AM_ROWS_MAX).map((x) => row(x.key, '#d2a8ff', x.call,
+  return (d.beacons ?? []).filter((x) => amKeep(x.age, win)).map((x) => row(x.key, '#d2a8ff', x.call,
     `${x.where} \u00b7 ${x.bands.join(' ')}`, '', x.age));
 }
 /** ★ What an empty tab says (the web window's words). */

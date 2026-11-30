@@ -81,8 +81,8 @@ console.log('── one list\'s state: backfill, new, older, a gap, one aircraft
   st = avLogApply(st, ask, pg({ seq: 5000, total: 5000, more: true, msgs: ids(3501, 5000) }), { windowS: 86400, ceiling: 4096 });
   ok(st.msgs.length === 1500 && st.total === 5000 && st.more && st.v2 && st.cur === 5000, '1 500 held, total 5 000, more on the server');
   ok(avLogCount(st, 1500) === 5000, 'the tab counts the server\'s 5 000');
-  ok(avLogEndWords({ drawn: 300, held: 1500, st, ceiling: 4096 }) === 'Showing the newest 300 of 5,000 messages \u2014 scroll for more', 'the end line: more drawn as you scroll');
-  ok(avLogEndWords({ drawn: 1500, held: 1500, st, ceiling: 4096 }) === 'Scroll for older messages (3,500 more on the server)', '…then older fetched');
+  // ★★★ 11-30 the LIST pages every message held (listPages.ts): the end line is only about the server's older ones
+  ok(avLogEndWords({ drawn: 1500, held: 1500, st, ceiling: 4096 }) === '3,500 older messages on the server \u2014 \u25b6 on the last page loads them', 'the end line: older on the server, ▶ loads them');
   ask = avLogNext(st, { windowS: 86400, ceiling: 4096, wantOlder: false });
   ok(ask.kind === 'new' && /since=5000/.test(ask.query), 'then every 5 s only what is new');
   ask = avLogNext(st, { windowS: 86400, ceiling: 4096, wantOlder: true });

@@ -10,8 +10,9 @@
  * THE CEILING: a bound on untrusted input that is still far above any busy day — per memory class, one parsed item being
  * ~1–2 KB of JS objects: 4 096 (tiny: ≤ 1 GB, the 32-bit phones / 512 MB boards — ~8 MB), 8 192 (small: ≤ 2 GB),
  * 16 384 (medium: ≤ 4 GB, the server's own hard ceiling), 32 768 (full).
- * ★★ NOTHING IS CUT SILENTLY: where a client does cut (past its ceiling, or a list drawn as rows), it says "N of M"
- *    (listMoreWords) — and the MAP itself always draws everything it holds (GPU symbol layers, clustered when zoomed out).
+ * ★★ NOTHING IS CUT SILENTLY: where a client does cut (past its ceiling), it says "N of M" (shownOfWords) — and the MAP
+ *    itself always draws everything it holds (GPU symbol layers, clustered when zoomed out). ★★★ 11-30 a LIST is never cut:
+ *    it draws a page of 100 at a time, every row reachable (src/utils/listPages.ts).
  */
 
 export type MapMemClass = 'tiny' | 'small' | 'medium' | 'full';
@@ -39,12 +40,6 @@ export function cutRows<T>(all: readonly T[], cap: number): { rows: T[]; total: 
 }
 
 const n = (x: number) => Math.round(x).toLocaleString('en-GB');
-/** ★ The words when a list shows fewer rows than it has: "Showing the first 300 of 3,000 aircraft — every one is on the
- *  map" — '' when nothing was cut. */
-export function listMoreWords(shown: number, total: number, noun = 'items', onMap = true): string {
-  if (!(total > shown) || shown < 0) return '';
-  return `Showing the first ${n(shown)} of ${n(total)} ${noun}${onMap ? ' — every one is on the map' : ''}`;
-}
 /** ★ The words when a REPORT was cut before it reached the map (past this device's ceiling, or the server's): "3,000 of
  *  4,200 aircraft shown" — '' when nothing was. */
 export function shownOfWords(shown: number, total: number, noun = 'items'): string {

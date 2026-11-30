@@ -2,7 +2,7 @@
 // shared parsers (Stuart 11-29: "any limits like that on any map need to be removed so that if on a strong day loads come
 // in such as aircraft etc then they need to display"): 3 000 aircraft, 2 000 ships, 1 500 APRS stations, 400 DSC pins and
 // 6 000 spots-map calls all kept on a 1 GB phone; lists that draw fewer rows SAY so ("N of M"). Pure, silent.
-import { MAP_ROWS, mapClassOfBytes, mapRowsFromDeviceClass, cutRows, listMoreWords, shownOfWords, setClientMapRows, clientMapRows } from '../src/utils/mapCeiling';
+import { MAP_ROWS, mapClassOfBytes, mapRowsFromDeviceClass, cutRows, shownOfWords, setClientMapRows, clientMapRows } from '../src/utils/mapCeiling';
 import { sharedSanitise } from '../src/services/aviationMap';
 import { parseAvReport } from '../src/services/aviation';
 import { aisSanitise, aprsSanitise } from '../src/services/tracks';
@@ -23,9 +23,6 @@ setClientMapRows(10); ok(clientMapRows() === 1024, 'bounded below (1 024)');
 setClientMapRows(1e9); ok(clientMapRows() === MAP_ROWS.full, 'bounded above');
 
 // ── words ──
-ok(listMoreWords(300, 3000, 'aircraft') === 'Showing the first 300 of 3,000 aircraft — every one is on the map', `list words: ${listMoreWords(300, 3000, 'aircraft')}`);
-ok(listMoreWords(300, 300, 'aircraft') === '' && listMoreWords(12, 5, 'x') === '', 'nothing cut: no words');
-ok(listMoreWords(300, 900, 'messages', false) === 'Showing the first 300 of 900 messages', 'a list that is not a map layer');
 ok(shownOfWords(4096, 5000, 'aircraft') === '4,096 of 5,000 aircraft shown', 'a report cut before the map');
 const c = cutRows([1, 2, 3, 4, 5], 3); ok(c.rows.length === 3 && c.total === 5, 'cutRows knows its total');
 

@@ -32,6 +32,7 @@ import { SnrChip } from './SnrChip';
 import EdgeChip, { HealthTabIcon, ClockTabIcon } from './EdgeChip';
 import MapMiniWaterfall, { type MwfFrame, type MwfStore } from './MapMiniWaterfall';
 import { addKeyListener } from '../utils/hardwareKeys';
+import { ListPager, pageBarItems, pageTotalWords, pageHeldWords, pageAriaWords, type PageEntry } from '../utils/listPages';   // ★★★ 11-30 the lists in pages of 100
 import { CARD_IDLE_MS, MAP_HELP, MAP_HELP_NOTES, timeChipFor, timeChipWords, type TimeChip } from '../utils/mapCards';
 import { chromeGeom, chromeGeomAt, cardBoxAt, cardRise, itemCardArea, layerSplit, layerCountText, pillBox, chromeScale, liveBadges, rateChip, pillWords, ASK_PULSE_MS, GAP, CHIP, FTAB_H, LIST_CHIP_H, ROW_H,
          type ChipId, type Insets, type GainRow, type RateRow } from '../utils/mapChrome';
@@ -150,14 +151,25 @@ export interface ListIn {
   extraCount?: number;
   empty: string;
   status?: string;
-  /** ★★ beta98-2 (Stuart 11-29: nothing cut silently) under the rows when the list draws fewer than it has:
-   *  "Showing the first 300 of 3,000 aircraft — every one is on the map" (src/utils/mapCeiling.ts listMoreWords) */
+  /** ★ words at the end of the list (its last page): why it stops — this device's ceiling ("4,096 of 5,210 …"), older on the server */
   more?: string;
+  /* ★★★ 11-30 THE PAGES (src/utils/listPages.ts — Stuart: "100 the last line is the pages"): `rows` (and `extraRows`) are
+   *  EVERY row; the drawer draws a page of 100 and the page bar as the list's last line. */
+  /** what the rows are, for the bar's total: "422 aircraft" (default "items") */
+  noun?: string;
+  /** the true count, when it differs from the rows held (a server's total of messages) */
+  total?: number;
+  /** the list chip's number — the TRUE count (default: the total); never the rows drawn */
+  count?: number;
+  /** a new context (tab · sort · filter) is page 1, live (default tab + filter) */
+  ctx?: string;
+  /** more past the end (MESSAGES' older pages on the server): the last page asks for them (onBeyond — the host floors it) */
+  beyond?: boolean;
+  onBeyond?: () => void;
+  fetching?: string;
   tabs?: Array<{ id: string; label: string; n: number }>; tab?: string; onTab?: (id: string) => void;
   sort?: string | null; onSort?: (s: string) => void;
   filter?: string; onFilterClear?: () => void;
-  /** ★★★ b101 the rows scrolled to their end (MESSAGES: draw more, fetch older pages — the host floors it) */
-  onEnd?: () => void;
   safety?: string[];
   selected?: string | null;
   onPick: (r: TrackRow) => void;
@@ -921,21 +933,34 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
   onOpen: (v: boolean) => void; onMax: (v: boolean) => void; onPane: (v: 'list' | 'wf') => void; height: number;
 }) {
   const L = p.list;
-  const count = (L.extraCount ?? 0) + L.rows.length;
+  const extra = L.extraRows ?? [];
+  const total = L.total ?? (extra.length + L.rows.length);
+  const count = L.count ?? total;   // ★★★ 11-30 the chip says the TRUE count ("≡ 422"), never the rows drawn
   const wfOk = !!p.wf?.offered;
+  /* ★★★ 11-30 THE PAGES: every row (the ADS-B / NDB bodies' first, then the rows) keyed; a page of 100 drawn; the order held
+   *  off page 1 (listPages.ts). A page change redraws at once (pgTick); the pager's idle clock runs on the list's use. */
+  const pagerRef = useRef<ListPager<PageItem>>(new ListPager<PageItem>()); const pager = pagerRef.current;
+  const [pgTick, setPgTick] = useState(0);
+  const allKeys = useMemo(() => [...extra.map((n, i) => String((n as React.ReactElement | null)?.key ?? `x:${i}`)), ...L.rows.map((r) => r.key)],
+                          [extra, L.rows]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const itemOf = (i: number): PageItem => (i < extra.length ? { node: extra[i] } : { row: L.rows[i - extra.length] });
+  pager.context(L.ctx ?? `${L.tab ?? ''}|${L.filter ?? ''}`);
+  const pv = pager.view(allKeys, Date.now(), itemOf, !!L.beyond);
+  void pgTick;
+  const pageItems: Array<PageItem & { key: string; stale?: boolean }> = pv.entries.map((e: PageEntry<PageItem>) => ({ ...(e.stale ? e.last : itemOf(e.i)), key: e.key, stale: !!e.stale }));
+  const pageKey = `${pv.page}`;
+  // ★ the last page reached with more on the server: the host asks for the older page (it floors and de-duplicates)
+  useEffect(() => { if (L.beyond && pv.page >= pv.pages) L.onBeyond?.(); });   // eslint-disable-line react-hooks/exhaustive-deps
   // ★ the scroll pause: scrolled away from the top, the rows hold still and "‖ +N" counts what came in; a tap resumes
-  const [held, setHeld] = useState<TrackRow[] | null>(null);
+  const [held, setHeld] = useState<Array<PageItem & { key: string; stale?: boolean }> | null>(null);
   const heldRef = useRef(held); heldRef.current = held;
-  /* ★★★ b101 paused by a scroll, the rows held stay put — but OLDER rows (a MESSAGES page fetched as the reader reached the
-   *  end) come after the last row held: they go in at the bottom, where the reader is heading. Only the NEW ones are held. */
   const rows = useMemo(() => {
-    if (!held || !L.onEnd) return held ?? L.rows;   // ★ only a list that pages (MESSAGES) takes older rows at its foot
-    const hk = new Set(held.map((h) => h.key));
-    let last = -1; L.rows.forEach((r, i) => { if (hk.has(r.key)) last = i; });
-    return last < 0 ? held : [...held, ...L.rows.slice(last + 1).filter((r) => !hk.has(r.key))];
-  }, [held, L.rows, L.onEnd]);
-  const newN = held ? L.rows.filter((r) => !rows.some((h) => h.key === r.key)).length : 0;
-  useEffect(() => { setHeld(null); }, [L.tab, L.filter]);   // ★ b101 a new filter is a new list too
+    if (!held) return pageItems;
+    const now = new Map(pageItems.map((x) => [x.key, x]));
+    return held.map((h) => now.get(h.key) ?? { ...h, stale: true });   // ★ rows in place take their new content; gone ones dim
+  }, [held, pageItems]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const newN = held ? pageItems.filter((r) => !held.some((h) => h.key === r.key)).length : 0;
+  useEffect(() => { setHeld(null); }, [L.tab, L.filter, pageKey]);   // ★ b101 a new filter is a new list too; ★ 11-30 so is a page
   const pad = g.short ? 0 : 0;
   const k = useK();
   const styles = useStyles();
@@ -955,7 +980,42 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
   useEffect(() => { if (!shown) { setInside(false); setItem(null); } }, [shown]);
   const scope = usePanelNav(inside, { flat: true, onBack: () => { setInside(false); setItem(null); return true; } });
   const scrollRef = scope.scrollRef;
-  const firstPlaced = rows.find((r) => !r.noPos)?.key ?? rows[0]?.key;
+  const firstPlaced = rows.find((r) => r.row && !r.row.noPos)?.key ?? rows[0]?.key;
+  const firstRowAt = rows.findIndex((r) => !!r.row);
+  /* ★★★ 11-30 a page change: the list back to its top; from a pad / keyboard the highlight lands on the new page's first row
+   *  (that row takes it as it mounts — ListRow `take`). A row highlighted is where left / right page from. */
+  const takeFirst = useRef(false);
+  const rowFocus = useRef('');
+  const pageGo = (to: number, fromKeys: boolean) => {
+    const before = pager.page;
+    pager.go(to, Date.now());
+    if (pager.page === before) return false;
+    setHeld(null);
+    takeFirst.current = fromKeys && inside;
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+    setPgTick((t) => t + 1);
+    return true;
+  };
+  const pageGoRef = useRef(pageGo); pageGoRef.current = pageGo;
+  useEffect(() => {
+    if (!shown || pane !== 'list') return;
+    // ★ above the rows' own scope (PanelNav): PageUp / PageDown (a keyboard; a two-stick pad's L / R) anywhere in the open
+    //   list, and left / right while a ROW is highlighted (rows are a column — left / right had nothing else to do there)
+    const sub = addKeyListener('down', (e) => {
+      if (e.key === 'PageUp' || e.key === 'PageDown') { pageGoRef.current(pagerRef.current.page + (e.key === 'PageDown' ? 1 : -1), true); return true; }
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && rowFocus.current) return pageGoRef.current(pagerRef.current.page + (e.key === 'ArrowRight' ? 1 : -1), true);
+      return false;
+    }, { priority: 5 });
+    return () => sub.remove();
+  }, [shown, pane]);
+  // ★ an item chosen on the map whose row is on another page: that page, its row lit (and in view, by the selection)
+  const selWas = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    const k = L.selected ?? null;
+    if (k === selWas.current) return;
+    selWas.current = k;
+    if (k && !pv.entries.some((e) => e.key === k) && allKeys.includes(k)) { pager.reveal(k); setHeld(null); setPgTick((t) => t + 1); }
+  });   // eslint-disable-line react-hooks/exhaustive-deps
   if (!shown) {
     // ★ the collapsed chip: one rounded rectangle [☰ n ⌃ | ≋]
     const pos = g.list.side ? { left: g.list.x, top: g.list.top } : { left: -2, bottom: -2 + pad };
@@ -1021,14 +1081,30 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
           <ScrollView ref={scrollRef} style={{ height: bodyH - ((L.filter ? 30 : 0) + (L.route ? 30 : 0) + (L.safety?.length ?? 0) * 18) * k }} contentContainerStyle={scrollLane} keyboardShouldPersistTaps="handled"
                       scrollEventThrottle={16}
                       onScroll={(e) => { scope.scrollProps.onScroll(e); const y = e.nativeEvent.contentOffset.y;
-                                         if (y > 6 && !heldRef.current) setHeld(L.rows); else if (y <= 2 && heldRef.current) setHeld(null);
-                                         // ★★★ b101 the END reached (within two rows): the host draws more / fetches older (MESSAGES)
-                                         const ne = e.nativeEvent; if (L.onEnd && y > 6 && y + ne.layoutMeasurement.height >= ne.contentSize.height - 88 * k) L.onEnd(); }}>
-            {L.extraRows}
-            {rows.map((r) => <NavRow key={r.key}><ListRow r={r} sel={!!L.selected && L.selected === r.key} preferred={r.key === firstPlaced}
-                                                          onPress={() => pickRow(r)} onEnter={() => enterRow(r)} /></NavRow>)}
-            {!count && <Text style={styles.empty} numberOfLines={4}>{L.empty}</Text>}
-            {!!count && !!L.more && <Text style={styles.empty} numberOfLines={3}>{L.more}</Text>}
+                                         pager.touch(Date.now());   // ★ 11-30 reading the page: the hold's idle clock starts again
+                                         if (y > 6 && !heldRef.current) setHeld(pageItems); else if (y <= 2 && heldRef.current) setHeld(null); }}>
+            {rows.map((r, i) => r.node ? <React.Fragment key={r.key}>{r.stale ? <View style={styles.dim}>{r.node}</View> : r.node}</React.Fragment>
+              : <NavRow key={r.key}><ListRow r={r.row!} sel={!!L.selected && L.selected === r.key} preferred={r.key === firstPlaced} stale={r.stale}
+                                               take={i === firstRowAt && takeFirst.current ? (id) => { takeFirst.current = false; scope.setFocused(id); } : undefined}
+                                               onFocusRow={(on) => { if (on) rowFocus.current = r.key; else if (rowFocus.current === r.key) rowFocus.current = ''; }}
+                                               onPress={() => { pager.touch(Date.now()); pickRow(r.row!); }} onEnter={() => enterRow(r.row!)} /></NavRow>)}
+            {pv.page > pv.pages && <Text style={styles.empty} numberOfLines={2}>{L.fetching || 'Fetching older ones from the server\u2026'}</Text>}
+            {!total && <Text style={styles.empty} numberOfLines={4}>{L.empty}</Text>}
+            {!!total && !!L.more && pv.page >= pv.pages && <Text style={styles.empty} numberOfLines={3}>{L.more}</Text>}
+            {(pv.pages > 1 || pv.page > 1 || !!L.beyond) && !!total && (
+              /* ★★★ 11-30 THE PAGE BAR — the list's last line: ◀ 1 2 … N ▶ · "422 aircraft" · "order held" */
+              <NavRow><View style={styles.pgBar} accessibilityRole="toolbar"
+                            accessibilityLabel={pageAriaWords({ page: pv.page, pages: pv.pages, from: pv.from, to: pv.to, total }, L.noun ?? 'items')}>
+                <Key label={'\u25c0'} words="Previous page" dim={pv.page <= 1} onPress={() => { pageGo(pv.page - 1, false); }} />
+                {pageBarItems(Math.min(pv.page, pv.pages), pv.pages).map((n, i) => n == null
+                  ? <Text key={`g${i}`} style={styles.pgGap}>{'\u2026'}</Text>
+                  : <Key key={`p${n}`} label={String(n)} on={n === pv.page} words={`Page ${n}`} onPress={() => { pageGo(n, false); }} />)}
+                <Key label={'\u25b6'} words={L.beyond && pv.page >= pv.pages ? 'Next page \u2014 older ones from the server' : 'Next page'}
+                     dim={pv.page >= pv.pages + (L.beyond ? 1 : 0)} onPress={() => { pageGo(pv.page + 1, false); }} />
+                <Text style={styles.pgTot} numberOfLines={1}>{pageTotalWords(total, L.noun ?? 'items')}</Text>
+                {!!pageHeldWords(pv) && <Text style={styles.pgHeld} numberOfLines={1}>{pageHeldWords(pv)}</Text>}
+              </View></NavRow>
+            )}
             {L.foot}
           </ScrollView>
           </NavCtx.Provider>
@@ -1103,15 +1179,27 @@ function ItemCard({ r, g, list, onClose, onCentre }: { r: TrackRow; g: ReturnTyp
  *  facts, bold, a padded pill, at the chrome's scale; never smaller than the subtitle (lsecond). */
 export const LIST_SNR_PT = 11.5;
 /** A row: [flag] CALLSIGN [MIL]/[EMERG] [FL | nm | kt] … SNR chip + age */
-function ListRow({ r, sel, onPress, onEnter, preferred }: { r: TrackRow; sel: boolean; onPress: () => void; onEnter?: () => void; preferred?: boolean }) {
+/** ★★★ 11-30 one line of a page: an item's row, or an ADS-B / NDB body's own node (drawn first) */
+type PageItem = { row?: TrackRow; node?: React.ReactNode };
+function ListRow({ r, sel, onPress, onEnter, preferred, stale, take, onFocusRow }: { r: TrackRow; sel: boolean; onPress: () => void; onEnter?: () => void; preferred?: boolean;
+  /** ★★★ 11-30 gone, held in its place on a page whose order is held: dimmed */
+  stale?: boolean;
+  /** ★★★ 11-30 the first row of a page reached by the pad / keyboard: it takes the highlight as it mounts */
+  take?: (id: number) => void;
+  /** ★★★ 11-30 highlighted or not — where left / right page from */
+  onFocusRow?: (on: boolean) => void }) {
   const styles = useStyles();
   const k = useK();
   // ★ a tap selects and centres it (the page opens its card); ENTER on a pad / keyboard does that AND opens the pad's item card
-  const { focused, viewRef } = useNavButton(onEnter ?? onPress, false, { preferred: !!preferred });
+  const { focused, viewRef, id } = useNavButton(onEnter ?? onPress, false, { preferred: !!preferred });
+  const takeRef = useRef(take); takeRef.current = take;
+  useEffect(() => { takeRef.current?.(id); }, [id]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const focRef = useRef(onFocusRow); focRef.current = onFocusRow;
+  useEffect(() => { focRef.current?.(focused); return () => { if (focused) focRef.current?.(false); }; }, [focused]);
   const { ring } = useNavFocus();
   const kv = [r.sp, r.range && r.range !== 'no position' ? r.range : '', r.gs ?? ''].filter(Boolean);
   return (
-    <TouchableOpacity ref={viewRef as never} style={[styles.lrow, sel && styles.lrowSel, r.em && styles.lrowEm, r.noPos && { opacity: 0.65 }, r.dx && styles.lrowDx]} onPress={onPress} activeOpacity={0.7}
+    <TouchableOpacity ref={viewRef as never} style={[styles.lrow, sel && styles.lrowSel, r.em && styles.lrowEm, r.noPos && { opacity: 0.65 }, r.dx && styles.lrowDx, stale && { opacity: 0.4 }]} onPress={onPress} activeOpacity={0.7}
                       accessibilityRole="button" accessibilityLabel={`${r.name}${r.mil ? ', military' : ''}${r.em ? ', emergency' : ''}, ${r.second}${kv.length ? ', ' + kv.join(', ') : ''}${r.age ? ', ' + r.age : ''}`}>
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={styles.lrowTop}>
@@ -1238,6 +1326,11 @@ const RAW = {
   foot: { height: 34, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.rim },
   footChip: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 30, paddingHorizontal: 6 },
   listBar: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 30, paddingHorizontal: 8 },
+  // ★★★ 11-30 the page bar — the list's last line
+  pgBar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.rim },
+  pgGap: { fontFamily: F, fontSize: 12, color: C.faint, paddingHorizontal: 2 },
+  pgTot: { fontFamily: F, fontSize: 12, color: C.ink, marginLeft: 'auto' },
+  pgHeld: { fontFamily: F, fontSize: 10.5, color: C.dim, width: '100%', textAlign: 'right' },
   status: { flex: 1, fontFamily: F, fontSize: 10.5, color: C.dim },
   safety: { height: 18, lineHeight: 18, paddingHorizontal: 10, fontFamily: F, fontSize: 10.5, backgroundColor: '#3a2a10', color: '#ffe2a8' },
   empty: { fontFamily: F, fontSize: 12, color: C.dim, padding: 10, lineHeight: 17 },

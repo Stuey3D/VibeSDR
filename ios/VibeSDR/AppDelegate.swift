@@ -112,6 +112,9 @@ class VibeKeyWindow: UIWindow {
     case .keyboardDeleteOrBackspace: return "Backspace"
     // ★ Forward delete as well: on a PC keyboard it sits beside Backspace and gets pressed for it.
     case .keyboardDeleteForward: return "Delete"
+    // ★★★ 11-30 a list in pages (the map's LIST): PageUp / PageDown step its pages (src/utils/keyActions.ts toHwKey)
+    case .keyboardPageUp:     return "PageUp"
+    case .keyboardPageDown:   return "PageDown"
     default:
       let raw = key.charactersIgnoringModifiers
       return ourCharacters.contains(raw) ? raw : nil

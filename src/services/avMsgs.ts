@@ -189,8 +189,8 @@ export function avLogCount(st: AvLog, heldInWindow: number): number {
 /** ★ The line at the END of the list: more drawn on scrolling, older ones fetched, or why the list stops. '' = none. */
 export function avLogEndWords(o: { drawn: number; held: number; st: AvLog; ceiling: number; noun?: string }): string {
   const noun = o.noun ?? 'messages';
-  if (o.held > o.drawn) return `Showing the newest ${fmtN(o.drawn)} of ${fmtN(Math.max(o.held, o.st.total ?? 0))} ${noun} \u2014 scroll for more`;
-  if (o.st.v2 && o.st.more && o.held < o.ceiling) return `Scroll for older ${noun} (${fmtN(Math.max(0, (o.st.total ?? o.held) - o.held))} more on the server)`;
+  // ★★★ 11-30 the LIST draws pages of 100 (listPages.ts): every message held is reachable, so only the server's older ones remain
+  if (o.st.v2 && o.st.more && o.held < o.ceiling) return `${fmtN(Math.max(0, (o.st.total ?? o.held) - o.held))} older ${noun} on the server \u2014 \u25b6 on the last page loads them`;
   if (o.st.v2 && o.st.more && o.held >= o.ceiling) return `This device holds the newest ${fmtN(o.held)} of ${fmtN(o.st.total ?? o.held)} \u2014 tap an aircraft to see all of its ${noun}`;
   return '';
 }

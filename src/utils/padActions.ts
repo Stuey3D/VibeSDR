@@ -113,6 +113,9 @@ export function padKey(b: PadButton, prof: PadProfile): string | null {
   switch (b) {
     case 'south': return 'Enter';
     case 'east': return 'Escape';
+    // ★★★ 11-30 the shoulders page a list in pages (the map's LIST) — free in this layout (the buttons layout's are enter / back)
+    case 'l1': return 'PageUp';
+    case 'r1': return 'PageDown';
     default: return null;
   }
 }

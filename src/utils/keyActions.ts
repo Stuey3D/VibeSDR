@@ -78,7 +78,9 @@ export function keyRepeats(a: KeyAction | null): boolean {
 export type HwKey =
   | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight'
   | 'Enter' | 'Back'
-  | 'TuneDown' | 'TuneUp' | 'ZoomOut' | 'ZoomIn';
+  | 'TuneDown' | 'TuneUp' | 'ZoomOut' | 'ZoomIn'
+  /** ★★★ 11-30 a list in PAGES (the map's LIST): one page back / on — PageUp / PageDown, a two-stick pad's L / R */
+  | 'PageUp' | 'PageDown';
 
 /** ★ `pad`: it came from a game controller (src/utils/padActions.ts), not a keyboard — the Full Keyboard Access
  *  detector must not count it (PanelNav noteKeyForFka). Everything else treats the two alike, on purpose. */
@@ -92,6 +94,14 @@ const HW_NAME: Record<KeyAction, HwKey> = {
 
 /** A raw native report ({key, plain, typing}) → the event the app's listeners get, or null if it is not one of ours. */
 export function toHwKey(raw: { key?: string; plain?: boolean; typing?: boolean; pad?: boolean } | null | undefined): HwKeyEvent | null {
+  // ★★★ 11-30 PageUp / PageDown — not one of the KeyActions (the web page's highlight never moves with them): only a list in
+  //   pages listens (MapChrome's LIST). Never while typing.
+  if (raw?.key === 'PageUp' || raw?.key === 'PageDown') {
+    if (raw.typing) return null;
+    const e: HwKeyEvent = { key: raw.key, plain: true, typing: false };
+    if (raw.pad) e.pad = true;
+    return e;
+  }
   const a = keyAction(raw?.key);
   if (!a) return null;
   const typing = !!raw?.typing;
