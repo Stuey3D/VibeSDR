@@ -18,6 +18,7 @@
 //       android/app/src/main/cpp/vibedsp/third_party/kissfft/kiss_fft*.c -o bench-rx888
 //   run: nice -n 10 ./bench-rx888 [--rates 64.8,129.6] [--listeners 0,1,10] [--seconds 3]
 // Silent. Memory: the 0.125 s test signal (16 MB at 64.8, 32 MB at 129.6) plus the bounded queues.
+#include "vibe_listener_queue.h"
 #include "vibe_rx888_dsp.h"
 #include "vibedsp/vibedsp.h"
 #include "vibedsp/vibe_denormals.h"
@@ -75,12 +76,26 @@ static int chanBinsFor(double rate, int fftSize, double bwHz) {
 template <class T> struct BQ {
     std::mutex m; std::condition_variable cv; std::deque<T> q; size_t cap = 8, held = 0; long dropped = 0; bool stop = false;
     size_t (*weight)(const T&) = nullptr;
+    size_t batch = 1; int waitMs = 50;   // ★ the server's batched wake (vibe_listener_queue.h) — listeners only
     void push(T v) {
+        bool wake;
         { std::lock_guard<std::mutex> lk(m);
           const size_t w = weight ? weight(v) : 1;
           while (!q.empty() && held + w > cap) { held -= weight ? weight(q.front()) : 1; q.pop_front(); ++dropped; }
-          held += w; q.push_back(std::move(v)); }
-        cv.notify_one();
+          held += w; q.push_back(std::move(v));
+          wake = vibe::listenerWakeDue(q.size(), batch); }
+        if (wake) cv.notify_one();
+    }
+    bool popAll(std::deque<T>& out) {
+        std::unique_lock<std::mutex> lk(m);
+        for (;;) {
+            if (batch <= 1) cv.wait(lk, [&] { return stop || !q.empty(); });
+            else cv.wait_for(lk, std::chrono::milliseconds(waitMs), [&] { return stop || q.size() >= batch; });
+            if (stop && q.empty()) return false;
+            if (!q.empty()) break;
+        }
+        out.swap(q); held = 0;
+        return true;
     }
     bool pop(T& v) {
         std::unique_lock<std::mutex> lk(m);
@@ -115,7 +130,10 @@ static std::vector<int16_t> hfBand(double fs, double seconds) {
     return o;
 }
 
+static bool g_batch = true;   // --no-batch: one block per wake, as before 2026-11-30
+
 struct Figures {
+    double handoff = 0;   // ★ the front end's time posting to (and waking) the listeners, % of a core
     double usb = 0, conv = 0, front = 0, perListener = 0, listeners = 0, process = 0, hottest = 0;
     std::string hottestName;
     long usbDrops = 0, iqDrops = 0, lisDrops = 0; bool behind = false;
@@ -151,22 +169,29 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
     const double freqs[] = { 3.573e6, 7.074e6, 10.136e6, 14.074e6, 18.100e6, 21.074e6, 24.915e6, 28.074e6, 5.357e6, 1.836e6 };
     for (int i = 0; i < nListeners; ++i) {
         auto L = std::make_unique<Lis>();
-        L->q.cap = 64;
+        {   const int hop = fftSize - fftSize / vibedsp::Channelizer::OVERLAP_DIV;
+            L->q.batch = g_batch ? listenerBatchBlocks(outRate, hop) : 1;
+            L->q.cap = listenerQueueCap(outRate, hop, L->q.batch);
+            L->q.waitMs = listenerBatchWaitMs(outRate, hop, L->q.batch); }
         L->slice.resize((size_t)chanBins);
         const double f = freqs[i % 10] + 1000.0 * (i / 10);
         L->centreBin = (int)std::lround((f - fs / 4) / binHz);
         vibedsp::RxPipeline::Callbacks cb;
         cb.audio = [](void*, const float*, int, int, int) {};
+        if (g_batch) L->pipe.setDemodQueueDepth(kListenerDemodDepth);   // ★ as the server's listener pipelines
         L->pipe.start(chanRate, 1024, 10.0, 48000, cb);
         L->pipe.setTune(0.0, vibedsp::RxPipeline::Mode::SSB_USB, 2700.0);
         Lis* lp = L.get();
         L->th = std::thread([lp, &chan, chanBins, i] {
             const std::string nm = "rx-lis-" + std::to_string(i); name(nm.c_str());
             vibeFlushDenormals();
-            Blk b;
-            while (lp->q.pop(b)) {
-                const int got = chan.extract(b.bins->data(), lp->centreBin, chanBins, lp->slice.data(), lp->ectx, b.index);
-                if (got > 0) lp->pipe.feed(lp->slice.data(), got);
+            std::deque<Blk> batch;
+            while (lp->q.popAll(batch)) {
+                for (const Blk& b : batch) {
+                    const int got = chan.extract(b.bins->data(), lp->centreBin, chanBins, lp->slice.data(), lp->ectx, b.index);
+                    if (got > 0) lp->pipe.feed(lp->slice.data(), got);
+                }
+                batch.clear();
                 lp->cpu.store(tcpu(), std::memory_order_relaxed);
             }
             lp->cpu.store(tcpu());
@@ -174,7 +199,7 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
         lis.push_back(std::move(L));
     }
 
-    std::atomic<double> cUsb{0}, cConv{0}, cFront{0};
+    std::atomic<double> cUsb{0}, cConv{0}, cFront{0}, cHand{0};
     // ── rx-front ──
     std::thread front([&] {
         name("rx-front"); vibeFlushDenormals();
@@ -187,7 +212,9 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
             if (!feOnly) chan.feed(buf.data(), (int)buf.size(), [&](const cf32* bins, int nb) {
                 if (!lis.empty()) {
                     Blk b; b.bins = std::make_shared<std::vector<cf32>>(bins, bins + nb); b.index = chan.blockIndex();
+                    const double h0 = wall();
                     for (auto& L : lis) L->q.push(b);
+                    cHand.store(cHand.load(std::memory_order_relaxed) + (wall() - h0), std::memory_order_relaxed);
                 }
                 if (++wd >= decim) {
                     wd = 0;
@@ -234,7 +261,7 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
         while (fed < warm + meas) {
             if (!measuring && fed >= warm) {
                 measuring = true;
-                t0c[0] = cUsb.load(); t0c[1] = cConv.load(); t0c[2] = cFront.load(); p0 = pcpu();
+                t0c[0] = cUsb.load(); t0c[1] = cConv.load(); t0c[2] = cFront.load(); t0c[3] = cHand.load(); p0 = pcpu();
                 for (int i = 0; i < nListeners; ++i) l0[(size_t)i] = lis[(size_t)i]->cpu.load();
             }
             int idx = -1;
@@ -254,7 +281,7 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
             if (ahead > 0) std::this_thread::sleep_for(std::chrono::microseconds((long long)(ahead * 1e6)));
             else if (ahead < -0.05) F.behind = true;
         }
-        t1c[0] = cUsb.load(); t1c[1] = cConv.load(); t1c[2] = cFront.load(); p1 = pcpu();
+        t1c[0] = cUsb.load(); t1c[1] = cConv.load(); t1c[2] = cFront.load(); t1c[3] = cHand.load(); p1 = pcpu();
         for (int i = 0; i < nListeners; ++i) l1[(size_t)i] = lis[(size_t)i]->cpu.load();
     });
     usb.join();
@@ -264,6 +291,7 @@ static Figures run(double fs, int nListeners, const std::vector<int16_t>& sig, d
     for (auto& L : lis) { L->q.close(); L->th.join(); }
     F.usb = 100 * (t1c[0] - t0c[0]) / meas; F.conv = 100 * (t1c[1] - t0c[1]) / meas; F.front = 100 * (t1c[2] - t0c[2]) / meas;
     F.process = 100 * (p1 - p0) / meas;
+    F.handoff = 100 * (t1c[3] - t0c[3]) / meas;
     for (int i = 0; i < nListeners; ++i) {
         const double p = 100 * (l1[(size_t)i] - l0[(size_t)i]) / meas;
         F.listeners += p;
@@ -290,7 +318,8 @@ int main(int argc, char** argv) {
         else if (a == "--listeners" && i + 1 < argc) { ns.clear(); for (double r : list(argv[++i])) ns.push_back((int)r); }
         else if (a == "--seconds" && i + 1 < argc) seconds = std::max(1.0, std::atof(argv[++i]));
         else if (a == "--no-kernel") kernel = false;
-        else { std::printf("bench-rx888 [--rates 64.8,129.6] [--listeners 0,1,10] [--seconds 3] [--no-kernel]\n"); return 2; }
+        else if (a == "--no-batch") g_batch = false;
+        else { std::printf("bench-rx888 [--rates 64.8,129.6] [--listeners 0,1,10] [--seconds 3] [--no-kernel] [--no-batch]\n"); return 2; }
     }
     const unsigned cores = std::thread::hardware_concurrency();
     std::printf("bench-rx888: %u hardware threads, best SIMD here: %s, half-band %d taps\n", cores,
@@ -329,8 +358,9 @@ int main(int argc, char** argv) {
 
     // ── 2. the whole front end in real time ──
     std::printf("\n== real time: USB intake → converter → shared FFT → listeners (USB 2.7 kHz), %.0f s each\n", seconds);
-    std::printf("   %-9s %4s | %7s %7s %8s %9s | %8s %8s | %-9s | %s\n", "ADC rate", "lis", "rx-usb", "rx-conv", "rx-front", "per-lis",
-                "process", "hottest", "thread", "drops usb/iq/lis");
+    std::printf("   listener wake: %s\n", g_batch ? "BATCHED (~25 ms a wake — the server since 2026-11-30)" : "every block (--no-batch)");
+    std::printf("   %-9s %4s | %7s %7s %8s %8s %9s | %8s %8s | %-9s | %s\n", "ADC rate", "lis", "rx-usb", "rx-conv", "rx-front", "handoff",
+                "per-lis", "process", "hottest", "thread", "drops usb/iq/lis");
     bool allOk = true;
     for (double fs : rates) {
         std::vector<int16_t> sig = hfBand(fs, 0.125);
@@ -338,8 +368,8 @@ int main(int argc, char** argv) {
             const Figures F = run(fs, n, sig, 0.7, seconds, rx888dsp::Simd::Auto, false);
             const bool ok = F.hottest <= 70.0 && F.usbDrops == 0 && F.iqDrops == 0 && F.lisDrops == 0 && !F.behind;
             allOk &= ok || fs > 100e6;
-            std::printf("   %5.1f MS/s %4d | %6.1f%% %6.1f%% %7.1f%% %8.2f%% | %7.1f%% %7.1f%% | %-9s | %ld/%ld/%ld%s%s\n",
-                        fs / 1e6, n, F.usb, F.conv, F.front, F.perListener, F.process, F.hottest, F.hottestName.c_str(),
+            std::printf("   %5.1f MS/s %4d | %6.1f%% %6.1f%% %7.1f%% %7.2f%% %8.2f%% | %7.1f%% %7.1f%% | %-9s | %ld/%ld/%ld%s%s\n",
+                        fs / 1e6, n, F.usb, F.conv, F.front, F.handoff, F.perListener, F.process, F.hottest, F.hottestName.c_str(),
                         F.usbDrops, F.iqDrops, F.lisDrops, F.behind ? " BEHIND" : "", ok ? "" : "  ✗");
             std::fflush(stdout);
         }

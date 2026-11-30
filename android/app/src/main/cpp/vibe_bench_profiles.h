@@ -108,6 +108,7 @@ inline int dabBlocksAt(double rateHz) {
 struct ProfileCost {
     double perPct = -1;           // one more listener: all its threads together
     double perHottestPct = -1;    // one listener's hottest single thread
+    double perFixedHottestPct = 0;  // ★ 2026-11-30: what ONE listener adds to the shared path's hottest thread (its hand-off)
     double fixedPct = 0;          // the shared path, every thread together (intake + front end [+ multiplexes + cutting])
     double fixedHottestPct = 0;   // the shared path's hottest single thread
     long   dropped = 0;           // IQ buffers the shared path lost while measured — anything = it did not keep up
@@ -117,6 +118,7 @@ struct ProfileCost {
 };
 struct ProfileUsers {
     int n = 0, cpuN = 0, ramN = -1;   // ramN -1 = RAM not measured
+    int hotN = -1;                    // ★ 2026-11-30: listeners before the shared thread reaches the green line (-1 = no bound)
     std::string by = "cpu";           // "cpu" | "ram" | "capture" (the shared path itself could not keep up) | "none"
 };
 
@@ -128,6 +130,13 @@ inline ProfileUsers profileUsers(const ProfileCost& c, int cores, double availKB
     if (c.perHottestPct > kGreenPct || c.listenerDropped > 0) { u.by = "cpu"; return u; }
     const double spare = kGreenPct * cores - kGreenPct - c.fixedPct;
     u.cpuN = spare > 0 ? int(std::floor(spare / c.perPct)) : 0;
+    /* ★★★ AND THE SHARED THREAD, AFTER THE SPLIT (2026-11-30). Every listener's own work is on its own thread, but each
+     *  one still costs the shared front end its hand-off (perFixedHottestPct — batched to one wake per ~25 ms, so small).
+     *  That thread is ONE core however many the box has: the figure is never more than it carries to the green line. */
+    if (c.perFixedHottestPct > 0) {
+        u.hotN = int(std::floor((kGreenPct - c.fixedHottestPct) / c.perFixedHottestPct));
+        u.cpuN = std::min(u.cpuN, std::max(0, u.hotN));
+    }
     if (availKB > 0 && c.perKB > 0) {
         const double room = availKB - reserveKB - c.fixedKB;
         u.ramN = room > 0 ? int(std::floor(room / c.perKB)) : 0;
@@ -431,11 +440,12 @@ inline DabInputs dabInputsFromJson(const std::string& saved) {
 
 /** One profile as the page and the app read it — n, the rate measured at, which bound set it, both bounds and the costs. */
 inline std::string profileJson(const ProfileUsers& u, const ProfileCost& c, double rate, const std::string& extra = "") {
-    char b[512];
-    std::snprintf(b, sizeof b, "{\"n\":%d,\"rate\":%.0f,\"by\":\"%s\",\"cpuN\":%d,\"ramN\":%d,\"perPct\":%.2f,\"perHottestPct\":%.2f,"
-                  "\"fixedPct\":%.1f,\"fixedHottestPct\":%.1f,\"perKB\":%.0f,\"fixedKB\":%.0f,\"dropped\":%ld,\"listenerDropped\":%ld",
-                  u.n, rate, u.by.c_str(), u.cpuN, u.ramN, c.perPct, c.perHottestPct, c.fixedPct, c.fixedHottestPct, c.perKB,
-                  c.fixedKB, c.dropped, c.listenerDropped);
+    char b[600];
+    std::snprintf(b, sizeof b, "{\"n\":%d,\"rate\":%.0f,\"by\":\"%s\",\"cpuN\":%d,\"ramN\":%d,\"hotN\":%d,\"perPct\":%.2f,\"perHottestPct\":%.2f,"
+                  "\"perFixedHottestPct\":%.3f,\"fixedPct\":%.1f,\"fixedHottestPct\":%.1f,\"perKB\":%.0f,\"fixedKB\":%.0f,\"dropped\":%ld,"
+                  "\"listenerDropped\":%ld",
+                  u.n, rate, u.by.c_str(), u.cpuN, u.ramN, u.hotN, c.perPct, c.perHottestPct, c.perFixedHottestPct, c.fixedPct,
+                  c.fixedHottestPct, c.perKB, c.fixedKB, c.dropped, c.listenerDropped);
     return std::string(b) + extra + "}";
 }
 

@@ -11245,6 +11245,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::deque<std::shared_ptr<const Block>> q;
         std::atomic<bool>                             run{true};
         std::atomic<uint64_t>                         dropped{0};
+        /** ★★★ THE BATCHED WAKE (vibe_listener_queue.h, 2026-11-30): blocks to gather before this thread is woken, and how
+         *  long it waits for them before taking a partial batch. Written by the DSP thread (handBlockToListeners) from the
+         *  capture's geometry; read here. */
+        std::atomic<int>                              batch{1};
+        std::atomic<int>                              batchWaitMs{50};
         /** ★ This listener's own extract scratch — see Channelizer::ExtractCtx. Sharing one made
          *  every listener's channel land somewhere other than it asked for. */
         vibedsp::Channelizer::ExtractCtx ectx, vectx;
@@ -11979,51 +11984,63 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     void clientThread(std::shared_ptr<ClientDsp> c) {
         vibeAudioThread("vibe-listener");
         long long lastIndex = -1;          // ★ the channelizer numbers its blocks — see below
+        /* ★★★ ONE WAKE PER BATCH (vibe_listener_queue.h, 2026-11-30). The DSP thread wakes this thread only when ~25 ms of
+         *  blocks are waiting; it takes them ALL, then works through them one at a time with exactly the per-block code it
+         *  always ran — same blocks, same order. A partial batch is taken when the wait's deadline passes (a capture that
+         *  stopped mid-batch). `batchQ` is this thread's own; the shared queue is held only for the swap. */
+        std::deque<std::shared_ptr<const ClientDsp::Block>> batchQ;
         for (;;) {
-            std::shared_ptr<const ClientDsp::Block> blk;
             {
                 std::unique_lock<std::mutex> lk(c->qm);
-                c->qcv.wait(lk, [&]{ return !c->q.empty() || !c->run.load(); });
+                const size_t want = (size_t)std::max(1, c->batch.load(std::memory_order_relaxed));
+                const auto due = [&]{ return c->q.size() >= want || !c->run.load(); };
+                if (want <= 1) c->qcv.wait(lk, [&]{ return !c->q.empty() || !c->run.load(); });
+                else if (!c->qcv.wait_for(lk, std::chrono::milliseconds(c->batchWaitMs.load(std::memory_order_relaxed)), due)
+                         && c->q.empty()) continue;   // ★ the deadline passed with nothing waiting: wait again
                 if (!c->run.load()) return;
-                blk = std::move(c->q.front());
-                c->q.pop_front();
+                batchQ.swap(c->q);
             }
-            // ★ Time the work this listener costs. Measured around feedOneClient only: that IS
-            //   this listener's private pipeline (channelise, demodulate, decode, encode), and
-            //   nothing shared is inside it.
-            // ★★★ CPU TIME, NOT WALL TIME. steady_clock measured ELAPSED time, which includes
-            //     every moment this thread sat descheduled — so under load the figure inflated
-            //     with the machine's own contention rather than with this listener's work. A
-            //     stress test made that plain: an Airspy doing exactly one WFM stream read 17%
-            //     idle and 106% while the other radios were hammered, having done no more work at
-            //     all (2026-08-08). A capacity number that rises when OTHER people arrive is worse
-            //     than none, because it is the number an owner sizes their server with.
-            /* ★★★ WAS THERE A HOLE BEFORE THIS BLOCK? Two ways: the radio side lost samples
-             *  (blk->gap, set by the DSP thread from IqBuf), or THIS listener fell behind and its
-             *  own hand-off dropped blocks — which shows as a jump in the channelizer's numbering.
-             *  Either way this listener's RDS decoder must re-find its grid rather than count its
-             *  own confusion as link errors (RxPipeline::noteInputGap). */
-            const bool hole = blk->gap || (lastIndex >= 0 && blk->index != lastIndex + 1);
-            const long long missing = lastIndex >= 0 && blk->index > lastIndex + 1 ? blk->index - lastIndex - 1 : 0;
-            lastIndex = blk->index;
-            timespec c0{}, c1{};
-            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c0);
-            if (blk->gainGuard) { std::lock_guard<std::mutex> gl(c->mtx); if (c->rx) c->rx->noteGainStep(0.1); }
-            /* ★★ b98 A LISTENER'S PICTURE DECODER gets the hole back as silence of its length (DecoderHost::bridgeHole): the
-             *  radio side's (blk->gapN) plus the blocks this listener's own queue dropped, `missing` hops each — before the
-             *  block that follows it, so the silence lands where the samples were. */
-            if (hole && sampleRate > 0) {
-                // ★ a block's hop from its own size (handBlockToListeners' rule) — chan_ belongs to the DSP thread
-                const size_t nb = blk->bins.size(), hop = nb - nb / vibedsp::Channelizer::OVERLAP_DIV;
-                const double holeSec = ((double)blk->gapN + (double)missing * (double)hop) / sampleRate;
-                if (holeSec > 0) decoders_.bridgeSession(c->session, holeSec);
-            }
-            feedOneClient(c, blk->bins.data(), blk->index, hole, int(std::min<long long>(missing, 1 << 20)));
-            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c1);
-            c->dspNanos.fetch_add(
-                (unsigned long long)((c1.tv_sec - c0.tv_sec) * 1000000000LL
-                                     + (c1.tv_nsec - c0.tv_nsec)),
-                std::memory_order_relaxed);
+            while (!batchQ.empty()) {
+                if (!c->run.load(std::memory_order_relaxed)) return;
+                std::shared_ptr<const ClientDsp::Block> blk = std::move(batchQ.front());
+                batchQ.pop_front();
+                // ★ Time the work this listener costs. Measured around feedOneClient only: that IS
+                //   this listener's private pipeline (channelise, demodulate, decode, encode), and
+                //   nothing shared is inside it.
+                // ★★★ CPU TIME, NOT WALL TIME. steady_clock measured ELAPSED time, which includes
+                //     every moment this thread sat descheduled — so under load the figure inflated
+                //     with the machine's own contention rather than with this listener's work. A
+                //     stress test made that plain: an Airspy doing exactly one WFM stream read 17%
+                //     idle and 106% while the other radios were hammered, having done no more work at
+                //     all (2026-08-08). A capacity number that rises when OTHER people arrive is worse
+                //     than none, because it is the number an owner sizes their server with.
+                /* ★★★ WAS THERE A HOLE BEFORE THIS BLOCK? Two ways: the radio side lost samples
+                 *  (blk->gap, set by the DSP thread from IqBuf), or THIS listener fell behind and its
+                 *  own hand-off dropped blocks — which shows as a jump in the channelizer's numbering.
+                 *  Either way this listener's RDS decoder must re-find its grid rather than count its
+                 *  own confusion as link errors (RxPipeline::noteInputGap). */
+                const bool hole = blk->gap || (lastIndex >= 0 && blk->index != lastIndex + 1);
+                const long long missing = lastIndex >= 0 && blk->index > lastIndex + 1 ? blk->index - lastIndex - 1 : 0;
+                lastIndex = blk->index;
+                timespec c0{}, c1{};
+                clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c0);
+                if (blk->gainGuard) { std::lock_guard<std::mutex> gl(c->mtx); if (c->rx) c->rx->noteGainStep(0.1); }
+                /* ★★ b98 A LISTENER'S PICTURE DECODER gets the hole back as silence of its length (DecoderHost::bridgeHole): the
+                 *  radio side's (blk->gapN) plus the blocks this listener's own queue dropped, `missing` hops each — before the
+                 *  block that follows it, so the silence lands where the samples were. */
+                if (hole && sampleRate > 0) {
+                    // ★ a block's hop from its own size (handBlockToListeners' rule) — chan_ belongs to the DSP thread
+                    const size_t nb = blk->bins.size(), hop = nb - nb / vibedsp::Channelizer::OVERLAP_DIV;
+                    const double holeSec = ((double)blk->gapN + (double)missing * (double)hop) / sampleRate;
+                    if (holeSec > 0) decoders_.bridgeSession(c->session, holeSec);
+                }
+                feedOneClient(c, blk->bins.data(), blk->index, hole, int(std::min<long long>(missing, 1 << 20)));
+                clock_gettime(CLOCK_THREAD_CPUTIME_ID, &c1);
+                c->dspNanos.fetch_add(
+                    (unsigned long long)((c1.tv_sec - c0.tv_sec) * 1000000000LL
+                                         + (c1.tv_nsec - c0.tv_nsec)),
+                    std::memory_order_relaxed);
+            }   // ★ the batch
         }
     }
 
@@ -12177,6 +12194,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             c->slice.assign((size_t)want, cf32{0.0f, 0.0f});
             c->rx.reset(new vibedsp::RxPipeline());
             c->rx->setRdsExtWantedFlag(&rdsxOn);   // the scope runs only while Advanced RDS is open somewhere
+            // ★★ fed a batch at a time (vibe_listener_queue.h): its demod worker trades half a queue per wake, not a block
+            c->rx->setDemodQueueDepth(vibe::kListenerDemodDepth);
             vibedsp::RxPipeline::Callbacks cb{};
             cb.ctx = c;
             cb.audio = &Impl::clientAudioCb;
@@ -12327,6 +12346,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //     picture at −54 dBc (vibedsp ExtractCtx::causal, test_view_channel). The audio cut (ectx) is unchanged.
             c->vectx.causal = true;
             c->viewRx.reset(new vibedsp::RxPipeline());
+            c->viewRx->setDemodQueueDepth(vibe::kListenerDemodDepth);   // ★ batched like the audio channel's
             vibedsp::RxPipeline::Callbacks vcb{};
             vcb.ctx = c;
             vcb.zoomSpectrum = &Impl::clientZoomCb;
@@ -38290,19 +38310,36 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  vibe_listener_queue.h. Four blocks was 41 ms on an RTL and 12 ms on an RSP at 8 MS/s, where
          *  the FFT cap makes each block three times shorter; the Pi 500's RSP1B dropped 10 of them and
          *  its listener's audio stepped 3-6 ms each time. */
-        const size_t cap = vibe::listenerQueueBlocks(
-            sampleRate, nbins - nbins / vibedsp::Channelizer::OVERLAP_DIV);
+        /* ★★★ AND THE WAKE IS BATCHED (2026-11-30 — vibe_listener_queue.h): the block is posted to every listener now, but a
+         *  listener's thread is woken only when ~25 ms of blocks are waiting. The per-listener wake was the one cost of a
+         *  listener left on THIS thread — 1318 a second each at 32.4 MS/s, 15.6 → 30 % of a core from 0 to 50 listeners.
+         *  The ~40 ms of slack sits on top of the batch (listenerQueueCap). */
+        const int hop = nbins - nbins / vibedsp::Channelizer::OVERLAP_DIV;
+        const size_t batch = listenerBatchOn() ? vibe::listenerBatchBlocks(sampleRate, hop) : 1;
+        const size_t cap = vibe::listenerQueueCap(sampleRate, hop, batch);
+        const int waitMs = vibe::listenerBatchWaitMs(sampleRate, hop, batch);
         for (auto& c : cs) {
-            std::lock_guard<std::mutex> lk(c->qm);
-            // ★★ A LISTENER THAT CANNOT KEEP UP DROPS ITS OWN BLOCKS — enough slack to ride out a
-            //    scheduling hiccup, short enough that a genuinely stuck listener does not
-            //    accumulate latency it can never pay back. Its audio glitches; the radio and
-            //    everyone else carry on.
-            if (c->q.size() >= cap) { c->q.pop_front(); c->dropped.fetch_add(1);
-                                      g_chanDrops.fetch_add(1, std::memory_order_relaxed); }
-            c->q.push_back(blk);
-            c->qcv.notify_one();
+            bool wake;
+            {
+                std::lock_guard<std::mutex> lk(c->qm);
+                c->batch.store((int)batch, std::memory_order_relaxed);
+                c->batchWaitMs.store(waitMs, std::memory_order_relaxed);
+                // ★★ A LISTENER THAT CANNOT KEEP UP DROPS ITS OWN BLOCKS — enough slack to ride out a
+                //    scheduling hiccup, short enough that a genuinely stuck listener does not
+                //    accumulate latency it can never pay back. Its audio glitches; the radio and
+                //    everyone else carry on.
+                if (c->q.size() >= cap) { c->q.pop_front(); c->dropped.fetch_add(1);
+                                          g_chanDrops.fetch_add(1, std::memory_order_relaxed); }
+                c->q.push_back(blk);
+                wake = vibe::listenerWakeDue(c->q.size(), batch);
+            }
+            if (wake) c->qcv.notify_one();   // ★ outside the lock: the woken thread does not block straight back on qm
         }
+    }
+    /** ★ VIBE_LISTENER_BATCH=0 = one block per wake, as before 2026-11-30 (an A/B switch; never needed). Read once. */
+    static bool listenerBatchOn() {
+        static const bool on = [] { const char* e = std::getenv("VIBE_LISTENER_BATCH"); return !(e && e[0] == '0'); }();
+        return on;
     }
 
     /* ★★★ OUR OWN GAIN STEP, MADE INAUDIBLE (2026-10-19) — Stuart: "RF gain movement always caused a pop

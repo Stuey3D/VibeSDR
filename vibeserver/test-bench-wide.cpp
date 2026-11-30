@@ -106,6 +106,20 @@ int main() {
         ProfileCost one = c; one.fixedPct = 0;
         ok(benchprof::profileUsers(one, 1, -1).n == 0, "one core: it is the network's and the audio clock's — none");
         ok(benchprof::profileUsers(c, 16, -1).n == (int)std::floor((70.0 * 16 - 70 - 20) / 5), "16 cores: never capped at 20");
+        /* ★★★ 2026-11-30 THE SHARED THREAD AFTER THE SPLIT: each listener's hand-off lands on the one front-end thread, so
+         *  that thread's growth bounds the figure however many cores there are (the RX888's 32.4 MS/s case: 19.3 % fixed). */
+        ProfileCost sh = c; sh.fixedHottestPct = 19.3; sh.perPct = 1.0; sh.perFixedHottestPct = 0.29;   // one block a wake (measured, M5)
+        const auto su = benchprof::profileUsers(sh, 16, -1);
+        ok(su.hotN == 174 && su.n == 174 && su.by == "cpu",
+           "front end 19.3 % + 0.29 % a listener (one wake a block): (70 − 19.3) / 0.29 = 174 — the shared thread binds before 16 cores");
+        ProfileCost sb = sh; sb.perFixedHottestPct = 0.014;   // batched (measured, M5)
+        const auto sbu = benchprof::profileUsers(sb, 16, -1);
+        ok(sbu.hotN == 3621 && sbu.n == sbu.cpuN && sbu.n == (int)std::floor((70.0 * 16 - 70 - 20) / 1.0),
+           "batched (0.014 % a listener): the shared thread no longer binds — the cores do");
+        ok(benchprof::profileUsers(c, 4, -1).hotN == -1, "no hand-off measured: no shared-thread bound (as before)");
+        ok(benchprof::profileJson(su, sh, 32.4e6).find("\"hotN\":174") != std::string::npos
+           && benchprof::profileJson(su, sh, 32.4e6).find("\"perFixedHottestPct\":0.290") != std::string::npos,
+           "the JSON carries hotN and perFixedHottestPct");
     }
     // ── DAB's cost ──
     {

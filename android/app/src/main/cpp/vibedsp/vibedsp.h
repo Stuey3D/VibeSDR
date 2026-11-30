@@ -3349,6 +3349,13 @@ public:
      *  ★ Any tune/rebuild request drains the worker first — see the top of feed().
      *  ★ Also seeded by VIBE_DEMOD_THREAD=1 (or VIBE_DSP_THREADS=1 for every split) at start(). */
     void setDemodThread(bool on) { demodThreadWant_ = on; }
+    /** ★★ HOW MANY CHANNEL BLOCKS THE DEMOD WORKER MAY HAVE QUEUED (2026-11-30, a listener's batched wake —
+     *  vibe_listener_queue.h). 4 by default, as always. A listener's pipeline is fed a whole batch (~25 ms of blocks) at
+     *  once, and with 4 slots its thread and its vibe-demod worker woke each other for every block — the wake cost the
+     *  batching took off the shared thread, paid again on the listener's own two. Deeper than 4, a full queue lets the
+     *  feeder resume only once it has drained to half, so they trade half a queue per wake. Same blocks, same order, same
+     *  output; only the hand-off's signalling changes. 1…kDemodQ; set before start(). */
+    void setDemodQueueDepth(int d) { demodDepth_ = d < 1 ? 1 : (d > kDemodQ ? kDemodQ : d); }
     /** ★★★ A BACKGROUND PIPELINE (beta92, 2026-11-23) — an owner's background-decoding VFO, which nobody here is
      *  listening to. Its worker threads are named vibe-bgdemod / vibe-bgspec instead of vibe-demod / vibe-spec, and a
      *  host's workerInit() ranks them by that name: the background rung, not the audio one. Before this every
@@ -3723,7 +3730,10 @@ private:
     void stopSpecThread_();
     void deliverSpecFrames_();               // DSP thread: every finished frame, oldest first
     // ── the optional demod worker — see setDemodThread ──
-    static constexpr int kDemodQ = 4;        // channel blocks in flight
+    static constexpr int kDemodQ = 32;       // ★ ring slots — the most a deep queue may hold (setDemodQueueDepth)
+    int  demodDepth_ = 4;                    // channel blocks in flight (4 = every pipeline's own, as always)
+    int  demodIdleWaiters_ = 0;              // ★ threads waiting on demodIdleCv_ (under demodM_) — nobody waits, nobody is woken
+    int  demodResume_() const { return demodDepth_ > 4 ? demodDepth_ / 2 : demodDepth_ - 1; }
     bool demodThreadWant_ = false, demodOn_ = false;
     bool background_ = false;                // ★ setBackground: the workers' names (and so their rung)
     std::thread demodThread_;
