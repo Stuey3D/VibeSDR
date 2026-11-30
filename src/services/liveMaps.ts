@@ -20,7 +20,7 @@ export type LiveMode = '' | 'adsb' | 'datalink' | 'hfdl' | 'ndb' | 'vormap' | 'a
 /** ★ One id space for both maps. The aviation map's 'stations' (HFDL ground stations) is 'hfdlst' here and the
  *  shipping map's 'stations' (NAVTEX) is 'navst' — the two old maps each had a 'stations'. */
 export type AirSeaLayerId = 'adsb' | 'acars' | 'vdl2' | 'hfdl' | 'adsc' | 'hfdlst' | 'ndb' | 'vor' | 'airports'
-  | 'sondes' | 'ships' | 'dsc' | 'navst' | 'warnings' | 'weather' | 'areas';
+  | 'sondes' | 'ships' | 'dsc' | 'dscst' | 'navst' | 'warnings' | 'weather' | 'areas';
 export type AmateurLayerId = 'spots' | 'aprs' | 'mesh' | 'beacons';
 export type LiveLayerId = AirSeaLayerId | AmateurLayerId;
 export type LiveGroupId = 'aviation' | 'aloft' | 'maritime' | 'amateur';
@@ -40,6 +40,8 @@ export const LIVE_LAYERS: LiveLayerDef[] = [
   { id: 'sondes', group: 'aloft', label: 'SONDES', words: 'Show the radiosondes heard' },
   { id: 'ships', group: 'maritime', label: 'SHIPS', words: 'Show the ships (AIS)' },
   { id: 'dsc', group: 'maritime', label: 'DSC', words: 'Show the DSC calls that sent a position' },
+  // ★★ V12 11-30 the coast stations heard in DSC calls — HFDL STATIONS' twin (dscCoast.ts)
+  { id: 'dscst', group: 'maritime', label: 'DSC COAST STATIONS', words: 'Show the DSC coast stations heard (as sender or addressee of a call)' },
   { id: 'navst', group: 'maritime', label: 'NAVTEX', words: 'Show the NAVTEX stations received' },
   { id: 'warnings', group: 'maritime', label: 'WARNINGS', words: 'Show the NAVTEX navigational warnings' },
   { id: 'weather', group: 'maritime', label: 'WEATHER', words: 'Show the NAVTEX weather: wind arrows per sea area' },
@@ -51,12 +53,12 @@ export const LIVE_LAYERS: LiveLayerDef[] = [
 ];
 const DEF = new Map(LIVE_LAYERS.map((l) => [l.id, l]));
 export const MAP_LAYERS: Record<LiveMapId, LiveLayerId[]> = {
-  airsea: ['adsb', 'vdl2', 'acars', 'hfdl', 'adsc', 'hfdlst', 'ndb', 'vor', 'airports', 'sondes', 'ships', 'dsc', 'navst', 'warnings', 'weather', 'areas'],
+  airsea: ['adsb', 'vdl2', 'acars', 'hfdl', 'adsc', 'hfdlst', 'ndb', 'vor', 'airports', 'sondes', 'ships', 'dsc', 'dscst', 'navst', 'warnings', 'weather', 'areas'],
   amateur: ['spots', 'aprs', 'mesh', 'beacons'],
 };
 /** ★ The aviation and shipping maps' own ids → ours (their composers are reused unchanged). */
 export const AV_ID: Record<AvLayerId, AirSeaLayerId> = { adsb: 'adsb', acars: 'acars', vdl2: 'vdl2', hfdl: 'hfdl', adsc: 'adsc', stations: 'hfdlst', airports: 'airports' };
-export const SHIP_ID: Record<ShipLayerId, AirSeaLayerId> = { ships: 'ships', dsc: 'dsc', stations: 'navst', warnings: 'warnings', weather: 'weather', areas: 'areas' };
+export const SHIP_ID: Record<ShipLayerId, AirSeaLayerId> = { ships: 'ships', dsc: 'dsc', coast: 'dscst', stations: 'navst', warnings: 'warnings', weather: 'weather', areas: 'areas' };
 export function avLayerOf(id: LiveLayerId): AvLayerId | null {
   for (const [k, v] of Object.entries(AV_ID)) if (v === id) return k as AvLayerId;
   return null;
@@ -91,7 +93,7 @@ const LIVE: Record<Exclude<LiveMode, ''>, LiveOf> = {
   ndb:      { map: 'airsea', layers: ['ndb'], tab: 'navaids', sort: 'nearest', screen: true, name: 'NDB', detail: 'NDB' },
   vormap:   { map: 'airsea', layers: ['vor'], tab: 'navaids', sort: 'nearest', screen: true, name: 'VOR MAP', detail: 'VOR / ILS' },
   ais:      { map: 'airsea', layers: ['ships'], tab: 'ships', sort: 'nearest', screen: true, name: 'AIS', detail: 'AIS 161.975 + 162.025 MHz' },
-  dsc:      { map: 'airsea', layers: ['dsc'], tab: 'ships', sort: 'nearest', screen: false, name: 'DSC', detail: 'DSC' },
+  dsc:      { map: 'airsea', layers: ['dsc', 'dscst'], tab: 'ships', sort: 'nearest', screen: false, name: 'DSC', detail: 'DSC' },
   navtex:   { map: 'airsea', layers: ['navst', 'warnings', 'weather'], tab: 'navtex', sort: 'nearest', screen: false, name: 'NAVTEX', detail: 'NAVTEX' },
   sondes:   { map: 'airsea', layers: ['sondes'], tab: 'sondes', sort: 'nearest', screen: true, name: 'SONDES', detail: 'RADIOSONDES' },
   spots:    { map: 'amateur', layers: ['spots'], tab: 'spots', sort: 'latest', screen: false, name: 'SPOTS', detail: 'SPOTS' },
@@ -303,6 +305,6 @@ export function fadeOf(ageSec: number, live: boolean, fresh = 600, full = 6 * 36
 /** ★★★ beta96 SHOW (Stuart 11-26): each layer chip's colour dot — the web's and the app's, the community map's colours. */
 export const LIVE_CHIP_COLOUR: Partial<Record<LiveLayerId, string>> = {
   adsb: '#ffd34d', vdl2: '#7ee787', acars: '#79c0ff', hfdl: '#ffa657', adsc: '#d2a8ff', hfdlst: '#ffa657', airports: '#9fb0c2',
-  ships: '#4fc3f7', dsc: '#ff6b6b', navst: '#f0c674', warnings: '#ff8a65', weather: '#81c784', areas: '#e0a040',
+  ships: '#4fc3f7', dsc: '#ff6b6b', dscst: '#4fd1c5', navst: '#f0c674', warnings: '#ff8a65', weather: '#81c784', areas: '#e0a040',
   vor: '#c792ea', ndb: '#ffb000', sondes: '#80deea',
 };

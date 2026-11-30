@@ -59,6 +59,7 @@ import { navWarnSanitise, navWarnVisible, navWarnItems, navWarnStatus, navWarnSu
 import { NAV_HAZARD_COLOURS, NAV_HAZARDS, NAV_MARK_ROWS, navGlyphSvg, navMarkRowSvg } from '../../../src/services/navtexIcons';
 // ★★ V12 2026-11-02 THE SHIPPING MAP — the rules both clients share (docs/v12/SHIPPING-MAP.md)
 import { shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent, shipOn, storeSanitise, shipShips, shipItems, shipRows, shipStatus, dscPinsFromCalls, dscPinsFromGallery, dscPinsMerge, dscInRange, dscPinItems, dscPinRows, dscStatus, shipLegendHtml, windLegendRows, DSC_SHIP_EMPTY, type ShipLayers, type ShipLayerId, type ShipFocus, type ShipHave, type StoredShips, type DscPin as DscPin2 } from '../../../src/services/shippingMap';
+import { coastSanitise, coastItems, coastRows, coastShipRows, coastStatus, coastShipIndex, COAST_EMPTY, type CoastReport } from '../../../src/services/dscCoast';   // ★★ V12 11-30 DSC COAST STATIONS
 import { seaCompose, seaAreasFor, seaAreasInView, seaPlaceMet, seaLegendHtml, seaAttribution } from '../../../src/services/seaAreas';   // ★ V12 the SEA AREAS
 import { loadSeaAreaData, seaAreaDataReady } from './lazy/seaAreasData';   // ★★ b100 page diet: their table on first use
 import type { TrackView } from './mapChrome';
@@ -10781,8 +10782,8 @@ let shipLayers: ShipLayers = shipLayersOf(lsGet(SHIP_LAYERS_KEY), lsGet(NAV_LAYE
 let navLast: { st: NavReport | null; w: NavWarnReport | null; m: NavMetReport | null; ships: StoredShips | null; dscG: DscPin2[] } = { st: null, w: null, m: null, ships: null, dscG: [] };
 /** ★★★ beta96 the shipping layers' sources as the AIR & SEA map draws them — navLast and the live AIS report, or the same
  *  through the map's scope (airSeaScope.ts: OTHER RADIOS ON THIS SERVER, THIS SESSION). `dscOk` = this box's own calls. */
-type ShipSrc = { st: NavReport | null; w: NavWarnReport | null; m: NavMetReport | null; ships: StoredShips | null; dscG: DscPin2[]; ais: AisReport | null; dscOk?: (p: DscPin2) => boolean };
-function shipSrcRaw(): ShipSrc { return { ...navLast, ais: aisOn ? aisReport : null }; }
+type ShipSrc = { st: NavReport | null; w: NavWarnReport | null; m: NavMetReport | null; ships: StoredShips | null; dscG: DscPin2[]; ais: AisReport | null; dscOk?: (p: DscPin2) => boolean; coast?: CoastReport | null };
+function shipSrcRaw(): ShipSrc { return { ...navLast, ais: aisOn ? aisReport : null, coast: coastLast }; }
 /** ★ beta96 the server's clock minus ours when the shipping answers arrived (s) — THIS SESSION moves their times onto ours. */
 let navSkew = 0;
 async function navFetch(range: string): Promise<NavReport | null> {
@@ -10809,7 +10810,16 @@ async function navFetchAll(range: string) {
   const st = await navFetch(range);
   const ships = await shipStoreFetch(range);
   const dscG = await dscGalFetch();
-  return { st, w, m, ships, dscG };
+  const coast = await coastFetch(range);
+  return { st, w, m, ships, dscG, coast };
+}
+/** ★★ V12 11-30 the DSC COAST STATIONS heard (vibe_dsc_coast.h), in the map's window. Null from a server without it (404). */
+let coastLast: CoastReport | null = null;
+async function coastFetch(range: string): Promise<CoastReport | null> {
+  try {
+    const r = await fetch(galUrl(`/vibeserver/gallery/dsc-coast.json?since=${navSince(range)}`), { cache: 'no-store' });
+    return r.ok ? coastSanitise(await r.json()) : null;
+  } catch { return null; }
 }
 /** ★ The ship store (vibe_ais_store.h) — every radio's AIS, kept in the gallery. Null from a server without one (404). */
 async function shipStoreFetch(range: string): Promise<StoredShips | null> {
@@ -10880,7 +10890,7 @@ function shipDscPins(now: number, src: ShipSrc = shipSrcRaw()): DscPin2[] {
 function shipHave(now: number, src: ShipSrc = shipSrcRaw()): ShipHave {
   const w = src.w;
   return {
-    ships: shipShips(src.ais as any, src.ships).length, dsc: shipDscPins(now, src).length,
+    ships: shipShips(src.ais as any, src.ships).length, dsc: shipDscPins(now, src).length, coast: src.coast && !src.coast.off ? src.coast.stations.length : 0,
     stations: src.st?.stations.length ?? 0, warnings: w ? w.list.length + w.pending : 0, weather: src.m?.areas.length ?? 0, aisMode: aisOn,
     areas: seaAreasFor(myPos() ?? navLast.st?.rx ?? null, navLast.m).length,
   };
@@ -10926,10 +10936,10 @@ function shipCompose(focus: ShipFocus, liveView: boolean, over?: { present: Ship
       const extra = liveView ? all.filter((v) => !live || !live.vessels.some((x: any) => x.mmsi === v.mmsi)) : all;
       items.push(...fgTag('ships', shipItems(extra, rx)));
       if (liveView) {
-        if (extra.length) { out.push(sec('SHIPS — FROM THE SHIP STORE')); out.push(...shipRows(extra, rx).map(trkRowHtml)); }
+        if (extra.length) { out.push(sec('SHIPS — FROM THE SHIP STORE')); out.push(...shipRows(extra, rx, coastShipIndex(src.coast ?? null)).map(trkRowHtml)); }
       } else {
         out.push(sec('SHIPS'));
-        out.push(all.length ? shipRows(all, rx).map(trkRowHtml).join('') : `<div class="trkEmpty">No ship in this time — ships come from AIS (a listener in AIS mode, or a background AIS profile).</div>`);
+        out.push(all.length ? shipRows(all, rx, coastShipIndex(src.coast ?? null)).map(trkRowHtml).join('') : `<div class="trkEmpty">No ship in this time — ships come from AIS (a listener in AIS mode, or a background AIS profile).</div>`);
         const s = shipStatus(all, src.ships, live); if (s) status.push(s);
       }
     } else if (id === 'dsc') {
@@ -10938,6 +10948,18 @@ function shipCompose(focus: ShipFocus, liveView: boolean, over?: { present: Ship
       out.push(sec('DSC'));
       out.push(pins.length ? dscPinRows(pins, rx, now).map(trkRowHtml).join('') : `<div class="trkEmpty">${escapeHtml(DSC_SHIP_EMPTY)}</div>`);
       const s = dscStatus(pins); if (s) status.push(s);
+    } else if (id === 'coast') {
+      // ★★ V12 11-30 the DSC COAST STATIONS heard (dscCoast.ts): placed ones on the map; every one listed (unplaced ones
+      //    "not placed"); the ships in their calls listed WITHOUT a position, "called <coast station>"
+      const c = src.coast ?? null, nowC = c?.now || now;
+      items.push(...fgTag('dscst', coastItems(c, rx, nowC, 'web')));
+      out.push(sec('DSC COAST STATIONS'));
+      const cr = coastRows(c, rx, nowC);
+      out.push(cr.length ? cr.map(trkRowHtml).join('') : `<div class="trkEmpty">${escapeHtml(COAST_EMPTY)}</div>`);
+      const sr = coastShipRows(c, nowC);
+      if (sr.length) { out.push(sec('SHIPS IN COAST-STATION CALLS — NO POSITION SENT')); out.push(sr.map(trkRowHtml).join('')); }
+      if (c && c.ships.length < c.shipsAll) out.push(listMoreHtml(c.ships.length, c.shipsAll, 'ships', false));
+      const s = coastStatus(c); if (s) status.push(s);
     } else if (id === 'stations' && r) {
       items.push(...fgTag('navst', navItems(r, 'web')));
       out.push(sec('NAVTEX STATIONS'));
@@ -11037,6 +11059,7 @@ async function navPoll(now = false) {
   if (seq !== navPollSeq || !asView?.open) return;
   { const sn = got.ships?.now || got.st?.now || got.w?.now || got.m?.now; if (sn) navSkew = sn - Date.now() / 1000; }   // ★ beta96
   navLast = { st: got.st ?? navLast.st, w: got.w ?? navLast.w, m: got.m ?? navLast.m, ships: got.ships ?? navLast.ships, dscG: got.dscG.length ? got.dscG : navLast.dscG };
+  coastLast = got.coast ?? coastLast;
   navDraw();
   navTimer = setTimeout(() => { void navPoll(); }, navLast.w && navLast.w.pending > 0 ? 2000 : 30_000);
 }
@@ -11635,7 +11658,7 @@ function asScoped(nowC: number) {
   const mineHidden = !!mapMine && hid.has(mapMine);
   const S = airSeaScope({ shared, sharedSkew: avSkew, ships: shipsK, nav: navLast.st, warn: navLast.w, met: navLast.m, dscG: navLast.dscG, navSkew,
     adsb: mineHidden ? null : adsbReport, ais: mineHidden ? null : aisReport, av: mineHidden ? null : avReport, sd: sdReport, vm: vmReport, sdStored, vmStored }, sc, nowC, asFirst);
-  const ship: ShipSrc = { st: S.nav, w: S.warn, m: S.met, ships: S.ships, dscG: S.dscG, ais: aisOn ? S.ais : null,
+  const ship: ShipSrc = { st: S.nav, w: S.warn, m: S.met, ships: S.ships, dscG: S.dscG, ais: aisOn ? S.ais : null, coast: coastLast,
     dscOk: (p) => airSeaLiveOk(`dsc:${p.key}`, p.t - navSkew, sc, nowC, asFirst) };
   return { S, ship, sc, offered, sessOk };
 }
@@ -11786,14 +11809,14 @@ function asRender() {
   const sh = shipHave(nowS, shipSrc);
   const have: Partial<Record<LiveLayerId, number>> = {
     adsb: avh.adsb, acars: avh.acars, vdl2: avh.vdl2, hfdl: avh.hfdl, adsc: avh.adsc, hfdlst: avh.stations,
-    ships: sh.ships, dsc: sh.dsc, navst: sh.stations, warnings: sh.warnings, weather: sh.weather, areas: sh.areas ?? 0,
+    ships: sh.ships, dsc: sh.dsc, dscst: sh.coast ?? 0, navst: sh.stations, warnings: sh.warnings, weather: sh.weather, areas: sh.areas ?? 0,
     // ★ beta96 stage 8: the VOR map and SONDES while they run (their reports are the mode's own); ★★★ maps2 else what the
     //   gallery remembers of them (storedLayers.ts), faded by age
     vor: vmOn ? (vmR ? (sc.t0 ? vmR.beacons.length : vmR.heard) : 0) : vmSt.length, sondes: sdOn ? (sdR ? sdR.sondes.length : 0) : sdSt.length,
     ndb: ndbOn ? Math.max(1, ndbView?.count() ?? 0) : 0,   // ★ stage 8 NDB while it runs (the mode's own report)
   };
   const aviationAny = planesAll.length > 0 || avh.stations > 0 || live.layers.some((l) => AV_ID_SET.has(l) || l === 'vor' || l === 'ndb') || (!vmOn && vmSt.length > 0);
-  const first: LiveLayerId[] = asBox === 'navtex' ? ['navst', 'warnings', 'weather'] : asBox === 'dsc' ? ['dsc'] : asBox === 'hfdl' ? ['hfdl', 'hfdlst'] : [];
+  const first: LiveLayerId[] = asBox === 'navtex' ? ['navst', 'warnings', 'weather'] : asBox === 'dsc' ? ['dsc', 'dscst'] : asBox === 'hfdl' ? ['hfdl', 'hfdlst'] : [];
   const present = livePresent('airsea', have, live, aviationAny || asBox === 'hfdl' ? ['airports'] : [], first);
   // ★ SEA AREAS is offered everywhere (Stuart 11-26), but with nothing maritime here it starts OFF — chart lines over an
   //   aviation-only view are clutter until somebody asks for them
@@ -11874,7 +11897,7 @@ function asRender() {
     ...(snrs.get(p.icao || '') ?? snrs.get(p.reg || '') ?? snrs.get(p.flight || '') ?? {}) })), Date.now());
   // ── the tabs ──
   const aircraftN = liveHex.size + otherPlanes.length;
-  const shipsN = (on('ships') ? sh.ships : 0) + (on('dsc') ? sh.dsc : 0);
+  const shipsN = (on('ships') ? sh.ships : 0) + (on('dsc') ? sh.dsc : 0) + (on('dscst') ? sh.coast ?? 0 : 0);
   const navN = (on('navst') ? sh.stations : 0) + (on('warnings') ? sh.warnings : 0) + (on('weather') ? sh.weather : 0);
   const tabHave: Partial<Record<LiveTab, number>> = { aircraft: aircraftN, messages: asMsgs.length, ships: shipsN || (aisOn ? 1 : 0), navtex: navN,
     navaids: vmOn ? Math.max(1, sc.t0 ? vmR?.beacons.length ?? 0 : vmR?.heard ?? 0) : ndbOn ? Math.max(1, ndbView?.count() ?? 0) + (on('vor') ? vmSt.length : 0) : on('vor') ? vmSt.length : 0,
@@ -11947,7 +11970,7 @@ function asRender() {
     rows = rows ? rows + endLine : `<div class="trkEmpty">${avOn ? `Listening on every ${escapeHtml(avReport?.bandName || 'datalink')} channel. Messages appear here as they are heard — ACARS and VDL2 are bursts, so a quiet minute is normal.` : 'No datalink messages yet. ACARS, VDL2 and HFDL each add theirs — on any radio of this server.'}</div>`;
   } else if (tab === 'ships') {
     const liveRows = aisOn ? (aisR ? aisRows(aisR, rx) : '<div class="trkEmpty">Listening on 161.975 and 162.025 MHz — ships appear as they are heard.</div>') : '';
-    rows = (liveRows ? asSec('SHIPS — HEARD NOW') + liveRows : '') + (shc.rowsBy.ships || '') + (shc.rowsBy.dsc || '');
+    rows = (liveRows ? asSec('SHIPS — HEARD NOW') + liveRows : '') + (shc.rowsBy.ships || '') + (shc.rowsBy.dsc || '') + (shc.rowsBy.coast || '');
   } else if (tab === 'navtex') {
     rows = shc.by(['stations', 'weather', 'warnings']);
   } else if (tab === 'navaids') {
@@ -11976,9 +11999,9 @@ function asRender() {
 /* ★★★ beta96 THE MAP CONTROL CARDS (Stuart 11-27, docs/v12/MAP-CONTROL-CARDS.md) — the old status paragraph is gone; its
  *  facts go where they belong: counts on the VIEW chips and the LIST tabs (already), "not placed" in LIST, the warnings
  *  in force in VIEW, the furthest aircraft in MAP, gain / frequency in TUNE, and top right ONLY the live message rate. */
-const FIT_LABEL: Record<string, string> = { adsb: 'ADS-B', datalink: 'DATALINK', ships: 'SHIPS', dsc: 'DSC', navst: 'NAVTEX STATIONS', warnings: 'WARNINGS',
+const FIT_LABEL: Record<string, string> = { adsb: 'ADS-B', datalink: 'DATALINK', ships: 'SHIPS', dsc: 'DSC', dscst: 'DSC COAST STATIONS', navst: 'NAVTEX STATIONS', warnings: 'WARNINGS',
   weather: 'WEATHER', vor: 'VOR', sondes: 'SONDES', other: 'OTHER' };
-const FIT_ORDER = ['adsb', 'datalink', 'ships', 'dsc', 'navst', 'warnings', 'weather', 'vor', 'sondes', 'other'];
+const FIT_ORDER = ['adsb', 'datalink', 'ships', 'dsc', 'dscst', 'navst', 'warnings', 'weather', 'vor', 'sondes', 'other'];
 /** The live mode's message rate, top right — '' = nothing live. ★★★ b98 in its own unit (mapCards.ts rateUnit: 1 a second or
  *  more a second, under that a minute — never "0.0/s"); `name` / `rate` the chip's parts, `perSec` for ordering. */
 function asRateText(): { text: string; title: string; name: string; rate: string } {
@@ -12216,7 +12239,7 @@ const NDB_LEGEND = '<div><b>NDB beacons</b></div><div><i style="display:inline-b
   + '<div><i style="display:inline-block;width:7px;height:7px;border-radius:50%;border:1.5px dashed #8fc3ff;margin-right:6px"></i>Not in the published list — the airfield it is suspected to be</div>'
   + '<div><i style="display:inline-block;width:5px;height:5px;border-radius:50%;background:rgba(170,170,170,0.7);margin:0 8px 0 2px"></i>Published, not heard (UNHEARD)</div>';
 const AV_ID_SET = new Set<LiveLayerId>(['adsb', 'acars', 'vdl2', 'hfdl', 'adsc', 'hfdlst']);
-const SEA_ID_SET = new Set<LiveLayerId>(['ships', 'dsc', 'navst', 'warnings', 'weather']);
+const SEA_ID_SET = new Set<LiveLayerId>(['ships', 'dsc', 'dscst', 'navst', 'warnings', 'weather']);
 function avSrcColour(src: string): string { return ({ 'ADS-B': '#ffd34d', VDL2: '#7ee787', ACARS: '#79c0ff', HFDL: '#ffa657', 'ADS-C': '#d2a8ff' } as Record<string, string>)[src.split(' + ')[0]] ?? '#9fb0c2'; }
 function utcHm(t: number): string { const d = new Date(t * 1000); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; }
 
