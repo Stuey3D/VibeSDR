@@ -198,6 +198,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 4
   separate_arguments(_vibe_x86_32_flags UNIX_COMMAND "${VIBE_X86_32_FLAGS}")
   add_compile_options(${_vibe_x86_32_flags})
   message(STATUS "32-bit x86: ${VIBE_X86_32_FLAGS}")
+  # ★★ beta100-2 (2026-11-30): the i386 compiler is itself a 32-bit process (≈ 4 GB of address space), and
+  #    local_sdr_shim.cpp at -O3 outgrew it ("virtual memory exhausted") once the datalink message log joined it;
+  #    the 64-bit builds compiled the same file fine. On i386 ONLY: that one file at -O2 (GCC 12 still vectorises
+  #    at -O2) with the collector run more often (fewer bytes held, same code). The DSP library keeps -O3.
+  set_source_files_properties("${CPP_DIR}/local_sdr_shim.cpp" PROPERTIES
+      COMPILE_OPTIONS "-O2;--param=ggc-min-expand=20;--param=ggc-min-heapsize=65536")
 endif()
 
 # ── Windows (2026-10-26, docs/WINDOWS-PORT-PLAN.md, Milestone 1) ──────────────────────────────
