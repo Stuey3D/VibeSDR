@@ -399,6 +399,7 @@ struct Skimmer::Impl {
         float floorK = 1;              // ★ stepLane's noise floor factor for this L (a square root — once, not every hop)
         float sm[24] = {}; int smPos = 0; float smSum = 0;
         float markLvl = 0, mu = 1;     // ★ mu: the noise under it, this hop
+        float eh[256] = {}; uint8_t ehPos = 0;   // ★★ 11-30 the last 256 hops of this lane's level (the faint-element search)
         bool on = false; int run = 0, pend = 0;
         double onSum = 0, offSum = 0; uint32_t onN = 0, offN = 0;
         float unit = 11.25f, markSplit = 22.5f, charSplit = 22.5f, wordSplit = 56.f;
@@ -666,6 +667,7 @@ struct Skimmer::Impl {
         //   share of the skimmer on the Pi 2 (decoder audit 2026-10-31). The same wrap.
         l.smSum += p - l.sm[l.smPos]; l.sm[l.smPos] = p; if (++l.smPos >= l.L) l.smPos = 0;
         const float e = std::max(0.0f, l.smSum / (float)l.L);
+        l.eh[l.ehPos++] = e;   // ★★ 11-30 (uint8_t wraps at 256)
         // ★★ THE MARK LEVEL IS THE MARKS' MEAN, NOT THEIR PEAKS: while keyed it follows the envelope over ≈ 0.25 s (so QSB
         //    is followed, up and down, mark by mark); a mark clearly stronger than it lifts it at once (a new signal, a
         //    fade coming back); between overs it sinks toward the noise over ≈ 4 s. Tracking the PEAKS put the threshold
@@ -705,12 +707,50 @@ struct Skimmer::Impl {
             //     operator's character gap already looks like a word — six marks first, or a real pause.
             if (l.buffering && !l.ov.empty() && ((l.run > l.wordSplit && countMarks(l.ov) >= 6) || l.run > (int)hopsFor(1.2)))
                 flushOver(s, li);
+            // ★★ V12 11-30 A FAINT ELEMENT INSIDE THE GAP (the contest replay: most misreadings lost ONE dit or dah under
+            //    QRM — a dit lost between two others makes 1+1+1 units of gap, a letter gap's length, and the character
+            //    splits). Just before this gap is taken for a letter gap: is there a mark of dit (or dah) length in it,
+            //    below the threshold but clearly above the gap's own flanks? Then it was an element — put it back.
+            if (l.as.nel > 0 && l.run > l.charSplit && !l.buffering && s.confirmed && faintElement(s, li)) { /* the gap continues after it */ }
             // ★ Characters and word spaces are decided WHILE the gap runs, so text arrives without waiting for a mark.
             if (l.as.nel > 0 && l.run > l.charSplit) endChar(s, li, (float)l.run);
             if (l.wordOpen && l.run > l.wordSplit) endWord(s, li);
             // ★ The reader commits at a gap no reading could take for anything but a word end (or a pause).
             if (s.confirmed && !l.rd.idle() && (float)l.run > readerFlushLen(l)) { l.rd.flush(); drain(s, li); }
         }
+    }
+    /** ★★ 11-30 the faint-element search (VIBE_CW_BUMP = the level, as a share of the mark above the noise, a faint element
+     *  must reach; unset or 0 = off). Looks back over the running gap for a window of dot (or dash) length whose mean is at
+     *  least that share, with flanks of ≥ 0.6 dot either side that stay low. Found: the gap before it, the element, and the
+     *  gap continues from after it. Only while a character is open. A few dozen float adds, on a letter-gap-length gap. */
+    bool faintElement(Sig& s, int li) {
+        static const float kBump = [] { const char* e = std::getenv("VIBE_CW_BUMP"); return e ? (float)std::atof(e) : 0.0f; }();
+        if (!(kBump > 0)) return false;
+        Lane& l = s.lane[li];
+        const int g = l.run;
+        if (g < 3 || g > 255) return false;
+        const float span = l.markLvl - l.mu;
+        if (!(span > 0)) return false;
+        const int dot = std::max(1, (int)std::lround(l.cDot)), dash = std::max(dot + 1, (int)std::lround(l.cDash));
+        const int flank = std::max(1, (int)std::lround(0.6f * l.cDot));
+        auto at = [&](int k) { return (l.eh[(uint8_t)(l.ehPos - g + k)] - l.mu) / span; };   // k = 0 … g-1, the gap's hops
+        float best = 0; int bStart = -1, bLen = 0;
+        for (int w : { dot, dash }) {
+            if (flank + w + flank > g) continue;
+            for (int a = flank; a + w + flank <= g; ++a) {
+                float m = 0; for (int k = 0; k < w; ++k) m += at(a + k); m /= (float)w;
+                float fl = 0; for (int k = a - flank; k < a; ++k) fl += at(k); for (int k = a + w; k < a + w + flank; ++k) fl += at(k); fl /= (float)(2 * flank);
+                const float score = m - fl;
+                if (m >= kBump && fl < 0.5f * m && score > best) { best = score; bStart = a; bLen = w; }
+            }
+        }
+        if (bStart < 0) return false;
+        const int left = bStart, right = g - bStart - bLen;
+        // the gap before it (inside the character), the element, then the gap carries on from after it
+        l.as.innerGap((float)left); readerGap(s, li, (float)left); gapElement(l, (float)left);
+        markElement(s, li, (float)bLen);
+        l.run = right;
+        return true;
     }
     static float margin(float len, float split, float spread) {
         // 0 at the split, 1 at a cluster centre — how sure the classification was
@@ -857,7 +897,38 @@ struct Skimmer::Impl {
         l.marks[l.mPos] = std::log(L); l.mPos = (l.mPos + 1) % kRing; ++l.nMarks;
         retime(l);
         if (l.buffering) { l.ov.push_back({ (uint16_t)std::min(len, 65535), true }); if (countMarks(l.ov) >= 10) flushOver(s, li); return; }
+        if (s.confirmed && mergedMark(s, li, len)) return;   // ★★ 11-30 two elements run together, split again
         markElement(s, li, L);
+    }
+    /** ★★ 11-30 TWO ELEMENTS RUN TOGETHER (VIBE_CW_SPLIT = how far the level must dip, as a share of the mark above the
+     *  noise, for a split; unset or 0 = off). A mark too long for a dash (> 1.25 × the dash centre) whose level DIPS at a
+     *  point where an element gap would sit — one dot or one dash from either end — is two elements and a gap: the gap
+     *  filled in under QRM or the smoothing (W read as M, A as T). The ring holds the last 256 hops; `len` hops of mark
+     *  ended `pend` hops ago. */
+    bool mergedMark(Sig& s, int li, int len) {
+        static const float kSplit = [] { const char* e = std::getenv("VIBE_CW_SPLIT"); return e ? (float)std::atof(e) : 0.0f; }();
+        if (!(kSplit > 0)) return false;
+        Lane& l = s.lane[li];
+        if (!l.seedM || (float)len < 1.25f * l.cDash || (float)len > 2.6f * l.cDash) return false;
+        const int back = len + l.pend;
+        if (back > 255) return false;
+        const float span = l.markLvl - l.mu;
+        if (!(span > 0)) return false;
+        auto at = [&](int k) { return (l.eh[(uint8_t)(l.ehPos - back + k)] - l.mu) / span; };   // k = 0 … len-1
+        const int dot = std::max(1, (int)std::lround(l.cDot)), dash = std::max(dot + 1, (int)std::lround(l.cDash));
+        const int gw = std::max(1, (int)std::lround(l.cG1));
+        float bestDip = 1e9f; int bAt = -1;
+        for (int first : { dot, dash, len - dot - gw, len - dash - gw }) {
+            if (first < 1 || first + gw >= len) continue;
+            float m = 0; for (int k = first; k < first + gw; ++k) m += at(k); m /= (float)gw;
+            if (m < bestDip) { bestDip = m; bAt = first; }
+        }
+        if (bAt < 0 || bestDip > kSplit) return false;
+        markElement(s, li, (float)bAt);
+        if (l.as.nel > 0) l.as.innerGap((float)gw);
+        readerGap(s, li, (float)gw); gapElement(l, (float)gw);
+        markElement(s, li, (float)(len - bAt - gw));
+        return true;
     }
     void markElement(Sig& s, int li, float L) {
         Lane& l = s.lane[li];
