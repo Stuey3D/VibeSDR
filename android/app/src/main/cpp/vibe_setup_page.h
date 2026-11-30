@@ -592,7 +592,12 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       <div class="card">
       <h2>Processor</h2>
       <p class="why">How hard this machine is allowed to run.</p>
-      <label><span class="lbl">CPU governor</span>
+      <!-- ★★ V12 IN A CONTAINER (hw.container — vibe_container.h): the governor is the HOST's. The select below is hidden
+           and this says so; the "Currently:" readout stays, because it is still true. -->
+      <div class="hint" id="govHost" style="display:none"><b>Set by the host.</b> VibeServer is running in a container,
+        which cannot change the processor's speed. Choose the CPU governor on the machine that runs it — full speed is
+        best for a shared receiver (for example <code>cpupower frequency-set -g performance</code>).</div>
+      <label id="govRow"><span class="lbl">CPU governor</span>
         <select id="cpuGovernor">
           <option value="performance">Full speed — recommended for a receiver</option>
           <option value="ondemand">On demand — saves a little power</option>
@@ -7709,6 +7714,9 @@ async function renderHw() {
   }
   govHw = hw;
   govOffer();
+  { const inBox = !!(hw && hw.container), row = $("govRow"), note = $("govHost");
+    if (row) row.style.display = inBox ? "none" : "";
+    if (note) note.style.display = inBox ? "" : "none"; }
   // ★★★ THE SPAN IS A LIST, NOT A TYPED NUMBER. It used to be a number box, which asks the owner
   //     for a figure most people do not have — and every radio refuses the ones it cannot do, so a
   //     wrong guess fails at the hardware and reads as a broken receiver. The rates come from the

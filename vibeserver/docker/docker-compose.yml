@@ -1,0 +1,48 @@
+# VibeServer in Docker — for a home server (written for the UberSDR box: Ubuntu, Ryzen 5 5500, RX888).
+# See docs/v12/DOCKER.md. From this folder:
+#
+#   docker compose build          # the image, FROM apt.vibesdr.net's package (V12 = the beta suite)
+#   docker compose up -d          # start (and on every boot, until `down`)
+#   docker compose logs -f        # what it is doing
+#   docker compose down           # stop and remove it — the host is left as it was (the volumes stay until `down -v`)
+#
+# ★ Updates: the Setup/admin page's "Update VibeServer" works inside the container (apt is in there), and every start
+#   installs a newer VibeServer first if apt.vibesdr.net has one. `docker compose build --pull` rebuilds the image.
+# ★ ONE program owns a radio at a time: stop whatever else holds it (UberSDR's radiod for the RX888) before `up`.
+services:
+  vibeserver:
+    build:
+      context: .
+      args:
+        VIBESERVER_SUITE: beta          # V12 is published to the beta suite; "stable" = 11.x
+    image: vibeserver:v12
+    container_name: vibeserver
+    restart: unless-stopped
+    # ★ The host's network: mDNS (vibeserver.local), the Cloudflare tunnel, and one port per radio from 48000.
+    network_mode: host
+    # ★ The radios' DSP threads raise their own priority (the systemd units grant the same one capability).
+    cap_add:
+      - SYS_NICE
+    # ★★ The WHOLE USB bus, not one device: an RX888 (and an RSP, an Airspy HF+ after a firmware update) leaves the
+    #    bus and comes back as a NEW device number once its firmware is loaded. The cgroup rule lets the container
+    #    open any USB device node (char major 189), including one that did not exist when it started.
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+      - vibeserver-etc:/etc/vibeserver              # config.json, vibeserver.conf, the benchmark
+      - vibeserver-data:/var/lib/vibeserver         # gallery (+ .avmsgs day files), ban list, connection log, directory key, maps
+      - vibeserver-maint:/var/lib/vibeserver-maint  # update log and offer, the "Receive beta updates" tick
+    device_cgroup_rules:
+      - 'c 189:* rmw'
+      # - 'c 116:* rmw'   # an Icom's USB audio (/dev/snd) — also add /dev/snd:/dev/snd to volumes
+      # - 'c 188:* rmw'   # an Icom over a USB serial port (/dev/ttyUSB*) — opt-in, see the Icom notes
+    # ★ The RSP driver service talks to the radio processes through shared memory.
+    shm_size: 256m
+    # ★ A clean stop saves the spectrogram and lets each radio close its USB device.
+    stop_grace_period: 30s
+    # environment:
+    #   VIBESERVER_UPDATE_ON_START: "0"   # don't look for a newer VibeServer at start (offline box, pinned test build)
+
+volumes:
+  vibeserver-etc:
+  vibeserver-data:
+  vibeserver-maint:

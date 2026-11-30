@@ -1,0 +1,10 @@
+#!/bin/sh
+# journalctl, for VibeServer in a container (installed as /usr/local/bin/journalctl).
+# ★ There is no journal here: every unit's output goes to `docker logs` and to /var/log/vibeserver-docker/journal.log
+#   (size-capped by the supervisor, one older file kept). This prints that file, so the admin page's DOWNLOAD
+#   DIAGNOSTICS (vibeserver-maintenance → journalctl) still carries the server's log. Options are accepted and ignored;
+#   the lines are already stamped with their time and unit.
+for f in /var/log/vibeserver-docker/journal.log.1 /var/log/vibeserver-docker/journal.log; do
+  [ -f "$f" ] && [ ! -L "$f" ] && cat "$f"
+done
+exit 0

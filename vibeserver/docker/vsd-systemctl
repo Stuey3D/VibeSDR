@@ -1,0 +1,90 @@
+#!/bin/bash
+# systemctl, for VibeServer in a container (installed as /usr/local/bin/systemctl).
+#
+# ★★★ ONLY WHAT THE PACKAGE'S OWN SCRIPTS ASK OF systemd — vibeserver-radios (start/stop/restart/enable/disable/
+#     is-active/list-units of vibeserver@<serial>), vibeserver-maintenance (restart vibeserver, the RSP service,
+#     cat) and postinst (is-active, daemon-reload, enable, try-restart, start). Each is done to the supervisor's
+#     process tree (vsd-lib.sh), so those scripts run UNCHANGED here and say what they say on a Pi.
+# ★ Anything else — another package's unit, a verb nobody here uses — is a quiet success: a dpkg postinst must
+#   never fail inside a container because there is no init to reload.
+# ★ reboot / poweroff: the machine is the HOST's. The admin page does not offer them in a container (the server
+#   leaves them out of its maintenance list); asked anyway, this says so and changes nothing.
+. /usr/local/lib/vibeserver-docker/vsd-lib.sh
+mkdir -p "$VSD_UNITS"
+
+QUIET=0; ALL=0; STATE=""; ARGS=()
+for a in "$@"; do
+  case "$a" in
+    -q|--quiet) QUIET=1 ;;
+    -a|--all) ALL=1 ;;
+    --state=*) STATE=${a#--state=} ;;
+    --now) ARGS+=(--now) ;;
+    --plain|--no-legend|--no-pager|--no-block|--no-ask-password|--system|-f|--force) ;;
+    -*) ;;
+    *) ARGS+=("$a") ;;
+  esac
+done
+VERB=${ARGS[0]:-}
+UNITS=("${ARGS[@]:1}")
+
+case "$VERB" in
+  start)
+    rc=0; for u in "${UNITS[@]}"; do vsd_start "$u" || rc=$?; done; exit $rc ;;
+  stop)
+    for u in "${UNITS[@]}"; do vsd_stop "$u"; done; exit 0 ;;
+  restart|reload-or-restart|force-reload)
+    rc=0; for u in "${UNITS[@]}"; do vsd_restart "$u" || rc=$?; done; exit $rc ;;
+  try-restart|condrestart|try-reload-or-restart)
+    for u in "${UNITS[@]}"; do u=$(vsd_norm "$u"); vsd_active "$u" && vsd_restart "$u"; done; exit 0 ;;
+  is-active)
+    rc=0
+    for u in "${UNITS[@]}"; do
+      if vsd_active "$(vsd_norm "$u")"; then [ "$QUIET" = 1 ] || echo active; else [ "$QUIET" = 1 ] || echo inactive; rc=3; fi
+    done; exit $rc ;;
+  is-enabled)
+    [ "$QUIET" = 1 ] || echo enabled; exit 0 ;;
+  enable|disable|mask|unmask|daemon-reload|daemon-reexec|reset-failed|preset|revert|link|kill|reload)
+    # ★ --now on enable/disable is a start/stop as well (postinst: `enable --now vibeserver-maintenance.path`).
+    if [[ " ${ARGS[*]} " == *" --now "* ]]; then
+      for u in "${UNITS[@]}"; do [ "$u" = --now ] && continue
+        if [ "$VERB" = enable ]; then vsd_start "$u"; elif [ "$VERB" = disable ]; then vsd_stop "$u"; fi; done
+    fi
+    # ★ A radio disabled by vibeserver-radios is no longer wanted: forget it, so `list-units --all` stops naming it.
+    if [ "$VERB" = disable ]; then
+      for u in "${UNITS[@]}"; do u=$(vsd_norm "$u"); [ "$(vsd_kind "$u")" = radio ] && ! vsd_active "$u" && rm -f "$VSD_UNITS/$u.known"; done
+    fi
+    exit 0 ;;
+  cat)
+    # ★ vibeserver-maintenance's sdrplay-restart asks "does this unit exist?" — only ours does here.
+    rc=0
+    for u in "${UNITS[@]}"; do
+      case "$(vsd_norm "$u")" in vibeserver|vibeserver-rsp|vibeserver-radios|vibeserver@*) echo "# $(vsd_norm "$u").service (vibeserver-docker)" ;; *) rc=1 ;; esac
+    done; exit $rc ;;
+  list-units)
+    # ★ vibeserver-radios: `list-units --plain --no-legend --all 'vibeserver@*.service'` → one unit name per line.
+    pat=${UNITS[0]:-*}
+    for f in "$VSD_UNITS"/*.known "$VSD_UNITS"/*.pid; do
+      [ -e "$f" ] || continue
+      n=${f##*/}; n=${n%.known}; n=${n%.pid}
+      echo "$n"
+    done | sort -u | while read -r n; do
+      # shellcheck disable=SC2053
+      [[ "$n.service" == $pat || "$n" == $pat ]] || continue
+      if vsd_active "$n"; then s="loaded active running"; else s="loaded inactive dead"; fi
+      case "$STATE" in "") [ "$ALL" = 1 ] || [ "$s" = "loaded active running" ] || continue ;;
+                       active) [ "$s" = "loaded active running" ] || continue ;;
+                       *) [[ "$s" == *" $STATE "* ]] || continue ;; esac
+      echo "$n.service $s VibeServer ($n)"
+    done
+    exit 0 ;;
+  status)
+    rc=0; for u in "${UNITS[@]}"; do u=$(vsd_norm "$u")
+      if vsd_active "$u"; then echo "● $u.service - active (running) pid $(vsd_pid "$u" || echo -)"; else echo "○ $u.service - inactive"; rc=3; fi
+    done; exit $rc ;;
+  reboot|poweroff|halt|kexec|suspend|hibernate)
+    echo "systemctl $VERB: VibeServer is running in a container — the machine is the host's to $VERB." >&2
+    vsd_say "ignored 'systemctl $VERB' (set by the host)"
+    exit 1 ;;
+  "") echo "usage: systemctl VERB [UNIT…] (vibeserver-docker)" >&2; exit 1 ;;
+  *) exit 0 ;;
+esac

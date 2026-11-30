@@ -16,6 +16,7 @@
 #include "vibe_u8_conv.h"   // AdcStats + the u8 → float conversion with its ADC statistics (NEON / SSE2 / scalar)
 #include "local_sdr_shim.h"
 #include "vibe_fork.h"
+#include "vibe_container.h"   // ★ V12 vibeInContainer (hardware JSON "container")
 #include "vibe_fm_defaults.h"   // ★ the owner's Broadcast FM defaults + REMEMBER / RETURN (2026-11-03)
 #include "sdrplay_source.h"
 #include "airspyhf_source.h"
@@ -29991,6 +29992,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     while (!mhz.empty() && (mhz.back()=='\n'||mhz.back()=='\r')) mhz.pop_back();
                 }
                 if (!gov.empty()) j += ",\"governor\":\"" + jsonEscape(gov) + "\"";
+                /* ★★ V12 IN A CONTAINER the governor is the HOST's (sysfs is read-only in there): the setup page shows
+                 *  what is true (the readout above) and says "set by the host" in place of a select that cannot apply. */
+                if (vibeInContainer()) j += ",\"container\":true";
                 /* ★ WHAT THE KERNEL OFFERS, and who drives the clock (2026-10-19): the page lists only governors this
                  *  machine has. The Lenovo's intel_pstate offers performance and powersave, and its menu offered
                  *  schedutil — saved, refused by vibeserver-governor, and the page never said so. */
