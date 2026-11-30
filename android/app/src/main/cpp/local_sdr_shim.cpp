@@ -31759,7 +31759,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                    /* ★★★ beta97 hotfix the datalink message log shares this block's query parsing — it was only reachable
                     *  under the dxlog prefix (a 404 on every server; the web's e2e found it) */
                    || reqLine.rfind("GET /vibeserver/avmsgs.json", 0) == 0
-                   || reqLine.rfind("GET /vibeserver/digimsgs.json", 0) == 0) {   // ★★★ b101 the digital spots' messages (below)
+                   || reqLine.rfind("GET /vibeserver/digimsgs.json", 0) == 0   // ★★★ b101 the digital spots' messages (below)
+                   || reqLine.rfind("GET /vibeserver/skimlive.json", 0) == 0) {   // ★★ V12 11-30 the LIVE CW / RTTY skimmer view
             if (!vsPinHttpOk(sock, reqLine)) { sock->close(); return; }
             auto reply = [&](const char* status, const std::string& body) {
                 sock->sendstr(std::string("HTTP/1.1 ") + status + "\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
@@ -31811,6 +31812,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  (≤ 1500, default 300) ?before=<id> ?key=<callsign | locator> (a station's: what it sent and what was sent to it).
              *  Amateur traffic is for anyone to hear (as the spots frames and the station store): no owner gate, the read gate
              *  (vsPinHttpOk) above as every map's data. */
+            /* ★★ V12 11-30 THE LIVE CW / RTTY SKIMMER VIEW (vibe_skim_live.h): every skimmer run's current signal list, as the
+             *  decoder box's skimmer view shows it — the Amateur map's LIST, LIVE. Off the air for anyone to hear, the read gate
+             *  above as the messages; the page polls it every 2 s at the most while LIVE is on. */
+            if (!post && path == "/vibeserver/skimlive.json") {
+                reply("200 OK", vibe::skimlive::shared().json(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    std::chrono::system_clock::now().time_since_epoch()).count()));
+                return;
+            }
             if (!post && path == "/vibeserver/digimsgs.json") {
                 const double t = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
                 vibedigi::DigiLog::Query q;

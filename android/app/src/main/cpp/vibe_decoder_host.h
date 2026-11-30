@@ -45,6 +45,7 @@
 #include "decoders/digi_bands.h"
 #include "vibe_band_slice.h"   // ★ V12: Band's slice sizing and its extra slices
 #include "vibe_skim_bands.h"   // ★ V12 beta91: the band decode's CW / RTTY windows follow the server's IARU region
+#include "vibe_skim_live.h"
 #include "vibe_cw_run.h"
 #include "decoders/cw_callbook.h"   // ★★ b100 checked decodes make calls known to the CW skimmers
 #include "vibe_psk_run.h"
@@ -1272,6 +1273,7 @@ private:
         cw_.reset();
         psk_.reset();
         rttySkim_.reset();   // ★ joins its search workers
+        vibe::skimlive::shared().drop(this);   // ★★ V12 11-30 its live skimmer lists go with the runs
         lrpt_.reset();
         orbcomm_.reset();
         xpdr_.reset();
@@ -1728,7 +1730,8 @@ private:
         CwRun::Out o;
         o.text = [this](const std::string& t) { textFrame(t); };
         o.state = [this](uint8_t st) { uint8_t m[2] = { 0x03, st }; broadcast(m, 2); };
-        o.json = [this](const std::string& j) { broadcastText(j); };
+        if (skimmer) o.json = [this](const std::string& j) { broadcastText(j); skimLive_("cw", j); };
+        else o.json = [this](const std::string& j) { broadcastText(j); };
         o.spot = [this](const cw::Spot& sp, double rfHz) {
             if (falseCall_("CW", sp.call, std::isfinite(sp.snrDb) ? (int)std::lround(sp.snrDb) : 0, rfHz, sp.utcMs / 1000)) return;
             DecoderTapPtr t; { std::lock_guard<std::mutex> tl(tapMtx_); t = cwTap_; }
@@ -1775,8 +1778,19 @@ private:
     /** ★★ V12 11-30 a skimmer signal's TEXT into the message log (vibe_skim_text_msgs.h): under its call when the false-call
      *  judge passes it ("TEXT"), else UNCONFIRMED (no call, "UNCONF" — the list shows those behind its toggle). */
     void skimTextMsg_(const char* mode, const std::string& call, double rfHz, float snr, const std::string& text) {
-        const bool ok = !call.empty() && vibe::callentity::judge(call, std::string()) != vibe::callentity::kNoEntity;
-        toMsgLog_(mode, ok ? call : std::string(), std::string(), std::isfinite(snr) ? (int)std::lround(snr) : 0, rfHz, 0, NAN, text, ok ? "TEXT" : "UNCONF");
+        // ★ Stuart 11-30: "keep the main list and map to the confirmed spots and the live to the cw/rtty being decoded" — an
+        //   over with no call (or a false one) is never stored; the LIVE view (skimLive_) shows it while it is on the air.
+        if (call.empty() || vibe::callentity::judge(call, std::string()) == vibe::callentity::kNoEntity) return;
+        toMsgLog_(mode, call, std::string(), std::isfinite(snr) ? (int)std::lround(snr) : 0, rfHz, 0, NAN, text, "TEXT");
+    }
+    /** ★★ V12 11-30 a skimmer's signal list (its "…_signals" frame) into the LIVE view (vibe_skim_live.h), by this host. */
+    void skimLive_(const char* kind, const std::string& j) {
+        if (j.compare(0, 20, "{\"type\":\"cw_signals\"") != 0 && j.compare(0, 22, "{\"type\":\"rtty_signals\"") != 0) return;
+        double c = 0;
+        const size_t at = j.find("\"centre\":");
+        if (at != std::string::npos) c = std::atof(j.c_str() + at + 9);
+        const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        vibe::skimlive::shared().put(this, kind, c > 0 ? bandFor(c) : std::string(), j, now);
     }
     void noteReporter_(const std::string& mode, const std::string& call, double snrDb, double rfHz) {
         if (!(std::isfinite(rfHz) && rfHz > 0) || !satVia().empty()) return;   // ★★★ beta97 never a spot via a satellite (setSatVia)
@@ -1831,7 +1845,7 @@ private:
         w = std::max(12000.0, std::min(96000.0, w));
         RttySkimRun::Out o;
         o.state = [this](uint8_t st) { uint8_t m[2] = { 0x03, st }; broadcast(m, 2); };
-        o.json = [this](const std::string& j) { broadcastText(j); };
+        o.json = [this](const std::string& j) { broadcastText(j); skimLive_("rtty", j); };
         o.spot = [this](const rttysk::Spot& sp, double rfHz) {
             if (falseCall_("RTTY", sp.call, (int)std::lround(sp.snrDb), rfHz, sp.utcMs / 1000)) return;
             DecoderTapPtr t; { std::lock_guard<std::mutex> tl(tapMtx_); t = cwTap_; }

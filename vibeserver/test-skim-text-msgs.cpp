@@ -2,6 +2,7 @@
 // message log taking them (vibe_digi_msglog.h: TEXT under a call, UNCONF without one, the "@C" confirmed key).
 #include "vibe_skim_text_msgs.h"
 #include "vibe_digi_msglog.h"
+#include "vibe_skim_live.h"
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -73,6 +74,20 @@ int main() {
     ok(all.find("\"total\":3") != std::string::npos, "every message: 3");
     ok(conf.find("\"total\":2") != std::string::npos && conf.find("UNCONF") == std::string::npos, "key=@C: the 2 confirmed, no unconfirmed");
     ok(all.find(longer) != std::string::npos, "a CW over keeps its 110 characters (TEXT up to 120)");
+    // ── the LIVE view's registry (vibe_skim_live.h) ──
+    {
+        vibe::skimlive::Registry R;
+        int a = 0, b = 0;
+        R.put(&a, "cw", "40m", "{\"type\":\"cw_signals\",\"data\":{\"skimmer\":true,\"centre\":7030000,\"signals\":[{\"id\":1,\"call\":\"\",\"text\":\"CQ\"}]}}", 1000);
+        R.put(&b, "rtty", "20m", "{\"type\":\"rtty_signals\",\"data\":{\"skimmer\":true,\"centre\":14085000,\"signals\":[]}}", 1000);
+        const std::string j = R.json(2000);
+        ok(j.find("{\"kind\":\"cw\",\"band\":\"40m\",\"skimmer\":true,\"centre\":7030000,\"signals\":[{\"id\":1") != std::string::npos, "live: a CW list with its kind and band, unconfirmed signal included");
+        ok(j.find("\"kind\":\"rtty\"") != std::string::npos && j.back() == '}', "live: the RTTY list too, well formed");
+        ok(R.json(1000 + vibe::skimlive::kFreshMs + 1).find("\"kind\"") == std::string::npos, "live: a stale list is not answered");
+        R.put(&a, "cw", "40m", "{\"type\":\"cw_signals\",\"data\":{\"signals\":[]}}", 5000);
+        R.drop(&a);
+        ok(R.json(5001).find("\"cw\"") == std::string::npos, "live: a run's lists go with it");
+    }
     std::printf("skim-text-msgs: %d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;
 }
