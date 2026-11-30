@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
  *
  * Run: node --no-warnings scripts/test_tune_window.ts
  */
-import { lockedGuardHz, lockedWindow, tuneBounds, clampHz, rangeMessage } from '../src/utils/tuneWindow.ts';
+import { lockedGuardHz, lockedWindow, tuneBounds, clampHz, rangeMessage, reachesFmBand } from '../src/utils/tuneWindow.ts';
 
 let fails = 0, passes = 0;
 function eq(what: string, got: unknown, want: unknown) {
@@ -78,11 +78,20 @@ eq('range message',                rangeMessage(b98), 'This receiver covers 96.8
 // ── The WEB CLIENT uses the same rule (11.0.9: its lockedWindow() was the bare ±Fs/2) ──────────
 {
   const web = readFileSync(new URL('../web/client/src/main.ts', import.meta.url), 'utf8');
-  eq('web imports the shared lockedWindow', /import \{ lockedWindow as sharedLockedWindow \} from '\.\.\/\.\.\/\.\.\/src\/utils\/tuneWindow'/.test(web), true);
+  eq('web imports the shared lockedWindow', /import \{ lockedWindow as sharedLockedWindow[,\s\w]*\} from '\.\.\/\.\.\/\.\.\/src\/utils\/tuneWindow'/.test(web), true);
   const body = web.slice(web.indexOf('function lockedWindow()'), web.indexOf('function lockedWindow()') + 900);
   eq('web lockedWindow() returns the shared window', /sharedLockedWindow\(hwLockedCentre, fs\)/.test(body), true);
   eq('web lockedWindow() has no bare ±Fs/2 left', /fs \/ 2/.test(body.slice(0, body.indexOf('\n}') + 2)), false);
 }
 
+// ★★ V12 11-30 reachesFmBand — the BROADCAST FM keys only where FM can be heard
+eq('RX888 locked 0–32.4 MHz: no FM', reachesFmBand(16.2e6, 32.4e6, null), false);
+eq('RTL locked on 98 MHz: FM', reachesFmBand(98e6, 2.4e6, null), true);
+eq('locked on 108.5 MHz with 2.4 MHz: still touches 108', reachesFmBand(108.5e6, 2.4e6, null), true);
+eq('locked on 145 MHz: no FM', reachesFmBand(145e6, 2.4e6, null), false);
+eq('Airspy HF+ ranges (0.009–31, 60–260 MHz): FM', reachesFmBand(0, 0, [[9e3, 31e6], [60e6, 260e6]]), true);
+eq('an HF-only radio\'s ranges: no FM', reachesFmBand(0, 0, [[9e3, 30e6]]), false);
+eq('free-running, no ranges: FM kept', reachesFmBand(0, 0, null), true);
+eq('Japan 76–95 counts', reachesFmBand(80e6, 2.4e6, null), true);
 console.log(`tune window: ${passes} passed, ${fails} failed`);
 if (fails) process.exit(1);

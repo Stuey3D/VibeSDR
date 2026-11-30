@@ -210,7 +210,7 @@ import { SilentMute, isSilentDecoder, externalMuteBanner, appMuteNote } from '..
 import { SharedFollower, roomSettingsOf, type SharedAction, type SharedDecoder } from '../services/sharedDecoders';   // ★★★ the room's decoder (2026-11-24)
 import { sessionChoice, setSessionChoice } from '../services/decoderSession';   // ★★★ AUTO first; manual for the session only
 import { fullModeName } from '../services/autoModes';   // ★★★ AUTO's fallback rows (RTTY's pattern)
-import { hzReachable } from '../utils/tuneWindow';
+import { hzReachable, reachesFmBand } from '../utils/tuneWindow';
 import DrmPanel from '../components/DrmPanel';
 import { drmOffered, type DrmIq, type DrmState } from '../services/drm';
 import { DrmQualityMeter } from '../utils/drmQuality';
@@ -6281,6 +6281,9 @@ export default function SDRScreen({ route, navigation }: Props) {
   // ★ What the serving radio IS. Everything the hardware panel offers hangs off this, so the
   // controls match the receiver instead of assuming a dongle.
   const [radioCaps, setRadioCaps] = useState<RadioCaps | null>(null);
+  // ★★ V12 11-30 can this radio reach broadcast FM at all (the owner's locked window, else its ranges) — the FM keys only if so
+  const fmReach = useMemo(() => reachesFmBand(hwLockedCentre, hwSampleRate, radioCaps?.ranges ?? null),
+                          [hwLockedCentre, hwSampleRate, radioCaps]);
   /* ★★★ AN ICOM TRANSCEIVER (driver "icom", RECEIVE ONLY — docs/ICOM-SUPPORT-PLAN.md). Its status line arrives up
    *  to 4×/s for the S-meter; ONLY the non-meter part goes into screen state (mode, FIL, TX, link, span), and the
    *  meter goes to a ref the frame emit reads — re-rendering this whole screen 4×/s for a needle is the power-audit
@@ -19280,17 +19283,18 @@ export default function SDRScreen({ route, navigation }: Props) {
           dspB: dspBRep ? { nrLevel: nrLevelB, onNr: onNrB, notch: notchB, onNotch: onNotchB,
                             ...(dspBRep.nbx !== undefined ? { nbx: nbxB, onNbx: onNbxB } : {}) } : undefined,
         } : undefined}
-        deemph={hwDeemph}   onDeemph={icom ? undefined : askWrap(onHwDeemph)}   /* ★ an Icom has no WFM chain to de-emphasise */
-        stereo={hwStereo}   onStereo={icom ? undefined : askWrap(onHwStereo)}
-        fmNr={fmNr}   onFmNr={vibeFmDsp && !icom ? askWrap(onFmNr) : undefined}
-        fmIms={fmIms} onFmIms={vibeFmDsp && !icom ? askWrap(onFmIms) : undefined}
-        fmAutoBw={fmAutoBw} onFmAutoBw={vibeFmDsp && !icom ? askWrap(onFmAutoBw) : undefined}
+        /* ★★ V12 11-30 none of the BROADCAST FM keys on a radio that cannot reach FM (the RX888's 0–32 MHz) — reachesFmBand */
+        deemph={hwDeemph}   onDeemph={icom || !fmReach ? undefined : askWrap(onHwDeemph)}   /* ★ an Icom has no WFM chain to de-emphasise */
+        stereo={hwStereo}   onStereo={icom || !fmReach ? undefined : askWrap(onHwStereo)}
+        fmNr={fmNr}   onFmNr={vibeFmDsp && !icom && fmReach ? askWrap(onFmNr) : undefined}
+        fmIms={fmIms} onFmIms={vibeFmDsp && !icom && fmReach ? askWrap(onFmIms) : undefined}
+        fmAutoBw={fmAutoBw} onFmAutoBw={vibeFmDsp && !icom && fmReach ? askWrap(onFmAutoBw) : undefined}
         /* ★★ V12 the AM SYNC line — what the carrier lock and auto bandwidth are doing right now. Its switch MOVED to the
          *  AUTO key by the passband sliders (ModeSelector `autoBw`). */
         amSyncLine={amSyncReadout(amSyncState, status.mode)}
-        fmCeq={fmCeq} onFmCeq={vibeFmDsp && !icom ? askWrap(onFmCeq) : undefined}
-        fmNb={fmNb}   onFmNb={vibeFmDsp && !icom ? askWrap(onFmNb) : undefined}
-        nbx={fmNbx}   onNbx={vibeFmDsp && !icom ? askWrap(onFmNbx) : undefined}
+        fmCeq={fmCeq} onFmCeq={vibeFmDsp && !icom && fmReach ? askWrap(onFmCeq) : undefined}
+        fmNb={fmNb}   onFmNb={vibeFmDsp && !icom && fmReach ? askWrap(onFmNb) : undefined}
+        nbx={fmNbx}   onNbx={vibeFmDsp && !icom && fmReach ? askWrap(onFmNbx) : undefined}
         nfmVoice={fmNfmVoice}
         onNfmVoice={nfmVoiceKnown && !icom && (status.mode === 'nfm' || status.mode === 'fm') ? askWrap(onFmNfmVoice) : undefined}
         rawAudio={rawAudio}

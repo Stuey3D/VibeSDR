@@ -82,3 +82,17 @@ export function parseTunable(raw: unknown): Array<[number, number]> {
   }
   return out;
 }
+
+/** ★★ V12 2026-11-30 CAN THIS RADIO HEAR BROADCAST FM AT ALL? (Stuart, the RX888 locked to 0–32.4 MHz: "broadcast fm options
+ *  shouldnt be here on servers that cant reach fm"; AGENTS.md: no control that only works on another radio). The owner's
+ *  locked window decides when there is one; else the radio's own ranges; a free-running radio with neither keeps FM.
+ *  64–108 MHz takes in OIRT, Japan and CCIR. One rule for the web (main.ts syncFmBand) and the app (SDRScreen). */
+export const FM_BAND_LO_HZ = 64e6;
+export const FM_BAND_HI_HZ = 108e6;
+export function reachesFmBand(lockedCentreHz: number, fsHz: number, ranges?: ReadonlyArray<readonly [number, number]> | null): boolean {
+  const touches = (r: readonly [number, number]) => r[1] > FM_BAND_LO_HZ && r[0] < FM_BAND_HI_HZ;
+  const w = lockedWindow(lockedCentreHz, fsHz);
+  if (w) return touches(w);
+  if (ranges && ranges.length) return ranges.some(touches);
+  return true;
+}

@@ -142,7 +142,7 @@ import { resolveAuth, resolveAdminOverride, withAuth, fetchAuthChallenge, vibeAu
          type AuthState } from './auth';
 import { COLORMAP_NAMES } from '../../../src/assets/colormapUtils';
 import { stepsForFreq } from '../../../src/services/sdrTypes';
-import { lockedWindow as sharedLockedWindow } from '../../../src/utils/tuneWindow';
+import { lockedWindow as sharedLockedWindow, reachesFmBand } from '../../../src/utils/tuneWindow';
 import { serverZoneAt } from '../../../src/utils/serverZone';   // ★ the receiver's clock from OUR tz rules (2026-11-12)
 import { buildBookmarkHoverIndex, bookmarkAt, newBookmarkHit, type BookmarkHoverIndex } from '../../../src/utils/bookmarkHover';
 import { dabServiceStereo, dabLicensedTail, dabTxSpecsTail } from '../../../src/services/dabTypes';
@@ -23136,12 +23136,7 @@ function rangeGapInitRo() {
  *  fm options shouldnt be here on servers that cant reach fm"). Hidden when the owner's locked window, or the radio's own
  *  ranges, do not touch 64–108 MHz (OIRT, Japan and CCIR) at all; a free-running radio with no ranges keeps it. */
 function syncFmBand(): void {
-  const FM_LO = 64e6, FM_HI = 108e6;
-  const touches = (r: [number, number]) => r[1] > FM_LO && r[0] < FM_HI;
-  const locked = hwLockedCentre > 0 ? lockedWindow() : null;
-  const ranges = tuneRanges();
-  const reach = locked ? touches(locked) : ranges ? ranges.some(touches) : true;
-  document.body.classList.toggle('noFmBand', !reach);
+  document.body.classList.toggle('noFmBand', !reachesFmBand(hwLockedCentre, spec?.captureBandwidth() ?? 0, radioCaps?.ranges ?? null));
 }
 
     new ResizeObserver((ents) => {
