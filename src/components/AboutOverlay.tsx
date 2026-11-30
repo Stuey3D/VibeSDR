@@ -49,6 +49,13 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ beta100 HOTFIX 2026-11-30 — THE DATALINK MESSAGES KEPT A WHOLE DAY (branch b101-avmsgs; Stuart: "latest 500 500",
+  //     "the history appears to reset", "cant see how to remove the filter" — his choice "RAM + disk, full 24 h"). Checked
+  //     against the code: vibe_avi_msglog.h (RAM ceiling mapceil::rows(512, 1500, 65536); hourly files in <gallery>/.avmsgs;
+  //     kKeepS 24 h; kDiskMaxBytes 96 MB + kDiskFloorBytes 64 MB; .seq high-water; before= / key= / total); avMsgs.ts
+  //     (avLogNext older pages at the reader's end, key= for a tapped aircraft, avMsgCeiling = clientMapRows, avMsgLabel
+  //     "last 24 h" / "N of" + the total); mapChrome.ts setFilter (the words cleared with the line; re-measured on show).
+  { v: 'V12 (experimental)', detail: 'BETA100 HOTFIX — THE AIRCRAFT MESSAGES LIST NOW KEEPS THE WHOLE DAY. On a busy airband the MESSAGES tab of the air & sea map said “latest 500” and seemed to start again every few minutes: the server only kept its newest 1,500 messages. It now writes every ACARS, VDL2 and HFDL message it decodes to disk and keeps the last 24 hours, through restarts and updates, so the list no longer resets. The tab says the time it covers and how many messages there are (“MESSAGES · last 24 h 6075”). Scroll to the bottom of the list and older messages load, a page at a time. Tap an aircraft and its list now comes from the server, so you see all of its messages from the last 24 hours, not only the recent ones your device had loaded. Your device keeps as many as its memory allows (from 4,096 on a small phone to 32,768 on a computer); when that is fewer than the server has, the tab says so (“last 24 h · 4,096 of 6075”). Also fixed: the “Messages from …” line with its × ALL button sometimes did not appear after you chose an aircraft, until you resized the window. It now always shows while the list is filtered. SERVER OWNERS: the messages are kept beside the gallery, not in its space: at most 96 MB, and never using the disk’s last 64 MB (a busy day of VDL2 is about 30 MB, more with message text switched on). Message text is still kept only if you have switched it on. Needs a VibeServer updated to this beta.' },
   // ★★★ NO V4L NOTE HERE, DELIBERATELY. A release note is a promise about the app the reader is
   //     holding, and this app cannot drive a dongle: iOS has no RTL-SDR driver (declined, on
   //     purpose) and Jr is a remote. V4L support is real, but it lives in VibeServer and in

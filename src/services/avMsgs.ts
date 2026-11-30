@@ -107,7 +107,8 @@ export function avMsgToLive(m: AvMsg): LiveMsg {
 }
 
 const fmtN = (x: number) => Math.round(x).toLocaleString('en-GB');
-/** The tab's words: the window the list covers and — only when this device does not hold every one — "N of M".
+/** The tab's words: the window the list covers and — only when this device does not hold every one — "N of" (the tab's
+ *  count, the server's total, completes it: "last 24 h · 4,096 of 6,075").
  *  `held`: the messages this list holds (unfiltered on an older server); `total`: the server's count for the window (and
  *  the aircraft, when filtered) — a v2 server's; `capped`: an older server's cap bit. Never "latest N" with a filtered count. */
 export function avMsgLabel(o: { windowS: number; keepS?: number; shown?: number; held?: number; total?: number | null; capped: boolean; log: boolean;
@@ -119,7 +120,8 @@ export function avMsgLabel(o: { windowS: number; keepS?: number; shown?: number;
   const base = o.session ? 'this session' : win >= keep ? 'last 24 h' : h >= 1 ? `last ${Math.round(h)} h` : `last ${Math.max(1, Math.round(win / 60))} min`;
   const held = o.held ?? o.shown ?? 0;
   if (o.v2) {
-    if (o.total != null && o.ceiling != null && held >= o.ceiling && o.total > held) return `${base} \u00b7 ${fmtN(held)} of ${fmtN(o.total)}`;
+    // ★ the tab's own count is the TOTAL (avLogCount), so the words end "… 4,096 of" and the tab reads "last 24 h · 4,096 of 6,075"
+    if (o.total != null && o.ceiling != null && held >= o.ceiling && o.total > held) return `${base} \u00b7 ${fmtN(held)} of`;
     return base;
   }
   if (o.capped) return `latest ${fmtN(held)}`;   // ★ an older server's own cap: what it HOLDS, never a filtered count
@@ -156,7 +158,8 @@ export type AvLogAsk = { kind: 'back' | 'new' | 'older'; query: string };
  *  the server has more, this device has room), else what is NEW. One call a tick — the poll floor is the caller's. */
 export function avLogNext(st: AvLog, o: { windowS: number; ceiling: number; wantOlder: boolean }): AvLogAsk {
   const key = st.key || undefined;
-  if (!st.cur || o.windowS > st.win + 1) return { kind: 'back', query: avMsgsQuery({ windowS: o.windowS, key, max: Math.min(o.ceiling, AV_MSGS_PAGE * 2) }) };
+  // ★ the backfill is as big as one call carries (1 500): an older server cannot page back, so its first answer is all it gives
+  if (!st.cur || o.windowS > st.win + 1) return { kind: 'back', query: avMsgsQuery({ windowS: o.windowS, key, max: Math.min(o.ceiling, AV_MSGS_OLDER_PAGE) }) };
   if (o.wantOlder && st.v2 && st.more && st.msgs.length < o.ceiling && st.msgs.length) {
     const before = st.msgs[st.msgs.length - 1].id;
     return { kind: 'older', query: avMsgsQuery({ windowS: o.windowS, key, before, max: Math.min(AV_MSGS_OLDER_PAGE, o.ceiling - st.msgs.length) }) };

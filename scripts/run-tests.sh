@@ -370,6 +370,9 @@ flags_for() {
     test-pll-iq)           echo "-O2" ;;
     # ★ V12 aviation: -O2 — each test times its receiver against real time (CPU per capture second).
     test-acars|test-acars-apps|test-vdl2|test-hfdl|test-avi-service|test-aircraft-share) echo "-O2 -lpthread" ;;
+    # ★★★ beta100 hotfix the datalink MESSAGE LOG, RAM + disk 24 h (vibe_avi_msglog.h): its own thread, temp folders, 6 h at
+    #     5.4 messages/s for the 256 MB budget (~0.5 s) and a 5 s wait for the thread's write. -O2 -lpthread.
+    test-avi-msglog)       echo "-O2 -lpthread" ;;
     test-maritime-combo)   echo "-O2 -lpthread" ;;   # ★ beta96 AIS + DSC ch 70 from one wide capture (vibe_maritime_combo.h)
     # ★ V12 RS41 radiosondes (docs/v12/RS41.md): -O2, the receiver timed against real time.
     test-rs41|test-rs41-service|test-sondes-types) echo "-O2 -lpthread" ;;
@@ -1071,6 +1074,10 @@ if node --no-warnings scripts/test_recordBuffer.ts; then pass=$((pass+1)); else 
 if node --no-warnings scripts/test_cw_list.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 CW words (cwVocab / cwFormat): the PLAIN key's reading, the terms guide's search, the speed range, the QRZ links.
 if node --no-warnings scripts/test_cw_vocab.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ beta100 hotfix the DATALINK MESSAGES list's client rules (src/services/avMsgs.ts, web + app): the ceiling (never 500 for an
+#     unknown memory), the tab words ("last 24 h", "N of" only when the device is full, never "latest N" filtered), the list's
+#     state (backfill / new / older pages / a gap / one aircraft's key=), an older server's fallback.
+if npx tsx scripts/test_av_msgs.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 ISM (src/services/ism.ts): the app's ISM against the web's — sanitiser, lines in every unit, status, filter, capability.
 if npx tsx scripts/test_ism_app.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 the NAVTEX map's client rules (src/services/navtexMap.ts, navtexWarn.ts, navtexIcons.ts): sites, the why, the slot,
@@ -2379,6 +2386,11 @@ if [ -x "$OUT/test-vdl2" ] && [ -n "${VIBESERVER_BIN:-}" ]; then
   if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
   # ★★ V12 2026-11-16 the AVIATION MAP in the web client: two radio processes (ADS-B + DATALINK), one table, headless Edge
   VIBE_VDL2_CLIP="$OUT/vdl2-clip.cu8" VIBE_ADSB_SYN_CLIP="$OUT/adsb-syn-clip.u8" node scripts/test-web-avmap.mjs; rc=$?
+  if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+  # ★★★ beta100 hotfix the MESSAGES list over 24 h (vibe_avi_msglog.h + avMsgs.ts): a seeded day in the log folder, the server's
+  #     RAM at its floor, the page as the smallest device — > 1 500 held, older pages as it scrolls, "4,096 of", a tapped
+  #     aircraft's whole day, the "Messages from …" line + × ALL at five sizes, the 5 s floor, a restart. Headless Edge, muted.
+  VIBE_VDL2_CLIP="$OUT/vdl2-clip.cu8" node scripts/test-web-avmsgs.mjs; rc=$?
   if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
   # ★★★ V12 THE MAP CONTROL CARDS (docs/v12/MAP-CONTROL-CARDS.md) — the real page from real vibeservers, headless Edge,
   #     --mute-audio: the cards at three widths, the shared tuner on a map, the drawer's live waterfall (and the server's
