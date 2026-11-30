@@ -1246,6 +1246,11 @@ struct Skimmer::Impl {
                 }
             }
         }
+        // ★★ V12 11-30 one lost element put back (CallBook::repairOne) — only for a read that is not trusted as it stands
+        if (fresh && cfg.callBook && !book.known(call, t0) && !book.scp(call)) {
+            const std::string r = book.repairOne(scope, hz, call, t0);
+            if (!r.empty()) call = r;
+        }
         CwStats::shared().identified(call, hz, t0);
         CwStats::shared().maybeLog(t0);
         // ★★ A STRAY LETTER ON THE END (V12, 2026-10-29: "DB70DLRS" on 80 m — a special call and the next word's first
