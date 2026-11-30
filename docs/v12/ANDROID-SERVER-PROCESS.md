@@ -167,7 +167,7 @@ Stuart: *"all settings for android need to be on the remote setup page"*.
 | Local name (`vs_name`), mDNS (`vs_advertise`) | remote — `name`, `mdns` | all |
 | Landing message, link, label | remote | all |
 | Uncompressed audio (`vs_uncompressed`) | remote | all |
-| Behind a reverse proxy (`vs_proxies`) | remote (Advanced) | all |
+| Connections → trusted proxy addresses (`vs_proxies`) | remote (Advanced) | all |
 | One radio per address (`vs_oneradioperip`) | remote — `maxRadiosPerIp` (yes/no on a phone) | all |
 | Decoders at once, RTTY skimmer workers | remote | all |
 | Gallery size / public / keep listeners' | remote | all |

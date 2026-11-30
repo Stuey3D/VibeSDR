@@ -4061,6 +4061,22 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                     onMinutes={(n) => { setMapTimeMin(n); void AsyncStorage.setItem(K.mapTimeMin, String(n)); }} />
                 </View>
   </>);
+  /* ★★★ b100 MAPS AND GALLERY — ONE SECTION (Stuart 11-30: "air and sea map and the maps/gallery on landing screen should be 1
+   *  tab ... Gallery storage gets moved and added to [it], but goes at the top to indicate these are the server main settings
+   *  the stuff below is optional to set"). The Setup page's #galleryCard, in its order: GALLERY STORAGE, then the two optional
+   *  parts. The three bodies are the old sections', unchanged (same keys, same saving). */
+  const secBody_mapsGallery = (<>
+            <Text style={[styles.hint, { color: C.textDim, fontFamily: F }]}>
+              What the decoders keep, and what anyone may look at without taking a radio. Gallery storage, at the top, is the one to
+              set; the map viewers and the landing screen below are optional {'—'} their defaults suit most servers.
+            </Text>
+            <Text style={[styles.section, { color: C.section, fontFamily: F }]}>GALLERY STORAGE</Text>
+            {secBody_gallery}
+            <Text style={[styles.section, { color: C.section, fontFamily: F }]}>AIR &amp; SEA MAP VIEWERS (OPTIONAL)</Text>
+            {secBody_airSeaMap}
+            <Text style={[styles.section, { color: C.section, fontFamily: F }]}>ON THE LANDING SCREEN AND THE DIRECTORY (OPTIONAL)</Text>
+            {secBody_landingLinks}
+  </>);
   const secBody_pskr = (<>
             {/* ★★ V12 beta90 PSK REPORTER / WSPRnet / THE DMR ID LOOKUP (docs/v12/PSK-REPORTER.md, DMR-ID.md) — the Setup
                 page's card, the same words. Saved on the next Start, like its neighbours. */}
@@ -6119,21 +6135,20 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       summary: [adminPw.trim() ? 'Admin password set' : 'No admin password', pinMode === 'off' ? 'no PIN' : 'PIN on'].join(' · '),
       must: blockOf('security'),
       advise: remoteAccess ? '' : 'Remote settings off: settings can only be changed on this device' },
-    { key: 'network', title: 'On your network', body: secBody_localName,
+    { key: 'network', title: 'Local Network', body: secBody_localName,   // ★ b100 the Setup page's new name (Stuart 11-30)
       summary: (advertise ? 'Advertised as ' : 'Hidden · ') + (name.trim() || 'VibeSDR'), must: '' },
     { key: 'location', title: 'Where this receiver is', body: vs ? secBody_location : null,
       summary: locMoving ? 'On the move' : locMode === 'manual' ? locCity.trim() : 'Not set',
       must: '', advise: locationMust(locMode, !!locCity.trim(), !!locMoving) },
-    { key: 'proxy', title: 'Behind a reverse proxy', body: vs ? secBody_proxy : null,
-      summary: proxies.trim() ? 'Trusting ' + proxies.trim() : 'No proxy', must: '' },
     { key: 'webClient', title: 'Web client', body: vs ? secBody_webClient : null,
       summary: webServer ? 'Browsers can connect' : 'The app only', must: '' },
-    { key: 'landingLinks', title: 'Maps and gallery on the landing screen', body: vs ? secBody_landingLinks : null,
-      summary: landingLinksSummary(landingLinks, landingLinksWhere, galleryPublic), must: '' },
+    // ★★★ b100 MAPS AND GALLERY — the Setup page's one card (Stuart 11-30): the gallery's storage first, then the optional
+    //    air & sea map viewers and the landing screen. One line: the size, who sees it, where it shows.
+    { key: 'mapsGallery', title: 'Maps and gallery', body: vs ? secBody_mapsGallery : null,
+      summary: [`${n(galleryMb)} MB`, galleryPublic ? 'everyone sees it' : 'only you',
+                landingLinksSummary(landingLinks, landingLinksWhere, galleryPublic)].join(' · '), must: '' },
     { key: 'community', title: 'VibeSDR community map', body: vs ? secBody_community : null,
       summary: communityMap ? 'Sharing to the community map' : 'Not sharing', must: '' },
-    { key: 'airSeaMap', title: 'Air & sea map', body: vs ? secBody_airSeaMap : null,
-      summary: (mapViewers ? `Up to ${mapViewers} viewers` : 'No viewer limit') + (mapTimeMin ? ` · ${mapTimeMin} min each` : ''), must: '' },
     { key: 'aircraftFeeds', title: 'Aircraft feeds from other receivers', body: vs ? secBody_aircraftFeeds : null,
       summary: feeds.length ? feeds.map(feedTitle).join(' · ') : 'None', must: '' },
     { key: 'adsbFeed', title: 'Share ADS-B with flight trackers', body: vs ? secBody_adsbFeed : null,
@@ -6148,16 +6163,16 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       summary: (FPS_TIERS.find((t) => t.key === fps) || { label: '' }).label, must: '' },
     { key: 'eibi', title: 'Shortwave schedule', body: vs ? secBody_eibi : null,
       summary: (eibiMsg || 'Downloaded when the server starts').split('\n')[0], must: '' },
-    // ★★★ beta98 DECODERS (the Setup page's group): the limits, then the gallery
+    // ★★★ b100 (Stuart 11-30: "decoders at once needs to go up with the processor governor and benchmark") THIS SERVER, after
+    //    the benchmark — setupSections places them; the CPU priority stays beside them
     { key: 'decoders', title: 'Decoders at once', body: vs ? secBody_decoders : null,
       summary: (decoderMax > 0 ? `${decoderMax} at once` : 'Automatic') + (rttySkimWorkers > 0 ? ` · RTTY skimmer ${rttySkimWorkers} at a time` : ''), must: '' },
-    // ★★★ b97-cpu-budget (setupSections 'bgPriority', between the limits and the gallery): drawn only where the box-wide budget runs
+    // ★★★ b97-cpu-budget (setupSections 'bgPriority', straight after the limits): drawn only where the box-wide budget runs
     { key: 'bgPriority', title: 'Background decoding priority', body: vs ? secBody_bgPriority : null,
       summary: bgPrio && bgPrio.active ? (bgPrio.saved ? 'Your order' : 'Default order') + ` · ${bgPrio.rows.filter((r) => !r.fixed).length} decoders` : '', must: '' },
-    { key: 'connections', title: 'Connections from one browser', body: vs ? secBody_connections : null,
-      summary: oneRadioPerIp ? 'One per browser' : 'Several allowed', must: '' },
-    { key: 'gallery', title: 'Gallery storage', body: vs ? secBody_gallery : null,
-      summary: `${n(galleryMb)} MB` + (galleryPublic ? ' · public' : ' · only you'), must: '' },
+    // ★★ b100 CONNECTIONS — the Setup page's one card (Stuart 11-30): the trusted proxies, then the per-browser rule
+    { key: 'connections', title: 'Connections', body: vs ? (<>{secBody_proxy}{secBody_connections}</>) : null,
+      summary: [proxies.trim() ? 'Proxy ' + proxies.trim() : 'No proxy', oneRadioPerIp ? '1 per browser' : 'several per browser'].join(' · '), must: '' },
     { key: 'landingMsg', title: 'Landing screen message', body: vs ? secBody_landingMsg : null,
       summary: landingMsg.trim() ? landingMsg.trim().slice(0, 60) : 'None', must: '' },
     { key: 'battery', title: 'Battery', body: vs ? secBody_battery : null,

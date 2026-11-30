@@ -13,24 +13,27 @@ const ok = (c: boolean, m: string) => { if (c) pass++; else { fail++; console.lo
 ok(RADIO_ORDER.slice(0, 12).join() === 'name,opMode,zoom,listeners,antenna,hardware,whereTune,gainLimits,modes,rawIq,landing,background',
    'radio: name · operating mode · zoom (the page\'s Spectrum detail) · listeners · antenna · rate+gain · where listeners may tune · gain limits · modes · raw IQ · landing · background');
 // ── ★★★ beta98 b98-setup-groups the GROUPS (Stuart 11-28: "reverse proxy, mDNS, advertise on vibesdr … go under networking") ──
-ok(SERVER_GROUPS.map((g) => g.title).join() === 'This server,Security,Networking,Location,Sharing & maps,Decoders,For listeners',
+ok(SERVER_GROUPS.map((g) => g.title).join() === 'This server,Security,Networking,Location,Sharing & maps,For listeners',
    `server groups in order (${SERVER_GROUPS.map((g) => g.title).join(' · ')})`);
 ok(RADIO_GROUPS.map((g) => g.title).join() === 'Basics,Hardware & limits,Modes & decoders,For listeners,Power',
    `radio groups in order (${RADIO_GROUPS.map((g) => g.title).join(' · ')})`);
 {
   const inGrp = (gs: typeof SERVER_GROUPS, id: string) => gs.find((g) => g.id === id)!.keys;
-  ok(['network', 'proxy', 'webClient'].every((k) => inGrp(SERVER_GROUPS, 'networking').includes(k)), 'mDNS (on your network), reverse proxy, web client under NETWORKING');
-  ok(['community', 'airSeaMap', 'aircraftFeeds', 'adsbFeed', 'pskr'].every((k) => inGrp(SERVER_GROUPS, 'sharing').includes(k)), 'maps, feeds and PSK Reporter under SHARING & MAPS');
-  ok(inGrp(SERVER_GROUPS, 'decoders').join() === 'decoders,bgPriority,gallery', 'beta98: DECODERS — the limits, the CPU priority (at integration), the gallery (as the Setup page)');
-  ok(inGrp(SERVER_GROUPS, 'networking').join() === 'network,proxy,connections,webClient' && !inGrp(SERVER_GROUPS, 'listeners').includes('connections'),
-     'beta98: connections from one browser in NETWORKING, after the proxy — server-wide (Stuart)');
+  // ★★★ b100 (Stuart 11-30) the Setup page's regroup, mirrored
+  ok(inGrp(SERVER_GROUPS, 'sharing').join() === 'mapsGallery,community,aircraftFeeds,adsbFeed,pskr',
+     'b100: SHARING & MAPS — Maps and gallery (gallery storage first), the community map directly above the feeds / ADS-B and PSK Reporter');
+  ok(inGrp(SERVER_GROUPS, 'this-server').join() === 'bench,decoders,bgPriority,protocol,battery' && !SERVER_GROUPS.some((g) => g.id === 'decoders'),
+     'b100: Decoders at once and the CPU priority straight after the benchmark; no DECODERS group');
+  ok(inGrp(SERVER_GROUPS, 'networking').join() === 'network,connections,webClient' && !SERVER_ORDER.includes('proxy'),
+     'b100: CONNECTIONS (the proxy + the per-browser rule) in NETWORKING, after Local Network');
+  ok(!['gallery', 'airSeaMap', 'landingLinks', 'proxy'].some((k) => SERVER_ORDER.includes(k)), 'b100: the merged sections\' old keys are gone');
   ok(SERVER_GROUPS.flatMap((g) => g.keys).length === new Set(SERVER_GROUPS.flatMap((g) => g.keys)).size
      && RADIO_GROUPS.flatMap((g) => g.keys).length === new Set(RADIO_GROUPS.flatMap((g) => g.keys)).size,
      'no section is in two groups');
   ok(SERVER_ORDER.join() === SERVER_GROUPS.flatMap((g) => g.keys).join() && RADIO_ORDER.join() === RADIO_GROUPS.flatMap((g) => g.keys).join(),
      'the ORDER lists are the groups, flattened');
-  const g = groupSections([{ key: 'pskr' }, { key: 'zzNew' }, { key: 'proxy' }, { key: 'bench' }, { key: 'network' }], SERVER_GROUPS);
-  ok(g.map((x) => x.group.id + ':' + x.items.map((i) => i.key).join('+')).join(' ') === 'this-server:bench networking:network+proxy sharing:pskr other:zzNew',
+  const g = groupSections([{ key: 'pskr' }, { key: 'zzNew' }, { key: 'connections' }, { key: 'bench' }, { key: 'network' }], SERVER_GROUPS);
+  ok(g.map((x) => x.group.id + ':' + x.items.map((i) => i.key).join('+')).join(' ') === 'this-server:bench networking:network+connections sharing:pskr other:zzNew',
      `groupSections: empty groups left out, Stuart's order inside, an unknown key last under ${OTHER_GROUP.title} (${g.map((x) => x.group.id).join(' ')})`);
 }
 ok(SERVER_ORDER.indexOf('bench') < SERVER_ORDER.indexOf('devicePassword') && SERVER_ORDER.indexOf('devicePassword') < SERVER_ORDER.indexOf('location')
@@ -178,10 +181,16 @@ ok(/must: blockOf\('security'\)/.test(S) && /must: blockOf\('adsbFeed'\)/.test(S
 // the hooks live before the screen's early returns
 const hookAt = S.indexOf('useState<SectionMemo>'), early = S.indexOf("if (Platform.OS !== 'android' || !vibeServerSupported)");
 ok(hookAt > 0 && hookAt < early, 'the section memory is a hook declared before the early returns');
-// ★★★ b97-cpu-budget the background decoding priority: the Setup page's list, in DECODERS, drawn only where the budget runs
+// ★★★ b97-cpu-budget the background decoding priority: the Setup page's list, beside Decoders at once (THIS SERVER, b100),
+//    drawn only where the budget runs
 {
-  const bp = S.indexOf("key: 'bgPriority'"), dec = S.indexOf("key: 'decoders'"), gal = S.indexOf("key: 'gallery'");
-  ok(bp > dec && bp < gal, "the 'bgPriority' section sits between Decoders at once and Gallery storage (its slot in DECODERS)");
+  const bp = S.indexOf("key: 'bgPriority'"), dec = S.indexOf("key: 'decoders'");
+  ok(bp > dec && SERVER_ORDER.indexOf('bgPriority') === SERVER_ORDER.indexOf('decoders') + 1, "the 'bgPriority' section sits straight after Decoders at once");
+  ok(/key: 'mapsGallery', title: 'Maps and gallery'/.test(S) && S.indexOf('GALLERY STORAGE</Text>') < S.indexOf('AIR &amp; SEA MAP VIEWERS (OPTIONAL)')
+     && S.indexOf('AIR &amp; SEA MAP VIEWERS (OPTIONAL)') < S.indexOf('ON THE LANDING SCREEN AND THE DIRECTORY (OPTIONAL)'),
+     'b100: one Maps and gallery section — gallery storage first, then the optional map viewers and landing screen');
+  ok(/key: 'connections', title: 'Connections', body: vs \? \(<>\{secBody_proxy\}\{secBody_connections\}<\/>\)/.test(S) && /key: 'network', title: 'Local Network'/.test(S),
+     'b100: Connections = the proxy then the per-browser rule; Local Network');
   ok(/const secBody_bgPriority = bgPrio && bgPrio\.active \?/.test(S), 'it is drawn only where the box-wide budget runs (active) — never a list that does nothing');
   ok(/\/vibeserver\/bg-priority/.test(S) && /Listeners and satellite passes — always first/.test(S) && /bgPrioMove\(r\.key, -1\)/.test(S),
      'it reads the same rows (GET /vibeserver/bg-priority), shows the fixed first row, and moves rows with ▲▼ (a TV remote)');

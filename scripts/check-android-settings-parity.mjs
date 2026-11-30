@@ -71,7 +71,7 @@ const TABLE = [
   P(['dirList', 'dirName', 'dirPublicUrl', 'tunnelResume', 'dirShareSec'], 'ADVERTISE ON VIBESDR.NET'),
   P(['batteryPauseAt', 'batteryResumeAt'], 'batteryPauseAt', 'batteryPauseAt'),
   P(['landingMessage', 'landingLinkUrl', 'landingLinkLabel'], "title: 'Landing screen message'", 'landingMessage'),
-  P(['trustedProxies'], "title: 'Behind a reverse proxy'", 'trustedProxies'),
+  P(['trustedProxies'], "title: 'Connections', body: vs ? (<>{secBody_proxy}", 'trustedProxies'),   // ★★ b100 the CONNECTIONS card (Stuart 11-30)
   P(['maxRadiosPerIp'], 'oneRadioPerIp', 'oneRadioPerIp'),
   P(['decoderMax'], 'DECODERS', 'decoderMax'),
   P(['rttySkimWorkers'], 'RTTY skimmer', 'rttySkimWorkers'),   // ★ V12 the RTTY skimmer's search workers, under DECODERS

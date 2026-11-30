@@ -29,15 +29,16 @@ export function normLandingWhere(v: unknown): LandingLinksWhere {
 /** The note beside the setting: "Maps and gallery" with a private gallery shows the maps only. '' = no note. */
 export function landingLinksNote(what: LandingLinks, galleryPublic: boolean): string {
   return what === 'maps+gallery' && !galleryPublic
-    ? 'The gallery is only yours (Everyone may see the gallery is off, under Decoders → Gallery storage), so only the maps are shown.'
+    ? 'The gallery is only yours (Everyone may see the gallery is off, at the top of this section), so only the maps are shown.'
     : '';
 }
 
 /** The section's one-line summary (the Setup page's summaries say the same). */
 export function landingLinksSummary(what: LandingLinks, where: LandingLinksWhere, galleryPublic: boolean): string {
-  if (what === 'off') return 'Off';
-  const w = what === 'maps' || !galleryPublic ? 'Maps' : 'Maps and gallery';
-  return `${w} · ${where === 'landing+directory' ? 'landing screen and directory' : 'landing screen only'}`;
+  // ★★ b100 the END of the "Maps and gallery" line (after the size and who sees it) — the Setup page's same words
+  if (what === 'off') return 'not on the landing screen';
+  const w = what === 'maps' || !galleryPublic ? 'maps' : 'maps and gallery';
+  return `${w} on the landing screen${where === 'landing+directory' ? ' and directory' : ''}`;
 }
 
 /** The server's rule, mirrored (vibe_landing_viewers.h shown()) — for tests and the app's own server preview. */

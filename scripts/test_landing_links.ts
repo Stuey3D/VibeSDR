@@ -83,9 +83,9 @@ ok(LANDING_WHERE_OPTIONS.map((o) => o[1]).join('|') === 'Landing screen only|Lan
 console.log('── the note and the summary ──');
 ok(/only the maps are shown/.test(landingLinksNote('maps+gallery', false)), 'Maps and gallery + a private gallery: the note says only the maps are shown');
 ok(landingLinksNote('maps+gallery', true) === '' && landingLinksNote('maps', false) === '' && landingLinksNote('off', false) === '', 'no note otherwise');
-ok(landingLinksSummary('off', 'landing+directory', true) === 'Off', 'summary: Off');
-ok(landingLinksSummary('maps+gallery', 'landing+directory', true) === 'Maps and gallery · landing screen and directory', 'summary: both, both places');
-ok(landingLinksSummary('maps+gallery', 'landing', false) === 'Maps · landing screen only', 'summary: a private gallery says Maps');
+ok(landingLinksSummary('off', 'landing+directory', true) === 'not on the landing screen', 'summary: Off (b100: the end of the Maps and gallery line)');
+ok(landingLinksSummary('maps+gallery', 'landing+directory', true) === 'maps and gallery on the landing screen and directory', 'summary: both, both places');
+ok(landingLinksSummary('maps+gallery', 'landing', false) === 'maps on the landing screen', 'summary: a private gallery says maps');
 
 console.log('── the deep link (the directory\'s MAPS / GALLERY) ──');
 ok(landingOpenOf('?open=map') === 'map' && landingOpenOf('?x=1&open=gallery') === 'gallery', '?open=map / ?open=gallery');

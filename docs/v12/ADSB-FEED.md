@@ -28,7 +28,7 @@ Stuart, 2026-11-26, in steps:
     `mapTimeMin` (default 0).
   - Server wiring (`main.cpp applyAircraftFeeds`), `aircraft.json` with `feeds` / `feedWarn` at the door and through each
     radio, `admin/adsbfeed`, `addbeast`, `--beast-in` (diagnostic + tests).
-  - Setup page SERVER tab: ★ evening **"Air & sea map"** (Map viewers, Map time limit, the cost hint), "Aircraft feeds from
+  - Setup page SERVER tab: ★ evening **"Air & sea map"** (b100: now the "Air & sea map viewers" part of **"Maps and gallery"**) (Map viewers, Map time limit, the cost hint), "Aircraft feeds from
     other receivers", "Share ADS-B with flight trackers". Admin page: the feeds row and ★ evening **AIR & SEA MAP (NO RADIO)**
     (viewers now of the limit, who; today's visits counted in VISITORS / TYPICAL VISIT).
   - ★ evening **The aircraft table as deltas** (`vibe_aircraft_delta.h`): `aircraft.json?d=<cursor>` answers only what changed;
