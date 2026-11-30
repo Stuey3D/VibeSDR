@@ -31,6 +31,11 @@ struct Vfo {
 /** ★ At most this many frequencies on one "WEFAX stations" VFO: each is a demodulator and a WEFAX decoder (bounded: a
  *  chart in progress is ≤ 5.4 MB in its gallery copy), so 8 is ≤ ~50 MB in the worst case of eight charts at once. */
 constexpr size_t kMaxFaxFreqs = 8;
+/** ★★★ rx888-everything (TEST BUILD, Stuart 2026-11-30) — at most this many HFDL frequencies on one "HFDL stations" VFO
+ *  (dec "hfdl-stations"): each is a USB demodulator + the listener's HFDL decoder (vibe_hfdl_run.h, ~3 % of a Pi 2 core),
+ *  all in the VFO's ONE decoder slot. Only DECODE EVERYTHING (vibe_bg_everything.h) makes such a VFO — one per HF
+ *  aeronautical band, so the ~100 ground-station frequencies spread over a dozen slots and their own threads. */
+constexpr size_t kMaxHfdlFreqs = 24;
 struct Profile {
     double centreHz = 500000;
     int    fromMin = 0, toMin = 0; ///< UTC minutes of the day; equal = all day
@@ -99,6 +104,11 @@ struct Config {
      *  decoding — the radio is never moved for them. Off: background decoding stops entirely while anyone is here. */
     bool keepInRange = true;
     std::vector<Profile> profiles;
+    /** ★★★ rx888-everything (TEST BUILD, Stuart 2026-11-30: "a single button to enable everything"): DECODE EVERYTHING.
+     *  On a radio wide enough (vibe_bg_everything.h offered()), the server generates the whole HF plan and runs IT instead
+     *  of `profiles` — which are kept exactly as the owner left them and run again the moment this is off. Stored as
+     *  "everything":true inside the same setting (every save path carries it); absent = off. */
+    bool everything = false;
 };
 
 constexpr size_t kMaxProfiles = 4;
@@ -191,6 +201,10 @@ inline const std::vector<DecoderDef>& decoders() {
         //    capture runs its own WEFAX demodulator and decoder — all in ONE decoder slot, each chart its own gallery item
         //    named by station and frequency. Its row's frequency means nothing (hz 0); the dial of each is 1.9 kHz below.
         { "wefax-stations", "WEFAX stations (several in one slot)", "wefax", "wefax", "usb", 1900, 0, 0,  false, false, 0 },
+        // ★★★ rx888-everything (TEST BUILD) — HFDL STATIONS: an HFDL decoder on each listed ground-station frequency (the
+        //    USB dial, Vfo::fax) inside the capture, all in ONE decoder slot — the "WEFAX stations" shape. Made only by
+        //    DECODE EVERYTHING (vibe_bg_everything.h); the Setup page never offers it and the save refuses it.
+        { "hfdl-stations", "HFDL ground stations (several in one slot)", "hfdl", "hfdl", "usb", 0, 0, 0,  false, false, 0 },
     };
     return d;
 }
@@ -213,7 +227,7 @@ inline double passbandHz(const Vfo& v) {
     const DecoderDef* d = decoderDef(v.dec);
     if (d && d->widthHz > 0) return d->widthHz;     // ★ a skimmer's whole segment
     // ★ beta98 HFDL: the burst is the carrier (dial + 1440 Hz) ± 1.2 kHz, so 240–2640 Hz of audio — 3 kHz, as FT8's
-    return v.mode == "nfm" ? 12500.0 : (v.dec == "ft8" || v.dec == "hfdl") ? 3000.0 : 2700.0;
+    return v.mode == "nfm" ? 12500.0 : (v.dec == "ft8" || v.dec == "hfdl" || v.dec == "hfdl-stations") ? 3000.0 : 2700.0;
 }
 /** ★ A skimmer VFO — CW, PSK or (V12 beta90) RTTY: fed IQ, no demodulator. */
 inline bool isSkimmer(const Vfo& v) { const DecoderDef* d = decoderDef(v.dec); return d && d->widthHz > 0; }
@@ -231,6 +245,10 @@ inline bool isBandSpots(const Vfo& v) { return v.dec == "spots-band"; }
 inline bool isNdbSkim(const Vfo& v) { return v.dec == "ndb-skim"; }
 /** ★★ A "WEFAX stations" VFO (V12 2026-11-22): a WEFAX decoder per ticked frequency (Vfo::fax), one slot, hz ignored. */
 inline bool isFaxStations(const Vfo& v) { return v.dec == "wefax-stations"; }
+/** ★★★ rx888-everything: an "HFDL stations" VFO — an HFDL decoder per listed dial (Vfo::fax), one slot, hz ignored. */
+inline bool isHfdlStations(const Vfo& v) { return v.dec == "hfdl-stations"; }
+/** ★ Either several-frequencies-in-one-slot VFO (WEFAX stations, HFDL stations): the runner's FaxSub channels. */
+inline bool isMultiStations(const Vfo& v) { return isFaxStations(v) || isHfdlStations(v); }
 /** ★★ THE NDB BAND, as the listener's NDB mode has it (vibe_ndb_service.h kBandLoHz / kBandHiHz / kMinSpanHz — the runner
  *  static_asserts they agree; this header is read by the daemon's save path without the decoder). */
 constexpr double kNdbBandLoHz = 190e3, kNdbBandHiHz = 535e3, kNdbMinSpanHz = 100e3;
@@ -270,7 +288,7 @@ inline std::string attachMsg(const Vfo& v) {
     else if (id == "wefax" || id == "wefax-stations")
         std::snprintf(b, sizeof b, "{\"lpm\":120,\"image_width\":1809,\"carrier\":%.0f,\"deviation\":400,"
                       "\"auto_start\":true,\"auto_stop\":true}", d->toneHz);
-    else if (id == "sstv" || id == "ft8" || id == "hfdl") std::snprintf(b, sizeof b, "{}");
+    else if (id == "sstv" || id == "ft8" || id == "hfdl" || id == "hfdl-stations") std::snprintf(b, sizeof b, "{}");
     else if (id == "aprs" || id == "aprs-hf") std::snprintf(b, sizeof b, "{\"baud_rate\":%.0f}", d->baud);
     else if (id == "dsc") std::snprintf(b, sizeof b, "{\"band\":\"hf\",\"center_frequency\":%.0f}", d->toneHz);
     else if (id == "dsc-vhf") std::snprintf(b, sizeof b, "{\"band\":\"vhf\"}");
@@ -300,6 +318,7 @@ inline bool parse(const std::string& json, Config& out, std::string& err) {
     if (const auto* v = j.get("on")) out.on = v->kind == antswitch::Json::Bool && v->b;
     if (const auto* v = j.get("waitMin")) if (v->kind == antswitch::Json::Num) out.waitSec = (int)std::lround(v->n * 60.0);
     if (const auto* v = j.get("keepInRange")) if (v->kind == antswitch::Json::Bool) out.keepInRange = v->b;
+    if (const auto* v = j.get("everything")) out.everything = v->kind == antswitch::Json::Bool && v->b;   // ★★★ rx888-everything
     if (const auto* sp = j.get("satPasses"); sp && sp->kind == antswitch::Json::Obj) {
         if (const auto* v = sp->get("on")) out.sat.on = v->kind == antswitch::Json::Bool && v->b;
         if (const auto* v = sp->get("minEl")) if (v->kind == antswitch::Json::Num) out.sat.minEl = std::max(0, std::min(90, (int)std::lround(v->n)));
@@ -361,7 +380,8 @@ inline bool parse(const std::string& json, Config& out, std::string& err) {
 inline std::string toJson(const Config& c) {
     std::string o = std::string("{\"on\":") + (c.on ? "true" : "false") + ",\"waitMin\":";
     char b[64]; std::snprintf(b, sizeof b, "%g", c.waitSec / 60.0); o += b;
-    if (!c.keepInRange) o += ",\"keepInRange\":false";   // ★ absent = on (the default), so older settings read back unchanged
+    if (!c.keepInRange) o += ",\"keepInRange\":false";
+    if (c.everything) o += ",\"everything\":true";   // ★★★ rx888-everything: absent = off (older settings read back unchanged)   // ★ absent = on (the default), so older settings read back unchanged
     o += ",\"profiles\":[";
     for (size_t i = 0; i < c.profiles.size(); i++) {
         const auto& p = c.profiles[i];
@@ -538,6 +558,8 @@ inline bool validate(const Config& c, double rate, std::string& err, int slotCap
             /* ★★ A WEFAX STATIONS VFO (V12 2026-11-22): no frequency of its own — its ticks. At least one, at most
              *  kMaxFaxFreqs, each from the station list (never a typed number), none twice, and at least one inside the
              *  capture (the rest wait: a ticked frequency outside it is simply not decoded while the radio is elsewhere). */
+            // ★★★ rx888-everything: an HFDL stations VFO is generated by Decode everything, never saved by hand
+            if (isHfdlStations(v)) { err = vn + ": HFDL stations are set up by \"Decode everything\" only \xe2\x80\x94 add single HFDL VFOs instead"; return false; }
             if (isFaxStations(v)) {
                 if (v.mode != "usb") { err = vn + ": WEFAX stations run on USB"; return false; }
                 if (v.fax.empty()) { err = vn + ": tick at least one WEFAX station frequency"; return false; }
