@@ -435,6 +435,14 @@ body.askLocked .mapGainHost .gRow{opacity:.45}
 .trkCard2[data-card="stats"] .stRow .k{font:700 9.5px/1 ui-monospace,Menlo,monospace;letter-spacing:.08em;color:#8fa2b5}
 .trkCard2[data-card="stats"] .stRow .v{font:700 12px/1 ui-monospace,Menlo,monospace;color:#ffd34d;white-space:nowrap}
 .trkCard2[data-card="stats"] .stRow .n{font:600 12px/1.2 system-ui,sans-serif;color:#e8eef5;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* ★ Stuart 11-30 ("the lines here need to scroll when there isnt enough space or on the desktop size the card opens larger"):
+ *  wider on a desktop-sized map, and a name that still does not fit SCROLLS — out, a pause, back — instead of ending "…".
+ *  The scroll distance is measured per row (--stOver, set in setStats); reduced motion keeps the ellipsis + the title. */
+.trkView:not([data-narrow]) .trkCards .cSide:has(> .trkCard2[data-card="stats"]:not([hidden])){width:min(560px,calc(100vw - 220px))}
+.trkCard2[data-card="stats"] .stRow .n.scr{text-overflow:clip}
+.trkCard2[data-card="stats"] .stRow .n.scr>span{display:inline-block;animation:stScroll var(--stDur,8s) ease-in-out infinite alternate}
+@keyframes stScroll{0%,18%{transform:translateX(0)}82%,100%{transform:translateX(calc(-1 * var(--stOver,0px)))}}
+@media (prefers-reduced-motion:reduce){.trkCard2[data-card="stats"] .stRow .n.scr>span{animation:none}.trkCard2[data-card="stats"] .stRow .n.scr{text-overflow:ellipsis}}
 .trkList .hd .srt .srtT{display:inline-flex;align-items:center;gap:4px;border-radius:6px!important;margin:0!important;padding:3px 6px!important;background:#1e2a36;color:#ffd34d;border:1px solid #33475a}
 .trkList .hd .srt .srtT .sIco{width:14px;height:14px}
 .trkList .hd .srt .srtT .sw{font:700 9.5px/1 ui-monospace,Menlo,monospace;letter-spacing:.06em}
@@ -2208,7 +2216,16 @@ export class TrackView {
     tabs.innerHTML = live.map((x) => `<button type="button" class="stTab" role="tab" data-st="${esc(x.mode)}" aria-selected="${x.mode === this.statsMode}">${esc(x.mode)}</button>`).join('');
     for (const b of Array.from(tabs.querySelectorAll('[data-st]')) as HTMLElement[]) b.onclick = (e) => { e.stopPropagation(); this.statsMode = b.dataset.st || ''; this.statsSig = ''; this.setStats(live); this.idleArm(); };
     const sec = live.find((x) => x.mode === this.statsMode)!;
-    body.innerHTML = sec.rows.map((r) => `<button type="button" class="stRow" role="listitem" data-key="${esc(r.key)}"${r.lat != null ? ` data-lat="${r.lat}" data-lon="${r.lon}"` : ''}><span class="k">${esc(r.label)}</span><span class="v">${esc(r.value)}</span><span class="n">${esc(r.name)}</span></button>`).join('');
+    body.innerHTML = sec.rows.map((r) => `<button type="button" class="stRow" role="listitem" data-key="${esc(r.key)}"${r.lat != null ? ` data-lat="${r.lat}" data-lon="${r.lon}"` : ''}><span class="k">${esc(r.label)}</span><span class="v">${esc(r.value)}</span><span class="n" title="${esc(r.name)}"><span>${esc(r.name)}</span></span></button>`).join('');
+    /* ★ the scroll for a name that does not fit (see .n.scr) — measured after layout, by how much it overflows */
+    requestAnimationFrame(() => {
+      for (const n of Array.from(body.querySelectorAll('.stRow .n')) as HTMLElement[]) {
+        const inner = n.firstElementChild as HTMLElement | null;
+        const over = inner ? inner.scrollWidth - n.clientWidth : 0;
+        n.classList.toggle('scr', over > 2);
+        if (over > 2) { n.style.setProperty('--stOver', `${over + 4}px`); n.style.setProperty('--stDur', `${Math.max(4, Math.min(14, over / 25 + 3)).toFixed(1)}s`); }
+      }
+    });
     for (const b of Array.from(body.querySelectorAll('.stRow')) as HTMLElement[]) b.onclick = (e) => {
       e.stopPropagation();
       const k = b.dataset.key || '';
