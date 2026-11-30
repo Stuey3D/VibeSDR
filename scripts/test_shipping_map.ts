@@ -25,7 +25,8 @@ eq('NAVTEX + a ship store + DSC alerts: all five, NAVTEX first', shipLayersPrese
 eq('AIS mode with nothing heard yet: SHIPS is there (the mode is the map)', shipLayersPresent({ ...none, aisMode: true }, 'ships'), ['ships', 'areas']);
 eq('AIS mode on a NAVTEX server: SHIPS first, then the NAVTEX layers with data', shipLayersPresent({ ...none, aisMode: true, stations: 4, weather: 9 }, 'ships'),
    ['ships', 'stations', 'weather', 'areas']);
-eq("DSC's MAP: DSC first, ships from the store next", shipLayersPresent({ ...none, dsc: 1, ships: 3 }, 'dsc'), ['dsc', 'ships', 'areas']);
+eq("DSC's MAP: DSC first, its coast stations (HFDL's stations rule), ships from the store next", shipLayersPresent({ ...none, dsc: 1, ships: 3 }, 'dsc'), ['dsc', 'coast', 'ships', 'areas']);
+eq('coast stations heard on a ships map: the layer after DSC', shipLayersPresent({ ...none, ships: 3, coast: 2 }, 'ships'), ['ships', 'coast', 'areas']);
 eq('one layer alone: no toggle row at all', shipToggles(['ships']), []);
 eq('the toggles in the order present', shipToggles(['dsc', 'ships', 'weather']).map((t) => t.label), ['DSC', 'SHIPS', 'WEATHER']);
 const L = shipLayersOf('{"ships":false}', '{"weather":false}');

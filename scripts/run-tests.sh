@@ -379,7 +379,8 @@ flags_for() {
     # ★★★ beta100 hotfix the datalink MESSAGE LOG, RAM + disk 24 h (vibe_avi_msglog.h): its own thread, temp folders, 6 h at
     #     5.4 messages/s for the 256 MB budget (~0.5 s) and a 5 s wait for the thread's write. -O2 -lpthread.
     test-avi-msglog)       echo "-O2 -lpthread" ;;
-    test-maritime-combo)   echo "-O2 -lpthread" ;;   # ★ beta96 AIS + DSC ch 70 from one wide capture (vibe_maritime_combo.h)
+    test-maritime-combo)   echo "-O2 -lpthread" ;;
+    test-dsc-coast)        echo "-O2 -lpthread" ;;   # ★ V12 11-30 DSC COAST STATIONS heard (vibe_dsc_coast.h): the table, describe() read back, the fold, the JSON   # ★ beta96 AIS + DSC ch 70 from one wide capture (vibe_maritime_combo.h)
     # ★ V12 RS41 radiosondes (docs/v12/RS41.md): -O2, the receiver timed against real time.
     test-rs41|test-rs41-service|test-sondes-types) echo "-O2 -lpthread" ;;
     # ★ V12 satellite engine (docs/v12/SATELLITE-ENGINE.md): SGP4 vectors, passes vs Skyfield, the catalogue, the lock.
@@ -614,6 +615,7 @@ deps_for() {
     #   (vibe_avi_front.h — the channeliser, FFT and decimators); pffft + kiss_fft from cobjs_for.
     test-acars|test-acars-apps|test-vdl2|test-hfdl|test-avi-service|test-aircraft-share) echo "$VDSP/channelizer.cpp $VDSP/fft.cpp $VDSP/ddc.cpp" ;;
     test-maritime-combo) echo "$VDSP/channelizer.cpp $VDSP/fft.cpp $VDSP/ddc.cpp android/app/src/main/cpp/decoders/dsc_decoder.cpp" ;;
+    test-dsc-coast)      echo "android/app/src/main/cpp/decoders/dsc_decoder.cpp" ;;
     # ★ V12 RS41: the same channeliser / FFT / half-bands (vibe_rs41_rx.h); pffft + kiss_fft from cobjs_for.
     test-rs41|test-rs41-service|test-sondes-types) echo "$VDSP/channelizer.cpp $VDSP/fft.cpp $VDSP/ddc.cpp" ;;
     *)                  echo "" ;;
@@ -1092,6 +1094,8 @@ if npx tsx scripts/test_navtex_map.ts; then pass=$((pass+1)); else fail=$((fail+
 # ★★ V12 2026-11-02 THE SHIPPING MAP's client rules (src/services/shippingMap.ts, navtexWind.ts): which layers are present,
 #    ships from the live report and the store, DSC pins from the box and the gallery, the time filter, the KEY, the arrows
 if npx tsx scripts/test_shipping_map.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ V12 11-30 DSC COAST STATIONS (src/services/dscCoast.ts): the masts placed, every one listed, the card, ships without a position
+if npx tsx scripts/test_dsc_coast.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if npx tsx scripts/test_sea_areas.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 APP PARITY 2 (2026-10-26): the app's PSK / JTTY / DSC boxes against the web's own modules — dials, channels, parsers,
 #    order, merges, where a tap tunes, the attach parameters, hints and colours, which keys a radio can reach.

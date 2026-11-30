@@ -184,6 +184,7 @@ static std::string ahfFirmwareJson(const vibe::AirspyHfSource& a) {
 #include "vibe_ism_gallery.h"   // ★★ V12 2026-10-25: ISM in the gallery — the day's log + summary card per band
 #include "vibe_posgal.h"        // ★★★ beta96 maps2: the day's sondes and VOR stations in the gallery (the AIR & SEA map's stored layers)
 #include "vibe_navtex_map.h"   // ★ V12 2026-11-01 the NAVTEX map: the stations received
+#include "vibe_dsc_coast.h"    // ★ V12 2026-11-30 DSC COAST STATIONS heard (the AIR & SEA map's layer, like HFDL STATIONS)
 #include "vibe_navtex_warn.h"  // ★ V12 2026-11-01 the NAVTEX map: the warnings (navtex-warn.idx beside the gallery)
 #include "vibe_navtex_warm.h"  // ★ V12 2026-11-20 the shipping map kept built in the background (vsnav, above Impl)
 #include "vibe_ndb_service.h"   // ★★ V12 2026-10-26: NDB skimmer — every beacon in the LF band, idents by consensus (docs/v12/NDB-SKIMMER.md)
@@ -7858,6 +7859,41 @@ vibe::navwarm::Worker& navWarmWorker() {
 }  // namespace vsnav
 using vsnav::navShared; using vsnav::navSyncLocked; using vsnav::navPlacedFreshLocked; using vsnav::navKey; using vsnav::navStationsJson;
 using vsnav::g_navWarmFirstTick; using vsnav::navWarmNow; using vsnav::navWarmWorker;
+
+/* ── ★★ V12 2026-11-30 DSC COAST STATIONS (vibe_dsc_coast.h): the gallery's DSC day logs read back, folded per coast
+ *  station. Cached per `since` while the gallery's DSC items are unchanged (Gallery::kindStamp — another kind's save does
+ *  not count); a window's edge is good for 1 % of it (20 s … 5 min). The day logs are collected first (forEachLive holds
+ *  the store's lock) and read after, oldest day first; only the days the window reaches. */
+namespace vsdsc {
+struct Cached { uint64_t stamp = 0; int64_t at = 0; std::string json; };
+std::mutex& mtx() { static std::mutex m; return m; }
+std::map<long, Cached>& cache() { static std::map<long, Cached> c; return c; }
+}  // namespace vsdsc
+std::string dscCoastJson(long since, int64_t now) {
+    auto& g = vibe::gallery::shared();
+    const uint64_t stamp = g.kindStamp("dsc");
+    {
+        std::lock_guard<std::mutex> lk(vsdsc::mtx());
+        auto it = vsdsc::cache().find(since);
+        const int64_t ttl = since <= 0 ? 300 : std::min<int64_t>(300, std::max<int64_t>(20, since / 100));
+        if (it != vsdsc::cache().end() && it->second.stamp == stamp && now - it->second.at < ttl) return it->second.json;
+    }
+    const int64_t from = since ? now - since : 0;
+    std::vector<std::pair<int64_t, std::string>> logs;
+    g.forEachLive("dsc", [&](const std::string& l) {
+        std::string f; int64_t day = 0;
+        if (vibe::dsccoast::dayLogOf(l, f, day) && day + 86400 > from) logs.emplace_back(day, f);
+    });
+    std::sort(logs.begin(), logs.end());
+    vibe::dsccoast::Fold fold(from);
+    std::string text;
+    for (const auto& d : logs) if (g.readItem(d.second, text, 8u << 20)) vibe::dsccoast::foldLog(fold, d.first, text);
+    std::string j = vibe::dsccoast::toJson(fold.finish(), now, since);
+    std::lock_guard<std::mutex> lk(vsdsc::mtx());
+    if (vsdsc::cache().size() > 8) vsdsc::cache().clear();
+    auto& c = vsdsc::cache()[since]; c.stamp = stamp; c.at = now; c.json = j;
+    return j;
+}
 
 /* ══ V12 beta94 THE COMMUNITY MAP — what this server shares (vibe_community.h; docs/v12/COMMUNITY-MAP.md) ═══════════════
  * ★★★ Every section comes from what the server STORES (Stuart 11-25: "we can use existing data that is on the servers too"):
@@ -32231,6 +32267,18 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 size_t total = 0;
                 const auto v = vibeais::store::read(g.dir(), q, &total);
                 reply("200 OK", "application/json", vibeais::store::toJson(v, now, q.tracks, total, g.dir()));
+                return;
+            }
+            /* ★★ V12 2026-11-30 DSC COAST STATIONS (vibe_dsc_coast.h, docs/v12/DSC-COAST.md; Stuart: "do the same as we do for
+             *  the hfdl stations"): every coast station named in a DSC call this server heard (any radio — the gallery's day
+             *  logs), placed from the ITU's coast-station list, its last calls, and the ships that called it (no position).
+             *  ?since=<seconds back> (0 / absent = everything still in the gallery). The same read rule as the gallery.
+             *  "off":1 where the owner switched DSC off. ★ Cached per `since` while the gallery's DSC items are unchanged. */
+            if (path == "/vibeserver/gallery/dsc-coast.json") {
+                if (vsModeBlocked("dsc")) { reply("200 OK", "application/json", "{\"stations\":[],\"ships\":[],\"calls\":0,\"off\":1}"); return; }
+                long since = std::max(0L, std::atol(qv("since").c_str()));
+                if (since > 400L * 86400) since = 0;
+                reply("200 OK", "application/json", dscCoastJson(since, vibe::gallery::nowUtc()));
                 return;
             }
             if (path == "/vibeserver/gallery/navtex-stations.json") {

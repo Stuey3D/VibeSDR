@@ -3264,6 +3264,19 @@ export class TrackView {
     this.layer = null;
     try { this.vm?.destroy(); } catch (e) { console.error('[tracks] map destroy', e); }
     this.vm = null;
+    /* ★ V12 11-30 a canvas redraw already queued when the map goes: Leaflet 1.9 runs it on the removed renderer, which has
+     *  no context any more ("Cannot read properties of undefined (reading 'save' / 'clearRect')" in Canvas._clear —
+     *  test-web-dsc, the AIR & SEA map closed while it framed a far DSC coast station). The renderers skip a redraw once
+     *  their context is gone. */
+    try {
+      const Lc = (window as any).L?.Canvas;
+      if (this.lmap && Lc) this.lmap.eachLayer((l: any) => {
+        if (!(l instanceof Lc) || l.__vsGuard) return;
+        // ★ per instance: a redraw already queued holds the prototype's _redraw, which looks _clear / _draw up on `this`
+        for (const k of ['_clear', '_draw']) { const f = l[k]; l[k] = function (this: any, ...a: unknown[]) { return this._ctx ? f.apply(this, a) : undefined; }; }
+        l.__vsGuard = true;
+      });
+    } catch (e) { console.error('[tracks] Leaflet renderer guard', e); }
     try { this.lmap?.remove(); } catch (e) { console.error('[tracks] Leaflet remove', e); }
     this.lmap = null; this.vmL = null;
     // ★ V12 2026-11-02: the KEY stays (it is the view's, not the map's) — it was removed here, so a map closed and opened

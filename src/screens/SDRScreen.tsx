@@ -200,6 +200,7 @@ import { mergeDscCall, dscParams, dscTuneFor, dscChannelsReachable, dscPanelChan
          dscItems, dscListRows, dscKey, DSC_MAP_EMPTY, type DscCall } from '../services/dsc';
 // ★★ V12 2026-11-02 THE SHIPPING MAP — AIS, DSC and NAVTEX on one map, the rules the web shares (docs/v12/SHIPPING-MAP.md)
 import { seaCompose, seaAreasFor, seaPlaceMet } from '../services/seaAreas';   // ★ V12 2026-11-02 the SEA AREAS
+import { coastSanitise, coastItems, coastRows, coastShipRows, coastStatus, coastShipIndex, type CoastReport } from '../services/dscCoast';   // ★★ V12 11-30 DSC COAST STATIONS
 import { shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent, shipToggles, shipOn, storeSanitise, shipShips, shipItems, shipRows, shipStatus,
          dscPinsFromCalls, dscPinsFromGallery, dscPinsMerge, dscInRange, dscPinItems, dscPinRows, dscStatus, DSC_SHIP_EMPTY,
          type ShipLayers, type ShipLayerId, type ShipFocus, type StoredShips, type DscPin } from '../services/shippingMap';
@@ -3290,6 +3291,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, []);
   const [shipStore, setShipStore] = useState<StoredShips | null>(null);
   const [dscGal, setDscGal] = useState<DscPin[]>([]);
+  const [coastRep, setCoastRep] = useState<CoastReport | null>(null);   // ★★ V12 11-30 the DSC coast stations heard (dsc-coast.json)
   /* ★★★ beta96 THE MAPS' SCOPE (services/mapScope.ts, airSeaScope.ts — the web's asScoped): OTHER RADIOS ON THIS SERVER (on by
    *  default, remembered in AsyncStorage, never sent; drawn only with 2+ sources, never on the viewer) and THIS SESSION
    *  (this visit's own: first heard since this viewer opened the mode; reset on re-entry). The AIR & SEA map's SOURCES go
@@ -13041,6 +13043,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       const m = await navGet('navtex-met.json', rng, navMetSanitise);
       const r = await navFetch(rng);
       const ships = await navGet(`ais-ships.json`, rng, storeSanitise);
+      const coast = await navGet('dsc-coast.json', rng, coastSanitise);   // ★★ V12 11-30
       const dg = await (async () => {
         try {
           const q = await fetch(withReadAuth(`${connectBase.replace(/\/+$/, '')}/vibeserver/gallery.json?kind=dsc&limit=300`, radioAuthSuffix || route.params.authSuffix || ''), { cache: 'no-store' } as any);
@@ -13054,6 +13057,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       if (m) setNavMetRep(m);
       if (ships) setShipStore(ships);
       if (dg) setDscGal(dg);
+      if (coast) setCoastRep(coast);
       t = setTimeout(() => { void go(); }, w && w.pending > 0 ? 2000 : 30_000);
     };
     void go();
@@ -13075,7 +13079,8 @@ export default function SDRScreen({ route, navigation }: Props) {
     const vessels = shipShips(live, shipStoreS);
     const pins = dscInRange(dscPinsMerge(dscPinsFromCalls(dscCalls), dscGalS), now);
     const nearAreas = seaAreasFor(rx, navMetRepS).length;
-    const present = shipLayersPresent({ ships: vessels.length, dsc: pins.length, stations: navReportS?.stations.length ?? 0,
+    const coast = coastRep && !coastRep.off ? coastRep : null;   // ★★ V12 11-30 the DSC coast stations heard
+    const present = shipLayersPresent({ ships: vessels.length, dsc: pins.length, coast: coast?.stations.length ?? 0, stations: navReportS?.stations.length ?? 0,
       warnings: navWarnRepS ? navWarnRepS.list.length + navWarnRepS.pending : 0, weather: navMetRepS?.areas.length ?? 0, aisMode: aisOn,
       areas: nearAreas }, focus);
     // ★★ beta96 SEA AREAS on every server: on by default near the coast, off inland, the listener's choice once made
@@ -13086,9 +13091,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     const extra = liveView && live ? vessels.filter((v) => !live.vessels.some((x) => x.mmsi === v.mmsi)) : vessels;
     return {
       present, on, now, layers: eff,
-      items: [...sea, ...(on('ships') ? shipItems(extra, rx) : []), ...(on('dsc') ? dscPinItems(pins, rx, now, 'app') : [])],
-      rows: [...(on('ships') ? shipRows(extra, rx) : []), ...(on('dsc') ? dscPinRows(pins, rx, now) : [])],
-      status: [on('ships') && !liveView ? shipStatus(vessels, shipStoreS, live) : '', on('dsc') ? dscStatus(pins) : ''].filter(Boolean).join(' · '),
+      items: [...sea, ...(on('ships') ? shipItems(extra, rx) : []), ...(on('dsc') ? dscPinItems(pins, rx, now, 'app') : []),
+              ...(on('coast') ? coastItems(coast, rx, coast?.now || now, 'app') : [])],
+      rows: [...(on('ships') ? shipRows(extra, rx, coastShipIndex(coast)) : []), ...(on('dsc') ? dscPinRows(pins, rx, now) : []),
+             ...(on('coast') ? [...coastRows(coast, rx, coast?.now || now), ...coastShipRows(coast, coast?.now || now)] : [])],
+      status: [on('ships') && !liveView ? shipStatus(vessels, shipStoreS, live) : '', on('dsc') ? dscStatus(pins) : '', on('coast') ? coastStatus(coast) : ''].filter(Boolean).join(' · '),
       toggles: shipToggles(present),
       onToggle: (id: string, v: boolean) => setShipLayers((cur) => { const nx = shipToggle(shipLayersFor(cur, nearAreas > 0), id, v); AsyncStorage.setItem('lsv_ship_map_layers', JSON.stringify(nx)).catch(() => {}); return nx; }),
     };
@@ -13133,7 +13140,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       },
       translateTo: txTarget,
     };
-  }, [navReportS, navWarnRepS, navMetRepS, navRange, shipLayers, shipFocus, shipKey, shipStoreS, dscGalS, dscCalls, aisReportS, aisOn, trkRx?.lat, trkRx?.lon, connectBase, radioAuthSuffix, txTarget, shipView]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [navReportS, navWarnRepS, navMetRepS, navRange, shipLayers, shipFocus, shipKey, shipStoreS, dscGalS, dscCalls, coastRep, aisReportS, aisOn, trkRx?.lat, trkRx?.lon, connectBase, radioAuthSuffix, txTarget, shipView]);   // eslint-disable-line react-hooks/exhaustive-deps
   /* ★★ V12 2026-11-02 AIS mode's map IS the SHIPPING MAP: its live ships exactly as before (EXIT AIS), and — where this
    *  server has them — the stored ships it is not hearing now, DSC and the NAVTEX layers, with the time filter. */
   const aisShipTrk = useMemo(() => {
@@ -13155,7 +13162,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       trail: (key: string) => (key.startsWith('s:') ? Promise.resolve(shipStoreS?.pts.get(Number(key.slice(2))) ?? []) : aisTrk.trail(key)),
       cardText: navTrk.cardText, translateTo: txTarget,
     };
-  }, [aisTrk, navTrk, navReportS, navWarnRepS, navMetRepS, navRange, shipLayers, shipStoreS, dscGalS, dscCalls, trkRx?.lat, trkRx?.lon, txTarget, shipView]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [aisTrk, navTrk, navReportS, navWarnRepS, navMetRepS, navRange, shipLayers, shipStoreS, dscGalS, dscCalls, coastRep, trkRx?.lat, trkRx?.lon, txTarget, shipView]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** ★ Open the SHIPPING MAP with `focus` first, on `key` (a DSC call pressed). */
   const openShipMap = useCallback((focus: ShipFocus, key = '', fromGallery = false) => {
     setShipFocus(focus); setShipKey(key); navFromGallery.current = fromGallery; setNavMapOpen(true);
@@ -13325,7 +13332,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const nowN = navWarnRepS?.now ?? navMetRepS?.now ?? navReportS?.now ?? Math.floor(Date.now() / 1000);
     const showN: Partial<Record<LiveLayerId, number>> = {
       adsb: adsbLiveHere ? (adsbReportS?.aircraft.length ?? 0) : avhN.adsb, acars: avhN.acars, vdl2: avhN.vdl2, hfdl: avhN.hfdl, adsc: avhN.adsc, hfdlst: avhN.stations,
-      ships: shipShips(aisOn ? aisReportS : null, shipStoreS).length, dsc: dscInRange(dscPinsMerge(dscPinsFromCalls(dscCalls), dscGalS), nowN).length,
+      ships: shipShips(aisOn ? aisReportS : null, shipStoreS).length, dsc: dscInRange(dscPinsMerge(dscPinsFromCalls(dscCalls), dscGalS), nowN).length, dscst: coastRep?.stations.length ?? 0,
       navst: navReportS?.stations.length ?? 0, warnings: navWarnRepS ? navWarnRepS.list.length : 0, weather: navMetRepS?.areas.length ?? 0,
       vor: have.vor, sondes: have.sondes, ndb: ndbLive ? ndbN : undefined };
     const toggled: Record<string, boolean> = {};
@@ -13393,7 +13400,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     }), asSort);
     // ★★★ 11-30 (Stuart: "aircraft still limited to 300") EVERY aircraft is a row — the LIST draws a page of 100 (listPages.ts)
     const acRows = order.map((x) => byKey.get(x.key)).filter((r): r is TrackRow => !!r);
-    const shipRows = (on('ships') || on('dsc')) ? (ship.shipRows ?? []) : [];
+    const shipRows = (on('ships') || on('dsc') || on('dscst')) ? (ship.shipRows ?? []) : [];
     const navRows = ship.navRows ?? [];
     const vorRows = vmLive ? vmTrk.rows.map((r) => ({ ...r, key: `vor:${r.key}` })) : vmMem && on('vor') ? storedVorRows(vmStoredS, nowStored, trkRx) : [];
     const sondeRowsA = sdLive ? sdTrk.rows.map((r) => ({ ...r, key: `sd:${r.key}` })) : sdMem && on('sondes') ? storedSondeRows(sdStoredS, nowStored, trkRx) : [];
@@ -13481,7 +13488,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       trail: (key: string) => (key.startsWith('a:') || key.startsWith('vor:') || key.startsWith('vos:') || key.startsWith('sds:') ? Promise.resolve([] as [number, number][]) : key.startsWith('sd:') ? sdTrk.trail(key.slice(3))
         : (ship.trail as (k: string) => Promise<[number, number][]>)(key)),
     };
-  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asOpened, asSort, asMsgKey, avLogV, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asOpened, asSort, asMsgKey, avLogV, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn, coastRep]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** ★ CLOSE MAP puts every opener's map away; EXIT AIS leaves the mode (the map goes with it). */
   const closeAirSea = useCallback(() => {
     if (adsbViewOpen && adsbOnRef.current && airSeaTrk?.exitLabel === 'EXIT ADS-B') { exitAdsb(); return; }   // ★ stage 6

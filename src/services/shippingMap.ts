@@ -20,12 +20,13 @@ import { esc, rangeBearing, compass8, ago, aisIcon, aisName, aisLabel, aisCard, 
          type AisVessel, type AisReport, type LatLon, type TrackItem, type TrackRow } from './tracks';
 import { NAV_LAYERS } from './navtexWarn';
 import { DSC_PIN_COLOURS, type DscCall } from './dsc';
-import { clientMapRows } from '../utils/mapCeiling';   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
+import { clientMapRows } from '../utils/mapCeiling';
+import { coastLegendRows, coastShipWords, type CoastShipRow } from './dscCoast';   // ★★ V12 11-30 DSC COAST STATIONS   // ★★ beta98-2 the host's map ceiling (4 096 … 32 768), never a fixed count
 
 export const SHIPPING_TITLE = 'SHIPPING MAP';
 
 // ── the layers ─────────────────────────────────────────────────────────────────────────────────────────────────────
-export type ShipLayerId = 'ships' | 'dsc' | 'stations' | 'warnings' | 'weather' | 'areas';
+export type ShipLayerId = 'ships' | 'dsc' | 'coast' | 'stations' | 'warnings' | 'weather' | 'areas';
 /** ★ beta96 `areasSet`: the listener chose SEA AREAS on or off themselves. Until they do, its default follows the coast
  *  (shipLayersFor): on where an area lies near the receiver, off inland. */
 export type ShipLayers = Record<ShipLayerId, boolean> & { areasSet?: boolean };
@@ -33,6 +34,8 @@ export type ShipFocus = 'ships' | 'dsc' | 'navtex';
 export const SHIP_LAYERS: Array<{ id: ShipLayerId; label: string; words: string }> = [
   { id: 'ships', label: 'SHIPS', words: 'Show the ships (AIS)' },
   { id: 'dsc', label: 'DSC', words: 'Show the positions sent in DSC calls' },
+  // ★★ V12 11-30 the coast stations heard in DSC calls (dscCoast.ts) — the HFDL STATIONS layer's twin
+  { id: 'coast', label: 'DSC COAST STATIONS', words: 'Show the DSC coast stations heard (as sender or addressee of a call)' },
   ...(NAV_LAYERS as Array<{ id: ShipLayerId; label: string; words: string }>),
   // ★ V12 2026-11-02 the SEA AREAS (services/seaAreas.ts): their own toggle beside WEATHER — geography, not weather
   { id: 'areas', label: 'SEA AREAS', words: 'Show the sea areas (the shipping forecast areas and the marine forecast zones)' },
@@ -40,7 +43,7 @@ export const SHIP_LAYERS: Array<{ id: ShipLayerId; label: string; words: string 
 /** Saved toggles (every layer on by default). The NAVTEX map's own saved toggles are read too, so a listener who switched
  *  WEATHER off there finds it off here. */
 export function shipLayersOf(saved: string | null | undefined, navSaved?: string | null): ShipLayers {
-  const d: ShipLayers = { ships: true, dsc: true, stations: true, warnings: true, weather: true, areas: true, areasSet: false };
+  const d: ShipLayers = { ships: true, dsc: true, coast: true, stations: true, warnings: true, weather: true, areas: true, areasSet: false };
   for (const s of [navSaved, saved]) {
     try {
       const j = s ? JSON.parse(s) : null;
@@ -66,8 +69,8 @@ export function shipToggle(layers: ShipLayers, id: string, on: boolean): ShipLay
   return { ...layers, [id]: on, ...(id === 'areas' ? { areasSet: true } : {}) };
 }
 /** ★ What each layer has on this server now (counts, not the data). */
-export interface ShipHave { ships: number; dsc: number; stations: number; warnings: number; weather: number; aisMode: boolean; areas?: number }
-const FOCUS_LAYERS: Record<ShipFocus, ShipLayerId[]> = { ships: ['ships'], dsc: ['dsc'], navtex: ['stations', 'warnings', 'weather'] };
+export interface ShipHave { ships: number; dsc: number; coast?: number; stations: number; warnings: number; weather: number; aisMode: boolean; areas?: number }
+const FOCUS_LAYERS: Record<ShipFocus, ShipLayerId[]> = { ships: ['ships'], dsc: ['dsc', 'coast'], navtex: ['stations', 'warnings', 'weather'] };
 /** ★★ LAYERS WITH NO DATA ARE ABSENT: the layers drawn as toggles, in order — the opened layer first. The opened layer is
  *  always there (it is what the listener asked for; its empty words say why it is empty), and SHIPS always is in AIS mode. */
 export function shipLayersPresent(have: ShipHave, focus: ShipFocus): ShipLayerId[] {
@@ -77,6 +80,7 @@ export function shipLayersPresent(have: ShipHave, focus: ShipFocus): ShipLayerId
   else FOCUS_LAYERS[focus].forEach(add);
   if (have.ships > 0 || have.aisMode) add('ships');
   if (have.dsc > 0) add('dsc');
+  if ((have.coast ?? 0) > 0) add('coast');
   if (focus !== 'navtex') {
     if (have.stations > 0) add('stations');
     if (have.warnings > 0) add('warnings');
@@ -145,8 +149,13 @@ export function shipItems(vessels: AisVessel[], rx: LatLon | null): TrackItem[] 
     } as TrackItem;
   });
 }
-export function shipRows(vessels: AisVessel[], rx: LatLon | null): TrackRow[] {
-  return aisListRows({ vessels } as AisReport, rx).map((r) => ({ ...r, key: `s:${r.key}` }));
+/** ★★ V12 11-30 `coast`: the ship's latest DSC call with a coast station (dscCoast.ts coastShipIndex) — its row says
+ *  "DSC: called Lyngby Radio" (the server's DSC ship table carries the link; the AIS ship has the position). */
+export function shipRows(vessels: AisVessel[], rx: LatLon | null, coast?: Map<string, CoastShipRow>): TrackRow[] {
+  return aisListRows({ vessels } as AisReport, rx).map((r) => {
+    const c = coast?.get(String(r.key).padStart(9, '0'));
+    return { ...r, key: `s:${r.key}`, ...(c ? { second: [r.second, `DSC: ${coastShipWords(c)}`].filter(Boolean).join(' · ') } : {}) };
+  });
 }
 
 // ── DSC: the box's calls and the gallery's pinned alerts ──────────────────────────────────────────────────────────
@@ -271,6 +280,7 @@ export function shipLegendRows(present: ShipLayerId[]): Array<[string, string]> 
     rows.push([small(dscIcon(2).html), 'DSC URGENCY position']);
     rows.push([small(dscIcon(0).html), 'DSC call that sent a position']);
   }
+  if (present.includes('coast')) for (const [g, w] of coastLegendRows()) rows.push([small(g), w]);
   return rows;
 }
 export function shipLegendHtml(present: ShipLayerId[]): string {

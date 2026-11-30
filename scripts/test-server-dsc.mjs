@@ -131,6 +131,20 @@ const isSafety = (c) => /^SAFETY · all ships · from coast station 002570000 \(
     L.dx.send({ type: 'audio_extension_detach' });
     await sleep(300);
     for (const k of ['spec', 'aud', 'dx']) L[k].close();
+    /* ★★ V12 11-30 DSC COAST STATIONS (vibe_dsc_coast.h): the all-ships safety call is FROM coast station 002570000 — the day's
+     *  log read back names it as the SENDER, placed from the published list; the distress alert names no coast station */
+    let cj = null;
+    const coastOf = (j) => j && Array.isArray(j.stations) ? j.stations.find((x) => x.mmsi === '002570000') : null;
+    ok(await until(async () => { try { cj = await (await fetch(`http://127.0.0.1:${S.port}/vibeserver/gallery/dsc-coast.json`)).json(); } catch { cj = null; } return !!coastOf(cj); }, 15000),
+       `dsc-coast.json names coast station 002570000 from the day's log (${cj ? JSON.stringify(cj.stations.map((x) => x.mmsi)) : 'no answer'})`);
+    const cs = coastOf(cj);
+    ok(cs && cs.sent === 1 && cs.recv === 0 && cs.n === 1 && cs.khz.includes(2187.5), `…as the SENDER, once, on 2187.5 kHz (${cs && JSON.stringify([cs.sent, cs.recv, cs.khz])})`);
+    ok(cs && /Norwegian Coastal Radio/.test(cs.name) && Math.abs(cs.lat - 58.65) < 0.01 && Math.abs(cs.lon - 5.6) < 0.01, `…placed from the list (${cs && JSON.stringify([cs.name, cs.lat, cs.lon])})`);
+    ok(cs && cs.recent.length === 1 && /^SAFETY · all ships · from coast station 002570000/.test(cs.recent[0].line), '…its last call on the card');
+    ok(cj && cj.calls === 1 && cj.ships.length === 0, `the distress alert adds no coast station and invents no ship (calls ${cj && cj.calls}, ships ${cj && cj.ships.length})`);
+    await sleep(Math.max(0, (cs ? cs.last * 1000 + 4000 : 0) - Date.now()));   // the decoder is detached: nothing newer comes
+    const old = await (await fetch(`http://127.0.0.1:${S.port}/vibeserver/gallery/dsc-coast.json?since=2`)).json().catch(() => null);
+    ok(old && Array.isArray(old.stations) && old.stations.length === 0, `?since=2 once the call is older: nothing (${JSON.stringify(old && old.stations.map((x) => [x.last, x.recent.map((r) => r.t)]))} now ${old && old.now} cs.last ${cs && cs.last})`);
   } finally { S.stop(); }
 }
 
