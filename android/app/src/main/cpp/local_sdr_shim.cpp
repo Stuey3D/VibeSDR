@@ -31722,7 +31722,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         } else if (reqLine.rfind("GET /vibeserver/dxlog", 0) == 0 || reqLine.rfind("POST /vibeserver/dxlog", 0) == 0
                    /* ★★★ beta97 hotfix the datalink message log shares this block's query parsing — it was only reachable
                     *  under the dxlog prefix (a 404 on every server; the web's e2e found it) */
-                   || reqLine.rfind("GET /vibeserver/avmsgs.json", 0) == 0) {
+                   || reqLine.rfind("GET /vibeserver/avmsgs.json", 0) == 0
+                   || reqLine.rfind("GET /vibeserver/digimsgs.json", 0) == 0) {   // ★★★ b101 the digital spots' messages (below)
             if (!vsPinHttpOk(sock, reqLine)) { sock->close(); return; }
             auto reply = [&](const char* status, const std::string& body) {
                 sock->sendstr(std::string("HTTP/1.1 ") + status + "\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
@@ -31766,6 +31767,25 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                   owner = sec.empty() || isLoopback(sock->peerAddress()) || adminOkFor(reqLine, sock); }
                 q.withText = vsModeBlocked("avdata+text") && owner;
                 reply("200 OK", vibeavi::sharedTracker().msgsJson(t, q));
+                return;
+            }
+            /* ★★★ b101 THE DIGITAL SPOTS' MESSAGES (vibe_digi_msglog.h, docs/v12/DIGI-MSGS.md — Stuart 11-30: "save the ft8 etc
+             *  messages and view them in the list on the map"): every FT8 / FT4 / WSPR / JS8 / Q65 / FST4 / JTTY / PSK … decode
+             *  this server made, 24 h, RAM + disk — the AMATEUR map's MESSAGES tab. The avmsgs semantics: ?window= ?since= ?max=
+             *  (≤ 1500, default 300) ?before=<id> ?key=<callsign | locator> (a station's: what it sent and what was sent to it).
+             *  Amateur traffic is for anyone to hear (as the spots frames and the station store): no owner gate, the read gate
+             *  (vsPinHttpOk) above as every map's data. */
+            if (!post && path == "/vibeserver/digimsgs.json") {
+                const double t = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+                vibedigi::DigiLog::Query q;
+                q.since = std::strtoull(qv("since").c_str(), nullptr, 10);
+                q.before = std::strtoull(qv("before").c_str(), nullptr, 10);
+                const double win = std::atof(qv("window").c_str());
+                q.windowS = win > 0 ? win : 3600.0;
+                const int mx = std::atoi(qv("max").c_str());
+                q.max = mx > 0 ? (size_t)mx : 300;
+                q.key = urlDecode(qv("key")).substr(0, 16);
+                reply("200 OK", vibedigi::sharedLog().json(t, q));
                 return;
             }
             vibe::dx::Config cfg;
@@ -46952,6 +46972,8 @@ void LocalSdrShim::setGallery(const std::string& dir, double limitMb, bool publi
     // ★★★ b101 the datalink MESSAGE LOG's 24 h on disk (vibe_avi_msglog.h): beside the gallery, not inside its space — its own
     //     bound (96 MB, and never the disk's last 64 MB); read back the first time a message arrives or the list asks
     vibeavi::sharedTracker().setLogDir(dir.empty() ? std::string() : dir + "/.avmsgs");
+    // ★★★ b101 and the DIGITAL SPOTS' messages (vibe_digi_msglog.h) the same way: <gallery>/.digimsgs, its own bound (128 MB)
+    vibedigi::sharedLog().setDir(dir.empty() ? std::string() : dir + "/.digimsgs");
     g.setLimitBytes(limitMb > 0 ? (uint64_t)(limitMb * 1024.0 * 1024.0) : 0);
     g_galleryPublic.store(publicRead);
     g_gallerySaveLive.store(saveLive);

@@ -379,6 +379,9 @@ flags_for() {
     # ★★★ beta100 hotfix the datalink MESSAGE LOG, RAM + disk 24 h (vibe_avi_msglog.h): its own thread, temp folders, 6 h at
     #     5.4 messages/s for the 256 MB budget (~0.5 s) and a 5 s wait for the thread's write. -O2 -lpthread.
     test-avi-msglog)       echo "-O2 -lpthread" ;;
+    # ★★★ b101 the DIGITAL SPOTS' message log (vibe_digi_msglog.h over the same engine, vibe_msglog.h): de-dup, a station's
+    #     messages both ways, 6 h of an all-band skimmer (20/s) for the 256 MB budget (~1.5 s), the thread's 5 s write.
+    test-digi-msglog)      echo "-O2 -lpthread" ;;
     test-maritime-combo)   echo "-O2 -lpthread" ;;   # ★ beta96 AIS + DSC ch 70 from one wide capture (vibe_maritime_combo.h)
     # ★ V12 RS41 radiosondes (docs/v12/RS41.md): -O2, the receiver timed against real time.
     test-rs41|test-rs41-service|test-sondes-types) echo "-O2 -lpthread" ;;
