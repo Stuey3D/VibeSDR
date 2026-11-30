@@ -244,7 +244,10 @@ try {
   await sleep(200);
   ok(await js(`[...document.querySelectorAll("#radioPane .card.sec")].every(c => [...c.children].filter(x => x.classList.contains("secHead")).length === 1 && c.firstElementChild.classList.contains("secHead"))`),
      'unlocked again (rows moved home, inserted at the top of the hardware card): still ONE header, first');
-  ok(!!(await state('radioPane', 'Spectrum detail')), 'the zoom switch has its own section (Spectrum detail), not a loose line between cards');
+  // ★★ b100 (Stuart 11-30: "spectrum detail goes with the sample rate and fps settings"): the zoom switch is a row of THIS
+  //    RADIO'S HARDWARE, after the span and the frame rate — no card of its own (#zoomCard gone), still never a loose line
+  ok(await js(`(() => { const z = document.getElementById("zoomSpectrum"); const c = z && z.closest(".card.sec"); return !!c && /This radio.s hardware/i.test(c.querySelector(".secTitle")?.textContent || "") && !document.getElementById("zoomCard"); })()`),
+     'the zoom switch (Spectrum detail) is in This radio\'s hardware, with the span and frame rate — not a loose line between cards');
 
   if (process.env.SECTIONS_SHOT) {
     await js(`radio().blockedModes = Object.keys(MODE_GENS).join(","); modeBlockRender(); modeBlockSummary(); 1`); await sleep(200);
