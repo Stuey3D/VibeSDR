@@ -76,12 +76,19 @@ async function server(tag, cfgExtra, { items = true } = {}) {
 }
 async function browser(dir) {
   const dbg = await freePort();
-  const edge = spawn(EDGE, ['--headless=new', '--mute-audio', '--disable-audio-output', `--remote-debugging-port=${dbg}`, '--no-first-run', '--no-default-browser-check',
+  const edge = spawn(EDGE, ['--headless=new', '--mute-audio', '--disable-audio-output', '--disable-popup-blocking', `--remote-debugging-port=${dbg}`, '--no-first-run', '--no-default-browser-check',
     `--user-data-dir=${path.join(dir, 'edge')}`, '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' });
   kids.push(edge);
   let list = null;
   for (let i = 0; i < 40 && !list; i++) { await sleep(250); try { list = await (await fetch(`http://127.0.0.1:${dbg}/json/list`)).json(); } catch {} }
-  const wsC = new WebSocket(list.find((t) => t.type === 'page').webSocketDebuggerUrl);
+  const T = await attachTo(list.find((t) => t.type === 'page').webSocketDebuggerUrl);
+  await T.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__ws=0;const W=window.WebSocket;window.WebSocket=function(u,p){window.__ws++;return new W(u,p);};window.WebSocket.prototype=W.prototype;Object.assign(window.WebSocket,W);` });
+  const targets = async () => { try { return await (await fetch(`http://127.0.0.1:${dbg}/json/list`)).json(); } catch { return []; } };
+  return { ...T, targets, close: () => { T.close(); edge.kill(); } };
+}
+/** ★ CDP on one target (the first page, or a tab the page opened). */
+async function attachTo(wsUrl) {
+  const wsC = new WebSocket(wsUrl);
   let id = 0; const pend = new Map();
   wsC.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && pend.has(m.id)) { pend.get(m.id)(m); pend.delete(m.id); } };
   await new Promise((r) => { wsC.onopen = r; });
@@ -90,9 +97,8 @@ async function browser(dir) {
   const until = async (x, ms) => { for (let i = 0; i < ms / 250; i++) { if (await ev(x) === true) return true; await sleep(250); } return false; };
   const shot = async (name) => { const r = await send('Page.captureScreenshot', { format: 'png' }); if (r.result?.data) fs.writeFileSync(path.join(SHOTS, name), Buffer.from(r.result.data, 'base64')); };
   await send('Page.enable'); await send('Runtime.enable');
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__ws=0;const W=window.WebSocket;window.WebSocket=function(u,p){window.__ws++;return new W(u,p);};window.WebSocket.prototype=W.prototype;Object.assign(window.WebSocket,W);` });
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
-  return { ev, until, send, shot, close: () => { try { wsC.close(); } catch {} edge.kill(); } };
+  return { ev, until, send, shot, close: () => { try { wsC.close(); } catch {} } };
 }
 const getJson = async (port, p) => { try { return await (await fetch(`http://127.0.0.1:${port}${p}`)).json(); } catch { return null; } };
 const MAP = `document.getElementById('splashAirSea')`, GAL = `document.getElementById('splashGallery')`;
@@ -162,6 +168,46 @@ for (const [tag, cfg, items, exp, what, flagsOnly] of CASES) {
          'the directory\'s MAPS link (?open=map) opens the AIR & SEA viewer');
       ok(await B.ev(`window.__ws`) === 0, '…with no radio (no WebSocket)');
       await B.shot('landing-links-open-map.png');
+    }
+    if (tag === 'off') {
+      /* ★★★ 11-30 A RADIO PAGE's VIEWS' AIR & SEA opens its own tab at ?view=airsea (viewTab.ts): the viewer opens at once,
+       *  even where the owner shows no map on the landing (that setting is the landing's; the listener was on a radio that
+       *  offered the viewer), with no radio, and the marker is cleaned. */
+      await B.send('Page.navigate', { url: `http://127.0.0.1:${S.port}/?view=airsea` });
+      ok(await B.until(`document.getElementById('splash').classList.contains('hidden') && !!document.querySelector('.trkView:not([hidden])')`, 15000),
+         '?view=airsea (a radio page\'s AIR & SEA tab) opens the viewer though the landing shows no map');
+      ok(await B.ev(`location.search`) === '', `…the marker cleaned ("${await B.ev('location.search')}")`);
+      ok(await B.ev(`window.__ws`) === 0, '…with no radio (no WebSocket)');
+    }
+    if (tag === 'both-dir') {
+      /* ★★★ 11-30 THE WHOLE PATH: on a radio, VIEWS' AIR & SEA opens a NEW TAB with noopener (Stuart: "not over the radio") */
+      await B.send('Page.navigate', { url: `http://127.0.0.1:${S.port}/` });
+      await B.until(`document.readyState === 'complete'`, 10000); await sleep(1500);
+      await B.ev(`document.getElementById('connForm').requestSubmit(); true`);
+      const live = await B.until(`document.getElementById('app')?.classList.contains('live') === true`, 20000);
+      ok(live, 'the radio page is on the radio');
+      if (live) {
+        await sleep(2500);
+        const before = new Set((await B.targets()).map((t) => t.id));
+        await B.send('Runtime.evaluate', { expression: 'window.__vibeOpenAirSeaViewer(); true', userGesture: true, awaitPromise: true });
+        let nt = null;
+        for (let i = 0; i < 40 && !nt; i++) { await sleep(250); nt = (await B.targets()).find((t) => t.type === 'page' && !before.has(t.id)); }
+        ok(!!nt, `VIEWS' AIR & SEA opened a new tab (${nt?.url || 'none'})`);
+        ok(new RegExp(`^http://127\\.0\\.0\\.1:${S.port}/(\\?view=airsea)?$`).test(nt?.url || ''), `…this page's own address (?view=airsea, cleaned once the viewer opens: ${nt?.url})`);
+        ok(await B.ev(`!document.querySelector('.trkView:not([hidden])') && document.getElementById('app').classList.contains('live')`) === true,
+           '…and nothing opened over the radio, which plays on');
+        if (nt) {
+          const N = await attachTo(nt.webSocketDebuggerUrl);
+          ok(await N.ev(`window.opener === null`) === true, 'the new tab has no opener (noopener: its own process, no handle back)');
+          ok(await N.until(`document.getElementById('splash').classList.contains('hidden') && !!document.querySelector('.trkView:not([hidden])')`, 15000),
+             'the new tab shows the AIR & SEA viewer');
+          ok(await N.ev(`!document.getElementById('app').classList.contains('live') && location.search === ''`) === true, '…no radio started there, the marker cleaned');
+          const vj2 = await getJson(S.port, '/vibeserver.json');
+          ok(vj2 && Number(vj2.listeners) === 1, `the server counts one listener — the radio tab only (${vj2?.listeners})`);
+          await N.shot('landing-links-airsea-tab.png');
+          N.close();
+        }
+      }
     }
     if (tag === 'maps-dir') {
       await B.send('Page.navigate', { url: `http://127.0.0.1:${S.port}/?open=gallery` });

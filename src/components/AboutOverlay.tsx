@@ -49,6 +49,16 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ 11-30 THE VIEWER MAPS IN THEIR OWN TAB (Stuart: "the air and sea viewer should be opening in a separate tab not over
+  //     the radio like its doing now, same with the amateur too, only the live tune the radio version opens over the waterfall
+  //     and stays in the main tab"). Checked against the code: web/client/src/viewTab.ts (?view=airsea / ?view=amateur, noopener,
+  //     the PIN proof in the fragment), main.ts openAirSeaViewer / openDigiModesMapImpl / bootAmateurTab (the channel
+  //     'vibesdr-amap', the "open in its own tab" pill), digiMapPage.ts (hello / beat / bye). AIR & SEA LIVE (asOpen with a
+  //     box) is unchanged. WEB ONLY — the app draws its maps natively.
+  //     ★★★ 12-02 (b101-map-open): the AIR & SEA tab boots straight into the viewer (main.ts bootAirSeaTab) — never through
+  //     the landing's MAP button, so landingFlags.maps cannot block it; server PIN + "Map viewers" ticket still apply. The
+  //     ISM box's MAP (ismMapOpen, a TrackView in the page) is unchanged — over the waterfall.
+  { v: 'V12 (experimental)', detail: 'THE AIR \u0026 SEA AND AMATEUR MAPS OPEN IN THEIR OWN TAB. On the web, VIEWS\u2019 AIR \u0026 SEA and AMATEUR used to open over the radio, or in a pop-up window that shares the radio page\u2019s work. On a page opened by its local address (http://192.168\u2026) the browser decodes and plays the audio on that same page, so opening or panning a busy map made the audio stutter. Each map now opens in a new tab of its own, which the browser runs separately: the radio keeps playing smoothly however busy the map is. The AIR \u0026 SEA tab is the same viewer as the landing screen\u2019s AIR \u0026 SEA MAP (it uses one of the server\u2019s map viewer places, not a radio). The AMATEUR tab still shows your radio\u2019s live spots, APRS stations, mesh nodes and beacons as they arrive, and remembers the time window you pick. Press AMATEUR again while its tab is open and that tab shows what you asked for (switch to it \u2014 a note on the radio page says so). If no tab appears, allow pop-ups for the page. AIR \u0026 SEA LIVE, which tunes the radio, still opens over the waterfall, and so does the ISM decoder\u2019s MAP of the mesh nodes. The tabs do not depend on the owner\u2019s \u201cshow maps on the landing screen\u201d setting: a listener on a radio always gets the viewer, within the owner\u2019s map viewer limit. Behind a server PIN the new tab carries your PIN with it. Needs a VibeServer updated to this beta (the web page comes with it).' },
   // ★★★ beta100 HOTFIX 2026-11-30 — THE DATALINK MESSAGES KEPT A WHOLE DAY (branch b101-avmsgs; Stuart: "latest 500 500",
   //     "the history appears to reset", "cant see how to remove the filter" — his choice "RAM + disk, full 24 h"). Checked
   //     against the code: vibe_avi_msglog.h (RAM ceiling mapceil::rows(512, 1500, 65536); hourly files in <gallery>/.avmsgs;

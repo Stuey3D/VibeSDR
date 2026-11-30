@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { pageIds, newTab, attachTab, VIEWER_UP } from './lib/view-tab.mjs';   // ★★★ 11-30 the viewer's own tab
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = process.env.VIBESERVER_BIN || '', CLIP = process.env.VIBE_RS41_CLIP || '';
@@ -38,7 +39,7 @@ async function session(tag, clip, centre, freq, mode, run) {
   const srv = spawn(BIN, ['--tcp', `127.0.0.1:${rtlPort}`, '--port', String(port), '--rate', '2400000', '--freq', String(freq), '--mode', mode, '--users', '1'],
                     { env, stdio: ['ignore', fs.openSync(path.join(dir, 'server.log'), 'w'), 'ignore'] });
   const edge = spawn(EDGE, ['--headless=new', '--mute-audio', '--disable-audio-output', `--remote-debugging-port=${dbg}`, '--no-first-run', '--no-default-browser-check',
-    `--user-data-dir=${path.join(dir, 'edge')}`, '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' });
+    '--disable-popup-blocking', `--user-data-dir=${path.join(dir, 'edge')}`, '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' });
   let wsC; const failBefore = fail;
   try {
     await sleep(3000);
@@ -65,7 +66,7 @@ async function session(tag, clip, centre, freq, mode, run) {
     }
     ok(await until(`!document.getElementById('audioGate') || document.getElementById('audioGate').style.display === 'none' || !document.getElementById('audioGate').isConnected`, 8000), `${tag}: START RADIO pressed`);
     await sleep(2500);
-    await run({ ev, send, shot, until });
+    await run({ ev, send, shot, until, dbg });
   } catch (e) { ok(false, `${tag} driver: ${e}`); }
   finally {
     try { wsC?.close(); } catch {}
@@ -76,7 +77,7 @@ async function session(tag, clip, centre, freq, mode, run) {
 }
 
 console.log('── radiosondes in the web client ──');
-await session('snd', CLIP, 403005000, 96100000, 'wfm', async ({ ev, send, shot, until }) => {
+await session('snd', CLIP, 403005000, 96100000, 'wfm', async ({ ev, send, shot, until, dbg }) => {
   await ev(`document.getElementById('mMode')?.click()`);
   await sleep(700);
   const opts = await ev(`[...document.querySelectorAll('.mModeOpt')].map(b => b.textContent.trim()).join(',')`);
@@ -133,8 +134,17 @@ await session('snd', CLIP, 403005000, 96100000, 'wfm', async ({ ev, send, shot, 
   ok(cardUp, 'the day\'s sondes card is in the gallery once SONDES stops (kind sondes, slot sondes-<date>)');
   const card = await ev(`fetch('/vibeserver/gallery.json?kind=sondes&limit=10', { cache: 'no-store' }).then(r => r.json()).then(j => { const it = (j.items || []).find(i => /^sondes-/.test(i.s || '')); return it ? fetch('/vibeserver/gallery/file/' + encodeURIComponent(it.f)).then(r => r.text()) : ''; })`) || '';
   ok(/^Radiosondes heard · \d{4}-\d\d-\d\d \(UTC\)/.test(card) && /S3310411 · - · /.test(card) && /U0912345 · - · /.test(card), `the card lists the sondes heard: ${card.split('\n').slice(5, 8).join(' | ')}`);
-  await ev(`document.getElementById('avMapBtn')?.click()`);
-  ok(await until(`[...document.querySelectorAll('.trkView')].some(v => !v.hidden)`, 6000), 'VIEWS · AVIATION opens the AIR & SEA map with SONDES off');
+  // ★★★ 11-30 VIEWS' AIR & SEA opens the viewer in ITS OWN TAB (viewTab.ts): the rest of this section reads that tab
+  const before = await pageIds(dbg);
+  await send('Runtime.evaluate', { expression: `document.getElementById('avMapBtn')?.click()`, userGesture: true });
+  const vt = await newTab(dbg, before, 8000);
+  ok(!!vt && /\?view=airsea$/.test(vt.url), `VIEWS · AVIATION opens the AIR & SEA viewer in its own tab (${vt?.url})`);
+  if (!vt) return;
+  const V = await attachTab(dbg, vt);
+  await V.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  ev = V.js; until = (x, ms) => V.until(x, ms);
+  shot = async (name) => { const r = await V.call('Page.captureScreenshot', { format: 'png' }); const f = path.join(os.tmpdir(), `vibesdr-sondes-${name}.png`); if (r.result) fs.writeFileSync(f, Buffer.from(r.result.data, 'base64')); return f; };
+  ok(await until(VIEWER_UP, 15000), '…the AIR & SEA map with SONDES off (no radio in that tab)');
   ok(await until(`!!document.querySelector('.trkView:not([hidden]) .tab[data-tab="sondes"]')`, 20000),
      `the SONDES tab is there from the store: ${await ev(`[...document.querySelectorAll('.trkView:not([hidden]) .tab')].map(b => b.textContent.trim()).join(',')`)}`);
   const chips = await ev(`[...document.querySelectorAll('.trkView:not([hidden]) [data-tgl]')].map(b => b.textContent.trim()).join(',')`) || '';

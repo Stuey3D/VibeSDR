@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { pageIds, newTab, attachTab } from './lib/view-tab.mjs';   // ★★★ 11-30 the viewer's own tab
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = process.env.VIBESERVER_BIN || '';
@@ -90,7 +91,7 @@ async function session(tag, users, before, run) {
     await sleep(100);
   }
   const edge = spawn(EDGE, ['--headless=new', '--mute-audio', '--disable-audio-output', `--remote-debugging-port=${dbg}`, '--no-first-run', '--no-default-browser-check',
-    `--user-data-dir=${path.join(dir, 'edge')}`, '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' });
+    '--disable-popup-blocking', `--user-data-dir=${path.join(dir, 'edge')}`, '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' });
   let wsC; const failBefore = fail; const others = [];
   try {
     const ctx = { port, others, join: async (sid) => { const s = ws(port, `/ws/user-spectrum?user_session_id=${sid}&bins=256`); others.push(s); await sleep(900); return s; } };
@@ -122,7 +123,7 @@ async function session(tag, users, before, run) {
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
     }
     await sleep(3000);
-    await run({ ev, send, shot, until, ...ctx });
+    await run({ ev, send, shot, until, dbg, ...ctx });
   } catch (e) { ok(false, `${tag} driver: ${e?.stack || e}`); }
   finally {
     for (const o of others) try { o.close(); } catch {}
@@ -141,7 +142,7 @@ const SHOW_IDS = `[...document.querySelectorAll('.trkView:not([hidden]) .tgl [da
 
 const ONLY = process.env.ONLY || '';
 console.log('── 1. a shared dial, the page alone, then company ──');
-if (!ONLY || ONLY === 'free') await session('free', 4, null, async ({ ev, until, shot, join }) => {
+if (!ONLY || ONLY === 'free') await session('free', 4, null, async ({ ev, until, shot, join, send, dbg }) => {
   // the mode menu: ONE AIR & SEA LIVE, no separate air / sea keys
   await ev(`document.getElementById('mMode')?.click()`);
   await sleep(700);
@@ -190,12 +191,21 @@ if (!ONLY || ONLY === 'free') await session('free', 4, null, async ({ ev, until,
   // EXIT AIS leaves the mode (free)
   await ev(`document.querySelector('.trkView:not([hidden]) .trkTop .exit').click()`);
   ok(await until(`!(${AS})?.open`, 8000), 'EXIT AIS (free) leaves the mode and the map');
-  // the viewer: VIEWS' AIR & SEA — no TUNE, no shared line
-  await ev(`window.__vibeOpenAirSeaViewer(); true`);
-  ok(await until(`(${AS})?.open`, 5000), 'VIEWS\' AIR & SEA opens the map as a viewer');
+  // the viewer: VIEWS' AIR & SEA — no TUNE, no shared line. ★★★ 11-30 in ITS OWN TAB (viewTab.ts), never over the radio
+  const before = await pageIds(dbg);
+  await send('Runtime.evaluate', { expression: 'window.__vibeOpenAirSeaViewer(); true', userGesture: true, awaitPromise: true });
+  const vt = await newTab(dbg, before, 8000);
+  ok(!!vt && /\?view=airsea$/.test(vt.url), `VIEWS' AIR & SEA opens the viewer in its own tab (${vt?.url})`);
   await sleep(800);
-  ok(!(JSON.parse(await ev(`JSON.stringify(${MS})`)) || {}).shown, 'the viewer (no radio held) shows no shared line');
-  ok(await ev(`!document.querySelector('.trkView:not([hidden]) .tune') || document.querySelector('.trkView:not([hidden]) .tune').hidden`), 'the viewer has no TUNE chip');
+  ok(!(await ev(`(${AS})?.open`)), '…not over the radio');
+  if (vt) {
+    const V = await attachTab(dbg, vt);
+    ok(await V.until(`(${AS})?.open`, 15000), 'the tab opens the map as a viewer');
+    await sleep(800);
+    ok(!(JSON.parse(await V.js(`JSON.stringify(${MS})`)) || {}).shown, 'the viewer (no radio held) shows no shared line');
+    ok(await V.js(`!document.querySelector('.trkView:not([hidden]) .tune') || document.querySelector('.trkView:not([hidden]) .tune').hidden`), 'the viewer has no TUNE chip');
+    await V.close();
+  }
   ok(await ev(`/AIR &(amp;)? SEA/.test(document.getElementById('avMapBtn')?.textContent || '') && document.getElementById('avMapBtn').nextElementSibling?.id === 'galleryBtn' && !document.getElementById('shipMapBtn')`), 'VIEWS: ONE AIR & SEA key, right beside GALLERY');
   b.close();
 });

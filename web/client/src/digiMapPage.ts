@@ -8,6 +8,7 @@
 import type { MapGLKit } from './mapgl';
 import { mapglVendor } from './mapgl';
 import { DIGI_WINDOWS, type DigiMapLayer, type DigiMapOverlay } from './digiMap';
+import { AMAP_CHANNEL } from './viewTab';
 import { APRS_LEGEND, aprsIcon as aprsLegendIcon } from '../../../src/utils/aprsSymbols';
 import { AM_LAYER_COLOUR, AMATEUR_JS, type AmLayer, type AmMeshPoint, type AmBeaconPoint } from '../../../src/utils/amateurMap';
 import { OTHER_RADIOS_KEY, OTHER_RADIOS_LABEL, OTHER_RADIOS_WORDS, SESSION_WORDS } from '../../../src/services/mapScope';
@@ -455,6 +456,7 @@ function pickWindow(id) {
   sess = false;
   win = id;
   try { if (window.opener) window.opener.postMessage({ type: 'vibesdr-digimap-window', window: win }, OPENER_ORIGIN); } catch (e) { /* the opener went */ }
+  amapPost({ type: 'vibesdr-digimap-window', window: win });   // ★★★ 11-30 the radio tabs, over the channel (this map's own tab)
   paintChrome();
   render();   // ★ beta96 APRS, MESH and BEACONS follow at once (they are this page's); the spots when the store answers
   fetchStations(true);
@@ -939,32 +941,58 @@ rateSync();                                      // ★★★ b97 RATE: what THI
 mountChrome();                                   // ★★★ b97 the card system, and the map in its holder (makeMap)
 render();                                        // the statistics at once, map or no map
 
-// ★★★ LIVE. The opener pushes a fresh point list whenever a spot arrives.
-// ★★★ ONLY FROM THE PAGE THAT OPENED THIS ONE, on its origin — any other window can post here too.
-addEventListener('message', (ev) => {
-  if (!window.opener || ev.source !== window.opener || ev.origin !== OPENER_ORIGIN) return;
-  if (!ev.data || ev.data.type !== 'vibesdr-spots') return;
-  live = cleanSpots(ev.data.spots);
-  if ('aprs' in ev.data) aprs = cleanAprs(ev.data.aprs);
-  if ('overlay' in ev.data) overlay = cleanOverlay(ev.data.overlay);
-  if ('mesh' in ev.data) mesh = cleanMesh(ev.data.mesh);           // ★ beta96 stage 7
-  if ('beacons' in ev.data) beacons = cleanBeacons(ev.data.beacons);
-  if ('live' in ev.data) {
-    const nl = ['spots', 'aprs', 'mesh', 'beacons'].indexOf(ev.data.live) >= 0 ? ev.data.live : '';
+// ★★★ LIVE. The radio page pushes a fresh point list whenever a spot arrives. EVERY FIELD IS CLEANED AGAIN (applyPush).
+function applyPush(d) {
+  if (!d || typeof d !== 'object' || d.type !== 'vibesdr-spots') return;
+  if ('spots' in d) live = cleanSpots(d.spots);
+  if ('aprs' in d) aprs = cleanAprs(d.aprs);
+  if ('overlay' in d) overlay = cleanOverlay(d.overlay);
+  if ('mesh' in d) mesh = cleanMesh(d.mesh);           // ★ beta96 stage 7
+  if ('beacons' in d) beacons = cleanBeacons(d.beacons);
+  if ('live' in d) {
+    const nl = ['spots', 'aprs', 'mesh', 'beacons'].indexOf(d.live) >= 0 ? d.live : '';
     if (nl !== liveLayer) { t0 = Math.round(Date.now() / 1000); seenAt.clear(); }   // ★★★ beta96 a new live layer = re-entry: THIS SESSION starts again
     liveLayer = nl;
   }
   // ★ opened again from somewhere else: that layer shown (and fitted), its tab, that station centred
-  if (ev.data.layer === 'aprs' || ev.data.layer === 'spots' || ev.data.layer === 'mesh' || ev.data.layer === 'beacons') {
-    const l = ev.data.layer;
+  if (d.layer === 'aprs' || d.layer === 'spots' || d.layer === 'mesh' || d.layer === 'beacons') {
+    const l = d.layer;
     openedOn = l; tabPick = '';
     if (!show[l]) { show[l] = true; fitted = false; refitWanted = true; }
   }
-  if (typeof ev.data.focus === 'string' && ev.data.focus) focusKey = okStr(ev.data.focus, /[<>&"'\`]/g, 40);
+  if (typeof d.focus === 'string' && d.focus) focusKey = okStr(d.focus, /[<>&"'\`]/g, 40);
   mergeSpots();
   paintChrome();
   render();
+}
+// ★★★ ONLY FROM THE PAGE THAT OPENED THIS ONE, on its origin — any other window can post here too. (An older radio page's
+//     popup; this map's own tab has no opener, so this is silent there.)
+addEventListener('message', (ev) => {
+  if (!window.opener || ev.source !== window.opener || ev.origin !== OPENER_ORIGIN) return;
+  applyPush(ev.data);
 });
+/* ★★★ 11-30 THIS MAP's OWN TAB (main.ts bootAmateurTab, viewTab.ts — Stuart: the maps open in a separate tab, so a busy map
+ *  never stalls a plain-http page's audio): the radio tabs talk to it over a same-origin BroadcastChannel. HELLO on open
+ *  (each radio tab answers with its whole picture) and to a radio tab's WHO (it reloaded), a BEAT every 10 s so they keep
+ *  pushing, a PONG to an "opened again" press, BYE when this tab goes. The browser delivers the channel to this origin only;
+ *  the payload is still untrusted and goes through applyPush's cleaning like the opener's. */
+const AMAP_ID = Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-4);
+let amapBc = null;
+try { amapBc = typeof BroadcastChannel === 'function' ? new BroadcastChannel(${safe(AMAP_CHANNEL)}) : null; } catch (e) { amapBc = null; }
+function amapPost(m) { try { if (amapBc) amapBc.postMessage(Object.assign({ id: AMAP_ID }, m)); } catch (e) { /* closed */ } }
+if (amapBc) {
+  amapBc.onmessage = (ev) => {
+    const d = ev.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'vibesdr-amap-who') { amapPost({ type: 'vibesdr-amap-hello' }); return; }
+    if (d.type !== 'vibesdr-spots') return;
+    applyPush(d);
+    if (typeof d.ping === 'number' && isFinite(d.ping)) amapPost({ type: 'vibesdr-amap-beat', pong: d.ping });
+  };
+  amapPost({ type: 'vibesdr-amap-hello' });
+  setInterval(() => amapPost({ type: 'vibesdr-amap-beat' }), 10000);
+  addEventListener('pagehide', () => amapPost({ type: 'vibesdr-amap-bye' }));
+}
 paintChrome();
 fetchStations(true).then(schedulePoll);
 
