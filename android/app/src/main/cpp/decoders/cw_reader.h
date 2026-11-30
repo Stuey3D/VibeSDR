@@ -100,7 +100,8 @@ bool lmWord(const char* w, int n) {
  *  gap), P(letter gap), P(word gap) from the station's own timing; the reader keeps the best few readings and commits
  *  the text they agree on. */
 struct Reader {
-    static constexpr int K = 8;           // readings kept
+    static constexpr int K = 16;          // ★ capacity; the readings KEPT are kWidth() (8, or VIBE_CW_BEAM for the A/B)
+    static int kWidth() { static const int w = [] { const char* e = std::getenv("VIBE_CW_BEAM"); const int v = e ? std::atoi(e) : 8; return v < 1 ? 1 : v > 16 ? 16 : v; }(); return w; }
     static constexpr int kPend = 48;      // uncommitted characters a reading may hold
     static constexpr float kBeam = 14.0f; // nats behind the best before a reading is dropped
     static constexpr float kMinP = 0.015f;   // an option the timing gives less than this is not a reading at all
@@ -196,11 +197,16 @@ private:
         if (x.wordInT) {
             const int a = x.wordStart, n = x.n - a;
             if (n > 0 && wordKnown(x.t + a, n)) x.score += wordBonus;
+            // ★★ V12 11-30 A CALL THAT EXISTS (the contest replay): a word on MASTER.SCP earns more than one merely shaped like a
+            //    call, so where the timing is ambiguous the readings lean to a real call. VIBE_CW_SCPBONUS (nats; unset = 0, off).
+            if (n >= 3 && n <= 12 && scpBonus() > 0 && callExists(x.t + a, n)) x.score += scpBonus();
         }
         x.ctx = pushCtx(x.ctx, 0);
         append(x, " ");
         x.wordStart = x.n; x.wordInT = true;
     }
+    static float scpBonus() { static const float b = [] { const char* e = std::getenv("VIBE_CW_SCPBONUS"); return e ? (float)std::atof(e) : 0.0f; }(); return b; }
+    static bool callExists(const char* w, int n);   // ★ defined after CallBook (cw_skimmer.cpp)
     static bool wordKnown(const char* w, int n) {
         if (lmWord(w, n)) return true;
         bool digits = true; for (int i = 0; i < n; ++i) digits &= w[i] >= '0' && w[i] <= '9';
@@ -215,7 +221,7 @@ private:
     void keep(Hyp* nx, int m) {
         std::sort(nx, nx + m, [](const Hyp& a, const Hyp& b) { return a.score > b.score; });
         nh = 0;
-        for (int i = 0; i < m && nh < K; ++i) {
+        for (int i = 0; i < m && nh < kWidth(); ++i) {
             if (nx[i].score < nx[0].score - kBeam) break;
             bool dup = false; for (int j = 0; j < nh; ++j) if (same(h[j], nx[i])) { dup = true; break; }
             if (!dup) h[nh++] = nx[i];

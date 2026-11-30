@@ -42,6 +42,15 @@ inline double frameScore(double good, double bad) { return good - 3.0 * bad; }
  *  DIFFERENT speed or polarity (a 1-stop decoder that waits for each start bit reads a 1.5-stop signal too, so the two
  *  stop lengths of the right speed tie — between them the higher score wins). Returns its index, or -1. */
 int pickWinner(const Setting* s, const double* score, int n, double minScore = 12, double margin = 6);
+/** ★★ V12 2026-11-30 SYNCHRONOUS FSK (Stuart, 850 Hz / 50 Bd on 2.065 MHz: "ive tried to read this signal for years and
+ *  never understood why i couldnt until now"). From the run lengths (samples) of the hard tone decisions: the bit is the
+ *  shortest common run, snapped to a standard speed; asynchronous ITA2 with 1.5 stop bits leaves runs HALF a bit off a
+ *  whole number (≈ 25 % of them, measured), a synchronous stream none (≈ 1 %). `sync` = whole-bit fit ≥ 85 %, half-bit
+ *  runs ≤ 4 %, tones 35–65 % each. (1-stop async also has no half bits — RttyAuto asks only when every framing, 1-stop
+ *  included, has failed to lock.) */
+struct SyncVerdict { bool sync = false; double baud = 0, bitSec = 0, whole = 0, half = 0, balance = 0; int runs = 0; };
+SyncVerdict syncVerdict(const int* runs, const bool* upper, int n, int sampleRate);
+
 /** "45" / "50" / "75" — how a speed is written to a person. */
 const char* baudWord(double baud);
 }
@@ -92,6 +101,16 @@ private:
     std::string chosenText_;
     int lastState_ = -1;
     int lastHint_ = 0, hintVotes_ = 0, pendingHint_ = 0;
+    // ★★ 11-30 the synchronous-FSK check (rttyscore::syncVerdict): two tone mixers on the found pair, hard decisions,
+    //    run lengths (bounded), asked once a second after kSyncAfterSec with nothing locked; said once per tone pair
+    static constexpr int kSyncRuns = 4096, kSyncAfterSec = 20;
+    double syPhLo_ = 0, syPhHi_ = 0, syLo_ = 0, syHi_ = 0;          // phases, and the two tones' smoothed levels
+    double syReLo_ = 0, syImLo_ = 0, syReHi_ = 0, syImHi_ = 0;
+    int sySign_ = 0, syRun_ = 0, syN_ = 0, syPos_ = 0, sySec_ = 0;
+    bool sySaid_ = false;
+    int syRuns_[kSyncRuns] = {}; bool syUp_[kSyncRuns] = {};
+    void syncFeed_(const int16_t* s, int count);
+    void syncCheck_();
     void hint_(int audioHz);
 };
 

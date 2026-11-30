@@ -32,6 +32,38 @@ void fft(std::vector<std::complex<float>>& a) {
 }
 
 namespace rttyscore {
+SyncVerdict syncVerdict(const int* runs, const bool* upper, int n, int sr) {
+    SyncVerdict v; v.runs = n;
+    if (n < 200 || sr <= 0) return v;
+    // the bit: the most common run between 4 and 400 ms, in 2 ms bins
+    int hist[200] = {};
+    long upS = 0, allS = 0;
+    for (int i = 0; i < n; ++i) {
+        const double ms = 1000.0 * runs[i] / sr;
+        if (ms >= 4 && ms < 400) ++hist[(int)((ms - 4) / 2)];
+        allS += runs[i]; if (upper[i]) upS += runs[i];
+    }
+    int best = 0; for (int i = 1; i < 198; ++i) if (hist[i] > hist[best]) best = i;
+    const double bitMs = 4 + 2 * best + 1;
+    static const double kStd[] = { 45.45, 50, 75, 100, 150, 200, 300 };
+    double baud = kStd[0];
+    for (double b : kStd) if (std::fabs(1000.0 / b - bitMs) < std::fabs(1000.0 / baud - bitMs)) baud = b;
+    const double bit = (double)sr / baud;
+    int whole = 0, half = 0, used = 0;
+    for (int i = 0; i < n; ++i) {
+        const double r = runs[i] / bit;
+        if (r < 0.6 || r > 8) continue;
+        ++used;
+        if (std::fabs(r - std::round(r)) < 0.15) ++whole;
+        if (r > 1.2 && std::fabs((r - 0.5) - std::round(r - 0.5)) < 0.12) ++half;
+    }
+    if (!used) return v;
+    v.baud = baud; v.bitSec = bitMs / 1000.0;
+    v.whole = (double)whole / used; v.half = (double)half / used; v.balance = allS ? (double)upS / allS : 0;
+    v.sync = v.whole >= 0.85 && v.half <= 0.04 && v.balance >= 0.35 && v.balance <= 0.65
+          && std::fabs(1000.0 / baud - bitMs) / (1000.0 / baud) < 0.15;
+    return v;
+}
 const std::vector<double>& bauds() { static const std::vector<double> b{ 45.45, 50.0, 75.0 }; return b; }
 const std::vector<double>& shifts() { static const std::vector<double> s{ 170.0, 200.0, 425.0, 450.0, 850.0 }; return s; }
 const std::vector<Setting>& all() {
@@ -77,8 +109,45 @@ void RttyAuto::hint_(int audioHz) {
     if (onTuneHint) onTuneHint(audioHz);
 }
 
+void RttyAuto::syncFeed_(const int16_t* s, int count) {
+    // ★ The two tones mixed to 0 Hz and smoothed over ~4 ms (one pole each, I and Q); a hard decision per sample, its runs
+    const double lo = centre_ - shift_ / 2, hi = centre_ + shift_ / 2;
+    if (!(lo > 0) || !(hi > lo)) return;
+    const double dLo = 2 * M_PI * lo / sr_, dHi = 2 * M_PI * hi / sr_, a = 1.0 - std::exp(-1.0 / (0.002 * sr_));
+    for (int i = 0; i < count; ++i) {
+        const double x = s[i];
+        syReLo_ += a * (x * std::cos(syPhLo_) - syReLo_); syImLo_ += a * (-x * std::sin(syPhLo_) - syImLo_);
+        syReHi_ += a * (x * std::cos(syPhHi_) - syReHi_); syImHi_ += a * (-x * std::sin(syPhHi_) - syImHi_);
+        syPhLo_ += dLo; if (syPhLo_ > 2 * M_PI) syPhLo_ -= 2 * M_PI;
+        syPhHi_ += dHi; if (syPhHi_ > 2 * M_PI) syPhHi_ -= 2 * M_PI;
+        const double eLo = syReLo_ * syReLo_ + syImLo_ * syImLo_, eHi = syReHi_ * syReHi_ + syImHi_ * syImHi_;
+        const int sg = eHi > eLo ? 1 : -1;
+        if (sg == sySign_) { ++syRun_; continue; }
+        if (sySign_ != 0 && syRun_ > 0) { syRuns_[syPos_] = syRun_; syUp_[syPos_] = sySign_ > 0; syPos_ = (syPos_ + 1) % kSyncRuns; if (syN_ < kSyncRuns) ++syN_; }
+        sySign_ = sg; syRun_ = 1;
+    }
+}
+void RttyAuto::syncCheck_() {
+    if (sySaid_ || ++sySec_ < kSyncAfterSec) return;
+    const rttyscore::SyncVerdict v = rttyscore::syncVerdict(syRuns_, syUp_, syN_, sr_);
+    if (!v.sync) return;
+    sySaid_ = true;
+    char buf[400];
+    const char* bw = v.baud == 45.45 ? "45.45" : nullptr;
+    char bb[16]; if (!bw) { std::snprintf(bb, sizeof bb, "%.0f", v.baud); bw = bb; }
+    if (std::fabs(v.baud - 100) < 1 && std::fabs(shift_ - 170) < 40)
+        std::snprintf(buf, sizeof buf, "\n[%.0f Hz / %s Bd FSK, SYNCHRONOUS - not RTTY. 100 baud at 170 Hz is SITOR (or NAVTEX): open the SITOR decoder.]\n", shift_, bw);
+    else
+        std::snprintf(buf, sizeof buf, "\n[%.0f Hz / %s Bd FSK, SYNCHRONOUS - this cannot be read. It has no start or stop bits, so it is "
+                      "not RTTY: it is a continuous scrambled bit stream, the signature of ENCRYPTED teleprinter traffic. No decoder "
+                      "can turn it into text: the decoder is not failing.]\n", shift_, bw);
+    say_(buf);   // ★ ASCII only: say_ sends each BYTE as a character (an em dash came out as three)
+}
+
 void RttyAuto::startCandidates_(double centre, double shift) {
     cands_.clear(); winner_ = -1; chosenText_.clear(); searchSamples_ = 0; badWinnerSec_ = 0;
+    // ★★ 11-30 a new tone pair: the synchronous check starts again
+    if (std::fabs(centre - centre_) > 30 || std::fabs(shift - shift_) > 30) { sySaid_ = false; syN_ = 0; syPos_ = 0; sySec_ = 0; sySign_ = 0; syRun_ = 0; }
     centre_ = centre; shift_ = shift;
     // ★ The settings and their order are rttyscore::all() — shared with the RTTY skimmer.
     for (const auto& st : rttyscore::all()) {
@@ -177,6 +246,7 @@ void RttyAuto::evaluate_() {
         st[i] = { c.baud, c.inv, c.oneStop }; sc[i] = c.score;
     }
     char buf[96];
+    if (winner_ < 0) syncCheck_();
     if (winner_ < 0) {
         // ★ Choose once the best is clearly a decode: a few seconds of mostly clean frames, and ahead of the rest —
         //   rttyscore::pickWinner (the rule, and why stop lengths do not compete, is written there).
@@ -217,6 +287,7 @@ void RttyAuto::process(const int16_t* s, int count) {
     sinceFft_ += count;
     if (sinceFft_ >= sr_ / 2) { sinceFft_ = 0; spectrumStep_(); }
     for (auto& c : cands_) c.d->process(s, count);
+    if (!cands_.empty() && winner_ < 0 && !sySaid_) syncFeed_(s, count);
     samplesSinceEval_ += count;
     if (samplesSinceEval_ >= sr_) { samplesSinceEval_ = 0; evaluate_(); }
 }

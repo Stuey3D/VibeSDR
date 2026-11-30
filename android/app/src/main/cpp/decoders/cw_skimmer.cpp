@@ -5,6 +5,10 @@
 #include "../vibedsp/third_party/pffft/pffft.h"
 #include "cw_reader.h"                    // ★ the reader: soft decisions, a beam, the small ham-CW model (V12, 2026-10-29)
 #include "cw_callbook.h"                  // ★★ b100 copies by how likely the call is, and the busted rule
+namespace vibe { namespace cw { namespace {
+// ★★ V12 11-30 the reader's "a call that exists" (cw_reader.h scpBonus): on MASTER.SCP
+bool Reader::callExists(const char* w, int n) { return CallBook::shared().scp(std::string(w, (size_t)n)); }
+} } }
 
 #include <algorithm>
 #include <atomic>

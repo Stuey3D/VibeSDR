@@ -19,6 +19,24 @@ python3 tools/rtty-bench/synth_rtty.py $T/dwd.wav 15 0 40 1 >/dev/null
 $T/rtty $T/dwd.wav auto > $T/dwd.txt 2> $T/dwd.err
 grep -q "50 baud, 450 Hz shift, reverse\]" $T/dwd.err; ok $? "AUTO: DWD signal → 50 baud, 450 Hz, reverse ($(sed 's/.*chose: //' $T/dwd.err))"
 grep -q "FREQUENCIES 4583 KHZ 7646 KHZ" $T/dwd.txt; ok $? "...and decodes it"
+# 1b. ★★ V12 11-30 SYNCHRONOUS FSK (Stuart, 850 Hz / 50 Bd on 2.065 MHz, "never understood why i couldnt"): AUTO says,
+#     in plain words, that a synchronous (no start/stop bits) stream cannot be read — and NEVER says it of real RTTY.
+python3 - "$T/sync.wav" <<'PY'
+import sys, wave, numpy as np
+fs=48000; rng=np.random.default_rng(3); spb=fs/50; ph=0.0; out=[]
+for b in rng.integers(0,2,3000):     # 60 s of scrambled 50-baud bits, 850 Hz shift around 1200 Hz
+    f=1625.0 if b else 775.0; n=int(spb); t=np.arange(n); out.append(np.cos(ph+2*np.pi*f*t/fs)); ph+=2*np.pi*f*n/fs
+y=np.concatenate(out)*8000+rng.normal(0,1500,len(out)*int(spb))
+w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(fs); w.writeframes(np.clip(y,-32767,32767).astype('<i2').tobytes())
+PY
+$T/rtty $T/sync.wav auto > $T/sync.txt 2> $T/sync.err
+grep -q "850 Hz / 50 Bd FSK, SYNCHRONOUS - this cannot be read" $T/sync.txt; ok $? "synchronous 850 Hz / 50 Bd: AUTO says it cannot be read (encrypted), in plain words"
+! grep -q "SYNCHRONOUS" $T/ham.txt $T/dwd.txt; ok $? "...and never says it of real RTTY (the ham and DWD signals above)"
+REAL=${VIBE_SYNC_WAV:-$HOME/Downloads/VibeSDR_2.065MHz_USB_2026-11-30T22-45-20.wav}
+if [ -f "$REAL" ] && command -v ffmpeg >/dev/null; then
+  ffmpeg -v error -y -i "$REAL" -ac 1 -ar 48000 $T/real.wav && $T/rtty $T/real.wav auto > $T/real.txt 2>/dev/null
+  grep -q "SYNCHRONOUS - this cannot be read" $T/real.txt; ok $? "the real 2.065 MHz recording (Stuart 11-30): $(grep -o '\[8[0-9]* Hz / [0-9.]* Bd FSK, SYNCHRONOUS' $T/real.txt | head -1)"
+fi
 python3 tools/rtty-bench/synth_rtty.py $T/fade.wav 15 20 90 1 1 >/dev/null
 $T/rtty $T/fade.wav 1000 450 50 5N1.5 1 > $T/fade.txt 2>/dev/null
 g=$(python3 tools/rtty-bench/score.py $T/fade.txt $T/fade.wav.txt | sed 's/.*garbage \([0-9]*\) of.*/\1/')
