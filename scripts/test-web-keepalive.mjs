@@ -87,7 +87,7 @@ try {
     { env, stdio: ['ignore', logFd, logFd] }));
   const L = () => { try { return fs.readFileSync(path.join(dir, 'server.log'), 'utf8'); } catch { return ''; } };
   for (let i = 0; i < 150; i++) { try { await fetch(`http://127.0.0.1:${port}/vibeserver.json`, { signal: AbortSignal.timeout(1000) }); break; } catch { await sleep(100); } }
-  children.push(spawn('nice', ['-n', '10', EDGE, '--headless=new', '--mute-audio', '--disable-audio-output', `--remote-debugging-port=${dbg}`, '--no-first-run', '--no-default-browser-check',
+  children.push(spawn('nice', ['-n', '10', EDGE, '--headless=new', '--mute-audio', '--disable-audio-output', '--autoplay-policy=no-user-gesture-required', `--remote-debugging-port=${dbg}`, '--no-first-run', '--no-default-browser-check',
     `--user-data-dir=${path.join(dir, 'edge')}`, '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' }));
   await sleep(3000);
   const list = await (await fetch(`http://127.0.0.1:${dbg}/json/list`)).json();
@@ -113,6 +113,8 @@ try {
   const startSel = `[...document.querySelectorAll('button')].find(x => /^START$/i.test(x.textContent.trim()))`;
   await until(`!!${startSel}`, 15000);
   await click(startSel);
+  // ★ a pointer click that lands on nothing (the landing's layout moved) — the button's own click, once
+  if (!(await until(`!!window.__vibeAudio || !!document.querySelector('#audioGate button')`, 4000))) await ev(`(${startSel})?.click()`);
   await until(`!!document.querySelector('#audioGate button')`, 15000);
   await click(`document.querySelector('#audioGate button')`);
   ok(await until(`!document.getElementById('audioGate') || document.getElementById('audioGate').style.display === 'none' || !document.getElementById('audioGate').isConnected`, 8000), 'START RADIO pressed');
