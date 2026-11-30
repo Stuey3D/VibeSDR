@@ -45,6 +45,7 @@
 #include "vibedsp/vibe_denormals.h"   // ★ FTZ/DAZ inherited by every thread — see main()
 #include "airspyhf_source.h"
 #include "icom_transport.h"    // ★ listUsbIcoms — an Icom found by its USB serial, without a byte sent
+#include "vibe_container.h"    // ★ V12 vibeInContainer — no reboot/power-off, governor "set by the host"
 #include "vibe_serial.h"       // ★ configSerial — a radio's serial in the form the config and systemd can hold
 #include "hackrf_source.h"
 #include "usrp_source.h"   // ★ V12 Ettus USRP B2xx (inline stub on a build without UHD)
@@ -4815,6 +4816,10 @@ int main(int argc, char** argv) {
     {
         std::string acts = "restart,reboot,shutdown,update-check,update,update-all,maps-install,maps-remove,mapgl-detail-install,mapgl-detail-remove,diagnostics,beta-on,beta-off,update-stable";
         if (::access("/etc/vibeserver-pocket/first-update", F_OK) == 0) acts += ",first-update,first-update-cancel";
+        /* ★★ V12 IN A CONTAINER (vibeserver/docker, 2026-11-30): the machine is the HOST's. Reboot and power off are
+         *  not offered — the container's supervisor would only refuse them, and a button that does nothing reads as a
+         *  broken server. Restart, the updates, the beta tick, maps and diagnostics all work in there (apt is inside). */
+        if (vibeInContainer()) acts = "restart,update-check,update,update-all,maps-install,maps-remove,mapgl-detail-install,mapgl-detail-remove,diagnostics,beta-on,beta-off,update-stable";
         LocalSdrShim::setMaintenanceActions(g_handheldChild ? std::string() : acts);
     }
 #else
