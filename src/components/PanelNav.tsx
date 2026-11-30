@@ -711,7 +711,8 @@ export function usePanelNav(
     scrollEventThrottle: 16,
     onScroll: (e: any) => { scrollY.current = e?.nativeEvent?.contentOffset?.y ?? 0; },
   }), []);
-  return { navCtx, focused, scrollRef, scrollProps, scrollY };
+  // ★★★ 11-30 setFocused: a list that pages puts the highlight on its new page's first row (MapChrome's LIST)
+  return { navCtx, focused, setFocused, scrollRef, scrollProps, scrollY };
 }
 
 /** One row of the grid. Up/down moves between rows, left/right within one. */

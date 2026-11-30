@@ -11,8 +11,7 @@
  */
 import { AV_EMPTY, AV_SRC, avCompose, avHave, avHavePos, avNowRule, avMerge, type AvLayers, type SharedAircraft } from './aviationMap';
 import { liveChrome, livePresent, liveChips, liveProfile, liveTabs, liveTabPick, aircraftOrder, msgFeedUpdate, msgFilter, avLayerOf, shipLayerOf,
-         AV_ID, SHIP_ID, TAB_LABEL, LIVE_ROW_CAP, LIVE_CHIP_COLOUR, type LiveLayerId, type LiveTab, type AircraftSort, type LiveMsg } from './liveMaps';
-import { listMoreWords } from '../utils/mapCeiling';   // ★★ beta98-2 a list that draws fewer rows than it has says so
+         AV_ID, SHIP_ID, TAB_LABEL, LIVE_CHIP_COLOUR, type LiveLayerId, type LiveTab, type AircraftSort, type LiveMsg } from './liveMaps';
 import { shipLayersFor, shipToggle, shipLayersPresent, shipOn, shipShips, shipItems, shipRows, shipStatus,
          dscInRange, dscPinItems, dscPinRows, dscStatus, type ShipLayers, type ShipLayerId, type StoredShips, type DscPin } from './shippingMap';
 import { navItems, navListRows, navStatus, navName, NAV_RANGES, NAV_RANGE_HINT, type NavReport } from './navtexMap';
@@ -125,7 +124,7 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
   const planesAll = avNowRule(avMerge(null, st.shared), st.shared).planes;
   msgs.feed = msgFeedUpdate(msgs.feed, msgs.seen, planesAll.map((p) => ({ key: `a:${p.key}`, who: p.flight || p.reg || p.icao || 'aircraft',
     src: p.src.join(' + ') || p.posSrc || '', n: p.n, age: p.age, label: p.label, labelName: p.labelName })), st.nowMs);
-  const msgList = msgFilter(msgs.feed, st.msgKey).slice(0, LIVE_ROW_CAP);
+  const msgList = msgFilter(msgs.feed, st.msgKey);   // ★★★ 11-30 every one — the LIST draws a page of 100
   const hm = (t: number) => { const d = new Date(t * 1000); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
   const msgRows: TrackRow[] = msgList.map((m) => ({ key: `m:${m.id}`, colour: AV_SRC.find((x) => x.name === m.src.split(' + ')[0])?.colour ?? '#9fb0c2', flag: '', name: m.who,
     second: [m.label, m.labelName, m.src, m.text ?? ''].filter(Boolean).join(' · '), sp: '', trend: 0 as const, range: '', brg: '', noPos: false, age: hm(m.t), em: false }));
@@ -137,8 +136,7 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
       nm = 2 * 6371.0088 * Math.asin(Math.min(1, Math.sqrt(hv))) / 1.852; }
     return { key: `a:${p.key}`, mil: !!p.info?.mil, em: false, nm, age: Math.min(p.age, ...Object.values(p.srcAge)) };
   }), st.sort);
-  const orderAllN = order.length;   // ★★ beta98-2 the LIST draws LIVE_ROW_CAP rows, the MAP every one — the status says so
-  order.length = Math.min(order.length, LIVE_ROW_CAP);
+  // ★★★ 11-30 (Stuart: "aircraft still limited to 300") every aircraft is a row — the LIST draws a page of 100 (listPages.ts)
   const acRows = order.map((x) => byKey.get(x.key)).filter((r): r is TrackRow => !!r);
   const shipTabRows = (on('ships') || on('dsc')) ? shipRowsA : [];
   const vorRows = vmMem && on('vor') ? storedVorRows(st.vmStored, nowStored, rx) : [];
@@ -147,12 +145,8 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
     messages: msgs.feed.length, ships: shipTabRows.length, navtex: navRows.length };
   const tabs = liveTabs('airsea', tabHave, live, st.opened);
   const tab = liveTabPick(tabs, st.picked, live, st.opened) ?? 'aircraft';
-  const rows = tab === 'aircraft' ? acRows : tab === 'messages' ? msgRows : tab === 'ships' ? shipTabRows.slice(0, LIVE_ROW_CAP)
-    : tab === 'navaids' ? vorRows.slice(0, LIVE_ROW_CAP) : tab === 'sondes' ? sondeRowsA.slice(0, LIVE_ROW_CAP) : navRows.slice(0, LIVE_ROW_CAP);
-  const msgAllN = msgFilter(msgs.feed, st.msgKey).length;
-  const tabAllN = tab === 'aircraft' ? orderAllN : tab === 'messages' ? msgAllN : tab === 'ships' ? shipTabRows.length : tab === 'navaids' ? vorRows.length
-    : tab === 'sondes' ? sondeRowsA.length : navRows.length;
-  const listMore = listMoreWords(rows.length, tabAllN, tab === 'navaids' ? 'stations' : tab, tab !== 'messages');
+  const rows = tab === 'aircraft' ? acRows : tab === 'messages' ? msgRows : tab === 'ships' ? shipTabRows
+    : tab === 'navaids' ? vorRows : tab === 'sondes' ? sondeRowsA : navRows;
   const msgWho = st.msgKey ? (msgs.feed.find((m) => m.key === st.msgKey)?.who ?? st.msgKey.replace(/^a:/, '')) : '';
   const maritime = present.some((id) => shipLayerOf(id) != null && id !== 'areas');
   return {
@@ -161,7 +155,11 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
     items: [...(vmMem && on('vor') ? storedVorItems(st.vmStored, nowStored) : []), ...(sdMem && on('sondes') ? storedSondeItems(st.sdStored, nowStored) : []),
             ...(aviationAny ? (av.items as TrackItem[]) : []), ...shipItemsA, ...navItemsA],
     rows,
-    status: [listMore, st.clock, vmMem && on('vor') ? storedStatus('vormap', st.vmStored.length) : '', sdMem && on('sondes') ? storedStatus('sondes', st.sdStored.length) : '',
+    // ★★★ 11-30 THE PAGES (MapChrome ListIn): the noun and true total for the bar, the chip's count (every tab's items), the context
+    noun: tab === 'navaids' ? 'stations' : tab === 'navtex' ? 'NAVTEX items' : tab, total: rows.length,
+    count: (Object.entries(tabHave) as Array<[LiveTab, number]>).reduce((a, [t, n]) => a + (t === 'messages' ? 0 : n ?? 0), 0),
+    ctx: `${tab}|${tab === 'aircraft' ? st.sort : ''}|${st.msgKey}`,
+    status: [st.clock, vmMem && on('vor') ? storedStatus('vormap', st.vmStored.length) : '', sdMem && on('sondes') ? storedStatus('sondes', st.sdStored.length) : '',
              aviationAny ? av.status : '', shipStatusLine].filter(Boolean).join(' \u00b7 '),
     empty: tab === 'aircraft' ? AV_EMPTY : tab === 'messages' ? 'No datalink messages yet. ACARS, VDL2 and HFDL each add theirs \u2014 on any radio of this server.' : tab === 'ships' ? AIS_EMPTY : 'Nothing here in this time.',
     note: building,

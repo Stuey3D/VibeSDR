@@ -32,6 +32,7 @@ import { ismMapIcon } from '../../../src/services/ism';   // ★★ 11-28 the Me
 
 // ★★ b100 page diet: esc / ago / LatLon live in mapText.ts (tracks.ts needs them without the map card system); same API here
 import { esc, ago, type LatLon } from './mapText';
+import { ListPager, LIST_PAGE_ROWS, pageBarItems, pageTotalWords, pageHeldWords, pageAriaWords } from '../../../src/utils/listPages';   // ★★★ 11-30 the lists in pages of 100
 export { esc, ago, type LatLon };
 
 // ── the overlay ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -125,6 +126,15 @@ const CSS = `
 .trkView i.up{color:#6dd36d;font-style:normal}
 .trkView i.dn{color:#ff8a6b;font-style:normal}
 .trkEmpty{padding:12px;color:#9fb0c2;font-size:12px}
+/* ★★★ 11-30 THE PAGE BAR — the list's last line (Stuart: "100 the last line is the pages"): ◀ 1 2 3 … 9 ▶ · 422 aircraft */
+.trkPager{display:flex;flex-wrap:wrap;align-items:center;gap:4px 4px;padding:8px 10px 10px;border-top:1px solid #22303d;font:12px/1.2 system-ui,sans-serif;color:#9fb0c2}
+.trkPager .pg{min-width:30px;height:28px;padding:0 6px;border:1px solid #33475a;border-radius:6px;background:#121a22;color:#d7e1ea;font:600 12px/26px ui-monospace,Menlo,monospace;cursor:pointer}
+.trkPager .pg[aria-current="page"]{background:#3a2e0e;border-color:#ffd34d;color:#ffd34d}
+.trkPager .pg:disabled{opacity:.35;cursor:default}
+.trkPager .pgGap{padding:0 2px;color:#6f8090}
+.trkPager .pgTot{margin-left:auto;white-space:nowrap;color:#cfd9e3}
+.trkPager .pgHeld{flex-basis:100%;text-align:right;color:#8596a7;font-size:11px}
+.trkPager .pgHeld:empty{display:none}
 .trkCard .t{font-size:13px;margin:0 18px 6px 0;color:#fff}
 .trkCard .r{display:grid;grid-template-columns:7.2em minmax(0,1fr);gap:8px;padding:1px 0}
 .trkCard .k{color:#8596a7}
@@ -1044,6 +1054,34 @@ export interface MapHost {
 export function isAreaItem(it: any): boolean {
   return !!it && (!!it._nofit || it._cl === 'm' || (!!it._sh && it._sh.kind === 'area'));
 }
+/** ★★★ 11-30 A LIST IN PAGES (src/utils/listPages.ts): every row the host has, keyed, in its live order — the view draws one
+ *  page of 100 of them and the page bar as the list's last line. A host may still pass a plain HTML string (every row);
+ *  past a page's worth it is paged the same way, its keys the rows' data-key. */
+export interface PagedRows {
+  /** every row's key (its data-key), in the live order */
+  keys: string[];
+  /** the i-th row's HTML (asked for only for the rows of the page drawn) */
+  html: (i: number) => string;
+  /** what the rows are, for the total at the bar's end: "422 aircraft" */
+  noun: string;
+  /** the true count, when the keys include lines that are not items (section headings) — default keys.length */
+  total?: number;
+  /** a new context (tab · sort · filter) is page 1, live — default the tab shown and the filter */
+  ctx?: string;
+  /** shown when there are no keys */
+  empty?: string;
+  /** before the bar, after the rows (the ceiling's "N of M" words) */
+  tail?: string;
+  /** more past the end (MESSAGES' older pages on the server): ▶ on the last page asks for them (onBeyond, the host floors it) */
+  beyond?: boolean;
+  onBeyond?: () => void;
+  /** the words while that older page is fetched */
+  fetching?: string;
+}
+const TAB_NOUN: Record<string, string> = { aircraft: 'aircraft', messages: 'messages', ships: 'ships', navtex: 'NAVTEX items', navaids: 'stations', sondes: 'sondes' };
+/** a gone row held in its place: the same row, dimmed */
+const staleRowHtml = (h: string) => h.replace(/class="trkRow/, 'class="trkRow stale');
+
 export class TrackView {
   readonly root: HTMLElement;
   private mapHost: HTMLElement;
@@ -1149,7 +1187,7 @@ export class TrackView {
         + (o.help ? '' : MAP_HELP_NOTES.map((t) => `<div class="hNoteH">${esc(t)}</div>`).join('')) + `</div>`)
       + card('list', 'LIST', `<div class="facts"></div><div class="trkList"><div class="hd"><span class="lt">${esc(o.listTitle)}</span><span class="tabWrap" hidden><button class="tArr l" type="button" tabindex="-1" aria-label="Earlier tabs">‹</button><span class="tabs" role="tablist" aria-label="Lists"></span><button class="tArr r" type="button" tabindex="-1" aria-label="More tabs">›</button></span> <span class="n">0</span>`
         + `<button class="lPause" type="button" hidden>\u2016 <span class="n"></span></button><span class="srt" role="group" aria-label="Sort the aircraft" hidden></span>`
-        + `<span class="wfInfo" aria-live="off"></span></div><div class="safety" hidden></div><div class="filt" hidden></div><div class="rows"></div><div class="wfPane" aria-label="Live waterfall"></div></div>`
+        + `<span class="wfInfo" aria-live="off"></span></div><div class="safety" hidden></div><div class="filt" hidden></div><div class="rows" data-navpage></div><div class="wfPane" aria-label="Live waterfall"></div></div>`
         /* ★★★ V12 (Stuart 11-27): the LIST ↔ WATERFALL switch — a folder tab out of the drawer's TOP-LEFT, the mirror of the
          *  maximise tab at its top-right; it carries the OTHER view's glyph. Only on a live map over a radio (setWaterfall). */
         + `<button class="lSwap" type="button" hidden aria-label="Show the live waterfall" title="Live waterfall (W)">${WF_SVG}</button>`
@@ -1263,11 +1301,21 @@ export class TrackView {
       const st = this.rowsEl.scrollTop;
       if (st > 6 && !this.listFrozen) this.listFreeze(true);
       else if (st <= 1 && this.listFrozen) this.listFreeze(false);
-      // ★★★ b101 the list's END reached (within two rows): the host may draw more of what it holds, or fetch older (MESSAGES)
-      if (this.onRowsEnd && st > 6 && st + this.rowsEl.clientHeight >= this.rowsEl.scrollHeight - 2 * ((this.rowsEl.querySelector('.trkRow') as HTMLElement | null)?.offsetHeight || 44)) {
-        try { this.onRowsEnd(); } catch (e) { console.error('[tracks] onRowsEnd', e); }
-      }
+      this.pager.touch(Date.now());   // ★ 11-30 reading the page: the hold's idle clock starts again
     }, { passive: true });
+    /* ★★★ 11-30 THE PAGE BAR: a page pressed; ◀ ▶ (and left / right on a row, the pad's shoulders, PageUp / PageDown —
+     *  gamepad.ts sends 'vibe-page' to the [data-navpage] list) step a page; the pad's highlight lands on its first row */
+    this.rowsEl.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('[data-pg]') as HTMLButtonElement | null;
+      if (!b || b.disabled) return;
+      e.stopPropagation();
+      this.pageGo(Number(b.dataset.pg), !!driveInput() && (e as MouseEvent).detail === 0);
+    });
+    this.rowsEl.addEventListener('vibe-page', (e) => { if (this.pageStep((e as CustomEvent).detail > 0 ? 1 : -1, true)) e.preventDefault(); });
+    this.rowsEl.addEventListener('keydown', (e) => {
+      const k = (e as KeyboardEvent).key;
+      if ((k === 'PageDown' || k === 'PageUp') && this.pgSrc && this.pageNow.pages > 1) { e.preventDefault(); e.stopPropagation(); this.pageStep(k === 'PageDown' ? 1 : -1, !!driveInput()); }
+    });
     (r.querySelector('.trkList .hd .lPause') as HTMLElement).addEventListener('click', (e) => { e.stopPropagation(); this.rowsEl.scrollTo({ top: 0 }); this.listFreeze(false); });
     this.rowsEl.addEventListener('pointerdown', (e) => {
       const row = (e.target as HTMLElement).closest('.trkRow') as HTMLElement | null;
@@ -1921,6 +1969,14 @@ export class TrackView {
   /* ★★★ the LIST maximised (Stuart 12:46): it fills the map under the chips' column; AUTO pauses (there is no map to fit);
    *  remembered per viewer; Escape un-maximises before it folds. One layout at the toggle, then a transform slide. */
   private listNormH = 0;
+  /* ★★★ 11-30 THE PAGES (src/utils/listPages.ts): the pager, the rows it pages, and the tab / filter that make its context */
+  private pager = new ListPager<string>();
+  private pgSrc: PagedRows | null = null;
+  private pgStrSig = '';
+  private pgStrParsed: PagedRows | null = null;
+  private tabCur = '';
+  /** the page drawn now — for the drivers and the pad (page, pages, total) */
+  pageNow: { page: number; pages: number; total: number; held: boolean; newN: number } = { page: 1, pages: 1, total: 0, held: false, newN: 0 };
   private listFrozen = false;
   private rowsPending = '';
   /** Frozen: each row already shown takes its new content in place; new keys are held (counted); gone keys dim. */
@@ -1938,20 +1994,109 @@ export class TrackView {
       const want = n.className + (sel ? ' sel' : '') + (gp ? ' gpFocus' : '');
       if (r.className !== want) r.className = want;
     }
-    /* ★★★ b101 OLDER rows (a MESSAGES page fetched as the list reached its end) come AFTER the last row shown: they go in
-     *  at the bottom, where the reader is heading — nothing above moves. Only the NEW ones (above) are held. */
-    let held = 0, lastIdx = -1;
-    const order = Array.from(fresh.keys());
-    order.forEach((k, i) => { if (shown.has(k)) lastIdx = i; });
-    const tailRows: HTMLElement[] = [];
-    order.forEach((k, i) => { if (shown.has(k)) return; if (this.onRowsEnd && i > lastIdx && lastIdx >= 0) tailRows.push(fresh.get(k)!); else held++; });   // ★ only a list that pages (MESSAGES)
-    const moreNew = t.querySelector('.trkMore') as HTMLElement | null, moreOld = this.rowsEl.querySelector('.trkMore') as HTMLElement | null;
-    if (tailRows.length) { const frag = document.createDocumentFragment(); for (const r of tailRows) frag.appendChild(r); if (moreOld) this.rowsEl.insertBefore(frag, moreOld); else this.rowsEl.appendChild(frag); }
-    // the end line ("Scroll for older …") follows the list's own words, at the end
-    if (moreNew && moreOld) { if (moreOld.textContent !== moreNew.textContent) moreOld.textContent = moreNew.textContent; if (moreOld.nextElementSibling) this.rowsEl.appendChild(moreOld); }
-    else if (moreNew && !moreOld) this.rowsEl.appendChild(moreNew);
-    else if (!moreNew && moreOld) moreOld.remove();
+    let held = 0;
+    for (const k of fresh.keys()) if (!shown.has(k)) held++;
+    /* the end lines — the list's own words (.trkMore), then the PAGE BAR (.trkPager, its last line) — follow the new ones, at
+     * the end; the bar is replaced only when it changed (the pad's highlight on it is carried over by its data-pgk) */
+    for (const sel of ['.trkMore', '.trkPager']) {
+      const nw = t.querySelector(sel) as HTMLElement | null, old = this.rowsEl.querySelector(sel) as HTMLElement | null;
+      if (nw && old) { if (old.innerHTML !== nw.innerHTML || old.getAttribute('aria-label') !== nw.getAttribute('aria-label')) this.swapKeepHi(old, nw); }
+      else if (nw && !old) this.rowsEl.appendChild(nw);
+      else if (!nw && old) old.remove();
+    }
+    const pgr = this.rowsEl.querySelector('.trkPager'), mo = this.rowsEl.querySelector('.trkMore');
+    if (mo && mo.nextElementSibling && mo.nextElementSibling !== pgr) this.rowsEl.appendChild(mo);
+    if (pgr && pgr.nextElementSibling) this.rowsEl.appendChild(pgr);
     this.pauseShow(held);
+  }
+  /** Replace an element of the rows, the pad's highlight carried to the same key of the bar (data-pgk) */
+  private swapKeepHi(old: HTMLElement, nw: HTMLElement) {
+    const hi = old.querySelector('.gpFocus') as HTMLElement | null, hk = hi?.dataset.pgk || '';
+    old.replaceWith(nw);
+    if (hk) { const h2 = nw.querySelector(`[data-pgk="${hk}"]`) as HTMLElement | null; if (h2) padRehighlight(h2); }
+  }
+  /* ★★★ 11-30 THE PAGES ─────────────────────────────────────────────────────────────────────────────────────────────── */
+  /** The rows to draw now: a page of the host's (a PagedRows, or a long HTML string paged by its rows' keys). */
+  private pageRows(src: string | PagedRows): string {
+    const p = typeof src === 'string' ? this.parseRows(src) : src;
+    this.pgSrc = p;
+    if (!p) { this.pager.release(); this.pageNow = { page: 1, pages: 1, total: 0, held: false, newN: 0 }; return typeof src === 'string' ? src : ''; }
+    return this.pageHtml(p);
+  }
+  /** A host's HTML string as keyed rows — only past a page's worth (a short list is drawn as it is). */
+  private parseRows(html: string): PagedRows | null {
+    if (html === this.pgStrSig) return this.pgStrParsed;
+    this.pgStrSig = html;
+    const t = document.createElement('template'); t.innerHTML = html;
+    const els = Array.from(t.content.children) as HTMLElement[];
+    const n = els.reduce((a, e) => a + (e.classList.contains('trkRow') ? 1 : 0), 0);
+    if (n <= LIST_PAGE_ROWS) { this.pgStrParsed = null; return null; }
+    const seen = new Map<string, number>();
+    const keys = els.map((e) => {
+      const base = e.dataset.key || `\u00a7${e.className}:${(e.textContent || '').slice(0, 40)}`;   // ★ a heading: its words
+      const c = seen.get(base) ?? 0; seen.set(base, c + 1);
+      return c ? `${base}#${c}` : base;
+    });
+    this.pgStrParsed = { keys, html: (i) => els[i].outerHTML, noun: TAB_NOUN[this.tabCur] ?? 'items', total: n };
+    return this.pgStrParsed;
+  }
+  private pageHtml(p: PagedRows): string {
+    const filt = (this.root.querySelector('.trkList .filt') as HTMLElement | null)?.dataset.w || '';
+    this.pager.context(p.ctx ?? `${this.tabCur}|${filt}`);
+    const v = this.pager.view(p.keys, Date.now(), (i) => p.html(i), !!p.beyond);
+    const total = p.total ?? v.total;
+    this.pageNow = { page: v.page, pages: v.pages, total, held: v.held, newN: v.newN };
+    // ★ the last page reached with more on the server: the host asks for the older page (it floors and de-duplicates)
+    if (p.beyond && p.onBeyond && v.page >= v.pages) { const f = p.onBeyond; queueMicrotask(() => { try { f(); } catch (e) { console.error('[tracks] onBeyond', e); } }); }
+    if (!p.keys.length) return p.empty ?? '';
+    let out = '';
+    for (const e of v.entries) out += e.stale ? staleRowHtml(e.last) : p.html(e.i);
+    if (v.page > v.pages) out += `<div class="trkEmpty">${esc(p.fetching || 'Fetching older ones from the server\u2026')}</div>`;
+    if (v.page >= v.pages) out += p.tail ?? '';   // ★ the list's end words, on its last page
+    if (v.pages > 1 || v.page > 1 || p.beyond) {
+      const maxP = v.pages + (p.beyond ? 1 : 0);
+      const btn = (pg: number, k: string, label: string, words: string, dis: boolean, cur = false) =>
+        `<button type="button" class="pg" data-pg="${pg}" data-pgk="${k}" aria-label="${esc(words)}"${cur ? ' aria-current="page"' : ''}${dis ? ' disabled' : ''}>${label}</button>`;
+      out += `<div class="trkPager" role="navigation" data-navrow aria-label="${esc(pageAriaWords({ page: v.page, pages: v.pages, from: v.from, to: v.to, total }, p.noun))}">`
+        + btn(v.page - 1, 'prev', '\u25c0', 'Previous page', v.page <= 1)
+        + pageBarItems(Math.min(v.page, v.pages), v.pages).map((n) => n == null ? '<span class="pgGap" aria-hidden="true">\u2026</span>'
+            : btn(n, `p${n}`, String(n), `Page ${n}`, false, n === v.page)).join('')
+        + btn(v.page + 1, 'next', '\u25b6', p.beyond && v.page >= v.pages ? 'Next page — older ones from the server' : 'Next page', v.page >= maxP)
+        + `<span class="pgTot">${esc(pageTotalWords(total, p.noun))}</span><span class="pgHeld" aria-live="off">${esc(pageHeldWords(v))}</span></div>`;
+    }
+    return out;
+  }
+  /** Go to a page — the bar, the pad, PageUp / PageDown. `pad`: the highlight lands on the new page's first row. */
+  pageGo(to: number, pad = false): boolean {
+    if (!this.pgSrc) return false;
+    const before = this.pager.page;
+    this.pager.go(to, Date.now());
+    if (this.pager.page === before) return false;
+    this.pageRedraw(pad);
+    return true;
+  }
+  /** Step a page (±1). */
+  pageStep(d: number, pad = false): boolean { return this.pageGo(this.pager.page + d, pad); }
+  private pageRedraw(pad: boolean) {
+    if (!this.pgSrc) return;
+    const hadFocus = this.rowsEl.contains(document.activeElement);
+    if (this.listFrozen) { this.listFrozen = false; this.pauseShow(0); }
+    const html = this.pageHtml(this.pgSrc);
+    this.rowsPending = html;
+    this.rowsEl.innerHTML = html; this.lastRows = html; this.rowsEl.scrollTop = 0;
+    if (this.sel) this.markSel(this.sel);
+    this.rowsCountWas = -1; requestAnimationFrame(() => this.cardsLayout());
+    const first = this.rowsEl.querySelector('.trkRow') as HTMLElement | null;
+    if (first && pad) padHighlight(first);
+    if (first && hadFocus) first.focus({ preventScroll: true });
+  }
+  /** An item chosen on the map whose row is on another page: that page, its row lit and in view. */
+  private pageReveal(k: string) {
+    if (!this.pgSrc || !this.pgSrc.keys.includes(k)) return;
+    this.pager.reveal(k);
+    this.pageRedraw(false);
+    const cssEsc = (globalThis as any).CSS?.escape as ((v: string) => string) | undefined;
+    (this.rowsEl.querySelector(`.trkRow[data-key="${cssEsc ? cssEsc(k) : k.replace(/["\\]/g, '')}"]`) as HTMLElement | null)?.scrollIntoView({ block: 'nearest' });
   }
   private pauseShow(held: number) {
     const b = this.root.querySelector('.trkList .hd .lPause') as HTMLElement | null;
@@ -2741,6 +2886,7 @@ export class TrackView {
     const host = this.root.querySelector('.hd .tabs') as HTMLElement, lt = this.root.querySelector('.hd .lt') as HTMLElement;
     (host.parentElement as HTMLElement).hidden = tabs.length < 2; lt.hidden = tabs.length >= 2; this.countEl.hidden = tabs.length >= 2;
     this.tabScrollWire(host);
+    this.tabCur = current;
     const sig = JSON.stringify([tabs, current]);
     if (sig === this.tabSig) return;
     const changedTab = !this.tabSig || JSON.parse(this.tabSig)[1] !== current;
@@ -2862,8 +3008,6 @@ export class TrackView {
   pickAircraft(x: number, y: number, touch: boolean): boolean {
     try { return !!this.acLayer?.pickAt?.(x, y, touch); } catch { return false; }
   }
-  /** ★★★ b101 the rows scrolled to their end (MESSAGES: draw more, fetch older pages — the host decides and floors it). */
-  onRowsEnd: (() => void) | null = null;
   /** ★ an item to select when its row is pressed (a MESSAGES row names its aircraft's key) — `onRow` hears every press. */
   onRow: ((key: string) => void) | null = null;
   private keySig = '';
@@ -2890,8 +3034,10 @@ export class TrackView {
     return row;
   }
   private rowPick(e: Event) {
+    if ((e.target as HTMLElement).closest('[data-pg]')) return;   // ★ 11-30 the page bar is not a row
     const row = this.rowOf(e);
     if (!row) return;
+    this.pager.touch(Date.now());
     const k = row.dataset.focus || row.dataset.key || '';
     try { this.onRow?.(row.dataset.key || ''); } catch (e) { console.error('[tracks] onRow', e); }
     // ★★★ the controller's LIST flow (Stuart, the R36S's): ENTER on a row → the item's card, the highlight INTO it
@@ -3014,10 +3160,14 @@ export class TrackView {
     }
     // ★★ beta96 a tap zooms in too (the layer's own focus: the fly, the rings — select() on the same key does nothing more)
     if (this.o.zoomOnSelect && k && k !== this.sel) setTimeout(() => { if (this.sel === k) try { this.layer?.focus(k); } catch { /* gone */ } }, 0);
+    const was = this.sel;
     this.sel = k;
     for (const el of Array.from(this.rowsEl.querySelectorAll('.trkRow.sel'))) el.classList.remove('sel');
     const cssEsc = (globalThis as any).CSS?.escape as ((v: string) => string) | undefined;
-    if (k) this.rowsEl.querySelector(`.trkRow[data-key="${cssEsc ? cssEsc(k) : k.replace(/["\\]/g, '')}"]`)?.classList.add('sel');
+    const row = k ? this.rowsEl.querySelector(`.trkRow[data-key="${cssEsc ? cssEsc(k) : k.replace(/["\\]/g, '')}"]`) : null;
+    if (row) row.classList.add('sel');
+    // ★★★ 11-30 chosen on the map, its row on another page: that page opens, the row lit
+    else if (k && k !== was && this.pgSrc) this.pageReveal(k);
   }
   private select(k: string) {
     this.layer?.select(k || null);
@@ -3122,7 +3272,7 @@ export class TrackView {
     for (const el of Array.from(this.mapHost.children)) if (!el.classList.contains('trkCards') && !el.classList.contains('trkPark') && !el.classList.contains('trkSlot') && !el.classList.contains('cardBtns') && !el.classList.contains('mChips') && !el.classList.contains('mHelp')) el.remove();
     this.scaleMap = null;   // ★ the scale goes with its map
     this.mapHost.className = 'trkMapHost';
-    this.lastRows = ''; this.sel = ''; this.pending = null; this.selPaused = false;
+    this.lastRows = ''; this.sel = ''; this.pending = null; this.selPaused = false; this.pager.release(); this.pgSrc = null; this.pgStrSig = ''; this.pgStrParsed = null;
   }
   destroy() { this.hide(); this.root.remove(); }
 
@@ -3509,7 +3659,7 @@ export class TrackView {
     try { this.acLayer.setObstacle(this.cardsObstacle()); }
     catch (e) { console.error('[tracks] obstacle', e); }
   }
-  update(items: any[], rowsHtml: string, status: string, count: number, rx: LatLon | null, safety = '') {
+  update(items: any[], rows: string | PagedRows, status: string, count: number, rx: LatLon | null, safety = '') {
     if (rx && (!this.rx || rx.lat !== this.rx.lat || rx.lon !== this.rx.lon)) {
       this.rx = rx;
       try { this.layer?.setReceiver(rx.lat, rx.lon); this.acLayer?.setReceiver(rx.lat, rx.lon, rx.approx || ''); } catch (e) { console.error('[tracks] rx', e); }
@@ -3528,6 +3678,7 @@ export class TrackView {
     /* ★★★ Stuart 13:15 ("when scrolling the list it should pause moving when new aircraft come in"): scrolled away from
      *  the top, the order FREEZES — rows update in place (FL, distance, age, SNR), new ones are held, gone ones dim; a
      *  "‖ +N" key beside the sort says so; it, or scrolling back to the top, applies the lot */
+    const rowsHtml = this.pageRows(rows);   // ★★★ 11-30 one page of them, the page bar its last line
     this.rowsPending = rowsHtml;
     if (this.listFrozen && rowsHtml !== this.lastRows) { this.frozenApply(rowsHtml); this.lastRows = rowsHtml; }
     else if (rowsHtml !== this.lastRows) {
@@ -3537,6 +3688,7 @@ export class TrackView {
       const hiRow = this.rowsEl.querySelector('.trkRow.gpFocus') as HTMLElement | null;
       const hiKey = hiRow?.dataset.key || '';
       const hiIdx = hiRow ? Array.from(this.rowsEl.querySelectorAll('.trkRow')).indexOf(hiRow) : -1;
+      const hiPgk = (this.rowsEl.querySelector('.trkPager .gpFocus') as HTMLElement | null)?.dataset.pgk || '';
       const act = document.activeElement as HTMLElement | null;
       const focusKey = act && this.rowsEl.contains(act) ? (act.closest('.trkRow') as HTMLElement | null)?.dataset.key || '' : '';
       this.rowsEl.innerHTML = rowsHtml; this.lastRows = rowsHtml;
@@ -3550,6 +3702,8 @@ export class TrackView {
       // ★ its row gone from the list (a message scrolled past the cap, a key that moved): the row now in its PLACE — the
       //   controller's highlight never falls out of the LIST it is in (test-web-map-pad, the MESSAGES tab)
       if (hiKey) { const r2 = byKey(hiKey) ?? (this.rowsEl.querySelectorAll('.trkRow')[Math.max(0, hiIdx)] as HTMLElement | undefined) ?? null; if (r2) padRehighlight(r2); }
+      // ★ 11-30 …and on the PAGE BAR: the same key of it (◀, ▶, a page's number)
+      if (hiPgk) { const b = this.rowsEl.querySelector(`.trkPager [data-pgk="${hiPgk}"]`) as HTMLElement | null; if (b) padRehighlight(b); }
       if (focusKey) byKey(focusKey)?.focus({ preventScroll: true });
     }
     if (this.statEl.textContent !== status) this.statEl.textContent = status;

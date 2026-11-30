@@ -1139,6 +1139,8 @@ if npx tsx scripts/test_mesh_nets.ts; then pass=$((pass+1)); else fail=$((fail+1
 if npx tsx scripts/test_stored_layers.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta98-2 THE CLIENTS' MAP CEILING (src/utils/mapCeiling.ts) + the busy day through the shared parsers: nothing cut at a fixed count
 if npx tsx scripts/test_map_ceiling.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ 11-30 the map lists in pages of 100 (src/utils/listPages.ts — Stuart: "100 the last line is the pages")
+if npx tsx scripts/test_list_pages.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta96 THE MAP FOLLOWS THE MODE (Mac Ha 11-26: the AIS map's title over the ADS-B aircraft list) — the app's map page
 #    kept with its kind and opening (src/utils/mapPage.ts), the screen's map precedence, one whole-radio map at a time (app + web).
 if node --no-warnings scripts/test_map_page_kind.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
@@ -2408,7 +2410,8 @@ if [ -x "$OUT/test-vdl2" ] && [ -n "${VIBESERVER_BIN:-}" ]; then
     MAPCARDS_PART="${shard%%:*}" MAPCARDS_SIZES="${shard#*:}" VIBE_VDL2_CLIP="$OUT/vdl2-clip.cu8" VIBE_ADSB_CLIP="$OUT/adsb-syn-clip.u8" VIBE_ADSB_SYN_CLIP="$OUT/adsb-syn-clip.u8" node scripts/test-web-map-cards.mjs; rc=$?
     if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
   done
-  for t in test-web-map-shared test-web-map-waterfall test-web-map-landscape test-web-map-leaks test-web-map-pad; do
+  # ★★★ 11-30 test-web-map-pages: 4 000 aircraft (the shared table answered by the test) — the LIST in pages of 100, every one reached.
+  for t in test-web-map-shared test-web-map-waterfall test-web-map-landscape test-web-map-leaks test-web-map-pad test-web-map-pages; do
     VIBE_VDL2_CLIP="$OUT/vdl2-clip.cu8" VIBE_ADSB_CLIP="$OUT/adsb-syn-clip.u8" VIBE_ADSB_SYN_CLIP="$OUT/adsb-syn-clip.u8" node scripts/$t.mjs; rc=$?
     if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
   done

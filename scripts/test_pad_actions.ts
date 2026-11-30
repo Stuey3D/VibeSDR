@@ -12,7 +12,7 @@ console.log('test_pad_actions');
 // ── Every button lands on the keyboard key Stuart's scheme gives it ──
 const want: Record<string, [string | null, string | null]> = {   // button: [buttons profile, sticks profile]
   up: ['ArrowUp', 'ArrowUp'], down: ['ArrowDown', 'ArrowDown'], left: ['ArrowLeft', 'ArrowLeft'], right: ['ArrowRight', 'ArrowRight'],
-  r1: ['Enter', null], l1: ['Back', null],
+  r1: ['Enter', 'PageDown'], l1: ['Back', 'PageUp'],   // ★★★ 11-30 two sticks: the shoulders page the map's LIST
   north: ['ZoomIn', null], south: ['ZoomOut', 'Enter'], west: ['TuneDown', null], east: ['TuneUp', 'Back'],
   start: [null, null], select: [null, null],
 };
@@ -38,7 +38,7 @@ for (const [b, [bp, sp]] of Object.entries(want)) {
   ok(keys(m.feed({ id: 'p', sticks: true, b: PAD_BIT.right }, 70)) === '', 'a repeat report of the same state sends nothing (PanelNav repeats a held key)');
   ok(keys(m.feed({ id: 'p', sticks: true, b: PAD_BIT.down }, 80)) === 'up:ArrowRight down:ArrowDown', 'a roll: up, then the new down');
   ok(keys(m.feed({ id: 'p', gone: true }, 90)) === 'up:ArrowDown', 'unplugged mid-press: the held key goes up');
-  ok(keys(m.feed({ id: 'p', sticks: true, b: PAD_BIT.l1 | PAD_BIT.r1 }, 100)) === '', 'sticks: the shoulders do nothing');
+  ok(keys(m.feed({ id: 'p', sticks: true, b: PAD_BIT.l1 }, 100)) === 'down:PageUp', '★★★ 11-30 sticks: L pages a list back (PageUp)');
 }
 {
   const m = new PadMapper(null);

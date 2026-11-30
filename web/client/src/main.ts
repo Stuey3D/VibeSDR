@@ -61,16 +61,16 @@ import { NAV_HAZARD_COLOURS, NAV_HAZARDS, NAV_MARK_ROWS, navGlyphSvg, navMarkRow
 import { shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent, shipOn, storeSanitise, shipShips, shipItems, shipRows, shipStatus, dscPinsFromCalls, dscPinsFromGallery, dscPinsMerge, dscInRange, dscPinItems, dscPinRows, dscStatus, shipLegendHtml, windLegendRows, DSC_SHIP_EMPTY, type ShipLayers, type ShipLayerId, type ShipFocus, type ShipHave, type StoredShips, type DscPin as DscPin2 } from '../../../src/services/shippingMap';
 import { seaCompose, seaAreasFor, seaAreasInView, seaPlaceMet, seaLegendHtml, seaAttribution } from '../../../src/services/seaAreas';   // ★ V12 the SEA AREAS
 import { loadSeaAreaData, seaAreaDataReady } from './lazy/seaAreasData';   // ★★ b100 page diet: their table on first use
-import type { TrackView } from './mapChrome';
+import type { TrackView, PagedRows } from './mapChrome';
 import { whenMapChrome, loadMapChrome, mapChromeNow } from './lazy/mapChromeLazy';   // ★★ b100 page diet: the map window on first use
 import { avStatus } from './avdata';   // ★ V12 the aircraft datalink
 import {  AV_EMPTY,  avCompose, avLegendHtml,  sharedSanitise,
          type AvLayers, type AvFocus, type SharedAircraft, avCreditHtml } from '../../../src/services/aviationMap';   // ★ V12 2026-11-16 the AVIATION MAP
 // ★★★ V12 beta96 THE TWO LIVE MAPS (docs/v12/ONE-MAP.md) — the AIR & SEA map's rules
 import { liveChrome, livePresent, liveChips, liveLayerOn, liveLayersOf, liveProfile, liveTabs, liveTabPick, avLayersFrom, avLayerOf, shipLayerOf,
-         aircraftOrder, msgFeedUpdate, msgFilter, avSnrByKey, MAP_TITLE, TAB_LABEL, SHIP_ID, LIVE_ROW_CAP,
+         aircraftOrder, msgFeedUpdate, msgFilter, avSnrByKey, MAP_TITLE, TAB_LABEL, SHIP_ID,
          LIVE_CHIP_COLOUR, type LiveLayerId, type LiveMode, type LiveTab, type AircraftSort, type LiveMsg } from '../../../src/services/liveMaps';
-import { listMoreWords } from '../../../src/utils/mapCeiling';   // ★★ beta98-2 a list that draws fewer rows than it has says so
+
 import { avMerge, avNowRule, avHave, avHavePos, avName, type AvLayerId } from '../../../src/services/aviationMap';
 import { layerPosWords } from '../../../src/utils/mapChrome';   // ★★★ beta97 hotfix ON THE MAP / HEARD
 import { parseAvMsgs, avMsgCeiling, avMsgWindowS, avMsgInWindow, avMsgToLive, avMsgLabel, avLogNew, avLogNext, avLogApply, avLogCount, avLogEndWords, AV_MSGS_POLL_MS, type AvLog } from '../../../src/services/avMsgs';   // ★★★ beta97 hotfix
@@ -10374,16 +10374,9 @@ function adsbSetMode(on: boolean) {
 }
 
 /** ★ A report (on) or the server's `adsb_off` (null). */
-/** ★★★ beta98-2 (Stuart 11-29: nothing cut silently) a LIST that draws fewer rows than it has says so, as a row of its own:
- *  "Showing the first 300 of 3,000 aircraft — every one is on the map". '' when nothing was cut. `top`: at the head. */
-function listMoreHtml(shown: number, total: number, noun: string, onMap = true, _top = false): string {
-  const w = listMoreWords(shown, total, noun, onMap);
-  return w ? `<div class="trkEmpty trkMore">${escapeHtml(w)}</div>` : '';
-}
-/** The rows of a stored layer, LIVE_ROW_CAP drawn, the rest said. */
-function listCutHtml<T>(all: T[], noun: string): string {
-  const shown = all.slice(0, LIVE_ROW_CAP);
-  return shown.map((x) => trkRowHtml(x as any)).join('') + listMoreHtml(shown.length, all.length, noun);
+/** The rows of a stored layer — every one (★★★ 11-30 the LIST draws them a page of 100 at a time, mapChrome.ts PagedRows). */
+function listCutHtml<T>(all: T[], _noun: string): string {
+  return all.map((x) => trkRowHtml(x as any)).join('');
 }
 function onAdsbReport(r: AdsbReport | null) {
   if (!r) {
@@ -10962,9 +10955,8 @@ function shipCompose(focus: ShipFocus, liveView: boolean, over?: { present: Ship
     } else if (id === 'warnings' && w) {
       items.push(...fgTag('warnings', navWarnItems(navWarnVisible(w, navRange), now, 'web')));
       const listAll = navWarnVisible(w, navRange).slice().sort((a, b) => Number(!!navWarnTag(a)) - Number(!!navWarnTag(b)) || b.last - a.last);
-      const list = listAll.slice(0, LIVE_ROW_CAP);   // ★★ beta98-2 the rows drawn; the map draws every one, and the list says so
+      const list = listAll;   // ★★★ 11-30 every warning — the LIST draws them a page of 100 at a time (mapChrome.ts)
       if (list.length) out.push(sec('WARNINGS'));
-      if (listAll.length > list.length) out.push(listMoreHtml(list.length, listAll.length, 'warnings'));
       for (const x of list) out.push(`<div class="trkRow${navWarnTag(x) ? ' nopos' : ''}" role="button" tabindex="0" data-key="${escapeHtml(x.key)}">`
         + `<span class="id"><b><i class="sw" style="background:${navWarnTag(x) ? '#9aa6b2' : NAV_HAZARD_COLOURS[x.cls === 'navaid' ? 'light' : (x.cls as keyof typeof NAV_HAZARD_COLOURS)] ?? '#d7dee6'}"></i>${escapeHtml(x.id)} · ${escapeHtml(navWarnSummary({ ...x, hit: '', lang: '' }))}</b>`
         + `<small>${escapeHtml([x.st ? navName(x.st, x.sc) : '', navWarnTag(x)].filter(Boolean).join(' · '))}</small></span>`
@@ -11446,7 +11438,7 @@ function asOpenNow(o: AsOpenArgs) {
     // ★★★ beta97 NDB's beacons are LIST rows (ndb:<id>): a tap chooses the beacon — its marker, its card
     asView.onRow = (k) => { if (k.startsWith('ndb:') && !k.startsWith('ndb:tile:')) ndbView?.select(Number(k.slice(4)) || 0, true); };
     // ★★ tap an aircraft (its row or its icon) → MESSAGES shows its messages only; a message row finds its aircraft
-    asView.onSel = (k) => { if (k.startsWith('a:') && k !== asMsgKey) { asMsgKey = k; msgRowCap = LIVE_ROW_CAP; avLogKick(); if (asView?.tab === 'messages') asRender(); } };
+    asView.onSel = (k) => { if (k.startsWith('a:') && k !== asMsgKey) { asMsgKey = k; avLogKick(); if (asView?.tab === 'messages') asRender(); } };
   }
   closePanels();
   asView.show(myPos());
@@ -11504,13 +11496,13 @@ let avLogS: AvLog = avLogNew();          // every message
 let avKeyS: AvLog | null = null;         // one aircraft's (server-side key=), on a v2 server only
 let avLogWant = 3600, avLogBusy = false, avLogAt = 0, avLogOlder = false;
 let avLogT: ReturnType<typeof setInterval> | null = null, avLogKickT: ReturnType<typeof setTimeout> | null = null;
-let msgRowCap = LIVE_ROW_CAP, msgAllN = 0;   // ★ the MESSAGES rows drawn (grows by a page as the reader scrolls to the end)
+let msgAllN = 0;   // ★ the MESSAGES held (★★★ 11-30 every one reachable: the LIST pages them, 100 a page)
 const avLogCeil = avMsgCeiling();
 /** The map can hold datalink messages: the datalink runs here, this radio can run it, or the shared table has datalink aircraft. */
 function avLogWanted(): boolean {
   return !!asView?.open && (avOn || !!avCap?.ok || !!avShared?.aircraft?.some((a) => a.src.some((x) => x !== 'ADS-B')));
 }
-function avLogReset() { avLogS = avLogNew(); avKeyS = null; avLogOlder = false; msgRowCap = LIVE_ROW_CAP; }
+function avLogReset() { avLogS = avLogNew(); avKeyS = null; avLogOlder = false; }
 /** The aircraft the list is filtered to, as the server's key (ICAO address / registration / flight); '' = none. */
 const avKeyOf = (k: string) => (k.startsWith('a:') ? k.slice(2) : '');
 async function avLogTick() {
@@ -11547,18 +11539,17 @@ function avLogStart() {
   void avLogTick();
   if (!avLogT) avLogT = setInterval(() => { void avLogTick(); }, AV_MSGS_POLL_MS);
 }
-/** ★★★ beta100 hotfix the end of the MESSAGES list: the next page of what is held, else an older page (at the poll's floor).
- *  Set on the view only while MESSAGES is the tab (a paused AIRCRAFT list keeps its old rule: every new row held). */
-function asRowsEnd() {
+/** ★★★ 11-30 the MESSAGES list's LAST PAGE reached (or ▶ past it): an older page from the server, at the poll's floor
+ *  (the hotfix's fetch, now asked by the page bar — mapChrome.ts PagedRows.onBeyond — instead of the scroll's end). */
+function asOlder() {
   if (asView?.tab !== 'messages') return;
-  if (msgRowCap < msgAllN) { msgRowCap += LIVE_ROW_CAP; asRender(); return; }
   const st = avKeyS && avKeyS.key === avKeyOf(asMsgKey) ? avKeyS : avLogS;
   if (st.v2 && st.more && !avLogOlder) { avLogOlder = true; avLogKick(); }
 }
 /** For drivers: the log list's state. */
 (window as any).__vibeAvLog = () => ({ ok: avLogS.ok, n: avLogS.msgs.length, cur: avLogS.cur, win: avLogWant, ceil: avLogCeil, polling: !!avLogT,
   v2: avLogS.v2, total: avLogS.total, more: avLogS.more, key: avKeyS ? { key: avKeyS.key, ok: avKeyS.ok, n: avKeyS.msgs.length, total: avKeyS.total, more: avKeyS.more } : null,
-  drawn: msgRowCap, all: msgAllN, at: avLogAt });
+  all: msgAllN, at: avLogAt, page: asView?.pageNow ?? null });
 /** EXIT <MODE> leaves the mode (the map goes with it); CLOSE MAP puts the map away and the mode carries on. */
 function asExit() {
   const c = liveChrome('airsea', asMode());
@@ -11901,23 +11892,22 @@ function asRender() {
   if (logMsgs) tabHave.messages = logMsgs.length;
   const tabs = liveTabs('airsea', tabHave, live, asOpenedTab);
   const tab = liveTabPick(tabs, asPicked, live, asOpenedTab) ?? 'aircraft';
-  v.setTabs(tabs.map((t) => ({ id: t, label: t === 'messages' ? `${TAB_LABEL[t]} \u00b7 ${msgWords}` : TAB_LABEL[t], n: t === 'messages' ? msgCount : tabHave[t] ?? 0 })), tab, (t) => { asPicked = t as LiveTab; msgRowCap = LIVE_ROW_CAP; asRender(); });
-  v.onRowsEnd = tab === 'messages' ? asRowsEnd : null;   // ★ beta100 hotfix only MESSAGES pages
+  v.setTabs(tabs.map((t) => ({ id: t, label: t === 'messages' ? `${TAB_LABEL[t]} \u00b7 ${msgWords}` : TAB_LABEL[t], n: t === 'messages' ? msgCount : tabHave[t] ?? 0 })), tab, (t) => { asPicked = t as LiveTab; asRender(); });
   // ★★ ADS-B live: one list like every other (Stuart 16:53) — nearest / latest
   if (adsbOn) { adsbChromeMount(v, tab); adsbRender(); }
   // ★★ beta96 stage 8 NDB live: its controls in MAP CONTROLS, its layer on the map; beta97 its beacons in the ONE LIST
   if (ndbOn && ndbView) { ndbView.mount(v); ndbView.setShown(on('ndb')); }
   v.setSort(tab === 'aircraft' ? asSort : null, (s) => { asSort = s === 'latest' ? 'latest' : 'nearest'; try { localStorage.setItem(AS_SORT_KEY, asSort); } catch { /* private */ } asRender(); });
   const msgWho = asMsgKey ? (msgsAll.find((m) => m.key === asMsgKey) ?? (logMsgs ?? asMsgs).find((m) => m.key === asMsgKey))?.who || avc.planes.find((p) => `a:${p.key}` === asMsgKey)?.flight || asMsgKey.replace(/^a:/, '') : '';
-  v.setFilter(tab === 'messages' && asMsgKey ? `Messages from ${msgWho}` : '', () => { asMsgKey = ''; avKeyS = null; msgRowCap = LIVE_ROW_CAP; asRender(); });
+  v.setFilter(tab === 'messages' && asMsgKey ? `Messages from ${msgWho}` : '', () => { asMsgKey = ''; avKeyS = null; asRender(); });
   // ── the ranges: the DATALINK's bands while it is on, else the time filter where a maritime layer is drawn ──
   // ★★★ beta96 THIS SESSION beside the window (a map with no window of its own: ALL | THIS SESSION) — on a radio only
   asNavWin = shipPresent.some((id) => id !== 'areas');
   const rngs = withSession(asNavWin ? NAV_RANGES : [], sessOk);
   if (rngs.length) v.setRanges(rngs, asSess && sessOk ? SESSION_ID : asNavWin ? navRange : 'all', '', asNavWin ? NAV_RANGE_HINT + (sessOk ? ' THIS SESSION: ' + SESSION_WORDS + '.' : '') : SESSION_WORDS);
   else v.setRanges([], '');
-  // ── the rows of the tab shown (capped — the 1 GB phones) ──
-  let rows = '';
+  // ── the rows of the tab shown — EVERY one (★★★ 11-30 Stuart: no cap; the LIST draws a page of 100 — mapChrome.ts PagedRows) ──
+  let rows: string | PagedRows = '';
   if (tab === 'aircraft') {
     const byKey = new Map(avc.rows.map((r) => [r.key, r]));
     /* ★★ Stuart 16:53: ONE list in ADS-B live too — the old ADS-B table (#adsbList) is gone from the card; every aircraft,
@@ -11928,23 +11918,28 @@ function asRender() {
       const nm = rx && p.lat != null && p.lon != null ? adsbRangeBearing(rx, p.lat, p.lon).nm : null;
       return { key: `a:${p.key}`, icao: p.icao, mil: !!p.info?.mil, em: false, nm, age: Math.min(p.age, ...Object.values(p.srcAge)) };
     }), asSort);
-    const sorted = sortedAll.slice(0, LIVE_ROW_CAP);   // ★★ beta98-2 the LIST draws LIVE_ROW_CAP rows (DOM); the MAP draws every one — and the list SAYS so
     // ★ this radio's live ADS-B rows keep their reply SNR chip (the old table's, beta96 message SNR)
     const liveSnr = new Map<string, number>();
     if (adsbOn && adsbR) for (const ac of adsbR.aircraft as any[]) { const h = cleanHex(ac.hex); const v = Number(ac.snr); if (h && Number.isFinite(v)) liveSnr.set(h, v); }
-    rows = sorted.map((x) => { const r = byKey.get(x.key); if (!r) return ''; if (!isLiveAc(x.icao)) return trkRowHtml(r); const h = cleanHex(x.icao);
-      return trkRowHtml({ ...r, key: `adsb:${h}`, ...(liveSnr.has(h) ? { snr: liveSnr.get(h), snrMode: 'adsb' } : {}) }); }).join('');
-    rows += listMoreHtml(sorted.length, sortedAll.length, 'aircraft');
-    if (!rows) rows = `<div class="trkEmpty">${escapeHtml(avShared?.off ? 'The owner of this server has switched the aircraft decoders off.' : avOn && !avReport ? 'Taking the receiver to the aircraft datalink…' : AV_EMPTY)}</div>`;
+    /* ★★★ 11-30 EVERY aircraft, keyed (a live one by its map key, adsb:<hex>, so a tap on the map finds its row and page) —
+     *  the HTML is made only for the page drawn (100 rows, whatever the total: 4 000 cost what 100 do) */
+    const acList = sortedAll.filter((x) => byKey.has(x.key));
+    const acHtml = (i: number) => { const x = acList[i], r = byKey.get(x.key)!; if (!isLiveAc(x.icao)) return trkRowHtml(r); const h = cleanHex(x.icao);
+      return trkRowHtml({ ...r, key: `adsb:${h}`, ...(liveSnr.has(h) ? { snr: liveSnr.get(h), snrMode: 'adsb' } : {}) }); };
+    if (acList.length) rows = { keys: acList.map((x) => (isLiveAc(x.icao) ? `adsb:${cleanHex(x.icao)}` : x.key)), html: acHtml, noun: 'aircraft', ctx: `aircraft|${asSort}` };
+    else rows = `<div class="trkEmpty">${escapeHtml(avShared?.off ? 'The owner of this server has switched the aircraft decoders off.' : avOn && !avReport ? 'Taking the receiver to the aircraft datalink…' : AV_EMPTY)}</div>`;
   } else if (tab === 'messages') {
-    const list = msgsAll.slice(0, msgRowCap);
-    // ★★★ b101 the line at the END: more drawn as the reader scrolls, older fetched, or why it stops (never cut silently)
-    const endW = logOk ? avLogEndWords({ drawn: list.length, held: msgsAll.length, st: stShown, ceiling: avLogCeil }) : '';
-    const endLine = logOk ? (endW ? `<div class="trkEmpty trkMore">${escapeHtml(endW)}</div>` : '') : listMoreHtml(list.length, msgsAll.length, 'messages', false, true);
-    rows = list.map((m) => `<div class="trkRow trkMsg" role="button" tabindex="0" data-key="m:${escapeHtml(m.id)}" data-focus="${escapeHtml(m.key)}">`
+    /* ★★★ 11-30 every message held, newest first, a page of 100 drawn; the LAST page (or ▶ past it) asks the server for an
+     *  older one (asOlder, at the poll's floor); the line at the end says why it stops (the device's ceiling — never cut silently) */
+    const endW = logOk ? avLogEndWords({ drawn: msgsAll.length, held: msgsAll.length, st: stShown, ceiling: avLogCeil }) : '';
+    const msgHtml = (i: number) => { const m = msgsAll[i];
+      return `<div class="trkRow trkMsg" role="button" tabindex="0" data-key="m:${escapeHtml(m.id)}" data-focus="${escapeHtml(m.key)}">`
       + `<span class="id"><b><i class="sw" style="background:${avSrcColour(m.src)}"></i>${escapeHtml(m.who)}</b><small><span class="lbl">${escapeHtml(m.label)}</span>${m.labelName ? ' · ' + escapeHtml(m.labelName) : ''} · ${escapeHtml(m.src)}</small>`
-      + (m.text ? `<small class="avText">${escapeHtml(m.text)}</small>` : '') + `</span><span class="sp">${snrChipHtml(m.snrMode, m.snr)}</span><span class="rg"></span><span class="ag">${escapeHtml(utcHm(m.t))}</span></div>`).join('');
-    rows = rows ? rows + endLine : `<div class="trkEmpty">${avOn ? `Listening on every ${escapeHtml(avReport?.bandName || 'datalink')} channel. Messages appear here as they are heard — ACARS and VDL2 are bursts, so a quiet minute is normal.` : 'No datalink messages yet. ACARS, VDL2 and HFDL each add theirs — on any radio of this server.'}</div>`;
+      + (m.text ? `<small class="avText">${escapeHtml(m.text)}</small>` : '') + `</span><span class="sp">${snrChipHtml(m.snrMode, m.snr)}</span><span class="rg"></span><span class="ag">${escapeHtml(utcHm(m.t))}</span></div>`; };
+    rows = msgsAll.length ? { keys: msgsAll.map((m) => `m:${m.id}`), html: msgHtml, noun: 'messages', total: Math.max(msgCount, msgsAll.length), ctx: `messages|${asMsgKey}`,
+      tail: endW ? `<div class="trkEmpty trkMore">${escapeHtml(endW)}</div>` : '',
+      beyond: logOk && !!stShown.v2 && !!stShown.more && msgsAll.length < avLogCeil, onBeyond: asOlder, fetching: 'Fetching older messages from the server\u2026' }
+      : `<div class="trkEmpty">${avOn ? `Listening on every ${escapeHtml(avReport?.bandName || 'datalink')} channel. Messages appear here as they are heard — ACARS and VDL2 are bursts, so a quiet minute is normal.` : 'No datalink messages yet. ACARS, VDL2 and HFDL each add theirs — on any radio of this server.'}</div>`;
   } else if (tab === 'ships') {
     const liveRows = aisOn ? (aisR ? aisRows(aisR, rx) : '<div class="trkEmpty">Listening on 161.975 and 162.025 MHz — ships appear as they are heard.</div>') : '';
     rows = (liveRows ? asSec('SHIPS — HEARD NOW') + liveRows : '') + (shc.rowsBy.ships || '') + (shc.rowsBy.dsc || '');

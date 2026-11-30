@@ -248,8 +248,8 @@ export function aircraftOrder<T extends SortableRow>(rows: T[], sort: AircraftSo
     return age(a.r) - age(b.r) || a.i - b.i;
   }).map((x) => x.r);
 }
-/** ★ The list's cap (the 1 GB phones): only the tab shown is drawn, and at most this many rows of it. */
-export const LIVE_ROW_CAP = 300;
+/* ★★★ 11-30 NO ROW CAP (Stuart: "message limit was removed but aircraft still limited to 300"): every list holds every
+ * item; the LIST draws a page of 100 of them (src/utils/listPages.ts — the 1 GB phones' bound is the page, not the list). */
 
 // ── the MESSAGES feed ──────────────────────────────────────────────────────────────────────────────────────────────
 /** One datalink message as the feed shows it. ⚖ `text` only where the server sent it (the owner's opt-in, own session). */

@@ -123,7 +123,7 @@ export const MAP_HELP: Array<{ id: Exclude<CardId, 'help'>; name: string; words:
   { id: 'tune', name: 'TUNE', words: 'Change mode and gain. Faded when you must ask in chat first.' },
   { id: 'layers', name: 'LAYERS', words: 'What is on the map. Tap a row to show or hide it.' },
   { id: 'map', name: 'MAP', words: 'Time filter, fit, rings, range, labels, sources, key. Its clock shows the time window picked.' },
-  { id: 'list', name: 'LIST', words: 'Every aircraft, ship and message. On a live map, the waterfall key on its chip swaps in the live waterfall.' },
+  { id: 'list', name: 'LIST', words: 'Every aircraft, ship and message, 100 to a page. Its chip\u2019s waterfall key: the live waterfall.' },
   { id: 'stats', name: 'STATS', words: 'Per mode: newest, furthest, furthest tracked (distance) and longest tracked (time). Tap one to show it.' },
   { id: 'rate', name: 'RATE', words: 'Messages a minute (ADS-B a second). With several sources, tap for each one.' },
   { id: 'chat', name: 'CHAT', words: 'The shared radio\u2019s canned messages \u2014 how listeners agree who tunes next.' },
@@ -135,6 +135,7 @@ export const MAP_HELP_NOTES: string[] = [
   'SERVER HEALTH (right edge): the server\u2019s processor, memory and temperature \u2014 tap it for the details.',
   'TIME (right edge, only when the server limits sessions): how long you have left here.',
   'On a phone-sized window one card opens at a time.',
+  'PAGES (the LIST): 100 rows to a page; its last line is the page bar \u2014 \u25c0 \u25b6, the page numbers and the total. PageUp / PageDown, or left / right on a row, turn the page. Off page 1 the order holds still (\u201corder held\u201d) until you go back to page 1.',
   'WATERFALL (live maps over a radio): the waterfall key beside the list on its chip, or the tab at the open list\u2019s top-left, shows what the radio hears instead of the list: the decoder\u2019s channels marked, idents stamped as they are read. It only shows; tapping it tunes nothing.',
   'A short landscape window (a phone on its side) puts every chip in one row along the top \u2014 \u2715 first, then SERVERS, TUNE, LAYERS, STATS and MAP, with CHAT, HEALTH, TIME and RATE at the right end \u2014 and each card drops down from its chip; the list is a panel down the left side and the shared-tuner pill sits at the bottom centre.',
 ];

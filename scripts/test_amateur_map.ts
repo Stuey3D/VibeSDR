@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { amKeep, amWinSec, amLiveOf, amMeshPoints, amBeaconPoints, amTabs, amSrcWords, AMATEUR_JS, AM_SRC_BACKGROUND, AM_SRC_LIVE,
-         amTabNow, amListRows, amCountsOf, amSpotKey, amAgoShort, amEmptyWords, AM_ROWS_MAX,
+         amTabNow, amListRows, amCountsOf, amSpotKey, amAgoShort, amEmptyWords,
          amMeshCardPick, amMeshLoader, AM_MESH_CARDS_MAX, AM_MESH_NODES_MAX } from '../src/utils/amateurMap';
 
 let pass = 0, fail = 0;
@@ -115,7 +115,7 @@ eq(amTabs({}, 'beacons', 'aprs'), ['aprs', 'beacons'], 'tabs: the live one and t
   eq(amListRows('mesh', d, '1h', nowMs, col).map((r) => [r.key, r.second]), [['mesh:ab12', 'MeshCore · repeater · heard now']], 'MESH rows');
   eq(amListRows('beacons', d, '1h', nowMs, col).map((r) => [r.key, r.second]), [['bcn:OH2B', 'Lohja · 20 m']], 'BEACONS rows');
   const many = Array.from({ length: 400 }, (_, i) => ({ call: `M${i}`, mode: 'FT8', band: '20m', time: nowMs - i * 1000 }));
-  eq(amListRows('spots', { spots: many }, 'all', nowMs, col).length, AM_ROWS_MAX, 'rows capped at 300 (the 1 GB phones)');
+  eq(amListRows('spots', { spots: many }, 'all', nowMs, col).length, many.length, '★★★ 11-30 every row — no cap (the LIST draws a page of 100)');
   eq([amAgoShort(45), amAgoShort(720), amAgoShort(3 * 3600), amAgoShort(3 * 86400)], ['45 s', '12 min', '3 h', '3 days'], 'the row\'s age words');
   ok(/ISM mode hears/.test(amEmptyWords('mesh')) && /NCDXF/.test(amEmptyWords('beacons')), 'an empty tab says why (the web\'s words)');
   // the tab: the pick while offered, else the live layer's, else the one opened on, else the first

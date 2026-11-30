@@ -15,7 +15,7 @@
  *
  * ★ KEEP IT STABLE: add, never rename or remove — a second map is built on it. The ids are mapCards.ts CARD_IDS.
  */
-import { TrackView, esc, type TrackViewOpts, type LatLon, type LayerGlyph, type MapHost } from './mapChrome';
+import { TrackView, esc, type TrackViewOpts, type LatLon, type LayerGlyph, type MapHost, type PagedRows } from './mapChrome';
 import type { CardId } from '../../../src/utils/mapCards';
 
 export type { CardId, LatLon, LayerGlyph, MapHost };
@@ -25,7 +25,9 @@ export type MapChromeOpts = TrackViewOpts;
  *  row reads "300 of 412" and says why; absent = n is the whole story. `note`: a short word in place of / after the count
  *  ("not sent: too large this time") — a layer a source left out of its answer is SAID, never an empty row. */
 export interface MapLayer { id: string; label: string; words: string; group?: string; live?: boolean; n?: number; colour?: string; glyph?: LayerGlyph; of?: number; note?: string }
-export interface MapListSource { items: any[]; rowsHtml: string; status: string; count: number; rx?: LatLon | null; safety?: string }
+/** ★★★ 11-30 `rows` (every row, keyed — the view draws a page of 100 and the page bar) wins over `rowsHtml` (every row as HTML,
+ *  paged by its data-keys past 100). `count`: the list chip's number — the TRUE total, never the rows drawn. */
+export interface MapListSource { items: any[]; rowsHtml?: string; rows?: PagedRows; status: string; count: number; rx?: LatLon | null; safety?: string }
 export interface MapRateRow { name: string; rate: string; live: boolean; words?: string; mine?: boolean }
 export interface MapStatsSection { mode: string; rows: Array<{ key: string; label: string; value: string; name: string; lat?: number; lon?: number }> }
 
@@ -123,7 +125,7 @@ export function mountMapChrome(o: MapChromeHostOpts): MapChromeMore {
       v.setLayerSummary(layers.filter((l) => shown[l.id] !== false && (l.n ?? 0) > 0)
         .map((l) => ({ glyph: l.glyph ?? 'dot', n: l.n ?? 0, colour: l.colour ?? '#5BE36B', words: `${l.n} ${l.words}` })));
     },
-    list: (s) => v.update(s.items, s.rowsHtml, s.status, s.count, s.rx ?? null, s.safety ?? ''),
+    list: (s) => v.update(s.items, s.rows ?? s.rowsHtml ?? '', s.status, s.count, s.rx ?? null, s.safety ?? ''),
     listTabs: (t, cur, f) => v.setTabs(t, cur, f),
     listSort: (s, f, what) => v.setSort(s, f, what),
     rate: (rows) => v.setRateRows(rows),

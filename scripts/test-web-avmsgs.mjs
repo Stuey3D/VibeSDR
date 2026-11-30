@@ -5,7 +5,7 @@
 // to its floor (VIBE_MAP_RAM_MB=64 → 1 500 rows, so paging reaches the DISK), the page in headless Edge with --mute-audio
 // (tests are silent) as the smallest device (?mem=tiny → a 4 096 ceiling). Checked:
 //   · the tab: "MESSAGES · last 24 h" with the server's total (≥ 6 000), never "latest N";
-//   · more than 1 500 held: scrolling to the end draws more, then fetches OLDER pages (before=), contiguous, never twice;
+//   · more than 1 500 held: the LIST in pages of 100 (★★★ 11-30); ▶ on the last page fetches OLDER pages (before=), contiguous, never twice;
 //   · the device's ceiling reached → "· 4,096 of 6,0xx" and the end line saying why;
 //   · a tapped aircraft → its OWN list from the server over the whole day (a seeded message 22 h old) + the filter line
 //     "Messages from …" with × ALL, visible and pressable at 1280×900, 1180×760, 390×844, 844×390 and 375×667 — also
@@ -118,22 +118,38 @@ try {
     const n1 = await ev(`performance.getEntriesByType('resource').filter((e) => /avmsgs\\.json/.test(e.name)).length`);
     const direct = await ev(`performance.getEntriesByType('resource').filter((e) => /avmsgs\\.json/.test(e.name)).every((e) => new URL(e.name).host === location.host)`);
     ok(n1 - n0 <= 4 && n1 - n0 >= 2 && direct, `polled at the 5 s floor: ${n1 - n0} calls in 15 s, all to this server`); }
-  // ── scroll to the end: more drawn, then OLDER pages, contiguous ──
-  const scrollEnd = async () => { await ev(`(() => { const r = ${V}.querySelector('.trkList .rows'); r.scrollTop = r.scrollHeight; r.dispatchEvent(new Event('scroll')); })()`); await sleep(350); };
+  // ── ★★★ 11-30 THE PAGES (Stuart: "100 the last line is the pages"): ▶ to the last page; there the OLDER pages are fetched
+  //    (the hotfix's before= calls, now asked by the page bar), page after page, contiguous, until the device's ceiling ──
+  const PG = `JSON.stringify((() => { const r = ${V}.querySelector('.trkList .rows'); const b = r.querySelector('.trkPager'); return { rows: [...r.querySelectorAll('.trkRow.trkMsg')].map((x) => Number((x.dataset.key || '').replace(/^m:log#/, ''))),
+    cur: b ? Number((b.querySelector('[aria-current="page"]') || {}).dataset?.pg || 0) : 0, next: b ? !b.querySelector('[data-pgk="next"]').disabled : false, last: !!b && r.lastElementChild === b }; })())`;
   const t0 = Date.now(); const reqBefore = await ev(`performance.getEntriesByType('resource').filter((e) => /before=/.test(e.name)).length`);
-  while (Date.now() - t0 < 60000) { await scrollEnd(); if (await ev(`${LOG}.n >= 4096 && ${V}.querySelectorAll('.trkRow.trkMsg').length >= 4096`)) break; }
+  const byPage = new Map(); let maxRows = 0, lastOk = true, pg = JSON.parse(await ev(PG));
+  byPage.set(pg.cur, pg.rows); maxRows = pg.rows.length;
+  while (Date.now() - t0 < 90000) {
+    // ★ the last page held is part-filled until the older page lands at its foot: read it again once it is full
+    if (pg.rows.length < 100) { await until(`JSON.parse(${PG}).rows.length >= 100 || ${LOG}.n >= 4096 || !${LOG}.more`, 15000); pg = JSON.parse(await ev(PG)); byPage.set(pg.cur, pg.rows); }
+    if (!pg.next) { if (await ev(`${LOG}.n >= 4096 || !${LOG}.more`)) break; await sleep(500); pg = JSON.parse(await ev(PG)); continue; }
+    const was = pg.cur;
+    await ev(`${V}.querySelector('.trkList .rows .trkPager [data-pgk="next"]').click()`);
+    // the page past the end waits for the older page from the server (at the 5 s floor)
+    await until(`(() => { const p = ${PG}; const o = JSON.parse(p); return o.cur > ${was} && o.rows.length > 0; })()`, 15000);
+    pg = JSON.parse(await ev(PG)); if (pg.cur <= was) break;
+    byPage.set(pg.cur, pg.rows); maxRows = Math.max(maxRows, pg.rows.length); lastOk = lastOk && pg.last;
+    if (process.env.AVMSGS_DEBUG) console.log('     page', pg.cur, pg.rows.length, pg.rows[0], pg.rows.at(-1));
+  }
+  const ids = [...byPage.keys()].sort((a, b) => a - b).flatMap((k) => byPage.get(k));
   const st = JSON.parse(await ev(`JSON.stringify(${LOG})`));
   const olderCalls = (await ev(`performance.getEntriesByType('resource').filter((e) => /before=/.test(e.name)).length`)) - reqBefore;
-  ok(st.n === 4096 && olderCalls >= 2, `scrolled to the end: older pages fetched (${olderCalls} before= calls) until the device's ceiling — ${st.n} held of ${st.total}`);
-  { const ids = JSON.parse(await ev(`JSON.stringify([...${V}.querySelectorAll('.trkRow.trkMsg')].map(r => Number((r.dataset.key || '').replace(/^m:log#/, ''))))`));
-    let contiguous = true; for (let i = 1; i < ids.length; i++) if (ids[i] !== ids[i - 1] - 1) { contiguous = false; console.log('     gap at', i, ids[i - 1], ids[i]); break; }
-    ok(ids.length >= 4096 && contiguous && new Set(ids).size === ids.length, `the rows: ${ids.length} drawn, newest first, contiguous, never twice (#${ids[0]} … #${ids.at(-1)})`); }
+  ok(st.n === 4096 && olderCalls >= 2, `▶ to the last page: older pages fetched (${olderCalls} before= calls) until the device's ceiling — ${st.n} held of ${st.total}`);
+  { let contiguous = true; for (let i = 1; i < ids.length; i++) if (ids[i] !== ids[i - 1] - 1) { contiguous = false; console.log('     gap at', i, ids[i - 1], ids[i]); break; }
+    ok(ids.length >= 4096 && contiguous && new Set(ids).size === ids.length && maxRows <= 100 && lastOk,
+       `the rows over ${pg.cur} pages: ${ids.length} reached, ≤ ${maxRows} a page, newest first, contiguous, never twice (#${ids[0]} … #${ids.at(-1)}), the bar each page's last line`); }
   { const t = await tabTxt();
     ok(/last 24 h · 4,096 of\s*\d{4,}\s*$/.test(t), `the device full: "${t.trim()}" (4,096 of the total)`);
     const end = await ev(`${V}.querySelector('.rows .trkMore')?.textContent || ''`);
-    ok(/holds the newest 4,096 of [\d,]+ — tap an aircraft/.test(end), `the end line says why: "${end}"`); }
+    ok(/holds the newest 4,096 of [\d,]+ — tap an aircraft/.test(end), `the end line (on the last page) says why: "${end}"`); }
   console.log('   screenshot', await shot('full'));
-  await ev(`(() => { const r = ${V}.querySelector('.trkList .rows'); r.scrollTop = 0; r.dispatchEvent(new Event('scroll')); })()`);
+  await ev(`${V}.querySelector('.trkList .rows .trkPager [data-pg="1"]')?.click()`);
   await sleep(600);
   // ── a tapped aircraft: its own list over the whole day + the filter line at five sizes ──
   const VIS = `(() => { const f = ${V}.querySelector('.trkList .filt'); if (!f || f.hidden) return 'hidden'; const b = f.querySelector('button'); if (!b) return 'no × ALL';

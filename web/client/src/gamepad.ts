@@ -283,6 +283,27 @@ export function padRehighlight(el: HTMLElement) {
   lastBox = box(el);
 }
 
+/** ★★★ 11-30 A LIST IN PAGES ([data-navpage] — the map's LIST, mapChrome.ts): one page on (+1) or back (−1), the highlight
+ *  onto the new page's first row. The list the highlight is in, else the one on screen. True = it moved a page. */
+function pageList(d: 1 | -1, kb = false): boolean {
+  const host = (current?.isConnected ? current.closest<HTMLElement>('[data-navpage]') : null)
+    ?? [...document.querySelectorAll<HTMLElement>('[data-navpage]')].find(visible) ?? null;
+  if (!host) return false;
+  if (kb) {
+    setDriven('keyboard'); mouseTravel = 0;   // ★ before the step: its highlight lands on the new page's first row
+    // ★ …and real focus elsewhere does not linger behind it (onKey's rule: the next arrow would start from that control)
+    const f = document.activeElement as HTMLElement | null;
+    if (f && f !== document.body && !host.contains(f)) f.blur();
+  }
+  // ★ the LIST is one stop until ENTER takes it ([data-navbox]): a page step from outside takes it, so up / down then walk
+  //   the new page's rows (the highlight lands on its first) and BACK lets go, as ever
+  const box = host.closest<HTMLElement>('[data-navbox]');
+  if (box && grabbed !== box && visible(box) && (kb || driven)) grab(box);
+  const ev = new CustomEvent('vibe-page', { detail: d, cancelable: true });
+  host.dispatchEvent(ev);
+  return ev.defaultPrevented;
+}
+
 function move(dir: Dir) {
   // ★ The guide is a picture, not a form: left / right are its two tabs, up / down scroll it (a phone shows the list
   //   below the pad). Checked first — it is drawn over everything, a grabbed decoder box included.
@@ -294,6 +315,9 @@ function move(dir: Dir) {
   if (autoGrab()) return;
   const root = scope();
   if (adjusting && current && (dir === 'left' || dir === 'right')) { adjust(dir === 'right' ? 1 : -1); return; }
+  // ★★★ 11-30 left / right on a ROW of a paged list (a full-width stop, nothing beside it): the page before / after
+  if ((dir === 'left' || dir === 'right') && current?.isConnected && current.parentElement?.hasAttribute('data-navpage')
+      && current.hasAttribute('data-key') && pageList(dir === 'right' ? 1 : -1)) return;
   const list = candidates(root);
   const cur = current && root.contains(current) && visible(current) ? current : null;
   // ★ Redrawn under the highlight (detached), or HIDDEN under it (the tune / zoom keys tucked away while a pad or keyboard drives —
@@ -509,6 +533,10 @@ function onKey(e: KeyboardEvent) {
     capture.act(a as PadCaptureAction);
     return;
   }
+  // ★★★ 11-30 PageUp / PageDown page the map's LIST (a list in pages on screen); elsewhere they are the browser's
+  if ((e.key === 'PageUp' || e.key === 'PageDown') && !e.ctrlKey && !e.metaKey && !e.altKey && !typingIn(e.target) && !padKbOpen()) {
+    if (pageList(e.key === 'PageDown' ? 1 : -1, true)) { e.preventDefault(); return; }
+  }
   // ★★ V12 VFO A/B — the one extra key: V swaps A↔B. Never while typing, never with a modifier, never repeated.
   if ((e.key === 'v' || e.key === 'V') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && !typingIn(e.target) && !padKbOpen()) {
     hooks?.swapVfo?.();
@@ -655,6 +683,9 @@ function poll() {
       press(id + 'enter', btn(B_SOUTH), () => act('enter'), false);
       press(id + 'back', btn(B_EAST), () => act('back'), false);
       press(id + 'swapab', btn(B_NORTH), () => hooks?.swapVfo?.(), false);   // ★★ V12 VFO A/B — △
+      // ★★★ 11-30 the shoulders page a paged list (the map's LIST) — free in this layout (the buttons layout's are enter / back)
+      press(id + 'pgprev', btn(B_L1), () => { pageList(-1); });
+      press(id + 'pgnext', btn(B_R1), () => { pageList(1); });
       // ★ With the time, so the jog's rate follows the stick's speed — slow to land, fast to cross (gamepadNav Jog).
       const now = performance.now();
       // ★ an axis learnt in the Controllers card is that rule's, not the stick-rotate jog's

@@ -37,7 +37,7 @@ import { useNdbBody, type NdbBodyInput } from './NdbLiveList';
 import AircraftDataCredit from './AircraftDataCredit';
 import { adsbGainRow, layerFamilies, fitGroupOf, fitGroups, fitMainOf, rateRows, type GainRow } from '../utils/mapChrome';
 import { amStatsClean, amStatsSections, amSortRows, pageRowsClean, pageRowsAsTrack, type AmStatsIn, type PageRow } from '../utils/amCards';
-import { clientMapRows, listMoreWords } from '../utils/mapCeiling';   // ★★ beta98-2 the map ceiling (this device's RAM); lists say N of M
+import { clientMapRows, shownOfWords } from '../utils/mapCeiling';   // ★★ beta98-2 the map ceiling (this device's RAM); lists say N of M
 import { fitDefault } from '../utils/mapCards';
 import type { ModeIconName } from '../utils/modeIcons';
 import { NavCard, CardKey } from './NavCard';
@@ -103,7 +103,7 @@ import { FMT_SPOT_TIME_JS } from '../utils/spotTime';
 import { DIGI_FIT_JS, DIGI_FIT_MAX_ZOOM, DIGI_WINDOWS } from '../utils/digiMapShared';   // ★ beta92 the digi map's FIT key
 import { DIGI_STATS_JS, DIGI_WIDE_PX } from '../utils/digiMapStats';   // ★ beta92 the web's stats / legend / summary
 import { MESH_ROUTE_JS } from '../utils/meshRoute';   // ★★ beta96 a mesh node's route, drawn hop by hop (ISM and AMATEUR maps)
-import { AMATEUR_JS, AM_TAB_LABEL, AM_LAYER_COLOUR, AM_ROWS_MAX, amTabs, amTabNow, amCountsOf, amListRows, amEmptyWords, type AmAprsIn, type AmMeshPoint, type AmBeaconPoint, type AmLayer } from '../utils/amateurMap';
+import { AMATEUR_JS, AM_TAB_LABEL, AM_LAYER_COLOUR, amTabs, amTabNow, amCountsOf, amListRows, amEmptyWords, type AmAprsIn, type AmMeshPoint, type AmBeaconPoint, type AmLayer } from '../utils/amateurMap';
 import { FirstSeen, scopeList, scopeSessionOk, sessionWindow, OTHER_RADIOS_LABEL, OTHER_RADIOS_WORDS, SESSION_ID, SESSION_RANGE, type MapScope } from '../services/mapScope';   // ★★★ beta96 the maps' scope   // ★★★ beta96 stage 7 THE AMATEUR MAP
 import type { DigiTotals } from '../services/digiStations';   // ★ beta92 the window and panel keys (the pad reaches them)
 /* ★★★ beta92 ONE AUTO FIT FOR EVERY MAP (Stuart 11-23: "all maps to have an auto fit that gently glides the zoom in and out
@@ -229,8 +229,11 @@ interface MapOverlayProps {
           /** ★★ beta96 the list's tabs, the AIRCRAFT sort, the MESSAGES filter (TrackLiveList) */
           tabs?: Array<{ id: string; label: string; n: number }>; tab?: string; onTab?: (id: string) => void;
           sort?: string | null; onSort?: (s: string) => void; filter?: string; onFilterClear?: () => void;
-          /** ★★★ b101 the list scrolled to its end (MESSAGES: more drawn, older fetched) */
-          onEnd?: () => void;
+          /** ★★★ 11-30 THE PAGES (MapChrome ListIn): what the rows are ("aircraft"), the true count, the chip's count, the
+           *  list's context (tab · sort · filter), more past the end (MESSAGES' older pages: the last page asks — onBeyond) */
+          noun?: string; total?: number; count?: number; ctx?: string; beyond?: boolean; onBeyond?: () => void; fetching?: string;
+          /** ★ the list's end words (its last page): why it stops — the device's ceiling, older on the server */
+          more?: string;
           /** ★★ beta96 what the sort key orders, for a screen reader ('aircraft' when absent; the mesh maps' 'nodes') */
           sortWhat?: string;
           /** ★ beta96 a row chosen (an aircraft → MESSAGES filtered to it) */
@@ -1554,7 +1557,7 @@ if(KIND==='hfdl'){
       var ac=Array.isArray(data)?data:[];
       cnt.textContent=ac.length;
       // ★★★ beta97 the LIST's rows (React Native): newest first
-      pageRowsTell(function(){var all=ac.filter(function(a){return a&&a.lat!=null&&a.lon!=null;});pageRowsN=all.length;return all.sort(function(a,b){return (b.last_seen||0)-(a.last_seen||0);}).slice(0,200).map(function(a){
+      pageRowsTell(function(){var all=ac.filter(function(a){return a&&a.lat!=null&&a.lon!=null;});pageRowsN=all.length;return all.sort(function(a,b){return (b.last_seen||0)-(a.last_seen||0);}).slice(0,${clientMapRows()}).map(function(a){
         var d=distKm(Number(a.lat),Number(a.lon));return {key:String(a.key||a.flight||a.reg||''),name:String(a.flight||a.reg||a.key||'aircraft').slice(0,16),
           second:[a.reg&&a.reg!==a.flight?String(a.reg):'',a.type?String(a.type):'','HFDL'].filter(Boolean).join(' \u00b7 ').slice(0,60),t:(Number(a.last_seen)||0)*1000,km:d==null?null:d};});});
       /* ★ Decide whether gliding is honest at this many aircraft BEFORE moving any of them, so
@@ -2015,7 +2018,7 @@ if(KIND==='digi'||KIND==='cw'){
   }
   function updateCount(){cnt.textContent=Object.keys(markers).length;
     // ★★★ beta97 the LIST's rows (React Native): the spots the filters show, newest first
-    pageRowsTell(function(){var all=spots.filter(function(s){return passes(s)&&!!markers[key(s)];});pageRowsN=all.length;return all.sort(function(a,b){return (b.t||0)-(a.t||0);}).slice(0,200).map(function(s){
+    pageRowsTell(function(){var all=spots.filter(function(s){return passes(s)&&!!markers[key(s)];});pageRowsN=all.length;return all.sort(function(a,b){return (b.t||0)-(a.t||0);}).slice(0,${clientMapRows()}).map(function(s){
       return {key:key(s),name:String(s.call||'').slice(0,16),second:[s.mode,spotBand(s),s.country,(typeof s.snr==='number'&&isFinite(s.snr))?(s.snr+' dB'):''].filter(Boolean).join(' \u00b7 ').slice(0,60),
         t:s.t||0,km:(s.distKm==null||!isFinite(s.distKm))?null:Math.round(s.distKm),mode:s.mode};});});}
   /* ★★ THE LETTER ON THE LEAFLET FALLBACK (2026-10-27, as the web client's drawMarkers): Leaflet's canvas circles carry
@@ -2869,7 +2872,7 @@ export default function MapOverlay(
     const tab = amTabNow(tabs, amPick, amateur.live, amateur.opened ?? '');
     return { tabs: tabs.map((t) => ({ id: t, label: `${amateur.live === t ? '● ' : ''}${AM_TAB_LABEL[t]}`, n: n[t] })), tab,
              rows: amListRows(tab, d, win, now, (m) => digiModeStyle(m).colour), empty: amEmptyWords(tab),
-             more: tab === 'mesh' ? '' : listMoreWords(Math.min(AM_ROWS_MAX, n[tab]), n[tab], AM_TAB_LABEL[tab].toLowerCase()),   // ★★ beta98-2 the list says N of M (mesh: b98-2-mesh-keep's)
+             noun: AM_TAB_LABEL[tab].toLowerCase(),   // ★★★ 11-30 every row, a page of 100 drawn (MapChrome) — the bar says the total
              status: [amScope?.offered && !amScope.others ? 'Only this radio\u2019s own decodes' : '',
                       amSc.t0 ? `First heard since ${new Date(amSc.t0 * 1000).toISOString().slice(11, 16)} UTC (this session)` : `Heard in ${DIGI_WINDOWS.find((w) => w.id === win)?.words ?? 'this window'}`,
                       'background decoding and every listener'].filter(Boolean).join(' · ') };
@@ -3210,7 +3213,8 @@ export default function MapOverlay(
                                                    value={spotFilter} onChange={(k, v) => { setSpotFilter((cur) => ({ ...cur, [k]: v })); pageCall('__digiSet', k, v); }} /> : undefined }}
               rate={spotsKind && perMin > 0 ? rateRows({ mine: { name: kind === 'cw' ? 'CW SPOTS' : 'SPOTS', perMin, words: 'Spots a minute' } }) : []}
               list={{ rows: amSortRows(pageRowsAsTrack(pageRows), spotSort), empty: kind === 'hfdl' ? 'Waiting for aircraft with a position\u2026' : 'Waiting for spots\u2026',
-                      more: listMoreWords(pageRows.length, pageRowsN, kind === 'hfdl' ? 'aircraft' : 'spots'),
+                      // ★★★ 11-30 every row the page sent (up to this device's ceiling — then "N of M"), a page of 100 drawn
+                      noun: kind === 'hfdl' ? 'aircraft' : 'spots', more: shownOfWords(pageRows.length, pageRowsN, kind === 'hfdl' ? 'aircraft' : 'spots'),
                       sort: spotSort, onSort: (x) => setSpotSort(x === 'nearest' ? 'nearest' : 'latest'),
                       selected: null, onPick: (row) => pageCall('__pageFocus', row.key) }}
               scale={cardsMpp > 0 ? { mpp: cardsMpp, nm: kind === 'hfdl' } : null}
@@ -3240,7 +3244,7 @@ export default function MapOverlay(
                    extra: <AmFilters modes={spotsListModes(spotModes && spotModes.length ? spotModes : Object.keys(DIGI_MODE_STYLE))} radios={digiRadios ?? null}
                                      value={amFilter} onChange={(k, v) => { setAmFilter((cur) => ({ ...cur, [k]: v })); pageCall('__digiSet', k, v); }} /> }}
             rate={amRate}
-            list={{ rows: amSortRows(amList.rows as unknown as TrackRow[], amSort), empty: amList.empty, status: amList.status, more: amList.more,
+            list={{ rows: amSortRows(amList.rows as unknown as TrackRow[], amSort), empty: amList.empty, status: amList.status, noun: amList.noun, ctx: `${amList.tab}|${amSort}`,
                     tabs: amList.tabs, tab: amList.tab, onTab: (id) => setAmPick(id as AmLayer), sort: amSort, onSort: (x) => setAmSort(x === 'nearest' ? 'nearest' : 'latest'),
                     selected: amSel, onPick: (row) => amFocus(row.key),
                     route: amSel && amateur?.mesh.some((x) => x.key === amSel && !!x.rt) ? { name: amateur.mesh.find((x) => x.key === amSel)?.name ?? '', on: amRouteKey === amSel, heard: amateur.mesh.find((x) => x.key === amSel)?.rt?.label === 'HEARD BY' } : null,
@@ -3392,7 +3396,8 @@ function MapCardsHost(p: {
         lockWhy={p.lockWhy} onLocked={p.onLocked}
         list={{ rows: t.rows, extraRows: [...ab.rows, ...nb.rows], extraCount: ab.count + nb.count,
                 empty: note || (p.adsb ? ab.empty : p.ndb ? nb.empty : t.empty), status: note || t.status,
-                tabs: t.tabs, tab: t.tab, onTab: t.onTab, sort: t.sort ?? null, onSort: t.onSort, filter: t.filter, onFilterClear: t.onFilterClear, onEnd: t.onEnd,
+                tabs: t.tabs, tab: t.tab, onTab: t.onTab, sort: t.sort ?? null, onSort: t.onSort, filter: t.filter, onFilterClear: t.onFilterClear,
+                noun: t.noun, total: t.total != null ? t.total + ab.count + nb.count : undefined, count: t.count, more: t.more, ctx: t.ctx, beyond: t.beyond, onBeyond: t.onBeyond, fetching: t.fetching,
                 safety: t.safety, selected: p.selected, onPick: pick, foot, route: p.route, onRoute: p.onRoute }}
         wf={p.cards?.wf ?? null}
         scale={p.mpp > 0 ? { mpp: p.mpp, nm: p.kind === 'airsea' || p.kind === 'avdata' || p.kind === 'vormap' || p.kind === 'ais' || p.kind === 'navtex' || p.kind === 'dsc' } : null}

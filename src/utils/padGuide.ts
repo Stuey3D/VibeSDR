@@ -112,9 +112,11 @@ export const PAD_GUIDES: Record<PadLayout, Guide> = {
       pill(650, 385), pill(750, 385), ...stick(600, 525), ...stick(800, 525),
     ],
     items: [
-      { side: 'left',  at: [495, 405], t: 'D-PAD', s: 'move the highlight', kind: 'action' },
+      { side: 'left',  at: [525, 274], t: 'L — PAGE BACK', s: 'a map\u2019s list: the page before', kind: 'action' },
+      { side: 'left',  at: [495, 405], t: 'D-PAD', s: 'move the highlight · left / right on a list row: its pages', kind: 'action' },
       { side: 'left',  at: [650, 385], t: 'SELECT', s: 'this guide', kind: 'meta' },
       { side: 'left',  at: [600, 525], t: 'LEFT STICK — TURN IT', s: 'clockwise tunes up · anticlockwise down', kind: 'action' },
+      { side: 'right', at: [875, 274], t: 'R — PAGE ON', s: 'a map\u2019s list: the next page', kind: 'action' },   // ★★★ 11-30 the lists in pages
       { side: 'right', at: [750, 385], t: 'HOLD START (1 s)', s: 'switch layout · a tap: VFO A ↔ B', kind: 'meta' },
       // ★★ V12 VFO A/B — △ swaps which VFO the stick tunes (padActions; the web page's gamepad.ts the same).
       { side: 'right', at: [905, 355], t: 'TOP BUTTON — VFO A ↔ B', s: 'while VFO A/B is on', kind: 'action' },
@@ -144,7 +146,7 @@ export const PAD_GUIDES: Record<PadLayout, Guide> = {
     ],
     items: [
       { side: 'left',  at: [480, 330], t: 'L — BACK', s: 'close · step out', kind: 'back' },
-      { side: 'left',  at: [520, 470], t: 'D-PAD', s: 'move the highlight', kind: 'action' },
+      { side: 'left',  at: [520, 470], t: 'D-PAD', s: 'move the highlight · left / right on a list row: its pages', kind: 'action' },
       { side: 'left',  at: [662, 505], t: 'SELECT', s: 'this guide', kind: 'meta' },
       { side: 'left',  at: [742, 505], t: 'HOLD START (1 s)', s: 'switch layout · a tap: VFO A ↔ B', kind: 'meta' },
       { side: 'right', at: [920, 330], t: 'R — ENTER', s: 'press · select', kind: 'action' },
