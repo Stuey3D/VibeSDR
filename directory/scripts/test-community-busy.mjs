@@ -156,8 +156,35 @@ try {
     console.log(`   load ${(wall / 1000).toFixed(1)} s (page: ${JSON.stringify({ firstData: c.perf.firstData, firstDraw: c.perf.firstDraw, full: c.perf.full })}) · JS heap ${heap.js} MB · DOM nodes ${heap.nodes}`);
     console.log(`   one full re-render (every source's setData, to idle): ${rr} ms · frames while zooming / panning: ${JSON.stringify(fr)}`);
     ok(heap.js < 400, `JS heap bounded on a phone (${heap.js} MB for ${c.items} items)`);
-    const moreTxt = await js(`document.querySelector('.trkMore') ? document.querySelector('.trkMore').textContent : ''`);
-    ok(/^Showing the newest 300 of [0-9,]+ — every one is on the map$/.test(moreTxt), `the LIST (300 DOM rows) says what it does not draw: "${moreTxt}"`);
+    /* ★★★ 11-30 THE LIST IN PAGES (Stuart: "100 the last line is the pages"): no cap — every item of the tab reachable, 100 DOM
+     *  rows at most, the page bar the list's last line with the TRUE total (the tab's), the chip every item in the list */
+    const pg = await js(`(() => { const b = document.querySelector('.rows .trkPager'); const tab = document.querySelector('.trkList .tab[aria-selected="true"]');
+      return { rows: document.querySelectorAll('.rows .trkRow').length, tot: b ? b.querySelector('.pgTot').textContent : '', tab: tab ? tab.dataset.tab : '',
+               tabN: tab ? Number(tab.querySelector('.tn').textContent) : 0, last: b ? b.lastElementChild && b.parentElement.lastElementChild === b : false,
+               pages: b ? Math.max(...[...b.querySelectorAll('[data-pg]')].map((x) => Number(x.dataset.pg))) : 0,
+               chip: (document.querySelector('.mDock[data-dock="list"] .cn') || {}).textContent || '' }; })()`);
+    const nounOf = { air: 'aircraft', msgs: 'messages', sea: 'ships', navtex: 'NAVTEX items', other: 'items' };
+    ok(pg.rows > 0 && pg.rows <= 100, `the LIST draws one page: ${pg.rows} DOM rows (≤ 100) of ${pg.tabN}`);
+    ok(pg.tabN > 300 && pg.tot === `${pg.tabN.toLocaleString('en-GB')} ${nounOf[pg.tab]}`, `the page bar's total is the tab's TRUE count: "${pg.tot}" (tab ${pg.tab} ${pg.tabN}) — no 300 cap`);
+    ok(pg.last, 'the page bar is the list\'s last line');
+    ok(pg.pages === Math.ceil(pg.tabN / 100), `${pg.pages} pages for ${pg.tabN} (100 a page)`);
+    ok(Number(pg.chip) >= pg.tabN, `the list chip says every item in the list (${pg.chip}), never the rows drawn`);
+    if (rate === 1) {
+      // the LAST page: the oldest item reachable; the order held off page 1; page 1 again: live
+      await js(`document.querySelector('.rows .trkPager [data-pg="${pg.pages}"]').click(); true`); await sleep(400);
+      const lp = await js(`(() => { const b = document.querySelector('.rows .trkPager'); return { rows: document.querySelectorAll('.rows .trkRow').length,
+        cur: b.querySelector('[aria-current="page"]').dataset.pg, held: b.querySelector('.pgHeld').textContent,
+        lastKey: [...document.querySelectorAll('.rows .trkRow')].pop().dataset.key }; })()`);
+      const oldest = await js(`(() => { const t = LIST_TABS.find((x) => x.id === ${JSON.stringify(pg.tab)}); const its = SHOWN.filter((i) => t.kinds.includes(i.kind)).sort((a, b) => b.t - a.t); return its[its.length - 1].key; })()`);
+      ok(Number(lp.cur) === pg.pages && lp.rows === pg.tabN - (pg.pages - 1) * 100, `the last page (${lp.cur}): ${lp.rows} rows — every one of ${pg.tabN} reachable`);
+      ok(lp.lastKey === oldest || /^order held/.test(lp.held), `…its last row is the oldest item, or the order is held (${lp.lastKey} / ${oldest})`);
+      ok(/^order held/.test(lp.held), `off page 1 the order is held, and says so quietly ("${lp.held}")`);
+      await sleep(2500);   // a few re-renders: the held page keeps its rows
+      const lp2 = await js(`[...document.querySelectorAll('.rows .trkRow')].pop().dataset.key`);
+      ok(lp2 === lp.lastKey, 'the held page keeps its rows through the re-renders');
+      await js(`document.querySelector('.rows .trkPager [data-pg="1"]').click(); true`); await sleep(400);
+      ok(await js(`document.querySelector('.rows .trkPager .pgHeld').textContent === '' && document.querySelectorAll('.rows .trkRow').length === 100`), 'page 1: live again, 100 rows');
+    }
     console.log(`   DOM: ${heap.live} elements in the document (${heap.rows} list rows, ${heap.markers} DOM markers); ${heap.nodes} nodes incl. unswept`);
     ok(heap.markers < 100 && heap.live < 6000, `the markers are GPU symbols, not DOM (${heap.markers} DOM markers, ${heap.live} elements)`);
     ok(fr.n > 0 && fr.median < (rate > 1 ? 120 : 60), `the map keeps moving (median frame ${fr.median} ms, p95 ${fr.p95} ms, ${fr.fps} fps)`);
