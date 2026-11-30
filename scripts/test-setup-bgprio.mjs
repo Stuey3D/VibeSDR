@@ -1,6 +1,7 @@
 // ★★★ b97-cpu-budget THE BACKGROUND DECODING PRIORITY CARD (Stuart 11-28). The page's own bgPrio* functions lifted out of
 // vibe_setup_page.h and run in jsdom on the card's real markup, against a fake front door ("bgstate" / "bgorder").
-//   ✓ the card is on the SERVER tab, in the DECODERS group (#bgPrioHome), between "Decoders at once" and "Gallery storage"
+//   ✓ the card is on the SERVER tab, in THIS SERVER (#bgPrioHome), straight after "Decoders at once" (b100, Stuart 11-30: the
+//     decoder limits went up with the processor and the benchmark; the CPU priority goes with them — the DECODERS group is gone)
 //   ✓ a fixed first row (listeners and satellite passes — always first) that cannot be moved
 //   ✓ the rows are every background decoder across ALL the box's radios ("RSP1B · Band skimmer …", "V4L · ISM … (kept)")
 //   ✓ distress watches are listed fixed (never cut), outside the draggable list
@@ -16,13 +17,13 @@ const ok = (c, what) => { console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); if (
 const page = src.match(/kVibeSetupPage = R"HTML\(([\s\S]*?)\)HTML"/)[1];
 
 // ── where it is ──
-const grpA = page.indexOf('id="grp-server-decoders"');
+const grpA = page.indexOf('id="grp-server-this-server"');
 const grpB = page.indexOf('<div class="setGrp"', grpA + 10);
 const cardAt = page.indexOf('id="bgPrioCard"');
 const homeAt = page.indexOf('id="bgPrioHome"');
-ok(grpA > 0 && cardAt > grpA && (grpB < 0 || cardAt < grpB), 'the card sits in the server tab\'s DECODERS group');
-ok(homeAt > 0 && cardAt > homeAt && cardAt > page.indexOf('id="decoderLimitsCard"') && cardAt < page.indexOf('id="galleryCard"'),
-   '...inside #bgPrioHome, between "Decoders at once" and "Gallery storage"');
+ok(grpA > 0 && cardAt > grpA && (grpB < 0 || cardAt < grpB), 'the card sits in the server tab\'s THIS SERVER group');
+ok(homeAt > 0 && cardAt > homeAt && cardAt > page.indexOf('id="decoderLimitsCard"') && cardAt < page.indexOf('id="androidDevCard"'),
+   '...inside #bgPrioHome, straight after "Decoders at once"');
 ok((page.match(/id="bgPrioCard"/g) || []).length === 1, '...once');
 const radioPaneAt = page.indexOf('id="hwBg"');
 ok(radioPaneAt > 0 && !(cardAt > radioPaneAt && cardAt < radioPaneAt + 20000), 'not on a radio tab');
@@ -31,7 +32,7 @@ ok(/id="bgPrioNote"/.test(note) && /href="#bgPrioCard"/.test(note) && /until you
    'each radio\'s Background decoding section: the note, linking to the card, saying the default applies until set');
 
 // ── the card's markup + the script's functions in jsdom ──
-const card = page.slice(page.lastIndexOf('<div class="card"', cardAt), page.indexOf('<div class="card" id="galleryCard">', cardAt));
+const card = page.slice(page.lastIndexOf('<div class="card"', cardAt), page.indexOf('<div class="card androidOnly" id="androidDevCard">', cardAt));
 const js = src.slice(src.indexOf('let BGPRIO = {'), src.indexOf('// ── ★★ RADIO ORDER — display only'));
 const dom = new JSDOM(`<!doctype html><body><div id="radioTabs"></div>${card}</body>`, { runScripts: 'outside-only', url: 'http://x/' });
 const w = dom.window;

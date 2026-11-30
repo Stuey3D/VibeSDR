@@ -1,6 +1,7 @@
 // test-setup-landing-links.mjs — ★★ V12 beta98 MAPS AND GALLERY ON THE LANDING SCREEN AND THE DIRECTORY (Stuart 11-28). The REAL
 // Setup page in headless MUTED Edge against a vibeserver built from this tree (no radio process):
-//   • SHARING & MAPS opens with "Maps and gallery on the landing screen": "Show maps and gallery on the landing screen and
+//   • SHARING & MAPS opens with "Maps and gallery" (b100: one card — gallery storage, the air & sea map viewers, then this
+//     part, #landingLinksCard, at its foot): "Show maps and gallery on the landing screen and
 //     directory?" (Off · Maps only · Maps and gallery) and, only when it is not Off, "Where?" (Landing screen only · Landing
 //     screen and VibeSDR.net directory);
 //   • "Maps and gallery" with "Everyone may see the gallery" off says beside it that only the maps are shown;
@@ -57,38 +58,39 @@ try {
     await sleep(500);
   };
   await signIn();
-  const card = await js(`(() => { const grp = document.getElementById("grp-server-sharing"); const c = document.getElementById("landingLinksCard");
+  const card = await js(`(() => { const grp = document.getElementById("grp-server-sharing"); const part = document.getElementById("landingLinksCard"), c = part && part.closest(".card");
     if (!grp || !c) return null; const first = grp.querySelector(".card.sec");
-    return { inGroup: grp.contains(c), first: first === c, title: c.querySelector(".secTitle").textContent, sum: c.querySelector(".secSum").textContent,
+    return { inGroup: grp.contains(c), first: first === c && c.id === "galleryCard", title: c.querySelector(".secTitle").textContent, sum: c.querySelector(".secSum").textContent,
+             after: c.querySelector("#galleryMb").compareDocumentPosition(part) === Node.DOCUMENT_POSITION_FOLLOWING,
              q: c.textContent.includes("Show maps and gallery on the landing screen and directory?"),
              opts: [...document.getElementById("landingLinks").options].map(o => o.value + "=" + o.textContent).join("|"),
              where: [...document.getElementById("landingLinksWhere").options].map(o => o.value + "=" + o.textContent).join("|") }; })()`);
-  ok(!!card && card.inGroup && card.first, 'the card opens SHARING & MAPS');
-  ok(!!card && card.title === 'Maps and gallery on the landing screen' && card.q, `its title and Stuart's question (${card && card.title})`);
+  ok(!!card && card.inGroup && card.first, 'its card, MAPS AND GALLERY (#galleryCard), opens SHARING & MAPS');
+  ok(!!card && card.title === 'Maps and gallery' && card.q && card.after, `its title, Stuart's question, below the gallery's size (${card && card.title})`);
   ok(!!card && card.opts === 'off=Off|maps=Maps only|maps+gallery=Maps and gallery', `the choices: ${card && card.opts}`);
   ok(!!card && card.where === 'landing=Landing screen only|landing+directory=Landing screen and VibeSDR.net directory', `Where?: ${card && card.where}`);
-  ok(!!card && card.sum === 'Maps and gallery · landing screen only', `an older config reads as today's behaviour ("${card && card.sum}")`);
-  await js(`(() => { const c = document.getElementById("landingLinksCard"); if (!c.classList.contains("secOpen")) c.querySelector(".secHead").click(); return 1; })()`);
+  ok(!!card && / · maps and gallery on the landing screen$/.test(card.sum), `an older config reads as today's behaviour ("${card && card.sum}")`);
+  await js(`(() => { const c = document.getElementById("galleryCard"); if (!c.classList.contains("secOpen")) c.querySelector(".secHead").click(); return 1; })()`);
   const pick = (id, v) => js(`(() => { const e = document.getElementById(${JSON.stringify(id)}); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event("input", {bubbles:true})); e.dispatchEvent(new Event("change", {bubbles:true})); return 1; })()`);
   const tick = (id, on) => js(`(() => { const e = document.getElementById(${JSON.stringify(id)}); e.checked = ${on}; e.dispatchEvent(new Event("change", {bubbles:true})); return 1; })()`);
   const state = () => js(`({ whereHidden: document.getElementById("landingLinksWhereRow").hidden, note: document.getElementById("landingLinksNote").hidden ? "" : document.getElementById("landingLinksNote").textContent,
-                           sum: document.querySelector("#landingLinksCard .secSum").textContent })`);
+                           sum: document.querySelector("#galleryCard .secSum").textContent })`);
   await pick('landingLinks', 'off'); await sleep(150);
   let st = await state();
-  ok(st.whereHidden && st.sum === 'Off', `Off: no "Where?", the header says Off (${JSON.stringify(st)})`);
+  ok(st.whereHidden && / · not on the landing screen$/.test(st.sum), `Off: no "Where?", the header says Off (${JSON.stringify(st)})`);
   await pick('landingLinks', 'maps'); await sleep(150);
   st = await state();
   ok(!st.whereHidden && !st.note, 'Maps only: "Where?" appears, no note');
   await pick('landingLinks', 'maps+gallery'); await tick('galleryPublic', false); await sleep(150);
   st = await state();
   ok(/only the maps are shown/.test(st.note) && /Everyone may see the gallery/.test(st.note), `Maps and gallery with a private gallery: the note says so ("${st.note}")`);
-  ok(/^Maps · /.test(st.sum), `…and the header says Maps ("${st.sum}")`);
+  ok(/ · maps on the landing screen$/.test(st.sum), `…and the header says maps ("${st.sum}")`);
   await tick('galleryPublic', true); await sleep(150);
   st = await state();
-  ok(!st.note && /^Maps and gallery · /.test(st.sum), 'the gallery public again: the note goes');
+  ok(!st.note && / · maps and gallery on the landing screen$/.test(st.sum), 'the gallery public again: the note goes');
   // ── every combination round-trips through config.json and a reload ──
   for (const w of ['off', 'maps', 'maps+gallery']) for (const wh of ['landing', 'landing+directory']) {
-    await js(`(() => { const c = document.getElementById("landingLinksCard"); if (!c.classList.contains("secOpen")) c.querySelector(".secHead").click(); return 1; })()`);
+    await js(`(() => { const c = document.getElementById("galleryCard"); if (!c.classList.contains("secOpen")) c.querySelector(".secHead").click(); return 1; })()`);
     await pick('landingLinks', w); await pick('landingLinksWhere', wh); await sleep(150);
     await js(`[...document.querySelectorAll("#radioTabs button")].find(b => b.dataset.i === "0").click(); 1`);
     await sleep(500);
@@ -99,7 +101,7 @@ try {
     const back = await js(`({ w: document.getElementById("landingLinks").value, wh: document.getElementById("landingLinksWhere").value, hidden: document.getElementById("landingLinksWhereRow").hidden })`);
     ok(back && back.w === w && back.wh === wh && back.hidden === (w === 'off'), `${w} / ${wh}: drawn again from the file after a reload (${JSON.stringify(back)})`);
   }
-  await js(`(() => { const c = document.getElementById("landingLinksCard"); if (!c.classList.contains("secOpen")) c.querySelector(".secHead").click(); c.scrollIntoView(); return 1; })()`);
+  await js(`(() => { const c = document.getElementById("galleryCard"); if (!c.classList.contains("secOpen")) c.querySelector(".secHead").click(); c.scrollIntoView(); return 1; })()`);
   await pick('landingLinks', 'maps+gallery'); await tick('galleryPublic', false); await sleep(200);
   const shot = await call('Page.captureScreenshot', { format: 'png' });
   if (shot.result?.data && process.env.SHOTS) fs.writeFileSync(path.join(process.env.SHOTS, 'setup-landing-links.png'), Buffer.from(shot.result.data, 'base64'));

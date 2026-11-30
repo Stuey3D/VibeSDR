@@ -20,13 +20,13 @@ const pos = (h) => radio.indexOf(h);
 ok(pos('Where new listeners land') === pos('Background decoding') - 1, '10 where new listeners land, then 11 background decoding');
 const server = heads(pane('serverPane', 'radioPane'));
 // ★★★ beta98 b98-setup-groups: location moved out of networking into its own group, after it (Stuart 11-28)
-const wantServer = ['Radio order', 'What this box can carry', 'Processor', "This phone's server", 'Start with Windows',
+// ★★★ b100 (Stuart 11-30) "Decoders at once" (+ the CPU priority) up with the benchmark and the processor; ONE card "Maps and
+//    gallery" (the gallery's storage first, then the air & sea map viewers and the landing screen); no DECODERS group
+const wantServer = ['Radio order', 'What this box can carry', 'Processor', 'Decoders at once', 'Background decoding priority', "This phone's server", 'Start with Windows',
   'Wi-Fi', 'Local Network', 'Network port', 'Connections', 'Advertise on VibeSDR.net', 'SSH',
   'Where this receiver is',
   // ★★ beta96 b96-sbsfeed: the standalone map's limits, the server-level feed sources and the flight-tracker hub, before PSK Reporter
-  'Maps and gallery on the landing screen', 'VibeSDR community map', 'Air & sea map', 'Aircraft feeds from other receivers', 'Share ADS-B with flight trackers', 'PSK Reporter',
-  // ★ beta98 DECODERS (Stuart 11-28: the decoder limits, the CPU priority and the gallery together)
-  'Decoders at once', 'Background decoding priority', 'Gallery storage',
+  'Maps and gallery', 'VibeSDR community map', 'Aircraft feeds from other receivers', 'Share ADS-B with flight trackers', 'PSK Reporter',
   'Audio', 'Frame rate', 'Shortwave schedule', 'Message on the landing screen'];
 ok(inOrder(server, wantServer), `server tab: ${server.join(' · ')}`);
 // the moves
@@ -71,11 +71,10 @@ function groupsOf(html) {
 }
 const SG = groupsOf(pane('serverPane', 'radioPane')), RG = groupsOf(pane('radioPane'));
 const WANT_SG = [
-  ['This server', ['Radio order', 'What this box can carry', 'Processor', "This phone's server", 'Start with Windows']],
+  ['This server', ['Radio order', 'What this box can carry', 'Processor', 'Decoders at once', 'Background decoding priority', "This phone's server", 'Start with Windows']],
   ['Networking', ['Wi-Fi', 'Local Network', 'Network port', 'Connections', 'Advertise on VibeSDR.net', 'SSH']],
   ['Location', ['Where this receiver is']],
-  ['Sharing & maps', ['Maps and gallery on the landing screen', 'VibeSDR community map', 'Air & sea map', 'Aircraft feeds from other receivers', 'Share ADS-B with flight trackers', 'PSK Reporter']],
-  ['Decoders', ['Decoders at once', 'Background decoding priority', 'Gallery storage']],
+  ['Sharing & maps', ['Maps and gallery', 'VibeSDR community map', 'Aircraft feeds from other receivers', 'Share ADS-B with flight trackers', 'PSK Reporter']],
   ['For listeners', ['Audio', 'Frame rate', 'Shortwave schedule', 'Message on the landing screen']],
 ];
 const WANT_RG = [
@@ -96,22 +95,37 @@ for (const [label, G, WANT] of [['server', SG, WANT_SG], ['radio', RG, WANT_RG]]
 // ★★★ beta98 THE GALLERY'S OWN CARD (Stuart 11-28: he could not find the size) — its controls in it, by their ids, and gone from the proxy card
 {
   const sp = pane('serverPane', 'radioPane');
-  const gc = sp.indexOf('id="galleryCard"'), gEnd = sp.indexOf('id="grp-server-listeners"');
-  // ★★★ beta98 DECODERS: the limits in their own card, the priority's home between it and the gallery, the per-browser rule under FOR LISTENERS
-  const dl = sp.indexOf('id="decoderLimitsCard"'), home = sp.indexOf('id="bgPrioHome"');
+  // ★★★ b100 MAPS AND GALLERY (#galleryCard): it ends where the community map begins
+  const gc = sp.indexOf('id="galleryCard"'), gEnd = sp.indexOf('id="communityCard"');
+  // ★★★ b100 (Stuart 11-30: "decoders at once needs to go up with the processor governor and benchmark"): the limits and the
+  //    CPU priority's home straight after the Processor card, in THIS SERVER; no DECODERS group left
+  const dl = sp.indexOf('id="decoderLimitsCard"'), home = sp.indexOf('id="bgPrioHome"'), proc = sp.indexOf('<h2>Processor</h2>');
+  const thisSrv = sp.indexOf('id="grp-server-this-server"'), netGrp = sp.indexOf('id="grp-server-networking"');
   for (const id of ['decoderMax', 'rttySkimWorkers'])
     ok(sp.indexOf(`id="${id}"`) > dl && sp.indexOf(`id="${id}"`) < home && (src.match(new RegExp(`id="${id}"`, 'g')) || []).length === 1, `#${id} is in Decoders at once, once`);
-  ok(dl > sp.indexOf('id="grp-server-decoders"') && home > dl && gc > home && gc < gEnd, '#bgPrioHome (Background decoding priority, at integration) sits between the limits and the gallery');
+  ok(thisSrv < proc && proc < dl && home > dl && home < sp.indexOf('id="androidDevCard"') && home < netGrp && sp.indexOf('<h2>What this box can carry</h2>') < proc,
+     'Decoders at once and #bgPrioHome sit in THIS SERVER, straight after the benchmark and the processor (b100)');
+  ok(!sp.includes('id="grp-server-decoders"'), 'no DECODERS group any more (b100)');
   // ★★ b100 (Stuart 11-30) the proxy and the per-browser limit are ONE card, CONNECTIONS (id perBrowserCard), in NETWORKING
   const pb = sp.indexOf('id="perBrowserCard"'), adv = sp.indexOf('<h2>Advertise on VibeSDR.net</h2>');
   ok(pb > 0 && pb < adv && sp.indexOf('<h2>Connections</h2>') > pb && ['trustedProxies', 'maxRadiosPerIp'].every((id) => sp.indexOf(`id="${id}"`) > pb && sp.indexOf(`id="${id}"`) < adv)
      && !sp.includes('<h2>Behind a reverse proxy</h2>') && !sp.includes('<h2>Connections from one browser</h2>'),
      'CONNECTIONS: the trusted proxies AND the per-browser limit in one card in NETWORKING (b100 — Stuart: "these can be grouped together")');
   for (const id of ['galleryMb', 'galleryDisk', 'galleryPublic', 'gallerySaveLive'])
-    ok(sp.indexOf(`id="${id}"`) > gc && sp.indexOf(`id="${id}"`) < gEnd && (src.match(new RegExp(`id="${id}"`, 'g')) || []).length === 1, `#${id} is in Gallery storage, once`);
+    ok(sp.indexOf(`id="${id}"`) > gc && sp.indexOf(`id="${id}"`) < gEnd && (src.match(new RegExp(`id="${id}"`, 'g')) || []).length === 1, `#${id} is in Maps and gallery, once`);
+  // ★★★ b100 (Stuart 11-30) ONE card: the gallery's storage AT THE TOP (the main setting), then the optional map viewers and landing screen
+  { const at = (id) => sp.indexOf(`id="${id}"`);
+    ok(gc > sp.indexOf('id="grp-server-sharing"') && at('galleryMb') < at('airSeaCard') && at('airSeaCard') < at('mapViewers') && at('mapTimeMin') < at('landingLinksCard')
+       && at('landingLinksCard') < at('landingLinks') && at('landingLinksWhere') < gEnd && ['mapViewers', 'mapTimeMin', 'mapCostHint', 'landingLinks', 'landingLinksWhere', 'landingLinksNote'].every((id) => at(id) > gc && at(id) < gEnd),
+       'MAPS AND GALLERY: gallery storage first, then the air & sea map viewers, then the landing screen — one card, first in SHARING & MAPS');
+    ok(!/<h2>(Gallery storage|Air &amp; sea map|Maps and gallery on the landing screen)<\/h2>/.test(sp), 'the three old cards are gone (their parts are h3s inside the one card)');
+    ok(!/class="card/.test(sp.slice(gc + 5, sp.lastIndexOf("<div", gEnd))), 'no card inside the card (its parts are plain anchors)'); }
+  // ★★ b100 the community map stays its OWN card, directly above the ADS-B feeds and PSK Reporter
+  ok(gEnd > gc && sp.indexOf('id="feedsCard"') > gEnd && sp.indexOf('id="adsbFeedCard"') > sp.indexOf('id="feedsCard"') && sp.indexOf('id="pskrCard"') > sp.indexOf('id="adsbFeedCard"')
+     && !/<h2>/.test(strip(sp.slice(sp.indexOf('<h2>', gEnd) + 4, sp.indexOf('id="feedsCard"')))), 'VibeSDR community map: its own card, directly above the aircraft feeds / ADS-B and PSK Reporter');
   const connCard = sp.slice(pb, adv);
   ok(!/gallery|decoderMax|rttySkimWorkers/i.test(connCard.replace(/<!--[\s\S]*?-->/g, '')), 'nothing but the proxy and the per-browser limit in CONNECTIONS');
-  ok(/"server:gallery-storage": \(\) =>/.test(src), 'its header says the size, the space left and who sees it');
+  ok(/"server:maps-and-gallery": \(\) =>/.test(src) && !/"server:(gallery-storage|air-sea-map|maps-and-gallery-on-the-landing-screen)":/.test(src), 'one header line: the size, who sees it and where it shows');
 }
 // every card keeps its id (links, tests and the section memory use them)
 for (const id of ['orderCard', 'benchCard', 'wifiCard', 'sshCard', 'communityCard', 'airSeaCard', 'feedsCard', 'adsbFeedCard', 'pskrCard', 'fpsDefaultCard',

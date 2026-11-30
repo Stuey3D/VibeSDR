@@ -1,8 +1,9 @@
 // test-setup-gallery.mjs — ★★★ beta98 THE GALLERY'S OWN GROUP (Stuart 11-28: he could not find the gallery's size on the Setup
 // page — its rows sat at the foot of "Behind a reverse proxy"). The REAL page in headless MUTED Edge against a vibeserver built
 // from this tree (no radio process):
-//   • the SERVER tab has a GALLERY heading with one card, "Gallery storage", holding the size (with the space left on this
-//     disk beside it), "Everyone may see the gallery" and "Keep listeners' decodes in the gallery too";
+//   • ★★★ b100 (Stuart 11-30) the gallery's rows are AT THE TOP of "Maps and gallery", the first card of SHARING & MAPS (no
+//     DECODERS group any more): the size (with the space left on this disk beside it), "Everyone may see the gallery" and
+//     "Keep listeners' decodes in the gallery too";
 //   • its header line says the size, the space and who sees it;
 //   • the settings ROUND-TRIP: changed here, saved, written to config.json, and drawn again from it after a reload.
 // ★ SILENT: --mute-audio, VIBESERVER_NO_RADIO_SPAWN. Exit 3 = not run.
@@ -57,15 +58,18 @@ try {
     await sleep(500);
   };
   await signIn();
-  const g = await js(`(() => { const grp = document.getElementById("grp-server-decoders"); if (!grp) return null;
+  const g = await js(`(() => { const grp = document.getElementById("grp-server-sharing"); if (!grp) return null;
     const cards = [...grp.querySelectorAll(".card.sec")].map(c => c.querySelector(".secTitle").textContent);
     const prev = grp.previousElementSibling, next = grp.nextElementSibling;
     return { head: grp.querySelector(".grpHead").textContent, shown: !grp.classList.contains("grpEmpty") && grp.offsetParent !== null, cards,
              after: prev && prev.querySelector(".grpHead").textContent, before: next && next.querySelector(".grpHead").textContent,
+             first: grp.querySelector(".card.sec") === document.getElementById("galleryCard"), noDec: !document.getElementById("grp-server-decoders"),
+             top: document.getElementById("galleryMb").compareDocumentPosition(document.getElementById("mapViewers")) === Node.DOCUMENT_POSITION_FOLLOWING,
              ids: ["galleryMb", "galleryDisk", "galleryPublic", "gallerySaveLive"].every(i => document.getElementById(i) && document.getElementById(i).closest("#galleryCard")),
              sum: document.querySelector("#galleryCard .secSum").textContent }; })()`);
-  ok(!!g && g.head === 'Decoders' && g.shown && g.cards.join() === 'Decoders at once,Background decoding priority,Gallery storage', `a DECODERS heading over "Decoders at once", the CPU priority (b97-cpu-budget) and "Gallery storage" (${g && g.cards.join()})`);
-  ok(!!g && g.after === 'Sharing & maps' && g.before === 'For listeners', `…between SHARING & MAPS and FOR LISTENERS (${g && g.after} → ${g && g.before})`);
+  ok(!!g && g.head === 'Sharing & maps' && g.shown && g.first && g.cards[0] === 'Maps and gallery' && g.top && g.noDec,
+     `"Maps and gallery" opens SHARING & MAPS, the gallery's size above the map viewers; no DECODERS group (${g && g.cards.join()})`);
+  ok(!!g && g.after === 'Location' && g.before === 'For listeners', `…SHARING & MAPS between LOCATION and FOR LISTENERS (${g && g.after} → ${g && g.before})`);
   ok(!!g && g.ids, 'the size, the free space, "Everyone may see the gallery" and "Keep listeners\' decodes" are in it');
   ok(!!g && /^100 MB/.test(g.sum) && /everyone sees it/.test(g.sum), `its header says the size and who sees it ("${g && g.sum}")`);
   await js(`(() => { const c = document.getElementById("galleryCard"); if (!c.classList.contains("secOpen")) c.querySelector(".secHead").click(); return 1; })()`);
