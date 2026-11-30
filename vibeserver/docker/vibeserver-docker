@@ -1,0 +1,147 @@
+#!/bin/bash
+# vibeserver-docker — the container's supervisor (PID 2, under tini). See vsd-lib.sh for what it replaces and why.
+#
+#   1. The volumes are made ready the way postinst makes the directories (an empty bind mount works too).
+#   2. The beta tick is put back (it is an apt source, and /etc/apt is the image's, not a volume).
+#   3. ★★ CATCH UP: if apt.vibesdr.net has a newer VibeServer than this image carries, it is installed before the
+#      server starts — so an old image, or one rebuilt from a stale cache, never runs an old server for long.
+#      VIBESERVER_UPDATE_ON_START=0 skips it (a test pinning a version, a box with no internet).
+#   4. The units start: the RSP driver service if an RSP is on the bus, the front door, and through it the radios.
+#   5. Then, once a second: the maintenance request (vibeserver-maintenance.path), USB arrivals (the udev rule's
+#      vibeserver-radios-replug and vibeserver-rsp), and the log's size cap.
+#   SIGTERM (`docker stop`, `docker compose down`): every unit is stopped in order, radios first.
+. /usr/local/lib/vibeserver-docker/vsd-lib.sh
+umask 022
+
+TERMINATING=0
+trap 'TERMINATING=1' TERM INT
+
+# ★ /run is the image's, not a tmpfs: a `docker restart` keeps the previous run's pid files. They are stale.
+rm -rf "$VSD_RUN"; mkdir -p "$VSD_UNITS"
+vsd_say "VibeServer container starting — $(dpkg-query -W -f='vibeserver ${Version}' vibeserver 2>/dev/null), $(dpkg --print-architecture)"
+
+# ── 1. the directories postinst makes ─────────────────────────────────────────────────────────────
+if [ -L /etc/vibeserver ]; then
+  vsd_say "!! /etc/vibeserver is a symlink — mount a directory there, not a link"; exit 1
+fi
+mkdir -p /etc/vibeserver
+chown -h vibeserver:vibeserver /etc/vibeserver; chmod 755 /etc/vibeserver
+[ -L /etc/vibeserver/vibeserver.conf ] && rm -f /etc/vibeserver/vibeserver.conf
+[ -e /etc/vibeserver/vibeserver.conf ] || ( umask 022 && cp /usr/share/vibeserver/vibeserver.conf /etc/vibeserver/vibeserver.conf )
+if [ -f /etc/vibeserver/config.json ] && [ ! -L /etc/vibeserver/config.json ]; then
+  chown vibeserver:vibeserver /etc/vibeserver/config.json; chmod 600 /etc/vibeserver/config.json
+fi
+install -d -o vibeserver -g vibeserver -m 0750 /var/lib/vibeserver
+[ -L /var/lib/vibeserver-maint ] && rm -f /var/lib/vibeserver-maint
+install -d -o root -g vibeserver -m 0750 /var/lib/vibeserver-maint
+install -d -o vibeserver -g vibeserver -m 0700 /run/vibeserver
+
+# ── 2. the beta tick ──────────────────────────────────────────────────────────────────────────────
+vsd_beta_restore
+if [ -f "$VSD_BETA_LIST" ]; then vsd_say "beta updates: ON (Receive beta updates is ticked)"; else vsd_say "beta updates: off"; fi
+
+# ── 3. catch up with apt.vibesdr.net ──────────────────────────────────────────────────────────────
+# ★ A quick look at OUR repository first (the stable list, and the beta one if ticked — vibeserver-maintenance's
+#   first_update does the same): the full index, Debian's too, is fetched only when there is something to install.
+catch_up() {
+  local inst newest tmp
+  inst=$(dpkg-query -W -f='${Version}' vibeserver 2>/dev/null)
+  tmp=$(mktemp -d)
+  : > "$tmp/sources.list"
+  for f in /etc/apt/sources.list.d/vibesdr.list "$VSD_BETA_LIST"; do
+    [ -f "$f" ] && [ ! -L "$f" ] && cat "$f" >> "$tmp/sources.list"
+  done
+  local Q=(-o "Dir::Etc::SourceList=$tmp/sources.list" -o Dir::Etc::SourceParts=- -o "Dir::State::Lists=$tmp/lists"
+           -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o APT::Get::List-Cleanup=0)
+  mkdir -p "$tmp/lists/partial"
+  if ! timeout 120 apt-get -q "${Q[@]}" update >/dev/null 2>&1; then
+    vsd_say "could not reach apt.vibesdr.net — starting VibeServer $inst as it is"; rm -rf "$tmp"; return 0
+  fi
+  newest=$(apt-cache "${Q[@]}" policy vibeserver 2>/dev/null | awk '/Candidate:/ {print $2}')
+  rm -rf "$tmp"
+  if [ -z "$newest" ] || [ "$newest" = "(none)" ] || ! dpkg --compare-versions "$newest" gt "$inst"; then
+    vsd_say "VibeServer $inst is the newest available"; return 0
+  fi
+  vsd_say "a newer VibeServer is available: $newest (this image has $inst) — installing it before starting"
+  { timeout 600 apt-get -q -o Acquire::Retries=1 update \
+    && DEBIAN_FRONTEND=noninteractive timeout 900 apt-get -q -y --only-upgrade \
+         -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install vibeserver; } 2>&1 \
+    | sed -u 's/^/apt: /' | vsd_tee
+  rm -f /var/cache/apt/archives/vibeserver_*.deb; apt-get clean
+  local now; now=$(dpkg-query -W -f='${Version}' vibeserver 2>/dev/null)
+  if [ "$now" != "$inst" ]; then vsd_say "VibeServer: upgraded to $now. Your settings are unchanged."
+  else vsd_say "!! the install did not finish — starting VibeServer $inst as it is"; fi
+}
+if [ "${VIBESERVER_UPDATE_ON_START:-1}" != 0 ]; then catch_up; else vsd_say "update on start: off (VIBESERVER_UPDATE_ON_START=0)"; fi
+
+# ★ ONLY NOW is there a "service manager": an upgrade above ran postinst with nothing running, which must not have
+#   tried to restart anything (and printed "it was not running, so it has been left stopped" for no reason).
+mkdir -p /run/systemd/system
+
+# ── 4. start ──────────────────────────────────────────────────────────────────────────────────────
+# ★ The udev rule's list of radios whose ARRIVAL starts a missing radio — read from the package's own rules file,
+#   so a radio added there (an RX888, one day) is watched here with no change to this script.
+replug_vids() {
+  local f
+  for f in /lib/udev/rules.d/99-vibeserver-sdr.rules /usr/lib/udev/rules.d/99-vibeserver-sdr.rules /etc/udev/rules.d/99-vibeserver-sdr.rules; do
+    [ -f "$f" ] && grep 'vibeserver-radios-replug' "$f" | grep -o 'ATTR{idVendor}=="[0-9a-fA-F]*"' | grep -o '[0-9a-fA-F]\{4\}'
+  done | tr 'A-F' 'a-f' | sort -u | tr '\n' ' '
+}
+REPLUG=" $(replug_vids)"
+usb_list() {   # "<sysfs name>:<vid>" for every device on the bus
+  local d v
+  for d in /sys/bus/usb/devices/*; do
+    [ -r "$d/idVendor" ] || continue
+    read -r v < "$d/idVendor" 2>/dev/null || continue
+    printf '%s:%s\n' "${d##*/}" "$v"
+  done
+}
+USB_NOW=$(usb_list)
+vsd_rsp_present && vsd_start vibeserver-rsp
+vsd_start vibeserver
+
+# ── 5. watch ──────────────────────────────────────────────────────────────────────────────────────
+MAINT_PID=""
+LAST_ROT=0
+while [ "$TERMINATING" = 0 ]; do
+  # ★ vibeserver-maintenance.path: PathExists — the helper runs as root, one at a time, and deletes the request.
+  if [ -n "$MAINT_PID" ] && ! kill -0 "$MAINT_PID" 2>/dev/null; then
+    wait "$MAINT_PID" 2>/dev/null; MAINT_PID=""; rm -f "$VSD_RUN/maint.running"
+    vsd_beta_save
+  fi
+  if [ -z "$MAINT_PID" ] && { [ -e "$VSD_REQ" ] || [ -L "$VSD_REQ" ]; }; then
+    : > "$VSD_RUN/maint.running"
+    ( /usr/lib/vibeserver/vibeserver-maintenance 2>&1 | sed -u 's/^/vibeserver-maintenance: /' | vsd_tee ) &
+    MAINT_PID=$!
+  fi
+  # ★ USB: what udev does on a Pi. An SDR arriving starts a configured radio that was absent; an RSP starts the
+  #   RSP driver service. (A device leaving needs nothing: the radio process notices for itself.)
+  NOW=$(usb_list)
+  if [ "$NOW" != "$USB_NOW" ]; then
+    ADDED=$(comm -13 <(printf '%s\n' "$USB_NOW" | sort) <(printf '%s\n' "$NOW" | sort))
+    USB_NOW=$NOW
+    if [ -n "$ADDED" ]; then
+      vsd_rsp_present && ! vsd_active vibeserver-rsp && vsd_start vibeserver-rsp
+      for a in $ADDED; do
+        case "$REPLUG" in *" ${a##*:} "*)
+          vsd_say "an SDR was plugged in (${a##*:}) — starting any configured radio that is missing"
+          setsid -f /usr/local/bin/systemctl start vibeserver-radios-replug </dev/null >/dev/null 2>&1
+          break ;; esac
+      done
+    fi
+  fi
+  # ★ The journal's cap (vibeserver-journald.conf caps the real one at 200 MB): 20 MB here, one older file kept.
+  if [ $(( SECONDS - LAST_ROT )) -ge 60 ]; then
+    LAST_ROT=$SECONDS
+    if [ "$(stat -c %s "$VSD_LOG" 2>/dev/null || echo 0)" -gt 20971520 ]; then mv -f "$VSD_LOG" "$VSD_LOG.1"; fi
+  fi
+  sleep 1 & wait $! 2>/dev/null
+done
+
+vsd_say "stopping (the container is being stopped)"
+[ -n "$MAINT_PID" ] && vsd_say "a maintenance action was still running — it is stopped with the container"
+vsd_stop_all
+# ★ The tick as it stands NOW — a beta-on/off that finished in the last second has not been seen by the loop yet.
+vsd_beta_save
+vsd_say "stopped"
+exit 0

@@ -1,0 +1,77 @@
+#!/bin/bash
+# vsd-unit <unit> — run ONE of VibeServer's long-lived units the way its systemd unit file says, for ever.
+#
+#   vibeserver            /usr/bin/vibeserver --config …                   Restart=always  RestartSec=5   UMask=0027
+#   vibeserver@<serial>   … --radio-serial <serial>                        Restart=always  RestartSec=5   exit 3 = stay down
+#   vibeserver-rsp        /usr/lib/vibeserver/openrsp/sdrplay_apiService   Restart=on-failure RestartSec=1 TimeoutStopSec=25
+#
+# ★ As User=vibeserver with the ONE capability the units grant (CAP_SYS_NICE, ambient — the DSP threads raise their
+#   own priority), NoNewPrivileges, and the unit's umask. The RuntimeDirectory (/run/vibeserver, 0700, preserved) and
+#   StateDirectory (/var/lib/vibeserver, 0750) are made here, as systemd makes them, before every start.
+# ★ Started detached by vsd-systemctl / the supervisor. TERM stops it: the process gets TERM, then KILL after the
+#   unit's stop timeout (systemd's default 90 s; 25 s for the RSP service). Its pid file is how `is-active` answers.
+. /usr/local/lib/vibeserver-docker/vsd-lib.sh
+
+U=$1
+vsd_valid_unit "$U" || exit 2
+KIND=$(vsd_kind "$U")
+RESTART=always; SEC=5; MASK=0027; STOPSECS=90
+case "$KIND" in
+  front) CMD=(/usr/bin/vibeserver --config /etc/vibeserver/vibeserver.conf) ;;
+  radio) CMD=(/usr/bin/vibeserver --config /etc/vibeserver/vibeserver.conf --radio-serial "${U#vibeserver@}") ;;
+  rsp)   CMD=("$VSD_RSP_BIN"); RESTART=on-failure; SEC=1; MASK=0022; STOPSECS=25 ;;
+  *)     exit 2 ;;
+esac
+
+mkdir -p "$VSD_UNITS"
+# ★ One runner per unit: a second start finds the first alive and leaves.
+if p=$(vsd_pid "$U"); then [ "$p" != "$$" ] && exit 0; fi
+echo $$ > "$VSD_UNITS/$U.pid"
+
+# ★ CAP_SYS_NICE only if the container was given it (compose: cap_add SYS_NICE). Without it the server says once that
+#   it could not raise its priority and carries on — the same as a systemd too old for AmbientCapabilities.
+CAPS=()
+if [ $(( 0x$(awk '/^CapBnd:/ {print $2}' /proc/self/status) >> 23 & 1 )) = 1 ]; then
+  CAPS=(--inh-caps=-all,+sys_nice --ambient-caps=-all,+sys_nice --bounding-set=-all,+sys_nice)
+else
+  CAPS=(--inh-caps=-all --bounding-set=-all)
+fi
+
+CHILD=""; STOPPING=0
+on_term() {
+  STOPPING=1
+  [ -n "$CHILD" ] && kill -TERM "$CHILD" 2>/dev/null
+}
+trap on_term TERM INT
+
+while :; do
+  install -d -o vibeserver -g vibeserver -m 0700 /run/vibeserver
+  install -d -o vibeserver -g vibeserver -m 0750 /var/lib/vibeserver
+  GIDS=$(getent group plugdev | cut -d: -f3),$(getent group audio | cut -d: -f3)
+  [ "$KIND" = rsp ] && GIDS=$(getent group plugdev | cut -d: -f3)
+  G=$(vsd_usb_gids); [ -n "$G" ] && GIDS="$GIDS,$G"
+  # ★ /proc/1/fd/1 (docker logs) and the journal file, every line stamped with its unit — like the journal.
+  ( umask "$MASK"; cd /
+    exec setpriv --reuid=vibeserver --regid=vibeserver --groups="$GIDS" "${CAPS[@]}" --no-new-privs -- "${CMD[@]}" ) \
+    > >(sed -u "s/^/$U: /" | vsd_tee) 2>&1 &
+  CHILD=$!
+  wait "$CHILD"; RC=$?
+  # ★ A TERM arrived while waiting: wait returned early. Give the process its stop timeout, then KILL.
+  if [ "$STOPPING" = 1 ]; then
+    for _ in $(seq 1 $((STOPSECS * 10))); do kill -0 "$CHILD" 2>/dev/null || break; sleep 0.1; done
+    kill -0 "$CHILD" 2>/dev/null && { vsd_say "$U did not stop in ${STOPSECS} s — killed"; kill -KILL "$CHILD" 2>/dev/null; }
+    wait "$CHILD" 2>/dev/null
+    rm -f "$VSD_UNITS/$U.pid"
+    exit 0
+  fi
+  # ★★★ STATUS 3 = THE RADIO IS NOT ON THE USB BUS (RestartPreventExitStatus=3). Not restarted; plugging it in
+  #     starts it (the supervisor's USB watch → vibeserver-radios --start-missing).
+  if [ "$KIND" = radio ] && [ "$RC" = 3 ]; then
+    vsd_say "$U: the radio is not on the USB bus — it starts when it is plugged in"
+    rm -f "$VSD_UNITS/$U.pid"; exit 0
+  fi
+  if [ "$RESTART" = on-failure ] && [ "$RC" = 0 ]; then rm -f "$VSD_UNITS/$U.pid"; exit 0; fi
+  vsd_say "$U exited ($RC) — restarting in ${SEC} s"
+  for _ in $(seq 1 $((SEC * 10))); do [ "$STOPPING" = 1 ] && break; sleep 0.1; done
+  if [ "$STOPPING" = 1 ]; then rm -f "$VSD_UNITS/$U.pid"; exit 0; fi
+done
