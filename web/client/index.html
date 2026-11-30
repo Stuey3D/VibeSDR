@@ -916,7 +916,7 @@ body.scanLocked #nfmVoiceBtn { opacity: 0.35; }
    and noise blanker, the broadcast-FM processing, raw IQ and the locked-centre switch. HIDDEN,
    not greyed: an inert control teaches the listener the feature is broken. A class on <body>, so no later per-driver
    code can un-hide one of them, and the next radio gets them all back the moment it is not an Icom (main.ts). */
-body.icom .icomHide, body.icom #rowRate, body.icom #rateLocked, body.icom #rowGain, body.icom #rowAgc,
+body.noFmBand .fmBand, body.icom .icomHide, body.icom #rowRate, body.icom #rateLocked, body.icom #rowGain, body.icom #rowAgc,
 body.icom #rowTunerBw, body.icom .rtlOnly, body.icom .rtlRspOnly, body.icom #rspCtls, body.icom #ahfCtls,
 body.icom #hrfCtls, body.icom #usrpCtls, body.icom #aspCtls, body.icom #nbxRow, body.icom #nfmVoiceRow, body.icom #iqRow,
 body.icom #iqNote, body.icom #mSqlLine, body.icom #mModeMenu .mBwSep:not(.icomFilSep), body.icom #mModeMenu .bwRow { display: none !important; }
@@ -5463,8 +5463,11 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <label>NFM AUDIO</label>
     <div class="seg"><button class="btn on" id="nfmVoiceBtn" title="VOICE: 300 Hz to 3 kHz, as a normal NFM radio sounds — removes the repeater's sub-audible CTCSS tone and softens the hiss. RAW: the flat, unfiltered demodulator output, for piping into an external decoder (pagers, 9600-baud packet) that needs the low frequencies.">VOICE</button></div>
   </div>
-  <div class="msub icomHide">BROADCAST FM</div>
-  <div class="mrow icomHide">
+  <!-- ★★ V12 11-30 .fmBand: hidden (body.noFmBand) on a radio that cannot reach broadcast FM at all — the RX888's 0–32 MHz
+       (Stuart: "broadcast fm options shouldnt be here on servers that cant reach fm"; AGENTS.md: no control that only works
+       on another radio). main.ts syncFmBand(). -->
+  <div class="msub icomHide fmBand">BROADCAST FM</div>
+  <div class="mrow icomHide fmBand">
     <label>FM DE-EMPHASIS</label>
     <div class="seg" id="deemphSeg">
       <button class="btn" data-tau="0">OFF</button>
@@ -5482,7 +5485,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
        ★★ WHERE EACH STARTS is the SERVER's (2026-11-03): the owner's Broadcast FM defaults in Setup, and whether the
        server remembers the last listener's or returns to those (vibe_fm_defaults.h). This page paints what the server
        reports and sends a value only when one is pressed. NR starts OFF unless the owner says otherwise. -->
-  <div class="mrow icomHide">
+  <div class="mrow icomHide fmBand">
     <label>PROCESSING</label>
     <div class="seg"><button class="btn on" id="stereoBtn" title="Stereo decoding. Off forces mono — which is a legitimate thing to want on a weak signal, though NR now treats mono hiss too, so it is no longer the only way to escape it.">ST ON</button><button class="btn"
       id="wspBtn" title="NR — weak-signal noise treatment: stereo high-blend plus an audio high-cut. WORKS IN MONO TOO — the high-cut treats baseband hiss, which is there whether you are in stereo or not; only the stereo half needs L-R. Acts only on a noisy signal: a strong station is bypassed entirely. Off unless you (or the server's owner) switch it on — it is for a weak, hissy station.">NR OFF</button><button class="btn on"

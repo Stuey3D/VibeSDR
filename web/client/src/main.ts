@@ -2610,6 +2610,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       setTunableWindow(lockedWindow());
       // ★★★ AND CATCH ANYTHING THAT GOT OUT. Clamping each call site fixes the paths we thought
       //     of; this fixes the ones we did not. The window only becomes KNOWN when hwinfo arrives,
+      syncFmBand();   // ★★ V12 11-30 no BROADCAST FM section on a radio that cannot reach it
       //     which can be after a session has already been restored — so the guard belongs here,
       //     where the answer first exists, rather than being duplicated at every tune.
       //     ★ Silent when nothing is wrong, which is almost always: this only fires when the dial
@@ -23131,6 +23132,18 @@ function rangeGapInitRo() {
   rangeGapRoInit = true;
   const wrap = document.getElementById('wfWrap');
   if (wrap && typeof ResizeObserver !== 'undefined') {
+/** ★★ V12 2026-11-30 THE BROADCAST FM SECTION ONLY WHERE FM CAN BE HEARD (Stuart, the RX888 locked to 0–32.4 MHz: "broadcast
+ *  fm options shouldnt be here on servers that cant reach fm"). Hidden when the owner's locked window, or the radio's own
+ *  ranges, do not touch 64–108 MHz (OIRT, Japan and CCIR) at all; a free-running radio with no ranges keeps it. */
+function syncFmBand(): void {
+  const FM_LO = 64e6, FM_HI = 108e6;
+  const touches = (r: [number, number]) => r[1] > FM_LO && r[0] < FM_HI;
+  const locked = hwLockedCentre > 0 ? lockedWindow() : null;
+  const ranges = tuneRanges();
+  const reach = locked ? touches(locked) : ranges ? ranges.some(touches) : true;
+  document.body.classList.toggle('noFmBand', !reach);
+}
+
     new ResizeObserver((ents) => {
       const e = ents[ents.length - 1];
       if (e) rangeGapWrapW = e.contentRect.width;
