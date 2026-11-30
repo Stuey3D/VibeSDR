@@ -785,6 +785,9 @@ if node scripts/test-setup-first-update.mjs; then pass=$((pass+1)); else fail=$(
 if node scripts/test-setup-wifi-new.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★ Fork labelling (directory forkOf): a fork's name is shown, checked; official names refused as fork names.
 if node --no-warnings directory/scripts/test-fork.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b100 an APP-ONLY server (web client off, advertised): in the app's list, not on the directory page, the website or a
+#    sorry page's suggestions; the community map reads it but draws no LISTEN (Stuart 11-30).
+if node --no-warnings directory/scripts/test-app-only.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ "In use by another app" through the directory (2026-10-18): the listing carries it, a held radio is never FREE,
 #     and a radio whose process did not answer (503) does not borrow the door's 0 listeners and read FREE either.
 if node --no-warnings directory/scripts/test-in-use.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
