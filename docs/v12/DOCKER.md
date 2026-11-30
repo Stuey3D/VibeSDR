@@ -151,7 +151,9 @@ stable source, and the beta source when `VIBESERVER_SUITE=beta` (the default —
 
 ## Tested (this Mac, colima, 2026-11-30)
 
-`vibeserver/docker/test-docker.sh arm64` and `… amd64` (amd64 under emulation): no radio — the IQ comes from
+`vibeserver/docker/test-docker.sh arm64` — **37/37** (with step 10) — and `… amd64` under emulation — **31/31**
+(steps 1–9, run on the images from commit 3bea60741, before the radios-oneshot lock, procps and the diagnostics step
+were added; not re-run since). No radio — the IQ comes from
 `vibeserver/fake-rtl-tcp.mjs` in a node container on the same host network (`--tcp`). It checks:
 
 1. an image pinned to the older beta (12.0.0~beta100-1, from the apt pool) starts and serves the page;
@@ -161,18 +163,22 @@ stable source, and the beta source when `VIBESERVER_SUITE=beta` (the default —
    followed through `/vibeserver/admin/maintenance-log`): apt upgrades to 12.0.0~beta100-2, postinst prints
    *"upgraded to 12.0.0~beta100-2 and restarted. Your settings are unchanged."*, a new server process runs the new
    version, `config.json` is byte-identical, the request file and the downloaded .deb are gone;
-5. the admin page's Restart gives a new process;
+5. the admin page's Restart gives a new process; *Download diagnostics* makes `diagnostics.txt` (0640
+   root:vibeserver) carrying the server's log through the `journalctl` shim;
 6. beta-off through the API → the container is re-created from the beta image → the tick is still off and the
    settings are still there → beta-on puts it back; root's copy is 0700 root;
 7. a second radio in the config that is not plugged in: `vibeserver-radios` starts `vibeserver@<serial>`, it exits 3
    and is not restarted, `list-units --all` names it; taken out of the config, it is forgotten;
 8. the old image with the start-up update on installs 12.0.0~beta100-2 **before** the server starts;
-9. `docker stop` stops every unit and exits 0.
+9. `docker stop` stops every unit and exits 0;
+10. with `VSD_LOCAL_DEB=` a package built from this branch (arm64 `12.0.0~beta100-99docker`, built with
+    `build-deb.sh` in the bookworm build image): installed in the container, postinst restarts it, the maintenance
+    list has no reboot/shutdown, `/vibeserver/hardware` says `"container":true`, the setup page carries "Set by the host".
 
 **Not tested here:** any real radio (no USB in colima's VM, and Stuart's radios are not ours to take) — so the USB
 group logic, the RSP service start, the replug watch and an RX888's re-enumeration are untested on hardware; mDNS
-alongside a host avahi-daemon; the server-side container change (`vibe_container.h`), which needs a package built from
-this branch — it was compiled (see the commit), not run in a container.
+alongside a host avahi-daemon; the Processor card drawn in a real browser (the page and the
+`container` flag were checked over HTTP, not rendered).
 
 ## Open (for Stuart)
 
