@@ -147,7 +147,7 @@ re-created container keeps the owner's choice. The daemon cannot write there, so
 **Image** (`vibeserver/docker/Dockerfile`): `debian:bookworm-slim` (glibc 2.36; the packages need ≥ 2.35) + tini,
 the key checked by fingerprint `2B54962707D8119929E1FB2BFC384096D89F0AE7` exactly as `scripts/install.sh` does, the
 stable source, and the beta source when `VIBESERVER_SUITE=beta` (the default — V12 is published to beta only).
-`VIBESERVER_VERSION=<v>` pins one version (from the pool if the index no longer lists it) — the test uses it. ~300 MB.
+`VIBESERVER_VERSION=<v>` pins one version (from the pool if the index no longer lists it) — the test uses it. ~400 MB (arm64).
 
 ## Tested (this Mac, colima, 2026-11-30)
 
