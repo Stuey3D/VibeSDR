@@ -193,6 +193,22 @@ int main() {
         b.resetForTest();
     }
 
+    // ── ★★ V12 11-30 copies per frequency, the run-on evidence ──
+    {
+        CallBook& b = CallBook::shared();
+        b.resetForTest();
+        ok(b.noteCopy(0, 7025000, "F6FLH", kT0) == 1, "copies per frequency: the first copy is 1");
+        ok(b.noteCopy(0, 7025060, "F6FLH", kT0 + 40000) == 2, "…a copy 40 s later, 60 Hz away (a NEW signal after a pause), is the 2nd");
+        ok(b.noteCopy(0, 7025500, "F6FLH", kT0 + 50000) == 1, "…500 Hz away is another place (1)");
+        ok(b.noteCopy(0, 7025000, "F6FLH", kT0 + 20 * 60000) == 1, "…20 minutes later the count has started again");
+        ok(b.heardAt(0, 7025100, "F6FLH", kT0 + 20 * 60000), "heardAt within ±150 Hz");
+        b.noteSpotted(0, 7017500, "SD6M", 3, kT0);
+        ok(b.spottedAt(0, 7017540, "SD6M", kT0 + 60000) && !b.spottedAt(0, 7017540, "SD6MMWC", kT0 + 60000),
+           "spottedAt: SD6M spotted there is evidence for trimming SD6MMWC; SD6MMWC itself is not");
+        ok(!b.spottedAt(0, 7019000, "SD6M", kT0 + 60000), "…and 1.5 kHz away it is not");
+        b.resetForTest();
+    }
+
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;
 }

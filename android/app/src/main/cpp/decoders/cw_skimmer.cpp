@@ -1222,6 +1222,32 @@ struct Skimmer::Impl {
         std::string call, how;
         const auto& words = s.lane[s.best].words;
         if (!identify(words, call, how)) return;
+        /* ★★ V12 11-30 where this signal is, worked out FIRST (the per-frequency copies and the run-on trim need it; the
+         *  bust rule below used it already) */
+        const bool fresh = CallBookRules::fresh();
+        double hz = 0; uint64_t scope = bookScope;
+        const double off = preciseOffset(s);
+        if (cfg.callBook) {
+            const double r = owner->rfOf ? owner->rfOf(s.id, off) : 0.0;
+            if (std::isfinite(r) && r > 0) { hz = r; scope = 0; } else hz = off;
+        }
+        CallBook& book = CallBook::shared();
+        const int64_t t0 = now();
+        /* ★★ V12 11-30 RUN-ON CALLS ("SD6MMWC" for SD6M, "SN2WSN" for SN2W — the M9PSY comparison): a call made of a call
+         *  already SPOTTED here (it passed every rule at this frequency) or KNOWN, plus more letters, is that call — the word
+         *  gap after it was misjudged. Never on a mere earlier copy: a one-off partial read ("G4A") would then cut the real
+         *  call down to it (test-cw caught exactly that). Never when the long call is itself known. Longest prefix wins. */
+        if (fresh && cfg.callBook && call.find('/') == std::string::npos && suffixLetters(call) >= 2 && !book.known(call, t0)) {
+            for (size_t k = call.size() - 1; k >= 3; --k) {
+                const std::string pre = call.substr(0, k);
+                if (!isCallsign(pre)) continue;
+                if (book.spottedAt(scope, hz, pre, t0) || book.known(pre, t0)) {
+                    call = pre; CwStats::shared().runOn(); break;
+                }
+            }
+        }
+        CwStats::shared().identified(call, hz, t0);
+        CwStats::shared().maybeLog(t0);
         // ★★ A STRAY LETTER ON THE END (V12, 2026-10-29: "DB70DLRS" on 80 m — a special call and the next word's first
         //    letter run together). A four-letter suffix is rare; when the call without its last letter is a call this
         //    signal has also sent, that is the call. Otherwise a four-letter suffix needs one more hearing to be spotted.
@@ -1233,27 +1259,22 @@ struct Skimmer::Impl {
             if (isCallsign(shorter) && seen) call = shorter;
             else need = cfg.spotRepeats + 1;
         }
-        const int64_t t = now();
-        CallBook& book = CallBook::shared();
+        const int64_t t = t0;
         /* ★★★ b100 COPIES BY HOW LIKELY THE CALL IS (Stuart 11-29: "we dont want to fake it with duff readings on cw" …
          *  "do what the other skimmers do"). CW Skimmer's rule, from our own data (cw_callbook.h): 2 copies of a call this
          *  server KNOWS (heard in FT8/FT4/WSPR/JS8…, or spotted cleanly on CW before), 3 when its three-character pattern
          *  is common, 4 otherwise. The Pi's CQ WW weekend had 2,466 CW calls the RX888 beside it never heard — most were a
          *  misreading copied twice. The stray-letter rule above still applies on top. */
         if (cfg.callBook) need = std::max(need, book.copiesNeeded(call, t, cfg.spotRepeats));
-        const int n = ++s.callCount[call];
+        int n = ++s.callCount[call];
+        // ★★ V12 11-30 copies at this FREQUENCY count too (a signal dropped between CQs loses its own count)
+        if (fresh && cfg.callBook) n = std::max(n, book.noteCopy(scope, hz, call, t));
         if (s.callCount.size() > 16) {   // ★ bounded; never the call just counted (a reference into the map would dangle)
             auto victim = s.callCount.begin();
             if (victim->first == call) ++victim;
             s.callCount.erase(victim);
         }
         if (n < need || !s.confirmed) return;
-        double hz = 0; uint64_t scope = bookScope;
-        const double off = preciseOffset(s);
-        if (cfg.callBook) {
-            const double r = owner->rfOf ? owner->rfOf(s.id, off) : 0.0;
-            if (std::isfinite(r) && r > 0) { hz = r; scope = 0; } else hz = off;
-        }
         auto it = s.callSpotted.find(call);
         if (it != s.callSpotted.end()) {
             // ★ a copy of a call already spotted on this signal: it stays the reference its busts are judged against, with
@@ -1265,9 +1286,10 @@ struct Skimmer::Impl {
          *  last 15 minutes that has MORE copies (or is known and this is not) — SP1DS beside SP1DSP, UR5U beside UR5UE — is
          *  a misreading of it, not a station. Held, not forgotten: its copies keep counting, so if it is the real one (the
          *  bust got in first) it is spotted the moment it has more copies than the bust. */
-        if (cfg.callBook && book.busted(scope, hz, call, n, t)) { ++bustsHeld; return; }
+        if (cfg.callBook && book.busted(scope, hz, call, n, t)) { ++bustsHeld; CwStats::shared().bust(call, hz, t); return; }
         s.callSpotted[call] = hopN;
         s.call = call;
+        CwStats::shared().spotted(call, hz, t);
         if (cfg.callBook) { book.noteSpotted(scope, hz, call, n, t); if (n >= CallBook::kCleanCopies) book.noteKnown(call, t); }
         if (owner->onSpot) {
             Spot sp; sp.call = call; sp.offsetHz = off; sp.wpm = wpmOf(s); sp.snrDb = snrOf(s);

@@ -48,6 +48,7 @@
 #include <deque>
 #include <mutex>
 #include <string>
+#include <cstdlib>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -103,6 +104,58 @@ inline int builtinPatternCount(const std::string& p) {
     }
     return 0;
 }
+
+struct CallBookRules {
+    /** ★ VIBE_CW_RULES=old → b100's rules exactly (copies per signal, no run-on trim); anything else → 11-30's. */
+    static bool fresh() { static const bool on = [] { const char* e = std::getenv("VIBE_CW_RULES"); return !(e && std::string(e) == "old"); }(); return on; }
+    static const char* name() { return fresh() ? "11-30 (copies per frequency, run-on trim)" : "b100 (copies per signal)"; }
+};
+
+/** ★★ V12 2026-11-30 WHAT THE CW RULES HOLD BACK — one line a minute in the server log, for the whole process (every CW
+ *  engine): of the calls IDENTIFIED 5–15 minutes ago (matured: time enough to be spotted), how many WERE spotted, how many
+ *  were held for too few copies and how many as a bust; how many run-on calls were trimmed. Keyed call @ MHz. Bounded
+ *  (kMax entries, 15 minutes). Measures the M9PSY gap: "834 stations to our 210". */
+class CwStats {
+public:
+    static constexpr size_t kMax = 20000;
+    static CwStats& shared() { static CwStats* s = new CwStats(); return *s; }
+    void identified(const std::string& call, double hz, int64_t ms) { touch(call, hz, ms); }
+    void spotted(const std::string& call, double hz, int64_t ms) { std::lock_guard<std::mutex> l(m_); key_(call, hz, ms).spotted = true; }
+    void bust(const std::string& call, double hz, int64_t ms) { std::lock_guard<std::mutex> l(m_); key_(call, hz, ms).bust = true; }
+    void runOn() { std::lock_guard<std::mutex> l(m_); ++runOn_; }
+    /** Logs at most once a minute (whichever engine calls first). */
+    void maybeLog(int64_t ms) {
+        std::lock_guard<std::mutex> l(m_);
+        if (ms - lastLog_ < 60000) return;
+        lastLog_ = ms;
+        int matured = 0, spotted = 0, bust = 0;
+        for (auto it = e_.begin(); it != e_.end();) {
+            const int64_t age = ms - it->second.first;
+            if (age > 15 * 60000) { it = e_.erase(it); continue; }
+            if (age >= 5 * 60000) { ++matured; if (it->second.spotted) ++spotted; else if (it->second.bust) ++bust; }
+            ++it;
+        }
+        std::fprintf(stderr, "[cw] rules %s — calls identified 5-15 min ago: %d, spotted %d (%.0f %%), held for too few copies %d, held as a bust %d; run-on calls trimmed (last minute) %d\n",
+                     CallBookRules::name(), matured, spotted, matured ? 100.0 * spotted / matured : 0.0, matured - spotted - bust, bust, runOn_);
+        runOn_ = 0;
+    }
+private:
+    struct E { int64_t first = 0; bool spotted = false, bust = false; };
+    void touch(const std::string& call, double hz, int64_t ms) { std::lock_guard<std::mutex> l(m_); key_(call, hz, ms); }
+    E& key_(const std::string& call, double hz, int64_t ms) {
+        const std::string k = call + "@" + std::to_string((long long)(hz / 1e6));
+        auto it = e_.find(k);
+        if (it == e_.end()) {
+            if (e_.size() >= kMax) e_.erase(e_.begin());
+            it = e_.emplace(k, E{ ms, false, false }).first;
+        }
+        return it->second;
+    }
+    std::mutex m_;
+    std::unordered_map<std::string, E> e_;
+    int64_t lastLog_ = 0;
+    int runOn_ = 0;
+};
 
 class CallBook {
 public:
@@ -169,6 +222,41 @@ public:
         recent_.push_back(Recent{ scope, hz, call, copies, ms });
     }
 
+    /* ★★ V12 2026-11-30 COPIES PER FREQUENCY, NOT PER SIGNAL (the M9PSY comparison: 834 CW stations to our 210 in the same
+     *  3¼ h, ours never below ~11 dB). A signal is dropped after 20 s without keying, and its copies with it — so a station
+     *  that sends "CQ CQ DE F6FLH F6FLH K" (2 copies) and listens for 30 s never reached the 3–4 copies b100 asks of an
+     *  unknown call. Counted here per scope + call within ±kBustHz over kBustMs, as the RBN's skimmers accumulate them at a
+     *  QRG. Only IDENTIFIED copies (CQ / DE / TEST / TU context) ever reach it, so a caller's call sent by the runner never
+     *  counts on the runner's frequency. Bounded: kMaxCopies entries. Off with VIBE_CW_RULES=old. */
+    static constexpr size_t kMaxCopies = 4096;
+    /** One more identified copy of `call` at `hz`: the copies there now (this one included). */
+    int noteCopy(uint64_t scope, double hz, const std::string& call, int64_t ms) {
+        std::lock_guard<std::mutex> l(m_);
+        for (Copy& c : copies_)
+            if (c.scope == scope && c.call == call && std::fabs(c.hz - hz) <= kBustHz && ms - c.ms <= kBustMs) {
+                c.hz = hz; c.ms = std::max(c.ms, ms); return ++c.n;
+            }
+        while (!copies_.empty() && (copies_.size() >= kMaxCopies || copies_.front().ms < ms - kBustMs)) copies_.pop_front();
+        copies_.push_back(Copy{ scope, hz, call, 1, ms });
+        return 1;
+    }
+    /** Has `call` been identified at `hz` lately (the run-on rule: "SD6MMWC" where SD6M was heard)? */
+    bool heardAt(uint64_t scope, double hz, const std::string& call, int64_t ms) const {
+        std::lock_guard<std::mutex> l(m_);
+        for (const Copy& c : copies_)
+            if (c.scope == scope && c.call == call && std::fabs(c.hz - hz) <= kBustHz && ms - c.ms <= kBustMs) return true;
+        return false;
+    }
+    /** ★ Was `call` SPOTTED at `hz` lately (it passed every rule there) — the run-on trim's evidence, never a mere copy. */
+    bool spottedAt(uint64_t scope, double hz, const std::string& call, int64_t ms) const {
+        std::lock_guard<std::mutex> l(m_);
+        for (const Recent& e : recent_)
+            if (e.scope == scope && e.call == call && std::fabs(e.hz - hz) <= kBustHz && std::llabs(ms - e.ms) <= kBustMs) return true;
+        return false;
+    }
+    /** ★ Which rules: the per-frequency copies and the run-on trim on, unless VIBE_CW_RULES=old (the A/B). */
+    static bool newRules() { return CallBookRules::fresh(); }
+
     /** ★ Where the known set lives (the server's data dir). Loads it now (merged with anything already known). "" = RAM only. */
     void setFile(const std::string& path) {
         { std::lock_guard<std::mutex> l(m_); file_ = path; }
@@ -223,7 +311,7 @@ public:
     /** ★ Tests only: forget everything (the file name too). */
     void resetForTest() {
         std::lock_guard<std::mutex> l(m_);
-        known_.clear(); pat_.clear(); recent_.clear(); file_.clear(); dirty_ = false; saving_ = false; savedAt_ = 0;
+        known_.clear(); pat_.clear(); recent_.clear(); copies_.clear(); file_.clear(); dirty_ = false; saving_ = false; savedAt_ = 0;
     }
 
     /** ★ A call as 8 bytes: base 38, digits 1–10, letters 11–36, '/' 37 (no character is 0, so no two calls collide), up
@@ -321,6 +409,8 @@ private:
     std::unordered_map<uint64_t, uint32_t> known_;   ///< packed call → UTC seconds last heard
     std::unordered_map<std::string, int> pat_;       ///< pattern → known calls with it
     std::deque<Recent> recent_;
+    struct Copy { uint64_t scope; double hz; std::string call; int n; int64_t ms; };
+    std::deque<Copy> copies_;   // ★★ V12 11-30 noteCopy
     std::string file_;
     bool dirty_ = false, saving_ = false;
     int64_t savedAt_ = 0;
