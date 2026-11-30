@@ -90,7 +90,12 @@ Thread priorities unchanged: `vibe-listener` and `vibe-demod` take the audio run
   batched — **bit-identical, all five**.
 - `vibeserver/test-bench-wide.cpp`: the shared-thread bound (174 listeners at one wake a block, the cores bind once
   batched; JSON carries it).
-- Server suites run: see the commit / report.
+- Server suites run (2026-11-30, the branch's own build, all green): test-server-audio-first 7, test-server-listener-id
+  24, test-server-vfo-ab 115, test-server-vfo-dc 56, test-server-vfo-background 16, test-server-vfo-rec 35,
+  test-server-iqout-wide 12, test-server-bg-locked 8, test-fm-defaults 31, test-session-audio-presence 11,
+  test-server-bench-wide 18, test-server-aprs-shared 27 (+27 at 960 kS/s), test-server-shared-decoders 47. C++:
+  test-listener-batch PASS, test-listener-queue 18, test-bench-wide 74, test-bench-hw 68, test-aprs-onair 27,
+  test-wfm-stereo 11.
 
 ## Measurements
 
@@ -98,4 +103,62 @@ Thread priorities unchanged: `vibe-listener` and `vibe-demod` take the audio run
 FFT → listeners on USB 2.7 kHz), real time, 4 s each. `rx-front` = the shared `vibe-dsp` stand-in; `per-lis` = one
 listener's own thread; `process` = everything. "Before" = origin/rx888-play's binary; "after" = this branch.
 
-See the tables in the branch's report (filled from the runs listed there).
+### M5 Pro (Mac, 15 threads), `VIBE_DSP_THREADS=1` (every multi-core server's split) — 2026-11-30
+
+| listeners | front end before | front end after | one listener's thread before → after | process before | process after |
+|---:|---:|---:|---:|---:|---:|
+| 0  | 12.5 % | 11.6 % | — | 29.2 % | 27.4 % |
+| 1  | 12.6 % | 11.7 % | 0.95 → 0.20 % | 28.8 % | 27.1 % |
+| 10 | 15.5 % | 12.8 % | 1.75 → 0.25 % | 59.7 % | 34.2 % |
+| 30 | 27.6 % | 15.1 % | 2.42 → 0.28 % | 166.2 % | 49.6 % |
+| 50 | **43.0 %** | **13.8 %** | 2.55 → 0.30 % | **275.0 %** | **59.6 %** |
+
+Hand-off time on the front end after: 0.03 / 0.18 / 0.82 / 1.55 % at 1 / 10 / 30 / 50 listeners (≈ 0.03 % a listener).
+Without the demod split (`VIBE_DSP_THREADS` unset) the same story: front end 30.0 → 13.7 % and process 115.6 → 44.7 %
+at 50. (The Mac is shared with other agents; ±2 % between runs is noise. The hottest thread at ≥ 10 listeners after the
+change is the RX888 converter, `rx-conv`, not anything a listener adds.)
+
+### Lenovo i5-11300H (x86, 4C/8T, Ubuntu 24.04), `VIBE_DSP_THREADS=1`, 0 listeners on its server at the time
+
+| listeners | front end before | front end after | one listener before → after | process before | process after |
+|---:|---:|---:|---:|---:|---:|
+| 0  | 22.8 % | 21.3 % | — | 44.2 % | 39.4 % |
+| 1  | 24.9 % | 25.0 % | 1.31 → 0.33 % | 49.8 % | 43.5 % |
+| 10 | 28.3 % | 25.6 % | 1.22 → 0.35 % | 72.5 % | 50.7 % |
+| 30 | 45.4 % | 25.7 % | 1.16 → 0.28 % | 134.2 % | 60.7 % |
+| 50 | **54.0 %** | **32.2 %** | 1.16 → 0.28 % | **189.6 %** | **78.0 %** |
+
+(The 50-listener front end after the change is ~6 points above the 30-listener one with only 0.9 % of hand-off in it — the
+box was serving its own radio at load 2.8 while measured; the 0–30 rows show no growth.)
+
+### The benchmark's own listener figure (the wide profiles at 32.4 MS/s, M5 Pro, 15 threads)
+
+`VIBE_DSP_THREADS=1 VIBE_BENCH_RADIOS=usrp:3:locked VIBE_BENCH_WIDE_RATE=32400000 vibeserver-bench 3 - - -`, with
+`VIBE_LISTENER_BATCH=0` for the old hand-off (same model, so `hotN` shows what the old model missed):
+
+| profile | one wake a block: n (cpuN / hotN) | batched: n (cpuN / hotN) | per listener, total | shared thread per listener |
+|---|---|---|---|---|
+| SSB/AM/NFM (narrow, NFM heaviest) | **249** (249 / **249** — the shared thread binds) | **938** (938 / 3306) | 3.18 → 1.03 % | 0.237 → 0.018 % |
+| WFM | 185 (185 / 238) | 334 (334 / 2670) | 5.22 → 2.89 % | 0.247 → 0.022 % |
+| WFM + Advanced RDS | 118 (118 / 238) | 172 (172 / 2670) | 8.15 → 5.57 % | 0.247 → 0.022 % |
+
+Fixed hottest (the front end without listeners) 11–13 % here. Before this branch the model had no `hotN` at all, so the
+one-wake-a-block narrow figure it would have printed (~300) was past what the shared thread could actually carry (249).
+On a Pi the same rule decides: the figure is the smaller of the cores and the shared thread, and with the batch the
+shared thread is no longer the one that binds.
+
+### Pi 4 / Pi 5 — ESTIMATED, not measured
+
+The wake costs about the same on both machines measured: (43.0 − 12.5) / 50 / 1318 ≈ 4.6 µs per listener per block on
+the M5, (54.0 − 22.8) / 50 / 1318 ≈ 4.7 µs on the i5. Taking ~3× that on a Pi 4 (Cortex-A72) and ~2× on a Pi 5 (A76):
+
+| capture | blocks/s | Pi 4 shared thread per listener, before → after | 50 listeners, before → after |
+|---|---:|---|---|
+| RTL 2.4 MS/s | 98 | 0.14 → 0.07 % | +7 → +3.5 % |
+| RSP 8 MS/s | 326 | 0.46 → 0.06 % | +23 → +3 % |
+| 32.4 MS/s | 1318 | 1.8 → 0.06 % | +90 % (impossible) → +3 % |
+
+Pi 5 ≈ two-thirds of those. Each listener's OWN threads were paying ~2–3× the shared thread's wake cost again (woken per
+block, plus the demod ping-pong); that is gone too, which is total CPU the Pi's other three cores get back. The fixed
+part (the forward FFT, which no listener count changes) is what decides a Pi's top rate — the wide benchmark measures it
+on the box.
