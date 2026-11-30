@@ -97,6 +97,10 @@ export interface MapChromeMore extends MapChrome {
   cardBody(id: CardId, avail?: boolean): HTMLElement;
   /** ★ The view's root (cards, rows) — for a host that fills a row after drawing it (a NAVTEX message's text). */
   readonly root: HTMLElement;
+  /** ★★★ b101 the list's own toggles beside the sort (EXPAND, EXPLAIN on the amateur map's MESSAGES); [] = none. */
+  listKeys(keys: Array<{ id: string; label: string; on: boolean; title?: string }>, onKey: (id: string) => void): void;
+  /** ★★★ b101 the list's filter line ("Messages with DL7ARV · × ALL") — '' = none (TrackView.setFilter). */
+  filter(words: string, onClear: () => void): void;
 }
 
 export function mountMapChrome(o: MapChromeHostOpts): MapChromeMore {
@@ -106,6 +110,8 @@ export function mountMapChrome(o: MapChromeHostOpts): MapChromeMore {
   return {
     get root() { return v.root; },
     cardBody: (id, avail = true) => v.cardBody(id, avail),
+    listKeys: (k, f) => v.setListKeys(k, f),
+    filter: (w, f) => v.setFilter(w, f),
     controls: () => v.controlsSlot(),
     ranges: (r, cur, f, label) => { if (f) rangeCb = f; v.setRanges(r, cur, label); },
     legend: (h) => v.setLegend(h),
