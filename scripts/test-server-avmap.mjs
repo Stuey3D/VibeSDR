@@ -138,7 +138,10 @@ try {
   ok(keys.length === new Set(keys).size, `no aircraft twice (${keys.length} rows, ${new Set(keys).size} keys)`);
   ok(!/TEST MESSAGE BODY|EGLLXYA|#M1BPOS/.test(tA?.text || ''), '★ never a message body in the table');
   const f = path.join(RUN, 'aircraft-live.dat');
-  ok(fs.existsSync(f) && fs.statSync(f).size === 264256, `the file in the runtime dir: ${fs.existsSync(f) ? fs.statSync(f).size : 'missing'} bytes`);
+  // ★★★ beta98-2 (0f0712266, Stuart 11-29 "no fixed count caps"): the rows are this box's RAM share, 1 024 … 16 384 — the file is
+  //     header 64 B + HFDL stations 128 × 16 B + rows × 256 B (264 256 B at the 1 024 floor, 4 196 416 B at 16 384 on a 2 GB+ box)
+  const fsz = fs.existsSync(f) ? fs.statSync(f).size : -1, frows = (fsz - 64 - 128 * 16) / 256;
+  ok(Number.isInteger(frows) && frows >= 1024 && frows <= 16384, `the file in the runtime dir: ${fsz < 0 ? 'missing' : fsz + ' bytes = ' + frows + ' rows'} (1 024 … 16 384 by this box's RAM)`);
   ok(/aircraft table: .*aircraft-live\.dat/.test(A.L()) && /aircraft table: .*aircraft-live\.dat/.test(B.L()), 'both processes say where the table is');
   // ★ the rows outlive the modes (the hour the table keeps): leave both modes
   a.send({ type: 'adsb', on: 0 }); b.send({ type: 'avdata', on: 0 });
