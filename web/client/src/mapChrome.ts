@@ -757,9 +757,12 @@ body.trkMapUp > :not(.trkView) *,body.trkMapUp > :not(.trkView){animation-play-s
 .mDock .tst svg{display:block;width:13px;height:13px}
 .mDock .tst .tsT{font:700 9.5px/1 ui-monospace,Menlo,monospace;letter-spacing:.02em;color:#e8eef5;white-space:nowrap}
 .mDock .tst .tsS{width:12px;height:9px;color:#e8eef5}
-.trkView[data-short] .mChipsL .mDock[data-dock="map"] .hCard,.trkView[data-short] .mChipsR .mDock[data-dock="map"] .hCard{width:auto;min-width:var(--trk-tab-w,44px)!important}
-.trkView[data-short] .mDock[data-dock="map"] .mchip .ic{flex-direction:row!important;align-items:center;gap:4px}
-.trkView[data-short] .mDock .tst{margin:0 0 0 2px;padding:0 0 0 5px;border-top:0;border-left:1px solid rgba(120,200,120,.28)}
+/* ★ b100 fix: NOT in a short landscape. There the top row holds every tab at ONE width (--trk-tab-w, the widest chip's
+ *  content), and the indicator beside the MAP glyph made that 88 px instead of beta99's 36 — the family row ran into CHAT /
+ *  HEALTH on a 740–956 px landscape phone (test-web-map-landscape: 19 failures here, 257/0 on beta99; famCompact could not
+ *  help, the indicator outlived it). The MAP tab is glyph over zoom state as in beta99; the MAP card's TIME row says the
+ *  window. Portrait, tablet and desktop keep the indicator under the glyph. */
+.trkView[data-short] .mDock[data-dock="map"] .tst{display:none!important}
 .trkCard2 .fitSect .btn.fit[data-zoom="paused"]{background:#3a2e0e;color:#ffd34d;border-color:#ffd34d}
 .trkCard2 .fitSect .btn.fit[data-zoom="paused"]::after{content:" ‖"}
 .trkCard2 .fitSect .btn.fit[data-zoom="off"]{background:#2a1d1d;color:#ff8a6b;border-color:#8a3434}
