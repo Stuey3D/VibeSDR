@@ -856,6 +856,30 @@ else()
   message(STATUS "UHD: not built for this architecture — USRP support is amd64 / arm64 / Mac only")
 endif()
 
+# ── RX888 MkII (EXPERIMENTAL, V12 2026-11-30 — docs/v12/RX888.md) ─────────────────────────────────────────────────
+# ★★★ LINUX amd64 / arm64 ONLY (Stuart: the UberSDR box and its Docker image first). Our own driver on libusb, which
+#     every Linux build already links — no new dependency. The firmware is NOT in the package: it is fetched at first
+#     use, sha256-pinned (vibe_rx888_caps.h). Everywhere else rx888_source.h compiles to its inline stub.
+#  ★ -DVIBE_RX888_FORCE=ON builds it on the Mac too — a compile check only, never shipped.
+option(VIBE_RX888_FORCE "Build the RX888 driver off Linux (compile check)" OFF)
+set(VIBE_RX888_BUILT FALSE)
+if((CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8
+    AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|aarch64|arm64)$") OR VIBE_RX888_FORCE)
+  find_path(LIBUSB_INC_RX888 libusb.h PATH_SUFFIXES libusb-1.0
+            HINTS "${VIBE_DEPS_PREFIX}/include" "${VIBE_LINUX_DEPS}/include" /opt/homebrew/include /usr/local/include /usr/include)
+  if(LIBUSB_INC_RX888)
+    set(VIBE_RX888_BUILT TRUE)
+    target_sources(vibeserver_core PRIVATE "${CPP_DIR}/rx888_source.cpp")
+    set_source_files_properties("${CPP_DIR}/rx888_source.cpp" PROPERTIES INCLUDE_DIRECTORIES "${LIBUSB_INC_RX888}")
+    target_compile_definitions(vibeserver_core PUBLIC VIBE_HAVE_RX888)   # ★ PUBLIC: the shim must see the real class
+    message(STATUS "RX888 MkII (EXPERIMENTAL): built (libusb ${LIBUSB_INC_RX888})")
+  else()
+    message(STATUS "RX888: libusb.h not found — building without RX888 support")
+  endif()
+else()
+  message(STATUS "RX888: Linux amd64 / arm64 only — not built here")
+endif()
+
 find_library(AIRSPYHF_LIB NAMES airspyhf libairspyhf.a HINTS /opt/homebrew/lib /usr/local/lib /usr/lib)
 find_path(AIRSPYHF_INC libairspyhf/airspyhf.h HINTS /opt/homebrew/include /usr/local/include /usr/include)
 if(AIRSPYHF_VENDORED)
@@ -1097,6 +1121,19 @@ target_link_libraries(test-sattrack-restart PRIVATE vibeserver_core)
 if(VIBE_USRP_BUILT)
   add_executable(test-usrp-caps "${CMAKE_CURRENT_SOURCE_DIR}/test-usrp-caps.cpp")
   target_link_libraries(test-usrp-caps PRIVATE vibeserver_core)
+endif()
+# ★ V12 RX888: the driver's logic without a radio (header-only — FX3 loader, SIMD front end, Si5351, gain loop), the
+#   synthetic front-end benchmark, and — where the driver is built — rx888-probe, the first radio session's tool.
+add_executable(test-rx888 "${CMAKE_CURRENT_SOURCE_DIR}/test-rx888.cpp")
+target_include_directories(test-rx888 PRIVATE "${CPP_DIR}")
+add_test(NAME rx888 COMMAND test-rx888)
+add_executable(bench-rx888 "${CMAKE_CURRENT_SOURCE_DIR}/bench-rx888.cpp")
+target_include_directories(bench-rx888 PRIVATE "${CPP_DIR}")
+target_compile_options(bench-rx888 PRIVATE -O3)
+target_link_libraries(bench-rx888 PRIVATE vibeserver_core)
+if(VIBE_RX888_BUILT)
+  add_executable(rx888-probe "${CMAKE_CURRENT_SOURCE_DIR}/rx888-probe.cpp")
+  target_link_libraries(rx888-probe PRIVATE vibeserver_core)
 endif()
 
 # ★ Header-only and dependency-free on purpose: the rule it guards (never emit a byte a browser
@@ -1577,6 +1614,10 @@ install(FILES linux/vibeserver@.service linux/vibeserver-radios.service linux/vi
   # ★ Run as root from the unit's ExecStartPre — the daemon is unprivileged and cannot write
   #   sysfs. See linux/vibeserver-governor for why a wrong governor costs 25% of the machine.
   install(PROGRAMS linux/vibeserver-governor linux/vibeserver-radios DESTINATION lib/vibeserver)
+  # ★ V12 RX888: the radio check (rx888-probe --list / --fetch-firmware / --hand-back …) beside the other helpers.
+  if(VIBE_RX888_BUILT)
+    install(TARGETS rx888-probe RUNTIME DESTINATION lib/vibeserver)
+  endif()
   # ★★ THE POCKET IMAGE'S WI-FI (2026-10-10). Shipped to every install so a pocket box is fixed by
   #    apt like anything else, but NOT enabled by postinst, and its unit will not start without the
   #    image's marker (/etc/vibeserver-pocket/enabled). Needs python3, which Raspberry Pi OS Lite has;

@@ -259,29 +259,34 @@ inline void splitConvert(Simd s, const int16_t* in, int nPairs, float* e, float*
 }
 
 // ── stage 2: the half-band FIR on the even stream, interleaved with the delayed odd stream ──────────────────────
-/** Scalar reference: out[2m] = Σ_k g[k]·eb[m+k] (k ascending), out[2m+1] = ob[m]. */
+/** Scalar reference: out[2m] = Σ_k g[k]·(eb[m+k] + eb[m+L−1−k]) for k = 0 … L/2−1 ascending (the taps are symmetric,
+ *  so each multiply serves two samples — half the multiplies), out[2m+1] = ob[m]. L is even (a 4k+3 half-band has
+ *  2k+2 non-centre taps). */
 VIBE_RX_NOCONTRACT_FN
 inline void firScalar(const float* g, int L, const float* eb, const float* ob, int n, float* out) {
     VIBE_RX_NOCONTRACT
+    const int H = L / 2;
     for (int m = 0; m < n; ++m) {
         float acc = 0.0f;
-        for (int k = 0; k < L; ++k) { const float t = g[k] * eb[m + k]; acc = acc + t; }
+        for (int k = 0; k < H; ++k) { const float s = eb[m + k] + eb[m + L - 1 - k]; const float t = g[k] * s; acc = acc + t; }
         out[2 * m] = acc; out[2 * m + 1] = ob[m];
     }
 }
 
 #if defined(VIBE_RX_SSE2)
 inline void firSse2(const float* g, int L, const float* eb, const float* ob, int n, float* out) {
+    const int H = L / 2;
     int m = 0;
     for (; m + 16 <= n; m += 16) {   // four independent chains — each one still sums k in order
         __m128 a0 = _mm_setzero_ps(), a1 = _mm_setzero_ps(), a2 = _mm_setzero_ps(), a3 = _mm_setzero_ps();
         const float* p = eb + m;
-        for (int k = 0; k < L; ++k) {
+        for (int k = 0; k < H; ++k) {
             const __m128 c = _mm_set1_ps(g[k]);
-            a0 = _mm_add_ps(a0, _mm_mul_ps(c, _mm_loadu_ps(p + k)));
-            a1 = _mm_add_ps(a1, _mm_mul_ps(c, _mm_loadu_ps(p + k + 4)));
-            a2 = _mm_add_ps(a2, _mm_mul_ps(c, _mm_loadu_ps(p + k + 8)));
-            a3 = _mm_add_ps(a3, _mm_mul_ps(c, _mm_loadu_ps(p + k + 12)));
+            const float* q = p + L - 1 - k;
+            a0 = _mm_add_ps(a0, _mm_mul_ps(c, _mm_add_ps(_mm_loadu_ps(p + k), _mm_loadu_ps(q))));
+            a1 = _mm_add_ps(a1, _mm_mul_ps(c, _mm_add_ps(_mm_loadu_ps(p + k + 4), _mm_loadu_ps(q + 4))));
+            a2 = _mm_add_ps(a2, _mm_mul_ps(c, _mm_add_ps(_mm_loadu_ps(p + k + 8), _mm_loadu_ps(q + 8))));
+            a3 = _mm_add_ps(a3, _mm_mul_ps(c, _mm_add_ps(_mm_loadu_ps(p + k + 12), _mm_loadu_ps(q + 12))));
         }
         const __m128 acc[4] = { a0, a1, a2, a3 };
         for (int j = 0; j < 4; ++j) {
@@ -297,16 +302,18 @@ inline void firSse2(const float* g, int L, const float* eb, const float* ob, int
 #if defined(VIBE_RX_AVX2)
 __attribute__((target("avx2")))
 inline void firAvx2(const float* g, int L, const float* eb, const float* ob, int n, float* out) {
+    const int H = L / 2;
     int m = 0;
     for (; m + 32 <= n; m += 32) {
         __m256 a0 = _mm256_setzero_ps(), a1 = _mm256_setzero_ps(), a2 = _mm256_setzero_ps(), a3 = _mm256_setzero_ps();
         const float* p = eb + m;
-        for (int k = 0; k < L; ++k) {
+        for (int k = 0; k < H; ++k) {
             const __m256 c = _mm256_set1_ps(g[k]);
-            a0 = _mm256_add_ps(a0, _mm256_mul_ps(c, _mm256_loadu_ps(p + k)));
-            a1 = _mm256_add_ps(a1, _mm256_mul_ps(c, _mm256_loadu_ps(p + k + 8)));
-            a2 = _mm256_add_ps(a2, _mm256_mul_ps(c, _mm256_loadu_ps(p + k + 16)));
-            a3 = _mm256_add_ps(a3, _mm256_mul_ps(c, _mm256_loadu_ps(p + k + 24)));
+            const float* q = p + L - 1 - k;
+            a0 = _mm256_add_ps(a0, _mm256_mul_ps(c, _mm256_add_ps(_mm256_loadu_ps(p + k), _mm256_loadu_ps(q))));
+            a1 = _mm256_add_ps(a1, _mm256_mul_ps(c, _mm256_add_ps(_mm256_loadu_ps(p + k + 8), _mm256_loadu_ps(q + 8))));
+            a2 = _mm256_add_ps(a2, _mm256_mul_ps(c, _mm256_add_ps(_mm256_loadu_ps(p + k + 16), _mm256_loadu_ps(q + 16))));
+            a3 = _mm256_add_ps(a3, _mm256_mul_ps(c, _mm256_add_ps(_mm256_loadu_ps(p + k + 24), _mm256_loadu_ps(q + 24))));
         }
         const __m256 acc[4] = { a0, a1, a2, a3 };
         for (int j = 0; j < 4; ++j) {
@@ -324,17 +331,19 @@ inline void firAvx2(const float* g, int L, const float* eb, const float* ob, int
 VIBE_RX_NOCONTRACT_FN
 inline void firNeon(const float* g, int L, const float* eb, const float* ob, int n, float* out) {
     VIBE_RX_NOCONTRACT
+    const int H = L / 2;
     int m = 0;
     for (; m + 16 <= n; m += 16) {
         float32x4_t a0 = vdupq_n_f32(0), a1 = vdupq_n_f32(0), a2 = vdupq_n_f32(0), a3 = vdupq_n_f32(0);
         const float* p = eb + m;
-        for (int k = 0; k < L; ++k) {
+        for (int k = 0; k < H; ++k) {
             const float32x4_t c = vdupq_n_f32(g[k]);
-            // ★ vmul then vadd, never vmla/vfma — the same rounding as the scalar path
-            a0 = vaddq_f32(a0, vmulq_f32(c, vld1q_f32(p + k)));
-            a1 = vaddq_f32(a1, vmulq_f32(c, vld1q_f32(p + k + 4)));
-            a2 = vaddq_f32(a2, vmulq_f32(c, vld1q_f32(p + k + 8)));
-            a3 = vaddq_f32(a3, vmulq_f32(c, vld1q_f32(p + k + 12)));
+            const float* q = p + L - 1 - k;
+            // ★ vadd, vmul, vadd — never vmla/vfma: the same rounding as the scalar path
+            a0 = vaddq_f32(a0, vmulq_f32(c, vaddq_f32(vld1q_f32(p + k), vld1q_f32(q))));
+            a1 = vaddq_f32(a1, vmulq_f32(c, vaddq_f32(vld1q_f32(p + k + 4), vld1q_f32(q + 4))));
+            a2 = vaddq_f32(a2, vmulq_f32(c, vaddq_f32(vld1q_f32(p + k + 8), vld1q_f32(q + 8))));
+            a3 = vaddq_f32(a3, vmulq_f32(c, vaddq_f32(vld1q_f32(p + k + 12), vld1q_f32(q + 12))));
         }
         const float32x4_t acc[4] = { a0, a1, a2, a3 };
         for (int j = 0; j < 4; ++j) {
