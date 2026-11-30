@@ -58,7 +58,13 @@ eq('absent = off', liveLayerOn('dsc', ['adsb'], {}, liveOf('adsb')), false);
 eq('the composers\' toggles: aviation', avLayersFrom({ hfdlst: false }, ['adsb', 'hfdlst', 'airports'], liveOf('adsb')),
    { adsb: true, acars: true, vdl2: true, hfdl: true, adsc: true, stations: false, airports: true });
 eq('the composers\' toggles: shipping', shipLayersFrom({ weather: false }, ['ships', 'weather', 'navst'], liveOf('ais')),
-   { ships: true, dsc: true, stations: true, warnings: true, weather: false, areas: true });
+   { ships: true, dsc: true, coast: true, stations: true, warnings: true, weather: false, areas: true });
+// ★★ V12 11-30 DSC COAST STATIONS — HFDL STATIONS' twin: DSC makes both live; the layer is maritime; the id maps both ways
+eq('DSC live: its calls and the coast stations heard', liveOf('dsc').layers, ['dsc', 'dscst']);
+eq('HFDL live: its aircraft and the ground stations heard (the pattern followed)', liveOf('hfdl').layers, ['hfdl', 'hfdlst']);
+eq('DSC COAST STATIONS ↔ shipping "coast"', [shipLayerOf('dscst'), avLayerOf('dscst')], ['coast', null]);
+eq('a server with coast stations heard and nothing live: the chip is there', livePresent('airsea', { dscst: 3 }, liveOf(''), [], []), ['dscst']);
+eq('…and none heard: no chip (no dead controls)', livePresent('airsea', { dscst: 0, ships: 2 }, liveOf(''), [], []), ['ships']);
 eq('the id maps both ways', [avLayerOf('hfdlst'), shipLayerOf('navst'), avLayerOf('ships'), shipLayerOf('adsb')], ['stations', 'stations', null, null]);
 eq('old toggles carried over (aviation stations ≠ NAVTEX stations)',
    liveLayersOf(null, { json: '{"stations":false,"adsb":true}', map: { stations: 'hfdlst', adsb: 'adsb' } }, { json: '{"stations":true,"weather":false}', map: { stations: 'navst', weather: 'weather' } }),

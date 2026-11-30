@@ -28,6 +28,7 @@ import { galleryReader } from '../components/GalleryOverlay';
 import { AirSeaViewer, airSeaOffer, type AirSeaTab } from '../services/airSeaViewer';
 import { composeAirSeaStandalone, newMsgFeed } from '../services/airSeaStandalone';
 import { avLayersOf, sharedSanitise, type AvLayers, type SharedAircraft } from '../services/aviationMap';
+import { coastSanitise, type CoastReport } from '../services/dscCoast';   // ★★ V12 11-30 DSC COAST STATIONS
 import { shipLayersOf, storeSanitise, dscPinsFromGallery, type ShipLayers, type StoredShips, type DscPin } from '../services/shippingMap';
 import { navSanitise, navSince, navRangeOf, type NavReport } from '../services/navtexMap';
 import { navWarnSanitise, navMetSanitise, type NavWarnReport, type NavMetReport } from '../services/navtexWarn';
@@ -82,6 +83,7 @@ export default function AirSeaScreen({ navigation, route }: { navigation: any; r
   const [shared, setShared] = useState<SharedAircraft | null>(null);
   const [shipStore, setShipStore] = useState<StoredShips | null>(null);
   const [dscGal, setDscGal] = useState<DscPin[]>([]);
+  const [coast, setCoast] = useState<CoastReport | null>(null);   // ★★ V12 11-30 the DSC coast stations heard
   const [navReport, setNavReport] = useState<NavReport | null>(null);
   const [navWarnRep, setNavWarnRep] = useState<NavWarnReport | null>(null);
   const [navMetRep, setNavMetRep] = useState<NavMetReport | null>(null);
@@ -135,10 +137,10 @@ export default function AirSeaScreen({ navigation, route }: { navigation: any; r
     const since = navSince(navRange);
     const go = async () => {
       if (viewer.state !== 'live') return;
-      const [w, m, r, sh, dg] = await Promise.all([
+      const [w, m, r, sh, dg, cs] = await Promise.all([
         get(`/vibeserver/gallery/navtex-warnings.json?since=${since}`), get(`/vibeserver/gallery/navtex-met.json?since=${since}`),
         get(`/vibeserver/gallery/navtex-stations.json?since=${since}`), get(`/vibeserver/gallery/ais-ships.json?since=${since}&limit=1000&tracks=1`),
-        get('/vibeserver/gallery.json?kind=dsc&limit=300'),
+        get('/vibeserver/gallery.json?kind=dsc&limit=300'), get(`/vibeserver/gallery/dsc-coast.json?since=${since}`),
       ]);
       if (!live) return;
       const ws = w ? navWarnSanitise(w) : null;
@@ -147,6 +149,7 @@ export default function AirSeaScreen({ navigation, route }: { navigation: any; r
       const rs = r ? navSanitise(r) : null; if (rs) setNavReport(rs);
       const ss = sh ? storeSanitise(sh) : null; if (ss) setShipStore(ss);
       if (dg) setDscGal(dscPinsFromGallery(dg));
+      const cr = cs ? coastSanitise(cs) : null; if (cr) setCoast(cr);
       t = setTimeout(() => { void go(); }, ws && ws.pending > 0 ? 2000 : 30_000);
     };
     void go();
@@ -182,7 +185,7 @@ export default function AirSeaScreen({ navigation, route }: { navigation: any; r
   }, [base, auth]);
   const vst = viewer.status();
   const trk = useMemo(() => composeAirSeaStandalone({
-    shared, shipStore, dscGal, navReport, navWarnRep, navMetRep, navRange, sdStored, vmStored, avLayers, shipLayers, rx, view,
+    shared, shipStore, dscGal, coast, navReport, navWarnRep, navMetRep, navRange, sdStored, vmStored, avLayers, shipLayers, rx, view,
     picked, opened: openTab, sort, msgKey, clock: vst.clock, nowMs: Date.now(),
   }, {
     setPicked, setMsgKey,
@@ -194,7 +197,7 @@ export default function AirSeaScreen({ navigation, route }: { navigation: any; r
     cardText,
   }, msgs.current),
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [shared, shipStore, dscGal, navReport, navWarnRep, navMetRep, navRange, sdStored, vmStored, avLayers, shipLayers, rx, view, picked, openTab, sort, msgKey, vst.clock, tick, cardText]);
+  [shared, shipStore, dscGal, coast, navReport, navWarnRep, navMetRep, navRange, sdStored, vmStored, avLayers, shipLayers, rx, view, picked, openTab, sort, msgKey, vst.clock, tick, cardText]);
 
   const close = useCallback(() => { void viewer.leave(); navigation.goBack(); }, [viewer, navigation]);
   /* ★★★ beta97 THE MAP CARDS on the viewer too (Stuart, build 586 on the Lenovo: SERVERS and STATS were missing): SERVERS

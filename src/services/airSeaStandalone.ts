@@ -20,6 +20,7 @@ import { navWarnVisible, navWarnItems, navWarnStatus, navWarnSummary, navWarnTag
          navMetStatus, navFcGale, navBuilding, type NavWarnReport, type NavMetReport } from './navtexWarn';
 import { NAV_HAZARD_COLOURS } from './navtexIcons';
 import { seaCompose, seaAreasFor, seaPlaceMet } from './seaAreas';
+import { coastItems, coastRows, coastShipRows, coastStatus, coastShipIndex, type CoastReport } from './dscCoast';   // ★★ V12 11-30 DSC COAST STATIONS
 import { storedSondeItems, storedVorItems, storedSondeRows, storedVorRows, storedStatus, type GalPos } from './storedLayers';
 import { AIS_EMPTY, type LatLon, type TrackItem, type TrackRow } from './tracks';
 
@@ -27,6 +28,8 @@ export interface AirSeaState {
   shared: SharedAircraft | null;
   shipStore: StoredShips | null;
   dscGal: DscPin[];
+  /** ★★ V12 11-30 the DSC coast stations heard (dsc-coast.json); null / absent = none (an older server) */
+  coast?: CoastReport | null;
   navReport: NavReport | null;
   navWarnRep: NavWarnReport | null;
   navMetRep: NavMetReport | null;
@@ -72,7 +75,8 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
   const vessels = shipShips(null, st.shipStore);
   const pins = dscInRange(st.dscGal, now);
   const nearAreas = seaAreasFor(rx, st.navMetRep).length;
-  const shipHave = { ships: vessels.length, dsc: pins.length, stations: st.navReport?.stations.length ?? 0,
+  const coast = st.coast && !st.coast.off ? st.coast : null;
+  const shipHave = { ships: vessels.length, dsc: pins.length, coast: coast?.stations.length ?? 0, stations: st.navReport?.stations.length ?? 0,
     warnings: st.navWarnRep ? st.navWarnRep.list.length + st.navWarnRep.pending : 0, weather: st.navMetRep?.areas.length ?? 0, aisMode: false,
     areas: nearAreas };
   // ★ no opened layer here (no radio, no mode asked for one): a layer with nothing in it is absent — SEA AREAS excepted (drawn worldwide)
@@ -102,8 +106,10 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
   const shOn = (id: ShipLayerId) => shipOn(id, shipPresent, effShip) && on(SHIP_ID[id]);
   // ── the ship / NAVTEX items and rows (SDRScreen shipCompose + navTrk, no live AIS) ──
   const sea = shOn('areas') ? seaCompose(rx, st.navMetRep, shOn('weather'), 'app', st.view).items : [];
-  const shipItemsA = [...sea, ...(shOn('ships') ? shipItems(vessels, rx) : []), ...(shOn('dsc') ? dscPinItems(pins, rx, now, 'app') : [])];
-  const shipRowsA = [...(shOn('ships') ? shipRows(vessels, rx) : []), ...(shOn('dsc') ? dscPinRows(pins, rx, now) : [])];
+  const shipItemsA = [...sea, ...(shOn('ships') ? shipItems(vessels, rx) : []), ...(shOn('dsc') ? dscPinItems(pins, rx, now, 'app') : []),
+                      ...(shOn('coast') ? coastItems(coast, rx, coast?.now || now, 'app') : [])];
+  const shipRowsA = [...(shOn('ships') ? shipRows(vessels, rx, coastShipIndex(coast)) : []), ...(shOn('dsc') ? dscPinRows(pins, rx, now) : []),
+                     ...(shOn('coast') ? [...coastRows(coast, rx, coast?.now || now), ...coastShipRows(coast, coast?.now || now)] : [])];
   const warns = shOn('warnings') ? navWarnVisible(st.navWarnRep, st.navRange) : [];
   const areas = shOn('weather') ? seaPlaceMet(navMetVisible(st.navMetRep, st.navRange)) : [];
   const listed = shOn('weather') ? navMetListed(st.navMetRep) : [];
@@ -119,7 +125,7 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
   ];
   const navItemsA = [...(shOn('stations') ? navItems(st.navReport) : []), ...navMetItems(areas, now, 'app'), ...navWarnItems(warns, now, 'app')];
   const building = navBuilding(st.navWarnRep);
-  const shipStatusLine = [shOn('ships') ? shipStatus(vessels, st.shipStore, null) : '', shOn('dsc') ? dscStatus(pins) : '',
+  const shipStatusLine = [shOn('ships') ? shipStatus(vessels, st.shipStore, null) : '', shOn('dsc') ? dscStatus(pins) : '', shOn('coast') ? coastStatus(coast) : '',
     shOn('stations') ? navStatus(st.navReport) : '', shOn('warnings') ? navWarnStatus(st.navWarnRep, st.navRange) : '', shOn('weather') ? navMetStatus(st.navMetRep, st.navRange) : '', building].filter(Boolean).join(' · ');
   // ── MESSAGES: every aircraft's last message as it changes ──
   const planesAll = avNowRule(avMerge(null, st.shared), st.shared).planes;
@@ -140,7 +146,7 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
   const orderAllN = order.length;   // ★★ beta98-2 the LIST draws LIVE_ROW_CAP rows, the MAP every one — the status says so
   order.length = Math.min(order.length, LIVE_ROW_CAP);
   const acRows = order.map((x) => byKey.get(x.key)).filter((r): r is TrackRow => !!r);
-  const shipTabRows = (on('ships') || on('dsc')) ? shipRowsA : [];
+  const shipTabRows = (on('ships') || on('dsc') || on('dscst')) ? shipRowsA : [];
   const vorRows = vmMem && on('vor') ? storedVorRows(st.vmStored, nowStored, rx) : [];
   const sondeRowsA = sdMem && on('sondes') ? storedSondeRows(st.sdStored, nowStored, rx) : [];
   const tabHave: Partial<Record<LiveTab, number>> = { navaids: vorRows.length, sondes: sondeRowsA.length, aircraft: acRows.length,
@@ -169,7 +175,7 @@ export function composeAirSeaStandalone(st: AirSeaState, h: AirSeaHandlers, msgs
     /* ★★★ beta97 LAYERS' counts and colour dots on the viewer too (Stuart, build 586: "missing their counts") — what each layer
      *  holds now; AIRPORTS / SEA AREAS carry none (they are reference layers) */
     toggles: liveChips(present, live).map((c) => ({ id: c.id, label: c.label, words: c.words, colour: LIVE_CHIP_COLOUR[c.id],
-      n: c.id === 'airports' || c.id === 'areas' ? undefined : ({ ...have, ships: shipHave.ships, dsc: shipHave.dsc, navst: shipHave.stations,
+      n: c.id === 'airports' || c.id === 'areas' ? undefined : ({ ...have, ships: shipHave.ships, dsc: shipHave.dsc, dscst: shipHave.coast, navst: shipHave.stations,
         warnings: shipHave.warnings, weather: shipHave.weather } as Partial<Record<LiveLayerId, number>>)[c.id],
       // ★★★ beta97 hotfix the aircraft layers' positioned counts: "0/25" where none can be drawn
       ...(avPos[c.id] != null ? { nPos: avPos[c.id] } : {}) })),
