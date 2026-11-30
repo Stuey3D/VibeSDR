@@ -6464,6 +6464,13 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <label>RADIO AGC</label>
       <div class="seg"><button class="btn" id="usrpAgc" title="The USRP's own automatic gain, in its AD9361 chip — not VibeSDR's AGC. Moving the gain slider turns it off.">OFF</button></div>
     </div>
+    <!-- ★ V12 RX888 (11-30, Stuart: "a readout of the agc status then like ubersdr did"): what the headroom loop is doing
+         right now — AUTO/manual, the attenuator and the amplifier it chose, the ADC peak, clips and USB drops. Drawn only
+         for an RX888; updated on every hwinfo (applyRx888Status), never by rebuilding the panel. -->
+    <div class="mrow" id="rx888StatusRow" hidden>
+      <label>AGC STATUS</label>
+      <span class="val" id="rx888Status" style="opacity:.85;font-variant-numeric:tabular-nums"></span>
+    </div>
     <div class="mrow" id="usrpRefRow" hidden>
       <label>REFERENCE</label>
       <span class="val" id="usrpRef" style="opacity:.8"></span>

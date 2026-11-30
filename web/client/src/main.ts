@@ -2643,6 +2643,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       const RX_LIVE = ['clips', 'peakDbfs', 'att', 'vga', 'usbDrops', 'convDrops', 'agc'];
       const rxc = (radio as any)?.rx888;
       const radioSig = rxc ? { ...(radio as any), rx888: Object.fromEntries(Object.entries(rxc).filter(([k]) => !RX_LIVE.includes(k))) } : radio;
+      applyRx888Status(rxc ?? null);   // ★ the live AGC readout — every hwinfo, before the structural check
       const hwSig = JSON.stringify([gains, rates, locked, maxFps, forceIdle, radioSig ?? null,
                                     lockedCentre, gainCap, agcLocked]);
       if (hwSig === lastHwSig) return;
@@ -3858,6 +3859,21 @@ let hwIfCap = -1;
  *  ★ DISABLED WITH A REASON, not silently dropped, wherever the control still exists — a missing
  *    control reads as a missing feature, which is the fault this file keeps relearning. Only the
  *    two shared cases remove it, because there the feature genuinely is not the listener's. */
+/** ★ V12 RX888: the AGC STATUS line (Stuart 11-30, "like ubersdr did") — from the card's live figures in hwinfo
+ *  (vibe_rx888_caps.h capsJson: agc, att, vga, peakDbfs, clips, usbDrops, convDrops). Text only; no rebuild. */
+function applyRx888Status(rx: any) {
+  const row = document.getElementById('rx888StatusRow') as HTMLElement | null;
+  const el = document.getElementById('rx888Status');
+  if (!row || !el) return;
+  row.hidden = !rx;
+  if (!rx) return;
+  const n = (v: unknown, d = 1) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : '—');
+  const peak = typeof rx.peakDbfs === 'number' && rx.peakDbfs > -150 ? `${n(rx.peakDbfs)} dBFS` : '—';
+  const drops = (Number(rx.usbDrops) || 0) + (Number(rx.convDrops) || 0);
+  el.textContent = `${rx.agc ? 'AUTO' : 'MANUAL'} · ATT −${n(rx.att)} dB · VGA ${n(rx.vga)} dB · peak ${peak}`
+    + ` · clips ${Number(rx.clips) || 0}${drops ? ` · drops ${drops}` : ''}`;
+  el.style.color = Number(rx.clips) > 0 ? 'var(--amber)' : '';
+}
 /** ★ V12 the open radio's driver (applyRadioCaps) — syncIfMenu needs it: only an RTL / an RSP has a tuner IF filter. */
 let ifMenuDriver = '';
 function syncIfMenu() {
