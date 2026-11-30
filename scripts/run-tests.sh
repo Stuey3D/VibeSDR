@@ -382,6 +382,8 @@ flags_for() {
     # ★★★ b101 the DIGITAL SPOTS' message log (vibe_digi_msglog.h over the same engine, vibe_msglog.h): de-dup, a station's
     #     messages both ways, 6 h of an all-band skimmer (20/s) for the 256 MB budget (~1.5 s), the thread's 5 s write.
     test-digi-msglog)      echo "-O2 -lpthread" ;;
+    # ★★ V12 11-30 the CW / RTTY skimmers' text as messages (vibe_skim_text_msgs.h): overlap, pauses, the 120 cut, unconfirmed, @C
+    test-skim-text-msgs)   echo "-O2 -lpthread" ;;
     test-maritime-combo)   echo "-O2 -lpthread" ;;   # ★ beta96 AIS + DSC ch 70 from one wide capture (vibe_maritime_combo.h)
     test-dsc-coast)        echo "-O2 -lpthread" ;;   # ★ V12 11-30 DSC COAST STATIONS heard (vibe_dsc_coast.h)
     # ★ V12 RS41 radiosondes (docs/v12/RS41.md): -O2, the receiver timed against real time.

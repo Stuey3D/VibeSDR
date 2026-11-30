@@ -1747,6 +1747,7 @@ private:
             toStations_("CW", sp.call, std::string(), std::isfinite(sp.snrDb) ? (int)std::lround(sp.snrDb) : 0, rfHz, sp.utcMs / 1000);
             toMsgLog_("CW", sp.call, std::string(), std::isfinite(sp.snrDb) ? (int)std::lround(sp.snrDb) : 0, rfHz, sp.utcMs / 1000.0, NAN, std::string(), sp.how);
         };
+        if (skimmer) o.message = [this](const std::string& c, double hz, float snr, const std::string& t) { skimTextMsg_("CW", c, hz, snr, t); };
         // ★★★ b100 THE SKY PLOT: a beacon pick's skimmer (aimed on the lock) — Morse read, else the carrier, else grey
         if (skimmer) o.sky = [this](double snr, unsigned chars) { skyNote_(vibe::skyplot::kCw, snr, chars, 0); };
         std::function<double(double)> rf;
@@ -1770,6 +1771,12 @@ private:
         if (vibe::callentity::judge(call, std::string()) != vibe::callentity::kNoEntity) return false;
         toStations_(mode, call, std::string(), snr, rfHz, utc);
         return true;
+    }
+    /** ★★ V12 11-30 a skimmer signal's TEXT into the message log (vibe_skim_text_msgs.h): under its call when the false-call
+     *  judge passes it ("TEXT"), else UNCONFIRMED (no call, "UNCONF" — the list shows those behind its toggle). */
+    void skimTextMsg_(const char* mode, const std::string& call, double rfHz, float snr, const std::string& text) {
+        const bool ok = !call.empty() && vibe::callentity::judge(call, std::string()) != vibe::callentity::kNoEntity;
+        toMsgLog_(mode, ok ? call : std::string(), std::string(), std::isfinite(snr) ? (int)std::lround(snr) : 0, rfHz, 0, NAN, text, ok ? "TEXT" : "UNCONF");
     }
     void noteReporter_(const std::string& mode, const std::string& call, double snrDb, double rfHz) {
         if (!(std::isfinite(rfHz) && rfHz > 0) || !satVia().empty()) return;   // ★★★ beta97 never a spot via a satellite (setSatVia)
@@ -1835,6 +1842,7 @@ private:
             toStations_("RTTY", sp.call, std::string(), (int)std::lround(sp.snrDb), rfHz, sp.utcMs / 1000);
             toMsgLog_("RTTY", sp.call, std::string(), (int)std::lround(sp.snrDb), rfHz, sp.utcMs / 1000.0, NAN, std::string(), sp.how);
         };
+        o.message = [this](const std::string& c, double hz, float snr, const std::string& t) { skimTextMsg_("RTTY", c, hz, snr, t); };
         o.cpu = [this](uint64_t ns) { cpuNs_.fetch_add(ns, std::memory_order_relaxed); };
         o.log = [this](const std::string& l) { log(l); };
         const int nw = env_.rttySkimWorkers ? env_.rttySkimWorkers() : rttySkimDefaultWorkers();

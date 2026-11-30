@@ -18,6 +18,7 @@
 #pragma once
 #include "decoders/cw_skimmer.h"
 #include "vibe_callsign_country.h"
+#include "vibe_skim_text_msgs.h"
 
 #include <algorithm>
 #include <chrono>
@@ -39,6 +40,8 @@ public:
         std::function<void(const std::string&)> text;       ///< the primary signal's text (0x01)
         std::function<void(uint8_t)> state;                 ///< 0x03
         std::function<void(const std::string&)> json;       ///< a JSON text frame
+        /** ★★ V12 11-30 a SKIMMER's signal's text as a message (vibe_skim_text_msgs.h): call, RF Hz, SNR dB, text */
+        std::function<void(const std::string&, double, float, const std::string&)> message;
         /** A spot, with its RF frequency — for the gallery's summary (DecoderTap::spot). */
         std::function<void(const cw::Spot&, double rfHz)> spot;
         /** ★★★ b100 THE SKY PLOT (vibe_skyplot.h Feeder): once a second while the skimmer is AIMED on a satellite lock (a
@@ -213,6 +216,10 @@ private:
         lastTick_ = now;
         const auto v = sk_->signals(true);
         if (!skim_) choosePrimary(v);
+        if (skim_ && out_.message) {   // ★★ V12 11-30 what each signal SENT, as messages (the AMATEUR map's MESSAGES)
+            for (auto& sv : v) msgs_.see(sv.id, sv.active, sv.call, sv.text, rfOf(sv.id, sv.offsetHz), sv.snrDb, now, out_.message);
+            msgs_.sweep(now, out_.message);
+        }
         flushText();
         // ★ State: 3 while anything is decoding, 1 while carriers are being looked at, 0 otherwise.
         const int conf = sk_->confirmed();
@@ -278,6 +285,7 @@ private:
     bool aimed_ = false;
     int primary_ = 0, challenger_ = 0; double primaryOff_ = 0; int64_t challengeAt_ = 0;
     std::string pend_, lastList_;
+    SkimTextMsgs msgs_;   // ★★ V12 11-30
     int64_t lastTick_ = 0, lastListAt_ = 0;
     uint8_t state_ = 255;
     unsigned long spots_ = 0;

@@ -18,6 +18,7 @@
 #pragma once
 #include "decoders/rtty_skimmer.h"
 #include "vibe_callsign_country.h"
+#include "vibe_skim_text_msgs.h"
 #include "vibe_psk_run.h"          // ★ PskRun::jsonText — one escaper for every list
 #include "vibe_thread.h"
 
@@ -65,6 +66,8 @@ public:
     struct Out {
         std::function<void(uint8_t)> state;                 ///< 0x03
         std::function<void(const std::string&)> json;       ///< a JSON text frame
+        /** ★★ V12 11-30 a signal's text as a message (vibe_skim_text_msgs.h): call, RF Hz, SNR dB, text */
+        std::function<void(const std::string&, double, float, const std::string&)> message;
         std::function<void(const rttysk::Spot&, double rfHz)> spot;
         std::function<void(uint64_t ns)> cpu;               ///< the workers' CPU, added to the host's (health)
         std::function<void(const std::string&)> log;        ///< ★ one line per signal set (which settings are on the air)
@@ -197,7 +200,15 @@ private:
         lastTick_ = now;
         const uint8_t st = sk_->settled() > 0 ? 3 : sk_->listed() > 0 ? 1 : 0;
         if (st != state_) { state_ = st; if (out_.state) out_.state(st); }
-        if (now - lastListAt_ >= 1000) { lastListAt_ = now; sendList(sk_->signals(true)); }
+        if (now - lastListAt_ >= 1000) {
+            lastListAt_ = now;
+            const auto v = sk_->signals(true);
+            sendList(v);
+            if (out_.message) {   // ★★ V12 11-30 what each signal SENT, as messages (the AMATEUR map's MESSAGES)
+                for (auto& sv : v) msgs_.see(sv.id, sv.active, sv.call, sv.text, rfOf(sv.id, sv.offsetHz), sv.snrDb, now, out_.message);
+                msgs_.sweep(now, out_.message);
+            }
+        }
     }
     void sendList(const std::vector<rttysk::SignalView>& v) {
         // ★ Active signals, then the recently gone — at most 60 rows, each with its last 160 characters.
@@ -232,6 +243,7 @@ private:
     double rate_ = 0, centre_ = 0;
     std::unordered_map<int, double> pinned_;
     std::string lastList_;
+    SkimTextMsgs msgs_;   // ★★ V12 11-30
     int64_t lastTick_ = 0, lastListAt_ = 0;
     uint8_t state_ = 255;
     unsigned long spots_ = 0;

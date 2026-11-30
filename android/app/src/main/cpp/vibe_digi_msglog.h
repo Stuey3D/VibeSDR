@@ -120,6 +120,7 @@ struct DigiRec {
         return true;
     }
     /** Each key once: the call, the locator (4, and 6 where sent), the message's call-like words. */
+    static constexpr const char* kConfirmedKey = "@C";
     template <class F> static void keys(const DigiMsg& m, F f) {
         std::string seen[16]; size_t n = 0;
         auto once = [&](const std::string& k) {
@@ -128,6 +129,10 @@ struct DigiRec {
             if (n < 16) seen[n++] = k;
             f(k);
         };
+        // ★★ V12 11-30 "@C" = CONFIRMED (everything but a skimmer's UNCONFIRMED text): the list's default asks key=@C, its
+        //    UNCONFIRMED toggle asks for every message (key '') — counted from the index like any key, so pages and totals stay
+        //    true. First, so the 16-key bound never drops it; rebuilt from the lines on load (older hours gain it too).
+        if (m.how != "UNCONF") once(kConfirmedKey);
         once(upper(m.call));
         const std::string g = upper(m.grid);
         if (g.size() >= 4) once(g.substr(0, 4));
@@ -165,6 +170,7 @@ inline std::string jsonEsc(const std::string& s) {
 class DigiLog : public vibe::msglog::Log<DigiRec> {
 public:
     using Base = vibe::msglog::Log<DigiRec>;
+    static constexpr size_t kTextMax = 120;      ///< ★★ V12 11-30 a CW / RTTY skimmer's over (how TEXT / UNCONF, vibe_skim_text_msgs.h)
     static constexpr size_t kMsgMax = 48;        ///< FT8's longest standard message is 22, ≤ 37 with a compound call; JS8's frame
     static constexpr size_t kDedup = 8192;       ///< the recent decodes remembered for the second copy (~2.7 min at 50/s)
     explicit DigiLog(Opts o = Opts()) : Base(o) {}
@@ -175,8 +181,11 @@ public:
               double t, float dt, const std::string& msg, const std::string& how = std::string(), const std::string& via = std::string()) {
         DigiMsg m;
         m.mode = cleanWord(mode, 16); m.call = upper(cleanWord(call, 16)); m.grid = cleanWord(grid, 8); m.band = cleanWord(band, 8);
-        m.via = cleanText(via, 40); m.how = cleanWord(how, 8); m.msg = cleanText(msg, kMsgMax);
-        if (m.mode.empty() || m.call.empty() || !std::isfinite(t) || t <= 0) return false;
+        m.via = cleanText(via, 40); m.how = cleanWord(how, 8);
+        const bool text = m.how == "TEXT" || m.how == "UNCONF";
+        m.msg = cleanText(msg, text ? kTextMax : kMsgMax);
+        // ★★ V12 11-30 an UNCONFIRMED over (a skimmer's text with no call yet) is the one message without a call
+        if (m.mode.empty() || (m.call.empty() && !(m.how == "UNCONF" && !m.msg.empty())) || !std::isfinite(t) || t <= 0) return false;
         m.snr = std::max(-99, std::min(99, snr)); m.hz = std::isfinite(hz) && hz > 0 ? hz : 0; m.t = t;
         m.dt = std::isfinite(dt) ? dt : NAN;
         // the same decode twice (a listener's run and background decoding on one band, a re-spot of a slot): once
