@@ -18,11 +18,12 @@ ARG VIBESERVER_VERSION=
 ENV VIBESERVER_CONTAINER=docker \
     LANG=C.UTF-8
 
+# ★ procps: `uptime` for Download diagnostics (vibeserver-maintenance's no-python path), `ps` for a person looking in.
 # ★★ The key is checked by FINGERPRINT before it is trusted — the same check scripts/install.sh makes.
 RUN set -eux; \
     export DEBIAN_FRONTEND=noninteractive; \
     apt-get update; \
-    apt-get install -y --no-install-recommends ca-certificates curl gpg tini; \
+    apt-get install -y --no-install-recommends ca-certificates curl gpg tini procps; \
     curl -fsSL https://apt.vibesdr.net/KEY.gpg -o /tmp/vibesdr.asc; \
     fpr=$(gpg --show-keys --with-colons /tmp/vibesdr.asc | awk -F: '/^fpr:/ {print $10; exit}'); \
     [ "$fpr" = 2B54962707D8119929E1FB2BFC384096D89F0AE7 ] || { echo "apt.vibesdr.net key fingerprint is $fpr — refusing it"; exit 1; }; \

@@ -101,6 +101,11 @@ PID1=$(ex cat /run/vibeserver-docker/units/vibeserver.pid)
 OUT=$(admin restart 120 2>&1)
 ok "restart: a new server process"          'wait_for 30 page_up && [ "$(ex cat /run/vibeserver-docker/units/vibeserver.pid)" != "$PID1" ]'
 
+echo "== 4b. Download diagnostics (no journald here: the journalctl shim prints the container's journal file)"
+OUT=$(admin diagnostics 300 2>&1)
+ok "diagnostics.txt is made, 0640 root:vibeserver" '[ "$(ex stat -c %a:%U:%G /var/lib/vibeserver-maint/diagnostics.txt)" = 640:root:vibeserver ]'
+ok "…and carries the server's log"          'ex grep "vibeserver: VibeServer listening on port $PORT" /var/lib/vibeserver-maint/diagnostics.txt >/dev/null'
+
 echo "== 5. beta tick across a re-created container"
 OUT=$(admin beta-off 300 2>&1)
 ok "beta-off removed the beta source"       '! ex test -e /etc/apt/sources.list.d/vibesdr-beta.list'
@@ -134,6 +139,18 @@ stop_c
 ok "the old image starts"                   'run_c "$IMG_OLD"'
 ok "…having installed $NEW first"           'docker logs $C 2>&1 | grep "a newer VibeServer is available: $NEW" >/dev/null && [ "$(ex dpkg-query -W -f="\${Version}" vibeserver)" = "$NEW" ]'
 ok "…before the server started"             '[ "$(docker logs $C 2>&1 | grep -n "upgraded to $NEW" | cut -d: -f1 | head -1)" -lt "$(docker logs $C 2>&1 | grep -n "starting vibeserver" | cut -d: -f1 | head -1)" ]'
+
+# ★ OPTIONAL: a package built from this branch (VSD_LOCAL_DEB=…/vibeserver_…_<arch>.deb) — the server's own container
+#   rules (vibe_container.h), which no published package has yet: no Reboot / Power off, "Set by the host".
+if [ -n "${VSD_LOCAL_DEB:-}" ]; then
+  echo "== 7b. this branch's server ($(basename "$VSD_LOCAL_DEB"))"
+  docker cp "$VSD_LOCAL_DEB" "$C:/tmp/local.deb" >/dev/null
+  ex sh -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades /tmp/local.deb' > /dev/null 2>&1
+  ok "installed, and postinst restarted it"   'wait_for 60 page_up && [ "$(ex dpkg-query -W -f="\${Version}" vibeserver)" = "$(dpkg-deb -f "$VSD_LOCAL_DEB" Version 2>/dev/null || docker run --rm -v "$VSD_LOCAL_DEB:/d.deb:ro" --entrypoint dpkg-deb "$IMG" -f /d.deb Version)" ]'
+  ok "no Reboot / Power off offered"          'wait_for 30 "docker logs $C 2>&1 | grep \"maintenance actions offered: restart,update-check\" >/dev/null" && [ -z "$(docker logs $C 2>&1 | grep "maintenance actions offered" | tail -1 | grep -E "reboot|shutdown")" ]'
+  ok "hardware JSON says container:true"      'ex curl -s "http://127.0.0.1:$PORT/vibeserver/hardware" | grep "\"container\":true" >/dev/null'
+  ok "the setup page carries Set by the host" 'ex curl -s "http://127.0.0.1:$PORT/" | grep "id=\"govHost\"" >/dev/null || ex sh -c "strings /usr/bin/vibeserver | grep -q govHost"'
+fi
 
 echo "== 8. stop"
 stop_c

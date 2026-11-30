@@ -102,12 +102,18 @@ vsd_start() {
       vsd_rsp_ok || return 0
       vsd_say "starting $u (an RSP is on the bus)"; vsd_spawn_runner "$u" ;;
     radios)
-      vsd_active "$u" && return 0
-      local rc=0
-      /usr/lib/vibeserver/vibeserver-radios 2>&1 | sed -u 's/^/vibeserver-radios: /' | vsd_tee
-      rc=${PIPESTATUS[0]}
-      [ "$rc" = 0 ] && : > "$VSD_UNITS/vibeserver-radios.active"
-      return "$rc" ;;
+      # ★ ONE AT A TIME, as systemd runs one job per unit: the front door's start and postinst's `start
+      #   vibeserver-radios` can ask together, and two reconciles would restart every radio twice. The second waits,
+      #   then finds it active — a start of an active oneshot is a no-op.
+      (
+        flock 9
+        vsd_active "$u" && exit 0
+        /usr/lib/vibeserver/vibeserver-radios 2>&1 | sed -u 's/^/vibeserver-radios: /' | vsd_tee
+        rc=${PIPESTATUS[0]}
+        [ "$rc" = 0 ] && : > "$VSD_UNITS/vibeserver-radios.active"
+        exit "$rc"
+      ) 9>"$VSD_RUN/radios.lock"
+      return $? ;;
     replug)
       /usr/lib/vibeserver/vibeserver-radios --start-missing 2>&1 | sed -u 's/^/vibeserver-radios-replug: /' | vsd_tee || true ;;
     maint|maintpath) return 0 ;;
