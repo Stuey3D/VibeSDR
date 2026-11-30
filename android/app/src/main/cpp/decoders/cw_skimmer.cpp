@@ -1279,6 +1279,13 @@ struct Skimmer::Impl {
             if (victim->first == call) ++victim;
             s.callCount.erase(victim);
         }
+        /* ★ V12 11-30 THE READ LOG (VIBE_CW_IDLOG=1, the scoring tools only — off, it costs one cached bool): every identified
+         *  copy with what the rules knew of it, so kiq-cw-score can measure how often a READ is right by its evidence */
+        static const bool idlog = std::getenv("VIBE_CW_IDLOG") != nullptr;
+        if (idlog && cfg.callBook)
+            std::fprintf(stderr, "ID,%lld,%s,%.0f,%d,%d,%s,%d,%d,%d,%d,%.1f\n", (long long)t, call.c_str(), hz, n, need, how.c_str(),
+                         book.known(call, t) ? 1 : 0, book.scp(call) ? 1 : 0, book.contestBand(scope, hz, t) ? 1 : 0,
+                         s.confirmed ? 1 : 0, snrOf(s));
         if (n < need || !s.confirmed) return;
         auto it = s.callSpotted.find(call);
         if (it != s.callSpotted.end()) {
@@ -1291,7 +1298,9 @@ struct Skimmer::Impl {
          *  last 15 minutes that has MORE copies (or is known and this is not) — SP1DS beside SP1DSP, UR5U beside UR5UE — is
          *  a misreading of it, not a station. Held, not forgotten: its copies keep counting, so if it is the real one (the
          *  bust got in first) it is spotted the moment it has more copies than the bust. */
-        if (cfg.callBook && book.busted(scope, hz, call, n, t)) { ++bustsHeld; CwStats::shared().bust(call, hz, t); return; }
+        if (cfg.callBook && (book.busted(scope, hz, call, n, t) || (fresh && book.partialOf(scope, hz, call, n, t)))) {
+            ++bustsHeld; CwStats::shared().bust(call, hz, t); return;
+        }
         s.callSpotted[call] = hopN;
         s.call = call;
         CwStats::shared().spotted(call, hz, t);

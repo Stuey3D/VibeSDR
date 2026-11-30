@@ -223,10 +223,17 @@ int main() {
         const std::string scp = "/tmp/vibe-test-master.scp";
         if (FILE* f = std::fopen(scp.c_str(), "w")) { std::fputs("!!Order,1,1\n#\n# test\nZZ9ZZZ\nG4ABC\n", f); std::fclose(f); }
         ok(b.loadScp(scp) == 2, "MASTER.SCP: 2 calls loaded, the '!' and '#' lines skipped");
-        ok(b.copiesNeededCtx("ZZ9ZZZ", "TEST", 0, 7025000, kT0 + 60000, 2) == 2, "…an SCP call in a contest: 2, as a known call");
+        ok(b.copiesNeededCtx("ZZ9ZZZ", "TEST", 0, 7025000, kT0 + 60000, 2) == 3,
+           "…an SCP call in a contest: 3 (the contest replay: SCP at 2 let K9NS for K9RS through — 96.1 %; at 3, 99.1 %)");
+        ok(b.copiesNeededCtx("W1T", "CQ", 0, 14025000, kT0, 2) == 3, "a one-letter suffix, unknown, not on SCP (W1T for W1TO): one copy more");
         ok(b.scp("ZZ9ZZZ/P"), "…and portable (ZZ9ZZZ/P) is ZZ9ZZZ");
         b.noteSpotted(0, 7025000, "G4ABD", 5, kT0);
-        ok(!b.busted(0, 7025000, "G4ABC", 2, kT0 + 1000), "…an SCP call is never held as a bust of its neighbour");
+        ok(b.busted(0, 7025000, "G4ABC", 2, kT0 + 1000), "…an SCP call IS still held as a bust of a stronger neighbour (contests: real-call busts)");
+        for (int i = 0; i < 4; ++i) b.noteCopy(0, 7030000, "K9RS", kT0 + i);
+        ok(b.busted(0, 7030050, "K9NS", 2, kT0 + 5000), "a call one edit from a call READ here with more copies (never spotted) is a bust");
+        for (int i = 0; i < 3; ++i) b.noteCopy(0, 14025000, "K8MP", kT0 + i);
+        ok(b.partialOf(0, 14025040, "K8M", 2, kT0 + 5000) && !b.partialOf(0, 14025040, "K8M", 4, kT0 + 5000),
+           "partial: K8M beside K8MP read 3 times is held (2 copies), not when it has more copies than the long call");
         std::remove(scp.c_str());
         b.resetForTest();
     }

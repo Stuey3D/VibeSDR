@@ -204,12 +204,18 @@ public:
     bool busted(uint64_t scope, double hz, const std::string& call, int copies, int64_t ms) const {
         std::lock_guard<std::mutex> l(m_);
         if (knownLocked_(call, ms)) return false;   // ★ a known call is never a bust (G4ABC and G4ABD both exist)
-        if (CallBookRules::fresh() && scpLocked_(call)) return false;   // ★★ 11-30 …nor one on MASTER.SCP
         for (const Recent& e : recent_) {
             if (e.scope != scope || std::fabs(e.hz - hz) > kBustHz || std::llabs(ms - e.ms) > kBustMs) continue;
             if (!oneEdit(e.call, call)) continue;
             if (e.copies > copies || knownLocked_(e.call, ms)) return true;
         }
+        /* ★★ V12 11-30 …and against calls READ here with more copies, spotted or not (the contest replay: K9NS beside K9RS,
+         *  OK7M beside OK7O — a real call's misreading, both on MASTER.SCP, the real one never spotted by us yet) */
+        if (CallBookRules::fresh())
+            for (const Copy& c : copies_) {
+                if (c.scope != scope || std::fabs(c.hz - hz) > kBustHz || ms - c.ms > kBustMs || c.n <= copies) continue;
+                if (oneEdit(c.call, call)) return true;
+            }
         return false;
     }
     /** ★ A call spotted at `hz` (or another copy of one already spotted): it becomes — or stays — the reference the busted
@@ -242,6 +248,15 @@ public:
         while (!copies_.empty() && (copies_.size() >= kMaxCopies || copies_.front().ms < ms - kBustMs)) copies_.pop_front();
         copies_.push_back(Copy{ scope, hz, call, 1, ms });
         return 1;
+    }
+    /** ★★ V12 11-30 PARTIAL CALLS (MadPsy: "It needs to know about partial callsigns"; the contest replay: K8M for K8MP,
+     *  W1T for W1TO): is `call` the beginning of a LONGER call identified at `hz` lately, with at least as many copies? */
+    bool partialOf(uint64_t scope, double hz, const std::string& call, int copies, int64_t ms) const {
+        std::lock_guard<std::mutex> l(m_);
+        for (const Copy& c : copies_)
+            if (c.scope == scope && std::fabs(c.hz - hz) <= kBustHz && ms - c.ms <= kBustMs && c.call.size() > call.size()
+                && c.call.compare(0, call.size(), call) == 0 && c.n >= copies) return true;
+        return false;
     }
     /** Has `call` been identified at `hz` lately (the run-on rule: "SD6MMWC" where SD6M was heard)? */
     bool heardAt(uint64_t scope, double hz, const std::string& call, int64_t ms) const {
@@ -287,9 +302,17 @@ public:
     int copiesNeededCtx(const std::string& call, const std::string& how, uint64_t scope, double hz, int64_t ms, int base = 2) const {
         std::lock_guard<std::mutex> l(m_);
         const bool contest = how == "TEST" || contestLocked_(scope, (int)(hz / 1e6), ms);
-        if (!contest) return base;
-        if (knownLocked_(call, ms) || scpLocked_(call)) return base;
-        return patternCountLocked_(callPattern(call)) >= kCommonAt ? base + 1 : base + 2;
+        /* ★★ V12 11-30 a ONE-LETTER suffix (K8M, W1T — the contest replay's partial reads of K8MP, W1TO) that is neither known
+         *  nor on MASTER.SCP needs one copy more, so the full call has time to arrive and win */
+        const bool trusted = knownLocked_(call, ms) || scpLocked_(call);
+        int extra = 0;
+        { size_t d = call.find_last_of("0123456789"); if (!trusted && d != std::string::npos && call.size() - d - 1 == 1 && call.find('/') == std::string::npos) extra = 1; }
+        if (!contest) return base + extra;
+        // ★★ V12 11-30 in a contest only a call THIS server learnt (FT8 / WSPR / clean CW) is worth the base: a MASTER.SCP call
+        //    needs one more — a misreading that lands on another real call (K9NS for K9RS, OK7M for OK7O) is the contest bust
+        if (knownLocked_(call, ms)) return base;
+        if (trusted) return base + 1;
+        return (patternCountLocked_(callPattern(call)) >= kCommonAt ? base + 1 : base + 2) + extra;
     }
     /** ★ MASTER.SCP (one call a line; '#' and '!' lines skipped). Returns the calls loaded; replaces any earlier list. */
     size_t loadScp(const std::string& path) {

@@ -34,7 +34,7 @@ static int perGroup(int bits) { switch (bits) { case 16: return 15; case 14: ret
 
 int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: kiq-cw-replay file.kiq [--lo Hz] [--hi Hz] [--scp file] [--secs N]\n"); return 2; }
-    double lo = 14000000, hi = 14090000, maxSecs = 0;
+    double lo = 14000000, hi = 14090000, maxSecs = 0, binHz = 0;
     std::string scp;
     for (int i = 2; i + 1 < argc; i += 2) {
         const std::string a = argv[i];
@@ -42,6 +42,7 @@ int main(int argc, char** argv) {
         else if (a == "--hi") hi = std::atof(argv[i + 1]);
         else if (a == "--scp") scp = argv[i + 1];
         else if (a == "--secs") maxSecs = std::atof(argv[i + 1]);
+        else if (a == "--binhz") binHz = std::atof(argv[i + 1]);   // ★ the skimmer's bin width (its window = 1 / binHz) — for the A/B
     }
     FILE* f = std::fopen(argv[1], "rb");
     if (!f) { std::perror("open"); return 1; }
@@ -72,6 +73,7 @@ int main(int argc, char** argv) {
     if (!scp.empty()) std::fprintf(stderr, "MASTER.SCP: %zu calls\n", vibe::cw::CallBook::shared().loadScp(scp));
     vibe::cw::Skimmer::Config c;
     c.rate = outRate; c.complexIn = true; c.loHz = -half; c.hiHz = half;
+    if (binHz > 0) c.binHz = binHz;
     c.maxSignals = std::max(32, std::min(240, (int)((hi - lo) / 300.0)));   // ★ as the band engine (digimodes/cw.h)
     vibe::cw::Skimmer sk(c);
     sk.rfOf = [mid](int, double off) { return mid + off; };
