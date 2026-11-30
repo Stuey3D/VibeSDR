@@ -1,0 +1,468 @@
+// vibe_rx888_dsp.h — the RX888's front end on the host: int16 real samples → complex float at half the rate.
+// EXPERIMENTAL (V12, 2026-11-30) — docs/v12/RX888.md.
+//
+// ★★★ WHAT IT DOES, IN ONE PASS PER STAGE:
+//   1. splitConvert (SIMD): the LTC2208's int16 words → de-randomised (when RAND is on: LSB 1 ⇒ XOR the other 15
+//      bits) → clipped samples counted and the peak kept (the headroom loop's inputs — the radio has no AGC) →
+//      float × 1/32768 → the fs/4 mix and the split into the even / odd sample streams, all at once.
+//   2. the half-band (SIMD): one decimate-by-2 low-pass. Output: complex at fs/2, centred on fs/4 — at 64.8 MS/s,
+//      32.4 MS/s complex covering 0–32.4 MHz with 16.2 MHz in the middle. Everything after it is the EXISTING wide /
+//      locked-range path (one shared FFT, per-listener extraction, background slices) — nothing forked.
+//
+// ★★ WHY fs/4 MAKES THIS CHEAP. Mixing by e^{-jπn/2} multiplies by 1, −j, −1, +j: no multiplies, only signs, and it
+//    leaves the even samples purely REAL and the odd ones purely IMAGINARY. A half-band filter has every tap at an
+//    even distance from its centre equal to zero, so with the centre at an odd index:
+//        I[m] = Σ_j g[j]·e[m−j]       (the (N+1)/2 non-zero taps, on the even stream e[m] = (−1)^m · x[2m])
+//        Q[m] = o[m − D]              (the centre tap alone, on the odd stream o[m] = −(−1)^m · x[2m+1], D = (M+1)/2)
+//    — one real FIR at the OUTPUT rate and a delay. Gain 2 overall, so a full-scale real tone is |z| = 1.
+//    The spectrum is not inverted: a carrier at f Hz lands at f − fs/4 in the complex output.
+// ★★ THE ALIAS (Stuart's aerial has a 0–40 MHz filter): at 64.8 MS/s anything at 32.4–40 MHz FOLDS, mirrored, to
+//    fs − f (35.1–36.8 MHz → 29.7–28.0 MHz, 10 m; ~39.8 MHz → 25 MHz, 12 m). That happens in the ADC, before this
+//    code — the tests show where it lands; the remedy is a 32 MHz low-pass or 129.6 MS/s.
+// ★★ THE IMAGE: the half-band's transition band sits at the two ends of the output (0 Hz and fs/2). A signal at f
+//    leaks into fs/2 − f by the filter's response there. The default design (kTaps) keeps that ≥ 70 dB down over
+//    0.75–31.65 MHz at 64.8 MS/s (test-rx888 measures it); below 0.75 MHz and above 31.65 it falls away.
+//
+// ★★★ SIMD (Stuart's rule, feedback_simd_everything): AVX2 (runtime-detected), SSE2, NEON, and a scalar fallback
+//     with IDENTICAL output — the same summation order in every path, no fused multiply-add anywhere (the contract
+//     pragmas below), so the tests compare bit for bit.
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64)
+#  include <immintrin.h>
+#  define VIBE_RX_X86 1
+#  if defined(__SSE2__) || defined(_M_X64)
+#    define VIBE_RX_SSE2 1
+#  endif
+#  if defined(__GNUC__) || defined(__clang__)
+#    define VIBE_RX_AVX2 1
+#  endif
+#endif
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#  include <arm_neon.h>
+#  define VIBE_RX_NEON 1
+#endif
+
+#if defined(__clang__)
+#  define VIBE_RX_NOCONTRACT _Pragma("clang fp contract(off)")
+#  define VIBE_RX_NOCONTRACT_FN
+#elif defined(__GNUC__)
+#  define VIBE_RX_NOCONTRACT
+#  define VIBE_RX_NOCONTRACT_FN __attribute__((optimize("fp-contract=off")))
+#else
+#  define VIBE_RX_NOCONTRACT
+#  define VIBE_RX_NOCONTRACT_FN
+#endif
+
+namespace vibe {
+namespace rx888dsp {
+
+enum class Simd { Auto, Scalar, Sse2, Avx2, Neon };
+inline const char* simdName(Simd s) {
+    switch (s) { case Simd::Scalar: return "scalar"; case Simd::Sse2: return "SSE2"; case Simd::Avx2: return "AVX2";
+                 case Simd::Neon: return "NEON"; default: return "auto"; }
+}
+/** The best this CPU runs. */
+inline Simd bestSimd() {
+#if defined(VIBE_RX_AVX2)
+    if (__builtin_cpu_supports("avx2")) return Simd::Avx2;
+#endif
+#if defined(VIBE_RX_SSE2)
+    return Simd::Sse2;
+#elif defined(VIBE_RX_NEON)
+    return Simd::Neon;
+#else
+    return Simd::Scalar;
+#endif
+}
+inline bool simdAvailable(Simd s) {
+    switch (s) {
+    case Simd::Scalar: return true;
+#if defined(VIBE_RX_SSE2)
+    case Simd::Sse2: return true;
+#endif
+#if defined(VIBE_RX_AVX2)
+    case Simd::Avx2: return __builtin_cpu_supports("avx2");
+#endif
+#if defined(VIBE_RX_NEON)
+    case Simd::Neon: return true;
+#endif
+    default: return false;
+    }
+}
+
+// ── the ADC's rails ────────────────────────────────────────────────────────────────────────────────────────────
+constexpr int16_t kClipHi = 32760, kClipLo = -32761;   // within 8 codes of a rail counts as clipped
+struct Stats {
+    uint64_t clips = 0, samples = 0;
+    int peak = 0;          // max |x| seen (int16 codes, de-randomised)
+    void reset() { clips = 0; samples = 0; peak = 0; }
+    double peakDbfs() const { return peak <= 0 ? -200.0 : 20.0 * std::log10((double)peak / 32768.0); }
+};
+constexpr float kScale = 1.0f / 32768.0f;
+
+inline int16_t derand(int16_t x) { const uint16_t u = (uint16_t)x; return (int16_t)((u & 1u) ? (u ^ 0xFFFEu) : u); }
+
+// ── stage 1: convert + split (pairs of samples → e, o) ──────────────────────────────────────────────────────────
+/** Scalar reference. `parity` = the global pair index of in[0] & 1 (the fs/4 sign pattern's phase). */
+VIBE_RX_NOCONTRACT_FN
+inline void splitConvertScalar(const int16_t* in, int nPairs, float* e, float* o, int parity, bool rnd, Stats& st) {
+    VIBE_RX_NOCONTRACT
+    int pk = st.peak; uint64_t cl = 0;
+    for (int p = 0; p < nPairs; ++p) {
+        int16_t a = in[2 * p], b = in[2 * p + 1];
+        if (rnd) { a = derand(a); b = derand(b); }
+        cl += (a > kClipHi || a < kClipLo) + (b > kClipHi || b < kClipLo);
+        pk = std::max(pk, std::max(std::abs((int)a), std::abs((int)b)));
+        const float s = ((parity + p) & 1) ? -kScale : kScale;
+        e[p] = (float)a * s;
+        o[p] = (float)b * -s;
+    }
+    st.peak = pk; st.clips += cl; st.samples += (uint64_t)nPairs * 2;
+}
+
+#if defined(VIBE_RX_SSE2)
+inline void splitConvertSse2(const int16_t* in, int nPairs, float* e, float* o, int parity, bool rnd, Stats& st) {
+    const __m128i one = _mm_set1_epi16(1), fffe = _mm_set1_epi16((short)0xFFFE);
+    const __m128i hi = _mm_set1_epi16(kClipHi), lo = _mm_set1_epi16(kClipLo);
+    const float k = kScale;
+    const __m128 sE = (parity & 1) ? _mm_setr_ps(-k, k, -k, k) : _mm_setr_ps(k, -k, k, -k);
+    const __m128 sO = _mm_sub_ps(_mm_setzero_ps(), sE);
+    __m128i mx = _mm_set1_epi16(0), mn = _mm_set1_epi16(0), cnt = _mm_setzero_si128();
+    uint64_t clips = 0;
+    int p = 0, run = 0;
+    for (; p + 4 <= nPairs; p += 4) {
+        __m128i v = _mm_loadu_si128((const __m128i*)(in + 2 * p));
+        if (rnd) {
+            const __m128i m = _mm_cmpeq_epi16(_mm_and_si128(v, one), one);
+            v = _mm_xor_si128(v, _mm_and_si128(m, fffe));
+        }
+        mx = _mm_max_epi16(mx, v); mn = _mm_min_epi16(mn, v);
+        cnt = _mm_sub_epi16(cnt, _mm_or_si128(_mm_cmpgt_epi16(v, hi), _mm_cmplt_epi16(v, lo)));
+        if (++run == 4096) {   // ★ the 16-bit lane counters are emptied long before they could wrap
+            alignas(16) int16_t c[8]; _mm_store_si128((__m128i*)c, cnt);
+            for (int i = 0; i < 8; ++i) clips += (uint16_t)c[i];
+            cnt = _mm_setzero_si128(); run = 0;
+        }
+        const __m128i ev = _mm_srai_epi32(_mm_slli_epi32(v, 16), 16), od = _mm_srai_epi32(v, 16);
+        _mm_storeu_ps(e + p, _mm_mul_ps(_mm_cvtepi32_ps(ev), sE));
+        _mm_storeu_ps(o + p, _mm_mul_ps(_mm_cvtepi32_ps(od), sO));
+    }
+    alignas(16) int16_t c[8], a[8], b[8];
+    _mm_store_si128((__m128i*)c, cnt); _mm_store_si128((__m128i*)a, mx); _mm_store_si128((__m128i*)b, mn);
+    int pk = st.peak;
+    for (int i = 0; i < 8; ++i) { clips += (uint16_t)c[i]; pk = std::max(pk, std::max(std::abs((int)a[i]), std::abs((int)b[i]))); }
+    st.peak = pk; st.clips += clips; st.samples += (uint64_t)p * 2;
+    if (p < nPairs) splitConvertScalar(in + 2 * p, nPairs - p, e + p, o + p, parity + p, rnd, st);
+}
+#endif
+
+#if defined(VIBE_RX_AVX2)
+__attribute__((target("avx2")))
+inline void splitConvertAvx2(const int16_t* in, int nPairs, float* e, float* o, int parity, bool rnd, Stats& st) {
+    const __m256i one = _mm256_set1_epi16(1), fffe = _mm256_set1_epi16((short)0xFFFE);
+    const __m256i hi = _mm256_set1_epi16(kClipHi), lo = _mm256_set1_epi16(kClipLo);
+    const float k = kScale;
+    const __m256 sE = (parity & 1) ? _mm256_setr_ps(-k, k, -k, k, -k, k, -k, k) : _mm256_setr_ps(k, -k, k, -k, k, -k, k, -k);
+    const __m256 sO = _mm256_sub_ps(_mm256_setzero_ps(), sE);
+    __m256i mx = _mm256_setzero_si256(), mn = _mm256_setzero_si256(), cnt = _mm256_setzero_si256();
+    uint64_t clips = 0;
+    int p = 0, run = 0;
+    for (; p + 8 <= nPairs; p += 8) {
+        __m256i v = _mm256_loadu_si256((const __m256i*)(in + 2 * p));
+        if (rnd) {
+            const __m256i m = _mm256_cmpeq_epi16(_mm256_and_si256(v, one), one);
+            v = _mm256_xor_si256(v, _mm256_and_si256(m, fffe));
+        }
+        mx = _mm256_max_epi16(mx, v); mn = _mm256_min_epi16(mn, v);
+        cnt = _mm256_sub_epi16(cnt, _mm256_or_si256(_mm256_cmpgt_epi16(v, hi), _mm256_cmpgt_epi16(lo, v)));
+        if (++run == 4096) {
+            alignas(32) int16_t c[16]; _mm256_store_si256((__m256i*)c, cnt);
+            for (int i = 0; i < 16; ++i) clips += (uint16_t)c[i];
+            cnt = _mm256_setzero_si256(); run = 0;
+        }
+        const __m256i ev = _mm256_srai_epi32(_mm256_slli_epi32(v, 16), 16), od = _mm256_srai_epi32(v, 16);
+        _mm256_storeu_ps(e + p, _mm256_mul_ps(_mm256_cvtepi32_ps(ev), sE));
+        _mm256_storeu_ps(o + p, _mm256_mul_ps(_mm256_cvtepi32_ps(od), sO));
+    }
+    alignas(32) int16_t c[16], a[16], b[16];
+    _mm256_store_si256((__m256i*)c, cnt); _mm256_store_si256((__m256i*)a, mx); _mm256_store_si256((__m256i*)b, mn);
+    int pk = st.peak;
+    for (int i = 0; i < 16; ++i) { clips += (uint16_t)c[i]; pk = std::max(pk, std::max(std::abs((int)a[i]), std::abs((int)b[i]))); }
+    st.peak = pk; st.clips += clips; st.samples += (uint64_t)p * 2;
+    if (p < nPairs) splitConvertScalar(in + 2 * p, nPairs - p, e + p, o + p, parity + p, rnd, st);
+}
+#endif
+
+#if defined(VIBE_RX_NEON)
+VIBE_RX_NOCONTRACT_FN
+inline void splitConvertNeon(const int16_t* in, int nPairs, float* e, float* o, int parity, bool rnd, Stats& st) {
+    VIBE_RX_NOCONTRACT
+    const int16x8_t one = vdupq_n_s16(1), fffe = vdupq_n_s16((int16_t)0xFFFE);
+    const int16x8_t hi = vdupq_n_s16(kClipHi), lo = vdupq_n_s16(kClipLo);
+    const float k = kScale;
+    const float se[4] = { (parity & 1) ? -k : k, (parity & 1) ? k : -k, (parity & 1) ? -k : k, (parity & 1) ? k : -k };
+    const float32x4_t sE = vld1q_f32(se), sO = vnegq_f32(sE);
+    int16x8_t mx = vdupq_n_s16(0), mn = vdupq_n_s16(0), cnt = vdupq_n_s16(0);
+    uint64_t clips = 0;
+    int p = 0, run = 0;
+    for (; p + 8 <= nPairs; p += 8) {
+        int16x8x2_t v = vld2q_s16(in + 2 * p);     // ★ de-interleaves: val[0] = even samples, val[1] = odd
+        for (int h = 0; h < 2; ++h) {
+            int16x8_t x = v.val[h];
+            if (rnd) {
+                const uint16x8_t m = vceqq_s16(vandq_s16(x, one), one);
+                x = veorq_s16(x, vandq_s16(vreinterpretq_s16_u16(m), fffe));
+            }
+            mx = vmaxq_s16(mx, x); mn = vminq_s16(mn, x);
+            const uint16x8_t c = vorrq_u16(vcgtq_s16(x, hi), vcltq_s16(x, lo));
+            cnt = vsubq_s16(cnt, vreinterpretq_s16_u16(c));
+            v.val[h] = x;
+        }
+        if (++run == 4096) {
+            int16_t c[8]; vst1q_s16(c, cnt);
+            for (int i = 0; i < 8; ++i) clips += (uint16_t)c[i];
+            cnt = vdupq_n_s16(0); run = 0;
+        }
+        const float32x4_t e0 = vcvtq_f32_s32(vmovl_s16(vget_low_s16(v.val[0]))), e1 = vcvtq_f32_s32(vmovl_s16(vget_high_s16(v.val[0])));
+        const float32x4_t o0 = vcvtq_f32_s32(vmovl_s16(vget_low_s16(v.val[1]))), o1 = vcvtq_f32_s32(vmovl_s16(vget_high_s16(v.val[1])));
+        vst1q_f32(e + p, vmulq_f32(e0, sE)); vst1q_f32(e + p + 4, vmulq_f32(e1, sE));
+        vst1q_f32(o + p, vmulq_f32(o0, sO)); vst1q_f32(o + p + 4, vmulq_f32(o1, sO));
+    }
+    int16_t c[8], a[8], b[8];
+    vst1q_s16(c, cnt); vst1q_s16(a, mx); vst1q_s16(b, mn);
+    int pk = st.peak;
+    for (int i = 0; i < 8; ++i) { clips += (uint16_t)c[i]; pk = std::max(pk, std::max(std::abs((int)a[i]), std::abs((int)b[i]))); }
+    st.peak = pk; st.clips += clips; st.samples += (uint64_t)p * 2;
+    if (p < nPairs) splitConvertScalar(in + 2 * p, nPairs - p, e + p, o + p, parity + p, rnd, st);
+}
+#endif
+
+inline void splitConvert(Simd s, const int16_t* in, int nPairs, float* e, float* o, int parity, bool rnd, Stats& st) {
+    switch (s) {
+#if defined(VIBE_RX_AVX2)
+    case Simd::Avx2: splitConvertAvx2(in, nPairs, e, o, parity, rnd, st); return;
+#endif
+#if defined(VIBE_RX_SSE2)
+    case Simd::Sse2: splitConvertSse2(in, nPairs, e, o, parity, rnd, st); return;
+#endif
+#if defined(VIBE_RX_NEON)
+    case Simd::Neon: splitConvertNeon(in, nPairs, e, o, parity, rnd, st); return;
+#endif
+    default: splitConvertScalar(in, nPairs, e, o, parity, rnd, st); return;
+    }
+}
+
+// ── stage 2: the half-band FIR on the even stream, interleaved with the delayed odd stream ──────────────────────
+/** Scalar reference: out[2m] = Σ_k g[k]·eb[m+k] (k ascending), out[2m+1] = ob[m]. */
+VIBE_RX_NOCONTRACT_FN
+inline void firScalar(const float* g, int L, const float* eb, const float* ob, int n, float* out) {
+    VIBE_RX_NOCONTRACT
+    for (int m = 0; m < n; ++m) {
+        float acc = 0.0f;
+        for (int k = 0; k < L; ++k) { const float t = g[k] * eb[m + k]; acc = acc + t; }
+        out[2 * m] = acc; out[2 * m + 1] = ob[m];
+    }
+}
+
+#if defined(VIBE_RX_SSE2)
+inline void firSse2(const float* g, int L, const float* eb, const float* ob, int n, float* out) {
+    int m = 0;
+    for (; m + 16 <= n; m += 16) {   // four independent chains — each one still sums k in order
+        __m128 a0 = _mm_setzero_ps(), a1 = _mm_setzero_ps(), a2 = _mm_setzero_ps(), a3 = _mm_setzero_ps();
+        const float* p = eb + m;
+        for (int k = 0; k < L; ++k) {
+            const __m128 c = _mm_set1_ps(g[k]);
+            a0 = _mm_add_ps(a0, _mm_mul_ps(c, _mm_loadu_ps(p + k)));
+            a1 = _mm_add_ps(a1, _mm_mul_ps(c, _mm_loadu_ps(p + k + 4)));
+            a2 = _mm_add_ps(a2, _mm_mul_ps(c, _mm_loadu_ps(p + k + 8)));
+            a3 = _mm_add_ps(a3, _mm_mul_ps(c, _mm_loadu_ps(p + k + 12)));
+        }
+        const __m128 acc[4] = { a0, a1, a2, a3 };
+        for (int j = 0; j < 4; ++j) {
+            const __m128 q = _mm_loadu_ps(ob + m + 4 * j);
+            _mm_storeu_ps(out + 2 * (m + 4 * j), _mm_unpacklo_ps(acc[j], q));
+            _mm_storeu_ps(out + 2 * (m + 4 * j) + 4, _mm_unpackhi_ps(acc[j], q));
+        }
+    }
+    if (m < n) firScalar(g, L, eb + m, ob + m, n - m, out + 2 * m);
+}
+#endif
+
+#if defined(VIBE_RX_AVX2)
+__attribute__((target("avx2")))
+inline void firAvx2(const float* g, int L, const float* eb, const float* ob, int n, float* out) {
+    int m = 0;
+    for (; m + 32 <= n; m += 32) {
+        __m256 a0 = _mm256_setzero_ps(), a1 = _mm256_setzero_ps(), a2 = _mm256_setzero_ps(), a3 = _mm256_setzero_ps();
+        const float* p = eb + m;
+        for (int k = 0; k < L; ++k) {
+            const __m256 c = _mm256_set1_ps(g[k]);
+            a0 = _mm256_add_ps(a0, _mm256_mul_ps(c, _mm256_loadu_ps(p + k)));
+            a1 = _mm256_add_ps(a1, _mm256_mul_ps(c, _mm256_loadu_ps(p + k + 8)));
+            a2 = _mm256_add_ps(a2, _mm256_mul_ps(c, _mm256_loadu_ps(p + k + 16)));
+            a3 = _mm256_add_ps(a3, _mm256_mul_ps(c, _mm256_loadu_ps(p + k + 24)));
+        }
+        const __m256 acc[4] = { a0, a1, a2, a3 };
+        for (int j = 0; j < 4; ++j) {
+            const __m256 q = _mm256_loadu_ps(ob + m + 8 * j);
+            const __m256 lo = _mm256_unpacklo_ps(acc[j], q), hi = _mm256_unpackhi_ps(acc[j], q);
+            _mm256_storeu_ps(out + 2 * (m + 8 * j), _mm256_permute2f128_ps(lo, hi, 0x20));
+            _mm256_storeu_ps(out + 2 * (m + 8 * j) + 8, _mm256_permute2f128_ps(lo, hi, 0x31));
+        }
+    }
+    if (m < n) firScalar(g, L, eb + m, ob + m, n - m, out + 2 * m);
+}
+#endif
+
+#if defined(VIBE_RX_NEON)
+VIBE_RX_NOCONTRACT_FN
+inline void firNeon(const float* g, int L, const float* eb, const float* ob, int n, float* out) {
+    VIBE_RX_NOCONTRACT
+    int m = 0;
+    for (; m + 16 <= n; m += 16) {
+        float32x4_t a0 = vdupq_n_f32(0), a1 = vdupq_n_f32(0), a2 = vdupq_n_f32(0), a3 = vdupq_n_f32(0);
+        const float* p = eb + m;
+        for (int k = 0; k < L; ++k) {
+            const float32x4_t c = vdupq_n_f32(g[k]);
+            // ★ vmul then vadd, never vmla/vfma — the same rounding as the scalar path
+            a0 = vaddq_f32(a0, vmulq_f32(c, vld1q_f32(p + k)));
+            a1 = vaddq_f32(a1, vmulq_f32(c, vld1q_f32(p + k + 4)));
+            a2 = vaddq_f32(a2, vmulq_f32(c, vld1q_f32(p + k + 8)));
+            a3 = vaddq_f32(a3, vmulq_f32(c, vld1q_f32(p + k + 12)));
+        }
+        const float32x4_t acc[4] = { a0, a1, a2, a3 };
+        for (int j = 0; j < 4; ++j) {
+            float32x4x2_t iq; iq.val[0] = acc[j]; iq.val[1] = vld1q_f32(ob + m + 4 * j);
+            vst2q_f32(out + 2 * (m + 4 * j), iq);
+        }
+    }
+    if (m < n) firScalar(g, L, eb + m, ob + m, n - m, out + 2 * m);
+}
+#endif
+
+inline void fir(Simd s, const float* g, int L, const float* eb, const float* ob, int n, float* out) {
+    switch (s) {
+#if defined(VIBE_RX_AVX2)
+    case Simd::Avx2: firAvx2(g, L, eb, ob, n, out); return;
+#endif
+#if defined(VIBE_RX_SSE2)
+    case Simd::Sse2: firSse2(g, L, eb, ob, n, out); return;
+#endif
+#if defined(VIBE_RX_NEON)
+    case Simd::Neon: firNeon(g, L, eb, ob, n, out); return;
+#endif
+    default: firScalar(g, L, eb, ob, n, out); return;
+    }
+}
+
+// ── the filter design ───────────────────────────────────────────────────────────────────────────────────────────
+inline double besselI0(double x) {
+    double s = 1.0, t = 1.0;
+    for (int k = 1; k < 60; ++k) { t *= (x / (2.0 * k)) * (x / (2.0 * k)); s += t; if (t < 1e-17 * s) break; }
+    return s;
+}
+/** ★ THE DEFAULT LENGTH: 215 taps (108 non-zero + the centre), Kaiser β 8 — at 64.8 MS/s the image is ≥ 70 dB down
+ *  from 0.75 MHz to 31.65 MHz and ≥ 80 dB from 1 to 31.4 MHz (test-rx888 measures it). Swept 2026-11-30: 151 taps
+ *  gave only 57 dB at 1 MHz; 311 taps (β 7) would reach 70 dB at 0.5 MHz for 45 % more work — not worth it for the
+ *  bottom of MW, whose image partner (31.7–31.9 MHz) is a quiet part of the spectrum. Must be 4k+3. */
+constexpr int kTaps = 215;
+constexpr double kBeta = 8.0;
+/** The non-zero, non-centre taps of a Kaiser half-band of `taps` (4k+3), ×2 and normalised so they sum to exactly 1
+ *  (the centre tap, 0.5 × 2, is the odd stream's unity delay). */
+inline std::vector<float> designHalfband(int taps, double beta) {
+    if (taps < 7) taps = 7;
+    while ((taps - 3) % 4 != 0) ++taps;
+    const int M = (taps - 1) / 2;
+    std::vector<double> h((size_t)taps, 0.0);
+    const double i0b = besselI0(beta);
+    for (int n = 0; n < taps; ++n) {
+        const int d = n - M;
+        if (d == 0 || (d & 1) == 0) continue;            // centre handled apart; even offsets are the half-band zeros
+        const double sinc = std::sin(M_PI * d * 0.5) / (M_PI * d);
+        const double r = 2.0 * n / (taps - 1) - 1.0;
+        h[(size_t)n] = sinc * besselI0(beta * std::sqrt(std::max(0.0, 1.0 - r * r))) / i0b;
+    }
+    double sum = 0.0;
+    for (int n = 0; n < taps; n += 2) sum += h[(size_t)n];
+    std::vector<float> g;
+    for (int n = 0; n < taps; n += 2) g.push_back((float)(h[(size_t)n] / sum));
+    return g;
+}
+
+/** ★★★ THE WHOLE STAGE, streaming: int16 real at fs in, complex float at fs/2 out. Not thread-safe (one per radio,
+ *  on the converter thread). Buffers grow to the largest block once and are reused — no per-call allocation. */
+class RealToComplex {
+public:
+    explicit RealToComplex(int taps = kTaps, double beta = kBeta, Simd s = Simd::Auto) { configure(taps, beta, s); }
+    void configure(int taps, double beta, Simd s = Simd::Auto) {
+        g_ = designHalfband(taps, beta);
+        L_ = (int)g_.size();
+        taps_ = 2 * L_ - 1;
+        const int M = (taps_ - 1) / 2;
+        D_ = (M + 1) / 2;
+        simd_ = (s == Simd::Auto || !simdAvailable(s)) ? bestSimd() : s;
+        reset();
+    }
+    void reset() {
+        eh_.assign((size_t)L_ - 1, 0.0f); oh_.assign((size_t)D_, 0.0f);
+        pair_ = 0; haveCarry_ = false;
+    }
+    Simd simd() const { return simd_; }
+    int taps() const { return taps_; }
+    int nonZeroTaps() const { return L_ + 1; }
+    /** Samples of group delay at the OUTPUT rate (what a tone's phase is late by). */
+    double delayOut() const { return (double)(L_ - 1) / 2.0; }
+    void setRandomiser(bool on) { rnd_ = on; }
+    bool randomiser() const { return rnd_; }
+
+    /** `n` int16 samples → up to (n+carry)/2 complex samples in `out` (interleaved I, Q). Returns the complex count.
+     *  `st` accumulates the clip / peak figures. */
+    int process(const int16_t* in, int n, float* out, Stats& st) {
+        if (n <= 0) return 0;
+        const int16_t* src = in;
+        int cnt = n;
+        if (haveCarry_) {   // an odd block left one sample over — pair it with this block's first
+            int16_t two[2] = { carry_, in[0] };
+            pairs(two, 1, out, st);
+            haveCarry_ = false;
+            src = in + 1; cnt = n - 1;
+            const int done = 1;
+            const int more = cnt / 2;
+            if (more > 0) pairs(src, more, out + 2 * done, st);
+            if (cnt & 1) { carry_ = src[cnt - 1]; haveCarry_ = true; }
+            return done + more;
+        }
+        const int np = cnt / 2;
+        if (np > 0) pairs(src, np, out, st);
+        if (cnt & 1) { carry_ = src[cnt - 1]; haveCarry_ = true; }
+        return np;
+    }
+
+private:
+    void pairs(const int16_t* in, int np, float* out, Stats& st) {
+        const size_t need = (size_t)np + (size_t)L_ + 64;
+        if (eb_.size() < need) { eb_.assign(need, 0.0f); ob_.assign(need, 0.0f); }
+        std::memcpy(eb_.data(), eh_.data(), sizeof(float) * (size_t)(L_ - 1));
+        std::memcpy(ob_.data(), oh_.data(), sizeof(float) * (size_t)D_);
+        splitConvert(simd_, in, np, eb_.data() + (L_ - 1), ob_.data() + D_, (int)(pair_ & 1), rnd_, st);
+        fir(simd_, g_.data(), L_, eb_.data(), ob_.data(), np, out);
+        std::memcpy(eh_.data(), eb_.data() + np, sizeof(float) * (size_t)(L_ - 1));
+        std::memcpy(oh_.data(), ob_.data() + np, sizeof(float) * (size_t)D_);
+        pair_ += (uint64_t)np;
+    }
+    std::vector<float> g_, eh_, oh_, eb_, ob_;
+    int L_ = 0, D_ = 0, taps_ = 0;
+    Simd simd_ = Simd::Scalar;
+    bool rnd_ = true;
+    uint64_t pair_ = 0;
+    int16_t carry_ = 0; bool haveCarry_ = false;
+};
+
+}  // namespace rx888dsp
+}  // namespace vibe
