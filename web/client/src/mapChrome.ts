@@ -1936,7 +1936,7 @@ export class TrackView {
     const order = Array.from(fresh.keys());
     order.forEach((k, i) => { if (shown.has(k)) lastIdx = i; });
     const tailRows: HTMLElement[] = [];
-    order.forEach((k, i) => { if (shown.has(k)) return; if (i > lastIdx && lastIdx >= 0) tailRows.push(fresh.get(k)!); else held++; });
+    order.forEach((k, i) => { if (shown.has(k)) return; if (this.onRowsEnd && i > lastIdx && lastIdx >= 0) tailRows.push(fresh.get(k)!); else held++; });   // ★ only a list that pages (MESSAGES)
     const moreNew = t.querySelector('.trkMore') as HTMLElement | null, moreOld = this.rowsEl.querySelector('.trkMore') as HTMLElement | null;
     if (tailRows.length) { const frag = document.createDocumentFragment(); for (const r of tailRows) frag.appendChild(r); if (moreOld) this.rowsEl.insertBefore(frag, moreOld); else this.rowsEl.appendChild(frag); }
     // the end line ("Scroll for older …") follows the list's own words, at the end

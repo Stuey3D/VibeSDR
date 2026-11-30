@@ -929,11 +929,11 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
   /* ★★★ b101 paused by a scroll, the rows held stay put — but OLDER rows (a MESSAGES page fetched as the reader reached the
    *  end) come after the last row held: they go in at the bottom, where the reader is heading. Only the NEW ones are held. */
   const rows = useMemo(() => {
-    if (!held) return L.rows;
+    if (!held || !L.onEnd) return held ?? L.rows;   // ★ only a list that pages (MESSAGES) takes older rows at its foot
     const hk = new Set(held.map((h) => h.key));
     let last = -1; L.rows.forEach((r, i) => { if (hk.has(r.key)) last = i; });
     return last < 0 ? held : [...held, ...L.rows.slice(last + 1).filter((r) => !hk.has(r.key))];
-  }, [held, L.rows]);
+  }, [held, L.rows, L.onEnd]);
   const newN = held ? L.rows.filter((r) => !rows.some((h) => h.key === r.key)).length : 0;
   useEffect(() => { setHeld(null); }, [L.tab, L.filter]);   // ★ b101 a new filter is a new list too
   const pad = g.short ? 0 : 0;

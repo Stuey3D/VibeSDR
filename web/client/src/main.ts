@@ -11404,13 +11404,6 @@ function asOpenNow(o: AsOpenArgs) {
     asView.onRow = (k) => { if (k.startsWith('ndb:') && !k.startsWith('ndb:tile:')) ndbView?.select(Number(k.slice(4)) || 0, true); };
     // ★★ tap an aircraft (its row or its icon) → MESSAGES shows its messages only; a message row finds its aircraft
     asView.onSel = (k) => { if (k.startsWith('a:') && k !== asMsgKey) { asMsgKey = k; msgRowCap = LIVE_ROW_CAP; avLogKick(); if (asView?.tab === 'messages') asRender(); } };
-    // ★★★ b101 the end of the MESSAGES list: draw the next page of what is held, else fetch older (at the poll's floor)
-    asView.onRowsEnd = () => {
-      if (asView?.tab !== 'messages') return;
-      if (msgRowCap < msgAllN) { msgRowCap += LIVE_ROW_CAP; asRender(); return; }
-      const st = avKeyS && avKeyS.key === avKeyOf(asMsgKey) ? avKeyS : avLogS;
-      if (st.v2 && st.more && !avLogOlder) { avLogOlder = true; avLogKick(); }
-    };
   }
   closePanels();
   asView.show(myPos());
@@ -11510,6 +11503,14 @@ function avLogKick() {
 function avLogStart() {
   void avLogTick();
   if (!avLogT) avLogT = setInterval(() => { void avLogTick(); }, AV_MSGS_POLL_MS);
+}
+/** ★★★ beta100 hotfix the end of the MESSAGES list: the next page of what is held, else an older page (at the poll's floor).
+ *  Set on the view only while MESSAGES is the tab (a paused AIRCRAFT list keeps its old rule: every new row held). */
+function asRowsEnd() {
+  if (asView?.tab !== 'messages') return;
+  if (msgRowCap < msgAllN) { msgRowCap += LIVE_ROW_CAP; asRender(); return; }
+  const st = avKeyS && avKeyS.key === avKeyOf(asMsgKey) ? avKeyS : avLogS;
+  if (st.v2 && st.more && !avLogOlder) { avLogOlder = true; avLogKick(); }
 }
 /** For drivers: the log list's state. */
 (window as any).__vibeAvLog = () => ({ ok: avLogS.ok, n: avLogS.msgs.length, cur: avLogS.cur, win: avLogWant, ceil: avLogCeil, polling: !!avLogT,
@@ -11858,6 +11859,7 @@ function asRender() {
   const tabs = liveTabs('airsea', tabHave, live, asOpenedTab);
   const tab = liveTabPick(tabs, asPicked, live, asOpenedTab) ?? 'aircraft';
   v.setTabs(tabs.map((t) => ({ id: t, label: t === 'messages' ? `${TAB_LABEL[t]} \u00b7 ${msgWords}` : TAB_LABEL[t], n: t === 'messages' ? msgCount : tabHave[t] ?? 0 })), tab, (t) => { asPicked = t as LiveTab; msgRowCap = LIVE_ROW_CAP; asRender(); });
+  v.onRowsEnd = tab === 'messages' ? asRowsEnd : null;   // ★ beta100 hotfix only MESSAGES pages
   // ★★ ADS-B live: one list like every other (Stuart 16:53) — nearest / latest
   if (adsbOn) { adsbChromeMount(v, tab); adsbRender(); }
   // ★★ beta96 stage 8 NDB live: its controls in MAP CONTROLS, its layer on the map; beta97 its beacons in the ONE LIST
