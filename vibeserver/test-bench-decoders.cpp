@@ -148,7 +148,8 @@ int main() {
     ok(recommendDecoders(4, 6.0, 10, 37.0) == 4, "4 cores, 10 listeners at 6 %, FT8 at 37 %: 4 decoders");
     ok(recommendDecoders(4, 6.0, 0, 37.0) == 5, "...and 5 with nobody listening");
     ok(recommendDecoders(2, 30.0, 10, 50.0) == 1, "an overloaded box still allows ONE, at the lowest priority");
-    ok(recommendDecoders(16, 1.0, 10, 2.0) == 20, "a big machine is capped at 20 — past that the link decides");
+    { vibe::mapceil::setRamMbForTest(16384); ok(recommendDecoders(16, 1.0, 10, 2.0) == 128, "a big machine: its RAM decides (16 GB → 128), no fixed 20");
+      vibe::mapceil::setRamMbForTest(1024); ok(recommendDecoders(16, 1.0, 10, 2.0) == 8, "...and 1 GB → 8"); vibe::mapceil::setRamMbForTest(0); }
     ok(recommendDecoders(4, 6.0, 10, 0.0) == 1, "an unmeasured decoder recommends the floor, never 'unlimited'");
     std::printf("%s\n", fails ? "FAILED" : "all passed");
     return fails ? 1 : 0;

@@ -18,6 +18,7 @@
 //  ★ Measured as PROCESS CPU (getrusage) across the row, because SSTV and FT8 decode on threads of
 //    their own. The radio is stopped while the benchmark runs, so nothing else of ours is counted.
 #pragma once
+#include "vibe_map_ceiling.h"
 #include "decoders/fsk_decoder.h"
 #include "decoders/wefax_decoder.h"
 #include "decoders/sstv_decoder.h"
@@ -451,17 +452,27 @@ inline std::vector<Row> runDecoderRows(double seconds, const std::function<void(
     return rows;
 }
 
+/** ★★★ NO FIXED CAP (Stuart 11-30, the RX888 on a Ryzen 5 5500: "20 decoders seems very low for a system of this
+ *  calibre" — the CPU allowed ~590, a fixed 20 cut it). The ceiling is a share of THIS MACHINE's RAM (the map ceilings'
+ *  rule, vibe_map_ceiling.h): a quarter of it at ~32 MB a decoder (an honest upper figure: audio rings, FFT plans,
+ *  WEFAX/SSTV image buffers). 512 MB → 4 · 1 GB → 8 · 4 GB → 32 · 16 GB → 123. The CPU measurement decides first;
+ *  this only stops a huge core count from promising more than the memory holds. */
+inline int decoderRamCeiling() {
+    const uint64_t mb = vibe::mapceil::ramMb();
+    return (int)std::max<uint64_t>(1, (mb / 4) / 32);
+}
+
 /** ★★★ HOW MANY AT ONCE. The spare cores' green budget (70 % each, all but the one the shared
  *  front holds — the same budget as the locked-range listener estimate) MINUS a full house of
  *  listeners, divided by the HEAVIEST decoder: a limit must hold whatever mix people pick, and
  *  they pick FT8. `plannedUsers` is the listener load the decoders must leave room for.
  *  ★ At least 1 — a box that can run a listener can run one decoder at the lowest priority; at
- *    most 20, past which the uplink and the listener cap decide, not the CPU. */
+ *    most decoderRamCeiling() — no fixed number (Stuart 11-30). */
 inline int recommendDecoders(long cores, double perListenerPct, int plannedUsers, double heaviestPct) {
     const double budget = 70.0 * std::max(1L, cores - 1);
     const double left = budget - std::max(0.0, perListenerPct) * std::max(0, plannedUsers);
     if (heaviestPct <= 0) return 1;
-    return std::max(1, std::min(20, (int)std::floor(left / heaviestPct)));
+    return std::max(1, std::min(decoderRamCeiling(), (int)std::floor(left / heaviestPct)));
 }
 
 } // namespace benchdec
