@@ -309,6 +309,13 @@ function facetsOf(all) {
   const order = (mp) => Array.from(mp).sort((x, y) => y[1] - x[1] || String(x[0]).localeCompare(String(y[0])));
   return { bands: order(b), modes: order(m) };
 }
+/* ★★★ 11-30 the ALL chip at the head of the BAND and MODE rows: pressed while every chip of its row is on (pressing it turns
+ *  them all off); otherwise pressing it turns them all on — one press, never one chip at a time */
+function allOn(facets, off) { return facets.every((x) => !off.has(x[0])); }
+function allFlip(facets, off) {
+  if (allOn(facets, off)) for (const x of facets) off.add(x[0]);
+  else off.clear();
+}
 function filtOk(s) { return !bandOff.has(s.band || '?') && !modeOff.has(s.fam || s.mode || '?'); }
 /* ★ STORED + LIVE, each station once: the newer report wins the marker (its mode, band, SNR, time); a stored station
  *  keeps its count and its modes. Live spots are this page's own, all recent, and honour the window too. */
@@ -487,8 +494,10 @@ function ctlSync() {
       + (rOn ? '<div class="sh" style="margin-top:8px">RADIO</div><div class="amSel" data-navrow role="group" aria-label="Radio">' + chip('data-radio', '', 'ALL RADIOS', !radioPick, 'Every radio on this server')
         + radios.map((r) => chip('data-radio', r.id, r.name + (r.n != null ? ' · ' + r.n : ''), r.id === radioPick, 'Only the stations ' + r.name + ' heard')).join('') + '</div>' : '')
       + (FACETS.bands.length > 1 || bandOff.size ? '<div class="sh" style="margin-top:8px">BAND</div><div class="amSel" data-navrow role="group" aria-label="Bands">'
+        + chip('data-band-all', '1', 'ALL', allOn(FACETS.bands, bandOff), allOn(FACETS.bands, bandOff) ? 'Turn every band off' : 'Turn every band on')
         + FACETS.bands.map((x) => chip('data-band', x[0], x[0], !bandOff.has(x[0]), x[1] + ' station' + (x[1] === 1 ? '' : 's') + ' on ' + x[0])).join('') + '</div>' : '')
       + (FACETS.modes.length > 1 || modeOff.size ? '<div class="sh" style="margin-top:8px">MODE</div><div class="amSel" data-navrow role="group" aria-label="Modes">'
+        + chip('data-mode-all', '1', 'ALL', allOn(FACETS.modes, modeOff), allOn(FACETS.modes, modeOff) ? 'Turn every mode off' : 'Turn every mode on')
         + FACETS.modes.map((x) => chip('data-mode', x[0], x[0], !modeOff.has(x[0]), x[1] + ' station' + (x[1] === 1 ? '' : 's') + ' in ' + x[0])).join('') + '</div>' : '')
       + '<div class="amNote">' + esc(notes.join(' · ')) + '</div><div class="amClock" id="amClock"></div>';
     tick();
@@ -505,6 +514,8 @@ function ctlWire() {
       try { if (others) localStorage.removeItem(OTHERS_KEY); else localStorage.setItem(OTHERS_KEY, '0'); } catch (e2) { /* private window */ }
       if (!others) radioPick = '';
     } else if (t.dataset.radio !== undefined) { if ((t.dataset.radio || '') === radioPick) return; radioPick = t.dataset.radio || ''; }
+    else if (t.dataset.bandAll !== undefined) { allFlip(FACETS.bands, bandOff); filtSave(); refitWanted = true; }
+    else if (t.dataset.modeAll !== undefined) { allFlip(FACETS.modes, modeOff); filtSave(); refitWanted = true; }
     else if (t.dataset.band !== undefined) { const b = t.dataset.band; if (bandOff.has(b)) bandOff.delete(b); else bandOff.add(b); filtSave(); refitWanted = true; }
     else if (t.dataset.mode !== undefined) { const m = t.dataset.mode; if (modeOff.has(m)) modeOff.delete(m); else modeOff.add(m); filtSave(); refitWanted = true; }
     else return;
@@ -579,7 +590,7 @@ function dmKeyPress(id) {
 // ★ …and the box's EXPLAIN pressed there reaches here (the storage event of the same origin)
 addEventListener('storage', (e) => { if (e.key !== DM_EXPLAIN_KEY) return; dmExplain = e.newValue === '1'; if (dmExplain) dmExpand = true; listSync(); });
 
-/* ── THE LIST: a tab per layer with something in the window (and the live one); latest or nearest first; 300 rows a tab ── */
+/* ── THE LIST: a tab per layer with something in the window (and the live one); latest or nearest first; every row, pages of 100 ── */
 let listSort = 'latest';
 function listSync() {
   const n = amCounts();
@@ -613,20 +624,34 @@ function listSync() {
   const near = listSort === 'nearest';
   const by = (a, b, ka, kb) => (near ? ((ka == null ? 1e9 : ka) - (kb == null ? 1e9 : kb)) : 0);
   const kmOf = (x) => (x.km != null ? x.km : null);
-  let rows = [];
-  if (tab === 'spots') rows = spots.slice().sort((a, b) => by(a, b, kmOf(a), kmOf(b)) || b.timestamp - a.timestamp).slice(0, 300).map((s) => ({ key: s.callsign, colour: s.colour, name: s.callsign,
-      second: [s.mode, s.band, s.country, s.stored ? amSrcWords(s.src) : 'Heard by this page’s decoder'].filter(Boolean).join(' · '), pill: [s.km != null ? s.km + ' km' : '', s.snr != null ? (s.snr > 0 ? '+' : '') + s.snr + ' dB' : ''], age: amAgo((nowMs - s.timestamp) / 1000) }));
-  else if (tab === 'aprs') rows = aprsIn().slice().sort((a, b) => by(a, b, a.km, b.km) || a.age - b.age).slice(0, 300).map((a) => ({ key: a.key, colour: '#88CCEE', name: a.call,
-      second: [a.symName || 'APRS', a.comment].filter(Boolean).join(' · '), pill: [a.km != null ? a.km + ' km' : ''], age: amAgo(a.age) }));
-  // ★★★ beta98-2 every mesh node (was the first 300)
-  else if (tab === 'mesh') rows = meshIn().slice().sort((a, b) => by(a, b, parseFloat(a.dist) || null, parseFloat(b.dist) || null) || a.age - b.age).map((x) => ({ key: x.key, colour: AM_MESH_COL[x.net] || '#67ea94', name: x.name,
-      second: [x.net, x.what, x.live ? 'heard now' : 'remembered'].filter(Boolean).join(' · '), pill: [x.dist || ''], age: amAgo(x.age) }));
-  else rows = beaconsIn().slice().sort((a, b) => a.age - b.age).map((x) => ({ key: x.key, colour: '#d2a8ff', name: x.call, second: x.where + ' · ' + x.bands.join(' '), age: amAgo(x.age) }));
-  const html = rows.map((r) => VibeMapChrome.mapRowHtml(r)).join('') || '<div class="trkRow" style="cursor:default"><span class="id"><small>' + esc(tab === 'mesh' ? 'No mesh node with a position in this window — ISM mode hears MeshCore and Meshtastic.'
+  /* ★★★ 11-30 EVERY ROW, A PAGE OF 100 DRAWN (src/utils/listPages.ts through the chrome's own pager — the MESSAGES tab's path,
+   *  the community map's): the 300-row cap is gone; the chip and the tab say the true total, the page bar is the list's last
+   *  line, the order is held off page 1. A row's HTML is made only for the page drawn. */
+  let src = [], rowOf = null;
+  if (tab === 'spots') {
+    src = spots.slice().sort((a, b) => by(a, b, kmOf(a), kmOf(b)) || b.timestamp - a.timestamp);
+    rowOf = (s) => ({ key: s.callsign, colour: s.colour, name: s.callsign,
+      second: [s.mode, s.band, s.country, s.stored ? amSrcWords(s.src) : 'Heard by this page’s decoder'].filter(Boolean).join(' · '), pill: [s.km != null ? s.km + ' km' : '', s.snr != null ? (s.snr > 0 ? '+' : '') + s.snr + ' dB' : ''], age: amAgo((nowMs - s.timestamp) / 1000) });
+  } else if (tab === 'aprs') {
+    src = aprsIn().slice().sort((a, b) => by(a, b, a.km, b.km) || a.age - b.age);
+    rowOf = (a) => ({ key: a.key, colour: '#88CCEE', name: a.call, second: [a.symName || 'APRS', a.comment].filter(Boolean).join(' · '), pill: [a.km != null ? a.km + ' km' : ''], age: amAgo(a.age) });
+  } else if (tab === 'mesh') {
+    src = meshIn().slice().sort((a, b) => by(a, b, parseFloat(a.dist) || null, parseFloat(b.dist) || null) || a.age - b.age);
+    rowOf = (x) => ({ key: x.key, colour: AM_MESH_COL[x.net] || '#67ea94', name: x.name, second: [x.net, x.what, x.live ? 'heard now' : 'remembered'].filter(Boolean).join(' · '), pill: [x.dist || ''], age: amAgo(x.age) });
+  } else {
+    src = beaconsIn().slice().sort((a, b) => a.age - b.age);
+    rowOf = (x) => ({ key: x.key, colour: '#d2a8ff', name: x.call, second: x.where + ' · ' + x.bands.join(' '), age: amAgo(x.age) });
+  }
+  const keyOf = (x) => String(tab === 'spots' ? x.callsign : x.key);
+  const empty = '<div class="trkRow" style="cursor:default"><span class="id"><small>' + esc(tab === 'mesh' ? 'No mesh node with a position in this window — ISM mode hears MeshCore and Meshtastic.'
     : tab === 'beacons' ? 'No NCDXF beacon heard in this window — the NCDXF decoder tracks them.' : tab === 'aprs' ? 'No APRS station with a position in this window.' : 'No station with a locator in this window.') + '</small></span></div>';
   const shownN = (show.spots ? n.spots : 0) + (show.aprs ? n.aprs : 0) + (show.mesh ? n.mesh : 0) + (show.beacons ? n.beacons : 0);
-  MC.list({ items: [], rowsHtml: html, count: rows.length, status: shownN + ' station' + (shownN === 1 ? '' : 's') + ' on the map' + (unplaced ? ' · ' + unplaced + ' heard without a locator' : '')
-    + (srvOk ? ' · ' + ((WINDOWS.find((w) => w.id === win) || { words: '' }).words) : ''), rx: me });
+  MC.list({ items: [], count: src.length, rx: me,
+    rows: src.length ? { keys: src.map(keyOf), html: (i) => VibeMapChrome.mapRowHtml(rowOf(src[i])), noun: tab === 'mesh' ? 'nodes' : tab === 'beacons' ? 'beacons' : 'stations',
+      total: src.length, ctx: tab + '|' + listSort + '|' + radioPick + '|' + Array.from(bandOff).join(',') + '|' + Array.from(modeOff).join(',') } : undefined,
+    rowsHtml: src.length ? undefined : empty,
+    status: shownN + ' station' + (shownN === 1 ? '' : 's') + ' on the map' + (unplaced ? ' · ' + unplaced + ' heard without a locator' : '')
+    + (srvOk ? ' · ' + ((WINDOWS.find((w) => w.id === win) || { words: '' }).words) : '') });
   MC.listSort(tab === 'beacons' ? null : listSort, (s2) => { listSort = s2; listSync(); }, 'stations');
 }
 function rowPick(key) {

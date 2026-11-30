@@ -14,6 +14,8 @@
 //   · a station tapped (its SPOTS row) → its OWN messages from the server (a 22 h old one too) + "Messages with …" and × ALL;
 //     a station popup's MESSAGES › does the same;
 //   · never faster than the 5 s floor; this server's own HTTP only;
+//   · ★★★ 11-30 SPOTS (249 stations): pages of 100, the true total in the tab, the bar and the chip, page 3's last 49; the
+//     BAND and MODE rows' ALL chips (pressed with every chip on → all off; else → all on), remembered;
 //   · the tab, the keys and the rows on screen at 1440×900, 390×844 and 844×390.
 //   VIBESERVER_BIN=…/vibeserver node scripts/test-web-digimsgs.mjs [screenshotDir]   (exit 3 = not run)
 import http from 'node:http';
@@ -43,7 +45,7 @@ process.on('exit', cleanup);
 setTimeout(() => { console.log('   FAIL deadline (300 s)'); process.exit(1); }, 300000).unref();
 
 // ── a day of decodes in the log's own files (vibe_digi_msglog.h: seq t mode call grid band snr hz dt via how msg) ──
-const SEEDED = 4000, KEY = 'DL7ARV';
+const SEEDED = 4000, KEY = 'DL7ARV', FILL = 240;
 const CALLS = [['G4ABC', 'IO91'], ['EA8XYZ', 'IL18'], ['W1AW', 'FN31'], ['JA1ABC', 'PM95'], ['OH2BH', 'KP20'], ['VK2XYZ', 'QF56'], ['K1JT', 'FN20'], ['PY2ABC', 'GG66']];
 function seed(dir) {
   const d = path.join(dir, 'data', 'gallery', '.digimsgs');
@@ -80,7 +82,10 @@ const getJ = async (q) => { try { const r = await fetch(`http://127.0.0.1:${vsPo
 
 // ── the stand-in: the built page, the map's files, a station store; the log passed through to the real server ──
 const now = () => Math.floor(Date.now() / 1000);
-const ST = [[KEY, 'JO62', 'FT8', '20m', 52.5, 13.0, 930, 'Germany'], ...CALLS.map(([c, g], i) => [c, g, 'FT8', '20m', [51.5, 28.5, 41.5, 35.5, 60.2, -33.5, 40.4, -23.5][i], [-0.5, -16, -72.5, 139, 24.9, 151, -74.6, -46.5][i], 1000 + i * 1000, ''])];
+const ST = [[KEY, 'JO62', 'FT8', '20m', 52.5, 13.0, 930, 'Germany'], ...CALLS.map(([c, g], i) => [c, g, 'FT8', '20m', [51.5, 28.5, 41.5, 35.5, 60.2, -33.5, 40.4, -23.5][i], [-0.5, -16, -72.5, 139, 24.9, 151, -74.6, -46.5][i], 1000 + i * 1000, '']),
+  // ★★★ 11-30 a busy window: 240 more stations (older than the ones above) on 40 m and in FT4 too — the SPOTS list in pages of 100
+  //   with its true total, and the BAND / MODE rows' ALL chips
+  ...Array.from({ length: FILL }, (_, i) => [`M${i}TST`, 'JO01', i % 3 === 0 ? 'FT4' : 'FT8', i % 2 ? '40m' : '20m', -60 + (i * 7) % 120, -170 + (i * 13) % 340, 2000 + i * 10, ''])];
 const stations = () => ({ now: now(), window: '24h', since: 0, total: ST.length, count: ST.length, truncated: 0, decodesToday: SEEDED,
   stations: ST.map(([call, grid, mode, band, lat, lon, km, country], i) => ({ call, grid, mode, band, lat, lon, km, country, freq: 14074000, count: 3, snr: -10, first: now() - 7200, last: now() - 30 - i * 10, src: 1, modes: [mode], bands: [band] })) });
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.pbf': 'application/x-protobuf', '.png': 'image/png', '.pmtiles': 'application/octet-stream' };
@@ -226,6 +231,38 @@ try {
   const gaps = asks.slice(1).map(([t], i) => t - asks[i][0]);
   ok(asks.length >= 3 && Math.min(...gaps) >= 4600, `never faster than every 5 s: ${asks.length} asks, the shortest gap ${Math.min(...gaps)} ms`);
   ok(await M.js(`performance.getEntriesByType('resource').filter(e => /digimsgs\\.json/.test(e.name)).every(e => new URL(e.name).host === '127.0.0.1:${PORT}')`), 'every ask to this server (the page\'s own host), never elsewhere');
+
+  console.log('── SPOTS: every station, pages of 100, the true total (no 300 cap) ──');
+  await M.js(`MC.card('list', true); document.querySelector('.trkList .hd .tab[data-tab="spots"]').click(); true`); await sleep(500);
+  const SR = `[...document.querySelectorAll('.trkList .rows .trkRow[data-key]')]`;
+  const spotTab = await M.js(`document.querySelector('.trkList .hd .tab[data-tab="spots"]').textContent`);
+  ok(spotTab.includes(String(ST.length)), `the SPOTS tab says every station: "${spotTab}" (${ST.length})`);
+  ok(await M.js(`${SR}.length`) === 100 && (await M.js(`document.querySelector('.trkList .trkPager .pgTot')?.textContent || ''`)) === `${ST.length} stations`,
+    `a page of 100 rows (${await M.js(`${SR}.length`)}), the bar's total "${await M.js(`document.querySelector('.trkList .trkPager .pgTot')?.textContent || ''`)}"`);
+  ok(await M.js(`[...document.querySelectorAll('.mDock[data-dock="list"] .cn')].every(c => c.textContent === '${ST.length}')`), `the list chip: ${await M.js(`[...document.querySelectorAll('.mDock[data-dock="list"] .cn')].map(c => c.textContent).join()`)}`);
+  ok(await M.js(`${SR}[0].dataset.key`) === KEY, `latest first (${await M.js(`${SR}[0].dataset.key`)})`);
+  await M.js(`[...document.querySelectorAll('.trkList .trkPager .pg')].find(b => b.textContent === '3').click(); true`); await sleep(400);
+  { const last = ST.length - 200; ok(await M.js(`${SR}.length`) === last && await M.js(`${SR}.at(-1).dataset.key`) === ST.at(-1)[0], `page 3: the last ${last} (${await M.js(`${SR}.length`)}), ending with the oldest (${await M.js(`${SR}.at(-1).dataset.key`)})`); }
+  await M.js(`[...document.querySelectorAll('.trkList .trkPager .pg')].find(b => b.textContent === '1').click(); true`); await sleep(300);
+
+  console.log('── MAP CONTROLS: ALL on the BAND and MODE rows ──');
+  const CH = (a) => `[...MC.controls().querySelectorAll('[${a}]')]`;
+  const pressed = (a) => M.js(`${CH(a)}.map(b => b.getAttribute('aria-pressed')).join()`);
+  ok(await M.js(`${CH('data-band-all')}.length === 1 && ${CH('data-mode-all')}.length === 1 && MC.controls().querySelector('[data-band-all]').nextElementSibling.hasAttribute('data-band') && MC.controls().querySelector('[data-mode-all]').nextElementSibling.hasAttribute('data-mode')`),
+    'an ALL chip at the start of each row');
+  ok(await M.js(`MC.controls().querySelector('[data-band-all]').className === MC.controls().querySelector('[data-band]').className`), 'ALL wears the rows\' own chip style');
+  ok(await pressed('data-band-all') === 'true' && await pressed('data-band') === 'true,true', `every band on: ALL pressed (${await pressed('data-band')})`);
+  await M.js(`MC.controls().querySelector('[data-band-all]').click(); true`); await sleep(400);
+  ok(await pressed('data-band-all') === 'false' && await pressed('data-band') === 'false,false' && await M.js(`spots.length`) === 0, `ALL pressed: every band off (${await pressed('data-band')}), no spots (${await M.js(`spots.length`)})`);
+  await M.js(`MC.controls().querySelector('[data-band]').click(); true`); await sleep(300);
+  ok(await pressed('data-band-all') === 'false' && /^(true,false|false,true)$/.test(await pressed('data-band')), `one band back on: ALL not pressed (${await pressed('data-band')})`);
+  await M.js(`MC.controls().querySelector('[data-band-all]').click(); true`); await sleep(400);
+  ok(await pressed('data-band-all') === 'true' && await pressed('data-band') === 'true,true' && await M.js(`spots.length`) === ST.length, `ALL again: every band on (${await M.js(`spots.length`)} spots)`);
+  await M.js(`MC.controls().querySelector('[data-mode-all]').click(); true`); await sleep(400);
+  ok(await pressed('data-mode-all') === 'false' && await pressed('data-mode') === 'false,false' && await M.js(`spots.length`) === 0, `MODE ALL: every mode off (${await pressed('data-mode')})`);
+  await M.js(`MC.controls().querySelector('[data-mode-all]').click(); true`); await sleep(400);
+  ok(await pressed('data-mode-all') === 'true' && await pressed('data-mode') === 'true,true' && await M.js(`spots.length`) === ST.length, `MODE ALL again: every mode on (${await M.js(`spots.length`)} spots)`);
+  ok(await M.js(`(() => { const f = JSON.parse(localStorage.getItem('vibesdr.digiMapFilter') || '{}'); return f.bandOff.length === 0 && f.modeOff.length === 0; })()`), 'the filter remembered: none off');
 
   console.log('── on screen at each size ──');
   for (const [w, h, name] of [[1440, 900, 'desktop'], [390, 844, 'phone'], [844, 390, 'phone landscape']]) {
