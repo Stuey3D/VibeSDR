@@ -922,7 +922,10 @@ body.trkMapUp > :not(.trkView) *,body.trkMapUp > :not(.trkView){animation-play-s
 .mDock .zst .zNo{color:#ff5a4d}
 /* \u2605\u2605\u2605 b100 the TIME INDICATOR (mapCards.ts timeChipOf): read-only, under the auto-zoom state \u2014 a clock over the window the
  *  MAP card's TIME box is set to (1H \xB7 1D \xB7 7D \u2026), or the clock over the SESSION MARK for THIS SESSION. The chips' monospace. */
-.mDock .tst{display:flex;flex-direction:column;align-items:center;gap:1px;color:#8fa2b5;margin-top:3px;padding-top:4px;border-top:1px solid rgba(120,200,120,.28)}
+/* \u2605 b100 fix: ONE LINE \u2014 the clock beside the window, not over it. Stacked, it made the MAP chip 96 px tall in the left
+ *  column (the others 58), and the LIST's cap under that column lost a row at 375\xD7667 (2 rows; Stuart's rule is 3 there \u2014
+ *  test-web-map-cards, 238/0 on beta99). */
+.mDock .tst{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:2px;color:#8fa2b5;margin-top:2px;padding-top:3px;border-top:1px solid rgba(120,200,120,.28)}
 .mDock .tst[hidden]{display:none}
 .mDock .tst svg{display:block;width:13px;height:13px}
 .mDock .tst .tsT{font:700 9.5px/1 ui-monospace,Menlo,monospace;letter-spacing:.02em;color:#e8eef5;white-space:nowrap}
