@@ -428,6 +428,16 @@ function keyIn(e: KeyboardEvent): boolean {
   return true;
 }
 
+/** ★★ V12 11-30 WHY THERE IS NO MIDI, IN WORDS THAT LEAD SOMEWHERE (Sloper, Windows, Chrome AND Edge: "The controller isn't being
+ *  detected at all" — the card blamed "Safari"). Chrome, Edge and Opera only offer MIDI on a SECURE page (https, or localhost):
+ *  a server opened by its LAN address over plain http has none, in any browser. Safari and iOS have no MIDI at all. */
+function midiWhyNot(): string {
+  const http = typeof window !== 'undefined' && window.isSecureContext === false;
+  if (http) return 'MIDI needs a secure page: this one is plain http (' + location.host.replace(/[<>&"]/g, '') + '), and Chrome, Edge and Opera only offer MIDI on https. '
+    + 'Open this server by its https address (its vibesdr.net link), or on the server machine itself as http://localhost. Game controllers and keys work here as they are.';
+  return 'This browser has no MIDI (Safari and every iPhone or iPad browser) — game controllers and keys can still be mapped here. For MIDI, use Chrome, Edge or Opera on a computer.';
+}
+
 async function connectMidi(ask: boolean, sysex = wantSysex()): Promise<void> {
   if (!midiSupported) return;
   try {
@@ -707,7 +717,7 @@ function render(light = false) {
   // ADVANCED
   h.push(`<button class="btn ctlAdvTg${advanced ? ' on' : ''}" id="ctlAdv" aria-expanded="${advanced}">ADVANCED</button>`);
   if (advanced) h.push(advancedHtml(dev));
-  h.push(`<div class="ctlHelp">${midiSupported ? '' : '<p>This browser has no MIDI (Safari) — game controllers and keys can still be mapped here. For MIDI, use Chrome, Edge or Opera.</p>'}
+  h.push(`<div class="ctlHelp">${midiSupported ? '' : `<p>${midiWhyNot()}</p>`}
     <p>Built your own controller? Send us a MIDI monitor dump of every control — both directions — and what its screen accepts, and we will add it as a preset. The VibeSDR display protocol is a few lines in your firmware.</p></div>`);
   const c2 = c;
   c2.innerHTML = h.join('');
