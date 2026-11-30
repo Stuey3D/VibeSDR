@@ -560,8 +560,9 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <h2>This phone's server</h2>
         <label><input type="checkbox" id="androidWebServer"> <span class="lbl">Serve the web client</span>
           <div class="hint">Off: browsers get nothing &mdash; only the VibeSDR app can connect. This page stays.</div></label>
-        <label><input type="checkbox" id="androidCompress"> <span class="lbl">Compress the spectrum and audio for the app</span>
-          <div class="hint">On is right for nearly everyone; off sends far more data.</div></label>
+        <!-- ★★ b100 (Stuart 11-30, "what is that compress spectrum and audio?") the old COMPRESS switch is gone from this page
+             too: the app retired it on 2026-08-21 ("the compressed audio switch has been superceded") — the server only REPORTED
+             it (g_vsCompressAudio feeds status, nothing that encodes); Opus is always on and raw is For listeners › Audio. -->
         <!-- ★★★ beta96 (Stuart 11-26) the phone's old Simple / Advanced choice is gone: the phone's Full server is always the
              full screen, with the web client (its admin page) on; "Simple" is only the app's VibeServer Simple entry. One
              listener or many is the radio tab's Listeners and Operating mode. -->
@@ -4966,13 +4967,18 @@ function androidSrvCard() {
   card.__filled = 1;
   const s = (cfg.android && cfg.android.server) || {};
   $("androidWebServer").checked = s.webServer !== false;
-  $("androidCompress").checked = s.compressAudio !== false;
+  /* ★★ b100 (Stuart 11-30: "move the compressed audio to that tab as well please") on the PHONE the UNCOMPRESSED AUDIO choice
+   *  lives in THIS PHONE'S SERVER, where the retired compress switch was: the same <label> and the same #uncompressed select
+   *  moved (loading and saving unchanged), and the Audio card it leaves empty is hidden. The Linux / Mac page keeps For
+   *  listeners › Audio as it is (this function runs only on the phone — androidPrune). */
+  { const u = $("uncompressed"), lab = u && u.closest("label"), from = lab && lab.closest(".card");
+    if (lab && from && from !== card) { card.appendChild(lab); if (!from.querySelector("input,select,textarea")) from.classList.add("hide"); } }
   // ★ The phone's rule: no web client, no admin page — so the sharing / banning / limits rows go with it (androidPrune)
   $("androidWebServer").addEventListener("change", () => { androidPrune(); });
 }
 function androidSrvCollect() {
   if (!$("androidWebServer")) return {};
-  return { webServer: $("androidWebServer").checked, compressAudio: $("androidCompress").checked,
+  return { webServer: $("androidWebServer").checked, 
            advanced: $("androidWebServer").checked };   // ★★★ beta96 the phone's Full = the full set with the web client on
 }
 /** ★★ beta88: the phone's own front-end rows on the radio tab (filled from the radio, posted with it). */
@@ -13405,7 +13411,8 @@ const SEC_SUM = {
   "server:audio": () => secT("uncompressed"),
   "server:frame-rate": () => secT("fpsDefault"),
   "server:shortwave-schedule": () => secShort(secTx("eibiState"), 70),
-  "server:this-phones-server": () => [secOnOff(secC("androidWebServer"), "Web client on", "Web client off"), secC("androidCompress") ? "Opus" : "Uncompressed"].join(" · "),
+  "server:this-phones-server": () => [secOnOff(secC("androidWebServer"), "Web client on", "Web client off"),
+    ({ "0": "Opus", "1": "Opus or raw (listener's choice)", "2": "raw only for old browsers" })[($("uncompressed") || {}).value || "0"] || "Opus"].join(" · "),
   "server:start-with-windows": () => secOnOff(secC("winAutoOn"), "On"),
   "server:message-on-the-landing-screen": () => secShort(secV("landingMessage"), 50) || "None",
   "radio:sdr-display-name": () => secV("radioName") || (radio().label || radio().driver || ""),

@@ -76,13 +76,13 @@ ok(doc.getElementById('name').value === 'Allotment Moto', 'the phone\'s name is 
 ok(doc.getElementById('landingMessage').value === 'Hello', 'the landing message is in the box');
 ok(doc.getElementById('place').value === 'Moulton' && doc.getElementById('lat').value === '52.25000', 'the receiver\'s place and position are in the boxes');
 ok(doc.getElementById('dirName').value === 'Moulton V4', 'the public name is in the box');
-ok(!doc.getElementById('androidAdvanced') && doc.getElementById('androidWebServer').checked && doc.getElementById('androidCompress').checked,
-   'the phone\'s own server card: web client and compression on, no Simple / Advanced choice (beta96)');
+ok(!doc.getElementById('androidAdvanced') && doc.getElementById('androidWebServer').checked && !doc.getElementById('androidCompress')
+   && !!doc.querySelector('#androidSrvCard #uncompressed'),
+   'the phone\'s own server card: web client on, the uncompressed-audio choice in it, no compress switch (b100), no Simple / Advanced (beta96)');
 ok(doc.getElementById('rttySkimWorkers').value === '2', 'the RTTY skimmer workers');
 
 // Change things on the server tab, then on the radio tab, and Apply.
 doc.getElementById('landingMessage').value = 'Welcome to the allotment';
-doc.getElementById('androidCompress').checked = false;
 doc.getElementById('place').value = 'Northampton';
 doc.getElementById('lat').value = '52.2405'; doc.getElementById('lon').value = '-0.9027';
 doc.getElementById('dirName').value = 'Allotment';
@@ -161,7 +161,7 @@ if (posted) {
   ok(!('pin' in patch) || patch.pin === settings.pin, 'an untouched PIN comes back unchanged');
   ok(!('adminPassword' in patch) && !('cpuGovernor' in patch) && !('port' in patch), 'nothing the phone does not have');
   // ★★ beta88 — the new settings, through the phone's own translation
-  ok(patch.compressAudio === false && patch.advanced === true && patch.webServer === true, 'the phone\'s own server card: compression off, Advanced kept');
+  ok(!('compressAudio' in patch) && patch.advanced === true && patch.webServer === true, 'the phone\'s own server card: no compress field sent any more (b100 — the stored value is left alone), Advanced kept');
   ok(patch.serverLocation && patch.serverLocation.mode === 'manual' && patch.serverLocation.label === 'Northampton'
      && Math.abs(patch.serverLocation.lat - 52.2405) < 1e-9, 'the new place and position');
   ok(patch.publicName === 'Allotment' && patch.publicListed === false, 'the public name; the listing left off');

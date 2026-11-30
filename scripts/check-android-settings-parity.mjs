@@ -169,7 +169,6 @@ const TABLE = [
   P(['ppb'], 'CALIBRATION (PPB)', 'ppb'),
   // ── ★★ beta88: rows the Setup page draws ONLY on a phone (.androidOnly) — the phone's own settings, for the remote page ──
   P(['androidWebServer'], 'Serve the web client', 'webServer'),
-  P(['androidCompress'], 'K.compress', 'compressAudio'),
   P(['androidTunerBw'], 'K.tunerBwAuto', 'tunerBwAuto'),
   P(['androidDsFixed'], 'K.directSampling', 'directSampling'),
   P(['androidConvInLo'], 'K.convLoMhz', 'converterInputLoHz'),
