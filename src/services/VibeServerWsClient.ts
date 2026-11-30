@@ -89,7 +89,7 @@ import { isWideFrame } from '../utils/wfWide';
  *    User-Agent has always been — and it grants nothing.
  */
 // ★ `dab=2`: the DAB report in pieces (src/services/dabAssemble.ts) — a server that predates it ignores the flag.
-const CLIENT_Q = `&client=${encodeURIComponent(USER_AGENT)}&proto=${APP_PROTO}&dab=2`;
+const CLIENT_Q = `&client=${encodeURIComponent(USER_AGENT)}&proto=${APP_PROTO}&lv=1&dab=2`;   // ★ lv=1: judge this session by WebSocket pongs, not only its pings (docs/PROTOCOL.md §Liveness, 2026-11-30)
 
 /** Powersave target, in frames/sec — an absolute floor, not a divisor. */
 const POWERSAVE_FPS = 5;

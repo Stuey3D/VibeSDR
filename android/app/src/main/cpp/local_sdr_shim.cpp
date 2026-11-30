@@ -3822,6 +3822,23 @@ static std::atomic<int64_t> g_demodWaitsRiseMs{0};
 static std::atomic<int>     g_healthCpuLevel{0};
 static std::atomic<bool>    g_healthThrottled{false};
 static std::atomic<unsigned long long> g_tunesMerged{0ull};
+/* ★★★ WHY EACH LISTENER SOCKET WAS RELEASED BY THE LIVENESS RULE (2026-11-30) — a running tally, one line in the log at
+ *  every release and in the status JSON (wsLive), so a release can be SEEN working: pong = nothing at all on the session,
+ *  not even a pong (a dead link, a closed lid, a suspended phone); stale = pongs still coming but no application message
+ *  for kAppStaleMs (a page hung for minutes, a tab the OS froze with its network stack alive); quiet = the proto-1 rule for
+ *  a client that did not ask to be judged by pongs (Jr, older apps and pages); legacy = proto 0, any frame in 20 s.
+ *  kept = times a pong-judged session went past 30 s without an application message and was KEPT (the busy page that
+ *  the old rule would have released). */
+static std::atomic<unsigned long long> g_wsRelPong{0ull}, g_wsRelStale{0ull}, g_wsRelQuiet{0ull}, g_wsRelLegacy{0ull},
+                                        g_wsKeptBusy{0ull};
+static std::string wsLiveTally() {
+    char b[192];
+    snprintf(b, sizeof b, "pong-timeout %llu, app-stale %llu, app-quiet %llu, legacy-idle %llu; busy pages kept %llu",
+             (unsigned long long)g_wsRelPong.load(), (unsigned long long)g_wsRelStale.load(),
+             (unsigned long long)g_wsRelQuiet.load(), (unsigned long long)g_wsRelLegacy.load(),
+             (unsigned long long)g_wsKeptBusy.load());
+    return b;
+}
 static inline int64_t paceNowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -11338,8 +11355,27 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  in the background sends none, and is released — "whatever the client does".
      *  ★ Legacy clients (proto 0) keep the old 20 s any-frame rule: they cannot know. */
     static constexpr int64_t kAppLivenessMs = 30000;
+    /* ★★★ PONG LIVENESS, FOR A CLIENT THAT ASKS (lv=1 on the socket URL — the web page and the app, 2026-11-30).
+     *  The application-message rule above released LIVE, BUSY pages: Stuart's Safari page on the RX888 box, in use, was
+     *  released three times in four minutes while an idle headless Edge beside it was never dropped. Whatever stops a page's
+     *  JavaScript from getting a text frame out — a long main-thread stall (Safari bridges a Worker's WebSocket through the
+     *  main thread too), a dead keep-alive clock (keepAlive.ts `ticking`), an audio path with no ping — the BROWSER's
+     *  network stack still answers a WebSocket ping, and so do OkHttp and SocketRocket in the app, off the JS thread.
+     *  So for such a session (ANY of its sockets said lv=1):
+     *    • dead  = no frame of any kind (a pong included) on ANY of its sockets for kAppLivenessMs (30 s — the same
+     *              promptness as before for a closed lid, a suspended phone or a link gone with no FIN; a closed tab
+     *              sends a close frame and goes at once);
+     *    • stale = pongs still coming but no application message for kAppStaleMs (120 s) — a page hung for minutes, or
+     *              an OS-frozen tab whose network stack keeps answering, still frees its slot.
+     *  ★ Strictly more lenient than the old rule, never earlier: a socket is released only when the old rule's condition
+     *    (30 s with no application message) holds AND one of the two above holds.
+     *  ★ Jr, older apps and older pages do not send lv=1 and keep exactly the rule above — the half-alive Jr that keeps
+     *    ponging (2026-09-17) is still released at 30 s. The server pings a quiet socket every 5 s as it always has. */
+    static constexpr int64_t kAppStaleMs = 120000;
     std::map<net::Socket*, int>        sockProto;         // declared protocol per socket
     std::map<std::string, int64_t>     sessionLastAppMs;  // newest application message per session
+    struct SessionFrames { int64_t lastMs = 0; bool pongLive = false; };
+    std::map<std::string, SessionFrames> sessionFrames;   // newest frame of ANY kind per session, and its lv=1 (clientMtx)
     /* ★★★ SQUELCH ON A SHARED DIAL IS PER SESSION (Stuart, 2026-09-16: "a new user joining and
      *     hearing silence is the worst thing"). It used to be one global gate: the first listener
      *     to set it muted EVERYBODY, and a newcomer heard nothing with no idea why. It is only a
@@ -29741,7 +29777,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                      [&]{ std::string b = queryParam(reqLine, "bid");
                           if (b.size() > 64) b.clear();
                           for (char c : b) if (!isalnum((unsigned char)c) && c != '-') { b.clear(); break; }
-                          return b; }());
+                          return b; }(),
+                     queryParam(reqLine, "lv") == "1");
         // ★★ MATCHED ON A PATH, NOT A SUBSTRING ANYWHERE IN THE REQUEST LINE. This was
         //    `reqLine.find("/connection") != npos`, which quietly claimed every later route whose
         //    path merely CONTAINS that word — /vibeserver/admin/connections was answered by the
@@ -31259,6 +31296,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                              + ",\"tunePaceMs\":" + std::to_string(tunePaceMs())
                              + ",\"tunesMerged\":" + std::to_string(
                                    g_tunesMerged.load(std::memory_order_relaxed))
+                             /* ★ LISTENER RELEASES BY REASON (wsLiveTally, 2026-11-30) — counts since start */
+                             + ",\"wsLive\":{\"pong\":" + std::to_string(g_wsRelPong.load())
+                             + ",\"stale\":" + std::to_string(g_wsRelStale.load())
+                             + ",\"quiet\":" + std::to_string(g_wsRelQuiet.load())
+                             + ",\"legacy\":" + std::to_string(g_wsRelLegacy.load())
+                             + ",\"kept\":" + std::to_string(g_wsKeptBusy.load()) + "}"
                              + ",\"iqDropAgo\":" + std::to_string((int)llround(
                                    g_iqLastDropAt.load(std::memory_order_relaxed) > 0
                                        ? (double)vsNowEpoch() - g_iqLastDropAt.load(std::memory_order_relaxed)
@@ -32976,7 +33019,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                   // ★ The client's declared protocol (0 = legacy) — decides the liveness rule below.
                   int proto = 0,
                   // ★ Per-BROWSER id (see sockBrowser). "" = a client that does not send one.
-                  const std::string& browser = "") {
+                  const std::string& browser = "",
+                  // ★ lv=1: judge this session by pongs as well (kAppStaleMs). false = the rule it always had.
+                  bool pongLive = false) {
         std::string acc = wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
         uint8_t digest[20]; Sha1().hash((const uint8_t*)acc.data(), acc.size(), digest);
         sock->sendstr("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
@@ -34408,6 +34453,21 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         int64_t lastRx = monoMs();
         int64_t lastApp = monoMs();                           // this socket's own last text frame
         int appMsgsSeen = 0;                                  // compat capture: the first few only
+        bool keptNoted = false;                               // this quiet spell has been counted in g_wsKeptBusy
+        const bool myPongLive = proto >= 1 && pongLive;
+        // ★ The session's newest frame of any kind (pongs included) — see kAppStaleMs. Written on text, ping and pong
+        //   frames only (never per binary frame), so clientMtx is taken no more often than the text path already took it.
+        auto stampFrame = [&](int64_t t) {
+            if (session.empty()) return;
+            std::lock_guard<std::mutex> lk(clientMtx);
+            if (sessionFrames.size() >= 1024 && !sessionFrames.count(session))
+                for (auto it = sessionFrames.begin(); it != sessionFrames.end();)
+                    it = (t - it->second.lastMs > 2 * kAppStaleMs) ? sessionFrames.erase(it) : std::next(it);
+            auto& f = sessionFrames[session];
+            if (t > f.lastMs) f.lastMs = t;
+            if (myPongLive) f.pongLive = true;
+        };
+        stampFrame(lastRx);
         // ★ A session's liveness is the NEWEST application message on ANY of its sockets — Jr
         //   drops its spectrum socket with the wrist down and keeps only audio, and the phone pings
         //   only its spectrum socket. Either is enough to say "somebody is here".
@@ -34452,13 +34512,43 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 const int64_t now = monoMs();
                 if (proto >= 1) {
                     const int64_t quiet = now - sessionAppMs();
-                    if (quiet > kAppLivenessMs) {
-                        LOGI("%s WS: no application message from session %.8s for %lld s (proto %d) — releasing the dead session",
-                             isAudio ? "audio" : "spectrum", session.c_str(), (long long)(quiet / 1000), proto);
+                    bool pl = myPongLive;
+                    int64_t heard = lastRx;
+                    if (!session.empty()) {
+                        std::lock_guard<std::mutex> lk(clientMtx);
+                        auto it = sessionFrames.find(session);
+                        if (it != sessionFrames.end()) { pl = pl || it->second.pongLive; heard = std::max(heard, it->second.lastMs); }
+                    }
+                    if (quiet <= kAppLivenessMs) keptNoted = false;
+                    else if (pl) {
+                        const int64_t deaf = now - heard;
+                        if (deaf > kAppLivenessMs) {
+                            g_wsRelPong.fetch_add(1);
+                            LOGI("%s WS: nothing from session %.8s for %lld s, not even a pong (proto %d, lv) — releasing the dead session [releases: %s]",
+                                 isAudio ? "audio" : "spectrum", session.c_str(), (long long)(deaf / 1000), proto, wsLiveTally().c_str());
+                            break;
+                        }
+                        if (quiet > kAppStaleMs) {
+                            g_wsRelStale.fetch_add(1);
+                            LOGI("%s WS: no application message from session %.8s for %lld s though it still answers pings (proto %d, lv) — releasing the stale session [releases: %s]",
+                                 isAudio ? "audio" : "spectrum", session.c_str(), (long long)(quiet / 1000), proto, wsLiveTally().c_str());
+                            break;
+                        }
+                        if (!keptNoted) {
+                            keptNoted = true;
+                            g_wsKeptBusy.fetch_add(1);
+                            LOGI("%s WS: session %.8s quiet for %lld s but answering pings (last frame %lld ms ago) — a busy page, kept [releases: %s]",
+                                 isAudio ? "audio" : "spectrum", session.c_str(), (long long)(quiet / 1000), (long long)deaf, wsLiveTally().c_str());
+                        }
+                    } else {
+                        g_wsRelQuiet.fetch_add(1);
+                        LOGI("%s WS: no application message from session %.8s for %lld s (proto %d) — releasing the dead session [releases: %s]",
+                             isAudio ? "audio" : "spectrum", session.c_str(), (long long)(quiet / 1000), proto, wsLiveTally().c_str());
                         break;
                     }
                 } else if (now - lastRx > 20000) {
-                    LOGI("%s WS idle >20s (no pong) — dropping stale peer", isAudio ? "audio" : "spectrum");
+                    g_wsRelLegacy.fetch_add(1);
+                    LOGI("%s WS idle >20s (no pong) — dropping stale peer [releases: %s]", isAudio ? "audio" : "spectrum", wsLiveTally().c_str());
                     break;
                 }
                 sendWs(sock, 0x9, nullptr, 0);                // ping
@@ -34467,8 +34557,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (op == 0x8 && payload.size() >= 2) peerCloseCode = ((uint8_t)payload[0] << 8) | (uint8_t)payload[1];
             if (op < 0 || op == 0x8) break;
             lastRx = monoMs();                                // any frame (incl. pong) = alive (legacy rule)
+            if (op == 0x9 || op == 0xA || op == 0x1) stampFrame(lastRx);   // ★ the session heard from (kAppStaleMs)
             if (op == 0x9) { sendWs(sock, 0xA, (const uint8_t*)payload.data(), payload.size()); continue; }
-            if (op == 0xA) continue;                          // pong — liveness only for legacy
+            if (op == 0xA) continue;                          // pong — liveness for legacy and lv=1 sessions
             if (op == 0x1) {
                 lastApp = lastRx;
                 if (!session.empty()) { std::lock_guard<std::mutex> lk(clientMtx);
@@ -34507,7 +34598,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
               bool sibling = false;
               for (const auto& kv : sockSession)
                   if (kv.first != sock.get() && kv.second == session) { sibling = true; break; }
-              if (!sibling) sessionLastAppMs.erase(session);
+              if (!sibling) { sessionLastAppMs.erase(session); sessionFrames.erase(session); }
           } }
         // ★★ V12 HELD SESSION: this listener's HARD time limit, read now (it takes clientMtx) for holdStartLocked below —
         //    the hold never outlasts it. -1 = none: no limit, exempt, a soft limit, or already on borrowed time (those
