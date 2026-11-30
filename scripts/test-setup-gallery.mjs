@@ -63,12 +63,13 @@ try {
     const prev = grp.previousElementSibling, next = grp.nextElementSibling;
     return { head: grp.querySelector(".grpHead").textContent, shown: !grp.classList.contains("grpEmpty") && grp.offsetParent !== null, cards,
              after: prev && prev.querySelector(".grpHead").textContent, before: next && next.querySelector(".grpHead").textContent,
-             first: grp.querySelector(".card.sec") === document.getElementById("galleryCard"), noDec: !document.getElementById("grp-server-decoders"),
+             first: grp.querySelectorAll(".card.sec")[1] === document.getElementById("galleryCard"), noDec: !document.getElementById("grp-server-decoders"),
              top: document.getElementById("galleryMb").compareDocumentPosition(document.getElementById("mapViewers")) === Node.DOCUMENT_POSITION_FOLLOWING,
              ids: ["galleryMb", "galleryDisk", "galleryPublic", "gallerySaveLive"].every(i => document.getElementById(i) && document.getElementById(i).closest("#galleryCard")),
              sum: document.querySelector("#galleryCard .secSum").textContent }; })()`);
-  ok(!!g && g.head === 'Sharing & maps' && g.shown && g.first && g.cards[0] === 'Maps and gallery' && g.top && g.noDec,
-     `"Maps and gallery" opens SHARING & MAPS, the gallery's size above the map viewers; no DECODERS group (${g && g.cards.join()})`);
+  // ★★ b100 regroup (fe539f998, Stuart 11-30): SHARING & MAPS opens with "Where this receiver is", then Maps and gallery
+  ok(!!g && g.head === 'Sharing & maps' && g.shown && g.first && g.cards[0] === 'Where this receiver is' && g.cards[1] === 'Maps and gallery' && g.top && g.noDec,
+     `"Maps and gallery" follows "Where this receiver is" in SHARING & MAPS, the gallery's size above the map viewers; no DECODERS group (${g && g.cards.join()})`);
   ok(!!g && g.after === 'Networking' && g.before === 'For listeners', `…SHARING & MAPS between NETWORKING and FOR LISTENERS (b100: no LOCATION group) (${g && g.after} → ${g && g.before})`);
   ok(!!g && g.ids, 'the size, the free space, "Everyone may see the gallery" and "Keep listeners\' decodes" are in it');
   ok(!!g && /^100 MB/.test(g.sum) && /everyone sees it/.test(g.sum), `its header says the size and who sees it ("${g && g.sum}")`);

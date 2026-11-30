@@ -59,13 +59,13 @@ try {
   };
   await signIn();
   const card = await js(`(() => { const grp = document.getElementById("grp-server-sharing"); const part = document.getElementById("landingLinksCard"), c = part && part.closest(".card");
-    if (!grp || !c) return null; const first = grp.querySelector(".card.sec");
+    if (!grp || !c) return null; const first = grp.querySelectorAll(".card.sec")[1];   // ★★ b100 regroup: after "Where this receiver is"
     return { inGroup: grp.contains(c), first: first === c && c.id === "galleryCard", title: c.querySelector(".secTitle").textContent, sum: c.querySelector(".secSum").textContent,
              after: c.querySelector("#galleryMb").compareDocumentPosition(part) === Node.DOCUMENT_POSITION_FOLLOWING,
              q: c.textContent.includes("Show maps and gallery on the landing screen and directory?"),
              opts: [...document.getElementById("landingLinks").options].map(o => o.value + "=" + o.textContent).join("|"),
              where: [...document.getElementById("landingLinksWhere").options].map(o => o.value + "=" + o.textContent).join("|") }; })()`);
-  ok(!!card && card.inGroup && card.first, 'its card, MAPS AND GALLERY (#galleryCard), opens SHARING & MAPS');
+  ok(!!card && card.inGroup && card.first, 'its card, MAPS AND GALLERY (#galleryCard), is SHARING & MAPS\' second, after Where this receiver is (b100 regroup)');
   ok(!!card && card.title === 'Maps and gallery' && card.q && card.after, `its title, Stuart's question, below the gallery's size (${card && card.title})`);
   ok(!!card && card.opts === 'off=Off|maps=Maps only|maps+gallery=Maps and gallery', `the choices: ${card && card.opts}`);
   ok(!!card && card.where === 'landing=Landing screen only|landing+directory=Landing screen and VibeSDR.net directory', `Where?: ${card && card.where}`);
