@@ -199,7 +199,9 @@ const app = readFileSync(new URL('../src/components/DecoderPanel.tsx', import.me
 const cwv = readFileSync(new URL('../src/components/CwView.tsx', import.meta.url), 'utf8');
 const dcl = readFileSync(new URL('../src/services/DecoderClient.ts', import.meta.url), 'utf8');
 ok('web imports the shared explainer', /from '(\.\.\/)+src\/utils\/amateurExplain'/.test(web));   // ★ b100 via lazy/explainText.ts
-ok('web: a spot\'s message line explained (explainSpot), the raw kept under it (sraw)', /function spotMsgHtml[\s\S]{0,900}explainSpot\([\s\S]{0,400}sraw/.test(web));
+// ★★★ b101 the lines are src/utils/spotDetail.ts spotMsgLines (shared with the amateur map's MESSAGES), which calls explainSpot
+ok('web: a spot\'s message line explained (explainSpot), the raw kept under it (sraw)', /function spotMsgHtml[\s\S]{0,900}spotMsgLines\([\s\S]{0,400}sraw/.test(web)
+   && /ex\.explainSpot\([\s\S]{0,300}showRawUnder/.test(readFileSync(new URL('../src/utils/spotDetail.ts', import.meta.url), 'utf8')));
 ok('web: EXPLAIN on every spots list, PSK too', /activeDec === 'psk' \|\| spotsShown\(\)/.test(web));
 ok('web: EXPLAIN on a collapsed list expands it', /if \(cwPlainOn && spotsShown\(\) && !spotsExpanded\) \$\('sfExpand'\)\.click\(\)/.test(web));
 ok('web: one stored setting (vibe.cwPlain)', /const CW_PLAIN_KEY = 'vibe\.cwPlain'/.test(web));
