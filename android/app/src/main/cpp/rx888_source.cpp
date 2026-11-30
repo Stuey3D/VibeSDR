@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <chrono>
 #include <condition_variable>
@@ -168,7 +169,9 @@ bool waitForFirmware(libusb_context* ctx, const Rx888Source::Dev& boot, Rx888Sou
     while (nowSec() < until) {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         for (const auto& v : walk(ctx))
-            if (!v.boot && v.bus == boot.bus && v.ports == boot.ports) { got = v; return true; }
+            // ★ the ROM bootloader enumerates on the USB 2 bus and the firmware on the USB 3 bus of the SAME port (seen on the
+            //   RX888 MkII, 11-30: 00f3 on bus 3, 00f1 on bus 4) — so the port path decides, never the bus number
+            if (!v.boot && v.ports == boot.ports) { got = v; return true; }
     }
     return false;
 }
@@ -234,6 +237,11 @@ struct Rx888Source::Impl {
     /** ★ The Si5351 over the FX3's I2C passthrough. Register 3 (output enables) is read-modify-written on CLK0's bit
      *  only, so the board's other clock outputs keep whatever the firmware gave them. */
     bool clockByHost(double adcHz, double ppm, double& outHz, std::string& why) {
+        /* ★★ 11-30 FIRST RADIO SESSION: our own Si5351 programming acked every write but left the ADC with no clock — no
+         *    samples, then the firmware fell back to its bootloader. The firmware's STARTADC streams (60+ MS/s measured
+         *    from Python). So the FIRMWARE sets the clock (clockByFirmware, ppm applied to the frequency it is asked for:
+         *    1 Hz in 64.8 MHz = 0.015 ppm); this path stays for study behind VIBE_RX888_HOST_CLOCK=1. */
+        if (!std::getenv("VIBE_RX888_HOST_CLOCK")) { why = "the firmware sets the clock (STARTADC)"; return false; }
         const auto p = rx888::si5351Plan(adcHz, ppm);
         if (!p.ok) { why = p.err; return false; }
         int oe = i2cRead(3);
@@ -492,9 +500,9 @@ bool Rx888Source::open(int index, double adcHz, int gainTenthDb, std::string& er
     Rx888Options o2; { std::lock_guard<std::mutex> lk(I.optMtx); o2 = I.opt; }
     if (I.clockByHost(adcHz_, o2.ppm, out, why)) { clockHz_ = out; clockByHost_ = true; }
     else {
-        RXLOG("Si5351 by host failed (%s) — asking the firmware for %.0f Hz (no ppm correction)", why.c_str(), adcHz_);
-        if (!I.ctl32(rx888::kStartAdc, (uint32_t)adcHz_)) { err = "the ADC clock could not be set: " + why; close(); return false; }
-        clockHz_ = adcHz_; clockByHost_ = false;
+        const uint32_t hz = (uint32_t)std::llround(adcHz_ * (1.0 + o2.ppm * 1e-6));
+        if (!I.ctl32(rx888::kStartAdc, hz)) { err = "the ADC clock could not be set: " + why; close(); return false; }
+        clockHz_ = hz; clockByHost_ = false;
     }
     I.ladder = rx888::gainLadder();
     agcOn_ = gainTenthDb < 0;
@@ -632,7 +640,7 @@ bool Rx888Source::setSampleRate(double hz) {
     std::string why; double out = 0;
     Rx888Options o; { std::lock_guard<std::mutex> lk(impl_->optMtx); o = impl_->opt; }
     if (impl_->clockByHost(adcHz_, o.ppm, out, why)) { clockHz_ = out; clockByHost_ = true; }
-    else { impl_->ctl32(rx888::kStartAdc, (uint32_t)adcHz_); clockHz_ = adcHz_; clockByHost_ = false; }
+    else { const uint32_t hz = (uint32_t)std::llround(adcHz_ * (1.0 + o.ppm * 1e-6)); impl_->ctl32(rx888::kStartAdc, hz); clockHz_ = hz; clockByHost_ = false; }
     impl_->inflightWanted = rx888::xfersInFlight(adcHz_);
     impl_->xs.resize((size_t)(impl_->inflightWanted + rx888::kXferSpare));
     for (auto& x : impl_->xs) {
@@ -665,6 +673,9 @@ void Rx888Source::setOptions(const Rx888Options& o) {
         std::string why; double out = 0;
         if (impl_->clockByHost(adcHz_, o.ppm, out, why)) clockHz_ = out;
         else RXLOG("ppm change not applied: %s", why.c_str());
+    } else if (old.ppm != o.ppm) {   // ★ the firmware's clock: ask it for the corrected frequency (whole Hz = 0.015 ppm)
+        const uint32_t hz = (uint32_t)std::llround(adcHz_ * (1.0 + o.ppm * 1e-6));
+        if (impl_->ctl32(rx888::kStartAdc, hz)) clockHz_ = hz; else RXLOG("ppm change not applied: STARTADC refused");
     }
 }
 Rx888Options Rx888Source::options() const { return opt_; }
