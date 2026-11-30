@@ -2636,7 +2636,13 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       //     unconditionally above. The rebuild is for a genuinely different radio.
       //  ★ Compared by content, not identity: these arrive freshly parsed from JSON every time, so
       //    a reference check would never match and this would rebuild for ever.
-      const hwSig = JSON.stringify([gains, rates, locked, maxFps, forceIdle, radio ?? null,
+      // ★★ V12 RX888 (11-30, Stuart: "the hardware tab keeps collapsing"): its card carries LIVE figures (clips, peak, the
+      //    ATT/VGA the headroom loop picked, USB/converter drops) that change every second — they are readouts, not
+      //    structure, so they stay out of the signature or the panel rebuilds (and collapses) on every hwinfo.
+      const RX_LIVE = ['clips', 'peakDbfs', 'att', 'vga', 'usbDrops', 'convDrops', 'agc'];
+      const rxc = (radio as any)?.rx888;
+      const radioSig = rxc ? { ...(radio as any), rx888: Object.fromEntries(Object.entries(rxc).filter(([k]) => !RX_LIVE.includes(k))) } : radio;
+      const hwSig = JSON.stringify([gains, rates, locked, maxFps, forceIdle, radioSig ?? null,
                                     lockedCentre, gainCap, agcLocked]);
       if (hwSig === lastHwSig) return;
       lastHwSig = hwSig;
