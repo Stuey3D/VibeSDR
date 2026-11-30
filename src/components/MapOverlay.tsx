@@ -229,6 +229,8 @@ interface MapOverlayProps {
           /** ★★ beta96 the list's tabs, the AIRCRAFT sort, the MESSAGES filter (TrackLiveList) */
           tabs?: Array<{ id: string; label: string; n: number }>; tab?: string; onTab?: (id: string) => void;
           sort?: string | null; onSort?: (s: string) => void; filter?: string; onFilterClear?: () => void;
+          /** ★★★ b101 the list scrolled to its end (MESSAGES: more drawn, older fetched) */
+          onEnd?: () => void;
           /** ★★ beta96 what the sort key orders, for a screen reader ('aircraft' when absent; the mesh maps' 'nodes') */
           sortWhat?: string;
           /** ★ beta96 a row chosen (an aircraft → MESSAGES filtered to it) */
@@ -3390,7 +3392,7 @@ function MapCardsHost(p: {
         lockWhy={p.lockWhy} onLocked={p.onLocked}
         list={{ rows: t.rows, extraRows: [...ab.rows, ...nb.rows], extraCount: ab.count + nb.count,
                 empty: note || (p.adsb ? ab.empty : p.ndb ? nb.empty : t.empty), status: note || t.status,
-                tabs: t.tabs, tab: t.tab, onTab: t.onTab, sort: t.sort ?? null, onSort: t.onSort, filter: t.filter, onFilterClear: t.onFilterClear,
+                tabs: t.tabs, tab: t.tab, onTab: t.onTab, sort: t.sort ?? null, onSort: t.onSort, filter: t.filter, onFilterClear: t.onFilterClear, onEnd: t.onEnd,
                 safety: t.safety, selected: p.selected, onPick: pick, foot, route: p.route, onRoute: p.onRoute }}
         wf={p.cards?.wf ?? null}
         scale={p.mpp > 0 ? { mpp: p.mpp, nm: p.kind === 'airsea' || p.kind === 'avdata' || p.kind === 'vormap' || p.kind === 'ais' || p.kind === 'navtex' || p.kind === 'dsc' } : null}

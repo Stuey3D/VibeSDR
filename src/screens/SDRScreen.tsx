@@ -134,7 +134,7 @@ const DAB_BLOCK_NAMES: readonly string[] = DAB_BLOCKS.map((b) => b.name);
 import { resolveVibeAdminAuth, verifyVibePin, resolveRadioAuth, withReadAuth } from '../services/vibeAuth';
 import { parseDeviceClass } from '../constants/transparency';
 import { readNativeDeviceClass } from '../services/deviceClass';
-import { parseAvMsgs, avMsgsQuery, avMsgMerge, avMsgCeiling, avMsgWindowS, avMsgInWindow, avMsgToLive, avMsgLabel, AV_MSGS_POLL_MS, AV_MSGS_PAGE, type AvMsg } from '../services/avMsgs';   // ★★★ beta97 hotfix
+import { parseAvMsgs, avMsgCeiling, avMsgWindowS, avMsgInWindow, avMsgToLive, avMsgLabel, avLogNew, avLogNext, avLogApply, avLogCount, avLogEndWords, AV_MSGS_POLL_MS, type AvLog } from '../services/avMsgs';   // ★★★ beta97 hotfix
 import { buildShareLink } from '../linking/DeepLinkHandler';
 import { createBackend } from '../services/backendFactory';
 import {
@@ -13193,41 +13193,59 @@ export default function SDRScreen({ route, navigation }: Props) {
    *  message, a BACKFILL within the map's window on open then only what is new (de-duplicated by the server's number), the
    *  window following the map's time filter, a ceiling by this device's memory, and words saying what it shows. An older
    *  server (no log): `avLogOk` false — the live feed above, as before, labelled "since opened". */
-  const [avLog, setAvLog] = useState<AvMsg[]>([]);
-  const [avLogOk, setAvLogOk] = useState<boolean | null>(null);
-  const avLogCur = useRef(0), avLogWin = useRef(0), avLogWant = useRef(3600), avLogCapped = useRef(false);
-  const avLogCeil = useMemo(() => avMsgCeiling(parseDeviceClass(readNativeDeviceClass()).totalMemoryBytes), []);
+  /* ★★★ b101 (Stuart 11-30: "latest 500", "the history appears to reset") a "v":2 server keeps EVERY message for 24 h
+   *  (vibe_avi_msglog.h): the newest page on open, what is new every 5 s, an OLDER page when the reader reaches the end of the
+   *  list, and a tapped aircraft's OWN list over the whole window (key=). The ceiling is this device's map ceiling
+   *  (clientMapRows). One call at a time, never faster than AV_MSGS_POLL_MS (avLogKick waits for the floor). */
+  const avLogS = useRef<AvLog>(avLogNew()), avKeyS = useRef<AvLog | null>(null);
+  const [avLogV, setAvLogV] = useState(0);   // ★ bumped when either list changes (the map's rows recompute)
+  const avLogWant = useRef(3600), avLogAt = useRef(0), avLogOlder = useRef(false), avLogKickRef = useRef<() => void>(() => {});
+  const [msgRowCap, setMsgRowCap] = useState(LIVE_ROW_CAP);
+  const msgAllN = useRef(0);
+  const avLogCeil = useMemo(() => avMsgCeiling(), []);
+  const avKeyOf = (k: string) => (k.startsWith('a:') ? k.slice(2) : '');
+  const asMsgKeyRef = useRef(asMsgKey); asMsgKeyRef.current = asMsgKey;
   // ★ asked only where the map can hold datalink messages: this radio reaches the airband, or the shared table has datalink aircraft
   const avLogWanted = airSeaUp && isVibeServer && (!!avCap || !!avSharedS?.aircraft?.some((a) => a.src.some((x) => x !== 'ADS-B')));
   useEffect(() => {
-    if (!avLogWanted) { setAvLog([]); avLogCur.current = 0; avLogWin.current = 0; avLogCapped.current = false; return; }
-    let dead = false, busy = false;
+    if (!avLogWanted) { avLogS.current = avLogNew(); avKeyS.current = null; avLogOlder.current = false; setAvLogV((v) => v + 1); return; }
+    let dead = false, busy = false, kickT: ReturnType<typeof setTimeout> | null = null;
     const b = connectBase.replace(/\/+$/, '');
     const auth = radioAuthSuffix || route.params.authSuffix || '';
     const tick = async () => {
-      if (dead || busy) return;
-      busy = true;
+      if (dead || busy || avLogS.current.ok === false) return;
+      if (Date.now() - avLogAt.current < AV_MSGS_POLL_MS - 250) return;   // ★ the floor: never faster, whatever calls it
+      avLogAt.current = Date.now(); busy = true;
       try {
+        const key = avKeyOf(asMsgKeyRef.current);
+        if (key && avLogS.current.v2 && avKeyS.current?.key !== key) avKeyS.current = avLogNew(key);   // ★ an older server ignores key=
+        if (!key) avKeyS.current = null;
+        const st = avKeyS.current ?? avLogS.current;
         const want = avLogWant.current;
-        // a backfill on open, and again when the window grows (1 H → 24 H); else only what is new
-        const back = !avLogCur.current || want > avLogWin.current + 1;
-        const r = await fetch(withReadAuth(`${b}${avMsgsQuery({ windowS: want, since: back ? 0 : avLogCur.current, max: back ? Math.min(avLogCeil, 1500) : AV_MSGS_PAGE })}`, auth),
-                              { cache: 'no-store' } as RequestInit);
+        const ask = avLogNext(st, { windowS: want, ceiling: avLogCeil, wantOlder: avLogOlder.current });
+        const r = await fetch(withReadAuth(`${b}${ask.query}`, auth), { cache: 'no-store' } as RequestInit);
         if (dead) return;
-        if (!r.ok) { if (r.status === 404) setAvLogOk(false); return; }   // ★ an older server: the live feed, labelled
+        if (!r.ok) { if (r.status === 404) { avLogS.current = { ...avLogS.current, ok: false }; setAvLogV((v) => v + 1); } return; }   // ★ an older server: the live feed
         const page = parseAvMsgs(await r.json());
-        if (!page) { setAvLogOk(false); return; }
-        setAvLogOk(true);
-        if (back) { avLogWin.current = want; avLogCapped.current = page.trunc; }
-        avLogCur.current = Math.max(avLogCur.current, page.seq);
-        // ★ a follow-up that filled its page: more came than one call holds — the next tick asks again from the new cursor
-        setAvLog((have) => avMsgMerge(have, page.msgs, avLogCeil));
+        if (dead) return;
+        if (!page) { avLogS.current = { ...avLogS.current, ok: false }; setAvLogV((v) => v + 1); return; }
+        const next = avLogApply(st, ask, page, { windowS: want, ceiling: avLogCeil });
+        if (st === avKeyS.current) avKeyS.current = next; else if (st === avLogS.current) avLogS.current = next;
+        if (ask.kind === 'older') avLogOlder.current = false;
+        setAvLogV((v) => v + 1);
       } catch { /* a dropped call: the next tick tries again */ } finally { busy = false; }
+    };
+    avLogKickRef.current = () => {
+      if (kickT || dead) return;
+      const wait = Math.max(0, AV_MSGS_POLL_MS - 250 - (Date.now() - avLogAt.current));
+      kickT = setTimeout(() => { kickT = null; void tick(); }, wait + 20);
     };
     void tick();
     const iv = setInterval(() => { void tick(); }, AV_MSGS_POLL_MS);
-    return () => { dead = true; clearInterval(iv); };
+    return () => { dead = true; clearInterval(iv); if (kickT) clearTimeout(kickT); avLogKickRef.current = () => {}; };
   }, [avLogWanted, connectBase, radioAuthSuffix, avLogCeil]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // ★ a filter chosen or cleared: its list asked for as soon as the floor allows; the rows drawn start again
+  useEffect(() => { setMsgRowCap(LIVE_ROW_CAP); if (!asMsgKey) avKeyS.current = null; avLogKickRef.current(); }, [asMsgKey]);
   /* ★★★ beta96 maps2 STORED SONDES AND VOR STATIONS (services/storedLayers.ts — the gallery's day cards, vibe_posgal.h): while
    *  SONDES / the VOR map is NOT running, the AIR & SEA map draws what this server remembers of them, faded by age (sondes
    *  24 h, VOR stations 7 days). Read when the map is up and every 2 minutes (the cards change at most every 5); one request
@@ -13334,11 +13352,22 @@ export default function SDRScreen({ route, navigation }: Props) {
     const nowS = Date.now() / 1000;
     const msgRange = asSc.t0 ? 'session' : navWin ? String(ship.range ?? 'all') : 'all';
     const msgWin = avMsgWindowS(msgRange, nowS, asSc.t0);
+    if (msgWin > avLogWant.current + 1) avLogAt.current = 0;   // a wider window: backfill at the next tick
     avLogWant.current = msgWin;
-    const logMsgs = avLogOk ? avMsgInWindow(avLog, msgWin, nowS).map(avMsgToLive) : null;
-    const msgsAll = msgFilter(logMsgs ?? asMsgs.current, asMsgKey);
-    const msgs = msgsAll.slice(0, LIVE_ROW_CAP);
-    const msgWords = avMsgLabel({ windowS: msgWin, shown: msgsAll.length, capped: !!avLogOk && (avLogCapped.current || avLog.length >= avLogCeil), log: !!avLogOk, session: !!asSc.t0 });
+    // ★★★ b101 a tapped aircraft on a v2 server: ITS list from the server (the whole window); until it answers, the held ones
+    const LS = avLogS.current, KS = avKeyS.current;
+    const logOk = LS.ok === true;
+    const keyNow = avKeyOf(asMsgKey);
+    const useKey = !!(keyNow && KS && KS.key === keyNow && KS.ok);
+    const stShown: AvLog = useKey ? KS! : LS;
+    const logMsgs = logOk ? avMsgInWindow(LS.msgs, msgWin, nowS).map(avMsgToLive) : null;
+    const msgsAll = useKey ? avMsgInWindow(KS!.msgs, msgWin, nowS).map(avMsgToLive) : msgFilter(logMsgs ?? asMsgs.current, asMsgKey);
+    msgAllN.current = msgsAll.length;
+    const msgs = msgsAll.slice(0, msgRowCap);
+    const msgWords = avMsgLabel({ windowS: msgWin, held: useKey ? msgsAll.length : logOk ? LS.msgs.length : asMsgs.current.length, total: stShown.total, capped: LS.capped,
+      log: logOk, session: !!asSc.t0, v2: LS.v2, ceiling: avLogCeil, coverS: LS.spaceTrim && LS.from ? nowS - LS.from : null });
+    const msgCount = logOk && LS.v2 && (!keyNow || useKey) ? avLogCount(stShown, msgsAll.length) : msgsAll.length;
+    const msgEnd = logOk ? avLogEndWords({ drawn: msgs.length, held: msgsAll.length, st: stShown, ceiling: avLogCeil }) : '';
     const hm = (t: number) => { const d = new Date(t * 1000); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
     const msgRows: TrackRow[] = msgs.map((m) => ({ key: `m:${m.id}`, colour: AV_SRC.find((x) => x.name === m.src.split(' + ')[0])?.colour ?? '#9fb0c2', flag: '', name: m.who,
       second: [m.label, m.labelName, m.src, m.text ?? ''].filter(Boolean).join(' · '), sp: '', trend: 0 as const, range: '', brg: '', noPos: false, age: hm(m.t), em: false,
@@ -13377,11 +13406,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     const tab = liveTabPick(tabs, asPicked, live, asOpened) ?? 'aircraft';
     const rows = tab === 'aircraft' ? acRows : tab === 'messages' ? msgRows : tab === 'ships' ? shipRows.slice(0, LIVE_ROW_CAP)
       : tab === 'navaids' ? vorRows.slice(0, LIVE_ROW_CAP) : tab === 'sondes' ? sondeRowsA.slice(0, LIVE_ROW_CAP) : navRows.slice(0, LIVE_ROW_CAP);
-    const msgWho = asMsgKey ? (asMsgs.current.find((m) => m.key === asMsgKey)?.who ?? asMsgKey.replace(/^a:/, '')) : '';
+    const msgWho = asMsgKey ? ((msgsAll.find((m) => m.key === asMsgKey) ?? asMsgs.current.find((m) => m.key === asMsgKey))?.who ?? asMsgKey.replace(/^a:/, '')) : '';
     // ★★ beta98-2 (Stuart 11-29: nothing cut silently) the tab shown, when it has more rows than the list draws
     const tabAllN = tab === 'aircraft' ? liveHex.size + orderAllN : tab === 'messages' ? msgsAll.length : tab === 'ships' ? shipRows.length
       : tab === 'navaids' ? vorRows.length : tab === 'sondes' ? sondeRowsA.length : navRows.length;
-    const listMore = listMoreWords(tab === 'aircraft' ? liveHex.size + acRows.length : rows.length, tabAllN, tab === 'navaids' ? 'stations' : tab, tab !== 'messages');
+    const listMore = tab === 'messages' && logOk ? msgEnd : listMoreWords(tab === 'aircraft' ? liveHex.size + acRows.length : rows.length, tabAllN, tab === 'navaids' ? 'stations' : tab, tab !== 'messages');
     return {
       ...ship,
       title: chrome.title, exitLabel,
@@ -13432,11 +13461,17 @@ export default function SDRScreen({ route, navigation }: Props) {
         setAsSess(false);
         if (navWin) ship.onRange?.(id);
       },
-      tabs: tabs.map((t) => ({ id: t, label: t === 'messages' ? `${TAB_LABEL[t]} \u00b7 ${msgWords}` : TAB_LABEL[t], n: t === 'messages' ? msgsAll.length : tabHave[t] ?? 0 })),
-      tab, onTab: (t: string) => setAsPicked(t as LiveTab),
+      tabs: tabs.map((t) => ({ id: t, label: t === 'messages' ? `${TAB_LABEL[t]} \u00b7 ${msgWords}` : TAB_LABEL[t], n: t === 'messages' ? msgCount : tabHave[t] ?? 0 })),
+      tab, onTab: (t: string) => { setAsPicked(t as LiveTab); setMsgRowCap(LIVE_ROW_CAP); },
       sort: tab === 'aircraft' && !adsbLiveHere ? asSort : null,   // ★ ADS-B live: its list keeps its own order (the web's rule)
       onSort: (v: string) => { const n: AircraftSort = v === 'latest' ? 'latest' : 'nearest'; setAsSort(n); AsyncStorage.setItem('lsv_airsea_sort', n).catch(() => {}); },
       filter: tab === 'messages' && asMsgKey ? `Messages from ${msgWho}` : '', onFilterClear: () => setAsMsgKey(''),
+      // ★★★ b101 the end of the MESSAGES list: the next page of what is held, else an older page from the server (at the floor)
+      onEnd: tab === 'messages' ? () => {
+        if (msgRowCap < msgAllN.current) { setMsgRowCap((c) => c + LIVE_ROW_CAP); return; }
+        const st = avKeyS.current && avKeyS.current.key === avKeyOf(asMsgKeyRef.current) ? avKeyS.current : avLogS.current;
+        if (st.v2 && st.more && !avLogOlder.current) { avLogOlder.current = true; avLogKickRef.current(); }
+      } : undefined,
       // ★ an aircraft chosen → MESSAGES filtered to it; a message chosen → its aircraft found on the map
       onPick: (k: string) => {
         if (k.startsWith('a:')) { setAsMsgKey(k); return k; }
@@ -13446,7 +13481,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       trail: (key: string) => (key.startsWith('a:') || key.startsWith('vor:') || key.startsWith('vos:') || key.startsWith('sds:') ? Promise.resolve([] as [number, number][]) : key.startsWith('sd:') ? sdTrk.trail(key.slice(3))
         : (ship.trail as (k: string) => Promise<[number, number][]>)(key)),
     };
-  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asOpened, asSort, asMsgKey, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [asOthersElsewhere, airSeaUp, airSeaMode, adsbLiveHere, vmTrk, sdTrk, sdStoredS, vmStoredS, sdOn, vmOn, ndbReportS, ndbChip, adsbReportS, adsbStatusLine, aisViewOpen, aisShipTrk, navTrk, avTrk, avLayers, shipLayers, avOn, avReportS, avSharedS, asPicked, asOpened, asSort, asMsgKey, avLogV, msgRowCap, trkRx?.lat, trkRx?.lon, onlyModeHere, navMetRepS, navReportS, asOthersOffered, mapOthers, mapOthersSet, asSc, asSess, asSessOk, dscCalls, aisOn]);   // eslint-disable-line react-hooks/exhaustive-deps
   /** ★ CLOSE MAP puts every opener's map away; EXIT AIS leaves the mode (the map goes with it). */
   const closeAirSea = useCallback(() => {
     if (adsbViewOpen && adsbOnRef.current && airSeaTrk?.exitLabel === 'EXIT ADS-B') { exitAdsb(); return; }   // ★ stage 6

@@ -73,7 +73,7 @@ import { liveChrome, livePresent, liveChips, liveLayerOn, liveLayersOf, liveProf
 import { listMoreWords } from '../../../src/utils/mapCeiling';   // ★★ beta98-2 a list that draws fewer rows than it has says so
 import { avMerge, avNowRule, avHave, avHavePos, avName, type AvLayerId } from '../../../src/services/aviationMap';
 import { layerPosWords } from '../../../src/utils/mapChrome';   // ★★★ beta97 hotfix ON THE MAP / HEARD
-import { parseAvMsgs, avMsgsQuery, avMsgMerge, avMsgCeiling, avMsgWindowS, avMsgInWindow, avMsgToLive, avMsgLabel, AV_MSGS_POLL_MS, AV_MSGS_PAGE, type AvMsg } from '../../../src/services/avMsgs';   // ★★★ beta97 hotfix
+import { parseAvMsgs, avMsgCeiling, avMsgWindowS, avMsgInWindow, avMsgToLive, avMsgLabel, avLogNew, avLogNext, avLogApply, avLogCount, avLogEndWords, AV_MSGS_POLL_MS, type AvLog } from '../../../src/services/avMsgs';   // ★★★ beta97 hotfix
 import { parseAvBands, hfdlStatusText, HFDL_HINT, type AvBand, type AvReport } from '../../../src/services/aviation';
 import { parseLrptStatus, lrptStatusText, lrptAttachParams } from '../../../src/services/lrpt';   // ★ V12 METEOR LRPT
 import { sondeCard, sondeIcon, sondeItems,  sondeRows, sondeStatus, sondeTrail } from './sondes';   // ★ V12 radiosondes
@@ -11403,7 +11403,14 @@ function asOpenNow(o: AsOpenArgs) {
     // ★★★ beta97 NDB's beacons are LIST rows (ndb:<id>): a tap chooses the beacon — its marker, its card
     asView.onRow = (k) => { if (k.startsWith('ndb:') && !k.startsWith('ndb:tile:')) ndbView?.select(Number(k.slice(4)) || 0, true); };
     // ★★ tap an aircraft (its row or its icon) → MESSAGES shows its messages only; a message row finds its aircraft
-    asView.onSel = (k) => { if (k.startsWith('a:') && k !== asMsgKey) { asMsgKey = k; if (asView?.tab === 'messages') asRender(); } };
+    asView.onSel = (k) => { if (k.startsWith('a:') && k !== asMsgKey) { asMsgKey = k; msgRowCap = LIVE_ROW_CAP; avLogKick(); if (asView?.tab === 'messages') asRender(); } };
+    // ★★★ b101 the end of the MESSAGES list: draw the next page of what is held, else fetch older (at the poll's floor)
+    asView.onRowsEnd = () => {
+      if (asView?.tab !== 'messages') return;
+      if (msgRowCap < msgAllN) { msgRowCap += LIVE_ROW_CAP; asRender(); return; }
+      const st = avKeyS && avKeyS.key === avKeyOf(asMsgKey) ? avKeyS : avLogS;
+      if (st.v2 && st.more && !avLogOlder) { avLogOlder = true; avLogKick(); }
+    };
   }
   closePanels();
   asView.show(myPos());
@@ -11452,44 +11459,62 @@ function asStoredStart() {
  *  (navigator.deviceMemory); the tab says what it shows. Asked only while the AIR & SEA map is open, this page visible and
  *  the map can hold datalink messages; this server's own HTTP (galUrl), never the Worker; one call at a time, never faster
  *  than AV_MSGS_POLL_MS. An older server (404 / not a log page): the live feed as before, labelled "since opened". */
-let avLog: AvMsg[] = [];
-let avLogOk: boolean | null = null;
-let avLogCur = 0, avLogWin = 0, avLogWant = 3600, avLogCapped = false, avLogBusy = false, avLogAt = 0;
-let avLogT: ReturnType<typeof setInterval> | null = null;
-const avLogCeil = avMsgCeiling((() => { const g = Number((navigator as any).deviceMemory); return Number.isFinite(g) && g > 0 ? g * 2 ** 30 : null; })());
+/* ★★★ b101 (Stuart 11-30: "latest 500 500", "the history appears to reset") the server keeps EVERY message for 24 h on a
+ *  "v":2 server (vibe_avi_msglog.h): this list asks for the newest page on open, what is new every 5 s, an OLDER page when
+ *  the reader reaches the end of the list, and — an aircraft tapped — that aircraft's own list over the whole window
+ *  (key=). The ceiling is this device's map ceiling (clientMapRows, never 500 for a memory Safari does not say). Still one
+ *  call at a time, never faster than AV_MSGS_POLL_MS, this server's own HTTP (galUrl). */
+let avLogS: AvLog = avLogNew();          // every message
+let avKeyS: AvLog | null = null;         // one aircraft's (server-side key=), on a v2 server only
+let avLogWant = 3600, avLogBusy = false, avLogAt = 0, avLogOlder = false;
+let avLogT: ReturnType<typeof setInterval> | null = null, avLogKickT: ReturnType<typeof setTimeout> | null = null;
+let msgRowCap = LIVE_ROW_CAP, msgAllN = 0;   // ★ the MESSAGES rows drawn (grows by a page as the reader scrolls to the end)
+const avLogCeil = avMsgCeiling();
 /** The map can hold datalink messages: the datalink runs here, this radio can run it, or the shared table has datalink aircraft. */
 function avLogWanted(): boolean {
   return !!asView?.open && (avOn || !!avCap?.ok || !!avShared?.aircraft?.some((a) => a.src.some((x) => x !== 'ADS-B')));
 }
-function avLogReset() { avLog = []; avLogCur = 0; avLogWin = 0; avLogCapped = false; }
+function avLogReset() { avLogS = avLogNew(); avKeyS = null; avLogOlder = false; msgRowCap = LIVE_ROW_CAP; }
+/** The aircraft the list is filtered to, as the server's key (ICAO address / registration / flight); '' = none. */
+const avKeyOf = (k: string) => (k.startsWith('a:') ? k.slice(2) : '');
 async function avLogTick() {
   if (!asView?.open) { if (avLogT) clearInterval(avLogT); avLogT = null; avLogReset(); return; }
-  if (!avLogWanted() || document.visibilityState !== 'visible' || avLogBusy || avLogOk === false) return;
+  if (!avLogWanted() || document.visibilityState !== 'visible' || avLogBusy || avLogS.ok === false) return;
   const t = performance.now();
   if (t - avLogAt < AV_MSGS_POLL_MS - 250) return;   // ★ the floor: never faster, whatever calls it
   avLogAt = t; avLogBusy = true;
   try {
+    const key = avKeyOf(asMsgKey);
+    if (key && avLogS.v2 && avKeyS?.key !== key) avKeyS = avLogNew(key);   // ★ an older server ignores key=: filtered here instead
+    if (!key) avKeyS = null;
+    const st = avKeyS ?? avLogS;
     const want = avLogWant;
-    const back = !avLogCur || want > avLogWin + 1;   // a backfill on open, and again when the window grows (1 H → 24 H)
-    const r = await fetch(galUrl(avMsgsQuery({ windowS: want, since: back ? 0 : avLogCur, max: back ? Math.min(avLogCeil, 1500) : AV_MSGS_PAGE })), { cache: 'no-store' });
-    if (!r.ok) { if (r.status === 404 || r.status === 501 || r.status === 503) { avLogOk = false;   // ★ no log here (an older server; a door page, whose radios keep the logs)
+    const ask = avLogNext(st, { windowS: want, ceiling: avLogCeil, wantOlder: avLogOlder });
+    const r = await fetch(galUrl(ask.query), { cache: 'no-store' });
+    if (!r.ok) { if (r.status === 404 || r.status === 501 || r.status === 503) { avLogS = { ...avLogS, ok: false };   // ★ no log here (an older server; a door page)
       if (asView?.open) asRender(); } return; }
     const page = parseAvMsgs(await r.json());
-    if (!page) { avLogOk = false; if (asView?.open) asRender(); return; }
-    avLogOk = true;
-    if (back) { avLogWin = want; avLogCapped = page.trunc; }
-    avLogCur = Math.max(avLogCur, page.seq);
-    const before = avLog;
-    avLog = avMsgMerge(avLog, page.msgs, avLogCeil);
-    if ((avLog !== before || back) && asView?.open) asRender();
+    if (!page) { avLogS = { ...avLogS, ok: false }; if (asView?.open) asRender(); return; }
+    const next = avLogApply(st, ask, page, { windowS: want, ceiling: avLogCeil });
+    if (st === avKeyS) avKeyS = next; else if (st === avLogS) avLogS = next;
+    if (ask.kind === 'older') avLogOlder = false;
+    if (asView?.open) asRender();
   } catch { /* a dropped call: the next tick tries again */ } finally { avLogBusy = false; }
+}
+/** As soon as the floor allows (a filter chosen, the end of the list reached) — never sooner. */
+function avLogKick() {
+  if (avLogKickT) return;
+  const wait = Math.max(0, AV_MSGS_POLL_MS - 250 - (performance.now() - avLogAt));
+  avLogKickT = setTimeout(() => { avLogKickT = null; void avLogTick(); }, wait + 20);
 }
 function avLogStart() {
   void avLogTick();
   if (!avLogT) avLogT = setInterval(() => { void avLogTick(); }, AV_MSGS_POLL_MS);
 }
 /** For drivers: the log list's state. */
-(window as any).__vibeAvLog = () => ({ ok: avLogOk, n: avLog.length, cur: avLogCur, win: avLogWant, ceil: avLogCeil, polling: !!avLogT });
+(window as any).__vibeAvLog = () => ({ ok: avLogS.ok, n: avLogS.msgs.length, cur: avLogS.cur, win: avLogWant, ceil: avLogCeil, polling: !!avLogT,
+  v2: avLogS.v2, total: avLogS.total, more: avLogS.more, key: avKeyS ? { key: avKeyS.key, ok: avKeyS.ok, n: avKeyS.msgs.length, total: avKeyS.total, more: avKeyS.more } : null,
+  drawn: msgRowCap, all: msgAllN, at: avLogAt });
 /** EXIT <MODE> leaves the mode (the map goes with it); CLOSE MAP puts the map away and the mode carries on. */
 function asExit() {
   const c = liveChrome('airsea', asMode());
@@ -11816,21 +11841,30 @@ function asRender() {
   asNavWin = shipPresent.some((id) => id !== 'areas');
   const msgRange = asSess && sessOk && sc.t0 ? 'session' : asNavWin ? navRange : 'all';
   const msgWin = avMsgWindowS(msgRange, msgNowS, sc.t0);
-  if (msgWin !== avLogWant) { avLogWant = msgWin; if (msgWin > avLogWin + 1) avLogAt = 0; }   // a wider window: backfill at the next tick
-  const logMsgs: LiveMsg[] | null = avLogOk ? avMsgInWindow(avLog, msgWin, msgNowS).map(avMsgToLive) : null;
-  const msgsAll = msgFilter(logMsgs ?? asMsgs, asMsgKey);
-  const msgWords = avMsgLabel({ windowS: msgWin, shown: msgsAll.length, capped: !!avLogOk && (avLogCapped || avLog.length >= avLogCeil), log: !!avLogOk, session: msgRange === 'session' });
+  if (msgWin !== avLogWant) { avLogWant = msgWin; if (msgWin > avLogS.win + 1) avLogAt = 0; }   // a wider window: backfill at the next tick
+  // ★★★ b101 a tapped aircraft on a v2 server: ITS list from the server (the whole window); until it answers, the held ones
+  const logOk = avLogS.ok === true;
+  const keyNow = avKeyOf(asMsgKey);
+  const useKey = !!(keyNow && avKeyS && avKeyS.key === keyNow && avKeyS.ok);
+  const stShown: AvLog = useKey ? avKeyS! : avLogS;
+  const logMsgs: LiveMsg[] | null = logOk ? avMsgInWindow(avLogS.msgs, msgWin, msgNowS).map(avMsgToLive) : null;
+  const msgsAll = useKey ? avMsgInWindow(avKeyS!.msgs, msgWin, msgNowS).map(avMsgToLive) : msgFilter(logMsgs ?? asMsgs, asMsgKey);
+  msgAllN = msgsAll.length;
+  const msgWords = avMsgLabel({ windowS: msgWin, held: useKey ? msgsAll.length : logOk ? avLogS.msgs.length : asMsgs.length, total: stShown.total, capped: avLogS.capped,
+    log: logOk, session: msgRange === 'session', v2: avLogS.v2, ceiling: avLogCeil,
+    coverS: avLogS.spaceTrim && avLogS.from ? msgNowS - avLogS.from : null });
+  const msgCount = logOk && avLogS.v2 && (!keyNow || useKey) ? avLogCount(stShown, msgsAll.length) : msgsAll.length;
   if (logMsgs) tabHave.messages = logMsgs.length;
   const tabs = liveTabs('airsea', tabHave, live, asOpenedTab);
   const tab = liveTabPick(tabs, asPicked, live, asOpenedTab) ?? 'aircraft';
-  v.setTabs(tabs.map((t) => ({ id: t, label: t === 'messages' ? `${TAB_LABEL[t]} \u00b7 ${msgWords}` : TAB_LABEL[t], n: t === 'messages' ? msgsAll.length : tabHave[t] ?? 0 })), tab, (t) => { asPicked = t as LiveTab; asRender(); });
+  v.setTabs(tabs.map((t) => ({ id: t, label: t === 'messages' ? `${TAB_LABEL[t]} \u00b7 ${msgWords}` : TAB_LABEL[t], n: t === 'messages' ? msgCount : tabHave[t] ?? 0 })), tab, (t) => { asPicked = t as LiveTab; msgRowCap = LIVE_ROW_CAP; asRender(); });
   // ★★ ADS-B live: one list like every other (Stuart 16:53) — nearest / latest
   if (adsbOn) { adsbChromeMount(v, tab); adsbRender(); }
   // ★★ beta96 stage 8 NDB live: its controls in MAP CONTROLS, its layer on the map; beta97 its beacons in the ONE LIST
   if (ndbOn && ndbView) { ndbView.mount(v); ndbView.setShown(on('ndb')); }
   v.setSort(tab === 'aircraft' ? asSort : null, (s) => { asSort = s === 'latest' ? 'latest' : 'nearest'; try { localStorage.setItem(AS_SORT_KEY, asSort); } catch { /* private */ } asRender(); });
-  const msgWho = asMsgKey ? (logMsgs ?? asMsgs).find((m) => m.key === asMsgKey)?.who || avc.planes.find((p) => `a:${p.key}` === asMsgKey)?.flight || asMsgKey.replace(/^a:/, '') : '';
-  v.setFilter(tab === 'messages' && asMsgKey ? `Messages from ${msgWho}` : '', () => { asMsgKey = ''; asRender(); });
+  const msgWho = asMsgKey ? (msgsAll.find((m) => m.key === asMsgKey) ?? (logMsgs ?? asMsgs).find((m) => m.key === asMsgKey))?.who || avc.planes.find((p) => `a:${p.key}` === asMsgKey)?.flight || asMsgKey.replace(/^a:/, '') : '';
+  v.setFilter(tab === 'messages' && asMsgKey ? `Messages from ${msgWho}` : '', () => { asMsgKey = ''; avKeyS = null; msgRowCap = LIVE_ROW_CAP; asRender(); });
   // ── the ranges: the DATALINK's bands while it is on, else the time filter where a maritime layer is drawn ──
   // ★★★ beta96 THIS SESSION beside the window (a map with no window of its own: ALL | THIS SESSION) — on a radio only
   asNavWin = shipPresent.some((id) => id !== 'areas');
@@ -11858,11 +11892,14 @@ function asRender() {
     rows += listMoreHtml(sorted.length, sortedAll.length, 'aircraft');
     if (!rows) rows = `<div class="trkEmpty">${escapeHtml(avShared?.off ? 'The owner of this server has switched the aircraft decoders off.' : avOn && !avReport ? 'Taking the receiver to the aircraft datalink…' : AV_EMPTY)}</div>`;
   } else if (tab === 'messages') {
-    const list = msgsAll.slice(0, LIVE_ROW_CAP);
-    rows = listMoreHtml(list.length, msgsAll.length, 'messages', false, true) + list.map((m) => `<div class="trkRow trkMsg" role="button" tabindex="0" data-key="m:${escapeHtml(m.id)}" data-focus="${escapeHtml(m.key)}">`
+    const list = msgsAll.slice(0, msgRowCap);
+    // ★★★ b101 the line at the END: more drawn as the reader scrolls, older fetched, or why it stops (never cut silently)
+    const endW = logOk ? avLogEndWords({ drawn: list.length, held: msgsAll.length, st: stShown, ceiling: avLogCeil }) : '';
+    const endLine = logOk ? (endW ? `<div class="trkEmpty trkMore">${escapeHtml(endW)}</div>` : '') : listMoreHtml(list.length, msgsAll.length, 'messages', false, true);
+    rows = list.map((m) => `<div class="trkRow trkMsg" role="button" tabindex="0" data-key="m:${escapeHtml(m.id)}" data-focus="${escapeHtml(m.key)}">`
       + `<span class="id"><b><i class="sw" style="background:${avSrcColour(m.src)}"></i>${escapeHtml(m.who)}</b><small><span class="lbl">${escapeHtml(m.label)}</span>${m.labelName ? ' · ' + escapeHtml(m.labelName) : ''} · ${escapeHtml(m.src)}</small>`
-      + (m.text ? `<small class="avText">${escapeHtml(m.text)}</small>` : '') + `</span><span class="sp">${snrChipHtml(m.snrMode, m.snr)}</span><span class="rg"></span><span class="ag">${escapeHtml(utcHm(m.t))}</span></div>`).join('')
-      || `<div class="trkEmpty">${avOn ? `Listening on every ${escapeHtml(avReport?.bandName || 'datalink')} channel. Messages appear here as they are heard — ACARS and VDL2 are bursts, so a quiet minute is normal.` : 'No datalink messages yet. ACARS, VDL2 and HFDL each add theirs — on any radio of this server.'}</div>`;
+      + (m.text ? `<small class="avText">${escapeHtml(m.text)}</small>` : '') + `</span><span class="sp">${snrChipHtml(m.snrMode, m.snr)}</span><span class="rg"></span><span class="ag">${escapeHtml(utcHm(m.t))}</span></div>`).join('');
+    rows = rows ? rows + endLine : `<div class="trkEmpty">${avOn ? `Listening on every ${escapeHtml(avReport?.bandName || 'datalink')} channel. Messages appear here as they are heard — ACARS and VDL2 are bursts, so a quiet minute is normal.` : 'No datalink messages yet. ACARS, VDL2 and HFDL each add theirs — on any radio of this server.'}</div>`;
   } else if (tab === 'ships') {
     const liveRows = aisOn ? (aisR ? aisRows(aisR, rx) : '<div class="trkEmpty">Listening on 161.975 and 162.025 MHz — ships appear as they are heard.</div>') : '';
     rows = (liveRows ? asSec('SHIPS — HEARD NOW') + liveRows : '') + (shc.rowsBy.ships || '') + (shc.rowsBy.dsc || '');

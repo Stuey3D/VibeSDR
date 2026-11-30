@@ -12,14 +12,26 @@
  *   · the tab says what it shows: "last 1 h", "latest 500" when the ceiling bites, "since opened" on an older server
  *     (no log: the live feed only, as before).
  *
+ * ★★★ b101 (Stuart 11-30, "latest 500" at 5.4 messages/s, "the history appears to reset" — "RAM + disk, full 24 h"): the
+ * server keeps EVERY message for 24 h (vibe_avi_msglog.h) and says how many match ("total"), pages back (before=) and
+ * filters to one aircraft (key=) — a "v":2 answer. The list (AvLog below, one state per list):
+ *   · the newest page on open; what is new every 5 s; an OLDER page when the reader reaches the end of the list;
+ *   · a tapped aircraft: its OWN list from the server (key=), the whole window, not just what this device held;
+ *   · the ceiling is clientMapRows() (4 096 … 32 768 by the device's memory) — never 500 for an unknown memory (Safari);
+ *   · the tab: the window ("last 24 h") and the TOTAL; "N of M" only when this device cannot hold them all.
+ * An older server (no "v"): as before — window / since / max, the words "latest N" only when its own cap bit.
+ *
  * Pure: the callers fetch (the app with withReadAuth, the web with its own fetch) and keep the list.
  */
 import type { LiveMsg } from './liveMaps';
+import { clientMapRows } from '../utils/mapCeiling';
 
 /** One message from the server's log. */
 export interface AvMsg { id: number; t: number; icao?: string; reg?: string; flight?: string; src: string; via?: string; label: string; name?: string;
   text?: string; snr?: number; snrMode?: string }
-export interface AvMsgPage { seq: number; keep: number; trunc: boolean; msgs: AvMsg[] }
+export interface AvMsgPage { seq: number; keep: number; trunc: boolean; msgs: AvMsg[];
+  /** ★ b101 a "v":2 server: how many match the window and the key, more past this page, the oldest held, hours removed for space */
+  v2: boolean; total: number | null; more: boolean; from: number | null; spaceTrim: boolean }
 
 export const AV_MSGS_PATH = '/vibeserver/avmsgs.json';
 /** How often the list asks for what is new while it is on screen (a floor: never faster). */
@@ -48,7 +60,9 @@ export function parseAvMsgs(raw: unknown): AvMsgPage | null {
       ...(str(m.name, 48) ? { name: str(m.name, 48) } : {}), ...(str(m.text, 400) ? { text: str(m.text, 400) } : {}),
       ...(num(m.snr) != null && str(m.snrMode, 12) ? { snr: num(m.snr), snrMode: str(m.snrMode, 12) } : {}) });
   }
-  return { seq, keep: num(o.keep) ?? 86400, trunc: o.trunc === true, msgs };
+  const v2 = num(o.v) != null && (num(o.v) as number) >= 2;
+  return { seq, keep: num(o.keep) ?? 86400, trunc: o.trunc === true, msgs, v2, total: v2 ? num(o.total) ?? null : null,
+           more: v2 ? o.more === true : o.trunc === true, from: v2 ? num(o.from) ?? null : null, spaceTrim: o.spaceTrim === true };
 }
 
 /** The list's window (seconds) from the map's time filter: 1 H, 24 H, ALL (the server keeps a day), THIS SESSION (since `t0`). */
@@ -61,13 +75,11 @@ export function avMsgWindowS(range: string | null | undefined, nowS: number, ses
   return keepS;   // ALL (and anything unknown): all the server keeps
 }
 
-/** The memory ceiling, by the device's memory (bytes; the web: navigator.deviceMemory GB × 2^30) — ≈ 500 on a 1 GB phone. */
-export function avMsgCeiling(totalMemoryBytes: number | null | undefined): number {
-  const gb = totalMemoryBytes && totalMemoryBytes > 0 ? totalMemoryBytes / 2 ** 30 : 0;
-  if (!gb) return 500;          // unknown: the small device's figure
-  if (gb < 2.5) return 500;     // the 1–2 GB phones (the 32-bit ones in the field)
-  if (gb < 6) return 1000;
-  return 1500;                  // the server's own ceiling
+/** ★★★ b101 the memory ceiling: the map ceiling of this device (src/utils/mapCeiling.ts clientMapRows — 4 096 on the
+ *  smallest, 32 768 on a desktop), never a fixed 500 for a memory the browser does not say (Safari never says it). The old
+ *  argument is ignored (kept so an old caller still builds). */
+export function avMsgCeiling(_totalMemoryBytes?: number | null): number {
+  return Math.max(1500, clientMapRows());
 }
 
 /** New messages merged in: de-duplicated by the server's number, newest first, at most `ceiling`. */
@@ -94,17 +106,88 @@ export function avMsgToLive(m: AvMsg): LiveMsg {
            label: m.label, labelName: m.name ?? '', ...(m.text ? { text: m.text } : {}), ...(m.snr != null && m.snrMode ? { snr: m.snr, snrMode: m.snrMode } : {}) };
 }
 
-/** The tab's words: what the list holds. `capped`: the ceiling bit (more than it keeps). `log`: false on an older server. */
-export function avMsgLabel(o: { windowS: number; keepS?: number; shown: number; capped: boolean; log: boolean; session?: boolean }): string {
+const fmtN = (x: number) => Math.round(x).toLocaleString('en-GB');
+/** The tab's words: the window the list covers and — only when this device does not hold every one — "N of M".
+ *  `held`: the messages this list holds (unfiltered on an older server); `total`: the server's count for the window (and
+ *  the aircraft, when filtered) — a v2 server's; `capped`: an older server's cap bit. Never "latest N" with a filtered count. */
+export function avMsgLabel(o: { windowS: number; keepS?: number; shown?: number; held?: number; total?: number | null; capped: boolean; log: boolean;
+  session?: boolean; v2?: boolean; ceiling?: number; coverS?: number | null }): string {
   if (!o.log) return 'since opened';
-  if (o.capped) return `latest ${o.shown}`;
-  if (o.session) return 'this session';
-  const h = o.windowS / 3600;
-  if (o.windowS >= (o.keepS ?? 86400)) return 'last 24 h';
-  return h >= 1 ? `last ${Math.round(h)} h` : `last ${Math.max(1, Math.round(o.windowS / 60))} min`;
+  const keep = o.keepS ?? 86400;
+  const win = o.coverS != null && o.coverS > 0 && o.coverS < o.windowS - 600 ? o.coverS : o.windowS;   // hours removed for space: say what is held
+  const h = win / 3600;
+  const base = o.session ? 'this session' : win >= keep ? 'last 24 h' : h >= 1 ? `last ${Math.round(h)} h` : `last ${Math.max(1, Math.round(win / 60))} min`;
+  const held = o.held ?? o.shown ?? 0;
+  if (o.v2) {
+    if (o.total != null && o.ceiling != null && held >= o.ceiling && o.total > held) return `${base} \u00b7 ${fmtN(held)} of ${fmtN(o.total)}`;
+    return base;
+  }
+  if (o.capped) return `latest ${fmtN(held)}`;   // ★ an older server's own cap: what it HOLDS, never a filtered count
+  return base;
 }
 
 /** The URL's query (the caller adds the base and its auth): a backfill (no cursor) or what came after `since`. */
-export function avMsgsQuery(o: { since?: number; windowS: number; max?: number }): string {
-  return `${AV_MSGS_PATH}?window=${Math.max(60, Math.round(o.windowS))}&max=${Math.max(1, Math.min(1500, o.max ?? AV_MSGS_PAGE))}${o.since ? `&since=${Math.floor(o.since)}` : ''}`;
+export function avMsgsQuery(o: { since?: number; before?: number; key?: string; windowS: number; max?: number }): string {
+  return `${AV_MSGS_PATH}?window=${Math.max(60, Math.round(o.windowS))}&max=${Math.max(1, Math.min(1500, o.max ?? AV_MSGS_PAGE))}${o.since ? `&since=${Math.floor(o.since)}` : ''}`
+    + `${o.before ? `&before=${Math.floor(o.before)}` : ''}${o.key ? `&key=${encodeURIComponent(o.key)}` : ''}`;
+}
+
+/* ── ★★★ b101 ONE LIST'S STATE (the whole log, or one aircraft's): what to ask next, and the answer applied ─────────── */
+/** An older page asks for this many (one call per poll at most, so the pages are big). */
+export const AV_MSGS_OLDER_PAGE = 1500;
+export interface AvLog {
+  key: string;          ///< '' = every message; else the aircraft (ICAO address / registration / flight) the server filters by
+  msgs: AvMsg[];        ///< newest first, at most the ceiling
+  cur: number;          ///< the newest number seen (since=)
+  win: number;          ///< the window the last backfill covered (s)
+  ok: boolean | null;   ///< null = not asked yet; false = no log on this server (an older one: the live feed)
+  v2: boolean;          ///< the server pages and counts
+  total: number | null; ///< how many match the window (and the key) on the server
+  more: boolean;        ///< older ones match past the oldest held
+  capped: boolean;      ///< an older server's cap bit (its backfill was cut)
+  from: number | null;  ///< the oldest the server holds (t)
+  spaceTrim: boolean;   ///< hours inside the 24 h removed for space
+}
+export function avLogNew(key = ''): AvLog {
+  return { key, msgs: [], cur: 0, win: 0, ok: null, v2: false, total: null, more: false, capped: false, from: null, spaceTrim: false };
+}
+export type AvLogAsk = { kind: 'back' | 'new' | 'older'; query: string };
+/** What to ask on this tick: a BACKFILL (on open, a wider window, a fresh filter), an OLDER page (the reader is at the end,
+ *  the server has more, this device has room), else what is NEW. One call a tick — the poll floor is the caller's. */
+export function avLogNext(st: AvLog, o: { windowS: number; ceiling: number; wantOlder: boolean }): AvLogAsk {
+  const key = st.key || undefined;
+  if (!st.cur || o.windowS > st.win + 1) return { kind: 'back', query: avMsgsQuery({ windowS: o.windowS, key, max: Math.min(o.ceiling, AV_MSGS_PAGE * 2) }) };
+  if (o.wantOlder && st.v2 && st.more && st.msgs.length < o.ceiling && st.msgs.length) {
+    const before = st.msgs[st.msgs.length - 1].id;
+    return { kind: 'older', query: avMsgsQuery({ windowS: o.windowS, key, before, max: Math.min(AV_MSGS_OLDER_PAGE, o.ceiling - st.msgs.length) }) };
+  }
+  return { kind: 'new', query: avMsgsQuery({ windowS: o.windowS, key, since: st.cur, max: AV_MSGS_PAGE }) };
+}
+/** The answer applied (a new state). A NEW page that could not carry everything since the cursor (a sleeping tab came
+ *  back): the list starts again from the newest — a hole is never left in it. A server whose numbers went BACK (an older
+ *  server restarted): the same. */
+export function avLogApply(st: AvLog, ask: AvLogAsk, page: AvMsgPage | null, o: { windowS: number; ceiling: number }): AvLog {
+  if (!page) return { ...st, ok: false };
+  const n: AvLog = { ...st, ok: true, v2: page.v2, from: page.from, spaceTrim: page.spaceTrim };
+  if (page.v2 && page.total != null && ask.kind !== 'older') n.total = page.total;
+  if (ask.kind !== 'back' && (page.seq < st.cur)) return { ...avLogNew(st.key), ok: true, v2: page.v2 };   // the numbers went back
+  if (ask.kind === 'new' && page.more) return { ...avLogNew(st.key), ok: true, v2: page.v2, total: n.total };   // a gap: start again
+  if (ask.kind === 'back') { n.win = o.windowS; n.more = page.more; n.capped = !page.v2 && page.trunc; n.msgs = avMsgMerge(st.msgs, page.msgs, o.ceiling); }
+  else if (ask.kind === 'older') { n.more = page.more; n.msgs = avMsgMerge(st.msgs, page.msgs, o.ceiling); }
+  else n.msgs = avMsgMerge(st.msgs, page.msgs, o.ceiling);
+  if (n.msgs.length >= o.ceiling && ask.kind === 'new' && st.msgs.length >= o.ceiling) n.more = true;   // the oldest fell off the end
+  n.cur = Math.max(st.cur, page.seq);
+  return n;
+}
+/** The tab's count: the server's total for the list (v2), else what is held in the window. */
+export function avLogCount(st: AvLog, heldInWindow: number): number {
+  return st.v2 && st.total != null ? Math.max(st.total, heldInWindow) : heldInWindow;
+}
+/** ★ The line at the END of the list: more drawn on scrolling, older ones fetched, or why the list stops. '' = none. */
+export function avLogEndWords(o: { drawn: number; held: number; st: AvLog; ceiling: number; noun?: string }): string {
+  const noun = o.noun ?? 'messages';
+  if (o.held > o.drawn) return `Showing the newest ${fmtN(o.drawn)} of ${fmtN(Math.max(o.held, o.st.total ?? 0))} ${noun} \u2014 scroll for more`;
+  if (o.st.v2 && o.st.more && o.held < o.ceiling) return `Scroll for older ${noun} (${fmtN(Math.max(0, (o.st.total ?? o.held) - o.held))} more on the server)`;
+  if (o.st.v2 && o.st.more && o.held >= o.ceiling) return `This device holds the newest ${fmtN(o.held)} of ${fmtN(o.st.total ?? o.held)} \u2014 tap an aircraft to see all of its ${noun}`;
+  return '';
 }

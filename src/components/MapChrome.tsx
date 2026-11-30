@@ -156,6 +156,8 @@ export interface ListIn {
   tabs?: Array<{ id: string; label: string; n: number }>; tab?: string; onTab?: (id: string) => void;
   sort?: string | null; onSort?: (s: string) => void;
   filter?: string; onFilterClear?: () => void;
+  /** ★★★ b101 the rows scrolled to their end (MESSAGES: draw more, fetch older pages — the host floors it) */
+  onEnd?: () => void;
   safety?: string[];
   selected?: string | null;
   onPick: (r: TrackRow) => void;
@@ -924,9 +926,16 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
   // ★ the scroll pause: scrolled away from the top, the rows hold still and "‖ +N" counts what came in; a tap resumes
   const [held, setHeld] = useState<TrackRow[] | null>(null);
   const heldRef = useRef(held); heldRef.current = held;
-  const rows = held ?? L.rows;
-  const newN = held ? L.rows.filter((r) => !held.some((h) => h.key === r.key)).length : 0;
-  useEffect(() => { setHeld(null); }, [L.tab]);
+  /* ★★★ b101 paused by a scroll, the rows held stay put — but OLDER rows (a MESSAGES page fetched as the reader reached the
+   *  end) come after the last row held: they go in at the bottom, where the reader is heading. Only the NEW ones are held. */
+  const rows = useMemo(() => {
+    if (!held) return L.rows;
+    const hk = new Set(held.map((h) => h.key));
+    let last = -1; L.rows.forEach((r, i) => { if (hk.has(r.key)) last = i; });
+    return last < 0 ? held : [...held, ...L.rows.slice(last + 1).filter((r) => !hk.has(r.key))];
+  }, [held, L.rows]);
+  const newN = held ? L.rows.filter((r) => !rows.some((h) => h.key === r.key)).length : 0;
+  useEffect(() => { setHeld(null); }, [L.tab, L.filter]);   // ★ b101 a new filter is a new list too
   const pad = g.short ? 0 : 0;
   const k = useK();
   const styles = useStyles();
@@ -1012,7 +1021,9 @@ function ListDrawer({ g, p, shown, max, pane, winW, winH, onOpen, onMax, onPane,
           <ScrollView ref={scrollRef} style={{ height: bodyH - ((L.filter ? 30 : 0) + (L.route ? 30 : 0) + (L.safety?.length ?? 0) * 18) * k }} contentContainerStyle={scrollLane} keyboardShouldPersistTaps="handled"
                       scrollEventThrottle={16}
                       onScroll={(e) => { scope.scrollProps.onScroll(e); const y = e.nativeEvent.contentOffset.y;
-                                         if (y > 6 && !heldRef.current) setHeld(L.rows); else if (y <= 2 && heldRef.current) setHeld(null); }}>
+                                         if (y > 6 && !heldRef.current) setHeld(L.rows); else if (y <= 2 && heldRef.current) setHeld(null);
+                                         // ★★★ b101 the END reached (within two rows): the host draws more / fetches older (MESSAGES)
+                                         const ne = e.nativeEvent; if (L.onEnd && y > 6 && y + ne.layoutMeasurement.height >= ne.contentSize.height - 88 * k) L.onEnd(); }}>
             {L.extraRows}
             {rows.map((r) => <NavRow key={r.key}><ListRow r={r} sel={!!L.selected && L.selected === r.key} preferred={r.key === firstPlaced}
                                                           onPress={() => pickRow(r)} onEnter={() => enterRow(r)} /></NavRow>)}

@@ -1255,6 +1255,10 @@ export class TrackView {
       const st = this.rowsEl.scrollTop;
       if (st > 6 && !this.listFrozen) this.listFreeze(true);
       else if (st <= 1 && this.listFrozen) this.listFreeze(false);
+      // ★★★ b101 the list's END reached (within two rows): the host may draw more of what it holds, or fetch older (MESSAGES)
+      if (this.onRowsEnd && st > 6 && st + this.rowsEl.clientHeight >= this.rowsEl.scrollHeight - 2 * ((this.rowsEl.querySelector('.trkRow') as HTMLElement | null)?.offsetHeight || 44)) {
+        try { this.onRowsEnd(); } catch (e) { console.error('[tracks] onRowsEnd', e); }
+      }
     }, { passive: true });
     (r.querySelector('.trkList .hd .lPause') as HTMLElement).addEventListener('click', (e) => { e.stopPropagation(); this.rowsEl.scrollTo({ top: 0 }); this.listFreeze(false); });
     this.rowsEl.addEventListener('pointerdown', (e) => {
@@ -1926,7 +1930,19 @@ export class TrackView {
       const want = n.className + (sel ? ' sel' : '') + (gp ? ' gpFocus' : '');
       if (r.className !== want) r.className = want;
     }
-    let held = 0; for (const k of fresh.keys()) if (!shown.has(k)) held++;
+    /* ★★★ b101 OLDER rows (a MESSAGES page fetched as the list reached its end) come AFTER the last row shown: they go in
+     *  at the bottom, where the reader is heading — nothing above moves. Only the NEW ones (above) are held. */
+    let held = 0, lastIdx = -1;
+    const order = Array.from(fresh.keys());
+    order.forEach((k, i) => { if (shown.has(k)) lastIdx = i; });
+    const tailRows: HTMLElement[] = [];
+    order.forEach((k, i) => { if (shown.has(k)) return; if (i > lastIdx && lastIdx >= 0) tailRows.push(fresh.get(k)!); else held++; });
+    const moreNew = t.querySelector('.trkMore') as HTMLElement | null, moreOld = this.rowsEl.querySelector('.trkMore') as HTMLElement | null;
+    if (tailRows.length) { const frag = document.createDocumentFragment(); for (const r of tailRows) frag.appendChild(r); if (moreOld) this.rowsEl.insertBefore(frag, moreOld); else this.rowsEl.appendChild(frag); }
+    // the end line ("Scroll for older …") follows the list's own words, at the end
+    if (moreNew && moreOld) { if (moreOld.textContent !== moreNew.textContent) moreOld.textContent = moreNew.textContent; if (moreOld.nextElementSibling) this.rowsEl.appendChild(moreOld); }
+    else if (moreNew && !moreOld) this.rowsEl.appendChild(moreNew);
+    else if (!moreNew && moreOld) moreOld.remove();
     this.pauseShow(held);
   }
   private pauseShow(held: number) {
@@ -2829,6 +2845,8 @@ export class TrackView {
   pickAircraft(x: number, y: number, touch: boolean): boolean {
     try { return !!this.acLayer?.pickAt?.(x, y, touch); } catch { return false; }
   }
+  /** ★★★ b101 the rows scrolled to their end (MESSAGES: draw more, fetch older pages — the host decides and floors it). */
+  onRowsEnd: (() => void) | null = null;
   /** ★ an item to select when its row is pressed (a MESSAGES row names its aircraft's key) — `onRow` hears every press. */
   onRow: ((key: string) => void) | null = null;
   private keySig = '';
