@@ -32,6 +32,7 @@
 #include "digi_load_ladder.h"   // ★ beta94: depth drops before whole modes or bands
 #include "digi_mode.h"
 #include "digi_tuner.h"
+#include "slot_log.h"
 
 #include <atomic>
 #include <cmath>
@@ -80,7 +81,11 @@ public:
      *  skipped slot neither pauses CW / RTTY nor cuts the budget (the machine has headroom: pausing them would free
      *  nothing the slow slotted engine could use); `behindHoldSec` > 0 = a backlog over the pause line must LAST that long
      *  before it pauses (a burst no longer sheds). Default (no hook, a listener's own Band): today's rule exactly. */
-    struct CpuView { double scale = 1.0; bool skipCounts = true; double behindHoldSec = 0.0; };
+    /** ★★ ft8-deep-mc `headroom`: the machine has at least a core idle now (measured — vibe_bg_fullcpu.h Live::headroom).
+     *  A STARVED skip (slot_log.h SkipClassifier — the decode thread kept off the CPU, not out of work) then says nothing
+     *  depth could cure and is not "behind"; false (the default, or unknown load) = it is. A WORK skip is always behind; a
+     *  BURST skip (the capture ran ahead of real time) never is. */
+    struct CpuView { double scale = 1.0; bool skipCounts = true; double behindHoldSec = 0.0; bool headroom = false; };
     void setCpuView(std::function<CpuView()> f) { std::lock_guard<std::mutex> lk(statMtx_); cpuView_ = std::move(f); }
     /** ★★★ beta94 THE LOAD LADDER (digi_load_ladder.h — Stuart: "the depth drops before dropping entire bands"): behind =
      *  first the ladder's depth steps (every slotted engine decodes shallower, every band keeps decoding), and only at its
@@ -107,7 +112,9 @@ public:
     void setCpu(std::function<void(uint64_t)> f) { cpuHook_ = std::move(f); }
     /** ★ Another spotter's skipped slots (monotonic) for the pause rule — the CW / RTTY / PSKW spotter reads the audio
      *  one's, so a slotted mode skipping a slot pauses the chips. Null = this spotter's own. Set before the first block. */
-    void setSkipped(std::function<uint64_t()> f) { std::lock_guard<std::mutex> lk(statMtx_); skippedHook_ = std::move(f); }
+    void setSkipped(std::function<SkipKinds()> f) { std::lock_guard<std::mutex> lk(statMtx_); skippedHook_ = std::move(f); }
+    /** ★★ ft8-deep-mc: the Band engines' skips by kind (monotonic) — another spotter's setSkipped reads it. */
+    SkipKinds skipKinds() const { std::lock_guard<std::mutex> lk(statMtx_); return skipKindsLocked(); }
     /** ★ How many continuous modes are paused now (0 none, 1 CW, 2 CW and RTTY) — tests, the admin line. */
     int pauseLevel() const { std::lock_guard<std::mutex> lk(statMtx_); return pauseLevel_; }
     static constexpr double kPauseBehindSec = 1.5;   ///< behind by more than this (or a skipped slot): pause the next mode
@@ -232,6 +239,10 @@ private:
     void setState(Gate& g, RunState s);
     double unitsInUse() const;                   // statMtx_ held
     uint64_t skippedLocked() const;              // statMtx_ held
+    SkipKinds skipKindsLocked() const;           // statMtx_ held (Band runs only)
+    /** ★★ ft8-deep-mc: the skips since `last` that say the CPU is behind (WORK; STARVED without headroom) — `last` moves
+     *  on. `who` (may be null) is told which engine skipped and how ("FT8 14.0740, its decode outran the slot"). */
+    uint64_t cpuSkipsSince(SkipKinds& last, const SkipKinds& now, bool headroom, std::string* who = nullptr) const;
 
     Scope scope_;
     std::vector<ModeDef> modes_;
@@ -262,22 +273,25 @@ private:
     std::function<double()> behind_;
     std::function<void(const std::string&)> log_;
     std::function<void(uint64_t)> cpuHook_;
-    std::function<uint64_t()> skippedHook_;
+    std::function<SkipKinds()> skippedHook_;
     int pauseLevel_ = 0;
     double pauseAt_ = -1e300, calmSince_ = NAN, pauseCheck_ = -1e300;
-    uint64_t pauseSkips_ = 0;
+    SkipKinds pauseSkips_;                // ★ ft8-deep-mc: the skips by kind at the last look
+    double burstSaidAt_ = -1e300;
     // ── beta94 nobody listening (setCpuView) — statMtx_ ──
     std::function<CpuView()> cpuView_;
     std::shared_ptr<LoadLadder> ladder_;
     uint64_t ladderShed_ = 0;   // ★ the slotted modes' shed periods at the last look (the governor's budget exceeded)
     double baseCap_ = INFINITY, capScale_ = 1.0;
-    uint64_t budgetSkipLast_ = 0, budgetSkipIgnored_ = 0;
+    SkipKinds budgetSkipLast_;            // ★ ft8-deep-mc: by kind
+    uint64_t budgetSkipCounted_ = 0;      // ★ the skips that cut the budget (monotonic — BandBudget::tick reads it)
     double overSince_ = NAN, headroomSaidAt_ = -1e300;
     double bandStartUtc_ = NAN;          // ★ the capture time of this run's first block (kIqStartSec)
 
     std::function<double()> others_;      // ★ beta91: another spotter's committed units (setBudgetOthers) — statMtx_
     mutable std::mutex statMtx_;          // ★ the stats readers are on other threads; the engine set changes here
     uint64_t retiredSkips_ = 0, retiredDecodes_ = 0;
+    SkipKinds retiredKinds_;
 };
 
 } // namespace digi

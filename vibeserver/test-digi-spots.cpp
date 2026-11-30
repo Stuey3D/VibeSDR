@@ -1353,7 +1353,7 @@ int main(int argc, char** argv) {
         audio4.setLadder(ladder); iq4.setLadder(ladder);
         double behind4 = 0;
         iq4.setBehind([&] { return behind4; });
-        iq4.setSkipped([&] { return audio4.slotsSkipped(); });
+        iq4.setSkipped([&] { return audio4.skipKinds(); });   // ★ ft8-deep-mc: by kind
         std::vector<std::string> plog;
         iq4.setLog([&](const std::string& l) { plog.push_back(l); });
         double t4 = 0;

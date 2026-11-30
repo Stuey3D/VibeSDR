@@ -1386,9 +1386,14 @@ void Ft8Decoder::advance(int count, double captureUtc) {
                 workSlotUtc_ = nextSlot_;      // ★ and the slot it is — the spots' time (WSJT-X's)
                 workHunt_ = hunt;
                 pending = true;
+                skipKinds_.handed();
                 wcv.notify_one();
             } else {
                 slotsSkipped.fetch_add(1);     // ★ the previous decode is still running: skip, never wait
+                // ★★ ft8-deep-mc: WHY (slot_log.h SkipClassifier) — only a skip less depth can cure reaches the load ladder
+                const int k = skipKinds_.skip(0, slotPeriod, busy);
+                slotlog::skipped(modeName(), logTag, nextSlot_, k == 0 ? "burst: the capture ran ahead of real time"
+                                 : k == 1 ? "starved: the last window not yet picked up" : "the last slot still decoding");
             }
         }
         nextSlot_ += slotPeriod;
@@ -1467,6 +1472,8 @@ bool Ft8Decoder::spotFields(const Ft8Result& r, std::string& deCall, std::string
 
 void Ft8Decoder::runDecode() {
     const auto t0 = std::chrono::steady_clock::now();
+    const double cpu0 = slotlog::on() || slotlog::sink() ? slotlog::threadCpuMs() : 0.0;
+    skipKinds_.begin();
     // ★ How late this decode starts after its window was complete (a queue that ran behind, a busy core).
     const double lagMs = std::max(0.0, std::min(slotPeriod * 1000.0, (vibe::vibeUtcNow() - workSlotEnd_) * 1000.0));
     const int depth = depthProbe ? std::max(0, std::min(5, depthProbe())) : 0;
@@ -1483,6 +1490,9 @@ void Ft8Decoder::runDecode() {
     lastPasses.store(st.passes);
     lastDecodeMs.store(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     slotsDecoded.fetch_add(1);
+    skipKinds_.end();   // ★ a skip made while this decode ran: WORK or STARVED, by this decode's own CPU time
+    if (slotlog::on() || slotlog::sink())
+        slotlog::decoded(modeName(), logTag, workSlotUtc_, lastDecodeMs.load(), slotlog::threadCpuMs() - cpu0, lagMs, st.passes, (int)res.size());
     if (abortDecode.load()) return;
     // ★ THE CLOCK HUNT (see huntStep): only FT8, only while the clock is unmeasured
     if (huntReset_.exchange(false)) hunt_ = HuntState{};

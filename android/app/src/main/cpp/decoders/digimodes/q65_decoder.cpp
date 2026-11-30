@@ -504,12 +504,15 @@ void LiveDecoder::process(const float* audio, int n, double captureUtc) {
                 std::lock_guard<std::mutex> lk(m_);
                 if (queued_[pi]) {
                     slotsSkipped.fetch_add(1);                 // ★ the previous one is still waiting: skip, never wait
+                    const int k = skipKinds_.skip((int)pi, p.sec, busy_);
+                    slotlog::skipped("Q65", logTag, next_[pi], k == 0 ? "burst: the capture ran ahead of real time" : k == 1 ? "starved: the last window not yet picked up" : "the last window still decoding");
                 } else {
                     Job j; j.pi = (int)pi; j.slotUtc = next_[pi]; j.win.resize(W);
                     const int64_t s0 = (int64_t)std::llround((ws - utc0_) * kRate);
                     size_t r = (size_t)(((s0 % (int64_t)R) + (int64_t)R) % (int64_t)R);
                     for (int k = 0; k < W; ++k) { j.win[k] = ring_[r]; if (++r == R) r = 0; }
                     q_.push_back(std::move(j)); queued_[pi] = true;
+                    skipKinds_.handed((int)pi);
                     cv_.notify_one();
                 }
             }
@@ -533,12 +536,19 @@ void LiveDecoder::worker() {
         o.abort = &abort_;
         std::vector<Result> res;
         SlotStats st;
+        const auto w0 = std::chrono::steady_clock::now();
+        const double cpu0 = slotlog::on() || slotlog::sink() ? slotlog::threadCpuMs() : 0.0;
+        skipKinds_.begin();
         {
             std::lock_guard<std::mutex> lk(dec_[(size_t)j.pi]->m);
             dec_[(size_t)j.pi]->dec.decode(j.win.data(), (int)j.win.size(), o, res, &st);
         }
         lastDecodeMs.store(st.totalMs);
         slotsDecoded.fetch_add(1);
+        skipKinds_.end();   // ★ (the wait for the process-wide shared decoder reads as STARVED: it is not this engine's work)
+        if (slotlog::on() || slotlog::sink())   // ★ wall includes the wait for the process-wide shared decoder's lock
+            slotlog::decoded("Q65", logTag, j.slotUtc, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - w0).count(),
+                             slotlog::threadCpuMs() - cpu0, 0, 1, (int)res.size());
         for (Result& r : res) { r.slotUtc = j.slotUtc; if (onResult) onResult(r); }
         {
             std::lock_guard<std::mutex> lk(m_);

@@ -1078,7 +1078,9 @@ void WsprDecoder::workerLoop() {
         if (stop_) return;
         pending_ = false; busy_ = true;
         lk.unlock();
+        skipKinds_.begin();
         runDecode();
+        skipKinds_.end();
         lk.lock();
         busy_ = false;
     }
@@ -1124,9 +1126,12 @@ void WsprDecoder::process(const float* in, int count, double captureUtc) {
                 workSlotUtc_ = nextSlot_;
                 workDial_ = dialHz.load();
                 pending_ = true;
+                skipKinds_.handed();
                 wcv_.notify_one();
             } else {
                 slotsSkipped.fetch_add(1);      // ★ still decoding the last one: skip, never wait
+                const int k = skipKinds_.skip(0, wspr::kSlotSec, busy_);
+                slotlog::skipped("WSPR", logTag, nextSlot_, k == 0 ? "burst: the capture ran ahead of real time" : k == 1 ? "starved: the last window not yet picked up" : "the last window still decoding");
             }
         }
         nextSlot_ += wspr::kSlotSec;
@@ -1134,6 +1139,7 @@ void WsprDecoder::process(const float* in, int count, double captureUtc) {
 }
 void WsprDecoder::runDecode() {
     const auto t0 = std::chrono::steady_clock::now();
+    const double cpu0 = slotlog::on() || slotlog::sink() ? slotlog::threadCpuMs() : 0.0;
     WsprSlotOptions o;
     o.maxPasses = std::max(1, std::min(3, maxPasses.load()));
     o.fanoCyclesPerBit = std::max(1000L, fanoCyclesPerBit.load());
@@ -1147,6 +1153,8 @@ void WsprDecoder::runDecode() {
     lastPasses.store(st.passes);
     lastDecodeMs.store(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     slotsDecoded.fetch_add(1);
+    if (slotlog::on() || slotlog::sink())
+        slotlog::decoded("WSPR", logTag, workSlotUtc_, lastDecodeMs.load(), slotlog::threadCpuMs() - cpu0, 0, st.passes, (int)res.size());
     if (abort_.load()) return;
     if (onSpot) for (const WsprSpot& s : res) onSpot(s);
 }

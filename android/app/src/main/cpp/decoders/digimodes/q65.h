@@ -48,6 +48,8 @@ public:
     }
     void process(const float* audio, int n, double captureUtc) override { d_.process(audio, n, captureUtc); }
     uint64_t slotsSkipped() const override { return d_.slotsSkipped.load(); }
+    void setLogTag(double mhz) override { d_.logTag = mhz; }
+    SkipKinds skipKinds() const override { return d_.skipKinds(); }
     uint64_t slotsDecoded() const override { return d_.slotsDecoded.load(); }
     q65::LiveDecoder& decoder() { return d_; }
 private:

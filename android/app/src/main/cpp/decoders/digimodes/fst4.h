@@ -29,6 +29,8 @@ public:
     }
     void process(const float* audio, int n, double captureUtc) override { d_.process(audio, n, captureUtc); }
     uint64_t slotsSkipped() const override { return d_.slotsSkipped.load(); }
+    void setLogTag(double mhz) override { d_.logTag = mhz; }
+    SkipKinds skipKinds() const override { return d_.skipKinds(); }
     uint64_t slotsDecoded() const override { return d_.slotsDecoded.load(); }
 private:
     static fst4::SlotOptions opts(bool w) { fst4::SlotOptions o; if (w) { o.loHz = 1400; o.hiHz = 1600; } else { o.loHz = 300; o.hiHz = 1500; } return o; }

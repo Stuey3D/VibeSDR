@@ -27,6 +27,7 @@
 // ★ No allocation in the hot loops. RAM per live decoder ≈ 2.5 MB: the 375 Hz ring (2 slots, 750 KB), the slot being
 //   decoded (360 KB), the search maps (2 × 490 KB) and the per-candidate scratch (400 KB) — not 2 min of raw audio.
 #pragma once
+#include "../slot_log.h"
 #include <atomic>
 #include <cmath>
 #include <complex>
@@ -260,6 +261,8 @@ public:
     }
 
     std::atomic<unsigned> slotsSkipped{0};
+    double logTag = 0;
+    SkipKinds skipKinds() const { return skipKinds_.kinds(); }   ///< ★ the per-slot debug line's name for this engine (its dial, MHz — ../slot_log.h)
     std::atomic<unsigned> slotsDecoded{0};
     std::atomic<unsigned> reanchors{0};
     std::atomic<double>   lastDecodeMs{0};
@@ -288,6 +291,7 @@ private:
     std::mutex wm_;
     std::condition_variable wcv_;
     bool pending_ = false, busy_ = false, stop_ = false;
+    SkipClassifier skipKinds_;   // ★★ ft8-deep-mc: why each skip happened (../slot_log.h)
     std::atomic<bool> abort_{false};
 };
 

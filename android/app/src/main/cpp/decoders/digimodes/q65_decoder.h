@@ -22,6 +22,7 @@
 // ★ Thread: decode() runs on the live decoder's own worker, never the audio thread. No allocation per candidate.
 #pragma once
 #include <atomic>
+#include "../slot_log.h"
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
@@ -157,6 +158,8 @@ public:
     std::function<bool()> loadProbe;
     SlotOptions opts;                      ///< set before audio flows
     std::atomic<uint64_t> slotsSkipped{0}, slotsDecoded{0};
+    double logTag = 0;
+    SkipKinds skipKinds() const { return skipKinds_.kinds(); }   ///< ★ the per-slot debug line's name for this engine (its dial, MHz — ../slot_log.h)
     std::atomic<double> lastDecodeMs{0};
     /** Wait (tests) until no window is queued or decoding. */
     void drain();
@@ -174,6 +177,7 @@ private:
     std::deque<Job> q_;
     std::vector<bool> queued_;
     bool busy_ = false, stop_ = false;
+    SkipClassifier skipKinds_;             // ★★ ft8-deep-mc: why each skip happened (../slot_log.h)
     std::atomic<bool> abort_{false};
 };
 

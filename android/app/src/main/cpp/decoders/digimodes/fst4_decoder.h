@@ -20,6 +20,7 @@
 //   per input sample.
 #pragma once
 #include <atomic>
+#include "../slot_log.h"
 #include <cmath>
 #include <complex>
 #include <condition_variable>
@@ -138,6 +139,8 @@ public:
     std::function<void(const Result&)> onResult;
     std::function<bool()> loadProbe;
     std::atomic<uint64_t> slotsSkipped{0}, slotsDecoded{0};
+    double logTag = 0;
+    SkipKinds skipKinds() const { return skipKinds_.kinds(); }   ///< ★ the per-slot debug line's name for this engine (its dial, MHz — ../slot_log.h)
     std::atomic<double> lastDecodeMs{0};
     void drain();
 private:
@@ -161,6 +164,7 @@ private:
     std::mutex m_; std::condition_variable cv_, idle_;
     std::deque<Job> q_;
     bool busy_ = false, stop_ = false;
+    SkipClassifier skipKinds_;             // ★★ ft8-deep-mc: why each skip happened (../slot_log.h)
     std::atomic<bool> abort_{false};
 };
 

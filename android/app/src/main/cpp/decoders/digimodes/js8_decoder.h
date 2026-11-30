@@ -22,6 +22,7 @@
 //  subtracts every decoded signal and searches again.
 #pragma once
 #include "../ftx_fine.h"
+#include "../slot_log.h"
 #include <memory>
 #include "js8_message.h"
 #include <atomic>
@@ -188,6 +189,8 @@ public:
     std::atomic<int> maxPasses{2};
 
     std::atomic<unsigned> slotsSkipped{0};
+    double logTag = 0;
+    SkipKinds skipKinds() const { return skipKinds_.kinds(); }   ///< ★ the per-slot debug line's name for this engine (its dial, MHz — ../slot_log.h)
     std::atomic<unsigned> slotsDecoded{0};
     std::atomic<unsigned> reanchors{0};
     std::atomic<double>   lastDecodeMs{0};
@@ -216,6 +219,8 @@ private:
     std::mutex m_;
     std::condition_variable cv_;
     std::deque<int> jobs_;          // lane indices, FIFO
+    bool busy_ = false;             // ★ ft8-deep-mc: the worker is decoding (m_)
+    SkipClassifier skipKinds_;      // ★★ ft8-deep-mc: why each skip happened (../slot_log.h)
     bool stop_ = false;
     std::atomic<bool> abort_{false};
 };
