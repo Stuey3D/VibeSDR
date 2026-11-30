@@ -4738,6 +4738,10 @@ function capsApply() {
   if (!r) return;
   const show = (id, yes) => { const e = $(id); if (e) e.classList.toggle("hide", !yes); };
   show("usageCard", capSet("usage"));
+  /* ★★ V12 RX888 (11-30, Stuart: "no option to set it to locked range mode only shared vfo"): the server ALWAYS runs it
+   *  as a locked range (main.cpp — a direct-sampling ADC does not tune), so its tab is opened locked: the Listeners card
+   *  says "each listener tunes independently" and a save stores mode "locked" — never the shared-dial wording. */
+  if (String(r.driver || "") === "rx888" && r.mode !== "locked") setMode(true);
   if (!capSet("usage")) show("lockedOnly", false);
   show("rawIqRow", capSet("rawIq"));
   if ($("rawIqCard")) show("rawIqCard", capSet("rawIq"));   // ★ b96-bgsplit its own card now
