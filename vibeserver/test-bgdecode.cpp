@@ -116,8 +116,8 @@ static void config() {
     ok(bg::validate(c, 768000, err), "...and validates on an Airspy HF+ at 768 kS/s (" + err + ")");
     {   // ★★★ b100 THE XCOVER (Stuart 11-29): background decoding OFF, satellite passes ON, a blank Profile 1 — Start was refused
         //     with "Profile 1: set an RF centre". A profile that does not run is a draft: only checked while background is on.
-        const char* xc = R"({"on":false,"waitMin":5,"profiles":[{"from":"00:00","to":"00:00","centre":0,"vfos":[]}],
-                             "satPasses":{"on":true,"minEl":20,"birds":[],"meteor":true})";
+        // ★ the whole object, both closing braces (the first version lost the outer one: "not valid JSON")
+        const char* xc = R"({"on":false,"waitMin":5,"profiles":[{"from":"00:00","to":"00:00","centre":0,"vfos":[]}],"satPasses":{"on":true,"minEl":20,"birds":[],"meteor":true}})";
         bg::Config x; std::string e;
         ok(bg::parse(xc, x, e) && !x.on && x.sat.on && x.profiles.size() == 1, "b100: off + satellite passes on + a blank profile parses (" + e + ")");
         ok(bg::validate(x, 912000, e) && e.empty(), "b100: …and does NOT refuse a start — the blank profile never runs (" + e + ")");
