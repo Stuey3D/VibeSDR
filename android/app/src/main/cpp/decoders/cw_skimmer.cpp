@@ -454,6 +454,10 @@ struct Skimmer::Impl {
         float noise = 0;
         Lane lane[kLanes];
         std::map<std::string, int> callCount;
+        /* ★★ V12 11-30 LANE AGREEMENT (the contest replay: two lanes reading the SAME call within 3 s were right 913 times in
+         *  1,093 — a single read 5–7 %): each lane's last identified call, and whether this word was credited already */
+        std::string laneRaw[kLanes]; uint64_t laneRawHop[kLanes] = {};
+        std::string bestRaw; uint64_t bestRawHop = 0; bool agreeCredited = false, agreeRecount = false;
         std::map<std::string, uint64_t> callSpotted;
         std::string call, shown;        // ★ shown: the text sent to the listener (show), for the signals list
         float shownWpm = 0;             // ★ …and the speed it was read at
@@ -679,8 +683,12 @@ struct Skimmer::Impl {
         //    used to print a tail of noise ("E E T E E") after every over.
         const float floorK = l.floorK;   // 1 + 3/√(max(1, L/2)), kept by initLane
         bool raw = false;
-        if (l.markLvl > 1.4f * floorK * mu) {
-            const float thr = std::max(mu + 0.5f * (l.markLvl - mu), floorK * mu);
+        // ★ (11-30 experiment knobs, the scoring tools only: VIBE_CW_THR = the threshold's share of the mark above the noise,
+        //   VIBE_CW_GATE = the mark level a lane needs before it reads at all; unset = the defaults, 0.5 and 1.4)
+        static const float kThr = [] { const char* e = std::getenv("VIBE_CW_THR"); return e ? (float)std::atof(e) : 0.5f; }();
+        static const float kGate = [] { const char* e = std::getenv("VIBE_CW_GATE"); return e ? (float)std::atof(e) : 1.4f; }();
+        if (l.markLvl > kGate * floorK * mu) {
+            const float thr = std::max(mu + kThr * (l.markLvl - mu), floorK * mu);
             raw = l.on ? e > thr * 0.92f : e > thr * 1.08f;     // ★ hysteresis, ±0.35 dB — the debounce does the rest
         }
         if (l.on) { l.onSum += e / mu; ++l.onN; } else { l.offSum += e / mu; ++l.offN; }
@@ -1023,6 +1031,22 @@ struct Skimmer::Impl {
             l.word.clear();
             if (s.overHold) l.overWords.push_back(l.words.back());
             else if (li == s.best) checkCall(s);
+            else {
+                std::string call, how;
+                if (identify(l.words, call, how)) {
+                    s.laneRaw[li] = call; s.laneRawHop[li] = hopN;
+                    // ★★ 11-30 this lane read what the best lane read moments ago: one more copy for it (once a word)
+                    if (CallBookRules::fresh() && cfg.callBook && call == s.bestRaw && !s.agreeCredited && hopN - s.bestRawHop <= hopsFor(3.0)
+                        && CallBook::shared().scp(call)) {   // ★ SCP calls only: lanes share the audio and repeat each other's misreadings
+                        s.agreeCredited = true; s.agreeRecount = true; checkCall(s); s.agreeRecount = false;
+                    }
+                }
+                if (laneLog_() && !call.empty()) {
+                    const double off = preciseOffset(s);
+                    const double r = owner->rfOf ? owner->rfOf(s.id, off) : off;
+                    std::fprintf(stderr, "LN,%lld,%s,%.0f,%d,%d,%s\n", (long long)now(), call.c_str(), r, li, s.best, how.c_str());
+                }
+            }
         }
     }
     /** The reader's last word out (the signal is going): its letter and word end, and everything committed. */
@@ -1218,10 +1242,19 @@ struct Skimmer::Impl {
         if (l.contrast() < 3.0) return false;     // ★ PSK31 and other narrow data modes key softly; CW goes to the noise
         return (float)l.valid >= 0.8f * (float)l.chars;
     }
+    static bool laneLog_() { static const bool on = [] { const char* e = std::getenv("VIBE_CW_IDLOG"); return e && std::string(e) == "2"; }(); return on; }
     void checkCall(Sig& s) {
         std::string call, how;
         const auto& words = s.lane[s.best].words;
         if (!identify(words, call, how)) return;
+        // ★★ 11-30 LANE AGREEMENT: another lane read this same call within 3 s (before this one) → one more copy, once a word
+        int agreeBonus = 0;
+        if (!s.agreeRecount) {
+            s.bestRaw = call; s.bestRawHop = hopN; s.agreeCredited = false;
+            if (CallBookRules::fresh() && cfg.callBook)
+                for (int j = 0; j < kLanes; ++j)
+                    if (j != s.best && s.laneRaw[j] == call && hopN - s.laneRawHop[j] <= hopsFor(3.0) && CallBook::shared().scp(call)) { agreeBonus = 1; s.agreeCredited = true; break; }
+        }
         /* ★★ V12 11-30 where this signal is, worked out FIRST (the per-frequency copies and the run-on trim need it; the
          *  bust rule below used it already) */
         const bool fresh = CallBookRules::fresh();
@@ -1277,8 +1310,9 @@ struct Skimmer::Impl {
             } else need = std::max(need, book.copiesNeeded(call, t, cfg.spotRepeats));
         }
         int n = ++s.callCount[call];
+        if (agreeBonus) n = ++s.callCount[call];
         // ★★ V12 11-30 copies at this FREQUENCY count too (a signal dropped between CQs loses its own count)
-        if (fresh && cfg.callBook) n = std::max(n, book.noteCopy(scope, hz, call, t));
+        if (fresh && cfg.callBook) { n = std::max(n, book.noteCopy(scope, hz, call, t)); if (agreeBonus) n = std::max(n, book.noteCopy(scope, hz, call, t)); }
         if (s.callCount.size() > 16) {   // ★ bounded; never the call just counted (a reference into the map would dangle)
             auto victim = s.callCount.begin();
             if (victim->first == call) ++victim;
