@@ -717,7 +717,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       </div>
       </div>
       <div class="card">
-      <h2>On your network</h2>
+      <h2>Local Network</h2>
       <p class="why">How people find this server once it is running.</p>
       <label style="display:flex;align-items:center;gap:10px;margin:0">
         <input type="checkbox" id="mdns" checked style="width:16px;height:16px;accent-color:var(--amber)">
@@ -746,9 +746,13 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
             firewall.</div></label>
       </div>
 
-      <div class="card">
-      <h2>Behind a reverse proxy</h2>
-      <p class="why">Only fill this in if something sits in front of VibeServer.</p>
+      <!-- ★★ b100 (Stuart 11-30: "these 2 are single question items behind a hide away card, these can be grouped together")
+           BEHIND A REVERSE PROXY and CONNECTIONS FROM ONE BROWSER are one card, CONNECTIONS — who arrives and how many each may
+           hold; the per-browser limit leans on the proxy naming real addresses. Same ids (trustedProxies, maxRadiosPerIp,
+           perBrowserCard): saving is unchanged. -->
+      <div class="card" id="perBrowserCard">
+      <h2>Connections</h2>
+      <p class="why">Who reaches this server, and how many connections each may hold.</p>
       <label><span class="lbl">Trusted proxy addresses</span>
         <input id="trustedProxies" placeholder="e.g. 127.0.0.1, 10.0.0.0/8">
         <div class="hint">If you run VibeServer behind nginx, Caddy or a tunnel, every listener
@@ -759,15 +763,8 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           <br><b>Leave it empty unless you have a proxy.</b> That header is just text the client
           sends, so a server that believed it from anyone would let a stranger claim any address
           they liked and walk straight through the ban list. Nothing is read from it until you
-          name the proxy you trust. Addresses or ranges, separated by commas.</div></label>
+          name the proxy you trust. Addresses or ranges, separated by commas. Only fill this in if something sits in front of VibeServer.</div></label>
 
-    </div>
-
-      <!-- ★★★ beta98 its own card in NETWORKING, straight after the proxy (it sat inside "Behind a reverse proxy"). Stuart
-           11-28: a SERVER-wide rule — how many connections one browser (or address) may hold across every radio — and it
-           leans on the proxy naming real addresses, so it lives beside it. Same id (maxRadiosPerIp). -->
-      <div class="card" id="perBrowserCard">
-      <h2>Connections from one browser</h2>
       <!-- ★★★ "CONNECTIONS", NOT "RADIOS". The rule is one radio per address, but the phone's
            server has exactly ONE radio, so "several radios" described nothing an Android owner
            could do — and even on a multi-radio machine what an owner is really deciding is how
@@ -799,7 +796,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           one person could occupy every radio you own.
           <br>★ Two legitimate reasons to allow it. An <b>Apple Watch shares its paired iPhone's
           address</b>, so the pair count as one listener even though they are two devices. And
-          <b>behind a proxy you have not named</b> (in <b>Behind a reverse proxy</b>, just above), every listener arrives as the proxy — so
+          <b>behind a proxy you have not named</b> (<b>Trusted proxy addresses</b>, just above in this card), every listener arrives as the proxy — so
           the rule would refuse everyone after the first. Naming the proxy is the better fix.</div></label>
       </div>
 
@@ -13387,10 +13384,9 @@ const SEC_SUM = {
   "server:what-this-box-can-carry": () => secTx("benchWhen") || (BENCH ? "Measured" : "Not measured yet"),
   "server:processor": () => secT("cpuGovernor"),
   "server:wi-fi": () => !WIFI ? "" : WIFI.wired ? "Wired network" : WIFI.mode === "client" && WIFI.ssid ? "On " + WIFI.ssid : WIFI.mode === "setup-ap" ? "Setup hotspot" : "",
-  "server:on-your-network": () => secC("mdns") ? "Advertised as " + (secV("name") || "VibeServer") + ".local" : "Not advertised",
+  "server:local-network": () => secC("mdns") ? "Advertised as " + (secV("name") || "VibeServer") + ".local" : "Not advertised",
   "server:where-this-receiver-is": () => [secV("place"), secV("country"), secV("locator")].filter(Boolean).join(" · ") || (secC("locFollow") ? "Follows the phone" : (secV("lat") ? secV("lat") + ", " + secV("lon") : "")),
   "server:network-port": () => "Port " + (secV("srvPort") || "8073"),
-  "server:behind-a-reverse-proxy": () => secV("trustedProxies") ? "Trusting " + secShort(secV("trustedProxies"), 40) : "No proxy",
   "server:advertise-on-vibesdr-net": () => secC("dirList") ? "Listed" + (secV("dirName") ? " as " + secV("dirName") : "") : "Not listed",
   "server:ssh": () => WIFI && WIFI.ssh ? secOnOff(WIFI.ssh.on, "On") : "",
   "server:maps-and-gallery-on-the-landing-screen": () => { const w = secV("landingLinks"); if (w === "off") return "Off";
@@ -13401,7 +13397,8 @@ const SEC_SUM = {
     return (n ? "Up to " + n + " viewers" : "No viewer limit") + (m ? " · " + m + " min each" : ""); },
   "server:decoders-at-once": () => (secV("decoderMax") ? secV("decoderMax") + " at once" : "Automatic")
     + (secV("rttySkimWorkers") ? " · RTTY skimmer " + secV("rttySkimWorkers") + " at a time" : ""),
-  "server:connections-from-one-browser": () => secT("maxRadiosPerIp"),
+  "server:connections": () => [secV("trustedProxies") ? "Proxy " + secShort(secV("trustedProxies"), 30) : "No proxy",
+    (secV("maxRadiosPerIp") === "0" ? "no limit" : secV("maxRadiosPerIp") + " per browser")].join(" · "),
   "server:gallery-storage": () => { const mb = parseInt(secV("galleryMb"), 10); return (mb > 0 ? mb + " MB" : "Keeps nothing")
     + (secTx("galleryDisk") ? " · " + secShort(secTx("galleryDisk").split(" \u00b7 ")[0], 30) : "") + " · " + (secC("galleryPublic") ? "everyone sees it" : "only you")
     + (secC("gallerySaveLive") ? "" : " · background only"); },
