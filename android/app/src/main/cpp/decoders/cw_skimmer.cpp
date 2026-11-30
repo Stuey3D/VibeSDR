@@ -1265,7 +1265,12 @@ struct Skimmer::Impl {
          *  server KNOWS (heard in FT8/FT4/WSPR/JS8…, or spotted cleanly on CW before), 3 when its three-character pattern
          *  is common, 4 otherwise. The Pi's CQ WW weekend had 2,466 CW calls the RX888 beside it never heard — most were a
          *  misreading copied twice. The stray-letter rule above still applies on top. */
-        if (cfg.callBook) need = std::max(need, book.copiesNeeded(call, t, cfg.spotRepeats));
+        if (cfg.callBook) {
+            if (fresh) {
+                if (how == "TEST") book.noteTest(scope, hz, call, t);   // ★★ 11-30 the contest detector's evidence
+                need = std::max(need, book.copiesNeededCtx(call, how, scope, hz, t, cfg.spotRepeats));
+            } else need = std::max(need, book.copiesNeeded(call, t, cfg.spotRepeats));
+        }
         int n = ++s.callCount[call];
         // ★★ V12 11-30 copies at this FREQUENCY count too (a signal dropped between CQs loses its own count)
         if (fresh && cfg.callBook) n = std::max(n, book.noteCopy(scope, hz, call, t));

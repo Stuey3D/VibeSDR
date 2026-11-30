@@ -209,6 +209,28 @@ int main() {
         b.resetForTest();
     }
 
+    // ── ★★ V12 11-30 (late) copies by context, the contest detector, MASTER.SCP ──
+    {
+        CallBook& b = CallBook::shared();
+        b.resetForTest();
+        ok(b.copiesNeededCtx("ZZ9ZZZ", "CQ", 0, 7025000, kT0, 2) == 2, "normal CQ, an unknown call: 2 copies (was 4)");
+        ok(b.copiesNeededCtx("ZZ9ZZZ", "TEST", 0, 7025000, kT0, 2) == 4, "a TEST call, unknown and uncommon: b100's 4");
+        for (int i = 0; i < 5; ++i) b.noteTest(0, 7010000 + i * 1000, "DL" + std::to_string(i) + "ABC", kT0);
+        ok(b.contestBand(0, 7030000, kT0 + 60000), "five calls read with TEST on 40 m: a contest on 40 m");
+        ok(!b.contestBand(0, 14030000, kT0 + 60000), "…not on 20 m");
+        ok(b.copiesNeededCtx("ZZ9ZZZ", "CQ", 0, 7025000, kT0 + 60000, 2) == 4, "…so a CQ on 40 m during it gets b100's rules (4)");
+        ok(!b.contestBand(0, 7030000, kT0 + 11 * 60000), "…and 11 minutes later the contest has gone quiet");
+        const std::string scp = "/tmp/vibe-test-master.scp";
+        if (FILE* f = std::fopen(scp.c_str(), "w")) { std::fputs("!!Order,1,1\n#\n# test\nZZ9ZZZ\nG4ABC\n", f); std::fclose(f); }
+        ok(b.loadScp(scp) == 2, "MASTER.SCP: 2 calls loaded, the '!' and '#' lines skipped");
+        ok(b.copiesNeededCtx("ZZ9ZZZ", "TEST", 0, 7025000, kT0 + 60000, 2) == 2, "…an SCP call in a contest: 2, as a known call");
+        ok(b.scp("ZZ9ZZZ/P"), "…and portable (ZZ9ZZZ/P) is ZZ9ZZZ");
+        b.noteSpotted(0, 7025000, "G4ABD", 5, kT0);
+        ok(!b.busted(0, 7025000, "G4ABC", 2, kT0 + 1000), "…an SCP call is never held as a bust of its neighbour");
+        std::remove(scp.c_str());
+        b.resetForTest();
+    }
+
     std::printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;
 }

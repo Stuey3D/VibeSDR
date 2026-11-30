@@ -5934,6 +5934,28 @@ int main(int argc, char** argv) {
                 /* ★★ b100 THE CW CALL BOOK's file (decoders/cw_callbook.h): the calls this server knows (FT8/WSPR/… decodes,
                  *  clean CW spots), ONE file for every radio process — each merges it on save, so all share what each learnt */
                 vibe::cw::CallBook::shared().setFile(vsDataDir() + "/cw-known-calls.txt");
+                /* ★★ V12 11-30 MASTER.SCP — the contest community's list of active calls (supercheckpartial.com, ~50,000 calls,
+                 *  360 KB, re-released every few days): a call on it is KNOWN to the CW rules (cw_callbook.h, copies by
+                 *  context; never held as a bust). Fetched by the server — never shipped — once a week into the data dir, shared
+                 *  by every radio process (each loads it; the one that finds it stale fetches it, written to a temporary file and
+                 *  renamed over). No network, or the site down: the rules run without it, as before. */
+                std::thread([] {
+                    const std::string path = vsDataDir() + "/MASTER.SCP";
+                    for (;;) {
+                        struct stat st {};
+                        const bool have = ::stat(path.c_str(), &st) == 0 && st.st_size > 10000;
+                        const bool stale = !have || time(nullptr) - st.st_mtime > 7 * 86400;
+                        if (stale) {
+                            const std::string tmp = path + ".tmp." + std::to_string((long)::getpid());
+                            if (vibeproc::run({"curl", "-fsSL", "--max-time", "120", "-o", tmp, "https://www.supercheckpartial.com/MASTER.SCP"}) == 0)
+                                std::rename(tmp.c_str(), path.c_str());
+                            else std::remove(tmp.c_str());
+                        }
+                        const size_t n = vibe::cw::CallBook::shared().loadScp(path);
+                        std::fprintf(stderr, "[cw] MASTER.SCP: %zu calls known from it%s\n", n, n ? "" : " (none — not fetched yet)");
+                        std::this_thread::sleep_for(std::chrono::hours(n ? 24 : 1));
+                    }
+                }).detach();
                 vibe::spotreport::Reporter::shared().setRadioLabel(mine ? (mine->label.empty() ? mine->driver : mine->label) : std::string());
                 LocalSdrShim::setBudgetSerial(mine ? mine->serial : std::string());   // ★★★ b97 the background priority list's keys
                 applySpotReporting(g_serverConfig, mine);

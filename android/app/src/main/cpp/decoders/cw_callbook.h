@@ -50,6 +50,8 @@
 #include <string>
 #include <cstdlib>
 #include <unordered_map>
+#include <unordered_set>
+#include <cctype>
 #include <utility>
 #include <vector>
 #include <unistd.h>
@@ -108,7 +110,7 @@ inline int builtinPatternCount(const std::string& p) {
 struct CallBookRules {
     /** ★ VIBE_CW_RULES=old → b100's rules exactly (copies per signal, no run-on trim); anything else → 11-30's. */
     static bool fresh() { static const bool on = [] { const char* e = std::getenv("VIBE_CW_RULES"); return !(e && std::string(e) == "old"); }(); return on; }
-    static const char* name() { return fresh() ? "11-30 (copies per frequency, run-on trim)" : "b100 (copies per signal)"; }
+    static const char* name() { return fresh() ? "11-30 (by context: 2 copies normal, b100 in contests; per frequency; run-on trim; SCP)" : "b100 (copies per signal)"; }
 };
 
 /** ★★ V12 2026-11-30 WHAT THE CW RULES HOLD BACK — one line a minute in the server log, for the whole process (every CW
@@ -202,6 +204,7 @@ public:
     bool busted(uint64_t scope, double hz, const std::string& call, int copies, int64_t ms) const {
         std::lock_guard<std::mutex> l(m_);
         if (knownLocked_(call, ms)) return false;   // ★ a known call is never a bust (G4ABC and G4ABD both exist)
+        if (CallBookRules::fresh() && scpLocked_(call)) return false;   // ★★ 11-30 …nor one on MASTER.SCP
         for (const Recent& e : recent_) {
             if (e.scope != scope || std::fabs(e.hz - hz) > kBustHz || std::llabs(ms - e.ms) > kBustMs) continue;
             if (!oneEdit(e.call, call)) continue;
@@ -254,6 +257,62 @@ public:
             if (e.scope == scope && e.call == call && std::fabs(e.hz - hz) <= kBustHz && std::llabs(ms - e.ms) <= kBustMs) return true;
         return false;
     }
+    /* ★★ V12 2026-11-30 (late) COPIES BY CONTEXT — what the UberSDR cluster's skimmers do (cluster.ubersdr.org, its last
+     *  15 minutes of CW: 328 CQ/DE spots made on 2 copies, 92 on 3, 41 on 4; trusted calls "learned" 1,092, "SCP" 150,
+     *  "cluster" 74), and MadPsy (M9PSY): "It's more for contests like on the weekend where there's runners and callers.
+     *  Normal random CW QSOs aren't too risky." Our b100 rules asked 3–4 copies of ANY call not already known, and spotted
+     *  15–20 % of the calls the skimmer read in CQ / DE context (the [cw] line, 11-30 evening).
+     *   · NORMAL (a CQ / DE call on a band with no contest under way): base copies (2).
+     *   · CONTEST (a TEST call, or a band where ≥ kContestCalls different calls were read with TEST in the last
+     *     kContestMs): b100's rules exactly — 2 when known, 3 for a common pattern, 4 otherwise.
+     *   · KNOWN includes the MASTER.SCP list now (loadScp — the contest community's list of active calls, fetched by the
+     *     server weekly; never shipped): known calls are never held as a bust.
+     *  VIBE_CW_RULES=old restores b100 in full. */
+    static constexpr int     kContestCalls = 5;
+    static constexpr int64_t kContestMs    = 10LL * 60 * 1000;
+    /** A call read with TEST at `hz` — the contest detector's evidence. */
+    void noteTest(uint64_t scope, double hz, const std::string& call, int64_t ms) {
+        std::lock_guard<std::mutex> l(m_);
+        const int bk = (int)(hz / 1e6);
+        for (TestSeen& e : tests_) if (e.scope == scope && e.band == bk && e.call == call) { e.ms = std::max(e.ms, ms); return; }
+        while (!tests_.empty() && (tests_.size() >= 2048 || tests_.front().ms < ms - kContestMs)) tests_.pop_front();
+        tests_.push_back(TestSeen{ scope, bk, call, ms });
+    }
+    /** Is a contest under way on the band `hz` is in? */
+    bool contestBand(uint64_t scope, double hz, int64_t ms) const {
+        std::lock_guard<std::mutex> l(m_);
+        return contestLocked_(scope, (int)(hz / 1e6), ms);
+    }
+    /** ★ The copies a call needs, by context (see above). `how` is the skimmer's CQ / DE / TEST. */
+    int copiesNeededCtx(const std::string& call, const std::string& how, uint64_t scope, double hz, int64_t ms, int base = 2) const {
+        std::lock_guard<std::mutex> l(m_);
+        const bool contest = how == "TEST" || contestLocked_(scope, (int)(hz / 1e6), ms);
+        if (!contest) return base;
+        if (knownLocked_(call, ms) || scpLocked_(call)) return base;
+        return patternCountLocked_(callPattern(call)) >= kCommonAt ? base + 1 : base + 2;
+    }
+    /** ★ MASTER.SCP (one call a line; '#' and '!' lines skipped). Returns the calls loaded; replaces any earlier list. */
+    size_t loadScp(const std::string& path) {
+        FILE* f = std::fopen(path.c_str(), "r");
+        if (!f) return 0;
+        std::unordered_set<uint64_t> s;
+        char line[64];
+        while (std::fgets(line, sizeof line, f)) {
+            if (line[0] == '#' || line[0] == '!') continue;
+            std::string c;
+            for (const char* p = line; *p && *p != '\n' && *p != '\r' && *p != ' ' && *p != '\t'; ++p) c.push_back((char)std::toupper((unsigned char)*p));
+            if (c.size() < 3 || c.size() > 12) continue;
+            const uint64_t k = pack(c);
+            if (k) s.insert(k);
+        }
+        std::fclose(f);
+        std::lock_guard<std::mutex> l(m_);
+        scp_.swap(s);
+        return scp_.size();
+    }
+    bool scp(const std::string& call) const { std::lock_guard<std::mutex> l(m_); return scpLocked_(call); }
+    size_t scpSize() const { std::lock_guard<std::mutex> l(m_); return scp_.size(); }
+
     /** ★ Which rules: the per-frequency copies and the run-on trim on, unless VIBE_CW_RULES=old (the A/B). */
     static bool newRules() { return CallBookRules::fresh(); }
 
@@ -311,7 +370,7 @@ public:
     /** ★ Tests only: forget everything (the file name too). */
     void resetForTest() {
         std::lock_guard<std::mutex> l(m_);
-        known_.clear(); pat_.clear(); recent_.clear(); copies_.clear(); file_.clear(); dirty_ = false; saving_ = false; savedAt_ = 0;
+        known_.clear(); pat_.clear(); recent_.clear(); copies_.clear(); tests_.clear(); scp_.clear(); file_.clear(); dirty_ = false; saving_ = false; savedAt_ = 0;
     }
 
     /** ★ A call as 8 bytes: base 38, digits 1–10, letters 11–36, '/' 37 (no character is 0, so no two calls collide), up
@@ -344,6 +403,19 @@ private:
         }
         for (int i = 0; i < n; ++i) out[i] = tmp[n - 1 - i];
         out[n] = 0;
+    }
+    bool scpLocked_(const std::string& call) const {
+        if (scp_.empty()) return false;
+        const uint64_t k = pack(call);
+        if (k && scp_.count(k)) return true;
+        const std::string core = callCore(call);
+        const uint64_t kc = core == call ? 0 : pack(core);
+        return kc && scp_.count(kc);
+    }
+    bool contestLocked_(uint64_t scope, int band, int64_t ms) const {
+        int n = 0;
+        for (const TestSeen& e : tests_) if (e.scope == scope && e.band == band && ms - e.ms <= kContestMs && ++n >= kContestCalls) return true;
+        return false;
     }
     bool knownLocked_(const std::string& call, int64_t ms) const {
         auto ok = [&](const std::string& c) {
@@ -410,6 +482,9 @@ private:
     std::unordered_map<std::string, int> pat_;       ///< pattern → known calls with it
     std::deque<Recent> recent_;
     struct Copy { uint64_t scope; double hz; std::string call; int n; int64_t ms; };
+    struct TestSeen { uint64_t scope; int band; std::string call; int64_t ms; };
+    std::deque<TestSeen> tests_;            // ★★ 11-30 the contest detector
+    std::unordered_set<uint64_t> scp_;      // ★★ 11-30 MASTER.SCP
     std::deque<Copy> copies_;   // ★★ V12 11-30 noteCopy
     std::string file_;
     bool dirty_ = false, saving_ = false;
