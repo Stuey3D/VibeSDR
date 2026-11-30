@@ -388,6 +388,7 @@ std::string toJson(const Config& c) {
     B("rspHdr", c.rspHdr); B("rspAmNotch", c.rspAmNotch); B("rspExtRef", c.rspExtRef);
     S("usrpClock", c.usrpClock); S("usrpTime", c.usrpTime);   // ★ V12 USRP owner options
     B("usrpDcOffset", c.usrpDcOffset); B("usrpIqBalance", c.usrpIqBalance); N("usrpRxBw", c.usrpRxBw);
+    B("rx888Randomiser", c.rx888Randomiser); B("rx888Dither", c.rx888Dither); N("rx888Ppm", c.rx888Ppm);   // ★ V12 RX888
     S("icomPort", c.icomPort); N("icomBaud", c.icomBaud); N("icomCiv", c.icomCiv); S("icomAudio", c.icomAudio);
     N("icomScopeSpeed", c.icomScopeSpeed); B("icomTuneLock", c.icomTuneLock); B("icomRfOpen", c.icomRfOpen); B("icomTtyOk", c.icomTtyOk); B("icomPowerOn", c.icomPowerOn); N("icomOffDelayMin", c.icomOffDelayMin); B("icomAutoOff", c.icomAutoOff);
     B("dabAgcOverride", c.dabAgcOverride); N("dabAgcTarget", c.dabAgcTarget); B("rfAgc", c.rfAgc); B("rspDabDecim", c.rspDabDecim); N("rfAgcStart", c.rfAgcStart); N("rspVibeAgc", c.rspVibeAgc); N("agcSet", c.agcSet); B("agcSetLock", c.agcSetLock);
@@ -493,6 +494,8 @@ bool fromJson(const std::string& s, Config& c, std::string& err, bool validate) 
     getStr(s, "usrpClock", c.usrpClock); getStr(s, "usrpTime", c.usrpTime);   // ★ V12 USRP owner options
     getBool(s, "usrpDcOffset", c.usrpDcOffset); getBool(s, "usrpIqBalance", c.usrpIqBalance);
     if (getNum(s, "usrpRxBw", d)) c.usrpRxBw = std::max(0, (int)d);
+    getBool(s, "rx888Randomiser", c.rx888Randomiser); getBool(s, "rx888Dither", c.rx888Dither);   // ★ V12 RX888
+    if (getNum(s, "rx888Ppm", d)) c.rx888Ppm = std::max(-200.0, std::min(200.0, d));
     getStr(s, "icomPort", c.icomPort); getStr(s, "icomAudio", c.icomAudio);
     if (getNum(s, "icomBaud", d)) c.icomBaud = (int)d;
     if (getNum(s, "icomCiv", d)) c.icomCiv = (int)d;
@@ -653,6 +656,8 @@ void radioFromJson(const std::string& j, RadioConfig& r) {
     S("usrpClock", r.usrpClock); S("usrpTime", r.usrpTime);
     B("usrpDcOffset", r.usrpDcOffset); B("usrpIqBalance", r.usrpIqBalance); I("usrpRxBw", r.usrpRxBw);
     if (r.usrpRxBw < 0) r.usrpRxBw = 0;
+    B("rx888Randomiser", r.rx888Randomiser); B("rx888Dither", r.rx888Dither); N("rx888Ppm", r.rx888Ppm);   // ★ V12 RX888
+    r.rx888Ppm = std::max(-200.0, std::min(200.0, r.rx888Ppm));
     S("icomPort", r.icomPort); I("icomBaud", r.icomBaud); I("icomCiv", r.icomCiv); S("icomAudio", r.icomAudio);   // ★ Icom, read AND written
     I("icomScopeSpeed", r.icomScopeSpeed); B("icomTuneLock", r.icomTuneLock); B("icomRfOpen", r.icomRfOpen); B("icomTtyOk", r.icomTtyOk); B("icomPowerOn", r.icomPowerOn);
     I("icomOffDelayMin", r.icomOffDelayMin); B("icomAutoOff", r.icomAutoOff); r.icomOffDelayMin = icomOffDelayValid(r.icomOffDelayMin);
@@ -765,6 +770,7 @@ std::string radioToJson(const RadioConfig& r) {
     B("rspHdr", r.rspHdr); B("rspAmNotch", r.rspAmNotch); B("rspExtRef", r.rspExtRef);
     S("usrpClock", r.usrpClock); S("usrpTime", r.usrpTime);   // ★ V12 USRP owner options — see the reader
     B("usrpDcOffset", r.usrpDcOffset); B("usrpIqBalance", r.usrpIqBalance); N("usrpRxBw", r.usrpRxBw);
+    B("rx888Randomiser", r.rx888Randomiser); B("rx888Dither", r.rx888Dither); N("rx888Ppm", r.rx888Ppm);   // ★ V12 RX888
     S("icomPort", r.icomPort); N("icomBaud", r.icomBaud); N("icomCiv", r.icomCiv); S("icomAudio", r.icomAudio);   // ★ Icom, read AND written
     N("icomScopeSpeed", r.icomScopeSpeed); B("icomTuneLock", r.icomTuneLock); B("icomRfOpen", r.icomRfOpen); B("icomTtyOk", r.icomTtyOk); B("icomPowerOn", r.icomPowerOn); N("icomOffDelayMin", r.icomOffDelayMin); B("icomAutoOff", r.icomAutoOff);
     // ★ The aerial. Written HERE as well as read above — the setup page reads this writer, and
@@ -918,6 +924,7 @@ void migrateSingleRadio(const std::string& json, ServerConfig& out) {
     r.rspHdr = one.rspHdr; r.rspAmNotch = one.rspAmNotch; r.rspExtRef = one.rspExtRef;
     r.usrpClock = one.usrpClock; r.usrpTime = one.usrpTime; r.usrpDcOffset = one.usrpDcOffset;
     r.usrpIqBalance = one.usrpIqBalance; r.usrpRxBw = one.usrpRxBw;
+    r.rx888Randomiser = one.rx888Randomiser; r.rx888Dither = one.rx888Dither; r.rx888Ppm = one.rx888Ppm;   // ★ V12 RX888
     r.icomPort = one.icomPort; r.icomBaud = one.icomBaud; r.icomCiv = one.icomCiv; r.icomAudio = one.icomAudio;
     r.icomScopeSpeed = one.icomScopeSpeed; r.icomTuneLock = one.icomTuneLock; r.icomRfOpen = one.icomRfOpen; r.icomTtyOk = one.icomTtyOk; r.icomPowerOn = one.icomPowerOn; r.icomOffDelayMin = one.icomOffDelayMin; r.icomAutoOff = one.icomAutoOff;
     r.dabAgcOverride = one.dabAgcOverride; r.dabAgcTarget = one.dabAgcTarget; r.rfAgc = one.rfAgc; r.rspDabDecim = one.rspDabDecim; r.rfAgcStart = one.rfAgcStart; r.rspVibeAgc = one.rspVibeAgc;
@@ -1343,7 +1350,9 @@ bool applySdrChange(ServerConfig& cfg, const std::string& action, const std::str
         nr.rate = newDriver == "airspyhf" ? 912000 : newDriver == "sdrplay" ? 2000000 : newDriver == "hackrf" ? 2000000
                 : newDriver == "airspy" ? 2500000
                 // ★ V12 USRP B2xx: the host's default (vibe_usrp_caps.h — 2.4 MS/s on arm64, 4 on x86-64 / the Mac)
-                : newDriver == "usrp" ? (int)vibe::usrpcaps::defaultRate(vibe::usrpcaps::thisHost()) : nr.rate;
+                : newDriver == "usrp" ? (int)vibe::usrpcaps::defaultRate(vibe::usrpcaps::thisHost())
+                // ★ V12 RX888: the complex rate of the default ADC 64.8 MS/s (129.6 is the owner's advanced choice)
+                : newDriver == "rx888" ? 32400000 : nr.rate;
         nr.label = newLabel.empty() ? newDriver : newLabel;
         nr.enabled = true;       // ★ they plugged it in and pressed ADD: that is "serve it"
         nr.configured = false;   // ★ …but it goes on air only once its tab is saved, as everywhere
@@ -1554,6 +1563,7 @@ Config effectiveFor(const ServerConfig& s, const RadioConfig& r) {
     c.rspHdr = r.rspHdr; c.rspAmNotch = r.rspAmNotch; c.rspExtRef = r.rspExtRef;
     c.usrpClock = r.usrpClock; c.usrpTime = r.usrpTime; c.usrpDcOffset = r.usrpDcOffset;   // ★ V12 USRP owner options
     c.usrpIqBalance = r.usrpIqBalance; c.usrpRxBw = r.usrpRxBw;
+    c.rx888Randomiser = r.rx888Randomiser; c.rx888Dither = r.rx888Dither; c.rx888Ppm = r.rx888Ppm;   // ★ V12 RX888
     c.icomPort = r.icomPort; c.icomBaud = r.icomBaud; c.icomCiv = r.icomCiv; c.icomAudio = r.icomAudio;
     c.icomScopeSpeed = r.icomScopeSpeed; c.icomTuneLock = r.icomTuneLock; c.icomRfOpen = r.icomRfOpen; c.icomTtyOk = r.icomTtyOk; c.icomPowerOn = r.icomPowerOn; c.icomOffDelayMin = r.icomOffDelayMin; c.icomAutoOff = r.icomAutoOff;
     c.dabAgcOverride = r.dabAgcOverride; c.dabAgcTarget = r.dabAgcTarget; c.rfAgc = r.rfAgc; c.rspDabDecim = r.rspDabDecim; c.rfAgcStart = r.rfAgcStart; c.rspVibeAgc = r.rspVibeAgc;

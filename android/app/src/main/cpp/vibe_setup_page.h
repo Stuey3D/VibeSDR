@@ -6289,7 +6289,8 @@ function gainIsDb() {
    *  ★ Only the RSP is not in dB: its limit is an RF POSITION, which is why this function exists
    *    at all. */
   // ★ V12: the USRP B2xx too — its one gain element is in tenths of a dB, the dongle's spelling (setGain in the shim).
-  return d === "rtl" || d === "rtlsdr" || d === "hackrf" || d === "usrp";
+  // ★ V12: and the RX888 — its ATT + VGA ladder is published in tenths too (0 … 34 dB).
+  return d === "rtl" || d === "rtlsdr" || d === "hackrf" || d === "usrp" || d === "rx888";
 }
 /** ★★★ THE AIRSPY R2 / MINI SPEAKS A PRESET POSITION, 0-21 — not dB and not an RSP position.
  *  Its gain is Airspy's own linearity/sensitivity curve: one index that libairspy turns into the
@@ -6547,6 +6548,7 @@ function gainSteps() {
   /* ★ V12 USRP: its steps are the RADIO's (get_rx_gain_range), published in HW.gains while it runs. Offline there is
    *  nothing honest to draw a slider over — never the dongle's table — so the box stands alone until it is running. */
   if ((radio().driver || "") === "usrp") return [];
+  if ((radio().driver || "") === "rx888") return [];   // ★ V12 RX888: the same — its ladder comes from the radio
   return R820T_GAINS;
 }
 function wireGainSlider(sliderId, boxId) {
@@ -6618,7 +6620,8 @@ function renderGain() {
   /* ★ V12 USRP B2xx: one gain in dB, so it gets what the server enforces for every dB radio — a starting gain
    *  (applyRestGain -> setGain), per-band ceilings and the per-band lock (applyGainCapForFreq's default branch, in
    *  tenths). NOT the AGC lock: nothing on the server holds the AD9361's AGC on, so a lock would not lock. */
-  const isUsrp = drv === "usrp";
+  // ★ V12 RX888: one ladder in dB (ATT + VGA), so the same dB-radio rules — starting gain, ceilings, per-band lock.
+  const isUsrp = drv === "usrp" || drv === "rx888";
   // ★★ SHOWN ONLY WHERE THE CONTROL EXISTS. An HF+ has no gain to cap, so offering a ceiling box
   //    for it would be a setting that does nothing — the exact fault AGENTS.md has a rule about.
   $("gainCard").dataset.show = (isRtl || isRsp || isHf || isHrf || isAsp || isUsrp) ? "1" : "0";
@@ -7051,7 +7054,54 @@ const DRIVER_HW = {
    *  benchmark kept up at (V12 2026-11-03 — the rate gate). No bias-T, no notches, no LNA states. */
   usrp:     { rates: [1000000, 2000000, 2048000, 2400000, 3200000, 4000000, 5000000, 8000000],   // ★ 2.048: DAB's own (V12 2026-11-04)
               biasT: false, rfNotch: false, lnaState: false },
+  /* ★ V12 RX888 MkII — EXPERIMENTAL, Linux. The COMPLEX rate the server runs at: 32.4 MS/s = the ADC at 64.8 MS/s
+   *  (0-32.4 MHz, the default). The running radio's own list adds 64.8 MS/s (the ADC at 129.6, advanced — its heat note
+   *  is in the RX888 card). biasT: its HF bias-tee. */
+  rx888:    { rates: [32400000],
+              biasT: true,  rfNotch: false, lnaState: false },
 };
+
+/* ★★★ V12 THE RX888's OWNER SWITCHES (rx888_source.h) — the randomiser, dither and the crystal's ppm, plus what the
+ *  running radio says about itself (firmware and where it came from, the clock it programmed, the gain in force, clips,
+ *  drops). Drawn only for driver "rx888" (AGENTS.md: a control only for this radio appears only for it). Pure:
+ *  (radio caps, saved radio) → HTML. */
+function rx888OptsHtml(rc, r) {
+  const e = (t) => String(t == null ? "" : t).replace(/[&<>"']/g,
+    c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  r = r || {};
+  const x = rc && rc.driver === "rx888" && rc.rx888 ? rc.rx888 : null;
+  const tick = (id, label, on, hint) => `<div class="row"><label for="${id}">${label}</label>`
+    + `<input type="checkbox" id="${id}"${on ? " checked" : ""} style="width:16px;height:16px;accent-color:var(--amber)"></div>`
+    + `<div class="hint">${hint}</div>`;
+  let h = "";
+  h += tick("rx888Randomiser", "ADC randomiser", r.rx888Randomiser !== false,
+    "The ADC scrambles its output bits so that its own digital noise does not show up as spurs; VibeServer undoes it. Leave it on.");
+  h += tick("rx888Dither", "ADC dither", r.rx888Dither === true,
+    "Adds a little noise inside the ADC to smooth out its small-signal steps. Usually off; try it if a quiet band shows spurs.");
+  h += `<div class="row"><label for="rx888Ppm">Clock correction (ppm)</label>`
+     + `<input type="number" id="rx888Ppm" step="0.01" min="-200" max="200" value="${e(Number(r.rx888Ppm) || 0)}" style="width:7em"></div>`
+     + `<div class="hint">The radio's 27&nbsp;MHz crystal error. Tune a carrier you know (a time signal on 5, 10 or 15&nbsp;MHz, a
+       broadcaster) and enter the error here: + when the crystal is fast. VibeServer programs the radio's clock chip with it,
+       so every frequency on the band moves together.</div>`;
+  if (x) {
+    const src = x.fwSource === "pinned" ? "the pinned ringof v0.1.0 image"
+              : x.fwSource && x.fwSource.indexOf("owner:") === 0 ? "your own image, " + e(x.fwSource.slice(6))
+              : x.fwSource === "resident" ? "already in the radio when VibeServer opened it" : e(x.fwSource || "");
+    h += `<div class="hint">Now: firmware ${e(x.fw || "?")} (${src}) &middot; ADC ${(Number(x.adcRate) / 1e6).toFixed(1)}&nbsp;MS/s,
+      clock ${(Number(x.clockHz) / 1e6).toFixed(6)}&nbsp;MHz &middot; attenuator ${e(x.att)}&nbsp;dB, VGA ${Number(x.vga).toFixed(1)}&nbsp;dB${x.agc ? " (AUTO)" : ""}
+      &middot; peak ${Number(x.peakDbfs).toFixed(1)}&nbsp;dBFS, ${e(x.clips)} clipped samples, ${e(x.convDrops)} buffers dropped, ${e(x.usbDrops)} USB errors</div>`;
+  } else {
+    h += `<div class="hint">The firmware, the clock and the gain in force are shown here while this radio is running.</div>`;
+  }
+  return h;
+}
+function rx888Collect() {
+  const o = {};
+  if ($("rx888Randomiser")) o.rx888Randomiser = $("rx888Randomiser").checked;
+  if ($("rx888Dither")) o.rx888Dither = $("rx888Dither").checked;
+  if ($("rx888Ppm")) { const v = parseFloat($("rx888Ppm").value || "0"); o.rx888Ppm = isFinite(v) ? Math.max(-200, Math.min(200, v)) : 0; }
+  return o;
+}
 
 /* ★★★ V12 THE USRP's OWNER OPTIONS (vibe_usrp_caps.h) — reference clock, time source, the AD9361's DC-offset and
  *  IQ-balance correction, the analogue RX bandwidth. EVERY control is drawn from the RUNNING radio's own answer
@@ -7990,6 +8040,27 @@ async function renderHw() {
       <div id="usrpOpts">${usrpOptsHtml(hw && hw.radio, r)}</div>
       <div id="usrpImg"></div>`;
     setTimeout(() => { usrpImgLoad(false); }, 0);
+  } else if (drv === "rx888") {
+    /* ★★ V12 RX888 MkII — EXPERIMENTAL (docs/v12/RX888.md), said here for the same reason as the USRP's. */
+    el.innerHTML = `
+      <p class="hint"><b>RX888 support is experimental</b> and Linux-only. It was written from the radio's published
+        interface and its first runs are on one machine. Please report what it does.</p>
+      <div class="hint">The RX888 samples the whole of HF at once: <b>0&ndash;32.4&nbsp;MHz</b> at its normal
+        <b>64.8&nbsp;MS/s</b> (Span 32.4&nbsp;MS/s here). VibeServer serves it as one locked range &mdash; every listener
+        tunes anywhere inside it, and background decoding works across all of it &mdash; so there is no centre to choose.
+        <br><b>64.8&nbsp;MS/s span (the ADC at 129.6&nbsp;MS/s)</b> reaches 64.8&nbsp;MHz, but it doubles the USB traffic
+        (259&nbsp;MB/s), the CPU the front end needs and the radio's heat. Use it only if you need 6&nbsp;m; the benchmark
+        never chooses it.
+        <br>Its gain is an <b>attenuator and an amplifier (VGA)</b> as one 0&ndash;34&nbsp;dB control; AUTO is VibeSDR's own
+        headroom control, which backs off at once if the ADC clips (a clipped ADC puts spurs across the whole band) and
+        climbs slowly when the band is quiet. The HF <b>bias-tee</b> powers an active aerial &mdash; leave it off unless
+        yours needs it.
+        <br>Its firmware is downloaded the first time it starts (ringof v0.1.0, checked against a pinned fingerprint) and
+        is not part of VibeServer. To use a different image, put it in <code>/etc/vibeserver/rx888-firmware/</code>.
+        <br><b>Aliases:</b> anything above 32.4&nbsp;MHz that reaches the radio folds back into the band, mirrored &mdash;
+        a 32&nbsp;MHz low-pass filter in front of it keeps 10&nbsp;m and 12&nbsp;m clean.</div>
+      <div class="sectionTitle" style="margin-top:14px"><b>Radio options</b></div>
+      <div id="rx888Opts">${rx888OptsHtml(hw && hw.radio, r)}</div>`;
   } else {
     /* ★★★ NO GAIN SELECT HERE. It sat directly above a note saying "Gain is not set here", and
      *     both were true: the select saved a number the client's live controls then overrode.
@@ -8038,6 +8109,9 @@ async function renderHw() {
        that pays for it. Bring the LNA up until the signal is clear of the noise and no further,
        and leave the RF amp off unless the band is genuinely quiet. It is also 8-bit, so it has far
        less headroom than the other radios here.`
+    : drv === "rx888"
+    ? `It opens on <b>AUTO</b> unless a <b>starting gain</b> is set in Gain limits below. AUTO starts on the quiet side
+       (about +11&nbsp;dB) and climbs a decibel at a time while the band leaves room; it backs off at once on a clip.`
     : drv === "usrp"
     ? `It opens on the <b>gain in its settings</b> &mdash; a <b>starting gain</b> in Gain limits below, or 0&nbsp;dB
        with none set &mdash; and goes back to it whenever the last listener leaves. Coming UP to a working gain
@@ -8054,7 +8128,7 @@ async function renderHw() {
    *     sits above VibeAGC with a lock beside it. This card used to carry two paragraphs about
    *     where gain is NOT set, above a select that set it (Stuart, 2026-09-15: "double
    *     settings"). Only a radio with something of its own to say keeps a note here. */
-  if (drv === "airspyhf" || drv === "hackrf" || drv === "airspy" || drv === "usrp")
+  if (drv === "airspyhf" || drv === "hackrf" || drv === "airspy" || drv === "usrp" || drv === "rx888")
     el.innerHTML += `<div class="note">${startState}</div>`;
   { const card = el.closest(".card"); if (card) card.classList.toggle("hide", !el.innerHTML.trim()); }
 
@@ -11075,6 +11149,8 @@ function collectRadio() {
     ...(drv !== "icom" && !$("hwAutoPpm").classList.contains("hide") ? {autoPpm: $("autoPpm").checked} : {}),
     // ★ V12 the USRP's owner options — only the ones its running radio reported (usrpCollect reads what is drawn).
     ...(drv === "usrp" ? usrpCollect() : {}),
+    // ★ V12 the RX888's owner switches — only for an RX888.
+    ...(drv === "rx888" ? rx888Collect() : {}),
     // ★ An Icom's own settings — only for an Icom, so no other radio's config ever carries them.
     ...(drv === "icom" ? {
       icomBaud: parseInt($("icomBaud").value, 10) || 115200,

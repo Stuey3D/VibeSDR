@@ -1078,6 +1078,14 @@ public:
     /** ★ V12: close and reopen this process's USRP (the owner changed its image files). False with `err` when it
      *  did not come back; false with an empty `err` when this process is not running a USRP. */
     bool reopenUsrp(std::string& err);
+    /** ★ V12: RX888 MkII — EXPERIMENTAL, Linux amd64/arm64 only (rx888_source.h). `serial` "" = by index. It does not
+     *  tune: the capture is complex at half the ADC rate centred on a quarter of it (32.4 MS/s on 16.2 MHz at the default
+     *  64.8 MS/s) — main.cpp forces a locked range there. `sampleRate` is the complex rate (or the ADC rate). */
+    int startRx888(int index, const std::string& serial, double sampleRate, int gainTenthDb,
+                   int fftSize, double fftRate, const std::string& mode, std::string& err);
+    /** ★ V12 the RX888's owner switches (config rx888Randomiser / rx888Dither / rx888Ppm; the HF bias-tee rides the
+     *  generic bias-T). Remembered for the next start, applied NOW to a running RX888; inert on any other radio. */
+    void setRx888Options(bool randomiser, bool dither, double ppm);
     int startAirspyHf(int index, double centerFreq, double sampleRate, int gainTenthDb,
                       int fftSize, double fftRate, const std::string& mode, std::string& err);
     /** ★ Start an Airspy HF+ from a USB file descriptor — Android's only route in. Reached
@@ -1301,6 +1309,7 @@ public:
     bool isAirspyHf() const;      // cancels + restarts the IQ stream (auto FFT size)
     bool isHackRf() const;        // EXPERIMENTAL — three manual gain stages, and no AGC at all
     bool isAirspy() const;        // Airspy R2 / Mini — preset gain curves, its own stage AGCs
+    bool isRx888() const;         // V12 RX888 MkII — EXPERIMENTAL, direct sampling HF, ATT + VGA ladder, locked range
     bool isUsrp() const;          // V12 Ettus USRP B2xx — EXPERIMENTAL, one gain, the AD9361's AGC, RX ports
     void setFftRate(double fps);          // LIVE spectrum frame rate (power saving); audio unaffected
     void setDeemphasis(double tau);       // FM de-emphasis time constant (0=off, 50e-6, 75e-6)

@@ -97,7 +97,9 @@ inline double adcForOutput(double complexHz) {
     if (std::fabs(complexHz - kRateWide / 2) < 1.0) return kRateWide;
     return kRateDefault;
 }
-/** The rate an owner's word chooses: "129.6" / 129600000 only when asked for; everything else the default. */
+/** ★ THE CONFIG's `rate` FOR AN RX888 IS THE COMPLEX RATE the server runs at (what hwinfo's `rates` lists and the Setup
+ *  page sends back): 32 400 000 = the default ADC 64.8 MS/s, 64 800 000 = the advanced ADC 129.6 MS/s. 129 600 000 is
+ *  accepted too (an owner who typed the ADC figure). Anything else — a stale rate from another radio — is the default. */
 inline double adcRateFromConfig(double hz) {
     if (std::fabs(hz - kRateWide) < 1e3 || std::fabs(hz - kRateWide / 2) < 1e3) return kRateWide;
     return kRateDefault;

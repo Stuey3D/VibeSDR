@@ -48,6 +48,8 @@
 #include "vibe_serial.h"       // ★ configSerial — a radio's serial in the form the config and systemd can hold
 #include "hackrf_source.h"
 #include "usrp_source.h"   // ★ V12 Ettus USRP B2xx (inline stub on a build without UHD)
+#include "rx888_source.h"  // ★ V12 RX888 MkII (inline stub off Linux amd64/arm64)
+#include "vibe_rx888_caps.h"
 #include "vibe_usrp_caps.h"   // ★ V12 the USRP owner options' save check (validateSaved)
 #include "vibe_airspyhf_fw.h"   // ★ b100 the HF+ firmware rules: its R6 rate from the saved benchmark (vsApplyRateGate)
 #include "vibe_radio_caps.h"  // ★★ V12 what each radio can do — the Setup page's per-radio tabs (radioCaps below)
@@ -1326,6 +1328,25 @@ static std::string vsBenchLoad() {
  *  direct sampling and whether it is a locked-range, multi-listener radio. None configured = an empty set = the full
  *  run. ★ A USRP is left out of a build without UHD (armhf, i386): it cannot open there, so its wide rates are not
  *  this machine's question. */
+/** ★★ V12 IS THIS PROCESS's RADIO AN RX888? Decided before the radio opens (main() locks its range from it): by the
+ *  config's driver for the serial we were given, else by today's detection (serial or flat index), else — no radio
+ *  named — an RX888 that is the only radio on the machine (the same rule the start chain follows). */
+static bool vsThisRadioIsRx888(const Opts& o) {
+    if (!vibe::Rx888Source::compiledIn()) return false;
+    if (!o.useUsb || o.deviceGiven || o.icomGiven) return false;
+    if (!o.radioSerial.empty()) {
+        for (const auto& r : g_serverConfig.radios) if (r.serial == o.radioSerial) return r.driver == "rx888";
+        for (const auto& r : vibe::detectRadios()) if (r.serial == o.radioSerial) return r.driver == "rx888";
+        return false;
+    }
+    if (o.radioGiven) {
+        const auto all = vibe::detectRadios();
+        return o.radio >= 0 && o.radio < (int)all.size() && all[(size_t)o.radio].driver == "rx888";
+    }
+    return vibe::Rx888Source::deviceCount() > 0 && rtlsdr_get_device_count() == 0 && vibe::HackRfSource::deviceCount() == 0
+           && vibe::UsrpSource::deviceCount() == 0;
+}
+
 static vibe::benchhw::Hw vsBenchHw() {
     vsconfig::ServerConfig sc;
     { std::string e; if (g_configPath.empty() || !vsconfig::loadServer(g_configPath, sc, e)) sc = g_serverConfig; }
@@ -1334,6 +1355,9 @@ static vibe::benchhw::Hw vsBenchHw() {
         if (r.driver.empty()) continue;
 #if !defined(VIBE_HAVE_USRP)
         if (r.driver == "usrp") continue;
+#endif
+#if !defined(VIBE_HAVE_RX888)
+        if (r.driver == "rx888") continue;   // ★ V12: cannot open off Linux amd64/arm64
 #endif
         const bool locked = r.mode == vsconfig::Mode::LockedRange && r.lockFreq > 0 && r.users > 1;
         hw.radios.push_back(vibe::benchhw::radioFor(r.driver, r.converterOffsetHz, r.converterInputLoHz,
@@ -2796,6 +2820,17 @@ int main(int argc, char** argv) {
         const double eff = (o.maxFps > 0 && o.maxFps < o.fftRate) ? o.maxFps : o.fftRate;
         LocalSdrShim::setVibeServerFpsSource(eff, follow, g_serverConfig.fpsDefault);
     }
+    /* ★★★ V12 AN RX888 IS ALWAYS A LOCKED RANGE (docs/v12/RX888.md). A direct-sampling ADC does not tune: our front end
+     *  hands the server complex fs/2 centred on fs/4 — 32.4 MS/s on 16.2 MHz at the default ADC 64.8 MS/s — so the
+     *  centre and the rate are FACTS of the radio, set here before anything reads them (the shim, the rate gate, the
+     *  tunable ranges). Whatever centre / rate the config carried (a stale one from another radio) is replaced. */
+    if (vsThisRadioIsRx888(o)) {
+        const double adc = vibe::rx888::adcRateFromConfig(o.rate);
+        o.rate = adc / 2.0; o.lockRate = adc / 2.0; o.lockFreq = adc / 4.0;
+        std::printf("VibeServer: RX888 — ADC %.1f MS/s, a locked range of %.1f MS/s on %.3f MHz (0 - %.1f MHz)%s\n",
+                    adc / 1e6, o.rate / 1e6, o.lockFreq / 1e6, adc / 2e6,
+                    adc > 100e6 ? " — the ADVANCED rate: twice the USB, CPU and heat" : "");
+    }
     LocalSdrShim::setVibeServerLockedRate(o.lockRate);
     LocalSdrShim::setVibeServerRateLock(o.rateLock);
     vsApplyRateGate(o.lockFreq > 0 && o.users > 1);   // ★ V12 the USRP's wide rates, from the saved benchmark — before it opens
@@ -2888,6 +2923,8 @@ int main(int argc, char** argv) {
      *  radio. From g_runtimeConfig: these have no command-line flag, so the effective config is their only source. */
     LocalSdrShim::instance().setUsrpOptions(g_runtimeConfig.usrpClock, g_runtimeConfig.usrpTime, g_runtimeConfig.usrpDcOffset,
                                  g_runtimeConfig.usrpIqBalance, g_runtimeConfig.usrpRxBw);
+    // ★ V12 the RX888's owner switches, before it opens — inert on any other radio.
+    LocalSdrShim::instance().setRx888Options(g_runtimeConfig.rx888Randomiser, g_runtimeConfig.rx888Dither, g_runtimeConfig.rx888Ppm);
     LocalSdrShim::setVibeServerDabAgc(o.dabAgcOverride, o.dabAgcTarget);
     LocalSdrShim::setVibeServerRfAgc(o.rfAgc);
     LocalSdrShim::setVibeServerRspDabDecim(o.rspDabDecim);
@@ -3523,8 +3560,10 @@ int main(int argc, char** argv) {
                 const bool ismOk = r.driver != "airspyhf" && r.driver != "icom";
                 // ★★ V12 2026-10-27: an NDB skimmer VFO only where the radio reaches LF — an HF+ or an RSP, an RTL only with
                 //    direct sampling on or automatic (the same rule as the mode's own capability, vsNdbReach).
-                const bool rtlLike = r.driver != "airspyhf" && r.driver != "sdrplay" && r.driver != "icom" && r.driver != "hackrf" && r.driver != "airspy" && r.driver != "usrp";
-                const bool ndbOk = r.driver == "airspyhf" || r.driver == "sdrplay" || (rtlLike && (r.autoDirectSampling || r.directSampling > 0));
+                const bool rtlLike = r.driver != "airspyhf" && r.driver != "sdrplay" && r.driver != "icom" && r.driver != "hackrf" && r.driver != "airspy" && r.driver != "usrp"
+                                     && r.driver != "rx888";
+                // ★ V12 RX888: direct sampling from 0 Hz — LF is its home ground
+                const bool ndbOk = r.driver == "airspyhf" || r.driver == "sdrplay" || r.driver == "rx888" || (rtlLike && (r.autoDirectSampling || r.directSampling > 0));
                 // ★★ V12 2026-11-02: an AIS profile only where the radio reaches 162 MHz (vsAisReach: not an HF+, not an Icom)
                 const bool aisOk = r.driver != "airspyhf" && r.driver != "icom";
                 if (!parsed || !vibe::bg::validate(bc, rate, be, cap, locked ? r.lockFreq : 0, ismOk, ndbOk, aisOk)) {
@@ -3596,6 +3635,8 @@ int main(int argc, char** argv) {
                     // ★ V12 the USRP's owner options, live: a new reference / correction / bandwidth with no restart.
                     LocalSdrShim::instance().setUsrpOptions(g_runtimeConfig.usrpClock, g_runtimeConfig.usrpTime, g_runtimeConfig.usrpDcOffset,
                                                  g_runtimeConfig.usrpIqBalance, g_runtimeConfig.usrpRxBw);
+                    // ★ V12 the RX888's switches, live: randomiser / dither (the GPIO word), ppm (the Si5351) — no restart.
+                    LocalSdrShim::instance().setRx888Options(g_runtimeConfig.rx888Randomiser, g_runtimeConfig.rx888Dither, g_runtimeConfig.rx888Ppm);
                     LocalSdrShim::instance().setAntennaLocked(g_runtimeConfig.antennaPortLocked);
                     // ★ In the same breath as the gain ceilings, for the same reason: both are
                     //   the owner's per-band rules and a path that applies one without the
@@ -5067,6 +5108,21 @@ int main(int argc, char** argv) {
              *  of the original? … that isnt right as we dont do that with other SDR's". A different serial is a
              *  different radio until the owner says otherwise — the setup page's "USB bus changed" REPLACE, as for
              *  every other SDR. (The 30AA038 → 0000000004BE case was never shown to be the same board.) */
+            /* ★ V12 RX888: a configured RX888 whose serial is not on the bus may simply be COLD — powered up in the Cypress
+             *  ROM bootloader (04b4:00f3), which has no serial until our firmware is in. Load every cold board, then look
+             *  again. Only for an RX888 in the config: nothing else ever loads firmware into a board it was not asked to. */
+            if (drvIdx < 0) {
+                bool cfgRx888 = false, cold = false;
+                for (const auto& rc : g_serverConfig.radios) if (rc.serial == o.radioSerial && rc.driver == "rx888") cfgRx888 = true;
+                if (cfgRx888) for (const auto& d : vibe::Rx888Source::list()) cold |= d.boot;
+                if (cold) {
+                    std::string log, e;
+                    if (!vibe::Rx888Source::primeColdDevices(log, e)) std::fprintf(stderr, "VibeServer: RX888 firmware: %s\n", e.c_str());
+                    if (!log.empty()) std::printf("%s", log.c_str());
+                    for (const auto& r : vibe::detectRadios())
+                        if (r.serial == o.radioSerial) { drv = r.driver; drvIdx = r.driverIndex; break; }
+                }
+            }
             if (drvIdx < 0) {
                 /* ★★ AND SAY WHAT *IS* THERE. "no radio with serial X" leaves the owner comparing
                  *    a string against hardware they cannot see, when we have just enumerated it.
@@ -5173,6 +5229,10 @@ int main(int argc, char** argv) {
             else if (drv == "usrp")
                 port = shim.startUsrp(drvIdx, o.freq, o.rate, o.gain,
                                       o.fftSize, o.fftRate, o.mode, err);
+            /* ★ V12: THE RX888 MkII, the eighth source — named. Off Linux amd64/arm64 startRx888 fails at once with words,
+             *  and detectRadios never lists one there. */
+            else if (drv == "rx888")
+                port = shim.startRx888(drvIdx, o.radioSerial, o.rate, o.gain, o.fftSize, o.fftRate, o.mode, err);
             else if (drv == "airspyhf")
                 port = shim.startAirspyHf(drvIdx, o.freq, o.rate, o.gain,
                                           o.fftSize, o.fftRate, o.mode, err);
@@ -5248,6 +5308,12 @@ int main(int argc, char** argv) {
         const auto icoms = icom::listUsbIcoms();
         // ★ V12: AND THE USRP B2xx, appended after the Icom in detectRadios() — so it is tested first of all here.
         const int nBeforeUsrp = nRtl + nRsp + nAhf + nHrf + nAsp + (int)icoms.size();
+        // ★ V12: AND THE RX888, appended after the USRP in detectRadios() — so tested before it here.
+        const int nBeforeRx888 = nBeforeUsrp + vibe::UsrpSource::deviceCount();
+        if (o.radio >= nBeforeRx888 && o.radio < nBeforeRx888 + vibe::Rx888Source::deviceCount()) {
+            std::printf("VibeServer: using RX888 %d (experimental)\n", o.radio - nBeforeRx888);
+            port = shim.startRx888(o.radio - nBeforeRx888, "", o.rate, o.gain, o.fftSize, o.fftRate, o.mode, err);
+        } else
         if (o.radio >= nBeforeUsrp && o.radio < nBeforeUsrp + vibe::UsrpSource::deviceCount()) {
             std::printf("VibeServer: using USRP %d (experimental)\n", o.radio - nBeforeUsrp);
             port = shim.startUsrp(o.radio - nBeforeUsrp, o.freq, o.rate, o.gain,
@@ -5330,6 +5396,11 @@ int main(int argc, char** argv) {
         std::printf("VibeServer: SDRplay RSP detected\n");
         port = shim.startSdrplay(0, o.freq, o.rate, o.gain,
                                  o.fftSize, o.fftRate, o.mode, err);
+    } else if (!o.deviceGiven && vibe::Rx888Source::deviceCount() > 0 && rtlsdr_get_device_count() == 0
+                              && vibe::HackRfSource::deviceCount() == 0 && vibe::UsrpSource::deviceCount() == 0) {
+        /* ★ V12: THE RX888, reached unconfigured only when it is the only radio on the machine (the USRP's rule). */
+        std::printf("VibeServer: RX888 detected (experimental)\n");
+        port = shim.startRx888(0, "", o.rate, o.gain, o.fftSize, o.fftRate, o.mode, err);
     } else if (!o.deviceGiven && vibe::UsrpSource::deviceCount() > 0 && rtlsdr_get_device_count() == 0
                               && vibe::HackRfSource::deviceCount() == 0) {
         /* ★ V12: THE USRP B2xx, LAST IN THE CHAIN — the HackRF's rule: an experimental driver nobody here can test is

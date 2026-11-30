@@ -108,7 +108,10 @@ int main(int argc, char** argv) {
         else if (a == "--hand-back") handBack = true;
         else if (a == "--stats") stats = true;
         else if (a == "--serial") serial = next();
-        else if (a == "--rate") { const double r = std::atof(next().c_str()); rate = rx888::adcRateFromConfig(r < 1000 ? r * 1e6 : r); }
+        else if (a == "--rate") {   // ★ the ADC rate here (64.8 or 129.6), not the server's complex one
+            const double r = std::atof(next().c_str()); const double hz = r < 1000 ? r * 1e6 : r;
+            rate = std::fabs(hz - rx888::kRateWide) < 1e6 ? rx888::kRateWide : rx888::kRateDefault;
+        }
         else if (a == "--seconds") seconds = std::max(1.0, std::atof(next().c_str()));
         else if (a == "--gain") { const std::string g = next(); gain = g == "auto" ? -1 : (int)std::lround(std::atof(g.c_str()) * 10); }
         else if (a == "--ppm") ppm = std::atof(next().c_str());

@@ -60,6 +60,9 @@ inline std::vector<double> offlineRates(const std::string& driver, int usbSpeed 
         return o;
     }
     if (driver == "icom") return {};   // a transceiver's audio: no IQ capture to measure
+    /* ★ V12 RX888: the complex rate our front end hands the server — 32.4 MS/s only. ★ The benchmark NEVER offers or
+     *  picks 129.6 MS/s (Stuart, 2026-11-30): that is an owner's advanced choice with its heat note. */
+    if (driver == "rx888") return { 32400000 };
     return {};
 }
 

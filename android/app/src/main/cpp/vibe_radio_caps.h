@@ -45,7 +45,7 @@ namespace vibecaps {
 /** The facts. From the config (factsFromConfig), or from the running radio (the shim fills `ranges` and `maxRateHz`
  *  from what the device reports). */
 struct Facts {
-    std::string driver;           ///< "rtl" | "sdrplay" | "airspyhf" | "airspy" | "hackrf" | "usrp" | "icom"
+    std::string driver;           ///< "rtl" | "sdrplay" | "airspyhf" | "airspy" | "hackrf" | "usrp" | "rx888" | "icom"
     vibebands::Ranges ranges;     ///< RF reach in true Hz, converter applied — NOT the owner's allow / block lists
     double maxRateHz = 0;         ///< the widest capture it offers (0 = unknown: rate rules are not applied)
     bool converter = false;       ///< an up/down-converter is set in front of it
@@ -276,7 +276,11 @@ inline Caps compute(const Facts& f) {
     s.directSampling = d == "rtl";
     s.ppm = d == "rtl" || d == "sdrplay";
     s.ppb = d == "airspyhf";
-    s.biasT = d == "rtl" || d == "sdrplay" || d == "hackrf" || d == "airspy";
+    s.biasT = d == "rtl" || d == "sdrplay" || d == "hackrf" || d == "airspy" || d == "rx888";   // ★ V12 RX888: its HF bias-tee
+    /* ★★ V12 RX888: ALWAYS A LOCKED RANGE (a direct-sampling ADC does not tune — main.cpp fixes the centre at fs/4), so the
+     *  "How will it be used?" choice is not offered, and nothing in front of it converts. Its crystal correction is its
+     *  own (the Si5351, the RX888 card's ppm box), not the RTL/RSP one. */
+    if (d == "rx888") { s.usage = false; s.converter = false; }
     s.autoPpm = !icom && c.has("dab");
 
     // ── what the owner could change (one line each) ──

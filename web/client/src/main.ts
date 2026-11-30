@@ -24092,7 +24092,9 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
   /* ★ V12: THE ETTUS USRP B2xx (EXPERIMENTAL) — named, so it cannot fall through to the dongle's controls. One gain,
    *  the radio's own list (hwinfo `gains`), so the generic slider stays; every dongle-only row (PPM, bias-T, the
    *  RTL2832 digital AGC, direct sampling) goes. Its RX sockets come through the generic antenna menu (`antennas`). */
-  const isUsrp = caps?.driver === 'usrp';
+  // ★ V12 RX888: the same shape — one gain ladder (hwinfo `gains`) and its own AUTO (the headroom loop) on the RADIO AGC
+  //   switch; none of the dongle's rows (PPM, bias-T, digital AGC, direct sampling) — its switches are in Setup.
+  const isUsrp = caps?.driver === 'usrp' || caps?.driver === 'rx888';
   $<HTMLElement>('rspCtls').hidden = !isRsp;
   if (!isRsp) rspAgcClear();   // ★ the AGC readout belongs to an SDRplay only — never left standing over another radio
   $<HTMLElement>('ahfCtls').hidden = !isAhf;

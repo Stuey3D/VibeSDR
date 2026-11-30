@@ -18,7 +18,7 @@
 namespace vibe {
 
 struct DetectedRadio {
-    std::string driver;    // "rtlsdr" | "sdrplay" | "airspyhf" | "hackrf" (experimental) | "airspy" (R2/Mini) | "icom" (receive only) | "usrp" (V12, experimental)
+    std::string driver;    // "rtlsdr" | "sdrplay" | "airspyhf" | "hackrf" (experimental) | "airspy" (R2/Mini) | "icom" (receive only) | "usrp" (V12, experimental) | "rx888" (V12, experimental, Linux)
     std::string name;      // human-readable, as the driver describes it
     std::string serial;    // as the DRIVER reports it; may be empty, and may not be unique
     int         index = 0; // position in this flat list — what `--radio N` takes
@@ -52,6 +52,7 @@ struct UsbBusCounts {
     bool ok = false;
     int rtlsdr = 0, sdrplay = 0, airspyhf = 0, hackrf = 0, airspy = 0;
     int usrp = 0;   // ★ V12 Ettus USRP B2xx — 2500:0020-0023, 3923:7813/7814 (vibe_usrp_caps.h)
+    int rx888 = 0;  // ★ V12 RX888 MkII — 04b4:00f1 (firmware running) or 04b4:00f3 (ROM bootloader)
     /** -1 for an unknown driver or a failed walk — "no witness". */
     int forDriver(const std::string& driver) const {
         if (!ok) return -1;
@@ -61,6 +62,7 @@ struct UsbBusCounts {
         if (driver == "hackrf")   return hackrf;
         if (driver == "airspy")   return airspy;
         if (driver == "usrp")     return usrp;
+        if (driver == "rx888")    return rx888;
         return -1;
     }
     /** ★★★ HOW MANY OF EACH KIND SOME PROCESS HAS CLAIMED — Linux only, read from sysfs: an

@@ -5,6 +5,7 @@
 #include "hackrf_source.h"
 #include "airspy_source.h"
 #include "usrp_source.h"
+#include "rx888_source.h"   // ★ V12 RX888 MkII (inline stub off Linux amd64/arm64)
 #include "vibe_usrp_caps.h"
 #include "icom_transport.h"
 #include "vibe_serial.h"      // ★ configSerial — what a radio is known by in the config
@@ -144,6 +145,21 @@ std::vector<DetectedRadio> detectRadios() {
         }
     }
 
+    /* ★★ V12: RX888 MkII — LAST, after the USRP, so no existing flat index moves (EXPERIMENTAL, rx888_source.h).
+     *  Our own descriptor walk: a board still in the Cypress ROM bootloader (04b4:00f3) is listed with NO serial and a
+     *  name that says its firmware loads when it starts — listing never loads anything. Absent from the build = none. */
+    {
+        const int nRx = Rx888Source::deviceCount();
+        for (int i = 0; i < nRx; i++) {
+            DetectedRadio r;
+            r.driver = "rx888";
+            r.name   = Rx888Source::deviceName(i);
+            r.serial = Rx888Source::deviceSerial(i);
+            r.driverIndex = i;
+            out.push_back(r);
+        }
+    }
+
     for (size_t i = 0; i < out.size(); i++) {
         out[i].index = (int)i;
         /* ★★ EVERY SERIAL LEAVES HERE IN THE CONFIG FORM (vibe_serial.h) — a backstop for any driver whose own
@@ -190,6 +206,7 @@ UsbBusCounts usbBusCounts() {
                                               || d.idProduct == 0xcc15)) c.hackrf++;
             else if (d.idVendor == 0x1d50 && d.idProduct == 0x60a1) c.airspy++;
             else if (usrpcaps::nameForUsbId(d.idVendor, d.idProduct)) c.usrp++;   // ★ V12 B2xx (vibe_usrp_caps.h)
+            else if (d.idVendor == rx888::kVid && (d.idProduct == rx888::kPidFw || d.idProduct == rx888::kPidBoot)) c.rx888++;   // ★ V12 RX888
         }
         libusb_free_device_list(list, 1);
     }

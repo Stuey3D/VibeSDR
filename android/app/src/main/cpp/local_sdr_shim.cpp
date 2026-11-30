@@ -23,7 +23,9 @@
 #include "airspy_source.h"
 #include "usrp_source.h"   // ★ V12: Ettus USRP B2xx — the header's inline stub on every build without UHD
 #include "vibe_usrp_caps.h"
-#include "vibe_usrp_images.h"   // ★ V12: the owner's image folder (a clone's own FPGA image) — /vibeserver/usrp-images
+#include "vibe_usrp_images.h"
+#include "rx888_source.h"   // ★ V12: RX888 MkII — the header's inline stub off Linux amd64/arm64 (docs/v12/RX888.md)
+#include "vibe_rx888_caps.h"   // ★ V12: the owner's image folder (a clone's own FPGA image) — /vibeserver/usrp-images
 
 /* ★★★ b100 THE AIRSPY HF+'s FIRMWARE AND RATE CHOICE, as JSON fields — told to the apps (hwinfo's `radio`) and the setup
  *  page (/vibeserver/hardware's `ahf`) from ONE function, so the two cannot drift (vibe_airspyhf_fw.h has the rules).
@@ -8453,6 +8455,11 @@ struct LocalSdrShim::Impl {
      *  AD9361's own AGC as AUTO, RX ports as an antenna list. Last everywhere, like every driver added after the first. */
     std::unique_ptr<vibe::UsrpSource> usrp;
     int usrpIndex = 0;
+    /** ★ V12: RX888 MkII — EXPERIMENTAL, Linux amd64/arm64 only (rx888_source.h). A direct-sampling ADC: it does not
+     *  tune — complex fs/2 centred on fs/4 (32.4 MS/s on 16.2 MHz), served as a LOCKED RANGE (main.cpp forces it). */
+    std::unique_ptr<vibe::Rx888Source> rx888;
+    int rx888Index = 0;
+    std::string rx888Serial;
     int  sdrpIndex = 0;
     int  ahfIndex  = 0;
     int  hrfIndex  = 0;
@@ -8525,6 +8532,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     bool useHackRf()   const { return (bool)hrf; }
     bool useAirspy()   const { return (bool)asp; }
     bool useUsrp()     const { return (bool)usrp; }
+    bool useRx888()    const { return (bool)rx888; }
     // ── ★★★ ICOM (driver "icom", receive only) ─────────────────────────────────────────────
     // ★★ NOT IN anySource(), DELIBERATELY. That guard opens the IQ setters (rate, gain, direct
     //    sampling …) and every one of them would then fall to "else means dongle" against a radio
@@ -8575,7 +8583,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  ★ `dev` last, because it is the one that is NOT a smart pointer and reads as "a dongle". */
     bool anySource() const {
         return useSpy() || useTcp() || useSdrplay() || useAirspyHf()
-            || useHackRf() || useAirspy() || useUsrp() || (bool)dev;
+            || useHackRf() || useAirspy() || useUsrp() || useRx888() || (bool)dev;
     }
     std::vector<int> spyGains;             // device gain table (tenths dB)
     int lastGainTenthDb = -1;              // re-applied across a stream restart
@@ -9351,6 +9359,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  250 kHz clears a WFM channel, and the slowest rate offered (1 MS/s) still leaves it inside the span.
          *  REASONED, NOT MEASURED — no B2xx here; this constant is the one thing to change. */
         if (useUsrp()) return HW_OFFSET_HACKRF_HZ;
+        /* ★ V12 RX888: NO OFFSET. It does not tune and has no LO: the complex stream's centre (fs/4, 16.2 MHz) is a real
+         *  frequency produced by our own fs/4 mix — no DC spike there to dodge. */
+        if (useRx888()) return 0.0;
         /* ★★ AN RTL_TCP DONGLE HAS THE SAME DC SPIKE AS A USB ONE (Stuart, 2026-10-27: "Can you apply the offset for
          *  RTL_tcp too please"). rtl_tcp only moves the dongle's samples over the network; the tuner, its LO leakage and
          *  the spike are the same, so it gets the same 15 kHz. Until now it had none, and a listener with the VFO Centre
@@ -10265,6 +10276,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         else if (useHackRf())   hrf->setFrequency((double)hz);
         else if (useAirspy())   asp->setFrequency((double)hz);
         else if (useUsrp())     usrp->setFrequency((double)hz);
+        else if (useRx888())    { /* ★ V12 RX888: nothing to tune — the centre is fixed (locked range, main.cpp) */ }
         // ★★★ HANDED OFF, NOT PERFORMED. This runs under modeMtx (see above, and
         //     flushPendingDongle() which calls it from the DSP loop itself), so doing the control
         //     transfer here blocked demodulation for its whole duration. Everything the rest of
@@ -13310,6 +13322,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (ev == vibesatgain::Watch::Begin) {
             const char* none = useAirspyHf() ? "Airspy HF+: no satellite gain hold on this radio \xe2\x80\x94 its own AGC and attenuator stay as the owner set them"
                              : useUsrp()     ? "USRP: no satellite gain hold on this radio \xe2\x80\x94 the gain (or the AD9361's own AGC, if AUTO was chosen) stays as set"
+                             : useRx888()    ? "RX888: no satellite gain hold \xe2\x80\x94 an HF radio; its headroom loop stays as set"
                              : useHackRf()   ? "HackRF: its manual gain stays as set (it has no automatic gain to move under a pass)"
                              : useSpy() || (useTcp() && !tcpHasGain()) ? "a relayed stream: the gain belongs to the far end"
                              : nullptr;
@@ -14065,6 +14078,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  the dongle's below. Descending, like every other list here. */
         if (useUsrp()) {
             const auto& rl = usrp->sampleRates();
+            std::string out;
+            for (size_t i = rl.size(); i-- > 0; ) { if (!out.empty()) out += ","; out += std::to_string(rl[i]); }
+            return out;
+        }
+        /* ★ V12 RX888: the complex rates our front end delivers — 32.4 MS/s (ADC 64.8, the default) and, advanced,
+         *  64.8 MS/s (ADC 129.6). Descending, like every other list. */
+        if (useRx888()) {
+            const auto& rl = rx888->sampleRates();
             std::string out;
             for (size_t i = rl.size(); i-- > 0; ) { if (!out.empty()) out += ","; out += std::to_string(rl[i]); }
             return out;
@@ -28020,6 +28041,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             for (size_t i = rl.size(); i-- > 0; ) out.push_back((double)rl[i]);
             return out;
         }
+        if (useRx888()) {   // ★ V12 RX888 — the same vector supportedRatesImpl() reads
+            std::vector<double> out;
+            const auto& rl = rx888->sampleRates();
+            for (size_t i = rl.size(); i-- > 0; ) out.push_back((double)rl[i]);
+            return out;
+        }
         /* ★ 2 048 000 is here to MATCH supportedRatesImpl(), which has offered it since 2026-09-08
          *  ("it was never offered for the RTL for some reason" — Stuart) and is the rate that lets
          *  the DAB question be measured. The two lists had drifted; see the note there. */
@@ -29880,9 +29907,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             const bool hrf = !noRadio && LocalSdrShim::instance().isHackRf();
             const bool asp = !noRadio && LocalSdrShim::instance().isAirspy();   // ★ R2/Mini: was reported "rtl" (2026-09-28)
             const bool usr = !noRadio && LocalSdrShim::instance().isUsrp();     // ★ V12 USRP B2xx — named, never "rtl"
+            const bool r88 = !noRadio && LocalSdrShim::instance().isRx888();    // ★ V12 RX888 MkII
             const bool lost = noRadio || deviceLost.load();
             std::string j = std::string("{\"driver\":\"")
-                          + (lost ? "none" : useIcom() ? "icom" : rsp ? "sdrplay" : hf ? "airspyhf" : hrf ? "hackrf" : asp ? "airspy" : usr ? "usrp" : "rtl")
+                          + (lost ? "none" : useIcom() ? "icom" : rsp ? "sdrplay" : hf ? "airspyhf" : hrf ? "hackrf" : asp ? "airspy" : usr ? "usrp" : r88 ? "rx888" : "rtl")
                           + "\",\"present\":" + (lost ? "false" : "true")
                           + ",\"rates\":[" + supportedRates() + "]"
                           // ★★ b100 an HF+'s firmware and (R6) its rate choice — the setup page's radio line + Span list
@@ -35170,7 +35198,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** A USB dongle (not rtl_tcp, a SpyServer or any other driver), not lent away. */
     bool rtlPllUsb() const {
         return dev && !useTcp() && !useSpy() && !useSdrplay() && !useAirspyHf() && !useAirspy() && !useHackRf() && !useUsrp()
-               && !useIcom() && !radioReleased.load(std::memory_order_relaxed);
+               && !useRx888() && !useIcom() && !radioReleased.load(std::memory_order_relaxed);
     }
     /** ★ The stamp for a buffer captured NOW (IqBuf::pllHz): what afcMix is to take out of it — vibeafc::pllToRemoveHz
      *  decides (a USB R82xx in tuner mode, VIBE_PLL_IQ not 0 — whatever the auto-PPM switch: it is the tuner's exact
@@ -35226,7 +35254,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             iqCapClean_.configure(sampleRate);
             nbWide_.configure(sampleRate);
         }
-        if (!capCleanOff_) iqCapClean_.process(z, n);
+        /* ★ V12 RX888: NOT CLEANED. Its complex stream comes from our own fs/4 mix of a real ADC — no I/Q imbalance to
+         *  correct, and its centre (16.2 MHz) is a real frequency, so a DC remover there would notch a real carrier. */
+        if (!capCleanOff_ && !useRx888()) iqCapClean_.process(z, n);
         const int m = g_vsNbWide.load(std::memory_order_relaxed);
         const bool hf = (rtlCenter.load() + hwOffsetHz()) < 30e6;
         const bool on = m == 2 || (m == 1 && hf);
@@ -35574,6 +35604,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (useAirspy()) return "airspy";
         if (useHackRf()) return "hackrf";
         if (useUsrp()) return "usrp";
+        if (useRx888()) return "rx888";
         if (useSpy()) return "spyserver";
         return "rtl";
     }
@@ -35583,6 +35614,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (useHackRf()) return "";
         if (useSdrplay()) return g_vibeAgcRspOn.load(std::memory_order_relaxed) ? "VibeAGC" : "AGC";
         if (useAirspyHf() || useAirspy() || useUsrp()) return "AGC";
+        if (useRx888()) return "VibeAGC";   // ★ V12: ours — the headroom loop on ATT + VGA (rx888_source.h)
         return "VibeAGC";
     }
     bool rtlDoorAuto() const {
@@ -35642,7 +35674,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  list, as test-server-avdata uses it) is treated as a radio with a fixed list, so the next-rate-up + resample path
          *  is exercised end to end without an RSP on the bench (scripts/test-server-rtltcp.mjs). */
         static const bool testList = [] { const char* e = std::getenv("VIBE_TEST_TCP_RATES"); return e && *e; }();
-        const bool rtl = !useSdrplay() && !useAirspyHf() && !useAirspy() && !useHackRf() && !useUsrp() && !useSpy()
+        const bool rtl = !useSdrplay() && !useAirspyHf() && !useAirspy() && !useHackRf() && !useUsrp() && !useRx888() && !useSpy()
                       && !(useTcp() && testList);
         const double hwMax = maxAdvertisedRateHz();
         /* ★ Not 225–300 kS/s, though the chip lists it: the resampler register is 28 bits and the ratio for those rates
@@ -38923,6 +38955,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *    stream, drop the buffers at the source (which still stamps liveness for the watchdog). */
         else if (useAirspy())   { asp->setPaused(true); }
         else if (useUsrp())     { usrp->setPaused(true); }   // ★ V12 USRP: the same — keep the stream, drop at the source
+        else if (useRx888())    { rx888->setPaused(true); }  // ★ V12 RX888: the same — the converter drops, USB keeps running
         else {
             // ★★★ THE DONGLE IS NO LONGER STOPPED — IT IS IGNORED. Cancelling the async
             // stream and restarting it is what crashed the server, and the "fix" below was
@@ -42938,6 +42971,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         else if (useHackRf())   { hrf->setPaused(false); }
         else if (useAirspy())   { asp->setPaused(false); }   // ★ see pauseCaptureIdle
         else if (useUsrp())     { usrp->setPaused(false); }  // ★ V12 USRP
+        else if (useRx888())    { rx888->setPaused(false); } // ★ V12 RX888
         else          { idleDiscard.store(false); }   // never stopped; just start wanting it again
         // ★★ AND RESET THE DSP. Restarting the capture alone leaves every recursive
         // state holding values from before the pause — filters, the pilot PLL, and the
@@ -44402,6 +44436,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     const double age = usrp->secondsSinceLastRx();
                     if (age < 1e8) last = std::max(last, nowSecs() - age);
                 }
+                if (useRx888() && rx888) {   // ★ V12 RX888 — its reaper stamps every completed transfer, paused or not
+                    const double age = rx888->secondsSinceLastRx();
+                    if (age < 1e8) last = std::max(last, nowSecs() - age);
+                }
                 /* ★★ A RADIO BEING RETUNED IS ALLOWED A LONGER PAUSE. 3 s of silence is the
                  *    unplugged-dongle figure; an RSP that had a tuner write inside the last 3 s
                  *    gets 8 s before it is called stalled, so a block-stepping burst is never
@@ -44526,7 +44564,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                                           //   stop/start, nothing of librtlsdr's.
                                           || (useAirspy() && asp)
                                           // ★ V12: and the USRP B2xx — its own stop/start/reopen below.
-                                          || (useUsrp() && usrp));
+                                          || (useUsrp() && usrp)
+                                          // ★ V12: and the RX888 — its own stop/start/reopen below.
+                                          || (useRx888() && rx888));
                 if (recoverable) {
                     /* ★★★ NEVER TWO STREAM RESTARTS INSIDE TEN SECONDS. 2026-09-15 19:48 on the
                      *     Lenovo: a block-stepping burst (13 multiplexes in 8 s) stalled the RSP,
@@ -44606,6 +44646,24 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                                 ok = ok && usrp->start(rerr);
                             } else {
                                 ok = usrp->start(rerr);
+                            }
+                        } else if (useRx888() && rx888) {
+                            /* ★ V12 RX888 — restart the stream on the handle we hold, then after two goes close and reopen
+                             *  by SERIAL (a board that lost power comes back in the ROM bootloader and gets its firmware
+                             *  again). The owner's switches live on the source object and survive the reopen. */
+                            const bool deep = srcRestarts > 2;
+                            std::lock_guard<std::recursive_mutex> dlk(devMtx);
+                            std::lock_guard<std::recursive_mutex> mlk(modeMtx);
+                            LOGE("no IQ for 3s on the RX888 — %s (attempt %d)", deep ? "reopening the device" : "restarting the stream", srcRestarts);
+                            rx888->stop();
+                            if (deep) {
+                                const double adc = rx888->adcRate();
+                                rx888->close();
+                                ok = rx888Serial.empty() ? rx888->open(rx888Index, adc, lastGainTenthDb, rerr)
+                                                         : rx888->openSerial(rx888Serial, adc, lastGainTenthDb, rerr);
+                                ok = ok && rx888->start(rerr);
+                            } else {
+                                ok = rx888->start(rerr);
                             }
                         } else if ((useHackRf() && hrf) || (useAirspy() && asp)) {
                             /* ★★★ NAMED, NOT "THE REST". The HackRF was admitted to `recoverable`
@@ -44736,7 +44794,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                  *     STATIC at idle on 2026-10-05 with nothing in the log to say why. The other radios park
                  *     at their source and have their own watchdog above; network sources really do stop. */
                 const bool dongle = !useTcp() && !useSpy() && !useSdrplay() && !useAirspyHf() && !useHackRf()
-                                    && !useAirspy() && !useUsrp();
+                                    && !useAirspy() && !useUsrp() && !useRx888();
                 const bool expectingIq = !radioReleased.load() && (!captureIdle.load() || dongle);
                 // ★★★ EVERY VISITOR LOOKS LIKE LOCALHOST? THEN SOMETHING IS PROXYING AND WE DO NOT KNOW.
         //     A tunnel or a reverse proxy connects from 127.0.0.1, and loopback is EXEMPT from the
@@ -44816,6 +44874,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                                 : useAirspy()   ? (asp  ? !usbFdDead.load() : vibe::AirspySource::deviceCount() > 0)
                                 // ★ V12: and the USRP — its own descriptor walk, never librtlsdr's.
                                 : useUsrp()     ? (usrp ? true : vibe::UsrpSource::deviceCount() > 0)
+                                // ★ V12: and the RX888 — its own descriptor walk.
+                                : useRx888()    ? (rx888 ? true : vibe::Rx888Source::deviceCount() > 0)
                                                 : (findOurDevice() >= 0);
                 if (back == deviceLost.load()) {      // state changed
                     deviceLost.store(!back);
@@ -44825,7 +44885,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                  *  usbFdDead. Only a dongle opened from a descriptor ever sets it, so every other source
                  *  passes straight through. The reopen below then waits for Kotlin's fresh fd. */
                 if (!back && !useTcp() && !useSpy() && !useSdrplay() && !useAirspyHf() && !useHackRf()
-                          && !useAirspy() && !useUsrp())
+                          && !useAirspy() && !useUsrp() && !useRx888())
                     releaseDeadUsb();
 
                 // ★★★ AND NOW WE CAN ACTUALLY REOPEN IT. The note above says why this used to be
@@ -45542,6 +45602,9 @@ static std::string g_portNamesJson;
 /** ★ V12 the USRP's owner options (setUsrpOptions) — remembered across an Impl rebuild, like the aerial above. */
 static std::mutex  g_usrpOptMtx;
 static vibe::usrpcaps::Options g_usrpOpts;
+/** ★ V12 the RX888's owner switches (setRx888Options + the generic bias-T) — remembered across an Impl rebuild. */
+static std::mutex  g_rx888OptMtx;
+static vibe::Rx888Options g_rx888Opts;
 /** ★ Owner's switch: 0 = any listener may change the aerial, 1 = admin only. See vsAntennaLocked. */
 static std::atomic<int> g_antennaLocked{0};
 /** ★ The owner's per-band aerial list, verbatim as typed — "0-30MHz Antenna C, 30-150MHz A,
@@ -46817,7 +46880,8 @@ std::string LocalSdrShim::adminStatusJson() {
                                               : isAirspyHf() ? "airspyhf"
                                               : isHackRf()   ? "hackrf"
                                               : isAirspy()   ? "airspy"
-                                              : isUsrp()     ? "usrp" : "rtl") + "\"";   // ★ R2/Mini was "rtl" (2026-09-28)
+                                              : isUsrp()     ? "usrp"
+                                              : isRx888()    ? "rx888" : "rtl") + "\"";   // ★ R2/Mini was "rtl" (2026-09-28)
         // ★★ AND WHAT THE OWNER HAS TO DO ABOUT IT, when only a hand on the cable will fix it (2026-10-05).
         //    The card said "unplugged or has failed" — true, and no help to an owner whose radio is still
         //    plugged in and wedged. Omitted when there is nothing to say.
@@ -47980,7 +48044,7 @@ static vibebands::Ranges vsTunableRanges() {
     auto& shim = LocalSdrShim::instance();
     const std::string drv = shim.isSdrplay() ? "sdrplay" : shim.isAirspyHf() ? "airspyhf"
                           : shim.isHackRf() ? "hackrf" : shim.isAirspy() ? "airspy"
-                          : shim.isUsrp() ? "usrp" : "rtl";   // ★ R2/Mini was "rtl" (2026-09-28)
+                          : shim.isUsrp() ? "usrp" : shim.isRx888() ? "rx888" : "rtl";   // ★ R2/Mini was "rtl" (2026-09-28)
     const vibebands::Ranges hw = vibebands::driverCoverage(drv);
     if (hw.empty()) return {};
     // ★ vsPermittedRanges returns EMPTY to mean "the owner set no lists", which is the opposite of
@@ -47998,7 +48062,7 @@ static bool vsDabBlockReach(const char* block) {
     auto& shim = LocalSdrShim::instance();
     const std::string drv = shim.isSdrplay() ? "sdrplay" : shim.isAirspyHf() ? "airspyhf"
                           : shim.isHackRf() ? "hackrf" : shim.isAirspy() ? "airspy"
-                          : shim.isUsrp() ? "usrp" : "rtl";
+                          : shim.isUsrp() ? "usrp" : shim.isRx888() ? "rx888" : "rtl";
     const vibebands::Ranges hw = vibebands::driverCoverage(drv);
     const vibebands::Ranges perm = vsPermittedRanges(hw);
     const double lo = double(ch->centreHz) - 768e3, hi = double(ch->centreHz) + 768e3;
@@ -48136,7 +48200,7 @@ static bool vsNdbReach(double& lo, double& hi) {
     if (g_icomOn.load()) return false;
     auto& shim = LocalSdrShim::instance();
     vibebands::Ranges t;
-    const bool rtl = !shim.isSdrplay() && !shim.isAirspyHf() && !shim.isHackRf() && !shim.isAirspy() && !shim.isUsrp();
+    const bool rtl = !shim.isSdrplay() && !shim.isAirspyHf() && !shim.isHackRf() && !shim.isAirspy() && !shim.isUsrp() && !shim.isRx888();
     if (rtl) {
         if (!(g_autoDs.load() || g_dsNow.load() > 0)) return false;
         const vibebands::Ranges hw = { { 0.0, 14.4e6 } };
@@ -48479,7 +48543,7 @@ static vibereach::Reach vsDecoderReach() {
     auto& shim = LocalSdrShim::instance();
     const std::string drv = shim.isSdrplay() ? "sdrplay" : shim.isAirspyHf() ? "airspyhf"
                           : shim.isHackRf() ? "hackrf" : shim.isAirspy() ? "airspy"
-                          : shim.isUsrp() ? "usrp" : "rtl";
+                          : shim.isUsrp() ? "usrp" : shim.isRx888() ? "rx888" : "rtl";
     int rtlHf = 1;
     if (drv == "rtl") {
         const std::string m = shim.deviceModel();
@@ -48507,7 +48571,7 @@ static vibecaps::Caps vsRadioCaps() {
     }
     if (g_beastOn.load()) { f.driver = "beast"; return vibecaps::compute(f); }   // ★ beta96 ADS-B only
     f.driver = shim.isSdrplay() ? "sdrplay" : shim.isAirspyHf() ? "airspyhf" : shim.isHackRf() ? "hackrf"
-             : shim.isAirspy() ? "airspy" : shim.isUsrp() ? "usrp" : "rtl";
+             : shim.isAirspy() ? "airspy" : shim.isUsrp() ? "usrp" : shim.isRx888() ? "rx888" : "rtl";
     if (f.driver == "rtl") {
         const std::string m = shim.deviceModel();
         f.rtlHf = (g_autoDs.load() || g_dsNow.load() > 0) ? 2 : (m.empty() || m.find("V4") != std::string::npos) ? 1 : 0;
@@ -50841,6 +50905,85 @@ int LocalSdrShim::startUsrp(int index,
     return chosen;
 }
 
+/* ── ★ V12: RX888 MkII (EXPERIMENTAL — rx888_source.h, docs/v12/RX888.md) ──────────────────────────────────────
+ * ★★ THE USRP's LIFECYCLE (sink before open, engine before start, listener before the accept thread) on its own source.
+ *    Linux amd64/arm64 only. The radio decides the rate (32.4 or 64.8 MS/s complex) and the CENTRE (a quarter of the ADC
+ *    rate) — the caller's centre is ignored, and main.cpp has already locked the range to exactly that. */
+int LocalSdrShim::startRx888(int index, const std::string& serial, double sampleRate, int gainTenthDb,
+                             int fftSize, double fftRate, const std::string& mode, std::string& err) {
+    (void)fftSize;
+    if (!vibe::Rx888Source::compiledIn()) { err = "this VibeServer build has no RX888 support (Linux amd64 / arm64 only)"; return -1; }
+    std::lock_guard<std::mutex> life(g_lifecycle);
+    if (p) { LOGI("stale shim found on RX888 start — tearing down"); stopLocked(); }
+    const double adc = sampleRate > 100e6 ? vibe::rx888::adcRateFromConfig(sampleRate) : vibe::rx888::adcForOutput(sampleRate);
+    const double centre = adc / 4.0;
+    auto* impl = new Impl();
+    impl->fftRate = fftRate;
+    impl->baseFftRate = fftRate;
+    impl->recomputeEngineRate();
+    impl->rtlCenter.store(centre);
+    impl->viewCenter.store(centre);
+    impl->audioFreq.store(7.074e6 < adc / 2 ? 7.074e6 : centre);
+    impl->mode = mode.empty() ? "usb" : mode;
+    impl->lastGainTenthDb = gainTenthDb;
+
+    impl->rx888 = std::make_unique<vibe::Rx888Source>();
+    { std::lock_guard<std::mutex> lk(g_rx888OptMtx); impl->rx888->setOptions(g_rx888Opts); }
+    Impl* self = impl;
+    impl->rx888->setSink([self](const float* iq, int n) {
+        self->lastIqAt.store(Impl::nowSecs(), std::memory_order_relaxed);
+        // ★ A dropped USB buffer (the converter fell behind) or a USB error is a HOLE: say so to everything downstream.
+        const uint64_t lost = self->rx888->takeOverflows();
+        if (lost) noteUsbDrop(0, lost);
+        self->enqueueIqFloat(iq, n, /*blockIfFull=*/false, /*gapBefore=*/lost != 0);
+    });
+    impl->rx888->setGainWriteHook([] { noteOwnGainWrite(); });   // ★ the step smoother glides our own gain steps away
+    const bool opened = serial.empty() ? impl->rx888->open(index, adc, gainTenthDb, err)
+                                       : impl->rx888->openSerial(serial, adc, gainTenthDb, err);
+    if (!opened) { delete impl; return -1; }
+    impl->rx888Index = index;
+    impl->rx888Serial = impl->rx888->serial();
+    impl->sampleRate = impl->rx888->outputRate();
+    impl->fftSize = fftSizeForRate(impl->sampleRate);
+    impl->startEngine();
+    impl->buildAudio();
+
+    if (!impl->rx888->start(err)) {
+        impl->teardownAudio(); impl->rx.stop();
+        impl->rx888->close(); delete impl; return -1;
+    }
+
+    int chosen = -1;
+    if (int want = g_vsPort.load(); want > 0) {
+        try { impl->listener = net::listen(bindHost(), want); chosen = want; }
+        catch (...) { impl->listener = nullptr; }
+    } else {
+        for (int p2 = 48000; p2 < 48050; p2++) {
+            try { impl->listener = net::listen(bindHost(), p2); chosen = p2; break; }
+            catch (...) { impl->listener = nullptr; }
+        }
+    }
+    if (!impl->listener) {
+        err = g_vsPort.load() > 0
+            ? "port " + std::to_string(g_vsPort.load()) + " is already in use — choose another"
+            : "no free port in 48000-48049";
+        impl->teardownAudio(); impl->rx.stop();
+        impl->rx888->close(); delete impl; return -1;
+    }
+    impl->port = chosen;
+    impl->serverRunning.store(true);
+    impl->acceptThread = std::thread([impl]{ impl->acceptLoop(); });
+    impl->startDspThread();
+
+    p = impl;
+    LocalSdrShim::applyDesiredDsp(impl);
+    impl->startHotplugWatch();
+    LOGI("RX888 %s started (EXPERIMENTAL): ADC %.1f MS/s, complex %.1f MS/s on %.3f MHz, firmware %d.%d (%s), port=%d",
+         impl->rx888Serial.c_str(), adc / 1e6, impl->sampleRate / 1e6, centre / 1e6, impl->rx888->fwMajor(),
+         impl->rx888->fwMinor(), impl->rx888->fwSource().c_str(), chosen);
+    return chosen;
+}
+
 /* ── Airspy R2 / Mini ────────────────────────────────────────────────────────────────────────
  * ★★ THE SAME TRIO AS THE HackRF ABOVE, on a different source class (airspy_source.h): the same
  *    lifecycle, the same "tune to centre + offset at OPEN", and the same "the radio decides the
@@ -51643,6 +51786,7 @@ void LocalSdrShim::stopLocked() {
     //   records what leaving it to member-destruction order cost the Airspy.
     if (impl->useHackRf())   { impl->hrf->stop(); impl->hrf->close(); }
     if (impl->useUsrp())     { impl->usrp->stop(); impl->usrp->close(); }   // ★ V12 USRP, the same rule
+    if (impl->useRx888())    { impl->rx888->stop(); impl->rx888->close(); } // ★ V12 RX888, the same rule
     // ★★★ CANCEL, KEEP CANCELLING, AND NEVER WAIT FOR EVER.
     //
     //  ★★★ THE HANG THIS FIXES, measured on the Moto (2026-08-20): the accept thread had gone,
@@ -52217,6 +52361,14 @@ void LocalSdrShim::setGain(int gainTenthDb) {
     /* ★ V12 USRP B2xx: one gain element in tenths; negative = the AD9361's own AGC when the radio accepted it at open
      *  (UsrpSource::hasHwAgc) — otherwise AUTO is not offered at all (hwAgc false in the caps), and a stray -1 is 0 dB.
      *  VibeAGC is RTL-only and is not wired to this radio (nobody here can listen to it work). */
+    /* ★ V12 RX888: the ATT + VGA ladder in tenths (0 … 34 dB); negative = AUTO, our headroom loop inside the driver
+     *  (rx888_source.h) — clip counts and peak, not the RTL's VibeAGC. */
+    if (p->useRx888()) {
+        p->lastGainTenthDb = gainTenthDb;
+        p->rx888->setGainTenthDb(gainTenthDb);
+        LOGI("gain (RX888): %s", gainTenthDb < 0 ? "AUTO (the headroom loop)" : std::to_string(gainTenthDb / 10.0).c_str());
+        return;
+    }
     if (p->useUsrp()) {
         p->lastGainTenthDb = gainTenthDb;
         p->usrp->setGainTenthDb(gainTenthDb);
@@ -54169,6 +54321,7 @@ bool LocalSdrShim::releaseRadio() {
      *  the transfer; reacquireRadio() start()s it again with every setting re-stated (applyAll). */
     const bool asp = impl->useAirspy();
     const bool usr = impl->useUsrp();   // ★ V12 USRP B2xx — named, or it could not be lent out at all
+    const bool r88 = impl->useRx888();  // ★ V12 RX888 — the same
 
     /* ★★★ AN HF+ OPENED FROM AN ANDROID DESCRIPTOR IS PARKED, NEVER RELEASED (2026-10-05). Releasing
      *     closes it, and the only way back is reacquireRadio()'s ahf->open(ahfIndex) — and ahfIndex is
@@ -54198,6 +54351,7 @@ bool LocalSdrShim::releaseRadio() {
     else if (hrf) impl->hrf->setPaused(true);
     else if (asp) impl->asp->stop();
     else if (usr) impl->usrp->stop();
+    else if (r88) impl->rx888->stop();
     else if (impl->dev) { impl->restarting.store(true); rtlsdr_cancel_async(impl->dev); }
     joinOnce(impl->rtlThread, "reader");
     impl->stopDspThread();
@@ -54217,6 +54371,7 @@ bool LocalSdrShim::releaseRadio() {
         else if (hrf) { impl->hrf->stop(); impl->hrf->close(); }
         else if (asp) { impl->asp->stop(); impl->asp->close(); }
         else if (usr) { impl->usrp->stop(); impl->usrp->close(); }
+        else if (r88) { impl->rx888->stop(); impl->rx888->close(); }
         else if (impl->dev) { rtlsdr_close(impl->dev); impl->dev = nullptr; }
         impl->restarting.store(false);
     }
@@ -54405,6 +54560,11 @@ bool LocalSdrShim::reacquireRadio(std::string& err) {
          *  the RX port is put back by applyDesiredDsp below. + hwOffsetHz(), like every other open of it. */
         ok = impl->usrp->open(impl->usrpIndex, impl->sampleRate,
                               impl->rtlCenter.load() + impl->hwOffsetHz(), impl->lastGainTenthDb, err);
+    } else if (impl->useRx888()) {
+        // ★ V12 RX888: by serial (a cold board gets its firmware again), at the ADC rate behind the complex one.
+        const double adc = vibe::rx888::adcForOutput(impl->sampleRate);
+        ok = impl->rx888Serial.empty() ? impl->rx888->open(impl->rx888Index, adc, impl->lastGainTenthDb, err)
+                                       : impl->rx888->openSerial(impl->rx888Serial, adc, impl->lastGainTenthDb, err);
     } else {
         // ★ BY SERIAL, NOT BY INDEX — findOurDevice refuses to grab a DIFFERENT dongle that has
         //   taken our slot while we were away. With three radios on one machine that matters.
@@ -54511,6 +54671,11 @@ bool LocalSdrShim::reacquireRadio(std::string& err) {
         impl->usrp->setPaused(false);
         LocalSdrShim::applyDesiredDsp(impl);   // the RX port, before the stream starts
         impl->usrp->start(e2);
+    }
+    else if (impl->useRx888()) {   // ★ V12 RX888: closed on release, so started again
+        std::string e2;
+        impl->rx888->setPaused(false);
+        impl->rx888->start(e2);
     }
     else          impl->launchCapture();
     LOGI("radio REACQUIRED");
@@ -54797,7 +54962,7 @@ void LocalSdrShim::afcTick() {
         if (!g_afcCapSet) {
             g_afcCapSet = true;
             const std::string drv = isSdrplay() ? "sdrplay" : isAirspyHf() ? "airspyhf" : isHackRf() ? "hackrf"
-                                  : isAirspy() ? "airspy" : isUsrp() ? "usrp" : "rtl";
+                                  : isAirspy() ? "airspy" : isUsrp() ? "usrp" : isRx888() ? "rx888" : "rtl";
             g_afc.setCap(vibeafc::capFor(drv));
         }
         /* ★ publish the target for the DSP's glide; and when what a client would DRAW has changed (the state, the glide
@@ -54932,6 +55097,14 @@ void LocalSdrShim::setBiasTee(bool on) {
     if (p->useUsrp()) {
         g_biasTeeOn.store(false);
         if (on) LOGI("bias-tee: a USRP B2xx has none — ignored");
+        return;
+    }
+    /* ★ V12 RX888: its HF bias-tee (GPIO BIAS_HF) — part of the GPIO word, so it goes through the source's options. */
+    if (p->useRx888()) {
+        g_biasTeeOn.store(on);
+        auto o = p->rx888->options(); o.biasHf = on; p->rx888->setOptions(o);
+        { std::lock_guard<std::mutex> lk(g_rx888OptMtx); g_rx888Opts.biasHf = on; }
+        LOGI("bias-tee (RX888 HF): %s", on ? "ON — DC on the HF aerial socket" : "off");
         return;
     }
     /* ★★★ AND THE SDRplay RSP (2026-10-22) — the same "else means dongle" hole, found by the RSP audit. The
@@ -55337,6 +55510,7 @@ int LocalSdrShim::startBeast(const std::string& host, int beastPort, std::string
 bool LocalSdrShim::isHackRf()   const { return p && p->useHackRf(); }
 bool LocalSdrShim::isAirspy()   const { return p && p->useAirspy(); }
 bool LocalSdrShim::isUsrp()     const { return p && p->useUsrp(); }
+bool LocalSdrShim::isRx888()    const { return p && p->useRx888(); }
 
 /**
  * ★★★ EVERYTHING THIS LOOP HAS LEARNED IS ABOUT ONE SIGNAL AT ONE FREQUENCY AT ONE SAMPLE RATE.
@@ -55711,6 +55885,7 @@ void LocalSdrShim::setSampleRate(double rate) {
     else if (asp) { /* handled below by AirspySource::setSampleRate */ }
     // ★ V12 USRP: UsrpSource::setSampleRate stops and restarts its own stream (UHD re-picks the master clock).
     else if (impl->useUsrp()) { impl->usrp->setPaused(true); }
+    else if (impl->useRx888()) { impl->rx888->setPaused(true); }
     else          { impl->restarting.store(true); rtlsdr_cancel_async(impl->dev); }
     // ★★ AND A NET UNDER BOTH JOINS. The lock above removes the race we know about; this keeps a
     //    future one from killing the APP rather than the operation. It logs, because a swallowed
@@ -55850,6 +56025,12 @@ void LocalSdrShim::setSampleRate(double rate) {
         impl->usrp->setSampleRate(rate);
         actual = impl->usrp->nearestRate(rate);
         impl->usrp->setFrequency(impl->rtlCenter.load() + impl->hwOffsetHz());
+    } else if (impl->useRx888()) {
+        /* ★ V12 RX888: the ADC is re-clocked (64.8 ↔ 129.6 MS/s) and the stream restarted inside the source. ★ The
+         *  centre MOVES with it (fs/4) — main.cpp's locked range is set from the configured rate at start, so this path
+         *  is for a restart with a new config, not a listener's request (the RX888's rate is the owner's, locked). */
+        impl->rx888->setSampleRate(rate);
+        actual = impl->rx888->nearestRate(rate);
     } else {
         rtlsdr_set_sample_rate(impl->dev, (uint32_t)rate);
         rtlsdr_reset_buffer(impl->dev);
@@ -55896,6 +56077,7 @@ void LocalSdrShim::setSampleRate(double rate) {
      *  flag — "else means dongle" is the fault this whole function is a monument to. */
     else if (asp) { /* AirspySource restarted itself */ }
     else if (impl->useUsrp()) { impl->usrp->setPaused(false); }   // ★ V12 USRP: its own stream restarted above
+    else if (impl->useRx888()) { impl->rx888->setPaused(false); }
     else {
         impl->launchCapture();
         impl->restarting.store(false);   // back to normal: a stop now really is an unplug
@@ -56023,6 +56205,7 @@ std::vector<int> LocalSdrShim::getTunerGains() {
     /* ★ V12 USRP B2xx: the device's own range (get_rx_gain_range — 0-76 dB in 1 dB steps on the AD9361), in tenths.
      *  Read at open, never assumed, and never the dongle's table below. */
     if (p->useUsrp()) return p->usrp->gainListTenthDb();
+    if (p->useRx888()) return p->rx888->gainListTenthDb();   // ★ V12 RX888: the ATT + VGA ladder, 0 … 34 dB
     // ★ An RSP has NO discrete tuner-gain table to read: gain is an LNA state plus a
     // continuous IF gain reduction. The client's slider needs SOMETHING to offer, so present
     // a linear 0-49 dB scale — which is exactly the range setGainTenthDb maps onto IF
@@ -56274,6 +56457,26 @@ std::string LocalSdrShim::radioCapsJsonCore() const {
      *     · hwAgc: the AD9361's own AGC, only when the radio accepted it — the slider's AUTO end;
      *     · antennas: the (channel, socket) list — EMPTY on a radio with one choice, so no selector;
      *     · no bias-T, no direct sampling, no tuner IF filter (UHD sets the analogue filter to the span). */
+    /* ★★ V12 RX888 MkII: the generic parts (driver, model, serial, AUTO, the range it covers, the rates) and its own
+     *  object `rx888` (vibe_rx888_caps.h capsJson): ADC rate + the two on offer + the 129.6 heat note, randomiser,
+     *  dither, HF bias-tee, ppm and the clock actually programmed, firmware version and source, ATT/VGA in force,
+     *  clips, peak, drops. The Setup page and the app draw the RX888's controls from this object alone. */
+    if (p->useRx888()) {
+        auto& r = *p->rx888;
+        vibe::rx888::CapsView c;
+        r.fillCaps(c);
+        std::string ser;   // ★ a USB serial string — kept to what a JSON string can carry as it is
+        for (char ch : r.serial()) if (std::isalnum((unsigned char)ch) || ch == '-' || ch == '_') ser += ch;
+        char head[256];
+        std::snprintf(head, sizeof head, ",\"radio\":{\"driver\":\"rx888\",\"model\":\"RX888 MkII\",\"serial\":\"%s\","
+                      "\"hwAgc\":true,\"agcOn\":%s,\"ranges\":[[0,%.0f]],\"rates\":[%u%s%u],\"rx888\":",
+                      ser.c_str(), r.hwAgc() ? "true" : "false", r.adcRate() / 2.0,
+                      r.sampleRates().empty() ? 0u : r.sampleRates()[0], r.sampleRates().size() > 1 ? "," : "",
+                      r.sampleRates().size() > 1 ? r.sampleRates()[1] : 0u);
+        std::string j = head;
+        if (r.sampleRates().size() <= 1) { const size_t k = j.rfind(",0]"); if (k != std::string::npos) j.erase(k, 2); }
+        return j + vibe::rx888::capsJson(c) + "}";
+    }
     if (p->useUsrp()) {
         // ★ One writer for the shape (vibe_usrp_caps.h capsJson), filled here from the live radio — and from a stub in
         //   vibeserver/test-usrp-caps.cpp, so the wire contract is tested without hardware.
@@ -56588,6 +56791,18 @@ void LocalSdrShim::setUsrpOptions(const std::string& clock, const std::string& t
     { VIBE_HW_LOCK(); p->usrp->setOptions(o); }
     broadcastHwInfo();
 }
+/* ★★ V12 THE RX888's OWNER SWITCHES — stored for the next start, applied to a running RX888 at once (the GPIO word for
+ *  the randomiser / dither, the Si5351 for ppm). The HF bias-tee keeps travelling as the generic bias-T. */
+void LocalSdrShim::setRx888Options(bool randomiser, bool dither, double ppm) {
+    vibe::Rx888Options o;
+    { std::lock_guard<std::mutex> lk(g_rx888OptMtx); o = g_rx888Opts; o.randomiser = randomiser; o.dither = dither;
+      o.ppm = std::max(-200.0, std::min(200.0, ppm)); g_rx888Opts = o; }
+    if (!p || !p->useRx888() || !p->rx888) return;
+    { VIBE_HW_LOCK(); p->rx888->setOptions(o); }
+    broadcastHwInfo();
+    LOGI("RX888 options: randomiser %s, dither %s, ppm %+.3f", randomiser ? "on" : "off", dither ? "on" : "off", o.ppm);
+}
+
 /* ★ V12: the owner uploaded or removed one of the radio's image files — open it again so UHD loads what is there now.
  *  The watchdog's deep reopen, on demand: devMtx then modeMtx, the documented order; the RX port put back. */
 bool LocalSdrShim::reopenUsrp(std::string& err) {

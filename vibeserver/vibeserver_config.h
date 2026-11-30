@@ -337,6 +337,14 @@ struct Config {
     std::string usrpClock, usrpTime;
     bool usrpDcOffset = true, usrpIqBalance = true;
     int  usrpRxBw = 0;
+    /* ★★ V12 RX888 MkII — the owner's switches (rx888_source.h Rx888Options). Read only by an RX888; drawn by the Setup
+     *  page only for driver "rx888". The HF bias-tee is the generic biasT. The ADC rate is `rate` (the complex rate:
+     *  32.4 MS/s = ADC 64.8, the default; 64.8 MS/s = ADC 129.6, advanced — vibe_rx888_caps.h adcRateFromConfig).
+     *   rx888Randomiser  the LTC2208's output randomiser, undone on the host — ON (Stuart, 2026-11-30)
+     *   rx888Dither      the ADC's dither — an owner / test toggle, OFF
+     *   rx888Ppm         the 27 MHz crystal's error in ppm, corrected in the Si5351 (−200 … +200) */
+    bool rx888Randomiser = true, rx888Dither = false;
+    double rx888Ppm = 0;
     /* ★ DAB drops the IF AGC target for OFDM peak headroom — see kDabAgcSetPoint in the shim.
      *  On by default because a breaking-up ensemble on a receiver whose figures look perfect is
      *  the worst kind of fault to leave on by omission; the target itself is adjustable for an
@@ -660,6 +668,9 @@ struct RadioConfig {
     std::string usrpClock, usrpTime;
     bool   usrpDcOffset = true, usrpIqBalance = true;
     int    usrpRxBw = 0;
+    // ★ V12 RX888 owner switches — see Config::rx888Randomiser. Carried with its neighbours at every copy site.
+    bool   rx888Randomiser = true, rx888Dither = false;
+    double rx888Ppm = 0;
     // ★ Icom — see the note on Config::icomPort. Carried with its neighbours at every copy site.
     std::string icomPort = "usb", icomAudio = "auto";
     int    icomBaud = 115200, icomCiv = 0, icomScopeSpeed = 0, icomOffDelayMin = 5;
