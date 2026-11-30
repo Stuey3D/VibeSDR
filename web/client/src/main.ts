@@ -2717,6 +2717,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
         }
       }, 4000);
     },
+    onRx888Stat: (m: any) => applyRx888Status(m),
     onRspStat: (sys, lna, ifgr, overload, settling, m: any = {}) => {
       /* ★★★ THE AGC READOUT FIRST (2026-10-30) — before the early return below, which would skip it during a re-kick.
        *  Fed every report, drawn at most twice a second and written only on a CHANGE (the same reason as the gain-stuck

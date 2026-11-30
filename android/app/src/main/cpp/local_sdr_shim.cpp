@@ -44443,6 +44443,21 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (useRx888() && rx888) {   // ★ V12 RX888 — its reaper stamps every completed transfer, paused or not
                     const double age = rx888->secondsSinceLastRx();
                     if (age < 1e8) last = std::max(last, nowSecs() - age);
+                    /* ★ V12 RX888 THE AGC STATUS LINE (Stuart 11-30, "a readout of the agc status like ubersdr did"):
+                     *  ~180 bytes at most once a second to the spectrum sockets — what the headroom loop is doing now.
+                     *  hwinfo carries the same figures but is sent only on a change, so the line would freeze. */
+                    static double rxStatAt = 0;
+                    const double tS = nowSecs();
+                    if (tS - rxStatAt >= 1.0) {
+                        rxStatAt = tS;
+                        vibe::rx888::CapsView c; rx888->fillCaps(c);
+                        char b[256];
+                        std::snprintf(b, sizeof b, "{\"type\":\"rx888stat\",\"agc\":%d,\"att\":%.1f,\"vga\":%.1f,"
+                                      "\"peakDbfs\":%.1f,\"clips\":%llu,\"usbDrops\":%llu,\"convDrops\":%llu}",
+                                      c.agc ? 1 : 0, c.attCode * 0.5, vibe::rx888::vgaDb(c.vgaCode), c.peakDbfs,
+                                      (unsigned long long)c.clips, (unsigned long long)c.usbDrops, (unsigned long long)c.convDrops);
+                        for (auto& pr : allSpecPeers()) sendText(pr.sock, b);
+                    }
                 }
                 /* ★★ A RADIO BEING RETUNED IS ALLOWED A LONGER PAUSE. 3 s of silence is the
                  *    unplugged-dongle figure; an RSP that had a tuner write inside the last 3 s

@@ -715,6 +715,8 @@ export interface SpectrumCallbacks {
    *     server: all of it is this one dropped argument (Stuart, 2026-09-12).
    * ★ New fields go in `msg` from here on. Do not extend the positional list again — that is the
    *   shape that let six fields go missing without a single error anywhere. */
+  /** ★ V12 RX888 {agc, att, vga, peakDbfs, clips, usbDrops, convDrops} once a second. */
+  onRx888Stat?: (m: any) => void;
   onRspStat?: (systemGainDb: number, lna: number, ifgr: number, overload: boolean,
                settling: boolean, msg?: any) => void;
   onStatus?: (s: 'connecting' | 'open' | 'closed' | 'error', detail?: string) => void;
@@ -2261,6 +2263,9 @@ export class SpectrumClient {
         break;
       case 'adc':
         this.cb.onAdcStat?.(Number(msg.peak), Number(msg.clip));
+        break;
+      case 'rx888stat':   // ★ V12 RX888: the AGC STATUS line, once a second (local_sdr_shim hotplug tick)
+        this.cb.onRx888Stat?.(msg);
         break;
       case 'rspstat':
         this.cb.onRspStat?.(Number(msg.sysGain) || 0, Number(msg.lna) || 0, Number(msg.ifgr) || 0,
