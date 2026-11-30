@@ -2776,9 +2776,19 @@ export class TrackView {
   /** ★★ beta96 the MESSAGES filter line ("Messages from RYR12K · ALL") — '' = none. */
   setFilter(words: string, onClear: () => void) {
     const f = this.root.querySelector('.filt') as HTMLElement;
+    /* ★★★ b101 (Stuart 11-30: the line "only appeared after I messed about testing Safari at different sizes") the drawer's
+     *  height is measured from its head + rows (cardsLayout → listHead); the line coming or going changes the head, so the
+     *  drawer is re-measured NOW, not at the next resize or row-count change */
+    const was = !f.hidden;
     f.hidden = !words;
-    if (!words) { f.innerHTML = ''; return; }
-    if (f.dataset.w === words) return;
+    if (was !== !!words) { this.layoutSig = ''; requestAnimationFrame(() => this.cardsLayout()); }
+    // ★ b101 a new filter is a new list (as another tab is): a list paused by a scroll carries on, from its top
+    if ((f.dataset.w || '') !== words && this.listFrozen) { this.listFrozen = false; this.pauseShow(0); this.rowsEl.scrollTop = 0; }
+    /* ★★★ b101 (Stuart 11-30: "cant see how to remove the filter") the remembered words go WITH the line: an empty line kept
+     *  its old words, so the same aircraft's filter shown again (AIRCRAFT tab and back to MESSAGES) skipped the redraw and
+     *  showed a blank 9 px strip — no words, no × ALL */
+    if (!words) { f.innerHTML = ''; f.dataset.w = ''; return; }
+    if (f.dataset.w === words && f.firstChild) return;
     f.dataset.w = words;
     f.innerHTML = `<span>${esc(words)}</span><button type="button" aria-label="Show every message">× ALL</button>`;
     (f.querySelector('button') as HTMLButtonElement).onclick = () => { f.dataset.w = ''; onClear(); };
