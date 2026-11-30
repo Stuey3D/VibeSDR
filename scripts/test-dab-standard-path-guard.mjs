@@ -64,7 +64,10 @@ ok(agcFiles.length > 0 && agcDiff === '', `the AGC / gain sources are unchanged 
  *  it stops a gain change, never makes one) and (b) one READ of g_gainTarget for the once-a-minute log line while VDL2 rides
  *  a satellite pass's 137 MHz capture (b96-keeprun). Neither is on DAB's path; none was removed (checked with this gainish
  *  pattern from 6a4bd8ea9 to d5b761c30). DAB's AGC / gain sources are still held to BASE byte for byte above. */
-const SHIM_BASE = process.env.SHIM_BASE || 'd5b761c30';
+/* ★ b100: moved to 7dd5153dd (b100-integrate, 11-30). The only gain-ish lines changed since d5b761c30 are the ISM / burst-mode
+ *  AGC DISPLAY fix (agcShownOn / burstAgcState: the config message's and hwinfo's "agc" flag now reads g_gainTarget and
+ *  g_vibeAgcRtlOn to SAY whether the mode's own rule runs) — reads only, no gain write, nothing in DAB. Reviewed 11-30. */
+const SHIM_BASE = process.env.SHIM_BASE || '7dd5153dd';
 const shim = git('diff', '-U0', SHIM_BASE, '--', C + 'local_sdr_shim.cpp').split('\n');
 const gainish = /setGain|setTunerGain|g_gain|dabSeedGain|vibeAgc|Agc\(|agc_|rtlAgc|gainSteps|setLna|setIfGain/;
 ok(!shim.some((l) => l.startsWith('-') && !l.startsWith('---') && gainish.test(l)), 'the shim removes no line that touches the gain or AGC');

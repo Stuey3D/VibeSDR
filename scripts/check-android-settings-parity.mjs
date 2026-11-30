@@ -256,7 +256,8 @@ const S0 = read('src/screens/ServerModeScreen.tsx');
 ok(/bgDecode: live\.current\.bgJson/.test(S0), 'Start sends the profiles read through the live ref (never a stale closure)');
 ok(/\[K\.bgDecode, live\.current\.bgJson\]/.test(S0), 'Start persists the profiles it sends');
 ok(/live\.current\.bgProblem/.test(S0), 'Start refuses profiles the engine would refuse');
-ok(/!isIcom && !!bgCaps && !bgWhole && \(/.test(S0), 'not drawn on an Icom, nor on an engine without it (never drawn empty) — nor while a whole-radio background mode is chosen (b96-bgsplit)');
+ok(/!isIcom && !!bgCaps && \(!bgWhole \|\| bgCaps\.satPasses\.length > 0\) && \(/.test(S0) && /satOnly=\{!!bgWhole\}/.test(S0),
+   'not drawn on an Icom, nor on an engine without it (never drawn empty); with a whole-radio background mode only its UNATTENDED SATELLITE PASSES (satOnly — b100, Stuart 11-29: they still run there), and not at all without satellites');
 ok(/NativeModules as any\)\.VibeLocalSDR\b/.test(S0) && !/NativeModules as any\)\.VibeLocalSdrModule/.test(S0), 'the screen calls the native module by its real name, VibeLocalSDR');
 
 // ── 5. the owner's DAB band scan ("Scan all DAB blocks", a button — not an input, so not in the id table) ──
