@@ -147,6 +147,19 @@ function volmet(khz: number, who: string): KnownSignal {
   return { hz: d + VOICE_AF, lo: d + 300, hi: d + 2700, label: `VOLMET · ${who}`, dec: '', dialHz: d, mode: 'usb',
            prio: PRIO_TABLE, src: 'table' };
 }
+/** ★ V12 (Stuart 11-30, on 4724 kHz: "can signals of interest like us airforce messages be labelled too"): a USB voice
+ *  net — the same shape as VOLMET (dial, the voice above it), its own words. */
+function voiceNet(khz: number, label: string): KnownSignal {
+  const d = kHz(khz);
+  return { hz: d + VOICE_AF, lo: d + 300, hi: d + 2700, label, dec: '', dialHz: d, mode: 'usb', prio: PRIO_TABLE, src: 'table' };
+}
+/** ★ US Air Force HFGCS (High Frequency Global Communications System) — the published primary USB frequencies, kHz:
+ *  Emergency Action Messages, Skyking, phone patches. Widely published (e.g. the UDXF / HFGCS monitoring lists). */
+const USAF_HFGCS = [4724, 6739, 8992, 11175, 13200, 15016];
+/** ★ North Atlantic (NAT) HF aviation voice, Shanwick + Gander, families A–F (ICAO NAT Doc 003), kHz, USB.
+ *  One label per frequency — a frequency shared by families appears once. */
+const NAT_VOICE = [2872, 2899, 2962, 2971, 3016, 3476, 4675, 5598, 5616, 5649, 6622, 6628, 8825, 8831, 8864, 8879, 8891, 8906,
+                   11279, 11309, 11336, 13291, 13306, 13354, 17946];
 function time(hz: number, who: string, mode: KnownSignal['mode'] = 'am', dec: KnownDecoder = 'time', stations: readonly string[] = []): KnownSignal {
   const s: KnownSignal = { hz, label: dec ? `TIME · ${who}` : `${who} · time`, dec, dialHz: hz, mode, prio: PRIO_TABLE, src: 'table' };
   if (dec && stations.length) s.preset = { time: stations };
@@ -233,6 +246,8 @@ function buildTable(): KnownSignal[] {
   for (const d of DIGI_DIALS.JS8) t.push(digi('JS8', d));
   for (const r of q65Runs(DIGI_DIALS.Q65)) t.push(digi('Q65', r.dial, r.hi - r.dial, r.lo - r.dial));
   for (const k of SHANNON_VOLMET) t.push(volmet(k, 'Shannon'));
+  for (const k of USAF_HFGCS) t.push(voiceNet(k, 'HFGCS · US Air Force'));
+  for (const k of NAT_VOICE) t.push(voiceNet(k, 'NAT · Shanwick/Gander'));
   // ★ the stations each one is decoded as — DecoderClient timeStationFor's own map (RBU's 66.666 kHz reads as 'rwm')
   // ★ CW = 'cwu' on the wire (sdrTypes.ts SDRMode has no plain 'cw'): the carrier keyed in amplitude becomes a beat note
   t.push(time(40_000, 'JJY', 'cwu', 'time', ['jjy']),
