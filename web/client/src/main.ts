@@ -2602,6 +2602,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       applyHrfGainCap();   // ★ hwinfo carries the cap, and it CHANGES as the listener tunes bands
       applyGainLocked();   // ★ ...and so does the LOCK, which is per band for the same reason
       hwLockedCentre = lockedCentre ?? 0;
+      spec?.setLockedCentre(hwLockedCentre);   // ★★ V12 11-30 fully zoomed out = the whole locked window (spectrum.ts fitLocked)
       syncIfMenu();   // ★ a locked range with more than one listener removes the control
       // ★ Search is narrowed to what this receiver can actually reach — see setTunableWindow().
       //   Set from here because this is where the lock becomes known, and re-set on every hwinfo

@@ -1692,6 +1692,9 @@ export class SpectrumClient {
         if (!this._viewInFlight()) {
           this.view.centerHz     = cfg.centerFreq;
           this.view.binBandwidth = cfg.binBandwidth;
+          // ★★ V12 11-30 the server's widest view on a locked range, centred on the dial → the whole window (fitLocked)
+          const fit = this.fitLocked(cfg.centerFreq, cfg.binBandwidth);
+          if (fit !== cfg.centerFreq && cfg.binBandwidth > 0) this.zoom(fit, cfg.binBandwidth);
         }
         // ★★★ FOLLOW THE DIAL. On a shared receiver somebody ELSE moves the VFO, and this client
         //     adopted the server's frequency only on the FIRST config — so the audio moved and the
@@ -2523,6 +2526,19 @@ export class SpectrumClient {
 
   viewCenterHz(): number { return this.view.centerHz || this.cfg.centerFreq; }
 
+  /* ★★ V12 2026-11-30 FULLY ZOOMED OUT IS THE WHOLE LOCKED WINDOW (Stuart, the RX888's 0–32.4 MHz: "when fully zoomed out we
+   *  shift over to the left to see the entire 0-30MHz" — "one click in then the centred behaviour then takes over"). On an
+   *  owner's locked range the widest view was centred on the DIAL (648 kHz), so half the screen was "negative frequencies".
+   *  A view whose span covers the whole window is centred on the window's middle; any narrower view is left exactly as asked. */
+  private lockedCentreHz = 0;
+  setLockedCentre(hz: number) { this.lockedCentreHz = hz > 0 ? hz : 0; }
+  fitLocked(centreHz: number, binBandwidth: number): number {
+    const fs = this.captureBandwidth();
+    if (!(this.lockedCentreHz > 0) || !(fs > 0)) return centreHz;
+    const span = binBandwidth * (this.cfg.binCount || 4096);
+    return span >= fs * 0.98 ? Math.round(this.lockedCentreHz) : centreHz;
+  }
+
   // ── Capture geometry (mirrors of the shim's own maths) ──────────────────────
   // No protocol field carries these — the client reproduces the server's
   // arithmetic. Ported from UberSDRClient (captureBandwidth/localMargin/
@@ -2573,7 +2589,7 @@ export class SpectrumClient {
     }
     const spanCap = this.cfg.maxBandwidth > 0 ? this.cfg.maxBandwidth : 30e6;
     const bb = Math.max(MIN_SPAN_HZ / n, Math.min(binBandwidth, spanCap / n));
-    this.view.centerHz = Math.round(frequency);
+    this.view.centerHz = Math.round(this.fitLocked(frequency, bb));
     this.view.binBandwidth = bb;
     this._sendView(this.view.centerHz, bb);
   }
