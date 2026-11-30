@@ -2316,6 +2316,7 @@ private:
             std::shared_ptr<DecoderHost> host;
             bool inWindow = false, running = false;
             double gapCarry = 0;                 // ★ b98: the fraction of a sample bridgePicture still owes
+            std::vector<cf32> acc;               // ★ rx888-everything: the slice batched to kBatchSec before the demodulator
         };
         bool fax = false;
         std::vector<std::unique_ptr<FaxSub>> subs;
@@ -2330,6 +2331,7 @@ private:
         uint64_t hfdlMsgs() { auto f = hfeed(); return hfdlMsgsDone + (f ? f->messages() : 0); }
         int faxSlot = -1, faxRunning = -1;
         double sliceRf = 0;                          // ★ the RF frequency at the centre of this VFO's slice
+        std::vector<cf32> acc;                       // ★ rx888-everything: its slice batched to kBatchSec (see feedBatched)
         bool decoding = false;
         bool inWindow = true;    // ★ inside what the radio captures now (a listener's dial may have moved it away)
         uint64_t lastDrop = 0;
@@ -2650,6 +2652,7 @@ private:
         else if (!c.host) return;
         else { c.host->stop(); c.host->stopSpots(); }
         c.decoding = false;
+        c.acc.clear(); for (auto& sb : c.subs) sb->acc.clear();   // ★ rx888-everything: its batched slice goes with it
         c.pauseWhy = why;
         if (sayIt) say("background decoding: VFO " + name(c) + " paused \xe2\x80\x94 " + why);
     }
@@ -2823,6 +2826,7 @@ private:
             }
             if (now - lastYieldCheck > std::chrono::milliseconds(500)) { lastYieldCheck = now; slotTick(); }
             if (buf.empty()) continue;
+            if (gap || upGap || gapN > 0) { std::lock_guard<std::mutex> cl(chanMtx_); flushBatches(); }   // ★ rx888-everything: in order before a hole
             if (gap || upGap) for (auto& c : chans_) { if (c->rx) c->rx->noteInputGap(); for (auto& sb : c->subs) sb->rx->noteInputGap(); }
             std::lock_guard<std::mutex> cl(chanMtx_);
             /* ★★ b97-cpu-budget: NOTHING decoding (every VFO paused — by listeners, the easing or the box's budget, or out of
@@ -2869,6 +2873,28 @@ private:
         }
     }
 
+    /** ★★★ rx888-everything — BATCH A CHANNEL'S SLICE before it wakes anybody. A shared bank at 32.4 MS/s makes 1318
+     *  blocks a second; handing each VFO's few dozen samples on per block woke every demodulator thread (and through it
+     *  its decoder's) 1318 times a second — on the Mac, 67 WEFAX channels spent 2.2 of their 2.8 cores in the kernel
+     *  waking threads. Background decoders do not care about 25 ms, so each channel's slice is gathered to kBatchSec
+     *  (≥ one block) and handed on in one piece. A hole is flushed first (flushBatches) so bridging stays in order. */
+    static constexpr double kBatchSec = 0.025;
+    template <class Sink> static void feedBatched(std::vector<cf32>& acc, const cf32* x, int n, double rate, Sink&& sink) {
+        if (n <= 0) return;
+        if (acc.empty() && (double)n >= rate * kBatchSec) { sink(x, n); return; }
+        acc.insert(acc.end(), x, x + n);
+        if ((double)acc.size() >= rate * kBatchSec) { sink(acc.data(), (int)acc.size()); acc.clear(); }
+    }
+    void flushBatches() {
+        for (auto& c : chans_) {
+            if (!c->acc.empty()) {
+                if (c->decoding && c->rx) c->rx->feed(c->acc.data(), (int)c->acc.size());
+                else if (c->decoding && c->hfdlIq) if (auto f = c->hfeed()) f->feed(c->acc.data(), (int)c->acc.size());
+                c->acc.clear();
+            }
+            for (auto& sb : c->subs) if (!sb->acc.empty()) { if (sb->running) sb->rx->feed(sb->acc.data(), (int)sb->acc.size()); sb->acc.clear(); }
+        }
+    }
     /** ★ One transformed block (the runner's own channeliser's, or the radio's shared bank's): every decoding VFO's cut. */
     void processBlock(const cf32* bins, long long bi, double utc, uint64_t& perVfo) {
         for (auto& c : chans_) {
@@ -2880,13 +2906,14 @@ private:
                 for (auto& sb : c->subs) {
                     if (!sb->running) continue;
                     const int got = chan_->extract(bins, sb->centreBin, sb->bins, sb->slice.data(), sb->ectx, bi);
-                    if (got > 0) sb->rx->feed(sb->slice.data(), got);
+                    auto* rx = sb->rx.get();
+                    feedBatched(sb->acc, sb->slice.data(), got, sb->rate, [rx](const cf32* x, int n) { rx->feed(x, n); });
                 }
             }
             else if (c->hfdlIq) {
                 // ★★★ rx888-everything: the HFDL stations VFO's one slice, to its group decoder's own queue
                 const int got = chan_->extract(bins, c->centreBin, c->bins, c->slice.data(), c->ectx, bi);
-                if (got > 0) if (auto f = c->hfeed()) f->feed(c->slice.data(), got);
+                if (got > 0) if (auto f = c->hfeed()) feedBatched(c->acc, c->slice.data(), got, c->rate, [&f](const cf32* x, int n) { f->feed(x, n); });
             }
             else if (c->ndb) {
                 // ★ V12: the NDB skimmer's slice — the same cut and taper as the listener's NDB tap, to its own queue
@@ -2895,7 +2922,7 @@ private:
             } else {
             const int got = chan_->extract(bins, c->centreBin, c->bins, c->slice.data(), c->ectx, bi);
             if (got > 0) {
-                if (c->rx) c->rx->feed(c->slice.data(), got);
+                if (c->rx) { auto* rx = c->rx.get(); feedBatched(c->acc, c->slice.data(), got, c->rate, [rx](const cf32* x, int n) { rx->feed(x, n); }); }
                 else if (c->host) c->host->feedIq(c->slice.data(), got, c->rate, c->sliceRf);
             }
             }

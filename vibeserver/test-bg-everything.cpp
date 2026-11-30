@@ -170,8 +170,9 @@ static void hfdlDecodes() {
     ok(slots.inUse() == 0, "stopped — the slot is back");
 }
 
-static double cpuSec() {
+static double cpuSec(double* sys = nullptr) {
     rusage u{}; getrusage(RUSAGE_SELF, &u);
+    if (sys) *sys = u.ru_stime.tv_sec + u.ru_stime.tv_usec / 1e6;
     return u.ru_utime.tv_sec + u.ru_utime.tv_usec / 1e6 + u.ru_stime.tv_sec + u.ru_stime.tv_usec / 1e6;
 }
 
@@ -237,12 +238,12 @@ static void bench(double seconds) {
     const double blockSec = hop / kRate;
     const auto t0 = std::chrono::steady_clock::now();
     const double warm = 10.0;
-    double c0 = -1; std::chrono::steady_clock::time_point m0;
+    double c0 = -1, s0 = 0; std::chrono::steady_clock::time_point m0;
     long long bi = 0;
     double lastStat = 0;
     for (;;) {
         const double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        if (c0 < 0 && el >= warm) { c0 = cpuSec(); m0 = std::chrono::steady_clock::now(); }
+        if (c0 < 0 && el >= warm) { c0 = cpuSec(&s0); m0 = std::chrono::steady_clock::now(); }
         if (el >= warm + seconds) break;
         if (el - lastStat >= 2.0) { lastStat = el; (void)r.statusJson(); }   // ★ the runner keeps a ~10 s CPU window from these
         // ★ real time: feed the blocks due by now (the radio's pace), then sleep a little
@@ -254,10 +255,12 @@ static void bench(double seconds) {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - m0).count();
-    const double used = cpuSec() - c0;
+    double s1 = 0;
+    const double used = cpuSec(&s1) - c0;
     const std::string sj = r.statusJson();
     std::printf("  process CPU over %.1f s: %.1f %% of one core (%.2f cores) — includes this bench's block hand-over (the shim's copy into the runner's queue)\n",
                 wall, 100.0 * used / wall, used / wall);
+    std::printf("  of which the kernel (system time: thread wake-ups, locks): %.1f %% of one core\n", 100.0 * (s1 - s0) / wall);
     std::printf("  dropped samples: %llu\n", (unsigned long long)r.droppedSamples());
     // ★ the runner's own figures per category (its accounting: each VFO's cut + demodulator + decoder)
     {
