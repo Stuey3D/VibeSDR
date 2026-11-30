@@ -22,6 +22,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
+import { pageIds, newTab, attachTab, VIEWER_UP } from './lib/view-tab.mjs';   // ★★★ 11-30 the viewer's own tab
 const BIN = process.env.VIBESERVER_BIN;
 const ROOT = path.resolve(new URL('..', import.meta.url).pathname);
 const DIST = process.env.WEB_DIST || path.join(ROOT, 'web/dist');
@@ -111,7 +112,7 @@ await new Promise((r) => proxy.listen(port, '127.0.0.1', r));
 
 const cdp = await freePort();
 procs.push(spawn(BROWSER, ['--headless=new', '--mute-audio', '--disable-audio-output', '--no-first-run', '--disable-extensions', '--autoplay-policy=no-user-gesture-required',
-  `--remote-debugging-port=${cdp}`, `--user-data-dir=${path.join(T, 'browser')}`, '--window-size=420,900', 'about:blank'], { stdio: 'ignore' }));
+  `--remote-debugging-port=${cdp}`, `--user-data-dir=${path.join(T, 'browser')}`, '--window-size=420,900', '--disable-popup-blocking', 'about:blank'], { stdio: 'ignore' }));
 
 let target;
 for (let i = 0; i < 40 && !target; i++) { try { target = (await (await fetch(`http://127.0.0.1:${cdp}/json`)).json()).find((t) => t.type === 'page'); } catch { await sleep(250); } }
@@ -222,19 +223,24 @@ try {
     const av = await js(`!document.getElementById("avMapBtn")?.hidden`);
     if (av) {
       const n2 = await js(`window.__sent.length`);
+      // ★★★ 11-30 the viewer opens in ITS OWN TAB (viewTab.ts — never over the radio): nothing over this page, nothing sent
+      const before = await pageIds(cdp);
       await press(`document.getElementById("avMapBtn")`);
-      await sleep(1500);
-      ok(await until(`!!document.querySelector(".trkView:not([hidden])")`, 4000), '5. the AIR & SEA viewer opens while locked');
-      const tuneKeys = await js(`[...document.querySelectorAll(".trkView:not([hidden]) .tune button, .trkView:not([hidden]) .tunePop button")].filter(b => b.offsetParent).length`);
-      ok(tuneKeys === 0, `   …with no TUNE keys (${tuneKeys}) — a viewer: nothing in it moves the radio`);
+      const vt = await newTab(cdp, before, 8000);
+      ok(!!vt && /\?view=airsea$/.test(vt.url), `5. the AIR & SEA viewer opens while locked — in its own tab (${vt?.url})`);
+      await sleep(800);
+      ok(!(await js(`!!document.querySelector(".trkView:not([hidden])")`)), '   …nothing over the radio');
       ok((await moved(n2)).length === 0, '   …and sends nothing that tunes');
-      await shot('ask-views-airsea.png');
-      for (let i = 0; i < 3 && await js(`!!document.querySelector(".trkView:not([hidden])")`); i++) {
-        await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-        await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-        await sleep(500);
+      if (vt) {
+        const V = await attachTab(cdp, vt);
+        ok(await V.until(VIEWER_UP, 15000), '   the tab shows the viewer, no radio started there');
+        const tuneKeys = await V.js(`[...document.querySelectorAll(".trkView:not([hidden]) .tune button, .trkView:not([hidden]) .tunePop button")].filter(b => b.offsetParent).length`);
+        ok(tuneKeys === 0, `   …with no TUNE keys (${tuneKeys}) — a viewer: nothing in it moves the radio`);
+        ok(await V.js(`window.opener === null`) === true, '   …opened with noopener');
+        await V.close();
+        await call('Page.bringToFront');   // ★ the radio page in front again (the new tab took the focus)
+        await sleep(400);
       }
-      ok(!(await js(`!!document.querySelector(".trkView:not([hidden])")`)), '   …and closes');
     } else console.log('  (5. no AIR & SEA key on this radio — the viewer is not drawn here)');
     for (let i = 0; i < 3 && await js(`!!document.querySelector("#decodersPanel.open, #galleryPanel.open, #mModeMenu")`); i++) {
       await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });

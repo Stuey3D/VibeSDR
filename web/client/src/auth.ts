@@ -121,3 +121,5 @@ export function readAuthUrl(url: string): string {
 }
 /** ★★★ beta96 the landing's viewers (GALLERY, AIR & SEA MAP): does this page already hold a PIN proof for its plain reads? */
 export function readAuthHeld(): boolean { return !!readSuffix; }
+/** ★★★ 11-30 the proof itself, for a viewer tab this page opens (viewTab.ts — only its PIN pair travels, in the fragment). */
+export function readAuthQuery(): string { return readSuffix; }

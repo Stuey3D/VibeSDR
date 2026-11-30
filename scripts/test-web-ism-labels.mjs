@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { pageIds, newTab, attachTab, VIEWER_UP } from './lib/view-tab.mjs';   // ★★★ 11-30 the viewer's own tab
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = process.env.VIBESERVER_BIN || '';
@@ -45,7 +46,7 @@ const env = { ...process.env, VIBESERVER_CONFIG: path.join(dir, 'config.json'), 
 procs.push(spawn('nice', ['-n', '10', BIN, '--tcp', `127.0.0.1:${rtlPort}`, '--port', String(port), '--rate', '2400000', '--freq', '96100000', '--mode', 'wfm', '--users', '1'],
                  { env, stdio: ['ignore', fs.openSync(path.join(dir, 'server.log'), 'w'), 'ignore'] }));
 procs.push(spawn(EDGE, ['--headless=new', '--mute-audio', '--disable-audio-output', `--remote-debugging-port=${dbg}`, '--no-first-run', '--no-default-browser-check',
-  `--user-data-dir=${path.join(dir, 'edge')}`, '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' }));
+  '--disable-popup-blocking', `--user-data-dir=${path.join(dir, 'edge')}`, '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' }));
 
 // ★ the Pi 500's 868 plan as the server lists it (lora.chs), and one MeshCore frame on 868.163 three seconds ago
 const CHS = [
@@ -215,11 +216,19 @@ try {
     const up = `[...document.querySelectorAll('.trkView')].filter(v => !v.hidden).map(v => v.querySelector('.ttl')?.textContent || '?')`;
     await ev(`document.getElementById('ismMap')?.click(); 1`);
     ok(await until(`(${up}).length === 1 && /mesh nodes/.test((${up})[0])`, 10000), `the mesh map open (${await ev(`JSON.stringify(${up})`)})`);
-    await ev(`document.getElementById('avMapBtn')?.click(); 1`);
-    ok(await until(`(${up}).length === 1 && /AVIATION & MARITIME/.test((${up})[0])`, 12000), `AIR & SEA opened over it → the mesh map put away, one map up (${await ev(`JSON.stringify(${up})`)})`);
-    ok(await ev(`!!document.getElementById('ismBox') && !document.getElementById('ismBox').hidden`), '…and the radio is still in ISM (a map put away never ends the mode)');
-    await ev(`document.getElementById('ismMap')?.click(); 1`);
-    ok(await until(`(${up}).length === 1 && /mesh nodes/.test((${up})[0])`, 10000), `the mesh map again → AIR & SEA put away (${await ev(`JSON.stringify(${up})`)})`);
+    // ★★★ 11-30 VIEWS' AIR & SEA (the viewer) opens in ITS OWN TAB now (viewTab.ts): the mesh map here stays the one map up
+    const before = await pageIds(dbg);
+    await send('Runtime.evaluate', { expression: `document.getElementById('avMapBtn')?.click(); 1`, userGesture: true });
+    const vt = await newTab(dbg, before, 8000);
+    ok(!!vt && /\?view=airsea$/.test(vt.url), `VIEWS' AIR & SEA opens the viewer in its own tab (${vt?.url})`);
+    await sleep(1000);
+    ok(await ev(`(${up}).length === 1 && /mesh nodes/.test((${up})[0])`), `…the mesh map stays the one map up here (${await ev(`JSON.stringify(${up})`)})`);
+    ok(await ev(`!!document.getElementById('ismBox') && !document.getElementById('ismBox').hidden`), '…and the radio is still in ISM');
+    if (vt) {
+      const V = await attachTab(dbg, vt);
+      ok(await V.until(`${VIEWER_UP} && /AVIATION & MARITIME/.test(document.querySelector('.trkView:not([hidden]) .ttl')?.textContent || '')`, 15000), 'the tab shows the AIR & SEA viewer');
+      await V.close();
+    }
     await ev(`(() => { for (const v of document.querySelectorAll('.trkView:not([hidden])')) v.querySelector('.exit')?.click(); return 1; })()`);
     await sleep(800);
   }

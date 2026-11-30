@@ -139,7 +139,8 @@ import { balanceGains, clampBalance } from '../../../src/services/dualMix';   //
 import { FrameClock, renderEvery } from './wfPacing';
 import { tickStep, fmtTick } from './freqScale';
 import { resolveAuth, resolveAdminOverride, withAuth, fetchAuthChallenge, vibeAuthToken, readAuthUrl, setReadAuth, readAuthHeld,
-         type AuthState } from './auth';
+         readAuthQuery, type AuthState } from './auth';
+import { viewTabOf, viewTabUrl, viewTabAuthOf, pinPairOf, AMAP_CHANNEL } from './viewTab';   // ★★★ 11-30 the viewer maps' own tabs
 import { COLORMAP_NAMES } from '../../../src/assets/colormapUtils';
 import { stepsForFreq } from '../../../src/services/sdrTypes';
 import { lockedWindow as sharedLockedWindow, reachesFmBand } from '../../../src/utils/tuneWindow';
@@ -246,6 +247,11 @@ import { saveAdminTicket, getAdminTicket, clearAdminTicket, inAdminMode, adminTi
  *  showSplashRadios() still sets it from /vibeserver/radios — that is the authority, and
  *  the only source an older, unstamped server has. */
 let isFrontDoor = document.documentElement.hasAttribute('data-frontdoor');
+
+/** ★★★ 11-30 THIS PAGE IS A VIEWER MAP's OWN TAB (viewTab.ts): ?view=airsea = the landing, which opens the AIR & SEA viewer
+ *  at once; ?view=amateur = the Amateur map's page, written into this tab before anything else starts — no landing, no
+ *  radio session, no audio or spectrum socket (bootAmateurTab). '' = an ordinary page. Read once, at load. */
+const VIEW_TAB = viewTabOf(location.search);
 
 /** ★★★ ADMIN ON SCREEN MEANS "YOU PROVED IT ON THIS PAGE", NOT "A TICKET EXISTS SOMEWHERE".
  *  sessionStorage survives a reload, so a ticket from an earlier sign-in made the banner and the
@@ -7640,7 +7646,19 @@ async function openAirSeaViewer(): Promise<void> {
     asOpen({ by: 'map', tab, sort: asOffer?.label && asOffer.label !== 'ADS-B' ? 'latest' : undefined, viewer: true });
     return;
   }
-  // ★★★ on a page with a radio (VIEWS' AIR & SEA): the same map as a viewer — what this server holds, nothing tuned
+  /* ★★★ 11-30 on a page with a radio (VIEWS' AIR & SEA): the viewer opens in ITS OWN TAB (Stuart: "the air and sea viewer
+   *  should be opening in a separate tab not over the radio"). On a plain-http LAN page the audio is decoded and played on
+   *  this page's main thread; a map opened and panned here — or in a popup that shares this page's process — makes it
+   *  hiccup. noopener gives the tab its own process and no handle back here: it is this page's own URL with ?view=airsea,
+   *  whose landing opens the standalone viewer (landingOpenFromLink), reading the server itself. AIR & SEA LIVE — the
+   *  map that tunes this radio — stays here, over the waterfall, as before (it is not this function). */
+  if (/^https?:$/.test(location.protocol)) {
+    window.open(viewTabUrl(location, 'airsea', {}, readAuthQuery()), '_blank', 'noopener');
+    closePanels();   // ★ the menu it was pressed in goes, as it did when the viewer opened here
+    showPill('The AIR & SEA map opens in its own tab \u2014 the radio keeps playing here.', 6000);
+    return;
+  }
+  // ★ no web origin to open a tab on (never a served page): the viewer over the radio, as before
   asOpen({ box: '', tab: adsbCap?.ok || avCap?.ok || viewsHave.aircraft ? 'aircraft' : 'ships', viewer: true });
 }
 /** ★★ b96-rangefeed (Stuart 11-27, the Lenovo: "i cant activate the range rings either" — RINGS, FIT and ⌖ greyed, no
@@ -7793,6 +7811,17 @@ let landingOpenDone = false;
 function landingOpenFromLink(pinLocked: boolean): void {
   if (landingOpenDone) return;
   landingOpenDone = true;
+  /* ★★★ 11-30 A RADIO PAGE's VIEWS' AIR & SEA lands here, in its own tab (?view=airsea — viewTab.ts): the viewer opens at
+   *  once. NOT behind the landing's button: the owner's "show maps on the landing" is about the landing, and this listener
+   *  was already on a radio that offered the viewer. A whole-server PIN still asks first (the tab was handed the radio
+   *  page's proof when it had one — the fragment, adopted at boot). The marker is cleaned, so CLOSE MAP and a reload land. */
+  if (VIEW_TAB === 'airsea') {
+    const qs = new URLSearchParams(location.search);
+    qs.delete('view');
+    history.replaceState(null, '', `${location.pathname}${qs.toString() ? '?' + qs.toString() : ''}${location.hash}`);
+    if (pinLocked) askViewerPin(() => openAirSeaViewer()); else void openAirSeaViewer();
+    return;
+  }
   const want = landingOpenOf(location.search);
   if (!want) return;
   const qs = new URLSearchParams(location.search);
@@ -12834,7 +12863,7 @@ function aprsMapPoints() {
 /** ★ An APRS update: the open map follows (at most twice a second — a packet burst must not rebuild it per packet). */
 let aprsPushT: ReturnType<typeof setTimeout> | null = null;
 function aprsMapRender() {
-  if (!spotsMapWin || aprsPushT) return;
+  if (!amapAlive() || aprsPushT) return;
   aprsPushT = setTimeout(() => { aprsPushT = null; pushSpotsToMap(); }, 500);
 }
 
@@ -20483,8 +20512,8 @@ function spotsMapPoints() {
    *  produces arbitrary bytes. They then travel into a popup document TWICE over: first as
    *  `JSON.stringify(pts)` inside a <script> block (where a callsign containing the closing script
    *  tag ends the script and starts injecting markup — JSON.stringify does not escape `/`), and
-   *  then into that page's own innerHTML, unescaped, in eight places. The popup is opened with
-   *  window.open('', '_blank'), so it is SAME ORIGIN as the receiver, where the admin ticket lives.
+   *  then into that page's own innerHTML, unescaped, in eight places. The map's page (since 11-30 its own tab on this page's
+   *  address, fed over a BroadcastChannel — viewTab.ts) is SAME ORIGIN as the receiver, where the admin ticket lives.
    *  ★★ Sanitising at the source rather than at the eight sinks is the point: the alternative is
    *     escaping correctly in a generated document, for ever, at every place a spot is rendered,
    *     including the live push that refreshes them after the window is already open.
@@ -20517,9 +20546,61 @@ function spotsMapPoints() {
   return pts;
 }
 
-/** The open map window, so new spots can be pushed to it. ★ Held rather than re-opened: a map
- *  that reopens itself would steal focus every time a spot arrived. */
-let spotsMapWin: Window | null = null;
+/* ★★★ 11-30 THE AMATEUR MAP IS ITS OWN TAB (viewTab.ts — Stuart: "same with the amateur too"). It used to be a
+ *  window.open('') popup this page wrote and fed through its window handle; in Safari that popup shares this page's process
+ *  and main thread, where a plain-http LAN page also decodes and plays the audio, so the map's drawing made it hiccup. Now
+ *  it is this page's own URL with ?view=amateur opened with noopener (its own process, no handle either way), and its live
+ *  layers — this page's spots, APRS stations, mesh nodes, beacons, the overlay — come over a same-origin BroadcastChannel:
+ *   · the map tab says HELLO when it opens (and to a WHO), BEATs every 10 s, BYE when it goes;
+ *   · this page answers a hello with the whole picture and then posts the same 'vibesdr-spots' it always posted, only
+ *     while some map tab is alive (amapAlive — silent and free otherwise, as before) and only while on a radio (a landing
+ *     tab holds nothing, and an empty push would wipe the radio tab's live spots);
+ *   · the map tab sends back its window choice ('vibesdr-digimap-window') and EXPLAIN ('vibesdr-cwplain').
+ *  ★ Not in a viewer tab itself (VIEW_TAB): that page is the map, not a radio. */
+const amapBc: BroadcastChannel | null = !VIEW_TAB && typeof BroadcastChannel === 'function'
+  ? (() => { try { return new BroadcastChannel(AMAP_CHANNEL); } catch { return null; } })() : null;
+/** The live map tabs: id → when last heard (ms). A throttled hidden tab beats about once a minute, so 3 minutes. */
+const amapTabs = new Map<string, number>();
+let amapPongAt = 0;
+function amapAlive(): boolean {
+  const now = Date.now();
+  for (const [k, t] of amapTabs) if (now - t > 180_000) amapTabs.delete(k);
+  return amapTabs.size > 0;
+}
+function amapPayload(extra: Record<string, unknown> = {}) {
+  return { type: 'vibesdr-spots', spots: spotsMapPoints(), aprs: aprsMapPoints(), overlay: digiOverlay, ...amExtras(), ...extra };
+}
+function amapPost(m: unknown) { try { amapBc?.postMessage(m); } catch { /* a value the channel cannot clone: never fatal */ } }
+if (amapBc) {
+  amapBc.onmessage = (ev: MessageEvent) => {
+    const d = ev.data;
+    if (!d || typeof d !== 'object') return;
+    const id = typeof d.id === 'string' && /^[0-9a-z]{4,24}$/.test(d.id) ? d.id : '';
+    switch (d.type) {
+      case 'vibesdr-amap-hello':
+        if (!id) return;
+        amapTabs.set(id, Date.now());
+        if (spec) { amapPost(amapPayload()); amMeshStart(); }   // ★ the whole picture, and the remembered mesh nodes follow
+        return;
+      case 'vibesdr-amap-beat':
+        if (!id) return;
+        amapTabs.set(id, Date.now());
+        if (typeof d.pong === 'number') amapPongAt = Date.now();
+        return;
+      case 'vibesdr-amap-bye':
+        if (id) amapTabs.delete(id);
+        return;
+      case 'vibesdr-digimap-window':   // ★ the map's time window: remembered for the next opening; the remembered nodes follow
+        savePref('digiMapWindow', digiWindowOf(d.window));
+        amMeshRefresh();
+        return;
+      case 'vibesdr-cwplain':          // ★ one setting: this page's decoder box follows the map's EXPLAIN at once
+        window.dispatchEvent(new CustomEvent('vibe:cwplain', { detail: d.on === true }));
+        return;
+    }
+  };
+  amapPost({ type: 'vibesdr-amap-who' });   // ★ a map tab already open (this page reloaded): it says hello again
+}
 
 /** ★★★ PUSH NEW SPOTS TO AN OPEN MAP. The map baked its points into the page at open time, so it
  *  showed whatever had been decoded when you opened it and never changed — "it needs to live
@@ -20527,15 +20608,9 @@ let spotsMapWin: Window | null = null;
  *  snapshot of them is a screenshot, not a map.
  *  ★ Silent and cheap when no map is open, because this runs on every spot. */
 function pushSpotsToMap() {
-  if (!spotsMapWin) return;
-  if (spotsMapWin.closed) { spotsMapWin = null; return; }
-  try {
-    // ★★ NEVER '*': the window could have navigated somewhere else since it opened, and the spots
-    //    would follow it there. '/' (and an http(s) origin, which is the same thing spelled out) means
-    //    "only if it is still on this page's origin" — the popup is about:blank and inherits ours.
-    spotsMapWin.postMessage({ type: 'vibesdr-spots', spots: spotsMapPoints(), aprs: aprsMapPoints(), overlay: digiOverlay, ...amExtras() },
-                            /^https?:$/.test(location.protocol) ? location.origin : '/');
-  } catch { spotsMapWin = null; }      // window went away mid-push
+  // ★★ 11-30 over the channel (same origin only, by the browser's rule — the old window handle's origin check is built in)
+  if (!amapBc || !spec || !amapAlive()) return;
+  amapPost(amapPayload());
 }
 /* ★★★ beta96 STAGE 7 THE AMATEUR MAP (src/utils/amateurMap.ts): MESH (this page's ISM report + the server's remembered
  *  nodes, ismStoredLoad), BEACONS (the NCDXF tracker's report) and the LIVE layer — what this receiver's decoder feeds now,
@@ -20558,7 +20633,7 @@ const amMeshLoad = amMeshLoader<IsmGalNode>({
 let amMeshStored: IsmGalNode[] | null = null;
 let amMeshTimer: ReturnType<typeof setInterval> | null = null;
 function amMeshRefresh() {
-  if (!spotsMapWin || spotsMapWin.closed) { if (amMeshTimer) clearInterval(amMeshTimer); amMeshTimer = null; return; }
+  if (!amapAlive()) { if (amMeshTimer) clearInterval(amMeshTimer); amMeshTimer = null; return; }
   if (document.visibilityState !== 'visible') return;
   void amMeshLoad(digiMapWindowPref(), Math.floor(Date.now() / 1000)).then((n) => { if (n) { amMeshStored = n; amMapRender(); } });
 }
@@ -20576,7 +20651,7 @@ function amExtras(): { mesh: AmMeshPoint[]; beacons: AmBeaconPoint[]; live: AmLa
 /** ★ A mesh or beacon update: the open map follows (at most every 2 s). */
 let amPushT: ReturnType<typeof setTimeout> | null = null;
 function amMapRender() {
-  if (!spotsMapWin || amPushT) return;
+  if (!amapAlive() || amPushT) return;
   amPushT = setTimeout(() => { amPushT = null; pushSpotsToMap(); }, 2000);
 }
 
@@ -20620,64 +20695,119 @@ function openDigiModesMapImpl(o: DigiMapOpts = {}) {
   digiOverlay = o.overlay === undefined ? digiOverlay : digiOverlayClean(o.overlay);
   const layer: DigiMapLayer = o.layer === 'aprs' || o.layer === 'mesh' || o.layer === 'beacons' ? o.layer : 'spots';
   if (ismReport?.band && ismStoredBand !== ismReport.band) void ismStoredLoad();   // ★ beta96 the remembered mesh nodes
-  setTimeout(amMeshStart, 1500);   // ★ beta96 maps2 every band's remembered nodes (once the window is there to be told)
-  if (spotsMapWin && !spotsMapWin.closed) {
-    try {
-      spotsMapWin.postMessage({ type: 'vibesdr-spots', spots: spotsMapPoints(), aprs: aprsMapPoints(), overlay: digiOverlay, ...amExtras(), layer, focus: o.focus || '' },
-                              /^https?:$/.test(location.protocol) ? location.origin : '/');
-      spotsMapWin.focus();
-      return;
-    } catch { spotsMapWin = null; }
+  /* ★★★ 11-30 A MAP TAB IS ALREADY OPEN: it is told the layer and the station (the channel), and a pill says where it is — a
+   *  noopener tab cannot be brought forward from here. It answers the ping; if none does within 2 s (a tab that died without
+   *  its BYE), the list is cleared and the next press opens a new tab (the press's own permission to open one is gone by then). */
+  if (amapBc && amapAlive()) {
+    const ask = Date.now();
+    amapPost(amapPayload({ layer, focus: o.focus || '', ping: ask }));
+    showPill('The Amateur map is open in its own tab \u2014 switch to that tab to see it.', 6000);
+    setTimeout(() => {
+      if (amapPongAt >= ask) return;
+      amapTabs.clear();
+      showPill('The Amateur map tab did not answer \u2014 press again to open it in a new tab.', 8000);
+    }, 2000);
+    return;
   }
-  const w = window.open('', '_blank');
-  if (!w) { $('decStatus').textContent = 'popup blocked'; return; }
-  spotsMapWin = w;
   const win = o.window ? digiWindowOf(o.window) : digiMapWindowPref();
-  // ★ The renderer source comes with the map, not with the page (see the import note at the top).
-  //   Fetched even when the GPU map is on offer: the window falls back to it if MapLibre fails there.
-  // ★★★ b97 and the MAP CARD SYSTEM (mapChrome.ts as one plain script — gen-mapchrome-source.mjs), loaded with the map
-  // ★★ b100 main.ts split: the window's page itself (digiMapPage.ts) comes with them too — never part of the first visit
-  // ★★★ b101 and the MESSAGES tab's code (digiMsgsStandalone.ts as one plain script — the same generator), loaded with the map
-  void Promise.all([probeMapGL(), loadVibemapSource(), import('./generated/mapChromeSource'), import('./digiMapPage'), import('./generated/digiMsgsSource'),
-    import('./generated/trackLayerSource')]).then(([kit, m, mc, pg, dm, tl]) => {   // ★★★ 11-30 the track layer: a station's card frame (makeCard)
-    if (w.closed) return;
-    w.document.write(pg.spotsMapHtml(digiMapPageNow(), kit, m.VIBEMAP_JS, { layer, focus: o.focus || '', window: win }, mc.MAP_CHROME_JS, dm.DIGI_MSGS_JS, tl.TRACK_LAYER_JS));
-    w.document.close();
-  }).catch((e) => {
-    // ★ A dropped link while the map's code was on its way. Say so in the window that is open,
-    //   rather than leaving it blank.
-    console.error('[map] the map could not load', e);
-    if (w.closed) return;
-    w.document.write('<!doctype html><meta charset="utf-8"><body style="background:#080601;color:#ffb833;'
-      + 'font:14px monospace;padding:2em">The map did not finish loading. Close this window and try again.');
-    w.document.close();
-  });
+  /* ★★★ 11-30 A NEW TAB (viewTab.ts): this page's URL with ?view=amateur and the map's opening choices; the tab builds the
+   *  map itself (bootAmateurTab) and says hello on the channel, and this page answers with its live layers. noopener: the
+   *  tab gets its own process, and window.open says nothing back (it is always null) — so if no hello comes, a pill says
+   *  the browser may be blocking new tabs. */
+  // ★ the receiver's clock rides along (the map's clock row), and — opened from a radio — that this is a map ON a radio and
+  //   which one (beta96 THIS SESSION and OTHER RADIOS ON THIS SERVER), and the modes its server decodes (the KEY): the tab
+  //   has no radio to ask
+  const clk = srvClockNow();
+  window.open(viewTabUrl(location, 'amateur', { layer, focus: o.focus || '', window: win,
+    tz: clk ? String(clk.offsetMin) : '', tza: clk?.abbr ?? '', onr: spec ? '1' : '', mine: spec ? mapMine : '',
+    modes: spec ? spotModes.join(',') : '' }, readAuthQuery()), '_blank', 'noopener');
+  showPill('The Amateur map opens in its own tab \u2014 the radio keeps playing here.', 6000);
+  const opened = Date.now();
+  setTimeout(() => {
+    if ([...amapTabs.values()].some((t) => t >= opened)) return;
+    showPill('No map tab answered \u2014 if no new tab opened, allow pop-ups for this page and press again.', 9000);
+  }, 12_000);
 }
 
-/** ★★ b100 main.ts split: what digiMapPage.ts's page is written with — read when the window's code has landed, as the page
- *  read it itself before it moved (spotsMapHtml ran in this same .then). */
-function digiMapPageNow(): DigiMapPage {
-  const clk = srvClockNow();
-  return {
-    me: myPos(), pts: spotsMapPoints(), aprsPts: aprsMapPoints(), am: amExtras(),
-    // ★ This server's station store (vibe_station_store.h), absolute — the window is about:blank. readAuthUrl: a private
-    //   gallery's stations need the owner's read ticket, as the gallery's own requests do.
-    srvUrl: /^https?:$/.test(location.protocol) ? new URL(galUrl('/vibeserver/stations.json'), location.href).href : '',
-    overlay: digiOverlay, mine: mapMine, radioCount: mapRadioCount, onRadio: !!spec, spotModes,
-    tzOff: clk?.offsetMin ?? null, tzAbbr: clk?.abbr ?? '',
-    // ★★★ b101 the digital spots' message log (the MESSAGES tab) — this server's own HTTP, as the stations' (galUrl: never the Worker)
-    msgUrl: /^https?:$/.test(location.protocol) ? new URL(galUrl('/vibeserver/digimsgs.json'), location.href).href : '',
+/** ★★★ 11-30 THE AMATEUR MAP's OWN TAB (?view=amateur): the map page written into THIS tab before anything else starts —
+ *  no landing, no radio session, no audio or spectrum socket. What a radio page handed the old popup is read from the
+ *  server instead: the receiver's position (/location, a front door's primary radio's — viewerLocation), how many radios
+ *  (/vibeserver/radios); the live layers arrive over the channel once a radio tab answers the page's hello. Behind a
+ *  whole-server PIN the landing asks for it first (the radio page's proof came in the fragment when it had one). */
+async function bootAmateurTab(): Promise<void> {
+  document.title = 'VibeSDR \u2014 Amateur Map';
+  await landingFlagsRead();
+  if (await landingPinLocked()) {
+    bootSplash();
+    askViewerPin(() => amateurTabBuild());
+    return;
+  }
+  // ★ the landing stays hidden while the map's code arrives (index.html draws it at first paint)
+  document.getElementById('splash')?.classList.add('hidden');
+  await amateurTabBuild();
+}
+let amateurTabBuilt = false;
+async function amateurTabBuild(): Promise<void> {
+  if (amateurTabBuilt) return;
+  amateurTabBuilt = true;
+  // ★ kept for this tab's reload (sessionStorage is per tab): the proof the fragment or the PIN box gave
+  const pp = pinPairOf(readAuthQuery());
+  try { if (pp) sessionStorage.setItem('vsViewAuth', pp); } catch { /* private window: a reload asks again */ }
+  let radioCount = 0;
+  try {
+    const r = await fetch(readAuthUrl(P('/vibeserver/radios')), { cache: 'no-store' });
+    const dir = r.ok ? await r.json() : null;
+    if (dir?.frontDoor === true) { isFrontDoor = true; doorRadio = doorRadioId(dir); }
+    radioCount = Array.isArray(dir?.radios) ? Math.min(64, dir.radios.length) : 0;
+  } catch { /* none: no RADIO picker */ }
+  await viewerLocation();
+  const qs = new URLSearchParams(location.search);
+  const l = qs.get('layer');
+  const layer: DigiMapLayer = l === 'aprs' || l === 'mesh' || l === 'beacons' ? l : 'spots';
+  const focus = (qs.get('focus') || '').replace(/[<>&"'`]/g, '').slice(0, 40);   // ★ from the address bar: untrusted
+  const win = digiWindowOf(qs.get('window'));
+  const tzN = Number(qs.get('tz'));
+  const tzOff = qs.get('tz') && Number.isInteger(tzN) && Math.abs(tzN) <= 900 ? tzN : null;
+  const tzAbbr = /^[A-Za-z0-9+:-]{1,8}$/.test(qs.get('tza') || '') ? qs.get('tza')! : '';
+  const http = /^https?:$/.test(location.protocol);
+  const page: DigiMapPage = {
+    me: myPos(), pts: [], aprsPts: [], am: { mesh: [], beacons: [], live: '' },
+    srvUrl: http ? new URL(galUrl('/vibeserver/stations.json'), location.href).href : '',
+    overlay: null, radioCount,
+    // ★ the KEY's modes, as the radio page knew them (untrusted: letters, digits, + and - only); else the defaults
+    spotModes: (() => { const m = (qs.get('modes') || '').split(',').filter((x) => /^[A-Za-z0-9+-]{1,12}$/.test(x)).slice(0, 24); return m.length ? m : spotModes; })(),
+    onRadio: qs.get('onr') === '1',
+    mine: qs.get('onr') === '1' && /^[0-9a-z]{1,16}$/.test(qs.get('mine') || '') ? qs.get('mine')! : '',
+    tzOff, tzAbbr,
+    msgUrl: http ? new URL(galUrl('/vibeserver/digimsgs.json'), location.href).href : '',
   };
+  // ★ The renderer source comes with the map, not with the page (see the import note at the top).
+  //   Fetched even when the GPU map is on offer: the page falls back to it if MapLibre fails here.
+  // ★★★ b97 and the MAP CARD SYSTEM (mapChrome.ts as one plain script — gen-mapchrome-source.mjs), loaded with the map
+  // ★★ b100 main.ts split: the map's page itself (digiMapPage.ts) comes with them too — never part of the first visit
+  // ★★★ b101 and the MESSAGES tab's code (digiMsgsStandalone.ts as one plain script — the same generator)
+  // ★★★ 11-30 the track layer: a station's card frame (makeCard)
+  let html: string;
+  try {
+    const [kit, m, mc, pg, dm, tl] = await Promise.all([probeMapGL(), loadVibemapSource(), import('./generated/mapChromeSource'),
+      import('./digiMapPage'), import('./generated/digiMsgsSource'), import('./generated/trackLayerSource')]);
+    html = pg.spotsMapHtml(page, kit, m.VIBEMAP_JS, { layer, focus, window: win }, mc.MAP_CHROME_JS, dm.DIGI_MSGS_JS, tl.TRACK_LAYER_JS);
+  } catch (e) {
+    // ★ A dropped link while the map's code was on its way: say so in this tab rather than leaving it blank.
+    console.error('[map] the map could not load', e);
+    html = '<!doctype html><meta charset="utf-8"><body style="background:#080601;color:#ffb833;'
+      + 'font:14px monospace;padding:2em">The map did not finish loading. Reload this tab to try again.';
+  }
+  /* ★★ THE PAGE REPLACES THIS ONE. document.open() clears the landing's document and every listener this page's code put
+   *  on it and on the window; what is left of main.ts here is idle (no radio was started, and its few timers find no
+   *  landing to draw — refreshBandConditions is skipped in a viewer tab). */
+  document.open();
+  document.write(html);
+  document.close();
 }
 
 /** The old name: the spots map is the DIGI MODES MAP, on its SPOTS layer. */
 function openSpotsMap() { openDigiModesMap({ layer: 'spots' }); }
-/** ★ The map window says which time window its viewer picked: remembered for the next opening. */
-addEventListener('message', (ev) => {
-  if (!spotsMapWin || ev.source !== spotsMapWin || !ev.data || ev.data.type !== 'vibesdr-digimap-window') return;
-  savePref('digiMapWindow', digiWindowOf(ev.data.window));
-  amMeshRefresh();   // ★ beta96 maps2 the remembered nodes follow the window
-});
 setDigiModesMapOpener(openDigiModesMapImpl);
 (window as any).__vibeOpenDigiMap = openDigiModesMapImpl;   // ★ b97 for the drivers (scripts/test-web-digimap-cards.mjs), as __vibeOpenAirSeaViewer
 
@@ -25499,7 +25629,24 @@ function bootSplash(): void {
   showSplashConditions();
   refreshBandConditions();
 }
-{
+/** ★★★ 11-30 A VIEWER TAB's PIN PROOF (viewTab.ts): the radio page that opened it handed its own in the fragment — adopted
+ *  for this tab's reads and taken off the address bar at once; on a reload, the copy this tab kept (sessionStorage is per
+ *  tab). Nothing else ever reads these names. */
+function adoptViewTabAuth(): void {
+  const { auth, rest } = viewTabAuthOf(location.hash);
+  if (auth) {
+    history.replaceState(null, '', `${location.pathname}${location.search}${rest ? '#' + rest : ''}`);
+    setReadAuth(auth);
+    try { sessionStorage.setItem('vsViewAuth', auth); } catch { /* private window */ }
+    return;
+  }
+  try { const kept = pinPairOf(sessionStorage.getItem('vsViewAuth') || ''); if (kept) setReadAuth(kept); } catch { /* none */ }
+}
+if (VIEW_TAB) {
+  adoptViewTabAuth();
+  // ★ no handheld, no hop to the LAN address (it would drop the marker): the viewer here and now
+  if (VIEW_TAB === 'amateur') void bootAmateurTab(); else bootSplash();
+} else {
   const lanOffer = lanOfferFromPage();
   /* ★★★ V12 R36S HANDHELD: ?handheld (the image's Cog URL) asks the engine; only `vibeserver --handheld` answers. No
    *  landing page — a radio plugged in goes straight into the receiver, none shows "Please connect an SDR". */
@@ -25523,7 +25670,7 @@ function bootSplash(): void {
 // ★ Slow on purpose: this is a one-minute rolling median on the server, so polling faster would
 //   re-fetch a figure that has not moved. It also keeps working after the splash is dismissed,
 //   which is when the VTS needs it.
-setInterval(refreshBandConditions, 60000);
+setInterval(() => { if (VIEW_TAB !== 'amateur') void refreshBandConditions(); }, 60000);   // ★ 11-30 not in the map's own tab
 setInterval(() => {
   const sp = document.getElementById('splash');
   if (sp && !sp.classList.contains('hidden')) drawSplashSpectrogram();

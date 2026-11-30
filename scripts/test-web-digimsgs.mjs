@@ -136,6 +136,9 @@ const srv = http.createServer(async (req, res) => {
   }
   res.writeHead(404); res.end();
 });
+// ★★★ 11-30 every WebSocket either tab asks for (the radio session's sockets): the map's own tab must ask for none
+let upgrades = 0;
+srv.on('upgrade', (req, sock) => { upgrades++; sock.destroy(); });
 const PORT = await new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 
 // ── the browser (muted) ──
@@ -179,7 +182,10 @@ try {
   let mt = null;
   for (let i = 0; i < 60 && !mt; i++) { await sleep(250); mt = (await list()).find((t) => t.type === 'page' && !before.has(t.id)); }
   ok(!!mt, 'the map window opened');
+  // ★★★ 11-30 ITS OWN TAB (viewTab.ts — Stuart: the maps open in a separate tab, so a busy map never stalls the radio's audio)
+  ok(/\/\?view=amateur&layer=spots&window=24h(&|$)/.test(mt?.url || ''), `…as a NEW TAB on this page's address with ?view=amateur (${mt?.url})`);
   const M = await attach(mt);
+  ok(await M.js(`window.opener === null`) === true, '…opened with noopener: no opener (its own process, no handle back)');
   await M.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   ok(await M.until(`typeof DMF !== 'undefined' && !!DMF && !!window.VibeDigiMsgs && typeof stored !== 'undefined' && stored.size === ${ST.length}`, 25000), 'the messages code (window.VibeDigiMsgs) and the stations are there');
   ok(await M.until(`DMF.all.ok === true && DMF.all.msgs.length >= 1500`, 20000), `the newest page on open: ${await M.js(`JSON.stringify({ ok: DMF.all.ok, n: DMF.all.msgs.length, total: DMF.all.total, more: DMF.all.more })`)}`);
@@ -392,6 +398,28 @@ try {
     ok(o.tab && o.keys && o.row, `${name} ${w}×${h}: the tab, EXPAND / EXPLAIN and a row on screen (${vis})`);
     await shot(M, `digimsgs-${w}x${h}.png`);
   }
+  /* ★★★ 11-30 THE TAB AND THE RADIO PAGE TALK OVER THE CHANNEL (BroadcastChannel 'vibesdr-amap'). This stand-in has no radio,
+   *  so the radio page's own push (only while on a radio) is played by a second channel in the radio page — the same payload
+   *  pushSpotsToMap posts; the radio page's main.ts still answers the tab's window choice and the "opened again" press. */
+  console.log('── the map\'s own tab: no radio session, the channel both ways ──');
+  ok(upgrades === 0, `no WebSocket asked for by either tab — no radio session, no audio or spectrum in the map's tab (${upgrades})`);
+  ok(await M.js(`!document.getElementById('app') && !document.getElementById('splash')`) === true, 'the map tab holds the map page only (no landing, no receiver)');
+  await P.js(`window.__amap = []; window.__amapBc = new BroadcastChannel('vibesdr-amap'); window.__amapBc.onmessage = (e) => window.__amap.push(e.data); true`);
+  await P.js(`window.__amapBc.postMessage({ type: 'vibesdr-spots', live: 'spots', spots: [{ callsign: 'TE5T<b>', grid: 'IO91', mode: 'FT8', fam: 'FT8', band: '20m', snr: -7, frequency: 14074000, timestamp: Date.now(), lat: 51.5, lon: -0.1, country: 'England<script>', km: 12, colour: '#FF0000', letter: 'F', ink: '#000000' }] }); true`);
+  ok(await M.until(`live.some(s => s.callsign === 'TE5Tb') && live.every(s => !/[<>]/.test(s.country))`, 5000),
+     `a radio tab's live spot arrives over the channel, cleaned (${await M.js(`JSON.stringify(live.map(s => [s.callsign, s.country]))`)})`);
+  await M.js(`pickWindow('7d'); true`);
+  ok(await P.until(`window.__amap.some(m => m.type === 'vibesdr-digimap-window' && m.window === '7d')`, 5000), "the map's window choice goes back over the channel");
+  ok(await P.until(`JSON.parse(localStorage.getItem('vibesdr_web_prefs_v1') || '{}').digiMapWindow === '7d'`, 5000), '…and the radio page remembers it for the next opening');
+  const nT = (await list()).filter((t) => t.type === 'page').length;
+  await M.js(`window.__fk = []; { const f0 = focusOnce; focusOnce = function () { window.__fk.push(focusKey); return f0.apply(this, arguments); }; } true`);
+  await P.js(`window.__vibeOpenDigiMap({ layer: 'spots', focus: 'EA8XYZ' }); true`, true);
+  ok(await M.until(`window.__fk.includes('EA8XYZ') && openedOn === 'spots'`, 5000), 'opened again while the tab is alive: the tab is told the station (no second tab)');
+  await sleep(1200);
+  ok((await list()).filter((t) => t.type === 'page').length === nT, '…no new tab opened');
+  ok(/open in its own tab/.test(await P.js(`document.getElementById('vsPill')?.textContent || ''`) || ''), `…and a pill on the radio page says where it is ("${await P.js(`document.getElementById('vsPill')?.textContent || ''`)}")`);
+  await sleep(1500);
+  ok(!/did not answer/.test(await P.js(`document.getElementById('vsPill')?.textContent || ''`) || ''), '…the tab answered the ping (no "did not answer")');
   ok(M.errors.length === 0, `no script errors in the map window${M.errors.length ? ': ' + M.errors.slice(0, 3).join(' | ') : ''}`);
 } catch (e) { ok(false, 'threw: ' + (e && e.stack || e)); }
 console.log(`test-web-digimsgs: ${pass} passed, ${fail} failed`);

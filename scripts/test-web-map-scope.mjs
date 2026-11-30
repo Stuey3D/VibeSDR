@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { pageIds, newTab, attachTab } from './lib/view-tab.mjs';   // ★★★ 11-30 the viewer's own tab
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = process.env.VIBESERVER_BIN || '';
@@ -86,7 +87,7 @@ async function session(tag, users, before, run) {
     if (up) break;
     await sleep(100);
   }
-  const edge = spawn(EDGE, ['--headless=new', '--mute-audio', '--disable-audio-output', `--remote-debugging-port=${dbg}`, '--no-first-run', '--no-default-browser-check',
+  const edge = spawn(EDGE, ['--headless=new', '--mute-audio', '--disable-audio-output', `--remote-debugging-port=${dbg}`, '--no-first-run', '--no-default-browser-check', '--disable-popup-blocking',
     `--user-data-dir=${path.join(dir, 'edge')}`, '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' });
   let wsC; const failBefore = fail; const others = [];
   try {
@@ -120,7 +121,7 @@ async function session(tag, users, before, run) {
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
     }
     await sleep(3000);
-    await run({ ev, send, shot, until, ...ctx });
+    await run({ ev, send, shot, until, dbg, ...ctx });
   } catch (e) { ok(false, `${tag} driver: ${e?.stack || e}`); }
   finally {
     for (const o of others) try { o.close(); } catch {}
@@ -168,7 +169,7 @@ await session('scope', 4, async (ctx) => {
   ctx.mine = vj.radioId;
   ok(/^[0-9a-z]{1,16}$/.test(vj.radioId || '') && vj.radioCount === 1, `vibeserver.json: radioId "${vj.radioId}", radioCount ${vj.radioCount}`);
   ctx.stub = stubFor(vj.radioId || 'none');
-}, async ({ ev, until, shot }) => {
+}, async ({ ev, until, shot, send, dbg, stub, port }) => {
   ok(await until(`(${SC})?.mine?.length > 0`, 8000), `the page read its radio id: ${JSON.stringify(JSON.parse(await ev(`JSON.stringify(${SC})`) || 'null'))}`);
   await ev(`localStorage.removeItem('vibesdr.mapOtherRadios'); localStorage.setItem('vibesdr.airSeaLast', 'ais'); true`);
   await ev(`document.getElementById('mMode')?.click()`); await sleep(500);
@@ -208,12 +209,28 @@ await session('scope', 4, async (ctx) => {
   await ev(`document.querySelector('.trkView:not([hidden]) .trkTop .exit').click()`);
   await until(`!(${AS})?.open`, 8000);
   ok(await ev(`window.openAirSeaViewer === window.__vibeOpenAirSeaViewer && typeof window.openAirSeaViewer === 'function'`), 'window.openAirSeaViewer and __vibeOpenAirSeaViewer are one function (b96-sbsfeed)');
-  await ev(`window.openAirSeaViewer(); true`);
-  ok(await until(`(${AS})?.open`, 5000), 'the viewer opens');
-  await sleep(1500);
-  ok(await ev(`!${V}.querySelector('.scope [data-scope]') || ${V}.querySelector('.scope').hidden`), 'the viewer: no OTHER RADIOS chip (SOURCES took its place)');
-  ok(!(JSON.parse(await ev(`JSON.stringify(${RNG})`) || '[]')).some((r) => r.startsWith('session')), 'the viewer: no THIS SESSION');
-  ok(await ev(`${CHIPN('vdl2')}`) === 4, `the viewer shows every source (${await ev(CHIPN('vdl2'))})`);
+  // ★★★ 11-30 the viewer opens in ITS OWN TAB (viewTab.ts), never over the radio
+  const before = await pageIds(dbg);
+  await send('Runtime.evaluate', { expression: 'window.openAirSeaViewer(); true', userGesture: true, awaitPromise: true });
+  const vt = await newTab(dbg, before, 8000);
+  ok(!!vt && /\?view=airsea$/.test(vt.url), `the viewer opens in its own tab (${vt?.url})`);
+  if (vt) {
+    const T = await attachTab(dbg, vt);
+    await T.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    ok(await T.until(`(${AS})?.open`, 15000), 'the viewer opens');
+    // ★ the stand-in's tagged aircraft and ships in that tab too: the stub, then the tab's own address again
+    await T.call('Page.enable');
+    await T.call('Page.addScriptToEvaluateOnNewDocument', { source: stub });
+    await T.call('Page.navigate', { url: `http://127.0.0.1:${port}/?view=airsea` });
+    await sleep(1000);
+    ok(await T.until(`(${AS})?.open`, 15000), '…and again with the stand-in\'s aircraft');
+    await sleep(1500);
+    ok(await T.js(`!${V}.querySelector('.scope [data-scope]') || ${V}.querySelector('.scope').hidden`), 'the viewer: no OTHER RADIOS chip (SOURCES took its place)');
+    ok(!(JSON.parse(await T.js(`JSON.stringify(${RNG})`) || '[]')).some((r) => r.startsWith('session')), 'the viewer: no THIS SESSION');
+    await T.until(`${CHIPN('vdl2')} === 4`, 8000);
+    ok(await T.js(`${CHIPN('vdl2')}`) === 4, `the viewer shows every source (${await T.js(CHIPN('vdl2'))})`);
+    await T.close();
+  }
 });
 
 console.log(`test-web-map-scope: ${pass} passed, ${fail} failed`);
