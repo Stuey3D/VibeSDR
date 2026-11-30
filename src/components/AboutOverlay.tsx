@@ -49,6 +49,11 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★ V12 2026-11-30 — DSC COAST STATIONS ON THE AIR & SEA MAP (branch dsc-coast; Stuart: "do the same as we do for the hfdl
+  //     stations"). Checked against the code: vibe_dsc_coast.h (the gallery's DSC day logs folded per coast station, sender /
+  //     addressee), vibe_dsc_coast_table.h (IMO GMDSS Master Plan GMDSS.1/Circ.22 annexes 3+4, ITU List IV for 002570000),
+  //     src/services/dscCoast.ts (the masts, the card, "not placed", ships "called …" with no position), liveMaps 'dscst'.
+  { v: 'V12 (experimental)', detail: 'DSC COAST STATIONS ON THE MAP. Most DSC calls on HF are test calls between a ship and a coast station, and a test call sends no position, so the DSC layer stayed empty however many calls were heard. Now the AIR & SEA map has a DSC COAST STATIONS layer, the way HFDL STATIONS shows the HFDL ground stations: every coast station heard in a call on any radio of the server (as the caller or as the station called) is a mast at its published position, from the IMO GMDSS Master Plan and the ITU coast-station list. Tap one for how often it was heard each way, on which frequencies, its last calls and the ships it worked. A coast station the lists do not place is listed, not placed. The ships in those calls are listed with no position (none is ever invented), as “called Lyngby Radio”, and an AIS ship’s row says when it called one. Switch it on and off in the LAYERS card; it is live while the DSC decoder runs. In the app and on the web page.' },
   // ★★★ beta100 HOTFIX 2026-11-30 — THE DATALINK MESSAGES KEPT A WHOLE DAY (branch b101-avmsgs; Stuart: "latest 500 500",
   //     "the history appears to reset", "cant see how to remove the filter" — his choice "RAM + disk, full 24 h"). Checked
   //     against the code: vibe_avi_msglog.h (RAM ceiling mapceil::rows(512, 1500, 65536); hourly files in <gallery>/.avmsgs;

@@ -54,6 +54,15 @@ const dscF = '20261102-120000-dsc-2187k5-a1b2.txt';
 fs.writeFileSync(path.join(gal, dscF), 'DSC DISTRESS · heard now on 2187.5 kHz\n\nDISTRESS 232001234 sinking 50°10′N 001°10′W\n');
 keep.push(JSON.stringify({ f: dscF, k: 'dsc', o: 'background', t: now - 120, hz: 2187500, m: 'usb', d: 'dsc', p: 'Profile 1', r: 'Test radio',
   title: 'DSC DISTRESS 232001234 sinking', plat: 50.1667, plon: -1.1667, lv: 3 }));
+// ★★ V12 11-30 a DSC DAY LOG (vibe_dsc_gallery.h's shape) with two coast-station calls: a ship calling Lyngby Radio (on the
+//   published list — a mast) and one calling 002349480 (not on it — listed, not placed); the DSC COAST STATIONS layer
+const dscDay = Math.floor((now - 300) / 86400) * 86400, hms = (t) => new Date(t * 1000).toISOString().slice(11, 19);
+const dayF = `${new Date(dscDay * 1000).toISOString().slice(0, 10).replace(/-/g, '')}-000000-dsc-12577k-c0a5.txt`;
+fs.writeFileSync(path.join(gal, dayF), 'DSC · 12577.0 kHz · today (UTC)\nDigital Selective Calling (ITU-R M.493), one line per call as decoded.\n\n'
+  + `${hms(now - 300)}  12577.0 kHz  SAFETY TEST · to coast station 002191000 (Denmark) · from 257123000 (Norway) · acknowledgement requested\n`
+  + `${hms(now - 240)}  12577.0 kHz  ROUTINE · to coast station 002349480 (United Kingdom) · from 235000111 (United Kingdom)\n`);
+keep.push(JSON.stringify({ f: dayF, k: 'dsc', o: 'background', t: dscDay, hz: 12575300, m: 'usb', d: 'dsc', p: 'Profile 1', r: 'Test radio',
+  s: `day-${new Date(dscDay * 1000).toISOString().slice(0, 10).replace(/-/g, '')}-12577000`, title: 'DSC 12577.0 kHz · 2 calls', bytes: 300 }));
 // ★ the SEA AREAS: a shipping forecast with a GALE for Dogger and a near gale for Humber (newest, so it wins)
 const fcF = '20261102-110000-navtex-517k5-5ea5.txt';
 fs.writeFileSync(path.join(gal, fcF), 'NAVTEX · G · Cullercoats, United Kingdom 🇬🇧 · Weather forecast · #99\nReceived now\n517.500 kHz USB\n\nZCZC GE99\n'
@@ -135,12 +144,15 @@ try {
   ok(await until(`!!${view} && ${view}.querySelector('.ttl').textContent === 'AVIATION & MARITIME'`, 8000), `the title: ${await ev(`${view}?.querySelector('.ttl')?.textContent`)}`);
   ok(await ev(`${view}.querySelector('.exit').textContent`) === 'CLOSE MAP', 'CLOSE MAP (a box\'s map: the mode carries on)');
   const tg = `JSON.stringify([...${view}.querySelectorAll('[data-tgl]')].map(b => (b.textContent.slice(0, b.textContent.length - (b.querySelector('.n')?.textContent.length || 0)))))`;   // ★ beta96 SHOW: the chip's count (.n) is not its name
-  ok(await until(`${tg} === JSON.stringify(['NAVTEX','WARNINGS','WEATHER','SHIPS','DSC','SEA AREAS'])`, 15000), `the layers, NAVTEX first (opened from NAVTEX's row), SEA AREAS last: ${await ev(tg)}`);
+  ok(await until(`${tg} === JSON.stringify(['NAVTEX','WARNINGS','WEATHER','SHIPS','DSC','DSC COAST STATIONS','SEA AREAS'])`, 15000), `the layers, NAVTEX first (opened from NAVTEX's row), SEA AREAS last: ${await ev(tg)}`);
   ok(await ev(`${view}.querySelectorAll('[data-tgl].live').length`) === 0, 'no decoder running: no layer marked LIVE');
   ok(await ev(`JSON.stringify([...${view}.querySelectorAll('.tgl .grp')].map(g => g.textContent))`) === JSON.stringify(['MARITIME']) || await ev(`${view}.querySelectorAll('.tgl .grp').length`) === 0, 'one group drawn: no group names, or MARITIME once');
   ok(!(await ev(`!!${view}.querySelector('.vsadsb-ctl, [class*="vsadsb-ctl"], .acKeys')`)), 'no aircraft here: the ADS-B layer\'s AUTO / RINGS keys are not made (no dead controls)');
   ok(await until(`[...document.querySelectorAll('.vtl-mk')].filter(e => /^(SOLENT TRADER|ISLAND FERRY|NAB PILOT):/.test(e.getAttribute('aria-label') || '')).length === 3`, 10000), 'the three stored ships on the map');
   ok(await until(`[...document.querySelectorAll('.vtl-mk')].some(e => /^DSC DISTRESS from MMSI 232001234/.test(e.getAttribute('aria-label') || '') && e.innerHTML.includes('SOS'))`, 5000), 'the DSC distress pin, with SOS');
+  // ★★ V12 11-30 DSC COAST STATIONS: Lyngby Radio a mast (placed from the list); 002349480 not on the map (not placed)
+  ok(await until(`[...document.querySelectorAll('.vtl-mk')].some(e => /^DSC coast station Lyngby Radio, called 1×/.test(e.getAttribute('aria-label') || ''))`, 8000), 'DSC COAST STATIONS: Lyngby Radio\'s mast, "called 1×"');
+  ok(!(await ev(`[...document.querySelectorAll('.vtl-mk')].some(e => /002349480/.test(e.getAttribute('aria-label') || ''))`)), '…an unlisted coast station is not placed by guess');
   // ★★ beta90 a scale bar on every map — NM beside km on the sea map (vibemapgl.js / vibemap.js, TrackView 'marine')
   // ★ map cards: the map's scale lines live in the SCALE chip now (scaleDock — .mChipsScale), not the map's own corner
   { const sc = await ev(`[...${view}.querySelectorAll('.mChipsScale .vsLbl, .maplibregl-ctrl-scale, .leaflet-control-scale-line')].map(e => e.textContent).join(' | ')`);
@@ -157,7 +169,12 @@ try {
   await sleep(300);
   rows = JSON.parse(await ev(`JSON.stringify([...${view}.querySelectorAll('.trkList .rows .sec')].map(s => s.textContent))`));
   ok(rows.includes('SHIPS') && rows.includes('DSC') && !rows.includes('NAVTEX STATIONS'), `the SHIPS tab: ${rows.join(' · ')}`);
+  ok(rows.includes('DSC COAST STATIONS') && rows.includes('SHIPS IN COAST-STATION CALLS — NO POSITION SENT'), '…with the coast stations heard and the ships in their calls');
+  { const t = await ev(`${view}.querySelector('.trkList .rows').textContent`);
+    ok(/Lyngby Radio/.test(t) && /Coast station 002349480 \(United Kingdom\)/.test(t) && /not placed/.test(t), '…Lyngby Radio, and the unlisted one "not placed"');
+    ok(/MMSI 257123000/.test(t) && /called Lyngby Radio/.test(t), '…the ship listed without a position, "called Lyngby Radio"'); }
   const key = await ev(`${view}.querySelector('.trkKey .kb').textContent`);
+  ok(/DSC coast station heard/.test(key), 'the KEY: the coast station mast');
   ok(/Ship under way/.test(key) && /DSC DISTRESS position/.test(key) && /points DOWNWIND/.test(key) && /Gale force 8 or more: red/.test(key), 'the KEY: ships, DSC and the arrows beside the hazards');
   ok(/Sea area tinted red: a gale/.test(key) && /Sea areas: Met Office definitions/.test(key), 'the KEY: the sea-area outline, amber and red rows, and the sources');
   console.log('   screenshot', await shot('shipping-map.png'));
