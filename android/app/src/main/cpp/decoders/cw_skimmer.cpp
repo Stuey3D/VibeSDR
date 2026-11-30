@@ -1355,6 +1355,21 @@ struct Skimmer::Impl {
             const std::string r = book.repairOne(scope, hz, call, t0);
             if (!r.empty()) call = r;
         }
+        /* ★★ V12 11-30 SELF-CONSISTENCY ON ONE SIGNAL (the contest replay's word context: "DR1A TEST DR1E TEST",
+         *  "IP9M TEST N Q I9M", "MS9M WS9M CQ ES9M" — one station sending its call over and over, read right once and wrong
+         *  the next time). A read that is not trusted, ONE EDIT from a call THIS signal sent lately that IS trusted (on
+         *  MASTER.SCP or known), is that call again: a copy of it. ★ MEASURED AND REJECTED — OFF unless VIBE_CW_SELF=1: 119 calls
+         *  but 98.3 % (OK7M~OK7O, M8M~M4M: the trusted call it merges into can itself be a real-call misreading), no more coverage. */
+        static const bool selfMerge = [] { const char* e = std::getenv("VIBE_CW_SELF"); return e && std::string(e) == "1"; }();
+        if (selfMerge && fresh && cfg.callBook && !book.known(call, t0) && !book.scp(call)) {
+            std::string hit;
+            for (const auto& kv : s.callCount)
+                if (kv.first != call && oneEdit(kv.first, call) && (book.scp(kv.first) || book.known(kv.first, t0))) {
+                    if (!hit.empty() && hit != kv.first) { hit.clear(); break; }   // ★ two candidates: not sure
+                    hit = kv.first;
+                }
+            if (!hit.empty()) call = hit;
+        }
         CwStats::shared().identified(call, hz, t0);
         CwStats::shared().maybeLog(t0);
         // ★★ A STRAY LETTER ON THE END (V12, 2026-10-29: "DB70DLRS" on 80 m — a special call and the next word's first
@@ -1392,10 +1407,13 @@ struct Skimmer::Impl {
         /* ★ V12 11-30 THE READ LOG (VIBE_CW_IDLOG=1, the scoring tools only — off, it costs one cached bool): every identified
          *  copy with what the rules knew of it, so kiq-cw-score can measure how often a READ is right by its evidence */
         static const bool idlog = std::getenv("VIBE_CW_IDLOG") != nullptr;
-        if (idlog && cfg.callBook)
-            std::fprintf(stderr, "ID,%lld,%s,%.0f,%d,%d,%s,%d,%d,%d,%d,%.1f\n", (long long)t, call.c_str(), hz, n, need, how.c_str(),
+        if (idlog && cfg.callBook) {
+            std::string ctx;   // ★ the best lane's last words (the context the call was read in), '|'-joined
+            for (const auto& w : words) { if (!ctx.empty()) ctx += '|'; ctx += w; }
+            std::fprintf(stderr, "ID,%lld,%s,%.0f,%d,%d,%s,%d,%d,%d,%d,%.1f,%s,%.0f\n", (long long)t, call.c_str(), hz, n, need, how.c_str(),
                          book.known(call, t) ? 1 : 0, book.scp(call) ? 1 : 0, book.contestBand(scope, hz, t) ? 1 : 0,
-                         s.confirmed ? 1 : 0, snrOf(s));
+                         s.confirmed ? 1 : 0, snrOf(s), ctx.c_str(), wpmOf(s));
+        }
         if (n < need || !s.confirmed) return;
         auto it = s.callSpotted.find(call);
         if (it != s.callSpotted.end()) {
