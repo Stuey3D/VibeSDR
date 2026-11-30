@@ -47023,6 +47023,16 @@ void LocalSdrShim::setGallery(const std::string& dir, double limitMb, bool publi
     // ★★★ b101 and the DIGITAL SPOTS' messages (vibe_digi_msglog.h) the same way: <gallery>/.digimsgs, its own bound (128 MB)
     vibedigi::sharedLog().setDir(dir.empty() ? std::string() : dir + "/.digimsgs");
     g.setLimitBytes(limitMb > 0 ? (uint64_t)(limitMb * 1024.0 * 1024.0) : 0);
+    /* ★★ V12 11-30 THE MESSAGE LOGS FOLLOW THE GALLERY SIZE (Stuart: "i've set my gallery to 10GB"): each may use a tenth of
+     *  the owner's gallery size (never less than its own default — 96 / 128 MB), and keeps up to 7 days inside that; the oldest
+     *  hours go first, the disk's last 64 MB is never used. 10 GB → 1 GB each ≈ 8 days of an all-band skimmer. */
+    {
+        const uint64_t share = limitMb > 0 ? (uint64_t)(limitMb * 1024.0 * 1024.0 / 10.0) : 0;
+        vibeavi::sharedTracker().log().setBudget(share, 7 * 86400.0);
+        vibedigi::sharedLog().setBudget(share, 7 * 86400.0);
+        LOGI("message logs: up to %.0f MB each, kept up to 7 days (a tenth of the gallery's %.0f MB, never below the defaults)",
+             (double)std::max<uint64_t>(share, 128ull << 20) / 1048576.0, limitMb);
+    }
     g_galleryPublic.store(publicRead);
     g_gallerySaveLive.store(saveLive);
     LOGI("gallery: %s, %.0f MB, %s, listeners' decodes %s", g.dir().empty() ? "(no directory)" : g.dir().c_str(), limitMb,

@@ -114,6 +114,14 @@ public:
         dir_ = dir; loaded_ = false; files_.clear(); diskOk_ = false;
     }
     std::string dir() { std::lock_guard<std::mutex> lk(m_); return dir_; }
+    /** ★ V12 11-30 (Stuart: "i've set my gallery to 10GB"): the folder's ceiling and how long it keeps FOLLOW THE OWNER'S
+     *  GALLERY SIZE — never below the log's own default (kDiskMaxBytes), never below a day; the disk's last 64 MB is still
+     *  never used and the oldest hours still give way first. 0 leaves a value as it is. */
+    void setBudget(uint64_t diskMax, double keepS) {
+        std::lock_guard<std::mutex> lk(m_);
+        if (diskMax) o_.diskMax = std::max<uint64_t>(kDiskMaxBytes, diskMax);
+        if (keepS > 0) o_.keepS = std::max(86400.0, keepS);
+    }
     /** For the tests: no thread, flush by hand. */
     void stop() {
         { std::lock_guard<std::mutex> lk(tm_); quit_ = true; }
