@@ -2603,6 +2603,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       applyGainLocked();   // ★ ...and so does the LOCK, which is per band for the same reason
       hwLockedCentre = lockedCentre ?? 0;
       spec?.setLockedCentre(hwLockedCentre);   // ★★ V12 11-30 fully zoomed out = the whole locked window (spectrum.ts fitLocked)
+      syncFmBand();   // ★★ V12 11-30 no BROADCAST FM section on a radio that cannot reach it
       syncIfMenu();   // ★ a locked range with more than one listener removes the control
       // ★ Search is narrowed to what this receiver can actually reach — see setTunableWindow().
       //   Set from here because this is where the lock becomes known, and re-set on every hwinfo
@@ -2610,7 +2611,6 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       setTunableWindow(lockedWindow());
       // ★★★ AND CATCH ANYTHING THAT GOT OUT. Clamping each call site fixes the paths we thought
       //     of; this fixes the ones we did not. The window only becomes KNOWN when hwinfo arrives,
-      syncFmBand();   // ★★ V12 11-30 no BROADCAST FM section on a radio that cannot reach it
       //     which can be after a session has already been restored — so the guard belongs here,
       //     where the answer first exists, rather than being duplicated at every tune.
       //     ★ Silent when nothing is wrong, which is almost always: this only fires when the dial
@@ -23010,6 +23010,13 @@ const MAX_TUNE_HZ = 1_800_000_000;
 // It teaches the shape of the radio instead of hiding it.
 let gapNudgeDir = 0;        // which way the last bounce was heading, 0 = not bounced
 
+/** ★★ V12 2026-11-30 THE BROADCAST FM SECTION ONLY WHERE FM CAN BE HEARD (Stuart, the RX888 locked to 0–32.4 MHz: "broadcast
+ *  fm options shouldnt be here on servers that cant reach fm"). Hidden when the owner's locked window, or the radio's own
+ *  ranges, do not touch 64–108 MHz (OIRT, Japan and CCIR) at all; a free-running radio with no ranges keeps it. */
+function syncFmBand(): void {
+  document.body.classList.toggle('noFmBand', !reachesFmBand(hwLockedCentre, spec?.captureBandwidth() ?? 0, radioCaps?.ranges ?? null));
+}
+
 /** Where the running radio can actually tune, or null when it has no gaps (a dongle). */
 function tuneRanges(): [number, number][] | null {
   const r = radioCaps?.ranges;
@@ -23132,13 +23139,6 @@ function rangeGapInitRo() {
   rangeGapRoInit = true;
   const wrap = document.getElementById('wfWrap');
   if (wrap && typeof ResizeObserver !== 'undefined') {
-/** ★★ V12 2026-11-30 THE BROADCAST FM SECTION ONLY WHERE FM CAN BE HEARD (Stuart, the RX888 locked to 0–32.4 MHz: "broadcast
- *  fm options shouldnt be here on servers that cant reach fm"). Hidden when the owner's locked window, or the radio's own
- *  ranges, do not touch 64–108 MHz (OIRT, Japan and CCIR) at all; a free-running radio with no ranges keeps it. */
-function syncFmBand(): void {
-  document.body.classList.toggle('noFmBand', !reachesFmBand(hwLockedCentre, spec?.captureBandwidth() ?? 0, radioCaps?.ranges ?? null));
-}
-
     new ResizeObserver((ents) => {
       const e = ents[ents.length - 1];
       if (e) rangeGapWrapW = e.contentRect.width;
