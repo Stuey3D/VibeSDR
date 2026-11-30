@@ -297,7 +297,7 @@ import { WholeModeResume, holdLapsed, WHOLE_LABEL, type WholeKind, type ResumeSt
 /** ★★ b100 main.ts split: EXPLAIN's readers (cwVocab + amateurExplain, lazy/explainText.ts) come the first time a box
  *  EXPLAIN can read shows (syncCwPlain → explainNow). Until they land a line shows as sent — then every view redraws. */
 const explainMod = lazyModule(() => import('./lazy/explainText'), 'EXPLAIN');
-import { cwHasWpmRange, cwWpmText } from '../../../src/utils/cwFormat';
+import { cwHasWpmRange, cwWpmText, cwAgeText } from '../../../src/utils/cwFormat';
 import { RTTY_WAITING, rttyShort, rttyJoin } from './rttySkim';   // ★★ V12 the RTTY skimmer's rows and card
 import { callHtml, wireQrz } from './qrzLink';
 import { autoBwOffered, shownEdges, type BwAutoState } from '../../../src/services/bwAuto';   // ★★ V12 the AUTO key
@@ -16426,10 +16426,7 @@ function decExt(mode: string): Exclude<DecoderMode, null> {
   if (mode === 'rtty') return rttySkim ? 'rttyskim' : 'rtty';
   return mode as Exclude<DecoderMode, null>;
 }
-function cwAge(ms: number): string {
-  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
-  return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`;
-}
+function cwAge(ms: number): string { return cwAgeText(ms); }   // ★ src/utils/cwFormat (the amateur map's LIVE view too)
 function cwFreq(sg: { hz: number; audio: number }): string {
   return sg.hz > 0 ? (sg.hz / 1e3).toFixed(2) : `${Math.round(sg.audio)} Hz`;
 }
@@ -20640,9 +20637,10 @@ function openDigiModesMapImpl(o: DigiMapOpts = {}) {
   // ★★★ b97 and the MAP CARD SYSTEM (mapChrome.ts as one plain script — gen-mapchrome-source.mjs), loaded with the map
   // ★★ b100 main.ts split: the window's page itself (digiMapPage.ts) comes with them too — never part of the first visit
   // ★★★ b101 and the MESSAGES tab's code (digiMsgsStandalone.ts as one plain script — the same generator), loaded with the map
-  void Promise.all([probeMapGL(), loadVibemapSource(), import('./generated/mapChromeSource'), import('./digiMapPage'), import('./generated/digiMsgsSource')]).then(([kit, m, mc, pg, dm]) => {
+  void Promise.all([probeMapGL(), loadVibemapSource(), import('./generated/mapChromeSource'), import('./digiMapPage'), import('./generated/digiMsgsSource'),
+    import('./generated/trackLayerSource')]).then(([kit, m, mc, pg, dm, tl]) => {   // ★★★ 11-30 the track layer: a station's card frame (makeCard)
     if (w.closed) return;
-    w.document.write(pg.spotsMapHtml(digiMapPageNow(), kit, m.VIBEMAP_JS, { layer, focus: o.focus || '', window: win }, mc.MAP_CHROME_JS, dm.DIGI_MSGS_JS));
+    w.document.write(pg.spotsMapHtml(digiMapPageNow(), kit, m.VIBEMAP_JS, { layer, focus: o.focus || '', window: win }, mc.MAP_CHROME_JS, dm.DIGI_MSGS_JS, tl.TRACK_LAYER_JS));
     w.document.close();
   }).catch((e) => {
     // ★ A dropped link while the map's code was on its way. Say so in the window that is open,

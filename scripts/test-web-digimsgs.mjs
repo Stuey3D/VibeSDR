@@ -14,6 +14,11 @@
 //   · a station tapped (its SPOTS row) → its OWN messages from the server (a 22 h old one too) + "Messages with …" and × ALL;
 //     a station popup's MESSAGES › does the same;
 //   · never faster than the 5 s floor; this server's own HTTP only;
+//   · ★★★ 11-30 a STATION's CARD (a SPOTS row, a MESSAGES row): its details and its messages (EXPAND / EXPLAIN), the track
+//     layer's card frame, its ×, inside the window at three sizes, one card at a time on a phone;
+//   · ★★★ 11-30 CW / RTTY overs in the MESSAGES (120 characters, wrapped; EXPLAIN = the box's CW reader); LIVE — the
+//     skimmers' view from a stand-in skimlive.json (pages of 100, unconfirmed rows, the 2 s floor, off = no asks); the last row
+//     and the page bar clear of the bottom bar at three sizes;
 //   · ★★★ 11-30 SPOTS (249 stations): pages of 100, the true total in the tab, the bar and the chip, page 3's last 49; the
 //     BAND and MODE rows' ALL chips (pressed with every chip on → all off; else → all on), remembered;
 //   · the tab, the keys and the rows on screen at 1440×900, 390×844 and 844×390.
@@ -46,6 +51,17 @@ setTimeout(() => { console.log('   FAIL deadline (300 s)'); process.exit(1); }, 
 
 // ── a day of decodes in the log's own files (vibe_digi_msglog.h: seq t mode call grid band snr hz dt via how msg) ──
 const SEEDED = 4000, KEY = 'DL7ARV', FILL = 240;
+const CW_OVER = 'CQ CQ DE G3CWX G3CWX PSE K TNX FER CALL UR RST 599 599 NAME IS JOHN QTH IS LONDON HW CPY? BK DE G3CWX K 73 ES GL OM';   // 120
+// ★★★ 11-30 the stand-in's skimlive.json (the server's background CW / RTTY skimmers, unconfirmed included): 150 signals
+const SKIM_N = 150;
+const skimLive = () => { const T = Date.now(); return { v: 1, t: T, lists: [
+  { kind: 'cw', band: '40m', centre: 7030000, width: 48000, signals: Array.from({ length: SKIM_N - 2 }, (_, i) => ({ id: i + 1, hz: 7006000 + i * 160, audio: 0, wpm: 18 + (i % 12), wpmLo: 17 + (i % 12), wpmHi: 20 + (i % 12),
+    snr: 3 + (i % 20), q: ['high', 'medium', 'low', 'poor'][i % 4], active: i % 3 !== 0, last: T - (i % 3 === 0 ? 40000 + i * 100 : 500 + i * 10), first: T - 120000,
+    call: i % 5 === 0 ? '' : `G${i}CW`, country: i % 5 === 0 ? '' : 'England', text: i === 1 ? 'VVV VVV ' + 'QRL? '.repeat(40) + 'CQ CQ DE G1CW G1CW K' : `CQ DE G${i}CW K` })) },
+  { kind: 'rtty', band: '20m', centre: 14085000, width: 48000, signals: [
+    { id: 1, hz: 14083000, audio: 0, shift: 170, set: true, baud: 45.45, reverse: false, settings: '45.45 baud · 170 Hz shift · normal', snr: 11, q: 'high', active: true, last: T - 300, first: T - 60000, call: 'DL1RTY', country: 'Germany', text: 'CQ TEST DL1RTY DL1RTY' },
+    { id: 2, hz: 14090000, audio: 0, shift: 170, set: false, baud: 0, reverse: false, settings: '', snr: 4, q: 'poor', active: true, last: T - 200, first: T - 3000, call: '', country: '', text: '' }] }] }; };
+const skimAsks = [];
 const CALLS = [['G4ABC', 'IO91'], ['EA8XYZ', 'IL18'], ['W1AW', 'FN31'], ['JA1ABC', 'PM95'], ['OH2BH', 'KP20'], ['VK2XYZ', 'QF56'], ['K1JT', 'FN20'], ['PY2ABC', 'GG66']];
 function seed(dir) {
   const d = path.join(dir, 'data', 'gallery', '.digimsgs');
@@ -55,12 +71,14 @@ function seed(dir) {
   for (let i = 0; i < SEEDED; i++) {
     const t = Math.floor((from + (i / SEEDED) * (23 * 3600 - 300)) / 15) * 15;
     const [c, g] = CALLS[i % CALLS.length];
-    let call = c, grid = g, msg = `CQ ${c} ${g}`;
+    let call = c, grid = g, msg = `CQ ${c} ${g}`, mode = 'FT8', how = '';
     if (i % 50 === 0) { call = KEY; grid = 'JO62'; msg = `CQ DX ${KEY} JO62`; }            // DL7ARV calls CQ every 50th
     else if (i % 50 === 25) { call = 'G4ABC'; grid = ''; msg = `${KEY} G4ABC -12`; }         // …and G4ABC answers it
+    else if (i % 100 === 13) { call = 'G3CWX'; grid = ''; mode = 'CW'; how = 'TEXT'; msg = CW_OVER; }       // ★ 11-30 a CW over (the sent text, 120)
+    else if (i % 100 === 63) { call = 'DL1RTY'; grid = ''; mode = 'RTTY'; how = 'TEXT'; msg = 'CQ TEST DL1RTY DL1RTY PSE K'; }   // …and an RTTY one
     else if (i % 7 === 3) { grid = ''; msg = `${CALLS[(i + 1) % CALLS.length][0]} ${c} RR73`; }
     const h = new Date(t * 1000); const name = `${h.getUTCFullYear()}${String(h.getUTCMonth() + 1).padStart(2, '0')}${String(h.getUTCDate()).padStart(2, '0')}-${String(h.getUTCHours()).padStart(2, '0')}.tsv`;
-    const line = [i + 1, t.toFixed(1), 'FT8', call, grid, '20m', -10 - (i % 12), 14074000 + (i % 2500), '0.10', '', '', msg].join('\t') + '\n';
+    const line = [i + 1, t.toFixed(1), mode, call, grid, '20m', -10 - (i % 12), 14074000 + (i % 2500), '0.10', '', how, msg].join('\t') + '\n';
     files.set(name, (files.get(name) || '') + line);
   }
   for (const [n, body] of files) fs.writeFileSync(path.join(d, n), body);
@@ -101,6 +119,7 @@ const asks = [];   // every digimsgs.json the page asked for: [ms, query]
 const srv = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x'), p = decodeURIComponent(u.pathname);
   if (/stations\.json$/.test(p)) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(stations())); return; }
+  if (p === '/vibeserver/skimlive.json') { skimAsks.push(Date.now()); res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(skimLive())); return; }
   if (p === '/vibeserver/digimsgs.json') {
     asks.push([Date.now(), u.search]);
     try { const r = await fetch(`http://127.0.0.1:${vsPort}${p}${u.search}`); const b = await r.text(); res.writeHead(r.status, { 'content-type': 'application/json' }); res.end(b); }
@@ -175,22 +194,31 @@ try {
   ok(await M.js(`${R}[0].dataset.key`) === `m:${SEEDED}` && await M.js(`!!document.querySelector('.trkList .rows .trkPager')`), `newest first (${await M.js(`${R}[0].dataset.key`)}), the page bar`);
   ok(await M.js(`/CQ|RR73|-1\\d/.test(${R}[0].querySelector('.id small').textContent) && /FT8 · 20m/.test(${R}[0].querySelector('.id small').textContent)`), `a collapsed row: mode · band · the message ("${await M.js(`${R}[0].querySelector('.id small').textContent`)}")`);
   ok(await M.js(`/^\\d\\d:\\d\\d:\\d\\d$/.test(${R}[0].querySelector('.agL').textContent)`), 'the UTC time on the right');
+  { // ★ 11-30 a CW over: the station's sent text, 120 characters, wrapped in the row (never clipped)
+    const c = JSON.parse(await M.js(`JSON.stringify((() => { const r = ${R}.find(x => x.dataset.call === 'G3CWX'); if (!r) return null; const sm = r.querySelector('small.dmSec'); const lh = parseFloat(getComputedStyle(sm).lineHeight) || 14;
+      return { txt: sm.textContent, lines: Math.round(sm.getBoundingClientRect().height / lh), clip: sm.scrollWidth > sm.clientWidth + 1, inRow: sm.getBoundingClientRect().bottom <= r.getBoundingClientRect().bottom + 0.5 }; })())`));
+    ok(c && c.txt.includes(CW_OVER) && /^CW · 20m · /.test(c.txt), `a CW over in the MESSAGES: its whole sent text ("${c?.txt.slice(0, 50)}…")`);
+    ok(c && c.lines >= 2 && !c.clip && c.inRow, `…wrapped cleanly in its row (${c?.lines} lines, clipped ${c?.clip})`);
+    ok(await M.js(`${R}.some(x => x.dataset.call === 'DL1RTY' && /RTTY · 20m · CQ TEST DL1RTY/.test(x.textContent))`), 'an RTTY over too');
+  }
   await shot(M, 'digimsgs-1440-collapsed.png');
 
   console.log('── EXPAND and EXPLAIN (the decoder box\'s) ──');
   const KEYS = `[...document.querySelectorAll('.trkList .hd .lKeys button')]`;
-  ok(await M.js(`${KEYS}.map(b => b.textContent).join()`) === 'EXPAND,EXPLAIN', `the keys in the list's head: ${await M.js(`${KEYS}.map(b => b.textContent).join()`)}`);
-  await M.js(`${KEYS}[0].click(); true`); await sleep(300);
+  ok(await M.js(`${KEYS}.map(b => b.textContent).join()`) === 'LIVE,EXPAND,EXPLAIN', `the keys in the list's bar: ${await M.js(`${KEYS}.map(b => b.textContent).join()`)}`);
+  await M.js(`${KEYS}[1].click(); true`); await sleep(300);
   const dkey = await M.js(`(() => { const r = [...document.querySelectorAll('.trkList .rows .dmRow')].find(x => x.dataset.call === '${KEY}'); return r ? r.querySelector('.dmDet').textContent : ''; })()`);
   ok(/JO62/.test(dkey) && /\d\d:\d\d:\d\dz/.test(dkey) && /-\d+\sdB/.test(dkey) && /DT\s\+0\.1\ss/.test(dkey) && /14\.07\d+\sMHz/.test(dkey) && /Germany/.test(dkey), `EXPAND: the detail line "${dkey}"`);
   // ★ the stand-in has no /location, so the window has no receiver: the distance and bearing from one, through the same code
   const withRx = await M.js(`(() => { const d = document.createElement('div'); d.innerHTML = VibeDigiMsgs.rowHtml(DMF.all.msgs.find(m => m.call === '${KEY}'), { me: { lat: 51.0, lon: -1.0 }, expand: true, explain: false }); return d.querySelector('.dmDet').textContent; })()`);
   ok(/ · 9\d\d\skm · \d+° · /.test(withRx), `…with a receiver (IO91): the distance and bearing too ("${withRx}")`);
   ok(await M.js(`${R}.every(r => !!r.querySelector('.dmMsg'))`) && await M.js(`localStorage.getItem('vibesdr.digiMsgsExpand')`) === '1', 'EXPAND: every row its message line; remembered');
-  await M.js(`${KEYS}[1].click(); true`); await sleep(300);
+  await M.js(`${KEYS}[2].click(); true`); await sleep(300);
   const ex = await M.js(`(() => { const r = [...document.querySelectorAll('.trkList .rows .dmRow')].find(x => x.dataset.call === '${KEY}'); return r ? [r.querySelector('.dmExpl')?.textContent || '', r.querySelector('.dmRaw')?.textContent || ''] : null; })()`);
   ok(ex && /DL7ARV/.test(ex[0]) && /(long-distance|DX)/i.test(ex[0]) && ex[0] !== ex[1] && /CQ DX DL7ARV JO62/.test(ex[1]), `EXPLAIN: "${ex?.[0]}" with the message as decoded under it ("${ex?.[1]}")`);
-  ok(await M.js(`localStorage.getItem('vibe.cwPlain')`) === '1' && await M.js(`${KEYS}.map(b => b.textContent).join()`) === 'COLLAPSE,RAW', 'EXPLAIN is the decoder box\'s own setting (vibe.cwPlain); the keys say COLLAPSE · RAW');
+  ok(await M.js(`localStorage.getItem('vibe.cwPlain')`) === '1' && await M.js(`${KEYS}.map(b => b.textContent).join()`) === 'LIVE,COLLAPSE,RAW', 'EXPLAIN is the decoder box\'s own setting (vibe.cwPlain); the keys say COLLAPSE · RAW');
+  { const c = JSON.parse(await M.js(`JSON.stringify((() => { const r = ${R}.find(x => x.dataset.call === 'G3CWX'); return r ? { ex: r.querySelector('.dmExpl')?.textContent || '', raw: r.querySelector('.dmRaw')?.textContent || '', want: VibeDigiMsgs.plainEnglish(${JSON.stringify(CW_OVER)}) } : null; })())`));
+    ok(c && c.ex === c.want && c.ex !== CW_OVER && c.raw === CW_OVER, `EXPLAIN on the CW over: the decoder box's CW reader ("${c?.ex.slice(0, 60)}…"), the text as sent under it`); }
   await shot(M, 'digimsgs-1440-explained.png');
 
   console.log('── a message → its station; a station → its messages ──');
@@ -198,9 +226,25 @@ try {
   await M.js(`[...document.querySelectorAll('.trkList .rows .dmRow')].find(x => x.dataset.call === '${KEY}').click(); true`); await sleep(500);
   const sv = await M.js(`JSON.stringify(window.__sv.at(-1) || null)`);
   ok(sv && Math.abs(JSON.parse(sv)[0] - 52.5) < 1 && Math.abs(JSON.parse(sv)[1] - 13.0) < 2, `a ${KEY} message tapped: the map centred on its station (${sv})`);
+  const CARD = `document.querySelector('.vtl-card:not([hidden]) .stCard')`;
+  ok(await M.until(`!!${CARD} && ${CARD}.querySelector('.stH').textContent === '${KEY}'`, 5000) && await M.js(`/whole day in the MESSAGES tab/.test(${CARD}.textContent) && ${CARD}.querySelectorAll('.dmRow').length > 0`),
+    `…and its station's card opens: its held messages, the way to its whole day (${await M.js(`${CARD} ? ${CARD}.querySelectorAll('.dmRow').length : -1`)} rows)`);
   await M.js(`document.querySelector('.trkList .hd .tab[data-tab="spots"]').click(); true`); await sleep(400);
   await M.js(`document.querySelector('.trkList .rows .trkRow[data-key="${KEY}"]').click(); true`); await sleep(300);
   ok(await M.js(`msgKey`) === KEY, `its SPOTS row tapped: the MESSAGES follow ${KEY}`);
+  console.log('── a station\'s CARD (its SPOTS row) ──');
+  ok(await M.until(`!!${CARD} && DMF.one && DMF.one.ok === true && /MESSAGES · 160/.test(${CARD}.textContent)`, 12000), `its card, its whole day from the server: "${await M.js(`${CARD} ? ${CARD}.querySelector('.stS').textContent : ''`)}"`);
+  { const c = JSON.parse(await M.js(`JSON.stringify((() => { const c = ${CARD}; return { t: c.textContent, rows: c.querySelectorAll('.dmRow').length, g4: [...c.querySelectorAll('.dmRow')].some(r => r.dataset.call === 'G4ABC'), sel: document.querySelector('.trkList .rows .trkRow.sel')?.dataset.key || '',
+      frame: !!c.closest('.vtl-card') && !!c.closest('.vtl-card').querySelector(':scope > .vtl-x') && !!c.closest('.vtl-sc') }; })())`));
+    ok(/Germany/.test(c.t) && /JO62/.test(c.t) && /930 km/.test(c.t) && /FT8 · 20m/.test(c.t) && /Last heard \d\d:\d\d:\d\d UTC/.test(c.t) && /Heard by|decod/i.test(c.t), `the details: country, locator, distance, mode · band, last heard, how ("${c.t.slice(0, 160)}…")`);
+    ok(c.rows === 50 && c.g4 && /All 160 in the MESSAGES tab/.test(c.t), `its messages, newest first: ${c.rows} rows (what it sent and what was sent to it) + "All 160 in the MESSAGES tab ›"`);
+    ok(c.frame && c.sel === KEY, `the track layer's card frame (× on the frame, the body scrolling); its LIST row lit (${c.sel})`); }
+  ok(await M.js(`(() => { const r = [...${CARD}.querySelectorAll('.dmRow')].find(x => x.dataset.call === '${KEY}'); return !!r && !!r.querySelector('.dmExpl') && !!r.querySelector('.dmDet'); })()`), 'EXPAND / EXPLAIN as set (the detail line, the plain English)');
+  await M.js(`${CARD}.querySelector('[data-stk="explain"]').click(); true`); await sleep(400);
+  ok(await M.js(`localStorage.getItem('vibe.cwPlain') === '0' && !${CARD}.querySelector('.dmExpl') && ${CARD}.querySelector('[data-stk="explain"]').textContent === 'EXPLAIN'`), 'the card\'s EXPLAIN key: the same setting (now RAW)');
+  await M.js(`${CARD}.querySelector('[data-stk="explain"]').click(); true`); await sleep(300);
+  await M.js(`document.querySelector('.vtl-card:not([hidden]) .vtl-x').click(); true`); await sleep(300);
+  ok(await M.js(`!document.querySelector('.vtl-card:not([hidden])') && !document.querySelector('.trkList .rows .trkRow.sel')`), 'its × closes it (the row unlit)');
   await M.js(`${TAB}.click(); true`);
   ok(await M.until(`DMF.one && DMF.one.ok === true && DMF.one.key === '${KEY}'`, 12000), `its own list from the server (key=): ${await M.js(`JSON.stringify(DMF.one && { key: DMF.one.key, n: DMF.one.msgs.length, total: DMF.one.total })`)}`);
   await sleep(400);
@@ -264,6 +308,78 @@ try {
   ok(await pressed('data-mode-all') === 'true' && await pressed('data-mode') === 'true,true' && await M.js(`spots.length`) === ST.length, `MODE ALL again: every mode on (${await M.js(`spots.length`)} spots)`);
   ok(await M.js(`(() => { const f = JSON.parse(localStorage.getItem('vibesdr.digiMapFilter') || '{}'); return f.bandOff.length === 0 && f.modeOff.length === 0; })()`), 'the filter remembered: none off');
 
+  console.log('── LIVE: the CW / RTTY skimmers\' view (skimlive.json) ──');
+  {
+    await M.js(`document.querySelector('.trkList .hd .tab[data-tab="spots"]').click(); true`); await sleep(300);
+    const LK = `[...document.querySelectorAll('.trkList .hd .lKeys button')]`;
+    ok(await M.js(`${LK}.map(b => b.textContent).join()`) === 'LIVE', `SPOTS: a LIVE key (${await M.js(`${LK}.map(b => b.textContent).join()`)})`);
+    ok(await M.js(`(() => { const b = ${LK}[0], s = document.querySelector('.trkList .hd .srt'); return b.closest('.hd') === s.closest('.hd') && s.nextElementSibling === b.parentElement && !MC.controls().contains(b); })()`), 'in the list\'s bottom bar, beside the sort (not in MAP CONTROLS)');
+    const n0 = skimAsks.length;
+    await M.js(`${LK}[0].click(); true`);
+    ok(await M.until(`document.querySelectorAll('.trkList .rows .skRow').length === 100`, 6000), `LIVE on: a page of 100 skimmer rows (${await M.js(`document.querySelectorAll('.trkList .rows .skRow').length`)})`);
+    const lv = JSON.parse(await M.js(`JSON.stringify({ keys: ${LK}.map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join(), tabs: [...document.querySelectorAll('.trkList .hd .tab')].filter(t => t.offsetParent).length,
+      tot: document.querySelector('.trkList .trkPager .pgTot')?.textContent || '', first: document.querySelector('.trkList .rows .skRow').textContent, chip: document.querySelector('.mDock[data-dock="list"] .cn')?.textContent,
+      store: localStorage.getItem('vibesdr.digiMapLive') })`));
+    ok(lv.keys.startsWith('LIVE*') && lv.tabs === 0 && lv.tot === `${SKIM_N} signals` && lv.chip === String(SKIM_N) && lv.store === '1', `LIVE pressed, no tabs, "${lv.tot}", the chip ${lv.chip}, remembered`);
+    const rw = JSON.parse(await M.js(`JSON.stringify((() => { const rs = [...document.querySelectorAll('.trkList .rows .skRow')]; const u = rs.find(r => r.querySelector('.nmT.none')); const c = rs.find(r => r.dataset.call === 'G1CW'); const w = rs.find(r => /waiting for parameter/.test(r.textContent));
+      const tx = c && c.querySelector('.skTx'); return { unc: u ? u.querySelector('.nmT').textContent : null, cw: c ? c.textContent : '', ell: tx ? getComputedStyle(tx).direction === 'rtl' && tx.scrollWidth > tx.clientWidth : false, wait: !!w, rtty: rs.some(r => /DL1RTY/.test(r.textContent) && /RTTY/.test(r.textContent) && r.textContent.includes("45/170")) }; })())`));
+    ok(rw.unc === '\u2014' && rw.wait && rw.rtty, `unconfirmed rows (no call: "${rw.unc}"), RTTY still finding its settings, RTTY with its settings`);
+    ok(/G1CW/.test(rw.cw) && /7\.0062 MHz/.test(rw.cw) && /40m/.test(rw.cw) && /wpm/.test(rw.cw) && /dB/.test(rw.cw) && rw.ell, `a CW row: MHz · band · CW · wpm · SNR, its long text ellipsised from the left ("${rw.cw.slice(0, 70)}…")`);
+    ok(await M.js(`/^\u25cf/.test(document.querySelector('.trkList .rows .skRow .agL').textContent)`), 'heard-now signals first');
+    await sleep(5200);
+    const ga = skimAsks.slice(n0); const gaps = ga.slice(1).map((t, i) => t - ga[i]);
+    ok(ga.length >= 2 && ga.length <= 5 && Math.min(...gaps) >= 1850, `polled every 2 s, never faster: ${ga.length} asks, the shortest gap ${Math.min(...gaps)} ms`);
+    ok(await M.js(`performance.getEntriesByType('resource').filter(e => /skimlive\.json/.test(e.name)).every(e => new URL(e.name).host === '127.0.0.1:${PORT}')`), 'this server\'s own HTTP');
+    await M.js(`[...document.querySelectorAll('.trkList .hd .lKeys button')][0].click(); true`); await sleep(400);
+    const n1 = skimAsks.length;
+    ok(await M.js(`!document.querySelector('.trkList .rows .skRow') && [...document.querySelectorAll('.trkList .hd .tab')].length >= 2 && localStorage.getItem('vibesdr.digiMapLive') === '0'`), 'LIVE off: back to the tabs, remembered');
+    await sleep(4500);
+    ok(skimAsks.length === n1, `…and no more asks (${skimAsks.length - n1} in 4.5 s)`);
+  }
+
+  console.log('── the last row and the page bar clear of the bottom bar ──');
+  for (const [w, h, name] of [[1440, 900, 'desktop'], [390, 844, 'phone'], [844, 390, 'phone landscape']]) {
+    await M.call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 900 });
+    await sleep(900);
+    await M.js(`MC.card('list', true); document.querySelector('.trkList .hd .tab[data-tab="spots"]').click(); true`); await sleep(700);
+    const g = JSON.parse(await M.js(`(async () => { const rows = document.querySelector('.trkList .rows'); rows.scrollTop = rows.scrollHeight; await new Promise(r => setTimeout(r, 250));
+      const rs = [...rows.querySelectorAll('.trkRow')]; const last = rs.at(-1), pg = rows.querySelector('.trkPager'), hd = document.querySelector('.trkList .hd'), chip = document.querySelector('.mDock[data-dock="list"]');
+      const b = (e) => e ? e.getBoundingClientRect() : null; const L = b(last), P = b(pg), H = b(hd), C = b(chip), R = b(rows);
+      const over = (a, c) => !!(a && c && c.width > 0 && a.left < c.right && a.right > c.left && a.top < c.bottom && a.bottom > c.top + 2);   // ★ the chip's rim (1 px) sits on the bar's top line
+      return JSON.stringify({ last: L && Math.round(L.bottom), pager: P && Math.round(P.bottom), bar: H && Math.round(H.top), rowsB: R && Math.round(R.bottom), chipT: C && Math.round(C.top),
+        clear: !!(L && P && H) && L.bottom <= H.top + 0.5 && P.bottom <= H.top + 0.5 && L.bottom <= R.bottom + 0.5 && P.bottom <= R.bottom + 0.5 && !over(L, C) && !over(P, C) }); })()`));
+    ok(g.clear, `${name} ${w}×${h}: scrolled to the end, the last row and the page bar above the bar and the chip (${JSON.stringify(g)})`);
+    const kb = JSON.parse(await M.js(`JSON.stringify((() => { const s = document.querySelector('.trkList .hd .srt'), t = s.querySelector('.srtT'), k = document.querySelector('.trkList .hd .lKeys'), hd = document.querySelector('.trkList .hd');
+      const r = (e) => { const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.right)]; };
+      return { srt: r(s), btn: r(t), btnSW: t.scrollWidth, btnCW: t.clientWidth, keys: r(k), bar: r(hd), cs: getComputedStyle(t).maxWidth + '/' + getComputedStyle(t).overflow + '/' + getComputedStyle(s).flex + '/' + getComputedStyle(t).flexShrink,
+        ok: t.getBoundingClientRect().right <= k.getBoundingClientRect().left + 0.5 && t.scrollWidth <= t.clientWidth + 1 && k.getBoundingClientRect().right <= hd.getBoundingClientRect().right + 0.5 }; })())`));
+    ok(kb.ok, `${name}: the sort and LIVE side by side in the bar, neither cut (${JSON.stringify(kb)})`);
+    await shot(M, `digimsgs-end-${w}x${h}.png`);
+    await M.js(`document.querySelector('.trkList .rows').scrollTop = 0; true`);
+  }
+  console.log('── the station card on a phone: it fits, one card at a time ──');
+  for (const [w, h, name] of [[390, 844, 'phone'], [844, 390, 'phone landscape'], [1440, 900, 'desktop']]) {
+    await M.call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 900 });
+    await sleep(800);
+    await M.js(`(() => { const r = document.querySelector('.trkList .rows'); r.scrollTop = 0; document.querySelector('.trkList .hd .tab[data-tab="spots"]').click(); return true; })()`); await sleep(400);
+    await M.js(`document.querySelector('.trkList .rows .trkRow[data-key="G4ABC"]').click(); true`);
+    ok(await M.until(`!!document.querySelector('.vtl-card:not([hidden]) .stCard')`, 5000), `${name}: G4ABC's row → its card`);
+    const g = JSON.parse(await M.js(`JSON.stringify((() => { const c = document.querySelector('.vtl-card:not([hidden])').getBoundingClientRect(), x = document.querySelector('.vtl-card:not([hidden]) .vtl-x').getBoundingClientRect();
+      const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
+      const hit = document.elementFromPoint(x.left + x.width / 2, x.top + x.height / 2);
+      return { inside: c.left >= -1 && c.right <= vw + 1 && c.top >= -1 && c.bottom <= vh + 1, x: !!hit && !!hit.closest('.vtl-x'), w: Math.round(c.width), h: Math.round(c.height), vw, vh }; })())`));
+    ok(g.inside && g.x, `${name} ${w}×${h}: the card inside the window, its × on top (${JSON.stringify(g)})`);
+    if (w < 600) {   // ★ a phone held upright (mapCards.ts CARD_NARROW_W): one card at a time; landscape shows more, side by side
+      await M.js(`MC.card('stats', true); true`); await sleep(400);
+      ok(await M.js(`!document.querySelector('.vtl-card:not([hidden])')`), `${name}: STATS opened → the card shuts (one card at a time)`);
+      await M.js(`document.querySelector('.trkList .rows .trkRow[data-key="G4ABC"]').click(); true`); await sleep(500);
+      ok(await M.js(`!!document.querySelector('.vtl-card:not([hidden])') && !MC.view.isCardOpen('stats')`), `${name}: the card again → STATS shuts`);
+    }
+    await shot(M, `digimsgs-card-${w}x${h}.png`);
+    await M.js(`document.querySelector('.vtl-card:not([hidden]) .vtl-x')?.click(); true`); await sleep(300);
+  }
+  await M.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+
   console.log('── on screen at each size ──');
   for (const [w, h, name] of [[1440, 900, 'desktop'], [390, 844, 'phone'], [844, 390, 'phone landscape']]) {
     await M.call('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 900 });
@@ -271,7 +387,7 @@ try {
     await M.js(`MC.card('list', true); ${TAB}.click(); true`); await sleep(700);
     const vis = await M.js(`(() => { const ins = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.left >= -1 && r.right <= innerWidth + 1 && r.top >= -1 && r.bottom <= innerHeight + 1; };
       const keys = [...document.querySelectorAll('.trkList .hd .lKeys button')]; const row = document.querySelector('.trkList .rows .dmRow');
-      return JSON.stringify({ tab: ins(${TAB}) || !!${TAB}, keys: keys.length === 2 && keys.every(ins), row: ins(row) }); })()`);
+      return JSON.stringify({ tab: ins(${TAB}) || !!${TAB}, keys: keys.length === 3 && keys.every(ins), row: ins(row) }); })()`);
     const o = JSON.parse(vis || '{}');
     ok(o.tab && o.keys && o.row, `${name} ${w}×${h}: the tab, EXPAND / EXPLAIN and a row on screen (${vis})`);
     await shot(M, `digimsgs-${w}x${h}.png`);

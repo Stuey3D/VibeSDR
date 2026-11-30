@@ -101,6 +101,11 @@ export interface MapChromeMore extends MapChrome {
   listKeys(keys: Array<{ id: string; label: string; on: boolean; title?: string }>, onKey: (id: string) => void): void;
   /** ★★★ b101 the list's filter line ("Messages with DL7ARV · × ALL") — '' = none (TrackView.setFilter). */
   filter(words: string, onClear: () => void): void;
+  /** ★★★ 11-30 a host's item card (a station on the amateur map) in the track layer's card frame: open / refresh it (its body
+   *  replaced only when `html` changed), shut it, which key it shows ('' = none). */
+  itemCard(key: string, html: string, o?: { aria?: string; onFill?: (body: HTMLElement) => void; onClose?: () => void }): void;
+  itemCardShut(): void;
+  itemCardKey(): string;
 }
 
 export function mountMapChrome(o: MapChromeHostOpts): MapChromeMore {
@@ -112,6 +117,9 @@ export function mountMapChrome(o: MapChromeHostOpts): MapChromeMore {
     cardBody: (id, avail = true) => v.cardBody(id, avail),
     listKeys: (k, f) => v.setListKeys(k, f),
     filter: (w, f) => v.setFilter(w, f),
+    itemCard: (k, h, o) => v.itemCard(k, h, o),
+    itemCardShut: () => v.itemCardShut(),
+    itemCardKey: () => v.itemCardKey(),
     controls: () => v.controlsSlot(),
     ranges: (r, cur, f, label) => { if (f) rangeCb = f; v.setRanges(r, cur, label); },
     legend: (h) => v.setLegend(h),

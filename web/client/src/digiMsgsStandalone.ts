@@ -18,6 +18,8 @@ import { explainSpot, showRawUnder } from '../../../src/utils/amateurExplain';
 import { countryForCallsign } from '../../../src/services/callsignCountry';
 import { gridToLatLon, haversineKm } from '../../../src/services/grid';
 import { digiModeStyle } from '../../../src/utils/digiModes';
+import { plainEnglish } from '../../../src/utils/cwVocab';
+import { SkimLivePoller, skimLiveUrl, skimRowHtml, SKIM_LIVE_POLL_MS } from './skimLive';
 
 const EXPLAINER: SpotExplainer = { explainSpot, showRawUnder };
 const esc = (v: unknown) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
@@ -50,10 +52,15 @@ export function rowHtml(m: DigiMsg, o: { me: { lat: number; lon: number } | null
   }
   return `<div class="trkRow kvRow dmRow${o.expand ? ' dmX' : ''}" role="button" tabindex="0" data-nofocus="1" data-key="m:${m.id}" data-call="${esc(m.call)}">`
     + `<span class="id"><b><i class="sw" style="background:${colour}"></i><span class="nmT">${esc(m.call)}</span>`
-    + `<span class="kv">${pill.map((t) => `<span>${esc(t)}</span>`).join('<i></i>')}</span></b>${second ? `<small>${esc(second)}</small>` : ''}${more}</span>`
+    + `<span class="kv">${pill.map((t) => `<span>${esc(t)}</span>`).join('<i></i>')}</span></b>${second ? `<small class="dmSec">${esc(second)}</small>` : ''}${more}</span>`
     + `<span class="rg"></span><span class="ag"><span class="agL">${esc(hms(m.t))}</span><span class="agS">${esc(hms(m.t).slice(0, 5))}</span></span></div>`;
 }
 
 export { DigiLogFollower, digiMsgWindowS, DIGI_MSGS_PATH, avMsgInWindow, avMsgLabel, avLogCount, avLogEndWords };
+/* ★★★ 11-30 the LIST's LIVE view (skimLive.ts): the background CW / RTTY skimmers' rows; EXPLAIN = the decoder box's CW / RTTY
+ *  reader (src/utils/cwVocab plainEnglish) */
+export { SkimLivePoller, skimLiveUrl, skimRowHtml, SKIM_LIVE_POLL_MS, plainEnglish };
+/* ★★★ 11-30 a STATION's card (the amateur map, digiMapPage.ts stationCard): the bearing and the call's country, the same code */
+export { bearingDeg, countryForCallsign as countryOf };
 /** This device's ceiling for the list (src/utils/mapCeiling.ts clientMapRows — 4 096 … 32 768). */
 export const ceiling = (): number => avMsgCeiling();

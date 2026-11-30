@@ -17,10 +17,13 @@ import { avLogNew, avLogNext, avLogApply, AV_MSGS_POLL_MS, type AvLog, type AvLo
 
 export const DIGI_MSGS_PATH = '/vibeserver/digimsgs.json';
 
-/** One decode from the server's log. `t`: UTC s (the slot's start); `hz`: RF; `dt`: WSJT-X's DT (s), where the mode has one. */
+/** One decode from the server's log (FT8 … PSK, and ★ 11-30 CW / RTTY overs: mode "CW" / "RTTY", how "TEXT", msg = the sent text). `t`: UTC s (the slot's start); `hz`: RF; `dt`: WSJT-X's DT (s), where the mode has one. */
 export interface DigiMsg { id: number; t: number; mode: string; call: string; grid?: string; band?: string; snr: number; hz: number;
   dt?: number; via?: string; how?: string; msg?: string }
 
+/** ★★★ 11-30 a message's longest text: a CW or RTTY over (how "TEXT") is the station's actual sent text, up to 120
+ *  characters (the server's cap); FT8 and the rest are far shorter. */
+export const DIGI_MSG_MAX = 120;
 const str = (v: unknown, max: number, re: RegExp) => (typeof v === 'string' ? v.replace(re, '').slice(0, max) : '');
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 /** Printable ASCII only, as the server keeps it (an off-air message: anything may have been sent). */
@@ -39,7 +42,7 @@ export function parseDigiMsgs(raw: unknown): AvMsgPage<DigiMsg> | null {
     const id = num(m.id), t = num(m.t);
     const call = str(m.call, 16, /[^A-Za-z0-9/]/g).toUpperCase(), mode = str(m.mode, 16, /[^A-Za-z0-9+\-.]/g);
     if (id == null || t == null || id <= 0 || !call || !mode) continue;
-    const grid = str(m.grid, 8, /[^A-Za-z0-9]/g), band = str(m.band, 8, /[^A-Za-z0-9.]/g), via = text(m.via, 40), how = str(m.how, 8, /[^A-Za-z0-9]/g), msg = text(m.msg, 48);
+    const grid = str(m.grid, 8, /[^A-Za-z0-9]/g), band = str(m.band, 8, /[^A-Za-z0-9.]/g), via = text(m.via, 40), how = str(m.how, 8, /[^A-Za-z0-9]/g), msg = text(m.msg, DIGI_MSG_MAX);
     const dt = num(m.dt);
     msgs.push({ id, t, mode, call, snr: Math.round(num(m.snr) ?? 0), hz: Math.max(0, num(m.hz) ?? 0),
       ...(grid ? { grid } : {}), ...(band ? { band } : {}), ...(dt != null ? { dt } : {}), ...(via ? { via } : {}), ...(how ? { how } : {}), ...(msg ? { msg } : {}) });

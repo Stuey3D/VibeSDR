@@ -15,6 +15,11 @@ export function cwWpmText(s: { wpm: number; wpmLo?: number; wpmHi?: number }): s
   }
   return `${Math.round(Number(s.wpm) || 0)} wpm`;
 }
+/** How long ago a skimmer row was heard — "12s", "4m", "2h" (the decoder box's age column, and the amateur map's LIVE view). */
+export function cwAgeText(ms: number, now: number = Date.now()): string {
+  const s = Math.max(0, Math.round((now - ms) / 1000));
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)}m` : `${Math.round(s / 3600)}h`;
+}
 /** True when `cwWpmText` would draw a range (the list widens its speed column for it). */
 export function cwHasWpmRange(s: { wpmLo?: number; wpmHi?: number }): boolean {
   const ok = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;

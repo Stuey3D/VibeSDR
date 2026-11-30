@@ -114,6 +114,30 @@
   }
   var RX_HTML = '<svg width="18" height="18" viewBox="0 0 18 18"><path d="M9 2 L16 8 L14 8 L14 16 L4 16 L4 8 L2 8 Z" fill="#ffcf5a" stroke="#2a1d00" stroke-width="1.2"/></svg>';
 
+  /** ★★★ 11-30 AN ITEM'S CARD, the frame alone: a box that does not scroll, its × on the frame, its body scrolling inside
+   *  (.vtl-sc) — the b98 rule. create() makes its card with it; a host that draws its own markers (the amateur map's
+   *  stations, mapChrome.ts itemCard) shows its items' cards in the SAME frame, styled and placed the same. Hidden until
+   *  shown; presses inside never reach the map. */
+  function makeCard(doc, cont, onClose) {
+    addStyle(doc);
+    var card = doc.createElement('div');
+    card.className = 'vtl-card'; card.hidden = true;
+    card.setAttribute('role', 'dialog');
+    var sc = doc.createElement('div'); sc.className = 'vtl-sc';   // ★★★ b98 the part that scrolls (the × stays on the frame)
+    var xsp = doc.createElement('div'); xsp.className = 'vtl-xsp'; xsp.setAttribute('aria-hidden', 'true');
+    var body = doc.createElement('div');
+    var x = doc.createElement('button');
+    x.className = 'vtl-x'; x.type = 'button'; x.textContent = '×'; x.title = 'Close'; x.setAttribute('aria-label', 'Close');
+    x.onclick = function () { onClose(); };
+    sc.appendChild(xsp); sc.appendChild(body);
+    card.appendChild(x); card.appendChild(sc);
+    cont.appendChild(card);
+    ['mousedown', 'touchstart', 'wheel', 'dblclick', 'click', 'pointerdown'].forEach(function (ev) {
+      card.addEventListener(ev, function (e) { e.stopPropagation(); }, { passive: true });
+    });
+    return { el: card, sc: sc, body: body, x: x };
+  }
+
   function create(map, L, opts) {
     opts = opts || {};
     var doc = (map.getContainer && map.getContainer().ownerDocument) || document;
@@ -124,22 +148,9 @@
     var rx = null, rxMk = null, fitted = false, destroyed = false;
     var labelZoom = opts.labelZoom || 11;
 
-    // ── the card ──
-    var card = doc.createElement('div');
-    card.className = 'vtl-card'; card.hidden = true;
-    card.setAttribute('role', 'dialog');
-    var sc = doc.createElement('div'); sc.className = 'vtl-sc';   // ★★★ b98 the part that scrolls (the × stays on the frame)
-    var xsp = doc.createElement('div'); xsp.className = 'vtl-xsp'; xsp.setAttribute('aria-hidden', 'true');
-    var cardBody = doc.createElement('div');
-    var x = doc.createElement('button');
-    x.className = 'vtl-x'; x.type = 'button'; x.textContent = '×'; x.title = 'Close'; x.setAttribute('aria-label', 'Close');
-    x.onclick = function () { select(null, true); };
-    sc.appendChild(xsp); sc.appendChild(cardBody);
-    card.appendChild(x); card.appendChild(sc);
-    cont.appendChild(card);
-    ['mousedown', 'touchstart', 'wheel', 'dblclick', 'click', 'pointerdown'].forEach(function (ev) {
-      card.addEventListener(ev, function (e) { e.stopPropagation(); }, { passive: true });
-    });
+    // ── the card (makeCard: the same frame a host's own item card uses — mapChrome.ts itemCard) ──
+    var cw = makeCard(doc, cont, function () { select(null, true); });
+    var card = cw.el, sc = cw.sc, cardBody = cw.body, x = cw.x;
 
     // ── no glide while the map itself moves (markers would trail the map) ──
     var nogT = null;
@@ -660,5 +671,5 @@
              refreshCard: function () { cardHtml = ''; renderCard(); }, cardEl: function () { return cardBody; } };
   }
 
-  global.VibeTrackLayer = { create: create, esc: esc };
+  global.VibeTrackLayer = { create: create, makeCard: makeCard, esc: esc };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -9,6 +9,8 @@ import { avLogNew, avLogNext, avLogApply, avLogEndWords, AV_MSGS_PATH } from '..
 import { spotDetailParts, spotMsgLines, fmtSpotTimeSec, bearingDeg } from '../src/utils/spotDetail';
 import { explainSpot, showRawUnder } from '../src/utils/amateurExplain';
 import { countryForCallsign } from '../src/services/callsignCountry';
+import { plainEnglish } from '../src/utils/cwVocab';
+import { skimRows, skimRowHtml, skimLiveUrl, SkimLivePoller, SKIM_LIVE_POLL_MS } from '../web/client/src/skimLive';
 
 let pass = 0, fail = 0;
 const ok = (c: unknown, what: string) => { c ? pass++ : fail++; console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -88,6 +90,57 @@ console.log('── EXPAND and EXPLAIN: the decoder box\'s words ──');
   const how = spotMsgLines({ mode: 'PSK31', msg: '', how: 'CQ', callsign: 'OH2BH' }, EX, countryForCallsign);
   ok(how.length >= 1 && /OH2BH/.test(how[0].text), `a skimmer's spot, no message: what it heard ("${how[0]?.text}")`);
   ok(spotMsgLines({ mode: 'FT8', msg: '', callsign: 'X' }, null).length === 0, 'nothing to say: no line');
+}
+
+console.log('── ★ 11-30 CW and RTTY overs in the MESSAGES (how TEXT, the sent text up to 120) ──');
+{
+  const long = 'CQ CQ DE G4ABC G4ABC PSE K TNX FER CALL UR RST 599 599 NAME IS JOHN QTH IS LONDON HW CPY? BK DE G4ABC K 73 ES GL OM';
+  const p = parseDigiMsgs({ v: 2, seq: 2, total: 2, msgs: [{ id: 2, t: now, mode: 'CW', call: 'G4ABC', band: '40m', snr: 12, hz: 7023400, how: 'TEXT', msg: long + ' EXTRA WORDS PAST THE CAP' },
+    { id: 1, t: now, mode: 'RTTY', call: 'DL1XYZ', band: '20m', snr: 8, hz: 14085000, how: 'TEXT', msg: 'CQ TEST DL1XYZ DL1XYZ' }] })!;
+  ok(p && p.msgs.length === 2 && p.msgs[0].msg!.length === 120 && p.msgs[0].how === 'TEXT' && p.msgs[0].mode === 'CW', `a CW over kept to 120 characters (${p?.msgs[0].msg?.length})`);
+  const EX = { explainSpot, showRawUnder };
+  const cw = spotMsgLines({ mode: 'CW', msg: long, how: 'TEXT', callsign: 'G4ABC' }, EX, countryForCallsign);
+  ok(cw[0]?.kind === 'expl' && cw[0].text === plainEnglish(long) && cw[1]?.kind === 'raw' && cw[1].text === long, `EXPLAIN on a CW over: the decoder box's CW reader (cwVocab plainEnglish) — "${cw[0]?.text.slice(0, 60)}…"`);
+  const rt = spotMsgLines({ mode: 'RTTY', msg: 'CQ TEST DL1XYZ DL1XYZ', how: 'TEXT', callsign: 'DL1XYZ' }, null);
+  ok(rt.length === 1 && rt[0].text === 'CQ TEST DL1XYZ DL1XYZ', 'RAW on an RTTY over: as sent');
+}
+console.log('── ★ 11-30 LIVE: the skimmers\' rows (skimlive.json) ──');
+{
+  ok(skimLiveUrl('http://h:8073/vibeserver/digimsgs.json?x=1') === 'http://h:8073/vibeserver/skimlive.json' && skimLiveUrl('') === '', 'the URL: the same host, its own path');
+  const T = 1_800_000_000_000;
+  const rows = skimRows({ v: 1, t: T, lists: [
+    { kind: 'cw', band: '40m', centre: 7030000, width: 48000, signals: [
+      { id: 1, hz: 7021000, audio: 0, wpm: 22, wpmLo: 20, wpmHi: 24, snr: 14, q: 'high', active: false, last: T - 30000, first: T - 90000, call: 'G4ABC', country: 'England', text: 'TU 5NN' },
+      { id: 2, hz: 7025500, audio: 0, wpm: 18, snr: 6, q: 'low', active: true, last: T - 1000, first: T - 5000, call: '', country: '', text: 'X'.repeat(500) + ' CQ CQ' }] },
+    { kind: 'rtty', band: '20m', centre: 14085000, width: 48000, signals: [
+      { id: 7, hz: 14083000, audio: 0, shift: 170, set: true, baud: 45.45, reverse: false, settings: '45.45 baud · 170 Hz', snr: 9, q: 'medium', active: true, last: T - 500, first: T - 9000, call: 'DL1XYZ', country: 'Germany', text: 'CQ TEST DL1XYZ' },
+      { id: 8, hz: 14090000, audio: 0, shift: 170, set: false, baud: 0, reverse: false, settings: '', snr: 3, q: 'poor', active: true, last: T - 800, first: T - 2000, call: '', country: '', text: '' },
+      null, 'junk'] },
+    { kind: 'ft8', signals: [{ id: 1 }] }] });
+  ok(rows.length === 4 && rows.map((r) => r.key).join() === 's:rtty:20m:7,s:rtty:20m:8,s:cw:40m:2,s:cw:40m:1', `every signal, heard now first then the latest: ${rows.map((r) => r.key).join()}`);
+  ok(rows[2].sig.text.length === 160 && rows[2].sig.text.endsWith('CQ CQ'), 'the live tail kept (its last 160 characters)');
+  const h = skimRowHtml(rows[3], { explain: false, now: T });
+  ok(/G4ABC/.test(h) && /7\.0210 MHz/.test(h) && /40m/.test(h) && />CW</.test(h) && /20–24 wpm/.test(h) && /\+14 dB/.test(h) && /30s/.test(h) && /TU 5NN/.test(h) && / gone/.test(h), 'a CW row: call, MHz, band, CW, the speed range, SNR, when, its text');
+  const u = skimRowHtml(rows[2], { explain: false, now: T });
+  ok(/nmT none">—</.test(u) && /skTx/.test(u) && /●/.test(u), 'unconfirmed (no call yet): — , heard now');
+  const r1 = skimRowHtml(rows[0], { explain: false, now: T });
+  ok(/RTTY/.test(r1) && /45\/170/.test(r1) && /DL1XYZ/.test(r1), 'an RTTY row: its settings (the box\'s rttyShort)');
+  ok(/waiting for parameter detection/.test(skimRowHtml(rows[1], { explain: false, now: T })), 'RTTY still finding its settings: the box\'s words');
+  const ex = skimRowHtml(rows[3], { explain: true, plain: plainEnglish, now: T });
+  ok(ex.includes(plainEnglish('TU 5NN').replace(/&/g, '&amp;')) && plainEnglish('TU 5NN') !== 'TU 5NN', `EXPLAIN: the box's reader ("${plainEnglish('TU 5NN')}")`);
+  ok(skimRows(null).length === 0 && skimRows({ lists: 'x' }).length === 0, 'not an answer: no rows');
+  // the floor: never faster than 2 s, one ask in flight, nothing while not wanted
+  let t = 0, asks = 0, wanted = true;
+  const P = new SkimLivePoller({ url: 'http://h/vibeserver/skimlive.json', now: () => t, wanted: () => wanted, onChange: () => {},
+    fetchJson: async () => { asks++; return { ok: true, status: 200, json: { v: 1, t: 1, lists: [] } }; } });
+  P.tick(); await new Promise((r) => setTimeout(r, 0));
+  t = 500; P.tick(); await new Promise((r) => setTimeout(r, 0));
+  t = SKIM_LIVE_POLL_MS; P.tick(); await new Promise((r) => setTimeout(r, 0));
+  wanted = false; t = 10 * SKIM_LIVE_POLL_MS; P.tick(); await new Promise((r) => setTimeout(r, 0));
+  ok(asks === 2 && P.ok === true, `the floor: ${asks} asks (0 ms, 500 ms refused, 2 s, hidden refused)`);
+  const P4 = new SkimLivePoller({ url: 'u', wanted: () => true, onChange: () => {}, fetchJson: async () => ({ ok: false, status: 404, json: null }) });
+  P4.tick(); await new Promise((r) => setTimeout(r, 0));
+  ok(P4.ok === false, 'an older server (404): no LIVE');
 }
 
 console.log('── one code: the decoder box and the map ──');

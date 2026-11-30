@@ -79,7 +79,7 @@ const CSS = `
 .trkList .hd .srt button:first-child{border-radius:4px 0 0 4px;margin-left:0}.trkList .hd .srt button:last-child{border-radius:0 4px 4px 0}
 .trkList .hd .srt button[aria-pressed="true"]{background:#ffd34d;color:#111;border-color:#ffd34d}
 /* ★★★ b101 the list's own KEYS (the amateur map's MESSAGES: EXPAND, EXPLAIN — the decoder box's), the sort's look */
-.trkList .hd .lKeys{display:inline-flex;margin-left:4px;gap:3px}
+.trkList .hd .lKeys{display:inline-flex;margin-left:4px;gap:3px;flex:none}   /* ★ 11-30 never squashed (LIVE beside the sort): the tabs scroll instead */
 .trkList .hd .lKeys button{background:#1e2a36;color:#cfd9e3;border:1px solid #33475a;border-radius:4px;font:700 9.5px/1 ui-monospace,Menlo,monospace;padding:3px 5px;cursor:pointer}
 .trkList .hd .lKeys button[aria-pressed="true"]{background:#ffd34d;color:#111;border-color:#ffd34d}
 .trkList .hd .lKeys button:focus-visible{outline:2px solid #ffd34d}
@@ -1469,6 +1469,7 @@ export class TrackView {
     this.cardOrder = cardOpenRule(this.cardOrder.filter((x) => this.cardAvail.has(x)), id, on);
     if (on && id === 'help') { this.helpBody(); this.helpPad(); }
     if (on && !STICKY_CARDS.has(id)) this.shortEdgeTuck();
+    if (on && !STICKY_CARDS.has(id) && this.narrow()) this.itemCardShut();   // ★★★ 11-30 a phone: one card at a time
     if (save) this.cardsSave();
     this.cardsLayout();
     this.fitPauseForCards();
@@ -3194,7 +3195,59 @@ export class TrackView {
     // ★★★ 11-30 chosen on the map, its row on another page: that page opens, the row lit
     else if (k && k !== was && this.pgSrc) this.pageReveal(k);
   }
+  /* ★★★ 11-30 A HOST's ITEM CARD (the amateur map's stations, Stuart: "clicking a row … should open a DETAIL CARD, the way
+   *  the AIR & SEA map does"): a host that draws its own markers shows its item's card in the track layer's OWN card frame
+   *  (tracklayer.js makeCard — .vtl-card: the × on a frame that does not scroll, the body scrolling) in the same chip-free
+   *  rectangle (--trk-vtl-*), with the same selection rules — its LIST row lit, AUTO held while it is open, BACK / Escape /
+   *  × close it. A phone (one card at a time) shuts the transient cards when it opens, and it shuts when one opens. */
+  private hcard: { el: HTMLElement; sc: HTMLElement; body: HTMLElement } | null = null;
+  private hcardKey = '';
+  private hcardHtml = '';
+  private hcardClose: (() => void) | null = null;
+  private hcardMaking = false;
+  /** Open (or refresh — its body replaced only when the HTML changed, its scroll kept) a host's item card; onFill after a
+   *  redraw; onClose when it shuts (its ×, BACK, another chosen, a phone's other card). */
+  itemCard(key: string, html: string, o: { aria?: string; onFill?: (body: HTMLElement) => void; onClose?: () => void } = {}) {
+    const w = window as any;
+    if (!w.VibeTrackLayer?.makeCard) {
+      if (this.hcardMaking) return;
+      this.hcardMaking = true;
+      void import('./generated/trackLayerSource').then(({ TRACK_LAYER_JS }) => {
+        if (!w.VibeTrackLayer) runSource(TRACK_LAYER_JS);
+        this.hcardMaking = false;
+        if (w.VibeTrackLayer?.makeCard) this.itemCard(key, html, o);
+      }).catch((e) => { this.hcardMaking = false; console.error('[tracks] item card', e); });
+      return;
+    }
+    if (!this.hcard) this.hcard = w.VibeTrackLayer.makeCard(document, this.mapHost, () => this.itemCardShut());
+    const c = this.hcard!;
+    const fresh = key !== this.hcardKey;
+    if (fresh && this.hcardKey) { const f = this.hcardClose; this.hcardClose = null; try { f?.(); } catch (e) { console.error('[tracks] item card', e); } }
+    this.hcardClose = o.onClose ?? null;
+    if (fresh || html !== this.hcardHtml) {
+      c.body.innerHTML = html; this.hcardHtml = html;
+      c.el.setAttribute('aria-label', o.aria || key);
+      try { o.onFill?.(c.body); } catch (e) { console.error('[tracks] item card fill', e); }
+    }
+    this.hcardKey = key;
+    if (c.el.hidden && this.narrow()) this.closeTransients();   // ★ a phone: one card at a time
+    c.el.hidden = false;
+    if (fresh) c.sc.scrollTop = 0;
+    if (this.sel !== key) this.markSel(key);
+  }
+  /** The key whose card is open ('' = none). */
+  itemCardKey(): string { return this.hcard && !this.hcard.el.hidden ? this.hcardKey : ''; }
+  /** Shut the host's item card (its row unlit, AUTO resumes). */
+  itemCardShut() {
+    if (!this.hcard || this.hcard.el.hidden) return;
+    this.hcard.el.hidden = true;
+    const k = this.hcardKey; this.hcardKey = ''; this.hcardHtml = '';
+    const f = this.hcardClose; this.hcardClose = null;
+    if (this.sel === k) this.markSel('');
+    try { f?.(); } catch (e) { console.error('[tracks] item card', e); }
+  }
   private select(k: string) {
+    if (!k) this.itemCardShut();
     this.layer?.select(k || null);
     // ★★★ b98 nothing chosen = no card: an AIRCRAFT's card is the ADS-B layer's own, and Escape / BACK left it open
     if (!k) try { this.acLayer?.deselect?.(); } catch (e) { console.error('[tracks] deselect', e); }

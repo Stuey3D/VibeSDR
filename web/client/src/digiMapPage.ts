@@ -37,7 +37,7 @@ export interface DigiMapPage {
   msgUrl?: string;
 }
 
-export function spotsMapHtml(c: DigiMapPage, kit: MapGLKit | null, VIBEMAP_JS: string, open: { layer: DigiMapLayer; focus: string; window: string } = { layer: 'spots', focus: '', window: '24h' }, CHROME_JS = '', MSGS_JS = ''): string {
+export function spotsMapHtml(c: DigiMapPage, kit: MapGLKit | null, VIBEMAP_JS: string, open: { layer: DigiMapLayer; focus: string; window: string } = { layer: 'spots', focus: '', window: '24h' }, CHROME_JS = '', MSGS_JS = '', TRACK_JS = ''): string {
   const me = c.me;
   const pts = c.pts;
   const aprsPts = c.aprsPts;
@@ -59,9 +59,11 @@ export function spotsMapHtml(c: DigiMapPage, kit: MapGLKit | null, VIBEMAP_JS: s
 <script src="${mapglVendor(kit.base, 'vibemapgl-compat.js')}">${ES}` : '';
   const safe = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
 
-  return `<!doctype html><meta charset="utf-8"><title>VibeSDR — Amateur Map</title>
+  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>VibeSDR — Amateur Map</title>
 ${glHead}
 <style>
+  /* ★★★ 11-30 the window's own VIEWPORT (it had none: a phone laid it out 980 px wide, never the map cards' phone layout —
+   *  one card at a time, the station card fitting); cover, as every map (mapChrome.ts coverOn). */
   /* ★★★ b97 THE MAP CARD SYSTEM (docs/v12/MAP-CONTROL-CARDS.md; window.VibeMapChrome = mapChrome.ts, inlined below): the map
    *  takes the window; ✕ (closes it) top-left; LAYERS / STATS / MAP CONTROLS chips pop out their cards; the LIST drawer
    *  bottom-left; RATE top-right while this radio decodes; HELP and the scale bottom-right. The old top bar (count, SHOW,
@@ -85,8 +87,10 @@ ${glHead}
   .lrow .lc{margin-left:auto;padding-left:8px;color:#93a3b4}
   .lrow.foot{color:#93a3b4;font-size:10px;margin-top:4px}
   .lrow .asym{display:inline-flex;width:16px;height:16px;flex:0 0 16px}
-  .sw{width:11px;height:11px;border-radius:50%;flex:0 0 11px}
-  .sw.mk{width:14px;height:14px;flex:0 0 14px;box-shadow:0 0 0 1.2px #1a1a1a;font:bold 9px/14px ui-monospace,Menlo,monospace;text-align:center}
+  /* ★ 11-30 the KEY's swatches only (.lrow): a bare .sw also caught the LIST bar's sort label (mapChrome .srtT .sw — "LATEST"
+   *  squeezed to 11 px, cut under the next key) */
+  .lrow .sw{width:11px;height:11px;border-radius:50%;flex:0 0 11px}
+  .lrow .sw.mk{width:14px;height:14px;flex:0 0 14px;box-shadow:0 0 0 1.2px #1a1a1a;font:bold 9px/14px ui-monospace,Menlo,monospace;text-align:center}
   /* MAP CONTROLS: our filters (band, mode, radio, sources) and the clock */
   .amSel{display:flex;flex-wrap:wrap;gap:4px}
   .amClock{font:12px ui-monospace,Menlo,monospace;color:#93a3b4;margin-top:8px}
@@ -95,13 +99,33 @@ ${glHead}
   .maplibregl-ctrl-attrib a{color:#9fb0c2}
   /* ★★★ b101 the MESSAGES tab's rows (digiMsgsStandalone.ts rowHtml): EXPAND's detail line and the message (EXPLAIN's plain
    *  English, the message as decoded under it, dim) wrap — the row's one-line rule is for its title lines only */
-  .trkList .trkRow.dmRow .id small.dmDet{white-space:normal;color:#93a3b4;font-size:10.5px;margin-top:2px}
-  .trkList .trkRow.dmRow .id small.dmMsg{white-space:normal;overflow-wrap:anywhere;color:#e8eef5;font-size:11.5px;margin-top:2px}
-  .trkList .trkRow.dmRow .id small.dmExpl{color:#ffe7a8}
-  .trkList .trkRow.dmRow .id small.dmRaw{color:#8fa2b5;font-size:10.5px;margin-top:1px}
+  :is(.trkList,.stCard) .trkRow.dmRow .id small.dmDet{white-space:normal;color:#93a3b4;font-size:10.5px;margin-top:2px}
+  :is(.trkList,.stCard) .trkRow.dmRow .id small.dmMsg{white-space:normal;overflow-wrap:anywhere;color:#e8eef5;font-size:11.5px;margin-top:2px}
+  :is(.trkList,.stCard) .trkRow.dmRow .id small.dmExpl{color:#ffe7a8}
+  :is(.trkList,.stCard) .trkRow.dmRow .id small.dmRaw{color:#8fa2b5;font-size:10.5px;margin-top:1px}
+  /* ★★★ 11-30 a CW / RTTY over is the station's sent text (up to 120 characters): the collapsed row's line wraps too */
+  :is(.trkList,.stCard) .trkRow.dmRow .id small.dmSec{white-space:normal;overflow-wrap:anywhere}
+  /* ★★★ 11-30 LIVE (skimLive.ts skimRowHtml): the skimmer's text as it arrives — its END shown, ellipsised from the left */
+  .trkList .trkRow.skRow .id small.skTx{direction:rtl;text-align:left;color:#e8eef5;font:11.5px/1.35 ui-monospace,Menlo,monospace;margin-top:2px}
+  .trkList .trkRow.skRow .id small.skTx bdi{direction:ltr;unicode-bidi:isolate}
+  .trkList .trkRow.skRow .id small.skTx.wait{color:#8fa2b5;font-style:italic}
+  .trkList .trkRow.skRow.gone{opacity:.62}
+  .trkList .trkRow.skRow .nmT.none{color:#8fa2b5}
   .pop a.dmLink{color:#1a5fb4;font-weight:bold;cursor:pointer}
+  /* ★★★ 11-30 A STATION's CARD (stationCardHtml) in the track layer's card frame (.vtl-card, mapChrome itemCard) */
+  .stCard .stH{display:flex;align-items:center;gap:7px;font-weight:700;font-size:14px;color:#fff;margin-bottom:3px}
+  .stCard .stH .sw{display:inline-block;width:10px;height:10px;border-radius:50%;flex:none}
+  .stCard .stL{color:#dfe7ef;font-size:11.5px;overflow-wrap:anywhere}
+  .stCard .stL.d{color:#93a3b4}
+  .stCard .stS{display:flex;align-items:center;gap:6px;margin:9px 0 4px;padding-top:7px;border-top:1px solid #243243;font:700 10px/1 ui-monospace,Menlo,monospace;letter-spacing:.08em;color:#b9c6d3}
+  .stCard .stS .sp{flex:1}
+  .stCard .stS button{background:#1e2a36;color:#cfd9e3;border:1px solid #33475a;border-radius:4px;font:700 9.5px/1 ui-monospace,Menlo,monospace;padding:3px 5px;cursor:pointer}
+  .stCard .stS button[aria-pressed="true"]{background:#ffd34d;color:#111;border-color:#ffd34d}
+  .stCard .trkRow{padding:4px 2px;cursor:default}
+  .stCard .stMore{display:block;margin-top:6px;color:#ffd34d;font-weight:700;font-size:11px;cursor:pointer;text-decoration:none}
 ${ST}
 </head><body>
+<script>${TRACK_JS.replace(/<\/script/gi, '<\\/script')}${ES}
 <script>${CHROME_JS.replace(/<\/script/gi, '<\\/script')}${ES}
 <script>${MSGS_JS.replace(/<\/script/gi, '<\\/script')}${ES}
 <script>
@@ -577,6 +601,7 @@ function dmView() {
   return { list: list, words: words, count: count, st: st, filt: filt };
 }
 function dmKeyPress(id) {
+  if (id === 'live') { liveFlip(); return; }
   if (id === 'expand') { dmExpand = !dmExpand; try { localStorage.setItem(DM_EXPAND_KEY, dmExpand ? '1' : '0'); } catch (e) { /* private */ } }
   else if (id === 'explain') {
     dmExplain = !dmExplain;
@@ -590,9 +615,113 @@ function dmKeyPress(id) {
 // ★ …and the box's EXPLAIN pressed there reaches here (the storage event of the same origin)
 addEventListener('storage', (e) => { if (e.key !== DM_EXPLAIN_KEY) return; dmExplain = e.newValue === '1'; if (dmExplain) dmExpand = true; listSync(); });
 
+/* ★★★ 11-30 LIVE — a key in the list's bottom bar, beside the sort (Stuart: the list box switches, like a live view, to the
+ *  CW / RTTY SKIMMER VIEW): every signal this server's background CW and RTTY skimmers are decoding now, unconfirmed ones (no
+ *  call yet) included — window.VibeDigiMsgs SkimLivePoller / skimRowHtml (web/client/src/skimLive.ts, the decoder box's
+ *  row pieces). The map and the other tabs stay CONFIRMED spots only. GET skimlive.json beside digimsgs.json (this server's
+ *  own HTTP) every 2 s, never faster, only while LIVE is on and this window is shown. Offered once the server answers it (an
+ *  older server: no key — AGENTS.md). Remembered per viewer. */
+const SKIM_URL = DM && MSG_URL ? DM.skimLiveUrl(MSG_URL) : '';
+const LIVE_KEY = 'vibesdr.digiMapLive';
+var liveOn = false;
+try { liveOn = localStorage.getItem(LIVE_KEY) === '1'; } catch (e) { /* private window */ }
+var SKP = SKIM_URL ? new DM.SkimLivePoller({   // ★ var: listSync may run before this line (it reads SKP && …)
+  url: SKIM_URL,
+  fetchJson: (u) => fetch(u, { cache: 'no-store' }).then((r) => (r.ok ? r.json().then((j) => ({ ok: true, status: r.status, json: j })) : { ok: false, status: r.status, json: null })),
+  wanted: () => liveOn && document.visibilityState === 'visible',
+  onChange: () => { liveSync(); listSync(); },
+}) : null;
+let liveProbed = false;
+/** The poll to the key's state: running while LIVE is on (and the server answers it); one ask to learn whether it does. */
+function liveSync() {
+  if (!SKP) return;
+  if (liveOn && SKP.ok !== false) SKP.start(); else SKP.stop();
+  if (!liveOn && !liveProbed) { liveProbed = true; SKP.tick(true); }
+}
+function liveFlip() {
+  liveOn = !liveOn;
+  try { localStorage.setItem(LIVE_KEY, liveOn ? '1' : '0'); } catch (e) { /* private window */ }
+  liveSync(); listSync();
+}
+document.addEventListener('visibilitychange', () => { if (SKP && liveOn && document.visibilityState === 'visible') SKP.tick(); });
+function liveView(keys) {
+  const rows = SKP.rows, nowMs = Date.now();
+  MC.listTabs([], 'live', () => {});
+  MC.listKeys(keys.concat([{ id: 'explain', label: dmExplain ? 'RAW' : 'EXPLAIN', on: dmExplain, title: dmExplain ? 'Show the CW and RTTY as sent' : 'Explain the CW and RTTY in plain English (press again for the text as sent)' }]), dmKeyPress);
+  MC.filter('', () => {});
+  const act = rows.filter((r) => r.sig.active).length, unc = rows.filter((r) => !r.sig.call).length;
+  MC.list({ items: [], count: rows.length, rx: me,
+    rows: rows.length ? { keys: rows.map((r) => r.key), html: (i) => DM.skimRowHtml(rows[i], { explain: dmExplain, plain: DM.plainEnglish, now: nowMs }), noun: 'signals', total: rows.length, ctx: 'live' } : undefined,
+    rowsHtml: rows.length ? undefined : '<div class="trkRow" style="cursor:default"><span class="id"><small>' + esc(SKP.ok === null ? 'Asking the server for its skimmers\u2019 signals\u2026'
+      : 'No CW or RTTY signal is being decoded right now \u2014 the background skimmers list each one here as soon as it is heard.') + '</small></span></div>',
+    status: 'LIVE \u00b7 ' + rows.length.toLocaleString('en-GB') + ' CW / RTTY signal' + (rows.length === 1 ? '' : 's') + ' (' + act + ' heard now' + (unc ? ', ' + unc + ' not yet confirmed' : '') + ')' });
+  MC.listSort(null, () => {}, 'signals');
+}
+
+/* ★★★ 11-30 A STATION's CARD (Stuart: "clicking a row in the SPOTS list should open a DETAIL CARD, the way the AIR & SEA map
+ *  does for an aircraft"): its details (call, country, locator, distance + bearing, bands, modes, SNR, last heard, how heard)
+ *  and its messages — the MESSAGES rows (EXPAND / EXPLAIN as set, CW / RTTY overs too), newest first. In the track layer's
+ *  card frame through the chrome (MC.itemCard: the same frame, place and rules as a ship's or a node's card; a phone shows
+ *  one card at a time). A SPOTS row and a MESSAGES row (and a LIVE row with a call) open it; the map still centres on it.
+ *  Its messages are the station's own day from the server once its SPOTS row chose it (msgPick → DMF's key=, the one
+ *  floored follower — never a second poll), else the ones held that name it, with the way to its whole day. */
+let cardCall = '';
+const CARD_ROWS = 50;
+function stationOf(call) { return spots.find((x) => x.callsign === call) || stored.get(call) || live.find((x) => x.callsign === call) || null; }
+function stationCardHtml(call) {
+  const s = stationOf(call), nowMs = srvNow ? srvNow * 1000 : Date.now();
+  const st = s && STYLE[s.fam || s.mode] ? STYLE[s.fam || s.mode] : null;
+  const col = s && s.colour ? s.colour : st ? st.colour : '#9fb0c2';
+  const country = (s && s.country) || (DM ? DM.countryOf(call) : '') || '';
+  const L = [];
+  const line = (t, d) => { if (t) L.push('<div class="stL' + (d ? ' d' : '') + '">' + esc(t) + '</div>'); };
+  line(country);
+  if (s) {
+    const brg = me && s.lat != null && DM ? Math.round(DM.bearingDeg(me, { lat: s.lat, lon: s.lon })) : null;
+    line([s.grid, s.km != null ? Number(s.km).toLocaleString('en-GB') + ' km' : '', brg != null ? brg + '\u00b0' : ''].filter(Boolean).join(' \u00b7 '));
+    line([s.mode, s.band, s.snr != null ? (s.snr > 0 ? '+' : '') + s.snr + ' dB' : '', s.frequency ? (s.frequency / 1e6).toFixed(4) + ' MHz' : ''].filter(Boolean).join(' \u00b7 '));
+    if ((s.bands && s.bands.length > 1) || (s.modes && s.modes.length > 1)) line(['Bands ' + (s.bands || [s.band]).join(' '), 'Modes ' + (s.modes || [s.mode]).join(' ')].join(' \u00b7 '), true);
+    line('Last heard ' + fmtSpotTime(s.timestamp) + ' UTC (' + amAgo((nowMs - s.timestamp) / 1000) + ')' + (s.stored && s.count ? ' \u00b7 heard ' + s.count + '\u00d7' : ''), true);
+    line([s.stored ? amSrcWords(s.src) : 'Heard by this page\u2019s decoder', heardBy(s)].filter(Boolean).join(' \u00b7 '), true);
+  } else line('No locator from it in this window \u2014 not on the map.', true);
+  let msgs = '';
+  if (DMF && DMF.all.ok === true) {
+    const nowS = Date.now() / 1000, w = dmWindow();
+    const own = DMF.one && DMF.one.ok && DMF.one.key === call;
+    const src = own ? DMF.one.msgs : DMF.all.msgs.filter((m) => dmHas(m, call));
+    const list = DM.avMsgInWindow(src, w, nowS);
+    const total = own ? Math.max(list.length, DMF.one.total || 0) : list.length;
+    const keys = '<button type="button" data-stk="expand" aria-pressed="' + dmExpand + '">' + (dmExpand ? 'COLLAPSE' : 'EXPAND') + '</button>'
+      + '<button type="button" data-stk="explain" aria-pressed="' + dmExplain + '">' + (dmExplain ? 'RAW' : 'EXPLAIN') + '</button>';
+    msgs = '<div class="stS"><span>MESSAGES \u00b7 ' + total.toLocaleString('en-GB') + '</span><span class="sp"></span>' + (list.length ? keys : '') + '</div>'
+      + (list.length ? list.slice(0, CARD_ROWS).map((m) => DM.rowHtml(m, { me: me, expand: dmExpand, explain: dmExplain })).join('')
+        : '<div class="stL d">' + esc(own || DMF.one ? 'No messages from or to ' + call + ' in this window.' : 'Fetching its messages\u2026') + '</div>')
+      + (list.length > CARD_ROWS || !own ? '<a class="stMore" href="#" data-stmsgs="1">' + esc(own ? 'All ' + total.toLocaleString('en-GB') + ' in the MESSAGES tab \u203a' : 'Its whole day in the MESSAGES tab \u203a') + '</a>' : '');
+  }
+  return '<div class="stCard"><div class="stH"><i class="sw" style="background:' + (/^#[0-9a-fA-F]{3,8}$/.test(col) ? col : '#9fb0c2') + '"></i><span>' + esc(call) + '</span></div>' + L.join('') + msgs + '</div>';
+}
+function cardSync() { if (cardCall && MC) cardShow(); }   // ★ its × / BACK / another card clear cardCall (onClose)
+function cardShow() {
+  const k = cardCall;
+  MC.itemCard(k, stationCardHtml(k), {
+    aria: k + ' \u2014 station details and messages',
+    onFill: (body) => {
+      for (const b of body.querySelectorAll('[data-stk]')) b.onclick = () => dmKeyPress(b.getAttribute('data-stk'));
+      const a = body.querySelector('[data-stmsgs]'); if (a) a.onclick = (e) => { e.preventDefault(); const c = cardCall; MC.itemCardShut(); msgOpen(c); };
+    },
+    onClose: () => { if (cardCall === k) cardCall = ''; },
+  });
+}
+function cardOpen(call) {
+  if (!call || !MC) return;
+  cardCall = call;
+  cardShow();
+}
+
 /* ── THE LIST: a tab per layer with something in the window (and the live one); latest or nearest first; every row, pages of 100 ── */
 let listSort = 'latest';
 function listSync() {
+  cardSync();   // ★★★ 11-30 an open station card follows (its messages, EXPAND / EXPLAIN)
   const n = amCounts();
   const tabs = ['spots', 'aprs', 'mesh', 'beacons'].filter((t) => n[t] > 0 || t === liveLayer || t === openedOn);
   // ★★★ b101 MESSAGES beside the stations, wherever this server keeps the log (its first answer came back)
@@ -601,11 +730,13 @@ function listSync() {
   if (dmOn) { tabs.splice(tabs.indexOf('spots') + 1, 0, 'messages'); n.messages = dv.count; }
   const tab = tabs.indexOf(tabPick) >= 0 ? tabPick : tabs.indexOf(liveLayer) >= 0 ? liveLayer : tabs.indexOf(openedOn) >= 0 ? openedOn : tabs[0] || 'spots';
   const LBL = { spots: 'SPOTS', aprs: 'APRS', mesh: 'MESH', beacons: 'BEACONS', messages: dv ? 'MESSAGES \u00b7 ' + dv.words : 'MESSAGES' };
+  const liveKeys = SKP && SKP.ok === true ? [{ id: 'live', label: 'LIVE', on: liveOn, title: liveOn ? 'Back to the lists (confirmed spots)' : 'Every CW and RTTY signal the skimmers are decoding now, unconfirmed ones too' }] : [];
+  if (liveOn && liveKeys.length) { liveView(liveKeys); return; }
   MC.listTabs(tabs.length > 1 ? tabs.map((t) => ({ id: t, label: LBL[t], n: n[t] })) : [], tab, (id) => { tabPick = id; listSync(); });
-  MC.listKeys(tab === 'messages' ? [
+  MC.listKeys(liveKeys.concat(tab === 'messages' ? [
     { id: 'expand', label: dmExpand ? 'COLLAPSE' : 'EXPAND', on: dmExpand, title: dmExpand ? 'One line a message' : 'Show each message\u2019s locator, distance, bearing, exact time, SNR, DT and frequency' },
     { id: 'explain', label: dmExplain ? 'RAW' : 'EXPLAIN', on: dmExplain, title: dmExplain ? 'Show the messages as sent' : 'Explain the messages in plain English (press again for the messages as sent)' },
-  ] : [], dmKeyPress);
+  ] : []), dmKeyPress);
   MC.filter(tab === 'messages' && msgKey ? 'Messages with ' + msgKey : '', () => { msgPick(''); listSync(); });
   if (tab === 'messages') {
     const msgs = dv.list;
@@ -656,16 +787,18 @@ function listSync() {
 }
 function rowPick(key) {
   // ★★★ b101 a MESSAGE → its station on the map (where it gave a locator in this window)
-  if (key && key.indexOf('m:') === 0) {
-    const row = MC.root.querySelector('.trkRow[data-key="' + key.replace(/[^m:0-9]/g, '') + '"]');
+  // ★★★ 11-30 …and a LIVE row (s:) the same: its station, where it is on the map
+  if (key && (key.indexOf('m:') === 0 || key.indexOf('s:') === 0)) {
+    const row = Array.from(MC.root.querySelectorAll('.trkRow[data-key]')).find((r) => r.getAttribute('data-key') === key);
     const call = row ? row.getAttribute('data-call') || '' : '';
-    if (!call) return;
+    if (!call) { if (key.indexOf('s:') === 0) MC.view.note('Not confirmed yet \u2014 no call heard from this signal.', 2500); return; }
+    cardOpen(call);   // ★★★ 11-30 its station's card
     if (!spots.some((s) => s.callsign === call)) { MC.view.note('Not on the map \u2014 no locator from ' + call + ' in this window.', 2500); return; }
     focusKey = call; MC.fitPause(); focusOnce();
     return;
   }
   // ★★★ b101 a STATION → its messages are the MESSAGES tab's (as the AIR & SEA map's aircraft)
-  if (key && (stored.has(key) || live.some((s) => s.callsign === key))) msgPick(key);
+  if (key && (stored.has(key) || live.some((s) => s.callsign === key))) { msgPick(key); cardOpen(key); }   // ★★★ 11-30 …and its card
   focusKey = key || ''; MC.fitPause(); focusOnce();
 }
 /* ── STATS (digiMapStats.ts digiStats — the app's same numbers), as the card system's tabs of rows ── */
@@ -1108,6 +1241,7 @@ addEventListener('message', (ev) => {
 paintChrome();
 fetchStations(true).then(schedulePoll);
 dmStart();   // ★★★ b101 the MESSAGES tab's log
+liveSync();  // ★★★ 11-30 LIVE: the skimmers' list (one ask to learn the server has it; polled while on)
 
 // Clock + panel toggles
 function tick() {
