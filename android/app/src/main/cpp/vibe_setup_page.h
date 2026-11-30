@@ -2666,6 +2666,21 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <h2>Background decoding</h2>
         <p class="why">What this radio does when nobody is connected. When the first listener arrives it pauses and they land
            where <b>Where new listeners land</b> (below, under Listener options) says; when the last one leaves it carries on.</p>
+        <!-- ★★★ rx888-everything (TEST BUILD, Stuart 2026-11-30: "a single button to enable everything"). Drawn ONLY where the
+             radio's own answer says it can run (/vibeserver/hardware bgEverything.offered — a locked range holding all of HF,
+             e.g. the RX888 at 0–32.4 MHz). Saved as "everything":true inside the same background setting; the profiles
+             below are kept as they are and run again when it is off. -->
+        <div id="bgEvBox" class="hide" style="margin:10px 0 12px;padding:8px 10px;border-left:3px solid var(--amber)">
+          <label style="display:flex;gap:8px;align-items:center">
+            <input type="checkbox" id="bgEverything" style="width:16px;height:16px;accent-color:var(--amber)">
+            <span><b>Decode everything (test build)</b></span></label>
+          <p class="hint" style="margin:4px 0">Every decoder this server can run in the background, on every frequency it knows in this
+            radio&rsquo;s range, all at once &mdash; the band skimmers on every amateur band, DSC, NAVTEX, HFDL, WEFAX, weather RTTY,
+            NDB and SSTV. It runs instead of your profiles below, which are kept exactly as they are and come back when you untick
+            it. Listeners still come first; if the CPU or the decoder slots run short, decode depth drops first and then the
+            lowest rows wait &mdash; the admin page and the log say which and why. PSK Reporter stays as you set it.</p>
+          <div class="hint" id="bgEvPlan" style="margin:4px 0"></div>
+        </div>
         <div id="bgKindRow">
           <label style="display:flex;align-items:center;gap:10px"><input type="radio" name="bgKind" id="bgKindManual" value="manual">
             <span><b>Manual</b> &mdash; an RF centre with your choice of VFOs and decoders</span></label>
@@ -7705,6 +7720,7 @@ async function renderHw() {
         show("hwAutoPpm", cs.autoPpm === true);   // ★★ V12 auto-PPM: only where DAB can run (an older server: absent = hidden)
       } else show("hwAutoPpm", false); }
     afcPaint(hw && hw.afc);
+    bgEvPaint(hw && hw.bgEverything);   // ★★★ rx888-everything (TEST BUILD): Decode everything — drawn only where offered
     icomRender(hw, r, drv);
     capsApply();   // ★★ V12 the radio has answered: its own caps now decide this tab
   }
@@ -9955,11 +9971,32 @@ function spRender() {
     $("spMapKeepNote").textContent = w; $("spMapKeepNote").classList.toggle("hide", !w);
   }
 }
+/* ★★★ rx888-everything (TEST BUILD): the Decode everything box — shown only where the radio says it is offered; the plan
+ *  it would run (categories, decoders, VFOs = decoder slots) and what is left out, in the server's own words. */
+function bgEvPaint(ev) {
+  const box = $("bgEvBox");
+  if (!box) return;
+  const ok = !!(ev && ev.offered);
+  box.classList.toggle("hide", !ok);
+  if (!ok) return;
+  const e = function (x) { return String(x == null ? "" : x).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+  const pl = ev.plan || { cats: [], left: [] };
+  let h = "<b>" + e(pl.decoders) + " decoders in " + e(pl.vfos) + " VFOs</b> (each VFO takes one decoder slot; this server has "
+        + e(ev.slots) + ")<ul style=\"margin:4px 0 4px 18px;padding:0\">";
+  (pl.cats || []).forEach(function (c) {
+    if (!c.decoders) return;
+    h += "<li>" + e(c.name) + ": " + e(c.decoders) + (c.vfos !== c.decoders ? " in " + e(c.vfos) + " VFOs" : "") + (c.detail ? " &mdash; " + e(c.detail) : "") + "</li>";
+  });
+  h += "</ul><details><summary>Left out, and why</summary><ul style=\"margin:4px 0 4px 18px;padding:0\">";
+  (pl.left || []).forEach(function (l) { h += "<li>" + e(l.what) + " &mdash; " + e(l.why) + "</li>"; });
+  h += "</ul></details>";
+  $("bgEvPlan").innerHTML = h;
+}
 let bgRadio = null;   // ★ the radio the editor shows — its mode decides "locked", its users the user slots
 function bgNewProfile() { return { centre: 0, from: "00:00", to: "00:00", vfos: [{ hz: 0, mode: "usb", dec: "navtex" }] }; }
 function bgLoad(r) {
   bgRadio = r || null;
-  bgModel = { on: false, waitMin: 5, keepInRange: true, profiles: [] };
+  bgModel = { on: false, waitMin: 5, keepInRange: true, profiles: [], everything: false };
   spModel = { on: false, minEl: 20, birds: [], meteor: false, orbcomm: false, first: "meteor", skim: false, skimMode: "auto", skimIq: false };
   try {
     const j = r && r.bgDecode ? JSON.parse(r.bgDecode) : null;
@@ -9979,6 +10016,7 @@ function bgLoad(r) {
                   skim: !!(sp && sp.skim === true), skimMode: sp && (sp.skimMode === "live" || sp.skimMode === "catchup") ? sp.skimMode : "auto",
                   skimIq: !!(sp && sp.skimIq === true) };
       bgModel.keepInRange = j.keepInRange !== false;
+      bgModel.everything = j.everything === true;   // ★★★ rx888-everything (absent = off)
       bgModel.profiles = Array.isArray(j.profiles) ? j.profiles.map(function (p) {
         const q = { centre: +p.centre || 0, from: p.from || "00:00", to: p.to || "00:00",
                  vfos: (Array.isArray(p.vfos) ? p.vfos : []).map(function (v) {
@@ -10029,6 +10067,7 @@ function bgLoad(r) {
   }
   spRender();
   if ($("bgOn")) $("bgOn").checked = bgModel.on;
+  if ($("bgEverything")) $("bgEverything").checked = bgModel.everything;
   if ($("bgKeepInRange")) $("bgKeepInRange").checked = bgModel.keepInRange;
   if ($("bgWait")) {
     const w = String(bgModel.waitMin);
@@ -10539,10 +10578,13 @@ function bgCollect() {
   if ($("spSkimIq")) spModel.skimIq = !!$("spSkimIq").checked;
   const spAny = spModel.on || spModel.birds.length > 0 || spModel.meteor || spModel.orbcomm || spModel.skim || spModel.skimMode !== "auto" || spModel.skimIq;
   // ★ Off with nothing set up stores nothing at all — the radio's entry stays as it was before this existed.
-  if (!spAny && !bgModel.on && !bgModel.profiles.some(function (p) { return p.ism || p.ais || p.centre > 0 || p.vfos.some(function (v) { return v.hz > 0 || v.dec === "ndb-skim" || v.dec === "wefax-stations"; }); })) return "";
+  // ★ the tick decides only while it is drawn; hidden (the radio has not answered yet) the stored choice is kept as it was
+  if ($("bgEverything") && $("bgEvBox") && !$("bgEvBox").classList.contains("hide")) bgModel.everything = $("bgEverything").checked;
+  if (!spAny && !bgModel.on && !bgModel.everything && !bgModel.profiles.some(function (p) { return p.ism || p.ais || p.centre > 0 || p.vfos.some(function (v) { return v.hz > 0 || v.dec === "ndb-skim" || v.dec === "wefax-stations"; }); })) return "";
   bgModel.keepInRange = !($("bgKeepInRange") && !$("bgKeepInRange").checked);
   const out = { on: bgModel.on, waitMin: bgModel.waitMin, profiles: bgModel.profiles };
   if (!bgModel.keepInRange) out.keepInRange = false;    // ★ absent = on, as the server reads it
+  if (bgModel.everything) out.everything = true;         // ★★★ rx888-everything: absent = off
   if (spAny) {
     out.satPasses = { on: spModel.on, minEl: spModel.minEl, birds: spModel.birds };
     // ★★★ beta94 absent unless set — the server's own order (vibe_bgdecode_config.h toJson)

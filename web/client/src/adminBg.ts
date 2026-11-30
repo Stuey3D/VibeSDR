@@ -41,6 +41,10 @@ export interface BgStatus {
              fullCpu?: { cores: number; rttyWorkers?: number; extraSlots?: number };
              /** ★★★ beta94 the load ladder: the Band VFOs' decode depth now (0 full … 5 the minimum) and its name. */
              depth?: number; depthName?: string };
+  /** ★★★ rx888-everything (TEST BUILD): Decode everything — offered here (or why not), ticked, and the plan it runs. */
+  everything?: { offered: boolean; on: boolean; why?: string; slots?: number;
+                 plan?: { vfos: number; decoders: number; cats: { id: string; name: string; vfos: number; decoders: number; detail?: string }[];
+                          left: { what: string; why: string }[] } };
 }
 
 const pct = (v: number | null | undefined) =>
@@ -102,13 +106,15 @@ export function bgVfoLine(v: BgVfo): string {
   }
   // ★ V12 2026-11-22: "WEFAX stations · running · Northwood GYA 4610.0 kHz receiving a chart, DWD 7880.0 kHz standing by, 8040.0 out of range · 0.4 %"
   if (Array.isArray(v.fax)) {
-    const p = ['WEFAX stations'];
+    // ★★★ rx888-everything: an HFDL stations VFO (Decode everything) has the same shape — its messages go to the HFDL map
+    const hfdl = v.dec === 'hfdl-stations';
+    const p = [hfdl ? 'HFDL stations' : 'WEFAX stations'];
     if (v.state === 'out') p.push('out of range (none of its frequencies is in the window)');
     else if (v.state === 'paused') p.push(`paused (${v.why || 'a listener needed the decoder slot'})`);
     else {
       p.push(`running, one decoder slot`);
-      p.push(v.fax.map((f) => `${f.label} ${f.state === 'chart' ? 'receiving a chart' : f.state === 'running' ? 'standing by' : f.state === 'out' ? 'out of range' : 'paused'}`).join(', '));
-      p.push(v.last ? `last chart ${hhmm(v.last)}` : 'no chart yet');
+      p.push(v.fax.map((f) => `${f.label} ${f.state === 'chart' ? 'receiving a chart' : f.state === 'running' ? (hfdl ? 'listening' : 'standing by') : f.state === 'out' ? 'out of range' : 'paused'}`).join(', '));
+      if (!hfdl) p.push(v.last ? `last chart ${hhmm(v.last)}` : 'no chart yet');
       const c = pctShort(v.cpuPct);
       if (c) p.push(c);
     }
@@ -186,6 +192,10 @@ export function bgLines(bg: BgStatus | null | undefined): { head: string; rows: 
   if (fc) head += ` · ${fc}`;
   // ★★★ beta94 (Stuart: "the depth drops before dropping entire bands"): said only while it is below full
   if (r && typeof r.depth === 'number' && r.depth > 0) head += ` · Band decode depth reduced (${r.depthName || `step ${r.depth} of 5`}) — every band still decoding`;
+  // ★★★ rx888-everything (TEST BUILD): say that the whole-HF plan is what runs — or why the tick does nothing here
+  const ev = bg.everything;
+  if (ev && ev.on && ev.offered && ev.plan) head = `DECODE EVERYTHING (test build), ${ev.plan.decoders} decoders in ${ev.plan.vfos} VFOs · ${head}`;
+  else if (ev && ev.on && !ev.offered) head += ` · "Decode everything" is ticked but cannot run here — ${ev.why || 'not on this radio'}`;
   const rows = r ? vfos.map(bgVfoLine) : [];
   if (r && running && typeof r.channelsCpuPct === 'number') rows.push(`channels (one FFT for every VFO) · ${pctShort(r.channelsCpuPct)}`);
   return { head: `Background decoding · ${head}`, rows, warn };

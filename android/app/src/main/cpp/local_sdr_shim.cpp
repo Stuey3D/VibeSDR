@@ -284,6 +284,7 @@ static void feedsPublic(std::string& feedsJson, std::string& warn) {
 #include "vibe_airsea_viewers.h"     // ★★ V12 beta96 the standalone AIR & SEA map's viewer tickets and limits
 #include "vibe_dxscan_fm.h"         // ★★★ V12: …and its FM hop (RDS on every station of one capture)
 #include "vibe_bgdecode.h"          // ★★ V12: background decoding + the gallery (2026-10-22) — see the header
+#include "vibe_bg_everything.h"      // ★★★ rx888-everything (TEST BUILD): the whole-HF plan, run as an ordinary profile
 #include "vibe_lrpt_burn.h"         // ★ V12 METEOR LRPT: a picture with its map outline burnt in (?outline=1)
 #include "vibe_wefax_clean.h"       // ★★ b100 WEFAX: the CLEAN view (?clean=1) — lone specks + paper haze, edges sharpened
 #include "vibe_strip_burn.h"        // ★★ beta98 a picture with its SNR strip down the left (?strip=1)
@@ -30104,6 +30105,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (!noRadio) j += ",\"rateGuard\":" + g_rateGuard.json((long long)vsNowEpoch());
             // ★★ V12 auto-PPM: what it is doing on this radio — the setup page's line beside the ppm (vibe_afc.h)
             if (!noRadio && !lost) j += ",\"afc\":" + LocalSdrShim::instance().afcJson();
+            // ★★★ rx888-everything (TEST BUILD): Decode everything — offered here or why not, and the plan it would run
+            if (!noRadio && !lost && !decoderOnly) j += ",\"bgEverything\":" + bgEverythingJson();
             j += "}";
             sock->sendstr("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
                           "Cache-Control: no-store\r\nConnection: close\r\nContent-Length: "
@@ -40215,8 +40218,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         return j;
     }
     std::string bgStatusJson() {
-        vibe::bg::Config cfg;
-        { std::lock_guard<std::mutex> lk(g_bgMtx); cfg = g_bgCfg; }
+        vibe::bg::Config cfg = bgEffectiveCfg();   // ★★★ rx888-everything
         bool anyone;
         { std::lock_guard<std::mutex> lk(clientMtx); anyone = bgSomeoneHereLocked(); }
         const bool keepAdsb = keepHolds();   // ★★★ beta96 any keep-running mode
@@ -40282,6 +40284,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (active && bgAis_) j += "\"ships\":" + std::to_string((unsigned long long)g_ais.vesselCount()) + ",";
             j += "\"storeBytes\":" + std::to_string((unsigned long long)vibeais::store::bytesOnDisk(vibe::gallery::shared().dir())) + "}";
         } else if (active) j += ",\"runner\":" + bgRun_.statusJson(bgThreadsJson());
+        if (cfg.everything || !bgEvWhy_.empty()) j += ",\"everything\":" + bgEverythingJson();   // ★★★ rx888-everything
         return j + "}";
     }
     /** ★★★ beta96 THE ADMIN LINE FOR THE LANDING MAP / KEEP-RUNNING (adminBg.ts keepRunLines, the app's server screen): what
@@ -41290,6 +41293,62 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         return j + "}";
     }
+    /* ★★★ rx888-everything (TEST BUILD, Stuart 2026-11-30: "a single button to enable everything") — DECODE EVERYTHING.
+     *  The owner's setting with its "everything" tick: where this radio can run it (a locked window holding all of HF —
+     *  vibe_bg_everything.h offered), the whole-HF plan REPLACES the owner's profiles for the runner, as one all-day profile;
+     *  the owner's own profiles are untouched and come back the moment the tick is off. Nothing else changes: the same
+     *  BgRunner, slots, budget, ladder, easing — and PSK Reporter stays exactly as the owner set it. The plan is built once
+     *  per window (lock centre + rate) and said in the log once, with what is left out and why. */
+    vibe::bg::Config bgEffectiveCfg() {
+        vibe::bg::Config cfg;
+        { std::lock_guard<std::mutex> lk(g_bgMtx); cfg = g_bgCfg; }
+        if (!cfg.everything) { bgEvWhy_.clear(); return cfg; }
+        std::string why;
+        const double lc = g_vsLockedCentre.load();
+        if (useIcom() || !bgLocked() || !vibe::bg::everything::offered(sampleRate, lc, why)) {
+            if (why.empty()) why = "only on a radio with a locked range";
+            if (why != bgEvWhy_) LOGI("background decoding: \"Decode everything\" is ticked but cannot run on this radio \xe2\x80\x94 %s; the owner's own profiles run as set", why.c_str());
+            bgEvWhy_ = why;
+            return cfg;
+        }
+        bgEvWhy_.clear();
+        std::lock_guard<std::mutex> pk(bgEvMtx_);
+        if (!bgEvPlan_ || bgEvCentre_ != lc || bgEvRate_ != sampleRate) {
+            bgEvPlan_.reset(new vibe::bg::everything::Plan(vibe::bg::everything::build(lc, sampleRate)));
+            bgEvCentre_ = lc; bgEvRate_ = sampleRate;
+            const auto& pl = *bgEvPlan_;
+            std::string cats, left;
+            for (const auto& c : pl.cats) cats += (cats.empty() ? "" : "; ") + c.id + " " + std::to_string(c.decoders) + " decoder(s) in " + std::to_string(c.vfos) + " VFO(s)" + (c.detail.empty() ? "" : " [" + c.detail + "]");
+            for (const auto& l : pl.left) left += (left.empty() ? "" : "; ") + l.what + " \xe2\x80\x94 " + l.why;
+            LOGI("background decoding: DECODE EVERYTHING (test build) \xe2\x80\x94 %d VFOs, %d decoders on %.3f\xe2\x80\x93%.3f MHz: %s",
+                 pl.vfos(), pl.decoders(), std::max(0.0, lc - sampleRate / 2) / 1e6, (lc + sampleRate / 2) / 1e6, cats.c_str());
+            LOGI("background decoding: DECODE EVERYTHING left out: %s", left.c_str());
+            LOGI("background decoding: DECODE EVERYTHING needs %d decoder slots (this server: %d) \xe2\x80\x94 any VFO without one waits and says so, lowest-ranked first (SSTV, NDB, RTTY, WEFAX, HFDL, then bands)",
+                 pl.vfos(), vsDecoderSlots().max());
+        }
+        vibe::bg::Config e;
+        e.on = true; e.waitSec = cfg.waitSec; e.keepInRange = true; e.sat = cfg.sat; e.everything = true;
+        e.profiles = { bgEvPlan_->profile };
+        return e;
+    }
+    /** ★★★ rx888-everything: the Setup card's and the admin page's view — offered here (or why not), on, and the plan. */
+    std::string bgEverythingJson() {
+        bool on;
+        { std::lock_guard<std::mutex> lk(g_bgMtx); on = g_bgCfg.everything; }
+        std::string why;
+        const double lc = g_vsLockedCentre.load();
+        const bool ok = !useIcom() && bgLocked() && vibe::bg::everything::offered(sampleRate, lc, why);
+        if (!ok && why.empty()) why = "only on a radio with a locked range";
+        std::string j = std::string("{\"offered\":") + (ok ? "true" : "false") + ",\"on\":" + (on ? "true" : "false")
+                      + ",\"why\":\"" + vibe::gallery::jsonEsc(why) + "\"";
+        if (ok) j += ",\"plan\":" + vibe::bg::everything::planJson(vibe::bg::everything::build(lc, sampleRate))
+                   + ",\"slots\":" + std::to_string(vsDecoderSlots().max());
+        return j + "}";
+    }
+    std::string bgEvWhy_;                                         // ★ rx888-everything: why it cannot run here (said once)
+    std::mutex bgEvMtx_;
+    std::unique_ptr<vibe::bg::everything::Plan> bgEvPlan_;        // ★ the plan for the window below (built once)
+    double bgEvCentre_ = 0, bgEvRate_ = 0;
     /** ★★ THE TICK — every two seconds, on the housekeeping thread (the one that already runs the idle park). */
     void bgTick() {
         if (stopping.load() || frontDoorOnly || decoderOnly) return;
@@ -41304,8 +41363,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             bgWanted_.store(false);
             return;
         }
-        vibe::bg::Config cfg;
-        { std::lock_guard<std::mutex> lk(g_bgMtx); cfg = g_bgCfg; }
+        vibe::bg::Config cfg = bgEffectiveCfg();   // ★★★ rx888-everything: the whole-HF plan when its tick is on (else the owner's)
         /* ★★★ KEPT-RUNNING ADS-B OWNS THE IDLE RADIO, NOT BACKGROUND DECODING (V12, 2026-10-24). Both want the radio when
          *  nobody is here, and they cannot share it: ADS-B takes the whole capture on 1090 MHz, where no profile's VFO can
          *  be. The owner who ticked "keep ADS-B running" has said what the idle radio is FOR, more specifically than a
@@ -48923,6 +48981,7 @@ std::string LocalSdrShim::backgroundCapsJson() {
     std::string j = "{\"decoders\":[";
     bool first = true;
     for (const auto& d : vibe::bg::decoders()) {
+        if (std::string(d.id) == "hfdl-stations") continue;   // ★★★ rx888-everything: made only by Decode everything, never offered
         j += std::string(first ? "" : ",") + "{\"id\":\"" + esc(d.id) + "\",\"label\":\"" + esc(d.label) + "\",\"modes\":[";
         first = false;
         std::string m = d.modes; size_t a = 0; bool f2 = true;
