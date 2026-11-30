@@ -95,6 +95,14 @@
         slim.noBm = 1;
         return ckSave(slim);
       }
+      // ★★ b100 then the controller mappings (the same rule: kept in localStorage, not shared in Safari)
+      if (s.length > CHUNK * MAXCHUNKS && v.controllers) {
+        console.warn('portable store: the controller mappings are too big for the cookie; '
+                     + 'they stay in this browser\'s localStorage only (not shared in Safari)');
+        var slim2 = {}; for (var k2 in v) if (k2 !== 'controllers') slim2[k2] = v[k2];
+        slim2.noCtl = 1;
+        return ckSave(slim2);
+      }
       if (s.length > CHUNK * MAXCHUNKS) { console.error('portable store: record too big for the cookie'); return false; }
       var n = Math.ceil(s.length / CHUNK), old = Number(cookies()[CK + 'n']) || 0;
       for (var i = 0; i < n; i++) setCookie(CK + i, s.slice(i * CHUNK, (i + 1) * CHUNK), AGE);
@@ -111,9 +119,10 @@
     var ls = lsLoad();
     return ckLoad().then(function (ck) {
       var rec = stamp(ck) > stamp(ls) ? ck : (ls || ck || {});
-      if (rec.noBm) {   // the cookie could not carry the bookmarks: this browser's own copy, if it has one
-        var r2 = {}; for (var k in rec) if (k !== 'noBm') r2[k] = rec[k];
-        if (ls && Array.isArray(ls.bookmarks)) r2.bookmarks = ls.bookmarks;
+      if (rec.noBm || rec.noCtl) {   // the cookie could not carry the bookmarks / mappings: this browser's own copy, if it has one
+        var r2 = {}; for (var k in rec) if (k !== 'noBm' && k !== 'noCtl') r2[k] = rec[k];
+        if (rec.noBm && ls && Array.isArray(ls.bookmarks)) r2.bookmarks = ls.bookmarks;
+        if (rec.noCtl && ls && typeof ls.controllers === 'string') r2.controllers = ls.controllers;
         rec = r2;
       }
       var lsOk = rec === ls ? true : lsSave(rec);
@@ -217,6 +226,21 @@
     // 2026-11-12: the whole web menu travels now (SAVE FOR ALL sits under every category) — portable.ts VIEW_KEYS
     'wfBoost', 'wfData', 'knownLabels', 'wheelAction', 'ptrFreq', 'padTuck'];
   var BM_MAX = 2000, BM_ITEM_MAX = 4096, BM_TOTAL_MAX = 1024 * 1024;
+  /* ★★ b100 SAVE FOR ALL CARRIES THE CONTROLLER MAPPINGS AND TWO PERSONAL SETTINGS (Stuart 11-29: "all mapped midi controls
+     need to transfer too"; src/utils/settingsFile.ts PERSONAL_LS_KEYS — keep the two lists in step). The mappings are the
+     engine's own text (engine.ts saveStoreText): kept only as a string under CTL_MAX that parses to its kind — the page
+     that reads it checks every rule again (engine.ts importJson) before one is used. */
+  var CTL_MAX = 256 * 1024, LS_KEYS = ['vibe.padProfile', 'vibe.mMeterMode'];
+  function cleanCtl(t) {
+    if (typeof t !== 'string' || !t.length || t.length > CTL_MAX) return null;
+    try { var o = JSON.parse(t); return o && typeof o === 'object' && o.kind === 'vibesdr-controllers' ? t : null; } catch (e) { return null; }
+  }
+  function cleanLs(v) {
+    var out = {};
+    if (!v || typeof v !== 'object') return out;
+    LS_KEYS.forEach(function (k) { var x = v[k]; if (typeof x === 'string' && x.length && x.length <= 64 && /^[\w .:-]+$/.test(x)) out[k] = x; });
+    return out;
+  }
   function cleanView(v) {
     var out = {};
     VIEW_KEYS.forEach(function (k) {
@@ -253,7 +277,8 @@
       if (d.op === 'get') {
         r.ok = true;
         r.data = { view: s.view || {}, bookmarks: Array.isArray(s.bookmarks) ? s.bookmarks : null,
-                   resetAt: s.resetAt || 0, viewAt: s.viewAt || 0, clearedAt: s.clearedAt || 0 };
+                   resetAt: s.resetAt || 0, viewAt: s.viewAt || 0, clearedAt: s.clearedAt || 0,
+                   controllers: typeof s.controllers === 'string' ? s.controllers : null, ls: s.ls && typeof s.ls === 'object' ? s.ls : {} };
         return;
       }
       if (d.op === 'setView' && d.view && typeof d.view === 'object') {
@@ -266,6 +291,9 @@
               side (search.ts clears the list when it advances), so stamping it here would have made
               changing a colour delete the listener's bookmarks on every other server. */
         s.view = cleanView(d.view); s.viewAt = Date.now();
+        // ★★ b100 the mappings and personal settings ride with the same save (an older page sends neither: kept as they were)
+        if (d.controllers !== undefined) { var c = cleanCtl(d.controllers); if (c) s.controllers = c; else delete s.controllers; }
+        if (d.ls !== undefined) s.ls = cleanLs(d.ls);
       } else if (d.op === 'clearView') {
         /* ★★ RESET beside SAVE FOR ALL in a server's menu (Stuart, 2026-11-12: "clear defaults + this server"). Drops
            the all-servers defaults ONLY: bookmarks stay, and neither resetAt (search.ts would clear bookmarks
@@ -273,6 +301,7 @@
            set on them individually. clearedAt tells a server page that this empty view is the listener's wish, not
            lost storage, so it lets go of its copy of the old defaults (portable.ts). */
         s.view = {}; s.clearedAt = Date.now();
+        delete s.ls;   // ★★ b100 the two personal settings go with the view; the controller MAPPINGS stay (hours of learning)
       } else if (d.op === 'setBookmarks' && Array.isArray(d.bookmarks)) {
         var bm = cleanBookmarks(d.bookmarks);
         if (!bm) { console.warn('portable store: refused a bookmark list that is too large'); return; }
