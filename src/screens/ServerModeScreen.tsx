@@ -4327,7 +4327,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 8 }]}>
                 {webServer
                   ? 'Anyone on the network can open this server in a browser (the PIN still applies).'
-                  : 'Browsers get nothing — only the VibeSDR app can connect.'}
+                  : 'Browsers get nothing — only the VibeSDR app can connect. Advertised on VibeSDR.net, it is listed in the app only, not on the web directory.'}
               </Text>
             </View>
   </>);

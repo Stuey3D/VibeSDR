@@ -682,6 +682,9 @@ object VibeTunnel {
             /* ★★ V12 beta98 THE DIRECTORY'S MAPS / GALLERY LINKS (vibe_landing_viewers.h) — the server's resolved answer, copied as
              *  directory.cpp does: both or neither (an older server sends neither, and the directory draws no links). */
             if (j.has("dirMaps")) { out.put("dirMaps", j.optBoolean("dirMaps", false)); out.put("dirGallery", j.optBoolean("dirGallery", false)) }
+            /* ★★ b100 AN APP-ONLY SERVER (Stuart 11-30): the web client switched off in the app's server settings — the
+             *  directory's WEB page leaves it out, the app's list keeps it. Copied as directory.cpp does: only when said. */
+            if (j.has("web")) out.put("web", j.optBoolean("web", true))
             /* ★★ V12 beta94 THE COMMUNITY MAP (vibe_community.h): present only while the owner shares — copied as directory.cpp
              *  does, the known layer words only, so the directory lists this phone as a contributor. */
             if (j.optBoolean("communityMap", false)) {

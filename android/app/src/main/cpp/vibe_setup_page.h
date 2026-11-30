@@ -469,7 +469,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <p class="why">Web client on, or the VibeSDR app only?</p>
         <label><input type="checkbox" id="androidWebServer"> <span class="lbl">Serve the VibeSDR web client</span>
           <div class="hint">On: anyone may listen in a browser as well as in the app. Off: <b>the app only</b> &mdash; browsers
-            get nothing, and this setup page stays.</div></label>
+            get nothing, and this setup page stays. Advertised on VibeSDR.net, it is listed in the app only, not on the web directory.</div></label>
         <!-- ★★ b100 (Stuart 11-30, "what is that compress spectrum and audio?") the old COMPRESS switch is gone from this page
              too: the app retired it on 2026-08-21 ("the compressed audio switch has been superceded") — the server only REPORTED
              it (g_vsCompressAudio feeds status, nothing that encodes); Opus is always on and raw is Performance › Audio. -->
@@ -924,7 +924,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <h2>Advertise on VibeSDR.net</h2>
         <p class="why">List this receiver in the public VibeServer directory so anyone can find it
           and listen. Off by default &mdash; nothing is published until you switch it on, and
-          switching it off removes the entry straight away.</p>
+          switching it off removes the entry straight away. With the web client off, it is listed in the VibeSDR app only, not on the web directory.</p>
         <label style="display:flex;align-items:center;gap:10px;margin:0">
           <input type="checkbox" id="dirList" style="width:16px;height:16px;accent-color:var(--amber)">
           <span>List this server publicly</span>
