@@ -69,7 +69,7 @@ try {
              sum: document.querySelector("#galleryCard .secSum").textContent }; })()`);
   ok(!!g && g.head === 'Sharing & maps' && g.shown && g.first && g.cards[0] === 'Maps and gallery' && g.top && g.noDec,
      `"Maps and gallery" opens SHARING & MAPS, the gallery's size above the map viewers; no DECODERS group (${g && g.cards.join()})`);
-  ok(!!g && g.after === 'Location' && g.before === 'For listeners', `…SHARING & MAPS between LOCATION and FOR LISTENERS (${g && g.after} → ${g && g.before})`);
+  ok(!!g && g.after === 'Networking' && g.before === 'For listeners', `…SHARING & MAPS between NETWORKING and FOR LISTENERS (b100: no LOCATION group) (${g && g.after} → ${g && g.before})`);
   ok(!!g && g.ids, 'the size, the free space, "Everyone may see the gallery" and "Keep listeners\' decodes" are in it');
   ok(!!g && /^100 MB/.test(g.sum) && /everyone sees it/.test(g.sum), `its header says the size and who sees it ("${g && g.sum}")`);
   await js(`(() => { const c = document.getElementById("galleryCard"); if (!c.classList.contains("secOpen")) c.querySelector(".secHead").click(); return 1; })()`);

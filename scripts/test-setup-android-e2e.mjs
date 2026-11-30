@@ -77,8 +77,8 @@ ok(doc.getElementById('landingMessage').value === 'Hello', 'the landing message 
 ok(doc.getElementById('place').value === 'Moulton' && doc.getElementById('lat').value === '52.25000', 'the receiver\'s place and position are in the boxes');
 ok(doc.getElementById('dirName').value === 'Moulton V4', 'the public name is in the box');
 ok(!doc.getElementById('androidAdvanced') && doc.getElementById('androidWebServer').checked && !doc.getElementById('androidCompress')
-   && !!doc.querySelector('#androidSrvCard #uncompressed'),
-   'the phone\'s own server card: web client on, the uncompressed-audio choice in it, no compress switch (b100), no Simple / Advanced (beta96)');
+   && !doc.querySelector('#androidSrvCard #uncompressed') && !!doc.querySelector('#audioCard #uncompressed'),
+   'the phone\'s Web client card: web client on, no compress switch (b100), no Simple / Advanced (beta96); uncompressed audio in Audio (b100)');
 ok(doc.getElementById('rttySkimWorkers').value === '2', 'the RTTY skimmer workers');
 
 // Change things on the server tab, then on the radio tab, and Apply.

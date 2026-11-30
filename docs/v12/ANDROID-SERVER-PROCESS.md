@@ -141,8 +141,8 @@ Stuart: *"all settings for android need to be on the remote setup page"*.
   does not keep it hides the largest thing around it that holds nothing kept (so the IF-filter select inside the shared
   per-band row goes, the row stays). It runs again when the radio's own rows arrive (`refreshHw`) and when Simple/Advanced
   changes — live, no reload. The page's own per-driver hiding (`renderHw`, caps) still applies on top.
-- **Controls the Linux page never needed**, drawn only on a phone (`.androidOnly`): a "This phone's server" card (Serve
-  the web client, Compress for the app, Simple/Advanced — no web client forces Simple, as on the screen), and on the radio
+- **Controls the Linux page never needed**, drawn only on a phone (`.androidOnly`): a "Web client" card (b100: was "This phone's server";
+  Serve the VibeSDR web client — on, or the app only; straight after the server name, at the top of the server tab), and on the radio
   tab the RTL's "Keep the tuner's IF filter selective" (`tunerBwAuto`), the fixed direct-sampling branch, and the
   converter's input low end. Posted only on a phone (`androidSrvCollect`, `androidRadioCollect` with `androidPage:true`, so
   the Linux page's always-0 converter low end can never wipe the phone's).

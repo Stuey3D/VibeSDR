@@ -10,21 +10,26 @@ let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) pass++; else { fail++; console.log('  FAIL ' + m); } };
 
 // ── Stuart's order ──
-ok(RADIO_ORDER.slice(0, 12).join() === 'name,opMode,zoom,listeners,antenna,hardware,whereTune,gainLimits,modes,rawIq,landing,background',
-   'radio: name · operating mode · zoom (the page\'s Spectrum detail) · listeners · antenna · rate+gain · where listeners may tune · gain limits · modes · raw IQ · landing · background');
+// ★★★ b100 (Stuart 11-30) the radio tab as ONE flow: hardware & display → decoders & background → listener options
+ok(RADIO_ORDER.join() === 'name,opMode,listeners,antenna,hardware,gainLimits,nb,fmDefaults,whereTune,modes,rawIq,background,landing,timeLimit,power,idle,dropout',
+   `radio: name · mode · listeners · antenna · rate+zoom+gain · gain limits · blanker · FM defaults · where they may tune · modes · raw IQ · background · landing · time limit + VFO A/B · power (${RADIO_ORDER.join()})`);
+ok(!RADIO_ORDER.includes('zoom'), 'b100: Zoom detail is part of the hardware section (no section of its own)');
 // ── ★★★ beta98 b98-setup-groups the GROUPS (Stuart 11-28: "reverse proxy, mDNS, advertise on vibesdr … go under networking") ──
-ok(SERVER_GROUPS.map((g) => g.title).join() === 'This server,Security,Networking,Location,Sharing & maps,For listeners',
+ok(SERVER_GROUPS.map((g) => g.title).join() === 'This server,Performance,Networking,Sharing & maps,For listeners',
    `server groups in order (${SERVER_GROUPS.map((g) => g.title).join(' · ')})`);
-ok(RADIO_GROUPS.map((g) => g.title).join() === 'Basics,Hardware & limits,Modes & decoders,For listeners,Power',
+ok(RADIO_GROUPS.map((g) => g.title).join() === 'Basics,Hardware & display,Decoders & background,Listener options,Power',
    `radio groups in order (${RADIO_GROUPS.map((g) => g.title).join(' · ')})`);
 {
   const inGrp = (gs: typeof SERVER_GROUPS, id: string) => gs.find((g) => g.id === id)!.keys;
   // ★★★ b100 (Stuart 11-30) the Setup page's regroup, mirrored
-  ok(inGrp(SERVER_GROUPS, 'sharing').join() === 'mapsGallery,community,aircraftFeeds,adsbFeed,pskr',
+  ok(inGrp(SERVER_GROUPS, 'sharing').join() === 'location,mapsGallery,community,aircraftFeeds,adsbFeed,pskr',
      'b100: SHARING & MAPS — Maps and gallery (gallery storage first), the community map directly above the feeds / ADS-B and PSK Reporter');
-  ok(inGrp(SERVER_GROUPS, 'this-server').join() === 'bench,decoders,bgPriority,protocol,battery' && !SERVER_GROUPS.some((g) => g.id === 'decoders'),
-     'b100: Decoders at once and the CPU priority straight after the benchmark; no DECODERS group');
-  ok(inGrp(SERVER_GROUPS, 'networking').join() === 'network,connections,webClient' && !SERVER_ORDER.includes('proxy'),
+  ok(inGrp(SERVER_GROUPS, 'this-server').join() === 'serverName,devicePassword,security,webClient,protocol,battery',
+     'b100: the server name, the admin password (+ PIN), then the web client (on, or the app only) — "always at the top"');
+  ok(inGrp(SERVER_GROUPS, 'performance').join() === 'bench,decoders,bgPriority,frameRate,audio' && !SERVER_GROUPS.some((g) => g.id === 'decoders' || g.id === 'location' || g.id === 'security'),
+     'b100: PERFORMANCE — benchmark, decoders at once, CPU priority, frame rate, audio; no DECODERS / LOCATION / SECURITY group');
+  ok(SERVER_ORDER.at(-1) === 'landingMsg', 'b100: the landing screen message last');
+  ok(inGrp(SERVER_GROUPS, 'networking').join() === 'network,connections' && !SERVER_ORDER.includes('proxy'),
      'b100: CONNECTIONS (the proxy + the per-browser rule) in NETWORKING, after Local Network');
   ok(!['gallery', 'airSeaMap', 'landingLinks', 'proxy'].some((k) => SERVER_ORDER.includes(k)), 'b100: the merged sections\' old keys are gone');
   ok(SERVER_GROUPS.flatMap((g) => g.keys).length === new Set(SERVER_GROUPS.flatMap((g) => g.keys)).size
@@ -33,13 +38,13 @@ ok(RADIO_GROUPS.map((g) => g.title).join() === 'Basics,Hardware & limits,Modes &
   ok(SERVER_ORDER.join() === SERVER_GROUPS.flatMap((g) => g.keys).join() && RADIO_ORDER.join() === RADIO_GROUPS.flatMap((g) => g.keys).join(),
      'the ORDER lists are the groups, flattened');
   const g = groupSections([{ key: 'pskr' }, { key: 'zzNew' }, { key: 'connections' }, { key: 'bench' }, { key: 'network' }], SERVER_GROUPS);
-  ok(g.map((x) => x.group.id + ':' + x.items.map((i) => i.key).join('+')).join(' ') === 'this-server:bench networking:network+connections sharing:pskr other:zzNew',
+  ok(g.map((x) => x.group.id + ':' + x.items.map((i) => i.key).join('+')).join(' ') === 'performance:bench networking:network+connections sharing:pskr other:zzNew',
      `groupSections: empty groups left out, Stuart's order inside, an unknown key last under ${OTHER_GROUP.title} (${g.map((x) => x.group.id).join(' ')})`);
 }
-ok(SERVER_ORDER.indexOf('bench') < SERVER_ORDER.indexOf('devicePassword') && SERVER_ORDER.indexOf('devicePassword') < SERVER_ORDER.indexOf('location')
-   && SERVER_ORDER.indexOf('location') < SERVER_ORDER.indexOf('community') && SERVER_ORDER.indexOf('community') < SERVER_ORDER.indexOf('audio')
-   && SERVER_ORDER.indexOf('audio') < SERVER_ORDER.indexOf('frameRate') && SERVER_ORDER.indexOf('frameRate') < SERVER_ORDER.indexOf('eibi'),
-   'server: benchmark · [device password hook] · networking incl. location · sharing · audio · frame rate · EiBi');
+ok(SERVER_ORDER.indexOf('devicePassword') < SERVER_ORDER.indexOf('bench') && SERVER_ORDER.indexOf('frameRate') < SERVER_ORDER.indexOf('audio')
+   && SERVER_ORDER.indexOf('audio') < SERVER_ORDER.indexOf('network') && SERVER_ORDER.indexOf('location') < SERVER_ORDER.indexOf('community')
+   && SERVER_ORDER.indexOf('pskr') < SERVER_ORDER.indexOf('eibi'),
+   'server (b100): [device password hook] · performance (frame rate, audio) · networking · sharing (location first) · EiBi · landing message');
 {
   const got = orderSections([{ key: 'eibi' }, { key: 'zzNew' }, { key: 'bench' }, { key: 'audio' }, { key: 'aaNew' }], SERVER_ORDER).map((s) => s.key);
   ok(got.join() === 'bench,audio,eibi,zzNew,aaNew', `unknown keys after the listed ones, in their given order (${got.join()})`);
