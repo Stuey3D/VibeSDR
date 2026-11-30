@@ -11,7 +11,7 @@
 //   5. Both publishers copy vibeserver.json's `web` into what they post (directory.cpp, VibeTunnel.kt) — only when said.
 //   node directory/scripts/test-app-only.mjs
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 
@@ -90,7 +90,7 @@ const webListed = new Function(`${lift(html, 'webListed')}\nreturn webListed;`)(
 const shown = webListed(page.servers).map((s) => s.id).sort();
 ok(JSON.stringify(shown) === JSON.stringify(['junk', 'older', 'webon']), `webListed keeps web:true and no-flag servers, drops web:false (${shown.join(', ')})`);
 ok(webListed([{ id: 'x' }, null, { id: 'y', web: false }]).length === 2, 'a listing with no `web` at all (an older Worker) is kept');
-ok(/withLiveCounts\(ownAddresses\(webListed\(Array\.isArray\(d\.servers\) \? d\.servers : \[\]\)\)\)/.test(html),
+ok(/withLiveCounts\(ownAddresses\(webListed\((?:list|Array\.isArray\(d\.servers\) \? d\.servers : \[\])\)\)\)/.test(html),
    '★ load() runs the listing through webListed before ALL is set — list, map, counts and search all read ALL');
 ok((html.match(/fetch\('\/api\/directory'\)/g) || []).length === 1, 'the page reads /api/directory in one place only (load)');
 
@@ -117,7 +117,10 @@ console.log('== 4. the website (website/index.html)');
 
 // ── 5. the publishers ──
 console.log('== 5. the publishers copy vibeserver.json\'s `web`');
-{
+// ★ The directory DEPLOYS from main, whose servers are the 11.x line: the publisher half lives on the V12 tree only (the tree
+//   that carries scripts/test-dir-app-only.mjs). On main the Worker/page half above is the whole of it.
+if (!existsSync(new URL('scripts/test-dir-app-only.mjs', repo))) console.log('   .. not this tree (main: the directory only) — the publishers are checked on V12');
+else {
   const cpp = readFileSync(new URL('vibeserver/directory.cpp', repo), 'utf8');
   const kt = readFileSync(new URL('android/app/src/main/java/com/vibesdr/app/VibeTunnel.kt', repo), 'utf8');
   const shim = readFileSync(new URL('android/app/src/main/cpp/local_sdr_shim.cpp', repo), 'utf8');

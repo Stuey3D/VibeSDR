@@ -167,7 +167,9 @@ try {
   }
   ok(await ev(`[...document.querySelectorAll('#satPanel .sat-xp .sat-xr')].filter(r => /CW|BEACON/.test(r.textContent)).every(r => !r.querySelector('button'))`) === true, 'CW rows have none (CW simply decodes)');
   ok(await until(`window.__ft.includes('TRANSPONDER · every signal found here')`, 6000), "★ the waterfall: the slice shaded and titled (ORBCOMM's drawing)");
-  ok(await until(`window.__ft.includes('VOICE') && window.__ft.includes('G4ABC')`, 6000), '…with an arrow per signal: VOICE, G4ABC');
+  // ★ b100 (76917bb95, the CW callbook): the CW arrow names the call only once the skimmer has copied it enough (3–4 clean
+  //   copies for a call never heard here); until then it reads "CW". The clip sends G4ABC twice per CQ, so either is right.
+  ok(await until(`window.__ft.includes('VOICE') && (window.__ft.includes('G4ABC') || window.__ft.includes('CW'))`, 6000), '…with an arrow per signal: VOICE, G4ABC (or CW until the call is confirmed)');
   await shot('rows');
   // LISTEN
   const want = Number(await ev(`(() => { const r = [...document.querySelectorAll('#satPanel .sat-xp .sat-xr')].find(x => x.querySelector('button[data-act="xlisten"]')); return r ? r.querySelector('.sat-xf').textContent : '0'; })()`));
