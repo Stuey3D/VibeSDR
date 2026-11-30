@@ -3862,6 +3862,7 @@ let hwIfCap = -1;
  *    two shared cases remove it, because there the feature genuinely is not the listener's. */
 /** ★ V12 RX888: the AGC STATUS line (Stuart 11-30, "like ubersdr did") — from the card's live figures in hwinfo
  *  (vibe_rx888_caps.h capsJson: agc, att, vga, peakDbfs, clips, usbDrops, convDrops). Text only; no rebuild. */
+let rx888ClipLast: { n: number; t: number } | null = null;
 function applyRx888Status(rx: any) {
   const row = document.getElementById('rx888StatusRow') as HTMLElement | null;
   const el = document.getElementById('rx888Status');
@@ -3871,9 +3872,14 @@ function applyRx888Status(rx: any) {
   const n = (v: unknown, d = 1) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : '—');
   const peak = typeof rx.peakDbfs === 'number' && rx.peakDbfs > -150 ? `${n(rx.peakDbfs)} dBFS` : '—';
   const drops = (Number(rx.usbDrops) || 0) + (Number(rx.convDrops) || 0);
-  el.textContent = `${rx.agc ? 'AUTO' : 'MANUAL'} · ATT −${n(rx.att)} dB · VGA ${n(rx.vga)} dB · peak ${peak}`
-    + ` · clips ${Number(rx.clips) || 0}${drops ? ` · drops ${drops}` : ''}`;
-  el.style.color = Number(rx.clips) > 0 ? 'var(--amber)' : '';
+  /* ★ CLIPS A SECOND, not the running total (Stuart's screenshot 11-30: "clips 30362667" told nothing about NOW) */
+  const nowMs = performance.now(), tot = Number(rx.clips) || 0;
+  let rate = 0;
+  if (rx888ClipLast && tot >= rx888ClipLast.n && nowMs > rx888ClipLast.t) rate = (tot - rx888ClipLast.n) * 1000 / (nowMs - rx888ClipLast.t);
+  rx888ClipLast = { n: tot, t: nowMs };
+  el.textContent = `${rx.agc ? 'VibeAGC' : 'MANUAL'} · ATT −${n(rx.att)} dB · VGA ${n(rx.vga)} dB · peak ${peak}`
+    + ` · clips ${rate >= 1 ? Math.round(rate).toLocaleString('en-GB') + '/s' : '0/s'}${drops ? ` · drops ${drops}` : ''}`;
+  el.style.color = rate >= 1 ? 'var(--amber)' : '';
 }
 /** ★ V12 the open radio's driver (applyRadioCaps) — syncIfMenu needs it: only an RTL / an RSP has a tuner IF filter. */
 let ifMenuDriver = '';

@@ -6532,6 +6532,22 @@ int main(int argc, char** argv) {
                                 LocalSdrShim::setBackgroundDecoding(mine->bgDecode, be);
                                 std::printf("VibeServer: background decoding re-read from %s\n", g_configPath.c_str());
                             }
+                            /* ★★ V12 (Stuart 11-30, the RX888: "i locked vibeagc on in the setup and still had to enable it"):
+                             *  the AGC lock is per radio and is enforced by THIS process (the gain handler) — a front-door
+                             *  save reached only the door. The same re-read as the background plan; locking switches it on. */
+                            if (mine) {
+                                static int lastLock = -2;
+                                if (mine->agcLock != lastLock) {
+                                    const bool first = lastLock == -2;
+                                    lastLock = mine->agcLock;
+                                    if (!first) {
+                                        LocalSdrShim::setAgcLock(mine->agcLock == 1);
+                                        if (mine->agcLock == 1) LocalSdrShim::instance().setGain(-1);
+                                        std::printf("VibeServer: AGC lock re-read from %s (%s)\n", g_configPath.c_str(),
+                                                    mine->agcLock == 1 ? "locked on — AGC switched on" : "off");
+                                    }
+                                }
+                            }
                             /* ★★ V12 and the ADS-B landing / keep-running, for the same reason: a front-door save must
                              *  reach the process that owns the radio. Keep-running owns the idle radio, so a change must
                              *  not wait for a restart — ticked, the radio is in ADS-B within one housekeeping tick. */
