@@ -700,6 +700,12 @@ std::string buildStatus(int port) {
     if (ident.find("\"dirMaps\":") != std::string::npos)
         j += std::string(",\"dirMaps\":") + (jsonBool(ident, "dirMaps") ? "true" : "false")
            + ",\"dirGallery\":" + (jsonBool(ident, "dirGallery") ? "true" : "false");
+    /* ★★ b100 AN APP-ONLY SERVER (Stuart 11-30): the owner switched the web client off (--no-web / webServer:false) but
+     *  still advertises on vibesdr.net. The directory's WEB page leaves it out — its address answers 403 "connect with the
+     *  VibeSDR app" — while the app's list keeps it. Copied from vibeserver.json only when it says, so an older server
+     *  (which sends nothing) is listed as before. */
+    if (ident.find("\"web\":") != std::string::npos)
+        j += std::string(",\"web\":") + (jsonBool(ident, "web") ? "true" : "false");
     // ★ The contract this server speaks (docs/PROTOCOL.md) — a client greys a server out by these.
     if (jsonNum(ident, "proto", -1) >= 0)
         j += ",\"proto\":" + std::to_string((int)jsonNum(ident, "proto", 0))
