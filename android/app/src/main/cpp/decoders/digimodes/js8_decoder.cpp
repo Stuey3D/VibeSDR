@@ -678,9 +678,12 @@ void Js8Decoder::cutWindows(double captureUtc) {
             std::lock_guard<std::mutex> lk(m_);
             if (l.queued) {
                 slotsSkipped.fetch_add(1);           // ★ its last window is still waiting or decoding: skip, never wait
+                const int k = skipKinds_.skip((int)li, period, busy_);
+                slotlog::skipped(js8Info(l.sub).name, logTag, l.nextSlot, k == 0 ? "burst: the capture ran ahead of real time" : k == 1 ? "starved: the last window not yet picked up" : "the last window still decoding");
             } else {
                 for (int i = 0; i < win; ++i) l.work[(size_t)i] = ring_[(size_t)((i0 + i) % R)] * (1.0f / 32768.0f);
                 l.slotUtc = l.nextSlot; l.readyUtc = captureUtc; l.queued = true;
+                skipKinds_.handed((int)li);
                 jobs_.push_back((int)li);
                 cv_.notify_one();
             }
@@ -696,15 +699,20 @@ void Js8Decoder::workerLoop() {
         cv_.wait(lk, [this] { return stop_ || !jobs_.empty(); });
         if (stop_) return;
         const int li = jobs_.front(); jobs_.pop_front();
+        busy_ = true;
         lk.unlock();
+        skipKinds_.begin();
         runLane(lanes_[(size_t)li]);
+        skipKinds_.end();
         lk.lock();
+        busy_ = false;
         lanes_[(size_t)li].queued = false;
     }
 }
 
 void Js8Decoder::runLane(Lane& l) {
     const auto t0 = std::chrono::steady_clock::now();
+    const double cpu0 = slotlog::on() || slotlog::sink() ? slotlog::threadCpuMs() : 0.0;
     const double periodMs = js8Info(l.sub).period * 1000.0;
     const double lagMs = std::max(0.0, std::min(periodMs, (vibe::vibeUtcNow() - l.readyUtc) * 1000.0));
     const bool loaded = loadProbe ? loadProbe() : false;
@@ -726,6 +734,8 @@ void Js8Decoder::runLane(Lane& l) {
     l.dec->decode(l.work.data(), (int)l.work.size(), o, res, st);
     lastDecodeMs.store(msSince(t0));
     slotsDecoded.fetch_add(1);
+    if (slotlog::on() || slotlog::sink())
+        slotlog::decoded(js8Info(l.sub).name, logTag, l.slotUtc, lastDecodeMs.load(), slotlog::threadCpuMs() - cpu0, lagMs, st.passes, (int)res.size());
     if (abort_.load()) return;
     for (const Js8Result& r : res) {
         Js8Spot s;

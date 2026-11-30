@@ -65,6 +65,11 @@ When Band decoding is **behind** — a slotted engine skipped a slot, the decode
 skip only without headroom, a backlog only after 10 s), or the governor shed a slotted mode's period (its budget
 exceeded) — the ladder steps **down one depth at a time, one step per 15 s** (an FT8 slot, so each step can show):
 
+★★ **ft8-deep-mc (2026-11-30, [FT8-DEEP-MC.md](FT8-DEEP-MC.md)):** a skip counts as behind only by its KIND — a decode that
+outran its slot on the CPU (WORK) always; a decode thread kept off the CPU (STARVED) only with less than a whole core free
+(measured, listener or not); windows that came faster than real time (BURST — a catch-up, a bridged hole) never. Stuart's
+RX888 (Ryzen, 25 % busy) lost Dig deeper on every band to skips a busy FT8 slot's 40 ms decode could not have caused.
+
 | Depth | What it turns off (existing knobs only) |
 |---|---|
 | 0 full | — (passes as the slot allows, OSD, a-priori, "Dig deeper" if the owner has it on) |
@@ -134,6 +139,7 @@ The runner's status JSON carries `"fullCpu":{"cores":4,"rttyWorkers":4,"extraSlo
 
 ## Unproven until it runs on the Pi
 
+- (ft8-deep-mc: each skip now says its kind in the ladder's line, and `VIBE_SLOT_LOG=1` prints every slot — read them.)
 - Whether the "skipped a slot" on the Pi 500 is CPU at all: with 47 % idle the slow engine is single-threaded (or held
   off by nice 19 against the box's other radios). FULL stops it pausing CW/RTTY; it does not make that engine faster.
 - The allowance's thresholds against the real load of four radios; the per-radio share when radios come and go.

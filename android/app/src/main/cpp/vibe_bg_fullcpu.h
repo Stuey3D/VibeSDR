@@ -72,6 +72,10 @@ constexpr int64_t kStepMs = 10000;          ///< the allowance moves at most one
 constexpr double kSpareUp = 1.25;           ///< a whole core free and a quarter to spare: take one more
 constexpr double kSpareDown = 0.4;          ///< under 0.4 of a core free (90 % busy on 4 cores): give one back
 constexpr double kSkipNeedsSpare = 0.5;     ///< FULL: a skipped slot pauses CW/RTTY only with less than half a core free
+/** ★★ ft8-deep-mc (Stuart's RX888, 11-30: depth dropped on a Ryzen 25 % busy): a decode thread kept off the CPU (a STARVED
+ *  skip, decoders/slot_log.h) is "behind" only with less than a whole core free — listener or not. Measured, never guessed:
+ *  unknown load (Android) keeps today's reading. */
+constexpr double kStarvedNeedsSpare = 1.0;
 constexpr double kFullBehindHoldSec = 10.0; ///< FULL: a backlog over the pause line must last this long to pause
 constexpr int kMaxRttyWorkers = 8;          ///< RttySkimRun's own cap
 
@@ -96,6 +100,11 @@ struct Live {
         if (!full.load(std::memory_order_relaxed)) return true;
         const int s = spareMilli.load(std::memory_order_relaxed);
         return s < 0 || s < (int)(kSkipNeedsSpare * 1000);
+    }
+    /** ★★ ft8-deep-mc: a whole core idle now (measured; false when unknown) — Spotter::CpuView::headroom. */
+    bool headroom() const {
+        const int s = spareMilli.load(std::memory_order_relaxed);
+        return s >= (int)(kStarvedNeedsSpare * 1000);
     }
     /** How long a backlog over the pause line must last before it pauses the next continuous mode (0 = at once). */
     double behindHoldSec() const { return full.load(std::memory_order_relaxed) ? kFullBehindHoldSec : 0.0; }

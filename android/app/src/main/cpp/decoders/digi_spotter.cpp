@@ -62,6 +62,7 @@ Spotter::~Spotter() { if (ladder_) ladder_->forget(this); }
 
 void Spotter::wire(Run& r) {
     ++made_;
+    r.eng->setLogTag(r.dial / 1e6);   // ★ the per-slot debug line (slot_log.h) names the engine by its dial
     const std::string name = r.def->name;
     const double dial = r.dial;
     const bool single = scope_ == Scope::Single;
@@ -193,6 +194,7 @@ void Spotter::plan() {
         if (want.count(it->first) || iqWant.count(it->first)) { ++it; continue; }
         for (Run& r : it->second.runs) {
             retiredSkips_ += r.eng->slotsSkipped(); retiredDecodes_ += r.eng->slotsDecoded();
+            { const SkipKinds k = r.eng->skipKinds(); retiredKinds_.burst += k.burst; retiredKinds_.starved += k.starved; retiredKinds_.work += k.work; }
             if (r.gate) { retiredIdle_ += r.gate->idleN; retiredShed_ += r.gate->shedN; }
         }
         it = chans_.erase(it);
@@ -298,12 +300,12 @@ void Spotter::feedIq(const cf32* x, int n, double rate, double centreHz, double 
         const CpuView v = cpuView_ ? cpuView_() : CpuView();
         const double sc = std::isfinite(v.scale) && v.scale >= 1.0 ? v.scale : 1.0;
         if (sc != capScale_) { budget_.rescale(baseCap_ * sc, sc / capScale_); capScale_ = sc; }
-        const uint64_t skNow = skippedLocked();
-        // ★ beta94 the load ladder: a skip goes to depth first — the governor's own cut (which sheds modes) only at minimum
+        /* ★ beta94 the load ladder: a skip goes to depth first — the governor's own cut (which sheds modes) only at minimum.
+         *  ★★ ft8-deep-mc: and only a skip that says the CPU is behind (WORK; STARVED without headroom — slot_log.h). */
+        const uint64_t cpuSk = cpuSkipsSince(budgetSkipLast_, skipKindsLocked(), v.headroom);
         const bool skipCuts = v.skipCounts && (!ladder_ || ladder_->atMin());
-        if (!skipCuts && skNow > budgetSkipLast_) budgetSkipIgnored_ += skNow - budgetSkipLast_;
-        budgetSkipLast_ = skNow;
-        budget_.tick(captureUtc, skNow - std::min(skNow, budgetSkipIgnored_), unitsInUse());
+        if (skipCuts) budgetSkipCounted_ += cpuSk;
+        budget_.tick(captureUtc, budgetSkipCounted_, unitsInUse());
         pauseTick(captureUtc);
     }
     S.endUtc = captureUtc; S.lastGated = gated;
@@ -398,6 +400,36 @@ double Spotter::unitsInUse() const {
 uint64_t Spotter::skippedLocked() const {
     uint64_t n = retiredSkips_;
     for (auto& kv : chans_) for (const Run& r : kv.second.runs) n += r.eng->slotsSkipped();
+    return n;
+}
+
+SkipKinds Spotter::skipKindsLocked() const {
+    SkipKinds k = retiredKinds_;
+    for (auto& kv : chans_)
+        for (const Run& r : kv.second.runs) {
+            const SkipKinds e = r.eng->skipKinds();
+            k.burst += e.burst; k.starved += e.starved; k.work += e.work;
+        }
+    return k;
+}
+
+uint64_t Spotter::cpuSkipsSince(SkipKinds& last, const SkipKinds& now, bool headroom, std::string* who) const {
+    auto d = [](uint64_t a, uint64_t b) { return a > b ? a - b : 0; };
+    const uint64_t w = d(now.work, last.work), s = d(now.starved, last.starved);
+    last = now;
+    const uint64_t n = w + (headroom ? 0 : s);
+    if (who && n > 0) {   // ★ the log names the engine — the one with the most WORK skips, else the most STARVED (statMtx_)
+        const Run* best = nullptr; uint64_t bw = 0, bs = 0;
+        for (auto& kv : chans_)
+            for (const Run& r : kv.second.runs) {
+                const SkipKinds e = r.eng->skipKinds();
+                if (e.work > bw || (e.work == bw && e.starved > bs)) { best = &r; bw = e.work; bs = e.starved; }
+            }
+        char b[96];
+        if (best) std::snprintf(b, sizeof b, "%s %.4f, %s", best->def->name.c_str(), best->dial / 1e6,
+                                w > 0 ? "its decode outran the slot" : "its decode thread was kept off the CPU");
+        *who = best ? b : (w > 0 ? "a decode outran the slot" : "a decode thread was kept off the CPU");
+    }
     return n;
 }
 
@@ -627,14 +659,25 @@ void Spotter::pauseTick(double utc) {
     if (maxRank == 0 && !ladder_) { pauseLevel_ = 0; return; }
     const double ext = behind_ ? behind_() : 0.0;
     const double b = std::max(ext, backlog);
-    const uint64_t sk = skippedHook_ ? skippedHook_() : skippedLocked();
     /* ★★★ beta94 NOBODY LISTENING (setCpuView, vibe_bg_fullcpu.h): with the machine's headroom a skipped slot does not
      *  count (CW / RTTY run on threads of their own; pausing them frees nothing for the slow slotted engine), and a backlog
-     *  over the line must have lasted behindHoldSec. A listener's Band, or any listener on this radio: today's rule. */
+     *  over the line must have lasted behindHoldSec. A listener's Band, or any listener on this radio: today's rule.
+     *  ★★ ft8-deep-mc (Stuart's RX888, 11-30): a skip counts at all only when it says the CPU is behind — a decode that
+     *  outran its slot doing its own work (WORK), or one kept off a CPU that has no core to spare (STARVED, no headroom).
+     *  A BURST (the capture ran ahead of real time: a catch-up, a bridged hole) or a thread stalled while cores sit idle
+     *  is not cured by less depth, so it neither takes Dig deeper off every band nor pauses a mode. */
     const CpuView view = cpuView_ ? cpuView_() : CpuView();
-    const bool skippedRaw = sk > pauseSkips_;
+    const SkipKinds skNow = skippedHook_ ? skippedHook_() : skipKindsLocked();
+    const SkipKinds skWas = pauseSkips_;
+    std::string skWho;
+    const bool skippedRaw = cpuSkipsSince(pauseSkips_, skNow, view.headroom, &skWho) > 0;
     const bool skipped = skippedRaw && view.skipCounts;
-    pauseSkips_ = sk;
+    if (!skippedRaw && log_ && utc - burstSaidAt_ >= 600.0 && (skNow.burst > skWas.burst || skNow.starved > skWas.starved)) {
+        burstSaidAt_ = utc;
+        log_(skNow.burst > skWas.burst
+             ? "Band: a slotted mode skipped a slot that arrived with the one before it (the capture ran ahead of real time) \xe2\x80\x94 not the CPU: depth and modes kept"
+             : "Band: a slotted mode skipped a slot while its thread was kept off the CPU with cores free \xe2\x80\x94 depth and modes kept");
+    }
     const bool overNow = b > kPauseBehindSec;
     if (!overNow) overSince_ = NAN;
     else if (!std::isfinite(overSince_)) overSince_ = utc;
@@ -659,14 +702,18 @@ void Spotter::pauseTick(double utc) {
         shedGrew = sh > ladderShed_;
         ladderShed_ = sh;
     }
+    /* ★★ ft8-deep-mc: a WORK skip steps DEPTH whatever the headroom (less depth is exactly what a decode outrunning its
+     *  slot needs — more cores do not speed one decode up); the pause rule below keeps beta94's headroom rule. */
+    const bool depthTrigger = overLong || skippedRaw || shedGrew;
     bool trigger = overLong || skipped || shedGrew;
     if (ladder_) {
-        if (trigger) {
-            char why[96];
+        if (depthTrigger) {
+            char why[160];
             if (overLong) std::snprintf(why, sizeof why, "the decode is %.1f s behind the capture", b);
-            else if (skipped) std::snprintf(why, sizeof why, "a slotted mode skipped a slot");
+            else if (skippedRaw) std::snprintf(why, sizeof why, "a slotted mode skipped a slot: %s", skWho.c_str());
             else std::snprintf(why, sizeof why, "the decode budget was exceeded");
-            if (!ladder_->behind(utc, why)) { calmSince_ = NAN; return; }   // ★ a depth step (or one too recent to judge)
+            if (!ladder_->behind(utc, why, trigger)) { calmSince_ = NAN; return; }   // ★ a depth step (or one too recent to judge)
+            // ★ at the minimum: the pause rule goes on — with the trigger it has always had (beta94's headroom rule)
         } else if (maxRank > 0 && pauseLevel_ < maxRank && ladder_->behindAtMin(utc)) {
             trigger = true;   // ★ another spotter on the ladder is behind at minimum depth: our continuous modes go next
         }
@@ -692,7 +739,7 @@ void Spotter::pauseTick(double utc) {
         }
         return;
     }
-    if (overNow || trigger) { calmSince_ = NAN; return; }
+    if (overNow || trigger || depthTrigger) { calmSince_ = NAN; return; }
     // ★ beta94: a calm second for the ladder — depth comes back only when nothing is paused anywhere on it
     if (ladder_ && b < kResumeBehindSec) ladder_->calm(utc, this, pauseLevel_);
     if (pauseLevel_ == 0) return;

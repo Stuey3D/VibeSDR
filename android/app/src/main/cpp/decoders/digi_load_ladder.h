@@ -71,14 +71,17 @@ public:
     bool forced() const { std::lock_guard<std::mutex> lk(m_); return force_; }
 
     /** ★★ A reporter is BEHIND (`why` in words). @return true = depth is already at its minimum: the caller may shed (its
-     *  pause rule goes on); false = handled here (a depth step taken now, or one taken too recently to judge). */
-    bool behind(double utc, const std::string& why) {
+     *  pause rule goes on); false = handled here (a depth step taken now, or one taken too recently to judge).
+     *  ★★ ft8-deep-mc `mayShed` false: behind for DEPTH only (a decode outran its slot with cores idle, nobody listening —
+     *  beta94's rule: pausing a continuous mode frees nothing for it), so at the minimum the other spotters on the ladder
+     *  are not told to pause theirs (behindAtMin). */
+    bool behind(double utc, const std::string& why, bool mayShed = true) {
         std::function<void(const std::string&)> lg;
         std::string line;
         {
             std::lock_guard<std::mutex> lk(m_);
             lastBehind_ = utc;
-            if (force_ || depth_ >= kMin || floor_ >= kMin) { lastAtMin_ = utc; return true; }
+            if (force_ || depth_ >= kMin || floor_ >= kMin) { if (mayShed) lastAtMin_ = utc; return true; }
             if (utc - stepAt_ < kStepSec) return false;
             ++depth_; stepAt_ = utc;
             line = std::string("Band: CPU behind (") + why + ") \xe2\x80\x94 decode depth reduced to " + name(depth_)

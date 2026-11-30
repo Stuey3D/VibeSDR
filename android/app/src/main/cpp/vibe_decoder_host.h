@@ -624,7 +624,7 @@ public:
                  *  decoded, or a slotted mode skipping a slot. CW then RTTY then PSKW pause first; the log says so. */
                 iqSpotter_->setBehind([this] { return queuedIqSec(); });
                 digi::Spotter* audio = spotter_.get();
-                iqSpotter_->setSkipped([audio] { return audio->slotsSkipped(); });
+                iqSpotter_->setSkipped([audio] { return audio->skipKinds(); });   // ★★ ft8-deep-mc: by kind
                 iqSpotter_->setLog([this](const std::string& l) { log(l); });
                 iqSpotter_->setCpu([this](uint64_t ns) { cpuNs_.fetch_add(ns, std::memory_order_relaxed); });
             }
@@ -635,6 +635,7 @@ public:
                 auto view = [L] {
                     digi::Spotter::CpuView v;
                     v.scale = L->budgetScale(); v.skipCounts = L->skipCounts(); v.behindHoldSec = L->behindHoldSec();
+                    v.headroom = L->headroom();   // ★★ ft8-deep-mc: a core idle — a STARVED skip is not "behind"
                     return v;
                 };
                 spotter_->setCpuView(view);

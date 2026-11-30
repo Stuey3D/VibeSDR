@@ -796,13 +796,18 @@ void LiveDecoder::process(const float* audio, int n, double captureUtc) {
             const double k0 = (ws - utc0_) * rate + q.st->delay();
             if (k0 >= (double)std::max<int64_t>(0, q.total - (int64_t)R) && k0 >= 0) {
                 std::lock_guard<std::mutex> lk(m_);
-                if (q.queued) slotsSkipped.fetch_add(1);
+                if (q.queued) {
+                    slotsSkipped.fetch_add(1);
+                    const int k = skipKinds_.skip((int)pi, P, busy_);
+                    slotlog::skipped("FST4", logTag, q.next, k == 0 ? "burst: the capture ran ahead of real time" : k == 1 ? "starved: the last window not yet picked up" : "the last window still decoding");
+                }
                 else {
                     Job j; j.pi = (int)pi; j.slotUtc = q.next; j.win.resize((size_t)W);
                     const int64_t s0 = (int64_t)std::llround(k0);
                     size_t r = (size_t)(s0 % (int64_t)R);
                     for (int k = 0; k < W; ++k) { j.win[(size_t)k] = q.ring[r]; if (++r == R) r = 0; }
                     q_.push_back(std::move(j)); q.queued = true;
+                    skipKinds_.handed((int)pi);
                     cv_.notify_one();
                 }
             }
@@ -824,9 +829,14 @@ void LiveDecoder::worker() {
         o.loaded = loadProbe ? loadProbe() : false;
         o.abort = &abort_;
         std::vector<Result> res; SlotStats st;
+        const double cpu0 = slotlog::on() || slotlog::sink() ? slotlog::threadCpuMs() : 0.0;
+        skipKinds_.begin();
         per_[(size_t)j.pi].dec->decode(j.win.data(), (int)j.win.size(), o, res, &st);
         lastDecodeMs.store(st.totalMs);
         slotsDecoded.fetch_add(1);
+        skipKinds_.end();
+        if (slotlog::on() || slotlog::sink())
+            slotlog::decoded("FST4", logTag, j.slotUtc, st.totalMs, slotlog::threadCpuMs() - cpu0, 0, 1, (int)res.size());
         for (Result& r : res) { r.slotUtc = j.slotUtc; if (onResult) onResult(r); }
         { std::lock_guard<std::mutex> lk(m_); per_[(size_t)j.pi].queued = false; busy_ = false; }
         idle_.notify_all();

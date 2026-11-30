@@ -25,6 +25,7 @@
 //   anywhere, but an engine must not hand over a hashed/unresolved call ("<...>") as a callsign — report only calls it
 //   actually decoded.
 #pragma once
+#include "slot_log.h"
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -97,6 +98,11 @@ public:
     virtual uint64_t slotsSkipped() const { return 0; }
     /** Slots decoded so far (tests, the admin page). */
     virtual uint64_t slotsDecoded() const { return 0; }
+    /** ★★ ft8-deep-mc: the skips by KIND (slot_log.h SkipClassifier) — only WORK (and STARVED on a box with no headroom)
+     *  tell the load ladder the CPU is behind. An engine that does not classify: every skip is WORK (the old reading). */
+    virtual SkipKinds skipKinds() const { SkipKinds k; k.work = slotsSkipped(); return k; }
+    /** ★ The per-slot debug line's name for this engine (its dial, MHz — decoders/slot_log.h, VIBE_SLOT_LOG=1). */
+    virtual void setLogTag(double mhz) { (void)mhz; }
 
     /** ★★ V12 beta91 — an IQ MODE's input (ModeDef::iq): `n` complex samples of the Band slice its window sits in, at
      *  `rate` Hz centred on RF `centreHz`, the last captured at `captureUtc`. The decode thread calls it; an IQ engine copies
