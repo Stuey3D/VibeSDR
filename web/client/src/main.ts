@@ -98,6 +98,7 @@ import { lazyModule, lazyNotice, setLazyNotice } from './lazy/lazyModule';   // 
 /** ★★ b100 page diet: SATELLITE's window (satellites.ts — the timetable, the half-globe, PASS PREVIEW, the sky plot, the
  *  constellation card: ~45 KB of gzip) is fetched the first time a satellite message or key needs it (satPanelGet). */
 const satMod = lazyModule(() => import('./satellites'), 'SATELLITE');
+import { fmtSpotTimeSec, bearingDeg, spotDetailParts, spotMsgLines } from '../../../src/utils/spotDetail';   // ★★★ b101 EXPAND / EXPLAIN, shared with the amateur map's MESSAGES
 import { SatStepKeeper, satAnchorX, satFollowCentreHz, satViewMove, satClickDialHz, satPassbandOf, spotBandCell, spotViaText, type SatPassband } from '../../../src/services/satTune';   // ★★★ beta97 tuning inside a pass
 import { satSingleWatch, SAT_SINGLE_WHY, type SatHybridInfo } from '../../../src/services/satSingle';   // ★★★ beta96 single mode: satellites   // ★★★ V12 SATELLITE mode — the window (timetable, pick box, half-globe, AUTO DOPPLER)
 import { parseSatTelemetry, satCapFrom, satDopplerBadge, satMarkerShiftHz, satPacketBaud, SAT_BEACON_AUDIO_HALF_HZ, SAT_BEACON_SKIM_HZ, type SatDopBadge, type SatPicked, type SatTx, type SatVfoB } from '../../../src/services/satellites';
@@ -15790,19 +15791,9 @@ function spotBearingDeg(grid?: string): number | null {
   const me = myPos();
   const them = grid ? gridToLatLon(grid) : null;
   if (!me || !them) return null;
-  const φ1 = me.lat * Math.PI / 180, φ2 = them.lat * Math.PI / 180;
-  const Δλ = (them.lon - me.lon) * Math.PI / 180;
-  const y = Math.sin(Δλ) * Math.cos(φ2);
-  const x = Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ);
-  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  return bearingDeg(me, them);   // ★★★ b101 src/utils/spotDetail.ts (the amateur map's MESSAGES say the same)
 }
-
-/** hh:mm:ssZ — the exact time, for the expanded row only. */
-function fmtSpotTimeSec(t: number): string {
-  const d = new Date(t);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}z`;
-}
+/* hh:mm:ssZ — the exact time, for the expanded row only: fmtSpotTimeSec, src/utils/spotDetail.ts (★★★ b101 shared) */
 
 interface RttySettings { shift: number; baud: number; encoding: string; inverted: boolean; auto?: boolean; stop?: 1 | 1.5 | 2; usos?: boolean;
   dataBits?: 7 | 8; parity?: RttyParity }
@@ -20314,12 +20305,9 @@ function renderSpotsRowsInto(host: HTMLElement) {
         // FST4W, Q65 …) carries its decoded text as `msg` — drawn on its own line under the detail line (spotMsgHtml); an
         // older server sends none and the line is simply not there. ★★ beta92: a CW / RTTY spot's text comes from the
         // band_skim frame (its signal's last 120 characters), drawn the same way — the skim text wins when both exist.
-        ? `<span class="sdetail">${escapeHtml([
-            spotViaText(sp.via), sp.mode, sp.grid,
-            bearing != null ? `${Math.round(bearing)}°` : '',
-            fmtSpotTimeSec(sp.timestamp),
-            skimSig ? `${(skimSig.hz / 1e3).toFixed(2)} kHz` : '',
-          ].filter(Boolean).join(' · '))}</span>`
+        // ★★★ b101 the parts are src/utils/spotDetail.ts spotDetailParts — the amateur map's MESSAGES say the same
+        ? `<span class="sdetail">${escapeHtml(spotDetailParts({ via: sp.via, mode: sp.mode, grid: sp.grid, bearing, tMs: sp.timestamp,
+            extra: skimSig ? [`${(skimSig.hz / 1e3).toFixed(2)} kHz`] : [] }).join(' · '))}</span>`
           + (skimSig ? bandSkimTextHtml(skimSig) : spotMsgHtml(sp))
         : '');
     wireQrz(row);   // ★ V12: the callsign opens its QRZ.COM page — its own click, not the row's tune
@@ -20335,16 +20323,14 @@ function renderSpotsRowsInto(host: HTMLElement) {
 /** ★★ beta94 an expanded spot's message line — the decoded text as sent, dim (to READ, not scan); '' when the spot has
  *  none (an older server, a skimmer's spot), so no empty gap. */
 function spotMsgHtml(sp: Spot): string {
-  const m = typeof sp.msg === 'string' ? sp.msg.trim() : '';
   // ★★ beta98 EXPLAIN: the message in plain English, the message as sent kept under it (dim); a skimmer's spot with no
   //    message says what the skimmer heard it doing (its `how`: CQ, TEST, DE, QSO). RAW: exactly as now.
+  // ★★★ b101 the lines are src/utils/spotDetail.ts spotMsgLines — the amateur map's MESSAGES draw the same
   const ex = cwPlainOn && explainHere() ? explainNow() : null;   // ★★ b100 null while the readers are on their way
-  if (ex) {
-    const x = ex.explainSpot({ mode: sp.mode, msg: m, how: sp.how, callsign: sp.callsign }, undefined, countryForCallsign);
-    if (x) return `<span class="smsg sexpl"><bdi>${escapeHtml(x)}</bdi></span>`
-      + (ex.showRawUnder(m, x) ? `<span class="smsg sraw" title="As decoded"><bdi>${escapeHtml(m)}</bdi></span>` : '');
-  }
-  return m ? `<span class="smsg"><bdi>${escapeHtml(m)}</bdi></span>` : '';
+  return spotMsgLines({ mode: sp.mode, msg: sp.msg, how: sp.how, callsign: sp.callsign }, ex, countryForCallsign)
+    .map((l) => l.kind === 'expl' ? `<span class="smsg sexpl"><bdi>${escapeHtml(l.text)}</bdi></span>`
+      : l.kind === 'raw' ? `<span class="smsg sraw" title="As decoded"><bdi>${escapeHtml(l.text)}</bdi></span>`
+      : `<span class="smsg"><bdi>${escapeHtml(l.text)}</bdi></span>`).join('');
 }
 /** ★★ beta92 an expanded CW / RTTY row's message line: its text in the signal's confidence colour (the CW skimmer's rule),
  *  through EXPLAIN when that is on. */
@@ -20652,9 +20638,10 @@ function openDigiModesMapImpl(o: DigiMapOpts = {}) {
   //   Fetched even when the GPU map is on offer: the window falls back to it if MapLibre fails there.
   // ★★★ b97 and the MAP CARD SYSTEM (mapChrome.ts as one plain script — gen-mapchrome-source.mjs), loaded with the map
   // ★★ b100 main.ts split: the window's page itself (digiMapPage.ts) comes with them too — never part of the first visit
-  void Promise.all([probeMapGL(), loadVibemapSource(), import('./generated/mapChromeSource'), import('./digiMapPage')]).then(([kit, m, mc, pg]) => {
+  // ★★★ b101 and the MESSAGES tab's code (digiMsgsStandalone.ts as one plain script — the same generator), loaded with the map
+  void Promise.all([probeMapGL(), loadVibemapSource(), import('./generated/mapChromeSource'), import('./digiMapPage'), import('./generated/digiMsgsSource')]).then(([kit, m, mc, pg, dm]) => {
     if (w.closed) return;
-    w.document.write(pg.spotsMapHtml(digiMapPageNow(), kit, m.VIBEMAP_JS, { layer, focus: o.focus || '', window: win }, mc.MAP_CHROME_JS));
+    w.document.write(pg.spotsMapHtml(digiMapPageNow(), kit, m.VIBEMAP_JS, { layer, focus: o.focus || '', window: win }, mc.MAP_CHROME_JS, dm.DIGI_MSGS_JS));
     w.document.close();
   }).catch((e) => {
     // ★ A dropped link while the map's code was on its way. Say so in the window that is open,
@@ -20678,6 +20665,8 @@ function digiMapPageNow(): DigiMapPage {
     srvUrl: /^https?:$/.test(location.protocol) ? new URL(galUrl('/vibeserver/stations.json'), location.href).href : '',
     overlay: digiOverlay, mine: mapMine, radioCount: mapRadioCount, onRadio: !!spec, spotModes,
     tzOff: clk?.offsetMin ?? null, tzAbbr: clk?.abbr ?? '',
+    // ★★★ b101 the digital spots' message log (the MESSAGES tab) — this server's own HTTP, as the stations' (galUrl: never the Worker)
+    msgUrl: /^https?:$/.test(location.protocol) ? new URL(galUrl('/vibeserver/digimsgs.json'), location.href).href : '',
   };
 }
 

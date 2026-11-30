@@ -79,6 +79,7 @@
 #include "vibe_clock.h"
 #include "vibe_bg_fullcpu.h"   // ★★★ beta94 nobody listening: background decoding may use the whole machine
 #include "vibe_spot_report.h"   // ★ V12 beta90: the spots to PSK Reporter / WSPRnet (owner switch, off by default)
+#include "vibe_digi_msglog.h"   // ★★★ b101 every decode kept 24 h for the AMATEUR map's MESSAGES (docs/v12/DIGI-MSGS.md)
 #include "vibe_thread.h"
 #include "vibe_capture_quality.h"   // ★ beta98 a gallery item's SNR + capture health (the tap's capture tick)
 
@@ -1744,6 +1745,7 @@ private:
                 vibe::spotreport::Reporter::shared().note(rs);
             }
             toStations_("CW", sp.call, std::string(), std::isfinite(sp.snrDb) ? (int)std::lround(sp.snrDb) : 0, rfHz, sp.utcMs / 1000);
+            toMsgLog_("CW", sp.call, std::string(), std::isfinite(sp.snrDb) ? (int)std::lround(sp.snrDb) : 0, rfHz, sp.utcMs / 1000.0, NAN, std::string(), sp.how);
         };
         // ★★★ b100 THE SKY PLOT: a beacon pick's skimmer (aimed on the lock) — Morse read, else the carrier, else grey
         if (skimmer) o.sky = [this](double snr, unsigned chars) { skyNote_(vibe::skyplot::kCw, snr, chars, 0); };
@@ -1798,6 +1800,7 @@ private:
             //    once a batch, call + band + mode once an hour) — "BPSK31"/"BPSK63" are its PSK31/PSK63 (adifMode).
             noteReporter_(sp.mode.empty() ? std::string("PSK31") : sp.mode, sp.call, sp.snrDb, rfHz);
             toStations_(sp.mode.empty() ? std::string("PSK31") : sp.mode, sp.call, std::string(), (int)std::lround(sp.snrDb), rfHz, sp.utcMs / 1000);
+            toMsgLog_(sp.mode.empty() ? std::string("PSK31") : sp.mode, sp.call, std::string(), (int)std::lround(sp.snrDb), rfHz, sp.utcMs / 1000.0, NAN, std::string(), sp.how);
         };
         std::function<double(double)> rf;
         if (!skimmer) {
@@ -1830,6 +1833,7 @@ private:
             //    decoding's, as ADIF RTTY, under the reporter's own rules.
             noteReporter_("RTTY", sp.call, sp.snrDb, rfHz);
             toStations_("RTTY", sp.call, std::string(), (int)std::lround(sp.snrDb), rfHz, sp.utcMs / 1000);
+            toMsgLog_("RTTY", sp.call, std::string(), (int)std::lround(sp.snrDb), rfHz, sp.utcMs / 1000.0, NAN, std::string(), sp.how);
         };
         o.cpu = [this](uint64_t ns) { cpuNs_.fetch_add(ns, std::memory_order_relaxed); };
         o.log = [this](const std::string& l) { log(l); };
@@ -2274,7 +2278,11 @@ private:
         auto rfOf = env_.rfOfAudio; auto dial = env_.dialHz;
         std::function<double(double)> rf = [rfOf, dial](double a) { return rfOf ? rfOf(a) : (dial ? dial() : 0.0) + a; };
         // ★ V12 beta90: JTTY's callers to the station store too (with the CQ's own grid when it came with it)
-        o.spot = [this](const jtty::Spot& sp, double rfHz) { toStations_("JTTY", sp.call, sp.grid, (int)std::lround(sp.snrDb), rfHz, 0); };
+        o.spot = [this](const jtty::Spot& sp, double rfHz) {
+            if (vibe::callentity::judge(sp.call, sp.grid) == vibe::callentity::kNoEntity) { toStations_("JTTY", sp.call, sp.grid, (int)std::lround(sp.snrDb), rfHz, 0); return; }   // ★ b101 counted, never a message
+            toStations_("JTTY", sp.call, sp.grid, (int)std::lround(sp.snrDb), rfHz, 0);
+            toMsgLog_("JTTY", sp.call, sp.grid, (int)std::lround(sp.snrDb), rfHz, sp.utcMs > 0 ? sp.utcMs / 1000.0 : 0.0, NAN, std::string(), sp.how);
+        };
         jtty_.reset(new JttyRun(std::move(rf), std::move(o)));
         active_.store(true, std::memory_order_relaxed);
         log("decoder attached: JTTY");
@@ -2557,6 +2565,10 @@ private:
             vibe::spotreport::Reporter::shared().note(rs);
         }
         toStations_(m, c, g, sp.snr, rfHz, (int64_t)(ts / 1000), via.empty() ? 0 : 1);
+        /* ★★★ b101 THE AMATEUR MAP's MESSAGES (vibe_digi_msglog.h, Stuart 11-30: "save the ft8 etc messages and view them in the
+         *  list on the map"): every decode past the false-decode filter — the message as sent (a skimmer's own summary is not
+         *  one: its `how` instead), its slot's time, DT, the satellite it came through. Pending only (the log's thread writes). */
+        toMsgLog_(m, c, g, sp.snr, rfHz, (double)ts / 1000.0, sp.textMade || !std::isfinite(sp.dt) ? NAN : sp.dt, sp.textMade ? std::string() : sp.text, sp.how, &via);
         /* ★ V12 (2026-10-27): JTTY and PSK say what the station was doing ("CQ", "QSO", "DE", "TEST"), and every spot
          *  carries the call's country (our own prefix table — vibe_callsign_country.h), printable ASCII only. */
         const std::string how = safe(sp.how, 8);
@@ -2635,6 +2647,14 @@ private:
         r.call = call; r.grid = grid; r.mode = mode; r.band = bandFor(rfHz); r.snr = snr; r.rfHz = rfHz; r.utc = utc;
         r.origin = !(viaSat < 0 ? !satVia().empty() : viaSat != 0) ? env_.stationOrigin : (uint8_t)vibestations::kSatellite;   // ★★★ beta97 via a satellite
         env_.stations->spot(r);
+    }
+    /** ★★★ b101 one decode into the server's message log (vibe_digi_msglog.h — the AMATEUR map's MESSAGES, 24 h): cleaned and
+     *  de-duplicated there (a listener's run and background decoding on one slot are one message); `t` 0 = now; via "" =
+     *  this host's satellite now (null). Never a false decode (the callers' filter runs first). */
+    void toMsgLog_(const std::string& mode, const std::string& call, const std::string& grid, int snr, double rfHz, double t, float dt,
+                   const std::string& msg, const std::string& how, const std::string* via = nullptr) {
+        if (!(t > 0)) t = (double)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() / 1000.0;
+        vibedigi::sharedLog().note(mode, call, grid, bandFor(rfHz), snr, rfHz, t, dt, msg, how, via ? *via : satVia());
     }
     /** ★ Band's mode chips as JSON (spotsMtx_ held). */
     std::string statusJsonLocked_() {

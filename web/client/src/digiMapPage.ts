@@ -33,9 +33,11 @@ export interface DigiMapPage {
   spotModes: string[];
   tzOff: number | null;
   tzAbbr: string;
+  /** ★★★ b101 this server's digital spots' message log (/vibeserver/digimsgs.json), absolute — the MESSAGES tab; '' = none */
+  msgUrl?: string;
 }
 
-export function spotsMapHtml(c: DigiMapPage, kit: MapGLKit | null, VIBEMAP_JS: string, open: { layer: DigiMapLayer; focus: string; window: string } = { layer: 'spots', focus: '', window: '24h' }, CHROME_JS = ''): string {
+export function spotsMapHtml(c: DigiMapPage, kit: MapGLKit | null, VIBEMAP_JS: string, open: { layer: DigiMapLayer; focus: string; window: string } = { layer: 'spots', focus: '', window: '24h' }, CHROME_JS = '', MSGS_JS = ''): string {
   const me = c.me;
   const pts = c.pts;
   const aprsPts = c.aprsPts;
@@ -91,9 +93,17 @@ ${glHead}
   .amNote{color:#ffcf7a;font-size:11px;margin-top:6px}.amNote:empty{display:none}
   .maplibregl-ctrl-attrib,.maplibregl-ctrl-attrib.maplibregl-compact{background:rgba(0,0,0,0.6);color:#9fb0c2;font-size:9px}
   .maplibregl-ctrl-attrib a{color:#9fb0c2}
+  /* ★★★ b101 the MESSAGES tab's rows (digiMsgsStandalone.ts rowHtml): EXPAND's detail line and the message (EXPLAIN's plain
+   *  English, the message as decoded under it, dim) wrap — the row's one-line rule is for its title lines only */
+  .trkList .trkRow.dmRow .id small.dmDet{white-space:normal;color:#93a3b4;font-size:10.5px;margin-top:2px}
+  .trkList .trkRow.dmRow .id small.dmMsg{white-space:normal;overflow-wrap:anywhere;color:#e8eef5;font-size:11.5px;margin-top:2px}
+  .trkList .trkRow.dmRow .id small.dmExpl{color:#ffe7a8}
+  .trkList .trkRow.dmRow .id small.dmRaw{color:#8fa2b5;font-size:10.5px;margin-top:1px}
+  .pop a.dmLink{color:#1a5fb4;font-weight:bold;cursor:pointer}
 ${ST}
 </head><body>
 <script>${CHROME_JS.replace(/<\/script/gi, '<\\/script')}${ES}
+<script>${MSGS_JS.replace(/<\/script/gi, '<\\/script')}${ES}
 <script>
 // ★★ MUTABLE, and everything that reads it lives in render(). The page used to be top-level
 //    procedural code over a const, which is exactly why it could never update.
@@ -455,6 +465,7 @@ function pickWindow(id) {
   sess = false;
   win = id;
   try { if (window.opener) window.opener.postMessage({ type: 'vibesdr-digimap-window', window: win }, OPENER_ORIGIN); } catch (e) { /* the opener went */ }
+  if (DMF) DMF.setWindow(dmWindow());   // ★★★ b101 the MESSAGES follow (a wider window asks the server at the poll's floor)
   paintChrome();
   render();   // ★ beta96 APRS, MESH and BEACONS follow at once (they are this page's); the spots when the store answers
   fetchStations(true);
@@ -500,14 +511,104 @@ function ctlWire() {
     mergeSpots(); paintChrome(); render();
   });
 }
+/* ★★★ b101 THE MESSAGES TAB (Stuart 11-30: "save the ft8 etc messages and view them in the list on the map with the expand
+ *  and explain buttons" — docs/v12/DIGI-MSGS.md). Every FT8 / FT4 / WSPR / JS8 / Q65 / FST4 / JTTY / PSK … decode this server
+ *  made, from its log (/vibeserver/digimsgs.json, 24 h, RAM + disk), by window.VibeDigiMsgs (digiMsgsStandalone.ts — the AIR &
+ *  SEA map's MESSAGES logic and the decoder box's EXPAND / EXPLAIN, bundled, never a copy): the newest page on open, what is new
+ *  every 5 s (never faster), an older page from the list's last page; a STATION chosen (its SPOTS row, its popup's MESSAGES)
+ *  → its own messages from the server (what it sent and what was sent to it); a message tapped → its station on the map.
+ *  This server's own HTTP (MSG_URL — the stations' host), never the Worker; nothing while this window is hidden. An older
+ *  server (no log): no tab. */
+const DM = window.VibeDigiMsgs || null;
+const MSG_URL = ${safe(c.msgUrl || '')};
+const DM_CEIL = DM ? DM.ceiling() : 0;
+const DM_EXPAND_KEY = 'vibesdr.digiMsgsExpand', DM_EXPLAIN_KEY = 'vibe.cwPlain';   // ★ EXPLAIN is the decoder box's own setting (one key)
+let dmExpand = false, dmExplain = false, msgKey = '';
+try { dmExpand = localStorage.getItem(DM_EXPAND_KEY) === '1'; dmExplain = localStorage.getItem(DM_EXPLAIN_KEY) === '1'; } catch (e) { /* private window */ }
+if (dmExplain) dmExpand = true;   // ★ the box's rule: EXPLAIN reads the expanded rows
+const DMF = DM && MSG_URL ? new DM.DigiLogFollower({
+  fetchJson: (q) => {
+    const url = MSG_URL + (MSG_URL.indexOf('?') >= 0 ? '&' : '?') + q.slice(q.indexOf('?') + 1);
+    return fetch(url, { cache: 'no-store' }).then((r) => (r.ok ? r.json().then((j) => ({ ok: true, status: r.status, json: j })) : { ok: false, status: r.status, json: null }));
+  },
+  ceiling: DM_CEIL,
+  wanted: () => document.visibilityState === 'visible',
+  onChange: () => { listSync(); },
+}) : null;
+function dmWindow() { return DM.digiMsgWindowS(win, Date.now() / 1000, sess ? t0 : null); }
+let dmTimer = null;
+function dmStart() {
+  if (!DMF || dmTimer) return;
+  DMF.setWindow(dmWindow()); DMF.tick();
+  dmTimer = setInterval(() => { DMF.setWindow(dmWindow()); DMF.tick(); }, 5000);   // ★ the follower floors it too (AV_MSGS_POLL_MS)
+}
+/** The station the MESSAGES are filtered to ('' = every message): the server's key= (its call). */
+function msgPick(call) { msgKey = String(call || '').toUpperCase(); if (DMF) DMF.setKey(msgKey); }
+/** A station's popup's MESSAGES: its messages, the LIST open on them. */
+function msgOpen(call) { msgPick(call); tabPick = 'messages'; MC.card('list', true); listSync(); }
+document.addEventListener('click', (e) => { const a = e.target && e.target.closest ? e.target.closest('[data-dmcall]') : null; if (!a) return; e.preventDefault(); msgOpen(a.getAttribute('data-dmcall')); });
+/** Held messages that name the station (the server's own rule — vibe_digi_msglog.h keys — for what is held before it answers). */
+function dmHas(m, k) {
+  const g = String(m.grid || '').toUpperCase();
+  return m.call === k || g === k || g.slice(0, 4) === k || (' ' + String(m.msg || '').toUpperCase().replace(/[<>]/g, '') + ' ').indexOf(' ' + k + ' ') >= 0;
+}
+/** What the tab shows: the list (the window, the station, the BAND / MODE chips), its words and its count. */
+function dmView() {
+  const nowS = Date.now() / 1000, w = dmWindow();
+  const st = DMF.shown(), useKey = st !== DMF.all;
+  let list = DM.avMsgInWindow(st.msgs, w, nowS);
+  if (msgKey && !useKey) list = list.filter((m) => dmHas(m, msgKey));
+  const filt = bandOff.size > 0 || modeOff.size > 0;
+  if (filt) list = list.filter((m) => !bandOff.has(m.band || '?') && !modeOff.has(famOf(m.mode) || '?'));
+  const words = DM.avMsgLabel({ windowS: w, held: useKey ? list.length : DMF.all.msgs.length, total: st.total, capped: DMF.all.capped, log: true,
+    session: sess, v2: DMF.all.v2, ceiling: DM_CEIL, coverS: DMF.all.spaceTrim && DMF.all.from ? nowS - DMF.all.from : null });
+  const count = filt ? list.length : (DMF.all.v2 && (!msgKey || useKey) ? DM.avLogCount(st, list.length) : list.length);
+  return { list: list, words: words, count: count, st: st, filt: filt };
+}
+function dmKeyPress(id) {
+  if (id === 'expand') { dmExpand = !dmExpand; try { localStorage.setItem(DM_EXPAND_KEY, dmExpand ? '1' : '0'); } catch (e) { /* private */ } }
+  else if (id === 'explain') {
+    dmExplain = !dmExplain;
+    if (dmExplain) dmExpand = true;
+    try { localStorage.setItem(DM_EXPLAIN_KEY, dmExplain ? '1' : '0'); } catch (e) { /* private */ }
+    // ★ one setting: the decoder box in the page that opened this window follows at once (main.ts 'vibe:cwplain')
+    try { if (window.opener) window.opener.dispatchEvent(new window.opener.CustomEvent('vibe:cwplain', { detail: dmExplain })); } catch (e) { /* the opener went */ }
+  } else return;
+  listSync();
+}
+// ★ …and the box's EXPLAIN pressed there reaches here (the storage event of the same origin)
+addEventListener('storage', (e) => { if (e.key !== DM_EXPLAIN_KEY) return; dmExplain = e.newValue === '1'; if (dmExplain) dmExpand = true; listSync(); });
+
 /* ── THE LIST: a tab per layer with something in the window (and the live one); latest or nearest first; 300 rows a tab ── */
 let listSort = 'latest';
 function listSync() {
   const n = amCounts();
   const tabs = ['spots', 'aprs', 'mesh', 'beacons'].filter((t) => n[t] > 0 || t === liveLayer || t === openedOn);
+  // ★★★ b101 MESSAGES beside the stations, wherever this server keeps the log (its first answer came back)
+  const dmOn = !!(DMF && DMF.all.ok === true);
+  const dv = dmOn ? dmView() : null;
+  if (dmOn) { tabs.splice(tabs.indexOf('spots') + 1, 0, 'messages'); n.messages = dv.count; }
   const tab = tabs.indexOf(tabPick) >= 0 ? tabPick : tabs.indexOf(liveLayer) >= 0 ? liveLayer : tabs.indexOf(openedOn) >= 0 ? openedOn : tabs[0] || 'spots';
-  const LBL = { spots: 'SPOTS', aprs: 'APRS', mesh: 'MESH', beacons: 'BEACONS' };
+  const LBL = { spots: 'SPOTS', aprs: 'APRS', mesh: 'MESH', beacons: 'BEACONS', messages: dv ? 'MESSAGES \u00b7 ' + dv.words : 'MESSAGES' };
   MC.listTabs(tabs.length > 1 ? tabs.map((t) => ({ id: t, label: LBL[t], n: n[t] })) : [], tab, (id) => { tabPick = id; listSync(); });
+  MC.listKeys(tab === 'messages' ? [
+    { id: 'expand', label: dmExpand ? 'COLLAPSE' : 'EXPAND', on: dmExpand, title: dmExpand ? 'One line a message' : 'Show each message\u2019s locator, distance, bearing, exact time, SNR, DT and frequency' },
+    { id: 'explain', label: dmExplain ? 'RAW' : 'EXPLAIN', on: dmExplain, title: dmExplain ? 'Show the messages as sent' : 'Explain the messages in plain English (press again for the messages as sent)' },
+  ] : [], dmKeyPress);
+  MC.filter(tab === 'messages' && msgKey ? 'Messages with ' + msgKey : '', () => { msgPick(''); listSync(); });
+  if (tab === 'messages') {
+    const msgs = dv.list;
+    const endW = DM.avLogEndWords({ drawn: msgs.length, held: msgs.length, st: dv.st, ceiling: DM_CEIL, who: 'a station' });
+    MC.list({ items: [], count: dv.count, rx: me,
+      rows: msgs.length ? { keys: msgs.map((m) => 'm:' + m.id), html: (i) => DM.rowHtml(msgs[i], { me: me, expand: dmExpand, explain: dmExplain }), noun: 'messages',
+        total: Math.max(dv.count, msgs.length), ctx: 'messages|' + msgKey, tail: endW ? '<div class="trkEmpty trkMore">' + esc(endW) + '</div>' : '',
+        beyond: !!dv.st.v2 && !!dv.st.more && msgs.length < DM_CEIL, onBeyond: () => DMF.older(), fetching: 'Fetching older messages from the server\u2026' } : undefined,
+      rowsHtml: msgs.length ? undefined : '<div class="trkRow" style="cursor:default"><span class="id"><small>' + esc(msgKey ? 'No messages with ' + msgKey + ' in this window.'
+        : 'No decodes in this window yet \u2014 every FT8, FT4, WSPR, JS8 \u2026 message this server decodes is kept here for 24 hours.') + '</small></span></div>',
+      status: dv.count.toLocaleString('en-GB') + ' message' + (dv.count === 1 ? '' : 's') + (msgKey ? ' with ' + msgKey : '') + (dv.filt ? ' (BAND / MODE filtered)' : '') });
+    MC.listSort(null, () => {}, 'messages');
+    return;
+  }
   const nowMs = srvNow ? srvNow * 1000 : Date.now();
   const near = listSort === 'nearest';
   const by = (a, b, ka, kb) => (near ? ((ka == null ? 1e9 : ka) - (kb == null ? 1e9 : kb)) : 0);
@@ -528,7 +629,20 @@ function listSync() {
     + (srvOk ? ' · ' + ((WINDOWS.find((w) => w.id === win) || { words: '' }).words) : ''), rx: me });
   MC.listSort(tab === 'beacons' ? null : listSort, (s2) => { listSort = s2; listSync(); }, 'stations');
 }
-function rowPick(key) { focusKey = key || ''; MC.fitPause(); focusOnce(); }
+function rowPick(key) {
+  // ★★★ b101 a MESSAGE → its station on the map (where it gave a locator in this window)
+  if (key && key.indexOf('m:') === 0) {
+    const row = MC.root.querySelector('.trkRow[data-key="' + key.replace(/[^m:0-9]/g, '') + '"]');
+    const call = row ? row.getAttribute('data-call') || '' : '';
+    if (!call) return;
+    if (!spots.some((s) => s.callsign === call)) { MC.view.note('Not on the map \u2014 no locator from ' + call + ' in this window.', 2500); return; }
+    focusKey = call; MC.fitPause(); focusOnce();
+    return;
+  }
+  // ★★★ b101 a STATION → its messages are the MESSAGES tab's (as the AIR & SEA map's aircraft)
+  if (key && (stored.has(key) || live.some((s) => s.callsign === key))) msgPick(key);
+  focusKey = key || ''; MC.fitPause(); focusOnce();
+}
 /* ── STATS (digiMapStats.ts digiStats — the app's same numbers), as the card system's tabs of rows ── */
 function statsSync(st, aw, ak) {
   const km = (v) => Math.round(v).toLocaleString('en-GB') + ' km';
@@ -772,7 +886,8 @@ function drawMarkers() {
       (s.stored && s.count ? '<br>Heard ' + esc(s.count) + '×' + (s.modes && s.modes.length > 1 ? ' · ' + esc(s.modes.join(' ')) : '') +
         (s.bands && s.bands.length > 1 ? ' · ' + esc(s.bands.join(' ')) : '') +
         (s.first ? '<br>First ' + esc(new Date(s.first).toISOString().slice(0, 16).replace('T', ' ')) + ' UTC' : '') : '') +
-      (heardBy(s) ? '<br>' + esc(heardBy(s)) : '') + '</div>');   // ★ beta92 more than one radio heard it
+      (heardBy(s) ? '<br>' + esc(heardBy(s)) : '') +   // ★ beta92 more than one radio heard it
+      (DMF && DMF.all.ok === true ? '<br><a class="dmLink" href="#" data-dmcall="' + esc(s.callsign) + '">MESSAGES \u203a</a>' : '') + '</div>');   // ★★★ b101 its messages
   }
   // ★★ THE LETTER ON THE LEAFLET FALLBACK (no WebGL 2): its canvas circles cannot carry text, so the newest 200 markers get
   //    a small non-interactive letter above them — a mode is never told by colour alone. Capped, because each is a DOM
@@ -967,6 +1082,7 @@ addEventListener('message', (ev) => {
 });
 paintChrome();
 fetchStations(true).then(schedulePoll);
+dmStart();   // ★★★ b101 the MESSAGES tab's log
 
 // Clock + panel toggles
 function tick() {

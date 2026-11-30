@@ -78,7 +78,12 @@ const CSS = `
 .trkList .hd .srt button{background:#1e2a36;color:#cfd9e3;border:1px solid #33475a;font:700 9.5px/1 ui-monospace,Menlo,monospace;padding:3px 5px;cursor:pointer;margin-left:-1px}
 .trkList .hd .srt button:first-child{border-radius:4px 0 0 4px;margin-left:0}.trkList .hd .srt button:last-child{border-radius:0 4px 4px 0}
 .trkList .hd .srt button[aria-pressed="true"]{background:#ffd34d;color:#111;border-color:#ffd34d}
-.trkList .hd .srt[hidden],.trkList .hd .tabs[hidden],.trkList .hd .lt[hidden],.trkList .filt[hidden]{display:none}
+/* ★★★ b101 the list's own KEYS (the amateur map's MESSAGES: EXPAND, EXPLAIN — the decoder box's), the sort's look */
+.trkList .hd .lKeys{display:inline-flex;margin-left:4px;gap:3px}
+.trkList .hd .lKeys button{background:#1e2a36;color:#cfd9e3;border:1px solid #33475a;border-radius:4px;font:700 9.5px/1 ui-monospace,Menlo,monospace;padding:3px 5px;cursor:pointer}
+.trkList .hd .lKeys button[aria-pressed="true"]{background:#ffd34d;color:#111;border-color:#ffd34d}
+.trkList .hd .lKeys button:focus-visible{outline:2px solid #ffd34d}
+.trkList .hd .lKeys[hidden],.trkList .hd .srt[hidden],.trkList .hd .tabs[hidden],.trkList .hd .lt[hidden],.trkList .filt[hidden]{display:none}
 .trkList .filt{display:flex;align-items:center;gap:6px;padding:4px 10px;font-size:11px;color:#cfd9e3;background:#132030;border-bottom:1px solid #22303d}
 .trkList .filt button{background:#1e2a36;color:#e8eef5;border:1px solid #33475a;border-radius:4px;font:600 10px/1 system-ui,sans-serif;padding:3px 6px;cursor:pointer}
 .trkMsg .lbl{color:#7fc8ff}
@@ -1186,7 +1191,7 @@ export class TrackView {
       + card('help', 'HELP', `<div class="hPad"></div><div class="helpBody">${o.help ? '' : MAP_HELP.map((h) => `<div class="hRowH"><span class="hi">${HELP_GLYPH[h.id]}</span><span><b>${esc(h.name)}</b> \u2014 ${esc(h.words)}</span></div>`).join('')}`
         + (o.help ? '' : MAP_HELP_NOTES.map((t) => `<div class="hNoteH">${esc(t)}</div>`).join('')) + `</div>`)
       + card('list', 'LIST', `<div class="facts"></div><div class="trkList"><div class="hd"><span class="lt">${esc(o.listTitle)}</span><span class="tabWrap" hidden><button class="tArr l" type="button" tabindex="-1" aria-label="Earlier tabs">‹</button><span class="tabs" role="tablist" aria-label="Lists"></span><button class="tArr r" type="button" tabindex="-1" aria-label="More tabs">›</button></span> <span class="n">0</span>`
-        + `<button class="lPause" type="button" hidden>\u2016 <span class="n"></span></button><span class="srt" role="group" aria-label="Sort the aircraft" hidden></span>`
+        + `<button class="lPause" type="button" hidden>\u2016 <span class="n"></span></button><span class="srt" role="group" aria-label="Sort the aircraft" hidden></span><span class="lKeys" role="group" aria-label="How the rows are shown" hidden></span>`
         + `<span class="wfInfo" aria-live="off"></span></div><div class="safety" hidden></div><div class="filt" hidden></div><div class="rows" data-navpage></div><div class="wfPane" aria-label="Live waterfall"></div></div>`
         /* ★★★ V12 (Stuart 11-27): the LIST ↔ WATERFALL switch — a folder tab out of the drawer's TOP-LEFT, the mirror of the
          *  maximise tab at its top-right; it carries the OTHER view's glyph. Only on a live map over a radio (setWaterfall). */
@@ -2934,6 +2939,26 @@ export class TrackView {
   }
   get tab(): string { return (this.root.querySelector('.hd .tab[aria-selected="true"]') as HTMLElement | null)?.dataset.tab || ''; }
   private srtSig = '';
+  private lkSig = '';
+  private lkCb: ((id: string) => void) | null = null;
+  /** ★★★ b101 the list's own KEYS beside the sort — toggles that change how the rows are drawn (the amateur map's MESSAGES:
+   *  EXPAND and EXPLAIN, the decoder box's two). [] = none (another tab). A press hands `onKey` the key's id. */
+  setListKeys(keys: Array<{ id: string; label: string; on: boolean; title?: string }>, onKey: (id: string) => void) {
+    const host = this.root.querySelector('.hd .lKeys') as HTMLElement | null;
+    if (!host) return;
+    this.lkCb = onKey;
+    const sig = JSON.stringify(keys);
+    if (sig === this.lkSig) return;
+    this.lkSig = sig;
+    host.hidden = !keys.length;
+    host.innerHTML = keys.map((k) => `<button type="button" data-lkey="${esc(k.id)}" aria-pressed="${k.on ? 'true' : 'false'}"${k.title ? ` title="${esc(k.title)}" aria-label="${esc(k.title)}"` : ''}>${esc(k.label)}</button>`).join('');
+    host.onclick = (e) => {
+      const b = (e.target as HTMLElement).closest('[data-lkey]') as HTMLElement | null;
+      if (!b) return;
+      e.stopPropagation();
+      try { this.lkCb?.(b.dataset.lkey || ''); } catch (err) { console.error('[tracks] list key', err); }
+    };
+  }
   /** ★★ beta96 the list's sort chip, NEAREST | LATEST — null = none (another tab, or no receiver position). `what` names
    *  the rows for a screen reader ("aircraft"; the mesh maps' "nodes" — Stuart 11-26). */
   setSort(sort: string | null, onSort: (s: string) => void, what = 'aircraft') {

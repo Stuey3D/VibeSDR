@@ -22,6 +22,10 @@
  * An older server (no "v"): as before — window / since / max, the words "latest N" only when its own cap bit.
  *
  * Pure: the callers fetch (the app with withReadAuth, the web with its own fetch) and keep the list.
+ *
+ * ★★★ b101 digi-msgs: ONE LIST LOGIC FOR EVERY SERVER LOG — the AvLog functions are generic over the message (anything with
+ * the server's `id` and `t`) and the log's path (AvLog.path, default AV_MSGS_PATH): the AMATEUR map's MESSAGES
+ * (src/services/digiMsgs.ts, /vibeserver/digimsgs.json — vibe_msglog.h, the same engine on the server) runs exactly these.
  */
 import type { LiveMsg } from './liveMaps';
 import { clientMapRows } from '../utils/mapCeiling';
@@ -29,7 +33,7 @@ import { clientMapRows } from '../utils/mapCeiling';
 /** One message from the server's log. */
 export interface AvMsg { id: number; t: number; icao?: string; reg?: string; flight?: string; src: string; via?: string; label: string; name?: string;
   text?: string; snr?: number; snrMode?: string }
-export interface AvMsgPage { seq: number; keep: number; trunc: boolean; msgs: AvMsg[];
+export interface AvMsgPage<M = AvMsg> { seq: number; keep: number; trunc: boolean; msgs: M[];
   /** ★ b101 a "v":2 server: how many match the window and the key, more past this page, the oldest held, hours removed for space */
   v2: boolean; total: number | null; more: boolean; from: number | null; spaceTrim: boolean }
 
@@ -83,7 +87,7 @@ export function avMsgCeiling(_totalMemoryBytes?: number | null): number {
 }
 
 /** New messages merged in: de-duplicated by the server's number, newest first, at most `ceiling`. */
-export function avMsgMerge(have: AvMsg[], add: AvMsg[], ceiling: number): AvMsg[] {
+export function avMsgMerge<M extends { id: number } = AvMsg>(have: M[], add: M[], ceiling: number): M[] {
   if (!add.length) return have.length > ceiling ? have.slice(0, ceiling) : have;
   const seen = new Set(have.map((m) => m.id));
   const fresh = add.filter((m) => !seen.has(m.id) && (seen.add(m.id), true));
@@ -92,7 +96,7 @@ export function avMsgMerge(have: AvMsg[], add: AvMsg[], ceiling: number): AvMsg[
 }
 
 /** Inside the window (seconds back from `nowS`). */
-export function avMsgInWindow(list: AvMsg[], windowS: number, nowS: number): AvMsg[] {
+export function avMsgInWindow<M extends { t: number } = AvMsg>(list: M[], windowS: number, nowS: number): M[] {
   const from = nowS - windowS;
   return list.filter((m) => m.t >= from);
 }
@@ -129,17 +133,17 @@ export function avMsgLabel(o: { windowS: number; keepS?: number; shown?: number;
 }
 
 /** The URL's query (the caller adds the base and its auth): a backfill (no cursor) or what came after `since`. */
-export function avMsgsQuery(o: { since?: number; before?: number; key?: string; windowS: number; max?: number }): string {
-  return `${AV_MSGS_PATH}?window=${Math.max(60, Math.round(o.windowS))}&max=${Math.max(1, Math.min(1500, o.max ?? AV_MSGS_PAGE))}${o.since ? `&since=${Math.floor(o.since)}` : ''}`
+export function avMsgsQuery(o: { since?: number; before?: number; key?: string; windowS: number; max?: number; path?: string }): string {
+  return `${o.path || AV_MSGS_PATH}?window=${Math.max(60, Math.round(o.windowS))}&max=${Math.max(1, Math.min(1500, o.max ?? AV_MSGS_PAGE))}${o.since ? `&since=${Math.floor(o.since)}` : ''}`
     + `${o.before ? `&before=${Math.floor(o.before)}` : ''}${o.key ? `&key=${encodeURIComponent(o.key)}` : ''}`;
 }
 
 /* ── ★★★ b101 ONE LIST'S STATE (the whole log, or one aircraft's): what to ask next, and the answer applied ─────────── */
 /** An older page asks for this many (one call per poll at most, so the pages are big). */
 export const AV_MSGS_OLDER_PAGE = 1500;
-export interface AvLog {
+export interface AvLog<M extends { id: number; t: number } = AvMsg> {
   key: string;          ///< '' = every message; else the aircraft (ICAO address / registration / flight) the server filters by
-  msgs: AvMsg[];        ///< newest first, at most the ceiling
+  msgs: M[];            ///< newest first, at most the ceiling
   cur: number;          ///< the newest number seen (since=)
   win: number;          ///< the window the last backfill covered (s)
   ok: boolean | null;   ///< null = not asked yet; false = no log on this server (an older one: the live feed)
@@ -149,32 +153,33 @@ export interface AvLog {
   capped: boolean;      ///< an older server's cap bit (its backfill was cut)
   from: number | null;  ///< the oldest the server holds (t)
   spaceTrim: boolean;   ///< hours inside the 24 h removed for space
+  path?: string;        ///< ★ b101 the log asked (default AV_MSGS_PATH — the datalink's; /vibeserver/digimsgs.json the spots')
 }
-export function avLogNew(key = ''): AvLog {
-  return { key, msgs: [], cur: 0, win: 0, ok: null, v2: false, total: null, more: false, capped: false, from: null, spaceTrim: false };
+export function avLogNew<M extends { id: number; t: number } = AvMsg>(key = '', path?: string): AvLog<M> {
+  return { key, msgs: [], cur: 0, win: 0, ok: null, v2: false, total: null, more: false, capped: false, from: null, spaceTrim: false, ...(path ? { path } : {}) };
 }
 export type AvLogAsk = { kind: 'back' | 'new' | 'older'; query: string };
 /** What to ask on this tick: a BACKFILL (on open, a wider window, a fresh filter), an OLDER page (the reader is at the end,
  *  the server has more, this device has room), else what is NEW. One call a tick — the poll floor is the caller's. */
-export function avLogNext(st: AvLog, o: { windowS: number; ceiling: number; wantOlder: boolean }): AvLogAsk {
-  const key = st.key || undefined;
+export function avLogNext<M extends { id: number; t: number }>(st: AvLog<M>, o: { windowS: number; ceiling: number; wantOlder: boolean }): AvLogAsk {
+  const key = st.key || undefined, path = st.path;
   // ★ the backfill is as big as one call carries (1 500): an older server cannot page back, so its first answer is all it gives
-  if (!st.cur || o.windowS > st.win + 1) return { kind: 'back', query: avMsgsQuery({ windowS: o.windowS, key, max: Math.min(o.ceiling, AV_MSGS_OLDER_PAGE) }) };
+  if (!st.cur || o.windowS > st.win + 1) return { kind: 'back', query: avMsgsQuery({ windowS: o.windowS, key, max: Math.min(o.ceiling, AV_MSGS_OLDER_PAGE), path }) };
   if (o.wantOlder && st.v2 && st.more && st.msgs.length < o.ceiling && st.msgs.length) {
     const before = st.msgs[st.msgs.length - 1].id;
-    return { kind: 'older', query: avMsgsQuery({ windowS: o.windowS, key, before, max: Math.min(AV_MSGS_OLDER_PAGE, o.ceiling - st.msgs.length) }) };
+    return { kind: 'older', query: avMsgsQuery({ windowS: o.windowS, key, before, max: Math.min(AV_MSGS_OLDER_PAGE, o.ceiling - st.msgs.length), path }) };
   }
-  return { kind: 'new', query: avMsgsQuery({ windowS: o.windowS, key, since: st.cur, max: AV_MSGS_PAGE }) };
+  return { kind: 'new', query: avMsgsQuery({ windowS: o.windowS, key, since: st.cur, max: AV_MSGS_PAGE, path }) };
 }
 /** The answer applied (a new state). A NEW page that could not carry everything since the cursor (a sleeping tab came
  *  back): the list starts again from the newest — a hole is never left in it. A server whose numbers went BACK (an older
  *  server restarted): the same. */
-export function avLogApply(st: AvLog, ask: AvLogAsk, page: AvMsgPage | null, o: { windowS: number; ceiling: number }): AvLog {
+export function avLogApply<M extends { id: number; t: number }>(st: AvLog<M>, ask: AvLogAsk, page: AvMsgPage<M> | null, o: { windowS: number; ceiling: number }): AvLog<M> {
   if (!page) return { ...st, ok: false };
-  const n: AvLog = { ...st, ok: true, v2: page.v2, from: page.from, spaceTrim: page.spaceTrim };
+  const n: AvLog<M> = { ...st, ok: true, v2: page.v2, from: page.from, spaceTrim: page.spaceTrim };
   if (page.v2 && page.total != null && ask.kind !== 'older') n.total = page.total;
-  if (ask.kind !== 'back' && (page.seq < st.cur)) return { ...avLogNew(st.key), ok: true, v2: page.v2 };   // the numbers went back
-  if (ask.kind === 'new' && page.more) return { ...avLogNew(st.key), ok: true, v2: page.v2, total: n.total };   // a gap: start again
+  if (ask.kind !== 'back' && (page.seq < st.cur)) return { ...avLogNew<M>(st.key, st.path), ok: true, v2: page.v2 };   // the numbers went back
+  if (ask.kind === 'new' && page.more) return { ...avLogNew<M>(st.key, st.path), ok: true, v2: page.v2, total: n.total };   // a gap: start again
   if (ask.kind === 'back') { n.win = o.windowS; n.more = page.more; n.capped = !page.v2 && page.trunc; n.msgs = avMsgMerge(st.msgs, page.msgs, o.ceiling); }
   else if (ask.kind === 'older') { n.more = page.more; n.msgs = avMsgMerge(st.msgs, page.msgs, o.ceiling); }
   else n.msgs = avMsgMerge(st.msgs, page.msgs, o.ceiling);
@@ -183,14 +188,14 @@ export function avLogApply(st: AvLog, ask: AvLogAsk, page: AvMsgPage | null, o: 
   return n;
 }
 /** The tab's count: the server's total for the list (v2), else what is held in the window. */
-export function avLogCount(st: AvLog, heldInWindow: number): number {
+export function avLogCount<M extends { id: number; t: number }>(st: AvLog<M>, heldInWindow: number): number {
   return st.v2 && st.total != null ? Math.max(st.total, heldInWindow) : heldInWindow;
 }
 /** ★ The line at the END of the list: more drawn on scrolling, older ones fetched, or why the list stops. '' = none. */
-export function avLogEndWords(o: { drawn: number; held: number; st: AvLog; ceiling: number; noun?: string }): string {
-  const noun = o.noun ?? 'messages';
+export function avLogEndWords<M extends { id: number; t: number }>(o: { drawn: number; held: number; st: AvLog<M>; ceiling: number; noun?: string; who?: string }): string {
+  const noun = o.noun ?? 'messages', who = o.who ?? 'an aircraft';
   // ★★★ 11-30 the LIST draws pages of 100 (listPages.ts): every message held is reachable, so only the server's older ones remain
   if (o.st.v2 && o.st.more && o.held < o.ceiling) return `${fmtN(Math.max(0, (o.st.total ?? o.held) - o.held))} older ${noun} on the server \u2014 \u25b6 on the last page loads them`;
-  if (o.st.v2 && o.st.more && o.held >= o.ceiling) return `This device holds the newest ${fmtN(o.held)} of ${fmtN(o.st.total ?? o.held)} \u2014 tap an aircraft to see all of its ${noun}`;
+  if (o.st.v2 && o.st.more && o.held >= o.ceiling) return `This device holds the newest ${fmtN(o.held)} of ${fmtN(o.st.total ?? o.held)} \u2014 tap ${who} to see all of its ${noun}`;
   return '';
 }

@@ -49,6 +49,14 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ b101 2026-11-30 — THE AMATEUR MAP's MESSAGES (branch digi-msgs; Stuart: "is it possible to save the ft8 etc messages and
+  //     view them in the list on the map with the expand and explain buttons?"). Checked against the code: vibe_digi_msglog.h
+  //     (every spot past the false-decode filter from vibe_decoder_host.h emitSpot / the CW, RTTY, PSK, JTTY spot paths; 24 h;
+  //     <gallery>/.digimsgs; kDiskMaxBytes 128 MB + the 64 MB disk floor; keys = call, locator, the message's calls);
+  //     digiMapPage.ts (MESSAGES tab after SPOTS, EXPAND / EXPLAIN in the list's head — mapChrome setListKeys, "Messages with"
+  //     + × ALL, a station's popup MESSAGES ›); spotDetail.ts (the decoder box's EXPAND / EXPLAIN words). WEB ONLY — the app's
+  //     amateur map list is React Native (MapOverlay.tsx) and has no MESSAGES tab yet.
+  { v: 'V12 (experimental)', detail: 'THE AMATEUR MAP KEEPS EVERY MESSAGE — on the web, the amateur map\u2019s list has a MESSAGES tab beside SPOTS: every FT8, FT4, FT2, WSPR, JS8, Q65, FST4, JTTY and PSK message this server decodes (and the band skimmer\u2019s CW and RTTY calls), from background decoding and every listener, kept for 24 hours through restarts and updates. The tab says the time it covers and how many there are (\u201cMESSAGES \u00b7 last 24 h 4000\u201d); the newest are first, 100 a page, and the list\u2019s last page loads older ones from the server. EXPAND and EXPLAIN sit in the list\u2019s heading and work as in the decoder box: EXPAND adds each message\u2019s locator, distance and bearing from the receiver, exact time, SNR, DT and frequency; EXPLAIN reads it in plain English (\u201cDL7ARV in Germany (JO62) is calling for long-distance (DX) contacts.\u201d) with the message as sent under it, and it is the same setting as the decoder box\u2019s EXPLAIN. Tap a message and the map centres on its station. Tap a station (its SPOTS row, or MESSAGES \u203a in its pop-up on the map) and the tab shows that station\u2019s own messages for the whole day, both what it sent and what was sent to it; \u201cMessages with \u2026\u201d and its \u00d7 ALL go back to every message. SERVER OWNERS: the messages are kept beside the gallery, not in its space: at most 128 MB, never using the disk\u2019s last 64 MB (about 70 bytes a message, so a single busy FT8 band is around 12 MB a day and an all-band skimmer around 120 MB). Needs a VibeServer updated to this beta. The app\u2019s amateur map will follow.' },
   // ★★★ 11-30 HOTFIX — THE MAP LISTS IN PAGES OF 100, NO CAP (branch list-virtual; Stuart: "message limit was removed but
   //     aircraft still limited to 300" · "100 the last line is the pages"). Checked against the code: src/utils/listPages.ts
   //     (LIST_PAGE_ROWS 100, the order held off page 1, LIST_HOLD_IDLE_MS, reveal), web mapChrome.ts PagedRows + the .trkPager

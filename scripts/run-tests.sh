@@ -379,8 +379,11 @@ flags_for() {
     # ★★★ beta100 hotfix the datalink MESSAGE LOG, RAM + disk 24 h (vibe_avi_msglog.h): its own thread, temp folders, 6 h at
     #     5.4 messages/s for the 256 MB budget (~0.5 s) and a 5 s wait for the thread's write. -O2 -lpthread.
     test-avi-msglog)       echo "-O2 -lpthread" ;;
-    test-maritime-combo)   echo "-O2 -lpthread" ;;
-    test-dsc-coast)        echo "-O2 -lpthread" ;;   # ★ V12 11-30 DSC COAST STATIONS heard (vibe_dsc_coast.h): the table, describe() read back, the fold, the JSON   # ★ beta96 AIS + DSC ch 70 from one wide capture (vibe_maritime_combo.h)
+    # ★★★ b101 the DIGITAL SPOTS' message log (vibe_digi_msglog.h over the same engine, vibe_msglog.h): de-dup, a station's
+    #     messages both ways, 6 h of an all-band skimmer (20/s) for the 256 MB budget (~1.5 s), the thread's 5 s write.
+    test-digi-msglog)      echo "-O2 -lpthread" ;;
+    test-maritime-combo)   echo "-O2 -lpthread" ;;   # ★ beta96 AIS + DSC ch 70 from one wide capture (vibe_maritime_combo.h)
+    test-dsc-coast)        echo "-O2 -lpthread" ;;   # ★ V12 11-30 DSC COAST STATIONS heard (vibe_dsc_coast.h)
     # ★ V12 RS41 radiosondes (docs/v12/RS41.md): -O2, the receiver timed against real time.
     test-rs41|test-rs41-service|test-sondes-types) echo "-O2 -lpthread" ;;
     # ★ V12 satellite engine (docs/v12/SATELLITE-ENGINE.md): SGP4 vectors, passes vs Skyfield, the catalogue, the lock.
@@ -1086,6 +1089,8 @@ if node --no-warnings scripts/test_cw_vocab.ts; then pass=$((pass+1)); else fail
 #     unknown memory), the tab words ("last 24 h", "N of" only when the device is full, never "latest N" filtered), the list's
 #     state (backfill / new / older pages / a gap / one aircraft's key=), an older server's fallback.
 if npx tsx scripts/test_av_msgs.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ b101 the AMATEUR map's MESSAGES, the shared client half (digiMsgs.ts over avMsgs.ts; spotDetail.ts — EXPAND / EXPLAIN shared with the decoder box)
+if npx tsx scripts/test_digi_msgs.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 ISM (src/services/ism.ts): the app's ISM against the web's — sanitiser, lines in every unit, status, filter, capability.
 if npx tsx scripts/test_ism_app.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 the NAVTEX map's client rules (src/services/navtexMap.ts, navtexWarn.ts, navtexIcons.ts): sites, the why, the slot,
@@ -2403,6 +2408,11 @@ if [ -x "$OUT/test-vdl2" ] && [ -n "${VIBESERVER_BIN:-}" ]; then
   #     RAM at its floor, the page as the smallest device — > 1 500 held, older pages as it scrolls, "4,096 of", a tapped
   #     aircraft's whole day, the "Messages from …" line + × ALL at five sizes, the 5 s floor, a restart. Headless Edge, muted.
   VIBE_VDL2_CLIP="$OUT/vdl2-clip.cu8" node scripts/test-web-avmsgs.mjs; rc=$?
+  if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+  # ★★★ b101 the AMATEUR map's MESSAGES tab (vibe_digi_msglog.h + digiMsgs.ts + spotDetail.ts): a seeded day in .digimsgs, the
+  #     server's RAM at its floor, the built page (web/dist) — the tab and its total, pages of 100, older pages, EXPAND / EXPLAIN
+  #     (the decoder box's), a message → its station, a station → its own day + "Messages with …" × ALL, the 5 s floor, three sizes.
+  node scripts/test-web-digimsgs.mjs; rc=$?
   if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
   # ★★★ V12 THE MAP CONTROL CARDS (docs/v12/MAP-CONTROL-CARDS.md) — the real page from real vibeservers, headless Edge,
   #     --mute-audio: the cards at three widths, the shared tuner on a map, the drawer's live waterfall (and the server's
