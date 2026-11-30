@@ -44508,6 +44508,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     const double tS = nowSecs();
                     if (tS - rxStatAt >= 1.0) {
                         rxStatAt = tS;
+                        /* ★ V12 RX888 THE OWNER'S LOCK (Stuart 11-30): VibeAGC locked on comes back on as soon as no admin
+                         *  is signed in — an admin may switch it off to investigate, a listener never can (gain handler). */
+                        if (LocalSdrShim::agcLocked() && !g_vsAdminPresent.load() && !rx888->hwAgc()) {
+                            LocalSdrShim::instance().setGain(-1);
+                            LOGI("VibeAGC (RX888): back on — the owner has locked it on and no admin is signed in");
+                            for (auto& pr : allSpecPeers()) sendHwInfo(pr.sock);
+                        }
                         vibe::rx888::CapsView c; rx888->fillCaps(c);
                         char b[256];
                         std::snprintf(b, sizeof b, "{\"type\":\"rx888stat\",\"agc\":%d,\"att\":%.1f,\"vga\":%.1f,"

@@ -24005,6 +24005,13 @@ function applyUsrpCaps(caps: import('./spectrum').RadioCaps | null) {
   const row = document.getElementById('usrpAgcRow') as HTMLElement | null;
   const btn = document.getElementById('usrpAgc') as HTMLButtonElement | null;
   if (row) row.hidden = !caps?.hwAgc;
+  /* ★ V12 RX888 (Stuart 11-30): it has NO AGC of its own — the loop is ours (the driver's headroom loop on the attenuator
+   *  and the amplifier), so the switch is named for what it is: VibeAGC. A USRP keeps RADIO AGC (its AD9361's). */
+  { const lab = row?.querySelector('label');
+    if (lab) lab.textContent = caps?.driver === 'rx888' ? 'VibeAGC' : 'RADIO AGC';
+    if (btn) btn.title = caps?.driver === 'rx888'
+      ? 'VibeAGC: VibeServer sets the RX888\'s attenuator and amplifier for the most gain without overload. Moving the gain slider turns it off.'
+      : 'The USRP\'s own automatic gain, in its AD9361 chip — not VibeSDR\'s AGC. Moving the gain slider turns it off.'; }
   if (btn) {
     const on = !!caps?.hwAgc && !!caps?.agcOn;
     btn.classList.toggle('on', on);

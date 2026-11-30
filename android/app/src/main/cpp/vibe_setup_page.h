@@ -6661,7 +6661,8 @@ function renderGain() {
   //    with an AGC to lock; the RTL has one now — ours — and the lock reaches it by the same
   //    setGainLimits(..., agcLock) path. Offering the AGC without the means to fix it on is half a
   //    control on a shared receiver, where any listener could otherwise turn it off for everybody.
-  $("gainAgcLockRow").classList.toggle("hide", !(isRsp || isHf || isRtl));
+  // ★ V12 RX888 (Stuart 11-30: "a single vibeagc toggle that i can lock on like ubersdr does") — its headroom loop is ours
+  $("gainAgcLockRow").classList.toggle("hide", !(isRsp || isHf || isRtl || drv === "rx888"));
   // ★ RSP only — it is the only driver here with a settable AGC target.
   $("agcSetRow").classList.toggle("hide", !isRsp);
   $("agcSetLockRow").classList.toggle("hide", !isRsp);

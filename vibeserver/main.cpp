@@ -5237,7 +5237,7 @@ int main(int argc, char** argv) {
             /* ★ V12: THE RX888 MkII, the eighth source — named. Off Linux amd64/arm64 startRx888 fails at once with words,
              *  and detectRadios never lists one there. */
             else if (drv == "rx888")
-                port = shim.startRx888(drvIdx, o.radioSerial, o.rate, o.gain, o.fftSize, o.fftRate, o.mode, err);
+                port = shim.startRx888(drvIdx, o.radioSerial, o.rate, o.agcLock == 1 ? -1 : o.gain, o.fftSize, o.fftRate, o.mode, err);   // ★ locked on = AUTO from the start
             else if (drv == "airspyhf")
                 port = shim.startAirspyHf(drvIdx, o.freq, o.rate, o.gain,
                                           o.fftSize, o.fftRate, o.mode, err);
@@ -5317,7 +5317,7 @@ int main(int argc, char** argv) {
         const int nBeforeRx888 = nBeforeUsrp + vibe::UsrpSource::deviceCount();
         if (o.radio >= nBeforeRx888 && o.radio < nBeforeRx888 + vibe::Rx888Source::deviceCount()) {
             std::printf("VibeServer: using RX888 %d (experimental)\n", o.radio - nBeforeRx888);
-            port = shim.startRx888(o.radio - nBeforeRx888, "", o.rate, o.gain, o.fftSize, o.fftRate, o.mode, err);
+            port = shim.startRx888(o.radio - nBeforeRx888, "", o.rate, o.agcLock == 1 ? -1 : o.gain, o.fftSize, o.fftRate, o.mode, err);
         } else
         if (o.radio >= nBeforeUsrp && o.radio < nBeforeUsrp + vibe::UsrpSource::deviceCount()) {
             std::printf("VibeServer: using USRP %d (experimental)\n", o.radio - nBeforeUsrp);
@@ -5405,7 +5405,7 @@ int main(int argc, char** argv) {
                               && vibe::HackRfSource::deviceCount() == 0 && vibe::UsrpSource::deviceCount() == 0) {
         /* ★ V12: THE RX888, reached unconfigured only when it is the only radio on the machine (the USRP's rule). */
         std::printf("VibeServer: RX888 detected (experimental)\n");
-        port = shim.startRx888(0, "", o.rate, o.gain, o.fftSize, o.fftRate, o.mode, err);
+        port = shim.startRx888(0, "", o.rate, o.agcLock == 1 ? -1 : o.gain, o.fftSize, o.fftRate, o.mode, err);
     } else if (!o.deviceGiven && vibe::UsrpSource::deviceCount() > 0 && rtlsdr_get_device_count() == 0
                               && vibe::HackRfSource::deviceCount() == 0) {
         /* ★ V12: THE USRP B2xx, LAST IN THE CHAIN — the HackRF's rule: an experimental driver nobody here can test is
