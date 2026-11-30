@@ -289,7 +289,16 @@ function pageList(d: 1 | -1, kb = false): boolean {
   const host = (current?.isConnected ? current.closest<HTMLElement>('[data-navpage]') : null)
     ?? [...document.querySelectorAll<HTMLElement>('[data-navpage]')].find(visible) ?? null;
   if (!host) return false;
-  if (kb) { setDriven('keyboard'); mouseTravel = 0; }   // ★ before the step: its highlight lands on the new page's first row
+  if (kb) {
+    setDriven('keyboard'); mouseTravel = 0;   // ★ before the step: its highlight lands on the new page's first row
+    // ★ …and real focus elsewhere does not linger behind it (onKey's rule: the next arrow would start from that control)
+    const f = document.activeElement as HTMLElement | null;
+    if (f && f !== document.body && !host.contains(f)) f.blur();
+  }
+  // ★ the LIST is one stop until ENTER takes it ([data-navbox]): a page step from outside takes it, so up / down then walk
+  //   the new page's rows (the highlight lands on its first) and BACK lets go, as ever
+  const box = host.closest<HTMLElement>('[data-navbox]');
+  if (box && grabbed !== box && visible(box) && (kb || driven)) grab(box);
   const ev = new CustomEvent('vibe-page', { detail: d, cancelable: true });
   host.dispatchEvent(ev);
   return ev.defaultPrevented;
