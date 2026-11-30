@@ -104,3 +104,13 @@ station has a published position, just as an HFDL ground station does.
 
 Real signals: none yet on this branch. Stuart's RX888 gallery already holds day logs that name 10 coast stations; seven of
 them are in the table.
+
+### Follow-ups found while testing (11-30)
+- `test-web-dsc` threw a page exception once the coast layer drew its masts. The cause was a Leaflet 1.9 canvas redraw
+  that was queued when the AIR & SEA map closed while framing a far station. It ran on the removed renderer and failed in
+  `Canvas._clear` ("reading 'save'"). Bisected to the coast items; the base client passes. Fixed in
+  `web/client/src/mapChrome.ts`: at teardown, each renderer's `_clear` and `_draw` do nothing once its context is gone.
+  After the fix `test-web-dsc` is 29/29. This only affects the Leaflet fallback; the GPU map is unaffected.
+- `test-web-shipping-map`: 49/50. The one failure is "Humber's near-gale arrow drawn inside its amber area". It fails the
+  same way with the coast seed removed, so it does not come from this branch; it belongs to the sea-areas sweep.
+- `test-web-airsea-standalone` 19/19 and `test-server-dsc` 24/24 on the final build.
