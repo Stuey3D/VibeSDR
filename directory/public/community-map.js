@@ -361,6 +361,8 @@
   const ADDRESS_OK = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.vibeserver\.vibesdr\.net$/;
   /** The LISTEN link — the directory's listenUrl(): the slug page where there is one, else the server's own address. */
   function listenUrl(s) {
+    // ★★ b100 an APP-ONLY server (web client off) still shares its map data, but has no page to listen on: no link.
+    if (s && s.web === false) return '';
     if (s && typeof s.address === 'string' && ADDRESS_OK.test(s.address)) return `https://${s.address}/`;
     return s && typeof s.url === 'string' && /^https:\/\/[A-Za-z0-9.-]+(:\d{1,5})?$/.test(s.url) ? s.url + '/' : '';
   }

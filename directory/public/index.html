@@ -3901,10 +3901,19 @@ function ownAddresses(servers) {
   return servers;
 }
 
+/* ★★ b100 APP-ONLY SERVERS ARE NOT ON THIS PAGE (Stuart 11-30): an owner who switched the web client off but still advertises
+ *  is in the APP's list (the same /api/directory) and nowhere here — every LISTEN on this page is a browser link, and that
+ *  server's address answers "connect with the VibeSDR app". Dropped before anything is drawn, so the list, the map, the
+ *  counts, the search and a deep link all agree. Only an explicit `web:false` — an older server sends nothing (and the
+ *  Worker says web:true for it): listed as before. */
+function webListed(servers) {
+  return servers.filter((s) => !(s && s.web === false));
+}
+
 function load(first) {
   return fetch('/api/directory')
     .then((r) => r.json())
-    .then((d) => { YOU = (d && d.you) || null; return withLiveCounts(ownAddresses(Array.isArray(d.servers) ? d.servers : [])); })
+    .then((d) => { YOU = (d && d.you) || null; return withLiveCounts(ownAddresses(webListed(Array.isArray(d.servers) ? d.servers : []))); })
     // ★ Real servers first, then the invented ones — so a demo run still shows the estate as it
     //   actually is, with the simulation around it.
     .then(async (servers) => DEMO_ON ? servers.concat(await demoServers()) : servers)

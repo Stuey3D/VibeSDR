@@ -598,6 +598,13 @@ async function verifyAddress(url, key, why) {
  *  ★★ CHECKED LIKE `flavour`, because it is printed on the page: a closed character set and a length cap rather
  *     than free text, and an official build name is DROPPED as a fork name — a listener reads it as ours.
  *  ★ No name = not a fork; a version or link without a name means nothing and is dropped too. */
+/** ★★ b100 {web:false} for an APP-ONLY server — the web client switched off (--no-web, webServer:false), said by the server
+ *  itself (directory.cpp / VibeTunnel.kt copy vibeserver.json's `web`). Anything else — true, absent, junk — is {web:true}:
+ *  an older server never sends it and serves the web client, so it is listed on the page exactly as before. */
+export function webClientOf(status) {
+  return { web: !(status && status.web === false) };
+}
+
 const OFFICIAL_BUILD_NAMES = ['vibeserver', 'vibeserver lite', 'vibeserver inside vibesdr', 'vibesdr'];
 export function forkOf(status) {
   const name = typeof status?.forkName === 'string' ? status.forkName.trim().replace(/\s+/g, ' ') : '';
@@ -1044,6 +1051,12 @@ async function list(env, url, request) {
        *    than inventing a number. */
       flavour: ['VibeServer', 'VibeServer Lite', 'VibeServer inside VibeSDR']
                  .includes(status.flavour) ? status.flavour : '',
+      /* ★★ b100 AN APP-ONLY SERVER (Stuart 11-30: "if they do the server doesnt get listed on the web directory page but it
+       *  does appear in the app list"). The owner switched the web client off but still advertises: its address answers 403
+       *  "connect with the VibeSDR app", so the directory PAGE leaves it out and the app's list keeps it. One list for every
+       *  reader — the page filters, the API does not — and only an explicit false counts: an older server (which never
+       *  sends it) serves the web client and is listed as before. See webClientOf. */
+      ...webClientOf(status),
       // ★★ A COMMUNITY FORK, said by the fork itself (vibe_fork.h) — see forkOf.
       ...forkOf(status),
       // ★★ V12 beta94 THE COMMUNITY MAP — said by the server only while its owner shares (see communityOf).
@@ -1190,6 +1203,8 @@ export function contributorOf(r, aliased = true) {
     ...radioIdsOf(status),
     listeners: Number(status.listeners || 0), maxListeners: Number(status.maxListeners || 0),
     pin: !!status.pin, temporary: Number(r.until) > 0,
+    // ★★ b100 an APP-ONLY server still shares its map data (that is not the web client) — the map just draws no LISTEN link.
+    ...webClientOf(status),
     updatedAt: r.updated_at,
   };
 }
@@ -1369,7 +1384,8 @@ async function suggestServers(env, { from, bands = [], country = '', exclude = '
   const { results } = await withAliasCol((sql) => env.DB.prepare(sql).bind(now()).all(),
     `SELECT name, url, slug, country, grid, lat, lon, status_json /*ALIAS*/ FROM servers WHERE ${LIVE_WHERE}`);
   const want = new Set(bands);
-  const rows = (results || []).filter((r) => !r.slug || r.slug !== exclude).map((r) => {
+  // ★★ b100 an APP-ONLY server (webClientOf) is never suggested: these are web pages, and its address answers 403.
+  const rows = (results || []).filter((r) => (!r.slug || r.slug !== exclude) && webClientOf(parseStatus(r.status_json)).web).map((r) => {
     const status = parseStatus(r.status_json);
     const b = bandsFor(status);
     // ★ Measured at the SAME resolution as `from`: a gone server is held at its 4-character square,
