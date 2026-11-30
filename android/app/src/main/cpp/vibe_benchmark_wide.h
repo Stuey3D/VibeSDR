@@ -61,12 +61,29 @@ inline std::vector<int16_t> fmStationSc16(double fs, double seconds, double offs
 template <class T> struct BQ {
     std::mutex m; std::condition_variable cv; std::deque<T> q; size_t cap = 8, held = 0; long dropped = 0; bool stop = false;
     size_t (*weight)(const T&) = nullptr;
+    /** ★★★ THE SERVER'S BATCHED WAKE (vibe_listener_queue.h, 2026-11-30): with batch > 1 the consumer is woken only on the
+     *  push that fills a batch, and takes them all (popAll) — handBlockToListeners / clientThread, restated. */
+    size_t batch = 1; int waitMs = 50;
     void push(T v) {
+        bool wake;
         { std::lock_guard<std::mutex> lk(m);
           const size_t w = weight ? weight(v) : 1;
           while (!q.empty() && held + w > cap) { held -= weight ? weight(q.front()) : 1; q.pop_front(); ++dropped; }
-          held += w; q.push_back(std::move(v)); }
-        cv.notify_one();
+          held += w; q.push_back(std::move(v));
+          wake = vibe::listenerWakeDue(q.size(), batch); }
+        if (wake) cv.notify_one();
+    }
+    /** Everything waiting, once a batch is (or the wait's deadline passes with something there). False = closed. */
+    bool popAll(std::deque<T>& out) {
+        std::unique_lock<std::mutex> lk(m);
+        for (;;) {
+            if (batch <= 1) cv.wait(lk, [&] { return stop || !q.empty(); });
+            else cv.wait_for(lk, std::chrono::milliseconds(waitMs), [&] { return stop || q.size() >= batch; });
+            if (stop && q.empty()) return false;
+            if (!q.empty()) break;
+        }
+        out.swap(q); held = 0;
+        return true;
     }
     bool pop(T& v) {
         std::unique_lock<std::mutex> lk(m);
@@ -92,6 +109,9 @@ struct LockedFigures {
     double hottest = 0; std::string hottestName;
     double intake = 0, front = 0, perListener = 0, listenersTotal = 0, process = 0;
     double listenerHottest = 0;   // ★ V12 the hottest single thread any listener ran (its own, or its pipeline's worker)
+    /** ★★★ THE FRONT END'S OWN PER-LISTENER WORK (2026-11-30): the time it spent posting blocks to the listeners' queues
+     *  (and waking them), % of a core. Part of `front`; the only listener cost that lands on the one shared thread. */
+    double handoff = 0;
     long dropped = 0;             // IQ buffers + listener blocks lost — anything above 0 = it did not keep up
     long iqDropped = 0, listenerDropped = 0;   // ★ …the two apart: the shared path's, the listeners'
     bool behind = false;          // the intake could not keep real time (its own pace slipped)
@@ -127,7 +147,12 @@ inline LockedFigures runLocked(double fs, int nListeners, const std::vector<int1
     };
     std::vector<std::unique_ptr<Lis>> lis;
     vibedsp::Channelizer chan(fftSize);
-    const size_t lcap = vibe::listenerQueueBlocks(fs, fftSize - fftSize / vibedsp::Channelizer::OVERLAP_DIV);
+    const int hop = fftSize - fftSize / vibedsp::Channelizer::OVERLAP_DIV;
+    const size_t lbatch = std::getenv("VIBE_LISTENER_BATCH") && std::getenv("VIBE_LISTENER_BATCH")[0] == '0'
+                              ? 1 : vibe::listenerBatchBlocks(fs, hop);   // ★ the server's switch, the server's batch
+    const size_t lcap = vibe::listenerQueueCap(fs, hop, lbatch);
+    const int lwait = vibe::listenerBatchWaitMs(fs, hop, lbatch);
+    std::atomic<double> handoffSec{0.0};
     std::atomic<bool> running{true};
     /* ★★ THE SHARED PATH'S MEMORY AT ITS BOUND, not as found: the IQ queue full (a quarter-second) and every listener
      *  queue's blocks in flight (shared between listeners — one copy each), plus the channeliser's own buffers. */
@@ -138,7 +163,7 @@ inline LockedFigures runLocked(double fs, int nListeners, const std::vector<int1
     const auto before = benchdec::threadTimes();
     for (int i = 0; i < nListeners; ++i) {
         auto L = std::make_unique<Lis>();
-        L->q.cap = lcap;
+        L->q.cap = lcap; L->q.batch = lbatch; L->q.waitMs = lwait;
         L->slice.resize((size_t)chanBins);
         RxPipeline::Callbacks cb;
         cb.rdsPs = benchdetail::noPs; cb.rdsText = benchdetail::noText; cb.rdsExt = benchdetail::noExt;
@@ -161,15 +186,19 @@ inline LockedFigures runLocked(double fs, int nListeners, const std::vector<int1
 #else
         cb.audio = benchdetail::noAudio;
 #endif
+        L->pipe.setDemodQueueDepth(vibe::kListenerDemodDepth);   // ★ as the server's listener pipelines (clientRetune)
         L->pipe.start(chanRate, 1024, 10.0, 48000, cb);
         L->pipe.setTune(0.0, lm.mode, lm.bw);
         Lis* lp = L.get();
         L->th = std::thread([lp, &chan, centreBin, chanBins] {
             nameThread("bw-listener");
-            Blk b;
-            while (lp->q.pop(b)) {
-                const int got = chan.extract(b.bins->data(), centreBin, chanBins, lp->slice.data(), lp->ectx, b.index);
-                if (got > 0) lp->pipe.feed(lp->slice.data(), got);
+            std::deque<Blk> batch;
+            while (lp->q.popAll(batch)) {
+                for (const Blk& b : batch) {
+                    const int got = chan.extract(b.bins->data(), centreBin, chanBins, lp->slice.data(), lp->ectx, b.index);
+                    if (got > 0) lp->pipe.feed(lp->slice.data(), got);
+                }
+                batch.clear();
             }
         });
         lis.push_back(std::move(L));
@@ -192,7 +221,11 @@ inline LockedFigures runLocked(double fs, int nListeners, const std::vector<int1
             chan.feed(buf.data(), (int)buf.size(), [&](const cf32* bins, int nb) {
                 if (!lis.empty()) {
                     Blk b; b.bins = std::make_shared<std::vector<cf32>>(bins, bins + nb); b.index = chan.blockIndex();
+                    const auto h0 = std::chrono::steady_clock::now();
                     for (auto& L : lis) L->q.push(b);
+                    handoffSec.store(handoffSec.load(std::memory_order_relaxed)
+                                     + std::chrono::duration<double>(std::chrono::steady_clock::now() - h0).count(),
+                                     std::memory_order_relaxed);
                 }
                 if (!noWide && ++wideDecim >= decim) {
                     wideDecim = 0;
@@ -209,7 +242,7 @@ inline LockedFigures runLocked(double fs, int nListeners, const std::vector<int1
     });
     // ── the intake (vibe-usrp), paced in real time, on its own thread ──
     std::map<uint64_t, benchdec::ThreadTime> t0, t1;
-    double p0 = 0, p1 = 0;
+    double p0 = 0, p1 = 0, h0s = 0, h1s = 0;
     std::thread intake([&] {
         nameThread("bw-intake");
         std::vector<float> conv(hand * 2);
@@ -218,7 +251,7 @@ inline LockedFigures runLocked(double fs, int nListeners, const std::vector<int1
         double fed = 0; bool measuring = false;
         while (fed < warmSec + measSec) {
             if (!measuring && fed >= warmSec) {
-                t0 = benchdec::threadTimes(); p0 = benchdec::processCpu(); measuring = true;
+                t0 = benchdec::threadTimes(); p0 = benchdec::processCpu(); measuring = true; h0s = handoffSec.load();
                 heap1 = benchprof::heapKB(); rss1 = benchprof::rssKB();   // ★ every listener built and warmed
             }
             // UHD's job: sc16 → fc32 (the same arithmetic; its SIMD converter is faster still)
@@ -236,7 +269,7 @@ inline LockedFigures runLocked(double fs, int nListeners, const std::vector<int1
             if (ahead > 0) std::this_thread::sleep_for(std::chrono::microseconds((long long)(ahead * 1e6)));
             else if (ahead < -0.05) F.behind = true;
         }
-        t1 = benchdec::threadTimes(); p1 = benchdec::processCpu();
+        t1 = benchdec::threadTimes(); p1 = benchdec::processCpu(); h1s = handoffSec.load();
     });
     intake.join();
     iq.close(); front.join();
@@ -262,6 +295,7 @@ inline LockedFigures runLocked(double fs, int nListeners, const std::vector<int1
         if (pct > F.hottest) { F.hottest = pct; F.hottestName = nm.empty() ? "thread" : nm; }
     }
     F.process = 100.0 * (p1 - p0) / measSec;
+    F.handoff = std::max(0.0, std::min(F.front, 100.0 * (h1s - h0s) / measSec));
     F.perListener = nListeners > 0 ? F.listenersTotal / nListeners : 0;
     for (auto& L : lis) L->pipe.stop();
     return F;
@@ -409,13 +443,21 @@ struct ProfileMeasure { benchprof::ProfileCost cost; benchprof::CaptureCost cap;
 inline ProfileMeasure measureProfile(double fs, int nL, const std::vector<int16_t>& sc16, const LockedMode& lm, double meas) {
     ProfileMeasure m; m.rate = fs; m.listeners = nL;
     const LockedFigures F = runLocked(fs, nL, sc16, 0.5, meas, lm);
-    m.cap.rate = fs; m.cap.intakePct = F.intake; m.cap.frontPct = F.front;
+    m.cap.rate = fs; m.cap.intakePct = F.intake; m.cap.frontPct = std::max(0.0, F.front - F.handoff);   // ★ without listeners
     m.cap.dropped = F.iqDropped + (F.behind ? 1 : 0); m.cap.fixedKB = F.fixedKB;
     auto& c = m.cost;
-    c.perPct = nL > 0 ? F.perListener : -1;
+    /* ★★★ THE FRONT END'S SHARE OF EACH LISTENER (2026-11-30, Stuart: "each listener is their own thread so that multicore
+     *  chips especially the pi can cope"). A listener's channel, demodulator and encode are on its OWN thread — but posting
+     *  it its blocks is on the shared front end, so that thread grows with every listener. It is split out here: the
+     *  front end WITHOUT listeners is the fixed path, and the hand-off per listener is charged both to the listener's
+     *  total (perPct, the cores bound) and to the shared thread (perFixedHottestPct, the hottest-thread bound). */
+    const double perHand = nL > 0 ? F.handoff / nL : 0.0;
+    const double front0 = std::max(0.0, F.front - F.handoff);
+    c.perPct = nL > 0 ? F.perListener + perHand : -1;
     c.perHottestPct = F.listenerHottest;
-    c.fixedPct = F.intake + F.front;
-    c.fixedHottestPct = std::max(F.intake, F.front);
+    c.perFixedHottestPct = perHand;
+    c.fixedPct = F.intake + front0;
+    c.fixedHottestPct = std::max(F.intake, front0);
     c.dropped = m.cap.dropped;
     c.listenerDropped = F.listenerDropped;
     c.perKB = F.perListenerKB;

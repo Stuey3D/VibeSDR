@@ -63,6 +63,9 @@ flags_for() {
     #   needs both on the include path. Worth it: it is the only test that drives the real audio
     #   chain end to end.
     test-wfm-stereo) echo "-O2 -I $VDSP -I $KISS" ;;
+    # ★★★ 2026-11-30 a listener's batched wake (vibe_listener_queue.h): no lost wake, and the real chain's PCM bit-identical
+    #     synchronous / one block a wake / batched — so the same deps again, plus threads.
+    test-listener-batch) echo "-O2 -I $VDSP -I $KISS -lpthread" ;;
     # ★ Same deps as test-wfm-stereo: it drives the same real audio chain, which is the only way
     #   to measure a feature that responds to FM's triangular noise spectrum.
     test-stereo-highblend) echo "-O2 -I $VDSP -I $KISS" ;;
@@ -413,7 +416,7 @@ deps_for() {
     test-balloon)       echo "android/app/src/main/cpp/decoders/fsk_decoder.cpp" ;;   # ★ the RTTY decoder the balloon bank runs
     test-sat-cw|test-cw-callbook) echo "android/app/src/main/cpp/decoders/cw_skimmer.cpp $VDSP/third_party/pffft/pffft.c" ;;   # ★ beta90
     test-dxscan-fm)     echo "$VDSP/fft.cpp $VDSP/channelizer.cpp $VDSP/ddc.cpp $VDSP/stereo.cpp $VDSP/rds.cpp" ;;   # ★ kiss + pffft: cobjs_for
-    test-wfm-stereo)    echo "$VDSP/pipeline.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
+    test-wfm-stereo|test-listener-batch)    echo "$VDSP/pipeline.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
                               $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $VDSP/iqclean.cpp \
                               $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
     test-stereo-highblend) echo "$VDSP/pipeline.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \

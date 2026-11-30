@@ -123,31 +123,41 @@ void RxPipeline::startDemodThread_() {
             demodBusy_ = false;
             demodHead_ = (demodHead_ + 1) % kDemodQ;
             --demodCount_;
-            demodIdleCv_.notify_all();
+            // ★ Only when somebody waits AND what they wait for is now true (the feeder's resume point, or a flush's
+            //   empty queue) — a wake that finds its condition false is a context switch for nothing.
+            if (demodIdleWaiters_ > 0 && (demodCount_ <= demodResume_() || demodCount_ == 0)) demodIdleCv_.notify_all();
         }
     });
 }
 
 void RxPipeline::enqueueDemod_(const cf32* ch, int nc, bool gap, float guardSec) {
     std::unique_lock<std::mutex> lk(demodM_);
-    if (demodCount_ >= kDemodQ) {
+    if (demodCount_ >= demodDepth_) {
         demodWaits_.fetch_add(1, std::memory_order_relaxed);
-        demodIdleCv_.wait(lk, [this] { return demodCount_ < kDemodQ; });
+        const int resume = demodResume_();   // ★ depth 4: one free slot, as always; deeper: half the queue (setDemodQueueDepth)
+        ++demodIdleWaiters_;
+        demodIdleCv_.wait(lk, [this, resume] { return demodCount_ <= resume; });
+        --demodIdleWaiters_;
     }
     const int slot = (demodHead_ + demodCount_) % kDemodQ;
     demodQ_[slot].assign(ch, ch + nc);
     demodQn_[slot] = nc;
     demodQGap_[slot] = gap;
     demodQGuard_[slot] = guardSec;
+    // ★ The worker sleeps only on an EMPTY queue (its predicate, under this lock), so only the push that makes it
+    //   non-empty needs to wake it; while it works it takes the next block without being told.
+    const bool wake = demodCount_ == 0;
     ++demodCount_;
     lk.unlock();
-    demodCv_.notify_one();
+    if (wake) demodCv_.notify_one();
 }
 
 void RxPipeline::flushDemod_() {
     if (!demodOn_) return;
     std::unique_lock<std::mutex> lk(demodM_);
+    ++demodIdleWaiters_;
     demodIdleCv_.wait(lk, [this] { return demodCount_ == 0 && !demodBusy_; });
+    --demodIdleWaiters_;
 }
 
 void RxPipeline::stopDemodThread_() {
