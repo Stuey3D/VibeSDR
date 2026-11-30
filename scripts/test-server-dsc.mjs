@@ -142,8 +142,9 @@ const isSafety = (c) => /^SAFETY · all ships · from coast station 002570000 \(
     ok(cs && /Norwegian Coastal Radio/.test(cs.name) && Math.abs(cs.lat - 58.65) < 0.01 && Math.abs(cs.lon - 5.6) < 0.01, `…placed from the list (${cs && JSON.stringify([cs.name, cs.lat, cs.lon])})`);
     ok(cs && cs.recent.length === 1 && /^SAFETY · all ships · from coast station 002570000/.test(cs.recent[0].line), '…its last call on the card');
     ok(cj && cj.calls === 1 && cj.ships.length === 0, `the distress alert adds no coast station and invents no ship (calls ${cj && cj.calls}, ships ${cj && cj.ships.length})`);
-    const old = await (await fetch(`http://127.0.0.1:${S.port}/vibeserver/gallery/dsc-coast.json?since=1`)).json().catch(() => null);
-    ok(old && Array.isArray(old.stations) && old.stations.length === 0, '?since=1 (the last second): nothing');
+    await sleep(Math.max(0, (cs ? cs.last * 1000 + 4000 : 0) - Date.now()));   // the decoder is detached: nothing newer comes
+    const old = await (await fetch(`http://127.0.0.1:${S.port}/vibeserver/gallery/dsc-coast.json?since=2`)).json().catch(() => null);
+    ok(old && Array.isArray(old.stations) && old.stations.length === 0, `?since=2 once the call is older: nothing (${JSON.stringify(old && old.stations.map((x) => [x.last, x.recent.map((r) => r.t)]))} now ${old && old.now} cs.last ${cs && cs.last})`);
   } finally { S.stop(); }
 }
 
