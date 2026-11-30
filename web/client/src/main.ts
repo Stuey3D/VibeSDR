@@ -2523,6 +2523,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       hwRateNow = typeof rateNow === 'number' ? rateNow : 0;
       if (typeof gainNow === 'number' && gainNow !== hwGainNow) hwGainChangedAt = performance.now();
       hwGainNow = typeof gainNow === 'number' ? gainNow : -1;
+      hwGainReported = typeof gainNow === 'number';   // ★ an AGC'd radio reports gainNow -1: REPORTED, not missing
       hwAgcOn = agc === true;                       // ★ the live flag the chip reads through
       maybeExplainRtlAutomation();   // ★ we may only now know the radio is running its own gain
       maybeShowGainMinNotice();
@@ -3691,6 +3692,8 @@ let hwGains: number[] = [];
 let hwGainCap = -1;
 /** ★ The radio's ACTUAL gain, from hwinfo. -1 = auto, or a server too old to send it. */
 let hwGainNow = -1;
+/** ★ the server sent gainNow at all (a new server) — -1 then means "its AGC has it", never "push the saved gain". */
+let hwGainReported = false;
 /** ★ Direct sampling in force (from hwinfo dsActive): no tuner gain exists, VibeAGC has stood down, and
  *  the chip says so — Stuart, 2026-09-19, 648 kHz: "this needs to say AGC Paused due to Direct Sampling". */
 let hwDsActive = false;
@@ -3855,9 +3858,20 @@ let hwIfCap = -1;
  *  ★ DISABLED WITH A REASON, not silently dropped, wherever the control still exists — a missing
  *    control reads as a missing feature, which is the fault this file keeps relearning. Only the
  *    two shared cases remove it, because there the feature genuinely is not the listener's. */
+/** ★ V12 the open radio's driver (applyRadioCaps) — syncIfMenu needs it: only an RTL / an RSP has a tuner IF filter. */
+let ifMenuDriver = '';
 function syncIfMenu() {
   const sel = document.getElementById('tunerBw') as HTMLSelectElement | null;
   if (!sel) return;
+  /* ★★ V12 (11-30, Stuart on the RX888: "if filter shouldnt be present on locked range radios, needs to be wide"):
+   *  a LOCKED RANGE serves every listener's VFO from the whole capture — narrowing the front end would cut off
+   *  listeners near the edges — and a radio with no tuner IF filter (RX888, USRP, HF+, HackRF, Airspy) has nothing
+   *  to set. So the row is gone for EVERYONE there, the admin included; the server keeps it wide. */
+  if (hwLockedCentre > 0 || (ifMenuDriver !== '' && ifMenuDriver !== 'rtl' && ifMenuDriver !== 'sdrplay')) {
+    const r0 = (document.getElementById('rowTunerBw') as HTMLElement | null) ?? sel;
+    r0.hidden = true;
+    return;
+  }
   const sharedDial   = srvShared || srvSharedDial;
   const lockedMulti  = hwLockedCentre > 0 && srvShared;
   /* ★★★ EXCEPT FOR THE ADMIN. Stuart, 2026-09-27: "manual settings shouldnt be available... only
@@ -22347,7 +22361,10 @@ function populateHw() {
     //     The slider now shows what the radio is set to; the listener moves it if they want to,
     //     and that is the only thing that writes a gain. The one exception is a server too old to
     //     report gainNow, where the remembered value is still better than a slider that lies.
-    if (nowIdx < 0 && typeof savedIdx === 'number') {
+    /* ★★ V12 RX888 (11-30, Stuart: "agc button not working"): AGC ON → the radio reports gainNow -1 → this rebuild
+     *    pushed the saved slider gain and switched the AGC straight back OFF. Only a server that sends NO gainNow at all
+     *    gets the remembered value now. */
+    if (nowIdx < 0 && !hwGainReported && typeof savedIdx === 'number') {
       spec!.setHwGain(hwGains[Number(g.value)] ?? 0, false);
     }
   }
@@ -22381,8 +22398,13 @@ function populateHw() {
   if (rateLock && rateNotYours) {
     const v = rateLock.querySelector('.val');
     const shown = hwRates.length && cap !== Infinity ? cap : 0;
+    const ms = (hz: number) => `${(hz / 1e6).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')}`;
+    /* ★ V12 RX888 (11-30, Stuart: "32.4msps i thought it was running 64"): it IS — the ADC takes 64.8 MS/s REAL, the
+     *  front end hands on 32.4 MS/s COMPLEX for the same 0–32.4 MHz; say both, not just the IQ rate. */
     if (v) v.textContent = shown > 0
-      ? `${(shown / 1e6).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')} MS/s — set by the server.`
+      ? (ifMenuDriver === 'rx888'
+          ? `ADC ${ms(shown * 2)} MS/s → IQ ${ms(shown)} MS/s (0 – ${ms(shown)} MHz) — set by the server.`
+          : `${ms(shown)} MS/s — set by the server.`)
       : 'Set by the server.';
   }
 
@@ -24053,6 +24075,7 @@ function initHrfControls() {
 
 
 function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
+  ifMenuDriver = String(caps?.driver ?? '');
   radioCaps = caps;
   // ★★★ AN ICOM FIRST — before any per-driver branch ("else means dongle"). Its own panel, and body.icom hides
   //     every IQ-side control below whatever those branches decide (index.html, the rule beside .askLocked).
