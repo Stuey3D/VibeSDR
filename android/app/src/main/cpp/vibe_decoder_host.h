@@ -2759,6 +2759,21 @@ private:
         j += "],\"signals\":[";
         first = true;
         int n = 0;
+        /* ★★ V12 11-30 THE SAME ROWS FEED THE AMATEUR MAP: what each signal SENT, as messages under its confirmed call
+         *  (vibe_skim_text_msgs.h → skimTextMsg_), and the LIVE view (vibe_skim_live.h), every row, unconfirmed included.
+         *  Background decoding's CW / RTTY are THESE engines (iqSpotter_), not CwRun / RttySkimRun. */
+        const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        std::string liveCw, liveRtty;
+        double liveCentre = 0;
+        for (const auto& w : wins) if (w.mode == "CW" || w.mode == "RTTY") { liveCentre = (w.loHz + w.hiHz) / 2; break; }
+        const SkimTextMsgs::Emit cwOut = [this](const std::string& c, double hz, float snr, const std::string& t) { skimTextMsg_("CW", c, hz, snr, t); };
+        const SkimTextMsgs::Emit rttyOut = [this](const std::string& c, double hz, float snr, const std::string& t) { skimTextMsg_("RTTY", c, hz, snr, t); };
+        for (const auto& r : rows) {
+            if (r.mode == "CW") bandCwMsgs_.see(r.id, r.active, r.call, r.text, r.hz, r.snr, nowMs, cwOut);
+            else if (r.mode == "RTTY") bandRttyMsgs_.see(r.id, r.active, r.call, r.text, r.hz, r.snr, nowMs, rttyOut);
+        }
+        bandCwMsgs_.sweep(nowMs, cwOut);
+        bandRttyMsgs_.sweep(nowMs, rttyOut);
         for (const auto& r : rows) {
             if (r.mode != "CW" && r.mode != "RTTY") continue;
             if (n >= 80) break;
@@ -2775,9 +2790,22 @@ private:
             j += "\"call\":\"" + clean(r.call, 16) + "\",\"country\":\""
                + clean(r.call.empty() ? std::string() : callsign::country(r.call), 40)
                + "\",\"settings\":\"" + clean(r.settings, 40) + "\",\"text\":\"" + clean(r.text, digi::kSkimTextMax) + "\"}";
+            // ★★ V12 11-30 the LIVE view's copy of this row (its "{…}" — the leading comma left out)
+            const size_t open = j.rfind("{\"mode\":");
+            std::string& dst = cwRow ? liveCw : liveRtty;
+            if (open != std::string::npos) { if (!dst.empty()) dst += ','; dst.append(j, open, std::string::npos); }
+        }
+        {
+            char hd[160];
+            std::snprintf(hd, sizeof hd, "\"data\":{\"skimmer\":true,\"centre\":%.0f,\"signals\":[", liveCentre);
+            const std::string band = liveCentre > 0 ? bandFor(liveCentre) : std::string();
+            auto& reg = vibe::skimlive::shared();
+            if (!liveCw.empty()) reg.put(this, "cw", band, "{\"type\":\"cw_signals\"," + std::string(hd) + liveCw + "]}}", nowMs);
+            if (!liveRtty.empty()) reg.put(this, "rtty", band, "{\"type\":\"rtty_signals\"," + std::string(hd) + liveRtty + "]}}", nowMs);
         }
         return j + "]}}";
     }
+    SkimTextMsgs bandCwMsgs_, bandRttyMsgs_;   // ★★ V12 11-30 the band engines' overs → MESSAGES (spotsMtx_ held)
     /** ★ Send it when it changed, at most once a second, and every 15 s regardless (a box opened late). spotsMtx_ held. */
     void maybeSendSkimLocked_(double utc) {
         if (!iqSpotter_) return;
