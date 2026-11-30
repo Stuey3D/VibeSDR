@@ -123,7 +123,7 @@ export const MAP_HELP: Array<{ id: Exclude<CardId, 'help'>; name: string; words:
   { id: 'tune', name: 'TUNE', words: 'Change mode and gain. Faded when you must ask in chat first.' },
   { id: 'layers', name: 'LAYERS', words: 'What is on the map. Tap a row to show or hide it.' },
   { id: 'map', name: 'MAP', words: 'Time filter, fit, rings, range, labels, sources, key. Its clock shows the time window picked.' },
-  { id: 'list', name: 'LIST', words: 'Every aircraft, ship and message. On a live map, the waterfall key on its chip swaps in the live waterfall.' },
+  { id: 'list', name: 'LIST', words: 'Every aircraft, ship and message, 100 to a page \u2014 the page bar is its last line (\u25c0 \u25b6, the pages, the total). PageUp / PageDown or left / right on a row turn the page. On a live map, the waterfall key on its chip swaps in the live waterfall.' },
   { id: 'stats', name: 'STATS', words: 'Per mode: newest, furthest, furthest tracked (distance) and longest tracked (time). Tap one to show it.' },
   { id: 'rate', name: 'RATE', words: 'Messages a minute (ADS-B a second). With several sources, tap for each one.' },
   { id: 'chat', name: 'CHAT', words: 'The shared radio\u2019s canned messages \u2014 how listeners agree who tunes next.' },
