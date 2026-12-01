@@ -1,6 +1,7 @@
-// vibe_dsc_run.h — one DSC receiver inside a decoder host (vibe_decoder_host.h, ext "dsc"): a listener's decoder on their
-// audio, or a background VFO's. The engine is decoders/dsc_decoder.h; this is what turns its calls into what the clients
-// and the gallery are sent.
+// vibe_dsc_run.h — one DSC receiver inside a decoder host (vibe_decoder_host.h, ext "dsc"): a listener's decoder, or a
+// background VFO's. The engine is decoders/dsc_decoder.h; this is what turns its calls into what the clients and the
+// gallery are sent. ★★★ b101: MF/HF reads the pipeline's decoder tap (feedIq, vibe_hf_iq.h) whenever one comes — the
+// audio only without one; VHF channel 70 is the FM demodulator's audio.
 //
 // Wire (on the decoder socket, beside RTTY's frames — see web/client/src/decoders.ts):
 //   0x01 | u64 BE ts | u32 BE len | UTF-8     "14:32:07  2187.5 kHz  DISTRESS · MMSI …\n" — one line per call, as RTTY's

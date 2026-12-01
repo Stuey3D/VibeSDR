@@ -1,6 +1,7 @@
 // vibe_sitora_run.h — one SITOR-A (AMTOR mode A, ARQ) listener inside a decoder host (vibe_decoder_host.h, ext
-// "sitora"): a listener's decoder on their audio, or a background VFO's. The engine is decoders/sitor_a.h; this is what
-// turns what it prints into what the clients and the gallery are sent.
+// "sitora"): a listener's decoder, or a background VFO's. The engine is decoders/sitor_a.h; this is what turns what it
+// prints into what the clients and the gallery are sent. ★★★ b101: fed the pipeline's decoder tap (feedIq, vibe_hf_iq.h)
+// whenever one comes, the audio only without one.
 //
 // Wire (on the decoder socket, beside RTTY's frames — see web/client/src/decoders.ts):
 //   0x01 | u64 BE ts | u32 BE len | UTF-8   the printed text. When the sending station changes, a new line starts

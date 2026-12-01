@@ -2,6 +2,10 @@
 // listener tunes the HFDL frequency in USB (the published "dial", the carrier 1440 Hz above it — ITU-R M.1458) and
 // this decodes the burst out of their audio (vibe_hfdl.h Demod). docs/v12/AVIATION.md §HFDL, RESUME HERE step 4.
 //
+// ★★★ b101 (Stuart 12-01: "any decoder like hfdl/dsc should be fed iq"): the host feeds feedIq — the pipeline's DECODER TAP
+//     (vibe_hf_iq.h: the dial at DC, before the listener's SSB filter and AGC) at the tap's own rate — whenever one comes;
+//     the audio path below is the fallback for a source with no tap (an Icom's audio, a replay). Same IQ, 12-01: 6535 kHz
+//     with the dial nudged −3/0/+2/+5 Hz, audio 17–19 messages, the tap 19 every time; 8.9 MHz 15–16 vs 15.
 // ★ The audio is real (48 kS/s); the carrier sits at 1440 Hz in it with ±1.2 kHz of signal. Mixed down by 1440 Hz its
 //   own image lands at −2880 ± 1.2 kHz, only ~500 Hz beyond the signal's edge, so the channel is cut in two stages:
 //   a short FIR to 12 kS/s (nothing above ~4.5 kHz is in USB audio), then a sharp one at 12 kS/s (flat to 1.25 kHz,
