@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -138,19 +139,314 @@ inline void edges(std::vector<uint8_t>& g, int w, int h, float amount) {
     g.swap(out);
 }
 
-struct Stats { size_t specks = 0, haze = 0; };
-/** All three passes, in place, on 8-bit grey. */
-inline Stats clean(std::vector<uint8_t>& g, int w, int h, float sharpen = kSharpen) {
+// ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// ★★ b101 STRONG CLEAN — ✗ EXPERIMENTAL, NOT WIRED to any key, URL or download (12-01). On Northwood's thin typewriter title
+//   (20261201-124808-wefax-4608k1-33b5) it still takes parts of letters ("e" bowl, "A" bar, "n" arch) — weak lettering is
+//   all flat pieces with no whole letter to anchor to, and a text line is as crowded as a noise band. Stuart's rule ("I
+//   would rather leave it than have something that makes images worse") holds it back until that is solved. Tuning notes
+//   and comparisons: the 12-01 report (scratchpad wefax-strong/).
+// ★★ b101 STRONG CLEAN (Stuart 12-01: "a stronger clean would be good"). The gentle passes above take only lone specks; the
+//   noise a listener SEES on an HF chart is (a) short dark DASHES smeared along a scan line by an impulse / QRM burst —
+//   bands of them a few rows tall — with small blobs among them, and (b) faint grey STREAKS: a scan line (or a long part of
+//   one) greyer than the lines above and below. Two more passes, run BEFORE the gentle three, each bounded so that chart
+//   detail cannot be taken:
+//   S1. FLAT MARKS IN A CROWD: an ink component (8-connected, darker than kSpeck) that is FLAT — at most 2 rows tall (3
+//       rows only when at least kFlat3MinW wide) and at most kFlatMaxW wide — is removed ONLY when at least kCrowd other
+//       flat marks start within ±kCrowdRows rows and ±kCrowdCols columns of it (a noise band), and NOT when it is one of
+//       three evenly spaced, equal marks along its row (a drawn dashed or dotted line). Anything touching a line, a letter
+//       or a bigger blob is part of THAT component, so it is not flat: lettering (taller than 3 rows), isobars, coasts and
+//       long grid lines (wider than kFlatMaxW) cannot be taken; a lone hyphen or "=" in text has no crowd round it. The
+//       removed pixels become the paper above and below them (the mean of the first pixel outside the mark up and down,
+//       both lighter than kSpeck — never ink).
+//   S2. GREY STREAKS: a run of at least kRidgeRun pixels along one row (gaps ≤ kRidgeGap) that are grey (>= kInk — ink is
+//       never touched) and at least kRidge darker than the rows above AND below (a 1- or 2-row ridge) → the mean of those
+//       rows. A thin line that is part of the chart is ink-dark, or not that flat for that long.
+//   Then the gentle three tidy what is left.
+// ★ BOUNDED: one byte of marks per pixel, a copy for S2, a 7-row ring of prefix counts, the flood capped at the biggest flat
+//   mark (kFlatMaxW × 3). O(pixels). Integers only — src/utils/wefaxClean.ts is pixel-identical (test_wefax_clean.ts).
+// ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+constexpr int kMark = 160;         ///< a mark's core is darker than this (its grey halo, up to kSpeck, goes with it)
+constexpr int kFlatMaxH = 12;      ///< a noise mark is at most this tall (a clump of smears chained corner to corner) …
+constexpr int kFlatMaxW = 48;      ///< … and this wide (grid lines and isobar tops are far longer) …
+constexpr int kFlatMaxRun = 4;     ///< … and no column of it is darker for more than this many rows running: it is made of
+                                   ///<   horizontal smears. A letter's or a digit's upright, a steep line, are longer.
+constexpr int kCrowd = 8;          ///< other flat marks needed round one before it goes (a noise band, not a lone hyphen)
+constexpr int kCrowdRows = 2, kCrowdCols = 96;
+/** ★ A LINE IS NOT A CROWD: a thin line that decoded broken (a grid line, a box, a faint coast) is a row of flat pieces
+ *  crowding each other. Any row of the mark where a 3-row strip has ink in at least kLinePct % of the columns from
+ *  kLineReach before the mark to kLineReach after it is a line, and the mark stays. Measured 12-01 on real charts: drawn
+ *  lines 74–90 %, the densest noise band 26–57 %. */
+constexpr int kLinePct = 70, kLineReach = 48;
+/** ★ NOR IS A PIECE OF A LETTER: a mark within kNearKeep pixels of ink that stays (a letter, a line, a bigger blob) stays —
+ *  thin lettering decodes in pieces ("E"'s foot a pixel off its upright, a broken coast), and those pieces sit right
+ *  beside their letter or line. Noise right against a line stays too: that is the price, and the gentle passes' rule. */
+constexpr int kNearKeep = 2;
+/** ★ NOR IS WEAK LETTERING: thin type decodes as pieces of ink with GREY between them (an "e"'s bowl, an "A"'s bar — seen
+ *  on Northwood's title, 12-01). A mark joined to ink that stays through grey (darker than kSpeck) within kBridge pixels
+ *  stays. A noise blob greyed onto a line stays too — the price, again. */
+constexpr int kBridge = 3;
+constexpr int kRidge = 24;         ///< a grey streak is at least this much darker than the rows either side
+constexpr int kRidgeRun = 32;      ///< … for at least this many pixels along its row
+constexpr int kRidgeGap = 2;       ///< gaps up to this long inside a streak's run
+/** Rows of context a STRONG-cleaned row depends on, either side (S1 ≤ 10, S2 ≤ 2, then the gentle passes ≤ 16). */
+constexpr int kStrongMargin = 32;
+
+enum : uint8_t { kmInk = 1, kmSeen = 2, kmKeep = 4, kmFlat = 8, kmSeed = 16, kmTmp = 32, kmGo = 64, kmGrey = 128 };
+constexpr uint8_t kmAnchor = kmSeen;   ///< (kmSeen is free after the labelling: re-used as "joined to ink that stays")
+
+/** Floods the component at (sx, sy) over kmInk into px (marking kmSeen); false as soon as it cannot be flat. */
+inline bool floodFlat(std::vector<uint8_t>& m, int w, int h, int sx, int sy, std::vector<int32_t>& px) {
+    px.clear();
+    int x0 = sx, x1 = sx, y0 = sy, y1 = sy;
+    const size_t cap = size_t(kFlatMaxW) * kFlatMaxH;
+    px.push_back(sy * w + sx); m[size_t(sy) * w + sx] |= kmSeen;
+    for (size_t head = 0; head < px.size(); ++head) {
+        const int i = px[head], y = i / w, x = i - y * w;
+        for (int dy = -1; dy <= 1; ++dy) {
+            const int yy = y + dy;
+            if (yy < 0 || yy >= h) continue;
+            for (int dx = -1; dx <= 1; ++dx) {
+                const int xx = x + dx;
+                if (xx < 0 || xx >= w) continue;
+                const size_t j = size_t(yy) * w + xx;
+                const uint8_t f = m[j];
+                if (!(f & kmInk) || (f & kmSeen && !(f & kmKeep))) continue;
+                if (f & kmKeep) return false;                    // joined to something already known not to be flat
+                m[j] |= kmSeen; px.push_back(int32_t(j));
+                x0 = std::min(x0, xx); x1 = std::max(x1, xx); y0 = std::min(y0, yy); y1 = std::max(y1, yy);
+                if (y1 - y0 + 1 > kFlatMaxH || x1 - x0 + 1 > kFlatMaxW || px.size() > cap) return false;
+            }
+        }
+    }
+    // the longest vertical run inside it (from each pixel that starts one)
+    for (int32_t i : px) {
+        const int y = i / w;
+        if (y > 0 && (m[size_t(i) - w] & kmInk)) continue;
+        int run = 1;
+        while (y + run < h && (m[size_t(i) + size_t(run) * w] & kmInk)) if (++run > kFlatMaxRun) return false;
+    }
+    return true;
+}
+
+/** Is the mark whose row-y run holds x one of three evenly spaced, equal runs along row y (a drawn dashed / dotted line)? */
+inline bool dashedLine(const std::vector<uint8_t>& m, int w, int y, int x) {
+    const uint8_t* r = &m[size_t(y) * w];
+    auto ink = [&](int c) { return c >= 0 && c < w && (r[c] & kmInk); };
+    int a = x, b = x;
+    while (ink(a - 1)) --a;
+    while (ink(b + 1)) ++b;
+    // up to two runs either side, within reach (kCrowdCols): s[k] = start, e[k] = end (inclusive), index 2 = this one
+    int s[5], e[5]; bool have[5] = {false, false, true, false, false};
+    s[2] = a; e[2] = b;
+    for (int k = 3, c = b + 1; k <= 4; ++k) {
+        while (c < w && c <= b + kCrowdCols && !ink(c)) ++c;
+        if (c >= w || c > b + kCrowdCols) break;
+        s[k] = c; while (ink(c + 1)) ++c; e[k] = c; have[k] = true; ++c;
+    }
+    for (int k = 1, c = a - 1; k >= 0; --k) {
+        while (c >= 0 && c >= a - kCrowdCols && !ink(c)) --c;
+        if (c < 0 || c < a - kCrowdCols) break;
+        e[k] = c; while (ink(c - 1)) --c; s[k] = c; have[k] = true; --c;
+    }
+    for (int t = 0; t <= 2; ++t) {                                 // the triples (t, t+1, t+2) that hold index 2
+        if (!have[t] || !have[t + 1] || !have[t + 2]) continue;
+        const int l0 = e[t] - s[t], l1 = e[t + 1] - s[t + 1], l2 = e[t + 2] - s[t + 2];
+        const int g0 = s[t + 1] - e[t], g1 = s[t + 2] - e[t + 1];
+        if (std::abs(l0 - l1) <= 1 && std::abs(l1 - l2) <= 1 && std::abs(l0 - l2) <= 1 && std::abs(g0 - g1) <= 1 && g0 >= 3) return true;
+    }
+    return false;
+}
+
+/** S1: flat marks in a crowd → paper. Returns pixels changed. */
+inline size_t flatMarks(std::vector<uint8_t>& g, int w, int h) {
+    std::vector<uint8_t> m(size_t(w) * h);
+    for (size_t i = 0; i < m.size(); ++i) m[i] = g[i] < kMark ? kmInk : 0;
+    std::vector<int32_t> px;
+    px.reserve(size_t(kFlatMaxW) * kFlatMaxH + 16);
+    // 1. every component, once, from its first pixel in raster order: flat (kmFlat, a kmSeed at that first pixel) or kept
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const size_t i = size_t(y) * w + x;
+            if (!(m[i] & kmInk) || (m[i] & kmSeen)) continue;
+            const bool flat = floodFlat(m, w, h, x, y, px);
+            for (int32_t j : px) m[size_t(j)] |= flat ? kmFlat : kmKeep;
+            if (flat) m[i] |= kmSeed;
+        }
+    // 1b. ANCHORED: ink that stays, grown kBridge steps through grey (< kSpeck) — a flat mark touching it is joined to it
+    for (size_t i = 0; i < m.size(); ++i) {
+        m[i] = uint8_t(m[i] & ~kmSeen);
+        if (g[i] < kSpeck) m[i] |= kmGrey;
+        if (m[i] & kmKeep) m[i] |= kmAnchor;
+    }
+    for (int it = 0; it < kBridge; ++it) {
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const size_t i = size_t(y) * w + x;
+                if ((m[i] & (kmGrey | kmInk | kmAnchor)) != kmGrey) continue;   // grey paper not yet anchored
+                bool by = false;
+                for (int dy = -1; dy <= 1 && !by; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+                    const int yy = y + dy, xx = x + dx;
+                    if (yy < 0 || yy >= h || xx < 0 || xx >= w) continue;
+                    if (m[size_t(yy) * w + xx] & kmAnchor) { by = true; break; }
+                }
+                if (by) m[i] |= kmTmp;
+            }
+        for (auto& f : m) if (f & kmTmp) f = uint8_t((f & ~kmTmp) | kmAnchor);
+    }
+    // 2. each flat mark, at its seed: the other seeds round it (a ring of prefix counts over rows y−R … y+kFlatMaxH−1+R)
+    const int R = kCrowdRows, span = 2 * R + 1, W1 = w + 1;
+    // ★ and a ring of the 3-row strips' prefix counts (columns with ink in rows r−1 … r+1) for rows y … y+kFlatMaxH−1
+    std::vector<int32_t> lring(size_t(kFlatMaxH) * W1, 0);
+    auto lpre = [&](int yy) -> const int32_t* { return &lring[size_t(yy % kFlatMaxH) * W1]; };
+    auto lfill = [&](int yy) {
+        int32_t* p = &lring[size_t(yy % kFlatMaxH) * W1];
+        p[0] = 0;
+        if (yy >= h) { for (int x = 0; x < w; ++x) p[x + 1] = 0; return; }
+        const uint8_t* a = yy > 0 ? &m[size_t(yy - 1) * w] : nullptr;
+        const uint8_t* b = &m[size_t(yy) * w];
+        const uint8_t* c = yy + 1 < h ? &m[size_t(yy + 1) * w] : nullptr;
+        for (int x = 0; x < w; ++x) p[x + 1] = p[x] + (((b[x] | (a ? a[x] : 0) | (c ? c[x] : 0)) & kmInk) ? 1 : 0);
+    };
+    for (int yy = 0; yy < kFlatMaxH - 1; ++yy) lfill(yy);
+    std::vector<int32_t> ring(size_t(span) * W1, 0);
+    auto pre = [&](int yy) -> const int32_t* { return &ring[size_t(((yy % span) + span) % span) * W1]; };
+    auto fill = [&](int yy) {
+        int32_t* p = &ring[size_t(((yy % span) + span) % span) * W1];
+        p[0] = 0;
+        if (yy < 0 || yy >= h) { for (int x = 0; x < w; ++x) p[x + 1] = 0; return; }
+        const uint8_t* r = &m[size_t(yy) * w];
+        for (int x = 0; x < w; ++x) p[x + 1] = p[x] + ((r[x] & kmSeed) ? 1 : 0);
+    };
+    for (int yy = -R; yy < -R + span - 1; ++yy) fill(yy);
+    size_t n = 0;
+    for (int y = 0; y < h; ++y) {
+        fill(y + R);                                               // the ring now holds rows y−R … y+R
+        lfill(y + kFlatMaxH - 1);                                  // and the strip ring rows y … y+kFlatMaxH−1
+        for (int x = 0; x < w; ++x) {
+            const size_t i = size_t(y) * w + x;
+            if (!(m[i] & kmSeed)) continue;
+            // this mark's pixels again (all kmFlat, connected) and its box
+            px.clear(); px.push_back(int32_t(i)); m[i] |= kmTmp;
+            int x0 = x, x1 = x, y1 = y;
+            for (size_t head = 0; head < px.size(); ++head) {
+                const int k = px[head], ky = k / w, kx = k - ky * w;
+                for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+                    const int yy = ky + dy, xx = kx + dx;
+                    if (yy < 0 || yy >= h || xx < 0 || xx >= w) continue;
+                    const int32_t j = yy * w + xx;
+                    if ((m[size_t(j)] & (kmFlat | kmTmp)) != kmFlat) continue;
+                    m[size_t(j)] |= kmTmp; px.push_back(j);
+                    x0 = std::min(x0, xx); x1 = std::max(x1, xx); y1 = std::max(y1, yy);
+                }
+            }
+            const int cx0 = std::max(0, x0 - kCrowdCols), cx1 = std::min(w - 1, x1 + kCrowdCols);
+            int others = -1;                                       // (this mark's own seed is in the window)
+            for (int yy = y - R; yy <= y + R; ++yy) { const int32_t* p = pre(yy); others += p[cx1 + 1] - p[cx0]; }
+            bool go = others >= kCrowd && !dashedLine(m, w, y, x);
+            for (size_t k = 0; k < px.size() && go; ++k) {         // ★ nor a piece of a letter
+                const int ky = px[k] / w, kx = px[k] - ky * w;
+                for (int yy = std::max(0, ky - kNearKeep); yy <= std::min(h - 1, ky + kNearKeep) && go; ++yy)
+                    for (int xx = std::max(0, kx - kNearKeep); xx <= std::min(w - 1, kx + kNearKeep); ++xx)
+                        if (m[size_t(yy) * w + xx] & kmKeep) { go = false; break; }
+                for (int dy = -1; dy <= 1 && go; ++dy) for (int dx = -1; dx <= 1; ++dx) {   // ★ nor weak lettering
+                    const int yy = ky + dy, xx = kx + dx;
+                    if (yy < 0 || yy >= h || xx < 0 || xx >= w) continue;
+                    if ((m[size_t(yy) * w + xx] & (kmAnchor | kmInk)) == kmAnchor) { go = false; break; }
+                }
+            }
+            if (go) {                                              // ★ a line is not a crowd
+                const int lx0 = std::max(0, x0 - kLineReach), lx1 = std::min(w - 1, x1 + kLineReach), n1 = lx1 - lx0 + 1;
+                for (int yy = y; yy <= y1 && go; ++yy) {
+                    const int32_t* p = lpre(yy);
+                    if (100 * (p[lx1 + 1] - p[lx0]) >= kLinePct * n1) go = false;
+                }
+            }
+            for (int32_t j : px) m[size_t(j)] = uint8_t((m[size_t(j)] & ~kmTmp) | (go ? kmGo : 0));
+        }
+    }
+    // 3. a going mark's grey HALO goes with it: a pixel lighter than kMark but darker than kSpeck, touching a going mark
+    //    and NOT touching ink that stays (the fringe between a noise blob and an isobar is the isobar's)
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const size_t i = size_t(y) * w + x;
+            if ((m[i] & kmInk) || g[i] >= kSpeck) continue;
+            bool byGo = false, byKept = false;
+            for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+                const int yy = y + dy, xx = x + dx;
+                if (yy < 0 || yy >= h || xx < 0 || xx >= w) continue;
+                const uint8_t f = m[size_t(yy) * w + xx];
+                if (f & kmGo) byGo = byGo || (f & kmInk);
+                else if (f & kmInk) byKept = true;
+            }
+            if (byGo && !byKept) m[i] |= kmTmp;                    // (kmTmp = halo; made kmGo below, so it cannot chain)
+        }
+    for (auto& f : m) if (f & kmTmp) f = uint8_t((f & ~kmTmp) | kmGo);
+    // 4. the marks that go → the paper above and below them (first pixel outside, up and down: never ink, by 3)
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            if (!(m[size_t(y) * w + x] & kmGo)) continue;
+            int u = y - 1, d = y + 1;
+            while (u >= 0 && (m[size_t(u) * w + x] & kmGo)) --u;
+            while (d < h && (m[size_t(d) * w + x] & kmGo)) ++d;
+            const int a = u >= 0 ? g[size_t(u) * w + x] : kPaper, b = d < h ? g[size_t(d) * w + x] : kPaper;
+            g[size_t(y) * w + x] = uint8_t(std::max(a, b));
+            ++n;
+        }
+    return n;
+}
+
+/** S2: grey streaks along a row (1 or 2 rows tall) → the mean of the rows either side. Returns pixels changed. */
+inline size_t greyStreaks(std::vector<uint8_t>& g, int w, int h) {
+    if (h < 4) return 0;
+    const std::vector<uint8_t> s = g;
+    std::vector<uint8_t> hit(static_cast<size_t>(w), 0);
+    size_t n = 0;
+    for (int t = 1; t <= 2; ++t)                                   // a 1-row streak, then a 2-row one
+        for (int y = 1; y + t < h; ++y) {
+            const uint8_t* up = &s[size_t(y - 1) * w];
+            const uint8_t* dn = &s[size_t(y + t) * w];
+            for (int x = 0; x < w; ++x) {
+                int hi = 0, lo = 255;
+                for (int k = 0; k < t; ++k) { const int v = s[size_t(y + k) * w + x]; hi = std::max(hi, v); lo = std::min(lo, v); }
+                hit[size_t(x)] = lo >= kInk && up[x] >= hi + kRidge && dn[x] >= hi + kRidge;
+            }
+            for (int x = 0; x < w;) {                              // runs of hits, gaps ≤ kRidgeGap inside
+                if (!hit[size_t(x)]) { ++x; continue; }
+                int e = x, gap = 0, c = x + 1;
+                for (; c < w; ++c) {
+                    if (hit[size_t(c)]) { e = c; gap = 0; }
+                    else if (++gap > kRidgeGap) break;
+                }
+                if (e - x + 1 >= kRidgeRun)
+                    for (int c2 = x; c2 <= e; ++c2) {
+                        if (!hit[size_t(c2)]) continue;
+                        const uint8_t v = uint8_t((up[c2] + dn[c2] + 1) >> 1);
+                        for (int k = 0; k < t; ++k) {
+                            uint8_t& o = g[size_t(y + k) * w + c2];
+                            if (v > o) { o = v; ++n; }             // ★ only ever lighter
+                        }
+                    }
+                x = e + 1;
+            }
+        }
+    return n;
+}
+
+struct Stats { size_t specks = 0, haze = 0, flat = 0, streaks = 0; };
+/** All the passes, in place, on 8-bit grey: STRONG adds S1 and S2 before the gentle three. */
+inline Stats clean(std::vector<uint8_t>& g, int w, int h, float sharpen = kSharpen, bool strong = false) {
     Stats s;
     if (w <= 0 || h <= 0 || g.size() != size_t(w) * size_t(h)) return s;
+    if (strong) { s.flat = flatMarks(g, w, h); s.streaks = greyStreaks(g, w, h); }
     s.specks = lone(g, w, h, 1) + lone(g, w, h, 2);
     s.haze = haze(g, w, h);
     edges(g, w, h, sharpen);
     return s;
 }
 
-/** A saved chart (PNG) → its clean copy (grey PNG). "" and `err` on anything else; the input is never changed. */
-inline std::string cleaned(const std::string& png, std::string& err) {
+/** A saved chart (PNG) → its clean copy (grey PNG; `strong` = STRONG CLEAN). "" and `err` on anything else; the input is
+ *  never changed. */
+inline std::string cleaned(const std::string& png, std::string& err, bool strong = false) {
     int w = 0, h = 0;
     std::vector<uint8_t> rgb;
     err = vibelrpt::burn::decodeRgb(png, w, h, rgb);
@@ -158,8 +454,10 @@ inline std::string cleaned(const std::string& png, std::string& err) {
     std::vector<uint8_t> g(size_t(w) * h);
     for (size_t i = 0; i < g.size(); ++i) g[i] = uint8_t((rgb[3 * i] * 77 + rgb[3 * i + 1] * 150 + rgb[3 * i + 2] * 29) >> 8);
     rgb.clear(); rgb.shrink_to_fit();
-    clean(g, w, h);
-    std::string out = vibe::png::encode(w, h, 1, g.data(), "VibeSDR CLEAN view: lone specks and paper haze removed, edges sharpened");
+    clean(g, w, h, kSharpen, strong);
+    std::string out = vibe::png::encode(w, h, 1, g.data(), strong
+        ? "VibeSDR STRONG CLEAN view: noise dashes, grey streaks, lone specks and paper haze removed, edges sharpened"
+        : "VibeSDR CLEAN view: lone specks and paper haze removed, edges sharpened");
     if (out.empty()) err = "could not encode";
     return out;
 }
