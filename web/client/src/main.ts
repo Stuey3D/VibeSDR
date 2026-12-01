@@ -2348,6 +2348,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       syncOnlyMode();  // ★★ …and every other EXIT
       satSingleSync(); // ★★★ beta96 …and SATELLITE's (single mode: satellites)
       syncMediaSkip();   // ★ the owner may skip on their own spectator dial
+      populateHw();      // ★★ b101 the admin's rate list goes above the listener ceiling (and back on LOCK)
       // ★ An admin session has no time limit on the server, so it must have no countdown here.
       if (ok) clearTimeLeft();
       // ★ Never leave the password sitting in the box, whichever way it went.
@@ -22402,7 +22403,10 @@ function populateHw() {
     // rate the one the <select> showed by default — see the default below for why that
     // was not merely untidy.
     for (const rate of [...hwRates].sort((a, b) => a - b)) {
-      if (rate > cap) continue;   // up-to cap: never offer a rate above the server's ceiling
+      // up-to cap: never offer a listener a rate above the server's ceiling — ★★ b101 the signed-in admin sees every rate the
+      // radio has, the ones above the ceiling marked (Stuart 12-01: "I should've been able to change it on the fly")
+      const overCap = rate > cap;
+      if (overCap && !adminUnlocked) continue;
       const o = document.createElement('option');
       o.value = String(rate);
       const mhz = `${(rate / 1e6).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')} MS/s`;
@@ -22426,9 +22430,9 @@ function populateHw() {
        *   branch on the driver or leave it out. */
       const bits = radioCaps?.driver === 'sdrplay'
         ? (rate <= 6048000 ? 14 : rate <= 8064000 ? 12 : rate <= 9216000 ? 10 : 8) : 0;
-      o.textContent = risky ? `${mhz} (may drop samples)`
+      o.textContent = (risky ? `${mhz} (may drop samples)`
                     : bits  ? `${mhz} — ${bits}-bit ADC`
-                            : mhz;
+                            : mhz) + (overCap ? ' · above the listener limit (admin)' : '');
       r.appendChild(o);
     }
     r.onchange = () => {

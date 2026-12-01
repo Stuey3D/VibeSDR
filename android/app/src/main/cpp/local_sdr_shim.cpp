@@ -27578,7 +27578,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             if (jsonNum(msg,"value",v) && v > 0) {
                 const double maxR = g_serveOnLan.load() ? g_vsLockedRate.load() : 0.0;
-                if (maxR > 0 && v > maxR) v = maxR;   // clamp to the ceiling; lower is allowed
+                /* ★★ b101 (Stuart 12-01: "I was logged in as admin, I should've been able to change it on the fly for testing") —
+                 *  the owner's ceiling is a LISTENER limit; the signed-in admin may go above it (up to the radio's own ceiling,
+                 *  below). Live only: the saved ceiling is untouched, and the next start comes back to it. */
+                if (maxR > 0 && v > maxR && !rateAdmin) v = maxR;   // clamp to the ceiling; lower is allowed
+                else if (maxR > 0 && v > maxR) LOGI("sampleRate %.0f above the listener ceiling %.0f — the signed-in admin's choice", v, maxR);
                 /* ★★★ AND TO THE RADIO'S OWN CEILING, which nothing enforced at all. hwinfo has always
                  *  advertised what this radio can do; the handler then took whatever it was sent,
                  *  so a client could put the hardware somewhere the list never offered. The Pi's
