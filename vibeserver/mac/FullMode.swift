@@ -46,6 +46,13 @@ enum FullMode {
         return configDirectory.appendingPathComponent("config.json")
     }
 
+    /// ★ b101 Whether Full's config already holds an admin password (set by this app earlier, or changed in the browser).
+    static var configHasAdminPass: Bool {
+        guard let data = try? Data(contentsOf: configURL),
+              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return !((j["adminPass"] as? String) ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     /// ★ b101 Whether Full's config (the browser's) has a PIN — for the Bonjour TXT record only.
     static var configHasPin: Bool {
         guard let data = try? Data(contentsOf: configURL),
@@ -106,7 +113,8 @@ enum FullMode {
     /// ★ A radio already in the file keeps its settings when it is re-ticked; `enabled` is the only
     ///   field the GUI touches, which is exactly the TUI's split between "serve this" (enabled) and
     ///   "I have said what it should do" (configured).
-    static func writeConfig(radios: [Radio], adminPassword: String) throws {
+    /// - Parameter adminPassword: nil = LEAVE the config's password alone (b101: see Server.fullPwPending).
+    static func writeConfig(radios: [Radio], adminPassword: String?) throws {
         try FileManager.default.createDirectory(at: configDirectory,
                                                 withIntermediateDirectories: true)
         var root: [String: Any] = [:]
@@ -144,7 +152,9 @@ enum FullMode {
         root["radios"] = existingRadios
 
         // What the GUI owns. Everything else in this file belongs to the browser.
-        root["adminPass"] = adminPassword
+        // ★★★ b101 ONLY WHEN THE APP HAS A NEW ONE TO GIVE (first set, or changed in the window). Writing it on every
+        //     Start silently undid a password the owner had changed on the setup page — the browser owns it after that.
+        if let pw = adminPassword { root["adminPass"] = pw }
         // ★★ b101 NOT THE PIN ANY MORE. Full's window asks only for the radios and the admin password (typed twice), and
         //    the PIN is set on the setup page like everything else — so writing the app's PIN here on every Start would
         //    silently undo a PIN the owner changed in the browser. The app's PIN is VibeServer Simple's own now (as
@@ -164,6 +174,18 @@ enum FullMode {
         //     (vibeserver_config.cpp): temp file created owner-only, then renamed into place, which
         //     also tightens a config.json an earlier build left world-readable.
         try writePrivate(data, to: configURL)
+    }
+
+    /// ★★★ b101 WHAT START WRITES. The window's password goes into config.json only when it is NEW (`pending`: typed
+    ///     for the first time or changed in the window) or the config has none yet; otherwise the config's own — maybe
+    ///     changed on the setup page — is left exactly as it is. Returns whether the password was written.
+    ///  ★ Pure file logic, so scripts/test-mac-fullpw.sh can prove it without a radio or a window.
+    @discardableResult
+    static func writeForStart(radios: [Radio], appPassword: String, pending: Bool) throws -> Bool {
+        let has = !appPassword.trimmingCharacters(in: .whitespaces).isEmpty
+        let write = has && (pending || !configHasAdminPass)
+        try writeConfig(radios: radios, adminPassword: write ? appPassword : nil)
+        return write
     }
 
     /// Owner-only atomic write: O_CREAT|O_EXCL|O_NOFOLLOW at mode 0600 into a temp name beside the

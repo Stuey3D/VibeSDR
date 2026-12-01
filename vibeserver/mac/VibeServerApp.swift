@@ -395,6 +395,17 @@ final class Server: ObservableObject {
      *   clears the flag. Nothing sets it any more. */
     @AppStorage("dirListed")   var dirListed   = false
     var hasAdminPassword: Bool { !adminPassword.trimmingCharacters(in: .whitespaces).isEmpty }
+    /// ★★★ b101 FULL'S PASSWORD BELONGS TO config.json ONCE IT IS THERE. The window's copy is written into it only when
+    ///     it is NEW — typed for the first time, or changed in the window (`fullPwPending`) — never on every Start, which
+    ///     silently undid a password changed on the setup page. Cleared once written.
+    @AppStorage("fullPwPending") var fullPwPending = false
+    /// Full has a password: the config holds one, or the window has one waiting to be written.
+    var fullHasPassword: Bool { FullMode.configHasAdminPass || hasAdminPassword }
+    /// The owner typed (twice) and saved a password in Full's window.
+    func setFullPassword(_ pw: String) {
+        adminPassword = pw
+        fullPwPending = true
+    }
     // ── Link management ceilings ─────────────────────────────────────────────
     // What the OPERATOR is willing to spend on each listener. The server enforces these, and —
     // crucially — publishes them so an adaptive client can see the ceiling instead of reading it
@@ -781,7 +792,7 @@ final class Server: ObservableObject {
         //     switch on the bias-T or rewrite the calibration. Refused HERE rather than warned
         //     about, because a warning at this point is dismissed by exactly the person who most
         //     needs to read it.
-        guard !adminPassword.trimmingCharacters(in: .whitespaces).isEmpty else {
+        guard fullHasPassword else {
             lastError = "VibeServer Full needs an admin password — it is what stops a listener changing "
                       + "your radio's gain, bias-T or calibration. Type one (twice) in the VibeServer window, then Start."
             return
@@ -792,7 +803,10 @@ final class Server: ObservableObject {
             return
         }
         do {
-            try FullMode.writeConfig(radios: fullRadios, adminPassword: adminPassword)
+            // ★ b101 the window's password only if it is new, or the config has none yet (FullMode.writeForStart).
+            if try FullMode.writeForStart(radios: fullRadios, appPassword: adminPassword, pending: fullPwPending) {
+                fullPwPending = false
+            }
         } catch {
             lastError = "Could not save the settings: \(error.localizedDescription)"
             return
@@ -1500,7 +1514,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             //   plugged in": with everything un-ticked there is nothing to serve, and the Settings
             //   pane disables its button for exactly this reason. The menu must agree with it.
             start.isEnabled = server.modeChosen && (server.fullMode
-                ? server.fullRadios.contains { $0.serve } && server.hasAdminPassword
+                ? server.fullRadios.contains { $0.serve } && server.fullHasPassword
                 : server.deviceCount > 0)
             menu.addItem(start)
         }
@@ -1783,14 +1797,14 @@ struct SettingsView: View {
     @State private var pw2 = ""
     @State private var changingPw = false
     private var pwDraftOK: Bool { !pw1.trimmingCharacters(in: .whitespaces).isEmpty && pw1 == pw2 }
-    private var pwEditing: Bool { changingPw || !server.hasAdminPassword }
+    private var pwEditing: Bool { changingPw || !server.fullHasPassword }
     /// Full may start: a ticked radio and a password (stored, or both boxes agreeing — Start saves it).
     private var fullCanStart: Bool {
-        server.fullRadios.contains { $0.serve } && (pwEditing ? pwDraftOK : server.hasAdminPassword)
+        server.fullRadios.contains { $0.serve } && (pwEditing ? pwDraftOK : server.fullHasPassword)
     }
     private func savePasswordDraft() {
         guard pwDraftOK else { return }
-        server.adminPassword = pw1
+        server.setFullPassword(pw1)
         pw1 = ""; pw2 = ""; changingPw = false
     }
 
@@ -1858,7 +1872,7 @@ struct SettingsView: View {
                     Text("REQUIRED. Chosen and typed by you — nothing is made up for you. It opens the setup page and "
                        + "unlocks the radio's gain, bias-T and calibration from any browser. VibeServer Full will not "
                        + "start without one.")
-                        .font(.caption).foregroundStyle(server.hasAdminPassword ? Color.secondary : Color.orange)
+                        .font(.caption).foregroundStyle(server.fullHasPassword ? Color.secondary : Color.orange)
                 } else {
                     HStack {
                         LabeledContent("Admin password", value: "Set \u{2713}")
@@ -1866,9 +1880,9 @@ struct SettingsView: View {
                         Button("Change…") { changingPw = true }
                     }
                     Text(server.running
-                         ? "A change applies the next time you start the server."
-                         : "Start writes this password into the server's settings — if you change it on the setup "
-                           + "page, change it here too.")
+                         ? "A change here applies the next time you start the server. You can also change it on the "
+                           + "setup page."
+                         : "Change it here or on the setup page — either one is kept.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
