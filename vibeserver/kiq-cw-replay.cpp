@@ -35,14 +35,42 @@ static int perGroup(int bits) { switch (bits) { case 16: return 15; case 14: ret
 int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: kiq-cw-replay file.kiq [--lo Hz] [--hi Hz] [--scp file] [--secs N]\n"); return 2; }
     double lo = 14000000, hi = 14090000, maxSecs = 0, binHz = 0;
-    std::string scp;
+    std::string scp, dumpPath, cf32Path;
+    double cfRate = 0, cfStart = 0;
     for (int i = 2; i + 1 < argc; i += 2) {
         const std::string a = argv[i];
         if (a == "--lo") lo = std::atof(argv[i + 1]);
         else if (a == "--hi") hi = std::atof(argv[i + 1]);
         else if (a == "--scp") scp = argv[i + 1];
         else if (a == "--secs") maxSecs = std::atof(argv[i + 1]);
-        else if (a == "--binhz") binHz = std::atof(argv[i + 1]);   // ★ the skimmer's bin width (its window = 1 / binHz) — for the A/B
+        else if (a == "--binhz") binHz = std::atof(argv[i + 1]);
+        // ★ 12-01 the Pi 2 benchmark (Stuart): --dump writes the decimated CW segment (cf32, the skimmer's own input) so a small
+        //   box replays ONLY the skimmer; --cf32 <file> --rate <S/s> --start <unix s> reads it back instead of a KIQ
+        else if (a == "--dump") dumpPath = argv[i + 1];
+        else if (a == "--cf32") cf32Path = argv[i + 1];
+        else if (a == "--rate") cfRate = std::atof(argv[i + 1]);
+        else if (a == "--start") cfStart = std::atof(argv[i + 1]);   // ★ the skimmer's bin width (its window = 1 / binHz) — for the A/B
+    }
+    if (!cf32Path.empty()) {
+        FILE* g = std::fopen(cf32Path.c_str(), "rb");
+        if (!g || !(cfRate > 0) || !(cfStart > 0)) { std::fprintf(stderr, "--cf32 needs a file, --rate and --start\n"); return 1; }
+        if (!scp.empty()) std::fprintf(stderr, "MASTER.SCP: %zu calls\n", vibe::cw::CallBook::shared().loadScp(scp));
+        const double mid = (lo + hi) / 2, half = (hi - lo) / 2;
+        vibe::cw::Skimmer::Config c; c.rate = cfRate; c.complexIn = true; c.loHz = -half; c.hiHz = half;
+        if (binHz > 0) c.binHz = binHz;
+        c.maxSignals = std::max(32, std::min(240, (int)((hi - lo) / 300.0)));
+        vibe::cw::Skimmer sk(c);
+        sk.rfOf = [mid](int, double off) { return mid + off; };
+        sk.setStartUtcMs((int64_t)std::llround(cfStart * 1000.0));
+        std::printf("utc,call,khz,snr,how,wpm\n");
+        sk.onSpot = [mid](const vibe::cw::Spot& p) {
+            char t[32]; const time_t s2 = (time_t)(p.utcMs / 1000); struct tm gm; gmtime_r(&s2, &gm); std::strftime(t, sizeof t, "%Y-%m-%dT%H:%M:%SZ", &gm);
+            std::printf("%s,%s,%.1f,%.0f,%s,%.0f\n", t, p.call.c_str(), (mid + p.offsetHz) / 1e3, p.snrDb, p.how.c_str(), p.wpm); std::fflush(stdout);
+        };
+        std::vector<cf> buf(8192); size_t got, total = 0;
+        while ((got = std::fread(buf.data(), sizeof(cf), buf.size(), g)) > 0) { sk.feedIq(buf.data(), (int)got); total += got; }
+        std::fprintf(stderr, "done: %.1f s of segment at %.1f S/s\n", total / cfRate, cfRate);
+        return 0;
     }
     FILE* f = std::fopen(argv[1], "rb");
     if (!f) { std::perror("open"); return 1; }
@@ -87,6 +115,7 @@ int main(int argc, char** argv) {
 
     std::fprintf(stderr, "KIQ: %.1f S/s at %.3f MHz, %d-bit, %d a group; window %.3f–%.3f MHz → %.1f S/s (÷%d); rules %s\n",
                  rate, centre / 1e6, bits, S, lo / 1e6, hi / 1e6, outRate, D, vibe::cw::CallBookRules::name());
+    FILE* dump = dumpPath.empty() ? nullptr : std::fopen(dumpPath.c_str(), "wb");
     std::vector<cf> hist(taps, cf(0, 0)); int hp = 0, dec = 0;
     std::vector<cf> out; out.reserve(1 << 15);
     uint32_t g[16]; unsigned char raw[64];
@@ -111,12 +140,13 @@ int main(int argc, char** argv) {
                 dec = 0; cf acc(0, 0); int idx = hp;
                 for (int t = 0; t < taps; ++t) { acc += hist[idx] * h[taps - 1 - t]; idx = (idx + 1) % taps; }
                 out.push_back(acc * (1.0f / 32768.0f));
-                if (out.size() >= 8192) { sk.feedIq(out.data(), (int)out.size()); out.clear(); }
+                if (out.size() >= 8192) { if (dump) std::fwrite(out.data(), sizeof(cf), out.size(), dump); else sk.feedIq(out.data(), (int)out.size()); out.clear(); }
             }
             ++n;
         }
     }
-    if (!out.empty()) sk.feedIq(out.data(), (int)out.size());
+    if (!out.empty()) { if (dump) std::fwrite(out.data(), sizeof(cf), out.size(), dump); else sk.feedIq(out.data(), (int)out.size()); }
+    if (dump) { std::fclose(dump); std::fprintf(stderr, "dumped the segment: %.1f S/s, start %.3f\n", outRate, start); }
     std::fprintf(stderr, "done: %.1f s of recording\n", n / rate);
     return 0;
 }

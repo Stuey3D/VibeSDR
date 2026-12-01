@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""train.py — ★★ V12 2026-12-01 train the CW neural decoder (memory: cw_neural_decoder_plan) on cwgen.py's data.
+
+The model is built for ARM first (Stuart: "most of our user base is on arm SBC's or android phones"): STREAMING and CAUSAL —
+each new 5.33 ms spectrum step only moves the state forward (left-padded convolutions, a one-way GRU), so the cost per signal
+is flat and nothing waits for the future. ~90 k parameters; ≈ 7–8 M multiply-adds per signal per second.
+
+  input  [batch, time, 17]   log power over the noise, 17 bins of 46.875 Hz around the signal (the skimmer's own spectrum)
+  conv   17→48  k5           causal
+  conv   48→64  k5 stride 2  causal — 10.7 ms steps from here
+  conv   64→64  k5 dil 2     causal
+  GRU    64→96               one way
+  linear 96→43               CTC: blank + space + 41 characters
+
+  python3 train.py --train train.npz --val val.npz --out cwnn.pt [--epochs 30]
+"""
+import argparse, time, numpy as np, torch, torch.nn as nn, torch.nn.functional as Fn
+
+
+class CausalConv(nn.Module):
+    def __init__(self, cin, cout, k, stride=1, dil=1):
+        super().__init__()
+        self.pad = (k - 1) * dil
+        self.c = nn.Conv1d(cin, cout, k, stride=stride, dilation=dil)
+    def forward(self, x):                       # x [B, C, T]
+        return self.c(Fn.pad(x, (self.pad, 0)))
+
+
+class CwNet(nn.Module):
+    def __init__(self, bins=17, classes=43):
+        super().__init__()
+        self.c1 = CausalConv(bins, 48, 5)
+        self.c2 = CausalConv(48, 64, 5, stride=2)
+        self.c3 = CausalConv(64, 64, 5, dil=2)
+        self.gru = nn.GRU(64, 96, batch_first=True)
+        self.out = nn.Linear(96, classes)
+    def forward(self, x):                       # x [B, T, bins]
+        h = x.transpose(1, 2)
+        h = Fn.relu(self.c1(h)); h = Fn.relu(self.c2(h)); h = Fn.relu(self.c3(h))
+        h, _ = self.gru(h.transpose(1, 2))
+        return Fn.log_softmax(self.out(h), dim=-1)  # [B, T', classes]
+
+
+def greedy(lp, alphabet):
+    """CTC greedy decode of one sequence's log-probs [T, C] → text."""
+    best = lp.argmax(-1).tolist(); out = []; prev = 0
+    for b in best:
+        if b != prev and b != 0: out.append(alphabet[b - 1])
+        prev = b
+    return ''.join(out).strip()
+
+
+def cer(a, b):
+    import difflib
+    return 1 - difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--train', required=True); ap.add_argument('--val', required=True); ap.add_argument('--out', required=True)
+    ap.add_argument('--epochs', type=int, default=30); ap.add_argument('--batch', type=int, default=64); ap.add_argument('--lr', type=float, default=2e-3)
+    o = ap.parse_args()
+    from cwgen import ALPHABET
+    dev = 'mps' if torch.backends.mps.is_available() else 'cpu'
+    tr = np.load(o.train); va = np.load(o.val)
+    Xtr = torch.tensor(tr['feat'].astype(np.float32)); Ltr = torch.tensor(tr['label'].astype(np.int64)); Ntr = torch.tensor(tr['label_len'].astype(np.int64))
+    Xva = torch.tensor(va['feat'].astype(np.float32)); vtext = list(va['text'])
+    net = CwNet(bins=Xtr.shape[2], classes=len(ALPHABET) + 1).to(dev)
+    print(f"params {sum(p.numel() for p in net.parameters()):,} on {dev}; train {len(Xtr)}, val {len(Xva)}", flush=True)
+    opt = torch.optim.AdamW(net.parameters(), lr=o.lr, weight_decay=1e-4)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=o.lr, total_steps=o.epochs * ((len(Xtr) + o.batch - 1) // o.batch))
+    ctc = nn.CTCLoss(blank=0, zero_infinity=True)
+    best = 9.0
+    for ep in range(o.epochs):
+        net.train(); perm = torch.randperm(len(Xtr)); tl = 0; t0 = time.time()
+        for i in range(0, len(Xtr), o.batch):
+            idx = perm[i:i + o.batch]
+            x = Xtr[idx].to(dev); lp = net(x)                                   # [B, T', C]
+            T = lp.shape[1]
+            loss = ctc(lp.transpose(0, 1).cpu(), Ltr[idx], torch.full((len(idx),), T, dtype=torch.long), Ntr[idx])
+            opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 1.0); opt.step(); sched.step()
+            tl += loss.item() * len(idx)
+        net.eval(); errs = []
+        with torch.no_grad():
+            for i in range(0, len(Xva), 256):
+                lp = net(Xva[i:i + 256].to(dev)).cpu()
+                for j in range(lp.shape[0]): errs.append(cer(greedy(lp[j], ALPHABET), vtext[i + j]))
+        c = float(np.mean(errs))
+        print(f"epoch {ep + 1:2d}  loss {tl / len(Xtr):.3f}  val CER {100 * c:5.1f} %  ({time.time() - t0:.0f} s)", flush=True)
+        if c < best: best = c; torch.save(net.state_dict(), o.out)
+    print(f"best val CER {100 * best:.1f} % → {o.out}")
+
+
+if __name__ == '__main__':
+    main()
