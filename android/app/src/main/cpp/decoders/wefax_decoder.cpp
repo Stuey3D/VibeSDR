@@ -1,6 +1,7 @@
 // VibeSDR V4 — WEFAX decoder (C++ port of ka9q audio_extensions/wefax/decoder.go).
 #include "wefax_decoder.h"
 #include "auto_level.h"
+#include "../vibedsp/simd_internal.h"   // dotReal — the project's one NEON / SSE2 / scalar switch
 #include <cstdio>
 #include <algorithm>
 #include <cmath>
@@ -8,7 +9,7 @@
 
 namespace vibe {
 
-// ── 17-tap FIR (ACfax low-pass coefficients) ────────────────────────────────
+// ── The detectors' 17-tap FIR (ACfax low-pass coefficients) — see WefaxFIR in wefax_decoder.h ──
 double WefaxFIR::apply(double sample) {
     static const double lpf[3][17] = {
         {-7, -18, -15, 11, 56, 116, 177, 223, 240, 223, 177, 116, 56, 11, -15, -18, -7},  // narrow
@@ -25,6 +26,42 @@ double WefaxFIR::apply(double sample) {
     }
     if (--current < 0) current = 16;
     return sum;
+}
+
+// ── The channel filter (see wefax_decoder.h) ────────────────────────────────
+/* A low-pass by the book: the ideal response sin(2π fc t)/(π t), cut to `n` taps by a Blackman window (sidelobes −74 dB —
+ *  the mixer image comes out below the 8-bit picture's own floor), scaled to unity gain at DC. Its transition is ~5.5 fs/n
+ *  wide, centred on fc: 192 taps at 48 kHz = ±690 Hz. Our own design from the standard formulas, no borrowed table. */
+void WefaxChannelFilter::design(double fs, double cutoffHz, int taps, int decimBy) {
+    n = std::max(4, (taps + 3) / 4 * 4);
+    decim = std::max(1, decimBy);
+    fc = cutoffHz;
+    h.assign((size_t)n, 0.f);
+    const double m = (n - 1) / 2.0, w0 = 2.0 * M_PI * cutoffHz / fs;
+    double sum = 0;
+    std::vector<double> t((size_t)n);
+    for (int i = 0; i < n; i++) {
+        const double x = i - m;
+        const double sinc = std::fabs(x) < 1e-12 ? w0 / M_PI : std::sin(w0 * x) / (M_PI * x);
+        const double win = 0.42 - 0.5 * std::cos(2.0 * M_PI * i / (n - 1)) + 0.08 * std::cos(4.0 * M_PI * i / (n - 1));
+        t[(size_t)i] = sinc * win; sum += t[(size_t)i];
+    }
+    for (int i = 0; i < n; i++) h[(size_t)i] = (float)(t[(size_t)i] / sum);
+    ringRe.assign((size_t)n * 2, 0.f); ringIm.assign((size_t)n * 2, 0.f);
+    pos = 0; phase = 0;
+}
+
+void WefaxChannelFilter::output(float& outRe, float& outIm) const {
+    // ★ the hot loop: two dot products of n taps, every decim-th sample — dotReal is the project's NEON / SSE2 / scalar kernel
+    outRe = vibedsp::dotReal(h.data(), ringRe.data() + pos, n);
+    outIm = vibedsp::dotReal(h.data(), ringIm.data() + pos, n);
+}
+
+double WefaxDecoder::channelCutoffHz(int lpm, int imageWidth, double deviation, int bandwidth) {
+    static const double share[3] = { 0.35, 0.5, 0.75 };
+    const double video = (double)lpm / 60.0 * (double)imageWidth / 2.0;   // the finest detail: one black + one white pixel
+    const double fc = deviation + share[bandwidth < 0 ? 0 : (bandwidth > 2 ? 2 : bandwidth)] * video;
+    return std::max(deviation + 150.0, std::min(2600.0, fc));
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -55,12 +92,29 @@ WefaxDecoder::WefaxDecoder(int sampleRate, const Config& cfg)
     skipHeaderDetection = !usePhasing && !autoStop && !autoStart;
     samplesPerLine = (int)(samplesPerSec * 60.0 / (double)lpm);
 
+    {   // ★ the channel filter (demodulatePicture): run at ~12 kHz out (48 kHz in → every 4th sample), on a whole line's count
+        int d = std::max(1, (int)(samplesPerSec / 12000.0));
+        while (d > 1 && samplesPerLine % d != 0) d--;
+        const double fc = (std::isfinite(cfg.cutoffHz) && cfg.cutoffHz >= 100.0 && cfg.cutoffHz <= 0.4 * samplesPerSec)
+            ? cfg.cutoffHz : channelCutoffHz(lpm, imageWidth, deviation, bandwidth);
+        chan.design(samplesPerSec, fc, (int)std::lround(samplesPerSec * 0.004), d);   // 4 ms: 192 taps at 48 kHz
+        stepRe = std::cos(2.0 * M_PI * carrier / samplesPerSec);
+        stepIm = std::sin(2.0 * M_PI * carrier / samplesPerSec);
+        /* ★ the two demodulators' delays, so the detectors' phasing position lands on the picture's pixels: the channel
+         *  filter's (n−1)/2 plus half an output step for its discriminator; the 17-tap FIR's 8 plus half a sample */
+        const double picDelay = (chan.length() - 1) / 2.0 + d / 2.0, detDelayS = 8.0 + 0.5;
+        detDelay = std::max(0, std::min(samplesPerLine, (int)std::lround(picDelay - detDelayS)));
+        detTail.assign((size_t)detDelay, 0);
+    }
+
     samples.assign(samplesPerLine, 0);
     demodData.assign(samplesPerLine, 0);
+    picData.assign(samplesPerLine, 0);
     phasingPos.assign(phasingLines, 0);
     std::fill(lookRing, lookRing + LOOK_WINDOW, -1);
 
     imgData.assign((size_t)imageWidth * 2, 0);   // ★ two lines, not the image — see decodeFaxLine
+    corrData.assign((size_t)imageWidth * 2, 0);
     outImage.assign(imageWidth, 0);
     lineIncrFrac = (double)imageWidth / (M_PI * 576.0);
 }
@@ -88,29 +142,83 @@ void WefaxDecoder::process(const int16_t* samps, int count) {
     }
 }
 
+/* ★★★ THE FM DEMODULATOR (rebuilt b101, 2026-12-01 — Stuart: "do the wefax decoder changes").
+ *  Mix the fax subcarrier (1900 Hz) to zero, low-pass the I/Q (the channel filter), and read the frequency from the phase
+ *  step between filtered samples. Before: 17 taps designed for 8 kHz ran at 48 kHz, cutting off at 3.5–7.4 kHz, so the
+ *  mixer's 2f image (the sum frequency, 3.4–4.2 kHz away) went through unfiltered. The image beat the wanted signal and
+ *  the discriminator swung rail to rail every few samples — "a black or white run demodulates as a ripple that saturates
+ *  sample by sample" (binLine's note) — so black and white averaged only ~10 and ~45 of 255, the ripple drew a diagonal
+ *  moiré over every noisy area, and receiver noise came through the ripple's clipping as speckle.
+ *  Now: a channel filter cut for the CHART (channelCutoffHz — the deviation plus a share of the video bandwidth from lpm
+ *  and width), at the rate we actually run, computed every 4th sample (12 kHz out). The discriminator runs on those, and
+ *  the 48 kHz line the pixels are averaged from (resampleLine) is filled by straight lines between them — the picture's
+ *  finest detail (1809 Hz at 120 lpm) is well inside the 6 kHz they carry. ★ The tone, phasing and chart-or-noise readers
+ *  stay on the original demodulator (demodulateData — see WefaxFIR in wefax_decoder.h for why).
+ *  ★ Cost at 48 kHz: one complex multiply a sample for the mixer (no sin/cos) and 2 × 192 multiply-adds every 4th sample —
+ *  ~4.6 M multiply-adds a second, vectorised (dotReal); on top of the detectors' demodulator, which is what the decoder
+ *  cost before. */
+void WefaxDecoder::demodulatePicture() {
+    const int D = chan.decimation();
+    const double scale = -1.3 * ((samplesPerSec / D) / deviation / 8.0);
+    int filled = 0;   // picData[0..filled) written for this line
+    for (int i = 0; i < samplesPerLine; i++) {
+        const double samp = (double)samples[i] / 32768.0;
+        const bool due = chan.push((float)(samp * mixRe), (float)(samp * mixIm));
+        const double r = mixRe * stepRe - mixIm * stepIm;
+        mixIm = mixRe * stepIm + mixIm * stepRe; mixRe = r;
+        if (!due) continue;
+        float fi, fq;
+        chan.output(fi, fq);
+        double iCur = fi, qCur = fq;
+        const double mag = std::sqrt(qCur * qCur + iCur * iCur);
+        if (mag > 0) { iCur /= mag; qCur /= mag; }
+        double y = (iCur * (qCur - qPrev) - qCur * (iCur - iPrev)) * scale;
+        y = y / 2.0 + 0.5;
+        y = y < 0 ? 0 : (y > 1 ? 1 : y);
+        iPrev = iCur; qPrev = qCur;
+        // the in-between 48 kHz samples: a straight line from the last output to this one
+        const int span = i + 1 - filled;
+        for (int k = 1; k <= span; k++) {
+            const double v = yPrev + (y - yPrev) * (double)k / (double)span;
+            picData[filled + k - 1] = (uint8_t)(int)(v * 255.0);
+        }
+        filled = i + 1;
+        yPrev = y;
+    }
+    for (int i = filled; i < samplesPerLine; i++) picData[i] = (uint8_t)(int)(yPrev * 255.0);   // a rate that does not divide the line
+    {   // keep the carrier phasor on the unit circle (rounding drifts it by ~1e-16 a sample)
+        const double g = 1.0 / std::sqrt(mixRe * mixRe + mixIm * mixIm);
+        mixRe *= g; mixIm *= g;
+    }
+}
+
+/* The DETECTORS' demodulator (WefaxFIR in wefax_decoder.h): the decoder's original FM demodulator, unchanged but for one
+ *  thing — it reads the input detDelay samples late, the picture demodulator's extra delay, so a phasing pulse it finds sits
+ *  on the same sample of the line as the picture's. */
 void WefaxDecoder::demodulateData() {
     double phaseInc = carrier / samplesPerSec;
-    double phase = 0.0;
     double scale = -1.3 * (samplesPerSec / deviation / 8.0);
-
+    const int G = detDelay;
     for (int i = 0; i < samplesPerLine; i++) {
-        double samp = (double)samples[i] / 32768.0;
-        double iCur = firI.apply(samp * std::cos(2 * M_PI * phase));
-        double qCur = firQ.apply(samp * std::sin(2 * M_PI * phase));
-        phase += phaseInc;
-        if (phase > 1.0) phase -= 1.0;
+        const int16_t in = i < G ? detTail[(size_t)i] : samples[(size_t)(i - G)];
+        double samp = (double)in / 32768.0;
+        double iCur = firI.apply(samp * std::cos(2 * M_PI * dPhase));
+        double qCur = firQ.apply(samp * std::sin(2 * M_PI * dPhase));
+        dPhase += phaseInc;
+        if (dPhase > 1.0) dPhase -= 1.0;
 
         double mag = std::sqrt(qCur * qCur + iCur * iCur);
         if (mag > 0) { iCur /= mag; qCur /= mag; }
 
-        double x = (iCur * (qCur - qPrev) - qCur * (iCur - iPrev)) * scale;
+        double x = (iCur * (qCur - dQPrev) - qCur * (iCur - dIPrev)) * scale;
         x = x / 2.0 + 0.5;
         int pixel = (int)(x * 255.0);
         pixel = pixel < 0 ? 0 : (pixel > 255 ? 255 : pixel);
         demodData[i] = (uint8_t)pixel;
 
-        iPrev = iCur; qPrev = qCur;
+        dIPrev = iCur; dQPrev = qCur;
     }
+    if (G > 0) std::memcpy(detTail.data(), samples.data() + (samplesPerLine - G), (size_t)G * sizeof(int16_t));
 }
 
 double WefaxDecoder::fourierTransformSub(const uint8_t* buf, int len, int freq) {
@@ -238,7 +346,8 @@ int WefaxDecoder::phasingLook() {
 
 void WefaxDecoder::decodeFaxLine() {
     const int phasingSkipLines = 2;
-    demodulateData();
+    demodulateData();      // the detectors' line
+    demodulatePicture();   // the picture's line
 
     HeaderType lineType;
     if (skipHeaderDetection) {
@@ -532,16 +641,21 @@ void WefaxDecoder::decodeImageLine() {
     emitLine();
 }
 
-void WefaxDecoder::resampleLine() {
-    // Resample one demod line to imageWidth pixels.
+void WefaxDecoder::resampleInto(const uint8_t* src, uint8_t* dst) {
+    // Resample one demod line to imageWidth pixels (each pixel the mean of its samples).
     for (int i = 0; i < imageWidth; i++) {
         int firstSample = samplesPerLine * i / imageWidth;
         int lastSample  = samplesPerLine * (i + 1) / imageWidth - 1;
         int pixel = 0, n = 0;
-        for (int s = firstSample; s <= lastSample; s++) { pixel += demodData[s]; n++; }
+        for (int s = firstSample; s <= lastSample; s++) { pixel += src[s]; n++; }
         if (n > 0) pixel /= n;
-        imgData[imgPos + i] = (uint8_t)pixel;
+        dst[i] = (uint8_t)pixel;
     }
+}
+
+void WefaxDecoder::resampleLine() {
+    resampleInto(picData.data(), imgData.data() + imgPos);      // the picture
+    resampleInto(demodData.data(), corrData.data() + imgPos);   // the chart-or-noise verdict reads the detectors' demod
 }
 
 void WefaxDecoder::updateCorr() {
@@ -558,7 +672,7 @@ void WefaxDecoder::updateCorr() {
         double sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
         for (int j = 0; j < blocks; j++) {
             double a = 0, b = 0;
-            for (int k = 0; k < K; k++) { a += imgData[imgPos + j * K + k]; b += imgData[other + j * K + k]; }
+            for (int k = 0; k < K; k++) { a += corrData[imgPos + j * K + k]; b += corrData[other + j * K + k]; }
             sa += a; sb += b; saa += a * a; sbb += b * b; sab += a * b;
         }
         const double n = blocks;

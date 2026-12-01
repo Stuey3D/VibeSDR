@@ -13,7 +13,17 @@
 
 namespace vibe {
 
-// 17-tap low-pass FIR (ACfax coefficients), narrow/middle/wide.
+/** ★★★ THE FM DEMODULATOR'S CHANNEL FILTER, DESIGNED FOR THE RATE IT RUNS AT (b101, 2026-12-01). A complex low-pass on the
+ *  mixed-down I/Q, a Blackman-windowed sinc (the textbook design, our own), computed only at every `decim`-th sample
+ *  (polyphase decimation: 48 kHz in, 12 kHz out — a quarter of the multiplies). Replaces 17 taps whose coefficients were
+ *  designed for 8 kHz: at the 48 kHz the decoder runs at, their cut-off sat at 3.5 / 5.2 / 7.4 kHz, so the mixer's 2f
+ *  image (3.4–4.2 kHz away) went straight through. See wefax_decoder.cpp demodulateData. */
+/** ★★ THE DETECTORS' OWN DEMODULATOR — the 17-tap ACfax low-pass the decoder has always had, kept for the start / stop tone,
+ *  phasing and chart-or-noise readings ONLY (b101, 2026-12-01). Every threshold those readers use (TONE_LEVEL, LOOK_CONTRAST,
+ *  the flat-line variance, CORR_ON/OFF) was measured off air on THIS demodulator's levels (~10 black … ~45 white, its mixer
+ *  image clipping), and the clean channel filter reads 5–7× those levels with a different noise floor: re-tuned, it could not
+ *  hold the old balance between a satellite picture's cloud (must not read as phasing) and phasing at 0 dB SNR (must). So the
+ *  picture comes from the new demodulator and the detectors keep reading exactly what they were tuned on. */
 class WefaxFIR {
 public:
     explicit WefaxFIR(int bandwidth) : bw(bandwidth) {}
@@ -22,6 +32,28 @@ private:
     int bw;
     double buffer[17] = {0};
     int current = 0;
+};
+
+class WefaxChannelFilter {
+public:
+    /** taps: the filter's length at the INPUT rate (rounded up to a multiple of 4); cutoffHz: its −6 dB point. */
+    void design(double fs, double cutoffHz, int taps, int decim);
+    /** One input sample (already mixed to baseband). True when an output is due — then outRe / outIm hold it. */
+    inline bool push(float re, float im) {
+        ringRe[pos] = ringRe[pos + n] = re; ringIm[pos] = ringIm[pos + n] = im;
+        if (++pos == n) pos = 0;
+        if (++phase < decim) return false;
+        phase = 0;
+        return true;
+    }
+    void output(float& outRe, float& outIm) const;
+    int decimation() const { return decim; }
+    int length() const { return n; }
+    double cutoff() const { return fc; }
+private:
+    std::vector<float> h, ringRe, ringIm;   // the ring holds each sample twice, so the window is always contiguous
+    int n = 0, pos = 0, decim = 1, phase = 0;
+    double fc = 0;
 };
 
 class WefaxDecoder {
@@ -33,7 +65,8 @@ public:
         int    imageWidth    = 1809;
         double carrier       = 1900.0;
         double deviation     = 400.0;
-        int    bandwidth     = 1;     // 0=narrow 1=middle 2=wide
+        int    bandwidth     = 1;     // 0=narrow 1=middle 2=wide — the channel filter, from the chart's own pixel rate (channelCutoffHz)
+        double cutoffHz      = 0;     // ★ a bench's override of the channel filter's cut-off; 0 (every real client) = from the chart
         bool   usePhasing    = true;
         bool   autoStop      = true;
         bool   autoStart     = true;
@@ -44,6 +77,10 @@ public:
     void process(const int16_t* samples, int count);
 
     int width() const { return imageWidth; }
+    /** ★ The channel filter's cut-off for a chart: the deviation plus a share of the chart's video bandwidth (half its pixel
+     *  rate, lpm/60 × width / 2 — 1809 Hz at 120 lpm IOC 576). Shares 0.35 / 0.5 / 0.75 for narrow / middle / wide. */
+    static double channelCutoffHz(int lpm, int imageWidth, double deviation, int bandwidth);
+    double cutoffHz() const { return chan.cutoff(); }
 
     /** ★★ WHAT THE DECODER HEARD, for the background WEFAX VFO's HOURLY LOG LINE (2026-11-22: 8 h on Stuart's Pi 500 with
      *  not one `wefax:` line, and no way to tell "no signal" from "missed the start"). Counted on the decode thread as it
@@ -81,7 +118,8 @@ public:
 
 private:
     void decodeFaxLine();
-    void demodulateData();
+    void demodulateData();      // the detectors' demodulator → demodData
+    void demodulatePicture();   // the picture's demodulator → picData
     double fourierTransformSub(const uint8_t* buf, int len, int freq);
     HeaderType detectLineType(const uint8_t* buf, int len);
     int faxPhasingLinePosition(const uint8_t* img);
@@ -90,7 +128,8 @@ private:
     int phasingLook();
     void beginChart(const std::string& why, bool openPhasing, int curPos);
     void decodeImageLine();
-    void resampleLine();   // this demod line → imgData (slot imageLine & 1)
+    void resampleLine();   // this line → imgData (picture) and corrData (detectors), slot imageLine & 1
+    void resampleInto(const uint8_t* src, uint8_t* dst);
     void updateCorr();     // the chart/noise verdict (corrAvg) from it and the line before
     void emitLine();       // blend, auto-level, onLine
 
@@ -102,9 +141,16 @@ private:
     double samplesPerSec;
     int    samplesPerLine;
 
-    // Demod state
-    WefaxFIR firI, firQ;
+    // Demod state — the PICTURE's demodulator (demodulatePicture → picData)
+    WefaxChannelFilter chan;
+    double mixRe = 1, mixIm = 0, stepRe = 1, stepIm = 0;   // the carrier, as a rotating phasor (no sin/cos a sample)
     double iPrev = 0, qPrev = 0;
+    double yPrev = 0.5;                                     // the last demodulated value (0 black … 1 white), for the in-between samples
+    // …and the DETECTORS' demodulator (demodulateData → demodData), on the input delayed by detDelay samples so both line up
+    WefaxFIR firI, firQ;
+    double dPhase = 0.0, dIPrev = 0, dQPrev = 0;
+    int detDelay = 0;
+    std::vector<int16_t> detTail;                           // the last detDelay input samples of the previous line
 
     // Live auto-level (contrast normalisation). The raw FM-demod comes out dark/low-contrast at the
     // 48 kHz feed rate, so — like the completed-image post-process, but LIVE and server-side so every
@@ -119,11 +165,13 @@ private:
     // Sample buffering
     std::vector<int16_t> samples;
     int sampIdx = 0;
-    std::vector<uint8_t> demodData;
+    std::vector<uint8_t> demodData;   // the detectors' demod (tones, phasing, chart-or-noise)
+    std::vector<uint8_t> picData;     // the picture's demod
     int skip = 0;
 
     // Image state
     std::vector<uint8_t> imgData;     // rolling decoded lines
+    std::vector<uint8_t> corrData;    // …the same two lines from the detectors' demod, for the chart-or-noise verdict (updateCorr)
     std::vector<uint8_t> outImage;    // one blended output line
     int imageLine = 0, imgHeight = 256, imgPos = 0;
     double lineIncrFrac = 0, lineIncrAcc = 0, lineBlend = 0;
