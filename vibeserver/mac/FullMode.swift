@@ -32,11 +32,19 @@ enum FullMode {
     /// ★ NOT /etc. The Linux default path needs root and does not exist on a Mac; the core already
     ///   honours VIBESERVER_CONFIG, so the app points it at the standard per-user location instead
     ///   of the core growing a second notion of where its config lives.
+    /// ★ b101 VIBESERVER_CONFIG in the app's own environment wins too — the variable the core already reads — so a test
+    ///   copy of the app can be pointed at a scratch config and never touch the owner's real one. Unset on every install.
     static var configDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        if let p = ProcessInfo.processInfo.environment["VIBESERVER_CONFIG"], !p.isEmpty {
+            return URL(fileURLWithPath: p).deletingLastPathComponent()
+        }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("VibeServer", isDirectory: true)
     }
-    static var configURL: URL { configDirectory.appendingPathComponent("config.json") }
+    static var configURL: URL {
+        if let p = ProcessInfo.processInfo.environment["VIBESERVER_CONFIG"], !p.isEmpty { return URL(fileURLWithPath: p) }
+        return configDirectory.appendingPathComponent("config.json")
+    }
 
     /// ★ b101 Whether Full's config (the browser's) has a PIN — for the Bonjour TXT record only.
     static var configHasPin: Bool {
@@ -204,7 +212,9 @@ enum FullMode {
 //   trusts the app's designated requirement, so a Developer-ID update reads it silently; an AD-HOC
 //   local build (`codesign --sign -`) has a new identity every build and macOS will ask once.
 enum SecretStore {
-    private static let service = "com.stuey3d.vibeserver"
+    /// ★ The app's own bundle id — "com.stuey3d.vibeserver" on every release, so nothing moves. A test copy built with
+    ///   another id (b101) then has its own items and can never read or overwrite the owner's password and PIN.
+    private static let service = Bundle.main.bundleIdentifier ?? "com.stuey3d.vibeserver"
 
     private static func baseQuery(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,

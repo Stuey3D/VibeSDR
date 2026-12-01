@@ -1360,6 +1360,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         render()
     }
 
+    /// ★ b101 Opening VibeServer again (Finder, Spotlight, the Dock) while it is already running shows its window — the
+    ///   one place the mode is chosen and Start lives. A menu-bar app that answered a second open with nothing at all
+    ///   reads as one that did not launch.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        openSettings()
+        return false
+    }
+
     // ★ The server's radios go first (they are the driver's clients), then the driver.
     func applicationWillTerminate(_ note: Notification) { server.stop(); RspDriver.shared.stop() }
 
@@ -1582,7 +1590,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // them. Pinning a sensible height shorter than the smallest screen lets the Form's own
             // scrolling engage, and .resizable lets a user who wants to see more just drag it open.
             w.styleMask = [.titled, .closable, .resizable]
-            w.setContentSize(NSSize(width: 420, height: 620))
+            // ★ b101 as tall as the screen allows, up to 860 — Simple's whole first screen (Start to the waterfall rate)
+            //   then fits without scrolling on a laptop; a small screen still gets a window that fits it.
+            let room = (NSScreen.main?.visibleFrame.height ?? 700) - 60
+            w.setContentSize(NSSize(width: 440, height: max(360, min(860, room))))
             w.contentMinSize = NSSize(width: 380, height: 360)
             w.isReleasedWhenClosed = false
             settingsWindow = w
