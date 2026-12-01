@@ -4677,6 +4677,9 @@ const BLOCKABLE = [
  *  works on several bands is listed once per band (DSC – HF in VLF–HF, DSC – VHF in VHF — MODE_SPLITS). */
 const MODE_GROUPS = [
   { id: "basic", label: "Basic",      what: "the demodulators" },
+  /* ★★★ b101 (Stuart 12-01) the amateur digital modes, usable on any amateur band — out of VLF–HF. FreeDV (HF / VHF amateur
+   *  digital voice) and M17 (2 m / 70 cm amateur digital voice) are here too. */
+  { id: "amateur", label: "Amateur digital", what: "any amateur band \u2014 HF, 2 m, 70 cm and satellites" },
   { id: "hf",    label: "VLF\u2013HF", what: "below 30 MHz" },
   { id: "vhf",   label: "VHF",        what: "30\u2013300 MHz" },
   { id: "uhf",   label: "UHF",        what: "300 MHz and up" },
@@ -4686,8 +4689,8 @@ const MODE_GROUPS = [
  *  inside WFM). Its options, the digital-spots modes and the moved controls follow their parent. */
 const MODE_GROUP_OF = {
   wfm: "basic", nfm: "basic", am: "basic", usb: "basic", sam: "basic", sau: "basic", sal: "basic", ecssu: "basic", ecssl: "basic", amst: "basic", lsb: "basic", cwu: "basic", cwl: "basic",
-  drm: "hf", freedv: "hf", rtty: "hf", navtex: "hf", wefax: "hf", sstv: "hf", ft8: "hf", time: "hf", varatag: "hf", spots: "hf", cw: "hf", psk: "hf", "dsc-hf": "hf", sitora: "hf", "selcal-hf": "hf", "aprs-hf": "hf", hfdl: "hf", mfsk: "hf", hell: "hf", ndb: "hf", jtty: "hf", ncdxf: "hf", ale: "hf",
-  rds: "vhf", m17: "vhf", dvsig: "vhf", dab: "vhf", same: "vhf", "dsc-vhf": "vhf", tones: "vhf", vor: "vhf", vormap: "vhf", ais: "vhf", "aprs-vhf": "vhf", "selcal-vhf": "vhf", avdata: "vhf",
+  drm: "hf", freedv: "amateur", rtty: "amateur", navtex: "hf", wefax: "hf", sstv: "amateur", ft8: "amateur", time: "hf", varatag: "hf", spots: "amateur", cw: "amateur", psk: "amateur", "dsc-hf": "hf", sitora: "hf", "selcal-hf": "hf", "aprs-hf": "hf", hfdl: "hf", mfsk: "amateur", hell: "amateur", ndb: "hf", jtty: "amateur", ncdxf: "hf", ale: "hf",
+  rds: "vhf", m17: "amateur", dvsig: "vhf", dab: "vhf", same: "vhf", "dsc-vhf": "vhf", tones: "vhf", vor: "vhf", vormap: "vhf", ais: "vhf", "aprs-vhf": "vhf", "selcal-vhf": "vhf", avdata: "vhf",
   adsb: "uhf", ism: "uhf", sondes: "uhf", sarsat: "uhf", balloon: "uhf",
   satlabels: "sat", sat: "sat", lrpt: "sat", fctlm: "sat", orbcomm: "sat",
 };

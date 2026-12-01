@@ -268,11 +268,14 @@ const shot = async (name, sel) => {
   const r = await js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({block:"start"});
                         const b = e.getBoundingClientRect(); return { x: b.left + scrollX, y: b.top + scrollY, w: b.width, h: b.height }; })()`);
   if (!r) { ok(false, `screenshot ${name}: ${sel} not found`); return; }
+  // ★ the page's floating Save bar is hidden for the picture (it would sit over the list), and put back after
+  await js(`(() => { for (const e of document.querySelectorAll("body *")) { const p = getComputedStyle(e).position; if (p === "fixed" || p === "sticky") { e.dataset.shotHid = e.style.visibility || "-"; e.style.visibility = "hidden"; } } return 1; })()`);
   await sleep(200);
   const s = await call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true,
                                                   clip: { x: Math.max(0, r.x - 8), y: Math.max(0, r.y - 8), width: Math.ceil(r.w + 16), height: Math.min(6000, Math.ceil(r.h + 16)), scale: 1 } });
   const data = s.result && s.result.data;
   if (data) { fs.writeFileSync(path.join(SHOTS, name), Buffer.from(data, 'base64')); console.log(`   (screenshot ${path.join(SHOTS, name)})`); }
+  await js(`(() => { for (const e of document.querySelectorAll("[data-shot-hid]")) { e.style.visibility = e.dataset.shotHid === "-" ? "" : e.dataset.shotHid; delete e.dataset.shotHid; } return 1; })()`);
 };
 async function openSetup() {
   await call('Page.navigate', { url: `http://127.0.0.1:${P}/setup` });
@@ -300,11 +303,13 @@ try {
 
   console.log('── 2. the list, grouped by band ──');
   const groups = await js(`[...document.querySelectorAll("#modeBlockList > .modeGrp")].map(g => g.dataset.mgroup)`) || [];
-  ok(JSON.stringify(groups) === JSON.stringify(['basic', 'hf', 'vhf', 'uhf', 'sat']), `the groups, in order: ${groups.join(' · ')}`);
+  ok(JSON.stringify(groups) === JSON.stringify(['basic', 'amateur', 'hf', 'vhf', 'uhf', 'sat']), `the groups, in order: ${groups.join(' · ')}`);
   const titles = await js(`[...document.querySelectorAll("#modeBlockList .modeGrpTitle")].map(e => e.textContent)`) || [];
-  ok(titles.join('|') === 'Basic|VLF–HF|VHF|UHF|Satellites', `their names: ${titles.join(' · ')}`);
+  ok(titles.join('|') === 'Basic|Amateur digital|VLF–HF|VHF|UHF|Satellites', `their names: ${titles.join(' · ')}`);
   const inGroup = async (g, mid) => js(`!!document.querySelector('.modeGrp[data-mgroup="${g}"] input[data-mode="${mid}"]')`);
-  for (const [g, mid] of [['basic', 'am'], ['basic', 'wfm'], ['basic', 'usb'], ['hf', 'dsc-hf'], ['hf', 'navtex'], ['hf', 'wefax'], ['hf', 'rtty'], ['hf', 'drm'],
+  for (const [g, mid] of [['basic', 'am'], ['basic', 'wfm'], ['basic', 'usb'], ['hf', 'dsc-hf'], ['hf', 'navtex'], ['hf', 'wefax'], ['hf', 'drm'], ['hf', 'sitora'], ['hf', 'hfdl'],
+                          ['amateur', 'cw'], ['amateur', 'spots'], ['amateur', 'psk'], ['amateur', 'rtty'], ['amateur', 'jtty'], ['amateur', 'mfsk'],
+                          ['amateur', 'hell'], ['amateur', 'sstv'], ['amateur', 'ft8'], ['amateur', 'freedv'], ['amateur', 'm17'], ['amateur', 'spotsband'], ['amateur', 'ft8+deep'],
                           ['vhf', 'dsc-vhf'], ['vhf', 'rds'], ['vhf', 'dab'], ['vhf', 'ais'], ['vhf', 'dvsig'],
                           ['uhf', 'adsb'], ['uhf', 'ism'], ['sat', 'lrpt'], ['sat', 'sat'], ['sat', 'orbcomm'], ['sat', 'fctlm']])
     ok(await inGroup(g, mid), `"${mid}" is in ${g}`);
@@ -314,7 +319,7 @@ try {
   const sorted = await js(`[...document.querySelectorAll(".modeGrp")].every(g => { const l = [...g.querySelectorAll(":scope > .modeGrpBody > .modeBox .lbl, :scope > .modeGrpBody > .modeGroup > .modeBox .lbl, :scope > .modeGrpBody > div > .modeBox .lbl")].map(e => e.textContent);
                                     return l.every((x, i) => !i || l[i - 1].localeCompare(x, "en", { sensitivity: "base", numeric: true }) <= 0); })`);
   ok(sorted, 'each group is alphabetical');
-  ok(await js(`document.querySelectorAll(".modeGrp button[data-mgroup-set]").length === 10 && [...document.querySelectorAll(".modeGrp button[data-mgroup-set]")].every(b => b.tagName === "BUTTON" && b.tabIndex === 0)`),
+  ok(await js(`document.querySelectorAll(".modeGrp button[data-mgroup-set]").length === 12 && [...document.querySelectorAll(".modeGrp button[data-mgroup-set]")].every(b => b.tagName === "BUTTON" && b.tabIndex === 0)`),
      'each group has ALL ON and ALL OFF — real buttons, in the tab order (keyboard / TV remote)');
   ok(await js(`${box('rds')}.closest(".modeGrp").dataset.mgroup === "vhf"`), 'Advanced RDS is drawn in VHF (it still needs WFM)');
   { const g = await js(`(() => { const b = ${box('dvsig')}, t = b.parentElement.querySelector(".lbl"); b.scrollIntoView(); const r1 = b.getBoundingClientRect(), r2 = t.getBoundingClientRect();
