@@ -67,6 +67,8 @@ struct Chan {
     static void audioCb(void* ctx, const float* pcm, int frames, int ch, int) {
         auto* c = (Chan*)ctx;
         if (ch != 1 || frames <= 0) return;
+        static const char* only = std::getenv("TIQ_ONLY");   // ★ experiments: "A" or "B" runs that path alone (HFDL_DEBUG)
+        if (only && *only == 'B') return;
         const double t0 = cpuNow();
         if (c->hA) c->hA->feedAudio(pcm, frames);
         if (c->dA) c->dA->feedAudio(pcm, frames);
@@ -76,10 +78,20 @@ struct Chan {
     static void tapCb(void* ctx, const cf32* x, int n, double rate) {
         auto* c = (Chan*)ctx;
         c->tapRate = rate;
+        static const char* only = std::getenv("TIQ_ONLY");
+        if (only && *only == 'A') return;
         const double t0 = cpuNow();
+        // ★ as DecoderHost::feedHfIqLocked_: HFDL at the tap's own rate; TIQ_RESAMPLE=1 (experiments) via 12 kS/s instead
+        static const bool rs12 = std::getenv("TIQ_RESAMPLE") != nullptr;
+        double r = vibe::HfIqFront::kRate;
+        if (c->hB && !rs12) {
+            c->front.processNative(x, n, rate, c->buf);
+            c->hB->feedIq(c->buf.data(), (int)c->buf.size(), rate);
+            c->cpuB += cpuNow() - t0;
+            return;
+        }
         c->front.process(x, n, rate, c->buf);
         const int m = (int)c->buf.size();
-        const double r = vibe::HfIqFront::kRate;
         if (m > 0) {
             if (c->hB) c->hB->feedIq(c->buf.data(), m, r);
             if (c->dB) c->dB->feedIq(reinterpret_cast<const std::complex<float>*>(c->buf.data()), m, r);

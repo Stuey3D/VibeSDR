@@ -2930,13 +2930,19 @@ private:
             }
             hfFront_.setMapping(sign, bfo);
         }
-        hfFront_.process(reinterpret_cast<const vibedsp::cf32*>(iq), count, rate, hfBuf_);
-        const int n = (int)hfBuf_.size();
-        if (n > 0) {
+        const vibedsp::cf32* x = reinterpret_cast<const vibedsp::cf32*>(iq);
+        if (hfdl_) {
+            // ★ HFDL at the tap's own rate: its Demod interpolates to 7200 S/s itself (one resampling, not two — vibe_hf_iq.h)
+            hfFront_.processNative(x, count, rate, hfBuf_);
+            if (!hfBuf_.empty()) hfdl_->feedIq(hfBuf_.data(), (int)hfBuf_.size(), rate);
+        } else {
+            hfFront_.process(x, count, rate, hfBuf_);   // ★ DSC and SITOR-A: exactly 12 kS/s (their correlators' rates)
+            const int n = (int)hfBuf_.size();
             const double r = HfIqFront::kRate;
-            if (hfdl_) hfdl_->feedIq(hfBuf_.data(), n, r);
-            else if (dsc_ && dsc_->wantsIq()) dsc_->feedIq(hfBuf_.data(), n, r);
-            else if (sitora_) sitora_->feedIq(hfBuf_.data(), n, r);
+            if (n > 0) {
+                if (dsc_ && dsc_->wantsIq()) dsc_->feedIq(hfBuf_.data(), n, r);
+                else if (sitora_) sitora_->feedIq(hfBuf_.data(), n, r);
+            }
         }
         if (DecoderTapPtr tp = tap()) tp->tick();
     }

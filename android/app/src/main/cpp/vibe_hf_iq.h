@@ -46,7 +46,21 @@ public:
         sign_ = sign; bfo_ = bfoHz;
         nco_.setFreq(0.0); nco_.reset(); ncoRate_ = 0;   // rebuilt for the rate at the next block
     }
-    /** One tap block (`rate` Hz) → `out` (cleared, then filled): analytic audio at kRate. Rate changes rebuild. */
+    /** ★★★ One tap block → analytic audio at the TAP'S OWN RATE (the sideband and BFO applied, nothing resampled) — for a
+     *  decoder that resamples itself (HFDL's Demod: one interpolation, not two — measured 12-01, test-iq-decoders on
+     *  6535 kHz with the dial nudged ±5 Hz: own rate 19–20 messages every time, via 12 kS/s 15–18, the audio 14–19). */
+    void processNative(const cf32* x, int n, double rate, std::vector<cf32>& out) {
+        out.clear();
+        if (n <= 0 || !(rate > 0)) return;
+        if (bfo_ != 0.0) {
+            if (ncoRate_ != rate) { nco_.setFreq(bfo_ / rate); nco_.reset(); ncoRate_ = rate; }
+            out.resize((size_t)n);
+            nco_.mix(x, out.data(), n);
+        } else out.assign(x, x + n);
+        if (sign_ < 0) for (auto& v : out) v = std::conj(v);
+    }
+    /** One tap block (`rate` Hz) → `out` (cleared, then filled): analytic audio at kRate — for the decoders built for
+     *  fixed rates (DSC's 100 Bd correlator wants 12 samples a bit at 1200 S/s). Rate changes rebuild. */
     void process(const cf32* x, int n, double rate, std::vector<cf32>& out) {
         out.clear();
         if (n <= 0 || !(rate > 0)) return;
