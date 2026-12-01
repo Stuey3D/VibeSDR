@@ -1,6 +1,7 @@
-/** ★★ b101 THE MODE STATUS BOX (Stuart 12-01: "when in SAM mode the sync status makes the whole control deck grow and
- *  shrink … a little box appears above the SNR readout showing the status"). #mStat floats above #mSnr, absolute in
- *  #mcard, so its changing text never moves a control. Shown only while one of its readouts is: SAM's sync line
+/** ★★ b101 THE MODE STATUS LINE (Stuart 12-01: "when in SAM mode the sync status makes the whole control deck grow and
+ *  shrink … a little box appears above the SNR readout"; then, seeing it above the deck: "above the snr inside the snr bar
+ *  together"). #mStat sits in the signal bar's spare height over #mSnr, absolute in #mPill, so its changing text never moves
+ *  a control. Shown only while one of its readouts is: SAM's sync line
  *  (#mAmSync, main.ts amSyncSync) or the satellite's Doppler (#mSatDop, mobile.ts). Write-on-change, cheap at 4 Hz. */
 export function syncDeckStatus(): void {
   const box = document.getElementById('mStat');
@@ -9,7 +10,7 @@ export function syncDeckStatus(): void {
   const show = !!((a && !a.hidden) || (b && !b.hidden));
   if (box.hidden === show) box.hidden = !show;
   if (!show) return;
-  const card = document.getElementById('mcard'), snr = document.getElementById('mSnr');
+  const card = document.getElementById('mPill'), snr = document.getElementById('mSnr');
   if (!card || !snr) return;
   const cr = card.getBoundingClientRect(), sr = snr.getBoundingClientRect();
   if (!sr.width || !cr.width) return;

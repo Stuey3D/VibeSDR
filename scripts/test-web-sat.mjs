@@ -148,9 +148,10 @@ try {
   ok(await until(`(() => { const box = document.getElementById('mStat'), snr = document.getElementById('mSnr'), card = document.getElementById('mcard');
        if (!box || box.hidden || !snr || !card) return false;
        const b = box.getBoundingClientRect(), s = snr.getBoundingClientRect(), c = card.getBoundingClientRect();
-       return box.contains(document.getElementById('mSatDop')) && !document.getElementById('mPill').contains(box)
-         && b.bottom <= c.top + 1 && b.right >= s.left && b.left <= s.right && Math.abs(b.right - s.right) < 2; })()`, 3000),
-     'b101: the badge is in the status box ABOVE the deck, its right edge over the SNR readout');
+       const p = document.getElementById('mPill').getBoundingClientRect();
+       return box.contains(document.getElementById('mSatDop')) && document.getElementById('mPill').contains(box)
+         && b.top >= p.top - 1 && b.bottom <= s.top + 2 && Math.abs(b.right - s.right) < 2; })()`, 3000),
+     'b101: the badge is INSIDE the signal bar, above the SNR chip, its right edge on the chip\'s');
   {
     // ★★ b101 the reason for the box: a longer status line must not move the deck (SAM's sync line made it grow and shrink)
     const w0 = await ev(`Math.round(document.getElementById('mcard').getBoundingClientRect().width * 10)`);
