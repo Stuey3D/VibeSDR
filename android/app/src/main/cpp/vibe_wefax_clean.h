@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <climits>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -140,11 +141,13 @@ inline void edges(std::vector<uint8_t>& g, int w, int h, float amount) {
 }
 
 // ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
-// ★★ b101 STRONG CLEAN — ✗ EXPERIMENTAL, NOT WIRED to any key, URL or download (12-01). On Northwood's thin typewriter title
-//   (20261201-124808-wefax-4608k1-33b5) it still takes parts of letters ("e" bowl, "A" bar, "n" arch) — weak lettering is
-//   all flat pieces with no whole letter to anchor to, and a text line is as crowded as a noise band. Stuart's rule ("I
-//   would rather leave it than have something that makes images worse") holds it back until that is solved. Tuning notes
-//   and comparisons: the 12-01 report (scratchpad wefax-strong/).
+// ★★ b101 STRONG CLEAN — ✗ EXPERIMENTAL, NOT WIRED to any key, URL or download (12-01, second attempt: TEXT-AWARE).
+//   Text lines (textMask), thin chains, faint rules and broken lines between kept ink are now protected: Northwood's title
+//   (…-124808-…-33b5) loses 0 ink pixels and the 92d3 coast that was eaten is kept. But (a) a 6-pixel faint stub beside that
+//   coast still goes, and (b) the protections leave little to remove: 0.3–0.4 % of the ink on the streaky charts (ea0f,
+//   b800, bc14, 3147), hardly visible — a one-row streak of dashes IS a broken thin line by every local measure. Held back
+//   (Stuart: "I would rather leave it than have something that makes images worse"). greyStreaks (S2) is not run at all: it
+//   lightened faint drawn rules (92d3's box). Comparisons: the 12-01 report (scratchpad wefax-strong/).
 // ★★ b101 STRONG CLEAN (Stuart 12-01: "a stronger clean would be good"). The gentle passes above take only lone specks; the
 //   noise a listener SEES on an HF chart is (a) short dark DASHES smeared along a scan line by an impulse / QRM burst —
 //   bands of them a few rows tall — with small blobs among them, and (b) faint grey STREAKS: a scan line (or a long part of
@@ -177,6 +180,11 @@ constexpr int kCrowdRows = 2, kCrowdCols = 96;
  *  kLineReach before the mark to kLineReach after it is a line, and the mark stays. Measured 12-01 on real charts: drawn
  *  lines 74–90 %, the densest noise band 26–57 %. */
 constexpr int kLinePct = 70, kLineReach = 48;
+/** ★ … and a FAINT or dotted line (92d3's box rule, uber2's table, 12-01): the 3-row strip inked over ≥ kLineFaintPct %
+ *  of ±kLineFaintReach columns AND ≥ kLineContrast × the strips kLineSide rows above and below it. A noise band is
+ *  thicker than three rows, so its neighbouring strips are inked too. (A one-row streak on clean paper looks just like a
+ *  dotted line and stays: the price.) */
+constexpr int kLineFaintPct = 25, kLineFaintReach = 96, kLineContrast = 3, kLineSide = 3;
 /** ★ NOR IS A PIECE OF A LETTER: a mark within kNearKeep pixels of ink that stays (a letter, a line, a bigger blob) stays —
  *  thin lettering decodes in pieces ("E"'s foot a pixel off its upright, a broken coast), and those pieces sit right
  *  beside their letter or line. Noise right against a line stays too: that is the price, and the gentle passes' rule. */
@@ -228,6 +236,130 @@ inline bool floodFlat(std::vector<uint8_t>& m, int w, int h, int sx, int sy, std
     return true;
 }
 
+/* ★★ TEXT LINES (Stuart 12-01: the strong clean must not touch lettering). Weak type decodes as PIECES — an "e" in two, an
+ *  "A" without its bar — and a line of text is as crowded as a noise band, so neither a piece's shape nor its crowd tells
+ *  them apart. What does: lettering stands on a BASELINE under a CAP / x-HEIGHT. The pieces at kSpeck (grey joins most of a
+ *  letter) that are letter-sized (kTxtMinH…kTxtMaxH tall, ≤ kTxtMaxW wide, ≥ kTxtMinArea pixels) and whose neighbour along
+ *  the line — at most a letter's height away — shares its top (±kTxtTop) or its bottom (±kTxtBot) with a similar height
+ *  are linked; kTxtChain or more linked pieces are a TEXT LINE. Every piece of it (box + kTxtPad) and the space between
+ *  linked pairs is protected. Turned-round text (Pinneberg's schedule is sent on its side) is the same with x and y
+ *  swapped. A noise band's blobs have no common top or bottom; the few that line up by chance are only left alone.
+ *  BOUNDED: one byte per pixel and ≤ w·h / kTxtPieceDiv pieces (more than that — a pure noise field — S1 is skipped). */
+constexpr int kTxtMinH = 3, kTxtMaxH = 40, kTxtMaxW = 40, kTxtMinArea = 6;
+constexpr int kTxtLineTall = 2;  ///< a text group's box at most this many letters tall is one line
+constexpr int kTxtGapPlus = 4;   ///< neighbours along a line at most a letter's height + this apart
+constexpr int kTxtTop = 1, kTxtBot = 2, kTxtChain = 3, kTxtPad = 5, kTxtPieceDiv = 24;
+
+struct TxtPiece { int32_t x0, y0, x1, y1; };
+
+inline int32_t ufFind(std::vector<int32_t>& p, int32_t a) { while (p[size_t(a)] != a) { p[size_t(a)] = p[size_t(p[size_t(a)])]; a = p[size_t(a)]; } return a; }
+
+/** Links pieces along a line: `lead(i)` = the edge that lines letters up (top or bottom), `pos0/pos1` = start/end along the
+ *  line, `size` = a letter's height across it. Calls link(i, j) for each neighbour pair. Sorted keys, binary search: O(n log n). */
+template <class Lead, class P0, class P1, class Sz, class Link>
+inline void txtPairs(const std::vector<TxtPiece>& P, int tol, Lead lead, P0 pos0, P1 pos1, Sz size, Link link) {
+    std::vector<int32_t> ord(P.size());
+    for (size_t i = 0; i < P.size(); ++i) ord[i] = int32_t(i);
+    auto key = [&](int32_t i) { return (int64_t(lead(P[size_t(i)])) << 32) | uint32_t(pos0(P[size_t(i)])); };
+    std::sort(ord.begin(), ord.end(), [&](int32_t a, int32_t b) { const int64_t ka = key(a), kb = key(b); return ka != kb ? ka < kb : a < b; });
+    for (size_t i = 0; i < P.size(); ++i) {
+        const TxtPiece& A = P[i];
+        const int sa = size(A), e = pos1(A);
+        for (int L = lead(A) - tol; L <= lead(A) + tol; ++L) {
+            const int64_t lo = (int64_t(L) << 32) | uint32_t(std::max(0, e - 1));
+            auto it = std::lower_bound(ord.begin(), ord.end(), lo, [&](int32_t a, int64_t k) { return key(a) < k; });
+            for (; it != ord.end(); ++it) {
+                const TxtPiece& B = P[size_t(*it)];
+                if (lead(B) != L || pos0(B) > e + 1 + kTxtMaxH + kTxtGapPlus) break;
+                const int sb = size(B);
+                if (size_t(*it) == i || pos0(B) > e + 1 + std::max(sa, sb) + kTxtGapPlus) continue;
+                if (2 * sa > 5 * sb || 2 * sb > 5 * sa) continue;          // heights within 2.5×
+                link(int32_t(i), *it);
+            }
+        }
+    }
+}
+
+/** The protected-text mask (1 = lettering, leave it), or EMPTY if the chart is too busy to judge (then S1 does nothing). */
+inline std::vector<uint8_t> textMask(const std::vector<uint8_t>& g, int w, int h) {
+    std::vector<uint8_t> t(size_t(w) * h);
+    for (size_t i = 0; i < t.size(); ++i) t[i] = g[i] < kSpeck ? 1 : 0;           // 1 ink · 2 seen · 4 too big
+    std::vector<TxtPiece> P;
+    const size_t cap = size_t(w) * size_t(h) / kTxtPieceDiv + 16;
+    std::vector<int32_t> px;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const size_t i0 = size_t(y) * w + x;
+            if (t[i0] != 1) continue;
+            px.clear(); px.push_back(int32_t(i0)); t[i0] |= 2;
+            int x0 = x, x1 = x, y1 = y;
+            bool big = false;
+            for (size_t hd = 0; hd < px.size() && !big; ++hd) {
+                const int k = px[hd], ky = k / w, kx = k - ky * w;
+                for (int dy = -1; dy <= 1 && !big; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+                    const int yy = ky + dy, xx = kx + dx;
+                    if (yy < 0 || yy >= h || xx < 0 || xx >= w) continue;
+                    const size_t j = size_t(yy) * w + xx;
+                    if (!(t[j] & 1) || (t[j] & 2 && !(t[j] & 4))) continue;
+                    if (t[j] & 4) { big = true; break; }
+                    t[j] |= 2; px.push_back(int32_t(j));
+                    x0 = std::min(x0, xx); x1 = std::max(x1, xx); y1 = std::max(y1, yy);
+                    if (y1 - y + 1 > kTxtMaxH || x1 - x0 + 1 > kTxtMaxW) { big = true; break; }
+                }
+            }
+            if (big) { for (int32_t j : px) t[size_t(j)] |= 4; continue; }
+            const int ph = y1 - y + 1;
+            if (ph < kTxtMinH || int(px.size()) < kTxtMinArea) continue;
+            if (P.size() >= cap) return {};
+            P.push_back({x0, y, x1, y1});
+        }
+    std::fill(t.begin(), t.end(), 0);
+    const int32_t n = int32_t(P.size());
+    std::vector<int32_t> uf(static_cast<size_t>(n), 0), cnt(static_cast<size_t>(n), 0);
+    for (int32_t i = 0; i < n; ++i) uf[size_t(i)] = i;
+    auto uni = [&](int32_t a, int32_t b) { a = ufFind(uf, a); b = ufFind(uf, b); if (a != b) uf[size_t(std::max(a, b))] = std::min(a, b); };
+    auto H = [](const TxtPiece& p) { return p.y1 - p.y0 + 1; };
+    auto Wd = [](const TxtPiece& p) { return p.x1 - p.x0 + 1; };
+    auto top = [](const TxtPiece& p) { return p.y0; }; auto bot = [](const TxtPiece& p) { return p.y1; };
+    auto lft = [](const TxtPiece& p) { return p.x0; }; auto rgt = [](const TxtPiece& p) { return p.x1; };
+    auto each = [&](auto link) {
+        txtPairs(P, kTxtTop, top, lft, rgt, H, link);   // along a row, same top
+        txtPairs(P, kTxtBot, bot, lft, rgt, H, link);   // along a row, same baseline
+        txtPairs(P, kTxtTop, lft, top, bot, Wd, link);  // turned-round text: same left edge …
+        txtPairs(P, kTxtBot, rgt, top, bot, Wd, link);  // … or same right edge
+    };
+    each([&](int32_t a, int32_t b) { uni(a, b); });
+    for (int32_t i = 0; i < n; ++i) ++cnt[size_t(ufFind(uf, i))];
+    auto paint = [&](int x0, int y0, int x1, int y1) {
+        x0 = std::max(0, x0 - kTxtPad); y0 = std::max(0, y0 - kTxtPad); x1 = std::min(w - 1, x1 + kTxtPad); y1 = std::min(h - 1, y1 + kTxtPad);
+        for (int y = y0; y <= y1; ++y) std::fill(&t[size_t(y) * w + x0], &t[size_t(y) * w + x1] + 1, uint8_t(1));
+    };
+    // ★ a whole text LINE (its pieces' box, one letter further at each end — the weak letter that decoded too faint to
+    //   be a piece: "DEC"'s C on Northwood's title, 12-01) when the box is one line: no taller than kTxtLineTall letters
+    std::vector<TxtPiece> box(size_t(n), TxtPiece{INT32_MAX, INT32_MAX, -1, -1});
+    std::vector<int32_t> mh(size_t(n), 0), mw(size_t(n), 0);
+    for (int32_t i = 0; i < n; ++i) {
+        const int32_t r = ufFind(uf, i);
+        if (cnt[size_t(r)] < kTxtChain) continue;
+        TxtPiece& B = box[size_t(r)]; const TxtPiece& A = P[size_t(i)];
+        B.x0 = std::min(B.x0, A.x0); B.y0 = std::min(B.y0, A.y0); B.x1 = std::max(B.x1, A.x1); B.y1 = std::max(B.y1, A.y1);
+        mh[size_t(r)] = std::max(mh[size_t(r)], H(A)); mw[size_t(r)] = std::max(mw[size_t(r)], Wd(A));
+    }
+    for (int32_t r = 0; r < n; ++r) {
+        const TxtPiece& B = box[size_t(r)];
+        if (B.x1 < 0) continue;
+        const int bw = B.x1 - B.x0 + 1, bh = B.y1 - B.y0 + 1;
+        if (bw >= bh && bh <= kTxtLineTall * mh[size_t(r)]) paint(B.x0 - mh[size_t(r)], B.y0, B.x1 + mh[size_t(r)], B.y1);
+        else if (bh > bw && bw <= kTxtLineTall * mw[size_t(r)]) paint(B.x0, B.y0 - mw[size_t(r)], B.x1, B.y1 + mw[size_t(r)]);
+    }
+    each([&](int32_t a, int32_t b) {
+        if (cnt[size_t(ufFind(uf, a))] < kTxtChain) return;
+        const TxtPiece &A = P[size_t(a)], &B = P[size_t(b)];
+        paint(std::min(A.x0, B.x0), std::min(A.y0, B.y0), std::max(A.x1, B.x1), std::max(A.y1, B.y1));
+    });
+    return t;
+}
+
 /** Is the mark whose row-y run holds x one of three evenly spaced, equal runs along row y (a drawn dashed / dotted line)? */
 inline bool dashedLine(const std::vector<uint8_t>& m, int w, int y, int x) {
     const uint8_t* r = &m[size_t(y) * w];
@@ -257,8 +389,79 @@ inline bool dashedLine(const std::vector<uint8_t>& m, int w, int y, int x) {
     return false;
 }
 
+/* ★★ A CHAIN IS ONE THING, NOT A CROWD (the 92d3 coast, 12-01): a thin coast or line that decoded broken is a chain of flat
+ *  pieces joined by GREY (< kLinkGrey), and its pieces crowd each other. Pieces joined through grey (not through ink that
+ *  stays) count as ONE group: the crowd is the number of OTHER groups with a mark starting within the window. A noise band
+ *  is many separate groups; a broken coast on clean paper is one. Flooded inside the window only (bounded). */
+constexpr int kLinkGrey = 200;
+constexpr int kCrowdGroups = 4;
+/** ★ A BROKEN LINE BETWEEN TWO LINES (the 92d3 isobar out of its "1020" label, 12-01): a mark at least kBridgeMinW wide
+ *  with ink that stays within kBridgeReach columns (±kBridgeRows rows) beyond BOTH of its ends stays. */
+constexpr int kBridgeMinW = 12, kBridgeReach = 10, kBridgeRows = 4;
+/** ★ A THIN CHAIN IS A LINE (the 92d3 coasts, 12-01): if the mark's own group (flat pieces ≤ kLinkGap apart, and grey)
+ *  reaches kChainLen pixels and holds at most kChainThick flat-ink pixels per pixel of that length, it is a broken line,
+ *  not a band, and stays. A single-row streak looks the same and stays too: the price. */
+constexpr int kChainLen = 16, kChainThick = 3;
+constexpr int kGroupMinInk = 4;    ///< a group counts towards a crowd only with this much ink
+constexpr int kLinkGap = 2;        ///< flat pieces this close (any paper between) are one chain too
+/** The other groups round a mark: seeds within ±kCrowdRows rows of its top and ±kCrowdCols columns, grouped by flood over
+ *  flat ink and loose grey inside rows [y0 − kCrowdRows − kFlatMaxH, y1 + kCrowdRows + kFlatMaxH]. */
+inline int crowdGroups(const std::vector<uint8_t>& g, const std::vector<uint8_t>& m, int w, int h,
+                       int x0, int y0, int x1, int y1, int32_t self) {
+    const int wx0 = std::max(0, x0 - kCrowdCols), wx1 = std::min(w - 1, x1 + kCrowdCols);
+    const int wy0 = std::max(0, y0 - kCrowdRows - kFlatMaxH), wy1 = std::min(h - 1, y1 + kCrowdRows + kFlatMaxH);
+    const int WW = wx1 - wx0 + 1, WH = wy1 - wy0 + 1;
+    thread_local std::vector<int32_t> lab, q;
+    lab.assign(size_t(WW) * WH, 0);
+    auto open = [&](int x, int y) {                                // joins a group: flat ink, or grey that is not ink that stays
+        const size_t i = size_t(y) * w + x;
+        if (m[i] & kmFlat) return true;
+        return !(m[i] & (kmInk | kmAnchor)) && g[i] < kLinkGrey;
+    };
+    int groups = 0, mine = 0;
+    int inkN = 0;
+    auto flood = [&](int sx, int sy) {
+        const int id = ++groups;
+        inkN = 0;
+        q.clear(); q.push_back((sy - wy0) * WW + (sx - wx0)); lab[size_t(q[0])] = id;
+        for (size_t hd = 0; hd < q.size(); ++hd) {
+            const int k = q[hd], ly = k / WW, lx = k - ly * WW;
+            for (int dy = -kLinkGap; dy <= kLinkGap; ++dy) for (int dx = -kLinkGap; dx <= kLinkGap; ++dx) {
+                const int yy = ly + dy, xx = lx + dx;
+                if (yy < 0 || yy >= WH || xx < 0 || xx >= WW) continue;
+                const int j = yy * WW + xx;
+                if (lab[size_t(j)]) continue;
+                const bool near = dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1;
+                if (near ? !open(xx + wx0, yy + wy0) : !(m[size_t(yy + wy0) * w + xx + wx0] & kmFlat)) continue;
+                lab[size_t(j)] = id; q.push_back(j);
+            }
+        }
+        for (int k : q) { const int ly = k / WW, lx = k - ly * WW; inkN += (m[size_t(ly + wy0) * w + lx + wx0] & kmFlat) ? 1 : 0; }
+        return id;
+    };
+    { const int sy = self / w, sx = self - sy * w; mine = flood(sx, sy); }
+    {   // ★ A THIN CHAIN IS A LINE: its own group long (≥ kChainLen) and thin (flat ink ≤ kChainThick per pixel of length)
+        int gx0 = WW, gx1 = -1, gy0 = WH, gy1 = -1;
+        for (int k : q) { const int ly = k / WW, lx = k - ly * WW; gx0 = std::min(gx0, lx); gx1 = std::max(gx1, lx); gy0 = std::min(gy0, ly); gy1 = std::max(gy1, ly); }
+        const int ext = std::max(gx1 - gx0 + 1, gy1 - gy0 + 1);
+        if (ext >= kChainLen && inkN <= kChainThick * ext) return -1;
+    }
+    int others = 0;
+    for (int y = std::max(0, y0 - kCrowdRows); y <= std::min(h - 1, y0 + kCrowdRows); ++y)
+        for (int x = wx0; x <= wx1; ++x) {
+            if (!(m[size_t(y) * w + x] & kmSeed)) continue;
+            const size_t li = size_t(y - wy0) * WW + (x - wx0);
+            if (lab[li] == mine) continue;
+            if (lab[li]) continue;                                 // a group already counted
+            flood(x, y); if (inkN >= kGroupMinInk) ++others;   // lone specks are the gentle pass's business
+        }
+    return others;
+}
+
 /** S1: flat marks in a crowd → paper. Returns pixels changed. */
 inline size_t flatMarks(std::vector<uint8_t>& g, int w, int h) {
+    const std::vector<uint8_t> prot = textMask(g, w, h);
+    if (prot.empty()) return 0;                                    // too busy to tell lettering from noise: leave it
     std::vector<uint8_t> m(size_t(w) * h);
     for (size_t i = 0; i < m.size(); ++i) m[i] = g[i] < kMark ? kmInk : 0;
     std::vector<int32_t> px;
@@ -296,18 +499,20 @@ inline size_t flatMarks(std::vector<uint8_t>& g, int w, int h) {
     // 2. each flat mark, at its seed: the other seeds round it (a ring of prefix counts over rows y−R … y+kFlatMaxH−1+R)
     const int R = kCrowdRows, span = 2 * R + 1, W1 = w + 1;
     // ★ and a ring of the 3-row strips' prefix counts (columns with ink in rows r−1 … r+1) for rows y … y+kFlatMaxH−1
-    std::vector<int32_t> lring(size_t(kFlatMaxH) * W1, 0);
-    auto lpre = [&](int yy) -> const int32_t* { return &lring[size_t(yy % kFlatMaxH) * W1]; };
+    //   (rows y − kLineSide … y+kFlatMaxH−1+kLineSide: the strips beside a mark's rows too)
+    const int LS = kFlatMaxH + 2 * kLineSide;
+    std::vector<int32_t> lring(size_t(LS) * W1, 0);
+    auto lpre = [&](int yy) -> const int32_t* { return &lring[size_t(((yy % LS) + LS) % LS) * W1]; };
     auto lfill = [&](int yy) {
-        int32_t* p = &lring[size_t(yy % kFlatMaxH) * W1];
+        int32_t* p = &lring[size_t(((yy % LS) + LS) % LS) * W1];
         p[0] = 0;
-        if (yy >= h) { for (int x = 0; x < w; ++x) p[x + 1] = 0; return; }
+        if (yy < 0 || yy >= h) { for (int x = 0; x < w; ++x) p[x + 1] = 0; return; }
         const uint8_t* a = yy > 0 ? &m[size_t(yy - 1) * w] : nullptr;
         const uint8_t* b = &m[size_t(yy) * w];
         const uint8_t* c = yy + 1 < h ? &m[size_t(yy + 1) * w] : nullptr;
         for (int x = 0; x < w; ++x) p[x + 1] = p[x] + (((b[x] | (a ? a[x] : 0) | (c ? c[x] : 0)) & kmInk) ? 1 : 0);
     };
-    for (int yy = 0; yy < kFlatMaxH - 1; ++yy) lfill(yy);
+    for (int yy = -kLineSide; yy < kFlatMaxH - 1 + kLineSide; ++yy) lfill(yy);
     std::vector<int32_t> ring(size_t(span) * W1, 0);
     auto pre = [&](int yy) -> const int32_t* { return &ring[size_t(((yy % span) + span) % span) * W1]; };
     auto fill = [&](int yy) {
@@ -321,7 +526,7 @@ inline size_t flatMarks(std::vector<uint8_t>& g, int w, int h) {
     size_t n = 0;
     for (int y = 0; y < h; ++y) {
         fill(y + R);                                               // the ring now holds rows y−R … y+R
-        lfill(y + kFlatMaxH - 1);                                  // and the strip ring rows y … y+kFlatMaxH−1
+        lfill(y + kFlatMaxH - 1 + kLineSide);                      // and the strip ring rows y−kLineSide … y+kFlatMaxH−1+kLineSide
         for (int x = 0; x < w; ++x) {
             const size_t i = size_t(y) * w + x;
             if (!(m[i] & kmSeed)) continue;
@@ -343,6 +548,8 @@ inline size_t flatMarks(std::vector<uint8_t>& g, int w, int h) {
             int others = -1;                                       // (this mark's own seed is in the window)
             for (int yy = y - R; yy <= y + R; ++yy) { const int32_t* p = pre(yy); others += p[cx1 + 1] - p[cx0]; }
             bool go = others >= kCrowd && !dashedLine(m, w, y, x);
+            for (size_t k = 0; k < px.size() && go; ++k) if (prot[size_t(px[k])]) go = false;   // ★ lettering
+            if (go) go = crowdGroups(g, m, w, h, x0, y, x1, y1, px[0]) >= kCrowdGroups;            // ★ a chain is one
             for (size_t k = 0; k < px.size() && go; ++k) {         // ★ nor a piece of a letter
                 const int ky = px[k] / w, kx = px[k] - ky * w;
                 for (int yy = std::max(0, ky - kNearKeep); yy <= std::min(h - 1, ky + kNearKeep) && go; ++yy)
@@ -356,14 +563,53 @@ inline size_t flatMarks(std::vector<uint8_t>& g, int w, int h) {
             }
             if (go) {                                              // ★ a line is not a crowd
                 const int lx0 = std::max(0, x0 - kLineReach), lx1 = std::min(w - 1, x1 + kLineReach), n1 = lx1 - lx0 + 1;
+                const int fx0 = std::max(0, x0 - kLineFaintReach), fx1 = std::min(w - 1, x1 + kLineFaintReach), n2 = fx1 - fx0 + 1;
+                auto cov = [&](int yy, int a, int b) { const int32_t* p = lpre(yy); return p[b + 1] - p[a]; };
                 for (int yy = y; yy <= y1 && go; ++yy) {
-                    const int32_t* p = lpre(yy);
-                    if (100 * (p[lx1 + 1] - p[lx0]) >= kLinePct * n1) go = false;
+                    if (100 * cov(yy, lx0, lx1) >= kLinePct * n1) go = false;
+                    // ★ a FAINT line: a thin strip inked well above its neighbours on both sides, far along the row
+                    const int c = cov(yy, fx0, fx1), side = std::max(cov(yy - kLineSide, fx0, fx1), cov(yy + kLineSide, fx0, fx1));
+                    if (100 * c >= kLineFaintPct * n2 && c >= kLineContrast * side) go = false;
                 }
             }
             for (int32_t j : px) m[size_t(j)] = uint8_t((m[size_t(j)] & ~kmTmp) | (go ? kmGo : 0));
         }
     }
+    // 2b. ★ A BROKEN LINE BETWEEN TWO THINGS THAT STAY: a going mark at least kBridgeMinW wide with staying ink (anything not
+    //     going) within kBridgeReach columns beyond BOTH ends stays. Judged on the decisions of 2, all at once (no cascade).
+    for (auto& f : m) f = uint8_t(f & ~kmSeen);                    // (kmAnchor is done with: kmSeen is "visited" again)
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const size_t i = size_t(y) * w + x;
+            if ((m[i] & (kmSeed | kmGo)) != (kmSeed | kmGo)) continue;
+            px.clear(); px.push_back(int32_t(i)); m[i] |= kmSeen;
+            int x0 = x, x1 = x, ly = y, ry = y;
+            for (size_t hd = 0; hd < px.size(); ++hd) {
+                const int k = px[hd], ky = k / w, kx = k - ky * w;
+                for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+                    const int yy = ky + dy, xx = kx + dx;
+                    if (yy < 0 || yy >= h || xx < 0 || xx >= w) continue;
+                    const size_t j = size_t(yy) * w + xx;
+                    if ((m[j] & (kmGo | kmSeen)) != kmGo) continue;
+                    m[j] |= kmSeen; px.push_back(int32_t(j));
+                }
+            }
+            for (int32_t j : px) {                                 // its leftmost / rightmost pixels (topmost of each)
+                const int jy = j / w, jx = j - jy * w;
+                if (jx < x0 || (jx == x0 && jy < ly)) { x0 = jx; ly = jy; }
+                if (jx > x1 || (jx == x1 && jy < ry)) { x1 = jx; ry = jy; }
+            }
+            if (x1 - x0 + 1 < kBridgeMinW) continue;
+            auto stayNear = [&](int cx0, int cx1, int cy) {
+                for (int yy = std::max(0, cy - kBridgeRows); yy <= std::min(h - 1, cy + kBridgeRows); ++yy)
+                    for (int xx = std::max(0, cx0); xx <= std::min(w - 1, cx1); ++xx)
+                        if ((m[size_t(yy) * w + xx] & (kmInk | kmGo)) == kmInk) return true;
+                return false;
+            };
+            if (stayNear(x0 - kBridgeReach, x0 - 1, ly) && stayNear(x1 + 1, x1 + kBridgeReach, ry))
+                for (int32_t j : px) m[size_t(j)] |= kmTmp;
+        }
+    for (auto& f : m) if (f & kmTmp) f = uint8_t(f & ~(kmTmp | kmGo));
     // 3. a going mark's grey HALO goes with it: a pixel lighter than kMark but darker than kSpeck, touching a going mark
     //    and NOT touching ink that stays (the fringe between a noise blob and an isobar is the isobar's)
     for (int y = 0; y < h; ++y)
@@ -437,7 +683,7 @@ struct Stats { size_t specks = 0, haze = 0, flat = 0, streaks = 0; };
 inline Stats clean(std::vector<uint8_t>& g, int w, int h, float sharpen = kSharpen, bool strong = false) {
     Stats s;
     if (w <= 0 || h <= 0 || g.size() != size_t(w) * size_t(h)) return s;
-    if (strong) { s.flat = flatMarks(g, w, h); s.streaks = greyStreaks(g, w, h); }
+    if (strong) s.flat = flatMarks(g, w, h);   // (greyStreaks is NOT run: it lightened faint drawn rules — 92d3, 12-01)
     s.specks = lone(g, w, h, 1) + lone(g, w, h, 2);
     s.haze = haze(g, w, h);
     edges(g, w, h, sharpen);
