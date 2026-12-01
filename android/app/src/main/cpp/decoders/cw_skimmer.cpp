@@ -1400,6 +1400,9 @@ struct Skimmer::Impl {
     /** ★★ 12-01 the bare calls read lately (SCP calls only), any signal — the caller's side of "CALL 5NN" */
     struct Heard { std::string call; double hz; int64_t t; int id; };
     std::deque<Heard> heard_;
+    /** ★★ 12-01 every caller echo (call → where, when): a caller works many runners, a misreading rarely repeats on another */
+    std::map<std::string, std::vector<std::pair<double, int64_t>>> echoes_;
+    static bool rptRunners() { static const bool on = [] { const char* e = std::getenv("VIBE_CW_RPT2R"); return !(e && std::string(e) == "0"); }(); return on; }
     double rfNow(Sig& s) {
         const double off = preciseOffset(s);
         if (!cfg.callBook) return off;
@@ -1432,6 +1435,16 @@ struct Skimmer::Impl {
                 const double hz = rfNow(s); const int64_t tn = now();
                 for (const auto& h : heard_)
                     if (h.id != s.id && h.call == call && std::fabs(h.hz - hz) <= 600 && std::llabs(tn - h.t) <= 30000) { crossBonus = 1; break; }
+                /* ★★ 12-01 TWO RUNNERS (VIBE_CW_RPT2R=0 off): this call was echoed lately by another runner (> 300 Hz away) —
+                 *  42 min of CQ WW: 102 callers, every one real (none of the doubtful one-echo reads repeated on a 2nd runner) */
+                if (rptRunners()) {
+                    if (echoes_.size() > 4000)
+                        for (auto it = echoes_.begin(); it != echoes_.end();) it = tn - it->second.back().second > 1800000 ? echoes_.erase(it) : std::next(it);
+                    auto& v = echoes_[call];
+                    for (const auto& e : v) if (std::fabs(e.first - hz) > 300 && tn - e.second <= 1800000) { crossBonus = 1; break; }
+                    if (v.size() >= 8) v.erase(v.begin());
+                    v.emplace_back(hz, tn);
+                }
             }
         }
         // ★★ 11-30 LANE AGREEMENT: another lane read this same call within 3 s (before this one) → one more copy, once a word
