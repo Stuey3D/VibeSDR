@@ -9376,6 +9376,25 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (kTcpTestOff >= 0.0) return kTcpTestOff;
             return (tcpHasGain() && tcpTunerType >= 1 && tcpTunerType <= 6) ? HW_OFFSET_HZ : 0.0;
         }
+        /* ★★★ b101 THE RSP GETS A WFM-SIZED OFFSET (Stuart 12-01, rx36 on the Lenovo's RSP1A, Heart 96.6): the tuner is
+         *  zero-IF and its DC/IQ correction acts at the PHYSICAL centre; 15 kHz put that inside a 200 kHz WFM channel, and
+         *  Heart read 23-29 % RDS scatter on every tune that left the centre next to it — 14-17 % with the centre ~1.3 MHz
+         *  away, the V4's figure on the same aerial. 250 kHz, the HackRF's and USRP's guard: it clears ±100 kHz of WFM.
+         *  ★ SPAN: every RSP rate is >= 2 MS/s (supportedRatesImpl: 2-8 MS/s) and its IF filter is the smallest that covers
+         *    the span (1536 kHz at 2-2.1 MS/s, ±768 kHz): a channel at 250 ± 100 kHz from the tuner sits well inside both.
+         *    A satellite pass's narrow IF (vsRspSatIf) is sized from the TUNER (rtlCenter + this), so it widens to suit.
+         *  ★ DAB: unchanged on the radio. The DAB plan puts the block's centre at the PHYSICAL centre (radioCentre = block,
+         *    logical = radioCentre − this), so the hardware tunes exactly where it did with 15 kHz; only the logical figure
+         *    moves. (Moving the DC OFF the block for DAB is a separate, measured question — VIBE_RSP_DAB_DC_OFFSET_HZ.)
+         *  ★ Every reader goes through this function and the open/reopen/tuneHw paths add it (the 2026-09-12 revert's
+         *    cause, fixed since) — audited for b101, see the commit.
+         *  ★ VIBE_RSP_DC_OFFSET_HZ overrides it (15000 = the old arrangement) — read once, at start: flipping it needs a
+         *    restart, never a change under a running radio (every consumer must see ONE value). */
+        if (useSdrplay()) {
+            static const double kRspOff = [] { const char* e = std::getenv("VIBE_RSP_DC_OFFSET_HZ");
+                                                return (e && *e) ? std::max(0.0, std::atof(e)) : HW_OFFSET_HACKRF_HZ; }();
+            return kRspOff;
+        }
         return (useAirspyHf() || useSpy()) ? 0.0 : HW_OFFSET_HZ;
     }
 
@@ -20579,6 +20598,23 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (!(useUsrp() || rspWide || anyRadio) || g_icomOn.load() || !(sampleRate > kWideMinHz + 1.0)) return p;
         p.wide = true;
         const double phys = rtlCenter.load() + hwOffsetHz();
+        /* ★★ b101 EXPERIMENT, OFF BY DEFAULT — VIBE_RSP_DAB_DC_OFFSET_HZ (Stuart 12-01: 10D never decodes on the RSP, the
+         *  RTL gets it; the zero-IF DC correction sits INSIDE the 1.536 MHz block when the block is on the tuner's centre).
+         *  On a wide RSP plan, > 0 keeps the tuner's DC at least that far from the block's centre: a block already clear of
+         *  it (and inside the flat part) moves nothing; otherwise the radio goes to block + offset, and the software DDC cuts
+         *  the block out as for any wide plan. ≥ ~850 kHz puts the DC outside the block. 0 = as before. Measure before and
+         *  after (lock, services, FIB/MSC errors, the weak-capture check) before ever making it a default. */
+        static const double kRspDabDcOff = [] { const char* e = std::getenv("VIBE_RSP_DAB_DC_OFFSET_HZ");
+                                                 return (e && *e) ? std::max(0.0, std::atof(e)) : 0.0; }();
+        // ★ only where the block, that far off centre, still sits in the flat part of the capture (8 MS/s: yes for up to
+        //   ~2.5 MHz; 3 MS/s: no for 850 kHz) — otherwise the plan is exactly as before.
+        if (useSdrplay() && kRspDabDcOff > 0.0 && kRspDabDcOff + kHalfBlockHz <= kFlat * sampleRate) {
+            const double away = blockHz + kRspDabDcOff;
+            if (std::fabs(blockHz - phys) >= kRspDabDcOff && std::fabs(blockHz - phys) + kHalfBlockHz <= kFlat * sampleRate)
+                { p.keepCentre = true; p.radioCentre = phys; }
+            else p.radioCentre = away;
+            return p;
+        }
         if (std::fabs(blockHz - phys) + kHalfBlockHz <= kFlat * sampleRate) { p.keepCentre = true; p.radioCentre = phys; }
         return p;
     }
@@ -23977,6 +24013,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // 2.4 MSPS but goes NEGATIVE once decimation makes the IQ narrow (SpyServer),
         // which would retune on every tiny nudge.
         double limit = sampleRate / 2.0 - std::min(50000.0, sampleRate * 0.15);
+        /* ★★ b101 A WIDE OFFSET (HackRF, USRP, and now the RSP: 250 kHz) MOVES THE CAPTURE THAT FAR ABOVE THE LOGICAL
+         *  CENTRE, so a window measured symmetrically from the logical centre reaches 200 kHz past the capture's LOW edge —
+         *  a dial there is silence. Measure the low side from the capture itself. `capShift` is 0 for a dongle's 15 kHz (and
+         *  every radio with none), so their windows are exactly as before. */
+        const double capShift = hwOffsetHz() > HW_OFFSET_HZ ? hwOffsetHz() : 0.0;
 
         // ★★★ LOCKED CENTRE: the capture window is the fixed thing, so CLAMP the VFO into it
         // rather than moving the radio. On a shared receiver a retune past the edge would slide
@@ -23985,7 +24026,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // that asks for 14 MHz on a 2.5-10.5 window gets the edge, not silence.
         const double lockC = g_vsLockedCentre.load();
         if (lockC > 0.0) {
-            const double lo = lockC - limit, hi = lockC + limit;
+            const double lo = lockC - limit + capShift, hi = lockC + limit;
             if (freq < lo || freq > hi) {
                 LOGI("retune %.3f MHz is outside the LOCKED window %.3f-%.3f MHz — clamped",
                      freq / 1e6, lo / 1e6, hi / 1e6);
@@ -24037,7 +24078,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //    that would mean remembering a value they may never have chosen, and quietly RAISING
         //    the gain is the one direction that can damage nothing but sound like everything.
         applyGainCapForFreq(freq);
-        if (std::fabs(freq - rtlCenter.load()) > limit) {
+        if (freq - rtlCenter.load() > limit || rtlCenter.load() - freq > limit - capShift) {
             // The VFO has tuned outside the captured window — recentre the capture
             // on it so we don't end up showing dead air.
             // ★★ V12 (2026-10-27): ON it, unless Band spots run — then where the DC is outside the band's slices
