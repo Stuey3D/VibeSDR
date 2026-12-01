@@ -99,6 +99,16 @@ export function parseAmSync(m: unknown): AmSyncState | null {
 }
 
 /** The readout line: "SYNC +3.2 Hz" / "SYNC …" while acquiring, then the applied width where AUTO BW has cut. */
+/** ★★ b101 THE WEB DECK'S TWO LINES (Stuart 12-01: the sync line clipped — "SYNC +1006.9 Hz · AU…"): line 1 the lock, line 2
+ *  the notch. No AUTO BW here — the deck's passband readout over the SNR (#mBwRead) carries the live edges. The app keeps
+ *  amSyncReadout (one line, with AUTO BW) until it has its own passband readout. */
+export function amSyncLines(s: AmSyncState | null, mode: string): string[] {
+  if (!s || !isAmFamily(mode)) return [];
+  const out: string[] = [];
+  if (isAmSync(mode)) out.push(s.lock ? `SYNC ${s.offHz >= 0 ? '+' : '−'}${Math.abs(s.offHz).toFixed(1)} Hz` : 'SYNC …');
+  if (s.notchHz) out.push(`NOTCH ${Math.abs(s.notchHz).toFixed(0)} Hz`);
+  return out;
+}
 export function amSyncReadout(s: AmSyncState | null, mode: string): string {
   if (!s || !isAmFamily(mode)) return '';
   const parts: string[] = [];
