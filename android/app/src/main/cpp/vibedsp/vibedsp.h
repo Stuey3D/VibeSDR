@@ -3676,7 +3676,7 @@ public:
      *  carrier arrives at constant amplitude, so anything here was done by the channel. */
     /** Raw envelope-AM depth — reflection AND noise together. Diagnostics; prefer the corrected
      *  figure for anything a user reads. */
-    float multipathRaw() const { return multipath_.depth(); }
+    float multipathRaw() const { return wideMpDepth_.load(std::memory_order_relaxed); }
     /** Envelope AM with the measured noise contribution subtracted in the power domain: what is
      *  left is a REFLECTION. Only meaningful when multipathValid() — below ~12 dB S/N the
      *  correction removes nearly everything and the residual is noise about noise. */
@@ -3967,7 +3967,19 @@ private:
     //     (Stuart, 2026-08-14: "blending the mono signal ... whilst hopefully preserving the
     //     stereo separation" — the frequency-selective form is how you get both).
     MpxNoiseMeter mpxNoise_;                 // measures the 15-19 kHz gap; see the class note
-    MultipathMeter multipath_;               // envelope AM — distortion, not weakness
+    /** ★★★ b101 THE MULTIPATH METER READS THE LAST STAGE's INPUT, NOT THE CHANNEL. It sat on the channel
+     *  filter's OUTPUT, and that filter is -6 dB at ±100 kHz with a 50 kHz skirt: a strong, fully-modulated station
+     *  (Heart, 75 kHz deviation plus RDS) swings into that skirt on every peak, and the envelope dips that makes ARE
+     *  "multipath" to this meter. Our own selectivity read as a reflection: 0.10 on Heart through a 200 kHz channel,
+     *  0.055 through 280 kHz, 0.025 through the gentle 250 kHz-rate filter — and IMS (> 0.06) blended L-R to ~14.5 kHz
+     *  on a station the Advanced RDS instrument (wide, MpxMeasure) called "2.6 % · clean" (Stuart, rx33, 12-01).
+     *  So it reads the input of the last decimation stage — only the anti-alias stages before it, ±(2-3) x the
+     *  channel rate — on the DSP thread (feed), and hands its reading to the demod side through these atomics. */
+    MultipathMeter wideMp_;
+    std::atomic<float> wideMpDepth_{0.0f};
+    std::atomic<bool>  wideMpOk_{true};
+    long   wideGuardLeft_ = 0;              // DSP thread: our own gain step's hold, in tap samples
+    double wideMpFs_ = 0.0;
     // ── CEQ ───────────────────────────────────────────────────────────────────────────────────
     // ★★★ MEASURED BEFORE AND AFTER, ALWAYS. multipath_ reads the signal as it ARRIVES; ceqOut_
     //     reads it as the equaliser leaves it. Two meters mean the feature scores itself on every
