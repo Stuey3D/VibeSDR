@@ -37,12 +37,27 @@ def texts(calls, rng):
     n = rng.randint(1, 40)
     rst = rng.choice(['5NN', '599', 'ENN', '579', '5NN'])
     z = rng.choice(['14', '15', '5', '33', '28', '4', '3', '20', '27', '16'])
+    # ★ v3 (12-01): a third of samples ordinary QSO traffic — v2 read ragchew text but glued its words (RO3Z K → RO3ZK)
+    if rng.random() < 0.35:
+        return rng.choice(ragchew(a, b, rst, rng))
     return rng.choice([
         f"CQ TEST {a} {a}", f"TEST {a} {a}", f"{a} TEST", f"CQ {a} TEST", f"TU {a}", f"TU {a} TEST",
         f"{b} {rst} {z}", f"{b} {rst} {n:03d}", f"{a}", f"{a} {a}", f"R {rst} {z} TU",
         f"CQ CQ DE {a} {a} K", f"CQ DE {a} {a} {a} K", f"{b} DE {a} K", f"{b} DE {a} GM OM UR {rst} {rst} BK",
         f"QRZ? DE {a}", f"{b} DE {a} TNX FER CALL", f"= OP {rng.choice(['JOHN', 'HANS', 'MARIO', 'PETE', 'ANNA'])} = QTH {rng.choice(['LONDON', 'BERLIN', 'ROMA', 'PARIS'])} =",
     ])
+
+
+WORDS = ['GM', 'GE', 'GA', 'TNX', 'FER', 'UR', 'RST', 'RPRT', 'NAME', 'HR', 'IS', 'QTH', 'NR', 'ES', 'WX', 'TEMP', 'RIG',
+         'ANT', 'DIPOLE', 'VERT', 'PWR', 'W', 'OM', 'DR', 'HPE', 'CUAGN', 'SOON', '73', '72', 'SK', 'BK', 'R', 'FB', 'QSL',
+         'VIA', 'BURO', 'LOTW', 'SUNNY', 'RAIN', 'CLOUDY', 'C', 'ALSO', 'AGN', 'PSE', 'QRS', 'QRM', 'QSB', 'HW', 'CPY', 'SRI']
+
+
+def ragchew(a, b, rst, rng):
+    """Ordinary QSO lines: calls next to the words that glue to them (K, DE, BK, KN) — the v2 failure."""
+    filler = ' '.join(rng.choice(WORDS) for _ in range(rng.randint(2, 6)))
+    return [f"{b} DE {a} {filler} K", f"{b} DE {a} KN", f"R R {b} DE {a} UR {rst} {rst} {filler} BK", f"{filler} {b} DE {a} K",
+            f"CQ CQ CQ DE {a} {a} {a} PSE K", f"{a} {a} {a}", f"TU {filler} 73 {b} DE {a} SK", f"QRL? QRL? CQ DE {a} K"]
 
 
 def keying(text, wpm, fist, rng):
@@ -90,8 +105,10 @@ def sample(calls, secs, rng):
     n = int(secs * FS)
     t = np.arange(n) / FS
     text = texts(calls, rng)
-    wpm = rng.uniform(12, 50)
-    fist = (rng.choice([0.0, 0.02, 0.05, 0.1, 0.15]), rng.uniform(2.6, 3.6), rng.uniform(2.6, 3.8), rng.uniform(5.5, 9.0))
+    hand = rng.random() < 0.3                                       # ★ v3: a hand key / bug — slow, irregular, short word gaps
+    wpm = rng.uniform(8, 22) if hand else rng.uniform(12, 50)
+    fist = ((rng.choice([0.1, 0.15, 0.2]), rng.uniform(2.4, 4.0), rng.uniform(2.2, 4.2), rng.uniform(4.0, 8.0)) if hand else
+            (rng.choice([0.0, 0.02, 0.05, 0.1, 0.15]), rng.uniform(2.6, 3.6), rng.uniform(2.6, 3.8), rng.uniform(5.5, 9.0)))
     runs = keying(text, wpm, fist, rng)
     t0 = rng.uniform(0.05, 0.6)
     env, tend = render(runs, t0, n, rng.uniform(0.002, 0.008), rng)
