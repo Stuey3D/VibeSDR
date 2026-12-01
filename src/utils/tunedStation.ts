@@ -37,7 +37,7 @@
  *     not drawn at its own marker as well: it IS the name in that box (still tappable there). DAB's wide view keeps its
  *     own layout (dabLabelLayout), unchanged.
  */
-import { eibiOnAir, labelLayout, LABEL_GAP, LABEL_ROWS, type KnownSignal, type PlacedLabel, type BlockedBox } from './knownSignals.ts';
+import { eibiOnAir, labelLayout, LABEL_GAP, LABEL_MAX, LABEL_ROWS, LABEL_ROWS_MAX, type KnownSignal, type PlacedLabel, type BlockedBox } from './knownSignals.ts';
 
 export type TunedSource = 'user' | 'server' | 'eibi';
 
@@ -253,9 +253,10 @@ export function vfoLabelLayout(list: readonly KnownSignal[] | null | undefined, 
                                measure: (label: string) => number, dialHz: number,
                                blocked: readonly VfoBlockedBox[], readout: string | null,
                                pickFor: (shown: readonly ShownMarker[]) => TunedPick,
-                               pad = 3, gap = LABEL_GAP): VfoLabelPlan {
+                               pad = 3, gap = LABEL_GAP, max = LABEL_MAX): VfoLabelPlan {
   const items = list ?? [];
-  const lay = (l: readonly KnownSignal[]) => (l.length ? labelLayout(l, lo, span, width, measure, dialHz, blocked, pad) : []);
+  // ★★ b101 `max`: the caller's labelMaxFor(its width) — more labels where there is room
+  const lay = (l: readonly KnownSignal[]) => (l.length ? labelLayout(l, lo, span, width, measure, dialHz, blocked, pad, LABEL_ROWS_MAX, gap, max) : []);
   const x = span > 0 ? (dialHz - lo) / span * width : NaN;
   const onScreen = dialHz > 0 && Number.isFinite(x) && x >= 0 && x <= width;
   const rd = onScreen && readout ? readout : null;

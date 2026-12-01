@@ -700,7 +700,13 @@ export function satPassText(p: SatPass | undefined): string {
  *  arrow" — the name, AOS and state are the SATELLITE box's; the readout got squished carrying them). null = no lock: no
  *  badge. dir 1 = ▲ approaching (received high), -1 = ▼ receding, 0 = armed, waiting for the pass. dim = waiting, coasting
  *  or on old orbits. `label` is for screen readers and the tooltip. */
-export interface SatDopBadge { dir: 1 | -1 | 0; dim: boolean; label: string }
+export interface SatDopBadge {
+  dir: 1 | -1 | 0; dim: boolean; label: string;
+  /** ★★ b101 (Stuart 12-01: "showing the live auto doppler signal too") the shift now, Hz — absent while armed */
+  offHz?: number;
+  /** ★★ b101 where the signal really is now (nominal + the lock's whole offset), Hz — absent without a nominal */
+  rfHz?: number;
+}
 export function satDopplerBadge(r: SatReadout | null): SatDopBadge | null {
   if (!r || r.state === 'OFF' || r.state === 'ENDED') return null;
   const who = r.name ? ` · ${r.name}` : '';
@@ -708,7 +714,7 @@ export function satDopplerBadge(r: SatReadout | null): SatDopBadge | null {
   const off = (r.offset ?? 0) - satFollowHz(r);   // ★★★ beta94 the Doppler — the digits carry the follow
   const dir: 1 | -1 = off >= 0 ? 1 : -1;
   const dim = r.state === 'COAST' || r.ageState === 'stale' || r.time === 'none';
-  return { dir, dim, label: `Auto Doppler ${satStateWord(r)}${who} · ${dir > 0 ? 'approaching' : 'receding'} ${Math.abs(off / 1000).toFixed(2)} kHz` };
+  return { dir, dim, offHz: off, rfHz: r.nominal ? r.nominal + (r.offset ?? 0) : undefined, label: `Auto Doppler ${satStateWord(r)}${who} · ${dir > 0 ? 'approaching' : 'receding'} ${Math.abs(off / 1000).toFixed(2)} kHz` };
 }
 /** ★ Spec item 10: "Orbits synced 16:08 · 2 h ago" / "Fetching orbit data…" / "No orbit data — why". '' = an older server
  *  that does not say (its credit line still shows). */

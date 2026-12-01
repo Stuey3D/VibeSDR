@@ -1,21 +1,34 @@
-/** ★★ b101 THE MODE STATUS LINE (Stuart 12-01: "when in SAM mode the sync status makes the whole control deck grow and
- *  shrink … a little box appears above the SNR readout"; then, seeing it above the deck: "above the snr inside the snr bar
- *  together"). #mStat sits in the signal bar's spare height over #mSnr, absolute in #mPill, so its changing text never moves
- *  a control. Shown only while one of its readouts is: SAM's sync line
- *  (#mAmSync, main.ts amSyncSync) or the satellite's Doppler (#mSatDop, mobile.ts). Write-on-change, cheap at 4 Hz. */
-export function syncDeckStatus(): void {
-  const box = document.getElementById('mStat');
-  if (!box) return;
-  const a = document.getElementById('mSatDop'), b = document.getElementById('mAmSync');
-  const show = !!((a && !a.hidden) || (b && !b.hidden));
-  if (box.hidden === show) box.hidden = !show;
-  if (!show) return;
-  const card = document.getElementById('mPill'), snr = document.getElementById('mSnr');
-  if (!card || !snr) return;
-  const cr = card.getBoundingClientRect(), sr = snr.getBoundingClientRect();
-  if (!sr.width || !cr.width) return;
-  // ★ ANCHORED BY ITS RIGHT EDGE, over the SNR's right edge: a longer or shorter line grows / shrinks LEFT by itself, with
-  //   no re-measure (a left anchor left a shrunk box stranded until the next poll). max-width keeps it inside the card.
-  const v = `${Math.max(0, Math.round(cr.right - sr.right))}px`;
-  if (box.style.right !== v) box.style.right = v;
+/** ★★ b101 ONE ISLAND SIZE (Stuart 12-01: "one unified control size sized for the largest element, so in this case the
+ *  shared VFO text … the unified size applies to shared vfo, single user, locked range etc"). The control island used to
+ *  close up around whatever it held, so a changing reading (SAM's sync figure) made it grow and shrink, and a radio with
+ *  the shared-tuner banner was wider than one without. The pill's minimum width is now the banner's own longest standard
+ *  wording (measured in its own type from #mSharedSizer, in the listener's language), whether the banner shows or not.
+ *  Desktop only: below 900 px the island already takes the whole width. Cached; re-measured when the window or the
+ *  wording changes. */
+import { sharedTunerText } from '../../../src/services/dialChat';
+
+let lastKey = '';
+export function sizeIsland(): void {
+  const pill = document.getElementById('mPill'), pin = document.getElementById('mPillIn'), sz = document.getElementById('mSharedSizer');
+  if (!pill || !pin || !sz) return;
+  const narrow = window.matchMedia('(max-width: 900px)').matches;
+  const texts = [sharedTunerText(true, 1, 1), sharedTunerText(false, -1, 0), sharedTunerText(false, 99, 99)];
+  const key = `${narrow}|${window.innerWidth}|${texts.join('|')}`;
+  if (key === lastKey) return;
+  lastKey = key;
+  if (narrow) { if (pill.style.minWidth) pill.style.minWidth = ''; return; }
+  let w = 0;
+  for (const t of texts) { sz.textContent = t; w = Math.max(w, sz.scrollWidth); }
+  const cs = getComputedStyle(pin);
+  const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+  const v = `${Math.ceil(w + pad + 4)}px`;
+  if (pill.style.minWidth !== v) pill.style.minWidth = v;
+}
+
+/** ★★ b101 the readings beside the frequency share one outline (#mReads): shown while any of them is. */
+export function syncReads(): void {
+  const g = document.getElementById('mReads');
+  if (!g) return;
+  const any = ['mAmSync', 'mChan', 'mSatDop'].some((id) => { const e = document.getElementById(id); return !!e && !e.hidden; });
+  if (g.hidden === any) g.hidden = !any;
 }
