@@ -388,9 +388,19 @@ const DecoderImageCanvas = forwardRef<DecoderImageHandle, DecoderImageCanvasProp
     useEffect(() => {
       if (firstClean.current) { firstClean.current = false; return; }
       const buf = live.current;
-      if (!buf?.raw) return;
-      redrawAll(buf, effAlign(buf));
-      if (!viewingPrev) rebuild(buf, true);
+      if (buf?.raw) {
+        redrawAll(buf, effAlign(buf));
+        if (!viewingPrev) rebuild(buf, true);
+      }
+      /* ★★ b101 …AND THE PREVIOUS CHART (Stuart 12-01: "pressing CLEAN does nothing visible"). A finished chart rolls to
+       *  PREV when the next one starts, and that is the chart one is usually looking at — but only the LIVE buffer was
+       *  repainted, so CLEAN on PREV changed nothing. Its rows are repainted from its own aligned rows (`al`, kept with
+       *  it): no re-alignment — its SHIFT / SLANT were settled when it finished. */
+      const pb = prev.current;
+      if (pb?.al && pb !== buf) {
+        paintRows(pb, 0, pb.maxLine);
+        if (viewingPrev) rebuild(pb, true);
+      }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [clean.on]);
 

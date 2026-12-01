@@ -136,6 +136,8 @@ public:
     std::vector<uint8_t> redrawFromLuminance(double rate, int skip, bool* okOut = nullptr); // RGB w*h*3
     /** How far the last redraw ran past the captured audio, in samples (0 = it fitted). */
     int lastShortfallSamples = 0;
+    /** ★ b101: how far the live picture's start was moved onto its first sync pulses (samples, + = later; 0 = not moved). */
+    int liveShiftSamples = 0;
     /** Lines the last redraw could fully cover — everything below this had missing samples. */
     int lastGoodLines = 0;
     /** ★ Highest line actually RECEIVED, +1 (0 = none). A signal that fades or ends mid-picture
