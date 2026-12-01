@@ -6169,6 +6169,7 @@ static void vsRspVagcTrip(const char* why, int code) {
 }
 
 /** One heartbeat. Returns true if it wrote to the radio. */
+static int vsDesiredAgcSet();   // ★ forward: defined in the desired-DSP block far below (VibeAGC's target reads it)
 static bool vsRspVagcTick(SdrplaySource* sdrp, int lnaFloor, bool rfOwned, const std::string& mode, bool dab,
                           int dabBlock, double centreHz, double rate) {
     auto& st = g_rspVagc;
@@ -6262,6 +6263,15 @@ static bool vsRspVagcTick(SdrplaySource* sdrp, int lnaFloor, bool rfOwned, const
     /* ★ BLIND: the loop only acts on a FRESH 0.1 s window, so a measurement that stopped arriving stops the AGC dead
      *   while every figure still looks plausible. The readout says how long it has been (rspstat vblind). */
     if (sdrp->adcWindows() != st.lastWindowsSeen) { st.lastWindowsSeen = sdrp->adcWindows(); st.lastFreshAt = now; }
+    /* ★★ b101 (Stuart 12-01) the panel's targets drive VibeAGC too — they only fed SDRplay's own IF AGC before:
+     *  in DAB the DAB override's target (when the override is on), elsewhere the AGC TARGET slider (−30 dBFS unset, as
+     *  SDRplay's own). See VibeAgcRsp::setTarget. */
+    {
+        const int want = vsDesiredAgcSet();
+        const double t = (dab && g_dabAgcOverride.load(std::memory_order_relaxed)) ? (double)g_dabAgcTarget.load(std::memory_order_relaxed)
+                                                                                 : (want > -999 ? (double)want : -30.0);
+        st.agc.setTarget(t);
+    }
     // ── the loop ──
     vibersp::VagcIn in;
     in.now = now; in.windows = sdrp->adcWindows(); in.peak = sdrp->adcPeakDbfs(); in.clipPct = sdrp->adcClipPct();
