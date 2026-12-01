@@ -14,10 +14,13 @@
 //   §8 ★★ b101 VIBESERVER SIMPLE (`dopplerPlace: "client"`): the cap carries it; the key is SELECTABLE on a remote session
 //      and the position goes to the SERVER (satPlaceTo 'server'), snapped to its 4-character square; the message, the
 //      answer (with the new capability), the stored square per server; the web page and the app both wired.
+//   §9 ★★ b101 ORBIT DATA FROM THIS DEVICE (satDataGive): vibesdr.net's mirror only (never CelesTrak), ONE request, no
+//      retry on a failure, the body handed over unchanged, bounded, the server's refusal in its words; both clients wired.
 // Pure; no device, no network, no audio.   npx tsx scripts/test_sat_place.ts
 import fs from 'node:fs';
 import path from 'node:path';
 import { satCapFrom } from '../src/services/satellites';
+import { satDataGive, SAT_DATA_URL, SAT_DATA_MAX_BYTES } from '../src/services/satPlace';
 import { satOwnEngine, satNeedsPlace, satOffer, satPlaceLine, localPlaceChoose, satPlaceTo, satSquare, satLocatorSquare,
          satPlaceMsg, parseSatPlaceReply, satPlaceStoreKey, SAT_PLACE_SERVER_TEXT, SAT_PLACE_SERVER_PRIVATE, SAT_PLACE_WEB_TEXT,
          SAT_PLACE_TITLE, SAT_PLACE_TEXT, SAT_PLACE_PRIVATE, SAT_PLACE_DENIED } from '../src/services/satPlace';
@@ -209,5 +212,37 @@ const scr3 = read('src/screens/SDRScreen.tsx');
 ok(/satPlaceTo\(satCap, satOwnHere\) === 'server'/.test(scr3) && /satPlace\?\.\(p\)/.test(scr3) && /server: !satOwnHere/.test(scr3), 'app: a Simple session prompts and sends over the socket');
 ok(/phoneLocationIfAllowed\(\)/.test(scr3.slice(scr3.indexOf('satPlaceServerRef.current = satPlaceTo'))), 'app: an automatic send never prompts for the permission');
 
+(async () => {
+console.log('§9 orbit data from this device (b101)');
+ok(SAT_DATA_URL === 'https://vibeserver.vibesdr.net/api/sats' && !/celestrak/i.test(SAT_DATA_URL), 'vibesdr.net’s mirror — never CelesTrak');
+ok(satCapFrom({ doppler: 1, dopplerWhy: 'NO SAT DATA — x', dopplerData: 'client' })?.data === 'client', 'the cap carries dopplerData');
+const { parseSatList } = await import('../src/services/satellites');
+ok(parseSatList({ type: 'sat_list', time: 'ok', located: true, sats: [], dataFrom: 'client' })?.dataFrom === 'client', 'sat_list carries dataFrom');
+const SATS = JSON.stringify({ satellites: [], orbits: { amateur: { fetched: new Date().toISOString() } } });
+const calls: Array<{ url: string; init?: any }> = [];
+const fake = (answers: Array<{ status: number; body: string }>) => (async (url: any, init?: any) => {
+  calls.push({ url: String(url), init });
+  const a = answers.shift() ?? { status: 599, body: '' };
+  return { status: a.status, text: async () => a.body, json: async () => JSON.parse(a.body) } as any;
+}) as typeof fetch;
+calls.length = 0;
+let g = await satDataGive('http://192.168.1.20:8073/', fake([{ status: 200, body: SATS }, { status: 200, body: '{"ok":true,"satellites":16}' }]));
+ok(g.ok && calls.length === 2 && calls[0].url === SAT_DATA_URL && calls[1].url === 'http://192.168.1.20:8073/vibeserver/sat-data'
+   && calls[1].init?.method === 'POST' && calls[1].init?.body === SATS, 'fetched once, POSTed unchanged to the server');
+calls.length = 0;
+g = await satDataGive('http://h:1', fake([{ status: 503, body: '' }]));
+ok(!g.ok && calls.length === 1 && /HTTP 503/.test(g.why), `a refusal from the mirror: ONE request, no retry, the reason (${g.why})`);
+calls.length = 0;
+g = await satDataGive('http://h:1', fake([{ status: 200, body: '{"satellites":' + ' '.repeat(SAT_DATA_MAX_BYTES) + '}' }]));
+ok(!g.ok && calls.length === 1, 'an oversized answer is not handed over');
+calls.length = 0;
+g = await satDataGive('http://h:1', fake([{ status: 200, body: '<html>captive portal</html>' }]));
+ok(!g.ok && calls.length === 1, 'a captive portal’s page is not handed over');
+calls.length = 0;
+g = await satDataGive('http://h:1', fake([{ status: 200, body: SATS }, { status: 409, body: '{"ok":false,"why":"This server already has fresh satellite data of its own"}' }]));
+ok(!g.ok && /fresh satellite data of its own/.test(g.why), 'the server’s refusal in its words');
+ok(/satDataFromHere\(\)/.test(read('web/client/src/main.ts')) && /satGiveDone = true/.test(read('web/client/src/main.ts')), 'web: once per connection, on dataFrom');
+ok(/satGiveDoneRef\.current = true/.test(read('src/screens/SDRScreen.tsx')), 'app: once per session, on dataFrom');
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
+})();

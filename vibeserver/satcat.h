@@ -61,6 +61,18 @@ void startDaily(RunnerHooks hooks, int firstDelaySec);
  *  the one-fetch-per-machine lock still rule. true = a fetch is under way (the list says `fetching:true`); false = held,
  *  no runner, or nothing to do. */
 bool kick();
+/** ★★ b101 ORBIT DATA FROM A LISTENER (Stuart 12-01): a server cut off from the internet but reachable on the home network
+ *  takes the SAME sats.json from a listener's device (the page / the app fetched it from kUrl — vibesdr.net's mirror,
+ *  never CelesTrak). Accepted ONLY while this machine has no FRESH copy of its own (none, or older than kStaleDataSec),
+ *  only when it is vibesdr.net's file (the engine's parse + the mirror's "orbits" stamps, not older than 14 days, not
+ *  from the future) and newer than any copy here; at most kListenerMaxBytes. Stored exactly where the server's own
+ *  download lives (copyPath — a restart loads it), published at once. The server's own schedule is not touched: its next
+ *  allowed attempt still asks the mirror, and its own download replaces this copy (the etag is cleared so that is a full
+ *  GET). Returns 200 = taken, else an HTTP-style code with `why` in words (409 its own data / busy, 413 too big,
+ *  400 not the mirror's data). */
+int acceptFromListener(const std::string& body, std::string& why);
+constexpr size_t kListenerMaxBytes = 256u * 1024;   // ★ the real file is ~26 KB; bounded far below any SBC's memory
+constexpr long kListenerMaxAgeSec = 14 * 86400;     // ★ the engine refuses elements older than this anyway
 /** A fetch round is running now (kicked or daily). */
 bool fetching();
 /** The Retry-After header ("120" or an HTTP date) → seconds from `now`; 0 = absent / unreadable / already past. */

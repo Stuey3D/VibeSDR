@@ -381,6 +381,40 @@ int refresh(std::string& err) {
     return 1;
 }
 
+int acceptFromListener(const std::string& body, std::string& why) {
+    std::lock_guard<std::mutex> lk(g_mtx);
+    why.clear();
+    if (body.size() > kListenerMaxBytes) { why = "That is far larger than the satellite data"; return 413; }
+    FileLock fl;
+    if (!fl.take()) { why = "This server is fetching the satellite data itself right now"; return 409; }
+    const std::time_t now = nowT();
+    std::string cur;
+    const bool have = mtimeOf(copyPath()) != 0 && readCapped(copyPath(), cur) && !cur.empty();
+    const long long curAge = have ? dataAgeSec(cur, now) : -1;
+    // ★ its own download always wins: a copy here that is still fresh is never replaced by a listener's
+    if (have && curAge >= 0 && curAge <= kStaleDataSec) { why = "This server already has fresh satellite data of its own"; return 409; }
+    const long long age = dataAgeSec(body, now);
+    if (age < 0) { why = "That is not vibesdr.net's satellite data"; return 400; }
+    if (age < -86400 || age > kListenerMaxAgeSec) { why = "That satellite data is out of date (or dated in the future)"; return 400; }
+    if (have && curAge >= 0 && age >= curAge) { why = "This server's own copy is as new as that"; return 409; }
+    std::string err;
+    if (!valid(body, err)) { why = "That is not vibesdr.net's satellite data (" + err + ")"; return 400; }
+    ensureDir();
+    const std::string tmp = copyPath() + ".given." + std::to_string((long)::getpid());
+    FILE* f = std::fopen(tmp.c_str(), "wb");
+    if (!f) { why = "The copy could not be written"; return 500; }
+    const bool ok = std::fwrite(body.data(), 1, body.size(), f) == body.size();
+    std::fflush(f); ::fsync(fileno(f)); std::fclose(f);
+    if (!ok || std::rename(tmp.c_str(), copyPath().c_str()) != 0) { std::remove(tmp.c_str()); why = "The copy could not be written"; return 500; }
+    State s = readState();
+    s.etag.clear(); s.lastmod.clear();   // ★ the next own sync is a full GET: its download replaces this copy
+    s.stale = age > kStaleDataSec ? 1 : 0;
+    writeState(s);
+    g_loadedMtime = mtimeOf(copyPath());
+    if (g_publish) g_publish(body);
+    return 200;
+}
+
 std::string ownerMessage() { std::lock_guard<std::mutex> lk(g_mtx); return readState().msg; }
 
 std::string listenerNote() {

@@ -78,6 +78,35 @@ export function parseSatPlaceReply(m: unknown): SatPlaceReply | null {
   const why = typeof o.why === 'string' ? o.why.slice(0, 200) : undefined;
   return { state, ...(grid ? { grid } : {}), ...(why ? { why } : {}), cap: satCapFrom(o) };
 }
+/* ── ★★ b101 ORBIT DATA FROM THIS DEVICE (Stuart 12-01): a server cut off from the internet (its own fetch failed —
+ *  sat_list `dataFrom: "client"`) is handed the SAME file it would have synced: vibesdr.net's mirror (never CelesTrak),
+ *  which allows a browser's fetch (access-control-allow-origin: *). ★★★ ONE request per need, no retry: any failure ends
+ *  it with the reason (satcat's hard rule applies to the client too). The server checks the file and keeps it only when
+ *  it has no fresh copy of its own. ───────────────────────────────────────────────────────────────────────────────── */
+export const SAT_DATA_URL = 'https://vibeserver.vibesdr.net/api/sats';
+export const SAT_DATA_MAX_BYTES = 256 * 1024;   // ★ the server's own bound (vssat::kListenerMaxBytes); the file is ~26 KB
+export const SAT_DATA_FETCHING = 'This server cannot reach the internet — fetching the satellite data on this device for it…';
+export const SAT_DATA_DONE = 'Satellite data handed to the server from this device.';
+/** Fetch vibesdr.net's sats.json once and POST it to the server at `base` (http://host:port). ok, or why not in words. */
+export async function satDataGive(base: string, fetchFn: typeof fetch = fetch): Promise<{ ok: boolean; why: string }> {
+  const to = (ms: number) => { try { return (AbortSignal as any).timeout ? (AbortSignal as any).timeout(ms) : undefined; } catch { return undefined; } };
+  let body = '';
+  try {
+    const r = await fetchFn(SAT_DATA_URL, { signal: to(20000) } as RequestInit);
+    if (r.status !== 200) return { ok: false, why: `This device could not get the satellite data either (vibesdr.net answered HTTP ${r.status})` };
+    body = await r.text();
+  } catch { return { ok: false, why: 'This device could not reach vibesdr.net for the satellite data either' }; }
+  if (!body || body.length > SAT_DATA_MAX_BYTES || body[0] !== '{' || body.indexOf('"satellites"') < 0)
+    return { ok: false, why: 'vibesdr.net’s answer was not satellite data' };
+  try {
+    const r = await fetchFn(`${String(base).replace(/\/+$/, '')}/vibeserver/sat-data`,
+                            { method: 'POST', body, headers: { 'Content-Type': 'application/json' }, signal: to(20000) } as RequestInit);
+    let j: any = null; try { j = await r.json(); } catch { /* none */ }
+    if (r.status === 200 && j?.ok) return { ok: true, why: '' };
+    return { ok: false, why: String(j?.why || `The server refused the satellite data (HTTP ${r.status})`).slice(0, 200) };
+  } catch { return { ok: false, why: 'The satellite data could not be handed to the server' }; }
+}
+
 /** Where a browser remembers the square it gave a Simple server (per server: `host`), re-sent on every connect. */
 export const satPlaceStoreKey = (host: string) => `vibe.satPlace.${String(host || '').slice(0, 120)}`;
 

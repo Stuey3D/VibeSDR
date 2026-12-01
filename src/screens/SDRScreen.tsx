@@ -152,7 +152,7 @@ import { doorVisit, backToDoor, doorReturnParams, type DoorVisit } from '../util
 import { startBookmarkAutosave, stopBookmarkAutosave,
          getLearnedBookmarksNow, resolveLocation } from '../services/vibeServer';
 // ★★ beta94 Local Hardware's own position (satellites, spot distances, maps) — never published
-import { satOwnEngine, satNeedsPlace, satOffer, satPlaceTo, satPlaceLine, localPlaceChoose, SAT_PLACE_DENIED, SAT_PLACE_NOT_FOUND,
+import { satOwnEngine, satNeedsPlace, satOffer, satPlaceTo, satDataGive, satPlaceLine, localPlaceChoose, SAT_PLACE_DENIED, SAT_PLACE_NOT_FOUND,
          type LocalPlace } from '../services/satPlace';
 import { getEnteredPlace, setEnteredPlace, phoneLocationIfAllowed, satObserverNative, sendSatObserver } from '../services/localPlace';
 import { setReceiverIso, receiverIsoFromGrid } from '../services/rdsCountry';
@@ -2872,6 +2872,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [satCap, setSatCap] = useState<{ ok: boolean; why: string; need?: 'location'; place?: 'client' } | undefined>(undefined);
   /** ★★ b101 a VibeServer Simple asks for THIS listener's position (satPlace.ts satPlaceTo 'server') */
   const satPlaceServerRef = useRef(false);
+  const satGiveDoneRef = useRef(false);   // ★★ b101 orbit data from this phone: once per session
   const [satOn, setSatOn] = useState(false);
   const satOnRef = useRef(false);
   /* ★★★ beta96 SINGLE MODE: SATELLITES — hwinfo singleMode, the watch view's facts (sat_single), the transponder hybrid */
@@ -8792,6 +8793,18 @@ export default function SDRScreen({ route, navigation }: Props) {
       onSatList: (l) => {
         if (destroyed.current) return;
         satListRef.current = l; setSatList(l);
+        /* ★★ b101 ORBIT DATA FROM THIS PHONE: the server could not fetch it — fetch vibesdr.net's sats.json ONCE per
+         *  session and hand it over (satPlace.ts satDataGive); a failure says why and stops (no retry loops). */
+        if (l.dataFrom === 'client' && !satGiveDoneRef.current) {
+          satGiveDoneRef.current = true;
+          const base = connectBase.replace(/\/+$/, '').replace(/^ws(s?):/, 'http$1:');
+          void satDataGive(base).then((r) => {
+            if (destroyed.current) return;
+            if (!r.ok) { appAlert('Satellite data', r.why); return; }
+            (client.current as unknown as { satList?: () => void } | null)?.satList?.();
+            fetchOccupancy(base).then(o => { if (!destroyed.current && o?.sat) setSatCap(o.sat); }).catch(() => {});
+          });
+        }
         if (satRemRef.current.size) { satRemRef.current.refresh(satSrvKeyRef.current, l); setSatRemN(satRemRef.current.size); }   // ★ 1.6 a new element set moves the reminder
         if (satSchedRef.current.all(satSrvKeyRef.current).length) { satSchedRef.current.refresh(satSrvKeyRef.current, l); satSchedSave(); }   // ★★★ beta96 … and a scheduled pass
       },

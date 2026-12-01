@@ -1015,6 +1015,9 @@ public:
      *  main.cpp (satcat.cpp) and the Android app's server (vibe_localsdr_jni.cpp, the same satcat.cpp). Unset = the
      *  list carries no `synced` / `fetching` and nothing is fetched on open (iOS, the handheld). */
     static void setSatSupplyHooks(std::function<long long()> synced, std::function<bool()> fetching, std::function<bool()> kick);
+    /** ★★ b101 orbit data a LISTENER fetched (POST /vibeserver/sat-data): the supply's vssat::acceptFromListener —
+     *  200 = taken, else an HTTP-style code and why. Unset = this build takes none. */
+    static void setSatGivenHook(std::function<int(const std::string& body, std::string& why)> fn);
     /** Is the running source an SDRplay? The client's controls differ materially. */
     bool isSdrplay() const;
     /** RF gain positions on an RSP (0 = not an RSP / no radio). */

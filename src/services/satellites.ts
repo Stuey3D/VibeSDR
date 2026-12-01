@@ -61,7 +61,10 @@ export interface SatSource {
    *  client does not guess. */
   pickPrivate?: boolean;
 }
-export interface SatList { time: string; located: boolean; now: number; why?: string; source?: SatSource; sats: SatInfo[] }
+export interface SatList { time: string; located: boolean; now: number; why?: string; source?: SatSource; sats: SatInfo[];
+  /** ★★ b101 the server could not fetch the orbit data itself: this device fetches vibesdr.net's sats.json and hands it
+   *  over (satPlace.ts satDataGive) — once per need. */
+  dataFrom?: 'client' }
 export interface SatReadout {
   state: SatLockState; why?: string; shared?: boolean;
   id?: string; name?: string; norad?: number; tx?: string; loop?: string; consumer?: string;
@@ -136,7 +139,8 @@ export function parseSatList(m: unknown): SatList | null {
         synced: num(so.synced), fetching: so.fetching === true,
         pickPrivate: so.pickPrivate === true ? true : so.pickPrivate === false ? false : undefined }
     : undefined;
-  return { time: str(o.time, 8) ?? 'none', located: o.located === true, now: num(o.now) ?? Date.now() / 1000, why: str(o.why, 200), source, sats };
+  return { time: str(o.time, 8) ?? 'none', located: o.located === true, now: num(o.now) ?? Date.now() / 1000, why: str(o.why, 200), source, sats,
+           ...(o.dataFrom === 'client' ? { dataFrom: 'client' as const } : {}) };
 }
 
 export function parseSatReadout(m: unknown): SatReadout | null {
@@ -250,12 +254,13 @@ export function satCapFrom(j: Record<string, unknown> | null | undefined): SatCa
   // ★★ beta94 `dopplerNeed: "location"` = the engine has no position (Local Hardware offers its own — satPlace.ts)
   // ★★ b101 `dopplerPlace: "client"` = a VibeServer Simple: the LISTENER gives that position (satPlace.ts satPlaceTo)
   return { ok: !why, why, ...(!why || j.dopplerNeed !== 'location' ? {} : { need: 'location' as const }),
-           ...(j.dopplerPlace === 'client' ? { place: 'client' as const } : {}) };
+           ...(j.dopplerPlace === 'client' ? { place: 'client' as const } : {}),
+           ...(j.dopplerData === 'client' ? { data: 'client' as const } : {}) };   // ★★ b101 no internet there: bring the orbit data
 }
 /** hwinfo's satellite capability: `need` = what is missing, where the client can supply it (beta94: a position);
  *  ★★ b101 `place: 'client'` = this server takes the listener's position (VibeServer Simple, no owner location — sent
  *  whether or not one is given yet, so it can be changed). */
-export type SatCap = { ok: boolean; why: string; need?: 'location'; place?: 'client' };
+export type SatCap = { ok: boolean; why: string; need?: 'location'; place?: 'client'; data?: 'client' };
 
 // ── words ──────────────────────────────────────────────────────────────────────────────────────────────────────
 /** The white text beside the digits: "ISS · ▼ 3.21 kHz" (brief §10: name · direction · offset, 2 dp kHz). */

@@ -2271,6 +2271,8 @@ static bool vsSatModesAllowed();                       // ★★★ beta96 the o
 static std::string vsSatWhyNot();                      // "" = a lock can be tried now
 static bool vsSatClientPlaces();                       // ★★ b101 VibeServer Simple: the listener gives the sky's position
 static std::string vsSatCapJson();                     // ★★ b101 vibeserver.json's doppler fields (and the place answer's)
+static bool vsSatDataFromClient();                     // ★★ b101 the listener brings the orbit data (no internet here)
+static int vsSatGiven(const std::string& body, std::string& why);   // ★★ b101 …through the supply (satcat)
 static std::string vsSatReachWhy(double lo, double hi); // ★ V12 SATELLITE MODE: "" = reaches, else why (greyed in the list)
 static vibe::sat::SupplyInfo vsSatSupply(bool kickIfEmpty);   // ★ the orbit-data supply for sat_list (+ the on-open fetch)
 static std::string vsSondeWhyNot(const vibers41::Band* b = nullptr);   // "" = it can run here now
@@ -25883,6 +25885,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             std::string why = vsSatWhyNot();
             if (supply.fetching && why.rfind("NO SAT DATA", 0) == 0) why = "Fetching orbit data\xe2\x80\xa6";
             if (!why.empty()) j.insert(j.size() - 1, ",\"why\":\"" + vibe::sat::jsonEsc(why) + "\"");
+            if (vsSatDataFromClient()) j.insert(j.size() - 1, ",\"dataFrom\":\"client\"");   // ★★ b101 bring the orbit data
             sendText(sock, j);
             { const std::string sj = satSingleJson(); if (!sj.empty()) sendText(sock, sj); }   // ★★★ beta96 the watch view's timetable
             satTellRoomPick(sock);   // ★★★ beta94 a joiner's box shows the room's pick (and follows its ORBCOMM decoder)
@@ -30457,6 +30460,42 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *    tunnel — the RTL-TCP door's and RAW IQ OUT's rule. ★ Only while NO admin password exists: the code opens the
          *    step that SETS the first one, and nothing else. After it, the page signs in with that password the ordinary
          *    way (vsAdminProof). The code and the password are never logged. */
+        /* ★★ b101 ORBIT DATA FROM A LISTENER (Stuart 12-01) — POST /vibeserver/sat-data, the body vibesdr.net's sats.json
+         *  exactly as the listener's device fetched it (https://vibeserver.vibesdr.net/api/sats — never CelesTrak).
+         *  ★ HOME NETWORK ONLY (the socket's own peer private, not through the tunnel — setup-code's rule): a stranger never
+         *    supplies the sky. ★ Only while this server says it needs it (vsSatDataFromClient: its own fetch failed, no data);
+         *    the supply then checks it is the mirror's file, newer than anything here, and that no fresh copy of its own exists
+         *    (vssat::acceptFromListener). ★ Bounded: Content-Length up to vssat's 256 KB, read whole only then (NO OOM). */
+        } else if (reqLine.rfind("POST /vibeserver/sat-data", 0) == 0) {
+            auto reply = [&](int code, const std::string& body) {
+                sock->sendstr("HTTP/1.1 " + std::to_string(code) + (code == 200 ? " OK" : " Refused") +
+                              "\r\nContent-Type: application/json\r\nCache-Control: no-store"
+                              "\r\nConnection: close\r\nContent-Length: " +
+                              std::to_string(body.size()) + "\r\n\r\n" + body);
+                sock->close();
+            };
+            auto no = [&](int code, const std::string& why) { reply(code, "{\"ok\":false,\"why\":\"" + jsonEscape(why) + "\"}"); };
+            static const char* testPeer = std::getenv("VIBE_TEST_LANONLY_PEER");   // ★ TESTS ONLY, as the lanOnly gate
+            const std::string peer = testPeer && *testPeer ? std::string(testPeer) : sock->socketPeerAddress();
+            if (!isPrivateIp(peer) || viaTunnel(*sock)) { no(403, "Only a device on this server's own network can give it satellite data"); return; }
+            const long long clen = contentLength;
+            if (clen <= 0 || clen > (long long)(256 * 1024)) { no(413, "missing or oversized body"); return; }
+            if (!vsSatDataFromClient()) { no(409, "This server does not need satellite data from a listener"); return; }
+            std::string body((size_t)clen, '\0');
+            size_t got = 0;
+            while (got < body.size()) {
+                int n = sock->recv((uint8_t*)&body[got], body.size() - got, false, 5000);
+                if (n <= 0) break;
+                got += (size_t)n;
+            }
+            if (got != body.size()) { no(400, "short body"); return; }
+            std::string why;
+            const int code = vsSatGiven(body, why);
+            LOGI("[sat] orbit data from a listener at %s: %s", peer.c_str(), code == 200 ? "taken (the server could not fetch its own)" : why.c_str());
+            if (code != 200) { no(code, why); return; }
+            reply(200, "{\"ok\":true,\"satellites\":" + std::to_string(satEngine().elementCount()) + "}");
+            return;
+
         } else if (reqLine.rfind("POST /vibeserver/setup-code", 0) == 0) {
             auto reply = [&](int code, const char* status, const std::string& body) {
                 sock->sendstr("HTTP/1.1 " + std::to_string(code) + " " + status +
@@ -48441,6 +48480,17 @@ static std::string g_satNote;   // ★ the supply's reason for no data (satcat.c
 // ★★ V12 SATELLITE MODE: the supply's hooks (setSatSupplyHooks) — under g_satNoteMtx
 static std::function<long long()> g_satSyncedFn;
 static std::function<bool()> g_satFetchingFn, g_satKickFn;
+static std::function<int(const std::string&, std::string&)> g_satGivenFn;   // ★★ b101 under g_satNoteMtx
+/** ★★ b101 ORBIT DATA FROM THE LISTENER — this server needs it: a supply here that has TRIED and failed (its reason in
+ *  g_satNote: no internet, the mirror unreachable), nothing being fetched now, no orbit data at all, and a radio that
+ *  reaches a downlink. The client then fetches vibesdr.net's sats.json itself and POSTs it (/vibeserver/sat-data). */
+static bool vsSatDataFromClient() {
+    if (g_vsHandheld.load() || satEngine().elementCount() > 0) return false;
+    std::function<bool()> fet; bool given, noted;
+    { std::lock_guard<std::mutex> lk(g_satNoteMtx); fet = g_satFetchingFn; given = !!g_satGivenFn; noted = !g_satNote.empty(); }
+    if (!given || !noted || (fet && fet())) return false;
+    return vsSatAnyReach();
+}
 /** sat_list's `source.synced` / `source.fetching` — and ★★ THE ON-OPEN FETCH (item 9): asked with `kickIfEmpty` (a
  *  listener's sat_list) on a server with no orbit data that has never synced, it starts the fetch at once. */
 static vibe::sat::SupplyInfo vsSatSupply(bool kickIfEmpty) {
@@ -48469,6 +48519,8 @@ static std::string vsSatCapJson() {
         // ★★ b101 VIBESERVER SIMPLE: …and WHO gives it — the listener (`{"type":"sat","op":"place"}`). Sent while the
         //    owner has none, placed or not, so the client can offer to change it (vibe_sat_observer.h clientPlaces).
         if (vsSatClientPlaces()) j += ",\"dopplerPlace\":\"client\"";
+        // ★★ b101 …and the orbit data: this server could not fetch it — the listener's device brings it
+        if (vsSatDataFromClient()) j += ",\"dopplerData\":\"client\"";
     }
     return j;
 }
@@ -50323,6 +50375,15 @@ int LocalSdrShim::satLoadSats(const std::string& json, std::string* err) {
     return n;
 }
 bool LocalSdrShim::satWanted() { return vsSatAnyReach(); }
+void LocalSdrShim::setSatGivenHook(std::function<int(const std::string&, std::string&)> fn) {
+    std::lock_guard<std::mutex> lk(g_satNoteMtx); g_satGivenFn = std::move(fn);
+}
+static int vsSatGiven(const std::string& body, std::string& why) {
+    std::function<int(const std::string&, std::string&)> fn;
+    { std::lock_guard<std::mutex> lk(g_satNoteMtx); fn = g_satGivenFn; }
+    if (!fn) { why = "This server takes no satellite data from a listener"; return 501; }
+    return fn(body, why);
+}
 void LocalSdrShim::setSatSupplyNote(const std::string& note) { std::lock_guard<std::mutex> lk(g_satNoteMtx); g_satNote = note; }
 void LocalSdrShim::setSatSupplyHooks(std::function<long long()> synced, std::function<bool()> fetching, std::function<bool()> kick) {
     std::lock_guard<std::mutex> lk(g_satNoteMtx);

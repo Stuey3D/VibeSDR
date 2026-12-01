@@ -311,6 +311,8 @@ Java_com_vibesdr_app_VibeMapGL_nativeInitSats(JNIEnv* env, jclass cls, jstring j
     if (!loaded.exchange(true) && vssat::loadFromCache() > 0) LOGI("satellite data: from this phone's copy");
     vibe::LocalSdrShim::setSatSupplyNote(vssat::listenerNote());
     vibe::LocalSdrShim::setSatSupplyHooks([] { return vssat::lastSynced(); }, [] { return vssat::fetching(); }, [] { return vssat::kick(); });
+    // ★★ b101 a phone server with no internet takes the same sats.json from a listener on its home network
+    vibe::LocalSdrShim::setSatGivenHook([](const std::string& b, std::string& why) { return vssat::acceptFromListener(b, why); });
     vssat::RunnerHooks h;
     h.wanted = [] { return vibe::LocalSdrShim::satWanted(); };
     h.note = [](const std::string& n) { vibe::LocalSdrShim::setSatSupplyNote(n); };

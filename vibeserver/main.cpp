@@ -4580,6 +4580,8 @@ int main(int argc, char** argv) {
         // ★★ V12 SATELLITE MODE (docs/v12/SATELLITE-MODE.md item 9/10): sat_list reports the last sync and a fetch in
         //    progress, and a listener opening SATELLITE on a server with NO orbit data kicks the fetch at once.
         LocalSdrShim::setSatSupplyHooks([] { return vssat::lastSynced(); }, [] { return vssat::fetching(); }, [] { return vssat::kick(); });
+        // ★★ b101 a server cut off from the internet takes the same sats.json from a listener on its home network
+        LocalSdrShim::setSatGivenHook([](const std::string& b, std::string& why) { return vssat::acceptFromListener(b, why); });
         vssat::RunnerHooks h;
         h.wanted = [] { return LocalSdrShim::satWanted(); };
         h.note = [](const std::string& n) { LocalSdrShim::setSatSupplyNote(n); };

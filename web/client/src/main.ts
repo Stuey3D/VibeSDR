@@ -98,7 +98,7 @@ import { lazyModule, lazyNotice, setLazyNotice } from './lazy/lazyModule';   // 
 const satMod = lazyModule(() => import('./satellites'), 'SATELLITE');
 import { SatStepKeeper, satAnchorX, satFollowCentreHz, satViewMove, satClickDialHz, satPassbandOf, spotBandCell, spotViaText, type SatPassband } from '../../../src/services/satTune';   // ★★★ beta97 tuning inside a pass
 import { satSingleWatch, SAT_SINGLE_WHY, type SatHybridInfo } from '../../../src/services/satSingle';   // ★★★ beta96 single mode: satellites   // ★★★ V12 SATELLITE mode — the window (timetable, pick box, half-globe, AUTO DOPPLER)
-import { satLocatorSquare, satPlaceStoreKey } from '../../../src/services/satPlace';   // ★★ b101 VibeServer Simple
+import { satDataGive, satLocatorSquare, satPlaceStoreKey, SAT_DATA_DONE, SAT_DATA_FETCHING } from '../../../src/services/satPlace';   // ★★ b101 VibeServer Simple
 import { parseSatTelemetry, satCapFrom, satDopplerBadge, satMarkerShiftHz, satPacketBaud, SAT_BEACON_AUDIO_HALF_HZ, SAT_BEACON_SKIM_HZ, type SatCap, type SatDopBadge, type SatPicked, type SatTx, type SatVfoB } from '../../../src/services/satellites';
 import { fitDefault, rateUnit, rateUnitWord } from '../../../src/utils/mapCards';
 import { acTagsFor, acTagHtml } from '../../../src/utils/acTags';   // ★★★ beta96 MIL / emergency tags, one source   // ★★★ beta96 the map control cards' shared rules
@@ -1615,6 +1615,7 @@ async function connect(host: string, pin: string) {
   //    subresource, wherever it points. On a plain http page both stay as they were.
   const httpBaseUrl = httpBase(host);
   const wsBaseUrl = wsBase(host);
+  satGiveBase = httpBaseUrl; satGiveDone = false;   // ★★ b101 orbit data from this device: once per connection
 
   let auth: AuthState;
   const proof = pin ? '' : pinProof();   // ★ a PIN typed here wins over the directory's proof
@@ -2179,7 +2180,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     onAvdataError: (why: string) => { showPill(why, 7000); if (avOn && !avReport) avUiOff(); },
     onSondes: (r) => onSdReport(r),
     // ★★ b100 page diet: satWith — a message that arrives while the window's code is still on its way waits for it
-    onSatList: (l) => satWith((p) => p.onList(l)),
+    onSatList: (l) => { satWith((p) => p.onList(l)); if (l.dataFrom === 'client') satDataFromHere(); },
     onSatSingle: (s1) => { satWith((p) => p.onSingle(s1)); },                                 // ★★★ beta96 the watch view
     onSatHybrid: (h) => { satHybridNow = h; satWith((p) => p.onHybrid(h)); },                // ★★★ beta96 the transponder pass
     onSat: (r) => {
@@ -12386,6 +12387,21 @@ function satPlaceGive(sq: { lat: number; lon: number; grid: string } | null) {
   spec?.satPlace(sq);
 }
 let satPlaceSentAt = 0;
+/* ★★ b101 ORBIT DATA FROM THIS DEVICE: the server could not fetch it (sat_list `dataFrom: "client"`) — this page fetches
+ *  vibesdr.net's sats.json ONCE per connection and hands it over (satPlace.ts satDataGive); any failure says why and
+ *  stops (no retry loops). Asked only while SATELLITE is open (sat_list is its question). */
+let satGiveBase = '', satGiveDone = false;
+function satDataFromHere() {
+  if (satGiveDone || !satGiveBase) return;
+  satGiveDone = true;
+  showPill(SAT_DATA_FETCHING, 6000);
+  void satDataGive(satGiveBase).then(async (r) => {
+    showPill(r.ok ? SAT_DATA_DONE : r.why, r.ok ? 5000 : 9000);
+    if (!r.ok) return;
+    spec?.satList();
+    try { const v = await fetchVsJson(`${satGiveBase}/vibeserver.json`); if (v.ok) satReadCap(await v.json()); } catch { /* the next connect reads it */ }
+  });
+}
 function satPlaceAuto() {
   if (satCap?.place !== 'client' || satCap.need !== 'location') return;
   const sq = satLocatorSquare(satPlaceGrid());
