@@ -317,8 +317,9 @@ try {
   ok(await js(`document.querySelectorAll(".modeGrp button[data-mgroup-set]").length === 10 && [...document.querySelectorAll(".modeGrp button[data-mgroup-set]")].every(b => b.tagName === "BUTTON" && b.tabIndex === 0)`),
      'each group has ALL ON and ALL OFF — real buttons, in the tab order (keyboard / TV remote)');
   ok(await js(`${box('rds')}.closest(".modeGrp").dataset.mgroup === "vhf"`), 'Advanced RDS is drawn in VHF (it still needs WFM)');
-  ok(await js(`(() => { const b = ${box('dvsig')}, t = b.parentElement.querySelector(".lbl"); const r1 = b.getBoundingClientRect(), r2 = t.getBoundingClientRect(); return r2.left > r1.right - 1 && r2.top < r1.bottom; })()`),
-     'the long "Digital voice ID" label wraps BESIDE its tick box, not under it');
+  { const g = await js(`(() => { const b = ${box('dvsig')}, t = b.parentElement.querySelector(".lbl"); b.scrollIntoView(); const r1 = b.getBoundingClientRect(), r2 = t.getBoundingClientRect();
+                                return [Math.round(r1.left), Math.round(r1.right), Math.round(r1.top), Math.round(r1.bottom), Math.round(r2.left), Math.round(r2.top), getComputedStyle(b.parentElement).flexWrap, getComputedStyle(b.parentElement).display]; })()`) || [];
+    ok(g[4] > g[1] - 1 && g[5] < g[3], `the long "Digital voice ID" label wraps BESIDE its tick box, not under it (${JSON.stringify(g)})`); }
   for (const [g, mid] of [['hf', 'aprs-hf'], ['vhf', 'aprs-vhf'], ['hf', 'selcal-hf'], ['vhf', 'selcal-vhf']]) ok(await inGroup(g, mid), `"${mid}" is in ${g}`);
   await click('wfm');
   ok(await js(`${box('rds')}.disabled && ${box('rds')}.offsetParent !== null`), '…WFM off greys it, still shown');
@@ -349,6 +350,7 @@ try {
   await js(`document.querySelector('.modeGrp[data-mgroup="basic"] button[data-mgroup-set="1"]').click(); 1`);
   ok((await own()) === before, `Basic ALL ON: back as it was (${await own()})`);
   await shot('modes-groups.png', '#modeCard');
+  await shot('modes-vhf-group.png', '.modeGrp[data-mgroup="vhf"]');
 
   console.log('── saved: the radio enforces DSC – VHF off only ──');
   const m0 = fs.statSync(cfgPath).mtimeMs;
