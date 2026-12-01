@@ -9,10 +9,15 @@
  *  - The app's OWN engine (Local Hardware: a radio on this phone, or rtl_tcp / SpyServer through this phone's shim) with
  *    hwinfo's `dopplerNeed: "location"`: the key is drawn and SELECTABLE; the box opens on the prompt (ENABLE LOCATION /
  *    a town or locator). The position goes to this phone's satellite engine only (setSatObserver) — never to a server.
+ *  - ★★ b101 A VIBESERVER SIMPLE (hwinfo `dopplerPlace: "client"` — LAN only, one listener, no owner location; Stuart
+ *    12-01: "in simple mode we should allow satellite mode however the client needs to supply the location and obtain
+ *    the passes"): the same prompt, but the position goes to THAT server over its socket (`{"type":"sat","op":"place"}`),
+ *    snapped to its 4-character grid square here and again on the server; the server computes the passes and Doppler.
  *  - Anywhere else (a real server with no location): the menu's rule, unchanged — a refused key is not drawn unless on
  *    (Stuart 10-27: the reason is the owner's to fix, not the listener's).
  */
-import type { SatCap } from './satellites';
+import { satCapFrom, type SatCap } from './satellites';
+import { gridToLatLon, latLonToGrid } from './grid';
 
 /** Where Local Hardware's position came from: the user typed a town / locator (kept on this phone; it wins), or the
  *  phone's own location. */
@@ -26,10 +31,55 @@ export function satOwnEngine(o: { os: string; isLocal: boolean; localHost?: stri
   return o.os === 'android' && o.isLocal && !o.localHost && o.hasNative;
 }
 
-/** The engine says it has no position, and THIS app can give it one. */
-export function satNeedsPlace(cap: SatCap | null | undefined, ownEngine: boolean): boolean {
-  return ownEngine && !!cap && !cap.ok && cap.need === 'location';
+/** ★★ b101 WHERE a position for the satellite engine goes: this phone's own engine ('engine', Local Hardware), the server
+ *  over its socket ('server', a VibeServer Simple that asks for the listener's — `place: 'client'`), or nowhere (null). */
+export function satPlaceTo(cap: SatCap | null | undefined, ownEngine: boolean): 'engine' | 'server' | null {
+  if (!cap) return null;
+  if (ownEngine) return 'engine';
+  return cap.place === 'client' ? 'server' : null;
 }
+
+/** The engine says it has no position, and THIS app can give it one (its own engine, or ★★ b101 a Simple server's). */
+export function satNeedsPlace(cap: SatCap | null | undefined, ownEngine: boolean): boolean {
+  return !!satPlaceTo(cap, ownEngine) && !!cap && !cap.ok && cap.need === 'location';
+}
+
+/* ── ★★ b101 VIBESERVER SIMPLE: the listener's position over the server's socket ─────────────────────────────────────── */
+/** A position snapped to the CENTRE of its 4-character Maidenhead square (2° × 1°) — all a Simple server is ever sent
+ *  (the server snaps again, whatever arrives). `grid` = the square ("IO92"). null = not a position on Earth / 0,0. */
+export function satSquare(lat: number, lon: number): { lat: number; lon: number; grid: string } | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || (lat === 0 && lon === 0)) return null;
+  const grid = latLonToGrid(lat, lon).slice(0, 4);
+  const c = gridToLatLon(grid);
+  return c ? { lat: c.lat, lon: c.lon, grid } : null;
+}
+/** A typed Maidenhead locator (4 or 6 characters, any case, spaces ignored) → its square. null = not a locator. */
+export function satLocatorSquare(text: string): { lat: number; lon: number; grid: string } | null {
+  const t = String(text ?? '').replace(/\s+/g, '').slice(0, 12);
+  if (!/^[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?$/.test(t)) return null;
+  const c = gridToLatLon(t);
+  return c ? satSquare(c.lat, c.lon) : null;
+}
+/** `{"type":"sat","op":"place","lat","lon"}` — the square's centre only; `null` = CLEAR (`"clear":1`). */
+export function satPlaceMsg(p: { lat: number; lon: number } | null): Record<string, unknown> | null {
+  if (!p) return { type: 'sat', op: 'place', clear: 1 };
+  const q = satSquare(p.lat, p.lon);
+  return q ? { type: 'sat', op: 'place', lat: q.lat, lon: q.lon } : null;
+}
+/** The server's answer: `placed` (with its square), `cleared`, or `OFF` (refused, with why). null = not a place answer.
+ *  `cap` = the satellite capability as it now stands (the answer carries vibeserver.json's doppler fields — hwinfo on the
+ *  socket does not, and the client read vibeserver.json at connect). null = the answer had none. */
+export type SatPlaceReply = { state: 'placed' | 'cleared' | 'OFF'; grid?: string; why?: string; cap: SatCap | null };
+export function parseSatPlaceReply(m: unknown): SatPlaceReply | null {
+  const o = m as Record<string, unknown> | null;
+  if (!o || o.type !== 'sat' || o.op !== 'place') return null;
+  const state = o.state === 'placed' || o.state === 'cleared' ? o.state : 'OFF';
+  const grid = typeof o.grid === 'string' && /^[A-R]{2}[0-9]{2}$/.test(o.grid) ? o.grid : undefined;
+  const why = typeof o.why === 'string' ? o.why.slice(0, 200) : undefined;
+  return { state, ...(grid ? { grid } : {}), ...(why ? { why } : {}), cap: satCapFrom(o) };
+}
+/** Where a browser remembers the square it gave a Simple server (per server: `host`), re-sent on every connect. */
+export const satPlaceStoreKey = (host: string) => `vibe.satPlace.${String(host || '').slice(0, 120)}`;
 
 /** The SATELLITE key: drawn? / greyed with a reason? / opens on the position prompt?
  *  `avail` false = not drawn. `why` set = drawn dimmed (a press says it). `prompt` = selectable, opens on the prompt. */
@@ -52,6 +102,18 @@ export const SAT_PLACE_PRIVATE =
   'It stays on this phone: it is used for satellites, spot distances and the maps in Local Hardware, and is never ' +
   'sent to a server or published.';
 export const SAT_PLACE_ENTRY_HINT = 'Town or locator (e.g. Northampton or IO92nh)';
+/** ★★ b101 the words where the position goes to a VibeServer Simple (not this phone's own engine). */
+export const SAT_PLACE_SERVER_TEXT =
+  'Satellites need your location to calculate Doppler. Nearest town / grid square is enough.';
+export const SAT_PLACE_SERVER_PRIVATE =
+  'Only its grid square (about 110 km across) goes to this server, for the satellite passes only — never published or ' +
+  'listed, and forgotten when the server restarts.';
+export const SAT_PLACE_LOCATOR_HINT = 'Grid square, e.g. IO92 or IO92nh';
+/** The web page's version: it takes a grid square only (no town lookup in the page). */
+export const SAT_PLACE_WEB_TEXT =
+  'Satellites need your location to calculate Doppler. Your grid square is enough — the nearest town’s will do.';
+export const SAT_PLACE_NO_FIX = 'This browser did not give a location — type your grid square instead.';
+export const SAT_PLACE_BAD_LOCATOR = 'That is not a grid square — four or six characters, such as IO92 or IO92nh.';
 export const SAT_PLACE_DENIED =
   'VibeSDR is not allowed to use this phone’s location. Allow it in the phone’s Settings (Apps › VibeSDR › ' +
   'Permissions › Location), or type the nearest town or your locator instead.';

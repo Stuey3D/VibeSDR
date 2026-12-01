@@ -248,10 +248,14 @@ export function satCapFrom(j: Record<string, unknown> | null | undefined): SatCa
   if (typeof j.onlyMode === 'string' && j.onlyMode) return null;
   const why = str(j.dopplerWhy, 200) ?? '';
   // ★★ beta94 `dopplerNeed: "location"` = the engine has no position (Local Hardware offers its own — satPlace.ts)
-  return { ok: !why, why, ...(!why || j.dopplerNeed !== 'location' ? {} : { need: 'location' as const }) };
+  // ★★ b101 `dopplerPlace: "client"` = a VibeServer Simple: the LISTENER gives that position (satPlace.ts satPlaceTo)
+  return { ok: !why, why, ...(!why || j.dopplerNeed !== 'location' ? {} : { need: 'location' as const }),
+           ...(j.dopplerPlace === 'client' ? { place: 'client' as const } : {}) };
 }
-/** hwinfo's satellite capability: `need` = what is missing, where the client can supply it (beta94: a position). */
-export type SatCap = { ok: boolean; why: string; need?: 'location' };
+/** hwinfo's satellite capability: `need` = what is missing, where the client can supply it (beta94: a position);
+ *  ★★ b101 `place: 'client'` = this server takes the listener's position (VibeServer Simple, no owner location — sent
+ *  whether or not one is given yet, so it can be changed). */
+export type SatCap = { ok: boolean; why: string; need?: 'location'; place?: 'client' };
 
 // ── words ──────────────────────────────────────────────────────────────────────────────────────────────────────
 /** The white text beside the digits: "ISS · ▼ 3.21 kHz" (brief §10: name · direction · offset, 2 dp kHz). */

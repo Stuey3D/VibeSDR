@@ -3,7 +3,8 @@
 //
 // §1 the rule, every combination of reach / location / the owner's switches: offered only with a downlink in reach, a
 //    location, "sat" not blocked and at least one of NFM / USB / LSB left on.
-// §2 the shim (source contract): vsSatOffered asks exactly vsSatAnyReach, the engine's observer and vsModeBlocked; "sat"
+// §2 the shim (source contract): vsSatOffered asks exactly vsSatAnyReach, the engine's observer (★★ b101 only when it is
+//    the OWNER's — a VibeServer Simple listener's position never earns a listing badge) and vsModeBlocked; "sat"
 //    is appended to `modes` AFTER the kOffer loop (it is not a Setup switch, so rc.has() would drop it) and inside the
 //    same builder that publishes `"modes":`; never added to kOffer itself.
 // ★ Silent; no radio, no network.
@@ -56,8 +57,8 @@ int main() {
         CHECK(f != std::string::npos, "vsSatOffered is defined");
         if (f != std::string::npos) {
             const std::string body = src.substr(f, src.find("\n}\n", f) - f);
-            CHECK(body.find("offeredInModes(vsSatAnyReach(), satEngine().haveObserver()") != std::string::npos,
-                  "vsSatOffered asks vsSatAnyReach and the engine's observer");
+            CHECK(body.find("offeredInModes(vsSatAnyReach(), satEngine().haveObserver() && vsSatOwnerLocated()") != std::string::npos,
+                  "vsSatOffered asks vsSatAnyReach and the engine's observer — the OWNER's (b101: never a Simple listener's)");
             CHECK(body.find("vsModeBlocked(m)") != std::string::npos, "…and the owner's blocked list");
         }
         const size_t k = src.find("static const char* kOffer[] = {");

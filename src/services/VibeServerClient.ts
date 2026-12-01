@@ -35,6 +35,7 @@ import { aisSanitise, aisTrailSanitise } from './tracks';   // ★ V12 AIS
 import { parseAvReport } from './aviation';   // ★ V12 Aircraft datalink
 import { parseSondeReport } from './sondes';   // ★ V12 radiosondes (RS41)
 import { vorMapSanitise } from './vorMap';     // ★ V12 the VOR / ILS map
+import { parseSatPlaceReply, satPlaceMsg } from './satPlace';   // ★★ b101 VibeServer Simple
 import { parseSatList, parseSatPicked, parseSatReadout, parseSatTrack, parseSatVfoB, satPickMsg, satDopplerMsg, satVfoBMsg, SAT_DROP_MSG, SAT_VFOB_OFF_MSG } from './satellites';   // ★ V12 satellites
 import { parseSatHybrid, parseSatSingle } from './satSingle';   // ★★★ beta96 single mode: satellites
 import { parseDecShared } from './sharedDecoders';   // ★★★ the room's decoder on a shared dial (2026-11-24)
@@ -385,6 +386,9 @@ export class VibeServerClient extends VibeServerWsClient {
     this.sendSpectrum(satPickMsg(norad, tx, doppler)); return true;
   }
   satDoppler(on: boolean) { this.sendSpectrum(satDopplerMsg(on)); }
+  /** ★★ b101 VIBESERVER SIMPLE: this listener's position for the server's satellite engine (its 4-character square's centre
+   *  only — satPlace.ts), or null = CLEAR. Moves no dial. */
+  satPlace(p: { lat: number; lon: number } | null) { const m = satPlaceMsg(p); if (m) this.sendSpectrum(m); }
   satDrop() { this.serverTakesDial(); this.sendSpectrum({ ...SAT_DROP_MSG }); }
   /** ★★★ beta92 OPEN IN VFO B: another downlink of the picked bird on THIS listener's VFO B (it moves nobody's dial — no
    *  ask-before-tuning; the server checks the window, the slots and VFO B's own rules). Off = VFO B's usual off. */
@@ -667,6 +671,8 @@ export class VibeServerClient extends VibeServerWsClient {
       case 'sat': {
         const pk = parseSatPicked(msg);   // ★★★ SATELLITE MODE: {"state":"picked"} answers a pick — not a readout
         if (pk) { this.callbacks.onSatPicked?.(pk); return true; }
+        const pl = parseSatPlaceReply(msg);   // ★★ b101 the answer to a position (a refusal is not the lock's OFF)
+        if (pl) { this.callbacks.onSatPlace?.(pl); return true; }
         const r = parseSatReadout(msg); if (r) { this.satFollowApply(r); this.callbacks.onSat?.(r); } return true;   // ★★★ beta94 the dial follows
       }
       case 'sat_track': { const t = parseSatTrack(msg); if (t) this.callbacks.onSatTrack?.(t); return true; }

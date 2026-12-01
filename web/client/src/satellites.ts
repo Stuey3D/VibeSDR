@@ -24,7 +24,10 @@ import { tlmChartsHtml, tlmEnsureCss } from './tlmChartsWeb';
 import { paintGlobe } from './globePaint';   // ★★★ beta97 the half-globe's painter (the pass preview paints with it too)
 import { PassPreviewView, PASS_PLAY_GLYPH, PREVIEW_CSS, previewId, type PassPreviewRow } from './satPreviewWeb';   // ★★★ beta97 PASS PREVIEW
 import { passLiveNow, passPreviewRow, PASS_PREVIEW_HINT, PASS_PREVIEW_WHAT, PASS_PREVIEW_STOP, PASS_GRADE_WORD } from '../../../src/services/satPreview';
-import { snrChipHtml } from '../../../src/utils/snrColour';   // ★ beta96 the colour-coded SNR per packet
+import { snrChipHtml } from '../../../src/utils/snrColour';
+import { satLocatorSquare, satSquare, SAT_PLACE_TITLE, SAT_PLACE_WEB_TEXT, SAT_PLACE_SERVER_PRIVATE, SAT_PLACE_LOCATOR_HINT,
+         SAT_PLACE_BAD_LOCATOR, SAT_PLACE_NO_FIX, type SatPlaceReply } from '../../../src/services/satPlace';   // ★★ b101 VibeServer Simple
+import type { SatCap } from '../../../src/services/satellites';   // ★ beta96 the colour-coded SNR per packet
 import {
   GLOBE_ARROW_PX, GLOBE_GLYPH, GLOBE_KEY_TEXT, GLOBE_RX_DOT, globeArrowPath, globeGlyph, globeLayers, satReadoutLayout, globeLandInk, SatReminders, globeLabels, satMapOffered, satRemindEnds, satRemindKeyText, SAT_REMIND_FORGET_WHAT, SAT_REMIND_SET_WHAT, satRemindLead,
   satRemindText, satRemindWhy, satTelemetryAbsentText, satTelemetryHead, satTelemetryHex, satTelemetryLine, satTelemetryMerge, satTxDetail, satUplinkText, satTxModeLabel,
@@ -84,6 +87,11 @@ export function liveRepaint(host: HTMLElement, html: string) {
 }
 
 export interface SatPanelDeps {
+  /** ★★ b101 VIBESERVER SIMPLE (hwinfo `dopplerPlace: "client"`): give the server this listener's square (null = FORGET) —
+   *  main.ts keeps it for this server and sends it (again on every connect). */
+  placeGive?: (sq: { lat: number; lon: number; grid: string } | null) => void;
+  /** the square this browser gave this server ('' = none) */
+  placeGrid?: () => string;
   /** ★★★ beta94 the transponder finder's LISTEN on a voice row: tune VFO A there (USB) and ask the finder to follow it */
   xpdrListen?: (row: XpdrRow) => void;
   /** ★★★ beta97 SKIM: the finder's FT8 / FT4 skimmer on / off ({"type":"xpdr_skim"}) */
@@ -185,6 +193,12 @@ const CSS = `
 #satPanel.big .sat-size svg path{transform:rotate(180deg);transform-origin:6px 3px}
 #satPanel .sat-dim{color:var(--text-dim)}
 #satPanel .sat-why{color:var(--text-dim);margin:0 0 4px}
+#satPanel .sat-place{border:1px solid var(--btn-border);border-radius:8px;padding:8px;margin:0 0 6px;display:grid;gap:6px}
+#satPanel .sat-place[hidden],#satPanel .sat-pll[hidden],#satPanel .sat-plm[hidden]{display:none}
+#satPanel .sat-plr{display:flex;gap:6px;min-width:0}
+#satPanel .sat-plr input{flex:1;min-width:0;font:inherit;text-transform:uppercase;padding:4px 6px;border:1px solid var(--btn-border);border-radius:6px;background:transparent;color:inherit}
+#satPanel .sat-plm{color:var(--text)}
+#satPanel .sat-pll{margin:0 0 4px}
 #satPanel .sat-box{border:1px solid var(--btn-border);border-radius:8px;padding:8px;margin:0 0 6px}
 #satPanel .sat-box[hidden]{display:none}
 #satPanel .sat-ro{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:center}
@@ -378,11 +392,19 @@ function xpdrCwPlainSet(on: boolean) {
   try { window.dispatchEvent(new CustomEvent('vibe:cwplain', { detail: on })); } catch { /* fine */ }
 }
 
+/** ★★ b101 a browser can give a position: geolocation in a SECURE context (https or localhost — a LAN http page is not). */
+function satGeoUsable(): boolean {
+  try { return !!window.isSecureContext && typeof navigator !== 'undefined' && !!navigator.geolocation; } catch { return false; }
+}
+
 export class SatPanel {
   private el: HTMLDivElement;
   private list: SatList | null = null;
   private ro: SatReadout | null = null;
-  private cap: { ok: boolean; why: string } | null = null;
+  private cap: SatCap | null = null;
+  /** ★★ b101 VibeServer Simple: the position prompt open by CHANGE (it opens by itself while the server has none) */
+  private placeEdit = false;
+  private placeMsg = '';
   private timer = 0;
   private listAt = 0;
   /** ★ in the mode (the key lit) — the window IS the mode: it closes only by leaving it (EXIT, the key, another mode). */
@@ -435,6 +457,7 @@ export class SatPanel {
   private now(): number { return (this.deps.now ? this.deps.now() : Date.now()) / 1000; }
   private srv(): string { return this.deps.serverKey?.() || location.host || 'server'; }
   // the skeleton's slots — built once, filled every second (the lent image canvas must never be re-created)
+  private sPlace!: HTMLElement; private sPlIn!: HTMLInputElement; private sPlMsg!: HTMLElement; private sPlLine!: HTMLElement;
   private sHead!: HTMLElement; private sHs!: HTMLElement; private sDot!: HTMLElement; private sWhy!: HTMLElement; private sBox!: HTMLElement; private sRo!: HTMLElement;
   private sUp!: HTMLElement;   // ★ beta91 "Downlink · Up 145.990 MHz · 67 Hz tone" under the big (downlink) frequency
   private sName!: HTMLElement; private sHz!: HTMLElement; private sCd!: HTMLElement; private sState!: HTMLElement;
@@ -504,6 +527,13 @@ export class SatPanel {
       + `<div class="sat-body">`
       + `<div class="sat-watch" data-s="watch" hidden></div>`
       + `<div class="sat-why" data-s="why" hidden></div>`
+      // ★★ b101 VIBESERVER SIMPLE: the listener gives the position (persistent — a re-render never wipes what is typed)
+      + `<div class="sat-place" data-s="place" hidden><b>${esc(SAT_PLACE_TITLE)}</b><div>${esc(SAT_PLACE_WEB_TEXT)}</div>`
+      +   `<div class="sat-plr"><input data-s="plin" maxlength="8" placeholder="${esc(SAT_PLACE_LOCATOR_HINT)}" aria-label="Your Maidenhead grid square" autocapitalize="characters" autocomplete="off" spellcheck="false">`
+      +   `<button data-act="place" title="Work the passes out for this grid square">USE</button></div>`
+      +   `<button data-act="placegps" hidden title="Ask this browser for its location (only its grid square is sent)">USE THIS DEVICE’S LOCATION</button>`
+      +   `<div class="sat-plm" data-s="plmsg" hidden></div><div class="sat-dim">${esc(SAT_PLACE_SERVER_PRIVATE)}</div></div>`
+      + `<div class="sat-dim sat-pll" data-s="plline" hidden></div>`
       + `<div class="sat-box" data-s="box" hidden><div class="sat-ro" data-s="ro"><div>`
       +   `<div class="sat-name" data-s="name"></div><div class="sat-big" data-s="hz"></div><div class="sat-dim" data-s="up" hidden></div>`
       +   `<div class="sat-cd" data-s="cd"></div><div class="sat-dim sat-ln" data-s="state"></div><div class="sat-vb" data-s="vb" hidden></div></div>`
@@ -523,6 +553,11 @@ export class SatPanel {
     const q = <T extends HTMLElement>(n: string) => this.el.querySelector(`[data-s="${n}"]`) as T;
     this.sHead = this.el.querySelector('.sat-h') as HTMLElement;
     this.sHs = q('hs'); this.sDot = this.el.querySelector('.sat-dot') as HTMLElement;
+    this.sPlace = q('place'); this.sPlIn = q<HTMLInputElement>('plin'); this.sPlMsg = q('plmsg'); this.sPlLine = q('plline');
+    // ★ USE THIS DEVICE'S LOCATION only where a browser can give one: geolocation in a SECURE context (a LAN server's plain
+    //   http page is not one — no dead control there)
+    (this.el.querySelector('[data-act="placegps"]') as HTMLButtonElement).hidden = !satGeoUsable();
+    this.sPlIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); this.placeTyped(); } });
     this.sWhy = q('why'); this.sBox = q('box'); this.sRo = q('ro'); this.sName = q('name'); this.sHz = q('hz'); this.sUp = q('up'); this.sCd = q('cd');
     this.sState = q('state'); this.sGlobe = q<HTMLCanvasElement>('globe'); this.sImg = q('img'); this.sPk = q('pk'); this.sSync = q('sync');
     this.sList = q<HTMLDetailsElement>('list'); this.sRows = q('rows'); this.sCredit = q('credit');
@@ -578,7 +613,49 @@ export class SatPanel {
   /** the box's bird's NORAD number (the pick, or the followed ORBCOMM bird) */
   private boxNorad(): number | null { return this.followNow()?.norad ?? null; }
   /** hwinfo's `doppler` / `dopplerWhy` (satCapFrom). null = no key at all. */
-  setCap(c: { ok: boolean; why: string } | null) { this.cap = c; if (!c) this.exit(true); else if (this.open) this.render(); }
+  setCap(c: SatCap | null) {
+    // ★★ b101 a position just arrived (Simple: the listener's): the list asked without one is asked again at once
+    const placedNow = this.cap?.need === 'location' && !!c && c.need !== 'location';
+    this.cap = c;
+    if (!c) { this.exit(true); return; }
+    if (placedNow && this.on) { this.deps.list(); this.listAt = Date.now(); }
+    if (this.open) this.render();
+  }
+  /** ★★ b101 VibeServer Simple: the prompt is up — the server has no position, or CHANGE was pressed. */
+  private placing(): boolean { return this.cap?.place === 'client' && (this.cap.need === 'location' || this.placeEdit); }
+  /** ★★ b101 the server's answer to this listener's position. */
+  onPlace(r: SatPlaceReply) {
+    if (r.state === 'OFF') this.placeMsg = r.why || 'The server did not take that position';
+    else { this.placeMsg = ''; this.placeEdit = false; this.sPlIn.value = ''; }
+    if (this.open) this.render();
+  }
+  private placeTyped() {
+    const sq = satLocatorSquare(this.sPlIn.value);
+    if (!sq) { this.placeMsg = SAT_PLACE_BAD_LOCATOR; this.render(); return; }
+    this.placeMsg = ''; this.deps.placeGive?.(sq); this.render();
+  }
+  private placeFromDevice() {
+    if (!satGeoUsable()) return;
+    this.placeMsg = 'Asking this browser for its location…'; this.render();
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { const sq = satSquare(pos.coords.latitude, pos.coords.longitude); this.placeMsg = sq ? '' : SAT_PLACE_NO_FIX; if (sq) this.deps.placeGive?.(sq); this.render(); },
+      () => { this.placeMsg = SAT_PLACE_NO_FIX; this.render(); },
+      { enableHighAccuracy: false, maximumAge: 600000, timeout: 15000 });
+  }
+  private paintPlace() {
+    const on = this.placing();
+    this.sPlace.hidden = !on;
+    this.sPlMsg.hidden = !this.placeMsg; this.sPlMsg.textContent = this.placeMsg;
+    // ★ placed: which square the passes are for, CHANGE, FORGET
+    const g = this.cap?.place === 'client' && !on && this.cap.need !== 'location' ? (this.deps.placeGrid?.() || '') : '';
+    const pl = this.cap?.place === 'client' && !on && this.cap.need !== 'location'
+      ? `${g ? `Passes worked out for your grid square ${esc(g)}` : 'Passes worked out for the position you gave'} `
+        + `<button data-act="placechange" title="Give another grid square">CHANGE</button>`
+        + (g ? ` <button data-act="placeforget" title="Take your position off this server">FORGET</button>` : '')
+      : '';
+    if (this.sPlLine.innerHTML !== pl) this.sPlLine.innerHTML = pl;
+    this.sPlLine.hidden = !pl;
+  }
   /** ★★★ beta96 single mode: satellites — watch only (hwinfo singleMode "sat", not the admin): no picks, no EXIT. */
   setWatch(on: boolean) {
     if (on === this.watch) return;
@@ -862,6 +939,11 @@ export class SatPanel {
     if (!b || b.disabled) return;
     const act = b.dataset.act;
     if (act === 'exit') { this.exit(); return; }
+    // ★★ b101 VibeServer Simple: the listener's position
+    if (act === 'place') { this.placeTyped(); return; }
+    if (act === 'placegps') { this.placeFromDevice(); return; }
+    if (act === 'placechange') { this.placeEdit = true; this.placeMsg = ''; this.render(); this.sPlIn.focus(); return; }
+    if (act === 'placeforget') { this.placeEdit = false; this.deps.placeGive?.(null); this.render(); return; }
     // ★★★ beta97 PASS PREVIEW: a row's ▶, and the preview's own keys
     if (act === 'pv') { const r = this.pvRowOf(b); if (r) this.pv.start(r, this.pvLive()); return; }
     if (act && act.startsWith('pv') && this.pv.onAct(act, b)) return;
@@ -987,7 +1069,8 @@ export class SatPanel {
 
   private render() {
     const now = this.now();
-    const cw = this.cap && !this.cap.ok ? this.cap.why : '';
+    const placing = this.placing();   // ★★ b101 VibeServer Simple: the prompt, not the reason
+    const cw = this.cap && !this.cap.ok && !(placing && this.cap.need === 'location') ? this.cap.why : '';
     const dop = this.sHead.querySelector('[data-act="doppler"]') as HTMLButtonElement;
     dop.classList.toggle('on', this.autoDoppler); dop.setAttribute('aria-pressed', String(this.autoDoppler));
     dop.disabled = !!cw;
@@ -995,7 +1078,8 @@ export class SatPanel {
     { const ex = this.sHead.querySelector('[data-act="exit"]') as HTMLButtonElement;
       ex.hidden = this.watch; this.sOnly.hidden = !this.watch;
       dop.hidden = this.watch && !this.hybrid;
-      this.sList.hidden = this.watch; }
+      this.sList.hidden = this.watch || (placing && this.cap?.need === 'location'); }
+    this.paintPlace();
     this.paintWatch(now);
     const live = this.readout();
     this.sDot.classList.toggle('on', !!live && live.state === 'TRACK');

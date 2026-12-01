@@ -98,7 +98,8 @@ import { lazyModule, lazyNotice, setLazyNotice } from './lazy/lazyModule';   // 
 const satMod = lazyModule(() => import('./satellites'), 'SATELLITE');
 import { SatStepKeeper, satAnchorX, satFollowCentreHz, satViewMove, satClickDialHz, satPassbandOf, spotBandCell, spotViaText, type SatPassband } from '../../../src/services/satTune';   // ★★★ beta97 tuning inside a pass
 import { satSingleWatch, SAT_SINGLE_WHY, type SatHybridInfo } from '../../../src/services/satSingle';   // ★★★ beta96 single mode: satellites   // ★★★ V12 SATELLITE mode — the window (timetable, pick box, half-globe, AUTO DOPPLER)
-import { parseSatTelemetry, satCapFrom, satDopplerBadge, satMarkerShiftHz, satPacketBaud, SAT_BEACON_AUDIO_HALF_HZ, SAT_BEACON_SKIM_HZ, type SatDopBadge, type SatPicked, type SatTx, type SatVfoB } from '../../../src/services/satellites';
+import { satLocatorSquare, satPlaceStoreKey } from '../../../src/services/satPlace';   // ★★ b101 VibeServer Simple
+import { parseSatTelemetry, satCapFrom, satDopplerBadge, satMarkerShiftHz, satPacketBaud, SAT_BEACON_AUDIO_HALF_HZ, SAT_BEACON_SKIM_HZ, type SatCap, type SatDopBadge, type SatPicked, type SatTx, type SatVfoB } from '../../../src/services/satellites';
 import { fitDefault, rateUnit, rateUnitWord } from '../../../src/utils/mapCards';
 import { acTagsFor, acTagHtml } from '../../../src/utils/acTags';   // ★★★ beta96 MIL / emergency tags, one source   // ★★★ beta96 the map control cards' shared rules
 import { compass8 as adsbCompass, aisIcon, aisLabel, aisCard, aisRows, aisStatus, aisSafetyHtml, aprsIcon,   aprsSanitise, type AisReport, type AprsList } from './tracks';
@@ -2189,6 +2190,8 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     },
     onSatTrack: (t) => satWith((p) => p.onTrack(t)),
     onSatPicked: (pk) => satWith((p) => p.onPicked(pk)),   // ★★★ SATELLITE: the server tuned, locked and attached the decoder
+    // ★★ b101 VibeServer Simple: the answer to this listener's position (a refusal says why, in the box or as a pill)
+    onSatPlace: (r) => { if (r.cap) { satCap = r.cap; satPanel?.setCap(satCap); } satPanel?.onPlace(r); if (r.state === 'OFF' && r.why && !satPanel?.open) showPill(r.why, 6000); },
     onDecShared: (l) => roomDecIn(l),                  // ★★★ the room's decoder on a shared dial (sharedDecoders.ts)
     onSatVfoB: (b) => satVfoBFollow(b),               // ★★★ beta92 OPEN IN VFO B: B on another downlink of the pick
     onSondesError: (why: string) => { showPill(why, 7000); if (sdOn && !sdReport) sdUiOff(); },
@@ -12371,12 +12374,35 @@ function satMarkerOffset(): number {
   // ★★★ beta94 less the finder's follow: the dial already shows it (spectrum.ts satFollowApply) — never counted twice
   return satMarkerShiftHz(r) + (r.rate ?? 0) * dt;
 }
-let satCap: { ok: boolean; why: string } | null = null;
+let satCap: SatCap | null = null;
+/* ★★ b101 VIBESERVER SIMPLE (hwinfo `dopplerPlace: "client"` — LAN only, one listener, no owner location): the LISTENER gives
+ *  the sky's position; the server works out the passes and the Doppler. The square this browser gave is kept per server
+ *  (satPlaceStoreKey) and sent again whenever the server says it has none (a reconnect, a server restart). */
+function satPlaceGrid(): string {
+  try { const g = localStorage.getItem(satPlaceStoreKey(location.host)) || ''; return satLocatorSquare(g)?.grid ?? ''; } catch { return ''; }
+}
+function satPlaceGive(sq: { lat: number; lon: number; grid: string } | null) {
+  try { if (sq) localStorage.setItem(satPlaceStoreKey(location.host), sq.grid); else localStorage.removeItem(satPlaceStoreKey(location.host)); } catch { /* this visit only */ }
+  spec?.satPlace(sq);
+}
+let satPlaceSentAt = 0;
+function satPlaceAuto() {
+  if (satCap?.place !== 'client' || satCap.need !== 'location') return;
+  const sq = satLocatorSquare(satPlaceGrid());
+  if (!sq || Date.now() - satPlaceSentAt < 5000) return;   // ★ floored: a refusing server is not asked in a loop
+  satPlaceSentAt = Date.now();
+  spec?.satPlace(sq);
+}
+/** The menus' view of the cap: a Simple server with no position yet is SELECTABLE — the box opens on the prompt. */
+function satMenuCap(): SatCap | null {
+  return satCap && !satCap.ok && satCap.need === 'location' && satCap.place === 'client' ? { ...satCap, ok: true, why: '' } : satCap;
+}
 let satPanel: SatPanel | null = null;
 /** ★ SATELLITE has the receiver — safe to call from code above this declaration, even during start-up (the VTS). */
 function satActiveSafe(): boolean { try { return !!satPanel?.active; } catch { return false; } }
 function satReadCap(j: any) {
   satCap = satCapFrom(j); satPanel?.setCap(satCap);
+  satPlaceAuto();   // ★★ b101
   if (satCap && !satPanel && satSchedStored(location.host)) satPanelGet();   // ★★★ beta96 a stored schedule runs with the mode off
 }
 /** ★★ b100 page diet: what waited for the window's code (satWith), in the order it arrived — a bounded queue. */
@@ -12419,6 +12445,8 @@ function satPanelGet(): SatPanel | null {
       image: (slot) => satLendImage(slot),
       track: (norad, aos, los) => spec?.satTrack(norad, aos, los),   // ★ 1.7 the pass's path (geo → the dotted orbit)
       rxName: () => serverName,                                      // ★ 1.8 the receiver dot's label
+      placeGive: satPlaceGive,                                       // ★★ b101 VibeServer Simple: the listener's square
+      placeGrid: satPlaceGrid,
       serverKey: () => location.host,                                // ★ 1.6 the reminders belong to this server
       connected: () => !!spec && spec.spectrumOpenSince() > 0,       // ★ 1.6 no connection = a reminder never fires
       enter: () => { if (!satPanel?.active) toggleSatMode(); },      // ★ 1.6 LISTEN goes in as the key does
@@ -13159,7 +13187,7 @@ function buildControls() {
     avOn:          () => avOn,
     toggleAv:      toggleAvMode,
     sdCap:         () => sdCap,          // ★ V12 radiosondes
-    satCap:        () => satCap,         // ★★★ V12 SATELLITE (a whole-radio mode)
+    satCap:        () => satMenuCap(),   // ★★★ V12 SATELLITE (a whole-radio mode) · ★★ b101 Simple: selectable, opens on the prompt
     satOn:         () => !!satPanel?.active,
     openSat:       toggleSatMode,
     sdOn:          () => sdOn,
@@ -17959,7 +17987,7 @@ setWholeRadioKeys(() => {
   // ★★★ V12 SATELLITE (docs/v12/SATELLITE-MODE.md): a whole-radio mode — every satellite, its passes, a pick tunes and
   //     decodes, AUTO DOPPLER. Only where the server offers `doppler` (the radio reaches a listed downlink); the menu's rule
   //     — not drawn while it cannot run, unless on (so it can be left).
-  add('sat', 'SATELLITE', onlyModeNow() && !satPanel?.active ? null : satCap, !!satPanel?.active, toggleSatMode, 'Satellites — pick one from the timetable: the radio tunes to it, follows its Doppler and decodes its pictures or packets');
+  add('sat', 'SATELLITE', onlyModeNow() && !satPanel?.active ? null : satMenuCap(), !!satPanel?.active, toggleSatMode, 'Satellites — pick one from the timetable: the radio tunes to it, follows its Doppler and decodes its pictures or packets');
   return keys;
 });
 

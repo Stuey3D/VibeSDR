@@ -45,4 +45,33 @@ private:
     double oLat_ = 0, oLon_ = 0, dLat_ = 0, dLon_ = 0;
 };
 
+/* ★★ b101 VIBESERVER SIMPLE — THE LISTENER PLACES THE SKY (Stuart 12-01: "in simple mode we should allow satellite mode
+ *  however the client needs to supply the location and obtain the passes"). A Simple server runs none of the owner's
+ *  location (VibeServerBoot.effective keeps only Simple's own keys), so its sky had no observer and SATELLITE was hidden.
+ *  There, and ONLY there, the one listener on the home network gives their position (`{"type":"sat","op":"place"}`) and
+ *  it goes in through the DEVICE source above — the satellite engine and nowhere else; the server still computes every
+ *  pass and Doppler from its own orbit data.
+ *   · Only a LAN-only server (VibeServer Simple: lanOnly, one listener, never listed) — on any other server a listener
+ *     must never move the owner's sky. Never the R36S (no satellites there at all).
+ *   · Only while the OWNER has no location: theirs always wins (ObserverSource), and with one set nothing is asked.
+ *   · The listener leaving KEEPS it: a one-listener home server's next visitor is almost always the same person, and the
+ *     page sends its own again on every connect anyway. It is never written to disk (a restart forgets it). */
+inline bool clientPlaces(bool lanOnly, bool handheld, bool ownerLocated) { return lanOnly && !handheld && !ownerLocated; }
+
+/** A listener's position, checked and snapped to the centre of its 4-character Maidenhead square (2° × 1° — privacy: the
+ *  server never holds a listener's position finer than that; a square's centre shifts AOS / LOS by a few seconds at most).
+ *  `grid` gets the square ("IO92"). false = not a position on Earth (or 0,0 — the "no fix" every GPS stack reports). */
+inline bool snapToSquare(double lat, double lon, double& sLat, double& sLon, char grid[5]) {
+    if (!(lat == lat && lon == lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180 || (lat == 0.0 && lon == 0.0)) return false;
+    double x = lon + 180.0, y = lat + 90.0;
+    if (x >= 360.0) x = 359.999999;   // ★ the poles and the antimeridian fall in the last square, not past it
+    if (y >= 180.0) y = 179.999999;
+    const int fx = (int)(x / 20.0), fy = (int)(y / 10.0);
+    const int sx = (int)((x - fx * 20.0) / 2.0), sy = (int)(y - fy * 10.0);
+    grid[0] = (char)('A' + fx); grid[1] = (char)('A' + fy); grid[2] = (char)('0' + sx); grid[3] = (char)('0' + sy); grid[4] = 0;
+    sLon = fx * 20.0 + sx * 2.0 + 1.0 - 180.0;
+    sLat = fy * 10.0 + sy + 0.5 - 90.0;
+    return true;
+}
+
 }}  // namespace vibe::sat

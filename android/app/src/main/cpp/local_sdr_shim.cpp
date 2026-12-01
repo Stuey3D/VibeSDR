@@ -2269,6 +2269,8 @@ static bool vsSatReachFn(double lo, double hi);        // ★ V12 this radio rec
 static bool vsSatAnyReach();                           // ★ false = no Doppler button at all (no dead controls)
 static bool vsSatModesAllowed();                       // ★★★ beta96 the owner's switches leave SATELLITE something to do
 static std::string vsSatWhyNot();                      // "" = a lock can be tried now
+static bool vsSatClientPlaces();                       // ★★ b101 VibeServer Simple: the listener gives the sky's position
+static std::string vsSatCapJson();                     // ★★ b101 vibeserver.json's doppler fields (and the place answer's)
 static std::string vsSatReachWhy(double lo, double hi); // ★ V12 SATELLITE MODE: "" = reaches, else why (greyed in the list)
 static vibe::sat::SupplyInfo vsSatSupply(bool kickIfEmpty);   // ★ the orbit-data supply for sat_list (+ the on-open fetch)
 static std::string vsSondeWhyNot(const vibers41::Band* b = nullptr);   // "" = it can run here now
@@ -12545,9 +12547,54 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         if (op == "pick") { satPick(sock, msg); return; }
         if (op == "doppler") { satDopplerOp(sock, msg); return; }
+        if (op == "place") { satPlaceOp(sock, msg); return; }
         if (op == "drop") { satDrop(sock); return; }
         double noradV = 0; jsonNum(msg, "norad", noradV);
         satLockOp(sock, op, (long long)noradV, -1);
+    }
+    /** ★★ b101 VIBESERVER SIMPLE — {"type":"sat","op":"place","lat":…,"lon":…} (or "clear":1): the listener's position for
+     *  the satellite engine, ONLY where vsSatClientPlaces() (a LAN-only server whose owner set none — the rule and why in
+     *  vibe_sat_observer.h). Snapped HERE to the 4-character square's centre whatever the client sent; in through the
+     *  DEVICE source (setSatObserver's path: never /location, vibeserver.json, the directory, DAB or the ITU region).
+     *  Answered {"type":"sat","op":"place","state":"placed","grid":"IO92",…the doppler fields} (or "cleared"; "OFF" + why
+     *  = refused, everywhere else) — the client reads its new capability from the answer. Moves no dial; leaving keeps it. */
+    void satPlaceOp(const std::shared_ptr<net::Socket>& sock, const std::string& msg) {
+        // ★ every answer carries the satellite capability as it now stands (vibeserver.json's fields): the client reads it
+        //   at once — hwinfo on the socket does not carry them, and the page fetched vibeserver.json at connect
+        auto reply = [&](const std::string& body) { sendText(sock, "{\"type\":\"sat\",\"op\":\"place\"," + body + vsSatCapJson() + "}"); };
+        if (!vsSatClientPlaces()) {
+            LOGI("[sat] a listener's position refused (%s)", g_vsLanOnly.load() ? "the owner's location is in use" : "not a VibeServer Simple");
+            const std::string why = g_vsLanOnly.load() && !g_vsHandheld.load()
+                ? "This server's owner has set its location \xe2\x80\x94 the passes are calculated for it"
+                : "Only a VibeServer Simple on your own network takes a listener's location \xe2\x80\x94 this server's sky is its owner's";
+            reply("\"state\":\"OFF\",\"why\":\"" + vibe::sat::jsonEsc(why) + "\"");
+            return;
+        }
+        // ★ a NUMBER, not anything strtod makes 0 of ("x", true, a string) — 0 is a real latitude
+        auto num = [&](const char* k, double& out) {
+            const std::string pat = std::string("\"") + k + "\"";
+            size_t p = msg.find(pat); if (p == std::string::npos) return false;
+            p = msg.find(':', p + pat.size()); if (p == std::string::npos) return false;
+            while (++p < msg.size() && (msg[p] == ' ' || msg[p] == '\t')) {}
+            if (p >= msg.size() || !(msg[p] == '-' || (msg[p] >= '0' && msg[p] <= '9'))) return false;
+            char* e = nullptr; out = std::strtod(msg.c_str() + p, &e);
+            return e && e != msg.c_str() + p;
+        };
+        double clr = 0;
+        if (num("clear", clr) && clr != 0) {
+            { std::lock_guard<std::mutex> lk(g_satObsMtx); satObsApply(g_satObs.device(false, 0, 0)); }
+            LOGI("[sat] VibeServer Simple: the listener cleared their position");
+            reply("\"state\":\"cleared\"");
+            return;
+        }
+        double lat = NAN, lon = NAN, sLat = 0, sLon = 0; char grid[5] = {0};
+        if (!num("lat", lat) || !num("lon", lon) || !vibe::sat::snapToSquare(lat, lon, sLat, sLon, grid)) {
+            reply("\"state\":\"OFF\",\"why\":\"That is not a position on Earth\"");
+            return;
+        }
+        { std::lock_guard<std::mutex> lk(g_satObsMtx); satObsApply(g_satObs.device(true, sLat, sLon)); }
+        LOGI("[sat] VibeServer Simple: the listener's position, grid square %s (its centre) \xe2\x80\x94 the satellite engine only", grid);
+        reply(std::string("\"state\":\"placed\",\"grid\":\"") + grid + "\"");
     }
     /** The lock / unlock — the body `sat lock` always had. `wantTx` ≥ 0 = SATELLITE MODE's pick: that downlink only.
      *  Every outcome is told to the listener in the existing `{"type":"sat",…}` words. @return true = locked / armed. */
@@ -48408,9 +48455,35 @@ static vibe::sat::SupplyInfo vsSatSupply(bool kickIfEmpty) {
         s.fetching = kick();
     return s;
 }
+/** ★★ V12 SATELLITE DOPPLER's capability fields (",\"doppler\":1,…" or ""), for vibeserver.json — and ★★ b101 the answer
+ *  to a listener's `sat op place`, so the client reads its new state at once (hwinfo on the socket does not carry it). */
+static std::string vsSatCapJson() {
+    std::string j;
+    if (vsSatAnyReach() && vsSatModesAllowed()) {   // ★★★ beta96 never on a radio whose owner left SATELLITE nothing to do
+        j += ",\"doppler\":1";
+        const std::string why = vsSatWhyNot();
+        if (!why.empty()) j += ",\"dopplerWhy\":\"" + dabEscape(why) + "\"";
+        // ★★ beta94 the machine-readable half of "no location": the app's own Local Hardware session offers its position
+        //    prompt on it (SatellitePanel); a listener on a real server reads dopplerWhy as before.
+        if (!g_vsHandheld.load() && !satEngine().haveObserver()) j += ",\"dopplerNeed\":\"location\"";
+        // ★★ b101 VIBESERVER SIMPLE: …and WHO gives it — the listener (`{"type":"sat","op":"place"}`). Sent while the
+        //    owner has none, placed or not, so the client can offer to change it (vibe_sat_observer.h clientPlaces).
+        if (vsSatClientPlaces()) j += ",\"dopplerPlace\":\"client\"";
+    }
+    return j;
+}
+/** ★★ b101 the OWNER's location is set (setLocationJson) — not a listener's / this phone's (the DEVICE source). */
+static bool vsSatOwnerLocated() { std::lock_guard<std::mutex> lk(g_satObsMtx); return g_satObs.ownerSet(); }
+/** ★★ b101 VIBESERVER SIMPLE — THE LISTENER PLACES THE SKY (the rule and why: vibe_sat_observer.h clientPlaces). */
+static bool vsSatClientPlaces() {
+    return vibe::sat::clientPlaces(g_vsLanOnly.load(std::memory_order_relaxed), g_vsHandheld.load(), vsSatOwnerLocated());
+}
 static std::string vsSatWhyNot() {
     if (g_vsHandheld.load()) return "Satellites are not on the handheld \xe2\x80\x94 it has no network to fetch the orbit data";
-    if (!satEngine().haveObserver()) return "This server has no location set \xe2\x80\x94 the owner sets its locator on the setup page";
+    if (!satEngine().haveObserver())
+        return vsSatClientPlaces()
+            ? "No location yet \xe2\x80\x94 satellites need yours to calculate Doppler: open SATELLITE and give your grid square"
+            : "This server has no location set \xe2\x80\x94 the owner sets its locator on the setup page";
     if (satEngine().elementCount() == 0) {
         std::lock_guard<std::mutex> lk(g_satNoteMtx);
         return g_satNote.empty() ? "NO SAT DATA \xe2\x80\x94 the satellite orbit data has not been downloaded yet"
@@ -48427,8 +48500,11 @@ static std::string vsSatWhyNot() {
 static bool vsSatModesAllowed() {
     return vibe::sat::offeredInModes(true, true, [](const char* m) { return vsModeBlocked(m); });
 }
+/** ★★ b101 `located` = the OWNER's location (vibe_sat_offer.h: "until the OWNER sets a locator"), never a listener's on a
+ *  Simple server or Local Hardware's own: a listing must not promise a sky somebody else's visit happened to place
+ *  (a Simple server is never listed anyway — lanOnly, no tunnel). */
 static bool vsSatOffered() {
-    return vibe::sat::offeredInModes(vsSatAnyReach(), satEngine().haveObserver(),
+    return vibe::sat::offeredInModes(vsSatAnyReach(), satEngine().haveObserver() && vsSatOwnerLocated(),
                                      [](const char* m) { return vsModeBlocked(m); });
 }
 /** "" = the mode can run here now — on `b`, or (null) on at least one band. */
@@ -49173,14 +49249,7 @@ static std::string vsTunableJson() {
      *  model-only), advertised only where this radio receives at least one listed downlink (no dead controls: an Icom, a
      *  radio below 28 MHz, a locked window holding no downlink — no button at all). Supported but not ready (no orbit
      *  data yet, no location, NO TIME): still advertised, with `dopplerWhy` — the clients grey the button with it. */
-    if (vsSatAnyReach() && vsSatModesAllowed()) {   // ★★★ beta96 never on a radio whose owner left SATELLITE nothing to do
-        j += ",\"doppler\":1";
-        const std::string why = vsSatWhyNot();
-        if (!why.empty()) j += ",\"dopplerWhy\":\"" + dabEscape(why) + "\"";
-        // ★★ beta94 the machine-readable half of "no location": the app's own Local Hardware session offers its position
-        //    prompt on it (SatellitePanel); a listener on a real server reads dopplerWhy as before.
-        if (!g_vsHandheld.load() && !satEngine().haveObserver()) j += ",\"dopplerNeed\":\"location\"";
-    }
+    j += vsSatCapJson();
     /* ★★ V12 SONDES (RS41, a whole-radio mode): offered, or DISABLED with its reason — and NOT AT ALL where the radio cannot
      *  reach 400–406 MHz (HF-only radios, the HF+, an Icom: AGENTS.md). `sondesBands`: the bands THIS radio runs now. */
     if (vsSondeAnyBand()) {

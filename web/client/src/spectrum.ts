@@ -31,6 +31,7 @@ import { parseSondeReport, type SondeReport } from '../../../src/services/sondes
 import { vorMapSanitise, type VorMapReport } from '../../../src/services/vorMap';   // ★ V12 the VOR / ILS map
 import { parseSatHybrid, parseSatSingle, type SatHybridInfo, type SatSingle } from '../../../src/services/satSingle';   // ★★★ beta96 single mode: satellites
 import { parseSatList, parseSatPicked, parseSatReadout, parseSatTrack, parseSatVfoB, SatFollowDial, satPickMsg, satDopplerMsg, satVfoBMsg, SAT_DROP_MSG, SAT_VFOB_OFF_MSG, type SatList, type SatPicked, type SatReadout, type SatTrack, type SatVfoB } from '../../../src/services/satellites';   // ★ V12 satellites
+import { parseSatPlaceReply, satPlaceMsg, type SatPlaceReply } from '../../../src/services/satPlace';   // ★★ b101 VibeServer Simple
 import { parseDecShared, type SharedDecoder } from '../../../src/services/sharedDecoders';   // ★★★ the room's decoder (2026-11-24)
 import { TunePacer, tunePaceMs, healthThrottled } from '../../../src/services/tunePace';
 import { heartbeat } from './keepAlive';   // ★★★ the ping on a worker's clock — a hidden tab's timers are throttled (WEB-KEEPALIVE.md)
@@ -804,6 +805,8 @@ export interface SpectrumCallbacks {
   onSatTrack?: (t: SatTrack) => void;
   /** ★★★ SATELLITE MODE: the server's answer to a pick (it tuned, locked and attached `decoder`). */
   onSatPicked?: (p: SatPicked) => void;
+  /** ★★ b101 VibeServer Simple: the server's answer to this listener's position (placed / cleared / refused) */
+  onSatPlace?: (r: SatPlaceReply) => void;
   /** ★★★ SHARED DECODERS (2026-11-24): what the room's decoder host runs on a shared dial — on change and on arrival. */
   onDecShared?: (l: SharedDecoder[]) => void;
   /** ★★★ beta92 OPEN IN VFO B: the server's answer (on), a refusal, or B leaving the satellite (on false) */
@@ -1620,6 +1623,8 @@ export class SpectrumClient {
       case 'sat': {
         const pk = parseSatPicked(msg);   // ★★★ SATELLITE MODE: {"state":"picked"} is the pick's answer, not a readout
         if (pk) { this.cb.onSatPicked?.(pk); return; }
+        const pl = parseSatPlaceReply(msg);   // ★★ b101 the answer to a position (a refusal is not the lock's OFF)
+        if (pl) { this.cb.onSatPlace?.(pl); return; }
         const r = parseSatReadout(msg); if (r) { this.satFollowApply(r); this.cb.onSat?.(r); } return;
       }
       case 'sat_track': { const t = parseSatTrack(msg); if (t) this.cb.onSatTrack?.(t); return; }
@@ -2779,6 +2784,10 @@ export class SpectrumClient {
     this._send(satPickMsg(norad, tx, doppler)); return true;
   }
   satDoppler(on: boolean) { this._send(satDopplerMsg(on)); }
+  /** ★★ b101 VIBESERVER SIMPLE: this listener's position for the server's satellite engine (its 4-character square's
+   *  centre only — satPlace.ts), or null = CLEAR. Moves no dial: not gated by ask-before-tuning here (the server's gate
+   *  still applies to `sat`). */
+  satPlace(p: { lat: number; lon: number } | null) { const m = satPlaceMsg(p); if (m) this._send(m); }
   satDrop() { this.serverTakesDial(); this._send({ ...SAT_DROP_MSG }); }
   /** ★★★ beta92 OPEN IN VFO B: another downlink of the picked bird on THIS listener's VFO B (it moves nobody's dial — no
    *  ask-before-tuning; the server checks the window, the slots and VFO B's own rules). Off = VFO B's usual off. */
