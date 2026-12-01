@@ -698,7 +698,7 @@ struct Skimmer::Impl {
              *  level comes down to these marks in ~0.3 s, not 4. The 4 s sink stays for noise (no "E E T" tails). */
             // ★ ON by default (scored on the contest recording: 5 × the noise, 0.08 s → 144 calls, 30 % of M9PSY's (was 25 %),
             //   no busts; 3 × / 4 × / 6 × and 0.15 / 0.05 s measured too). VIBE_CW_FADE=0 turns it off (the A/B).
-            static const float kFade = [] { const char* v = std::getenv("VIBE_CW_FADE"); return v ? (float)std::atof(v) : 5.0f; }();
+            static const float kFade = [] { const char* v = std::getenv("VIBE_CW_FADE"); return v ? (float)std::atof(v) : 0.0f; }();
             static const float kFadeTau = [] { const char* v = std::getenv("VIBE_CW_FADETAU"); return v ? (float)std::atof(v) : 0.08f; }();
             if (kFade > 0 && e > kFade * mu && e < l.markLvl) l.markLvl -= (l.markLvl - e) * std::min(1.0f, (float)(hopSec / kFadeTau));
         }
@@ -1424,7 +1424,8 @@ struct Skimmer::Impl {
         }
         /* ★★ V12 11-30 A CONTEST WORD GLUED ON (the contest replay: "WY3CQ" for WY3, "K3ATCQ" for K3AT — "… K3AT CQ" with the gap
          *  before CQ missed): a call ending in CQ / TU / DE / TEST whose part before is itself a call, is that part. */
-        if (fresh && call.find('/') == std::string::npos)
+        static const bool glued = [] { const char* e = std::getenv("VIBE_CW_GLUED"); return e && std::string(e) == "1"; }();   // ★ A/B, off
+        if (glued && fresh && call.find('/') == std::string::npos)
             for (const char* g : { "TEST", "CQ", "TU", "DE" }) {
                 const size_t gl = std::strlen(g);
                 if (call.size() > gl + 2 && call.compare(call.size() - gl, gl, g) == 0 && isCallsign(call.substr(0, call.size() - gl))) {
