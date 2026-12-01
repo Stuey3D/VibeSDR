@@ -42,6 +42,7 @@
 #include "radiodns.h"
 #include "parent_watch.h"   // die-with-the-front-door; a no-op on Linux
 #include "crash_report.h"   // ★ a fatal signal names its thread and PC in the journal (2026-10-06)
+#include "vibe_log_ring.h"   // ★ b101 the Setup page's "Download log": this process's last 512 KB of log
 #include "vibedsp/vibe_denormals.h"   // ★ FTZ/DAZ inherited by every thread — see main()
 #include "airspyhf_source.h"
 #include "icom_transport.h"    // ★ listUsbIcoms — an Icom found by its USB serial, without a byte sent
@@ -2344,6 +2345,10 @@ int main(int argc, char** argv) {
 #else
     vibecrash::install("dev");
 #endif
+    /* ★★ b101 THE LOG RING (vibe_log_ring.h): stderr teed into memory for Setup's "Download log" — journald / docker
+     *  logs still get every byte. Right after the crash handler, which is then pointed at the REAL stderr. */
+    if (const char* e = std::getenv("VIBE_LOG_RING"); !(e && *e == '0') && vibelogring::install())
+        vibecrash::outFd() = vibelogring::origFd();
     /* ★ Denormals flushed on the main thread too, straight after the crash handler: Linux copies MXCSR/FPCR
      *  into every thread created after this, so a radio library's own thread (libairspy's consumer, the RSP
      *  callbacks) gets it without calling anything. The DSP threads also set it themselves (vibe_thread.h).

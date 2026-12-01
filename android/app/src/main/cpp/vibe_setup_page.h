@@ -3118,6 +3118,9 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
      button. Underneath that in its own distinct footer section a save and reboot server button". -->
 <div class="hide" id="wifiJoining"></div>
 <div class="bar hide" id="bar" style="flex-wrap:wrap;row-gap:8px">
+  <!-- ★★ b101 DOWNLOAD LOG (Stuart 12-01): the server's recent log as one file, for a bug report from anywhere the
+       owner can reach this page — no shell, no journalctl. Public IP addresses are masked by the server. -->
+  <button id="logBtn" title="Every process's recent log in one file, for a bug report. Public IP addresses are masked." style="background:transparent;border:1px solid var(--line, #555);color:inherit">Download log</button>
   <span class="spacer" id="barMsg"></span>
   <button id="saveRadioBtn" class="hide" style="background:transparent;border:1px solid var(--amber);color:var(--amber)">Save radio settings</button>
   <button id="saveBtn">Save and start</button>
@@ -12949,6 +12952,48 @@ for (const id of ["users","uncompressed"])
 // ★★★ SAVE THIS RADIO, AND ONLY THIS RADIO. No restart: the owner is working through three tabs,
 //     and bouncing every listener on every radio after each one would make the page unusable. The
 //     settings are stored; they take effect when the server is restarted from the footer below.
+/* ★★ b101 DOWNLOAD LOG: the front door (or this server) first, then every other radio's process (/r/<serial>/…), each
+ *  one's last ≤512 KB (vibe_log_ring.h), joined into one text file with a short state header (the network verdict and
+ *  the listing — what a "not showing up" report needs). Admin-gated per process, like every setup call. */
+async function downloadLog() {
+  const b = $("logBtn"); if (!b || b.disabled) return;
+  const label = b.textContent; b.disabled = true; b.textContent = "Collecting\u2026";
+  const now = new Date();
+  const parts = [`VibeServer log \u2014 ${now.toISOString()} \u2014 ${location.host}`,
+                 "Public IP addresses are masked (a.b.x.x). Check the file before posting it anywhere public."];
+  try {
+    const head = {};
+    if (cfg && cfg.dirStatus) head.listing = cfg.dirStatus;
+    if (WIFI) head.network = { mode: WIFI.mode, wired: WIFI.wired, internet: WIFI.internet, hasWifi: WIFI.hasWifi };
+    if (Object.keys(head).length) parts.push("State: " + JSON.stringify(head));
+  } catch (e) {}
+  const grab = async (prefix, name) => {
+    try {
+      const r = await fetch(prefix + "/vibeserver/admin/log?" + await authQueryFor(prefix), {cache: "no-store"});
+      if (!r.ok) { parts.push(`===== ${name}: not available (HTTP ${r.status}) =====`); return; }
+      const j = await r.json();
+      parts.push(`===== ${name} \u2014 ${j.role || "?"}${j.version ? " \u00b7 " + j.version : ""} \u00b7 pid ${j.pid} (${j.source}) =====\n`
+                 + (j.text || "(nothing logged yet)"));
+    } catch (e) { parts.push(`===== ${name}: not reached (${e && e.message || e}) =====`); }
+  };
+  await grab("", "This process");
+  try {
+    const dir = await (await fetch("/vibeserver/radios", {cache: "no-store"})).json();
+    for (const x of (dir.radios || [])) {
+      if (x.mine || !x.serial) continue;
+      await grab("/r/" + encodeURIComponent(x.serial), "Radio " + (x.name || x.serial));
+    }
+  } catch (e) { /* one radio: its log is the one above */ }
+  const blob = new Blob([parts.join("\n\n") + "\n"], {type: "text/plain"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "vibeserver-log-" + now.toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".txt";
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  b.disabled = false; b.textContent = label;
+}
+$("logBtn").onclick = downloadLog;
+
 $("saveRadioBtn").onclick = async () => {
   $("saveErr").textContent = "";
   const list = radioList();
