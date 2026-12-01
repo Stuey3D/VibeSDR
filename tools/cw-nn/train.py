@@ -68,22 +68,23 @@ def main():
     from cwgen import ALPHABET
     dev = 'cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu'   # ★ 12-01 the Lenovo's GTX 1650 (CUDA), the Mac's GPU (MPS)
     tr = np.load(o.train); va = np.load(o.val)
-    Xtr = torch.tensor(tr['feat'].astype(np.float32)); Ltr = torch.tensor(tr['label'].astype(np.int64)); Ntr = torch.tensor(tr['label_len'].astype(np.int64))
-    Xva = torch.tensor(va['feat'].astype(np.float32)); vtext = list(va['text'])
+    Xtr = torch.from_numpy(tr['feat']);   # ★ 12-01 kept float16 (half the RAM: 3.4 GB, not 6.9) — float32 per batch on the device
+    Ltr = torch.tensor(tr['label'].astype(np.int64)); Ntr = torch.tensor(tr['label_len'].astype(np.int64))
+    Xva = torch.from_numpy(va['feat']); vtext = list(va['text'])
     # ★★ 12-01 REAL examples (M9PSY's receiver, labelled by his spots — reallabel.py): appended, repeated --real-rep times
     if o.real:
         Xs, Ls, Ns = [Xtr], [Ltr], [Ntr]
         for f in o.real.split(','):
             rd = np.load(f); n = len(rd['feat'])
-            Xs.append(torch.tensor(rd['feat'].astype(np.float32)).repeat(o.real_rep, 1, 1))
+            Xs.append(torch.from_numpy(rd['feat']).repeat(o.real_rep, 1, 1))
             Ls.append(torch.tensor(rd['label'].astype(np.int64)).repeat(o.real_rep, 1)); Ns.append(torch.tensor(rd['label_len'].astype(np.int64)).repeat(o.real_rep))
             print(f'real {f}: {n} examples x {o.real_rep}', flush=True)
         w = max(l.shape[1] for l in Ls)
         Ls = [torch.nn.functional.pad(l, (0, w - l.shape[1])) for l in Ls]
-        Xtr, Ltr, Ntr = torch.cat(Xs), torch.cat(Ls), torch.cat(Ns)
+        Xtr, Ltr, Ntr = torch.cat(Xs), torch.cat(Ls), torch.cat(Ns); del Xs, Ls, Ns, tr   # ★ one copy, then the parts go
     rv = None
     if o.real_val:
-        rd = np.load(o.real_val); rv = (torch.tensor(rd['feat'].astype(np.float32)), [t.split('|')[0] for t in rd['text']])
+        rd = np.load(o.real_val); rv = (torch.from_numpy(rd['feat']), [t.split('|')[0] for t in rd['text']])
     net = CwNet(bins=Xtr.shape[2], classes=len(ALPHABET) + 1).to(dev)
     if o.init: net.load_state_dict(torch.load(o.init, map_location=dev)); print('initialised from', o.init)
     print(f"params {sum(p.numel() for p in net.parameters()):,} on {dev}; train {len(Xtr)}, val {len(Xva)}", flush=True)
@@ -95,7 +96,7 @@ def main():
         net.train(); perm = torch.randperm(len(Xtr)); tl = 0; t0 = time.time()
         for i in range(0, len(Xtr), o.batch):
             idx = perm[i:i + o.batch]
-            x = Xtr[idx].to(dev); lp = net(x)                                   # [B, T', C]
+            x = Xtr[idx].to(dev).float(); lp = net(x)                                   # [B, T', C]
             T = lp.shape[1]
             loss = ctc(lp.transpose(0, 1).cpu(), Ltr[idx], torch.full((len(idx),), T, dtype=torch.long), Ntr[idx])
             opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 1.0); opt.step(); sched.step()
@@ -103,14 +104,14 @@ def main():
         net.eval(); errs = []
         with torch.no_grad():
             for i in range(0, len(Xva), 256):
-                lp = net(Xva[i:i + 256].to(dev)).cpu()
+                lp = net(Xva[i:i + 256].to(dev).float()).cpu()
                 for j in range(lp.shape[0]): errs.append(cer(greedy(lp[j], ALPHABET), vtext[i + j]))
         c = float(np.mean(errs))
         if rv is not None:
             re = []
             with torch.no_grad():
                 for i in range(0, len(rv[0]), 256):
-                    lp = net(rv[0][i:i + 256].to(dev)).cpu()
+                    lp = net(rv[0][i:i + 256].to(dev).float()).cpu()
                     for j in range(lp.shape[0]): re.append(greedy(lp[j], ALPHABET) == rv[1][i + j])
             print(f"           real held-out: calls read exactly {100 * float(np.mean(re)):.1f} % of {len(re)}", flush=True)
         print(f"epoch {ep + 1:2d}  loss {tl / len(Xtr):.3f}  val CER {100 * c:5.1f} %  ({time.time() - t0:.0f} s)", flush=True)
