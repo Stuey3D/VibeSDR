@@ -643,7 +643,7 @@ struct Skimmer::Impl {
 
     // ── one signal, one hop ──
     /** ★ V12 12-01 THE NEURAL DECODER'S VIEW, exported (VIBE_CW_PATCHDUMP=<file>, the scoring tools only — off: one cached
-     *  pointer): every confirmed signal, every hop — UTC ms (i64), signal id (i32), RF Hz (f32), then 17 bytes: the bins
+     *  pointer): every confirmed signal, every hop — UTC ms (i64), skimmer scope (i32), signal id (i32), RF Hz (f32), then 17 bytes: the bins
      *  bin−8 … bin+8 as round(40 · log10(P / (noise · ln 2))) clamped to int8 (cwgen.py's normalisation: the patch's median
      *  power, which is ln 2 × the noise mean the skimmer tracks). tools/cw-nn reads it to score a trained net on real IQ. */
     void patchDump(const Sig& s) {
@@ -656,9 +656,13 @@ struct Skimmer::Impl {
             const float x = 40.0f * std::log10(std::max(P[(size_t)b], 1e-30f) / mu + 1e-3f);
             v[k + 8] = (int8_t)std::max(-128.0f, std::min(127.0f, std::round(x)));
         }
-        const int64_t t = now(); const int32_t id = s.id;
+        // ★ ONE fwrite per record (a server runs many skimmers on many threads; stdio locks per call, so whole records never
+        //   interleave), and the skimmer's own scope in it (each numbers its signals from 1). v2 record: 37 bytes.
+        unsigned char rec[37];
+        const int64_t t = now(); const int32_t sc = (int32_t)bookScope, id = s.id;
         const double off = preciseOffset(s); const float rf = (float)(owner->rfOf ? owner->rfOf(s.id, off) : off);
-        std::fwrite(&t, 8, 1, f); std::fwrite(&id, 4, 1, f); std::fwrite(&rf, 4, 1, f); std::fwrite(v, 1, 17, f);
+        std::memcpy(rec, &t, 8); std::memcpy(rec + 8, &sc, 4); std::memcpy(rec + 12, &id, 4); std::memcpy(rec + 16, &rf, 4); std::memcpy(rec + 20, v, 17);
+        std::fwrite(rec, 1, sizeof rec, f);
     }
     void stepSignal(Sig& s) {
         patchDump(s);

@@ -14,7 +14,8 @@ import argparse, re, time, collections, numpy as np, torch
 from train import CwNet, greedy
 from cwgen import ALPHABET
 
-REC = np.dtype([('t', '<i8'), ('id', '<i4'), ('rf', '<f4'), ('v', 'i1', 17)])
+REC1 = np.dtype([('t', '<i8'), ('id', '<i4'), ('rf', '<f4'), ('v', 'i1', 17)])                        # 33 B (before 12-01 03:00)
+REC = np.dtype([('t', '<i8'), ('sc', '<i4'), ('id', '<i4'), ('rf', '<f4'), ('v', 'i1', 17)])          # 37 B: + the skimmer's scope
 CALL = re.compile(r'^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{1,3}\d[A-Z0-9]{0,3}[A-Z](/[A-Z0-9]{1,4})?$')
 
 
@@ -51,9 +52,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--model', required=True); ap.add_argument('--patch', required=True); ap.add_argument('--scp', required=True)
     ap.add_argument('--out', required=True); ap.add_argument('--text', default='')
+    ap.add_argument('--v2', action='store_true', help='the 37-byte records (with the skimmer scope) when the size fits both')
     o = ap.parse_args()
     scp = set(l.strip().upper() for l in open(o.scp) if l.strip() and l[0] not in '#!')
-    r = np.fromfile(o.patch, dtype=REC)
+    import os
+    size = os.path.getsize(o.patch)
+    r = np.fromfile(o.patch, dtype=REC if size % 37 == 0 and size % 33 != 0 else REC1 if size % 33 == 0 and size % 37 != 0 else (REC if o.v2 else REC1))
+    if 'sc' in r.dtype.names: r['id'] = (r['sc'].astype(np.int64) * 1000003 + r['id']) % 2147483647   # one key per skimmer + signal
     import os; v1 = 'v1' in os.path.basename(o.model)
     net = CwNet(classes=len(ALPHABET) + 1, **({'c1': 48, 'c2': 64, 'hid': 96, 'bn': False} if v1 else {})); net.load_state_dict(torch.load(o.model, map_location='cpu')); net.eval()
     by = collections.defaultdict(list)
@@ -105,6 +110,24 @@ def main():
             else:
                 if not cur: t0, rf0 = t, rf
                 cur += c
+    # ★ 12-01 the server's bust judge, simplified: a spot one character off a call with MORE copies within 1 kHz (or one on
+    #   MASTER.SCP when it is not) is a bust of that call — K8DXQ beside K8DX, N3ADT beside N3AD — and is dropped
+    def lev1(a, b):
+        if a == b or abs(len(a) - len(b)) > 1: return False
+        if len(a) == len(b): return sum(x != y for x, y in zip(a, b)) == 1
+        sh, lo = (a, b) if len(a) < len(b) else (b, a)
+        return any(lo[:i] + lo[i + 1:] == sh for i in range(len(lo)))
+    support = collections.defaultdict(int); where = collections.defaultdict(list)
+    for (call, _), cs in copies.items():
+        support[call] += len(cs); where[call] += [c[2] for c in cs]
+    def bust(call, rf):
+        for g, n in support.items():
+            if g == call or not lev1(call, g): continue
+            if min(abs(w - rf) for w in where[g]) > 1000: continue
+            if n > support[call] or (g in scp and call not in scp): return True
+        return False
+    nb = len(spots); spots = [sp for sp in spots if not bust(sp[1], sp[2])]
+    print(f"bust judge dropped {nb - len(spots)} spots")
     with open(o.out, 'w') as f:
         f.write('utc,call,khz,snr,how,wpm\n')
         for t, call, rf, how in sorted(spots):
