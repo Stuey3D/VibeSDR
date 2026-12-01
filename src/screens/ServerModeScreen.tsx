@@ -1328,12 +1328,9 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   const rspCapsNow = rspCaps(rspLive && (!radio?.model || !rspLive.model || String(radio.model).includes(rspLive.model)) ? rspLive : null,
                              radio?.model ?? '');
   const bgDriver = radio?.driver ?? 'rtl';
-  const bgOff = (() => {
-    return NM.enforcedOff(NM.ownSet(blockedModes), regionDefaults, modeGens);   // ★★★ beta96 the engine's list
-  })();
   const bgR = bgReach(bgDriver, autoDs, directSampling === 'off' ? 0 : 1);
-  const bgReachNow = { ismOk: bgR.ismOk && !bgOff.has('ism'), aisOk: bgR.aisOk && !bgOff.has('ais'),
-                       ndbOk: bgR.ndbOk && !bgOff.has('ndb') };
+  // ★★★ b101 (Stuart 12-01) background decoding is the OWNER'S: never limited by the listeners' switches (Modes and decoders)
+  const bgReachNow = { ismOk: bgR.ismOk, aisOk: bgR.aisOk, ndbOk: bgR.ndbOk };
   // ★ The rate the radio runs at: the pinned one, else what Start sends (serverConfig: rate || 2.4 MS/s; an HF+ its full 912 kHz)
   const bgRate = rate > 0 ? rate : bgDriver === 'airspyhf' ? 912_000 : 2_400_000;
   const bgLockCentre = advanced && radioUseEff === 'locked' && lockedCentre > 0 ? lockedCentre : 0;
@@ -5377,9 +5374,9 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
               <View key={`bg${bgEpoch}`} style={[styles.card, { borderColor: C.border }]}>
                 <BackgroundDecodingSetup C={C} F={F} model={bgModel} onChange={onBgChange} caps={bgCaps} satOnly={!!bgWhole}
                   driver={bgDriver} ismOk={bgReachNow.ismOk} aisOk={bgReachNow.aisOk} ndbOk={bgReachNow.ndbOk}
-                  ndbBlocked={bgOff.has('ndb')} bandOk={!bgOff.has('spots') && !bgOff.has('spotsband')}
-                  dscOk={!bgOff.has('dsc')} dscBandsOff={{ hf: bgOff.has('dsc-hf'), vhf: bgOff.has('dsc-vhf') }} rate={bgRate} lockCentre={bgLockCentre}
-                  skimOk={(k) => !isIcom && !bgOff.has(k)}
+                  ndbBlocked={false} bandOk={true}
+                  dscOk={true} rate={bgRate} lockCentre={bgLockCentre}
+                  skimOk={() => !isIcom}
                   users={advanced ? maxUsers : 1} decoderMax={decoderMax}
                   adsbKeeps={bgWhole === 'adsb'} keepName={bgChosen.length ? keepName(bgChosen, BG_ISM_WORDS) : ''}
                   keepSat={bgChosen.length ? keepSatWords(bgChosen.join(','), true, BG_ISM_WORDS) : ''} problem={bgProblem}
@@ -6110,6 +6107,10 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                   );
                 })()}
                 </View>
+                {/* ★★★ b101 (Stuart 12-01) ONE TEXT, TWO READERS: vibe_setup_page.h #modeListenersNote */}
+                <Text style={[styles.hint, { color: C.text, fontFamily: F, marginTop: 6 }]}>
+                  These switches are what LISTENERS may use. Background decoding (below) is yours and is not limited by them.
+                </Text>
                 <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 6 }]}>
                   Dimmed means switched off — listeners are never offered it at all. An option under a switch that is off
                   stays here, dimmed, until its switch is on again.

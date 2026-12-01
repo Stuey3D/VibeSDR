@@ -107,7 +107,7 @@ ok(offered({ driver: 'sdrplay' }), 'an RSP: offered');
 for (const d of ['hackrf', 'airspy', 'icom']) ok(!offered({ driver: d }), `a ${d}: not offered`);
 ok(offered({ driver: 'airspyhf', mode: 'locked', lockFreq: 400000, lockRate: 768000, users: 4 }), 'a radio LOCKED over the band: offered (nothing moves)');
 blocked = new Set(['ndb']);
-ok(!offered({ driver: 'airspyhf' }), 'NDB switched off for this radio by its owner: not offered');
+ok(offered({ driver: 'airspyhf' }), 'NDB switched off for LISTENERS: still offered for background (★★★ b101, the owner\'s)');
 blocked = new Set();
 ok(!offered({ driver: 'airspyhf' }, { ndbHw: false }), "the running radio's own answer wins (HW.ndbHw false)");
 ok(offered({ driver: 'rtlsdr' }, { ndbHw: true }), 'HW.ndbHw true (an RTL running in direct sampling): offered');

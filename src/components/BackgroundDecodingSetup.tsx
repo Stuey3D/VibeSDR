@@ -39,8 +39,6 @@ type Props = {
   driver: string;
   /** What this radio may do in the background (services/bgDecode bgReach, minus what the owner switched off). */
   ismOk: boolean; aisOk: boolean; ndbOk: boolean; ndbBlocked: boolean; bandOk: boolean; dscOk: boolean;
-  /** ★★ b101 DSC's bands switched off on their own (Modes and decoders: DSC – HF / DSC – VHF) — the watch skips them */
-  dscBandsOff?: { hf?: boolean; vhf?: boolean };
   /** ★ V12 beta90: may a CW / RTTY / PSK skimmer run here (not an Icom, not with the mode switched off)? */
   skimOk: (kind: 'cw' | 'rtty' | 'psk') => boolean;
   /** The capture rate the radio runs at (Hz); 0 = not known yet. */
@@ -320,7 +318,7 @@ export default function BackgroundDecodingSetup(p: Props) {
           {pr.vfos.length < cap && link('+ Add another VFO', () => set((m) => { m.profiles[pi].vfos.push({ hz: 0, mode: 'usb', dec: 'navtex' }); }))}
           {pr.vfos.length < cap && p.dscOk && link('+ DSC watch', () => {
             const m = clone(model);
-            const msg = bgDscWatch(m.profiles[pi], p.rate, locked, p.lockCentre, cap, p.driver, 0, p.dscBandsOff);
+            const msg = bgDscWatch(m.profiles[pi], p.rate, locked, p.lockCentre, cap, p.driver);
             setDscMsg((d) => ({ ...d, [pi]: msg }));
             setGen((g) => g + 1);
             p.onChange(m);

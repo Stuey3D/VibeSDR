@@ -2555,6 +2555,9 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           <span class="hint" id="modeAllNote" style="margin:0" aria-live="polite"></span>
         </div>
         <div id="modeBlockList" class="row" style="flex-wrap:wrap;gap:10px;margin-top:10px"></div>
+        <!-- ★★★ b101 (Stuart 12-01) the switches limit LISTENERS only. ONE TEXT, TWO READERS: ServerModeScreen.tsx -->
+        <div class="note" id="modeListenersNote" style="margin-top:10px">These switches are what LISTENERS may use. Background
+          decoding (below) is yours and is not limited by them.</div>
         <!-- ★★ V12 DAB ONLY (Stuart, 2026-11-17): every other mode switched off — say what that does for listeners.
              ★★ V12 2026-11-18: any whole-radio mode left alone (ADS-B, ISM, NDB, AIS, DATALINK, SONDES) — modeTreeGrey
              writes that mode's name in; DAB's words are the ones below. -->
@@ -9641,13 +9644,16 @@ function bgSkimFits(hz, width, centre, rate) {
   if (!(centre > 0) || !(rate > 0)) return true;   // ★ no centre or rate yet: every band (the save checks)
   return Math.abs(hz - centre) <= bgHalfWindow(rate) + 3000 - width / 2;
 }
-/** May a skimmer of this kind run here? Not on an Icom (one audio channel, no IQ), not where the owner switched the mode off. */
+/** May a skimmer of this kind run here? Not on an Icom (one audio channel, no IQ). */
 function bgSkimOk(kind) {
   const r0 = bgRadio || {};
   if (String(r0.driver || "") === "icom") return false;
-  try { if (typeof modeBlockSet === "function" && modeBlockSet().has(kind)) return false; } catch (e) { /* no mode list */ }
   return true;
 }
+/* ★★★ b101 (Stuart 12-01: "background can still have the unlocked list as a server owner might want background skimming but
+ *  not allow user skimming"): NOTHING in the background editor asks the Modes and decoders switches — those are what
+ *  LISTENERS may use. Background decoding offers every decoder this radio can reach. (bgSkimOk, bgBandOk, bgAisOk,
+ *  bgIsmBands, bgNdbOk, the DSC watch.) */
 /** The first point whose window fits this capture (a new skimmer row lands there), or null. */
 function bgSkimFirstFit(kind, width, centre, rate) {
   return bgSkimPoints(kind, width).filter(function (q) { return bgSkimFits(q.hz, width, centre, rate); })[0] || null;
@@ -9658,7 +9664,7 @@ function bgSkimHint(v, centre, rate) {
   if (!d) return { bad: false, text: "" };
   const what = { cw: "CW", rtty: "RTTY", psk: "PSK" }[d.skim];
   if (!bgSkimOk(d.skim)) return { bad: true, text: "The " + what + " skimmer cannot run on this radio" + (String((bgRadio || {}).driver || "") === "icom"
-    ? " — an Icom gives one audio channel, and a skimmer needs the radio’s IQ." : " — " + what + " is switched off on it (Modes and decoders).") + " Choose another decoder or remove this VFO." };
+    ? " — an Icom gives one audio channel, and a skimmer needs the radio’s IQ." : ".") + " Choose another decoder or remove this VFO." };
   if (!(v.hz > 0)) return { bad: false, text: "Choose a band — or “Own centre…” to type the window’s centre." };
   const q = v.__own ? null : bgSkimPointAt(d.skim, d.width, v.hz);
   const b = q ? q.band : null;
@@ -9700,7 +9706,6 @@ function bgNdbHint(p, r0, locked) {
 function bgBandOk() {
   const r0 = bgRadio || {};
   if (String(r0.driver || "") === "icom") return false;
-  try { if (typeof modeBlockSet === "function") { const b = modeBlockSet(); if (b.has("spots") || b.has("spotsband")) return false; } } catch (e) { /* no mode list */ }
   const hw = typeof HW !== "undefined" ? HW : null;
   if (hw && Array.isArray(hw.spotBands)) return hw.spotBands.length > 0;
   return true;
@@ -9776,9 +9781,7 @@ function bgDscWatch(p, r0, locked, cap) {
   const w = bgLive();   // ★★ b101 the window as edited on this page (an unsaved lock included), not as last saved
   const rate = w.rate;
   const half = rate > 0 ? rate / 2 - Math.min(50000, rate * 0.15) - 3000 : 0;
-  // ★★ b101 only the DSC bands this radio offers (Modes and decoders: DSC – HF / DSC – VHF)
-  const offBands = typeof modeBlockSet === "function" ? modeBlockSet() : new Set();
-  const all = (offBands.has("dsc-hf") ? [] : DSC_HF).concat(offBands.has("dsc-vhf") ? [] : [DSC_VHF]);
+  const all = DSC_HF.concat([DSC_VHF]);   // ★★★ b101 every band, whatever listeners may use (background is the owner's)
   let centre = locked ? w.centre : p.centre;
   if (!(centre > 0) && half > 0) {
     // ★ No centre yet: the one that hears the most DSC frequencies (the lowest first on a tie)
@@ -9849,7 +9852,6 @@ function bgAisOk() {
   const drv = String(r0.driver || "");
   if (drv === "airspyhf" || drv === "icom") return false;
   if (bgLive().locked) return false;   // ★★ b101 an unsaved lock counts
-  try { if (typeof modeBlockSet === "function" && modeBlockSet().has("ais")) return false; } catch (e) { /* no mode list on this page */ }
   return true;
 }
 function bgIsmBands() {
@@ -9857,7 +9859,6 @@ function bgIsmBands() {
   const drv = String(r0.driver || "");
   if (drv === "airspyhf" || drv === "icom") return [];
   if (bgLive().locked) return [];   // ★★ b101 an unsaved lock counts
-  try { if (typeof modeBlockSet === "function" && modeBlockSet().has("ism")) return []; } catch (e) { /* no mode list on this page */ }
   const hw = typeof HW !== "undefined" ? HW : null;
   // ★ V12 2026-11-12: the SERVER's band list decides; a band this page has no words for still appears, by its id
   if (hw && Array.isArray(hw.ismHwBands) && !hw.offline) return hw.ismHwBands.map(function (id) {
@@ -9866,12 +9867,10 @@ function bgIsmBands() {
   return BG_ISM_BANDS.slice();
 }
 /* ★★ V12 2026-10-27 — MAY A VFO HERE BE THE NDB SKIMMER? Only where THIS radio reaches LF (HW.ndbHw; else its driver —
- *  an HF+ or an RSP, an RTL only with direct sampling on or automatic) and NDB is not switched off on it. A locked radio
+ *  an HF+ or an RSP, an RTL only with direct sampling on or automatic) (★★★ b101 the listeners' NDB switch does not limit it). A locked radio
  *  may (nothing moves: the lock must simply cover the band — bgNdbHint says so, and the save refuses it otherwise).
  *  ★ No longer a whole-radio profile kind (Stuart chose the VFO list); an older "ndb":true profile is converted on load. */
-function bgNdbBlocked() {
-  try { return typeof modeBlockSet === "function" && modeBlockSet().has("ndb"); } catch (e) { return false; }
-}
+function bgNdbBlocked() { return false; }   // ★★★ b101 the listeners' NDB switch never limits background decoding
 function bgNdbOk() {
   const r0 = bgRadio || {};
   const drv = String(r0.driver || "");
@@ -10734,7 +10733,7 @@ function bgRender() {
     if (p.ais) {
       if (!aisOk) {
         card.appendChild(el("div", { class: "hint", style: "color:#ff8a7d" }, "This profile decodes AIS, which this radio cannot do"
-          + (locked ? " \u2014 its range is locked, and background decoding never moves a locked radio." : " \u2014 it does not reach 162 MHz, or AIS is switched off on it.")
+          + (locked ? " \u2014 its range is locked, and background decoding never moves a locked radio." : " \u2014 it does not reach 162 MHz.")
           + " Choose \u201cStations on VFOs\u201d or delete the profile."));
       } else {
         card.appendChild(el("div", { class: "hint bgAisNote" }, "AIS takes the whole radio onto 162.000 MHz and decodes every ship on both "
@@ -11063,7 +11062,7 @@ function bgRender() {
       card.appendChild(add);
     }
     // ★ DSC: every distress and safety frequency this window hears, in one press (only where DSC is not switched off)
-    if (p.vfos.length < cap && !(typeof modeBlockSet === "function" && modeBlockSet().has("dsc"))) {   // ★ b101 "dsc" = both bands off
+    if (p.vfos.length < cap) {   // ★★★ b101 offered whatever listeners may use: background decoding is the owner's
       const dw = el("button", { type: "button", class: "linkish bgDscWatch", title: "Add VFOs for the DSC distress and safety frequencies this radio can hear" }, "+ DSC watch");
       dw.onclick = function () { p.__dscMsg = bgDscWatch(p, r0, locked, cap); bgRender(); };
       card.appendChild(dw);
