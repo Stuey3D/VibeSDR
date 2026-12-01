@@ -662,11 +662,10 @@ body.padTuck #mVfoDial, body.padTuck #mZoomDial {
    SATELLITE box's). Dim while armed / coasting. A fixed width so a ▲ ⇄ ▼ or armed ⇄ track never moves the digits. */
 /* ★★ b101 THE MODE STATUS BOX above the SNR readout (#mStat; mobile.ts statBoxSync places it over #mSnr). Absolute in
    #mcard — #mPill clips (overflow: hidden) — so it takes no room and never moves the deck. The #mShared box's look. */
-#mStat { position: absolute; bottom: calc(100% + 0.35em); right: 0; max-width: 100%; box-sizing: border-box; overflow: hidden; z-index: 3; display: inline-flex; align-items: center;
-         gap: 0.6em; padding: 0.18em 0.5em; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.38);
-         background: rgba(0, 0, 0, 0.62); box-shadow: 0 1px 5px rgba(0, 0, 0, 0.6); color: #fff;
-         text-shadow: 0 1px 3px #000; font-size: 0.72em; letter-spacing: 0.06em; white-space: nowrap;
-         font-variant-numeric: tabular-nums; pointer-events: none; }
+#mStat { position: absolute; top: 0.1em; right: 0; max-width: 100%; box-sizing: border-box; overflow: hidden; z-index: 3;
+         display: inline-flex; align-items: center; gap: 0.5em; padding: 0 0.4em; border-radius: 4px;
+         background: rgba(0, 0, 0, 0.55); color: #fff; text-shadow: 0 1px 2px #000; font-size: 0.56em; line-height: 1.35;
+         letter-spacing: 0.06em; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; }
 #mStat[hidden] { display: none; }
 #mSatDop { display: inline-flex; align-items: center; gap: 0.25em; color: var(--amber, #ffb000); vertical-align: middle; }
 #mSatDop[hidden] { display: none; }
@@ -4661,10 +4660,6 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
        running a second one alongside it.
   -->
   <div id="mcard">
-    <!-- ★★ b101 THE MODE STATUS BOX (Stuart 12-01): SAM's "SYNC +3.2 Hz" and the satellite's Doppler used to sit inside the
-         frequency box, and their changing width made the whole deck grow and shrink. Now a small box floating ABOVE the SNR
-         readout (mobile.ts places it), outside the deck's layout — nothing it says can move a control. -->
-    <div id="mStat" hidden aria-live="off"><span id="mSatDop" role="img" hidden></span><span id="mAmSync" hidden></span></div>
     <div id="mMain">
       <!-- ★ Tune is ‹ › and zoom is − +: tuning MOVES ALONG the band (a direction) while zoom
            changes the SPAN (a quantity). The glyph between each pair names it, so no button
@@ -4705,6 +4700,10 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
            climbing towards it — which is the whole point of squelch. Hidden when squelch is
            off, so a meter with no gate stays clean. -->
       <div id="mSqlLine" hidden></div>
+      <!-- ★★ b101 THE MODE STATUS LINE (Stuart 12-01: "above the snr inside the snr bar together"): SAM's "SYNC +3.2 Hz" and the
+           satellite's Doppler, in the bar's spare height over the SNR chip (deckStatus.ts lines its right edge up with the
+           chip's). Absolute — it takes no room, so the changing text can never move a control (it used to widen the deck). -->
+      <div id="mStat" hidden aria-live="off"><span id="mSatDop" role="img" hidden></span><span id="mAmSync" hidden></span></div>
         <div id="mPillIn">
           <!-- ★★ A SHARED DIAL SAYS SO WHERE YOU TUNE (Stuart, 2026-09-19): the connect message goes, this stays.
                Its own box above the three, spanning frequency to SNR; shown only when the server's dial is shared. -->
