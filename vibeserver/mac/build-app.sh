@@ -230,8 +230,10 @@ HRFLIB=$(grep -m1 '^HACKRF_LIB:' "$BUILD/CMakeCache.txt" | cut -d= -f2)
 # ★★ AND THE V12 CODECS — FAAD2 (DRM build + the vibedab_-prefixed DAB+ build) and libxaac. CMakeLists.txt links them
 #    into the core PUBLICly, and this hand-written line never named them, so the app failed with undefined NeAACDec* /
 #    vibedab_* / ixheaacd_dec_api (found 2026-11-02 building v12-usrp; the engine, linked by CMake, was fine).
+# ★★ AND RADE_LIB (FreeDV RADE V1, librade_vibe.a) — the same miss again: the core calls vrade_rx_* and only CMake's
+#    engine link named it, so the app failed with undefined _vrade_rx_* (found 2026-12-01 building b101-mac-server).
 CODECS=()
-for v in FAAD2_LIB FAAD2_DAB_LIB XAAC_LIB; do
+for v in FAAD2_LIB FAAD2_DAB_LIB XAAC_LIB RADE_LIB; do
   f="$(grep -m1 "^$v:" "$BUILD/CMakeCache.txt" | cut -d= -f2-)"
   [ -n "$f" ] && [ -f "$f" ] && CODECS+=("$f")
 done
