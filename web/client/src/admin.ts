@@ -433,9 +433,16 @@ function renderHealth(st: any, perRadio: Array<{ radio: string; data: any }> = [
   //   actually puts it — I first read it as `st.frontEnd` and the card silently never appeared,
   //   which is precisely the "drawn but inert" failure this project keeps re-learning. Caught
   //   only by cross-checking the API against what the receiver's own menu was showing.
-  const fe = st.radio?.frontEnd;
-  if (fe) {
-    out.push(card('FRONT END', `${(fe.sysGainDb ?? 0).toFixed(1)} dB`,
+  // ★★ b101 (Stuart 12-01, the Lenovo with an RSP1A and an RSP1B: "not sure what radio that front end measurement is for")
+  //    ONE CARD PER RADIO, NAMED — each radio's own status carries its own front end. It was one unnamed card from whichever
+  //    radio's page the panel was opened on, so the other RSP's front end was never shown at all.
+  const feOf = (d: any) => d?.radio?.frontEnd;
+  const feRadios = radios.filter((r) => feOf(r.data));
+  for (const r of feRadios.length ? feRadios : (st.radio?.frontEnd ? [{ radio: '', data: st }] : [])) {
+    const fe = feOf(r.data);
+    const rd = r.data?.radio ?? {};
+    const who = r.radio || (rd.present ? String(rd.driver).toUpperCase() : '');
+    out.push(card(radios.length > 1 && who ? `FRONT END · ${who}` : 'FRONT END', `${(fe.sysGainDb ?? 0).toFixed(1)} dB`,
       `LNA ${fe.lna}/${fe.lnaStates ?? '?'} · IF GR ${fe.ifGrDb} dB · `
       + `AGC ${fe.ifAgc ? 'auto' : 'fixed'}`,
       // ★ Overload is the only genuinely bad state here. A LOW gain is not a fault — it is the
