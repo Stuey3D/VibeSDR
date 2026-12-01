@@ -974,7 +974,7 @@ body.icomFollow #mZoomDial { opacity: 0.35; }
    A block box fills the wrapper exactly; min-width works again too (it is ignored on an inline box). */
 #mSnrCol > #mSnr { display: block; }
 #mBwRead {
-  position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); margin-bottom: -1px;
+  position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); margin-bottom: 0;   /* ★ b101 on the SNR box's top edge, not over it: that edge is the divide (Stuart 12-01) */
   font-size: 0.58em; line-height: 1; letter-spacing: 0.03em; white-space: nowrap; pointer-events: none;   /* ★ b101 a touch bigger (Stuart 12-01) */
   color: rgba(255, 255, 255, 0.85); font-variant-numeric: tabular-nums;
   text-shadow: 0 0 3px #000, 0 0 2px #000;
