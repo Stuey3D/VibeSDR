@@ -152,7 +152,7 @@ try {
   const spotModes = await js(`SPOT_MODES.slice()`) || [];
   ok(spotModes.length >= 8 && await js(`SPOT_MODES.every(m => !!document.querySelector('[data-kids-of="spots"] input[data-mode="spots-' + m.toLowerCase() + '"]'))`),
      `every mode the server runs has its switch (${spotModes.join(', ')})`);
-  for (const sw of ['drm', 'adsb', 'cw', 'psk', 'same', 'selcal', 'mfsk', 'hell', 'jtty', 'ais', 'aprs', 'dsc-hf', 'dsc-vhf', 'sitora', 'time'])   // ★ b101 DSC per band
+  for (const sw of ['drm', 'adsb', 'cw', 'psk', 'same', 'selcal-hf', 'selcal-vhf', 'mfsk', 'hell', 'jtty', 'ais', 'aprs-hf', 'aprs-vhf', 'dsc-hf', 'dsc-vhf', 'sitora', 'time'])   // ★ b101 DSC per band
     ok(await js(`!!${box(sw)}`), `"${sw}" has its own switch`);
   // ★★ V12 (2026-11-05): NOT NDB — an RTL reaches LF only on its direct-sampling Q branch (vsNdbReach), and this one has
   //    none, so the switch is not drawn (vibe_radio_caps.h; its saved value would be kept).
