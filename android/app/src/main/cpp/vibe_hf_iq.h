@@ -111,4 +111,30 @@ private:
     std::vector<float> fi_, fq_, oi_, oq_;
 };
 
+/** ★★★ b101 NAVTEX's LEVEL on the tap. NavtexRx was tuned on AGC'd audio: its quiet gate is an absolute level and its soft
+ *  bits are log(1 + |level|) — so, unlike HFDL / DSC / SITOR-A, its input level matters. This is the audio AGC's own law
+ *  (vibedsp::Agc: ~2 ms attack, ~400 ms release, setpoint 0.25, at most ×256) on the analytic signal's magnitude — a real
+ *  tone of peak A and an analytic one of magnitude A meet the same setpoint — so the decoder sees the levels it was tuned
+ *  on, while the listener's filter, noise reduction, notch and squelch are still not in front of it. In place. */
+class HfIqLevel {
+public:
+    void configure(double rate) {
+        atk_ = (float)(1.0 - std::exp(-1.0 / (rate * 0.002)));
+        rel_ = (float)(1.0 - std::exp(-1.0 / (rate * 0.400)));
+    }
+    void process(vibedsp::cf32* z, int n) {
+        for (int i = 0; i < n; ++i) {
+            const float a = std::abs(z[i]);
+            env_ += (a > env_ ? atk_ : rel_) * (a - env_);
+            if (!std::isfinite(env_)) env_ = kTarget;
+            float g = kTarget / (env_ + 1e-6f);
+            if (g > kMaxGain) g = kMaxGain;
+            z[i] *= g;
+        }
+    }
+private:
+    static constexpr float kTarget = 0.25f, kMaxGain = 256.0f;
+    float env_ = kTarget, atk_ = 0.05f, rel_ = 1e-4f;
+};
+
 } // namespace vibe

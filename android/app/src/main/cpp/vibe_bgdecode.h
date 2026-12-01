@@ -1530,7 +1530,8 @@ public:
             const bool pktTap = c->vfo.dec == "aprs" && c->vfo.mode == "nfm";
             // ★★★ b101 HFDL, DSC MF/HF and SITOR-A read the decoder tap too: flat ±3.2 kHz, the dial at DC, before the VFO's
             //     SSB filter and AGC (vibe_hf_iq.h) — the slice already holds it (24 kHz at least)
-            const bool hfTap = (c->vfo.dec == "hfdl" || c->vfo.dec == "dsc" || c->vfo.dec == "sitora") && c->vfo.mode != "nfm";
+            const bool hfTap = (c->vfo.dec == "hfdl" || c->vfo.dec == "dsc" || c->vfo.dec == "sitora" || c->vfo.dec == "navtex")
+                               && c->vfo.mode != "nfm";
             double need = c->skim ? passbandHz(c->vfo) / 0.92 : std::max(passbandHz(c->vfo) * 2.5, 24000.0);
             if (pktTap) need = std::max(need, 40000.0);
             int b = 64;

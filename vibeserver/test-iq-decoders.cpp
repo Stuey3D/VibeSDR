@@ -16,6 +16,7 @@
 #include "vibe_hfdl_run.h"
 #include "vibe_dsc_run.h"
 #include "vibe_sitora_run.h"
+#include "decoders/fsk_decoder.h"
 #include "vibedsp/vibedsp.h"
 #include "../tools/dsc-bench/dsc_synth.h"
 
@@ -51,12 +52,17 @@ static void printHfdl(FILE* o, const vibehfdl::Message& m) {
 struct Chan {
     std::string dec;
     double dial = 0;
+    double cf = 1700;   // where the tones sit in the audio (DSC 1700, SITOR-A --cf, NAVTEX 500 — the background defaults)
     bool lsb = false;
     vibedsp::RxPipeline rx;
     vibeavi::Tracker trA{false}, trB{false};
     std::unique_ptr<vibe::HfdlRun> hA, hB;
     std::unique_ptr<vibe::DscRun> dA, dB;
     std::unique_ptr<vibe::SitorARun> sA, sB;
+    std::unique_ptr<vibe::FskDecoder> nA_, nB_;   // NAVTEX: audio at 48 kS/s (int16, as the host), the tap at 12 kS/s
+    vibe::HfIqLevel level;
+    std::vector<int16_t> mono;
+    unsigned long msgsA = 0, msgsB = 0;
     vibe::HfIqFront front;
     std::vector<cf32> buf;
     double cpuA = 0, cpuB = 0, tapRate = 0;
@@ -73,6 +79,11 @@ struct Chan {
         if (c->hA) c->hA->feedAudio(pcm, frames);
         if (c->dA) c->dA->feedAudio(pcm, frames);
         if (c->sA) c->sA->feedAudio(pcm, frames);
+        if (c->nA_) {
+            c->mono.resize((size_t)frames);
+            for (int i = 0; i < frames; i++) { const int s = (int)std::lround(pcm[i] * 32767.0f); c->mono[(size_t)i] = (int16_t)(s < -32768 ? -32768 : (s > 32767 ? 32767 : s)); }
+            c->nA_->process(c->mono.data(), frames);
+        }
         c->cpuA += cpuNow() - t0;
     }
     static void tapCb(void* ctx, const cf32* x, int n, double rate) {
@@ -96,6 +107,7 @@ struct Chan {
             if (c->hB) c->hB->feedIq(c->buf.data(), m, r);
             if (c->dB) c->dB->feedIq(reinterpret_cast<const std::complex<float>*>(c->buf.data()), m, r);
             if (c->sB) c->sB->feedIq(reinterpret_cast<const std::complex<float>*>(c->buf.data()), m, r);
+            if (c->nB_) { c->level.process(c->buf.data(), m); c->nB_->processIq(reinterpret_cast<const std::complex<float>*>(c->buf.data()), m, 32767.0f); }
         }
         c->cpuB += cpuNow() - t0;
     }
@@ -109,17 +121,26 @@ struct Chan {
             hB.reset(new vibe::HfdlRun(trB, b, [d] { return d; }));
         } else if (dec == "dsc") {
             vibe::DscRun::Out a, b;
-            const double rf = dial + (lsb ? -1700.0 : 1700.0);
+            const double rf = dial + (lsb ? -cf : cf);
+            const double cf1 = cf;
             a.call = [this](const vibe::dsc::Call&, const std::string& l, const std::string&, bool rep) { ++callsA; if (!rep) ++nA; if (oA) std::fprintf(oA, "%s%s\n", rep ? "(repeat) " : "", l.c_str()); };
             b.call = [this](const vibe::dsc::Call&, const std::string& l, const std::string&, bool rep) { ++callsB; if (!rep) ++nB; if (oB) std::fprintf(oB, "%s%s\n", rep ? "(repeat) " : "", l.c_str()); };
-            dA.reset(new vibe::DscRun(false, 1700, [rf] { return rf; }, a));
-            dB.reset(new vibe::DscRun(false, 1700, [rf] { return rf; }, b));
+            dA.reset(new vibe::DscRun(false, cf1, [rf] { return rf; }, a));
+            dB.reset(new vibe::DscRun(false, cf1, [rf] { return rf; }, b));
         } else if (dec == "sitora") {
             vibe::SitorARun::Out a, b;
             a.text = [this](const std::string& t) { textA += t; if (oA) std::fputs(t.c_str(), oA); };
             b.text = [this](const std::string& t) { textB += t; if (oB) std::fputs(t.c_str(), oB); };
-            sA.reset(new vibe::SitorARun(1700, a));
-            sB.reset(new vibe::SitorARun(1700, b));
+            sA.reset(new vibe::SitorARun(cf, a));
+            sB.reset(new vibe::SitorARun(cf, b));
+        } else if (dec == "navtex") {   // ★ the background VFO's NAVTEX: tones around 500 Hz (dial 0.5 kHz below), 170 Hz, 100 Bd
+            nA_.reset(new vibe::FskDecoder(48000, cf, 170, 100, "4/7", "CCIR476", false));
+            nB_.reset(new vibe::FskDecoder(vibe::HfIqFront::kRate, cf, 170, 100, "4/7", "CCIR476", false));
+            nA_->onChar = [this](char32_t ch) { if (ch < 0x80) { textA += (char)ch; if (oA) std::fputc((int)ch, oA); } };
+            nB_->onChar = [this](char32_t ch) { if (ch < 0x80) { textB += (char)ch; if (oB) std::fputc((int)ch, oB); } };
+            nA_->navtex()->onMessageEnd = [this](const vibe::NavtexRx::Counts&) { ++msgsA; };
+            nB_->navtex()->onMessageEnd = [this](const vibe::NavtexRx::Counts&) { ++msgsB; };
+            level.configure(vibe::HfIqFront::kRate);
         }
         front.setMapping(lsb ? -1 : 1, 0.0);
         vibedsp::RxPipeline::Callbacks cb{};
@@ -130,14 +151,14 @@ struct Chan {
         rx.setTune(dial - centre, lsb ? vibedsp::RxPipeline::Mode::SSB_LSB : vibedsp::RxPipeline::Mode::SSB_USB, bw);
     }
     void finish() {
-        if (sA) for (char ch : textA) if (ch > ' ' && ch != '[' && ch != ']') ++charsA;
-        if (sB) for (char ch : textB) if (ch > ' ' && ch != '[' && ch != ']') ++charsB;
+        if (sA || nA_) for (char ch : textA) if (ch > ' ' && ch != '[' && ch != ']' && ch != '_') ++charsA;
+        if (sB || nB_) for (char ch : textB) if (ch > ' ' && ch != '[' && ch != ']' && ch != '_') ++charsB;
     }
 };
 
 // ── a real recording ────────────────────────────────────────────────────────────────────────────────────────────
 static int fileRun(int argc, char** argv) {
-    std::string dec, path, outA, outB; double rate = 0, centre = 0, bw = 0, gainDb = 0; bool lsb = false;
+    std::string dec, path, outA, outB; double rate = 0, centre = 0, bw = 0, gainDb = 0, cfArg = 0; bool lsb = false;
     std::vector<double> dials;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -146,6 +167,7 @@ static int fileRun(int argc, char** argv) {
         else if (a == "--bw" && i + 1 < argc) bw = std::atof(argv[++i]);
         else if (a == "--gain" && i + 1 < argc) gainDb = std::atof(argv[++i]);
         else if (a == "--lsb") lsb = true;
+        else if (a == "--cf" && i + 1 < argc) cfArg = std::atof(argv[++i]);
         else if (a == "--outA" && i + 1 < argc) outA = argv[++i];
         else if (a == "--outB" && i + 1 < argc) outB = argv[++i];
         else dials.push_back(std::atof(argv[i]));
@@ -160,6 +182,7 @@ static int fileRun(int argc, char** argv) {
     for (double d : dials) {
         std::unique_ptr<Chan> c(new Chan);
         c->dec = dec; c->dial = d; c->lsb = lsb; c->oA = fa; c->oB = fb;
+        if (cfArg > 0) c->cf = cfArg; else if (dec == "navtex") c->cf = 500;   // ★ the decoders' defaults (vibe_bgdecode_config.h)
         c->start(rate, centre, bw);
         ch.push_back(std::move(c));
     }
@@ -182,10 +205,16 @@ static int fileRun(int argc, char** argv) {
     double cA = 0, cB = 0; unsigned long tA = 0, tB = 0;
     for (auto& c : ch) {
         c->finish();
-        const unsigned long a = c->dec == "sitora" ? c->charsA : c->nA, b = c->dec == "sitora" ? c->charsB : c->nB;
+        const bool txt = c->dec == "sitora" || c->dec == "navtex";
+        const unsigned long a = txt ? c->charsA : c->nA, b = txt ? c->charsB : c->nB;
         std::printf("%.1f kHz (%s, tap %.1f S/s): A audio %lu  B IQ %lu%s", c->dial / 1e3, c->dec.c_str(), c->tapRate, a, b,
-                    c->dec == "sitora" ? " characters" : c->dec == "dsc" ? " calls" : " messages");
+                    txt ? " characters" : c->dec == "dsc" ? " calls" : " messages");
         if (c->dec == "dsc") std::printf(" (with repeats: A %lu, B %lu)", c->callsA, c->callsB);
+        if (c->dec == "navtex") {
+            const auto& ta = c->nA_->navtex()->total; const auto& tb = c->nB_->navtex()->total;
+            std::printf("  [NNNN A %lu B %lu; FEC clean/repaired/lost A %lu/%lu/%lu B %lu/%lu/%lu]", c->msgsA, c->msgsB,
+                        ta.clean, ta.repaired, ta.failed, tb.clean, tb.repaired, tb.failed);
+        }
         if (c->dec == "hfdl") std::printf("  [bursts A %llu B %llu]", (unsigned long long)c->hA->stats().bursts, (unsigned long long)c->hB->stats().bursts);
         std::printf("   CPU: A %.3f s (%.3f %%)  B %.3f s (%.3f %%)\n", c->cpuA, 100 * c->cpuA / secs, c->cpuB, 100 * c->cpuB / secs);
         cA += c->cpuA; cB += c->cpuB; tA += a; tB += b;

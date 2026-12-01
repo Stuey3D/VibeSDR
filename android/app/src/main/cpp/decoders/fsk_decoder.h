@@ -7,6 +7,7 @@
 // decoder UI works unchanged. Encodings: ITA2 and ASCII (RTTY, below); CCIR476
 // (NAVTEX) has its own receiver, NavtexRx (2026-10-05).
 #pragma once
+#include <complex>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -125,6 +126,9 @@ public:
     NavtexRx(int sampleRate, double centerFreq, double shiftHz, double baudRate, bool inverted,
              const NavtexOptions& opts = NavtexOptions());
     void process(const int16_t* samples, int count);
+    /** ★★★ b101 the decoder tap's ANALYTIC AUDIO at sampleRate (vibe_hf_iq.h), × `scale` into int16 units — the same
+     *  receiver after a complex first mix. Fed this or process(), never both. */
+    void processIq(const std::complex<float>* z, int count, float scale);
     /** One bit's soft value (> 0 mark) — the demodulator's output; public so the coder can be tested on exact streams. */
     void pushBit(double v);
 
@@ -166,6 +170,7 @@ public:
 private:
     void setState(State s);
     void frontSample(double m, double s, double level);   // the two tone magnitudes at frontRate_, + the gate level
+    void mixed_(const double* in, double gain);            // ★ b101 both tones mixed to 0 Hz (I, Q each) → the rest
     int  findAlpha(int& pol) const;
     void processRx(int pos);
     void retune();
@@ -181,6 +186,7 @@ private:
     // ── front end ──
     int decim_ = 1, rcStep_ = 1, rcCount_ = 0; double mixRate_ = 0, frontRate_ = 0, bitSamples_ = 0;
     std::vector<double> decH_, decBuf_; int decPos_ = 0, decCount_ = 0;      // decimating lowpass (rcDemod)
+    std::vector<double> decBufQ_;                                             // ★ b101 …its Q rail (processIq)
     std::vector<double> rcH_; std::vector<double> rcBuf_[4]; int rcPos_ = 0; // raised cosine, mark I/Q + space I/Q
     double mRe_ = 1, mIm_ = 0, sRe_ = 1, sIm_ = 0, mStepRe_ = 1, mStepIm_ = 0, sStepRe_ = 1, sStepIm_ = 0;
     long   oscCount_ = 0;
@@ -223,6 +229,8 @@ public:
     ~FskDecoder();
     FskDecoder(const FskDecoder&) = delete; FskDecoder& operator=(const FskDecoder&) = delete;   // owns its coders
     void process(const int16_t* samples, int count);
+    /** ★★★ b101 NAVTEX only: the decoder tap's analytic audio (NavtexRx::processIq). RTTY stays on audio. */
+    void processIq(const std::complex<float>* z, int count, float scale) { if (navtex_) navtex_->processIq(z, count, scale); }
     /** ★ NAVTEX (CCIR476) runs its own receiver (2026-10-05) — null for RTTY. */
     NavtexRx* navtex() const { return navtex_; }
 

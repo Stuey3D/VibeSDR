@@ -979,7 +979,8 @@ public:
             state = rttyAuto_->stateNow(); return true;
         }
         if (!fsk_) return false;
-        resyncs = fsk_->resyncs(); level = fsk_->audioLevel(); threshold = fsk_->audioThreshold(); state = fsk_->stateNow();
+        FskDecoder* f = (fskIq_ && hfTapLive_()) ? fskIq_ : fsk_;   // ★★★ b101 the receiver being fed
+        resyncs = f->resyncs(); level = f->audioLevel(); threshold = f->audioThreshold(); state = f->stateNow();
         return true;
     }
 
@@ -1277,6 +1278,7 @@ private:
           if (wefax_) wefaxHourLocked_(true, t ? t->savedCount() : 0); }   // ★ the part-hour, with the chart just written
         wefaxHourAt_ = {};
         delete fsk_;   fsk_ = nullptr;
+        delete fskIq_; fskIq_ = nullptr;   // ★★★ b101 (hfIq_ is given back below, with the other HF data decoders')
         delete rttyAuto_; rttyAuto_ = nullptr;
         fskState_.store(-1, std::memory_order_relaxed);
         delete wefax_; wefax_ = nullptr;
@@ -1706,18 +1708,27 @@ private:
             fsk_ = new FskDecoder(48000, cf, sh, baud, framing, enc, inv);
             fskState_.store(0, std::memory_order_relaxed);
             if (msg.find("\"usos\":true") != std::string::npos) fsk_->setUsos(true);   // ★ unshift on space (manual RTTY)
-            fsk_->onChar = [this](char32_t ch) {
+            /* ★★★ b101 NAVTEX ON THE DECODER TAP (vibe_hf_iq.h): a second receiver, at 12 kS/s, wired exactly as the first;
+             *  the host feeds it while a tap arrives and the audio one otherwise. RTTY stays on audio (its biquad front end
+             *  is real-valued). */
+            if (navtex && fsk_->navtex()) {
+                fskIq_ = new FskDecoder(HfIqFront::kRate, cf, sh, baud, framing, enc, inv);
+                hfLevel_ = HfIqLevel(); hfLevel_.configure(HfIqFront::kRate);
+                wantHfTapLocked_();
+            }
+            for (FskDecoder* fd : { fsk_, fskIq_ }) { if (!fd) continue;
+            fd->onChar = [this](char32_t ch) {
                 std::lock_guard<std::mutex> bl(textMtx_);
                 if (ch < 0x80) textBuf_.push_back((char)ch);
                 else if (ch < 0x800) { textBuf_.push_back((char)(0xC0 | (ch >> 6))); textBuf_.push_back((char)(0x80 | (ch & 0x3F))); }
             };
-            fsk_->onState = [this](int st) { fskState_.store(st, std::memory_order_relaxed); uint8_t m[2] = { 0x03, (uint8_t)st }; broadcast(m, 2); };
+            fd->onState = [this](int st) { fskState_.store(st, std::memory_order_relaxed); uint8_t m[2] = { 0x03, (uint8_t)st }; broadcast(m, 2); };
             /* ★★ NAVTEX: THE FEC'S OWN COUNT OF EACH MESSAGE (2026-10-05) — clean / repaired / lost, sent as op 0x07
              *  BEHIND the text that carries its NNNN (queued here, sent after the text frame in decode_), so the box
              *  attaches it to the message it just closed. Clients older than this ignore an op they do not know
              *  (DecoderClient / decoders.ts only act on 0x01/0x03/0x06) and keep deriving "% lost" from the '_'s —
              *  which cannot see a REPAIRED character at all: it prints like a clean one. */
-            if (NavtexRx* nr = fsk_->navtex()) {
+            if (NavtexRx* nr = fd->navtex()) {
                 nr->onMessageEnd = [this](const NavtexRx::Counts& c) {
                     std::lock_guard<std::mutex> bl(textMtx_);
                     if (nvCounts_.size() < 8) nvCounts_.push_back(c);
@@ -1730,8 +1741,9 @@ private:
                     if (nvSlices_.size() < 8) nvSlices_.push_back({ sig, noise });
                 };
             }
+            }   // ★ b101 each receiver (fsk_, and NAVTEX's fskIq_)
             char b[160];
-            std::snprintf(b, sizeof b, "decoder attached: fsk cf=%.0f shift=%.0f baud=%.2f enc=%s", cf, sh, baud, enc.c_str());
+            std::snprintf(b, sizeof b, "decoder attached: fsk cf=%.0f shift=%.0f baud=%.2f enc=%s%s", cf, sh, baud, enc.c_str(), fskIq_ ? ", on the decoder tap's IQ" : "");
             log(b);
         }
         active_.store(true, std::memory_order_relaxed);
@@ -2842,6 +2854,7 @@ private:
                     if (nav_) nav_->feedIq(b.v.data(), (int)b.v.size(), b.rate);
                     if (sarsat_) sarsat_->feedIq(b.v.data(), (int)b.v.size(), b.rate);
                 }
+                if (b.wide && hfIq_.load(std::memory_order_relaxed)) flushFskOut_();   // ★★★ b101 NAVTEX's text off the tap
                 cpuNs_.fetch_add(vibeThreadCpuNs() - c0, std::memory_order_relaxed);
                 lk.lock();
                 continue;
@@ -2942,6 +2955,10 @@ private:
             if (n > 0) {
                 if (dsc_ && dsc_->wantsIq()) dsc_->feedIq(hfBuf_.data(), n, r);
                 else if (sitora_) sitora_->feedIq(hfBuf_.data(), n, r);
+                else if (fskIq_) {   // ★ NAVTEX: levelled as the audio AGC levelled the audio (HfIqLevel), int16 units
+                    hfLevel_.process(hfBuf_.data(), n);
+                    fskIq_->processIq(hfBuf_.data(), n, 32767.0f);
+                }
             }
         }
         if (DecoderTapPtr tp = tap()) tp->tick();
@@ -2972,9 +2989,6 @@ private:
         if (qThread_.joinable()) qThread_.join();
     }
     void decode_(const float* data, int count) {
-        std::string text;
-        std::vector<NavtexRx::Counts> counts;
-        std::vector<std::pair<double, double>> slices;   // ★ beta96 NAVTEX SNR slices (0x08)
         {
             std::lock_guard<std::mutex> lk(decMtx_);
             if (!running_()) return;
@@ -3108,10 +3122,19 @@ private:
             // ★★★ FALL THROUGH TO THE TEXT FLUSH — the time decoder's minutes ride the RTTY text
             //     channel, drained below (an early return once decoded perfectly and sent nothing).
             if (time_) time_->process(mono.data(), count);
+            else if (fsk_ && fskIq_ && hfTapLive_()) {}   // ★★★ b101 NAVTEX reads the decoder tap (feedHfIqLocked_)
             else if (fsk_) fsk_->process(mono.data(), count);
             else if (rttyAuto_) rttyAuto_->process(mono.data(), count);
-            { std::lock_guard<std::mutex> bl(textMtx_); text.swap(textBuf_); counts.swap(nvCounts_); slices.swap(nvSlices_); }
         }
+        flushFskOut_();
+    }
+    /** The FSK decoders' text, NAVTEX's FEC counts and SNR slices, out — after each block of audio, and (★★★ b101) of the
+     *  decoder tap while NAVTEX reads it. No host lock held. */
+    void flushFskOut_() {
+        std::string text;
+        std::vector<NavtexRx::Counts> counts;
+        std::vector<std::pair<double, double>> slices;   // ★ beta96 NAVTEX SNR slices (0x08)
+        { std::lock_guard<std::mutex> bl(textMtx_); text.swap(textBuf_); counts.swap(nvCounts_); slices.swap(nvSlices_); }
         // ★ beta96: 0x08 SNR slices, before the text (see fsk attach)
         for (const auto& sl : slices) {
             uint8_t m[5]; m[0] = 0x08;
@@ -3210,6 +3233,8 @@ private:
     //     tap); hfFront_ / hfBuf_ under decMtx_ (the decode thread); the mapping re-read once a second (hfMapAt_).
     std::atomic<bool> hfIq_{false};
     HfIqFront hfFront_;
+    HfIqLevel hfLevel_;                 // ★ NAVTEX's level on the tap (the audio AGC's law)
+    FskDecoder* fskIq_ = nullptr;       // ★ NAVTEX's receiver on the tap (12 kS/s), beside fsk_ on the audio
     std::vector<vibedsp::cf32> hfBuf_;
     double hfMapAt_ = 0;
     bool hfTapLive_() const { const int64_t w = wideAt_.load(std::memory_order_relaxed); return hfIq_.load(std::memory_order_relaxed) && w > 0 && nowMs_() - w < 2000; }
