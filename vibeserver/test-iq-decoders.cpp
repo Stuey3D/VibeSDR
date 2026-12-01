@@ -73,8 +73,9 @@ struct Chan {
     static void audioCb(void* ctx, const float* pcm, int frames, int ch, int) {
         auto* c = (Chan*)ctx;
         if (ch != 1 || frames <= 0) return;
-        static const char* only = std::getenv("TIQ_ONLY");   // ★ experiments: "A" or "B" runs that path alone (HFDL_DEBUG)
-        if (only && *only == 'B') return;
+        // ★ experiments: TIQ_ONLY=A or B runs that path alone (HFDL_DEBUG, the qemu counts); anything else runs neither
+        static const char* only = std::getenv("TIQ_ONLY");
+        if (only && *only != 'A') return;
         const double t0 = cpuNow();
         if (c->hA) c->hA->feedAudio(pcm, frames);
         if (c->dA) c->dA->feedAudio(pcm, frames);
@@ -90,7 +91,7 @@ struct Chan {
         auto* c = (Chan*)ctx;
         c->tapRate = rate;
         static const char* only = std::getenv("TIQ_ONLY");
-        if (only && *only == 'A') return;
+        if (only && *only != 'B') return;
         const double t0 = cpuNow();
         // ★ as DecoderHost::feedHfIqLocked_: HFDL at the tap's own rate; TIQ_RESAMPLE=1 (experiments) via 12 kS/s instead
         static const bool rs12 = std::getenv("TIQ_RESAMPLE") != nullptr;
@@ -147,7 +148,7 @@ struct Chan {
         cb.ctx = this; cb.audio = &Chan::audioCb; cb.decIq = &Chan::tapCb;
         rx.start(rate, 1024, 10.0, 48000, cb);
         rx.setRdsEnabled(false);
-        rx.setDecoderTap(vibe::HfIqFront::kTapHalfHz, true);
+        if (!std::getenv("TIQ_NOTAP")) rx.setDecoderTap(vibe::HfIqFront::kTapHalfHz, true);   // ★ TIQ_NOTAP: the chain's cost without it
         rx.setTune(dial - centre, lsb ? vibedsp::RxPipeline::Mode::SSB_LSB : vibedsp::RxPipeline::Mode::SSB_USB, bw);
     }
     void finish() {
