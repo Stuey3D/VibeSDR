@@ -5322,11 +5322,12 @@ function modeBlockRender() {
                  : m.on ? modeOwnerSet().has(m.id) : !off.has(m.id);
     // ★★ V12 a region default: the reason beside the switch, said whichever way the owner has set it
     const rd = !m.on && modeDefaultWhy(m.id);
-    return `<label class="row modeBox" style="gap:6px;flex:0 0 auto;align-items:center`
+    // ★★ b101 a long label wraps beside its box, never under it (flex-wrap:nowrap; the words shrink, the box does not)
+    return `<label class="row modeBox" style="gap:6px;flex:0 1 auto;max-width:100%;flex-wrap:nowrap;align-items:center`
     + (dead ? ";opacity:.5" : "") + `"${dead ? ' title="this server has no DAB+ audio decoder"' : ""}>`
     + `<input type="checkbox" data-mode="${esc(m.id)}"${m.on ? ' data-on="1"' : ""}${ticked ? " checked" : ""}`
     + (dead ? " disabled" : "") + `>`
-    + `<span class="lbl">${esc(m.label)}</span>`
+    + `<span class="lbl" style="min-width:0">${esc(m.label)}</span>`
     + (rd ? `<span class="hint modeRegionWhy" data-region-why="${esc(m.id)}" style="margin:0">${esc(rd)}</span>` : "")
     + `</label>`;
   };
@@ -11053,25 +11054,32 @@ function bgRender() {
         "VFO " + list + (over.length === 1 ? " won\u2019t" : " won\u2019t") + " run \u2014 this server can run " + slots + " decoders."));
     }
     if (tiers && locked) {
-      const users = live.users;
-      card.appendChild(el("div", { class: "hint bgSlotLine" }, "up to " + users + " background VFOs while nobody listens (this radio\u2019s "
-        + users + " user slots)" + (slots ? " \u00b7 " + slots + " decoders on this server" : "") + " \u00b7 listeners always come first"));
+      /* ★★ b101 (the "up to 1 background VFOs" line beside 2 rows): how many there ARE, how many run at once, singular
+       *  where it is one, and — when there are more rows than user slots — which wait. */
+      const users = live.users, nv = p.vfos.length;
+      const pl = function (n, one, many) { return n + " " + (n === 1 ? one : many); };
+      card.appendChild(el("div", { class: "hint bgSlotLine" }, pl(nv, "VFO", "VFOs") + " \u00b7 up to " + users + " at once while nobody listens (this radio\u2019s "
+        + pl(users, "user slot", "user slots") + ")" + (nv > users ? ", the highest in the list first" : "")
+        + (slots ? " \u00b7 " + pl(slots, "decoder", "decoders") + " on this server" : "") + " \u00b7 listeners always come first"));
     } else if (tiers && slots) {
       card.appendChild(el("div", { class: "hint bgSlotLine" }, p.vfos.length + (p.vfos.length === 1 ? " VFO" : " VFOs") + " \u00b7 up to "
         + Math.min(p.vfos.length, slots) + " of this server\u2019s " + slots + " decoder slots \u00b7 listeners always come first; "
         + "the lowest in the list pauses when a listener needs a decoder"));
     }
+    // ★★ b101 the two add buttons on their own row, apart (they ran together as "+ Add another VFO+ DSC watch")
+    const adds = el("div", { class: "bgAdds", style: "display:flex;flex-wrap:wrap;gap:6px 18px;margin:6px 0" });
     if (p.vfos.length < cap) {
       const add = el("button", { type: "button", class: "linkish" }, "+ Add another VFO");
       add.onclick = function () { p.vfos.push({ hz: 0, mode: "usb", dec: "navtex" }); bgRender(); };
-      card.appendChild(add);
+      adds.appendChild(add);
     }
-    // ★ DSC: every distress and safety frequency this window hears, in one press (only where DSC is not switched off)
+    // ★ DSC: every distress and safety frequency this window hears, in one press
     if (p.vfos.length < cap) {   // ★★★ b101 offered whatever listeners may use: background decoding is the owner's
       const dw = el("button", { type: "button", class: "linkish bgDscWatch", title: "Add VFOs for the DSC distress and safety frequencies this radio can hear" }, "+ DSC watch");
       dw.onclick = function () { p.__dscMsg = bgDscWatch(p, r0, locked, cap); bgRender(); };
-      card.appendChild(dw);
+      adds.appendChild(dw);
     }
+    if (p.vfos.length < cap) card.appendChild(adds);
     if (p.__dscMsg) card.appendChild(el("div", { class: "hint bgDscMsg" }, p.__dscMsg));
     }   // ★ end of the VFO profile
     // times (UTC) with the server's local time beside

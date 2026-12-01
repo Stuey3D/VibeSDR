@@ -309,8 +309,13 @@ export default function BackgroundDecodingSetup(p: Props) {
             })()}</Text>
           ) : null}
           {tiers && locked ? (
-            <Text style={hint}>{'up to ' + Math.max(1, p.users) + ' background VFOs while nobody listens (this radio’s '
-              + Math.max(1, p.users) + ' user slots)' + (slots ? ' · ' + slots + ' decoders on this server' : '') + ' · listeners always come first'}</Text>
+            /* ★★ b101 as the setup page: how many there are, how many at once, singular where it is one */
+            <Text style={hint}>{(() => {
+              const u = Math.max(1, p.users), nv = pr.vfos.length, pl = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+              return pl(nv, 'VFO', 'VFOs') + ' · up to ' + u + ' at once while nobody listens (this radio’s ' + pl(u, 'user slot', 'user slots') + ')'
+                + (nv > u ? ', the highest in the list first' : '') + (slots ? ' · ' + pl(slots, 'decoder', 'decoders') + ' on this server' : '')
+                + ' · listeners always come first';
+            })()}</Text>
           ) : tiers && slots ? (
             <Text style={hint}>{pr.vfos.length + (pr.vfos.length === 1 ? ' VFO' : ' VFOs') + ' · up to ' + Math.min(pr.vfos.length, slots)
               + ' of this server’s ' + slots + ' decoder slots · listeners always come first; the lowest in the list pauses when a listener needs a decoder'}</Text>

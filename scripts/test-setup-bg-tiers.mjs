@@ -64,7 +64,7 @@ api.bgLoad({ driver: 'sdrplay', mode: 'locked', lockFreq: 7100000, lockRate: 200
 ok(!box.text().includes('RF Centre'), 'no RF Centre field');
 ok(box.text().includes('This radio\u2019s range is locked (6.153\u20138.047 MHz): background VFOs must sit inside it.'), `the locked range said: ${(box.all().find((e) => e.attrs.id === 'bgLockedNote') || {}).textContent}`);
 ok(box.all().filter((e) => e.attrs.class === 'bgHandle').length === 2, 'the tier list');
-ok(box.text().includes('up to 10 background VFOs while nobody listens (this radio\u2019s 10 user slots) \u00b7 8 decoders on this server \u00b7 listeners always come first'), 'the slot line names both limits');
+ok(/\d+ VFOs? \u00b7 up to 10 at once while nobody listens \(this radio\u2019s 10 user slots\) \u00b7 8 decoders on this server \u00b7 listeners always come first/.test(box.text()), 'the slot line names both limits (★ b101: how many there are, how many at once)');
 console.log('── a second radio is added: the tier list ──');
 els.bgKeepInRange.checked = false;
 cfg.radios.push({ driver: 'sdrplay' });
