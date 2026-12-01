@@ -176,7 +176,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && !std::strcmp(argv[1], "--sens")) {
         const int mode = argc > 2 ? std::atoi(argv[2]) : 0;
         const double echo = argc > 3 ? std::atof(argv[3]) : -99;
-        if (argc > 4) { std::printf("%d\n", synthOnce(mode, std::atof(argv[4]), 3.0, echo, echo > -90 ? 5 : 0, 177)); return 0; }
+        if (argc > 4) { std::printf("%d\n", synthOnce(mode, std::atof(argv[4]), 3.0, echo, echo > -90 ? 5 : 0, argc > 5 ? uint32_t(std::atoi(argv[5])) : 177u)); return 0; }
         for (double snr = -10; snr <= 12; snr += 2) {
             g_snr.clear();
             int ok = 0; for (int i = 0; i < 10; ++i) ok += synthOnce(mode, snr, 3.0, echo, echo > -90 ? 5 : 0, uint32_t(i * 77 + snr * 10 + 100));

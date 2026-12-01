@@ -362,11 +362,22 @@ private:
          *  (2.13 s on) was never seen: on the RX888's 6535 kHz (12-01) KAC351's logon was decoded and ANA216's, two seconds
          *  later, was not; KNE572 and CAL082 the same. Now the correlator runs on every sample, the burst is analysed as
          *  soon as its preamble is in (the mode gives its true length), decoded at its own end, and detection resumes there. */
+        const float q1 = qh_[size_t((n - 4 * kALen) & (kRing - 1))];
+        const float pq = q + q1;
         if (inBurst_) {
             burst_.push_back(v);
+            /* ★★ A BETTER PAIR WHILE THE PREAMBLE IS BUFFERED: a long pre-key (or a partial overlap) can commit the detector
+             *  before the true A2 end; if the preamble then fails, the burst is re-armed at the best pair seen since. */
+            if (!analysed_ && n > startN_ && pq > tuning().detPair && std::min(q, q1) > tuning().detQ && pq > altQ_) { altQ_ = pq; altN_ = n; altW_ = std::arg(D); }
             if (int(burst_.size()) >= need_) {
                 if (!analysed_) {
-                    if (!analyse_()) { endBurst_(); return; }
+                    if (!analyse_()) {
+                        const bool re = altN_ > 0 && n - altN_ < 2 * 4 * kALen;
+                        const int64_t aN = altN_; const float aW = altW_, aQ = altQ_;
+                        endBurst_();
+                        if (re) { cand_ = true; bestQ_ = aQ; bestN_ = aN; bestW_ = aW; }   // the hold below decides, as for any pair
+                        return;
+                    }
                     analysed_ = true;
                     need_ = int(std::ceil(pT_)) + 4 * (pTotal_ + 2) + 2 * std::max(5, tuning().eqTaps | 1) + 8;
                     if (int(burst_.size()) < need_) return;
@@ -379,8 +390,6 @@ private:
         if (cool_ > 0) { --cool_; return; }
         if (debug() && !cand_) noiseP_ += 1e-4 * (std::norm(v) - noiseP_);   // ★ diagnosis only: the level between bursts
         if (n < 4 * 260) return;
-        const float q1 = qh_[size_t((n - 4 * kALen) & (kRing - 1))];
-        const float pq = q + q1;
         if (cand_) {
             if (pq > bestQ_) { bestQ_ = pq; bestN_ = n; bestW_ = std::arg(D); }
             /* ★★ HELD PAST THE PAIR'S OWN SPACING (2026-11-16). The hold was 256 samples (64 symbols), shorter than the 508
@@ -408,6 +417,7 @@ private:
         need_ = burstOff_ + 4 * (2 * kALen + kM1Len + 8) + 16;
         analysed_ = false;
         inBurst_ = true;
+        startN_ = aEnd + 4 * kALen; altN_ = 0; altQ_ = 0;   // ★ only a pair AFTER the one committed can replace it
         burstT_ = double(a1Start) / kWorkRate;
     }
 
@@ -418,7 +428,7 @@ private:
         return burst_[size_t(i)] * (1 - f) + burst_[size_t(i + 1)] * f;
     }
 
-    void endBurst_() { inBurst_ = false; analysed_ = false; burst_.clear(); cool_ = 8; }
+    void endBurst_() { inBurst_ = false; analysed_ = false; burst_.clear(); cool_ = 8; altN_ = 0; altQ_ = 0; }
 
     /** The preamble: timing, frequency, carrier phase and the mode (M1). False = no burst here. */
     bool analyse_() {
@@ -449,6 +459,14 @@ private:
             }
         }
         if (bestCoh < tuning().minCoh) { if (debug()) std::fprintf(stderr, "  [hfdl ch%d t=%.2f] A coherence %.2f: no burst\n", chan_, burstT_, bestCoh); return false; }
+        /* ★★ 12-01 AN A IS NEVER 900 Hz OFF. The pre-key (alternating symbols: a tone 900 Hz from the carrier) can pass the
+         *  differential detector and then a weak coherence test with the "carrier" on the tone — and the false burst held
+         *  the channel while the true A1/A2 went by. An aircraft is within tens of Hz (Doppler included); ±250 Hz is the
+         *  limit, and the preamble's re-arm then takes the true pair. */
+        if (std::fabs(bestF / (2 * M_PI) * kSymRate) > 250.0) {
+            if (debug()) std::fprintf(stderr, "  [hfdl ch%d t=%.2f] A at %+.0f Hz: not a burst\n", chan_, burstT_, bestF / (2 * M_PI) * kSymRate);
+            return false;
+        }
         // the carrier: derotate by bestF, phase from A1+A2
         auto sym = [&](int k) { return at_(bestT + 4.0 * k) * std::polar(1.0f, -float(bestF * k)); };
         cf32 ph(0, 0);
@@ -648,6 +666,7 @@ private:
     float bb_[126];
     int64_t n_ = 0;
     bool cand_ = false; float bestQ_ = 0, bestW_ = 0, coarseW_ = 0; int64_t bestN_ = 0;
+    int64_t startN_ = 0, altN_ = 0; float altQ_ = 0, altW_ = 0;
     bool inBurst_ = false, analysed_ = false; int need_ = 0, burstOff_ = 0, cool_ = 0; double burstT_ = 0;
     double pT_ = 0, pF_ = 0; float pPhi0_ = 0, pCoh_ = 0, pM_ = 0, pSecond_ = 0; int pMode_ = 0, pTotal_ = 0;   // analyse_() → decode_()
     std::vector<cf32> burst_;
