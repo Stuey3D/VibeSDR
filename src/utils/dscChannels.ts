@@ -91,6 +91,14 @@ export function dscBandChannels(b: DscBand): DscChannel[] {
   return DSC_ALL.filter((c) => c.band === b);
 }
 
+/** ★★ b101 Has the server owner switched DSC off for this channel's BAND? A server's `blocked` list (hwinfo) holds "dsc-hf" /
+ *  "dsc-vhf" for one band (Setup → Modes and decoders: DSC – HF / DSC – VHF) and "dsc" for both — the server adds each
+ *  form beside the other (vibe_decoder_reach.h withSplits), so a plain "dsc" from an older server still hides every key.
+ *  A channel is VHF at 30 MHz and above (channel 70). */
+export function dscBandBlocked(hz: number, blocked: { has(k: string): boolean }): boolean {
+  return blocked.has('dsc') || blocked.has(hz >= 30e6 ? 'dsc-vhf' : 'dsc-hf');
+}
+
 /** The channels this radio can reach (where each would be TUNED) — the rest are not drawn. */
 export function dscReachable(chs: readonly DscChannel[], reach: (hz: number) => boolean): DscChannel[] {
   return chs.filter((ch) => reach(dscTuneFor(ch).hz));

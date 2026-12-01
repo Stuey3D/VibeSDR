@@ -60,6 +60,7 @@ inline const std::vector<const char*>& allModes() {
         "wfm", "rds", "nfm", "tone", "am", "usb", "sam", "sau", "sal", "ecssu", "ecssl", "amst", "lsb", "cwu", "cwl",
         "drm", "freedv", "rade", "m17", "dvsig", "dab", "rtty", "navtex", "wefax", "sstv", "ft8", "time", "spots", "spotsband", "ism", "lora", "cw", "psk",
         "dsc", "sitora", "same", "selcal", "mfsk", "hell", "ndb", "jtty", "ais", "aisstore", "aprs", "adsb", "commb", "loraaprs", "fanet", "meshcom",
+        "dsc-hf", "dsc-vhf",   // ★★ b101 DSC's per-band switches (vibe_decoder_reach.h splitBands) — the page draws these, not "dsc"
         "hfdl", "avdata",   // ★ V12 aviation (docs/v12/AVIATION.md): HFDL on the dial, Aircraft datalink (ACARS / VDL2)
         "avdata+8m",        // ★ V12 2026-11-24 …its option: raise the capture to 8 MS/s for ACARS + VDL2 together (a "+" token)
         "ais+8m",           // ★★★ beta96 AIS's option: MARITIME (AIS + DSC channel 70) may raise the capture to 8 MS/s (a "+" token)
@@ -175,7 +176,7 @@ inline Caps compute(const Facts& f) {
         // ── an Icom: its own modes (LSB USB AM CW RTTY FM) and the decoders that read its audio ──
         if (icom) {
             static const char* kIcom[] = { "nfm", "am", "usb", "lsb", "cwu", "cwl", "rtty", "navtex", "wefax", "sstv",
-                                           "ft8", "time", "spots", "cw", "psk", "dsc", "sitora", "same", "selcal",
+                                           "ft8", "time", "spots", "cw", "psk", "dsc", "dsc-hf", "dsc-vhf", "sitora", "same", "selcal",
                                            "mfsk", "hell", "jtty", "aprs",
                                            "hfdl",     // ★ HFDL reads the USB audio: an Icom's does
                                            "balloon",     // ★ …and so do balloons (an IC-9700 / IC-705 on 70 cm; reach decides)
@@ -264,7 +265,7 @@ inline Caps compute(const Facts& f) {
     };
     drop("rds", "wfm"); drop("tone", "nfm"); drop("lora", "ism"); drop("aisstore", "ais"); drop("spotsband", "spots"); drop("commb", "adsb");
     drop("loraaprs", "lora"); drop("fanet", "lora"); drop("meshcom", "lora"); drop("avdata+8m", "avdata");
-    drop("ais+8m", "ais"); drop("ais+8m", "dsc");   // ★★★ beta96 MARITIME needs both
+    drop("ais+8m", "ais"); drop("ais+8m", "dsc-vhf");   // ★★★ beta96 MARITIME needs both (★ b101 channel 70: VHF DSC)
 
     // ── the settings ──
     Settings& s = c.s;

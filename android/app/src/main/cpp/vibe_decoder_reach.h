@@ -72,6 +72,14 @@ inline const std::vector<Entry>& table() {
             "is on 156.525 MHz (VHF channel 70) and 2187.5, 4207.5, 6312, 8414.5, 12577 and 16804.5 kHz",
             { ch(156.525e6, 12.5e3), ch(2187.5e3, 1.5e3), ch(4207.5e3, 1.5e3), ch(6312.0e3, 1.5e3),
               ch(8414.5e3, 1.5e3), ch(12577.0e3, 1.5e3), ch(16804.5e3, 1.5e3) } });
+        /* ★★ b101 THE SAME DECODER, ONE SWITCH PER BAND (Stuart 12-01: "DSC – HF" and "DSC – VHF", so an owner can block
+         *  channel 70 and keep the HF watch). Each half is its own fixed-frequency entry, so reach greys / hides it alone
+         *  (a radio locked to 150–163 MHz has DSC – VHF only). The plain "dsc" entry above stays: it is the decoder as a
+         *  whole (any band will do) and the id every client and older config already uses. See splitBands() below. */
+        v.push_back({ "dsc-hf", "DSC (MF/HF)", "is on 2187.5, 4207.5, 6312, 8414.5, 12577 and 16804.5 kHz",
+            { ch(2187.5e3, 1.5e3), ch(4207.5e3, 1.5e3), ch(6312.0e3, 1.5e3), ch(8414.5e3, 1.5e3), ch(12577.0e3, 1.5e3),
+              ch(16804.5e3, 1.5e3) } });
+        v.push_back({ "dsc-vhf", "DSC (VHF channel 70)", "is on 156.525 MHz (VHF channel 70)", { ch(156.525e6, 12.5e3) } });
         // APRS: every national 2 m channel vibeaprs::regionalHz knows, and HF APRS at 300 Bd on 30 m (the server reads
         // a baud below 600 as HF). ★ V12 (docs/v12/AX25-9600-FX25-IL2P.md): the key is the PACKET decoder now — 9600
         // packet and cubesat telemetry live on 70 cm as well (435–438 MHz), so a radio that reaches only 70 cm has it too.
@@ -208,6 +216,29 @@ inline std::string whyNot(const std::string& id, const Reach& reach) {
     return s + " \xe2\x80\x94 " + e->name + " " + e->where;
 }
 
+// ── ONE DECODER, SEVERAL BANDS (b101) ────────────────────────────────────────────────────────────────────────────
+
+/* ★★★ b101 PER-BAND SWITCHES (Stuart 12-01). A decoder that works on more than one band is listed once per band on the
+ *  Setup page ("DSC – HF", "DSC – VHF") and its owner can block one band and keep the other. The ids are the decoder's
+ *  own with the band after a dash: "dsc-hf", "dsc-vhf".
+ *  ★★ BACKWARD COMPATIBLE, BOTH WAYS. A config's plain "dsc" (every list written before b101) keeps meaning EVERY band:
+ *     the enforced list (effectiveBlocked) adds each band's id beside it. And when every band's id is blocked, the plain
+ *     id is added too — so every reader that asks "is DSC off altogether?" (the map layer, the published modes list,
+ *     the clients' key, an older client) gets the answer it always got. Nothing an owner blocked is ever unblocked by a
+ *     new id: a reader asking about one band asks that band's id, and "dsc" has already put it in the list.
+ *  ★ How the server knows the band: by what the decoder was ASKED to decode, never the dial — DSC's attach says
+ *     "band":"vhf" for channel 70 (1200 Bd FSK on FM audio) and anything else is MF/HF (100 Bd, 170 Hz on SSB); the two
+ *     are different demodulators, so a listener retuning after the attach cannot carry one band's decoder onto the other. */
+struct Split { const char* id; std::vector<const char*> bands; };
+inline const std::vector<Split>& splitBands() {
+    static const std::vector<Split> t = { { "dsc", { "hf", "vhf" } } };
+    return t;
+}
+inline const Split* splitOf(const std::string& id) {
+    for (const auto& s : splitBands()) if (id == s.id) return &s;
+    return nullptr;
+}
+
 // ── REGION DEFAULT ────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A decoder that is OFF BY DEFAULT outside the ITU regions in `onIn` (bit 1 = Region 1, 2 = Region 2, 4 = Region 3),
@@ -281,7 +312,10 @@ inline const std::vector<ModeGen>& modeGens() {
         // 63 — V12 up to beta63 (lite-v12.0.0-beta63)
         {"tone",63,false},{"sam",63,false},{"sau",63,false},{"sal",63,false},{"ecssu",63,false},{"ecssl",63,false},
         {"amst",63,false},{"drm",63,false},{"spotsband",63,false},{"ism",63,false},{"lora",63,false},{"cw",63,false},
-        {"psk",63,false},{"dsc",63,false},{"sitora",63,false},{"same",63,false},{"selcal",63,false},{"mfsk",63,false},
+        {"psk",63,false},{"dsc",63,false},
+        // ★★ b101 DSC's two bands (splitBands) — DSC's own generation: they are DSC's switch in two halves, never a new mode
+        //   (a list that has seen DSC has seen them; a list from before DSC has them off exactly when "dsc" is)
+        {"dsc-hf",63,false},{"dsc-vhf",63,false},{"sitora",63,false},{"same",63,false},{"selcal",63,false},{"mfsk",63,false},
         {"hell",63,false},{"ndb",63,false},{"jtty",63,false},{"ais",63,false},{"aisstore",63,false},{"aprs",63,false},
         {"adsb",63,false},{"lora+all",63,true},
         // 80 — FreeDV, M17, LoRa APRS / MeshCom / FANET, HFDL, NCDXF, balloons, tones, Comm-B, datalink, sondes
@@ -413,6 +447,22 @@ inline std::string modeGensJson() {
     return j + "}";
 }
 
+/** ★★★ b101 the per-band ids, both ways (splitBands): a plain "dsc" adds "dsc-hf,dsc-vhf"; every band's id adds "dsc".
+ *  Idempotent; the order of what was there is kept, additions go on the end. */
+inline std::string withSplits(const std::string& csv) {
+    std::vector<std::string> t = tokens(csv);
+    auto has = [&](const std::string& k) { for (const auto& x : t) if (x == k) return true; return false; };
+    std::string out = csv;
+    auto add = [&](const std::string& k) { if (has(k)) return; t.push_back(k); out += (out.empty() ? "" : ",") + k; };
+    for (const auto& s : splitBands()) {
+        if (has(s.id)) { for (const char* b : s.bands) add(std::string(s.id) + "-" + b); continue; }
+        bool all = true;
+        for (const char* b : s.bands) if (!has(std::string(s.id) + "-" + b)) { all = false; break; }
+        if (all) add(s.id);
+    }
+    return out;
+}
+
 /** ★★★ THE LIST THE SERVER ENFORCES: the owner's own CSV, plus each region default that is off here and that the owner
  *  has said nothing about (neither "same" nor "+same"). The "+id" tokens are the owner's word and are dropped from the
  *  result — they mean only "not off", and no reader of the effective list (hwinfo's `blocked`, every vsModeBlocked
@@ -433,7 +483,7 @@ inline std::string effectiveBlocked(const std::string& ownerCsv, int region) {
     // ★★★ beta96 a switch added after the owner restricted this radio (newModesState) — off until they tick it
     for (const auto& m : modeGens())
         if (!m.option && newModeOff(m.id, t)) out += (out.empty() ? "" : ",") + std::string(m.id);
-    return out;
+    return withSplits(out);
 }
 
 inline std::string jsonEsc(const std::string& s) {

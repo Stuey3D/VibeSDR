@@ -276,7 +276,7 @@ import { VOR_HINT, SARSAT_HINT, SARSAT_NOTE, vorSanitise, vorStateText, navCardS
 import { NCDXF_BANDS, NCDXF_HINT, NCDXF_FOLLOW_HINT, NCDXF_CALLS, ncdxfSanitise, ncdxfRows, ncdxfStatus, ncdxfStepColour, ncdxfFollowBand,
          ncdxfFollowAllowed, ncdxfFollowTunedAway, ncdxfBeaconOn, ncdxfSlot, type NcdxfReport } from '../../../src/services/ncdxf';   // ★ V12 NCDXF beacons
 import { JTTY_DIALS, JttySpots, jttySignalsFromJson, jttySpotFromJson, jttyTuneFor, renderJttyRows, renderJttySpots, type JttySignal } from './jtty';
-import { DSC_DISTRESS, DscCalls, dscFromJson, dscParams, dscTuneFor, renderDscRows, dscBandOf, dscBandLabel, dscBandChannels, dscChannelsForDial, dscChannelOn, dscTuneOffer, dscKeyTitle, type DscCall, type DscPin, type DscChannel } from './dsc';
+import { DSC_DISTRESS, DscCalls, dscFromJson, dscParams, dscTuneFor, renderDscRows, dscBandOf, dscBandLabel, dscBandChannels, dscChannelsForDial, dscChannelOn, dscTuneOffer, dscKeyTitle, dscBandBlocked, type DscCall, type DscPin, type DscChannel } from './dsc';
 import { parseSitorStatus, sitorStatusText, SITORA_HINT, type SitorStatus } from '../../../src/services/sitora';
 import { SAME_HINT, SELCAL_HINT, sameStateText, selcalStateText } from '../../../src/services/alertDecoders';   // ★ V12 EAS / SAME, SELCAL
 import { ALE_HINT, aleStateText, parseAleStatus } from '../../../src/services/aleDecoder';   // ★ V12 2G HF ALE
@@ -16120,8 +16120,9 @@ function dscTune(ch: { hz: number; vhf: boolean }) {
   renderFreq();
   reattachIf('dsc');
 }
-/** ★ A DSC channel this radio can reach where it would be TUNED (AGENTS.md: no dead controls — on every radio alike). */
-const dscReach = (hz: number) => clampTune(hz) === hz;
+/** ★ A DSC channel this radio can reach where it would be TUNED (AGENTS.md: no dead controls — on every radio alike).
+ *  ★★ b101 …and on a band the owner has not switched off (DSC – HF / DSC – VHF, the server's `blocked`). */
+const dscReach = (hz: number) => clampTune(hz) === hz && !dscBandBlocked(hz, blockedModes);
 function dscKey(ch: DscChannel, on: boolean): HTMLButtonElement {
   const b = document.createElement('button');
   b.className = 'btn' + (on ? ' on' : '') + (ch.kind === 'distress' ? ' distress' : '');

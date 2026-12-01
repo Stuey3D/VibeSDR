@@ -198,6 +198,7 @@ import type { BalloonPic } from '../components/BalloonView';
 import { bytesToBase64 } from '../services/base64';
 import { mergeDscCall, dscParams, dscTuneFor, dscChannelsReachable, dscPanelChannels, dscBandLabel, dscChannelsForDial, dscChannelOn, dscTuneOffer, dscKeyTitle,
          dscItems, dscListRows, dscKey, DSC_MAP_EMPTY, type DscCall } from '../services/dsc';
+import { dscBandBlocked } from '../utils/dscChannels';   // ★★ b101 DSC – HF / DSC – VHF switched off one at a time
 // ★★ V12 2026-11-02 THE SHIPPING MAP — AIS, DSC and NAVTEX on one map, the rules the web shares (docs/v12/SHIPPING-MAP.md)
 import { seaCompose, seaAreasFor, seaPlaceMet } from '../services/seaAreas';   // ★ V12 2026-11-02 the SEA AREAS
 import { shipLayersOf, shipLayersFor, shipToggle, shipLayersPresent, shipToggles, shipOn, storeSanitise, shipShips, shipItems, shipRows, shipStatus,
@@ -12272,6 +12273,8 @@ export default function SDRScreen({ route, navigation }: Props) {
     : (c: DscCall) => { markInteract(); openShipMap('dsc', `d:${dscKey(c)}`); };   // ★ V12 2026-11-02 the SHIPPING MAP, DSC first
   /** ★ V12: can this radio be tuned to `hz` (the DSC / JTTY keys drawn) — the clamp range and the server's tunable windows. */
   const canReach = (hz: number) => !!client.current && hzReachable(hz, tuneBoundsOf(client.current), radioTunable);
+  /** ★★ b101 a DSC channel: reachable AND on a band the owner has not switched off (DSC – HF / DSC – VHF, hwinfo `blocked`) */
+  const dscCanReach = (hz: number) => canReach(hz) && !dscBandBlocked(hz, blockedModes);
   /* ★★ V12 NCDXF FOLLOW — four times a second: where the followed beacon is (server time), a tune only when the band changes.
    *  Stops on a shared dial (the shared-dial contract — the client has no vote), on leaving the tracker, on a hand tune
    *  elsewhere, and where the radio reaches none of the five. */
@@ -17336,11 +17339,11 @@ export default function SDRScreen({ route, navigation }: Props) {
             const dial = status.frequency, md = String(status.mode ?? '');
             const offer = dscTuneOffer(dial, md);
             const out: Array<{ id: string; label: string; a11y: string; on: boolean; offer?: boolean; distress?: boolean; press: () => void }> = [];
-            if (offer && canReach(offer.hz)) {
+            if (offer && dscCanReach(offer.hz)) {
               out.push({ id: 'offer', label: offer.text, a11y: `${offer.text}: a listed DSC frequency is the assigned one, the dial goes 1.7 kHz below it in USB`,
                          on: false, offer: true, press: () => { markMove(); onDscTune(offer.ch); } });
             }
-            for (const c of dscChannelsForDial(dial, canReach).channels) {
+            for (const c of dscChannelsForDial(dial, dscCanReach).channels) {
               out.push({ id: String(c.hz), label: c.label, a11y: dscKeyTitle(c), on: dscChannelOn(c, dial, md), distress: c.kind === 'distress',
                          press: () => { markMove(); onDscTune(c); } });
             }
@@ -18983,9 +18986,9 @@ export default function SDRScreen({ route, navigation }: Props) {
           //     the engine offering it. Nowhere else, whatever a server says (AGENTS.md: no control where it cannot work).
           pagingAvail: pagingHere && pagingModes.length > 0,
           pagingModes, pagingMode, onPagingMode,
-          dscChans: dscChannelsReachable(canReach),
+          dscChans: dscChannelsReachable(dscCanReach),
           /* ★★ V12 + the band's ROUTINE channels (ITU-R M.541) — of the band the dial is on (Stuart, 2026-10-29) */
-          ...(() => { const p = dscPanelChannels(status.frequency, canReach);
+          ...(() => { const p = dscPanelChannels(status.frequency, dscCanReach);
                       return { dscRoutine: p.routine, dscBandLabel: p.band ? dscBandLabel(p.band) : undefined }; })(),
           onDscChan: (ch: { hz: number; vhf: boolean }) => { markInteract(); onDscTune(ch); },
           tunedHz: status.frequency,

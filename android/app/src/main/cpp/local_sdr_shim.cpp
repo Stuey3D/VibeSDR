@@ -2112,7 +2112,8 @@ static std::string vsEnforcedBlocked(const std::string& owner, int region) {
     for (size_t i = 0; i <= csv.size(); ++i) {   // ★ the single mode itself is never blocked, whatever the owner's list says
         const char c = i < csv.size() ? csv[i] : ',';
         // ★★★ beta96 single mode AIS + DSC stands on AIS AND the DSC switch (the combination needs both)
-        if (c == ',' || c == ' ' || c == ';') { if (!tok.empty() && tok != keep && !(g_vsSingleMode == "aisdsc" && tok == "dsc")) out += (out.empty() ? "" : ",") + tok; tok.clear(); }
+        // ★★ b101 …channel 70's own switch too ("dsc-vhf", vibe_decoder_reach.h splitBands); HF DSC stays as the owner set it
+        if (c == ',' || c == ' ' || c == ';') { if (!tok.empty() && tok != keep && !(g_vsSingleMode == "aisdsc" && (tok == "dsc" || tok == "dsc-vhf"))) out += (out.empty() ? "" : ",") + tok; tok.clear(); }
         else tok += char(std::tolower((unsigned char)c));
     }
     std::vector<const char*> all(vibereach::listeningDemods().begin(), vibereach::listeningDemods().end());
@@ -34962,6 +34963,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         else if (ext == "rttyskim") key = "rtty";    // ★ …and the RTTY skimmer is RTTY's — one owner switch
         return !key.empty() && vsModeBlocked(key);
     }
+    /** ★★ b101 …and the band it was asked for, where the owner switches bands one at a time (DSC – HF / DSC – VHF). */
+    static bool decoderBandBlocked(const std::string& ext, const std::string& attachMsg) {
+        const std::string b = vsDecoderBandId(ext, attachMsg);
+        return !b.empty() && vsModeBlocked(b);
+    }
 
     /** ★★ WHOSE IS A DECODER SOCKET THAT DID NOT SAY? The app has always sent user_session_id on
      *  /ws/dxcluster; the web client did not (fixed with this change, but a tab loaded before the
@@ -36135,6 +36141,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 const std::string ext = jsonStr(payload, "extension_name");
                 if (decoderBlocked(ext)) {
                     LOGI("decoder %s refused — the server owner has switched it off on this receiver", ext.c_str());
+                    continue;
+                }
+                // ★★ b101 one band of it switched off (DSC – VHF off, DSC – HF on): refused with the words a greyed key shows
+                if (decoderBandBlocked(ext, payload)) {
+                    const std::string b = vsDecoderBandId(ext, payload);
+                    const vibereach::Entry* e = vibereach::entry(b);
+                    const std::string why = std::string("The server owner has switched ") + (e ? e->name : b.c_str()) + " off on this receiver";
+                    LOGI("decoder %s refused — %s", ext.c_str(), why.c_str());
+                    sendDecoderRefusal(sock, "decoder", ext, "blocked", why);
                     continue;
                 }
                 /* ★★ V12 DECODER REACH: a fixed-frequency decoder this radio cannot tune is refused with the same words its
@@ -48257,7 +48272,8 @@ static bool vsAisDscFitsOrBoosts() {
 static std::string vsAisDscWhyNot() {
     const std::string a = vsAisWhyNot();
     if (!a.empty()) return a;
-    if (vsModeBlocked("dsc")) return "the server owner has switched DSC off on this receiver";
+    // ★★ b101 channel 70 is VHF DSC's own switch ("dsc-vhf" — a plain "dsc" puts it in the enforced list too)
+    if (vsModeBlocked("dsc-vhf")) return "the server owner has switched VHF DSC off on this receiver";
     if (!vsAisDscTunes()) return "this radio cannot tune channel 70 (156.525 MHz) and AIS (162 MHz) together";
     const double running = vsAisDscRunning();
     if (!vsAisDscFitsOrBoosts()) return vibemar::rateWhy(running);
@@ -48534,7 +48550,29 @@ static vibecaps::Caps vsRadioCaps() {
  *  in the table, or when the owner has switched it off (the owner's block wins, with its own behaviour and words). */
 static std::string vsDecoderWhyNot(const std::string& id, const vibereach::Reach* reach) {
     if (vsModeBlocked(id) || !vibereach::entry(id)) return {};
-    return vibereach::whyNot(id, reach ? *reach : vsDecoderReach());
+    const vibereach::Reach r = reach ? *reach : vsDecoderReach();
+    /* ★★ b101 A DECODER WITH PER-BAND SWITCHES (vibereach::splitBands — DSC): it can run here only on a band that is both
+     *  reached AND not switched off. A radio locked to 150–163 MHz with VHF DSC off has no DSC at all — its key is not
+     *  drawn (the plain false below), exactly as if it could not reach an HF channel either. */
+    if (const vibereach::Split* sp = vibereach::splitOf(id)) {
+        bool anyReach = false;
+        for (const char* b : sp->bands) {
+            const std::string sub = id + "-" + b;
+            if (!vibereach::whyNot(sub, r).empty()) continue;
+            anyReach = true;
+            if (!vsModeBlocked(sub)) return {};
+        }
+        if (anyReach) return "the server owner has switched " + std::string(vibereach::entry(id)->name)
+                             + " off on the bands this radio reaches";
+    }
+    return vibereach::whyNot(id, r);
+}
+/** ★★ b101 THE BAND A DECODER WAS ASKED TO DECODE, as its per-band switch (vibereach::splitBands): "dsc-vhf" for DSC's
+ *  "band":"vhf" (channel 70 on FM audio), "dsc-hf" for any other DSC attach — or "" for a decoder with no such split.
+ *  Read from the attach message, never the dial: the two are different demodulators. */
+static std::string vsDecoderBandId(const std::string& ext, const std::string& attachMsg) {
+    if (ext == "dsc") return attachMsg.find("\"band\":\"vhf\"") != std::string::npos ? "dsc-vhf" : "dsc-hf";
+    return {};
 }
 /** ★ hwinfo's pair for a fixed-frequency decoder: `,"id":true` live · `,"id":false` the owner switched it off (hidden, as
  *  ever) · `,"id":false,"idWhy":"…"` this radio cannot reach it (GREYED with the reason — the ais / aisWhy shape). */

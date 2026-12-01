@@ -36,6 +36,21 @@ int main() {
         ok(effectiveBlocked("dab,seen@96", 1) == "dab,same", "Region 1, the owner switched DAB off: off — never overwritten");
         ok(effectiveBlocked("lora+all,wefax,seen@96", 1) == "lora+all,wefax,same", "a mid-token + (lora+all) is the owner's option, kept");
         ok(effectiveBlocked("SAME,SEEN@96", 1) == "same", "case-insensitive, no doubled entry");
+        // ★★ b101 DSC's per-band switches (splitBands): a plain "dsc" still means BOTH bands; both bands mean "dsc" too
+        ok(effectiveBlocked("dsc,seen@96", 0) == "dsc,dsc-hf,dsc-vhf", "★ an old config's plain \"dsc\": both bands off, as before");
+        ok(effectiveBlocked("dsc-vhf,seen@96", 0) == "dsc-vhf", "DSC – VHF off alone: HF DSC stays on (no plain dsc)");
+        ok(effectiveBlocked("dsc-hf,seen@96", 0) == "dsc-hf", "DSC – HF off alone: VHF DSC stays on");
+        ok(effectiveBlocked("dsc-hf,dsc-vhf,seen@96", 0) == "dsc-hf,dsc-vhf,dsc", "both bands off: the plain id too (every 'DSC at all?' reader)");
+        ok(effectiveBlocked("dsc,dsc-vhf,seen@96", 0) == "dsc,dsc-vhf,dsc-hf", "a list naming both forms: nothing unblocked, nothing doubled");
+        ok(effectiveBlocked("rtty,seen@96", 0) == "rtty", "no DSC token: nothing added");
+        ok(withSplits(withSplits("dsc")) == "dsc,dsc-hf,dsc-vhf", "withSplits is idempotent");
+        {   // the halves' reach: a radio locked to 150–163 MHz has VHF DSC only; an HF radio HF DSC only
+            Reach v; v.ranges = { { 150e6, 163e6 } }; v.locked = true;
+            Reach h; h.ranges = { { 0, 30e6 } };
+            ok(live("dsc-vhf", v) && !live("dsc-hf", v) && live("dsc", v), "locked 150–163 MHz: DSC – VHF reachable, DSC – HF not");
+            ok(live("dsc-hf", h) && !live("dsc-vhf", h) && live("dsc", h), "an HF radio: DSC – HF reachable, DSC – VHF not");
+            ok(splitOf("dsc") && splitOf("dsc")->bands.size() == 2 && !splitOf("navtex"), "DSC is split by band; NAVTEX is not");
+        }
         // ★ beta96: the lists above carry "seen@96" — without it a restricted list from before beta96 also turns its new switches off (test-new-modes.cpp)
 
         {   // ★★ beta93 → ★★★ beta96 the NEW-MODE rule (newModesState; test-new-modes.cpp has the full set). The list below
