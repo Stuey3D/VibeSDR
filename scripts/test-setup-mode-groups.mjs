@@ -51,7 +51,7 @@ const guard = setInterval(() => {
   ps.on('close', () => { const kb = Math.max(0, ...out.split(/\s+/).filter(Boolean).map(Number)); peakChild = Math.max(peakChild, kb * 1024);
                          if (kb > 2 * 1048576) abort(`a child process reached ${(kb / 1024).toFixed(0)} MB`); });
 }, 1000);
-const deadline = setTimeout(() => abort('the 300 s deadline passed'), 300000);
+const deadline = setTimeout(() => abort('the 420 s deadline passed'), 420000);
 
 /** A WebSocket client on a raw socket (Node has no ws module here): text frames collected, pings answered. */
 function ws(port, pathq) {
@@ -93,52 +93,62 @@ async function hwBlockedAt(port, sid) {
   let b = null; await until(() => !!(b = hwBlocked(sp)), 8000); sp.close(); return b || [];
 }
 // ── 1. THE SERVER, PER BAND ──────────────────────────────────────────────────────────────────────────────────────────
-async function oneServer(blocked, tag) {
+/** A one-process server on a fake rtl_tcp: `extra` radio fields, `args` its command line, `env` more environment. */
+async function startServer({ blocked = '', tag, freq = 4206800, mode = 'usb', extra = {}, env: envX = {} }) {
   const d = fs.mkdtempSync(path.join(dir, `srv-${tag}-`));
   for (const x of ['data', 'run']) fs.mkdirSync(path.join(d, x));
   fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify({
-    configured: true, name: 'DSC per band', adminPass: 'groups-admin',
-    radios: [{ serial: 'dsc-band', label: 'Test radio', enabled: true, configured: true, rate: 2048000, blockedModes: blocked }],
+    configured: true, name: 'Per band', adminPass: 'groups-admin', locator: 'IO92nh',
+    radios: [{ serial: 'per-band', label: 'Test radio', enabled: true, configured: true, rate: 2048000, blockedModes: blocked, ...extra }],
   }));
   const rtlPort = await freePort(), port = await freePort();
   const rtl = spawn(process.execPath, [path.join(root, 'vibeserver/fake-rtl-tcp.mjs'), '--port', String(rtlPort), '--rate', '2048000'], { stdio: 'ignore' });
   kids.push(rtl);
   await sleep(300);
   const env = { ...process.env, VIBESERVER_CONFIG: path.join(d, 'config.json'), VIBESERVER_DATA_DIR: path.join(d, 'data'),
-                VIBESERVER_RUNTIME_DIR: path.join(d, 'run'), HOME: d };
+                VIBESERVER_RUNTIME_DIR: path.join(d, 'run'), HOME: d, ...envX };
   const logPath = path.join(d, 'server.log');
   const fd = fs.openSync(logPath, 'w');
-  const srv = spawn(BIN, ['--tcp', `127.0.0.1:${rtlPort}`, '--port', String(port), '--rate', '2048000', '--freq', '4206800', '--mode', 'usb', '--users', '1'],
+  const srv = spawn(BIN, ['--tcp', `127.0.0.1:${rtlPort}`, '--port', String(port), '--rate', '2048000', '--freq', String(freq), '--mode', mode, '--users', '1'],
                     { env, stdio: ['ignore', fd, fd] });
   kids.push(srv);
   let st = null;
   await until(async () => { try { st = await (await fetch(`http://127.0.0.1:${port}/vibeserver.json`, { signal: AbortSignal.timeout(2000) })).json(); return true; } catch { return false; } }, 20000);
-  const sid = 'grp' + tag.replace(/[^a-z0-9]/g, '').slice(0, 8) + '01';
+  const log = () => fs.readFileSync(logPath, 'utf8');
+  const stop = async () => { srv.kill('SIGTERM'); rtl.kill('SIGTERM'); await sleep(500); };
+  return { port, st, log, stop };
+}
+/** A listener: spectrum (hwinfo, tune) and decoder sockets on session `sid`. */
+async function listen(port, sid) {
   const spec = ws(port, `/ws/user-spectrum?user_session_id=${sid}&bins=256`);
   await sleep(400);
   const dx = ws(port, `/ws/dxcluster?user_session_id=${sid}`);
   await sleep(500);
-  const log = () => fs.readFileSync(logPath, 'utf8');
-  const attach = async (band) => {
-    const before = log().length;
-    dx.send(band === 'vhf' ? { type: 'audio_extension_attach', extension_name: 'dsc', band: 'vhf' }
-                           : { type: 'audio_extension_attach', extension_name: 'dsc', band: 'hf', center_frequency: 1700 });
-    let res = '';
-    await until(() => {
-      const t = log().slice(before);
-      if (/decoder attached: DSC/.test(t)) { res = 'attached'; return true; }
-      if (/decoder dsc refused/.test(t)) { res = 'refused'; return true; }
-      return false;
-    }, 6000);
-    dx.send({ type: 'audio_extension_detach' });
-    await sleep(400);
-    return res;
-  };
   await until(() => !!hwBlocked(spec), 6000);
-  const r = { st, blocked: hwBlocked(spec) || [], hf: await attach('hf'), vhf: await attach('vhf'), refusals: dx.txt.filter((t) => t.includes('decoder_refused')) };
-  spec.close(); dx.close();
-  srv.kill('SIGTERM'); rtl.kill('SIGTERM');
-  await sleep(500);
+  return { spec, dx, close: () => { spec.close(); dx.close(); } };
+}
+/** Attach `msg` on `L.dx`; "attached" / "refused" from the log (the attach's own line, or a refusal). Detaches after unless `keep`. */
+async function tryAttach(S, L, msg, keep = false) {
+  const before = S.log().length;
+  L.dx.send({ type: 'audio_extension_attach', ...msg });
+  let res = '';
+  await until(() => {
+    const t = S.log().slice(before);
+    if (/decoder attached: /.test(t)) { res = 'attached'; return true; }
+    if (new RegExp(`decoder ${msg.extension_name} refused`).test(t)) { res = 'refused'; return true; }
+    return false;
+  }, 6000);
+  if (!keep) { L.dx.send({ type: 'audio_extension_detach' }); await sleep(400); }
+  return res;
+}
+async function oneServer(blocked, tag) {
+  const S = await startServer({ blocked, tag });
+  const L = await listen(S.port, 'grp' + tag.replace(/[^a-z0-9]/g, '').slice(0, 8) + '01');
+  const r = { st: S.st, blocked: hwBlocked(L.spec) || [],
+              hf: await tryAttach(S, L, { extension_name: 'dsc', band: 'hf', center_frequency: 1700 }),
+              vhf: await tryAttach(S, L, { extension_name: 'dsc', band: 'vhf' }),
+              refusals: L.dx.txt.filter((t) => t.includes('decoder_refused')) };
+  L.close(); await S.stop();
   return r;
 }
 
@@ -163,6 +173,51 @@ try {
 
   const none = await oneServer('', 'none');
   ok(none.hf === 'attached' && none.vhf === 'attached', `nothing blocked: MF/HF ${none.hf}, channel 70 ${none.vhf}`);
+
+  console.log('── APRS per band (judged by the attach) ──');
+  for (const [blocked, want300, wantVhf] of [['aprs', 'refused', 'refused'], ['aprs-vhf,seen@96', 'attached', 'refused'], ['aprs-hf,seen@96', 'refused', 'attached']]) {
+    const S = await startServer({ blocked, tag: 'aprs' });
+    const L = await listen(S.port, 'grpaprs01');
+    const hf = await tryAttach(S, L, { extension_name: 'aprs', baud_rate: 300, packet: '300' });
+    const vhf = await tryAttach(S, L, { extension_name: 'aprs', baud_rate: 1200, packet: 'auto' });
+    ok(hf === want300 && vhf === wantVhf, `blocked "${blocked}": HF 300 ${hf}, VHF/UHF (AUTO) ${vhf}`);
+    L.close(); await S.stop();
+  }
+
+  console.log('── SELCAL per band (judged by the dial — and re-judged on a retune) ──');
+  {
+    const S = await startServer({ blocked: 'selcal-vhf,seen@96', tag: 'selcal', freq: 8891000, mode: 'usb' });
+    const L = await listen(S.port, 'grpselc01');
+    L.spec.send({ type: 'tune', frequency: 8891000, mode: 'usb' });
+    await sleep(500);
+    ok((await tryAttach(S, L, { extension_name: 'selcal' }, true)) === 'attached', 'SELCAL – VHF off: on 8891 kHz (HF) it attaches');
+    const before = S.log().length;
+    L.spec.send({ type: 'tune', frequency: 127400000, mode: 'am' });
+    ok(await until(() => /decoder selcal stopped after a retune/.test(S.log().slice(before)), 6000), '…a retune to 127.4 MHz (VHF airband) STOPS it');
+    ok(await until(() => L.dx.txt.some((t) => /decoder_refused/.test(t) && /"ext":"selcal"/.test(t) && /SELCAL \(VHF airband\)/.test(t)), 3000),
+       `…and the listener is told why (decoder_refused: ${L.dx.txt.filter((t) => /decoder_refused/.test(t)).join(' | ').slice(0, 200)})`);
+    ok((await tryAttach(S, L, { extension_name: 'selcal' })) === 'refused', '…and on 127.4 MHz a new attach is refused');
+    L.spec.send({ type: 'tune', frequency: 8891000, mode: 'usb' });
+    await sleep(500);
+    ok((await tryAttach(S, L, { extension_name: 'selcal' })) === 'attached', '…back on HF it attaches again');
+    L.close(); await S.stop();
+  }
+  {
+    const S = await startServer({ blocked: 'selcal', tag: 'selcalold' });
+    const L = await listen(S.port, 'grpselo01');
+    ok((await tryAttach(S, L, { extension_name: 'selcal' })) === 'refused', 'an old plain "selcal": refused (both bands, as before)');
+    L.close(); await S.stop();
+  }
+
+  console.log('── BACKGROUND decoding is the owner\'s: DSC – VHF off for listeners, channel 70 still decoded in the background ──');
+  {
+    const BG = { on: true, waitMin: 5, profiles: [{ centre: 156525000, from: '00:00', to: '00:00', vfos: [{ hz: 156525000, mode: 'nfm', dec: 'dsc-vhf' }] }] };
+    const S = await startServer({ blocked: 'dsc-vhf,seen@96', tag: 'bg', freq: 156525000, mode: 'nfm', extra: { bgDecode: JSON.stringify(BG) },
+                                  env: { VIBESERVER_BG_WAIT_SEC: '1' } });
+    ok(await until(() => /decoder attached: DSC \(VHF channel 70\)/.test(S.log()), 30000),
+       'nobody listening: the background VFO on channel 70 RUNS, though DSC – VHF is off for listeners');
+    await S.stop();
+  }
 } catch (e) { fail++; console.log(`   FAIL threw: ${e && e.stack || e}`); }
 
 // ── 2 + 3. THE PAGE ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -250,7 +305,7 @@ try {
   ok(titles.join('|') === 'Basic|VLF–HF|VHF|UHF|Satellites', `their names: ${titles.join(' · ')}`);
   const inGroup = async (g, mid) => js(`!!document.querySelector('.modeGrp[data-mgroup="${g}"] input[data-mode="${mid}"]')`);
   for (const [g, mid] of [['basic', 'am'], ['basic', 'wfm'], ['basic', 'usb'], ['hf', 'dsc-hf'], ['hf', 'navtex'], ['hf', 'wefax'], ['hf', 'rtty'], ['hf', 'drm'],
-                          ['vhf', 'dsc-vhf'], ['vhf', 'rds'], ['vhf', 'dab'], ['vhf', 'ais'], ['vhf', 'aprs'], ['vhf', 'dvsig'],
+                          ['vhf', 'dsc-vhf'], ['vhf', 'rds'], ['vhf', 'dab'], ['vhf', 'ais'], ['vhf', 'dvsig'],
                           ['uhf', 'adsb'], ['uhf', 'ism'], ['sat', 'lrpt'], ['sat', 'sat'], ['sat', 'orbcomm'], ['sat', 'fctlm']])
     ok(await inGroup(g, mid), `"${mid}" is in ${g}`);
   ok(await js(`[...document.querySelectorAll('input[data-mode="dsc-hf"], input[data-mode="dsc-vhf"]')].map(b => b.parentElement.textContent.trim()).join("|")`) === 'DSC – HF|DSC – VHF',
@@ -262,6 +317,9 @@ try {
   ok(await js(`document.querySelectorAll(".modeGrp button[data-mgroup-set]").length === 10 && [...document.querySelectorAll(".modeGrp button[data-mgroup-set]")].every(b => b.tagName === "BUTTON" && b.tabIndex === 0)`),
      'each group has ALL ON and ALL OFF — real buttons, in the tab order (keyboard / TV remote)');
   ok(await js(`${box('rds')}.closest(".modeGrp").dataset.mgroup === "vhf"`), 'Advanced RDS is drawn in VHF (it still needs WFM)');
+  ok(await js(`(() => { const b = ${box('dvsig')}, t = b.parentElement.querySelector(".lbl"); const r1 = b.getBoundingClientRect(), r2 = t.getBoundingClientRect(); return r2.left > r1.right - 1 && r2.top < r1.bottom; })()`),
+     'the long "Digital voice ID" label wraps BESIDE its tick box, not under it');
+  for (const [g, mid] of [['hf', 'aprs-hf'], ['vhf', 'aprs-vhf'], ['hf', 'selcal-hf'], ['vhf', 'selcal-vhf']]) ok(await inGroup(g, mid), `"${mid}" is in ${g}`);
   await click('wfm');
   ok(await js(`${box('rds')}.disabled && ${box('rds')}.offsetParent !== null`), '…WFM off greys it, still shown');
   await click('wfm');
@@ -334,7 +392,17 @@ try {
   await click('dsc-vhf');
   await js(`(() => { const b = document.querySelector(".bgDscWatch"); b && b.click(); return 1; })()`);
   await sleep(200);
-  ok(!(await js(`bgModel.profiles[0].vfos.some(v => v.dec === "dsc-vhf")`)), 'with DSC – VHF switched off, "+ DSC watch" never adds channel 70');
+  // ★★★ b101 (Stuart 12-01) background decoding is the OWNER'S: the listeners' DSC – VHF switch never limits it
+  ok(await js(`bgModel.profiles[0].vfos.some(v => v.dec === "dsc-vhf")`), 'DSC – VHF switched off for LISTENERS: "+ DSC watch" still adds channel 70 for background');
+  ok(await js(`[...document.querySelectorAll("#bgProfiles select.bgDec")].some(s => [...s.options].some(o => o.value === "dsc-vhf"))`),
+     '…and the background decoder list still offers DSC (VHF channel 70)');
+  ok(/These switches are what LISTENERS may use\. Background\s+decoding \(below\) is yours and is not limited by them\./.test(await js(`document.getElementById("modeListenersNote").textContent`) || ''),
+     'the line under the modes list says so');
+  ok(await js(`(() => { const b = document.querySelector(".bgAdds"); return !!b && b.children.length === 2 && getComputedStyle(b).display === "flex"; })()`),
+     'the two add buttons sit on their own row, apart');
+  ok(/^\d+ VFOs? \u00b7 up to 1 at once while nobody listens \(this radio\u2019s 1 user slot\)/.test(await js(`(document.querySelector(".bgSlotLine") || {}).textContent || ""`) || ''),
+     `the slot line counts the VFOs and says "1 user slot" (${await js(`(document.querySelector(".bgSlotLine") || {}).textContent || ""`)})`);
+  await shot('bg-after.png', '#hwBg');
   // back to unlocked: the window is the profile's RF centre again, the editor redraws without a save
   await js(`document.getElementById("modeSingle").click(); 1`);
   ok(await until(async () => await js(`!document.getElementById("bgLockedNote")`), 4000), 'Unlocked pressed: the locked note goes at once (nothing saved)');
