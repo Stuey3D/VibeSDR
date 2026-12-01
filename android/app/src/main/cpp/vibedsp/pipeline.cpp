@@ -447,7 +447,9 @@ void RxPipeline::rebuildAudio() {
     // ★★ V12 beta92 THE DECODER'S WIDE TAP (setDecoderTap): the channel must hold ±decHalf with room for its own filter's
     //    skirt — the planner lands between target/1.2 and 1.5·target, so 3.3× gives ≥ 2.75× the half-width.
     const double decHalf = decTapHz_.load(std::memory_order_relaxed);
-    if (decHalf > 0.0) targetCh = std::max(targetCh, decHalf * 3.3);
+    const bool decFlat = decTapFlat_.load(std::memory_order_relaxed);
+    // ★★★ b101 the HF data tap (flat): 3 × its half-width — under SSB's 12 kHz floor at ±3.2 kHz, so no wider chain
+    if (decHalf > 0.0) targetCh = std::max(targetCh, decHalf * (decFlat ? 3.0 : 3.3));
     chDecim_ = std::max(1, (int)std::floor(sampleRate_ / targetCh));
     chFs_    = sampleRate_ / chDecim_;
 
@@ -632,7 +634,13 @@ void RxPipeline::rebuildAudio() {
             // ★★ beta92 the decoder's own last stage, beside the listener's: the same decimation from the same input, cut
             //    to ±decHalf (deep stopband; whatever folds lands outside ±decHalf).
             decTap_.reset();
-            if (decHalf > 0.0) {
+            if (decHalf > 0.0 && decFlat) {
+                // ★★★ b101 FLAT to ±decHalf, stopped from fsOut − decHalf (what folds lands outside ±decHalf): the cut
+                //     halfway, the whole gap between as its transition. Blackman, ~74 dB, as the listener's own last stage.
+                const double gap = std::max(fsOut - 2.0 * decHalf, 0.1 * decHalf);
+                const double dc = std::min(0.5 / D, (decHalf + 0.5 * gap) / fs);
+                decTap_ = std::make_unique<FirDecimator>(designLowpass(dc, std::max(gap / fs, 1e-3), /*deepStop=*/true), D);
+            } else if (decHalf > 0.0) {
                 const double dc = std::min(0.45 / D, decHalf / fs);
                 const double dt = std::max(fsOut - 2.0 * decHalf, 0.25 * decHalf) / fs;
                 decTap_ = std::make_unique<FirDecimator>(designLowpass(dc, std::max(dt, 1e-3), /*deepStop=*/true), D);

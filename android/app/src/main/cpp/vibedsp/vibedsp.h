@@ -3434,12 +3434,20 @@ public:
      *  halfHz while the tap is on), delivered through Callbacks::decIq. The anti-alias stages protect ±halfHz instead of
      *  only the listener's passband (they are the cheap, relaxed ones — a few taps more), and the decoder's last stage is
      *  its own FIR beside the listener's. 0 = off. Rebuilds the chain ONLY when it changes (setIqMinRate's rule). */
-    void setDecoderTap(double halfHz) {
+    void setDecoderTap(double halfHz) { setDecoderTap(halfHz, false); }
+    /** ★★★ V12 b101 THE HF DATA DECODERS' TAP (Stuart 12-01: "any decoder like hfdl/dsc should be fed iq"): `flat` = the
+     *  tap is FLAT to ±halfHz and stops from (channel rate − halfHz), so whatever folds lands outside ±halfHz — rather than
+     *  packet's −6 dB edge at ±halfHz on a channel widened to 3.3 × it. The channel rate is held at ≥ 3 × halfHz only, so
+     *  an SSB listener's chain (12 kHz floor) is NOT rebuilt wider for HFDL / DSC / SITOR at ±3.2 kHz: their demodulator
+     *  costs what it did; the tap is one short FIR at the last stage's input rate. The anti-alias stages protect ±halfHz
+     *  as they do for packet, so a listener's narrow CW filter cannot let aliases into it. */
+    void setDecoderTap(double halfHz, bool flat) {
         if (halfHz < 0) halfHz = 0;
-        if (decTapHz_.load(std::memory_order_relaxed) == halfHz) return;
-        decTapHz_ = halfHz; dirty_ = true;
+        if (decTapHz_.load(std::memory_order_relaxed) == halfHz && decTapFlat_.load(std::memory_order_relaxed) == flat) return;
+        decTapHz_ = halfHz; decTapFlat_ = flat; dirty_ = true;
     }
     double decoderTapHz() const { return decTapHz_.load(std::memory_order_relaxed); }
+    bool decoderTapFlat() const { return decTapFlat_.load(std::memory_order_relaxed); }
     /** ★★★ V12 RAW IQ OUT (docs/v12/IQOUT-WIDE.md): a tap of its own off the baseband (the dial at DC, the full input
      *  rate), decimated for a consumer at `hz` and delivered through Callbacks::rawIq. NOTHING ELSE CHANGES: no rebuild,
      *  no wider channel — the listener's chain, its cost and its output are exactly what they are with it off (beta92 and
@@ -4005,6 +4013,7 @@ private:
     double chFs_ = 0.0;
     std::atomic<double> iqMinRate_{0.0};     // a floor on chFs_ — DRM's (see setIqMinRate)
     std::atomic<double> decTapHz_{0.0};      // ★ beta92 the decoder's wide tap, ±Hz (setDecoderTap); 0 = off
+    std::atomic<bool> decTapFlat_{false};    // ★ b101 …flat to ±decTapHz_ (the HF data decoders' tap), not packet's edge
     std::unique_ptr<FirDecimator> decTap_;   // …its own last stage, beside the listener's channel filter
     std::vector<cf32> decBuf_;
     std::atomic<int> rawIqWant_{0};          // ★ V12 raw IQ out's own tap: the consumer's rate (setRawIqRate); 0 = off

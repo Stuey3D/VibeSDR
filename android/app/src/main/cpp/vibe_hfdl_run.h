@@ -60,24 +60,31 @@ public:
         const int k1 = st1_->process(z_.data(), n, a_.data());
         b_.resize(size_t(k1 + 1));
         const int k2 = st2_->process(a_.data(), k1, b_.data());
-        if (dial_) dm_->setChannel(0, dial_());
-        const double now = nowS();
-        dm_->feed(b_.data(), k2, [&](const vibehfdl::Message& m) {
-            ++msgs_;
-            tr_.addHfdl(m, now);
-            if (out_.text) out_.text(line(m) + "\n");
-            if (out_.msg) out_.msg(m);
-        });
-        const auto& st = dm_->stats();
-        if (out_.json && now - lastStatus_ >= 2.0 && (st.bursts != lastBursts_ || msgs_ != lastMsgs_ || lastStatus_ == 0)) {
-            lastStatus_ = now; lastBursts_ = st.bursts; lastMsgs_ = msgs_;
-            char b[160];
-            std::snprintf(b, sizeof b, "{\"type\":\"hfdl_status\",\"data\":{\"msgs\":%llu,\"bursts\":%llu,\"detections\":%llu}}",
-                          (unsigned long long)msgs_, (unsigned long long)st.bursts, (unsigned long long)st.detections);
-            out_.json(b);
+        demod_(*dm_, b_.data(), k2);
+    }
+    /** ★★★ b101 THE DECODER TAP (vibe_hf_iq.h): ANALYTIC AUDIO at HfIqFront::kRate — the carrier at +1440 Hz, nothing on the
+     *  other side of 0 Hz to fold — mixed down and cut by the same sharp FIR (flat 1.25 kHz, shut by 1.65 kHz), at 12 kS/s
+     *  already, into a Demod of its own (the audio path's state is not mixed with this one's). Only one of the two runs:
+     *  the host feeds the tap while one arrives, the audio otherwise. */
+    void feedIq(const vibedsp::cf32* x, int n, double rate) {
+        if (n <= 0 || !(rate > 0)) return;
+        if (!dmIq_ || rate != iqRate_) {
+            iqRate_ = rate;
+            st2Iq_.reset(new vibedsp::FirDecimator(vibedsp::designLowpass(1450.0 / rate, 400.0 / rate, true), 1));
+            dmIq_.reset(new vibehfdl::Demod(rate));
+            dmIq_->setChannel(0, dial_ ? dial_() : 0.0);
+            ncoIq_.setFreq(vibehfdl::kCarrierOffsetHz / rate);   // +1440 Hz → 0 (vibedsp::NCO, the DDC's rotator)
+            ncoIq_.reset();
         }
+        z_.resize(size_t(n));
+        ncoIq_.mix(x, z_.data(), n);
+        b_.resize(size_t(n + 1));
+        const int k = st2Iq_->process(z_.data(), n, b_.data());
+        demod_(*dmIq_, b_.data(), k);
     }
     uint64_t messages() const { return msgs_; }
+    /** The bursts and detections of the path that ran last (the tap's, else the audio's) — tests and status. */
+    const vibehfdl::Stats& stats() const { return (lastIq_ && dmIq_) ? dmIq_->stats() : dm_->stats(); }
 
     /** The box's line: frequency, direction and station, who, where, what — never the body. */
     static std::string line(const vibehfdl::Message& m) {
@@ -104,6 +111,25 @@ public:
     }
 
 private:
+    void demod_(vibehfdl::Demod& dm, const vibedsp::cf32* y, int k) {
+        lastIq_ = &dm == dmIq_.get();
+        if (dial_) dm.setChannel(0, dial_());
+        const double now = nowS();
+        dm.feed(y, k, [&](const vibehfdl::Message& m) {
+            ++msgs_;
+            tr_.addHfdl(m, now);
+            if (out_.text) out_.text(line(m) + "\n");
+            if (out_.msg) out_.msg(m);
+        });
+        const auto& st = dm.stats();
+        if (out_.json && now - lastStatus_ >= 2.0 && (st.bursts != lastBursts_ || msgs_ != lastMsgs_ || lastStatus_ == 0)) {
+            lastStatus_ = now; lastBursts_ = st.bursts; lastMsgs_ = msgs_;
+            char b[160];
+            std::snprintf(b, sizeof b, "{\"type\":\"hfdl_status\",\"data\":{\"msgs\":%llu,\"bursts\":%llu,\"detections\":%llu}}",
+                          (unsigned long long)msgs_, (unsigned long long)st.bursts, (unsigned long long)st.detections);
+            out_.json(b);
+        }
+    }
     static double nowS() { return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
     /** Flight IDs and registrations: printable ASCII only (they reach text frames and JSON). */
     static std::string clean(const std::string& x) { std::string o; for (char c : x) if (c > 0x20 && c < 0x7F) o += c; return o; }
@@ -116,6 +142,12 @@ private:
     std::unique_ptr<vibedsp::FirDecimator> st1_, st2_;
     std::unique_ptr<vibehfdl::Demod> dm_;
     std::complex<double> ph_{1.0, 0.0}, rot_{1.0, 0.0};
+    // ★ b101 the decoder tap's path (feedIq): its own sharp FIR and Demod, built at the tap's rate
+    std::unique_ptr<vibedsp::FirDecimator> st2Iq_;
+    std::unique_ptr<vibehfdl::Demod> dmIq_;
+    vibedsp::NCO ncoIq_;
+    double iqRate_ = 0;
+    bool lastIq_ = false;
     std::vector<vibedsp::cf32> z_, a_, b_;
     uint64_t msgs_ = 0, lastBursts_ = 0, lastMsgs_ = 0;
     double lastStatus_ = 0;

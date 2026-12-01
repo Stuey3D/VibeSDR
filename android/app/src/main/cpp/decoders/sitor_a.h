@@ -35,6 +35,7 @@
 // Input: mono audio (float, or int16) at any rate ≥ 4 kHz, with the two tones centred on `centreHz` (default 1000).
 // Cost: two short decimating FIRs to ~2 kHz (NEON / SSE2 / scalar), then work per BIT, not per sample, while locked.
 #pragma once
+#include <complex>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -110,6 +111,9 @@ public:
     Receiver(const Receiver&) = delete; Receiver& operator=(const Receiver&) = delete;
     void process(const float* x, int n);
     void process(const int16_t* x, int n);
+    /** ★★★ b101 from the decoder tap: ANALYTIC AUDIO at the receiver's rate (vibe_hf_iq.h — complex, a tone heard at
+     *  audio frequency a sits at +a Hz). The same receiver after its first mix. Fed one or the other, never both. */
+    void processIq(const std::complex<float>* z, int n);
     void setCentre(double hz);
     double centre() const { return centre_; }
     /** Forget the link (a retune): both stations, the text state, the counts. */

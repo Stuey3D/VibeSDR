@@ -1,0 +1,100 @@
+// vibe_hf_iq.h — THE HF DATA DECODERS' IQ FRONT (V12 b101, Stuart 12-01: "any decoder like hfdl/dsc should be fed iq").
+//
+// ★★★ WHY. HFDL, DSC and SITOR-A were fed the listener's (or a background VFO's) demodulated USB AUDIO: real, 48 kS/s,
+//     after the listener's channel filter, AGC, noise reduction, notch and squelch — whatever the listener had on. A
+//     modem wants the complex baseband. Real audio carries the lower sideband folded onto the upper one unless the SSB
+//     filter was perfect (the 12-01 harness: without it half the HFDL frames were lost), a narrow filter or an auto-notch
+//     takes a tone away, and a fast AGC pumps on every burst. None of that belongs in front of a demodulator.
+//
+// ★★ WHAT. The pipeline's DECODER TAP (RxPipeline::setDecoderTap(kTapHalfHz, flat)) — the dial at DC, cut from the
+//    cascade BEFORE the listener's channel filter, flat to ±kTapHalfHz — is turned here into "ANALYTIC AUDIO": a complex
+//    stream at exactly kRate (12 kS/s) in which a tone the decoder would have heard at audio frequency a sits at +a Hz.
+//    So each decoder keeps its own notion of "the tones around 1700 Hz" (DSC, SITOR) or "the carrier at 1440 Hz" (HFDL),
+//    and only its first mix changes: complex × complex instead of real × complex — no image, nothing folded.
+//    • USB: audio a is RF dial + a → +a in the tap: nothing to do.
+//    • LSB: audio a is RF dial − a → −a in the tap: conjugated (the decoders see the same sense they heard as audio —
+//      their polarity searches are unchanged).
+//    • CW (this server's BFO: audio a is RF dial + a − 600): shifted by +600 Hz first.
+//    In general a = s·(f − b) where f = rfOfAudio(a) − dial is linear: s = the sideband's sign, b = the BFO offset.
+//    The tap's own rate (the listener's channel rate, sampleRate / chDecim — anything from ~10 to ~20 kHz) is resampled to
+//    exactly 12 kS/s (RationalResampler::ExactRate on I and Q — NEON / SSE dot products, scalar elsewhere), so every
+//    decoder runs at one fixed rate whatever the radio.
+// ★ LEVEL. No AGC here: HFDL, DSC and SITOR-A normalise to their own noise (DSC's soft bits, SITOR's ATC, HFDL's
+//   correlator). Their thresholds are relative, so the IQ's absolute level does not matter (the harness checks it at
+//   ±30 dB).
+// ★ COST (x86, test-iq-decoders): the conjugate / shift and the resampler — a few hundred thousand real MACs a second.
+#pragma once
+#include "vibedsp/vibedsp.h"
+
+#include <cmath>
+#include <complex>
+#include <memory>
+#include <vector>
+
+namespace vibe {
+
+class HfIqFront {
+public:
+    using cf32 = vibedsp::cf32;
+    static constexpr int kRate = 12000;            ///< the analytic audio's rate, every decoder's input
+    static constexpr double kTapHalfHz = 3200.0;   ///< the decoder tap: flat to ±3.2 kHz (HFDL's top is 2640 Hz)
+
+    /** `sign`: +1 (USB-like: audio a at +a in the tap) or −1 (LSB: at −a). `bfoHz`: b in f = sign·a + b (CW: −600). */
+    void setMapping(int sign, double bfoHz) {
+        sign = sign < 0 ? -1 : 1;
+        if (sign == sign_ && bfoHz == bfo_) return;
+        sign_ = sign; bfo_ = bfoHz;
+        nco_.setFreq(0.0); nco_.reset(); ncoRate_ = 0;   // rebuilt for the rate at the next block
+    }
+    /** One tap block (`rate` Hz) → `out` (cleared, then filled): analytic audio at kRate. Rate changes rebuild. */
+    void process(const cf32* x, int n, double rate, std::vector<cf32>& out) {
+        out.clear();
+        if (n <= 0 || !(rate > 0)) return;
+        if (rate != inRate_) {
+            inRate_ = rate;
+            same_ = std::fabs(rate - kRate) < 1e-6 * kRate;
+            ri_.reset(); rq_.reset();
+            if (!same_) {
+                // flat to ±3.4 kHz; what lies beyond 8.6 kHz folds to beyond ∓3.4 kHz at 12 kS/s (outside every decoder)
+                ri_.reset(new vibedsp::RationalResampler(rate, kRate, vibedsp::RationalResampler::ExactRate{}, 3400.0, (double)kRate - 3400.0));
+                rq_.reset(new vibedsp::RationalResampler(rate, kRate, vibedsp::RationalResampler::ExactRate{}, 3400.0, (double)kRate - 3400.0));
+            }
+            ncoRate_ = 0;
+        }
+        const cf32* src = x;
+        if (bfo_ != 0.0) {   // ★ CW's BFO: f − b, so audio a sits at sign·a
+            if (ncoRate_ != rate) { nco_.setFreq(bfo_ / rate); nco_.reset(); ncoRate_ = rate; }
+            mix_.resize((size_t)n);
+            nco_.mix(x, mix_.data(), n);
+            src = mix_.data();
+        }
+        if (same_) {
+            out.assign(src, src + n);
+        } else {
+            fi_.resize((size_t)n); fq_.resize((size_t)n);
+            const float* f = reinterpret_cast<const float*>(src);
+            for (int i = 0; i < n; ++i) { fi_[(size_t)i] = f[2 * i]; fq_[(size_t)i] = f[2 * i + 1]; }
+            const int cap = ri_->maxOut(n);
+            oi_.resize((size_t)cap); oq_.resize((size_t)cap);
+            const int a = ri_->process(fi_.data(), n, oi_.data());
+            const int b = rq_->process(fq_.data(), n, oq_.data());
+            const int m = std::min(a, b);   // ★ the two rails are the same filter on the same count: always equal
+            out.resize((size_t)m);
+            for (int i = 0; i < m; ++i) out[(size_t)i] = cf32(oi_[(size_t)i], oq_[(size_t)i]);
+        }
+        if (sign_ < 0) for (auto& v : out) v = std::conj(v);   // ★ LSB: −a → +a
+    }
+    int sign() const { return sign_; }
+    double bfoHz() const { return bfo_; }
+
+private:
+    int sign_ = 1;
+    double bfo_ = 0.0, inRate_ = 0.0, ncoRate_ = 0.0;
+    bool same_ = false;
+    std::unique_ptr<vibedsp::RationalResampler> ri_, rq_;
+    vibedsp::NCO nco_;
+    std::vector<cf32> mix_;
+    std::vector<float> fi_, fq_, oi_, oq_;
+};
+
+} // namespace vibe
