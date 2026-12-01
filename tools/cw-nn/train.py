@@ -60,7 +60,7 @@ def cer(a, b):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--train', required=True); ap.add_argument('--val', required=True); ap.add_argument('--out', required=True)
-    ap.add_argument('--epochs', type=int, default=30); ap.add_argument('--batch', type=int, default=64); ap.add_argument('--lr', type=float, default=2e-3)
+    ap.add_argument('--epochs', type=int, default=30); ap.add_argument('--init', default='', help='start from these weights (fine-tune)'); ap.add_argument('--batch', type=int, default=64); ap.add_argument('--lr', type=float, default=2e-3)
     o = ap.parse_args()
     from cwgen import ALPHABET
     dev = 'mps' if torch.backends.mps.is_available() else 'cpu'
@@ -68,6 +68,7 @@ def main():
     Xtr = torch.tensor(tr['feat'].astype(np.float32)); Ltr = torch.tensor(tr['label'].astype(np.int64)); Ntr = torch.tensor(tr['label_len'].astype(np.int64))
     Xva = torch.tensor(va['feat'].astype(np.float32)); vtext = list(va['text'])
     net = CwNet(bins=Xtr.shape[2], classes=len(ALPHABET) + 1).to(dev)
+    if o.init: net.load_state_dict(torch.load(o.init, map_location=dev)); print('initialised from', o.init)
     print(f"params {sum(p.numel() for p in net.parameters()):,} on {dev}; train {len(Xtr)}, val {len(Xva)}", flush=True)
     opt = torch.optim.AdamW(net.parameters(), lr=o.lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=o.lr, total_steps=o.epochs * ((len(Xtr) + o.batch - 1) // o.batch))

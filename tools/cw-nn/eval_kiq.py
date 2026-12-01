@@ -21,6 +21,9 @@ CALL = re.compile(r'^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{1,3}\d[A-Z0-9]{0,3}[A-Z](/[A-Z0
 
 def is_call(w):
     w2 = w.split('/')[0] if '/' in w and len(w.split('/')[0]) >= 3 else w
+    if (w2.startswith('TES') or w2.startswith('CQ')) and w2 not in SCP: return False   # ★ a contest word's front glued on (TES9R); real TES…/CQ… calls exist
+    h = len(w2) // 2
+    if len(w2) % 2 == 0 and w2[:h] == w2[h:]: return False                 # ★ one string read twice, glued (38W38W)
     return 3 <= len(w2) <= 10 and bool(CALL.match(w2))
 
 
@@ -32,7 +35,14 @@ def unglue(w):
             return unglue(w[:-len(g)]) + [g]
     for g in ('TEST', 'CQ', 'TU'):
         if len(w) > len(g) + 2 and w.startswith(g) and is_call(w[len(g):]): return [g] + unglue(w[len(g):])
+    # ★ a TEST with a letter lost, glued on (WK2GEST, K1BXST, TES9R…) — split ONLY when the rest is a known call (MASTER.SCP)
+    for frag in ('EST', 'TST', 'TES', 'ST'):
+        if w.endswith(frag) and w[:-len(frag)] in SCP: return [w[:-len(frag)], 'TEST']
+        if w.startswith(frag) and w[len(frag):] in SCP: return ['TEST', w[len(frag):]]
     return [w]
+
+
+SCP = set()
 
 
 def identify(words):
@@ -55,6 +65,7 @@ def main():
     ap.add_argument('--v2', action='store_true', help='the 37-byte records (with the skimmer scope) when the size fits both')
     o = ap.parse_args()
     scp = set(l.strip().upper() for l in open(o.scp) if l.strip() and l[0] not in '#!')
+    SCP.update(scp)
     import os
     size = os.path.getsize(o.patch)
     r = np.fromfile(o.patch, dtype=REC if size % 37 == 0 and size % 33 != 0 else REC1 if size % 33 == 0 and size % 37 != 0 else (REC if o.v2 else REC1))
