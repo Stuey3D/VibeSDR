@@ -86,6 +86,12 @@ function ws(port, pathq) {
   return st;
 }
 
+/** hwinfo's `blocked` (the ENFORCED list every client reads), from a spectrum socket's hwinfo frame. */
+const hwBlocked = (st) => { for (const t of st.txt) { if (!t.includes('"type":"hwinfo"')) continue; try { const j = JSON.parse(t); if (Array.isArray(j.blocked)) return j.blocked; } catch {} } return null; };
+async function hwBlockedAt(port, sid) {
+  const sp = ws(port, `/ws/user-spectrum?user_session_id=${sid}&bins=256`);
+  let b = null; await until(() => !!(b = hwBlocked(sp)), 8000); sp.close(); return b || [];
+}
 // ── 1. THE SERVER, PER BAND ──────────────────────────────────────────────────────────────────────────────────────────
 async function oneServer(blocked, tag) {
   const d = fs.mkdtempSync(path.join(dir, `srv-${tag}-`));
@@ -128,7 +134,8 @@ async function oneServer(blocked, tag) {
     await sleep(400);
     return res;
   };
-  const r = { st, hf: await attach('hf'), vhf: await attach('vhf'), refusals: dx.txt.filter((t) => t.includes('decoder_refused')) };
+  await until(() => !!hwBlocked(spec), 6000);
+  const r = { st, blocked: hwBlocked(spec) || [], hf: await attach('hf'), vhf: await attach('vhf'), refusals: dx.txt.filter((t) => t.includes('decoder_refused')) };
   spec.close(); dx.close();
   srv.kill('SIGTERM'); rtl.kill('SIGTERM');
   await sleep(500);
@@ -138,13 +145,13 @@ async function oneServer(blocked, tag) {
 console.log('── 1. the server enforces DSC per band ──');
 try {
   const old = await oneServer('dsc', 'old');
-  const b = old.st && Array.isArray(old.st.blocked) ? old.st.blocked : [];
+  const b = old.blocked;
   ok(['dsc', 'dsc-hf', 'dsc-vhf'].every((x) => b.includes(x)), `an OLD config's plain "dsc": hwinfo blocked = ${JSON.stringify(b)} (both bands off)`);
   ok(old.st && old.st.dsc === false, `…DSC not offered (dsc ${JSON.stringify(old.st && old.st.dsc)})`);
   ok(old.hf === 'refused' && old.vhf === 'refused', `…an MF/HF attach is ${old.hf}, a channel 70 attach ${old.vhf} — exactly as before b101`);
 
   const vhfOff = await oneServer('dsc-vhf,seen@96', 'vhfoff');
-  const b2 = vhfOff.st && Array.isArray(vhfOff.st.blocked) ? vhfOff.st.blocked : [];
+  const b2 = vhfOff.blocked;
   ok(b2.includes('dsc-vhf') && !b2.includes('dsc-hf') && !b2.includes('dsc'), `"DSC – VHF" off: blocked = ${JSON.stringify(b2)}`);
   ok(vhfOff.st && vhfOff.st.dsc === true, '…DSC still offered (HF is on)');
   ok(vhfOff.hf === 'attached', `…an MF/HF attach is ${vhfOff.hf}`);
@@ -200,7 +207,8 @@ kids.push(spawn(EDGE, ['--headless=new', '--mute-audio', '--disable-audio-output
 let call, js;
 const box = (id) => `document.querySelector('input[data-mode="${id}"]')`;
 const click = (id) => js(`(() => { const b = ${box(id)}; if (!b || b.disabled) return false; b.click(); return true; })()`);
-const own = async () => (await js(`String(radio().blockedModes || "").split(",").filter(t => t && !/^(seen|newmodes)@/.test(t)).sort().join(",")`)) ?? '';
+// ★ the owner's OFF words (a "+id" is a tick ON — ALL ON records one for a NEW switch, e.g. +sat on a pre-beta96 list)
+const own = async () => (await js(`String(radio().blockedModes || "").split(",").filter(t => t && t[0] !== "+" && !/^(seen|newmodes)@/.test(t)).sort().join(",")`)) ?? '';
 const shot = async (name, sel) => {
   const r = await js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; e.scrollIntoView({block:"start"});
                         const b = e.getBoundingClientRect(); return { x: b.left + scrollX, y: b.top + scrollY, w: b.width, h: b.height }; })()`);
@@ -292,9 +300,10 @@ try {
   ok(await until(() => savedCsv() === 'dsc-vhf', 5000), `config.json holds "dsc-vhf" (${savedCsv()})`);
   await stopRadio(); startRadio(); ok(await up(P + 1), 'the radio restarts on the saved list');
   let vj = {};
-  await until(async () => { try { vj = await (await fetch(`http://127.0.0.1:${P + 1}/vibeserver.json`)).json(); return Array.isArray(vj.blocked); } catch { return false; } }, 10000);
-  ok(vj.blocked.includes('dsc-vhf') && !vj.blocked.includes('dsc-hf') && !vj.blocked.includes('dsc') && vj.dsc === true,
-     `vibeserver.json: blocked ${JSON.stringify(vj.blocked)}, dsc ${vj.dsc}`);
+  await until(async () => { try { vj = await (await fetch(`http://127.0.0.1:${P + 1}/vibeserver.json`)).json(); return true; } catch { return false; } }, 10000);
+  const hb = await hwBlockedAt(P + 1, 'grppage01');
+  ok(hb.includes('dsc-vhf') && !hb.includes('dsc-hf') && !hb.includes('dsc') && vj.dsc === true,
+     `hwinfo blocked ${JSON.stringify(hb)}, vibeserver.json dsc ${vj.dsc}`);
 
   console.log('── 3. background decoding follows the lock AS EDITED (nothing saved) ──');
   await openSetup();
@@ -307,7 +316,7 @@ try {
   // Locked, centre 156525 kHz — typed, NOT saved
   await js(`document.getElementById("modeLocked").click(); 1`);
   await js(`(() => { const f = document.getElementById("lockFreq"); f.value = "156525"; f.dispatchEvent(new Event("input")); return 1; })()`);
-  ok(await until(async () => await js(`!!document.getElementById("bgLockedNote") && /156\\.\\d{3}/.test(document.getElementById("bgLockedNote").textContent)`), 4000),
+  ok(await until(async () => await js(`!!document.getElementById("bgLockedNote") && /\\(155\\.\\d{3}.157\\.\\d{3} MHz\\)/.test(document.getElementById("bgLockedNote").textContent)`), 4000),
      `the background editor follows the UNSAVED lock at once ("${(await js(`(document.getElementById("bgLockedNote") || {}).textContent || ""`) || '').slice(0, 60)}…")`);
   ok(savedRadio().mode !== 'locked', '…and nothing was saved');
   ok(await js(`(() => { const o = document.querySelector(".bgOutWin"); return !!o && !o.classList.contains("hide") && /518 kHz is outside this radio.s locked range/.test(o.textContent); })()`),
