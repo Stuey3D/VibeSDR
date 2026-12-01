@@ -22,7 +22,8 @@
 //     works but publishes a home address and gives every visitor a "Not Secure" warning on a link
 //     from an HTTPS page. cloudflared runs on the Pi and dials OUT, so there is no port to forward,
 //     nothing to re-point when the ISP changes the address, and the receiver gets real TLS.
-const DEMO_ORIGIN = 'https://demo.vibesdr.net';
+// ★ 12-01 the demo RSP1B moved Pi 500 → Lenovo: demo2.vibesdr.net is the Lenovo's own tunnel (the Pi's demo tunnel stays up)
+const DEMO_ORIGIN = 'https://demo2.vibesdr.net';
 
 /** ★ Short: the point is a LIVE count. Long enough that a busy minute is a handful of requests to
  *  a Raspberry Pi rather than one per visitor. */
