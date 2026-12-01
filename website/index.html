@@ -575,7 +575,7 @@
       <div class="panel">
         <div class="panel-h"><span class="lbl">Sharing it with the world</span><span class="lbl on">tunnel</span></div>
         <div class="panel-b">
-          <p>Turn on <b>List this server publicly</b> (<b>List on VibeSDR.net</b> on the Mac) and the server opens a Cloudflare tunnel to the directory by itself.</p>
+          <p>Turn on <b>List this server publicly</b> (on a Mac, in <b>VibeServer Full</b>&rsquo;s setup page) and the server opens a Cloudflare tunnel to the directory by itself.</p>
           <ul class="ticks tunnel">
             <li><b>No port forwarding.</b> The tunnel dials out, so nothing opens on your router. It works behind CGNAT, where forwarding is not merely awkward but impossible.</li>
             <li><b>No DDNS, no address to chase.</b> You get a stable name under vibeserver.vibesdr.net.</li>
@@ -590,6 +590,7 @@
         <div class="panel-h"><span class="lbl">No spare Android?</span><span class="lbl on" id="vsVer">Mac · Linux</span></div>
         <div class="panel-b">
           <p>The same server runs native on Apple Silicon as a menu-bar app, and on Linux from our apt repository — 64-bit PCs and Raspberry Pis, 32-bit Raspberry Pis down to the Pi Zero, and even old 32-bit PCs and netbooks (Pentium 4 or newer). Plug in an RTL-SDR, an Airspy HF+, an Airspy R2 or Mini, or an SDRplay RSP, click <b>Open in Browser</b>, and tune. Several receivers can sit behind one address; listeners pick from a front page that shows what's free.</p>
+          <p>On a Mac the app asks once: <b>VibeServer Simple (Local Network Only)</b> is plug in, a couple of clicks, and it is serving on your network (your home network only, one listener, no password to set); <b>VibeServer Full</b> asks for an admin password, then you carry on in your browser with the same setup page as Linux, public listing included.</p>
           <ul class="ticks">
             <li><b>macOS</b> on Apple Silicon, notarised, so it opens cleanly.</li>
             <li><b>Linux</b>: a Raspberry Pi, an old laptop, a NUC, a home server. Debian 12 or newer, Ubuntu 22.04 or newer, and Raspberry Pi OS, in one line: <code style="overflow-wrap:anywhere">curl -fsSL https://apt.vibesdr.net/install.sh | sudo bash</code>. Run it again to update.</li>
@@ -720,7 +721,7 @@
       <li><b>RTL-SDR, Airspy HF+, Airspy R2 / Mini and HackRF over USB</b> on Android. VibeSDR demodulates the raw IQ itself. SDRplay on Mac and Linux.</li>
       <li><b>SpyServer · rtl_tcp</b>: the standard network protocols, spoken natively.</li>
       <li><b>Share an Android phone's radio with SDR#, SDR++ or SDR Console</b>: <i>Use as server</i> → <b>RTL-TCP</b>. Every radio the server drives, with VibeAGC. Local network only.</li>
-      <li><b>VibeServer</b>: your own receiver, on your own network or on the directory. On an Android phone or TV, <i>Use as server</i> offers <b>VibeServer Simple (Local Network Only)</b> (a name, a width, an optional PIN, Start — it answers only your own home network), <b>VibeServer Full</b> (every setting, in Server and Radio tabs) and <b>RTL-TCP (Compatibility)</b>; a TV can be set up from a laptop with a one-time code.</li>
+      <li><b>VibeServer</b>: your own receiver, on your own network or on the directory. On a Mac the app offers <b>VibeServer Simple (Local Network Only)</b> and <b>VibeServer Full</b> (an admin password, then setup in your browser). On an Android phone or TV, <i>Use as server</i> offers <b>VibeServer Simple (Local Network Only)</b> (a name, a width, an optional PIN, Start — it answers only your own home network), <b>VibeServer Full</b> (every setting, in Server and Radio tabs) and <b>RTL-TCP (Compatibility)</b>; a TV can be set up from a laptop with a one-time code.</li>
     </ul>
     <div class="panel" style="margin-top:26px; max-width:760px">
       <div class="panel-h"><span class="lbl">VibeIQ</span><span class="lbl on">raw IQ · rtl_tcp</span></div>

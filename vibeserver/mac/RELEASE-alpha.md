@@ -1,14 +1,35 @@
 ## VibeServer for macOS — 0.4 Alpha
 
-VibeServer turns a Mac and an SDR into a small, private SDR server. Plug in a radio,
-click **Open in Browser**, and you have a full waterfall, tuning and audio in the browser — for
+VibeServer turns a Mac and an SDR into a small SDR server. Plug in a radio, choose how to serve
+it, press **Start**, and you have a full waterfall, tuning and audio in the browser — for
 yourself, or for your phone, watch and friends on your network. Same C++ DSP core as the VibeSDR
 app.
+
+> ### Two ways to serve (b101, the same two as the Android app)
+>
+> The first time VibeServer opens, its window asks which:
+>
+> - **VibeServer Simple (Local Network Only)** — plug in, a couple of clicks, serving on your
+>   network. A name, an optional PIN, an optional location, the capture width, the waterfall
+>   rate and RAW IQ OUT (Off / Local only), then **Start**. It answers only devices on your own
+>   home network — anyone else is refused, even through a port you forward by hand — one
+>   listener at a time, with no admin password to set. No listing on vibesdr.net, no tunnel,
+>   no feeds. While it runs, the window says *"Currently in VibeServer Simple mode, which is for
+>   local network use only. To list publicly, switch to VibeServer Full."* with a
+>   **SWITCH TO VIBESERVER FULL** button.
+> - **VibeServer Full** — type an admin password (twice) and tick your radios, press **Start**,
+>   then **Open setup in browser** (`http://localhost:<port>/setup`). Everything else — the PIN,
+>   the name, the location, the public listing on vibesdr.net, sharing, decoders — is on that
+>   page, the same page as a Linux VibeServer.
+>
+> The choice is remembered; **‹ Server type** at the top of either screen goes back to it, and
+> each keeps its own settings. **If you listed a Simple server publicly before b101**, it is
+> taken off vibesdr.net the first time it starts: switch to VibeServer Full to list it again.
 
 ### New in 0.4 — SDRplay support, and an Advanced RDS decoder
 
 **SDRplay RSP receivers are supported** alongside RTL-SDR dongles. Pick your radio in
-Settings ▸ Radio. On an RSP you get its real controls rather than a dongle's: RF gain as an
+the VibeServer window's Radio section. On an RSP you get its real controls rather than a dongle's: RF gain as an
 LNA state, IF gain reduction, IF AGC with an adjustable target, the FM and DAB notch filters,
 bias-T, sample rates to 8 MHz, and the receiver's own overload warning.
 
@@ -19,7 +40,7 @@ bias-T, sample rates to 8 MHz, and the receiver's own overload warning.
 >
 > **Download the API (v3.15 or later) from:** https://www.sdrplay.com/downloads/
 >
-> Install it, then plug in your RSP and press **Refresh** in Settings ▸ Radio. Without the
+> Install it, then plug in your RSP and press **Refresh** in the VibeServer window's Radio section. Without the
 > API installed, RSPs simply will not appear — everything else works exactly as before, so
 > there is no need to install it if you only use a dongle.
 >
@@ -91,18 +112,21 @@ spec band, the constellation carries a plain-English verdict, and the MPX is lab
 
 ### Recommended use
 
-- **Best on your local network** — share this Mac's radio with your own devices at home.
-- **If you port-forward it to the internet, SET A PIN.** In Settings ▸ Access. A listener can
-  change the dongle's hardware settings (gain, sample rate, bias-T on some models), so an open
-  server on the public internet is handing that control to strangers. The PIN keeps it yours.
+- **At home: VibeServer Simple (Local Network Only).** Share this Mac's radio with your own
+  devices. It refuses anyone not on your network, so a forwarded port does not expose it.
+- **On the internet: VibeServer Full.** It will not start without an admin password, which is
+  what stops a stranger changing the radio's gain or bias-T; list it on vibesdr.net from its
+  setup page rather than forwarding a port.
 
 ### Install
 
 1. Download and unzip **VibeServer.zip**.
 2. Move **VibeServer.app** to your Applications folder and open it — it lives in the menu bar
    (no Dock icon).
-3. Plug in your RTL-SDR, then **left-click the menu-bar icon** to open the web client, or
-   **right-click** for settings.
+3. The first time, its window asks: **VibeServer Simple (Local Network Only)** or
+   **VibeServer Full**. Plug in your radio and press **Start**. After that, **left-click the
+   menu-bar icon** to open the web client, or **right-click** for the menu (Settings… opens the
+   window again).
 
 Notarised by Apple, so it opens without a Gatekeeper warning. Requires macOS 14 or later.
 
