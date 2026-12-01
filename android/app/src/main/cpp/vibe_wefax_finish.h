@@ -4,7 +4,7 @@
 // ★★★ WHY (Stuart, 2026-11-23: "background wefax is not applying our auto align and margin or contrast tweaks like they do
 //     for users"). The live decoder view in the app and the web page runs two TypeScript modules on every line it draws —
 //     src/utils/wefaxAlign.ts (where the line starts, and its slant) and src/utils/wefaxCrisp.ts (the chart's own paper
-//     and ink levels, a 5×5 smoothing, the 35 %/90 % ramp) — but the gallery shows the PNG the SERVER saved, which was the
+//     and ink levels, a light smoothing ([1 2 1] down, [1 4 6 4 1] along), the 30 %/88 % ramp) — but the gallery shows the PNG the SERVER saved, which was the
 //     raw lines: grey speckle (paper ~138 of 255) and rolled. Background charts AND listeners' charts alike.
 //
 // ★★ THIS IS A PORT OF OUR OWN TYPESCRIPT, line for line — same constants, same order of arithmetic, same rounding (JS
@@ -67,7 +67,7 @@ struct Format { bool margin = false, border = false; };
 inline Format stationFormat(double dialHz) { return {nearStation(dialHz, kNorthwoodKhz, 4), nearStation(dialHz, kBorderKhz, 5)}; }
 
 // ── Constants (the same names as the TS) ──────────────────────────────────────────────────────────────────────────────
-constexpr double CRISP_WHITE = 0.90, CRISP_BLACK = 0.35;
+constexpr double CRISP_WHITE = 0.88, CRISP_BLACK = 0.30;   // ★★ b101 (was 0.90 / 0.35) — wefaxCrisp.ts
 constexpr int WEFAX_FILL_MAX = 8;
 constexpr int MARGIN_AFTER_LINES = 150;
 constexpr double BLANK_INK = 6, MARGIN_INK = 140;
@@ -543,23 +543,21 @@ public:
     }
 
     /** crispLine: `out` receives W greys of row y as drawn. Integer sums: every value the TS forms is a multiple of
-     *  1/256 below 2^20, exact in a double, so g = T / 256 is bit-for-bit the TS's. */
+     *  1/64 below 2^20, exact in a double (and the TS's Float32 v, a multiple of 1/4 below 256, is exact), so g = T / 64
+     *  is bit-for-bit the TS's. */
     void crispLine(const Rows& rows, int y, double lo, double hi, uint8_t* out) {
         VWF_EXACT
         const uint8_t* self = rows.at(y);
         if (!self) return;
-        const uint8_t* r5[5];
-        for (int d = -2; d <= 2; d++) {
-            const uint8_t* r = rows.at(y + d);
-            if (!r) { const uint8_t* q = d < 0 ? rows.at(y + d + 1) : rows.at(y + d - 1); r = q ? q : self; }
-            r5[d + 2] = r;
-        }
-        for (int x = 0; x < W; x++) vsum[x] = r5[0][x] + 4 * r5[1][x] + 6 * r5[2][x] + 4 * r5[3][x] + r5[4][x];
+        const uint8_t* r3[3];
+        for (int d = -1; d <= 1; d++) { const uint8_t* r = rows.at(y + d); r3[d + 1] = r ? r : self; }
+        // ★★ b101: [1 2 1] down the page, [1 4 6 4 1] along it (wefaxCrisp.ts) — vsum = 4 × the TS's v, g = Σ / 64
+        for (int x = 0; x < W; x++) vsum[x] = r3[0][x] + 2 * r3[1][x] + r3[2][x];
         const double span = std::max(1.0, hi - lo);
         for (int x = 0; x < W; x++) {
             const int a = vsum[x < 2 ? x : x - 2], b = vsum[x < 1 ? x : x - 1], c = vsum[x],
                       d = vsum[x > W - 2 ? x : x + 1], e = vsum[x > W - 3 ? x : x + 2];
-            const double g = (double)(a + 4 * b + 6 * c + 4 * d + e) / 256.0;
+            const double g = (double)(a + 4 * b + 6 * c + 4 * d + e) / 64.0;
             const double t = (g - lo) / span;
             out[x] = t <= 0 ? 0 : t >= 1 ? 255 : (uint8_t)jsRound(t * 255);
         }
