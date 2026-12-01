@@ -21,8 +21,11 @@ import Security
 //    it — so a user can move between modes without losing the receiver they had set up. A
 //    "helpful" sync in either direction is what turns a mode switch into data loss: the browser's
 //    carefully built public server flattening the GUI's remembered local one, or the reverse.
-//    ★ The admin password and the PIN are the one exception: both modes ask for the same
-//      credential, so they are passed through rather than kept twice.
+//    ★ The admin password is the one exception: Full's window asks for it (typed twice) and passes it through. Since
+//      b101 the PIN is NOT passed — Full's PIN is set in the browser, and the app's PIN belongs to VibeServer Simple
+//      (Android keeps simplePin apart from Full's for the same reason: neither mode may overwrite the other's).
+// ★★ b101 Simple is "VibeServer Simple (Local Network Only)" and Full is "VibeServer Full" — Android's titles. The
+//    window starts on that choice, remembers it, and each mode has "‹ Server type" back to it.
 
 enum FullMode {
 
@@ -34,6 +37,13 @@ enum FullMode {
             .appendingPathComponent("VibeServer", isDirectory: true)
     }
     static var configURL: URL { configDirectory.appendingPathComponent("config.json") }
+
+    /// ★ b101 Whether Full's config (the browser's) has a PIN — for the Bonjour TXT record only.
+    static var configHasPin: Bool {
+        guard let data = try? Data(contentsOf: configURL),
+              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return !((j["pin"] as? String) ?? "").isEmpty
+    }
 
     /// The front-door binary shipped inside the bundle (see build-app.sh).
     /// ★ Looked up rather than hard-coded so the app works wherever the user drags it.
@@ -80,14 +90,15 @@ enum FullMode {
     // ── Writing the config the front door reads ──────────────────────────────
 
     /// ★★★ PATCH, NEVER REPLACE. The browser setup page owns almost everything in this file — name,
-    ///     location, sharing, limits, per-radio settings — and the GUI owns only three things. If
+    ///     location, sharing, PIN, limits, per-radio settings — and the GUI owns only the radios ticked and the admin
+    ///     password (b101: the PIN moved to the browser). If
     ///     Start rewrote the file from what the GUI knows, every press would silently discard
     ///     whatever the owner had configured in the browser. So: read what is there, change only
     ///     our three, write it back.
     /// ★ A radio already in the file keeps its settings when it is re-ticked; `enabled` is the only
     ///   field the GUI touches, which is exactly the TUI's split between "serve this" (enabled) and
     ///   "I have said what it should do" (configured).
-    static func writeConfig(radios: [Radio], adminPassword: String, pin: String) throws {
+    static func writeConfig(radios: [Radio], adminPassword: String) throws {
         try FileManager.default.createDirectory(at: configDirectory,
                                                 withIntermediateDirectories: true)
         var root: [String: Any] = [:]
@@ -124,9 +135,12 @@ enum FullMode {
         //   dongle for an evening must not throw away how it was set up.
         root["radios"] = existingRadios
 
-        // The three the GUI owns. Everything else in this file belongs to the browser.
+        // What the GUI owns. Everything else in this file belongs to the browser.
         root["adminPass"] = adminPassword
-        root["pin"] = pin
+        // ★★ b101 NOT THE PIN ANY MORE. Full's window asks only for the radios and the admin password (typed twice), and
+        //    the PIN is set on the setup page like everything else — so writing the app's PIN here on every Start would
+        //    silently undo a PIN the owner changed in the browser. The app's PIN is VibeServer Simple's own now (as
+        //    Android keeps simplePin apart from Full's). A PIN an earlier build wrote here stays as it is.
         // ★ Full mode IS the configured state as far as the machine is concerned: the front door
         //   must come up and serve the setup page even before any radio has been set up, or there
         //   is nowhere to do the setting up.
