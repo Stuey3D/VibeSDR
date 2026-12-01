@@ -66,7 +66,7 @@ def main():
     ap.add_argument('--real-val', default='', help='a REAL set held out (a later recording): its CER is printed each epoch')
     o = ap.parse_args()
     from cwgen import ALPHABET
-    dev = 'mps' if torch.backends.mps.is_available() else 'cpu'
+    dev = 'cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu'   # ★ 12-01 the Lenovo's GTX 1650 (CUDA), the Mac's GPU (MPS)
     tr = np.load(o.train); va = np.load(o.val)
     Xtr = torch.tensor(tr['feat'].astype(np.float32)); Ltr = torch.tensor(tr['label'].astype(np.int64)); Ntr = torch.tensor(tr['label_len'].astype(np.int64))
     Xva = torch.tensor(va['feat'].astype(np.float32)); vtext = list(va['text'])
