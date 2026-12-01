@@ -330,9 +330,11 @@ export function bgBandHint(bandOk: boolean, bands: BgSpotBand[], hz: number, cen
 
 /** ★★ DSC WATCH — the Setup page's bgDscWatch: every GMDSS DSC frequency this window hears becomes a VFO at once. Mutates
  *  the profile and returns the sentence to show under it. */
-export function bgDscWatch(p: BgProfile, rate: number, locked: boolean, lockFreq: number, cap: number, driver: string, maxFreq = 0): string {
+export function bgDscWatch(p: BgProfile, rate: number, locked: boolean, lockFreq: number, cap: number, driver: string, maxFreq = 0,
+                           bandsOff: { hf?: boolean; vhf?: boolean } = {}): string {
   const half = bgHalfWindow(rate) > 0 ? bgHalfWindow(rate) : 0;
-  const all = DSC_HF.concat([DSC_VHF]);
+  // ★★ b101 only the DSC bands this radio offers (Modes and decoders: DSC – HF / DSC – VHF), as on the setup page
+  const all = (bandsOff.hf ? [] : DSC_HF).concat(bandsOff.vhf ? [] : [DSC_VHF]);
   let centre = locked ? lockFreq : p.centre;
   if (!(centre > 0) && half > 0) {
     let best = 0, bestN = -1;

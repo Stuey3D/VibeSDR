@@ -105,6 +105,14 @@ static const char* const kVibeSetupPage = R"HTML(<!doctype html>
   /* ★★ V12 DAB band scan results */
   /* ★ V12 background decoding: a profile is a box of its own; a VFO is one row, in the order a listener picks */
   .bgProf{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0}
+  /* ★★★ b101 the modes list's band groups (modeBlockRender, MODE_GROUPS) */
+  .modeGrp{flex:1 1 100%;border:1px solid var(--line);border-radius:10px;padding:8px 12px 10px}
+  .modeGrpHead{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 8px}
+  .modeGrpTitle{font-size:13px;font-weight:700;color:var(--amber);letter-spacing:.04em;text-transform:uppercase}
+  .modeGrpWhat{margin:0}
+  .modeGrpBtns{display:flex;gap:6px;margin-left:auto}
+  .modeGrpBtn{padding:4px 10px;font-size:12px}
+  .modeGrpBody{display:flex;flex-wrap:wrap;gap:10px}
   .bgProf h3{font-size:13px;margin:0 0 8px;display:flex;justify-content:space-between;align-items:center;color:var(--amber)}
   .bgVfo{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
   .bgVfo input{max-width:110px} .bgVfo select{width:auto}
@@ -4314,6 +4322,7 @@ function setMode(locked) {
   if (typeof syncUncompressed === "function") syncUncompressed();
   syncSpectroOffer();
   if (typeof dabLandRender === "function") dabLandRender();   // ★ a locked centre with own VFOs cannot do DAB
+  if (typeof bgLiveWatch === "function") bgLiveWatch();   // ★★★ b101 background decoding follows the new lock at once
 }
 
 /** ★★★ THE OFFER FOLLOWS THE RULE, LIVE. A radio only qualifies while its window is FIXED and it
@@ -4558,8 +4567,12 @@ const BLOCKABLE = [
   { id: "cw",     label: "CW decoder and skimmer" },
   /* ★ V12 PSK31/63 — the listener's decoder and the skimmer (docs/v12/PSK.md), one switch (pskskim → psk). */
   { id: "psk",    label: "PSK decoder and skimmer (PSK31/63/125, QPSK31/63)" },
-  /* ★ V12 DSC (docs/v12/DSC.md) — maritime Digital Selective Calling, MF/HF and VHF channel 70. */
-  { id: "dsc",    label: "DSC" },
+  /* ★ V12 DSC (docs/v12/DSC.md) — maritime Digital Selective Calling, MF/HF and VHF channel 70.
+   *  ★★ b101 ONE SWITCH PER BAND (Stuart 12-01): "DSC – HF" and "DSC – VHF", so channel 70 can be off with the HF watch on.
+   *  The server's ids are "dsc-hf" / "dsc-vhf" (vibe_decoder_reach.h splitBands); both off are written as the plain "dsc"
+   *  every older config and client knows (modeSplitCanon), and an old config's "dsc" shows both unticked. */
+  { id: "dsc-hf", label: "DSC \u2013 HF" },
+  { id: "dsc-vhf", label: "DSC \u2013 VHF" },
   /* ★ V12 SITOR-A (2026-10-29) — the maritime ARQ teleprinter (AMTOR mode A), both stations of a link. */
   { id: "sitora", label: "SITOR-A" },
   /* ★ V12 EAS / SAME (2026-10-31) — US Emergency Alert System headers (NOAA Weather Radio, EAS broadcasts). */
@@ -4643,6 +4656,37 @@ const BLOCKABLE = [
   /* ★★ V12 RADIOSONDES (docs/v12/RS41.md, SONDES-TYPES.md) — RS41, DFM, M10 / M20 weather balloons on 400–406 MHz, a whole-radio mode. */
   { id: "sondes", label: "Radiosondes (RS41, DFM, M10, M20 weather balloons)" },
 ];
+/* ★★★ b101 THE GROUPS (Stuart 12-01): MODE_GROUP_OF below names each top-level switch's group (and Advanced RDS's, drawn in
+ *  VHF away from WFM); the rest follow their parent. ONE LIST, TWO READERS: ServerModeScreen.tsx MODE_GROUPS. A decoder that
+ *  works on several bands is listed once per band (DSC – HF in VLF–HF, DSC – VHF in VHF — MODE_SPLITS). */
+const MODE_GROUPS = [
+  { id: "basic", label: "Basic",      what: "the demodulators" },
+  { id: "hf",    label: "VLF\u2013HF", what: "below 30 MHz" },
+  { id: "vhf",   label: "VHF",        what: "30\u2013300 MHz" },
+  { id: "uhf",   label: "UHF",        what: "300 MHz and up" },
+  { id: "sat",   label: "Satellites", what: "the satellite modes and decoders" },
+];
+/** Each switch's group: every top-level switch, and a switch drawn away from its parent (Advanced RDS, VHF, though it lives
+ *  inside WFM). Its options, the digital-spots modes and the moved controls follow their parent. */
+const MODE_GROUP_OF = {
+  wfm: "basic", nfm: "basic", am: "basic", usb: "basic", sam: "basic", sau: "basic", sal: "basic", ecssu: "basic", ecssl: "basic", amst: "basic", lsb: "basic", cwu: "basic", cwl: "basic",
+  drm: "hf", freedv: "hf", rtty: "hf", navtex: "hf", wefax: "hf", sstv: "hf", ft8: "hf", time: "hf", varatag: "hf", spots: "hf", cw: "hf", psk: "hf", "dsc-hf": "hf", sitora: "hf", selcal: "hf", hfdl: "hf", mfsk: "hf", hell: "hf", ndb: "hf", jtty: "hf", ncdxf: "hf", ale: "hf",
+  rds: "vhf", m17: "vhf", dvsig: "vhf", dab: "vhf", same: "vhf", "dsc-vhf": "vhf", tones: "vhf", vor: "vhf", vormap: "vhf", ais: "vhf", aprs: "vhf", avdata: "vhf",
+  adsb: "uhf", ism: "uhf", sondes: "uhf", sarsat: "uhf", balloon: "uhf",
+  satlabels: "sat", sat: "sat", lrpt: "sat", fctlm: "sat", orbcomm: "sat",
+};
+/** A row drawn on its own in a group (top level, or named in MODE_GROUP_OF though it has a parent). */
+function modeOwnRow(m) { return !m.parent || Object.prototype.hasOwnProperty.call(MODE_GROUP_OF, m.id); }
+/** The group a row is drawn in: its own, else its parent's. */
+function modeGroupOf(tree, m) {
+  for (let x = m; x; x = x.parent ? tree.find(y => y.id === x.parent) : null) if (MODE_GROUP_OF[x.id]) return MODE_GROUP_OF[x.id];
+  return "hf";
+}
+/** A group's top rows, ALPHABETICAL by label (one rule for every group; their options stay under them in list order). */
+function modeGroupRows(tree, gid) {
+  return tree.filter(m => modeOwnRow(m) && modeGroupOf(tree, m) === gid)
+    .sort((a, b) => String(a.label).localeCompare(String(b.label), "en", { sensitivity: "base", numeric: true }));
+}
 /** The tree as drawn: BLOCKABLE plus one entry per digital-spots mode this server runs (vibeserver.json spotModes), under
  *  "spots", before Band. Each is `spots-<mode>` in the CSV when off — the server leaves the mode out everywhere. */
 function modeTree() {
@@ -4842,7 +4886,7 @@ const MODE_GEN_UNSTAMPED = 95;   // ★ the server's kUnstampedRestrictedSeen
 const MODE_GENS = {
   wfm: 0, nfm: 0, am: 0, usb: 0, lsb: 0, cwu: 0, cwl: 0, dab: 0, rds: 0, rtty: 0, navtex: 0, wefax: 0, sstv: 0,
   ft8: 0, time: 0, spots: 0, tone: 63, sam: 63, sau: 63, sal: 63, ecssu: 63, ecssl: 63, amst: 63, drm: 63,
-  spotsband: 63, ism: 63, lora: 63, cw: 63, psk: 63, dsc: 63, sitora: 63, same: 63, selcal: 63, mfsk: 63,
+  spotsband: 63, ism: 63, lora: 63, cw: 63, psk: 63, dsc: 63, "dsc-hf": 63, "dsc-vhf": 63, sitora: 63, same: 63, selcal: 63, mfsk: 63,
   hell: 63, ndb: 63, jtty: 63, ais: 63, aisstore: 63, aprs: 63, adsb: 63, freedv: 80, rade: 80, m17: 80,
   loraaprs: 80, meshcom: 80, fanet: 80, hfdl: 80, ncdxf: 80, balloon: 80, tones: 80, commb: 80, avdata: 80,
   sondes: 80, dvsig: 87, varatag: 87, lrpt: 87, vor: 87, sarsat: 87, ale: 87, fctlm: 90, satlabels: 91,
@@ -4950,7 +4994,33 @@ function modeBlockSet(ownIn) {
   const own = ownIn || modeOwnerSet(), out = new Set();
   for (const t of own) if (t[0] !== "+" && !t.startsWith("seen@") && !t.startsWith("newmodes@")) out.add(t);   // ★ beta96 the owner's words are not modes
   for (const id of [...Object.keys(REGION_DEFAULTS), ...Object.keys(MODE_GENS)]) if (modeRegionOff(id, own)) out.add(id);
+  return modeSplitsOf(out);
+}
+/* ★★★ b101 ONE DECODER, ONE SWITCH PER BAND (Stuart 12-01) — the server's vibe_decoder_reach.h splitBands, one copy here
+ *  and one in ServerModeScreen.tsx. "dsc" (every config before b101) means BOTH bands; both bands off is written as "dsc"
+ *  again, so an older server, client or map layer reads exactly what it always read. */
+const MODE_SPLITS = [{ id: "dsc", bands: ["hf", "vhf"] }];
+/** The enforced view, as the server's withSplits: a plain id adds each band's; every band's adds the plain id. */
+function modeSplitsOf(out) {
+  for (const sp of MODE_SPLITS) {
+    const ids = sp.bands.map(b => sp.id + "-" + b);
+    if (out.has(sp.id)) ids.forEach(i => out.add(i));
+    else if (ids.every(i => out.has(i))) out.add(sp.id);
+  }
   return out;
+}
+/** Before an edit: a plain "dsc" in the owner's list becomes its bands, so unticking one band leaves the other off. */
+function modeSplitExpand(set) {
+  for (const sp of MODE_SPLITS) if (set.has(sp.id)) { set.delete(sp.id); sp.bands.forEach(b => set.add(sp.id + "-" + b)); }
+  return set;
+}
+/** After an edit: every band off is written as the plain id (what every older reader knows), never both forms. */
+function modeSplitCanon(set) {
+  for (const sp of MODE_SPLITS) {
+    const ids = sp.bands.map(b => sp.id + "-" + b);
+    if (set.has(sp.id) || ids.every(i => set.has(i))) { ids.forEach(i => set.delete(i)); set.add(sp.id); }
+  }
+  return set;
 }
 /** ★★★ beta96 NEVER SAVE A RADIO WITH NO MODES: every listening demodulator and every whole-radio mode off in `csv`
  *  (as enforced) — a server nobody can listen to. */
@@ -5218,7 +5288,8 @@ function modeBlockRender() {
   if (typeof capsSig === "function") MODE_CAPS_DRAWN = capsSig();
   const full = modeTree();
   const tree = full.filter(m => modeCapShown(full, m));
-  const kids = id => tree.filter(m => m.parent === id);
+  // ★★ b101 a row with its own group (Advanced RDS: VHF, though it lives inside WFM) is drawn in that group, not nested
+  const kids = id => tree.filter(m => m.parent === id && !modeOwnRow(m));
   const box = (m) => {
     /* ★★★ DO NOT OFFER A MODE THE MACHINE CANNOT COMPLETE. DAB+ audio is decoded server-side — by
      *  FAAD2 built in (the Linux and Mac servers since V12), or by the phone's own decoder on Android;
@@ -5268,7 +5339,22 @@ function modeBlockRender() {
       + `<div class="hint modeKidsWhy hide" style="flex:1 1 100%;margin:0"></div>`
       + k.map(draw).join("") + `</div></div>`;
   };
-  host.innerHTML = tree.filter(m => !m.parent).map(draw).join("");
+  // ★★★ b101 GROUPED BY BAND (Stuart 12-01): Basic · VLF–HF · VHF · UHF · Satellites, each with its own ALL ON / ALL OFF;
+  //     alphabetical inside a group (modeGroupRows). A group this radio has nothing in is not drawn (no dead controls).
+  host.innerHTML = MODE_GROUPS.map(gr => {
+    const rows = modeGroupRows(tree, gr.id);
+    if (!rows.length) return "";
+    return `<div class="modeGrp" data-mgroup="${gr.id}" role="group" aria-label="${esc(gr.label)}">`
+      + `<div class="modeGrpHead"><span class="modeGrpTitle">${esc(gr.label)}</span>`
+      + `<span class="hint modeGrpWhat">${esc(gr.what)}</span>`
+      + `<span class="modeGrpBtns"><button type="button" class="ghost modeGrpBtn" data-mgroup-set="1" data-mgroup-id="${gr.id}"`
+      + ` aria-label="${esc(gr.label)}: all on">All on</button>`
+      + `<button type="button" class="ghost modeGrpBtn" data-mgroup-set="0" data-mgroup-id="${gr.id}"`
+      + ` aria-label="${esc(gr.label)}: all off">All off</button></span></div>`
+      + `<div class="modeGrpBody">${rows.map(draw).join("")}</div></div>`;
+  }).join("");
+  host.querySelectorAll("button[data-mgroup-set]").forEach(b => b.addEventListener("click", () =>
+    modeAllSet(b.dataset.mgroupSet === "1", b.dataset.mgroupId)));
   for (const ph of host.querySelectorAll("[data-node]")) { const n = modeNodeEl(ph.dataset.node); if (n) ph.appendChild(n); }
   // ★ What the OWNER could change to get more (direct sampling, a converter) — one line each, never a list of greys
   { const c = radioCaps();
@@ -5299,9 +5385,11 @@ function modeBlockRender() {
         modeBlockSummary(); ft8DeepRefresh();
         return;
       }
+      modeSplitExpand(set);   // ★★ b101 "dsc" → its bands first, so one band can come back on
       if (el.dataset.on) { if (el.checked) set.add(id); else set.delete(id); }
       else if (el.checked) { set.delete(id); if (REGION_DEFAULTS[id] || modeIsNew(id, set)) set.add("+" + id); }
       else { set.delete("+" + id); set.add(id); }
+      modeSplitCanon(set);
       radio().blockedModes = [...set].join(",");
       modeBlockSummary();
       if (!el.dataset.on) dabLandOnBlockedChange(el.dataset.mode, !el.checked);
@@ -5585,7 +5673,7 @@ function keepFacts(r) {
       const boost = blocks.has("ais+8m") && capMode("ais+8m", r);
       hw = s && !(rate > 0 && rate !== (HW && HW.mapRate)) ? !!s.hw || (tunes && boost) : tunes && (rate >= need || boost);
       why = blocks.has("ais") ? "AIS is switched off for this radio (Modes offered to listeners)."
-          : blocks.has("dsc") ? "DSC is switched off for this radio (Modes offered to listeners)." : (s && s.hw && s.why && !/needs a capture/.test(s.why) ? s.why : "");
+          : blocks.has("dsc-vhf") ? "VHF DSC is switched off for this radio (Modes and decoders)." : (s && s.hw && s.why && !/needs a capture/.test(s.why) ? s.why : "");
     } else if (blocks.has(m.block)) why = `${m.name} is switched off for this radio (Modes offered to listeners).`;
     else if (s && s.why && /needs a capture|runs at/.test(s.why) && rate > 0 && rate !== (HW && HW.mapRate)) why = "";   // ★ the form's new rate decides
     return { id: m.id, hw, why, pct: s && typeof s.pct === "number" ? s.pct : -1 };
@@ -6126,17 +6214,32 @@ function modeLandingId() {
  *  ★ ALL ON ticks what this radio draws (a hidden switch keeps its saved value); ALL OFF switches off every switch —
  *    hidden ones too, so a radio left with one whole-radio mode IS single-mode and its exit lock holds — except the mode
  *    new listeners land in. No landing mode it can name = refused, with why: a radio with no modes is never made here. */
-function modeAllSet(on) {
+/* ★★★ b101 `gid` = one group's own ALL ON / ALL OFF (MODE_GROUPS): only the switches drawn in that group, and ALL OFF there
+ *  keeps the landing / background mode on if it is one of them (the whole-radio rule below, without its refusal — the
+ *  other groups still hold modes; a save with none left is refused by modesStop as ever). */
+function modeAllSet(on, gid) {
   const note = $("modeAllNote");
-  const full = modeTree(), set = modeOwnerSet();
-  const plain = m => !m.on && !m.node;
+  const full = modeTree(), set = modeSplitExpand(modeOwnerSet());
+  const plain = m => !m.on && !m.node && (!gid || (modeGroupOf(full, m) === gid && modeCapShown(full, m)));
+  const gname = gid ? ((MODE_GROUPS.find(g => g.id === gid) || {}).label || gid) + ": " : "";
   if (on) {
     for (const m of full.filter(m => plain(m) && modeCapShown(full, m))) {
       set.delete(m.id);
       if (REGION_DEFAULTS[m.id] || modeIsNew(m.id, set)) set.add("+" + m.id);
     }
-    radio().blockedModes = [...set].join(",");
-    if (note) note.textContent = "Every mode ticked — not saved yet.";
+    radio().blockedModes = [...modeSplitCanon(set)].join(",");
+    if (note) note.textContent = gname + "every mode ticked — not saved yet.";
+  } else if (gid) {
+    const keep = modeLandingId(), bgKeep = modeBgId();
+    const kept = [];
+    for (const m of full.filter(plain)) {
+      if (m.id === keep || (bgKeep && m.id === bgKeep)) { kept.push(m.label); continue; }
+      set.delete("+" + m.id); set.add(m.id);
+    }
+    radio().blockedModes = [...modeSplitCanon(set)].join(",");
+    if (full.some(m => plain(m) && m.id === "dab") && keep !== "dab") dabLandOnBlockedChange("dab", true);
+    if (note) note.textContent = gname + "everything off" + (kept.length ? " except " + kept.join(" and ") + " (where new listeners land, or the background decoding)" : "")
+      + " — not saved yet.";
   } else {
     const keep = modeLandingId();
     if (!keep || !full.some(m => m.id === keep && plain(m))) {
@@ -6148,7 +6251,7 @@ function modeAllSet(on) {
       if (m.id === keep || (bgKeep && m.id === bgKeep)) { set.delete(m.id); if (REGION_DEFAULTS[m.id] || modeIsNew(m.id, set)) set.add("+" + m.id); continue; }
       set.delete("+" + m.id); set.add(m.id);
     }
-    radio().blockedModes = [...set].join(",");
+    radio().blockedModes = [...modeSplitCanon(set)].join(",");
     if (keep !== "dab") dabLandOnBlockedChange("dab", true);
     const bgLbl = bgKeep && bgKeep !== keep ? ((full.find(m => m.id === bgKeep) || {}).label || bgKeep) : "";
     if (note) note.textContent = "Everything off except " + ((full.find(m => m.id === keep) || {}).label || keep)
@@ -9566,8 +9669,9 @@ function bgNdbSegment(centre, rate) {
 /** The line under an NDB skimmer VFO: what it covers at this profile's centre, or why it cannot run. */
 function bgNdbHint(p, r0, locked) {
   if (!bgNdbOk()) return { bad: true, text: "This radio cannot skim NDBs" + (bgNdbBlocked() ? " — NDB is switched off on it (Modes and decoders)." : " (an RTL needs direct sampling).") + " Choose another decoder or remove this VFO." };
-  const rate = locked && r0.lockRate > 0 ? r0.lockRate : (r0.rate || 0);
-  const centre = locked ? r0.lockFreq : p.centre;
+  const w = bgLive();   // ★★ b101 the window as edited on this page, not as last saved
+  const rate = w.rate;
+  const centre = locked ? w.centre : p.centre;
   const seg = bgNdbSegment(centre, rate);
   const what = " The frequency and demodulator are set by the decoder. Every beacon heard goes to the gallery: the day’s heard log and map, the last 10 minutes and a card for every UTC hour.";
   if (!seg) return { bad: false, text: "Every NDB beacon in as much of the 190–535 kHz band as the RF centre holds." + what };
@@ -9656,10 +9760,13 @@ function bgBandHint(v, centre, rate) {
 const DSC_HF = [2187500, 4207500, 6312000, 8414500, 12577000, 16804500];
 const DSC_VHF = 156525000;
 function bgDscWatch(p, r0, locked, cap) {
-  const rate = r0.lockRate > 0 ? r0.lockRate : (r0.rate || 0);
+  const w = bgLive();   // ★★ b101 the window as edited on this page (an unsaved lock included), not as last saved
+  const rate = w.rate;
   const half = rate > 0 ? rate / 2 - Math.min(50000, rate * 0.15) - 3000 : 0;
-  const all = DSC_HF.concat([DSC_VHF]);
-  let centre = locked ? r0.lockFreq : p.centre;
+  // ★★ b101 only the DSC bands this radio offers (Modes and decoders: DSC – HF / DSC – VHF)
+  const offBands = typeof modeBlockSet === "function" ? modeBlockSet() : new Set();
+  const all = (offBands.has("dsc-hf") ? [] : DSC_HF).concat(offBands.has("dsc-vhf") ? [] : [DSC_VHF]);
+  let centre = locked ? w.centre : p.centre;
   if (!(centre > 0) && half > 0) {
     // ★ No centre yet: the one that hears the most DSC frequencies (the lowest first on a tie)
     let best = 0, bestN = -1;
@@ -9728,7 +9835,7 @@ function bgAisOk() {
   const r0 = bgRadio || {};
   const drv = String(r0.driver || "");
   if (drv === "airspyhf" || drv === "icom") return false;
-  if (r0.mode === "locked" && r0.lockFreq > 0) return false;
+  if (bgLive().locked) return false;   // ★★ b101 an unsaved lock counts
   try { if (typeof modeBlockSet === "function" && modeBlockSet().has("ais")) return false; } catch (e) { /* no mode list on this page */ }
   return true;
 }
@@ -9736,7 +9843,7 @@ function bgIsmBands() {
   const r0 = bgRadio || {};
   const drv = String(r0.driver || "");
   if (drv === "airspyhf" || drv === "icom") return [];
-  if (r0.mode === "locked" && r0.lockFreq > 0) return [];
+  if (bgLive().locked) return [];   // ★★ b101 an unsaved lock counts
   try { if (typeof modeBlockSet === "function" && modeBlockSet().has("ism")) return []; } catch (e) { /* no mode list on this page */ }
   const hw = typeof HW !== "undefined" ? HW : null;
   // ★ V12 2026-11-12: the SERVER's band list decides; a band this page has no words for still appears, by its id
@@ -9870,6 +9977,39 @@ function spRender() {
   }
 }
 let bgRadio = null;   // ★ the radio the editor shows — its mode decides "locked", its users the user slots
+/* ★★★ b101 THE WINDOW AS EDITED (Stuart 12-01: "the background decoder setup didn't recognise I had already set the radio
+ *  to locked range mode until I had saved the radio settings and started it, so when I tried to add DSC or WEFAX VFOs it
+ *  kept suggesting ones out of the capture band"). Every suggestion and every "outside this window" below reads THIS —
+ *  the operating mode (radio().mode, set by the tiles as they are pressed), the locked centre and the sample rate as they
+ *  stand in the form now — never the radio object's saved lockFreq / rate. Another tab's radio (not open in the form)
+ *  keeps its saved values. bgLiveWatch redraws the editor as those fields change. */
+function bgLive() {
+  const r0 = bgRadio || {};
+  const open = !!bgRadio && typeof radio === "function" && radio() === bgRadio;
+  const lockedMode = r0.mode === "locked";
+  let centre = +r0.lockFreq || 0, rate = +r0.rate || 0, users = +r0.users > 0 ? +r0.users : 1;
+  if (open) {
+    const k = $("lockFreq") ? parseFloat($("lockFreq").value) : NaN;
+    centre = k > 0 ? Math.round(k * 1e3) : 0;
+    const sr = $("rate") ? parseFloat($("rate").value) : NaN;
+    if (sr > 0) rate = sr;
+    const u = $("users") ? parseInt($("users").value, 10) : NaN;
+    if (u > 0) users = u;
+  }
+  if (lockedMode && +r0.lockRate > 0) rate = +r0.lockRate;   // ★ the server's own rule (main.cpp: a locked radio's lockRate)
+  return { locked: lockedMode && centre > 0, centre: centre, rate: rate, users: users };
+}
+/** The background editor follows the form: a new lock, centre, rate or listener count redraws it (debounced while typed). */
+let bgLiveSig = "", bgLiveTimer = 0;
+function bgLiveWatch() {
+  clearTimeout(bgLiveTimer);
+  bgLiveTimer = setTimeout(function () {
+    if (!bgRadio || !bgModel || !bgModel.on) return;
+    const w = bgLive();
+    if ([w.locked, w.centre, w.rate, w.users].join("|") === bgLiveSig) return;
+    bgRender();
+  }, 250);
+}
 function bgNewProfile() { return { centre: 0, from: "00:00", to: "00:00", vfos: [{ hz: 0, mode: "usb", dec: "navtex" }] }; }
 function bgLoad(r) {
   bgRadio = r || null;
@@ -10522,7 +10662,9 @@ function bgRender() {
   const multi = bgRadioCount() > 1;
   const slots = bgSlots();
   const r0 = bgRadio || {};
-  const locked = r0.mode === "locked" && r0.lockFreq > 0;
+  const live = bgLive();   // ★★★ b101 the radio's window AS EDITED (operating mode, locked centre, rate) — not the saved one
+  bgLiveSig = [live.locked, live.centre, live.rate, live.users].join("|");
+  const locked = live.locked;
   const keep = !($("bgKeepInRange") && !$("bgKeepInRange").checked);
   /* ★★ THE TIER LIST wherever the slots can run short (Stuart, 2026-10-22): several radios on the box; or background that
    *  keeps running while listeners are on (in range, or a locked radio, whose window never moves). Only a single
@@ -10530,10 +10672,10 @@ function bgRender() {
   const tiers = multi || keep || locked;
   const cap = tiers || !slots ? BG_MAX_VFOS : Math.min(slots, BG_MAX_VFOS);
   if (locked) {
-    const rate = r0.lockRate > 0 ? r0.lockRate : (r0.rate || 0);
+    const rate = live.rate;
     const half = rate > 0 ? rate / 2 - Math.min(50000, rate * 0.15) - 3000 : 0;
     box.appendChild(el("p", { class: "why", id: "bgLockedNote" },
-      "This radio\u2019s range is locked (" + (Math.max(0, r0.lockFreq - half) / 1e6).toFixed(3) + "\u2013" + ((r0.lockFreq + half) / 1e6).toFixed(3)
+      "This radio\u2019s range is locked (" + (Math.max(0, live.centre - half) / 1e6).toFixed(3) + "\u2013" + ((live.centre + half) / 1e6).toFixed(3)
       + " MHz): background VFOs must sit inside it. Background decoding runs all the time \u2014 at once (the wait above does not"
       + " apply) and alongside listeners, all through the profile\u2019s hours: the radio is never moved, so every VFO stays in range."
       + " Listeners come first for the CPU."));   // ★★★ b97 (Stuart 11-28)
@@ -10607,8 +10749,8 @@ function bgRender() {
     } else {
     // RF centre — not on a locked radio: its window is the owner's lock, and background never moves it
     const repaints = [];   // ★ V12: what follows the RF centre as it is typed (a Band row's picker, the rows' lines)
-    const bgRate = locked && r0.lockRate > 0 ? r0.lockRate : (r0.rate || 0);
-    const centreNow = function () { return locked ? r0.lockFreq : p.centre; };
+    const bgRate = live.rate;
+    const centreNow = function () { return locked ? live.centre : p.centre; };
     if (!locked) {
       const cl = el("label"); cl.appendChild(el("span", { class: "lbl" }, "RF Centre"));
       const cw = el("span", { style: "display:flex;gap:8px;align-items:center" });
@@ -10617,7 +10759,7 @@ function bgRender() {
       // ★ V12: the band pickers and NDB lines follow the centre as it is typed (what the window holds changes with it)
       ci.oninput = function () { p.centre = Math.round((parseFloat(ci.value) || 0) * 1e3); repaints.forEach(function (f) { f(); }); };
       cw.appendChild(ci); cw.appendChild(el("span", null, "kHz")); cl.appendChild(cw); card.appendChild(cl);
-    } else if (!(p.centre > 0)) p.centre = r0.lockFreq;   // ★ stored as the lock, which is what it runs at
+    } else p.centre = live.centre;   // ★ stored as the lock, which is what it runs at (★★ b101 the lock as edited, kept in step)
     // VFO rows — on a multi-radio box, a tier list: rank, a drag handle, ▲ / ▼
     const rows = [];
     const move = function (from, to) {
@@ -10822,13 +10964,28 @@ function bgRender() {
         }
         if (was !== v.dec && (bgDecoderSetsFreq(was) || bgDecoderSetsFreq(v.dec))) bgRender(); else paintHint();
       };
-      if (fi && !fi.disabled) fi.oninput = function () { v.hz = Math.round((parseFloat(fi.value) || 0) * 1e3); paintHint(); };
+      /* ★★★ b101 A VFO OUTSIDE THE WINDOW IS SAID, NEVER DELETED (Stuart 12-01): a frequency row whose dial the window — the
+       *  lock as edited (bgLive), or this profile's RF centre — does not hold gets one red line; the owner moves or removes
+       *  it. Follows the lock, the rate and the row's own frequency as they are typed. */
+      let outLine = null;
+      const paintOut = function () {
+        if (!outLine) return;
+        const c = centreNow(), half = bgHalfWindow(bgRate);
+        const out = v.hz > 0 && c > 0 && half > 0 && Math.abs(v.hz - c) > half;
+        outLine.textContent = !out ? "" : bgKhz(v.hz) + " kHz is outside this radio\u2019s " + (locked ? "locked range" : "window at this RF centre")
+          + " (" + (Math.max(0, c - half) / 1e6).toFixed(3) + "\u2013" + ((c + half) / 1e6).toFixed(3) + " MHz) \u2014 it cannot decode there. "
+          + (locked ? "Change it, remove it, or move the lock." : "Change it, remove it, or move the RF centre.");
+        outLine.classList.toggle("hide", !out);
+      };
+      if (fi && !fi.disabled && !sk) { outLine = el("div", { class: "hint bgOutWin hide", style: "color:#ff8a7d;margin:2px 0 6px 24px" }); repaints.push(paintOut); }
+      if (fi && !fi.disabled) fi.oninput = function () { v.hz = Math.round((parseFloat(fi.value) || 0) * 1e3); paintHint(); paintOut(); };
       md.onchange = function () {
         const was = v.dec;
         v.mode = md.value; fillDec();
         if (was !== v.dec && (bgDecoderSetsFreq(was) || bgDecoderSetsFreq(v.dec))) bgRender();
       };
       card.appendChild(row);
+      if (outLine) { card.appendChild(outLine); paintOut(); }
       if (fixed) { bh = el("div", { class: "hint " + (v.dec === "ndb-skim" ? "bgNdbNote" : v.dec === "wefax-stations" ? "bgFaxNote" : "bgBandNote") }); card.appendChild(bh); paintHint(); }
       /* ★★ V12 2026-11-22: a WEFAX stations row's TICKS — every station the server lists for this radio, its frequencies
        *  as boxes; one outside this window is said to be ("outside this window" — it is decoded only when the radio is
@@ -10879,7 +11036,7 @@ function bgRender() {
         "VFO " + list + (over.length === 1 ? " won\u2019t" : " won\u2019t") + " run \u2014 this server can run " + slots + " decoders."));
     }
     if (tiers && locked) {
-      const users = r0.users > 0 ? r0.users : 1;
+      const users = live.users;
       card.appendChild(el("div", { class: "hint bgSlotLine" }, "up to " + users + " background VFOs while nobody listens (this radio\u2019s "
         + users + " user slots)" + (slots ? " \u00b7 " + slots + " decoders on this server" : "") + " \u00b7 listeners always come first"));
     } else if (tiers && slots) {
@@ -10893,7 +11050,7 @@ function bgRender() {
       card.appendChild(add);
     }
     // ★ DSC: every distress and safety frequency this window hears, in one press (only where DSC is not switched off)
-    if (p.vfos.length < cap && !(typeof modeBlockSet === "function" && modeBlockSet().has("dsc"))) {
+    if (p.vfos.length < cap && !(typeof modeBlockSet === "function" && modeBlockSet().has("dsc"))) {   // ★ b101 "dsc" = both bands off
       const dw = el("button", { type: "button", class: "linkish bgDscWatch", title: "Add VFOs for the DSC distress and safety frequencies this radio can hear" }, "+ DSC watch");
       dw.onclick = function () { p.__dscMsg = bgDscWatch(p, r0, locked, cap); bgRender(); };
       card.appendChild(dw);
@@ -12943,6 +13100,8 @@ if ($("singleWindow")) $("singleWindow").addEventListener("change", () => setMod
 $("name").addEventListener("input", addr);
 $("mdns").addEventListener("change", addr);
 for (const id of ["lockFreq","rate"]) $(id).addEventListener("input", coverage);
+// ★★★ b101 the background-decoding editor follows the window as it is edited, not as it was saved (bgLive)
+for (const id of ["lockFreq", "rate", "users"]) for (const ev of ["input", "change"]) $(id).addEventListener(ev, bgLiveWatch);
 for (const id of ["users","uncompressed"])
   $(id).addEventListener("input", () => { bwNote(); usersNote(); syncUncompressed(); });
 

@@ -140,7 +140,9 @@ try {
 
   console.log('── the nesting ──');
   const under = async (parent, sel) => js(`!!document.querySelector('[data-kids-of="${parent}"] ${sel}')`);
-  for (const [p, sel, what] of [['wfm', 'input[data-mode="rds"]', 'Advanced RDS under WFM'], ['nfm', 'input[data-mode="tone"]', 'CTCSS / DCS tone ID under NFM'],
+  // ★★★ b101 Advanced RDS is drawn in the VHF group now (Stuart 12-01), still greyed by WFM (below) — test-setup-mode-groups.mjs
+  ok(await js(`document.querySelector('input[data-mode="rds"]').closest(".modeGrp").dataset.mgroup === "vhf"`), 'Advanced RDS in the VHF group');
+  for (const [p, sel, what] of [['nfm', 'input[data-mode="tone"]', 'CTCSS / DCS tone ID under NFM'],
                                 ['dab', '#dabScanRow', "DAB's station-label scan under DAB (moved from the hardware card)"],
                                 ['spots', 'input[data-mode="spotsband"]', 'Band under Digital spots'], ['spotsband', '#bandModeWrap', "Band's mode-by-mode list under Band"],
                                 ['spots', 'input[data-mode="spots-q65"]', 'each digital-spots mode under Digital spots (Q65 …)'],
@@ -150,7 +152,7 @@ try {
   const spotModes = await js(`SPOT_MODES.slice()`) || [];
   ok(spotModes.length >= 8 && await js(`SPOT_MODES.every(m => !!document.querySelector('[data-kids-of="spots"] input[data-mode="spots-' + m.toLowerCase() + '"]'))`),
      `every mode the server runs has its switch (${spotModes.join(', ')})`);
-  for (const sw of ['drm', 'adsb', 'cw', 'psk', 'same', 'selcal', 'mfsk', 'hell', 'jtty', 'ais', 'aprs', 'dsc', 'sitora', 'time'])
+  for (const sw of ['drm', 'adsb', 'cw', 'psk', 'same', 'selcal', 'mfsk', 'hell', 'jtty', 'ais', 'aprs', 'dsc-hf', 'dsc-vhf', 'sitora', 'time'])   // ★ b101 DSC per band
     ok(await js(`!!${box(sw)}`), `"${sw}" has its own switch`);
   // ★★ V12 (2026-11-05): NOT NDB — an RTL reaches LF only on its direct-sampling Q branch (vsNdbReach), and this one has
   //    none, so the switch is not drawn (vibe_radio_caps.h; its saved value would be kept).
