@@ -332,7 +332,11 @@ constexpr int kGuard = 5;          // bins either side of the searched band, so 
 constexpr int kHist = 192;         // ≈ 1 s of a signal's power, for the ghost test
 constexpr int kRing = 24;          // marks kept for the two-means
 constexpr int kGapRing = 40;       // gaps kept for the three-means (word gaps are rarer)
+#ifdef VIBE_CW_LANE35
+constexpr int kLanes = 5;   // ★★ 11-30 A/B: a fifth lane at contest speed (see kLaneSpec)
+#else
 constexpr int kLanes = 4;
+#endif
 constexpr size_t kRunLog = 4096;   // a tentative signal's on/off runs, re-decoded when it is confirmed
 /** ★★ THE FLOOR'S BIAS, MEASURED (cw_bench bias, pure noise, IQ and audio): the floor settles at a low quantile of the
  *  short average, this many times below the noise's mean. scripts/test-cw.sh checks it stays within ±0.5 dB. */
@@ -340,7 +344,13 @@ constexpr float kFloorBias = 1.53f;
 /** ★★★ FOUR SPEED LANES, each a whole decoder with a FIXED smoothing (see Lane). Target WPM and the range each serves —
  *  they overlap, so a signal is always well inside one. */
 struct LaneSpec { float wpm, lo, hi; };
+#ifdef VIBE_CW_LANE35
+// ★★ 11-30 contest CW runs at 31–36 WPM — the EDGE of both the 45 and 25 lanes; a lane centred there (appended, so the
+//    indices above keep their meaning — a new signal starts on lane 1)
+constexpr LaneSpec kLaneSpec[kLanes] = { { 45, 30, 60 }, { 25, 16, 40 }, { 13, 8.5f, 21 }, { 7, 5, 11 }, { 35, 24, 48 } };
+#else
 constexpr LaneSpec kLaneSpec[kLanes] = { { 45, 30, 60 }, { 25, 16, 40 }, { 13, 8.5f, 21 }, { 7, 5, 11 } };
+#endif
 
 /** ★ The character assembler — the same rules live and when a tentative signal's runs are re-decoded. */
 struct Assembler {
@@ -403,7 +413,8 @@ struct Skimmer::Impl {
         float floorK = 1;              // ★ stepLane's noise floor factor for this L (a square root — once, not every hop)
         float sm[24] = {}; int smPos = 0; float smSum = 0;
         float markLvl = 0, mu = 1;     // ★ mu: the noise under it, this hop
-        float eh[256] = {}; uint8_t ehPos = 0;   // ★★ 11-30 the last 256 hops of this lane's level (the faint-element search)
+        float eh[256] = {}; uint8_t ehPos = 0;
+        uint32_t altSeen = 0;   // ★★ 11-30 the reader's alternatives already looked at (rd.altSeq)   // ★★ 11-30 the last 256 hops of this lane's level (the faint-element search)
         bool on = false; int run = 0, pend = 0;
         double onSum = 0, offSum = 0; uint32_t onN = 0, offN = 0;
         float unit = 11.25f, markSplit = 22.5f, charSplit = 22.5f, wordSplit = 56.f;
@@ -678,7 +689,19 @@ struct Skimmer::Impl {
         //    high in the noise on the mark, and a dash split in two at +15 dB.
         if (l.on) l.markLvl += (float)(hopSec / 0.25) * (e - l.markLvl);
         else if (e > 1.5f * l.markLvl) l.markLvl += 0.3f * (e - l.markLvl);
-        else l.markLvl -= (l.markLvl - mu) * (float)(hopSec / 4.0);
+        else {
+            l.markLvl -= (l.markLvl - mu) * (float)(hopSec / 4.0);
+            /* ★★ V12 11-30 A FADE, OR A WEAKER STATION AFTER A STRONG ONE (the forensic trace, WS9M on 14013.7 in the CQ WW
+             *  recording: the keying dropped ~9 dB for 1.5 s, every mark still 15 dB over the noise — and the threshold, held up
+             *  by the strong marks and sinking over 4 s, sat above all of them: every element lost). Below the threshold but
+             *  clearly KEYED (more than VIBE_CW_FADE × the noise — noise alone never gets there; unset or 0 = off): the mark
+             *  level comes down to these marks in ~0.3 s, not 4. The 4 s sink stays for noise (no "E E T" tails). */
+            // ★ ON by default (scored on the contest recording: 5 × the noise, 0.08 s → 144 calls, 30 % of M9PSY's (was 25 %),
+            //   no busts; 3 × / 4 × / 6 × and 0.15 / 0.05 s measured too). VIBE_CW_FADE=0 turns it off (the A/B).
+            static const float kFade = [] { const char* v = std::getenv("VIBE_CW_FADE"); return v ? (float)std::atof(v) : 5.0f; }();
+            static const float kFadeTau = [] { const char* v = std::getenv("VIBE_CW_FADETAU"); return v ? (float)std::atof(v) : 0.08f; }();
+            if (kFade > 0 && e > kFade * mu && e < l.markLvl) l.markLvl -= (l.markLvl - e) * std::min(1.0f, (float)(hopSec / kFadeTau));
+        }
         if (l.markLvl < mu) l.markLvl = mu;
         l.mu = mu;
         // ★★★ THE THRESHOLD IS HALF THE MARK'S OWN POWER above the noise (μ + (mark − μ)/2) — where a smoothed rectangular
@@ -696,6 +719,18 @@ struct Skimmer::Impl {
         if (l.markLvl > kGate * floorK * mu) {
             const float thr = std::max(mu + kThr * (l.markLvl - mu), floorK * mu);
             raw = l.on ? e > thr * 0.92f : e > thr * 1.08f;     // ★ hysteresis, ±0.35 dB — the debounce does the rest
+        }
+        // ★ V12 11-30 THE FORENSIC TRACE (VIBE_CW_TRACE=<RF Hz>, the scoring tools only — off, one cached double): every hop
+        //   of every lane of the signal within ±40 Hz of that RF: its level, noise, mark level, the threshold and the decision
+        {
+            static const double kTrace = [] { const char* e = std::getenv("VIBE_CW_TRACE"); return e ? std::atof(e) : 0.0; }();
+            if (kTrace > 0) {
+                const double off = preciseOffset(s), rfh = owner->rfOf ? owner->rfOf(s.id, off) : off;
+                if (std::fabs(rfh - kTrace) <= 40) {
+                    const float thr = l.markLvl > 1.4f * l.floorK * mu ? std::max(mu + 0.5f * (l.markLvl - mu), l.floorK * mu) : -1.0f;
+                    std::fprintf(stderr, "TR,%lld,%d,%d,%d,%.0f,%.4g,%.4g,%.4g,%.4g,%d,%d\n", (long long)now(), s.id, li, s.best, rfh, e, mu, l.markLvl, thr, raw ? 1 : 0, l.on ? 1 : 0);
+                }
+            }
         }
         if (l.on) { l.onSum += e / mu; ++l.onN; } else { l.offSum += e / mu; ++l.offN; }
         if (l.onN + l.offN > 6000) { l.onSum *= 0.5; l.offSum *= 0.5; l.onN /= 2; l.offN /= 2; }   // ★ a ~30 s memory
@@ -1354,6 +1389,19 @@ struct Skimmer::Impl {
                 }
             }
         }
+        // ★★ V12 11-30 THE READER'S ALTERNATIVES (cw_reader.h, VIBE_CW_ALT): the best reading's call is not trusted, but a
+        //    near-best reading of the word just read was a real call (MASTER.SCP) of about the same length → that call
+        {
+            Lane& bl = s.lane[s.best];
+            if (fresh && cfg.callBook && Reader::altNats() > 0 && !book.known(call, t0) && !book.scp(call)) {
+                const Reader::Alt* pick = nullptr;
+                for (const auto& al : bl.rd.alts)
+                    if (al.seq > bl.altSeen && al.w[0] && call != al.w
+                        && std::abs((int)std::strlen(al.w) - (int)call.size()) <= 1 && (!pick || al.d > pick->d)) pick = &al;
+                if (pick) call = pick->w;
+            }
+            bl.altSeen = bl.rd.altSeq;
+        }
         // ★★ V12 11-30 one lost element put back (CallBook::repairOne) — only for a read that is not trusted as it stands
         if (fresh && cfg.callBook && !book.known(call, t0) && !book.scp(call)) {
             const std::string r = book.repairOne(scope, hz, call, t0);
@@ -1374,6 +1422,15 @@ struct Skimmer::Impl {
                 }
             if (!hit.empty()) call = hit;
         }
+        /* ★★ V12 11-30 A CONTEST WORD GLUED ON (the contest replay: "WY3CQ" for WY3, "K3ATCQ" for K3AT — "… K3AT CQ" with the gap
+         *  before CQ missed): a call ending in CQ / TU / DE / TEST whose part before is itself a call, is that part. */
+        if (fresh && call.find('/') == std::string::npos)
+            for (const char* g : { "TEST", "CQ", "TU", "DE" }) {
+                const size_t gl = std::strlen(g);
+                if (call.size() > gl + 2 && call.compare(call.size() - gl, gl, g) == 0 && isCallsign(call.substr(0, call.size() - gl))) {
+                    call = call.substr(0, call.size() - gl); CwStats::shared().runOn(); break;
+                }
+            }
         CwStats::shared().identified(call, hz, t0);
         CwStats::shared().maybeLog(t0);
         // ★★ A STRAY LETTER ON THE END (V12, 2026-10-29: "DB70DLRS" on 80 m — a special call and the next word's first

@@ -114,9 +114,15 @@ struct Reader {
         uint8_t n = 0;                    // pending characters in t
         uint8_t wordStart = 0;            // where the current word starts in t (or 0 when it began before t)
         bool wordInT = false;             // the current word began inside t (so it can be checked whole)
+        int8_t endedAt = -1, endedLen = 0;   // ★★ 11-30 the word this reading has JUST finished (keep() looks at it)
         char t[kPend];
     };
     Hyp h[K]; int nh = 1;
+    // ★★ 11-30 the alternatives that were real calls (keep()), newest last; altSeq counts them
+    static constexpr int kAlts = 8;
+    struct Alt { char w[13] = {}; uint32_t seq = 0; float d = 0; };
+    Alt alts[kAlts]; uint32_t altPos = 0, altSeq = 0;
+    static float altNats() { static const float v = [] { const char* e = std::getenv("VIBE_CW_ALT"); return e ? (float)std::atof(e) : 0.0f; }(); return v; }
     std::string out;                      // ★ committed text, taken by the lane (take())
     uint32_t chars = 0;                   // characters committed (for the tests)
 
@@ -201,6 +207,7 @@ private:
             //    call, so where the timing is ambiguous the readings lean to a real call. VIBE_CW_SCPBONUS (nats; unset = 0, off).
             if (n >= 3 && n <= 12 && scpBonus() > 0 && callExists(x.t + a, n)) x.score += scpBonus();
         }
+        if (x.wordInT) { x.endedAt = (int8_t)x.wordStart; x.endedLen = (int8_t)(x.n - x.wordStart); } else x.endedAt = -1;
         x.ctx = pushCtx(x.ctx, 0);
         append(x, " ");
         x.wordStart = x.n; x.wordInT = true;
@@ -228,6 +235,20 @@ private:
         }
         // ★ Scores relative to the best, so they never grow without bound
         const float top = h[0].score; for (int i = 0; i < nh; ++i) h[i].score -= top;
+        // ★★ V12 11-30 ALTERNATIVE READINGS THAT ARE REAL CALLS (VIBE_CW_ALT = how many nats behind the best a reading may
+        //    be; unset or 0 = off): a word a near-best reading has just finished, on MASTER.SCP, is remembered (the skimmer
+        //    may count it as the copy when the best reading's call is not trusted). The text shown is never changed.
+        if (altNats() > 0)
+            for (int i = 0; i < nh; ++i) {
+                Hyp& x = h[i];
+                if (x.endedAt < 0) continue;
+                const int a = x.endedAt, n = x.endedLen;
+                x.endedAt = -1;
+                if (n < 3 || n > 12 || a + n > x.n || h[i].score < -altNats()) continue;
+                if (!callExists(x.t + a, n)) continue;
+                Alt& al = alts[altPos++ % kAlts]; std::memcpy(al.w, x.t + a, (size_t)n); al.w[n] = 0; al.seq = ++altSeq; al.d = h[i].score;
+            }
+        else for (int i = 0; i < nh; ++i) h[i].endedAt = -1;
         commit();
     }
     void commit() {
