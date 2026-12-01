@@ -31105,6 +31105,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                              // a browser" rather than failing to connect against a server that is
                              // working exactly as designed.
                              + ",\"configured\":" + (g_vsConfigured.load() ? "true" : "false")
+                             // ★★ b101 (Stuart 12-01): this server SERVES /setup — false on an Android server whose owner has
+                             // not switched on remote access to its settings (the phone's own screen is its setup). The web
+                             // page draws its SETUP keys only then. That /setup exists is no secret: every value on it needs
+                             // the admin password.
+                             + ",\"setupPage\":" + (g_vsNativeSetup.load() ? "false" : "true")
                              // ★★ OCCUPANCY IN THE IDENTITY RESPONSE. The picker already fetches
                              // this for every known server, so an IN USE badge costs nothing
                              // extra — and a public receiver that is one-client-at-a-time has to

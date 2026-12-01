@@ -5208,6 +5208,15 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       above cover what a terminal was wanted for. For a real shell from your phone, put this
       machine on Tailscale or WireGuard: proper key authentication, nothing exposed.
     </p>
+    <!-- ★★ b101 (Stuart 12-01: "right now the only way to get to setup is to add /setup to the end of the address … at the
+         bottom of the admin page a link to the setup page would be handy, hidden on android where a user hasnt enabled the
+         remote setup page"): shown only where the server serves /setup (vibeserver.json setupPage). -->
+    <div id="adminSetupBlock" hidden>
+      <h2>SETUP</h2>
+      <p class="dim wrap aNote">The server's own settings — its radios, decoders, background decoding, sharing and listener
+        limits. It opens in a new tab, so the radio keeps playing here.</p>
+      <div class="seg"><button class="btn" id="adminSetupOpen">OPEN SETUP</button></div>
+    </div>
     </div>
   </div>
 </div>
@@ -6982,7 +6991,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
          idle re-lock or close the tab. -->
     <div class="mrow" id="adminServerRow" hidden>
       <label>ADMINISTRATION</label>
-      <div class="seg"><button class="btn" id="btnServerAdmin">SERVER ADMIN</button><button class="btn" id="adminLock">LOCK</button></div>
+      <div class="seg"><button class="btn" id="btnServerAdmin">SERVER ADMIN</button><button class="btn" id="btnServerSetup" hidden title="The server's setup page — its radios, decoders, sharing and listener settings — in a new tab">SETUP</button><button class="btn" id="adminLock">LOCK</button></div>
     </div>
     <div class="lbl wrap" id="adminNote">Gain, AGC, filters, calibration and Bias-T change the radio for everyone
       listening, so the operator has locked them. You can still see how they are set.</div>

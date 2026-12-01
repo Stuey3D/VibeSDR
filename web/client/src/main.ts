@@ -1050,6 +1050,14 @@ async function loadAudioPolicy(httpBase: string) {
     srvLocal = j.local === true;
     srvLan = j.lan === true;
     srvAdminProtected = j.admin === true;
+    // ★★ b101 the SETUP keys (the ADMINISTRATION row and the foot of SERVER ADMIN) — only where this server serves /setup
+    {
+      const has = j.setupPage === true;
+      for (const id of ['btnServerSetup', 'adminSetupBlock']) { const e = document.getElementById(id); if (e) e.hidden = !has; }
+      // ★ the setup page is the SERVER's (the front door's root, also when this tab is one radio behind it), in a new tab
+      const openSetup = () => { window.open(`${location.origin}/setup`, '_blank', 'noopener'); };
+      for (const id of ['btnServerSetup', 'adminSetupOpen']) { const e = document.getElementById(id); if (e) e.onclick = openSetup; }
+    }
     // ★ The ABOUT section names the server's own build (flavour + version), as the directory does.
     //   Text only, never markup — it came from the network.
     const av = document.getElementById('aboutSrvVer');
