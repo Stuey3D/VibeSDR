@@ -25763,8 +25763,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  the front end is driven for everybody on a shared receiver, so it is the operator's
              *  to set — but a control that silently ignores you is the fault this project keeps
              *  fixing, so the refusal carries a reason. */
+            /* ★★ b101 (Stuart 12-01, as admin: "I can't control the target to lower the gain") — the owner's lock binds
+             *    listeners, never the signed-in admin, who IS the owner (the notch and sample-rate overrides, same day) */
             if (jsonNum(msg, "agcset", v)) {
-                if (g_rspAgcSetLock.load()) {
+                if (g_rspAgcSetLock.load() && !adminNow(sock)) {
                     LOGI("AGC target change refused — the owner has locked it");
                     sendText(sock, "{\"type\":\"notice\",\"why\":\"the server owner has fixed this "
                                    "receiver's AGC target\"}");
