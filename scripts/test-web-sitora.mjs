@@ -83,12 +83,12 @@ try {
 
   console.log('── DECODERS: the SITOR-A button ──');
   ok(await until(`!document.querySelector('#decodersPanel [data-dec="sitora"]').hidden`, 8000), 'the SITOR-A button is offered (this server has SITOR-A)');
-  // ★ opened as a listener opens it — the mode key, then DECODERS… — so the band tabs and groups are laid out
+  // ★ opened as a listener opens it — the mode key, then MORE… — so the band tabs and groups are laid out
   await ev(`(() => { const b = [...document.querySelectorAll('button, [role=button], .mMode, #mMode')].find(x => /^USB$/.test(x.textContent.trim()) && x.offsetParent); if (b) b.click(); return !!b; })()`);
   await sleep(500);
-  const viaMenu = await ev(`(() => { const b = [...document.querySelectorAll('button')].find(x => /^DECODERS…$/.test(x.textContent.trim()) && x.offsetParent); if (b) { b.click(); return true; }
+  const viaMenu = await ev(`(() => { const b = [...document.querySelectorAll('button')].find(x => /^MORE…$/.test(x.textContent.trim()) && x.offsetParent); if (b) { b.click(); return true; }
                      return false; })()`);
-  ok(!!viaMenu, 'DECODERS… opened from the mode picker');
+  ok(!!viaMenu, 'MORE… opened from the mode picker');
   await sleep(800);
   // ★ the HF tab (the dial is 4208.5 kHz) — the group head of the box the key sits in (decoderBandsDom.ts)
   const place = await ev(`(() => { const b = document.querySelector('#decodersPanel [data-dec="sitora"]'); const g = b && b.closest('.decGroup');

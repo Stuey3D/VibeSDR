@@ -91,7 +91,7 @@ try {
   await sleep(2500);
 
   console.log('── DECODERS: the UHF tab, BALLOONS under Amateur ──');
-  // ★ the way a listener gets there: the demodulator button, then DECODERS… (or, where BALLOONS is the only decoder left,
+  // ★ the way a listener gets there: the demodulator button, then MORE… (or, where BALLOONS is the only decoder left,
   //   the key itself standing in the picker)
   await ev(`document.getElementById('mMode')?.click()`);
   await sleep(500);

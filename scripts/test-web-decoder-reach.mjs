@@ -60,7 +60,7 @@ try {
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
   }
   await sleep(3000);
-  // ★ the panel, through the mode menu's DECODERS… door (the way a listener opens it)
+  // ★ the panel, through the mode menu's MORE… door (the way a listener opens it)
   await ev(`document.getElementById('mMode')?.click()`);
   await sleep(700);
   await ev(`(() => { const b = [...document.querySelectorAll('.mModeOpt')].find(x => /^DECODERS/.test(x.textContent.trim())); b && b.click(); return !!b; })()`);

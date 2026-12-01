@@ -90,9 +90,9 @@ try {
      'the SELCAL and SAME buttons are offered (this server has both)');
   await ev(`(() => { const b = [...document.querySelectorAll('button, [role=button], .mMode, #mMode')].find(x => /^USB$/.test(x.textContent.trim()) && x.offsetParent); if (b) b.click(); return !!b; })()`);
   await sleep(500);
-  const viaMenu = await ev(`(() => { const b = [...document.querySelectorAll('button')].find(x => /^DECODERS…$/.test(x.textContent.trim()) && x.offsetParent); if (b) { b.click(); return true; }
+  const viaMenu = await ev(`(() => { const b = [...document.querySelectorAll('button')].find(x => /^MORE…$/.test(x.textContent.trim()) && x.offsetParent); if (b) { b.click(); return true; }
                      return false; })()`);
-  ok(!!viaMenu, 'DECODERS… opened from the mode picker');
+  ok(!!viaMenu, 'MORE… opened from the mode picker');
   await sleep(800);
   const placeOf = (d) => ev(`(() => { const b = document.querySelector('#decodersPanel [data-dec="${d}"]'); const g = b && b.closest('.decGroup');
      const h = g && g.querySelector('.decGroupHead');
@@ -123,7 +123,7 @@ try {
   const s1 = await shot('alerts-same-desktop.png');
 
   console.log('── SELCAL ──');
-  await ev(`(() => { const b = [...document.querySelectorAll('button')].find(x => /^DECODERS…$/.test(x.textContent.trim()) && x.offsetParent); if (b) b.click(); })()`);
+  await ev(`(() => { const b = [...document.querySelectorAll('button')].find(x => /^MORE…$/.test(x.textContent.trim()) && x.offsetParent); if (b) b.click(); })()`);
   await sleep(600);
   await ev(`document.querySelector('#decodersPanel [data-dec="selcal"]').click()`);
   ok(await until(`/SELCAL/.test(document.getElementById('decTitle').textContent)`, 5000), 'the box switches to SELCAL');

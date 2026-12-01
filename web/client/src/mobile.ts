@@ -351,7 +351,10 @@ export function initMobileControls(deps: MobileDeps) {
     const cur = deps.mode().toLowerCase();
     for (const m of deps.modes()) {
       const b = document.createElement('button');
-      b.textContent = modeLegendWeb(m);   // ★ V12: SAM-U, ECSS-L, AM-ST … (amSync.ts), FreeDV; everything else upper-cased as before
+      // ★★ b101 (Stuart 12-01: "any decoders or buttons without icons needs an icon") — the DIGITAL modes in the grid wear their
+      //    glyph (DRM: broadcast; FreeDV / M17 / DV ID: digital voice); the demodulators stay words (ways to listen, not decoders)
+      if (m === 'drm' || m === 'freedv' || m === 'm17' || m === 'dvsig') setModeLabel(b, m, modeLegendWeb(m));
+      else b.textContent = modeLegendWeb(m);   // ★ V12: SAM-U, ECSS-L, AM-ST … (amSync.ts), FreeDV; everything else upper-cased as before
       if (isAmSync(m)) { b.title = AM_SYNC_NAME[m]; b.setAttribute('aria-label', AM_SYNC_NAME[m]); }
       else if (m === 'freedv') { b.title = FREEDV_NAME; b.setAttribute('aria-label', FREEDV_NAME); }
       else if (m === 'm17') { b.title = M17_NAME; b.setAttribute('aria-label', M17_NAME); }
@@ -447,7 +450,7 @@ export function initMobileControls(deps: MobileDeps) {
         decRow.onclick = () => { sole.press(); close(); refresh(); };
       } else {
         decRow.className = 'mModeOpt';
-        decRow.textContent = 'DECODERS…';
+        setModeLabel(decRow, 'more', 'MORE…');   // ★★ b101 (Stuart 12-01) behind it: the decoders AND the maps, gallery and DX log
         decRow.dataset.askok = '';   // ★★ a door, not a change: open while ask-locked (main.ts wireAskShield)
         decRow.onclick = () => { close(); deps.openDecoders(); };
       }
@@ -473,7 +476,7 @@ export function initMobileControls(deps: MobileDeps) {
       for (const src of viewKeys) {
         const v = document.createElement('button');
         v.className = 'mModeOpt';
-        v.textContent = (src.textContent || '').trim();
+        v.innerHTML = src.innerHTML;   // ★★ b101 with its icon (the panel's own key, glyph and all)
         v.title = src.title;
         v.dataset.view = src.id;
         v.onclick = () => { close(); src.click(); };

@@ -17264,6 +17264,10 @@ function initDecoders(host: string, auth: AuthState) {
   for (const b of Array.from(document.querySelectorAll('#galFilter [data-kind]')) as HTMLElement[]) addModeIcon(b, b.dataset.kind || '');
   for (const id of ['spotsBtn', 'spotsBandBtn']) { const b = document.getElementById(id); if (b) addModeIcon(b, 'spots'); }
   { const b = document.getElementById('mapBtn'); if (b) addModeIcon(b, 'map'); }   // ★ the line glyph, not the 🗺 emoji
+  // ★★ b101 (Stuart 12-01: "air and sea are missing the icons, same as the gallery") — AIR & SEA LIVE's plane, a picture
+  { const b = document.getElementById('avMapBtn'); if (b) addModeIcon(b, 'aircraft'); }
+  { const b = document.getElementById('galleryBtn'); if (b) addModeIcon(b, 'picture'); }
+  { const b = document.getElementById('dxLogBtn'); if (b) addModeIcon(b, 'logbook'); }   // ★★ b101 "a list or a diary … a logbook"
   { const b = document.getElementById('avMapBtn'); if (b) addModeIcon(b, 'aircraft'); }   // ★ beta96 VIEWS' AIR & SEA key (the viewer)
   for (const b of Array.from($('decodersPanel').querySelectorAll('[data-dec]')) as HTMLButtonElement[]) {
     b.onclick = () => {

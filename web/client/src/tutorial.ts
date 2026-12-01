@@ -123,7 +123,7 @@ const STEPS: Step[] = [
         + '\u2014 never the voice: its box picks AUTO or one system, and lists each transmission (callsigns, radio IDs, talkgroup, '
         + 'talker alias and, on the amateur bands, a position for the MAP); off the amateur bands it says only that a system was '
         + 'heard, with its colour code and slot. Analogue FM on the same channel still plays. '
-        + 'In DECODERS… there, the modes that tune the radio themselves and open '
+        + 'In MORE… there (the decoders, then the maps and the gallery under VIEWS), the modes that tune the radio themselves and open '
         + 'their own view (AIR & SEA LIVE, DAB, ISM, SATELLITE, BAND SKIM) come first, under TUNES THE RADIO ITSELF — they '
         // ★★ V12 DAB own station (docs/v12/DAB-OWN-STATION.md) — where the server allows it, a pick is the listener's alone
         + 'are in this menu too; DAB\u2019s station list marks \u25B6 2 beside a station two listeners are hearing, and where the '

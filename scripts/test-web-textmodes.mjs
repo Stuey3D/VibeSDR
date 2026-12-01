@@ -90,8 +90,8 @@ try {
   ok(await until(`!document.querySelector('#decodersPanel [data-dec="mfsk"]').hidden && !document.querySelector('#decodersPanel [data-dec="olivia"]') && !document.querySelector('#decodersPanel [data-dec="thor"]')`, 8000), 'one MFSK key offered (no OLIVIA or THOR keys)');
   await ev(`(() => { const b = [...document.querySelectorAll('button, [role=button], .mMode, #mMode')].find(x => /^USB$/.test(x.textContent.trim()) && x.offsetParent); if (b) b.click(); return !!b; })()`);
   await sleep(500);
-  const openPanel = () => ev(`(() => { const b = [...document.querySelectorAll('button')].find(x => /^DECODERS…$/.test(x.textContent.trim()) && x.offsetParent); if (b) { b.click(); return true; } return false; })()`);
-  ok(!!(await openPanel()), 'DECODERS… opened from the mode picker');
+  const openPanel = () => ev(`(() => { const b = [...document.querySelectorAll('button')].find(x => /^MORE…$/.test(x.textContent.trim()) && x.offsetParent); if (b) { b.click(); return true; } return false; })()`);
+  ok(!!(await openPanel()), 'MORE… opened from the mode picker');
   await sleep(800);
   const place = await ev(`(() => { const b = document.querySelector('#decodersPanel [data-dec="mfsk"]'); const g = b && b.closest('.decGroup');
      const h = g && g.querySelector('.decGroupHead');

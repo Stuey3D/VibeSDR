@@ -131,7 +131,7 @@ const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`   
   const shield = /const ASK_SHIELD_SEL = ([^;]+);/.exec(main)?.[1] ?? '';
   ok(!!shield && !/#mMode\b/.test(shield), 'web: the mode pill is no longer shielded');
   ok(/const ASK_MENU_SEL = '#mModeMenu, #decodersPanel'/.test(main) && /\[data-askok\]/.test(main), 'web: the menu and the decoders panel are shielded but for data-askok');
-  ok(/decRow\.dataset\.askok/.test(mob) && /id="viewsRow" data-askok/.test(html), 'web: DECODERS… and the VIEWS are marked free');
+  ok(/decRow\.dataset\.askok/.test(mob) && /id="viewsRow" data-askok/.test(html), 'web: MORE… and the VIEWS are marked free');
   ok(/vg\.id = 'mModeViews'/.test(mob), 'web: with one decoder left (or none) the menu carries the VIEWS');
 }
 
