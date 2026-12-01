@@ -22,6 +22,12 @@ app.
 >   the name, the location, the public listing on vibesdr.net, sharing, decoders — is on that
 >   page, the same page as a Linux VibeServer.
 >
+> **Updating from anywhere:** the admin page's MAINTENANCE section has **CHECK FOR UPDATES** and
+> **UPDATE VIBESERVER** on a Mac as well. VibeServer downloads the new release from GitHub, checks
+> its signature, that it comes from the same developer and that Apple notarised it, replaces
+> itself where it is installed and restarts in the same mode — and puts the old copy back if the
+> new one does not start.
+>
 > The choice is remembered; **‹ Server type** at the top of either screen goes back to it, and
 > each keeps its own settings. **If you listed a Simple server publicly before b101**, it is
 > taken off vibesdr.net the first time it starts: switch to VibeServer Full to list it again.
