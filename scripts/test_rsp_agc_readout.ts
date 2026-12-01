@@ -103,6 +103,9 @@ const healthy = (t: number): RspAgcSample => ({
   const s = { ...healthy(0), vblind: 4 };
   ok(rspAgcCause(s)?.[0] === 'NO ADC LEVEL', 'no fresh ADC level 4 s: amber');
   ok(rspAgcCause({ ...healthy(0), vblind: 2 }) === null, '2 s: not yet');
+  // ★★ b101 a satellite pass holds the gain: never NO ADC LEVEL, and the line says why (Stuart 12-01)
+  ok(rspAgcCause({ ...healthy(0), vst: 6, vblind: 300 }) === null, 'satellite pass holding the gain: no amber, however long');
+  ok(rspAgcLine({ ...healthy(0), vst: 6 }).includes('held for the satellite pass'), `…and the line says so: ${rspAgcLine({ ...healthy(0), vst: 6 })}`);
 }
 
 // 10. The floor rail.
