@@ -167,7 +167,38 @@ bool identify(const std::vector<std::string>& w, std::string& call, std::string&
         for (size_t i = n - k; i < n; ++i) { if (w[i].size() > 4 || isWord(w[i])) shortParts = false; j += w[i]; }
         if (shortParts && isCallsign(j)) { call = j; how = ctxw == "TEST" ? "TEST" : howFor(); return true; }
     }
+    /* ★★ 12-01 MORE OF HOW A STATION SIGNS (M9PSY's own IQ, 15 min of weekday 20 m: he spotted 41, we 12 — and we had READ
+     *  most of the rest, in places identify() did not look). VIBE_CW_ID2=0 turns all three off. Each is still one COPY:
+     *  the copies rule decides the spot, exactly as for CQ / DE. */
+    static const bool id2 = [] { const char* e = std::getenv("VIBE_CW_ID2"); return !(e && std::string(e) == "0"); }();
+    if (id2) {
+        // (a) THE SIGN-OFF: "… CQ … OK2JIQ K" / "OK2JIQ PSE K" / "OK2JIQ KN" — a call closing a CQ over is the caller.
+        //     Only with a CQ in the over: "TNX G4ABC K" in a QSO names the OTHER station.
+        {
+            size_t j = n - 1;
+            const std::string& e = w[j];
+            if ((e == "K" || e == "KN" || e == "BK" || e == "<KN>") && j >= 1) {
+                --j;
+                if (w[j] == "PSE" && j >= 1) --j;
+                bool cq = false;
+                for (size_t i = j > 6 ? j - 6 : 0; i < j; ++i) cq |= w[i] == "CQ";
+                // ★ never the SAME reading twice: "DE BEA4BB PSE K" was counted at DE and again at K (one misread, two copies)
+                const bool already = j >= 1 && (w[j - 1] == "DE" || w[j - 1] == "CQ" || w[j - 1] == "TEST" || w[j - 1] == "TU" || w[j - 1] == w[j]);
+                if (cq && !already && isCallsign(w[j])) { call = w[j]; how = ctx("TEST", 8) ? "TEST" : "CQ"; return true; }
+            }
+        }
+    }
     if (!isCallsign(c)) return false;
+    if (id2) {
+        // (b) "CQ MWC SE5V", "CQ SOTA G4ABC": ANY short tag between CQ and the call (letters only, not itself a call) —
+        //     the word list knew DX / POTA but not the contest and award tags.
+        if (n >= 3 && w[n - 3] == "CQ" && p.size() >= 2 && p.size() <= 5 && !isCallsign(p)) {
+            bool letters = true; for (char ch : p) letters &= isLetter(ch);
+            if (letters) { call = c; how = howFor(); return true; }
+        }
+        // (c) "DL8KUD DLSKUD DL8KUD": the call sent twice with a garbled copy (or any non-call) between.
+        if (n >= 3 && w[n - 3] == c && (!isCallsign(p) || oneEdit(p, c))) { call = c; how = howFor(); return true; }
+    }
     if (p == "DE" || p == "TU") { call = c; how = howFor(); return true; }
     if (p == "CQ" || p == "TEST") { call = c; how = p == "TEST" || ctx("TEST", 6) ? "TEST" : "CQ"; return true; }
     // ★ "CQ DX G4ABC", "CQ POTA G4ABC", "CQ CQ TEST G4ABC" — a modifier between CQ and the call.
