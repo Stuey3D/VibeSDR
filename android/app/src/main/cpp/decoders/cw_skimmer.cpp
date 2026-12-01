@@ -1625,8 +1625,14 @@ struct Skimmer::Impl {
         lo = (int)std::lround(slow); hi = (int)std::lround(fast);
         if (lo == hi) { lo = hi = (int)std::lround(wpm); }
     }
+    /** ★★ 12-01 THE REPORTED SNR ON THE CLUSTER'S SCALE. Measured in our own ≈ 47 Hz bin it read a median 6 dB HIGHER than
+     *  M9PSY's (UberSDR) for the same station at the same time — 549 shared spots on the RX888, 30 Nov – 1 Dec, IQR −1…+10:
+     *  the cluster convention counts the noise in a wider bandwidth (≈ 10·log10(190 / 47)). Only the REPORTED figure moves —
+     *  no rule reads it (vibe_cw_run.h compares signals relatively), so spotting is unchanged; PSK Reporter, the cluster
+     *  and the CW panel now read like everyone else's. */
+    static constexpr double kReportRefDb = 6.0;
     float snrOf(const Sig& s) const {
-        return (float)(10.0 * std::log10(std::max(1e-3, (double)s.bestLane().markLvl / std::max(1e-30f, s.noise) - 1.0)));
+        return (float)(10.0 * std::log10(std::max(1e-3, (double)s.bestLane().markLvl / std::max(1e-30f, s.noise) - 1.0)) - kReportRefDb);
     }
     double preciseOffset(const Sig& s) const {
         // ★ Parabolic interpolation of the long average's log over the peak and its neighbours: ≈ 5 Hz, not ±23.
