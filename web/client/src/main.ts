@@ -308,7 +308,7 @@ import { cwHasWpmRange, cwWpmText, cwAgeText } from '../../../src/utils/cwFormat
 import { RTTY_WAITING, rttyShort, rttyJoin } from './rttySkim';   // ★★ V12 the RTTY skimmer's rows and card
 import { callHtml, wireQrz } from './qrzLink';
 import { autoBwOffered, shownEdges, type BwAutoState } from '../../../src/services/bwAuto';   // ★★ V12 the AUTO key
-import { amSyncOffered, amSyncReadout, isAmFamily, AM_SYNC_NAME, isAmSync, type AmSyncId, type AmSyncState } from '../../../src/services/amSync';
+import { amSyncOffered, amSyncLines, isAmFamily, AM_SYNC_NAME, isAmSync, type AmSyncId, type AmSyncState } from '../../../src/services/amSync';
 import { sortModes } from '../../../src/utils/modeOrder';   // ★★ one order for the mode keys, web + app (11-20)
 // ★★ V12 FreeDV digital voice (src/services/freedv.ts — the rules the app and the R36S share)
 import { freedvOffered, freedvVts, freedvPassband, freedvSidebandAt, FREEDV_NAME, FREEDV_HINT,
@@ -8550,7 +8550,8 @@ function offeredModes(): SDRMode[] {
 function amSyncSync() {
   const el = document.getElementById('mAmSync');
   if (!el) return;
-  const txt = spec ? amSyncReadout(amSyncState, spec.mode) : '';
+  // ★★ b101 two lines (lock, notch) — the passband edges live in the readout over the SNR now
+  const txt = spec ? amSyncLines(amSyncState, spec.mode).join('\n') : '';
   if (el.textContent !== txt) el.textContent = txt;
   const h = !txt;
   if (el.hidden !== h) el.hidden = h;

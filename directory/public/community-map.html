@@ -175,6 +175,9 @@ function fetchOne(s, layers, t) {
           one.items = CM.itemsOf(Object.assign({ on: true, now: j.now }, one.sections), { id: s.id, name: s.name, rid });
           d.radios.set(rid, one); DATA.set(s.id, d);
           if (t !== s && Array.isArray(j.layers)) t.layers = j.layers.filter((l) => CM.MODE[l]);   // ★ what this radio shares
+          // ★★ b101 a single-radio server: the layers it ANSWERS with join the listing's (a mode started since it listed —
+          //    community-map.js askFor's rediscovery); never shrunk here (an empty answer says nothing about the rest)
+          if (t === s && Array.isArray(j.layers)) s.layers = [...new Set([...(s.layers || []), ...j.layers.filter((l) => CM.MODE[l])])];
           d.now = j.now;
           perf.bytes[s.id] = (perf.bytes[s.id] || 0) + text.length;
           CM.noteResult(t, true, Date.now(), layers);
@@ -330,7 +333,11 @@ function ensureLayers() {
   for (const k of DENSE_KINDS) {
     // ★ the cluster's votes: how many of each sub-kind it holds (the commonest draws it)
     const props = Object.fromEntries(clusterGlyphs(k).map(([id], i) => ['v' + i, ['+', ['case', ['==', ['get', 'g'], id], 1, 0]]]));
-    gl.addSource('cm-d-' + k, { type: 'geojson', data: empty, cluster: true, clusterMaxZoom: 5, clusterRadius: 22, clusterProperties: props });
+    /* ★★ b101 SHIPS STAY GROUPED TO HARBOUR ZOOM (Stuart 12-01: "need to group the ships like the planes, easy to think there
+     *  are only a couple there" — 835 ships round Rotterdam thinned by collision to a handful). Aircraft spread over a country
+     *  and thin well; a port packs hundreds into a few km, so ships cluster (with their count) up to zoom 11, then every ship. */
+    const maxZ = k === 'ship' ? 11 : 5;
+    gl.addSource('cm-d-' + k, { type: 'geojson', data: empty, cluster: true, clusterMaxZoom: maxZ, clusterRadius: k === 'ship' ? 26 : 22, clusterProperties: props });
   }
   gl.addSource('cm-pts', { type: 'geojson', data: empty });
   gl.addSource('cm-rx', { type: 'geojson', data: empty });

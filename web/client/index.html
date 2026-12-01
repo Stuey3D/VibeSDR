@@ -666,7 +666,7 @@ body.padTuck #mVfoDial, body.padTuck #mZoomDial {
           border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 4px; padding: 0.1em 0.45em; }
 #mReads[hidden], #mChan[hidden], #mAmSync[hidden], #mSatDop[hidden] { display: none; }
 #mChan, #mAmSync { display: block; color: rgba(255, 255, 255, 0.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#mChan { white-space: pre; }   /* ★★ b101 the airband channel on two lines ("CH 128.590" over "8.33 kHz") */
+#mChan, #mAmSync { white-space: pre; }   /* ★★ b101 the sync line's notch, like the airband channel, on its own second line */   /* ★★ b101 the airband channel on two lines ("CH 128.590" over "8.33 kHz") */
 #mSatDop { display: flex; flex-direction: column; color: var(--amber, #ffb000); white-space: nowrap; }
 #mSatDop .sdTop { display: flex; align-items: center; gap: 0.3em; }
 #mSatDop .sdRf { color: rgba(255, 255, 255, 0.8); }
@@ -965,14 +965,17 @@ body.icomFollow #mZoomDial { opacity: 0.35; }
    it costs the island no width and the row no height; amber while AUTO is cutting the edges. */
 #mSnrCol { position: relative; display: inline-block; }
 #mBwRead {
-  position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); margin-bottom: 0.12em;
+  position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); margin-bottom: -1px;
   font-size: 0.5em; line-height: 1; letter-spacing: 0.04em; white-space: nowrap; pointer-events: none;
   color: rgba(255, 255, 255, 0.85); font-variant-numeric: tabular-nums;
   text-shadow: 0 0 3px #000, 0 0 2px #000;
   /* ★ sized for the widest reading ("999Hz L|U 999Hz", "100K L|U 100K"), so it never jumps as AUTO moves the edges */
   width: 15ch; text-align: center;
   /* ★ the boxes' own dark backing: the green U edge sat on the meter's green at a strong signal */
-  background: rgba(0, 0, 0, 0.62); border-radius: 3px; padding: 0.1em 0;
+  /* ★★ b101 (Stuart 12-01: "raised above the line a touch and a boundary round the other 3 sides") — a TAB on the SNR box:
+     its border on top and both sides, the SNR box's own top edge for its bottom, the text lifted clear of that edge */
+  background: rgba(0, 0, 0, 0.62); border: 1px solid rgba(255, 255, 255, 0.38); border-bottom: none;
+  border-radius: 4px 4px 0 0; padding: 0.15em 0 0.3em;
 }
 #mBwRead[hidden] { display: none; }
 /* ★ the two edges in their own colours (Stuart: "make the lower and upper different colours"); the L|U between them turns
