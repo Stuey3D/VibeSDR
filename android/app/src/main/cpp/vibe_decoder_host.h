@@ -1713,7 +1713,7 @@ private:
              *  is real-valued). */
             if (navtex && fsk_->navtex()) {
                 fskIq_ = new FskDecoder(HfIqFront::kRate, cf, sh, baud, framing, enc, inv);
-                hfLevel_ = HfIqLevel(); hfLevel_.configure(HfIqFront::kRate);
+                hfLevel_ = HfIqLevel(); hfLevel_.configure(HfIqFront::kRate, cf);   // ★ the level of NAVTEX's own band
                 wantHfTapLocked_();
             }
             for (FskDecoder* fd : { fsk_, fskIq_ }) { if (!fd) continue;

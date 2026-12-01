@@ -141,7 +141,8 @@ struct Chan {
             nB_->onChar = [this](char32_t ch) { if (ch < 0x80) { textB += (char)ch; if (oB) std::fputc((int)ch, oB); } };
             nA_->navtex()->onMessageEnd = [this](const vibe::NavtexRx::Counts&) { ++msgsA; };
             nB_->navtex()->onMessageEnd = [this](const vibe::NavtexRx::Counts&) { ++msgsB; };
-            level.configure(vibe::HfIqFront::kRate);
+            // ★ as the host: the level of NAVTEX's own band; TIQ_NAVLEVEL=wide (experiments) the whole tap's
+            level.configure(vibe::HfIqFront::kRate, std::getenv("TIQ_NAVLEVEL") ? 0.0 : cf);
         }
         front.setMapping(lsb ? -1 : 1, 0.0);
         vibedsp::RxPipeline::Callbacks cb{};

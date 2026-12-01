@@ -118,13 +118,27 @@ private:
  *  on, while the listener's filter, noise reduction, notch and squelch are still not in front of it. In place. */
 class HfIqLevel {
 public:
-    void configure(double rate) {
+    /** `centreHz` > 0: the level is measured on the decoder's own band only — the signal mixed down from centreHz and
+     *  through a one-pole low-pass `halfBwHz` wide — so a strong neighbour elsewhere in the ±3.2 kHz tap (the other side
+     *  of the dial included, which a USB listener's filter would have cut) does not set the gain. 0: the whole tap. */
+    void configure(double rate, double centreHz = 0, double halfBwHz = 300) {
         atk_ = (float)(1.0 - std::exp(-1.0 / (rate * 0.002)));
         rel_ = (float)(1.0 - std::exp(-1.0 / (rate * 0.400)));
+        band_ = centreHz > 0;
+        if (band_) {
+            rot_ = std::polar(1.0f, (float)(-2.0 * M_PI * centreHz / rate));
+            lpA_ = (float)(1.0 - std::exp(-2.0 * M_PI * halfBwHz / rate));
+        }
     }
     void process(vibedsp::cf32* z, int n) {
         for (int i = 0; i < n; ++i) {
-            const float a = std::abs(z[i]);
+            float a;
+            if (band_) {
+                lp_ += lpA_ * (z[i] * ph_ - lp_);
+                ph_ *= rot_;
+                if ((++nrm_ & 1023) == 0) ph_ /= std::abs(ph_);
+                a = std::abs(lp_);
+            } else a = std::abs(z[i]);
             env_ += (a > env_ ? atk_ : rel_) * (a - env_);
             if (!std::isfinite(env_)) env_ = kTarget;
             float g = kTarget / (env_ + 1e-6f);
@@ -135,6 +149,10 @@ public:
 private:
     static constexpr float kTarget = 0.25f, kMaxGain = 256.0f;
     float env_ = kTarget, atk_ = 0.05f, rel_ = 1e-4f;
+    bool band_ = false;
+    vibedsp::cf32 rot_{1.0f, 0.0f}, ph_{1.0f, 0.0f}, lp_{0.0f, 0.0f};
+    float lpA_ = 0.1f;
+    unsigned nrm_ = 0;
 };
 
 } // namespace vibe
