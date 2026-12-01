@@ -6308,7 +6308,8 @@ function modeBlockSummary() {
   const isOn = id => tree.some(m => m.id === id && m.on);
   // ★★ V12 a switch this radio cannot use is not drawn, so it is not named here either (its saved value is kept)
   const drawn = id => { const m = tree.find(x => x.id === id); return !m || modeCapShown(tree, m); };
-  const off = all.filter(id => !/^spotsband[+-]/.test(id) && id !== "ft8-deep" && !isOn(id) && drawn(id));
+  // ★★ b101 a plain "dsc" is said as its bands (DSC – HF, DSC – VHF), never as a third name
+  const off = all.filter(id => !/^spotsband[+-]/.test(id) && id !== "ft8-deep" && !isOn(id) && drawn(id) && !MODE_SPLITS.some(x => x.id === id));
   const name = (id) => (tree.find(m => m.id === id) || { label: id }).label;
   const band = all.filter(id => /^spotsband[+-]/.test(id))
     .map(id => id.slice(10).toUpperCase() + (id[9] === "-" ? " off" : " always"));
