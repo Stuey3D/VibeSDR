@@ -71,10 +71,14 @@ static std::string jstr(const std::string& l, const char* key) {
 }
 
 static int wav(int argc, char** argv) {
-    if (argc < 4) { std::fprintf(stderr, "usage: test-hfdl --wav file centreHz [dialHz...] [--ref file]\n"); return 2; }
-    const double centre = std::atof(argv[3]);
+    // ★ 12-01 `--cu8 file rateHz centreHz [dialHz…]`: the rtl_tcp 8-bit IQ that a server's raw IQ out writes (iqgrab.py,
+    //   tools/vsrec) — the same file dumphfdl reads with --sample-format CU8, so the two are compared on the same IQ.
+    const bool cu8 = !std::strcmp(argv[1], "--cu8");
+    const int a0 = cu8 ? 5 : 4;
+    if (argc < a0) { std::fprintf(stderr, "usage: test-hfdl --wav file centreHz [dialHz...] [--ref file]\n       test-hfdl --cu8 file rateHz centreHz [dialHz...]\n"); return 2; }
+    const double centre = std::atof(argv[a0 - 1]);
     std::vector<double> dial; std::string refPath;
-    for (int i = 4; i < argc; ++i) { if (!std::strcmp(argv[i], "--ref") && i + 1 < argc) refPath = argv[++i]; else dial.push_back(std::atof(argv[i])); }
+    for (int i = a0; i < argc; ++i) { if (!std::strcmp(argv[i], "--ref") && i + 1 < argc) refPath = argv[++i]; else dial.push_back(std::atof(argv[i])); }
     std::vector<RefMsg> ref; double refStart = 0;
     if (!refPath.empty()) {
         FILE* rf = std::fopen(refPath.c_str(), "r");
@@ -101,22 +105,99 @@ static int wav(int argc, char** argv) {
     }
     FILE* f = std::fopen(argv[2], "rb");
     if (!f) { std::perror(argv[2]); return 2; }
-    std::fseek(f, 44, SEEK_SET);   // the canonical 44-byte header (iqrec writes plain PCM)
-    const double rate = 192000;
+    if (!cu8) std::fseek(f, 44, SEEK_SET);   // the canonical 44-byte header (iqrec writes plain PCM)
+    const double rate = cu8 ? std::atof(argv[3]) : 192000;
+    std::vector<uint8_t> b8(2 * 65536);
     vibehfdl::Receiver rx(rate, centre, dial);
     std::vector<int16_t> buf(2 * 65536);
     std::vector<cf32> z(65536);
     size_t samples = 0; int n = 0;
     std::vector<vibehfdl::Message> got;
+    vibeavi::Tracker tr(false);   // ★ 12-01 the server's own table: what /addon/hfdl/aircraft would show for this file
+    // ★ 12-01 HFDL_USB=1: the background decoder's path instead (USB audio → HfdlRun), the same frequencies
+    const bool usb = std::getenv("HFDL_USB") != nullptr;
+    std::unique_ptr<vibeavi::MultiChannel> usbMc;
+    std::vector<std::unique_ptr<vibe::HfdlRun>> usbRun;
+    std::vector<cf32> usbPrev, usbF; std::vector<std::complex<float>> usbPh; std::vector<float> usbAud;
+    std::vector<std::unique_ptr<vibedsp::FirDecimator>> usbSsb;
+    int usbUp = 4; std::complex<float> usbRot(1, 0);
+    vibeavi::Tracker usbTr(false);
+    // ★ 12-01 HFDL_DUMP=path:dialHz:t0:t1 — one channel (carrier at 0 Hz, the channel rate) between t0 and t1 s, written as
+    //   8-bit IQ (CU8) scaled to a noise-like RMS of ~20 steps: the regression fixture (test/fixtures/hfdl/)
+    std::unique_ptr<vibeavi::MultiChannel> dumpMc; std::vector<cf32> dumpBuf; std::string dumpPath; double dumpT0 = 0, dumpT1 = 0;
+    if (const char* dv = std::getenv("HFDL_DUMP")) {
+        char path[512] = {0}; double dh = 0;
+        if (std::sscanf(dv, "%511[^:]:%lf:%lf:%lf", path, &dh, &dumpT0, &dumpT1) == 4) {
+            dumpPath = path;
+            dumpMc.reset(new vibeavi::MultiChannel(rate, centre, { dh + vibehfdl::kCarrierOffsetHz }, 3000, 7200, 400));
+            std::printf("DUMP: %s, %.0f Hz, %.1f–%.1f s at %.0f S/s\n", path, dh, dumpT0, dumpT1, dumpMc->chanRate());
+        }
+    }
+    if (usb) {
+        std::vector<double> car; for (double d : dial) car.push_back(d + vibehfdl::kCarrierOffsetHz);
+        usbMc.reset(new vibeavi::MultiChannel(rate, centre, car, 3000, 12000, 400));
+        usbUp = std::max(1, int(std::lround(48000.0 / usbMc->chanRate())));
+        const double ar = usbMc->chanRate() * usbUp;
+        usbRot = std::polar(1.0f, float(2 * M_PI * vibehfdl::kCarrierOffsetHz / ar));
+        for (size_t c = 0; c < dial.size(); ++c) {
+            vibe::HfdlRun::Out o;
+            const double hz = dial[c];
+            o.msg = [&, hz](const vibehfdl::Message& m0) { vibehfdl::Message m = m0; m.hz = hz; ++n; got.push_back(m); printMsg(m); tr.addHfdl(m, 1000.0 + double(samples) / rate); };
+            usbRun.emplace_back(new vibe::HfdlRun(usbTr, o, [hz] { return hz; }, ar));
+            usbSsb.emplace_back(new vibedsp::FirDecimator(vibedsp::designLowpass(1500.0 / usbMc->chanRate(), 200.0 / usbMc->chanRate(), true), 1));
+        }
+        usbPrev.assign(dial.size(), cf32(0, 0)); usbPh.assign(dial.size(), std::complex<float>(1, 0));
+        usbAud.resize(size_t(65536 * usbUp));
+        std::printf("USB path: channel rate %.0f, audio %.0f S/s\n", usbMc->chanRate(), ar);
+    }
     const auto t0 = std::chrono::steady_clock::now();
     while (true) {
-        const size_t r = std::fread(buf.data(), 4, 65536, f);
+        const size_t r = cu8 ? std::fread(b8.data(), 2, 65536, f) : std::fread(buf.data(), 4, 65536, f);
         if (!r) break;
-        for (size_t i = 0; i < r; ++i) z[i] = cf32(buf[2 * i] / 32768.f, buf[2 * i + 1] / 32768.f);
+        if (cu8) for (size_t i = 0; i < r; ++i) z[i] = cf32((b8[2 * i] - 127.5f) / 127.5f, (b8[2 * i + 1] - 127.5f) / 127.5f);
+        else for (size_t i = 0; i < r; ++i) z[i] = cf32(buf[2 * i] / 32768.f, buf[2 * i + 1] / 32768.f);
         samples += r;
-        rx.feed(z.data(), r, [&](const vibehfdl::Message& m) { ++n; got.push_back(m); printMsg(m); });
+        if (dumpMc) {
+            const double tNow = double(samples - r) / rate;
+            dumpMc->feed(z.data(), r, [&](int, const cf32* x, int k) {
+                for (int i = 0; i < k; ++i) { const double t = tNow + double(i) / dumpMc->chanRate(); if (t >= dumpT0 && t < dumpT1) dumpBuf.push_back(x[i]); }
+            });
+        }
+        if (usb) {   // ★ the server's background path: a USB dial's audio (ideal: no AGC) into HfdlRun, one per frequency
+            usbMc->feed(z.data(), r, [&](int c, const cf32* x, int k) {
+                // the channel (carrier at 0 Hz) up 4× to 48 kS/s, back on its 1440 Hz carrier, real: what a USB demodulator gives
+                auto& ph = usbPh[size_t(c)];
+                // ★ the USB filter first (the dial to ~2.9 kHz above it = the carrier ±1.45 kHz): what is below the dial never folds in
+                usbF.resize(size_t(k) + 4);
+                const int kf = usbSsb[size_t(c)]->process(x, k, usbF.data());
+                x = usbF.data(); k = kf;
+                for (int i = 0; i < k; ++i) {
+                    const cf32 a = usbPrev[size_t(c)], b = x[i];
+                    for (int u = 0; u < usbUp; ++u) {
+                        const cf32 s = a + (b - a) * (float(u) / float(usbUp));
+                        usbAud[size_t(i * usbUp + u)] = 2.0f * (s * ph).real();
+                        ph *= usbRot;
+                    }
+                    usbPrev[size_t(c)] = b;
+                }
+                ph /= std::abs(ph);
+                usbRun[size_t(c)]->feedAudio(usbAud.data(), k * usbUp);
+            });
+        } else
+        rx.feed(z.data(), r, [&](const vibehfdl::Message& m) { ++n; got.push_back(m); printMsg(m); tr.addHfdl(m, 1000.0 + m.t); });
     }
     std::fclose(f);
+    if (dumpMc && !dumpBuf.empty()) {
+        double p = 0; for (auto& c : dumpBuf) p += std::norm(c);
+        const float g = float(20.0 / 127.5 / std::sqrt(p / dumpBuf.size() / 2));
+        FILE* o = std::fopen(dumpPath.c_str(), "wb");
+        for (auto& c : dumpBuf) {
+            const uint8_t b2[2] = { uint8_t(std::lround(std::clamp(c.real() * g, -1.0f, 1.0f) * 127.5f + 127.5f)), uint8_t(std::lround(std::clamp(c.imag() * g, -1.0f, 1.0f) * 127.5f + 127.5f)) };
+            std::fwrite(b2, 1, 2, o);
+        }
+        std::fclose(o);
+        std::printf("DUMP: %zu samples written\n", dumpBuf.size());
+    }
     const double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     for (size_t c = 0; c < rx.channels(); ++c) {
         const auto& s = rx.demod(c).stats();
@@ -145,6 +226,15 @@ static int wav(int argc, char** argv) {
         std::printf("REFERENCE: %d of %zu messages decoded (ours: %d messages, %d downlink)\n", matched, ref.size(), n,
                     int(std::count_if(got.begin(), got.end(), [](const vibehfdl::Message& m) { return m.downlink; })));
     }
+    {
+        const std::string js = tr.hfdlAircraftJson(1000.0 + samples / rate, 1.7e9);
+        int rows = 0, withPos = 0;
+        for (size_t p = js.find("{\"key\""); p != std::string::npos; p = js.find("{\"key\"", p + 1)) {
+            ++rows;
+            if (js.substr(p, js.find('}', p) - p).find("\"lat\"") != std::string::npos) ++withPos;
+        }
+        std::printf("AIRCRAFT TABLE: %d aircraft, %d with a position\n%s\n", rows, withPos, js.c_str());
+    }
     std::printf("messages %d in %.0f s; %.2f s here = %.2f %% of a core (%zu channels)\n", n, samples / rate, el, 100 * el / (samples / rate), dial.size());
     return 0;
 }
@@ -156,11 +246,11 @@ int main(int argc, char** argv) {
         vf("coh=", T.minCoh); vf("ts=", T.tSpan); vf("det=", T.detQ); vf("pair=", T.detPair); { const size_t q = s.find("seg="); if (q != std::string::npos) T.segSigma = std::atoi(s.c_str() + q + 4) != 0; } vf("mu=", T.mu); vf("pa=", T.pllA); vf("pb=", T.pllB);
         { const size_t q = s.find("taps="); if (q != std::string::npos) T.eqTaps = std::atoi(s.c_str() + q + 5); }
     }
-    if (argc > 1 && !std::strcmp(argv[1], "--wav")) return wav(argc, argv);
+    if (argc > 1 && (!std::strcmp(argv[1], "--wav") || !std::strcmp(argv[1], "--cu8"))) return wav(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--sens")) {
         const int mode = argc > 2 ? std::atoi(argv[2]) : 0;
         const double echo = argc > 3 ? std::atof(argv[3]) : -99;
-        if (argc > 4) { std::printf("%d\n", synthOnce(mode, std::atof(argv[4]), 3.0, echo, echo > -90 ? 5 : 0, 177)); return 0; }
+        if (argc > 4) { std::printf("%d\n", synthOnce(mode, std::atof(argv[4]), 3.0, echo, echo > -90 ? 5 : 0, argc > 5 ? uint32_t(std::atoi(argv[5])) : 177u)); return 0; }
         for (double snr = -10; snr <= 12; snr += 2) {
             g_snr.clear();
             int ok = 0; for (int i = 0; i < 10; ++i) ok += synthOnce(mode, snr, 3.0, echo, echo > -90 ? 5 : 0, uint32_t(i * 77 + snr * 10 + 100));
@@ -216,6 +306,69 @@ int main(int argc, char** argv) {
         const uint8_t real[8] = { 0x07, 0x03, 0xD1, 0x00, 0x01, 0x00, 0x2B, 0x6B };
         uint8_t rh[9]; std::memcpy(rh, real, 8); rh[8] = 0x76;
         CHECK(vibehfdl::crcOk(rh, 7), "the real MPDU header's CRC");
+        // ★★ 12-01 the "no fix" pattern (both fields 0x7FFFF = 180.0 / 180.0, SU1008 on the RX888 box): no position, flight
+        //    kept — and the aircraft JSON carries no lat/lon for it
+        {
+            auto nf = perfMpdu(43, 6, "SU1008", 180.0, 180.0);
+            auto nm = vibehfdl::parseMpdu(nf.data(), nf.size());
+            CHECK(nm.size() == 1 && nm[0].flight == "SU1008" && std::isnan(nm[0].lat) && std::isnan(nm[0].lon), "the no-fix pattern is no position");
+            vibeavi::Tracker t2(false);
+            if (!nm.empty()) { nm[0].hz = 8977e3; nm[0].mode = 0; t2.addHfdl(nm[0], 1000.0); }
+            const std::string js = t2.hfdlAircraftJson(1000.0, 1.7e9);
+            CHECK(js.find("SU1008") != std::string::npos && js.find("\"lat\"") == std::string::npos,
+                  "no lat/lon in /addon/hfdl/aircraft for a no-fix aircraft: %s", js.c_str());
+            CHECK(!vibehfdl::validPos(0x12345, 0x7FFFF, 0, 0) && !vibehfdl::validPos(0, 0, 95.0, 0) && vibehfdl::validPos(0, 0, 51.5, -179.9), "validPos");
+        }
+        /* ★★★ 12-01 POSITIONS: a logon's FREQUENCY DATA, and the aircraft ID → ICAO a logon confirm gives. On the RX888 box
+         *  (6535 kHz, 10 min) dumphfdl placed 9 aircraft, all from the HFNPDU behind a logon request / resume; we placed 0,
+         *  and /addon/hfdl/aircraft held the same aircraft as an ICAO row, a flight row and a registration row. */
+        {
+            auto logon = [](uint8_t type, int ac, int gs, uint32_t icao, const char* flight, double lat, double lon) {
+                std::vector<uint8_t> l = { type, vibehfdl::rev8(uint8_t(icao >> 16)), vibehfdl::rev8(uint8_t(icao >> 8)), vibehfdl::rev8(uint8_t(icao)) };
+                auto pm = perfMpdu(1, 1, flight, lat, lon);   // its flight + position (the LPDU from byte 9: 0D FF D1, then them)
+                l.push_back(0xFF); l.push_back(0xD5);
+                for (int i = 0; i < 11; ++i) l.push_back(pm[size_t(9 + 3 + i)]);
+                l.push_back(0x10); l.push_back(0x27);          // the time
+                vibeavitx::hfdlPutCrc(l, 0);
+                std::vector<uint8_t> m = { 0x07, uint8_t(gs), uint8_t(ac), 0x00, 0x01, 0x00, uint8_t(l.size() - 1) };
+                vibeavitx::hfdlPutCrc(m, 0);
+                m.insert(m.end(), l.begin(), l.end());
+                return m;
+            };
+            auto confirm = [](int gs, uint32_t icao, int id) {   // an uplink to aircraft 255 (not yet logged on)
+                std::vector<uint8_t> l = { 0x9F, vibehfdl::rev8(uint8_t(icao >> 16)), vibehfdl::rev8(uint8_t(icao >> 8)), vibehfdl::rev8(uint8_t(icao)), uint8_t(id), 0, 0, 0 };
+                vibeavitx::hfdlPutCrc(l, 0);
+                std::vector<uint8_t> m = { 0x01, uint8_t(gs), 0xFF, 0x10, uint8_t(l.size() - 1) };
+                vibeavitx::hfdlPutCrc(m, 0);
+                m.insert(m.end(), l.begin(), l.end());
+                return m;
+            };
+            vibeavi::Tracker t3(false);
+            double now = 2000;
+            auto feed = [&](const std::vector<uint8_t>& b) {
+                auto ms = vibehfdl::parseMpdu(b.data(), b.size());
+                for (auto& m : ms) { m.hz = 6535e3; m.mode = 0; t3.addHfdl(m, now); now += 10; }
+                return ms;
+            };
+            auto lr = feed(logon(0x4F, 255, 6, 0x4CA123, "EIN123", 53.0, -10.0));
+            CHECK(lr.size() == 1 && lr[0].icao == 0x4CA123 && lr[0].flight == "EIN123" && std::fabs(lr[0].lat - 53.0) < 1e-3,
+                  "a logon resume's frequency data: flight and position (%zu, %06X)", lr.size(), lr.empty() ? 0 : lr[0].icao);
+            auto lc = feed(confirm(6, 0x4CA123, 42));
+            CHECK(lc.size() == 1 && !lc[0].downlink && lc[0].icao == 0x4CA123 && lc[0].assignedId == 42, "a logon confirm: the ICAO and the aircraft ID it gives");
+            feed(perfMpdu(42, 6, "EIN123", 53.5, -11.0));   // aircraft 42: no ICAO in the burst
+            // an aircraft heard first by its flight alone, then logging on: one row
+            feed(perfMpdu(43, 6, "BAW9  ", 50.0, -20.0));
+            feed(logon(0x8F, 255, 6, 0x400ABC, "BAW9  ", 50.1, -20.1));
+            const std::string js = t3.hfdlAircraftJson(now, 1.7e9);
+            int rows = 0; for (size_t p = js.find("{\"key\""); p != std::string::npos; p = js.find("{\"key\"", p + 1)) ++rows;
+            CHECK(rows == 2, "two aircraft, two rows: %s", js.c_str());
+            const size_t e = js.find("\"icao\":\"4CA123\"");
+            CHECK(e != std::string::npos && js.find("\"lat\":53.50", e) != std::string::npos && js.find("\"lat\":53.50", e) < js.find('}', e),
+                  "aircraft 42's performance data on the ICAO's row (the ID from its logon confirm): %s", js.c_str());
+            const size_t f = js.find("\"icao\":\"400ABC\"");
+            CHECK(f != std::string::npos && js.find("\"flight\":\"BAW9\"", f) < js.find('}', f) && js.find("\"lat\":50.10", f) < js.find('}', f),
+                  "the flight's row folded into the ICAO's at its logon: %s", js.c_str());
+        }
     }
 
     std::printf("2. synthetic bursts (RRC 0.31, 3 Hz offset; SNR in the symbol bandwidth): decoded of %d\n", quick ? 4 : 10);
@@ -243,6 +396,29 @@ int main(int argc, char** argv) {
         int ok = 0; for (int i = 0; i < N; ++i) ok += synthOnce(0, 2.0, -12.0, -3.0, 5, uint32_t(500 + i));
         std::printf("   300 bit/s, a second path 3 dB down 1.25 symbols late, -12 Hz, 2 dB: %d of %d\n", ok, N);
         CHECK(ok >= N - 2, "multipath %d of %d", ok, N);
+        /* ★★★ 12-01 BURSTS IN CONSECUTIVE SLOTS (2.133 s apart): the second was lost while the first was held to the longest
+         *  frame's end (RX888 6535 kHz: KAC351 decoded, ANA216 two seconds later not). Three single-slot bursts, a slot apart. */
+        {
+            std::mt19937 rng(4242);
+            const int slot = int(std::lround(32.0 / 15.0 * vibehfdl::kWorkRate));
+            std::vector<cf32> all;
+            const char* fl[3] = { "SLOTA1", "SLOTB2", "SLOTC3" };
+            for (int b = 0; b < 3; ++b) {
+                auto mp = perfMpdu(20 + b, 6, fl[b], 40.0 + b, 30.0);
+                std::vector<cf32> sym, x;
+                burstSymbols(0, mp, sym);
+                modulate(sym, x, 2.0, 12.0, -99, 0, rng);
+                const size_t at = size_t(b * slot);
+                if (all.size() < at + x.size()) all.resize(at + x.size(), cf32(0, 0));
+                for (size_t i = 0; i < x.size(); ++i) all[at + i] += x[i];
+            }
+            all.resize(all.size() + 7200 * 6, cf32(0, 0));
+            vibehfdl::Demod d(vibehfdl::kWorkRate);
+            std::set<std::string> got;
+            for (size_t o = 0; o < all.size(); o += 4096) d.feed(all.data() + o, int(std::min<size_t>(4096, all.size() - o)), [&](const vibehfdl::Message& m) { got.insert(m.flight); });
+            std::printf("   three bursts a slot apart (2.133 s): %zu of 3 decoded\n", got.size());
+            CHECK(got.size() == 3, "bursts in consecutive slots: %zu of 3", got.size());
+        }
     }
 
     std::printf("3. noise only: %s at 7200 S/s, zero messages\n", quick ? "2 min" : "20 min");
@@ -269,6 +445,41 @@ int main(int argc, char** argv) {
         for (int s = 0; s < 600; ++s) d.feed(blk.data(), int(blk.size()), [&](const vibehfdl::Message&) {});
         const double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         std::printf("   %.3f s for 600 s = %.3f %% of a core here\n", el, 100 * el / 600);
+    }
+    /* ★★★ 12-01 OFF THE AIR: 11.5 s of 6535 kHz from the RX888 box at night (Hat Yai), the channel at 12 kS/s, 8-bit
+     *  (test/fixtures/hfdl/, 272 kB; cut with HFDL_DUMP from a 10-min capture that dumphfdl 1.7.0 also decoded). Two logons
+     *  7.4 s apart: KNE572 (weak, probe SNR ~2 dB) and CAL082. b101-deck-status decoded KNE572 with NO position and missed
+     *  CAL082 (the channel held 4.6 s after every detection, a failed one too). Both, with their frequency data's positions. */
+    std::printf("6. off the air: 6535 kHz, two logons with their positions (test/fixtures/hfdl/)\n");
+    {
+        FILE* fx = std::fopen("test/fixtures/hfdl/rx888-6535khz-20261201T2136Z-12k.cu8", "rb");
+        CHECK(fx != nullptr, "the fixture test/fixtures/hfdl/rx888-6535khz-20261201T2136Z-12k.cu8 (run from the repository root)");
+        if (fx) {
+            std::vector<uint8_t> raw;
+            uint8_t blk[8192]; size_t r;
+            while ((r = std::fread(blk, 1, sizeof blk, fx)) > 0) raw.insert(raw.end(), blk, blk + r);
+            std::fclose(fx);
+            std::vector<cf32> x(raw.size() / 2);
+            for (size_t i = 0; i < x.size(); ++i) x[i] = cf32((raw[2 * i] - 127.5f) / 127.5f, (raw[2 * i + 1] - 127.5f) / 127.5f);
+            x.resize(x.size() + 12000 * 5, cf32(0, 0));   // the decoder holds a burst to its end
+            vibehfdl::Demod d(12000);
+            d.setChannel(0, 6535e3);
+            vibeavi::Tracker tf(false);
+            std::map<std::string, vibehfdl::Message> got;
+            for (size_t o = 0; o < x.size(); o += 4096)
+                d.feed(x.data() + o, int(std::min<size_t>(4096, x.size() - o)), [&](const vibehfdl::Message& m) { got[m.flight] = m; tf.addHfdl(m, 3000 + m.t); });
+            for (auto& kv : got) printMsg(kv.second);
+            auto has = [&](const char* fl, uint32_t icao, double lat, double lon) {
+                auto it = got.find(fl);
+                return it != got.end() && it->second.icao == icao && std::fabs(it->second.lat - lat) < 1e-3 && std::fabs(it->second.lon - lon) < 1e-3;
+            };
+            CHECK(has("KNE572", 0x717CCD, 21.8079, 38.5607), "KNE572's logon resume with its position (as dumphfdl: 21.807903 38.560712)");
+            CHECK(has("CAL082", 0x8990F4, 51.1363, 1.9346), "CAL082's logon request with its position (as dumphfdl: 51.136305 1.934627)");
+            const std::string js = tf.hfdlAircraftJson(3020, 1.7e9);
+            int rows = 0, pos = 0;
+            for (size_t p = js.find("{\"key\""); p != std::string::npos; p = js.find("{\"key\"", p + 1)) { ++rows; pos += js.substr(p, js.find('}', p) - p).find("\"lat\"") != std::string::npos; }
+            CHECK(rows == 2 && pos == 2, "/addon/hfdl/aircraft: 2 aircraft, 2 placed (%d, %d)", rows, pos);
+        }
     }
     std::printf("5. a listener's dial: the burst in USB audio (48 kS/s real, carrier at 1440 Hz) through HfdlRun into the table\n");
     {

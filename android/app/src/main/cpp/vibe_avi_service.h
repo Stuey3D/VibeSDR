@@ -30,6 +30,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -149,18 +150,34 @@ public:
         acars_(a, b, now);
         ++msgs_; heardAt_(now);
     }
-    void addHfdl(const vibehfdl::Message& m, double now) {
+    void addHfdl(const vibehfdl::Message& m0, double now) {
         std::lock_guard<std::mutex> lk(m_);
+        vibehfdl::Message m = m0;
         heardGs_(m.downlink ? m.dstId : m.srcId, m.hz / 1e3, m.snrDb, now);
+        /* ★★★ 12-01 WHO IS AIRCRAFT n? A ground station gives each aircraft a one-byte ID in its LOGON CONFIRM (uplink:
+         *  the ICAO address and the ID); every later burst names the aircraft by that ID alone. Performance data, ACARS
+         *  and ADS-C then arrive with a flight or a registration but no ICAO, and became rows of their own — the same
+         *  aircraft two or three times, its position on a row the map did not match. The confirm is remembered per
+         *  (frequency, ID) for an hour (a logoff or denial ends it) and every downlink from that ID takes its ICAO. */
+        const int khz = int(std::lround(m.hz / 1e3));
+        if (!m.downlink && m.assignedId >= 0 && m.icao) idIcao_[idKey_(khz, m.assignedId)] = { m.icao, now };
+        if ((m.lpduType == 0x3F || m.lpduType == 0x2F) && m.icao)
+            for (auto it = idIcao_.begin(); it != idIcao_.end();) { if (it->second.icao == m.icao && (it->first >> 8) == khz) it = idIcao_.erase(it); else ++it; }
+        if (m.downlink && !m.icao && m.srcId >= 0 && m.srcId < 255) {
+            auto it = idIcao_.find(idKey_(khz, m.srcId));
+            if (it != idIcao_.end() && now - it->second.at <= kIdTtlS) m.icao = it->second.icao;
+        }
+        if (idIcao_.size() > 4096) for (auto it = idIcao_.begin(); it != idIcao_.end();) { if (now - it->second.at > kIdTtlS) it = idIcao_.erase(it); else ++it; }
         if (!m.downlink || (!m.icao && m.flight.empty() && !m.hasAcars)) { ++other_; return; }
-        Aircraft& a = row_(m.icao, m.hasAcars ? m.acars.reg : "", now, m.icao ? "" : m.flight);
+        Aircraft& a = hfdlRow_(m.icao, m.hasAcars ? m.acars.reg : "", m.flight, now);
         char via[64]; std::snprintf(via, sizeof via, "HFDL %.0f%s%s", m.hz / 1e3, *vibehfdl::gsName(m.dstId) ? " " : "", vibehfdl::gsName(m.dstId));
         a.via = via;
         heard_(a, vibeavshare::kHfdl, now);
         a.gsId = m.dstId; a.hfdlKhz = m.hz / 1e3; a.hfdlAt = now; a.hfdlLevel = m.snrDb; a.snr = m.snrDb;
         { const int bps = vibehfdl::bitRate(m.mode); a.snrMode = bps >= 1800 ? "hfdl1800" : bps >= 1200 ? "hfdl1200" : bps >= 600 ? "hfdl600" : "hfdl300"; }
         if (!m.flight.empty()) a.flight = m.flight;
-        if (!std::isnan(m.lat)) { a.posSrc = "HFDL"; setFix(a, m.lat, m.lon, now); a.posTime.clear(); a.hasAlt = false; }
+        // ★ the demodulator already refuses the "no fix" pattern; off-the-globe values are refused here too (the map)
+        if (!std::isnan(m.lat) && !std::isnan(m.lon) && std::fabs(m.lat) <= 90.0 && std::fabs(m.lon) <= 180.0) { a.posSrc = "HFDL"; setFix(a, m.lat, m.lon, now); a.posTime.clear(); a.hasAlt = false; }
         if (m.hasAcars && m.acarsCrcOk) acars_(a, m.acars, now);
         ++msgs_; heardAt_(now);
     }
@@ -361,6 +378,53 @@ private:
         hit->last = now; hit->count++;
         return *hit;
     }
+    /** ★★★ 12-01 an HFDL row: the ICAO's, else the registration's, else the flight's — and a row the same aircraft
+     *  already has under its flight or registration alone (no ICAO) is folded into it, its fix kept if newer. */
+    Aircraft& hfdlRow_(uint32_t icao, const std::string& reg, const std::string& flight, double now) {
+        size_t hit = rows_.size();
+        if (icao) for (size_t i = 0; i < rows_.size(); ++i) if (rows_[i].icao == icao) { hit = i; break; }
+        if (hit == rows_.size() && !reg.empty()) for (size_t i = 0; i < rows_.size(); ++i) if (rows_[i].reg == reg && (!icao || !rows_[i].icao)) { hit = i; break; }
+        if (hit == rows_.size() && !flight.empty())
+            for (size_t i = 0; i < rows_.size(); ++i) { const Aircraft& a = rows_[i]; if (a.flight == flight && !a.icao && (reg.empty() || a.reg.empty() || a.reg == reg)) { hit = i; break; } }
+        if (hit == rows_.size()) return row_(icao, reg, now, flight);
+        {
+            Aircraft& h = rows_[hit];
+            if (icao) h.icao = icao;
+            if (!reg.empty()) h.reg = reg;
+            if (h.flight.empty() && !flight.empty()) h.flight = flight;
+        }
+        // the same aircraft's other rows (no ICAO; the same flight, or the same registration): folded in, newest fix kept
+        std::vector<size_t> fold;
+        for (size_t i = 0; i < rows_.size(); ++i) {
+            if (i == hit) continue;
+            const Aircraft& o = rows_[i]; const Aircraft& h = rows_[hit];
+            if (o.icao) continue;
+            const bool byReg = !h.reg.empty() && o.reg == h.reg;
+            const bool byFlight = !flight.empty() && o.flight == flight && (o.reg.empty() || h.reg.empty() || o.reg == h.reg);
+            if (byReg || byFlight) fold.push_back(i);
+        }
+        for (size_t i : fold) {
+            const Aircraft& o = rows_[i]; Aircraft& h = rows_[hit];
+            if (!std::isnan(o.lat) && (std::isnan(h.lat) || o.posAt > h.posAt)) {
+                h.lat = o.lat; h.lon = o.lon; h.posAt = o.posAt; h.posSrc = o.posSrc; h.posTime = o.posTime;
+                h.hasAlt = o.hasAlt; h.altFt = o.altFt; h.fixSrc = o.fixSrc; h.dTrk = o.dTrk; h.dAt = o.dAt; h.dSrc = o.dSrc;
+            }
+            if (h.reg.empty()) h.reg = o.reg;
+            if (h.from.empty()) { h.from = o.from; h.to = o.to; }
+            h.first = std::min(h.first, o.first); h.count += o.count;
+        }
+        for (size_t k = fold.size(); k-- > 0;) {
+            rows_.erase(rows_.begin() + std::ptrdiff_t(fold[k]));
+            if (fold[k] < hit) --hit;
+        }
+        Aircraft& h = rows_[hit];
+        h.last = now; h.count++;
+        return h;
+    }
+    struct IdIcao { uint32_t icao; double at; };
+    static constexpr double kIdTtlS = 3600;
+    static int idKey_(int khz, int id) { return khz << 8 | (id & 0xFF); }
+    std::unordered_map<int, IdIcao> idIcao_;   // ★ (frequency kHz, aircraft ID) → the ICAO its logon confirm gave
     struct GsHeard { double at = 0; float level = 0; std::vector<double> khz; };
     void heardGs_(int id, double khz, float level, double now) {
         if (id < 0 || id > 127) return;
