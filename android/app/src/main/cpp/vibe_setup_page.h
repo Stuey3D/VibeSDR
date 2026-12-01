@@ -1893,7 +1893,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
          run at 1.024 MS/s to keep FM light.</div>
       <!-- ★★ V12 WIDE-RATE DAB (2026-11-04, local_sdr_shim.cpp dabPlanFor): a USRP set wider than 2.5 MS/s keeps its span
            for DAB. Said only for a USRP — on every other radio DAB still takes 2.048 MS/s as the note above says. -->
-      <div class="note hide" id="dabWideNote">On this USRP, DAB keeps the span above when it is wider than 2.5 MS/s:
+      <div class="note hide" id="dabWideNote"><span id="dabWideWho">On this USRP</span>, DAB keeps the span above when it is wider than 2.5 MS/s:
          the multiplex is taken out of the capture in software, the waterfall keeps showing the whole span, and a change
          to another multiplex inside it does not touch the radio. Below 2.5 MS/s DAB takes 2.048 MS/s.</div>
       <!-- ★★ ADS-B AT 2.56 MS/s — AN RTL ONLY, NEVER THE DEFAULT (Stuart, 2026-10-24: "a simple use 2.56MSPS sample
@@ -7339,7 +7339,10 @@ function modeRateShow(r) {
   // ★ RTL only — a local dongle ("rtl"/"rtlsdr") or one read over rtl_tcp. The flag is kept in the config either
   //   way (the server ignores it off an RTL); only the control is not drawn where it cannot act.
   const drv = String(r.driver || "");
-  $("dabWideNote").classList.toggle("hide", !(can && drv === "usrp"));   // ★ V12: wide-rate DAB is the USRP's (dabPlanFor)
+  // ★ V12: wide-rate DAB is the USRP's (dabPlanFor) — ★★ b101 and an RSP's while "Change the sample rate…" is unticked
+  { const rspKeep = drv === "sdrplay" && !($("dabRateBoost") && $("dabRateBoost").checked);
+    $("dabWideNote").classList.toggle("hide", !(can && (drv === "usrp" || rspKeep)));
+    if ($("dabWideWho")) $("dabWideWho").textContent = drv === "usrp" ? "On this USRP" : "On this RSP, with the box above unticked"; }
   const rtl = drv === "rtl" || drv === "rtlsdr" || drv === "rtl_tcp" || drv === "rtltcp";
   $("adsb256Box").classList.toggle("hide", !(can && rtl));
   const live = can && rtl;
