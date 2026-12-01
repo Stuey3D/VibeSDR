@@ -101,13 +101,17 @@ def main():
                 if whole and e <= min(2, len(c) // 3) and (best is None or e < best[0]): best = (e, c)
             if not best: continue
             a = (words[wi - 1][-1][1] + 10) if wi > 0 else max(0, wd[0][1] - 400)   # just after the previous word's last emission
-            b = min(len(x), wd[-1][1] + 20)                                            # just after its own last emission (≈ 0.1 s)
+            # ★★ 12-01 v4 lesson: the crop must carry the WORD GAPS and the label its spaces (" CALL "), or the net forgets the
+            #    space and glues the call to the next word on a live band (NA8V5CQ, WR2G5CQ). The crop now runs to just before
+            #    the NEXT word's first emission (the gap after), capped at 0.8 s past this word's end.
+            nxt = words[wi + 1][0][1] - 10 if wi + 1 < len(words) else len(x)
+            b = min(len(x), max(wd[-1][1] + 20, min(nxt, wd[-1][1] + 150)))
             if b - a < 40 or b - a > W - 60: continue
             crop = x[a:b]
             win = x[quiet[rng.integers(0, len(quiet), W)]].copy()   # real quiet rows, shuffled
             at = int(rng.integers(20, W - len(crop) - 20))
             win[at:at + len(crop)] = crop
-            feats.append(win.astype(np.float16)); labels.append([ALPHABET.index(ch) + 1 for ch in best[1]]); texts.append(f"{best[1]}|{txt}")
+            feats.append(win.astype(np.float16)); labels.append([ALPHABET.index(ch) + 1 for ch in ' ' + best[1] + ' ']); texts.append(f"{best[1]}|{txt}")
             kinds['exact' if best[0] == 0 else f'fixed{best[0]}'] += 1
     if not feats: print('no examples'); return
     L = np.zeros((len(labels), max(len(l) for l in labels)), np.int16); ln = np.array([len(l) for l in labels], np.int16)
