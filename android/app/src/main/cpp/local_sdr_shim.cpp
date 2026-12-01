@@ -7431,9 +7431,14 @@ static bool vsTestTcpRelease() { const char* e = std::getenv("VIBESERVER_TEST_TC
  *  owner on Wi-Fi or a small box can keep an RTL at 2.4 MS/s off the LAN while still serving
  *  the ≤250 kHz channel streams. Used to be implicit: full for any one-listener radio. */
 static std::atomic<int> g_vsRawIqLanMaxHz{0};
-static bool isPrivateIp(const std::string& ip) {
+/** ★★ b101 `local` = THIS end's address of the connection (Socket::socketLocalAddress) — a Tailscale / VPN peer
+ *  (100.64/10) counts as local only when it came in on a VPN interface (vibe_ipclass.h vpnLocal). "" = not known: the
+ *  rule is exactly what it was. ONE rule for VibeServer Simple's lanOnly gate, the RTL-TCP door and RAW IQ OUT's "Local
+ *  only" (Stuart 12-01: Simple and RTL-TCP are "effectively the same mode, different protocol, local network only"). */
+static bool isPrivateIp(const std::string& ip, const std::string& local = "") {
     if (isLoopback(ip)) return true;
     std::string v = ip.rfind("::ffff:", 0) == 0 ? ip.substr(7) : ip;
+    if (!local.empty() && vibeip::vpnLocal(v, local)) return true;
     /* ★★ beta94 10/8, 172.16/12, 192.168/16 and 169.254/16 LINK-LOCAL (Stuart 11-25: a laptop cabled straight to the box
      *  with no DHCP; no router forwards 169.254, so it cannot arrive from the internet) — vibe_ipclass.h isPrivateV4.
      *  RAW IQ OUT's "Local only" and the RTL-TCP door both read this. */
@@ -25207,7 +25212,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             const std::string token = jsonStr(msg, "token");
             const std::string ip = sock ? sock->peerAddress() : "";
             bool ok = false;
-            if (secret.empty()) {
+            if (simpleLanPeer(sock)) {
+                ok = true;   // ★★★ b101 Simple: the listener is the owner, whatever password Full stored (simpleLanPeer)
+            } else if (secret.empty()) {
                 // No password configured: nothing is protected, so "unlocked" is the honest
                 // answer rather than refusing a request that has nothing to refuse.
                 ok = true;
@@ -29377,7 +29384,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (g_vsLanOnly.load(std::memory_order_relaxed)) {
             static const char* testPeer = std::getenv("VIBE_TEST_LANONLY_PEER");   // ★ TESTS ONLY: pretend the client is there
             const std::string peer = testPeer && *testPeer ? std::string(testPeer) : sock->socketPeerAddress();
-            if (!isPrivateIp(peer) || viaTunnel(*sock)) {
+            if (!isPrivateIp(peer, sock->socketLocalAddress()) || viaTunnel(*sock)) {
                 g_vsLanOnlyRefused.fetch_add(1);
                 static std::atomic<int64_t> lastSay{0};
                 const int64_t now = (int64_t)time(nullptr);
@@ -30477,7 +30484,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             auto no = [&](int code, const std::string& why) { reply(code, "{\"ok\":false,\"why\":\"" + jsonEscape(why) + "\"}"); };
             static const char* testPeer = std::getenv("VIBE_TEST_LANONLY_PEER");   // ★ TESTS ONLY, as the lanOnly gate
             const std::string peer = testPeer && *testPeer ? std::string(testPeer) : sock->socketPeerAddress();
-            if (!isPrivateIp(peer) || viaTunnel(*sock)) { no(403, "Only a device on this server's own network can give it satellite data"); return; }
+            if (!isPrivateIp(peer, sock->socketLocalAddress()) || viaTunnel(*sock)) { no(403, "Only a device on this server's own network can give it satellite data"); return; }
             const long long clen = contentLength;
             if (clen <= 0 || clen > (long long)(256 * 1024)) { no(413, "missing or oversized body"); return; }
             if (!vsSatDataFromClient()) { no(409, "This server does not need satellite data from a listener"); return; }
@@ -30505,7 +30512,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 sock->close();
             };
             const std::string ip = sock->peerAddress();
-            const bool lan = isPrivateIp(sock->socketPeerAddress()) && !viaTunnel(*sock);
+            const bool lan = isPrivateIp(sock->socketPeerAddress(), sock->socketLocalAddress()) && !viaTunnel(*sock);
             const long long clen = contentLength;
             if (clen <= 0 || clen > 2048) { reply(400, "Bad Request", "{\"ok\":false,\"why\":\"bad_body\"}"); return; }
             std::string body((size_t)clen, '\0');
@@ -30695,7 +30702,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             { std::lock_guard<std::mutex> lk(g_vsAdminMtx); secret = g_vsAdminSecret; }
             const std::string ip = sock->peerAddress();
             const VsAdminProof pr = vsAdminProof(secret, reqLine);
-            const bool authed = pr.ok && !g_vsAuthState.blocked(ip);
+            // ★★★ b101 Simple: the resource monitor and diagnostics for its listener, no password (simpleAdminHttp)
+            const bool authed = (pr.ok && !g_vsAuthState.blocked(ip)) || simpleAdminHttp(sock);
             if (!authed) {
                 // ★★★ ONLY A WRONG GUESS COUNTS AS A GUESS. Recording a failure for a request
                 //     that carried NO credentials at all turns the brute-force defence into a
@@ -31180,7 +31188,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                              //     the switch for EVERY LAN visitor on a local-only receiver while
                              //     the server would have said yes (a Pi owner's first try at
                              //     5.2.0, 2026-09-09). One rule, two readers — now one field.
-                             + ",\"lan\":" + (isPrivateIp(sock->peerAddress()) ? "true" : "false")
+                             + ",\"lan\":" + (isPrivateIp(sock->peerAddress(), sock->socketLocalAddress()) ? "true" : "false")
                              + ",\"admin\":" + (adminSet ? "true" : "false") + verField + hostField + vsBatteryJsonFields()
                              // ★ The owner's notice, so a client can say WHY the receiver is odd
                              //   before anybody concludes the radio is rubbish.
@@ -33602,6 +33610,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                  *   the top and greyed gain controls in the menu (Stuart, 2026-09-15: "in admin
                  *   mode the controls still remain locked in the menu"). */
                 sendText(sock, "{\"type\":\"admin\",\"ok\":true}");
+            } else if (simpleLanPeer(sock)) {
+                /* ★★★ b101 Simple: tell the page at once that every control is its listener's (no padlocks, no password
+                 *  box) — the same message an unlock answers with (simpleLanPeer says why). */
+                LOGI("VibeServer Simple: the listener on the home network has every control");
+                sendText(sock, "{\"type\":\"admin\",\"ok\":true}");
             }
         }
 
@@ -35524,7 +35537,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const int mode = g_vsRawIqMode.load(std::memory_order_relaxed);
         if (mode == 0) return refuse("the owner has raw IQ out switched off on this receiver");
         const std::string peer = sock->peerAddress();
-        const bool local = isPrivateIp(peer);
+        const bool local = isPrivateIp(peer, sock->socketLocalAddress());
         if (!local && mode < 2) return refuse("raw IQ out is local-network only on this receiver");
         // ★ Never on a shared dial: an rtl_tcp client's tune would move everybody.
         if (g_vsMaxUsers.load() > 1 && !perClientDsp()) return refuse("not on a shared dial — every listener here shares one VFO");
@@ -35806,7 +35819,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (!conn) continue;
             std::string peer = conn->peerAddress();
             if (testPeer && *testPeer) peer = testPeer;
-            if (!isPrivateIp(peer)) { rtlDoorRefuse(conn, peer, "not on the local network (RTL-TCP is local network only)"); continue; }
+            if (!isPrivateIp(peer, conn->socketLocalAddress())) { rtlDoorRefuse(conn, peer, "not on the local network (RTL-TCP is local network only)"); continue; }
             if (deviceLost.load()) { rtlDoorRefuse(conn, peer, "the radio is not answering"); continue; }
             if (!iq->claim(conn, false)) { rtlDoorRefuse(conn, peer, "another client is connected (one at a time)"); continue; }
             if (session.joinable()) session.join();   // ★ the last one has released the slot, so it is finishing
@@ -36919,7 +36932,38 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         for (const auto& kv : sockSession) if (kv.second == sess && admins.count(kv.first)) return true;
         return false;
     }
+    /** ★★★ b101 VIBESERVER SIMPLE — ITS LISTENER IS THE OWNER (Stuart 12-01: "simple mode is effectively the local
+     *  hardware mode served over a network … all hardware controls, all decoders, everything. The admin button is simply
+     *  a resource monitor and somewhere to download diagnostics from").
+     *  ★ WHY THIS IS SAFE, and why only here: a Simple server (g_vsLanOnly) REFUSES every connection whose real TCP peer
+     *    is not on the home network BEFORE anything else is read (acceptLoop's lanOnly gate — the RTL-TCP door's rule,
+     *    isPrivateIp, with Tailscale only on a VPN interface), never runs a tunnel, serves ONE listener and asks its PIN
+     *    first when one is set. So the one person here is someone the owner let onto their own network — exactly the
+     *    person Local Hardware gives every control to. A stored admin password (from Full) is ignored while Simple runs.
+     *  ★ Checked again here, per socket, on the REAL peer (socketPeerAddress, never X-Forwarded-For) and not through the
+     *    tunnel, so a connection that somehow arrived otherwise gets nothing. A Tailscale Funnel / reverse proxy on the
+     *    box arrives from loopback: the owner's deliberate choice (Stuart 12-01 — worst case gain / bias-T).
+     *  ★ NOT the setup API (/vibeserver/config): Simple's settings are on the phone. */
+    bool simpleLanPeer(const std::shared_ptr<net::Socket>& s) {
+        if (!s || !g_vsLanOnly.load(std::memory_order_relaxed)) return false;
+        static const char* testPeer = std::getenv("VIBE_TEST_LANONLY_PEER");   // ★ TESTS ONLY, as the lanOnly gate
+        const std::string peer = testPeer && *testPeer ? std::string(testPeer) : s->socketPeerAddress();
+        return isPrivateIp(peer, s->socketLocalAddress()) && !viaTunnel(*s);
+    }
+    /** ★★★ b101 …and the admin panel's HTTP (/vibeserver/admin/*): a Simple LAN peer, and — when a PIN is set — only from
+     *  the address of the listener who is connected (it got past the PIN; the panel's requests carry no PIN). */
+    bool simpleAdminHttp(const std::shared_ptr<net::Socket>& s) {
+        if (!simpleLanPeer(s)) return false;
+        bool pinSet;
+        { std::lock_guard<std::mutex> lk(g_vsMtx); pinSet = !g_vsSecret.empty() || !g_vsRadioSecret.empty(); }
+        if (!pinSet) return true;
+        const std::string me = s->socketPeerAddress();
+        std::lock_guard<std::mutex> lk(clientMtx);
+        for (auto& k : allSpecClientsLocked()) if (k && k->isOpen() && k->socketPeerAddress() == me) return true;
+        return false;
+    }
     bool adminNow(const std::shared_ptr<net::Socket>& sock) {
+        if (simpleLanPeer(sock)) return true;   // ★★★ b101 Simple: the listener is the owner (see simpleLanPeer)
         if (auto d = dspFor(sock)) return d->adminOk.load();
         if (g_vsMaxUsers.load() > 1) {
             std::lock_guard<std::mutex> lk(adminSockMtx);
@@ -43398,6 +43442,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     void enforceAdminIdle() {
         const int idleMin = g_vsAdminIdleMin.load();
         if (idleMin <= 0) return;                        // owner switched it off
+        if (g_vsLanOnly.load(std::memory_order_relaxed)) return;   // ★★★ b101 Simple: its listener IS the owner (simpleLanPeer)
         // ★★ EVERY LISTENER WHO HOLDS IT, not one flag for the radio. Each one's idle clock runs
         //    from ITS OWN last command, which is the only reading that means anything: one owner
         //    working the controls must not keep another's unlock alive, and must not be re-locked

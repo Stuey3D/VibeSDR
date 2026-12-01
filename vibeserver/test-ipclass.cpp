@@ -140,6 +140,25 @@ int main() {
     ok(lockKey("fe80::5", nets) == "fe80::5" && lockKey("fd00:1::5", nets) == "fd00:1::5", "link-local / ULA key on themselves");
     ok(lockKey("::ffff:10.0.0.1", nets) == "::ffff:10.0.0.1", "a v4-mapped text is left alone");
 
+    std::printf("── b101 Tailscale / a VPN on the box: 100.64/10 local ONLY on a VPN interface ──\n");
+    {
+        using namespace vibeip;
+        const std::vector<IfAddr4> ifs = { {"lo", "127.0.0.1"}, {"wlan0", "192.168.1.20"}, {"tun0", "100.101.102.103"},
+                                           {"rmnet_data0", "100.72.9.10"}, {"tailscale0", "100.88.1.2"}, {"ccmni1", "100.66.1.1"} };
+        ok(vpnLocal("100.90.1.5", "100.101.102.103", ifs), "tun0 (Tailscale on Android) 100.x peer → local");
+        ok(vpnLocal("100.64.0.9", "100.88.1.2", ifs), "tailscale0 (Linux) → local");
+        ok(!vpnLocal("100.72.9.99", "100.72.9.10", ifs), "rmnet (cellular CGNAT) 100.x peer → NOT local (another subscriber)");
+        ok(!vpnLocal("100.66.0.5", "100.66.1.1", ifs), "ccmni (MediaTek cellular) → NOT local");
+        ok(!vpnLocal("100.90.1.5", "192.168.1.20", ifs), "a 100.x peer arriving on Wi-Fi → NOT local");
+        ok(!vpnLocal("100.90.1.5", "100.99.99.99", ifs), "a local address that is no interface of ours → NOT local");
+        ok(!vpnLocal("8.8.8.8", "100.101.102.103", ifs), "a public peer on the VPN interface → NOT local by this rule");
+        ok(!vpnLocal("10.0.0.5", "", ifs) && isPrivateV4("10.0.0.5") && isPrivateV4("192.168.1.9") && !isPrivateV4("100.90.1.5"),
+           "plain 10/8 / 192.168/16 unchanged; 100.64/10 alone is still not private");
+        ok(isCgnatV4("100.64.0.0") && isCgnatV4("100.127.255.255") && !isCgnatV4("100.128.0.0") && !isCgnatV4("100.63.255.255"), "100.64.0.0/10 exactly");
+        ok(isVpnIfName("utun3") && isVpnIfName("wg0") && !isVpnIfName("rmnet0") && !isVpnIfName("eth0"), "VPN interface names");
+        ok(isLinkLocalOrUla("fd7a:115c:a1e0::1"), "Tailscale IPv6 (fd7a:115c:a1e0::/48) is ULA — already local");
+    }
+
     std::printf("\ntest-ipclass: %s\n", failures ? "FAILED" : "PASS");
     return failures ? 1 : 0;
 }
