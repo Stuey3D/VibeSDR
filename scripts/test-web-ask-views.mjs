@@ -7,7 +7,7 @@
 // MUTED Edge (tests are silent). Checked:
 //   1. the page is locked (body.askLocked) — and the mode pill still OPENS its menu;
 //   2. a demodulator pick in the menu nudges ("ask in chat") and does NOT tune: nothing sent, the server's mode unchanged;
-//   3. DECODERS… opens the panel; a decoder key there (RTTY) nudges and does not switch on — nothing sent, no box;
+//   3. MORE… opens the panel; a decoder key there (RTTY) nudges and does not switch on — nothing sent, no box;
 //   4. GALLERY (VIEWS) opens the gallery; the DX LOG / maps keys are lit (not dimmed), the decoder keys dimmed;
 //   5. AIR & SEA (the viewer) — where drawn — opens with no TUNE keys and sends nothing that tunes;
 //   6. ONE DECODER LEFT (the door replaced by its key): the menu still carries the VIEWS, and GALLERY opens from there;
@@ -179,7 +179,7 @@ try {
   // ── 2. a demodulator pick nudges and does not tune ──
   if (await js(`!!document.getElementById("mModeMenu")`)) {
     ok(await dim(menuKey('AM')), '   the demodulators are dimmed (locked, never missing)');
-    ok(!(await dim(menuKey('DECODERS…'))), '   DECODERS… is lit');
+    ok(!(await dim(menuKey('MORE…'))), '   MORE… is lit');
     const n0 = await js(`window.__sent.length`);
     await press(menuKey('AM'));
     ok(await nudged(), '2. ★ AM pressed while locked: the "ask in chat" nudge (the chat key flashes)');
@@ -190,9 +190,9 @@ try {
     ok(/WFM/i.test(await js(`document.getElementById("mMode").textContent`)), `   …and the pill still reads WFM`);
     await nudgeRest();
 
-    // ── 3. DECODERS… → a decoder key nudges, does not switch on ──
-    await press(menuKey('DECODERS…'));
-    ok(await until(`document.getElementById("decodersPanel").classList.contains("open")`, 3000), '3. ★ DECODERS… opens the decoders panel while locked');
+    // ── 3. MORE… → a decoder key nudges, does not switch on ──
+    await press(menuKey('MORE…'));
+    ok(await until(`document.getElementById("decodersPanel").classList.contains("open")`, 3000), '3. ★ MORE… opens the decoders panel while locked');
     await shot('ask-views-panel.png');
     // ★ RTTY on HF: the band tab for HF first (the panel opens on the dial's band — VHF at 96.1 MHz); the tabs stay live
     await js(`[...document.querySelectorAll("#decBandTabs button")].find(b => /^HF/.test(b.textContent.trim()))?.click(); 1`);
@@ -217,7 +217,7 @@ try {
 
     // ── 5. the AIR & SEA viewer — no TUNE keys, nothing tunes ──
     await js(`document.getElementById("mMode").click(); 1`);
-    if (await until(`!!${menuKey('DECODERS…')}`, 2000)) await js(`${menuKey('DECODERS…')}.click(); 1`);
+    if (await until(`!!${menuKey('MORE…')}`, 2000)) await js(`${menuKey('MORE…')}.click(); 1`);
     await sleep(400);
     const av = await js(`!document.getElementById("avMapBtn")?.hidden`);
     if (av) {
@@ -253,8 +253,8 @@ try {
     await until(`!!document.getElementById("mModeMenu")`, 3000);
     await shot('ask-views-sole.png');
     if (process.env.DEBUG) console.log('  [debug] menu keys', await js(`[...document.querySelectorAll("#mModeMenu button")].map(b => b.textContent.trim())`));
-    ok(!(await js(`!!${menuKey('DECODERS…')}`)) && (left.length !== 1 || await js(`!!${menuKey(String(left[0]).toUpperCase())}`)),
-       `6. one decoder left: its own key stands where DECODERS… stood (${left.join(', ')})`);
+    ok(!(await js(`!!${menuKey('MORE…')}`)) && (left.length !== 1 || await js(`!!${menuKey(String(left[0]).toUpperCase())}`)),
+       `6. one decoder left: its own key stands where MORE… stood (${left.join(', ')})`);
     ok(await js(`!!document.querySelector('#mModeViews [data-view="galleryBtn"]')`), '   ★ …and the menu carries the VIEWS (GALLERY)');
     if (left.length === 1) {
       const sole = menuKey(String(left[0]).toUpperCase());

@@ -25,12 +25,17 @@
  *   picture     FILES — an OpenWebRX's decoded pictures (VIEWS; was the colour 🖼 emoji)
  *   balloon     SONDES (RS41 radiosondes — a weather balloon with its instrument hanging below)
  *   satellite   SATELLITE (V12 — a body with two solar panels and its downlink waves)
+ *   logbook     DX LOG (b101 — a bound book, ruled: "a list or a diary … to show its a logbook", Stuart 12-01)
+ *   mic         FreeDV · M17 · DV ID (b101 — digital VOICE: a microphone on its stand)
+ *   more        MORE… (b101 — the door to the decoders, maps and gallery: three dots)
+ * DRM wears DAB's broadcast glyph (digital broadcasting).
  */
 
 export type ModeIconName =
   | 'aircraft' | 'ship' | 'beacon' | 'sensor' | 'aprs' | 'tv' | 'fax' | 'teleprinter'
   | 'morseKey' | 'keyboard' | 'spots' | 'broadcast' | 'clock' | 'radio' | 'map' | 'picture' | 'pager' | 'balloon' | 'satellite'
   | 'meshChat' | 'meshHex' | 'meshTri' | 'meshHam' | 'paraglider'
+  | 'logbook' | 'mic' | 'more'
   | 'servers' | 'list' | 'navtex' | 'zoomAuto' | 'zoomPause' | 'zoomLens' | 'noEntry' | 'nearest' | 'stats' | 'statsLine' | 'waterfall';
 
 /** One primitive of a glyph. `fill` = solid in the label colour; otherwise stroked (`w` = stroke width, default 1.8). */
@@ -231,6 +236,21 @@ export const MODE_ICONS: Record<ModeIconName, ModeIconPart[]> = {
     { c: [8.3, 9.3, 1.7], fill: true },
     { d: 'M3 17.5l5.2-5 4 3.8 2.8-2.7 5.5 5.2' },
   ],
+  logbook: [   // ★ b101 a bound logbook: the cover, its spine, ruled lines
+    { r: [4.5, 2.5, 15, 19, 1.8] },
+    { d: 'M8.5 2.5v19', w: 1.5 },
+    { d: 'M11.5 7.5h5M11.5 11h5M11.5 14.5h3.5', w: 1.5 },
+  ],
+  mic: [   // ★ b101 digital voice: a microphone on its stand
+    { r: [9, 2.5, 6, 11.5, 3] },
+    { d: 'M5.5 11a6.5 6.5 0 0 0 13 0', w: 1.6 },
+    { d: 'M12 17.5v3.5M8.5 21h7', w: 1.6 },
+  ],
+  more: [   // ★ b101 MORE…: three dots
+    { c: [5, 12, 1.9], fill: true },
+    { c: [12, 12, 1.9], fill: true },
+    { c: [19, 12, 1.9], fill: true },
+  ],
 };
 
 /**
@@ -270,7 +290,10 @@ export function modeIconFor(id: string): ModeIconName | null {
     case 'sat': case 'satellite': case 'orbcomm': case 'skyplot': return 'satellite';   // ★★ 2026-11-24 ORBCOMM + the sky plot (the gallery's kind)   // ★ V12 SATELLITE mode (one key for every satellite)
     case 'ft8': case 'ft4': case 'wspr': case 'js8': case 'jt65': case 'jt9': case 'q65': case 'fst4': case 'fst4w':
     case 'msk144': case 'digi': case 'spots': case 'spotsband': return 'spots';
-    case 'dab': case 'rds': case 'advrds': case 'same': case 'eas': return 'broadcast';
+    case 'dab': case 'rds': case 'advrds': case 'same': case 'eas': case 'drm': return 'broadcast';   // ★ b101 DRM beside DAB
+    case 'freedv': case 'm17': case 'dvsig': case 'dvid': return 'mic';   // ★ b101 digital voice
+    case 'dxlog': return 'logbook';   // ★ b101
+    case 'more': return 'more';       // ★ b101 the MORE… door
     case 'amateur': return 'radio';
     case 'time': return 'clock';
     case 'map': case 'spotsmap': case 'owrxmap': return 'map';

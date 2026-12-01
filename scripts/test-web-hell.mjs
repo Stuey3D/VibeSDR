@@ -92,11 +92,11 @@ try {
 
   console.log('── DECODERS: the HELL key ──');
   ok(await until(`!document.querySelector('#decodersPanel [data-dec="hell"]').hidden`, 8000), 'the key is offered');
-  // ★ the mode picker (the USB key) holds the DECODERS… door
+  // ★ the mode picker (the USB key) holds the MORE… door
   await ev(`(() => { const b = [...document.querySelectorAll('button, [role=button], .mMode, #mMode')].find(x => /^USB$/.test(x.textContent.trim()) && x.offsetParent); if (b) b.click(); return !!b; })()`);
   await sleep(500);
-  const openPanel = () => ev(`(() => { const b = [...document.querySelectorAll('button')].find(x => /^DECODERS…$/.test(x.textContent.trim()) && x.offsetParent); if (b) { b.click(); return true; } return false; })()`);
-  ok(!!(await openPanel()), 'DECODERS… opened from the mode picker');
+  const openPanel = () => ev(`(() => { const b = [...document.querySelectorAll('button')].find(x => /^MORE…$/.test(x.textContent.trim()) && x.offsetParent); if (b) { b.click(); return true; } return false; })()`);
+  ok(!!(await openPanel()), 'MORE… opened from the mode picker');
   await sleep(800);
   const place = await ev(`(() => { const b = document.querySelector('#decodersPanel [data-dec="hell"]'); const g = b && b.closest('.decGroup');
      const h = g && g.querySelector('.decGroupHead');
