@@ -47975,6 +47975,9 @@ void LocalSdrShim::setVibeServerRfAgc(bool on) {
     g_vibeAgcRspOn.store((on || g_agcLock.load()) ? 1 : 0, std::memory_order_relaxed);
 }
 static std::atomic<bool> g_rspDabDecim{false};
+/** ★ b101 the RSP's DAB front end by default: low-IF (true) or zero-IF as before (false) — see the rate change. Set by
+ *  measurement only (DAB weak lock is the crown jewel); VIBE_RSP_DAB_LOWIF overrides it. */
+static constexpr bool kRspDabLowIfDefault = false;
 void LocalSdrShim::setVibeServerRspVibeAgc(int choice) {
     // ★ BENCH: VIBE_RSP_VIBEAGC=0|1|2 overrides the owner's setting, for a same-binary A/B without touching their config.
     if (const char* e = std::getenv("VIBE_RSP_VIBEAGC")) choice = std::atoi(e);
@@ -55857,6 +55860,13 @@ void LocalSdrShim::setSampleRate(double rate) {
         actual = (uint32_t)llround(rtlActualRate(rate));
     } else if (rsp) {
         impl->sdrp->setDabDecimation(g_rspDabDecim.load(std::memory_order_relaxed));   // ★ owner switch, read at every rate change
+        /* ★★★ b101 LOW-IF DAB, SDRplay's own route (SdrplaySource::setDabLowIf): only while DAB holds the radio
+         *  (g_dabLockHeld is set before DAB's rate change and cleared before the way back), so no other mode ever runs
+         *  low-IF. VIBE_RSP_DAB_LOWIF=1/0, read once — flip it with a restart. Never reaches an RTL: this is the RSP
+         *  branch of the rate change, and the dongle's DAB path has no line here. */
+        { static const bool kLowIf = [] { const char* e = std::getenv("VIBE_RSP_DAB_LOWIF");
+                                          return (e && *e) ? std::atoi(e) != 0 : kRspDabLowIfDefault; }();
+          impl->sdrp->setDabLowIf(kLowIf && g_dabLockHeld.load(std::memory_order_relaxed)); }
         impl->sdrp->setSampleRate(rate);   // also moves the IF bandwidth to match the span
         /* ★★★ AND RE-INIT THE STREAM, NOT JUST UPDATE IT. Stuart, 2026-09-15: "Can we do an
          *     SDRplay API restart on switching to DAB mode?" — yes, and for every rate change: the

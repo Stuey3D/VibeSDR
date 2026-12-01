@@ -141,6 +141,18 @@ public:
      *  RSP1A's converter at 14 bits; 8.192 would not. Stuart's ask, 2026-09-15, for 10D. */
     void setDabDecimation(bool on) { dabDecim_ = on; }
     bool dabDecimation() const { return dabDecim_; }
+    /** ★★★ b101 DAB THE WAY SDRplay's OWN DAB DOES IT (Stuart 12-01, "ok do the sdrplay own dab route"): a 2.048 MS/s
+     *  request served LOW-IF — the converter at 8.192 MS/s, the tuner's IF at 2.048 MHz through the 1.536 MHz analogue
+     *  filter, down-converted and decimated by 4 inside the API (OpenRSP: Rsp1bCalc downConverter, kHalfBand4; the
+     *  official API documents the same Fs/IF/BW combination) and delivered at 2.048 MS/s, centred where asked.
+     *  Against zero-IF it takes the zero-IF DC correction OUT of the block (it sits 2.048 MHz away) and puts a 1.536
+     *  analogue filter before the ADC, so a strong neighbour block no longer reaches the converter — or the AGC, which
+     *  measures what we are handed (streamCb): the filtered block. Wins over setDabDecimation when both are on.
+     *  The shim sets it only while DAB holds the radio (g_dabLockHeld) — VIBE_RSP_DAB_LOWIF. */
+    void setDabLowIf(bool on) { dabLowIf_ = on; }
+    bool dabLowIf() const { return dabLowIf_; }
+    /** True when `hz` is served low-IF (see setDabLowIf). */
+    bool lowIfFor(double hz) const { return dabLowIf_ && hz > 2040000.0 && hz < 2060000.0; }
     /** ★★ V12 beta92 A SATELLITE PASS's IF FILTER (vibe_sat_if.h): a NARROWER analogue filter than the rate's own
      *  (bandwidthKHzForRate) while a pass is on — 200 / 300 / 600 kHz around a downlink and its Doppler. 0 = the rate's
      *  own, as ever. Kept here so a re-open or a rate change keeps it; never wider than the rate's, never under DAB
@@ -493,6 +505,7 @@ private:
     std::atomic<bool> apiFailed_{false};
     std::atomic<bool> serviceDead_{false};
     bool dabDecim_ = false;
+    bool dabLowIf_ = false;   // ★ b101 — see setDabLowIf
     int  ifBwOverrideKHz_ = 0;   // ★ beta92 a satellite pass's narrower IF filter (0 = the rate's)
     /** The filter for `fs`: the pass's narrower one where it applies, else the rate's own. */
     int  ifBwKHzFor(double fs, bool decim) const;

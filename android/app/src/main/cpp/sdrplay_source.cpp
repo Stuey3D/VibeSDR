@@ -671,6 +671,14 @@ bool SdrplaySource::open(int index, double sampleRateHz, double centreHz,
         // so the rate list stops at 2 MHz and this clamp is the belt to that braces.
         ch->tunerParams.ifType = sdrplay_api_IF_Zero;
         ch->ctrlParams.decimation.enable = 0;
+        // ★★ b101 low-IF DAB (setDabLowIf): the converter at 8.192 MS/s, IF 2.048 MHz, the 1.536 MHz filter; the API
+        //    delivers 2.048 MS/s at the requested centre. A reopen at the DAB rate keeps it.
+        if (lowIfFor(sampleRateHz)) {
+            if (dp) dp->fsFreq.fsHz = 8192000.0;
+            ch->tunerParams.ifType = sdrplay_api_IF_2_048;
+            ch->tunerParams.bwType = sdrplay_api_BW_1_536;
+            std::fprintf(stderr, "sdrplay: %.0f S/s served LOW-IF — converter 8192000 S/s, IF 2.048 MHz, 1.536 MHz filter (DAB)\n", sampleRateHz);
+        }
         ch->ctrlParams.dcOffset.DCenable = 1;
         ch->ctrlParams.dcOffset.IQenable = 1;
     }
@@ -884,19 +892,23 @@ void SdrplaySource::setSampleRate(double hz) {
     curRate_ = hz;                           // remembered for reopen()
     /* ★ Decimated DAB — see setDabDecimation(). The converter runs at 2x through the 5 MHz
      *   filter and the API hands back the requested rate. Every other rate: no decimation. */
-    const bool decim = dabDecim_ && hz > 2040000.0 && hz < 2060000.0;
-    impl_->params->devParams->fsFreq.fsHz = decim ? hz * 2.0 : hz;
+    const bool lowIf = lowIfFor(hz);                                  // ★ b101 — see setDabLowIf; wins over decimation
+    const bool decim = !lowIf && dabDecim_ && hz > 2040000.0 && hz < 2060000.0;
+    impl_->params->devParams->fsFreq.fsHz = lowIf ? 8192000.0 : decim ? hz * 2.0 : hz;
     if (impl_->params->rxChannelA) {
         auto* ch = impl_->params->rxChannelA;
         // ★ The IF bandwidth must follow the rate, or a wider span arrives already filtered.
         ch->tunerParams.bwType = (sdrplay_api_Bw_MHzT)ifBwKHzFor(hz, decim);   // ★ beta92 (a pass's narrower filter kept)
+        ch->tunerParams.ifType = lowIf ? sdrplay_api_IF_2_048 : sdrplay_api_IF_Zero;   // ★ b101 low-IF DAB
         ch->ctrlParams.decimation.enable           = decim ? 1 : 0;
         ch->ctrlParams.decimation.decimationFactor = decim ? 2 : 1;
         ch->ctrlParams.decimation.wideBandSignal   = decim ? 1 : 0;
     }
     if (decim) std::fprintf(stderr, "sdrplay: %.0f S/s served as %.0f S/s decimated by 2 through the 5 MHz filter (DAB decimation)\n", hz, hz * 2.0);
+    if (lowIf) std::fprintf(stderr, "sdrplay: %.0f S/s served LOW-IF — converter 8192000 S/s, IF 2.048 MHz, 1.536 MHz filter (DAB)\n", hz);
     api().Update(impl_->dev.dev, impl_->dev.tuner,
                  (sdrplay_api_ReasonForUpdateT)(sdrplay_api_Update_Dev_Fs
+                                              | sdrplay_api_Update_Tuner_IfType
                                               | sdrplay_api_Update_Tuner_BwType
                                               | sdrplay_api_Update_Ctrl_Decimation),
                  sdrplay_api_Update_Ext1_None);
@@ -1141,6 +1153,7 @@ void SdrplaySource::setGainTenthDb(int tenthDb) {
 /* ★★ V12 beta92 A SATELLITE PASS's IF FILTER (vibe_sat_if.h; the shim's vsRspSatIf). Only ever NARROWER than the rate's
  *  own filter, and never under DAB decimation (its 5 MHz is part of that arrangement). */
 int SdrplaySource::ifBwKHzFor(double fs, bool decim) const {
+    if (lowIfFor(fs)) return 1536;   // ★ b101 low-IF DAB: the 1.536 MHz filter is the point
     if (decim) return 5000;
     const int rate = bandwidthKHzForRate(fs);
     return ifBwOverrideKHz_ > 0 && ifBwOverrideKHz_ < rate ? ifBwOverrideKHz_ : rate;
