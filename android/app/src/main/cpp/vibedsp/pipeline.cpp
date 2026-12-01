@@ -55,6 +55,8 @@ constexpr float kRefBlockSec = 0.008f;
  *  window is a noisier reading, the meters' fast attack turns noise into a higher figure, and on a replay of Heart
  *  through an RTL-sized path CEQ then engaged where the live V4 never does. */
 constexpr float kMeterWindowSec = 0.032f;
+/** ★ b101: how far the WFM anti-alias stages keep flat, as a multiple of the channel half-width — see wideMp_. */
+constexpr double kWfmMeterHalfX = 1.4;
 /** ★ b101: CEQ's engage/release dwell — its "20 calls", at an RTL's 32 ms call. */
 constexpr float kCeqDwellSec = 20.0f * kMeterWindowSec;
 /** A per-call coefficient designed for a call of `refSec`, for a call of `blockSec`. */
@@ -578,8 +580,9 @@ void RxPipeline::rebuildAudio() {
                 trans  = std::max(cutoff * 0.5, trans_out / fsC);
                 if (smoothBw_) { const double chHalfLo = ssbLike ? chainBwLo_ : chainBwLo_ * 0.5; trans = (chHalfLo * 0.5) / fsC; }
             } else {
-                cutoff = chHalf / fsC;
-                trans  = std::max((fsOut - chHalf) / fsC - cutoff, cutoff * 0.5);
+                const double protC = mode_ == Mode::WFM ? chHalf * kWfmMeterHalfX : chHalf;   // ★ b101: as the build loop
+                cutoff = protC / fsC;
+                trans  = std::max((fsOut - protC) / fsC - cutoff, cutoff * 0.5);
             }
             trans = std::max(trans, 1e-3);
             int n = (int)std::ceil((last ? 5.5 : 3.3) / std::max(trans, 1e-4));
@@ -639,7 +642,11 @@ void RxPipeline::rebuildAudio() {
             // filter is tiny.
             // ★★ beta92: with a decoder tap on, they protect ITS band too (±decHalf, wider than an NFM listener's) —
             //    still the relaxed spec, a few taps more, and only while the tap runs.
-            const double prot = std::max(chHalf, decHalf);
+            /* ★★ b101 WFM: the anti-alias stages keep ±1.4 x the half-width FLAT, not ±1 x at -6 dB. The multipath meter
+             *  reads this stage's output (wideMp_), and a skirt at ±100 kHz puts a strong station's own deviation peaks
+             *  into its envelope — the false "multipath" the meter exists to tell apart from the real thing. The
+             *  channel filter after this is unchanged, so what the listener hears is unchanged. */
+            const double prot = std::max(mode_ == Mode::WFM ? chHalf * kWfmMeterHalfX : chHalf, decHalf);
             cutoff = prot / fs;
             trans  = std::max((fsOut - prot) / fs - cutoff, cutoff * 0.5);
         }
@@ -798,7 +805,11 @@ void RxPipeline::rebuildAudio() {
             // ★★★ b101: these meters read per WINDOW OF TIME (kMeterWindowSec, an RTL's 32 ms call), not per call — an
             //     RSP's call is one USB packet, and per call they read high on it (MultipathMeter::process).
             mpxNoise_.configure(chFs_, 17000.0, kMeterWindowSec);
-            multipath_.configure(chFs_, kMeterWindowSec);
+            // ★ b101: on the last stage's INPUT (lastFs_), not the channel — see wideMp_
+            wideMpFs_ = lastFs_ > 0.0 ? lastFs_ : sampleRate_;
+            wideMp_.configure(wideMpFs_, kMeterWindowSec);
+            wideMpDepth_.store(0.0f, std::memory_order_relaxed); wideMpOk_.store(true, std::memory_order_relaxed);
+            wideGuardLeft_ = 0;
             adaptIf_.configure(chFs_); adaptIf_.setBandwidth(ifBwHz_);
             nb_.configure(chFs_, 0.020, 4.0f, 8.0 / std::max(1.0, chFs_)); nbRate_ = 0.0f;   // 8 samples, as before
             /* ★ The deviation peak-hold's tune-in guard ("THE DEVIATION PEAK-HOLD MUST NOT COUNT THE
@@ -1134,6 +1145,15 @@ void RxPipeline::feed(const cf32* iq, int n) {
         int nc = n;
         const cf32* src = baseBuf_.data();
         for (auto& d : decs_) {
+            // ★★★ b101 THE MULTIPATH METER, on the last stage's input — before the channel filter's skirt can put its own
+            //     envelope dips into the reading (see wideMp_). Our own gain step's hold carried as the demod side does.
+            if (mode_ == Mode::WFM && &d == &decs_.back()) {
+                if (guardSec > 0.0f) wideGuardLeft_ = std::max(wideGuardLeft_, (long)(guardSec * wideMpFs_));
+                wideMp_.process(src, nc, /*measure=*/wideGuardLeft_ <= 0);
+                if (wideGuardLeft_ > 0) wideGuardLeft_ = std::max(0L, wideGuardLeft_ - (long)nc);
+                wideMpDepth_.store(wideMp_.depth(), std::memory_order_relaxed);
+                wideMpOk_.store(wideMp_.plausible(), std::memory_order_relaxed);
+            }
             // ★★ beta92 THE DECODER'S TAP: the last stage's INPUT through the decoder's own filter (setDecoderTap)
             if (decTap_ && cb_.decIq && &d == &decs_.back()) {
                 decBuf_.resize(decTap_->maxOut(nc));
@@ -1255,7 +1275,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
 
         // ★ The RAW reading first — what arrived, before we touch it. It is both the trigger for
         //   the equaliser and half of its scorecard, so it must never see the equaliser's output.
-        if (mode_ == Mode::WFM) multipath_.process(chB.data(), nc, /*measure=*/!gainGuard);
+        // ★ b101: measured on the DSP thread, BEFORE the channel filter — see wideMp_ (feed)
 
         // ── CEQ ──────────────────────────────────────────────────────────────────────────────
         // ★★★ GATED ON A GOOD SIGNAL WITH REAL MULTIPATH, because those are the only conditions in
@@ -1428,7 +1448,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
                     }
                 }
             }
-            const float d = multipath_.depth();
+            const float d = wideMpDepth_.load(std::memory_order_relaxed);
             const float p = d * d - expect * expect;
             multipathCorr_ = (p > 0.0f) ? std::sqrt(p) : 0.0f;
             // ★★ AND SAY WHEN WE CANNOT TELL. Below ~12 dB the correction is subtracting nearly
@@ -1445,7 +1465,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
             //     fall to 10. The gap is the point: a boundary crossed by noise alone is not a
             //     change of state.
             const float need = multipathValid_ ? 10.0f : 13.0f;
-            multipathValid_ = snrValid_ && multipath_.plausible() && (blendSnrDb_ > need);
+            multipathValid_ = snrValid_ && wideMpOk_.load(std::memory_order_relaxed) && (blendSnrDb_ > need);
         } else { multipathCorr_ = 0.0f; multipathValid_ = false; }
         if (sync_) {
             sync_->setAutoBw(amAutoBw_.load(std::memory_order_relaxed));

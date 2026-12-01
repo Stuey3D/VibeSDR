@@ -110,7 +110,15 @@ struct Gen {
     // ★ A small static reflection (y = x + a·e^{j1.1}·x[t − 3 µs]) — every rooftop has one. It puts the multipath figure a
     //   little under IMS's 0.06, where a meter that reads HIGH on small calls tips over and an honest one does not.
     double echoAmp = kEchoAmp; std::vector<cf32> hist; int hi = 0;
-    explicit Gen(double rate) : fs(rate) {
+    /* ★★ DENSE = a processed broadcast (Heart): 24 tones a channel, 60 Hz-15 kHz, random phases, ~Gaussian, scaled so
+     *  the composite peaks at 75 kHz, as an Optimod-style chain keeps it. The tone programme above reaches
+     *  full deviation only now and then; this one lives at the channel's edge, which is where the channel filter's own
+     *  skirt puts dips into the envelope (the false multipath of b101 — see wideMp_ in vibedsp.h). */
+    bool dense = false;
+    double tf[2][24] = {}, tp[2][24] = {};
+    explicit Gen(double rate, bool dns = false, double echo = kEchoAmp) : fs(rate), echoAmp(echo), dense(dns) {
+        std::mt19937 r{17}; std::uniform_real_distribution<double> u(0.0, 1.0);
+        for (int c = 0; c < 2; ++c) for (int k = 0; k < 24; ++k) { tf[c][k] = 60.0 * std::pow(250.0, u(r)); tp[c][k] = 2 * M_PI * u(r); }
         // carrier amplitude 0.3; noise power in 200 kHz 60 dB below the carrier's: per-sample variance over fs
         const double pc = 0.3 * 0.3, pn200 = pc * 1e-6;
         noiseSd = std::sqrt(pn200 * (fs / 200000.0) * 0.5);
@@ -125,7 +133,14 @@ struct Gen {
                            + 0.15 * std::sin(2 * M_PI * 7100.0 * t) + 0.12 * std::sin(2 * M_PI * 11000.0 * t);
             const double R = 0.30 * std::sin(2 * M_PI * 1300.0 * t) + 0.20 * std::sin(2 * M_PI * 3700.0 * t)
                            + 0.15 * std::sin(2 * M_PI * 5300.0 * t) + 0.12 * std::sin(2 * M_PI * 13100.0 * t);
-            const double mpx = 0.9 * 0.5 * ((L + R) + (L - R) * std::cos(2 * wp))
+            double Ld = L, Rd = R;
+            if (dense) {
+                Ld = 0.0; Rd = 0.0;
+                for (int k = 0; k < 24; ++k) { Ld += std::sin(2 * M_PI * tf[0][k] * t + tp[0][k]); Rd += std::sin(2 * M_PI * tf[1][k] * t + tp[1][k]); }
+                Ld *= 0.095; Rd *= 0.095;   // rms ~0.33 a channel: peaks at full deviation, as a processed station
+                                            // (no clipper here — its harmonics would land in the pilot gap and RDS)
+            }
+            const double mpx = 0.9 * 0.5 * ((Ld + Rd) + (Ld - Rd) * std::cos(2 * wp))
                              + (6.75 / 75.0) * std::cos(wp) + (3.0 / 75.0) * W.at(t * kFb) * std::cos(3 * wp);
             ph += 2 * M_PI * 75000.0 * mpx / fs;
             if (ph > M_PI) ph -= 2 * M_PI; else if (ph < -M_PI) ph += 2 * M_PI;
@@ -187,14 +202,14 @@ struct Result {
 
 /** `seconds` of the station at `fs`, fed `callSamples` per feed() — an RTL's 32 ms or an RSP's USB packet. Read every
  *  50 ms of signal after `settle` seconds. */
-Result run(double fs, int callSamples, double seconds = 7.0, double settle = 3.0) {
+Result run(double fs, int callSamples, double seconds = 7.0, double settle = 3.0, bool dense = false, double echo = kEchoAmp) {
     Cap cap; RxPipeline rx; RxPipeline::Callbacks cb{};
     cb.ctx = &cap; cb.audio = &Cap::onAudio; cb.rdsPs = &Cap::onPs; cb.rdsExt = &Cap::onExt; cb.rdsBer = &Cap::onBer;
     rx.setMeasureThread(false);
     rx.start(fs, 1024, 10.0, 48000, cb);
     rx.setDeemphasis(50e-6);
     rx.setTune(0.0, RxPipeline::Mode::WFM, 200000.0);
-    Gen gen(fs);
+    Gen gen(fs, dense, echo);
     Result r; std::vector<cf32> buf;
     const long total = (long)(fs * seconds), readEvery = (long)(fs * 0.05);
     long sinceRead = 0; bool lastCeq = false, haveLast = false;
@@ -257,6 +272,20 @@ int main() {
         ok(std::fabs(r.pilotKHz - ref.pilotKHz) < 0.15, L + "the pilot reads within 0.15 kHz of the reference");
         ok(r.groups > 20 && r.ber <= ref.ber + 2.0, L + "RDS decodes with no more errors than the reference (+2 %)");
         ok(r.scatter >= 0 && r.scatter <= ref.scatter + 8.0, L + "RDS constellation scatter within 8 points of the reference");
+    }
+    /* ★★★ b101 rx33 (Stuart 22:04): a CLEAN strong station must keep its full L-R. Heart read "multipath 2.6 % ·
+     *  clean · IMS blending L-R to 14.7k": the instrument called it clean while the listener's meter, reading the
+     *  channel filter's output, saw the filter's own skirt as multipath and IMS took the corner in. A dense,
+     *  processed programme at full deviation, no reflection: IMS must not act, on an RTL or an RSP. */
+    std::printf("-- dense processed programme at 75 kHz, no reflection (IMS must leave L-R alone) --\n");
+    for (const Case& c : { Case{ 2400000.0, 76800, "RTL 2.4 MS/s, 32 ms calls" }, Case{ 8000000.0, 1344, "RSP 8 MS/s, 1344-sample calls" },
+                           Case{ 3000000.0, 336, "RSP 3 MS/s, 336-sample calls" } }) {
+        const Result r = run(c.fs, c.call, 7.0, 3.0, /*dense=*/true, /*echo=*/0.0);
+        print(c.label, r);
+        const std::string L = std::string("dense, ") + c.label + ": ";
+        ok(r.mpCorr < 0.06, L + "the listener's multipath stays under IMS's 0.06 on a clean station");
+        ok(r.lmrMin >= 14900.0, L + "full L-R — IMS does not blend a clean station");
+        ok(r.ceqOnReads == 0, L + "CEQ stays off");
     }
     std::printf(failures ? "\n%d FAILURE(S)\n" : "\nALL PASS\n", failures);
     return failures ? 1 : 0;
