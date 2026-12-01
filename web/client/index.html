@@ -634,7 +634,7 @@ body.padTuck #mVfoDial, body.padTuck #mZoomDial {
    another 0.16em that a bare `8ch` does not account for — the same near-miss that made the signal
    figure twitch. The extra also leaves a little slack either side. */
 #mFreq { font-size: 1.85em; font-variant-numeric: tabular-nums; color: var(--ctl-freq, #fff); letter-spacing: 0.02em;
-         min-width: calc(8ch + 0.4em); text-align: center; }
+         min-width: calc(8ch + 0.4em); text-align: right; }   /* ★ b101 right: the digits sit against their fine tail / unit, no gap (Stuart 12-01) */
 /* ★★ WHITE, LIKE THE DIGITS THEY BELONG TO. `--unit` is a dark amber (#886600) that works on
    the flat bar but not HERE: these two sit on the meter gradient, which runs from deep red to
    bright green, and a dark amber on either end is unreadable even through the boxed backing.
@@ -651,6 +651,9 @@ body.padTuck #mVfoDial, body.padTuck #mZoomDial {
 #mFreqFine { font-size: 0.95em; color: var(--ctl-freq-fine, rgba(255,255,255,0.68)); letter-spacing: 0.02em;
              font-variant-numeric: tabular-nums; min-width: 2ch; display: inline-block;
              text-align: left; }
+/* ★★ b101 (Stuart 12-01: "the khz mark doesnt need such a large gap") — a kHz reading has no fine tail: its empty 2ch slot
+   (and the gap either side) pushed kHz away from the digits */
+#mFreqFine:empty { display: none; }
 #mUnit { font-size: 0.8em; color: #fff; }
 /* ★ THE AIRBAND CHANNEL LINE (src/utils/airband.ts): the spacing and the true frequency beside a
    channel name — "8.33 · 118.0083". Small and dimmed like the fine digits: the name is the figure,
@@ -663,7 +666,9 @@ body.padTuck #mVfoDial, body.padTuck #mZoomDial {
    the box lines its children up on the BASELINE, which sat the two-line group on the digits' foot */
 #mReads { display: inline-flex; flex-direction: column; justify-content: center; vertical-align: middle; margin-left: 0.45em; align-self: center;
           font-size: 0.62em; letter-spacing: 0.04em; line-height: 1.2; font-variant-numeric: tabular-nums; max-width: 15em;
-          border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 4px; padding: 0.1em 0.45em; }
+          /* ★★ b101 (Stuart 12-01: "rather than having a separate box a simple dividing line between its status and the main
+             frequency") — a rule on the left, no box round it */
+          border-left: 1px solid rgba(255, 255, 255, 0.35); padding: 0 0 0 0.5em; }
 #mReads[hidden], #mChan[hidden], #mAmSync[hidden], #mSatDop[hidden] { display: none; }
 #mChan, #mAmSync { display: block; color: rgba(255, 255, 255, 0.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #mChan, #mAmSync { white-space: pre; }   /* ★★ b101 the sync line's notch, like the airband channel, on its own second line */   /* ★★ b101 the airband channel on two lines ("CH 128.590" over "8.33 kHz") */
@@ -964,9 +969,13 @@ body.icomFollow #mZoomDial { opacity: 0.35; }
    "5K L|U 5K" · "50Hz L|U 2.4K" · "always on" · "above the SNR reading"). Hung ABOVE the SNR box, out of the row's flow, so
    it costs the island no width and the row no height; amber while AUTO is cutting the edges. */
 #mSnrCol { position: relative; display: inline-block; }
+/* ★★ b101 (Stuart 12-01 Safari: the SNR box's top border ran through the tab's text) — inside the wrapper the SNR box was an
+   INLINE box: its padding hung outside the wrapper, so the tab (anchored to the wrapper's top) sat over the box's border.
+   A block box fills the wrapper exactly; min-width works again too (it is ignored on an inline box). */
+#mSnrCol > #mSnr { display: block; }
 #mBwRead {
   position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); margin-bottom: -1px;
-  font-size: 0.5em; line-height: 1; letter-spacing: 0.04em; white-space: nowrap; pointer-events: none;
+  font-size: 0.58em; line-height: 1; letter-spacing: 0.03em; white-space: nowrap; pointer-events: none;   /* ★ b101 a touch bigger (Stuart 12-01) */
   color: rgba(255, 255, 255, 0.85); font-variant-numeric: tabular-nums;
   text-shadow: 0 0 3px #000, 0 0 2px #000;
   /* ★ sized for the widest reading ("999Hz L|U 999Hz", "100K L|U 100K"), so it never jumps as AUTO moves the edges */

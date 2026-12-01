@@ -145,8 +145,8 @@ try {
   //    outline beside the frequency, as a set of readings with it; the island is ONE size, so it can never widen it
   ok(await until(`(() => { const b = document.getElementById('mSatDop'); return !!b && !b.hidden && !!b.querySelector('svg.mSatIco') && !!b.querySelector('svg.mSatArr') && /DOPPLER/.test(b.textContent) && /ISS/.test(b.title); })()`, 6000),
      `the Doppler badge (${await ev(`document.getElementById('mSatDop')?.title || 'none'`)})`);
-  ok(await until(`(() => { const g = document.getElementById('mReads'), b = document.getElementById('mSatDop'); return document.getElementById('mFreqBox').contains(g) && g.contains(b) && !g.hidden && parseFloat(getComputedStyle(g).borderTopWidth) > 0; })()`, 3000),
-     'b101: the Doppler readout sits beside the frequency, in the readings\' thin outline');
+  ok(await until(`(() => { const g = document.getElementById('mReads'), b = document.getElementById('mSatDop'); return document.getElementById('mFreqBox').contains(g) && g.contains(b) && !g.hidden && parseFloat(getComputedStyle(g).borderLeftWidth) > 0 && parseFloat(getComputedStyle(g).borderTopWidth) === 0; })()`, 3000),
+     'b101: the Doppler readout sits beside the frequency, set off by a dividing line (no box — Stuart 12-01)');
   const live = await ev(`document.getElementById('mSatDop').innerText.replace(/\\s+/g, ' ').trim()`);
   ok(/A\.DOPPLER [+−]\d+\.\d kHz 4\d\d\.\d{4} MHz/.test(live), `b101: live — the shift and the frequency the signal is really on ("${live}")`);
   {
