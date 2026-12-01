@@ -208,6 +208,30 @@ bool identify(const std::vector<std::string>& w, std::string& call, std::string&
     return false;
 }
 
+/** ★★ 12-01 A SENTENCE READ AS ONE WORD (M9PSY's IQ, weekday 20 m: "4OE8CWGDER3ZBI" = OE8CWG DE R3ZBI, "IXR3ZBIDEHA6OZK" =
+ *  R3ZBI DE HA6OZ K — a fast exchange whose word gaps the reader took for letter gaps). Split at a "DE" whose RIGHT part is a
+ *  call (a trailing K dropped when the call without it is on MASTER.SCP and the call with it is not); the left part stays
+ *  a word of its own. Never for a word that is itself a call on MASTER.SCP. VIBE_CW_DEGLUE=0 off. Each piece is still one
+ *  reading — the copies rule decides the spot. */
+std::vector<std::string> deglue(const std::string& w) {
+    static const bool on = [] { const char* e = std::getenv("VIBE_CW_DEGLUE"); return !(e && std::string(e) == "0"); }();
+    if (!on || w.size() < 6 || CallBook::shared().scp(w)) return { w };
+    for (size_t i = 1; i + 2 < w.size(); ++i) {
+        if (w[i] != 'D' || w[i + 1] != 'E') continue;
+        std::string right = w.substr(i + 2), left = w.substr(0, i);
+        bool k = false;
+        if (right.size() > 3 && right.back() == 'K' && isCallsign(right.substr(0, right.size() - 1))
+            && CallBook::shared().scp(right.substr(0, right.size() - 1)) && !CallBook::shared().scp(right)) { right.pop_back(); k = true; }
+        if (!isCallsign(right)) continue;
+        std::vector<std::string> out;
+        if (!left.empty()) out.push_back(left);
+        out.push_back("DE"); out.push_back(right);
+        if (k) out.push_back("K");
+        return out;
+    }
+    return { w };
+}
+
 /** ★★ V12 12-01 a CALLER, echoed by the runner with the report — "DK8QY 5NN". The neural evaluator found M9PSY's coverage
  *  lead is mostly callers, which identify() never names. MASTER.SCP calls only. ON (2 copies) since 12-01: 42 min of CQ WW
  *  115 → 139 calls, every one right; 40 m unchanged. VIBE_CW_RPT=0 turns it off, =N asks N copies. */
@@ -1207,9 +1231,11 @@ struct Skimmer::Impl {
         for (char c : t) {
             if (c != ' ') { if (l.word.size() < 24) l.word += c; continue; }
             if (l.word.empty()) continue;
-            l.words.push_back(l.word);
-            if (l.words.size() > 8) l.words.erase(l.words.begin());
+            const std::vector<std::string> pieces = deglue(l.word);   // ★★ 12-01 "OE8CWGDER3ZBI" → OE8CWG DE R3ZBI
             l.word.clear();
+            for (size_t pi = 0; pi < pieces.size(); ++pi) {
+            l.words.push_back(pieces[pi]);
+            if (l.words.size() > 8) l.words.erase(l.words.begin());
             {   // ★ 12-01 WORD LOG (VIBE_CW_WORDLOG=1, the scoring tools only): every word every lane reads
                 static const bool wl = std::getenv("VIBE_CW_WORDLOG") != nullptr;
                 if (wl) std::fprintf(stderr, "W,%lld,%d,%d,%.0f,%d,%d,%s\n", (long long)now(), s.id, li, rfNow(s), li == s.best ? 1 : 0, s.confirmed ? 1 : 0, l.words.back().c_str());
@@ -1232,6 +1258,7 @@ struct Skimmer::Impl {
                     std::fprintf(stderr, "LN,%lld,%s,%.0f,%d,%d,%s\n", (long long)now(), call.c_str(), r, li, s.best, how.c_str());
                 }
             }
+            }   // ★ each piece of a de-glued word
         }
     }
     /** The reader's last word out (the signal is going): its letter and word end, and everything committed. */
