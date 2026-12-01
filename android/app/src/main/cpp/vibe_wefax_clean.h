@@ -678,6 +678,78 @@ inline size_t greyStreaks(std::vector<uint8_t>& g, int w, int h) {
     return n;
 }
 
+// ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// ★★ b101 ENHANCE (Stuart 12-01: "the removal side is too subtle" — make the chart's lines POP). ✗ EXPERIMENTAL, NOT WIRED:
+//   for Stuart to judge by eye. After the clean: (1) the local PAPER level = the lightest pixel within ±kEnhR (a separable
+//   max — ink is thinner than that), floored at kEnhBgFloor so a filled front or a black block is not "paper"; each pixel
+//   is divided by it, so grey paper and haze become white wherever the paper is; (2) a contrast curve on that: at or above
+//   kEnhWhite → white, at or below kEnhBlack → half as light (ink deepened), a straight line between — thin grey isobars
+//   and coasts get darker, faint grey haze and faint dashes lighter. (3) Ink (< kInk) is never made lighter, paper is only
+//   ever pushed lighter or kept, and the curve is monotonic: nothing is drawn that was not there, nothing changes place,
+//   nothing gets thicker. BOUNDED: one byte per pixel for the paper level + one row; O(pixels × kEnhR).
+// ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+constexpr int kEnhR = 7, kEnhBgFloor = 160, kEnhWhite = 210, kEnhBlack = 120;
+constexpr int kDeblur = 6, kDeblurH = 2;   ///< deblur strength in quarters (6 = 1.5×), and the extra along the row
+inline void enhance(std::vector<uint8_t>& g, int w, int h) {
+    if (w <= 0 || h <= 0 || g.size() != size_t(w) * size_t(h)) return;
+    const std::vector<uint8_t> in = g;                              // (ink is judged on what came in)
+    {   // (0) ★ DEBLUR: the saved chart was smoothed by crispLine's 5×5 [1 4 6 4 1]/16 (vibe_wefax_finish.h / wefaxCrisp.ts),
+        //     which runs fine strokes together ("1020" on 92d3). Undo some of it: g + kDeblur/4 × (g − that same blur),
+        //     horizontal kDeblurH/4 × as strong again (the strokes merge across the row). Integers; clamped 0…255.
+        std::vector<int32_t> t(g.size());
+        static const int K[5] = {1, 4, 6, 4, 1};
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                int a = 0;
+                for (int k = -2; k <= 2; ++k) a += K[k + 2] * g[size_t(std::max(0, std::min(h - 1, y + k))) * w + x];
+                t[size_t(y) * w + x] = a;                                          // ×16
+            }
+        std::vector<uint8_t> o(g.size());
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                int a = 0, hb = 0;
+                for (int k = -2; k <= 2; ++k) a += K[k + 2] * t[size_t(y) * w + std::max(0, std::min(w - 1, x + k))];
+                for (int k = -2; k <= 2; ++k) hb += K[k + 2] * g[size_t(y) * w + std::max(0, std::min(w - 1, x + k))];
+                const int p = g[size_t(y) * w + x];
+                const int v = p + (kDeblur * (256 * p - a)) / (4 * 256) + (kDeblurH * (16 * p - hb)) / (4 * 16);
+                o[size_t(y) * w + x] = uint8_t(std::max(0, std::min(255, v)));
+            }
+        g.swap(o);
+    }
+    std::vector<uint8_t> bg(g.size()), row(size_t(std::max(w, h)));
+    for (int y = 0; y < h; ++y) {                                   // max along rows
+        const uint8_t* r = &g[size_t(y) * w];
+        for (int x = 0; x < w; ++x) {
+            uint8_t m = 0;
+            for (int k = std::max(0, x - kEnhR); k <= std::min(w - 1, x + kEnhR); ++k) m = std::max(m, r[k]);
+            bg[size_t(y) * w + x] = m;
+        }
+    }
+    for (int x = 0; x < w; ++x) {                                   // then along columns
+        for (int y = 0; y < h; ++y) row[size_t(y)] = bg[size_t(y) * w + x];
+        for (int y = 0; y < h; ++y) {
+            uint8_t m = 0;
+            for (int k = std::max(0, y - kEnhR); k <= std::min(h - 1, y + kEnhR); ++k) m = std::max(m, row[size_t(k)]);
+            bg[size_t(y) * w + x] = m;
+        }
+    }
+    uint8_t lut[256];                                               // the curve on the paper-normalised value
+    for (int n = 0; n < 256; ++n) {
+        int v;
+        if (n >= kEnhWhite) v = 255;
+        else if (n <= kEnhBlack) v = n / 2;
+        else v = kEnhBlack / 2 + (n - kEnhBlack) * (255 - kEnhBlack / 2) / (kEnhWhite - kEnhBlack);
+        lut[n] = uint8_t(v);
+    }
+    for (size_t i = 0; i < g.size(); ++i) {
+        const int v = g[i], b = std::max<int>(bg[i], kEnhBgFloor);
+        const int n = std::min(255, v * 255 / b);
+        int o = lut[n];
+        if (in[i] < kInk) o = std::min(o, int(in[i]));              // ink never lighter (not even by the deblur)
+        g[i] = uint8_t(o);
+    }
+}
+
 struct Stats { size_t specks = 0, haze = 0, flat = 0, streaks = 0; };
 /** All the passes, in place, on 8-bit grey: STRONG adds S1 and S2 before the gentle three. */
 inline Stats clean(std::vector<uint8_t>& g, int w, int h, float sharpen = kSharpen, bool strong = false) {
