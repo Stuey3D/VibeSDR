@@ -271,8 +271,9 @@ import * as NM from '../utils/newModes';   // ★★★ beta96 new modes off on 
 import ServerTopBar from '../components/ServerTopBar';
 import DeviceCredentials from '../components/DeviceCredentials';
 import DeviceReset from '../components/DeviceReset';
-import { saveAdminPasswordOnDevice, savePinOnDevice } from '../services/serverChoiceStore';
-import { mdnsLabel } from '../utils/serverChoice';
+import { saveAdminPasswordOnDevice, savePinOnDevice, setChoice, storeFacts } from '../services/serverChoiceStore';
+import { mdnsLabel, SIMPLE_LIST_HEAD, SIMPLE_LIST_TEXT, SIMPLE_TO_FULL_KEY } from '../utils/serverChoice';
+import ServerKey from '../components/ServerKey';
 import { LANDING_LINKS_OPTIONS, LANDING_WHERE_OPTIONS, landingLinksNote, landingLinksSummary, normLandingLinks, normLandingWhere, type LandingLinks, type LandingLinksWhere } from '../utils/landingLinks';   // ★★ V12 beta98
 // ★★★ beta96 b96-setupux the screen in collapsible sections, in Stuart's order (src/utils/setupSections.ts)
 import SetupSection, { SectionAllRow, SetupGroupHead, SetupTabs } from '../components/SetupSection';
@@ -1595,6 +1596,15 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
   /** ★ The read is past its first few seconds — said plainly, never as an error. */
   const [prefsSlow, setPrefsSlow] = useState(false);
   const [running, setRunning] = useState<VibeServerInfo | null>(null);
+  /* ★★ b101 the RUNNING server is a VibeServer Simple (reached through Simple's "Full settings ›"): it is local network only,
+   *  so the listing switch would be a dead control — its place says why, with SWITCH TO VIBESERVER FULL (Stuart 12-01). */
+  const [runningSimple, setRunningSimple] = useState(false);
+  useEffect(() => {
+    if (!running) { setRunningSimple(false); return; }
+    let gone = false;
+    void storeFacts().then((f) => { if (!gone) setRunningSimple(!!f?.simple); }).catch(() => {});
+    return () => { gone = true; };
+  }, [running]);
   // ★★★ b100 the HF+'s firmware and rate offer, from the running server (see ahfHw above); kept for when it is stopped
   useEffect(() => {
     if (radio?.driver !== 'airspyhf' || !running?.port) return;
@@ -3199,7 +3209,16 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                   server already holds, so asking again would be asking twice.
               ★★ VibeServer only: RTL-TCP has no landing page, no PIN and no session limits, so it
                  has nothing to put in front of the public. */}
-            {publicSupported && protoEff === 'vibeserver' ? (
+            {publicSupported && protoEff === 'vibeserver' && runningSimple ? (
+            <View style={[styles.card, { borderColor: C.border, marginTop: 14 }]} testID="full-simple-listing">
+              <Text style={[styles.section, { color: C.section, fontFamily: F, marginTop: 0 }]}>{SIMPLE_LIST_HEAD}</Text>
+              <Text style={[styles.value, { color: C.textMuted, fontFamily: F, marginTop: 6 }]}>{SIMPLE_LIST_TEXT}</Text>
+              {/* ★★ b101 stops the Simple server and leaves the owner here, on Full's settings, to press Start */}
+              <ServerKey title={SIMPLE_TO_FULL_KEY} color={C.text} dim={C.textMuted} border={C.border} fontFamily={F}
+                testID="full-switch-full" sub="Stops the Simple server; set VibeServer Full up below and press Start."
+                onPress={() => { void setChoice('full'); setRunningSimple(false); stopAndSetup(); }} />
+            </View>
+            ) : publicSupported && protoEff === 'vibeserver' ? (
             <View style={[styles.card, { borderColor: C.border, marginTop: 14 }]}>
               <Text style={[styles.section, { color: C.section, fontFamily: F, marginTop: 0 }]}>
                 ADVERTISE ON VIBESDR.NET

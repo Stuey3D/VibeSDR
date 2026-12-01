@@ -138,7 +138,10 @@ object VibeRemoteSetup {
         o.put("lite", ctx.packageName.endsWith(".serverlite"))
         o.put("tv", ctx.packageManager.hasSystemFeature("android.hardware.type.television")
                     || ctx.packageManager.hasSystemFeature("android.software.leanback_only"))
-        val tunnel = try { VibeTunnel.isSupported(ctx) } catch (_: Throwable) { false }
+        // ★★ b101 …and never while a VibeServer Simple runs: it is local network only, so the page draws no listing switch
+        //    (a dead control — the save refuses it anyway; the app's own screen says why and offers SWITCH TO VIBESERVER FULL)
+        val tunnel = try { VibeTunnel.isSupported(ctx) } catch (_: Throwable) { false } &&
+                     !(VibeServerRestore.isShimServing() && VibeServerBoot.isSimple(s))
         o.put("tunnelSupported", tunnel)
         if (tunnel) o.put("listing", try {
             JSONObject(VibeTunnel.statusJson()).put("wanted", VibeTunnel.wanted(ctx))

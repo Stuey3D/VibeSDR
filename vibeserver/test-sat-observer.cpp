@@ -107,6 +107,13 @@ static void s4() {
     apply(e, src.owner(true, kIoLat, kIoLon));
     CHECK(e.observer(o) && near(o, kIoLat, kIoLon) && !clientPlaces(true, false, src.ownerSet()),
           "the owner's location arrives: it wins, and a listener may no longer place");
+    Engine e3; ObserverSource s3;
+    apply(e3, s3.owner(true, kIoLat, kIoLon, false));
+    apply(e3, s3.owner(false, 0, 0, false));
+    CHECK(!e3.haveObserver() && clientPlaces(true, false, s3.ownerSet()), "Simple: the owner empties the location → the sky is cleared, the listener's prompt returns");
+    Engine e4; ObserverSource s4;
+    apply(e4, s4.owner(false, 0, 0, false));
+    CHECK(!e4.haveObserver(), "Simple with no owner location ever: nothing to clear");
 }
 
 int main(int argc, char** argv) {

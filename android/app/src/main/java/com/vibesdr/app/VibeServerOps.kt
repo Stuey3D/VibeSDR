@@ -436,7 +436,14 @@ object VibeServerOps {
 
     // ── The public listing (cloudflared lives and dies with the process that spawned it — so, here) ───────────────
 
+    /** ★★ b101 a RUNNING VibeServer Simple is local network only: no listing, whichever screen or page asks (the /setup
+     *  page refuses on save too — VibeRemoteSetup.listingRefusal; this is the same rule where the tunnel starts). */
+    private fun simpleRunning(ctx: Context): Boolean =
+        try { VibeServerRestore.isShimServing() && VibeServerBoot.isSimple(VibeRemoteSetup.settings(ctx)) } catch (_: Throwable) { false }
+    private const val SIMPLE_NO_LIST = "VibeServer Simple is for local networks only \u2014 switch to VibeServer Full to list it publicly."
+
     private fun tunnelStart(ctx: Context, a: JSONObject): JSONObject {
+        if (simpleRunning(ctx)) return fail("simple", SIMPLE_NO_LIST)
         VibeTunnel.applyLoopbackTrust(true, a.optString("ownerProxies", ""))
         val done = java.util.concurrent.CountDownLatch(1)
         VibeTunnel.startTunnel(ctx, a.optInt("port", 0)) { url ->
@@ -452,6 +459,7 @@ object VibeServerOps {
     }
 
     private fun tunnelRepublish(ctx: Context, a: JSONObject): JSONObject {
+        if (simpleRunning(ctx)) return fail("simple", SIMPLE_NO_LIST)
         val port = a.optInt("port", 0); val name = a.optString("name", "")
         if (!VibeTunnel.isTunnelRunning() || port <= 0 || name.length < 2) return ok().put("json", VibeTunnel.statusJson())
         VibeTunnel.publish(ctx, name, a.optString("locator"), port, a.optString("radioModel"), a.optString("radioDriver"),

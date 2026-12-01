@@ -17,6 +17,8 @@
  *     ★ The same lists are in VibeServerBoot.kt — test_server_choice.ts reads that file and fails if they drift.
  */
 
+import { gridCentre } from '../services/grid';
+
 export type ServerChoice = 'simple' | 'full' | 'rtltcp';
 
 /** AsyncStorage: the last one used. Absent = never chosen → the list is shown. */
@@ -50,14 +52,22 @@ export function choicesFor(o: { lite: boolean; rtlTcpSupported: boolean; icom: b
 export const CHOICE_WORDS: Record<ServerChoice, { title: string; tag: string; desc: string }> = {
   // ★★★ beta96 (Stuart 11-26) the three entry labels, EXACTLY these words — the "(…)" is part of the label, not a tag.
   simple: { title: 'VibeServer Simple (Local Network Only)', tag: '',
-            desc: 'A name, a capture width, a waterfall rate and an optional PIN, then Start. Everyone on your home '
-                + 'network can listen; anyone else is refused. No internet listing, no sharing, no feeds.' },
+            desc: 'A name, a capture width, a waterfall rate, an optional PIN and an optional location, then Start. Everyone '
+                + 'on your home network can listen and gets every control; anyone else is refused. No internet listing, no '
+                + 'sharing, no feeds.' },
   full:   { title: 'VibeServer Full', tag: '',
             desc: 'Every setting, in two tabs (Server and Radio): PIN and admin password, public listing on vibesdr.net, '
                 + 'shared and locked ranges, decoders, background decoding, the community map and feeds.' },
   rtltcp: { title: 'RTL-TCP (Compatibility)', tag: '',
             desc: 'For SDR#, SDR++ or SDR Console, with VibeAGC. Local network only, one listener, no PIN.' },
 };
+/** ★★ b101 (Stuart 12-01) where Full has "List this server publicly": a running Simple server says why it is not listed,
+ *  and one key switches (it STOPS Simple, saves Full as the choice and opens Full's setup at its START — never auto-starts). */
+export const SIMPLE_LIST_HEAD = 'List publicly on VibeSDR.net';
+export const SIMPLE_LIST_TEXT =
+  'Currently in VibeServer Simple mode, which is for local network use only. To list publicly, switch to VibeServer Full.';
+export const SIMPLE_TO_FULL_KEY = 'SWITCH TO VIBESERVER FULL';
+
 /** The entry labels in list order — what the tour, About and the tests quote. */
 export const ENTRY_LABELS = [CHOICE_WORDS.simple.title, CHOICE_WORDS.full.title, CHOICE_WORDS.rtltcp.title] as const;
 
@@ -73,7 +83,25 @@ export function mdnsLabel(s: string): string {
 
 /** The keys Simple writes into the one settings store — and nothing else. */
 export const SIMPLE_KEYS = ['name', 'mdnsName', 'sampleRate', 'lockedRate', 'rateLock', 'maxFftRate', 'simple',
-                            'simplePin', 'simpleRawIq'] as const;
+                            'simplePin', 'simpleRawIq', 'serverLocation'] as const;
+
+/**
+ * ★★ b101 SIMPLE'S OPTIONAL SERVER LOCATION (Stuart 12-01) — the OWNER's location, under the key Full uses
+ *  (`serverLocation`, {mode, lat, lon, label, moving}), so the two screens show one place. A town or a locator, resolved
+ *  as Full's box resolves it (vibeServer.ts resolveLocation), snapped to its 6-character square's centre (gridCentre —
+ *  Full's privacy rule). Simple has no "moving" server: a place, or none. Empty = listeners give their own where a
+ *  feature needs one (satellites: satPlace.ts). Simple is local network only, so this publishes nothing beyond the LAN.
+ */
+export const SIMPLE_LOCATION_LABEL = 'Server location (optional)';
+export const SIMPLE_LOCATION_CAPTION =
+  'Fills in this receiver\u2019s location for everyone who connects \u2014 used for satellite passes and for range '
+  + 'estimates on the maps. Leave it empty and each listener is asked for their own location when they open those features.';
+export type SimpleLocation = { lat: number; lon: number; label?: string };
+export function simpleLocationValue(p: SimpleLocation | null): Record<string, unknown> {
+  if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return { mode: 'off', moving: false };
+  const c = gridCentre(p.lat, p.lon);
+  return { mode: 'manual', lat: c.lat, lon: c.lon, ...(p.label ? { label: String(p.label).slice(0, 80) } : {}), moving: false };
+}
 
 /**
  * ★★★ beta96 (Stuart 11-26) SIMPLE'S PIN — optional, digits only, up to 12 (the server PIN's own rule: ServerModeScreen,
@@ -136,7 +164,7 @@ export const LAN_ONLY_OFF: Record<string, string | boolean> = {
 
 /** What Simple sends to Start: its four, and the mark. The server merges them into the store (simpleMerge). */
 export function simpleStartConfig(o: { name: string; mdnsName: string; rate: number; topRate: number; fps: number;
-                                       pin?: string; rawIq?: number }) {
+                                       pin?: string; rawIq?: number; location?: SimpleLocation | null }) {
   const name = String(o.name || '').trim() || 'VibeSDR';
   const rate = Math.max(0, Math.round(o.rate || 0));
   return {
@@ -144,6 +172,7 @@ export function simpleStartConfig(o: { name: string; mdnsName: string; rate: num
     // ★ only when the screen has them (Simple's own); a start that does not (remote setup's) leaves the stored ones alone
     ...(o.pin !== undefined ? { simplePin: pinTyped(o.pin) } : {}),
     ...(o.rawIq !== undefined ? { simpleRawIq: o.rawIq === 1 ? 1 : 0 } : {}),
+    ...(o.location !== undefined ? { serverLocation: simpleLocationValue(o.location) } : {}),   // ★★ b101
     name,
     mdnsName: String(o.mdnsName || '').trim(),
     // ★ 0 = listeners choose their span: start at the radio's top rate (its own list), never pin.

@@ -20,12 +20,16 @@ public:
     struct Apply { enum Kind { None, Set, Clear } kind = None; double lat = 0, lon = 0; };
 
     /** The owner's published location changed (have = false: the owner has none now). */
-    Apply owner(bool have, double lat, double lon) {
+    Apply owner(bool have, double lat, double lon, bool keepSky = true) {
+        const bool had = ownerHave_;
         ownerHave_ = have; oLat_ = lat; oLon_ = lon;
         if (have) { fromDevice_ = false; return set(lat, lon); }
         // ★ No owner position any more: the device's fills in where there is one. Otherwise the engine keeps what it had
         //   (the behaviour before beta94 — an owner turning location off never cleared the sky).
         if (deviceHave_) { fromDevice_ = true; return set(dLat_, dLon_); }
+        // ★★ b101 …except where the LISTENER gives the position (VibeServer Simple, keepSky = false): an owner who empties
+        //    "Server location" must hand the sky to the listener's prompt, not leave their old place in it.
+        if (!keepSky && had) { Apply a; a.kind = Apply::Clear; return a; }
         return Apply();
     }
     /** The phone's own position (Local Hardware) changed (have = false: CLEAR, no position on this phone). */

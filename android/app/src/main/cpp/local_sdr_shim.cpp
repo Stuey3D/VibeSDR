@@ -50465,7 +50465,8 @@ void LocalSdrShim::setLocationJson(const std::string& json) {
     // ★★ V12 SATELLITES: the server's sky is computed for this same published position (brief §7: the grid-square centre
     //    is ample — a 6-character square shifts AOS/LOS by about a second)
     //    ★★ beta94 through ObserverSource: the owner's position wins over Local Hardware's own (setSatObserver)
-    { std::lock_guard<std::mutex> lk(g_satObsMtx); satObsApply(g_satObs.owner(haveLL, lat, lon)); }
+    //    ★★ b101 on a VibeServer Simple an owner place taken away clears the sky (the listener gives theirs — clientPlaces)
+    { std::lock_guard<std::mutex> lk(g_satObsMtx); satObsApply(g_satObs.owner(haveLL, lat, lon, !g_vsLanOnly.load(std::memory_order_relaxed))); }
 #if defined(__ANDROID__)
     /* ★★ V12 (2026-11-03) AND THE ITU REGION, on the app's own server — the Linux and Mac servers set it from their
      *  config in main.cpp; nothing on Android ever did, so it stayed Region 1 and unknown. Known here = the region

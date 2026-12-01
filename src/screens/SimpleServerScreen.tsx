@@ -3,7 +3,8 @@
  * being simple and we need that back").
  *
  * One short screen, the spirit of the July 2026 server screen (name, capture width, waterfall rate, Start):
- *   START (first, so nobody scrolls for it) · SERVER NAME · ADDRESS ON THIS NETWORK (.local) · PIN (optional) ·
+ *   START (first, so nobody scrolls for it) · SERVER NAME · ADDRESS ON THIS NETWORK (.local) · PIN (optional) · ★★ b101
+ *   SERVER LOCATION (optional — the owner's place; empty = each listener gives theirs) ·
  *   CAPTURE WIDTH · WATERFALL · RAW IQ OUT (Off / Local only)
  * ★★★ beta96 (Stuart 11-26): the PIN (digits, up to 12 — the server PIN's rule), HOME NETWORK ONLY ENFORCED (the engine
  *     refuses any client that is not on the local network — the RTL-TCP door's rule, `lanOnly`), and Full's RAW IQ OUT
@@ -33,13 +34,18 @@ import { NAME_KEY } from '../services/rtlTcpServer';
 import {
   getConnectedRadio, getVibeServerStatus, stopVibeServer, FPS_TIERS, fpsForTier, DEFAULT_FPS_TIER,
   type FpsTier, type VibeServerStatus,
+  // ★★ b101 the optional server location — Full's own resolver and store (one place for both screens)
+  resolveLocation, getManualServerLocation, setManualServerLocation, getServerLocationMode, setServerLocationMode,
 } from '../services/vibeServer';
+import { latLonToGrid } from '../services/grid';
 import { icomPresence } from '../services/icomRadio';
 import {
   getMdnsName, setMdnsName, setChoice, startSimpleServer, storeFacts, saveAdminPasswordOnDevice, setupAddressLine,
   adoptRemoteAdminPassword,
 } from '../services/serverChoiceStore';
-import { CHOICE_WORDS, mdnsLabel, pinProblem, pinTyped, remoteSettingsLine, SIMPLE_RAWIQ_CHOICES, simpleRawIqOffered } from '../utils/serverChoice';
+import { CHOICE_WORDS, mdnsLabel, pinProblem, pinTyped, remoteSettingsLine, SIMPLE_RAWIQ_CHOICES, simpleRawIqOffered,
+         SIMPLE_LIST_HEAD, SIMPLE_LIST_TEXT, SIMPLE_TO_FULL_KEY, SIMPLE_LOCATION_LABEL, SIMPLE_LOCATION_CAPTION,
+         type SimpleLocation } from '../utils/serverChoice';
 import { RATE_OPTIONS_AHF, RATE_OPTIONS_ASP, RATE_OPTIONS_HRF, RATE_OPTIONS_RSP, RATE_OPTIONS_RTL } from './ServerModeScreen';
 
 const Local: any = (NativeModules as any).VibeLocalSDR;
@@ -62,6 +68,7 @@ export default function SimpleServerScreen({ navigation, route, tokens }: Props)
   const [facts, setFacts] = useState<{ hasAdminPassword: boolean; remote: boolean; hasStore: boolean } | null>(null);
   const [pin, setPin] = useState('');
   const [rawIq, setRawIq] = useState(0);
+  const [locText, setLocText] = useState('');   // ★★ b101 Server location (optional): a town or a locator, '' = none
   const [mdnsHost, setMdnsHost] = useState('');
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,6 +91,13 @@ export default function SimpleServerScreen({ navigation, route, tokens }: Props)
       const rt = Number(g['vs_rate']); if (Number.isFinite(rt) && rt >= 0) setRate(rt);
       if (g['vs_fps'] === 'full' || g['vs_fps'] === 'half' || g['vs_fps'] === 'quarter') setFps(g['vs_fps']);
       setMdns(m); setRadio(r); setFacts(f);
+      // ★★ b101 the place Full also shows (one store): its name, else its locator
+      try {
+        if ((await getServerLocationMode()) === 'manual') {
+          const ml = await getManualServerLocation();
+          if (ml && !gone) setLocText(ml.label || latLonToGrid(ml.lat, ml.lon));
+        }
+      } catch { /* none */ }
       if (f) { setPin(f.simplePin || ''); setRawIq(f.simpleRawIq === 1 ? 1 : 0); }
       if (st?.running && st.port > 0) {
         setRunning({ ip: st.ip, port: st.port }); setStatus(st); runningRef.current = true;
@@ -145,18 +159,36 @@ export default function SimpleServerScreen({ navigation, route, tokens }: Props)
     }
     setStarting(true);
     const n = name.trim() || 'VibeSDR';
+    /* ★★ b101 THE SERVER LOCATION, resolved BEFORE anything stops or starts (a typo must not take the server down): a
+     *  locator offline, a town through the geocoder once — Full's resolveLocation and Full's store. Empty = none. */
+    let location: SimpleLocation | null = null;
+    const lt = locText.trim();
+    try {
+      if (lt) {
+        const known = await getManualServerLocation();
+        location = known && (known.label || latLonToGrid(known.lat, known.lon)) === lt ? known : await resolveLocation(lt);
+        if (!location) {
+          setError(`Not started \u2014 couldn\u2019t find "${lt}". Check the spelling, or enter a Maidenhead locator (e.g. IO92nh) \u2014 that needs no internet.`);
+          setStarting(false); return;
+        }
+        await setManualServerLocation(location);
+        await setServerLocationMode('manual');
+      } else {
+        await setServerLocationMode('off');
+      }
+    } catch { /* the start still carries it (location) */ }
     try {
       await AsyncStorage.multiSet([[NAME_KEY, n], ['vs_rate', String(isIcom ? 0 : rate)], ['vs_fps', fps]]);
       await setMdnsName(mdns.trim());
       await setChoice('simple');
       if (runningRef.current) { await stopVibeServer(); runningRef.current = false; }
       const info = await startSimpleServer({ name: n, mdnsName: mdns.trim(), rate: isIcom ? 0 : rate, topRate,
-                                             fps: fpsForTier(fps), pin, rawIq: rawIqOk ? rawIq : 0 });
+                                             fps: fpsForTier(fps), pin, rawIq: rawIqOk ? rawIq : 0, location });
       setRunning({ ip: info.ip, port: info.port }); runningRef.current = true; setNotSimple(false); setMdnsHost('');
     } catch (e: any) {
       setError(e?.message ?? 'Could not start VibeServer. Is a supported radio plugged in?');
     } finally { setStarting(false); }
-  }, [name, mdns, rate, fps, isIcom, topRate, pin, pinWhy, rawIq, rawIqOk]);
+  }, [name, mdns, rate, fps, isIcom, topRate, pin, pinWhy, rawIq, rawIqOk, locText]);
 
   const stop = useCallback(async () => {
     await stopVibeServer(); runningRef.current = false; setRunning(null); setStatus(null);
@@ -172,6 +204,14 @@ export default function SimpleServerScreen({ navigation, route, tokens }: Props)
     keepRef.current = true;
     navigation.replace('ServerMode', { vibeServerOnly: true, keepOnExit: !!runningRef.current });
   }, [navigation]);
+  /* ★★ b101 SWITCH TO VIBESERVER FULL (Stuart 12-01): stop Simple, Full is the choice, Full's setup opens at its START
+   *  (a fresh screen = the top) — the owner sets Full up and presses Start. Never auto-started. */
+  const switchToFull = useCallback(async () => {
+    await stopVibeServer(); runningRef.current = false; setRunning(null); setStatus(null);
+    await setChoice('full');
+    keepRef.current = true;
+    navigation.replace('ServerMode', { vibeServerOnly: true });
+  }, [navigation]);
   const toChoice = useCallback(() => {
     keepRef.current = !!runningRef.current;
     navigation.replace('ServerChoice', { choose: true });
@@ -186,11 +226,14 @@ export default function SimpleServerScreen({ navigation, route, tokens }: Props)
                     placeholder: C.placeholder, bad: C.bad, ok: C.ok, fontFamily: F };
 
   // ── The keys, in screen order, for the pad / keyboard (fields are reached with the TV remote's own focus) ──
+  // ★★ b101 running as Simple: SWITCH TO VIBESERVER FULL sits under the address card, above STOP (screen order = key order);
+  //    the ring still starts on STOP, so an Enter on arrival never stops the server by switching
+  const sw = running && !notSimple ? 1 : 0;
   const keys: Array<() => void> = running
-    ? [() => { void stop(); }, keepServing, toFull, ...(notSimple ? [() => { void start(); }] : []), toChoice]
+    ? [...(sw ? [() => { void switchToFull(); }] : []), () => { void stop(); }, keepServing, toFull, ...(notSimple ? [() => { void start(); }] : []), toChoice]
     : [() => { void start(); }, toFull, toChoice];
   const [hl, setHl] = useKeyList(keys.length, (i) => keys[i]?.(), back);
-  useEffect(() => { setHl(0); }, [!!running]);
+  useEffect(() => { setHl(running && !notSimple ? 1 : 0); }, [!!running, notSimple]);
 
   if (!loaded) return <SafeAreaView style={[s.root, { backgroundColor: C.bg }]}><ActivityIndicator color={C.keyAct} style={{ marginTop: 60 }} /></SafeAreaView>;
 
@@ -218,21 +261,29 @@ export default function SimpleServerScreen({ navigation, route, tokens }: Props)
               {remoteSettingsLine({ running, mdnsHost: host, hasAdminPassword: !!facts?.hasAdminPassword, remoteOn: !!facts?.remote })}
             </Text>
           </View>
+          {/* ★★ b101 where Full lists publicly: why not, and the one key that switches (SIMPLE_LIST_TEXT) */}
+          {!notSimple && (<>
+            <Text style={[s.section, { color: C.section, fontFamily: F }]}>{SIMPLE_LIST_HEAD}</Text>
+            <Text style={[s.hint, { color: C.textDim, fontFamily: F, marginTop: 4 }]} testID="simple-list-why">{SIMPLE_LIST_TEXT}</Text>
+            <ServerKey {...ink} focused={hl === 0} onFocusHere={() => setHl(0)} testID="simple-switch-full"
+              title={SIMPLE_TO_FULL_KEY} sub="Stops this server and opens VibeServer Full's setup — set it up there and press Start."
+              onPress={() => { void switchToFull(); }} />
+          </>)}
           {notSimple && (
             <Text style={[s.hint, { color: C.warn, fontFamily: F }]}>
               This server was started from VibeServer Full, with its settings — it is not limited to this network yet.
               &ldquo;Restart as Simple&rdquo; below makes it local-network-only.
             </Text>
           )}
-          <ServerKey {...ink} big first color={C.danger} border={C.danger} focused={hl === 0} onFocusHere={() => setHl(0)}
+          <ServerKey {...ink} big first color={C.danger} border={C.danger} focused={hl === sw} onFocusHere={() => setHl(sw)}
             testID="simple-stop" title="■ STOP SERVER" onPress={() => { void stop(); }} />
-          <ServerKey {...ink} color={C.ok} border={C.ok} focused={hl === 1} onFocusHere={() => setHl(1)}
+          <ServerKey {...ink} color={C.ok} border={C.ok} focused={hl === sw + 1} onFocusHere={() => setHl(sw + 1)}
             title={isLite ? '▶ Keep serving — minimise' : '▶ Keep serving and go back'} onPress={keepServing} />
-          <ServerKey {...ink} focused={hl === 2} onFocusHere={() => setHl(2)} testID="simple-to-full"
+          <ServerKey {...ink} focused={hl === sw + 2} onFocusHere={() => setHl(sw + 2)} testID="simple-to-full"
             title="Full settings ›" sub="The same server with every setting. It keeps running; it stays local-network-only until started from Full."
             onPress={() => { void toFull(); }} />
           {notSimple && (
-            <ServerKey {...ink} focused={hl === 3} onFocusHere={() => setHl(3)} title="Restart as Simple" onPress={() => { void start(); }} />
+            <ServerKey {...ink} focused={hl === sw + 3} onFocusHere={() => setHl(sw + 3)} title="Restart as Simple" onPress={() => { void start(); }} />
           )}
           <ServerKey {...ink} focused={hl === keys.length - 1} onFocusHere={() => setHl(keys.length - 1)}
             title="‹ Server type" onPress={toChoice} />
@@ -274,6 +325,12 @@ export default function SimpleServerScreen({ navigation, route, tokens }: Props)
         <Text style={[s.hint, { color: pinWhy ? C.bad : C.textDim, fontFamily: F }]}>
           {pinWhy || 'Digits only, up to 12. Listeners on your network enter it once; empty = anyone on your network may listen.'}
         </Text>
+
+        {/* ★★ b101 SERVER LOCATION (OPTIONAL) — the owner's place for every listener (Stuart 12-01) */}
+        <Text style={[s.section, { color: C.section, fontFamily: F }]}>{SIMPLE_LOCATION_LABEL.toUpperCase()}</Text>
+        <TextInput value={locText} onChangeText={setLocText} testID="simple-location" autoCorrect={false}
+          placeholder="Town or locator (e.g. Northampton or IO92nh)" placeholderTextColor={C.placeholder} style={inputStyle} />
+        <Text style={[s.hint, { color: C.textDim, fontFamily: F }]}>{SIMPLE_LOCATION_CAPTION}</Text>
 
         {!isIcom && (<>
           <Text style={[s.section, { color: C.section, fontFamily: F }]}>CAPTURE WIDTH</Text>

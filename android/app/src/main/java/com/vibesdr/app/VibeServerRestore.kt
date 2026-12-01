@@ -501,7 +501,8 @@ object VibeServerRestore {
 
         // Hand back the identity + station list JS would normally have published.
         val loc = p.getString(K_LOCJSON, "") ?: ""
-        if (loc.isNotEmpty()) VibeLocalSDR.setLocationJson(loc)
+        // ★★ b101 not for a Simple server: it applied its OWN location (or none) at start — VibeServerBoot.applySimpleLocation
+        if (loc.isNotEmpty() && !VibeServerBoot.isSimple(cfg)) VibeLocalSDR.setLocationJson(loc)
         try {
             val f = java.io.File(ctx.filesDir, "vs_stations.json")
             if (f.exists()) VibeLocalSDR.setStationsJson(f.readText())
