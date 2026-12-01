@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""eval_kiq.py — ★★ V12 2026-12-01 score a trained CW net on REAL IQ, offline, the way the skimmer would use it.
+
+Input: a patch dump from the skimmer (kiq-cw-replay with VIBE_CW_PATCHDUMP=<file>: every confirmed signal, every hop, its
+17-bin patch as int8 = 40·log10(P / (noise·ln 2))). For each signal the net reads its patches in time order (causal — as it
+would run live), CTC greedy-decodes the text, then calls are found with the skimmer's rules, simplified:
+  · a call is IDENTIFIED after CQ / DE / TEST / TU, or as "CALL TEST", or sent twice ("G4ABC G4ABC")
+  · a SPOT needs 2 copies at that frequency (±150 Hz), 3 in TEST context unless the call is on MASTER.SCP
+Output: spots in kiq-cw-replay's CSV (utc,call,khz,snr,how,wpm) — scored by the same tools as the classical skimmer.
+
+  python3 eval_kiq.py --model cwnn.pt --patch seg.patch --scp MASTER.SCP --out kiq-nn.csv [--text texts.txt]
+"""
+import argparse, re, time, collections, numpy as np, torch
+from train import CwNet, greedy
+from cwgen import ALPHABET
+
+REC = np.dtype([('t', '<i8'), ('id', '<i4'), ('rf', '<f4'), ('v', 'i1', 17)])
+CALL = re.compile(r'^(?=.*\d)(?=.*[A-Z])[A-Z0-9]{1,3}\d[A-Z0-9]{0,3}[A-Z](/[A-Z0-9]{1,4})?$')
+
+
+def is_call(w):
+    w2 = w.split('/')[0] if '/' in w and len(w.split('/')[0]) >= 3 else w
+    return 3 <= len(w2) <= 10 and bool(CALL.match(w2))
+
+
+def identify(words):
+    """The skimmer's identify(), simplified: (call, how) from the last words, or None."""
+    n = len(words)
+    if n < 2: return None
+    c, p = words[-1], words[-2]
+    if c == 'TEST' and is_call(p): return p, 'TEST'
+    if not is_call(c): return None
+    if p in ('DE', 'TU'): return c, 'TEST' if 'TEST' in words[-6:] else 'DE'
+    if p in ('CQ', 'TEST'): return c, 'TEST' if (p == 'TEST' or 'TEST' in words[-6:]) else 'CQ'
+    if p == c: return c, 'TEST' if 'TEST' in words[-6:] else 'DE'
+    return None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--model', required=True); ap.add_argument('--patch', required=True); ap.add_argument('--scp', required=True)
+    ap.add_argument('--out', required=True); ap.add_argument('--text', default='')
+    o = ap.parse_args()
+    scp = set(l.strip().upper() for l in open(o.scp) if l.strip() and l[0] not in '#!')
+    r = np.fromfile(o.patch, dtype=REC)
+    import os; v1 = 'v1' in os.path.basename(o.model)
+    net = CwNet(classes=len(ALPHABET) + 1, **({'c1': 48, 'c2': 64, 'hid': 96, 'bn': False} if v1 else {})); net.load_state_dict(torch.load(o.model, map_location='cpu')); net.eval()
+    by = collections.defaultdict(list)
+    for i in np.argsort(r['t'], kind='stable'): by[int(r['id'][i])].append(i)
+    copies = collections.defaultdict(list)          # (call, ~kHz) → [(t, how, rf)]
+    spots = []; texts = []
+    hop_ms = 1000.0 * 64 / 12000                    # 5.33 ms (the skimmer's hop)
+    for sid, idx in by.items():
+        if len(idx) < 60: continue                  # under a third of a second: nothing to read
+        rows = r[idx]
+        x = torch.tensor(np.clip(rows['v'].astype(np.float32) / 40.0, -1.0, 5.0))[None]   # [1, T, 17] log10 units, clipped as cwgen v2
+        with torch.no_grad(): lp = net(x)[0]
+        # greedy CTC with the frame of each character, so words carry a time
+        best = lp.argmax(-1).tolist(); chars = []; prev = 0
+        for k, b in enumerate(best):
+            if b != prev and b != 0: chars.append((ALPHABET[b - 1], int(rows['t'][min(len(rows) - 1, 2 * k)]), float(rows['rf'][min(len(rows) - 1, 2 * k)])))
+            prev = b
+        text = ''.join(c for c, _, _ in chars)
+        texts.append(f"{sid} {rows['rf'][0]/1e3:.1f} {text}")
+        words, wt = [], []
+        cur = ''; t0 = None; rf0 = None
+        for c, t, rf in chars + [(' ', 0, 0.0)]:
+            if c == ' ':
+                if cur:
+                    words.append(cur); wt.append((t0, rf0))
+                    got = identify(words)
+                    if got:
+                        call, how = got
+                        key = (call, round(rf0 / 150))
+                        copies[key].append((t0, how, rf0))
+                        need = 2 if how != 'TEST' or call in scp else 3
+                        if len(copies[key]) == need:
+                            spots.append((t0, call, rf0, how))
+                cur = ''
+            else:
+                if not cur: t0, rf0 = t, rf
+                cur += c
+    with open(o.out, 'w') as f:
+        f.write('utc,call,khz,snr,how,wpm\n')
+        for t, call, rf, how in sorted(spots):
+            f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t / 1000))},{call},{rf / 1e3:.1f},0,{how},0\n")
+    if o.text:
+        open(o.text, 'w').write('\n'.join(texts))
+    print(f"{len(by)} signals, {len(spots)} spots, {len(set(s[1] for s in spots))} calls → {o.out}")
+
+
+if __name__ == '__main__':
+    main()

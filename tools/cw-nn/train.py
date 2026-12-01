@@ -27,16 +27,18 @@ class CausalConv(nn.Module):
 
 
 class CwNet(nn.Module):
-    def __init__(self, bins=17, classes=43):
+    """v2 (12-01): BatchNorm after each conv (folds into the conv's weights at export — free at run time), wider. Still causal,
+    still streaming. width/hidden pick the size: v1 = 48/64/96 (91 k params), v2 = 64/96/128 (~170 k)."""
+    def __init__(self, bins=17, classes=43, c1=64, c2=96, hid=128, bn=True):
         super().__init__()
-        self.c1 = CausalConv(bins, 48, 5)
-        self.c2 = CausalConv(48, 64, 5, stride=2)
-        self.c3 = CausalConv(64, 64, 5, dil=2)
-        self.gru = nn.GRU(64, 96, batch_first=True)
-        self.out = nn.Linear(96, classes)
+        self.c1 = CausalConv(bins, c1, 5); self.b1 = nn.BatchNorm1d(c1) if bn else nn.Identity()
+        self.c2 = CausalConv(c1, c2, 5, stride=2); self.b2 = nn.BatchNorm1d(c2) if bn else nn.Identity()
+        self.c3 = CausalConv(c2, c2, 5, dil=2); self.b3 = nn.BatchNorm1d(c2) if bn else nn.Identity()
+        self.gru = nn.GRU(c2, hid, batch_first=True)
+        self.out = nn.Linear(hid, classes)
     def forward(self, x):                       # x [B, T, bins]
         h = x.transpose(1, 2)
-        h = Fn.relu(self.c1(h)); h = Fn.relu(self.c2(h)); h = Fn.relu(self.c3(h))
+        h = Fn.relu(self.b1(self.c1(h))); h = Fn.relu(self.b2(self.c2(h))); h = Fn.relu(self.b3(self.c3(h)))
         h, _ = self.gru(h.transpose(1, 2))
         return Fn.log_softmax(self.out(h), dim=-1)  # [B, T', classes]
 

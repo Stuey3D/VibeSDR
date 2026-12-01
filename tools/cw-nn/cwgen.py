@@ -112,13 +112,13 @@ def sample(calls, secs, rng):
         off = rng.choice([-1, 1]) * rng.uniform(60, 400)
         x += (e3 * 10 ** (rng.uniform(-20, 10) / 20) * np.exp(2j * np.pi * off * t)).astype(np.complex64)
     # noise: SNR in the signal's 46.875 Hz bin
-    snr = rng.triangular(0, 30, 10)        # ★ like real skimmed CW (the UberSDR cluster's CW spots: median ≈ 10 dB per bin)
+    snr = rng.triangular(0, 45, 12)        # ★ like real skimmed CW (cluster median ≈ 10 dB per bin), up to 45: contest runners (v2)
     sigma = np.sqrt(FS / 46.875 / (10 ** (snr / 10)) / 2)
     nr = np.random.default_rng(rng.randint(0, 2**31))
     x += (sigma * (nr.standard_normal(n) + 1j * nr.standard_normal(n))).astype(np.complex64)
     p = stft_patch(x, 0)
     noise = np.median(p) + 1e-12
-    feat = np.log10(p / noise + 1e-3).astype(np.float16)            # log power over the patch's noise floor
+    feat = np.clip(np.log10(p / noise + 1e-3), -1.0, 5.0).astype(np.float16)   # log power over the noise floor; v2: floor clipped
     label = np.array([SYM[c] for c in text if c in SYM], np.int16)
     return feat, label, text, snr, wpm
 

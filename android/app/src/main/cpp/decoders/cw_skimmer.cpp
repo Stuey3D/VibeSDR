@@ -642,7 +642,26 @@ struct Skimmer::Impl {
     }
 
     // ── one signal, one hop ──
+    /** ★ V12 12-01 THE NEURAL DECODER'S VIEW, exported (VIBE_CW_PATCHDUMP=<file>, the scoring tools only — off: one cached
+     *  pointer): every confirmed signal, every hop — UTC ms (i64), signal id (i32), RF Hz (f32), then 17 bytes: the bins
+     *  bin−8 … bin+8 as round(40 · log10(P / (noise · ln 2))) clamped to int8 (cwgen.py's normalisation: the patch's median
+     *  power, which is ln 2 × the noise mean the skimmer tracks). tools/cw-nn reads it to score a trained net on real IQ. */
+    void patchDump(const Sig& s) {
+        static FILE* f = [] { const char* e = std::getenv("VIBE_CW_PATCHDUMP"); return e ? std::fopen(e, "wb") : nullptr; }();
+        if (!f || !s.confirmed) return;
+        const float mu = noiseAt(s.bin) * 0.6931f;
+        int8_t v[17];
+        for (int k = -8; k <= 8; ++k) {
+            const int b = std::max(0, std::min(nw - 1, s.bin + k));
+            const float x = 40.0f * std::log10(std::max(P[(size_t)b], 1e-30f) / mu + 1e-3f);
+            v[k + 8] = (int8_t)std::max(-128.0f, std::min(127.0f, std::round(x)));
+        }
+        const int64_t t = now(); const int32_t id = s.id;
+        const double off = preciseOffset(s); const float rf = (float)(owner->rfOf ? owner->rfOf(s.id, off) : off);
+        std::fwrite(&t, 8, 1, f); std::fwrite(&id, 4, 1, f); std::fwrite(&rf, 4, 1, f); std::fwrite(v, 1, 17, f);
+    }
     void stepSignal(Sig& s) {
+        patchDump(s);
         const float p = P[(size_t)s.bin];
         s.hist[s.hpos] = p;
         for (int k = 0; k < 4; ++k) s.probe[k][s.hpos] = P[(size_t)probeBin(s.bin, k)];
