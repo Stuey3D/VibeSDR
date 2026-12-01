@@ -4483,6 +4483,20 @@ function mapDeckVars() {
 }
 { const t = document.getElementById('rxTimeLeft'); if (t && typeof MutationObserver !== 'undefined') new MutationObserver(() => mapTimeSync()).observe(t, { attributes: true, childList: true, characterData: true, subtree: true }); }
 
+/* ★★ b101 THE DRAWN PASSBAND'S HYSTERESIS. An edge only sets out for a new place when AUTO has moved it clearly — more than
+ *  6 % of that edge's distance from the dial and at least 150 Hz — and then GLIDES there (a fifth of the way a frame), so a
+ *  passband AUTO nudges by a few hertz every report stays put, and a real cut is seen to happen. A user's own drag moves
+ *  far more than the deadband, so it still follows at once (the glide takes ~10 frames). */
+const pbDraw = { low: NaN, high: NaN, goalLow: NaN, goalHigh: NaN };
+function passbandDrawn(lo: number, hi: number): { low: number; high: number } {
+  const moved = (goal: number, v: number) => !Number.isFinite(goal) || Math.abs(v - goal) > Math.max(150, 0.06 * Math.abs(v));
+  if (moved(pbDraw.goalLow, lo)) pbDraw.goalLow = lo;
+  if (moved(pbDraw.goalHigh, hi)) pbDraw.goalHigh = hi;
+  const glide = (v: number, goal: number) => (!Number.isFinite(v) || Math.abs(goal - v) < 1 ? goal : v + (goal - v) * 0.2);
+  pbDraw.low = glide(pbDraw.low, pbDraw.goalLow); pbDraw.high = glide(pbDraw.high, pbDraw.goalHigh);
+  return { low: pbDraw.low, high: pbDraw.high };
+}
+
 function renderFrame(frameTs: number) {
   if (!wf || !spec) return;
   renderClock.tick(frameTs);
@@ -4517,8 +4531,13 @@ function renderFrame(frameTs: number) {
   const wide = dabWideNow();
   wf.vfoWide = !!wide;
   wf.vfoWideLabel = wide ? wide.label : '';
-  wf.filterLow = wide ? wide.lo : bp ? bp[0] : skim ? -segW / 2 : spec.bandwidthLow;
-  wf.filterHigh = wide ? wide.hi : bp ? bp[1] : skim ? segW / 2 : spec.bandwidthHigh;
+  /* ★★ b101 (Stuart 12-01: "the VFO should also grow and shrink in the auto modes to reflect what it's actually doing") —
+   *  under AUTO the passband drawn is the one AUTO is applying (shownEdges — the same edges the sliders and the edge labels
+   *  show), not the listener's ceiling. */
+  const heard = shownEdges({ low: spec.bandwidthLow, high: spec.bandwidthHigh }, autoOn(), bwAutoState);
+  const pb = passbandDrawn(heard.low, heard.high);   // ★ with hysteresis + a glide (Stuart: "so it doesnt constantly wobble")
+  wf.filterLow = wide ? wide.lo : bp ? bp[0] : skim ? -segW / 2 : pb.low;
+  wf.filterHigh = wide ? wide.hi : bp ? bp[1] : skim ? segW / 2 : pb.high;
   abDraw();   // ★★ V12 VFO A/B — the other needle, the labels, the brightness
   const measuring = isPerf();
   const t0 = measuring ? performance.now() : 0;
@@ -22653,22 +22672,16 @@ function syncBw() {
   hi.value = String(Math.min(max, Math.max(0, shown.high)));
   $('bwLoVal').textContent = edgeLabel(shown.low);
   $('bwHiVal').textContent = edgeLabel(shown.high);
-  // ★★ b101 the island's passband readout, above the SNR — the edges as heard (AUTO's while it cuts), hidden where the
-  //    width means nothing (the same modes the slider row hides for)
-  { const rd = document.getElementById('mBwRead');
-    if (rd) {
-      // ★ the modes whose width means nothing; the WHOLE-RADIO modes (DAB, ADS-B, AIR & SEA, ISM, …) are judged by the deck
-      //   (mobile.ts syncBwRead), which polls them — this only writes the edges
-      const none = spec.mode === 'drm' || spec.mode === 'freedv' || spec.mode === 'm17' || spec.mode === 'dvsig';
-      const t = none ? '' : bwReadText(shown.low, shown.high);
-      if (rd.dataset.t !== t) {
-        rd.dataset.t = t;
-        // ★ built from numbers we formatted (bwEdgeText), never from the network as text
-        rd.innerHTML = t ? `<span class="bwL">${bwEdgeText(shown.low)} L</span><span class="bwMid">|</span><span class="bwU">U ${bwEdgeText(shown.high)}</span>` : '';
-      }
-      const cutting = autoOn() && !!bwAutoState?.on && !!bwAutoState?.cut;
-      if (rd.classList.contains('auto') !== cutting) rd.classList.toggle('auto', cutting);
-    } }
+  // ★★ b101 (Stuart 12-01) the passband readout lives AT THE PASSBAND'S EDGES on the spectrum (waterfall.ts edgeLabels), not
+  //    over the SNR any more — hidden where the width means nothing (the slider row's own modes; whole-radio modes clear it too)
+  if (wf) {
+    const none = spec.mode === 'drm' || spec.mode === 'freedv' || spec.mode === 'm17' || spec.mode === 'dvsig'
+      || dabOn || adsbOn || ismOn || aisOn;
+    const khz = (hz: number) => { const a = Math.abs(hz); return a < 1000 ? `${Math.round(a)} Hz` : `${(a / 1000).toFixed(1).replace(/\.0$/, '')} kHz`; };
+    wf.edgeInfo = none ? null : { lo: khz(shown.low), hi: khz(shown.high), how: autoOn() ? 'Auto' : 'Manual',
+                                  cutting: autoOn() && !!bwAutoState?.on && !!bwAutoState?.cut };
+  }
+  { const rd = document.getElementById('mBwRead'); if (rd && !rd.hidden) rd.hidden = true; }
 }
 
 function initBw() {

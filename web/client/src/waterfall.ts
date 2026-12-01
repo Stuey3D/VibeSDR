@@ -378,6 +378,9 @@ export class Waterfall {
    *  colour; null while VFO B is off. Brightness cross-fades are worked out by main.ts each frame (vfoAB.needleAlpha). */
   vfoLiveColor = '';
   vfoLiveLabel = '';
+  /** ★★ b101 (Stuart 12-01) the passband's edges, written at the edges themselves: "Lower / Auto / 5 kHz" against the low
+   *  edge, "Upper / Auto / 5 kHz" against the high one. null = none (a mode with no sidebands). `cutting` = AUTO is trimming. */
+  edgeInfo: { lo: string; hi: string; how: string; cutting: boolean } | null = null;
   /** ★★ V12 LISTEN's label row (markerLabelY's stack): 0, or above the block rows on a wide DAB view (dabLiveRow). */
   private liveRow = 0;
   /** ★★ the wide DAB view's tuned box carries the needle's readout this frame (dabLabelLayout `merged`) */
@@ -1631,9 +1634,10 @@ export class Waterfall {
       void dpr2;
       // ★★ a wide DAB view with the received block in view: its box IS the readout ("194.064M: DAB 7D" over the name —
       //    dabBlockView.ts dabLabelLayout `merged`), so the needle draws none of its own; without one, centred on the needle
-      if (!(primary && this.readoutMerged))
-        this.markerLabel(ctx, nX, W, this.markerLabelY(H, primary ? this.liveRow : this.liveRow ? this.liveRow + 1 : 2), label, col,
-                         primary && this.liveRow > 0);
+      const liveRowNow = primary ? this.liveRow : this.liveRow ? this.liveRow + 1 : 2;
+      const live = !(primary && this.readoutMerged)
+        ? this.markerLabel(ctx, nX, W, this.markerLabelY(H, liveRowNow), label, col, primary && this.liveRow > 0) : null;
+      if (this.edgeInfo) this.edgeLabels(ctx, W, H, loX, hiX, col, live, liveRowNow);
     }
 
     ctx.restore();
@@ -1722,6 +1726,64 @@ export class Waterfall {
     return 96 * dpr + stack * row;
   }
 
+  /** ★★ b101 the passband readout AT ITS EDGES (Stuart 12-01: "where the VFO has the upper and lower edge, display the mode at
+   *  the bandwidth"): three lines outside each edge near the top of the spectrum — Lower / Auto|Manual / width against the
+   *  low edge (right-aligned), Upper / … against the high one (left-aligned); flipped inside an edge that is too near the
+   *  screen side; not drawn when the passband is too narrow on screen to tell the edges apart. */
+  /** ★★ b101 the passband readout AT ITS EDGES (Stuart 12-01: "where the VFO has the upper and lower edge, display the mode at
+   *  the bandwidth" · "same colour as the VFO, like the LISTEN labels" · "if the LISTEN label is too wide for a comfortable gap
+   *  they raise above it" · "collision avoidance with the other spectrum labels" · "they stay symmetrical — if one raises the
+   *  other does too"). Two blocks of three lines on the label row grid — Lower / Auto|Manual / width against the low edge
+   *  (right-aligned, outside), Upper / … against the high one — their FOOT level with LISTEN, both lifted together a row at a
+   *  time until neither touches LISTEN nor any placed label. Not drawn when the passband is too narrow on screen to tell the
+   *  edges apart, nor when the stack would leave the spectrum. */
+  private edgeLabels(ctx: CanvasRenderingContext2D, W: number, H: number, loX: number, hiX: number, col: string,
+                     live: { x0: number; x1: number } | null, liveRow: number) {
+    const e = this.edgeInfo; if (!e) return;
+    const dpr = renderDpr();
+    if (hiX - loX < 10 * dpr) return;
+    ctx.save();
+    ctx.font = `${10 * dpr}px ui-monospace, Menlo, monospace`;
+    ctx.textBaseline = 'alphabetic';
+    const pad = 5 * dpr, gap = 6 * dpr;
+    const L = ['Lower', e.how, e.lo], U = ['Upper', e.how, e.hi];
+    const twOf = (ls: string[]) => Math.max(...ls.map((t) => ctx.measureText(t).width));
+    const twL = twOf(L), twU = twOf(U);
+    // each block outside its edge, flipped inside where the screen ends
+    const lOut = loX - pad - twL >= 0, uOut = hiX + pad + twU <= W;
+    const lx = lOut ? loX - pad - twL : loX + pad, ux = uOut ? hiX + pad : hiX - pad - twU;
+    const boxes = [{ x0: lx - 3 * dpr, x1: lx + twL + 3 * dpr }, { x0: ux - 3 * dpr, x1: ux + twU + 3 * dpr }];
+    const hits = (a: { x0: number; x1: number }, b: { x0: number; x1: number }) => a.x0 < b.x1 + gap && b.x0 < a.x1 + gap;
+    const rowsClear = (r: number) => {
+      for (const bx of boxes) {
+        if (live && r <= liveRow && liveRow <= r + 2 && hits(bx, live)) return false;
+        for (const p of this.knownPlaced) {
+          const span = Math.max(1, p.span ?? 1);
+          if (p.row + span - 1 >= r && p.row <= r + 2 && hits(bx, { x0: p.lx, x1: p.lx + p.w })) return false;
+        }
+      }
+      return true;
+    };
+    let r = liveRow;
+    while (r < liveRow + 12 && !rowsClear(r)) r++;
+    const topY = this.markerLabelY(H, r + 2);
+    if (!rowsClear(r) || topY < 12 * dpr) { ctx.restore(); return; }   // ★ no clean place: say nothing rather than overlap
+    const block = (x: number, tw: number, lines: string[], flushRight: boolean) => {
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = 'rgba(0,0,0,0.65)';
+      ctx.fillRect(x - 3 * dpr, topY - 9 * dpr, tw + 6 * dpr, this.markerLabelY(H, r) - topY + 13 * dpr);
+      lines.forEach((t, i) => {
+        // ★ the VFO's own colour, as LISTEN; the AUTO line a touch dimmer while AUTO is not trimming
+        ctx.fillStyle = col; ctx.globalAlpha = i === 1 && !e.cutting ? 0.75 : 1;
+        const w = ctx.measureText(t).width;
+        ctx.fillText(t, flushRight ? x + tw - w : x, this.markerLabelY(H, r + 2 - i));
+      });
+    };
+    block(lx, twL, L, lOut);    // ★ flush against the edge: right-aligned outside the low edge
+    block(ux, twU, U, !uOut);
+    ctx.restore();
+  }
+
   private markerLabel(
     ctx: CanvasRenderingContext2D, x: number, W: number, y: number,
     text: string, colour: string, centred = false,
@@ -1737,6 +1799,7 @@ export class Waterfall {
     ctx.fillStyle = colour;
     ctx.textBaseline = 'alphabetic';
     ctx.fillText(text, lx, y);
+    return { x0: lx - 3 * dpr, x1: lx + tw + 3 * dpr };
   }
 
   /**

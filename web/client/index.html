@@ -974,26 +974,22 @@ body.icomFollow #mZoomDial { opacity: 0.35; }
    A block box fills the wrapper exactly; min-width works again too (it is ignored on an inline box). */
 #mSnrCol > #mSnr { display: block; }
 #mBwRead {
-  position: absolute; right: 0; bottom: 100%; margin-bottom: 0;   /* ★ b101 anchored to the SNR box's RIGHT edge: a wider reading grows left, never past the bar's edge (Stuart 12-01) */
-    /* ★ b101 on the SNR box's top edge, not over it: that edge is the divide (Stuart 12-01) */
-  font-size: 0.58em; line-height: 1; letter-spacing: 0.03em; white-space: nowrap; pointer-events: none;   /* ★ b101 a touch bigger (Stuart 12-01) */
+  /* ★★ b101 (Stuart 12-01: "that L | U marker is not right") — EXACTLY the SNR box's width (left/right 0 on its wrapper),
+     and three columns: the lower edge right-aligned in the left half, the "|" fixed dead centre, the upper edge
+     left-aligned in the right half — the marker never moves, whatever the two readings are. */
+  position: absolute; left: 0; right: 0; bottom: 100%; margin-bottom: 0;
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: baseline;
+  font-size: 0.56em; line-height: 1; letter-spacing: 0.02em; white-space: nowrap; pointer-events: none;
   color: rgba(255, 255, 255, 0.85); font-variant-numeric: tabular-nums;
   text-shadow: 0 0 3px #000, 0 0 2px #000;
-  /* ★ sized for the widest reading ("999Hz L|U 999Hz", "100K L|U 100K"), so it never jumps as AUTO moves the edges */
-  /* ★ b101 ONE FIXED WIDTH, the widest reading there is — 15 characters ("999Hz L|U 999Hz", "81.2K L|U 81.2K"), each edge at most 5 —
-     plus its letter spacing and padding, so it never wobbles as the edges move (Stuart 12-01: "make the box the size of the
-     largest text it will have"). The font is monospaced (tabular figures), so 15ch holds any reading. */
-  width: calc(15ch + 15 * 0.03em + 0.7em); text-align: center; padding-left: 0.35em; padding-right: 0.35em; box-sizing: border-box;
-  /* ★ the boxes' own dark backing: the green U edge sat on the meter's green at a strong signal */
-  /* ★★ b101 (Stuart 12-01: "raised above the line a touch and a boundary round the other 3 sides") — a TAB on the SNR box:
-     its border on top and both sides, the SNR box's own top edge for its bottom, the text lifted clear of that edge */
   background: rgba(0, 0, 0, 0.62); border: 1px solid rgba(255, 255, 255, 0.38); border-bottom: none;
-  border-radius: 4px 4px 0 0; padding-top: 0.15em; padding-bottom: 0.3em;
+  border-radius: 4px 4px 0 0; padding: 0.15em 0.3em 0.3em; box-sizing: border-box;
 }
 #mBwRead[hidden] { display: none; }
 /* ★ the two edges in their own colours (Stuart: "make the lower and upper different colours"); the L|U between them turns
    amber while AUTO is trimming the passband */
-#mBwRead > span { display: inline; }   /* ★ one line, whatever the row's own span rules say */
+#mBwRead > span { display: block; }
+#mBwRead .bwL { text-align: right; } #mBwRead .bwU { text-align: left; } #mBwRead .bwMid { padding: 0 0.15em; }
 #mBwRead .bwL { color: #7cc8ff; }
 #mBwRead .bwU { color: #8cf0a8; }
 #mBwRead .bwMid { color: rgba(255, 255, 255, 0.7); }
