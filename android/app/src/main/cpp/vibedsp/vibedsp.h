@@ -1015,8 +1015,13 @@ private:
  */
 class MultipathMeter {
 public:
-    void configure(double rate) {
+    /** @param windowSec 0 = one reading per CALL (the original behaviour, and MpxMeasure's); > 0 = one reading per
+     *   fixed WINDOW of that many seconds of samples, however the samples arrive — see process(). */
+    void configure(double rate, double windowSec = 0.0) {
         rate_ = rate;
+        win_ = (windowSec > 0.0 && rate > 0.0) ? std::max(1L, std::lround(rate * windowSec)) : 0L;
+        // ★ b101 (window mode): no reading until the 30 ms mean has settled — see warmLeft_
+        warmN_ = win_ > 0 ? std::lround(rate * 0.1) : 0L;
         ready_ = (rate > 100000.0);       // needs a real channel rate to mean anything
         if (!ready_) { reset(); return; }
         // ★ The mean must be slow enough to be a DC reference and not follow the very wobble we
@@ -1041,10 +1046,51 @@ public:
     /** Feed channelised complex samples. Read-only. */
     /** ★ `measure` false = run the envelope filters (so their state stays current) but leave the
      *  published depth alone — MpxMeasure's hold after a hole in the input. Default: as ever. */
+    /* ★★★ b101 (12-01) ONE READING PER WINDOW OF TIME, NOT PER CALL — THE RSP's STRONG-STATION STEREO/RDS FAULT.
+     *  The depth is an RMS over the samples it was given, then smoothed with a FAST ATTACK and a SLOW RELEASE. Per call,
+     *  that made the reading depend on the RADIO: an RTL hands the pipeline 32 ms a call (rtlBufLenForRate), an SDRplay
+     *  RSP one USB packet — 336-1344 samples, 0.04-0.4 ms, a few dozen CHANNEL samples. An RMS of a few dozen samples of a
+     *  5 kHz-wide wobble is one or two independent values, i.e. noise; and an asymmetric smoother fed noise is a PEAK
+     *  DETECTOR. So the same Heart 96.6 read as "multipath" on the Lenovo's RSP1A and not on the Pi's V4: CEQ engaged and
+     *  flapped (each flip a ceq_.reset() — the pilot sagging to 5.5 kHz, 74-87 % RDS scatter, RDS errors) and IMS took
+     *  the L-R corner down to ~13 kHz, on a clean 60 dB carrier (Stuart, weeks; replayed with iq_replay
+     *  VIBE_REPLAY_BLK=1344). The channel IQ is bit-identical at every packet size — the DDC was never the fault.
+     *  ★ With a window the reading is the same whatever the packet size: a window that closes mid-call publishes there,
+     *    a window spanning many calls publishes when it fills. The pipeline uses an RTL's 32 ms call (kMeterWindowSec,
+     *    pipeline.cpp) — the only size these readings were ever proven clean at on air — so an RTL is unchanged.
+     *  ★ `measure` false anywhere in a window discards that window's reading (its filters still run). */
     void process(const cf32* z, int n, bool measure = true) {
         if (!ready_ || n <= 0) return;
-        double acc = 0.0;
-        double meanAcc = 0.0;
+        if (win_ <= 0) {                      // ★ per call, as ever
+            double acc = 0.0, meanAcc = 0.0;
+            run_(z, n, acc, meanAcc);
+            if (!std::isfinite(mean_) || !std::isfinite(lp_)) { reset(); return; }
+            if (!measure) return;
+            publish_(acc, meanAcc, n);
+            return;
+        }
+        if (!measure) wTaint_ = true;
+        while (n > 0) {
+            const int m = (int)std::min<long>((long)n, win_ - wN_);
+            run_(z, m, wAcc_, wMean_);
+            if (!std::isfinite(mean_) || !std::isfinite(lp_)) { reset(); return; }
+            z += m; n -= m; wN_ += m;
+            if (wN_ >= win_) {
+                if (warmLeft_ > 0) { warmLeft_ -= wN_; wTaint_ = true; }
+                if (!wTaint_) publish_(wAcc_, wMean_, (int)wN_);
+                wAcc_ = wMean_ = 0.0; wN_ = 0; wTaint_ = !measure;
+            }
+        }
+    }
+    /** 0 = constant envelope (no multipath), rising with the depth of the reflection. */
+    float depth() const { return depth_; }
+    /** False when the last block produced a figure that cannot be physical — see process(). */
+    bool  plausible() const { return valid_; }
+    bool  ready() const { return ready_; }
+    void reset() { mean_ = 0.0f; lp_ = 0.0f; depth_ = 0.0f; valid_ = true; wAcc_ = wMean_ = 0.0; wN_ = 0; wTaint_ = false;
+                   warmLeft_ = warmN_; }
+private:
+    void run_(const cf32* z, int n, double& acc, double& meanAcc) {
         for (int i = 0; i < n; ++i) {
             const float p = z[i].real() * z[i].real() + z[i].imag() * z[i].imag();
             mean_ += aMean_ * (p - mean_);
@@ -1052,8 +1098,8 @@ public:
             acc     += (double)lp_ * lp_;
             meanAcc += (double)mean_;
         }
-        if (!std::isfinite(mean_) || !std::isfinite(lp_)) { reset(); return; }
-        if (!measure) return;
+    }
+    void publish_(double acc, double meanAcc, int n) {
         const double m = meanAcc / (double)n;
         if (!(m > 1e-20)) return;
         // Depth = RMS wobble / mean power. Dimensionless, and 0 for a perfect constant-envelope
@@ -1074,18 +1120,19 @@ public:
         const float k = (depth > depth_) ? 0.20f : 0.02f;
         depth_ += k * (depth - depth_);
     }
-    /** 0 = constant envelope (no multipath), rising with the depth of the reflection. */
-    float depth() const { return depth_; }
-    /** False when the last block produced a figure that cannot be physical — see process(). */
-    bool  plausible() const { return valid_; }
-    bool  ready() const { return ready_; }
-    void reset() { mean_ = 0.0f; lp_ = 0.0f; depth_ = 0.0f; valid_ = true; }
-private:
     double rate_ = 0.0;
     bool ready_ = false;
     float aMean_ = 0.0f, aLp_ = 0.0f;
     float mean_ = 0.0f, lp_ = 0.0f, depth_ = 0.0f;
     bool  valid_ = true;
+    long   win_ = 0, wN_ = 0;          // ★ b101: the window (0 = per call) and how much of it is filled
+    /** ★★ b101 THE WARM-UP. mean_ starts at 0 and takes ~30 ms to reach the carrier's power, and until it has the
+     *  "wobble over mean" is the mean arriving, not the channel — a reading of several tenths that the fast attack
+     *  takes at once and the slow release holds for a second. With CEQ's dwell now in TIME that was long enough to
+     *  engage it on every tune-in (and the release threshold kept it there). 100 ms of samples, then readings. */
+    long   warmN_ = 0, warmLeft_ = 0;
+    double wAcc_ = 0.0, wMean_ = 0.0;
+    bool   wTaint_ = false;
 };
 
 // ── MPX guard-band noise meter ───────────────────────────────────────────--
@@ -1130,8 +1177,11 @@ public:
     /** @param centreHz what to measure. 17 kHz = the transmitted-silence gap (noise); 19 kHz =
      *   the PILOT itself, which the shadow path needs as its own reference — the running PLL's
      *   lockAmp belongs to the WIDE signal and would not describe a narrowed copy. */
-    void configure(double rate, double centreHz = 17000.0) {
+    /** @param windowSec 0 = one reading per CALL (as ever; MpxMeasure); > 0 = one per fixed window of time — the
+     *   same packet-size fault, and the same cure, as MultipathMeter::process (b101). */
+    void configure(double rate, double centreHz = 17000.0, double windowSec = 0.0) {
         rate_ = rate;
+        win_ = (windowSec > 0.0 && rate > 0.0) ? std::max(1L, std::lround(rate * windowSec)) : 0L;
         ready_ = (rate > 44000.0);         // needs room for 17 kHz well inside Nyquist
         if (!ready_) { reset(); return; }
         const double f0 = centreHz, q = 8.0;
@@ -1146,7 +1196,37 @@ public:
      *  MultipathMeter::process. Default: as ever. */
     void process(const float* x, int n, bool measure = true) {
         if (!ready_ || n <= 0) return;
-        double acc = 0.0;
+        if (win_ <= 0) {                      // ★ per call, as ever
+            double acc = 0.0;
+            if (!run_(x, n, acc)) return;
+            if (!measure) return;
+            publish_(acc, n);
+            return;
+        }
+        // ★★★ b101: per WINDOW of time — a few dozen samples of a 2 kHz-wide band-pass is noise, and the fast-attack
+        //     smoother below turned that noise into a HIGH reading on every small-packet radio (an RSP): the blend's
+        //     S/N read low and the L-R corner closed on a clean station. See MultipathMeter::process.
+        if (!measure) wTaint_ = true;
+        while (n > 0) {
+            const int m = (int)std::min<long>((long)n, win_ - wN_);
+            if (!run_(x, m, wAcc_)) return;
+            x += m; n -= m; wN_ += m;
+            if (wN_ >= win_) {
+                if (!wTaint_) publish_(wAcc_, (int)wN_);
+                wAcc_ = 0.0; wN_ = 0; wTaint_ = !measure;
+            }
+        }
+    }
+    float level() const { return level_; }
+    bool  ready() const { return ready_; }
+    void reset() {
+        for (int s = 0; s < kSections; ++s) x1_[s] = x2_[s] = y1_[s] = y2_[s] = 0.0f;
+        level_ = 0.0f;
+        wAcc_ = 0.0; wN_ = 0; wTaint_ = false;
+    }
+private:
+    /** The band-pass over `n` samples, its output power added to `acc`. False = the state went non-finite (reset). */
+    bool run_(const float* x, int n, double& acc) {
         /* ★★ b1 = 0 AND b2 = −b0, ALWAYS — the constant-skirt band-pass configure() builds. Written
          *  as the general biquad it spent five multiplies and four adds per section per sample, and
          *  this is FIVE sections at the MPX rate: 7.8 % of the whole server's CPU in the Lenovo's
@@ -1169,8 +1249,10 @@ public:
         //     a permanently NaN noise figure would collapse every station to mono with no way back
         //     but a retune.
         for (int s = 0; s < kSections; ++s)
-            if (!std::isfinite(y1_[s]) || !std::isfinite(y2_[s])) { reset(); break; }
-        if (!measure) return;
+            if (!std::isfinite(y1_[s]) || !std::isfinite(y2_[s])) { reset(); return false; }
+        return true;
+    }
+    void publish_(double acc, int n) {
         const float rms = (float)std::sqrt(acc / (double)n);
         if (!std::isfinite(rms)) return;
         // ★ Slow, and deliberately ASYMMETRIC: rise quickly when noise appears (the hiss is
@@ -1180,14 +1262,10 @@ public:
         const float k = (rms > level_) ? 0.25f : 0.02f;
         level_ += k * (rms - level_);
     }
-    float level() const { return level_; }
-    bool  ready() const { return ready_; }
-    void reset() {
-        for (int s = 0; s < kSections; ++s) x1_[s] = x2_[s] = y1_[s] = y2_[s] = 0.0f;
-        level_ = 0.0f;
-    }
-private:
     static constexpr int kSections = 5;
+    long   win_ = 0, wN_ = 0;          // ★ b101: the window (0 = per call) and how much of it is filled
+    double wAcc_ = 0.0;
+    bool   wTaint_ = false;
     double rate_ = 0.0;
     bool ready_ = false;
     float b0_ = 0, b1_ = 0, b2_ = 0, a1_ = 0, a2_ = 0;
@@ -3903,7 +3981,7 @@ private:
     MultipathMeter ceqOut_;
     std::atomic<bool> ceqOn_{true};
     bool           ceqEngaged_ = false;
-    int            ceqDwell_ = 0;
+    float          ceqDwellSec_ = 0.0f;     // ★ b101 in time — see kCeqDwellSec
     float          ceqEffort_ = 0.0f;
     /** WHY the equaliser is not engaged: 0 running, 1 switched off, 2 signal too weak to equalise
      *  blindly, 3 nothing to correct. "Standing by" on its own left the owner unable to tell
@@ -3927,7 +4005,9 @@ private:
     MpxNoiseMeter  widePilot_;                   // the same pilot measure on the UNnarrowed signal
     std::vector<cf32> shadowBuf_;
     std::vector<float> shadowMpx_;
-    int            shadowTick_ = 0;
+    // ★ b101 the shadow's duty cycle, in time (see demodTail_): on for >= kRefBlockSec of calls, then idle 3x as long
+    bool           shadowOn_ = false;
+    float          shadowRunSec_ = 0.0f, shadowIdleSec_ = 0.0f, shadowIdleNeed_ = 0.0f;
     int            ifDwell_ = 0;                 // evaluations agreeing before the IF may switch
     /** ★★★ EVALUATIONS SINCE THE MEASUREMENT STARTED. ifGainDb_ is an exponential average seeded
      *  at zero, and both sides of the comparison — the running wide meters and the freshly

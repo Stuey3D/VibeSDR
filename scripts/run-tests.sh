@@ -69,7 +69,7 @@ flags_for() {
     # ★ Same deps as test-wfm-stereo: it drives the same real audio chain, which is the only way
     #   to measure a feature that responds to FM's triangular noise spectrum.
     test-stereo-highblend) echo "-O2 -I $VDSP -I $KISS" ;;
-    test-multipath-meter)  echo "-O2 -I $VDSP -I $KISS" ;;
+    test-multipath-meter|test-wfm-packet-size)  echo "-O2 -I $VDSP -I $KISS" ;;
     # ★★★ Our own gain step through the real chain (2026-10-19): the smoother + the pipeline's guard,
     #     every case run with and without the step on the same noise seed. Optimised: ~30 runs of 8 s.
     test-gain-step|test-rsp-vibeagc) echo "-O2 -I $VDSP -I $KISS" ;;
@@ -434,7 +434,7 @@ deps_for() {
     test-gain-step|test-rsp-vibeagc) echo "$VDSP/pipeline.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
                               $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $VDSP/iqclean.cpp \
                               $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
-    test-multipath-meter) echo "$VDSP/pipeline.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
+    test-multipath-meter|test-wfm-packet-size) echo "$VDSP/pipeline.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
                               $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $VDSP/iqclean.cpp \
                               $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
     test-mpx-measure|test-rds-ps-frames) echo "$VDSP/pipeline.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
