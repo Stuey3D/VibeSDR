@@ -193,6 +193,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# ★★ b101 TEST BUILDS ONLY: VIBE_TEST_UPDATE=1 compiles in the self-update's local test feed (VIBE_TEST_UPDATE_FEED)
+#    and leaves out Apple's notarisation check, which a locally signed test copy cannot pass (MacUpdate.swift). A
+#    release build never sets it, so neither exists in a shipped app.
+SWIFT_TEST_FLAGS=()
+if [ "${VIBE_TEST_UPDATE:-}" = "1" ]; then
+  SWIFT_TEST_FLAGS=(-D VIBE_TEST_UPDATE)
+  echo "!! TEST BUILD (VIBE_TEST_UPDATE=1): self-update test feed compiled in — never release this"
+fi
 echo "==> Compiling the Swift app"
 # -import-objc-header pulls in the flat C API; Swift needs no C++ interop.
 # ★★★ libvibe_icom.a TOO — the Icom source (CI-V, scope, audio) is its own library in CMakeLists.txt, linked
@@ -253,6 +261,8 @@ swiftc \
   "$MAC/EibiStations.swift" \
   "$MAC/FullMode.swift" \
   "$MAC/RspDriver.swift" \
+  "$MAC/MacUpdate.swift" \
+  ${SWIFT_TEST_FLAGS[@]+"${SWIFT_TEST_FLAGS[@]}"} \
   $LIBS "$RTLSDR" "$USBLIB" "$OPUSLIB" ${AHFLIB:+"$AHFLIB"} ${HRFLIB:+"$HRFLIB"} ${UHDLINK[@]+"${UHDLINK[@]}"} \
   -lc++ \
   `# ★ ONE RULE, TWO READERS: CMakeLists.txt links these for vibeserver/dab-offline; this line is the app's own.` \

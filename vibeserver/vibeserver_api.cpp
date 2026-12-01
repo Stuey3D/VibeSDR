@@ -15,7 +15,8 @@
 #include "radios.h"
 #include "directory.h"
 #include "mapgl_curl.h"
-#include "adsb_data_curl.h"   // V12 ADS-B aircraft data
+#include "adsb_data_curl.h"
+#include "mac_app_update.h"   // ★ b101 the app updates itself from the admin page   // V12 ADS-B aircraft data
 
 #ifdef VIBE_HAVE_LIBRTLSDR
 #include <rtl-sdr.h>
@@ -193,6 +194,8 @@ int vs_start(const VsConfig* cfg, char* errOut, int errCap) {
         //     ★ Empty means the admin page draws no maintenance section at all, rather than
         //       buttons that would strand the machine.
         LocalSdrShim::setMaintenanceActions("");
+        // ★★ b101 …except the app's own update: the app does it (mac_app_update.h), so the buttons are real here.
+        if (cfg->appUpdateDir && *cfg->appUpdateDir) vibemacupd::install(cfg->appUpdateDir);
     }
 
     std::string err;

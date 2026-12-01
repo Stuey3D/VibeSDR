@@ -114,6 +114,9 @@ typedef struct {
     bool        lanOnly;
     int         maxUsers;
     int         rawIq;
+    /** ★★ b101 the Mac app's self-update directory (vibeserver/mac_app_update.h): when set, the admin page offers CHECK FOR
+     *  UPDATES / UPDATE VIBESERVER and passes them to the app through this directory. NULL/"" = not offered. */
+    const char* appUpdateDir;
 } VsConfig;
 
 /** Live status for a status view. Deliberately the same numbers the CLI prints. */

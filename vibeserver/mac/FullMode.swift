@@ -244,6 +244,20 @@ enum SecretStore {
          kSecAttrAccount as String: account]
     }
 
+    #if VIBE_TEST_UPDATE
+    /// ★★★ TEST BUILDS NEVER TOUCH THE LOGIN KEYCHAIN (b101): a test copy asking for an item put a login-keychain
+    ///     password prompt on the owner's screen. Its secrets are 0600 files beside its scratch config instead.
+    private static func testFile(_ account: String) -> URL {
+        FullMode.configDirectory.appendingPathComponent("test-secret-\(account)")
+    }
+    static func read(_ account: String) -> String? { try? String(contentsOf: testFile(account), encoding: .utf8) }
+    @discardableResult
+    static func write(_ account: String, _ value: String) -> Bool {
+        if value.isEmpty { try? FileManager.default.removeItem(at: testFile(account)); return true }
+        try? FileManager.default.createDirectory(at: FullMode.configDirectory, withIntermediateDirectories: true)
+        return (try? FullMode.writePrivate(Data(value.utf8), to: testFile(account))) != nil
+    }
+    #else
     /// The stored value, or nil if there is none (or the Keychain refused).
     static func read(_ account: String) -> String? {
         var q = baseQuery(account)
@@ -273,6 +287,7 @@ enum SecretStore {
         add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
+    #endif
 
     /// Read `account`, migrating a value left in UserDefaults under `legacyKey` on first use.
     static func load(_ account: String, legacyKey: String) -> String {

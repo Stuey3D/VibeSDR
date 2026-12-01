@@ -56,12 +56,12 @@ final class UpdateChecker: ObservableObject {
         didSet { UserDefaults.standard.set(autoCheck, forKey: "vsAutoUpdateCheck") }
     }
 
-    static func version(_ s: String) -> [Int] {
+    nonisolated static func version(_ s: String) -> [Int] {
         s.split(separator: ".").map { Int($0.filter(\.isNumber)) ?? 0 }
     }
     /// Numeric, component by component — "4.1.50" is newer than "4.1.9", which a string compare
     /// gets backwards and a release eventually trips over.
-    static func isNewer(_ a: [Int], than b: [Int]) -> Bool {
+    nonisolated static func isNewer(_ a: [Int], than b: [Int]) -> Bool {
         for i in 0..<max(a.count, b.count) {
             let x = i < a.count ? a[i] : 0, y = i < b.count ? b[i] : 0
             if x != y { return x > y }
@@ -824,6 +824,9 @@ final class Server: ObservableObject {
         //     what it watches with kqueue NOTE_EXIT — see the VIBESERVER_PARENT_PID block in
         //     main.cpp. Without it a crashed or force-quit app left a public server running.
         env["VIBESERVER_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
+        // ★★ b101 the admin page's CHECK FOR UPDATES / UPDATE VIBESERVER come back to THIS app (MacUpdate.swift,
+        //    vibeserver/mac_app_update.h); every radio the front door forks inherits it.
+        env["VIBESERVER_APP_UPDATE_DIR"] = AppUpdater.shared.dir.path
         p.environment = env
         // ★★ NO ARGUMENTS. `vibeserver` with none IS the front door — the same invocation systemd
         //    uses on the Pi. Passing --device or --port here would take the front-door branch out
@@ -940,7 +943,13 @@ final class Server: ObservableObject {
         //   off the screen stopped working. Of everything here, this must not drift.
         // ★ Simple mode serves WITHOUT a password if that is what the owner wants — see the note
         //   above. `adminMissing` drives the warning in the menu; it does not block anything.
-        let modeS = mode, pinS = pin, admS = adminPassword
+        var admS = adminPassword
+        #if VIBE_TEST_UPDATE
+        // ★ TEST BUILDS ONLY (scripts/test-mac-selfupdate.sh): the admin password for the admin API, without the Keychain.
+        if let t = ProcessInfo.processInfo.environment["VIBE_TEST_ADMIN_PASSWORD"], !t.isEmpty { admS = t }
+        #endif
+        let modeS = mode, pinS = pin
+        let updS = AppUpdater.shared.dir.path   // ★ b101 the admin page's CHECK FOR UPDATES / UPDATE (MacUpdate.swift)
         // ★ b101 no time limit in Simple: one listener on the owner's own network, and the control is no longer shown —
         //   a saved limit from the old pane must not keep working where nobody can see or change it.
         let limitS = 0
@@ -951,15 +960,18 @@ final class Server: ObservableObject {
             modeS.withCString { modePtr in
               pinS.withCString { pinPtr in
                 admS.withCString { admPtr in
+                updS.withCString { updPtr in
                 locJson.withCString { locPtr in
                     cfg2.mode = modePtr
                     cfg2.pin  = pinPtr
                     cfg2.adminPassword = admPtr
+                    cfg2.appUpdateDir = updPtr
                     cfg2.sessionLimitMin = Int32(limitS)
                     cfg2.locationJson = locJson.isEmpty ? nil : locPtr
                     var err = [CChar](repeating: 0, count: 256)
                     port2 = Int(vs_start(&cfg2, &err, 256))
                     if port2 <= 0 { errStr = String(cString: err) }
+                }
                 }
                 }
               }
@@ -1357,6 +1369,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         server.onChange = { [weak self] in self?.render() }
+        // ★★ b101 self-update from the admin page. `resume` first: a restart by an update serves again even with
+        //    "Start serving when VibeServer opens" off — the owner had it serving a minute ago.
+        let resume = AppUpdater.shared.resumeServing
+        AppUpdater.shared.start(server: server)
+        let autoStart = server.autoStart || resume
         // ★★★ THE RSP DRIVER FIRST (RspDriver.swift): the auto-start below counts the radios, and an RSP is
         //     only countable once its service is up. Started only when no SDRplay API is installed; when it is,
         //     a short wait lets the service create its objects before that first look.
@@ -1364,10 +1381,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                 guard let self else { return }
                 self.server.refreshDevices()   // ★ Server() first counted in init, before the driver was up
-                if self.server.modeChosen && self.server.autoStart && self.server.deviceCount > 0 { self.server.start() }
+                if self.server.modeChosen && autoStart && self.server.deviceCount > 0 { self.server.start() }
                 self.render()
             }
-        } else if server.modeChosen && server.autoStart && server.deviceCount > 0 { server.start() }
+        } else if server.modeChosen && autoStart && server.deviceCount > 0 { server.start() }
         // ★★ b101 A FRESH INSTALL OPENS ON THE CHOICE — a menu-bar icon alone gives a new owner nothing to read, and the
         //    first question (Simple or Full) is asked in the window. Nothing starts until they have answered it.
         if !server.modeChosen { openSettings() }
