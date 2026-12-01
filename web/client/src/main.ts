@@ -15240,6 +15240,8 @@ let decImgWidth = 0;
 let decLiveCv: HTMLCanvasElement | null = null;   // offscreen: the live image being decoded
 let decLiveCtx: CanvasRenderingContext2D | null = null;
 let decPrevCv: HTMLCanvasElement | null = null;   // offscreen: the last completed image
+/** ★★ b101 a WEFAX chart's crisp rows as drawn, kept when it rolls to PREV — what CLEAN repaints PREV from (repaintDecPrev). */
+let decPrevCrisp: Uint8Array[] = [];
 let decViewingPrev = false;
 let decLiveComplete = false;                       // the live image has hit onImageDone
 let decIsRgb = false;                              // for the save filename (sstv vs wefax handled by title)
@@ -17409,6 +17411,7 @@ function initDecoders(host: string, auth: AuthState) {
   $('decClean').onclick = () => {
     setWefaxCleanOn(!wefaxCleanOn()); decCleanPaintKey();
     if (decLiveCv && decLiveMaxY >= 0 && !decIsRgb) paintDecRows(0, decLiveMaxY, decLiveCv.width);
+    repaintDecPrev();   // ★★ b101 the previous chart too — usually the one being looked at (Stuart 12-01)
   };
   $('decSlant').onclick = () => { unRaw(); setDecAdjMode('slant'); };
   $('decRaw').onclick = () => { decRaw = !decRaw; updateDecAdjLabels(); redrawDecAlign(); };
@@ -19794,6 +19797,7 @@ function startDecImage(w: number, h: number) {
   //    still the picture the listener watched arrive, and the next one must not throw it away.
   if ((decLiveComplete || decLiveMaxY > 0) && decLiveCv) {
     decPrevCv = decLiveCv;
+    decPrevCrisp = decIsRgb ? [] : decLiveCrisp;   // ★★ b101 (repaintDecPrev); decLiveCrisp is a new array below
     decLiveCv = null; decLiveCtx = null;
   }
   const cv = document.createElement('canvas');
@@ -20144,6 +20148,25 @@ function markDecImageComplete() {
   updateDecImageButtons();
 }
 
+/* ★★ b101 CLEAN ON THE PREVIOUS CHART (Stuart 12-01: "pressing CLEAN does nothing visible"). A finished chart rolls to PREV
+ *  when the next one starts — and that is the chart one is usually looking at — but CLEAN repainted only the LIVE canvas,
+ *  so on PREV it changed nothing. PREV keeps its crisp rows (decPrevCrisp), and is repainted from them: cleaned (the same
+ *  cleanBand as the live rows, over the whole chart) or as drawn. A row it never received keeps what the canvas holds. */
+function repaintDecPrev() {
+  if (!decPrevCv || !decPrevCrisp.length) return;
+  const ctx = decPrevCv.getContext('2d'); if (!ctx) return;
+  const w = decPrevCv.width, h = Math.min(decPrevCv.height, decPrevCrisp.length);
+  if (w <= 0 || h <= 0) return;
+  const img = ctx.getImageData(0, 0, w, h);
+  const put = (y: number, line: ArrayLike<number>) => {
+    const o0 = y * w * 4;
+    for (let x = 0; x < w; x++) { const v = line[x] ?? 255, o = o0 + (x << 2); img.data[o] = img.data[o + 1] = img.data[o + 2] = v; img.data[o + 3] = 255; }
+  };
+  if (wefaxCleanOn()) cleanBand((j) => (j >= 0 && j < h ? decPrevCrisp[j] : undefined), 0, h - 1, w, put);
+  else for (let y = 0; y < h; y++) { const r = decPrevCrisp[y]; if (r) put(y, r); }
+  ctx.putImageData(img, 0, 0);
+  if (decViewingPrev) blitToVisible(decPrevCv);
+}
 /** Toggle between the live image and the last completed (previous) image. */
 function toggleDecPrev() {
   if (!decPrevCv && !decViewingPrev) return;
@@ -20179,7 +20202,7 @@ function saveDecImage() {
 
 /** Reset the image buffers — on decoder box open/switch. */
 function resetDecImages() {
-  decLiveCv = null; decLiveCtx = null; decPrevCv = null;
+  decLiveCv = null; decLiveCtx = null; decPrevCv = null; decPrevCrisp = [];
   decViewingPrev = false; decLiveComplete = false;
   const c = $<HTMLCanvasElement>('decImage');
   c.getContext('2d')?.clearRect(0, 0, c.width, c.height);
