@@ -655,27 +655,26 @@ body.padTuck #mVfoDial, body.padTuck #mZoomDial {
 /* ★ THE AIRBAND CHANNEL LINE (src/utils/airband.ts): the spacing and the true frequency beside a
    channel name — "8.33 · 118.0083". Small and dimmed like the fine digits: the name is the figure,
    this is the detail. Present only on an airband channel, so nothing moves anywhere else. */
-#mChan { font-size: 0.62em; color: rgba(255,255,255,0.72); letter-spacing: 0.04em; white-space: nowrap;
-         font-variant-numeric: tabular-nums; }
-#mChan[hidden] { display: none; }
-/* ★★ V12 SATELLITE: the Doppler badge beside the unit — the satellite glyph and ▲ / ▼, nothing else (the words are the
-   SATELLITE box's). Dim while armed / coasting. A fixed width so a ▲ ⇄ ▼ or armed ⇄ track never moves the digits. */
-/* ★★ b101 THE MODE STATUS BOX above the SNR readout (#mStat; mobile.ts statBoxSync places it over #mSnr). Absolute in
-   #mcard — #mPill clips (overflow: hidden) — so it takes no room and never moves the deck. The #mShared box's look. */
-#mStat { position: absolute; top: 0.1em; right: 0; max-width: 100%; box-sizing: border-box; overflow: hidden; z-index: 3;
-         display: inline-flex; align-items: center; gap: 0.5em; padding: 0 0.4em; border-radius: 4px;
-         background: rgba(0, 0, 0, 0.55); color: #fff; text-shadow: 0 1px 2px #000; font-size: 0.56em; line-height: 1.35;
-         letter-spacing: 0.06em; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; }
-#mStat[hidden] { display: none; }
-#mSatDop { display: inline-flex; align-items: center; gap: 0.25em; color: var(--amber, #ffb000); vertical-align: middle; }
-#mSatDop[hidden] { display: none; }
+/* ★★ b101 THE READINGS BESIDE THE FREQUENCY (Stuart 12-01): the airband channel line, SAM's sync line and the satellite's
+   Auto Doppler share ONE thin outline (#mReads), a line each — SAM on an airband channel puts the sync line above the
+   channel line — so they read as a set with the frequency. Shown only while one of them is (deckStatus.ts syncReads).
+   Capped and ended in … so it can never widen the island, which is one size for every radio (deckSize). */
+#mReads { display: inline-flex; flex-direction: column; justify-content: center; vertical-align: middle; margin-left: 0.45em;
+          font-size: 0.62em; letter-spacing: 0.04em; line-height: 1.2; font-variant-numeric: tabular-nums; max-width: 15em;
+          border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 4px; padding: 0.1em 0.45em; }
+#mReads[hidden], #mChan[hidden], #mAmSync[hidden], #mSatDop[hidden] { display: none; }
+#mChan, #mAmSync { display: block; color: rgba(255, 255, 255, 0.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mSatDop { display: flex; flex-direction: column; color: var(--amber, #ffb000); white-space: nowrap; }
+#mSatDop .sdTop { display: flex; align-items: center; gap: 0.3em; }
+#mSatDop .sdRf { color: rgba(255, 255, 255, 0.8); }
 #mSatDop.dim { opacity: 0.5; }
-#mSatDop .mSatIco { width: 0.95em; height: 0.95em; flex: 0 0 auto; }
-#mSatDop .mSatArr { width: 0.5em; height: 0.5em; flex: 0 0 auto; }
-/* ★ V12 THE AM SYNC LINE — carrier lock and offset ("SYNC +3.2 Hz"), the width AUTO BW applied, a notch: the same
-   small dimmed detail as the airband channel line, present only in the AM family. */
-#mAmSync { color: rgba(255,255,255,0.85); white-space: nowrap; font-variant-numeric: tabular-nums; }
-#mAmSync[hidden] { display: none; }
+#mSatDop .mSatIco { width: 1.2em; height: 1.2em; flex: 0 0 auto; }
+#mSatDop .mSatArr { width: 0.75em; height: 0.75em; flex: 0 0 auto; }
+/* ★★ b101 ONE ISLAND SIZE (Stuart 12-01: "one unified control size sized for the largest element … so the lenovos size on
+   the rx888 too"): an invisible copy of the shared-tuner banner, in its own type, measured by deckSize.ts — the pill's
+   minimum width on every radio and mode, banner or not. */
+#mSharedSizer { position: absolute; visibility: hidden; pointer-events: none; height: 0; overflow: hidden; white-space: nowrap;
+                font-size: 0.72em; letter-spacing: 0.16em; padding: 0 0.5em; border: 1px solid transparent; }
 /* ★ min-width in em, so the demod chip cannot shrink to a stub. It was the narrowest thing in
    the pill and the first to be squeezed — at the tightest width WFM had collapsed to a fraction
    of the frequency's height beside it, reading as a label rather than the button it is. */
@@ -4700,13 +4699,10 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
            climbing towards it — which is the whole point of squelch. Hidden when squelch is
            off, so a meter with no gate stays clean. -->
       <div id="mSqlLine" hidden></div>
-      <!-- ★★ b101 THE MODE STATUS LINE (Stuart 12-01: "above the snr inside the snr bar together"): SAM's "SYNC +3.2 Hz" and the
-           satellite's Doppler, in the bar's spare height over the SNR chip (deckStatus.ts lines its right edge up with the
-           chip's). Absolute — it takes no room, so the changing text can never move a control (it used to widen the deck). -->
-      <div id="mStat" hidden aria-live="off"><span id="mSatDop" role="img" hidden></span><span id="mAmSync" hidden></span></div>
         <div id="mPillIn">
           <!-- ★★ A SHARED DIAL SAYS SO WHERE YOU TUNE (Stuart, 2026-09-19): the connect message goes, this stays.
                Its own box above the three, spanning frequency to SNR; shown only when the server's dial is shared. -->
+          <span id="mSharedSizer" aria-hidden="true"></span>
           <span id="mShared" hidden>SHARED TUNER · ASK BEFORE TUNING</span>
           <!-- ★★★ THE PADLOCK IS THE ONLY HONEST STATE FOR THIS BOX IN DAB. There is no VFO inside a
                multiplex, so tapping it can do nothing — and a tap that does nothing reads as a broken
@@ -4715,7 +4711,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
                frequency entry must have a padlock and advise it is locked due to DAB mode"). -->
           <span id="mFreqBox" role="button" tabindex="0"><span id="mFreqLock" hidden aria-hidden="true"><svg viewBox="0 0 10 13" width="9" height="12"
             fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><rect x="1" y="5.5" width="8" height="6.5" rx="1"/><path
-            d="M2.9 5.5V3.6a2.1 2.1 0 0 1 4.2 0v1.9"/></svg></span><span id="mFreq">—</span><span id="mFreqFine"></span><span id="mUnit">MHz</span><span id="mChan" hidden></span></span>
+            d="M2.9 5.5V3.6a2.1 2.1 0 0 1 4.2 0v1.9"/></svg></span><span id="mFreq">—</span><span id="mFreqFine"></span><span id="mUnit">MHz</span><span id="mReads" hidden><span id="mAmSync" hidden aria-live="off"></span><span id="mChan" hidden></span><span id="mSatDop" role="img" hidden></span></span></span>
           <span id="mMode" role="button" tabindex="0">NFM</span><!--
           ★★ THE APP'S INTERLOCKING RINGS, not a green "ST". The lettering was the least legible
              thing on a bar that runs to bright green, and the app already has a symbol for this

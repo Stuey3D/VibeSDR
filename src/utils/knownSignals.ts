@@ -108,8 +108,15 @@ export const PRIO_EIBI = 1;
  *  or dropped when the rows run out. (EiBi's utility rows are HF; a DX catch is FM or Band III — they never meet.) */
 export const PRIO_DX = 0;
 
-/** The most labels drawn at once — a hard cap, whatever is in view (Pi-2-class browsers, 1 GB phones). */
+/** The most labels drawn at once on a NARROW view — the floor of labelMaxFor (Pi-2-class browsers, 1 GB phones). */
 export const LABEL_MAX = 12;
+/** ★★ b101 (Stuart 12-01: "on larger displays where there is room we can afford more labels … with the entire CB band in
+ *  view it would only show labels for channels 1-10") — the cap follows the room: one label per LABEL_PX_EACH CSS px of
+ *  spectrum, never fewer than LABEL_MAX. The stacking rows and the overlap rules still decide what actually fits. */
+export const LABEL_PX_EACH = 30;
+export function labelMaxFor(cssWidth: number): number {
+  return Number.isFinite(cssWidth) && cssWidth > 0 ? Math.max(LABEL_MAX, Math.floor(cssWidth / LABEL_PX_EACH)) : LABEL_MAX;
+}
 /** Rows of labels always kept for them (the two boundary rows) — the VFO's own box sits above at least these. */
 export const LABEL_ROWS = 2;
 /** ★★ The most rows the signal labels may STACK on (Stuart, 2026-11-16: closely spaced signals "must still stack, never

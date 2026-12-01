@@ -14,7 +14,7 @@
 // weighted drums with real inertia. Spin them, flick them, let them coast. It feels like
 // tuning a radio, because that's what it's modelled on."
 
-import { syncDeckStatus } from './deckStatus';   // ★★ b101 the mode status box above the SNR
+import { sizeIsland, syncReads } from './deckStatus';   // ★★ b101 one island size (the shared-tuner banner's)
 import { SIGID_HOME } from '../../../src/services/dialChat';
 import { pushBack } from './gamepad';
 import { lazyModule } from './lazy/lazyModule';
@@ -626,15 +626,19 @@ export function initMobileControls(deps: MobileDeps) {
     const sdEl = document.getElementById('mSatDop');
     if (sdEl) {
       const b = ft?.satDop ?? null;
-      const key = b ? `${b.dir}${b.dim ? 'd' : ''}` : '';
+      // ★★ b101 (Stuart 12-01) LIVE: "A.DOPPLER ▲ +1.3 kHz" over the frequency the signal is really on — rebuilt only when
+      //    a figure moves (to 100 Hz)
+      const off = b?.offHz != null ? `${b.offHz >= 0 ? '+' : '\u2212'}${Math.abs(b.offHz / 1000).toFixed(1)} kHz` : '';
+      const rf = b?.rfHz ? `${(b.rfHz / 1e6).toFixed(4)} MHz` : '';
+      const key = b ? `${b.dir}${b.dim ? 'd' : ''}|${off}|${rf}` : '';
       if (sdEl.dataset.k !== key) {
         sdEl.dataset.k = key; sdEl.hidden = !b;
         sdEl.classList.toggle('dim', !!b?.dim);
         const arrow = !b || b.dir === 0 ? '' : b.dir > 0
           ? '<svg class="mSatArr" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1.5 9 8.5H1z" fill="currentColor"/></svg>'
           : '<svg class="mSatArr" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 8.5 9 1.5H1z" fill="currentColor"/></svg>';
-        // ★★ b101 in the status box above the SNR now, so it has room for its word (Stuart: "A.Doppler ^")
-        sdEl.innerHTML = b ? modeIconSvg('satellite', 'mSatIco') + `<span>${b.dir === 0 ? 'DOPPLER ARMED' : 'DOPPLER'}</span>` + arrow : '';
+        sdEl.innerHTML = b ? `<span class="sdTop">${modeIconSvg('satellite', 'mSatIco')}<span>${b.dir === 0 ? 'A.DOPPLER ARMED' : 'A.DOPPLER'}</span>${arrow}<span>${off}</span></span>`
+          + (rf ? `<span class="sdRf">${rf}</span>` : '') : '';
       }
       const lbl = ft?.satDop?.label ?? '';
       if (sdEl.title !== lbl) { sdEl.title = lbl; sdEl.setAttribute('aria-label', lbl); }
@@ -648,7 +652,8 @@ export function initMobileControls(deps: MobileDeps) {
     // ★ Throughput, fps, rtt and the link bars live in the card's status row (#linkStats).
 
     paintSignal();
-    syncDeckStatus();   // ★★ b101 the status box above the SNR follows the deck (and shows / hides with its readouts)
+    sizeIsland();   // ★★ b101 one island size — cached; re-measured only when the window or the wording changes
+    syncReads();    // ★★ b101 the readings' outline shows while any of them does
   }
 
   /** ★★★ THE METER IS NOT PART OF THE 4 Hz POLL. Everything else in refresh() describes something

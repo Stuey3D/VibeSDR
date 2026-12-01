@@ -58,6 +58,7 @@ import { newGlideScratch, easedRowAt, joinedRowAt, newRowEase, rowView, type Row
 import { STAMP_MIN_GAP_LABELS, newStampState, stampAlpha, stampJump, stampNoteRow, stampPrune, stampReset, stampSettleRows, stampSweepRows, stampsShown, stampTicks, stampColour, stampTimeLabel }
   from '../../../src/utils/wfStamps.ts';
 import { tickStep, fmtTick } from './freqScale';
+import { labelMaxFor } from '../../../src/utils/knownSignals.ts';   // ★★ b101 more labels where there is room
 import { labelLayout, labelStems, knownLabelHit, LABEL_HIT_MIN_H, LABEL_HIT_PAD_X, KNOWN_LABEL_COLOUR, KNOWN_LABEL_BOX, DX_LABEL_COLOUR, isDxLabel, SAT_LABEL_COLOUR, isSatLabel, knownLabelColour, type KnownSignal, type PlacedLabel, type BlockedBox }
   from '../../../src/utils/knownSignals.ts';
 import { orbOverlayLayout, ORB_OVERLAY_COLOUR, ORB_GUESS_COLOUR, ORB_SLICE_LABEL, type OrbOverlay } from '../../../src/utils/orbcommView';   // ★★ 2026-11-24
@@ -1917,7 +1918,7 @@ export class Waterfall {
         // ★★★ the signal labels centred on their carriers and stacked, the VFO's box centred on the needle above them
         const readout = this.vfoHz && !this.vfoHidden ? this.liveLabel() : null;
         const plan = vfoLabelLayout(this.labelList ?? [], lo, span, W, measure, this.vfoHz, blocked, readout,
-                                    (shown) => this._pickTuned(shown), 4 * dpr);
+                                    (shown) => this._pickTuned(shown), 4 * dpr, undefined, labelMaxFor(W / dpr));   // ★★ b101 more where there is room
         this.vfoPlan = plan;
         this.knownPlaced = plan.placed;
         // the other needle's label (VFO B) goes on the row above the box's top

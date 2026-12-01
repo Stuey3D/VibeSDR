@@ -141,29 +141,27 @@ try {
   ok(/^Orbits: CelesTrak · 5 h old · Transmitters: SatNOGS DB \(CC BY-SA 4\.0\)$/.test(credit), `the credit with the data's age: "${credit}"`);
   await shot('picker');
   await ev(`(() => { const b = [...document.querySelectorAll('#satPanel button.sat-row')].find(x => /437\\.800/.test(x.textContent)); b && b.click(); return !!b; })()`);
-  // ★★ 11-21 (Stuart): beside the digits nothing but the digits; ★★ b101 (Stuart 12-01) the badge — glyph, DOPPLER, ▲ / ▼ —
-  //    lives in the STATUS BOX above the SNR readout, outside the deck's layout
+  // ★★ 11-21 (Stuart): beside the digits no satellite name; ★★ b101 (Stuart 12-01) the badge — glyph, DOPPLER, ▲ / ▼ — in a thin
+  //    outline beside the frequency, as a set of readings with it; the island is ONE size, so it can never widen it
   ok(await until(`(() => { const b = document.getElementById('mSatDop'); return !!b && !b.hidden && !!b.querySelector('svg.mSatIco') && !!b.querySelector('svg.mSatArr') && /DOPPLER/.test(b.textContent) && /ISS/.test(b.title); })()`, 6000),
      `the Doppler badge (${await ev(`document.getElementById('mSatDop')?.title || 'none'`)})`);
-  ok(await until(`(() => { const box = document.getElementById('mStat'), snr = document.getElementById('mSnr'), card = document.getElementById('mcard');
-       if (!box || box.hidden || !snr || !card) return false;
-       const b = box.getBoundingClientRect(), s = snr.getBoundingClientRect(), c = card.getBoundingClientRect();
-       const p = document.getElementById('mPill').getBoundingClientRect();
-       return box.contains(document.getElementById('mSatDop')) && document.getElementById('mPill').contains(box)
-         && b.top >= p.top - 1 && b.bottom <= s.top + 2 && Math.abs(b.right - s.right) < 2; })()`, 3000),
-     'b101: the badge is INSIDE the signal bar, above the SNR chip, its right edge on the chip\'s');
+  ok(await until(`(() => { const g = document.getElementById('mReads'), b = document.getElementById('mSatDop'); return document.getElementById('mFreqBox').contains(g) && g.contains(b) && !g.hidden && parseFloat(getComputedStyle(g).borderTopWidth) > 0; })()`, 3000),
+     'b101: the Doppler readout sits beside the frequency, in the readings\' thin outline');
+  const live = await ev(`document.getElementById('mSatDop').innerText.replace(/\\s+/g, ' ').trim()`);
+  ok(/A\.DOPPLER [+−]\d+\.\d kHz 4\d\d\.\d{4} MHz/.test(live), `b101: live — the shift and the frequency the signal is really on ("${live}")`);
   {
-    // ★★ b101 the reason for the box: a longer status line must not move the deck (SAM's sync line made it grow and shrink)
-    const w0 = await ev(`Math.round(document.getElementById('mcard').getBoundingClientRect().width * 10)`);
+    // ★★ b101 ONE ISLAND SIZE: nothing inside moves its width — a long status line, or the shared-tuner banner coming and going
+    const W = `Math.round(document.getElementById('mcard').getBoundingClientRect().width)`;
+    const w0 = await ev(W);
     await ev(`(() => { const a = document.getElementById('mAmSync'); a.hidden = false; a.textContent = 'SYNC −123.4 Hz · AUTO BW L 4.5k · U 5.0k · NOTCH 1000 Hz'; return true; })()`);
     await sleep(400);
-    const w1 = await ev(`Math.round(document.getElementById('mcard').getBoundingClientRect().width * 10)`);
-    ok(w0 === w1, `b101: a long status line leaves the deck's width alone (${w0 / 10} → ${w1 / 10} px)`);
-    ok(await ev(`(() => { const b = document.getElementById('mStat').getBoundingClientRect(), s = document.getElementById('mSnr').getBoundingClientRect(); return Math.abs(b.right - s.right) < 2; })()`) === true,
-       'b101: …and the long line grows LEFT from above the SNR');
+    const w1 = await ev(W);
     await ev(`(() => { const a = document.getElementById('mAmSync'); a.hidden = true; a.textContent = ''; return true; })()`);
-    ok(await ev(`(() => { const b = document.getElementById('mStat').getBoundingClientRect(), s = document.getElementById('mSnr').getBoundingClientRect(); return Math.abs(b.right - s.right) < 2; })()`) === true,
-       'b101: shorter again, it stays over the SNR at once (no re-measure)');
+    const was = await ev(`(() => { const m = document.getElementById('mShared'); const h = m.hidden; m.hidden = !h; if (!h) {} else m.textContent = 'SHARED TUNER · FREE TO TUNE'; document.getElementById('mPillIn').classList.toggle('shared', !m.hidden); return h; })()`);
+    await sleep(400);
+    const w2 = await ev(W);
+    await ev(`(() => { const m = document.getElementById('mShared'); m.hidden = ${was}; document.getElementById('mPillIn').classList.toggle('shared', !m.hidden); return true; })()`);
+    ok(w0 === w1 && w0 === w2, `b101: one island size — a long sync line and the shared-tuner banner leave it alone (${w0} / ${w1} / ${w2} px)`);
   }
   ok(await ev(`document.getElementById('mChan').hidden && !/ISS · /.test(document.getElementById('mFreq')?.parentElement?.textContent || '')`) === true, 'and no words beside the digits');
   ok(await until(`/437\\.800/.test(document.getElementById('mFreq')?.textContent || '')`, 3000), `the digits on the nominal: ${await ev(`document.getElementById('mFreq')?.textContent`)}`);
@@ -213,7 +211,7 @@ try {
   await shot('phone');
   await ev(`document.querySelector('#satPanel button[data-act="doppler"]')?.click()`);
   ok(await until(`document.getElementById('mSatDop').hidden`, 4000), 'AUTO DOPPLER off: the badge is gone');
-  ok(await until(`document.getElementById('mStat').hidden`, 2000), 'b101: …and with nothing to say, the status box is gone too');
+  ok(await until(`document.getElementById('mReads').hidden`, 2000), 'b101: …and with nothing in it, the readings\' outline goes too');
   await ev(`document.querySelector('#satPanel button[data-act="exit"]')?.click()`);
   ok(await until(`document.getElementById('satPanel').hidden`, 2000), 'EXIT leaves the mode');
   ok(await ev(`(() => { const a = window.__vibeSatAnchor && window.__vibeSatAnchor(); return !!a && !a.anchored; })()`) === true, '★ beta97 EXIT: the view no longer held beside the box');

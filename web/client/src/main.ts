@@ -7,7 +7,7 @@
  */
 
 import { shownOfWords } from '../../../src/utils/mapCeiling';
-import { syncDeckStatus } from './deckStatus';   // ★★ b101 the mode status box above the SNR
+import { syncReads } from './deckStatus';   // ★★ b101 the readings' shared outline
 import { dabOnlyFrom } from './dabOnly';
 import { onlyModeFrom, onlyModeNote, onlyModeWhy } from './onlyMode';   // ★★ V12 the only mode — any whole-radio mode (the app reads the same)   // ★★ V12 DAB only — the rule (the app's src/services/dabOnly.ts reads the same)
 import { portLabel, portNamesFrom } from '../../../src/utils/antennaPortNames';
@@ -8547,7 +8547,7 @@ function amSyncSync() {
   const h = !txt;
   if (el.hidden !== h) el.hidden = h;
   el.title = spec && isAmSync(spec.mode) ? AM_SYNC_NAME[spec.mode] : '';
-  syncDeckStatus();   // ★★ b101 the status box above the SNR shows / hides with it at once
+  syncReads();   // ★★ b101 the readings' outline shows / hides with it at once
 }
 /** ★★ V12 THE DRM SIGNAL PANE (2026-10-26): the compact box ('station', the default) or DAB's kind of advanced pane
  *  ('signal', drm.ts drmSignalRows). Kept across reports and retunes, like DAB's; the key in the box's header says where

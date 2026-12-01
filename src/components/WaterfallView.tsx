@@ -95,7 +95,7 @@ import { cadenceGap, uiDisplayMaxHz, uiFrameCapHz, uiPanelMaxHz } from '../servi
 import { watchProvider } from '../services/watchProvider';
 import { BAND_PLAN_DRAW_ORDER, BAND_HEX, type Band } from '../constants/bandPlan';
 import { orbOverlayLayout, ORB_OVERLAY_COLOUR, ORB_GUESS_COLOUR, ORB_SLICE_LABEL, type OrbOverlay } from '../utils/orbcommView';   // ★★ 2026-11-24
-import { labelStems, estimateLabelWidth, knownLabelHit, isLabelTap, KNOWN_LABEL_COLOUR, KNOWN_LABEL_BOX, DX_LABEL_COLOUR, isDxLabel, dxDialHint, isTagLabel, VARA_TAG_HINT, isSatLabel, isIsmLabel, satLabelHint, SAT_LABEL_COLOUR, SAT_GUESS_COLOUR, knownLabelColour, type KnownSignal, type BlockedBox } from '../utils/knownSignals';
+import { labelMaxFor, labelStems, estimateLabelWidth, knownLabelHit, isLabelTap, KNOWN_LABEL_COLOUR, KNOWN_LABEL_BOX, DX_LABEL_COLOUR, isDxLabel, dxDialHint, isTagLabel, VARA_TAG_HINT, isSatLabel, isIsmLabel, satLabelHint, SAT_LABEL_COLOUR, SAT_GUESS_COLOUR, knownLabelColour, type KnownSignal, type BlockedBox } from '../utils/knownSignals';
 import { isSkimLabel, skimLabelHint } from '../services/bandSkim';   // ★★ beta92 the band skimmer's marks
 import { withDabBlocks, isDabBlockSignal, dabWideView, dabBlockHit, isDabWideList, dabLabelLayout, dabBlockBoxX, DAB_GRADE_COLOUR, dabGradeText, type DabBlockSignal } from '../utils/dabBlockView';
 import { screenNavRef } from './ScreenNav';
@@ -2900,7 +2900,7 @@ function WaterfallView({
     const pickFor = (shown: readonly { hz: number; dialHz?: number; src: string }[]): TunedPick => tunedStation
       ? tunedPick(tunedStation.rows, tuneHz, utcMinutes(), { settled: true, vtsShowing: false, passband: tunedStation.passband, shown })
       : { label: null, highlight: -1 };
-    const plan = vfoLabelLayout(labelList ?? [], visStart, bwHz, width, measure, tuneHz, blocked, needleReadout, pickFor, 4);
+    const plan = vfoLabelLayout(labelList ?? [], visStart, bwHz, width, measure, tuneHz, blocked, needleReadout, pickFor, 4, undefined, labelMaxFor(width));   // ★★ b101 more where there is room
     const box = needle && needle.nX >= 0 && needle.nX <= width ? plan.box : null;
     return { placed: plan.placed.length ? plan.placed : null, liveRow: box ? box.row + box.lines.length - 1 : 0, merged: !!box,
              vfo: box, pick: plan.pick };
