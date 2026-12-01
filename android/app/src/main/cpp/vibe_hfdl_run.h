@@ -35,6 +35,7 @@ public:
     struct Out {
         std::function<void(const std::string&)> text;   ///< 0x01
         std::function<void(const std::string&)> json;   ///< a JSON text frame
+        std::function<void(const vibehfdl::Message&)> msg;   ///< every message as decoded (tests: the same-IQ comparison)
     };
     /** `dialHz()`: the listener's USB dial now (the message's frequency), may be empty. */
     HfdlRun(vibeavi::Tracker& tr, Out out, std::function<double()> dialHz, double audioRate = 48000)
@@ -65,6 +66,7 @@ public:
             ++msgs_;
             tr_.addHfdl(m, now);
             if (out_.text) out_.text(line(m) + "\n");
+            if (out_.msg) out_.msg(m);
         });
         const auto& st = dm_->stats();
         if (out_.json && now - lastStatus_ >= 2.0 && (st.bursts != lastBursts_ || msgs_ != lastMsgs_ || lastStatus_ == 0)) {

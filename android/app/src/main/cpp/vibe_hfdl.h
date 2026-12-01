@@ -74,7 +74,10 @@ inline Mode modeOf(int m) {
 }
 inline int bitRate(int m) { static const int r[4] = { 300, 600, 1200, 1800 }; return r[m & 3]; }
 
-struct Tuning { float minCoh = 0.25f, tSpan = 4.0f; float detQ = 0.3f, detPair = 0.8f; float mu = 0.06f; float pllA = 0.05f, pllB = 0.002f; int eqTaps = 11; bool scrambleOld = true; bool segSigma = true; };
+/* ★★ 12-01 the detector: detQ 0.3 → 0.2, detPair 0.8 → 0.6. Same-IQ against dumphfdl 1.7.0 on the RX888 box (night):
+ *  6535 kHz 14 → 17 of dumphfdl's 20 LPDUs, 8.9 MHz 14 → 15 of 15; 20 min of noise: 32 detections, no burst worked, no
+ *  message (the CRC). The cost is a preamble analysed now and then (~2 per minute of noise). */
+struct Tuning { float minCoh = 0.25f, tSpan = 4.0f; float detQ = 0.2f, detPair = 0.6f; float mu = 0.06f; float pllA = 0.05f, pllB = 0.002f; int eqTaps = 11; bool scrambleOld = true; bool segSigma = true; };
 inline Tuning& tuning() { static Tuning t; return t; }
 inline bool debug() { static const bool d = std::getenv("HFDL_DEBUG") != nullptr; return d; }
 
