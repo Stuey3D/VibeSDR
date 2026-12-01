@@ -123,19 +123,30 @@ def sample(calls, secs, rng):
     return feat, label, text, snr, wpm
 
 
+def _make(calls, secs, seed, n):
+    rng = random.Random(seed); feats, labels, meta = [], [], []
+    while len(feats) < n:
+        s = sample(calls, secs, rng)
+        if s is None: continue
+        feats.append(s[0]); labels.append(s[1]); meta.append((s[2], s[3], s[4]))
+    return feats, labels, meta
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--scp', required=True); ap.add_argument('--n', type=int, default=20000)
     ap.add_argument('--secs', type=float, default=6.0); ap.add_argument('--out', required=True); ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--workers', type=int, default=0)
     o = ap.parse_args()
     calls = [l.strip().upper() for l in open(o.scp) if l.strip() and l[0] not in '#!' and all(ch in MORSE for ch in l.strip().upper())]
-    rng = random.Random(o.seed)
+    # ★ 12-01 every core (one was doing it all): worker k makes its share from seed·1000+k — reproducible for a given --seed/--workers
+    import multiprocessing as mp
+    workers = max(1, o.workers or (mp.cpu_count() - 2))
+    shares = [o.n // workers + (1 if k < o.n % workers else 0) for k in range(workers)]
+    with mp.Pool(workers) as pool:
+        parts = pool.starmap(_make, [(calls, o.secs, o.seed * 1000 + k, shares[k]) for k in range(workers)])
     feats, labels, meta = [], [], []
-    while len(feats) < o.n:
-        s = sample(calls, o.secs, rng)
-        if s is None: continue
-        feats.append(s[0]); labels.append(s[1]); meta.append((s[2], s[3], s[4]))
-        if len(feats) % 2000 == 0: print(len(feats), 'samples', flush=True)
+    for f, l, m in parts: feats += f; labels += l; meta += m
     F = np.stack(feats)                                              # [n, frames, PATCH]
     L = np.zeros((len(labels), max(len(l) for l in labels)), np.int16); ln = np.array([len(l) for l in labels], np.int16)
     for i, l in enumerate(labels): L[i, :len(l)] = l

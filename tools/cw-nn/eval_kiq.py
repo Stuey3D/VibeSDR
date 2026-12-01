@@ -23,6 +23,17 @@ def is_call(w):
     return 3 <= len(w2) <= 10 and bool(CALL.match(w2))
 
 
+def unglue(w):
+    """★ 12-01 a contest word glued to a call (the net misses the gap before CQ: "NR4MCQ", "K2SSSTEST") → the two words."""
+    # trailing glue first, then leading, repeated ("TESTWJ1UCQ" → TEST WJ1U CQ — "WJ1UCQ" is itself call-shaped)
+    for g in ('TEST', 'CQ', 'TU'):
+        if len(w) > len(g) + 2 and w.endswith(g) and (is_call(w[:-len(g)]) or any(w[:-len(g)].startswith(h) for h in ('TEST', 'CQ', 'TU'))):
+            return unglue(w[:-len(g)]) + [g]
+    for g in ('TEST', 'CQ', 'TU'):
+        if len(w) > len(g) + 2 and w.startswith(g) and is_call(w[len(g):]): return [g] + unglue(w[len(g):])
+    return [w]
+
+
 def identify(words):
     """The skimmer's identify(), simplified: (call, how) from the last words, or None."""
     n = len(words)
@@ -54,7 +65,21 @@ def main():
         if len(idx) < 60: continue                  # under a third of a second: nothing to read
         rows = r[idx]
         x = torch.tensor(np.clip(rows['v'].astype(np.float32) / 40.0, -1.0, 5.0))[None]   # [1, T, 17] log10 units, clipped as cwgen v2
-        with torch.no_grad(): lp = net(x)[0]
+        # ★ 12-01 in WINDOWS the length it was trained on (6 s = 1122 hops), overlapping by a quarter each side; each window's
+        #   middle half is kept — the net's state never runs past what training showed it (whole 5-minute signals ran away)
+        W = 1122; Q = W // 4
+        if x.shape[1] <= W:
+            with torch.no_grad(): lp = net(x)[0]
+        else:
+            parts = []
+            with torch.no_grad():
+                for a0 in range(0, x.shape[1], W - 2 * Q):
+                    seg = net(x[:, a0:a0 + W])[0]                # [T'/…, C] at half the hop rate
+                    lo = 0 if a0 == 0 else Q // 2
+                    hi = seg.shape[0] if a0 + W >= x.shape[1] else seg.shape[0] - Q // 2
+                    parts.append(seg[lo:hi])
+                    if a0 + W >= x.shape[1]: break
+            lp = torch.cat(parts, 0)
         # greedy CTC with the frame of each character, so words carry a time
         best = lp.argmax(-1).tolist(); chars = []; prev = 0
         for k, b in enumerate(best):
@@ -66,7 +91,7 @@ def main():
         cur = ''; t0 = None; rf0 = None
         for c, t, rf in chars + [(' ', 0, 0.0)]:
             if c == ' ':
-                if cur:
+                for cur in (unglue(cur) if cur else []):
                     words.append(cur); wt.append((t0, rf0))
                     got = identify(words)
                     if got:
