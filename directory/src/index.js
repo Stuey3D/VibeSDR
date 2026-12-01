@@ -14,6 +14,7 @@
 
 import { runMirror, serveSats, serveSatsStatus } from './sats.js';
 import { runRanks, serveRanks, serveRanksStatus } from './ranks.js';
+import { countryAt } from './countries.js';
 import satsCurated from './sats-curated.json' with { type: 'json' };
 
 const PING_SEC = 900;              // 15 minutes — the sdr.hu interval, arrived at independently.
@@ -743,7 +744,9 @@ async function register(request, env) {
 
   // ★ cf.country is the country the SERVER dialled us from — it POSTs to us directly, not through
   //   its own tunnel — so it is the operator's country, not a Cloudflare edge. Two letters only.
-  const country = clean(request.cf?.country || '', 2).toUpperCase();
+  //  ★★ b101 (Stuart 12-01): …unless the locator says where it is — the same answer the ping gives (below), so the
+  //     list and the map agree from the first listing. cf.country only when the position names no country.
+  const country = (pos && countryAt(pos.lat, pos.lon)) || clean(request.cf?.country || '', 2).toUpperCase();
 
   await env.DB.batch([
     env.DB.prepare(
@@ -857,6 +860,19 @@ async function ping(request, env) {
          verified ? '' : JSON.stringify(why).slice(0, 200),
          kind,
          row.id).run();
+  /* ★★★ b101 (Stuart 12-01: NickB on holiday in Ohio, EN70VN — "on the map in the US but in the list in the UK"). The
+   *  note above said the country follows the position; nothing wrote it. Now it does, whenever the grid gives a
+   *  country and it differs — a position at sea far from any coast leaves the row's country alone. */
+  if (gridPos) {
+    const cc = countryAt(gridPos.lat, gridPos.lon);
+    if (cc && cc !== row.country) {
+      try {
+        await env.DB.prepare('UPDATE servers SET country = ? WHERE id = ?').bind(cc, row.id).run();
+      } catch (e) {
+        console.error('ping: country not stored', row.id, (e && e.stack) || String(e));
+      }
+    }
+  }
   /* ★★ THE vibesdr.net ADDRESS, ON OR OFF (0009-alias.sql) — only where the column exists (`SELECT *` returns it then),
    *  and only written when it changes. A server that sends nothing keeps the row's value; a tunnel is always on. */
   let aliased = true;
