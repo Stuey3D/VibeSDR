@@ -222,6 +222,9 @@ static int fileRun(int argc, char** argv) {
             const auto& ta = c->nA_->navtex()->total; const auto& tb = c->nB_->navtex()->total;
             std::printf("  [NNNN A %lu B %lu; FEC clean/repaired/lost A %lu/%lu/%lu B %lu/%lu/%lu]", c->msgsA, c->msgsB,
                         ta.clean, ta.repaired, ta.failed, tb.clean, tb.repaired, tb.failed);
+            double sa = 0, na = 0, sb = 0, nb = 0;   // the SNR readout (display only) — does the IQ path read the same?
+            if (c->nA_->navtex()->snrOf(ta, sa, na) && c->nB_->navtex()->snrOf(tb, sb, nb))
+                std::printf("  [SNR in 100 Hz: A %.1f dB, B %.1f dB]", sa - na, sb - nb);
         }
         if (c->dec == "hfdl") std::printf("  [bursts A %llu B %llu]", (unsigned long long)c->hA->stats().bursts, (unsigned long long)c->hB->stats().bursts);
         std::printf("   CPU: A %.3f s (%.3f %%)  B %.3f s (%.3f %%)\n", c->cpuA, 100 * c->cpuA / secs, c->cpuB, 100 * c->cpuB / secs);
