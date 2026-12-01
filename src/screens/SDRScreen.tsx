@@ -114,7 +114,7 @@ import { aisItems, aisListRows, aisSafetyLines, aisStatus, AIS_EMPTY, aprsApplyP
          type AisCap, type AisReport, type AprsBaud, type AprsList, type TrackItem, type TrackRow } from '../services/tracks';
 // ★ V12 PACKET (docs/v12/AX25-9600-FX25-IL2P.md): AUTO / 1200 / 9600 / 300, FX.25 + IL2P, the frame log — the web's rule
 import { packetDefault, packetIdle, packetMergeLog, packetParams, packetStatusExtra, packetTune, parsePacketCaps, parsePacketFrame,
-         type PacketCaps, type PacketFrame, type PacketMode } from '../services/packet';
+         packetWithBlocked, type PacketCaps, type PacketFrame, type PacketMode } from '../services/packet';
 import AdsbPanel from '../components/AdsbPanel';
 import DoorSpectrogram from '../components/DoorSpectrogram';
 import { RecElapsed } from '../components/RecElapsed';
@@ -19101,7 +19101,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           aprsBaud, aprsHz: aprsCap.hz, onAprsBaud,
           onAprsTune: () => { const t = packetTune(packetModeRef.current, aprsCap.hz) ?? aprsTuneFor(aprsBaudRef.current, aprsCap.hz); markInteract(); onDecTuneHz(t.hz, t.mode as SDRMode); },
           // ★ V12 the packet choices only where the server says it has them (an older server: the two old keys)
-          ...(packetCaps.fec || packetCaps.has9600 ? { packetCaps, packetMode, pktFx25: pktFec.fx25, pktIl2p: pktFec.il2p, onPacketMode, onPacketFec } : {}),
+          ...(packetCaps.fec || packetCaps.has9600 ? { packetCaps: packetWithBlocked(packetCaps, blockedModes), packetMode, pktFx25: pktFec.fx25, pktIl2p: pktFec.il2p, onPacketMode, onPacketFec } : {}),
         } : null)}
         transcribeControls={txCaps?.available ? {
           active: activeDecoder === 'transcribe',

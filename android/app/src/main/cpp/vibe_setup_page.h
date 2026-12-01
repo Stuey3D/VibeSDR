@@ -4589,7 +4589,9 @@ const BLOCKABLE = [
   /* ★ V12 EAS / SAME (2026-10-31) — US Emergency Alert System headers (NOAA Weather Radio, EAS broadcasts). */
   { id: "same", label: "EAS / SAME" },
   /* ★ V12 SELCAL (2026-10-31) — the aeronautical selective call (ICAO, 32 tones). */
-  { id: "selcal", label: "SELCAL" },
+  /* ★★ b101 SELCAL per band (Stuart 12-01): judged by the listener's dial — refused there, and stopped on a retune into it */
+  { id: "selcal-hf", label: "SELCAL \u2013 HF" },
+  { id: "selcal-vhf", label: "SELCAL \u2013 VHF" },
   /* ★ V12 HFDL (docs/v12/AVIATION.md) — aircraft on HF, a listener's decoder on the USB dial; its aircraft feed the HFDL
    *  map. The benchmark's "dec_hfdl" row sets its default. */
   { id: "hfdl", label: "HFDL (aircraft on HF)" },
@@ -4648,7 +4650,10 @@ const BLOCKABLE = [
   /* ★★★ beta96 (Stuart 11-26, the datalink's "avdata+8m" for the sea): "+" token, IN the CSV when ticked. `cap`: drawn only
    *  where the radio itself can (vibe_radio_caps.h "ais+8m": channel 70 and AIS in reach, a rate of 8 MS/s or more). */
   { id: "ais+8m", label: "MARITIME: AIS + DSC together (raise the capture to 8 MS/s)", parent: "ais", on: true, cap: true },
-  { id: "aprs",   label: "APRS" },
+  /* ★★ b101 APRS per band (Stuart 12-01): HF packet (300 Bd) and the VHF / UHF packet decoder (1200 / 9600 — 2 m and 70 cm,
+   *  one switch: the same decoder; drawn in VHF, where APRS lives), judged by the attach as DSC is */
+  { id: "aprs-hf", label: "APRS \u2013 HF" },
+  { id: "aprs-vhf", label: "APRS \u2013 VHF/UHF" },
   /* ★ ADS-B (aircraft on 1090 MHz, a whole-radio mode) — the server enforced "adsb"; the page never offered it. */
   { id: "adsb",   label: "ADS-B aircraft" },
   /* ★ V12 Mode S Comm-B (vibe_adsb_commb.h): what aircraft tell the ground radars — selected altitude, airspeeds, heading,
@@ -4681,8 +4686,8 @@ const MODE_GROUPS = [
  *  inside WFM). Its options, the digital-spots modes and the moved controls follow their parent. */
 const MODE_GROUP_OF = {
   wfm: "basic", nfm: "basic", am: "basic", usb: "basic", sam: "basic", sau: "basic", sal: "basic", ecssu: "basic", ecssl: "basic", amst: "basic", lsb: "basic", cwu: "basic", cwl: "basic",
-  drm: "hf", freedv: "hf", rtty: "hf", navtex: "hf", wefax: "hf", sstv: "hf", ft8: "hf", time: "hf", varatag: "hf", spots: "hf", cw: "hf", psk: "hf", "dsc-hf": "hf", sitora: "hf", selcal: "hf", hfdl: "hf", mfsk: "hf", hell: "hf", ndb: "hf", jtty: "hf", ncdxf: "hf", ale: "hf",
-  rds: "vhf", m17: "vhf", dvsig: "vhf", dab: "vhf", same: "vhf", "dsc-vhf": "vhf", tones: "vhf", vor: "vhf", vormap: "vhf", ais: "vhf", aprs: "vhf", avdata: "vhf",
+  drm: "hf", freedv: "hf", rtty: "hf", navtex: "hf", wefax: "hf", sstv: "hf", ft8: "hf", time: "hf", varatag: "hf", spots: "hf", cw: "hf", psk: "hf", "dsc-hf": "hf", sitora: "hf", "selcal-hf": "hf", "aprs-hf": "hf", hfdl: "hf", mfsk: "hf", hell: "hf", ndb: "hf", jtty: "hf", ncdxf: "hf", ale: "hf",
+  rds: "vhf", m17: "vhf", dvsig: "vhf", dab: "vhf", same: "vhf", "dsc-vhf": "vhf", tones: "vhf", vor: "vhf", vormap: "vhf", ais: "vhf", "aprs-vhf": "vhf", "selcal-vhf": "vhf", avdata: "vhf",
   adsb: "uhf", ism: "uhf", sondes: "uhf", sarsat: "uhf", balloon: "uhf",
   satlabels: "sat", sat: "sat", lrpt: "sat", fctlm: "sat", orbcomm: "sat",
 };
@@ -4894,12 +4899,12 @@ let REGION_DEFAULTS = {};
  *  holds the two equal, and fails on a switch in BLOCKABLE that has no generation. */
 const MODE_GEN_NOW = 96;
 /** ★★★ b101 the decoders switched per band (vibe_decoder_reach.h splitBands) — see modeSplitsOf below. */
-const MODE_SPLITS = [{ id: "dsc", bands: ["hf", "vhf"] }];
+const MODE_SPLITS = [{ id: "dsc", bands: ["hf", "vhf"] }, { id: "aprs", bands: ["hf", "vhf"] }, { id: "selcal", bands: ["hf", "vhf"] }];
 const MODE_GEN_UNSTAMPED = 95;   // ★ the server's kUnstampedRestrictedSeen
 const MODE_GENS = {
   wfm: 0, nfm: 0, am: 0, usb: 0, lsb: 0, cwu: 0, cwl: 0, dab: 0, rds: 0, rtty: 0, navtex: 0, wefax: 0, sstv: 0,
   ft8: 0, time: 0, spots: 0, tone: 63, sam: 63, sau: 63, sal: 63, ecssu: 63, ecssl: 63, amst: 63, drm: 63,
-  spotsband: 63, ism: 63, lora: 63, cw: 63, psk: 63, dsc: 63, "dsc-hf": 63, "dsc-vhf": 63, sitora: 63, same: 63, selcal: 63, mfsk: 63,
+  spotsband: 63, ism: 63, lora: 63, cw: 63, psk: 63, dsc: 63, "dsc-hf": 63, "dsc-vhf": 63, "aprs-hf": 63, "aprs-vhf": 63, "selcal-hf": 63, "selcal-vhf": 63, sitora: 63, same: 63, selcal: 63, mfsk: 63,
   hell: 63, ndb: 63, jtty: 63, ais: 63, aisstore: 63, aprs: 63, adsb: 63, freedv: 80, rade: 80, m17: 80,
   loraaprs: 80, meshcom: 80, fanet: 80, hfdl: 80, ncdxf: 80, balloon: 80, tones: 80, commb: 80, avdata: 80,
   sondes: 80, dvsig: 87, varatag: 87, lrpt: 87, vor: 87, sarsat: 87, ale: 87, fctlm: 90, satlabels: 91,

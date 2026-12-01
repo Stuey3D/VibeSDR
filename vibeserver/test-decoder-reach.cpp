@@ -44,6 +44,15 @@ int main() {
         ok(effectiveBlocked("dsc,dsc-vhf,seen@96", 0) == "dsc,dsc-vhf,dsc-hf", "a list naming both forms: nothing unblocked, nothing doubled");
         ok(effectiveBlocked("rtty,seen@96", 0) == "rtty", "no DSC token: nothing added");
         ok(withSplits(withSplits("dsc")) == "dsc,dsc-hf,dsc-vhf", "withSplits is idempotent");
+        // ★★ b101 APRS and SELCAL per band, the same way
+        ok(effectiveBlocked("aprs,selcal,seen@96", 0) == "aprs,selcal,aprs-hf,aprs-vhf,selcal-hf,selcal-vhf", "old plain aprs / selcal: both bands each");
+        ok(effectiveBlocked("selcal-vhf,aprs-hf,seen@96", 0) == "selcal-vhf,aprs-hf", "one band each: nothing else");
+        ok(splitOf("selcal") && splitOf("selcal")->byDial && splitOf("aprs") && !splitOf("aprs")->byDial, "SELCAL judged by the dial, APRS by its attach");
+        ok(std::string(dialBand(8.9e6)) == "hf" && std::string(dialBand(127.4e6)) == "vhf", "dialBand: HF below 30 MHz, VHF above");
+        {   Reach air; air.ranges = { { 108e6, 137e6 } };
+            ok(live("selcal-vhf", air) && !live("selcal-hf", air) && live("selcal", air), "an airband-only radio: SELCAL – VHF only");
+            Reach hf; hf.ranges = { { 0, 30e6 } };
+            ok(live("aprs-hf", hf) && !live("aprs-vhf", hf), "an HF radio: APRS – HF only"); }
         {   // a list that has seen nothing past 11.x and says "leave new modes off": DSC's bands are new and off …
             const std::string e = effectiveBlocked("seen@0,newmodes@off", 0) + ",";
             ok(e.find("dsc-hf,") != std::string::npos && e.find("dsc-vhf,") != std::string::npos && e.find("dsc,") != std::string::npos,

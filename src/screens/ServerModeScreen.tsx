@@ -93,7 +93,8 @@ const BLOCKABLE: ModeEntry[] = [
   { id: 'cw', label: 'CW decoder and skimmer' }, { id: 'psk', label: 'PSK decoder and skimmer (PSK31/63/125, QPSK31/63)' },
   // ★★ b101 DSC, one switch per band (vibe_decoder_reach.h splitBands; NM.MODE_SPLITS) — as on the setup page
   { id: 'dsc-hf', label: 'DSC \u2013 HF' }, { id: 'dsc-vhf', label: 'DSC \u2013 VHF' }, { id: 'sitora', label: 'SITOR-A' },
-  { id: 'same', label: 'EAS / SAME' }, { id: 'selcal', label: 'SELCAL' },
+  // ★★ b101 SELCAL and APRS per band, as on the setup page
+  { id: 'same', label: 'EAS / SAME' }, { id: 'selcal-hf', label: 'SELCAL \u2013 HF' }, { id: 'selcal-vhf', label: 'SELCAL \u2013 VHF' },
   // ★ V12 HFDL (docs/v12/AVIATION.md): aircraft on HF, a listener's decoder on the USB dial — as on the setup page
   { id: 'hfdl', label: 'HFDL (aircraft on HF)' },
   { id: 'mfsk', label: 'MFSK, Olivia, Contestia, THOR, DominoEX, MT63' }, { id: 'hell', label: 'Feld Hell (Hellschreiber)' },
@@ -130,7 +131,7 @@ const BLOCKABLE: ModeEntry[] = [
   /* ★★★ beta96 MARITIME at 8 MS/s ("ais+8m", IN the CSV when ticked; Stuart 11-26, the datalink's avdata+8m for the sea) —
    *  drawn only where the radio can (caps "ais+8m": channel 70 and AIS in reach, 8 MS/s listed). */
   { id: 'ais+8m', label: 'MARITIME: AIS + DSC together (raise the capture to 8 MS/s)', parent: 'ais', on: true, cap: true },
-  { id: 'aprs', label: 'APRS' },
+  { id: 'aprs-hf', label: 'APRS \u2013 HF' }, { id: 'aprs-vhf', label: 'APRS \u2013 VHF/UHF' },
   { id: 'adsb', label: 'ADS-B aircraft' },
   // ★ V12 Mode S Comm-B (vibe_adsb_commb.h) — under ADS-B, as on the setup page
   { id: 'commb', label: 'ADS-B: radar replies (selected altitude, airspeeds, winds)', parent: 'adsb' },
@@ -203,8 +204,8 @@ const MODE_GROUPS: ReadonlyArray<{ id: ModeGroupId; label: string; what: string 
 /** Each switch's group — the setup page's MODE_GROUP_OF, the same ids (Advanced RDS drawn in VHF, away from WFM). */
 const MODE_GROUP_OF: Record<string, ModeGroupId> = {
   wfm: 'basic', nfm: 'basic', am: 'basic', usb: 'basic', sam: 'basic', sau: 'basic', sal: 'basic', ecssu: 'basic', ecssl: 'basic', amst: 'basic', lsb: 'basic', cwu: 'basic', cwl: 'basic',
-  drm: 'hf', freedv: 'hf', rtty: 'hf', navtex: 'hf', wefax: 'hf', sstv: 'hf', ft8: 'hf', time: 'hf', varatag: 'hf', spots: 'hf', cw: 'hf', psk: 'hf', 'dsc-hf': 'hf', sitora: 'hf', selcal: 'hf', hfdl: 'hf', mfsk: 'hf', hell: 'hf', ndb: 'hf', jtty: 'hf', ncdxf: 'hf', ale: 'hf',
-  rds: 'vhf', m17: 'vhf', dvsig: 'vhf', dab: 'vhf', same: 'vhf', 'dsc-vhf': 'vhf', tones: 'vhf', vor: 'vhf', vormap: 'vhf', ais: 'vhf', aprs: 'vhf', avdata: 'vhf',
+  drm: 'hf', freedv: 'hf', rtty: 'hf', navtex: 'hf', wefax: 'hf', sstv: 'hf', ft8: 'hf', time: 'hf', varatag: 'hf', spots: 'hf', cw: 'hf', psk: 'hf', 'dsc-hf': 'hf', sitora: 'hf', 'selcal-hf': 'hf', 'aprs-hf': 'hf', hfdl: 'hf', mfsk: 'hf', hell: 'hf', ndb: 'hf', jtty: 'hf', ncdxf: 'hf', ale: 'hf',
+  rds: 'vhf', m17: 'vhf', dvsig: 'vhf', dab: 'vhf', same: 'vhf', 'dsc-vhf': 'vhf', tones: 'vhf', vor: 'vhf', vormap: 'vhf', ais: 'vhf', 'aprs-vhf': 'vhf', 'selcal-vhf': 'vhf', avdata: 'vhf',
   adsb: 'uhf', ism: 'uhf', sondes: 'uhf', sarsat: 'uhf', balloon: 'uhf',
   satlabels: 'sat', sat: 'sat', lrpt: 'sat', fctlm: 'sat', orbcomm: 'sat',
 };

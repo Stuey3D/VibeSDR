@@ -91,7 +91,8 @@ export function enforcedOff(own: Set<string>, regionDefaults: Record<string, str
 /* ★★★ b101 ONE DECODER, ONE SWITCH PER BAND (Stuart 12-01) — the server's vibe_decoder_reach.h splitBands (and the Setup
  * page's MODE_SPLITS). "dsc" (every list before b101) means BOTH bands; both bands off is written back as "dsc", so every
  * older reader sees exactly what it always saw. */
-export const MODE_SPLITS: ReadonlyArray<{ id: string; bands: readonly string[] }> = [{ id: 'dsc', bands: ['hf', 'vhf'] }];
+export const MODE_SPLITS: ReadonlyArray<{ id: string; bands: readonly string[] }> = [
+  { id: 'dsc', bands: ['hf', 'vhf'] }, { id: 'aprs', bands: ['hf', 'vhf'] }, { id: 'selcal', bands: ['hf', 'vhf'] }];
 /** The enforced view (the server's withSplits): a plain id adds each band's; every band's adds the plain id. */
 export function splitsOf(off: Set<string>): Set<string> {
   for (const sp of MODE_SPLITS) {

@@ -50,9 +50,9 @@ ok(sws.size >= 13 && !sws.has('rtty') && !sws.has('spots'), `the rule's primary 
 const NOT_IN_APP = {};
 for (const sw of sws) {
   // ★★ b101 a switch split per band ("dsc") is on both screens as its bands ("dsc-hf", "dsc-vhf")
-  const split = /const MODE_SPLITS = \[\{ id: "dsc"/.test(src) && sw === 'dsc';
-  const page = split ? /\{ id: "dsc-hf",/.test(src) && /\{ id: "dsc-vhf",/.test(src) : new RegExp(`\\{ id: "${sw}",`).test(src);
-  const inApp = split ? /\{ id: 'dsc-hf',/.test(app) && /\{ id: 'dsc-vhf',/.test(app) : new RegExp(`\\{ id: '${sw}',`).test(app);
+  const split = new RegExp(`const MODE_SPLITS = \\[.*\\{ id: "${sw}"`).test(src);
+  const page = split ? ['hf', 'vhf'].every((b) => new RegExp(`\\{ id: "${sw}-${b}",`).test(src)) : new RegExp(`\\{ id: "${sw}",`).test(src);
+  const inApp = split ? ['hf', 'vhf'].every((b) => new RegExp(`\\{ id: '${sw}-${b}',`).test(app)) : new RegExp(`\\{ id: '${sw}',`).test(app);
   if (NOT_IN_APP[sw]) ok(page && !inApp, `"${sw}" is on the setup page, not in the app: ${NOT_IN_APP[sw]}`);
   else ok(page && inApp, `"${sw}" is on the setup page and in the app`);
 }

@@ -2231,8 +2231,17 @@ static bool vsModeRefused(const std::string& m) {
 /** ★★ b101 THE BAND A DECODER WAS ASKED TO DECODE, as its per-band switch (vibereach::splitBands): "dsc-vhf" for DSC's
  *  "band":"vhf" (channel 70 on FM audio), "dsc-hf" for any other DSC attach — or "" for a decoder with no such split.
  *  Read from the attach message, never the dial: the two are different demodulators. */
-static std::string vsDecoderBandId(const std::string& ext, const std::string& attachMsg) {
+static std::string vsDecoderBandId(const std::string& ext, const std::string& attachMsg, double dialHz = 0) {
     if (ext == "dsc") return attachMsg.find("\"band\":\"vhf\"") != std::string::npos ? "dsc-vhf" : "dsc-hf";
+    // ★★ b101 APRS: "packet":"300" (or an older client's baud_rate below 600) is HF packet; anything else the VHF / UHF decoder
+    if (ext == "aprs") {
+        const std::string pk = jsonStr(attachMsg, "packet");
+        double b = 1200;
+        jsonNum(attachMsg, "baud_rate", b);
+        return pk == "300" || (pk.empty() && b < 600) ? "aprs-hf" : "aprs-vhf";
+    }
+    // ★★ b101 SELCAL: the listener's dial (0 = unknown: no band judged)
+    if (ext == "selcal") return dialHz > 0 ? std::string("selcal-") + vibereach::dialBand(dialHz) : std::string();
     return {};
 }
 /** The same list as a JSON array, for hwinfo's `blocked` field. */
@@ -34971,9 +34980,23 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         return !key.empty() && vsModeBlocked(key);
     }
     /** ★★ b101 …and the band it was asked for, where the owner switches bands one at a time (DSC – HF / DSC – VHF). */
-    static bool decoderBandBlocked(const std::string& ext, const std::string& attachMsg) {
-        const std::string b = vsDecoderBandId(ext, attachMsg);
+    static bool decoderBandBlocked(const std::string& ext, const std::string& attachMsg, double dialHz = 0) {
+        const std::string b = vsDecoderBandId(ext, attachMsg, dialHz);
         return !b.empty() && vsModeBlocked(b);
+    }
+    /** ★★ b101 the words for a band switched off: "The server owner has switched SELCAL (VHF airband) off on this receiver". */
+    static std::string decoderBandWhy(const std::string& bandId) {
+        const vibereach::Entry* e = vibereach::entry(bandId);
+        return std::string("The server owner has switched ") + (e ? e->name : bandId.c_str()) + " off on this receiver";
+    }
+    /** ★★ b101 A LISTENER'S DIAL (or VFO B's) as the decoder host reads it — for a split judged by the dial (SELCAL). */
+    double decoderDialOf(const std::string& session, bool onB) {
+        if (onB) { double hz = 0; std::string md; if (watchBOf(session, hz, md)) return hz; }
+        if (!session.empty()) {
+            std::lock_guard<std::mutex> lk(clientMtx);
+            for (auto& kv : clientDsp) if (kv.second && kv.second->session == session) return kv.second->vfoHz;
+        }
+        return audioFreq.load();
     }
 
     /** ★★ WHOSE IS A DECODER SOCKET THAT DID NOT SAY? The app has always sent user_session_id on
@@ -36094,6 +36117,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const std::string bSess = sess.empty() ? session : sess;
         std::shared_ptr<DecoderHost> hostB;
         bool textA = false, spotsA = false, textB = false, spotsB = false;
+        auto dxLastRx = std::chrono::steady_clock::now();   // ★★ b101 the 25 s ping, while the dial watch wakes every second
         bool peerOnA = perVfo;   // ★ a peer of its own host at once; of the shared host only once it attaches / subscribes
         /* ★★★ SHARED DECODERS (Stuart 11-24): this socket holds nothing on the shared host (not attached yet, or it CLOSED
          *  the room's decoder for itself) — so it is not a mirror of it until it attaches or subscribes. */
@@ -36138,8 +36162,26 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  ~100 s — so every listener behind a tunnel reconnected it every couple of minutes for the life of
              *  the page. This loop waited with no timeout and never pinged; the spectrum and audio loops always
              *  have. 25 s of quiet → a ping (the client's pong is ignored below like any control frame). */
-            int op = recvWs(sock, payload, 25000);
-            if (op == -2) { sendWs(sock, 0x9, nullptr, 0); continue; }
+            /* ★★★ b101 A DECODER JUDGED BY THE DIAL (SELCAL — vibereach::splitBands byDial): while one runs here the loop wakes
+             *  every second and re-judges this listener's dial, so a retune into a band the owner switched off stops it with
+             *  the attach's words (decoder_refused) — a retune cannot carry it across. The ping still goes after 25 s quiet. */
+            auto dialWatched = [&](const std::shared_ptr<DecoderHost>& h) { return h && h->kind() == "selcal"; };
+            const bool dialWatch = (textA && dialWatched(host)) || (textB && dialWatched(hostB));
+            int op = recvWs(sock, payload, dialWatch ? 1000 : 25000);
+            if (op == -2 && dialWatch) {
+                for (const bool onB : { false, true }) {
+                    if (!(onB ? textB : textA) || !dialWatched(onB ? hostB : host)) continue;
+                    const std::string b = vsDecoderBandId("selcal", "", decoderDialOf(bSess, onB));
+                    if (b.empty() || !vsModeBlocked(b)) continue;
+                    const std::string why = decoderBandWhy(b);
+                    LOGI("decoder selcal stopped after a retune — %s", why.c_str());
+                    if (onB) { hostB->stop(); textB = false; syncPeerA(); } else stopTextA();
+                    sendDecoderRefusal(sock, "decoder", "selcal", "blocked", why);
+                }
+                if (std::chrono::steady_clock::now() - dxLastRx < std::chrono::seconds(25)) continue;
+            }
+            if (op == -2) { sendWs(sock, 0x9, nullptr, 0); dxLastRx = std::chrono::steady_clock::now(); continue; }
+            dxLastRx = std::chrono::steady_clock::now();
             if (op < 0 || op == 0x8) break;
             if (op == 0x9) { sendWs(sock, 0xA, (const uint8_t*)payload.data(), payload.size()); continue; }
             if (op != 0x1) continue;
@@ -36151,10 +36193,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     continue;
                 }
                 // ★★ b101 one band of it switched off (DSC – VHF off, DSC – HF on): refused with the words a greyed key shows
-                if (decoderBandBlocked(ext, payload)) {
-                    const std::string b = vsDecoderBandId(ext, payload);
-                    const vibereach::Entry* e = vibereach::entry(b);
-                    const std::string why = std::string("The server owner has switched ") + (e ? e->name : b.c_str()) + " off on this receiver";
+                const double attachDial = decoderDialOf(bSess, wantsB(payload));
+                if (decoderBandBlocked(ext, payload, attachDial)) {
+                    const std::string why = decoderBandWhy(vsDecoderBandId(ext, payload, attachDial));
                     LOGI("decoder %s refused — %s", ext.c_str(), why.c_str());
                     sendDecoderRefusal(sock, "decoder", ext, "blocked", why);
                     continue;
