@@ -47,6 +47,21 @@ namespace vibedsp {
  *    their measured behaviour is unchanged; an RTL (32 ms) now glides at the designed speed rather than 4x slower.
  */
 constexpr float kRefBlockSec = 0.008f;
+/** ★★★ b101 THE WFM METERS' WINDOW — AN RTL's CALL, 32 ms (rtlBufLenForRate). The multipath and MPX-noise meters, the
+ *  CEQ dwell and the shadow receiver's duty cycle were written per CALL, and the only radio they were ever proven clean
+ *  on, live, is an RTL — whose call is 32 ms. An RSP's call is one USB packet (0.04-0.4 ms) and on it they read high
+ *  (see MultipathMeter::process). So they now run per 32 ms of SIGNAL on every radio: an RTL's behaviour is unchanged to
+ *  the sample (bar MultipathMeter's 100 ms warm-up after a tune), and every other radio gets exactly that. ✗ Not the 8 ms kRefBlockSec above: tried first — the shorter
+ *  window is a noisier reading, the meters' fast attack turns noise into a higher figure, and on a replay of Heart
+ *  through an RTL-sized path CEQ then engaged where the live V4 never does. */
+constexpr float kMeterWindowSec = 0.032f;
+/** ★ b101: CEQ's engage/release dwell — its "20 calls", at an RTL's 32 ms call. */
+constexpr float kCeqDwellSec = 20.0f * kMeterWindowSec;
+/** A per-call coefficient designed for a call of `refSec`, for a call of `blockSec`. */
+inline float perTimeAt(float kAtRef, float blockSec, float refSec) {
+    if (!(blockSec > 0.0f)) return kAtRef;
+    return 1.0f - std::pow(1.0f - kAtRef, blockSec / refSec);
+}
 /** A per-call smoothing coefficient designed for an 8 ms call, for a call of `blockSec`. */
 inline float perTime(float kAtRef, float blockSec) {
     if (!(blockSec > 0.0f)) return kAtRef;
@@ -780,24 +795,27 @@ void RxPipeline::rebuildAudio() {
             //   not the audio rate. Starting wide open matters: a new station must be given the
             //   benefit of the doubt and narrowed if it earns it, not opened up from mono —
             //   which would be audible as a swell on every retune.
-            mpxNoise_.configure(chFs_);
-            multipath_.configure(chFs_);
+            // ★★★ b101: these meters read per WINDOW OF TIME (kMeterWindowSec, an RTL's 32 ms call), not per call — an
+            //     RSP's call is one USB packet, and per call they read high on it (MultipathMeter::process).
+            mpxNoise_.configure(chFs_, 17000.0, kMeterWindowSec);
+            multipath_.configure(chFs_, kMeterWindowSec);
             adaptIf_.configure(chFs_); adaptIf_.setBandwidth(ifBwHz_);
             nb_.configure(chFs_, 0.020, 4.0f, 8.0 / std::max(1.0, chFs_)); nbRate_ = 0.0f;   // 8 samples, as before
             /* ★ The deviation peak-hold's tune-in guard ("THE DEVIATION PEAK-HOLD MUST NOT COUNT THE
              *  TUNE-IN TRANSIENT") moved with the meter to MpxMeasure: it restarts on every retune,
              *  which is what measGen_ (bumped at the end of this function) tells it. */
-            ceq_.configure(9); ceqOut_.configure(chFs_);
-            ceqEngaged_ = false; ceqDwell_ = 0; ceqEffort_ = 0.0f;
+            ceq_.configure(9); ceqOut_.configure(chFs_, kMeterWindowSec);
+            ceqEngaged_ = false; ceqDwellSec_ = 0.0f; ceqEffort_ = 0.0f;
             shadowIf_.configure(chFs_); shadowIf_.setBandwidth(shadowBwHz_);
             shadowFm_.reset();
-            shadowNoise_.configure(chFs_, 17000.0);
-            shadowPilot_.configure(chFs_, 19000.0);
-            widePilot_.configure(chFs_, 19000.0);
+            shadowNoise_.configure(chFs_, 17000.0, kMeterWindowSec);
+            shadowPilot_.configure(chFs_, 19000.0, kMeterWindowSec);
+            widePilot_.configure(chFs_, 19000.0, kMeterWindowSec);
             // ★ Same rule on a rebuild: a rate or mode change is not a reason to keep a narrowing
             //   the new configuration has not earned.
             ifBwReq_.store(0.0, std::memory_order_relaxed);
-            ifGainDb_ = 0.0f; shadowTick_ = 0; ifWarm_ = 0; ifDwell_ = 0;
+            ifGainDb_ = 0.0f; shadowOn_ = false; shadowRunSec_ = 0.0f; shadowIdleSec_ = 0.0f; shadowIdleNeed_ = 0.0f;
+            ifWarm_ = 0; ifDwell_ = 0;
             lmrHiCutHz_ = 15000.0f; lmrHiCutY_ = 0.0f; blendSnrDb_ = 99.0f;
             imsBlendHz_ = 0.0f; imsWhy_ = 1;
             audioHiCutHz_ = 15000.0f; hiCutYL_ = hiCutYR_ = hiCutYM_ = 0.0f;
@@ -1181,7 +1199,21 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
         //     the comparison would depend on what the filter is currently doing and the control
         //     would be steering by its own output — the feedback trap this whole design is built to
         //     avoid ("a probe is part of the system it measures").
-        if (mode_ == Mode::WFM && shadowTick_ + 1 >= 4) {
+        /* ★★★ b101 ONE QUARTER OF THE TIME, IN CONTIGUOUS STRETCHES — NOT "ONE CALL IN FOUR". On an RTL a call is 32 ms,
+         *     so one in four was a 32 ms stretch of shadow every 128 ms; on an RSP a call is one USB packet, so it was a
+         *     few dozen samples, three dropped, a few dozen more — the shadow's IIR filters and its FM demod fed a signal
+         *     with a hole every packet. Now: run for at least kMeterWindowSec of consecutive calls, then rest three times
+         *     as long. An RTL's 32 ms call is one stretch and three calls of rest, exactly as before. */
+        const float callSec = chFs_ > 0.0 ? (float)(nc / chFs_) : 0.032f;
+        bool shadowNow = false;
+        if (mode_ == Mode::WFM) {
+            if (!shadowOn_) {
+                shadowIdleSec_ += callSec;
+                if (shadowIdleSec_ > shadowIdleNeed_ - 1e-6f) { shadowOn_ = true; shadowIdleSec_ = 0.0f; shadowRunSec_ = 0.0f; }
+            }
+            shadowNow = shadowOn_;
+        }
+        if (shadowNow) {
             shadowBuf_.assign(chB.begin(), chB.begin() + nc);
         }
         if (mode_ == Mode::WFM) {
@@ -1215,7 +1247,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
                                              : nbxOn_.load(std::memory_order_relaxed);
         if (on) {
             nb_.process(chB.data(), nc);
-            nbRate_ += 0.1f * (nb_.rate() - nbRate_);
+            nbRate_ += perTimeAt(0.1f, callSec, kMeterWindowSec) * (nb_.rate() - nbRate_);   // ★ b101 in time (a readout; an RTL unchanged)
             if (!std::isfinite(nbRate_)) nbRate_ = 0.0f;
         } else {
             nbRate_ = 0.0f;
@@ -1284,12 +1316,17 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
                     : !multipathValid_ ? 5 : multipathCorr_ <= 0.06f ? 3 : 4;
             // ★★ Not while our own gain step settles (noteGainStep): the reading it would decide on is
             //    held, and a decision taken on a held reading is a decision taken on the step.
+            /* ★★★ b101 THE DWELL IS TIME, NOT CALLS: "20 calls" was 0.64 s on an RTL and ~4 ms on an RSP (one USB
+             *     packet a call) — no hysteresis at all, so every wobble of the reading was a flip and every flip a
+             *     ceq_.reset() of a blind equaliser in the middle of the composite. 0.64 s, an RTL's 20 calls. */
             if (gainGuard) {
             } else if (want && !ceqEngaged_) {
-                if (++ceqDwell_ > 20) { ceqEngaged_ = true; ceqDwell_ = 0; ceq_.reset(); }
+                ceqDwellSec_ += callSec;
+                if (ceqDwellSec_ > kCeqDwellSec) { ceqEngaged_ = true; ceqDwellSec_ = 0.0f; ceq_.reset(); }
             } else if (!want && ceqEngaged_) {
-                if (++ceqDwell_ > 20) { ceqEngaged_ = false; ceqDwell_ = 0; ceq_.reset(); }
-            } else ceqDwell_ = 0;
+                ceqDwellSec_ += callSec;
+                if (ceqDwellSec_ > kCeqDwellSec) { ceqEngaged_ = false; ceqDwellSec_ = 0.0f; ceq_.reset(); }
+            } else ceqDwellSec_ = 0.0f;
 
             if (ceqEngaged_) {
                 // ★ A small step size. This runs at the channel rate, and a fast CMA on anything
@@ -1307,8 +1344,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
         //     like with like: the same pilot-to-guard-band ratio, measured the same way on both,
         //     because the running PLL's lockAmp describes the WIDE signal and would flatter the
         //     narrow one. Nothing here touches the audio — it is a measurement, not a path.
-        if (mode_ == Mode::WFM && ++shadowTick_ >= 4) {
-            shadowTick_ = 0;
+        if (shadowNow) {
             // ★★★ THE SHADOW EVALUATES THE OTHER OPTION, not a fixed one. Wide open while the
             //     audio path is narrowed; narrowed while the audio path is wide. So ifGainDb_
             //     always answers ONE question — "would switching be better?" — and it answers it
@@ -1326,7 +1362,9 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
                 const float narrowDb = 20.0f * std::log10(sp / sn);
                 const float wideDb   = 20.0f * std::log10(wp / wn);
                 const float g = narrowDb - wideDb;
-                if (std::isfinite(g)) ifGainDb_ += 0.05f * (g - ifGainDb_);
+                // ★ b101: 0.05 per evaluation of an RTL's 32 ms shadow call — now per time, so a stretch of small calls
+                //   moves it as far as one 32 ms call did (an RTL: unchanged)
+                if (std::isfinite(g)) ifGainDb_ += perTimeAt(0.05f, callSec, kMeterWindowSec) * (g - ifGainDb_);
             }
             if (!std::isfinite(ifGainDb_)) ifGainDb_ = 0.0f;
 
@@ -1358,6 +1396,9 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
              *     2.1 dB" in the IF NARROW readout, and it remains the only honest answer to
              *     "would narrowing actually help here?" — it just no longer commands anything. */
             if (ifWarm_ < 64) ++ifWarm_;
+            // ★ b101: the stretch ends once it holds kMeterWindowSec of signal; the rest is three times its length
+            shadowRunSec_ += callSec;
+            if (shadowRunSec_ > kMeterWindowSec - 1e-6f) { shadowOn_ = false; shadowIdleNeed_ = 3.0f * shadowRunSec_; shadowIdleSec_ = 0.0f; }
         }
         // ★★★ TAKE THE NOISE BACK OUT, OR THIS METER LIES WHERE IT MATTERS MOST. Noise shakes the
         //     envelope exactly as a reflection does, and the first version reported the sum. On

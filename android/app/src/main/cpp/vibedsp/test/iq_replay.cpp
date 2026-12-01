@@ -127,10 +127,10 @@ int main(int argc, char** argv) {
         } else
             for (int s = 0; s < n; s += feedBlk) pipe.feed(iq.data() + s, std::min(feedBlk, n - s));
         const double t = (o + n) / fs;
-        std::printf("%5.1f s  pilot %s  dev %.2f kHz  blend %.2f  S/N %5.1f  lmrCut %5.0f Hz  wideCost %.1f | INSTR S/N %5.1f%s dev %.1f (noise %.1f) rds %.1f BER %d%% scatter %.0f%% ceq %d ifBw %.0f\n", t,
+        std::printf("%5.1f s  pilot %s  dev %.2f kHz  blend %.2f  S/N %5.1f  lmrCut %5.0f Hz  wideCost %.1f | INSTR S/N %5.1f%s dev %.1f (noise %.1f) rds %.1f BER %d%% scatter %.0f%% ceq %d mp %.3f/%.3f%s ifBw %.0f\n", t,
                     pipe.pilotLocked() ? "LOCK" : "----", std::fabs(pipe.pilotLockAmp()) * 75.f,
                     pipe.stereoBlend(), pipe.blendSnrDb(), pipe.lmrHiCutHz(), pipe.ifGainDb(),
-                    cap.snr, cap.snrOk ? "" : "?", cap.devAvg, cap.devNoise, cap.rdsDev, cap.ber, cap.scatter, pipe.ceqEngaged() ? 1 : 0, pipe.ifBandwidth());
+                    cap.snr, cap.snrOk ? "" : "?", cap.devAvg, cap.devNoise, cap.rdsDev, cap.ber, cap.scatter, pipe.ceqEngaged() ? 1 : 0, pipe.multipathRaw(), pipe.multipathDepth(), pipe.multipathValid() ? "" : "?", pipe.ifBandwidth());
         if (t > 4.0) { sumScat += cap.scatter; sumBer += cap.ber; sumBlend += pipe.lmrHiCutHz(); ++nStat; }
     }
     std::fclose(f);
