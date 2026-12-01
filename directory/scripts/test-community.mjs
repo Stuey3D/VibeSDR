@@ -175,7 +175,11 @@ console.log('== 2. the page logic (public/community-map.js + the server maps\' o
   ok(CM.askFor(tg[1], multi, ['adsb', 'dsc', 'navtex'], 0).join() === 'adsb,dsc,navtex', 'a radio not heard from yet: asked for every layer switched on');
   tg[1].layers = ['adsb', 'dsc', 'mesh']; CM.noteResult(tg[1], true, 0, ['adsb', 'dsc']);
   ok(CM.askFor(tg[1], multi, ['adsb', 'dsc', 'navtex'], 30000).length === 0 && CM.askFor(tg[1], multi, ['adsb', 'dsc', 'navtex'], 60000).join() === 'adsb,dsc', '…then only what it shares, under its own 60 s floor');
-  ok(CM.askFor(one, one, ['adsb', 'ais'], 0).join() === 'ais', 'a single-radio server: its listing’s layers, as before');
+  // ★★ b101 (Vlaardingen, 12-01: AIS started after it listed → "nothing on the map") the first ask, and one per LIST_SEC,
+  //    names every layer switched on; in between, the listing's (scripts/test-community-rediscovery.mjs has the whole cycle)
+  ok(CM.askFor(one, one, ['adsb', 'ais'], 0).join() === 'adsb,ais', 'a single-radio server: first asked for every layer switched on (rediscovery)');
+  CM.noteResult(one, true, 0, ['adsb', 'ais']);
+  ok(CM.askFor(one, one, ['adsb', 'ais'], 61000).join() === 'ais', '…then its listing’s layers, under the 60 s floor');
   ok(CM.serverLayers(multi).sort().join() === 'adsb,dsc,mesh', 'what a multi-radio server shares: its front door’s and its radios’');
   const ra = CM.itemsOf({ on: true, now, a: [['4CA2C1', 51.7, -1.8, 2, 26000, 298, 437, 1, 'RYR6VG']] }, { id: 'pi', name: 'Pi', rid: '370b773e' });
   const rb = CM.itemsOf({ on: true, now, a: [['4CA2C1', 51.7, -1.8, 2, 26000, 298, 437, 1, 'RYR6VG']] }, { id: 'pi', name: 'Pi', rid: '370b72d8' });

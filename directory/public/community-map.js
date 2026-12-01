@@ -398,8 +398,17 @@
   }
   /** The layers target `t` (of server `s`) should be asked for now, out of `want` (every layer switched on). */
   function askFor(t, s, want, nowMs) {
-    const can = t === s ? want.filter((l) => (s.layers || []).includes(l)) : t.layers ? want.filter((l) => t.layers.includes(l)) : want;
-    return dueLayers(t, can, nowMs);
+    const known = t === s ? (s.layers || []) : t.layers;
+    /* ★★★ b101 REDISCOVERY (Stuart 12-01: Vlaardingen had AIS on with 754 ships and showed "nothing on the map"). The
+     *  listing's layer list is what the server said when it last listed itself — up to ~20 min stale (its own 10-min layer
+     *  cache + the listing's refresh) — so a mode a listener switched on since was never ASKED for. Once per LIST_SEC each
+     *  target is asked for every layer switched on; it answers with what it really has (absent sections cost nothing), and
+     *  the page keeps those layers (community-map.html). Same request count — only that one request names more layers. */
+    // ★ a target not heard from yet is asked for everything anyway — that ask counts as its rediscovery
+    const disc = !known || !(t._discAt > nowMs - LIST_SEC * 1000);
+    if (disc) t._discAt = nowMs;
+    const can = !known || disc ? want : want.filter((l) => known.includes(l));
+    return dueLayers(t, can, nowMs, disc);
   }
   /** ★ The directory's state() words for a receiver. */
   function stateOf(s) {
@@ -416,12 +425,13 @@
    *     doubling to RETRY_MAX_SEC. At most CONCURRENT requests in flight; each gives up after FETCH_TIMEOUT_MS. */
   const FAST_SEC = 60, SLOW_SEC = 300, RETRY_SEC = 300, RETRY_MAX_SEC = 1800, LIST_SEC = 600, FETCH_TIMEOUT_MS = 8000, CONCURRENT = 6;
   /** What receiver `s` should be asked now: the fast and the slow layers due, out of `on` (the layers switched on). */
-  function dueLayers(s, on, nowMs) {
+  function dueLayers(s, on, nowMs, all = false) {
     if (s._retryAt > nowMs) return [];
     const fast = on.filter((l) => !MODE[l].slow), slow = on.filter((l) => MODE[l].slow);
     const want = [];
-    if (fast.length && !(s._fastAt > nowMs - FAST_SEC * 1000)) want.push(...fast);
-    if (slow.length && !(s._slowAt > nowMs - SLOW_SEC * 1000)) want.push(...slow);
+    // ★ `all` (rediscovery): every layer asked now, whatever its cadence says
+    if (fast.length && (all || !(s._fastAt > nowMs - FAST_SEC * 1000))) want.push(...fast);
+    if (slow.length && (all || !(s._slowAt > nowMs - SLOW_SEC * 1000))) want.push(...slow);
     return want;
   }
   function noteResult(s, ok, nowMs, layers) {
