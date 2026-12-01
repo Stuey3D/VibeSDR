@@ -24429,7 +24429,9 @@ function applyRspLock() {
    *     only for the traditional IF agc"). Greyed, not hidden: it is a real control of a real
    *     feature, just not this one. */
   const sp = document.getElementById('rspAgcSet') as HTMLInputElement | null;
-  if (sp) sp.classList.toggle('agc', vibeAgcOn || ifLocked);   // ★ read-only under VibeAGC: "set by VibeAGC"
+  /* ★★ b101 (Stuart 12-01: "logged in as admin I can't control the target to lower the gain") — VibeAGC now aims at this
+   *  slider (−30 dBFS unset; vibe_rsp_vibeagc.h setTarget), so it is live under VibeAGC too; read-only only when locked. */
+  if (sp) sp.classList.toggle('agc', ifLocked);
   /* ★★★ THE NOTCHES, WHEN THE SERVER OWNS THEM. With automatic notch filtering on, the receiver
    *     sets both from the tuned frequency and REFUSES a manual flip — so clicking them changed
    *     the button, changed nothing else, and said nothing (Stuart, 2026-09-12: "oh no i turned
