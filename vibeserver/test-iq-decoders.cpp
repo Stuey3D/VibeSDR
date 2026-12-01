@@ -1,0 +1,259 @@
+// test-iq-decoders.cpp — V12 b101: the HF data decoders on the DECODER TAP's IQ vs on the demodulator's AUDIO, through
+// the server's own chain, on the SAME IQ (Stuart 12-01: "any decoder like hfdl/dsc should be fed iq"; vibe_hf_iq.h).
+//
+// Per dial, ONE vibedsp::RxPipeline — the background VFO's demodulator (SSB, the VFO's passband, default AGC) with the
+// flat decoder tap on (setDecoderTap(HfIqFront::kTapHalfHz, true)) — feeds TWO copies of the same decoder at once:
+//   A  its 48 kS/s USB AUDIO → Run::feedAudio                       (what the server did up to b101)
+//   B  its decoder tap → HfIqFront (12 kS/s analytic audio) → feedIq (what it does now)
+// so A and B see exactly the same signal; only the input differs. Each path's decode is timed on the thread CPU clock.
+//
+//   test-iq-decoders                                         the synthetic checks (silent; pass/fail)
+//   test-iq-decoders --dec hfdl|dsc|sitora --cu8 FILE RATE CENTREHZ DIALHZ... [--bw HZ] [--lsb] [--gain DB]
+//                    [--outA FILE] [--outB FILE]            a real recording (iqgrab.py's u8 IQ): counts + CPU
+// HFDL lines are test-hfdl's (cmp.py reads them against dumphfdl's JSON).
+#include "vibe_hf_iq.h"
+#include "vibe_hfdl.h"
+#include "vibe_hfdl_run.h"
+#include "vibe_dsc_run.h"
+#include "vibe_sitora_run.h"
+#include "vibedsp/vibedsp.h"
+#include "../tools/dsc-bench/dsc_synth.h"
+
+#include <cmath>
+#include <complex>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+using cf32 = vibedsp::cf32;
+static int g_pass = 0, g_fail = 0;
+#define CHECK(c, ...) do { if (c) ++g_pass; else { ++g_fail; std::printf("   FAIL %s:%d: ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
+
+static double cpuNow() { timespec t{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+
+static void printHfdl(FILE* o, const vibehfdl::Message& m) {
+    std::fprintf(o, "%8.2f %.0f kHz %4d bps %c snr %4.1f f %+5.1f | %s %s%d -> %s%d %s", m.t, m.hz / 1e3, vibehfdl::bitRate(m.mode), m.mode < 4 ? 'S' : 'D', m.snrDb, m.freqErrHz,
+                 m.downlink ? "DN" : "UP", m.downlink ? "AC" : "GS", m.srcId, m.downlink ? "GS" : "AC", m.dstId, m.typeName.c_str());
+    if (m.icao) std::fprintf(o, " icao %06X", m.icao);
+    if (!m.flight.empty()) std::fprintf(o, " flt %s", m.flight.c_str());
+    if (!std::isnan(m.lat)) std::fprintf(o, " pos %.4f %.4f", m.lat, m.lon);
+    if (m.hfnpdu >= 0) std::fprintf(o, " hfnpdu %02X", m.hfnpdu);
+    if (m.hasAcars) { std::string t = m.acars.text; for (auto& c : t) if (c == '\r' || c == '\n') c = ' '; std::fprintf(o, " | ACARS%s %s lbl %s | %s", m.acarsCrcOk ? "" : "(BCS bad)", m.acars.reg.c_str(), m.acars.label.c_str(), t.c_str()); }
+    std::fprintf(o, "\n");
+}
+
+// ── one dial: the pipeline and its two decoders ──────────────────────────────────────────────────────────────────
+struct Chan {
+    std::string dec;
+    double dial = 0;
+    bool lsb = false;
+    vibedsp::RxPipeline rx;
+    vibeavi::Tracker trA{false}, trB{false};
+    std::unique_ptr<vibe::HfdlRun> hA, hB;
+    std::unique_ptr<vibe::DscRun> dA, dB;
+    std::unique_ptr<vibe::SitorARun> sA, sB;
+    vibe::HfIqFront front;
+    std::vector<cf32> buf;
+    double cpuA = 0, cpuB = 0, tapRate = 0;
+    unsigned long nA = 0, nB = 0, callsA = 0, callsB = 0, charsA = 0, charsB = 0;
+    std::string textA, textB;
+    FILE* oA = nullptr; FILE* oB = nullptr;
+
+    static void audioCb(void* ctx, const float* pcm, int frames, int ch, int) {
+        auto* c = (Chan*)ctx;
+        if (ch != 1 || frames <= 0) return;
+        const double t0 = cpuNow();
+        if (c->hA) c->hA->feedAudio(pcm, frames);
+        if (c->dA) c->dA->feedAudio(pcm, frames);
+        if (c->sA) c->sA->feedAudio(pcm, frames);
+        c->cpuA += cpuNow() - t0;
+    }
+    static void tapCb(void* ctx, const cf32* x, int n, double rate) {
+        auto* c = (Chan*)ctx;
+        c->tapRate = rate;
+        const double t0 = cpuNow();
+        c->front.process(x, n, rate, c->buf);
+        const int m = (int)c->buf.size();
+        const double r = vibe::HfIqFront::kRate;
+        if (m > 0) {
+            if (c->hB) c->hB->feedIq(c->buf.data(), m, r);
+            if (c->dB) c->dB->feedIq(reinterpret_cast<const std::complex<float>*>(c->buf.data()), m, r);
+            if (c->sB) c->sB->feedIq(reinterpret_cast<const std::complex<float>*>(c->buf.data()), m, r);
+        }
+        c->cpuB += cpuNow() - t0;
+    }
+    void start(double rate, double centre, double bw) {
+        if (dec == "hfdl") {
+            vibe::HfdlRun::Out a, b;
+            a.msg = [this](const vibehfdl::Message& m) { ++nA; if (oA) printHfdl(oA, m); };
+            b.msg = [this](const vibehfdl::Message& m) { ++nB; if (oB) printHfdl(oB, m); };
+            const double d = dial;
+            hA.reset(new vibe::HfdlRun(trA, a, [d] { return d; }));
+            hB.reset(new vibe::HfdlRun(trB, b, [d] { return d; }));
+        } else if (dec == "dsc") {
+            vibe::DscRun::Out a, b;
+            const double rf = dial + (lsb ? -1700.0 : 1700.0);
+            a.call = [this](const vibe::dsc::Call&, const std::string& l, const std::string&, bool rep) { ++callsA; if (!rep) ++nA; if (oA) std::fprintf(oA, "%s%s\n", rep ? "(repeat) " : "", l.c_str()); };
+            b.call = [this](const vibe::dsc::Call&, const std::string& l, const std::string&, bool rep) { ++callsB; if (!rep) ++nB; if (oB) std::fprintf(oB, "%s%s\n", rep ? "(repeat) " : "", l.c_str()); };
+            dA.reset(new vibe::DscRun(false, 1700, [rf] { return rf; }, a));
+            dB.reset(new vibe::DscRun(false, 1700, [rf] { return rf; }, b));
+        } else if (dec == "sitora") {
+            vibe::SitorARun::Out a, b;
+            a.text = [this](const std::string& t) { textA += t; if (oA) std::fputs(t.c_str(), oA); };
+            b.text = [this](const std::string& t) { textB += t; if (oB) std::fputs(t.c_str(), oB); };
+            sA.reset(new vibe::SitorARun(1700, a));
+            sB.reset(new vibe::SitorARun(1700, b));
+        }
+        front.setMapping(lsb ? -1 : 1, 0.0);
+        vibedsp::RxPipeline::Callbacks cb{};
+        cb.ctx = this; cb.audio = &Chan::audioCb; cb.decIq = &Chan::tapCb;
+        rx.start(rate, 1024, 10.0, 48000, cb);
+        rx.setRdsEnabled(false);
+        rx.setDecoderTap(vibe::HfIqFront::kTapHalfHz, true);
+        rx.setTune(dial - centre, lsb ? vibedsp::RxPipeline::Mode::SSB_LSB : vibedsp::RxPipeline::Mode::SSB_USB, bw);
+    }
+    void finish() {
+        if (sA) for (char ch : textA) if (ch > ' ' && ch != '[' && ch != ']') ++charsA;
+        if (sB) for (char ch : textB) if (ch > ' ' && ch != '[' && ch != ']') ++charsB;
+    }
+};
+
+// ── a real recording ────────────────────────────────────────────────────────────────────────────────────────────
+static int fileRun(int argc, char** argv) {
+    std::string dec, path, outA, outB; double rate = 0, centre = 0, bw = 0, gainDb = 0; bool lsb = false;
+    std::vector<double> dials;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--dec" && i + 1 < argc) dec = argv[++i];
+        else if (a == "--cu8" && i + 3 < argc) { path = argv[++i]; rate = std::atof(argv[++i]); centre = std::atof(argv[++i]); }
+        else if (a == "--bw" && i + 1 < argc) bw = std::atof(argv[++i]);
+        else if (a == "--gain" && i + 1 < argc) gainDb = std::atof(argv[++i]);
+        else if (a == "--lsb") lsb = true;
+        else if (a == "--outA" && i + 1 < argc) outA = argv[++i];
+        else if (a == "--outB" && i + 1 < argc) outB = argv[++i];
+        else dials.push_back(std::atof(argv[i]));
+    }
+    if (dec.empty() || path.empty() || !(rate > 0) || dials.empty()) { std::fprintf(stderr, "usage: see the file's head\n"); return 2; }
+    if (!(bw > 0)) bw = dec == "hfdl" ? 3000.0 : 2700.0;   // ★ the background VFO's passband (vibe_bgdecode_config.h passbandHz)
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) { std::perror(path.c_str()); return 2; }
+    FILE* fa = outA.empty() ? nullptr : std::fopen(outA.c_str(), "w");
+    FILE* fb = outB.empty() ? nullptr : std::fopen(outB.c_str(), "w");
+    std::vector<std::unique_ptr<Chan>> ch;
+    for (double d : dials) {
+        std::unique_ptr<Chan> c(new Chan);
+        c->dec = dec; c->dial = d; c->lsb = lsb; c->oA = fa; c->oB = fb;
+        c->start(rate, centre, bw);
+        ch.push_back(std::move(c));
+    }
+    const float g = (float)std::pow(10.0, gainDb / 20.0);
+    std::vector<uint8_t> b8(2 * 16384);
+    std::vector<cf32> z(16384);
+    double secs = 0, cpuPipe = 0;
+    for (;;) {
+        const size_t r = std::fread(b8.data(), 2, 16384, f);
+        if (r == 0) break;
+        for (size_t i = 0; i < r; ++i) z[i] = cf32(g * (b8[2 * i] - 127.5f) / 127.5f, g * (b8[2 * i + 1] - 127.5f) / 127.5f);
+        for (auto& c : ch) {
+            const double a0 = c->cpuA, b0 = c->cpuB, t0 = cpuNow();
+            c->rx.feed(z.data(), (int)r);
+            cpuPipe += (cpuNow() - t0) - (c->cpuA - a0) - (c->cpuB - b0);
+        }
+        secs += (double)r / rate;
+    }
+    std::fclose(f);
+    double cA = 0, cB = 0; unsigned long tA = 0, tB = 0;
+    for (auto& c : ch) {
+        c->finish();
+        const unsigned long a = c->dec == "sitora" ? c->charsA : c->nA, b = c->dec == "sitora" ? c->charsB : c->nB;
+        std::printf("%.1f kHz (%s, tap %.1f S/s): A audio %lu  B IQ %lu%s", c->dial / 1e3, c->dec.c_str(), c->tapRate, a, b,
+                    c->dec == "sitora" ? " characters" : c->dec == "dsc" ? " calls" : " messages");
+        if (c->dec == "dsc") std::printf(" (with repeats: A %lu, B %lu)", c->callsA, c->callsB);
+        if (c->dec == "hfdl") std::printf("  [bursts A %llu B %llu]", (unsigned long long)c->hA->stats().bursts, (unsigned long long)c->hB->stats().bursts);
+        std::printf("   CPU: A %.3f s (%.3f %%)  B %.3f s (%.3f %%)\n", c->cpuA, 100 * c->cpuA / secs, c->cpuB, 100 * c->cpuB / secs);
+        cA += c->cpuA; cB += c->cpuB; tA += a; tB += b;
+    }
+    std::printf("TOTAL %.0f s of IQ, %zu dial(s): A audio %lu  B IQ %lu   decode CPU per channel: A %.3f %%  B %.3f %% of a core; pipeline (with the tap) %.3f %% per channel\n",
+                secs, ch.size(), tA, tB, 100 * cA / secs / ch.size(), 100 * cB / secs / ch.size(), 100 * cpuPipe / secs / ch.size());
+    if (fa) std::fclose(fa);
+    if (fb) std::fclose(fb);
+    return 0;
+}
+
+// ── the synthetic checks ────────────────────────────────────────────────────────────────────────────────────────
+/** A DSC transmission as COMPLEX baseband: CPFSK at `offHz` ± 85 Hz (1 = the lower tone, as on USB), 100 Bd. */
+static std::vector<cf32> dscIq(const std::vector<uint8_t>& bits, double rate, double offHz) {
+    std::vector<cf32> v;
+    const double spb = rate / 100.0;
+    double ph = 0; size_t n = 0;
+    for (size_t k = 0; k < bits.size(); ++k) {
+        const double f = offHz + (bits[k] ? -85.0 : 85.0);
+        const size_t end = (size_t)std::llround((double)(k + 1) * spb);
+        for (; n < end; ++n) { v.push_back(cf32((float)std::cos(ph), (float)std::sin(ph))); ph += 2 * M_PI * f / rate; }
+        ph = std::fmod(ph, 2 * M_PI);
+    }
+    return v;
+}
+
+static void synthetic() {
+    std::printf("1. HfIqFront: a tone heard at audio 1700 Hz lands at +1700 Hz of the 12 kS/s analytic audio — USB, LSB, CW's BFO, "
+                "at a tap rate that is not 12 kS/s\n");
+    for (int mode = 0; mode < 3; ++mode) {
+        const double rate = 13371.4;
+        const int sign = mode == 1 ? -1 : 1; const double bfo = mode == 2 ? -600.0 : 0.0;
+        const double f = sign * 1700.0 + bfo;   // where the tap holds audio 1700 Hz
+        vibe::HfIqFront fr; fr.setMapping(sign, bfo);
+        std::vector<cf32> x(40000), out, all;
+        for (size_t i = 0; i < x.size(); ++i) { const double p = 2 * M_PI * f * (double)i / rate; x[i] = cf32((float)std::cos(p), (float)std::sin(p)); }
+        for (size_t o = 0; o < x.size(); o += 1000) { fr.process(x.data() + o, 1000, rate, out); all.insert(all.end(), out.begin(), out.end()); }
+        // the frequency from the mean phase step over the settled part
+        std::complex<double> acc = 0; double pw = 0;
+        for (size_t i = 2000; i + 1 < all.size(); ++i) { acc += std::complex<double>(all[i + 1]) * std::conj(std::complex<double>(all[i])); pw += std::norm(std::complex<double>(all[i])); }
+        const double got = std::arg(acc) * vibe::HfIqFront::kRate / (2 * M_PI);
+        const double amp = std::sqrt(pw / (double)(all.size() - 2001));
+        CHECK(std::fabs(got - 1700.0) < 1.0, "mode %d: the tone at %.1f Hz, not 1700", mode, got);
+        CHECK(std::fabs(amp - 1.0) < 0.02, "mode %d: amplitude %.3f, not 1", mode, amp);
+        const double outRate = (double)all.size() / ((double)x.size() / rate);
+        CHECK(std::fabs(outRate - 12000.0) < 5.0, "mode %d: %.1f S/s out", mode, outRate);
+    }
+
+    std::printf("2. DSC through the server's chain (RxPipeline USB 2.7 kHz + the flat tap): audio and IQ both decode a call, "
+                "USB and LSB, at -40, 0 and +30 dB input level\n");
+    const auto tc = dscsynth::calls()[0];
+    const auto bits = vibe::dsc::build::transmission(tc.syms, tc.exp, 200);
+    const double rate = 96000;
+    for (int lsb = 0; lsb < 2; ++lsb)
+        for (double gdb : { -40.0, 0.0, 30.0 }) {
+            const double sb = lsb ? -1.0 : 1.0;
+            auto sig = dscIq(bits, rate, 5000.0 + sb * 1700.0);   // the dial 5 kHz above centre; the call 1.7 kHz in the sideband
+            std::mt19937 rng(7);
+            std::normal_distribution<float> nz(0.f, 1.f);
+            const float g = (float)std::pow(10.0, gdb / 20.0);
+            // SNR in 3 kHz ≈ 10 dB: noise σ per rail at 96 kS/s
+            const float sigma = (float)std::sqrt(1.0 / (std::pow(10.0, 10.0 / 10.0) * 3000.0 / rate) / 2.0);
+            std::vector<cf32> x(sig.size() + 96000);
+            for (size_t i = 0; i < x.size(); ++i) {
+                cf32 v(sigma * nz(rng), sigma * nz(rng));
+                if (i >= 48000 && i - 48000 < sig.size()) v += sig[i - 48000];
+                x[i] = g * v;
+            }
+            Chan c; c.dec = "dsc"; c.dial = 5000.0; c.lsb = lsb != 0;
+            c.start(rate, 0.0, 2700.0);
+            for (size_t o = 0; o < x.size(); o += 4096) c.rx.feed(x.data() + o, (int)std::min<size_t>(4096, x.size() - o));
+            CHECK(c.nB == 1, "%s at %+.0f dB: IQ decoded %lu calls, not 1", lsb ? "LSB" : "USB", gdb, c.nB);
+            if (gdb == 0.0) CHECK(c.nA == 1, "%s at 0 dB: audio decoded %lu calls, not 1", lsb ? "LSB" : "USB", c.nA);
+            CHECK(c.tapRate > 0 && c.tapRate < 24000, "the tap at %.1f S/s", c.tapRate);
+        }
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1) return fileRun(argc, argv);
+    synthetic();
+    std::printf("test-iq-decoders: %d passed, %d failed\n", g_pass, g_fail);
+    return g_fail ? 1 : 0;
+}
