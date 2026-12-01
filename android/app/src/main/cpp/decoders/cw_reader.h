@@ -216,7 +216,9 @@ private:
         append(x, " ");
         x.wordStart = x.n; x.wordInT = true;
     }
-    static float scpBonus() { static const float b = [] { const char* e = std::getenv("VIBE_CW_SCPBONUS"); return e ? (float)std::atof(e) : 0.0f; }(); return b; }
+    /** ★★ 12-01 ON at 2 nats (VIBE_CW_SCPBONUS=0 off): the published decoders' word grammar — where the timing is ambiguous
+     *  the beam leans to a reading that is a REAL call. Measured 1 / 2 / 4: contest 248 / 249 / 250, seg 75 → 76, no busts. */
+    static float scpBonus() { static const float b = [] { const char* e = std::getenv("VIBE_CW_SCPBONUS"); return e ? (float)std::atof(e) : 2.0f; }(); return b; }
     static bool callExists(const char* w, int n);   // ★ defined after CallBook (cw_skimmer.cpp)
     static bool wordKnown(const char* w, int n) {
         if (lmWord(w, n)) return true;
