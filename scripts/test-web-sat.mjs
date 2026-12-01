@@ -151,7 +151,8 @@ try {
   ok(/A\.DOPPLER [+−]\d+\.\d kHz 4\d\d\.\d{4} MHz/.test(live), `b101: live — the shift and the frequency the signal is really on ("${live}")`);
   {
     // ★★ b101 ONE ISLAND SIZE: nothing inside moves its width — a long status line, or the shared-tuner banner coming and going
-    const W = `Math.round(document.getElementById('mcard').getBoundingClientRect().width)`;
+    // ★ the PILL's width — the island itself can sit at its own cap (max-width 1100 px) in a 1280 px window, hiding a change
+    const W = `Math.round(document.getElementById('mPill').getBoundingClientRect().width)`;
     const w0 = await ev(W);
     await ev(`(() => { const a = document.getElementById('mAmSync'); a.hidden = false; a.textContent = 'SYNC −123.4 Hz · AUTO BW L 4.5k · U 5.0k · NOTCH 1000 Hz'; return true; })()`);
     await sleep(400);
@@ -162,6 +163,19 @@ try {
     const w2 = await ev(W);
     await ev(`(() => { const m = document.getElementById('mShared'); m.hidden = ${was}; document.getElementById('mPillIn').classList.toggle('shared', !m.hidden); return true; })()`);
     ok(w0 === w1 && w0 === w2, `b101: one island size — a long sync line and the shared-tuner banner leave it alone (${w0} / ${w1} / ${w2} px)`);
+    // ★★ b101 …and the widest frequency row there is (an airband channel: six kHz digits and its channel line) fits inside it
+    const w3 = await ev(`(() => { const f = document.getElementById('mFreq'), u = document.getElementById('mUnit'), ch = document.getElementById('mChan'), g = document.getElementById('mReads');
+      const k1 = f.textContent, k2 = u.textContent, k3 = ch.textContent, k4 = ch.hidden, k5 = g.hidden;
+      f.textContent = '128591.667'; u.textContent = 'kHz'; ch.textContent = 'CH 128.590\\n8.33 kHz'; ch.hidden = false; g.hidden = false;
+      const w = Math.round(document.getElementById('mPill').getBoundingClientRect().width);
+      f.textContent = k1; u.textContent = k2; ch.textContent = k3; ch.hidden = k4; g.hidden = k5;
+      return w; })()`);
+    // ★ and a SHORT sync line (the lock re-establishing: "SYNC …") leaves it too — Stuart's recording of rx21
+    const w4 = await ev(`(() => { const a = document.getElementById('mAmSync'), g = document.getElementById('mReads'); const k1 = a.textContent, k2 = a.hidden, k3 = g.hidden;
+      a.textContent = 'SYNC …'; a.hidden = false; g.hidden = false; const w = Math.round(document.getElementById('mPill').getBoundingClientRect().width);
+      a.textContent = k1; a.hidden = k2; g.hidden = k3; return w; })()`);
+    ok(w4 === w0, `b101: a short sync line ("SYNC …") leaves the island alone (${w0} → ${w4} px)`);
+    ok(w3 === w0, `b101: the airband row fits the same island (${w0} → ${w3} px)`);
   }
   ok(await ev(`document.getElementById('mChan').hidden && !/ISS · /.test(document.getElementById('mFreq')?.parentElement?.textContent || '')`) === true, 'and no words beside the digits');
   ok(await until(`/437\\.800/.test(document.getElementById('mFreq')?.textContent || '')`, 3000), `the digits on the nominal: ${await ev(`document.getElementById('mFreq')?.textContent`)}`);

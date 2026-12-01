@@ -21,7 +21,11 @@ export function sizeIsland(): void {
   for (const t of texts) { sz.textContent = t; w = Math.max(w, sz.scrollWidth); }
   const cs = getComputedStyle(pin);
   const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
-  const v = `${Math.ceil(w + pad + 4)}px`;
+  /* ★★ b101 (Stuart 12-01, the RX888 still narrower than the Lenovo on airband: "controls are not the fixed size yet") — the
+   *  banner is not always the widest thing: an airband channel's row is ("128591.667 kHz" + its channel line). So the WORST
+   *  frequency row is measured too, from an invisible copy of the real row in its own type (the longest readout, two reading
+   *  lines, the longest mode name, the widest SNR), and the island takes the wider of the two. */
+  const v = `${Math.ceil(Math.max(w + pad + 4, worstRowWidth(pin)))}px`;
   if (pill.style.minWidth !== v) pill.style.minWidth = v;
 }
 
@@ -31,4 +35,25 @@ export function syncReads(): void {
   if (!g) return;
   const any = ['mAmSync', 'mChan', 'mSatDop'].some((id) => { const e = document.getElementById(id); return !!e && !e.hidden; });
   if (g.hidden === any) g.hidden = !any;
+}
+
+/** The width of the frequency row at its widest (see sizeIsland), measured from an invisible copy of #mPillIn. */
+function worstRowWidth(pin: HTMLElement): number {
+  const c = pin.cloneNode(true) as HTMLElement;
+  c.classList.remove('shared');
+  const q = (id: string) => c.querySelector<HTMLElement>(`#${id}`);
+  q('mShared')?.remove(); q('mSharedSizer')?.remove();
+  const set = (id: string, t: string) => { const e = q(id); if (e) { e.textContent = t; e.hidden = false; } };
+  set('mFreq', '128591.667'); set('mFreqFine', ''); set('mUnit', 'kHz');
+  const r = q('mReads'); if (r) r.hidden = false;
+  set('mAmSync', 'SYNC \u2212123.4 Hz'); set('mChan', 'CH 128.590\n8.33 kHz'); q('mSatDop')?.remove();
+  set('mMode', 'ECSS-U');
+  const snr = q('mSnr'); if (snr) { const v = snr.querySelector<HTMLElement>('#mSnrVal'); (v ?? snr).textContent = 'SNR -99 dB'; }
+  // ★ the copy shares the real row's ids for this one synchronous measure (getElementById finds the real one first) and is gone
+  //   before anything paints
+  c.style.cssText += ';position:absolute;visibility:hidden;left:0;top:0;width:max-content;pointer-events:none;';
+  pin.parentElement?.appendChild(c);
+  const w = c.scrollWidth;
+  c.remove();
+  return w;
 }

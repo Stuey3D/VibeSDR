@@ -23406,9 +23406,10 @@ function airChannelNow(): AirChannel | null {
  *  when the listener reads kHz/Hz and keeps their digits, the channel name itself. */
 function airChanTag(ch: AirChannel | null, nameIsMain: boolean): string {
   if (!ch) return '';
-  const sp = ch.spacing === 833 ? '8.33' : '25 kHz';
-  if (!nameIsMain) return `CH ${ch.name} · ${sp}`;
-  return ch.spacing === 833 ? `8.33 · ${ch.trueText}` : sp;
+  // ★★ b101 (Stuart 12-01: "airband could be 2 lines … Ch 128.590 / 8.33KHz") — two lines in the readings' outline
+  const sp = ch.spacing === 833 ? '8.33 kHz' : '25 kHz';
+  if (!nameIsMain) return `CH ${ch.name}\n${sp}`;
+  return ch.spacing === 833 ? `${sp}\n${ch.trueText}` : sp;
 }
 
 /** ★★ The passband a real set would have for the channel's spacing (±2.8 kHz on 8.33, ±8.5 on 25 —

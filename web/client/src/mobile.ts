@@ -640,8 +640,9 @@ export function initMobileControls(deps: MobileDeps) {
         const arrow = !b || b.dir === 0 ? '' : b.dir > 0
           ? '<svg class="mSatArr" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1.5 9 8.5H1z" fill="currentColor"/></svg>'
           : '<svg class="mSatArr" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 8.5 9 1.5H1z" fill="currentColor"/></svg>';
-        sdEl.innerHTML = b ? `<span class="sdTop">${modeIconSvg('satellite', 'mSatIco')}<span>${b.dir === 0 ? 'A.DOPPLER ARMED' : 'A.DOPPLER'}</span>${arrow}<span>${off}</span></span>`
-          + (rf ? `<span class="sdRf">${rf}</span>` : '') : '';
+        // ★★ b101 (Stuart 12-01) armed is two lines too: "A.DOPPLER" over "ARMED", as the live one is over its frequency
+        sdEl.innerHTML = b ? `<span class="sdTop">${modeIconSvg('satellite', 'mSatIco')}<span>A.DOPPLER</span>${arrow}<span>${off}</span></span>`
+          + (b.dir === 0 ? '<span class="sdRf">ARMED</span>' : rf ? `<span class="sdRf">${rf}</span>` : '') : '';
       }
       const lbl = ft?.satDop?.label ?? '';
       if (sdEl.title !== lbl) { sdEl.title = lbl; sdEl.setAttribute('aria-label', lbl); }
