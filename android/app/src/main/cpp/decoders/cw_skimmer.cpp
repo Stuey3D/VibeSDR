@@ -215,7 +215,20 @@ bool identify(const std::vector<std::string>& w, std::string& call, std::string&
  *  reading — the copies rule decides the spot. */
 std::vector<std::string> deglue(const std::string& w) {
     static const bool on = [] { const char* e = std::getenv("VIBE_CW_DEGLUE"); return !(e && std::string(e) == "0"); }();
-    if (!on || w.size() < 6 || CallBook::shared().scp(w)) return { w };
+    if (!on || w.size() < 5 || CallBook::shared().scp(w)) return { w };
+    /* ★ "CQCQCQDEM9PSY", "CQCQM9PSY", "CQCQCQ" + "DEM9PSY": the CQs peeled off the front one by one (only when what is left
+     *  is a call, or a DE + call further on) — then the DE split below. */
+    {
+        size_t at = 0; int cqs = 0;
+        while (w.compare(at, 2, "CQ") == 0 && w.size() - at > 2) { at += 2; ++cqs; }
+        if (cqs > 0) {
+            const std::string rest = w.substr(at);
+            std::vector<std::string> out(cqs, "CQ");
+            if (rest.size() > 4 && rest.compare(0, 2, "DE") == 0 && isCallsign(rest.substr(2))) { out.push_back("DE"); out.push_back(rest.substr(2)); return out; }
+            if (isCallsign(rest) && !isWord(rest)) { out.push_back(rest); return out; }
+        }
+    }
+    if (w.size() < 6) return { w };
     for (size_t i = 1; i + 2 < w.size(); ++i) {
         if (w[i] != 'D' || w[i + 1] != 'E') continue;
         std::string right = w.substr(i + 2), left = w.substr(0, i);
