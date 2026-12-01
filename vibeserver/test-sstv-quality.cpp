@@ -78,28 +78,33 @@ static void vis(Sched& s, int code, double stop) {
 }
 // ★ PD-50 and Robot 72 added 2026-10-05: PD-50 was decoded as a one-line mode (PD chosen by width
 //   >= 512) and R72 with three equal 92 ms channels — neither showed up here because neither was here.
-enum Mode { M1, S1, R36, PD120, PD50, R72 };
-static const char* modeName(Mode m) { return m==M1?"Martin M1":m==S1?"Scottie S1":m==R36?"Robot 36":m==PD120?"PD-120":m==PD50?"PD-50":"Robot 72"; }
+// ★ b101 Scottie S2 and Martin M2 added (Stuart 12-01): 14.230's commonest modes, and the ones whose gallery pictures wrapped.
+enum Mode { M1, S1, R36, PD120, PD50, R72, S2, M2 };
+static const char* modeName(Mode m) { return m==M1?"Martin M1":m==S1?"Scottie S1":m==R36?"Robot 36":m==PD120?"PD-120":m==PD50?"PD-50":m==R72?"Robot 72":m==S2?"Scottie S2":"Martin M2"; }
 static Sched schedule(Mode m, const Card& c, double stop) {
     Sched s; s.add(1900, 0.0); // placeholder
     s.s.clear();
     const int W = c.W, H = c.H;
     auto chan = [&](int y, int ch, double pxT) { for (int x = 0; x < W; x++) s.add(lumHz(c.px(x, y)[ch]), pxT); };
-    if (m == M1) {
-        vis(s, 44, stop);
+    if (m == M1 || m == M2) {
+        // Martin (Dayton): sync 4.862, porch 0.572, then G, B, R each followed by a 0.572 ms separator. VIS 44 / 40.
+        const double pt = (m == M1) ? 0.4576e-3 : 0.2288e-3;
+        vis(s, m == M1 ? 44 : 40, stop);
         for (int y = 0; y < H; y++) {
             s.add(1200, 4.862e-3); s.add(1500, 0.572e-3);
-            chan(y, 1, 0.4576e-3); s.add(1500, 0.572e-3);
-            chan(y, 2, 0.4576e-3); s.add(1500, 0.572e-3);
-            chan(y, 0, 0.4576e-3); s.add(1500, 0.572e-3);
+            chan(y, 1, pt); s.add(1500, 0.572e-3);
+            chan(y, 2, pt); s.add(1500, 0.572e-3);
+            chan(y, 0, pt); s.add(1500, 0.572e-3);
         }
-    } else if (m == S1) {
-        vis(s, 60, stop);
+    } else if (m == S1 || m == S2) {
+        // Scottie (Dayton): ONE starting sync, then per line sep G sep B SYNC porch R — the pulse BETWEEN blue and red.
+        const double pt = (m == S1) ? 0.432e-3 : 0.2752e-3;
+        vis(s, m == S1 ? 60 : 56, stop);
         s.add(1200, 9e-3);                                   // the one starting sync
         for (int y = 0; y < H; y++) {
-            s.add(1500, 1.5e-3); chan(y, 1, 0.432e-3);
-            s.add(1500, 1.5e-3); chan(y, 2, 0.432e-3);
-            s.add(1200, 9e-3); s.add(1500, 1.5e-3); chan(y, 0, 0.432e-3);
+            s.add(1500, 1.5e-3); chan(y, 1, pt);
+            s.add(1500, 1.5e-3); chan(y, 2, pt);
+            s.add(1200, 9e-3); s.add(1500, 1.5e-3); chan(y, 0, pt);
         }
     } else if (m == R36) {
         vis(s, 8, stop);
@@ -160,7 +165,9 @@ static std::vector<float> render(const Sched& sc, double ppm, double noiseSigma,
 }
 
 // ── Decode, as the server does ───────────────────────────────────────────────────────────────
-struct Decoded { int W = 0, H = 0; std::vector<uint8_t> live, fin; bool redrew = false; std::vector<std::string> status; };
+// ★ b101 `atDone`: the picture as it stood when `complete` (0x05) came — what the gallery's tap SAVES (vibe_bgdecode.h
+//   GalleryImageTap closes the picture on 0x05). `completes`: how many came — exactly one per picture.
+struct Decoded { int W = 0, H = 0; std::vector<uint8_t> live, fin, atDone; bool redrew = false; int completes = 0; std::vector<std::string> status; };
 static Decoded decode(const std::vector<float>& a48) {
     Decoded d;
     std::vector<int16_t> pcm; pcm.reserve(a48.size()/4 + 1);
@@ -179,29 +186,33 @@ static Decoded decode(const std::vector<float>& a48) {
             if (y >= 0 && y < d.H && w == d.W) std::memcpy(&img[(size_t)y*w*3], rgb, (size_t)w*3);
         };
         dec.onRedrawStart = [&]() { std::lock_guard<std::mutex> l(mu); d.redrew = true; d.fin = d.live; };
-        dec.onComplete = [&]() { completes++; };
+        dec.onComplete = [&]() { std::lock_guard<std::mutex> l(mu); d.atDone = d.redrew ? d.fin : d.live; completes++; };
         dec.onStatus = [&](const std::string& s) {
             std::lock_guard<std::mutex> l(mu); d.status.push_back(s);
             if (s.find("not corrected") != std::string::npos || s.find("alignment skipped") != std::string::npos) gaveUp = true;
         };
         for (size_t i = 0; i < pcm.size(); i += 1024) dec.process(&pcm[i], (int)std::min<size_t>(1024, pcm.size() - i));
-        for (int i = 0; i < 1200 && completes.load() < 2 && !gaveUp.load(); i++)
+        for (int i = 0; i < 1200 && completes.load() < 1; i++)
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));   // a second `complete` would land in here
     }
+    d.completes = completes.load();
     if (!d.redrew) d.fin = d.live;
     return d;
 }
 
 // ── Scoring ──────────────────────────────────────────────────────────────────────────────────
-struct Score { double slantFrame = NAN, offset = NAN, colMean = NAN, colMax = NAN; int rows = 0; };
+// ★ b101 `top`: the offset over rows 2–12 — where the live picture's start is set (its first sync pulses), so it holds even on a
+//   slanted live picture. `barRows`: how many of the decoded rows are bars (a picture joined part-way has fewer).
+struct Score { double slantFrame = NAN, offset = NAN, top = NAN, colMean = NAN, colMax = NAN; int rows = 0; };
 /** The G channel falls 255→0 at x = W/2 on every bar row: find it per row to a fraction of a pixel. */
-static Score score(const std::vector<uint8_t>& img, int W, int H) {
+static Score score(const std::vector<uint8_t>& img, int W, int H, int barRows = -1) {
     Score sc;
     if (img.empty()) return sc;
     const double truth = W/2 - 0.5;
+    if (barRows < 0) barRows = H*3/4;
     std::vector<double> ys, xs;
-    for (int y = 2; y < H*3/4 - 2; y++) {
+    for (int y = 2; y < barRows - 2; y++) {
         const uint8_t* row = &img[(size_t)y*W*3];
         int lo = 255, hi = 0;
         for (int x = W/4; x < 3*W/4; x++) { lo = std::min<int>(lo, row[x*3+1]); hi = std::max<int>(hi, row[x*3+1]); }
@@ -213,18 +224,20 @@ static Score score(const std::vector<uint8_t>& img, int W, int H) {
         }
     }
     sc.rows = (int)ys.size();
-    if (sc.rows < H/4) return sc;
+    if (sc.rows < std::min(H/4, barRows/2)) return sc;
     // least squares x = a + b·y
     double sy=0, sx=0, syy=0, sxy=0; const double nn = (double)ys.size();
     for (size_t i = 0; i < ys.size(); i++) { sy += ys[i]; sx += xs[i]; syy += ys[i]*ys[i]; sxy += ys[i]*xs[i]; }
     const double b = (nn*sxy - sy*sx) / (nn*syy - sy*sy), a = (sx - b*sy) / nn;
     sc.slantFrame = b * H;
-    sc.offset = a + b * (H*3/8.0) - truth;                  // the offset at the middle of the bars
+    sc.offset = a + b * (barRows/2.0) - truth;              // the offset at the middle of the bars
+    { std::vector<double> t; for (size_t i = 0; i < ys.size(); i++) if (ys[i] <= 12) t.push_back(xs[i] - truth);   // rows 2–12, measured
+      if (!t.empty()) { std::nth_element(t.begin(), t.begin() + t.size()/2, t.end()); sc.top = t[t.size()/2]; } }
     // colour: middle half of each bar, rows in the middle of the bar block, shifted by the fitted edge
     double sum = 0, mx = 0; int cnt = 0;
     for (int bar = 0; bar < 8; bar++) {
         double m[3] = {0,0,0}; int k = 0;
-        for (int y = H/8; y < H*5/8; y++) {
+        for (int y = barRows/6; y < barRows*5/6; y++) {
             const int sh = (int)std::lround(a + b*y - truth);
             for (int x = bar*W/8 + W/32; x < (bar+1)*W/8 - W/32; x++) {
                 const int xx = x + sh; if (xx < 0 || xx >= W) continue;
@@ -319,7 +332,15 @@ int main(int argc, char** argv) {
     // ★ No VIS at all (2026-10-05): the picture must be found by its sync train and come out as
     //   aligned as one that announced itself.
     for (Mode m : {M1, S1, PD120}) cases.push_back({m, 0.0, 0.030, "novis"});
-    std::vector<Score> finals(cases.size()), lives(cases.size());
+    // ★ b101 (Stuart 12-01): Scottie S2 and Martin M2 — 14.230's commonest — clean and with the sender's clock off, and a
+    //   decoder JOINING mid-picture (no VIS, the first 64 lines gone: the sync train has to find it and place it).
+    for (Mode m : {S2, M2}) for (double p : {0.0, 400.0, -300.0}) cases.push_back({m, p, 0.030, ""});
+    for (Mode m : {S1, S2, M2}) cases.push_back({m, 0.0, 0.030, "late"});
+    for (Mode m : {S1, S2, M1, M2}) cases.push_back({m, 0.0, 0.030, "join"});
+    for (Mode m : {S2, M2}) cases.push_back({m, 350.0, 0.030, "join"});
+    static const int kJoinLines = 64;
+    std::vector<Score> finals(cases.size()), lives(cases.size()), dones(cases.size());
+    std::vector<int> completesN(cases.size());
     std::vector<int> redrew(cases.size());
     std::vector<std::string> lastStatus(cases.size());
     std::vector<int> sheared(cases.size());
@@ -335,11 +356,31 @@ int main(int argc, char** argv) {
             const char* en = report ? std::getenv("SSTV_NOISE") : nullptr;
             Sched sc = schedule(m, c, cases[i].stop);
             if (!std::strcmp(cases[i].tag, "novis")) sc.s.erase(sc.s.begin(), sc.s.begin() + 13);   // the 13 VIS tones
+            const bool join = !std::strcmp(cases[i].tag, "join");
+            if (join) {   // the VIS, (Scottie's starting pulse) and the first kJoinLines lines: cut at a line's own start
+                sc.s.erase(sc.s.begin(), sc.s.begin() + 13);
+                const bool sc1 = (m == S1 || m == S2);
+                if (sc1) sc.s.erase(sc.s.begin());
+                const size_t perLine = (size_t)3 * W + (sc1 ? 4 : 5);   // Scottie: sep G sep B sync porch R · Martin: sync porch G sep B sep R sep
+                sc.s.erase(sc.s.begin(), sc.s.begin() + perLine * kJoinLines);
+            }
+            const int barRows = join ? H*3/4 - kJoinLines : H*3/4;
             const auto a = render(sc, cases[i].ppm, en ? std::atof(en) : 0.1,
                                   (es ? (unsigned)std::atoi(es) : 1000u) + (unsigned)i);
             const Decoded d = decode(a);
-            lives[i]  = (d.W == W) ? score(d.live, W, H) : Score{};
-            finals[i] = (d.W == W) ? score(d.fin, W, H) : Score{};
+            lives[i]  = (d.W == W) ? score(d.live, W, H, barRows) : Score{};
+            finals[i] = (d.W == W) ? score(d.fin, W, H, barRows) : Score{};
+            dones[i]  = (d.W == W) ? score(d.atDone, W, H, barRows) : Score{};
+            completesN[i] = d.completes;
+            if (const char* dir = std::getenv("SSTV_DUMP_DIR")) {   // --report: the pictures, as PPM, to look at
+                auto dump = [&](const std::vector<uint8_t>& img, const char* what) {
+                    if (img.empty()) return;
+                    char fn[512]; std::snprintf(fn, sizeof fn, "%s/%s_%+.0fppm_%s_%s.ppm", dir, modeName(m), cases[i].ppm, cases[i].tag[0] ? cases[i].tag : "vis", what);
+                    for (char* q = fn + std::strlen(dir) + 1; *q; q++) if (*q == ' ') *q = '-';
+                    if (FILE* f = std::fopen(fn, "wb")) { std::fprintf(f, "P6\n%d %d\n255\n", d.W, d.H); std::fwrite(img.data(), 1, img.size(), f); std::fclose(f); }
+                };
+                dump(d.live, "live"); dump(d.atDone, "gallery");
+            }
             redrew[i] = d.redrew;
             if (!d.status.empty()) lastStatus[i] = d.status.back();
             for (auto& st : d.status) if (st.find("slant corrected") != std::string::npos) sheared[i] = 1;
@@ -347,9 +388,9 @@ int main(int argc, char** argv) {
     for (auto& t : th) t.join();
     for (size_t i = 0; i < cases.size(); i++) {
         const Score& L = lives[i]; const Score& F = finals[i];
-        std::printf("  %-10s %+6.0f %-4s | %8.2f px %8.2f px     | %8.2f px %8.2f px     | %5.1f / %5.1f   %s\n",
-                    modeName(cases[i].m), cases[i].ppm, cases[i].tag, L.slantFrame, L.offset, F.slantFrame, F.offset,
-                    F.colMean, F.colMax, redrew[i] ? "yes" : "no");
+        std::printf("  %-10s %+6.0f %-5s| %8.2f px %8.2f px top %6.2f | %8.2f px %8.2f px     | %5.1f / %5.1f   %s  gallery %+.2f px, %d complete\n",
+                    modeName(cases[i].m), cases[i].ppm, cases[i].tag, L.slantFrame, L.offset, L.top, F.slantFrame, F.offset,
+                    F.colMean, F.colMax, redrew[i] ? "yes" : "no", dones[i].offset, completesN[i]);
         if (report) std::printf("      last status: %s\n", lastStatus[i].c_str());
     }
     if (report) return 0;
@@ -363,7 +404,9 @@ int main(int argc, char** argv) {
         //     and one with a real 300-500 ppm error must be.
         if (cases[i].ppm == 0) std::snprintf(what, sizeof what, "%s %s 0 ppm: no shear applied", modeName(cases[i].m), tg);
         else std::snprintf(what, sizeof what, "%s %+.0f ppm: the slant was corrected (status says so)", modeName(cases[i].m), cases[i].ppm);
-        ok(sheared[i] == (cases[i].ppm != 0 ? 1 : 0), what);
+        // ★ b101 a picture JOINED part-way ends short of its frame, so its redraw reports "aligned — signal ended" rather
+        //   than the shear: its residual slant below is the test there.
+        if (std::strcmp(tg, "join")) ok(sheared[i] == (cases[i].ppm != 0 ? 1 : 0), what);
         std::snprintf(what, sizeof what, "%s %+.0f ppm %s: residual slant %.2f px over the frame (< 1)", modeName(cases[i].m), cases[i].ppm, tg, F.slantFrame);
         ok(std::isfinite(F.slantFrame) && std::fabs(F.slantFrame) < 1.0, what);
         std::snprintf(what, sizeof what, "%s %+.0f ppm %s: constant offset %.2f px (within ±1)", modeName(cases[i].m), cases[i].ppm, tg, F.offset);
@@ -371,6 +414,21 @@ int main(int argc, char** argv) {
         std::snprintf(what, sizeof what, "%s %+.0f ppm %s: bar colour error mean %.1f, max %.1f levels (mean < 8, max < 20)",
                       modeName(cases[i].m), cases[i].ppm, tg, F.colMean, F.colMax);
         ok(std::isfinite(F.colMean) && F.colMean < 8.0 && F.colMax < 20.0, what);
+        // ★★★ b101 WHAT THE GALLERY SAVES IS THE CORRECTED PICTURE: one `complete`, sent after the redraw — the tap closes
+        //     the picture on it, and before b101 it came first, so every background picture was the live one, wrapped.
+        const Score& G = dones[i];
+        std::snprintf(what, sizeof what, "%s %+.0f ppm %s: ONE complete (%d), and the picture at it is the corrected one (offset %.2f px, slant %.2f px)",
+                      modeName(cases[i].m), cases[i].ppm, tg, completesN[i], G.offset, G.slantFrame);
+        ok(completesN[i] == 1 && std::isfinite(G.offset) && std::fabs(G.offset - F.offset) < 0.01 && std::fabs(G.slantFrame - F.slantFrame) < 0.01, what);
+        // ★★ b101 THE LIVE PICTURE STARTS ON ITS SYNC PULSES: at the top (where it is set) within ±2 px, whatever the VIS
+        //    hand-off — it was 16–52 px off, the right edge wrapped down the left, and kept for good when a redraw was refused.
+        const Score& L = lives[i];
+        //    With the sender's clock off the live picture still slants (only the redraw measures the rate), so rows 2–12
+        //    may lean by up to 10 rows of that slant more.
+        //    (~1400 line-widths per line at most, PD's pairs halved: |ε| × 10 rows × 1400 px.)
+        const double tol = 2.0 + std::fabs(cases[i].ppm) * 1e-6 * 10.0 * 1400.0;
+        std::snprintf(what, sizeof what, "%s %+.0f ppm %s: the LIVE picture's start is right at the top (%.2f px, within ±%.1f)", modeName(cases[i].m), cases[i].ppm, tg, L.top, tol);
+        ok(std::isfinite(L.top) && std::fabs(L.top) <= tol, what);
     }
     robotFamily();
     std::printf("%s\n", fails ? "FAILED" : "all passed");

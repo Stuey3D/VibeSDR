@@ -95,6 +95,10 @@ static inline void yuvToRgb(uint8_t y, uint8_t v, uint8_t u, uint8_t* rgb) {
 static inline bool isPD(const SstvMode* m) { return m->name[0] == 'P' && m->name[1] == 'D'; }
 static double deg2rad(double d) { return d * M_PI / 180.0; }
 static const int MinSlant_ = 30, MaxSlant_ = 150;   // slant search range (degrees)
+/** ★ b101: lineHasSync's pulse box starts this many samples after the pulse's true leading edge (12 kHz; see realign).
+ *  Measured on test-sstv-quality at 0 ppm: with 0 the live picture sat 0.5 (M1) to 3 px (M2, R36, PD-120) late, every
+ *  mode the same way; 7 brings all 20 clean cases inside ±1.5 px. */
+static const double kSyncEdgeBias = 7.0;
 
 // ── FFT ──────────────────────────────────────────────────────────────────────
 SstvFFT::SstvFFT(int n_) : n(n_) {
@@ -599,6 +603,7 @@ void SstvVideo::demodulate(SstvBuffer& pcm, double rate, int skip,
     //    = 87 ms, most of the line), and a window that wide finds a "pulse" in anything: the first
     //    version of this confirmed 250 of 256 lines of that M2 VIS's tone. Anchored, it is ±8 ms.
     double anchor = -1; int anchorK = -1;
+    std::vector<std::pair<int, double>> pulseAt;                       // (sync line, its pulse's leading edge, samples)
     auto window = [&](int k, double& c, double& slack) {
         if (anchorK >= 0 && k - anchorK <= 12) { c = anchor + (k - anchorK) * P; slack = 0.008 * sampleRate + 1500e-6 * (k - anchorK) * P; }
         else { c = k * P + syncOff; slack = 0.020 * sampleRate + 1000e-6 * k * P; }  // VIS hand-off + clock
@@ -625,8 +630,73 @@ void SstvVideo::demodulate(SstvBuffer& pcm, double rate, int skip,
         // ★ A third of a long pulse is plenty against a 1–5 % background: the weak PD-50 of 15:40 UTC
         //   showed 6–8 of its 18 flags per pulse, and half (the first threshold) dropped it unseen.
         const bool ok = best >= 2 && lastBox >= 0.3 && lastBg <= 0.3 && lastBox >= lastBg + 0.25;
-        if (ok) { anchor = bestAt * 13.0; anchorK = k; }
+        if (ok) { anchor = bestAt * 13.0; anchorK = k; pulseAt.emplace_back(k, anchor); }
         return ok;
+    };
+
+    // ★★ PD NEVER SENT A LIVE LINE (found 2026-10-04 by test-sstv-quality). Its last pixel of a
+    //    pair is the second line's Y — channel 0 — so `channel >= numChans-1` (3) was never
+    //    true: a PD picture (the ISS's mode) stayed blank until the redraw, and stayed blank
+    //    for good whenever the redraw was refused. A pair is complete on that pixel.
+    auto lineOut = [&](const SstvPixel& p) {
+        const bool lineDone = pd ? (p.x == m->imgWidth-1 && p.channel == 0 && (p.y & 1))
+                                 : (p.x == m->imgWidth-1 && (int)p.channel >= numChans-1);
+        if (!lineSender || !lineDone) return;
+        std::vector<uint8_t> line((size_t)m->imgWidth*3);
+        for (int y = pd ? p.y - 1 : p.y; y <= p.y; y++) {
+            if (y < 0 || y >= m->numLines) continue;
+            for (int x = 0; x < m->imgWidth; x++) {
+                int o = x*3;
+                uint8_t c0=IMG(x,y,0), c1=IMG(x,y,1), c2=IMG(x,y,2);
+                switch (m->color) {
+                    case SSTV_RGB: line[o]=c0; line[o+1]=c1; line[o+2]=c2; break;
+                    case SSTV_GBR: line[o]=c2; line[o+1]=c0; line[o+2]=c1; break;
+                    case SSTV_YUV: yuvToRgb(c0, c1, c2, &line[o]); break;
+                    case SSTV_BW: line[o]=line[o+1]=line[o+2]=c0; break;
+                }
+            }
+            emit(y, line.data());
+            if (y + 1 > linesReceived) linesReceived = y + 1;
+        }
+    };
+    auto putPixel = [&](const SstvPixel& p, uint8_t lum) {
+        if (p.x < m->imgWidth && p.y < m->numLines) IMG(p.x, p.y, p.channel) = lum;
+        if (p.channel > 0 && nm == "Robot 36" && p.y+1 < m->numLines)
+            IMG(p.x, p.y+1, p.channel) = lum;
+    };
+    // ★★★ THE LIVE PICTURE STARTS WHERE ITS SYNC PULSES SAY, NOT WHERE THE VIS HAND-OFF GUESSED (b101, Stuart 12-01:
+    //     "the right-hand part of the picture appears as a strip at the left edge"). The grid above is laid from the
+    //     VIS's end (or the sync train's estimate), which lands ±10 ms off — the VIS is read in 10 ms frames — and for
+    //     Scottie it also left out the ONE starting sync pulse (9 ms) that the mode sends before line 0's separator
+    //     (Dayton / "Proposal for SSTV Mode Specifications": Scottie's pulse sits between blue and red, plus one extra
+    //     at the very start). Measured on test-sstv-quality's card at 0 ppm, the live picture sat 16 px right on
+    //     Martin M1, 38 on Scottie S1, 52 on Robot 36 — its right edge wrapped down the left. The slant redraw at the
+    //     end fixed that for a listener, but a picture whose redraw is refused (weak sync) kept it for good.
+    //     The lines are held until CONFIRM pulses have been found anyway, so at that moment their leading edges say
+    //     where line 0 really begins: the grid is moved there and the held lines are re-painted from storedLum.
+    //     Only the START is moved — the line period stays nominal until the redraw measures the sender's clock.
+    // ★ Calibrated: the box of flags that lineHasSync takes as the pulse starts on average ~kSyncEdgeBias samples
+    //   after the pulse's true leading edge (the 17-sample detector window says "sync" once half of it is in).
+    const double syncInGrid = scottie ? (2.0 * m->septrTime + 2.0 * m->pixelTime * m->imgWidth) * rate : 0.0;
+    auto realign = [&](int sampleNow) {
+        if (pulseAt.size() < (size_t)CONFIRM) return;
+        std::vector<double> d;
+        for (auto& pa : pulseAt) d.push_back(pa.second - kSyncEdgeBias - (pa.first * P + syncInGrid + skip));
+        std::nth_element(d.begin(), d.begin() + d.size() / 2, d.end());
+        const double delta = d[d.size() / 2];
+        if (std::fabs(delta) < 0.5 * m->pixelTime * sampleRate || std::fabs(delta) > 0.040 * sampleRate) return;
+        skip += (int)std::lround(delta);
+        liveShiftSamples = (int)std::lround(delta);
+        grid = pixelGrid(rate, skip);
+        std::fill(img.begin(), img.end(), 0);
+        held.clear();
+        pixelIdx = 0;
+        while (pixelIdx < (int)grid.size() && grid[pixelIdx].time < sampleNow) {
+            const SstvPixel& p = grid[pixelIdx];
+            if (p.time < storedLumWritten) putPixel(p, storedLum[p.time]);
+            lineOut(p);
+            pixelIdx++;
+        }
     };
 
     for (int sampleNum = 0; sampleNum < length; sampleNum++) {
@@ -641,6 +711,7 @@ void SstvVideo::demodulate(SstvBuffer& pcm, double rate, int skip,
             if (s) { synced++; syncLinesSeen++; }
             if (!confirmed) {
                 if (synced >= CONFIRM) {
+                    realign(sampleNum);
                     confirmed = true;
                     if (onConfirmed) onConfirmed();
                     for (auto& h : held) lineSender(h.first, h.second.data());
@@ -674,34 +745,9 @@ void SstvVideo::demodulate(SstvBuffer& pcm, double rate, int skip,
 
         while (pixelIdx < (int)grid.size() && grid[pixelIdx].time == sampleNum) {
             SstvPixel p = grid[pixelIdx];
-            if (p.x < m->imgWidth && p.y < m->numLines) IMG(p.x, p.y, p.channel) = lum;
-            if (p.channel > 0 && nm == "Robot 36" && p.y+1 < m->numLines)
-                IMG(p.x, p.y+1, p.channel) = lum;
+            putPixel(p, lum);
 
-            // ★★ PD NEVER SENT A LIVE LINE (found 2026-10-04 by test-sstv-quality). Its last pixel of a
-            //    pair is the second line's Y — channel 0 — so `channel >= numChans-1` (3) was never
-            //    true: a PD picture (the ISS's mode) stayed blank until the redraw, and stayed blank
-            //    for good whenever the redraw was refused. A pair is complete on that pixel.
-            const bool lineDone = pd ? (p.x == m->imgWidth-1 && p.channel == 0 && (p.y & 1))
-                                     : (p.x == m->imgWidth-1 && (int)p.channel >= numChans-1);
-            if (lineSender && lineDone) {
-                std::vector<uint8_t> line((size_t)m->imgWidth*3);
-                for (int y = pd ? p.y - 1 : p.y; y <= p.y; y++) {
-                    if (y < 0 || y >= m->numLines) continue;
-                    for (int x = 0; x < m->imgWidth; x++) {
-                        int o = x*3;
-                        uint8_t c0=IMG(x,y,0), c1=IMG(x,y,1), c2=IMG(x,y,2);
-                        switch (m->color) {
-                            case SSTV_RGB: line[o]=c0; line[o+1]=c1; line[o+2]=c2; break;
-                            case SSTV_GBR: line[o]=c2; line[o+1]=c0; line[o+2]=c1; break;
-                            case SSTV_YUV: yuvToRgb(c0, c1, c2, &line[o]); break;
-                            case SSTV_BW: line[o]=line[o+1]=line[o+2]=c0; break;
-                        }
-                    }
-                    emit(y, line.data());
-                    if (y + 1 > linesReceived) linesReceived = y + 1;
-                }
-            }
+            lineOut(p);
             pixelIdx++;
         }
         pcm.advanceWindow(1);
@@ -1420,7 +1466,14 @@ void SstvDecoder::decodePicture() {
         keepRing = true;
         return;
     }
-    if (onComplete) onComplete();
+    // ★★★ ONE "COMPLETE", AND ONLY ONCE THE PICTURE IS FINAL (b101, Stuart 12-01: background SSTV in the gallery "wraps
+    //     round on itself"). This sent 0x05 HERE, before the slant correction below — and the gallery's tap
+    //     (vibe_bgdecode.h GalleryImageTap) saves the picture on 0x05 and closes it, so the redraw's lines that followed
+    //     were dropped and EVERY background picture was the uncorrected live one: on test-sstv-quality's card that is
+    //     16 px (Martin M1) to 38 px (Scottie S1) of the right edge wrapped down the left, and the whole slant on a
+    //     sender whose clock is off. A listener never saw it — their client repaints the lines in place on 0x08.
+    //     So `complete` is sent once, after the redraw (or after the decision not to redraw), on every path below.
+    auto complete = [this]() { if (onComplete) onComplete(); };
     if (video.endReason == SstvVideo::EndSignalLost && onStatus)
         onStatus("signal lost after " + std::to_string(video.linesReceived) + " lines");
     if (video.endReason == SstvVideo::EndInterrupted && onStatus)
@@ -1438,6 +1491,7 @@ void SstvDecoder::decodePicture() {
         static const double MIN_SYNC_CONF = 0.25;
         if (conf < MIN_SYNC_CONF) {
             if (onStatus) onStatus("slant not corrected \u2014 sync too weak");
+            complete();
             return;
         }
         // ★★★ APPLY THE OFFSET TO THE WHOLE PICTURE, NOT A SHEAR. findSync returns TWO corrections:
@@ -1496,7 +1550,7 @@ void SstvDecoder::decodePicture() {
             const int upto = ok ? mode->numLines : have;
             for (int y = 0; y < upto; y++)
                 if (onLine) onLine(y, mode->imgWidth, pixels.data() + (size_t)y*mode->imgWidth*3);
-            if (onComplete) onComplete();
+            complete();
             // ★ Say when a SHEAR was applied, with its size: it is the rarer, riskier correction,
             //   and the number is what tells a real sound-card slant from a fit that went wrong.
             if (sync.rateApplied && !partialOk && onStatus) {
@@ -1517,9 +1571,11 @@ void SstvDecoder::decodePicture() {
                      + std::to_string(video.lastShortfallSamples) + " samples; "
                      + std::to_string(video.lastGoodLines) + " of "
                      + std::to_string(video.linesReceived) + " received lines correctable)");
-        }
+            complete();
+        } else complete();
+        return;
     }
-
+    complete();
 }
 
 } // namespace vibe
