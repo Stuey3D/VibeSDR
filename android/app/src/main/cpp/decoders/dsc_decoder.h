@@ -39,6 +39,7 @@
 #pragma once
 #include <array>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -161,6 +162,10 @@ class Receiver {
 public:
     explicit Receiver(const RxConfig& cfg);
     void process(const float* x, int n);
+    /** ★★★ b101 MF/HF from the decoder tap: ANALYTIC AUDIO at cfg.rate (vibe_hf_iq.h — complex, a tone heard at audio
+     *  frequency a sits at +a Hz). The same receiver as process() after its first mix, which is complex here: no image.
+     *  A receiver is fed one or the other, never both (they share the mixer's phase and the filters' state). */
+    void processIq(const std::complex<float>* z, int n);
     /** Change the MF/HF audio centre in place (a listener's dial moved a little). */
     void setCentre(double hz);
 
@@ -181,6 +186,7 @@ public:
 private:
     struct Cand;
     void frontEnd(const float* x, int n);
+    void mixed(float re, float im);
     void pushSoft(float hiMag, float loMag);
     void trigger(int64_t t, int r, int pol);
     void evalPending();

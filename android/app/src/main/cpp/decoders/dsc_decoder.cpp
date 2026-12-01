@@ -768,19 +768,39 @@ void Receiver::setState(int s) {
 
 void Receiver::process(const float* x, int n) { frontEnd(x, n); }
 
+void Receiver::processIq(const std::complex<float>* z, int n) {
+    for (int i = 0; i < n; ++i) {
+        // ── ★★★ b101 the decoder tap's ANALYTIC AUDIO (vibe_hf_iq.h): the band centre to 0 Hz, z · e^{-jθ} — complex
+        //    by complex, so nothing from the other side of 0 Hz lands on it (a real input's image sits 2·centre away)
+        const float c = (float)ncoRe_, s = (float)ncoIm_, xr = z[i].real(), xi = z[i].imag();
+        const float re = xr * c + xi * s, im = xi * c - xr * s;
+        const double nr = ncoRe_ * ncoStRe_ - ncoIm_ * ncoStIm_;
+        ncoIm_ = ncoRe_ * ncoStIm_ + ncoIm_ * ncoStRe_; ncoRe_ = nr;
+        if (++ncoN_ >= 1024) { ncoN_ = 0; const double g = 1.0 / std::sqrt(ncoRe_ * ncoRe_ + ncoIm_ * ncoIm_); ncoRe_ *= g; ncoIm_ *= g; }
+        mixed(re, im);
+    }
+}
+
 void Receiver::frontEnd(const float* x, int n) {
-    const int L1 = (int)h1_.size(), L2 = (int)h2_.size();
     for (int i = 0; i < n; ++i) {
         // ── mix the band centre to 0 Hz: x · e^{-jθ}
         const float re = (float)(x[i] * ncoRe_), im = (float)(-x[i] * ncoIm_);
         const double nr = ncoRe_ * ncoStRe_ - ncoIm_ * ncoStIm_;
         ncoIm_ = ncoRe_ * ncoStIm_ + ncoIm_ * ncoStRe_; ncoRe_ = nr;
         if (++ncoN_ >= 1024) { ncoN_ = 0; const double g = 1.0 / std::sqrt(ncoRe_ * ncoRe_ + ncoIm_ * ncoIm_); ncoRe_ *= g; ncoIm_ *= g; }
+        mixed(re, im);
+    }
+}
+
+/** One mixed sample (the band centre at 0 Hz) through the two decimating FIRs and the tone correlators. */
+void Receiver::mixed(float re, float im) {
+    const int L1 = (int)h1_.size(), L2 = (int)h2_.size();
+    {
         // ── stage 1
         p1_ = p1_ + 1 == L1 ? 0 : p1_ + 1;
         b1re_[(size_t)p1_] = b1re_[(size_t)(p1_ + L1)] = re;
         b1im_[(size_t)p1_] = b1im_[(size_t)(p1_ + L1)] = im;
-        if (++ph1_ < d1_) continue;
+        if (++ph1_ < d1_) return;
         ph1_ = 0;
         float zr, zi;
         dot2(h1_.data(), &b1re_[(size_t)p1_ + 1], &b1im_[(size_t)p1_ + 1], L1, zr, zi);
@@ -789,7 +809,7 @@ void Receiver::frontEnd(const float* x, int n) {
             p2_ = p2_ + 1 == L2 ? 0 : p2_ + 1;
             b2re_[(size_t)p2_] = b2re_[(size_t)(p2_ + L2)] = zr;
             b2im_[(size_t)p2_] = b2im_[(size_t)(p2_ + L2)] = zi;
-            if (++ph2_ < d2_) continue;
+            if (++ph2_ < d2_) return;
             ph2_ = 0;
             dot2(h2_.data(), &b2re_[(size_t)p2_ + 1], &b2im_[(size_t)p2_ + 1], L2, zr, zi);
         }

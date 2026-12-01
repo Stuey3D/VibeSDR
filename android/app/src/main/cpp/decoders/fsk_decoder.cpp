@@ -689,6 +689,40 @@ void NavtexRx::process(const int16_t* samples, int count) {
         }
         // mix each tone to 0 Hz, then the raised cosine on I and Q
         const double in[4] = { y * mRe_, y * mIm_, y * sRe_, y * sIm_ };
+        // ×2: a tone of amplitude A mixes to A/2 at 0 Hz. The level gate is the RTTY decoder's (mean |bandpass| = 2A/π).
+        mixed_(in, 2.0);
+    }
+}
+/* ★★★ b101 THE DECODER TAP (vibe_hf_iq.h): ANALYTIC AUDIO at fs_ (a tone heard at audio frequency a sits at +a Hz), already
+ *  levelled by the host as the audio AGC levelled the audio — so the decoder's thresholds and its log-soft weights see
+ *  the levels they were tuned on — and scaled by `scale` to its int16 units. The decimating low-pass runs on I and Q, each
+ *  tone is mixed down complex × complex (no image: the other side of 0 Hz is not folded onto the tones), and from there
+ *  it is the same receiver. A NavtexRx is fed one or the other, never both. The biquad front end is real-only. */
+void NavtexRx::processIq(const std::complex<float>* z, int count, float scale) {
+    if (!o_.rcDemod) return;
+    for (int n = 0; n < count; n++) {
+        double yr = (double)z[n].real() * scale, yi = (double)z[n].imag() * scale;
+        if (decim_ > 1) {
+            const int N = (int)decH_.size();
+            if ((int)decBufQ_.size() != 2 * N) decBufQ_.assign(2 * N, 0.0);
+            if (++decPos_ >= N) decPos_ = 0;
+            decBuf_[decPos_] = decBuf_[decPos_ + N] = yr;
+            decBufQ_[decPos_] = decBufQ_[decPos_ + N] = yi;
+            if (++decCount_ < decim_) continue;
+            decCount_ = 0;
+            double ar = 0, ai = 0;
+            const double* b = &decBuf_[decPos_ + 1]; const double* q = &decBufQ_[decPos_ + 1];
+            for (int k = 0; k < N; k++) { ar += decH_[k] * b[k]; ai += decH_[k] * q[k]; }
+            yr = ar; yi = ai;
+        }
+        // (yr + j·yi) · e^{-jθ} for each tone — the phasors hold e^{-jθ} (re, im)
+        const double in[4] = { yr * mRe_ - yi * mIm_, yr * mIm_ + yi * mRe_, yr * sRe_ - yi * sIm_, yr * sIm_ + yi * sRe_ };
+        mixed_(in, 1.0);   // a complex tone of amplitude A mixes to A
+    }
+}
+/** One mixed sample (both tones at 0 Hz, I and Q each) through the raised cosine, AFC and the bit clock. */
+void NavtexRx::mixed_(const double* in, double gain) {
+    {
         double t = mRe_ * mStepRe_ - mIm_ * mStepIm_; mIm_ = mRe_ * mStepIm_ + mIm_ * mStepRe_; mRe_ = t;
         t = sRe_ * sStepRe_ - sIm_ * sStepIm_; sIm_ = sRe_ * sStepIm_ + sIm_ * sStepRe_; sRe_ = t;
         if ((++oscCount_ & 1023) == 0) {   // keep the phasors on the unit circle
@@ -698,7 +732,7 @@ void NavtexRx::process(const int16_t* samples, int count) {
         const int N = (int)rcH_.size();
         if (++rcPos_ >= N) rcPos_ = 0;   // ★ the same wrap as % N, without the divide
         for (int c = 0; c < 4; c++) rcBuf_[c][rcPos_] = rcBuf_[c][rcPos_ + N] = in[c];
-        if (++rcCount_ < rcStep_) continue;
+        if (++rcCount_ < rcStep_) return;
         rcCount_ = 0;
         double out[4];
         for (int c = 0; c < 4; c++) {
@@ -706,8 +740,7 @@ void NavtexRx::process(const int16_t* samples, int count) {
             for (int k = 0; k < N; k++) acc += rcH_[k] * p[k];
             out[c] = acc;
         }
-        // ×2: a tone of amplitude A mixes to A/2 at 0 Hz. The level gate is the RTTY decoder's (mean |bandpass| = 2A/π).
-        const double m = 2 * std::hypot(out[0], out[1]), s = 2 * std::hypot(out[2], out[3]);
+        const double m = gain * std::hypot(out[0], out[1]), s = gain * std::hypot(out[2], out[3]);
         if (o_.afc) {
             /* AFC: whichever tone is on turns at the mistuning, so z(n)·conj(z(n-1)) of the stronger channel gives it,
              *  weighted by power. Averaged for a second, only while locked (not following noise), and moved a third of

@@ -1601,6 +1601,10 @@ public:
             // ★★ beta92 an APRS VFO's decoder reads its pipeline's DECODER TAP (±12 kHz, before the VFO's NFM filter —
             //    vibe_aprs_run.h iq1200_): its slice holds ±16 kHz flat, as a listener's does (clientRetune)
             const bool pktTap = c->vfo.dec == "aprs" && c->vfo.mode == "nfm";
+            // ★★★ b101 HFDL, DSC MF/HF and SITOR-A read the decoder tap too: flat ±3.2 kHz, the dial at DC, before the VFO's
+            //     SSB filter and AGC (vibe_hf_iq.h) — the slice already holds it (24 kHz at least)
+            const bool hfTap = (c->vfo.dec == "hfdl" || c->vfo.dec == "dsc" || c->vfo.dec == "sitora" || c->vfo.dec == "navtex")
+                               && c->vfo.mode != "nfm";
             double need = c->skim ? passbandHz(c->vfo) / 0.92 : std::max(passbandHz(c->vfo) * 2.5, 24000.0);
             if (pktTap) need = std::max(need, 40000.0);
             int b = 64;
@@ -1614,7 +1618,7 @@ public:
                 vibedsp::RxPipeline::Callbacks cb{};
                 cb.ctx = c.get();
                 cb.audio = &BgRunner::audioCb;
-                if (pktTap) cb.decIq = &BgRunner::decIqCb;
+                if (pktTap || hfTap) cb.decIq = &BgRunner::decIqCb;
                 // ★ its name in its own log lines ("[pilot] …"), fixed for the VFO's life
                 { const std::string lb = "background VFO " + std::to_string(i + 1) + " (" + khz(c->vfo.hz) + " " + c->vfo.mode + ")";
                   c->rx->setLogLabel([lb] { return lb; }); }
@@ -1622,6 +1626,7 @@ public:
                 c->rx->start(c->rate, 1024, 10.0, 48000, cb);
                 c->rx->setRdsEnabled(false);
                 if (pktTap) c->rx->setDecoderTap(vibeaprs::Run::kTapHz);
+                if (hfTap) c->rx->setDecoderTap(HfIqFront::kTapHalfHz, true);
             }
             place(*c);
             DecoderHost::Env env;

@@ -316,11 +316,24 @@ struct Receiver::Impl {
         const float a = (float)(x * ncoRe), b = (float)(x * ncoIm);
         const double t = ncoRe * ncoStRe - ncoIm * ncoStIm; ncoIm = ncoRe * ncoStIm + ncoIm * ncoStRe; ncoRe = t;
         if ((++ncoN & 4095) == 0) { const double g = 1.0 / std::hypot(ncoRe, ncoIm); ncoRe *= g; ncoIm *= g; }
+        mixed(a, b, 2.0f);   // ×2: a real tone of amplitude A mixes to A/2
+    }
+    /** ★★★ b101 the decoder tap's ANALYTIC AUDIO (vibe_hf_iq.h): complex × complex, so the other side of 0 Hz — a real
+     *  input's image, 2·centre away — is not there to cut. A tone of amplitude A mixes to A: no ×2. */
+    void inputIq(float xr, float xi) {
+        level += ((double)xr * xr + (double)xi * xi - level) * 1e-4;
+        const float c = (float)ncoRe, s = (float)ncoIm;
+        const float a = xr * c - xi * s, b = xr * s + xi * c;
+        const double t = ncoRe * ncoStRe - ncoIm * ncoStIm; ncoIm = ncoRe * ncoStIm + ncoIm * ncoStRe; ncoRe = t;
+        if ((++ncoN & 4095) == 0) { const double g = 1.0 / std::hypot(ncoRe, ncoIm); ncoRe *= g; ncoIm *= g; }
+        mixed(a, b, 1.0f);
+    }
+    void mixed(float a, float b, float gain) {
         float yr, yi, zr1, zi1;
         if (!f1.push(a, b, yr, yi)) return;
         if (!f2.push(yr, yi, zr1, zi1)) return;
         const int k = (int)(n & (kRing - 1));
-        zr[(size_t)k] = 2 * zr1; zi[(size_t)k] = 2 * zi1;    // ×2: a real tone of amplitude A mixes to A/2
+        zr[(size_t)k] = gain * zr1; zi[(size_t)k] = gain * zi1;
         if (hunting || !S[0].on || !S[1].on) acqSample(k);
         n++;
         if (hunting && n >= nextAcq) { nextAcq = n + Ci; acquire(); }
@@ -1085,6 +1098,7 @@ Receiver::Receiver(double rate, double centreHz, const Options& o) : p_(new Impl
 Receiver::~Receiver() { delete p_; }
 void Receiver::process(const float* x, int n) { for (int i = 0; i < n; i++) p_->input(x[i]); }
 void Receiver::process(const int16_t* x, int n) { for (int i = 0; i < n; i++) p_->input(x[i] * (1.0f / 32768.0f)); }
+void Receiver::processIq(const std::complex<float>* z, int n) { for (int i = 0; i < n; i++) p_->inputIq(z[i].real(), z[i].imag()); }
 void Receiver::setCentre(double hz) { centre_ = hz; p_->setCentre(hz); p_->resetLink(); }
 void Receiver::reset() { p_->resetLink(); }
 

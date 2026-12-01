@@ -6,7 +6,7 @@ Branch `v12-aviation` (from `v12-experimental` 460bb2f12). Written 2026-10-31 / 
 |---|---|---|---|
 | **VHF ACARS** (AM-MSK 2400 bit/s) | `vibe_acars.h` on `vibe_avi_front.h` | `vibeserver/test-acars.cpp` | **Decoder works on real signals.** Wired: the Aircraft datalink mode's `acars` band. |
 | **VDL Mode 2** (D8PSK 10.5 ksym/s) | `vibe_vdl2.h`, `vibe_vdl2_fec.h` on `vibe_avi_front.h` | `vibeserver/test-vdl2.cpp` | **Decoder works on real signals.** Wired: the mode's `vdl2` band. |
-| **HFDL** (PSK 1800 Bd, HF) | `vibe_hfdl.h`, `vibe_hfdl_run.h` (a listener's USB dial) | `vibeserver/test-hfdl.cpp` | **Decoder works on real signals** (BPSK modes verified; QPSK/8PSK only self-consistent). Wired: decoder ext `hfdl`. |
+| **HFDL** (PSK 1800 Bd, HF) | `vibe_hfdl.h`, `vibe_hfdl_run.h` (a listener's USB dial — b101: its decoder tap's IQ, `vibe_hf_iq.h`) | `vibeserver/test-hfdl.cpp`, `test-iq-decoders.cpp` | **Decoder works on real signals** (BPSK modes verified; QPSK/8PSK only self-consistent). Wired: decoder ext `hfdl`. |
 | Service, table, JSON, bands | `vibe_avi_service.h`, `vibe_avi_mode.h` | `vibeserver/test-avi-service.cpp` | Wired into `local_sdr_shim.cpp` (2026-11-16) — see RESUME HERE. |
 | ACARS applications (positions, OOOI, ARINC 622) | `vibe_acars_apps.h` | `vibeserver/test-acars-apps.cpp` | 2026-11-16, branch `v12-acars-apps` — §Applications. **Not yet seen on air.** |
 | Transmitters (tests + benchmark) | `vibe_avi_tx.h` | — | ACARS, VDL2, HFDL bursts; `test-vdl2 --write-clip` makes the server e2e's clip. |
@@ -432,13 +432,17 @@ FIR it replaced).
   thread, every 4th sample). One whole-radio mode at a time; tune / zoom / mode held; given back exactly as found; leaves
   when the radio empties and comes back for the same listener (`mode_resume` / arrivalResume, with its band).
 - Reach: a radio that tunes the whole band, not an Icom (`vsAvdataReach`; the HF+ too since 2026-11-24 — §The HF+, and ACARS + VDL2 together); hwinfo `avdata`, `avdataWhy`,
-  `avdataBands`, `avdataText`; in the directory's `modes`; `vibe_radio_caps.h` `avdata`, `hfdl` (HFDL reads audio, so an
-  Icom has it).
+  `avdataBands`, `avdataText`; in the directory's `modes`; `vibe_radio_caps.h` `avdata`, `hfdl` (HFDL falls back to the
+  audio where there is no IQ tap, so an Icom has it).
 - ⚖ **Message bodies**: only with the owner's `avdata+text` (a "+" token, IN blockedModes when on, off by default, with
   §4.3's notice on the setup page and ServerModeScreen), and then only on sockets that proved the admin password
   (`adminNow`). Everyone else: flight, registration, ICAO, label name. The HFDL box line never carries a body.
-- **HFDL**: decoder ext `hfdl` (`vibe_hfdl_run.h`: 48 kS/s USB audio, mixed down by 1440 Hz, FIR to 12 kS/s, a sharp FIR
-  flat to 1.25 kHz / shut by 1.65 kHz against the image, `Demod(12000)`), reach = the HF aeronautical bands
+- **HFDL**: decoder ext `hfdl` — ★★★ b101 on the pipeline's **decoder tap** (`vibe_hf_iq.h`: the dial at DC, flat ±3.2 kHz,
+  before the listener's SSB filter and AGC; mixed down by 1440 Hz at the tap's own rate, the sharp FIR, a `Demod` at that
+  rate), the audio only where no tap comes (an Icom). Before b101 (and the fallback, `vibe_hfdl_run.h`: 48 kS/s USB audio,
+  mixed down by 1440 Hz, FIR to 12 kS/s, a sharp FIR flat to 1.25 kHz / shut by 1.65 kHz against the image,
+  `Demod(12000)`). Same IQ (`test-iq-decoders`, 12-01): 6.6 MHz audio 71 / tap 76 messages over four dial nudges, 8.9 MHz
+  61 / 60. Reach = the HF aeronautical bands
   (`vibe_decoder_reach.h`). Every message to the radio's table (`vibeavi::sharedTracker()`); `GET /addon/hfdl/aircraft`
   and `/addon/hfdl/groundstations` in the clients' HFDL-map shape (the public station list with positions; frequencies
   only as heard here; no `sig_level` — the map reads dBFS and we measure SNR).

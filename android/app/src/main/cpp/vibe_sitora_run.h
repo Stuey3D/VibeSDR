@@ -1,6 +1,7 @@
 // vibe_sitora_run.h — one SITOR-A (AMTOR mode A, ARQ) listener inside a decoder host (vibe_decoder_host.h, ext
-// "sitora"): a listener's decoder on their audio, or a background VFO's. The engine is decoders/sitor_a.h; this is what
-// turns what it prints into what the clients and the gallery are sent.
+// "sitora"): a listener's decoder, or a background VFO's. The engine is decoders/sitor_a.h; this is what turns what it
+// prints into what the clients and the gallery are sent. ★★★ b101: fed the pipeline's decoder tap (feedIq, vibe_hf_iq.h)
+// whenever one comes, the audio only without one.
 //
 // Wire (on the decoder socket, beside RTTY's frames — see web/client/src/decoders.ts):
 //   0x01 | u64 BE ts | u32 BE len | UTF-8   the printed text. When the sending station changes, a new line starts
@@ -30,23 +31,26 @@ public:
         std::function<void(uint8_t)> state;             ///< 0x03
         std::function<void(const std::string&)> json;   ///< a JSON text frame
     };
-    explicit SitorARun(double centreHz, Out out, double rate = 48000) : out_(std::move(out)) {
-        rx_.reset(new sitora::Receiver(rate, centreHz));
-        rx_->onChar = [this](int side, char32_t c) { onChar(side, c); };
-        rx_->onEvent = [this](const std::string& e) { line("[" + e + "]"); };
-        rx_->onStatus = [this](const sitora::Status& s) {
-            if ((int)s.link != lastLink_) { lastLink_ = (int)s.link; if (out_.state) out_.state((uint8_t)s.link); statusDue_ = true; }
-            dirty_ = true;
-        };
+    explicit SitorARun(double centreHz, Out out, double rate = 48000) : out_(std::move(out)), centre_(centreHz) {
+        rx_ = make_(rate);
+        cur_ = rx_.get();
     }
     void feedAudio(const float* x, int n) {
         if (!rx_ || n <= 0) return;
+        cur_ = rx_.get();
         rx_->process(x, n);
-        flush();
-        const int64_t now = nowMs();
-        if (dirty_ && (statusDue_ || now - lastStatus_ >= 500)) { sendStatus(); lastStatus_ = now; dirty_ = statusDue_ = false; }
+        after_();
     }
-    const sitora::Status& status() const { return rx_->status(); }
+    /** ★★★ b101 THE DECODER TAP: analytic audio at `rate` (vibe_hf_iq.h, 12 kS/s) into a receiver of its own (the tones
+     *  around the same centre). The host feeds this while a tap arrives, the audio otherwise — never both. */
+    void feedIq(const std::complex<float>* z, int n, double rate) {
+        if (n <= 0 || !(rate > 0)) return;
+        if (!rxIq_ || rate != iqRate_) { iqRate_ = rate; rxIq_ = make_(rate); }
+        cur_ = rxIq_.get();
+        rxIq_->processIq(z, n);
+        after_();
+    }
+    const sitora::Status& status() const { return cur_->status(); }
     static std::string statusJson(const sitora::Status& s) {
         char b[512];
         std::snprintf(b, sizeof b,
@@ -60,6 +64,23 @@ public:
     }
 
 private:
+    std::unique_ptr<sitora::Receiver> make_(double rate) {
+        std::unique_ptr<sitora::Receiver> r(new sitora::Receiver(rate, centre_));
+        sitora::Receiver* rp = r.get();
+        r->onChar = [this](int side, char32_t c) { onChar(side, c); };
+        r->onEvent = [this](const std::string& e) { line("[" + e + "]"); };
+        r->onStatus = [this, rp](const sitora::Status& s) {
+            if (rp != cur_) return;   // ★ only the path being fed speaks for the link
+            if ((int)s.link != lastLink_) { lastLink_ = (int)s.link; if (out_.state) out_.state((uint8_t)s.link); statusDue_ = true; }
+            dirty_ = true;
+        };
+        return r;
+    }
+    void after_() {
+        flush();
+        const int64_t now = nowMs();
+        if (dirty_ && (statusDue_ || now - lastStatus_ >= 500)) { sendStatus(); lastStatus_ = now; dirty_ = statusDue_ = false; }
+    }
     static int64_t nowMs() {
         return (int64_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     }
@@ -68,7 +89,7 @@ private:
         std::string o; for (char c : s) if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) o += c; return o;
     }
     std::string sideLabel(int side) const {
-        const auto& s = rx_->status();
+        const auto& s = cur_->status();
         std::string l = "[" + std::to_string(side + 1);
         if (side >= 0 && side < 2 && !s.ids[side].empty()) l += " · " + clean(s.ids[side]);
         return l + "] ";
@@ -91,10 +112,12 @@ private:
         atLineStart_ = true;
     }
     void flush() { if (!buf_.empty() && out_.text) { out_.text(buf_); buf_.clear(); } }
-    void sendStatus() { if (out_.json) out_.json("{\"type\":\"sitora_status\",\"data\":" + statusJson(rx_->status()) + "}"); }
+    void sendStatus() { if (out_.json) out_.json("{\"type\":\"sitora_status\",\"data\":" + statusJson(cur_->status()) + "}"); }
 
     Out out_;
-    std::unique_ptr<sitora::Receiver> rx_;
+    double centre_ = 1000, iqRate_ = 0;
+    std::unique_ptr<sitora::Receiver> rx_, rxIq_;   // ★ b101 rxIq_: the decoder tap's (feedIq), built at its rate
+    sitora::Receiver* cur_ = nullptr;               // the one being fed (its status is the link's)
     std::string buf_;
     int side_ = -1, lastLink_ = -1;
     bool dirty_ = false, statusDue_ = false, atLineStart_ = true;

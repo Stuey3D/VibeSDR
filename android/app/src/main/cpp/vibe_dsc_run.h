@@ -1,6 +1,7 @@
-// vibe_dsc_run.h — one DSC receiver inside a decoder host (vibe_decoder_host.h, ext "dsc"): a listener's decoder on their
-// audio, or a background VFO's. The engine is decoders/dsc_decoder.h; this is what turns its calls into what the clients
-// and the gallery are sent.
+// vibe_dsc_run.h — one DSC receiver inside a decoder host (vibe_decoder_host.h, ext "dsc"): a listener's decoder, or a
+// background VFO's. The engine is decoders/dsc_decoder.h; this is what turns its calls into what the clients and the
+// gallery are sent. ★★★ b101: MF/HF reads the pipeline's decoder tap (feedIq, vibe_hf_iq.h) whenever one comes — the
+// audio only without one; VHF channel 70 is the FM demodulator's audio.
 //
 // Wire (on the decoder socket, beside RTTY's frames — see web/client/src/decoders.ts):
 //   0x01 | u64 BE ts | u32 BE len | UTF-8     "14:32:07  2187.5 kHz  DISTRESS · MMSI …\n" — one line per call, as RTTY's
@@ -38,15 +39,33 @@ public:
     };
     /** `vhf`: channel 70 on an FM demodulator's audio, else MF/HF on SSB audio with its tones around `centreHz`.
      *  `rfHz`: the RF frequency the call was heard on (the dial and mode decide it — the caller knows them). */
-    DscRun(bool vhf, double centreHz, std::function<double()> rfHz, Out out) : vhf_(vhf), rfHz_(std::move(rfHz)), out_(std::move(out)) {
+    DscRun(bool vhf, double centreHz, std::function<double()> rfHz, Out out) : vhf_(vhf), centre_(centreHz), rfHz_(std::move(rfHz)), out_(std::move(out)) {
         dsc::RxConfig c; c.vhf = vhf; c.rate = 48000; c.centreHz = centreHz;
         rx_.reset(new dsc::Receiver(c));
         rx_->onCall = [this](const dsc::Call& k) { onCall(k); };
         rx_->onState = [this](int s) { if (out_.state) out_.state((uint8_t)s); };
     }
     bool vhf() const { return vhf_; }
-    void feedAudio(const float* x, int n) { if (rx_ && n > 0) rx_->process(x, n); }
-    const dsc::Receiver::Stats& stats() const { return rx_->stats(); }
+    /** ★ MF/HF reads the decoder tap (feedIq) whenever it comes; VHF channel 70 is FM — its 1300/2100 Hz AFSK is the FM
+     *  demodulator's audio, which is what it is fed. */
+    bool wantsIq() const { return !vhf_; }
+    void feedAudio(const float* x, int n) { if (rx_ && n > 0) { rx_->process(x, n); lastIq_ = false; } }
+    /** ★★★ b101 MF/HF from the decoder tap: analytic audio at `rate` (vibe_hf_iq.h, 12 kS/s) into a receiver of its own —
+     *  the tones around the same centre, the same calls out (one repeat table for both paths). */
+    void feedIq(const std::complex<float>* z, int n, double rate) {
+        if (vhf_ || n <= 0 || !(rate > 0)) return;
+        if (!rxIq_ || rate != iqRate_) {
+            iqRate_ = rate;
+            dsc::RxConfig c; c.vhf = false; c.rate = rate; c.centreHz = centre_;
+            rxIq_.reset(new dsc::Receiver(c));
+            rxIq_->onCall = [this](const dsc::Call& k) { onCall(k); };
+            rxIq_->onState = [this](int s) { if (out_.state) out_.state((uint8_t)s); };
+        }
+        rxIq_->processIq(z, n);
+        lastIq_ = true;
+    }
+    /** The counts of the path that ran last (the tap's, else the audio's). */
+    const dsc::Receiver::Stats& stats() const { return (lastIq_ && rxIq_) ? rxIq_->stats() : rx_->stats(); }
     unsigned long callsSent() const { return sent_; }
 
 private:
@@ -90,9 +109,13 @@ public:
 private:
     static constexpr int64_t kRepeatMs = 120000;
     bool vhf_;
+    double centre_;
     std::function<double()> rfHz_;
     Out out_;
     std::unique_ptr<dsc::Receiver> rx_;
+    std::unique_ptr<dsc::Receiver> rxIq_;   // ★ b101 the decoder tap's receiver (feedIq), built at its rate
+    double iqRate_ = 0;
+    bool lastIq_ = false;
     std::deque<Seen> seen_;
     uint32_t nextId_ = 0;
     unsigned long sent_ = 0;

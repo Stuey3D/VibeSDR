@@ -12268,7 +12268,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  channel holds ±16 kHz flat (40 kHz — extract() rolls off the outer quarter) so the pipeline's decoder tap
          *  (±vibeaprs::Run::kTapHz) is clean whatever width or mode the listener picks. Asked here, not cached, so a
          *  pipeline rebuilt for any reason comes back with it. */
-        const bool pktTap = decoders_.sessionWantsPacketTap(c->session);
+        // ★★★ b101 or the HF data decoders' flat ±3.2 kHz (HFDL, DSC MF/HF, SITOR-A — vibe_hf_iq.h): no wider channel than
+        //     chanBinsFor's 24 kHz floor already gives, so only packet widens it
+        const DecoderHost::TapWant tapW = decoders_.sessionDecoderTap(c->session);
+        const bool pktTap = tapW.hz > 0 && !tapW.flat;
         if (pktTap) want = std::max(want, chanBinsFor(16000.0));
         std::lock_guard<std::mutex> lk(c->mtx);
         if (want != c->chanBins || !c->rx) {
@@ -12316,7 +12319,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             LOGI("client channel: %.3f kHz wide (%d bins) for %s",
                  c->chanRate / 1e3, want, c->mode.c_str());
         }
-        c->rx->setDecoderTap(pktTap ? vibeaprs::Run::kTapHz : 0.0);   // ★★ beta92 a no-op unless it changed
+        c->rx->setDecoderTap(tapW.hz, tapW.flat);   // ★★ beta92 a no-op unless it changed (★★★ b101 packet's or the HF data tap)
         // ★★★ THE RESIDUAL IS NOT OPTIONAL. extract() centres on a whole BIN, so the channel
         //     lands up to half a bin away from where the listener actually tuned — 122 Hz at
         //     8 MSPS with a 32k FFT, which on SSB is the difference between speech and a growl.
@@ -23189,14 +23192,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  every other gives it back. The one pipeline's directly; a listener's through clientRetune (which also widens their
      *  channel to hold it). The listener's audio, width and mode are not touched. Synced wherever navWideSync is. */
     void pktTapSync() {
-        rx.setDecoderTap(decoders_.sharedWantsPacketTap() && !perClientDsp() ? vibeaprs::Run::kTapHz : 0.0);
+        // ★★★ b101 packet's tap or the HF data decoders' (HFDL, DSC MF/HF, SITOR-A on IQ — vibe_hf_iq.h), whichever the host runs
+        { const DecoderHost::TapWant w = perClientDsp() ? DecoderHost::TapWant{} : decoders_.sharedDecoderTap();
+          rx.setDecoderTap(w.hz, w.flat); }
         std::vector<std::shared_ptr<ClientDsp>> cs;
         { std::lock_guard<std::mutex> lk(clientMtx); for (auto& kv : clientDsp) if (kv.second) cs.push_back(kv.second); }
         for (auto& c : cs) {
-            const bool want = decoders_.sessionWantsPacketTap(c->session);
-            bool has = false;
-            { std::lock_guard<std::mutex> lk(c->mtx); has = c->rx && c->rx->decoderTapHz() > 0; }
-            if (want != has) clientRetune(c.get());
+            const DecoderHost::TapWant want = decoders_.sessionDecoderTap(c->session);
+            bool same = false;
+            { std::lock_guard<std::mutex> lk(c->mtx);
+              same = c->rx ? (c->rx->decoderTapHz() == want.hz && (want.hz <= 0 || c->rx->decoderTapFlat() == want.flat)) : want.hz <= 0; }
+            if (!same) clientRetune(c.get());
         }
     }
     void navWideSync() {

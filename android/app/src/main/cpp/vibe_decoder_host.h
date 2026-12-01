@@ -56,6 +56,7 @@
 #include "vibe_sat_engine.h"   // ★ V12 the satellite engine's decoder hook (the packet decoder's satellite name)    // ★ V12 APRS (1200 Bd VHF, 300 Bd HF) on the listener's audio — docs/v12/AIS-APRS.md
 #include "vibe_dsc_run.h"
 #include "vibe_sitora_run.h"
+#include "vibe_hf_iq.h"      // ★★★ b101 HFDL, DSC MF/HF and SITOR-A on the decoder tap's IQ
 #include "vibe_hfdl_run.h"   // ★ V12 HFDL on the USB dial — docs/v12/AVIATION.md (the aircraft go to the radio's table)
 #include "decoders/same_decoder.h"   // ★ V12 EAS / SAME (47 CFR § 11.31)
 #include "decoders/selcal_decoder.h" // ★ V12 SELCAL (ICAO Annex 10 Vol III, Amendment 91)
@@ -828,14 +829,30 @@ public:
     /** ★★ beta92: a packet run here wants the pipeline's DECODER TAP (RxPipeline::setDecoderTap(vibeaprs::Run::kTapHz)) —
      *  the shim sets it on this host's pipeline while this holds (pktTapSync). One relaxed load. */
     bool wantsPacketTap() const { return packetIq_.load(std::memory_order_relaxed); }
+    /** ★★★ b101 How many HF data decoders (HFDL, DSC MF/HF, SITOR-A) read the decoder tap in this process — the one atomic
+     *  the DSP thread reads before it looks for a host (vibe_hf_iq.h). */
+    static std::atomic<int>& hfIqRunning() { static std::atomic<int> n{0}; return n; }
+    /** ★★★ b101 THE DECODER TAP THIS HOST WANTS on its pipeline (RxPipeline::setDecoderTap(hz, flat)): packet's ±12 kHz,
+     *  or the HF data decoders' flat ±3.2 kHz, or none (hz 0). One decoder runs per host, so never both. Relaxed loads. */
+    struct TapWant { double hz = 0; bool flat = false; };
+    TapWant decoderTap() const {
+        if (packetIq_.load(std::memory_order_relaxed)) return { vibeaprs::Run::kTapHz, false };
+        if (hfIq_.load(std::memory_order_relaxed)) return { HfIqFront::kTapHalfHz, true };
+        return {};
+    }
+    /** Any decoder tap read anywhere in this process (packet or HF data)? */
+    static bool anyTapRunning() {
+        return packetIqRunning().load(std::memory_order_relaxed) > 0 || hfIqRunning().load(std::memory_order_relaxed) > 0;
+    }
     /** Hand paging `n` samples of the listener's channel IQ (post-NCO, dial at DC, cut to the passband) at `rate` Hz.
      *  Copies and returns at once, as feed() — the DSP thread never decodes. Two seconds behind and the oldest goes. */
     /* ★★ beta92 `wide`: the pipeline's DECODER TAP (RxPipeline::setDecoderTap — ±12 kHz, cut before the listener's channel
      *  filter), for packet alone; paging / VOR / 406 MHz keep the listener's channel. Packet reads the tap whenever one has
      *  come within the last second, else the channel (a path with no tap). */
     void feedChannelIq(const std::complex<float>* iq, int n, double rate, bool wide = false) {
-        if (n <= 0 || !iq || !(rate > 0) || !wantsChannelIq()) return;
-        if (wide && !packetIq_.load(std::memory_order_relaxed)) return;
+        if (n <= 0 || !iq || !(rate > 0)) return;
+        // ★★★ b101 a tap block is for packet or the HF data decoders; anything else is the listener's channel
+        if (wide ? !(packetIq_.load(std::memory_order_relaxed) || hfIq_.load(std::memory_order_relaxed)) : !wantsChannelIq()) return;
         if (wide) wideAt_.store(nowMs_(), std::memory_order_relaxed);
         IqBlock b; b.rate = rate; b.v.assign(iq, iq + n); b.wide = wide;
         fed_.fetch_add((uint64_t)n, std::memory_order_relaxed);
@@ -965,7 +982,8 @@ public:
             state = rttyAuto_->stateNow(); return true;
         }
         if (!fsk_) return false;
-        resyncs = fsk_->resyncs(); level = fsk_->audioLevel(); threshold = fsk_->audioThreshold(); state = fsk_->stateNow();
+        FskDecoder* f = (fskIq_ && hfTapLive_()) ? fskIq_ : fsk_;   // ★★★ b101 the receiver being fed
+        resyncs = f->resyncs(); level = f->audioLevel(); threshold = f->audioThreshold(); state = f->stateNow();
         return true;
     }
 
@@ -1263,6 +1281,7 @@ private:
           if (wefax_) wefaxHourLocked_(true, t ? t->savedCount() : 0); }   // ★ the part-hour, with the chart just written
         wefaxHourAt_ = {};
         delete fsk_;   fsk_ = nullptr;
+        delete fskIq_; fskIq_ = nullptr;   // ★★★ b101 (hfIq_ is given back below, with the other HF data decoders')
         delete rttyAuto_; rttyAuto_ = nullptr;
         fskState_.store(-1, std::memory_order_relaxed);
         delete wefax_; wefax_ = nullptr;
@@ -1287,6 +1306,7 @@ private:
         dsc_.reset();
         sitora_.reset();
         hfdl_.reset();
+        if (hfIq_.exchange(false)) hfIqRunning().fetch_sub(1);   // ★★★ b101 the HF data decoders' tap is given back
         same_.reset();
         selcal_.reset();
         tm_.reset();
@@ -1692,18 +1712,27 @@ private:
             fsk_ = new FskDecoder(48000, cf, sh, baud, framing, enc, inv);
             fskState_.store(0, std::memory_order_relaxed);
             if (msg.find("\"usos\":true") != std::string::npos) fsk_->setUsos(true);   // ★ unshift on space (manual RTTY)
-            fsk_->onChar = [this](char32_t ch) {
+            /* ★★★ b101 NAVTEX ON THE DECODER TAP (vibe_hf_iq.h): a second receiver, at 12 kS/s, wired exactly as the first;
+             *  the host feeds it while a tap arrives and the audio one otherwise. RTTY stays on audio (its biquad front end
+             *  is real-valued). */
+            if (navtex && fsk_->navtex()) {
+                fskIq_ = new FskDecoder(HfIqFront::kRate, cf, sh, baud, framing, enc, inv);
+                hfLevel_ = HfIqLevel(); hfLevel_.configure(HfIqFront::kRate, cf);   // ★ the level of NAVTEX's own band
+                wantHfTapLocked_();
+            }
+            for (FskDecoder* fd : { fsk_, fskIq_ }) { if (!fd) continue;
+            fd->onChar = [this](char32_t ch) {
                 std::lock_guard<std::mutex> bl(textMtx_);
                 if (ch < 0x80) textBuf_.push_back((char)ch);
                 else if (ch < 0x800) { textBuf_.push_back((char)(0xC0 | (ch >> 6))); textBuf_.push_back((char)(0x80 | (ch & 0x3F))); }
             };
-            fsk_->onState = [this](int st) { fskState_.store(st, std::memory_order_relaxed); uint8_t m[2] = { 0x03, (uint8_t)st }; broadcast(m, 2); };
+            fd->onState = [this](int st) { fskState_.store(st, std::memory_order_relaxed); uint8_t m[2] = { 0x03, (uint8_t)st }; broadcast(m, 2); };
             /* ★★ NAVTEX: THE FEC'S OWN COUNT OF EACH MESSAGE (2026-10-05) — clean / repaired / lost, sent as op 0x07
              *  BEHIND the text that carries its NNNN (queued here, sent after the text frame in decode_), so the box
              *  attaches it to the message it just closed. Clients older than this ignore an op they do not know
              *  (DecoderClient / decoders.ts only act on 0x01/0x03/0x06) and keep deriving "% lost" from the '_'s —
              *  which cannot see a REPAIRED character at all: it prints like a clean one. */
-            if (NavtexRx* nr = fsk_->navtex()) {
+            if (NavtexRx* nr = fd->navtex()) {
                 nr->onMessageEnd = [this](const NavtexRx::Counts& c) {
                     std::lock_guard<std::mutex> bl(textMtx_);
                     if (nvCounts_.size() < 8) nvCounts_.push_back(c);
@@ -1716,8 +1745,9 @@ private:
                     if (nvSlices_.size() < 8) nvSlices_.push_back({ sig, noise });
                 };
             }
+            }   // ★ b101 each receiver (fsk_, and NAVTEX's fskIq_)
             char b[160];
-            std::snprintf(b, sizeof b, "decoder attached: fsk cf=%.0f shift=%.0f baud=%.2f enc=%s", cf, sh, baud, enc.c_str());
+            std::snprintf(b, sizeof b, "decoder attached: fsk cf=%.0f shift=%.0f baud=%.2f enc=%s%s", cf, sh, baud, enc.c_str(), fskIq_ ? ", on the decoder tap's IQ" : "");
             log(b);
         }
         active_.store(true, std::memory_order_relaxed);
@@ -2187,7 +2217,8 @@ private:
         if (vhf) rf = [dial] { return dial ? dial() : 0.0; };
         else rf = [rfOf, dial, cf] { return rfOf ? rfOf(cf) : (dial ? dial() : 0.0) + cf; };
         dsc_.reset(new DscRun(vhf, cf, std::move(rf), std::move(o)));
-        log(vhf ? std::string("decoder attached: DSC (VHF channel 70)") : "decoder attached: DSC (MF/HF), tones around " + std::to_string((int)cf) + " Hz");
+        if (!vhf) wantHfTapLocked_();   // ★★★ b101 MF/HF reads the decoder tap (VHF channel 70 is the FM audio's)
+        log(vhf ? std::string("decoder attached: DSC (VHF channel 70)") : "decoder attached: DSC (MF/HF), tones around " + std::to_string((int)cf) + " Hz, on the decoder tap's IQ");
     }
     /** ★★ SITOR-A (V12, 2026-10-29): the maritime ARQ teleprinter, both stations of a link as a third station hears
      *  them (decoders/sitor_a.h, vibe_sitora_run.h). "center_frequency" is where the two tones sit in the audio
@@ -2199,7 +2230,15 @@ private:
         o.state = [this](uint8_t st) { uint8_t m[2] = { 0x03, st }; broadcast(m, 2); };
         o.json = [this](const std::string& j) { broadcastText(j); };
         sitora_.reset(new SitorARun(cf, std::move(o)));
-        log("decoder attached: SITOR-A, tones around " + std::to_string((int)cf) + " Hz");
+        wantHfTapLocked_();   // ★★★ b101
+        log("decoder attached: SITOR-A, tones around " + std::to_string((int)cf) + " Hz, on the decoder tap's IQ");
+    }
+    /** ★★★ b101 An HF data decoder now runs here: ask for the decoder tap (the shim sets it on this host's pipeline at the
+     *  attach's tap sync) and start its front afresh. decMtx_ held. */
+    void wantHfTapLocked_() {
+        hfFront_ = HfIqFront();
+        hfMapAt_ = 0;
+        if (!hfIq_.exchange(true)) hfIqRunning().fetch_add(1);
     }
     /** ★★ HFDL (V12, 2026-11-16): the HF aircraft datalink on the listener's USB dial (the published HFDL frequency; the
      *  carrier 1440 Hz above it in the audio). One line per message in the box (never a message body — vibe_hfdl_run.h),
@@ -2219,7 +2258,8 @@ private:
         };
         hfdl_.reset(new HfdlRun(env_.aircraft ? *env_.aircraft : vibeavi::sharedTracker(), std::move(o), std::move(dialNow)));
         if (!env_.aircraft) vibeavi::shareTrackerProvide();   // ★ V12 the AVIATION MAP: this radio's HFDL into the shared table
-        log("decoder attached: HFDL (USB dial, carrier 1440 Hz above it)");
+        wantHfTapLocked_();   // ★★★ b101
+        log("decoder attached: HFDL (USB dial, carrier 1440 Hz above it), on the decoder tap's IQ");
     }
     /** ★★ EAS / SAME (V12, 2026-10-31): the US Emergency Alert System headers (decoders/same_decoder.h, 47 CFR § 11.31)
      *  on the listener's audio — NOAA Weather Radio (162.400–162.550 MHz NFM) or any EAS participant's broadcast. Text:
@@ -2877,12 +2917,15 @@ private:
                         const bool tapLive = w > 0 && nowMs_() - w < 2000;
                         if (b.wide || !tapLive) aprs_->feedIq(b.v.data(), (int)b.v.size(), b.rate);
                     }
+                    // ★★★ b101 HFDL, DSC MF/HF, SITOR-A: the decoder tap as analytic audio (vibe_hf_iq.h)
+                    if (b.wide && hfIq_.load(std::memory_order_relaxed)) feedHfIqLocked_(b.v.data(), (int)b.v.size(), b.rate);
                 }
                 if (!b.wide) {   // ★ V12 VOR / ILS and 406 MHz beacons: their lines and state are sent from inside
                     std::lock_guard<std::mutex> dl(decMtx_);
                     if (nav_) nav_->feedIq(b.v.data(), (int)b.v.size(), b.rate);
                     if (sarsat_) sarsat_->feedIq(b.v.data(), (int)b.v.size(), b.rate);
                 }
+                if (b.wide && hfIq_.load(std::memory_order_relaxed)) flushFskOut_();   // ★★★ b101 NAVTEX's text off the tap
                 cpuNs_.fetch_add(vibeThreadCpuNs() - c0, std::memory_order_relaxed);
                 lk.lock();
                 continue;
@@ -2956,6 +2999,41 @@ private:
             lk.lock();
         }
     }
+    /** ★★★ b101 One decoder-tap block → analytic audio at 12 kS/s → the HF data decoder running here. The sideband and
+     *  CW's BFO are read from the host's own rfOfAudio (the listener's dial and mode, a background VFO's) once a second:
+     *  audio a ↔ tap frequency rfOfAudio(a) − dial = sign·a + bfo. decMtx_ held (the decode thread). */
+    void feedHfIqLocked_(const std::complex<float>* iq, int count, double rate) {
+        const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (t - hfMapAt_ >= 1.0) {
+            hfMapAt_ = t;
+            int sign = 1; double bfo = 0;
+            if (env_.rfOfAudio) {
+                const double r0 = env_.rfOfAudio(0.0), r1 = env_.rfOfAudio(1000.0);
+                sign = r1 >= r0 ? 1 : -1;
+                if (env_.dialHz) { const double d = env_.dialHz(); bfo = std::round(r0 - d); if (!(std::fabs(bfo) < 5000)) bfo = 0; }
+            }
+            hfFront_.setMapping(sign, bfo);
+        }
+        const vibedsp::cf32* x = reinterpret_cast<const vibedsp::cf32*>(iq);
+        if (hfdl_) {
+            // ★ HFDL at the tap's own rate: its Demod interpolates to 7200 S/s itself (one resampling, not two — vibe_hf_iq.h)
+            hfFront_.processNative(x, count, rate, hfBuf_);
+            if (!hfBuf_.empty()) hfdl_->feedIq(hfBuf_.data(), (int)hfBuf_.size(), rate);
+        } else {
+            hfFront_.process(x, count, rate, hfBuf_);   // ★ DSC and SITOR-A: exactly 12 kS/s (their correlators' rates)
+            const int n = (int)hfBuf_.size();
+            const double r = HfIqFront::kRate;
+            if (n > 0) {
+                if (dsc_ && dsc_->wantsIq()) dsc_->feedIq(hfBuf_.data(), n, r);
+                else if (sitora_) sitora_->feedIq(hfBuf_.data(), n, r);
+                else if (fskIq_) {   // ★ NAVTEX: levelled as the audio AGC levelled the audio (HfIqLevel), int16 units
+                    hfLevel_.process(hfBuf_.data(), n);
+                    fskIq_->processIq(hfBuf_.data(), n, 32767.0f);
+                }
+            }
+        }
+        if (DecoderTapPtr tp = tap()) tp->tick();
+    }
     /** ★ The running capture, or null (one relaxed check when VIBE_DEC_AUDIO_DUMP is unset: the static string). */
     std::shared_ptr<vibedec::DecDump> dumpNow_() {
         if (!vibedec::DecDump::enabled()) return nullptr;
@@ -2982,9 +3060,6 @@ private:
         if (qThread_.joinable()) qThread_.join();
     }
     void decode_(const float* data, int count) {
-        std::string text;
-        std::vector<NavtexRx::Counts> counts;
-        std::vector<std::pair<double, double>> slices;   // ★ beta96 NAVTEX SNR slices (0x08)
         {
             std::lock_guard<std::mutex> lk(decMtx_);
             if (!running_()) return;
@@ -3053,6 +3128,9 @@ private:
                 if (DecoderTapPtr t = tap()) t->tick();
                 return;
             }
+            // ★★★ b101 HFDL, DSC MF/HF and SITOR-A read the DECODER TAP (feedHfIqLocked_) whenever one has come in the last
+            //     2 s; the audio below is their fallback only — a path with no tap (a replay, the benchmark's audio rows).
+            if ((hfdl_ || sitora_ || (dsc_ && dsc_->wantsIq())) && hfTapLive_()) return;
             if (hfdl_) {
                 // ★ HFDL: float audio straight in; its lines and status are sent from inside (HfdlRun).
                 hfdl_->feedAudio(data, count);
@@ -3066,7 +3144,8 @@ private:
                 return;
             }
             if (dsc_) {
-                // ★ DSC: float audio straight in; its lines, JSON and state are sent from inside (DscRun).
+                // ★ DSC: float audio straight in (VHF channel 70 always; MF/HF without a tap); its lines, JSON and state
+                //   are sent from inside (DscRun).
                 dsc_->feedAudio(data, count);
                 if (DecoderTapPtr t = tap()) t->tick();
                 return;
@@ -3114,10 +3193,19 @@ private:
             // ★★★ FALL THROUGH TO THE TEXT FLUSH — the time decoder's minutes ride the RTTY text
             //     channel, drained below (an early return once decoded perfectly and sent nothing).
             if (time_) time_->process(mono.data(), count);
+            else if (fsk_ && fskIq_ && hfTapLive_()) {}   // ★★★ b101 NAVTEX reads the decoder tap (feedHfIqLocked_)
             else if (fsk_) fsk_->process(mono.data(), count);
             else if (rttyAuto_) rttyAuto_->process(mono.data(), count);
-            { std::lock_guard<std::mutex> bl(textMtx_); text.swap(textBuf_); counts.swap(nvCounts_); slices.swap(nvSlices_); }
         }
+        flushFskOut_();
+    }
+    /** The FSK decoders' text, NAVTEX's FEC counts and SNR slices, out — after each block of audio, and (★★★ b101) of the
+     *  decoder tap while NAVTEX reads it. No host lock held. */
+    void flushFskOut_() {
+        std::string text;
+        std::vector<NavtexRx::Counts> counts;
+        std::vector<std::pair<double, double>> slices;   // ★ beta96 NAVTEX SNR slices (0x08)
+        { std::lock_guard<std::mutex> bl(textMtx_); text.swap(textBuf_); counts.swap(nvCounts_); slices.swap(nvSlices_); }
         // ★ beta96: 0x08 SNR slices, before the text (see fsk attach)
         for (const auto& sl : slices) {
             uint8_t m[5]; m[0] = 0x08;
@@ -3211,6 +3299,16 @@ private:
 #endif
     std::atomic<bool> packetIq_{false};       // ★ V12 9600 / AUTO packet runs: the shim hands this host its channel IQ too
     std::atomic<int64_t> wideAt_{0};           // ★ beta92 when the last decoder-tap block came (nowMs_; 0 = never)
+    // ★★★ b101 THE HF DATA DECODERS ON IQ (vibe_hf_iq.h): HFDL, DSC MF/HF and SITOR-A read the pipeline's flat decoder
+    //     tap whenever one comes (the audio only where none has for 2 s). hfIq_ = one of them runs here (the shim sets the
+    //     tap); hfFront_ / hfBuf_ under decMtx_ (the decode thread); the mapping re-read once a second (hfMapAt_).
+    std::atomic<bool> hfIq_{false};
+    HfIqFront hfFront_;
+    HfIqLevel hfLevel_;                 // ★ NAVTEX's level on the tap (the audio AGC's law)
+    FskDecoder* fskIq_ = nullptr;       // ★ NAVTEX's receiver on the tap (12 kS/s), beside fsk_ on the audio
+    std::vector<vibedsp::cf32> hfBuf_;
+    double hfMapAt_ = 0;
+    bool hfTapLive_() const { const int64_t w = wideAt_.load(std::memory_order_relaxed); return hfIq_.load(std::memory_order_relaxed) && w > 0 && nowMs_() - w < 2000; }
     static int64_t nowMs_() { return 1 + std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
     std::atomic<bool> pagingIq_{false};       // ★ paging runs: the shim hands this host its channel IQ (wantsChannelIq)
     std::unique_ptr<DscRun> dsc_;             // ★ DSC: MF/HF or VHF channel 70 (buildDscLocked_)
@@ -3562,7 +3660,7 @@ public:
     /** ★★ beta92 THE DECODER TAP (RxPipeline::setDecoderTap → Callbacks::decIq): a listener's, and the one pipeline's.
      *  One relaxed load when no packet decoder reads IQ anywhere in this process. */
     void feedDecTapSession(const std::string& session, const std::complex<float>* iq, int n, double rate) {
-        if (DecoderHost::packetIqRunning().load(std::memory_order_relaxed) <= 0 || !anyPer_.load(std::memory_order_relaxed)) return;
+        if (!DecoderHost::anyTapRunning() || !anyPer_.load(std::memory_order_relaxed)) return;   // ★★★ b101 + the HF data tap
         std::shared_ptr<DecoderHost> h;
         { std::lock_guard<std::mutex> lk(m_);
           auto it = bySession_.find(session);
@@ -3570,7 +3668,7 @@ public:
         if (h) h->feedChannelIq(iq, n, rate, true);
     }
     void feedDecTapShared(const std::complex<float>* iq, int n, double rate) {
-        if (DecoderHost::packetIqRunning().load(std::memory_order_relaxed) <= 0) return;
+        if (!DecoderHost::anyTapRunning()) return;   // ★★★ b101 + the HF data tap
         std::shared_ptr<DecoderHost> h;
         { std::lock_guard<std::mutex> lk(m_); h = shared_; }
         if (h) h->feedChannelIq(iq, n, rate, true);
@@ -3586,6 +3684,18 @@ public:
         if (DecoderHost::packetIqRunning().load(std::memory_order_relaxed) <= 0) return false;
         std::lock_guard<std::mutex> lk(m_);
         return shared_ && shared_->wantsPacketTap();
+    }
+    /** ★★★ b101 the decoder tap a listener's own host (or the one pipeline's) wants — packet's or the HF data decoders'. */
+    DecoderHost::TapWant sessionDecoderTap(const std::string& session) {
+        if (!DecoderHost::anyTapRunning()) return {};
+        std::lock_guard<std::mutex> lk(m_);
+        auto it = bySession_.find(session);
+        return it != bySession_.end() && it->second ? it->second->decoderTap() : DecoderHost::TapWant{};
+    }
+    DecoderHost::TapWant sharedDecoderTap() {
+        if (!DecoderHost::anyTapRunning()) return {};
+        std::lock_guard<std::mutex> lk(m_);
+        return shared_ ? shared_->decoderTap() : DecoderHost::TapWant{};
     }
     /** ★ Does the one pipeline's host run VOR (which needs its channel 25 kHz wide)? */
     bool sharedWantsWide() {

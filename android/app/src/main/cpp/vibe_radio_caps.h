@@ -177,7 +177,7 @@ inline Caps compute(const Facts& f) {
             static const char* kIcom[] = { "nfm", "am", "usb", "lsb", "cwu", "cwl", "rtty", "navtex", "wefax", "sstv",
                                            "ft8", "time", "spots", "cw", "psk", "dsc", "sitora", "same", "selcal",
                                            "mfsk", "hell", "jtty", "aprs",
-                                           "hfdl",     // ★ HFDL reads the USB audio: an Icom's does
+                                           "hfdl",     // ★ HFDL falls back to the USB audio where there is no IQ tap (b101): an Icom's does
                                            "balloon",     // ★ …and so do balloons (an IC-9700 / IC-705 on 70 cm; reach decides)
                                            "tones",       // ★ …and DTMF / 5-tone on the radio's FM or AM audio
                                            "ale" };       // ★ …and ALE (an HF rig's USB audio)
