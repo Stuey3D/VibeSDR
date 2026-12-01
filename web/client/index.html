@@ -3886,6 +3886,11 @@ select.btn { padding: 6px 8px; }
        the screen edge with a › on its left) and the TAB (a + and a ‹ that waits past the edge). Tucking slides the
        card out and the tab in. The dock keeps the id, so the ADS-B map, handheld mode and the tutorial still find it. */
 #srvHealth { position: fixed; top: 8px; right: 0; z-index: 60; }
+/* ★★ b101 (Stuart 12-01: "server health card could do with slightly more padding") — the health card only; the map's
+     TUNE / LAYERS / LIST edge chips keep theirs */
+#srvHealth .hCard { padding: 6px calc(12px + env(safe-area-inset-right, 0px)) 7px 0; }
+#srvHealth .hTuck { margin: -6px 4px -7px 0; }
+#srvHealth .hBody { padding-left: 2px; }
 /* ★★★ beta96 THE EDGE DOCK is shared: the health pill and the map's TUNE / LAYERS / MAP / LIST chips (tracks.ts) — one
        look, one slide (healthTuck.ts edgeDockSet / wireEdgeDock). `.left` mirrors it onto the left edge. */
 .edgeDock { pointer-events: none; --hc: #5BE36B; }
