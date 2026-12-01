@@ -43,6 +43,9 @@ def unglue(w):
 
 
 SCP = set()
+RPT = True
+import os; RPT_NEED = int(os.environ.get("RPT_NEED", "2"))   # copies a caller needs (1 → 1.9 % busts on CQ WW)
+RPT_ANY = False   # callers off MASTER.SCP too (78 % on CQ WW — too loose)
 
 
 def identify(words):
@@ -51,6 +54,9 @@ def identify(words):
     if n < 2: return None
     c, p = words[-1], words[-2]
     if c == 'TEST' and is_call(p): return p, 'TEST'
+    # ★ 12-01 a CALLER, echoed by the runner with the report: "DK8QY 5NN" — the runner has copied it (M9PSY spots callers;
+    #   we never did). A spot from one copy only when the call is on MASTER.SCP, two otherwise (see the spot rule)
+    if RPT and c in ('5NN', '599', 'ENN', '5N', '59') and is_call(p) and (p in SCP or RPT_ANY): return p, 'RPT'
     if not is_call(c): return None
     if p in ('DE', 'TU'): return c, 'TEST' if 'TEST' in words[-6:] else 'DE'
     if p in ('CQ', 'TEST'): return c, 'TEST' if (p == 'TEST' or 'TEST' in words[-6:]) else 'CQ'
@@ -62,10 +68,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--model', required=True); ap.add_argument('--patch', required=True); ap.add_argument('--scp', required=True)
     ap.add_argument('--out', required=True); ap.add_argument('--text', default='')
+    ap.add_argument('--no-rpt', action='store_true', help='do not spot callers from the runner\'s "CALL 5NN"')
     ap.add_argument('--v2', action='store_true', help='the 37-byte records (with the skimmer scope) when the size fits both')
     o = ap.parse_args()
     scp = set(l.strip().upper() for l in open(o.scp) if l.strip() and l[0] not in '#!')
     SCP.update(scp)
+    global RPT; RPT = not o.no_rpt
     import os
     size = os.path.getsize(o.patch)
     r = np.fromfile(o.patch, dtype=REC if size % 37 == 0 and size % 33 != 0 else REC1 if size % 33 == 0 and size % 37 != 0 else (REC if o.v2 else REC1))
@@ -114,7 +122,7 @@ def main():
                         call, how = got
                         key = (call, round(rf0 / 150))
                         copies[key].append((t0, how, rf0))
-                        need = 2 if how != 'TEST' or call in scp else 3
+                        need = RPT_NEED if how == 'RPT' else 2 if how != 'TEST' or call in scp else 3
                         if len(copies[key]) == need:
                             spots.append((t0, call, rf0, how))
                 cur = ''
