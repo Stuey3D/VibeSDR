@@ -10,11 +10,19 @@
  *       3. a firm curve: white above 90 % of the way from ink to paper, black below 35 %, a straight ramp between.
  *     ★ NOT pure black-and-white: a hard threshold erased Northwood's grey-shaded title box (dark text on light
  *       shading) and its lighter precipitation areas. The ramp keeps both, and the paper still comes out white.
+ * ★★ LIGHTER DOWN THE PAGE, GENTLER RAMP (b101, 2026-12-01 — Stuart: "do the wefax decoder changes"). The 5×5 merged
+ *    strokes 1–2 px apart (isobar labels like "1020" went solid). Now [1 2 1]/4 down the page and [1 4 6 4 1]/16 along
+ *    the line, black below 30 %, white above 88 %. Measured against the TRUE pictures (4 NOAA line charts of
+ *    scripts/wefax-world sent through the decoder at 6/10/15 dB SNR, old and new demodulator — the folder "WEFAX decoder
+ *    before-after" on Stuart's Desktop): narrow gaps between strokes kept open 51 → 64 % (old demodulator) and
+ *    37 → 50 % (new), pixels right 97.5 → 97.7 / 97.5 → 98.0 %; no speckle at 10 dB and up either way, at 6 dB 1.2 → 2.8
+ *    dark specks in 10 000 paper pixels (old) and 2.4 → 6.4 (new). A 3×3 everywhere separated strokes as well but let
+ *    6–20× the speckle through on the old demodulator — which is what UberSDR and older servers still send.
  * ★ Works on the lines AFTER SHIFT / SLANT (wefaxAlign), so the smoothing runs down the page as it is drawn. A line
  *   is final once the two below it have arrived (~1 s at 120 lpm); until then it is drawn with what exists.
  */
-export const CRISP_WHITE = 0.90;
-export const CRISP_BLACK = 0.35;
+export const CRISP_WHITE = 0.88;
+export const CRISP_BLACK = 0.30;
 
 /** A running histogram of the chart's raw pixels — 256 counters; add every line as it arrives. */
 export function newHist(): Uint32Array { return new Uint32Array(256); }
@@ -32,11 +40,11 @@ export function crispLevels(h: Uint32Array): [number, number] | null {
   return [ink + CRISP_BLACK * (paper - ink), ink + CRISP_WHITE * (paper - ink)];
 }
 
-const K = [1, 4, 6, 4, 1];   // /16 each way
+const K = [1, 4, 6, 4, 1];   // /16 along the line; [1 2 1]/4 down the page (see ★★ above)
 
 /**
  * The crisp version of line `y`: `row(j)` returns line j as DRAWN (after shift/slant) or undefined if it has not
- * arrived — a missing neighbour is replaced by the nearest line that has. `out` receives `width` greys.
+ * arrived — a missing neighbour is replaced by the line itself. `out` receives `width` greys.
  */
 export function crispLine(row: (j: number) => ArrayLike<number> | undefined, y: number, width: number,
                           lv: [number, number], out: Uint8Array): void {
@@ -44,15 +52,10 @@ export function crispLine(row: (j: number) => ArrayLike<number> | undefined, y: 
   const rows: ArrayLike<number>[] = [];
   const self = row(y);
   if (!self) return;
-  for (let d = -2; d <= 2; d++) {
-    let r = row(y + d);
-    if (!r) r = d < 0 ? (row(y + d + 1) ?? self) : (row(y + d - 1) ?? self);
-    if (!r) r = self;
-    rows.push(r);
-  }
+  for (let d = -1; d <= 1; d++) rows.push(row(y + d) ?? self);
   const v = new Float32Array(W);
   for (let x = 0; x < W; x++) {
-    v[x] = (rows[0][x] * 1 + rows[1][x] * 4 + rows[2][x] * 6 + rows[3][x] * 4 + rows[4][x] * 1) / 16;
+    v[x] = (rows[0][x] + rows[1][x] * 2 + rows[2][x]) / 4;
   }
   const [lo, hi] = lv, span = Math.max(1, hi - lo);
   for (let x = 0; x < W; x++) {

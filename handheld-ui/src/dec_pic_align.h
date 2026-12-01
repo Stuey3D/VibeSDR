@@ -1,5 +1,5 @@
 // dec_pic_align.h — the WEFAX chart's rendering and auto-align, PORTED LINE FOR LINE from the app's own files:
-//   src/utils/wefaxCrisp.ts  (the "gold standard" rendering: 5×5 smoothing, the chart's own paper/ink, lost lines)
+//   src/utils/wefaxCrisp.ts  (the "gold standard" rendering: [1 2 1] down × [1 4 6 4 1] along, the chart's own paper/ink, lost lines)
 //   src/utils/wefaxAlign.ts  (SHIFT / SLANT, the station presets and formats, the per-chart margin / border / strip /
 //                             header-bar search, chartAlignStep)
 // Every rule, threshold and comment's reasoning lives in those files — read them there; this is the same code in C++
@@ -36,7 +36,7 @@ inline double wrapD(double v, double W) { return jsMod(jsMod(v, W) + W, W); }
 typedef std::vector<const uint8_t*> Rows;
 
 // ── wefaxCrisp ────────────────────────────────────────────────────────────────────────────────────────────────────────
-constexpr double CRISP_WHITE = 0.90, CRISP_BLACK = 0.35;
+constexpr double CRISP_WHITE = 0.88, CRISP_BLACK = 0.30;   // ★★ b101 (was 0.90 / 0.35) — wefaxCrisp.ts
 struct Hist { uint32_t h[256] = {0}; };
 inline void addToHist(Hist& h, const uint8_t* line, int n) { for (int i = 0; i < n; i++) h.h[line[i]]++; }
 struct Levels { bool ok = false; double lo = 0, hi = 0; };
@@ -56,16 +56,11 @@ template <class RowF>
 inline void crispLine(RowF row, int y, int W, const Levels& lv, uint8_t* out, std::vector<float>& v) {
     const uint8_t* self = row(y);
     if (!self) return;
-    const uint8_t* rows[5];
-    for (int d = -2; d <= 2; d++) {
-        const uint8_t* r = row(y + d);
-        if (!r) { r = d < 0 ? row(y + d + 1) : row(y + d - 1); if (!r) r = self; }
-        if (!r) r = self;
-        rows[d + 2] = r;
-    }
+    const uint8_t* rows[3];
+    for (int d = -1; d <= 1; d++) { const uint8_t* r = row(y + d); rows[d + 1] = r ? r : self; }
     if ((int)v.size() < W) v.resize((size_t)W);
-    for (int x = 0; x < W; x++)
-        v[(size_t)x] = (float)(((double)rows[0][x] * 1 + (double)rows[1][x] * 4 + (double)rows[2][x] * 6 + (double)rows[3][x] * 4 + (double)rows[4][x] * 1) / 16);
+    for (int x = 0; x < W; x++)   // ★★ b101: [1 2 1] down the page (was [1 4 6 4 1]) — wefaxCrisp.ts
+        v[(size_t)x] = (float)(((double)rows[0][x] + (double)rows[1][x] * 2 + (double)rows[2][x]) / 4);
     const double lo = lv.lo, span = std::max(1.0, lv.hi - lv.lo);
     for (int x = 0; x < W; x++) {
         const double a = v[(size_t)(x < 2 ? x : x - 2)], b = v[(size_t)(x < 1 ? x : x - 1)], c = v[(size_t)x],
