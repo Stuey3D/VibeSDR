@@ -25748,7 +25748,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *    above this check, so the refusal was a notice about a change that had already happened: on a
              *    receiver whose owner had reserved the notches a listener's flip still landed (and was saved). */
             const bool notchAsked = jsonNum(msg, "rfnotch", v) || jsonNum(msg, "dabnotch", v);
-            if (notchAsked && (vsAutoNotchOn() || !vsUserNotchAllowed())) {
+            /* ★★ b101 THE SIGNED-IN ADMIN OVERRIDES AUTOMATIC (Stuart 12-01: "the notches … nothing are working when logged in
+             *  as admin"). A flip by the admin switches AUTO off for this radio — saved, so the next retune does not undo the
+             *  admin's choice — and applies; AUTO comes back from the setup page or the radio menu. Listeners: as before. */
+            if (notchAsked && vsAutoNotchOn() && adminNow(sock)) {
+                LocalSdrShim::setVibeServerAutoNotch(false);
+                vsPersist("{\"autoNotch\":false}");
+                LOGI("notches: automatic switched off by the signed-in admin (a manual flip)");
+            }
+            if (notchAsked && (vsAutoNotchOn() || (!vsUserNotchAllowed() && !adminNow(sock)))) {
                 sendText(sock, vsAutoNotchOn()
                     ? "{\"type\":\"notice\",\"why\":\"the notches are on automatic \xe2\x80\x94 "
                       "this receiver sets them from the tuned frequency\"}"
@@ -25758,6 +25766,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                                                    vsPersist(std::string("{\"rfNotch\":") + (v != 0 ? "true" : "false") + "}"); }
                 if (jsonNum(msg, "dabnotch", v)) { LocalSdrShim::instance().setDabNotch(v != 0);
                                                    vsPersist(std::string("{\"dabNotch\":") + (v != 0 ? "true" : "false") + "}"); }
+                LocalSdrShim::instance().broadcastHwInfo();   // ★ b101 every panel shows the new notch (and AUTO off)
             }
             // ★ The RSP has its own bias-T, and it is the same hazard as the dongle's. ★★ Persisted as the radio's
             //   `biasT` (2026-10-22) — it was set and forgotten, so a restart put the feedline back to whatever the
