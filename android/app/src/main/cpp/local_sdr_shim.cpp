@@ -20550,7 +20550,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★ VIBE_DAB_WIDE_ANY=1 — TESTS ONLY: any radio takes the wide plan, so fake-rtl-tcp can prove "a block change
         //   inside the span moves nothing" without a USRP (test-server-dab-wide.mjs).
         static const bool anyRadio = std::getenv("VIBE_DAB_WIDE_ANY") && std::getenv("VIBE_DAB_WIDE_ANY")[0] == '1';
-        if (!(useUsrp() || anyRadio) || g_icomOn.load() || !(sampleRate > kWideMinHz + 1.0)) return p;
+        /* ★★ b101 AN RSP TOO, WHEN ITS OWNER KEEPS THE SPAN (Stuart 12-01, the Lenovo's RSP1A at 8 MS/s: "it still drops from
+         *  8 to 2 MS/s on DAB rather than showing a zoomed out version with 3 multiplexes in it like a mini B210"). The ✗ below
+         *  stands as the DEFAULT — at 2.048 the RSP's 14-bit ADC and hardware decimation are its best weak-signal DAB — so the
+         *  owner's own switch decides: "Change the sample rate when a mode needs it" UNTICKED means keep the span I set, and a
+         *  wide RSP then takes the wide plan (fewer ADC bits above 6.048 MS/s is the owner's trade). Ticked: 2.048 as before. */
+        const bool rspWide = useSdrplay() && !g_dabRateBoost.load(std::memory_order_relaxed);
+        if (!(useUsrp() || rspWide || anyRadio) || g_icomOn.load() || !(sampleRate > kWideMinHz + 1.0)) return p;
         p.wide = true;
         const double phys = rtlCenter.load() + hwOffsetHz();
         if (std::fabs(blockHz - phys) + kHalfBlockHz <= kFlat * sampleRate) { p.keepCentre = true; p.radioCentre = phys; }
