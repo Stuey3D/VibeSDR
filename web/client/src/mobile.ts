@@ -658,6 +658,19 @@ export function initMobileControls(deps: MobileDeps) {
     paintSignal();
     sizeIsland();   // ★★ b101 one island size — cached; re-measured only when the window or the wording changes
     syncReads();    // ★★ b101 the readings' outline shows while any of them does
+    syncBwRead();
+  }
+
+  /** ★★ b101 the passband readout over the SNR (main.ts syncBw writes it): shown while it has edges to say, and not in a
+   *  whole-radio mode with no sidebands to speak of (Stuart 12-01: "DAB etc dont need this readout as no defined sidebands").
+   *  SATELLITE keeps it — a downlink is NFM / USB / LSB, with real edges. */
+  function syncBwRead() {
+    const rd = document.getElementById('mBwRead');
+    if (!rd) return;
+    const whole = deps.dabOn() || deps.adsbOn() || deps.ismOn() || deps.aisOn() || !!deps.airSeaOn?.() || !!deps.marOn?.()
+               || !!deps.avOn?.() || !!deps.sdOn?.();
+    const hide = whole || !rd.dataset.t;
+    if (rd.hidden !== hide) rd.hidden = hide;
   }
 
   /** ★★★ THE METER IS NOT PART OF THE 4 Hz POLL. Everything else in refresh() describes something

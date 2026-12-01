@@ -6,7 +6,7 @@
  * an explicit host:port.
  */
 
-import { syncReads } from './deckStatus';   // ★★ b101 the readings' shared outline
+import { syncReads, bwReadText, bwEdgeText } from './deckStatus';   // ★★ b101 the readings' shared outline
 import { dabOnlyFrom } from './dabOnly';
 import { onlyModeFrom, onlyModeNote, onlyModeWhy } from './onlyMode';   // ★★ V12 the only mode — any whole-radio mode (the app reads the same)   // ★★ V12 DAB only — the rule (the app's src/services/dabOnly.ts reads the same)
 import { portLabel, portNamesFrom } from '../../../src/utils/antennaPortNames';
@@ -17192,10 +17192,10 @@ function initDecoders(host: string, auth: AuthState) {
   for (const id of ['spotsBtn', 'spotsBandBtn']) { const b = document.getElementById(id); if (b) addModeIcon(b, 'spots'); }
   { const b = document.getElementById('mapBtn'); if (b) addModeIcon(b, 'map'); }   // ★ the line glyph, not the 🗺 emoji
   // ★★ b101 (Stuart 12-01: "air and sea are missing the icons, same as the gallery") — AIR & SEA LIVE's plane, a picture
-  { const b = document.getElementById('avMapBtn'); if (b) addModeIcon(b, 'aircraft'); }
-  { const b = document.getElementById('galleryBtn'); if (b) addModeIcon(b, 'picture'); }
-  { const b = document.getElementById('dxLogBtn'); if (b) addModeIcon(b, 'logbook'); }   // ★★ b101 "a list or a diary … a logbook"
-  { const b = document.getElementById('avMapBtn'); if (b) addModeIcon(b, 'aircraft'); }   // ★ beta96 VIEWS' AIR & SEA key (the viewer)
+  { const b = document.getElementById('avMapBtn'); if (b) addModeIcon(b, 'airsea'); }
+  { const b = document.getElementById('galleryBtn'); if (b) addModeIcon(b, 'files'); }   // ★ modeIconFor takes the KEY's id ('files' → picture), not a glyph name
+  { const b = document.getElementById('dxLogBtn'); if (b) addModeIcon(b, 'dxlog'); }   // ★★ b101 "a list or a diary … a logbook"
+  { const b = document.getElementById('avMapBtn'); if (b) addModeIcon(b, 'airsea'); }   // ★ beta96 VIEWS' AIR & SEA key (the viewer)
   for (const b of Array.from($('decodersPanel').querySelectorAll('[data-dec]')) as HTMLButtonElement[]) {
     b.onclick = () => {
       /* ★★★ beta98 SATELLITES IS THE ONE-STOP SHOP (Stuart 11-28): a satellite decoder (METEOR LRPT, FUNcube, ORBCOMM, the
@@ -22648,6 +22648,22 @@ function syncBw() {
   hi.value = String(Math.min(max, Math.max(0, shown.high)));
   $('bwLoVal').textContent = edgeLabel(shown.low);
   $('bwHiVal').textContent = edgeLabel(shown.high);
+  // ★★ b101 the island's passband readout, above the SNR — the edges as heard (AUTO's while it cuts), hidden where the
+  //    width means nothing (the same modes the slider row hides for)
+  { const rd = document.getElementById('mBwRead');
+    if (rd) {
+      // ★ the modes whose width means nothing; the WHOLE-RADIO modes (DAB, ADS-B, AIR & SEA, ISM, …) are judged by the deck
+      //   (mobile.ts syncBwRead), which polls them — this only writes the edges
+      const none = spec.mode === 'drm' || spec.mode === 'freedv' || spec.mode === 'm17' || spec.mode === 'dvsig';
+      const t = none ? '' : bwReadText(shown.low, shown.high);
+      if (rd.dataset.t !== t) {
+        rd.dataset.t = t;
+        // ★ built from numbers we formatted (bwEdgeText), never from the network as text
+        rd.innerHTML = t ? `<span class="bwL">${bwEdgeText(shown.low)} L</span><span class="bwMid">|</span><span class="bwU">U ${bwEdgeText(shown.high)}</span>` : '';
+      }
+      const cutting = autoOn() && !!bwAutoState?.on && !!bwAutoState?.cut;
+      if (rd.classList.contains('auto') !== cutting) rd.classList.toggle('auto', cutting);
+    } }
 }
 
 function initBw() {

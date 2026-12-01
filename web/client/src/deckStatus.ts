@@ -13,7 +13,10 @@ export function sizeIsland(): void {
   if (!pill || !pin || !sz) return;
   const narrow = window.matchMedia('(max-width: 900px)').matches;
   const texts = [sharedTunerText(true, 1, 1), sharedTunerText(false, -1, 0), sharedTunerText(false, 99, 99)];
-  const key = `${narrow}|${window.innerWidth}|${texts.join('|')}`;
+  // ★ the room the other columns leave is part of the key: a card measured before it was drawn, or a dial tucked away,
+  //   is measured again when that changes (not only on a resize)
+  const room = narrow ? 0 : islandRoomForPill(pill);
+  const key = `${narrow}|${window.innerWidth}|${Math.round(room)}|${texts.join('|')}`;
   if (key === lastKey) return;
   lastKey = key;
   if (narrow) { if (pill.style.minWidth) pill.style.minWidth = ''; return; }
@@ -25,7 +28,12 @@ export function sizeIsland(): void {
    *  banner is not always the widest thing: an airband channel's row is ("128591.667 kHz" + its channel line). So the WORST
    *  frequency row is measured too, from an invisible copy of the real row in its own type (the longest readout, two reading
    *  lines, the longest mode name, the widest SNR), and the island takes the wider of the two. */
-  const v = `${Math.ceil(Math.max(w + pad + 4, worstRowWidth(pin)))}px`;
+  /* ★★★ b101 (Stuart 12-01 "broken control deck", RX888 at a 1190 px window): …but never wider than the island has ROOM for.
+   *  The worst row came to 552 px there; with the tune / zoom dials and the two key stacks that is ~1200 px, past the card's
+   *  1100 px cap — the grid squeezed the pill's track and the pill, held at its min-width, slid UNDER the speaker and CHAT
+   *  keys. The floor is now the space the other four columns leave inside the cap: the island still never changes size
+   *  between radios and modes, it is just as wide as it can be rather than wider than it can be. */
+  const v = `${Math.floor(Math.min(room, Math.ceil(Math.max(w + pad + 4, worstRowWidth(pin)))))}px`;
   if (pill.style.minWidth !== v) pill.style.minWidth = v;
 }
 
@@ -35,6 +43,25 @@ export function syncReads(): void {
   if (!g) return;
   const any = ['mAmSync', 'mChan', 'mSatDop'].some((id) => { const e = document.getElementById(id); return !!e && !e.hidden; });
   if (g.hidden === any) g.hidden = !any;
+}
+
+/** The pill's share of the island's cap: min(96vw, 1100px) (index.html #mcard) less the card's padding and border and the
+ *  other columns of #mMain as drawn (a tucked dial measures 0) with their margins. */
+function islandRoomForPill(pill: HTMLElement): number {
+  const card = document.getElementById('mcard');
+  const cap = Math.min(window.innerWidth * 0.96, 1100);
+  if (!card) return cap;
+  const cs = getComputedStyle(card);
+  let used = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+  for (const id of ['mVfoDial', 'mStackL', 'mStackR', 'mZoomDial']) {
+    const e = document.getElementById(id);
+    if (!e || e.offsetParent === null) continue;
+    const es = getComputedStyle(e);
+    used += e.getBoundingClientRect().width + parseFloat(es.marginLeft) + parseFloat(es.marginRight);
+  }
+  const ps = getComputedStyle(pill);
+  used += parseFloat(ps.marginLeft) + parseFloat(ps.marginRight);
+  return Math.max(0, cap - used - 1);
 }
 
 /** The width of the frequency row at its widest (see sizeIsland), measured from an invisible copy of #mPillIn. */
@@ -56,4 +83,16 @@ function worstRowWidth(pin: HTMLElement): number {
   const w = c.scrollWidth;
   c.remove();
   return w;
+}
+
+/** ★★ b101 the passband readout (Stuart 12-01): "5K L|U 5K" (AM ±5 kHz), "50Hz L|U 2.4K" (USB 50–2400 Hz) — each edge's
+ *  distance from the dial, below (L) and above (U); under 1 kHz in Hz, else kHz to one place without a trailing ".0". */
+export function bwEdgeText(hz: number): string {
+  const a = Math.abs(Math.round(hz));
+  if (a < 1000) return `${a}Hz`;
+  return `${(a / 1000).toFixed(1).replace(/\.0$/, '')}K`;
+}
+export function bwReadText(low: number, high: number): string {
+  if (!Number.isFinite(low) || !Number.isFinite(high)) return '';
+  return `${bwEdgeText(low)} L|U ${bwEdgeText(high)}`;
 }

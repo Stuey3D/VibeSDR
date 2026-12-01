@@ -659,7 +659,9 @@ body.padTuck #mVfoDial, body.padTuck #mZoomDial {
    Auto Doppler share ONE thin outline (#mReads), a line each — SAM on an airband channel puts the sync line above the
    channel line — so they read as a set with the frequency. Shown only while one of them is (deckStatus.ts syncReads).
    Capped and ended in … so it can never widen the island, which is one size for every radio (deckSize). */
-#mReads { display: inline-flex; flex-direction: column; justify-content: center; vertical-align: middle; margin-left: 0.45em;
+/* ★ align-self: centred in the frequency box (Stuart 12-01: "a.doppler should be centred in the box with the frequency") —
+   the box lines its children up on the BASELINE, which sat the two-line group on the digits' foot */
+#mReads { display: inline-flex; flex-direction: column; justify-content: center; vertical-align: middle; margin-left: 0.45em; align-self: center;
           font-size: 0.62em; letter-spacing: 0.04em; line-height: 1.2; font-variant-numeric: tabular-nums; max-width: 15em;
           border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 4px; padding: 0.1em 0.45em; }
 #mReads[hidden], #mChan[hidden], #mAmSync[hidden], #mSatDop[hidden] { display: none; }
@@ -958,6 +960,28 @@ body.icomFollow #mZoomDial { opacity: 0.35; }
    later (an "S9+60dB" style unit, a three-digit dBFS) without another round of this. */
 #mSnr { padding: 0.15em 0.4em; font-variant-numeric: tabular-nums; min-width: 11ch; text-align: center;
         white-space: nowrap; }
+/* ★★ b101 THE PASSBAND READOUT (Stuart 12-01: "a readout for the auto passband mode as i can hardly tell when its working" ·
+   "5K L|U 5K" · "50Hz L|U 2.4K" · "always on" · "above the SNR reading"). Hung ABOVE the SNR box, out of the row's flow, so
+   it costs the island no width and the row no height; amber while AUTO is cutting the edges. */
+#mSnrCol { position: relative; display: inline-block; }
+#mBwRead {
+  position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); margin-bottom: 0.12em;
+  font-size: 0.5em; line-height: 1; letter-spacing: 0.04em; white-space: nowrap; pointer-events: none;
+  color: rgba(255, 255, 255, 0.85); font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 3px #000, 0 0 2px #000;
+  /* ★ sized for the widest reading ("999Hz L|U 999Hz", "100K L|U 100K"), so it never jumps as AUTO moves the edges */
+  width: 15ch; text-align: center;
+  /* ★ the boxes' own dark backing: the green U edge sat on the meter's green at a strong signal */
+  background: rgba(0, 0, 0, 0.62); border-radius: 3px; padding: 0.1em 0;
+}
+#mBwRead[hidden] { display: none; }
+/* ★ the two edges in their own colours (Stuart: "make the lower and upper different colours"); the L|U between them turns
+   amber while AUTO is trimming the passband */
+#mBwRead > span { display: inline; }   /* ★ one line, whatever the row's own span rules say */
+#mBwRead .bwL { color: #7cc8ff; }
+#mBwRead .bwU { color: #8cf0a8; }
+#mBwRead .bwMid { color: rgba(255, 255, 255, 0.7); }
+#mBwRead.auto .bwMid { color: var(--amber, #ffa000); }
 #mModeMenu {
   position: fixed; z-index: 9998;
   background: #0d0d0d; border: 1px solid var(--phosphor-dim); border-radius: 9px;
@@ -4727,7 +4751,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
              0.62×, stroke 0.13× — hence a 26×16 box with r=7 at cx 8 and 17.9. -->
           <span id="mStereo" title="Stereo pilot locked" aria-label="Stereo"><svg viewBox="0 0 26 16" fill="none"
             stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="8" cy="8" r="7"/><circle
-            cx="17.9" cy="8" r="7"/></svg></span><span id="mSnr" role="button" tabindex="0"></span>
+            cx="17.9" cy="8" r="7"/></svg></span><span id="mSnrCol"><span id="mBwRead" hidden title="The passband: how far the filter reaches below (L) and above (U) the dial. Amber while AUTO is trimming it."></span><span id="mSnr" role="button" tabindex="0"></span></span>
         </div>
         <!-- ★★★ THE DAB RECEPTION METER (Stuart, 2026-10-06): in DAB the gradient above is power in the passband,
              which read S9 on a multiplex that never played. This bar says whether it can be HEARD — three bars
