@@ -974,12 +974,16 @@ body.icomFollow #mZoomDial { opacity: 0.35; }
    A block box fills the wrapper exactly; min-width works again too (it is ignored on an inline box). */
 #mSnrCol > #mSnr { display: block; }
 #mBwRead {
-  position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); margin-bottom: 0;   /* ★ b101 on the SNR box's top edge, not over it: that edge is the divide (Stuart 12-01) */
+  position: absolute; right: 0; bottom: 100%; margin-bottom: 0;   /* ★ b101 anchored to the SNR box's RIGHT edge: a wider reading grows left, never past the bar's edge (Stuart 12-01) */
+    /* ★ b101 on the SNR box's top edge, not over it: that edge is the divide (Stuart 12-01) */
   font-size: 0.58em; line-height: 1; letter-spacing: 0.03em; white-space: nowrap; pointer-events: none;   /* ★ b101 a touch bigger (Stuart 12-01) */
   color: rgba(255, 255, 255, 0.85); font-variant-numeric: tabular-nums;
   text-shadow: 0 0 3px #000, 0 0 2px #000;
   /* ★ sized for the widest reading ("999Hz L|U 999Hz", "100K L|U 100K"), so it never jumps as AUTO moves the edges */
-  min-width: 15ch; width: max-content; text-align: center; padding-left: 0.35em; padding-right: 0.35em; box-sizing: border-box;   /* ★ b101 grows with its text ("81.2K L|U 81.2K" clipped at 15ch — Stuart 12-01) */
+  /* ★ b101 ONE FIXED WIDTH, the widest reading there is — 15 characters ("999Hz L|U 999Hz", "81.2K L|U 81.2K"), each edge at most 5 —
+     plus its letter spacing and padding, so it never wobbles as the edges move (Stuart 12-01: "make the box the size of the
+     largest text it will have"). The font is monospaced (tabular figures), so 15ch holds any reading. */
+  width: calc(15ch + 15 * 0.03em + 0.7em); text-align: center; padding-left: 0.35em; padding-right: 0.35em; box-sizing: border-box;
   /* ★ the boxes' own dark backing: the green U edge sat on the meter's green at a strong signal */
   /* ★★ b101 (Stuart 12-01: "raised above the line a touch and a boundary round the other 3 sides") — a TAB on the SNR box:
      its border on top and both sides, the SNR box's own top edge for its bottom, the text lifted clear of that edge */
