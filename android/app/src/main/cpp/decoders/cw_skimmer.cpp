@@ -177,6 +177,19 @@ bool identify(const std::vector<std::string>& w, std::string& call, std::string&
     return false;
 }
 
+/** ★★ V12 12-01 EXPERIMENT (off; VIBE_CW_RPT=<copies>): a CALLER, echoed by the runner with the report — "DK8QY 5NN". The
+ *  neural evaluator found M9PSY's coverage lead is mostly callers, which identify() never names. MASTER.SCP calls only. */
+static int rptCopies() { static const int n = [] { const char* e = std::getenv("VIBE_CW_RPT"); return e ? std::max(0, std::atoi(e)) : 0; }(); return n; }
+bool identifyCaller(const std::vector<std::string>& w, std::string& call) {
+    const size_t n = w.size();
+    if (n < 2 || !rptCopies()) return false;
+    const std::string& c = w[n - 1];
+    if (c != "5NN" && c != "599" && c != "ENN") return false;
+    if (!isCallsign(w[n - 2])) return false;
+    call = w[n - 2];
+    return true;
+}
+
 // ── The kernels ───────────────────────────────────────────────────────────────────────────────────────────────────
 // ★★ Every loop the skimmer runs over ALL bins is here, as a NEON body, an SSE2 body and the scalar reference.
 //    NEON: only ARMv7-safe intrinsics (no vaddvq / vmaxvq — those are AArch64-only), so the Pi 2 runs the same code
@@ -1379,7 +1392,10 @@ struct Skimmer::Impl {
     void checkCall(Sig& s) {
         std::string call, how;
         const auto& words = s.lane[s.best].words;
-        if (!identify(words, call, how)) return;
+        if (!identify(words, call, how)) {
+            if (!identifyCaller(words, call) || !CallBook::shared().scp(call)) return;
+            how = "RPT";
+        }
         // ★★ 11-30 LANE AGREEMENT: another lane read this same call within 3 s (before this one) → one more copy, once a word
         int agreeBonus = 0;
         if (!s.agreeRecount) {
@@ -1475,7 +1491,8 @@ struct Skimmer::Impl {
          *  is common, 4 otherwise. The Pi's CQ WW weekend had 2,466 CW calls the RX888 beside it never heard — most were a
          *  misreading copied twice. The stray-letter rule above still applies on top. */
         if (cfg.callBook) {
-            if (fresh) {
+            if (how == "RPT") need = std::max(need, rptCopies());    // ★★ 12-01 experiment: a caller (SCP only) — its own count
+            else if (fresh) {
                 if (how == "TEST") book.noteTest(scope, hz, call, t);   // ★★ 11-30 the contest detector's evidence
                 need = std::max(need, book.copiesNeededCtx(call, how, scope, hz, t, cfg.spotRepeats));
             } else need = std::max(need, book.copiesNeeded(call, t, cfg.spotRepeats));
