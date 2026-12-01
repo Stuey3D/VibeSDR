@@ -664,6 +664,7 @@ body.padTuck #mVfoDial, body.padTuck #mZoomDial {
           border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 4px; padding: 0.1em 0.45em; }
 #mReads[hidden], #mChan[hidden], #mAmSync[hidden], #mSatDop[hidden] { display: none; }
 #mChan, #mAmSync { display: block; color: rgba(255, 255, 255, 0.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mChan { white-space: pre; }   /* ★★ b101 the airband channel on two lines ("CH 128.590" over "8.33 kHz") */
 #mSatDop { display: flex; flex-direction: column; color: var(--amber, #ffb000); white-space: nowrap; }
 #mSatDop .sdTop { display: flex; align-items: center; gap: 0.3em; }
 #mSatDop .sdRf { color: rgba(255, 255, 255, 0.8); }
