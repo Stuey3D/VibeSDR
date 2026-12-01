@@ -177,9 +177,13 @@ bool identify(const std::vector<std::string>& w, std::string& call, std::string&
     return false;
 }
 
-/** ★★ V12 12-01 EXPERIMENT (off; VIBE_CW_RPT=<copies>): a CALLER, echoed by the runner with the report — "DK8QY 5NN". The
- *  neural evaluator found M9PSY's coverage lead is mostly callers, which identify() never names. MASTER.SCP calls only. */
-static int rptCopies() { static const int n = [] { const char* e = std::getenv("VIBE_CW_RPT"); return e ? std::max(0, std::atoi(e)) : 0; }(); return n; }
+/** ★★ V12 12-01 a CALLER, echoed by the runner with the report — "DK8QY 5NN". The neural evaluator found M9PSY's coverage
+ *  lead is mostly callers, which identify() never names. MASTER.SCP calls only. ON (2 copies) since 12-01: 42 min of CQ WW
+ *  115 → 139 calls, every one right; 40 m unchanged. VIBE_CW_RPT=0 turns it off, =N asks N copies. */
+static int rptCopies() { static const int n = [] { const char* e = std::getenv("VIBE_CW_RPT"); return e ? std::max(0, std::atoi(e)) : 2; }(); return n; }
+/** ★★ V12 12-01 BOTH SIDES OF THE EXCHANGE (VIBE_CW_RPTX=0 off): the caller's own bare call, read on ANOTHER signal close by
+ *  shortly before or after, is a second, independent copy of the runner's "CALL 5NN" — two transmitters, two readings. */
+static bool rptCross() { static const bool on = [] { const char* e = std::getenv("VIBE_CW_RPTX"); return !(e && std::string(e) == "0"); }(); return on; }
 bool identifyCaller(const std::vector<std::string>& w, std::string& call) {
     const size_t n = w.size();
     if (n < 2 || !rptCopies()) return false;
@@ -1175,6 +1179,10 @@ struct Skimmer::Impl {
             l.words.push_back(l.word);
             if (l.words.size() > 8) l.words.erase(l.words.begin());
             l.word.clear();
+            {   // ★ 12-01 WORD LOG (VIBE_CW_WORDLOG=1, the scoring tools only): every word every lane reads
+                static const bool wl = std::getenv("VIBE_CW_WORDLOG") != nullptr;
+                if (wl) std::fprintf(stderr, "W,%lld,%d,%d,%.0f,%d,%d,%s\n", (long long)now(), s.id, li, rfNow(s), li == s.best ? 1 : 0, s.confirmed ? 1 : 0, l.words.back().c_str());
+            }
             if (s.overHold) l.overWords.push_back(l.words.back());
             else if (li == s.best) checkCall(s);
             else {
@@ -1389,15 +1397,45 @@ struct Skimmer::Impl {
         return (float)l.valid >= 0.8f * (float)l.chars;
     }
     static bool laneLog_() { static const bool on = [] { const char* e = std::getenv("VIBE_CW_IDLOG"); return e && std::string(e) == "2"; }(); return on; }
+    /** ★★ 12-01 the bare calls read lately (SCP calls only), any signal — the caller's side of "CALL 5NN" */
+    struct Heard { std::string call; double hz; int64_t t; int id; };
+    std::deque<Heard> heard_;
+    double rfNow(Sig& s) {
+        const double off = preciseOffset(s);
+        if (!cfg.callBook) return off;
+        const double r = owner->rfOf ? owner->rfOf(s.id, off) : 0.0;
+        return std::isfinite(r) && r > 0 ? r : off;
+    }
     void checkCall(Sig& s) {
         std::string call, how;
         const auto& words = s.lane[s.best].words;
+        const bool cross = rptCopies() > 0 && rptCross() && cfg.callBook && !s.agreeRecount && !words.empty();
+        if (cross && isCallsign(words.back()) && CallBook::shared().scp(words.back())) {
+            const int64_t tn = now();
+            while (!heard_.empty() && (tn - heard_.front().t > 60000 || heard_.size() > 256)) heard_.pop_front();
+            heard_.push_back({ words.back(), rfNow(s), tn, s.id });
+        }
+        int crossBonus = 0; bool oneEcho = false;
         if (!identify(words, call, how)) {
             if (!identifyCaller(words, call) || !CallBook::shared().scp(call)) return;
             how = "RPT";
+            /* ★★ 12-01 ONE ECHO IS ENOUGH when the reading was not in doubt (VIBE_CW_RPTALT=<nats>): no near-best reading of
+             *  the word turned out to be a DIFFERENT real call of about the same length (OK1UKC vs OK1UKY, TM5G vs TM5P) */
+            if (Reader::rptAltNats() > 0) {
+                const Lane& bl = s.lane[s.best];
+                oneEcho = true;
+                for (const auto& al : bl.rd.alts)
+                    if (al.seq > bl.altSeen && al.w[0] && call != al.w && -al.d <= Reader::rptAltNats()
+                        && std::abs((int)std::strlen(al.w) - (int)call.size()) <= 1) { oneEcho = false; break; }
+            }
+            if (cross) {
+                const double hz = rfNow(s); const int64_t tn = now();
+                for (const auto& h : heard_)
+                    if (h.id != s.id && h.call == call && std::fabs(h.hz - hz) <= 600 && std::llabs(tn - h.t) <= 30000) { crossBonus = 1; break; }
+            }
         }
         // ★★ 11-30 LANE AGREEMENT: another lane read this same call within 3 s (before this one) → one more copy, once a word
-        int agreeBonus = 0;
+        int agreeBonus = crossBonus;
         if (!s.agreeRecount) {
             s.bestRaw = call; s.bestRawHop = hopN; s.agreeCredited = false;
             if (CallBookRules::fresh() && cfg.callBook)
@@ -1435,7 +1473,7 @@ struct Skimmer::Impl {
             if (fresh && cfg.callBook && Reader::altNats() > 0 && !book.known(call, t0) && !book.scp(call)) {
                 const Reader::Alt* pick = nullptr;
                 for (const auto& al : bl.rd.alts)
-                    if (al.seq > bl.altSeen && al.w[0] && call != al.w
+                    if (al.seq > bl.altSeen && -al.d <= Reader::altNats() && al.w[0] && call != al.w
                         && std::abs((int)std::strlen(al.w) - (int)call.size()) <= 1 && (!pick || al.d > pick->d)) pick = &al;
                 if (pick) call = pick->w;
             }
@@ -1491,7 +1529,10 @@ struct Skimmer::Impl {
          *  is common, 4 otherwise. The Pi's CQ WW weekend had 2,466 CW calls the RX888 beside it never heard — most were a
          *  misreading copied twice. The stray-letter rule above still applies on top. */
         if (cfg.callBook) {
-            if (how == "RPT") need = std::max(need, rptCopies());    // ★★ 12-01 experiment: a caller (SCP only) — its own count
+            /* ★★ 12-01 one echo is enough for a call this server already KNOWS (heard on FT8/FT4/WSPR/JS8 or spotted cleanly
+             *  on CW): a misreading is rarely also a station we have heard. VIBE_CW_RPTKNOWN=0 turns it off. */
+            static const bool knownOne = [] { const char* e = std::getenv("VIBE_CW_RPTKNOWN"); return !(e && std::string(e) == "0"); }();
+            if (how == "RPT") need = ((oneEcho || (knownOne && fresh && book.known(call, t))) ? 1 : rptCopies()) + (need > cfg.spotRepeats ? 1 : 0);   // ★★ 12-01 a caller (SCP only): its own count (+1 for a 4-letter suffix)
             else if (fresh) {
                 if (how == "TEST") book.noteTest(scope, hz, call, t);   // ★★ 11-30 the contest detector's evidence
                 need = std::max(need, book.copiesNeededCtx(call, how, scope, hz, t, cfg.spotRepeats));

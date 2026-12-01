@@ -123,6 +123,10 @@ struct Reader {
     struct Alt { char w[13] = {}; uint32_t seq = 0; float d = 0; };
     Alt alts[kAlts]; uint32_t altPos = 0, altSeq = 0;
     static float altNats() { static const float v = [] { const char* e = std::getenv("VIBE_CW_ALT"); return e ? (float)std::atof(e) : 0.0f; }(); return v; }
+    /** ★★ 12-01 how far behind a reading may be and still make a ONE-ECHO caller ambiguous (VIBE_CW_RPTALT; 0 = no one-echo
+     *  callers). The alternatives are recorded out to the larger of the two. */
+    static float rptAltNats() { static const float v = [] { const char* e = std::getenv("VIBE_CW_RPTALT"); return e ? (float)std::atof(e) : 0.0f; }(); return v; }
+    static float recNats() { return std::max(altNats(), rptAltNats()); }
     std::string out;                      // ★ committed text, taken by the lane (take())
     uint32_t chars = 0;                   // characters committed (for the tests)
 
@@ -238,13 +242,13 @@ private:
         // ★★ V12 11-30 ALTERNATIVE READINGS THAT ARE REAL CALLS (VIBE_CW_ALT = how many nats behind the best a reading may
         //    be; unset or 0 = off): a word a near-best reading has just finished, on MASTER.SCP, is remembered (the skimmer
         //    may count it as the copy when the best reading's call is not trusted). The text shown is never changed.
-        if (altNats() > 0)
+        if (recNats() > 0)
             for (int i = 0; i < nh; ++i) {
                 Hyp& x = h[i];
                 if (x.endedAt < 0) continue;
                 const int a = x.endedAt, n = x.endedLen;
                 x.endedAt = -1;
-                if (n < 3 || n > 12 || a + n > x.n || h[i].score < -altNats()) continue;
+                if (n < 3 || n > 12 || a + n > x.n || h[i].score < -recNats()) continue;
                 if (!callExists(x.t + a, n)) continue;
                 Alt& al = alts[altPos++ % kAlts]; std::memcpy(al.w, x.t + a, (size_t)n); al.w[n] = 0; al.seq = ++altSeq; al.d = h[i].score;
             }
