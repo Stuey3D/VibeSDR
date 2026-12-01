@@ -72,6 +72,7 @@ export function newModesState(own: Set<string>, mg: ModeGens): NewModesState {
 }
 export const modeIsNew = (id: string, own: Set<string>, mg: ModeGens) => id in mg.gens && mg.gens[id] > newModesState(own, mg).seen;
 export function newModeOff(id: string, own: Set<string>, mg: ModeGens): boolean {
+  if (MODE_SPLITS.some((x) => x.id === id)) return false;   // ★★ b101 its bands carry it (the server's newModeOff)
   if (!modeIsNew(id, own, mg) || own.has(id) || own.has('+' + id)) return false;
   return newModesState(own, mg).off;
 }
@@ -136,6 +137,7 @@ export function stamp(csv: string, mg: ModeGens, regionDefaults: Record<string, 
   if (s.stamped && s.seen >= mg.now) return csv;
   for (const id of Object.keys(mg.gens)) {
     if (mg.gens[id] <= s.seen) continue;
+    if (MODE_SPLITS.some((x) => x.id === id) && !own.has(id)) continue;   // ★★ b101 stamped through its bands
     const mine = own.has(id), plus = own.has('+' + id);
     const off = mine || (!plus && s.off);
     own.delete(id); own.delete('+' + id);
@@ -143,7 +145,7 @@ export function stamp(csv: string, mg: ModeGens, regionDefaults: Record<string, 
   }
   for (const t of [...own]) if (t.startsWith('seen@')) own.delete(t);
   own.add('seen@' + mg.now);
-  return [...own].join(',');
+  return [...splitCanon(own)].join(',');
 }
 export function setPolicy(csv: string, v: 'on' | 'off'): string {
   const own = ownSet(csv);

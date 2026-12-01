@@ -429,6 +429,9 @@ inline bool isNewMode(const std::string& id, const NewModesState& s) {
 }
 /** True when new switch `id` is off on this radio by the rule above (the owner has not ticked it). */
 inline bool newModeOff(const std::string& id, const std::vector<std::string>& t) {
+    // ★★ b101 a decoder switched per band is never new on its own: its bands are (same generation), and withSplits puts the
+    //   plain id back when both are off — so an owner's tick on one band ("+dsc-hf") is never undone by the plain id
+    if (splitOf(id)) return false;
     const NewModesState s = newModesState(t);
     if (!isNewMode(id, s) || !s.off) return false;
     for (const auto& x : t) if (x == id || x == "+" + id) return false;

@@ -44,6 +44,16 @@ int main() {
         ok(effectiveBlocked("dsc,dsc-vhf,seen@96", 0) == "dsc,dsc-vhf,dsc-hf", "a list naming both forms: nothing unblocked, nothing doubled");
         ok(effectiveBlocked("rtty,seen@96", 0) == "rtty", "no DSC token: nothing added");
         ok(withSplits(withSplits("dsc")) == "dsc,dsc-hf,dsc-vhf", "withSplits is idempotent");
+        {   // a list that has seen nothing past 11.x and says "leave new modes off": DSC's bands are new and off …
+            const std::string e = effectiveBlocked("seen@0,newmodes@off", 0) + ",";
+            ok(e.find("dsc-hf,") != std::string::npos && e.find("dsc-vhf,") != std::string::npos && e.find("dsc,") != std::string::npos,
+               "new + off: both DSC bands off (and so the plain id)");
+            // … and the owner ticking DSC – HF on keeps it on — the plain id is never new on its own
+            const std::string f = "," + effectiveBlocked("seen@0,newmodes@off,+dsc-hf", 0) + ",";
+            ok(f.find(",dsc-vhf,") != std::string::npos && f.find(",dsc-hf,") == std::string::npos && f.find(",dsc,") == std::string::npos,
+               "…the owner ticked DSC – HF on: HF on, VHF still new-off, no plain \"dsc\" undoing the tick");
+            ok(!newModeOff("dsc", tokens("seen@0,newmodes@off")), "the plain dsc is never NEW on its own (its bands are)");
+        }
         {   // the halves' reach: a radio locked to 150–163 MHz has VHF DSC only; an HF radio HF DSC only
             Reach v; v.ranges = { { 150e6, 163e6 } }; v.locked = true;
             Reach h; h.ranges = { { 0, 30e6 } };

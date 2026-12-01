@@ -4890,6 +4890,8 @@ let REGION_DEFAULTS = {};
  *  to the newest switch the list names. ★ MODE_GENS is a COPY of the server's table (modeGens) — test-new-modes.cpp
  *  holds the two equal, and fails on a switch in BLOCKABLE that has no generation. */
 const MODE_GEN_NOW = 96;
+/** ★★★ b101 the decoders switched per band (vibe_decoder_reach.h splitBands) — see modeSplitsOf below. */
+const MODE_SPLITS = [{ id: "dsc", bands: ["hf", "vhf"] }];
 const MODE_GEN_UNSTAMPED = 95;   // ★ the server's kUnstampedRestrictedSeen
 const MODE_GENS = {
   wfm: 0, nfm: 0, am: 0, usb: 0, lsb: 0, cwu: 0, cwl: 0, dab: 0, rds: 0, rtty: 0, navtex: 0, wefax: 0, sstv: 0,
@@ -4945,6 +4947,7 @@ function modeIsNew(id, own) {
 }
 /** True when NEW switch `id` is off on this radio by the rule (the owner has not ticked it either way). */
 function modeNewOff(id, own) {
+  if (MODE_SPLITS.some(x => x.id === id)) return false;   // ★★ b101 its bands carry it (the server's newModeOff)
   const o = own || modeOwnerSet();
   if (!modeIsNew(id, o) || o.has(id) || o.has("+" + id)) return false;
   return newModesState(o).off;
@@ -4963,6 +4966,7 @@ function newModesStamp(r) {
   if (st.stamped && st.seen >= MODE_GEN_NOW) return false;
   for (const id of Object.keys(MODE_GENS)) {
     if (MODE_GENS[id] <= st.seen) continue;
+    if (MODE_SPLITS.some(x => x.id === id) && !own.has(id)) continue;   // ★★ b101 stamped through its bands
     const mine = own.has(id), plus = own.has("+" + id);
     const off = mine || (!plus && st.off);
     own.delete(id); own.delete("+" + id);
@@ -4970,7 +4974,7 @@ function newModesStamp(r) {
   }
   for (const t of [...own]) if (t.startsWith("seen@")) own.delete(t);
   own.add("seen@" + MODE_GEN_NOW);
-  r.blockedModes = [...own].join(",");
+  r.blockedModes = [...modeSplitCanon(own)].join(",");
   return true;
 }
 const NEW_MODE_WHY = "NEW (off until you tick it)";
@@ -5007,7 +5011,7 @@ function modeBlockSet(ownIn) {
 /* ★★★ b101 ONE DECODER, ONE SWITCH PER BAND (Stuart 12-01) — the server's vibe_decoder_reach.h splitBands, one copy here
  *  and one in ServerModeScreen.tsx. "dsc" (every config before b101) means BOTH bands; both bands off is written as "dsc"
  *  again, so an older server, client or map layer reads exactly what it always read. */
-const MODE_SPLITS = [{ id: "dsc", bands: ["hf", "vhf"] }];
+/* (MODE_SPLITS is declared with the new-modes table above: a split's plain id is never NEW on its own.) */
 /** The enforced view, as the server's withSplits: a plain id adds each band's; every band's adds the plain id. */
 function modeSplitsOf(out) {
   for (const sp of MODE_SPLITS) {
