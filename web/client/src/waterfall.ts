@@ -1754,9 +1754,17 @@ export class Waterfall {
     const lx = lOut ? loX - pad - twL : loX + pad, ux = uOut ? hiX + pad : hiX - pad - twU;
     const boxes = [{ x0: lx - 3 * dpr, x1: lx + twL + 3 * dpr }, { x0: ux - 3 * dpr, x1: ux + twU + 3 * dpr }];
     const hits = (a: { x0: number; x1: number }, b: { x0: number; x1: number }) => a.x0 < b.x1 + gap && b.x0 < a.x1 + gap;
+    // ★ every box the edge blocks must clear: LISTEN as markerLabel drew it, or — when the VFO's readout is its own box
+    //   (_drawVfoBox: "LISTEN 97.900M", a station's name over it) — that box over all its rows (Stuart 12-01: the labels
+    //   sat on top of LISTEN there)
+    const vb = this.vfoPlan?.box;
+    const obstacles: { x0: number; x1: number; r0: number; r1: number }[] = [];
+    if (live) obstacles.push({ ...live, r0: liveRow, r1: liveRow });
+    if (vb) obstacles.push({ x0: vb.lx, x1: vb.lx + vb.w, r0: vb.row, r1: vb.row + vb.lines.length - 1 });
+    const baseRow = vb ? Math.min(liveRow, vb.row) : liveRow;
     const rowsClear = (r: number) => {
       for (const bx of boxes) {
-        if (live && r <= liveRow && liveRow <= r + 2 && hits(bx, live)) return false;
+        for (const o of obstacles) if (o.r0 <= r + 2 && r <= o.r1 && hits(bx, o)) return false;
         for (const p of this.knownPlaced) {
           const span = Math.max(1, p.span ?? 1);
           if (p.row + span - 1 >= r && p.row <= r + 2 && hits(bx, { x0: p.lx, x1: p.lx + p.w })) return false;
@@ -1764,8 +1772,8 @@ export class Waterfall {
       }
       return true;
     };
-    let r = liveRow;
-    while (r < liveRow + 12 && !rowsClear(r)) r++;
+    let r = baseRow;
+    while (r < baseRow + 12 && !rowsClear(r)) r++;
     const topY = this.markerLabelY(H, r + 2);
     if (!rowsClear(r) || topY < 12 * dpr) { ctx.restore(); return; }   // ★ no clean place: say nothing rather than overlap
     const block = (x: number, tw: number, lines: string[], flushRight: boolean) => {
