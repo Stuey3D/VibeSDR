@@ -158,7 +158,7 @@ struct Chan {
 
 // ── a real recording ────────────────────────────────────────────────────────────────────────────────────────────
 static int fileRun(int argc, char** argv) {
-    std::string dec, path, outA, outB; double rate = 0, centre = 0, bw = 0, gainDb = 0, cfArg = 0; bool lsb = false;
+    std::string dec, path, outA, outB; double rate = 0, centre = 0, bw = 0, gainDb = 0, cfArg = 0, noiseDb = -999; bool lsb = false;
     std::vector<double> dials;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -166,6 +166,7 @@ static int fileRun(int argc, char** argv) {
         else if (a == "--cu8" && i + 3 < argc) { path = argv[++i]; rate = std::atof(argv[++i]); centre = std::atof(argv[++i]); }
         else if (a == "--bw" && i + 1 < argc) bw = std::atof(argv[++i]);
         else if (a == "--gain" && i + 1 < argc) gainDb = std::atof(argv[++i]);
+        else if (a == "--noise" && i + 1 < argc) noiseDb = std::atof(argv[++i]);
         else if (a == "--lsb") lsb = true;
         else if (a == "--cf" && i + 1 < argc) cfArg = std::atof(argv[++i]);
         else if (a == "--outA" && i + 1 < argc) outA = argv[++i];
@@ -187,6 +188,11 @@ static int fileRun(int argc, char** argv) {
         ch.push_back(std::move(c));
     }
     const float g = (float)std::pow(10.0, gainDb / 20.0);
+    // ★ --noise DBFS: white noise added (complex, that power per sample at the file's rate) — the same noise into both
+    //   paths, to find which gives up first as a real recording is made weaker
+    const float noiseSigma = noiseDb > -900 ? (float)std::sqrt(std::pow(10.0, noiseDb / 10.0) / 2.0) : 0.0f;
+    std::mt19937 rng(12345);
+    std::normal_distribution<float> nz(0.f, 1.f);
     std::vector<uint8_t> b8(2 * 16384);
     std::vector<cf32> z(16384);
     double secs = 0, cpuPipe = 0;
@@ -194,6 +200,7 @@ static int fileRun(int argc, char** argv) {
         const size_t r = std::fread(b8.data(), 2, 16384, f);
         if (r == 0) break;
         for (size_t i = 0; i < r; ++i) z[i] = cf32(g * (b8[2 * i] - 127.5f) / 127.5f, g * (b8[2 * i + 1] - 127.5f) / 127.5f);
+        if (noiseSigma > 0) for (size_t i = 0; i < r; ++i) z[i] += cf32(noiseSigma * nz(rng), noiseSigma * nz(rng));
         for (auto& c : ch) {
             const double a0 = c->cpuA, b0 = c->cpuB, t0 = cpuNow();
             c->rx.feed(z.data(), (int)r);
