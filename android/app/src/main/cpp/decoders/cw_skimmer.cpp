@@ -228,6 +228,33 @@ std::vector<std::string> deglue(const std::string& w) {
             if (isCallsign(rest) && !isWord(rest)) { out.push_back(rest); return out; }
         }
     }
+    /* ★★ 12-01 MORE GLUE, from the published decoders (sdrainer's parseCallsign; CW Skimmer's band map) — each only when what
+     *  is left is a call. VIBE_CW_GLUE2=0 off. */
+    static const bool g2 = [] { const char* e = std::getenv("VIBE_CW_GLUE2"); return !(e && std::string(e) == "0"); }();
+    if (g2) {
+        CallBook& cb = CallBook::shared();
+        // the call sent twice with no gap: "DL1ABCDL1ABC"
+        if (w.size() % 2 == 0 && w.size() >= 6 && w.compare(0, w.size() / 2, w, w.size() / 2, std::string::npos) == 0
+            && isCallsign(w.substr(0, w.size() / 2))) { const std::string h = w.substr(0, w.size() / 2); return { h, h }; }
+        // a contest word stuck on the end: "K3ATCQ", "DL1ABCTEST", "DK8QY5NN"
+        for (const char* g : { "TEST", "CQ", "TU", "5NN", "599" }) {
+            const size_t gl = std::strlen(g);
+            if (w.size() > gl + 2 && w.compare(w.size() - gl, gl, g) == 0 && isCallsign(w.substr(0, w.size() - gl)) && !cb.scp(w)) {
+                // ★ calls END in TU and CQ (EA4ETU — split once into the bust EA4E): those two only onto a MASTER.SCP call
+                const bool letters = std::strcmp(g, "TU") == 0 || std::strcmp(g, "CQ") == 0;
+                if (!letters || cb.scp(w.substr(0, w.size() - gl))) return { w.substr(0, w.size() - gl), g };
+            }
+        }
+        // "…CQDE" / "RQCQDE": the keywords at the end of a word of junk
+        if (w.size() >= 5 && w.compare(w.size() - 4, 4, "CQDE") == 0) {
+            std::vector<std::string> out;
+            if (w.size() > 4) out.push_back(w.substr(0, w.size() - 4));
+            out.push_back("CQ"); out.push_back("DE");
+            return out;
+        }
+        // ✗ MEASURED AND DROPPED: one stray character off either end when the rest is on MASTER.SCP — R1TEI → R1TE, but also
+        //   the real OK1TPI → OK1TP (a bust). The run-on trim (only onto a call already spotted here) covers the safe half.
+    }
     if (w.size() < 6) return { w };
     for (size_t i = 1; i + 2 < w.size(); ++i) {
         if (w[i] != 'D' || w[i + 1] != 'E') continue;
