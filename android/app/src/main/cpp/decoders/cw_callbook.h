@@ -356,7 +356,10 @@ public:
         // ★★ V12 11-30 in a contest only a call THIS server learnt (FT8 / WSPR / clean CW) is worth the base: a MASTER.SCP call
         //    needs one more — a misreading that lands on another real call (K9NS for K9RS, OK7M for OK7O) is the contest bust
         if (knownLocked_(call, ms)) return base;
-        if (trusted) return base + 1;
+        // ★ 12-01 A/B: CW Skimmer's Normal level asks 2 copies of a common ("+") pattern; VIBE_CW_SCPC=2 asks 2 of a
+        //   MASTER.SCP call in a contest (default stays 3 until measured)
+        static const int scpC = [] { const char* e = std::getenv("VIBE_CW_SCPC"); return e ? std::max(1, std::atoi(e)) : 0; }();
+        if (trusted) return scpC ? scpC : base + 1;
         return (patternCountLocked_(callPattern(call)) >= kCommonAt ? base + 1 : base + 2) + extra;
     }
     /** ★ MASTER.SCP (one call a line; '#' and '!' lines skipped). Returns the calls loaded; replaces any earlier list. */
