@@ -3867,7 +3867,10 @@ function renderDirStatus(st) {
   if (!st || typeof st !== "object" || !on) { el.innerHTML = ""; return; }
   // ★ The Portable says what is TRUE, not what was asked for: listed while the box is its own hotspot (or has no
   //   real internet) is WAITING, and the owner reads exactly that rather than an error or a spinner.
-  const hotspot = POCKET && WIFI && (WIFI.mode === "setup-ap" || WIFI.mode === "fallback-ap");
+  // ★★ b101 …but a box WIRED to its router is not "its own hotspot" for the internet, even with the hotspot up (the server
+  //    starts the tunnel on the cable — main.cpp pocketPoll). Sloper 12-01: a Pi on Ethernet was told "the box is its own
+  //    hotspot". Wired → only the internet verdict speaks.
+  const hotspot = POCKET && WIFI && (WIFI.mode === "setup-ap" || WIFI.mode === "fallback-ap") && !WIFI.wired;
   if (POCKET && (hotspot || st.internet === false)) {
     el.textContent = "Tunnel waiting for an internet connection"
       + (hotspot ? " \u2014 the box is its own hotspot. It starts by itself once the box joins one of your networks." : ".");

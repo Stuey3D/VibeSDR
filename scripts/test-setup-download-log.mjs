@@ -68,5 +68,23 @@ ok(/masked/.test(t) && /Check the file before posting/.test(t), 'the file says a
 ok(/^vibeserver-log-\d{4}-\d\d-\d\d-\d\d-\d\d-\d\d\.txt$/.test(clicked || ''), `offered as ${clicked}`);
 ok(btn.disabled === false && btn.textContent === 'Download log', 'the button comes back');
 
+// ── b101 the tunnel line on a WIRED Portable with its hotspot up (Sloper 12-01: "the box is its own hotspot" on Ethernet) ──
+{
+  const a2 = html.indexOf('function renderDirStatus(st) {'), b2 = html.indexOf('\n}\n', a2) + 3;
+  const fn = html.slice(a2, b2);
+  const line = (wifi, st) => {
+    const el = { textContent: '', innerHTML: '' };
+    const env2 = { $: (id) => (id === 'dirStatus' ? el : id === 'dirList' ? { checked: true } : null), POCKET: true, WIFI: wifi, dirReachBase: () => '' };
+    try { new Function(...Object.keys(env2), `${fn}\nreturn renderDirStatus;`)(...Object.values(env2))(st); } catch (e) { return 'THREW ' + e.message; }
+    return el.textContent;
+  };
+  const hot = line({ mode: 'setup-ap', wired: false }, { internet: true });
+  const wiredNoNet = line({ mode: 'setup-ap', wired: true }, { internet: false });
+  const wiredNet = line({ mode: 'setup-ap', wired: true }, { internet: true, listed: false });
+  ok(/its own hotspot/.test(hot), 'hotspot only: "the box is its own hotspot"');
+  ok(/^Tunnel waiting for an internet connection\.$/.test(wiredNoNet), `wired, no internet verdict: waiting, no hotspot claim ("${wiredNoNet}")`);
+  ok(!/waiting/.test(wiredNet), 'wired with internet: not "waiting"');
+}
+
 console.log(`\n   ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
