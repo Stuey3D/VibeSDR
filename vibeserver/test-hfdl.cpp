@@ -71,10 +71,14 @@ static std::string jstr(const std::string& l, const char* key) {
 }
 
 static int wav(int argc, char** argv) {
-    if (argc < 4) { std::fprintf(stderr, "usage: test-hfdl --wav file centreHz [dialHz...] [--ref file]\n"); return 2; }
-    const double centre = std::atof(argv[3]);
+    // ★ 12-01 `--cu8 file rateHz centreHz [dialHz…]`: the rtl_tcp 8-bit IQ that a server's raw IQ out writes (iqgrab.py,
+    //   tools/vsrec) — the same file dumphfdl reads with --sample-format CU8, so the two are compared on the same IQ.
+    const bool cu8 = !std::strcmp(argv[1], "--cu8");
+    const int a0 = cu8 ? 5 : 4;
+    if (argc < a0) { std::fprintf(stderr, "usage: test-hfdl --wav file centreHz [dialHz...] [--ref file]\n       test-hfdl --cu8 file rateHz centreHz [dialHz...]\n"); return 2; }
+    const double centre = std::atof(argv[a0 - 1]);
     std::vector<double> dial; std::string refPath;
-    for (int i = 4; i < argc; ++i) { if (!std::strcmp(argv[i], "--ref") && i + 1 < argc) refPath = argv[++i]; else dial.push_back(std::atof(argv[i])); }
+    for (int i = a0; i < argc; ++i) { if (!std::strcmp(argv[i], "--ref") && i + 1 < argc) refPath = argv[++i]; else dial.push_back(std::atof(argv[i])); }
     std::vector<RefMsg> ref; double refStart = 0;
     if (!refPath.empty()) {
         FILE* rf = std::fopen(refPath.c_str(), "r");
@@ -101,8 +105,9 @@ static int wav(int argc, char** argv) {
     }
     FILE* f = std::fopen(argv[2], "rb");
     if (!f) { std::perror(argv[2]); return 2; }
-    std::fseek(f, 44, SEEK_SET);   // the canonical 44-byte header (iqrec writes plain PCM)
-    const double rate = 192000;
+    if (!cu8) std::fseek(f, 44, SEEK_SET);   // the canonical 44-byte header (iqrec writes plain PCM)
+    const double rate = cu8 ? std::atof(argv[3]) : 192000;
+    std::vector<uint8_t> b8(2 * 65536);
     vibehfdl::Receiver rx(rate, centre, dial);
     std::vector<int16_t> buf(2 * 65536);
     std::vector<cf32> z(65536);
@@ -110,9 +115,10 @@ static int wav(int argc, char** argv) {
     std::vector<vibehfdl::Message> got;
     const auto t0 = std::chrono::steady_clock::now();
     while (true) {
-        const size_t r = std::fread(buf.data(), 4, 65536, f);
+        const size_t r = cu8 ? std::fread(b8.data(), 2, 65536, f) : std::fread(buf.data(), 4, 65536, f);
         if (!r) break;
-        for (size_t i = 0; i < r; ++i) z[i] = cf32(buf[2 * i] / 32768.f, buf[2 * i + 1] / 32768.f);
+        if (cu8) for (size_t i = 0; i < r; ++i) z[i] = cf32((b8[2 * i] - 127.5f) / 127.5f, (b8[2 * i + 1] - 127.5f) / 127.5f);
+        else for (size_t i = 0; i < r; ++i) z[i] = cf32(buf[2 * i] / 32768.f, buf[2 * i + 1] / 32768.f);
         samples += r;
         rx.feed(z.data(), r, [&](const vibehfdl::Message& m) { ++n; got.push_back(m); printMsg(m); });
     }
@@ -156,7 +162,7 @@ int main(int argc, char** argv) {
         vf("coh=", T.minCoh); vf("ts=", T.tSpan); vf("det=", T.detQ); vf("pair=", T.detPair); { const size_t q = s.find("seg="); if (q != std::string::npos) T.segSigma = std::atoi(s.c_str() + q + 4) != 0; } vf("mu=", T.mu); vf("pa=", T.pllA); vf("pb=", T.pllB);
         { const size_t q = s.find("taps="); if (q != std::string::npos) T.eqTaps = std::atoi(s.c_str() + q + 5); }
     }
-    if (argc > 1 && !std::strcmp(argv[1], "--wav")) return wav(argc, argv);
+    if (argc > 1 && (!std::strcmp(argv[1], "--wav") || !std::strcmp(argv[1], "--cu8"))) return wav(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--sens")) {
         const int mode = argc > 2 ? std::atoi(argv[2]) : 0;
         const double echo = argc > 3 ? std::atof(argv[3]) : -99;
@@ -216,6 +222,19 @@ int main(int argc, char** argv) {
         const uint8_t real[8] = { 0x07, 0x03, 0xD1, 0x00, 0x01, 0x00, 0x2B, 0x6B };
         uint8_t rh[9]; std::memcpy(rh, real, 8); rh[8] = 0x76;
         CHECK(vibehfdl::crcOk(rh, 7), "the real MPDU header's CRC");
+        // ★★ 12-01 the "no fix" pattern (both fields 0x7FFFF = 180.0 / 180.0, SU1008 on the RX888 box): no position, flight
+        //    kept — and the aircraft JSON carries no lat/lon for it
+        {
+            auto nf = perfMpdu(43, 6, "SU1008", 180.0, 180.0);
+            auto nm = vibehfdl::parseMpdu(nf.data(), nf.size());
+            CHECK(nm.size() == 1 && nm[0].flight == "SU1008" && std::isnan(nm[0].lat) && std::isnan(nm[0].lon), "the no-fix pattern is no position");
+            vibeavi::Tracker t2(false);
+            if (!nm.empty()) { nm[0].hz = 8977e3; nm[0].mode = 0; t2.addHfdl(nm[0], 1000.0); }
+            const std::string js = t2.hfdlAircraftJson(1000.0, 1.7e9);
+            CHECK(js.find("SU1008") != std::string::npos && js.find("\"lat\"") == std::string::npos,
+                  "no lat/lon in /addon/hfdl/aircraft for a no-fix aircraft: %s", js.c_str());
+            CHECK(!vibehfdl::validPos(0x12345, 0x7FFFF, 0, 0) && !vibehfdl::validPos(0, 0, 95.0, 0) && vibehfdl::validPos(0, 0, 51.5, -179.9), "validPos");
+        }
     }
 
     std::printf("2. synthetic bursts (RRC 0.31, 3 Hz offset; SNR in the symbol bandwidth): decoded of %d\n", quick ? 4 : 10);

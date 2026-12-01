@@ -168,6 +168,11 @@ inline bool crcOk(const uint8_t* b, size_t n) {
 inline uint8_t rev8(uint8_t b) { b = uint8_t((b & 0xF0) >> 4 | (b & 0x0F) << 4); b = uint8_t((b & 0xCC) >> 2 | (b & 0x33) << 2); return uint8_t((b & 0xAA) >> 1 | (b & 0x55) << 1); }
 inline uint32_t icaoOf(const uint8_t* b) { return uint32_t(rev8(b[0])) << 16 | uint32_t(rev8(b[1])) << 8 | rev8(b[2]); }
 inline double coord20(uint32_t c) { int32_t r = int32_t(c << 12) >> 12; return r * 180.0 / double(0x7FFFF); }
+/** A position report's fields as sent (20 bits each) and as degrees: false for the "no fix" pattern or anything off the globe. */
+inline bool validPos(uint32_t rawLat, uint32_t rawLon, double lat, double lon) {
+    if ((rawLat & 0xFFFFF) == 0x7FFFF || (rawLon & 0xFFFFF) == 0x7FFFF) return false;
+    return std::isfinite(lat) && std::isfinite(lon) && std::fabs(lat) <= 90.0 && std::fabs(lon) <= 180.0;
+}
 
 inline const char* gsName(int id) {
     switch (id) {
@@ -213,7 +218,11 @@ inline void parseHfnpdu(const uint8_t* b, size_t n, Message& m) {
         while (!m.flight.empty() && m.flight.front() == ' ') m.flight.erase(0, 1);
         const uint32_t la = uint32_t(b[8]) | uint32_t(b[9]) << 8 | uint32_t(b[10] & 0xF) << 16;
         const uint32_t lo = uint32_t(b[10] & 0xF0) >> 4 | uint32_t(b[11]) << 4 | uint32_t(b[12]) << 12;
-        m.lat = coord20(la); m.lon = coord20(lo);
+        /* ★★ NO POSITION IS A POSITION TOO (12-01): an aircraft without a fix sends both fields as 0x7FFFF, which reads as
+         *  180.0 / 180.0 — SU1008 sat on the HFDL map at the antimeridian. A latitude past ±90 (or either field at
+         *  that pattern) is "not available": the message keeps its flight, the position stays NaN. */
+        const double la1 = coord20(la), lo1 = coord20(lo);
+        if (validPos(la, lo, la1, lo1)) { m.lat = la1; m.lon = lo1; }
     } else if (b[1] == 0xFF && n > 2) {
         // ★ enveloped ACARS: the block as VHF sends it after its sync, SOH first (measured: FF FF 01 32 C8 …)
         size_t s0 = 2;

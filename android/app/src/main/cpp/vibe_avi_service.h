@@ -160,7 +160,8 @@ public:
         a.gsId = m.dstId; a.hfdlKhz = m.hz / 1e3; a.hfdlAt = now; a.hfdlLevel = m.snrDb; a.snr = m.snrDb;
         { const int bps = vibehfdl::bitRate(m.mode); a.snrMode = bps >= 1800 ? "hfdl1800" : bps >= 1200 ? "hfdl1200" : bps >= 600 ? "hfdl600" : "hfdl300"; }
         if (!m.flight.empty()) a.flight = m.flight;
-        if (!std::isnan(m.lat)) { a.posSrc = "HFDL"; setFix(a, m.lat, m.lon, now); a.posTime.clear(); a.hasAlt = false; }
+        // ★ the demodulator already refuses the "no fix" pattern; off-the-globe values are refused here too (the map)
+        if (!std::isnan(m.lat) && !std::isnan(m.lon) && std::fabs(m.lat) <= 90.0 && std::fabs(m.lon) <= 180.0) { a.posSrc = "HFDL"; setFix(a, m.lat, m.lon, now); a.posTime.clear(); a.hasAlt = false; }
         if (m.hasAcars && m.acarsCrcOk) acars_(a, m.acars, now);
         ++msgs_; heardAt_(now);
     }
