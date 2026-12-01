@@ -176,6 +176,17 @@ try {
       a.textContent = k1; a.hidden = k2; g.hidden = k3; return w; })()`);
     ok(w4 === w0, `b101: a short sync line ("SYNC …") leaves the island alone (${w0} → ${w4} px)`);
     ok(w3 === w0, `b101: the airband row fits the same island (${w0} → ${w3} px)`);
+    // ★★★ b101 (Stuart 12-01 "broken control deck"): the pill NEVER runs under its neighbours — its floor is the room the
+    //     other columns leave inside the 1100 px cap, at every window width the desktop row is drawn at
+    for (const vw of [1190, 1000, 1400]) {
+      await send('Emulation.setDeviceMetricsOverride', { width: vw, height: 800, deviceScaleFactor: 1, mobile: false });
+      await sleep(500);
+      const g = JSON.parse(await ev(`JSON.stringify((() => { const r = (id) => document.getElementById(id).getBoundingClientRect();
+        return { pill: [r('mPill').left, r('mPill').right], l: r('mStackL').right, rr: r('mStackR').left }; })())`));
+      ok(g.pill[0] >= g.l - 0.5 && g.pill[1] <= g.rr + 0.5, `b101: at ${vw} px the pill sits between its neighbours (${Math.round(g.l)} | ${Math.round(g.pill[0])}–${Math.round(g.pill[1])} | ${Math.round(g.rr)})`);
+    }
+    await send('Emulation.clearDeviceMetricsOverride');
+    await sleep(400);
   }
   ok(await ev(`document.getElementById('mChan').hidden && !/ISS · /.test(document.getElementById('mFreq')?.parentElement?.textContent || '')`) === true, 'and no words beside the digits');
   ok(await until(`/437\\.800/.test(document.getElementById('mFreq')?.textContent || '')`, 3000), `the digits on the nominal: ${await ev(`document.getElementById('mFreq')?.textContent`)}`);
