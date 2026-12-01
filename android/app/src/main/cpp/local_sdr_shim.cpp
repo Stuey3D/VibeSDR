@@ -26328,7 +26328,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *    looks exactly like a broken Viterbi.
              *  ★ Corrected at the tune, not by leaning on the AFC: the offset is KNOWN, and an
              *    AFC asked to pull fifteen carrier spacings is being asked to rescue a bug.
-             *  ★ hwOffsetHz() and not the constant — it is 0 on the RSP and the HF+, and this is
+             *  ★ hwOffsetHz() and not the constant — it differs by radio (0 on the HF+, 250 kHz on an RSP since b101), and this is
              *    exactly the "ELSE MEANS DONGLE" shape that has cost us a bug per new radio. */
             const double centre  = double(g_dab.centreHz());
             /* ★★★ V12 WIDE-RATE DAB — DECIDE THE CAPTURE BEFORE ANYTHING MOVES (Stuart, 2026-11-03, a USRP the owner
