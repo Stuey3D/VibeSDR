@@ -555,6 +555,9 @@ struct Skimmer::Impl {
         float noise = 0;
         Lane lane[kLanes];
         std::map<std::string, int> callCount;
+        /** ★★ 12-01 calls this signal SIGNED (identified at CQ / DE / TEST — never a caller's echo): how, and when — the
+         *  CW Skimmer rule's window. A later bare repeat of the same call counts as a copy (checkCall). */
+        std::map<std::string, std::pair<std::string, uint64_t>> owned;
         /* ★★ V12 11-30 LANE AGREEMENT (the contest replay: two lanes reading the SAME call within 3 s were right 913 times in
          *  1,093 — a single read 5–7 %): each lane's last identified call, and whether this word was credited already */
         std::string laneRaw[kLanes]; uint64_t laneRawHop[kLanes] = {};
@@ -1490,7 +1493,21 @@ struct Skimmer::Impl {
             heard_.push_back({ words.back(), rfNow(s), tn, s.id });
         }
         int crossBonus = 0; bool oneEcho = false;
-        if (!identify(words, call, how)) {
+        /* ★★ 12-01 CW SKIMMER'S COUNTING (RBN, "How Skimmer Server decides what to spot"; CwSkimmer.pdf): a call counts
+         *  wherever it appears in the signal's recent text — a keyword is needed once in the window, not beside every
+         *  copy. Ours, in its safest form: a BARE repeat of a call this signal has already SIGNED at CQ / DE / TEST in the
+         *  last 2 minutes is one more copy of it. Weekday operators send their call inside a ragchew with no keyword
+         *  beside it (M9PSY's IQ: LZ1PJ, SA6BZZ read twice, never counted). VIBE_CW_WIN=0 off. */
+        static const bool winCopies = [] { const char* e = std::getenv("VIBE_CW_WIN"); return !(e && std::string(e) == "0"); }();
+        bool bare = false;
+        if (winCopies && !s.agreeRecount && !words.empty() && !identify(words, call, how)) {
+            const std::string& c = words.back();
+            auto it = s.owned.find(c);
+            if (it != s.owned.end() && hopN - it->second.second <= hopsFor(120.0) && (words.size() < 2 || words[words.size() - 2] != c)) {
+                call = c; how = it->second.first; bare = true;
+            }
+        }
+        if (!bare && !identify(words, call, how)) {
             if (!identifyCaller(words, call) || !CallBook::shared().scp(call)) return;
             how = "RPT";
             /* ★★ 12-01 ONE ECHO IS ENOUGH when the reading was not in doubt (VIBE_CW_RPTALT=<nats>): no near-best reading of
@@ -1622,6 +1639,7 @@ struct Skimmer::Impl {
                 need = std::max(need, book.copiesNeededCtx(call, how, scope, hz, t, cfg.spotRepeats));
             } else need = std::max(need, book.copiesNeeded(call, t, cfg.spotRepeats));
         }
+        if (how == "CQ" || how == "DE" || how == "TEST") { auto& o = s.owned[call]; o.first = how; o.second = hopN; if (s.owned.size() > 16) s.owned.erase(s.owned.begin()); }
         int n = ++s.callCount[call];
         if (agreeBonus) n = ++s.callCount[call];
         // ★★ V12 11-30 copies at this FREQUENCY count too (a signal dropped between CQs loses its own count)
