@@ -2228,6 +2228,13 @@ static bool vsModeRefused(const std::string& m) {
     return want.size() > 8 || !vsModeKnown(want) || vsModeBlocked(want);
 }
 
+/** ★★ b101 THE BAND A DECODER WAS ASKED TO DECODE, as its per-band switch (vibereach::splitBands): "dsc-vhf" for DSC's
+ *  "band":"vhf" (channel 70 on FM audio), "dsc-hf" for any other DSC attach — or "" for a decoder with no such split.
+ *  Read from the attach message, never the dial: the two are different demodulators. */
+static std::string vsDecoderBandId(const std::string& ext, const std::string& attachMsg) {
+    if (ext == "dsc") return attachMsg.find("\"band\":\"vhf\"") != std::string::npos ? "dsc-vhf" : "dsc-hf";
+    return {};
+}
 /** The same list as a JSON array, for hwinfo's `blocked` field. */
 static std::string vsBlockedModesJson() {
     std::lock_guard<std::mutex> lk(g_vsBlockedModesMtx);
@@ -48566,13 +48573,6 @@ static std::string vsDecoderWhyNot(const std::string& id, const vibereach::Reach
                              + " off on the bands this radio reaches";
     }
     return vibereach::whyNot(id, r);
-}
-/** ★★ b101 THE BAND A DECODER WAS ASKED TO DECODE, as its per-band switch (vibereach::splitBands): "dsc-vhf" for DSC's
- *  "band":"vhf" (channel 70 on FM audio), "dsc-hf" for any other DSC attach — or "" for a decoder with no such split.
- *  Read from the attach message, never the dial: the two are different demodulators. */
-static std::string vsDecoderBandId(const std::string& ext, const std::string& attachMsg) {
-    if (ext == "dsc") return attachMsg.find("\"band\":\"vhf\"") != std::string::npos ? "dsc-vhf" : "dsc-hf";
-    return {};
 }
 /** ★ hwinfo's pair for a fixed-frequency decoder: `,"id":true` live · `,"id":false` the owner switched it off (hidden, as
  *  ever) · `,"id":false,"idWhy":"…"` this radio cannot reach it (GREYED with the reason — the ais / aisWhy shape). */
