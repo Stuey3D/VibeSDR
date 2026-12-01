@@ -3605,13 +3605,21 @@ function benchApplyDefaults() {
   for (const o of offList) {
     const sw = String((o && o.switch) || "");
     if (!sw || sw === "spotsband" || sw === "rds") continue;
-    const box = document.querySelector('input[data-mode="' + sw.replace(/[^a-z0-9+-]/gi, "") + '"]');
-    if (!box || !box.checked) continue;
-    box.checked = false;
-    box.dispatchEvent(new Event("change"));
-    const r = row(o.row) || {};
-    benchNote(box, (r.label || sw).replace(/^Decoder: /, "") + " is off: it measured " + Math.round(Number(o.pct) || 0)
-              + "% of a core here. Tick it to offer it anyway.");
+    // ★★ b101 a decoder switched per band ("dsc" — MODE_SPLITS): the server's word means every band, as it always did
+    const sp = MODE_SPLITS.find(x => x.id === sw);
+    const ids = sp ? sp.bands.map(b => sw + "-" + b) : [sw.replace(/[^a-z0-9+-]/gi, "")];
+    let noted = false;
+    for (const id of ids) {
+      const box = document.querySelector('input[data-mode="' + id + '"]');
+      if (!box || !box.checked) continue;
+      box.checked = false;
+      box.dispatchEvent(new Event("change"));
+      if (noted) continue;
+      noted = true;
+      const r = row(o.row) || {};
+      benchNote(box, (r.label || sw).replace(/^Decoder: /, "") + " is off: it measured " + Math.round(Number(o.pct) || 0)
+                + "% of a core here. Tick it to offer it anyway.");
+    }
   }
   /* ★★ V12 DEMODULATORS (2026-10-31, docs/v12/AM-SYNC.md §12): SAM, SAM-U/L, ECSS-U/L and AM stereo each have a per-
    *  listener row; one that measured below green starts its mode OFF on a fresh setup — offered, never hidden: the
@@ -5673,7 +5681,7 @@ function keepFacts(r) {
       const boost = blocks.has("ais+8m") && capMode("ais+8m", r);
       hw = s && !(rate > 0 && rate !== (HW && HW.mapRate)) ? !!s.hw || (tunes && boost) : tunes && (rate >= need || boost);
       why = blocks.has("ais") ? "AIS is switched off for this radio (Modes offered to listeners)."
-          : blocks.has("dsc-vhf") ? "VHF DSC is switched off for this radio (Modes and decoders)." : (s && s.hw && s.why && !/needs a capture/.test(s.why) ? s.why : "");
+          : blocks.has("dsc") || blocks.has("dsc-vhf") ? "VHF DSC is switched off for this radio (Modes and decoders)." : (s && s.hw && s.why && !/needs a capture/.test(s.why) ? s.why : "");
     } else if (blocks.has(m.block)) why = `${m.name} is switched off for this radio (Modes offered to listeners).`;
     else if (s && s.why && /needs a capture|runs at/.test(s.why) && rate > 0 && rate !== (HW && HW.mapRate)) why = "";   // ★ the form's new rate decides
     return { id: m.id, hw, why, pct: s && typeof s.pct === "number" ? s.pct : -1 };

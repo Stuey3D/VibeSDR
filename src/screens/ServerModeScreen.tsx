@@ -981,7 +981,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     for (const o of offList) {
       const sw = String(o?.switch || '').replace(/[^a-z0-9+-]/gi, '');
       if (!sw || sw === 'spotsband' || sw === 'rds' || new RegExp('(^|,)' + sw + '(,|$)').test(bm)) continue;
-      if (!BLOCKABLE.some((m) => m.id === sw)) continue;   // ★ never switch off what this screen cannot switch back on
+      // ★ never switch off what this screen cannot switch back on (★★ b101 "dsc" = DSC – HF and DSC – VHF, both here)
+      if (!BLOCKABLE.some((m) => m.id === sw) && !NM.MODE_SPLITS.some((x) => x.id === sw)) continue;
       bm = bm ? bm + ',' + sw : sw;
       setBlockedModes(bm); AsyncStorage.setItem(K.blockedModes, bm);
       const label = String(row(o.row)?.label || sw).replace(/^Decoder: /, '');
