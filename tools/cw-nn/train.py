@@ -61,12 +61,29 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--train', required=True); ap.add_argument('--val', required=True); ap.add_argument('--out', required=True)
     ap.add_argument('--epochs', type=int, default=30); ap.add_argument('--init', default='', help='start from these weights (fine-tune)'); ap.add_argument('--batch', type=int, default=64); ap.add_argument('--lr', type=float, default=2e-3)
+    ap.add_argument('--real', default='', help='comma-separated REAL example sets (reallabel.py) mixed into the training data')
+    ap.add_argument('--real-rep', type=int, default=8, help='each real example is repeated this many times (a few hundred beside 90 k synthetic)')
+    ap.add_argument('--real-val', default='', help='a REAL set held out (a later recording): its CER is printed each epoch')
     o = ap.parse_args()
     from cwgen import ALPHABET
     dev = 'mps' if torch.backends.mps.is_available() else 'cpu'
     tr = np.load(o.train); va = np.load(o.val)
     Xtr = torch.tensor(tr['feat'].astype(np.float32)); Ltr = torch.tensor(tr['label'].astype(np.int64)); Ntr = torch.tensor(tr['label_len'].astype(np.int64))
     Xva = torch.tensor(va['feat'].astype(np.float32)); vtext = list(va['text'])
+    # ★★ 12-01 REAL examples (M9PSY's receiver, labelled by his spots — reallabel.py): appended, repeated --real-rep times
+    if o.real:
+        Xs, Ls, Ns = [Xtr], [Ltr], [Ntr]
+        for f in o.real.split(','):
+            rd = np.load(f); n = len(rd['feat'])
+            Xs.append(torch.tensor(rd['feat'].astype(np.float32)).repeat(o.real_rep, 1, 1))
+            Ls.append(torch.tensor(rd['label'].astype(np.int64)).repeat(o.real_rep, 1)); Ns.append(torch.tensor(rd['label_len'].astype(np.int64)).repeat(o.real_rep))
+            print(f'real {f}: {n} examples x {o.real_rep}', flush=True)
+        w = max(l.shape[1] for l in Ls)
+        Ls = [torch.nn.functional.pad(l, (0, w - l.shape[1])) for l in Ls]
+        Xtr, Ltr, Ntr = torch.cat(Xs), torch.cat(Ls), torch.cat(Ns)
+    rv = None
+    if o.real_val:
+        rd = np.load(o.real_val); rv = (torch.tensor(rd['feat'].astype(np.float32)), [t.split('|')[0] for t in rd['text']])
     net = CwNet(bins=Xtr.shape[2], classes=len(ALPHABET) + 1).to(dev)
     if o.init: net.load_state_dict(torch.load(o.init, map_location=dev)); print('initialised from', o.init)
     print(f"params {sum(p.numel() for p in net.parameters()):,} on {dev}; train {len(Xtr)}, val {len(Xva)}", flush=True)
@@ -89,6 +106,13 @@ def main():
                 lp = net(Xva[i:i + 256].to(dev)).cpu()
                 for j in range(lp.shape[0]): errs.append(cer(greedy(lp[j], ALPHABET), vtext[i + j]))
         c = float(np.mean(errs))
+        if rv is not None:
+            re = []
+            with torch.no_grad():
+                for i in range(0, len(rv[0]), 256):
+                    lp = net(rv[0][i:i + 256].to(dev)).cpu()
+                    for j in range(lp.shape[0]): re.append(greedy(lp[j], ALPHABET) == rv[1][i + j])
+            print(f"           real held-out: calls read exactly {100 * float(np.mean(re)):.1f} % of {len(re)}", flush=True)
         print(f"epoch {ep + 1:2d}  loss {tl / len(Xtr):.3f}  val CER {100 * c:5.1f} %  ({time.time() - t0:.0f} s)", flush=True)
         if c < best: best = c; torch.save(net.state_dict(), o.out)
     print(f"best val CER {100 * best:.1f} % → {o.out}")
