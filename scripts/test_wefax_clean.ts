@@ -62,7 +62,13 @@ import fs from 'node:fs';
 const rd = (f: string) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 const canvas = rd('src/components/DecoderImageCanvas.tsx'), panel = rd('src/components/DecoderPanel.tsx'), gal = rd('src/components/GalleryOverlay.tsx'), web = rd('web/client/src/main.ts'), html = rd('web/client/index.html');
 ok(/crisp\.set\(out\.subarray\(0, w\), y \* w\)/.test(canvas) && /if \(wefaxCleanNow\(\)\)[\s\S]{0,300}cleanBand\(crow, Math\.max\(0, y0 - BAND_MARGIN\)/.test(canvas), 'app live: the crisp rows kept, the band re-cleaned when ON');
-ok(/\}, \[clean\.on\]\);/.test(canvas) && /redrawAll\(buf, effAlign\(buf\)\);\s*if \(!viewingPrev\) rebuild\(buf, true\);\s*\/\/ eslint-disable-next-line react-hooks\/exhaustive-deps\s*\}, \[clean\.on\]\)/.test(canvas), 'app live: switching repaints the whole chart');
+ok(/\}, \[clean\.on\]\);/.test(canvas) && /redrawAll\(buf, effAlign\(buf\)\);\s*if \(!viewingPrev\) rebuild\(buf, true\);/.test(canvas), 'app live: switching repaints the whole chart');
+// ★★ b101 (Stuart 12-01 "pressing CLEAN does nothing visible"): …and the PREVIOUS chart, the one usually being looked at
+ok(/const pb = prev\.current;\s*if \(pb\?\.al && pb !== buf\) \{\s*paintRows\(pb, 0, pb\.maxLine\);\s*if \(viewingPrev\) rebuild\(pb, true\);[\s\S]{0,200}\}, \[clean\.on\]\)/.test(canvas),
+   'app: switching repaints PREV too (its own aligned rows), shown when PREV is on screen');
+ok(/decPrevCrisp = decIsRgb \? \[\] : decLiveCrisp;/.test(web) && /\$\('decClean'\)\.onclick = \(\) => \{[\s\S]{0,250}repaintDecPrev\(\);/.test(web)
+   && /function repaintDecPrev\(\) \{[\s\S]{0,900}if \(wefaxCleanOn\(\)\) cleanBand\([\s\S]{0,300}if \(decViewingPrev\) blitToVisible\(decPrevCv\);/.test(web),
+   'web: PREV keeps its crisp rows and CLEAN repaints it (cleaned or as drawn), shown when PREV is on screen');
 ok(/isImageMode && isWefax && \(\s*\/\* ★★ b100 WEFAX CLEAN/.test(panel), 'app: the live CLEAN key only for WEFAX, beside ADJ');
 ok(/const openFax = !!open && open\.k === 'wefax'/.test(gal) && /cleanUrl\(fileUrl\(open\), openFax && wc\.on\)/.test(gal) && /cleanUrl\(outlineDownloadUrl\(fileUrl\(open\), ol\.on, !!openOutline\), openFax && wc\.on\)/.test(gal), 'app gallery: a WEFAX chart only; the picture and OPEN / SAVE follow the switch');
 ok(/decLiveCrisp\[y\] = out\.slice\(0, w\)/.test(web) && /if \(wefaxCleanOn\(\)\) \{\s*const ca = Math\.max\(0, ys - BAND_MARGIN\)/.test(web) && /id="decClean"/.test(html) && /id="galClean"/.test(html), 'web: the live rows kept and re-cleaned; both keys in the page');
