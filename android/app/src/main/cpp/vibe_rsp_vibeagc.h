@@ -201,7 +201,15 @@ public:
     void setProfile(VagcBand b) {
         if (b == band_ && haveProfile_) return;
         band_ = b; p_ = vagcProfile(b); haveProfile_ = true;
+        if (targetSet_) p_.targetPk = target_;
         forgetJudgements();
+    }
+    /** ★★ b101 (Stuart 12-01: "we set the agc target at -20, sdrplay uses -30 as their target … those target sliders don't
+     *  apply to vibeagc either") — the peak the IF holds, from the radio panel's AGC TARGET (the same slider SDRplay's own
+     *  IF AGC reads; -30 dBFS when nobody has set it, SDRplay's own default). Every band profile uses it. */
+    void setTarget(double dbfs) {
+        if (targetSet_ && std::fabs(dbfs - target_) < 0.01) return;
+        target_ = dbfs; targetSet_ = true; p_.targetPk = dbfs;
     }
     const VagcProfile& profile() const { return p_; }
     /** The gain the radio is at (ours — call once at take-over, and after anything else wrote it). Starts ACQUIRING. */
@@ -501,6 +509,7 @@ private:
     struct Win { double t, pk; bool clip; };
     std::deque<Win> hist_;
     VagcBand band_ = VagcBand::FmBroadcast; VagcProfile p_ = vagcProfile(VagcBand::FmBroadcast); bool haveProfile_ = false;
+    double target_ = -30.0; bool targetSet_ = false;
     int lna_ = 0, gr_ = 59;
     unsigned lastWindows_ = 0, waitWindowsTo_ = 0; bool needFresh_ = true;
     double lastIfAt_ = -1e9, lastLnaAt_ = -1e9, lastClipAt_ = -1e9, retuneAt_ = -1e9;

@@ -6191,6 +6191,7 @@ static void vsRspVagcTrip(const char* why, int code) {
 }
 
 /** One heartbeat. Returns true if it wrote to the radio. */
+static int vsDesiredAgcSet();   // ★ forward: defined in the desired-DSP block far below (VibeAGC's target reads it)
 static bool vsRspVagcTick(SdrplaySource* sdrp, int lnaFloor, bool rfOwned, const std::string& mode, bool dab,
                           int dabBlock, double centreHz, double rate) {
     auto& st = g_rspVagc;
@@ -6284,6 +6285,15 @@ static bool vsRspVagcTick(SdrplaySource* sdrp, int lnaFloor, bool rfOwned, const
     /* ★ BLIND: the loop only acts on a FRESH 0.1 s window, so a measurement that stopped arriving stops the AGC dead
      *   while every figure still looks plausible. The readout says how long it has been (rspstat vblind). */
     if (sdrp->adcWindows() != st.lastWindowsSeen) { st.lastWindowsSeen = sdrp->adcWindows(); st.lastFreshAt = now; }
+    /* ★★ b101 (Stuart 12-01) the panel's targets drive VibeAGC too — they only fed SDRplay's own IF AGC before:
+     *  in DAB the DAB override's target (when the override is on), elsewhere the AGC TARGET slider (−30 dBFS unset, as
+     *  SDRplay's own). See VibeAgcRsp::setTarget. */
+    {
+        const int want = vsDesiredAgcSet();
+        const double t = (dab && g_dabAgcOverride.load(std::memory_order_relaxed)) ? (double)g_dabAgcTarget.load(std::memory_order_relaxed)
+                                                                                 : (want > -999 ? (double)want : -30.0);
+        st.agc.setTarget(t);
+    }
     // ── the loop ──
     vibersp::VagcIn in;
     in.now = now; in.windows = sdrp->adcWindows(); in.peak = sdrp->adcPeakDbfs(); in.clipPct = sdrp->adcClipPct();
@@ -6358,6 +6368,7 @@ static void vsRspSatIf(SdrplaySource* sdrp, double rfHz, double rate) {
     else          LOGI("satellite pass over: IF filter %d -> %d kHz (the sample rate's own again)", from, to);
     vsSatIfChanged(from * 1000, to * 1000);
 }
+static std::atomic<bool> g_rspSatHeld{false};   // ★★ b101 a satellite pass holds the RSP's gain (rspstat vst 6)
 static bool vsRspSatTick(SdrplaySource* sdrp, int lnaFloor, bool rfOwned, double centreHz) {
     static vibesatgain::Hold hold(vibesatgain::rspRadio());
     static int seen = -1;
@@ -16877,8 +16888,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     const int capPosV = LocalSdrShim::gainCapAt(LocalSdrShim::instance().listenFrequency());
                     const int floorV  = capPosV >= 0 ? std::max(0, sdrp->lnaStateCount() - 1 - capPosV) : 0;
                     // ★★★ V12 beta91 a satellite pass owns the gain while it runs (vsRspSatTick) — VibeAGC's own tick waits
-                    if (!vsRspSatTick(sdrp.get(), floorV, g_vibeAgcRspOn.load(std::memory_order_relaxed) != 0 && !vsRspRfFixedHere(),
-                                      rtlCenter.load() + hwOffsetHz()))
+                    /* ★★ b101 (Stuart 12-01: "why no ADC level in satellite mode?" — an amber NO ADC LEVEL through a whole pass):
+                     *  while the pass holds the gain, VibeAGC's tick is skipped, so its "last fresh window" clock stopped and the
+                     *  readout called the loop blind. The windows still arrive — keep the clock, and say the loop is HELD. */
+                    const bool satHeld = vsRspSatTick(sdrp.get(), floorV, g_vibeAgcRspOn.load(std::memory_order_relaxed) != 0 && !vsRspRfFixedHere(),
+                                      rtlCenter.load() + hwOffsetHz());
+                    g_rspSatHeld.store(satHeld, std::memory_order_relaxed);
+                    if (satHeld && sdrp->adcWindows() != g_rspVagc.lastWindowsSeen) {
+                        g_rspVagc.lastWindowsSeen = sdrp->adcWindows(); g_rspVagc.lastFreshAt = vibersp::monoNowSec();
+                    }
+                    if (!satHeld)
                     // ★★ V12 RF loop off where the owner has fixed the RF gain: VibeAGC keeps to the IF (vsRspRfFixedHere)
                     vsRspVagcTick(sdrp.get(), floorV, g_vibeAgcRspOn.load(std::memory_order_relaxed) != 0 && !vsRspRfFixedHere(), mode,
                                   g_dabMode.load(std::memory_order_relaxed), g_dabChannel.load(std::memory_order_relaxed),
@@ -17632,6 +17651,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     vtgt = (int)std::lround(vs.agc.profile().targetPk);
                     if (vAct) {
                         vst = vs.agc.acquiring() ? 1 : 2;
+                        if (g_rspSatHeld.load(std::memory_order_relaxed)) vst = 6;   // ★★ b101 the satellite pass holds the gain
                         if (nowR - vs.agc.lastLnaAt() < 5.0) { vst = vs.agc.lastLnaDir() < 0 ? 3 : 4; vrs = vs.agc.lastLnaAct(); }
                         vsRspVagcPrune(vs.writeTimes, nowR); vsRspVagcPrune(vs.missTimes, nowR);
                         vwpm = (int)vs.writeTimes.size(); vmiss = (int)vs.missTimes.size();

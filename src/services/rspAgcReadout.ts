@@ -49,6 +49,8 @@ export const CLEAR_MS = 10_000;    // …and until the cause has been gone this 
 
 /** VibeAGC's states (rspstat `vst`). */
 export const VST_OFF = 0, VST_SETTLING = 1, VST_HOLDING = 2, VST_CUT = 3, VST_ADD = 4, VST_HANDED_BACK = 5;
+/** ★★ b101 a satellite pass holds the gain (set once at the start, moved down only on clipping) — not blind, not stuck. */
+export const VST_SAT_HELD = 6;
 
 /** rspstat `vrs` in words — vibe_rsp_vibeagc.h VagcAct (1-8) and the shim's trip codes (11-14). Append only. */
 export function vagcReasonText(code: number | undefined): string {
@@ -80,7 +82,7 @@ export function rspAgcCause(s: RspAgcSample): [string, string] | null {
    *  overview in the menu is enough as this looks like a server major issue when its a minor blip"). One or two gain
    *  writes a minute that did not land are a blip — they are counted in the overview line (rspAgcLine) instead. A REAL
    *  fault (3 rejected / not honoured in a row) already hands the AGC back — vrs 13/14 — and that stays amber above. */
-  if ((s.vagc ?? 0) === 1 && (s.vblind ?? 0) >= WARN_BLIND_S)
+  if ((s.vagc ?? 0) === 1 && s.vst !== VST_SAT_HELD && (s.vblind ?? 0) >= WARN_BLIND_S)
     return ['NO ADC LEVEL', `No fresh ADC level for ${s.vblind} s — the loop cannot see the signal`];
   const rail = s.vrail ?? 0;
   if (rail >= WARN_RAIL_S) return ['IF RAIL', `The IF has sat at its 59 dB rail for ${rail} s with RF gain still to cut`];
@@ -98,6 +100,7 @@ export function rspAgcLine(s: RspAgcSample): string {
              : s.vst === VST_CUT ? `cutting RF${r ? ` (${r})` : ''}`
              : s.vst === VST_ADD ? `adding RF${r ? ` (${r})` : ''}`
              : s.vst === VST_HOLDING ? 'holding'
+             : s.vst === VST_SAT_HELD ? 'held for the satellite pass'
              : 'running';                                          // a beta44 server: on, no detail
     const tgt = typeof s.vtgt === 'number' ? ` · target ${dbfs(s.vtgt)}` : '';
     const w = typeof s.vwpm === 'number' ? ` · ${s.vwpm} gain write${s.vwpm === 1 ? '' : 's'} in the last minute` : '';
