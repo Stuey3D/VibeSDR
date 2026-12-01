@@ -194,6 +194,7 @@ struct Message {
     int hfnpdu = -1;                   ///< 0xD1 performance data, 0xD5 frequency data, 0xFF ACARS, …
     std::string flight;
     double lat = NAN, lon = NAN;
+    int assignedId = -1;               ///< a logon confirm's (uplink): the aircraft ID the ground station gave this ICAO
     bool hasAcars = false, acarsCrcOk = false;
     vibeacars::Block acars;
     // the burst
@@ -277,9 +278,24 @@ inline std::vector<Message> parseMpdu(const uint8_t* b, size_t n) {
                 m.lpduType = p[0];
                 m.typeName = lpduName(p[0]);
                 const size_t body = len - 2;
-                if (p[0] == 0x0D || p[0] == 0x1D) parseHfnpdu(p + 1, body - 1, m);
-                else if ((p[0] == 0x8F || p[0] == 0xBF || p[0] == 0x4F || p[0] == 0x9F || p[0] == 0x5F || p[0] == 0x3F || p[0] == 0x2F) && body >= 4)
+                /* ★★ 12-01 WHAT FOLLOWS A LOGON. Every LPDU's own fields come first and an HFNPDU may follow them — a logon
+                 *  request / resume carries the aircraft's FREQUENCY DATA (flight ID and POSITION) after its ICAO address
+                 *  (measured on 6535 kHz: "Logon resume" + KNE667 25.25 N 34.49 E). Only 0x0D / 0x1D were read past their
+                 *  type byte, so every logon's position was dropped. The lengths: type + ICAO (4) for a request / resume,
+                 *  + the assigned aircraft ID and its padding (8) for a confirm, + a reason (5) for a logoff / denial. */
+                size_t own = 0;
+                switch (p[0]) {
+                    case 0x0D: case 0x1D: own = 1; break;
+                    case 0x8F: case 0xBF: case 0x4F: own = 4; break;
+                    case 0x9F: case 0x5F: own = 8; break;
+                    case 0x3F: case 0x2F: own = 5; break;
+                    default: own = 0; break;
+                }
+                if (own > 1 && body >= own) {
                     m.icao = icaoOf(p + 1);
+                    if (p[0] == 0x9F || p[0] == 0x5F) m.assignedId = p[4];
+                }
+                if (own && body > own) parseHfnpdu(p + own, body - own, m);
                 out.push_back(m);
             }
             p += len;
@@ -329,13 +345,6 @@ private:
         const cf32 d = v * std::conj(ring_[size_t((n - kSps) & (kRing - 1))]);
         dif_[size_t(n & (kRing - 1))] = d;
         difAbs_[size_t(n & (kRing - 1))] = std::abs(d);
-        if (inBurst_) {
-            burst_.push_back(v);
-            if (int(burst_.size()) >= need_) { process_(out); inBurst_ = false; burst_.clear(); cool_ = 4 * 200; }
-            return;
-        }
-        if (cool_ > 0) { --cool_; return; }
-        if (n < 4 * 260) return;
         // ★ the differential correlator: D(n) = Σ_k bb[k]·d[n − 4(125−k)]
         cf32 D(0, 0); float sa = 0;
         for (int k = 0; k < 126; ++k) {
@@ -348,6 +357,28 @@ private:
          *  508 samples (127 symbols) before; a partial overlap with the pre-key, an impulse or a level step (the
          *  "phantom" detections on both 6535 and 6619 at once) has one or neither. P = Q(n) + Q(n−508) is held over
          *  256 samples and its peak taken (a strong burst used to commit 36 symbols early on the first crossing). */
+        /* ★★★ 12-01 NO BLIND SECONDS AFTER A BURST. The correlator ran only outside a burst, and a burst was held until the
+         *  LONGEST frame's end (a double-slot one, 4.2 s) plus 200 symbols of cool-down — so the burst in the NEXT slot
+         *  (2.13 s on) was never seen: on the RX888's 6535 kHz (12-01) KAC351's logon was decoded and ANA216's, two seconds
+         *  later, was not; KNE572 and CAL082 the same. Now the correlator runs on every sample, the burst is analysed as
+         *  soon as its preamble is in (the mode gives its true length), decoded at its own end, and detection resumes there. */
+        if (inBurst_) {
+            burst_.push_back(v);
+            if (int(burst_.size()) >= need_) {
+                if (!analysed_) {
+                    if (!analyse_()) { endBurst_(); return; }
+                    analysed_ = true;
+                    need_ = int(std::ceil(pT_)) + 4 * (pTotal_ + 2) + 2 * std::max(5, tuning().eqTaps | 1) + 8;
+                    if (int(burst_.size()) < need_) return;
+                }
+                decode_(out);
+                endBurst_();
+            }
+            return;
+        }
+        if (cool_ > 0) { --cool_; return; }
+        if (debug() && !cand_) noiseP_ += 1e-4 * (std::norm(v) - noiseP_);   // ★ diagnosis only: the level between bursts
+        if (n < 4 * 260) return;
         const float q1 = qh_[size_t((n - 4 * kALen) & (kRing - 1))];
         const float pq = q + q1;
         if (cand_) {
@@ -373,8 +404,9 @@ private:
         // ★ from 127 symbols EARLIER too: if A1 faded and this was A2, A1 is there (process_ tries both)
         for (int64_t m = a1Start - 8 - 4 * kALen; m <= n_; ++m) burst_.push_back(ring_[size_t(m & (kRing - 1))]);
         burstOff_ = 8 + 4 * kALen;                         // A1's first symbol (if this was A1) at burst_[burstOff_]
-        // the longest burst: A1 A2 M1 M2 9T + 168 × 45, plus margin
-        need_ = burstOff_ + 4 * (kPreambleKnown + 168 * 45 + 20);
+        // ★ first the preamble (A1 A2 M1 + margin): analyse_() then sets the burst's true end from its mode
+        need_ = burstOff_ + 4 * (2 * kALen + kM1Len + 8) + 16;
+        analysed_ = false;
         inBurst_ = true;
         burstT_ = double(a1Start) / kWorkRate;
     }
@@ -386,7 +418,10 @@ private:
         return burst_[size_t(i)] * (1 - f) + burst_[size_t(i + 1)] * f;
     }
 
-    template <class Out> void process_(Out& out) {
+    void endBurst_() { inBurst_ = false; analysed_ = false; burst_.clear(); cool_ = 8; }
+
+    /** The preamble: timing, frequency, carrier phase and the mode (M1). False = no burst here. */
+    bool analyse_() {
         const auto& A = aSeq();
         // 1. timing and frequency from A1 + A2 (254 known symbols): ¼-sample steps over ±2 samples
         double bestT = 0; float bestCoh = -1; double bestF = 0;
@@ -413,7 +448,7 @@ private:
                 bestF = coarseW_ + std::arg(r) / 16.0;      // rad a symbol: coarse + the segments' slope
             }
         }
-        if (bestCoh < tuning().minCoh) { if (debug()) std::fprintf(stderr, "  [hfdl ch%d t=%.2f] A coherence %.2f: no burst\n", chan_, burstT_, bestCoh); return; }
+        if (bestCoh < tuning().minCoh) { if (debug()) std::fprintf(stderr, "  [hfdl ch%d t=%.2f] A coherence %.2f: no burst\n", chan_, burstT_, bestCoh); return false; }
         // the carrier: derotate by bestF, phase from A1+A2
         auto sym = [&](int k) { return at_(bestT + 4.0 * k) * std::polar(1.0f, -float(bestF * k)); };
         cf32 ph(0, 0);
@@ -434,8 +469,20 @@ private:
         if (mode < 0 || bestM < 0.3f || bestM < second * 1.4f) {
             st_.noM1++;
             if (debug()) std::fprintf(stderr, "  [hfdl ch%d t=%.2f] A coherence %.2f, M1 unclear (%.2f vs %.2f)\n", chan_, burstT_, bestCoh, bestM, second);
-            return;
+            return false;
         }
+        pT_ = bestT; pF_ = bestF; pPhi0_ = phi0; pMode_ = mode; pCoh_ = bestCoh; pM_ = bestM; pSecond_ = second;
+        pTotal_ = kPreambleKnown + modeOf(mode).segments * (kDataLen + kTLen);
+        return true;
+    }
+
+    /** The whole burst, once it is in: the equaliser, the soft bits, the Viterbi, the PDUs. */
+    template <class Out> void decode_(Out& out) {
+        const auto& A = aSeq();
+        const double bestT = pT_, bestF = pF_;
+        const float phi0 = pPhi0_, bestCoh = pCoh_, bestM = pM_, second = pSecond_;
+        const int mode = pMode_;
+        auto sym = [&](int k) { return at_(bestT + 4.0 * k) * std::polar(1.0f, -float(bestF * k)); };
         st_.bursts++;
         const Mode md = modeOf(mode);
         const int nData = md.segments * kDataLen;
@@ -568,6 +615,10 @@ private:
             st_.pdus++;
             snr = 10 * std::log10(1.0f / (sigma2 + 1e-12f));
             if (debug()) {
+                double sp = 0; int sn = 0;
+                for (int k = 0; k < 2 * kALen; ++k) { sp += std::norm(at_(bestT + 4.0 * k)); ++sn; }
+                std::fprintf(stderr, "  [hfdl ch%d t=%.2f] channel level: burst %.1f dB over the floor between bursts (%.1f dBFS)\n", chan_, burstT_,
+                             10 * std::log10(sp / sn / (noiseP_ + 1e-20)), 10 * std::log10(noiseP_ + 1e-20));
                 std::fprintf(stderr, "  [hfdl ch%d t=%.2f] mode %d (%d bit/s %c), A coh %.2f, M1 %.2f/%.2f, f %+.1f Hz, probe SNR %.1f dB, bytes:", chan_, burstT_, mode,
                              bitRate(mode), mode < 4 ? 'S' : 'D', bestCoh, bestM, second, bestF / (2 * M_PI) * kSymRate, snr);
                 for (size_t i = 0; i < 24 && i < bytes.size(); ++i) std::fprintf(stderr, " %02x", bytes[i]);
@@ -588,7 +639,7 @@ private:
         }
     }
 
-    double fs_, step_, mu_ = 0;
+    double fs_, step_, mu_ = 0, noiseP_ = 0;
     cf32 h_[4] = {};
     std::vector<cf32> rs_, y_;
     std::unique_ptr<vibedsp::FirDecimator> lp_;
@@ -597,7 +648,8 @@ private:
     float bb_[126];
     int64_t n_ = 0;
     bool cand_ = false; float bestQ_ = 0, bestW_ = 0, coarseW_ = 0; int64_t bestN_ = 0;
-    bool inBurst_ = false; int need_ = 0, burstOff_ = 0, cool_ = 0; double burstT_ = 0;
+    bool inBurst_ = false, analysed_ = false; int need_ = 0, burstOff_ = 0, cool_ = 0; double burstT_ = 0;
+    double pT_ = 0, pF_ = 0; float pPhi0_ = 0, pCoh_ = 0, pM_ = 0, pSecond_ = 0; int pMode_ = 0, pTotal_ = 0;   // analyse_() → decode_()
     std::vector<cf32> burst_;
     Stats st_;
     int chan_ = -1; double hz_ = 0;

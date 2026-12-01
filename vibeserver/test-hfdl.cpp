@@ -113,6 +113,7 @@ static int wav(int argc, char** argv) {
     std::vector<cf32> z(65536);
     size_t samples = 0; int n = 0;
     std::vector<vibehfdl::Message> got;
+    vibeavi::Tracker tr(false);   // ★ 12-01 the server's own table: what /addon/hfdl/aircraft would show for this file
     const auto t0 = std::chrono::steady_clock::now();
     while (true) {
         const size_t r = cu8 ? std::fread(b8.data(), 2, 65536, f) : std::fread(buf.data(), 4, 65536, f);
@@ -120,7 +121,7 @@ static int wav(int argc, char** argv) {
         if (cu8) for (size_t i = 0; i < r; ++i) z[i] = cf32((b8[2 * i] - 127.5f) / 127.5f, (b8[2 * i + 1] - 127.5f) / 127.5f);
         else for (size_t i = 0; i < r; ++i) z[i] = cf32(buf[2 * i] / 32768.f, buf[2 * i + 1] / 32768.f);
         samples += r;
-        rx.feed(z.data(), r, [&](const vibehfdl::Message& m) { ++n; got.push_back(m); printMsg(m); });
+        rx.feed(z.data(), r, [&](const vibehfdl::Message& m) { ++n; got.push_back(m); printMsg(m); tr.addHfdl(m, 1000.0 + m.t); });
     }
     std::fclose(f);
     const double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -150,6 +151,15 @@ static int wav(int argc, char** argv) {
         }
         std::printf("REFERENCE: %d of %zu messages decoded (ours: %d messages, %d downlink)\n", matched, ref.size(), n,
                     int(std::count_if(got.begin(), got.end(), [](const vibehfdl::Message& m) { return m.downlink; })));
+    }
+    {
+        const std::string js = tr.hfdlAircraftJson(1000.0 + samples / rate, 1.7e9);
+        int rows = 0, withPos = 0;
+        for (size_t p = js.find("{\"key\""); p != std::string::npos; p = js.find("{\"key\"", p + 1)) {
+            ++rows;
+            if (js.substr(p, js.find('}', p) - p).find("\"lat\"") != std::string::npos) ++withPos;
+        }
+        std::printf("AIRCRAFT TABLE: %d aircraft, %d with a position\n%s\n", rows, withPos, js.c_str());
     }
     std::printf("messages %d in %.0f s; %.2f s here = %.2f %% of a core (%zu channels)\n", n, samples / rate, el, 100 * el / (samples / rate), dial.size());
     return 0;
@@ -235,6 +245,56 @@ int main(int argc, char** argv) {
                   "no lat/lon in /addon/hfdl/aircraft for a no-fix aircraft: %s", js.c_str());
             CHECK(!vibehfdl::validPos(0x12345, 0x7FFFF, 0, 0) && !vibehfdl::validPos(0, 0, 95.0, 0) && vibehfdl::validPos(0, 0, 51.5, -179.9), "validPos");
         }
+        /* ★★★ 12-01 POSITIONS: a logon's FREQUENCY DATA, and the aircraft ID → ICAO a logon confirm gives. On the RX888 box
+         *  (6535 kHz, 10 min) dumphfdl placed 9 aircraft, all from the HFNPDU behind a logon request / resume; we placed 0,
+         *  and /addon/hfdl/aircraft held the same aircraft as an ICAO row, a flight row and a registration row. */
+        {
+            auto logon = [](uint8_t type, int ac, int gs, uint32_t icao, const char* flight, double lat, double lon) {
+                std::vector<uint8_t> l = { type, vibehfdl::rev8(uint8_t(icao >> 16)), vibehfdl::rev8(uint8_t(icao >> 8)), vibehfdl::rev8(uint8_t(icao)) };
+                auto pm = perfMpdu(1, 1, flight, lat, lon);   // its flight + position (the LPDU from byte 9: 0D FF D1, then them)
+                l.push_back(0xFF); l.push_back(0xD5);
+                for (int i = 0; i < 11; ++i) l.push_back(pm[size_t(9 + 3 + i)]);
+                l.push_back(0x10); l.push_back(0x27);          // the time
+                vibeavitx::hfdlPutCrc(l, 0);
+                std::vector<uint8_t> m = { 0x07, uint8_t(gs), uint8_t(ac), 0x00, 0x01, 0x00, uint8_t(l.size() - 1) };
+                vibeavitx::hfdlPutCrc(m, 0);
+                m.insert(m.end(), l.begin(), l.end());
+                return m;
+            };
+            auto confirm = [](int gs, uint32_t icao, int id) {   // an uplink to aircraft 255 (not yet logged on)
+                std::vector<uint8_t> l = { 0x9F, vibehfdl::rev8(uint8_t(icao >> 16)), vibehfdl::rev8(uint8_t(icao >> 8)), vibehfdl::rev8(uint8_t(icao)), uint8_t(id), 0, 0, 0 };
+                vibeavitx::hfdlPutCrc(l, 0);
+                std::vector<uint8_t> m = { 0x01, uint8_t(gs), 0xFF, 0x10, uint8_t(l.size() - 1) };
+                vibeavitx::hfdlPutCrc(m, 0);
+                m.insert(m.end(), l.begin(), l.end());
+                return m;
+            };
+            vibeavi::Tracker t3(false);
+            double now = 2000;
+            auto feed = [&](const std::vector<uint8_t>& b) {
+                auto ms = vibehfdl::parseMpdu(b.data(), b.size());
+                for (auto& m : ms) { m.hz = 6535e3; m.mode = 0; t3.addHfdl(m, now); now += 10; }
+                return ms;
+            };
+            auto lr = feed(logon(0x4F, 255, 6, 0x4CA123, "EIN123", 53.0, -10.0));
+            CHECK(lr.size() == 1 && lr[0].icao == 0x4CA123 && lr[0].flight == "EIN123" && std::fabs(lr[0].lat - 53.0) < 1e-3,
+                  "a logon resume's frequency data: flight and position (%zu, %06X)", lr.size(), lr.empty() ? 0 : lr[0].icao);
+            auto lc = feed(confirm(6, 0x4CA123, 42));
+            CHECK(lc.size() == 1 && !lc[0].downlink && lc[0].icao == 0x4CA123 && lc[0].assignedId == 42, "a logon confirm: the ICAO and the aircraft ID it gives");
+            feed(perfMpdu(42, 6, "EIN123", 53.5, -11.0));   // aircraft 42: no ICAO in the burst
+            // an aircraft heard first by its flight alone, then logging on: one row
+            feed(perfMpdu(43, 6, "BAW9  ", 50.0, -20.0));
+            feed(logon(0x8F, 255, 6, 0x400ABC, "BAW9  ", 50.1, -20.1));
+            const std::string js = t3.hfdlAircraftJson(now, 1.7e9);
+            int rows = 0; for (size_t p = js.find("{\"key\""); p != std::string::npos; p = js.find("{\"key\"", p + 1)) ++rows;
+            CHECK(rows == 2, "two aircraft, two rows: %s", js.c_str());
+            const size_t e = js.find("\"icao\":\"4CA123\"");
+            CHECK(e != std::string::npos && js.find("\"lat\":53.50", e) != std::string::npos && js.find("\"lat\":53.50", e) < js.find('}', e),
+                  "aircraft 42's performance data on the ICAO's row (the ID from its logon confirm): %s", js.c_str());
+            const size_t f = js.find("\"icao\":\"400ABC\"");
+            CHECK(f != std::string::npos && js.find("\"flight\":\"BAW9\"", f) < js.find('}', f) && js.find("\"lat\":50.10", f) < js.find('}', f),
+                  "the flight's row folded into the ICAO's at its logon: %s", js.c_str());
+        }
     }
 
     std::printf("2. synthetic bursts (RRC 0.31, 3 Hz offset; SNR in the symbol bandwidth): decoded of %d\n", quick ? 4 : 10);
@@ -262,6 +322,29 @@ int main(int argc, char** argv) {
         int ok = 0; for (int i = 0; i < N; ++i) ok += synthOnce(0, 2.0, -12.0, -3.0, 5, uint32_t(500 + i));
         std::printf("   300 bit/s, a second path 3 dB down 1.25 symbols late, -12 Hz, 2 dB: %d of %d\n", ok, N);
         CHECK(ok >= N - 2, "multipath %d of %d", ok, N);
+        /* ★★★ 12-01 BURSTS IN CONSECUTIVE SLOTS (2.133 s apart): the second was lost while the first was held to the longest
+         *  frame's end (RX888 6535 kHz: KAC351 decoded, ANA216 two seconds later not). Three single-slot bursts, a slot apart. */
+        {
+            std::mt19937 rng(4242);
+            const int slot = int(std::lround(32.0 / 15.0 * vibehfdl::kWorkRate));
+            std::vector<cf32> all;
+            const char* fl[3] = { "SLOTA1", "SLOTB2", "SLOTC3" };
+            for (int b = 0; b < 3; ++b) {
+                auto mp = perfMpdu(20 + b, 6, fl[b], 40.0 + b, 30.0);
+                std::vector<cf32> sym, x;
+                burstSymbols(0, mp, sym);
+                modulate(sym, x, 2.0, 12.0, -99, 0, rng);
+                const size_t at = size_t(b * slot);
+                if (all.size() < at + x.size()) all.resize(at + x.size(), cf32(0, 0));
+                for (size_t i = 0; i < x.size(); ++i) all[at + i] += x[i];
+            }
+            all.resize(all.size() + 7200 * 6, cf32(0, 0));
+            vibehfdl::Demod d(vibehfdl::kWorkRate);
+            std::set<std::string> got;
+            for (size_t o = 0; o < all.size(); o += 4096) d.feed(all.data() + o, int(std::min<size_t>(4096, all.size() - o)), [&](const vibehfdl::Message& m) { got.insert(m.flight); });
+            std::printf("   three bursts a slot apart (2.133 s): %zu of 3 decoded\n", got.size());
+            CHECK(got.size() == 3, "bursts in consecutive slots: %zu of 3", got.size());
+        }
     }
 
     std::printf("3. noise only: %s at 7200 S/s, zero messages\n", quick ? "2 min" : "20 min");
