@@ -137,18 +137,18 @@ inline uint8_t clamp8(float v) { return (uint8_t)(v < 0.0f ? 0 : (v > 255.0f ? 2
 // ── Tuning (see docs/v12/SSTV-V2.md: each was set on the synthetic matrix and the recordings) ───────────────
 constexpr double kBandLo = 600.0, kBandHi = 2800.0;   // the analytic band-pass
 constexpr double kAgcTau = 3.0;                       // s — the lag products' power normalisation
-constexpr float  kPScale = 4096.0f;                   // int16 storage scale of a normalised lag product
+constexpr float  kZScale = 8192.0f;                   // int16 storage scale of the normalised analytic signal
+constexpr int    kQLag = 4;                           // the sync score's lag: 1200 vs 1500 Hz is 0.63 rad apart
 #ifndef SSTV_QRATE
 #define SSTV_QRATE 4
 #endif
 constexpr int    kQRate = SSTV_QRATE;                          // sync-score cells: one per 4 samples
 constexpr float  kQUnit = 250.0f;                     // int units of q per sample in the prefix
 constexpr double kSyncMid = 1350.0, kSyncSlope = 150.0;   // q: +1 at ≤ 1200 Hz, −1 at ≥ 1500 Hz
-constexpr double kVisThresh = 0.40;                   // VIS header score to fire
-constexpr double kConfirm = 0.30;                     // mean sync score over the first lines to start a picture
+constexpr double kVisThresh = 0.10;                   // VIS header score to fire (share of energy in its tones)
+constexpr double kConfirmZ = 6.0;                     // the first lines' sync train, in standard deviations of the rest
+constexpr double kConfirmZWeak = 3.0;                 // …when the header was read cleanly (a weak picture)
 constexpr double kNoVisPeak = 0.45, kNoVisContrast = 0.35;   // a sync train with no VIS
-constexpr double kEndMean = 0.08;                     // mean sync score under which a picture has ended
-constexpr double kFitMin = 0.10;                      // the finished picture's fitted train must score this
 constexpr double kHistoryS = 24.0;                    // audio kept while idle (the no-VIS search looks back over it)
 constexpr double kNoVisWindowS = 14.0;
 
@@ -174,24 +174,35 @@ struct SstvDecoder::Impl {
     //   a 3 dB one half of it, and a weak sync pulse reads several hundred Hz high. So the noise power is measured as the
     //   picture comes in (the M2M4 moment estimator: a constant-envelope signal in complex Gaussian noise has
     //   E|z|⁴ = A² + 4AN + 2N², E|z|² = A + N) and N·r is taken off every window sum before its angle.
-    std::complex<double> rN{0, 0};
+    std::complex<double> rN{0, 0}, rNq{0, 0};   // at lag 1 and at the sync score's lag
     static constexpr int kNSeg = 128;
     std::vector<float> nseg, aseg, gseg; int64_t nBase = 0;   // noise power (input units) per segment, and the normalisation then
     double nA2 = 0, nA4 = 0; int nCnt = 0;
 
-    // ── stores (absolute P index m; P[m] = z[m]·z*[m−1]) ──
-    std::vector<int16_t> ps; int64_t pBase = 0;                 // lag products, interleaved int16
-    int64_t pEnd() const { return pBase + (int64_t)(ps.size() / 2); }
-    std::vector<int32_t> qp; int64_t qBase = 0;                 // prefix of q cells; qp[0] at cell qBase
-    int64_t qNext = 0;                                          // next P index whose q is to be computed
-    double qAcc = 0; int qAccN = 0;
-    int Ws = 13, Wh = 6;                                        // the 1 ms window of the sync score
+    // ── stores (absolute sample index m at the internal rate; P[m] = z[m]·z*[m−1], the lag product) ──
+    std::vector<int16_t> zs; int64_t pBase = 0;                 // z, normalised to unit mean power, interleaved int16
+    int64_t pEnd() const { return pBase + (int64_t)(zs.size() / 2); }
+    std::vector<float> zf;                                      // scratch
+    // ★ TWO sync scores: DETECTION (a 2 ms window — the quieter, for finding and holding a weak train) and TIMING (1 ms —
+    //   inside Martin's 0.572 ms of porch either side of the pulse, so the picture's own pixels never move the edge)
+    struct QStream { std::vector<int32_t> qp; double acc = 0; int accN = 0; int Wh = 6; };
+    QStream qs[2];                                              // [0] detection, [1] timing
+    int64_t qBase = 0;                                          // qs[*].qp[0] is at cell qBase
+    int64_t qNext = 0;                                          // next index whose q is to be computed
+    int Wh = 12;                                                // the widest sync-score half-window
     double qDelta = 0;                                          // mistuning the sync score assumes
 
-    // ── VIS: 1 ms frames of Σp and Σ|p| (cumulative), absolute frame index ──
-    int F = 12;
-    std::vector<double> cRe, cIm, cA; int64_t fBase = 0;       // cumulative to the START of frame fBase + i
-    double fRe = 0, fIm = 0, fA = 0; int fN = 0; int64_t fCur = 0;
+    // ── VIS: per 1 ms frame, the DFT of the signal at every tone the header can use (a 20 Hz grid, 940–2060 Hz), and
+    //    its energy — cumulative, so any element's tone energy is two look-ups (absolute frame index) ──
+    static constexpr int kNF = 57;            // tone grid: 940 + 20·j Hz
+    static constexpr double kF0 = 940.0, kDF = 20.0;
+    int F = 12, R = 4, nW = 3;                // samples a frame; mixed-down samples summed per DFT input; inputs a frame
+    std::vector<std::complex<double>> cT;     // [frame][kNF] cumulative DFT
+    std::vector<double> cE;                   // cumulative energy of the DFT inputs
+    int64_t fBase = 0, fCur = 0; int fN = 0;
+    std::complex<float> fAcc[kNF]; float fEn = 0; std::complex<float> wAcc{0, 0}; int wN = 0; int64_t wIdx = 0;
+    std::complex<double> mixOsc{1, 0}, mixStep{1, 0};
+    std::complex<double> tOsc[kNF], tStep[kNF];
     double visBest = -1; int64_t visBestT = 0; double visBestDelta = 0; float visBestBits[8] = {0};
     int64_t visMuteUntil = 0;
 
@@ -202,6 +213,7 @@ struct SstvDecoder::Impl {
 
     struct Cand { const Mode* m; double prior; };
     std::vector<Cand> cands; double confPhi0 = 0; double confDelta = 0; int confTries = 0; bool confFromVis = true;
+    bool confStrongVis = false;           // a header read cleanly: its sync train need only stand out, not dominate
 
     struct Pic {
         const Mode* m = nullptr;
@@ -219,7 +231,7 @@ struct SstvDecoder::Impl {
     } pic;
 
     // scratch
-    std::vector<float> preRe, preIm, sRe, sIm, vals[4], tmpA;
+    std::vector<float> preRe, preIm, sRe, sIm, vals[4], tmpA, pq;
     std::vector<uint8_t> rowBuf;
 
     Impl(SstvDecoder& owner, double fs, bool as, bool ad) : o(owner), fsIn(fs > 1000 ? fs : 12000), autoSync(as), adaptive(ad) {
@@ -249,12 +261,19 @@ struct SstvDecoder::Impl {
             auto h = [&](int j) { return std::complex<double>(tapRe[nTaps - 1 - j], tapIm[nTaps - 1 - j]); };
             for (int j = 0; j < nTaps; j++) { den += std::norm(h(j)); if (j - D >= 0) num += h(j) * std::conj(h(j - D)); }
             rN = num / den;
+            num = 0; for (int j = 0; j < nTaps; j++) if (j - kQLag * D >= 0) num += h(j) * std::conj(h(j - kQLag * D));
+            rNq = num / den;
         }
         xin.assign(nTaps - 1, 0.0f); xBase = -(nTaps - 1); nextOut = 0;
         F = std::max(1, (int)std::lround(fsI / 1000.0));
-        Ws = std::max(3, (int)std::lround(fsI * 0.001) | 1); Wh = (Ws - 1) / 2;
-        cRe.assign(1, 0.0); cIm.assign(1, 0.0); cA.assign(1, 0.0);
-        qp.assign(1, 0);
+        qs[0].Wh = std::max(1, (int)std::lround(fsI * 1.0e-3));   // 2 ms
+        qs[1].Wh = std::max(1, (int)std::lround(fsI * 0.5e-3));   // 1 ms
+        Wh = qs[0].Wh;
+        R = (F % 4 == 0) ? 4 : (F % 3 == 0) ? 3 : (F % 2 == 0) ? 2 : 1; nW = F / R;
+        cT.assign(kNF, std::complex<double>(0, 0)); cE.assign(1, 0.0);
+        mixStep = std::polar(1.0, -2 * kPi * 1500.0 / fsI);
+        for (int j = 0; j < kNF; j++) { tOsc[j] = 1.0; tStep[j] = std::polar(1.0, -2 * kPi * (kF0 + kDF * j - 1500.0) * R / fsI); fAcc[j] = 0; }
+        for (auto& q : qs) q.qp.assign(1, 0);
         status("Waiting for signal...");
     }
 
@@ -290,8 +309,8 @@ struct SstvDecoder::Impl {
         //   the int16 store would clip its products for seconds while a slow average caught up
         if (agcE < 0) agcE = eb;
         else agcE += (1.0 - std::exp(-nz / ((eb > agcE ? 0.02 : kAgcTau) * fsI))) * (eb - agcE);
-        const float g = (float)(1.0 / agcE);
-        const size_t s0 = ps.size();
+        const float g = (float)(1.0 / agcE), gz = (float)std::sqrt(g) * kZScale;
+        const size_t s0 = zs.size();
         for (int i = 0; i < nz; i++) {   // the noise power, by M2M4 over each kNSeg samples
             const double a = (zb[2 * i + 2] * zb[2 * i + 2] + zb[2 * i + 3] * zb[2 * i + 3]);
             nA2 += a; nA4 += a * a;
@@ -302,58 +321,95 @@ struct SstvDecoder::Impl {
                 nA2 = nA4 = 0; nCnt = 0;
             }
         }
-        ps.resize(s0 + (size_t)nz * 2);
+        zs.resize(s0 + (size_t)nz * 2);
         for (int i = 0; i < nz * 2; i++) {
-            const float v = pb[i] * g * kPScale;
-            ps[s0 + i] = (int16_t)(v > 32767.f ? 32767 : (v < -32767.f ? -32767 : (int)std::lrint(v)));
+            const float v = zb[2 + i] * gz;
+            zs[s0 + i] = (int16_t)(v > 32767.f ? 32767 : (v < -32767.f ? -32767 : (int)std::lrint(v)));
         }
-        // VIS frames (from the quantised values, as everything else sees them)
+        // VIS: mix the (normalised) signal down by 1500 Hz, sum R samples, and take each DFT input into every tone's sum
+        const float gn = (float)std::sqrt(g);
         for (int i = 0; i < nz; i++) {
-            const float re = ps[s0 + 2 * i] * (1.0f / kPScale), im = ps[s0 + 2 * i + 1] * (1.0f / kPScale);
-            fRe += re; fIm += im; fA += std::sqrt(re * re + im * im);
+            const std::complex<double> v = std::complex<double>(zb[2 * i + 2] * gn, zb[2 * i + 3] * gn) * mixOsc;
+            mixOsc *= mixStep;
+            wAcc += std::complex<float>((float)v.real(), (float)v.imag());
+            if (++wN == R) {
+                fEn += std::norm(wAcc);
+                for (int j = 0; j < kNF; j++) {
+                    const std::complex<double> t = tOsc[j];
+                    fAcc[j] += wAcc * std::complex<float>((float)t.real(), (float)t.imag());
+                    tOsc[j] = t * tStep[j];
+                }
+                wAcc = 0; wN = 0; wIdx++;
+            }
             if (++fN == F) {
-                cRe.push_back(cRe.back() + fRe); cIm.push_back(cIm.back() + fIm); cA.push_back(cA.back() + fA);
-                fRe = fIm = fA = 0; fN = 0; fCur++;
+                const size_t base = cT.size() - kNF;
+                for (int j = 0; j < kNF; j++) { cT.push_back(cT[base + j] + std::complex<double>(fAcc[j])); fAcc[j] = 0; }
+                cE.push_back(cE.back() + fEn); fEn = 0;
+                fN = 0; fCur++;
+                if ((fCur & 255) == 0) {   // keep the oscillators on the unit circle
+                    mixOsc /= std::abs(mixOsc);
+                    for (int j = 0; j < kNF; j++) tOsc[j] /= std::abs(tOsc[j]);
+                }
                 onFrame();
             }
         }
         advanceQ();
     }
 
+    /** Lag-L products z[k]·z*[k−L] for k ∈ [lo, hi), normalised units, into out (interleaved); zero off the store. */
+    void products(int64_t lo, int64_t hi, int L, float* out) {
+        const int n = (int)(hi - lo);
+        zf.assign((size_t)(n + L) * 2, 0.0f);
+        const int64_t a = std::max(lo - L, pBase), b = std::min(hi, pEnd());
+        if (b > a) sstvk::i16ToF32(&zs[(size_t)(a - pBase) * 2], &zf[(size_t)(a - (lo - L)) * 2], (int)(b - a) * 2, 1.0f / kZScale);
+        sstvk::lagProduct(zf.data(), out, n, L);
+    }
+
     // ── the sync score q, its prefix by cells of kQRate samples ──
     void advanceQ() {
-        const int64_t hi = pEnd() - Wh;          // q[i] needs p up to i + Wh
+        constexpr int kH = kQLag / 2;            // a lag-L product z[k]·z*[k−L] is centred on k − L/2
+        const int64_t hi = pEnd() - Wh - kH;     // q[i] needs z up to i + Wh + L/2
         if (hi <= qNext) return;
         const int64_t lo = qNext;
         const int n = (int)(hi - lo);
         // window sums over [i − Wh, i + Wh] from a local prefix
-        const int64_t a0 = std::max(pBase, lo - Wh);
-        const int m = (int)(hi + Wh - a0);
+        const int64_t a0 = std::max(pBase, lo - Wh + kH);
+        const int m = (int)(hi + Wh + kH - a0);
         preRe.resize(m + 1); preIm.resize(m + 1); tmpA.resize(m + 1);
+        pq.resize((size_t)m * 2);
+        products(a0, a0 + m, kQLag, pq.data());
+        // the magnitude reference: (|z[k]|² + |z[k−L]|²)/2, from the same span
         double r = 0, im = 0, ab = 0;
         preRe[0] = preIm[0] = tmpA[0] = 0;
         for (int k = 0; k < m; k++) {
-            const size_t j = (size_t)(a0 - pBase + k) * 2;
-            const float x = ps[j] * (1.0f / kPScale), y = ps[j + 1] * (1.0f / kPScale);
-            r += x; im += y; ab += std::sqrt(x * x + y * y);
+            const float x = pq[2 * k], y = pq[2 * k + 1];
+            const float* z1 = &zf[(size_t)(k + kQLag) * 2]; const float* z0 = &zf[(size_t)k * 2];
+            r += x; im += y; ab += 0.5 * (z1[0] * z1[0] + z1[1] * z1[1] + z0[0] * z0[0] + z0[1] * z0[1]);
             preRe[k + 1] = (float)r; preIm[k + 1] = (float)im; tmpA[k + 1] = (float)ab;
         }
         sRe.resize(n); sIm.resize(n); vals[0].resize(n); vals[1].resize(n);
         const double nNow = noiseAt((double)lo, 0.5 * fsI), nAbs = nNow + 1e-6;
-        const std::complex<double> nb = nNow * rN;
-        for (int i = 0; i < n; i++) {
-            const int64_t c = lo + i;
-            const int a = (int)(std::max(a0, c - Wh) - a0), b = (int)(std::min(hi + Wh, c + Wh + 1) - a0);
-            sRe[i] = preRe[b] - preRe[a] - (float)((b - a) * nb.real()); sIm[i] = preIm[b] - preIm[a] - (float)((b - a) * nb.imag());
-            vals[1][i] = tmpA[b] - tmpA[a] + (float)((b - a) * nAbs);   // + the noise's own: silence or noise scores ~0, not ±1
-        }
-        sstvk::syncScore(sRe.data(), sIm.data(), vals[1].data(), vals[0].data(), n,
-                         (float)(fsI / (2 * kPi)), (float)(kSyncMid + qDelta), (float)(1.0 / kSyncSlope));
-        for (int i = 0; i < n; i++) {
-            qAcc += vals[0][i];
-            if (++qAccN == kQRate) {
-                qp.push_back(qp.back() + (int32_t)std::lround(qAcc * kQUnit));
-                qAcc = 0; qAccN = 0;
+        const std::complex<double> nb = nNow * rNq;
+        // the products' angle is measured from the band centre (1700 Hz) so the lag-4 angle cannot wrap
+        const std::complex<float> rot = std::polar(1.0f, (float)(-2 * kPi * 1700.0 * kQLag / fsI));
+        for (auto& q : qs) {
+            const int wh = q.Wh;
+            for (int i = 0; i < n; i++) {
+                const int64_t c = lo + i;
+                const int a = (int)(std::max(a0, c - wh + kH) - a0), b = (int)(std::min(a0 + m, c + wh + kH + 1) - a0);
+                const std::complex<float> sv = std::complex<float>(preRe[b] - preRe[a] - (float)((b - a) * nb.real()),
+                                                                   preIm[b] - preIm[a] - (float)((b - a) * nb.imag())) * rot;
+                sRe[i] = sv.real(); sIm[i] = sv.imag();
+                vals[1][i] = tmpA[b] - tmpA[a] + (float)((b - a) * nAbs);   // + the noise's own: silence or noise scores ~0, not ±1
+            }
+            sstvk::syncScore(sRe.data(), sIm.data(), vals[1].data(), vals[0].data(), n,
+                             (float)(fsI / (2 * kPi * kQLag)), (float)(kSyncMid + qDelta - 1700.0), (float)(1.0 / kSyncSlope));
+            for (int i = 0; i < n; i++) {
+                q.acc += vals[0][i];
+                if (++q.accN == kQRate) {
+                    q.qp.push_back(q.qp.back() + (int32_t)std::lround(q.acc * kQUnit));
+                    q.acc = 0; q.accN = 0;
+                }
             }
         }
         qNext = hi;
@@ -380,7 +436,8 @@ struct SstvDecoder::Impl {
         return N > 0 ? 10.0 * std::log10(std::max(1e-3, A / N)) : 99;
     }
     /** ∫q from the store's start to t (P index units, fractional), in q·samples·kQUnit. */
-    inline double Qf(double t) const {
+    inline double Qf(double t, int w = 0) const {
+        const std::vector<int32_t>& qp = qs[w].qp;
         const double c = t / kQRate;
         double j = std::floor(c);
         int64_t jr = (int64_t)j - qBase;
@@ -390,71 +447,90 @@ struct SstvDecoder::Impl {
         return qp[(size_t)jr] + (c - j) * (qp[(size_t)jr + 1] - qp[(size_t)jr]);
     }
     /** The sync score of a pulse of `len` samples starting at t: −1 … +1. */
-    inline double eAt(double t, double len) const { return (Qf(t + len) - Qf(t)) / (kQUnit * len); }
+    inline double eAt(double t, double len, int w = 0) const { return (Qf(t + len, w) - Qf(t, w)) / (kQUnit * len); }
     /** The line-clock template: the second half of the pulse against the porch after it (edge > 0), or the whole pulse. */
-    inline double eSync(double t, double len, double edge) const {
-        if (edge <= 0) return eAt(t, len);
+    inline double eSync(double t, double len, double edge, int w = 0) const {
+        if (edge <= 0) return eAt(t, len, w);
         const double h = 0.5 * len;
-        return (Qf(t + len) - Qf(t + h) - (Qf(t + len + edge) - Qf(t + len))) / (kQUnit * (h + edge));
+        return (Qf(t + len, w) - Qf(t + h, w) - (Qf(t + len + edge, w) - Qf(t + len, w))) / (kQUnit * (h + edge));
     }
-    double qAvailable() const { return (double)(qBase + (int64_t)qp.size() - 1) * kQRate; }
+    double qAvailable() const { return (double)(qBase + (int64_t)qs[0].qp.size() - 1) * kQRate; }
 
     double ms2s(double ms) const { return ms * 1e-3 * fsI; }
 
     // ═══ VIS ════════════════════════════════════════════════════════════════════════════════
-    struct El { double f, rho; };
-    El frames(int64_t a, int64_t b) const {   // absolute frames [a, b)
+    /** The share of frames [a, b)'s energy at grid tone j: 1 for a pure tone there, ~1/n on noise (n DFT inputs). */
+    double toneFrac(int64_t a, int64_t b, int j) const {
         const int64_t ia = a - fBase, ib = b - fBase;
-        if (ia < 0 || ib >= (int64_t)cRe.size() || ib <= ia) return {0, 0};
-        const std::complex<double> nb = noiseAt(0.5 * (a + b) * F, 0.5 * fsI) * rN * (double)((b - a) * F);
-        const double re = cRe[ib] - cRe[ia] - nb.real(), im = cIm[ib] - cIm[ia] - nb.imag(), A = cA[ib] - cA[ia];
-        return { std::atan2(im, re) * fsI / (2 * kPi), A > 0 ? std::sqrt(re * re + im * im) / A : 0 };
+        if (ia < 0 || ib >= (int64_t)cE.size() || ib <= ia || j < 0 || j >= kNF) return 0;
+        const double E = cE[(size_t)ib] - cE[(size_t)ia];
+        if (E <= 0) return 0;
+        const std::complex<double> c = cT[(size_t)ib * kNF + j] - cT[(size_t)ia * kNF + j];
+        return std::norm(c) / (E * (double)((b - a) * nW));
     }
-    /** The header score with its start bit at frame T (1 ms frames). */
+    /** The header score with its start bit at frame T (1 ms frames), at the best mistuning on the 20 Hz grid: the
+     *  share of energy at 1900 Hz over the leader (30 ms blocks, added — the leader is too long for one coherent sum at
+     *  an unknown offset), at 1200 Hz over the start and stop bits, and at 1100 or 1300 Hz over each bit — each the
+     *  matched filter (a DFT over the element) of its tone, so the header is still found well below 0 dB. */
     double visScore(int64_t T, double& delta, float bits[8]) const {
-        const El L = frames(T - 285, T - 15);
-        if (L.rho < 0.25) return -1;
-        delta = L.f - 1900.0;
-        if (std::fabs(delta) > 250) return -1;
-        double s = L.rho;
-        auto near = [&](const El& e, double target) {
-            const double err = (e.f - delta - target) / 70.0;
-            return e.rho * (1.0 - std::min(2.0, err * err));
-        };
-        const El st = frames(T + 5, T + 25), sp = frames(T + 275, T + 295);
-        s += 2.0 * (near(st, 1200) + near(sp, 1200));   // the start and stop bits pin the timing: a header read one bit
-                                                         // early or late still finds 1100/1300 Hz in every bit slot
-        for (int k = 0; k < 8; k++) {
-            const El b = frames(T + 35 + 30 * k, T + 55 + 30 * k);
-            const double d = b.f - delta - 1200.0;                 // −100 = a one (1100 Hz), +100 = a zero
-            const double err = (std::fabs(d) - 100.0) / 70.0;
-            s += b.rho * (1.0 - std::min(2.0, err * err));
-            bits[k] = (float)(b.rho * std::max(-1.5, std::min(1.5, -d / 100.0)));
+        double best = -1; int bd = 0;
+        const int j19 = (int)std::lround((1900.0 - kF0) / kDF), j12 = (int)std::lround((1200.0 - kF0) / kDF);
+        const int j11 = (int)std::lround((1100.0 - kF0) / kDF), j13 = (int)std::lround((1300.0 - kF0) / kDF);
+        double lead[15] = {0};
+        for (int d = -7; d <= 7; d++) {
+            double L = 0;
+            for (int k = 0; k < 9; k++) L += toneFrac(T - 285 + 30 * k, T - 285 + 30 * (k + 1), j19 + d);
+            L /= 9; lead[d + 7] = L;
+            const double st = toneFrac(T + 3, T + 27, j12 + d), sp = toneFrac(T + 273, T + 297, j12 + d), ss = 0.5 * (st + sp);
+            double bt = 0;
+            for (int k = 0; k < 8; k++) {
+                const int64_t a = T + 33 + 30 * k, b = a + 24;
+                bt += std::max(toneFrac(a, b, j11 + d), toneFrac(a, b, j13 + d));
+            }
+            bt /= 8;
+            // ★ the weakest part: every part of the header must be there, as strong as the leader says the signal is —
+            //   a leader alone (the header read a bit, or nine, early) scores nothing
+            double sc = std::min({L, ss, bt});
+            if (st < 0.3 * L || sp < 0.3 * L) sc = 0;
+            if (sc > best) { best = sc; bd = d; }
         }
-        return s / 13.0;
+        // the mistuning: the grid step, refined on the leader's energy (a parabola through its three best)
+        double frac = 0;
+        if (bd > -7 && bd < 7) {
+            const double y0 = lead[bd + 6], y1 = lead[bd + 7], y2 = lead[bd + 8], den = y0 - 2 * y1 + y2;
+            if (den < 0) frac = std::max(-0.5, std::min(0.5, 0.5 * (y0 - y2) / den));
+        }
+        delta = kDF * (bd + frac);
+        for (int k = 0; k < 8; k++) {   // soft bits: + = a one (1100 Hz)
+            const int64_t a = T + 33 + 30 * k, b = a + 24;
+            bits[k] = (float)(toneFrac(a, b, j11 + bd) - toneFrac(a, b, j13 + bd));
+        }
+        return best;
     }
     void onFrame() {
         // keep ~1.4 s of frames
-        if ((int64_t)cRe.size() > 2600) {
-            const size_t k = cRe.size() - 1400;
-            cRe.erase(cRe.begin(), cRe.begin() + k); cIm.erase(cIm.begin(), cIm.begin() + k); cA.erase(cA.begin(), cA.begin() + k);
+        if ((int64_t)cE.size() > 2600) {
+            const size_t k = cE.size() - 1400;
+            cE.erase(cE.begin(), cE.begin() + k); cT.erase(cT.begin(), cT.begin() + k * kNF);
             fBase += (int64_t)k;
         }
         const int64_t T = fCur - 300;
         if (T - 285 < fBase || T < visMuteUntil) { tick(); return; }
         double delta = 0; float bits[8];
         const double s = visScore(T, delta, bits);
+        if (std::getenv("SSTV_RX_VISDBG") && s > 0.05) std::fprintf(stderr, "vis T %lld score %.3f delta %.1f\n", (long long)T, s, delta);
         if (s >= kVisThresh && s > visBest) { visBest = s; visBestT = T; visBestDelta = delta; std::memcpy(visBestBits, bits, sizeof bits); }
         if (visBest >= kVisThresh && T - visBestT > 45) {   // past the next bit's alignment
             const int64_t t = visBestT; const double dl = visBestDelta; float b[8]; std::memcpy(b, visBestBits, sizeof b);
+            const double sc = visBest;
             visBest = -1; visMuteUntil = t + 400;
-            onVis(t, dl, b);
+            onVis(t, dl, b, sc);
         }
         tick();
     }
 
     // ═══ Mode candidates from a VIS (soft, over the valid codes) ═══════════════════════════════
-    void onVis(int64_t T, double delta, const float bits[8]) {
+    void onVis(int64_t T, double delta, const float bits[8], double visSc) {
         const int64_t tP = T * F;                            // the start bit, P index
         if (st == St::Play) {
             // A header mid-picture ends it — unless the picture's own sync train runs straight through it (then the
@@ -499,6 +575,11 @@ struct SstvDecoder::Impl {
             cands.push_back({s.m, (s.metric - sc[0].metric) / std::max(1e-6, tot)});
         }
         if (cands.empty()) return;
+        {   // how clearly the header named its mode: the best code against the next different mode, in bit-metric units
+            double second = -1e9;
+            for (auto& x : sc) if (x.m != sc[0].m) { second = x.metric; break; }
+            confStrongVis = visSc >= 0.12 && (sc[0].metric - second) >= 0.25 * tot;
+        }
         if (o.onMode) o.onMode(cands[0].m->index, cands[0].m->name);
         status(std::string("Decoding ") + cands[0].m->name + "...");
         confPhi0 = (double)tP + ms2s(300.0); confDelta = delta; confTries = 0; confFromVis = true;
@@ -511,8 +592,9 @@ struct SstvDecoder::Impl {
      *  times the pulse by its trailing edge (see Mode::edgeMs). */
     double train(const Mode& m, double phi, double P, double P0, int a, int b, bool edge = false) const {
         const double sc = P / P0, so = ms2s(m.syncOffMs) * sc, Ls = ms2s(m.syncMs) * sc, ed = edge ? ms2s(m.edgeMs) * sc : 0.0;
+        const int w = edge ? 1 : 0;
         double s = 0;
-        for (int l = a; l < b; l++) s += eSync(phi + l * P + so, Ls, ed);
+        for (int l = a; l < b; l++) s += eSync(phi + l * P + so, Ls, ed, w);
         return b > a ? s / (b - a) : -1;
     }
     /** The straight line through the sync-pulse train of lines [a, b): a grid search over (phase, period) — a Hough
@@ -549,9 +631,10 @@ struct SstvDecoder::Impl {
         };
         refine(best, 6, false);
         const double boxScore = best;
-        if (m.edgeMs > 0) {
-            // the trailing edge: a local grid (one sample, ±2 period steps), then halving
-            const double rE = ms2s(m.edgeMs) + ms2s(1.0);
+        {
+            // the fine timing on the 1 ms score (the trailing edge where there is a porch): a local grid (one sample,
+            // ±2 period steps), then halving
+            const double rE = ms2s(std::max(m.edgeMs, 0.5)) + ms2s(1.0);
             const double cT = bT, cP = bP;
             double eb = -1e9;
             const int nE = (int)std::ceil(rE), nQ = fixP ? 0 : 2;
@@ -573,6 +656,35 @@ struct SstvDecoder::Impl {
         if (st == St::Idle) idleStep();
     }
 
+    /** The train score s at phi against the same lines at 24 other phases across the line (away from the pulse). */
+    double zScore(const Mode& m, double phi, double P0, int K, double s) const {
+        double sum = 0, sum2 = 0; int n = 0;
+        const double Ls = ms2s(m.syncMs);
+        for (int k = 1; k < 25; k++) {
+            const double d = P0 * k / 25.0;
+            if (d < 2 * Ls || P0 - d < 2 * Ls) continue;
+            const double v = train(m, phi + d, P0, P0, 0, K);
+            sum += v; sum2 += v * v; n++;
+        }
+        if (n < 4) return 0;
+        const double mu = sum / n, sd = std::sqrt(std::max(1e-12, sum2 / n - mu * mu));
+        return (s - mu) / std::max(sd, 0.01);
+    }
+    /** Lines [a, b) of the picture: the z-score of their mean sync score sm against 12 other phases of the same lines. */
+    double recentZ(int a, int b, double sm, double& mu, double& sd) const {
+        const Mode& m = *pic.m;
+        const double Ls = ms2s(m.syncMs) * (pic.P / pic.P0);
+        double sum = 0, sum2 = 0; int n = 0;
+        for (int k = 1; k < 13; k++) {
+            const double d = pic.P * k / 13.0;
+            if (d < 2 * Ls || pic.P - d < 2 * Ls) continue;
+            const double v = train(m, pic.phi + d, pic.P, pic.P0, a, b, true);
+            sum += v; sum2 += v * v; n++;
+        }
+        if (n < 4) { mu = 0; sd = 1; return 99; }
+        mu = sum / n; sd = std::sqrt(std::max(1e-12, sum2 / n - mu * mu));
+        return (sm - mu) / std::max(sd, 0.005);
+    }
     int confirmLines(const Mode& m) const { return std::max(4, std::min(12, (int)std::ceil(2.0 / (m.lineMs * 1e-3)))); }
 
     void confirmStep() {
@@ -583,18 +695,22 @@ struct SstvDecoder::Impl {
             need = std::max(need, confPhi0 + ms2s(c.m->startExtraMs + 45.0) + K * ms2s(c.m->lineMs) + ms2s(c.m->syncMs));
         }
         if (qAvailable() < need) return;
-        double best = -1e9, bPhi = 0; const Mode* bm = nullptr;
+        double best = -1e9, bPhi = 0, bZ = 0, bS = 0; const Mode* bm = nullptr;
         for (auto& c : cands) {
             const Mode& m = *c.m;
             const int K = confirmLines(m) * (confTries + 1);
             const double P0 = ms2s(m.lineMs);
             double phi = confPhi0 + ms2s(m.startExtraMs), P = P0;
             const double s = fit(m, phi, P, P0, 0, K, ms2s(40.0), 0, true);
-            const double total = s + 1.0 * c.prior;
-            if (total > best) { best = total; bPhi = phi; bm = &m; }
+            // ★ how far the train stands above the same lines read at any other phase: a z-score, so the test is the
+            //   same at 30 dB and at 0 dB (where even the true pulses score only ~0.1)
+            const double z = zScore(m, phi, P0, K, s);
+            const double total = std::min(z, 12.0) / 12.0 + 1.0 * c.prior;
+            if (std::getenv("SSTV_RX_DEBUG")) std::fprintf(stderr, "  cand %s s %.3f z %.1f prior %.2f\n", m.name, s, z, c.prior);
+            if (total > best) { best = total; bPhi = phi; bm = &m; bZ = z; bS = s; }
         }
         if (std::getenv("SSTV_RX_DEBUG")) std::fprintf(stderr, "confirm: phi0 %.0f (%.3f s) best %.3f phi %.0f (%.3f s) %s\n", confPhi0, confPhi0 / fsI, best, bPhi, bPhi / fsI, bm ? bm->name : "-");
-        if (bm && best >= kConfirm) {
+        if (bm && ((bZ >= kConfirmZ && bS > 0.02) || (confStrongVis && bm == cands[0].m && bZ >= kConfirmZWeak))) {
             if (bm != cands[0].m) {   // the sync spacing overruled the header's first reading (a bit read wrong)
                 if (o.onMode) o.onMode(bm->index, bm->name);
                 status(std::string("Decoding ") + bm->name + "...");
@@ -602,7 +718,7 @@ struct SstvDecoder::Impl {
             startPicture(*bm, bPhi, ms2s(bm->lineMs), 0, confDelta);
             return;
         }
-        if (++confTries >= 2) {
+        if (++confTries >= 3) {
             status(std::string("ignored a ") + cands[0].m->name + " VIS \xe2\x80\x94 no picture followed");
             st = St::Idle;
         }
@@ -733,22 +849,23 @@ struct SstvDecoder::Impl {
         const Mode& m = *pic.m;
         const double sc = P / pic.P0, t = phi + l * P + ms2s(m.syncOffMs) * sc, Ls = ms2s(m.syncMs) * sc;
         const int64_t a = (int64_t)std::ceil(t + 0.25 * Ls), b = (int64_t)std::floor(t + 0.75 * Ls);
+        if (b <= a) return {0, 0};
+        std::vector<float> pr((size_t)(b - a) * 2);
+        const_cast<Impl*>(this)->products(a, b, 1, pr.data());
         double re = 0, im = 0;
-        int64_t n = 0;
-        for (int64_t k = std::max(a, pBase); k < std::min(b, pEnd()); k++) { re += ps[(size_t)(k - pBase) * 2]; im += ps[(size_t)(k - pBase) * 2 + 1]; n++; }
-        const std::complex<double> nb = noiseAt(t, 0.5 * fsI) * rN * (double)n * (double)kPScale;
+        for (int64_t k = 0; k < b - a; k++) { re += pr[(size_t)k * 2]; im += pr[(size_t)k * 2 + 1]; }
+        const std::complex<double> nb = noiseAt(t, 0.5 * fsI) * rN * (double)(b - a);
         return {re - nb.real(), im - nb.imag()};
     }
 
     /** Render one scan: npx pixels spread over [t0, t0 + dur), into out (frequency mapped 1500→0, 2300→255). */
     void renderScan(double t0, double dur, int npx, double ext, float* out) {
+        t0 += 0.5;   // the lag product P[k] = z[k]·z*[k−1] belongs to k − ½
         const int64_t lo = (int64_t)std::floor(t0 - ext) - 1, hi = (int64_t)std::ceil(t0 + dur + ext) + 1;
         const int m = (int)(hi - lo);
         preRe.resize(m + 1); preIm.resize(m + 1); tmpA.resize((size_t)m * 2);
-        // the stored products over the span (zero outside the store)
-        const int64_t a = std::max(lo, pBase), b = std::min(hi, pEnd());
-        std::fill(tmpA.begin(), tmpA.end(), 0.0f);
-        if (b > a) sstvk::i16ToF32(&ps[(size_t)(a - pBase) * 2], &tmpA[(size_t)(a - lo) * 2], (int)(b - a) * 2, 1.0f / kPScale);
+        // the lag products over the span (zero outside the store)
+        products(lo, hi, 1, tmpA.data());
         float r = 0, im = 0; preRe[0] = preIm[0] = 0;
         for (int k = 0; k < m; k++) { r += tmpA[2 * k]; im += tmpA[2 * k + 1]; preRe[k + 1] = r; preIm[k + 1] = im; }
         auto pre = [&](double x, float& pr, float& pi) {   // ∫ from lo to x
@@ -899,20 +1016,23 @@ struct SstvDecoder::Impl {
             if (pic.next >= 12 && pic.next - pic.lastFit >= (pic.next < 64 ? 8 : 16)) {
                 double phi = pic.phi, P = pic.P;
                 const double s = fit(m, phi, P, pic.P0, 0, pic.next, ms2s(m.syncMs) * 0.5, pic.lastFit ? 800 : 2500, false);
-                if (s > 0.15) { pic.phi = phi; pic.P = P; }
+                if (s > 0.02) { pic.phi = phi; pic.P = P; }
                 pic.lastFit = pic.next;
             }
-            // has it ended? the mean sync score over the last stretch
-            const int Nd = std::max(6, (int)std::ceil(3.0 / (m.lineMs * 1e-3)));   // ~3 s without its sync train
+            // ★ has it ended? Its sync train over the last ~3 s against the same lines read at other phases (a z-score:
+            //   a −3 dB picture's pulses score only ~0.05, but still stand well clear of the rest of its line)
+            const int Nd = std::max(6, (int)std::ceil(3.0 / (m.lineMs * 1e-3)));
             if (pic.next >= Nd) {
-                double s = 0; for (int k = pic.next - Nd; k < pic.next; k++) s += pic.ev[k];
-                if (std::getenv("SSTV_RX_DEBUG")) std::fprintf(stderr, "line %d ev %.3f mean%d %.3f\n", l, pic.ev[l], Nd, s / Nd);
-                if (s / Nd < kEndMean) {
-                    int last = pic.next - Nd;   // the last line of signal: walk back from where the dead stretch began
-                    for (int k = pic.next - 1; k >= 1; k--) {
-                        const double a = pic.ev[k], b = pic.ev[k - 1];
-                        if (a + b > 0.4) { last = k; break; }
-                    }
+                double sm = 0; for (int k = pic.next - Nd; k < pic.next; k++) sm += pic.ev[k];
+                sm /= Nd;
+                double mu = 0, sd = 1;
+                const double z = sm >= 0.3 ? 99 : recentZ(pic.next - Nd, pic.next, sm, mu, sd);
+                if (std::getenv("SSTV_RX_DEBUG")) std::fprintf(stderr, "line %d ev %.3f mean%d %.3f z %.1f\n", l, pic.ev[l], Nd, sm, z);
+                if (z < 2.0) {
+                    // the last line of signal: the last that stands clear of the other phases (one line's spread)
+                    const double th = mu + 2.5 * sd * std::sqrt((double)Nd);
+                    int last = pic.next - Nd;
+                    for (int k = pic.next - 1; k >= 1; k--) if (pic.ev[k] > th && pic.ev[k - 1] > mu) { last = k; break; }
                     finishPicture(-1, last + 1);
                     return;
                 }
@@ -935,8 +1055,8 @@ struct SstvDecoder::Impl {
         bool redraw = false, sheared = false; double ppm = 0;
         double phi = pic.phi, P = pic.P;
         if (autoSync && nGood >= 8) {
-            double s = fit(m, phi, P, pic.P0, 0, nGood, ms2s(m.syncMs) * 0.75, 2000, false);
-            if (s < kFitMin) {
+            fit(m, phi, P, pic.P0, 0, nGood, ms2s(m.syncMs) * 0.75, 2000, false);
+            if (zScore(m, phi, P, nGood, train(m, phi, P, pic.P0, 0, nGood)) < 4.0) {
                 status("alignment skipped \xe2\x80\x94 sync too weak");
                 phi = pic.phi; P = pic.P;
             } else {
@@ -983,18 +1103,20 @@ struct SstvDecoder::Impl {
         m -= m % kQRate;
         if (m <= pBase) return;
         // never past what the q prefix has consumed
-        m = std::min(m, (qBase + (int64_t)qp.size() - 1) * kQRate);
+        m = std::min(m, (qBase + (int64_t)qs[0].qp.size() - 1) * kQRate);
         if (m <= pBase) return;
         const size_t k = (size_t)(m - pBase);
-        ps.erase(ps.begin(), ps.begin() + std::min(ps.size(), k * 2));
+        zs.erase(zs.begin(), zs.begin() + std::min(zs.size(), k * 2));
         {   const int64_t sgi = m / kNSeg - nBase - 2;
             if (sgi > 0 && sgi < (int64_t)nseg.size()) { nseg.erase(nseg.begin(), nseg.begin() + sgi); aseg.erase(aseg.begin(), aseg.begin() + sgi); gseg.erase(gseg.begin(), gseg.begin() + sgi); nBase += sgi; } }
         pBase = m;
         const int64_t c = m / kQRate - qBase;
-        if (c > 0 && c < (int64_t)qp.size()) {
-            const int32_t base = qp[(size_t)c];
-            qp.erase(qp.begin(), qp.begin() + c);
-            for (auto& v : qp) v -= base;
+        if (c > 0 && c < (int64_t)qs[0].qp.size()) {
+            for (auto& q : qs) {
+                const int32_t base = q.qp[(size_t)c];
+                q.qp.erase(q.qp.begin(), q.qp.begin() + c);
+                for (auto& v : q.qp) v -= base;
+            }
             qBase += c;
         }
     }

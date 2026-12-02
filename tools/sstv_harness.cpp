@@ -18,7 +18,7 @@
 // is a clock/sample-rate artefact, and audio generated with a perfect clock would flatten out the
 // very thing under test. So this replays REAL recordings. Clean MP3s are the first gate, not the
 // last word: passing them proves the decoder handles a good signal, and off-air remains the proof.
-#include "decoders/sstv_decoder.h"
+#include "decoders/sstv_rx.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>

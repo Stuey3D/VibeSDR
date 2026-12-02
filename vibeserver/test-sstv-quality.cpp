@@ -21,7 +21,7 @@
 //
 //   test-sstv-quality            run the matrix and ASSERT (registered in scripts/run-tests.sh)
 //   test-sstv-quality --report   print the numbers only (used to measure the OLD decoder)
-#include "decoders/sstv_decoder.h"
+#include "decoders/sstv_rx.h"
 #include <atomic>
 #include <chrono>
 #include <cmath>

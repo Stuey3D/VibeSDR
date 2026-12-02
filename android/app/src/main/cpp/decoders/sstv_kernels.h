@@ -12,18 +12,18 @@
 namespace vibe {
 namespace sstvk {
 
-/** The LAG PRODUCT of the analytic signal: p[i] = z[i+1] · conj(z[i]) (interleaved re/im, n outputs from n+1 inputs),
- *  and Σ |z[i+1]|² over the block. The product's angle is the phase advance over one sample — the instantaneous
+/** The LAG PRODUCT of the analytic signal: p[i] = z[i+L] · conj(z[i]) (interleaved re/im, n outputs from n+L inputs),
+ *  and Σ |z[i+L]|² over the block. The product's angle is the phase advance over one sample — the instantaneous
  *  frequency — and its magnitude the signal power, so summing products over a window before taking the angle is an
  *  amplitude-weighted frequency estimate (weak, faded samples count for little; no click where |z| passes near 0). */
-static inline float lagProduct(const float* z, float* p, int n) {
+static inline float lagProduct(const float* z, float* p, int n, int L = 1) {
     int i = 0;
     float e = 0.0f;
 #if VIBE_NEON
     float32x4_t ev = vdupq_n_f32(0.0f);
     for (; i + 4 <= n; i += 4) {
         const float32x4x2_t a = vld2q_f32(z + 2 * i);
-        const float32x4x2_t b = vld2q_f32(z + 2 * i + 2);
+        const float32x4x2_t b = vld2q_f32(z + 2 * i + 2 * L);
         float32x4x2_t o;
         o.val[0] = vmlaq_f32(vmulq_f32(b.val[0], a.val[0]), b.val[1], a.val[1]);   // br·ar + bi·ai
         o.val[1] = vmlsq_f32(vmulq_f32(b.val[1], a.val[0]), b.val[0], a.val[1]);   // bi·ar − br·ai
@@ -36,7 +36,7 @@ static inline float lagProduct(const float* z, float* p, int n) {
     for (; i + 4 <= n; i += 4) {
         __m128 ar, ai, br, bi;
         vibedsp::sseLoad2(z + 2 * i, ar, ai);
-        vibedsp::sseLoad2(z + 2 * i + 2, br, bi);
+        vibedsp::sseLoad2(z + 2 * i + 2 * L, br, bi);
         const __m128 re = _mm_add_ps(_mm_mul_ps(br, ar), _mm_mul_ps(bi, ai));
         const __m128 im = _mm_sub_ps(_mm_mul_ps(bi, ar), _mm_mul_ps(br, ai));
         vibedsp::sseStore2(p + 2 * i, re, im);
@@ -45,7 +45,7 @@ static inline float lagProduct(const float* z, float* p, int n) {
     e = vibedsp::sseAddv(ev);
 #endif
     for (; i < n; ++i) {
-        const float ar = z[2 * i], ai = z[2 * i + 1], br = z[2 * i + 2], bi = z[2 * i + 3];
+        const float ar = z[2 * i], ai = z[2 * i + 1], br = z[2 * (i + L)], bi = z[2 * (i + L) + 1];
         p[2 * i] = br * ar + bi * ai;
         p[2 * i + 1] = bi * ar - br * ai;
         e += br * br + bi * bi;
