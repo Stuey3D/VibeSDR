@@ -3064,10 +3064,11 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
                                : `AGC ${(hwGainNow / 10).toFixed(1)} dB${ifText()}${pkText()}`);
       setClass(chip, 'fault', adcClipPct >= 0.01);
     },
-    onSigStat: (chan, floor, chanB, cal, snr, nrLive) => {
+    onSigStat: (chan, floor, chanB, cal, snr, nrLive, snrPk) => {
       if (!Number.isFinite(chan) || !Number.isFinite(floor)) return;
       nrLiveSeen(nrLive);   // ★★★ Adaptive NR: the level in use, for the status badge (NRnn)
       srvSnrDb = typeof snr === 'number' && Number.isFinite(snr) ? snr : NaN;   // ★ b101 the channel SNR (NaN = older server)
+      srvSnrPkDb = typeof snrPk === 'number' && Number.isFinite(snrPk) ? snrPk : NaN;   // ★★★ b101 the display SNR
       srvCalDb = typeof cal === 'number' && Number.isFinite(cal) ? cal : 0;   // ★ b101 display calibration (0 = none sent)
       // ★★ V12 VFO A/B round 3: `chan` is ALWAYS VFO A's (the listener's own channel) and `chanB` VFO B's, the same
       //    measurement every frame — each squelch row reads its own. The S METER follows the selected VFO (B's own
@@ -6146,6 +6147,11 @@ let srvCalDb = 0;
  *  `chan − floor`, a one-bin peak over a per-bin floor that read 6–15 dB high and moved with the FFT size. NaN = an older
  *  server: chan − floor as before. VFO A's figure; with B selected the meter falls back to B's chan − floor. */
 let srvSnrDb = NaN;
+/** ★★★ b101 THE METER'S DISPLAY SNR (`sig.snrPk`): the strongest component in the passband over the noise floor, both in a
+ *  fixed 100 Hz resolution bandwidth off the listener's own baseband (SnrPeakMeter in vibedsp) — what other SDR programs
+ *  call SNR (BBC 909 kHz on the RX888: ~64 here, `snr` 31). DISPLAY ONLY: the meter text shows it where it is sent;
+ *  `srvSnrDb` stays the channel figure. NaN = an older server, WFM, or VFO B: the meter shows what it showed before. */
+let srvSnrPkDb = NaN;
 /** ★★ V12 VFO A/B round 3: VFO A's own channel level (`sig.chan`) and VFO B's (`sig.chanB`, NaN = none) — each squelch
  *  row's figure. `srvChanDb` above is the METER's (the selected VFO's). */
 let srvChanADb = -160, srvChanBDb = NaN;
@@ -6306,7 +6312,11 @@ function updateSignal(bins: Float32Array, centerHz: number, bwHz: number) {
   //     so a client on an older VibeServer still gets a meter rather than a dead one.
   if (srvSigValid) { sigDb = srvChanDb; noiseDb = srvFloorDb; }
 
-  const snr = srvSigValid && Number.isFinite(srvSnrDb) && !(spec?.abOn && spec.abSel === 'B') ? srvSnrDb
+  // ★★★ b101 the DISPLAY SNR first (sig.snrPk — peak over floor at 100 Hz, zoom-independent); the channel SNR from a
+  //     server that does not send it; chan − floor from one older still. VFO A's figures; with B selected, B's chan − floor.
+  const vfoA = !(spec?.abOn && spec.abSel === 'B');
+  const snr = srvSigValid && vfoA && Number.isFinite(srvSnrPkDb) ? srvSnrPkDb
+    : srvSigValid && vfoA && Number.isFinite(srvSnrDb) ? srvSnrDb
     : Math.max(0, sigDb - noiseDb);
   // ★ FAST UP, SLOW DOWN — the same asymmetry the bar itself uses, and for the same reason: a
   //   meter that lags a signal appearing is useless, while one that falls back gently is readable.

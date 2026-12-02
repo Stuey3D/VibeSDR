@@ -661,7 +661,8 @@ export interface SpectrumCallbacks {
    *  derives from a spectrum frame — a frame's resolution is whatever the user zoomed to. */
   /** ★ b101 `calDb` — the server's meter calibration (dB to ADD for display; undefined = none, an older server or a
    *  radio whose gain cannot be read). See meterCalDb in local_sdr_shim.cpp. */
-  onSigStat?: (chanDb: number, floorDb: number, chanBDb?: number, calDb?: number, snrDb?: number, nrLive?: number) => void;
+  /** ★★★ b101 `snrPkDb` = sig.snrPk, the DISPLAY SNR (peak over floor at 100 Hz RBW): what the meter shows when sent. */
+  onSigStat?: (chanDb: number, floorDb: number, chanBDb?: number, calDb?: number, snrDb?: number, nrLive?: number, snrPkDb?: number) => void;
   /** ★ The CONVERTER, once a second — see the 'adc' message. `clip` is the percentage of samples
    *  ON THE RAIL, which is the figure that decides harm; the peak can read a comfortable -1 dBFS
    *  a moment before the front end is 7% railed. */
@@ -2271,7 +2272,8 @@ export class SpectrumClient {
         this.cb.onSigStat?.(Number(msg.chan), Number(msg.floor), typeof msg.chanB === 'number' ? msg.chanB : undefined,
                             typeof msg.cal === 'number' && Number.isFinite(msg.cal) ? msg.cal : undefined,
                             typeof msg.snr === 'number' && Number.isFinite(msg.snr) ? msg.snr : undefined,   // ★ b101 channel SNR
-                            typeof msg.nrLive === 'number' && Number.isFinite(msg.nrLive) ? msg.nrLive : undefined);   // ★★★ Adaptive NR's level in use
+                            typeof msg.nrLive === 'number' && Number.isFinite(msg.nrLive) ? msg.nrLive : undefined,   // ★★★ Adaptive NR's level in use
+                            typeof msg.snrPk === 'number' && Number.isFinite(msg.snrPk) ? msg.snrPk : undefined);   // ★★★ b101 display SNR
         break;
       case 'adc':
         this.cb.onAdcStat?.(Number(msg.peak), Number(msg.clip));

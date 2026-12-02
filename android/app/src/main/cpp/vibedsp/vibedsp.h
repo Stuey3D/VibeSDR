@@ -299,6 +299,9 @@ public:
     int halfTaps() const { return P_; }
     /** Input samples by which an output lags the last input consumed (for capture stamps). */
     int delaySamples() const { return 2 * P_ - 1; }
+    /** ★ b101 forget the history: the next sample starts a fresh stream (the filter's own start-up — SnrPeakMeter's
+     *  gapped frames). Keeps the storage. */
+    void reset();
     /** Writes up to (n + 1) / 2 outputs; returns the count. */
     int process(const cf32* in, int n, cf32* out);
     float tap(int j) const { return h_[(size_t)j]; }   ///< j = 0: the centre; 1…P: the pairs (tests)
@@ -308,6 +311,83 @@ private:
     std::vector<float> eR_, eI_, oR_, oI_;   // planar even / odd history (+ the new block) — grow-only storage
     size_t len_ = 0;                         // pairs held (the vectors' sizes are capacity, never zero-filled per call)
     bool carry_ = false; cf32 carried_{0, 0};
+};
+
+// ── Display SNR: peak over the noise floor, at ONE fixed resolution bandwidth ───────────────────────────────────────
+/** ★★★ b101 THE METER'S DISPLAYED SNR (`sig.snrPk`, Stuart 2026-12-02). The server's `sig.snr` is a CHANNEL SNR — the
+ *  power in the listener's passband over the noise in the same bandwidth — and it is what Adaptive NR, the decoders and
+ *  every gate use; it stays exactly as it is. But it is not what a listener means by "SNR": BBC Radio 5 on 909 kHz
+ *  (RX888) read "SNR 32" while the carrier stood 52–60 dB clear of the floor by eye, and every other SDR program puts it
+ *  near 60. The old meter (chan − floor) read like that too, but off whatever FFT the radio ran, so it moved with the FFT
+ *  size and the capture-wide floor.
+ *  So, for DISPLAY: the strongest component in the passband over the noise floor, BOTH in one fixed resolution
+ *  bandwidth (kRbwHz, an equivalent noise bandwidth), measured on the listener's OWN baseband — the dial at DC, before
+ *  the channel filter — never on the waterfall's FFT, so no zoom, span or FFT size can move it.
+ *   · Frames: a Hann FFT of ~kRbwHz/1.5 bin spacing, kFramesPerSec of them a second, GAPPED — each frame is cut from a
+ *     fresh run of input (half-band decimators reset, a warm-up discarded), and the input between frames is not touched.
+ *     On a 2.4 MS/s capture that is ~20 % of the samples through a 2-tap half-band and almost nothing after it.
+ *   · Every kFramesPerUpdate frames (~0.75 s) the averaged power gives: PEAK = the strongest bin inside the passband
+ *     (the carrier on AM, the strongest component on SSB/CW), parabola-interpolated so a tone between bins reads true;
+ *     FLOOR = the 10th percentile of every usable bin — the passband AND a guard band either side of it — bar the
+ *     peak's own ±2 bins, MINIMUM STATISTICS over time (falls at once, rises 1 dB/s), corrected from a 10th percentile
+ *     to the mean of the noise (Wilson–Hilferty on the frames averaged). The guard band is what makes it work on AM:
+ *     inside a broadcast channel the sidebands cover the passband and a floor taken there reads ~16 dB high (measured,
+ *     RX888 909 kHz, 12-02).
+ *   · Display = peak − floor + 10·log10(ENBW / kRbwHz) — exact for a tone over white noise whatever FFT size the rate
+ *     forced — clamped 0…kMaxDb. NaN until the first window, and for WFM (not run).
+ *  Threads: everything but snrDb() and retune() on the caller's DSP thread. */
+class SnrPeakMeter {
+public:
+    static constexpr double kRbwHz = 100.0;        ///< the bandwidth the figure is quoted in (ENBW), Hz — see setup()
+    static constexpr double kFramesPerSec = 16.0;
+    static constexpr int    kFramesPerUpdate = 12; ///< ~0.75 s a reading
+    static constexpr float  kMaxDb = 80.0f;
+    SnrPeakMeter();
+    ~SnrPeakMeter();
+    /** (Re)build for this input: `inRate` Hz with the dial at DC, the passband [pbLoHz, pbHiHz] relative to the dial, the
+     *  input flat to ±flatHz (a slice's taper, a capture's anti-alias edge). Cheap when nothing changed. */
+    void setup(double inRate, double pbLoHz, double pbHiHz, double flatHz);
+    void disable();
+    bool enabled() const { return on_; }
+    void feed(const cf32* x, int n);
+    /** A different station (any thread): the floor's minimum statistic starts again. The averaging window carries on, so a
+     *  Doppler lock re-pointing the NCO 25 times a second still gets readings. */
+    void retune() { retuneReq_.store(true, std::memory_order_relaxed); }
+    /** The display SNR, dB (any thread). NaN = none yet / not running. */
+    float snrDb() const { return out_.load(std::memory_order_relaxed); }
+    // ── diagnostics / tests ──
+    double rateHz() const { return fsM_; }
+    int    fftN() const { return n_; }
+    double enbwHz() const { return n_ > 0 ? 1.5 * fsM_ / n_ : 0.0; }
+    double usableHz() const { return fUse_; }
+    int    stages() const { return (int)hb_.size(); }
+    float  lastPeakDb() const { return lastPk_; }      ///< per-bin power, dB (tone amplitude² units)
+    float  lastFloorDb() const { return lastFloor_; }  ///< the noise MEAN per bin, dB, after the bias correction
+private:
+    void startFrame_();
+    void frameDone_();
+    void update_();
+    bool on_ = false;
+    double inRate_ = 0, pbLo_ = 0, pbHi_ = 0, flat_ = 0;   // what setup() was last given
+    double fsM_ = 0, fUse_ = 0;
+    int n_ = 0;
+    std::vector<std::unique_ptr<HalfbandDecimator>> hb_;
+    std::vector<cf32> s0_, s1_;          // cascade scratch (ping-pong)
+    std::vector<cf32> frame_;            // the frame being collected
+    int filled_ = 0, warm_ = 0, warmLeft_ = 0;
+    long long skipLeft_ = 0, period_ = 0, used_ = 0;   // input samples: before the next frame / between starts / this frame
+    bool inFrame_ = false;
+    std::unique_ptr<ComplexFFT> fft_;
+    std::vector<float> win_;
+    float winNorm_ = 1.0f;               // 1 / (Σw)²: a tone of amplitude A reads A² in its bin
+    std::vector<cf32> fftIn_, fftOut_;
+    std::vector<double> acc_;
+    int accN_ = 0;
+    std::vector<float> scratch_;
+    float floorMin_ = NAN, biasDb_ = 0.0f;
+    float lastPk_ = NAN, lastFloor_ = NAN;
+    std::atomic<bool> retuneReq_{false};
+    std::atomic<float> out_{NAN};
 };
 
 // ── Zoom spectrum ────────────────────────────────────────────────────────--
@@ -3839,6 +3919,16 @@ public:
      *  and the AM family's carrier level (dB, input units; NaN for every other mode). */
     float  audioGainDb() const { return audioGainDb_.load(std::memory_order_relaxed); }
     float  carrierDb() const { return carrierDb_.load(std::memory_order_relaxed); }
+    /** ★★★ b101 THE METER'S DISPLAY SNR (SnrPeakMeter: peak over floor at a fixed 100 Hz RBW, off this pipeline's own
+     *  baseband) — `sig.snrPk`. Display only: squelch, Adaptive NR and the decoders keep the channel SNR. NaN = none yet
+     *  (or WFM). Any thread. */
+    float  snrPkDb() const { return snrPk_.snrDb(); }
+    /** ★ True while the display SNR is deliberately NOT measured (WFM, or spectrum only — DAB) — so a host holding the last reading across a
+     *  pipeline rebuild knows when to let it go. Any thread. */
+    bool   snrPkOff() const { return snrPkOff_.load(std::memory_order_relaxed); }
+    /** ★ How much of the INPUT is flat, as a fraction of its rate (the guard band's limit): 0.45 for a capture (the
+     *  default), less for a channelizer slice whose outer quarter is tapered. Any thread; applied at the next block. */
+    void   setSnrFlatFrac(double f) { snrFlatFrac_.store(f, std::memory_order_relaxed); }
     /** ★ Diagnostics for the test: how many times each IF filter has actually been DESIGNED. The
      *  shadow is told its bandwidth on every evaluation, so without an early-out these climb
      *  forever — an allocation and a discarded filter history, on the DSP thread, about fifteen
@@ -4180,6 +4270,10 @@ private:
     // WFM RDS
     RdsDemod rdsDemod_;
     // ── The Advanced RDS instrument — see MpxMeasure. The pipeline feeds it and reads its figures. ──
+    // ★★★ b101 the display SNR (snrPkDb) — fed the dial-at-DC baseband in process(), before the cascade
+    SnrPeakMeter snrPk_;
+    std::atomic<double> snrFlatFrac_{0.45};
+    std::atomic<bool> snrPkOff_{false};
     MpxMeasure meas_;
     unsigned measGen_ = 1;                   // bumped on every retune / reset: the instrument restarts
     bool     measWas_ = false;               // was it being fed last block (a fresh open restarts it)

@@ -9913,6 +9913,16 @@ export default function SDRScreen({ route, navigation }: Props) {
               snrDb = Math.max(0, peak - floor);
             }
           }
+          /* ★★★ b101 WHAT THE METER SHOWS: a VibeServer's DISPLAY SNR (`sig.snrPk` — the strongest component in the passband
+           *  over the noise floor, both in a fixed 100 Hz RBW off this listener's own baseband; BBC 909 kHz on the RX888
+           *  ~64 dB where `snr` reads 31 — Stuart 12-02: "keep it as it is for the functionality but for display combine
+           *  the two"). DISPLAY ONLY — the readout, the SNR bar, the watch and the squelch hand's place on the SNR scale.
+           *  `snrDb` (the channel SNR) stays the figure anything DECIDES on: the scanner, `active`, every gate. */
+          let snrShowDb = snrDb, snrIsPk = false;
+          if (isLocal) {
+            const pk = (client.current as { displaySnrDb?: () => number } | null)?.displaySnrDb?.() ?? NaN;
+            if (Number.isFinite(pk)) { snrShowDb = pk; snrIsPk = true; }
+          }
           // OWRX exposes a real channel S-meter (dBm) over the control WS but no
           // SNR. When present it's the honest absolute level source (and, lacking
           // an SNR feed, drives the bar in every mode); otherwise fall back to
@@ -9966,7 +9976,7 @@ export default function SDRScreen({ route, navigation }: Props) {
             : signalModeRef.current === 'snr'
               // ★ SNR is a DIFFERENCE, so the trim cancels in it exactly — and must, because
               //   turning real gain down moves signal and noise together. Deliberately un-shifted.
-              ? sigNorm(snrDb)
+              ? sigNorm(snrShowDb)
               : Math.max(0, Math.min(1, (chDbfs + vg + 130) / 90));
           // Skin-feel smoothing rescaled for 10Hz updates (the skin's 0.55/0.18
           // alphas assumed its ~60Hz rAF loop — at 10Hz they felt sluggish).
@@ -10148,7 +10158,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           if (sqlN >= 0) {
             if (owrxDbm != null) sqlVal = sqlN * 100 - 110;
             else if (signalModeRef.current !== 'snr') sqlVal = sqlN * 90 - 130;
-            else if (isKiwi || isLocal) sqlVal = (sqlN * 90 - 130) - levelDbm + snrDb;
+            else if (isKiwi || isLocal) sqlVal = (sqlN * 90 - 130) - levelDbm + snrShowDb;
             else sqlVal = sigDenorm(sqlN);
           }
           // Send the meter TEXT THE PHONE DRAWS, not a metric of the watch's choosing.
@@ -10184,9 +10194,9 @@ export default function SDRScreen({ route, navigation }: Props) {
             ? (icomNow.tx ? 'TX' : (icomDbmRef.current == null ? '' : (sMeter(icomDbmRef.current + 73)?.text ?? '')))
             : null;
           watchProvider.setSignal(
-            snrDb, sm.level,
+            snrShowDb, sm.level,
             icomMeter ?? meterText(signalModeRef.current, {
-              level: sm.level, peak: sm.peak, snr: snrDb, dbfs: levelDbm,
+              level: sm.level, peak: sm.peak, snr: snrShowDb, dbfs: levelDbm,
               active: owrxDbm != null ? owrxDbm > -110 : snrDb > 6, link: 0,
             }),
             icomNow ? -1 : sqlN,
@@ -10224,16 +10234,16 @@ export default function SDRScreen({ route, navigation }: Props) {
             abEmit = { aLevel: sab.a, aRaw: nA, aSql: sqlN, aGate: !!gate, bLevel: sab.b, bRaw: nB, bSql: bSqlN, bGate };
             if (abActiveRef.current === 'B') {
               mSql = bSqlN; mGate = bGate;
-              mSqlVal = bSqlN < 0 ? NaN : signalModeRef.current !== 'snr' ? bSqlN * 90 - 130 : (bSqlN * 90 - 130) - levelDbm + snrDb;
+              mSqlVal = bSqlN < 0 ? NaN : signalModeRef.current !== 'snr' ? bSqlN * 90 - 130 : (bSqlN * 90 - 130) - levelDbm + snrShowDb;
             }
           }
           if (appActiveRef.current) {
             pacedSignalEmit({
-              level: sm.level, peak: sm.peak, snr: snrDb, dbfs: levelDbm,
+              level: sm.level, peak: sm.peak, snr: snrShowDb, dbfs: levelDbm,
               // ★ The unsmoothed level, for the faceplate meters (the needle springs from it).
               raw: norm,
               // ★ 12-02 the map `norm` was drawn on, so the bar's colour zones sit on the same scale (constants/sigBar.ts)
-              barMap: (owrxDbm != null ? 'owrx' : signalModeRef.current === 'snr' ? 'snr' : 'dbfs') as SigBarMap,
+              barMap: (owrxDbm != null ? 'owrx' : signalModeRef.current === 'snr' ? (snrIsPk ? 'snrpk' : 'snr') : 'dbfs') as SigBarMap,
               active: owrxDbm != null ? owrxDbm > -110 : snrDb > 6,
               sql: mSql, sqlVal: mSqlVal, gate: mGate,
               ...(abEmit ? { ab: abEmit } : {}),

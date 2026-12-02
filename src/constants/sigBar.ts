@@ -45,6 +45,12 @@ export const SIG_BAR_ZONES_DB: SigBarZones = { redTo: sDb(3), amberAt: sDb(6), g
  *  (constants/meters.ts METER_SCALES.snr): 10 dB weak → 15 → 20 dB solid copy (the printed scale's top of the green) →
  *  50 dB, where that scale's red-zone monsters start. */
 export const SIG_BAR_ZONES_SNR: SigBarZones = { redTo: 10, amberAt: 15, greenAt: 20, overloadFrom: 50 };
+/** ★★★ b101 On a VibeServer's DISPLAY SNR (`sig.snrPk`: the strongest component over the floor in 100 Hz — not a channel
+ *  SNR) the same bar reads higher: an SSB voice +8…+15 dB over its channel SNR, an AM carrier ~+20 (measured 12-02, RX888:
+ *  noise alone 4, a just-readable 40 m LSB 12–23, BBC 909 kHz 64). So: red to 18, amber at 26, green from 35 — the sigNorm
+ *  knee, 0.8 of the bar. No overload edge: an SNR cannot see a converter overloading, and here a strong local is
+ *  50–65 dB as a matter of course (the converter's own overload still reds the bar where the server says so). */
+export const SIG_BAR_ZONES_SNR_PK: SigBarZones = { redTo: 18, amberAt: 26, greenAt: 35, overloadFrom: 80 };
 
 /** The five colours, in order: deep red (bottom), red (top of the red zone), amber, green, overload red.
  *  The meter's own colours since 12-02 (also the Traffic Light waterfall palette — which stays as it is). */
@@ -148,14 +154,16 @@ export const SIG_BAR_ZONES_DBF: SigBarZones = { redTo: 15, amberAt: 25, greenAt:
  *           so this bar never reaches the S9+40 overload edge: the zone is past the end and is NOT drawn (never squeezed).
  *   'owrx'  an OpenWebRX S-meter, (dBm + trim + 110) / 100.
  *   'snr'   the SNR readout, sigNorm — zones in SNR dB (SIG_BAR_ZONES_SNR).
+ *   'snrpk' the SNR readout on a VibeServer that sends `sig.snrPk` (the display SNR), sigNorm — SIG_BAR_ZONES_SNR_PK.
  *   'dbf'   the FM-DX tuner screen, dBf / 70.
  */
-export type SigBarMap = 'dbfs' | 'owrx' | 'snr' | 'dbf';
+export type SigBarMap = 'dbfs' | 'owrx' | 'snr' | 'snrpk' | 'dbf';
 export function appBarStops(map: SigBarMap, colours: SigBarColours = SIG_BAR_COLOURS) {
   switch (map) {
     case 'dbfs': return sigBarStops(db => (db + 130) / 90, SIG_BAR_ZONES_DB, colours);
     case 'owrx': return sigBarStops(db => (db + 110) / 100, SIG_BAR_ZONES_DB, colours);
     case 'dbf':  return sigBarStops(v => v / 70, SIG_BAR_ZONES_DBF, colours);
+    case 'snrpk': return sigBarStops(sigNormOpen, SIG_BAR_ZONES_SNR_PK, colours);
     default:     return sigBarStops(sigNormOpen, SIG_BAR_ZONES_SNR, colours);
   }
 }

@@ -50,6 +50,9 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ b101-snr-display (12-02): sig.snrPk — vibedsp SnrPeakMeter (snrpeak.cpp); web main.ts srvSnrPkDb, app VibeServerAdapter
+  //    displaySnrDb → SDRScreen snrShowDb, sigBar.ts SIG_BAR_ZONES_SNR_PK ('snrpk'), handheld engine.h snrPkDb. sig.snr unchanged.
+  { v: 'V12 (experimental)', detail: 'THE SNR READING NOW MATCHES WHAT YOU SEE. On a VibeServer the signal meter\u2019s SNR is now the strongest part of the signal over the noise floor, both measured in the same 100 Hz slice \u2014 how you would read it off the spectrum, and how other SDR programs show it. A strong AM station that read about 30 dB now reads about 60. It is measured on your own channel at one fixed resolution, so zooming in or out never moves it. The SNR bar\u2019s colours are placed for the new figure: red below 18 dB, amber to 26, green from 35. Adaptive NR, squelch and the decoders still use the channel measurement they used before, so none of them behaves differently.' },
   // ★★ b101-wf-bright5 (12-02): COLORMAPS_POS 'Traffic Light' (the meter's faceplate.ts meterGradHigh colours), appended to COLORMAP_NAMES.
   { v: 'V12 (experimental)', detail: 'A NEW WATERFALL PALETTE: TRAFFIC LIGHT. The signal meter\u2019s own green, amber and red, on a dark background: the quiet noise floor stays near black, weak signals come up green, stronger ones amber and the strongest red. In the palette list in the app, the web page, the handheld and the watch. Jet is now the starting palette on the web page too, as in the app (a palette you chose is kept), and the palette that was listed as GQRX is now called Blue Flame \u2014 it is VibeSDR\u2019s own gradient; a saved choice of it carries on as before.' },
   // ★★ b101-wf-bright5 (12-02): src/utils/wfBright.ts — WF_BRIGHT_BASE = 5; stored value unchanged in meaning, labels read

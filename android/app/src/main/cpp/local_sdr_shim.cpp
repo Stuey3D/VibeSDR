@@ -11350,6 +11350,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::atomic<bool> nrMusic{false};      // ★★ AM-family mode in a broadcast band (vibebands::amBroadcastMusic) — set in clientRetune
         std::atomic<bool> nrAuto{false};       // ★★★ ADAPTIVE NR (the `nr` message's `auto`) — the slider becomes the maximum
         std::atomic<float> chanSnr{NAN};       // ★★★ this listener's sig.snr, as last measured (spectrum thread) — what Adaptive NR follows
+        /** ★★★ b101 this listener's DISPLAY SNR (`sig.snrPk` — RxPipeline::snrPkDb, the peak over the floor at a fixed
+         *  100 Hz RBW off their own baseband): copied after each feed (feedOneClient, under mtx), read by the sig loop.
+         *  Display only — nothing gates on it. */
+        std::atomic<float> snrPk{NAN};
         std::atomic<float> nrLive{-1.0f};      // ★★★ the NR strength in use (VoiceNR::strengthInUse) — reported in `sig` as nrLive
         double            deempTau = -1.0;      // <0 = never set; leave the pipeline's own default
         std::atomic<bool> nfmVoice{true};       // ★ NFM Voice (300 Hz-3 kHz) vs Raw — re-applied on every rebuild
@@ -12370,6 +12374,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             c->chanRate = sampleRate * (double)want / (double)fftSize;
             c->slice.assign((size_t)want, cf32{0.0f, 0.0f});
             c->rx.reset(new vibedsp::RxPipeline());
+            // ★ b101 the display SNR's guard band stops where the channelizer's quarter roll-off starts (±0.25 of the rate)
+            c->rx->setSnrFlatFrac(0.27);
             c->rx->setRdsExtWantedFlag(&rdsxOn);   // the scope runs only while Advanced RDS is open somewhere
             // ★★ fed a batch at a time (vibe_listener_queue.h): its demod worker trades half a queue per wake, not a block
             c->rx->setDemodQueueDepth(vibe::kListenerDemodDepth);
@@ -18057,9 +18063,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     const double r = lin / nLin;
                     return r > 0.0 ? (float)std::max(0.0, 10.0 * std::log10(r)) : NAN;
                 };
-                /* ★★★ ADAPTIVE NR FOLLOWS THE FIGURE THE METER SHOWS — exactly. The clients' meter reads sig.snr when it is
-                 *  sent and otherwise its own max(0, chan − floor) (web main.ts, the `snr` const by snrSmooth); Adaptive NR
-                 *  gets the same: a NaN here ran the whole slider under a meter reading "SNR 38" (RX888 MW, 12-02). */
+                /* ★★★ ADAPTIVE NR FOLLOWS THE CHANNEL SNR — sig.snr when it is measured, else max(0, chan − floor), the
+                 *  figure an older client's meter shows: a NaN here ran the whole slider under a meter reading "SNR 38"
+                 *  (RX888 MW, 12-02). ★ b101 the METER now shows sig.snrPk (the display SNR, SnrPeakMeter) where it is
+                 *  sent — a different scale (peak over floor in 100 Hz, ~+20 dB on an AM carrier) and DISPLAY ONLY:
+                 *  Adaptive NR, squelch and the decoders stay on this channel figure (Stuart 12-02). */
                 auto meterSnr = [&](float snrDb, float chanDb) -> float {
                     if (std::isfinite(snrDb)) return snrDb;
                     return chanDb > -1e8f && std::isfinite(floorDb) ? std::max(0.0f, chanDb - floorDb) : NAN;
@@ -18067,8 +18075,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 for (auto& p : peers) {
                     float mine = peak;                       // shared VFO — the fallback
                     float mySnr = NAN;                       // ★ b101 channel SNR (chanSnrDb above)
+                    float myPk = NAN;                        // ★ b101 display SNR (SnrPeakMeter — sig.snrPk)
                     if (const auto& c = p.dsp) {
                         mySnr = chanSnrDb(c->snrFloor, c->vfoHz - rtlCenter.load() - hwOffsetHz(), c->bwHz);
+                        myPk = c->snrPk.load(std::memory_order_relaxed);
                         const double off = c->vfoHz - rtlCenter.load() - hwOffsetHz();
                         const int cb = (int)llround(off / binHz);
                         const int hw2 = std::max(1, (int)(c->bwHz / 2.0 / binHz));
@@ -18086,6 +18096,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         c->visit.observe(c->vfoHz, c->bwHz, pk - floorDb, (long long)time(nullptr));
                     } else if (peak > -1e8f) {
                         mySnr = chanSnrDb(sharedSnrFloor_, audioFreq.load() - rtlCenter.load() - hwOffsetHz(), vfoBwHz.load());
+                        myPk = rx.snrPkOff() ? NAN : rx.snrPkDb();   // ★ b101 the shared dial's own pipeline (atomics)
                         sharedChanSnr_.store(meterSnr(mySnr, peak), std::memory_order_relaxed);   // ★★★ for the shared NR's Adaptive mode
                         /* ★★★ AND ON EVERY OTHER RADIO. Without a ClientDsp there is one VFO and
                          *  this listener hears it, so ITS passband peak is their signal. This
@@ -18136,10 +18147,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         }
                     }
                     // ★ b101 `cal` (meterCalDb): dB to ADD to chan/chanB for DISPLAY — absent when the gain cannot be read.
-                    char calF[80] = "";
+                    char calF[112] = "";
                     { int w = 0;
                       if (std::isfinite(meterCal)) w += snprintf(calF + w, sizeof calF - w, ",\"cal\":%.1f", meterCal);
                       if (std::isfinite(mySnr))    w += snprintf(calF + w, sizeof calF - w, ",\"snr\":%.1f", (double)mySnr);
+                      // ★★★ b101 the DISPLAY SNR — what the meters show where it is sent (absent: they show `snr` as before)
+                      if (std::isfinite(myPk))     w += snprintf(calF + w, sizeof calF - w, ",\"snrPk\":%.1f", (double)myPk);
                       // ★★★ ADAPTIVE NR: the strength in use right now (only while it is on) — the status badge's NRnn
                       const float live = p.dsp ? (p.dsp->nrAuto.load(std::memory_order_relaxed) && p.dsp->nrOn.load(std::memory_order_relaxed)
                                                   ? p.dsp->nrLive.load(std::memory_order_relaxed) : -1.0f)
@@ -38478,6 +38491,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const int got = chan_->extract(bins, clientCentreBin(c.get()), c->chanBins,
                                        c->slice.data(), c->ectx, blockIndex);
         if (got > 0) c->rx->feed(c->slice.data(), got);
+        /* ★ b101 sig.snrPk (display only). A rebuilt pipeline (a new width class) starts with none: the last reading is HELD
+         *  until its first, so the meter never drops to the channel-SNR scale for a second — only WFM / DAB let it go. */
+        if (c->rx->snrPkOff()) c->snrPk.store(NAN, std::memory_order_relaxed);
+        else if (const float pk = c->rx->snrPkDb(); std::isfinite(pk)) c->snrPk.store(pk, std::memory_order_relaxed);
         /* ★★ V12 VOR / ILS and 406 MHz beacons: THE SLICE ITSELF (the dial within half a bin of DC, ≥ 24 kHz, flat across
          *  ±0.375 of its rate) — never the demodulator's channel, which is cut to the listener's AM / NFM width: a VOR's
          *  subcarrier sits at 9.96 kHz and would be gone. The listener's audio and width are not touched. One relaxed load

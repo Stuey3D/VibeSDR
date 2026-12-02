@@ -2103,20 +2103,21 @@ struct ContentView: View {
 /// The Swift twin of src/constants/sigBar.ts. The wrist gets the phone's bar level without its map, so the zones are
 /// those of the app's DEFAULT bar — the SNR readout (appBarStops('snr'): 10 · 15 · 20 · 50 dB SNR → 0.133 · 0.267 ·
 /// 0.40 · 0.95). On a phone set to the S-meter / dBFS readout they sit a little early; the colours never collapse.
+/// ★★★ b101 NO OVERLOAD STOP ON THE WRIST: a VibeServer's meter now sends its DISPLAY SNR (sig.snrPk — peak over floor in
+/// 100 Hz), where a strong local reads 50–65 dB as a matter of course, so the 0.95 edge painted healthy stations as
+/// overloaded. An SNR cannot see a converter overloading; green runs to the top. (The phone's own 'snrpk' bar zones —
+/// 18 · 26 · 35 dB → 0.347 · 0.56 · 0.80 — sit later than these; the wrist cannot tell which map the phone is on.)
 enum SignalGradient {
   static let stops: [Gradient.Stop] = {
     let deep     = Color(red: 0xbb / 255, green: 0x11 / 255, blue: 0x00 / 255)
     let red      = Color(red: 0xff / 255, green: 0x44 / 255, blue: 0x00 / 255)
     let amber    = Color(red: 0xff / 255, green: 0xaa / 255, blue: 0x00 / 255)
     let green    = Color(red: 0x00 / 255, green: 0xdd / 255, blue: 0x44 / 255)
-    let overload = Color(red: 0xff / 255, green: 0x1a / 255, blue: 0x00 / 255)
     return [.init(color: deep, location: 0),
             .init(color: red, location: 0.1333),
             .init(color: amber, location: 0.2667),
             .init(color: green, location: 0.40),
-            .init(color: green, location: 0.95),
-            .init(color: overload, location: 0.95),
-            .init(color: overload, location: 1)]
+            .init(color: green, location: 1)]
   }()
 }
 

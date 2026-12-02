@@ -996,6 +996,7 @@ void RxPipeline::feed(const cf32* iq, int n) {
         if (sync_) sync_->retune();
         if (apb_) apb_->retune();        // ★ V12 SSB / CW auto bandwidth: the same rule
         ++measGen_;                      // …and so does the instrument: a different station
+        snrPk_.retune();                 // ★ b101 and the display SNR's floor (SnrPeakMeter)
         // ★★★ AND THE IF GOES BACK TO WIDE, BECAUSE NARROWING IS A DECISION ABOUT A STATION.
         //     The engage rule needs 3 dB of benefit in EITHER direction — deliberately, so it
         //     cannot chatter on the boundary — and the consequence is that BOTH states are stable.
@@ -1133,12 +1134,30 @@ void RxPipeline::feed(const cf32* iq, int n) {
      *      stream thrown away for want of DSP time — and 1981 of 2016 MP2 frames failing. The
      *      holes are punched in the IQ before the DAB receiver ever sees it.
      *  ★ The spectrum and zoom blocks above still run; only the audio half is skipped. */
-    if (spectrumOnly_.load(std::memory_order_relaxed)) return;
+    if (spectrumOnly_.load(std::memory_order_relaxed)) { snrPkOff_.store(true, std::memory_order_relaxed); return; }
 
     // ── Audio (DDC -> demod -> resample) ─────────────────────────────────────
     if (cb_.audio) {
         baseBuf_.resize(n);
         nco_.mix(iq, baseBuf_.data(), n);
+
+        /* ★★★ b101 THE METER'S DISPLAY SNR (SnrPeakMeter — `sig.snrPk`): the dial at DC, BEFORE the cascade cuts the
+         *  channel, because the noise floor is read in a guard band beside the passband as well as inside it (an AM
+         *  station's sidebands fill its own). Gapped frames — the cost is a few % of the samples, never all of them. Reads
+         *  baseBuf_ only. ✗ Not on WFM: a peak-over-floor of a 200 kHz FM channel at 100 Hz means nothing. */
+        if (mode_ != Mode::WFM) {
+            const double bw = bwHz_;
+            double lo = -0.5 * bw, hi = 0.5 * bw;                                  // AM-shaped, NFM, DSB
+            if (mode_ == Mode::SSB_USB || mode_ == Mode::ECSS_U) { lo = 0.0; hi = bw; }
+            else if (mode_ == Mode::SSB_LSB || mode_ == Mode::ECSS_L) { lo = -bw; hi = 0.0; }
+            else if (mode_ == Mode::CW) { lo = -bw; hi = bw; }                    // the channel holds ±bw (ssbLike)
+            snrPk_.setup(sampleRate_, lo, hi, snrFlatFrac_.load(std::memory_order_relaxed) * sampleRate_);
+            snrPk_.feed(baseBuf_.data(), n);
+            snrPkOff_.store(false, std::memory_order_relaxed);
+        } else {
+            if (snrPk_.enabled()) snrPk_.disable();
+            snrPkOff_.store(true, std::memory_order_relaxed);
+        }
 
         /* ★★★ V12 RAW IQ OUT's OWN TAP (setRawIqRate, docs/v12/IQOUT-WIDE.md) — the dial at DC, BEFORE the cascade below
          *  cuts it to the listener's passband. Its own decimator (half-bands + short Blackman stages to an integer rate in

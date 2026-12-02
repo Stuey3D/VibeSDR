@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <functional>
@@ -71,6 +72,7 @@ struct RadioState {
     // live
     double chanDb = -200, floorDb = -200;
     double calDb = 0;   // ★ b101 `sig.cal` — the meter calibration, for the S TEXT only (0 = none); never the squelch
+    double snrPkDb = NAN;   // ★★★ b101 `sig.snrPk` — the DISPLAY SNR (peak over floor in 100 Hz); NaN = not sent
     std::string rdsPs, rdsRt;
     bool rdsStereo = false;
     bool connected = false;              // the spectrum socket is up
@@ -393,6 +395,7 @@ private:
         } else if (t == "sig") {
             st_.chanDb = j["chan"].num(st_.chanDb); st_.floorDb = j["floor"].num(st_.floorDb);
             st_.calDb = j["cal"].num(0.0);   // ★ b101 absent (older server / gain unreadable) = 0, the raw reading
+            st_.snrPkDb = j.has("snrPk") ? j["snrPk"].num(NAN) : NAN;   // ★★★ b101 the meter's SNR text, where sent
         } else if (t == "freedv") {
             // ★ V12 FreeDV: the server's side wins — the drawn passband follows its report
             if (st_.mode == "freedv" && (j["sb"].str() == "lsb" || j["sb"].str() == "usb")) freedvPassband(j["sb"].str(), st_.bwLow, st_.bwHigh);
