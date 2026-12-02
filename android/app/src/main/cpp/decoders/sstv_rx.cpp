@@ -548,18 +548,24 @@ struct SstvDecoder::Impl {
     void onVis(int64_t T, double delta, const float bits[8], double visSc) {
         const int64_t tP = T * F;                            // the start bit, P index
         if (st == St::Play) {
-            // A header mid-picture ends it — unless the picture's own sync train runs straight through it (then the
-            // "header" was picture content).
+            // ★ A header mid-picture ends it — if it is a header: read cleanly (picture content can pass for a faint one:
+            //   a checker in a fade did, and cut a 6 dB picture in half), and the picture's own train does not run
+            //   straight through it (its lines there still stand clear of their other phases)
+            double tot = 0; for (int k = 0; k < 8; k++) tot += std::fabs(bits[k]);
+            if (visSc < 0.15 || tot < 1.6) return;
             const Mode& m = *pic.m;
             const double so = ms2s(m.syncOffMs) * (pic.P / pic.P0), Ls = ms2s(m.syncMs);
-            double sum = 0; int n = 0;
-            for (int l = 0; l < pic.nLines; l++) {
+            double sum = 0; int n = 0, a = -1, b = -1;
+            for (int l = 0; l < pic.next; l++) {
                 const double t = pic.phi + l * pic.P + so;
                 if (t < tP - ms2s(600) || t > tP + ms2s(290)) continue;
                 if (t + Ls > qAvailable()) break;
                 sum += eSync(t, Ls, ms2s(m.edgeMs)); n++;
+                if (a < 0) a = l;
+                b = l + 1;
             }
             if (n && sum / n > 0.25) return;
+            if (n >= 2) { double mu, sd; if (recentZ(a, b, sum / n, mu, sd) >= 3.0) return; }
             finishPicture((int64_t)(tP - ms2s(610)));
         } else if (st == St::Confirm) {
             // a newer header supersedes one still waiting for its sync train (the weak one is held up to ~18 s)
@@ -1138,6 +1144,7 @@ struct SstvDecoder::Impl {
             if (pic.wasStrong && pic.next >= N3) ended = zOver(N3, sm) < 2.0;
             if (!ended && pic.next >= N8) { const double z8 = zOver(N8, sm); ended = z8 < 0.5 || sm < -0.05; }
             if (!ended && !pic.wasStrong && pic.next >= N16) ended = zOver(N16, sm) < 1.5;
+            if (dbg() && (ended || (l % 8) == 0)) std::fprintf(stderr, "line %d ev %.3f sm %.3f strong %d ended %d\n", l, pic.ev[l], sm, (int)pic.wasStrong, (int)ended);
             if (ended) {
                 // the last line of signal: the end of the last ~2 s stretch whose train still stands clear (z ≥ 2.5)
                 const int W = std::max(8, (int)std::ceil(4.0 / lineS));
