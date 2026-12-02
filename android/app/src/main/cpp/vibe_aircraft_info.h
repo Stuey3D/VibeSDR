@@ -102,7 +102,9 @@ public:
             E& e = it->second;
             e.used = now;
             out = e.ex;
-            want = e.flight != w.flight || e.reg != w.reg || now - e.made > kRedoMs || (pos && !e.pos && !e.ex.route.empty());
+            // ★★ b101 …or the owner's logos / silhouettes changed since the answer was made (an upload): redo it now, not in an hour
+            want = e.flight != w.flight || e.reg != w.reg || now - e.made > kRedoMs || (pos && !e.pos && !e.ex.route.empty())
+                || e.imgGen != vibeadsbdata::Db::images().generation();
         }
         if (want && !queued_.count(key) && q_.size() < maxRows()) {
             q_.push_back({ key, w.icao, w.flight, w.reg, pos, w.lat, w.lon });
@@ -118,10 +120,11 @@ public:
             Want x;
             { std::lock_guard<std::mutex> lk(m_); if (q_.empty()) break; x = std::move(q_.front()); q_.pop_front(); }
             vibeavshare::Extra ex = lookup(x.icao, x.flight, x.reg, x.pos, x.lat, x.lon);   // ★ the lock released
+            const uint64_t imgGenAtLookup = vibeadsbdata::Db::images().generation();   // ★ b101 after the lookup's own rescan
             std::lock_guard<std::mutex> lk(m_);
             queued_.erase(x.key);
             E& e = map_[x.key];
-            e.ex = std::move(ex); e.flight = x.flight; e.reg = x.reg; e.pos = x.pos; e.made = e.used = vibeavshare::wallMs();
+            e.ex = std::move(ex); e.flight = x.flight; e.reg = x.reg; e.pos = x.pos; e.made = e.used = vibeavshare::wallMs(); e.imgGen = imgGenAtLookup;
             ++lookups_; ++n;
             if (map_.size() > maxRows()) evictLocked_();
         }
@@ -136,7 +139,7 @@ public:
 
 private:
     struct Want { std::string key; uint32_t icao = 0; std::string flight, reg; bool pos = false; double lat = 0, lon = 0; };
-    struct E { vibeavshare::Extra ex; std::string flight, reg; bool pos = false; int64_t made = 0, used = 0; };
+    struct E { vibeavshare::Extra ex; std::string flight, reg; bool pos = false; int64_t made = 0, used = 0; uint64_t imgGen = 0; };
 
     /** ★ Full: the least recently asked eighth goes (one pass, rare — never on every insert). */
     void evictLocked_() {

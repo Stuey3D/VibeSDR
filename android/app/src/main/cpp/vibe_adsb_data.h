@@ -20,6 +20,7 @@
 //    operated shows "Private", never its owner.
 // ★ Little-endian on disk, read with memcpy: every target we build (x86, arm, arm64) is little-endian.
 #pragma once
+#include <atomic>
 #include "vibe_adsb_blocks.h"
 #include "vibe_adsb_starter.h"   // the CC0 starter tables compiled in (generated)
 #include <algorithm>
@@ -375,6 +376,10 @@ public:
     }
     bool any(int kind) { std::lock_guard<std::mutex> lk(m_); rescanLocked(); return !(kind ? sil_ : logo_).empty(); }
     size_t count(int kind) { std::lock_guard<std::mutex> lk(m_); rescanLocked(); return (kind ? sil_ : logo_).size(); }
+    /** ★★ b101 (Stuart 12-02: logos uploaded, the HFDL aircraft "aren't showing them") — the image set's version: it rises
+     *  whenever a rescan finds a different set of logos or silhouettes, so a cache of per-aircraft answers made before an
+     *  upload (vibe_aircraft_info.h, an hour each) knows to redo them. Lock-free, cheap: read on the network thread. */
+    uint64_t generation() const { return gen_.load(std::memory_order_relaxed); }
 
 private:
     void rescanLocked() {
@@ -383,8 +388,10 @@ private:
         const time_t now = time(nullptr);
         if (scanned_ && now - scanned_ < 300) return;
         scanned_ = now;
+        const size_t ol = logo_.size(), os = sil_.size();
         logo_ = scan(dir_ + "/OperatorFlags");
         sil_ = scan(dir_ + "/Silhouettes");
+        if (logo_.size() != ol || sil_.size() != os) gen_.fetch_add(1, std::memory_order_relaxed);
         logoRev_.clear();                       // ★ the keys reversed and sorted — see findEnding
         logoRev_.reserve(logo_.size());
         for (const auto& kv : logo_) { logoRev_.push_back(kv.first); std::reverse(logoRev_.back().begin(), logoRev_.back().end()); }
@@ -413,6 +420,7 @@ private:
     std::mutex m_;
     std::string dir_;
     time_t scanned_ = 0;
+    std::atomic<uint64_t> gen_{0};   // ★ b101 see generation()
     std::unordered_map<std::string, std::string> logo_, sil_;
     std::vector<std::string> logoRev_;
 };

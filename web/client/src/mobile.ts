@@ -450,7 +450,7 @@ export function initMobileControls(deps: MobileDeps) {
         decRow.onclick = () => { sole.press(); close(); refresh(); };
       } else {
         decRow.className = 'mModeOpt';
-        setModeLabel(decRow, 'more', 'MORE…');   // ★★ b101 (Stuart 12-01) behind it: the decoders AND the maps, gallery and DX log
+        decRow.textContent = 'MORE…';   // ★★ b101 (Stuart 12-01) behind it: the decoders AND the maps, gallery and DX log — ★ no glyph in front (Stuart 12-02: the dots go AFTER it, the ellipsis)
         decRow.dataset.askok = '';   // ★★ a door, not a change: open while ask-locked (main.ts wireAskShield)
         decRow.onclick = () => { close(); deps.openDecoders(); };
       }
