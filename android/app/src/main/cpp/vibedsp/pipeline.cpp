@@ -712,6 +712,7 @@ void RxPipeline::rebuildAudio() {
     // env_ is a level, not a rate, so it stays valid across a configure() to a new chFs_.
     const bool hadAgc = useAgc_;
     useDeemph_ = false; stereo_ = false; useAgc_ = false;
+    audioGainDb_.store(0.0f, std::memory_order_relaxed); carrierDb_.store(NAN, std::memory_order_relaxed);   // NR readouts
     // Only WFM decimates inside its audio filters; every other mode's post-chain
     // runs at the channel rate, which is already as low as that mode needs.
     audioDecim_ = 1; audFs_ = chFs_;
@@ -1629,6 +1630,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
                 for (int i = 0; i < nc; ++i) { l[i] *= tmpLink_[i]; r[i] *= tmpLink_[i]; }
                 agc_.guard();
             }
+            publishNrLevels_(useAgc_ ? agc_.takeMeanGain() : 1.0f);
             audioBuf_.resize(resamp_->maxOut(nc));
             rOutBuf_.resize(resampR_->maxOut(nc));
             const int na = resamp_->process(l, nc, audioBuf_.data());
@@ -2051,6 +2053,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
                 std::lock_guard<std::mutex> lk(amStMtx_); apbSt_ = s;
             }
             if (useAgc_) { agc_.process(audioIn, nd); agc_.guard(); }  // AM/SSB/CW level + anti-clip
+            publishNrLevels_(useAgc_ ? agc_.takeMeanGain() : 1.0f);
             trace_("mono_out", audioIn, nd);
             audioBuf_.resize(resamp_->maxOut(nd));
             const int na = resamp_->process(audioIn, nd, audioBuf_.data());
@@ -2060,6 +2063,21 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
         // moves on a fresh onset, so a reader can tell a new event from a continuing one.
         inFault_ = (faultStage_ != nullptr);
     }
+}
+
+/** ★★ The NR's readouts for the block about to be handed to the audio callback (audioGainDb / carrierDb). */
+void RxPipeline::publishNrLevels_(float agcGain) {
+    const bool amFam = isAmFamily(mode_);
+    float g = agcGain;
+    float car = NAN;
+    if (amFam && sync_) {
+        g *= sync_->levelGain();
+        const float lv = sync_->carrierLevel();
+        car = lv > 0.0f ? 20.0f * std::log10(lv) : -200.0f;
+    }
+    const float gdb = g > 0.0f ? 20.0f * std::log10(g) : 0.0f;
+    audioGainDb_.store(std::isfinite(gdb) ? gdb : 0.0f, std::memory_order_relaxed);
+    carrierDb_.store(car, std::memory_order_relaxed);
 }
 
 void RxPipeline::stop() {

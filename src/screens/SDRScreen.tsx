@@ -2302,19 +2302,19 @@ export default function SDRScreen({ route, navigation }: Props) {
     /* ★★★ THE SLIDER TOPPED OUT EXACTLY AT THE BOUNDARY, so its whole travel sat in the half of the
      *     range that barely changes the sound — it behaved like an on/off switch (Stuart,
      *     2026-08-26, on the web client's copy of the same mistake).
-     *  AudioNR has two controls and they are not side by side. Strength 0..1 moves `gmin`, the
-     *  residual-noise FLOOR, which only decides how far already-suppressed bins are pushed down.
-     *  What alters how MUCH is suppressed is over-subtraction, and audio_nr.cpp guards it with
-     *  `max(0, strength - 1)` — dead until strength passes 1.0. `level / 15` reaches 1.0 and stops
-     *  there, so the aggressive half was unreachable at every setting.
+     *  The server NR's strength has two halves. 0..1 deepens the residual-noise FLOOR; above 1 it
+     *  over-suppresses, and that half is dead until strength passes 1.0. `level / 15` reached 1.0
+     *  and stopped there, so the aggressive half was unreachable at every setting. (The engine is
+     *  now vibedsp/voice_clean's VoiceNR, 2026-12-02, built to BEHAVE like the old one at every
+     *  strength — measured from its output: ~5.5 dB at 0.5, ~8.4 dB at 0.75–1.0, ~10 dB at 1.4.)
      *  ★★ The comment that used to sit here said "the server takes strength 0..1", and that belief
      *     is what capped it. setStrength() clamps at 1.4, and the engine's own note names the
      *     shape it expects: "Strength >1 (slider 16..20)" — a slider whose TOP FIFTH crosses over.
      *  ★ Same curve as the web client's nrStrength(), so one dial does not mean two things: the
      *    first four fifths work the floor, the last fifth over-subtracts.
-     *  ★ BOTH PATHS. The on-device dongle runs this very same AudioNR, so capping it there was the
+     *  ★ BOTH PATHS. The on-device dongle runs this very same NR, so capping it there was the
      *    same bug wearing local clothes. */
-    const strength = level <= 12 ? level / 12 : 1 + ((level - 12) / 3) * 0.4;
+    const strength = nrStrengthOfLevel(level);   // ★ vfoAB.ts: 1–12 floor, 12–15 to 1.4 (as always), 15–20 on to 2.0 (new NR)
     if (rc) { rc.setNrEnabled?.(level > 0, strength); return; }
     LocalHw?.setNrStrength?.(strength);
     LocalHw?.setNR?.(level > 0);
@@ -4152,7 +4152,7 @@ export default function SDRScreen({ route, navigation }: Props) {
                           askGate: (): boolean => false, onMenuOpen: () => {}, onFreqOpen: () => {}, abOn: (): boolean => false,
                           status: () => ({ frequency: 0, mode: '' as string, bwLo: 0, bwHi: 0 }),
                           sqlNorm: (): number => -1, onSquelch: (_v: number) => {},
-                          nrMode: (): 'off' | 'nr' | 'nr2' => 'off', onNrMode: (_m: 'off' | 'nr' | 'nr2') => {},
+                          nrMode: (): 'off' | 'nr' => 'off', onNrMode: (_m: 'off' | 'nr') => {},
                           nb: (): boolean => false, onNb: (_on: boolean) => {},
                           fmNr: (): boolean | null => null, onFmNr: (_on: boolean) => {},
                           onFilter: (_lo: number, _hi: number) => {},
@@ -4186,9 +4186,11 @@ export default function SDRScreen({ route, navigation }: Props) {
       // ── ★★ Phase 2: the audio sheet's controls (the same ids as the web page) ──
       { id: 'audio:squelch', label: 'Squelch', category: 'AUDIO', kind: 'level', keywords: 'sql gate',
         get: () => Math.max(0, F.sqlNorm()), set: (v) => F.onSquelch(v < 0.01 ? -1 : v) },
-      { id: 'noise:nrmode', label: 'Noise reduction', category: 'NOISE', kind: 'choice', radio: true, keywords: 'nr nr2 denoise',
-        options: () => ['OFF', 'NR', 'NR2'], get: () => ['off', 'nr', 'nr2'].indexOf(F.nrMode()),
-        set: (i) => { const m = (['off', 'nr', 'nr2'] as const)[i]; if (m) F.onNrMode(m); } },
+      // ★ Still a two-way CHOICE under the same id, so a controller mapped before NR2 was retired keeps working: its old
+      //   third position (NR2) now means NR on.
+      { id: 'noise:nrmode', label: 'Noise reduction', category: 'NOISE', kind: 'choice', radio: true, keywords: 'nr denoise',
+        options: () => ['OFF', 'NR'], get: () => (F.nrMode() === 'off' ? 0 : 1),
+        set: (i) => F.onNrMode(i >= 1 ? 'nr' : 'off') },
       { id: 'noise:nb', label: 'Noise blanker', category: 'NOISE', kind: 'toggle', radio: true, keywords: 'nb impulse',
         get: () => (F.nb() ? 1 : 0), set: (v) => F.onNb(v >= 0.5) },
       { id: 'noise:fmnr', label: 'FM noise reduction', category: 'NOISE', kind: 'toggle', radio: true, available: () => F.fmNr() !== null,
@@ -4591,8 +4593,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [colormap,      setColormap]      = useState('Jet');       // production default
   const [nr,            setNr]            = useState(false);
   const [nb,            setNb]            = useState(false);
-  // NR cycle: off → nr → nr2. SERV state controlled by server DSP section.
-  const [nrMode,        setNrMode]        = useState<'off'|'nr'|'nr2'>('off');
+  // NR: off ⇄ on. SERV state controlled by server DSP section.
+  const [nrMode,        setNrMode]        = useState<'off'|'nr'>('off');
   // Waterfall / spectrum display settings
   const [specShow,      setSpecShow]      = useState(true);
   const [specSmoothing, setSpecSmoothing] = useState(5);
@@ -7088,6 +7090,14 @@ export default function SDRScreen({ route, navigation }: Props) {
   serverPosRef.current = serverPos;
   /** For callbacks and timers: read at the moment, so a Kiwi gps / picked town set a tick ago counts. */
   const rxPosNow = () => receiverPos(serverPosRef.current, recvLocRef.current);
+  /* ★★ THE NR's MODE + BAND HINT (Stuart 12-02): the on-device NR (UberSDR audio) eases off on music when the mode is in
+   *  the AM family and the dial is inside an AM broadcast band — decided natively by the SAME rule and band table as
+   *  VibeServer (vibe_bands.h amBroadcastMusic, via vibe_nr_broadcast_music); the receiver's position picks the ITU region
+   *  (Region 2's medium wave runs to 1705 kHz). Cheap: one native call per tune / mode change; the NR blends over ~0.5 s. */
+  useEffect(() => {
+    const p = receiverPos(serverPos, recvLoc);
+    VibePowerModule?.setNrContext?.(Number(status.frequency) || 0, String(status.mode || ''), p?.lat ?? 0, p?.lon ?? 0, !!p);
+  }, [status.frequency, status.mode, serverPos, recvLoc]);   // eslint-disable-line react-hooks/exhaustive-deps
   const askPhoneForPlace = shouldAskPhoneForPlace(isLocal, isRemoteShim, serverPos);
   /* ★★ beta94 LOCAL HARDWARE's POSITION (Stuart 11-25: "in local hardware mode the location goes nowhere anyway"): a town
    *  or locator the user ENTERED (kept on this phone — their choice wins), else the phone's location. The same one feeds
@@ -11889,11 +11899,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     VibePowerModule?.sendAudioCommand(JSON.stringify(obj));
   }, []);
 
-  // ── NR cycle: off → nr → nr2 — native Swift DSP (VibeDSP.swift skin ports)
-  const onNrMode = useCallback((mode: 'off'|'nr'|'nr2') => {
+  // ── NR: off ⇄ on — VibeSDR's own NR (vibedsp/voice_clean, the C++ VibeServer runs too; docs/v12/CLEAN-NR.md)
+  const onNrMode = useCallback((mode: 'off'|'nr') => {
     setNrMode(mode);
-    // ★ BOTH PLATFORMS: iOS VibePowerModule.swift, Android VibeStreamModule → VibeStreamService
-    //   (nrMode) → VibeDSP.kt in the decode path. The old "port pending" note here was stale and
+    // ★ BOTH PLATFORMS: iOS VibePowerModule.swift (VibeVoiceClean.h), Android VibeStreamModule → VibeStreamService
+    //   (nrMode) → VibeVoiceClean in the decode path. The old "port pending" note here was stale and
     //   cost the control a release on Android before Stuart spotted it (2026-09-24).
     VibePowerModule?.setNrMode(mode);
   }, []);

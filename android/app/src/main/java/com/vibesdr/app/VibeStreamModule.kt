@@ -515,10 +515,18 @@ class VibeStreamModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
-    // Client NR/NR2/NB — VibeDSP.kt engines in the service decode path
+    // Client NR / NB — vibedsp/voice_clean (VibeVoiceClean) in the service decode path
     @ReactMethod
     fun setNrMode(mode: String) {
         VibeStreamService.instance?.let { it.nrMode = mode; it.requestDspReset() }
+    }
+
+    /** ★★ The NR's MODE + BAND hint: AM family inside an AM broadcast band → the NR eases off on music. */
+    @ReactMethod
+    fun setNrContext(hz: Double, mode: String, lat: Double, lon: Double, havePos: Boolean) {
+        val on = VibeVoiceClean.broadcastMusic(hz, mode, lat, lon, havePos)
+        VibeStreamService.nrMusicWanted = on
+        VibeStreamService.instance?.nrMusic = on
     }
 
     @ReactMethod

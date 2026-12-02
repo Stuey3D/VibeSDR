@@ -221,19 +221,18 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   ///   audioQ-only. Capacity 0 (Off, the default) holds nothing and costs one Bool read per buffer.
   private let recRing = RecordBufferRing(rate: 48_000)
 
-  // Client noise DSP (VibeDSP.swift — verbatim skin ports) applied to the
-  // MONO packet-rate feed before stereo duplication + 48k conversion, the
-  // same point the skin's Web Audio graph ran them. All state audioQ-only;
-  // engines are lazy and rebuilt whenever the stream sample rate flips.
-  private var nrModeStr     = "off"   // "off" | "nr" | "nr2"
+  // Client noise DSP — VibeSDR's own NR and NOISE BLANKER (vibedsp/voice_clean through VibeVoiceClean.h, the same C++
+  // the Android app and VibeServer run; docs/v12/CLEAN-NR.md), applied to the MONO packet-rate feed before stereo
+  // duplication + 48k conversion. In place, same count out, fixed latency. All state audioQ-only; the engines are
+  // created on first use and reconfigured whenever the stream sample rate flips.
+  private var nrModeStr     = "off"   // "off" | anything else = NR on (older JS sent "nr" / "nr2")
   private var nbOn          = false
   private var dspRate: Int32 = 0
-  private var nbEngine:      NoiseBlankerEngine?
-  private var nr2Engine:     NR2Engine?
-  private var nr2Chunker:    BlockChunker?
-  private var websdrEngine:  WebSDRNREngine?
-  private var websdrChunker: BlockChunker?
-  private var nrBandwidthHz: Double = 2700
+  private var nrH: UnsafeMutableRawPointer?
+  private var nbH: UnsafeMutableRawPointer?
+  /// The client NR's one setting (on): strength 1.0 = the server slider's 80 % (~8.5 dB) — Android's VibeVoiceClean too.
+  private let clientNrStrength: Float = 1.0
+  private var nrMusic = false   // ★★ the NR's MODE + BAND hint (setNrContext)
 
   private var wsTask:       URLSessionWebSocketTask?
   private var wsSession:    URLSession?
@@ -1691,13 +1690,6 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
 
   @objc func sendBandwidth(_ low: Int, high: Int) {
     sendWsJson(["type": "tune", "bandwidthLow": low, "bandwidthHigh": high])
-    audioQ.async { [weak self] in
-      guard let self else { return }
-      // Audio occupies 0..max-edge Hz regardless of sideband
-      self.nrBandwidthHz = Double(max(abs(low), abs(high)))
-      self.websdrEngine?.syncBins(bandwidthHz: self.nrBandwidthHz,
-                                  sampleRate: Double(self.dspRate > 0 ? self.dspRate : 12_000))
-    }
   }
 
   // MARK: - Client noise DSP control
@@ -1706,17 +1698,22 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     audioQ.async { [weak self] in
       guard let self else { return }
       self.nrModeStr = mode
-      // Fresh start on every (re)engage — matches the skin's reset-on-toggle
-      self.nr2Engine?.reset();    self.nr2Chunker?.reset()
-      self.websdrEngine?.reset(); self.websdrChunker?.reset()
+      // Fresh start on every (re)engage
+      if let h = self.nrH { vibe_voicenr_reset(h) }
     }
+  }
+
+  /** ★★ The NR's MODE + BAND hint: AM family inside an AM broadcast band → the NR eases off on music (vibe_bands.h). */
+  @objc func setNrContext(_ hz: NSNumber, mode: String, lat: NSNumber, lon: NSNumber, havePos: Bool) {
+    let on = vibe_nr_broadcast_music(hz.doubleValue, mode, lat.doubleValue, lon.doubleValue, havePos ? 1 : 0) != 0
+    audioQ.async { [weak self] in self?.nrMusic = on }
   }
 
   @objc func setNoiseBlanker(_ on: Bool) {
     audioQ.async { [weak self] in
       guard let self else { return }
       self.nbOn = on
-      self.nbEngine?.reset()
+      if let h = self.nbH { vibe_audionb_reset(h) }
     }
   }
 
@@ -1767,35 +1764,21 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     sendWsText(json)
   }
 
-  /** audioQ-only. Applies NB → NR/NR2 to the mono packet-rate feed. */
+  /** audioQ-only. Applies NB → NR to the mono packet-rate feed, in place (vibedsp/voice_clean). */
   private func dspProcessMono(_ samples: inout [Float], sr: Int32) {
-    if dspRate != sr {
+    if nrH == nil { nrH = vibe_voicenr_create(sr); nbH = vibe_audionb_create(sr); dspRate = sr
+                    vibe_voicenr_set_strength(nrH, clientNrStrength) }
+    else if dspRate != sr {
       dspRate = sr
-      nbEngine = nil
-      nr2Engine = nil; nr2Chunker = nil
-      websdrEngine = nil; websdrChunker = nil
+      vibe_voicenr_configure(nrH, sr); vibe_audionb_configure(nbH, sr)
+      vibe_voicenr_set_strength(nrH, clientNrStrength)
     }
-    if nbOn {
-      if nbEngine == nil { nbEngine = NoiseBlankerEngine(sampleRate: Double(sr)) }
-      nbEngine?.process(&samples)
-    }
-    switch nrModeStr {
-    case "nr2":
-      if nr2Engine == nil {
-        let eng = NR2Engine()
-        nr2Engine  = eng
-        nr2Chunker = BlockChunker(block: 512) { blk in eng.processHop(blk) }
-      }
-      if let c = nr2Chunker { samples = c.run(samples) }
-    case "nr":
-      if websdrEngine == nil {
-        let eng = WebSDRNREngine()
-        eng.syncBins(bandwidthHz: nrBandwidthHz, sampleRate: Double(sr))
-        websdrEngine  = eng
-        websdrChunker = BlockChunker(block: WebSDRNREngine.BLOCK) { blk in eng.processWithDelay(blk) }
-      }
-      if let c = websdrChunker { samples = c.run(samples) }
-    default: break
+    let n = Int32(samples.count)
+    guard n > 0 else { return }
+    samples.withUnsafeMutableBufferPointer { buf in
+      guard let p = buf.baseAddress else { return }
+      if nbOn { vibe_audionb_process(nbH, p, n) }
+      if nrModeStr != "off" { vibe_voicenr_set_broadcast_hint(nrH, nrMusic ? 1 : 0); vibe_voicenr_process(nrH, p, n) }
     }
   }
 

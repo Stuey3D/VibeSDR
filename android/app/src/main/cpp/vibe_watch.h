@@ -147,15 +147,21 @@ private:
 constexpr size_t kWatchPrimeFrames = 2400;
 
 // ── ★★★ beta93 A WATCH CHANNEL'S OWN AUDIO EFFECTS (Stuart, 2026-11-24: "maybe needs two sets of nr/nb controls for each vfo")
-/** The listener's NR and auto notch for ONE VFO, after its demodulator — the shim's AudioNR / AutoNotch, which this header
- *  does not include (it stays DSP-only, test-watch builds without the decoders). Called on the feeding thread with B's mono
- *  48 kHz audio, AFTER the decoder tap (a decoder hears B raw, as VFO A's decoders hear A raw). `io` may come back SHORTER
- *  or empty (NR's STFT latency) — the FIFO takes whatever it is given. */
+/** The listener's NR and auto notch for ONE VFO, after its demodulator — the shim's VoiceNR (vibedsp/voice_clean) /
+ *  AutoNotch, which this header does not include (it stays DSP-only, test-watch builds without the decoders). Called on the
+ *  feeding thread with B's mono 48 kHz audio, AFTER the decoder tap (a decoder hears B raw, as VFO A's decoders hear A raw).
+ *  VoiceNR works in place (same count, fixed latency), but `io` may still come back a different length from another
+ *  effect — the FIFO takes whatever it is given. */
 struct ChannelFx {
     virtual ~ChannelFx() = default;
     /** Anything switched on? Off = the audio goes straight to the FIFO, no copy (nothing runs for a VFO B with both off). */
     virtual bool active() const = 0;
     virtual void process(std::vector<float>& io) = 0;
+    /** ★★ The channel was re-aimed (control thread): its NR's MODE + BAND hint follows. Default: nothing. */
+    virtual void tuned(double /*hz*/, const std::string& /*mode*/) {}
+    /** ★★★ The block about to be processed: its AGC gain (dB) and AM carrier (dB, NaN = not AM) — RxPipeline readouts, for
+     *  the NR's gain-compensated noise estimate and carrier-aware fade. Feeding thread, just before process(). */
+    virtual void levels(float /*gainDb*/, float /*carrierDb*/) {}
 };
 
 // ── One watch channel ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -181,6 +187,7 @@ public:
         std::lock_guard<std::mutex> lk(wantMtx_);
         const bool tuneChange = w.hz != want_.hz || w.rxMode != want_.rxMode || w.bwHz != want_.bwHz;
         want_ = w; dirty_ = dirty_ || tuneChange;
+        if (auto f = fx()) f->tuned(w.hz, w.mode);
         gate_.on = w.squelchOn; gate_.db = w.squelchDb;
         if (!gate_.on && !gate_.open) { gate_.open = true; }
     }
@@ -288,6 +295,7 @@ private:
         std::shared_ptr<ChannelFx> fx;
         { std::lock_guard<std::mutex> lk(self->fxMtx_); fx = self->fx_; }
         if (fx && fx->active()) {
+            if (self->rx_) fx->levels(self->rx_->audioGainDb(), self->rx_->carrierDb());
             std::vector<float> io(mono, mono + frames);
             fx->process(io);
             if (!io.empty()) self->fifo_.push(io.data(), io.size());

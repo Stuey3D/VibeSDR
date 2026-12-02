@@ -21928,11 +21928,11 @@ function setSegmentTo(id: string, attr: string, v: number, prefKey?: string) {
 /** ★★★ THE SLIDER'S WHOLE TRAVEL SAT IN THE HALF OF THE RANGE THAT BARELY DOES ANYTHING, so it
  *  behaved like an on/off switch: "not changing in sound from 5% - 100%" (Stuart, 2026-08-26).
  *
- *  AudioNR has TWO controls and they are not side by side. `gmin` — the residual-noise floor —
- *  moves across strength 0..1, and it only decides how far bins that are ALREADY being suppressed
- *  get pushed down (-14 dB … -60 dB), which is a subtle change once the noise is gone. The control
- *  that alters how MUCH gets suppressed is the over-subtraction factor, and audio_nr.cpp guards it
- *  with `max(0, strength - 1)` — so it does nothing at all until strength passes 1.0.
+ *  The server NR's strength has TWO halves. 0..1 moves the residual-noise floor, which only decides
+ *  how far bins that are ALREADY being suppressed get pushed down — a subtle change once the noise
+ *  is gone. What alters how MUCH gets suppressed is the over-suppression above 1.0, which does
+ *  nothing at all until strength passes 1.0. (Since 2026-12-02 the engine is vibedsp/voice_clean's
+ *  VoiceNR, built to behave like the old one at every strength, measured from its output.)
  *
  *  ★★ The engine says who it was built for, right beside that line: "Strength >1 (slider 16..20)".
  *     It expects a TWENTY-STEP slider whose top quarter crosses into over-subtraction. This client

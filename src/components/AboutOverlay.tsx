@@ -49,6 +49,9 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★ b101-clean-nr (12-02): vibedsp/voice_clean — VoiceNR + AudioImpulseBlanker replace the app's NR / NR2 / "WebSDR NR"
+  //    and NB (VibeDSP.swift / .kt) and VibeServer's AudioNR; AudioSheet's NR key is off ⇄ on. docs/v12/CLEAN-NR.md.
+  { v: 'V12 (experimental)', detail: 'OUR OWN NOISE REDUCTION AND NOISE BLANKER. On an UberSDR the audio menu\u2019s NR key now switches VibeSDR\u2019s own noise reduction on and off \u2014 the same one VibeServer uses, set where the server\u2019s NR slider sits at 80 %. The separate NR2 setting is gone: one NR does the job. It takes the hiss down without the watery \u201cmusical\u201d twitter, follows a noise floor that changes, and costs a small fraction of the battery the old two did. NB, the noise blanker, is new too: it removes clicks, crashes and power-line buzz and bridges the moment each one took with a prediction of the sound around it, so there is no hole and no new click; it leaves the voice itself alone. SERVER OWNERS: VibeServer\u2019s NR is rebuilt the same way and matched to the old one \u2014 every slider position takes the noise down as far as it did, with less twitter, at about half the processor time. Needs a VibeServer updated to this beta for the server half; the app half is in the app.' },
   // ★★★ 11-30 THE VIEWER MAPS IN THEIR OWN TAB (Stuart: "the air and sea viewer should be opening in a separate tab not over
   //     the radio like its doing now, same with the amateur too, only the live tune the radio version opens over the waterfall
   //     and stays in the main tab"). Checked against the code: web/client/src/viewTab.ts (?view=airsea / ?view=amateur, noopener,
@@ -1169,7 +1172,7 @@ const HIGHLIGHT_MAJOR = HIGHLIGHTS[APP_VERSION.split('.')[0]] ? APP_VERSION.spli
 const CREDITS: { name: string; detail: string; url?: string }[] = [
   // ── THE PEOPLE ───────────────────────────────────────────────────────────────────────────────
   { name: 'M9PSY (madpsy) — UberSDR',
-    detail: 'The biggest thank-you of all. M9PSY got me into AI-assisted coding and encouraged this whole project into existence — without him there is no VibeSDR. UberSDR is the server this client was first built for, and VibeServer speaks its protocol. The on-device RTTY / NAVTEX, WEFAX and SSTV decoders are C++ ports of his UberSDR decoders; the NR2, noise-blanker and WebSDR-NR audio processing are ports of his web client’s; and the decoder wiring, the maps for HFDL, digital and CW spots, the colour palettes, band plans, bookmark format and the waterfall smoothing pipeline all started from his work. Cheers, mate.' },
+    detail: 'The biggest thank-you of all. M9PSY got me into AI-assisted coding and encouraged this whole project into existence — without him there is no VibeSDR. UberSDR is the server this client was first built for, and VibeServer speaks its protocol. The on-device RTTY / NAVTEX, WEFAX and SSTV decoders are C++ ports of his UberSDR decoders, and the decoder wiring, the maps for HFDL, digital and CW spots, the colour palettes, band plans, bookmark format and the waterfall smoothing pipeline all started from his work. Cheers, mate.' },
   { name: 'TGCFabian',
     detail: 'The biggest outside source of testing and ideas VibeSDR and VibeServer have had. HackRF support, the deviation monitor, the composite eye diagram, releasing the SDR when idle so other applications can use it, and running behind a reverse proxy all exist or work properly because of him, and he checked our MPX deviation against MPX Tool station by station. He also ran VibeServer in a genuinely complicated environment and kept reporting what broke there — which is what made it robust rather than merely working on the bench it was written on.' },
   { name: 'Onfliner',
@@ -1191,7 +1194,7 @@ const CREDITS: { name: string; detail: string; url?: string }[] = [
   { name: 'OpenWebRX — Jakob Ketterl (DD5JFK) & OpenWebRX+ (Marat Fayzullin)',
     detail: 'The OpenWebRX server and its OpenWebRX+ fork — protocol reference for the OpenWebRX backend (waterfall, audio, modes, decoders and chat), verified against their source. Its ADPCM audio flavour is ported exactly, and csdr (András Retzler, HA7ILM) is the reference for its squelch and S-meter behaviour.' },
   { name: 'KiwiSDR — John Seamons (ZL/KF6VO)',
-    detail: 'The KiwiSDR receiver and its open web client — protocol reference for the KiwiSDR backend, and the source of its IMA-ADPCM audio flavour (from libcsdr, after Tim Kientzle), ported exactly. VibeDSP’s MMSE noise reduction is the same published method KiwiSDR ships (Ephraim & Malah; Kim & Ruwisch), tuned to match Kiwi’s constants, and its auto-notch follows the structure of Kiwi’s.' },
+    detail: 'The KiwiSDR receiver and its open web client — protocol reference for the KiwiSDR backend, and the source of its IMA-ADPCM audio flavour (from libcsdr, after Tim Kientzle), ported exactly. VibeDSP’s auto-notch follows the structure of Kiwi’s.' },
   { name: 'FM-DX Webserver — NoobishSVK & contributors',
     detail: 'The FM-DX Webserver project and the servers.fmdx.org receiver map — protocol reference for VibeSDR’s FM-DX backend (tuning, RDS, signal, transmitter data, chat) and its 3LAS MP3 audio stream. Licensed under the GNU GPL v3.' },
   { name: 'SpyServer — Airspy',
@@ -1248,9 +1251,9 @@ const CREDITS: { name: string; detail: string; url?: string }[] = [
   { name: 'SDRplay — SDRplay Ltd',
     detail: 'The RSP API. The closed-source library is never bundled; it is loaded at runtime where you have installed it, and is used in preference to OpenRSP on Linux when it is there.' },
   { name: 'KissFFT — Mark Borgerding (BSD-3-Clause)',
-    detail: 'Copyright (c) 2003-2010 Mark Borgerding. The small, permissively-licensed FFT kernel inside VibeDSP — the waterfall and spectrum, the MMSE noise reduction, Auto Notch and the decoders.' },
+    detail: 'Copyright (c) 2003-2010 Mark Borgerding. The small, permissively-licensed FFT kernel inside VibeDSP — the waterfall and spectrum, Auto Notch and the decoders.' },
   { name: 'PFFFT — Julien Pommier (FFTPACK licence)',
-    detail: 'Copyright (c) 2013 Julien Pommier; based on FFTPACK, Copyright (c) 2004 the University Corporation for Atmospheric Research (“UCAR”), developed at NCAR’s Computational and Information Systems Laboratory. The fast FFT behind the DAB receiver’s OFDM demodulator.' },
+    detail: 'Copyright (c) 2013 Julien Pommier; based on FFTPACK, Copyright (c) 2004 the University Corporation for Atmospheric Research (“UCAR”), developed at NCAR’s Computational and Information Systems Laboratory. The fast FFT behind the DAB receiver’s OFDM demodulator and the noise reduction.' },
   { name: 'ft8_lib — Karlis Goba, YL3JG (MIT)',
     detail: 'Copyright (c) 2018 Kārlis Goba. FT8 / FT4 decoding for the digital-mode decoders.' },
   { name: 'Opus — Xiph.Org Foundation (BSD-3-Clause)',

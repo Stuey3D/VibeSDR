@@ -201,6 +201,28 @@ inline const std::vector<NamedBand>& namedBands(int region = 1) {
 /** The region every lookup uses when none is given. Set once from the owner's own position. */
 inline int& defaultRegion() { static int r = 1; return r; }
 
+/** ★★ MUSIC IS LIKELY HERE (Stuart 12-02: the NR's music behaviour by MODE + BAND, no audio classifier). True for a
+ *  frequency inside one of THIS table's broadcast bands below 30 MHz — long wave, medium wave (this region's edges:
+ *  1705 kHz in Region 2), the shortwave broadcast bands of Article 5 — so there is one list for the server, the apps
+ *  (vibe_nr_broadcast_music in local_sdr_shim.cpp) and, through bandplan.json, the web. */
+inline bool inAmBroadcastBand(double hz, int region = defaultRegion()) {
+    if (!(hz > 0) || hz >= 30e6) return false;
+    for (const auto& b : namedBands(region)) {
+        if (hz < b.lo || hz > b.hi) continue;
+        const char* l = b.label;
+        if (std::strstr(l, "broadcast") || std::strstr(l, "Broadcast")) return true;
+    }
+    return false;
+}
+/** The AM family's wire names: AM, synchronous AM (both sidebands, upper, lower), ECSS (either side), AM stereo. */
+inline bool amFamilyMode(const std::string& m) {
+    return m == "am" || m == "sam" || m == "sau" || m == "sal" || m == "ecssu" || m == "ecssl" || m == "amst" || m == "dsb";
+}
+/** The NR's broadcast-music hint: an AM-family mode inside an AM broadcast band. */
+inline bool amBroadcastMusic(double hz, const std::string& mode, int region = defaultRegion()) {
+    return amFamilyMode(mode) && inAmBroadcastBand(hz, region);
+}
+
 namespace detail {
 
 inline std::string trim(const std::string& s) {

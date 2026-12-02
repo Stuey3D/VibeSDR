@@ -241,7 +241,7 @@ static const char* const kSatShared = vibe::sat::kSharedKey;   // ★ the shared
 #include "vibe_dab_txdb_cz.h"    // Czechia's, ČTÚ — matched by EId + block
 #include "vibe_dab_txdb_nl.h"    // the Netherlands', RDI — matched by block
 #include "decoders/sstv_decoder.h"  // SSTV (audio-extension image decoder)
-#include "decoders/audio_nr.h"      // self-contained spectral-subtraction audio NR
+#include "vibedsp/voice_clean.h"    // ★ VoiceNR — our own MMSE-LSA voice noise reduction (docs/v12/CLEAN-NR.md)
 #include "decoders/auto_notch.h"    // NLMS automatic notch (adaptive line enhancer)
 #include "decoders/time_decoder.h"    // MSF / DCF77 time signals
 #include "decoders/tone_id.h"         // ★ V12: CTCSS / DCS tone ID on NFM (its own discriminator on the channel IQ)
@@ -8862,7 +8862,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::atomic<bool>  nbxOn{false};       // ★ the audio-menu NOISE BLANKER, every mode but WFM
     std::atomic<float> nrCpuPct{0.0f};      // rolling CPU% (NR time / wall time)
     std::mutex         nrMtx;
-    AudioNR*           nrEng = nullptr;
+    vibedsp::VoiceNR*  nrEng = nullptr;
     double nrBusyNs = 0.0, nrWallNs = 0.0;  // CPU% accumulators
 
     // Auto notch (NLMS adaptive line enhancer). Mono only; off by default.
@@ -11019,7 +11019,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::atomic<bool>  nrOn{false}, notchOn{false};
         std::atomic<float> nrStrength{0.5f};
         std::mutex m;
-        std::unique_ptr<AudioNR> nr;
+        std::unique_ptr<vibedsp::VoiceNR> nr;
         std::unique_ptr<AutoNotch> notch;
         bool active() const override { return nrOn.load(std::memory_order_relaxed) || notchOn.load(std::memory_order_relaxed); }
         void process(std::vector<float>& io) override {
@@ -11029,18 +11029,23 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 notch->process(io.data(), (int)io.size());
             }
             if (nrOn.load(std::memory_order_relaxed)) {
-                if (!nr) nr.reset(new AudioNR());
+                if (!nr) nr.reset(new vibedsp::VoiceNR((int)AUDIO_SR));
                 nr->setStrength(nrStrength.load(std::memory_order_relaxed));
-                std::vector<float> o;
-                nr->process(io.data(), (int)io.size(), o);
-                io.swap(o);
+                nr->setBroadcastHint(music.load(std::memory_order_relaxed));
+                nr->setInputGainDb(gainDb); nr->setCarrierDb(carrierDb);
+                nr->process(io.data(), (int)io.size());   // ★ in place, same count, fixed latency
             }
         }
         /** Returns true when anything changed (the caller reports only then — no reply to an unchanged setting). */
+        std::atomic<bool> music{false};
+        /** ★★ VFO B's MODE + BAND hint for its NR (vibebands::amBroadcastMusic), from WatchChannel::want(). */
+        void tuned(double hz, const std::string& mode) override { music.store(vibebands::amBroadcastMusic(hz, mode), std::memory_order_relaxed); }
+        float gainDb = 0.0f, carrierDb = NAN;   // ★★★ VFO B's receive-chain levels for the block about to be processed (levels())
+        void levels(float g, float car) override { gainDb = g; carrierDb = car; }
         bool setNr(bool on, const double* strength) {
             bool changed = on != nrOn.load();
             if (strength) {
-                const float st = (float)std::max(0.0, std::min(1.4, *strength));   // ★ the per-listener path's 1.4 ceiling
+                const float st = (float)std::max(0.0, std::min(2.0, *strength));   // ★ the per-listener path's ceiling (2.0 since VoiceNR; old clients send ≤ 1.4)
                 if (st != nrStrength.load()) { nrStrength.store(st); changed = true; }
             }
             nrOn.store(on);
@@ -11288,6 +11293,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
 
         VisitTally visit;   // ★ see VisitTally — what this listener actually did
         float             nrStrength = 0.5f;
+        std::atomic<bool> nrMusic{false};      // ★★ AM-family mode in a broadcast band (vibebands::amBroadcastMusic) — set in clientRetune
         double            deempTau = -1.0;      // <0 = never set; leave the pipeline's own default
         std::atomic<bool> nfmVoice{true};       // ★ NFM Voice (300 Hz-3 kHz) vs Raw — re-applied on every rebuild
         std::atomic<bool> stereoOn{true};
@@ -11313,7 +11319,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::atomic<bool> adminOk{false};
         std::atomic<double> lastAdminTouch{0};
         std::mutex        fxMtx;
-        AudioNR*          nrEng = nullptr;
+        vibedsp::VoiceNR* nrEng = nullptr;
         AutoNotch*        notchEng = nullptr;
 #ifdef VIBE_HAVE_OPUS
         vibe::OpusAudioEncoder opus;
@@ -12250,6 +12256,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (c->rx) c->rx->requestRdsResync();
         }
         auto mp = paramsFor(c->mode);
+        // ★★ the NR's music behaviour follows MODE + BAND (VoiceNR::setBroadcastHint; it blends over ~0.5 s, so a band edge never clicks)
+        c->nrMusic.store(vibebands::amBroadcastMusic(c->vfoHz, c->mode), std::memory_order_relaxed);
         if (c->mode == "freedv" && fdvLowerSideband(c->vfoHz, c->fdvSb)) mp.kind = ModeParams::SSB_LSB;   // ★ V12 FreeDV's sideband
         double bw = c->bwHz > 0 ? c->bwHz : mp.bandwidth;
         if (c->mode == "m17") bw = mp.bandwidth;   // ★ V12 M17: the receiver needs its whole 12.5 kHz channel — a width is not a choice here
@@ -13591,14 +13599,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 c->notchEng->process(fx.data(), (int)fx.size());
             }
             if (c->nrOn.load()) {
-                if (!c->nrEng) { c->nrEng = new AudioNR(); c->nrEng->setStrength(c->nrStrength); }
-                std::vector<float> nrOut;
-                c->nrEng->process(fx.data(), (int)fx.size(), nrOut);
-                // ★ STFT latency: the first frames produce NOTHING. Returning early is correct —
-                //   sending the un-processed audio instead would make switching NR on emit a
-                //   moment of raw audio, which reads as NR "not doing anything".
-                if (nrOut.empty()) return;
-                fx.swap(nrOut);
+                if (!c->nrEng) { c->nrEng = new vibedsp::VoiceNR((int)AUDIO_SR); c->nrEng->setStrength(c->nrStrength); }
+                // ★ In place, the same count out, one STFT frame late: the first ~21 ms after switching on are
+                //   silence (never the raw audio, which would read as NR "not doing anything").
+                c->nrEng->setBroadcastHint(c->nrMusic.load(std::memory_order_relaxed));
+                // ★★★ the receive chain's levels for THIS block (this callback runs inside c->rx's feed): the AGC gain, so the
+                //     noise estimate follows every AGC move, and the AM carrier for the carrier-aware fade
+                if (c->rx) { c->nrEng->setInputGainDb(c->rx->audioGainDb()); c->nrEng->setCarrierDb(c->rx->carrierDb()); }
+                c->nrEng->process(fx.data(), (int)fx.size());
             }
             out = fx.data();
             outFrames = (int)fx.size();
@@ -23425,23 +23433,31 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             for (int i = 0; i < count; i++) data[i].l = mono[i];
         }
 
-        // Audio NR (mono only, opt-in). Spectral subtraction with STFT latency —
-        // output count differs from input, so the NR branch sends its own frame.
+        // Audio NR (mono only, opt-in) — VoiceNR, in place with a fixed one-frame latency. The NR branch sends its
+        // own frame, exactly as it always has.
         if (nrOn.load() && ch == 1) {
             std::vector<float> nrOut;
             {
                 std::lock_guard<std::mutex> lk(nrMtx);
-                if (!nrEng) nrEng = new AudioNR();
-                std::vector<float> mono((size_t)count);
-                for (int i = 0; i < count; i++) mono[i] = data[i].l;
+                if (!nrEng) nrEng = new vibedsp::VoiceNR((int)AUDIO_SR);
+                nrOut.resize((size_t)count);
+                for (int i = 0; i < count; i++) nrOut[i] = data[i].l;
                 auto t0 = std::chrono::steady_clock::now();
-                nrEng->process(mono.data(), count, nrOut);
+                {   // ★★ the shared dial's MODE + BAND hint (VoiceNR::setBroadcastHint)
+                    using RM = vibedsp::RxPipeline::Mode;
+                    const RM m = rxModeDial();
+                    const bool amFam = vibedsp::RxPipeline::isAmShaped(m) || m == RM::ECSS_U || m == RM::ECSS_L;
+                    nrEng->setBroadcastHint(amFam && vibebands::inAmBroadcastBand(audioFreq.load()));
+                    nrEng->setInputGainDb(rx.audioGainDb());   // ★★★ the shared demodulator's AGC gain and AM carrier for this block
+                    nrEng->setCarrierDb(rx.carrierDb());
+                }
+                nrEng->process(nrOut.data(), count);
                 auto t1 = std::chrono::steady_clock::now();
                 nrBusyNs += std::chrono::duration<double, std::nano>(t1 - t0).count();
                 nrWallNs += (double)count / AUDIO_SR * 1e9;
                 if (nrWallNs > 5e8) { nrCpuPct.store((float)(nrBusyNs / nrWallNs * 100.0)); nrBusyNs = nrWallNs = 0.0; }
             }
-            if (nrOut.empty()) return;          // still filling the first STFT frame
+            if (nrOut.empty()) return;
             int n2 = (int)nrOut.size();
             std::vector<int16_t> pcm0((size_t)n2);
             for (int i = 0; i < n2; i++) {
@@ -25207,13 +25223,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 double st;
                 if (jsonNum(msg, "strength", st)) {
                     /* ★★★ 1.4, NOT 1.0 — CLAMPING HERE IS WHAT MADE THE SLIDER AN ON/OFF SWITCH.
-                     *     AudioNR's over-subtraction is guarded by `max(0, strength - 1)`, so every
+                     *     NR's over-suppression only begins above strength 1 (VoiceNR keeps that meaning), so every
                      *     value this let through left it switched off; only the residual floor moved,
                      *     and that is a subtle change once the noise is already gone. A clamp one
                      *     notch below where the effect begins is indistinguishable from not having
-                     *     built the effect. AudioNR::setStrength already clamps at 1.4 — its own
+                     *     built the effect. VoiceNR::setStrength clamps at its own limit (2.0 since 12-02; 1.4 before) — its own
                      *     limit — so this second, tighter clamp was pure loss. */
-                    me->nrStrength = (float)std::max(0.0, std::min(1.4, st));
+                    me->nrStrength = (float)std::max(0.0, std::min(2.0, st));   // ★★ 2.0 since VoiceNR (the slider's top quarter); old clients send ≤ 1.4
                     std::lock_guard<std::mutex> lk(me->fxMtx);
                     if (me->nrEng) me->nrEng->setStrength(me->nrStrength);
                 }
@@ -27910,7 +27926,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //   two copies of one clamp, so they must move together or the shared radio keeps
             //   the bug the per-client path just lost.
             if (jsonNum(msg, "strength", v))
-                LocalSdrShim::instance().setNrStrength((float)std::max(0.0, std::min(1.4, v)));
+                LocalSdrShim::instance().setNrStrength((float)std::max(0.0, std::min(2.0, v)));
             if (nrOn.load() != wasOn || vsDesiredNrStrength() != wasSt)
                 deferHwInfo(nullptr);   // ★ AND SAY SO — shared, so everybody's; once the slider stops (deferHwInfo)
             return;
@@ -46273,7 +46289,7 @@ void LocalSdrShim::applyDesiredDsp(LocalSdrShim::Impl* impl) {
     const float nrs = g_dsp.nrStrength.load();
     if (nrs >= 0.0f) {   // only if the client ever set one; else leave the engine's own
         std::lock_guard<std::mutex> lk(impl->nrMtx);
-        if (!impl->nrEng) impl->nrEng = new AudioNR();
+        if (!impl->nrEng) impl->nrEng = new vibedsp::VoiceNR((int)AUDIO_SR);
         impl->nrEng->setStrength(nrs);
     }
 }
@@ -55685,7 +55701,7 @@ void LocalSdrShim::setNrStrength(float s) {
     g_dsp.nrStrength.store(s);
     if (!p) return;
     std::lock_guard<std::mutex> lk(p->nrMtx);
-    if (!p->nrEng) p->nrEng = new AudioNR();
+    if (!p->nrEng) p->nrEng = new vibedsp::VoiceNR((int)AUDIO_SR);
     p->nrEng->setStrength(s);
 }
 float LocalSdrShim::getNrCpu() { return p ? p->nrCpuPct.load() : 0.0f; }
@@ -57521,3 +57537,11 @@ void LocalSdrShim::setIcomPowerOptions(bool powerOn, bool autoOff, int offDelayM
 }
 
 } // namespace vibe
+
+// ★★ THE NR's MODE + BAND HINT FOR THE APPS' OWN NR (UberSDR audio): the same rule and the same band table as VibeServer
+//    (vibebands::amBroadcastMusic) — iOS through VibeVoiceClean.h, Android through vibe_voice_clean_jni.cpp. The region
+//    comes from the RECEIVER's position when the app knows it (Region 2's medium wave runs to 1705 kHz); else Region 1.
+extern "C" int vibe_nr_broadcast_music(double hz, const char* mode, double lat, double lon, int havePos) {
+    if (!mode) return 0;
+    return vibebands::amBroadcastMusic(hz, std::string(mode), vibebands::ituRegion(lat, lon, havePos != 0)) ? 1 : 0;
+}

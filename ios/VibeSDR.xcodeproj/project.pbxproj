@@ -21,7 +21,6 @@
 		AA000001000000000000BB62 /* VibeGamepad.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000001000000000000BB61 /* VibeGamepad.swift */; };
 		AA000001000000000000DD73 /* VibeDualAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000001000000000000DD71 /* VibeDualAudio.swift */; };
 		AA000001000000000000DD74 /* VibeDualAudio.m in Sources */ = {isa = PBXBuildFile; fileRef = AA000001000000000000DD72 /* VibeDualAudio.m */; settings = {COMPILER_FLAGS = "-fno-modules"; }; };
-		AA000001000000000000AAB3 /* VibeDSP.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000001000000000000AAB1 /* VibeDSP.swift */; };
 		AA000001000000000000AAC3 /* artwork_base.png in Resources */ = {isa = PBXBuildFile; fileRef = AA000001000000000000AAC1 /* artwork_base.png */; };
 		AA000001000000000000AAC4 /* logo_ubersdr.png in Resources */ = {isa = PBXBuildFile; fileRef = AA000001000000000000AAC2 /* logo_ubersdr.png */; };
 		AA000001000000000000AAD4 /* logo_owrx.png in Resources */ = {isa = PBXBuildFile; fileRef = AA000001000000000000AAD2 /* logo_owrx.png */; };
@@ -96,7 +95,6 @@
 		AA000001000000000000BB61 /* VibeGamepad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VibeGamepad.swift; path = VibeSDR/VibeGamepad.swift; sourceTree = "<group>"; };
 		AA000001000000000000DD71 /* VibeDualAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VibeDualAudio.swift; path = VibeSDR/VibeDualAudio.swift; sourceTree = "<group>"; };
 		AA000001000000000000DD72 /* VibeDualAudio.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = VibeDualAudio.m; path = VibeSDR/VibeDualAudio.m; sourceTree = "<group>"; };
-		AA000001000000000000AAB1 /* VibeDSP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VibeDSP.swift; path = VibeSDR/VibeDSP.swift; sourceTree = "<group>"; };
 		AA000001000000000000AAC1 /* artwork_base.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = artwork_base.png; path = VibeSDR/artwork_base.png; sourceTree = "<group>"; };
 		AA000001000000000000AAC2 /* logo_ubersdr.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = logo_ubersdr.png; path = VibeSDR/logo_ubersdr.png; sourceTree = "<group>"; };
 		AA000001000000000000AAD2 /* logo_owrx.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = logo_owrx.png; path = VibeSDR/logo_owrx.png; sourceTree = "<group>"; };
@@ -166,7 +164,6 @@
 				AA000001000000000000AB11 /* VibeSilentAudio.swift */,
 				AA000001000000000000AC01 /* AudioSelfHeal.swift */,
 				AA000001000000000000AAF1 /* FmdxMp3Decoder.swift */,
-				AA000001000000000000AAB1 /* VibeDSP.swift */,
 				AA000001000000000000BB51 /* RecordBufferRing.swift */,
 				AA000001000000000000BB61 /* VibeGamepad.swift */,
 				AA000001000000000000DD71 /* VibeDualAudio.swift */,
@@ -549,7 +546,6 @@
 				AA000001000000000000AB13 /* VibeSilentAudio.swift in Sources */,
 				AA000001000000000000AC03 /* AudioSelfHeal.swift in Sources */,
 				AA000001000000000000AAF3 /* FmdxMp3Decoder.swift in Sources */,
-				AA000001000000000000AAB3 /* VibeDSP.swift in Sources */,
 				AA000001000000000000BB52 /* RecordBufferRing.swift in Sources */,
 				AA000001000000000000BB62 /* VibeGamepad.swift in Sources */,
 				AA000001000000000000DD73 /* VibeDualAudio.swift in Sources */,

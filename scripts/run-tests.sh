@@ -127,6 +127,9 @@ flags_for() {
     # ★★★ FirDecimator/RealFir against the direct convolution, sample for sample (2026-10-18) — on x86
     #     the SSE2 aligned tap banks, on ARM the NEON kernel. The server's own flags for vibedsp.
     test-fir-simd)         echo "-O3 -ffp-contract=fast -I $VDSP" ;;
+    # ★★★ VoiceNR + AudioImpulseBlanker (vibedsp/voice_clean) — the app's NR/NB on UberSDR audio and the server's per-listener
+    #     NR. Built as the server builds vibedsp. Its SIMD-vs-scalar check is scripts/test-voice-clean-simd.sh (below).
+    test-voice-clean)      echo "-O3 -ffp-contract=fast -I $VDSP -I android/app/src/main/cpp" ;;
     # ★ The real decoders on real signals (RTTY, WEFAX, an encoded FT8 slot) — optimised so FT8's
     #   slot decode finishes in a second rather than ten.
     test-sat-skim) echo "-O2 -I android/app/src/main/cpp/ft8_lib -lpthread" ;;   # ★★★ beta97 the satellite digital-mode skimmer (decoders/sat_skim.h) behind the finder's mixer
@@ -474,6 +477,7 @@ deps_for() {
     #    call vibeproc::run. It was missing, so those three "did not build" — and a suite that does
     #    not build is not a suite that passes, it is one nobody is running. Caught 2026-09-21.
     test-fir-simd)      echo "$VDSP/ddc.cpp" ;;
+    test-voice-clean)   echo "$VDSP/voice_clean.cpp $VDSP/third_party/pffft/pffft.c" ;;
     test-config-radios) echo "$SRC/vibeserver_config.cpp" ;;
     test-usrp-caps)     echo "$SRC/vibeserver_config.cpp" ;;   # ★ V12: the USRP owner options round-trip through vsconfig
     # ★ No $KISS here: the ft8 C objects (cobjs_for) already carry kiss_fft, and two copies do not link — nor pffft,
@@ -594,7 +598,7 @@ deps_for() {
     test-q65)           echo "android/app/src/main/cpp/decoders/digimodes/q65_code.cpp android/app/src/main/cpp/decoders/digimodes/q65_decoder.cpp android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp" ;;
     test-orbcomm-slice) echo "$VDSP/channelizer.cpp $VDSP/fft.cpp $VDSP/ddc.cpp $VDSP/resampler.cpp $VDSP/iqclean.cpp" ;;   # ★ kiss + pffft (cobjs_for, the ndb group)
     test-band-slice|test-band-dc) echo "$VDSP/channelizer.cpp $VDSP/fft.cpp android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp android/app/src/main/cpp/decoders/cw_skimmer.cpp android/app/src/main/cpp/decoders/psk_skimmer.cpp android/app/src/main/cpp/decoders/rtty_skimmer.cpp android/app/src/main/cpp/decoders/digi_modes.cpp android/app/src/main/cpp/decoders/digi_tuner.cpp android/app/src/main/cpp/decoders/digi_spotter.cpp android/app/src/main/cpp/decoders/sat_skim.cpp $VDSP/resampler.cpp $DIGIMODES android/app/src/main/cpp/decoders/jtty_decoder.cpp android/app/src/main/cpp/decoders/fsk_decoder.cpp android/app/src/main/cpp/decoders/rtty_auto.cpp $VDSP/ddc.cpp $VDSP/iqclean.cpp" ;;   # ★ kiss + pffft from the ft8 objects (cobjs_for)
-    test-bench-decoders) echo "$(deps_for test-decoder-hosts) android/app/src/main/cpp/decoders/tone_id.cpp android/app/src/main/cpp/decoders/audio_nr.cpp \
+    test-bench-decoders) echo "$(deps_for test-decoder-hosts) android/app/src/main/cpp/decoders/tone_id.cpp $VDSP/voice_clean.cpp \
                               android/app/src/main/cpp/decoders/auto_notch.cpp $VDSP/channelizer.cpp $VDSP/fft.cpp $VDSP/rds.cpp $VDSP/stereo.cpp $RADE_LIBS" ;;
     test-decoder-hosts|test-digi-spots|test-slot-skips|test-dec-dump|test-shared-decoders|test-sat-ft4|test-sat-skim-host) echo "android/app/src/main/cpp/decoders/ndb_skimmer.cpp $VDSP/ddc.cpp android/app/src/main/cpp/decoders/fsk_decoder.cpp android/app/src/main/cpp/decoders/rtty_auto.cpp android/app/src/main/cpp/decoders/wefax_decoder.cpp \
                               android/app/src/main/cpp/decoders/sstv_decoder.cpp android/app/src/main/cpp/decoders/time_decoder.cpp \
@@ -1013,6 +1017,8 @@ if python3 vibeserver/linux/test_vibeserver_radios.py; then pass=$((pass+1)); el
 # ★★★ OpenRSP names every RSP apart — Almere's two "0000000001" clones were one device to it, and an RSP1 with no
 #     serial string failed the whole scan (2026-11-18). The real Enumerator, a fake USB bus.
 if bash scripts/test-openrsp-names.sh; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ VoiceNR / AudioImpulseBlanker: the SIMD build (NEON here, SSE2 on x86) and the scalar build agree to float rounding.
+if bash scripts/test-voice-clean-simd.sh; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ …what the admin page says about it, and which action its button sends (updateOffer.ts).
 if node --no-warnings scripts/test_update_offer.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ …and the apt repository's two suites: a beta publish never touches stable (and the reverse), one revision never

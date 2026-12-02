@@ -76,6 +76,7 @@ RCT_EXTERN_METHOD(getNativeCrash:(RCTPromiseResolveBlock)resolve rejecter:(RCTPr
 RCT_EXTERN_METHOD(clearNativeCrash)
 RCT_EXTERN_METHOD(getDeviceInfo:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(setNrMode:(NSString *)mode)
+RCT_EXTERN_METHOD(setNrContext:(nonnull NSNumber *)hz mode:(NSString *)mode lat:(nonnull NSNumber *)lat lon:(nonnull NSNumber *)lon havePos:(BOOL)havePos)
 RCT_EXTERN_METHOD(setNoiseBlanker:(BOOL)on)
 RCT_EXTERN_METHOD(setNotch:(BOOL)on)
 RCT_EXTERN_METHOD(setBinaural:(BOOL)on)

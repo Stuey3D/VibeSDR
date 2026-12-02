@@ -103,6 +103,8 @@ add_library(vibelocalsdr SHARED
     vibe_ssb_jni.cpp
     # ★ V12 BINAURAL TUNING: the far-ear spatialiser + offset sources (vibedsp/binaural), shared with iOS.
     vibe_binaural_jni.cpp
+    # ★ The client NR / NB on network (UberSDR) audio — vibedsp/voice_clean, shared with iOS and VibeServer.
+    vibe_voice_clean_jni.cpp
     # ★★★ COUNTRY AND NETWORK LOOKUP — THE SAME FILES THE DAEMON USES, not a copy. The admin page
     #     said "No country data yet" on Android for ever, and the Network column read "unknown",
     #     because these two were only ever compiled into the Linux/macOS daemon (Stuart,
@@ -152,7 +154,6 @@ add_library(vibelocalsdr SHARED
     decoders/ft8_decoder.cpp
     decoders/ftx_fine.cpp
     decoders/sstv_decoder.cpp
-    decoders/audio_nr.cpp
     decoders/auto_notch.cpp
     decoders/time_decoder.cpp
     decoders/tone_id.cpp   # ★ V12: CTCSS / DCS tone ID on NFM

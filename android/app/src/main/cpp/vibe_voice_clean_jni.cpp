@@ -1,0 +1,49 @@
+// ★ JNI for the app's client NR / NB on network audio (UberSDR) — vibedsp/voice_clean's VoiceNR and AudioImpulseBlanker,
+//   the SAME objects iOS reaches through the C API (ios/VibeSDR/VibeVoiceClean.h) and VibeServer runs per listener.
+//   Kotlin: VibeVoiceClean (VibeVoiceClean.kt). Called on the decode thread only; never allocates per call.
+#include <jni.h>
+#include <cstdint>
+#include "vibedsp/voice_clean.h"
+
+extern "C" int vibe_nr_broadcast_music(double hz, const char* mode, double lat, double lon, int havePos);   // local_sdr_shim.cpp
+
+static inline void* H(jlong h) { return (void*)(intptr_t)h; }
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nCreateNr(JNIEnv*, jclass, jint sr) { return (jlong)(intptr_t)vibe_voicenr_create(sr); }
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nCreateNb(JNIEnv*, jclass, jint sr) { return (jlong)(intptr_t)vibe_audionb_create(sr); }
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nDestroy(JNIEnv*, jclass, jlong nr, jlong nb) {
+    vibe_voicenr_destroy(H(nr)); vibe_audionb_destroy(H(nb));
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nConfigure(JNIEnv*, jclass, jlong nr, jlong nb, jint sr) {
+    vibe_voicenr_configure(H(nr), sr); vibe_audionb_configure(H(nb), sr);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nSetStrength(JNIEnv*, jclass, jlong nr, jfloat s) { vibe_voicenr_set_strength(H(nr), s); }
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nReset(JNIEnv*, jclass, jlong nr, jlong nb) { vibe_voicenr_reset(H(nr)); vibe_audionb_reset(H(nb)); }
+/** NB then NR (the order every caller uses: an impulse would otherwise smear across an NR frame), in place. */
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nProcess(JNIEnv* env, jclass, jlong nr, jlong nb, jfloatArray buf, jint n,
+                                             jboolean doNb, jboolean doNr) {
+    if (n <= 0 || (!doNb && !doNr)) return;
+    auto* p = static_cast<float*>(env->GetPrimitiveArrayCritical(buf, nullptr));
+    if (!p) return;
+    if (doNb) vibe_audionb_process(H(nb), p, n);
+    if (doNr) vibe_voicenr_process(H(nr), p, n);
+    env->ReleasePrimitiveArrayCritical(buf, p, 0);
+}
+extern "C" JNIEXPORT jfloat JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nBlankedFraction(JNIEnv*, jclass, jlong nb) { return vibe_audionb_blanked_fraction(H(nb)); }
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nSetBroadcastHint(JNIEnv*, jclass, jlong nr, jboolean on) { vibe_voicenr_set_broadcast_hint(H(nr), on ? 1 : 0); }
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nBroadcastMusic(JNIEnv* env, jclass, jdouble hz, jstring mode, jdouble lat, jdouble lon, jboolean havePos) {
+    const char* m = env->GetStringUTFChars(mode, nullptr);
+    const int r = vibe_nr_broadcast_music(hz, m ? m : "", lat, lon, havePos ? 1 : 0);
+    if (m) env->ReleaseStringUTFChars(mode, m);
+    return r ? JNI_TRUE : JNI_FALSE;
+}

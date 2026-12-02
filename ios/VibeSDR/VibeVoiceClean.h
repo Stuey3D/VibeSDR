@@ -1,0 +1,36 @@
+// ★ The app's own NR and NOISE BLANKER on network (UberSDR) audio — C API for Swift. The implementation is
+//   vibedsp/voice_clean.cpp (VoiceNR, AudioImpulseBlanker), compiled into libvibelocalsdr_ios.a (it is in vibedsp/SOURCES,
+//   which modules/vibe-local-sdr/build_ios.sh reads) and, for Android, into libvibelocalsdr.so. ONE implementation on both
+//   platforms and in VibeServer. Design, sources and measurements: docs/v12/CLEAN-NR.md.
+// ★★ A HAND-KEPT MIRROR of the extern "C" block at the bottom of vibedsp/voice_clean.h (Swift cannot read that C++
+//    header). Same names, same argument order — change both or neither.
+#pragma once
+#ifdef __cplusplus
+extern "C" {
+#endif
+void* vibe_voicenr_create(int sampleRate);
+void  vibe_voicenr_destroy(void* h);
+void  vibe_voicenr_configure(void* h, int sampleRate);
+/** 0 .. 1.4, the VibeServer slider's strength: 0 = untouched, 0.5 ≈ 5.5 dB, 1.0 ≈ 8.5 dB, 1.4 ≈ 10 dB less noise. */
+void  vibe_voicenr_set_strength(void* h, float s);
+void  vibe_voicenr_reset(void* h);
+/** 1 = AM-family mode inside a broadcast band (music likely): eases off on music. Blended over ~0.5 s. */
+void  vibe_voicenr_set_broadcast_hint(void* h, int on);
+/** The hint itself, by VibeServer's rule and band table (vibe_bands.h amBroadcastMusic; in local_sdr_shim.cpp). */
+int   vibe_nr_broadcast_music(double hz, const char* mode, double lat, double lon, int havePos);
+/** In place: n samples in, n out, delayed by vibe_voicenr_latency (one ~21 ms frame). */
+void  vibe_voicenr_process(void* h, float* io, int n);
+int   vibe_voicenr_latency(void* h);
+
+void* vibe_audionb_create(int sampleRate);
+void  vibe_audionb_destroy(void* h);
+void  vibe_audionb_configure(void* h, int sampleRate);
+void  vibe_audionb_reset(void* h);
+/** In place: n samples in, n out, delayed by vibe_audionb_latency (~20 ms look-ahead). */
+void  vibe_audionb_process(void* h, float* io, int n);
+int   vibe_audionb_latency(void* h);
+/** Fraction of the audio repaired, smoothed over ~1 s (0..1) — NB's "is it working" readout. */
+float vibe_audionb_blanked_fraction(void* h);
+#ifdef __cplusplus
+}
+#endif
