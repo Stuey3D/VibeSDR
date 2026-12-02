@@ -175,7 +175,9 @@ static std::vector<std::string> ptuProbes(const Calibration& ka, const Calibrati
     auto U = [&](double a, double c) { return a + (c - a) * (double)(r() >> 11) / 9007199254740992.0; };
     { uint32_t m[12] = {0}; m[9] = 350000; m[10] = 300000; m[11] = 440000; tag("Pex"); pr(pressureHpa(sgp, m, 10.0)); put(); }
     for (int i = 0; i < 1000; ++i) {
-        uint32_t m[12] = {0}; m[10] = (uint32_t)U(200000, 400000); m[11] = m[10] + (uint32_t)U(-5000, 300000); m[9] = (uint32_t)U(100000, 600000);
+        uint32_t m[12] = {0}; m[10] = (uint32_t)U(200000, 400000);
+        { const double up = U(-5000, 300000); m[11] = m[10] + (up < 0 ? 0u : uint32_t(up)); }   // ★ a negative double → uint32 is UB (arm64 0, x86 wraps): explicit
+        m[9] = (uint32_t)U(100000, 600000);
         if (i % 50 == 0) m[9] = m[10];
         if (i % 77 == 0) m[11] = m[10];
         const double y = (i % 91 == 0) ? NAN : U(-60, 40);
