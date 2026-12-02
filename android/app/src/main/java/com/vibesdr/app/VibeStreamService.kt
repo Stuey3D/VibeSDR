@@ -269,6 +269,10 @@ class VibeStreamService : MediaBrowserServiceCompat() {
     @Volatile private var dspResetRequested = false
     private var dspRate = 0
     private var voiceClean: VibeVoiceClean? = null
+    /** ★★★ b101 client NR on a VibeServer shared tuner — the local-audio reader's thread only (VibeClientNr.kt). */
+    private val clientNr = VibeClientNr { fresh, live ->
+        emitEvent("VibeClientNrState") { it.putBoolean("fresh", fresh); it.putDouble("live", live.toDouble()) }
+    }
     private var dspBuf = FloatArray(0)
     @Volatile private var streamSr = 12_000   // latest packet-header rate
 
@@ -1034,6 +1038,7 @@ class VibeStreamService : MediaBrowserServiceCompat() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     if (gen != laGen.get()) return
                     Log.i(TAG, "local audio WS ready${if (reconnect) " (reopened)" else ""}: $url")
+                    clientNr.onConnectionOpen()   // ★★★ b101: values must arrive on THIS connection before NR runs here
                     emitEvent("VibeLocalAudioState") {
                         it.putString("state", if (reconnect) "ready (reopened)" else "ready")
                     }
@@ -1102,7 +1107,17 @@ class VibeStreamService : MediaBrowserServiceCompat() {
                     // a buzz is one you blame on the radio.
                     val rate = ByteBuffer.wrap(b, 2, 4).order(ByteOrder.LITTLE_ENDIAN).int
                     if (rate <= 0) return
-                    val format = b[1].toInt() and 0xFF
+                    var format = b[1].toInt() and 0xFF
+                    /* ★★★ b101 FORMAT 6 = format 3/0 with the server's per-frame NR values in front (vibe_nr_side.h) — only
+                     *  ever sent to a socket that asked (nrside=1). Unwrapped here; the values drive VibeClientNr below. */
+                    var off = 6
+                    var side: VibeClientNr.Parsed? = null
+                    if (format == VibeClientNr.FORMAT) {
+                        side = VibeClientNr.parse(b) ?: return
+                        format = side.inner; off = side.payloadOffset
+                        if (format != 3 && format != 0) return
+                    }
+                    if (format == 0 || format == 3) clientNr.noteFrame(side != null, SystemClock.elapsedRealtime())
                     // ★★★ V12 PER-VFO RECORDING (format 5): one VFO's own audio — never played; its track decodes and
                     //     writes it on its own thread (VfoTrack.kt)
                     if (format == 5) {
@@ -1138,16 +1153,20 @@ class VibeStreamService : MediaBrowserServiceCompat() {
                             // encodes it server-side). Stateful across packets, so no per-frame
                             // decoder churn and no click at frame boundaries.
                             val channels = if ((b[0].toInt() and 0xFF) == 2) 2 else 1
-                            val pkt = b.copyOfRange(6, b.size)
+                            val pkt = b.copyOfRange(off, b.size)
                             val pcm = VibeLocalSDR.opusDecode(pkt, rate, channels)
-                            if (pcm == null) null else Triple(rate, channels, pcm)
+                            if (pcm == null) null else {
+                                clientNr.process(pcm, channels, rate, side, SystemClock.elapsedRealtime())   // ★★★ b101 client NR
+                                Triple(rate, channels, pcm)
+                            }
                         }
                         0 -> {
                             val channels = b[0].toInt() and 0xFF
-                            val n = (b.size - 6) / 2
+                            val n = (b.size - off) / 2
                             if (n <= 0) null else {
                                 val shorts = ShortArray(n)
-                                ByteBuffer.wrap(b, 6, n * 2).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
+                                ByteBuffer.wrap(b, off, n * 2).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
+                                clientNr.process(shorts, if (channels == 2) 2 else 1, rate, side, SystemClock.elapsedRealtime())   // ★★★ b101 client NR
                                 Triple(rate, if (channels == 2) 2 else 1, shorts)
                             }
                         }
@@ -2380,7 +2399,8 @@ class VibeStreamService : MediaBrowserServiceCompat() {
         notchShorts(sh, channels)
         ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(sh)
     }
-    private class AutoNotch {
+    /** ★ internal since b101: VibeClientNr.kt's notch on a VibeServer shared tuner is this same filter. */
+    internal class AutoNotch {
         private val D = 8; private val L = 160; private val M = D + L
         private val buf = FloatArray(2 * M); private val w = FloatArray(L); private var p = 0
         private val mu = 0.003f; private val leak = 0.9999f; private val eps = 1e-6f

@@ -521,6 +521,18 @@ class VibeStreamModule(private val reactContext: ReactApplicationContext) :
         VibeStreamService.instance?.let { it.nrMode = mode; it.requestDspReset() }
     }
 
+    /** ★★★ b101 client NR on a VibeServer shared tuner (VibeClientNr.kt; src/services/clientNrMode.ts): what the phone
+     *  runs on frames that carry the server's values. `enabled` = the server offered it (hwinfo clientNr). */
+    @ReactMethod
+    fun setVibeClientNr(enabled: Boolean, nrOn: Boolean, strength: Double, auto: Boolean, notchOn: Boolean) {
+        if (nrOn && !VibeClientNr.nrOn) VibeClientNr.resetWanted = true
+        VibeClientNr.strength = strength.toFloat().coerceIn(0f, 2f)
+        VibeClientNr.auto = auto
+        VibeClientNr.notchOn = notchOn
+        VibeClientNr.nrOn = nrOn
+        VibeClientNr.enabled = enabled
+    }
+
     /** ★★ The NR's MODE + BAND hint: AM family inside an AM broadcast band → the NR eases off on music. */
     @ReactMethod
     fun setNrContext(hz: Double, mode: String, lat: Double, lon: Double, havePos: Boolean) {
