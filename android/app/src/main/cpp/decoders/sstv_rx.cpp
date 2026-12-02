@@ -142,10 +142,7 @@ constexpr double kBandLo = 600.0, kBandHi = 2800.0;   // the analytic band-pass
 constexpr double kAgcTau = 3.0;                       // s — the lag products' power normalisation
 constexpr float  kZScale = 8192.0f;                   // int16 storage scale of the normalised analytic signal
 constexpr int    kQLag = 4;                           // the sync score's lag: 1200 vs 1500 Hz is 0.63 rad apart
-#ifndef SSTV_QRATE
-#define SSTV_QRATE 4
-#endif
-constexpr int    kQRate = SSTV_QRATE;                          // sync-score cells: one per 4 samples
+constexpr int    kQRate = 4;                          // sync-score cells: one per 4 samples
 constexpr float  kQUnit = 250.0f;                     // int units of q per sample in the prefix
 constexpr double kSyncMid = 1350.0, kSyncSlope = 150.0;   // q: +1 at ≤ 1200 Hz, −1 at ≥ 1500 Hz
 constexpr double kVisThresh = 0.10;                   // VIS header score to fire (share of energy in its tones)
@@ -154,8 +151,13 @@ constexpr double kVisLoud = 0.25, kConfirmZLoud = 4.0;   // a header read loud a
 constexpr int    kConfirmTries = 9;                   // …over the first ~2 s of lines, ~4 s, … up to ~18 s
 constexpr double kNoVisVideo = 0.75;                  // …and the share of its lines' signal in the picture band
 constexpr double kNoVisZ = 7.5;                       // a sync train with no VIS: its fold's peak, in SDs of the rest
-static const double kBankSnr = std::getenv("SSTV_BANK") ? std::atof(std::getenv("SSTV_BANK")) : 18.0;    // dB: under it, the tone bank
-static const double kBankClamp = std::getenv("SSTV_BANKC") ? std::atof(std::getenv("SSTV_BANKC")) : 50.0; // Hz
+constexpr double kBankSnr = 18.0;                     // dB: under it, every pixel is also read against the tone bank
+constexpr double kBankClamp = 50.0;                   // Hz: the lag-product value kept this close to the bank's
+constexpr int    kBankK = 20;                         // the bank: 20 tones 50 Hz apart, centred on 1900 Hz
+constexpr double kBankDf = 50.0;
+constexpr double kWin0 = 26.0, kWin1 = 0.5, kWinA = 0.03;   // the pixel window's widening with falling SNR (dB, samples/dB, /dB)
+// The tracing below (stderr) is for the bench and the harness: SSTV_RX_DEBUG=1, read once.
+static bool dbg() { static const bool d = std::getenv("SSTV_RX_DEBUG") != nullptr; return d; }
 constexpr double kHistoryS = 24.0;                    // audio kept while idle (the no-VIS search looks back over it)
 constexpr double kNoVisWindowS = 14.0;
 
@@ -431,10 +433,10 @@ struct SstvDecoder::Impl {
         int64_t a = (int64_t)std::floor((t - half) / kNSeg) - nBase, b = (int64_t)std::floor((t + half) / kNSeg) - nBase + 1;
         a = std::max<int64_t>(0, a); b = std::min<int64_t>((int64_t)nseg.size(), b);
         if (b <= a) { a = std::max<int64_t>(0, (int64_t)nseg.size() - 8); b = (int64_t)nseg.size(); }
-        double s = 0; for (int64_t k = a; k < b; k++) s += nseg[(size_t)k];
+        double sum = 0; for (int64_t k = a; k < b; k++) sum += nseg[(size_t)k];
         // in the lag products' units at t (the normalisation may have moved since: a picture out of quiet noise)
         const int64_t c = std::max<int64_t>(0, std::min<int64_t>((int64_t)gseg.size() - 1, (int64_t)std::floor(t / kNSeg) - nBase));
-        return s / (double)(b - a) * gseg[(size_t)c];
+        return sum / (double)(b - a) * gseg[(size_t)c];
     }
     /** The signal-to-noise ratio (dB, in the band-pass) around t: mean signal power over mean noise power, ±half. */
     double snrAt(double t, double half) const {
@@ -532,7 +534,6 @@ struct SstvDecoder::Impl {
         if (T - 285 < fBase || T < visMuteUntil) { tick(); return; }
         double delta = 0; float bits[8];
         const double s = visScore(T, delta, bits);
-        if (std::getenv("SSTV_RX_VISDBG") && s > 0.05) std::fprintf(stderr, "vis T %lld score %.3f delta %.1f\n", (long long)T, s, delta);
         if (s >= kVisThresh && s > visBest) { visBest = s; visBestT = T; visBestDelta = delta; std::memcpy(visBestBits, bits, sizeof bits); }
         if (visBest >= kVisThresh && T - visBestT > 45) {   // past the next bit's alignment
             const int64_t t = visBestT; const double dl = visBestDelta; float b[8]; std::memcpy(b, visBestBits, sizeof b);
@@ -605,7 +606,7 @@ struct SstvDecoder::Impl {
             if (o.onMode) o.onMode(cands[0].m->index, cands[0].m->name);
             status(std::string("Decoding ") + cands[0].m->name + "...");
         }
-        if (std::getenv("SSTV_RX_DEBUG")) std::fprintf(stderr, "VIS at %.2f s: %s score %.3f delta %.1f snr %.1f strong %d bits %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f\n", tP / fsI, cands[0].m->name, visSc, delta, snrAt((double)tP, 0.3 * fsI), (int)confStrongVis, bits[0], bits[1], bits[2], bits[3], bits[4], bits[5], bits[6], bits[7]);
+        if (dbg()) std::fprintf(stderr, "VIS at %.2f s: %s score %.3f delta %.1f snr %.1f strong %d bits %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f\n", tP / fsI, cands[0].m->name, visSc, delta, snrAt((double)tP, 0.3 * fsI), (int)confStrongVis, bits[0], bits[1], bits[2], bits[3], bits[4], bits[5], bits[6], bits[7]);
         confPhi0 = (double)tP + ms2s(300.0); confDelta = delta; confTries = 0; confFromVis = true;
         st = St::Confirm;
         if (std::fabs(delta - qDelta) > 15) { qDelta = delta; }
@@ -730,10 +731,10 @@ struct SstvDecoder::Impl {
             //   same at 30 dB and at 0 dB (where even the true pulses score only ~0.1)
             const double z = zScore(m, phi, P0, K, train(m, phi, P0, P0, 1, K));   // line 0 is every mode's: the header's end
             const double total = std::min(z, 12.0) / 12.0 + 0.5 * std::max(-1.0, std::min(1.0, s)) + 1.0 * c.prior;
-            if (std::getenv("SSTV_RX_DEBUG")) std::fprintf(stderr, "  cand %s s %.3f z %.1f prior %.2f\n", m.name, s, z, c.prior);
+            if (dbg()) std::fprintf(stderr, "  cand %s s %.3f z %.1f prior %.2f\n", m.name, s, z, c.prior);
             if (total > best) { best = total; bPhi = phi; bm = &m; bZ = z; bS = s; }
         }
-        if (std::getenv("SSTV_RX_DEBUG")) std::fprintf(stderr, "confirm: phi0 %.0f (%.3f s) best %.3f phi %.0f (%.3f s) %s\n", confPhi0, confPhi0 / fsI, best, bPhi, bPhi / fsI, bm ? bm->name : "-");
+        if (dbg()) std::fprintf(stderr, "confirm: phi0 %.0f (%.3f s) best %.3f phi %.0f (%.3f s) %s\n", confPhi0, confPhi0 / fsI, best, bPhi, bPhi / fsI, bm ? bm->name : "-");
         // ★ a weak picture is not started on a weak train: its lines are held while more come in (up to ~18 s) until the
         //   train stands clear (z ≥ 6) — a picture begun on less, on 20 m, faded back into the noise within lines and
         //   left the gallery a black frame
@@ -842,9 +843,9 @@ struct SstvDecoder::Impl {
                 fwd++;
             }
             phi += fwd * P;
-            if (std::getenv("SSTV_RX_DEBUG")) std::fprintf(stderr, "novis fwd %d\n", fwd);
+            if (dbg()) std::fprintf(stderr, "novis fwd %d\n", fwd);
         }
-        if (std::getenv("SSTV_RX_DEBUG")) { std::fprintf(stderr, "novis %s back %d phi %.3f s P %.2f (P0 %.2f) tStart %.3f\n", m.name, back, phi / fsI, P, P0, tStart / fsI);
+        if (dbg()) { std::fprintf(stderr, "novis %s back %d phi %.3f s P %.2f (P0 %.2f) tStart %.3f\n", m.name, back, phi / fsI, P, P0, tStart / fsI);
             for (int k = -3; k < 4; k++) std::fprintf(stderr, "  line %d e %.3f\n", k, eAt(phi + k * P + so, Ls)); }
         if (o.onMode) o.onMode(m.index, m.name);
         status(std::string("Decoding ") + m.name + "...");
@@ -955,8 +956,8 @@ struct SstvDecoder::Impl {
      *  ±kBankClamp of the posterior mean, which keeps its full resolution); where it is broad the pixel is drawn toward
      *  what its window as a whole says instead of jumping to an extreme. z for [lo, lo + m) is in zf + 2 (products()). */
     void bankScan(double t0, double dur, int npx, double ext, int64_t lo, int m, float* out) {
-        constexpr int K = 20;
-        const double f0 = 1400.0 + pic.delta, df = 50.0;
+        constexpr int K = kBankK;
+        const double f0 = 1900.0 - kBankDf * (K - 1) / 2.0 + pic.delta, df = kBankDf;
         bre.resize((size_t)(m + 1) * K); bim.resize((size_t)(m + 1) * K);
         sstvk::toneBank(zf.data() + 2, m, (float)(2 * kPi * f0 / fsI), (float)(2 * kPi * df / fsI), K, bre.data(), bim.data());
         const double N = std::max(1e-6, noiseAt(t0 + 0.5 * dur, 0.5 * fsI));
@@ -989,9 +990,7 @@ struct SstvDecoder::Impl {
     /** The window widening for a weak picture (adaptive): 0 … 0.5 pixel each side. */
     double extFor(double dp) const {
         if (!adaptive) return 0;
-        static const double k0 = std::getenv("SSTV_K0") ? std::atof(std::getenv("SSTV_K0")) : 26.0;
-        static const double k1 = std::getenv("SSTV_K1") ? std::atof(std::getenv("SSTV_K1")) : 0.5;
-        static const double ka = std::getenv("SSTV_KA") ? std::atof(std::getenv("SSTV_KA")) : 0.03;
+        const double k0 = kWin0, k1 = kWin1, ka = kWinA;
         double wmin = std::max(0.0, (k0 - pic.snr) * k1) * (fsI / 12000.0);
         // ★ PD-120 and Pasokon P3 send pixels shorter (≤ 0.21 ms) than the SSB channel can carry as FM; a window under
         //   ~0.33 ms adds noise and no detail (measured: no loss at 30 dB, the bar colours 8.6 → <8 levels at 20 dB)
@@ -1108,7 +1107,7 @@ struct SstvDecoder::Impl {
             }
             pic.liveT[l] = t;
             pic.snr = snrAt(t + 0.5 * pic.P, 1.0 * fsI);
-            if (std::getenv("SSTV_RX_SNRDBG") && (l % 16) == 0) std::fprintf(stderr, "%s line %d snr %.1f ext %.2f (dp %.2f)\n", m.name, l, pic.snr, extFor(ms2s(m.scan[0].durMs) / m.scan[0].npx), ms2s(m.scan[0].durMs) / m.scan[0].npx);
+            if (dbg() && (l % 16) == 0) std::fprintf(stderr, "%s line %d snr %.1f ext %.2f (dp %.2f)\n", m.name, l, pic.snr, extFor(ms2s(m.scan[0].durMs) / m.scan[0].npx), ms2s(m.scan[0].durMs) / m.scan[0].npx);
             drawLine(l, pic.phi, pic.P);
             pic.next = l + 1;
             // the line clock, re-fitted to the whole train so far

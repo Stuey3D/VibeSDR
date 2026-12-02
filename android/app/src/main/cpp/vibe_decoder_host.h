@@ -1367,7 +1367,7 @@ private:
     /** ★ Only the image stream is replayable; 0x02 alone is a new image and restarts the log. */
     void record(const uint8_t* d, size_t n) {
         if (n == 0) return;
-        // ★ Read from an atomic, not name_: SSTV calls this from its own video thread.
+        // ★ Read from an atomic, not name_: LRPT's pass thread calls this (SSTV did, from its own video thread, until b101 SSTV v2).
         const int kind = imageKind_.load(std::memory_order_relaxed);
         if (kind == 0) return;
         if (kind == 3) {   // ★ FELD HELL: each line at its latest, the last kHellLines — what a joiner is shown (joinPeer)
@@ -2455,7 +2455,7 @@ private:
             + (c.pin >= 0 ? std::string(", ") + tones::toneTables()[c.pin].name : std::string()) + ")");
     }
     void sendSstv(const std::vector<uint8_t>& m) {
-        std::lock_guard<std::mutex> sl(sstvSendMtx_);   // ★ SSTV has a video-decode thread of its own
+        std::lock_guard<std::mutex> sl(sstvSendMtx_);   // ★ LRPT sends SSTV-shaped frames from a thread of its own (SSTV itself is synchronous since b101 v2)
         broadcast(m.data(), m.size());
     }
     void buildTimeLocked_(const std::string& which) {
