@@ -155,7 +155,7 @@ static const char* const kVibeSetupPage = R"HTML(<!doctype html>
   .rxBanner.rxGo:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
   .rxBanner .rxAct{display:inline-block;margin-top:6px;color:var(--amber);font-weight:700;letter-spacing:.04em}
   .rxBanner.rxSlow{border-left-color:#ffcc66}
-  .rxBanner a{color:var(--amber)}
+  .rxBanner a,.rxOnboard a{color:var(--amber)}
   /* ★★★ b101 DECODE BY FAMILY (bgFamRender): a row a family, its stations folded under it, "outside range" greyed. */
   .famHead{margin:14px 0 4px;color:var(--amber);font-size:12.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
   .famRow{border-top:1px solid var(--line);padding:8px 0}
@@ -7312,6 +7312,8 @@ function rx888OnboardPaint() {
   if (b.go) { ban.setAttribute("role", "button"); ban.tabIndex = 0; } else { ban.removeAttribute("role"); ban.removeAttribute("tabindex"); }
   ban.dataset.go = b.go ? "1" : "";
   const on = rx888PresetMatches(r, $("rate") ? $("rate").value : 0, $("lockFreq") ? $("lockFreq").value : 0);
+  const act = ban.querySelector(".rxAct");
+  if (act && on) act.textContent = "Applied ✓";   // ★ already set as suggested: the banner says so instead of offering it again
   $("rx888PresetBtn").classList.toggle("on", on);
 }
 /** Open a card (its section, if it is one) and bring it into view. `id` = a card's id, or an element inside one. */
@@ -10281,8 +10283,8 @@ function bgPlanCost(cats, bench, slots) {
   const slotsShort = slots > 0 && vfos > slots;
   const tooHot = measured && corePct > budget;
   const bits = [];
-  if (tooHot) bits.push("about " + Math.round(machinePct) + "% of this machine (" + Math.round(corePct) + "% of one core across "
-    + cores + " cores) by the benchmark’s figures — more than the " + Math.round(budget / cores) + "% it keeps for decoders");
+  if (tooHot) bits.push("by the benchmark’s figures it needs about " + Math.round(corePct) + "% of one core, and this box keeps about "
+    + Math.round(budget) + "% (" + cores + " core" + (cores === 1 ? "" : "s") + ", one left for the radio) for decoders");
   if (slotsShort) bits.push("it needs " + vfos + " decoder slots and this server has " + slots + " — the lowest-ranked wait");
   return { measured, corePct, machinePct, budget, cores, decoders, vfos, notRec: tooHot || slotsShort,
            reason: bits.length ? "Not recommended on this box: " + bits.join("; ") + ". It still runs if you choose it." : "" };
@@ -10369,7 +10371,8 @@ function bgFamRender() {
     h += '<div class="famRow" data-fam-row="' + e(c.id) + '"><label><input type="checkbox" data-fam="' + e(c.id) + '"' + (on ? " checked" : "") + (all ? " disabled" : "")
        + (!nIn ? " disabled" : "") + '><b>' + e(BG_FAM_NAMES[c.id] || c.name) + '</b><span class="famCnt">' + e(cnt) + "</span>"
        + (cost.notRec && c.decoders > 0 ? '<span class="notRec">Not recommended</span>' : "") + "</label>"
-       + (cost.notRec && c.decoders > 0 ? '<div class="famReason">' + e(cost.reason) + "</div>" : "");
+       + (cost.notRec && c.decoders > 0 ? '<div class="famReason">' + e("About " + Math.round(cost.corePct) + "% of one core on its own — more than the "
+           + Math.round(cost.budget) + "% this box keeps for decoders. It still runs if you choose it.") + "</div>" : "");
     if (items.length > 1 || (items.length === 1 && c.id !== "ndb")) {
       h += "<details><summary>" + e(c.name) + " &middot; " + nIn + " in range" + (nOut ? ", " + nOut + " outside" : "") + "</summary><div class=\"famItems\">";
       for (const it of items)

@@ -346,6 +346,9 @@ static void bench(double seconds) {
 }
 
 int main() {
+    /* ★ b101 VIBE_EV_PLANQ="GET /vibeserver/bgplan?…": print the planner's answer to that request line and stop — the stub
+     *  server behind scripts/test-setup-rx888-shots.mjs answers the Setup page's family plan with the REAL planner this way. */
+    if (const char* q = std::getenv("VIBE_EV_PLANQ")) { std::printf("%s\n", bg::everything::planFromQuery(q).c_str()); return 0; }
     planChecks();
     familyChecks();
     hfdlDecodes();

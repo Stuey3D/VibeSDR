@@ -75,7 +75,7 @@ const fast = f.bgPlanCost(ev, bench({ dec_dsc: 0.3, dec_ft8band: 2, dec_cwskim: 
 ok(fast.measured && !fast.notRec && fast.reason === '' && fast.decoders === 190 && fast.vfos === 40, 'a 16-core box: fits, no badge (190 decoders in 40 VFOs)');
 ok(Math.round(fast.corePct) === Math.round(6 * 0.3 + 12 * 3 + 105 * 0.8 + 67 * 0.4), 'the estimate: each family\'s decoders × its rows\' % of a core');
 const pi = f.bgPlanCost(ev, bench({ dec_dsc: 3, dec_ft8band: 20, dec_cwskim: 8, dec_hfdl: 6, dec_wefax: 4 }, 4), 64);
-ok(pi.notRec && /Not recommended on this box: about \d+% of this machine \(\d+% of one core across 4 cores\)/.test(pi.reason) && /still runs/.test(pi.reason),
+ok(pi.notRec && /Not recommended on this box: by the benchmark’s figures it needs about \d+% of one core, and this box keeps about 210% \(4 cores, one left for the radio\)/.test(pi.reason) && /still runs/.test(pi.reason),
    'a Pi: Not recommended, the reason in CPU % from the benchmark, and it still runs');
 const slots = f.bgPlanCost(ev, bench({ dec_dsc: 0.1 }, 16), 20);
 ok(slots.notRec && /needs 40 decoder slots and this server has 20/.test(slots.reason), 'more VFOs than decoder slots: Not recommended, said why');
