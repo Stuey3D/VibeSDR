@@ -1,7 +1,8 @@
 // test-iq-host.cpp — V12 b101: the HF data decoders on the DECODER TAP, through a real DecoderHost (vibe_decoder_host.h,
 // vibe_hf_iq.h). What the shim and the background runner rely on:
-//   • "dsc" (MF/HF), "sitora", "hfdl" and "navtex" ask for the flat ±3.2 kHz tap (decoderTap()); VHF DSC and RTTY ("fsk")
-//     do not;
+//   • "dsc" (MF/HF), "sitora", "hfdl" and "navtex" ask for the flat ±3.2 kHz tap (decoderTap()) — and since
+//     b101-iq-decoders2 so do VHF DSC and RTTY ("fsk"): every decoder that reads audio takes it from the tap's own receiver
+//     (TapAudio) on an SSB / CW dial (VHF DSC's NFM dial then keeps the audio — test-iq-audio covers that);
 //   • the tap's blocks (feedChannelIq …, wide) decode — at a tap rate that is not 12 kS/s, on USB and on LSB (the host
 //     reads the sideband from its rfOfAudio) — while the audio beside them is NOT decoded (silence here, a call there);
 //   • with no tap for 2 s the audio is decoded again (a source with no IQ: an Icom);
@@ -73,8 +74,8 @@ int main() {
         DecoderHost::Env e; e.dialHz = [] { return 2185800.0; }; e.rfOfAudio = [](double a) { return 2185800.0 + a; };
         vibeavi::Tracker tr(false); e.aircraft = &tr;
         struct C { const char* ext; const char* msg; bool want; } cases[] = {
-            { "dsc", "{\"band\":\"hf\",\"center_frequency\":1700}", true }, { "dsc", "{\"band\":\"vhf\"}", false },
-            { "sitora", "{}", true }, { "hfdl", "{}", true }, { "navtex", "{}", true }, { "fsk", "{}", false } };
+            { "dsc", "{\"band\":\"hf\",\"center_frequency\":1700}", true }, { "dsc", "{\"band\":\"vhf\"}", true },
+            { "sitora", "{}", true }, { "hfdl", "{}", true }, { "navtex", "{}", true }, { "fsk", "{}", true } };
         for (const auto& c : cases) {
             DecoderHost h(e, "s");
             h.start(c.ext, c.msg);
@@ -84,6 +85,7 @@ int main() {
             h.shutdown();
         }
         ok(DecoderHost::hfIqRunning().load() == 0, "every HF data decoder gave the tap back when it stopped");
+        ok(DecoderHost::audTapRunning().load() == 0, "…and every audio decoder (b101-iq-decoders2)");
     }
 
     std::printf("── DSC on the tap: USB and LSB, at %.1f S/s, the audio beside it silent\n", tapRate);

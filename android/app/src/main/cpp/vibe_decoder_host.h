@@ -537,6 +537,9 @@ public:
                     log(std::string("decoder attach failed: ") + ex.what());
                     return Start::Refused;
                 }
+                // ★★★ b101-iq-decoders2 a decoder that reads AUDIO takes it from its own receiver on the decoder tap
+                //     (TapAudio) on an SSB / CW dial — never the listener's filter, AUTO, AGC, NR, notch or squelch
+                setAudTapDec_(audioDecoderRunningLocked_());
                 // ★ the developer capture (VIBE_DEC_AUDIO_DUMP): a new file set for this attach; nothing at all when unset
                 if (vibedec::DecDump::enabled()) {
                     auto d = std::make_shared<vibedec::DecDump>(ext, msg, session_);
@@ -660,6 +663,7 @@ public:
         } else {
             spotsActive_.store(true, std::memory_order_relaxed);
         }
+        setAudTapSpots_(scope == SpotScope::Single);   // ★★★ b101-iq-decoders2 Single's audio off the tap (TapAudio)
         log(scope == SpotScope::Band ? "digital spots: Band started" : "digital spots: Single mode started");
         return Start::Ok;
     }
@@ -840,12 +844,64 @@ public:
     struct TapWant { double hz = 0; bool flat = false; };
     TapWant decoderTap() const {
         if (packetIq_.load(std::memory_order_relaxed)) return { vibeaprs::Run::kTapHz, false };
-        if (hfIq_.load(std::memory_order_relaxed)) return { HfIqFront::kTapHalfHz, true };
+        if (hfIq_.load(std::memory_order_relaxed) || audioOnTap()) return { HfIqFront::kTapHalfHz, true };
         return {};
     }
-    /** Any decoder tap read anywhere in this process (packet or HF data)? */
+    /** Any decoder tap read anywhere in this process (packet, HF data, or ★★★ b101-iq-decoders2 the audio decoders')? */
     static bool anyTapRunning() {
-        return packetIqRunning().load(std::memory_order_relaxed) > 0 || hfIqRunning().load(std::memory_order_relaxed) > 0;
+        return packetIqRunning().load(std::memory_order_relaxed) > 0 || hfIqRunning().load(std::memory_order_relaxed) > 0
+            || audTapRunning().load(std::memory_order_relaxed) > 0;
+    }
+    /** ★★★ b101-iq-decoders2 How many hosts in this process want the tap for their AUDIO decoders / Single spots (TapAudio). */
+    static std::atomic<int>& audTapRunning() { static std::atomic<int> n{0}; return n; }
+    /** ★★★ b101-iq-decoders2 THE AUDIO DECODERS ON THE TAP: a decoder that reads audio (WEFAX, SSTV, RTTY, CW, PSK, the
+     *  keyboard modes, Hell, JTTY, ALE, NCDXF, balloons, time, tones …) or Single spots runs here, so this host wants the
+     *  flat ±3.2 kHz decoder tap and decodes its own fixed receiver's audio (TapAudio) whenever the dial is SSB / CW and a
+     *  tap block has come in the last 2 s. Packet's ±12 kHz tap wins (an NFM dial: the tap would not be used anyway). */
+    bool audioOnTap() const {
+        return (audTapDec_.load(std::memory_order_relaxed) || audTapSpots_.load(std::memory_order_relaxed))
+            && !packetIq_.load(std::memory_order_relaxed);
+    }
+    /** …and it is doing so NOW: the dial is SSB / CW and the tap is flowing. While true the listener's audio is not even
+     *  queued (feed returns), so nothing the listener sets can reach a decoder. */
+    bool audioTapLive() const {
+        if (!audioOnTap() || !tapSsb_.load(std::memory_order_relaxed)) return false;
+        const int64_t w = wideAt_.load(std::memory_order_relaxed);
+        return w > 0 && nowMs_() - w < 2000;
+    }
+    /** ★★★ b101-iq-decoders2 THE CAPABILITY (hwinfo `decoderInput`, versioned): which decoders this server runs on the
+     *  radio's IQ rather than on the listener's audio, and on which dial modes. A client that finds it knows the server's
+     *  decoders are not behind the listener's filter / AUTO / AGC / NR / notch / squelch; an older server sends nothing.
+     *   v 1  · "iq": every extension that reads IQ on a mode it serves —
+     *           the tap's audio decoders (TapAudio) on the "tapModes" (SSB / CW),
+     *           the HF data decoders (HFDL, DSC MF/HF, SITOR-A, NAVTEX, SELCAL) on any mode but FM ("hfModes": not FM),
+     *           and those that always read an IQ slice of their own (the skimmers, LRPT, ORBCOMM, the transponder finder,
+     *           VOR / ILS, 406 MHz, paging, packet 9600) — "spots" = Single digital spots (Band reads IQ slices always).
+     *         · "tapModes": the dial modes on which the tap's audio decoders read the tap. */
+    static std::string inputCapsJson() {
+        static const char* kTapAudio[] = { "fsk", "wefax", "sstv", "time", "msf", "dcf77", "rwm", "wwv", "wwvb", "jjy", "tdf",
+                                           "cw", "psk", "mfsk", "olivia", "thor", "hell", "jtty", "ncdxf", "balloon", "tones",
+                                           "ale", "same", "aprs", "fctlm", "spots" };
+        static const char* kHf[] = { "hfdl", "dsc", "sitora", "navtex", "selcal" };
+        static const char* kOwn[] = { "cwskim", "pskskim", "rttyskim", "lrpt", "orbcomm", "xpdr", "vor", "sarsat" };
+        std::string j = "{\"v\":1,\"iq\":[";
+        bool f = true;
+        auto add = [&](const char* e) { j += f ? "\"" : ",\""; j += e; j += '"'; f = false; };
+        for (const char* e : kTapAudio) add(e);
+        for (const char* e : kHf) add(e);
+        for (const char* e : kOwn) add(e);
+        if (pagingHere()) add("paging");
+        j += "],\"tapModes\":[\"usb\",\"lsb\",\"cw\",\"cwu\",\"cwl\",\"cwr\"],\"hf\":[";
+        f = true;
+        for (const char* e : kHf) add(e);
+        j += "]}";
+        return j;
+    }
+    /** ★★★ b101-iq-decoders2 What this host's decoders read now, for the attach ack and the admin row: "iq" (the decoder
+     *  tap — HFDL / DSC / SITOR-A / NAVTEX / SELCAL as analytic audio, the rest through TapAudio) or "audio". */
+    std::string inputNow() const {
+        if (hfTapLive_() || audioTapLive()) return "iq";
+        return "audio";
     }
     /** Hand paging `n` samples of the listener's channel IQ (post-NCO, dial at DC, cut to the passband) at `rate` Hz.
      *  Copies and returns at once, as feed() — the DSP thread never decodes. Two seconds behind and the oldest goes. */
@@ -855,9 +911,10 @@ public:
     void feedChannelIq(const std::complex<float>* iq, int n, double rate, bool wide = false) {
         if (n <= 0 || !iq || !(rate > 0)) return;
         // ★★★ b101 a tap block is for packet or the HF data decoders; anything else is the listener's channel
-        if (wide ? !(packetIq_.load(std::memory_order_relaxed) || hfIq_.load(std::memory_order_relaxed)) : !wantsChannelIq()) return;
+        if (wide ? !(packetIq_.load(std::memory_order_relaxed) || hfIq_.load(std::memory_order_relaxed) || audioOnTap()) : !wantsChannelIq()) return;
         if (wide) wideAt_.store(nowMs_(), std::memory_order_relaxed);
         IqBlock b; b.rate = rate; b.v.assign(iq, iq + n); b.wide = wide;
+        if (wide) b.utc = vibeUtcNow();   // ★★★ b101-iq-decoders2 the tap's audio is FT8's clock too: the capture time, stamped here
         fed_.fetch_add((uint64_t)n, std::memory_order_relaxed);
         {
             std::lock_guard<std::mutex> lk(qM_);
@@ -890,6 +947,7 @@ public:
      *    (2026-10-05). NaN = now (every server caller); a test feeding faster than real time passes its own. */
     void feed(const float* pcm, int count, int stride = 1, double captureUtc = NAN) {
         if (count <= 0 || !wantsAudio()) return;
+        if (audioTapLive()) return;   // ★★★ b101-iq-decoders2 the decoders read the tap's receiver: the listener's audio is not theirs
         if (!std::isfinite(captureUtc)) captureUtc = vibeUtcNow();
         std::vector<float> v((size_t)count);
         for (int i = 0; i < count; ++i) v[(size_t)i] = pcm[(size_t)i * (size_t)stride];
@@ -1310,6 +1368,7 @@ private:
         sitora_.reset();
         hfdl_.reset();
         if (hfIq_.exchange(false)) hfIqRunning().fetch_sub(1);   // ★★★ b101 the HF data decoders' tap is given back
+        setAudTapDec_(false);   // ★★★ b101-iq-decoders2 and the audio decoders' (set again by start() after the build)
         same_.reset();
         selcal_.reset();
         tm_.reset();
@@ -2867,6 +2926,7 @@ private:
     void stopSpotterLocked_(bool finishTap) {
         spotsOn_ = false;
         spotsActive_.store(false, std::memory_order_relaxed);
+        setAudTapSpots_(false);
         if (bandIq_.exchange(false)) skimmersRunning().fetch_sub(1);
         if (spotter_) { spotSkipBase_ += spotter_->slotsSkipped(); spotShedBase_ += spotter_->periodsShed(); }
         iqSpotter_.reset();          // ★ beta91: the CW / RTTY / PSKW engines first (they read the audio spotter's skips)
@@ -2927,6 +2987,16 @@ private:
                     }
                     // ★★★ b101 HFDL, DSC MF/HF, SITOR-A: the decoder tap as analytic audio (vibe_hf_iq.h)
                     if (b.wide && hfIq_.load(std::memory_order_relaxed)) feedHfIqLocked_(b.v.data(), (int)b.v.size(), b.rate);
+                    // ★★★ b101-iq-decoders2 the audio decoders' own fixed receiver on the same tap (TapAudio → audOut_)
+                    tapOut_.clear();
+                    if (b.wide && audioOnTap()) tapAudioLocked_(b.v.data(), (int)b.v.size(), b.rate);
+                }
+                if (!tapOut_.empty()) {   // ★★★ b101-iq-decoders2 decoded as the listener's audio was — but it is not theirs
+                    decUtc_ = b.utc;
+                    if (std::shared_ptr<vibedec::DecDump> d = dumpNow_()) dumpAudio_(*d, tapOut_.data(), (int)tapOut_.size());
+                    capTick_(b.utc, false);
+                    decode_(tapOut_.data(), (int)tapOut_.size());
+                    spots_(tapOut_.data(), (int)tapOut_.size(), b.utc);
                 }
                 if (!b.wide) {   // ★ V12 VOR / ILS and 406 MHz beacons: their lines and state are sent from inside
                     std::lock_guard<std::mutex> dl(decMtx_);
@@ -2998,6 +3068,7 @@ private:
             qFrames_ -= v.size();
             lk.unlock();
             const uint64_t c0 = vibeThreadCpuNs();
+            if (audioTapLive()) { cpuNs_.fetch_add(vibeThreadCpuNs() - c0, std::memory_order_relaxed); lk.lock(); continue; }   // ★★★ b101-iq-decoders2 the tap serves
             decUtc_ = utc;   // ★ V12 the block's capture UTC, for a decoder on a UTC schedule (NCDXF)
             if (std::shared_ptr<vibedec::DecDump> d = dumpNow_()) dumpAudio_(*d, v.data(), (int)v.size());   // ★ VIBE_DEC_AUDIO_DUMP only
             capTick_(utc, false);   // ★★ beta98 capture health to the gallery's taps (≤ 4 a second; SSTV / WEFAX tick per block)
@@ -3043,6 +3114,49 @@ private:
             }
         }
         if (DecoderTapPtr tp = tap()) tp->tick();
+    }
+    /** ★★★ b101-iq-decoders2 One decoder-tap block → the audio decoders' own receiver (vibe_hf_iq.h TapAudio) → tapOut_,
+     *  48 kS/s, decoded by the caller exactly as audio was (decode_ / spots_), with no host lock held. The dial's mode and
+     *  sideband are re-read once a second (as feedHfIqLocked_): an SSB / CW dial is served; any other mode leaves tapOut_
+     *  empty and tapSsb_ false, and the listener's audio is decoded instead (feed). decMtx_ held (the decode thread). */
+    void tapAudioLocked_(const std::complex<float>* iq, int count, double rate) {
+        const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (t - tapMapAt_ >= 1.0) {
+            tapMapAt_ = t;
+            const std::string md = env_.modeOf ? env_.modeOf() : std::string("usb");
+            int sign = 1; double bfo = 0;
+            if (env_.rfOfAudio) {
+                const double r0 = env_.rfOfAudio(0.0), r1 = env_.rfOfAudio(1000.0);
+                sign = r1 >= r0 ? 1 : -1;
+                if (env_.dialHz) { const double d = env_.dialHz(); bfo = std::round(r0 - d); if (!(std::fabs(bfo) < 5000)) bfo = 0; }
+            }
+            const bool ok = tapAudioMode(md);
+            // ★ the decoder box is told which input it reads now (an SSB dial turned FM, and back) — never kept in the gap log
+            if (ok != tapSsb_.load(std::memory_order_relaxed)) broadcastText(std::string("{\"type\":\"decoder_input\",\"input\":\"") + (ok ? "iq" : "audio") + "\"}", -1);
+            if (ok && !tapSsb_.load(std::memory_order_relaxed)) log("decoder input: the decoder tap (" + md + ", fixed " +
+                std::string(tapAudioCw(md) ? "CW" : "SSB") + " receiver) — the listener's filter, AUTO, AGC, NR, notch and squelch are not in front of it");
+            else if (!ok && tapSsb_.load(std::memory_order_relaxed)) log("decoder input: the listener's audio (" + md + " is not served by the tap)");
+            tapSsb_.store(ok, std::memory_order_relaxed);
+            audFront_.setMapping(sign, bfo);
+            tapAudio_.setForMode(tapAudioCw(md), -bfo);
+        }
+        if (!tapSsb_.load(std::memory_order_relaxed)) return;
+        audFront_.process(reinterpret_cast<const vibedsp::cf32*>(iq), count, rate, audBuf_);
+        if (!audBuf_.empty()) tapAudio_.process(audBuf_.data(), (int)audBuf_.size(), tapOut_);
+    }
+    /** ★★★ b101-iq-decoders2 Is what runs here (decMtx_ held, just built) a decoder that reads AUDIO? Everything that set
+     *  active_ and reads neither the HF data path, packet's / paging's / navaids' channel IQ nor a skimmer's slice. */
+    bool audioDecoderRunningLocked_() const {
+        return active_.load(std::memory_order_relaxed) && !hfIq_.load(std::memory_order_relaxed)
+            && !packetIq_.load(std::memory_order_relaxed) && !pagingIq_.load(std::memory_order_relaxed)
+            && !navIq_.load(std::memory_order_relaxed) && !cwIq_.load(std::memory_order_relaxed);
+    }
+    void setAudTapDec_(bool on) {
+        if (on) { audFront_ = HfIqFront(); tapAudio_ = TapAudio(); tapMapAt_ = 0; }
+        if (audTapDec_.exchange(on) != on) audTapRunning().fetch_add(on ? 1 : -1);
+    }
+    void setAudTapSpots_(bool on) {
+        if (audTapSpots_.exchange(on) != on) audTapRunning().fetch_add(on ? 1 : -1);
     }
     /** ★ The running capture, or null (one relaxed check when VIBE_DEC_AUDIO_DUMP is unset: the static string). */
     std::shared_ptr<vibedec::DecDump> dumpNow_() {
@@ -3320,6 +3434,15 @@ private:
     FskDecoder* fskIq_ = nullptr;       // ★ NAVTEX's receiver on the tap (12 kS/s), beside fsk_ on the audio
     std::vector<vibedsp::cf32> hfBuf_;
     double hfMapAt_ = 0;
+    // ★★★ b101-iq-decoders2 THE AUDIO DECODERS ON THE TAP (TapAudio): audTapDec_ = a decoder reading audio runs here,
+    //     audTapSpots_ = Single spots do; tapSsb_ = the dial's mode is served (re-read once a second). audFront_ /
+    //     tapAudio_ / audBuf_ / tapOut_ / tapMapAt_: the decode thread's (decMtx_ held, tapOut_ read after it).
+    std::atomic<bool> audTapDec_{false}, audTapSpots_{false}, tapSsb_{false};
+    HfIqFront audFront_;
+    TapAudio tapAudio_;
+    std::vector<vibedsp::cf32> audBuf_;
+    std::vector<float> tapOut_;
+    double tapMapAt_ = 0;
     bool hfTapLive_() const { const int64_t w = wideAt_.load(std::memory_order_relaxed); return hfIq_.load(std::memory_order_relaxed) && w > 0 && nowMs_() - w < 2000; }
     static int64_t nowMs_() { return 1 + std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
     std::atomic<bool> pagingIq_{false};       // ★ paging runs: the shim hands this host its channel IQ (wantsChannelIq)

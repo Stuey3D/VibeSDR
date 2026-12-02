@@ -12455,7 +12455,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //   control without adding it here is how it comes to look like it is working.
             c->rx->setWeakSignalProc(c->wspOn.load());
             c->rx->setAmAutoBandwidth(c->autoBwOn.load());   // ★ V12 this listener's AUTO (AM family, SSB, CW)
-            { std::shared_ptr<DecoderHost> h = decoders_.find(c->session); c->rx->setAutoPassbandKeep(h && h->wantsAudio()); }   // ★★★ b101 (pktTapSync)
+            { std::shared_ptr<DecoderHost> h = decoders_.find(c->session); c->rx->setAutoPassbandKeep(decoderNeedsAutoKeep(h)); }   // ★★★ b101 (pktTapSync)
             c->rx->setIms(c->imsOn.load());
             c->rx->setCeq(c->ceqOn.load());
             c->rx->setNoiseBlanker(c->nbOn.load());
@@ -23465,13 +23465,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
           rx.setDecoderTap(w.hz, w.flat);
           // ★★★ b101 a decoder reading the one pipeline's audio: its SSB AUTO keeps 300–2700 Hz (AutoPassband::setKeep)
           std::shared_ptr<DecoderHost> h = perClientDsp() ? nullptr : decoders_.shared();
-          rx.setAutoPassbandKeep(h && h->wantsAudio()); }
+          rx.setAutoPassbandKeep(decoderNeedsAutoKeep(h)); }
         std::vector<std::shared_ptr<ClientDsp>> cs;
         { std::lock_guard<std::mutex> lk(clientMtx); for (auto& kv : clientDsp) if (kv.second) cs.push_back(kv.second); }
         for (auto& c : cs) {
             {   // ★★★ b101 …and a listener's own: AUTO never cuts inside 300–2700 Hz while their decoder reads their audio
                 std::shared_ptr<DecoderHost> h = decoders_.find(c->session);
-                const bool keep = h && h->wantsAudio();
+                const bool keep = decoderNeedsAutoKeep(h);
                 std::lock_guard<std::mutex> lk(c->mtx);
                 if (c->rx) c->rx->setAutoPassbandKeep(keep);
             }
@@ -23481,6 +23481,30 @@ std::atomic<long long> g_rspAgcReinitAt{0};
               same = c->rx ? (c->rx->decoderTapHz() == want.hz && (want.hz <= 0 || c->rx->decoderTapFlat() == want.flat)) : want.hz <= 0; }
             if (!same) clientRetune(c.get());
         }
+    }
+    /** ★★★ b101-iq-decoders2 SHOULD SSB AUTO KEEP 300–2700 Hz FOR A DECODER? Only while one reads this pipeline's AUDIO.
+     *  A host whose audio decoders read the decoder tap (DecoderHost::audioOnTap — TapAudio, the dial's own fixed receiver)
+     *  does not: AUTO is the listener's again, as Stuart asked ("the auto BW / Adaptive NR can be for listener audio only").
+     *  The keep is only ever applied to SSB (AutoPassband), and SSB is exactly the mode the tap serves, so it is released
+     *  whenever the tap is wanted. ✗ An Icom has no IQ, so no tap: its decoders read the audio and the keep stays (moot —
+     *  AUTO is not this server's there). The ≤ 2 s before the first tap block are read from the audio, unkept: a decoder
+     *  starts on silence-to-signal anyway. */
+    bool decoderNeedsAutoKeep(const std::shared_ptr<DecoderHost>& h) const {
+        if (!h || !h->wantsAudio()) return false;
+        if (h->audioOnTap() && !useIcom()) return false;
+        return true;
+    }
+    /** ★★★ b101-iq-decoders2 Which input `h`'s decoder reads on this dial: "iq" when its tap is wanted and the dial's mode
+     *  is one the tap serves (the HF data decoders: anything but FM; the audio decoders: SSB / CW — vibe::tapAudioMode),
+     *  packet's tap ("iq" too), else "audio". An Icom has no IQ. Called after navWideSync set the tap. */
+    std::string decoderInputFor(const std::shared_ptr<DecoderHost>& h, const std::string& session) {
+        if (!h || useIcom()) return "audio";
+        if (h->wantsPacketTap()) return "iq";
+        const DecoderHost::TapWant w = h->decoderTap();
+        if (!(w.hz > 0 && w.flat)) return "audio";
+        const std::string md = sessionMode(session);
+        if (h->audioOnTap()) return vibe::tapAudioMode(md) ? "iq" : "audio";
+        return md.find("fm") == std::string::npos ? "iq" : "audio";
     }
     void navWideSync() {
         pktTapSync();
@@ -28569,6 +28593,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                        *  on an older server and must treat <= -100 as off, or it would draw a gate
                        *  the server is not applying. */
                       + ",\"sqlOn\":true"
+                      /* ★★★ b101-iq-decoders2 which decoders read the radio's IQ (the decoder tap), not the listener's audio —
+                       *  the clients' dual mode keys off it; absent on an older server (docs/v12/IQ-DECODERS.md) */
+                      + ",\"decoderInput\":" + DecoderHost::inputCapsJson()
                       /* ★★★ beta97 the spectrum pause (spec on:0 / on:1) and the map modes' 1 fps floor — the map's fly-over
                        *  waterfall swap is offered only where this is present (also in vibeserver.json, vsTunableJson) */
                       + ",\"specPause\":1"
@@ -36850,7 +36877,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 //    the grace ran out, decoder socket first — takes the radio back exactly as an
                 //    arriving listener does. A no-op when the capture is running (2026-10-07).
                 if (!perVfo) resumeCaptureIdle();
-                sendText(sock, "{\"type\":\"audio_extension_attached\"}");
+                // ★★★ b101-iq-decoders2 the ack says which input the decoder reads (`input`: "iq" = the decoder tap, cut
+                //     before the listener's filter / AUTO / AGC / NR / notch / squelch; "audio" = the listener's audio,
+                //     before NR / notch / squelch) — {"type":"decoder_input"} follows if the dial's mode changes it
+                sendText(sock, "{\"type\":\"audio_extension_attached\",\"input\":\"" + decoderInputFor(host, perVfo ? session : std::string()) + "\"}");
                 if (!perVfo) decSharedBroadcast();   // ★★★ the room: what runs now, and who holds it
                 // ★★ V12: the same decoder, still running (a held session back, a socket blip) — what it decoded while
                 //    this listener's socket was away follows, after the attach (the gap log).
@@ -36962,6 +36992,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         }
                         // ★★ V12: the same run, still going — the spots heard while this listener was away (the gap log)
                         if (sr == DecoderHost::Start::Joined && !spotsJoin) dxGapReplay(sess, host, peer, true);
+                        navWideSync();   // ★★★ b101-iq-decoders2 Single spots read the decoder tap (TapAudio): set it
                     }
                 }
             } else if (type == "unsubscribe_digital_spots") {
@@ -36973,6 +37004,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     decSharedBroadcast();
                 }
                 spotsA = false; syncPeerA();
+                navWideSync();   // ★★★ b101-iq-decoders2 …and give the tap back when nothing else reads it
                 icomDecReconcile();
             }
             // chat / cw-spot / subscribe_chat messages are ignored (no server here).
@@ -49725,6 +49757,9 @@ static std::string vsTunableJson() {
     }
     // ★ V12 FELD HELL (2026-10-31): drawn on the listener's audio (decoders/feld_hell.h), strips down WEFAX's image path
     j += std::string(",\"hell\":") + (vsModeBlocked("hell") ? "false" : "true");
+    // ★★★ b101-iq-decoders2 which decoders read the radio's IQ (the decoder tap), not the listener's audio — as hwinfo
+    //     (DecoderHost::inputCapsJson, versioned); the app's dual mode keys off it (src/services/decoderInput.ts)
+    j += ",\"decoderInput\":" + vibe::DecoderHost::inputCapsJson();
 #if defined(VIBE_PAGING)
     /* ★★★ V12 PAGING — ANDROID LOCAL HARDWARE ONLY. Present only where it may run (LocalSdrShim::pagingCapable: this
      *  phone's own USB radio, the engine not serving); absent on every server, so no client draws a PAGE key there.
