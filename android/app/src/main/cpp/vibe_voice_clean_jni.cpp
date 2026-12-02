@@ -1,0 +1,36 @@
+// ★ JNI for the app's client NR / NB on network audio (UberSDR) — vibedsp/voice_clean's VoiceNR and AudioImpulseBlanker,
+//   the SAME objects iOS reaches through the C API (ios/VibeSDR/VibeVoiceClean.h) and VibeServer runs per listener.
+//   Kotlin: VibeVoiceClean (VibeVoiceClean.kt). Called on the decode thread only; never allocates per call.
+#include <jni.h>
+#include <cstdint>
+#include "vibedsp/voice_clean.h"
+
+static inline void* H(jlong h) { return (void*)(intptr_t)h; }
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nCreateNr(JNIEnv*, jclass, jint sr) { return (jlong)(intptr_t)vibe_voicenr_create(sr); }
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nCreateNb(JNIEnv*, jclass, jint sr) { return (jlong)(intptr_t)vibe_audionb_create(sr); }
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nDestroy(JNIEnv*, jclass, jlong nr, jlong nb) {
+    vibe_voicenr_destroy(H(nr)); vibe_audionb_destroy(H(nb));
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nConfigure(JNIEnv*, jclass, jlong nr, jlong nb, jint sr) {
+    vibe_voicenr_configure(H(nr), sr); vibe_audionb_configure(H(nb), sr);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nSetStrength(JNIEnv*, jclass, jlong nr, jfloat s) { vibe_voicenr_set_strength(H(nr), s); }
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nReset(JNIEnv*, jclass, jlong nr, jlong nb) { vibe_voicenr_reset(H(nr)); vibe_audionb_reset(H(nb)); }
+/** NB then NR (the order every caller uses: an impulse would otherwise smear across an NR frame), in place. */
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nProcess(JNIEnv* env, jclass, jlong nr, jlong nb, jfloatArray buf, jint n,
+                                             jboolean doNb, jboolean doNr) {
+    if (n <= 0 || (!doNb && !doNr)) return;
+    auto* p = static_cast<float*>(env->GetPrimitiveArrayCritical(buf, nullptr));
+    if (!p) return;
+    if (doNb) vibe_audionb_process(H(nb), p, n);
+    if (doNr) vibe_voicenr_process(H(nr), p, n);
+    env->ReleasePrimitiveArrayCritical(buf, p, 0);
+}

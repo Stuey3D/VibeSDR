@@ -4152,7 +4152,7 @@ export default function SDRScreen({ route, navigation }: Props) {
                           askGate: (): boolean => false, onMenuOpen: () => {}, onFreqOpen: () => {}, abOn: (): boolean => false,
                           status: () => ({ frequency: 0, mode: '' as string, bwLo: 0, bwHi: 0 }),
                           sqlNorm: (): number => -1, onSquelch: (_v: number) => {},
-                          nrMode: (): 'off' | 'nr' | 'nr2' => 'off', onNrMode: (_m: 'off' | 'nr' | 'nr2') => {},
+                          nrMode: (): 'off' | 'nr' => 'off', onNrMode: (_m: 'off' | 'nr') => {},
                           nb: (): boolean => false, onNb: (_on: boolean) => {},
                           fmNr: (): boolean | null => null, onFmNr: (_on: boolean) => {},
                           onFilter: (_lo: number, _hi: number) => {},
@@ -4186,9 +4186,11 @@ export default function SDRScreen({ route, navigation }: Props) {
       // ── ★★ Phase 2: the audio sheet's controls (the same ids as the web page) ──
       { id: 'audio:squelch', label: 'Squelch', category: 'AUDIO', kind: 'level', keywords: 'sql gate',
         get: () => Math.max(0, F.sqlNorm()), set: (v) => F.onSquelch(v < 0.01 ? -1 : v) },
-      { id: 'noise:nrmode', label: 'Noise reduction', category: 'NOISE', kind: 'choice', radio: true, keywords: 'nr nr2 denoise',
-        options: () => ['OFF', 'NR', 'NR2'], get: () => ['off', 'nr', 'nr2'].indexOf(F.nrMode()),
-        set: (i) => { const m = (['off', 'nr', 'nr2'] as const)[i]; if (m) F.onNrMode(m); } },
+      // ★ Still a two-way CHOICE under the same id, so a controller mapped before NR2 was retired keeps working: its old
+      //   third position (NR2) now means NR on.
+      { id: 'noise:nrmode', label: 'Noise reduction', category: 'NOISE', kind: 'choice', radio: true, keywords: 'nr denoise',
+        options: () => ['OFF', 'NR'], get: () => (F.nrMode() === 'off' ? 0 : 1),
+        set: (i) => F.onNrMode(i >= 1 ? 'nr' : 'off') },
       { id: 'noise:nb', label: 'Noise blanker', category: 'NOISE', kind: 'toggle', radio: true, keywords: 'nb impulse',
         get: () => (F.nb() ? 1 : 0), set: (v) => F.onNb(v >= 0.5) },
       { id: 'noise:fmnr', label: 'FM noise reduction', category: 'NOISE', kind: 'toggle', radio: true, available: () => F.fmNr() !== null,
@@ -4591,8 +4593,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [colormap,      setColormap]      = useState('Jet');       // production default
   const [nr,            setNr]            = useState(false);
   const [nb,            setNb]            = useState(false);
-  // NR cycle: off → nr → nr2. SERV state controlled by server DSP section.
-  const [nrMode,        setNrMode]        = useState<'off'|'nr'|'nr2'>('off');
+  // NR: off ⇄ on. SERV state controlled by server DSP section.
+  const [nrMode,        setNrMode]        = useState<'off'|'nr'>('off');
   // Waterfall / spectrum display settings
   const [specShow,      setSpecShow]      = useState(true);
   const [specSmoothing, setSpecSmoothing] = useState(5);
@@ -11889,11 +11891,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     VibePowerModule?.sendAudioCommand(JSON.stringify(obj));
   }, []);
 
-  // ── NR cycle: off → nr → nr2 — native Swift DSP (VibeDSP.swift skin ports)
-  const onNrMode = useCallback((mode: 'off'|'nr'|'nr2') => {
+  // ── NR: off ⇄ on — VibeSDR's own NR (vibedsp/voice_clean, the C++ VibeServer runs too; docs/v12/CLEAN-NR.md)
+  const onNrMode = useCallback((mode: 'off'|'nr') => {
     setNrMode(mode);
-    // ★ BOTH PLATFORMS: iOS VibePowerModule.swift, Android VibeStreamModule → VibeStreamService
-    //   (nrMode) → VibeDSP.kt in the decode path. The old "port pending" note here was stale and
+    // ★ BOTH PLATFORMS: iOS VibePowerModule.swift (VibeVoiceClean.h), Android VibeStreamModule → VibeStreamService
+    //   (nrMode) → VibeVoiceClean in the decode path. The old "port pending" note here was stale and
     //   cost the control a release on Android before Stuart spotted it (2026-09-24).
     VibePowerModule?.setNrMode(mode);
   }, []);

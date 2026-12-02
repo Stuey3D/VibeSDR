@@ -243,14 +243,12 @@ class VibeStreamService : MediaBrowserServiceCompat() {
     @Volatile private var srFlipCount = 0
     @Volatile private var lastSrCycleAt = 0L
 
-    // ── Client noise DSP (VibeDSP.kt — iOS/skin parity) ──────────────────────
-    // Engines run at the STREAM rate (packet-header sr: linear 12k / FM 24k)
-    // for exact tuning parity; the opus decoder always outputs 48k, so the
-    // decode thread decimates by the integer factor, processes, interpolates
-    // back. All DSP state is decode-thread-only.
-    @Volatile var nrMode = "off"        // "off" | "nr" | "nr2"
+    // ── Client noise DSP: VibeSDR's own NR and NOISE BLANKER (vibedsp/voice_clean through VibeVoiceClean) ─────────
+    // The same C++ objects iOS and VibeServer run. They work at ANY rate with the same time constants, so they run on the
+    // decoded PCM at its own rate (48 kHz from the opus decoder) — no decimate-and-interpolate round trip (the boxcar /
+    // linear pair the old engines needed, which aliased and imaged). All DSP state is decode-thread-only.
+    @Volatile var nrMode = "off"        // "off" | anything else = NR on (older JS sent "nr" / "nr2")
     @Volatile var nbOn = false
-    @Volatile var nrBandwidthHz = 2700.0
 
     // Client-side auto notch (NLMS), network backends only — local/RTL-TCP audio
     // arrives already notched from the shim. One filter per channel.
@@ -267,10 +265,8 @@ class VibeStreamService : MediaBrowserServiceCompat() {
     fun setSquelchOpen(open: Boolean) { squelchOpen = open }
     @Volatile private var dspResetRequested = false
     private var dspRate = 0
-    private var nbEngine: NoiseBlankerEngine? = null
-    private var nr2Chunker: BlockChunker? = null
-    private var websdrEngine: WebSDRNREngine? = null
-    private var websdrChunker: BlockChunker? = null
+    private var voiceClean: VibeVoiceClean? = null
+    private var dspBuf = FloatArray(0)
     @Volatile private var streamSr = 12_000   // latest packet-header rate
 
     // ── Recorder (its own thread) ────────────────────────────────────────────
@@ -649,8 +645,6 @@ class VibeStreamService : MediaBrowserServiceCompat() {
     fun sendBandwidth(low: Long, high: Long) {
         sendWsJson(JSONObject().put("type", "tune")
             .put("bandwidthLow", low).put("bandwidthHigh", high))
-        // Audio occupies 0..max-edge Hz regardless of sideband (NR syncBins)
-        nrBandwidthHz = maxOf(abs(low), abs(high)).toDouble()
     }
 
     fun setStep(hz: Long) { currentStep = hz }
@@ -2229,8 +2223,7 @@ class VibeStreamService : MediaBrowserServiceCompat() {
             if (ch != 1 && ch != 2) continue
             val opusLen = pkt.size - HEADER_LEN
             if (opusLen < 3) continue
-            // Stream sample rate from the header (encoder input rate) — the
-            // DSP engines run at this rate for skin parity
+            // Stream sample rate from the header (encoder input rate)
             val sr = (pkt[8].toInt() and 0xFF) or ((pkt[9].toInt() and 0xFF) shl 8) or
                 ((pkt[10].toInt() and 0xFF) shl 16) or ((pkt[11].toInt() and 0xFF) shl 24)
             if (sr in 8000..96000) streamSr = sr
@@ -2404,79 +2397,35 @@ class VibeStreamService : MediaBrowserServiceCompat() {
         }
     }
 
-    /** 16-bit mono 48k PCM → decimate to streamSr → NB → NR/NR2 → back to 48k. */
+    /** 16-bit mono PCM at the track rate → NB → NR, in place (VibeVoiceClean). Same length out; the engines' own
+     *  fixed latency (NB ~20 ms, NR ~21 ms) is the only change in timing. */
     private fun dspProcess(pcm: ByteArray): ByteArray {
-        val sr = streamSr
-        val factor = if (sr > 0) 48_000 / sr else 1
-        if (factor < 1 || 48_000 % sr != 0) return pcm
-
-        if (dspResetRequested || dspRate != sr) {
-            dspRate = sr
-            dspResetRequested = false
-            nbEngine = null
-            nr2Chunker = null
-            websdrEngine = null
-            websdrChunker = null
-        }
-
-        val n48 = pcm.size / 2
-        val n = n48 / factor
+        val rate = if (trackRate > 0) trackRate else 48_000
+        val n = pcm.size / 2
         if (n == 0) return pcm
-
-        // Decimate: boxcar average per factor group (content is band-limited
-        // to the stream rate already — opus encoded at sr)
-        var mono = FloatArray(n)
+        var vc = voiceClean
+        if (vc == null) { vc = VibeVoiceClean(rate); voiceClean = vc; dspRate = rate; dspResetRequested = false }
+        if (!vc.ok) return pcm
+        if (dspRate != rate) { dspRate = rate; dspResetRequested = false; vc.configure(rate) }
+        else if (dspResetRequested) { dspResetRequested = false; vc.reset() }
+        if (dspBuf.size < n) dspBuf = FloatArray(n)
+        val buf = dspBuf
         var bi = 0
         for (i in 0 until n) {
-            var acc = 0.0f
-            for (k in 0 until factor) {
-                val lo = pcm[bi].toInt() and 0xFF
-                val hi = pcm[bi + 1].toInt()
-                acc += ((hi shl 8) or lo) / 32768.0f
-                bi += 2
-            }
-            mono[i] = acc / factor
+            val lo = pcm[bi].toInt() and 0xFF
+            val hi = pcm[bi + 1].toInt()
+            buf[i] = ((hi shl 8) or lo) / 32768.0f
+            bi += 2
         }
-
-        if (nbOn) {
-            if (nbEngine == null) nbEngine = NoiseBlankerEngine(sr.toDouble())
-            nbEngine!!.process(mono)
-        }
-        when (nrMode) {
-            "nr2" -> {
-                if (nr2Chunker == null) {
-                    val eng = NR2Engine()
-                    nr2Chunker = BlockChunker(512) { blk -> eng.processHop(blk) }
-                }
-                mono = nr2Chunker!!.run(mono)
-            }
-            "nr" -> {
-                if (websdrChunker == null) {
-                    val eng = WebSDRNREngine()
-                    eng.syncBins(nrBandwidthHz, sr.toDouble())
-                    websdrEngine = eng
-                    websdrChunker = BlockChunker(WebSDRNREngine.BLOCK) { blk -> eng.processWithDelay(blk) }
-                }
-                websdrEngine?.syncBins(nrBandwidthHz, sr.toDouble())
-                mono = websdrChunker!!.run(mono)
-            }
-        }
-
-        // Interpolate back to 48k (linear)
-        val out = ByteArray(n * factor * 2)
-        var oi = 0
+        vc.process(buf, n, nbOn, nrMode != "off")
+        bi = 0
         for (i in 0 until n) {
-            val cur = mono[i]
-            val next = if (i + 1 < n) mono[i + 1] else cur
-            for (k in 0 until factor) {
-                val v = cur + (next - cur) * k / factor
-                val s = (v * 32767.0f).toInt().coerceIn(-32768, 32767)
-                out[oi] = (s and 0xFF).toByte()
-                out[oi + 1] = ((s shr 8) and 0xFF).toByte()
-                oi += 2
-            }
+            val v = (buf[i] * 32767.0f).toInt().coerceIn(-32768, 32767)
+            pcm[bi] = (v and 0xFF).toByte()
+            pcm[bi + 1] = ((v shr 8) and 0xFF).toByte()
+            bi += 2
         }
-        return out
+        return pcm
     }
 
     fun requestDspReset() { dspResetRequested = true }

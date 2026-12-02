@@ -515,7 +515,7 @@ class VibeStreamModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
-    // Client NR/NR2/NB — VibeDSP.kt engines in the service decode path
+    // Client NR / NB — vibedsp/voice_clean (VibeVoiceClean) in the service decode path
     @ReactMethod
     fun setNrMode(mode: String) {
         VibeStreamService.instance?.let { it.nrMode = mode; it.requestDspReset() }

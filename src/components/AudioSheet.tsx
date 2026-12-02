@@ -587,7 +587,7 @@ export interface AudioSheetProps {
 
   // Client-side NR/NB (UberSDR only)
   nr?:   boolean;
-  onNr?: (mode: 'off' | 'nr' | 'nr2') => void;
+  onNr?: (mode: 'off' | 'nr') => void;
   nb?:   boolean;
   onNb?: (on: boolean) => void;
   /** ★ The audio-menu NOISE BLANKER (VibeServer, every mode but WFM) — the web's nbxBtn. */
@@ -826,13 +826,14 @@ export default function AudioSheet({
     }
   }, [owrxDspDefaults?.seq]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  // NR cycle — off→nr→nr2. SERV is locked while the server DSP section is on.
-  const [nrMode, setNrMode] = useState<'off' | 'nr' | 'nr2' | 'serv'>(
+  // NR — off ⇄ on (VibeSDR's own NR, vibedsp/voice_clean; the separate NR2 / "WebSDR NR" variants were retired
+  // 2026-12-02). SERV is locked while the server DSP section is on.
+  const [nrMode, setNrMode] = useState<'off' | 'nr' | 'serv'>(
     serverDspEnabled ? 'serv' : nr ? 'nr' : 'off'
   );
   const cycleNr = useCallback(() => {
     if (nrMode === 'serv') return;   // locked — server DSP section controls this
-    const next = nrMode === 'off' ? 'nr' : nrMode === 'nr' ? 'nr2' : 'off';
+    const next = nrMode === 'off' ? 'nr' : 'off';
     setNrMode(next);
     onNr?.(next);
   }, [nrMode, onNr]);
@@ -922,7 +923,7 @@ export default function AudioSheet({
           <BtnRow end>
             {uberDsp && (
               <Btn
-                label={nrMode === 'serv' ? 'SERV' : nrMode === 'nr2' ? 'NR2' : 'NR'}
+                label={nrMode === 'serv' ? 'SERV' : 'NR'}
                 active={nrMode !== 'off'}
                 style={nrMode === 'serv' ? { borderColor: 'rgba(50,210,100,0.60)', backgroundColor: 'rgba(50,210,100,0.10)' } : undefined}
                 onPress={cycleNr}

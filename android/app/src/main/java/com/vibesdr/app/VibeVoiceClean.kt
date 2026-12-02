@@ -1,0 +1,50 @@
+package com.vibesdr.app
+
+/**
+ * The app's own NR and NOISE BLANKER on network audio (UberSDR) — vibedsp/voice_clean (C++), the SAME VoiceNR and
+ * AudioImpulseBlanker the iOS audio engine calls and VibeServer runs per listener (docs/v12/CLEAN-NR.md):
+ *   • NR — MMSE log-spectral-amplitude noise reduction with an MMSE noise tracker, ~21 ms latency;
+ *   • NB — impulse detection on the linear-prediction residual, repaired by AR interpolation, ~20 ms look-ahead.
+ * One instance per audio stream; every call on the decode thread. The buffer is processed IN PLACE, same length out.
+ */
+class VibeVoiceClean(sampleRate: Int) {
+    private var nr: Long = 0L
+    private var nb: Long = 0L
+
+    init {
+        try {
+            System.loadLibrary("vibelocalsdr")
+            nr = nCreateNr(sampleRate); nb = nCreateNb(sampleRate)
+            nSetStrength(nr, DEFAULT_STRENGTH)
+        } catch (_: Throwable) { nr = 0L; nb = 0L }
+    }
+
+    val ok: Boolean get() = nr != 0L && nb != 0L
+
+    /** Rebuild both for a new sample rate (forgets the noise estimate and the audio in flight). */
+    fun configure(sampleRate: Int) { if (ok) { nConfigure(nr, nb, sampleRate); nSetStrength(nr, DEFAULT_STRENGTH) } }
+    fun reset() { if (ok) nReset(nr, nb) }
+    /** NB then NR on the first n samples of buf, in place. */
+    fun process(buf: FloatArray, n: Int, doNb: Boolean, doNr: Boolean) {
+        if (ok && n > 0 && n <= buf.size) nProcess(nr, nb, buf, n, doNb, doNr)
+    }
+    /* ★ Freed by the collector, never explicitly: the service's stopEngine() interrupts the decode thread without
+     *  joining it, so an explicit free on the service's way out could pull the engines from under a packet still being
+     *  processed. Once nothing refers to this object, nothing can be using it. */
+    @Suppress("deprecation")
+    protected fun finalize() { if (ok) nDestroy(nr, nb); nr = 0L; nb = 0L }
+
+    companion object {
+        /** The client NR has one setting, on. 1.0 = the server slider's 80 % (floor −24 dB, no over-suppression) — the
+         *  measured best balance on SSB and AM voice (CLEAN-NR.md); iOS uses the same value. */
+        const val DEFAULT_STRENGTH = 1.0f
+
+        @JvmStatic private external fun nCreateNr(sr: Int): Long
+        @JvmStatic private external fun nCreateNb(sr: Int): Long
+        @JvmStatic private external fun nDestroy(nr: Long, nb: Long)
+        @JvmStatic private external fun nConfigure(nr: Long, nb: Long, sr: Int)
+        @JvmStatic private external fun nSetStrength(nr: Long, s: Float)
+        @JvmStatic private external fun nReset(nr: Long, nb: Long)
+        @JvmStatic private external fun nProcess(nr: Long, nb: Long, buf: FloatArray, n: Int, doNb: Boolean, doNr: Boolean)
+    }
+}

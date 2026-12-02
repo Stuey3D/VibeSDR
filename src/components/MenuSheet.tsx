@@ -101,7 +101,7 @@ export interface MenuSheetProps {
   /** Atomic both-edges setter — used by the mirrored sliders + SYNC. */
   onFilterBoth?: (low: number, high: number) => void;
   nr?:          boolean;
-  onNr?:        (mode: 'off'|'nr'|'nr2') => void;
+  onNr?:        (mode: 'off'|'nr') => void;
   onZoomIn?:    () => void;
   onZoomOut?:   () => void;
   onZoomMin?:   () => void;   // full span out
