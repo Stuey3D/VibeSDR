@@ -29056,6 +29056,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 || path0.rfind("/vibeserver/aircraft.json", 0) == 0
                 // ★★ beta96 the standalone AIR & SEA map's viewer tickets (vibe_airsea_viewers.h) — the machine's, with the table
                 || path0.rfind("/vibeserver/airsea/", 0) == 0
+                // ★★ b101 (rx37 12-02: the landing's AIR & SEA map said "since opened" with 4,770 in the log) the datalink
+                //    MESSAGE LOG is the machine's too — one set of files under <gallery>/.avmsgs every radio appends to
+                //    (vibe_avi_msglog.h); the door's own MsgLog reads them back on each question, as a radio's does.
+                //    It was a 503 here, so the standalone map fell back to its own "since opened" feed.
+                || path0.rfind("/vibeserver/avmsgs.json", 0) == 0
                 // ★ The shortwave schedule is a MACHINE-wide file (/var/lib/vibeserver/eibi.csv),
                 //   shared by every radio process, and the setup page that asks for it is served
                 //   by this door. Refusing it here made the page report "could not reach the

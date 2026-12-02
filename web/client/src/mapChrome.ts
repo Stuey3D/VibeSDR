@@ -2720,9 +2720,23 @@ export class TrackView {
   private tabSig = '';
   /** ★★ beta96 the list's TABS (AIRCRAFT · MESSAGES · SHIPS …, liveMaps.ts liveTabs) in its header, with their counts.
    *  [] = the plain list title. A tab pressed calls `onTab`; the host draws that tab's rows. */
+  /* ★★ b101 (rx37 12-02: "MESSAGES · last 24 h 0" with 4,770 in the server's log) the list's count beside the label and on
+   *  the LIST chip was the map's ITEMS (aircraft, ships …) — a MESSAGES list holds no map items, so it read 0 whenever
+   *  MESSAGES was the only tab (lone label + count) or the tab shown. While MESSAGES is shown, its own count (the tab's n:
+   *  the server's total for the window) is said instead; every other list keeps the items' count. */
+  private listCount = 0;
+  private msgTabN: number | null = null;
+  private countShow() {
+    const s = String(this.msgTabN ?? this.listCount);
+    if (this.countEl.textContent !== s) this.countEl.textContent = s;
+    for (const c of Array.from(this.root.querySelectorAll('.mDock[data-dock="list"] .cn, .mDock[data-dock="list"] .tCn')) as HTMLElement[]) if (c.textContent !== s) c.textContent = s;
+  }
   setTabs(tabs: Array<{ id: string; label: string; n: number }>, current: string, onTab: (id: string) => void) {
     const host = this.root.querySelector('.hd .tabs') as HTMLElement, lt = this.root.querySelector('.hd .lt') as HTMLElement;
     (host.parentElement as HTMLElement).hidden = tabs.length < 2; lt.hidden = tabs.length >= 2; this.countEl.hidden = tabs.length >= 2;
+    const shown = tabs.find((t) => t.id === current) ?? (tabs.length === 1 ? tabs[0] : undefined);
+    const mN = shown?.id === 'messages' && Number.isFinite(shown.n) ? shown.n : null;
+    if (mN !== this.msgTabN) { this.msgTabN = mN; this.countShow(); }
     this.tabScrollWire(host);
     const sig = JSON.stringify([tabs, current]);
     if (sig === this.tabSig) return;
@@ -3538,8 +3552,8 @@ export class TrackView {
     if (this.statEl.textContent !== status) this.statEl.textContent = status;
     // ★ beta96 a map whose host does not place its facts (the ISM maps): the status line heads the LIST card
     if (!this.hostFacts) { const f = this.root.querySelector('.trkCard2[data-card="list"] .facts') as HTMLElement; if (f.textContent !== status) f.textContent = status; }
-    this.countEl.textContent = String(count);
-    for (const c of Array.from(this.root.querySelectorAll('.mDock[data-dock="list"] .cn, .mDock[data-dock="list"] .tCn')) as HTMLElement[]) if (c.textContent !== String(count)) c.textContent = String(count);
+    this.listCount = count;
+    this.countShow();
     this.safetyEl.hidden = !safety;
     if (safety && this.safetyEl.innerHTML !== safety) this.safetyEl.innerHTML = safety;
   }
