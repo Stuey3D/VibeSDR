@@ -2,9 +2,13 @@
  * signalProcessor.ts — M9PSY signal compression pipeline + UberSDR auto-range
  *
  * Original compression maths by M9PSY (Nathan / MadPsy) from vibeWaterfall.ts v1.5.
- * Auto-range algorithm extracted verbatim from UberSDR's spectrum-display.js
- * (updateAutoRange) — the exact algorithm that keeps the web waterfall calibrated.
- * Ported to TypeScript for VibeSDR v2 by Stuey3D + Claude.
+ * The auto-range follows the design of UberSDR's updateAutoRange (spectrum-display.js, M9PSY):
+ * a 10th-percentile noise floor and the peak, each widened by a 5 dB margin, averaged over a short
+ * history, with a symmetric contrast offset. It began as a port of that function for VibeSDR v2
+ * (Stuey3D + Claude); the code here has since been rewritten for VibeSDR — a histogram instead of a
+ * sort, edge-skirt, no-data and clipped-floor exclusion, a trimmed peak, a slewed ceiling and a
+ * frozen floor when zoomed in — and what it still shares with the original is the design, a few names
+ * and a handful of one-line expressions (the margin's floor/ceil, the averaged history).
  *
  * This module owns ALL FFT-data→display mapping. It receives raw dBFS
  * Float32Arrays from UberSDRClient (server applies NO smoothing on the
@@ -371,7 +375,7 @@ export class SignalProcessor {
       this.dbAvg!.set(bins);
     }
 
-    // ── 2. Auto-range (UberSDR updateAutoRange, verbatim port) ──────────────
+    // ── 2. Auto-range (on the design of UberSDR's updateAutoRange — see the header) ──
     if (s.manualRange) {
       this.actualMinDb = s.manualRange.minDb;
       this.actualMaxDb = s.manualRange.maxDb;
