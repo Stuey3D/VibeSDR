@@ -54,6 +54,8 @@ export interface ScannerPanelProps {
   nameFor: (hz: number, tolHz: number) => string | undefined;
   /** The audio engine can record here (record-on-stop is offered only then). */
   canRecord: boolean;
+  /** ★★★ b101 the server runs the HF voice skimmer (its list arrives): the VOICE ONLY tick is offered only then. */
+  voiceSkim?: boolean;
   bodyStyle?: object;
   /** The decoder box's list focus (-1 = none) and the nav it walks. */
   focusIdx: number;
@@ -70,7 +72,7 @@ const STEPS = [500, 1000, 2500, 5000, 6250, 8333, 9000, 10000, 12500, 25000, 100
 
 
 function stateWord(s: string): string {
-  return s === 'SETTLING' || s === 'SAMPLING' ? 'SCANNING' : s;
+  return s === 'SETTLING' || s === 'SAMPLING' ? 'SCANNING' : s;   // ★★★ b101 'WATCHING' says itself
 }
 
 export default function ScannerPanel(p: ScannerPanelProps) {
@@ -182,6 +184,7 @@ export default function ScannerPanel(p: ScannerPanelProps) {
   const stopped = c.state === 'STOPPED' || c.state === 'HOLD';
   const statusMain = !running ? 'READY'
     : c.state === 'PAUSED' ? 'PAUSED'
+    : c.state === 'WATCHING' ? `WATCHING${c.source === 'band' ? ` · ${c.watchLive} live` : ''}`   // ★★★ b101 M2: the live list, no hopping
     : `${stateWord(c.state)}${cur ? '  ' : ''}`;
   const statusFreq = cur && running && c.state !== 'PAUSED' ? scanRowText(cur.frequency, curName) : '';
   const statusThr = `${c.needsFloor && cfg.thresholdMode === 'auto' && fam === 'dbfs' ? 'measuring the noise floor…' : thrText}${cfg.thresholdMode === 'auto' ? ' auto' : ''}`;
@@ -314,6 +317,8 @@ export default function ScannerPanel(p: ScannerPanelProps) {
               'Stops on anything clearly above the noise. Untick to set your own level in your meter\'s units')}
             {cfg.thresholdMode === 'manual' && stepper('thr', 'STOP AT', formatReading(p.meterMode, cfg.threshold[fam]),
               () => bumpThr(-1), () => bumpThr(1), 'Stop threshold')}
+            {p.voiceSkim && tick('voice', 'Voice only (SSB)', cfg.voiceOnly, () => c.setConfig({ voiceOnly: !cfg.voiceOnly }),
+              'On SSB, stops only on confirmed speech from the server\'s voice skimmer — never a carrier, data or noise')}
             {p.canRecord && tick('rec', 'Record on stop', cfg.recordOnStop, () => c.setConfig({ recordOnStop: !cfg.recordOnStop }),
               'Each stop is recorded to the Recordings list')}
           </>

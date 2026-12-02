@@ -684,6 +684,10 @@ export interface SDRCallbacks {
   /** ★★ beta91 SATELLITE LABELS (vibe_sat_engine.h skyLabels): the server's `sat_labels` message, raw — knownSignals.ts
    *  parseSatLabels checks it. The birds in range in this radio's capture, Doppler-shifted. A VibeServer only. */
   onSatLabels?: (msg: unknown) => void;
+  /** ★★★ b101 THE HF VOICE SKIMMER's list (services/voiceSkim.ts parseVoices) and the scanner's channel check (parseScanAct),
+   *  raw `data`. A VibeServer from b101 only. */
+  onVoices?: (data: unknown) => void;
+  onScanAct?: (data: unknown) => void;
   /** ★ The RADIO's centre and the owner's locked centre (0 = not locked), off hwinfo. The one
    *  figure the walls and the RF-centre marker must be drawn from — the view centre is not it. */
   onRfCentre?: (rfHz: number, lockedHz: number) => void;

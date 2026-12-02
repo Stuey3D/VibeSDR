@@ -206,6 +206,7 @@ import { setDigiModesMapOpener, openDigiModesMap, digiAprsPoints, digiOverlayCle
 import { amMeshPoints, amBeaconPoints, amLiveOf, amMeshLoader, type AmLayer, type AmMeshPoint, type AmBeaconPoint } from '../../../src/utils/amateurMap';   // ★★★ beta96 stage 7 THE AMATEUR MAP
 import { bandLabelPieces } from '../../../src/utils/bandLabelPiece';   // ★ beta95 the band strip's label room (the app's rule)
 import { MAP_AUTOFIT_JS } from '../../../src/utils/mapAutoFit';   // ★★★ beta92 ONE auto fit for every map — the ADS-B map's glide
+import { parseVoices, voiceMarks, voiceSkimMsg, type VoiceList } from '../../../src/services/voiceSkim';   // ★★★ b101 the HF VOICE SKIMMER
 import { bandSkimTitle, bandSkimPassband, bandSkimLabels, withSkimLabels, bandSkimPending, bandSkimSignalFor, bandSkimText, BAND_SKIM_WAITING, type BandSkim, type BandSkimSignal } from '../../../src/services/bandSkim';   // ★★ beta92 the BAND SKIMMER
 import { digiModeStyle, digiModeFamily, spotsListModes, readSpotBands, spotBandAt, stepSpotBand, landingSpotBand, bandPassband, type SpotBand } from '../../../src/utils/digiModes';
 import { lookupStationLogo, tidyStationName } from '../../../src/services/stationLogo';
@@ -2236,6 +2237,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     },   // ★★★ V12 the DX LOG key beside GALLERY
     onSigTags: (msg: unknown) => { sigTagsReceived(msg); },   // ★★ V12 the VARA HF tag (identify only — vibe_varatag.h)
     onSatLabels: (msg: unknown) => { satLabelsReceived(msg); },   // ★★ beta91 satellites in range, named on the waterfall
+    onVoices: (d: unknown) => { voicesReceived(d); },   // ★★★ b101 the HF voice skimmer's list
     onDab: (d: DabState) => {
       if (!d) {
         /* ★★★ THE SERVER LEFT DAB WITHOUT US — the last listener went, or the owner took the
@@ -2538,6 +2540,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       // ★★ V12 PRESENCE: every socket says where this page is — a reconnect while hidden must not read as "here" (see
       //    initPresence). hwinfo arrives once per socket, after the server has registered its session.
       if (spec?.hwFirst !== false) sendPresence();   // ★★★ beta93 once per socket — hwinfo also comes on every change
+      if (spec?.hwFirst !== false) voiceSkimAsk();   // ★★★ b101 once per socket: the voice skimmer's list, while labels are on
       hwGains = gains; hwRates = rates; hwLockedRate = locked;
       hwRateNow = typeof rateNow === 'number' ? rateNow : 0;
       if (typeof gainNow === 'number' && gainNow !== hwGainNow) hwGainChangedAt = performance.now();
@@ -21624,7 +21627,10 @@ function applyKnownSignals() {
    *  skimmer"): every CW / RTTY signal it follows, by callsign (or its mode until one is read), in its mode's colour —
    *  while Band runs, whether or not SIGNAL LABELS is on (they are the decoder's own output, as its list is). */
   // ★★ b98 + the ISM decoder's channels while ISM runs (ismChSync) — the decoder's own, so whether or not SIGNAL LABELS is on
-  const marks = withIsmChannels(bandSpots ? bandSkimLabels(bandSkim) : [], sdLabelList.length ? [...ismChList, ...sdLabelList].sort((a, b) => a.hz - b.hz) : ismChList) ?? [];
+  const marks0 = withIsmChannels(bandSpots ? bandSkimLabels(bandSkim) : [], sdLabelList.length ? [...ismChList, ...sdLabelList].sort((a, b) => a.hz - b.hz) : ismChList) ?? [];
+  // ★★★ b101 + THE VOICE SKIMMER's marks ("SSB Voice" → "LSB Voice 87%"), with SIGNAL LABELS on — tap = its carrier, its sideband
+  const vMarks = knownLabelsOn ? voiceMarks(voiceList) : [];
+  const marks = vMarks.length ? [...marks0, ...vMarks].sort((a, b) => a.hz - b.hz) : marks0;
   if (!knownLabelsOn) { wf.knownSignals = marks.length ? marks : null; wf.knownGen++; if (dxDialList.length) { dxDialList = []; dabBlocksSync(); } return; }
   const d = new Date();
   // ★★ + this browser's own bookmarks, the server owner's saved ones and the FM names it learnt from RDS (GET /bookmarks
@@ -21703,6 +21709,28 @@ function sigTagsClear() { if (sigTagEntries.length) { sigTagEntries = []; sigTag
 let satLabelEntries: SatLabelEntry[] = [];
 let satLabelsAt = 0, satLabelSig = '';
 let satLabelStaleTimer: number | null = null;
+/* ★★★ b101 THE HF VOICE SKIMMER (src/services/voiceSkim.ts, vibe_voice_skim.h): the server's live list of SSB voices in
+ *  every HF phone segment its radio captures — marked on the waterfall ("SSB Voice", then "LSB Voice 87%") while SIGNAL
+ *  LABELS is on; a tap tunes the carrier in its own sideband (knownTap — no decoder). Asked for once per socket and on the
+ *  toggle; a server before b101 never answers (no marks). The list is the server's: re-sent on change, dropped stale. */
+let voiceList: VoiceList | null = null;
+let voiceSig = '';
+let voiceStaleTimer: number | null = null;
+function voiceSkimAsk() {
+  spec?.send(voiceSkimMsg(knownLabelsOn));
+  if (!knownLabelsOn && voiceList) { voiceList = null; voiceSig = ''; applyKnownSignals(); }
+}
+function voicesReceived(d: unknown) {
+  const l = parseVoices(d);
+  if (!l) return;
+  const sig = l.on ? l.v.filter(r => r.on).map(r => `${r.id}:${r.st}:${r.conf}:${r.sb}${r.sure ? 1 : 0}:${Math.round(r.lo / 50)}`).join(',') : '';
+  voiceList = l;
+  if (voiceStaleTimer == null)
+    voiceStaleTimer = window.setInterval(() => { if (voiceList && Date.now() - voiceList.at > 30_000) { voiceList = null; voiceSig = ''; applyKnownSignals(); } }, 5000);
+  if (sig === voiceSig) return;
+  voiceSig = sig;
+  applyKnownSignals();
+}
 function satLabelsReceived(msg: unknown) {
   const es = parseSatLabels(msg);
   satLabelsAt = Date.now();
@@ -22251,7 +22279,7 @@ function buildMenu() {
     (v) => { wf!.specAlpha = v / 100; }, 'specAlpha');
   toggle('peakHold', (on) => wf!.applySettings({ peakHold: on }), 'peakHold', true);
   // ★★ KNOWN-SIGNAL LABELS (src/utils/knownSignals.ts) — this browser's choice, ON by default.
-  toggle('knownLabels', (on) => { knownLabelsOn = on; applyKnownSignals(); dxDialArm(); }, 'knownLabels', true);   // ★★ V12 + the DX catches
+  toggle('knownLabels', (on) => { knownLabelsOn = on; applyKnownSignals(); dxDialArm(); voiceSkimAsk(); }, 'knownLabels', true);   // ★★★ b101 + the voice marks   // ★★ V12 + the DX catches
 
   applyCoarse((prefs().wfCoarse as string) || 'auto');
 

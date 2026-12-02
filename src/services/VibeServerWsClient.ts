@@ -553,6 +553,12 @@ export abstract class VibeServerWsClient {
    *  just issued about the state the radio is in NOW. Queueing one across a reconnect replays a
    *  stale intent onto a session that has moved on. Anything that MUST survive a reconnect is
    *  re-sent from the onopen path, deliberately, by name. */
+  /** ★★★ b101 THE HF VOICE SKIMMER (services/voiceSkim.ts voiceSkimMsg) and THE SCANNER'S CHANNEL CHECK (scanWatchMsg):
+   *  remembered and re-sent on every new spectrum socket (the server keeps them per socket). Off = forgotten. */
+  private voiceSub: Record<string, unknown> | null = null;
+  private scanSub: Record<string, unknown> | null = null;
+  voiceSkim(msg: Record<string, unknown>) { this.voiceSub = msg.on ? msg : null; this.sendSpectrum(msg); }
+  scanWatch(msg: Record<string, unknown>) { this.scanSub = msg.on ? msg : null; this.sendSpectrum(msg); }
   protected sendSpectrum(msg: Record<string, unknown>): boolean {
     if (this.tuneLocked && ASK_SHARED_SETTINGS.has(String(msg.type))) return false;   // ★★ ask before tuning — see _sendCtl
     if (!this.spectrumWs || this.spectrumWs.readyState !== WebSocket.OPEN) return false;
@@ -1896,6 +1902,9 @@ export abstract class VibeServerWsClient {
         this._abNotify();
       }, RESYNC_MS + 50);
       this.dbg('Spectrum WS open');
+      // ★★★ b101 the voice skimmer / channel check subscriptions are per SOCKET on the server: re-asked on every open
+      if (this.voiceSub) this.sendSpectrum(this.voiceSub);
+      if (this.scanSub) this.sendSpectrum(this.scanSub);
       // ★★★ beta97 a live map is still covering the waterfall: the new socket is told too (specOn)
       if (!this.specWant) this.sendSpectrum({ type: 'spec', on: 0 });
       this.callbacks.onConnect();
@@ -3061,6 +3070,9 @@ export abstract class VibeServerWsClient {
       this.callbacks.onSatLabels?.(msg);
       return;
     }
+    // ★★★ b101 the HF voice skimmer's list and the scanner's channel check (vibe_voice_skim.h)
+    if (msg.type === 'voices') { this.callbacks.onVoices?.(msg.data); return; }
+    if (msg.type === 'scanact') { this.callbacks.onScanAct?.(msg.data); return; }
     if (msg.type === 'ovl') {
       this.callbacks.onOverload?.({
         gainTenthDb: Number(msg.gain) || 0,
