@@ -95,6 +95,7 @@ import { cadenceGap, uiDisplayMaxHz, uiFrameCapHz, uiPanelMaxHz } from '../servi
 import { watchProvider } from '../services/watchProvider';
 import { BAND_PLAN_DRAW_ORDER, BAND_HEX, type Band } from '../constants/bandPlan';
 import { orbOverlayLayout, ORB_OVERLAY_COLOUR, ORB_GUESS_COLOUR, ORB_SLICE_LABEL, type OrbOverlay } from '../utils/orbcommView';   // ★★ 2026-11-24
+import { edgeLabelPlan, PassbandGlide, type EdgeInfo, type RowBox } from '../utils/edgeLabels';
 import { labelMaxFor, labelStems, estimateLabelWidth, knownLabelHit, isLabelTap, KNOWN_LABEL_COLOUR, KNOWN_LABEL_BOX, DX_LABEL_COLOUR, isDxLabel, dxDialHint, isTagLabel, VARA_TAG_HINT, isSatLabel, isIsmLabel, satLabelHint, SAT_LABEL_COLOUR, SAT_GUESS_COLOUR, knownLabelColour, type KnownSignal, type BlockedBox } from '../utils/knownSignals';
 import { isSkimLabel, skimLabelHint } from '../services/bandSkim';   // ★★ beta92 the band skimmer's marks
 import { withDabBlocks, isDabBlockSignal, dabWideView, dabBlockHit, isDabWideList, dabLabelLayout, dabBlockBoxX, DAB_GRADE_COLOUR, dabGradeText, type DabBlockSignal } from '../utils/dabBlockView';
@@ -197,6 +198,11 @@ export interface WaterfallViewProps {
   /** Filter edges (Hz offsets from carrier; low negative, high positive). */
   filterLow?:  number;
   filterHigh?: number;
+  /** ★★ b101 THE PASSBAND READOUT AT ITS EDGES (utils/edgeLabels — the web's edgeLabels): "Lower / Auto / 2.5 kHz" and
+   *  "Upper / …" against the drawn edges. null / absent = none (a whole-channel view, a skimmer, DRM …). */
+  edgeInfo?: EdgeInfo | null;
+  /** ★★ b101 AUTO is on: the drawn edges follow it with the web's hysteresis and glide (PassbandGlide). Off = at once. */
+  edgeGlide?: boolean;
   /** Manual range — only used when wfCoarse='manual'. */
   /** ★★★ THE VISUAL TRIM, ADDED BACK FOR THE AXIS LABELS ONLY.
    *
@@ -681,7 +687,7 @@ const WfStampLayer = React.memo(function WfStampLayer({ sink, width, rowPt, wfH,
 
 function WaterfallView({
   frameSink, binCount, centerHz, bwHz, tuneHz, needleOffsetHz = 0,
-  filterLow = -3000, filterHigh = 3000,
+  filterLow = -3000, filterHigh = 3000, edgeInfo = null, edgeGlide = false,
   dbMin = -120, dbMax = -20, dbOffset = 0, wfCoarse = 'auto',
   colormap = DEFAULT_PALETTE, width, height, bottomGuard = 0,
   ituRegion = 1, fontFamily = 'Atkinson Hyperlegible',
@@ -2829,8 +2835,28 @@ function WaterfallView({
 
   // ── Needle + sideband geometry (v1.5) ───────────────────────────────────────
   // ★ utils/needleGeometry — every renderer path below reads this one result, so `needleHidden` (V12 ISM) removes them all.
-  const needle = useMemo(() => needleGeometry({ hidden: needleHidden, bwHz, tuneHz: tuneHz + needleOffsetHz, filterLow, filterHigh, width, pxPerHz, hzToX, wide: wideVfo }),
-    [needleHidden, bwHz, tuneHz, needleOffsetHz, filterLow, filterHigh, hzToX, pxPerHz, width, wideVfo]);
+  /* ★★ b101 THE DRAWN PASSBAND'S HYSTERESIS while AUTO is on (utils/edgeLabels PassbandGlide — the web's passbandDrawn):
+   *  an edge moves only when AUTO has moved it clearly (> 6 % and ≥ 150 Hz), then glides there over ~10 frames, so a
+   *  passband AUTO nudges by a few hertz every report stays put. With AUTO off the edges are the listener's, at once. */
+  const glideRef = useRef<PassbandGlide | null>(null);
+  if (!glideRef.current) glideRef.current = new PassbandGlide();
+  const [glided, setGlided] = useState<{ low: number; high: number } | null>(null);
+  useEffect(() => {
+    const g = glideRef.current!;
+    if (!edgeGlide) { g.low = g.goalLow = filterLow; g.high = g.goalHigh = filterHigh; setGlided(null); return; }
+    let raf = 0;
+    const tick = () => {
+      const v = g.step(filterLow, filterHigh);
+      setGlided((p) => (p && p.low === v.low && p.high === v.high ? p : { low: v.low, high: v.high }));
+      if (!g.settled()) raf = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, [edgeGlide, filterLow, filterHigh]);
+  const drawLow = edgeGlide && glided ? glided.low : filterLow;
+  const drawHigh = edgeGlide && glided ? glided.high : filterHigh;
+  const needle = useMemo(() => needleGeometry({ hidden: needleHidden, bwHz, tuneHz: tuneHz + needleOffsetHz, filterLow: drawLow, filterHigh: drawHigh, width, pxPerHz, hzToX, wide: wideVfo }),
+    [needleHidden, bwHz, tuneHz, needleOffsetHz, drawLow, drawHigh, hzToX, pxPerHz, width, wideVfo]);
 
   // ── VFO-lock boundary walls + RF-centre marker (BRIEF §5.6) ─────────────────
   // Geometry only; rendered on the spectrum/needle canvas via hzToX so it tracks
@@ -2913,6 +2939,20 @@ function WaterfallView({
   const readoutMerged = !!knownPlan?.merged;
   const labelBase = liveRow > 1 && !(specShow && specH > 40) ? markerLabelBase + 14 * (liveRow - 1) : markerLabelBase;
   const rowTop = useCallback((r: number) => labelBase - 14 * r, [labelBase]);
+  /* ★★ b101 THE PASSBAND READOUT AT ITS EDGES (utils/edgeLabels edgeLabelPlan — the web's edgeLabels, Stuart 12-02: "the
+   *  sideband indicators can port straight over from the web client"). Against the drawn edges, foot level with the VFO's
+   *  readout, lifted together a row at a time clear of it, RF CENTRE's label, the DC spike's note and every placed label;
+   *  not drawn when there is no clean place on the spectrum. Widths estimated (RN cannot measure), as the labels' are. */
+  const edgePlan = useMemo(() => {
+    if (!edgeInfo || !needle || !showCenterMarker || dabWideNow) return null;
+    const obstacles: RowBox[] = [];
+    if (vfoBox) obstacles.push({ x0: vfoBox.lx, x1: vfoBox.lx + vfoBox.w, r0: vfoBox.row, r1: vfoBox.row + vfoBox.lines.length - 1 });
+    if (knownCX !== null) { const l = Math.min(width - 96, knownCX + 3); obstacles.push({ x0: l, x1: l + 96, r0: 1, r1: 1 }); }
+    if (dcSpikeX !== null) obstacles.push({ x0: Math.max(0, dcSpikeX - 92), x1: dcSpikeX + 1, r0: 2, r1: 3 });
+    const top = specShow && specH > 40 ? specTop : 0;
+    return edgeLabelPlan(edgeInfo, needle.loX, needle.hiX, width, (t) => estimateLabelWidth(t, 9, 0, 0.62),
+      vfoBox ? Math.min(liveRow, vfoBox.row) : liveRow, obstacles, knownPlaced, (r) => rowTop(r + 2) >= top + 2);
+  }, [edgeInfo, needle, showCenterMarker, dabWideNow, vfoBox, knownCX, dcSpikeX, width, liveRow, knownPlaced, rowTop, specShow, specH, specTop]);
   // ★★★ each label's MARKER LINE ABOVE it (Stuart, 2026-11-16): from its top edge at the TRUE carrier, up past the stack,
   //     never through another label or the VFO's box (knownSignals.ts labelStems); not on a wide DAB view (its own ticks)
   const vfoIdx = vfoBox ? vfoBox.sigIdx : -1;
@@ -3670,6 +3710,22 @@ function WaterfallView({
             </React.Fragment>
           );
         })()}
+
+        {/* ★★ b101 THE PASSBAND EDGE READOUTS (edgePlan above): two dark boxes of three lines in the VFO's colour, the
+            Auto / Manual line a touch dimmer while AUTO is not trimming — the web's look, in the spectrum labels' font. */}
+        {edgePlan && ([edgePlan.lower, edgePlan.upper] as const).map((b, k) => (
+          <View key={k === 0 ? 'edgeLo' : 'edgeHi'} pointerEvents="none" accessible
+                accessibilityLabel={`${b.lines[0]} edge, ${b.lines[1]}, ${b.lines[2]}`}
+                style={{ position: 'absolute', left: b.x - 3, top: rowTop(edgePlan.r + 2), width: b.w + 6, height: 13 + 28,
+                         backgroundColor: 'rgba(0,0,0,0.65)', paddingHorizontal: 3 }}>
+            {b.lines.map((t, i) => (
+              <Text key={i} numberOfLines={1}
+                    style={{ fontFamily, fontSize: 9, lineHeight: 14, height: 14, color: needleColor,
+                             textAlign: b.flushRight ? 'right' : 'left',
+                             opacity: i === 1 && !edgeInfo?.cutting ? 0.75 : 1 }}>{t}</Text>
+            ))}
+          </View>
+        ))}
 
         {/* ★★ V12 THE TUNED STATION'S LABEL (utils/tunedStation.ts — Stuart, 2026-11-15: "When the VTS disappears can we have
             a label on the VFO with the current station name"). A wide DAB view only (else the VFO box above). One row BELOW LISTEN (the

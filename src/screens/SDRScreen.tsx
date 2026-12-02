@@ -219,7 +219,8 @@ import { freedvOffered, freedvVts, FREEDV_LABEL, FREEDV_NAME, type FreeDvChoice,
 import { m17Offered, m17Line, M17_LABEL, M17_NAME, type M17State } from '../services/m17';   // ★ V12 M17
 import { dvsigOffered, dvsigLine, DVSIG_LABEL, DVSIG_NAME, type DvState } from '../services/dvsig';   // ★ V12 DV ID
 import DvsigPanel from '../components/DvsigPanel';   // ★ V12 the DV ID box
-import { autoBwOffered, type BwAutoState } from '../services/bwAuto';   // ★★ V12 the AUTO key by the passband sliders
+import { autoBwOffered, shownEdges, type BwAutoState } from '../services/bwAuto';
+import { edgeInfoFor } from '../utils/edgeLabels';   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
 import { bandSkimPassband, bandSkimLabels, withSkimLabels, type BandSkim } from '../services/bandSkim';   // ★★ beta92 the BAND SKIMMER
 import { landingSpotBand, bandPassband } from '../utils/digiModes';
@@ -8082,6 +8083,14 @@ export default function SDRScreen({ route, navigation }: Props) {
   const wideMode: WideVfoMode | null = dabOn ? 'dab' : adsbOn ? 'adsb' : aisOn ? 'ais' : null;
   const wideCentre = wideMode === 'dab' && dabState?.centreHz ? dabState.centreHz : status.frequency;
   const wideDrawn = wideMode ? wideVfoPassband(wideMode, status.frequency, wideCentre) : null;
+  /* ★★ b101 THE LISTENER'S PASSBAND AS THE SPECTRUM SHOWS IT (the web's syncBw, Stuart 12-02): AUTO's edges while it is
+   *  on and cutting (shownEdges — display only, never sent), the listener's own otherwise; and the Lower / Upper readouts
+   *  at those edges (utils/edgeLabels) — none for a whole-channel or band view, a skimmer's segment, ISM, or the modes
+   *  whose width means nothing. */
+  const autoBwOnNow = autoBwOffered(icom ? [] : autoBwModes, status.mode) && fmAutoBw;
+  const ownShown = shownEdges({ low: status.bandwidthLow, high: status.bandwidthHigh }, autoBwOnNow, bwAutoState);
+  const wfEdgeInfo = edgeInfoFor(ownShown, String(status.mode), autoBwOnNow, bwAutoState,
+    !!wideDrawn || !!bandDrawn || !!skimDrawn || ismOn || adsbOn || aisOn);
   const wideLabel = wideMode ? wideVfoLabel(wideMode, wideCentre, wideMode === 'dab' ? dabState?.channel ?? '' : '') : undefined;
   /* ★ V12 PSK: the same two settings, remembered apart from CW's (6/12/24 kHz, not 24/48/96). */
   const pskSkimRef = useRef(false);
@@ -17142,8 +17151,10 @@ export default function SDRScreen({ route, navigation }: Props) {
         wideVfo={!!wideDrawn}
         needleLabel={wideLabel}
         tunedStation={tunedVfo}
-        filterLow={wideDrawn ? wideDrawn[0] : bandDrawn ? bandDrawn[0] : cwDrawnPassband(skimDrawn, skimDrawnW, status.bandwidthLow, status.bandwidthHigh).low}
-        filterHigh={wideDrawn ? wideDrawn[1] : bandDrawn ? bandDrawn[1] : cwDrawnPassband(skimDrawn, skimDrawnW, status.bandwidthLow, status.bandwidthHigh).high}
+        filterLow={wideDrawn ? wideDrawn[0] : bandDrawn ? bandDrawn[0] : cwDrawnPassband(skimDrawn, skimDrawnW, ownShown.low, ownShown.high).low}
+        filterHigh={wideDrawn ? wideDrawn[1] : bandDrawn ? bandDrawn[1] : cwDrawnPassband(skimDrawn, skimDrawnW, ownShown.low, ownShown.high).high}
+        edgeInfo={wfEdgeInfo}
+        edgeGlide={autoBwOnNow /* ★★ b101 AUTO's edges glide with hysteresis (the web's passbandDrawn); a drag follows at once */}
         /* ★★★ THE VISUAL TRIM ON THE SPECTRUM — applied by shifting the RANGE, never by editing
          *  the bins. The adapters hand us a reused buffer (see the note on visualGain), so an
          *  in-place offset would accumulate every frame. Mapping through a range shifted by -vg is
