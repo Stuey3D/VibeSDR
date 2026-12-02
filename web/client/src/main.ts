@@ -16903,19 +16903,26 @@ function toggleNavtexPrev() {
   const view = $('navtexView');
   view.scrollTop = nvViewPrev ? 0 : view.scrollHeight;   // PREV reads from its start; LIVE follows again
 }
-/** SAVE: the shown message as a plain .txt (share sheet where the browser has one, else a download). */
+/** ★★ SAVE A FILE (Stuart 12-02: on the Mac, SAVE opened Safari's share sheet — which has no "Save to Downloads", so a
+ *  WEFAX chart could not be saved at all). The share sheet is the natural save on a TOUCH device (Photos / Files); with a
+ *  mouse or trackpad the file downloads. Decided by the input (pointer: coarse), not by the browser offering share. */
+function saveBlobFile(blob: Blob, name: string, type: string) {
+  const file = new File([blob], name, { type });
+  const nav = navigator as Navigator & { canShare?: (d: unknown) => boolean };
+  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  if (touch && nav.canShare?.({ files: [file] })) { nav.share?.({ files: [file] }).catch(() => {}); return; }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+/** SAVE: the shown message as a plain .txt (share sheet on a touch device, else a download — saveBlobFile). */
 function saveNavtex() {
   const m = nvViewPrev ? navtexAsm.prev : navtexAsm.live;
   if (!m) return;
   const name = navtexFileName(m);
   const blob = new Blob([navtexFileText(m, nvPlace())], { type: 'text/plain;charset=utf-8' });
-  const file = new File([blob], name, { type: 'text/plain' });
-  const nav = navigator as Navigator & { canShare?: (d: unknown) => boolean };
-  if (nav.canShare?.({ files: [file] })) { nav.share?.({ files: [file] }).catch(() => {}); return; }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  saveBlobFile(blob, name, 'text/plain');
 }
 function resetNavtex() { navtexAsm.reset(); nvViewPrev = false; nvHz = spec?.frequency ?? 0; }
 /** ★★ CLR, and a RETUNE (NickB, 2026-10-12: "changing from 518 to 490 when it's mid way through a message so it gets
@@ -20423,7 +20430,7 @@ function toggleDecPrev() {
   lrptChanPaint();   // ★★★ beta96 the channel key is the LIVE picture's
 }
 
-/** Save the currently-shown image to a PNG download (share sheet where available). */
+/** Save the currently-shown image as a PNG (download; share sheet on a touch device — saveBlobFile). */
 function saveDecImage() {
   const src = decViewingPrev ? decPrevCv : decLiveCv;
   if (!src) return;
@@ -20431,16 +20438,7 @@ function saveDecImage() {
     '_' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '.png';
   src.toBlob((blob) => {
     if (!blob) return;
-    const file = new File([blob], name, { type: 'image/png' });
-    const nav = navigator as Navigator & { canShare?: (d: unknown) => boolean };
-    if (nav.canShare?.({ files: [file] })) {
-      nav.share?.({ files: [file] }).catch(() => {});
-      return;
-    }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = name; a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveBlobFile(blob, name, 'image/png');
   }, 'image/png');
 }
 
