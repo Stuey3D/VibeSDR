@@ -135,6 +135,48 @@ static const char* const kVibeSetupPage = R"HTML(<!doctype html>
   button.convPreset:hover{background:rgba(255,184,51,.12)}
   button.convPreset.on{background:var(--amber);color:#1a1200}
   button.convPreset.on small{opacity:.75}
+  /* ★★★ b101 RX888 ONBOARDING (rx888Onboard): a panel in the card's own colours, not a card (no section header), with the
+     detection banner on top — the page's amber for a suggestion that can be tapped, its dim note colours otherwise. */
+  .rxOnboard{background:var(--panel);border:1px solid var(--amber);border-radius:12px;padding:16px 22px 18px;margin:0 0 18px}
+  .rxOnboard .rxTitle{font-size:15px;font-weight:700;color:var(--amber);text-transform:uppercase;letter-spacing:.09em;margin:0 0 4px}
+  .rxOnboard .why{margin-bottom:12px}
+  .rxOnboard button.rxPreset{font-size:14px;padding:8px 14px;align-items:flex-start}
+  .rxOnboard button.rxPreset small{font-size:11px}
+  .rxList{margin:10px 0 0;padding:0 0 0 18px;color:var(--dim);font-size:13px}
+  .rxList li{margin:2px 0}
+  .rxList b{color:var(--ink);font-weight:600}
+  .rxBanner{display:block;width:100%;text-align:left;font:inherit;font-size:13.5px;line-height:1.45;color:var(--ink);
+    background:#0a0704;border:1px solid var(--line);border-left:3px solid var(--dim);border-radius:8px;padding:10px 12px;margin:0 0 14px}
+  .rxBanner:empty{display:none}
+  .rxBanner .rxHead{display:block;color:var(--amber);font-weight:700;margin-bottom:2px}
+  .rxBanner .rxWhy{display:block;color:var(--dim);font-size:12.5px;margin-top:4px}
+  .rxBanner.rxGo{border-color:var(--amber);border-left-color:var(--amber);background:rgba(255,184,51,.08);cursor:pointer}
+  .rxBanner.rxGo:hover{background:rgba(255,184,51,.14)}
+  .rxBanner.rxGo:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+  .rxBanner .rxAct{display:inline-block;margin-top:6px;color:var(--amber);font-weight:700;letter-spacing:.04em}
+  .rxBanner.rxSlow{border-left-color:#ffcc66}
+  .rxBanner a{color:var(--amber)}
+  /* ★★★ b101 DECODE BY FAMILY (bgFamRender): a row a family, its stations folded under it, "outside range" greyed. */
+  .famHead{margin:14px 0 4px;color:var(--amber);font-size:12.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+  .famRow{border-top:1px solid var(--line);padding:8px 0}
+  .famRow:first-child{border-top:0}
+  .famRow > label{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0;font-size:14px}
+  .famRow > label input{width:16px;height:16px;accent-color:var(--amber);flex:none}
+  .famCnt{color:var(--dim);font-size:12.5px}
+  .famRow details{margin:4px 0 0 24px}
+  .famRow summary{cursor:pointer;color:var(--amber);font-size:12.5px}
+  .famItems{display:grid;gap:2px 14px;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));margin-top:6px}
+  .famItems label{display:flex;gap:6px;align-items:center;margin:0;font-size:12.5px}
+  .famItems input{width:14px;height:14px;accent-color:var(--amber);flex:none}
+  .famItems label.out{color:var(--dim);opacity:.55}
+  .famItems .outTag{font-size:10.5px;letter-spacing:.04em;text-transform:uppercase}
+  .famReason{color:#ff9b9b;font-size:12px;margin:2px 0 0 24px}
+  .famSum{margin-top:10px;padding:8px 10px;border-radius:8px;background:#0a0704;border:1px solid var(--line);font-size:13px}
+  .famSum:empty{display:none}
+  .famSum.bad{border-color:var(--bad)}
+  /* ★ b101 "Not recommended" beside Decode everything: a small outlined pill, the reason under it (bgEvBadge). */
+  .notRec{display:inline-block;margin-left:8px;padding:0 7px;border:1px solid var(--bad);border-radius:999px;color:var(--bad);
+    font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;line-height:1.6;vertical-align:1px;white-space:nowrap}
   a.gotoBtn{background:var(--amber);color:#1a1200;border-radius:8px;padding:9px 18px;
             font:600 14px/1 inherit;text-decoration:none;display:inline-block;white-space:nowrap}
   .modes{display:grid;gap:14px;grid-template-columns:1fr}
@@ -1493,6 +1535,30 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <input type="text" id="radioName" maxlength="60" autocomplete="off"
                placeholder="Default: the name obtained from the USB port">
       </div>
+      <!-- ★★★ b101 RX888 ONBOARDING (Stuart 12-02) — above where the operating modes sit (an RX888 has no usage card: the
+           server always runs it as a locked range, vibe_radio_caps.h). Drawn ONLY for driver "rx888" (AGENTS.md: a control
+           for one radio appears only for it). Not a .card on purpose: a card with an <h2> becomes a collapsible section that
+           opens closed, and a suggestion the owner cannot see is no suggestion.
+           1. THE BANNER — "0–64 MHz SDR detected — suggested: …", one tap applies the preset, but only where the WIDE
+              benchmark measured this machine keeping up at 32.4 MS/s; otherwise it says what the benchmark recommends
+              instead (rx888Verdict). The benchmark sets the suggestion, never hides the preset: the button is always here.
+           2. THE PRESET — "RX888 full HF": locked range, ADC 64.8 MS/s (span 0–32.4 MHz), RF centre 16.2 MHz, VibeAGC on and
+              locked (rx888PresetValues). The owner then sets only where listeners land, how many, and background decoding. -->
+      <div class="rxOnboard hide" id="rx888Onboard">
+        <div class="rxBanner" id="rx888Banner"></div>
+        <div class="rxTitle">RX888 quick setup</div>
+        <p class="why">One click sets this radio up for the whole of HF. You then only choose where listeners land, how many
+           listeners, and background decoding.</p>
+        <button type="button" class="convPreset rxPreset" id="rx888PresetBtn">RX888 full HF
+          <small>0&ndash;32.4&nbsp;MHz &middot; ADC 64.8&nbsp;MS/s</small></button>
+        <ul class="rxList">
+          <li><b>Operating mode:</b> Locked range &mdash; every listener tunes on their own, anywhere in it</li>
+          <li><b>Sample rate:</b> ADC 64.8&nbsp;MS/s &rarr; span 0&ndash;32.4&nbsp;MHz (all of HF)</li>
+          <li><b>RF centre:</b> 16.2&nbsp;MHz</li>
+          <li><b>Gain:</b> VibeAGC on and locked &mdash; it backs off the moment the ADC clips</li>
+        </ul>
+        <div class="note" id="rx888PresetDone"></div>
+      </div>
       <!-- ★★ V12 (2026-11-05) hidden where the radio cannot do either (an Icom: one audio channel — no window to pin,
            no VFOs of their own): capsApply(), from vibe_radio_caps.h. -->
       <div class="card" id="usageCard">
@@ -2666,20 +2732,36 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <h2>Background decoding</h2>
         <p class="why">What this radio does when nobody is connected. When the first listener arrives it pauses and they land
            where <b>Where new listeners land</b> (below, under Listener options) says; when the last one leaves it carries on.</p>
-        <!-- ★★★ rx888-everything (TEST BUILD, Stuart 2026-11-30: "a single button to enable everything"). Drawn ONLY where the
-             radio's own answer says it can run (/vibeserver/hardware bgEverything.offered — a locked range holding all of HF,
-             e.g. the RX888 at 0–32.4 MHz). Saved as "everything":true inside the same background setting; the profiles
-             below are kept as they are and run again when it is off. -->
+        <!-- ★★★ rx888-everything (Stuart 2026-11-30: "a single button to enable everything") and b101 DECODE BY FAMILY (Stuart
+             12-02: "make the background decoding profiles better suited for a wideband SDR"). The owner picks WHAT — everything,
+             or families (all DSC, all HFDL …) and, under each, single stations — and the SERVER works out the VFOs
+             (vibe_bg_everything.h build; the live plan from GET /vibeserver/bgplan, the same function the runner uses). A locked
+             radio decodes inside its own range; an unlocked one around the RF centre chosen here, at its own span. Drawn only
+             where the radio reaches HF (hwinfo bgEverything.hf — the families are HF stations; AGENTS.md: no dead control).
+             Each choice shows what it adds and, from the benchmark, "Not recommended" where this box is too slow — still
+             clickable (the benchmark sets the default, never hides). Saved as everything / families / skip / famCentre in the
+             same background setting; the manual profiles below are kept and run again when nothing here is chosen. -->
         <div id="bgEvBox" class="hide" style="margin:10px 0 12px;padding:8px 10px;border-left:3px solid var(--amber)">
-          <label style="display:flex;gap:8px;align-items:center">
+          <label style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <input type="checkbox" id="bgEverything" style="width:16px;height:16px;accent-color:var(--amber)">
-            <span><b>Decode everything (test build)</b></span></label>
+            <span><b>Decode everything</b></span><span class="notRec hide" id="bgEvNotRec">Not recommended</span></label>
+          <div class="hint" id="bgEvWhyNot" style="color:#ff9b9b"></div>
           <p class="hint" style="margin:4px 0">Every decoder this server can run in the background, on every frequency it knows in this
             radio&rsquo;s range, all at once &mdash; the band skimmers on every amateur band, DSC, NAVTEX, HFDL, WEFAX, weather RTTY,
-            NDB and SSTV. It runs instead of your profiles below, which are kept exactly as they are and come back when you untick
-            it. Listeners still come first; if the CPU or the decoder slots run short, decode depth drops first and then the
-            lowest rows wait &mdash; the admin page and the log say which and why. PSK Reporter stays as you set it.</p>
+            NDB and SSTV. Listeners still come first; if the CPU or the decoder slots run short, decode depth drops first and then
+            the lowest rows wait &mdash; the admin page and the log say which and why. PSK Reporter stays as you set it.</p>
+          <div class="famHead">Or choose what to decode &mdash; the server works out the VFOs</div>
+          <div id="bgFamCentreRow" class="hide">
+            <label><span class="lbl">RF centre to decode around (kHz)</span>
+              <input type="number" id="bgFamCentre" step="1" min="1" placeholder="e.g. 7000"></label>
+            <div class="hint" id="bgFamCentreHint"></div>
+          </div>
+          <div id="bgFamList"></div>
+          <div class="famSum" id="bgFamSum"></div>
           <div class="hint" id="bgEvPlan" style="margin:4px 0"></div>
+          <p class="hint" id="bgFamManualNote" style="margin:6px 0 0">While anything here is chosen it runs instead of your own
+            profiles below (the advanced, VFO-by-VFO way), which are kept exactly as they are and run again when nothing here is
+            chosen.</p>
         </div>
         <div id="bgKindRow">
           <label style="display:flex;align-items:center;gap:10px"><input type="radio" name="bgKind" id="bgKindManual" value="manual">
@@ -3297,6 +3379,8 @@ function renderBench(j) {
   adv.classList.toggle("hide", !bits.length);
   benchApplyDefaults();
   ft8DeepRefresh();   // ★ V12 beta91 dig deeper: automatic, from this benchmark
+  rx888OnboardPaint();   // ★★★ b101 the RX888 banner's gate is this benchmark
+  if (typeof bgEvBadgePaint === "function") bgEvBadgePaint();   // ★★★ b101 …and so is Decode everything's badge
 }
 
 /** ★ A "not run" row's name, from its id — the row never ran, so it has no label of its own. */
@@ -4759,6 +4843,7 @@ function capsApply() {
    *  as a locked range (main.cpp — a direct-sampling ADC does not tune), so its tab is opened locked: the Listeners card
    *  says "each listener tunes independently" and a save stores mode "locked" — never the shared-dial wording. */
   if (String(r.driver || "") === "rx888" && r.mode !== "locked") setMode(true);
+  rx888OnboardPaint();   // ★★★ b101 the RX888 onboarding panel: drawn only for an RX888
   if (!capSet("usage")) show("lockedOnly", false);
   show("rawIqRow", capSet("rawIq"));
   if ($("rawIqCard")) show("rawIqCard", capSet("rawIq"));   // ★ b96-bgsplit its own card now
@@ -7130,6 +7215,186 @@ function rx888Collect() {
   return o;
 }
 
+/* ★★★ b101 RX888 ONBOARDING (Stuart 12-02) — the preset, the banner's benchmark gate, the 129.6 MS/s confirm and the rate
+ *  list's words. The pure ones take everything as arguments, so scripts/test-setup-rx888-onboard.mjs drives them from fake
+ *  benchmarks. The figures are the radio's real ones: ADC 64.8 MS/s → complex 32.4 MS/s on fs/4 = 16.2 MHz (main.cpp fixes
+ *  the same centre and rate for an RX888 whatever the config says, so the preset and the server can never disagree). */
+function rx888PresetValues() {
+  return { mode: "locked", rate: 32400000, adcHz: 64800000, lockFreqKhz: 16200, loMHz: 0, hiMHz: 32.4, agcLock: 1, rtlAgc: true };
+}
+/** Is the open radio already set as the preset? (the button reads "on" then) */
+function rx888PresetMatches(r, rate, lockFreqKhz) {
+  const p = rx888PresetValues();
+  return !!r && r.mode === p.mode && Math.abs(Number(rate) - p.rate) < 1e3
+    && Math.round(Number(lockFreqKhz)) === p.lockFreqKhz && r.agcLock === 1;
+}
+/** The rate list's words for an RX888 (its value is the COMPLEX rate the server runs at; the owner knows the ADC's). */
+function rx888RateLabel(hz) {
+  hz = Number(hz);
+  if (Math.abs(hz - 32400000) < 1e3) return "0–32.4 MHz — ADC 64.8 MS/s (recommended)";
+  if (Math.abs(hz - 64800000) < 1e3) return "0–64.8 MHz — ADC 129.6 MS/s (advanced: runs very hot)";
+  return "";
+}
+/** ★★ The words the owner must confirm before 129.6 MS/s (Stuart 12-02). Cancel keeps the rate as it was. */
+function rx888WideConfirmText() {
+  return "ADC 129.6 MS/s (0–64.8 MHz)\n\n"
+    + "The RX888 runs very hot at this rate. Long-term use may damage it unless it has been modified with stronger cooling "
+    + "— there are threads about this on the RX888 forums. It also doubles the USB traffic (259 MB/s) and the CPU its "
+    + "front end needs.\n\n"
+    + "64.8 MS/s (0–32.4 MHz) covers all of HF and is the recommended setting.\n\n"
+    + "Use 129.6 MS/s anyway?";
+}
+/** ★★★ THE BANNER'S GATE — does THIS machine carry the full 0–32.4 MHz locked range? From the WIDE benchmark's capture
+ *  verdict at 32.4 MS/s (vibe_benchmark_wide.h captureJson): the RX888's own entry first, then any other wide entry or an
+ *  older quick result measured within 1 MS/s of it (the same machine doing the same work — a USRP at 32 MS/s). The RX888's
+ *  own USB bus test outranks the CPU: a bus that dropped samples is not a range to suggest.
+ *  → { state: "ok" | "slow" | "usb" | "unmeasured", pct (hottest thread, % of a core), why } */
+function rx888Verdict(bench, serial) {
+  const HZ = 32400000;
+  const wide = (bench && bench.wide) || {};
+  const own = serial && wide[serial] ? wide[serial] : null;
+  let v = null;
+  const pick = (cap) => {
+    if (v || !cap || !Array.isArray(cap.rates)) return;
+    const x = cap.rates.find(r => r && Math.abs(Number(r.hz) - HZ) <= 1e6 && Number(r.lockedHottestPct) >= 0);
+    if (x) v = x;
+  };
+  if (own) pick(own.capture);
+  for (const k of Object.keys(wide)) if (wide[k] !== own) pick(wide[k] && wide[k].capture);
+  if (bench) pick(bench.capture);
+  const pct = v ? Math.round(Number(v.lockedHottestPct)) : -1;
+  const usb = own && own.usb;
+  if (usb && usb.ok === false && !usb.notRun)
+    return { state: "usb", pct, why: String(usb.why || ((Number(usb.deliveredPct) || 0).toFixed(2) + " % of the samples delivered")) };
+  if (!v) return { state: "unmeasured", pct: -1 };
+  return { state: v.lockedOk ? "ok" : "slow", pct };
+}
+/** The banner for a verdict: { go (tapping it applies the preset), cls, html }. Every state names the usual set-up. */
+function rx888BannerHtml(v) {
+  const e = (t) => String(t == null ? "" : t).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const head = '<span class="rxHead">0–64 MHz SDR detected</span>';
+  const usual = "<b>Locked range, 0–32 MHz, 16.2 MHz centre</b>";
+  const bench = '<a href="#" data-rxgo="bench">Run the wide benchmark</a> (Server &rarr; Performance &rarr; What this box can carry)';
+  const st = (v && v.state) || "unmeasured";
+  if (st === "ok")
+    return { go: true, cls: "rxGo", html: head + "Suggested: " + usual
+      + '<span class="rxWhy">The wide benchmark measured this machine keeping up with the full range at 32.4&nbsp;MS/s ('
+      + e(v.pct) + "% of a core at its busiest thread).</span>"
+      + '<span class="rxAct">Apply &rarr;</span>' };
+  if (st === "slow")
+    return { go: false, cls: "rxSlow", html: head + "The usual set-up is " + usual + " &mdash; <b>not suggested on this machine</b>."
+      + '<span class="rxWhy">The wide benchmark measured ' + e(v.pct) + "% of a core at its busiest thread for the full range at "
+      + "32.4&nbsp;MS/s, more than the 70% it keeps in hand. An RX888 has no narrower span, so it recommends a faster machine; "
+      + "on this one, keep it light &mdash; a few listeners and <b>Decode everything</b> off. The preset below still applies if you "
+      + "choose it.</span>" };
+  if (st === "usb")
+    return { go: false, cls: "rxSlow", html: head + "The usual set-up is " + usual + " &mdash; <b>not suggested on this machine</b>."
+      + '<span class="rxWhy">In the wide benchmark the USB bus could not keep up at 32.4&nbsp;MS/s (' + e(v.why) + "). It recommends "
+      + "a USB&nbsp;3 port on the machine itself (not a hub, not USB&nbsp;2), then " + bench.replace("Run", "run") + " again. The preset "
+      + "below still applies if you choose it.</span>" };
+  return { go: false, cls: "", html: head + "The usual set-up is " + usual + "."
+    + '<span class="rxWhy">Not suggested yet: this machine has not been measured at the RX888&rsquo;s rate. ' + bench
+    + " to check it keeps up. The preset below works either way.</span>" };
+}
+let RX888_RATE_PREV = "";   // ★ the rate before the owner's last pick — where a cancelled 129.6 MS/s confirm goes back to
+/** Draw the onboarding panel for the open radio (nothing at all unless it is an RX888). */
+function rx888OnboardPaint() {
+  const box = $("rx888Onboard");
+  if (!box) return;
+  const r = (typeof radio === "function" && curRadio >= 0) ? radio() : null;
+  const is = !!r && String(r.driver || "") === "rx888";
+  box.classList.toggle("hide", !is);
+  if (!is) return;
+  const b = rx888BannerHtml(rx888Verdict(BENCH, String(r.serial || "")));
+  const ban = $("rx888Banner");
+  ban.className = "rxBanner" + (b.cls ? " " + b.cls : "");
+  ban.innerHTML = b.html;
+  if (b.go) { ban.setAttribute("role", "button"); ban.tabIndex = 0; } else { ban.removeAttribute("role"); ban.removeAttribute("tabindex"); }
+  ban.dataset.go = b.go ? "1" : "";
+  const on = rx888PresetMatches(r, $("rate") ? $("rate").value : 0, $("lockFreq") ? $("lockFreq").value : 0);
+  $("rx888PresetBtn").classList.toggle("on", on);
+}
+/** Open a card (its section, if it is one) and bring it into view. `id` = a card's id, or an element inside one. */
+function rx888Goto(id) {
+  const el = $(id); if (!el) return false;
+  const card = el.classList.contains("card") ? el : el.closest(".card");
+  if (card && card.classList.contains("sec") && !card.classList.contains("secOpen")) secToggle(card, true);
+  (card || el).scrollIntoView({behavior: "smooth", block: "start"});
+  return false;
+}
+/** ★★★ APPLY THE PRESET: locked range, ADC 64.8 MS/s (span 0–32.4 MHz), RF centre 16.2 MHz, VibeAGC on and locked. Each
+ *  control is set the way the owner's own click would set it (the same handlers run), so nothing else on the page is left
+ *  out of step; nothing is saved until Save. */
+function rx888ApplyPreset() {
+  const r = radio();
+  if (!r || String(r.driver || "") !== "rx888") return;
+  const p = rx888PresetValues();
+  setMode(true);
+  $("lockFreq").value = String(p.lockFreqKhz);
+  const sel = $("rate");
+  if (sel) {
+    if (![...sel.options].some(o => Math.abs(Number(o.value) - p.rate) < 1e3))
+      sel.insertAdjacentHTML("afterbegin", `<option value="${p.rate}">${rx888RateLabel(p.rate)}</option>`);
+    sel.value = String(p.rate);
+    RX888_RATE_PREV = sel.value;
+    sel.dispatchEvent(new Event("change"));
+  }
+  // ★ a fixed gain locked for every band would hold the AGC off — the preset is the AGC, so that lock goes first
+  if ($("gainRestLock") && $("gainRestLock").checked) { $("gainRestLock").checked = false; $("gainRestLock").dispatchEvent(new Event("change")); }
+  const lk = $("gainAgcLock");
+  if (lk) { lk.disabled = false; lk.checked = true; lk.dispatchEvent(new Event("change")); }
+  r.agcLock = p.agcLock; r.rtlAgc = p.rtlAgc;
+  if (typeof coverage === "function") coverage();
+  rx888OnboardPaint();
+  $("rx888PresetDone").innerHTML = "Set: <b>Locked range</b> &middot; <b>0&ndash;32.4&nbsp;MHz</b> (ADC 64.8&nbsp;MS/s) &middot; "
+    + "<b>16.2&nbsp;MHz centre</b> &middot; <b>VibeAGC on and locked</b>. Now choose "
+    + '<a href="#" data-rxgo="startCard">where listeners land</a>, '
+    + '<a href="#" data-rxgo="users">how many listeners</a> and '
+    + '<a href="#" data-rxgo="bgCard">background decoding</a>, then Save.';
+}
+function rx888OnboardWire() {
+  const box = $("rx888Onboard");
+  if (!box || box.dataset.wired) return;
+  box.dataset.wired = "1";
+  $("rx888PresetBtn").addEventListener("click", rx888ApplyPreset);
+  const ban = $("rx888Banner");
+  const go = (e) => {
+    const a = e.target && e.target.closest ? e.target.closest("a[data-rxgo]") : null;
+    if (a) return;   // ★ a link inside the banner does its own thing (box handler below)
+    if (ban.dataset.go === "1") rx888ApplyPreset();
+  };
+  ban.addEventListener("click", go);
+  ban.addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && ban.dataset.go === "1") { e.preventDefault(); rx888ApplyPreset(); } });
+  box.addEventListener("click", (e) => {
+    const a = e.target && e.target.closest ? e.target.closest("a[data-rxgo]") : null;
+    if (!a) return;
+    e.preventDefault();
+    const to = a.dataset.rxgo;
+    if (to === "bench") {
+      const srv = document.querySelector('#radioTabs button[data-i="-1"]');
+      if (srv && curRadio >= 0) srv.click();
+      setTimeout(() => rx888Goto("benchCard"), 60);
+    } else rx888Goto(to);
+  });
+  /* ★★ 129.6 MS/s ONLY AFTER A CONFIRM (Stuart 12-02). In the CAPTURE phase, so a cancel puts the rate back before any other
+   *  listener on the list (raw IQ, DAB landing) has acted on the wide one. */
+  const sel = $("rate");
+  if (sel) sel.addEventListener("change", (e) => {
+    const r = radio();
+    if (!r || String(r.driver || "") !== "rx888") { RX888_RATE_PREV = sel.value; return; }
+    const wide = Math.abs(Number(sel.value) - 64800000) < 1e3;
+    const was = Math.abs(Number(RX888_RATE_PREV) - 64800000) < 1e3;
+    if (wide && !was && !confirm(rx888WideConfirmText())) {
+      sel.value = RX888_RATE_PREV || "32400000";
+      e.stopImmediatePropagation();
+      return;
+    }
+    RX888_RATE_PREV = sel.value;
+    rx888OnboardPaint();
+  }, true);
+  for (const id of ["lockFreq", "gainAgcLock"]) if ($(id)) $(id).addEventListener("change", rx888OnboardPaint);
+}
+
 /* ★★★ V12 THE USRP's OWNER OPTIONS (vibe_usrp_caps.h) — reference clock, time source, the AD9361's DC-offset and
  *  IQ-balance correction, the analogue RX bandwidth. EVERY control is drawn from the RUNNING radio's own answer
  *  (hw.radio): a list the radio did not report is not drawn, a GPSDO that is not fitted is not offered, a bandwidth
@@ -7785,6 +8050,8 @@ async function renderHw() {
     rateSel.innerHTML = hw.rates.map(rt => ahfOff && Number(rt) === 912000
       // ★★ b100 an HF+ that is not running: its firmware is unknown, so its one option says what it means on both
       ? `<option value="${rt}">The radio's own rate (912 kS/s; Automatic on firmware R6)</option>`
+      : ((hw && hw.driver) || r.driver || "") === "rx888" && rx888RateLabel(rt)
+      ? `<option value="${rt}">${rx888RateLabel(rt)}</option>`   // ★★ b101 an RX888's span in the owner's words (ADC rate)
       : `<option value="${rt}">${mhz(rt)}` +
       ` &nbsp;(${(rt / 1e6).toFixed(2)} MS/s)` +
       (isRsp ? ` \u2014 ${adcBits(rt)}-bit ADC` : "") + `</option>`).join("");
@@ -7793,9 +8060,11 @@ async function renderHw() {
         `<option value="${want}">${(+want / 1e6).toFixed(3)} MHz — not offered by this radio</option>`);
     }
     rateSel.value = want;
+    RX888_RATE_PREV = rateSel.value;   // ★★ b101 a cancelled 129.6 MS/s confirm goes back to this
     coverage();
   }
   ahfFwPaint(hw, r);
+  rx888OnboardPaint();   // ★★★ b101 RX888 onboarding: the banner + the preset, now the rate list is the radio's
 
   // ★★★ `present` MEANS "THIS PROCESS HAS THE RADIO OPEN", NOT "THE RADIO EXISTS" — and bailing on
   //     it here threw away the whole point of the driver tables above. During FIRST-TIME SETUP
@@ -9979,30 +10248,201 @@ function spRender() {
 }
 /* ★★★ rx888-everything (TEST BUILD): the Decode everything box — shown only where the radio says it is offered; the plan
  *  it would run (categories, decoders, VFOs = decoder slots) and what is left out, in the server's own words. */
+/* ★★★ b101 DECODE EVERYTHING + DECODE BY FAMILY (Stuart 12-02) — the owner picks WHAT, the server makes the VFOs.
+ *  BGF.ev   = the radio's own answer (hwinfo bgEverything: hf, locked, centre, rate, slots — and an older server's plan)
+ *  BGF.plan = GET /vibeserver/bgplan?all=1 for the window on the page now, with the owner's switched-off stations: every
+ *             family's decoders/VFOs as if chosen, and every station with in/outside the window. Families are planned one
+ *             by one (vibe_bg_everything.h build), so the chosen ones' totals are simply the sum of their rows. */
+let BGF = { ev: null, plan: null, key: "", timer: 0, seq: 0 };
+/** ★ The benchmark rows that time each family's decoder (vibe_benchmark_decoders.h ids) — one decoder of each. */
+const BG_FAM_ROWS = { dsc: ["dec_dsc"], navtex: ["dec_navtex"], band: ["dec_ft8band", "dec_cwskim", "dec_rttyskim", "dec_pskskim", "dec_jtty"],
+                      hfdl: ["dec_hfdl"], wefax: ["dec_wefax"], rtty: ["dec_rtty"], ndb: ["dec_ndb"], sstv: ["dec_sstv"] };
+const BG_FAM_NAMES = { dsc: "All DSC", navtex: "All NAVTEX", band: "All band skimmers", hfdl: "All HFDL", wefax: "All WEFAX",
+                       rtty: "All weather RTTY", ndb: "NDB skimmer", sstv: "All SSTV" };
+/** ★★ WHAT A CHOICE COSTS, FROM THE BENCHMARK — an ESTIMATE, labelled as one: each family's decoders × its row's % of a core
+ *  (the band skimmer's own row plus the CW / RTTY / PSK skimmer and JTTY rows it carries), against the green budget the
+ *  benchmark itself uses (70 % of every core but the one the radio's front end holds); and the VFOs against the decoder
+ *  slots. Pure: (the families as [{id, decoders, vfos}], the benchmark, the slots) → { measured, corePct, machinePct, budget,
+ *  cores, notRec, reason }. Never hides anything — it only says. */
+function bgPlanCost(cats, bench, slots) {
+  const rows = (bench && bench.rows) || [];
+  const rowPct = (id) => { const r = rows.find(x => x && x.id === id); return r && r.grade !== "none" && Number(r.pct) >= 0 ? Number(r.pct) : null; };
+  let corePct = 0, measured = false, decoders = 0, vfos = 0;
+  for (const c of (cats || [])) {
+    if (!c || !(c.decoders > 0)) continue;
+    decoders += c.decoders; vfos += c.vfos || 0;
+    let per = 0, any = false;
+    for (const rid of (BG_FAM_ROWS[c.id] || [])) { const v = rowPct(rid); if (v != null) { per += v; any = true; } }
+    if (any) { measured = true; corePct += per * c.decoders; }
+  }
+  const cores = Math.max(1, Number(bench && bench.cores) || 1);
+  const budget = 70 * Math.max(1, cores - 1);
+  const machinePct = corePct / cores;
+  const slotsShort = slots > 0 && vfos > slots;
+  const tooHot = measured && corePct > budget;
+  const bits = [];
+  if (tooHot) bits.push("about " + Math.round(machinePct) + "% of this machine (" + Math.round(corePct) + "% of one core across "
+    + cores + " cores) by the benchmark’s figures — more than the " + Math.round(budget / cores) + "% it keeps for decoders");
+  if (slotsShort) bits.push("it needs " + vfos + " decoder slots and this server has " + slots + " — the lowest-ranked wait");
+  return { measured, corePct, machinePct, budget, cores, decoders, vfos, notRec: tooHot || slotsShort,
+           reason: bits.length ? "Not recommended on this box: " + bits.join("; ") + ". It still runs if you choose it." : "" };
+}
+/** The window the plan is for: a locked radio's range on the page now; an unlocked one's chosen RF centre at its span. */
+function bgFamWindow() {
+  const r = radio() || {};
+  const rate = parseFloat(($("rate") || {}).value || "0") || Number(BGF.ev && BGF.ev.rate) || 0;
+  if (r.mode === "locked") {
+    const c = parseFloat(($("lockFreq") || {}).value || "0") * 1e3 || Number(BGF.ev && BGF.ev.centre) || 0;
+    return { locked: true, centre: c, rate };
+  }
+  return { locked: false, centre: Number(bgModel.famCentre) || 0, rate };
+}
 function bgEvPaint(ev) {
   const box = $("bgEvBox");
   if (!box) return;
-  const ok = !!(ev && ev.offered);
-  box.classList.toggle("hide", !ok);
-  if (!ok) return;
-  const e = function (x) { return String(x == null ? "" : x).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
-  const pl = ev.plan || { cats: [], left: [] };
-  let h = "<b>" + e(pl.decoders) + " decoders in " + e(pl.vfos) + " VFOs</b> (each VFO takes one decoder slot; this server has "
-        + e(ev.slots) + ")<ul style=\"margin:4px 0 4px 18px;padding:0\">";
-  (pl.cats || []).forEach(function (c) {
-    if (!c.decoders) return;
-    h += "<li>" + e(c.name) + ": " + e(c.decoders) + (c.vfos !== c.decoders ? " in " + e(c.vfos) + " VFOs" : "") + (c.detail ? " &mdash; " + e(c.detail) : "") + "</li>";
+  BGF.ev = ev || null;
+  // ★ an older server sends no `hf` — there it is drawn where it was offered, as before
+  const show = !!ev && String((radio() || {}).driver || "") !== "icom" && (ev.hf === true || (ev.hf === undefined && !!ev.offered));
+  box.classList.toggle("hide", !show);
+  if (!show) return;
+  bgFamRefresh(true);
+}
+/** Fetch the plan for the window (debounced); `now` = no wait. Draws at once with what it has. */
+function bgFamRefresh(now) {
+  bgFamRender();
+  clearTimeout(BGF.timer);
+  BGF.timer = setTimeout(bgFamFetch, now ? 0 : 300);
+}
+async function bgFamFetch() {
+  const w = bgFamWindow();
+  if (!(w.centre > 0 && w.rate > 0)) { BGF.plan = null; BGF.key = ""; bgFamRender(); return; }
+  const skip = (bgModel.skip || []).join(",");
+  const key = Math.round(w.centre) + "|" + Math.round(w.rate) + "|" + skip;
+  if (key === BGF.key && BGF.plan) { bgFamRender(); return; }
+  const seq = ++BGF.seq;
+  try {
+    const q = "centre=" + Math.round(w.centre) + "&rate=" + Math.round(w.rate) + "&all=1" + (skip ? "&skip=" + encodeURIComponent(skip) : "");
+    const res = await fetch(HW_PREFIX + "/vibeserver/bgplan?" + q, { cache: "no-store" });
+    const j = res.ok ? await res.json() : null;
+    if (seq !== BGF.seq) return;
+    BGF.plan = j && j.plan ? j.plan : null;
+    BGF.key = BGF.plan ? key : "";
+  } catch (e) { if (seq === BGF.seq) { BGF.plan = null; BGF.key = ""; } }
+  bgFamRender();
+}
+/** ★ The benchmark changed (renderBench): the badges follow it. */
+function bgEvBadgePaint() { bgFamRender(); }
+function bgFamRender() {
+  const box = $("bgEvBox");
+  if (!box || box.classList.contains("hide")) return;
+  const e = (x) => String(x == null ? "" : x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const ev = BGF.ev || {};
+  const w = bgFamWindow();
+  const slots = Number(ev.slots) || bgSlots();
+  const all = !!($("bgEverything") && $("bgEverything").checked);
+  // ★ the RF centre: only an unlocked radio is asked (a locked one decodes inside its own range)
+  $("bgFamCentreRow").classList.toggle("hide", w.locked);
+  if (!w.locked) {
+    const inp = $("bgFamCentre");
+    if (document.activeElement !== inp) inp.value = bgModel.famCentre > 0 ? String(Math.round(bgModel.famCentre / 1e3)) : "";
+    $("bgFamCentreHint").textContent = "This radio is not a locked range, so background decoding tunes it here while nobody is listening, "
+      + "at its span (" + (w.rate > 0 ? (w.rate / 1e6).toFixed(3).replace(/\.?0+$/, "") + " MS/s" : "the sample rate") + ", under This radio’s hardware). "
+      + "Everything that fits inside is decoded; the rest is shown as outside range.";
+  }
+  const plan = BGF.plan || (ev.plan && Array.isArray(ev.plan.cats) && ev.plan.cats.some(c => Array.isArray(c.items)) ? ev.plan : null);
+  const list = $("bgFamList"), sum = $("bgFamSum");
+  if (!plan) {
+    list.innerHTML = '<p class="hint">' + (w.centre > 0 ? "Working out what fits&hellip;" : "Choose the RF centre above and the families appear here, with what fits inside.") + "</p>";
+    sum.textContent = ""; sum.classList.remove("bad");
+    $("bgEvNotRec").classList.add("hide"); $("bgEvWhyNot").textContent = "";
+    return;
+  }
+  const fams = bgModel.families || [];
+  let h = "";
+  for (const c of plan.cats || []) {
+    const on = all || fams.indexOf(c.id) >= 0;
+    const items = Array.isArray(c.items) ? c.items : [];
+    const nIn = items.filter(i => i.in).length, nOut = items.length - nIn;
+    const cost = bgPlanCost([c], BENCH, 0);
+    const cnt = c.decoders > 0 ? "+" + c.decoders + " decoder" + (c.decoders === 1 ? "" : "s") + " in " + c.vfos + " VFO" + (c.vfos === 1 ? "" : "s")
+              : nIn ? "every station switched off" : "nothing inside this radio’s range";
+    h += '<div class="famRow" data-fam-row="' + e(c.id) + '"><label><input type="checkbox" data-fam="' + e(c.id) + '"' + (on ? " checked" : "") + (all ? " disabled" : "")
+       + (!nIn ? " disabled" : "") + '><b>' + e(BG_FAM_NAMES[c.id] || c.name) + '</b><span class="famCnt">' + e(cnt) + "</span>"
+       + (cost.notRec && c.decoders > 0 ? '<span class="notRec">Not recommended</span>' : "") + "</label>"
+       + (cost.notRec && c.decoders > 0 ? '<div class="famReason">' + e(cost.reason) + "</div>" : "");
+    if (items.length > 1 || (items.length === 1 && c.id !== "ndb")) {
+      h += "<details><summary>" + e(c.name) + " &middot; " + nIn + " in range" + (nOut ? ", " + nOut + " outside" : "") + "</summary><div class=\"famItems\">";
+      for (const it of items)
+        h += '<label class="' + (it.in ? "" : "out") + '"><input type="checkbox" data-item="' + e(it.k) + '"' + (it.off ? "" : " checked") + (it.in ? "" : " disabled") + ">"
+           + "<span>" + e(it.l) + (it.in ? "" : ' <span class="outTag">outside range</span>') + "</span></label>";
+      h += "</div></details>";
+    }
+    h += "</div>";
+  }
+  // ★ the owner's open station lists stay open across a redraw
+  const open = new Set([...list.querySelectorAll(".famRow")].filter(r => r.querySelector("details[open]")).map(r => r.dataset.famRow));
+  list.innerHTML = h;
+  for (const r of list.querySelectorAll(".famRow")) if (open.has(r.dataset.famRow)) { const d = r.querySelector("details"); if (d) d.open = true; }
+  // ★ Decode everything's own badge: every family at once
+  const everyCost = bgPlanCost(plan.cats || [], BENCH, slots);
+  $("bgEvNotRec").classList.toggle("hide", !everyCost.notRec);
+  $("bgEvWhyNot").textContent = everyCost.notRec ? everyCost.reason : "";
+  // ★ the summary of what is chosen
+  const chosen = (plan.cats || []).filter(c => all || fams.indexOf(c.id) >= 0);
+  const cost = bgPlanCost(chosen, BENCH, slots);
+  if (!chosen.length) { sum.textContent = ""; sum.classList.remove("bad"); }
+  else {
+    const est = !cost.measured ? " &middot; not measured yet: run the quick benchmark (Server &rarr; Performance) for a CPU estimate"
+              : " &middot; about <b>" + Math.round(cost.machinePct) + "%</b> of this machine (benchmark estimate)";
+    sum.innerHTML = "<b>" + cost.decoders + " decoder" + (cost.decoders === 1 ? "" : "s") + " in " + cost.vfos + " VFO" + (cost.vfos === 1 ? "" : "s") + "</b>"
+      + (slots > 0 ? " (each VFO takes one decoder slot; this server has " + slots + ")" : "") + est
+      + (cost.notRec ? ' <span class="notRec">Not recommended</span><div class="famReason" style="margin-left:0">' + e(cost.reason) + "</div>" : "");
+    sum.classList.toggle("bad", cost.notRec);
+  }
+  let lh = "";
+  const left = (plan.left || []).filter(l => !/outside this radio/.test(l.why) || chosen.some(c => (c.items || []).some(i => i.l === l.what)));
+  if (chosen.length && left.length) {
+    lh = "<details><summary>Left out, and why</summary><ul style=\"margin:4px 0 4px 18px;padding:0\">";
+    for (const l of left) lh += "<li>" + e(l.what) + " &mdash; " + e(l.why) + "</li>";
+    lh += "</ul></details>";
+  }
+  $("bgEvPlan").innerHTML = lh;
+  $("bgFamManualNote").classList.toggle("hide", !chosen.length);
+}
+function bgFamWire() {
+  const list = $("bgFamList");
+  if (!list || list.__wired) return;
+  list.__wired = true;
+  list.addEventListener("change", (ev) => {
+    const t = ev.target;
+    if (!t || !t.dataset) return;
+    if (t.dataset.fam) {
+      const f = bgModel.families || (bgModel.families = []);
+      const i = f.indexOf(t.dataset.fam);
+      if (t.checked && i < 0) f.push(t.dataset.fam);
+      if (!t.checked && i >= 0) f.splice(i, 1);
+      bgFamRender();
+    } else if (t.dataset.item) {
+      const s = bgModel.skip || (bgModel.skip = []);
+      const i = s.indexOf(t.dataset.item);
+      if (!t.checked && i < 0) s.push(t.dataset.item);
+      if (t.checked && i >= 0) s.splice(i, 1);
+      bgFamRefresh(true);
+    }
   });
-  h += "</ul><details><summary>Left out, and why</summary><ul style=\"margin:4px 0 4px 18px;padding:0\">";
-  (pl.left || []).forEach(function (l) { h += "<li>" + e(l.what) + " &mdash; " + e(l.why) + "</li>"; });
-  h += "</ul></details>";
-  $("bgEvPlan").innerHTML = h;
+  if ($("bgEverything")) $("bgEverything").addEventListener("change", () => { bgModel.everything = $("bgEverything").checked; bgFamRender(); });
+  if ($("bgFamCentre")) $("bgFamCentre").addEventListener("input", () => {
+    const v = parseFloat($("bgFamCentre").value || "0");
+    bgModel.famCentre = v > 0 ? Math.round(v * 1e3) : 0;
+    bgFamRefresh(false);
+  });
+  for (const id of ["lockFreq", "rate"]) if ($(id)) $(id).addEventListener("change", () => bgFamRefresh(false));
 }
 let bgRadio = null;   // ★ the radio the editor shows — its mode decides "locked", its users the user slots
 function bgNewProfile() { return { centre: 0, from: "00:00", to: "00:00", vfos: [{ hz: 0, mode: "usb", dec: "navtex" }] }; }
 function bgLoad(r) {
   bgRadio = r || null;
-  bgModel = { on: false, waitMin: 5, keepInRange: true, profiles: [], everything: false };
+  bgModel = { on: false, waitMin: 5, keepInRange: true, profiles: [], everything: false, families: [], skip: [], famCentre: 0 };
   spModel = { on: false, minEl: 20, birds: [], meteor: false, orbcomm: false, first: "meteor", skim: false, skimMode: "auto", skimIq: false };
   try {
     const j = r && r.bgDecode ? JSON.parse(r.bgDecode) : null;
@@ -10023,6 +10463,10 @@ function bgLoad(r) {
                   skimIq: !!(sp && sp.skimIq === true) };
       bgModel.keepInRange = j.keepInRange !== false;
       bgModel.everything = j.everything === true;   // ★★★ rx888-everything (absent = off)
+      // ★★★ b101 decode by family (absent = none) — the families, the stations switched off, an unlocked radio's centre
+      bgModel.families = Array.isArray(j.families) ? j.families.filter(f => typeof f === "string" && BG_FAM_ROWS[f]) : [];
+      bgModel.skip = Array.isArray(j.skip) ? j.skip.filter(k => typeof k === "string" && k.length <= 32).slice(0, 400) : [];
+      bgModel.famCentre = Number(j.famCentre) > 0 ? Number(j.famCentre) : 0;
       bgModel.profiles = Array.isArray(j.profiles) ? j.profiles.map(function (p) {
         const q = { centre: +p.centre || 0, from: p.from || "00:00", to: p.to || "00:00",
                  vfos: (Array.isArray(p.vfos) ? p.vfos : []).map(function (v) {
@@ -10074,6 +10518,9 @@ function bgLoad(r) {
   spRender();
   if ($("bgOn")) $("bgOn").checked = bgModel.on;
   if ($("bgEverything")) $("bgEverything").checked = bgModel.everything;
+  bgFamWire();
+  BGF.key = "";   // ★ another radio's skips: fetch again
+  if (BGF.ev) bgFamRefresh(true);
   if ($("bgKeepInRange")) $("bgKeepInRange").checked = bgModel.keepInRange;
   if ($("bgWait")) {
     const w = String(bgModel.waitMin);
@@ -10586,11 +11033,16 @@ function bgCollect() {
   // ★ Off with nothing set up stores nothing at all — the radio's entry stays as it was before this existed.
   // ★ the tick decides only while it is drawn; hidden (the radio has not answered yet) the stored choice is kept as it was
   if ($("bgEverything") && $("bgEvBox") && !$("bgEvBox").classList.contains("hide")) bgModel.everything = $("bgEverything").checked;
-  if (!spAny && !bgModel.on && !bgModel.everything && !bgModel.profiles.some(function (p) { return p.ism || p.ais || p.centre > 0 || p.vfos.some(function (v) { return v.hz > 0 || v.dec === "ndb-skim" || v.dec === "wefax-stations"; }); })) return "";
+  const famAny = (bgModel.families || []).length > 0;   // ★★★ b101
+  if (!spAny && !bgModel.on && !bgModel.everything && !famAny && !bgModel.profiles.some(function (p) { return p.ism || p.ais || p.centre > 0 || p.vfos.some(function (v) { return v.hz > 0 || v.dec === "ndb-skim" || v.dec === "wefax-stations"; }); })) return "";
   bgModel.keepInRange = !($("bgKeepInRange") && !$("bgKeepInRange").checked);
   const out = { on: bgModel.on, waitMin: bgModel.waitMin, profiles: bgModel.profiles };
   if (!bgModel.keepInRange) out.keepInRange = false;    // ★ absent = on, as the server reads it
   if (bgModel.everything) out.everything = true;         // ★★★ rx888-everything: absent = off
+  // ★★★ b101 decode by family — absent unless set (vibe_bgdecode_config.h toJson's order)
+  if (famAny) out.families = bgModel.families.slice();
+  if ((bgModel.skip || []).length) out.skip = bgModel.skip.slice(0, 400);
+  if (bgModel.famCentre > 0) out.famCentre = Math.round(bgModel.famCentre);
   if (spAny) {
     out.satPasses = { on: spModel.on, minEl: spModel.minEl, birds: spModel.birds };
     // ★★★ beta94 absent unless set — the server's own order (vibe_bgdecode_config.h toJson)
@@ -13079,6 +13531,7 @@ if ($("singleWindow")) $("singleWindow").addEventListener("change", () => setMod
 $("name").addEventListener("input", addr);
 $("mdns").addEventListener("change", addr);
 for (const id of ["lockFreq","rate"]) $(id).addEventListener("input", coverage);
+rx888OnboardWire();   // ★★★ b101 RX888 onboarding: the preset, the banner, the 129.6 MS/s confirm
 for (const id of ["users","uncompressed"])
   $(id).addEventListener("input", () => { bwNote(); usersNote(); syncUncompressed(); });
 
