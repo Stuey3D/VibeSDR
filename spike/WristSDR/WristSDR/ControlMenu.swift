@@ -1634,8 +1634,10 @@ struct DisplaySheet: View {
   @AppStorage("wfBright")       private var wfBright       = 0.0
   @AppStorage("wfContrast")     private var wfContrast     = 0.0
   // ★ Defaults are real palettes now, not "sync" — that option promised to follow the phone
-  // and never did (it resolved to Sonar Green). The picker offers the phone's full list instead.
-  @AppStorage("wfPalette")      private var wfPalette      = "sonar"
+  // and never did (it resolved to the default). The picker offers the phone's full list instead.
+  // ★★ 12-02 the wrist's own default is JET, like the app and the web (Stuart) — it was Sonar Green.
+  //   A saved choice (Sonar Green included) is untouched; only an unset key lands on the new default.
+  @AppStorage("wfPalette")      private var wfPalette      = SpikeLink.defaultPaletteId
   @AppStorage("wfVfoColour")    private var wfVfoColour    = "orange"
   @AppStorage("wfPeakHold")     private var wfPeakHold     = true
   // ★ MANUAL RANGE — watch-GLOBAL, like brightness and contrast, because it is a readability
@@ -1655,12 +1657,12 @@ struct DisplaySheet: View {
   /// Crown steps as a signed integer, matching how the phone speaks brightness/contrast ("+5").
   private func steps(_ v: Double) -> String { let n = Int((v / 0.04).rounded()); return n > 0 ? "+\(n)" : "\(n)" }
 
-  private var palette: WFPalette { SpikeLink.palettes.first { $0.id == wfPalette } ?? .sonar }
+  private var palette: WFPalette { SpikeLink.palettes.first { $0.id == wfPalette } ?? SpikeLink.defaultPalette }
   private var vfo: VfoColour { SpikeLink.vfoColours.first { $0.id == wfVfoColour } ?? SpikeLink.vfoColours[0] }
-  /// ★ "sync" counts as default: a wrist upgrading from the old build has it stored, and it always
-  /// rendered as Sonar Green / Orange anyway. Without this, Reset would look enabled on a watch the
-  /// user has never touched.
-  private var isDefaultPalette: Bool { wfPalette == "sonar" || wfPalette == "sync" }
+  /// ★ "sync" counts as default: a wrist upgrading from the old build has it stored, and it means
+  /// "the default" (Jet since 12-02; applyPalette maps it). Without this, Reset would look enabled on
+  /// a watch the user has never touched.
+  private var isDefaultPalette: Bool { wfPalette == SpikeLink.defaultPaletteId || wfPalette == "sync" }
   private var isDefaultVfo: Bool { wfVfoColour == "orange" || wfVfoColour == "sync" }
   private var displayDirty: Bool {
     wfAutoContrast != 5 || wfBright != 0 || wfContrast != 0 || wfManualRange
@@ -1721,11 +1723,11 @@ struct DisplaySheet: View {
           wfAutoContrast = 5; wfBright = 0; wfContrast = 0
           // ★ Reset must cover the new state too — back to AUTO at 5, floor/ceiling cleared.
           wfManualRange = false; wfFloorDb = -110; wfCeilDb = -30
-          wfPalette = "sonar"; wfVfoColour = "orange"; wfPeakHold = true
+          wfPalette = SpikeLink.defaultPaletteId; wfVfoColour = "orange"; wfPeakHold = true
           visualGainDb = 0; link.visualGainDb = 0
           link.setManualRange(false, floor: -110, ceil: -30)
           link.setAutoContrast(5); link.waterfall.brightness = 0; link.waterfall.contrast = 0
-          link.applyPalette("sonar"); link.applyVfo("orange")
+          link.applyPalette(SpikeLink.defaultPaletteId); link.applyVfo("orange")
           link.peakHold = true; link.waterfall.peakHold = true
           meterUnit = "snr"; link.meterUnit = "snr"
           WKInterfaceDevice.current().play(.success)

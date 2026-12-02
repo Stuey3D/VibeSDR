@@ -552,8 +552,9 @@ final class SpikeLink: ObservableObject {
     // ★ The notice outlives the process on purpose (see autoStoppedKey) — pick it back up here so
     //   a cold launch after being reaped still explains itself.
     autoStopped = UserDefaults.standard.bool(forKey: Self.autoStoppedKey)
-    // Sonar Green by default, baked into the buffer before the client draws anything.
-    waterfall.setLUT(Self.sonarGreenLUT)
+    // The default palette (Jet since 12-02, like the app and web), baked into the buffer before the
+    // client draws anything.
+    waterfall.setLUT(Self.defaultLUT)
     waterfall.peakHold = true
     if let raw = UserDefaults.standard.string(forKey: "vibe.displayUnit"),
        let u = DisplayUnit(rawValue: raw) {
@@ -1345,8 +1346,12 @@ final class SpikeLink: ObservableObject {
     return lut
   }
 
-  /// The 12-stop Sonar Green gradient from `src/assets/colormaps.ts`.
-  static let sonarGreenLUT: [UInt8] = buildLUT(WFPalette.sonar.stops)
+  /// ★★ The wrist's DEFAULT palette — Jet, like the app and the web (Stuart 12-02; it was Sonar
+  /// Green). One place: the menu's @AppStorage default, Reset, the legacy "sync" value and every
+  /// unknown-id fallback all read this.
+  nonisolated static let defaultPaletteId = "jet"
+  static let defaultPalette: WFPalette = .jet
+  static let defaultLUT: [UInt8] = buildLUT(WFPalette.jet.stops)
 
   /// The selectable palettes (plus the SYNC sentinel first — see WFPalette.sync). LUTs are built
   /// lazily on first use and cached by the struct.
@@ -1366,12 +1371,12 @@ final class SpikeLink: ObservableObject {
   ]
 
   /// Apply a saved palette choice to the waterfall.
-  /// ★ A wrist that already stored "sync" keeps working: it resolved to Sonar Green in practice, so
-  /// that is what it still means. Without this the upgrade would fall through to the default anyway,
-  /// but silently — say it instead.
+  /// ★ A wrist that already stored "sync" keeps working: it always meant "the default" (Sonar Green
+  /// until 12-02, Jet now), so it follows the default. Without this the upgrade would fall through to
+  /// the default anyway, but silently — say it instead.
   func applyPalette(_ id: String) {
-    let chosen = id == "sync" ? "sonar" : id            // legacy pref, see note above
-    let p = SpikeLink.palettes.first { $0.id == chosen } ?? .sonar
+    let chosen = id == "sync" ? SpikeLink.defaultPaletteId : id   // legacy pref, see note above
+    let p = SpikeLink.palettes.first { $0.id == chosen } ?? SpikeLink.defaultPalette
     waterfall.setLUT(p.lut)
   }
 
@@ -1490,8 +1495,9 @@ struct WFPalette: Identifiable {
   }
 
   // ★ The palette TABLE lives in WFPalettes.generated.swift, resampled from the phone's own
-  // colormaps.ts by tools/gen-watch-palettes.mjs — including `sonar`, the default and the fallback
-  // every lookup lands on. It used to be eight hand-copied gradients against the phone's twenty-six,
+  // colormaps.ts by tools/gen-watch-palettes.mjs — including `jet`, the default and the fallback
+  // every lookup lands on (SpikeLink.defaultPaletteId; Sonar Green until 12-02). It used to be eight
+  // hand-copied gradients against the phone's twenty-six,
   // so a colour chosen on the phone was usually UNREACHABLE on the wrist — which is where the "Sync"
   // option came from. Sync never worked (it resolved to Sonar Green with a TODO beside it); offering
   // the same list is the honest fix.
