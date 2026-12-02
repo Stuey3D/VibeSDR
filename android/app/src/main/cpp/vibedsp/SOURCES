@@ -39,3 +39,4 @@ ssb_offset.cpp
 amsync.cpp
 autobw.cpp
 binaural.cpp
+voice_clean.cpp

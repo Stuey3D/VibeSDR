@@ -127,6 +127,9 @@ flags_for() {
     # ★★★ FirDecimator/RealFir against the direct convolution, sample for sample (2026-10-18) — on x86
     #     the SSE2 aligned tap banks, on ARM the NEON kernel. The server's own flags for vibedsp.
     test-fir-simd)         echo "-O3 -ffp-contract=fast -I $VDSP" ;;
+    # ★★★ VoiceNR + AudioImpulseBlanker (vibedsp/voice_clean) — the app's NR/NB on UberSDR audio and the server's per-listener
+    #     NR. Built as the server builds vibedsp. Its SIMD-vs-scalar check is scripts/test-voice-clean-simd.sh (below).
+    test-voice-clean)      echo "-O3 -ffp-contract=fast -I $VDSP" ;;
     # ★ The real decoders on real signals (RTTY, WEFAX, an encoded FT8 slot) — optimised so FT8's
     #   slot decode finishes in a second rather than ten.
     test-sat-skim) echo "-O2 -I android/app/src/main/cpp/ft8_lib -lpthread" ;;   # ★★★ beta97 the satellite digital-mode skimmer (decoders/sat_skim.h) behind the finder's mixer
@@ -474,6 +477,7 @@ deps_for() {
     #    call vibeproc::run. It was missing, so those three "did not build" — and a suite that does
     #    not build is not a suite that passes, it is one nobody is running. Caught 2026-09-21.
     test-fir-simd)      echo "$VDSP/ddc.cpp" ;;
+    test-voice-clean)   echo "$VDSP/voice_clean.cpp $VDSP/third_party/pffft/pffft.c" ;;
     test-config-radios) echo "$SRC/vibeserver_config.cpp" ;;
     test-usrp-caps)     echo "$SRC/vibeserver_config.cpp" ;;   # ★ V12: the USRP owner options round-trip through vsconfig
     # ★ No $KISS here: the ft8 C objects (cobjs_for) already carry kiss_fft, and two copies do not link — nor pffft,
@@ -1013,6 +1017,8 @@ if python3 vibeserver/linux/test_vibeserver_radios.py; then pass=$((pass+1)); el
 # ★★★ OpenRSP names every RSP apart — Almere's two "0000000001" clones were one device to it, and an RSP1 with no
 #     serial string failed the whole scan (2026-11-18). The real Enumerator, a fake USB bus.
 if bash scripts/test-openrsp-names.sh; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ VoiceNR / AudioImpulseBlanker: the SIMD build (NEON here, SSE2 on x86) and the scalar build agree to float rounding.
+if bash scripts/test-voice-clean-simd.sh; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ …what the admin page says about it, and which action its button sends (updateOffer.ts).
 if node --no-warnings scripts/test_update_offer.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ …and the apt repository's two suites: a beta publish never touches stable (and the reverse), one revision never

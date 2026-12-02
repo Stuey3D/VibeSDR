@@ -1,0 +1,153 @@
+// voice_clean.h — VibeSDR's own NOISE REDUCTION and AUDIO NOISE BLANKER for demodulated voice.
+//
+// ★★★ ONE CORE, EVERY CALLER. The iOS app (UberSDR audio, through the C API below and libvibelocalsdr_ios.a), the
+//     Android app (the same, through vibe_voice_clean_jni.cpp) and VibeServer's per-listener / per-VFO "Noise
+//     reduction" (local_sdr_shim.cpp) all run THIS code. Written 2026-12-02 from the published literature only
+//     (clean-room; see docs/v12/CLEAN-NR.md for the design, the sources and the measurements).
+//
+// ★★ VoiceNR — short-time spectral noise reduction:
+//      • STFT, √Hann analysis + synthesis, 50 % overlap (perfect reconstruction), frame ≈ 21 ms at any rate.
+//      • Noise PSD: the unbiased MMSE / speech-presence-probability tracker of Gerkmann & Hendriks, "Unbiased
+//        MMSE-based noise power estimation with low complexity and low tracking delay", IEEE TASLP 20(4), 2012.
+//      • …with a minimum-statistics floor under it (after R. Martin, "Noise power spectral density estimation based on
+//        optimal smoothing and minimum statistics", IEEE TSAP 9(5), 2001): the smoothed periodogram's minimum over
+//        ~1.6 s, so a noise floor that JUMPS (a QRN storm, the band opening) is caught within that time.
+//      • Gain: the MMSE log-spectral-amplitude estimator of Ephraim & Malah, IEEE TASSP 33(2), 1985, with the
+//        decision-directed a-priori SNR of Ephraim & Malah, TASSP 32(6), 1984, a lower bound on that SNR
+//        (Cappé, IEEE TSAP 2(2), 1994 — the musical-noise control) and a gain floor.
+//      • Strength 0..1.4 keeps VibeServer's slider meaning: 0..1 deepens the residual-noise floor (−6 → −24 dB),
+//        1..1.4 adds over-suppression (the noise estimate scaled up to +1.8 dB).
+//      • Fixed latency = one frame (latency()); process() is IN PLACE, same count out as in, zero-primed.
+//
+// ★★ AudioImpulseBlanker — impulse (click / crash / power-line buzz) removal on demodulated audio:
+//      • Detection on the linear-prediction residual against a robust running scale (Vaseghi & Rayner, "Detection
+//        and suppression of impulsive noise in speech communication systems", IEE Proc. I 137(1), 1990): an impulse
+//        is unpredictable from the voice that precedes it, so it stands out of the residual even inside speech.
+//      • …AND far above the signal's running level, AND isolated: its peak 3× anything 3–8 ms either side of it (a
+//        glottal pulse or a plosive is as brief and unpredictable, but the voice puts another like it nearby).
+//      • A run longer than 6 ms is NOT an impulse (it is the signal) and is left alone — fails safe, never mutes.
+//      • Repair by autoregressive interpolation: forward prediction from before the gap, backward prediction from
+//        after it, raised-cosine cross-fade (after Janssen, Veldhuis & Vries, IEEE TASSP 34(2), 1986, and Vaseghi
+//        & Rayner 1990) — no hole, no step, so no new click.
+//      • Fixed look-ahead latency ≈ 20 ms (latency()).
+//
+// ★★ SIMD in every hot loop — NEON (armv7 + aarch64), SSE2 (x86-64 / i386 with -msse2), scalar fallback
+//    (VIBE_FORCE_SCALAR builds it anywhere) — via simd_internal.h's switches. The special functions the gain rule
+//    needs (exp, log, the exponential integral E1) are polynomial / rational approximations evaluated four bins at
+//    a time — no per-bin libm call. The FFT is PFFFT (vectorised, BSD, vendored).
+// ★ Not thread-safe: one object per audio stream, called from one thread at a time. No allocation after configure().
+#pragma once
+#include <cstdint>
+
+#ifdef __cplusplus
+namespace vibedsp {
+
+class VoiceNR {
+public:
+    explicit VoiceNR(int sampleRate = 48000);
+    ~VoiceNR();
+    VoiceNR(const VoiceNR&) = delete;
+    VoiceNR& operator=(const VoiceNR&) = delete;
+
+    /** (Re)build for a sample rate (8 k .. 192 k). Resets state. */
+    void configure(int sampleRate);
+    /** 0 .. 1.4 (clamped). 0 = lightest, 1 = deepest floor, above 1 = over-suppression. Any time, takes effect next frame. */
+    void setStrength(float s);
+    float strength() const { return strength_; }
+    /** Forget the noise estimate and the audio in flight (on/off, retune). */
+    void reset();
+    /** In place: n samples in, the same n out, delayed by latency(). */
+    void process(float* io, int n);
+    int latency() const { return n_; }
+    int sampleRate() const { return rate_; }
+    /** ★ Test hook: frame length override in samples (power of two, ≥ 64); 0 = the default for the rate. */
+    void setFrameOverride(int n) { frameOverride_ = n; configure(rate_); }
+
+private:
+    void freeAll();
+    void runFrame();
+    void applyStrength();
+
+    int rate_ = 0, n_ = 0, h_ = 0, k_ = 0, kp_ = 0;   // frame, hop, bins, bins padded to 4
+    int frameOverride_ = 0;
+    int pos_ = 0, frames_ = 0, subLen_ = 0, subCount_ = 0, subFilled_ = 0;
+    float strength_ = 0.5f;
+    float gmin_ = 0.0f, beta_ = 1.0f, xiMin_ = 0.0f;
+    float aNoise_ = 0, aPbar_ = 0, aDD_ = 0, aPs_ = 0;
+    void* fft_ = nullptr;                 // PFFFT_Setup*
+    // all 16-byte aligned, from one block
+    float* mem_ = nullptr;
+    float *win_, *in_, *frame_, *spec_, *work_, *ola_, *outq_;
+    float *re_, *im_, *pow_, *lam_, *pbar_, *s2_, *gain_, *ps_, *smin_, *mins_[4];
+};
+
+class AudioImpulseBlanker {
+public:
+    explicit AudioImpulseBlanker(int sampleRate = 48000);
+    AudioImpulseBlanker(const AudioImpulseBlanker&) = delete;
+    AudioImpulseBlanker& operator=(const AudioImpulseBlanker&) = delete;
+
+    void configure(int sampleRate);
+    void reset();
+    /** In place: n samples in, the same n out, delayed by latency(). */
+    void process(float* io, int n);
+    int latency() const { return d_; }
+    int sampleRate() const { return rate_; }
+    /** Samples repaired since configure/reset (tests and the benchmark). */
+    uint64_t repairedSamples() const { return repaired_; }
+    uint64_t repairedEvents() const { return events_; }
+
+private:
+    struct Region { int64_t s, e; float peak; bool open, rejected, strong; };
+    void detectBlock(int64_t b0);
+    void closeRegion(Region& r);
+    void repair(int64_t s, int64_t e);
+    bool fitAR(const float* x, int len, float* aFwd);
+    void refreshModel();
+    void maybeRepairPending();
+    float* at(int64_t abs) { return buf_ + (abs - base_); }
+
+    int rate_ = 0;
+    int p_ = 0, b_ = 0, lmax_ = 0, guard_ = 0, gap_ = 0, bfit_ = 0, iso_ = 0, clear_ = 0, w_ = 0, d_ = 0, refreshEvery_ = 0;
+    int cap_ = 0, keep_ = 0;
+    float thresh_ = 0, aSigma_ = 0;
+    float sigma_ = 0, env2_ = 0, prom_ = 0, isoRatio_ = 0, tailRel_ = 0;
+    bool sigmaInit_ = false, haveModel_ = false;
+    int64_t base_ = 0, wAbs_ = 0, nextBlock_ = 0, lastRefresh_ = 0;
+    uint64_t repaired_ = 0, events_ = 0;
+    static constexpr int kMaxRegions = 8;
+    Region reg_[kMaxRegions];
+    int nReg_ = 0;
+    // storage (vectors would allocate on resize only in configure)
+    float* buf_ = nullptr;
+    float* mem_ = nullptr;
+    float *aRev_, *aFwd_, *tmpA_, *tmpB_, *hist_, *res_, *r_;
+    void freeAll();
+public:
+    ~AudioImpulseBlanker() { freeAll(); }
+};
+
+} // namespace vibedsp
+#endif
+
+// ── C API (Swift: ios/VibeSDR/VibeVoiceClean.h mirrors this block — change both or neither) ──────────────────────
+#ifdef __cplusplus
+extern "C" {
+#endif
+void* vibe_voicenr_create(int sampleRate);
+void  vibe_voicenr_destroy(void* h);
+void  vibe_voicenr_configure(void* h, int sampleRate);
+void  vibe_voicenr_set_strength(void* h, float s);
+void  vibe_voicenr_reset(void* h);
+void  vibe_voicenr_process(void* h, float* io, int n);
+int   vibe_voicenr_latency(void* h);
+
+void* vibe_audionb_create(int sampleRate);
+void  vibe_audionb_destroy(void* h);
+void  vibe_audionb_configure(void* h, int sampleRate);
+void  vibe_audionb_reset(void* h);
+void  vibe_audionb_process(void* h, float* io, int n);
+int   vibe_audionb_latency(void* h);
+#ifdef __cplusplus
+}
+#endif
