@@ -2328,6 +2328,22 @@ static void applyCommunityDoorRadios(const vsconfig::ServerConfig& c) {
     vibe::LocalSdrShim::setCommunityDoorRadios(v);
 }
 int main(int argc, char** argv) {
+    /* ★★★ LINE-BUFFER STDOUT, ALWAYS — THE FIRST THING main DOES. Under systemd (and the docker runner, vsd-unit) stdout
+     *  is a PIPE, so libc block-buffers it — and every status message this server prints sat in a 4 KB buffer until the
+     *  process EXITED. `journalctl -u vibeserver` showed nothing while it ran, then dumped the whole boot's worth of
+     *  messages at shutdown, timestamped with the moment it died.
+     *  ★★ That is not a cosmetic problem: it makes the log useless for the one job it has. I lost time to it reading "no
+     *  country data yet — downloading" and "country data ready" as the CURRENT boot re-downloading 50 MB, when both lines
+     *  were half an hour old and belonged to the previous process. A log that lies about WHEN is worse than no log.
+     *  ★ b101 (2026-12-02): moved here from below the handheld supervisor's early return (its stdout was block-buffered),
+     *  and Windows' own call below no longer overridden — MSVC's _IOLBF is FULL buffering, so a later _IOLBF undid its
+     *  _IONBF. Cost: one write() a line; the server logs a few lines a second at most. stderr is unbuffered already.
+     *  (The docker log's own ~7 s lag was mawk in vsd_tee reading its pipe in 4 KB blocks — docker/vsd-lib.sh.) */
+#ifdef _WIN32
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+#else
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);
+#endif
     g_argv = argv;
     /* ★ TEST-ONLY (scripts/test-server-quick-stop.mjs, docs/v12/SHUTDOWN-HANG.md): an object whose destructor never
      *   returns, made first so it is destroyed LAST at exit — the shape of a library's finaliser that blocks (UHD's libusb
@@ -2344,8 +2360,7 @@ int main(int argc, char** argv) {
      *    mojibake. The executable's manifest (windows/vibeserver.manifest) makes the process's own code page
      *    UTF-8 too, so argv, getenv and every fopen() path are UTF-8 exactly as on Linux and macOS. */
     vibe_win_startup();
-    ::SetConsoleOutputCP(CP_UTF8);
-    std::setvbuf(stdout, nullptr, _IONBF, 0);   // ★ a log, not a report: each line out as it is written
+    ::SetConsoleOutputCP(CP_UTF8);   // ★ stdout is unbuffered (the first line of main): a log, not a report
     /* ★★★ THE ELEVATED HELPER AND THE KEEPER ARE THIS SAME .EXE, AND THEY ARE NOT A SERVER (2026-10-26).
      *  --winusb-bind / --winusb-giveback / --autostart-set: the copy Windows started after its ONE permission prompt —
      *  it does that one job (win_dongles.cpp: helperMain), reports over the asking server's pipe, and exits. Nothing
@@ -2439,16 +2454,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    // ★★★ LINE-BUFFER STDOUT, ALWAYS. Under systemd stdout is a PIPE, so libc block-buffers it —
-    //     and every status message this server prints sat in a 4 KB buffer until the process
-    //     EXITED. `journalctl -u vibeserver` showed nothing while it ran, then dumped the whole
-    //     boot's worth of messages at shutdown, timestamped with the moment it died.
-    // ★★ That is not a cosmetic problem: it makes the log useless for the one job it has. I lost
-    //    time to it reading "no country data yet — downloading" and "country data ready" as the
-    //    CURRENT boot re-downloading 50 MB, when both lines were half an hour old and belonged to
-    //    the previous process. A log that lies about WHEN is worse than no log.
-    // ★ Must be before any printf, hence the first line of main.
-    setvbuf(stdout, nullptr, _IOLBF, 0);
+    // ★★★ stdout is line-buffered by the first line of main (see there).
 
     // ★★★ NO ARGUMENTS AND A TERMINAL ⇒ A HUMAN TYPED `vibeserver`, so show the settings screen.
     // That is the one thing a command-line-shy person will try, and answering it with a wall of

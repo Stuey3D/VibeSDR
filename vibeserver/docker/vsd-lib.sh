@@ -33,12 +33,19 @@ VSD_RSP_BIN=/usr/lib/vibeserver/openrsp/sdrplay_apiService
 vsd_say() { printf 'vibeserver-docker: %s\n' "$*" | vsd_tee; }
 # ★ Every line goes to `docker logs` (PID 1's stdout — a runner started from inside the maintenance helper must NOT
 #   write into the helper's tee, or the update log would never close) AND to the journal file journalctl reads.
+# ★★★ READ A LINE AT A TIME (b101, 2026-12-02). Debian's awk is MAWK, which reads a pipe in 4 KB blocks: a line sat in
+#   its buffer until ~30 more arrived, then the whole block was stamped at once — up to ~7 s late on a quiet server
+#   (the server itself line-buffers stdout; `sed -u` passes each line on). `-W interactive` = mawk reads line by line
+#   (checked in debian:bookworm-slim: plain stamps 4 s late, interactive on the second). gawk has no such option and
+#   needs none.
+VSD_AWK_LINES=()
+awk -W version 2>&1 | head -1 | grep -qi mawk && VSD_AWK_LINES=(-W interactive)
 vsd_tee() {
   local out=/proc/1/fd/1
   [ -w "$out" ] || out=/dev/stdout
   mkdir -p "$VSD_LOGDIR" 2>/dev/null
   # ★ The file is opened and CLOSED per line, so the supervisor can rotate it under a long-running unit.
-  awk -v f="$VSD_LOG" '{ l = strftime("%Y-%m-%dT%H:%M:%S%z") " " $0; print l; fflush(); print l >> f; close(f) }' >> "$out" 2>/dev/null || cat >/dev/null
+  awk "${VSD_AWK_LINES[@]}" -v f="$VSD_LOG" '{ l = strftime("%Y-%m-%dT%H:%M:%S%z") " " $0; print l; fflush(); print l >> f; close(f) }' >> "$out" 2>/dev/null || cat >/dev/null
 }
 # ── unit names ────────────────────────────────────────────────────────────────────────────────────
 vsd_norm() { local u=${1%.service}; printf '%s' "$u"; }
