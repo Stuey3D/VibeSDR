@@ -303,7 +303,11 @@ export function sondeBurstCard(s: Sonde, b: { alt: number }): string {
 export function sondeTrackItems(r: SondeReport | null): TrackItem[] {
   if (!r) return [];
   return r.sondes.filter((s) => s.lat != null && s.lon != null)
-    .map((s) => ({ key: s.serial, lat: s.lat as number, lon: s.lon as number, _ic: sondeIcon(s), _lb: s.serial, _cd: sondeCard(s) }));
+    .map((s) => {
+      // ★★ b101 each sonde's whole track rides with it (_trk → MapOverlay's allTrails), coloured by altitude as on the web
+      const t = sondeAllTrails({ ...r, sondes: [s] })[0];
+      return { key: s.serial, lat: s.lat as number, lon: s.lon as number, _ic: sondeIcon(s), _lb: s.serial, _cd: sondeCard(s), ...(t ? { _trk: { pts: t.pts, cols: t.cols } } : {}) };
+    });
 }
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 /** The app's map list (TrackLiveList): nearest first where the receiver's place is known, else the newest. */

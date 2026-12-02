@@ -1732,6 +1732,8 @@ if(KIND==='ais'||KIND==='aprs'||KIND==='dsc'||KIND==='ism'||KIND==='navtex'||KIN
           trkPost({t:'trkCard',f:f,title:b?(b.getAttribute('data-title')||''):''});
         },
         labelZoom:KIND==='ism'?6:KIND==='navtex'?3:KIND==='sondes'?5:KIND==='avdata'||KIND==='airsea'?5:KIND==='vormap'?6:undefined,focusZoom:KIND==='ism'?11:KIND==='navtex'?6:KIND==='sondes'?9:KIND==='avdata'||KIND==='airsea'?8:undefined,
+        // ★★ b101 EVERY item's track at once where the items carry one (_trk: the sondes — sondes.ts sondeTrackItems)
+        allTrails:function(){var o=[];for(var i=0;i<trkAll.length;i++){var it=trkAll[i];if(it&&it._trk&&Array.isArray(it._trk.pts))o.push({key:String(it.key),pts:it._trk.pts,cols:it._trk.cols});}return o;},
         trail:function(key,done){
           trkWait[key]=done;trkPost({t:'trkTrail',key:String(key)});
           setTimeout(function(){if(trkWait[key]===done){delete trkWait[key];done([]);}},8000);
