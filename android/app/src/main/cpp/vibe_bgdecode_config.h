@@ -146,7 +146,16 @@ struct Config {
      *  All absent = off: every older setting reads back unchanged. */
     double famRateHz = 0;
     bool lockedWait = false;
+    /** ★★★ b101-bg-in-range THE MASTER SWITCH (Stuart 12-02): `on` ("Background Decoding" at the top of the card) now governs
+     *  Decode everything in range too — b101 ran it with the switch off, a bug. A setting saved by the new flow says so
+     *  ("master":true beside everything / families); one from b101 that chose everything or families with the switch off
+     *  is read as ON (`migratedOn`, logged), so an existing set-up does not silently stop. */
+    bool migratedOn = false;
 };
+
+/** ★★★ b101-bg-in-range Does Decode everything in range (or a b101 family pick) run? Only under the master switch. The shim's
+ *  bgEffectiveCfg asks exactly this; nothing of the plan is built, tuned or started otherwise. */
+inline bool planRuns(const Config& c) { return c.on && (c.everything || !c.families.empty()); }
 
 constexpr size_t kMaxProfiles = 4;
 constexpr size_t kMaxVfos = 16;   // ★ a sensible ceiling; a SINGLE-radio server is capped lower, at its decoder slots
@@ -356,6 +365,8 @@ inline bool parse(const std::string& json, Config& out, std::string& err) {
     if (const auto* v = j.get("waitMin")) if (v->kind == antswitch::Json::Num) out.waitSec = (int)std::lround(v->n * 60.0);
     if (const auto* v = j.get("keepInRange")) if (v->kind == antswitch::Json::Bool) out.keepInRange = v->b;
     if (const auto* v = j.get("everything")) out.everything = v->kind == antswitch::Json::Bool && v->b;   // ★★★ rx888-everything
+    bool master = false;
+    if (const auto* v = j.get("master")) master = v->kind == antswitch::Json::Bool && v->b;   // ★★★ b101-bg-in-range
     {   // ★★★ b101 decode by family (bounded: 16 families, 400 skips, 32 characters a key)
         auto famList = [&](const char* key, std::vector<std::string>& to) {
             if (const auto* a = j.get(key); a && a->kind == antswitch::Json::Arr)
@@ -390,6 +401,9 @@ inline bool parse(const std::string& json, Config& out, std::string& err) {
         { const std::string m = sp->str("skimMode", "auto"); out.sat.skimMode = (m == "live" || m == "catchup") ? m : "auto"; }
         if (const auto* v = sp->get("skimIq")) out.sat.skimIq = v->kind == antswitch::Json::Bool && v->b;
     }
+    // ★★★ b101-bg-in-range a b101 setting (no "master" key) that chose everything / families with the switch off ran
+    //     anyway; it is read as ON so it does not silently stop — and saves back in the new shape
+    if ((out.everything || !out.families.empty()) && !out.on && !master) { out.on = true; out.migratedOn = true; }
     if (out.waitSec < 0) out.waitSec = 0;
     if (out.waitSec > 24 * 3600) out.waitSec = 24 * 3600;
     const auto* ps = j.get("profiles");
@@ -438,6 +452,7 @@ inline std::string toJson(const Config& c) {
     char b[64]; std::snprintf(b, sizeof b, "%g", c.waitSec / 60.0); o += b;
     if (!c.keepInRange) o += ",\"keepInRange\":false";
     if (c.everything) o += ",\"everything\":true";
+    if (c.everything || !c.families.empty()) o += ",\"master\":true";   // ★★★ b101-bg-in-range `on` is the master for these
     if (!c.families.empty()) {   // ★★★ b101 decode by family — absent = off
         o += ",\"families\":[";
         for (size_t i = 0; i < c.families.size(); i++) o += std::string(i ? "," : "") + "\"" + c.families[i] + "\"";

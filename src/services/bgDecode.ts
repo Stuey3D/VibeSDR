@@ -137,7 +137,7 @@ export function parseBg(json: string | null | undefined): BgModel {
       m.keepInRange = j.keepInRange !== false;
       m.lockedWait = j.lockedWait === true;   // ★★★ b101-bg-in-range
       // ★★★ b101 carried; b101-bg-in-range: famRate too (the web Setup page's Decode everything in range)
-      for (const k of ['everything', 'families', 'skip', 'famCentre', 'famRate']) if (j[k] !== undefined) (m.keep ??= {})[k] = j[k];
+      for (const k of ['everything', 'families', 'skip', 'famCentre', 'famRate', 'master']) if (j[k] !== undefined) (m.keep ??= {})[k] = j[k];
       const sp = j.satPasses && typeof j.satPasses === 'object' ? j.satPasses : null;
       if (sp) {
         const birds: { norad: number; label: string }[] = Array.isArray(sp.birds)

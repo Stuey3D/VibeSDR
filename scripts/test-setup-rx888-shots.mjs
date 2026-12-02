@@ -127,12 +127,20 @@ try {
     await ev(`(() => { const b = document.querySelector('#radioTabs button[data-i="0"]'); if (b) b.click(); return !!b; })()`); await sleep(1500);
     await ev(`(() => { for (const c of document.querySelectorAll('.card.sec')) if (c.id === 'bgCard' || c.id === 'radioHwCard') secToggle(c, true); return 1; })()`);
     await sleep(700);
+    await masterOn();
   };
+  // ★★★ b101-bg-in-range Background Decoding is the master: everything else is under it
+  const masterOn = async () => { await ev(`(() => { const m = document.getElementById('bgOn'); if (!m.checked) m.click(); return 1; })()`); await sleep(500); };
   const val = (id) => ev(`(document.getElementById(${JSON.stringify(id)}) || {}).value`);
 
   // ── 1. a fast box: suggested, tap applies ──
   console.log('── a box the wide benchmark says keeps up ──');
   await load('fast');
+  await ev(`document.getElementById('bgOn').click(); 1`); await sleep(500);
+  ok(await ev(`!document.getElementById('bgOn').checked && document.getElementById('bgBody').classList.contains('hide')`), 'master off: everything under Background Decoding folded away');
+  await shot('00-master-off-desktop', '#bgCard');
+  await masterOn();
+  ok(await ev(`!document.getElementById('bgBody').classList.contains('hide')`), 'master on: the flow beneath it');
   ok(await ev(`!document.getElementById('rx888Onboard').classList.contains('hide')`), 'the RX888 tab shows the onboarding panel');
   ok(await ev(`document.getElementById('rx888Banner').classList.contains('rxGo') && /Suggested: Locked range, 0–32 MHz, 16\\.2 MHz centre/.test(document.getElementById('rx888Banner').textContent)`),
      'banner: suggested, tappable');
@@ -211,6 +219,7 @@ try {
   SCEN = 'fast';
   await ev(`(() => { const b = document.querySelector('#radioTabs button[data-i="1"]'); if (b) b.click(); return !!b; })()`); await sleep(1500);
   await ev(`(() => { for (const c of document.querySelectorAll('.card.sec')) if (c.id === 'bgCard') secToggle(c, true); return 1; })()`);
+  await masterOn();
   ok(await ev(`document.getElementById('rx888Onboard').classList.contains('hide')`), 'no RX888 panel on the RSP');
   ok(await ev(`!document.getElementById('bgFamCentre').classList.contains('hide') && !document.getElementById('bgFamRate').classList.contains('hide')`), 'an unlocked radio types its RF centre and picks its rate');
   ok(await ev(`document.getElementById('bgAskLocked').classList.contains('hide') && !document.getElementById('bgAskInRange').classList.contains('hide')`), '…and is asked the in-range question, not run-or-wait');
@@ -219,6 +228,7 @@ try {
   console.log('── an RTL, 2.4 MS/s, RF centre 6 MHz ──');
   await ev(`(() => { const b = document.querySelector('#radioTabs button[data-i="2"]'); if (b) b.click(); return !!b; })()`); await sleep(1500);
   await ev(`(() => { for (const c of document.querySelectorAll('.card.sec')) if (c.id === 'bgCard') secToggle(c, true); return 1; })()`);
+  await masterOn();
   ok(await ev(`!document.getElementById('bgEvBox').classList.contains('hide')`), 'Decode everything in range is offered on an RTL');
   await ev(`(() => { const i = document.getElementById('bgFamCentre'); i.value = '6000'; i.dispatchEvent(new Event('input')); const s = document.getElementById('bgFamRate'); s.value = '2400000'; s.dispatchEvent(new Event('change'));
               const e = document.getElementById('bgEverything'); if (!e.checked) e.click(); return 1; })()`); await sleep(1800);

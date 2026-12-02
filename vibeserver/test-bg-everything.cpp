@@ -263,6 +263,20 @@ static void inRangeChecks() {
     bg::Config pc; pc.profiles = { wp.profile };
     bg::Config pc2; ok(bg::parse(bg::toJson(pc), pc2, err) && bg::toJson(pc2) == bg::toJson(pc) && bg::toJson(pc).find("\"off\":[") != std::string::npos,
                        "a Band VFO's switched-off modes survive toJson / parse");
+    // 5b. ★ the MASTER switch: nothing of the plan runs with Background Decoding off; a b101 setting is migrated ON
+    { bg::Config m;
+      ok(bg::parse("{\"on\":false,\"waitMin\":5,\"everything\":true,\"master\":true,\"profiles\":[]}", m, err) && !m.on && !m.migratedOn && !bg::planRuns(m),
+         "master OFF (a new setting): the plan does not run — no VFOs planned or started");
+      bg::Config m2;
+      ok(bg::parse("{\"on\":true,\"waitMin\":5,\"everything\":true,\"master\":true,\"profiles\":[]}", m2, err) && bg::planRuns(m2), "master ON: it runs");
+      bg::Config b1;
+      ok(bg::parse("{\"on\":false,\"waitMin\":5,\"families\":[\"dsc\"],\"profiles\":[]}", b1, err) && b1.on && b1.migratedOn && bg::planRuns(b1),
+         "a b101 setting (families, switch off, no master key) is migrated ON, so it does not silently stop");
+      bg::Config b2;
+      ok(bg::parse(bg::toJson(b1), b2, err) && b2.on && !b2.migratedOn && bg::toJson(b1).find("\"master\":true") != std::string::npos, "…and saves back in the new shape");
+      bg::Config p0;
+      ok(bg::parse("{\"on\":false,\"waitMin\":5,\"profiles\":[]}", p0, err) && !p0.on && !p0.migratedOn && bg::toJson(p0).find("master") == std::string::npos,
+         "an older setting without everything / families: untouched"); }
     // 6. the query carries the region's APRS channel
     ok(ev::planFromQuery("GET /vibeserver/bgplan?centre=144800000&rate=2400000&all=1 HTTP/1.1", 144.390e6).find("\"k\":\"aprs:144390\"") != std::string::npos,
        "the page's query: the server's own APRS channel");

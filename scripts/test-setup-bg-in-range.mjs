@@ -157,5 +157,18 @@ if (existsSync(EVBIN)) {
   ok(Number(plan.vfos) > 0 && Array.isArray(plan.whole), `…the plan says its own VFO total (${plan.vfos})`);
 } else console.log('   (the real planner check not run — build test-bg-everything with run-tests first)');
 
+console.log('── 5. the master switch ──');
+const at = (x) => page.indexOf(x);
+ok(at('id="bgOn"') > at('<h2>Background decoding</h2>') && at('id="bgOn"') < at('id="bgKindRow"') && at('id="bgBody"') < at('id="bgKindRow"'),
+   '"Background Decoding" is the master at the TOP of the card, above the Manual / whole-radio choice');
+const body = page.slice(at('<div id="bgBody">'), at('<!-- /bgBody -->'));
+ok(['id="bgKindRow"', 'id="bgEvBox"', 'id="bgEvAsk"', 'id="bgWait"', 'id="bgWholeBox"', 'id="hwBg"', 'id="bgProfiles"'].every((x) => body.includes(x)),
+   'everything else sits under it: kind, RF centre / rate / list, the question, the wait, whole-radio modes, the manual profiles');
+ok(/function bgMasterPaint\(\) \{[\s\S]*?\$\("bgBody"\)\.classList\.toggle\("hide", !on\)/.test(page), 'off: the body is folded away');
+ok(/if \(!secC\("bgOn"\)\) return "Off";/.test(page) && /"On \\u00b7 Decode everything in range"/.test(page), 'the section header follows it: Off / On · …');
+ok((page.match(/make your radios work while the server is idle/g) || []).length === 1 && (page.match(/When the last (user|listener) leaves/g) || []).length === 1,
+   'no duplicated wording: one headline, one wait sentence');
+ok(/!j\.on && j\.master !== true\) bgModel\.on = true;/.test(page) && /out\.master = true;/.test(page), 'a b101 setting (everything / families, switch off) loads ON; the save marks the new shape');
+
 console.log(`\n${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

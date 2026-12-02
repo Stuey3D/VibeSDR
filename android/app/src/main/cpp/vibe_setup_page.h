@@ -2760,8 +2760,18 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
            landing's modes (the server's hwinfo mapModes — greyed with the reason, never dead). Stored as RadioConfig::bgMode. -->
       <div class="card" id="bgCard">
         <h2>Background decoding</h2>
-        <p class="why">What this radio does when nobody is connected. When the first listener arrives it pauses and they land
-           where <b>Where new listeners land</b> (below, under Listener options) says; when the last one leaves it carries on.</p>
+        <!-- ★★★ b101-bg-in-range THE MASTER SWITCH at the top (Stuart 12-02): everything below — Manual / whole-radio, RF centre,
+             rate, Decode everything in range, the question, the wait — sits under it and is folded away while it is off; the
+             server runs nothing of it then (vibe_bgdecode_config.h planRuns). The wording of the headline is Stuart's
+             (2026-10-22, for NickB's NAVTEX the night Storm Austen came in). -->
+        <label style="display:flex;gap:8px;align-items:center" id="bgMasterRow">
+          <input type="checkbox" id="bgOn" style="width:16px;height:16px;accent-color:var(--amber)">
+          <span><b>Background Decoding</b> &mdash; make your radios work while the server is idle.</span></label>
+        <p class="why" style="margin:4px 0 8px">What this radio does when nobody is connected. When the first listener arrives it
+           gives way and they land where <b>Where new listeners land</b> (below, under Listener options) says. What it decodes is
+           kept in the gallery (Server tab, Sharing &amp; maps &rsaquo; Maps and gallery); digital spots can also go to PSK
+           Reporter (<b>Server</b> tab, <b>PSK Reporter</b>).</p>
+        <div id="bgBody">
         <div id="bgKindRow">
           <label style="display:flex;align-items:center;gap:10px"><input type="radio" name="bgKind" id="bgKindManual" value="manual">
             <span><b>Manual</b> &mdash; decode everything in this radio&rsquo;s range, or your own RF centre and VFOs</span></label>
@@ -2826,6 +2836,14 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
             <input type="checkbox" id="bgKeepInRange" style="width:16px;height:16px;accent-color:var(--amber)">
             <span>Allow background decoding while listeners are on, for whatever is still within their range</span></label>
           <p class="hint" id="bgAskAdvice" style="margin:2px 0 8px"></p>
+          <p class="why" id="bgWaitRow" style="margin:4px 0">When the last listener leaves, start after
+            <select id="bgWait" style="width:auto;display:inline-block">
+              <option value="1">1 minute</option><option value="2">2 minutes</option>
+              <option value="5">5 minutes</option><option value="10">10 minutes</option>
+              <option value="15">15 minutes</option><option value="30">30 minutes</option>
+              <option value="60">1 hour</option></select>
+            <span id="bgWaitWhat">&mdash; the radio then moves to the RF centre; the moment anybody connects it goes back to
+            exactly where it was left.</span></p>
         </div>
         <div id="bgWholeBox" class="hide" style="margin-top:10px">
           <div class="hint" id="bgRateNote"></div>
@@ -2833,35 +2851,19 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           <div class="hint" id="bgWholeNote" style="margin-top:8px"></div>
           <div class="hint" id="bgSatNote" style="margin-top:6px"></div>
         </div>
-      <!-- ★★★ V12 BACKGROUND DECODING (Stuart, 2026-10-22, for NickB's NAVTEX the night Storm Austen came in). Beside the
-           power save and the hand-off, because it is the same question — what this radio does when nobody is
-           listening. The wording of the first line is Stuart's. A listener arriving stops it at once and gets the radio
-           back on the dial it was left on. -->
+      <!-- ★★★ V12 BACKGROUND DECODING's own profiles (Stuart, 2026-10-22) — the advanced, VFO-by-VFO way, under the master
+           switch above (b101-bg-in-range moved the switch, the headline and the wait up there). -->
       <div id="hwBg" style="margin-top:14px">
-        <label style="display:flex;gap:8px;align-items:center">
-          <input type="checkbox" id="bgOn" style="width:16px;height:16px;accent-color:var(--amber)">
-          <span><b>Background Decoding</b></span></label>
-        <!-- ★ Stuart's headline (2026-10-22), above his own text, which stays as it is. -->
-        <p class="why" style="margin-bottom:4px"><b>Background Decoding — make your radios work while the server is idle.</b></p>
-        <p class="hint" style="margin:0 0 4px">Digital spots it hears can also go to PSK Reporter &mdash; <b>Server</b> tab, <b>PSK Reporter</b>.</p>
+        <div class="famHead" id="bgManualHead">Or your own RF centre and VFOs</div>
         <!-- ★★★ b97-cpu-budget (Stuart 11-28): the CPU order is the MACHINE's — said here, set on the server page. -->
         <p class="hint" id="bgPrioNote" style="margin:0 0 4px">How these share the CPU with the other radios is set on the
           server page &rarr; <a href="#bgPrioCard" id="bgPrioLink" onclick="return bgPrioGo()">Background decoding priority</a>.
           Set it up there; until you do, VibeServer uses its default order.</p>
-        <p class="why">When the last user leaves the server after
-          <select id="bgWait" style="width:auto;display:inline-block">
-            <option value="1">1 minute</option><option value="2">2 minutes</option>
-            <option value="5">5 minutes</option><option value="10">10 minutes</option>
-            <option value="15">15 minutes</option><option value="30">30 minutes</option>
-            <option value="60">1 hour</option></select>
-          the SDR will move to your selected RF Centre. Set an RF centre here and choose 1 or multiple VFO's and
-          decoders for background decoding.
+        <p class="hint" style="margin:0 0 4px">Set an RF centre and choose one or more VFOs and decoders.
           <span id="bgNdbLine">A VFO can also be the NDB skimmer &mdash; every beacon in as much of the 190&ndash;535 kHz
           band as the profile&rsquo;s RF centre holds, beside the other VFOs.</span>
           <span id="bgIsmLine">Or let a profile decode ISM sensors (weather stations, tyre sensors, doorbells, and on 868 MHz
-          water, heat and gas meters) on a whole band instead.</span>
-          <br>The moment anybody connects, background decoding stops and the radio goes back to exactly where it was
-          left. What it decodes is kept in the gallery (Server tab, Sharing &amp; maps &rsaquo; Maps and gallery).</p>
+          water, heat and gas meters) on a whole band instead.</span></p>
         <div id="bgProfiles"></div>
         <!-- ★★ SHARED BY TIME with "Let another program use this radio" (Stuart, 2026-10-22: "You cannot release a radio
              and also hand it over to another app"). Both stay usable; this line says how they divide the day. -->
@@ -2872,6 +2874,7 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           Untick it there to decode in the background instead.</p>
         <p class="why hide" id="bgKeepNote" style="border-left:3px solid var(--amber);padding-left:8px"></p>
       </div>
+      </div><!-- /bgBody -->
       <!-- ★★ V12 beta90 UNATTENDED SATELLITE PASSES (Stuart 2026-11-21: "when a pass is happening the current background
            decode is paused it goes to the meteor pass runs it then switches back to normal background decoding
            afterwards"). Its own switch, beside Background Decoding; saved inside the same setting (satPasses). Off until
@@ -10705,6 +10708,11 @@ function bgFamRender() {
 }
 /** ★★★ b101-bg-in-range steps 4 / 5 — the question, drawn for this radio's kind only (AGENTS.md: never a control that does
  *  nothing here). N = the server's plan (Decode everything in range) or the most VFOs a manual profile has. */
+/** ★★★ b101-bg-in-range everything under the master switch is folded away while it is off. */
+function bgMasterPaint() {
+  const on = !!($("bgOn") && $("bgOn").checked);
+  if ($("bgBody")) $("bgBody").classList.toggle("hide", !on);
+}
 function bgAskPaint() {
   const ask = $("bgEvAsk");
   if (!ask) return;
@@ -10724,6 +10732,11 @@ function bgAskPaint() {
       + ". Run them while people are listening, or wait until listeners leave and use their slots?";
     $("bgLockedRun").checked = !bgModel.lockedWait; $("bgLockedWait").checked = !!bgModel.lockedWait;
   }
+  // ★ the wait: an unlocked radio moves after it; a locked range only waits when its owner chose to
+  if ($("bgWaitRow")) $("bgWaitRow").classList.toggle("hide", locked && !bgModel.lockedWait);
+  if ($("bgWaitWhat")) $("bgWaitWhat").textContent = locked
+    ? "\u2014 the range is locked, so nothing moves; it stops the moment anybody connects."
+    : "\u2014 the radio then moves to the RF centre; the moment anybody connects it goes back to exactly where it was left.";
   const cost = all && plan ? bgPlanCost(plan.cats || [], BENCH, bgSlots(), Number(plan.vfos)) : null;
   $("bgAskAdvice").textContent = bgAskAdviceText(bgLowEnd(BENCH, cost), locked ? "locked" : "inrange");
 }
@@ -10814,6 +10827,9 @@ function bgLoad(r) {
       // ★★★ b101-bg-in-range the flow's sample rate and a locked range's answer (absent = the radio's rate / run alongside)
       bgModel.famRate = Number(j.famRate) > 0 ? Number(j.famRate) : 0;
       bgModel.lockedWait = j.lockedWait === true;
+      // ★★★ b101-bg-in-range a b101 setting chose everything / families with the switch off (it ran anyway): read as ON, as
+      //     the server reads it (vibe_bgdecode_config.h migratedOn) — the master switch now governs it
+      if ((j.everything === true || (Array.isArray(j.families) && j.families.length)) && !j.on && j.master !== true) bgModel.on = true;
       Object.assign(bgModel, bgMigrateFamilies(bgModel));   // ★ an older b101 family pick, as the groups it meant
       bgModel.profiles = Array.isArray(j.profiles) ? j.profiles.map(function (p) {
         const q = { centre: +p.centre || 0, from: p.from || "00:00", to: p.to || "00:00",
@@ -10864,7 +10880,9 @@ function bgLoad(r) {
     }
   }
   spRender();
-  if ($("bgOn")) $("bgOn").checked = bgModel.on;
+  // ★★★ b101-bg-in-range THE MASTER: on when background decoding or a whole-radio mode runs here
+  if ($("bgOn")) $("bgOn").checked = bgModel.on || !!(r && r.bgMode);
+  bgMasterPaint();
   if ($("bgEverything")) $("bgEverything").checked = bgModel.everything;
   bgFamWire();
   BGF.key = "";   // ★ another radio's skips: fetch again
@@ -10879,7 +10897,13 @@ function bgLoad(r) {
   }
   if (!$("bgOn").__wired) {
     $("bgOn").__wired = 1;
-    $("bgOn").addEventListener("change", function () { bgModel.on = $("bgOn").checked; bgRender(); });
+    $("bgOn").addEventListener("change", function () {
+      bgModel.on = $("bgOn").checked;
+      // ★★★ b101-bg-in-range the master off stops a whole-radio mode too (it sits under it)
+      const rr = typeof radio === "function" ? radio() : null;
+      if (!bgModel.on && rr && rr.bgMode) { rr.bgMode = ""; if (typeof keepMirror === "function") keepMirror(rr); if (typeof dabLandRender === "function") dabLandRender(); }
+      bgMasterPaint(); bgRender(); if (typeof bgEvPaint === "function") bgEvPaint();
+    });
     $("bgWait").addEventListener("change", function () { bgModel.waitMin = parseFloat($("bgWait").value) || 5; });
     if ($("bgKeepInRange")) $("bgKeepInRange").addEventListener("change", function () { bgModel.keepInRange = $("bgKeepInRange").checked; bgRender(); });
     if ($("releaseWhenIdle")) $("releaseWhenIdle").addEventListener("change", bgReleaseNote);
@@ -11366,7 +11390,9 @@ function dxCollect() {
   return JSON.stringify(out);
 }
 function bgCollect() {
-  bgModel.on = !!($("bgOn") && $("bgOn").checked);
+  // ★★★ b101-bg-in-range the master: a whole-radio mode keeps the profiles' own switch as it was; off is off for both
+  { const rr = typeof radio === "function" ? radio() : bgRadio; const m = !!($("bgOn") && $("bgOn").checked);
+    if (!(rr && rr.bgMode) || !m) bgModel.on = m; }
   bgModel.waitMin = parseFloat(($("bgWait") || {}).value) || 5;
   // ★ V12 beta90: unattended satellite passes ride along (absent unless set up — the server reads it the same way)
   spModel.on = !!($("spOn") && $("spOn").checked);
@@ -11387,6 +11413,7 @@ function bgCollect() {
   const out = { on: bgModel.on, waitMin: bgModel.waitMin, profiles: bgModel.profiles };
   if (!bgModel.keepInRange) out.keepInRange = false;    // ★ absent = on, as the server reads it
   if (bgModel.everything) out.everything = true;         // ★★★ rx888-everything: absent = off
+  if (bgModel.everything || famAny) out.master = true;   // ★★★ b101-bg-in-range `on` is the master for these (the server's toJson)
   // ★★★ b101 decode by family — absent unless set (vibe_bgdecode_config.h toJson's order)
   if (famAny) out.families = bgModel.families.slice();
   if ((bgModel.skip || []).length) out.skip = bgModel.skip.slice(0, 400);
@@ -14435,8 +14462,10 @@ const SEC_SUM = {
     : secOnOff(secC("rawIqOn"), "On" + (secV("rawIqStreams") ? " · " + secV("rawIqStreams") + " streams" : "")),
   "radio:where-new-listeners-land": () => secC("landKindMap") ? "Map · " + secT("mapLandWhich") : secC("landKindDab") ? "DAB · " + secT("dabLandStation")
     : (secV("landingFreq") ? secV("landingFreq") + " kHz " + secT("demodMode") : "Where the last listener left it"),
-  "radio:background-decoding": () => { const r = radio(); const ids = keepParse(r.bgMode || ""); if (ids.length) return ids.map(keepTokName).join(" + ");
-    return secC("bgOn") ? "Manual profiles" : "Off"; },
+  // ★★★ b101-bg-in-range the header follows the master switch: Off, or On and what runs
+  "radio:background-decoding": () => { const r = radio(); if (!secC("bgOn")) return "Off";
+    const ids = keepParse(r.bgMode || ""); if (ids.length) return "On \u00b7 " + ids.map(keepTokName).join(" + ");
+    return secC("bgEverything") ? "On \u00b7 Decode everything in range" : "On \u00b7 Manual profiles"; },
   "radio:broadcast-fm-defaults": () => secT("fmDeemph"),
   "radio:impulse-noise-blanker": () => secT("nbWide"),
   // ★★★ b100 LISTENER OPTIONS, one card (Stuart 11-30): the PIN (only where its part is drawn), the time limit, VFO A/B

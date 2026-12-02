@@ -42034,7 +42034,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     vibe::bg::Config bgEffectiveCfg() {
         vibe::bg::Config cfg;
         { std::lock_guard<std::mutex> lk(g_bgMtx); cfg = g_bgCfg; }
-        if (!cfg.everything && cfg.families.empty()) { bgEvWhy_.clear(); cfg.famRateHz = 0; return cfg; }   // ★ the rate is the plan's only
+        // ★★★ b101-bg-in-range nothing of the in-range plan runs unless Background Decoding (the master) is on
+        if (!vibe::bg::planRuns(cfg)) { bgEvWhy_.clear(); cfg.famRateHz = 0; return cfg; }   // ★ the rate is the plan's only
         std::string why;
         double lc = 0;
         if (!bgFamWindow(cfg, lc, why)) {
@@ -47447,6 +47448,9 @@ bool LocalSdrShim::setBackgroundDecoding(const std::string& json, std::string& e
         g_bgCfg = c;
     }
     g_bgCfgGen.fetch_add(1);
+    if (c.migratedOn)   // ★★★ b101-bg-in-range
+        LOGI("background decoding: an older setting chose Decode everything / families with Background Decoding off (it ran "
+             "anyway) \xe2\x80\x94 read as ON, so it carries on; Background Decoding is now the master switch for it");
     // ★★★ b97 (Stuart 11-28): a LOCKED radio never waits — say so, not "wait 300 s"
     if (c.on && g_vsLockedCentre.load() > 0.0)
         LOGI("background decoding: ON, %zu profile(s) — this radio's range is locked: it runs all the time, at once and "
