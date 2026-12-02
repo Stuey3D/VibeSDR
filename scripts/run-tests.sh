@@ -593,7 +593,8 @@ deps_for() {
     # ★★ V12 EAS / SAME (47 CFR § 11.31): the header format, LSB-first bits, the three bursts soft-combined, hours of noise → 0.
     test-same)          echo "android/app/src/main/cpp/decoders/same_decoder.cpp" ;;
     # ★★ V12 SELCAL (ICAO Annex 10 Vol III, Amendment 91 Table 3-1): 300 random codes over 32 tones, the dial, noise, DTMF, speech.
-    test-selcal)        echo "android/app/src/main/cpp/decoders/selcal_decoder.cpp" ;;
+    #    ★ b101 (12-02): the receiver reads a PFFFT (cobj-ndb); + VoiceNR for the recording's NR-100 % case.
+    test-selcal)        echo "android/app/src/main/cpp/decoders/selcal_decoder.cpp $VDSP/voice_clean.cpp" ;;
     test-ale)           echo "android/app/src/main/cpp/decoders/ale_decoder.cpp" ;;   # ★ V12 2G HF ALE (docs/v12/HF-DATA.md)
     test-textmodes)     echo "android/app/src/main/cpp/decoders/textmodes.cpp android/app/src/main/cpp/decoders/mt63.cpp" ;;   # ★ V12 MFSK / OLIVIA / THOR (pffft: cobj-ndb)
     # ★★ V12 the VARA HF tag (vibe_varatag.h — IDENTIFY ONLY, docs/v12/VARA-TAG.md): VARA-shaped generic OFDM tagged, every
@@ -668,7 +669,7 @@ cobjs_for() {
           || cc -O3 -ffp-contract=fast -c $AHF_USB_CFLAGS -o "$o" "$f" || return 1
         printf '%s ' "$o"
       done ;;
-    test-vormap|test-ndb|test-ndb-suspect|test-community|test-drm|test-drm-faad|test-drm-signal|test-drm-constellation|test-tone-id|test-textmodes|test-varatag|test-feld-hell|test-dxscan-fm|test-acars|test-acars-apps|test-vdl2|test-hfdl|test-avi-service|test-aircraft-share|test-rs41|test-rs41-service|test-sondes-types|test-dab-bank|test-orbcomm-slice|test-xpdr|test-maritime-combo)
+    test-selcal|test-vormap|test-ndb|test-ndb-suspect|test-community|test-drm|test-drm-faad|test-drm-signal|test-drm-constellation|test-tone-id|test-textmodes|test-varatag|test-feld-hell|test-dxscan-fm|test-acars|test-acars-apps|test-vdl2|test-hfdl|test-avi-service|test-aircraft-share|test-rs41|test-rs41-service|test-sondes-types|test-dab-bank|test-orbcomm-slice|test-xpdr|test-maritime-combo)
       local d="$OUT/cobj-ndb"; mkdir -p "$d"
       for f in $VDSP/third_party/pffft/pffft.c $KISS/kiss_fft.c $KISS/kiss_fftr.c; do
         local o="$d/$(basename "$f" .c).o"
@@ -2907,7 +2908,8 @@ fi
 #     The engine's numbers are vibeserver/test-sitora.cpp; the measuring bench is tools/sitor-bench/sitor_bench.sh.
 # ★★ V12 EAS / SAME and SELCAL in the WEB client (2026-10-31): a real server fed tools/alert-bench/alert_clip, headless Edge.
 printf '\n\033[1m── SAME + SELCAL (end to end: the web client on a real server) ──\033[0m\n'
-if [ -n "${VIBESERVER_BIN:-}" ] && c++ -std=c++17 -O2 -I android/app/src/main/cpp -o "$OUT/alert_clip" tools/alert-bench/alert_clip.cpp android/app/src/main/cpp/decoders/selcal_decoder.cpp \
+if [ -n "${VIBESERVER_BIN:-}" ] && cc -O2 -c -o "$OUT/pffft_alert.o" android/app/src/main/cpp/vibedsp/third_party/pffft/pffft.c \
+   && c++ -std=c++17 -O2 -I android/app/src/main/cpp -o "$OUT/alert_clip" tools/alert-bench/alert_clip.cpp android/app/src/main/cpp/decoders/selcal_decoder.cpp "$OUT/pffft_alert.o" \
    && "$OUT/alert_clip" "$OUT/alerts.cu8" >/dev/null; then
   VIBE_ALERT_CLIP="$OUT/alerts.cu8" node scripts/test-web-alerts.mjs; rc=$?
   if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi

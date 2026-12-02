@@ -1,6 +1,7 @@
 // decoders/selcal_decoder.cpp — see selcal_decoder.h. SELCAL from ICAO Annex 10 Vol III Part II Ch 3 (Amendment 91).
 #include "decoders/selcal_decoder.h"
 #include "decoders/digimodes/q65_simd.h"
+#include "vibedsp/third_party/pffft/pffft.h"
 
 #include <algorithm>
 #include <cmath>
@@ -8,7 +9,28 @@
 
 namespace vibe {
 
-namespace { constexpr double kWinSec = 0.2; const double kOffHz[3] = { -4.0, 0.0, 4.0 }; }
+namespace {
+constexpr double kWinSec = 0.2;
+constexpr int kFft = 4096;               // 1600 samples zero-padded: 1.95 Hz bins at 8 kHz
+constexpr double kDialStep = 2.0;        // Hz; offsets −20 … +20
+constexpr float kStrictOver = 8.0f;      // 9 dB: the weaker tone over the floor (a strict window)
+constexpr float kContOver = 4.0f;        // 6 dB: the weaker tone over the floor (a pulse going on)
+constexpr float kBalance = 0.0316f;      // 15 dB: the weaker under the stronger (a strict window)
+constexpr float kThird = 0.16f;          // 8 dB: the third under the weaker (a strict window)
+constexpr double kGapMax = 0.65;         // between the pulses' windows' centres (≈ the gap ± 0.1 s): a gap ≤ 0.4 s and a little
+constexpr float kHeld = 0.6f;            // a pulse: ≥ 60 % of its windows reading its pair (strict, or its two strongest) …
+constexpr float kStrictShare = 0.4f;     // … and ≥ 40 % strict (a call: 85–100 %; AM music: ≤ 35 %)
+constexpr double kMinPulse = 0.7, kMaxPulse = 1.6;   // ★ measured (≈ the true length): ICAO 1.0 ± 0.25 s, and a little
+constexpr float kPure = 0.3f;            // ★ a strict window: the pair ≥ 30 % of the energy in 250–2700 Hz (see purity)
+constexpr float kTie = 0.79f;            // 1 dB: offsets this close in evidence are a tie
+constexpr int kContSpan = 2;             // a pulse going on: its pair looked for within ±2 offsets (±4 Hz)
+constexpr int kCodeDials = 3;            // a code: its two pulses' offsets within 3 steps (6 Hz)
+constexpr double kSpanOver = 0.13;       // ★ a pulse D s long is followed for D + 0.08 s of window centres (its pair is the two strongest while a window holds ≥ ≈ 40 ms of it): D ≈ span + hop − 0.13
+constexpr double kGapUnder = 0.0;        // the gap reported = between the windows' centres (≈ the true gap − 0.05 … 0.1 s; 0 → 0.05)
+constexpr int kHist = 13;                // windows of tone levels kept (0.65 s) — a pulse's onset
+constexpr float kOnset = 0.25f;          // 6 dB: each tone of a pulse that much lower before it began
+inline double dialOf(int d) { return (d - SelcalDecoder::kDials / 2) * kDialStep; }
+}
 
 // ★ Table 3-1, in its own order (Red A … Red S, then the SELCAL32 tones Red T … Red 9)
 const double SelcalDecoder::kHz[kTones] = {
@@ -24,14 +46,31 @@ SelcalDecoder::SelcalDecoder(double rateHz) {
     dec_ = std::max(1, (int)std::floor(rateHz / 8000.0 + 0.5));
     fs_ = rateHz / dec_;
     N_ = (int)std::floor(kWinSec * fs_ + 0.5);
+    if (N_ > kFft) N_ = kFft;
     hop_ = (int)std::floor(0.05 * fs_ + 0.5);
-    hann_.resize((size_t)N_); ring_.assign((size_t)N_, 0.f); win_.resize((size_t)N_);
+    hann_.resize((size_t)N_); ring_.assign((size_t)N_, 0.f);
     for (int i = 0; i < N_; ++i) hann_[(size_t)i] = (float)(0.5 - 0.5 * std::cos(2 * M_PI * (i + 0.5) / N_));
-    // ★ three dial offsets (−4, 0, +4 Hz): a mistuned SSB dial moves BOTH tones by the same Hz, so the pair is judged at
-    //   whichever offset holds it best — 96 Goertzels a window, still four a lane
-    coef_.resize((size_t)kTones * 3);
-    for (int o = 0; o < 3; ++o)
-        for (int k = 0; k < kTones; ++k) coef_[(size_t)(o * kTones + k)] = (float)(2.0 * std::cos(2 * M_PI * (kHz[k] + kOffHz[o]) / fs_));
+    fft_ = pffft_new_setup(kFft, PFFFT_REAL);
+    fin_ = (float*)pffft_aligned_malloc(kFft * sizeof(float));
+    fout_ = (float*)pffft_aligned_malloc(kFft * sizeof(float));
+    work_ = (float*)pffft_aligned_malloc(kFft * sizeof(float));
+    std::fill(fin_, fin_ + kFft, 0.f);
+    pow_.assign(kFft / 2, 0.f);
+    hist_.assign((size_t)kHist * kDials * kTones, 0.f);
+    // ★ each (dial offset, tone): the bin nearest the tone moved by the offset (≤ 0.98 Hz from it: ≤ 0.2 dB lost) — the old
+    //   receiver's Goertzel at the exact frequency, 21 offsets for the price of one FFT. ★ NOT a range of bins: a range lets
+    //   a strong tone's skirt, or a SELCAL32 neighbour, be read as a tone at some other offset (tried, 12-02: a quarter of
+    //   clean synthetic codes lost to such "pairs").
+    const double binHz = fs_ / kFft;
+    bin_.resize((size_t)kDials * kTones);
+    for (int d = 0; d < kDials; ++d)
+        for (int k = 0; k < kTones; ++k)
+            bin_[(size_t)(d * kTones + k)] = std::max(1, std::min(kFft / 2 - 2, (int)std::lround((kHz[k] + dialOf(d)) / binHz)));
+}
+
+SelcalDecoder::~SelcalDecoder() {
+    if (fft_) pffft_destroy_setup((PFFFT_Setup*)fft_);
+    pffft_aligned_free(fin_); pffft_aligned_free(fout_); pffft_aligned_free(work_);
 }
 
 void SelcalDecoder::feed(const float* x, int n) {
@@ -48,90 +87,220 @@ void SelcalDecoder::feed(const float* x, int n) {
     }
 }
 
+/* ★★ PURITY: the share of the passband's energy (250–2700 Hz) in the pair's two main lobes (±5 bins, ≈ ±10 Hz). A call
+ *  is two tones and nothing else — Shannon's held 95–97 % — while WEFAX (1500–2300 Hz: S, 8 and 9 within the dial's
+ *  reach), music on AM and voice spread theirs: without it they made "codes" (S8-Q9 on a Northwood chart, BG-L8 on 6150
+ *  AM). 30 % keeps a call down to ≈ −3 dB SNR in 3 kHz. */
+float SelcalDecoder::purity_(int d, int a, int b) const {
+    double e = 0;
+    for (int k : {a, b}) { const int c = bin_[(size_t)(d * kTones + k)]; for (int i = std::max(1, c - 5); i <= c + 5; ++i) e += pow_[(size_t)i]; }
+    return (float)(e / band_);
+}
+
+SelcalDecoder::Pick SelcalDecoder::pick_(int m0, int m1, int m2, int m3) const {
+    Pick r;
+    for (int d = 0; d < kDials; ++d) {
+        const float* q = &tone_[d * kTones];
+        int a = -1, b = -1, c = -1;
+        for (int k = 0; k < kTones; ++k) {
+            if (k == m0 || k == m1 || k == m2 || k == m3) continue;
+            if (a < 0 || q[k] > q[a]) { c = b; b = a; a = k; }
+            else if (b < 0 || q[k] > q[b]) { c = b; b = k; }
+            else if (c < 0 || q[k] > q[c]) c = k;
+        }
+        float srt[kTones]; std::copy(q, q + kTones, srt);
+        std::nth_element(srt, srt + kTones / 2, srt + kTones);
+        const float floor = srt[kTones / 2] + 1e-20f;
+        r.x1[d] = a; r.x2[d] = b; r.q1s[d] = q[a] / floor; r.q2s[d] = q[b] / floor; r.weak[d] = q[b];
+        r.strict[d] = q[b] >= kStrictOver * floor && q[b] >= kBalance * q[a] && q[c] <= kThird * q[b] && purity_(d, a, b) >= kPure;
+    }
+    /* ★ the strict window's offset: the best evidence. Offsets within 1 dB of it are a tie, broken by how well the pair
+     *  fits ONE dial: a mistuned SSB dial moves both tones by the same Hz, so the two tones' errors (each read off its bin,
+     *  parabola-interpolated, less its Table 3-1 frequency) agree — a SELCAL32 neighbour pair read through the wrong
+     *  offset leaves them ≈ 2 Hz apart (A+10 / B+10 read as T−6.6 / U−8.5). Equal fits (the same pair at neighbouring
+     *  offsets) → the offset nearest the last code's dial. */
+    // ★ offsets compared by the weaker tone's own level — not by its ratio to that offset's floor, which differs between
+    //   offsets (each reads other bins) and in a quiet band swings by dB for nothing
+    float best = 0.f;
+    for (int d = 0; d < kDials; ++d) if (r.strict[d] && r.weak[d] > best) { best = r.weak[d]; r.bestD = d; }
+    if (r.bestD >= 0) {
+        const double binHz = fs_ / kFft;
+        auto errHz = [&](int d, int k) {
+            const int b = bin_[(size_t)(d * kTones + k)];
+            const float y0 = pow_[(size_t)b - 1], y1 = pow_[(size_t)b], y2 = pow_[(size_t)b + 1];
+            const float den = y0 - 2 * y1 + y2;
+            const double del = den < 0 ? std::max(-0.5, std::min(0.5, 0.5 * (y0 - y2) / den)) : 0.0;
+            return (b + del) * binHz - kHz[k];
+        };
+        auto misfit = [&](int d) { return std::fabs(errHz(d, r.x1[d]) - errHz(d, r.x2[d])); };
+        double bestFit = misfit(r.bestD);
+        for (int d = 0; d < kDials; ++d) {
+            if (!r.strict[d] || d == r.bestD || r.weak[d] < kTie * best) continue;
+            const double f = misfit(d);
+            if (f < bestFit - 0.5 || (f <= bestFit + 0.5 && std::fabs(dialOf(d) - dialEst_) < std::fabs(dialOf(r.bestD) - dialEst_))) {
+                r.bestD = d; bestFit = std::min(bestFit, f);
+            }
+        }
+    }
+    return r;
+}
+
 void SelcalDecoder::window() {
     using namespace q65v;
-    // unwrap the ring, remove the mean, weight
+    // unwrap the ring, remove the mean, weight (the rest of fin_ stays zero: the padding)
     double mean = 0;
     for (int i = 0; i < N_; ++i) mean += ring_[(size_t)i];
     mean /= N_;
-    float e = 0;
     for (int i = 0; i < N_; ++i) {
-        const float v = (ring_[(size_t)((rPos_ + i) < N_ ? rPos_ + i : rPos_ + i - N_)] - (float)mean) * hann_[(size_t)i];
-        win_[(size_t)i] = v; e += v * v;
+        const int j = rPos_ + i < N_ ? rPos_ + i : rPos_ + i - N_;
+        fin_[i] = (ring_[(size_t)j] - (float)mean) * hann_[(size_t)i];
     }
-    // ★ Goertzel, four tones a lane (24 groups: 32 tones × 3 offsets): s = x + c·s1 − s2; power = s1² + s2² − c·s1·s2
-    float pw[kTones * 3];
-    for (int g = 0; g < kTones * 3 / 4; ++g) {
-        const V c = ld(&coef_[(size_t)g * 4]);
-        V s1 = set1(0.f), s2 = set1(0.f);
-        for (int i = 0; i < N_; ++i) {
-            const V s = add(set1(win_[(size_t)i]), sub(mul(c, s1), s2));
-            s2 = s1; s1 = s;
-        }
-        const V p = sub(add(mul(s1, s1), mul(s2, s2)), mul(mul(c, s1), s2));
-        st(&pw[g * 4], p);
+    pffft_transform_ordered((PFFFT_Setup*)fft_, fin_, fout_, work_, PFFFT_FORWARD);
+    // fout_: [r0, r(N/2), r1, i1, r2, i2, …] — powers four bins a lane (bin 0 unused)
+    for (int k = 0; k < kFft / 2; k += 4) {
+        V re, im; ld2(fout_ + 2 * k, re, im);
+        st(pow_.data() + k, add(mul(re, re), mul(im, im)));
     }
-    (void)e;
-    /* ★★ A PULSE: at the best offset, two tones ≥ 9 dB over the floor (the median of the 32 at that offset), within 6 dB of
-     *  each other, and the third ≥ 8 dB under the weaker. The floor is the tones' own — so a loud band (voice) raises it. */
-    bool pulse = false; float snr = 0; int a = -1, b = -1;
-    float bestScore = 0;
-    for (int o = 0; o < 3; ++o) {
-        const float* q = &pw[o * kTones];
-        int x1 = -1, x2 = -1, x3 = -1;
-        for (int k = 0; k < kTones; ++k) {
-            if (x1 < 0 || q[k] > q[x1]) { x3 = x2; x2 = x1; x1 = k; }
-            else if (x2 < 0 || q[k] > q[x2]) { x3 = x2; x2 = k; }
-            else if (x3 < 0 || q[k] > q[x3]) x3 = k;
-        }
-        float srt[kTones]; for (int k = 0; k < kTones; ++k) srt[k] = q[k];
-        std::nth_element(srt, srt + kTones / 2, srt + kTones);
-        const float floor = srt[kTones / 2] + 1e-20f;
-        const bool ok = q[x2] >= 8.0f * floor && q[x2] >= 0.25f * q[x1] && q[x3] <= 0.16f * q[x2];
-        if (ok && q[x2] / floor > bestScore) {
-            bestScore = q[x2] / floor; pulse = true; a = x1; b = x2;
-            snr = 10.0f * std::log10(bestScore);
+    // each (offset, tone): the strongest bin in its range
+    for (int i = 0; i < kDials * kTones; ++i) tone_[i] = pow_[(size_t)bin_[(size_t)i]];
+    {   // the energy in 250–2700 Hz (the SSB passband a call can be in)
+        const double binHz = fs_ / kFft;
+        double e = 0; for (int b = (int)(250 / binHz); b <= (int)(2700 / binHz); ++b) e += pow_[(size_t)b];
+        band_ = (float)e + 1e-20f;
+    }
+    // per offset: the three strongest tones and the floor (the median of the 32)
+    /* ★ the window read twice, never counting the tones of a first pulse waiting for its second — a tone of it that
+     *  rings on into the second (a tail: Stuart's 17:38 waterfall, the lowest tone one trace through both pulses) is then
+     *  neither the second pulse's "third tone" nor half of a pair; a code never repeats a designation, so nothing is lost.
+     *  `all` for the pulse being followed; `fresh` also without that pulse's tones, for the next to begin under its tail. */
+    const int wA = havePulse_ ? pA_ : -1, wB = havePulse_ ? pB_ : -1;   // the first pulse, waiting for its second
+    const Pick all = pick_(wA, wB, -1, -1);
+    const Pick fresh = curA_ >= 0 ? pick_(wA, wB, curA_, curB_) : all;
+    // ★ a pulse going on: its pair still the two strongest near its offset, the weaker ≥ 6 dB over the floor (any balance)
+    /* ★ a pulse going on: cont 2 = its pair still the two strongest near its offset, the weaker ≥ 6 dB over the floor
+     *  (any balance); cont 1 = one of its tones still the strongest, ≥ 9 dB over the floor — the other in a fade deeper
+     *  than the noise (HF: one tone of a pulse can vanish for a few tenths of a second while the other holds). */
+    int cont = 0;
+    if (curA_ >= 0) {
+        for (int d = std::max(0, curD_ - kContSpan); d <= std::min(kDials - 1, curD_ + kContSpan) && cont < 2; ++d) {
+            const bool pair = (all.x1[d] == curA_ && all.x2[d] == curB_) || (all.x1[d] == curB_ && all.x2[d] == curA_);
+            if (pair && all.q2s[d] >= kContOver) cont = 2;
+            else if ((all.x1[d] == curA_ || all.x1[d] == curB_) && all.q1s[d] >= kStrictOver) cont = 1;
         }
     }
-    if (pulse) { if (a > b) std::swap(a, b); step(a, b, snr); }
-    else step(-1, -1, 0);
+    Cand same{}, next{};
+    if (all.bestD >= 0) { same.a = std::min(all.x1[all.bestD], all.x2[all.bestD]); same.b = std::max(all.x1[all.bestD], all.x2[all.bestD]); same.d = all.bestD; same.snr = 10.0f * std::log10(all.q2s[all.bestD]); }
+    if (fresh.bestD >= 0) {
+        next.a = std::min(fresh.x1[fresh.bestD], fresh.x2[fresh.bestD]); next.b = std::max(fresh.x1[fresh.bestD], fresh.x2[fresh.bestD]);
+        next.d = fresh.bestD; next.snr = 10.0f * std::log10(fresh.q2s[fresh.bestD]);
+        next.weak = std::min(tone_[next.d * kTones + next.a], tone_[next.d * kTones + next.b]);
+    }
+    step(same, next, cont);
+    std::copy(tone_, tone_ + kDials * kTones, hist_.begin() + (ptrdiff_t)histPos_ * kDials * kTones);
+    if (++histPos_ == kHist) histPos_ = 0;
+    if (histN_ < kHist) ++histN_;
 }
 
-void SelcalDecoder::step(int a, int b, float snr) {
+/* ★★ A PULSE IS KEYED: both its tones must have been ≥ 6 dB lower, at its offset, in some window that ended before it
+ *  began (0.2–0.65 s back). Two steady carriers that happen to sit on two tones (a WSPR receiver's birdies: 1500 and
+ *  1570 Hz = S and 9 at +20 / +12 Hz) are there before as well, and are never a pulse. A second pulse sent hard on the
+ *  first passes: during the first its tones are off. */
+bool SelcalDecoder::onsetOk(int a, int b, int d) const {
+    const float* q = &tone_[d * kTones];
+    for (int back = 4; back <= kHist && back <= histN_; ++back) {   // ★ the 3 newest windows overlap the onset
+        const int slot = ((histPos_ - back) % kHist + kHist) % kHist;
+        const float* h = &hist_[(size_t)slot * kDials * kTones + (size_t)d * kTones];
+        if (h[a] <= kOnset * q[a] && h[b] <= kOnset * q[b]) return true;
+    }
+    return false;
+}
+
+void SelcalDecoder::vote(const Cand& c) {
+    ++curStrict_; snrAcc_ += c.snr;
+    for (int i = 0; i < nVotes_; ++i)
+        if (votes_[i].a == c.a && votes_[i].b == c.b) {
+            ++votes_[i].n; votes_[i].snr += c.snr;
+            if (c.snr > votes_[i].best) { votes_[i].best = c.snr; votes_[i].d = c.d; }
+            lead_();
+            return;
+        }
+    if (nVotes_ < kVotes) { votes_[nVotes_++] = Vote{c.a, c.b, c.d, 1, c.snr, c.snr}; }
+    lead_();
+}
+
+/** The run follows its leading reading (its pair and offset are what `cont` looks for). */
+void SelcalDecoder::lead_() {
+    int vi = 0; for (int i = 1; i < nVotes_; ++i) if (votes_[i].n > votes_[vi].n) vi = i;
+    if (nVotes_ && (votes_[vi].a != curA_ || votes_[vi].b != curB_)) { curA_ = votes_[vi].a; curB_ = votes_[vi].b; curD_ = votes_[vi].d; curBest_ = votes_[vi].best; }
+}
+
+void SelcalDecoder::step(const Cand& same, const Cand& next, int cont) {
     const double tc = t_ - 0.5 * kWinSec;   // the window's centre
     const double hop = hop_ / fs_;
     auto closeRun = [&]() {
         if (curA_ < 0) return;
-        const double dur = (curEnd_ - curStart_) + hop + 0.15;   // ★ windows mostly inside a pulse cover ≈ D − 0.15 s
-        const int ra = curA_, rb = curB_;
+        const double dur = (curEnd_ - curStart_) + hop - kSpanOver;   // ★ see kSpanOver
+        // ★ the run's label: the reading of its tones most of its strict windows chose (see vote)
+        int vi = 0; for (int i = 1; i < nVotes_; ++i) if (votes_[i].n > votes_[vi].n) vi = i;
+        const int ra = votes_[vi].a, rb = votes_[vi].b, rd = votes_[vi].d, rs = curStrict_;
         const double s0 = curStart_, s1 = curEnd_;
-        const float snrMean = curN_ ? snrAcc_ / (float)curN_ : 0.f;
-        curA_ = curB_ = -1; curN_ = 0; snrAcc_ = 0;
+        const float snrMean = votes_[vi].n ? votes_[vi].snr / (float)votes_[vi].n : 0.f;
+        curA_ = curB_ = -1; curStrict_ = 0; snrAcc_ = 0; nVotes_ = 0;
         // ★ a window spanning a short gap holds one tone of each pulse — a brief "pair" (≤ 0.4 s) there is the change-over,
         //   not a new pulse, and must not throw the first pulse away
-        if (dur < 0.6) { if (dur > 0.4 + hop) havePulse_ = false; return; }
-        if (dur > 1.6) { havePulse_ = false; return; }
+        if (dur < kMinPulse) { if (dur > 0.4 + hop) havePulse_ = false; return; }
+        /* ★ HELD: most of the pulse's windows read the SAME pair strictly (a call: 18–21 of ≈ 20; music on AM or a WEFAX
+         *  chart: a third to a half, their "pair" changing under them) — or, in a fade, still its two strongest tones */
+        const int spanW = (int)std::lround((s1 - s0) / hop) + 1;
+        const int held = votes_[vi].n + curPair_;
+        curPair_ = 0;
+        if (dur > kMaxPulse || rs < 3 || held < kHeld * spanW || votes_[vi].n < kStrictShare * spanW) { havePulse_ = false; return; }
         if (havePulse_) {
-            const double gap = s0 - pEnd_;
+            const double gap = s0 - pEnd_;   // between the windows' centres: the windows straddling the gap are neither pulse
             const bool disjoint = ra != pA_ && ra != pB_ && rb != pA_ && rb != pB_;
-            if (gap >= 0.5 * hop && gap <= 0.75 && disjoint) {   // ★ a 0.1 s gap is often one hop between the runs
+            if (gap > 0 && gap <= kGapMax && disjoint && std::abs(rd - pD_) <= kCodeDials) {
                 Code c;
                 c.code = std::string() + kName[pA_] + kName[pB_] + "-" + kName[ra] + kName[rb];
-                c.pulse1 = (float)((pEnd_ - pStart_) + hop + 0.15); c.pulse2 = (float)dur; c.gap = (float)std::max(0.0, gap - 0.15);
-                c.snrDb = snrMean;
+                c.pulse1 = (float)((pEnd_ - pStart_) + hop - kSpanOver); c.pulse2 = (float)dur; c.gap = (float)std::max(0.0, gap - kGapUnder);
+                c.snrDb = 0.5f * (pSnr_ + snrMean);
                 havePulse_ = false;
+                dialEst_ = 0.5 * (dialOf(pD_) + dialOf(rd));
                 if (c.code != last_ || t_ - lastT_ > 20.0) { last_ = c.code; lastT_ = t_; if (onCode) onCode(c); }
                 else lastT_ = t_;
                 return;
             }
         }
-        pA_ = ra; pB_ = rb; pStart_ = s0; pEnd_ = s1; havePulse_ = true;
+        pA_ = ra; pB_ = rb; pD_ = rd; pStart_ = s0; pEnd_ = s1; pSnr_ = snrMean; havePulse_ = true;
     };
-    if (a >= 0 && a == curA_ && b == curB_) { curEnd_ = tc; ++curN_; snrAcc_ += snr; return; }
-    if (a < 0 && curA_ >= 0 && tc - curEnd_ <= hop * 1.5) return;   // ★ one window lost to noise inside a pulse is bridged
-    closeRun();
-    if (havePulse_ && tc - pEnd_ > 0.9) havePulse_ = false;          // no second pulse came
-    if (a >= 0) { curA_ = a; curB_ = b; curStart_ = curEnd_ = tc; curN_ = 1; snrAcc_ = snr; }
+    auto open = [&](const Cand& c) {
+        if (c.a < 0 || !onsetOk(c.a, c.b, c.d)) return;
+        curA_ = c.a; curB_ = c.b; curD_ = c.d; curBest_ = c.snr; curStart_ = curEnd_ = curSeen_ = tc; curStrict_ = 0; snrAcc_ = 0;
+        nVotes_ = 0; curPair_ = 0; vote(c);
+    };
+    if (curA_ >= 0 && same.a == curA_ && same.b == curB_) {
+        // a strict window of the pulse being followed — its offset follows the best evidence so far
+        curEnd_ = curSeen_ = tc; vote(same);
+        if (same.snr > curBest_) { curBest_ = same.snr; curD_ = same.d; }
+    } else if (curA_ >= 0 && same.a >= 0 && (cont == 2 || same.a == curA_ || same.a == curB_ || same.b == curA_ || same.b == curB_)) {
+        /* ★★ the same tones, read another way: the run's pair is still the two strongest near its offset, yet this window's
+         *  best reading is another pair at another offset (B,D at the true dial = T,V at +18 Hz: a low pair and its SELCAL32
+         *  neighbours) — or a reading that shares a tone with the run's (its first window, half in the pulse, read one tone
+         *  at the wrong offset). Each strict window votes; the run follows, and is labelled by, the reading most chose. */
+        curEnd_ = curSeen_ = tc; vote(same);
+    } else if (curA_ >= 0 && next.a >= 0 && cont < 2 && onsetOk(next.a, next.b, next.d)) {
+        // ★ a new pair, keyed, where the pulse being followed has gone (or left only a tail): the next pulse
+        closeRun();
+        if (havePulse_ && tc - pEnd_ > 0.9) havePulse_ = false;
+        open(next);
+    } else if (curA_ >= 0 && cont > 0) {   // the pulse goes on (a fade, an unbalanced pair, one tone in a deep fade)
+        curEnd_ = curSeen_ = tc; if (cont == 2) ++curPair_;
+    } else if (curA_ >= 0 && next.a < 0 && tc - curSeen_ <= hop * 2.5) {
+        // ★ up to two windows lost to noise inside a pulse are bridged (the pulse's end is where it was last seen)
+    } else {
+        closeRun();
+        if (havePulse_ && tc - pEnd_ > 0.9) havePulse_ = false;          // no second pulse came
+        open(next);
+    }
     const int st = curA_ >= 0 ? 1 : 0;
     if (st != state_) { state_ = st; if (onState) onState(st); }
 }
