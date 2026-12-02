@@ -285,7 +285,17 @@ export function liveBadges(rows: Array<{ live?: boolean; others?: string[] }>): 
  *  busiest first. Hidden when nothing is live. */
 export interface RateRow { name: string; rate: string; live: boolean; words?: string; mine?: boolean }
 export interface RateIn { mine?: { name: string; perMin?: number; perSec?: number; words?: string } | null;
-                          feeds?: Array<{ title: string; label?: string; state?: string; perSec?: number | null }> }
+                          feeds?: Array<{ title: string; label?: string; state?: string; perSec?: number | null }>;
+                          /** ★★ b101 the server's own decoders across every radio (HFDL's background channels and listeners —
+                           *  aircraft.json "hfdlRate"): each its messages a minute; left out when it has none */
+                          server?: Array<{ name: string; perMin?: number | null; words?: string }> }
+/** ★★ b101 (Stuart 12-02: "no messages per minute count though for HFDL") the server's HFDL rate (aircraft.json "hfdlRate",
+ *  SharedAircraft.hfdlRate) as a rate row's input — [] when no HFDL decoder runs on the server. The web map and the app's. */
+export function serverRateIn(shared: { hfdlRate?: number } | null | undefined): NonNullable<RateIn['server']> {
+  const r = shared?.hfdlRate;
+  return typeof r === 'number' && Number.isFinite(r) && r >= 0
+    ? [{ name: 'HFDL', perMin: r, words: 'HFDL messages decoded on this server (every radio, background decoding included)' }] : [];
+}
 const LIVE_STATE = /connected|listening|live|ok/i;
 export function fmtRate(n: number): string { return n >= 100 ? Math.round(n).toLocaleString('en-GB') : n.toFixed(n < 10 ? 1 : 0); }
 /* ★★★ b98 each row in ITS OWN unit (mapCards.ts rateUnit: under 1 a second → a minute) — the title says which */
@@ -300,6 +310,10 @@ export function rateRows(x: RateIn): RateRow[] {
   for (const f of x.feeds ?? []) if (typeof f.perSec === 'number' && Number.isFinite(f.perSec)) {
     feeds.push({ name: f.title, rate: rateUnit(f.perSec), live: LIVE_STATE.test(f.state ?? ''), ps: f.perSec,
                  words: `${(f.label || 'adsb').toUpperCase()} feed · ${f.state || 'unknown'} · messages a ${rateUnitWord(f.perSec)}` });
+  }
+  for (const d of x.server ?? []) if (typeof d.perMin === 'number' && Number.isFinite(d.perMin) && d.perMin >= 0) {
+    const ps = d.perMin / 60;
+    feeds.push({ name: d.name, rate: rateUnit(ps), live: true, ps, words: `${d.words || d.name} · messages a ${rateUnitWord(ps)}` });
   }
   if (!out.length) feeds.sort((a, b) => b.ps - a.ps);   // the busiest first (by the number, never the text: units differ)
   return [...out, ...feeds.map(({ ps: _ps, ...r }) => r)];

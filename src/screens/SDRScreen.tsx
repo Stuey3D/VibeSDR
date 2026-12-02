@@ -303,7 +303,7 @@ import SpecRatioOverlay  from '../components/SpecRatioOverlay';
 import MapOverlay, { type MapKind } from '../components/MapOverlay';
 import { mwfStoreNew, type MwfFrame, type MwfStore } from '../components/MapMiniWaterfall';   // ★★★ beta97 the map drawer's waterfall
 import type { MapCardsIn } from '../components/MapChrome';
-import { gainRowFor, rateRows, rateChip, mapSpecWanted, serversRows, sourceRows, layerOthers, layerOtherCounts, layerPosWords } from '../utils/mapChrome';
+import { gainRowFor, rateRows, rateChip, serverRateIn, mapSpecWanted, serversRows, sourceRows, layerOthers, layerOtherCounts, layerPosWords } from '../utils/mapChrome';
 import { statsSeen, statsSections, statsObsOfShared, type StatsStore } from '../utils/mapStats';
 import { avBandFor, wfModelChannels, wfModelIsm, wfModelNdb, wfModelVfo, wfModelVor, type MapWfModel, type WfSeen } from '../utils/mapWfModel';
 import { ismChannelSignals, ismChannelsKey, withIsmChannels, ismChsHold, type IsmChsHeld } from '../utils/ismChannels';
@@ -16491,7 +16491,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     const mine = adsbLiveHere && adsbReport?.msgRate != null ? { name: 'ADS-B', perSec: adsbReport.msgRate }
       : avOn && avReport?.msgRate != null ? { name: avReport.bandName || 'DATALINK', perMin: avReport.msgRate }
       : aisOn && aisReport ? { name: 'AIS', perMin: aisReport.msgRate } : null;
-    const rate = rateRows({ mine: asViewer ? null : mine, feeds: avShared?.feeds ?? [] });
+    const rate = rateRows({ mine: asViewer ? null : mine, feeds: avShared?.feeds ?? [], server: serverRateIn(avShared) });   // ★★ b101 + the server's HFDL msg/min
     // ── the drawer's waterfall: a live map over this radio (not the viewer); the span and markers fit the mode ──
     const wfOffered = !asViewer && isVibeServer && specPauseOk && (shownMap === 'airsea' || ismMapUp);
     let wfModel: MapWfModel | null = null;

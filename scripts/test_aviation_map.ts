@@ -124,6 +124,10 @@ const tbl = (extra: object) => sharedSanitise({ now: NOW, count: hourRows.length
 const live1 = tbl({ adsbLive: 1, adsbLast: 1, adsbNow: 4 });
 eq('the server\'s ADS-B state parsed', live1.adsb, { live: true, last: 1, off: false });
 eq('an older server: live unknown (null)', sharedSanitise({ aircraft: [] })!.adsb, { live: null, last: -1, off: false });
+// ★★ b101 the server's HFDL msg/min (aircraft.json "hfdlRate") — kept only when it is a sane number; absent = no HFDL running
+eq('hfdlRate parsed (per minute)', sharedSanitise({ aircraft: [], hfdlRate: 23.5 })!.hfdlRate, 23.5);
+eq('no hfdlRate (an older server / no HFDL decoder): absent, never 0', 'hfdlRate' in sharedSanitise({ aircraft: [] })!, false);
+eq('a bad hfdlRate is dropped', [sharedSanitise({ aircraft: [], hfdlRate: -1 })!.hfdlRate, sharedSanitise({ aircraft: [], hfdlRate: '9' })!.hfdlRate], [undefined, undefined]);
 eq('the window is a minute', AV_ADSB_NOW_SEC, 60);
 const r1 = avNowRule(avMerge(null, live1), live1);
 eq('ADS-B decoding: only the 4 heard in the last minute count (and 4CA97B + 4CA97C, for their VDL2)', r1.planes.length, 6);
