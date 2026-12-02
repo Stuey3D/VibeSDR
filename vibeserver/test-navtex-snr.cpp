@@ -1,12 +1,12 @@
 // test-navtex-snr.cpp — beta96 (Stuart 11-26): NAVTEX's SNR readout, measured on synthetic SITOR-B FSK at KNOWN SNRs.
 //
-// ★ DISPLAY ONLY — NavtexRx::measureBit reads the front end and writes nothing the decoder reads. These check that the
+// ★ DISPLAY ONLY — NavtexRx's measurement (fsk::Front::measure) reads the front end and writes nothing the decoder reads. These check that the
 //   number it reports is right: within ±1 dB of the SNR the signal was made with, in the BIT BANDWIDTH (100 Hz at
 //   100 baud, as the SITOR-A status reports). The noise is white,
 //   specified in 3 kHz), so bit-bandwidth SNR = SNR(3 kHz) + 10·log10(3000/100) = +14.8 dB.
 // Also: the 1-second slices (a mid-message fade reads low in the middle, and only there); the message's own SNR
 // carried in lastMessage (what the host sends in op 0x07); the signal / noise dBFS; the decoded text unchanged by it.
-#include "decoders/fsk_decoder.h"
+#include "decoders/navtex_rx.h"
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -122,11 +122,11 @@ int main() {
     std::printf("── 3. display only ──\n");
     { const Res r = run(audio(slots, 10, 5, [](double) { return 1.0; }));
       ok(r.text == msg, "clean 10 dB decode is exact with the meter running");
-      NavtexOptions o; o.rcDemod = false;
-      NavtexRx rx(48000, 500, 170, 100, false, o); double s, nz;
-      const auto a = audio(slots, 10, 5, [](double) { return 1.0; });
-      rx.process(a.data(), (int)a.size());
-      ok(!rx.snrOf(rx.lastMessage, s, nz), "the biquad front end (no exact noise bandwidth) reports no SNR rather than a wrong one"); }
+      // ★ b101: the old "biquad front end reports no SNR" check asserted an option of the replaced receiver; the
+      //   behaviour kept is "no measurement, no number": bits pushed straight into the coder carry no audio to measure
+      NavtexRx rx(48000, 500, 170, 100, false); double s, nz;
+      for (int k = 0; k < 3; ++k) for (uint8_t c : slots) for (int i = 0; i < 7; i++) rx.pushBit((c >> i & 1) ? 1.0 : -1.0);
+      ok(rx.lastMessage.clean > 0 && !rx.snrOf(rx.lastMessage, s, nz), "no audio measured (pushBit only): no SNR rather than a wrong one"); }
 
     if (fails) { std::printf("  %d FAILED\n", fails); return 1; }
     std::printf("  all passed\n");

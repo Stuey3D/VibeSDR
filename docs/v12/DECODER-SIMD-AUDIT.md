@@ -183,7 +183,7 @@ successors. The four-tone branch metric is a `vtbl` on NEON and a 16-scalar gath
   accumulator arrays and the count rose 1.5 G.
 - Remaining: `decodeAt` (47 % after). Its dot products are NEON already; the cost is the number of candidates.
 
-### RTTY / NAVTEX (`decoders/fsk_decoder.cpp`), RTTY auto (`rtty_auto.cpp`) — FIXED
+### RTTY / NAVTEX (was `decoders/fsk_decoder.cpp` — REPLACED in b101 by the clean-room `fsk_common` / `rtty_rx` / `navtex_rx`, docs/v12/CLEAN-FSK.md; this section describes the removed code), RTTY auto (`rtty_auto.cpp`) — FIXED
 
 - `FskDecoder`: `sampleCount % bitSampleCount` per sample (a library divide) is now a counter. RTTY auto went
   1961 → 1461 M per 15.9 s (**−26 %**; it runs several FskDecoders at once).

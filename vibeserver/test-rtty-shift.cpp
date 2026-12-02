@@ -3,13 +3,13 @@
 // ★★ WHY. A fade that costs the lock and finds it again within 5 s KEEPS the sender's shift (5dee869c, NickB: DWD's
 //    synop groups dropped back to letters). But the fade can swallow the LTRS itself, and then the next word printed in
 //    figures — Stuart on DDK2 4583 kHz: "FREQUENCIES 4583((0"" for "4583 KHZ", "DDK" DHU". A kept FIGURES shift is
-//    now provisional: the first printing character after the re-sync decides (Ita2::processChar). Covered:
+//    now provisional: the first printing character after the re-sync decides (Ita2::code). Covered:
 //     · the coder, code by code: a lost LTRS → the word back in letters; a synop group → still figures; '/', '.', '-'
 //       keep figures; space decides nothing; an explicit FIGS / LTRS always wins; NO re-sync = no change (a '$' in
 //       figures stays a '$'); a reset (≥ 5 s, never locked) is letters as before; a kept LETTERS shift is not judged;
 //     · the whole decoder on audio (50 Bd, 450 Hz, reverse — DWD): a second of silence where the LTRS was → "DDH7";
 //       a second of silence inside a synop line → the groups after it still print as digits.
-#include "decoders/fsk_decoder.h"
+#include "decoders/fsk_rx.h"   // FskDecoder, and Ita2 (decoders/rtty_rx.h)
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -20,13 +20,11 @@ using namespace vibe;
 static int fails = 0;
 static void ok(bool c, const std::string& what) { std::printf("  [%s] %s\n", c ? "PASS" : "FAIL", what.c_str()); if (!c) fails++; }
 
-// ITA2 (the decoder's table, fsk_decoder.cpp): letters and figures by code
+// ITA2 (ITU-T S.2, US figures — the test's own copy): letters and figures by code
 static const char* LT = "\0E\nA SIU\rDRJNFCKTZLWHYPQOBG\0MXV\0";
 static const char* FG = "\0" "3\n- \a87\r$4',!:(5\")2#6019?&\0./;\0";
 static const int LTRS = 31, FIGS = 27;
 
-/** 5N1 code word for the coder: start (0) at bit 0, data bits 1..5, stop (1) at bit 6. */
-static uint16_t word(int code) { return (uint16_t)((code << 1) | (1 << 6)); }
 static int codeOf(const char* t, char c) { for (int i = 1; i < 32; i++) if (t[i] == c) return i; return -1; }
 
 /** Codes for `text` as a sender sends them: a shift only when a character needs one; space/CR/LF never shift. */
@@ -40,31 +38,31 @@ static std::vector<int> encode(const std::string& text, bool& fig) {
     }
     return v;
 }
-/** Feed raw codes; returns the text (the coder prints one character late, so a trailing space flushes it). */
+/** Feed raw five-unit codes; returns the text. (A trailing space, flush(), ends a word for the checks below.) */
 static std::string feed(Ita2& c, const std::vector<int>& codes) {
     std::string out;
-    for (int k : codes) { const char32_t ch = c.processChar(word(k)); if (ch) out += (char)ch; }
+    for (int k : codes) { const char32_t ch = c.code(k); if (ch) out += (char)ch; }
     return out;
 }
 static std::string flush(Ita2& c) { return feed(c, { 4 }); }
 
 static void coder() {
     std::printf("── the coder: a kept figures shift after a re-sync ──\n");
-    {   // ★ the character held back for the shift look-ahead is PRINTED at a re-sync, not lost (Stuart's Pi 2, 2026-10-13)
-        Ita2 c("5N1"); bool fig = false;
+    {   // ★ b101: the clean-room coder holds NOTHING back (its shift rules need no look-ahead), so a re-sync can never
+        //   drop a held character — the 2026-10-13 bug (Stuart's Pi 2) cannot happen. What is asserted is that behaviour.
+        Ita2 c; bool fig = false;
         const std::string out = feed(c, encode("CQ DE", fig));
-        ok(out == "CQ D", "the coder holds the last character back (\"" + out + "\")");
-        ok(c.flushHeld() == U'E', "flushHeld prints the held 'E' — a re-sync no longer drops it");
-        ok(c.flushHeld() == 0, "...once: nothing is held after it");
-        Ita2 f("5N1"); fig = false;
-        feed(f, encode("4583", fig));
-        ok(f.flushHeld() == U'3', "a held figure prints as a figure ('3')");
-        Ita2 s2("5N1"); fig = false;
-        feed(s2, encode("DE", fig)); feed(s2, { FIGS });
-        ok(s2.flushHeld() == 0, "a held shift code prints nothing");
+        ok(out == "CQ DE", "every character prints as it arrives (\"" + out + "\") — nothing held to lose at a re-sync");
+        c.resync();
+        ok(feed(c, { 4 }) == " ", "...and a re-sync loses nothing after it");
+        Ita2 f; fig = false;
+        ok(feed(f, encode("4583", fig)) == "4583", "figures print as figures at once ('4583')");
+        Ita2 s2; fig = false;
+        const std::string de = feed(s2, encode("DE", fig)), sh = feed(s2, { FIGS });   // (in this order)
+        ok(de == "DE" && sh.empty(), "a shift code prints nothing");
     }
     {   // the LTRS before "DDH7" lost in the fade
-        Ita2 c("5N1"); bool fig = false;
+        Ita2 c; bool fig = false;
         std::string out = feed(c, encode("DE DDK2 ", fig));
         ok(c.inFigures(), "after \"DDK2 \" the coder is in figures");
         c.resync();                                     // the fade: the LTRS that came next was never seen
@@ -75,7 +73,7 @@ static void coder() {
         ok(out.find('$') == std::string::npos && out.find('#') == std::string::npos, "...and no '$' or '#' printed");
     }
     {   // KHZ after "4583 ", LTRS lost — Stuart's '"'
-        Ita2 c("5N1"); bool fig = false;
+        Ita2 c; bool fig = false;
         std::string out = feed(c, encode("FREQUENCIES 4583 ", fig));
         c.resync();
         out += feed(c, { 15, 20, 17, 4 });              // K H Z space
@@ -84,7 +82,7 @@ static void coder() {
            "lost LTRS before KHZ: KHZ, not '(#\"' (\"" + out + "\")");
     }
     {   // a synop line: the fade falls between groups — the groups after it stay digits
-        Ita2 c("5N1"); bool fig = false;
+        Ita2 c; bool fig = false;
         std::vector<int> a = encode("SYNOP 10384 41/96 ", fig), b = encode("82508 10118 8807/ 10100.8 -5 ", fig);
         std::string out = feed(c, a);
         c.resync();
@@ -93,39 +91,39 @@ static void coder() {
         ok(!c.provisional(), "...and the first digit settled it");
     }
     for (const char* first : { "/96 ", ".8 ", "-5 " }) {
-        Ita2 c("5N1"); bool fig = false;
+        Ita2 c; bool fig = false;
         feed(c, encode("41 ", fig)); c.resync();
         const std::string out = feed(c, encode(first, fig)) + flush(c);
         ok(out.rfind(std::string(first).substr(0, 3), 0) == 0, std::string("'") + first[0] + "' first after a re-sync keeps figures (\"" + out + "\")");
     }
     {   // a space decides nothing: the character after it does
-        Ita2 c("5N1"); bool fig = false;
+        Ita2 c; bool fig = false;
         feed(c, encode("4583 ", fig)); c.resync();
         std::string out = feed(c, { 4, 4, 15, 20, 17, 4 }) + flush(c);
         ok(out.find("KHZ") != std::string::npos, "spaces after a re-sync leave it provisional; the letter after decides (\"" + out + "\")");
     }
     {   // an explicit FIGS after the re-sync wins over the judgement
-        Ita2 c("5N1"); bool fig = false;
+        Ita2 c; bool fig = false;
         feed(c, encode("4583 ", fig)); c.resync();
         std::string out = feed(c, { FIGS, 9, 20, 4 }) + flush(c);
         ok(out.find("$#") != std::string::npos && !c.provisional(), "an explicit FIGS settles it: '$#' prints as sent (\"" + out + "\")");
     }
     {   // NO re-sync: nothing changes — a '$' in figures is a '$'
-        Ita2 c("5N1"); bool fig = false;
+        Ita2 c; bool fig = false;
         std::string out = feed(c, encode("4583 ", fig));
         ok(!c.provisional(), "no re-sync: not provisional");
         out += feed(c, { 9, 20, 4 }) + flush(c);
         ok(out.find("$#") != std::string::npos, "no re-sync: figures punctuation prints as figures (\"" + out + "\")");
     }
     {   // a long loss / never locked: reset, letters, as before
-        Ita2 c("5N1"); bool fig = false;
+        Ita2 c; bool fig = false;
         feed(c, encode("4583 ", fig)); c.reset();
         ok(!c.inFigures() && !c.provisional(), "reset (≥ 5 s or never locked): letters, not provisional");
         const std::string out = feed(c, { 23, 22, 4 }) + flush(c);   // Q P → letters as before
         ok(out.find("QP") != std::string::npos, "reset: 'QP' in letters as before (\"" + out + "\")");
     }
     {   // a kept LETTERS shift is never judged
-        Ita2 c("5N1"); bool fig = false;
+        Ita2 c; bool fig = false;
         feed(c, encode("CQ DE ", fig)); c.resync();
         ok(!c.provisional(), "a re-sync in letters is not provisional");
         const std::string out = feed(c, { 23, 22, 4 }) + flush(c);

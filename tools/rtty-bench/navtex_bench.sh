@@ -5,7 +5,7 @@
 #   tools/rtty-bench/navtex_bench.sh [cpp_dir=android/app/src/main/cpp] [seeds="0 1 2"]
 #
 # cpp_dir lets an OLD decoder be measured: e.g. `git worktree`/`git show main:…` the decoders into a folder with the
-# same layout (decoders/fsk_decoder.{h,cpp}, decoders/rtty_auto.{h,cpp}) and pass it here.
+# same layout (decoders/fsk_common, rtty_rx, navtex_rx, rtty_auto) and pass it here.
 # ★ Scored against the WHOLE reference (SCORE_FULL=1): a decoder that prints less is not let off the missing tail.
 # Env NAVTEX_OPTS is passed through to the decoder (rtty_wav), so one build can be measured with a feature off.
 set -u
@@ -13,7 +13,7 @@ cd "$(dirname "$0")/../.."
 C=${1:-android/app/src/main/cpp}; SEEDS=${2:-0 1 2}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 WAV=tools/rtty-bench/rtty_wav.cpp; [ -f $C/rtty_wav.cpp ] && WAV=$C/rtty_wav.cpp   # an old decoder brings its own harness
-c++ -std=c++17 -O2 -I$C -o $T/nav $WAV $C/decoders/fsk_decoder.cpp $C/decoders/rtty_auto.cpp || { echo "build failed"; exit 1; }
+c++ -std=c++17 -O2 -I$C -o $T/nav $WAV $C/decoders/fsk_common.cpp $C/decoders/rtty_rx.cpp $C/decoders/navtex_rx.cpp $C/decoders/rtty_auto.cpp || { echo "build failed"; exit 1; }
 # name | env for the synth | snr fade bursts/min burst_db | extra decoder args
 ROWS=(
   "clean 15 dB|                |15 0 0 0"

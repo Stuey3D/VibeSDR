@@ -15,7 +15,7 @@
 //    both show it with no protocol change.
 //  • It keeps watching: tones that move (a retune) or a winner whose errors climb start the search again.
 #pragma once
-#include "fsk_decoder.h"
+#include "fsk_rx.h"
 #include <cstdint>
 #include <functional>
 #include <memory>

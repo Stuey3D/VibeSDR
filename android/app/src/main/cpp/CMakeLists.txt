@@ -148,7 +148,7 @@ add_library(vibelocalsdr SHARED
     ${HACKRF_SRC}
     ${AIRSPY_SRC}
     spyserver/spyserver_messages.cpp spyserver/spyserver_client.cpp
-    decoders/fsk_decoder.cpp
+    decoders/fsk_common.cpp decoders/rtty_rx.cpp decoders/navtex_rx.cpp   # RTTY + NAVTEX (clean room, docs/v12/CLEAN-FSK.md)
     decoders/rtty_auto.cpp
     decoders/wefax_decoder.cpp
     decoders/ft8_decoder.cpp

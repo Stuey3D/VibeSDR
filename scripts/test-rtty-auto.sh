@@ -1,5 +1,5 @@
 #!/bin/bash
-# test-rtty-auto.sh — RTTY decoding, measured: the decoder (decoders/fsk_decoder.cpp) and RTTY AUTO (decoders/rtty_auto.cpp)
+# test-rtty-auto.sh — RTTY decoding, measured: the decoder (decoders/rtty_rx.cpp) and RTTY AUTO (decoders/rtty_auto.cpp)
 # on synthetic signals from tools/rtty-bench/synth_rtty.py.
 #  1. AUTO finds a ham signal (45.45 baud, 170 Hz, normal) and DWD (50 baud, 450 Hz, reverse) on its own, and decodes them.
 #  2. Selective fading (15 dB SNR, 20 dB independent tone fades) decodes with no garbage — the old decoder printed 54
@@ -8,7 +8,7 @@ set -u
 cd "$(dirname "$0")/.."
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 C=android/app/src/main/cpp
-c++ -std=c++17 -O2 -I$C -o $T/rtty tools/rtty-bench/rtty_wav.cpp $C/decoders/fsk_decoder.cpp $C/decoders/rtty_auto.cpp || { echo "  ✗ build"; exit 1; }
+c++ -std=c++17 -O2 -I$C -o $T/rtty tools/rtty-bench/rtty_wav.cpp $C/decoders/fsk_common.cpp $C/decoders/rtty_rx.cpp $C/decoders/navtex_rx.cpp $C/decoders/rtty_auto.cpp || { echo "  ✗ build"; exit 1; }
 fail=0
 ok() { if [ "$1" = 0 ]; then echo "  ok   $2"; else echo "  FAIL $2"; fail=1; fi; }
 BAUD=45.45 CF=1500 SHIFT=170 python3 tools/rtty-bench/synth_rtty.py $T/ham.wav 15 0 40 0 >/dev/null
@@ -39,8 +39,11 @@ if [ -f "$REAL" ] && command -v ffmpeg >/dev/null; then
 fi
 python3 tools/rtty-bench/synth_rtty.py $T/fade.wav 15 20 90 1 1 >/dev/null
 $T/rtty $T/fade.wav 1000 450 50 5N1.5 1 > $T/fade.txt 2>/dev/null
-g=$(python3 tools/rtty-bench/score.py $T/fade.txt $T/fade.wav.txt | sed 's/.*garbage \([0-9]*\) of.*/\1/')
-[ "$g" -le 10 ]; ok $? "selective fading (15 dB SNR, 20 dB tone fades): $g garbage characters (old decoder: 54)"
+# ★ b101 12-02: counted as EDITS against the reference (score.py SCORE_EDITS=1), not difflib's "garbage" — on this
+#   40-times-repeated bulletin one slip made difflib match the rest against the wrong copy (a clean-room decode with
+#   7 edits scored 166 "garbage"; the decoder it replaced: 7 edits, 0 "garbage").
+g=$(SCORE_EDITS=1 python3 tools/rtty-bench/score.py $T/fade.txt $T/fade.wav.txt | sed 's/^edits \([0-9]*\) of.*/\1/')
+[ "$g" -le 10 ]; ok $? "selective fading (15 dB SNR, 20 dB tone fades): $g edits (2026-10-04 decoder: 54 garbage; the one before b101: 7 edits)"
 # 2b. ★ AFC (2026-10-05): a DRIFTING station stays decoded. 120 s from synth_rtty.py with DRIFT (Hz/s). Without AFC:
 #     DWD 2 Hz/s at 6 dB 3 lines (504 of 717 chars), ham 1 Hz/s at 6 dB 2 lines (369 of 655); AUTO on DWD 2 Hz/s at 10 dB
 #     re-searched 9 times and printed 0 complete lines (802 garbage of 1152) — every 25 Hz of drift read as a retune.

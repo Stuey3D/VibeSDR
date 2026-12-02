@@ -3,7 +3,7 @@
 //
 // ★★ BUILT FROM THE PUBLISHED DESCRIPTIONS: ITA2 (Baudot-Murray) five-unit code with a start bit (space) and 1, 1.5 or 2
 //    stop bits (mark), LTRS/FIGS shifts; FSK as two tones a standard shift apart (170, 200, 425, 450, 850 Hz) at 45.45,
-//    50 or 75 baud. The bit-level decoder is VibeSDR's own FskDecoder (decoders/fsk_decoder.h) and the search rules are
+//    50 or 75 baud. The bit-level decoder is VibeSDR's own FskDecoder (decoders/fsk_rx.h → rtty_rx.h) and the search rules are
 //    RTTY AUTO's (rttyscore, decoders/rtty_auto.h) — shared, so both improve together. No other skimmer's source was read.
 //
 // ── 1. Detect, then list (continuous, cheap) ──────────────────────────────────────────────────────────────────────

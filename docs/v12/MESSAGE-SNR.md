@@ -88,7 +88,7 @@ scratch copy of the tree; the "Cost" column says where.
 | DFM (`dfm`) | same | same, 10 kHz box | 5 | test-sondes-types: 0 at 4 dB, 12 of 15 at 6 (reported 6.0) | same |
 | M10 (`m10`) | same | same, 20 kHz box (reads ~10 dB under the bench's 10 kHz SNR) | 1.5 | test-sondes-types: 0 at 10 dB, 14 of 19 at 12 (2.2) | same |
 | M20 (`m20`) | same | same, 20 kHz box | 0 | test-sondes-types: 1 at 10 dB (−1.4), 16 of 19 at 12 (0.6) | same |
-| NAVTEX (`navtex`) | `fsk_decoder` bit-centre slices (beta96) | SNR in the 100 Hz bit bandwidth. Bands: red < 9, green ≥ 12; `vibe_gallery.h` `kSnrRed` agrees. | 6 | tools/rtty-bench: CER 28 % at a meter reading of ~6 dB, 0.6 % at ~9 (synth label −6 / −3; meter = label + 11.8) | Unchanged |
+| NAVTEX (`navtex`) | `navtex_rx` bit-centre slices (beta96; clean-room b101) | SNR in the 100 Hz bit bandwidth. Bands: red < 9, green ≥ 12; `vibe_gallery.h` `kSnrRed` agrees. | 6 | tools/rtty-bench: CER 28 % at a meter reading of ~6 dB, 0.6 % at ~9 (synth label −6 / −3; meter = label + 11.8) | Unchanged |
 
 ### APRS, ISM and LoRa
 

@@ -1,7 +1,7 @@
 // balloon_rx.h — V12 balloons: ONE receiver for everything a balloon payload sends on its frequency (docs/v12/BALLOONS.md).
 //
 // A listener tunes a payload in USB (434 MHz, usually) and opens BALLOONS. Everything below runs on their audio, at once:
-//   • UKHAS RTTY — the RTTY decoder we already have (decoders/fsk_decoder.h, its demodulator, ATC and start-bit UART),
+//   • UKHAS RTTY — the RTTY decoder we already have (decoders/rtty_rx.h, its tone filters, ATC and start-bit UART),
 //     run as a bank of candidates: 50 / 75 / 100 / 150 / 300 / 600 baud × 7 or 8 data bits × either polarity, all on the
 //     tone pair the spectrum shows (any shift 150–1200 Hz — balloon transmitters are not on the teleprinter shifts, so
 //     nothing is snapped). A 1-stop decoder that waits for each start bit also reads 1.5- and 2-stop signals, so stop bits
@@ -21,7 +21,7 @@
 #include "balloon_horus.h"
 #include "balloon_ssdv.h"
 #include "balloon_ukhas.h"
-#include "fsk_decoder.h"
+#include "fsk_rx.h"
 
 #include <algorithm>
 #include <cmath>

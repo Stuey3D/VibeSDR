@@ -6,11 +6,10 @@ For checking rtty_wav's CCIR476 path before and after a decoder change (scored w
 
  * 100 baud, 170 Hz shift centred on 500 Hz (env CF / SHIFT / BAUD override), mark = the higher tone (the decoder's
    default, not inverted).
- * SITOR-B FEC as transmitted (ITU-R M.476/M.625, and fldigi's create_fec): every character is sent twice, the DX copy
+ * SITOR-B FEC as transmitted (ITU-R M.476/M.625, as a transmitter interleaves them): every character is sent twice, the DX copy
    first and the RX copy five character slots (35 bits, 350 ms) later, DX and RX slots interleaved. Phasing at the start
    and between messages = DX slots carry 0x66 (rep), RX slots 0x0F (alpha).
- * Codes are 7-bit 4-of-7, least significant bit first; the table is the decoder's own (decoders/fsk_decoder.cpp,
-   Ccir476 — identical to fldigi's code_to_ltrs / code_to_figs).
+ * Codes are 7-bit 4-of-7, least significant bit first; the table is ITU-R M.476's (the synth's own copy).
  * Bursts: Poisson arrivals, each 20-200 ms of white noise burst_db above the SIGNAL (lightning crashes, ignition).
  * Fading: mark and space fade independently, 0 to -fade_depth dB, ~0.3 Hz (as synth_rtty.py).
  * ★ (2026-10-05) env JOIN=<s>: the receiver joins mid-transmission — the first <s> seconds are cut from the audio
@@ -18,7 +17,7 @@ For checking rtty_wav's CCIR476 path before and after a decoder change (scored w
    env INV=1: the tones swapped (space the higher) — a station or receiver in the other sideband.
    Mistune: synthesise with CF=<Hz> and decode at the nominal centre.
  * The message carries a FIGS BEL (0x4B) — the reference text holds an apostrophe there, which is what the decoder
-   must print (fldigi's filter_print); a raw 0x07 in the output is a failure.
+   must print; a raw 0x07 in the output is a failure.
 Writes out.wav (48 kHz mono int16) and out.wav.txt (the text a perfect decoder prints, '\\r' removed by score.py)."""
 import sys, os, wave, numpy as np
 a = sys.argv
@@ -29,7 +28,7 @@ FS, BAUD = 48000, float(os.environ.get('BAUD', 100.0))
 CF, SH = float(os.environ.get('CF', 500.0)), float(os.environ.get('SHIFT', 170.0))
 JOIN, INV = float(os.environ.get('JOIN', 0)), os.environ.get('INV', '0') == '1'
 
-# code -> char, from fsk_decoder.cpp's Ccir476 tables (rows of 16)
+# code -> char, ITU-R M.476 (rows of 16)
 LT = ('________________' '_______J___F_CK_' '_______W___Y_PQ_' '_____G___MX_V___'
       '_______A___S_IU_' '___D_RE__N__ ___' '___Z_L___H__\n___' '_OB_T___\r_______')
 FG = ('________________' "_______'___!_:(_" '_______2___6_01_' '_____&___./_;___'
@@ -75,7 +74,7 @@ def encode(text):
     return codes
 
 def fec(codes, phasing_pairs):
-    """Interleave DX/RX: DX of char i in slot 2i, its RX in slot 2i + 5 (fldigi create_fec, offset 2).
+    """Interleave DX/RX: DX of char i in slot 2i, its RX in slot 2i + 5 (offset 2).
        -> slots, and for each code the slot of its RX (later) copy."""
     s = [REP, ALPHA] * phasing_pairs
     rx = [0] * len(codes)

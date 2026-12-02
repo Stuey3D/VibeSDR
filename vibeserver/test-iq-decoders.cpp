@@ -16,7 +16,7 @@
 #include "vibe_hfdl_run.h"
 #include "vibe_dsc_run.h"
 #include "vibe_sitora_run.h"
-#include "decoders/fsk_decoder.h"
+#include "decoders/fsk_rx.h"
 #include "vibedsp/vibedsp.h"
 #include "../tools/dsc-bench/dsc_synth.h"
 

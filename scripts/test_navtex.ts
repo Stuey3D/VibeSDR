@@ -1,5 +1,5 @@
 // test_navtex.ts — NAVTEX message blocks from the decoder's character stream (src/utils/navtex.ts, 2026-10-05).
-// Real-shaped traffic: CR CR LF line ends, '_' for a lost character (fsk_decoder.cpp), chunks split anywhere.
+// Real-shaped traffic: CR CR LF line ends, '_' for a lost character (decoders/navtex_rx.cpp), chunks split anywhere.
 import fs from 'node:fs';
 import { NavtexAssembler, NAVTEX_END_LOST_MS, navtexTitle, navtexLostPct, navtexBody, navtexFileName, navtexFileText }
   from '../src/utils/navtex.ts';
