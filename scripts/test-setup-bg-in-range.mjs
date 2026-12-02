@@ -122,7 +122,10 @@ ms = f.bgBandRowSet(ms, mcats, '40m', true);
 ok(f.bgBandRowState(ms, mcats, '40m').all && !f.bgGroupState(ms, mcats[0]).all, 'band row re-ticked → 40 m back; FT8 60 m still off (its own tick kept)');
 ok(f.bgAllSet([], mcats, false).join() === 'ft8:*,ft4:*,cw:*' && f.bgAllSet(['ft8:60m'], mcats, true).length === 0, 'Enable all on the matrix: every mode on every band, one key a mode');
 const mh = f.bgBandMatrixHtml(mcats, ['ft8:60m'], true, '');
-ok(/<b>Amateur band skimming<\/b><span class="famCnt">· 7 of 8<\/span>/.test(mh) && /<th>FT8<\/th><th>FT4<\/th><th>CW<\/th>/.test(mh), 'matrix header: "Amateur band skimming · 7 of 8", columns FT8 / FT4 / CW');
+ok(/<b>Amateur band skimming<\/b><span class="famCnt">· 7 of 8<\/span>/.test(mh) && /<th title="FT8"><span>FT8<\/span><\/th><th title="FT4"><span>FT4<\/span><\/th><th title="CW skimmer"><span>CW<\/span><\/th>/.test(mh),
+   'matrix header: "Amateur band skimming · 7 of 8", short vertical column heads FT8 / FT4 / CW, the full name as the title');
+ok(!/data-mcol="q65"/.test(f.bgBandMatrixHtml([...mcats, { id: 'q65', name: 'Q65', items: [{ k: 'q65:2m', in: false }] }], [], true, '')), 'a mode with no band in range has no column at all');
+ok(/\.bandMx th,\.bandMx td\{[^}]*width:30px/.test(page) && !/\.bandMx\{[^}]*overflow-x/.test(page), 'fixed narrow columns, no sideways-scroll container');
 ok(/<tr class="mxAll"><th>All<\/th><td><input type="checkbox" data-mcol="ft8"[^>]*><\/td><td><input type="checkbox" data-mcol="ft4"[^>]* checked>/.test(mh), 'the All row: FT8 unticked (60 m off), FT4 ticked');
 ok(/data-brow="60m">60 m<\/label><\/th><td><input type="checkbox" data-item="ft8:60m"[^>]*><\/td><td class="mxNone"><\/td>/.test(mh), '60 m row: FT8 box unticked, no FT4 there (an empty cell)');
 ok(!/depth/i.test(mh), 'no depth control in the list (depth is each decoder\'s own, load-managed)');
