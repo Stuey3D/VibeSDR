@@ -7,7 +7,8 @@
  * Run: node --no-warnings scripts/test_deck_supplement.ts
  */
 import { deckSupplement, satDopFigure, satSupplement, syncSupplement, SUPP_CHARS } from '../src/constants/deckSupplement.ts';
-import { readFileSync } from 'node:fs';
+import { dspGlassParts, isServerBlanker, nrBadgePlain, nrBadgeText, nrGlassTag, SERVER_NR } from '../src/constants/nrBadge.ts';
+import { statusSegSlots } from '../src/constants/statusField.ts';
 
 let fails = 0, passes = 0;
 function eq(what: string, got: unknown, want: unknown) {
@@ -49,19 +50,29 @@ eq('sync over air', deckSupplement({ sat: null, sync, airTag: 'CH 128.590 · 8.3
 eq('air alone, unchanged', deckSupplement({ sat: null, sync: null, airTag: 'CH 128.590 · 8.33' })?.text, 'CH 128.590 · 8.33');
 eq('nothing', deckSupplement({ sat: null, sync: null, airTag: null }), null);
 
-// ── the NR glass tag: ControlsBar's nrGlassTag, read from the source and run ──
-const src = readFileSync(new URL('../src/components/ControlsBar.tsx', import.meta.url), 'utf8');
-const m = /export function nrGlassTag\(nrText: string\): string \{([\s\S]*?)\n\}/.exec(src);
-eq('nrGlassTag found', !!m, true);
-if (m) {
-  const f = new Function('nrText', m[1]) as (t: string) => string;
-  eq('NR72', f('NR72'), 'NR 72');
-  eq('NR5', f('NR5'), 'NR  5');
-  eq('NR100', f('NR100'), 'NR100');
-  eq('manual NR, static slider value', f('NR75'), 'NR 75');
-  eq('plain NR → three dark cells', f(''), 'NR   ');
-  for (const t of ['', 'NR5', 'NR72', 'NR100']) eq(`fixed 5 cells (${t})`, f(t).length, 5);
+// ── the NR badge (src/constants/nrBadge.ts) ──
+eq('adaptive live', nrBadgeText({ serverNr: false, level: 15, adaptive: true, live: 72 }), 'NR72');
+eq('manual = the slider value', nrBadgeText({ serverNr: false, level: 15, adaptive: false, live: 72 }), 'NR75');
+eq('adaptive, no report yet = the slider', nrBadgeText({ serverNr: false, level: 15, adaptive: true, live: -1 }), 'NR75');
+eq('server NR', nrBadgeText({ serverNr: true, level: 0, adaptive: false, live: -1 }), SERVER_NR);
+eq('off', nrBadgeText({ serverNr: false, level: 0, adaptive: false, live: -1 }), '');
+eq('plain words', [nrBadgePlain('NR72'), nrBadgePlain(SERVER_NR), nrBadgePlain('')], ['NR72', 'NR', 'NR']);
+eq('NR72', nrGlassTag('NR72'), 'NR 72');
+eq('NR5', nrGlassTag('NR5'), 'NR  5');
+eq('NR100', nrGlassTag('NR100'), 'NR100');
+eq('plain NR → three dark cells', nrGlassTag(''), 'NR   ');
+eq('Kiwi blanker is NB', [isServerBlanker('Noise Blanker'), isServerBlanker('Spectral NR')], [true, false]);
+// the glass: every NR form is FIVE cells inside its frame, the server form the node mark + " NR"
+for (const t of ['', 'NR5', 'NR72', 'NR100', SERVER_NR]) {
+  const g = dspGlassParts(t, ['NB', 'AN'], 'seg');
+  const [a, b] = g.frames[0];
+  eq(`NR box five cells (${t || 'plain'})`, b - a + 1, 5);
+  eq(`three frames (${t || 'plain'})`, g.frames.length, 3);
 }
+eq('server parts', dspGlassParts(SERVER_NR, [], 'seg').parts, [{ kind: 'node' }, ' NR']);
+eq('dot brackets', dspGlassParts('NR72', ['NB'], 'dot').parts, ['[', 'NR 72', ']', '[', 'NB', ']']);
+const segRun = dspGlassParts(SERVER_NR, ['NB'], 'seg');
+eq('seg cells match the frames', statusSegSlots(segRun.parts, (x) => [...x].map(c => (c === ' ' ? '' : c))).cells.length - 1, segRun.frames[1][1]);
 
 console.log(`${fails ? 'FAIL' : 'ok  '} deck supplement: ${passes} passed, ${fails} failed`);
 if (fails) process.exit(1);

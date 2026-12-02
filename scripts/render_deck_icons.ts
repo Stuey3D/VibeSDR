@@ -12,7 +12,7 @@ import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { deckSupplement, satSupplement, syncSupplement, type Supplement } from '../src/constants/deckSupplement.ts';
-import { statusTags } from '../src/constants/statusField.ts';
+import { dspGlassParts, nrBadgePlain, SERVER_NR } from '../src/constants/nrBadge.ts';
 import { edgeInfoFor, edgeLabelPlan } from '../src/utils/edgeLabels.ts';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -21,9 +21,6 @@ const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 mkdirSync(OUT, { recursive: true });
 const tmp = path.join(os.tmpdir(), 'deck-icons-harness'); mkdirSync(tmp, { recursive: true });
 
-const src = readFileSync(path.join(root, 'src/components/ControlsBar.tsx'), 'utf8');
-const m = /export function nrGlassTag\(nrText: string\): string \{([\s\S]*?)\n\}/.exec(src)!;
-const nrGlassTag = new Function('nrText', m[1]) as (t: string) => string;
 
 const font = (f: string) => `url(file://${path.join(root, 'assets/fonts', f)})`;
 const CSS = `
@@ -91,30 +88,35 @@ function freqWindow(face: Face, chassis: string, colour: string, sup: Supplement
     <div class="mode">${mode}</div></div></div>`;
 }
 
+const NODE = (c: string, px: number) => `<svg width="${px}" height="${px}" viewBox="0 0 24 24" style="vertical-align:-1px"><g fill="none" stroke="${c}" stroke-width="1.7"><circle cx="6" cy="7" r="2"/><circle cx="18" cy="7" r="2"/><circle cx="12" cy="18" r="2"/><path d="M8 7h8M7 9l4 7M17 9l-4 7"/></g></svg>`;
 function statusRow(face: Face, chassis: string, colour: string, tags: string[]) {
   const c = face === 'nixie' ? COL.neon : COL[colour];
   const rate = '20K/S 10FPS';
-  if (face === 'seg') {
-    const glass = tags.map((t, i) => (i === 0 && t.startsWith('NR') ? nrGlassTag(t === 'NR' ? '' : t) : t));
-    const t = statusTags(glass, 'seg');
-    const parts = t.text.split(' ').filter(Boolean);
-    // one framed box per tag, its cells fixed (spaces = ghost cells)
-    let html = ''; let at = 0;
-    for (const [a, b] of t.frames) {
-      const s = t.text.slice(a, b + 1);
-      html += `<span style="border:1.2px solid ${c.core};box-shadow:0 0 3px ${c.glow};padding:1px 3px;margin-right:6px">${segCells(s, 10, c, s.length)}</span>`;
-      at = b + 2;
-    }
-    void parts; void at;
-    return `<div class="chassis ${chassis}"><div class="row" style="width:360px">${segCells(rate, 10, c, rate.length)}<span style="flex:1"></span>${html}</div></div>`;
-  }
-  if (face === 'dot') {
-    const glass = tags.map((t, i) => (i === 0 && t.startsWith('NR') ? nrGlassTag(t === 'NR' ? '' : t) : t));
-    const t = statusTags(glass, 'dot');
-    return `<div class="chassis ${chassis}"><div class="row" style="width:360px;font:12px Doto;color:${c.core};text-shadow:0 0 4px ${c.glow};white-space:pre">${rate}<span style="flex:1"></span>${t.text}</div></div>`;
+  const nr = tags[0]?.startsWith('NR') || tags[0] === SERVER_NR ? (tags[0] === 'NR' ? '' : tags[0]) : null;
+  const rest = nr === null ? tags : tags.slice(1);
+  if (face === 'seg' || face === 'dot') {
+    const g = dspGlassParts(nr, rest, face);
+    const cell = (p: (typeof g.parts)[number]) => typeof p === 'string'
+      ? (face === 'seg' ? segCells(p, 10, c, p.length) : `<span style="white-space:pre">${p}</span>`)
+      : `<span style="display:inline-block;width:${face === 'seg' ? 16 : 14}px;text-align:center">${NODE(c.core, 11)}</span>`;
+    let html = '';
+    if (face === 'seg') {
+      // group parts per frame: walk cells
+      let at = 0, k = 0, cur = '';
+      for (const p of g.parts) {
+        const n = typeof p === 'string' ? p.length : 2;
+        const f = g.frames[k];
+        if (f && at >= f[0] && at + n - 1 <= f[1]) cur += cell(p);
+        else html += cell(p);
+        at += n;
+        if (f && at - 1 === f[1]) { html += `<span style="border:1.2px solid ${c.core};box-shadow:0 0 3px ${c.glow};padding:1px 3px">${cur}</span>`; cur = ''; k++; }
+      }
+    } else html = g.parts.map(cell).join('');
+    const body = face === 'seg' ? segCells(rate, 10, c, rate.length) : `<span style="white-space:pre">${rate}</span>`;
+    return `<div class="chassis ${chassis}"><div class="row" style="width:360px;${face === 'dot' ? `font:12px Doto;color:${c.core};text-shadow:0 0 4px ${c.glow}` : ''}">${body}<span style="flex:1"></span>${html}</div></div>`;
   }
   const f = face === 'nixie' ? 'Nixie' : 'Atk';
-  const boxes = tags.map(t => `<span class="tag" style="font-family:${f};color:${c.core};border-color:rgba(${c.rgb},.55);background:rgba(${c.rgb},.12)">${t}</span>`).join('');
+  const boxes = tags.map(t => `<span class="tag" style="font-family:${f};color:${c.core};border-color:rgba(${c.rgb},.55);background:rgba(${c.rgb},.12)">${t === SERVER_NR ? NODE(c.core, 11) + 'NR' : nrBadgePlain(t)}</span>`).join('');
   return `<div class="chassis ${chassis}"><div class="row" style="width:360px;font:11px ${f};color:${c.core}">${rate}<span style="flex:1"></span>${boxes}</div></div>`;
 }
 
@@ -188,8 +190,8 @@ for (const phone of [true, false]) {
 console.log('status row NR / NB / AN:');
 {
   let body = '<h2>STATUS ROW — NR badge with Adaptive NR level (VCR / DOT: NR + three FIXED cells)</h2>';
-  for (const tags of [['NR72', 'NB', 'AN'], ['NR15'], ['NR100', 'NB'], ['NR', 'NB', 'AN']]) {
-    body += `<h2>${tags.join(' ')}</h2>` + FACES.map(([f, ch, c]) => statusRow(f, ch, c === 'white' ? 'green' : c, tags)).join('');
+  for (const tags of [['NR72', 'NB', 'AN'], ['NR75'], ['NR100', 'NB'], [SERVER_NR, 'NB', 'AN'], [SERVER_NR]]) {
+    body += `<h2>${tags.map(t => t === SERVER_NR ? '[server] NR' : t).join(' ')}</h2>` + FACES.map(([f, ch, c]) => statusRow(f, ch, c === 'white' ? 'green' : c, tags)).join('');
   }
   shoot('status-nr-badges', body, 1700, 1300);
 }
