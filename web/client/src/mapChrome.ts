@@ -2916,7 +2916,7 @@ export class TrackView {
     this.tabSig = sig;
     if (tabs.length === 1) lt.textContent = tabs[0].label;
     const tg: Record<string, string> = { aircraft: LAYER_GLYPH.aircraft, ships: LAYER_GLYPH.ship, navtex: LAYER_GLYPH.navtex, sondes: LAYER_GLYPH.balloon, navaids: LAYER_GLYPH.navaid };
-    host.innerHTML = tabs.map((t) => `<button class="tab" type="button" role="tab" data-tab="${esc(t.id)}" aria-selected="${t.id === current}">${tg[t.id] ? `<span class="tg" aria-hidden="true">${tg[t.id]}</span>` : ''}${esc(t.label)}<span class="tn">${t.n}</span></button>`).join('');
+    host.innerHTML = tabs.map((t) => `<button class="tab" type="button" role="tab" data-tab="${esc(t.id)}" aria-selected="${t.id === current}">${tg[t.id] ? `<span class="tg" aria-hidden="true">${tg[t.id]}</span>` : ''}${esc(t.label)}${t.n > 0 ? `<span class="tn">${t.n}</span>` : ''}</button>`).join('');
     for (const b of Array.from(host.querySelectorAll('[data-tab]')) as HTMLButtonElement[]) b.onclick = (e) => { e.stopPropagation(); onTab(b.dataset.tab || ''); };
     const sel = host.querySelector('[aria-selected="true"]') as HTMLElement | null;
     if (sel && changedTab) this.tabIntoView(host, sel);
