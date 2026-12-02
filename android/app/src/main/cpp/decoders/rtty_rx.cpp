@@ -187,10 +187,12 @@ void RttyRx::frameDone_(double t0) {
             default: break;
         }
     }
-    // ★ the start and stop elements must not only have the right sign but read CLEARLY (a fraction of what elements
-    //   of good frames typically read): a start found on a data transition of a passing frame reads near zero there
+    // ★ STRICT (refinement off — RTTY AUTO's competing candidates): the start and stop elements must not only have the
+    //   right sign but read CLEARLY (a tenth of what elements typically read) — a 1-stop reader of a 1.5-stop signal, or
+    //   a start found on a data transition, reads near zero there. With the refinement on (one chosen decoder) it is
+    //   not needed: the frame is read where it is clearest, and measured it only cost characters.
     float meanAbs = 0; for (int k = 0; k < nEl; ++k) meanAbs += std::fabs(sv[k]); meanAbs /= nEl;
-    const float need = typN_ >= 8 ? kEdgeFrac * typ_ : 0.0f;
+    const float need = (!refine_ && typN_ >= 8) ? kEdgeFrac * typ_ : 0.0f;
     // the typical element magnitude, from every frame (a fade lowers it with the signal); restarted once the soft
     // decision becomes a log-likelihood (the trackers ready), as its scale changes then
     if (atcWasReady_ != atc_.ready()) { atcWasReady_ = atc_.ready(); typ_ = 0; typN_ = 0; }
