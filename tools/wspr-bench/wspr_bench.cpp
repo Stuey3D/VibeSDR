@@ -4,6 +4,8 @@
 //   wspr_bench wav FILE.wav START_UTC DIAL_HZ [--ref SPOTS.jsonl] [--passes N] [--cycles N] [--cands N]
 //       START_UTC  UTC (unix seconds) of the file's first sample (tools/ubersdr-rec prints it as start_utc=)
 //       --ref      the UberSDR's own WSPR spots (one JSON object per line, as /ws/dxcluster sends digital_spot data)
+//       --cal      also print "C slotUtc pass measured busy refSnr|NA message" per spot — the input of fit-cal.py, which
+//                  fits the reported SNR's calibration (kCal0, kCal1 in wspr_decoder.cpp) to reference reports
 //   wspr_bench sweep [--from -26] [--to -32] [--step 0.5] [--trials 40] [--passes N] [--cycles N]
 //       synthetic slots (tools/wspr-bench/wspr_synth.h): one signal, random-ish frequency, DT, drift; decode rate per SNR
 //   wspr_bench noise [--slots 50]                  pure noise: every decode is a false one
@@ -90,6 +92,7 @@ static int cmdWav(int argc, char** argv) {
     const double t0 = std::atof(argv[3]), dial = std::atof(argv[4]);
     const WsprSlotOptions o = opts(argc, argv);
     const char* ref = arg(argc, argv, "--ref", nullptr);
+    bool cal = false; for (int i = 5; i < argc; ++i) if (!std::strcmp(argv[i], "--cal")) cal = true;
     struct RefSpot { std::string msg, call; int snr; double freq, dt; bool seen = false; };
     std::map<long, std::vector<RefSpot>> refs;
     if (ref) {
@@ -135,6 +138,11 @@ static int cmdWav(int argc, char** argv) {
                        snrDiff += s.snr - hit->snr; snrAbs += std::fabs(s.snr - hit->snr); fDiff += std::fabs(s.freqHz - hit->freq); ++both; }
             else if (ref) ++oursOnly;
             std::printf("\n");
+            if (cal) {
+                std::string ms = s.message; for (char& c : ms) if (c == ' ') c = '_';
+                if (hit) std::printf("C %.0f %d %.2f %.4f %d %s\n", slot, s.pass, s.snrMeasured, s.busy, hit->snr, ms.c_str());
+                else std::printf("C %.0f %d %.2f %.4f NA %s\n", slot, s.pass, s.snrMeasured, s.busy, ms.c_str());
+            }
         }
         if (ref) for (auto& r : rl) if (!r.seen) { std::printf("D %s ref  %4d %5.1f %11.1f       %-22s REF ONLY\n", hm, r.snr, r.dt, r.freq, r.msg.c_str()); ++refOnly; }
         std::printf("S %s %.0f ms  passes %d  cands %d/%d  decodes %d/%d  fano %.0f ms (%ld cycles, %d fails)  search %.1f refine %.1f sub %.1f dec %.1f\n",

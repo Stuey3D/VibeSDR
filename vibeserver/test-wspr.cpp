@@ -14,8 +14,9 @@
 //   • REAL SIGNALS (when VIBE_TEST_AUDIO holds wspr/): slots of Stuart's UberSDR on 40 m and 20 m — every decode one a
 //     reference receiver also heard, a type 3 resolved through a hash learnt two slots earlier, and the spots' SNR on
 //     the WSPRNET scale: within ±1 dB on average, ±3 dB each, of what STUEY3D reported for the same stations.
-//   • two SNRs: `snrTrue` (the definition) is exact on synthetic slots; `snr` (the WSPRnet scale) equals it there too —
-//     on clean white noise the two conventions agree; they part only on a real, busy band.
+//   • two SNRs: `snrTrue` (the definition) is exact on synthetic slots; `snr` (the reported, community-scale figure)
+//     equals it there too — on clean white noise the two conventions agree; they part only on a real, busy band. The
+//     reported figure stays within ±1 dB (mean) of the truth on a crowded synthetic band (reportedOnCrowd).
 // ★ Silent: nothing is played. Deterministic: fixed seeds.
 #include "decoders/digimodes/wspr_decoder.h"
 #include "../tools/wspr-bench/wspr_synth.h"
@@ -187,6 +188,53 @@ static void subtraction() {
     ok(m3.count("F5AAA JN18 37") && m3.count("OH2CC KP20 23 (pass 2+)") && three.size() == 2, "with subtraction: the weak one too, found by pass 2");
 }
 
+/* ★ The REPORTED SNR on a crowded band (rewritten clean-room 2026-12-02, docs/v12/CLEAN-FINAL.md): 25 stations from −6 to
+ *  −29 dB overlapping in a 200 Hz band. The floor is the band's low quantile between the signals, so a busy band must
+ *  not drag the figure down (the definition's whole-band percentile reads ~5 dB low here — the same direction as the
+ *  community-vs-definition gap on real busy bands). Pinned: mean within ±1 dB of the truth, every spot within ±3 dB, the
+ *  occupancy term in range and higher on the busy band than on an empty one; pure white noise gives an unbiased floor. */
+static void reportedOnCrowd() {
+    std::printf("\n— the reported SNR on a crowded band —\n");
+    static const char* calls[] = {"G4ABC","DL1XYZ","F5AAA","EA3BBB","OH2CC","SM5DDD","K1ABC","W9EEE","VK2FF","JA1GGG","PA3HHH","ON4III",
+        "OK1JJJ","SP9KKK","HA5LLL","YO3MMM","LZ2NNN","9A1OO","S51PP","OE3QQ","HB9RRR","LA9SS","OZ1TTT","EI2UU","GM4VVV"};
+    static const char* grids[] = {"IO92","JO62","JN18","JN11","KP20","JO89","FN42","EN52","QF56","PM95","JO22","JO10","JO70","KN09","JN97",
+        "KN34","KN22","JN75","JN76","JN78","JN47","JP99","JO55","IO63","IO85"};
+    double sum = 0; int n = 0, outside = 0; float busyMax = 0, busyMin = 1;
+    for (int t = 0; t < 3; ++t) {
+        wspr::callHashes().clear();
+        std::vector<float> a((size_t)(12000 * 120), 0.f);
+        wsprsynth::addNoise(a, 8100 + (uint64_t)t);
+        std::map<std::string, double> req;
+        wsprsynth::Rng r(500 + (uint64_t)t);
+        for (int i = 0; i < 25; ++i) {
+            wsprsynth::Sig s; s.msg = wsprsynth::msg1(calls[i], grids[i], 23 + (i % 3) * 7 - (i % 3 == 2 ? 1 : 0));
+            if (s.msg.dbm == 36) s.msg.dbm = 37;
+            s.snr = -6 - r.uni() * 23; s.centreHz = 1405 + r.uni() * 190; s.dt = r.uni() * 2 - 0.5; s.drift = r.uni() * 2 - 1;
+            wsprsynth::addSignal(a, 12000, s, 1.0, 1900 + (uint64_t)(t * 100 + i));
+            req[s.msg.text()] = s.snr;
+        }
+        for (const auto& x : decodeSlot(a, 12000)) {
+            if (!req.count(x.message)) continue;
+            const double d = x.snr - req[x.message];
+            sum += d; ++n; if (std::fabs(d) > 3) ++outside;
+            busyMax = std::max(busyMax, x.busy); busyMin = std::min(busyMin, x.busy);
+        }
+    }
+    char what[160];
+    std::snprintf(what, sizeof what, "%d spots: reported − truth mean %+.2f dB (≤ ±1), %d outside ±3 dB", n, n ? sum / n : 0, outside);
+    ok(n >= 40 && std::fabs(sum / std::max(1, n)) <= 1.0 && outside == 0, what);
+    std::snprintf(what, sizeof what, "occupancy term in range on the busy band (%.2f … %.2f)", busyMin, busyMax);
+    ok(busyMin >= 0 && busyMax <= 1 && busyMin > 0.05, what);
+    // one station alone: the occupancy term is near 0 (the calibration's occupancy slope then does nothing)
+    std::vector<float> a((size_t)(12000 * 120), 0.f);
+    wsprsynth::addNoise(a, 99);
+    wsprsynth::Sig s; s.msg = wsprsynth::msg1("G4ABC", "IO92", 37); s.snr = -22; s.centreHz = 1500;
+    wsprsynth::addSignal(a, 12000, s, 1.0, 5);
+    const auto out = decodeSlot(a, 12000);
+    std::snprintf(what, sizeof what, "one station on an empty band: busy %.3f (< 0.05), reported %d (−22 ± 1)", out.empty() ? -1.f : out[0].busy, out.empty() ? 99 : out[0].snr);
+    ok(out.size() == 1 && out[0].busy < 0.05f && std::abs(out[0].snr + 22) <= 1, what);
+}
+
 static void live() {
     std::printf("\n— the live decoder (int16 blocks, capture times) —\n");
     wspr::callHashes().clear();
@@ -346,6 +394,7 @@ int main() {
     synthetic();
     hashedAndNoise();
     subtraction();
+    reportedOnCrowd();
     live();
     real();
     std::printf("\n%s (%d failure%s)\n", fails ? "FAILED" : "ALL PASSED", fails, fails == 1 ? "" : "s");

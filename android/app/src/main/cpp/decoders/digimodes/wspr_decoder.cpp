@@ -7,6 +7,7 @@ extern "C" {
 #include "../../vibedsp/third_party/pffft/pffft.h"
 }
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 #include <cstring>
 #include <cstdio>
@@ -628,6 +629,8 @@ int WsprSlotDecoder::search(int pass, std::vector<Cand>& cands, int maxCands) {
     nFrames_ = (N - wspr::kSps375) / 128 + 1;
     q_.assign((size_t)nFrames_ * kQW, 0.f);
     if (pass == 1) { p_.assign((size_t)nFrames_ * kPW, 0.f); noise375_ = 0; }
+    bandSum_.assign(kPW, 0.0);
+    int liveFrames = 0;
     float P[kPW];
     std::memset(fftIn_, 0, sizeof(float) * 2 * kFft);
     for (int f = 0; f < nFrames_; ++f) {
@@ -639,13 +642,26 @@ int WsprSlotDecoder::search(int pass, std::vector<Cand>& cands, int maxCands) {
             P[b] = fftOut_[2 * j] * fftOut_[2 * j] + fftOut_[2 * j + 1] * fftOut_[2 * j + 1];
         }
         if (pass == 1) std::memcpy(p_.data() + (size_t)f * kPW, P, sizeof P);
+        {   // the reported SNR's floor: this frame through a Hann window, summed per bin (frames of silence skipped)
+            float e = 0;
+            for (int b = 0; b < kPW; ++b) e += P[b];
+            if (e > 0) {
+                ++liveFrames;
+                for (int b = 0; b < kPW; ++b) {
+                    const int j = (b - kHalf + kFft) % kFft, jm = (j - 2 + kFft) % kFft, jp = (j + 2) % kFft;
+                    const float hr = 0.5f * fftOut_[2 * j] - 0.25f * (fftOut_[2 * jm] + fftOut_[2 * jp]);
+                    const float hi = 0.5f * fftOut_[2 * j + 1] - 0.25f * (fftOut_[2 * jm + 1] + fftOut_[2 * jp + 1]);
+                    bandSum_[(size_t)b] += (double)hr * hr + (double)hi * hi;
+                }
+            }
+        }
         float* q = q_.data() + (size_t)f * kQW;
         for (int b = 0; b < kQW; ++b) {
             const float den = P[b] + P[b + 2] + P[b + 4] + P[b + 6];
             q[b] = den > 0 ? (P[b + 2] + P[b + 6] - P[b] - P[b + 4]) / den : 0.f;
         }
     }
-    avgSpectrum();   // every pass: a pass-2 station is measured on the residual, its strong neighbour gone
+    measureFloor(liveFrames);   // every pass: a pass-2 station is measured on the residual, its strong neighbour gone
     constexpr int W = kBHi - kBLo;                  // 328
     static_assert(W % 4 == 0, "row width");
     float best[W], acc[W];
@@ -698,54 +714,84 @@ double WsprSlotDecoder::bandNoise() {
     return noise375_;
 }
 
-/* ★★★ THE WSPRNET SNR SCALE (Stuart, 2026-10-27: "shift to wsprnet"). Spots are compared with other stations' reports,
- *  and those come from decoders that all read SNR the same way — not as the definition (signal power over the noise in
- *  2500 Hz, which `snrTrue` keeps) but from the SLOT-AVERAGED SPECTRUM: two-symbol (512-sample) sine-windowed frames
- *  every half symbol, their powers summed over the slot, smoothed by a 7-bin (5.1 Hz) moving sum that spans the four
- *  tones, and divided by the 30th percentile of that smoothed spectrum across ±150 Hz; the signal is the smoothed
- *  peak at its frequency less the noise (1), and 26.3 dB refers that ratio to 2500 Hz. Measured that way it carries
- *  what the definition does not: a neighbour's skirts inside the 5 Hz, and a busy band's raised percentile — which is
- *  why the gap to Stuart's UberSDR was 6.6 dB on 40 m but 3.7 dB on 20 m, and no constant could close both.
- *  Written from that description; computed at each pass on what that pass searches — the audio as received for pass
- *  1, the residual after subtraction for passes 2 and 3 (a weak station under a strong one otherwise reads the strong
- *  one's peak: real 40 m, PA5CA read −11 for the reference's −18). */
-void WsprSlotDecoder::avgSpectrum() {
-    const std::vector<std::complex<float>>& x = *x_;
-    const int N = (int)x.size(), L = 2 * wspr::kSps375;   // 512
-    if ((int)win512_.size() != L) {
-        win512_.resize((size_t)L);
-        for (int i = 0; i < L; ++i) win512_[(size_t)i] = (float)std::sin(M_PI * (i + 0.5) / L);
-    }
-    std::vector<double> acc((size_t)kFft, 0.0);
-    for (int s0 = 0; s0 + L <= N; s0 += 128) {
-        for (int i = 0; i < L; ++i) {
-            const float w = win512_[(size_t)i];
-            fftIn_[2 * i] = x[(size_t)(s0 + i)].real() * w; fftIn_[2 * i + 1] = x[(size_t)(s0 + i)].imag() * w;
-        }
-        pffft_transform_ordered((PFFFT_Setup*)fft_, fftIn_, fftOut_, fftWork_, PFFFT_FORWARD);
-        for (int j = 0; j < kFft; ++j) acc[(size_t)j] += (double)fftOut_[2 * j] * fftOut_[2 * j] + (double)fftOut_[2 * j + 1] * fftOut_[2 * j + 1];
-    }
-    std::memset(fftIn_, 0, sizeof(float) * 2 * kFft);      // search() relies on the zero padding
-    // centred at 0 Hz: index c ↔ bin (c − 205); 411 bins = ±150 Hz, each the 7-bin sum around it
-    constexpr int kAvgHalf = 205, kAvgW = 2 * kAvgHalf + 1;
-    avg_.assign((size_t)kAvgW, 0.f);
-    for (int c = 0; c < kAvgW; ++c) {
-        double sum = 0;
-        for (int d = -3; d <= 3; ++d) sum += acc[(size_t)((c - kAvgHalf + d + kFft) % kFft)];
-        avg_[(size_t)c] = (float)sum;
-    }
-    std::vector<float> srt = avg_;
-    std::nth_element(srt.begin(), srt.begin() + kAvgW * 3 / 10, srt.end());
-    const float noise = srt[(size_t)(kAvgW * 3 / 10)];
-    for (float& v : avg_) v = noise > 0 ? v / noise - 1.f : 0.f;
+/* ★★★ THE REPORTED SNR (rewritten clean-room 2026-12-02 from docs/v12/CLEAN-FINAL.md's specification: the
+ *  definition — SNR = S / (N₀ · 2500 Hz), the WSJT-X User Guide's 2500 Hz reference bandwidth — plus a calibration to
+ *  what other WSPRnet reporters give the same station).
+ *
+ *  THE FLOOR, N₀. Every pass, the search's frames are also taken through a Hann window (applied as the three-term
+ *  kernel ½X[k] − ¼X[k−2] − ¼X[k+2] on the zero-padded 512-point transform it already makes — no second FFT) and
+ *  averaged over the whole slot, per bin. Hann because its sidelobes fall at 18 dB/octave: a strong station's
+ *  rectangular-window skirts would otherwise lift every bin of a busy band. Averaging ~350 frames makes each bin's
+ *  noise estimate nearly Gaussian about its mean (relative spread √(v/n), v = 1 + 2ρ² with ρ = 1/6 the amplitude
+ *  correlation of half-overlapped Hann frames), so the band's LOW quantile (the 10th percentile of the ±100 Hz bins)
+ *  is the floor between the signals, and dividing it by its Gaussian expectation (1 + z₀.₁·√(v/n)) makes it unbiased on
+ *  white noise. Measured on the residual each pass searches, so a pass-2 station's floor is free of what pass 1
+ *  took away. A Hann frame's noise power is σ²·Σw² = 96·σ² (σ² per 375 Hz complex sample).
+ *
+ *  THE SIGNAL, S. The decode gives the whole track — tones, start, frequency, drift — so S is integrated on it, one
+ *  symbol at a time and NON-coherently: c_k = (1/256)·Σ x·e^(−iωₖn) over symbol k's samples at its own tone, and
+ *  S = mean |c_k|² − σ²/256 (what noise alone puts in |c_k|²). Phase steps, slow fading and wander between symbols
+ *  cost nothing; a neighbour a few hertz away is rejected by the symbol-long correlation.
+ *
+ *  THE CALIBRATION (provisional — see kCal*). Real bands read higher on the community scale than the definition and
+ *  by more on a busy band (VibeSDR's own UberSDR comparisons, Oct 2026), so the reported figure is the measured one
+ *  plus kCal0 + kCal1 · busy, where `busy` is the fraction of the band's bins standing 3 dB clear of the floor. ★ Both
+ *  constants are 0 until they are fitted on recordings with reference spots (tools/wspr-bench/fit-cal.py); on
+ *  synthetic slots `busy` ≈ 0 and the figure equals the definition, which is where the two scales agree. */
+namespace {
+constexpr double kFloorQuantile = 0.10;
+constexpr double kFloorZ = -1.2815516;            // the standard normal's 10th percentile
+constexpr double kHannFrameVar = 1.0 + 2.0 / 36.0;  // 1 + 2ρ², ρ = 1/6 for Hann frames overlapping by half
+constexpr double kHannNoiseGain = 96.0;           // Σ w² over 256 samples of a periodic Hann window (= 256 · 3/8)
+constexpr double kBusyRatio = 2.0;                // a bin 3 dB above the floor counts as occupied
+constexpr double kCal0 = 0.0;                     // ★ PROVISIONAL: dB, constant term to the community scale
+constexpr double kCal1 = 0.0;                     // ★ PROVISIONAL: dB per unit of `busy` (0…1)
 }
-double WsprSlotDecoder::snrWsprnet(double centreHz) const {
-    if (avg_.empty()) return -99;
-    const int c = (int)avg_.size() / 2 + (int)std::lround(centreHz / kBinHz);
-    float pk = -1e9f;
-    for (int d = -1; d <= 1; ++d) if (c + d >= 0 && c + d < (int)avg_.size()) pk = std::max(pk, avg_[(size_t)(c + d)]);
-    const float floorV = 0.1f * std::pow(10.f, -0.8f);       // below −8 dB in the WSPR bandwidth the scale bottoms out
-    return 10.0 * std::log10(std::max(pk, floorV)) - 26.3;
+
+void WsprSlotDecoder::measureFloor(int frames) {
+    floor375_ = 0; busy_ = 0;
+    if (frames <= 0 || bandSum_.empty()) return;
+    std::vector<double> band;
+    band.reserve(2 * 137 + 1);
+    for (int b = kHalf - 137; b <= kHalf + 137; ++b) band.push_back(bandSum_[(size_t)b] / frames);
+    std::vector<double> sorted = band;
+    const size_t qi = (size_t)(kFloorQuantile * (double)(sorted.size() - 1) + 0.5);
+    std::nth_element(sorted.begin(), sorted.begin() + (long)qi, sorted.end());
+    const double expectQ = 1.0 + kFloorZ * std::sqrt(kHannFrameVar / frames);
+    const double floorBin = sorted[qi] / std::max(0.5, expectQ);
+    if (!(floorBin > 0)) return;
+    floor375_ = floorBin / kHannNoiseGain;
+    int over = 0;
+    for (double v : band) if (v > kBusyRatio * floorBin) ++over;
+    busy_ = (double)over / (double)band.size();
+}
+
+double WsprSlotDecoder::reportedSnr(double f0, int t0, float drift, const uint8_t* tones, double* measured) const {
+    if (measured) *measured = -99;
+    if (!(floor375_ > 0) || !x_) return -99;
+    const std::vector<std::complex<float>>& x = *x_;
+    const int N = (int)x.size(), s0 = 8 * t0;
+    double sum = 0; int used = 0;
+    for (int k = 0; k < wspr::kSymbols; ++k) {
+        const int a = s0 + k * wspr::kSps375;
+        if (a < 0 || a + wspr::kSps375 > N) continue;
+        const double fk = f0 + drift * (k - 80.5) / 161.0 + tones[k] * wspr::kBaud;
+        const double w = -2.0 * M_PI * fk / wspr::kRate375;
+        const double rr = std::cos(w), ri = std::sin(w);
+        double cr = 1, ci = 0, ar = 0, ai = 0;
+        for (int n = 0; n < wspr::kSps375; ++n) {
+            const double xr = x[(size_t)(a + n)].real(), xi = x[(size_t)(a + n)].imag();
+            ar += xr * cr - xi * ci; ai += xr * ci + xi * cr;
+            const double t = cr * rr - ci * ri; ci = cr * ri + ci * rr; cr = t;
+        }
+        ar /= wspr::kSps375; ai /= wspr::kSps375;
+        sum += ar * ar + ai * ai; ++used;
+    }
+    if (!used) return -99;
+    const double S = std::max(sum / used - floor375_ / wspr::kSps375, 1e-6 * floor375_);
+    const double snr = 10.0 * std::log10(S / floor375_ * wspr::kRate375 / 2500.0);
+    if (measured) *measured = snr;
+    return snr + kCal0 + kCal1 * busy_;
 }
 
 /** The candidate's centre mixed to 0 Hz and decimated to 46.875 Hz (32 samples a symbol), into zr_/zi_. */
@@ -970,15 +1016,19 @@ bool WsprSlotDecoder::refineAndDecode(const Cand& c, const WsprSlotOptions& o, d
     sp.audioHz = wspr::kAudioCentre + zMix_ + bf;
     sp.freqHz = dialHz + sp.audioHz;
     /* Two SNRs. `snrTrue`, the definition: the signal's mean power (its amplitude followed through the slot) over the
-     *  band's noise per 375 Hz sample, × 375/2500 — exact on test-wspr's synthetic slots. `snr`, the WSPRNET scale the
-     *  spots carry (avgSpectrum above) — what other receivers' reports of the same station read. */
+     *  band's noise per 375 Hz sample, × 375/2500 — exact on test-wspr's synthetic slots. `snr`, the reported figure the
+     *  spots carry (reportedSnr above): on the community scale other receivers' reports of the same station use. */
     {
         Fit tf; tf.f0 = zMix_ + bf - 1.5 * wspr::kBaud; tf.t0 = bt; tf.drift = bd;
         const double ps = track(tf, tones, false);
         const double nl = bandNoise();
         const double snr = nl > 0 ? 10.0 * std::log10(std::max(ps, 1e-6 * nl) / nl * 375.0 / 2500.0) : -99;
         sp.snrTrue = (float)std::max(-40.0, std::min(30.0, snr));
-        sp.snr = (int)std::lround(std::max(-40.0, std::min(30.0, snrWsprnet(zMix_ + bf))));
+        double measured = -99;
+        const double rep = reportedSnr(tf.f0, tf.t0, tf.drift, tones, &measured);
+        sp.snr = (int)std::lround(std::max(-40.0, std::min(30.0, rep)));
+        sp.snrMeasured = (float)std::max(-40.0, std::min(30.0, measured));
+        sp.busy = (float)busy_;
     }
     sp.dt = (float)(bt / kZRate - wspr::kLeadSec - wspr::kStartSec);
     sp.drift = bd;

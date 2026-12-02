@@ -119,7 +119,9 @@ struct WsprSpot {
     double slotUtc = 0;      ///< UTC (s) of the even minute the slot began
     double freqHz  = 0;      ///< RF frequency of the signal's centre (dial + audio)
     double audioHz = 0;      ///< audio frequency of the centre (≈ 1400…1600 Hz)
-    int    snr     = 0;      ///< dB on the WSPRNET scale — what other receivers' reports read (see avgSpectrum in the .cpp)
+    int    snr     = 0;      ///< dB as REPORTED (PSK Reporter / WSPRnet / UI): the community scale (reportedSnr in the .cpp)
+    float  snrMeasured = 0;  ///< the reported figure before its calibration — the calibration harness's input
+    float  busy    = 0;      ///< fraction of the ±100 Hz band 3 dB above the floor (the calibration's occupancy term)
     float  snrTrue = 0;      ///< dB in 2500 Hz by the definition (signal power / noise in 2500 Hz) — the tests' figure
     float  dt      = 0;      ///< s after the nominal start (even minute + 1 s)
     float  drift   = 0;      ///< Hz the signal moved over the transmission (≈ per two minutes), the WSPR convention
@@ -208,8 +210,8 @@ private:
      *  (per 375 Hz complex sample, the moving average's own noise taken off). */
     double track(const Fit& f, const uint8_t* tones, bool apply);
     double bandNoise();
-    void   avgSpectrum();
-    double snrWsprnet(double centreHz) const;
+    void   measureFloor(int frames);
+    double reportedSnr(double f0, int t0, float drift, const uint8_t* tones, double* measured) const;
 
     std::vector<std::complex<float>>* x_ = nullptr;
     int nFrames_ = 0;
@@ -223,8 +225,9 @@ private:
     double zMix_ = 0;               // the mix frequency of the current z (Hz rel. 1500)
     std::vector<float> p_;          // pass 1's power spectrogram (nFrames × 341, 477 KB), for the noise floor
     double noise375_ = 0;           // the band's noise per 375 Hz complex sample (0 = not yet measured this slot)
-    std::vector<float> avg_;        // pass 1: slot-averaged, smoothed, noise-normalised spectrum (WSPRnet-scale SNR)
-    std::vector<float> win512_;     // its sine window
+    std::vector<double> bandSum_;   // this pass: Hann-windowed power per bin, summed over the slot (the reported SNR's floor)
+    double floor375_ = 0;           // that floor per 375 Hz complex sample (0 = none this pass)
+    double busy_ = 0;               // fraction of the band's bins 3 dB above it
 };
 
 /* ★★★ THE LIVE DECODER. process() is called with each block of demodulated USB audio and its capture UTC; it only
