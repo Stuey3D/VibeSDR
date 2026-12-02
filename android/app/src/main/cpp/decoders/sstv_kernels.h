@@ -1,0 +1,112 @@
+// sstv_kernels.h — the SSTV receiver's vector inner loops (sstv_rx.cpp), each beside its scalar body so
+// test-sstv-v2 can hold the NEON (armv7 + aarch64) and SSE2 paths to it. Written for VibeSDR (b101 SSTV v2,
+// docs/v12/SSTV-V2.md). The project's one SIMD switch is vibedsp/simd_internal.h (VIBE_NEON / VIBE_SSE; VIBE_FORCE_SCALAR
+// builds the fallback anywhere); its 4-wide atan2 and dot products are reused, not re-derived.
+#pragma once
+
+#include "../vibedsp/simd_internal.h"
+
+#include <cmath>
+#include <cstdint>
+
+namespace vibe {
+namespace sstvk {
+
+/** The LAG PRODUCT of the analytic signal: p[i] = z[i+1] · conj(z[i]) (interleaved re/im, n outputs from n+1 inputs),
+ *  and Σ |z[i+1]|² over the block. The product's angle is the phase advance over one sample — the instantaneous
+ *  frequency — and its magnitude the signal power, so summing products over a window before taking the angle is an
+ *  amplitude-weighted frequency estimate (weak, faded samples count for little; no click where |z| passes near 0). */
+static inline float lagProduct(const float* z, float* p, int n) {
+    int i = 0;
+    float e = 0.0f;
+#if VIBE_NEON
+    float32x4_t ev = vdupq_n_f32(0.0f);
+    for (; i + 4 <= n; i += 4) {
+        const float32x4x2_t a = vld2q_f32(z + 2 * i);
+        const float32x4x2_t b = vld2q_f32(z + 2 * i + 2);
+        float32x4x2_t o;
+        o.val[0] = vmlaq_f32(vmulq_f32(b.val[0], a.val[0]), b.val[1], a.val[1]);   // br·ar + bi·ai
+        o.val[1] = vmlsq_f32(vmulq_f32(b.val[1], a.val[0]), b.val[0], a.val[1]);   // bi·ar − br·ai
+        vst2q_f32(p + 2 * i, o);
+        ev = vmlaq_f32(vmlaq_f32(ev, b.val[0], b.val[0]), b.val[1], b.val[1]);
+    }
+    e = vaddvq_f32(ev);
+#elif VIBE_SSE
+    __m128 ev = _mm_setzero_ps();
+    for (; i + 4 <= n; i += 4) {
+        __m128 ar, ai, br, bi;
+        vibedsp::sseLoad2(z + 2 * i, ar, ai);
+        vibedsp::sseLoad2(z + 2 * i + 2, br, bi);
+        const __m128 re = _mm_add_ps(_mm_mul_ps(br, ar), _mm_mul_ps(bi, ai));
+        const __m128 im = _mm_sub_ps(_mm_mul_ps(bi, ar), _mm_mul_ps(br, ai));
+        vibedsp::sseStore2(p + 2 * i, re, im);
+        ev = _mm_add_ps(ev, _mm_add_ps(_mm_mul_ps(br, br), _mm_mul_ps(bi, bi)));
+    }
+    e = vibedsp::sseAddv(ev);
+#endif
+    for (; i < n; ++i) {
+        const float ar = z[2 * i], ai = z[2 * i + 1], br = z[2 * i + 2], bi = z[2 * i + 3];
+        p[2 * i] = br * ar + bi * ai;
+        p[2 * i + 1] = bi * ar - br * ai;
+        e += br * br + bi * bi;
+    }
+    return e;
+}
+
+/** The SYNC SCORE from short-window sums of the lag product: s = (re, im) summed over ~1 ms, a = Σ|p| over the same.
+ *  out[i] = ρ² · clamp((fMid − f) / fSlope, −1, 1), f = angle(s)·k (Hz), ρ = |s| / a (1 for a pure tone, ~1/√N on
+ *  noise). +1 on the 1200 Hz sync, −1 on the 1500 Hz porch / black and everything above; noise scores near 0. */
+static inline void syncScore(const float* sre, const float* sim, const float* sa, float* out, int n,
+                             float k, float fMid, float invSlope) {
+    int i = 0;
+#if VIBE_NEON
+    const float32x4_t kv = vdupq_n_f32(k), mid = vdupq_n_f32(fMid), is = vdupq_n_f32(invSlope);
+    const float32x4_t one = vdupq_n_f32(1.0f), mone = vdupq_n_f32(-1.0f), tiny = vdupq_n_f32(1e-20f);
+    for (; i + 4 <= n; i += 4) {
+        const float32x4_t re = vld1q_f32(sre + i), im = vld1q_f32(sim + i), a = vmaxq_f32(vld1q_f32(sa + i), tiny);
+        const float32x4_t f = vmulq_f32(vibedsp::fastAtan2q(im, re), kv);
+        const float32x4_t c = vminq_f32(one, vmaxq_f32(mone, vmulq_f32(vsubq_f32(mid, f), is)));
+        const float32x4_t r2 = vdivq_f32(vmlaq_f32(vmulq_f32(re, re), im, im), vmulq_f32(a, a));
+        vst1q_f32(out + i, vmulq_f32(vminq_f32(r2, one), c));
+    }
+#elif VIBE_SSE
+    const __m128 kv = _mm_set1_ps(k), mid = _mm_set1_ps(fMid), is = _mm_set1_ps(invSlope);
+    const __m128 one = _mm_set1_ps(1.0f), mone = _mm_set1_ps(-1.0f), tiny = _mm_set1_ps(1e-20f);
+    for (; i + 4 <= n; i += 4) {
+        const __m128 re = _mm_loadu_ps(sre + i), im = _mm_loadu_ps(sim + i), a = _mm_max_ps(_mm_loadu_ps(sa + i), tiny);
+        const __m128 f = _mm_mul_ps(vibedsp::fastAtan2q(im, re), kv);
+        const __m128 c = _mm_min_ps(one, _mm_max_ps(mone, _mm_mul_ps(_mm_sub_ps(mid, f), is)));
+        const __m128 r2 = _mm_div_ps(_mm_add_ps(_mm_mul_ps(re, re), _mm_mul_ps(im, im)), _mm_mul_ps(a, a));
+        _mm_storeu_ps(out + i, _mm_mul_ps(_mm_min_ps(r2, one), c));
+    }
+#endif
+    for (; i < n; ++i) {
+        const float re = sre[i], im = sim[i], a = sa[i] > 1e-20f ? sa[i] : 1e-20f;
+        const float f = vibedsp::fastAtan2(im, re) * k;
+        float c = (fMid - f) * invSlope; c = c < -1.0f ? -1.0f : (c > 1.0f ? 1.0f : c);
+        float r2 = (re * re + im * im) / (a * a); r2 = r2 > 1.0f ? 1.0f : r2;
+        out[i] = r2 * c;
+    }
+}
+
+/** PIXELS from window sums of the lag product: out[i] = (angle(s[i])·k − off) · gain — the frequency of each pixel's
+ *  slice of the line, mapped so 1500 Hz → 0 and 2300 Hz → 255 (not clamped: colour conversion comes first). */
+static inline void pixelValues(const float* sre, const float* sim, float* out, int n, float k, float off, float gain) {
+    int i = 0;
+#if VIBE_NEON
+    const float32x4_t kv = vdupq_n_f32(k), ov = vdupq_n_f32(off), gv = vdupq_n_f32(gain);
+    for (; i + 4 <= n; i += 4)
+        vst1q_f32(out + i, vmulq_f32(vsubq_f32(vmulq_f32(vibedsp::fastAtan2q(vld1q_f32(sim + i), vld1q_f32(sre + i)), kv), ov), gv));
+#elif VIBE_SSE
+    const __m128 kv = _mm_set1_ps(k), ov = _mm_set1_ps(off), gv = _mm_set1_ps(gain);
+    for (; i + 4 <= n; i += 4)
+        _mm_storeu_ps(out + i, _mm_mul_ps(_mm_sub_ps(_mm_mul_ps(vibedsp::fastAtan2q(_mm_loadu_ps(sim + i), _mm_loadu_ps(sre + i)), kv), ov), gv));
+#endif
+    for (; i < n; ++i) out[i] = (vibedsp::fastAtan2(sim[i], sre[i]) * k - off) * gain;
+}
+
+/** int16 pairs (the stored lag products) → float, scaled. */
+static inline void i16ToF32(const int16_t* in, float* out, int n, float scale) { vibedsp::convI16ToF32(in, out, n, scale); }
+
+} // namespace sstvk
+} // namespace vibe
