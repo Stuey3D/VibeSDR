@@ -69,6 +69,7 @@ export const REMOTE_KEYS: RemoteKey[] = [
   { native: 'compressAudio',    storage: 'vs_compress',        enc: 'bool01' },
   { native: 'advanced',         storage: 'vs_advanced',        enc: 'bool01' },
   { native: 'publicName',       storage: PUBLIC_NAME_KEY,      enc: 'str' },
+  { native: 'publicOnTour',     storage: 'vs_publicontour',    enc: 'bool01' },   // ★★ b101 ON TOUR — the owner's switch
   { native: 'radioLabel',       storage: 'vs_radiolabel',      enc: 'str' },
   { native: 'antenna',          storage: 'vs_antenna',         enc: 'str' },
   { native: 'antennaIcon',      storage: 'vs_antennaicon',     enc: 'str' },

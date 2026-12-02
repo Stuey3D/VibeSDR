@@ -49,6 +49,12 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★★★ b101 2026-12-02 — ON TOUR (branch b101-on-tour; Stuart 12-02 after NickB's holiday server in Ohio). Locations checked
+  //     against the code: vibe_setup_page.h (the "Where this receiver is" card in SHARING & MAPS — #homeLocator, #onTour,
+  //     #onTourNow under the locFollow note), ServerModeScreen's "Where this receiver is" section ("List it as On tour" under
+  //     "Update this server's location as I move about"), directory/public/index.html (tourTag, tourGlyph, the legend's
+  //     "On tour") and community-map.html (TOUR_PATHS); the 25 km rule in directory/src/tour.js.
+  { v: 'V12 (experimental)', detail: 'ON TOUR — a server away from its normal home is listed in the vibesdr.net directory as “On tour · home <country>”, and drawn on the directory map and the community map as a parasol over its radio, still in its free / full / temporary colour. It happens by itself while the square the server is listed in is more than 25 km from home, and clears when it is back; the distance is measured between grid squares, never exact positions, and the home location is never published — only its country, while away. On the Setup page it sits under Where this receiver is (server tab, Sharing & maps): a Home location box (blank = the location above is home) and List it as On tour, to mark it whatever the distance. On an Android phone the place under Where this receiver is is home, and List it as On tour sits under Update this server’s location as I move about.' },
   // ★★★ beta100 HOTFIX 2026-11-30 — THE DATALINK MESSAGES KEPT A WHOLE DAY (branch b101-avmsgs; Stuart: "latest 500 500",
   //     "the history appears to reset", "cant see how to remove the filter" — his choice "RAM + disk, full 24 h"). Checked
   //     against the code: vibe_avi_msglog.h (RAM ceiling mapceil::rows(512, 1500, 65536); hourly files in <gallery>/.avmsgs;

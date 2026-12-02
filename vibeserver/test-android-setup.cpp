@@ -168,7 +168,7 @@ int main(int argc, char** argv) {
         "batteryPauseAt":15,"batteryResumeAt":35,
         "pskrOn":true,"pskrCall":"G4ABC","pskrAntenna":"Discone on the mast","wsprnetOn":true,"wsprnetCall":"G4ABC","dmrIdLookup":true,
         "serverLocation":{"mode":"manual","lat":52.25,"lon":-0.9,"label":"Moulton","country":"GB","moving":true},
-        "publicName":"Moulton V4","publicShareSec":86400,"webServer":true,"compressAudio":false,"advanced":true,
+        "publicName":"Moulton V4","publicShareSec":86400,"publicOnTour":true,"webServer":true,"compressAudio":false,"advanced":true,
         "radioLabel":"V4 on the mast","antenna":"Discone","maxUsers":4,"askBeforeTuning":true,"zoomSpectrum":false,
         "radioUse":"locked","lockedCentre":100000000,"spectrogram":true,
         "centerFreq":198000,"mode":"am","sessionLimitMin":30,"sessionLimitSoft":true,"idleKickMin":10,"nbWide":2,
@@ -257,7 +257,7 @@ int main(int argc, char** argv) {
         if (pf.driver == D_RTL) ok(u == "dabScanLabels ", "rtl: every setting comes back from the page (the DAB label scan is Lite's)", u);
         if (pf.driver == D_RSP) ok(u == "dabScanLabels ", "sdrplay: every setting comes back from the page (the DAB label scan is Lite's)", u);
         if (pf.driver == D_AHF) ok(!has("ppb") && has("converterOffsetHz") && !has("name"), "airspyhf: the HF+'s calibration comes back; no converter (none on an HF+)", u);
-        if (pf.driver == D_HRF) ok(!has("dabScanLabels") && has("rawIq") && has("publicName"), "hackrf on Lite: no raw IQ, no listing (no tunnel binary)", u);
+        if (pf.driver == D_HRF) ok(!has("dabScanLabels") && has("rawIq") && has("publicName") && has("publicOnTour"), "hackrf on Lite: no raw IQ, no listing (no tunnel binary)", u);
         if (pf.driver == D_ICOM) ok(!has("icomBaud") && !has("icomOffDelayMin") && has("lockedRate") && has("batteryPauseAt") && has("nbWide"),
                                     "icom on a TV: the Icom's own come back; no capture width, no battery, no blanker", u);
         ok(pgc.get("android")->get("device") && page.find("never-on-the-page") == std::string::npos, (std::string(c.driver) + ": no admin password").c_str());
@@ -378,6 +378,18 @@ int main(int argc, char** argv) {
         ok(settingsPatch(R"({"dirList":true,"dirName":"Moulton","dirShareSec":3600})", rtlRaw, patch, restart, err)
            && parsed(patch).get("publicListed")->b && parsed(patch).get("publicName")->s == "Moulton" && parsed(patch).get("publicShareSec")->n == 3600,
            "the listing: an action (publicListed) plus the name and the length");
+        // ★★ b101 ON TOUR — the page's switch is the phone's publicOnTour; the page's HOME box is not the phone's (its home is
+        //    the place above), so a page save naming homeLocator stores nothing
+        ok(settingsPatch(R"({"onTour":true,"homeLocator":"JO01aa"})", rtlRaw, patch, restart, err)
+           && parsed(patch).get("publicOnTour") && parsed(patch).get("publicOnTour")->b && !parsed(patch).get("homeLocator"),
+           "On tour: the switch stored as publicOnTour; the page's home box ignored on a phone", patch);
+        ok(settingsPatch(R"({"onTour":false})", rtlRaw, patch, restart, err) && parsed(patch).get("publicOnTour") && !parsed(patch).get("publicOnTour")->b,
+           "…and switched off");
+        ok(settingsPatch(R"({"name":"x"})", rtlRaw, patch, restart, err) && !parsed(patch).get("publicOnTour"), "a save that does not send it leaves it alone");
+        {
+            J pc; ok(parse(pageConfig(rawFor(R"({"publicOnTour":true})", "rtl", "")), pc) && pc.get("onTour") && pc.get("onTour")->b, "the page reads onTour from publicOnTour");
+            J pc2; ok(parse(pageConfig(rawFor(R"({"name":"x"})", "rtl", "")), pc2) && pc2.get("onTour") && !pc2.get("onTour")->b, "absent = off");
+        }
         ok(settingsPatch(R"({"radios":[{"mode":"locked","lockFreq":0}]})", rtlRaw, patch, restart, err)
            && parsed(patch).get("radioUse")->s == "locked" && !parsed(patch).get("lockedCentre"), "a locked range without a centre keeps the phone's centre");
         ok(settingsPatch(R"({"radios":[{"agcLock":1,"restGain":-7}]})", rtlRaw, patch, restart, err)
@@ -398,7 +410,7 @@ int main(int argc, char** argv) {
             // ★ V12 beta90 PSK Reporter / WSPRnet / the DMR ID lookup
             {"pskrOn","pskrOn"},{"pskrCall","pskrCall"},{"pskrAntenna","pskrAntenna"},{"wsprnetOn","wsprnetOn"},{"wsprnetCall","wsprnetCall"},{"dmrIdLookup","dmrIdLookup"},
             {"place","place"},{"lat","lat"},{"lon","lon"},{"locFollow","locFollow"},{"country","country"},{"locator","locator"},
-            {"dirList","dirList"},{"dirName","dirName"},{"dirShareSec","dirShareSec"},
+            {"dirList","dirList"},{"dirName","dirName"},{"dirShareSec","dirShareSec"},{"onTour","onTour"},   // ★★ b101 ON TOUR
             {"androidWebServer","a:webServer"},{"androidCompress","a:compressAudio"},{"androidAdvanced","a:advanced"},
             {"radioName","r:label"},{"antenna","r:antenna"},{"radioPin","r:pin"},{"radioPinClear","r:pin"},{"users","r:users"},
             {"askFirst","r:askBeforeTuning"},{"modeSingle","r:mode"},{"modeLocked","r:mode"},{"lockFreq","r:lockFreq"},

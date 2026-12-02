@@ -30,11 +30,20 @@ struct Settings {
     /** ★★ With a publicUrl: also serve it as <slug>.vibeserver.vibesdr.net (true, as always) or not. Sent with the
      *  registration and every ping of a DIRECT listing; never on the tunnel, which is reached through the alias. */
     bool        alias = true;
+    /** ★★ b101 ON TOUR (Stuart 12-02). Where the server normally lives — sent on every ping so the DIRECTORY can decide
+     *  "on tour" (more than 25 km from home, on coarse grid squares: directory/src/tour.js). ★★★ Never published by the
+     *  directory and never stored there: only the home COUNTRY is shown, and only while on tour. Empty = no home. */
+    std::string homeLocator;
+    /** ★★ b101 the owner's own "list it as On tour" switch — on tour whatever the distance. */
+    bool        onTour = false;
 };
 
 /** Apply the owner's wishes. Starts, updates or stops the listing as needed; returns immediately
  *  and does the work on its own thread. */
 void apply(const Settings& s);
+
+/** ★★ b101 ON TOUR — the `,"homeGrid":…,"onTour":…` fragment every register and ping body carries (directory.cpp). */
+std::string tourJson(const Settings& want);
 
 /** Leave the directory now, rather than at the next expiry. */
 void stop();

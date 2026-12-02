@@ -83,6 +83,8 @@ object VibeServerOps {
         "tunnel.start"     -> tunnelStart(ctx, a)
         "tunnel.republish" -> tunnelRepublish(ctx, a)
         "tunnel.stop"      -> tunnelStop(ctx, a)
+        // ★★ b101 ON TOUR — the screen's switch and home square (VibeTunnel.setTour: remembered, published now if listed)
+        "tunnel.tour"      -> { VibeTunnel.setTour(ctx, a.optString("homeGrid", ""), a.optBoolean("onTour", false)); ok().put("json", VibeTunnel.statusJson()) }
         "watchdog"         -> { VibeServerWatchdog.check(ctx, "asked by the app"); ok() }
         // ★★ Item B — the server's settings, one truth for the phone's screen and the /setup page. See VibeRemoteSetup.
         "settings.get"     -> VibeRemoteSetup.settingsGet(ctx)

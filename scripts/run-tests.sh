@@ -493,6 +493,8 @@ deps_for() {
     test-config-keep)   echo "$SRC/vibeserver_config.cpp" ;;
     # ★★ "Also give it a vibesdr.net address" (dirAlias) round-trips, and an older config keeps the alias.
     test-config-alias)  echo "$SRC/vibeserver_config.cpp" ;;
+    # ★★ b101 ON TOUR: the home location and the "List it as On tour" switch round-trip; an older config is at home.
+    test-config-ontour) echo "$SRC/vibeserver_config.cpp" ;;
     # ★★ V12 beta90 the PSK Reporter / WSPRnet / DMR ID lookup settings round-trip, OFF by default.
     test-config-pskr)   echo "$SRC/vibeserver_config.cpp" ;;
     # ★★ V12 beta96 sharing ADS-B with flight trackers: RadioConfig::adsbFeed round-trips, OFF by default.
@@ -2222,6 +2224,12 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 
 printf '\n\033[1m── an app-only server (web client off) tells the directory so (end to end) ──\033[0m\n'
 node scripts/test-dir-app-only.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+
+# ★★ b101 ON TOUR: the register and ping carry homeGrid + onTour (home = the location above when no home box), and the
+#    home grid reaches nothing a listener reads.
+printf '\n\033[1m── On tour: what the server sends the directory (end to end) ──\033[0m\n'
+node scripts/test-dir-on-tour.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 
 # ★★ "START THE TUNNEL AGAIN AFTER A REBOOT" (Stuart, 2026-10-16): settled + written at start (on everywhere, off on a

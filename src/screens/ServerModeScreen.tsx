@@ -254,6 +254,7 @@ import {
   type DabBlock, type DabScanResult, type VibeServerConfig,
   type FpsTier, type VibeServerInfo, type VibeServerStatus, type LocationMode,
 } from '../services/vibeServer';
+import { latLonToGrid } from '../services/grid';   // ★★ b101 ON TOUR — the home square for the listing
 import { loadActiveEibi, eibiStatusNote } from '../services/eibi';
 import { IcomFacts, IcomSettingsFields, type IcomSwitchInk } from '../components/IcomSetupCard';
 import {
@@ -457,6 +458,7 @@ const K = {
   gainLocks: 'vs_gainlocks', gainSplits: 'vs_gainsplits', gainCurves: 'vs_gaincurves',
   ifBwLimits: 'vs_ifbwlimits',
   rtlAgc: 'vs_rtlagc', tunerBwAuto: 'vs_tunerbwauto', publicName: PUBLIC_NAME_KEY,
+  publicOnTour: 'vs_publicontour',   // ★★ b101 ON TOUR — the owner's switch
   ppm: 'vs_ppm', directSampling: 'vs_directsampling', autoDs: 'vs_autods', autoDsMhz: 'vs_autodsmhz',
   convOffsetMhz: 'vs_convoffset', convLoMhz: 'vs_convlo', convHiMhz: 'vs_convhi', convDown: 'vs_convdown',
   proxies: 'vs_proxies', radioUse: 'vs_radiouse', oneRadioPerIp: 'vs_oneradioperip',
@@ -713,6 +715,10 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
    *      an unlisted VibeServer does — it is removed from the directory, not switched off
    *      (Stuart, 2026-08-22: "it simply reverts to an unlisted but still active vibeserver"). */
   const [publicTemp, setPublicTemp]   = useState(false);
+  /** ★★ b101 ON TOUR (Stuart 12-02) — "List it as On tour" whatever the distance. The directory ALSO lists the server on
+   *  tour by itself while its published place is more than 25 km from home (coarse grid squares, directory/src/tour.js);
+   *  home is the place set below (LOC_KEY), sent to the directory only (VibeTunnel.setTour) and never published. */
+  const [publicOnTour, setPublicOnTour] = useState(false);
   /* ★★★ THE TOGGLE SHOWS THE SHARE THE SERVER HAS, NOT A FRESH `false`. It always opened OFF, while the
    *  end time lives in VibeTunnel's prefs and in the directory — so a temporary share set and then
    *  restarted over (the app updated, the box rebooted) read OFF on screen, still ended on its own,
@@ -2016,6 +2022,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
           { const pb = g(K.ppb); if (pb != null) setPpbText(pb); }
           // ★ beta88: re-read with the rest, so a value the remote page set shows on the next read (it had its own reader).
           { const pn = g(K.publicName); if (pn != null) setPublicName(pn); }
+          setPublicOnTour(g(K.publicOnTour) === '1');   // ★★ b101 ON TOUR
           { const dsl = g(K.dabScanLabels); if (dsl === '0' || dsl === '1') setDabScanLabels(Number(dsl)); }
           // ★★ The engine's record of a fall-over at a boosted rate — it switches the saved choice off here too.
           rateGuardState().then((st) => {
@@ -2275,6 +2282,15 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
    *    minutes would never end, which is the one thing a temporary share must not do.
    * ★ Skips the first run: mounting is not somebody changing their mind.
    */
+  /* ★★ b101 ON TOUR — the home square (the place set under "Where this receiver is"; the phone follows its moves, so that
+   *  place is home) and the switch, handed to the listing whenever either changes while it is up. VibeTunnel.setTour
+   *  remembers them in the server process (a listing that restores itself keeps them) and re-pings at once. */
+  const tourHome = locMode === 'manual' && locPoint ? latLonToGrid(locPoint.lat, locPoint.lon) : '';
+  useEffect(() => {
+    if (!publicOn || !running?.port) return;
+    void (NativeModules as any).VibeLocalSDR?.tunnelSetTour?.(tourHome, publicOnTour)?.catch?.(() => {});
+  }, [publicOn, running?.port, tourHome, publicOnTour]);
+
   const shareTouched = useRef(false);
   useEffect(() => {
     if (!shareTouched.current) { shareTouched.current = true; return; }
@@ -2874,6 +2890,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
       ? { mode: 'manual', lat: locPoint.lat, lon: locPoint.lon, label: locPoint.label ?? locCity, moving: locMoving }
       : { mode: 'off', moving: locMoving },
     publicName,
+    publicOnTour,   // ★★ b101 ON TOUR
     mdnsName: mdnsName.trim(),   // ★ SC beta96 the address on this network
   });
   const serverConfigRef = useRef(serverConfig);
@@ -3289,6 +3306,8 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                         //    clicking, and both are already configured here — the directory should
                         //    not be the one place they are missing. The machine it runs on is added
                         //    natively, where Build.MODEL and the SoC live.
+                        // ★★ b101 ON TOUR first, so the very first register carries it
+                        try { await Local?.tunnelSetTour?.(tourHome, publicOnTour); } catch { /* an older native side */ }
                         const st = await Local?.tunnelStart?.(nm, where.grid, running.port, '',
                                                             radioLabel.trim() || radio?.model || '', radio?.driver || '',
                                                             (antenna || '').trim(),
@@ -3818,6 +3837,22 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
                 + 'With this off, the server always shows its home location. '
                 + "It uses this phone's location, and the place name is looked up from OpenStreetMap, so it needs an internet connection — without one it keeps the last place it found, or shows the home location. "
                 + 'It is checked again every 15 minutes while the server runs.'}
+            </Text>
+            {/* ★★ b101 ON TOUR (Stuart 12-02) — beside the location, as on the Setup page. The automatic half is the
+                directory's (directory/src/tour.js); this is the owner's own switch. */}
+            <View style={[styles.rowBetween, { marginTop: 12 }]}>
+              <Text style={[styles.value, { color: C.text, fontFamily: F, flex: 1, paddingRight: 12 }]}>
+                List it as On tour
+              </Text>
+              <Switch value={publicOnTour}
+                onValueChange={(v) => { setPublicOnTour(v); AsyncStorage.setItem(K.publicOnTour, v ? '1' : '0').catch(() => {}); }}
+                trackColor={{ false: C.trackOff, true: C.trackOn }} thumbColor={C.thumb} />
+            </View>
+            <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 6 }]}>
+              {'In the vibesdr.net directory a server away from home is listed "On tour · home <country>", with a parasol over its radio on the map. '
+                + 'It happens by itself while the place this server shows is more than 25 km from the home location above, and clears when it is back. '
+                + 'The distance is measured between grid squares, never exact positions, and the home location is never published — only its country, while away. '
+                + 'Switch this on to list it as on tour whatever the distance.'}
             </Text>
             <Text style={[styles.hint, { color: C.textDim, fontFamily: F, marginTop: 6 }]}>
               Distances and band edges are properties of the ANTENNA, not the listener —
@@ -6157,7 +6192,7 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     { key: 'network', title: 'Local Network', body: secBody_localName,   // ★ b100 the Setup page's new name (Stuart 11-30)
       summary: (advertise ? 'Advertised as ' : 'Hidden · ') + (name.trim() || 'VibeSDR'), must: '' },
     { key: 'location', title: 'Where this receiver is', body: vs ? secBody_location : null,
-      summary: locMoving ? 'On the move' : locMode === 'manual' ? locCity.trim() : 'Not set',
+      summary: (locMoving ? 'On the move' : locMode === 'manual' ? locCity.trim() : 'Not set') + (publicOnTour ? ' · On tour' : ''),
       must: '', advise: locationMust(locMode, !!locCity.trim(), !!locMoving) },
     { key: 'webClient', title: 'Web client', body: vs ? secBody_webClient : null,
       summary: webServer ? 'Browsers can connect' : 'The app only', must: '' },
