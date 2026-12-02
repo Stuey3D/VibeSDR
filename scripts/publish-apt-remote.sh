@@ -86,6 +86,17 @@ elif [ -n "${VIBE_COMPAT_SKIP:-}" ]; then
 else
   echo "!! no VIBE_COMPAT_TARGET (a server on the candidate build) and no VIBE_COMPAT_SKIP=<reason> — refusing to publish"; exit 1
 fi
+# ★★★ THE LICENCE-PROVENANCE GATE (2026-12-02, docs/v12/PROVENANCE.md): our code must not be too close to a GPL/AGPL/
+#     unlicensed upstream (the App Store §7 exception covers only code Stuart owns, and the same tree ships everywhere).
+#     Needs network on first run (shallow clones into ~/.cache/vibesdr-provenance), then a few seconds. A flagged pair is
+#     REWRITTEN (clean room) or, if it is a standard/wire fact, allowlisted with its reason — never skipped to ship.
+if [ -n "${VIBE_PROVENANCE_SKIP:-}" ]; then
+  echo "==> provenance gate SKIPPED: $VIBE_PROVENANCE_SKIP"
+else
+  echo "==> provenance gate (scripts/check-provenance.mjs)"
+  ( cd "$SRC_DIR" && nice node --max-old-space-size=2048 scripts/check-provenance.mjs --out "${TMPDIR:-/tmp}/vibesdr-provenance-scan" ) \
+    || { echo "!! provenance gate FAILED — see ${TMPDIR:-/tmp}/vibesdr-provenance-scan.md; not publishing (VIBE_PROVENANCE_SKIP=<reason> to override)"; exit 1; }
+fi
 # ★★★ THE WEB PAGE IS A GENERATED FILE, AND A STALE ONE SHIPS SILENTLY (2026-10-18; see publish-apt-docker.sh).
 _page="$SRC_DIR/android/app/src/main/cpp/vibe_web_page.h"
 ( cd "$SRC_DIR" && node scripts/build-web.mjs >/dev/null ) || { echo "!! scripts/build-web.mjs failed — not publishing"; exit 1; }

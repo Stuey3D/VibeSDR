@@ -87,8 +87,8 @@ export function getColorLUT(rawName: string): Uint8Array {
   } else if (name in COLORMAPS_STOPS) {
     lut = lutStops(COLORMAPS_STOPS[name]);
   } else {
-    // Default to gqrx
-    lut = lut256(COLORMAPS_256['gqrx']);
+    // Default to gqrx (VibeSDR's own seven-stop gradient — colormaps.ts)
+    lut = lutPos(COLORMAPS_POS['gqrx']);
   }
 
   _cache.set(name, lut);

@@ -1,0 +1,2894 @@
+{
+ "generated": "2026-12-02T08:55:42.831Z",
+ "commit": "b6bf583f6452aeeed1545f077d12fdf5c9db031d",
+ "upstreams": 66,
+ "ours": 3024,
+ "thresholds": {
+  "_comment": "a pair FLAGS (and the release check fails) when ANY of these is met (0 = that test is report-only). Calibrated 2026-12-02 on the known positives/negatives — see docs/v12/PROVENANCE.md",
+  "longestRegion": 80,
+  "codeTokens": 250,
+  "codeTokensMinLongest": 40,
+  "tableTokens": 300,
+  "constShared": 8,
+  "strings": 6,
+  "keys": 0,
+  "palettes": 1
+ },
+ "m9psy": [
+  {
+   "file": "ka9q_ubersdr/audio_extensions/wefax/decoder.go (= ubersdr_wefax/decoder.go)",
+   "verdict": "DERIVED",
+   "evidence": "KiwiSDR FAX extension = OpenCPN weatherfax_pi (Sean D Epagnier, GPL-3) <- ACfax/hamfax; lpfCoeff table = FaxDecoder.cpp 58-64; start/stop/phasing logic = FaxDecoder.cpp 179-208"
+  },
+  {
+   "file": "ka9q_ubersdr/audio_extensions/sstv/*.go",
+   "verdict": "DERIVED (permissive)",
+   "evidence": "slowrx (ISC) per its own headers; tool sync.go~slowrx sync.c, video_demod.go~video.c"
+  },
+  {
+   "file": "ka9q_ubersdr/static/nr2.js",
+   "verdict": "ORIGINAL",
+   "evidence": "textbook spectral subtraction; no corpus hit > 32 tokens (wdsp, KiwiSDR, Teensy, SDR++)"
+  },
+  {
+   "file": "ka9q_ubersdr/static/noise-blanker.js",
+   "verdict": "ORIGINAL",
+   "evidence": "no corpus hit"
+  },
+  {
+   "file": "ka9q_ubersdr/static/spectrum-display.js updateAutoRange",
+   "verdict": "ORIGINAL",
+   "evidence": "no corpus hit"
+  },
+  {
+   "file": "ka9q_ubersdr/static/websdr-nr.js",
+   "verdict": "NOT HIS",
+   "evidence": "joshuah.rainstar, MIT + commercial caveat"
+  },
+  {
+   "file": "ubersdr-ntp/src/clock/*",
+   "verdict": "ORIGINAL",
+   "evidence": "from NIST SP 432 + his own Python prototype; best hit 27 tokens"
+  },
+  {
+   "file": "ubersdr_ndb/src/*",
+   "verdict": "ORIGINAL",
+   "evidence": "CLI parsing idiom only; ggmorse (MIT) vendored"
+  },
+  {
+   "file": "ka9q_ubersdr/audio_extensions/fsk|navtex/*.go",
+   "verdict": "DERIVED",
+   "evidence": "KiwiSDR FSK extension JS (Paul Lutus JNX, GPL-2+): biquad 129-token region, CCIR476, JNX, FSK_async"
+  }
+ ],
+ "flagged": [
+  {
+   "surface": "ios-lib",
+   "ours": "android/app/src/main/cpp/decoders/sstv_decoder.cpp",
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "audio_extensions/sstv/vis.go",
+   "licence": "GPL-3.0-or-later",
+   "why": [
+    "code",
+    "region"
+   ],
+   "metrics": {
+    "codeTokens": 333,
+    "longestRegion": 139,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 9719,
+    "coverage": 0.034
+   },
+   "regions": [
+    {
+     "ourLines": [
+      330,
+      339
+     ],
+     "upLines": [
+      174,
+      204
+     ],
+     "tokens": 139,
+     "fingerprints": 27,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      301,
+      307
+     ],
+     "upLines": [
+      119,
+      133
+     ],
+     "tokens": 97,
+     "fingerprints": 19,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      343,
+      350
+     ],
+     "upLines": [
+      224,
+      242
+     ],
+     "tokens": 77,
+     "fingerprints": 17,
+     "coherence": 1
+    }
+   ],
+   "tables": []
+  },
+  {
+   "surface": "ios-lib",
+   "ours": "android/app/src/main/cpp/decoders/sstv_decoder.cpp",
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "audio_extensions/sstv/video_demod.go",
+   "licence": "GPL-3.0-or-later",
+   "why": [
+    "code",
+    "region"
+   ],
+   "metrics": {
+    "codeTokens": 368,
+    "longestRegion": 91,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 9719,
+    "coverage": 0.038
+   },
+   "regions": [
+    {
+     "ourLines": [
+      526,
+      532
+     ],
+     "upLines": [
+      678,
+      693
+     ],
+     "tokens": 91,
+     "fingerprints": 19,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      491,
+      503
+     ],
+     "upLines": [
+      596,
+      619
+     ],
+     "tokens": 89,
+     "fingerprints": 16,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      304,
+      307
+     ],
+     "upLines": [
+      685,
+      689
+     ],
+     "tokens": 63,
+     "fingerprints": 13,
+     "coherence": 1
+    }
+   ],
+   "tables": []
+  },
+  {
+   "surface": "ios-lib",
+   "ours": "android/app/src/main/cpp/decoders/wefax_decoder.cpp",
+   "upstream": "ubersdr_wefax",
+   "upstreamFile": "decoder.go",
+   "licence": "unstated (treat as GPL-3.0, from ka9q_ubersdr)",
+   "why": [
+    "code"
+   ],
+   "metrics": {
+    "codeTokens": 283,
+    "longestRegion": 73,
+    "tableTokens": 115,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 3389,
+    "coverage": 0.084
+   },
+   "regions": [
+    {
+     "ourLines": [
+      205,
+      215
+     ],
+     "upLines": [
+      461,
+      478
+     ],
+     "tokens": 73,
+     "fingerprints": 15,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      705,
+      724
+     ],
+     "upLines": [
+      575,
+      594
+     ],
+     "tokens": 56,
+     "fingerprints": 7,
+     "coherence": 0.86
+    },
+    {
+     "ourLines": [
+      522,
+      530
+     ],
+     "upLines": [
+      397,
+      408
+     ],
+     "tokens": 38,
+     "fingerprints": 7,
+     "coherence": 1
+    }
+   ],
+   "tables": [
+    {
+     "ourLines": [
+      15,
+      17
+     ],
+     "upLines": [
+      56,
+      58
+     ],
+     "tokens": 115,
+     "fingerprints": 21,
+     "coherence": 1
+    }
+   ]
+  },
+  {
+   "surface": "ios-lib",
+   "ours": "android/app/src/main/cpp/decoders/wefax_decoder.cpp",
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "audio_extensions/wefax/decoder.go",
+   "licence": "GPL-3.0-or-later",
+   "why": [
+    "code"
+   ],
+   "metrics": {
+    "codeTokens": 257,
+    "longestRegion": 73,
+    "tableTokens": 115,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 3389,
+    "coverage": 0.076
+   },
+   "regions": [
+    {
+     "ourLines": [
+      205,
+      215
+     ],
+     "upLines": [
+      489,
+      509
+     ],
+     "tokens": 73,
+     "fingerprints": 15,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      705,
+      724
+     ],
+     "upLines": [
+      626,
+      646
+     ],
+     "tokens": 56,
+     "fingerprints": 7,
+     "coherence": 0.86
+    },
+    {
+     "ourLines": [
+      522,
+      530
+     ],
+     "upLines": [
+      402,
+      414
+     ],
+     "tokens": 38,
+     "fingerprints": 7,
+     "coherence": 1
+    }
+   ],
+   "tables": [
+    {
+     "ourLines": [
+      15,
+      17
+     ],
+     "upLines": [
+      48,
+      50
+     ],
+     "tokens": 115,
+     "fingerprints": 21,
+     "coherence": 1
+    }
+   ]
+  },
+  {
+   "surface": "ios-lib",
+   "ours": "android/app/src/main/cpp/decoders/sstv_decoder.cpp",
+   "upstream": "kiwisdr",
+   "upstreamFile": "extensions/SSTV/sstv_modespec.cpp",
+   "licence": "GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files)",
+   "why": [
+    "table"
+   ],
+   "metrics": {
+    "codeTokens": 0,
+    "longestRegion": 0,
+    "tableTokens": 308,
+    "constShared": 6,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 9719,
+    "coverage": 0
+   },
+   "regions": [],
+   "tables": [
+    {
+     "ourLines": [
+      43,
+      48
+     ],
+     "upLines": [
+      316,
+      382
+     ],
+     "tokens": 86,
+     "fingerprints": 14,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      15,
+      19
+     ],
+     "upLines": [
+      60,
+      112
+     ],
+     "tokens": 67,
+     "fingerprints": 10,
+     "coherence": 1
+    }
+   ]
+  },
+  {
+   "surface": "ios-lib",
+   "ours": "android/app/src/main/cpp/decoders/fsk_decoder.cpp",
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "audio_extensions/navtex/fsk.go",
+   "licence": "GPL-3.0-or-later",
+   "why": [
+    "region"
+   ],
+   "metrics": {
+    "codeTokens": 136,
+    "longestRegion": 89,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 6291,
+    "coverage": 0.022
+   },
+   "regions": [
+    {
+     "ourLines": [
+      448,
+      471
+     ],
+     "upLines": [
+      241,
+      288
+     ],
+     "tokens": 89,
+     "fingerprints": 18,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      880,
+      883
+     ],
+     "upLines": [
+      213,
+      221
+     ],
+     "tokens": 24,
+     "fingerprints": 4,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      429,
+      432
+     ],
+     "upLines": [
+      216,
+      221
+     ],
+     "tokens": 22,
+     "fingerprints": 3,
+     "coherence": 1
+    }
+   ],
+   "tables": []
+  },
+  {
+   "surface": "ios-lib",
+   "ours": "android/app/src/main/cpp/decoders/fsk_decoder.cpp",
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "audio_extensions/fsk/fsk_demod.go",
+   "licence": "GPL-3.0-or-later",
+   "why": [
+    "region"
+   ],
+   "metrics": {
+    "codeTokens": 129,
+    "longestRegion": 89,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 6291,
+    "coverage": 0.021
+   },
+   "regions": [
+    {
+     "ourLines": [
+      448,
+      471
+     ],
+     "upLines": [
+      279,
+      326
+     ],
+     "tokens": 89,
+     "fingerprints": 18,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      364,
+      366
+     ],
+     "upLines": [
+      194,
+      199
+     ],
+     "tokens": 20,
+     "fingerprints": 2,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      880,
+      883
+     ],
+     "upLines": [
+      250,
+      257
+     ],
+     "tokens": 20,
+     "fingerprints": 3,
+     "coherence": 1
+    }
+   ],
+   "tables": []
+  },
+  {
+   "surface": "ios-swift",
+   "ours": "ios/VibeSDR/VibeDSP.swift",
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "clients/electron/monitor/websdr-nr.js",
+   "licence": "GPL-3.0-or-later",
+   "why": [
+    "code",
+    "region"
+   ],
+   "metrics": {
+    "codeTokens": 791,
+    "longestRegion": 83,
+    "tableTokens": 27,
+    "constShared": 7,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 4139,
+    "coverage": 0.191
+   },
+   "regions": [
+    {
+     "ourLines": [
+      643,
+      653
+     ],
+     "upLines": [
+      693,
+      707
+     ],
+     "tokens": 83,
+     "fingerprints": 28,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      468,
+      476
+     ],
+     "upLines": [
+      450,
+      487
+     ],
+     "tokens": 74,
+     "fingerprints": 15,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      328,
+      332
+     ],
+     "upLines": [
+      255,
+      261
+     ],
+     "tokens": 66,
+     "fingerprints": 15,
+     "coherence": 1
+    }
+   ],
+   "tables": [
+    {
+     "ourLines": [
+      547,
+      549
+     ],
+     "upLines": [
+      564,
+      566
+     ],
+     "tokens": 27,
+     "fingerprints": 4,
+     "coherence": 1
+    }
+   ]
+  },
+  {
+   "surface": "ios-swift",
+   "ours": "ios/VibeSDR/VibeDSP.swift",
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "static/websdr-nr.js",
+   "licence": "GPL-3.0-or-later",
+   "why": [
+    "code",
+    "region"
+   ],
+   "metrics": {
+    "codeTokens": 791,
+    "longestRegion": 83,
+    "tableTokens": 27,
+    "constShared": 7,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 4139,
+    "coverage": 0.191
+   },
+   "regions": [
+    {
+     "ourLines": [
+      643,
+      653
+     ],
+     "upLines": [
+      693,
+      707
+     ],
+     "tokens": 83,
+     "fingerprints": 28,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      468,
+      476
+     ],
+     "upLines": [
+      450,
+      487
+     ],
+     "tokens": 74,
+     "fingerprints": 15,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      328,
+      332
+     ],
+     "upLines": [
+      255,
+      261
+     ],
+     "tokens": 66,
+     "fingerprints": 15,
+     "coherence": 1
+    }
+   ],
+   "tables": [
+    {
+     "ourLines": [
+      547,
+      549
+     ],
+     "upLines": [
+      564,
+      566
+     ],
+     "tokens": 27,
+     "fingerprints": 4,
+     "coherence": 1
+    }
+   ]
+  },
+  {
+   "surface": "app-js",
+   "ours": "src/services/imaAdpcm.ts",
+   "upstream": "openwebrxplus",
+   "upstreamFile": "htdocs/lib/AudioEngine.js",
+   "licence": "AGPL-3.0-only",
+   "why": [
+    "region"
+   ],
+   "metrics": {
+    "codeTokens": 152,
+    "longestRegion": 97,
+    "tableTokens": 164,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 881,
+    "coverage": 0.173
+   },
+   "regions": [
+    {
+     "ourLines": [
+      213,
+      235
+     ],
+     "upLines": [
+      484,
+      548
+     ],
+     "tokens": 97,
+     "fingerprints": 20,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      81,
+      84
+     ],
+     "upLines": [
+      585,
+      588
+     ],
+     "tokens": 28,
+     "fingerprints": 4,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      99,
+      101
+     ],
+     "upLines": [
+      473,
+      475
+     ],
+     "tokens": 27,
+     "fingerprints": 4,
+     "coherence": 1
+    }
+   ],
+   "tables": [
+    {
+     "ourLines": [
+      33,
+      38
+     ],
+     "upLines": [
+      461,
+      468
+     ],
+     "tokens": 132,
+     "fingerprints": 27,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      29,
+      29
+     ],
+     "upLines": [
+      457,
+      457
+     ],
+     "tokens": 32,
+     "fingerprints": 6,
+     "coherence": 1
+    }
+   ]
+  },
+  {
+   "surface": "app-js",
+   "ours": "src/assets/colormaps.ts",
+   "upstream": "sdrpp",
+   "upstreamFile": "root/res/colormaps/gqrx.json",
+   "licence": "GPL-3.0-or-later",
+   "why": [
+    "palette"
+   ],
+   "metrics": {
+    "codeTokens": 0,
+    "longestRegion": 0,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 1,
+    "ourFileTokens": 1675,
+    "coverage": 0
+   },
+   "regions": [],
+   "tables": []
+  },
+  {
+   "surface": "app-js",
+   "ours": "src/assets/colormaps.ts",
+   "upstream": "sdrpp-brown",
+   "upstreamFile": "root/res/colormaps/gqrx.json",
+   "licence": "GPL-3.0-or-later",
+   "why": [
+    "palette"
+   ],
+   "metrics": {
+    "codeTokens": 0,
+    "longestRegion": 0,
+    "tableTokens": 0,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 1,
+    "ourFileTokens": 1675,
+    "coverage": 0
+   },
+   "regions": [],
+   "tables": []
+  },
+  {
+   "surface": "app-js",
+   "ours": "src/services/imaAdpcm.ts",
+   "upstream": "openwebrx",
+   "upstreamFile": "htdocs/lib/AudioEngine.js",
+   "licence": "AGPL-3.0-only",
+   "why": [
+    "region"
+   ],
+   "metrics": {
+    "codeTokens": 136,
+    "longestRegion": 81,
+    "tableTokens": 164,
+    "constShared": 0,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 881,
+    "coverage": 0.154
+   },
+   "regions": [
+    {
+     "ourLines": [
+      213,
+      235
+     ],
+     "upLines": [
+      365,
+      403
+     ],
+     "tokens": 81,
+     "fingerprints": 15,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      81,
+      84
+     ],
+     "upLines": [
+      411,
+      414
+     ],
+     "tokens": 28,
+     "fingerprints": 4,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      99,
+      101
+     ],
+     "upLines": [
+      355,
+      357
+     ],
+     "tokens": 27,
+     "fingerprints": 4,
+     "coherence": 1
+    }
+   ],
+   "tables": [
+    {
+     "ourLines": [
+      33,
+      38
+     ],
+     "upLines": [
+      343,
+      350
+     ],
+     "tokens": 132,
+     "fingerprints": 27,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      29,
+      29
+     ],
+     "upLines": [
+      339,
+      339
+     ],
+     "tokens": 32,
+     "fingerprints": 6,
+     "coherence": 1
+    }
+   ]
+  },
+  {
+   "surface": "android",
+   "ours": "android/app/src/main/java/com/vibesdr/app/VibeDSP.kt",
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "clients/electron/monitor/websdr-nr.js",
+   "licence": "GPL-3.0-or-later",
+   "why": [
+    "code",
+    "region"
+   ],
+   "metrics": {
+    "codeTokens": 505,
+    "longestRegion": 83,
+    "tableTokens": 27,
+    "constShared": 7,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 3615,
+    "coverage": 0.14
+   },
+   "regions": [
+    {
+     "ourLines": [
+      582,
+      592
+     ],
+     "upLines": [
+      693,
+      707
+     ],
+     "tokens": 83,
+     "fingerprints": 28,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      451,
+      459
+     ],
+     "upLines": [
+      450,
+      487
+     ],
+     "tokens": 74,
+     "fingerprints": 21,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      530,
+      543
+     ],
+     "upLines": [
+      618,
+      635
+     ],
+     "tokens": 56,
+     "fingerprints": 8,
+     "coherence": 1
+    }
+   ],
+   "tables": [
+    {
+     "ourLines": [
+      204,
+      206
+     ],
+     "upLines": [
+      564,
+      566
+     ],
+     "tokens": 27,
+     "fingerprints": 4,
+     "coherence": 1
+    }
+   ]
+  },
+  {
+   "surface": "android",
+   "ours": "android/app/src/main/java/com/vibesdr/app/VibeDSP.kt",
+   "upstream": "ka9q_ubersdr",
+   "upstreamFile": "static/websdr-nr.js",
+   "licence": "GPL-3.0-or-later",
+   "why": [
+    "code",
+    "region"
+   ],
+   "metrics": {
+    "codeTokens": 505,
+    "longestRegion": 83,
+    "tableTokens": 27,
+    "constShared": 7,
+    "strings": 0,
+    "keys": 0,
+    "palettes": 0,
+    "ourFileTokens": 3615,
+    "coverage": 0.14
+   },
+   "regions": [
+    {
+     "ourLines": [
+      582,
+      592
+     ],
+     "upLines": [
+      693,
+      707
+     ],
+     "tokens": 83,
+     "fingerprints": 28,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      451,
+      459
+     ],
+     "upLines": [
+      450,
+      487
+     ],
+     "tokens": 74,
+     "fingerprints": 21,
+     "coherence": 1
+    },
+    {
+     "ourLines": [
+      530,
+      543
+     ],
+     "upLines": [
+      618,
+      635
+     ],
+     "tokens": 56,
+     "fingerprints": 8,
+     "coherence": 1
+    }
+   ],
+   "tables": [
+    {
+     "ourLines": [
+      204,
+      206
+     ],
+     "upLines": [
+      564,
+      566
+     ],
+     "tokens": 27,
+     "fingerprints": 4,
+     "coherence": 1
+    }
+   ]
+  }
+ ],
+ "calibration": {
+  "gateRecall": "4/15",
+  "withReviewAndIsmSweep": "11/15",
+  "notSeen": [
+   "wspr_decoder SNR",
+   "signalProcessor auto-range"
+  ],
+  "knownCleanFlagged": "0/16",
+  "gatePrecision": "6/6 findings (15/15 pairs) genuine"
+ },
+ "ism": [
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "ford",
+   "lines": [
+    49,
+    72
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/fordremote.c widths 250/500 + one rtl_433 limit 4000 (facts)"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "caralarm::codeAlarm",
+   "lines": [
+    99,
+    125
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "caralarm::astrostart",
+   "lines": [
+    126,
+    159
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "caralarm::compustar",
+   "lines": [
+    160,
+    175
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "caralarm::audiovox",
+   "lines": [
+    176,
+    204
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "honda",
+   "lines": [
+    213,
+    235
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/hondaremote.c widths 250/500 + one rtl_433 limit 2000 (facts)"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "secplusv2",
+   "lines": [
+    246,
+    275
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/jasco.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "chamberlaindip",
+   "lines": [
+    286,
+    336
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/megacode.c widths 1000/1000 + one rtl_433 limit 20000 (facts)"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "hcs362",
+   "lines": [
+    347,
+    409
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "twogigkey",
+   "lines": [
+    418,
+    437
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/twogig_key2e.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "alps",
+   "lines": [
+    459,
+    480
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "tvremote::directv",
+   "lines": [
+    495,
+    528
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/directv.c (protocol facts); short region 21 tok"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "tvremote::dish",
+   "lines": [
+    529,
+    544
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/dish_remote_6_3.c widths 1692/2812 + one rtl_433 limit 4500 (facts)"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "alarmremote::gangqi",
+   "lines": [
+    560,
+    581
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/gangqi.c widths 500/1200 + one rtl_433 limit 2000 (facts)"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "alarmremote::hollarm",
+   "lines": [
+    582,
+    602
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/hollarm.c widths 1000/1600 + one rtl_433 limit 2000 (facts)"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "alarmremote::kinggates",
+   "lines": [
+    603,
+    641
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/kinggates.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "gateremote::ido",
+   "lines": [
+    654,
+    683
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "gateremote::ht680",
+   "lines": [
+    684,
+    704
+   ],
+   "verdict": "PARTLY",
+   "evidence": "read both sides: the four \"always open\" mask tests are rtl_433 ht680.c 37–41 verbatim (the address/button unpack is ours)"
+  },
+  {
+   "file": "vibe_ism_fobs.h",
+   "unit": "revers",
+   "lines": [
+    711,
+    732
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = conf/Revers-RB2.conf (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_gallery.h",
+   "unit": "ismgal",
+   "lines": [
+    51,
+    870
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/govee_h5059.c widths 100/100 + one rtl_433 limit 2000 (facts)"
+  },
+  {
+   "file": "vibe_ism_homeauto.h",
+   "unit": "insteon",
+   "lines": [
+    56,
+    114
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_homeauto.h",
+   "unit": "adlm",
+   "lines": [
+    126,
+    165
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_homeauto.h",
+   "unit": "danfoss",
+   "lines": [
+    175,
+    212
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/danfoss.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_homeauto.h",
+   "unit": "evohome",
+   "lines": [
+    225,
+    318
+   ],
+   "verdict": "PARTLY",
+   "evidence": "read both sides: header 33 55 53 / footer 35 / Manchester framing and the opcode scalings are protocol facts; the decode is structured differently, but 4 rare output keys and the /200, /100, /4 scalings follow honeywell_cm921.c"
+  },
+  {
+   "file": "vibe_ism_homeauto.h",
+   "unit": "wattsrf",
+   "lines": [
+    329,
+    366
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_homeauto.h",
+   "unit": "wattslcd",
+   "lines": [
+    377,
+    405
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_homeauto.h",
+   "unit": "wattsvision",
+   "lines": [
+    416,
+    464
+   ],
+   "verdict": "PARTLY",
+   "evidence": "3 rare rtl_433 output keys: association_id (watts_vision.c), flags_raw (watts_vision.c), mode_setpoint_F (watts_vision.c)"
+  },
+  {
+   "file": "vibe_ism_homeauto.h",
+   "unit": "funkbus",
+   "lines": [
+    477,
+    517
+   ],
+   "verdict": "PARTLY",
+   "evidence": "read both sides: the check nibble fold and the 0x8C/0x32/0xC8/0x23 xor ladder follow funkbus.c 79–92 line for line (protocol arithmetic, rtl_433's expression)"
+  },
+  {
+   "file": "vibe_ism_homeauto.h",
+   "unit": "feron",
+   "lines": [
+    542,
+    563
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/feron.c widths 350/750 + one rtl_433 limit 150 (facts)"
+  },
+  {
+   "file": "vibe_ism_homeauto.h",
+   "unit": "powersmart",
+   "lines": [
+    572,
+    594
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/power_smart.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_homeauto.h",
+   "unit": "martec",
+   "lines": [
+    602,
+    626
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_homeauto.h",
+   "unit": "fsl",
+   "lines": [
+    635,
+    664
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/fsl_scoreboard.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_kit.h",
+   "unit": "kit",
+   "lines": [
+    8,
+    185
+   ],
+   "verdict": "CLEAN",
+   "evidence": "region = one-line byte sum/xor helpers (generic); note the helper NAMES mirror rtl_433 bit_util (add_bytes/xor_bytes/add_nibbles)"
+  },
+  {
+   "file": "vibe_ism_meters.h",
+   "unit": "oiltank::sonic",
+   "lines": [
+    47,
+    73
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/oil_watchman.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_meters.h",
+   "unit": "oiltank::smart",
+   "lines": [
+    74,
+    136
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/oil_smart.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_meters.h",
+   "unit": "oiltank::standard",
+   "lines": [
+    137,
+    141
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/oil_standard.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_meters.h",
+   "unit": "oiltank::advanced",
+   "lines": [
+    142,
+    172
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/oil_watchman_advanced.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_meters.h",
+   "unit": "emontx",
+   "lines": [
+    182,
+    217
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_meters.h",
+   "unit": "efergy",
+   "lines": [
+    231,
+    296
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_meters.h",
+   "unit": "ert",
+   "lines": [
+    309,
+    393
+   ],
+   "verdict": "PARTLY",
+   "evidence": "4 rare rtl_433 output keys: physical_tamper (ert_scm.c), ert_type (ert_scm.c), encoder_tamper (ert_scm.c), consumption_data (ert_scm.c)"
+  },
+  {
+   "file": "vibe_ism_meters.h",
+   "unit": "r900",
+   "lines": [
+    403,
+    442
+   ],
+   "verdict": "CLOSE",
+   "evidence": "read both sides: map16to6 table identical (incl. every -1), same 21×(6·hi+lo) unpacking and +168 length guard, rtl_433's idiosyncratic `((b[9] >> 1) & 0x0F) >> 1` leak expression copied verbatim, output keys metertype/leaknow/backflow = rtl_433's"
+  },
+  {
+   "file": "vibe_ism_meters.h",
+   "unit": "radiohead",
+   "lines": [
+    453,
+    502
+   ],
+   "verdict": "PARTLY",
+   "evidence": "3 rare rtl_433 output keys: house_id (radiohead_ask.c), module_id (radiohead_ask.c), sensor_value (radiohead_ask.c)"
+  },
+  {
+   "file": "vibe_ism_meters.h",
+   "unit": "vaillant",
+   "lines": [
+    511,
+    550
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/eberle_instat868r1.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_meters2.h",
+   "unit": "sparsnas",
+   "lines": [
+    30,
+    70
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_meters2.h",
+   "unit": "owl",
+   "lines": [
+    89,
+    172
+   ],
+   "verdict": "CLEAN",
+   "evidence": "short region 23 tok"
+  },
+  {
+   "file": "vibe_ism_meters2.h",
+   "unit": "ec3k",
+   "lines": [
+    186,
+    240
+   ],
+   "verdict": "PARTLY",
+   "evidence": "3 rare rtl_433 output keys: power_max (ec3k.c), time_total (ec3k.c), reset_counter (ec3k.c)"
+  },
+  {
+   "file": "vibe_ism_meters2.h",
+   "unit": "emt7110",
+   "lines": [
+    250,
+    280
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/current_cost.c (protocol facts); keys: current_A (revolt_nc5462.c)"
+  },
+  {
+   "file": "vibe_ism_meters2.h",
+   "unit": "rfxmeter",
+   "lines": [
+    291,
+    336
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_meters2.h",
+   "unit": "revolt",
+   "lines": [
+    345,
+    384
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/current_cost.c widths 250/250 + one rtl_433 limit 8000 (facts); keys: frequency_Hz (revolt_nc5462.c)"
+  },
+  {
+   "file": "vibe_ism_meters2.h",
+   "unit": "flowis",
+   "lines": [
+    393,
+    422
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_protocols.h",
+   "unit": "wmbus",
+   "lines": [
+    27,
+    71
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_protocols.h",
+   "unit": "oregon",
+   "lines": [
+    72,
+    221
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_protocols.h",
+   "unit": "oregon: 1D20 THGR122NX / THGN123N",
+   "lines": [
+    81,
+    81
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_protocols.h",
+   "unit": "oregon: F024 THGR810 / THGN801",
+   "lines": [
+    82,
+    82
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_protocols.h",
+   "unit": "oregon: 1D30 THGR968",
+   "lines": [
+    83,
+    83
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_protocols.h",
+   "unit": "oregon: EC40 THN132N / THR238NF",
+   "lines": [
+    84,
+    84
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_protocols.h",
+   "unit": "oregon: CC43 THN129",
+   "lines": [
+    85,
+    85
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_protocols.h",
+   "unit": "oregon: EC70 UVR128",
+   "lines": [
+    86,
+    86
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_protocols.h",
+   "unit": "oregon: 1984 WGR800",
+   "lines": [
+    87,
+    87
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_protocols.h",
+   "unit": "oregon: 2914 PCR800",
+   "lines": [
+    88,
+    88
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_protocols.h",
+   "unit": "oregon: 5D60 BTHR968",
+   "lines": [
+    89,
+    89
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_protocols.h",
+   "unit": "fixedcode",
+   "lines": [
+    232,
+    284
+   ],
+   "verdict": "CLEAN",
+   "evidence": "short region 20 tok"
+  },
+  {
+   "file": "vibe_ism_protocols.h",
+   "unit": "keeloq",
+   "lines": [
+    293,
+    343
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_protocols.h",
+   "unit": "tpms",
+   "lines": [
+    352,
+    366
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_protocols2.h",
+   "unit": "fineoffset::decodeWh1080",
+   "lines": [
+    155,
+    185
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/fineoffset.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_protocols2.h",
+   "unit": "fineoffset::decodeWh2",
+   "lines": [
+    186,
+    213
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/fineoffset.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_protocols2.h",
+   "unit": "nexus",
+   "lines": [
+    222,
+    249
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/nexus.c widths 1000/2000 + one rtl_433 limit 3000 (facts)"
+  },
+  {
+   "file": "vibe_ism_protocols2.h",
+   "unit": "lacrosse",
+   "lines": [
+    258,
+    302
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/lacrosse_tx35.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_protocols2.h",
+   "unit": "acurite::decodePwm",
+   "lines": [
+    319,
+    368
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/en2058.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_protocols2.h",
+   "unit": "acurite::decode782",
+   "lines": [
+    369,
+    388
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_protocols2.h",
+   "unit": "currentcost",
+   "lines": [
+    402,
+    449
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "lightwave",
+   "lines": [
+    29,
+    77
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/lightwave_rf.c (protocol facts); constants 111,119,123,125,183,187,189,221,222"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "gecolor",
+   "lines": [
+    85,
+    113
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/ge_coloreffects.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "hcs361",
+   "lines": [
+    122,
+    184
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "nexa",
+   "lines": [
+    195,
+    235
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "x10",
+   "lines": [
+    245,
+    280
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "somfy",
+   "lines": [
+    290,
+    326
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "pwmfam",
+   "lines": [
+    336,
+    405
+   ],
+   "verdict": "CLOSE",
+   "evidence": "the gate/garage-remote PWM TABLE: every row short/long AND rtl_433 own gap + tolerance choices from rtl_433 conf/*.conf (rows below)"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "pwmfam: Clemsa gate remote",
+   "lines": [
+    344,
+    344
+   ],
+   "verdict": "CLOSE",
+   "evidence": "row = rtl_433 conf/Clemsa.conf \"Clemsa\": short/long 385/2695 AND rtl_433's own gap/tolerance 4000/450 (a table compiled from GPL conf files)"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "pwmfam: Clemsa MasterCode remote",
+   "lines": [
+    345,
+    345
+   ],
+   "verdict": "CLOSE",
+   "evidence": "row = rtl_433 conf/Clemsa.conf \"Clemsa-MasterCode\": short/long 1072/2145 AND rtl_433's own gap/tolerance 4000/200 (a table compiled from GPL conf files)"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "pwmfam: Allstar Firefly garage remote",
+   "lines": [
+    346,
+    346
+   ],
+   "verdict": "CLOSE",
+   "evidence": "row = rtl_433 conf/Allstar-Firefly.conf \"Allstar-Firefly\": short/long 600/4000 AND rtl_433's own gap/tolerance 10000/800 (a table compiled from GPL conf files)"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "pwmfam: BETT gate remote",
+   "lines": [
+    347,
+    347
+   ],
+   "verdict": "CLOSE",
+   "evidence": "row = rtl_433 conf/BETT.conf \"BETT\": short/long 340/2000 AND rtl_433's own gap/tolerance 3000/300 (a table compiled from GPL conf files)"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "pwmfam: Elplast gate remote",
+   "lines": [
+    348,
+    348
+   ],
+   "verdict": "CLOSE",
+   "evidence": "row = rtl_433 conf/Elplast.conf \"Elplast\": short/long 230/1550 AND rtl_433's own gap/tolerance 2500/300 (a table compiled from GPL conf files)"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "pwmfam: Nice FLO gate remote",
+   "lines": [
+    349,
+    349
+   ],
+   "verdict": "CLOSE",
+   "evidence": "row = rtl_433 conf/Nice-FLO.conf \"Nice-FLO\": short/long 700/1400 AND rtl_433's own gap/tolerance 3000/150 (a table compiled from GPL conf files)"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "pwmfam: Ansonic gate remote",
+   "lines": [
+    350,
+    350
+   ],
+   "verdict": "CLOSE",
+   "evidence": "row = rtl_433 conf/Ansonic.conf \"Ansonic\": short/long 555/1111 AND rtl_433's own gap/tolerance 1400/150 (a table compiled from GPL conf files)"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "pwmfam: Linear MultiCode remote",
+   "lines": [
+    351,
+    351
+   ],
+   "verdict": "CLOSE",
+   "evidence": "row = rtl_433 conf/Linear-MultiCode.conf \"Linear-MultiCode\": short/long 450/1500 AND rtl_433's own gap/tolerance 2000/300 (a table compiled from GPL conf files)"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "pwmfam: Linear Delta-3 remote",
+   "lines": [
+    352,
+    352
+   ],
+   "verdict": "CLOSE",
+   "evidence": "row = rtl_433 conf/Linear-MultiCode.conf \"Linear-Delta3\": short/long 500/2000 AND rtl_433's own gap/tolerance 4500/200 (a table compiled from GPL conf files)"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "pwmfam: Roger gate remote",
+   "lines": [
+    353,
+    353
+   ],
+   "verdict": "CLOSE",
+   "evidence": "row = rtl_433 conf/Roger.conf \"Roger-Remote\": short/long 450/1000 AND rtl_433's own gap/tolerance 6000/300 (a table compiled from GPL conf files)"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "pwmfam: KeyFinder key finder tag",
+   "lines": [
+    354,
+    354
+   ],
+   "verdict": "CLOSE",
+   "evidence": "row = rtl_433 conf/KeyFinder.conf \"KeyFinder\": short/long 400/1300 AND rtl_433's own gap/tolerance 2500/250 (a table compiled from GPL conf files)"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "carfob::continental",
+   "lines": [
+    426,
+    444
+   ],
+   "verdict": "PARTLY",
+   "evidence": "read both sides: id/button/sequence unpack and the zero/all-ones sanity list follow continental_car_remote.c 66–77"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "carfob::sixsc2",
+   "lines": [
+    445,
+    474
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "carfob::gm",
+   "lines": [
+    475,
+    499
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_remotes.h",
+   "unit": "carfob::chrysler",
+   "lines": [
+    500,
+    527
+   ],
+   "verdict": "CLEAN",
+   "evidence": "weak: rtl_433 chrysler_car_remote.c uses 350 for every width/limit and so does the protocol TE — a coincidence of one value"
+  },
+  {
+   "file": "vibe_ism_security.h",
+   "unit": "interlogix",
+   "lines": [
+    32,
+    79
+   ],
+   "verdict": "PARTLY",
+   "evidence": "read both sides: the parity fold (xor of 5 bytes → nibble → 2 bits, ^ m[5]>>6) is interlogix.c 148–154 step for step"
+  },
+  {
+   "file": "vibe_ism_security.h",
+   "unit": "honeywell",
+   "lines": [
+    89,
+    121
+   ],
+   "verdict": "PARTLY",
+   "evidence": "read both sides: same field unpack, same `id == 0 && crc == 0` collision reject and the same 2GIG channel set {2,4,9,A,C} choosing the CRC poly (rtl_433 honeywell.c 86–99)"
+  },
+  {
+   "file": "vibe_ism_security.h",
+   "unit": "dsc",
+   "lines": [
+    130,
+    160
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_security.h",
+   "unit": "simplisafe",
+   "lines": [
+    168,
+    190
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/simplisafe.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_security.h",
+   "unit": "genericmotion",
+   "lines": [
+    198,
+    242
+   ],
+   "verdict": "CLEAN",
+   "evidence": "constants 134,136,152,194,198,76"
+  },
+  {
+   "file": "vibe_ism_security.h",
+   "unit": "x10sec",
+   "lines": [
+    251,
+    294
+   ],
+   "verdict": "PARTLY",
+   "evidence": "verbatim strings: SH624 SEC-REMOTE DISARM (x10_sec.c) · KEY-FOB LIGHTS A OFF (x10_sec.c) · KEY-FOB LIGHTS B OFF (x10_sec.c)"
+  },
+  {
+   "file": "vibe_ism_security.h",
+   "unit": "paradox",
+   "lines": [
+    303,
+    341
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_security.h",
+   "unit": "activlink",
+   "lines": [
+    349,
+    392
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_security2.h",
+   "unit": "vivint",
+   "lines": [
+    25,
+    52
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_security2.h",
+   "unit": "secplus2",
+   "lines": [
+    64,
+    89
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_security2.h",
+   "unit": "cwpirc",
+   "lines": [
+    98,
+    128
+   ],
+   "verdict": "CLEAN",
+   "evidence": "short region 20 tok"
+  },
+  {
+   "file": "vibe_ism_security2.h",
+   "unit": "visonic",
+   "lines": [
+    136,
+    164
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/visonic_powercode.c widths 400/800 + one rtl_433 limit 900 (facts)"
+  },
+  {
+   "file": "vibe_ism_security2.h",
+   "unit": "cavius",
+   "lines": [
+    175,
+    216
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/cavius.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_tpms.h",
+   "unit": "tyre",
+   "lines": [
+    26,
+    1123
+   ],
+   "verdict": "CLEAN",
+   "evidence": "regions are the shared kit helpers only (see wx/kit)"
+  },
+  {
+   "file": "vibe_ism_unknown.h",
+   "unit": "unk",
+   "lines": [
+    59,
+    67
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather10.h",
+   "unit": "wx10::bresser",
+   "lines": [
+    16,
+    139
+   ],
+   "verdict": "PARTLY",
+   "evidence": "read both sides: 7-in-1 fields extracted in rtl_433's order with its BCD formulas and its `temp > 600 → (t − 1000)` sign rule; the LFSR-16 gen/key 0x8810/0xBA95 → 0x6DF1 are rtl_433's published constants. The formulas are what the bit layout dictates, but the transcription is close"
+  },
+  {
+   "file": "vibe_ism_weather10.h",
+   "unit": "wx10::maverick",
+   "lines": [
+    140,
+    163
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather10.h",
+   "unit": "wx10::companion",
+   "lines": [
+    164,
+    194
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/companion_wtr001.c widths 732/2196/1464 + one rtl_433 limit 4000 (facts); short region 20 tok"
+  },
+  {
+   "file": "vibe_ism_weather11.h",
+   "unit": "wx11::tfaDrop",
+   "lines": [
+    10,
+    27
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/tfa_drop_30.3233.c widths 255/510/750 + one rtl_433 limit 1300 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather11.h",
+   "unit": "wx11::inkbird",
+   "lines": [
+    28,
+    60
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/inkbird_ith20r.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather12.h",
+   "unit": "wx12::ltv",
+   "lines": [
+    111,
+    143
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather12.h",
+   "unit": "wx12::garden",
+   "lines": [
+    144,
+    193
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/govee_h5059.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather13.h",
+   "unit": "wx13::fskSync",
+   "lines": [
+    16,
+    42
+   ],
+   "verdict": "CLEAN",
+   "evidence": "region ↔ bit_util.c is a generic preamble search idiom"
+  },
+  {
+   "file": "vibe_ism_weather13.h",
+   "unit": "wx13::tx7b",
+   "lines": [
+    43,
+    72
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/thermopro_tp211b.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather13.h",
+   "unit": "wx13::tp211b",
+   "lines": [
+    73,
+    92
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/thermopro_tp211b.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather13.h",
+   "unit": "wx13::tp28b",
+   "lines": [
+    93,
+    109
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/thermopro_tp211b.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather13.h",
+   "unit": "wx13::tempSpike",
+   "lines": [
+    110,
+    133
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/thermopro_tp86xb.c (protocol facts); keys: temperature_int_C (thermopro_tp86xb.c), temperature_amb_C (thermopro_tp86xb.c)"
+  },
+  {
+   "file": "vibe_ism_weather13.h",
+   "unit": "wx13::wgpb12",
+   "lines": [
+    134,
+    154
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/wg_pb12v1.c widths 564/1476 + one rtl_433 limit 2500 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather13.h",
+   "unit": "wx13::thermorA6n",
+   "lines": [
+    155,
+    183
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/thermor_a6n_132tx.c widths 1000/2000 + one rtl_433 limit 2000 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather13.h",
+   "unit": "wx13::dg950",
+   "lines": [
+    184,
+    238
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather13.h",
+   "unit": "wx13::et73",
+   "lines": [
+    239,
+    276
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/maverick_et73.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather13.h",
+   "unit": "wx13::decodeWeak",
+   "lines": [
+    277,
+    283
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather14.h",
+   "unit": "wx14::aokPcm",
+   "lines": [
+    21,
+    67
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/holman_ws5029.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather14.h",
+   "unit": "wx14::holmanPwm",
+   "lines": [
+    68,
+    92
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/holman_ws5029.c widths 488/976 + one rtl_433 limit 2000 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather14.h",
+   "unit": "wx14::tsft002",
+   "lines": [
+    93,
+    128
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/oil_smart.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather14.h",
+   "unit": "wx14::ttx201",
+   "lines": [
+    129,
+    166
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather14.h",
+   "unit": "wx14::wsSenzor",
+   "lines": [
+    167,
+    194
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather14.h",
+   "unit": "wx14::decodeWeak",
+   "lines": [
+    195,
+    200
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather15.h",
+   "unit": "wx15::infactory",
+   "lines": [
+    17,
+    57
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/infactory.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather15.h",
+   "unit": "wx15::esun",
+   "lines": [
+    58,
+    79
+   ],
+   "verdict": "PARTLY",
+   "evidence": "code region 30 tokens ↔ esun_en2053.c 74–78 and rtl_433's widths + reset 3000"
+  },
+  {
+   "file": "vibe_ism_weather15.h",
+   "unit": "wx15::en2058",
+   "lines": [
+    80,
+    111
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/en2058.c (protocol facts); keys: temperature_3_F (en2058.c), temperature_4_F (en2058.c)"
+  },
+  {
+   "file": "vibe_ism_weather15.h",
+   "unit": "wx15::marbella",
+   "lines": [
+    112,
+    134
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/lacrosse_tx35.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather15.h",
+   "unit": "wx15::emax",
+   "lines": [
+    135,
+    192
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/emax.c (protocol facts); short region 22 tok"
+  },
+  {
+   "file": "vibe_ism_weather15.h",
+   "unit": "wx15::eurochron",
+   "lines": [
+    193,
+    205
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/eurochron.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather15.h",
+   "unit": "wx15::baldr",
+   "lines": [
+    206,
+    219
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/baldr_rain.c widths 1000/2000 + one rtl_433 limit 3000 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather15.h",
+   "unit": "wx15::missil",
+   "lines": [
+    220,
+    240
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/missil_ml0757.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather15.h",
+   "unit": "wx15::rubicsonPool",
+   "lines": [
+    241,
+    264
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather15.h",
+   "unit": "wx15::bresser3chV0",
+   "lines": [
+    265,
+    295
+   ],
+   "verdict": "PARTLY",
+   "evidence": "read both sides: the channel bit-shuffle `((f>>3)&1) | ((f>>2)&1)<<1` and the reject list (id 0/0xFF, channel 0, humidity > 100) are bresser_3ch.c 163–172"
+  },
+  {
+   "file": "vibe_ism_weather15.h",
+   "unit": "wx15::decodeWeak",
+   "lines": [
+    296,
+    304
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather2.h",
+   "unit": "sl109h",
+   "lines": [
+    22,
+    48
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/alecto.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather2.h",
+   "unit": "fofsk",
+   "lines": [
+    67,
+    237
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/fineoffset_wh55.c (protocol facts); constants 2017,2761,3512,3918,4277,5029,851"
+  },
+  {
+   "file": "vibe_ism_weather3.h",
+   "unit": "lacrosse::tx141",
+   "lines": [
+    47,
+    88
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/lacrosse_tx141x.c widths 208/417/833 + one rtl_433 limit 625 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather3.h",
+   "unit": "lacrosse::ws2310",
+   "lines": [
+    89,
+    121
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/lacrossews.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather3.h",
+   "unit": "lacrosse::tx3",
+   "lines": [
+    122,
+    150
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/lacrosse.c widths 550/1400 + one rtl_433 limit 3000 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather3.h",
+   "unit": "lacrosse::tx22u",
+   "lines": [
+    151,
+    190
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/lacrosse_tx22uit.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather3.h",
+   "unit": "lacrosse::decodeWx3",
+   "lines": [
+    191,
+    199
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather4.h",
+   "unit": "acurite2::txr",
+   "lines": [
+    159,
+    168
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather4.h",
+   "unit": "acurite2::th609",
+   "lines": [
+    169,
+    195
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/acurite.c widths 1000/2000 + one rtl_433 limit 3000 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather4.h",
+   "unit": "acurite2::tx606",
+   "lines": [
+    196,
+    218
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/acurite.c widths 2000/4000 + one rtl_433 limit 7000 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather4.h",
+   "unit": "acurite2::tx590",
+   "lines": [
+    219,
+    245
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/acurite.c widths 500/1500 + one rtl_433 limit 2000 (facts); short region 22 tok"
+  },
+  {
+   "file": "vibe_ism_weather4.h",
+   "unit": "acurite2::fridge",
+   "lines": [
+    246,
+    275
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/acurite.c widths 520/880 + one rtl_433 limit 1280 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather4.h",
+   "unit": "acurite2::rm275",
+   "lines": [
+    276,
+    318
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/acurite.c widths 232/420/632 + one rtl_433 limit 520 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather5.h",
+   "unit": "wx5::s3318",
+   "lines": [
+    15,
+    41
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/holman_ws5029.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather5.h",
+   "unit": "wx5::xc0324",
+   "lines": [
+    42,
+    74
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/digitech_xc0324.c (protocol facts); short region 21 tok"
+  },
+  {
+   "file": "vibe_ism_weather5.h",
+   "unit": "wx5::hideki",
+   "lines": [
+    75,
+    127
+   ],
+   "verdict": "CLEAN",
+   "evidence": "regions are the generic BCD-nibble idiom shared by many rtl_433 files (bresser/ced7000/oregon) — not hideki.c"
+  },
+  {
+   "file": "vibe_ism_weather5.h",
+   "unit": "wx5::gtwt02",
+   "lines": [
+    128,
+    159
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/gt_wt_03.c (protocol facts); short region 28 tok"
+  },
+  {
+   "file": "vibe_ism_weather5.h",
+   "unit": "wx5::gtwt03",
+   "lines": [
+    160,
+    178
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/gt_wt_03.c widths 256/625/855 + one rtl_433 limit 1000 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather5.h",
+   "unit": "wx5::wt0124",
+   "lines": [
+    179,
+    199
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/wt0124.c widths 680/1850/10000 + one rtl_433 limit 4000 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather5.h",
+   "unit": "wx5::cotech",
+   "lines": [
+    200,
+    232
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather5.h",
+   "unit": "wx5::tfaPool",
+   "lines": [
+    233,
+    266
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather6.h",
+   "unit": "wx6::afw2a1",
+   "lines": [
+    16,
+    36
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/auriol_afw2a1.c widths 576/1536 + one rtl_433 limit 2012 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather6.h",
+   "unit": "wx6::aft77b2",
+   "lines": [
+    37,
+    56
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/auriol_aft77b2.c widths 500/920 + one rtl_433 limit 1104 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather6.h",
+   "unit": "wx6::ahflVauno",
+   "lines": [
+    57,
+    91
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather6.h",
+   "unit": "wx6::hg02832",
+   "lines": [
+    92,
+    127
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/auriol_hg02832.c widths 252/612/860 + one rtl_433 limit 750 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather6.h",
+   "unit": "wx6::alectoProlog",
+   "lines": [
+    128,
+    238
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/alecto.c widths 2000/4000 + one rtl_433 limit 7000 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather7.h",
+   "unit": "wx7::ws7000",
+   "lines": [
+    11,
+    57
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/lacrosse_ws7000.c widths 400/800 + one rtl_433 limit 1100 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather7.h",
+   "unit": "wx7::f007th",
+   "lines": [
+    58,
+    85
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather7.h",
+   "unit": "wx7::tx8300",
+   "lines": [
+    86,
+    120
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather8.h",
+   "unit": "wx8::tmbbq05",
+   "lines": [
+    11,
+    32
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/gt_tmbbq05.c widths 2000/4000 + one rtl_433 limit 4200 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather8.h",
+   "unit": "wx8::twinPlus",
+   "lines": [
+    33,
+    56
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/tfa_twin_plus_30.3049.c widths 2000/4000 + one rtl_433 limit 6000 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather8.h",
+   "unit": "wx8::philips",
+   "lines": [
+    57,
+    98
+   ],
+   "verdict": "CLEAN",
+   "evidence": "pulse widths = src/devices/philips_aj3650.c (protocol facts)"
+  },
+  {
+   "file": "vibe_ism_weather8.h",
+   "unit": "wx8::tfa303196",
+   "lines": [
+    99,
+    148
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_weather9.h",
+   "unit": "wx9::efth800",
+   "lines": [
+    14,
+    39
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/efth800.c widths 250/500/750 + one rtl_433 limit 900 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather9.h",
+   "unit": "wx9::thermopro",
+   "lines": [
+    40,
+    78
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/thermopro_tp11.c widths 500/1500 + one rtl_433 limit 2000 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather9.h",
+   "unit": "wx9::rubicson",
+   "lines": [
+    79,
+    103
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/nexus.c widths 1000/2000 + one rtl_433 limit 3000 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather9.h",
+   "unit": "wx9::bresser3ch",
+   "lines": [
+    104,
+    123
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/bresser_3ch.c widths 250/500/750 + one rtl_433 limit 625 (facts)"
+  },
+  {
+   "file": "vibe_ism_weather9.h",
+   "unit": "wx9::wt450",
+   "lines": [
+    124,
+    157
+   ],
+   "verdict": "CLEAN",
+   "evidence": "no match"
+  },
+  {
+   "file": "vibe_ism_wxkit.h",
+   "unit": "wx",
+   "lines": [
+    19,
+    273
+   ],
+   "verdict": "PARTLY",
+   "evidence": "read both sides: lfsrDigest8/16 is rtl_433 bit_util.c lfsr_digest16 (same gen/key signature and loop; ~8 lines); the rest of the kit is generic helpers"
+  },
+  {
+   "file": "vibe_wmbus.h",
+   "unit": "wmbus",
+   "lines": [
+    43,
+    873
+   ],
+   "verdict": "CLEAN",
+   "evidence": "timing = src/devices/govee_h5059.c widths 100/100 + one rtl_433 limit 2000 (facts)"
+  }
+ ]
+}
