@@ -5,7 +5,7 @@
  *   header: ● SONDES · the band (402–404 MHz) · the bands (the current one lit) · MAP · EXIT
  *   status: "3 sondes · listening on 4 signals · gain 43.4 dB auto"
  *   list:   newest first (the server's order): heard … ago · serial · height · climb — where heard · the temperature, or
- *           "not yet calibrated (n of 51)"
+ *           "calibrating (n of 51 received)"
  *
  * ★★ THE SERVER OWNS THE BAND (the shared-dial contract): a band key sends the band, the next report says where the radio
  *    is. ★★ NEVER A GUESSED PTU (services/sondes.ts sondeTemp). ★ MAP opens MapOverlay 'sondes' (the sondes at their last
