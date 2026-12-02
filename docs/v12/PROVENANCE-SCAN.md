@@ -1,11 +1,11 @@
 # Provenance scan (generated)
 
-Generated 2026-12-02T08:51:55.162Z by `scripts/check-provenance.mjs` at b6bf583f64 — 3024 of our files against 66 upstreams in 4s.
+Generated 2026-12-02T09:14:00.255Z by `scripts/check-provenance.mjs` at 8a3eef6dc0 — 3025 of our files against 66 upstreams in 4s.
 Read docs/v12/PROVENANCE.md for what the numbers mean. **A score is a lead, not a verdict** — read both sides before calling a pair a copy.
 
 Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest ≥ 40 · tableTokens ≥ 300 · constShared ≥ 8 · strings ≥ 6 · keys ≥ 0 · palettes ≥ 1 (any one flags).
 
-## Flagged: 15
+## Flagged: 13
 
 | | surface | ours | upstream | licence | code tok | longest | table tok | consts | strings | keys | palette | score |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -19,8 +19,6 @@ Thresholds: longestRegion ≥ 80 · codeTokens ≥ 250 · codeTokensMinLongest �
 | **✗** | ios-swift | `ios/VibeSDR/VibeDSP.swift` | ka9q_ubersdr: `clients/electron/monitor/websdr-nr.js` | GPL-3.0-or-later | 791 | 83 | 27 | 7 | 0 | 0 | 0 | 1013 |
 | **✗** | ios-swift | `ios/VibeSDR/VibeDSP.swift` | ka9q_ubersdr: `static/websdr-nr.js` | GPL-3.0-or-later | 791 | 83 | 27 | 7 | 0 | 0 | 0 | 1013 |
 | **✗** | app-js | `src/services/imaAdpcm.ts` | openwebrxplus: `htdocs/lib/AudioEngine.js` | AGPL-3.0-only | 152 | 97 | 164 | 0 | 0 | 0 | 0 | 331 |
-| **✗** | app-js | `src/assets/colormaps.ts` | sdrpp: `root/res/colormaps/gqrx.json` | GPL-3.0-or-later | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 300 |
-| **✗** | app-js | `src/assets/colormaps.ts` | sdrpp-brown: `root/res/colormaps/gqrx.json` | GPL-3.0-or-later | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 300 |
 | **✗** | app-js | `src/services/imaAdpcm.ts` | openwebrx: `htdocs/lib/AudioEngine.js` | AGPL-3.0-only | 136 | 81 | 164 | 0 | 0 | 0 | 0 | 299 |
 | **✗** | android | `android/app/src/main/java/com/vibesdr/app/VibeDSP.kt` | ka9q_ubersdr: `clients/electron/monitor/websdr-nr.js` | GPL-3.0-or-later | 505 | 83 | 27 | 7 | 0 | 0 | 0 | 727 |
 | **✗** | android | `android/app/src/main/java/com/vibesdr/app/VibeDSP.kt` | ka9q_ubersdr: `static/websdr-nr.js` | GPL-3.0-or-later | 505 | 83 | 27 | 7 | 0 | 0 | 0 | 727 |
@@ -159,18 +157,6 @@ app-js · AGPL-3.0-only · flagged by: region · coverage 17.3 % of our file
 - table: ours L33–38 ↔ upstream L461–468 (132 tokens)
 - table: ours L29–29 ↔ upstream L457–457 (32 tokens)
 
-### `src/assets/colormaps.ts` ↔ sdrpp `root/res/colormaps/gqrx.json`
-
-app-js · GPL-3.0-or-later · flagged by: palette · coverage 0.0 % of our file
-
-- palette: ours L6 ↔ upstream L1: 100 % of 256 entries equal (±2)
-
-### `src/assets/colormaps.ts` ↔ sdrpp-brown `root/res/colormaps/gqrx.json`
-
-app-js · GPL-3.0-or-later · flagged by: palette · coverage 0.0 % of our file
-
-- palette: ours L6 ↔ upstream L1: 100 % of 256 entries equal (±2)
-
 ### `src/services/imaAdpcm.ts` ↔ openwebrx `htdocs/lib/AudioEngine.js`
 
 app-js · AGPL-3.0-only · flagged by: region · coverage 15.4 % of our file
@@ -217,7 +203,7 @@ android · GPL-3.0-or-later · flagged by: code, region · coverage 14.0 % of ou
 - table: ours L204–206 ↔ upstream L564–566 (27 tokens)
 - constants (7): ours L201–240 ↔ upstream L561–600: 0.142857, 0.285714, 0.428571, 0.571429, 0.714286, 0.857143, 6.91667
 
-## Below threshold, allowlisted or permissive (top 200 of 2316 by score)
+## Below threshold, allowlisted or permissive (top 250 of 2316 by score)
 
 | | surface | ours | upstream | licence | code tok | longest | table tok | consts | strings | keys | palette | score |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -421,6 +407,56 @@ android · GPL-3.0-or-later · flagged by: code, region · coverage 14.0 % of ou
 |  | app-js | `src/services/adsbTypes.ts` | ubersdr_loran: `static/map.js` | unstated (all rights reserved by default) | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
 |  | server-web | `vibeserver/dab-weak.cpp` | kiwi-offload: `kweb/src/dsp.hpp` | GPL-3.0-or-later | 66 | 42 | 0 | 0 | 0 | 0 | 0 | 108 |
 |  | ios-lib | `android/app/src/main/cpp/vibedsp/amsync.cpp` | kiwi-offload: `kweb/src/dsp.hpp` | GPL-3.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
+|  | server-web | `vibeserver/vibeserver_config.cpp` | kiwi-offload: `kweb/src/main.cpp` | GPL-3.0-or-later | 78 | 30 | 0 | 0 | 0 | 0 | 0 | 108 |
+| perm. | ios-lib | `android/app/src/main/cpp/decoders/sstv_decoder.cpp` | slowrx: `video.c` | ISC | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
+|  | server-web | `vibeserver/faad2-drm-bench/faad2-drm-bench.c` | dump1090: `dump1090.c` | GPL-2.0-or-later (mixed BSD) | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
+|  | server-web | `vibeserver/faad2-drm-bench/faad2-drm-bench.c` | dump1090: `sdr_limesdr.c` | GPL-2.0-or-later (mixed BSD) | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/digimodes/wspr_decoder.cpp` | satdump: `src-core/dsp/ddc/calc_filt.h` | GPL-3.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/jtty_decoder.cpp` | satdump: `src-core/dsp/ddc/calc_filt.h` | GPL-3.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/digimodes/wspr_decoder.cpp` | satdump: `src-core/dsp/ddc/ddc.h` | GPL-3.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/jtty_decoder.cpp` | satdump: `src-core/dsp/ddc/ddc.h` | GPL-3.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/digimodes/wspr_decoder.cpp` | wdsp: `wdsp 2.11/Source/analyzer.c` | GPL-2.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/jtty_decoder.cpp` | wdsp: `wdsp 2.11/Source/analyzer.c` | GPL-2.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/drm/drm_receiver.cpp` | wdsp: `wdsp 2.11/Source/extrapolate.c` | GPL-2.0-or-later | 54 | 54 | 0 | 0 | 0 | 0 | 0 | 108 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_ism_weather10.h` | rtl_433: `src/devices/oregon_scientific.c` | GPL-2.0-or-later | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 106 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/fsk_decoder.cpp` | kiwisdr: `web/extensions/FSK/BiQuadraticFilter.js` | GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files) | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 106 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/fsk_decoder.cpp` | ka9q_ubersdr: `audio_extensions/fsk/biquad.go` | GPL-3.0-or-later | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 106 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/fsk_decoder.cpp` | ka9q_ubersdr: `audio_extensions/navtex/biquad.go` | GPL-3.0-or-later | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 106 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/fsk_decoder.cpp` | ka9q_ubersdr: `kiwi/extensions/FSK/BiQuadraticFilter.js` | GPL-3.0-or-later | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 106 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_ndb_suspect.h` | ubersdr_ndb: `static/timeline.js` | unstated (all rights reserved by default) | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 106 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_dab_fft.h` | sdrpp-brown: `decoder_modules/tinycw_decoder/src/tinycw_fft.h` | GPL-3.0-or-later | 67 | 39 | 0 | 0 | 0 | 0 | 0 | 106 |
+| perm. | app-js | `src/services/directories.ts` | abracadabra: `src/charts/linechartitem.cpp` | MIT | 53 | 53 | 0 | 0 | 0 | 0 | 0 | 106 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/sstv_decoder.cpp` | ka9q_ubersdr: `audio_extensions/sstv/sync.go` | GPL-3.0-or-later | 52 | 52 | 0 | 0 | 0 | 0 | 0 | 104 |
+|  | server-web | `web/client/src/main.ts` | ka9q_ubersdr: `static/spectrum-display.js` | GPL-3.0-or-later | 73 | 31 | 0 | 0 | 0 | 0 | 0 | 104 |
+|  | server-web | `web/client/src/controlColours.ts` | ka9q_ubersdr: `static/v2/src/lib/uiColors.js` | GPL-3.0-or-later | 27 | 27 | 0 | 4 | 0 | 0 | 0 | 104 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_adsb.h` | ubersdr_navtex: `src/navtex_ident_bayes.h` | GPL-3.0-or-later | 67 | 37 | 0 | 0 | 0 | 0 | 0 | 104 |
+|  | ios-swift | `ios/VibeSDR/VibeDSP.swift` | ka9q_ubersdr: `clients/python/noise_blanker.py` | GPL-3.0-or-later | 51 | 51 | 0 | 0 | 0 | 0 | 0 | 102 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/sstv_decoder.cpp` | ka9q_ubersdr: `kiwi/pkgs/js/Ooura_FFT32.js` | GPL-3.0-or-later | 68 | 34 | 0 | 0 | 0 | 0 | 0 | 102 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_sbs.h` | ubersdr-ntp: `src/CivilTime.h` | GPL-3.0-or-later | 51 | 51 | 0 | 0 | 0 | 0 | 0 | 102 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_sbs.h` | ubersdr-clock: `src/CivilTime.h` | GPL-3.0-or-later | 51 | 51 | 0 | 0 | 0 | 0 | 0 | 102 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_sbs.h` | ubersdr-clock: `src/main.cpp` | GPL-3.0-or-later | 51 | 51 | 0 | 0 | 0 | 0 | 0 | 102 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_admin.h` | ubersdr_dsc: `src/dsc_rx_from_ubersdr.cpp` | GPL-3.0-or-later | 51 | 51 | 0 | 0 | 0 | 0 | 0 | 102 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/digimodes/wspr_decoder.cpp` | ubersdr-dsp: `SpectralNR.cpp` | GPL-3.0-or-later | 51 | 51 | 0 | 0 | 0 | 0 | 0 | 102 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/jtty_decoder.cpp` | ubersdr-dsp: `SpectralNR.cpp` | GPL-3.0-or-later | 51 | 51 | 0 | 0 | 0 | 0 | 0 | 102 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_rs41.h` | kiwi-offload: `bridge/kgps_core.h` | GPL-3.0-or-later | 51 | 51 | 0 | 0 | 0 | 0 | 0 | 102 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_station_store.h` | sdrpp-brown: `decoder_modules/ft8_decoder/src/ft8_etc/pack_msg.cpp` | GPL-3.0-or-later | 51 | 51 | 0 | 0 | 0 | 0 | 0 | 102 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_station_store.h` | sdrpp-brown: `decoder_modules/ft8_decoder/src/ft8_etc/pack_unpack_msg77.cpp` | GPL-3.0-or-later | 51 | 51 | 0 | 0 | 0 | 0 | 0 | 102 |
+|  | server-web | `vibeserver/test-iq-decoders.cpp` | ubersdr_wsprd: `scripts/wsprd-sim.c` | GPL-3.0-or-later | 52 | 49 | 0 | 0 | 0 | 0 | 0 | 101 |
+|  | ios-lib | `android/app/src/main/cpp/benchsynth/cw_synth.h` | ubersdr_wsprd: `src/fst4w_ldpc.cpp` | GPL-3.0-or-later | 63 | 38 | 0 | 0 | 0 | 0 | 0 | 101 |
+|  | ios-lib | `android/app/src/main/cpp/benchsynth/cw_synth.h` | ubersdr_wsprd: `src/ft8_ldpc.cpp` | GPL-3.0-or-later | 63 | 38 | 0 | 0 | 0 | 0 | 0 | 101 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_rx888_caps.h` | fldigi: `src/include/debug.h` | GPL-3.0-or-later | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 100 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_vdl2_fec.h` | dumpvdl2: `src/decode.c` | GPL-3.0-or-later | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 100 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_bg_everything.h` | kiwisdr: `rx/rx_util.cpp` | GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files) | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 100 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_bg_everything.h` | kiwisdr: `support/stats.cpp` | GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files) | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 100 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_uberhfdl.h` | ubersdr_navtex: `src/navtex_rx_from_ubersdr.cpp` | GPL-3.0-or-later | 61 | 39 | 0 | 0 | 0 | 0 | 0 | 100 |
+|  | server-web | `vibeserver/test-iq-decoders.cpp` | ubersdr_qsstv: `src/main.cpp` | GPL-3.0-or-later | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 100 |
+|  | app-js | `src/services/OwrxAdapter.ts` | ubersdr_doppler: `static/app.js` | unstated (all rights reserved by default) | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 100 |
+|  | app-js | `src/services/adsbTypes.ts` | ubersdr_doppler: `static/app.js` | unstated (all rights reserved by default) | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 100 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_navtex_warn.h` | kiwi-offload: `kweb/src/main.cpp` | GPL-3.0-or-later | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 100 |
+|  | app-js | `src/linking/DeepLinkHandler.ts` | ais-catcher: `frontend/control/js/wizard.js` | GPL-3.0-or-later | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 100 |
+|  | server-web | `vibeserver/faad2-drm-bench/faad2-drm-bench.c` | dump1090: `faup1090.c` | GPL-2.0-or-later (mixed BSD) | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 100 |
+|  | ios-lib | `android/app/src/main/cpp/vibe_rx888_caps.h` | satdump: `src-core/libs/muparser/muParserTokenReader.h` | GPL-3.0-or-later | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 100 |
+|  | ios-lib | `android/app/src/main/cpp/decoders/audio_nr.cpp` | kiwisdr: `rx/Teensy/NR_spectral.cpp` | GPL-2.0/3.0 + MIT mix (per-directory _LICENSE files) | 64 | 35 | 0 | 0 | 0 | 0 | 0 | 99 |
 
 ## Upstreams
 

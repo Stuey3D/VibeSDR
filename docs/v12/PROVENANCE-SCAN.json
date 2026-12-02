@@ -1,7 +1,7 @@
 {
  "meta": {
-  "generated": "2026-12-02T08:51:55.162Z",
-  "commit": "b6bf583f6452aeeed1545f077d12fdf5c9db031d",
+  "generated": "2026-12-02T09:14:00.255Z",
+  "commit": "8a3eef6dc02b151f3b9c1873da6fa151e5d6ba6e",
   "lexer": 14,
   "matching": {
    "k": 12,
@@ -32,7 +32,7 @@
    "keys": 0,
    "palettes": 1
   },
-  "ours": 3024,
+  "ours": 3025,
   "upstreams": [
    {
     "name": "rtl_433",
@@ -1937,84 +1937,6 @@
    "strings": [],
    "keys": [],
    "palettes": []
-  },
-  {
-   "ours": "src/assets/colormaps.ts",
-   "surface": "app-js",
-   "risk": 2,
-   "upstream": "sdrpp",
-   "upstreamFile": "root/res/colormaps/gqrx.json",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": true,
-   "why": [
-    "palette"
-   ],
-   "allowlisted": null,
-   "score": 300,
-   "metrics": {
-    "codeTokens": 0,
-    "longestRegion": 0,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 1,
-    "ourFileTokens": 1675,
-    "coverage": 0
-   },
-   "regions": [],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": [
-    {
-     "ourLine": 6,
-     "upLine": 1,
-     "similarity": 1,
-     "entries": 256
-    }
-   ]
-  },
-  {
-   "ours": "src/assets/colormaps.ts",
-   "surface": "app-js",
-   "risk": 2,
-   "upstream": "sdrpp-brown",
-   "upstreamFile": "root/res/colormaps/gqrx.json",
-   "licence": "GPL-3.0-or-later",
-   "permissive": false,
-   "flagged": true,
-   "why": [
-    "palette"
-   ],
-   "allowlisted": null,
-   "score": 300,
-   "metrics": {
-    "codeTokens": 0,
-    "longestRegion": 0,
-    "tableTokens": 0,
-    "constShared": 0,
-    "strings": 0,
-    "keys": 0,
-    "palettes": 1,
-    "ourFileTokens": 1675,
-    "coverage": 0
-   },
-   "regions": [],
-   "tables": [],
-   "constants": [],
-   "strings": [],
-   "keys": [],
-   "palettes": [
-    {
-     "ourLine": 6,
-     "upLine": 1,
-     "similarity": 1,
-     "entries": 256
-    }
-   ]
   },
   {
    "ours": "src/services/imaAdpcm.ts",

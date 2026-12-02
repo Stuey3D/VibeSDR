@@ -26,7 +26,18 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fanRow, MOTION_ROWS, newFanState, newMotionState, placeRow, takeFanStep, wfImageBytes, ZOOM_EASE_ROWS, cappedEaseRows } from '../src/utils/wfRowPlace.ts';
 import { layerWriteRow, newLayerRing, newWideState, wideArrive, type WideRow } from '../src/utils/wfWide.ts';
-import { COLORMAPS_256 } from '../src/assets/colormaps.ts';
+import { COLORMAPS_POS } from '../src/assets/colormaps.ts';
+/** The 'gqrx' palette's LUT from its stops (as colormapUtils lutPos — imported directly so plain `node` can run this). */
+const gqrxLut = (): Uint8Array => {
+  const st = COLORMAPS_POS.gqrx, out = new Uint8Array(256 * 4), rgb = (h: string) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16));
+  for (let i = 0, s = 0; i < 256; i++) {
+    while (s < st.length - 2 && i > st[s + 1][0]) s++;
+    const [p0, c0] = st[s], [p1, c1] = st[s + 1], f = p1 > p0 ? Math.max(0, Math.min(1, (i - p0) / (p1 - p0))) : 0;
+    const a = rgb(c0), b = rgb(c1);
+    out.set([0, 1, 2].map((c) => Math.round(a[c] + (b[c] - a[c]) * f)).concat(255), i * 4);
+  }
+  return out;
+};
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(join(ROOT, 'package.json'));
@@ -51,7 +62,7 @@ if (!EFFECT) { console.log(`  waterfall shader: ${passes} passed, ${fails} faile
 const N = 1024, ROWS = 1024;
 const lutGray = new Uint8Array(256 * 4); for (let i = 0; i < 256; i++) { lutGray.set([i, i, i, 255], i * 4); }
 const lutGqrx = new Uint8Array(256 * 4);
-{ const p = COLORMAPS_256.gqrx; for (let i = 0; i < 256; i++) lutGqrx.set([parseInt(p.slice(i * 6, i * 6 + 2), 16), parseInt(p.slice(i * 6 + 2, i * 6 + 4), 16), parseInt(p.slice(i * 6 + 4, i * 6 + 6), 16), 255], i * 4); }
+lutGqrx.set(gqrxLut());
 
 // ── The band: AM stations every 9 kHz from 531 kHz, each with its own strength and audio; a speckled floor ──
 let seed = 11;
