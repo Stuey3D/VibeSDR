@@ -41,6 +41,7 @@ public:
     void process(const float* audio, int n, double captureUtc) override { d_.process(audio, n, captureUtc); }
     uint64_t slotsSkipped() const override { return d_.slotsSkipped.load(); }
     void setLogTag(double mhz) override { d_.logTag = mhz; }
+    void heldReplay(bool on) override { d_.heldReplay(on); }   // ★★ b101: the gate's ~32 s hold decoded, oldest → newest
     SkipKinds skipKinds() const override { return d_.skipKinds(); }
     uint64_t slotsDecoded() const override { return d_.slotsDecoded.load(); }
     Js8Decoder& decoder() { return d_; }

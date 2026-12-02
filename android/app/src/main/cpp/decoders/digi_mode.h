@@ -101,6 +101,10 @@ public:
     /** ★★ ft8-deep-mc: the skips by KIND (slot_log.h SkipClassifier) — only WORK (and STARVED on a box with no headroom)
      *  tell the load ladder the CPU is behind. An engine that does not classify: every skip is WORK (the old reading). */
     virtual SkipKinds skipKinds() const { SkipKinds k; k.work = slotsSkipped(); return k; }
+    /** ★★ b101: the activity gate is handing its HELD audio over at once (Spotter::goLive) — true before, false after. An
+     *  engine that queues windows may keep every one of the hold's (instead of skip-never-wait), and calls a skip made
+     *  meanwhile REPLAYED (slot_log.h), never a burst or the CPU behind. Default: nothing. */
+    virtual void heldReplay(bool on) { (void)on; }
     /** ★ The per-slot debug line's name for this engine (its dial, MHz — decoders/slot_log.h, VIBE_SLOT_LOG=1). */
     virtual void setLogTag(double mhz) { (void)mhz; }
 

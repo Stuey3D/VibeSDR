@@ -615,11 +615,13 @@ Js8Decoder::Js8Decoder(int sampleRate, unsigned mask) : rate_(sampleRate) {
         Lane l;
         l.sub = s;
         l.dec.reset(new Js8SlotDecoder(sampleRate, s));
-        l.work.assign((size_t)l.dec->windowSamples(), 0.0f);
+        l.cap = laneCap(s);
         longest = std::max(longest, l.dec->windowSamples());
         lanes_.push_back(std::move(l));
     }
-    ring_.assign((size_t)longest + (size_t)(3 * rate_), 0);
+    work_.assign((size_t)longest, 0.0f);
+    // ★ the longest window + 3 s, + one gate hold: a replayed hold's windows wait in the ring as offsets, not copies
+    ring_.assign((size_t)longest + (size_t)(3 * rate_) + (size_t)(kHoldSec * rate_), 0);
     worker_ = std::thread([this] { workerLoop(); });
 }
 
@@ -628,6 +630,17 @@ Js8Decoder::~Js8Decoder() {
     { std::lock_guard<std::mutex> lk(m_); stop_ = true; }
     cv_.notify_all();
     if (worker_.joinable()) worker_.join();
+}
+
+void Js8Decoder::heldReplay(bool on) {
+    replaying_ = on;
+    skipKinds_.replay(on);
+}
+
+int Js8Decoder::pending(Js8Submode s) {
+    std::lock_guard<std::mutex> lk(m_);
+    for (const Lane& l : lanes_) if (l.sub == s) return (int)l.waiting.size() + (l.decoding ? 1 : 0);
+    return 0;
 }
 
 void Js8Decoder::process(const int16_t* in, int count, double utc) {
@@ -645,8 +658,11 @@ void Js8Decoder::ingest(int count, double captureUtc, F sample) {
     if (count <= 0 || lanes_.empty()) return;
     if (!std::isfinite(captureUtc)) captureUtc = vibe::vibeUtcNow();
     const int64_t R = (int64_t)ring_.size();
-    for (int i = 0; i < count; ++i) ring_[(size_t)((total_ + i) % R)] = sample(i);
-    total_ += count;
+    {   // ★ under m_: the worker copies queued windows out of this ring
+        std::lock_guard<std::mutex> lk(m_);
+        for (int i = 0; i < count; ++i) ring_[(size_t)((total_ + i) % R)] = sample(i);
+        total_ += count;
+    }
     // ★ The capture-clock anchor, exactly the FT8 decoder's (ft8_decoder.cpp): an earlier stamp wins at once, a later
     //   one leaks in over 30 s, a whole second later means audio was lost — re-anchor.
     const double est = captureUtc - (double)total_ / rate_;
@@ -665,7 +681,8 @@ void Js8Decoder::ingest(int count, double captureUtc, F sample) {
 
 void Js8Decoder::cutWindows(double captureUtc) {
     const int64_t R = (int64_t)ring_.size();
-    const int64_t oldest = std::max<int64_t>(floor_, total_ - R);
+    // ★ only the ring's newest (old size) is cut from: the extra kHoldSec is room for windows already queued
+    const int64_t oldest = std::max<int64_t>(floor_, total_ - (R - (int64_t)(kHoldSec * rate_)));
     for (size_t li = 0; li < lanes_.size(); ++li) {
         Lane& l = lanes_[li];
         const double period = js8Info(l.sub).period;
@@ -676,13 +693,32 @@ void Js8Decoder::cutWindows(double captureUtc) {
             if (i0 < oldest) { l.nextSlot += period; continue; }
             if (total_ < i0 + win) break;
             std::lock_guard<std::mutex> lk(m_);
-            if (l.queued) {
+            int heldN = l.decodingHeld ? 1 : 0;
+            for (const Win& w : l.waiting) heldN += w.held;
+            const int inFlight = (int)l.waiting.size() + (l.decoding ? 1 : 0);
+            const bool liveInFlight = inFlight > heldN;
+            /* ★★ In real time a lane holds one window (skip, never wait). While the gate's held audio replays — and while
+             *  those held windows are still queued — a lane queues up to its cap, oldest → newest; at the cap the OLDEST
+             *  waiting window gives way (the newest hold the signal that opened the gate). */
+            Win w; w.i0 = i0; w.slotUtc = l.nextSlot; w.readyUtc = captureUtc; w.held = replaying_;
+            bool take = true;
+            if (replaying_ || !liveInFlight) {
+                if (inFlight >= l.cap) {
+                    if (!l.waiting.empty()) {
+                        const Win drop = l.waiting.front(); l.waiting.pop_front();
+                        for (auto it = jobs_.begin(); it != jobs_.end(); ++it) if (*it == (int)li) { jobs_.erase(it); break; }
+                        slotsSkipped.fetch_add(1);
+                        skipKinds_.skip((int)li, period, busy_, true);
+                        slotlog::skipped(js8Info(l.sub).name, logTag, drop.slotUtc, skipWhy(3));
+                    } else take = false;
+                }
+            } else take = false;
+            if (!take) {
                 slotsSkipped.fetch_add(1);           // ★ its last window is still waiting or decoding: skip, never wait
-                const int k = skipKinds_.skip((int)li, period, busy_);
-                slotlog::skipped(js8Info(l.sub).name, logTag, l.nextSlot, k == 0 ? "burst: the capture ran ahead of real time" : k == 1 ? "starved: the last window not yet picked up" : "the last window still decoding");
+                const int k = skipKinds_.skip((int)li, period, busy_, heldN > 0);
+                slotlog::skipped(js8Info(l.sub).name, logTag, l.nextSlot, skipWhy(k));
             } else {
-                for (int i = 0; i < win; ++i) l.work[(size_t)i] = ring_[(size_t)((i0 + i) % R)] * (1.0f / 32768.0f);
-                l.slotUtc = l.nextSlot; l.readyUtc = captureUtc; l.queued = true;
+                l.waiting.push_back(w);
                 skipKinds_.handed((int)li);
                 jobs_.push_back((int)li);
                 cv_.notify_one();
@@ -699,22 +735,36 @@ void Js8Decoder::workerLoop() {
         cv_.wait(lk, [this] { return stop_ || !jobs_.empty(); });
         if (stop_) return;
         const int li = jobs_.front(); jobs_.pop_front();
+        Lane& l = lanes_[(size_t)li];
+        if (l.waiting.empty()) continue;
+        const Win w = l.waiting.front(); l.waiting.pop_front();
+        const int64_t R = (int64_t)ring_.size();
+        const int win = l.dec->windowSamples();
+        if (w.i0 < total_ - R) {
+            // ★ the ring moved past it before the worker got here (a very slow box behind a replay): skipped, counted
+            slotsSkipped.fetch_add(1);
+            skipKinds_.skip(li, js8Info(l.sub).period, true, true);
+            slotlog::skipped(js8Info(l.sub).name, logTag, w.slotUtc, skipWhy(3));
+            continue;
+        }
+        for (int i = 0; i < win; ++i) work_[(size_t)i] = ring_[(size_t)((w.i0 + i) % R)] * (1.0f / 32768.0f);
         busy_ = true;
+        l.decoding = true; l.decodingHeld = w.held;
         lk.unlock();
         skipKinds_.begin();
-        runLane(lanes_[(size_t)li]);
+        runLane(l, w);
         skipKinds_.end();
         lk.lock();
         busy_ = false;
-        lanes_[(size_t)li].queued = false;
+        l.decoding = false; l.decodingHeld = false;
     }
 }
 
-void Js8Decoder::runLane(Lane& l) {
+void Js8Decoder::runLane(Lane& l, const Win& w) {
     const auto t0 = std::chrono::steady_clock::now();
     const double cpu0 = slotlog::on() || slotlog::sink() ? slotlog::threadCpuMs() : 0.0;
     const double periodMs = js8Info(l.sub).period * 1000.0;
-    const double lagMs = std::max(0.0, std::min(periodMs, (vibe::vibeUtcNow() - l.readyUtc) * 1000.0));
+    const double lagMs = std::max(0.0, std::min(periodMs, (vibe::vibeUtcNow() - w.readyUtc) * 1000.0));
     const bool loaded = loadProbe ? loadProbe() : false;
     Js8SlotOptions o;
     o.maxPasses = loaded ? 1 : std::max(1, std::min(2, maxPasses.load()));
@@ -731,15 +781,15 @@ void Js8Decoder::runLane(Lane& l) {
     };
     std::vector<Js8Result> res;
     Js8SlotStats st;
-    l.dec->decode(l.work.data(), (int)l.work.size(), o, res, st);
+    l.dec->decode(work_.data(), l.dec->windowSamples(), o, res, st);
     lastDecodeMs.store(msSince(t0));
     slotsDecoded.fetch_add(1);
     if (slotlog::on() || slotlog::sink())
-        slotlog::decoded(js8Info(l.sub).name, logTag, l.slotUtc, lastDecodeMs.load(), slotlog::threadCpuMs() - cpu0, lagMs, st.passes, (int)res.size());
+        slotlog::decoded(js8Info(l.sub).name, logTag, w.slotUtc, lastDecodeMs.load(), slotlog::threadCpuMs() - cpu0, lagMs, st.passes, (int)res.size());
     if (abort_.load()) return;
     for (const Js8Result& r : res) {
         Js8Spot s;
-        s.slotUtc = l.slotUtc; s.submode = l.sub; s.frame = r.frame;
+        s.slotUtc = w.slotUtc; s.submode = l.sub; s.frame = r.frame;
         s.snr = r.snr; s.audioHz = r.hz; s.dt = r.dt;
         if (onDecode) onDecode(s);
     }

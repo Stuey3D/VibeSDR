@@ -194,7 +194,7 @@ void Spotter::plan() {
         if (want.count(it->first) || iqWant.count(it->first)) { ++it; continue; }
         for (Run& r : it->second.runs) {
             retiredSkips_ += r.eng->slotsSkipped(); retiredDecodes_ += r.eng->slotsDecoded();
-            { const SkipKinds k = r.eng->skipKinds(); retiredKinds_.burst += k.burst; retiredKinds_.starved += k.starved; retiredKinds_.work += k.work; }
+            { const SkipKinds k = r.eng->skipKinds(); retiredKinds_.burst += k.burst; retiredKinds_.starved += k.starved; retiredKinds_.work += k.work; retiredKinds_.replayed += k.replayed; }
             if (r.gate) { retiredIdle_ += r.gate->idleN; retiredShed_ += r.gate->shedN; }
         }
         it = chans_.erase(it);
@@ -408,7 +408,7 @@ SkipKinds Spotter::skipKindsLocked() const {
     for (auto& kv : chans_)
         for (const Run& r : kv.second.runs) {
             const SkipKinds e = r.eng->skipKinds();
-            k.burst += e.burst; k.starved += e.starved; k.work += e.work;
+            k.burst += e.burst; k.starved += e.starved; k.work += e.work; k.replayed += e.replayed;   // ★ REPLAYED: never "behind"
         }
     return k;
 }
@@ -490,6 +490,10 @@ void Spotter::hold(Gate& g, const float* a, int k, double utc, double keepSec) {
 /** ★ Into the engine with everything held that it has not had (each block with its own capture time), then live. */
 void Spotter::goLive(Run& r) {
     Gate& g = *r.gate;
+    /* ★★ b101 (2026-12-02): the engine is told this is HELD audio arriving at once — JS8's ~32 s hold used to queue its
+     *  first Turbo/Fast window and skip the rest, losing the newest (the signal that opened the gate). */
+    const bool any = !g.marks.empty();
+    if (any) r.eng->heldReplay(true);
     size_t from = 0;
     for (auto& m : g.marks) {
         const size_t to = m.first;
@@ -501,6 +505,7 @@ void Spotter::goLive(Run& r) {
         }
         from = to;
     }
+    if (any) r.eng->heldReplay(false);
     g.buf.clear(); g.marks.clear();
     g.st = Gate::Live;
 }
