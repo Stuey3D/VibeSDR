@@ -60,6 +60,8 @@ extension WFPalette {
     hex: ["#000000", "#000300", "#000600", "#000900", "#001000", "#001600", "#001d00", "#002700", "#002f00", "#003900", "#004300", "#004d00", "#005b00", "#006900", "#007600", "#008700", "#009b00", "#00ab00", "#00b700", "#00c300", "#00d200", "#00e400", "#00f500", "#14ff14", "#40ff40", "#71ff71", "#92ff92", "#acffac", "#c6ffc6", "#d7ffdc", "#e3ffed", "#efffff"])
   static let sonarorange = WFPalette(id: "sonarorange", name: "Sonar Orange",
     hex: ["#000000", "#040100", "#090300", "#0e0400", "#130600", "#170700", "#1c0900", "#240c00", "#2b0f00", "#331200", "#3d1500", "#471900", "#541e00", "#602300", "#6d2700", "#7d2e00", "#8f3600", "#a03d00", "#ae4400", "#bd4b00", "#cc5300", "#d75b00", "#e26300", "#ec6e05", "#f37a10", "#fc881c", "#ff962f", "#ffa545", "#ffb55b", "#ffc981", "#ffdda7", "#fff0cc"])
+  static let trafficlight = WFPalette(id: "trafficlight", name: "Traffic Light",
+    hex: ["#000000", "#000602", "#000c04", "#001206", "#001808", "#001e09", "#00260c", "#003d13", "#005219", "#006620", "#007b26", "#00902c", "#00a733", "#00bb3a", "#00d040", "#0dda41", "#33d336", "#55cc2d", "#77c524", "#99be1b", "#bfb711", "#e1b008", "#ffa800", "#ff9900", "#ff8a00", "#ff7a00", "#ff6b00", "#ff5c00", "#ff4d00", "#ff4400", "#ff4400", "#ff4400"])
 
   /// Every palette the phone offers, in the phone's own order.
   static let all: [WFPalette] = [
@@ -89,5 +91,6 @@ extension WFPalette {
     .nightvision,
     .sonar,
     .sonarorange,
+    .trafficlight,
   ]
 }

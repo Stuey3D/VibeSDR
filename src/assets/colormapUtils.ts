@@ -102,6 +102,7 @@ export const COLORMAP_NAMES = [
   'Electric', 'Jet', 'WebSDR', 'Vivid', 'Temper', 'Smoke',
   'Greyscale', 'Black Hot',
   'Night Vision', 'Sonar Green', 'Sonar Orange',
+  'Traffic Light',   // ★★ 12-02 appended, never inserted: the handheld and Jr list palettes in this order
 ];
 
 // Map dBFS value to LUT index (0-255)

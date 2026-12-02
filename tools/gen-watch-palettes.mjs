@@ -32,6 +32,7 @@ const NAMES = [
   'Electric', 'Jet', 'WebSDR', 'Vivid', 'Temper', 'Smoke',
   'Greyscale', 'Black Hot',
   'Night Vision', 'Sonar Green', 'Sonar Orange',
+  'Traffic Light',
 ];
 
 // ★ Jr already persists these ids in @AppStorage("wfPalette"). They MUST keep
