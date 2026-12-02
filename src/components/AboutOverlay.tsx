@@ -16,6 +16,7 @@ import Constants from 'expo-constants';   // nativeBuildVersion = the actual ins
 import { APP_VERSION } from '../constants/version';
 import { PAGING_LAW_NOTICE } from '../services/paging';   // ★ V12 PAGE: the law's notice, one copy
 import { exportLogs, EXPORT_LOGS_LABEL } from './ExportLogs';
+import LicencesSheet from './LicencesSheet';   // ★ 12-02 the full licence texts (scripts/gen-licences.mjs)
 import {
   usePopupStyles, usePopupTheme, onMetal, engraveText, PopupKey, PopupPlate, PopupWindow, type PopupTokens,
 } from './PopupShell';
@@ -49,6 +50,9 @@ const STUART_MESSAGE: string[] = [
 ];
 
 const VERSION_HISTORY: { v: string; detail: string }[] = [
+  // ★ 12-02 licence audit: the full texts (scripts/gen-licences.mjs). Where each lives is said once here, checked against
+  //   LicencesSheet.tsx (this screen's LICENCE section), web/client/index.html (ABOUT) and vibeserver/CMakeLists.txt.
+  { v: 'V12 (experimental)', detail: 'OPEN-SOURCE LICENCES, IN FULL. VibeSDR is built with other people’s open-source libraries, fonts and map data, and their licences ask for their text to travel with the software — the credits only named them. Now About → LICENCE → Open-source licences lists every one in this app with its copyright and its licence in full; the web page has the same under MENU → ABOUT → OPEN-SOURCE LICENCES, fetched only when you open it; and a Linux server keeps them in /usr/share/doc/vibeserver, with a Debian copyright file, as the Mac server does inside its app. The WebSDR noise reduction behind NR is credited to its author at last.' },
   // ★★★ 11-30 THE VIEWER MAPS IN THEIR OWN TAB (Stuart: "the air and sea viewer should be opening in a separate tab not over
   //     the radio like its doing now, same with the amateur too, only the live tune the radio version opens over the waterfall
   //     and stays in the main tab"). Checked against the code: web/client/src/viewTab.ts (?view=airsea / ?view=amateur, noopener,
@@ -1253,6 +1257,10 @@ const CREDITS: { name: string; detail: string; url?: string }[] = [
     detail: 'Copyright (c) 2013 Julien Pommier; based on FFTPACK, Copyright (c) 2004 the University Corporation for Atmospheric Research (“UCAR”), developed at NCAR’s Computational and Information Systems Laboratory. The fast FFT behind the DAB receiver’s OFDM demodulator.' },
   { name: 'ft8_lib — Karlis Goba, YL3JG (MIT)',
     detail: 'Copyright (c) 2018 Kārlis Goba. FT8 / FT4 decoding for the digital-mode decoders.' },
+  /* ★★ 12-02 licence audit: the NR engine was a port with no credit of its own. The author's notice is reproduced exactly
+   *  under Open-source licences (scripts/gen-licences.mjs, licences/texts/websdr-nr-notice.txt). */
+  { name: 'WebSDR-NR (websdr-nr.js) — joshuah.rainstar (MIT, with the author\u2019s commercial-use caveat)',
+    detail: 'Copyright 2026 joshuah.rainstar@gmail.com. The spectral noise reduction behind NR in the audio controls, ported by way of UberSDR\u2019s web client. Its notice, exactly as the author wrote it, is under Open-source licences below.' },
   { name: 'Opus — Xiph.Org Foundation (BSD-3-Clause)',
     detail: 'The audio codec for all streaming: VibeServer encodes with it, and the app, the watch and the web client decode it.' },
   { name: 'opus-decoder (wasm-audio-decoders) — Ethan Halsall (MIT)',
@@ -1272,7 +1280,7 @@ const CREDITS: { name: string; detail: string; url?: string }[] = [
   { name: 'PMTiles — Protomaps (BSD-3-Clause)',
     detail: 'The single-file map format and its reader, which is how the maps are served from the app and from each VibeServer with no tile server.' },
   { name: 'Leaflet — Volodymyr Agafonkin (BSD-2-Clause), and Leaflet.Terminator — Jörg Dietrich (MIT)',
-    detail: 'Leaflet is the fallback map engine where the GPU map cannot run: the app and the web client load it from unpkg, and the directory site bundles it. The directory’s fallback draws the greyline with Leaflet.Terminator, and the GPU map’s greyline uses the same astronomy.' },
+    detail: 'Leaflet is the fallback map engine where the GPU map cannot run: the app loads it from unpkg, the web client from its own VibeServer (built in), and the directory site bundles it. The directory’s fallback draws the greyline with Leaflet.Terminator, and the GPU map’s greyline uses the same astronomy.' },
   { name: 'pako — Vitaly Puzrin & Andrei Tuputcyn (MIT, zlib)',
     detail: 'Decompresses the gzip-compressed messages UberSDR and VibeServer send to the app.' },
 
@@ -1366,6 +1374,7 @@ function AboutBody({ onClose }: AboutOverlayProps) {
   useCoversScreen(true);
   const styles = usePopupStyles(makeStyles);
   const pt = usePopupTheme();
+  const [licences, setLicences] = React.useState(false);
   return (
     <Modal
       visible
@@ -1522,6 +1531,11 @@ function AboutBody({ onClose }: AboutOverlayProps) {
           <TouchableOpacity onPress={() => Linking.openURL('https://www.gnu.org/licenses/gpl-3.0.html')}>
             <Text style={styles.link}>www.gnu.org/licenses/gpl-3.0</Text>
           </TouchableOpacity>
+          {/* ★★ 12-02 licence audit: the BSD, MIT, Apache and OFL licences ask for their FULL text to travel with the app,
+              and CREDITS above only names them. One list for every product: scripts/gen-licences.mjs. */}
+          <TouchableOpacity onPress={() => setLicences(true)} accessibilityRole="button">
+            <Text style={styles.link}>Open-source licences — every library, font and map source in this app, with its licence in full</Text>
+          </TouchableOpacity>
 
           <Text style={styles.section}>PRIVACY</Text>
           <Text style={styles.body}>
@@ -1539,6 +1553,7 @@ function AboutBody({ onClose }: AboutOverlayProps) {
         </ScrollView>
         </PopupWindow>
       </SafeAreaView>
+      <LicencesSheet visible={licences} onClose={() => setLicences(false)} />
     </Modal>
   );
 }

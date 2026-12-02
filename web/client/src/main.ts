@@ -127,6 +127,15 @@ import type { CtlReceiver } from './controllers';   // ★★ b100 page diet: th
 import { PERSONAL_LS_KEYS } from '../../../src/utils/settingsKeys';
 /** ★★ b100 page diet: the SETTINGS FILE's reader / writer (and the controller engine it checks mappings with) — fetched
  *  when EXPORT / IMPORT is pressed (warmed on the press itself, so the click finds it in). */
+// ★★ 12-02 licence audit: MENU → ABOUT → OPEN-SOURCE LICENCES. The list and its ~190 KB of text are a chunk of their own
+//    (licencesPanel.ts), fetched on the first press and never on the first visit.
+const licencesMod = lazyModule(() => import('./licencesPanel'), 'the licences');
+document.getElementById('aboutLicences')?.addEventListener('click', (e) => {
+  const key = e.currentTarget as HTMLElement;
+  const box = document.getElementById('aboutLicencesBody');
+  if (!box) return;
+  licencesMod.when((m) => { m.toggleLicences(box); key.setAttribute('aria-expanded', String(!box.hidden)); });
+});
 const settingsFileMod = lazyModule(() => import('../../../src/utils/settingsFile'), 'the settings file');   // ★★ b100 EXPORT / IMPORT SETTINGS   // ★★★ beta98 MIDI / pad / key learn (controllers.ts)
 import { padListRow, padListRebuild } from './padList';
 import { initPadKeyboard, kbField } from './padKeyboard';

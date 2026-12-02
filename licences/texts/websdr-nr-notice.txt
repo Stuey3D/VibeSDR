@@ -1,0 +1,6 @@
+Copyright 2026 joshuah.rainstar@gmail.com
+Licensed under the following terms:
+MIT license terms apply, with the caveat that if the author is impoverished(true unless evaluated otherwise)
+you agree to admit commercial use without recompensation according to your ability would be a wrong doing.
+commercial use shall be defined as any use where either access is paid for or installation is paid for
+or the program is bundled in any product that has a price, inclusive of any modifications or rewrites of the program.

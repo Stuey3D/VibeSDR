@@ -1,0 +1,34 @@
+The maps that come with VibeSDR and with every VibeServer are built from these sources. Nothing is
+fetched from them at run time; the data is baked in when the map is made.
+
+© OpenStreetMap contributors — the detailed coastline at close zoom, and the rivers, ship canals,
+tidal channels and docks drawn as water (via Overture Maps); some NDB beacon positions.
+Available under the Open Database Licence (ODbL) 1.0:
+https://opendatacommons.org/licenses/odbl/1-0/ — https://www.openstreetmap.org/copyright
+The OpenStreetMap-derived data is published unrestricted alongside every VibeSDR release, as the
+ODbL requires.
+
+© GeoNames (geonames.org) — towns and cities at close zoom.
+Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+
+HydroLAKES / HydroSHEDS (Messager, M.L., Lehner, B., Grill, G., Nedeva, I., Schmitt, O. (2016):
+Estimating the volume and age of water stored in global lakes using a geo-statistical approach.
+Nature Communications 7: 13603) — lakes and reservoirs down to 10 hectares.
+Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+
+RESOLVE Ecoregions 2017 (Dinerstein, E. et al. (2017): An Ecoregion-Based Approach to Protecting
+Half the Terrestrial Realm. BioScience 67(6): 534–545) — the ecoregions that colour the land.
+Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+
+Changes: every layer is clipped, simplified and restyled to build the map tiles (scripts/gen-map-tiles.mjs
+and its neighbours in VibeSDR's source show exactly how).
+
+Public domain:
+  Natural Earth (naturalearthdata.com) — coastlines, countries, boundaries, urban areas, rivers,
+    lakes, roads, railways, reefs, ice, bathymetry and physical region names.
+  NOAA / NCEI ETOPO2v2c — the elevation and bathymetry grid behind the shaded relief.
+  OurAirports (ourairports.com, dedicated to the public domain by David Megginson) — airfields,
+    runways and most of the NDB and VOR / ILS lists.
+  FAA National Airspace System Resource (NASR) — US NDBs (US Government work).
+  NGA World Port Index — sea ports (US Government work).

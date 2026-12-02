@@ -3622,6 +3622,14 @@ a.qrz:hover { text-decoration-thickness: 2px; }
 #menu .mFlat[hidden] { display: none; }
 #saveAllBlock .lbl.wrap { margin-top: 6px; }
 #srvBlock .lbl.wrap { margin-top: 6px; }
+/* ★ ABOUT → OPEN-SOURCE LICENCES (licencesPanel.ts) */
+#aboutLicences { margin-top: 8px; }
+#aboutLicencesBody .licHead { margin: 12px 0 2px; font-size: 0.78em; letter-spacing: 0.1em; color: var(--btn-text); }
+#aboutLicencesBody .licItem { margin: 4px 0; font-size: 0.8em; color: var(--text-dim); }
+#aboutLicencesBody .licItem summary { cursor: pointer; padding: 2px 0; }
+#aboutLicencesBody .licItem b { color: var(--btn-text); font-weight: 600; }
+#aboutLicencesBody .licText { white-space: pre-wrap; overflow-wrap: anywhere; font: 0.85em/1.35 ui-monospace, Menlo, Consolas, monospace;
+  margin: 4px 0 8px; padding: 6px 8px; max-height: 50vh; overflow: auto; border-left: 2px solid var(--btn-border); color: var(--btn-text); opacity: 0.85; }
 /* ★ The password box is a wide stop (data-navwide): up from SAVE FOR ALL / RESET lands on it, not on the CONTROLS header
    above it (gamepad.ts navBox). RESET's two answers split the row, CANCEL under RESET — straight down is the safe one. */
 #resetAllAsk .seg { flex: 1 1 auto; width: 100%; justify-content: stretch; }
@@ -7159,6 +7167,10 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     Every library, driver, reference and data source, with what it gave:
     <a href="https://github.com/Stuey3D/VibeSDR#credits" target="_blank" rel="noopener">full credits</a>.
   </div>
+  <!-- ★★ 12-02 licence audit: every licence in full (licencesPanel.ts, a chunk fetched on the first press — never on the
+       first visit). The list is scripts/gen-licences.mjs's, the same as the app's and the .deb's. -->
+  <button type="button" class="btn" id="aboutLicences" aria-expanded="false" aria-controls="aboutLicencesBody">OPEN-SOURCE LICENCES</button>
+  <div id="aboutLicencesBody" hidden></div>
   </div>
 </div>
 

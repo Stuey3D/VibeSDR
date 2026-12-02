@@ -220,6 +220,9 @@ Design notes and specifications for individual features live in [`briefs/`](brie
 
 The same list as the app's About page, audited against the source for V11. Each line says what
 was **used** (bundled, linked or fetched) or **learned** (read as a reference, no code taken).
+Every licence's full text ships with the software: in the app under About → Open-source licences, on the web page
+under ABOUT → OPEN-SOURCE LICENCES, and in `/usr/share/doc/vibeserver` (a Debian `copyright` file and one
+`LICENSE.<component>` each) on Linux — all generated from one list by `scripts/gen-licences.mjs`.
 
 ### People
 
@@ -278,6 +281,7 @@ was **used** (bundled, linked or fetched) or **learned** (read as a reference, n
 | **KissFFT** — Mark Borgerding | BSD-3-Clause | The FFT inside VibeDSP (and inside ft8_lib) |
 | **PFFFT** — Julien Pommier, after FFTPACK (© 2004 UCAR) | FFTPACK licence (BSD-style) | The DAB receiver's OFDM FFT |
 | **ft8_lib** — Kārlis Goba (YL3JG) | MIT | FT8 / FT4 decoding |
+| **WebSDR-NR (websdr-nr.js)** — joshuah.rainstar | MIT, with the author's commercial-use caveat (exact notice under Open-source licences) | The NR noise reduction in the app's audio controls, ported by way of UberSDR's web client |
 | **Opus** — Xiph.Org Foundation | BSD-3-Clause | The streaming codec: VibeServer encodes, the app, watch and web client decode |
 | **ncurses** — Thomas E. Dickey & the Free Software Foundation | X11 (MIT-style) | VibeServer on Linux: the settings wizard, linked into the binary |
 | **[opus-decoder / wasm-audio-decoders](https://github.com/eshaz/wasm-audio-decoders)** — Ethan Halsall | MIT | libopus in WebAssembly — how VibeServer's web client decodes Opus on a plain `http://` LAN address |
@@ -288,7 +292,7 @@ was **used** (bundled, linked or fetched) or **learned** (read as a reference, n
 | **cloudflared** — Cloudflare | Apache-2.0 | The tunnel that lets a VibeServer be reached without port forwarding |
 | **MapLibre GL JS** — MapLibre contributors | BSD-3-Clause | The GPU map engine (app, web client, directory) |
 | **PMTiles** — Protomaps | BSD-3-Clause | The single-file map format the maps are served from |
-| **Leaflet** — Volodymyr Agafonkin; **Leaflet.Terminator** — Jörg Dietrich | BSD-2-Clause; MIT | The fallback map engine where there is no WebGL (loaded from unpkg in the app and web client, bundled on the directory), and the directory fallback's greyline |
+| **Leaflet** — Volodymyr Agafonkin; **Leaflet.Terminator** — Jörg Dietrich | BSD-2-Clause; MIT | The fallback map engine where there is no WebGL (loaded from unpkg in the app, served by VibeServer itself to the web client, bundled on the directory), and the directory fallback's greyline |
 | **pako** — Vitaly Puzrin & Andrei Tuputcyn | MIT (zlib port) | gzip decompression of server messages in the app |
 | **Fonts** — Atkinson Hyperlegible (Braille Institute), Nixie One (Jovanny Lemonad), JetBrains Mono (JetBrains) | SIL OFL 1.1 | UI face, instrument face, map labels |
 | **Expo, React Native, Hermes, Skia, Reanimated, Gesture Handler, WebView, OkHttp, AndroidX Media3, Fresco** | various (MIT / Apache-2.0) | App framework and native stack |
