@@ -61,8 +61,8 @@ using cf32 = std::complex<float>;
 
 constexpr double kTierAMaxBinHz = 80.0;   ///< finer than this: read the shared FFT's bins directly
 constexpr double kFrameSec = 0.25;        ///< one detector row
-constexpr double kTierABlocksPerSec = 40; ///< tier A uses about this many blocks a second (every `stride`-th)
-constexpr double kFineBinHz = 40.0;       ///< tier B's fine FFT, at most this wide a bin (~37 Hz on a 150 kHz slice)
+constexpr double kTierABlocksPerSec = 20; ///< tier A uses about this many blocks a second (every `stride`-th) — ~5 a frame
+constexpr double kFineBinHz = 70.0;       ///< tier B's fine FFT, at most this wide a bin (62 Hz on the RX888's 253 kHz slices — tier A's 61–73 Hz bins proved enough on air)
 constexpr int kFineFfts = 6;              ///< tier B: fine FFTs a frame (half-overlapped) — the burst's length
 constexpr double kTileHz = 240000.0;      ///< a segment wider than this is tiled
 constexpr double kTileOverlapHz = 4000.0; ///< tiles overlap this much (a voice on a seam is whole in one of them)

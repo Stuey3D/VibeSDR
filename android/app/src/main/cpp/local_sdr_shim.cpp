@@ -38305,7 +38305,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         else if (!perClientDsp()) why = "this radio has one shared receiver";
         else if (c - sampleRate / 2 > 30.5e6) why = "the voice skimmer covers HF (0-30 MHz)";
         else if (s_listenersCached.load(std::memory_order_relaxed) <= 0) why = "nobody listening";
-        voiceHub_.threadInit = [] { vibeBackgroundThread("vibe-voiceskim"); };
+        if (!voiceHub_.threadInit) voiceHub_.threadInit = [] { vibeBackgroundThread("vibe-voiceskim"); };   // ★ once, before its first start
         voiceHub_.setEnabled(!*why, why);
         static double logAt = 0;
         if (voiceHub_.enabled() && now - logAt >= 600) {

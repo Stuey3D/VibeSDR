@@ -313,7 +313,7 @@ int main() {
         // ★ THE COST CHECK: ≤ 0.05 % of a core here. A Cortex-A7 (Pi 2) is ~20–40× slower than a modern desktop core, so
         //   this keeps it near the 0.1 %-of-an-A7 target (Stuart: "for things like pi2 etc").
         ok(pctA <= 0.05, "★ tier A costs ≤ 0.05 % of a core here (" + std::to_string(pctA) + ")");
-        ok(ro.used <= ro.blocks / 2 + 1, "tier A reads about half the blocks at 2.4 MS/s (every 2nd — ~49 a second)");
+        ok(ro.used <= ro.blocks / 4 + 1, "tier A reads about a fifth of the blocks at 2.4 MS/s (every 5th — ~20 a second)");
         // tier B at the RX888's rate: the plan alone (32 768 bins at 32.4 MS/s), timed on synthetic blocks of noise
         Skimmer sb;
         sb.plan(32.4e6, 32768, 16.2e6, {});
