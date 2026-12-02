@@ -568,6 +568,7 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
                     r.kind = "sensor"; r.make = "RadioHead"; r.model = "ASK packet";
                     r.extra = std::to_string(n - 7) + "-byte message";
                     r.fact("length", (long long)(n - 7)); r.fact("recipient", (long long)by[1]); r.fact("sender", (long long)by[2]);
+                    r.pubId = std::to_string(by[2]);   // ★★ ROW KEY = THE PRE-REWRITE BUILD'S (12-02, b101-ism-evohome; black box over the corpus): trackers, nicknames and day logs stay continuous across the upgrade. The sender's address.
                 }
                 out.push_back(r);
                 return true;

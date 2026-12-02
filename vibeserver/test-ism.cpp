@@ -1879,10 +1879,10 @@ static void testCleanIsm() {
     // evohome: the spec's four messages → the readings the Pi 500 shows
     struct Evo { const char* hex; const char* line; const char* id; };
     const Evo evo[] = {
-        {"143255C10008020000" "9A", "relay 0 %", "12:153025"},
-        {"183624023624023EF00300" "00FF00", "relay 0 %", "13:140290"},
-        {"143255C1230903017EFF" "F7", "zone 1 set not set", "12:153025"},
-        {"1828AD9A884DD33150020" "0C688", "heat demand 99 %", "10:044442"},
+        {"143255C10008020000" "9A", "heat demand 0 %", "3255C1"},
+        {"183624023624023EF00300" "00FF00", "relay 0 %", "362402"},
+        {"143255C1230903017EFF" "F7", "zone 1 set not set", "3255C1"},
+        {"1828AD9A884DD33150020" "0C688", "zone 0 heat demand 99 %", "28AD9A"},
     };
     for (const auto& e : evo) {
         std::vector<Reading> o;
@@ -1890,6 +1890,8 @@ static void testCleanIsm() {
         if (o.size() == 1) {
             CHECK(o[0].extra == e.line, "evohome %s: \"%s\", want \"%s\"", e.hex, o[0].extra.c_str(), e.line);
             CHECK(o[0].pubId == e.id, "evohome %s: sender %s, want %s", e.hex, o[0].pubId.c_str(), e.id);
+            // ★★ the row key is the pre-rewrite build's (hex, 12-02); the TT:NNNNNN form rides along as a fact
+            if (std::string(e.id) == "3255C1") CHECK(factOf(o[0], "device") == "\"12:153025\"", "evohome %s: device fact %s", e.hex, factOf(o[0], "device").c_str());
         }
     }
     { std::vector<Reading> o;   // 3EF1 (the public pages call its payload unknown): named by its number, as before
@@ -1898,11 +1900,48 @@ static void testCleanIsm() {
       std::vector<uint8_t> z = hexBytes("143255C123090301076C"); z.push_back(uint8_t(-int(kit::sumBytes(z.data(), z.size()))));
       o.clear(); CHECK(ramses::message(z, o) && o.size() == 1 && o[0].extra == "zone 1 set 19.0 \xc2\xb0" "C", "2309 19.00 °C → \"zone 1 set 19.0 °C\" (%s)", o.empty() ? "-" : o[0].extra.c_str());
       std::vector<uint8_t> h = hexBytes("1828AD9A884DD3315002000E"); h.push_back(uint8_t(-int(kit::sumBytes(h.data(), h.size()))));
-      o.clear(); CHECK(ramses::message(h, o) && o.size() == 1 && o[0].extra == "heat demand 7 %", "3150 raw 14 → \"heat demand 7 %%\" (%s)", o.empty() ? "-" : o[0].extra.c_str());
+      o.clear(); CHECK(ramses::message(h, o) && o.size() == 1 && o[0].extra == "zone 0 heat demand 7 %", "3150 raw 14 → \"zone 0 heat demand 7 %%\" (%s)", o.empty() ? "-" : o[0].extra.c_str());
       std::vector<uint8_t> r = hexBytes("143255C1000802FCC8"); r.push_back(uint8_t(-int(kit::sumBytes(r.data(), r.size()))));
-      o.clear(); CHECK(ramses::message(r, o) && o.size() == 1 && o[0].extra == "relay 100 %", "0008 C8 → \"relay 100 %%\" (%s)", o.empty() ? "-" : o[0].extra.c_str());
+      o.clear(); CHECK(ramses::message(r, o) && o.size() == 1 && o[0].extra == "heat demand 100 %", "0008 C8 → \"heat demand 100 %%\" (%s)", o.empty() ? "-" : o[0].extra.c_str());
       std::vector<uint8_t> ot = hexBytes("18284E3F284E3F3EF006002A100A0000"); ot.push_back(uint8_t(-int(kit::sumBytes(ot.data(), ot.size()))));
       o.clear(); CHECK(ramses::message(ot, o) && o.size() == 1 && o[0].extra.rfind("boiler modulation 42 %", 0) == 0, "OpenTherm 3EF0 in whole percent (%s)", o.empty() ? "-" : o[0].extra.c_str()); }
+    /* ★★ REGRESSION 12-02 (b101-ism-evohome): after the clean-room rewrite went live on the Pi 500 (13:41 UTC) its
+     *  controller's call for heat every 10 min — "heat demand 16–18 %" for months — read "relay 18 %", and 133 heat-demand
+     *  readings a day became 0. The rewrite had named 0008 "relay"; the public 0008 page ("Relay Heat Demand") calls it the
+     *  controller's call for heat to the boiler relay, and the build before the rewrite showed it as "heat demand" (black
+     *  box: these same bytes, modulated, into both builds). A relay's own state (3EF0, the 868.290 unit's 100 % / 0 %)
+     *  stays "relay". Message bytes as the Pi 500's kit sends them (IDs from the public pages' examples, not Stuart's). */
+    struct Evo2 { const char* hex; const char* line; };
+    const Evo2 pi500[] = {
+        {"1806368E06368E000802FC24", "heat demand 18 %"},            // I 01:145038 → itself, 0008 boiler domain, 36/2
+        {"1806368E06368E0008020022", "heat demand 17 %"},            // 0008 zone 0
+        {"143029F40008020000", "heat demand 0 %"},                  // a thermostat's own 0008 (the 868.297 unit's "0 %")
+        {"3C06368E3587A2000802F9C8", "heat demand 100 %"},          // header 3C, two IDs
+        {"183587A23587A23EF00300C8FF", "relay 100 %"},              // the BDR91's own state: stays "relay"
+        {"143587A23EF0030000FF", "relay 0 %"},
+        {"1810DAFB06368E3150020124", "zone 1 heat demand 18 %"},     // a TRV's 3150 names its zone (as before the rewrite)
+        {"1806368E06368E315002FC7E", "boiler heat demand 63 %"},
+    };
+    for (const auto& e : pi500) {
+        std::vector<uint8_t> m = hexBytes(e.hex); m.push_back(uint8_t(-int(kit::sumBytes(m.data(), m.size()))));
+        std::vector<Reading> o;
+        CHECK(ramses::message(m, o) && o.size() == 1 && o[0].extra == e.line, "evohome %s → \"%s\" (got \"%s\")", e.hex, e.line,
+              o.empty() ? "-" : o[0].extra.c_str());
+    }
+    // …and the same through the real front end: the controller's 0008, modulated at 868.3 MHz on the 868 band's channel
+    for (const auto& e : {pi500[0], pi500[4]}) {
+        std::vector<uint8_t> m = hexBytes(e.hex); m.push_back(uint8_t(-int(kit::sumBytes(m.data(), m.size()))));
+        std::vector<uint8_t> u = {0x55, 0x55, 0x55, 0x55, 0xFF, 0x00, 0x33, 0x55, 0x53};
+        Bits mb; for (uint8_t v : m) for (int q = 7; q >= 0; --q) { const uint8_t x = (v >> q) & 1; mb.push_back(x ? 0 : 1); mb.push_back(x); }
+        for (size_t k = 0; k < mb.size(); k += 8) u.push_back(uint8_t(bitsAt(mb, k, 8)));
+        u.push_back(0x35); u.push_back(0x55); u.push_back(0x55);
+        Bits w;
+        for (uint8_t v : u) { w.push_back(0); for (int q = 0; q < 8; ++q) w.push_back((v >> q) & 1); w.push_back(1); }
+        Sig s{fskNrz(w, 26.04)}; s.fsk = true; s.devHz = 35e3; s.offHz = -300e3;
+        const auto got = runFront(synth({s}, 2.4e6, 0.6, 0.02, 11), 2.4e6, nullptr, 500e3, 868.6e6);
+        const Reading* r = findModel(got, "evohome");
+        CHECK(r && r->extra == e.line, "evohome over the air %s → \"%s\" (got \"%s\")", e.hex, e.line, r ? r->extra.c_str() : "nothing");
+    }
     // Bresser 7-in-1: the published 3-in-1 Professional frame (received bytes after 2D D4)
     { std::vector<Reading> o;
       const bool ok = wx10::bresserfsk::seven(hexBytes("A6B2BF4B55AAC8555555AA3E8F3EABCA33555555555555" "55AA"), o);

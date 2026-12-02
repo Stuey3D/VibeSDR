@@ -463,6 +463,10 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
                 key &= ~(((uint64_t(1) << F.buttonBits) - 1) << (nb - size_t(F.buttonAt) - size_t(F.buttonBits)));
                 if (F.family == 0x30A && button == 0) continue;                  // Roger: one bit per button, never none
             }
+            // ★★ ROW KEY = THE PRE-REWRITE BUILD'S (12-02, b101-ism-evohome; black box over the corpus): trackers, nicknames and day logs stay continuous across the upgrade.
+            //   Nice FLO 12-bit: the code with its start mark as a leading 1 (0x16B3 for code 6B3). The 24-bit form had no
+            //   pre-rewrite key (that build did not decode it), so it stays as read.
+            if (F.family == 0x306 && nb == 12) key |= uint64_t(1) << 12;
             Reading rd = remoteReading("doorbell", F.make, F.model, F.family, key);
             if (button >= 0) { rd.button = std::to_string(button); rd.fact("button", button); }
             rd.confirm = twice < 2;
