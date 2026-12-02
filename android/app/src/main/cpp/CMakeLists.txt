@@ -150,7 +150,7 @@ add_library(vibelocalsdr SHARED
     spyserver/spyserver_messages.cpp spyserver/spyserver_client.cpp
     decoders/fsk_decoder.cpp
     decoders/rtty_auto.cpp
-    decoders/wefax_decoder.cpp
+    decoders/radiofax.cpp
     decoders/ft8_decoder.cpp
     decoders/ftx_fine.cpp
     decoders/sstv_decoder.cpp

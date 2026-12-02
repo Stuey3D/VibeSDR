@@ -11,7 +11,7 @@
 // or a toneless phasing, ends on the stop tone), as an unattended WEFAX VFO runs it. Default `app`.
 //
 // skipSeconds drops the start of the recording: the "late join" variant (no start tone, no phasing).
-#include "decoders/wefax_decoder.h"
+#include "decoders/radiofax.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

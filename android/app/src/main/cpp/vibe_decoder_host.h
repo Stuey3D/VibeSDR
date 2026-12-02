@@ -37,7 +37,7 @@
 #include "decoders/fsk_decoder.h"
 #include "vibe_station_store.h"
 #include "decoders/rtty_auto.h"
-#include "decoders/wefax_decoder.h"
+#include "decoders/radiofax.h"
 #include "decoders/sstv_decoder.h"
 #include "decoders/time_decoder.h"
 #include "decoders/ft8_decoder.h"

@@ -7,7 +7,7 @@
 //   117 / 91 / 0 of 120; agreement 57 / 56 / 53 / 36 / 33 / 0 %. The agreement is ROUGH (the raw decoder's grey levels, before
 //   the gallery's crisp finish, against a binary truth — ~57 % is its ceiling here), but the shape is the SSTV bench's: flat
 //   to 6 dB, worse from 3, lines lost at 0, nothing at −3 — so WEFAX's threshold is 0 dB in 2500 Hz, as SSTV's.
-#include "decoders/wefax_decoder.h"
+#include "decoders/radiofax.h"
 #include "vibe_capture_quality.h"
 #include <cmath>
 #include <cstdio>

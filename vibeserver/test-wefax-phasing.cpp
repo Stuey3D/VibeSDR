@@ -16,7 +16,7 @@
 //   samples, which saturate in a ripple from the FIR's passed mixer image; it now runs on ~47-sample bin averages
 //   (wefax_decoder.cpp pulseFromBins) and clean phasing agrees 38 of 38.
 // ★ SILENT: audio is generated and decoded, never played.
-#include "decoders/wefax_decoder.h"
+#include "decoders/radiofax.h"
 
 #include <algorithm>
 #include <cmath>
