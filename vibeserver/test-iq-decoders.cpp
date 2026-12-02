@@ -170,6 +170,9 @@ struct Chan {
         rx.setRdsEnabled(false);
         if (!std::getenv("TIQ_NOTAP")) rx.setDecoderTap(vibe::HfIqFront::kTapHalfHz, true);   // ★ TIQ_NOTAP: the chain's cost without it
         rx.setTune(dial - centre, lsb ? vibedsp::RxPipeline::Mode::SSB_LSB : vibedsp::RxPipeline::Mode::SSB_USB, bw);
+        // ★★★ b101-iq-decoders2 TIQ_AUTO=1: the listener's AUTO bandwidth on in the chain (it acts on the audio, A) — B, the
+        //     tap, must come out bit for bit the same (NR, notch and squelch come after the pipeline: they never reach B)
+        if (std::getenv("TIQ_AUTO")) rx.setAmAutoBandwidth(true);
     }
     void finish() {
         if (sA || nA_) for (char ch : textA) if (ch > ' ' && ch != '[' && ch != ']' && ch != '_') ++charsA;

@@ -1,4 +1,5 @@
 // Shared SDR types used across clients and UI
+import { parseDecoderInput, type DecoderInputCaps } from './decoderInput';   // ★★★ b101-iq-decoders2
 import { satCapFrom } from './satellites';   // ★ V12 satellites (doppler / dopplerWhy)
 import { parseTextModes, type TextMode } from './textModes';   // ★ V12 MFSK / OLIVIA / THOR
 import { parseServerUrl, withScheme, toHttpUrl, buildServerUrl, type ParseOpts } from '../utils/serverUrl';
@@ -541,6 +542,9 @@ export interface ServerOccupancy {
   /** ★★★ V12 DECODER REACH (vibe_decoder_reach.h): fixed-frequency decoders this radio CANNOT TUNE — id → the server's
    *  reason (`<id>Why`). Such a key is drawn greyed with that reason, never hidden, never live. Empty on an older server. */
   decWhy?: Record<string, string>;
+  /** ★★★ b101-iq-decoders2 which decoders this server runs on the radio's IQ (the decoder tap) rather than the listener's
+   *  audio (src/services/decoderInput.ts). null / absent = an older VibeServer: its decoders read the listener's audio. */
+  decoderInput?: DecoderInputCaps | null;
   /** ★ Raw IQ out: the owner's policy and the slots. Absent on an older server. */
   rawIq?: 'off' | 'local' | 'public';
   rawIqMax?: number;
@@ -657,6 +661,7 @@ export async function fetchOccupancy(baseUrl: string, timeoutMs = 2500):
       aprs:      parseAprsCapability(j),
       packet:    parsePacketCaps(j),
       decWhy:    parseDecoderReach(j),
+      decoderInput: parseDecoderInput(j),   // ★★★ b101-iq-decoders2 which decoders read the radio's IQ (null = an older server)
     };
   } catch { return null; }
   finally { clearTimeout(t); }

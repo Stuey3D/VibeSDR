@@ -28,7 +28,9 @@
 
 #include <cmath>
 #include <complex>
+#include <algorithm>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace vibe {
@@ -155,5 +157,95 @@ private:
     float lpA_ = 0.1f;
     unsigned nrm_ = 0;
 };
+
+/** ★★★ b101-iq-decoders2 THE AUDIO DECODERS' OWN RECEIVER ON THE TAP (Stuart 12-02: "get the wefax/rtty/selcal etc onto
+ *  IQ path … the auto BW / Adaptive NR can be for listener audio only — it's also protected from squelch and any user
+ *  settings that may break the audio"). WEFAX, SSTV, RTTY, CW, PSK, the keyboard modes, FT8 / JS8 / WSPR spots … are
+ *  built for 48 kS/s AUDIO and stay so (their tuning, levels and tests unchanged). Until b101 that audio was the
+ *  listener's: after their channel filter and AUTO bandwidth (~/Desktop/WEFAX-compare/nr: AUTO cut the chart's title).
+ *  This is a second, fixed SSB receiver for them, built on the same decoder tap as HFDL / DSC (HfIqFront's analytic
+ *  audio, 12 kS/s, the dial's sideband and BFO already applied), so nothing the listener sets reaches it:
+ *    analytic audio → shift the band's centre to DC → real-tap low-pass (the band's half width; NEON / SSE FIR) →
+ *    LEVEL (HfIqLevel: the audio AGC's own law, the setpoint every decoder was tuned on) → back up → real part →
+ *    ×4 to 48 kS/s (RationalResampler, NEON / SSE).
+ *  The real part of an analytic tone of magnitude A is a tone of peak A: the level the listener's AGC would have given.
+ *  ★ THE BAND, by the dial's mode: USB / LSB 250–3000 Hz (every SSB data mode lives inside it: WEFAX 1500–2300, SSTV
+ *    1100–2300, RTTY / PSK / FT8 / JS8 / WSPR / Olivia / Hell / ALE …); CW ±450 Hz round the pitch (this server's CW: a
+ *    carrier on the dial is a −bfo Hz tone). Edges 250 Hz wide (Hamming, ≥ 53 dB): the other sideband — the negative
+ *    frequencies of the tap — is stopped from 0 Hz.
+ *  ★ COST: ~160 complex×real taps at 12 kS/s (≈ 3.8 M MAC/s) + the ×4 interpolator — about what one listener's SSB
+ *    channel filter costs, on the DECODE thread (never the listener's DSP thread). */
+class TapAudio {
+public:
+    using cf32 = vibedsp::cf32;
+    static constexpr int kOutRate = 48000;
+    static constexpr double kSsbLo = 250.0, kSsbHi = 3000.0, kCwHalf = 450.0, kEdge = 250.0;
+    /** ★★★ CW's narrowest window (Stuart 12-02, Option A: the window follows the listener's CW filter): ±50 Hz. The CW engine
+     *  (decoders/cw_skimmer.h) reads ≈ 47 Hz FFT bins, so ±50 Hz is its tone's own bin and one either side — enough for a
+     *  carrier mistuned by half a bin and for keying sidebands up to ~40 WPM (a dit rate of ~33 Hz), and no narrower than
+     *  the engine can resolve anyway. A tighter filter than that would only ring the keying, not separate anything. */
+    static constexpr double kCwMinHalf = 50.0;
+    /** The band in audio Hz (lo < hi), its edges `edgeHz` wide (flat inside lo..hi, stopped from edgeHz beyond). A change
+     *  rebuilds the filter (and its history) — a mode or CW filter change at most. */
+    void setBand(double lo, double hi, double edgeHz = kEdge) {
+        lo = std::max(50.0, lo); hi = std::min(3150.0, std::max(lo + 50.0, hi));
+        edgeHz = std::max(50.0, std::min(kEdge, edgeHz));
+        if (lp_ && lo == lo_ && hi == hi_ && edgeHz == edge_) return;
+        lo_ = lo; hi_ = hi; edge_ = edgeHz;
+        const double r = HfIqFront::kRate, c = 0.5 * (lo + hi), half = 0.5 * (hi - lo);
+        lp_.reset(new vibedsp::FirDecimator(vibedsp::designLowpass((half + 0.5 * edgeHz) / r, edgeHz / r), 1));
+        down_.setFreq(c / r); down_.reset();
+        up_.setFreq(-c / r);  up_.reset();
+        level_ = HfIqLevel(); level_.configure(r);
+        if (!up4_) up4_.reset(new vibedsp::RationalResampler((double)HfIqFront::kRate, kOutRate, vibedsp::RationalResampler::ExactRate{},
+                                                             3200.0, (double)HfIqFront::kRate - 3200.0));
+    }
+    /** For the dial's mode: "usb" / "lsb" → the SSB band; "cw*" → the CW band round `cwPitchHz`, ±`cwHalfHz` — the listener's
+     *  CW filter (Option A), clamped to [kCwMinHalf, kCwHalf]; 0 / unknown = ±kCwHalf. A narrow window gets edges as narrow
+     *  as itself (≥ 100 Hz) so a neighbour just outside it is really stopped: ±100 Hz stops from ±200 Hz. */
+    void setForMode(bool cw, double cwPitchHz, double cwHalfHz = 0) {
+        if (cw) {
+            const double p = cwPitchHz > 50 && cwPitchHz < 2500 ? cwPitchHz : 600.0;
+            const double h = cwHalfHz > 0 ? std::max(kCwMinHalf, std::min(kCwHalf, cwHalfHz)) : kCwHalf;
+            setBand(p - h, p + h, std::max(100.0, std::min(kEdge, h)));
+        } else setBand(kSsbLo, kSsbHi);
+    }
+    double lo() const { return lo_; }
+    double hi() const { return hi_; }
+    /** Analytic audio at HfIqFront::kRate → `out` (cleared, then filled) real audio at 48 kS/s. */
+    void process(const cf32* z, int n, std::vector<float>& out) {
+        out.clear();
+        if (n <= 0) return;
+        if (!lp_) setBand(kSsbLo, kSsbHi);
+        a_.resize((size_t)n); b_.resize((size_t)lp_->maxOut(n));
+        down_.mix(z, a_.data(), n);
+        const int m = lp_->process(a_.data(), n, b_.data());
+        if (m <= 0) return;
+        level_.process(b_.data(), m);
+        a_.resize((size_t)m);
+        up_.mix(b_.data(), a_.data(), m);
+        re_.resize((size_t)m);
+        for (int i = 0; i < m; ++i) re_[(size_t)i] = a_[(size_t)i].real();
+        out.resize((size_t)up4_->maxOut(m));
+        const int k = up4_->process(re_.data(), m, out.data());
+        out.resize((size_t)std::max(0, k));
+    }
+private:
+    double lo_ = 0, hi_ = 0, edge_ = 0;
+    std::unique_ptr<vibedsp::FirDecimator> lp_;
+    std::unique_ptr<vibedsp::RationalResampler> up4_;
+    vibedsp::NCO down_, up_;
+    HfIqLevel level_;
+    std::vector<cf32> a_, b_;
+    std::vector<float> re_;
+};
+
+/** ★★★ b101-iq-decoders2 Does the dial's mode let the audio decoders read the tap (TapAudio)? The SSB family and CW — the
+ *  modes whose audio IS the tap's sideband shifted. AM / SAM / FM / DSB / DRM keep the listener's audio: their audio is a
+ *  different demodulator's (an AM envelope, an FM discriminator), and AUTO bandwidth's 300–2700 Hz keep only acts on SSB. */
+inline bool tapAudioMode(const std::string& md) {
+    return md == "usb" || md == "lsb" || md == "cw" || md == "cwu" || md == "cwl" || md == "cwr";
+}
+inline bool tapAudioCw(const std::string& md) { return md == "cw" || md == "cwu" || md == "cwl" || md == "cwr"; }
 
 } // namespace vibe
