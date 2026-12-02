@@ -252,6 +252,7 @@ void VoiceNR::configure(int sampleRate) {
     //   band's noise changes over seconds (QSB, a neighbour keying up), not tens of milliseconds.
     aNoise_ = (float)std::pow(0.95, hopRatio);   // Gerkmann & Hendriks 2012: α_pow (their 0.8 — see above)
     aPbar_  = (float)std::pow(0.9, hopRatio);    // … stagnation guard smoothing 0.9
+    aRel_   = (float)std::pow(0.9, hopRatio);    // speech-presence release (~150 ms)
     aPs_    = (float)std::pow(0.3, hopRatio);    // the minimum-statistics floor's periodogram smoothing (light: ~15 ms)
     subLen_ = std::max(1, (int)std::lround(0.4 * rate_ / h_));   // four 0.4 s sub-windows = a 1.6 s minimum
     aDD_    = (float)std::pow(0.98, hopRatio);   // Ephraim & Malah decision-directed α = 0.98
@@ -259,11 +260,34 @@ void VoiceNR::configure(int sampleRate) {
     reset();
 }
 
+/* ★★★ THE STRENGTH CURVE IS VIBESERVER'S, MEASURED (Stuart 12-02: "how our servers noise reduction works i am happy
+ *     with"). The server's previous NR was run as a black box over the test clips at seven strengths and its OUTPUT
+ *     measured (docs/v12/CLEAN-NR.md): how far the noise falls between words, how much further it falls under speech,
+ *     how much the voice itself is attenuated. These two tables are those measurements — the behaviour, not its code —
+ *     and the floor below is set to land on them. Note the flat step 0.75 → 1.0: the old engine did nothing more there,
+ *     and the sliders (web nrStrength, app onLocalNR) were tuned on that; kept so the slider feels the same. */
+namespace {
+const float kStrength[7]    = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.2f, 1.4f};
+const float kSilenceDb[7]   = {0.0f, -2.40f, -5.47f, -8.44f, -8.44f, -9.50f, -10.22f};   // noise between words
+const float kUnderSpeech[7] = {0.0f, -0.16f, -0.58f, -1.40f, -1.40f, -1.63f, -1.89f};    // further, under speech
+float interpStrength(const float* tab, float s) {
+    if (s <= kStrength[0]) return tab[0];
+    for (int i = 1; i < 7; ++i)
+        if (s <= kStrength[i]) {
+            const float t = (s - kStrength[i - 1]) / (kStrength[i] - kStrength[i - 1]);
+            return tab[i - 1] + t * (tab[i] - tab[i - 1]);
+        }
+    return tab[6];
+}
+} // namespace
+
 void VoiceNR::applyStrength() {
     const float s = strength_;
-    const float floorDb = -6.0f - 18.0f * std::min(s, 1.0f);          // −6 dB … −24 dB residual-noise floor
-    gmin_ = std::pow(10.0f, floorDb / 20.0f);
-    beta_ = 1.0f + 1.25f * std::max(0.0f, s - 1.0f);                // 1 … 1.5 (= +1.8 dB) over-suppression
+    // Calibrated on the clips: the floor a few % deeper than the target lands the noise between words on it, and the
+    // extra depth ×2.2 (it only applies in proportion to the frame's speech presence) lands the noise under speech.
+    const float floorDb = 1.04f * interpStrength(kSilenceDb, s);
+    gmin_ = std::pow(10.0f, floorDb / 20.0f);                       // 0 dB at strength 0 = the input, untouched
+    extraDb_ = 2.2f * interpStrength(kUnderSpeech, s);              // the floor's extra depth while speech is present
     xiMin_ = std::pow(10.0f, (floorDb - 1.0f) / 10.0f);             // Cappé: ξ floor just under the gain floor
 }
 
@@ -285,7 +309,7 @@ void VoiceNR::reset() {
     for (int b = 0; b < kp_; ++b) smin_[b] = 3.4e38f;
     for (auto& m : mins_) for (int b = 0; b < kp_; ++b) m[b] = 3.4e38f;
     subCount_ = 0; subFilled_ = 0;
-    pos_ = 0; frames_ = 0;
+    pos_ = 0; frames_ = 0; q_ = 0.0f;
 }
 
 void VoiceNR::process(float* io, int n) {
@@ -354,11 +378,13 @@ void VoiceNR::runFrame() {
         const V cap = vset(0.999f);
         const V aS = vset(aPs_), aS1 = vset(1.0f - aPs_), bias = vset(1.0f);
         const bool haveMin = subFilled_ > 0;
+        V accP = vset(0.0f), accL = vset(0.0f);
         for (int b = 0; b < kp_; b += 4) {
             const V r = vld(re_ + b), m = vld(im_ + b);
             const V P = vmla(vmul(r, r), m, m);
             vst(pow_ + b, P);
             const V lam = vld(lam_ + b);
+            accP = vadd(accP, P); accL = vadd(accL, lam);
             const V gam = vdiv(P, vmax(lam, tiny));
             V p = vdiv(one, vmla(one, c0, vexp(vmul(gam, c1))));
             const V pb = vmla(vmul(aP, vld(pbar_ + b)), aP1, p);
@@ -383,6 +409,15 @@ void VoiceNR::runFrame() {
             }
             vst(lam_ + b, l);
         }
+        // Frame speech presence: the whole spectrum's a-posteriori SNR, 1 dB → 0, 6 dB → 1; instant attack, ~150 ms
+        // release (a word's tail keeps the deeper floor a moment, so the floor does not pump between syllables).
+        {
+            float tp[4], tl[4]; vst(tp, accP); vst(tl, accL);
+            const float sp = (tp[0] + tp[2]) + (tp[1] + tp[3]), sl = (tl[0] + tl[2]) + (tl[1] + tl[3]);
+            const float rDb = 10.0f * std::log10(std::max(sp, 1e-30f) / std::max(sl, 1e-30f));
+            const float qt = std::min(1.0f, std::max(0.0f, (rDb - 1.0f) / 5.0f));
+            q_ = qt > q_ ? qt : aRel_ * q_ + (1.0f - aRel_) * qt;
+        }
         if (++subCount_ >= subLen_) {                 // rotate the sub-window minima
             float* oldest = mins_[3];
             mins_[3] = mins_[2]; mins_[2] = mins_[1]; mins_[1] = mins_[0]; mins_[0] = oldest;
@@ -393,11 +428,12 @@ void VoiceNR::runFrame() {
     }
     {
         // Ephraim & Malah: decision-directed ξ, LSA gain G = ξ/(1+ξ)·exp(½E1(v)), v = ξγ/(1+ξ); ξ ≥ ξmin; G in [Gmin, 1].
-        const V aD = vset(aDD_), aD1 = vset(1.0f - aDD_), xiMin = vset(xiMin_), gmin = vset(gmin_), beta = vset(beta_);
+        const V aD = vset(aDD_), aD1 = vset(1.0f - aDD_), xiMin = vset(xiMin_);
+        const V gmin = vset(gmin_ * std::pow(10.0f, extraDb_ * q_ / 20.0f));
         const bool first = frames_ == 0;
         for (int b = 0; b < kp_; b += 4) {
             const V P = vld(pow_ + b);
-            const V lamE = vmax(vmul(vld(lam_ + b), beta), tiny);
+            const V lamE = vmax(vld(lam_ + b), tiny);
             const V gam = vdiv(P, lamE);
             const V ml = vmax(vsub(gam, one), zero);
             V xi = first ? ml : vmla(vmul(aD, vdiv(vld(s2_ + b), lamE)), aD1, ml);
@@ -474,7 +510,8 @@ void AudioImpulseBlanker::configure(int sampleRate) {
     prom_   = 4.0f;                                                      // … AND |x| > 4 × the signal's running RMS
     isoRatio_ = 3.0f;                                                    // … AND its peak > 3 × any peak around it
     tailRel_ = 0.1f;                                                     // ring below −20 dB of the peak = tail
-    aSigma_ = (float)std::exp(-(double)b_ / (sr * 0.020));               // running scale, τ = 20 ms (per block)
+    aSigma_ = (float)std::exp(-(double)b_ / (sr * 0.020));
+    aRate_  = (float)(1.0 - std::exp(-(double)b_ / (sr * 1.0)));        // the readout's smoothing, ~1 s               // running scale, τ = 20 ms (per block)
 
     const size_t total = (size_t)cap_ + 4 * (size_t)(p_ + 4) + 2 * (size_t)(lmax_ + 4 * guard_ + p_ + 8)
                        + (size_t)w_ + 4 + (size_t)b_ + 4 + (size_t)(p_ + 4) + 64;
@@ -495,7 +532,7 @@ void AudioImpulseBlanker::reset() {
     base_ = 0;
     // The buffer starts as d_ samples of silence already "written", so the first input sample is output d_ later.
     wAbs_ = 0; nextBlock_ = 0; lastRefresh_ = 0;
-    sigma_ = 0.0f; env2_ = 0.0f; sigmaInit_ = false; haveModel_ = false;
+    sigma_ = 0.0f; env2_ = 0.0f; sigmaInit_ = false; haveModel_ = false; blankRate_ = 0.0f; pendingRep_ = 0;
     nReg_ = 0; repaired_ = 0; events_ = 0;
 }
 
@@ -574,25 +611,36 @@ void AudioImpulseBlanker::detectBlock(int64_t b0) {
     if (haveModel_) for (int i = 0; i < B; ++i) res_[i] = x[i] - vdot(aRev_, x + i - p, p);
     else            for (int i = 0; i < B; ++i) res_[i] = x[i];
 
-    // |e| and its robust block mean (each sample clipped at 3σ so an impulse cannot inflate the scale), the signal's
-    // robust block mean square (clipped at (3·rms)² likewise), and "any over threshold" — SIMD.
+    // |e| and its reference level — the mean over the KEPT samples only (the IQ blanker's rule: what is blanked never
+    // trains the reference), falling back to a 3σ-clipped mean in a block with almost nothing kept, so a loud
+    // sustained signal still lifts it and the run limit stands the blanker down — the signal's robust block mean
+    // square (clipped at (3·rms)²), and "any over threshold". SIMD.
     // ★ TWO TESTS, BOTH NEEDED. The residual alone also fires on voiced speech's glottal pulses (every pitch period,
     //   ~1 ms — the very shape of an impulse) and the waveform alone fires on every loud syllable. An impulse is the
     //   thing that is BOTH unpredictable from what came before AND far above the signal's own level.
     const V clip = vset(sigmaInit_ ? 3.0f * sigma_ : 3.4e38f), thr = vset(thresh_ * sigma_);
     const V clip2 = vset(sigmaInit_ ? 9.0f * env2_ : 3.4e38f);
-    V acc = vset(0.0f), acc2 = vset(0.0f);
+    const V zero4 = vset(0.0f), one4 = vset(1.0f);
+    V acc = zero4, acc2 = zero4, accK = zero4, cntK = zero4;
     bool any = false;
     for (int i = 0; i < B; i += 4) {
         const V a = vabs(vld(res_ + i));
         const V xv = vld(x + i);
         vst(res_ + i, a);
+        const M over = vgt(a, thr);
         acc = vadd(acc, vmin(a, clip));
+        accK = vadd(accK, vsel(over, zero4, a));
+        cntK = vadd(cntK, vsel(over, zero4, one4));
         acc2 = vadd(acc2, vmin(vmul(xv, xv), clip2));
-        if (sigmaInit_ && vany(vgt(a, thr))) any = true;
+        if (sigmaInit_ && vany(over)) any = true;
     }
     float t[4]; vst(t, acc);
-    const float mean = ((t[0] + t[2]) + (t[1] + t[3])) / B;
+    const float clippedMean = ((t[0] + t[2]) + (t[1] + t[3])) / B;
+    vst(t, accK);
+    const float keptSum = (t[0] + t[2]) + (t[1] + t[3]);
+    vst(t, cntK);
+    const float kept = (t[0] + t[2]) + (t[1] + t[3]);
+    const float mean = (sigmaInit_ && kept >= 0.25f * B) ? keptSum / kept : clippedMean;
     vst(t, acc2);
     const float ms = ((t[0] + t[2]) + (t[1] + t[3])) / B;
     if (!sigmaInit_) { sigma_ = std::max(mean, 1e-9f); env2_ = std::max(ms, 1e-18f); sigmaInit_ = true; return; }
@@ -624,6 +672,8 @@ void AudioImpulseBlanker::detectBlock(int64_t b0) {
     if (nReg_ > 0 && reg_[nReg_ - 1].open && (b0 + B - 1) - reg_[nReg_ - 1].e > gap_) closeRegion(reg_[nReg_ - 1]);
     sigma_ = aSigma_ * sigma_ + (1.0f - aSigma_) * std::max(mean, 1e-9f);
     env2_  = aSigma_ * env2_  + (1.0f - aSigma_) * std::max(ms, 1e-18f);
+    blankRate_ += aRate_ * (std::min(1.0f, (float)pendingRep_ / B) - blankRate_);
+    pendingRep_ = 0;
 }
 
 void AudioImpulseBlanker::closeRegion(Region& r) {
@@ -663,7 +713,7 @@ void AudioImpulseBlanker::repair(int64_t s, int64_t e) {
     if (e < s) return;
     const int L = (int)(e - s + 1);
     if (L > lmax_ + 4 * guard_) return;
-    ++events_; repaired_ += (uint64_t)L;
+    ++events_; repaired_ += (uint64_t)L; pendingRep_ += L;
 
     const int64_t h0 = std::max<int64_t>(base_, s - w_);
     const int hl = (int)(s - h0);
@@ -719,4 +769,5 @@ void  vibe_audionb_configure(void* h, int sr) { if (h) static_cast<AudioImpulseB
 void  vibe_audionb_reset(void* h) { if (h) static_cast<AudioImpulseBlanker*>(h)->reset(); }
 void  vibe_audionb_process(void* h, float* io, int n) { if (h && io && n > 0) static_cast<AudioImpulseBlanker*>(h)->process(io, n); }
 int   vibe_audionb_latency(void* h) { return h ? static_cast<AudioImpulseBlanker*>(h)->latency() : 0; }
+float vibe_audionb_blanked_fraction(void* h) { return h ? static_cast<AudioImpulseBlanker*>(h)->blankedFraction() : 0.0f; }
 }

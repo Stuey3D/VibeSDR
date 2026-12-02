@@ -28,6 +28,9 @@ class VibeVoiceClean(sampleRate: Int) {
     fun process(buf: FloatArray, n: Int, doNb: Boolean, doNr: Boolean) {
         if (ok && n > 0 && n <= buf.size) nProcess(nr, nb, buf, n, doNb, doNr)
     }
+    /** NB's readout: the fraction of the audio being repaired, smoothed over ~1 s (0.03 = 3 %). Not shown yet. */
+    fun blankedFraction(): Float = if (ok) nBlankedFraction(nb) else 0f
+
     /* ★ Freed by the collector, never explicitly: the service's stopEngine() interrupts the decode thread without
      *  joining it, so an explicit free on the service's way out could pull the engines from under a packet still being
      *  processed. Once nothing refers to this object, nothing can be using it. */
@@ -35,8 +38,8 @@ class VibeVoiceClean(sampleRate: Int) {
     protected fun finalize() { if (ok) nDestroy(nr, nb); nr = 0L; nb = 0L }
 
     companion object {
-        /** The client NR has one setting, on. 1.0 = the server slider's 80 % (floor −24 dB, no over-suppression) — the
-         *  measured best balance on SSB and AM voice (CLEAN-NR.md); iOS uses the same value. */
+        /** The client NR has one setting, on: strength 1.0 — the server slider's 80 % (level 12 in the app), the top of
+         *  its floor half: ~8.5 dB less noise between words, as VibeServer's NR at that setting. iOS uses the same. */
         const val DEFAULT_STRENGTH = 1.0f
 
         @JvmStatic private external fun nCreateNr(sr: Int): Long
@@ -45,6 +48,7 @@ class VibeVoiceClean(sampleRate: Int) {
         @JvmStatic private external fun nConfigure(nr: Long, nb: Long, sr: Int)
         @JvmStatic private external fun nSetStrength(nr: Long, s: Float)
         @JvmStatic private external fun nReset(nr: Long, nb: Long)
+        @JvmStatic private external fun nBlankedFraction(nb: Long): Float
         @JvmStatic private external fun nProcess(nr: Long, nb: Long, buf: FloatArray, n: Int, doNb: Boolean, doNr: Boolean)
     }
 }

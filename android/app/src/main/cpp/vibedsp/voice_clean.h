@@ -72,7 +72,7 @@ private:
     int frameOverride_ = 0;
     int pos_ = 0, frames_ = 0, subLen_ = 0, subCount_ = 0, subFilled_ = 0;
     float strength_ = 0.5f;
-    float gmin_ = 0.0f, beta_ = 1.0f, xiMin_ = 0.0f;
+    float gmin_ = 0.0f, extraDb_ = 0.0f, xiMin_ = 0.0f, q_ = 0.0f, aRel_ = 0.0f;
     float aNoise_ = 0, aPbar_ = 0, aDD_ = 0, aPs_ = 0;
     void* fft_ = nullptr;                 // PFFFT_Setup*
     // all 16-byte aligned, from one block
@@ -96,6 +96,9 @@ public:
     /** Samples repaired since configure/reset (tests and the benchmark). */
     uint64_t repairedSamples() const { return repaired_; }
     uint64_t repairedEvents() const { return events_; }
+    /** The fraction of the audio being repaired, smoothed over ~1 s (0.03 = 3 %) — the same readout the IQ blanker
+     *  gives the Advanced RDS panel (nbRate), so a listener can SEE that NB is working. */
+    float blankedFraction() const { return blankRate_; }
 
 private:
     struct Region { int64_t s, e; float peak; bool open, rejected, strong; };
@@ -111,7 +114,8 @@ private:
     int p_ = 0, b_ = 0, lmax_ = 0, guard_ = 0, gap_ = 0, bfit_ = 0, iso_ = 0, clear_ = 0, w_ = 0, d_ = 0, refreshEvery_ = 0;
     int cap_ = 0, keep_ = 0;
     float thresh_ = 0, aSigma_ = 0;
-    float sigma_ = 0, env2_ = 0, prom_ = 0, isoRatio_ = 0, tailRel_ = 0;
+    float sigma_ = 0, env2_ = 0, prom_ = 0, isoRatio_ = 0, tailRel_ = 0, blankRate_ = 0, aRate_ = 0;
+    int pendingRep_ = 0;
     bool sigmaInit_ = false, haveModel_ = false;
     int64_t base_ = 0, wAbs_ = 0, nextBlock_ = 0, lastRefresh_ = 0;
     uint64_t repaired_ = 0, events_ = 0;
@@ -148,6 +152,8 @@ void  vibe_audionb_configure(void* h, int sampleRate);
 void  vibe_audionb_reset(void* h);
 void  vibe_audionb_process(void* h, float* io, int n);
 int   vibe_audionb_latency(void* h);
+/** Fraction of the audio repaired, smoothed over ~1 s (0..1). */
+float vibe_audionb_blanked_fraction(void* h);
 #ifdef __cplusplus
 }
 #endif

@@ -230,7 +230,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   private var dspRate: Int32 = 0
   private var nrH: UnsafeMutableRawPointer?
   private var nbH: UnsafeMutableRawPointer?
-  /// The client NR's one setting (on): 1.0 = floor −24 dB, no over-suppression — Android's VibeVoiceClean uses the same.
+  /// The client NR's one setting (on): strength 1.0 = the server slider's 80 % (~8.5 dB) — Android's VibeVoiceClean too.
   private let clientNrStrength: Float = 1.0
 
   private var wsTask:       URLSessionWebSocketTask?

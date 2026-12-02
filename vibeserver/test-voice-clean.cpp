@@ -6,8 +6,8 @@
 //     (a voice, not a tone: a steady carrier IS stationary noise to an MMSE noise tracker, and NR rightly fades it —
 //     which is why the server runs the auto notch BEFORE NR);
 //   • the call pattern never changes the output: 1-sample, 7-sample, 240- and 960-sample calls are BIT-identical;
-//   • NR: stationary noise falls by at least the strength's floor, a voice-like signal's SNR rises, strength is
-//     monotonic in suppression (0 → 1.4), and silence, huge values and a NaN-free reset never produce a NaN;
+//   • NR: noise falls by the server's measured curve (0 = the input untouched), a voice-like signal's SNR rises,
+//     suppression is monotonic in strength (0 → 1.4), and silence, huge values and a reset never produce a NaN;
 //   • NB: clicks on hiss are removed (≥ 80 % of their energy), a click-free voice-like signal is NEVER touched,
 //     a loud sustained onset is not blanked, and it fails safe (no blanking) on a burst longer than an impulse;
 //   • the cost, printed (and a generous ceiling).
@@ -152,14 +152,17 @@ static void testNR() {
                 if (t > 0.03 && t < 0.27) { es += (double)v[i] * v[i]; ee += (double)(y[i] - v[i]) * (y[i] - v[i]); ei += (double)h[i] * h[i]; }
             }
             const double nfr = db(pin / pout), snrIn = db(es / ei), snrOut = db(es / ee);
-            const double floorDb = 6.0 + 18.0 * std::min(1.0f, s);
-            std::printf("   @%5d strength %.1f  noise -%.1f dB (floor %.0f)  voice SNR %.1f -> %.1f dB\n", sr, s, nfr, floorDb, snrIn, snrOut);
-            ok(nfr > 0.7 * floorDb, "NR @" + std::to_string(sr) + " strength " + std::to_string(s) + ": noise only fell " + std::to_string(nfr) + " dB");
+            // ★ The strength curve is the server's previous NR, measured (voice_clean.cpp kSilenceDb): 0 / 5.5 / 8.4 /
+            //   10.2 dB between words at 0 / 0.5 / 1.0 / 1.4. Here "between words" is just after each syllable, where
+            //   the floor is still a little deeper (the speech-presence release), so allow up to 2.5 dB over.
+            const double want = s == 0.0f ? 0.0 : s == 0.5f ? 5.47 : s == 1.0f ? 8.44 : 10.22;
+            std::printf("   @%5d strength %.1f  noise -%.1f dB (target %.1f)  voice SNR %.1f -> %.1f dB\n", sr, s, nfr, want, snrIn, snrOut);
+            if (s == 0.0f) ok(std::fabs(nfr) < 0.05 && std::fabs(snrOut - snrIn) < 0.05,
+                              "NR @" + std::to_string(sr) + " strength 0 is not the input untouched");
+            else ok(nfr > want - 0.5 && nfr < want + 2.5,
+                    "NR @" + std::to_string(sr) + " strength " + std::to_string(s) + ": noise fell " + std::to_string(nfr) + " dB, not ~" + std::to_string(want));
             ok(nfr >= lastNfr - 0.3, "NR @" + std::to_string(sr) + ": suppression not monotonic in strength at " + std::to_string(s));
-            // ★ in-syllable SNR counts every bit of voice the gain shaves off as error, so it rises most at the lightest
-            //   setting; the deep settings trade a little of it for 20+ dB less noise between words.
-            if (s <= 1.0f) ok(snrOut > snrIn, "NR @" + std::to_string(sr) + " strength " + std::to_string(s) + ": voice SNR did not rise");
-            else ok(snrOut > snrIn - 1.5, "NR @" + std::to_string(sr) + " strength " + std::to_string(s) + ": voice SNR fell too far");
+            if (s > 0.0f) ok(snrOut > snrIn + 0.5, "NR @" + std::to_string(sr) + " strength " + std::to_string(s) + ": voice SNR did not rise");
             lastNfr = nfr;
         }
     }

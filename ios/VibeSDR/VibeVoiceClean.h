@@ -11,7 +11,7 @@ extern "C" {
 void* vibe_voicenr_create(int sampleRate);
 void  vibe_voicenr_destroy(void* h);
 void  vibe_voicenr_configure(void* h, int sampleRate);
-/** 0 .. 1.4 (the VibeServer slider's meaning: 0..1 deepens the floor −6 … −24 dB, above 1 over-suppresses). */
+/** 0 .. 1.4, the VibeServer slider's strength: 0 = untouched, 0.5 ≈ 5.5 dB, 1.0 ≈ 8.5 dB, 1.4 ≈ 10 dB less noise. */
 void  vibe_voicenr_set_strength(void* h, float s);
 void  vibe_voicenr_reset(void* h);
 /** In place: n samples in, n out, delayed by vibe_voicenr_latency (one ~21 ms frame). */
@@ -25,6 +25,8 @@ void  vibe_audionb_reset(void* h);
 /** In place: n samples in, n out, delayed by vibe_audionb_latency (~20 ms look-ahead). */
 void  vibe_audionb_process(void* h, float* io, int n);
 int   vibe_audionb_latency(void* h);
+/** Fraction of the audio repaired, smoothed over ~1 s (0..1) — NB's "is it working" readout. */
+float vibe_audionb_blanked_fraction(void* h);
 #ifdef __cplusplus
 }
 #endif

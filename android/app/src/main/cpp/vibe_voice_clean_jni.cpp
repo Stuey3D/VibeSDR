@@ -34,3 +34,5 @@ Java_com_vibesdr_app_VibeVoiceClean_nProcess(JNIEnv* env, jclass, jlong nr, jlon
     if (doNr) vibe_voicenr_process(H(nr), p, n);
     env->ReleasePrimitiveArrayCritical(buf, p, 0);
 }
+extern "C" JNIEXPORT jfloat JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nBlankedFraction(JNIEnv*, jclass, jlong nb) { return vibe_audionb_blanked_fraction(H(nb)); }
