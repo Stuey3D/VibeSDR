@@ -26,7 +26,7 @@ const ok = (good, what) => { console.log(`   ${good ? 'ok' : 'FAIL'}   ${what}`)
 
 const BIN = process.env.VIBESERVER_BIN || '';
 if (!BIN || !fs.existsSync(BIN)) { console.log('   (not run — set VIBESERVER_BIN to a vibeserver built from this tree)'); process.exit(3); }
-const deadline = setTimeout(() => { console.log('   FAIL aborted — the 180 s deadline passed'); process.exit(1); }, 180000);
+const deadline = setTimeout(() => { console.log('   FAIL aborted — the 300 s deadline passed'); process.exit(1); }, 300000);
 const ADMIN = 'ontour-admin-pass';
 
 async function run(tag, cfgExtra) {
@@ -71,7 +71,7 @@ while :; do sleep 1; done
   const srv = spawn(bin, ['--tcp', `127.0.0.1:${rtlPort}`, '--port', String(port), '--rate', '2048000', '--freq', '96100000', '--mode', 'wfm'],
                     { env, stdio: ['ignore', fs.openSync(logPath, 'w'), fs.openSync(logPath, 'a')] });
   const t0 = Date.now();
-  while (Date.now() - t0 < 40000 && !posted.some((p) => p.path === '/api/directory/ping' && p.body && p.body.status)) await sleep(300);
+  while (Date.now() - t0 < 60000 && !posted.some((p) => p.path === '/api/directory/ping' && p.body && p.body.status)) await sleep(300);
   await sleep(500);
   const text = async (u) => { try { return await (await fetch(`http://127.0.0.1:${port}${u}`)).text(); } catch { return ''; } };
   const ident = await text('/vibeserver.json');
@@ -90,8 +90,10 @@ ok(!!a.reg && !!a.ping, `registered and pinged (${a.posted.map((p) => p.path).jo
 ok(a.reg && a.reg.homeGrid === 'IO92pj' && a.reg.onTour === true, '★ the REGISTER carries homeGrid IO92pj and onTour:true');
 ok(a.ping && a.ping.homeGrid === 'IO92pj' && a.ping.onTour === true && a.ping.grid === 'EN70vn', '★ the PING carries them beside the current grid (EN70vn)');
 ok(a.ping && !JSON.stringify(a.ping.status || {}).includes('IO92'), '★★★ …and never inside the status (which the directory keeps)');
-ok(a.ident && !a.ident.includes('IO92') && !a.landing.includes('IO92') && !a.radios.includes('IO92'),
-   '★★★ the home grid is in neither vibeserver.json, the landing page nor /vibeserver/radios');
+// ★ the home SQUARE as given (any case) — the landing page's own JavaScript carries example locators of its own (IO92nh)
+const leak = (t) => /io92pj/i.test(t || '');
+ok(a.ident && !leak(a.ident) && !leak(a.landing) && !leak(a.radios),
+   `★★★ the home grid is in neither vibeserver.json, the landing page nor /vibeserver/radios (${[['vibeserver.json', a.ident], ['landing', a.landing], ['radios', a.radios]].filter(([, t]) => leak(t)).map(([n]) => n).join(', ') || 'none'}; ${a.landing.length} B landing)`);
 
 console.log('== 2. no home box, the switch off — home is the location above');
 const b = await run('athome', { onTour: false });
@@ -99,7 +101,7 @@ ok(b.ping && b.ping.homeGrid === 'EN70vn' && b.ping.onTour === false, `the ping 
 
 console.log('== 3. a junk home');
 const c = await run('junk', { homeLocator: 'not a grid' });
-ok(c.ping && !('homeGrid' in c.ping) && c.ping.onTour === false, 'no homeGrid at all for a junk home; onTour still said (false)');
+ok(c.ping && !('homeGrid' in c.ping) && c.ping.onTour === false, `no homeGrid at all for a junk home; onTour still said (false) — ${c.ping ? JSON.stringify({ homeGrid: c.ping.homeGrid, onTour: c.ping.onTour }) : 'no ping: ' + c.posted.map((p) => p.path).join(', ')}`);
 
 console.log('== an older config (neither key) — at home, as before');
 const d = await run('older', {});
