@@ -231,3 +231,103 @@ post-processing cleanup button can be pulled as it never gave noticeable results
 **Kept:** `vibe_wefax_finish.h` unchanged. The gallery still saves every chart auto-aligned (slant and clock), with its
 margin found and CRISP applied. The clients still do the same live: `wefaxAlign`, `wefaxCrisp`, and ADJ / SHIFT /
 SLANT.
+
+## The gallery's noise-page gate (b101, Stuart 12-02) — `vibe_wefax_noise.h`
+
+Background WEFAX starts charts on weak signals (Boston NMF 6340.5 at −2…−12 dB) and on interference. Many saved charts
+(about 1.4 MB each) were pure static. **A finished chart with no picture anywhere is no longer saved or listed.** A
+chart with structure in ANY region stays: partial charts, fades, a chart above a band of noise, a header strip.
+
+**The measure** runs on the finished chart (what the gallery would save), at half resolution:
+1. Per 64-row block, every column's mean is removed. Then every row's mean is removed. This takes out steady vertical
+   bars, the phasing bars, fades and noise bands.
+2. A line detector: the mean along a 33-pixel segment at 12 orientations.
+3. CFAR per band of 32 rows: z = |R − median| / (1.4826·MAD) for that band and orientation. A texture that fills the
+   band (bars, moiré, zig-zag, the streaky rows of a weak chart) is the band's spread, so it scores nothing. A stroke
+   stands out of it.
+4. Per 128-px tile, the fraction of pixels with z > 6. The score is the best tile.
+
+Line-to-line correlation (the decoder's own chart test) was tried first. Steady stripes and periodic texture fool it,
+because they continue from line to line too. Correlation with column means removed separated the four examples, but on
+the whole gallery the thin-line charts and the noise overlapped. The "paper" fraction (pixels CRISP takes to white)
+missed charts on streaky paper.
+
+**Calibration.** The calibration set was all 708 WEFAX charts in Stuart's RX888 gallery (2026-11-30 … 12-02, copied to
+`~/VibeSDR-test-audio/wefax-gallery-rx888-2026-12-02/`) plus the "almost flawless" Northwood reference. Every page was
+checked by eye on contact sheets, and the borderline ones side by side at full resolution
+(`~/Desktop/WEFAX-compare/noise-gate/`). **kKeep = 0.008.**
+
+| best-tile score | charts | what they are |
+|---|---|---|
+| < 0.002 | 254 | all static, interference, bars or moiré. One is a barely visible Northwood (19:48, Stuart: drop). |
+| 0.002 – 0.008 | 23 | static. Closest calls: Boston 20:35 (0.0046, white paper under the bars with strokes barely visible) and two 8105 kHz pages of streaks. |
+| 0.008 – 0.03 | 23 | charts, except three false keeps: a dark moiré page (13918, 0.0132), slanted stripes (8040, 0.0144) and a horizontal bar band (13568, 0.0276). |
+| ≥ 0.03 | 409 | charts |
+
+Eyeball confusion at 0.008, with "keep" as positive: about 426 kept charts, 3–5 kept static pages, 275 dropped static
+pages, and 0–2 dropped very faint charts (Boston 20:35 is arguable). Every chart with a stroke you can see scores
+≥ 0.0107. Named examples:
+
+| chart | score | verdict |
+|---|---|---|
+| Northwood 4610 17:00, the reference | 0.677 | keep |
+| Boston 21:51, satellite picture upper-left | 0.445 | keep |
+| Boston 21:38, isobars + text at −7 dB | 0.248 | keep |
+| Boston 21:28, −12 dB static + bars | 0.0000 | drop |
+| Northwood 4610 19:48, static | 0.0000 | drop |
+| Northwood 8040 18:58 / 20:57, 3000-line runs | 0.0015 / 0.0007 | no picture; see "strong" below |
+
+**Strong captures are never dropped.** If the capture's mean SNR (the tone meter, `cq.a`) read +5 dB or more, a
+no-picture page is KEPT. Its title gets "· no picture found?" and the log says "kept for review". A strong signal with
+no picture is more likely our bug than static. The two Northwood 8040 runs read +6.9 / +5.9 dB, so they would be kept
+for review. They are not mis-decoded charts. Their hour had no start tone and no phasing (best 0/10, 0/20). An IQ
+capture of 8040 at 22:22 UTC holds a steady carrier at 1424 Hz audio (8039.52 kHz, +38 dB), below black. It reads as
+black with a wavy texture, and that texture correlates line to line. So the decoder starts "a chart out of the noise"
+and runs it to the 3000-line cap. The in-band carrier also lifts the tone meter's SNR.
+
+**Fixed at the source (`radiofax.cpp`, `kOutOfNoiseMean`).** A chart out of the noise (no start tone, no phasing) now
+also needs its first line's mean grey to be at least 0.15. Charts are paper with ink, with line means of 0.5–0.95; a
+satellite picture's are 0.3–0.6. Replaying the 8040 capture: 2 begun before, 0 after. Replaying Boston (30 min,
+including a phased chart), Northwood 4610 (a whole chart, plus a late join with no start tone) and the NR reference:
+the same charts and the same line counts. The one difference is a noise "chart" after a Boston stop tone, which began
+4.5 s later. The new `test-wefax-phasing` case ("ten minutes of a wobbling carrier below black begins no chart") fails
+on the old decoder and passes on the new one.
+
+**Auditable.** Every dropped page writes one log line (the VFO's log for background decoding, stderr for a
+listener's), for example: `background VFO 3 (Boston NMF 6340.5 kHz): WEFAX 6338.600 kHz · Boston NMF … 1809×869: no
+picture found (structure 0.0000, keep ≥ 0.008; -12 dB SNR) — dropped, not saved [began 2026-12-02 21:28:18 UTC]`.
+
+**Cost.** One pass per chart, on the decoder's thread: 30–260 ms on the M5 Pro for 373–3000 lines (mean 114 ms over the
+gallery). The memory is the half-resolution chart as floats (2.7 MB at 3000 lines). The finisher's buffer has already
+been freed by then.
+
+**Tests.** `vibeserver/test-wefax-noise.cpp`:
+- Synthetic pages: static, bars, moiré and fades are dropped. A chart, a partial chart, a satellite picture and a chart
+  under bars are kept.
+- The real labelled charts in `~/VibeSDR-test-audio/wefax-noise-gate/` (NOT RUN without them).
+- The tap: a static page is not saved and is logged once. The same page at +14 dB is kept and flagged.
+- `test-bgdecode`'s listener-rule checks now feed chart-like lines.
+
+## The vertical bars on Boston (and 7793, 9108, 10128, 10553, 12748, 13072 kHz) — in the SIGNAL, not our processing
+
+**Measured on the charts.** The bars sit at exactly **20 cycles a line** (90.45 px), with harmonics at 40/60/80/100.
+Their drift is under 0.0003 cycles a line, so they do not move. At 120 LPM that is a disturbance at **exactly 40.000 Hz**
+(25 ms). 9108/10128 kHz show 25 cycles a line (50 Hz). Northwood (2618.5/4610/8040), DWD 3855/7880 and NMF 4235 show
+none. So the bars depend on frequency, which rules out a processing block glitch: a glitch would hit every channel of
+the same VFO.
+
+**IQ.** A silent listener session on the RX888 recorded 30 min, `~/VibeSDR-test-audio/wefax-boston/`. Boston's channel
+carries a **comb of lines exactly 40 Hz apart, +34 dB over the floor**, about 20 kHz wide, centred near 6334.6 kHz. In
+time it is a **4.7 ms pulse every 25 ms** (+20 dB over the WEFAX signal, with a decaying tail), and it holds its place in
+the 1200-sample period. The 8040 channel, recorded at the same time, has none. This looks like an HF radar's 40 Hz
+pulse train (50 Hz on 9108/10128). The pulse rate is an exact multiple of the 2 Hz line rate, so each pulse captures
+the FM discriminator in the same columns on every line.
+
+**Not CRISP.** The bars are in the raw lines when the IQ is replayed through `radiofax.cpp` without the finisher. One
+chart was decoded from it, the NHC tropical danger graphic, phased, 1177 lines.
+
+**No decoder change.** A pulse blanker that holds the grey through each pulse was prototyped on the capture. It made
+the bars into streaks, not paper, because the pulse tails go on past the gate, and it loses 12 % of every line in fixed
+columns. Removing column means in the picture would erase real vertical lines (margins, grids, borders) on good charts.
+Neither passes "never harm a good chart". The noise gate ignores the bars (step 1), so a Boston chart under them is
+still kept.

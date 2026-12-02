@@ -326,6 +326,19 @@ int main() {
     { Tx t(45); t.noise(300); t.rxNoise(300);
       auto p = decode(t.s.out, true);
       check(p.starts == 0, "★ background: ten minutes of noise (white, then a receiver's) begins no chart"); }
+    // ★★ b101 NORTHWOOD 8040 AT NIGHT (Stuart 12-02): a steady carrier at 1424 Hz — BELOW black — with a slow wobble the
+    //    RX888 recording shows as a wavy texture. Its lines read ~0 grey and continue from line to line (corr ≈ 0.30), so
+    //    a background VFO began "a chart out of the noise" every few hours and ran it to the gallery's 3000-line cap.
+    //    A chart out of the noise must now be lighter than black (kOutOfNoiseMean) on the line that begins it.
+    { Tx t(46); std::normal_distribution<double> g(0, 1); std::mt19937 rr(46);
+      for (int k = 0; k < 600 * FS; k++) {
+          const double tt = (double)k / FS;
+          const double v = -0.095 + 0.12 * std::sin(2 * M_PI * 99.95 * tt + 3 * std::sin(2 * M_PI * tt / 40.0)) + 0.06 * g(rr);
+          t.s.tone(v);
+      }
+      auto p = decode(t.s.out, true);
+      check(p.starts == 0, "★★ background: ten minutes of a wobbling carrier below black (Northwood 8040 at night) begins no chart ("
+            + std::to_string(p.starts) + " begun)"); }
     std::printf(fails ? "\n%d FAILED\n" : "\nall good\n", fails);
     return fails ? 1 : 0;
 }
