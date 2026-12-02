@@ -176,7 +176,7 @@ fi
 #     CMakeLists.txt installs vibeserver/licences/, scripts/gen-licences.mjs writes it). A package without them ships
 #     BSD/MIT code without the notices those licences make a condition of redistribution.
 for f in LICENSE copyright LICENSE.librtlsdr LICENSE.libusb LICENSE.opus LICENSE.kissfft LICENSE.pffft LICENSE.ft8_lib \
-         LICENSE.libairspy LICENSE.libairspyhf LICENSE.libhackrf LICENSE.ncurses LICENSE.leaflet LICENSE.opus-decoder; do
+         LICENSE.libairspy LICENSE.libairspyhf LICENSE.libhackrf LICENSE.ncurses LICENSE.leaflet LICENSE.opus-decoder LICENSE.slowrx; do
   [ -f "$X/usr/share/doc/vibeserver/$f" ] || fail "no usr/share/doc/vibeserver/$f — the licence texts (scripts/gen-licences.mjs)"
 done
 [ "$(count '^Files: ' "$X/usr/share/doc/vibeserver/copyright")" -gt 10 ] || fail "usr/share/doc/vibeserver/copyright lists too few components"

@@ -28,7 +28,7 @@ ok('every generated licence output is current', current);
 // ── the app ──
 const on = (p: 'apple' | 'android') => APP.filter((l) => l.on.includes(p)).map((l) => l.n);
 const apple = on('apple'), android = on('android');
-for (const n of ['VibeSDR', 'KissFFT', 'PFFFT (with FFTPACK)', 'ft8_lib', 'Opus (libopus)', 'pako', 'MapLibre GL JS', 'PMTiles', 'react-native', 'expo', 'Hermes JavaScript engine'])
+for (const n of ['VibeSDR', 'slowrx (SSTV decoding)', 'KissFFT', 'PFFFT (with FFTPACK)', 'ft8_lib', 'Opus (libopus)', 'pako', 'MapLibre GL JS', 'PMTiles', 'react-native', 'expo', 'Hermes JavaScript engine'])
   ok(`both apps list ${n}`, apple.includes(n) && android.includes(n));
 for (const n of ['librtlsdr (Osmocom rtl-sdr)', 'libusb', 'Codec 2', 'FAAD2', 'OpenRSP', 'cloudflared'])
   ok(`Android lists ${n}, the iPhone app does not (it does not ship it)`, android.includes(n) && !apple.includes(n));
@@ -67,7 +67,7 @@ for (const p of paras.filter((x) => x.startsWith('Files: '))) {
 ok('every continuation line is indented (DEP-5)', dep5.split('\n').every((l) => l === '' || /^[A-Z][\w-]*: /.test(l) || /^ /.test(l)));
 const files = readdirSync(root + 'vibeserver/licences');
 for (const f of ['copyright', 'LICENSE.librtlsdr', 'LICENSE.libusb', 'LICENSE.kissfft', 'LICENSE.pffft', 'LICENSE.ft8_lib',
-                 'LICENSE.libairspy', 'LICENSE.libairspyhf', 'LICENSE.libhackrf', 'LICENSE.opus', 'LICENSE.ncurses'])
+                 'LICENSE.libairspy', 'LICENSE.libairspyhf', 'LICENSE.libhackrf', 'LICENSE.opus', 'LICENSE.ncurses', 'LICENSE.slowrx'])
   ok(`the package carries ${f}`, files.includes(f));
 ok('the doc dir has no APPSTORE-EXCEPTION (apps only)', !files.some((f) => /APPSTORE/i.test(f)) && !/App Store/i.test(dep5));
 const cmake = readFileSync(root + 'vibeserver/CMakeLists.txt', 'utf8');

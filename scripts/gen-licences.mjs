@@ -120,6 +120,10 @@ const COMPONENTS = [
     c: 'Copyright (c) 2015 Andras Retzler. Copyright 1997 Tim Kientzle. Copyright 1992 Stichting Mathematisch Centrum, Amsterdam.',
     t: ['texts:ima-adpcm-libcsdr.txt'],
     note: 'KiwiSDR audio and waterfall decoding. This product includes software developed by Tim Kientzle and published in “The Programmer’s Guide to Sound.”' },
+  { id: 'slowrx', n: 'slowrx (SSTV decoding)', l: 'ISC', on: ['apple', 'android', 'server'],
+    c: 'Copyright (c) 2007-2013, Oona R\u00e4is\u00e4nen (OH2EIQ)', t: ['texts:slowrx-COPYING.txt'],
+    note: 'The SSTV decoder derives from slowrx (github.com/windytan/slowrx); its licence is reproduced from the repository\u2019s COPYING file.',
+    deb: { files: `${CPP}/decoders/sstv_decoder.*` } },
   { id: 'pako', n: 'pako', npm: 'pako', l: 'MIT AND Zlib', on: ['apple', 'android'],
     c: 'Copyright (C) 2014-2017 by Vitaly Puzrin and Andrei Tuputcyn', t: ['npm:pako'] },
 

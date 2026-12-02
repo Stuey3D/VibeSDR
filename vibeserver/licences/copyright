@@ -164,6 +164,23 @@ License: BSD-3-Clause
  Broadcom Corporation:
  https://datatracker.ietf.org/ipr/1526/
 
+Files: android/app/src/main/cpp/decoders/sstv_decoder.*
+Copyright: Copyright (c) 2007-2013, Oona Räisänen (OH2EIQ)
+License: ISC
+ Copyright (c) 2007-2013, Oona Räisänen (OH2EIQ [at] sral.fi)
+ .
+ Permission to use, copy, modify, and/or distribute this software for any
+ purpose with or without fee is hereby granted, provided that the above
+ copyright notice and this permission notice appear in all copies.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
 Files: bundled/librtlsdr/*
 Comment: librtlsdr (osmocom/rtl-sdr 797f814, v2.0.3, with vibeserver/linux/librtlsdr-cancel-wait.patch), linked statically
 Copyright: Copyright (C) 2012-2014 Steve Markgraf, (C) 2012 Dimitri Stolnikov, (C) 2012 Hoernchen, (C) 2012 Kyle Keen, (C) 2012 Hans-Frieder Vogt, (C) 2013 Mauro Carvalho Chehab, (C) 2010 Fitipower Integrated Technology Inc
