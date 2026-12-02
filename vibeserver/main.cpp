@@ -3166,7 +3166,7 @@ int main(int argc, char** argv) {
                 if (wideIdx < 0) { err = "no such radio here"; return ""; }
                 const auto& r = wsc.radios[(size_t)wideIdx];
                 const std::string drv = r.driver == "rtlsdr" ? "rtl" : r.driver;
-                if (!vibe::benchprof::wideCapable(drv)) { err = "the wide benchmark is for a USRP, HackRF, SDRplay RSP or Airspy R2 / Mini"; return ""; }
+                if (!vibe::benchprof::wideCapable(drv)) { err = "the wide benchmark is for a USRP, HackRF, SDRplay RSP, Airspy R2 / Mini or RX888"; return ""; }
                 if (!(wideHz >= 1e6 && wideHz <= 61.44e6)) { err = "that is not a rate this radio offers"; return ""; }
                 const bool mine = !g_amFrontDoor.load()
                                && (g_myRadioSerial.empty() ? wsc.radios.size() == 1 : (g_myRadioSerial == r.serial));

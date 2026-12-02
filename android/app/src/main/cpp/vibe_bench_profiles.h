@@ -52,9 +52,13 @@ constexpr double kDabStationKBFallback = 9.0 * 1024.0;
 // ── which radios, which rates ──────────────────────────────────────────────────────────────────────────────────
 
 /** ★★ A WIDE-RATE RADIO — the WIDE BENCHMARK is offered only for these: a USRP, a HackRF, an SDRplay RSP, an Airspy R2 /
- *  Mini. Not the HF+ (912 kS/s), not an RTL (2.4 MS/s at best), not an Icom (no IQ). */
+ *  Mini, an RX888. Not the HF+ (912 kS/s), not an RTL (2.4 MS/s at best), not an Icom (no IQ).
+ *  ★★ b101 RX888 (Stuart 12-02, the Setup page's RX888 onboarding): its one rate (32.4 MS/s complex = the ADC at 64.8,
+ *  offlineRates) is measured here, so the "0–64 MHz SDR detected" banner can say whether THIS machine carries the full
+ *  0–32.4 MHz locked range before it suggests it. The USB bus test runs the real radio through its real front end, so a
+ *  converter that cannot keep up shows as drops. 129.6 MS/s is never offered here (the owner's advanced choice). */
 inline bool wideCapable(const std::string& driver) {
-    return driver == "usrp" || driver == "hackrf" || driver == "sdrplay" || driver == "airspy";
+    return driver == "usrp" || driver == "hackrf" || driver == "sdrplay" || driver == "airspy" || driver == "rx888";
 }
 
 /** ★★ THE QUICK BENCHMARK'S PROFILE RATE: the highest rate of 8 MS/s or less that a radio here OFFERS (its list, never
