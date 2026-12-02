@@ -9,6 +9,13 @@
 /** ★ EAS / SAME: where it is heard. */
 export const SAME_HINT = 'US alert headers (EAS / SAME): tune a NOAA Weather Radio channel, 162.400–162.550 MHz in NFM, or an EAS broadcast station. Each alert is shown once, with its event, areas and times, after two of its three header bursts agree.';
 
+/** ★★ b101 (Stuart 12-01, NickB's NOAA channel: "a rare decoder to see working") — what the EMPTY window says, so a
+ *  silent decoder does not read as a broken one. SAME only sounds before an alert or a test. */
+export const SAME_IDLE = 'Silent until an alert or a test. NOAA Weather Radio sends a Required Weekly Test, usually on a '
+  + 'Wednesday late morning or midday local time, and a monthly test; real warnings come whenever the weather calls for '
+  + 'one. The routine forecast voice carries no data. An alert sounds like three rough one-second data bursts, then a '
+  + 'long 1050 Hz tone.';
+
 /** ★ SELCAL: where it is heard, and the one thing that matters (the dial). */
 export const SELCAL_HINT = 'SELCAL: the two-tone calls a ground station sends to wake one aircraft’s radio, shown as its code (AB-CD), with all 32 ICAO tones. Tune an HF aeronautical channel in USB (the dial within about 10 Hz) or a VHF one in AM.';
 
