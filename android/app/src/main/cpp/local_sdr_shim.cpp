@@ -2184,8 +2184,15 @@ static bool vsGsInfo(int id, std::string& name, double& lat, double& lon) {
     for (const auto& g : vibeavi::groundStations()) if (g.id == id) { name = g.name; lat = g.lat; lon = g.lon; return true; }
     return false;
 }
-/** ★★ beta96 aircraft.json + the server-level feeds' labels and banner ("feeds", "feedWarn") — one place for every answer. */
+/** ★★ beta96 aircraft.json + the server-level feeds' labels and banner ("feeds", "feedWarn") — one place for every answer.
+ *  ★★ b101 …and "hfdlRate": the whole server's HFDL messages a minute (vibe_aircraft_share.h HfdlCounter / hfdlPerMin —
+ *  every radio's listeners and background decoding), only while an HFDL decoder runs; the AIR & SEA map's rate chip.
+ *  Rides the poll the map already makes — no request of its own. */
 static std::string aircraftWithFeeds(std::string body) {
+    if (!vsModeBlocked("hfdl") && !body.empty() && body.back() == '}') {
+        const double hr = vibeavshare::table().hfdlRate(vibeavshare::wallMs());
+        if (hr >= 0) { char b[48]; std::snprintf(b, sizeof b, ",\"hfdlRate\":%.2f}", hr); body.pop_back(); body += b; }
+    }
     std::string fj, fw;
     feedsPublic(fj, fw);
     if (!fj.empty() && fj != "[]" && !body.empty() && body.back() == '}') {

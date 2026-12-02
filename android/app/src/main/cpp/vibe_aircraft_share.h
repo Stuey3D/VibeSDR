@@ -47,6 +47,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "vibe_thread.h"
@@ -167,12 +168,95 @@ struct Rec {
 static_assert(sizeof(Rec) <= kRecSize, "an aircraft record is 256 bytes");
 struct GsRec { int64_t ms; double khz; };
 static_assert(sizeof(GsRec) == kGsSize, "a ground station is 16 bytes");
-/** ★ adsbLiveMs (beta88) sits in what was padding: a file made by an older build reads 0 there = "never", the same file
- *  layout, the same version — an older writer never touches those bytes. */
-struct Header { uint32_t magic = kMagic, version = kVersion, cap = vibeavshare::cap(), recSize = kRecSize; int64_t adsbLiveMs = 0; uint32_t pad[10] = {}; };
+/* ★★ b101 HFDL MESSAGES A MINUTE, SERVER-WIDE (Stuart 12-02, the RX888's 105 background channels: "no messages per minute
+ *  count though for HFDL" — he reads it to judge the aerial at a glance, as AIS's and ADS-B's). Every HFDL decoder of every
+ *  radio process (a listener's, background decoding's — vibe_hfdl_run.h HfdlRun) counts what it decodes into its process's
+ *  HfdlCounter; the Sharer thread folds those counts into this window in the file's header each flush (kFlushSec), under
+ *  the file's lock, so the map's aircraft.json — which it already polls — says the whole server's rate ("hfdlRate", per
+ *  minute). No new request, nothing on a decoder thread but an add under a small mutex.
+ *  ★ A ring of minutes: the current one and kHfdlMins − 1 whole ones before it — the rate is over that window (4–5
+ *    minutes), or over the time HFDL has been decoding when that is shorter, never under a minute (one burst in the first
+ *    seconds is not "60/min"). Per minute, as the datalink mode's own msgRate.
+ *  ★ "liveMs": a process with an HFDL decoder running stamps it each flush; none for kHfdlLiveSec = no HFDL decoding on the
+ *    server, and no rate is said at all (never a false "0/min"). "sinceMs": when this run of decoding began. */
+static constexpr int kHfdlMins = 5;
+static constexpr int64_t kHfdlLiveSec = 10;
+struct HfdlWin { int64_t liveMs = 0, sinceMs = 0; uint32_t baseMin = 0; uint32_t n[kHfdlMins] = {}; };
+static_assert(sizeof(HfdlWin) == 40, "the HFDL window is the header's 40 spare bytes");
+/** ★ adsbLiveMs (beta88) and the HFDL window (b101) sit in what was padding: a file made by an older build reads 0 there =
+ *  "never", the same file layout, the same version — an older writer never touches those bytes. */
+struct Header { uint32_t magic = kMagic, version = kVersion, cap = vibeavshare::cap(), recSize = kRecSize; int64_t adsbLiveMs = 0; HfdlWin hfdl; };
 static constexpr uint64_t kAdsbLiveAt = 16;   ///< the byte offset of Header::adsbLiveMs
+static constexpr uint64_t kHfdlAt = 24;       ///< …and of Header::hfdl
 static_assert(sizeof(Header) == kHeader, "the header is 64 bytes");
 static_assert(offsetof(Header, adsbLiveMs) == kAdsbLiveAt, "adsbLiveMs is at byte 16");
+static_assert(offsetof(Header, hfdl) == kHfdlAt, "the HFDL window is at byte 24");
+
+/** One process's counts to fold in: (minute since the epoch, messages). */
+using HfdlCounts = std::vector<std::pair<uint32_t, uint32_t>>;
+/** Fold one process's counts into the shared window at `nowMs`. `live`: an HFDL decoder runs in that process now. */
+inline void hfdlFold(HfdlWin& w, bool live, const HfdlCounts& add, int64_t nowMs) {
+    const uint32_t cur = uint32_t(nowMs / 60000);
+    // ★ nonsense (the clock stepped back by minutes, a torn file): start again rather than say a wrong number
+    if (w.baseMin > cur || w.liveMs > nowMs + 60000 || w.sinceMs > nowMs + 60000) w = HfdlWin{};
+    const bool wasLive = w.liveMs > 0 && nowMs - w.liveMs <= kHfdlLiveSec * 1000;
+    if (live) {
+        if (!wasLive) { w = HfdlWin{}; w.sinceMs = nowMs; w.baseMin = cur; }   // ★ a new run: the last run's minutes are not this one's
+        w.liveMs = nowMs;
+    }
+    if (w.baseMin < cur) {   // the minutes since the last fold are empty
+        const uint32_t gap = cur - w.baseMin;
+        for (uint32_t k = 1; k <= std::min<uint32_t>(gap, kHfdlMins); ++k) w.n[(w.baseMin + k) % kHfdlMins] = 0;
+        w.baseMin = cur;
+    }
+    for (const auto& a : add) {
+        if (a.first > cur || cur - a.first >= (uint32_t)kHfdlMins) continue;   // ★ too old for the window (or from the future)
+        uint32_t& c = w.n[a.first % kHfdlMins];
+        c = c > UINT32_MAX - a.second ? UINT32_MAX : c + a.second;
+    }
+}
+/** The server's HFDL messages a minute at `nowMs`, or −1 when no HFDL decoder has run within kHfdlLiveSec. */
+inline double hfdlPerMin(const HfdlWin& w, int64_t nowMs) {
+    if (!(w.liveMs > 0 && nowMs - w.liveMs <= kHfdlLiveSec * 1000 && w.liveMs <= nowMs + 60000)) return -1;
+    const uint32_t cur = uint32_t(nowMs / 60000);
+    if (w.baseMin > cur) return -1;
+    const int64_t winStart = (int64_t)(cur - (uint32_t)(kHfdlMins - 1)) * 60000;
+    double sum = 0;
+    for (int k = 0; k < kHfdlMins; ++k) {
+        const uint32_t m = cur - (uint32_t)k;
+        if (m > w.baseMin || w.baseMin - m >= (uint32_t)kHfdlMins) continue;   // not written since that minute: empty
+        sum += w.n[m % kHfdlMins];
+    }
+    const double spanMin = std::max(1.0, double(nowMs - std::max(winStart, w.sinceMs)) / 60000.0);
+    return sum / spanMin;
+}
+/** ★ This process's HFDL decoders: how many run (HfdlRun registers itself), and the messages they decoded since the
+ *  Sharer last took them, by minute. Bounded: at most kHfdlMins + 2 minutes are held (older ones are dropped — the window
+ *  no longer wants them). Thread-safe; heard() is the only call on a decoder thread. */
+class HfdlCounter {
+public:
+    void decoderOn() { live_.fetch_add(1); }
+    void decoderOff() { live_.fetch_sub(1); }
+    bool live() const { return live_.load() > 0; }
+    void heard(int64_t ms, uint32_t n = 1) {
+        const uint32_t m = uint32_t(ms / 60000);
+        std::lock_guard<std::mutex> lk(m_);
+        for (auto& p : pend_) if (p.first == m) { p.second += n; return; }
+        pend_.push_back({ m, n });
+        if (pend_.size() > (size_t)kHfdlMins + 2) pend_.erase(pend_.begin());
+    }
+    /** The counts since the last take (cleared), and whether a decoder runs now. */
+    bool take(HfdlCounts& out) {
+        out.clear();
+        { std::lock_guard<std::mutex> lk(m_); out.swap(pend_); }
+        return live();
+    }
+private:
+    std::atomic<int> live_{0};
+    std::mutex m_;
+    HfdlCounts pend_;
+};
+inline HfdlCounter& hfdlCounter() { static HfdlCounter c; return c; }
 inline uint64_t fileBytes() { return kHeader + (uint64_t)kGs * kGsSize + (uint64_t)cap() * kRecSize; }
 
 inline void putStr(char* dst, size_t n, const std::string& s) { std::memset(dst, 0, n); std::memcpy(dst, s.data(), std::min(n - 1, s.size())); }
@@ -437,6 +521,23 @@ public:
             for (int i = 0; i < (int)kGs; ++i) if (g[i].ms > 0 && nowMs - g[i].ms <= kKeepSec * 1000 && std::isfinite(g[i].khz)) gs->push_back({ i, g[i].ms, g[i].khz });
         }
         return out;
+    }
+    /** ★★ b101 fold this process's HFDL counts into the header's window (hfdlFold), under the file's lock. */
+    void hfdlWrite(bool live, const HfdlCounts& add, int64_t nowMs) {
+        Io io(*this, false);
+        if (!io.ok()) return;
+        HfdlWin w;
+        io.readRaw(kHfdlAt, &w, sizeof w);
+        hfdlFold(w, live, add, nowMs);
+        io.write(kHfdlAt, &w, sizeof w);
+    }
+    /** ★★ b101 the server's HFDL messages a minute (hfdlPerMin; −1 = no HFDL decoding) — one 40-byte read. */
+    double hfdlRate(int64_t nowMs) {
+        Io io(*this, true);
+        if (!io.ok()) return -1;
+        HfdlWin w;
+        io.readRaw(kHfdlAt, &w, sizeof w);
+        return hfdlPerMin(w, nowMs);
     }
     /** ★ beta96 the registry beside the file (bit n = line n): the ids a row's radios mask names. Empty without a directory. */
     std::vector<std::string> radioRegistry() { return vibe::logradio::readRegistry(dir()); }
@@ -713,6 +814,10 @@ private:
         };
         if (!(ups.empty() && gs.empty() && !adsbOn)) put(ups, gs, adsbOn, std::string());
         for (auto& kv : byAs) if (!kv.first.empty() && !kv.second.empty()) put(kv.second, {}, adsbOn, kv.first);
+        // ★★ b101 this process's HFDL messages into the server's rate (a test's writer sees only the rows)
+        HfdlCounts hc;
+        const bool hfdlOn = hfdlCounter().take(hc);
+        if (!writer && (hfdlOn || !hc.empty())) table().hfdlWrite(hfdlOn, hc, now);
     }
     struct P { Provider fn; int64_t lastMs = 0; std::string asId; };
     std::mutex m_, flushMtx_;

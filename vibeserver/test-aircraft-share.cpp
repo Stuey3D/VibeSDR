@@ -409,6 +409,67 @@ int main(int argc, char** argv) {
         a.posSrc = "ADS-C"; vibeavi::setFix(a, 56.0, a.lon, 4000.0);
         CHECK(std::isnan(a.dTrk), "HFDL then ADS-C: different sources, none");
     }
+    // ── 15. ★★ b101 HFDL messages a minute, server-wide (Stuart 12-02: "no messages per minute count though for HFDL") ──
+    {
+        std::printf("── 15. HFDL msg/min (the header's window) ──\n");
+        const int64_t T0 = 1764670000000LL - (1764670000000LL % 60000);   // a minute's start
+        HfdlWin w;
+        CHECK(hfdlPerMin(w, T0) < 0, "a new file (an older build's zeros): no rate at all, never 0/min");
+        // a decoder starts and hears 3 in its first 20 s: under a minute running, it is divided by a minute (never 9/min)
+        hfdlFold(w, true, {}, T0);
+        hfdlFold(w, true, { { uint32_t(T0 / 60000), 3 } }, T0 + 20000);
+        CHECK(std::fabs(hfdlPerMin(w, T0 + 20000) - 3.0) < 1e-9, "20 s in, 3 heard: 3/min (%.2f)", hfdlPerMin(w, T0 + 20000));
+        CHECK(std::fabs(hfdlPerMin(w, T0 + 25000) - 3.0) < 1e-9, "a read between folds: the same");
+        // steady 12 a minute for 10 minutes, folded every 2 s (as the Sharer)
+        HfdlWin s; const int64_t S0 = T0;
+        for (int64_t t = S0; t <= S0 + 10 * 60000; t += 2000) {
+            HfdlCounts add; if (t > S0 && (t / 1000) % 10 == 0) add.push_back({ uint32_t((t - 1000) / 60000), 2 });   // two every 10 s
+            hfdlFold(s, true, add, t);
+        }
+        const double r10 = hfdlPerMin(s, S0 + 10 * 60000);
+        CHECK(std::fabs(r10 - 12.0) < 0.8, "steady two every 10 s: ~12/min over the window (%.2f)", r10);
+        // the antenna goes quiet: the rate falls within the window, and reaches 0 once it has passed (still decoding)
+        for (int64_t t = S0 + 10 * 60000 + 2000; t <= S0 + 16 * 60000; t += 2000) hfdlFold(s, true, {}, t);
+        CHECK(hfdlPerMin(s, S0 + 16 * 60000) == 0.0, "6 quiet minutes later: 0/min, still decoding (%.2f)", hfdlPerMin(s, S0 + 16 * 60000));
+        // every decoder stopped: kHfdlLiveSec later no rate is said
+        CHECK(hfdlPerMin(s, S0 + 16 * 60000 + (kHfdlLiveSec + 1) * 1000) < 0, "no decoder for > %llds: no rate", (long long)kHfdlLiveSec);
+        // a new run later: the old run's minutes are not counted in it
+        HfdlWin r; hfdlFold(r, true, { { uint32_t(T0 / 60000), 100 } }, T0 + 1000);
+        hfdlFold(r, false, {}, T0 + 2000);
+        hfdlFold(r, true, {}, T0 + 60000);   // 58 s with no live stamp = a new run
+        CHECK(hfdlPerMin(r, T0 + 61000) == 0.0, "a new run forgets the last run's 100 (%.2f)", hfdlPerMin(r, T0 + 61000));
+        // a count for a minute already outside the window is dropped; the clock stepping back starts again
+        HfdlWin o; hfdlFold(o, true, { { uint32_t(T0 / 60000) - kHfdlMins, 50 } }, T0);
+        CHECK(hfdlPerMin(o, T0 + 5000) == 0.0, "a count too old for the window is dropped");
+        hfdlFold(o, true, {}, T0 - 10 * 60000);
+        CHECK(o.baseMin == uint32_t((T0 - 10 * 60000) / 60000) && o.sinceMs == T0 - 10 * 60000, "the clock stepped back 10 min: a fresh window");
+        // the process counter: by minute, taken once, bounded, live while a decoder is registered
+        HfdlCounter c;
+        CHECK(!c.live(), "no decoder: not live");
+        c.decoderOn(); c.decoderOn();
+        for (int i = 0; i < 4; ++i) c.heard(T0 + 1000 * i);
+        c.heard(T0 + 61000, 2);
+        HfdlCounts got; CHECK(c.take(got), "two decoders: live");
+        CHECK(got.size() == 2 && got[0].second == 4 && got[1].second == 2, "counted by minute (4 then 2)");
+        CHECK(c.take(got) && got.empty(), "taken once");
+        for (int i = 0; i < 40; ++i) c.heard(T0 + i * 60000LL);
+        c.take(got); CHECK(got.size() <= (size_t)kHfdlMins + 2 && got.back().first == uint32_t((T0 + 39 * 60000LL) / 60000), "bounded to the newest minutes (%zu)", got.size());
+        c.decoderOff(); c.decoderOff(); CHECK(!c.live(), "both stopped: not live");
+        // two radio processes' counts meet in the FILE (two tables on one directory, as two processes)
+        const std::string d = tmpDir();
+        Table a, b; a.setDir(d); b.setDir(d);
+        a.hfdlWrite(true, { { uint32_t(T0 / 60000), 30 } }, T0 + 30000);
+        b.hfdlWrite(true, { { uint32_t(T0 / 60000), 12 } }, T0 + 31000);
+        CHECK(std::fabs(a.hfdlRate(T0 + 32000) - 42.0) < 1e-9 && std::fabs(b.hfdlRate(T0 + 32000) - 42.0) < 1e-9, "two radios' HFDL: one server rate, 42/min (%.2f)", a.hfdlRate(T0 + 32000));
+        a.write({ dl(kHfdl, 0x4CA123, "", "", T0 + 33000) }, {}, T0 + 33000);
+        CHECK(std::fabs(a.hfdlRate(T0 + 34000) - 42.0) < 1e-9 && find(a.read(T0 + 34000, 0), 0x4CA123), "the rows' writes leave the window alone");
+        CHECK(b.hfdlRate(T0 + 32000 + (kHfdlLiveSec + 1) * 1000) < 0, "neither stamps again: no rate");
+        a.reset();
+        Table m;   // no directory (the Android app's one radio): the same, in memory
+        m.hfdlWrite(true, { { uint32_t(T0 / 60000), 6 } }, T0 + 1000);
+        CHECK(std::fabs(m.hfdlRate(T0 + 2000) - 6.0) < 1e-9, "in memory: the same (%.2f)", m.hfdlRate(T0 + 2000));
+        ::rmdir(d.c_str());
+    }
     std::printf("test-aircraft-share: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }
