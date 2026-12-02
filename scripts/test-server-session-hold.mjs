@@ -321,7 +321,7 @@ try {
     console.log('\n5. ★ A WEFAX chart that FINISHES while the listener is away (generated clip, one-pipeline radio)');
     /* ★ The clip: USB audio as IQ — an FM tone whose frequency IS the pixel (1500 black … 2300 white, IOC 576 at 120 lpm),
      *  the dial at the clip's centre, so audio f sits at +f. 240 kS/s keeps 75 s of it to 36 MB. Start tone = 300 Hz
-     *  black/white, stop tone = 450 Hz (the decoder's own IOC 576 figures, wefax_decoder.h), each 6 s — 12 lines, where
+     *  black/white, stop tone = 450 Hz (the IOC 576 figures, decoders/radiofax.h), each 6 s — 12 lines, where
      *  the decoder wants 7 of its last 10. */
     const RATE = 240000, FS = 48000, CENTRE = 7100000, SPL = FS / 2;
     const plan = [['idle', 6], ['start', 6], ['chart', 12], ['stop', 6], ['idle', 4], ['start', 6], ['chart', 35]];

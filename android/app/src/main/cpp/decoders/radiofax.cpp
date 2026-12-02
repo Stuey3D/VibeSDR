@@ -35,7 +35,7 @@ constexpr float kBright = 0.55f;                  // a bin this light is white (
 constexpr float kFlatStd = 0.04f;                 // bins this even …
 constexpr float kFlatPx = 0.06f;                  // … and pixels this even say nothing about chart or noise
 constexpr float kChartCorr = 0.30f;               // a line this like the one above continues it (a chart)
-constexpr float kPhRest = 0.40f, kPhLift = 0.35f, kPhFlank = 0.12f;   // a phasing line: rest dark, pulse clear, narrow
+constexpr float kPhRest = 0.25f, kPhLift = 0.45f, kPhFlank = 0.12f;   // a phasing line: rest dark, pulse clear, narrow (0 dB SNR: rest ~0.13, lift ~0.7; a dark satellite picture: 0.38, 0.35)
 constexpr float kAgree = 0.02f;                   // phasing pulses within ±2 % of a line agree
 constexpr int   kLookLen = 16, kLookOn = 10, kLookOff = 4, kLookMin = 12;   // chart / noise verdict (lines)
 constexpr int   kNoiseEnd = 360;                  // background: a picture that has been noise this long is over
@@ -243,6 +243,7 @@ void WefaxDecoder::readLine_(const float* g, LineInfo& li) {
         float flank = 0;
         for (int d = 1; d <= P; ++d) flank += bins_[(size_t)((at - d + NB_) % NB_)] + bins_[(size_t)((at + P - 1 + d) % NB_)];
         flank /= 2 * P;
+        li.phRest = rest; li.phLift = pulse - rest; li.phFlank = flank - rest;
         if (rest <= kPhRest && pulse - rest >= kPhLift && flank <= rest + kPhFlank) {
             // the centre to a fraction of a pixel: pixels above half-way between the rest and the pulse, weighted by
             // how far above, over the window and half a window either side (pixel j's centre is j + ½)
@@ -293,8 +294,8 @@ void WefaxDecoder::readLine_(const float* g, LineInfo& li) {
     } else li.flat = true;                                          // nothing to compare with, or a tone / phasing
     static const bool dbg = std::getenv("WEFAX_DEBUG") != nullptr;   // ★ every line's reading, for the bench
     if (dbg)
-        std::fprintf(stderr, "line %llu: start %.2f stop %.2f bstd %.3f pxstd %.3f corr %.2f%s%s%s%s\n", (unsigned long long)rawLines_ - 1,
-                     li.startLvl, li.stopLvl, bstd, pxStd, best, li.flat ? " flat" : "", li.chart ? " CHART" : "", li.phasing ? " PHASING" : "", li.paper ? " paper" : "");
+        std::fprintf(stderr, "line %llu: start %.2f stop %.2f bstd %.3f pxstd %.3f corr %.2f rest %.2f lift %.2f flank %.2f%s%s%s%s\n", (unsigned long long)rawLines_ - 1,
+                     li.startLvl, li.stopLvl, bstd, pxStd, best, li.phRest, li.phLift, li.phFlank, li.flat ? " flat" : "", li.chart ? " CHART" : "", li.phasing ? " PHASING" : "", li.paper ? " paper" : "");
     prevSays_ = !(bstd < kFlatStd && pxStd < kFlatPx) && !special;
     prevBins_.swap(bins_);
     prevBinStd_ = bstd;
@@ -357,10 +358,17 @@ void WefaxDecoder::emit_(uint64_t raw) {
 void WefaxDecoder::emitUpTo_(uint64_t k) {
     // a drawn line starting `shift_` pixels into raw line r runs into raw line r + 1
     if (shift_ > 0 && k == 0) return;
-    const uint64_t last = shift_ > 0 ? k - 1 : k;
+    int64_t last = (int64_t)(shift_ > 0 ? k - 1 : k);
     const uint64_t oldest = k + 2 > (uint64_t)kRing ? k + 2 - (uint64_t)kRing : 0;
     if (nextEmit_ < oldest) nextEmit_ = oldest;
-    while (nextEmit_ <= last) emit_(nextEmit_++);
+    // ★ hold back a run of tone lines at the end: a stop (or start) tone that has not fired yet. If it fires they are
+    //   never drawn (no 450 Hz stripes under a finished chart); if it does not, they are drawn a few lines late.
+    for (int held = 0; held < kToneWindow() && last >= (int64_t)nextEmit_; ++held) {
+        const LineInfo& q = infoAt_((uint64_t)last);
+        if (!q.startTone && !q.stopTone) break;
+        --last;
+    }
+    while ((int64_t)nextEmit_ <= last) emit_(nextEmit_++);
 }
 
 /** End the phasing period at line k: the verdict, then draw from raw line `from`. */
@@ -493,7 +501,7 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
             ++stats_.stops;
             setPhase_(4);
             stopNow = true;
-            emitUpTo_(k);
+            nextEmit_ = k + 1;                                    // the stop tone's own lines are not drawn
             if (onStop) onStop();
             inPicture_ = false;
             look_.clear(); lookOn_ = false;

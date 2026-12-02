@@ -7,7 +7,7 @@
 //   3. any input rate (8, 12, 44.1, 48 kHz) and every line rate (60, 90, 120, 240 lpm);
 //   4. detail: strokes 2 and 3 pixels wide still read as strokes (the band-pass is not too narrow);
 //   5. a whole transmission at 10 dB SNR (start tone, phasing, a chart of strokes, stop tone): one START, phasing used,
-//      the chart lands where it was sent (column 0 at the pulse's centre) and close to the truth;
+//      the chart lands where it was sent (column 0 at the pulse's centre), close to the truth, without the stop tone;
 //   6. the IOC 288 start tone (675 Hz) starts a chart too;
 //   7. --dump <file>: the decoded pictures of a fixed transmission, for scripts/test-wefax-simd.sh (SIMD vs scalar).
 // ★ SILENT: audio is generated and decoded, never played.
@@ -222,7 +222,7 @@ int main(int argc, char** argv) {
 
     std::printf("── 5. a whole transmission at 10 dB: one START, phased, where it was sent, close to the truth ──\n");
     for (double pulse : { 0.20, 0.61, 0.985 }) {
-        WefaxDecoder::Config c;
+        WefaxDecoder::Config c; c.autoStart = true; c.autoStop = true;   // as a background VFO runs it
         const auto a = transmission(48000, 120, 1809, 10.0, 220, pulse);
         const Run r = decode(a, 48000, c);
         int dx, dy; double psnr;
@@ -231,7 +231,8 @@ int main(int argc, char** argv) {
            "pulse at " + std::to_string(pulse).substr(0, 5) + ": " + std::to_string(r.starts) + " START, " + std::to_string(r.stops) + " STOP, " + r.diag.substr(0, 180));
         ok(std::abs(dx) <= 1 && std::abs(dy) <= 1, "…the chart where it was sent: column shift " + std::to_string(dx) + " px, line shift " + std::to_string(dy));
         ok(psnr >= 17.0, "…and close to the truth: PSNR " + std::to_string(psnr).substr(0, 5) + " dB (≥ 17 at 10 dB SNR)");
-        ok(r.pics.back().size() >= 215 && r.pics.back().size() <= 260, "…" + std::to_string(r.pics.back().size()) + " picture lines for 220 sent (the stop tone's few after)");
+        // ★ the stop tone's own lines are held back until it fires, then dropped: no 450 Hz stripes under the chart
+        ok(r.pics.back().size() >= 216 && r.pics.back().size() <= 222, "…" + std::to_string(r.pics.back().size()) + " picture lines for 220 sent, none of them the stop tone");
     }
 
     std::printf("── 6. the IOC 288 start tone (675 Hz) ──\n");

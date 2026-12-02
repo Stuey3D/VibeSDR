@@ -1051,7 +1051,7 @@ export class DecoderClient {
         }};
       case 'wefax':
         // ★★★ NO auto_start / auto_stop — DRAW WHATEVER IS THERE. The shim's rule is
-        //     `shouldDecode = !autoStopped && (!autoStart || autoStarted)` (wefax_decoder.cpp),
+        //     auto_start = draw nothing until a picture begins (decoders/radiofax.h),
         //     so asking for auto_start means NOTHING is drawn until a start tone is heard. Tune
         //     into a transmission that is already running — which is most of them, since a chart
         //     takes ten minutes — and the canvas stayed blank for the whole of it, looking like a
@@ -1243,7 +1243,7 @@ export class DecoderClient {
         if (!this.wefaxPhases) this.cb.onDot('rx');
       } else if (t === 0x04 && u8.length >= 2) {
         /* ★★ WHAT PART OF THE TRANSMISSION IS ARRIVING (Stuart, 2026-10-04): standing by when nothing is, green
-         *  and named while it is — start tone, phasing, the chart — and the stop tone. wefax_decoder onPhase. */
+         *  and named while it is — start tone, phasing, the chart — and the stop tone. radiofax.h onPhase. */
         this.wefaxPhases = true;
         const p = u8[1];
         this.cb.onStatus(['standing by', 'start tone', 'phasing', 'receiving chart', 'stop tone'][p] ?? 'receiving');

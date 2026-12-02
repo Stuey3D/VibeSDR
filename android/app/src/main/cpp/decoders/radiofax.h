@@ -71,7 +71,7 @@ public:
     static constexpr int    kToneHits()   { return 7; }    // … tone lines in it that make a start / a stop
     static constexpr int    kLookWindow() { return 20; }   // lines in the toneless-phasing window …
     static constexpr int    kLookHits()   { return 12; }   // … agreeing phasing lines in it that start a picture
-    static constexpr double kToneLevel()  { return 3.5; }  // a line whose tone level reads over this is a tone line
+    static constexpr double kToneLevel()  { return 1.5; }  // a line whose tone level reads over this is a tone line
 
     explicit WefaxDecoder(int sampleRate);
     WefaxDecoder(int sampleRate, const Config& cfg);
@@ -105,6 +105,7 @@ private:
         bool  paper = false;               // mostly white — a chart's paper (or the steady white after phasing)
         bool  ioc288 = false;              // the start tone was at 675 Hz
         float mean = 0;                    // the line's mean grey
+        float phRest = 1, phLift = 0, phFlank = 1;   // the phasing reading: the rest's grey, the pulse above it, its flanks above it
     };
     enum class St { Free, Wait, Tone, Phasing, Image };
 

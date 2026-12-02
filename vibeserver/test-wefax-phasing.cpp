@@ -1,7 +1,8 @@
 // ★★★ WEFAX PHASING SURVIVES THE LINE'S SEAM AND A FEW BAD LINES (2026-10-07).
 //
 // Stuart's JMH off a Japanese Kiwi: the start tone was caught, a new chart began — and the phasing was thrown away, on
-// one chart and not the next. Two faults in one check (wefax_decoder.cpp decodeFaxLine):
+// one chart and not the next. Two faults in one check (in the decoder of the time; since b101 the clean-room
+// decoders/radiofax.cpp is held to every case below unchanged):
 //   1. The pulse position WRAPS at the line's end. JMH's pulse sat at 98 % of the decoder's line, read 97–99 % on some
 //      lines and 0–2 % on others, and the plain 10–90 % spread called that 51 %. Where the pulse lands is wherever the
 //      decoder's line happened to start — so it failed on some charts and not others.
@@ -14,7 +15,7 @@
 // ★ DECODER ARTEFACT, FOUND 2026-11-15: about one phasing line in seven misread the pulse (59 %, 3.7 %, 46.6 % against
 //   52.5 %) — 28 of 38 agreed at best — and some alignments misread EVERY line. The pulse search ran on raw demod
 //   samples, which saturate in a ripple from the FIR's passed mixer image; it now runs on ~47-sample bin averages
-//   (wefax_decoder.cpp pulseFromBins) and clean phasing agrees 38 of 38.
+//   and clean phasing agrees 38 of 38. (radiofax.cpp finds each pulse as the brightest 5 % window over line averages.)
 // ★ SILENT: audio is generated and decoded, never played.
 #include "decoders/radiofax.h"
 

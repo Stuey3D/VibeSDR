@@ -298,7 +298,7 @@ inline std::string galleryKindFor(const std::string& ext, const std::string& msg
  *    lines = 5 minutes at 120 LPM — a chart joined part-way, with no start of its own) — otherwise it is dropped
  *    silently.
  *  ★★ …AND A BACKGROUND CHART BEGUN WITHOUT EITHER (2026-11-22): waiting in the background, the decoder now also begins a
- *    chart that comes OUT OF THE NOISE (Northwood faded in 2½ minutes into a chart — wefax_decoder.cpp), or after a stop
+ *    chart that comes OUT OF THE NOISE (Northwood faded in 2½ minutes into a chart — decoders/radiofax.cpp), or after a stop
  *    tone with no start tone. Such a chart is missing its top, so it is held to the same 600 lines and, kept, is marked
  *    PARTIAL. A background 0x02 counts as a start when the decoder's last phase report was a start tone or phasing (1/2;
  *    the start tone is reported before its START fires) — or when none has come (an older decoder).
