@@ -198,7 +198,7 @@ inline bool frame(const uint8_t* p, std::vector<Reading>& out) {
     const double watts = field(124, 16) / 10.0, maxW = field(140, 16) / 10.0;
     Reading r;
     r.kind = "energy"; r.make = "Voltcraft"; r.model = "EnergyCount 3000";
-    r.pubId = std::to_string(id);
+    { char h[8]; std::snprintf(h, sizeof h, "%04X", unsigned(id)); r.pubId = h; }   // ★★ ROW KEY = THE PRE-REWRITE BUILD'S (12-02, b101-ism-evohome; black box over the corpus): trackers, nicknames and day logs stay continuous across the upgrade. Hex ("E2AB").
     r.watts = watts;
     r.extra = kit::fmt1v(ws / 3.6e6, 3) + " kWh \xc2\xb7 peak " + kit::fmt1v(maxW, 1) + " W";
     r.fact("id", (long long)id); r.fact("watts", watts); r.fact("peak_watts", maxW); r.fact("kwh", ws / 3.6e6);

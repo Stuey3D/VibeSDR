@@ -1879,10 +1879,10 @@ static void testCleanIsm() {
     // evohome: the spec's four messages → the readings the Pi 500 shows
     struct Evo { const char* hex; const char* line; const char* id; };
     const Evo evo[] = {
-        {"143255C10008020000" "9A", "heat demand 0 %", "12:153025"},
-        {"183624023624023EF00300" "00FF00", "relay 0 %", "13:140290"},
-        {"143255C1230903017EFF" "F7", "zone 1 set not set", "12:153025"},
-        {"1828AD9A884DD33150020" "0C688", "zone 0 heat demand 99 %", "10:044442"},
+        {"143255C10008020000" "9A", "heat demand 0 %", "3255C1"},
+        {"183624023624023EF00300" "00FF00", "relay 0 %", "362402"},
+        {"143255C1230903017EFF" "F7", "zone 1 set not set", "3255C1"},
+        {"1828AD9A884DD33150020" "0C688", "zone 0 heat demand 99 %", "28AD9A"},
     };
     for (const auto& e : evo) {
         std::vector<Reading> o;
@@ -1890,6 +1890,8 @@ static void testCleanIsm() {
         if (o.size() == 1) {
             CHECK(o[0].extra == e.line, "evohome %s: \"%s\", want \"%s\"", e.hex, o[0].extra.c_str(), e.line);
             CHECK(o[0].pubId == e.id, "evohome %s: sender %s, want %s", e.hex, o[0].pubId.c_str(), e.id);
+            // ★★ the row key is the pre-rewrite build's (hex, 12-02); the TT:NNNNNN form rides along as a fact
+            if (std::string(e.id) == "3255C1") CHECK(factOf(o[0], "device") == "\"12:153025\"", "evohome %s: device fact %s", e.hex, factOf(o[0], "device").c_str());
         }
     }
     { std::vector<Reading> o;   // 3EF1 (the public pages call its payload unknown): named by its number, as before

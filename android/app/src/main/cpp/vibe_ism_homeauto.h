@@ -8,6 +8,7 @@
 //     recordings (test INPUT only — scripts/ism-corpus.mjs). Each family says where its facts came from.
 #pragma once
 #include "vibe_ism_kit.h"
+#include <cctype>
 #include "vibe_ism_wxkit.h"
 
 namespace vibeism {
@@ -266,7 +267,10 @@ inline bool message(const std::vector<uint8_t>& m, std::vector<Reading>& out) {
     const uint8_t* p = m.data() + at + 3;
     Reading r;
     r.kind = "sensor"; r.make = "Honeywell"; r.model = "evohome";
-    r.pubId = devId(m.data() + 1);
+    // ★★ ROW KEY = THE PRE-REWRITE BUILD'S (12-02, b101-ism-evohome; black box over the corpus): trackers, nicknames and day logs stay continuous across the upgrade.
+    //   The sender's three ID bytes in hex ("3255C1"); the TT:NNNNNN form is a fact beside it.
+    { char id6[8]; std::snprintf(id6, sizeof id6, "%02X%02X%02X", m[1], m[2], m[3]); r.pubId = id6; }
+    r.fact("device", devId(m.data() + 1).c_str());
     std::string w;
     char hx[12];
     switch (cmd) {
@@ -416,7 +420,9 @@ inline bool packet(const std::vector<uint8_t>& by, std::vector<Reading>& out) {
     const bool command = len == 0x14;
     Reading r;
     r.kind = "sensor"; r.make = "Watts"; r.model = command ? "Vision central unit" : "Vision thermostat";
-    r.pubId = hexOf(command ? dst : src, 4);
+    // ★★ ROW KEY = THE PRE-REWRITE BUILD'S (12-02, b101-ism-evohome; black box over the corpus): trackers, nicknames and day logs stay continuous across the upgrade.
+    //   The SENDER, upper-case hex: a central unit's command keyed by its addressee read as a new device per thermostat.
+    { std::string id = hexOf(src, 4); for (char& ch : id) ch = char(std::toupper((unsigned char)ch)); r.pubId = id; }
     r.fact("direction", command ? "command" : "status");
     r.fact("to", hexOf(dst, 4).c_str());
     std::string w;

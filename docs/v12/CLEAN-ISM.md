@@ -249,3 +249,19 @@ uses the spec's rule. On `test-ism.cpp` the checker flags only the LightwaveRF s
 - **No recording exists** for the Bresser 7-in-1 family (one published frame is tested), Interlogix key fobs (their
   button bits are provisional) or the Interlogix mod-8 count tail.
 - **Sensible Living** is told from plain RadioHead only by its 1000 µs bit rate and 13-byte length, per the spec.
+
+### Row keys restored to the pre-rewrite build's (12-02, b101-ism-evohome)
+The old and new `ism_replay` builds ran over the whole corpus (the old one as a black box). On recordings where both
+decode the same make and model, the rewrite had changed the device key for 13 families. Trackers, nicknames and day
+logs follow that key, so a new key splits each device across the upgrade.
+- **Restored to the old key:**
+  - evohome: hex `3255C1`, with `TT:NNNNNN` kept as the `device` fact.
+  - Voltcraft EC3k: hex `E2AB`, not decimal.
+  - Honeywell 5800 / 2GIG: the 20-bit serial; the channel nibble is now only a fact.
+  - Watts Vision: the sender. The rewrite keyed a central unit's commands by the thermostat they were addressed to,
+    so the same unit got a new key with each thermostat.
+  - RadioHead ASK: the sender's address. The rewrite gave no ID.
+  - Nice FLO 12-bit: the code with its start mark as a leading 1. The 24-bit form had no old key.
+- **Kept as the rewrite has them:** Ansonic, Clemsa, Clemsa MasterCode, KeyFinder and Roger. The old build put the
+  pressed button inside the key, so one remote showed as one row per button. Example: KeyFinder `1a2b3` buttons b1
+  and b2 read `1a2b31f` and `1a2b32f`. The rewrite keys the remote without its button field.

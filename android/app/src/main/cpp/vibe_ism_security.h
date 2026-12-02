@@ -161,7 +161,9 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
                     const uint32_t serial = uint32_t(by[0] & 0xF) << 16 | uint32_t(by[1]) << 8 | by[2];
                     if (serial == 0 && got == 0) continue;
                     const int ch = by[0] >> 4, ev = by[3];
-                    Reading r = alarmReading(hw ? "Honeywell" : "2GIG", hw ? "5800 series" : "sensor", 0x102, uint64_t(ch) << 20 | serial);
+                    Reading r = alarmReading(hw ? "Honeywell" : "2GIG", hw ? "5800 series" : "sensor", 0x102, serial);
+                    // ★★ ROW KEY = THE PRE-REWRITE BUILD'S (12-02, b101-ism-evohome; black box over the corpus): trackers, nicknames and day logs stay continuous across the upgrade.
+                    //   The 20-bit serial alone; the channel nibble is a fact (r.channel), not part of the key.
                     std::string w = (ev & 0x80) ? "open" : "closed";
                     if (ev & 0x20) addWord(w, "reed open");
                     if (ev & 0x10) addWord(w, "alarm");
