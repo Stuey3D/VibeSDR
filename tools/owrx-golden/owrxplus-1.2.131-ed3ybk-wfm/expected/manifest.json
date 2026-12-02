@@ -1,0 +1,293 @@
+{
+ "decoder": "src/services/imaAdpcm.ts @ rx888-play (OwrxAudioDecoder, decodeOwrxFftFrame)",
+ "endianness": "little",
+ "audio": {
+  "4": {
+   "file": "audio-type4.s16le",
+   "format": "int16 LE, one continuous decoder per message type, messages fed in seq order",
+   "perMessage": [
+    {
+     "seq": 2,
+     "inBytes": 117,
+     "outSamples": 218
+    },
+    {
+     "seq": 3,
+     "inBytes": 384,
+     "outSamples": 768
+    },
+    {
+     "seq": 4,
+     "inBytes": 996,
+     "outSamples": 1976
+    },
+    {
+     "seq": 5,
+     "inBytes": 128,
+     "outSamples": 256
+    },
+    {
+     "seq": 6,
+     "inBytes": 384,
+     "outSamples": 768
+    },
+    {
+     "seq": 7,
+     "inBytes": 996,
+     "outSamples": 1976
+    },
+    {
+     "seq": 8,
+     "inBytes": 1008,
+     "outSamples": 2000
+    },
+    {
+     "seq": 9,
+     "inBytes": 508,
+     "outSamples": 1000
+    },
+    {
+     "seq": 11,
+     "inBytes": 128,
+     "outSamples": 256
+    },
+    {
+     "seq": 12,
+     "inBytes": 384,
+     "outSamples": 768
+    },
+    {
+     "seq": 13,
+     "inBytes": 996,
+     "outSamples": 1976
+    },
+    {
+     "seq": 14,
+     "inBytes": 136,
+     "outSamples": 256
+    },
+    {
+     "seq": 15,
+     "inBytes": 512,
+     "outSamples": 1024
+    },
+    {
+     "seq": 16,
+     "inBytes": 868,
+     "outSamples": 1720
+    },
+    {
+     "seq": 18,
+     "inBytes": 128,
+     "outSamples": 256
+    },
+    {
+     "seq": 19,
+     "inBytes": 384,
+     "outSamples": 768
+    },
+    {
+     "seq": 20,
+     "inBytes": 996,
+     "outSamples": 1976
+    },
+    {
+     "seq": 22,
+     "inBytes": 136,
+     "outSamples": 256
+    },
+    {
+     "seq": 23,
+     "inBytes": 512,
+     "outSamples": 1024
+    },
+    {
+     "seq": 24,
+     "inBytes": 868,
+     "outSamples": 1720
+    },
+    {
+     "seq": 25,
+     "inBytes": 128,
+     "outSamples": 256
+    },
+    {
+     "seq": 26,
+     "inBytes": 520,
+     "outSamples": 1024
+    },
+    {
+     "seq": 27,
+     "inBytes": 860,
+     "outSamples": 1720
+    },
+    {
+     "seq": 29,
+     "inBytes": 136,
+     "outSamples": 256
+    },
+    {
+     "seq": 30,
+     "inBytes": 512,
+     "outSamples": 1024
+    },
+    {
+     "seq": 31,
+     "inBytes": 868,
+     "outSamples": 1720
+    },
+    {
+     "seq": 32,
+     "inBytes": 128,
+     "outSamples": 256
+    },
+    {
+     "seq": 33,
+     "inBytes": 520,
+     "outSamples": 1024
+    },
+    {
+     "seq": 34,
+     "inBytes": 860,
+     "outSamples": 1720
+    },
+    {
+     "seq": 36,
+     "inBytes": 136,
+     "outSamples": 256
+    },
+    {
+     "seq": 37,
+     "inBytes": 512,
+     "outSamples": 1024
+    },
+    {
+     "seq": 38,
+     "inBytes": 868,
+     "outSamples": 1720
+    },
+    {
+     "seq": 40,
+     "inBytes": 128,
+     "outSamples": 256
+    },
+    {
+     "seq": 41,
+     "inBytes": 256,
+     "outSamples": 512
+    },
+    {
+     "seq": 42,
+     "inBytes": 776,
+     "outSamples": 1536
+    },
+    {
+     "seq": 43,
+     "inBytes": 348,
+     "outSamples": 696
+    },
+    {
+     "seq": 44,
+     "inBytes": 136,
+     "outSamples": 256
+    },
+    {
+     "seq": 45,
+     "inBytes": 256,
+     "outSamples": 512
+    },
+    {
+     "seq": 46,
+     "inBytes": 904,
+     "outSamples": 1792
+    },
+    {
+     "seq": 47,
+     "inBytes": 220,
+     "outSamples": 440
+    },
+    {
+     "seq": 49,
+     "inBytes": 128,
+     "outSamples": 256
+    },
+    {
+     "seq": 50,
+     "inBytes": 256,
+     "outSamples": 512
+    },
+    {
+     "seq": 51,
+     "inBytes": 776,
+     "outSamples": 1536
+    },
+    {
+     "seq": 52,
+     "inBytes": 348,
+     "outSamples": 696
+    },
+    {
+     "seq": 53,
+     "inBytes": 136,
+     "outSamples": 256
+    },
+    {
+     "seq": 54,
+     "inBytes": 256,
+     "outSamples": 512
+    }
+   ]
+  }
+ },
+ "fft": {
+  "file": "fft-type1.f32le",
+  "format": "float32 LE dB, rows concatenated, fresh decoder per message",
+  "rows": [
+   {
+    "seq": 0,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 1,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 10,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 17,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 21,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 28,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 35,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 39,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 48,
+    "inBytes": 2053,
+    "bins": 4096
+   }
+  ]
+ }
+}

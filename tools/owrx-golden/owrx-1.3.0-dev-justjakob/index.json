@@ -1,0 +1,249 @@
+{
+ "url": "http://sdr2.justjakob.de/",
+ "ws": "ws://sdr2.justjakob.de/ws/",
+ "server": "CLIENT DE SERVER server=openwebrx version=v1.3.0-dev",
+ "captured": "2026-12-02T08:10:22.789Z",
+ "seconds": 25,
+ "note": "each .bin = one websocket binary message exactly as received, byte 0 = message type",
+ "messages": [
+  {
+   "seq": 0,
+   "file": "00000.bin",
+   "t": 470,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 1,
+   "file": "00001.bin",
+   "t": 471,
+   "type": 2,
+   "length": 481
+  },
+  {
+   "seq": 2,
+   "file": "00002.bin",
+   "t": 531,
+   "type": 2,
+   "length": 513
+  },
+  {
+   "seq": 3,
+   "file": "00003.bin",
+   "t": 627,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 4,
+   "file": "00004.bin",
+   "t": 681,
+   "type": 2,
+   "length": 521
+  },
+  {
+   "seq": 5,
+   "file": "00005.bin",
+   "t": 740,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 6,
+   "file": "00006.bin",
+   "t": 752,
+   "type": 2,
+   "length": 521
+  },
+  {
+   "seq": 7,
+   "file": "00007.bin",
+   "t": 836,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 8,
+   "file": "00008.bin",
+   "t": 907,
+   "type": 2,
+   "length": 513
+  },
+  {
+   "seq": 9,
+   "file": "00009.bin",
+   "t": 907,
+   "type": 2,
+   "length": 521
+  },
+  {
+   "seq": 10,
+   "file": "00010.bin",
+   "t": 1009,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 11,
+   "file": "00011.bin",
+   "t": 1009,
+   "type": 2,
+   "length": 513
+  },
+  {
+   "seq": 12,
+   "file": "00012.bin",
+   "t": 1099,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 13,
+   "file": "00013.bin",
+   "t": 1099,
+   "type": 2,
+   "length": 521
+  },
+  {
+   "seq": 14,
+   "file": "00014.bin",
+   "t": 1192,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 15,
+   "file": "00015.bin",
+   "t": 1193,
+   "type": 2,
+   "length": 513
+  },
+  {
+   "seq": 16,
+   "file": "00016.bin",
+   "t": 1309,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 17,
+   "file": "00017.bin",
+   "t": 1309,
+   "type": 2,
+   "length": 521
+  },
+  {
+   "seq": 18,
+   "file": "00018.bin",
+   "t": 1351,
+   "type": 2,
+   "length": 513
+  },
+  {
+   "seq": 19,
+   "file": "00019.bin",
+   "t": 1364,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 20,
+   "file": "00020.bin",
+   "t": 1364,
+   "type": 2,
+   "length": 521
+  },
+  {
+   "seq": 21,
+   "file": "00021.bin",
+   "t": 1483,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 22,
+   "file": "00022.bin",
+   "t": 1544,
+   "type": 2,
+   "length": 513
+  },
+  {
+   "seq": 23,
+   "file": "00023.bin",
+   "t": 1615,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 24,
+   "file": "00024.bin",
+   "t": 1615,
+   "type": 2,
+   "length": 521
+  },
+  {
+   "seq": 25,
+   "file": "00025.bin",
+   "t": 1652,
+   "type": 2,
+   "length": 513
+  },
+  {
+   "seq": 26,
+   "file": "00026.bin",
+   "t": 1714,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 27,
+   "file": "00027.bin",
+   "t": 1772,
+   "type": 2,
+   "length": 521
+  },
+  {
+   "seq": 28,
+   "file": "00028.bin",
+   "t": 1834,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 29,
+   "file": "00029.bin",
+   "t": 1835,
+   "type": 2,
+   "length": 513
+  },
+  {
+   "seq": 30,
+   "file": "00030.bin",
+   "t": 1927,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 31,
+   "file": "00031.bin",
+   "t": 1990,
+   "type": 2,
+   "length": 521
+  },
+  {
+   "seq": 32,
+   "file": "00032.bin",
+   "t": 2020,
+   "type": 2,
+   "length": 513
+  },
+  {
+   "seq": 33,
+   "file": "00033.bin",
+   "t": 2049,
+   "type": 1,
+   "length": 2054
+  }
+ ],
+ "trimmed": true
+}

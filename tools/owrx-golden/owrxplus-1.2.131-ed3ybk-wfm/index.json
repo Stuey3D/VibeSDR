@@ -1,0 +1,397 @@
+{
+ "url": "http://ed3ybk.sytes.net:8073/",
+ "ws": "ws://ed3ybk.sytes.net:8073/ws/",
+ "server": "CLIENT DE SERVER server=openwebrx version=v1.2.131",
+ "extraParams": "{\"mod\":\"wfm\",\"low_cut\":-80000,\"high_cut\":80000}",
+ "captured": "2026-12-02T08:12:34.548Z",
+ "seconds": 20,
+ "note": "each .bin = one websocket binary message exactly as received, byte 0 = message type",
+ "messages": [
+  {
+   "seq": 0,
+   "file": "00000.bin",
+   "t": 337,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 1,
+   "file": "00001.bin",
+   "t": 423,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 2,
+   "file": "00002.bin",
+   "t": 423,
+   "type": 4,
+   "length": 118
+  },
+  {
+   "seq": 3,
+   "file": "00003.bin",
+   "t": 445,
+   "type": 4,
+   "length": 385
+  },
+  {
+   "seq": 4,
+   "file": "00004.bin",
+   "t": 446,
+   "type": 4,
+   "length": 997
+  },
+  {
+   "seq": 5,
+   "file": "00005.bin",
+   "t": 488,
+   "type": 4,
+   "length": 129
+  },
+  {
+   "seq": 6,
+   "file": "00006.bin",
+   "t": 489,
+   "type": 4,
+   "length": 385
+  },
+  {
+   "seq": 7,
+   "file": "00007.bin",
+   "t": 496,
+   "type": 4,
+   "length": 997
+  },
+  {
+   "seq": 8,
+   "file": "00008.bin",
+   "t": 531,
+   "type": 4,
+   "length": 1009
+  },
+  {
+   "seq": 9,
+   "file": "00009.bin",
+   "t": 532,
+   "type": 4,
+   "length": 509
+  },
+  {
+   "seq": 10,
+   "file": "00010.bin",
+   "t": 557,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 11,
+   "file": "00011.bin",
+   "t": 557,
+   "type": 4,
+   "length": 129
+  },
+  {
+   "seq": 12,
+   "file": "00012.bin",
+   "t": 557,
+   "type": 4,
+   "length": 385
+  },
+  {
+   "seq": 13,
+   "file": "00013.bin",
+   "t": 573,
+   "type": 4,
+   "length": 997
+  },
+  {
+   "seq": 14,
+   "file": "00014.bin",
+   "t": 619,
+   "type": 4,
+   "length": 137
+  },
+  {
+   "seq": 15,
+   "file": "00015.bin",
+   "t": 661,
+   "type": 4,
+   "length": 513
+  },
+  {
+   "seq": 16,
+   "file": "00016.bin",
+   "t": 662,
+   "type": 4,
+   "length": 869
+  },
+  {
+   "seq": 17,
+   "file": "00017.bin",
+   "t": 687,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 18,
+   "file": "00018.bin",
+   "t": 688,
+   "type": 4,
+   "length": 129
+  },
+  {
+   "seq": 19,
+   "file": "00019.bin",
+   "t": 688,
+   "type": 4,
+   "length": 385
+  },
+  {
+   "seq": 20,
+   "file": "00020.bin",
+   "t": 712,
+   "type": 4,
+   "length": 997
+  },
+  {
+   "seq": 21,
+   "file": "00021.bin",
+   "t": 752,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 22,
+   "file": "00022.bin",
+   "t": 752,
+   "type": 4,
+   "length": 137
+  },
+  {
+   "seq": 23,
+   "file": "00023.bin",
+   "t": 753,
+   "type": 4,
+   "length": 513
+  },
+  {
+   "seq": 24,
+   "file": "00024.bin",
+   "t": 754,
+   "type": 4,
+   "length": 869
+  },
+  {
+   "seq": 25,
+   "file": "00025.bin",
+   "t": 816,
+   "type": 4,
+   "length": 129
+  },
+  {
+   "seq": 26,
+   "file": "00026.bin",
+   "t": 816,
+   "type": 4,
+   "length": 521
+  },
+  {
+   "seq": 27,
+   "file": "00027.bin",
+   "t": 849,
+   "type": 4,
+   "length": 861
+  },
+  {
+   "seq": 28,
+   "file": "00028.bin",
+   "t": 884,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 29,
+   "file": "00029.bin",
+   "t": 885,
+   "type": 4,
+   "length": 137
+  },
+  {
+   "seq": 30,
+   "file": "00030.bin",
+   "t": 885,
+   "type": 4,
+   "length": 513
+  },
+  {
+   "seq": 31,
+   "file": "00031.bin",
+   "t": 893,
+   "type": 4,
+   "length": 869
+  },
+  {
+   "seq": 32,
+   "file": "00032.bin",
+   "t": 942,
+   "type": 4,
+   "length": 129
+  },
+  {
+   "seq": 33,
+   "file": "00033.bin",
+   "t": 983,
+   "type": 4,
+   "length": 521
+  },
+  {
+   "seq": 34,
+   "file": "00034.bin",
+   "t": 983,
+   "type": 4,
+   "length": 861
+  },
+  {
+   "seq": 35,
+   "file": "00035.bin",
+   "t": 1019,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 36,
+   "file": "00036.bin",
+   "t": 1020,
+   "type": 4,
+   "length": 137
+  },
+  {
+   "seq": 37,
+   "file": "00037.bin",
+   "t": 1020,
+   "type": 4,
+   "length": 513
+  },
+  {
+   "seq": 38,
+   "file": "00038.bin",
+   "t": 1026,
+   "type": 4,
+   "length": 869
+  },
+  {
+   "seq": 39,
+   "file": "00039.bin",
+   "t": 1068,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 40,
+   "file": "00040.bin",
+   "t": 1083,
+   "type": 4,
+   "length": 129
+  },
+  {
+   "seq": 41,
+   "file": "00041.bin",
+   "t": 1083,
+   "type": 4,
+   "length": 257
+  },
+  {
+   "seq": 42,
+   "file": "00042.bin",
+   "t": 1083,
+   "type": 4,
+   "length": 777
+  },
+  {
+   "seq": 43,
+   "file": "00043.bin",
+   "t": 1109,
+   "type": 4,
+   "length": 349
+  },
+  {
+   "seq": 44,
+   "file": "00044.bin",
+   "t": 1150,
+   "type": 4,
+   "length": 137
+  },
+  {
+   "seq": 45,
+   "file": "00045.bin",
+   "t": 1150,
+   "type": 4,
+   "length": 257
+  },
+  {
+   "seq": 46,
+   "file": "00046.bin",
+   "t": 1150,
+   "type": 4,
+   "length": 905
+  },
+  {
+   "seq": 47,
+   "file": "00047.bin",
+   "t": 1150,
+   "type": 4,
+   "length": 221
+  },
+  {
+   "seq": 48,
+   "file": "00048.bin",
+   "t": 1191,
+   "type": 1,
+   "length": 2054
+  },
+  {
+   "seq": 49,
+   "file": "00049.bin",
+   "t": 1212,
+   "type": 4,
+   "length": 129
+  },
+  {
+   "seq": 50,
+   "file": "00050.bin",
+   "t": 1212,
+   "type": 4,
+   "length": 257
+  },
+  {
+   "seq": 51,
+   "file": "00051.bin",
+   "t": 1212,
+   "type": 4,
+   "length": 777
+  },
+  {
+   "seq": 52,
+   "file": "00052.bin",
+   "t": 1234,
+   "type": 4,
+   "length": 349
+  },
+  {
+   "seq": 53,
+   "file": "00053.bin",
+   "t": 1276,
+   "type": 4,
+   "length": 137
+  },
+  {
+   "seq": 54,
+   "file": "00054.bin",
+   "t": 1276,
+   "type": 4,
+   "length": 257
+  }
+ ],
+ "trimmed": true
+}
