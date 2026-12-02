@@ -88,7 +88,7 @@ ok(/<div class="rxOnboard hide" id="rx888Onboard">/.test(page) && /const is = !!
 const at = (s) => page.indexOf(s);
 ok(at('id="rx888Onboard"') > 0 && at('id="rx888Onboard"') < at('id="usageCard"'), '…above the operating modes');
 ok(!/<h2>RX888/.test(page), '…not a collapsible section (no <h2>), so the banner is never folded away');
-ok(/<span><b>Decode everything<\/b><\/span><span class="notRec hide" id="bgEvNotRec">Not recommended<\/span>/.test(page), 'Decode everything: "(test build)" dropped, the badge beside it');
+ok(/<span><b>Decode everything in range<\/b><\/span><span class="notRec hide" id="bgEvNotRec">Not recommended<\/span>/.test(page), 'Decode everything in range (b101-bg-in-range): "(test build)" dropped, the badge beside it');
 ok(!/Decode everything \(test build\)/.test(page), 'no "(test build)" left on the page');
 for (const fam of ['dsc', 'navtex', 'band', 'hfdl', 'wefax', 'rtty', 'ndb', 'sstv'])
   ok(new RegExp(`${fam}: \\[`).test(page), `family ${fam} has its benchmark rows`);

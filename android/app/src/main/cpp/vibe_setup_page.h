@@ -174,6 +174,35 @@ static const char* const kVibeSetupPage = R"HTML(<!doctype html>
   .famSum{margin-top:10px;padding:8px 10px;border-radius:8px;background:#0a0704;border:1px solid var(--line);font-size:13px}
   .famSum:empty{display:none}
   .famSum.bad{border-color:var(--bad)}
+  /* ★★★ b101-bg-in-range the groups: "<Category> · n of m  Enable all [ ]", stations with their frequencies in a row. */
+  .evStep{margin:4px 0}
+  .roVal{color:var(--amber);font-weight:700}
+  .famGrp{border-top:1px solid var(--line);padding:6px 0}
+  .famGrp:first-child{border-top:0}
+  .famGrpHead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px}
+  .famGrpHead .famTog{background:none;border:0;color:var(--amber);cursor:pointer;font:inherit;padding:0 2px;width:18px;text-align:left}
+  .famGrpHead .enAll{margin-left:auto;display:flex;gap:6px;align-items:center;font-size:12.5px;color:var(--dim);margin-top:0;margin-bottom:0}
+  .famGrpHead input,.famSt input,.famFreqs input{width:15px;height:15px;accent-color:var(--amber);flex:none;margin:0}
+  .famGrpBody{margin:4px 0 0 26px}
+  .famGrpBody.hide{display:none}
+  .famSt{margin:4px 0}
+  .famSt > label{display:flex;gap:6px;align-items:center;font-size:13px;margin:0}
+  .famFreqs{display:flex;flex-wrap:wrap;gap:2px 16px;margin:2px 0 0 21px}
+  .famGrpBody > .famFreqs{margin-left:0}
+  .famFreqs label{display:flex;gap:5px;align-items:center;margin:0;font-size:12.5px;white-space:nowrap}
+  .sosTag{display:inline-block;padding:0 5px;border:1px solid var(--bad);border-radius:4px;color:var(--bad);font-size:10px;
+    font-weight:700;letter-spacing:.06em;line-height:1.5}
+  .famOut{color:var(--dim);font-size:12px;margin:6px 0 0}
+  .evAsk{margin:6px 0 10px}
+  .bandMx{overflow-x:auto;max-width:100%}
+  .bandMx table{border-collapse:collapse;font-size:12.5px}
+  .bandMx th,.bandMx td{padding:3px 8px;text-align:center;white-space:nowrap}
+  .bandMx thead th{color:var(--dim);font-weight:700;font-size:11.5px;letter-spacing:.04em}
+  .bandMx tbody th{text-align:left;font-weight:400}
+  .bandMx tbody th label{display:flex;gap:6px;align-items:center;margin:0}
+  .bandMx tr.mxAll{border-bottom:1px solid var(--line)}
+  .bandMx tr.mxAll th{color:var(--amber);font-weight:700}
+  .bandMx input{width:15px;height:15px;accent-color:var(--amber);margin:0}
   /* ★ b101 "Not recommended" beside Decode everything: a small outlined pill, the reason under it (bgEvBadge). */
   .notRec{display:inline-block;margin-left:8px;padding:0 7px;border:1px solid var(--bad);border-radius:999px;color:var(--bad);
     font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;line-height:1.6;vertical-align:1px;white-space:nowrap}
@@ -2733,42 +2762,70 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <h2>Background decoding</h2>
         <p class="why">What this radio does when nobody is connected. When the first listener arrives it pauses and they land
            where <b>Where new listeners land</b> (below, under Listener options) says; when the last one leaves it carries on.</p>
-        <!-- ★★★ rx888-everything (Stuart 2026-11-30: "a single button to enable everything") and b101 DECODE BY FAMILY (Stuart
-             12-02: "make the background decoding profiles better suited for a wideband SDR"). The owner picks WHAT — everything,
-             or families (all DSC, all HFDL …) and, under each, single stations — and the SERVER works out the VFOs
-             (vibe_bg_everything.h build; the live plan from GET /vibeserver/bgplan, the same function the runner uses). A locked
-             radio decodes inside its own range; an unlocked one around the RF centre chosen here, at its own span. Drawn only
-             where the radio reaches HF (hwinfo bgEverything.hf — the families are HF stations; AGENTS.md: no dead control).
-             Each choice shows what it adds and, from the benchmark, "Not recommended" where this box is too slow — still
-             clickable (the benchmark sets the default, never hides). Saved as everything / families / skip / famCentre in the
-             same background setting; the manual profiles below are kept and run again when nothing here is chosen. -->
+        <div id="bgKindRow">
+          <label style="display:flex;align-items:center;gap:10px"><input type="radio" name="bgKind" id="bgKindManual" value="manual">
+            <span><b>Manual</b> &mdash; decode everything in this radio&rsquo;s range, or your own RF centre and VFOs</span></label>
+          <label style="display:flex;align-items:center;gap:10px;margin-top:6px" id="bgKindWholeLbl"><input type="radio" name="bgKind" id="bgKindWhole" value="whole">
+            <span><b>A whole-radio mode</b> &mdash; AIS, ADS-B, VDL2, the VOR map, ISM &hellip; the radio set up from the mode itself</span></label>
+        </div>
+        <!-- ★★★ b101-bg-in-range DECODE EVERYTHING IN RANGE (Stuart 12-02), on EVERY radio but an Icom — the flow:
+               1. RF Centre — a locked range shows its lock, read-only; an unlocked radio types it (famCentre).
+               2. Sample rate — a locked range shows its span, read-only; a rate locked under This radio's hardware (or an
+                  Airspy HF+, whose rate background decoding never changes) shows that rate greyed; otherwise the rate
+                  background decoding sets while nobody is listening (famRate) — never a listener's retune.
+               3. [x] Decode everything in range — then every decodable thing inside centre ± usable span / 2, grouped
+                  (each group "Enable all", stations with their own frequencies under their name, shared channels as a
+                  frequency row). Unticked: the manual profiles below, as ever.
+               4./5. The question (bgEvAsk, under this box): a locked range — run alongside listeners or wait for them to
+                  leave (lockedWait); a shared / single radio — the existing keep-in-range tick. Low-end advice from the
+                  benchmark. The SERVER makes the VFOs (vibe_bg_everything.h build, GET /vibeserver/bgplan); the RX888
+                  preset, 129.6 MS/s confirm and Not recommended badges are unchanged. Saved as everything / skip /
+                  famCentre / famRate / lockedWait in the same background setting. -->
         <div id="bgEvBox" class="hide" style="margin:10px 0 12px;padding:8px 10px;border-left:3px solid var(--amber)">
-          <label style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <input type="checkbox" id="bgEverything" style="width:16px;height:16px;accent-color:var(--amber)">
-            <span><b>Decode everything</b></span><span class="notRec hide" id="bgEvNotRec">Not recommended</span></label>
-          <div class="hint" id="bgEvWhyNot" style="color:#ff9b9b"></div>
-          <p class="hint" style="margin:4px 0">Every decoder this server can run in the background, on every frequency it knows in this
-            radio&rsquo;s range, all at once &mdash; the band skimmers on every amateur band, DSC, NAVTEX, HFDL, WEFAX, weather RTTY,
-            NDB and SSTV. Listeners still come first; if the CPU or the decoder slots run short, decode depth drops first and then
-            the lowest rows wait &mdash; the admin page and the log say which and why. PSK Reporter stays as you set it.</p>
-          <div class="famHead">Or choose what to decode &mdash; the server works out the VFOs</div>
-          <div id="bgFamCentreRow" class="hide">
-            <label><span class="lbl">RF centre to decode around (kHz)</span>
-              <input type="number" id="bgFamCentre" step="1" min="1" placeholder="e.g. 7000"></label>
+          <div class="famHead" style="margin-top:2px">Decode everything in range</div>
+          <div id="bgFamCentreRow" class="evStep">
+            <label><span class="lbl">RF Centre</span>
+              <span style="display:flex;gap:8px;align-items:center"><input type="number" id="bgFamCentre" step="1" min="1" placeholder="e.g. 6000" style="max-width:140px">
+              <span class="roVal hide" id="bgFamCentreRO"></span><span>kHz</span></span></label>
             <div class="hint" id="bgFamCentreHint"></div>
           </div>
+          <div id="bgFamRateRow" class="evStep">
+            <label><span class="lbl">Sample rate</span>
+              <span style="display:flex;gap:8px;align-items:center"><select id="bgFamRate" style="max-width:16em"></select>
+              <span class="roVal hide" id="bgFamRateRO"></span></span></label>
+            <div class="hint" id="bgFamRateHint"></div>
+          </div>
+          <label style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
+            <input type="checkbox" id="bgEverything" style="width:16px;height:16px;accent-color:var(--amber)">
+            <span><b>Decode everything in range</b></span><span class="notRec hide" id="bgEvNotRec">Not recommended</span></label>
+          <div class="hint" id="bgEvWhyNot" style="color:#ff9b9b"></div>
+          <p class="hint" style="margin:4px 0">Every decoder this server can run in the background, on every frequency it knows inside
+            this radio&rsquo;s range, all at once &mdash; listed below by group; untick a whole group with <b>Enable all</b>, a
+            station with its own tick, or any single frequency. The server works out the VFOs. Listeners still come first; if the
+            CPU or the decoder slots run short, decode depth drops first and then the lowest rows wait &mdash; the admin page and
+            the log say which and why. PSK Reporter stays as you set it. Unticked: add your own RF centre and VFOs below.</p>
           <div id="bgFamList"></div>
           <div class="famSum" id="bgFamSum"></div>
           <div class="hint" id="bgEvPlan" style="margin:4px 0"></div>
-          <p class="hint" id="bgFamManualNote" style="margin:6px 0 0">While anything here is chosen it runs instead of your own
-            profiles below (the advanced, VFO-by-VFO way), which are kept exactly as they are and run again when nothing here is
-            chosen.</p>
+          <p class="hint" id="bgFamManualNote" style="margin:6px 0 0">While this is ticked it runs instead of your own profiles
+            below (the advanced, VFO-by-VFO way), which are kept exactly as they are and run again when it is unticked.</p>
         </div>
-        <div id="bgKindRow">
-          <label style="display:flex;align-items:center;gap:10px"><input type="radio" name="bgKind" id="bgKindManual" value="manual">
-            <span><b>Manual</b> &mdash; an RF centre with your choice of VFOs and decoders</span></label>
-          <label style="display:flex;align-items:center;gap:10px;margin-top:6px" id="bgKindWholeLbl"><input type="radio" name="bgKind" id="bgKindWhole" value="whole">
-            <span><b>A whole-radio mode</b> &mdash; AIS, ADS-B, VDL2, the VOR map, ISM &hellip; the radio set up from the mode itself</span></label>
+        <!-- ★★★ b101-bg-in-range steps 4 / 5 — the question, per radio: a LOCKED range asks run-or-wait (lockedWait); a shared
+             or single-user radio keeps its existing tick (keepInRange). Never both: each works only on its own kind. -->
+        <div id="bgEvAsk" class="evAsk">
+          <div id="bgAskLocked" class="hide">
+            <p class="why" id="bgAskLockedQ" style="margin:0 0 4px"></p>
+            <label style="display:flex;gap:8px;align-items:center;margin:2px 0"><input type="radio" name="bgLockedWait" id="bgLockedRun" value="run">
+              <span>Run them while people are listening</span></label>
+            <label style="display:flex;gap:8px;align-items:center;margin:2px 0"><input type="radio" name="bgLockedWait" id="bgLockedWait" value="wait">
+              <span>Wait until listeners leave, and use their slots</span></label>
+          </div>
+          <!-- ★★ Stuart, 2026-10-22: background VFOs still inside the radio's window keep decoding while listeners are on;
+               the radio is never moved for them. Default ON. (b101-bg-in-range: step 5 of the flow.) -->
+          <label id="bgAskInRange" style="display:flex;gap:8px;align-items:center;margin:6px 0">
+            <input type="checkbox" id="bgKeepInRange" style="width:16px;height:16px;accent-color:var(--amber)">
+            <span>Allow background decoding while listeners are on, for whatever is still within their range</span></label>
+          <p class="hint" id="bgAskAdvice" style="margin:2px 0 8px"></p>
         </div>
         <div id="bgWholeBox" class="hide" style="margin-top:10px">
           <div class="hint" id="bgRateNote"></div>
@@ -2805,11 +2862,6 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           water, heat and gas meters) on a whole band instead.</span>
           <br>The moment anybody connects, background decoding stops and the radio goes back to exactly where it was
           left. What it decodes is kept in the gallery (Server tab, Sharing &amp; maps &rsaquo; Maps and gallery).</p>
-        <!-- ★★ Stuart, 2026-10-22: background VFOs still inside the radio's window keep decoding while listeners are on;
-             the radio is never moved for them. Default ON. -->
-        <label style="display:flex;gap:8px;align-items:center;margin:6px 0">
-          <input type="checkbox" id="bgKeepInRange" style="width:16px;height:16px;accent-color:var(--amber)">
-          <span>Keep decoding stations still in range while listeners are on</span></label>
         <div id="bgProfiles"></div>
         <!-- ★★ SHARED BY TIME with "Let another program use this radio" (Stuart, 2026-10-22: "You cannot release a radio
              and also hand it over to another app"). Both stay usable; this line says how they divide the day. -->
@@ -5901,6 +5953,8 @@ function bgWholeRender() {
   // ★ the release card says the background mode holds the radio (its old note, in the background's words)
   if ($("releaseKeepNote")) { $("releaseKeepNote").textContent = nm ? `${nm} runs on this radio when nobody is connected (Background decoding), so it is never let go while that is chosen.` : ""; $("releaseKeepNote").classList.toggle("hide", !nm); }
   for (const id of ["bgAdsbNote", "releaseAdsbNote", "bgKeepNote"]) if ($(id)) $(id).classList.add("hide");
+  // ★★★ b101-bg-in-range a whole-radio mode replaces the in-range flow and its question: drawn again for this choice
+  if (typeof bgEvPaint === "function") bgEvPaint();
 }
 /** ★★★ b96-wholeradio-pick a mode picked in the list. One-mode radio (radio buttons): that mode, nothing else. Wide radio
  *  (checkboxes): a tick joins what it can run beside (ACARS + VDL2) and replaces the rest; the LAST tick cannot be taken off —
@@ -10271,25 +10325,31 @@ function spRender() {
     $("spMapKeepNote").textContent = w; $("spMapKeepNote").classList.toggle("hide", !w);
   }
 }
-/* ★★★ rx888-everything (TEST BUILD): the Decode everything box — shown only where the radio says it is offered; the plan
- *  it would run (categories, decoders, VFOs = decoder slots) and what is left out, in the server's own words. */
-/* ★★★ b101 DECODE EVERYTHING + DECODE BY FAMILY (Stuart 12-02) — the owner picks WHAT, the server makes the VFOs.
- *  BGF.ev   = the radio's own answer (hwinfo bgEverything: hf, locked, centre, rate, slots — and an older server's plan)
- *  BGF.plan = GET /vibeserver/bgplan?all=1 for the window on the page now, with the owner's switched-off stations: every
- *             family's decoders/VFOs as if chosen, and every station with in/outside the window. Families are planned one
- *             by one (vibe_bg_everything.h build), so the chosen ones' totals are simply the sum of their rows. */
-let BGF = { ev: null, plan: null, key: "", timer: 0, seq: 0 };
-/** ★ The benchmark rows that time each family's decoder (vibe_benchmark_decoders.h ids) — one decoder of each. */
+/* ★★★ b101 DECODE EVERYTHING + (b101-bg-in-range, Stuart 12-02) DECODE EVERYTHING IN RANGE — the owner picks WHAT, the server
+ *  makes the VFOs. On EVERY radio but an Icom: the plan is whatever is decodable inside centre ± usable span / 2.
+ *  BGF.ev   = the radio's own answer (hwinfo bgEverything: locked, centre, rate, famRate, rateLock, rateFixed, slots, plan)
+ *  BGF.plan = GET /vibeserver/bgplan?all=1 for the window on the page now, with the owner's unticked keys: every group's
+ *             members (in / outside the window, stations, published frequencies) and the real plan's VFO total. */
+let BGF = { ev: null, plan: null, key: "", timer: 0, seq: 0, open: {} };
+/** The radio on the page (radio()), or the one the background editor was loaded with — the bg tests lift this code alone. */
+function bgRadioNow() { return (typeof radio === "function" && radio()) || (typeof bgRadio !== "undefined" && bgRadio) || {}; }
+/** ★ The benchmark rows that time each group's decoder (vibe_benchmark_decoders.h ids) — one decoder of each. A group with
+ *  none here is simply not measured (its cost is not guessed). "band" is b101's one family for every band mode. */
 const BG_FAM_ROWS = { dsc: ["dec_dsc"], navtex: ["dec_navtex"], band: ["dec_ft8band", "dec_cwskim", "dec_rttyskim", "dec_pskskim", "dec_jtty"],
-                      hfdl: ["dec_hfdl"], wefax: ["dec_wefax"], rtty: ["dec_rtty"], ndb: ["dec_ndb"], sstv: ["dec_sstv"] };
-const BG_FAM_NAMES = { dsc: "All DSC", navtex: "All NAVTEX", band: "All band skimmers", hfdl: "All HFDL", wefax: "All WEFAX",
-                       rtty: "All weather RTTY", ndb: "NDB skimmer", sstv: "All SSTV" };
+                      ft8: ["dec_ft8band"], ft4: [], wspr: [], fst4: [], js8: [], ft2: [], jtty: ["dec_jtty"], psk: ["dec_pskskim"],
+                      q65: [], msk144: [], cw: ["dec_cwskim"], rttyham: ["dec_rttyskim"],
+                      hfdl: ["dec_hfdl"], wefax: ["dec_wefax"], rtty: ["dec_rtty"], ndb: ["dec_ndb"], sstv: ["dec_sstv"], aprs: [] };
+/** ★ The band-skimmer groups (vibe_bg_everything.h modeFams) — what an older "band:40m" key meant. */
+const BG_MODE_FAMS = ["ft8", "ft4", "wspr", "fst4", "js8", "ft2", "jtty", "psk", "q65", "msk144", "cw", "rttyham"];
+const BG_FAM_NAMES = { dsc: "DSC", navtex: "NAVTEX", hfdl: "HFDL", wefax: "WEFAX", rtty: "Weather RTTY", ndb: "NDB skimmer", sstv: "SSTV",
+                       aprs: "APRS", band: "All band skimmers" };
 /** ★★ WHAT A CHOICE COSTS, FROM THE BENCHMARK — an ESTIMATE, labelled as one: each family's decoders × its row's % of a core
  *  (the band skimmer's own row plus the CW / RTTY / PSK skimmer and JTTY rows it carries), against the green budget the
  *  benchmark itself uses (70 % of every core but the one the radio's front end holds); and the VFOs against the decoder
- *  slots. Pure: (the families as [{id, decoders, vfos}], the benchmark, the slots) → { measured, corePct, machinePct, budget,
- *  cores, notRec, reason }. Never hides anything — it only says. */
-function bgPlanCost(cats, bench, slots) {
+ *  slots. Pure: (the families as [{id, decoders, vfos}], the benchmark, the slots[, the plan's own VFO total — band groups
+ *  SHARE their band's VFO, so a sum of rows would overcount]) → { measured, corePct, machinePct, budget, cores, notRec,
+ *  reason }. Never hides anything — it only says. */
+function bgPlanCost(cats, bench, slots, vfosTotal) {
   const rows = (bench && bench.rows) || [];
   const rowPct = (id) => { const r = rows.find(x => x && x.id === id); return r && r.grade !== "none" && Number(r.pct) >= 0 ? Number(r.pct) : null; };
   let corePct = 0, measured = false, decoders = 0, vfos = 0;
@@ -10300,6 +10360,7 @@ function bgPlanCost(cats, bench, slots) {
     for (const rid of (BG_FAM_ROWS[c.id] || [])) { const v = rowPct(rid); if (v != null) { per += v; any = true; } }
     if (any) { measured = true; corePct += per * c.decoders; }
   }
+  if (vfosTotal >= 0 && vfosTotal !== undefined && vfosTotal !== null) vfos = vfosTotal;
   const cores = Math.max(1, Number(bench && bench.cores) || 1);
   const budget = 70 * Math.max(1, cores - 1);
   const machinePct = corePct / cores;
@@ -10312,23 +10373,137 @@ function bgPlanCost(cats, bench, slots) {
   return { measured, corePct, machinePct, budget, cores, decoders, vfos, notRec: tooHot || slotsShort,
            reason: bits.length ? "Not recommended on this box: " + bits.join("; ") + ". It still runs if you choose it." : "" };
 }
-/** The window the plan is for: a locked radio's range on the page now; an unlocked one's chosen RF centre at its span. */
-function bgFamWindow() {
-  const r = radio() || {};
-  const rate = parseFloat(($("rate") || {}).value || "0") || Number(BGF.ev && BGF.ev.rate) || 0;
-  if (r.mode === "locked") {
-    const c = parseFloat(($("lockFreq") || {}).value || "0") * 1e3 || Number(BGF.ev && BGF.ev.centre) || 0;
-    return { locked: true, centre: c, rate };
+/** ★★★ b101-bg-in-range WHAT THE FLOW SHOWS for a radio — pure, so the tests read it (test-setup-bg-in-range.mjs):
+ *  ctx = { driver, locked, lockFreqHz, lockRate, rate (the hardware section's), rateLock (its "Lock the rate"), famCentre,
+ *          famRate, rateFixed (the server: background never changes this radio's rate) }
+ *  → { show, centreRO, centre, rateRO, rate, rateWhy, ask: "locked" | "inrange" }.
+ *  ★ AGENTS.md: every control works on this radio or is not shown — an Icom shows none; a locked range's centre and span are
+ *    the lock's (read-only); a rate the hardware section locked, or an Airspy HF+'s, is shown greyed at that rate. */
+function bgInRangeFlow(ctx) {
+  const c = ctx || {};
+  const drv = String(c.driver || "");
+  if (drv === "icom") return { show: false, ask: "" };
+  if (c.locked) {
+    const rate = Number(c.lockRate) > 0 ? Number(c.lockRate) : Number(c.rate) || 0;
+    return { show: true, centreRO: true, centre: Number(c.lockFreqHz) || 0, rateRO: true, rate,
+             rateWhy: "the locked range’s span — set under This radio’s hardware", ask: "locked" };
   }
-  return { locked: false, centre: Number(bgModel.famCentre) || 0, rate };
+  const fixed = !!c.rateFixed || drv === "airspyhf";
+  const rateRO = !!c.rateLock || fixed;
+  const rate = rateRO ? Number(c.rate) || 0 : (Number(c.famRate) > 0 ? Number(c.famRate) : Number(c.rate) || 0);
+  return { show: true, centreRO: false, centre: Number(c.famCentre) || 0, rateRO, rate,
+           rateWhy: c.rateLock ? "the rate is locked under This radio’s hardware" : fixed ? "an Airspy HF+ keeps its own rate — background decoding never changes it" : "",
+           ask: "inrange" };
+}
+/* ── ★★★ b101-bg-in-range THE TICKS (Stuart 12-02). Every member's tick is its own; a group's "Enable all" is TICKED only when
+ *  every member inside the range is, and ticking / unticking it ticks / unticks them all; a STATION's own tick the same over
+ *  its frequencies. Stored as skip keys: a member unticked = its key; a whole group unticked = ONE key "<group>:*" (105 HFDL
+ *  frequencies off is one entry). Pure — (skip, group) in, skip out — so the tests drive them. ── */
+function bgSkipHas(skip, fam, key) {
+  const s = skip || [];
+  if (s.indexOf(key) >= 0 || s.indexOf(fam + ":*") >= 0) return true;
+  if (BG_MODE_FAMS.indexOf(fam) >= 0) { const b = String(key).split(":")[1]; if (s.indexOf("band:*") >= 0 || (b && s.indexOf("band:" + b) >= 0)) return true; }
+  return false;
+}
+function bgItemOn(skip, cat, it) { return !bgSkipHas(skip, cat.id, it.k); }
+function bgItemSet(skip, cat, key, on) {
+  const items = (cat && cat.items) || [];
+  let s = (skip || []).slice();
+  if (on) {
+    if (s.indexOf(cat.id + ":*") >= 0) {   // ★ the group was off as one key: every OTHER member stays off, one by one
+      s = s.filter(k => k !== cat.id + ":*");
+      for (const it of items) if (it.k !== key && s.indexOf(it.k) < 0) s.push(it.k);
+    }
+    return s.filter(k => k !== key);
+  }
+  if (s.indexOf(key) < 0) s.push(key);
+  // ★ every member off: one key for the group
+  if (items.length && items.every(it => s.indexOf(it.k) >= 0 || s.indexOf(cat.id + ":*") >= 0)) {
+    s = s.filter(k => !items.some(it => it.k === k));
+    if (s.indexOf(cat.id + ":*") < 0) s.push(cat.id + ":*");
+  }
+  return s;
+}
+/** ★ "Enable all" acts on the members IN RANGE only: a member outside it keeps its own tick in the settings, so it comes
+ *  back exactly as it was when the range widens again (Stuart 12-02). One "<group>:*" key only while every member is in
+ *  range (then nothing else can be lost). */
+function bgGroupSet(skip, cat, on) {
+  const items = (cat && cat.items) || [];
+  const inKeys = items.filter(it => it.in).map(it => it.k);
+  let s = (skip || []).slice();
+  if (on) {
+    if (s.indexOf(cat.id + ":*") >= 0) {   // ★ off as one key: the members outside the range stay off, one by one
+      s = s.filter(k => k !== cat.id + ":*");
+      for (const it of items) if (!it.in && s.indexOf(it.k) < 0) s.push(it.k);
+    }
+    return s.filter(k => inKeys.indexOf(k) < 0);
+  }
+  if (items.length && items.every(it => it.in)) return s.filter(k => !items.some(it => it.k === k) && k !== cat.id + ":*").concat([cat.id + ":*"]);
+  if (s.indexOf(cat.id + ":*") >= 0) return s;
+  for (const k of inKeys) if (s.indexOf(k) < 0) s.push(k);
+  return s;
+}
+function bgStationSet(skip, cat, station, on) {
+  let s = (skip || []).slice();
+  for (const it of (cat.items || [])) if (it.in && Array.isArray(it.s) && it.s.indexOf(station) >= 0) s = bgItemSet(s, cat, it.k, on);
+  return s;
+}
+/** A group's (or one station's) state: members in range, how many ticked, and "Enable all" = every one of them ticked. */
+function bgGroupState(skip, cat, station) {
+  const items = ((cat && cat.items) || []).filter(it => it.in && (!station || (Array.isArray(it.s) && it.s.indexOf(station) >= 0)));
+  const nOn = items.filter(it => bgItemOn(skip, cat, it)).length;
+  return { nIn: items.length, nOn, all: items.length > 0 && nOn === items.length };
+}
+/** ★ A group is drawn STATION BY STATION when its members carry stations (each station its own frequencies — HFDL, WEFAX,
+ *  DWD); otherwise as a row of frequencies with their role (shared channels: NAVTEX, DSC; band modes: FT8 40 m …). Generic:
+ *  a new station table on the server needs nothing here. */
+function bgStationsOf(cat) {
+  const out = [];
+  for (const it of (cat.items || [])) if (it.in && Array.isArray(it.s)) for (const st of it.s) if (out.indexOf(st) < 0) out.push(st);
+  return out;
+}
+/** ★ Is this box low-end for running background decoders beside listeners? From the benchmark the server already has:
+ *  null = not measured; else { low, why }. */
+function bgLowEnd(bench, cost) {
+  if (!bench || !Array.isArray(bench.rows) || !bench.rows.length) return null;
+  const cores = Number(bench.cores) || 0;
+  const rec = Number(bench.decoders && bench.decoders.recommend) || 0;
+  if (cost && cost.notRec) return { low: true, why: "by its benchmark this box is short of CPU for what is ticked" };
+  if (cores > 0 && cores <= 2) return { low: true, why: "by its benchmark this box has " + cores + " core" + (cores === 1 ? "" : "s") };
+  if (rec > 0 && rec < 8) return { low: true, why: "by its benchmark this box runs about " + rec + " decoders at once" };
+  return { low: false, why: "" };
+}
+/** The advice under the question (steps 4 / 5): waiting is recommended on a low-end box, to save CPU. */
+function bgAskAdviceText(low, kind) {
+  const wait = kind === "locked" ? "waiting until listeners leave" : "leaving this unticked";
+  if (low === null) return "Not measured yet: run the quick benchmark (Server → Performance). On a low-end box (a Pi or similar) " + wait + " is recommended — it saves CPU for listeners.";
+  if (low.low) return "Recommended here: " + wait + " — " + low.why + ", and it saves CPU for listeners.";
+  return "This box has room by its benchmark — either works; listeners always come first for the CPU.";
+}
+/** The window the plan is for: a locked radio's range; an unlocked one's chosen RF centre at the flow's sample rate. */
+function bgFamWindow() {
+  const f = bgInRangeFlow(bgFlowCtx());
+  return { locked: f.ask === "locked", centre: f.centre, rate: f.rate };
+}
+function bgFlowCtx() {
+  const r = bgRadioNow();
+  const ev = BGF.ev || {};
+  const hwRate = parseFloat(($("rate") || {}).value || "0") || Number(ev.rate) || 0;
+  const locked = r.mode === "locked";
+  return { driver: r.driver, locked,
+           lockFreqHz: locked ? (parseFloat(($("lockFreq") || {}).value || "0") * 1e3 || Number(ev.centre) || 0) : 0,
+           lockRate: Number(r.lockRate) > 0 ? Number(r.lockRate) : hwRate, rate: hwRate, rateLock: !!($("rateLock") && $("rateLock").checked),
+           rateFixed: !!ev.rateFixed, famCentre: bgModel.famCentre, famRate: bgModel.famRate };
 }
 function bgEvPaint(ev) {
   const box = $("bgEvBox");
   if (!box) return;
-  BGF.ev = ev || null;
-  // ★ an older server sends no `hf` — there it is drawn where it was offered, as before
-  const show = !!ev && String((radio() || {}).driver || "") !== "icom" && (ev.hf === true || (ev.hf === undefined && !!ev.offered));
+  if (ev !== undefined) BGF.ev = ev || null;
+  const r = bgRadioNow();
+  // ★ b101-bg-in-range every radio but an Icom (an older server sends no plan for non-HF radios — there it is drawn where offered)
+  const show = !!BGF.ev && bgInRangeFlow(bgFlowCtx()).show && !r.bgMode && (BGF.ev.offered !== false || BGF.ev.hf === true);
   box.classList.toggle("hide", !show);
+  bgAskPaint();
   if (!show) return;
   bgFamRefresh(true);
 }
@@ -10357,118 +10532,261 @@ async function bgFamFetch() {
 }
 /** ★ The benchmark changed (renderBench): the badges follow it. */
 function bgEvBadgePaint() { bgFamRender(); }
+const bgEsc = (x) => String(x == null ? "" : x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+/** ★★★ b101-bg-in-range one group's markup (pure: the tests draw it) — "<Category> · n of m … Enable all [ ]", then its
+ *  stations (each with its own tick and its frequencies in a row) or its frequency row. Only members inside the range are
+ *  drawn; how many are outside is said in one line. */
+function bgGroupHtml(cat, skip, open, badge) {
+  const e = bgEsc;
+  const st = bgGroupState(skip, cat);
+  const name = BG_FAM_NAMES[cat.id] || cat.name;
+  let h = '<div class="famGrp" data-grp-row="' + e(cat.id) + '"><div class="famGrpHead">'
+        + '<button type="button" class="famTog" data-tog="' + e(cat.id) + '" aria-expanded="' + (open ? "true" : "false") + '">' + (open ? "▾" : "▸") + "</button>"
+        + "<b>" + e(name) + '</b><span class="famCnt">· ' + st.nOn + " of " + st.nIn + "</span>" + (badge || "")
+        + '<label class="enAll">Enable all <input type="checkbox" data-grp="' + e(cat.id) + '"' + (st.all ? " checked" : "") + (st.nIn ? "" : " disabled") + "></label></div>";
+  h += '<div class="famGrpBody' + (open ? "" : " hide") + '">';
+  const tick = (it) => '<label><input type="checkbox" data-item="' + e(it.k) + '" data-cat="' + e(cat.id) + '"' + (bgItemOn(skip, cat, it) ? " checked" : "") + ">"
+    + "<span>" + e(it.f || it.l) + (it.sos ? ' <span class="sosTag">SOS</span>' : "") + "</span></label>";
+  const stations = bgStationsOf(cat);
+  if (stations.length) {
+    for (const s of stations) {
+      const ss = bgGroupState(skip, cat, s);
+      h += '<div class="famSt"><label><input type="checkbox" data-st="' + e(s) + '" data-cat="' + e(cat.id) + '"' + (ss.all ? " checked" : "") + "><b>" + e(s) + "</b></label>"
+         + '<div class="famFreqs">' + (cat.items || []).filter(it => it.in && Array.isArray(it.s) && it.s.indexOf(s) >= 0).map(tick).join("") + "</div></div>";
+    }
+    const loose = (cat.items || []).filter(it => it.in && !(Array.isArray(it.s) && it.s.length));
+    if (loose.length) h += '<div class="famFreqs">' + loose.map(tick).join("") + "</div>";
+  } else {
+    h += '<div class="famFreqs">' + (cat.items || []).filter(it => it.in).map(tick).join("") + "</div>";
+  }
+  return h + "</div></div>";
+}
+/* ── ★★★ b101-bg-in-range AMATEUR BAND SKIMMING as a MATRIX (Stuart 12-02): rows = the bands in range, columns = the modes the
+ *  planner skims there. The "All" row's box per MODE ticks / unticks that mode on every band (ticked only when every band's
+ *  box for it is); a band row's own box the same across its modes. Every box is a member key ("ft8:40m") of its mode group,
+ *  so the ticks are the groups' own (bgItemSet / bgGroupSet). No depth here: depth is each decoder's own, load-managed. ── */
+const BG_BAND_ORDER = ["2200m", "630m", "160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "4m", "2m", "70cm", "23cm"];
+function bgBandRows(cats) {
+  const rows = [];
+  for (const c of cats) for (const it of (c.items || [])) {
+    if (!it.in) continue;
+    const b = String(it.k).split(":")[1];
+    if (b && rows.indexOf(b) < 0) rows.push(b);
+  }
+  return rows.sort((a, b) => BG_BAND_ORDER.indexOf(a) - BG_BAND_ORDER.indexOf(b));
+}
+function bgBandRowState(skip, cats, band) {
+  let nIn = 0, nOn = 0;
+  for (const c of cats) for (const it of (c.items || [])) if (it.in && it.k === c.id + ":" + band) { nIn++; if (bgItemOn(skip, c, it)) nOn++; }
+  return { nIn, nOn, all: nIn > 0 && nOn === nIn };
+}
+function bgBandRowSet(skip, cats, band, on) {
+  let s = (skip || []).slice();
+  for (const c of cats) for (const it of (c.items || [])) if (it.in && it.k === c.id + ":" + band) s = bgItemSet(s, c, it.k, on);
+  return s;
+}
+function bgAllSet(skip, cats, on) { let s = (skip || []).slice(); for (const c of cats) s = bgGroupSet(s, c, on); return s; }
+function bgBandMatrixHtml(cats, skip, open, badge) {
+  const e = bgEsc;
+  const cols = cats.filter(c => (c.items || []).some(it => it.in));
+  const rows = bgBandRows(cols);
+  let nIn = 0, nOn = 0;
+  for (const c of cols) { const st = bgGroupState(skip, c); nIn += st.nIn; nOn += st.nOn; }
+  const colName = (c) => String(c.name || c.id).replace(/ \(.*\)$/, "").replace(/ skimmer$/, "");
+  let h = '<div class="famGrp" data-grp-row="bands"><div class="famGrpHead">'
+        + '<button type="button" class="famTog" data-tog="bands" aria-expanded="' + (open ? "true" : "false") + '">' + (open ? "\u25be" : "\u25b8") + "</button>"
+        + '<b>Amateur band skimming</b><span class="famCnt">\u00b7 ' + nOn + " of " + nIn + "</span>" + (badge || "")
+        + '<label class="enAll">Enable all <input type="checkbox" data-allbands="1"' + (nIn && nOn === nIn ? " checked" : "") + (nIn ? "" : " disabled") + "></label></div>";
+  h += '<div class="famGrpBody' + (open ? "" : " hide") + '"><div class="bandMx"><table><thead><tr><th></th>'
+     + cols.map(c => "<th>" + e(colName(c)) + "</th>").join("") + "</tr></thead><tbody>";
+  h += '<tr class="mxAll"><th>All</th>' + cols.map(c => { const st = bgGroupState(skip, c);
+         return '<td><input type="checkbox" data-mcol="' + e(c.id) + '" aria-label="' + e(colName(c)) + ' on every band"' + (st.all ? " checked" : "") + "></td>"; }).join("") + "</tr>";
+  for (const b of rows) {
+    const rs = bgBandRowState(skip, cols, b);
+    let label = b;
+    for (const c of cols) for (const it of (c.items || [])) if (it.k === c.id + ":" + b && it.f) label = String(it.f).split(" \u00b7 ")[0];
+    h += '<tr><th><label><input type="checkbox" data-brow="' + e(b) + '"' + (rs.all ? " checked" : "") + ">" + e(label) + "</label></th>";
+    for (const c of cols) {
+      const it = (c.items || []).find(x => x.in && x.k === c.id + ":" + b);
+      h += it ? '<td><input type="checkbox" data-item="' + e(it.k) + '" data-cat="' + e(c.id) + '" title="' + e(it.l) + '" aria-label="' + e(it.l) + '"'
+                + (bgItemOn(skip, c, it) ? " checked" : "") + "></td>" : '<td class="mxNone"></td>';
+    }
+    h += "</tr>";
+  }
+  return h + "</tbody></table></div></div></div>";
+}
 function bgFamRender() {
   const box = $("bgEvBox");
+  bgAskPaint();
   if (!box || box.classList.contains("hide")) return;
-  const e = (x) => String(x == null ? "" : x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const e = bgEsc;
   const ev = BGF.ev || {};
-  const w = bgFamWindow();
+  const flow = bgInRangeFlow(bgFlowCtx());
   const slots = Number(ev.slots) || bgSlots();
   const all = !!($("bgEverything") && $("bgEverything").checked);
-  // ★ the RF centre: only an unlocked radio is asked (a locked one decodes inside its own range)
-  $("bgFamCentreRow").classList.toggle("hide", w.locked);
-  if (!w.locked) {
-    const inp = $("bgFamCentre");
-    if (document.activeElement !== inp) inp.value = bgModel.famCentre > 0 ? String(Math.round(bgModel.famCentre / 1e3)) : "";
-    $("bgFamCentreHint").textContent = "This radio is not a locked range, so background decoding tunes it here while nobody is listening, "
-      + "at its span (" + (w.rate > 0 ? (w.rate / 1e6).toFixed(3).replace(/\.?0+$/, "") + " MS/s" : "the sample rate") + ", under This radio’s hardware). "
-      + "Everything that fits inside is decoded; the rest is shown as outside range.";
+  // ── 1. RF centre: a locked range's lock, read-only; an unlocked radio's own ──
+  const inp = $("bgFamCentre");
+  inp.classList.toggle("hide", flow.centreRO);
+  $("bgFamCentreRO").classList.toggle("hide", !flow.centreRO);
+  if (flow.centreRO) $("bgFamCentreRO").textContent = flow.centre > 0 ? String(Math.round(flow.centre / 1e3)) : "—";
+  else if (document.activeElement !== inp) inp.value = bgModel.famCentre > 0 ? String(Math.round(bgModel.famCentre / 1e3)) : "";
+  $("bgFamCentreHint").textContent = flow.centreRO
+    ? "This radio’s range is locked: background decoding uses it as it is and never moves it."
+    : "This radio is not a locked range, so background decoding tunes it here while nobody is listening — a listener’s dial is never moved.";
+  // ── 2. Sample rate: the lock's span / a locked hardware rate (greyed), or the rate background decoding sets ──
+  const sel = $("bgFamRate"), hw = $("rate");
+  const mhz = (r) => (r / 1e6).toFixed(3).replace(/\.?0+$/, "") + " MS/s";
+  if (hw && sel) {
+    const opts = [...hw.options].map(o => [o.value, o.textContent]);
+    const sig = opts.map(o => o[0]).join(",");
+    if (sel.dataset.sig !== sig) { sel.innerHTML = opts.map(o => '<option value="' + e(o[0]) + '">' + e(o[1]) + "</option>").join(""); sel.dataset.sig = sig; }
+    if (!flow.rateRO && document.activeElement !== sel) sel.value = String(Math.round(flow.rate));
   }
-  const plan = BGF.plan || (ev.plan && Array.isArray(ev.plan.cats) && ev.plan.cats.some(c => Array.isArray(c.items)) ? ev.plan : null);
+  sel.classList.toggle("hide", flow.rateRO);
+  $("bgFamRateRO").classList.toggle("hide", !flow.rateRO);
+  $("bgFamRateRO").textContent = flow.rate > 0 ? mhz(flow.rate) : "—";
+  $("bgFamRateHint").textContent = flow.rateRO ? flow.rateWhy[0].toUpperCase() + flow.rateWhy.slice(1) + "."
+    : "Background decoding sets this rate while nobody is listening, and gives the radio back at its own rate the moment anybody connects.";
+  $("bgFamManualNote").classList.toggle("hide", !all);
   const list = $("bgFamList"), sum = $("bgFamSum");
+  const plan = BGF.plan || (ev.plan && Array.isArray(ev.plan.cats) && ev.plan.cats.some(c => Array.isArray(c.items)) ? ev.plan : null);
+  if (!all) {   // ★ unticked: no list, but the badge beside the tick still says what ticking it would cost here
+    list.innerHTML = ""; sum.textContent = ""; sum.classList.remove("bad"); $("bgEvPlan").innerHTML = "";
+    const c0 = plan ? bgPlanCost(plan.cats || [], BENCH, slots, Number(plan.vfos)) : null;
+    $("bgEvNotRec").classList.toggle("hide", !(c0 && c0.notRec)); $("bgEvWhyNot").textContent = c0 && c0.notRec ? c0.reason : "";
+    return;
+  }
   if (!plan) {
-    list.innerHTML = '<p class="hint">' + (w.centre > 0 ? "Working out what fits&hellip;" : "Choose the RF centre above and the families appear here, with what fits inside.") + "</p>";
+    list.innerHTML = '<p class="hint">' + (flow.centre > 0 ? "Working out what is in range&hellip;" : "Type the RF centre above and everything in range appears here.") + "</p>";
     sum.textContent = ""; sum.classList.remove("bad");
     $("bgEvNotRec").classList.add("hide"); $("bgEvWhyNot").textContent = "";
     return;
   }
-  const fams = bgModel.families || [];
+  const skip = bgModel.skip || [];
   let h = "";
-  for (const c of plan.cats || []) {
-    const on = all || fams.indexOf(c.id) >= 0;
-    const items = Array.isArray(c.items) ? c.items : [];
-    const nIn = items.filter(i => i.in).length, nOut = items.length - nIn;
-    const cost = bgPlanCost([c], BENCH, 0);
-    const cnt = c.decoders > 0 ? "+" + c.decoders + " decoder" + (c.decoders === 1 ? "" : "s") + " in " + c.vfos + " VFO" + (c.vfos === 1 ? "" : "s")
-              : nIn ? "every station switched off" : "nothing inside this radio’s range";
-    h += '<div class="famRow" data-fam-row="' + e(c.id) + '"><label><input type="checkbox" data-fam="' + e(c.id) + '"' + (on ? " checked" : "") + (all ? " disabled" : "")
-       + (!nIn ? " disabled" : "") + '><b>' + e(BG_FAM_NAMES[c.id] || c.name) + '</b><span class="famCnt">' + e(cnt) + "</span>"
-       + (cost.notRec && c.decoders > 0 ? '<span class="notRec">Not recommended</span>' : "") + "</label>"
-       + (cost.notRec && c.decoders > 0 ? '<div class="famReason">' + e("About " + Math.round(cost.corePct) + "% of one core on its own — more than the "
-           + Math.round(cost.budget) + "% this box keeps for decoders. It still runs if you choose it.") + "</div>" : "");
-    if (items.length > 1 || (items.length === 1 && c.id !== "ndb")) {
-      h += "<details><summary>" + e(c.name) + " &middot; " + nIn + " in range" + (nOut ? ", " + nOut + " outside" : "") + "</summary><div class=\"famItems\">";
-      for (const it of items)
-        h += '<label class="' + (it.in ? "" : "out") + '"><input type="checkbox" data-item="' + e(it.k) + '"' + (it.off ? "" : " checked") + (it.in ? "" : " disabled") + ">"
-           + "<span>" + e(it.l) + (it.in ? "" : ' <span class="outTag">outside range</span>') + "</span></label>";
-      h += "</div></details>";
+  const shown = (plan.cats || []).filter(c => (c.items || []).some(it => it.in));
+  const modeCats = shown.filter(c => BG_MODE_FAMS.indexOf(c.id) >= 0);
+  let matrixDone = false;
+  for (const c of shown) {
+    if (BG_MODE_FAMS.indexOf(c.id) >= 0) {   // ★ every band mode in ONE matrix, where the first of them sits
+      if (matrixDone) continue;
+      matrixDone = true;
+      const mc = bgPlanCost(modeCats, BENCH, 0);
+      h += bgBandMatrixHtml(modeCats, skip, !!BGF.open.bands, mc.notRec && mc.decoders > 0 ? '<span class="notRec">Not recommended</span>' : "");
+      continue;
     }
-    h += "</div>";
+    const cost = bgPlanCost([c], BENCH, 0);
+    const badge = cost.notRec && c.decoders > 0 ? '<span class="notRec">Not recommended</span>' : "";
+    h += bgGroupHtml(c, skip, !!BGF.open[c.id], badge);
   }
-  // ★ the owner's open station lists stay open across a redraw
-  const open = new Set([...list.querySelectorAll(".famRow")].filter(r => r.querySelector("details[open]")).map(r => r.dataset.famRow));
-  list.innerHTML = h;
-  for (const r of list.querySelectorAll(".famRow")) if (open.has(r.dataset.famRow)) { const d = r.querySelector("details"); if (d) d.open = true; }
-  // ★ Decode everything's own badge: every family at once
-  const everyCost = bgPlanCost(plan.cats || [], BENCH, slots);
+  if (Array.isArray(plan.whole) && plan.whole.length)
+    h += '<p class="hint" style="margin:8px 0 0">Also in this range, as a <b>whole-radio mode</b> (choose it above instead &mdash; it takes the whole radio): '
+       + plan.whole.map(w => e(w.name)).join(", ") + ".</p>";
+  list.innerHTML = h || '<p class="hint">Nothing this server decodes in the background is inside this range.</p>';
+  // ★ Decode everything in range's own badge: everything ticked at once
+  const everyCost = bgPlanCost(plan.cats || [], BENCH, slots, Number(plan.vfos));
   $("bgEvNotRec").classList.toggle("hide", !everyCost.notRec);
   $("bgEvWhyNot").textContent = everyCost.notRec ? everyCost.reason : "";
-  // ★ the summary of what is chosen
-  const chosen = (plan.cats || []).filter(c => all || fams.indexOf(c.id) >= 0);
-  const cost = bgPlanCost(chosen, BENCH, slots);
-  if (!chosen.length) { sum.textContent = ""; sum.classList.remove("bad"); }
-  else {
-    const est = !cost.measured ? " &middot; not measured yet: run the quick benchmark (Server &rarr; Performance) for a CPU estimate"
-              : " &middot; about <b>" + Math.round(cost.machinePct) + "%</b> of this machine (benchmark estimate)";
-    sum.innerHTML = "<b>" + cost.decoders + " decoder" + (cost.decoders === 1 ? "" : "s") + " in " + cost.vfos + " VFO" + (cost.vfos === 1 ? "" : "s") + "</b>"
-      + (slots > 0 ? " (each VFO takes one decoder slot; this server has " + slots + ")" : "") + est
-      + (cost.notRec ? ' <span class="notRec">Not recommended</span><div class="famReason" style="margin-left:0">' + e(cost.reason) + "</div>" : "");
-    sum.classList.toggle("bad", cost.notRec);
-  }
+  const cost = everyCost;
+  const est = !cost.measured ? " &middot; not measured yet: run the quick benchmark (Server &rarr; Performance) for a CPU estimate"
+            : " &middot; about <b>" + Math.round(cost.machinePct) + "%</b> of this machine (benchmark estimate)";
+  sum.innerHTML = "<b>" + cost.decoders + " decoder" + (cost.decoders === 1 ? "" : "s") + " in " + cost.vfos + " VFO" + (cost.vfos === 1 ? "" : "s") + "</b>"
+    + (slots > 0 ? " (each VFO takes one decoder slot; this server has " + slots + ")" : "") + est
+    + (cost.notRec ? ' <span class="notRec">Not recommended</span><div class="famReason" style="margin-left:0">' + e(cost.reason) + "</div>" : "");
+  sum.classList.toggle("bad", cost.notRec);
   let lh = "";
-  const left = (plan.left || []).filter(l => !/outside this radio/.test(l.why) || chosen.some(c => (c.items || []).some(i => i.l === l.what)));
-  if (chosen.length && left.length) {
+  const left = (plan.left || []).filter(l => !/outside this radio/.test(l.why));
+  if (left.length) {
     lh = "<details><summary>Left out, and why</summary><ul style=\"margin:4px 0 4px 18px;padding:0\">";
     for (const l of left) lh += "<li>" + e(l.what) + " &mdash; " + e(l.why) + "</li>";
     lh += "</ul></details>";
   }
   $("bgEvPlan").innerHTML = lh;
-  $("bgFamManualNote").classList.toggle("hide", !chosen.length);
+}
+/** ★★★ b101-bg-in-range steps 4 / 5 — the question, drawn for this radio's kind only (AGENTS.md: never a control that does
+ *  nothing here). N = the server's plan (Decode everything in range) or the most VFOs a manual profile has. */
+function bgAskPaint() {
+  const ask = $("bgEvAsk");
+  if (!ask) return;
+  const r = bgRadioNow();
+  const flow = bgInRangeFlow(bgFlowCtx());
+  const hwHidden = $("hwBg") && ($("hwBg").classList.contains("hide") || $("hwBg").style.display === "none");
+  ask.classList.toggle("hide", !flow.show || !!r.bgMode || hwHidden);
+  const locked = flow.ask === "locked";
+  $("bgAskLocked").classList.toggle("hide", !locked);
+  $("bgAskInRange").classList.toggle("hide", locked);
+  const all = !!($("bgEverything") && $("bgEverything").checked);
+  const plan = BGF.plan;
+  const n = all && plan ? Number(plan.vfos) || 0
+          : Math.max(0, ...(bgModel.profiles || []).map(p => (p.vfos || []).length));
+  if (locked) {
+    $("bgAskLockedQ").textContent = "The decoders selected will use " + n + " VFO" + (n === 1 ? "" : "s")
+      + ". Run them while people are listening, or wait until listeners leave and use their slots?";
+    $("bgLockedRun").checked = !bgModel.lockedWait; $("bgLockedWait").checked = !!bgModel.lockedWait;
+  }
+  const cost = all && plan ? bgPlanCost(plan.cats || [], BENCH, bgSlots(), Number(plan.vfos)) : null;
+  $("bgAskAdvice").textContent = bgAskAdviceText(bgLowEnd(BENCH, cost), locked ? "locked" : "inrange");
 }
 function bgFamWire() {
   const list = $("bgFamList");
   if (!list || list.__wired) return;
   list.__wired = true;
+  const catOf = (id) => ((BGF.plan && BGF.plan.cats) || []).find(c => c.id === id);
+  list.addEventListener("click", (ev) => {
+    const t = ev.target && ev.target.closest ? ev.target.closest("button[data-tog]") : null;
+    if (!t) return;
+    BGF.open[t.dataset.tog] = !BGF.open[t.dataset.tog];
+    bgFamRender();
+  });
   list.addEventListener("change", (ev) => {
     const t = ev.target;
     if (!t || !t.dataset) return;
-    if (t.dataset.fam) {
-      const f = bgModel.families || (bgModel.families = []);
-      const i = f.indexOf(t.dataset.fam);
-      if (t.checked && i < 0) f.push(t.dataset.fam);
-      if (!t.checked && i >= 0) f.splice(i, 1);
-      bgFamRender();
-    } else if (t.dataset.item) {
-      const s = bgModel.skip || (bgModel.skip = []);
-      const i = s.indexOf(t.dataset.item);
-      if (!t.checked && i < 0) s.push(t.dataset.item);
-      if (t.checked && i >= 0) s.splice(i, 1);
-      bgFamRefresh(true);
-    }
+    const modeCats = ((BGF.plan && BGF.plan.cats) || []).filter(c => BG_MODE_FAMS.indexOf(c.id) >= 0);
+    if (t.dataset.grp) { const c = catOf(t.dataset.grp); if (c) bgModel.skip = bgGroupSet(bgModel.skip, c, t.checked); }
+    else if (t.dataset.mcol) { const c = catOf(t.dataset.mcol); if (c) bgModel.skip = bgGroupSet(bgModel.skip, c, t.checked); }   // ★ a mode on every band
+    else if (t.dataset.brow) bgModel.skip = bgBandRowSet(bgModel.skip, modeCats, t.dataset.brow, t.checked);                       // ★ a band's every mode
+    else if (t.dataset.allbands) bgModel.skip = bgAllSet(bgModel.skip, modeCats, t.checked);
+    else if (t.dataset.st) { const c = catOf(t.dataset.cat); if (c) bgModel.skip = bgStationSet(bgModel.skip, c, t.dataset.st, t.checked); }
+    else if (t.dataset.item) { const c = catOf(t.dataset.cat); if (c) bgModel.skip = bgItemSet(bgModel.skip, c, t.dataset.item, t.checked); }
+    else return;
+    bgFamRefresh(true);
   });
-  if ($("bgEverything")) $("bgEverything").addEventListener("change", () => { bgModel.everything = $("bgEverything").checked; bgFamRender(); });
+  if ($("bgEverything")) $("bgEverything").addEventListener("change", () => { bgModel.everything = $("bgEverything").checked; bgFamRefresh(true); });
   if ($("bgFamCentre")) $("bgFamCentre").addEventListener("input", () => {
     const v = parseFloat($("bgFamCentre").value || "0");
     bgModel.famCentre = v > 0 ? Math.round(v * 1e3) : 0;
     bgFamRefresh(false);
   });
-  for (const id of ["lockFreq", "rate"]) if ($(id)) $(id).addEventListener("change", () => bgFamRefresh(false));
+  if ($("bgFamRate")) $("bgFamRate").addEventListener("change", () => {
+    const v = parseFloat($("bgFamRate").value || "0");
+    const hw = parseFloat(($("rate") || {}).value || "0");
+    bgModel.famRate = v > 0 && Math.abs(v - hw) > 1 ? Math.round(v) : 0;   // ★ the radio's own rate = nothing stored
+    bgFamRefresh(true);
+  });
+  for (const id of ["lockFreq", "rate", "rateLock"]) if ($(id)) $(id).addEventListener("change", () => bgFamRefresh(false));
+  if ($("bgLockedRun")) $("bgLockedRun").addEventListener("change", () => { bgModel.lockedWait = false; bgAskPaint(); });
+  if ($("bgLockedWait")) $("bgLockedWait").addEventListener("change", () => { bgModel.lockedWait = true; bgAskPaint(); });
+}
+/** ★★★ b101-bg-in-range an older b101 choice (families picked, "band" keys) as Decode everything in range: every group not
+ *  picked becomes "<group>:*", "band:40m" each band mode's own key. Pure. */
+function bgMigrateFamilies(m) {
+  let skip = (m.skip || []).slice();
+  const bandKeys = skip.filter(k => /^band:/.test(k));
+  skip = skip.filter(k => !/^band:/.test(k));
+  for (const k of bandKeys) for (const f of BG_MODE_FAMS) skip.push(f + ":" + k.slice(5));
+  if (!m.everything && (m.families || []).length) {
+    const picked = new Set(m.families);
+    if (picked.has("band")) BG_MODE_FAMS.forEach(f => picked.add(f));
+    for (const f of Object.keys(BG_FAM_ROWS)) if (f !== "band" && !picked.has(f)) skip.push(f + ":*");
+    return { everything: true, families: [], skip };
+  }
+  return { everything: !!m.everything, families: [], skip };
 }
 let bgRadio = null;   // ★ the radio the editor shows — its mode decides "locked", its users the user slots
 function bgNewProfile() { return { centre: 0, from: "00:00", to: "00:00", vfos: [{ hz: 0, mode: "usb", dec: "navtex" }] }; }
 function bgLoad(r) {
   bgRadio = r || null;
-  bgModel = { on: false, waitMin: 5, keepInRange: true, profiles: [], everything: false, families: [], skip: [], famCentre: 0 };
+  bgModel = { on: false, waitMin: 5, keepInRange: true, profiles: [], everything: false, families: [], skip: [], famCentre: 0, famRate: 0, lockedWait: false };
   spModel = { on: false, minEl: 20, birds: [], meteor: false, orbcomm: false, first: "meteor", skim: false, skimMode: "auto", skimIq: false };
   try {
     const j = r && r.bgDecode ? JSON.parse(r.bgDecode) : null;
@@ -10493,6 +10811,10 @@ function bgLoad(r) {
       bgModel.families = Array.isArray(j.families) ? j.families.filter(f => typeof f === "string" && BG_FAM_ROWS[f]) : [];
       bgModel.skip = Array.isArray(j.skip) ? j.skip.filter(k => typeof k === "string" && k.length <= 32).slice(0, 400) : [];
       bgModel.famCentre = Number(j.famCentre) > 0 ? Number(j.famCentre) : 0;
+      // ★★★ b101-bg-in-range the flow's sample rate and a locked range's answer (absent = the radio's rate / run alongside)
+      bgModel.famRate = Number(j.famRate) > 0 ? Number(j.famRate) : 0;
+      bgModel.lockedWait = j.lockedWait === true;
+      Object.assign(bgModel, bgMigrateFamilies(bgModel));   // ★ an older b101 family pick, as the groups it meant
       bgModel.profiles = Array.isArray(j.profiles) ? j.profiles.map(function (p) {
         const q = { centre: +p.centre || 0, from: p.from || "00:00", to: p.to || "00:00",
                  vfos: (Array.isArray(p.vfos) ? p.vfos : []).map(function (v) {
@@ -11060,7 +11382,7 @@ function bgCollect() {
   // ★ the tick decides only while it is drawn; hidden (the radio has not answered yet) the stored choice is kept as it was
   if ($("bgEverything") && $("bgEvBox") && !$("bgEvBox").classList.contains("hide")) bgModel.everything = $("bgEverything").checked;
   const famAny = (bgModel.families || []).length > 0;   // ★★★ b101
-  if (!spAny && !bgModel.on && !bgModel.everything && !famAny && !bgModel.profiles.some(function (p) { return p.ism || p.ais || p.centre > 0 || p.vfos.some(function (v) { return v.hz > 0 || v.dec === "ndb-skim" || v.dec === "wefax-stations"; }); })) return "";
+  if (!spAny && !bgModel.on && !bgModel.everything && !famAny && !bgModel.lockedWait && !bgModel.profiles.some(function (p) { return p.ism || p.ais || p.centre > 0 || p.vfos.some(function (v) { return v.hz > 0 || v.dec === "ndb-skim" || v.dec === "wefax-stations"; }); })) return "";
   bgModel.keepInRange = !($("bgKeepInRange") && !$("bgKeepInRange").checked);
   const out = { on: bgModel.on, waitMin: bgModel.waitMin, profiles: bgModel.profiles };
   if (!bgModel.keepInRange) out.keepInRange = false;    // ★ absent = on, as the server reads it
@@ -11069,6 +11391,10 @@ function bgCollect() {
   if (famAny) out.families = bgModel.families.slice();
   if ((bgModel.skip || []).length) out.skip = bgModel.skip.slice(0, 400);
   if (bgModel.famCentre > 0) out.famCentre = Math.round(bgModel.famCentre);
+  // ★★★ b101-bg-in-range — absent unless set (vibe_bgdecode_config.h toJson's order); the rate only where this radio may use it
+  const flowNow = bgInRangeFlow(bgFlowCtx());
+  if (bgModel.famRate > 0 && !flowNow.rateRO) out.famRate = Math.round(bgModel.famRate);
+  if (bgModel.lockedWait && flowNow.ask === "locked") out.lockedWait = true;
   if (spAny) {
     out.satPasses = { on: spModel.on, minEl: spModel.minEl, birds: spModel.birds };
     // ★★★ beta94 absent unless set — the server's own order (vibe_bgdecode_config.h toJson)
@@ -11146,9 +11472,11 @@ function bgRender() {
     const half = rate > 0 ? rate / 2 - Math.min(50000, rate * 0.15) - 3000 : 0;
     box.appendChild(el("p", { class: "why", id: "bgLockedNote" },
       "This radio\u2019s range is locked (" + (Math.max(0, r0.lockFreq - half) / 1e6).toFixed(3) + "\u2013" + ((r0.lockFreq + half) / 1e6).toFixed(3)
-      + " MHz): background VFOs must sit inside it. Background decoding runs all the time \u2014 at once (the wait above does not"
-      + " apply) and alongside listeners, all through the profile\u2019s hours: the radio is never moved, so every VFO stays in range."
-      + " Listeners come first for the CPU."));   // ★★★ b97 (Stuart 11-28)
+      + " MHz): background VFOs must sit inside it. The radio is never moved, so every VFO stays in range. "
+      // ★★★ b101-bg-in-range the owner's answer above (lockedWait): alongside listeners (b97, Stuart 11-28) or after they leave
+      + (bgModel.lockedWait ? "It waits until the last listener leaves (after the wait above), and stops when anybody connects."
+                            : "It runs all the time \u2014 at once (the wait above does not apply) and alongside listeners, all through the profile\u2019s hours."
+                              + " Listeners come first for the CPU.")));   // ★★★ b97 (Stuart 11-28)
   }
   if (tiers) {
     box.appendChild(el("p", { class: "why", id: "bgTierNote" },

@@ -7,6 +7,8 @@
 //   · 129.6 MS/s asks first, and a cancel puts 32.4 back;
 //   · Decode everything / families show "Not recommended" from a weak box's benchmark, and the families' counts;
 //   · an unlocked radio is asked for an RF centre, and what does not fit is "outside range".
+//   ★★★ b101-bg-in-range: Decode everything in range — locked range read-only centre/span, the run-or-wait question, the
+//   groups (stations, SOS, the band matrix, Enable all following its members), an RTL at 2.4 MS/s on 6 MHz, a locked rate.
 // Screenshots (desktop 1280 and phone 390) → ~/Desktop/rx888-onboarding/ (VIBE_SHOTS_DIR to change).
 //   VIBE_EV_BIN=<test-bg-everything binary> node scripts/test-setup-rx888-shots.mjs     (exit 3 = not run)
 import http from 'node:http';
@@ -30,12 +32,13 @@ const src = fs.readFileSync(path.join(root, 'android/app/src/main/cpp/vibe_setup
 const PAGE = src.match(/kVibeSetupPage = R"HTML\(([\s\S]*?)\)HTML"/)[1];
 
 // ── the stub server ─────────────────────────────────────────────────────────────────────────────────────────────────
-const RX = '0009070201012B2F', RSP = '2305027C3A';
+const RX = '0009070201012B2F', RSP = '2305027C3A', RTL = '00000001';
 const radioBase = { enabled: true, configured: true, users: 4, landingFreq: 7074000, antenna: 'End-fed half wave', bgDecode: '' };
 const CFG = { configured: true, name: 'stuey3d-rx888', port: 8073, decoderSlotsDefault: 128,
   radios: [
     { ...radioBase, serial: RX, driver: 'rx888', label: 'RX888 MkII', mode: 'single', lockFreq: 0, rate: 32400000, agcLock: 0 },
     { ...radioBase, serial: RSP, driver: 'sdrplay', label: 'SDRplay RSPdx', mode: 'single', lockFreq: 0, rate: 8000000, users: 1 },
+    { ...radioBase, serial: RTL, driver: 'rtlsdr', label: 'RTL-SDR Blog V4', mode: 'single', lockFreq: 0, rate: 2400000, users: 1 },   // ★ b101-bg-in-range
   ] };
 let SCEN = 'fast';   // ★ which benchmark the box answers with
 const row = (id, pct) => ({ id, label: id, rate: 48000, pct, grade: pct > 70 ? 'red' : 'green', thread: 'decoder', threads: {} });
@@ -53,11 +56,13 @@ const BENCH = {
   none: { v: 0 },
 };
 const hardware = (serial) => {
-  const rx = serial === RX;
-  return { driver: rx ? 'rx888' : 'sdrplay', present: true, configured: true, rates: rx ? [32400000, 64800000] : [2000000, 4000000, 6000000, 8000000],
+  const rx = serial === RX, rtl = serial === RTL;
+  return { driver: rx ? 'rx888' : rtl ? 'rtlsdr' : 'sdrplay', present: true, configured: true,
+    rates: rx ? [32400000, 64800000] : rtl ? [1024000, 2048000, 2400000] : [2000000, 4000000, 6000000, 8000000],
     gains: [], radio: rx ? { driver: 'rx888', rx888: { fw: 'v0.1.0', fwSource: 'pinned', adcRate: 64800000, clockHz: 64800000, att: 0, vga: 21.8, agc: true, peakDbfs: -14.2, clips: 0, convDrops: 0, usbDrops: 0 } } : { driver: 'sdrplay' },
-    bgEverything: { offered: rx, hf: true, locked: rx, wholeHf: rx, on: false, why: rx ? '' : 'this radio is not a locked range: choose the RF centre to decode around',
-                    centre: rx ? 16200000 : 0, rate: rx ? 32400000 : 8000000, families: [], slots: 128 } };
+    // ★★★ b101-bg-in-range offered on every radio (an unlocked one types its centre)
+    bgEverything: { offered: true, hf: true, locked: rx, wholeHf: rx, on: false, why: '', rateLock: false, rateFixed: false, lockedWait: false,
+                    centre: rx ? 16200000 : 0, rate: rx ? 32400000 : rtl ? 2400000 : 8000000, families: [], slots: 128 } };
 };
 const json = (res, o, code = 200) => { const b = JSON.stringify(o); res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(b); };
 const server = http.createServer((req, res) => {
@@ -152,14 +157,33 @@ try {
   ok(DIALOGS.length === 2 && await val('rate') === '64800000', '…OK: 129.6 MS/s kept');
   await shot('05-rate-129-desktop', '#rateRow');
   await ev(`(() => { const s = document.getElementById('rate'); s.value = '32400000'; s.dispatchEvent(new Event('change')); return 1; })()`);
-  // ── families on a fast box ──
-  await ev(`(() => { for (const b of ['dsc','hfdl','band']) { const i = document.querySelector('input[data-fam="'+b+'"]'); if (i && !i.checked) i.click(); } return 1; })()`); await sleep(1200);
+  // ── ★★★ b101-bg-in-range Decode everything in range on the RX888's locked range (a fast box) ──
+  await ev(`(() => { const i = document.getElementById('bgEverything'); if (!i.checked) i.click(); return 1; })()`); await sleep(1500);
+  ok(await ev(`!document.getElementById('bgFamCentreRO').classList.contains('hide') && document.getElementById('bgFamCentreRO').textContent === '16200'
+               && document.getElementById('bgFamCentre').classList.contains('hide')`), 'locked range: RF centre 16200 kHz shown read-only');
+  ok(await ev(`!document.getElementById('bgFamRateRO').classList.contains('hide') && /32\\.4 MS\\/s/.test(document.getElementById('bgFamRateRO').textContent)`), '…and its span, read-only');
   const sumFast = await ev(`document.getElementById('bgFamSum').textContent`);
-  ok(/123 decoders in 31 VFOs/.test(sumFast) && !/Not recommended/.test(sumFast), `families DSC + HFDL + band on a 16-core box: ${sumFast.slice(0, 90)}`);
-  ok(await ev(`document.getElementById('bgEvNotRec').classList.contains('hide')`), 'Decode everything: no badge on a fast box');
-  await ev(`document.querySelector('[data-fam-row="hfdl"] details').open = true; 1`);
-  await shot('06-families-fast-desktop', '#bgEvBox');
-  await shot('07-families-fast-phone', '#bgEvBox', 390, 844, true);
+  ok(/\d+ decoders in \d+ VFOs/.test(sumFast) && !/Not recommended/.test(sumFast), `everything in range on a 16-core box: ${sumFast.slice(0, 90)}`);
+  ok(await ev(`document.getElementById('bgEvNotRec').classList.contains('hide')`), 'Decode everything in range: no badge on a fast box');
+  ok(await ev(`!document.getElementById('bgAskLocked').classList.contains('hide') && document.getElementById('bgAskInRange').classList.contains('hide')
+               && /The decoders selected will use \\d+ VFOs\\. Run them while people are listening, or wait until listeners leave and use their slots\\?/.test(document.getElementById('bgAskLockedQ').textContent)`),
+     'locked range: the run-or-wait question with N from the plan; no in-range tick');
+  // ★ groups: open HFDL, DSC and the band matrix
+  await ev(`(() => { for (const g of ['hfdl','dsc','wefax','bands']) { const b = document.querySelector('button[data-tog="'+g+'"]'); if (b) b.click(); } return 1; })()`); await sleep(400);
+  ok(await ev(`!!document.querySelector('[data-grp-row="hfdl"] input[data-st="Shannon"]') && !!document.querySelector('[data-grp-row="wefax"] .famSt')`), 'HFDL and WEFAX drawn station by station');
+  ok(await ev(`!!document.querySelector('[data-grp-row="dsc"] .sosTag') && !document.querySelector('[data-grp-row="dsc"] input[data-st]')`), 'DSC by frequency, SOS-marked');
+  ok(await ev(`!!document.querySelector('[data-grp-row="bands"] input[data-mcol="ft8"]') && !!document.querySelector('[data-grp-row="bands"] input[data-brow="40m"]')`), 'amateur band skimming: the matrix, FT8 column master, 40 m row');
+  // ★ untick one HFDL station → the HFDL header unticks; re-tick → ticked
+  await ev(`document.querySelector('[data-grp-row="hfdl"] input[data-st="Agana (Guam)"]').click(); 1`); await sleep(1200);
+  ok(await ev(`!document.querySelector('input[data-grp="hfdl"]').checked && !document.querySelector('input[data-st="Agana (Guam)"]').checked`), 'Guam unticked: its tick and "Enable all" untick');
+  await shot('15-in-range-locked-desktop', '#bgEvBox');
+  await shot('16-in-range-locked-phone', '#bgEvBox', 390, 844, true);
+  await ev(`document.querySelector('[data-grp-row="hfdl"] input[data-st="Agana (Guam)"]').click(); 1`); await sleep(1200);
+  ok(await ev(`document.querySelector('input[data-grp="hfdl"]').checked`), '…re-ticked: "Enable all" ticked again');
+  await ev(`document.querySelector('input[data-mcol="ft8"]').click(); 1`); await sleep(1200);
+  ok(await ev(`[...document.querySelectorAll('[data-grp-row="bands"] input[data-cat="ft8"]')].every(i => !i.checked) && !document.querySelector('input[data-mcol="ft8"]').checked`), 'FT8 column master: FT8 off on every band');
+  await ev(`document.querySelector('input[data-mcol="ft8"]').click(); 1`); await sleep(1200);
+  await shot('17-question-locked-desktop', '#bgEvAsk');
 
   // ── 2. a weak box: not suggested, badges ──
   console.log('── a box the wide benchmark says is too slow ──');
@@ -171,12 +195,10 @@ try {
   await shot('09-banner-too-slow-phone', '#rx888Onboard', 390, 844, true);
   await ev(`document.getElementById('rx888PresetBtn').click(); 1`); await sleep(1200);
   ok(await ev(`!document.getElementById('bgEvNotRec').classList.contains('hide') && /Not recommended on this box: by the benchmark.s figures it needs about \\d+% of one core/.test(document.getElementById('bgEvWhyNot').textContent)`),
-     'Decode everything: Not recommended, the reason in CPU %');
+     'Decode everything in range: Not recommended, the reason in CPU %');
   ok(await ev(`!document.getElementById('bgEverything').disabled`), '…still clickable');
-  await ev(`(() => { const i = document.querySelector('input[data-fam="hfdl"]'); if (i && !i.checked) i.click(); return 1; })()`); await sleep(500);
-  ok(await ev(`!!document.querySelector('[data-fam-row="hfdl"] .notRec')`), 'HFDL family on a Pi-class box: Not recommended');
-  await shot('10-families-weak-desktop', '#bgEvBox');
-  await shot('11-families-weak-phone', '#bgEvBox', 390, 844, true);
+  await ev(`(() => { const i = document.getElementById('bgEverything'); if (!i.checked) i.click(); return 1; })()`); await sleep(1500);
+  ok(await ev(`/Recommended here: waiting until listeners leave/.test(document.getElementById('bgAskAdvice').textContent)`), 'a Pi-class box: waiting recommended under the question');
 
   // ── 3. not measured ──
   console.log('── a box not measured yet ──');
@@ -184,18 +206,32 @@ try {
   ok(await ev(`/Not suggested yet/.test(document.getElementById('rx888Banner').textContent) && !!document.querySelector('#rx888Banner a[data-rxgo="bench"]')`), 'banner: not measured, a link to the wide benchmark');
   await shot('12-banner-unmeasured-desktop', '#rx888Onboard');
 
-  // ── 4. an unlocked RSP: RF centre, outside range ──
+  // ── 4. an unlocked RSP: RF centre and rate typed, outside range counted ──
   console.log('── an unlocked radio (RSP, 8 MS/s) ──');
   SCEN = 'fast';
   await ev(`(() => { const b = document.querySelector('#radioTabs button[data-i="1"]'); if (b) b.click(); return !!b; })()`); await sleep(1500);
   await ev(`(() => { for (const c of document.querySelectorAll('.card.sec')) if (c.id === 'bgCard') secToggle(c, true); return 1; })()`);
   ok(await ev(`document.getElementById('rx888Onboard').classList.contains('hide')`), 'no RX888 panel on the RSP');
-  ok(await ev(`!document.getElementById('bgFamCentreRow').classList.contains('hide')`), 'an unlocked radio is asked for its RF centre');
-  await ev(`(() => { const i = document.getElementById('bgFamCentre'); i.value = '7000'; i.dispatchEvent(new Event('input')); return 1; })()`); await sleep(1500);
-  await ev(`(() => { for (const b of ['dsc','band']) { const i = document.querySelector('input[data-fam="'+b+'"]'); if (i && !i.checked) i.click(); } document.querySelector('[data-fam-row="dsc"] details').open = true; return 1; })()`); await sleep(500);
-  ok(await ev(`!!document.querySelector('[data-fam-row="dsc"] label.out') && /outside range/.test(document.querySelector('[data-fam-row="dsc"] label.out').textContent)`), 'DSC 16804.5 greyed "outside range" at 7 MHz / 8 MS/s');
-  await shot('13-unlocked-centre-desktop', '#bgEvBox');
-  await shot('14-unlocked-centre-phone', '#bgEvBox', 390, 844, true);
+  ok(await ev(`!document.getElementById('bgFamCentre').classList.contains('hide') && !document.getElementById('bgFamRate').classList.contains('hide')`), 'an unlocked radio types its RF centre and picks its rate');
+  ok(await ev(`document.getElementById('bgAskLocked').classList.contains('hide') && !document.getElementById('bgAskInRange').classList.contains('hide')`), '…and is asked the in-range question, not run-or-wait');
+
+  // ── 5. ★★★ an RTL at 2.4 MS/s, RF centre 6 MHz (Stuart's example) ──
+  console.log('── an RTL, 2.4 MS/s, RF centre 6 MHz ──');
+  await ev(`(() => { const b = document.querySelector('#radioTabs button[data-i="2"]'); if (b) b.click(); return !!b; })()`); await sleep(1500);
+  await ev(`(() => { for (const c of document.querySelectorAll('.card.sec')) if (c.id === 'bgCard') secToggle(c, true); return 1; })()`);
+  ok(await ev(`!document.getElementById('bgEvBox').classList.contains('hide')`), 'Decode everything in range is offered on an RTL');
+  await ev(`(() => { const i = document.getElementById('bgFamCentre'); i.value = '6000'; i.dispatchEvent(new Event('input')); const s = document.getElementById('bgFamRate'); s.value = '2400000'; s.dispatchEvent(new Event('change'));
+              const e = document.getElementById('bgEverything'); if (!e.checked) e.click(); return 1; })()`); await sleep(1800);
+  await ev(`(() => { for (const g of ['bands','hfdl','dsc']) { const b = document.querySelector('button[data-tog="'+g+'"]'); if (b && b.getAttribute('aria-expanded') !== 'true') b.click(); } return 1; })()`); await sleep(400);
+  ok(await ev(`['ft8','ft4','js8','wspr','cw','rttyham'].every(m => !!document.querySelector('input[data-item="'+m+':40m"]'))`), '40 m FT8, FT4, JS8, WSPR, CW, RTTY listed');
+  ok(await ev(`!!document.querySelector('input[data-item="dsc:6312"]') && !!document.querySelector('[data-grp-row="hfdl"] input[data-item]') && !document.querySelector('input[data-item="ft8:20m"]')`), '…DSC 6312 and HFDL; 20 m not');
+  await shot('18-rtl-6mhz-desktop', '#bgCard');
+  await shot('19-rtl-6mhz-phone', '#bgEvBox', 390, 844, true);
+  // ★ the rate locked in the hardware section: greyed at that rate
+  await ev(`(() => { const c = document.getElementById('rateLock'); if (!c.checked) c.click(); c.dispatchEvent(new Event('change')); return 1; })()`); await sleep(800);
+  ok(await ev(`document.getElementById('bgFamRate').classList.contains('hide') && !document.getElementById('bgFamRateRO').classList.contains('hide') && /locked under This radio/.test(document.getElementById('bgFamRateHint').textContent)`),
+     'rate locked in the hardware section: the flow\'s rate greyed at it');
+  await shot('20-rtl-rate-locked-desktop', '#bgFamRateRow');
   ok(errors.length === 0, 'no script errors' + (errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''));
 } finally {
   try { wsC && wsC.close(); } catch { /* gone */ }
