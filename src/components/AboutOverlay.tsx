@@ -16,6 +16,7 @@ import Constants from 'expo-constants';   // nativeBuildVersion = the actual ins
 import { APP_VERSION } from '../constants/version';
 import { PAGING_LAW_NOTICE } from '../services/paging';   // ★ V12 PAGE: the law's notice, one copy
 import { exportLogs, EXPORT_LOGS_LABEL } from './ExportLogs';
+import LicencesSheet from './LicencesSheet';   // ★ 12-02 the full licence texts (scripts/gen-licences.mjs)
 import {
   usePopupStyles, usePopupTheme, onMetal, engraveText, PopupKey, PopupPlate, PopupWindow, type PopupTokens,
 } from './PopupShell';
@@ -66,6 +67,9 @@ const VERSION_HISTORY: { v: string; detail: string }[] = [
   // ★★ b101-clean-nr (12-02): vibedsp/voice_clean — VoiceNR + AudioImpulseBlanker replace the app's NR / NR2 / "WebSDR NR"
   //    and NB (VibeDSP.swift / .kt) and VibeServer's AudioNR; AudioSheet's NR key is off ⇄ on. docs/v12/CLEAN-NR.md.
   { v: 'V12 (experimental)', detail: 'OUR OWN NOISE REDUCTION AND NOISE BLANKER. On an UberSDR the audio menu\u2019s NR key now switches VibeSDR\u2019s own noise reduction on and off \u2014 the same one VibeServer uses, set where the server\u2019s NR slider sits at 80 %. The separate NR2 setting is gone: one NR does the job. It takes the hiss down without the watery \u201cmusical\u201d twitter, follows a noise floor that changes, and costs a small fraction of the battery the old two did. NB, the noise blanker, is new too: it removes clicks, crashes and power-line buzz and bridges the moment each one took with a prediction of the sound around it, so there is no hole and no new click; it leaves the voice itself alone. SERVER OWNERS: VibeServer\u2019s NR is rebuilt the same way and matched to the old one \u2014 every slider position takes the noise down as far as it did, with less twitter, at about half the processor time. Needs a VibeServer updated to this beta for the server half; the app half is in the app.' },
+  // ★ 12-02 licence audit: the full texts (scripts/gen-licences.mjs). Where each lives is said once here, checked against
+  //   LicencesSheet.tsx (this screen's LICENCE section), web/client/index.html (ABOUT) and vibeserver/CMakeLists.txt.
+  { v: 'V12 (experimental)', detail: 'OPEN-SOURCE LICENCES, IN FULL. VibeSDR is built with other people’s open-source libraries, fonts and map data, and their licences ask for their text to travel with the software — the credits only named them. Now About → LICENCE → Open-source licences lists every one in this app with its copyright and its licence in full; the web page has the same under MENU → ABOUT → OPEN-SOURCE LICENCES, fetched only when you open it; and a Linux server keeps them in /usr/share/doc/vibeserver, with a Debian copyright file, as the Mac server does inside its app.' },
   // ★★★ 11-30 THE VIEWER MAPS IN THEIR OWN TAB (Stuart: "the air and sea viewer should be opening in a separate tab not over
   //     the radio like its doing now, same with the amateur too, only the live tune the radio version opens over the waterfall
   //     and stays in the main tab"). Checked against the code: web/client/src/viewTab.ts (?view=airsea / ?view=amateur, noopener,
@@ -1184,7 +1188,7 @@ const HIGHLIGHT_MAJOR = HIGHLIGHTS[APP_VERSION.split('.')[0]] ? APP_VERSION.spli
 const CREDITS: { name: string; detail: string; url?: string }[] = [
   // ── THE PEOPLE ───────────────────────────────────────────────────────────────────────────────
   { name: 'M9PSY (madpsy) — UberSDR',
-    detail: 'The biggest thank-you of all. M9PSY got me into AI-assisted coding and encouraged this whole project into existence — without him there is no VibeSDR. UberSDR is the server this client was first built for, and VibeServer speaks its protocol. The on-device RTTY / NAVTEX, WEFAX and SSTV decoders are C++ ports of his UberSDR decoders, and the decoder wiring, the maps for HFDL, digital and CW spots, the colour palettes, band plans, bookmark format and the waterfall smoothing pipeline all started from his work. Cheers, mate.' },
+    detail: 'The biggest thank-you of all. M9PSY got me into AI-assisted coding and encouraged this whole project into existence — without him there is no VibeSDR. UberSDR is the server this client was first built for, and VibeServer speaks its protocol. The on-device RTTY / NAVTEX, WEFAX and SSTV decoders are C++ ports of his UberSDR decoders, and the decoder wiring, the maps for HFDL, digital and CW spots, the colour palettes, band plans, bookmark format and the waterfall smoothing pipeline all started from his work, and the NAVTEX map\u2019s day-and-night test for a station follows his ubersdr_navtex. Cheers, mate.' },
   { name: 'TGCFabian',
     detail: 'The biggest outside source of testing and ideas VibeSDR and VibeServer have had. HackRF support, the deviation monitor, the composite eye diagram, releasing the SDR when idle so other applications can use it, and running behind a reverse proxy all exist or work properly because of him, and he checked our MPX deviation against MPX Tool station by station. He also ran VibeServer in a genuinely complicated environment and kept reporting what broke there — which is what made it robust rather than merely working on the bench it was written on.' },
   { name: 'Onfliner',
@@ -1287,7 +1291,7 @@ const CREDITS: { name: string; detail: string; url?: string }[] = [
   { name: 'PMTiles — Protomaps (BSD-3-Clause)',
     detail: 'The single-file map format and its reader, which is how the maps are served from the app and from each VibeServer with no tile server.' },
   { name: 'Leaflet — Volodymyr Agafonkin (BSD-2-Clause), and Leaflet.Terminator — Jörg Dietrich (MIT)',
-    detail: 'Leaflet is the fallback map engine where the GPU map cannot run: the app and the web client load it from unpkg, and the directory site bundles it. The directory’s fallback draws the greyline with Leaflet.Terminator, and the GPU map’s greyline uses the same astronomy.' },
+    detail: 'Leaflet is the fallback map engine where the GPU map cannot run: the app loads it from unpkg, the web client from its own VibeServer (built in), and the directory site bundles it. The directory’s fallback draws the greyline with Leaflet.Terminator, and the GPU map’s greyline uses the same astronomy.' },
   { name: 'pako — Vitaly Puzrin & Andrei Tuputcyn (MIT, zlib)',
     detail: 'Decompresses the gzip-compressed messages UberSDR and VibeServer send to the app.' },
 
@@ -1381,6 +1385,7 @@ function AboutBody({ onClose }: AboutOverlayProps) {
   useCoversScreen(true);
   const styles = usePopupStyles(makeStyles);
   const pt = usePopupTheme();
+  const [licences, setLicences] = React.useState(false);
   return (
     <Modal
       visible
@@ -1537,6 +1542,11 @@ function AboutBody({ onClose }: AboutOverlayProps) {
           <TouchableOpacity onPress={() => Linking.openURL('https://www.gnu.org/licenses/gpl-3.0.html')}>
             <Text style={styles.link}>www.gnu.org/licenses/gpl-3.0</Text>
           </TouchableOpacity>
+          {/* ★★ 12-02 licence audit: the BSD, MIT, Apache and OFL licences ask for their FULL text to travel with the app,
+              and CREDITS above only names them. One list for every product: scripts/gen-licences.mjs. */}
+          <TouchableOpacity onPress={() => setLicences(true)} accessibilityRole="button">
+            <Text style={styles.link}>Open-source licences — every library, font and map source in this app, with its licence in full</Text>
+          </TouchableOpacity>
 
           <Text style={styles.section}>PRIVACY</Text>
           <Text style={styles.body}>
@@ -1554,6 +1564,7 @@ function AboutBody({ onClose }: AboutOverlayProps) {
         </ScrollView>
         </PopupWindow>
       </SafeAreaView>
+      <LicencesSheet visible={licences} onClose={() => setLicences(false)} />
     </Modal>
   );
 }

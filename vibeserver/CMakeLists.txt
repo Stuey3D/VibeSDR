@@ -1591,6 +1591,14 @@ if(UNIX AND NOT APPLE)
     install(PROGRAMS "${VIBE_ARMV6_STAGE}/vibeserver" DESTINATION lib/vibeserver/armv6)
   endif()
   install(FILES linux/vibeserver.service DESTINATION lib/systemd/system)
+  # ★★★ THE LICENCES TRAVEL WITH THE BINARIES (licence audit 12-02). VibeServer's own GPL-3 and, for every component built
+  #     into it or shipped beside it, its copyright notice and licence text (BSD, MIT and the rest ask for exactly that) —
+  #     plus /usr/share/doc/vibeserver/copyright, the Debian machine-readable (DEP-5) list of them all. The files are
+  #     scripts/gen-licences.mjs's output, committed, so the build containers need no node. Components with their own
+  #     install rules above (OpenRSP, FAAD2, libxaac, RADE, UHD, cloudflared) keep them; `copyright` names those files.
+  #  ★ Not APPSTORE-EXCEPTION.md: that permission is for the store apps, not this package.
+  install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../LICENSE" DESTINATION share/doc/vibeserver)
+  install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/licences/" DESTINATION share/doc/vibeserver)
 # ★ The per-radio template and the reconciler that starts the second and later radios.
 install(FILES linux/vibeserver@.service linux/vibeserver-radios.service linux/vibeserver-radios-replug.service
         DESTINATION lib/systemd/system)

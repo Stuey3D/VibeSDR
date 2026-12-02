@@ -172,6 +172,14 @@ fi
 # ★★★ libxaac IS LINKED IN, WITH ITS LICENCE (V12, 2026-10-29 — docs/v12/LIBXAAC.md). Without it xHE-AAC goes silent;
 #     without LICENSE.libxaac + NOTICE.libxaac we would be shipping Apache-2.0 code without its terms (§4(a), §4(d)).
 #     The binary is stripped, so the proof is the version string vibe_xaac.h builds into the listener's "decoded by" line.
+# ★★★ VibeServer's own licence, the Debian copyright file and every bundled component's text (licence audit 12-02 —
+#     CMakeLists.txt installs vibeserver/licences/, scripts/gen-licences.mjs writes it). A package without them ships
+#     BSD/MIT code without the notices those licences make a condition of redistribution.
+for f in LICENSE copyright LICENSE.librtlsdr LICENSE.libusb LICENSE.opus LICENSE.kissfft LICENSE.pffft LICENSE.ft8_lib \
+         LICENSE.libairspy LICENSE.libairspyhf LICENSE.libhackrf LICENSE.ncurses LICENSE.leaflet LICENSE.opus-decoder LICENSE.slowrx; do
+  [ -f "$X/usr/share/doc/vibeserver/$f" ] || fail "no usr/share/doc/vibeserver/$f — the licence texts (scripts/gen-licences.mjs)"
+done
+[ "$(count '^Files: ' "$X/usr/share/doc/vibeserver/copyright")" -gt 10 ] || fail "usr/share/doc/vibeserver/copyright lists too few components"
 for f in LICENSE.libxaac NOTICE.libxaac; do
   [ -f "$X/usr/share/doc/vibeserver/$f" ] || fail "no usr/share/doc/vibeserver/$f — libxaac's licence/notice"
 done

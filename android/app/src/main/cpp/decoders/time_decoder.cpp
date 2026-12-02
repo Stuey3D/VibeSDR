@@ -53,8 +53,9 @@ constexpr BcdField kDcfDay       = { 6, {36,37,38,39,40,41},                {1,2
 constexpr BcdField kDcfWeekday   = { 3, {42,43,44},                         {1,2,4} };
 constexpr BcdField kDcfMonth     = { 5, {45,46,47,48,49},                   {1,2,4,8,10} };
 constexpr BcdField kDcfYear      = { 8, {50,51,52,53,54,55,56,57},          {1,2,4,8,10,20,40,80} };
-/** ★ MSF's minute identifier, bits A52-A59 (NPL): 0 1 1 1 1 1 1 0. Port of the check in
- *  madpsy/ubersdr-ntp (GPL-3.0-or-later), MsfDecoder.cpp identifierAt(). */
+/** ★ MSF's minute identifier, bits A52-A59 (NPL): 0 1 1 1 1 1 1 0. Checking it follows
+ *  madpsy/ubersdr-ntp (GPL-3.0-or-later), MsfDecoder.cpp identifierAt(); the pattern is NPL's, and the
+ *  checks that use it below are written for this decoder. */
 constexpr int kMsfIdentifier[8] = { 0, 1, 1, 1, 1, 1, 1, 0 };
 /** ★ JJY (NICT's published format; its second map as Wikipedia's "JJY" tabulates it): minute, hour and day-of-year
  *  at WWVB's seconds; the year at 41–48 (80 … 1), the weekday at 50–52 (4 2 1, 0 = Sunday), PA1 at 36 = even parity
@@ -75,9 +76,11 @@ int readField(const int* bits, const BcdField& f) {
 /** ★★★ EVERY BCD DIGIT ≤ 9 (2026-10-05). A nibble of 1010-1111 is a misread that the field's
  *  RANGE check can miss — minute units 1010 sums to "10", a perfectly good minute — and that
  *  parity passes whenever the misread came in pairs. Digits are grouped by decade of weight
- *  (1-8 units, 10-80 tens, 100-200 hundreds). Ported from madpsy/ubersdr-ntp
- *  (GPL-3.0-or-later): Dcf77Decoder.cpp / MsfDecoder.cpp check each digit; their WWV/WWVB do
- *  not, and ours do — those two stations have no parity at all, so they need it most. */
+ *  (1-8 units, 10-80 tens, 100-200 hundreds). The idea is madpsy/ubersdr-ntp's
+ *  (GPL-3.0-or-later): its Dcf77Decoder.cpp / MsfDecoder.cpp reject a digit past 9 (the units, and
+ *  DCF77's year tens). This one is written for our field tables and checks every decade, and it runs on
+ *  WWV/WWVB too, whose decoders there make no such check — those two stations have no parity at all, so
+ *  they need it most. */
 bool digitsOk(const int* bits, const BcdField& f) {
     int d[3] = { 0, 0, 0 };
     for (int i = 0; i < f.n; i++) {
@@ -134,8 +137,9 @@ int isoWeekday(int y, int m, int d) {
 }
 /** ★★ THE DATE MUST EXIST AND THE WEEKDAY MUST BE ITS WEEKDAY (2026-10-05). MSF and DCF77 send
  *  both, so a 30 February, or a Tuesday the calendar calls a Thursday, is a misread that happened
- *  to pass parity — and it costs nothing on a real minute, where they always agree. Ported from
- *  madpsy/ubersdr-ntp (GPL-3.0-or-later), Dcf77Decoder.cpp / MsfDecoder.cpp. */
+ *  to pass parity — and it costs nothing on a real minute, where they always agree. The check
+ *  follows madpsy/ubersdr-ntp (GPL-3.0-or-later), Dcf77Decoder.cpp / MsfDecoder.cpp, which make the
+ *  same two tests; this implementation (daysIn, isoWeekday) is our own. */
 bool dateOk(int year, int month, int day, int isoWday) {
     if (month < 1 || month > 12 || day < 1 || day > daysIn(year, month)) return false;
     return isoWday == 0 || isoWeekday(year, month, day) == isoWday;

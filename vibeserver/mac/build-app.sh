@@ -345,6 +345,15 @@ chmod +x "$APP/Contents/MacOS/cloudflared"
 cp "$DEPS/cloudflared/LICENSE" "$APP/Contents/Resources/LICENSE.cloudflared"
 echo "==> bundled cloudflared ($("$CF" --version | head -1))"
 
+# ★★★ THE LICENCES TRAVEL WITH THE APP (licence audit 12-02) — the same files the .deb installs in /usr/share/doc/vibeserver:
+#     VibeServer's own GPL-3, the Debian-format `copyright` list and every bundled component's LICENSE.<id>
+#     (scripts/gen-licences.mjs writes vibeserver/licences/). Not ncurses: the Mac build has no terminal wizard.
+cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE"
+for f in "$ROOT/vibeserver/licences/"*; do
+  case "$(basename "$f")" in LICENSE.ncurses) continue ;; esac
+  cp "$f" "$APP/Contents/Resources/"
+done
+
 # ★★ THE GPU MAP'S FILES (renderer, style, glyphs, icons, basic + relief PMTiles) — served at /mapgl/
 #    by vibe_mapgl.h, which looks for them at <exe>/../Resources/mapgl. Plain names from
 #    directory/public/mapgl (fonts with spaces, .js) plus the style from web/mapkit. Data only, so

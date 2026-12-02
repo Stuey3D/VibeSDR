@@ -220,13 +220,16 @@ Design notes and specifications for individual features live in [`briefs/`](brie
 
 The same list as the app's About page, audited against the source for V11. Each line says what
 was **used** (bundled, linked or fetched) or **learned** (read as a reference, no code taken).
+Every licence's full text ships with the software: in the app under About → Open-source licences, on the web page
+under ABOUT → OPEN-SOURCE LICENCES, and in `/usr/share/doc/vibeserver` (a Debian `copyright` file and one
+`LICENSE.<component>` each) on Linux — all generated from one list by `scripts/gen-licences.mjs`.
 
 ### People
 
 | Name | Role |
 |---|---|
 | **Stuart Carr (Stuey3D)** | UI/UX design, concept & testing |
-| **madpsy (M9PSY)** | Creator of UberSDR, and the reason this project exists. VibeServer speaks UberSDR's protocol; the RTTY/NAVTEX, WEFAX and SSTV decoders are C++ ports of his UberSDR decoders, and NR2 / noise blanker / WebSDR-NR are ports of his web client's; colour palettes, band plans, bookmark format, the HFDL/spots maps and the waterfall smoothing pipeline started from his work |
+| **madpsy (M9PSY)** | Creator of UberSDR, and the reason this project exists. VibeServer speaks UberSDR's protocol; the RTTY/NAVTEX, WEFAX and SSTV decoders are C++ ports of his UberSDR decoders; colour palettes, band plans, bookmark format, the HFDL/spots maps and the waterfall smoothing pipeline started from his work, and the NAVTEX map's day-and-night test for a station follows his ubersdr_navtex |
 | **TGCFabian** | The biggest outside source of testing and ideas VibeSDR and VibeServer have had — HackRF support (on his hardware), the deviation monitor, the composite eye diagram, releasing the SDR when idle so other applications can use it, and working behind a reverse proxy all exist or work properly because of him; he also checked our MPX deviation against MPX Tool station by station. He ran VibeServer in a genuinely complicated environment and kept reporting what broke there, which is what made it robust rather than merely working on the bench it was written on |
 | **Onfliner** | Airspy R2 / Mini: the first person to run that driver on real hardware — he reported the gain, bias-T, sample-rate and settings faults that stood between it and working, and asked for the Sensitive / Linear / Free gain modes it now has. The MPX tools: he found the deviation meter under-read quiet stations (an average published as a peak), then tested Advanced RDS against MPX Tool with a **test signal from his own transmitter** — a 22-point sweep, then known RDS deviations of 1.2, 3.0 and 5.1 kHz read through an Airspy Mini and an RTL-SDR. The RDS deviation calibration comes from that measurement, and his pilot and 75 kHz test-tone checks validated the rest of the MPX chain |
 | **Hans van Eijsden (FMDX.org)** | Calibration and validation of the Advanced RDS analyser against a PIRA FM broadcast analyser — he found that our phase reading was its own reflection and that the deviation figures were scaled wrong, and kept testing until they agreed. Also the only route to testing Long PS, RadioText+ and PTYN; found the Dutch-locale 1005 MHz fault and three Mac VibeServer faults |
@@ -288,7 +291,7 @@ was **used** (bundled, linked or fetched) or **learned** (read as a reference, n
 | **cloudflared** — Cloudflare | Apache-2.0 | The tunnel that lets a VibeServer be reached without port forwarding |
 | **MapLibre GL JS** — MapLibre contributors | BSD-3-Clause | The GPU map engine (app, web client, directory) |
 | **PMTiles** — Protomaps | BSD-3-Clause | The single-file map format the maps are served from |
-| **Leaflet** — Volodymyr Agafonkin; **Leaflet.Terminator** — Jörg Dietrich | BSD-2-Clause; MIT | The fallback map engine where there is no WebGL (loaded from unpkg in the app and web client, bundled on the directory), and the directory fallback's greyline |
+| **Leaflet** — Volodymyr Agafonkin; **Leaflet.Terminator** — Jörg Dietrich | BSD-2-Clause; MIT | The fallback map engine where there is no WebGL (loaded from unpkg in the app, served by VibeServer itself to the web client, bundled on the directory), and the directory fallback's greyline |
 | **pako** — Vitaly Puzrin & Andrei Tuputcyn | MIT (zlib port) | gzip decompression of server messages in the app |
 | **Fonts** — Atkinson Hyperlegible (Braille Institute), Nixie One (Jovanny Lemonad), JetBrains Mono (JetBrains) | SIL OFL 1.1 | UI face, instrument face, map labels |
 | **Expo, React Native, Hermes, Skia, Reanimated, Gesture Handler, WebView, OkHttp, AndroidX Media3, Fresco** | various (MIT / Apache-2.0) | App framework and native stack |

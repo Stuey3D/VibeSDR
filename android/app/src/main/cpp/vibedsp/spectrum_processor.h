@@ -1,7 +1,7 @@
 // VibeSDR — SpectrumProcessor: the waterfall/spectrum display mapping, in C++.
 //
-// ★★★ A LINE-BY-LINE PORT OF src/assets/signalProcessor.ts (M9PSY's compression maths + UberSDR's
-//   updateAutoRange), so the native spectrum engine (docs/NATIVE-SPECTRUM-ENGINE.md) draws EXACTLY what
+// ★★★ A LINE-BY-LINE PORT OF src/assets/signalProcessor.ts (M9PSY's compression maths, and our auto-range on the
+//   design of UberSDR's updateAutoRange — that file's header says what is whose), so the native spectrum engine (docs/NATIVE-SPECTRUM-ENGINE.md) draws EXACTLY what
 //   the JS did. The why behind every constant and step lives in the TypeScript, beside the code it explains
 //   — read it there; this file keeps only the notes a port needs.
 // ★★ BIT-FOR-BIT WITH THE JS, which is what the host test (test/test_spectrum_processor.cpp, fed the same
