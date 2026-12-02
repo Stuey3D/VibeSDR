@@ -41,7 +41,10 @@ struct Mode {
     double lineMs, syncMs, syncOffMs, startExtraMs;   // a line starts at syncOffMs before its sync (Scottie: mid-line)
     Enc enc; int nScan; ScanDef scan[4];
     double sepMs;                   // Robot 36: its separator (1500 Hz = R-Y follows, 2300 Hz = B-Y)
-    bool noVis;                     // may be started from its sync train alone (one per line clock)
+    // ★ may be started from its sync train alone (one per line clock). NOT the short-line modes (Robot 36 / 24, the B/W
+    //   ones: 67–200 ms): band audio with a beat that short — NAVTEX's characters, FT8's symbols, RTTY — folds into a
+    //   "train" of its own (measured: dozens of starts an hour on NAVTEX and FT8 recordings). A Robot picture needs its header.
+    bool noVis;
     // ★ The line clock is read from the sync pulse's TRAILING edge (1200 → the 1500 Hz porch, the same on every line)
     //   wherever the pulse is not guarded by 1500 Hz on both sides: its leading edge follows the picture's last pixel,
     //   and how fast the frequency estimate crosses from white or from black differs by a sample — enough, on the bar
@@ -63,10 +66,10 @@ std::vector<Mode> buildModes() {
                {{1.5, scan, 320}, {3.0 + scan, scan, 320}, {13.5 + 2 * scan, scan, 320}, {0, 0, 0}}, 0, true};
         v.push_back(m);
     };
-    auto robot72 = [&](uint8_t idx, const char* nm, uint8_t vis, double y, int H) {
+    auto robot72 = [&](uint8_t idx, const char* nm, uint8_t vis, double y, int H, bool nv) {
         const double c = y / 2;
         Mode m{idx, nm, vis, false, 320, H, 1, 24 + y + 2 * c, 9.0, 0, 0, Enc::R72, 3,
-               {{12, y, 320}, {18 + y, c, 160}, {24 + y + c, c, 160}, {0, 0, 0}}, 0, true};
+               {{12, y, 320}, {18 + y, c, 160}, {24 + y + c, c, 160}, {0, 0, 0}}, 0, nv};
         v.push_back(m);
     };
     auto bw = [&](uint8_t idx, const char* nm, uint8_t vis, double sync, double scan, int H, bool anyPar, bool nv) {
@@ -98,16 +101,16 @@ std::vector<Mode> buildModes() {
     scottie(5, "Scottie S1", 60, 138.240);
     scottie(6, "Scottie S2", 56, 88.064);
     scottie(7, "Scottie DX", 76, 345.600);
-    robot72(8, "Robot 72", 12, 138.0, 240);
+    robot72(8, "Robot 72", 12, 138.0, 240, true);
     {   // Robot 36: sync 9, porch 3, Y 88, separator 4.5 (1500 = R-Y on this line, 2300 = B-Y), porch 1.5, chroma 44
         Mode m{9, "Robot 36", 8, false, 320, 240, 1, 150.0, 9.0, 0, 0, Enc::R36, 2,
-               {{12, 88, 320}, {106, 44, 160}, {0, 0, 0}, {0, 0, 0}}, 100.0, true};
+               {{12, 88, 320}, {106, 44, 160}, {0, 0, 0}, {0, 0, 0}}, 100.0, false};
         v.push_back(m);
     }
-    robot72(10, "Robot 24", 4, 88.0, 120);               // Handbook table 4.3: Robot 72's line at Y 88 / 44 / 44 ms
+    robot72(10, "Robot 24", 4, 88.0, 120, false);               // Handbook table 4.3: Robot 72's line at Y 88 / 44 / 44 ms
     bw(11, "Robot 24 B/W", 10, 7.0, 93.0, 240, false, false);   // Handbook table 4.1 (600 lpm)
-    bw(12, "Robot 12 B/W", 6, 7.0, 93.0, 120, true, true);      // …taken with either parity
-    bw(13, "Robot 8 B/W", 2, 10.0, 56.6667, 120, false, true);  // 900 lpm
+    bw(12, "Robot 12 B/W", 6, 7.0, 93.0, 120, true, false);      // …taken with either parity
+    bw(13, "Robot 8 B/W", 2, 10.0, 56.6667, 120, false, false);  // 900 lpm
     pd(14, "PD-50", 93, 91.520, 320, 256);
     pd(15, "PD-90", 99, 170.240, 320, 256);
     pd(16, "PD-120", 95, 121.600, 640, 496);
@@ -147,8 +150,11 @@ constexpr float  kQUnit = 250.0f;                     // int units of q per samp
 constexpr double kSyncMid = 1350.0, kSyncSlope = 150.0;   // q: +1 at ≤ 1200 Hz, −1 at ≥ 1500 Hz
 constexpr double kVisThresh = 0.10;                   // VIS header score to fire (share of energy in its tones)
 constexpr double kConfirmZ = 6.0;                     // the first lines' sync train, in standard deviations of the rest
-constexpr double kConfirmZWeak = 3.0;                 // …when the header was read cleanly (a weak picture)
-constexpr double kNoVisPeak = 0.45, kNoVisContrast = 0.35;   // a sync train with no VIS
+constexpr int    kConfirmTries = 9;                   // …over the first ~2 s of lines, ~4 s, … up to ~18 s
+constexpr double kNoVisVideo = 0.75;                  // …and the share of its lines' signal in the picture band
+constexpr double kNoVisZ = 7.5;                       // a sync train with no VIS: its fold's peak, in SDs of the rest
+static const double kBankSnr = std::getenv("SSTV_BANK") ? std::atof(std::getenv("SSTV_BANK")) : 18.0;    // dB: under it, the tone bank
+static const double kBankClamp = std::getenv("SSTV_BANKC") ? std::atof(std::getenv("SSTV_BANKC")) : 50.0; // Hz
 constexpr double kHistoryS = 24.0;                    // audio kept while idle (the no-VIS search looks back over it)
 constexpr double kNoVisWindowS = 14.0;
 
@@ -213,7 +219,8 @@ struct SstvDecoder::Impl {
 
     struct Cand { const Mode* m; double prior; };
     std::vector<Cand> cands; double confPhi0 = 0; double confDelta = 0; int confTries = 0; bool confFromVis = true;
-    bool confStrongVis = false;           // a header read cleanly: its sync train need only stand out, not dominate
+    bool confStrongVis = false, confAnnounced = false;
+          // a header read cleanly: its sync train need only stand out, not dominate
 
     struct Pic {
         const Mode* m = nullptr;
@@ -228,10 +235,12 @@ struct SstvDecoder::Impl {
         // Robot 36: every line's channels (Y, chroma) and which chroma it carries
         std::vector<std::vector<float>> r36y, r36c; std::vector<float> r36kind; double r36vote = 0;
         double snr = 99;
+        bool wasStrong = false;
+        int minGood = 0;                  // lines known to be the picture's when it started (confirmed / found)
     } pic;
 
     // scratch
-    std::vector<float> preRe, preIm, sRe, sIm, vals[4], tmpA, pq;
+    std::vector<float> preRe, preIm, sRe, sIm, vals[4], tmpA, pq, bre, bim;
     std::vector<uint8_t> rowBuf;
 
     Impl(SstvDecoder& owner, double fs, bool as, bool ad) : o(owner), fsIn(fs > 1000 ? fs : 12000), autoSync(as), adaptive(ad) {
@@ -547,8 +556,9 @@ struct SstvDecoder::Impl {
             if (n && sum / n > 0.25) return;
             finishPicture((int64_t)(tP - ms2s(610)));
         } else if (st == St::Confirm) {
-            if (!confFromVis) { st = St::Idle; }
-            else return;
+            // a newer header supersedes one still waiting for its sync train (the weak one is held up to ~18 s)
+            if (confAnnounced && !cands.empty()) status(std::string("ignored a ") + cands[0].m->name + " VIS \xe2\x80\x94 no picture followed");
+            st = St::Idle;
         }
         struct Sc { const Mode* m; double metric; };
         std::vector<Sc> sc;
@@ -567,6 +577,9 @@ struct SstvDecoder::Impl {
         std::sort(sc.begin(), sc.end(), [](const Sc& a, const Sc& b) { return a.metric > b.metric; });
         cands.clear();
         double tot = 0; for (int k = 0; k < 8; k++) tot += std::fabs(bits[k]);
+        // ★ the bits must spell a mode: a steady 1100 or 1300 Hz tone through all eight slots (an FT8 or RTTY signal
+        //   where the header would be) reads as "all zeros", and the nearest mode to that agrees with only part of it
+        if (sc.empty() || tot <= 0 || sc[0].metric < 0.7 * tot) return;
         for (auto& s : sc) {
             if ((int)cands.size() >= 4) break;
             bool dup = false; for (auto& c : cands) if (c.m == s.m) dup = true;
@@ -578,10 +591,16 @@ struct SstvDecoder::Impl {
         {   // how clearly the header named its mode: the best code against the next different mode, in bit-metric units
             double second = -1e9;
             for (auto& x : sc) if (x.m != sc[0].m) { second = x.metric; break; }
-            confStrongVis = visSc >= 0.12 && (sc[0].metric - second) >= 0.25 * tot;
+            confStrongVis = visSc >= 0.15 && (sc[0].metric - second) >= 0.25 * tot;
         }
-        if (o.onMode) o.onMode(cands[0].m->index, cands[0].m->name);
-        status(std::string("Decoding ") + cands[0].m->name + "...");
+        // ★ a header read cleanly is announced at once (the listener sees the mode while the first lines are checked);
+        //   a faint one only when its picture's sync train confirms it — no "mode … ignored" flicker on band noise
+        confAnnounced = confStrongVis;
+        if (confAnnounced) {
+            if (o.onMode) o.onMode(cands[0].m->index, cands[0].m->name);
+            status(std::string("Decoding ") + cands[0].m->name + "...");
+        }
+        if (std::getenv("SSTV_RX_DEBUG")) std::fprintf(stderr, "VIS at %.2f s: %s score %.3f delta %.1f snr %.1f strong %d bits %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f\n", tP / fsI, cands[0].m->name, visSc, delta, snrAt((double)tP, 0.3 * fsI), (int)confStrongVis, bits[0], bits[1], bits[2], bits[3], bits[4], bits[5], bits[6], bits[7]);
         confPhi0 = (double)tP + ms2s(300.0); confDelta = delta; confTries = 0; confFromVis = true;
         st = St::Confirm;
         if (std::fabs(delta - qDelta) > 15) { qDelta = delta; }
@@ -663,7 +682,7 @@ struct SstvDecoder::Impl {
         for (int k = 1; k < 25; k++) {
             const double d = P0 * k / 25.0;
             if (d < 2 * Ls || P0 - d < 2 * Ls) continue;
-            const double v = train(m, phi + d, P0, P0, 0, K);
+            const double v = train(m, phi + d, P0, P0, 1, K);
             sum += v; sum2 += v * v; n++;
         }
         if (n < 4) return 0;
@@ -704,22 +723,25 @@ struct SstvDecoder::Impl {
             const double s = fit(m, phi, P, P0, 0, K, ms2s(40.0), 0, true);
             // ★ how far the train stands above the same lines read at any other phase: a z-score, so the test is the
             //   same at 30 dB and at 0 dB (where even the true pulses score only ~0.1)
-            const double z = zScore(m, phi, P0, K, s);
-            const double total = std::min(z, 12.0) / 12.0 + 1.0 * c.prior;
+            const double z = zScore(m, phi, P0, K, train(m, phi, P0, P0, 1, K));   // line 0 is every mode's: the header's end
+            const double total = std::min(z, 12.0) / 12.0 + 0.5 * std::max(-1.0, std::min(1.0, s)) + 1.0 * c.prior;
             if (std::getenv("SSTV_RX_DEBUG")) std::fprintf(stderr, "  cand %s s %.3f z %.1f prior %.2f\n", m.name, s, z, c.prior);
             if (total > best) { best = total; bPhi = phi; bm = &m; bZ = z; bS = s; }
         }
         if (std::getenv("SSTV_RX_DEBUG")) std::fprintf(stderr, "confirm: phi0 %.0f (%.3f s) best %.3f phi %.0f (%.3f s) %s\n", confPhi0, confPhi0 / fsI, best, bPhi, bPhi / fsI, bm ? bm->name : "-");
-        if (bm && ((bZ >= kConfirmZ && bS > 0.02) || (confStrongVis && bm == cands[0].m && bZ >= kConfirmZWeak))) {
-            if (bm != cands[0].m) {   // the sync spacing overruled the header's first reading (a bit read wrong)
+        // ★ a weak picture is not started on a weak train: its lines are held while more come in (up to ~18 s) until the
+        //   train stands clear (z ≥ 6) — a picture begun on less, on 20 m, faded back into the noise within lines and
+        //   left the gallery a black frame
+        if (bm && bZ >= kConfirmZ && bS > 0.02) {
+            if (bm != cands[0].m || !confAnnounced) {   // (or the sync spacing overruled the header's first reading)
                 if (o.onMode) o.onMode(bm->index, bm->name);
                 status(std::string("Decoding ") + bm->name + "...");
             }
-            startPicture(*bm, bPhi, ms2s(bm->lineMs), 0, confDelta);
+            startPicture(*bm, bPhi, ms2s(bm->lineMs), confirmLines(*bm) * (confTries + 1), confDelta);
             return;
         }
-        if (++confTries >= 3) {
-            status(std::string("ignored a ") + cands[0].m->name + " VIS \xe2\x80\x94 no picture followed");
+        if (++confTries >= kConfirmTries) {
+            if (confAnnounced) status(std::string("ignored a ") + cands[0].m->name + " VIS \xe2\x80\x94 no picture followed");
             st = St::Idle;
         }
     }
@@ -730,7 +752,7 @@ struct SstvDecoder::Impl {
         const int64_t keep = pEnd() - (int64_t)(kHistoryS * fsI);
         if (keep > pBase + (int64_t)(8 * fsI)) trimBefore(keep);
         if (pEnd() < nextNoVis) return;
-        nextNoVis = pEnd() + (int64_t)(1.5 * fsI);
+        nextNoVis = pEnd() + (int64_t)(2.5 * fsI);
         noVisSearch();
     }
     void noVisSearch() {
@@ -749,13 +771,7 @@ struct SstvDecoder::Impl {
             for (int i = 0; i < nG; i++) e[i] = (float)eAt(tStart + i * step, Ls);
             return e;
         };
-        // a quick gate: any sync-like pulses at all?
-        {
-            const auto& e = gridFor(ms2s(4.862));
-            int hits = 0; for (int i = 0; i < nG; i += 3) if (e[i] > 0.4f) hits++;
-            if (hits < 6) return;
-        }
-        double bestScore = 0; const Mode* bm = nullptr; double bPhase = 0, bP = 0; int bLines = 0;
+        double bestScore = 0, bPeak = 0; const Mode* bm = nullptr; double bPhase = 0, bP = 0; int bLines = 0;
         for (auto& m : modes()) {
             if (!m.noVis) continue;
             const double Ls = ms2s(m.syncMs), P0 = ms2s(m.lineMs);
@@ -775,26 +791,33 @@ struct SstvDecoder::Impl {
                 }
                 int pk = 0; for (int b = 1; b < nb; b++) if (fold[b] > fold[pk]) pk = b;
                 const double peak = fold[pk] / nL;
+                // ★ the fold's peak against the rest of the line (a z-score: the same test at 30 dB and at −3 dB), and
+                //   against the next-highest elsewhere (a train at half this period folds into two equal peaks)
                 const int guard = (int)std::ceil(2.0 * Ls / step) + 2;
-                double second = -1;
+                double second = -1e9, mu = 0, mu2 = 0; int cnt = 0;
                 for (int b = 0; b < nb; b++) {
                     int d = std::abs(b - pk); d = std::min(d, nb - d);
-                    if (d > guard) second = std::max(second, (double)fold[b] / nL);
+                    if (d <= guard) continue;
+                    const double v = (double)fold[b] / nL;
+                    second = std::max(second, v); mu += v; mu2 += v * v; cnt++;
                 }
-                if (peak >= kNoVisPeak && peak - second >= kNoVisContrast) {
-                    const double score = (peak - std::max(0.0, second)) * std::sqrt((double)nL);
-                    if (score > bestScore) { bestScore = score; bm = &m; bPhase = tStart + pk * step; bP = P; bLines = nL; }
+                if (cnt < 8) continue;
+                mu /= cnt; const double sd = std::sqrt(std::max(1e-12, mu2 / cnt - mu * mu));
+                const double zp = (peak - mu) / sd, zs = (second - mu) / sd;
+                if (zp >= kNoVisZ && zp - zs >= 3.0 && peak > 0.02) {
+                    if (zp > bestScore) { bestScore = zp; bm = &m; bPhase = tStart + pk * step; bP = P; bLines = nL; bPeak = peak; }
                 }
             }
         }
         if (!bm) return;
+        if (videoShare(*bm, bPhase - ms2s(bm->syncOffMs), bP, bLines, tStart) < kNoVisVideo) return;
         const Mode& m = *bm;
         const double P0 = ms2s(m.lineMs), so = ms2s(m.syncOffMs), Ls = ms2s(m.syncMs);
         // the train's line clock over the window, then walk back to where the picture began
         double phi = bPhase - so, P = bP;           // line 0 = the first line in the window
         fit(m, phi, P, P0, 0, bLines, Ls, 1500, false);
         int back = 0;
-        for (;;) {
+        for (; bPeak >= 0.25;) {   // (a weak train: from the window's start — single lines say too little)
             const double t = phi - (back + 1) * P + so;
             if (t < std::max((double)historyFrom, (double)pBase + Wh)) break;
             const double e1 = eAt(t, Ls), e2 = (t - P >= historyFrom) ? eAt(t - P, Ls) : -1;
@@ -803,7 +826,7 @@ struct SstvDecoder::Impl {
         }
         phi -= back * P;
         // …and forward past lines with no pulse (the window may begin before the transmission did)
-        if (!back) {
+        if (!back && bPeak >= 0.25) {
             int fwd = 0;
             while (fwd < bLines - 2) {
                 const double t = phi + fwd * P + so;
@@ -817,12 +840,38 @@ struct SstvDecoder::Impl {
             for (int k = -3; k < 4; k++) std::fprintf(stderr, "  line %d e %.3f\n", k, eAt(phi + k * P + so, Ls)); }
         if (o.onMode) o.onMode(m.index, m.name);
         status(std::string("Decoding ") + m.name + "...");
-        startPicture(m, phi, P, 0, 0.0);
+        startPicture(m, phi, P, std::max(0, (int)((tEnd - phi) / P) - 1), 0.0);
+    }
+
+    /** ★ Is it SSTV? Between the pulses of a found train, the share of the signal (weighted by its coherence, so noise
+     *  counts for little) whose frequency lies in the picture's band, 1450–2350 Hz — near 1 for a picture, low for the
+     *  data modes whose beat can fold into a train (NAVTEX's or RTTY's two tones, a CW note). 4 ms blocks, lag 4. */
+    double videoShare(const Mode& m, double phi, double P, int nL, double tFrom) {
+        const double blk = ms2s(4.0), Ls = ms2s(m.syncMs);
+        const std::complex<float> rot = std::polar(1.0f, (float)(-2 * kPi * 1700.0 * kQLag / fsI));
+        double in = 0, all = 0;
+        std::vector<float> pr((size_t)std::ceil(blk) * 2 + 8);
+        for (int l = 0; l < nL; l++) {
+            const double t0 = phi + l * P;
+            if (t0 < tFrom) continue;
+            for (double t = t0 + ms2s(m.syncOffMs) + Ls + ms2s(3.0); t + blk < t0 + P + ms2s(m.syncOffMs) - ms2s(1.0); t += blk) {
+                const int64_t a = (int64_t)t, b = a + (int64_t)blk;
+                if (a - kQLag < pBase || b > pEnd()) continue;
+                products(a, b, kQLag, pr.data());
+                std::complex<float> S(0, 0); double A = 0;
+                for (int64_t k = 0; k < b - a; k++) { S += std::complex<float>(pr[2 * k], pr[2 * k + 1]); A += std::abs(std::complex<float>(pr[2 * k], pr[2 * k + 1])); }
+                if (A <= 0) continue;
+                const double w = std::norm(S) / (A * A), f = 1700.0 + std::arg(S * rot) * fsI / (2 * kPi * kQLag);
+                all += w; if (f > 1450 && f < 2350) in += w;
+            }
+        }
+        return all > 0 ? in / all : 0;
     }
 
     // ═══ The picture ═══════════════════════════════════════════════════════════════════════════
-    void startPicture(const Mode& m, double phi, double P, int, double delta) {
+    void startPicture(const Mode& m, double phi, double P, int known, double delta) {
         pic = Pic();
+        pic.minGood = known;
         pic.m = &m; pic.phi = phi; pic.P = P; pic.P0 = ms2s(m.lineMs);
         pic.nLines = m.H / m.rows; pic.delta = delta;
         pic.liveT.assign(pic.nLines, 0); pic.ev.assign(pic.nLines, -1);
@@ -887,6 +936,47 @@ struct SstvDecoder::Impl {
             if (ext > 0) pre(t0 + (i + 1) * dp - ext, ar, ai);
         }
         sstvk::pixelValues(sRe.data(), sIm.data(), out, npx, (float)(fsI / (2 * kPi)), (float)(1500.0 + pic.delta), 255.0f / 800.0f);
+        if (pic.snr < kBankSnr) bankScan(t0 - 0.5, dur, npx, ext, lo, m, out);
+    }
+    /** ★★ THE WEAK-SIGNAL PIXEL. Below ~18 dB the angle of a pixel's lag products is sometimes nowhere near the truth
+     *  (the FM threshold: noise takes the phase for a sample or two and the estimate lands anywhere, a speckle at full
+     *  black or white). So each pixel is also read against a bank of tones, 1400–2350 Hz every 50 Hz: the energy of
+     *  its window at each is the likelihood of that frequency (a tone of unknown phase in white noise: ln L = |C(f)|² /
+     *  (n·N)), and the pixel is the posterior MEAN over the bank — the least-squares estimate for a picture whose pixels
+     *  could be anything in range. Where the likelihood is sharp that is the lag-product value anyway (kept within
+     *  ±kBankClamp of the posterior mean, which keeps its full resolution); where it is broad the pixel is drawn toward
+     *  what its window as a whole says instead of jumping to an extreme. z for [lo, lo + m) is in zf + 2 (products()). */
+    void bankScan(double t0, double dur, int npx, double ext, int64_t lo, int m, float* out) {
+        constexpr int K = 20;
+        const double f0 = 1400.0 + pic.delta, df = 50.0;
+        bre.resize((size_t)(m + 1) * K); bim.resize((size_t)(m + 1) * K);
+        sstvk::toneBank(zf.data() + 2, m, (float)(2 * kPi * f0 / fsI), (float)(2 * kPi * df / fsI), K, bre.data(), bim.data());
+        const double N = std::max(1e-6, noiseAt(t0 + 0.5 * dur, 0.5 * fsI));
+        const double dp = dur / npx;
+        const float vScale = 255.0f / 800.0f, cl = (float)(kBankClamp * vScale);
+        float cr[K], ci[K], L[K];
+        auto row = [&](double x, int k, float& r, float& i) {
+            x -= lo; if (x < 0) x = 0; if (x > m) x = m;
+            const int q = std::min(m - 1, (int)x); const float f = (float)(x - q);
+            const size_t a = (size_t)q * K + k, b = a + K;
+            r = bre[a] + f * (bre[b] - bre[a]); i = bim[a] + f * (bim[b] - bim[a]);
+        };
+        for (int p = 0; p < npx; p++) {
+            const double a = t0 + p * dp - ext, b = t0 + (p + 1) * dp + ext;
+            const float inv = (float)(1.0 / ((b - a) * N));
+            float lmax = -1e30f;
+            for (int k = 0; k < K; k++) {
+                float r0, i0, r1, i1; row(a, k, r0, i0); row(b, k, r1, i1);
+                cr[k] = r1 - r0; ci[k] = i1 - i0;
+                L[k] = (cr[k] * cr[k] + ci[k] * ci[k]) * inv;
+                lmax = std::max(lmax, L[k]);
+            }
+            float sw = 0, sf = 0;
+            for (int k = 0; k < K; k++) { const float w = sstvk::expNeg(L[k] - lmax); sw += w; sf += w * (float)k; }
+            const float vmm = (float)((f0 + df * sf / sw - 1500.0 - pic.delta) * vScale);
+            const float d = out[p] - vmm;
+            out[p] = vmm + (d > cl ? cl : (d < -cl ? -cl : d));
+        }
     }
     /** The window widening for a weak picture (adaptive): 0 … 0.5 pixel each side. */
     double extFor(double dp) const {
@@ -1010,6 +1100,7 @@ struct SstvDecoder::Impl {
             }
             pic.liveT[l] = t;
             pic.snr = snrAt(t + 0.5 * pic.P, 1.0 * fsI);
+            if (std::getenv("SSTV_RX_SNRDBG") && (l % 16) == 0) std::fprintf(stderr, "%s line %d snr %.1f ext %.2f (dp %.2f)\n", m.name, l, pic.snr, extFor(ms2s(m.scan[0].durMs) / m.scan[0].npx), ms2s(m.scan[0].durMs) / m.scan[0].npx);
             drawLine(l, pic.phi, pic.P);
             pic.next = l + 1;
             // the line clock, re-fitted to the whole train so far
@@ -1019,23 +1110,39 @@ struct SstvDecoder::Impl {
                 if (s > 0.02) { pic.phi = phi; pic.P = P; }
                 pic.lastFit = pic.next;
             }
-            // ★ has it ended? Its sync train over the last ~3 s against the same lines read at other phases (a z-score:
-            //   a −3 dB picture's pulses score only ~0.05, but still stand well clear of the rest of its line)
-            const int Nd = std::max(6, (int)std::ceil(3.0 / (m.lineMs * 1e-3)));
-            if (pic.next >= Nd) {
-                double sm = 0; for (int k = pic.next - Nd; k < pic.next; k++) sm += pic.ev[k];
-                sm /= Nd;
-                double mu = 0, sd = 1;
-                const double z = sm >= 0.3 ? 99 : recentZ(pic.next - Nd, pic.next, sm, mu, sd);
-                if (std::getenv("SSTV_RX_DEBUG")) std::fprintf(stderr, "line %d ev %.3f mean%d %.3f z %.1f\n", l, pic.ev[l], Nd, sm, z);
-                if (z < 2.0) {
-                    // the last line of signal: the last that stands clear of the other phases (one line's spread)
-                    const double th = mu + 2.5 * sd * std::sqrt((double)Nd);
-                    int last = pic.next - Nd;
-                    for (int k = pic.next - 1; k >= 1; k--) if (pic.ev[k] > th && pic.ev[k - 1] > mu) { last = k; break; }
-                    finishPicture(-1, last + 1);
-                    return;
+            // ★ HAS IT ENDED? Its sync train over the last stretch against the same lines read at other phases (a z-score:
+            //   a −3 dB picture's pulses score only ~0.05, but still stand clear of the rest of their line). A picture whose
+            //   pulses stood clear (mean ≥ 0.3) stops crisply: ~3 s without them. A weak one wanders in and out, and ending
+            //   it early splits it in pieces: it ends when ~8 s show nothing at all (z < 0.5) or ~16 s too little (z < 1.5) —
+            //   a picture really over costs only the wait (the rows after its last line are blanked by the redraw).
+            double before = 0; int nb4 = 0;
+            for (int k = std::max(0, pic.next - 40); k < pic.next; k++) { before += pic.ev[k]; nb4++; }
+            if (nb4 >= 8 && before / nb4 >= 0.3) pic.wasStrong = true;
+            const double lineS = m.lineMs * 1e-3;
+            const int N3 = std::max(6, (int)std::ceil(3.0 / lineS)), N8 = std::max(6, (int)std::ceil(8.0 / lineS)),
+                      N16 = std::max(10, (int)std::ceil(16.0 / lineS));
+            auto zOver = [&](int n, double& sm) {
+                sm = 0; for (int k = pic.next - n; k < pic.next; k++) sm += pic.ev[k];
+                sm /= n;
+                double mu, sd;
+                return sm >= 0.3 ? 99.0 : recentZ(pic.next - n, pic.next, sm, mu, sd);
+            };
+            bool ended = false; double sm = 0;
+            if (pic.wasStrong && pic.next >= N3) ended = zOver(N3, sm) < 2.0;
+            if (!ended && pic.next >= N8) { const double z8 = zOver(N8, sm); ended = z8 < 0.5 || sm < -0.05; }
+            if (!ended && !pic.wasStrong && pic.next >= N16) ended = zOver(N16, sm) < 1.5;
+            if (ended) {
+                // the last line of signal: the end of the last ~2 s stretch whose train still stands clear (z ≥ 2.5)
+                const int W = std::max(8, (int)std::ceil(4.0 / lineS));
+                int last = pic.minGood - 1;   // never short of the lines that started it
+                for (int e = pic.next; e >= W && e - 1 > last; e--) {
+                    double s2 = 0; for (int k = e - W; k < e; k++) s2 += pic.ev[k];
+                    s2 /= W;
+                    double mu, sd;
+                    if (s2 >= 0.3 || recentZ(e - W, e, s2, mu, sd) >= 2.0) { last = e - 1; break; }
                 }
+                finishPicture(-1, last + 1);
+                return;
             }
         }
         if (pic.next >= pic.nLines) finishPicture(-1, pic.nLines);
