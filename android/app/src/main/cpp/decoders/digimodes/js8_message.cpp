@@ -1,5 +1,7 @@
 // VibeSDR V12 — JS8 frames. See js8_message.h.
 #include "js8_message.h"
+#include "js8_groups.h"
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -27,22 +29,9 @@ void putBits(uint8_t* b, int at, int n, uint64_t v) {
     for (int i = n - 1; i >= 0; --i) { b[at + i] = (uint8_t)(v & 1u); v >>= 1; }
 }
 
-// ★ A 28-bit call is 37·36·10·27·27·27 = 262,177,560 ordinary calls; the values just above are names.
+// ★ A 28-bit call is 37·36·10·27·27·27 = 262,177,560 ordinary calls; the values just above are the JS8 groups
+//  (js8_groups.h, protocol data), entry k at kBaseCall + k.
 constexpr uint32_t kBaseCall = 37u * 36u * 10u * 27u * 27u * 27u;
-/* The names above kBaseCall, in order from kBaseCall + 1 (protocol facts: JS8's groups). */
-const char* const kGroups[] = {
-    "<....>", "@ALLCALL", "@JS8NET",
-    "@DX/NA", "@DX/SA", "@DX/EU", "@DX/AS", "@DX/AF", "@DX/OC", "@DX/AN",
-    "@REGION/1", "@REGION/2", "@REGION/3",
-    "@GROUP/0", "@GROUP/1", "@GROUP/2", "@GROUP/3", "@GROUP/4", "@GROUP/5", "@GROUP/6", "@GROUP/7", "@GROUP/8",
-    "@GROUP/9",
-    "@COMMAND", "@CONTROL", "@NET", "@NTS",
-    "@RESERVE/0", "@RESERVE/1", "@RESERVE/2", "@RESERVE/3", "@RESERVE/4",
-    "@APRSIS", "@RAGCHEW", "@JS8", "@EMCOMM", "@ARES", "@MARS", "@AMRRON", "@RACES", "@RAYNET", "@RADAR",
-    "@SKYWARN", "@CQ", "@HB", "@QSO", "@QSOPARTY", "@CONTEST", "@FIELDDAY", "@SOTA", "@IOTA", "@POTA", "@QRP",
-    "@QRO",
-};
-constexpr int kNumGroups = (int)(sizeof kGroups / sizeof kGroups[0]);
 
 /* The 32 directed commands by index, as they read after the addressee (protocol facts). */
 const char* const kCommands[32] = {
@@ -85,18 +74,15 @@ std::string formatSnr(int snr) {
     return buf;
 }
 
-/* ★ Maidenhead from degrees, the WSJT way round: longitude counted WEST-positive. JS8's 15-bit grid stores
- *  ((west-lon + 180) / 2) · 180 + (lat + 90) of the square's corner, whole degrees. */
+/* ★ Maidenhead from degrees (IARU Region 1 locator definition) with longitude counted WEST-positive, as the
+ *  JT65 15-bit field counts it: column = floor((180 - west-lon) / 2), row = floor(lat + 90); field = ÷10, square = mod 10. */
 std::string deg2grid4(double westLon, double lat) {
-    if (westLon < -180) westLon += 360;
-    if (westLon > 180) westLon -= 360;
-    const int nlong = (int)(60.0 * (180.0 - westLon) / 5.0);
-    const int nlat = (int)(60.0 * (lat + 90.0) / 2.5);
-    std::string g(4, ' ');
-    g[0] = (char)('A' + nlong / 240);
-    g[2] = (char)('0' + (nlong % 240) / 24);
-    g[1] = (char)('A' + nlat / 240);
-    g[3] = (char)('0' + (nlat % 240) / 24);
+    while (westLon < -180) westLon += 360;
+    while (westLon > 180) westLon -= 360;
+    int col = (int)std::floor((180.0 - westLon) / 2.0), row = (int)std::floor(lat + 90.0);
+    col = col < 0 ? 0 : col > 179 ? 179 : col;
+    row = row < 0 ? 0 : row > 179 ? 179 : row;
+    const char g[5] = { (char)('A' + col / 10), (char)('A' + row / 10), (char)('0' + col % 10), (char)('0' + row % 10), 0 };
     return g;
 }
 
@@ -122,50 +108,64 @@ const char* frameKindName(FrameKind k) {
 const char* commandWord(int i) { return (i >= 0 && i < 32) ? kCommands[i] : ""; }
 
 // ── calls ──
-uint32_t packCall28(const std::string& in, bool* portable) {
-    std::string c;
-    for (char ch : in) c += (char)((ch >= 'a' && ch <= 'z') ? ch - 32 : ch);
-    c = trim(c);
-    for (int g = 0; g < kNumGroups; ++g) if (c == kGroups[g]) return kBaseCall + 1 + (uint32_t)g;
-    if (portable) *portable = false;
-    if (c.size() > 2 && c.compare(c.size() - 2, 2, "/P") == 0) { c.resize(c.size() - 2); if (portable) *portable = true; }
-    if (c.rfind("3DA0", 0) == 0) c = "3D0" + c.substr(4);                       // Eswatini: a 4-character prefix
-    if (c.rfind("3X", 0) == 0 && c.size() > 2 && c[2] >= 'A' && c[2] <= 'Z') c = "Q" + c.substr(2);   // Guinea
-    if (c.size() < 2 || c.size() > 6) return 0;
-    // ★ Six places: [digit-letter-space][digit-letter][DIGIT][letter-space]×3. A short call goes in with a space in
-    //   front (when its digit is second) or after; the last arrangement that fits is the one.
-    auto fits = [](const std::string& w) {
-        if (w.size() != 6) return false;
-        const int i0 = alnumIndex(w[0]), i1 = alnumIndex(w[1]);
-        if (i0 < 0 || i0 > 36 || i1 < 0 || i1 > 35 || w[2] < '0' || w[2] > '9') return false;
-        for (int k = 3; k < 6; ++k) if (!((w[k] >= 'A' && w[k] <= 'Z') || w[k] == ' ')) return false;
-        return true;
-    };
-    std::string pick;
-    std::string cands[3] = { c, " " + c, c };
-    cands[1].resize(6, ' '); cands[2].resize(6, ' ');
-    for (const std::string& w : cands) if (fits(w)) pick = w;
-    if (pick.empty()) return 0;
-    uint32_t v = (uint32_t)alnumIndex(pick[0]);
-    v = 36 * v + (uint32_t)alnumIndex(pick[1]);
-    v = 10 * v + (uint32_t)(pick[2] - '0');
-    for (int k = 3; k < 6; ++k) v = 27 * v + (uint32_t)(alnumIndex(pick[k]) - 10);
+/* ★ The 28-bit standard call (JT65 field, K1JT QEX 2005): six places from the sets
+ *  [0-9A-Z ] [0-9A-Z] [0-9] [A-Z ] [A-Z ] [A-Z ], a mixed-radix number 37·36·10·27·27·27. "3DA0…" and "3X<letter>…"
+ *  cannot sit in those places, so they travel as "3D0…" and "Q<letter>…" (the JT65 convention). */
+namespace {
+int setA(char c) { return (c >= '0' && c <= '9') ? c - '0' : (c >= 'A' && c <= 'Z') ? 10 + c - 'A' : c == ' ' ? 36 : -1; }
+int setB(char c) { const int i = setA(c); return i == 36 ? -1 : i; }
+int setD(char c) { return (c >= 'A' && c <= 'Z') ? c - 'A' : c == ' ' ? 26 : -1; }
+bool isLetter(char c) { return c >= 'A' && c <= 'Z'; }
+
+// The six places as one number, or -1 when a character does not belong to its place's set.
+int64_t placeValue(const std::string& w) {
+    const int a = setA(w[0]), b = setB(w[1]), c = (w[2] >= '0' && w[2] <= '9') ? w[2] - '0' : -1;
+    const int d1 = setD(w[3]), d2 = setD(w[4]), d3 = setD(w[5]);
+    if (a < 0 || b < 0 || c < 0 || d1 < 0 || d2 < 0 || d3 < 0) return -1;
+    int64_t v = a;
+    v = v * 36 + b; v = v * 10 + c; v = v * 27 + d1; v = v * 27 + d2; v = v * 27 + d3;
     return v;
+}
+} // namespace
+
+uint32_t packCall28(const std::string& in, bool* portable) {
+    std::string s;
+    for (char ch : in) s += (ch >= 'a' && ch <= 'z') ? (char)(ch - 32) : ch;
+    s = trim(s);
+    for (int k = 0; k < kGroupCount; ++k)
+        if (s == kGroupNames[k]) return kBaseCall + (uint32_t)(k + 1);
+    if (s.size() > 2 && s.compare(s.size() - 2, 2, "/P") == 0) {          // "/P" alone is not a suffix
+        s.erase(s.size() - 2);
+        if (portable) *portable = true;                      // set even when what is left cannot be packed
+    }
+    if (s.compare(0, 4, "3DA0") == 0) s = "3D0" + s.substr(4);
+    else if (s.size() >= 3 && s[0] == '3' && s[1] == 'X' && isLetter(s[2])) s = "Q" + s.substr(2);
+    if (s.size() < 2 || s.size() > 6) return 0;
+    std::string left = s;  left.resize(6, ' ');              // the call from place 1
+    int64_t v = placeValue(left);
+    if (v < 0) {
+        std::string right = " " + s; right.resize(6, ' ');   // from place 2 (a 6-character call loses its last)
+        v = placeValue(right);
+    }
+    return v < 0 ? 0 : (uint32_t)v;
 }
 
 std::string unpackCall28(uint32_t v, bool portable) {
-    if (v > kBaseCall && v <= kBaseCall + (uint32_t)kNumGroups) return kGroups[v - kBaseCall - 1];
+    if (v > kBaseCall && v <= kBaseCall + (uint32_t)kGroupCount) return kGroupNames[v - kBaseCall - 1];
     if (v >= kBaseCall) return "";
+    static const char kD[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ ";
     char w[7]; w[6] = 0;
-    for (int k = 5; k >= 3; --k) { w[k] = kAlnum[v % 27 + 10]; v /= 27; }
-    w[2] = kAlnum[v % 10]; v /= 10;
+    w[5] = kD[v % 27]; v /= 27;
+    w[4] = kD[v % 27]; v /= 27;
+    w[3] = kD[v % 27]; v /= 27;
+    w[2] = (char)('0' + v % 10); v /= 10;
     w[1] = kAlnum[v % 36]; v /= 36;
-    w[0] = kAlnum[v];                    // < 37 by the range check above
-    std::string c = trim(w);
-    if (c.rfind("3D0", 0) == 0) c = "3DA0" + c.substr(3);
-    if (c.size() > 1 && c[0] == 'Q' && c[1] >= 'A' && c[1] <= 'Z') c = "3X" + c.substr(1);
-    if (portable && !c.empty()) c += "/P";
-    return c;
+    w[0] = kAlnum[v];                                        // 0-36: digit, letter or space
+    std::string s = trim(w);
+    if (s.compare(0, 3, "3D0") == 0) s = "3DA0" + s.substr(3);
+    else if (s.size() >= 2 && s[0] == 'Q' && isLetter(s[1])) s = "3X" + s.substr(1);
+    if (portable) s += "/P";
+    return s;
 }
 
 /* ★ The 50-bit call: eleven places, radix 39 · 38 · 38 · 2 · 38 · 38 · 38 · 2 · 38 · 38 · 38 — the 2s are "a '/'
@@ -201,20 +201,21 @@ std::string unpackCall50(uint64_t v) {
 }
 
 // ── grids ──
+/* ★ The 15-bit locator (JT65 field, K1JT QEX 2005): a 2°×1° square numbered V = 180·X + Y, where X is its
+ *  longitude column counted WEST from 180° E (0-179) and Y its latitude row counted north from 90° S (0-179).
+ *  32,767 = no locator. 32,400 sits one column past the end and wraps back to column 0 (the date line). */
 uint16_t packGrid15(const std::string& g) {
     if (!isGrid4(g)) return 32767;
-    // the square's corner + the middle of its first subsquare, WSJT's grid2deg, west-positive
-    const double westLon = 180.0 - 20.0 * (g[0] - 'A') - 2.0 * (g[2] - '0') - 5.0 * 12.5 / 60.0;
-    const double lat = -90.0 + 10.0 * (g[1] - 'A') + (g[3] - '0') + 2.5 * 12.5 / 60.0;
-    const int ilong = (int)westLon, ilat = (int)(lat + 90.0);
-    return (uint16_t)(((ilong + 180) / 2) * 180 + ilat);
+    const int col = 10 * (g[0] - 'A') + (g[2] - '0');        // west→east 2° column from 180° W
+    const int row = 10 * (g[1] - 'A') + (g[3] - '0');        // 1° row from 90° S
+    return (uint16_t)(180 * (179 - col) + row);
 }
 
 std::string unpackGrid15(uint16_t v) {
     if (v > 180 * 180) return "";
-    const double lat = (double)(v % 180) - 90.0;
-    const double westLon = (double)(v / 180) * 2.0 - 180.0 + 2.0;
-    return deg2grid4(westLon, lat);
+    const int x = v / 180, row = v % 180;
+    const int col = (179 - x + 180) % 180;                   // x = 180 (v = 32,400) wraps to column 179
+    return deg2grid4(180.0 - 2.0 * col - 1.0, row - 90 + 0.5);
 }
 
 bool isSpotCall(const std::string& c) {
