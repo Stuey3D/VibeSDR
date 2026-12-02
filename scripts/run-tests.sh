@@ -834,6 +834,8 @@ if node scripts/check-directory-page.mjs; then pass=$((pass+1)); else fail=$((fa
 if node scripts/test-setup-bg-release.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ Background decoding and the decoder slots (2026-10-22): one radio → VFOs capped at the slots; several → the tier list.
 if node scripts/test-setup-bg-tiers.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ b101-bg-in-range Decode everything in range: the flow per radio, the question, Enable all / station / member ticks
+if node scripts/test-setup-bg-in-range.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if node scripts/test-setup-bench-stale.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 the QUICK / WIDE benchmark on the page: the CPU/RAM lines, the WIDE button only for a wide radio, the USB verdict, the app's same words.
 if node scripts/test-setup-bench-wide.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi

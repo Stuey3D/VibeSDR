@@ -27,6 +27,11 @@ struct Vfo {
      *  (centre Hz, vibe_wefax_stations.h). Its `hz` means nothing (0); every ticked frequency inside the capture runs a
      *  WEFAX decoder of its own, all in the VFO's ONE decoder slot. Stored as "fax":[4610000,7880000]; absent otherwise. */
     std::vector<double> fax;
+    /** ★★★ b101-bg-in-range (Stuart 12-02: "untick all HFDL or all DSC with a single click") — a BAND VFO's modes the owner
+     *  switched off (registry names: "WSPR", "JS8", "CW" …). Only DECODE EVERYTHING IN RANGE (vibe_bg_everything.h build)
+     *  writes it: the band's other modes run, these do not (BgRunner's bandOverride says -1 for them). Stored as
+     *  "off":["WSPR"]; absent on every other row. */
+    std::vector<std::string> off;
 };
 /** ★ At most this many frequencies on one "WEFAX stations" VFO: each is a demodulator and a WEFAX decoder (bounded: a
  *  chart in progress is ≤ 5.4 MB in its gallery copy), so 8 is ≤ ~50 MB in the worst case of eight charts at once. */
@@ -95,6 +100,18 @@ struct SatPasses {
     bool any() const { return on && anyPicked(); }
 };
 constexpr size_t kMaxSatPassBirds = 8;
+/** ★★★ b101-bg-in-range THE GROUPS of Decode everything in range — the planner's families, in its order (= the runner's
+ *  priority). "band" is the b101 family that meant every band-skimmer mode at once; it is still read (and means all the
+ *  band modes) so a setting saved by the RX888 onboarding build reads back the same. */
+inline const std::vector<std::string>& familyIds() {
+    static const std::vector<std::string> v = { "dsc", "navtex", "ft8", "ft4", "wspr", "fst4", "js8", "ft2", "jtty", "psk",
+                                                "q65", "msk144", "cw", "rttyham", "hfdl", "wefax", "rtty", "ndb", "sstv", "aprs" };
+    return v;
+}
+inline bool isFamilyId(const std::string& id) {
+    if (id == "band") return true;
+    const auto& f = familyIds(); return std::find(f.begin(), f.end(), id) != f.end();
+}
 struct Config {
     SatPasses sat;                 ///< ★ V12 beta90 — independent of `on` below
     bool on = false;
@@ -118,7 +135,27 @@ struct Config {
     std::vector<std::string> families;
     std::vector<std::string> skip;
     double famCentreHz = 0;
+    /** ★★★ b101-bg-in-range (Stuart 12-02) DECODE EVERYTHING IN RANGE, on every radio. Its groups' "Enable all" boxes are
+     *  the members' own ticks (`skip`); a whole group unticked is stored as ONE key, "<family>:*" (e.g. "hfdl:*"), so 105
+     *  HFDL frequencies off is one entry, not 105.
+     *   · famRateHz — an UNLOCKED radio's sample rate while background decoding has it (the span the plan is made for).
+     *     0 = the radio's own rate. Ignored on a locked range (its span is the lock's), where the hardware rate is locked,
+     *     and on an Airspy HF+ (a rate change there is refused — see the shim's lockedRate note).
+     *   · lockedWait — a LOCKED radio's answer to "run them while people are listening, or wait until listeners leave and use
+     *     their slots?": true = wait. Absent = run alongside (what every locked radio did before).
+     *  All absent = off: every older setting reads back unchanged. */
+    double famRateHz = 0;
+    bool lockedWait = false;
+    /** ★★★ b101-bg-in-range THE MASTER SWITCH (Stuart 12-02): `on` ("Background Decoding" at the top of the card) now governs
+     *  Decode everything in range too — b101 ran it with the switch off, a bug. A setting saved by the new flow says so
+     *  ("master":true beside everything / families); one from b101 that chose everything or families with the switch off
+     *  is read as ON (`migratedOn`, logged), so an existing set-up does not silently stop. */
+    bool migratedOn = false;
 };
+
+/** ★★★ b101-bg-in-range Does Decode everything in range (or a b101 family pick) run? Only under the master switch. The shim's
+ *  bgEffectiveCfg asks exactly this; nothing of the plan is built, tuned or started otherwise. */
+inline bool planRuns(const Config& c) { return c.on && (c.everything || !c.families.empty()); }
 
 constexpr size_t kMaxProfiles = 4;
 constexpr size_t kMaxVfos = 16;   // ★ a sensible ceiling; a SINGLE-radio server is capped lower, at its decoder slots
@@ -328,14 +365,19 @@ inline bool parse(const std::string& json, Config& out, std::string& err) {
     if (const auto* v = j.get("waitMin")) if (v->kind == antswitch::Json::Num) out.waitSec = (int)std::lround(v->n * 60.0);
     if (const auto* v = j.get("keepInRange")) if (v->kind == antswitch::Json::Bool) out.keepInRange = v->b;
     if (const auto* v = j.get("everything")) out.everything = v->kind == antswitch::Json::Bool && v->b;   // ★★★ rx888-everything
+    bool master = false;
+    if (const auto* v = j.get("master")) master = v->kind == antswitch::Json::Bool && v->b;   // ★★★ b101-bg-in-range
     {   // ★★★ b101 decode by family (bounded: 16 families, 400 skips, 32 characters a key)
-        static const char* const kFam[] = { "dsc", "navtex", "band", "hfdl", "wefax", "rtty", "ndb", "sstv" };
-        if (const auto* a = j.get("families"); a && a->kind == antswitch::Json::Arr)
-            for (const auto& f : a->a) {
-                if (f.kind != antswitch::Json::Str || out.families.size() >= 16) continue;
-                bool known = false; for (const char* k : kFam) if (f.s == k) known = true;
-                if (known && std::find(out.families.begin(), out.families.end(), f.s) == out.families.end()) out.families.push_back(f.s);
-            }
+        auto famList = [&](const char* key, std::vector<std::string>& to) {
+            if (const auto* a = j.get(key); a && a->kind == antswitch::Json::Arr)
+                for (const auto& f : a->a) {
+                    if (f.kind != antswitch::Json::Str || to.size() >= 32) continue;
+                    if (isFamilyId(f.s) && std::find(to.begin(), to.end(), f.s) == to.end()) to.push_back(f.s);
+                }
+        };
+        famList("families", out.families);
+        if (const auto* v = j.get("famRate")) if (v->kind == antswitch::Json::Num && v->n > 0 && v->n < 200e6) out.famRateHz = v->n;
+        if (const auto* v = j.get("lockedWait")) out.lockedWait = v->kind == antswitch::Json::Bool && v->b;
         if (const auto* a = j.get("skip"); a && a->kind == antswitch::Json::Arr)
             for (const auto& f : a->a)
                 if (f.kind == antswitch::Json::Str && !f.s.empty() && f.s.size() <= 32 && out.skip.size() < 400) out.skip.push_back(f.s);
@@ -359,6 +401,9 @@ inline bool parse(const std::string& json, Config& out, std::string& err) {
         { const std::string m = sp->str("skimMode", "auto"); out.sat.skimMode = (m == "live" || m == "catchup") ? m : "auto"; }
         if (const auto* v = sp->get("skimIq")) out.sat.skimIq = v->kind == antswitch::Json::Bool && v->b;
     }
+    // ★★★ b101-bg-in-range a b101 setting (no "master" key) that chose everything / families with the switch off ran
+    //     anyway; it is read as ON so it does not silently stop — and saves back in the new shape
+    if ((out.everything || !out.families.empty()) && !out.on && !master) { out.on = true; out.migratedOn = true; }
     if (out.waitSec < 0) out.waitSec = 0;
     if (out.waitSec > 24 * 3600) out.waitSec = 24 * 3600;
     const auto* ps = j.get("profiles");
@@ -384,6 +429,9 @@ inline bool parse(const std::string& json, Config& out, std::string& err) {
                     if (const auto* fx = vj.get("fax"); fx && fx->kind == antswitch::Json::Arr)
                         for (const auto& fj : fx->a)
                             if (fj.kind == antswitch::Json::Num && std::isfinite(fj.n) && fj.n > 0 && v.fax.size() < 64) v.fax.push_back(fj.n);
+                    if (const auto* of = vj.get("off"); of && of->kind == antswitch::Json::Arr)   // ★★★ b101-bg-in-range
+                        for (const auto& oj : of->a)
+                            if (oj.kind == antswitch::Json::Str && !oj.s.empty() && oj.s.size() <= 16 && v.off.size() < 16) v.off.push_back(oj.s);
                     p.vfos.push_back(v);
                 }
             /* ★★ BACKWARD COMPATIBILITY (V12 2026-10-27): a profile saved while NDB was a whole-radio profile kind
@@ -404,6 +452,7 @@ inline std::string toJson(const Config& c) {
     char b[64]; std::snprintf(b, sizeof b, "%g", c.waitSec / 60.0); o += b;
     if (!c.keepInRange) o += ",\"keepInRange\":false";
     if (c.everything) o += ",\"everything\":true";
+    if (c.everything || !c.families.empty()) o += ",\"master\":true";   // ★★★ b101-bg-in-range `on` is the master for these
     if (!c.families.empty()) {   // ★★★ b101 decode by family — absent = off
         o += ",\"families\":[";
         for (size_t i = 0; i < c.families.size(); i++) o += std::string(i ? "," : "") + "\"" + c.families[i] + "\"";
@@ -417,7 +466,10 @@ inline std::string toJson(const Config& c) {
         }
         o += "]";
     }
-    if (c.famCentreHz > 0) { char fc[48]; std::snprintf(fc, sizeof fc, ",\"famCentre\":%.0f", c.famCentreHz); o += fc; }   // ★★★ rx888-everything: absent = off (older settings read back unchanged)   // ★ absent = on (the default), so older settings read back unchanged
+    if (c.famCentreHz > 0) { char fc[48]; std::snprintf(fc, sizeof fc, ",\"famCentre\":%.0f", c.famCentreHz); o += fc; }
+    // ★★★ b101-bg-in-range — absent unless set (an older setting reads back byte for byte)
+    if (c.famRateHz > 0) { char fr[48]; std::snprintf(fr, sizeof fr, ",\"famRate\":%.0f", c.famRateHz); o += fr; }
+    if (c.lockedWait) o += ",\"lockedWait\":true";   // ★★★ rx888-everything: absent = off (older settings read back unchanged)   // ★ absent = on (the default), so older settings read back unchanged
     o += ",\"profiles\":[";
     for (size_t i = 0; i < c.profiles.size(); i++) {
         const auto& p = c.profiles[i];
@@ -433,6 +485,11 @@ inline std::string toJson(const Config& c) {
             if (!v.fax.empty()) {   // ★ a WEFAX stations VFO's ticks — absent on every other row
                 o += ",\"fax\":[";
                 for (size_t q = 0; q < v.fax.size(); q++) { std::snprintf(b, sizeof b, "%.0f", v.fax[q]); o += (q ? "," : "") + std::string(b); }
+                o += "]";
+            }
+            if (!v.off.empty()) {   // ★★★ b101-bg-in-range a band VFO's switched-off modes — absent on every other row
+                o += ",\"off\":[";
+                for (size_t q = 0; q < v.off.size(); q++) o += std::string(q ? "," : "") + "\"" + gallery::jsonEsc(v.off[q]) + "\"";
                 o += "]";
             }
             o += "}";

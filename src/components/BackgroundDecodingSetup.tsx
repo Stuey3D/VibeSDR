@@ -359,11 +359,21 @@ export default function BackgroundDecodingSetup(p: Props) {
         {'\n'}The moment anybody connects, background decoding stops and the radio goes back to exactly where it was left. What it
         decodes is kept in the gallery (GALLERY, under Server settings).
       </Text>
+      {/* ★★★ b101-bg-in-range (Stuart 12-02) the question per radio — AGENTS.md: a control works here or is not drawn. A
+          LOCKED range never moves, so "in range" means nothing there: it asks run-alongside or wait (lockedWait) instead. */}
+      {locked ? (<>
+        <Text style={[hint, { color: C.text }]}>Run background decoding while people are listening, or wait until listeners leave and use their slots?</Text>
+        <View style={[st.row, { flexWrap: 'wrap' }]}>
+          {key('Run while people listen', () => set((m) => { m.lockedWait = false; }), !model.lockedWait)}
+          {key('Wait until listeners leave', () => set((m) => { m.lockedWait = true; }), !!model.lockedWait)}
+        </View>
+        <Text style={hint}>On a low-end box (a Pi or similar) waiting is recommended {'—'} it saves CPU for listeners. The quick benchmark on the Setup page says how much room this one has.</Text>
+      </>) : (
       <View style={[st.row, { justifyContent: 'space-between' }]}>
-        <Text style={{ color: C.text, fontFamily: F, fontSize: 13, flex: 1 }}>Keep decoding stations still in range while listeners are on</Text>
+        <Text style={{ color: C.text, fontFamily: F, fontSize: 13, flex: 1 }}>Allow background decoding while listeners are on, for whatever is still within their range</Text>
         <Switch value={model.keepInRange} onValueChange={(v) => set((m) => { m.keepInRange = v; })}
           trackColor={{ false: C.trackOff, true: C.trackOn }} thumbColor={C.thumb} />
-      </View>
+      </View>)}
       {(!!p.keepName || p.adsbKeeps) && (
         <Text style={[hint, { borderLeftWidth: 3, borderLeftColor: C.warn, paddingLeft: 8 }]}>{p.keepName || 'ADS-B'} is this radio's background
           mode (BACKGROUND DECODING, above), so these profiles do not run. Choose Manual there to decode them instead.</Text>
@@ -371,7 +381,7 @@ export default function BackgroundDecodingSetup(p: Props) {
       {model.on && (<>
         {locked && (
           <Text style={hint}>{'This radio’s range is locked (' + (Math.max(0, p.lockCentre - half) / 1e6).toFixed(3) + '–'
-            + ((p.lockCentre + half) / 1e6).toFixed(3) + ' MHz): background VFOs must sit inside it. They decode all through their profile’s hours, listeners or not — the radio is never moved.'}</Text>
+            + ((p.lockCentre + half) / 1e6).toFixed(3) + ' MHz): background VFOs must sit inside it. ' + (model.lockedWait ? 'They decode once the last listener has left, and stop when anybody connects' : 'They decode all through their profile’s hours, listeners or not') + ' — the radio is never moved.'}</Text>
         )}
         {tiers ? (
           <Text style={hint}>On CPU-limited servers with a limited number of decoders, real listeners get decoder priority {'—'} the

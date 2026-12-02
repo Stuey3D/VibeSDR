@@ -29,7 +29,10 @@ export type BgSatPasses = { on: boolean; minEl: number; birds: { norad: number; 
 /** ★★★ beta94 one capture holds a Meteor pass and the ORBCOMM band (backgroundCapsJson "satBoth"; null = an older engine). */
 export type BgSatBoth = { needHz: number; minRate: number; narrow: string[] };
 export type BgModel = { on: boolean; waitMin: number; keepInRange: boolean; profiles: BgProfile[]; sat: BgSatPasses;
-  /** ★★★ b101 the web Setup page's Decode everything / decode by family (vibe_bgdecode_config.h everything, families, skip,
+  /** ★★★ b101-bg-in-range a LOCKED range's answer (vibe_bgdecode_config.h lockedWait): true = wait until listeners leave and
+   *  use their slots; false = run alongside them (what every locked radio did before). keepInRange is the unlocked radio's. */
+  lockedWait?: boolean;
+  /** ★★★ b101 the web Setup page's Decode everything in range / decode by family (vibe_bgdecode_config.h everything, families, skip, famRate, lockedWait,
    *  famCentre) — not edited in the app, CARRIED: a save from the app must not switch off what the owner chose there. */
   keep?: Record<string, unknown> };
 /** One downlink an unattended pass can keep (backgroundCapsJson "satPasses" — the engine's passKeepable list). */
@@ -132,7 +135,9 @@ export function parseBg(json: string | null | undefined): BgModel {
       m.on = !!j.on;
       m.waitMin = j.waitMin > 0 ? +j.waitMin : 5;
       m.keepInRange = j.keepInRange !== false;
-      for (const k of ['everything', 'families', 'skip', 'famCentre']) if (j[k] !== undefined) (m.keep ??= {})[k] = j[k];   // ★★★ b101 carried
+      m.lockedWait = j.lockedWait === true;   // ★★★ b101-bg-in-range
+      // ★★★ b101 carried; b101-bg-in-range: famRate too (the web Setup page's Decode everything in range)
+      for (const k of ['everything', 'families', 'skip', 'famCentre', 'famRate', 'master']) if (j[k] !== undefined) (m.keep ??= {})[k] = j[k];
       const sp = j.satPasses && typeof j.satPasses === 'object' ? j.satPasses : null;
       if (sp) {
         const birds: { norad: number; label: string }[] = Array.isArray(sp.birds)
@@ -165,7 +170,9 @@ export function parseBg(json: string | null | undefined): BgModel {
 export function collectBg(m: BgModel): string {
   const anything = m.profiles.some((p) => p.ism || p.ais || p.centre > 0 || p.vfos.some((v) => v.hz > 0 || v.dec === 'ndb-skim' || v.dec === 'wefax-stations'));
   const satAny = !!m.sat && (m.sat.on || m.sat.birds.length > 0 || m.sat.meteor || m.sat.orbcomm || m.sat.skim || m.sat.skimMode !== 'auto' || m.sat.skimIq);
-  if (!m.on && !anything && !satAny) return '';
+  // ★★★ b101-bg-in-range a carried web choice (Decode everything in range) or a locked range's answer is something set up too
+  const keepAny = !!m.keep && Object.keys(m.keep).length > 0;
+  if (!m.on && !anything && !satAny && !keepAny && !m.lockedWait) return '';
   const out: any = { on: m.on, waitMin: m.waitMin, profiles: m.profiles.map((p) => {
     const q: any = { centre: p.centre, from: p.from, to: p.to, vfos: p.vfos.map((v) => (v.fax ? { hz: v.hz, mode: v.mode, dec: v.dec, fax: v.fax } : { hz: v.hz, mode: v.mode, dec: v.dec })) };
     if (p.ism) q.ism = p.ism;
@@ -174,6 +181,7 @@ export function collectBg(m: BgModel): string {
   }) };
   if (!m.keepInRange) out.keepInRange = false;   // ★ absent = on, as the engine reads it
   if (m.keep) Object.assign(out, m.keep);         // ★★★ b101 the web page's family choice, carried untouched
+  if (m.lockedWait) out.lockedWait = true;        // ★★★ b101-bg-in-range absent = run alongside listeners
   if (satAny) {
     out.satPasses = { on: m.sat.on, minEl: m.sat.minEl, birds: m.sat.birds };   // ★ V12 beta90, the Setup page's order
     if (m.sat.meteor) out.satPasses.meteor = true;            // ★★★ beta94, absent unless set

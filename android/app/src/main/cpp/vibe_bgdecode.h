@@ -1697,7 +1697,11 @@ public:
                  *  wide PSK — digi::iqModes) off while a listener needs the room; FT8/FT4/WSPR carry on. The owner's own
                  *  word wins: a chip he set to Always is never eased, one he set Off stays off. Read at each gate period. */
                 auto ov = p_.bandOverride; auto off = c->chipsOff;
-                env.bandOverride = [ov, off](const std::string& m) -> int {
+                /* ★★★ b101-bg-in-range the modes the owner unticked for this band (Decode everything in range: Vfo::off) are
+                 *  simply not run here — whatever the server-wide word for the mode says. */
+                const std::vector<std::string> vOff = c->vfo.off;
+                env.bandOverride = [ov, off, vOff](const std::string& m) -> int {
+                    for (const auto& x : vOff) if (digi::sameName(m, x.c_str())) return -1;
                     const int own = ov ? ov(m) : 0;
                     if (own == 0 && off->load(std::memory_order_relaxed))
                         for (const auto& d : digi::iqModes()) if (m == d.name) return -1;
