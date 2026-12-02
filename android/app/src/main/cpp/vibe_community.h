@@ -837,9 +837,11 @@ inline std::vector<NavMsg> navFold(const std::vector<NavMsg>& copies) {
 }
 /** ★ The message's TITLE: its first line after the ZCZC header, ≤ 80 characters (the text is fetched when opened). */
 inline std::string navTitle(const std::string& text) {
+    // ★ 12-02: skip the ZCZC header LINE only when there is one. A headless copy (no ZCZC — "NAVTEX · Start lost") went
+    //   npos → 0 → 0 + 1 and lost its first character: the community map listed them as "AVTEX · Start lost" (Stuart).
     size_t p = text.find("ZCZC");
-    p = p == std::string::npos ? 0 : text.find('\n', p);
-    p = p == std::string::npos ? 0 : p + 1;
+    if (p != std::string::npos) { p = text.find('\n', p); p = p == std::string::npos ? text.size() : p + 1; }
+    else p = 0;
     while (p < text.size()) {
         size_t e = text.find('\n', p);
         if (e == std::string::npos) e = text.size();
