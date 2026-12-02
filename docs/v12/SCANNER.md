@@ -401,3 +401,25 @@ long band can be missed — M2/`server` fix that. On local hardware in **SNR** m
 local SNR (like the meter's own) is measured at the view centre, not the VFO — dBFS mode, or the view following the VFO
 (the default), is correct; M3 replaces it. The 390 pt layout rule is pinned in the source by the test; it still needs a
 look on a real phone with a long bookmark name. Nothing has been run on a device yet.
+
+## 16. M2 "watch, don't hop" — as built (b101, 2026-12-02, branch `b101-voice-skim`)
+
+Stuart + Mac Ha 11-30: M1 is slow "compared to a handheld" — a software round trip per channel. M2 reads the SERVER's live
+list instead (it already tests every channel in its capture on every spectrum frame):
+
+- **HF SSB → the voice skimmer** (`vibe_voice_skim.h` + `vibe_voice_core.h`, `src/services/voiceSkim.ts`): FAST "SSB Voice"
+  in ~1 s, CONFIRMED "LSB Voice 87%" in a few s, the sideband measured per voice. Off the shared FFT: tier A reads the
+  channeliser's bins directly (≤ 80 Hz bins: RTL 2.4 MS/s, HF+, RSP 2 MS/s — ~0.02 % of an M5 core for 40 m); tier B (the
+  RX888's 989 Hz bins) cuts duty-cycled slices (~1.7 % of an M5 core for all nine HF phone segments). Switch "voiceskim".
+- **Any other band scan → the channel check** (`rasterActive`): every raster channel inside the capture tested on each
+  averaged row (`{"type":"scanwatch"}` → `scanact`) — 130 × 12.5 kHz channels in a 2.4 MS/s row in ~50 µs.
+- **The engine** (`scanner.ts` `WatchView`, state `WATCHING`): tunes straight to a live (CONFIRMED) channel, confirms it on
+  audio (the ordinary settle/sample), stops; leaves `WATCH_GONE_MS` after the channel drops off the list (no silent hang);
+  FOUND fills from the list without stopping; a range wider than a movable capture is stepped a capture-width at a time.
+  MANUAL / BOOKMARKS: tags inside the capture are never probed; a live ★ (FAST is enough) is snapped to mid-stop. VOICE
+  ONLY (config `voiceOnly`, default on) — shown only where the server runs the voice skimmer. No list (old servers, OWRX,
+  Kiwi, local hardware): M1 exactly as before.
+- **Measured** (`scripts/test_scanner_watch.ts`, 30 seeds each): 40 m busy (15 voices, 3 carriers) — land on a voice: M1
+  median 3.8 s / 90 % 15.4 s with 31 false stops, M2 0.6 s / 1.1 s with 0; 80 m quiet (1 voice) — M1 median 36.6 s, 12 of 30
+  not within 2 min, 56 false stops; M2 0.6 s, 0 missed, 0 false. A ★ (4724 kHz) snapped 1.6 s after it went live.
+- **Web client:** voice marks on the waterfall (tap = the carrier in its sideband). The web client has no scanner yet (§0 C).
