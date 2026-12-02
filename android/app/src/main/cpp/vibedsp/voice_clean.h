@@ -198,6 +198,8 @@ void  vibe_voicenr_set_channel_snr(void* h, float db);
 void  vibe_voicenr_set_levels(void* h, float gainDb, float carrierDb);
 void  vibe_voicenr_process(void* h, float* io, int n);
 int   vibe_voicenr_latency(void* h);
+/** The strength in use (= the set strength unless Adaptive backed it off) — the status badge's live level. */
+float vibe_voicenr_strength_in_use(void* h);
 
 void* vibe_audionb_create(int sampleRate);
 void  vibe_audionb_destroy(void* h);

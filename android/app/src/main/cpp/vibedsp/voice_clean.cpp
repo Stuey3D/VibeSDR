@@ -1035,6 +1035,7 @@ void  vibe_voicenr_set_channel_snr(void* h, float db) { if (h) static_cast<Voice
 void  vibe_voicenr_set_levels(void* h, float gainDb, float carrierDb) { if (h) { static_cast<VoiceNR*>(h)->setInputGainDb(gainDb); static_cast<VoiceNR*>(h)->setCarrierDb(carrierDb); } }
 void  vibe_voicenr_process(void* h, float* io, int n) { if (h && io && n > 0) static_cast<VoiceNR*>(h)->process(io, n); }
 int   vibe_voicenr_latency(void* h) { return h ? static_cast<VoiceNR*>(h)->latency() : 0; }
+float vibe_voicenr_strength_in_use(void* h) { return h ? static_cast<VoiceNR*>(h)->strengthInUse() : -1.0f; }
 
 void* vibe_audionb_create(int sr) { return new AudioImpulseBlanker(sr); }
 void  vibe_audionb_destroy(void* h) { delete static_cast<AudioImpulseBlanker*>(h); }
