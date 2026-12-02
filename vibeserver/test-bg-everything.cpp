@@ -55,7 +55,8 @@ static void planChecks() {
     for (const auto& l : pl.left) std::printf("    left out: %s — %s\n", l.what.c_str(), l.why.c_str());
     ok(dec["dsc"] == 6, "DSC: all six MF/HF channels");
     ok(dec["navtex"] == 4, "NAVTEX: 424, 490, 518, 4209.5");
-    ok(dec["band"] == 12, "Band skimmers: all twelve bands 2200 m – 10 m");
+    { int bandVfos = 0; for (const auto& v : pl.profile.vfos) if (v.dec == "spots-band") bandVfos++;
+      ok(bandVfos == 12 && dec["ft8"] == 10, "Band skimmers: all twelve bands 2200 m – 10 m (FT8 on the ten that have it)"); }
     ok(dec["hfdl"] >= 90, "HFDL: every listed frequency (" + std::to_string(dec["hfdl"]) + ")");
     ok(dec["wefax"] >= 60, "WEFAX: every station frequency in range (" + std::to_string(dec["wefax"]) + ")");
     ok(dec["rtty"] == 6 && dec["ndb"] == 1 && dec["sstv"] == 5, "DWD RTTY 6, NDB 1, SSTV 5");
@@ -70,7 +71,7 @@ static void planChecks() {
     }
     ok(!vhf, "nothing above 32.4 MHz");
     ok(capOk, "HFDL ≤ 24 and WEFAX ≤ 8 frequencies a VFO");
-    ok(order && pl.profile.vfos.front().dec == "dsc" && pl.profile.vfos.back().dec == "sstv", "every row a known decoder; DSC first, SSTV last (the shed order)");
+    ok(order && pl.profile.vfos.front().dec == "dsc" && pl.profile.vfos.back().dec == "aprs-hf", "every row a known decoder; DSC first, APRS last (the shed order)");
     // ★ a VFO inside the window by the runner's own rule (place)
     bool inWin = true;
     for (const auto& v : pl.profile.vfos) {
@@ -108,7 +109,7 @@ static void familyChecks() {
     ok(empty.vfos() == 0 && empty.decoders() == 0, "no family chosen: no VFOs");
     bool listed = true;
     for (const auto& c : empty.cats) if (c.items.empty() || c.chosen) listed = false;
-    ok(listed && empty.cats.size() == ev::familyIds().size(), "…but every family still lists its stations (for the page)");
+    ok(listed && empty.cats.size() == ev::familyIds().size(), "…but every family still lists its stations (for the page): " + std::to_string(empty.cats.size()));
     ev::Select dsc; dsc.all = false; dsc.families = { "dsc", "hfdl" };
     const auto two = ev::build(kLock, kRate, dsc);
     int d = 0, h = 0, other = 0;
@@ -134,7 +135,7 @@ static void familyChecks() {
                                              for (double f : v.fax) if (std::fabs(f - 7e6) > bg::halfWindowHz(8e6) + 3000) inside = false; }
     for (const auto& c : win.cats) for (const auto& it : c.items) {
         if (it.key == "dsc:16804.5" && !it.in) outsideListed = true;
-        if (it.key == "band:40m" && it.in) bandOk = true;
+        if (it.key == "ft8:40m" && it.in) bandOk = true;   // ★ b101's one "band" family still means every band mode
     }
     ok(inside && outsideListed && bandOk && win.profile.centreHz == 7000000, "a chosen centre (7 MHz, 8 MS/s): only what fits, 40 m in, DSC 16804.5 'outside range'");
     // ★ the setting round trip, and an older one unchanged
@@ -152,6 +153,96 @@ static void familyChecks() {
        "the query: families + an escaped skip, every item keyed");
     ok(q.find("\"decoders\":9,") != std::string::npos, "…DSC 6 + NAVTEX 3 = 9 decoders");
     ok(ev::planFromQuery("GET /vibeserver/bgplan?rate=1 HTTP/1.1").find("error") != std::string::npos, "no centre: refused in words");
+}
+
+/** ★★★ b101-bg-in-range (Stuart 12-02) DECODE EVERYTHING IN RANGE on ANY radio: the list is whatever is decodable inside
+ *  centre ± usable span / 2 — an RTL at 2.4 MS/s on 6 MHz, an RTL on 2 m, 162 MHz, 1090 MHz; the groups' "Enable all" (a
+ *  whole group off = one "<family>:*" key) and single members; a band's unticked modes switched off in its Band VFO. */
+static void inRangeChecks() {
+    std::printf("── decode everything in range (any radio) ──\n");
+    namespace ev = bg::everything;
+    auto itemOf = [](const ev::Plan& p, const std::string& k) -> const ev::Item* {
+        for (const auto& c : p.cats) for (const auto& it : c.items) if (it.key == k) return &it;
+        return nullptr; };
+    auto inR = [&](const ev::Plan& p, const std::string& k) { const auto* it = itemOf(p, k); return it && it->in; };
+    auto catOf = [](const ev::Plan& p, const std::string& id) -> const ev::Cat* { for (const auto& c : p.cats) if (c.id == id) return &c; return nullptr; };
+    // 1. an RTL at 2.4 MS/s, RF centre 6 MHz (4.85–7.15 MHz usable)
+    const auto rtl = ev::build(6e6, 2.4e6);
+    std::string lst;
+    for (const auto& c : rtl.cats) for (const auto& it : c.items) if (it.in) lst += " " + it.key;
+    std::printf("    in range:%s\n", lst.c_str());
+    ok(inR(rtl, "ft8:40m") && inR(rtl, "ft4:40m") && inR(rtl, "js8:40m") && inR(rtl, "wspr:40m") && inR(rtl, "cw:40m") && inR(rtl, "rttyham:40m"),
+       "RTL 2.4 MS/s @ 6 MHz: 40 m FT8, FT4, JS8, WSPR, CW, RTTY all in range");
+    ok(inR(rtl, "ft8:60m") && inR(rtl, "dsc:6312") && inR(rtl, "hfdl:6559") && inR(rtl, "hfdl:5508"), "…and 60 m, DSC 6312, HFDL 5508 / 6559");
+    ok(!inR(rtl, "ft8:20m") && !inR(rtl, "navtex:518") && !inR(rtl, "dsc:8414.5") && !inR(rtl, "aprs:144800"), "…not 20 m, NAVTEX 518, DSC 8414.5 or 2 m APRS");
+    ok(rtl.whole.empty(), "…and no whole-radio mode in a 6 MHz window");
+    int bv = 0; for (const auto& v : rtl.profile.vfos) if (v.dec == "spots-band") { bv++; if (std::fabs(v.hz - 6e6) > bg::halfWindowHz(2.4e6)) bv = -99; }
+    ok(bv == 2, "one Band VFO each for 40 m and 60 m, inside the window");
+    { const auto* h = itemOf(rtl, "hfdl:8977"); ok(h && h->label.find("Reykjavik") != std::string::npos, "an HFDL member is named by its station: " + (h ? h->label : std::string("?"))); }
+    // ★ the station layout: station-table families carry their stations, band families do not
+    { const auto* h = itemOf(rtl, "hfdl:17919"); const auto* w = itemOf(rtl, "wefax:4610"); const auto* f8 = itemOf(rtl, "ft8:40m");
+      const auto* d = itemOf(rtl, "rtty:4583");
+      ok(h && h->st.size() >= 4 && h->f == "17919 kHz" && std::find(h->st.begin(), h->st.end(), std::string("Agana (Guam)")) != h->st.end(),
+         "HFDL 17919: every station that uses it (San Francisco, Molokai, Riverhead, Barrow, Guam), frequency alone '17919 kHz'");
+      ok(w && !w->st.empty() && w->f == "4610 kHz", "WEFAX 4610: its station from the NWS table (" + (w && !w->st.empty() ? w->st[0] : std::string("?")) + ")");
+      ok(d && d->st.size() == 1 && d->st[0] == "DWD Pinneberg", "weather RTTY: DWD Pinneberg");
+      ok(f8 && f8->st.empty(), "FT8 40 m: a band item, no station");
+      const std::string j = ev::planJson(rtl);
+      ok(j.find("\"k\":\"hfdl:8977\"") != std::string::npos && j.find("\"s\":[\"Reykjavik\"],\"f\":\"8977 kHz\"") != std::string::npos,
+         "…in the plan's JSON as s / f"); }
+    // 2. VHF / UHF windows
+    const auto two = ev::build(144.8e6, 2.4e6);
+    ok(inR(two, "aprs:144800") && inR(two, "ft8:2m") && inR(two, "ft4:2m") && !inR(two, "ft8:40m"), "RTL on 2 m: APRS 144.800, 2 m FT8 / FT4 — no HF");
+    ev::Select us; us.aprsHz = 144.390e6;
+    ok(inR(ev::build(144.8e6, 2.4e6, us), "aprs:144390"), "…APRS on the region's channel (144.390 in the Americas)");
+    const auto ais = ev::build(162e6, 2.4e6);
+    bool aisW = false, dscV = inR(ais, "dsc:156525"); for (const auto& w : ais.whole) if (w.id == "ais") aisW = true;
+    ok(aisW && !dscV, "162 MHz: AIS listed as a whole-radio mode (DSC ch 70 at 156.525 is outside 160.85–163.15)");
+    ok(inR(ev::build(157e6, 2.4e6), "dsc:156525"), "157 MHz: DSC channel 70 is a VFO");
+    bool adsb = false; for (const auto& w : ev::build(1090e6, 2.4e6).whole) if (w.id == "adsb") adsb = true;
+    ok(adsb, "1090 MHz: ADS-B listed as a whole-radio mode");
+    // 3. "Enable all": a group off is one key; re-ticked it is all back — a single member's own tick survives either way
+    ev::Select g; g.skip = { "hfdl:*" };
+    const auto off = ev::build(6e6, 2.4e6, g);
+    bool allOff = true; for (const auto& it : catOf(off, "hfdl")->items) if (!it.off) allOff = false;
+    bool noHfdl = true; for (const auto& v : off.profile.vfos) if (v.dec == "hfdl-stations") noHfdl = false;
+    ok(allOff && noHfdl && catOf(off, "hfdl")->decoders == 0, "group untick (hfdl:*): every HFDL member off, no HFDL VFO");
+    ok(catOf(off, "dsc")->decoders == catOf(rtl, "dsc")->decoders, "…the other groups untouched");
+    ev::Select g2; g2.skip = { "hfdl:5508" };
+    const auto one = ev::build(6e6, 2.4e6, g2);
+    ok(catOf(one, "hfdl")->decoders == catOf(rtl, "hfdl")->decoders - 1 && itemOf(one, "hfdl:5508")->off && !itemOf(one, "hfdl:6559")->off,
+       "a single member off (Stuart's Guam case): that one only, the rest keep running");
+    ok(catOf(ev::build(6e6, 2.4e6, ev::Select{}), "hfdl")->decoders == catOf(rtl, "hfdl")->decoders, "group re-ticked (key removed): all back");
+    // 4. a band MODE unticked: the band's VFO keeps running, that mode switched off in it
+    ev::Select ws; ws.skip = { "wspr:40m", "cw:*" };
+    const auto wp = ev::build(6e6, 2.4e6, ws);
+    bool fine = false;
+    for (const auto& v : wp.profile.vfos) if (v.dec == "spots-band" && std::fabs(v.hz - 7.06e6) < 60e3) {
+        auto has = [&](const char* m) { return std::find(v.off.begin(), v.off.end(), std::string(m)) != v.off.end(); };
+        fine = has("WSPR") && has("CW") && !has("FT8") && !has("JS8"); }
+    ok(fine, "WSPR 40 m + all CW unticked: the 40 m Band VFO runs with WSPR and CW off, FT8 / JS8 on");
+    ev::Select ws2; ws2.skip = { "ft8:60m", "ft4:60m", "wspr:60m", "fst4:60m", "js8:60m", "ft2:60m", "jtty:60m", "psk:60m", "cw:60m", "rttyham:60m",
+                                  "q65:60m", "msk144:60m" };
+    int bv2 = 0; for (const auto& v : ev::build(6e6, 2.4e6, ws2).profile.vfos) if (v.dec == "spots-band") bv2++;
+    ok(bv2 == 1, "every mode of 60 m unticked: no 60 m Band VFO at all");
+    // ★ older b101 keys still mean what they meant
+    ev::Select leg; leg.all = false; leg.families = { "band" }; leg.skip = { "band:40m" };
+    const auto lp = ev::build(6e6, 2.4e6, leg);
+    ok(!itemOf(lp, "ft8:60m")->off && itemOf(lp, "ft8:40m")->off && catOf(lp, "ft8")->chosen, "b101's \"band\" family and \"band:40m\" skip still read");
+    // 5. the setting: the new keys round trip, absent when unset; Vfo::off kept through toJson
+    bg::Config c; std::string err;
+    ok(bg::parse("{\"on\":true,\"waitMin\":5,\"everything\":true,\"skip\":[\"hfdl:*\",\"wspr:40m\"],\"famCentre\":6000000,\"famRate\":2400000,\"lockedWait\":true,\"profiles\":[]}", c, err)
+       && c.famRateHz == 2400000 && c.lockedWait && c.skip.size() == 2, "famRate, lockedWait and a group key read");
+    bg::Config c2;
+    ok(bg::parse(bg::toJson(c), c2, err) && c2.famRateHz == 2400000 && c2.lockedWait && c2.skip == c.skip, "…and written back the same (persisted across a restart)");
+    bg::Config o2; ok(bg::parse("{\"on\":true,\"waitMin\":5,\"profiles\":[]}", o2, err) && bg::toJson(o2).find("famRate") == std::string::npos
+                      && bg::toJson(o2).find("lockedWait") == std::string::npos, "an older setting: neither key appears");
+    bg::Config pc; pc.profiles = { wp.profile };
+    bg::Config pc2; ok(bg::parse(bg::toJson(pc), pc2, err) && bg::toJson(pc2) == bg::toJson(pc) && bg::toJson(pc).find("\"off\":[") != std::string::npos,
+                       "a Band VFO's switched-off modes survive toJson / parse");
+    // 6. the query carries the region's APRS channel
+    ok(ev::planFromQuery("GET /vibeserver/bgplan?centre=144800000&rate=2400000&all=1 HTTP/1.1", 144.390e6).find("\"k\":\"aprs:144390\"") != std::string::npos,
+       "the page's query: the server's own APRS channel");
 }
 
 /** ★★ The HFDL stations VFO DECODES: a real BgRunner (its own channeliser, 1.152 MS/s on 8.93 MHz), one VFO with four
@@ -351,6 +442,7 @@ int main() {
     if (const char* q = std::getenv("VIBE_EV_PLANQ")) { std::printf("%s\n", bg::everything::planFromQuery(q).c_str()); return 0; }
     planChecks();
     familyChecks();
+    inRangeChecks();
     hfdlDecodes();
     if (const char* e = std::getenv("VIBE_EV_BENCH")) bench(std::max(5.0, std::atof(e)));
     std::printf("\n%d passed, %d failed\n", passes, fails);
