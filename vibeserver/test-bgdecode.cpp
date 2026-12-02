@@ -562,6 +562,60 @@ static void runner() {
     ok(r.droppedSamples() == 0, "no IQ dropped at this pace (" + std::to_string((unsigned long long)r.droppedSamples()) + ")");
 }
 
+// ── 6a. ★★★ b101 — A STATION THAT KEYS UP OUT OF THE NOISE (12-02, Stuart's RX888: no NAVTEX file for hours) ──────────
+//     The clean-room NavtexRx took any bit well above the level its trackers expected for an impulse and never taught the
+//     trackers with it — so a station that came up out of the noise left them on the noise's level for good: every soft
+//     bit ~0, no lock, nothing filed, while RTTY (whose trackers learn every sample) went on decoding. Live 518 kHz is
+//     exactly that: gaps between stations' slots, then a station keys up. The runner test above has its station from the
+//     first sample, so it never saw it. Here the background VFO as the server builds it (BgRunner → DecoderHost, NAVTEX on
+//     the decoder tap), ten seconds of noise, then the station 30 dB up.
+static void navtexAfterQuiet() {
+    std::printf("── ★★★ b101: NAVTEX keying up after ten seconds of noise (BgRunner, 517.5 USB, the decoder tap) ──\n");
+    gallery::Store s; s.setDir(tmpDir("afterquiet"));
+    FileSlots slots("", [] { return 4; });
+    const double fs = 250000, centre = 500000;
+    bg::BgRunner r;
+    bg::BgRunner::Params p;
+    p.profileIdx = 0; p.sampleRate = fs; p.centreHz = centre; p.fftSize = 8192; p.slots = &slots; p.store = &s;
+    p.profile.centreHz = centre;
+    p.profile.vfos = { bg::Vfo{517500, "usb", "navtex"} };
+    r.start(p);
+    const auto bits = navBits("ZCZC GA41\r\nNITON NAVTEX WZ 1234\r\nDOVER STRAIT\r\nLIGHT BUOY 51-01.2N 001-31.8E UNLIT\r\nNNNN\r\n");
+    const double spb = fs / 100.0;
+    std::vector<vibedsp::cf32> iq; iq.reserve(16384);
+    double ph = 0, acc = 0; size_t made = 0;
+    std::mt19937 g(5); std::normal_distribution<float> n(0.0f, 0.002f);
+    auto emit = [&](double rf, double samples, float amp) {
+        acc += samples; const size_t k = (size_t)std::lround(acc);
+        for (; made < k; made++) {
+            ph += 2 * M_PI * (rf - centre) / fs; if (ph > M_PI) ph -= 2 * M_PI;
+            iq.push_back(vibedsp::cf32((float)(amp * std::cos(ph)) + n(g), (float)(amp * std::sin(ph)) + n(g)));
+            if (iq.size() == 16384) {
+                r.feedIq(iq.data(), (int)iq.size()); iq.clear();
+                std::this_thread::sleep_for(std::chrono::microseconds(300));
+            }
+        }
+    };
+    emit(518000, 10 * fs, 0.0f);                 // ★ ten seconds of the band's noise alone
+    emit(518000 + 85, fs, 0.1f);                 // the station keys up: a second of mark, phasing, the message
+    for (int b : bits) emit(518000 + (b > 0 ? 85 : -85), spb, 0.1f);
+    emit(518000 + 85, 2 * fs, 0.1f);
+    if (!iq.empty()) r.feedIq(iq.data(), (int)iq.size());
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    r.stop();
+    const std::string list = s.listJson("navtex", 20);
+    std::string body;
+    for (size_t at = 0; (at = list.find("\"f\":", at)) != std::string::npos; at++) {
+        std::string p0, ct;
+        if (!s.resolve(gallery::lineStr(list.substr(at - 1), "f"), p0, ct)) continue;
+        FILE* f = std::fopen(p0.c_str(), "r"); char b[512]; size_t k;
+        while (f && (k = std::fread(b, 1, sizeof b, f)) > 0) body.append(b, k);
+        if (f) std::fclose(f);
+    }
+    ok(body.find("ZCZC GA41") != std::string::npos && body.find("LIGHT BUOY 51-01.2N 001-31.8E UNLIT") != std::string::npos,
+       "★★★ the station that keyed up out of the noise is decoded and filed:\n" + body.substr(0, 400));
+}
+
 // ── 6b. ★★★ b95 — THE LENOVO'S NAVTEX COLLAPSE (Stuart 11-25: "why has my navtex dropped in performance?") ──────────
 //     beta92 (adf09a108) made BgRunner::feedIq TRY-lock its queue and DROP a chunk the worker held; b94 (3962c77a4) holds
 //     it instead. A NAVTEX VFO is an RxPipeline, NOT a Band VFO: a dropped chunk is never bridged, the samples either side
@@ -1386,6 +1440,7 @@ int main() {
     wefaxStations();
     navtexStations();
     runner();
+    navtexAfterQuiet();
     lenovoBusyQueue();
     pictureHoleBridged();
     hostBridgeHole();

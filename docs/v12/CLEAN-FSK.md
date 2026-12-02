@@ -57,7 +57,10 @@ median) — what keeps a wrong speed or stop length from passing frames.
 **NAVTEX (`navtex_rx`).** A bank of five tone-filter pairs a quarter-baud apart (±50 Hz of mistuning, the pair the
 signal sits in chosen on a few seconds of energy — not an AFC loop). Bit clock: the soft decision's magnitude
 averaged at 16 positions across the bit period; the strobe is steered to the widest opening. At the strobe the soft
-value is recomputed with that bit's own noise when the tones carry more energy than expected (impulses). Character
+value is recomputed with that bit's own noise when the tones carry more energy than expected (impulses). ★ 12-02: 25 such bits in
+a row (250 ms; a crash is 20-200 ms) are a new level, not an impulse — the trackers start afresh on it. Without that,
+a station keying up out of the noise (live 518 kHz, between slots) left the trackers on the noise for good: soft bits
+~0, no lock, nothing filed on Stuart's RX888 from the first clean-room build (vibeserver/test-bgdecode §6a). Character
 phase: 7 phases × DX/RX parity × 2 polarities, each scored with soft evidence — log-likelihood that a word repeats
 the VALID word 35 elements back, or that phasing-1 / α sit in the right positions — and a small penalty per invalid
 word; lock at a score of 16 and 6 clear of the rest; another phase takes over only when 8 ahead. FEC at the RX copy:

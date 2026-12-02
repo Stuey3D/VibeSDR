@@ -117,6 +117,7 @@ private:
     double baud_;
     fsk::Front front_;
     fsk::Atc atc_;
+    int hitRun_ = 0;                     // strobed bits in a row that read as impulses (see strobe_)
     fsk::Level level_;
     bool complexIn_ = false;
     // final-rate history
