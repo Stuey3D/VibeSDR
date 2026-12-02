@@ -191,6 +191,7 @@ import { SLANT_STEP, chartAlignStep, drawnAlign, parseAlign, wefaxAlignKey, wefa
 import { channelExcessDb, SQL_NEAR_CEIL_DB, SQL_NEAR_FLOOR_DB, SQL_NEAR_SMOOTH, SQL_AUTO_SEED_RISE } from '../../../src/services/squelchNeighbours';
 import { SqlAutoTrack } from '../../../src/utils/sqlAutoTrack';
 import { VS_SQL_OFF, vsSqlOn, vsSqlRestore } from '../../../src/services/vibeSquelch';
+import { peakStep, sScaleNorm, type PeakState } from '../../../src/constants/sigBar';
 
 /** The fastest an RTL-SDR can actually sustain over USB. Above this the dongle DROPS
  *  SAMPLES — audio glitches, gaps in the waterfall — and it does so silently, which is
@@ -6117,6 +6118,8 @@ function drawDbAxis(ctx: CanvasRenderingContext2D, W: number, H: number) {
 // ── Signal meter (derived from the SPEC bins — the shim sends no S-meter) ────
 
 let sigSmooth = 0;
+/** ★ 12-02 (Stuart): the main bar's peak-hold tick, as the app's standard bar draws it — shared logic, constants/sigBar.ts. */
+const barPeak: PeakState = { peak: 0, hold: 0 };
 let barSmooth = 0;   // ★ the main bar's fill on the S-meter scale (barNormOf, calibrated) — sigSmooth stays the squelch's
 /** ★ Module-level so the SPECTRUM FRAME handler can repaint the card's meter. It is set
  *  during UI init, which happens before any frame arrives; the `?.` covers the gap. */
@@ -6338,6 +6341,7 @@ function updateSignal(bins: Float32Array, centerHz: number, bwHz: number) {
   //      that falls back gently is readable.
   sigSmooth += (norm - sigSmooth) * (norm > sigSmooth ? 0.30 : 0.12);
   { const nb = barNormOf(sigDb + srvCalDb); barSmooth += (nb - barSmooth) * (nb > barSmooth ? 0.30 : 0.12); }   // ★ main bar only: S scale, calibrated
+  peakStep(barPeak, barSmooth);   // ★ 12-02 the bar's peak tick — the app's hold + decay, per frame (src/constants/sigBar.ts)
 
   // Feed the squelch control the same live scale and signal the main meter is drawing, so the ball
   // sits on exactly the level the fill is showing.
@@ -6940,21 +6944,14 @@ const SQL_OFF = VS_SQL_OFF;
  *  squelch needle drift with zoom. See updateSignal(). */
 const METER_MIN_DBFS = -121, METER_MAX_DBFS = -13;
 /** ★★ THE MAIN BAR ONLY (the frequency card's fill + its squelch line) — a real rig's S-meter scale, the app's printed one
- *  (src/constants/meters.ts METER_SCALES.smeter + meterPos, mirrored here): S1 S3 S5 S7 S9 +10 +20 +30 +40 +60 at their
+ *  (src/constants/meters.ts METER_SCALES.smeter + meterPos, shared via constants/sigBar.ts sScaleNorm): S1 S3 S5 S7 S9 +10 +20 +30 +40 +60 at their
  *  true dB, one tenth of the bar each, a label at the middle of its tenth — so S1…S9 take the first ~45 % in 6 dB S-units
  *  and the +dB divisions the rest, +60 near the end (Stuart 12-02: "most of these do s9+60"). Fed the CALIBRATED level
  *  (raw + srvCalDb), and the squelch line likewise, so the line still sits where the fill must reach.
  *  "its just a visual on the main bar only as we dont want to break the squelch": the squelch control, its ball and every
  *  other consumer stay on METER_MIN/MAX_DBFS above, raw. */
-const BAR_S_VALUES = [-121, -109, -97, -85, -73, -63, -53, -43, -33, -13];
 function barNormOf(db: number): number {
-  const v = BAR_S_VALUES, n = v.length;
-  if (!(db === db)) return 0;
-  let p: number;
-  if (db <= v[0]) p = 0.5 + (db - v[0]) / (v[1] - v[0]);
-  else if (db >= v[n - 1]) p = n - 0.5 + (db - v[n - 1]) / (v[n - 1] - v[n - 2]);
-  else { let i = 0; while (db > v[i + 1]) i++; p = i + 0.5 + (db - v[i]) / (v[i + 1] - v[i]); }
-  return Math.max(0, Math.min(1, p / n));
+  return sScaleNorm(db);   // ★ 12-02 the shared copy of exactly this map (src/constants/sigBar.ts → meters.ts meterPos 'smeter')
 }
 
 function toSUnit(dbfs: number): string {
@@ -13364,7 +13361,7 @@ function buildControls() {
     // sigSmooth is the meter's smoothed 0..1, and the three readings come from the same figures.
     signal:     () => icomSignal() ?? ({
       // ★ b101: the bar and the S-unit text are CALIBRATED (srvCalDb); `dbfs` stays the raw dBFS it is labelled as.
-      level: barSmooth, snr: snrSmooth, dbfs: lastSigDb, sUnit: toSUnit(lastSigDb + srvCalDb),
+      level: barSmooth, peak: barPeak.peak, snr: snrSmooth, dbfs: lastSigDb, sUnit: toSUnit(lastSigDb + srvCalDb),
       // ★ The squelch threshold in the SAME normalisation the gradient is drawn in, so the
       //   line lands exactly where the signal would have to reach to open the gate. −1 = off.
       //   Computed here rather than in the card: this is the scale the meter itself uses, and

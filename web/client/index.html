@@ -578,12 +578,24 @@ body.padTuck #mVfoDial, body.padTuck #mZoomDial {
 }
 #mSig {
   position: absolute; inset: 0;
-  /* ★★ 12-02 (Stuart): deeper, more contrasty — the app meter's own colours (src/constants/faceplate.ts meterGradHigh),
-     evenly spaced as the app draws them, and the same as the Traffic Light waterfall palette. */
-  background: linear-gradient(90deg, #bb1100 0%, #ff4400 33.3%, #ffaa00 66.7%, #00dd44 100%);
-  /* Width is set from the live signal level; the unfilled part stays dark. */
-  width: 0%; transition: width 0.12s linear;
+  /* ★★★ 12-02 (Stuart): "red amber green red" — ONE gradient on the WHOLE track at fixed S-unit points, the level only
+     REVEALS it (clip-path, set from the live level in mobile.ts paintBar). Red to S3, red → amber to S6, amber → green to
+     S9, green to S9+40, then a HARD edge to overload red. The stops are src/constants/sigBar.ts's (mobile.ts writes the
+     same gradient over this one at first paint); these are them on the bar's S scale — S3 15 %, S6 30 %, S9 45 %,
+     S9+40 85 %. The colours are the app meter's own and the Traffic Light waterfall palette's. */
+  background: linear-gradient(90deg, #bb1100 0%, #ff4400 15%, #ffaa00 30%, #00dd44 45%, #00dd44 85%, #ff1a00 85%, #ff1a00 100%);
+  clip-path: inset(0 100% 0 0); transition: clip-path 0.12s linear;
 }
+/* ★ 12-02 the app's peak-hold tick (faceplate peakLine): pale, so it is never taken for the amber squelch line; above
+   the colours, below the squelch line and the readout. The element spans the pill so a translateX of its own % is the
+   pill's (mobile.ts paintBar); the 2 px is its ::before. */
+#mPeak {
+  position: absolute; inset: 0; pointer-events: none; z-index: 1; will-change: transform;
+}
+#mPeak::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: rgba(255, 245, 200, 0.92);
+}
+#mPeak[hidden] { display: none; }
 /* ★ Drawn ON the gradient and above it, but BELOW the readout — the numbers must never be
    crossed by it. Amber against a green/red scale so it cannot be mistaken for signal. */
 #mSqlLine {
@@ -4746,6 +4758,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       </div>
       <div id="mPill">
         <div id="mSig"></div>
+        <div id="mPeak" hidden></div>
       <!-- ★★ THE SQUELCH THRESHOLD, ON THE METER. Without it the gate is invisible: audio
            stops and nothing on screen says the signal simply did not reach the level you set.
            The line marks exactly where it would have to get to, so you can watch a signal
