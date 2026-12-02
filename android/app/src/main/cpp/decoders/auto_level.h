@@ -1,5 +1,6 @@
 // auto_level.h — the picture decoders' one auto-level rule: the 2nd and 98th percentiles of a 256-bin histogram.
-// WEFAX stretches that range to 0…255 as each line is drawn (wefax_decoder.cpp updateAutoLevel); SSDV measures its
+// (The WEFAX receiver no longer uses it: since b101 decoders/radiofax.cpp draws a linear grey scale and the finishing stage,
+// vibe_wefax_finish.h, sets each chart's paper and ink.) SSDV measures its
 // pictures' contrast with it when a picture completes (balloon_ssdv.h Image::levels_). One place, so both read a picture
 // the same way.
 #pragma once

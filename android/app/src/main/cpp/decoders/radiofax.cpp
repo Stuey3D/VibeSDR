@@ -1,0 +1,565 @@
+// radiofax.cpp — VibeSDR's radiofacsimile (WEFAX) receiver. See radiofax.h for the standards it is written from, the
+// signal path and the contract; docs/v12/CLEAN-WEFAX-SSTV.md for the design notes, measurements and the clean-room
+// statement. Written for VibeSDR, 2026-12-02.
+#include "radiofax.h"
+#include "radiofax_kernels.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+namespace vibe {
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+/** Zeroth-order modified Bessel function of the first kind (power series) — for the Kaiser window. */
+double besselI0(double x) {
+    double s = 1.0, t = 1.0;
+    for (int k = 1; k < 40; ++k) { t *= (x / (2.0 * k)) * (x / (2.0 * k)); s += t; if (t < 1e-12 * s) break; }
+    return s;
+}
+
+int pop(uint16_t b) { int n = 0; while (b) { n += b & 1; b >>= 1; } return n; }
+
+/** Circular distance between two fractions of a line. */
+float cdist(float a, float b) { float d = std::fabs(a - b); d -= std::floor(d); return std::min(d, 1.0f - d); }
+
+int sanitiseLpm(int l) { return (l == 60 || l == 90 || l == 100 || l == 120 || l == 180 || l == 240) ? l : 120; }
+
+// ── line reading thresholds (grey 0 black … 1 white) ──
+constexpr float kBright = 0.55f;                  // a bin this light is white (paper)
+constexpr float kFlatStd = 0.04f;                 // bins this even …
+constexpr float kFlatPx = 0.06f;                  // … and pixels this even say nothing about chart or noise
+constexpr float kChartCorr = 0.30f;               // a line this like the one above continues it (a chart)
+constexpr float kPhRest = 0.25f, kPhLift = 0.45f, kPhFlank = 0.12f;   // a phasing line: rest dark, pulse clear, narrow (0 dB SNR: rest ~0.13, lift ~0.7; a dark satellite picture: 0.38, 0.35)
+constexpr float kAgree = 0.02f;                   // phasing pulses within ±2 % of a line agree
+constexpr int   kLookLen = 16, kLookOn = 10, kLookOff = 4, kLookMin = 12;   // chart / noise verdict (lines)
+constexpr int   kNoiseEnd = 360;                  // background: a picture that has been noise this long is over
+constexpr int   kBackfill = 30;                   // at most this many lines drawn from before a chart was recognised
+
+} // namespace
+
+WefaxDecoder::WefaxDecoder(int sampleRate, const Config& c) {
+    fs_ = sampleRate > 1000 ? sampleRate : 48000;
+    lpm_ = sanitiseLpm(c.lpm);
+    W_ = (c.imageWidth <= 0) ? 1809 : std::max(64, std::min(4096, c.imageWidth));
+    carrier_ = (std::isfinite(c.carrier) && c.carrier >= 600 && c.carrier <= 3000) ? c.carrier : 1900.0;
+    dev_ = (std::isfinite(c.deviation) && c.deviation >= 100 && c.deviation <= 1000) ? c.deviation : 400.0;
+    usePhasing_ = c.usePhasing; autoStart_ = c.autoStart; autoStop_ = c.autoStop;
+    const int bw = (c.bandwidth >= 0 && c.bandwidth <= 2) ? c.bandwidth : 1;
+
+    // ── the band-pass: a Kaiser-windowed low-pass, shifted up to the carrier, run at every D-th sample ──
+    // Its half-width = the deviation + a share of the picture's video bandwidth (half the pixel rate: 1809 Hz at 120 lpm,
+    // IOC 576). The share was measured, not assumed (tools/wefax-bench/wefax_synth.py + wefax_score.py, NOAA charts
+    // through SSB noise, docs/v12/CLEAN-WEFAX-SSTV.md): 0.20 → 760 Hz either side of the carrier. Wider keeps a clean
+    // chart a little sharper (SSIM 0.961 → 0.969 at 0.30) but lets in noise the eye sees first (3 dB: finished SSIM
+    // 0.64 → 0.53); narrower is quieter at 3 dB and softer everywhere else.
+    D_ = std::max(1, (int)std::lround(fs_ / 12000.0));
+    const double fsd = (double)fs_ / D_;
+    const double video = (double)lpm_ / 60.0 * W_ / 2.0;               // Hz: half the pixel rate
+    const double share[3] = { 0.10, 0.20, 0.35 };
+    const double half = std::min(dev_ + share[bw] * video, 0.42 * fsd);
+    K_ = std::max(16, (int)std::lround(0.004 * fs_)) | 1;                // ~4 ms, odd (a centre tap)
+    const double beta = 6.5;                                            // Kaiser β: ~−65 dB side lobes
+    std::vector<double> h((size_t)K_);
+    double hs = 0;
+    const double fc = half / fs_, mid = (K_ - 1) / 2.0, i0b = besselI0(beta);
+    for (int n = 0; n < K_; ++n) {
+        const double x = n - mid, r = x / mid;
+        const double sinc = x == 0 ? 2 * fc : std::sin(2 * kPi * fc * x) / (kPi * x);
+        h[(size_t)n] = sinc * besselI0(beta * std::sqrt(std::max(0.0, 1 - r * r))) / i0b;
+        hs += h[(size_t)n];
+    }
+    taps_.assign((size_t)K_ * 2, 0.0f);
+    const double w0 = 2 * kPi * carrier_ / fs_;
+    for (int n = 0; n < K_; ++n) {                                      // c[n] = h[n]·e^{jω n}, stored newest-last
+        const double v = h[(size_t)n] / hs;
+        const size_t i = (size_t)(K_ - 1 - n);
+        taps_[2 * i] = (float)(v * std::cos(w0 * n));
+        taps_[2 * i + 1] = (float)(v * std::sin(w0 * n));
+    }
+    in_.assign((size_t)(K_ - 1), 0.0f);                                 // history: silence before the first sample
+    inHead_ = 0;
+    zbuf_.assign(2, 0.0f);
+    // phase step (rad / output) → Hz → grey: f = step·fsd/2π; grey = (f − (carrier − dev)) / 2dev
+    gScale_ = (float)(fsd / (2 * kPi) / (2 * dev_));
+    gOffset_ = (float)(-(carrier_ - dev_) / (2 * dev_));
+
+    // ── the pixel clock ──
+    sppNum_ = fsd * 60.0 / lpm_;                                        // decimated samples a line
+    pxEnd_ = sppNum_ / W_;
+    line_.assign((size_t)W_, 0.0f);
+
+    // ── line reading: the Hann window and the three tone projections (start 300 / 675 Hz, stop 450 Hz) ──
+    win_.resize((size_t)W_);
+    for (int j = 0; j < W_; ++j) win_[(size_t)j] = (float)(0.5 - 0.5 * std::cos(2 * kPi * (j + 0.5) / W_));
+    const double tone[3] = { 300.0, 675.0, 450.0 };
+    for (int t = 0; t < 3; ++t) {
+        cosT_[t].resize((size_t)W_); sinT_[t].resize((size_t)W_);
+        const double cyc = tone[t] * 60.0 / lpm_;                     // cycles a line
+        for (int j = 0; j < W_; ++j) {
+            const double a = 2 * kPi * cyc * j / W_;
+            cosT_[t][(size_t)j] = (float)std::cos(a); sinT_[t][(size_t)j] = (float)std::sin(a);
+        }
+    }
+    work_.resize((size_t)W_); cur_.assign((size_t)W_, 0.0f); prevC_.assign((size_t)W_, 0.0f); ones_.assign((size_t)W_, 1.0f);
+    NB_ = std::max(16, std::min(200, W_ / 4));
+    bins_.assign((size_t)NB_, 0.0f); prevBins_.assign((size_t)NB_, 0.0f);
+
+    ring_.assign((size_t)kRing * (size_t)W_, 255);
+    info_.assign((size_t)kRing, LineInfo());
+    out_.resize((size_t)W_);
+    st_ = autoStart_ ? St::Wait : St::Free;
+}
+
+WefaxDecoder::WefaxDecoder(int sampleRate) : WefaxDecoder(sampleRate, Config()) {}
+WefaxDecoder::~WefaxDecoder() = default;
+
+WefaxDecoder::Stats WefaxDecoder::takeStats() { Stats s = stats_; stats_ = Stats(); return s; }
+
+// ── audio in ───────────────────────────────────────────────────────────────────────────────────────────────────────
+void WefaxDecoder::process(const int16_t* pcm, int n) {
+    if (!pcm || n <= 0) return;
+    for (int i = 0; i < n; ++i) {
+        const double a = std::abs((int)pcm[i]);
+        if (a > stats_.peak) stats_.peak = a;
+    }
+    const size_t old = in_.size();
+    in_.resize(old + (size_t)n);
+    vibedsp::convI16ToF32(pcm, in_.data() + old, n, 1.0f / 32768.0f);
+    stats_.samples += (uint64_t)n;
+    stats_.sumSq += (double)vibedsp::dotReal(in_.data() + old, in_.data() + old, n);
+    demodBlock_();
+}
+
+void WefaxDecoder::demodBlock_() {
+    // every output needs K_ samples: the newest at inHead_ + K_ − 1
+    const size_t avail = in_.size();
+    size_t outs = 0;
+    if (avail >= inHead_ + (size_t)K_) outs = (avail - inHead_ - (size_t)K_) / (size_t)D_ + 1;
+    if (outs == 0) return;
+    zbuf_.resize(2 + 2 * outs);
+    for (size_t m = 0; m < outs; ++m) {
+        const vibedsp::cf32 z = vibedsp::dotCplx(in_.data() + inHead_ + m * (size_t)D_, taps_.data(), K_);
+        zbuf_[2 + 2 * m] = z.real(); zbuf_[3 + 2 * m] = z.imag();
+    }
+    inHead_ += outs * (size_t)D_;
+    fbuf_.resize(outs);
+    rfx::phaseSteps(zbuf_.data(), fbuf_.data(), (int)outs);
+    // ★ a click (an FM threshold spike) is limited to a quarter of the black…white range beyond either end
+    rfx::stepsToGrey(fbuf_.data(), fbuf_.data(), (int)outs, gScale_, gOffset_, -0.25f, 1.25f);
+    zbuf_[0] = zbuf_[2 * outs]; zbuf_[1] = zbuf_[2 * outs + 1];
+    zbuf_.resize(2);
+    for (size_t m = 0; m < outs; ++m) pixel_(fbuf_[m]);
+    // drop what no output needs any more
+    if (inHead_ > 65536) { in_.erase(in_.begin(), in_.begin() + (std::ptrdiff_t)inHead_); inHead_ = 0; }
+}
+
+/** One decimated sample's grey, constant over [dsamp_, dsamp_ + 1): integrated into the pixels it overlaps. */
+void WefaxDecoder::pixel_(float g) {
+    const double t1 = (double)dsamp_ + 1.0;
+    double cur = (double)dsamp_;
+    const double pxLen = sppNum_ / W_;
+    while (pxEnd_ <= t1 + 1e-7) {
+        acc_ += g * (pxEnd_ - cur);
+        cur = pxEnd_;
+        line_[(size_t)linePos_] = (float)(acc_ / pxLen);
+        acc_ = 0;
+        ++pixel_n_;
+        pxEnd_ = (double)(pixel_n_ + 1) * sppNum_ / W_;
+        if (++linePos_ == W_) { linePos_ = 0; rawLine_(); }
+    }
+    acc_ += g * (t1 - cur);
+    ++dsamp_;
+}
+
+// ── one raw line ───────────────────────────────────────────────────────────────────────────────────────────────────
+void WefaxDecoder::rawLine_() {
+    const uint64_t k = rawLines_++;
+    ++stats_.lines;
+    uint8_t* row = row_(k);
+    for (int j = 0; j < W_; ++j) {
+        const float g = line_[(size_t)j];
+        row[j] = (uint8_t)(g <= 0 ? 0 : g >= 1 ? 255 : (int)(g * 255.0f + 0.5f));
+    }
+    LineInfo& li = infoAt_(k);
+    li = LineInfo();
+    readLine_(line_.data(), li);
+    step_(k, li);
+}
+
+void WefaxDecoder::readLine_(const float* g, LineInfo& li) {
+    // ── tones: the windowed line's energy at 300 / 675 / 450 Hz against all its (mean-removed) energy. A pure tone
+    //    reads 10, a black/white square wave ~8, noise a few hundredths. ──
+    const float mean = rfx::sum(g, W_) / (float)W_;
+    rfx::centreWindow(g, win_.data(), mean, work_.data(), W_);
+    const float e = vibedsp::dotReal(work_.data(), work_.data(), W_);
+    float lvl[3] = { 0, 0, 0 };
+    // ★ a tone swings black to white: a line whose (windowed) spread is under ~0.08 grey carries none
+    if (e > 0.0064f * 0.375f * (float)W_) {
+        for (int t = 0; t < 3; ++t) {
+            const float c = vibedsp::dotReal(work_.data(), cosT_[t].data(), W_);
+            const float s = vibedsp::dotReal(work_.data(), sinT_[t].data(), W_);
+            lvl[t] = 30.0f * (c * c + s * s) / ((float)W_ * e);
+        }
+    }
+    li.ioc288 = lvl[1] > lvl[0];
+    li.startLvl = std::max(lvl[0], lvl[1]);
+    li.stopLvl = lvl[2];
+    li.startTone = li.startLvl >= (float)kToneLevel() && li.startLvl > li.stopLvl;
+    li.stopTone = li.stopLvl >= (float)kToneLevel() && li.stopLvl > li.startLvl;
+
+    // ── bins: NB_ means across the line ──
+    for (int b = 0; b < NB_; ++b) {
+        const int a = (int)((int64_t)b * W_ / NB_), z = (int)((int64_t)(b + 1) * W_ / NB_);
+        bins_[(size_t)b] = rfx::sum(g + a, z - a) / (float)(z - a);
+    }
+    float bm = 0; for (float v : bins_) bm += v; bm /= NB_;
+    float bv = 0; for (float v : bins_) bv += (v - bm) * (v - bm);
+    const float bstd = std::sqrt(bv / NB_);
+    int bright = 0;
+    for (float v : bins_) bright += v > kBright;
+    li.flat = bstd < kFlatStd;
+    li.paper = bright >= (NB_ * 2) / 5;
+
+    // ── a phasing line: dark but for one white pulse (5 % of the line sent). The brightest window of a pulse's width
+    //    round the line (the seam is no matter) is the candidate; the line is a phasing line when that window stands
+    //    well clear of the rest, the rest is dark, and the pulse is narrow (the windows either side are as dark as the
+    //    rest). Window averages, not single bins: under heavy noise a bin misleads, 5 % of a line does not. ──
+    {
+        const int P = std::max(2, (NB_ * 5 + 50) / 100);
+        float tot = 0; for (float v : bins_) tot += v;
+        float win = 0; for (int b = 0; b < P; ++b) win += bins_[(size_t)b];
+        float best = win; int at = 0;
+        for (int b = 1; b < NB_; ++b) {
+            win += bins_[(size_t)((b + P - 1) % NB_)] - bins_[(size_t)(b - 1)];
+            if (win > best) { best = win; at = b; }
+        }
+        const float pulse = best / P, rest = (tot - best) / (NB_ - P);
+        float flank = 0;
+        for (int d = 1; d <= P; ++d) flank += bins_[(size_t)((at - d + NB_) % NB_)] + bins_[(size_t)((at + P - 1 + d) % NB_)];
+        flank /= 2 * P;
+        li.phRest = rest; li.phLift = pulse - rest; li.phFlank = flank - rest;
+        if (rest <= kPhRest && pulse - rest >= kPhLift && flank <= rest + kPhFlank) {
+            // the centre to a fraction of a pixel: pixels above half-way between the rest and the pulse, weighted by
+            // how far above, over the window and half a window either side (pixel j's centre is j + ½)
+            const float thr = 0.5f * (pulse + rest);
+            const int a0 = (int)((int64_t)((at - P / 2 + NB_) % NB_) * W_ / NB_);
+            const int n = (int)((int64_t)(2 * P) * W_ / NB_) + 1;
+            double sw = 0, sx = 0;
+            for (int i = 0; i < n; ++i) {
+                const float w = std::max(0.0f, g[(a0 + i) % W_] - thr);
+                sw += w; sx += w * (i + 0.5);
+            }
+            if (sw > 0) {
+                double c = (a0 + sx / sw) / W_;
+                c -= std::floor(c);
+                li.phasing = true; li.pulse = (float)c;
+            }
+        }
+    }
+    li.mean = mean;
+
+    // ── does it continue the line above? Pearson correlation with it, the best of a few small shifts, both of the
+    //    bins (coarse strokes under heavy noise) and of the pixels (fine detail the bins average away) ──
+    rfx::centreWindow(g, ones_.data(), mean, cur_.data(), W_);
+    const float pn = vibedsp::dotReal(cur_.data(), cur_.data(), W_);
+    const float pxStd = std::sqrt(pn / (float)W_);
+    li.flat = bstd < kFlatStd && pxStd < kFlatPx;
+    const bool special = li.startTone || li.stopTone || li.phasing;
+    float best = -1;
+    if (!li.flat && !special && prevSays_) {
+        if (bstd >= kFlatStd && prevBinStd_ >= kFlatStd) {
+            float pm = 0; for (float v : prevBins_) pm += v; pm /= NB_;
+            for (int sh = -1; sh <= 1; ++sh) {
+                float cov = 0;
+                for (int b = 0; b < NB_; ++b) cov += (bins_[(size_t)b] - bm) * (prevBins_[(size_t)((b + sh + NB_) % NB_)] - pm);
+                best = std::max(best, cov / (std::sqrt(bv) * prevBinStd_ * std::sqrt((float)NB_)));
+            }
+        }
+        if (pn > 0 && prevPn_ > 0) {
+            const float den = std::sqrt(pn * prevPn_);
+            for (int sh = -2; sh <= 2; ++sh) {
+                const int n = W_ - std::abs(sh);
+                const float c = sh >= 0 ? vibedsp::dotReal(cur_.data() + sh, prevC_.data(), n)
+                                        : vibedsp::dotReal(cur_.data(), prevC_.data() - sh, n);
+                best = std::max(best, c / den);
+            }
+        }
+        li.chart = best >= kChartCorr;
+    } else li.flat = true;                                          // nothing to compare with, or a tone / phasing
+    static const bool dbg = std::getenv("WEFAX_DEBUG") != nullptr;   // ★ every line's reading, for the bench
+    if (dbg)
+        std::fprintf(stderr, "line %llu: start %.2f stop %.2f bstd %.3f pxstd %.3f corr %.2f rest %.2f lift %.2f flank %.2f%s%s%s%s\n", (unsigned long long)rawLines_ - 1,
+                     li.startLvl, li.stopLvl, bstd, pxStd, best, li.phRest, li.phLift, li.phFlank, li.flat ? " flat" : "", li.chart ? " CHART" : "", li.phasing ? " PHASING" : "", li.paper ? " paper" : "");
+    prevSays_ = !(bstd < kFlatStd && pxStd < kFlatPx) && !special;
+    prevBins_.swap(bins_);
+    prevBinStd_ = bstd;
+    prevC_.swap(cur_);
+    prevPn_ = pn;
+}
+
+// ── the state machine ──────────────────────────────────────────────────────────────────────────────────────────────
+void WefaxDecoder::setPhase_(int p) {
+    if (p == phase_) return;
+    phase_ = p;
+    if (onPhase) onPhase(p);
+}
+
+void WefaxDecoder::lookPush_(int v) {
+    look_.push_back((int8_t)v);
+    if ((int)look_.size() > kLookLen) look_.erase(look_.begin());
+    const int n = lookCount_();
+    if (!lookOn_ && n >= kLookOn) lookOn_ = true;
+    else if (lookOn_ && (int)look_.size() >= kLookMin && n <= kLookOff) lookOn_ = false;
+}
+int WefaxDecoder::lookCount_() const { int n = 0; for (int8_t v : look_) n += v; return n; }
+
+/** The most pulse positions within ±kAgree of one another (round the seam), and their centre. */
+int WefaxDecoder::phasingAgree_(const std::vector<float>& pos, float& centre) const {
+    int best = 0; centre = -1;
+    for (float p : pos) {
+        if (p < 0) continue;
+        int n = 0; double sx = 0;
+        for (float q : pos) {
+            if (q < 0 || cdist(p, q) > kAgree) continue;
+            double d = q - p; d -= std::round(d);                    // q relative to p, in (−½, ½]
+            sx += d; ++n;
+        }
+        if (n > best) { best = n; double c = p + sx / n; c -= std::floor(c); centre = (float)c; }
+    }
+    return best;
+}
+
+void WefaxDecoder::beginPicture_() {
+    ++stats_.starts;
+    inPicture_ = true; postStop_ = false;
+    outLine_ = 0; picOther_ = 0; noiseRun_ = 0;
+    look_.clear(); lookOn_ = true;
+    if (onStart) onStart();
+}
+
+void WefaxDecoder::emit_(uint64_t raw) {
+    const uint8_t* a = row_(raw);
+    if (shift_ == 0) std::memcpy(out_.data(), a, (size_t)W_);
+    else {
+        const uint8_t* b = row_(raw + 1);
+        std::memcpy(out_.data(), a + shift_, (size_t)(W_ - shift_));
+        std::memcpy(out_.data() + (W_ - shift_), b, (size_t)shift_);
+    }
+    if (onLine) onLine(outLine_, (uint32_t)W_, out_.data());
+    ++outLine_;
+}
+
+void WefaxDecoder::emitUpTo_(uint64_t k) {
+    // a drawn line starting `shift_` pixels into raw line r runs into raw line r + 1
+    if (shift_ > 0 && k == 0) return;
+    int64_t last = (int64_t)(shift_ > 0 ? k - 1 : k);
+    const uint64_t oldest = k + 2 > (uint64_t)kRing ? k + 2 - (uint64_t)kRing : 0;
+    if (nextEmit_ < oldest) nextEmit_ = oldest;
+    // ★ hold back a run of tone lines at the end: a stop (or start) tone that has not fired yet. If it fires they are
+    //   never drawn (no 450 Hz stripes under a finished chart); if it does not, they are drawn a few lines late.
+    for (int held = 0; held < kToneWindow() && last >= (int64_t)nextEmit_; ++held) {
+        const LineInfo& q = infoAt_((uint64_t)last);
+        if (!q.startTone && !q.stopTone) break;
+        --last;
+    }
+    while ((int64_t)nextEmit_ <= last) emit_(nextEmit_++);
+}
+
+/** End the phasing period at line k: the verdict, then draw from raw line `from`. */
+bool WefaxDecoder::finishPhasing_(uint64_t k, uint64_t from, const char* why) {
+    char b[240];
+    const uint64_t n = phAny_ ? phLast_ - phFrom_ + 1 : k - phFrom_ + 1;
+    float centre = -1;
+    const int agree = phasingAgree_(phPos_, centre);
+    if (agree >= 5 && 3 * (uint64_t)agree >= n) {
+        // drawn pixel 0 is the one whose span [−½, ½) is centred on the pulse's centre
+        shift_ = (int)(((std::lround(centre * W_ - 0.5) % W_) + W_) % W_);
+        ++stats_.phasedUsed;
+        std::snprintf(b, sizeof b, "phasing: pulse at %.1f%% of the line, %d of %llu lines agree within \xc2\xb1%d%% \xe2\x80\x94 used (%s)",
+                      centre * 100.0, agree, (unsigned long long)n, (int)std::lround(kAgree * 100), why);
+    } else {
+        ++stats_.phasedRejected;
+        if (agree == 0)
+            std::snprintf(b, sizeof b, "phasing: no phasing pulse in %llu lines \xe2\x80\x94 rejected, the chart is drawn without it (%s)",
+                          (unsigned long long)n, why);
+        else
+            std::snprintf(b, sizeof b, "phasing: pulse at %.1f%% of the line, only %d of %llu lines agree within \xc2\xb1%d%% \xe2\x80\x94 "
+                          "rejected (fewer than a third), the chart is drawn without it (%s)",
+                          centre * 100.0, agree, (unsigned long long)n, (int)std::lround(kAgree * 100), why);
+    }
+    diag_(b);
+    st_ = St::Image;
+    phPos_.clear();
+    nextEmit_ = from;
+    look_.clear(); lookOn_ = true;
+    setPhase_(3);
+    emitUpTo_(k);
+    return true;
+}
+
+void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
+    char b[240];
+    // ── the tone windows ──
+    startBits_ = (uint16_t)(((startBits_ << 1) | (li.startTone ? 1 : 0)) & ((1u << kToneWindow()) - 1));
+    stopBits_ = (uint16_t)(((stopBits_ << 1) | (li.stopTone ? 1 : 0)) & ((1u << kToneWindow()) - 1));
+    const int sh = pop(startBits_), ph = pop(stopBits_);
+    stats_.bestStartHits = std::max(stats_.bestStartHits, sh);
+    stats_.bestStopHits = std::max(stats_.bestStopHits, ph);
+    stats_.bestStartLevel = std::max(stats_.bestStartLevel, (double)li.startLvl);
+    if (sh <= 2) startArmed_ = true;
+    if (ph <= 2) stopArmed_ = true;
+
+    // ── the chart / noise verdict ──
+    if (!li.flat) lookPush_(li.chart ? 1 : 0);
+
+    // ── the toneless-phasing window ──
+    phWin_.push_back(li.phasing ? li.pulse : -1.0f);
+    if ((int)phWin_.size() > kLookWindow()) phWin_.erase(phWin_.begin());
+    int lookAgree = 0; float lookCentre = -1;
+    if (li.phasing) { lookAgree = phasingAgree_(phWin_, lookCentre); stats_.bestLookAgree = std::max(stats_.bestLookAgree, lookAgree); }
+
+    const bool drawing = st_ == St::Free || st_ == St::Image;
+    bool stopNow = false;
+
+    // ── START: kToneHits of the last kToneWindow lines carry the start tone ──
+    if (sh >= kToneHits() && startArmed_ && st_ != St::Tone && st_ != St::Phasing) {
+        startArmed_ = false;
+        std::snprintf(b, sizeof b, "start tone on %d of the last %d lines%s \xe2\x80\x94 new chart%s", sh, kToneWindow(),
+                      li.ioc288 ? " (675 Hz: IOC 288)" : "", usePhasing_ ? ", looking for its phasing" : "");
+        diag_(b);
+        setPhase_(1);
+        beginPicture_();
+        st_ = St::Tone; toneAt_ = k; toneQuiet_ = 0;
+    } else if (st_ == St::Tone) {
+        // the tone is over after two lines without it (or 30 s on, whatever it is)
+        toneQuiet_ = li.startTone ? 0 : toneQuiet_ + 1;
+        if (toneQuiet_ >= 2 || k - toneAt_ > (uint64_t)(lpm_ / 2)) {
+            phFrom_ = toneQuiet_ >= 2 ? k - 1 : k + 1;
+            phAny_ = false; phPos_.clear(); chartRun_ = 0;
+            if (!usePhasing_) {
+                st_ = St::Image; nextEmit_ = phFrom_; look_.clear(); lookOn_ = true;
+                setPhase_(3);
+                emitUpTo_(k);
+            } else {
+                st_ = St::Phasing;
+                setPhase_(2);
+                for (uint64_t j = phFrom_; j <= k && st_ == St::Phasing; ++j) {
+                    const LineInfo& q = infoAt_(j);
+                    if (q.phasing) { phPos_.push_back(q.pulse); phLast_ = j; phAny_ = true; chartRun_ = 0; }
+                    else chartRun_ = (q.paper || (q.chart && q.mean >= 0.35f)) ? chartRun_ + 1 : 0;
+                }
+            }
+        }
+    } else if (st_ == St::Phasing && li.startTone && !phAny_) {
+        st_ = St::Tone; toneQuiet_ = 0;                            // the start tone came back (a line or two lost in it)
+    } else if (st_ == St::Phasing) {
+        if (li.phasing) { phPos_.push_back(li.pulse); phLast_ = k; phAny_ = true; chartRun_ = 0; }
+        else chartRun_ = (li.paper || (li.chart && li.mean >= 0.35f)) ? chartRun_ + 1 : 0;
+    }
+    if (st_ == St::Phasing) {
+        // the period ends where the chart begins (three chart lines in a row), after 10 lines with no pulse at all,
+        // or after a minute of it
+        const uint64_t len = k + 1 - phFrom_;
+        if (chartRun_ >= 3) finishPhasing_(k, k - 2, "the chart began");
+        else if (!phAny_ && len >= 10) finishPhasing_(k, phFrom_, "none after the start tone");
+        else if (len >= (uint64_t)lpm_) finishPhasing_(k, k + 1, "a minute of it");
+    }
+
+    // ── PHASING WITHOUT A START TONE: kLookHits of the last kLookWindow lines carry pulses that agree ──
+    if (usePhasing_ && li.phasing && lookAgree >= kLookHits() && (st_ == St::Free || st_ == St::Wait || (st_ == St::Image && picOther_ >= 20))) {
+        std::snprintf(b, sizeof b, "no start tone \xe2\x80\x94 it looks like phasing (%d of the last %d lines agree) \xe2\x80\x94 new chart",
+                      lookAgree, kLookWindow());
+        diag_(b);
+        setPhase_(2);
+        beginPicture_();
+        st_ = St::Phasing;
+        phPos_.clear(); phAny_ = false; chartRun_ = 0;
+        const uint64_t first = k + 1 - (uint64_t)phWin_.size();
+        phFrom_ = k;
+        for (size_t i = 0; i < phWin_.size(); ++i)
+            if (phWin_[i] >= 0 && cdist(phWin_[i], lookCentre) <= kAgree) { phFrom_ = first + i; break; }
+        for (uint64_t j = phFrom_; j <= k; ++j) {
+            const LineInfo& q = infoAt_(j);
+            if (q.phasing) { phPos_.push_back(q.pulse); phLast_ = j; phAny_ = true; }
+        }
+        phWin_.clear();
+    }
+
+    // ── STOP: kToneHits of the last kToneWindow lines carry the stop tone ──
+    if (ph >= kToneHits() && stopArmed_ && (drawing || st_ == St::Wait)) {
+        stopArmed_ = false;
+        if (drawing) {
+            std::snprintf(b, sizeof b, "stop tone on %d of the last %d lines%s", ph, kToneWindow(),
+                          autoStop_ ? " \xe2\x80\x94 chart complete, waiting for the next" : " \xe2\x80\x94 chart complete");
+            diag_(b);
+            ++stats_.stops;
+            setPhase_(4);
+            stopNow = true;
+            nextEmit_ = k + 1;                                    // the stop tone's own lines are not drawn
+            if (onStop) onStop();
+            inPicture_ = false;
+            look_.clear(); lookOn_ = false;
+            if (autoStop_) st_ = St::Wait;
+            else { st_ = St::Free; postStop_ = true; }
+            stopShow_ = 1;
+        }
+    }
+    if (stopShow_ && !li.stopTone && !stopNow) stopShow_ = 0;
+
+    // ── A CHART WITHOUT A START TONE OR PHASING: waiting (background), or free-running after a stop tone ──
+    const bool lookStart = lookOn_ && !li.flat && li.chart && (st_ == St::Wait || (st_ == St::Free && postStop_));
+    if (lookStart) {
+        const bool afterStop = postStop_ || stats_.stops > 0;
+        std::snprintf(b, sizeof b, st_ == St::Wait
+                      ? (afterStop ? "a chart after the stop tone, no start tone or phasing heard \xe2\x80\x94 new chart"
+                                   : "a chart out of the noise, no start tone or phasing heard (joined part-way) \xe2\x80\x94 new chart")
+                      : "a chart after the stop tone, no start tone or phasing heard \xe2\x80\x94 new chart");
+        diag_(b);
+        // draw it from where it began: back over the lines that read as chart (or said nothing), one noise line forgiven
+        uint64_t from = k; int miss = 0;
+        for (uint64_t j = k; j > 0 && k - (j - 1) <= (uint64_t)kBackfill && j - 1 + kRing > k + 1; --j) {
+            const LineInfo& q = infoAt_(j - 1);
+            if (q.startTone || q.stopTone || q.phasing) break;
+            if (q.chart || q.paper) { from = j - 1; miss = 0; }
+            else if (!q.flat && ++miss > 1) break;
+        }
+        beginPicture_();
+        st_ = St::Image;
+        nextEmit_ = from;
+    }
+
+    // ── draw ──
+    if (st_ == St::Free || st_ == St::Image) {
+        emitUpTo_(k);
+        if (st_ == St::Image && !li.phasing) ++picOther_;
+    }
+
+    // ── background: a picture that has gone back to noise for three minutes is over ──
+    if (autoStart_ && st_ == St::Image) {
+        noiseRun_ = lookOn_ ? 0 : noiseRun_ + 1;
+        if (noiseRun_ >= kNoiseEnd) {
+            std::snprintf(b, sizeof b, "the chart has been noise for %d lines \xe2\x80\x94 ended, waiting for the next", kNoiseEnd);
+            diag_(b);
+            st_ = St::Wait; inPicture_ = false;
+            look_.clear(); lookOn_ = false;
+        }
+    }
+
+    // ── what is arriving ──
+    int p;
+    if (stopShow_) p = 4;
+    else if (st_ == St::Tone) p = 1;
+    else if (st_ == St::Phasing) p = 2;
+    else if (li.startTone && sh >= 2) p = 1;
+    else if (st_ == St::Wait) p = 0;
+    else p = lookOn_ ? 3 : 0;
+    setPhase_(p);
+}
+
+} // namespace vibe

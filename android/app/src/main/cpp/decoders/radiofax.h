@@ -1,0 +1,190 @@
+// radiofax.h — VibeSDR's radiofacsimile (WEFAX) receiver: an FM subcarrier in an SSB passband in, picture lines out.
+//
+// Written for VibeSDR from the published standards, clean-room (docs/v12/CLEAN-WEFAX-SSTV.md, 2026-12-02):
+//   · WMO Manual on the Global Telecommunication System (WMO-No. 386), its radio-facsimile attachment, and the
+//     NWS "Worldwide Marine Radiofacsimile Broadcast Schedules" technical notes: a frequency-modulated subcarrier,
+//     black 1500 Hz and white 2300 Hz (1900 ± 400 Hz); 60 / 90 / 120 / 240 lines a minute; index of cooperation
+//     (IOC) 576 or 288, so a line of π·IOC pixels (1809 at IOC 576); a START signal that alternates black and white
+//     at 300 Hz (IOC 576) or 675 Hz (IOC 288) for 5–10 s; PHASING — black lines carrying a white pulse 5 % of a
+//     line wide — for ~30 s; the picture; a STOP signal alternating at 450 Hz for ~5 s, then black.
+//   · Station practice from the NWS, DWD and JMA radiofax schedules (docs/v12/WEFAX-STATIONS.md).
+// No other decoder's source was read in writing it. Every number below is either from those texts or was
+// measured on this decoder (tools/wefax-bench, vibeserver/test-wefax-phasing.cpp, test-wefax-demod.cpp).
+//
+// THE SIGNAL PATH (radiofax.cpp has the detail):
+//   int16 audio → a complex band-pass round the carrier (a Kaiser-windowed low-pass shifted up to 1900 Hz),
+//   evaluated only at every D-th sample (≈ 12 kHz out) → the instantaneous frequency (the phase step between
+//   successive outputs, a 4-wide atan2) → grey 0 … 1 → each pixel the AVERAGE of the grey over exactly its own
+//   slice of the line (an integrate-and-dump at a fractional pixel clock) → a raw line every 60/lpm seconds.
+//   Every raw line is then READ: its start/stop tone levels (a windowed projection at 300 / 675 / 450 Hz), whether
+//   it is a phasing line and where its pulse sits, and whether it continues the line above (a chart) or not (noise).
+//   A small state machine turns those readings into START / STOP / phase reports and decides which lines are drawn
+//   and where each drawn line begins (the phasing pulse's position).
+//
+// THE CONTRACT the callers rely on (vibe_decoder_host.h, vibe_bgdecode.h's gallery tap, the clients):
+//   onLine(n, w, px)  a picture line, n from 0 at each START, w = width(), grey 0 black … 255 white;
+//   onStart()         a new picture (0x02): start tone, phasing heard without one, or a chart out of the noise;
+//   onStop()          the stop tone (0x03);
+//   onPhase(p)        what is arriving, on change: 0 standing by · 1 start tone · 2 phasing · 3 receiving · 4 stop tone;
+//   onDiag(text)      why (into the server log and the client's decision log) — a few lines a chart.
+//   autoStart: draw nothing until a picture begins (a background VFO). Off: free-run, draw whatever is on the dial.
+//   autoStop:  stop drawing on the stop tone until the next picture begins. Off: the stop is reported, drawing goes on.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace vibe {
+
+class WefaxDecoder {
+public:
+    struct Config {
+        int    lpm        = 120;     // lines a minute: 60, 90, 100, 120, 180 or 240 (anything else → 120)
+        int    imageWidth = 1809;    // pixels a line (π × IOC; 1809 = IOC 576), clamped to 64 … 4096
+        double carrier    = 1900.0;  // Hz, the centre of black … white
+        double deviation  = 400.0;   // Hz, carrier − deviation = black, carrier + deviation = white
+        int    bandwidth  = 1;       // the band-pass: 0 narrow, 1 middle, 2 wide
+        bool   usePhasing = true;    // align the picture on its phasing pulse
+        bool   autoStart  = false;   // draw only once a picture has begun (background)
+        bool   autoStop   = false;   // stop drawing on the stop tone (background)
+    };
+    /** What the decoder heard since the last takeStats() — the background VFO's hourly log line. */
+    struct Stats {
+        uint64_t samples = 0;        // audio samples read
+        double   sumSq = 0;          // Σ (sample / 32768)²
+        double   peak = 0;           // largest |sample| (int16 units)
+        uint64_t lines = 0;          // raw lines read
+        int      bestStartHits = 0;  // most start-tone lines in any kToneWindow()
+        double   bestStartLevel = 0; // strongest start-tone line (0 … 10; a tone line reads over kToneLevel())
+        int      bestStopHits = 0;   // most stop-tone lines in any kToneWindow()
+        int      bestLookAgree = 0;  // most phasing lines agreeing in any kLookWindow()
+        int      starts = 0;         // pictures begun
+        int      stops = 0;          // stop tones
+        int      phasedUsed = 0;     // phasing verdicts: used …
+        int      phasedRejected = 0; // … and rejected
+    };
+
+    static constexpr int    kToneWindow() { return 10; }   // lines in the start/stop tone window …
+    static constexpr int    kToneHits()   { return 7; }    // … tone lines in it that make a start / a stop
+    static constexpr int    kLookWindow() { return 20; }   // lines in the toneless-phasing window …
+    static constexpr int    kLookHits()   { return 12; }   // … agreeing phasing lines in it that start a picture
+    static constexpr double kToneLevel()  { return 1.5; }  // a line whose tone level reads over this is a tone line
+
+    explicit WefaxDecoder(int sampleRate);
+    WefaxDecoder(int sampleRate, const Config& cfg);
+    ~WefaxDecoder();
+    WefaxDecoder(const WefaxDecoder&) = delete;
+    WefaxDecoder& operator=(const WefaxDecoder&) = delete;
+
+    /** Mono audio at the constructor's rate, any block size. */
+    void process(const int16_t* pcm, int n);
+
+    int width() const { return W_; }
+    int lpm() const { return lpm_; }
+    /** The stats so far, and start counting afresh. */
+    Stats takeStats();
+
+    std::function<void(uint32_t line, uint32_t width, const uint8_t* px)> onLine;
+    std::function<void()> onStart;
+    std::function<void()> onStop;
+    std::function<void(int phase)> onPhase;
+    std::function<void(const std::string&)> onDiag;
+
+private:
+    // ── what one raw line was read as ──
+    struct LineInfo {
+        float startLvl = 0, stopLvl = 0;   // 0 … 10
+        bool  startTone = false, stopTone = false;
+        bool  phasing = false;             // a phasing line …
+        float pulse = -1;                  // … with its pulse centre here (fraction of the line), else −1
+        bool  flat = true;                 // too little contrast to say chart or noise
+        bool  chart = false;               // continues the line above (vertical structure)
+        bool  paper = false;               // mostly white — a chart's paper (or the steady white after phasing)
+        bool  ioc288 = false;              // the start tone was at 675 Hz
+        float mean = 0;                    // the line's mean grey
+        float phRest = 1, phLift = 0, phFlank = 1;   // the phasing reading: the rest's grey, the pulse above it, its flanks above it
+    };
+    enum class St { Free, Wait, Tone, Phasing, Image };
+
+    void demodBlock_();
+    void pixel_(float g);
+    void rawLine_();
+    void readLine_(const float* g, LineInfo& li);
+    void step_(uint64_t k, const LineInfo& li);
+    void beginPicture_();
+    void emitUpTo_(uint64_t lastRaw);
+    void emit_(uint64_t raw);
+    void setPhase_(int p);
+    void diag_(const std::string& s) { if (onDiag) onDiag(s); }
+    void lookPush_(int v);
+    int  lookCount_() const;
+    int  phasingAgree_(const std::vector<float>& pos, float& centre) const;
+    bool finishPhasing_(uint64_t k, uint64_t imageFrom, const char* why);
+    uint8_t* row_(uint64_t raw) { return ring_.data() + (size_t)(raw % kRing) * (size_t)W_; }
+    LineInfo& infoAt_(uint64_t raw) { return info_.at((size_t)(raw % kRing)); }
+
+    static constexpr int kRing = 48;     // raw lines kept (backfill + the phasing seam)
+
+    // configuration
+    int fs_, lpm_, W_, D_, K_, NB_;
+    double carrier_, dev_;
+    bool usePhasing_, autoStart_, autoStop_;
+
+    // the band-pass + discriminator
+    std::vector<float> taps_;            // K_ complex taps, interleaved, time-reversed (newest sample last)
+    std::vector<float> in_;              // audio history + new samples (float)
+    size_t inHead_ = 0;                  // first sample still needed
+    std::vector<float> zbuf_;            // one block's complex outputs, interleaved, [0] = the previous block's last
+    std::vector<float> fbuf_;            // one block's phase steps
+    float gScale_ = 0, gOffset_ = 0;     // phase step → grey
+
+    // the pixel clock
+    double sppNum_ = 0;                  // decimated samples per line
+    uint64_t dsamp_ = 0;                 // decimated samples consumed
+    uint64_t pixel_n_ = 0;               // pixels completed (global)
+    double pxEnd_ = 0;                   // where the current pixel ends (decimated samples, global)
+    double acc_ = 0;                     // Σ grey × time in the current pixel
+    std::vector<float> line_;            // the raw line being built (grey 0 … 1)
+    int linePos_ = 0;
+
+    // line reading
+    std::vector<float> win_, ones_, cosT_[3], sinT_[3], bins_, prevBins_, work_, cur_, prevC_;
+    bool prevSays_ = false;                // the line above had something to compare with
+    float prevBinStd_ = 0, prevPn_ = 0;
+
+    // raw line history
+    std::vector<uint8_t> ring_;
+    std::vector<LineInfo> info_;
+    uint64_t rawLines_ = 0;              // raw lines completed (the next raw line's index)
+
+    // state
+    St st_ = St::Free;
+    int phase_ = -1;
+    uint16_t startBits_ = 0, stopBits_ = 0;     // the last kToneWindow() lines, bit 0 = newest
+    bool startArmed_ = true, stopArmed_ = true;
+    int  stopShow_ = 0;                          // lines left to show "stop tone"
+    std::vector<int8_t> look_;                   // chart (1) / noise (0) for the last non-flat lines, newest last
+    bool lookOn_ = false;
+    std::vector<float> phWin_;                   // pulse position (or −1) for the last kLookWindow() lines
+    int  toneQuiet_ = 0;                         // non-tone lines since the start tone
+    uint64_t toneAt_ = 0;                        // the line the start tone fired on
+    uint64_t phFrom_ = 0, phLast_ = 0;           // the phasing period's first line, its last phasing line
+    bool phAny_ = false;
+    std::vector<float> phPos_;                   // pulse positions in the phasing period
+    int  chartRun_ = 0;                          // chart lines in a row (ends the phasing period)
+    bool postStop_ = false;                      // free-running after a stop tone: a chart may begin a picture
+    bool inPicture_ = false;
+    int  picOther_ = 0;                          // non-phasing lines drawn in this picture
+    int  noiseRun_ = 0;                          // lines read as noise in a row (background: ends a false start)
+    int  shift_ = 0;                             // where a drawn line begins in the raw line (pixels)
+    uint64_t nextEmit_ = 0;                      // the next raw line to draw
+    uint32_t outLine_ = 0;                       // the next picture line number
+    std::vector<uint8_t> out_;
+
+    Stats stats_;
+};
+
+} // namespace vibe

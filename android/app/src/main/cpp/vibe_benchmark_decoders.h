@@ -20,7 +20,7 @@
 #pragma once
 #include "vibe_map_ceiling.h"
 #include "decoders/fsk_rx.h"
-#include "decoders/wefax_decoder.h"
+#include "decoders/radiofax.h"
 #include "decoders/sstv_decoder.h"
 #include "decoders/time_decoder.h"
 #include "decoders/ft8_decoder.h"

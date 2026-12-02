@@ -37,7 +37,7 @@
 #include "decoders/fsk_rx.h"
 #include "vibe_station_store.h"
 #include "decoders/rtty_auto.h"
-#include "decoders/wefax_decoder.h"
+#include "decoders/radiofax.h"
 #include "decoders/sstv_decoder.h"
 #include "decoders/time_decoder.h"
 #include "decoders/ft8_decoder.h"
@@ -1347,10 +1347,10 @@ private:
         const double pk = st.peak > 0 ? 20.0 * std::log10(st.peak / 32768.0) : -120.0;
         char b[640];
         std::snprintf(b, sizeof b, "wefax: %s on %s: audio %.1f dBFS rms (peak %.1f); %llu lines read; start tone at best %d of %d lines "
-                      "(%d start a chart; strongest line %.1f, a tone line reads over 3.5), stop tone at best %d of %d; phasing at best "
+                      "(%d start a chart; strongest line %.1f, a tone line reads over %.1f), stop tone at best %d of %d; phasing at best "
                       "%d of %d lines agreeing (%d start a chart without a tone); %d chart(s) begun, %zu saved; phasing %d used, %d rejected",
                       ending ? "the part-hour before it stopped" : "the last hour", (env_.wefaxHourly + (ending ? " (" + std::to_string((int)std::lround(secs / 60.0)) + " min)" : std::string())).c_str(),
-                      rms, pk, (unsigned long long)st.lines, st.bestStartHits, WefaxDecoder::kToneWindow(), WefaxDecoder::kToneHits(), st.bestStartLevel,
+                      rms, pk, (unsigned long long)st.lines, st.bestStartHits, WefaxDecoder::kToneWindow(), WefaxDecoder::kToneHits(), st.bestStartLevel, WefaxDecoder::kToneLevel(),
                       st.bestStopHits, WefaxDecoder::kToneWindow(), st.bestLookAgree, WefaxDecoder::kLookWindow(), WefaxDecoder::kLookHits(),
                       st.starts, saved, st.phasedUsed, st.phasedRejected);
         log(b);

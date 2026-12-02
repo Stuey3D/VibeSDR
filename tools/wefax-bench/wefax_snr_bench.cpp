@@ -2,12 +2,12 @@
 // rules on white) at 120 LPM through SSB noise (300–2700 Hz) at a known SNR in 2500 Hz, decoded by the shipping WefaxDecoder
 // (app options, no phasing); prints the lines decoded, a rough ink/paper agreement after the best shift, and the gallery's
 // tone meter (vibe_capture_quality.h ToneMeter::wefax) on the same audio.
-//   c++ -O2 -std=c++17 -I android/app/src/main/cpp tools/wefax-bench/wefax_snr_bench.cpp android/app/src/main/cpp/decoders/wefax_decoder.cpp -o wefax_snr_bench
+//   c++ -O2 -std=c++17 -I android/app/src/main/cpp tools/wefax-bench/wefax_snr_bench.cpp android/app/src/main/cpp/decoders/radiofax.cpp -o wefax_snr_bench
 // ★ Result on the M5, 11-28: meter 16.5 / 9.6 / 6.0 / 3.2 / 0.4 / −2.3 for 20 / 10 / 6 / 3 / 0 / −3 dB; lines 119 / 119 / 118 /
 //   117 / 91 / 0 of 120; agreement 57 / 56 / 53 / 36 / 33 / 0 %. The agreement is ROUGH (the raw decoder's grey levels, before
 //   the gallery's crisp finish, against a binary truth — ~57 % is its ceiling here), but the shape is the SSTV bench's: flat
 //   to 6 dB, worse from 3, lines lost at 0, nothing at −3 — so WEFAX's threshold is 0 dB in 2500 Hz, as SSTV's.
-#include "decoders/wefax_decoder.h"
+#include "decoders/radiofax.h"
 #include "vibe_capture_quality.h"
 #include <cmath>
 #include <cstdio>
