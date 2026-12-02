@@ -105,7 +105,7 @@ export function parseAmSync(m: unknown): AmSyncState | null {
 export function amSyncLines(s: AmSyncState | null, mode: string): string[] {
   if (!s || !isAmFamily(mode)) return [];
   const out: string[] = [];
-  if (isAmSync(mode)) out.push(s.lock ? `SYNC ${s.offHz >= 0 ? '+' : '−'}${Math.abs(s.offHz).toFixed(1)} Hz` : 'SYNC …');
+  if (isAmSync(mode)) out.push(s.lock ? `SYNC ${s.offHz >= 0 ? '+' : '−'}${Math.abs(s.offHz).toFixed(1)} Hz` : 'SYNC SEARCHING');
   if (s.notchHz) out.push(`NOTCH ${Math.abs(s.notchHz).toFixed(0)} Hz`);
   return out;
 }
@@ -113,7 +113,7 @@ export function amSyncReadout(s: AmSyncState | null, mode: string): string {
   if (!s || !isAmFamily(mode)) return '';
   const parts: string[] = [];
   if (isAmSync(mode)) {
-    parts.push(s.lock ? `SYNC ${s.offHz >= 0 ? '+' : '−'}${Math.abs(s.offHz).toFixed(1)} Hz` : 'SYNC …');
+    parts.push(s.lock ? `SYNC ${s.offHz >= 0 ? '+' : '−'}${Math.abs(s.offHz).toFixed(1)} Hz` : 'SYNC SEARCHING');
   }
   if (s.cut) {
     const k = (hz: number) => (hz / 1000).toFixed(1);
