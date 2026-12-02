@@ -66,6 +66,8 @@ def main():
     ap.add_argument('--real-val', default='', help='REAL sets held out (comma-separated, later recordings): calls read exactly, each epoch')
     ap.add_argument('--save-by', choices=['val', 'real'], default='val', help='keep the epoch with the best synthetic val CER, or the best real held-out (ties → lower CER)')
     ap.add_argument('--keep-epochs', action='store_true', help='also save every epoch as <out>.epN.pt (to score a few on the full contest)')
+    ap.add_argument('--real-min-elem', type=float, default=0.9, help='v8 spot-labelled sets (spotlabel.py): keep examples with at least this share of elements matching the keying')
+    ap.add_argument('--sleep-frac', type=float, default=0.0, help='after each batch sleep this fraction of its time — a duty cycle that keeps the Lenovo (a live server) cool and quiet')
     o = ap.parse_args()
     from cwgen import ALPHABET
     dev = 'cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu'   # ★ 12-01 the Lenovo's GTX 1650 (CUDA), the Mac's GPU (MPS)
@@ -80,9 +82,12 @@ def main():
     if o.real:
         Xs, Ls, Ns = [], [Ltr], [Ntr]
         for f in o.real.split(','):
-            rd = np.load(f); n = len(rd['feat'])
-            Xs.append(torch.from_numpy(rd['feat'])); Ls.append(torch.tensor(rd['label'].astype(np.int64))); Ns.append(torch.tensor(rd['label_len'].astype(np.int64)))
-            print(f'real {f}: {n} examples x {o.real_rep}', flush=True)
+            rd = np.load(f)
+            # ★ v8: a spot-labelled set carries the labeller's quality per example — keep the ones whose keying matched the call
+            k = (rd['elem_ok'] >= o.real_min_elem) if 'elem_ok' in rd else np.ones(len(rd['label']), bool)
+            n = int(k.sum())
+            Xs.append(torch.from_numpy(rd['feat'][k])); Ls.append(torch.tensor(rd['label'][k].astype(np.int64))); Ns.append(torch.tensor(rd['label_len'][k].astype(np.int64)))
+            print(f'real {f}: {n} examples x {o.real_rep}' + (f' (of {len(k)})' if n < len(k) else ''), flush=True)
         w = max(l.shape[1] for l in Ls)
         Ls = [torch.nn.functional.pad(l, (0, w - l.shape[1])) for l in Ls]
         Xre = torch.cat(Xs); Ltr, Ntr = torch.cat(Ls), torch.cat(Ns); del Xs, Ls, Ns
@@ -114,6 +119,9 @@ def main():
             loss = ctc(lp.transpose(0, 1).cpu(), Ltr[idx], torch.full((len(idx),), T, dtype=torch.long), Ntr[idx])
             opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 1.0); opt.step(); sched.step()
             tl += loss.item() * len(idx)
+            if o.sleep_frac > 0:
+                if dev == 'cuda': torch.cuda.synchronize()
+                tb = time.time(); time.sleep(o.sleep_frac * (tb - getattr(main, '_tb', tb))); main._tb = time.time()
         net.eval(); errs = []
         with torch.no_grad():
             for i in range(0, len(Xva), 256):

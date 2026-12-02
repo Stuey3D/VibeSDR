@@ -155,6 +155,85 @@ class Keying:
         return worst
 
 
+# ★★ v8 CONTEXT WINDOWS (--context): the isolated crops above teach reading a call in silence, but on the contest 40 of the 86
+#    calls v7 reads at 96 % from a clean crop were never spotted — 16 never read whole in the running text (the words around
+#    them), 24 read but in a caller's context. A context window keeps the REAL words either side, and is kept only when EVERY
+#    word in it is explained by a token — the contest words, the exchanges, or a call M9PSY spotted near that time — each laid
+#    out element by element with at most one wrong element and margin ≥ 1 over its one-element decoys. Label = the words.
+CONTEST_WORDS = ['CQ', 'TEST', 'TU', 'DE', 'K', 'R', 'QRZ', '?', 'AGN', 'NR', 'EE', 'TNX', '73', 'GL', 'UR', 'RR', 'QSL',
+                 '5NN', '599', 'ENN', '5NNN', 'NN', 'QRL', 'CFM', 'SRI', 'CL', 'BK', 'FB', 'GM', 'GA', 'GE', 'OK', 'UP', 'QRS', 'PSE', 'W']
+
+
+def exchange_tokens():
+    """CQ WW zones 1–40 as sent: digits, a leading zero, cut numbers (T = 0, N = 9, A = 1, E = 5), and run onto the report."""
+    out = set()
+    cut = {'0': 'T', '9': 'N', '1': 'A', '5': 'E'}
+    for z in range(1, 41):
+        for s in {str(z), f'{z:02d}'}:
+            forms = {s}
+            for i, ch in enumerate(s):
+                for f in list(forms):
+                    if f[i] in cut: forms.add(f[:i] + cut[f[i]] + f[i + 1:])
+            for f in forms: out.add(f); out.add('5NN' + f); out.add('599' + f)
+    return out
+
+
+def token_units(tk):
+    return sum(n for _, n in elements(tk))
+
+
+def explain(K, tokens, ws, we, u):
+    """The token that lays out over the keyed word [ws, we] with the fewest wrong elements (≤ 1), a margin ≥ 1 over its
+    one-element decoys, and no other token as good. → (token, errors, margin) or None."""
+    D = we - ws
+    best = []
+    for tk, un in tokens:
+        uu = D / max(1e-6, un - 0.3)                                       # marks smear by ~a third of a unit at the edges
+        if not (0.6 * u <= uu <= 1.6 * u): continue
+        r = min((K.align(tk, uu * f, ws - 3 * uu * f) + (uu * f,) for f in (0.94, 0.97, 1.0, 1.03, 1.06)), key=lambda z: z[0])
+        best.append((r[0], tk, r[2], r[3]))
+    if not best: return None
+    best.sort(key=lambda z: z[0])
+    bad, tk, spans, uu = best[0]
+    if bad > 1: return None
+    if len(best) > 1 and best[1][0] <= bad: return None                     # two tokens fit as well: ambiguous
+    mg = K.margin(tk, uu, spans)
+    return (tk, bad, mg) if mg >= 1 else None
+
+
+def context_window(e, x, a, b, u, call, tokens, rng):
+    """Grow a window from the call outwards, word by word, while every word is explained (≤ W rows). → (rows, text) or None."""
+    mark = e > 0.5
+    idx = np.where(mark)[0]
+    if not len(idx): return None
+    cuts = np.where(np.diff(idx) > 4.5 * u)[0]
+    words = [(int(idx[s]), int(idx[t])) for s, t in zip(np.r_[0, cuts + 1], np.r_[cuts, len(idx) - 1])]
+    ci = [i for i, (s0, s1) in enumerate(words) if s1 >= a and s0 <= b]
+    if len(ci) != 1: return None
+    ci = ci[0]
+    K = Keying(e)
+    lo, hi, text = ci, ci, [call]
+    grew = True
+    while grew:
+        grew = False
+        for side in (-1, 1):
+            j = lo - 1 if side < 0 else hi + 1
+            if j < 0 or j >= len(words): continue
+            s0 = words[j][0] if side < 0 else words[lo][0]; s1 = words[hi][1] if side < 0 else words[j][1]
+            if s1 - s0 + 2 * u * 3 > W - 60: continue
+            got = explain(K, tokens, words[j][0], words[j][1], u)
+            if not got: continue
+            if side < 0: lo = j; text.insert(0, got[0])
+            else: hi = j; text.append(got[0])
+            grew = True
+    if hi == lo: return None
+    g0 = (words[lo][0] - (words[lo - 1][1] if lo > 0 else -10 ** 6)) / u
+    g1 = ((words[hi + 1][0] if hi + 1 < len(words) else 10 ** 6) - words[hi][1]) / u
+    pa = max(0, words[lo][0] - int(min(150, (g0 - 2.5) * u))); pb = min(len(x), words[hi][1] + int(min(150, (g1 - 2.5) * u)))
+    if pb - pa > W - 40: return None
+    return pa, pb, ' '.join(text)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--patch', required=True); ap.add_argument('--spots', required=True); ap.add_argument('--out', required=True)
@@ -164,6 +243,7 @@ def main():
     ap.add_argument('--before', type=float, default=60); ap.add_argument('--after', type=float, default=8)
     ap.add_argument('--min-corr', type=float, default=0.55); ap.add_argument('--copies', type=int, default=4)
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--context', default='', help='also write CONTEXT windows (the real words around the call, every one explained) to this npz')
     o = ap.parse_args()
     rng = np.random.default_rng(o.seed)
     size = os.path.getsize(o.patch)
@@ -179,6 +259,9 @@ def main():
     U = 225.0 / np.geomspace(14, 55, 64)                                  # unit length in hops, 14–55 WPM
     feats, labels, texts, meta = [], [], [], []
     seen = set(); why = collections.Counter()
+    cfeat, clab, ctext = [], [], []
+    EXCH = exchange_tokens()
+    allsp = sorted(((s[2], s[0]) for s in S))
     for call, hz, ts in S:
         i0, i1 = np.searchsorted(tms, [(ts - o.before) * 1000, (ts + o.after) * 1000])
         if i1 - i0 < 200: why['no data'] += 1; continue
@@ -225,16 +308,30 @@ def main():
                 h = int(round(0.5 * u))
                 mk0 = np.where(mark[:max(0, a - h)])[0]; mk1 = np.where(mark[min(len(e), b + h):])[0]
                 g0 = (a - (mk0[-1] if len(mk0) else -10 ** 6)) / u; g1 = ((mk1[0] + b + h if len(mk1) else 10 ** 6) - b) / u
-                taken.append((a, b, float(prof[p]), mg, 1 - bad / nel, g0, g1, u, sid, rows, x))
+                taken.append((a, b, float(prof[p]), mg, 1 - bad / nel, g0, g1, u, sid, rows, x, e))
             found += taken
         if not found: why['no keyed match'] += 1; continue
-        for a, b, cc, mg, eok, g0, g1, u, sid, rows, x in found:
+        for a, b, cc, mg, eok, g0, g1, u, sid, rows, x, e in found:
             key = (int(sid), int(rows['t'][a]) // 500)
             if key in seen: why['dup'] += 1; continue
             seen.add(key)
             if g0 < 4.5 or g1 < 4.5: why['glued'] += 1; continue
+            if o.context and eok >= 0.9:
+                near_calls = {c for t_, c in allsp if abs(t_ - ts) <= 1200}
+                toks = [(tk, token_units(tk)) for tk in set(CONTEST_WORDS) | EXCH | near_calls]
+                got = context_window(e, x, a, b, u, call, toks, rng)
+                if got:
+                    ca, cb, ctx_text = got
+                    quiet = np.where(x.max(1) < 0.6)[0]
+                    if len(quiet) >= 200:
+                        win = x[quiet[rng.integers(0, len(quiet), W)]].copy()
+                        at = int(rng.integers(20, W - (cb - ca) - 20))
+                        win[at:at + cb - ca] = x[ca:cb]
+                        cfeat.append(win.astype(np.float16)); clab.append([ALPHABET.index(ch) + 1 for ch in ' ' + ctx_text + ' '])
+                        ctext.append(f"{ctx_text}|{call}"); why['context'] += 1
             # the crop: back to just after the previous keying, on to just before the next (each ≤ 0.8 s)
-            pa = a - min(150, int((g0 - 1) * u)); pb = b + min(150, int((g1 - 1) * u))
+            #   (2.5 units short of the neighbours' marks — their smeared tails read as a stray T/E: "TK1OV", "TOM3EVR")
+            pa = a - min(150, int((g0 - 2.5) * u)); pb = b + min(150, int((g1 - 2.5) * u))
             pa, pb = max(0, pa), min(len(x), pb)
             if pb - pa > W - 60: why['too long'] += 1; continue
             quiet = np.where(x.max(1) < 0.6)[0]
@@ -255,6 +352,11 @@ def main():
                         corr=M[:, 0].astype(np.float32), margin=M[:, 1].astype(np.float32), elem_ok=M[:, 2].astype(np.float32),
                         wpm=M[:, 3].astype(np.float32), gap0=M[:, 4].astype(np.float32), gap1=M[:, 5].astype(np.float32),
                         spot_t=M[:, 6], spot_hz=M[:, 7], rf=M[:, 8].astype(np.float32), sid=M[:, 9].astype(np.int64))
+    if o.context and cfeat:
+        L = np.zeros((len(clab), max(len(l) for l in clab)), np.int16); ln = np.array([len(l) for l in clab], np.int16)
+        for i, l in enumerate(clab): L[i, :len(l)] = l
+        np.savez_compressed(o.context, feat=np.stack(cfeat), label=L, label_len=ln, text=np.array(ctext))
+        print(f"{len(cfeat)} context windows → {o.context}; e.g. " + ' · '.join(t.split('|')[0] for t in ctext[:12]))
     calls = set(t.split('|')[0] for t in texts)
     print(f"{len(feats)} examples, {len(calls)} calls → {o.out}: {dict(why)}")
     print(f"corr median {np.median(M[:, 0]):.2f}, elements right median {np.median(M[:, 2]):.2f}, margin ≥1 {np.mean(M[:, 1] >= 1):.0%}, "
