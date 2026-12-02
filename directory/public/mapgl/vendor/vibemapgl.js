@@ -197,7 +197,14 @@
    *  anything that needs the style (a GeoJSON layer) waits for `ready`.
    *  Returns null where there is no WebGL 2: the host keeps Leaflet.
    */
+  /* ★★ b101 (Stuart 12-02: "the greyline should be on all maps — and the community map too") — EVERY map gets the
+   *  night shadow by default; a host that genuinely must not have it passes { night: false }. */
   function createNow(container, o) {
+    const vm = createNowBare(container, o);
+    if (vm && !(o && o.night === false)) vm.setNight(true);
+    return vm;
+  }
+  function createNowBare(container, o) {
     if (!webgl2()) return null;
     const ml = global.maplibregl, pm = global.pmtiles;
     if (!ml || !pm) throw new Error('vibemapgl: load vendor/maplibre-gl.js and vendor/pmtiles.js first');
