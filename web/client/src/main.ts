@@ -20891,6 +20891,7 @@ async function amateurTabBuild(): Promise<void> {
     onRadio: qs.get('onr') === '1',
     mine: qs.get('onr') === '1' && /^[0-9a-z]{1,16}$/.test(qs.get('mine') || '') ? qs.get('mine')! : '',
     tzOff, tzAbbr,
+    msgUrl: http ? new URL(galUrl('/vibeserver/digimsgs.json'), location.href).href : '',
   };
   // ★ The renderer source comes with the map, not with the page (see the import note at the top).
   //   Fetched even when the GPU map is on offer: the page falls back to it if MapLibre fails here.
@@ -20898,9 +20899,11 @@ async function amateurTabBuild(): Promise<void> {
   // ★★ b100 main.ts split: the map's page itself (digiMapPage.ts) comes with them too — never part of the first visit
   let html: string;
   try {
-    const [kit, m, mc, pg] = await Promise.all([probeMapGL(), loadVibemapSource(), import('./generated/mapChromeSource'),
-      import('./digiMapPage')]);
-    html = pg.spotsMapHtml(page, kit, m.VIBEMAP_JS, { layer, focus, window: win }, mc.MAP_CHROME_JS);
+    // ★★★ b101 and the MESSAGES tab's code (digiMsgsStandalone.ts as one plain script) · ★★★ 11-30 the track layer (a
+    //    station's card frame) — both restored after the b101-map-open merge took this block from a branch without them
+    const [kit, m, mc, pg, dm, tl] = await Promise.all([probeMapGL(), loadVibemapSource(), import('./generated/mapChromeSource'),
+      import('./digiMapPage'), import('./generated/digiMsgsSource'), import('./generated/trackLayerSource')]);
+    html = pg.spotsMapHtml(page, kit, m.VIBEMAP_JS, { layer, focus, window: win }, mc.MAP_CHROME_JS, dm.DIGI_MSGS_JS, tl.TRACK_LAYER_JS);
   } catch (e) {
     // ★ A dropped link while the map's code was on its way: say so in this tab rather than leaving it blank.
     console.error('[map] the map could not load', e);
