@@ -262,7 +262,7 @@ export function sondeCardRows(s: Sonde, rx: LatLon | null = null): Array<{ group
   else if (s.killTimer != null) st.push(['Burst-kill timer', sondeDur(s.killTimer)]);
   if (s.sats != null) st.push(['GPS', `${s.sats} satellites${s.gpsTime ? ` · ${utc(s.gpsTime)}` : ''}`]);
   else if (s.gpsTime) st.push(['GPS time', utc(s.gpsTime)]);
-  if (s.calOf && s.cal < s.calOf) st.push(['Calibration', `${s.cal} of ${s.calOf} received`]);
+  if (s.enc && s.calOf && s.cal < s.calOf) st.push(['Calibration', `${s.cal} of ${s.calOf} received`]);
   g.push({ group: 'SONDE', rows: st });
   const rc: Array<[string, string]> = [['Heard on', sondeMHz(s.hz)]];
   if (s.txHz && Math.abs(s.txHz - s.hz) > 500) rc.push(['Its own frequency', sondeMHz(s.txHz)]);
@@ -322,6 +322,9 @@ export function sondeAltLegend(): string {
     + `<div>${sondeBurstIcon(30000).html.replace('width="16" height="16"', 'width="11" height="11"')} Where a falling sonde burst (its highest point)</div>`;
 }
 /** ★ b101 One sonde's track for the all-tracks layer: its points and each SEGMENT's colour (the altitude it starts at). */
+/** ★ b101 a segment takes the colour of its altitude to the nearest 250 m: the hue still moves smoothly to the eye, and
+ *  neighbouring segments of one band join into one line (tracklayer.js draws a line per colour run, not per point). */
+export const SONDE_TRAIL_STEP_M = 250;
 export interface SondeTrailLine { key: string; pts: [number, number][]; cols: string[] }
 /** ★ b101 Every sonde's track at once (the map's `allTrails`), the live position appended where it has moved on. */
 export function sondeAllTrails(r: SondeReport | null, prefix = ''): SondeTrailLine[] {
@@ -331,7 +334,7 @@ export function sondeAllTrails(r: SondeReport | null, prefix = ''): SondeTrailLi
     const tr = s.track.slice();
     if (s.lat != null && s.lon != null) { const l = tr[tr.length - 1]; if (!l || l[0] !== s.lat || l[1] !== s.lon) tr.push([s.lat, s.lon, s.alt ?? l?.[2] ?? 0]); }
     if (tr.length < 2) continue;
-    out.push({ key: prefix + s.serial, pts: tr.map((p) => [p[0], p[1]] as [number, number]), cols: tr.slice(0, -1).map((p) => sondeAltColour(p[2])) });
+    out.push({ key: prefix + s.serial, pts: tr.map((p) => [p[0], p[1]] as [number, number]), cols: tr.slice(0, -1).map((p) => sondeAltColour(Math.round(p[2] / SONDE_TRAIL_STEP_M) * SONDE_TRAIL_STEP_M)) });
   }
   return out;
 }
