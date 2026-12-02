@@ -10,6 +10,10 @@
 
 namespace hh {
 
+/** ★★ 12-02 (Stuart): the waterfall brightness DEFAULT in dB — what used to read +5 now reads 0. The stored value keeps
+ *  its meaning (the processor's dB offset); the DISPLAY row shows stored − this. Mirrors src/utils/wfBright.ts. */
+constexpr double WF_BRIGHT_BASE = 5;
+
 struct Settings {
     int step = 1000;               // Hz (the web's default `step`)
     std::string palette = "Jet";   // ★ the app's production default
@@ -18,7 +22,7 @@ struct Settings {
     //   (Smooth, 5 — 6 × the feed). No 20 (it judders on other devices — feedback_waterfall_core_rules). 15 by default:
     //   "that would be the setting I would use it at the most as it matches the settings i use on the web client".
     int speed = 4;
-    double contrast = 0, sharpness = 5, wfBrightness = 0;
+    double contrast = 0, sharpness = 5, wfBrightness = WF_BRIGHT_BASE;
     int specRate = 10;             // real spectrum frames a second asked of the engine: 5 / 10 / 20 — ★ 10, as every server's
                                    //   default (Stuart, 2026-11-07); the waterfall's output clock stays 30 rows/s regardless
     int screenOffMin = 0;          // 0 = never
@@ -64,6 +68,9 @@ struct Settings {
         contrast = j["contrast"].num(contrast);
         sharpness = j["sharpness"].num(sharpness);
         wfBrightness = j["wfBrightness"].num(wfBrightness);
+        // ★★ 12-02 ONE-TIME MIGRATION (src/utils/wfBright.ts): a file from before the move (no wfBrightV) holding the old
+        //    untouched 0 → the new default; any other value is the user's own and stays. save() writes the marker.
+        if ((int)j["wfBrightV"].num(0) < 2 && wfBrightness == 0) wfBrightness = WF_BRIGHT_BASE;
         specRate = (int)j["specRate"].num(specRate);
         screenOffMin = (int)j["screenOffMin"].num(screenOffMin);
         idleSave = (int)j["idleSave"].num(idleSave) ? 1 : 0;
@@ -82,7 +89,7 @@ struct Settings {
         const std::string p = path(), tmp = p + ".tmp";
         FILE* f = std::fopen(tmp.c_str(), "w");
         if (!f) return;
-        std::fprintf(f, "{\"step\":%d,\"palette\":%s,\"speed\":%d,\"contrast\":%g,\"sharpness\":%g,\"wfBrightness\":%g,"
+        std::fprintf(f, "{\"step\":%d,\"palette\":%s,\"speed\":%d,\"contrast\":%g,\"sharpness\":%g,\"wfBrightness\":%g,\"wfBrightV\":2,"
                         "\"specRate\":%d,\"screenOffMin\":%d,\"followVfo\":%s,\"meterMode\":%d,\"freqUnit\":%d,\"dispClock\":%d,\"dispProven\":%d,\"stickDeg\":%d,\"idleSave\":%d,\"clockAuto\":%d,\"recBuffer\":%d,\"cwPlain\":%d}\n",
                      step, jsonQuote(palette).c_str(), speed, contrast, sharpness, wfBrightness, specRate, screenOffMin,
                      followVfo ? "true" : "false", meterMode, freqUnit, dispClock, dispProven, stickDeg, idleSave, clockAuto, recBuffer, cwPlain);

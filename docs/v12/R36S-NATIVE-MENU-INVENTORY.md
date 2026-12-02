@@ -917,7 +917,7 @@ The help texts `#dispAllCaption` and `#dispAllHint` are hidden unless on vibesdr
 | **MAX dB** | Range `#maxDb` | −100 to 0, default −20 | `maxDb` (R) | As MIN dB | While RANGE is MANUAL | `index.html:6547`, `main.ts:17889` |
 | **MOUSE WHEEL** | Segmented `#wheelAction` | ZOOM (`data-v=0`, default) / TUNE (`1`) | `wheelAction` (R), a number | Sets `wheelTunes` | Always. No wheel on the R36S, so **dead on the handheld** and a candidate to drop. | `index.html:6555`, `main.ts:17894-17899` |
 | **FREQUENCY AT POINTER** | Toggle `#ptrFreqTg` | ON (default) | `ptrFreq` (G) | The frequency label that follows the mouse over the waterfall | Only where the `HOVER_MQ` media query matches (a real pointer). Normally hidden on the R36S. | `index.html:6568`, `main.ts:17902`, `main.ts:17907` |
-| **BRIGHTNESS** (the waterfall's, not the backlight's) | Range `#bright` | −20 to 20, default 0 | `wfBrightness` (R) | `wf.applySettings({wfBrightness:v})` | Always | `index.html:6573`, `main.ts:17891` |
+| **BRIGHTNESS** (the waterfall's, not the backlight's) | Range `#bright` | shows −20 to 20, default 0 (stored −15…+25, default 5 — 12-02, src/utils/wfBright.ts) | `wfBrightness` (R) | `wf.applySettings({wfBrightness:v})` | Always | `index.html:6573`, `main.ts:17891` |
 | **CONTRAST** | Range `#contrast` | −10 to 10, default 0 | `wfContrast` (R) | `applySettings({wfContrast:v})` | Always | `index.html:6578`, `main.ts:17910` |
 | **SHARPNESS** | Range `#sharp` | 0–10, default 0 | `wfSharpness` (R) | `applySettings({wfSharpness:v})` | Always | `index.html:6583`, `main.ts:17912` |
 | **SPATIAL SMOOTH** | Toggle `#spatialSmooth` | ON (default) | `spatialSmooth` (R) | `applySettings({spatialSmooth:on})` | Always | `index.html:6588`, `main.ts:17914` |

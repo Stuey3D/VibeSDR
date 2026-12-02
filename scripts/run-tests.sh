@@ -1407,6 +1407,9 @@ if npx tsx scripts/test_ism_channels.ts; then pass=$((pass+1)); else fail=$((fai
 # ★★ b100 page diet: a feature still downloading on first use says so (lazy/lazyModule.ts) — never a silent, dead-looking key
 if npx tsx scripts/test_lazy_notice.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if npx tsx scripts/test_settings_file.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ 12-02 waterfall brightness: the old +5 is the new 0 (src/utils/wfBright.ts) — labels, defaults, the one-time migration
+if node --no-warnings scripts/test_wf_bright.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+T=$(mktemp -d); if c++ -std=c++17 -Ihandheld-ui/src handheld-ui/test/wf_bright_settings_test.cpp -o "$T/wfb" && "$T/wfb" "$T"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★ …and V12 aircraft data on the clients (adsbInfo.ts): the adsb_info sanitiser + store, and the web list's rows with it.
 # ★★ V12 beta96 THE ADS-B DELTA PROTOCOL end to end (vibe_adsb_delta.h → src/services/adsbDelta.ts): the table rebuilt from
 #    the deltas equals the full report at every tick of a 150-aircraft sky — from the start, joining mid-stream, after a

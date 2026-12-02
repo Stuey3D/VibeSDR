@@ -111,6 +111,7 @@ import { layerWriteRow, makeToIdx, medianOf, newLayerRing, newWideState, parseWi
 import { setWideSink } from '../services/wideRowBus';
 import { contAtWholeRow, contPace, easeAt, easeCompose, paceToCont, paceToSettled, PLAYOUT_MS, rowPace, rowRate, shownRate, traceLagMs } from '../utils/wfPace';
 import { gapArrival, gapDraw, gapLogOn, gapPacerSlip } from '../utils/frameGapLog';
+import { WF_BRIGHT_BASE } from '../utils/wfBright';
 
 // ── Layout constants (vibeWaterfall.ts v1.5) ──────────────────────────────────
 
@@ -688,7 +689,7 @@ function WaterfallView({
   specShow = true, specFrac = 0.26,
   autoContrast = 5, specSmoothing = 5, avgFrames = 0, specFloor = 0, specPeakScale = 10,
   peakHold = true, spatialSmooth = true,
-  wfBrightness = 0, wfContrast = 0, wfSharpness = 0, minRangeDb = 30, clipFloorDb = null,
+  wfBrightness = WF_BRIGHT_BASE, wfContrast = 0, wfSharpness = 0, minRangeDb = 30, clipFloorDb = null,
   frameRate = '20fps', wfScroll = 'sharp', feedFloorFps = 3.3, needleColor = '#ff2020', needleIntensity = 5, needleFrost = 0,
   needleHidden = false, wideVfo = false, needleLabel, tunedStation = null, secondVfo = null, activeVfo = null,
   bgImageUrl = null, bgOpacity = 0, stationId = null, onStationIdHeight, stationIdRight = 6, stationIdLeft,

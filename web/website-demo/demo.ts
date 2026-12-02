@@ -18,6 +18,7 @@
  */
 import { Waterfall } from '../client/src/waterfall';
 import { COLORMAP_NAMES, getColorLUT } from '../../src/assets/colormapUtils';
+import { WF_BRIGHT_BASE, wfBrightLabel } from '../../src/utils/wfBright';
 
 interface ClipMeta {
   sampleRate: number; centreHz: number; loopSamples: number;
@@ -26,7 +27,8 @@ interface ClipMeta {
 
 const VFO_HZ = 4625000;                  // The Buzzer, tuned USB as in the app's own screenshots
 const PASS_LO = 100, PASS_HI = 2800;     // USB passband, Hz from the carrier — drives the acrylic sidebands
-const DEFAULT_LOOK = { palette: 'Sonar Green', vfo: '#ff8c1a', bright: 0, contrast: 0, sharp: 3 };
+// ★★ 12-02 bright is the STORED dB (WF_BRIGHT_BASE = the old +5, shown as 0 — src/utils/wfBright.ts)
+const DEFAULT_LOOK = { palette: 'Sonar Green', vfo: '#ff8c1a', bright: WF_BRIGHT_BASE, contrast: 0, sharp: 3 };
 const VFO_SWATCHES: [string, string][] = [
   ['Orange', '#ff8c1a'], ['Red', '#ff2020'], ['White', '#ffffff'],
   ['Green', '#39ff6a'], ['Blue', '#3da5ff'], ['Magenta', '#ff4dff'], ['Amber', '#ffc21a'],
@@ -204,7 +206,7 @@ async function main() {
     const el = $<HTMLInputElement>(id), out = $(id + 'Val');
     if (!el) return;
     el.value = String(look[key]);
-    const show = () => { if (out) out.textContent = (key !== 'sharp' && look[key] > 0 ? '+' : '') + look[key]; };
+    const show = () => { if (out) out.textContent = key === 'bright' ? wfBrightLabel(look[key]) : (key !== 'sharp' && look[key] > 0 ? '+' : '') + look[key]; };
     show();
     el.oninput = () => { look[key] = Number(el.value); apply(look[key]); show(); };
   };

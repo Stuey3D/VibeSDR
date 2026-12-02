@@ -243,7 +243,9 @@ inline float App::secDisplay(Ctx& c, const RadioState& s, Rect a, float y) {
         if (sliderRow("d.max", "MAX dB", "", d.maxDb, -100, 0, 1, d.maxDb < 0 ? fmt("−%g", -d.maxDb) : std::string("0"))) { dispDirty(); look(); }
     }
     // BRIGHTNESS · CONTRAST · SHARPNESS (the waterfall's — "WATERFALL BRIGHTNESS", as the backlight's row is BRIGHTNESS)
-    if (sliderRow("d.wbr", "WATERFALL BRIGHTNESS", "", set_.wfBrightness, -20, 20, 1, fmt("%g", set_.wfBrightness))) { look(); dirty(); }
+    // ★★ 12-02 the row holds the STORED dB (−15…+25) and reads stored − 5 (−20…+20): the old +5 is the new 0 (settings.h)
+    if (sliderRow("d.wbr", "WATERFALL BRIGHTNESS", "", set_.wfBrightness, WF_BRIGHT_BASE - 20, WF_BRIGHT_BASE + 20, 1,
+                  fmt("%g", set_.wfBrightness - WF_BRIGHT_BASE))) { look(); dirty(); }
     if (sliderRow("d.con", "CONTRAST", "", set_.contrast, -10, 10, 1, fmt("%g", set_.contrast))) { look(); dirty(); }
     if (sliderRow("d.shp", "SHARPNESS", "", set_.sharpness, 0, 10, 1, fmt("%g", set_.sharpness))) { look(); dirty(); }
     // SPATIAL SMOOTH

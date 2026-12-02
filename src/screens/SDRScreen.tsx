@@ -405,6 +405,7 @@ import { ImpulseDetector, scanPolicy, scanTiming, bandChoices, bookmarkTag, defa
          type ScanPreset, type ScanSource, type NamedFreq, type FoundSignal } from '../services/scanner';
 import { loadScanPresets, saveScanPresets } from '../services/scanPresets';
 import { type WfSpeedSetting, loadWfSpeed, speedNumbers, DATA_FLOOR_FPS } from '../assets/wfSpeedCap';
+import { WF_BRIGHT_BASE, WF_BRIGHT_V, migrateWfBright } from '../utils/wfBright';
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
@@ -4190,7 +4191,7 @@ export default function SDRScreen({ route, navigation }: Props) {
                           recording: (): boolean => false, onRecord: () => {},
                           bookmarks: (): UserBookmark[] => [], tuneTo: (_hz: number, _mode?: string, _bw?: [number, number] | null) => {},
                           storeBookmark: () => {}, mapOpen: (): boolean => false,
-                          wf: () => ({ bright: 0, contrast: 0, auto: 5 }), setWf: (_k: 'bright' | 'contrast' | 'auto', _v: number) => {} });
+                          wf: () => ({ bright: WF_BRIGHT_BASE, contrast: 0, auto: 5 }), setWf: (_k: 'bright' | 'contrast' | 'auto', _v: number) => {} });
   const [ctlHideTap, setCtlHideTap] = useState(false);
   useEffect(() => {
     const ac = appControllers();
@@ -4258,7 +4259,8 @@ export default function SDRScreen({ route, navigation }: Props) {
       { id: 'bookmark:store', label: 'Store a bookmark (what is playing now)', category: 'BOOKMARKS', kind: 'press', press: () => F.storeBookmark(), keywords: 'memory save add' },
       // ── ★★ Phase 2: the waterfall's levels (the menu's DISPLAY sliders, their own ranges) — this listener's own view ──
       { id: 'wf:bright', label: 'Waterfall brightness', category: 'WATERFALL', kind: 'level', keywords: 'levels',
-        get: () => (F.wf().bright + 20) / 40, set: (v) => F.setWf('bright', Math.round(v * 40 - 20)) },
+        // ★★ 12-02 stored −15…+25 (shown −20…+20, utils/wfBright.ts): the fader's middle is the default
+        get: () => (F.wf().bright - WF_BRIGHT_BASE + 20) / 40, set: (v) => F.setWf('bright', Math.round(v * 40 - 20) + WF_BRIGHT_BASE) },
       { id: 'wf:contrast', label: 'Waterfall contrast', category: 'WATERFALL', kind: 'level', keywords: 'levels',
         get: () => (F.wf().contrast + 10) / 20, set: (v) => F.setWf('contrast', Math.round(v * 20 - 10)) },
       { id: 'wf:auto', label: 'Waterfall auto contrast', category: 'WATERFALL', kind: 'level', keywords: 'levels auto',
@@ -4667,7 +4669,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★★ KNOWN-SIGNAL LABELS (utils/knownSignals.ts — Stuart, 2026-10-30): Display settings' SIGNAL LABELS, ON by default,
    *  remembered with the rest of the display prefs on this device. */
   const [knownLabels,   setKnownLabels]   = useState(true);
-  const [wfBrightness,  setWfBrightness]  = useState(0);
+  const [wfBrightness,  setWfBrightness]  = useState(WF_BRIGHT_BASE);   // ★★ 12-02 the old +5 is the new 0 (utils/wfBright.ts)
   const [wfContrast,    setWfContrast]    = useState(0);
   const [wfSharpness,   setWfSharpness]   = useState(5);
   // UberSDR auto-range symmetric contrast (0–20). Web client calibration = 10.
@@ -5413,6 +5415,9 @@ export default function SDRScreen({ route, navigation }: Props) {
       if (j) {
         try {
           const p = JSON.parse(j) as Record<string, unknown>;
+          // ★★ 12-02 a blob from before the brightness move (no wfBrightV) with the old untouched 0 → the new default;
+          //    any other value is the listener's own and stays. The marker is written back with the next save.
+          migrateWfBright(p);
           const num  = (k: string, set: (v: number) => void)  => { const v = p[k]; if (typeof v === 'number' && isFinite(v)) set(v); };
           const bool = (k: string, set: (v: boolean) => void) => { const v = p[k]; if (typeof v === 'boolean') set(v); };
           num('dbMin', setDbMin);                 num('dbMax', setDbMax);
@@ -5451,6 +5456,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       specPeakScale, peakHold, wfBrightness, wfContrast, wfSharpness,
       autoContrast, spatialSmooth, wfCoarse, vfoNeedle, vfoNeedleB, vfoIntensity, vfoFrost, bgOpacity, signalMode, step,
       specRatioPortrait, specRatioLandscape, specRatioFrontPortrait, specRatioFrontLandscape, avgFrames, knownLabels,
+      wfBrightV: WF_BRIGHT_V,   // ★★ 12-02 this blob's wfBrightness is already in the new reading (utils/wfBright.ts)
     });
     latestPrefsJson.current = json;
     const key = prefsTarget.current === 'server'
@@ -5474,7 +5480,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     setDbMin(-120); setDbMax(-20); setColormap('Jet');
     setSpecShow(true); setSpecSmoothing(5); setSpecFloor(0);
     setSpecPeakScale(10); setPeakHold(true); setKnownLabels(true);
-    setWfBrightness(0); setWfContrast(0); setWfSharpness(5);
+    setWfBrightness(WF_BRIGHT_BASE); setWfContrast(0); setWfSharpness(5);
     setAutoContrast(5); setSpatialSmooth(true); setWfCoarse('auto');
     setVfoNeedle('#ffffff'); setVfoNeedleB(VFO_B_AUTO); setVfoIntensity(5); setVfoFrost(5); setBgOpacity(3); setSignalMode('snr'); setStep(1000);
     setSpecRatioPortrait(0.28); setSpecRatioLandscape(0.20);
@@ -18617,7 +18623,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           setStep(1000);
           setSpecShow(true); setSpecSmoothing(5); setSpecFloor(0);
           setSpecPeakScale(10); setPeakHold(true); setKnownLabels(true);
-          setWfBrightness(0); setWfContrast(0); setWfSharpness(5);
+          setWfBrightness(WF_BRIGHT_BASE); setWfContrast(0); setWfSharpness(5);
           setAutoContrast(5); setSpatialSmooth(true);
           setWfCoarse('auto'); setFrameRate('20fps'); setVfoNeedle('#ffffff'); setVfoNeedleB(VFO_B_AUTO); setVfoIntensity(5); setVfoFrost(5); setBgOpacity(3);
           setSpecRatioPortrait(0.28); setSpecRatioLandscape(0.20);

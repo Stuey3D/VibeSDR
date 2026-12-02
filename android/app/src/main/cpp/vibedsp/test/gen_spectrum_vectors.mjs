@@ -47,6 +47,9 @@ function settings(patch) {
   push(inBuf, u8(cur.spatialSmooth)); push(inBuf, u8(cur.peakHold));
   for (const k of ['wfBrightness', 'wfContrast', 'wfSharpness']) push(inBuf, f64(cur[k]));
 }
+// ★★ 12-02 the processors' DEFAULT brightness moved to +5 dB (src/utils/wfBright.ts); these vectors were made at 0 and
+//    must stay bit-identical, so the run says 0 out loud on both sides before the first frame.
+settings({ wfBrightness: 0 });
 
 function frame(n, centerHz, bwHz, { interacting = false, dtMs = 50, carriers = [], floor = -110, edgeNoData = 0,
                                     spike = false, nan = false } = {}) {

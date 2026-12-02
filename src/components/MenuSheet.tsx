@@ -76,6 +76,7 @@ import type { Textures } from '../constants/assetDensity';
 import { appAlert } from './AppAlert';
 import { autoVfoBColour, VFO_B_AUTO } from '../services/vfoAB';
 import { type WfSpeedSetting, DATA_LABEL, DATA_NOTE } from '../assets/wfSpeedCap';
+import { WF_BRIGHT_BASE, wfBrightLabel } from '../utils/wfBright';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -1346,7 +1347,7 @@ function MenuSheetBody({
   wfCoarse = 'auto', onWfCoarse,
   autoContrast = 5, onAutoContrast,
   spatialSmooth = true, onSpatialSmooth,
-  wfBrightness = 0, onWfBrightness,
+  wfBrightness = WF_BRIGHT_BASE, onWfBrightness,
   wfContrast = 0, onWfContrast,
   wfSharpness = 5, onWfSharpness,
   specShow = true, onSpecShow,
@@ -1928,10 +1929,11 @@ function MenuSheetBody({
                 <SubLabel label="Waterfall — Fine" />
                 <View style={styles.sliderWrap}>
                   <Text style={styles.sliderLabel}>Brightness</Text>
-                  <NavSlider style={{flex:1}} minimumValue={-20} maximumValue={20} step={1}
+                  {/* ★★ 12-02 the slider holds the STORED dB (−15…+25) and reads stored − 5 (−20…+20): the old +5 is the new 0 */}
+                  <NavSlider style={{flex:1}} minimumValue={WF_BRIGHT_BASE - 20} maximumValue={WF_BRIGHT_BASE + 20} step={1}
                     value={wfBrightness} onValueChange={onWfBrightness ?? (() => {})}
                     minimumTrackTintColor={pt.gold.fill} maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
-                  <Text style={styles.sliderVal}>{(wfBrightness > 0 ? '+' : '') + wfBrightness} dB</Text>
+                  <Text style={styles.sliderVal}>{wfBrightLabel(wfBrightness)} dB</Text>
                 </View>
                 <View style={styles.sliderWrap}>
                   <Text style={styles.sliderLabel}>Contrast</Text>
