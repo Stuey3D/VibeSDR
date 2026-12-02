@@ -1862,6 +1862,30 @@ static void testSec2() {
  *  Funkbus check nibble. */
 static void testCleanIsm() {
     printf("\n── clean-room ISM rewrite: the spec's worked examples ──\n");
+    /* ★★ KEYS DETECTED (Stuart 12-02): one row per remote, and the row says which of its buttons have been heard */
+    {
+        Tracker tr;
+        auto press = [&](const char* make, const char* model, uint64_t fam, uint64_t id, const char* kind, const char* btn, double t, Heard* h) {
+            Reading r = remoteReading(kind, make, model, fam, id); r.button = btn; return tr.accept(r, t, h); };
+        Heard h1, h2, h3;
+        press("Ansonic", "gate remote", 0x307, 0x3C0, "doorbell", "1", 10, &h1);
+        press("Ansonic", "gate remote", 0x307, 0x3C0, "doorbell", "2", 20, &h2);
+        press("Ansonic", "gate remote", 0x307, 0x3C0, "doorbell", "1", 30, &h3);
+        CHECK(tr.size() == 1, "two buttons of one remote are one row (%zu)", tr.size());
+        CHECK(h1.line.find("detected") == std::string::npos, "one button heard: no summary (%s)", h1.line.c_str());
+        CHECK(h2.line.find("button 2 \xc2\xb7 key 1 \xc2\xb7 key 2 detected") != std::string::npos, "second button: \"%s\"", h2.line.c_str());
+        CHECK(h3.line.find("button 1 \xc2\xb7 key 1 \xc2\xb7 key 2 detected") != std::string::npos, "the latest press stays the reading: \"%s\"", h3.line.c_str());
+        CHECK(h1.name == h3.name, "the nickname stays with the remote (%s / %s)", h1.name.c_str(), h3.name.c_str());
+        CHECK(tr.json(31).find("key 1 \xc2\xb7 key 2 detected") != std::string::npos, "the ISM list's line carries it");
+        Heard f1, f2;
+        press("Honda", "Key fob", 0x2A0, 0x1234, "keyfob", "lock", 40, &f1);
+        press("Honda", "Key fob", 0x2A0, 0x1234, "keyfob", "unlock", 50, &f2);
+        CHECK(f2.line.find("button unlock \xc2\xb7 lock \xc2\xb7 unlock detected") != std::string::npos, "named buttons keep their names: \"%s\"", f2.line.c_str());
+        // past the row's 15-minute life the remote comes back with its keys remembered, as its nickname is
+        Heard g;
+        press("Ansonic", "gate remote", 0x307, 0x3C0, "doorbell", "3", 2000, &g);
+        CHECK(g.line.find("key 1 \xc2\xb7 key 2 \xc2\xb7 key 3 detected") != std::string::npos && g.name == h1.name, "keys and nickname outlive the row: \"%s\"", g.line.c_str());
+    }
     // keyed LFSR digests (the weather kit's helpers; every caller's corpus folder is unchanged on the bench)
     const std::vector<std::vector<uint8_t>> msgs = {{0x80}, {0x01}, {0x12, 0x34, 0x56}, {0xA1, 0xB2, 0xC3, 0xD4}};
     const uint16_t w16[4] = {0xBA95, 0x6DD8, 0xE9AF, 0x110B};

@@ -265,3 +265,11 @@ logs follow that key, so a new key splits each device across the upgrade.
 - **Kept as the rewrite has them:** Ansonic, Clemsa, Clemsa MasterCode, KeyFinder and Roger. The old build put the
   pressed button inside the key, so one remote showed as one row per button. Example: KeyFinder `1a2b3` buttons b1
   and b2 read `1a2b31f` and `1a2b32f`. The rewrite keys the remote without its button field.
+- **Keys detected (Stuart's decision, 12-02):** the five button-remote families keep one row per remote, keyed without
+  the button. Once a remote or key fob has sent two or more different buttons, its line lists every button heard so far,
+  in the order first heard: "button 2 · key 1 · key 2 detected". A button that is a number or a single letter reads
+  "key N"; a named button keeps its name ("lock · unlock detected"). The latest press is still the reading.
+  `Tracker::accept` does this for every secret key-fob or doorbell reading that has a button, so every remote family is
+  covered, including KeeLoq, car fobs, Nice and Insteon. The list is kept per remote next to its nickname and dropped
+  with it, so it lasts past the row's 15-minute life on the list. The ISM list and the day log both show it, because
+  both carry the line. A gallery summary card is keyed by nickname, so it shows the latest line.

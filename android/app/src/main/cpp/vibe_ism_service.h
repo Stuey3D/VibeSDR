@@ -21,6 +21,7 @@
 //     first heard each one, keyed by a SipHash of its ID under a salt drawn fresh at every start and held only in this
 //     process's memory. The ID itself is wiped from the Reading the moment it is hashed. Public and private servers alike.
 #pragma once
+#include <cctype>
 
 #include "vibe_ism_protocols.h"
 #include "vibe_wmbus.h"        // ★ V12 2026-10-26: Wireless M-Bus meters on the 868 band (docs/v12/WMBUS-DECODER.md)
@@ -297,6 +298,18 @@ struct MeterTrack {
     }
 };
 
+/** "key 1 · key 2 detected" / "lock · unlock detected": a number or a single letter is a key ("key 1", "key A", "key 1+2");
+ *  a named button keeps its name. */
+inline std::string keysDetected(const std::vector<std::string>& ks) {
+    std::string s;
+    for (const auto& b : ks) {
+        bool code = b.size() == 1 && std::isalpha((unsigned char)b[0]);
+        if (!code) { code = !b.empty(); for (char c : b) if (!std::isdigit((unsigned char)c) && c != '+') { code = false; break; } }
+        s += (s.empty() ? "" : " \xc2\xb7 ") + (code ? "key " + b : b);
+    }
+    return s + " detected";
+}
+
 class Tracker {
 public:
     /** ★★ beta98-2 (Stuart 11-29: busy days must display) the sensors this box's RAM affords (vibe_map_ceiling.h) at
@@ -362,7 +375,18 @@ public:
             if (!(d.rainBase == d.rainBase) || r.rainMm < d.rainBase - 0.05) d.rainBase = r.rainMm;
             r.rainNewMm = std::max(0.0, r.rainMm - d.rainBase);
         }
-        const std::string line = readable(r, nick);
+        std::string line = readable(r, nick);
+        /* ★★ KEYS DETECTED (Stuart 12-02): a remote or key fob is ONE row (its key never holds the button: vibe_ism_remotes.h
+         *  gatecode), and once two or more of its buttons have been heard the row says which, in the order first heard —
+         *  "button 2 · key 1 · key 2 detected", "button unlock · lock · unlock detected". The latest press stays the reading.
+         *  Kept per remote beside its nickname (same hash, same bound), so it outlives the row's 15-minute list life just
+         *  as "Doorbell / remote #3" does. The line carries it, so the list and the day's log both show it. */
+        if (r.secret && (r.kind == "keyfob" || r.kind == "doorbell") && !r.button.empty() && r.button != "none") {
+            if (keysOf_.size() > 4096) keysOf_.clear();
+            auto& ks = keysOf_[h];
+            if (std::find(ks.begin(), ks.end(), r.button) == ks.end() && ks.size() < 16) ks.push_back(r.button);
+            if (ks.size() >= 2) line += " \xc2\xb7 " + keysDetected(ks);
+        }
         const bool fresh = d.count == 0;
         if (fresh) { d.id = ++nextId_; d.first = t; }
         /* ★ A SUSPECTED FOB'S READING IS ALREADY ONE PRESS (FobWatch merged its frames and images), so it is never folded
@@ -553,6 +577,7 @@ private:
     uint64_t k0_, k1_;
     std::map<std::string, Dev> devs_;
     std::unordered_map<uint64_t, int> nickOf_;
+    std::unordered_map<uint64_t, std::vector<std::string>> keysOf_;   ///< ★ every distinct button heard per remote, in order
     std::map<std::string, int> nextNick_;
     std::map<std::string, double> pending_;
     uint64_t nextId_ = 0, decoded_ = 0;
