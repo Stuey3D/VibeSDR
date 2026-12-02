@@ -42,7 +42,7 @@ ok(!!bad && bad.offHz === 0 && bad.q === 1 && bad.loHz === 0 && !bad.lock, 'garb
 ok(amSyncReadout(a, 'sam') === 'SYNC +3.2 Hz · AUTO BW L 5.0k · U 3.9k', `readout: "${amSyncReadout(a, 'sam')}"`);
 ok(amSyncReadout(a, 'am') === 'AUTO BW L 5.0k · U 3.9k', 'plain AM has no SYNC part');
 ok(amSyncReadout(a, 'usb') === '' && amSyncReadout(null, 'sam') === '', 'nothing outside the AM family');
-ok(amSyncReadout({ ...a!, lock: false, cut: false }, 'sau') === 'SYNC …', 'acquiring');
+ok(amSyncReadout({ ...a!, lock: false, cut: false }, 'sau') === 'SYNC SEARCHING', 'acquiring');
 ok(amSyncReadout({ ...a!, offHz: -1.06, cut: false }, 'ecssu') === 'SYNC −1.1 Hz', 'a negative offset');
 
 console.log(`\n${pass} passed, ${fail} failed`);
