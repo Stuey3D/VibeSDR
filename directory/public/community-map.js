@@ -204,7 +204,8 @@
       const id = /^[A-Z]{2}\d{2}$/.test(r[0]) ? r[0] : '';
       const st = str(r[6], 40);
       out.push({ key: 'nx:' + (id ? st + ':' + id + ':' + Math.round(num(r[1]) || 0) : sv.id + ':' + f), kind: 'navmsg', modes: ['navtex'], lat: null, lon: null, t,
-        title: str(r[10], 80), b2: id ? id[1] : '', station: st,
+        // ★ 12-02: servers before rx888-play 6022b0b97 dropped a headless copy's first character ("AVTEX · Start lost")
+        title: str(r[10], 80).replace(/^AVTEX \u00b7 /, 'NAVTEX \u00b7 '), b2: id ? id[1] : '', station: st,
         d: { id, khz: num(r[1]) || 0, first: num(r[2]) || t, n: num(r[4]) || 1, lost: Math.max(0, num(r[5]) || 0), st, sc: str(r[7], 12), iso: str(r[8], 2) },
         heard: [seen(t, { f, lost: Math.max(0, num(r[5]) || 0) })] });
     }
