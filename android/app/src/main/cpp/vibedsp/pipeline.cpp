@@ -295,7 +295,7 @@ static bool chainBand(RxPipeline::Mode mode, double bwHz, double& lo, double& hi
     //     BW_EDGE_MAX is per EDGE, so the total width is twice it: SSB 12 k, AM 40 k, NFM 60 k,
     //     WFM 500 k. These ladders clear all four with a band to spare.
     switch (mode) {
-        case M::AM: case M::SAM: case M::SAM_U: case M::SAM_L: case M::AM_STEREO:
+        case M::AM: case M::SAM: case M::SAM_U: case M::SAM_L: case M::AM_STEREO: case M::DSB:
                      { static const double e[] = { 1000.0, 6000.0, 12000.0, 24000.0, 48000.0 };
                        return pickBand(e, 5, bwHz, lo, hi); }
         case M::NFM: { static const double e[] = { 4000.0, 8000.0, 16000.0, 32000.0, 64000.0 };
@@ -722,7 +722,7 @@ void RxPipeline::rebuildAudio() {
          *  sample for sample; everything else starts from the carrier PLL. The synchronous modes arrive levelled
          *  against the carrier, so the AGC behind them is held to 12 dB of lift (see Agc::setMaxGain). */
         case Mode::AM: case Mode::SAM: case Mode::SAM_U: case Mode::SAM_L:
-        case Mode::ECSS_U: case Mode::ECSS_L: case Mode::AM_STEREO:
+        case Mode::ECSS_U: case Mode::ECSS_L: case Mode::AM_STEREO: case Mode::DSB:
             sync_ = std::make_unique<SyncAm>();
             sync_->configure(syncDet(mode_), chFs_, audioEdgeHz(mode_, bwHz_));
             sync_->setAutoBw(amAutoBw_.load(std::memory_order_relaxed));

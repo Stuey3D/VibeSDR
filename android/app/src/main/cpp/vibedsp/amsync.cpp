@@ -31,6 +31,39 @@ inline float sumBlock(const float* x, int n) {
     for (; i < n; ++i) s += x[i];
     return s;
 }
+/** DSB's phase detector input: Σ(I² − Q²), Σ 2IQ (= y², re and im) and Σ(I² + Q²) — four lanes where the build allows. */
+inline void sqSums(const float* yI, const float* yQ, int n, float& a, float& b, float& p) {
+    int i = 0; float sa = 0.0f, sb = 0.0f, sp = 0.0f;
+#if VIBE_NEON
+    float32x4_t va = vdupq_n_f32(0.0f), vb = va, vp = va;
+    for (; i + 4 <= n; i += 4) {
+        const float32x4_t x = vld1q_f32(yI + i), y = vld1q_f32(yQ + i);
+        const float32x4_t xx = vmulq_f32(x, x), yy = vmulq_f32(y, y);
+        va = vaddq_f32(va, vsubq_f32(xx, yy)); vp = vaddq_f32(vp, vaddq_f32(xx, yy)); vb = vmlaq_f32(vb, x, y);
+    }
+    sa = vaddvq_f32(va); sb = 2.0f * vaddvq_f32(vb); sp = vaddvq_f32(vp);
+#elif VIBE_SSE
+    __m128 va = _mm_setzero_ps(), vb = va, vp = va;
+    for (; i + 4 <= n; i += 4) {
+        const __m128 x = _mm_loadu_ps(yI + i), y = _mm_loadu_ps(yQ + i);
+        const __m128 xx = _mm_mul_ps(x, x), yy = _mm_mul_ps(y, y);
+        va = _mm_add_ps(va, _mm_sub_ps(xx, yy)); vp = _mm_add_ps(vp, _mm_add_ps(xx, yy)); vb = _mm_add_ps(vb, _mm_mul_ps(x, y));
+    }
+    sa = sseAddv(va); sb = 2.0f * sseAddv(vb); sp = sseAddv(vp);
+#endif
+    for (; i < n; ++i) { const float x = yI[i], y = yQ[i]; sa += x * x - y * y; sb += 2.0f * x * y; sp += x * x + y * y; }
+    a += sa; b += sb; p += sp;
+}
+/** out[i] = (x[i] − d[i])·g[i] — DSB's in-phase arm with the carrier DC removed, levelled. In place allowed (out = x). */
+inline void subMul(const float* x, const float* d, const float* g, float* out, int n) {
+    int i = 0;
+#if VIBE_NEON
+    for (; i + 4 <= n; i += 4) vst1q_f32(out + i, vmulq_f32(vsubq_f32(vld1q_f32(x + i), vld1q_f32(d + i)), vld1q_f32(g + i)));
+#elif VIBE_SSE
+    for (; i + 4 <= n; i += 4) _mm_storeu_ps(out + i, _mm_mul_ps(_mm_sub_ps(_mm_loadu_ps(x + i), _mm_loadu_ps(d + i)), _mm_loadu_ps(g + i)));
+#endif
+    for (; i < n; ++i) out[i] = (x[i] - d[i]) * g[i];
+}
 /** out[i] = a + (b − a)·(p0 + i + 1)/K — the per-sample ramp of a value updated once per sub-block. */
 inline void rampFill(float* out, int n, float a, float b, int p0, int K) {
     const float d = (b - a) / (float)K;
@@ -194,14 +227,16 @@ void SyncAm::configure(Det d, double rate, double userEdgeHz) {
     aPil_  = poleTau(fu, 0.25);
     aSep_  = poleTau(rate, 0.3);
     pilotStep_ = (float)(2.0 * M_PI * 25.0 / fu);
-    maxOmega_ = 2.0 * M_PI * 1200.0 / rate * K;
-    // acquisition: ~0.1 s of signal
-    acqN_ = 1024; while (acqN_ < rate * 0.1 && acqN_ < 16384) acqN_ *= 2;
+    // ★ DSB: the lock range is the dial ±250 Hz (the search below); the loop may follow a drift a little past it
+    maxOmega_ = 2.0 * M_PI * (d == Det::DSB ? 320.0 : 1200.0) / rate * K;
+    // acquisition: ~0.1 s of signal (DSB ≥ 0.15 s: y²'s line sits on the programme's own m² spectrum, so finer bins)
+    acqN_ = 1024; while (acqN_ < rate * (d == Det::DSB ? 0.15 : 0.1) && acqN_ < 16384) acqN_ *= 2;
+    acqPow_.assign(d == Det::DSB ? (size_t)acqN_ : 0, 0.0f); acqAvg_ = 0;
     acqFft_ = std::make_unique<ComplexFFT>(acqN_);
     acqBuf_.assign((size_t)acqN_, cf32(0, 0)); acqOut_.assign((size_t)acqN_, cf32(0, 0));
     // Hilbert: lower passband edge ~150 Hz (3·fs/N for the Blackman window), capped for cost.
     hM_ = 0; hTaps_.clear();
-    if (coherent()) {
+    if (coherent() && d != Det::DSB) {         // ★ DSB is the in-phase arm alone: no sideband split, no Hilbert
         hM_ = std::max(31, std::min(511, (int)std::lround(rate / 100.0)));
         if ((hM_ & 1) == 0) ++hM_;
         for (int m = 1; m <= hM_; m += 2) {
@@ -235,6 +270,8 @@ void SyncAm::retune() {
     st_ = St::ACQ; stCount_ = 0; badCount_ = 0; acqFill_ = 0;
     kp_ = kpAcq_; ki_ = kiAcq_; aLp_ = aLpAcq_;
     s1r_ = s1i_ = s2r_ = s2i_ = 0; ampRef_ = 0; lockNum_ = lockDen_ = 0;
+    sA_ = sB_ = sP_ = 0; q1r_ = q1i_ = q2r_ = q2i_ = 0; qRef_ = 0; goodSet_ = false; acqAvg_ = 0;
+    std::fill(acqPow_.begin(), acqPow_.end(), 0.0f);
     // measurement + every auto-bandwidth verdict: a limit never travels with the dial
     std::fill(pU_.begin(), pU_.end(), 0.0f); std::fill(pL_.begin(), pL_.end(), 0.0f); std::fill(pX_.begin(), pX_.end(), 0.0f);
     mFrames_ = 0; mFill_ = 0; mSkip_ = 0; sinceDecide_ = 0; narrowVotes_[0] = narrowVotes_[1] = 0; widenVotes_[0] = widenVotes_[1] = 0;
@@ -269,6 +306,7 @@ void SyncAm::applyEdges_() {
     switch (det_) {
         case Det::SAM_U: case Det::ECSS_U: lpA_.design(fs_, fu); break;
         case Det::SAM_L: case Det::ECSS_L: lpA_.design(fs_, fl); break;
+        case Det::DSB: lpA_.design(fs_, std::min(fu, fl)); break;   // ★ symmetric, like AM: the I arm is both sidebands
         case Det::SAM:
             // ★ no hard cut in SAM: the dirtier side's region above the split is weighted down, not removed
             splitF_ = (float)std::min(eu, el);
@@ -321,13 +359,124 @@ void SyncAm::acquire_(const cf32* in, int n) {
     s1r_ = s1i_ = s2r_ = s2i_ = 0; ampRef_ = 0; lockNum_ = lockDen_ = 0;
 }
 
+/** ★★ DSB ACQUISITION: where is the suppressed carrier? y² = Σ_f Y(Δf+f)·Y(Δf−f) has a LINE at 2·Δf whenever the two
+ *  sidebands mirror each other about Δf — with or without a carrier. Three ~0.17 s spectra of y² are averaged (noise's
+ *  own y² is a spread continuum whose peak/median tail shrinks with averaging), then the strongest bin within ±500 Hz
+ *  (= ±250 Hz of the dial) must stand 10 dB over the median there. Nothing found = carry on at the last frequency. */
+void SyncAm::acquireDsb_(const cf32* in, int n) {
+    for (int i = 0; i < n && acqFill_ < acqN_; ++i) acqBuf_[(size_t)acqFill_++] = in[i] * in[i];
+    if (acqFill_ < acqN_) return;
+    acqFill_ = 0;
+    for (int i = 0; i < acqN_; ++i) acqBuf_[i] *= (float)(0.5 - 0.5 * std::cos(2.0 * M_PI * i / acqN_));
+    acqFft_->forward(acqBuf_.data(), acqOut_.data());
+    const double bin = fs_ / acqN_;
+    const int kmax = std::min(acqN_ / 2 - 2, (int)(500.0 / bin));
+    for (int k = -kmax; k <= kmax; ++k) {
+        const size_t j = (size_t)((k + acqN_) % acqN_);
+        acqPow_[j] += std::norm(acqOut_[j]);
+    }
+    if (++acqAvg_ < 3) return;
+    acqAvg_ = 0;
+    std::vector<float> p((size_t)(2 * kmax + 1));
+    int best = 0; float bestP = -1.0f;
+    for (int k = -kmax; k <= kmax; ++k) {
+        const size_t j = (size_t)((k + acqN_) % acqN_);
+        const float pw = acqPow_[j]; acqPow_[j] = 0.0f;
+        p[(size_t)(k + kmax)] = pw;
+        if (pw > bestP) { bestP = pw; best = k; }
+    }
+    std::vector<float> sorted = p;
+    std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
+    const float med = sorted[sorted.size() / 2];
+    if (!(bestP > 10.0f * med) || bestP <= 0.0f) return;
+    double delta = 0.0;
+    if (best > -kmax && best < kmax) {
+        const double a = std::log(p[(size_t)(best + kmax - 1)] + 1e-30), b = std::log(bestP + 1e-30),
+                     c = std::log(p[(size_t)(best + kmax + 1)] + 1e-30);
+        const double den = a - 2.0 * b + c;
+        if (den < 0.0) delta = std::max(-0.5, std::min(0.5, 0.5 * (a - c) / den));
+    }
+    const double fHz = 0.5 * (best + delta) * bin;     // ★ half: the line is at TWICE the carrier offset
+    omega_ = 2.0 * M_PI * fHz / fs_ * K;
+    stepC_ = (float)std::cos(omega_ / K); stepS_ = (float)std::sin(omega_ / K);
+    st_ = St::PULL; stCount_ = 0; badCount_ = 0;
+    kp_ = kpAcq_; ki_ = kiAcq_; aLp_ = aLpAcq_;
+    q1r_ = q1i_ = q2r_ = q2i_ = 0; qRef_ = 0; lockNum_ = lockDen_ = 0;
+}
+
+// ── the DSB loop (squaring / Costas), once per K samples ─────────────────────
+/** ★★ The phase detector is the angle of a two-pole low-pass of y² — 2φ — halved. Weighted by |LP y²| over its own
+ *  0.5 s average (already a POWER, so not squared again): in a fade the loop coasts on its frequency integrator, the
+ *  same flywheel SAM has. Lock quality = the weighted mean of cos 2φ (SAM's own measure). TRACK → lost after 2 s below
+ *  0.3: back to the search, at the LAST GOOD frequency — the audio carries on, coherent, never muted. */
+void SyncAm::loopDsb_(float mb) {
+    const float inv = 1.0f / K;
+    const float qa = sA_ * inv, qb = sB_ * inv;
+    sA_ = sB_ = sP_ = 0.0f;
+    q1r_ += aLp_ * (qa - q1r_); q1i_ += aLp_ * (qb - q1i_);
+    q2r_ += aLp_ * (q1r_ - q2r_); q2i_ += aLp_ * (q1i_ - q2i_);
+    const float amp = std::sqrt(q2r_ * q2r_ + q2i_ * q2i_);
+    dcE1_ += aDc_ * (mb - dcE1_); dcE2_ += aDc_ * (dcE1_ - dcE2_);
+    if (lvl_ <= 0.0f) lvl_ = dcE2_ > 0.0f ? dcE2_ : mb;
+    else lvl_ += (dcE2_ > lvl_ ? aLvlUp_ : aLvl_) * (dcE2_ - lvl_);
+    if (st_ != St::ACQ) {
+        if (qRef_ <= 0.0f) qRef_ = amp; else qRef_ += aRef_ * (amp - qRef_);
+        float w = amp / (qRef_ + 1e-30f); if (w > 1.0f) w = 1.0f;
+        const float e = 0.5f * fastAtan2(q2i_, q2r_);
+        const float ew = e * w;
+        omega_ += ki_ * ew;
+        if (omega_ > maxOmega_) omega_ = maxOmega_; else if (omega_ < -maxOmega_) omega_ = -maxOmega_;
+        const float kick = kp_ * ew;
+        const float kc = std::cos(kick), ks = std::sin(kick);
+        const float nr = cr_ * kc - ci_ * ks, ni = cr_ * ks + ci_ * kc; cr_ = nr; ci_ = ni;
+        stepC_ = (float)std::cos(omega_ / K); stepS_ = (float)std::sin(omega_ / K);
+        const float c2 = q2r_ / (amp + 1e-30f);
+        lockNum_ += aLock_ * (w * c2 - lockNum_); lockDen_ += aLock_ * (w - lockDen_);
+        const float lq = lockNum_ / (lockDen_ + 1e-30f);
+        const int fu = (int)(fs_ / K);
+        ++stCount_;
+        if (st_ == St::PULL) {
+            if (stCount_ > fu / 2 && lq > 0.6f) {
+                st_ = St::TRACK; kp_ = kpTrk_; ki_ = kiTrk_; aLp_ = aLpTrk_; badCount_ = 0; everLocked_ = true;
+            } else if (stCount_ > 2 * fu) {
+                st_ = St::ACQ; acqFill_ = 0; acqAvg_ = 0;
+                if (goodSet_) omega_ = goodOmega_;
+            }
+        } else {                                        // TRACK
+            if (lq > 0.6f) { goodOmega_ = omega_; goodSet_ = true; }
+            badCount_ = lq < 0.3f ? badCount_ + 1 : 0;
+            if (badCount_ > 2 * fu) {
+                st_ = St::ACQ; acqFill_ = 0; acqAvg_ = 0;
+                if (goodSet_) omega_ = goodOmega_;     // ★ keep demodulating at the last good frequency
+                edgeU_ = edgeL_ = (float)userEdge_; notchF_[0] = notchF_[1] = 0.0f;
+                mFrames_ = 0; applyEdges_();
+            }
+        }
+        stepC_ = (float)std::cos(omega_ / K); stepS_ = (float)std::sin(omega_ / K);
+    }
+    const float lq = lockNum_ / (lockDen_ + 1e-30f);
+    float bt = 0.0f;
+    if (st_ == St::TRACK) bt = std::max(0.0f, std::min(1.0f, (lq - 0.35f) / 0.35f));
+    blend_ += (bt > blend_ ? aBlUp_ : aBlDn_) * (bt - blend_);   // ★ the lock READOUT only: DSB never blends to the envelope
+    if (!std::isfinite(omega_) || !std::isfinite(cr_) || !std::isfinite(ci_) || !std::isfinite(q2r_) ||
+        !std::isfinite(lvl_) || !std::isfinite(s2r_) || !std::isfinite(dcE2_)) {
+        reset(); return;   // ★ recursive state: a NaN here would be forever
+    }
+    dcIa_ = dcIb_; dcIb_ = s2r_;
+    ga_ = gb_; gb_ = carrierLevel_ ? 0.5f / std::max(lvl_, 1e-12f) : 2.0f;
+}
+
 // ── the loop, once per K samples ─────────────────────────────────────────────
 void SyncAm::loopUpdate_() {
     const float inv = 1.0f / K;
     const float ybr = sI_ * inv, ybi = sQ_ * inv, mb = sM_ * inv;
     sI_ = sQ_ = sM_ = 0.0f;
-    s1r_ += aLp_ * (ybr - s1r_); s1i_ += aLp_ * (ybi - s1i_);
-    s2r_ += aLp_ * (s1r_ - s2r_); s2i_ += aLp_ * (s1i_ - s2i_);
+    // ★ DSB: this low-pass only removes the carrier's DC from the audio (the loop reads y²), so it stays at the
+    //   tracking corner throughout — the acquisition corner (120 Hz) would take the bass out while it pulls in
+    const float aC = det_ == Det::DSB ? aLpTrk_ : aLp_;
+    s1r_ += aC * (ybr - s1r_); s1i_ += aC * (ybi - s1i_);
+    s2r_ += aC * (s1r_ - s2r_); s2i_ += aC * (s1i_ - s2i_);
+    if (det_ == Det::DSB) { loopDsb_(mb); return; }
     const float amp2 = s2r_ * s2r_ + s2i_ * s2i_, amp = std::sqrt(amp2);
     dcE1_ += aDc_ * (mb - dcE1_); dcE2_ += aDc_ * (dcE1_ - dcE2_);
     // ★ The level reference rises in 0.3 s and falls over 2 s: a station that fades (or goes) must not have its
@@ -624,9 +773,10 @@ void SyncAm::process(const cf32* in, float* outL, float* outR, int n) {
     int i = 0;
     while (i < n) {
         const int len = std::min(K - pos_, n - i);
-        if (st_ == St::ACQ) acquire_(in + i, len);
+        if (st_ == St::ACQ) { if (det_ == Det::DSB) acquireDsb_(in + i, len); else acquire_(in + i, len); }
         rotateBlockIlv(in + i, len, cr_, ci_, stepC_, stepS_, yI_.data() + i, yQ_.data() + i, nullptr, nullptr);
         sI_ += sumBlock(yI_.data() + i, len); sQ_ += sumBlock(yQ_.data() + i, len); sM_ += sumBlock(mag_.data() + i, len);
+        if (det_ == Det::DSB) sqSums(yI_.data() + i, yQ_.data() + i, len, sA_, sB_, sP_);
         rampFill(dcI_.data() + i, len, dcIa_, dcIb_, pos_, K);
         rampFill(dcE_.data() + i, len, dcEa_, dcEb_, pos_, K);
         rampFill(g_.data() + i, len, ga_, gb_, pos_, K);
@@ -708,6 +858,16 @@ void SyncAm::process(const cf32* in, float* outL, float* outR, int n) {
                     for (int k = 0; k < n; ++k) outR[k] = rn[s].step(outR[k]);
                 }
             }
+            break;
+        }
+        case Det::DSB: {
+            /* ★★ The in-phase arm: both sidebands, coherently — (I − carrier DC)·level in one pass, then the symmetric
+             *  auto cut (lpA_: a pass-through 30 % over the listener's edge while inactive) and any heterodyne notch.
+             *  The level moves once per 32 samples and slowly, so levelling ahead of the filters changes nothing heard. */
+            subMul(yI_.data(), dcI_.data(), g_.data(), outL, n);
+            lpA_.run(outL, n);
+            for (int s = 0; s < 2; ++s) if (notchF_[s] > 0.0f) for (int k = 0; k < n; ++k) outL[k] = notch_[s].step(outL[k]);
+            if (outR) std::memcpy(outR, outL, sizeof(float) * N);
             break;
         }
         default: {                                         // the coherent family

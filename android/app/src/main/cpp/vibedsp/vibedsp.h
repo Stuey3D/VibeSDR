@@ -2878,7 +2878,17 @@ private:
  */
 class SyncAm {
 public:
-    enum class Det { ENV, SAM, SAM_U, SAM_L, ECSS_U, ECSS_L, STEREO };
+    /** ★★ V12 b101 DSB (Stuart 12-02): "SAM and ECSS rely on a carrier, and if the carrier is damaged that is where DSB
+     *  mode comes in." The carrier is recovered FROM THE SIDEBANDS: a squaring (Costas-equivalent) loop — y² of a
+     *  double-sideband signal is m(t)²·e^{j2φ}, and m² has a DC term whatever the programme, so the phase of a low-pass of
+     *  y² is 2φ with NO self-noise from the modulation (the programme moves its magnitude, never its angle). A carrier,
+     *  when there is one, adds to the same line, so the loop uses everything the station sends and needs none of it in
+     *  particular. Acquisition is the same idea in frequency: the FFT of y² has its line at 2·Δf (y² is the sum over f of
+     *  Y(Δf+f)·Y(Δf−f) — the sideband symmetry), searched over ±250 Hz of the dial. Output = the in-phase arm (both
+     *  sidebands, coherent: the quadrature noise is thrown away), carrier DC removed. The 180° ambiguity only inverts the
+     *  audio. NO envelope fallback (the envelope of DSB-SC is |m|, garbage): when the lock goes it keeps demodulating at
+     *  the last good frequency, never mutes. Auto bandwidth cuts it symmetrically, like AM. */
+    enum class Det { ENV, SAM, SAM_U, SAM_L, ECSS_U, ECSS_L, STEREO, DSB };
     struct Status {
         bool  locked = false;      // carrier PLL locked (and blended in)
         float offsetHz = 0.0f;     // carrier frequency relative to the tuned frequency (Hz)
@@ -2941,6 +2951,8 @@ private:
                  void clear() { for (auto& b : s) b.clear(); } };
     void loopUpdate_();
     void acquire_(const cf32* in, int n);
+    void acquireDsb_(const cf32* in, int n);   // DSB: the line of y² at 2·Δf
+    void loopDsb_(float meanMag);              // DSB: the squaring loop
     void measure_(const float* yI, const float* yQ, int n);
     void decide_();
     void hilbert_(const float* x, int n, float* out, bool compute, float* outLow = nullptr);   // out[i] = H{x} delayed by hM_
@@ -2968,6 +2980,12 @@ private:
     double omega_ = 0.0;                  // rad per UPDATE (K samples)
     double maxOmega_ = 0.0;
     float sI_ = 0, sQ_ = 0, sM_ = 0;      // sub-block sums of y and |z|
+    // DSB: sub-block sums of y² (re, im) and |y|², its two-pole low-pass, its 0.5 s magnitude reference, and the
+    // frequency the loop last held while well locked (restored when the lock goes — "keep the last good")
+    float sA_ = 0, sB_ = 0, sP_ = 0, q1r_ = 0, q1i_ = 0, q2r_ = 0, q2i_ = 0, qRef_ = 0;
+    double goodOmega_ = 0.0; bool goodSet_ = false;
+    int acqAvg_ = 0;                      // DSB: power spectra averaged so far (acqPow_)
+    std::vector<float> acqPow_;
     float s1r_ = 0, s1i_ = 0, s2r_ = 0, s2i_ = 0;   // two-pole carrier low-pass
     float aLp_ = 0, aLpAcq_ = 0, aLpTrk_ = 0;
     float kp_ = 0, ki_ = 0, kpAcq_ = 0, kiAcq_ = 0, kpTrk_ = 0, kiTrk_ = 0;
@@ -3112,12 +3130,12 @@ private:
 // land in later phases behind the same interface.
 class RxPipeline {
 public:
-    /** ★★ V12: SAM … AM_STEREO are the synchronous AM family (SyncAm). They are APPENDED so every existing
+    /** ★★ V12: SAM … AM_STEREO (and b101's DSB) are the synchronous AM family (SyncAm). They are APPENDED so every existing
      *  integer value (VIBE_DSP_PLAN's mode=%d, any stored enum) keeps its meaning. */
-    enum class Mode { AM, SSB_USB, SSB_LSB, CW, NFM, WFM, SAM, SAM_U, SAM_L, ECSS_U, ECSS_L, AM_STEREO };
+    enum class Mode { AM, SSB_USB, SSB_LSB, CW, NFM, WFM, SAM, SAM_U, SAM_L, ECSS_U, ECSS_L, AM_STEREO, DSB };
     /** AM-shaped: the passband straddles the carrier, width = both sides (AM, SAM, SAM-U/L, AM stereo). */
     static bool isAmShaped(Mode m) {
-        return m == Mode::AM || m == Mode::SAM || m == Mode::SAM_U || m == Mode::SAM_L || m == Mode::AM_STEREO;
+        return m == Mode::AM || m == Mode::SAM || m == Mode::SAM_U || m == Mode::SAM_L || m == Mode::AM_STEREO || m == Mode::DSB;
     }
     /** ECSS: one carrier-locked sideband, the width given ONE-SIDED like an SSB filter. */
     static bool isEcss(Mode m) { return m == Mode::ECSS_U || m == Mode::ECSS_L; }
@@ -3129,6 +3147,7 @@ public:
             case Mode::SAM: return SyncAm::Det::SAM;       case Mode::SAM_U: return SyncAm::Det::SAM_U;
             case Mode::SAM_L: return SyncAm::Det::SAM_L;   case Mode::ECSS_U: return SyncAm::Det::ECSS_U;
             case Mode::ECSS_L: return SyncAm::Det::ECSS_L; case Mode::AM_STEREO: return SyncAm::Det::STEREO;
+            case Mode::DSB: return SyncAm::Det::DSB;
             default: return SyncAm::Det::ENV;
         }
     }
@@ -3161,7 +3180,7 @@ public:
     static constexpr double kWfmMaxBwHz = 500000.0;
     static double maxBwHz(Mode m) {
         switch (m) {
-            case Mode::AM:  case Mode::SAM: case Mode::SAM_U: case Mode::SAM_L: case Mode::AM_STEREO:
+            case Mode::AM:  case Mode::SAM: case Mode::SAM_U: case Mode::SAM_L: case Mode::AM_STEREO: case Mode::DSB:
                             return kAmMaxBwHz;
             case Mode::NFM: return kNfmMaxBwHz;
             case Mode::WFM: return kWfmMaxBwHz;
