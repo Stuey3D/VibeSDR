@@ -58,6 +58,7 @@ if (m) {
   eq('NR72', f('NR72'), 'NR 72');
   eq('NR5', f('NR5'), 'NR  5');
   eq('NR100', f('NR100'), 'NR100');
+  eq('manual NR, static slider value', f('NR75'), 'NR 75');
   eq('plain NR → three dark cells', f(''), 'NR   ');
   for (const t of ['', 'NR5', 'NR72', 'NR100']) eq(`fixed 5 cells (${t})`, f(t).length, 5);
 }

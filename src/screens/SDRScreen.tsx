@@ -2328,7 +2328,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     }, 250);
     return () => clearInterval(t);
   }, [hwNrAuto, hwNrLevel, hwClient]);
-  useEffect(() => { setNrBadgeText(hwNrAuto && hwNrLevel > 0 && hwNrLive >= 0 ? `NR${hwNrLive}` : ''); }, [hwNrAuto, hwNrLevel, hwNrLive]);
+  /* ★★ b101 (Stuart 12-02: "in manual mode for NR just show the static number"): NR on WITHOUT Adaptive = the slider's own
+   *  value (NR75, the % the audio sheet shows); with Adaptive = the live level above. NR off = no badge (dspNr). */
+  useEffect(() => {
+    setNrBadgeText(hwNrLevel <= 0 ? '' : hwNrAuto && hwNrLive >= 0 ? `NR${hwNrLive}` : `NR${hwNrLevel * 5}`);
+  }, [hwNrAuto, hwNrLevel, hwNrLive]);
   const onLocalNotch = useCallback((on: boolean) => {
     setHwNotch(on);
     const rc = hwClient();
