@@ -47,6 +47,7 @@
 import { CONSTELLATION_OP, constellationMsg, parseConstFrame, type ConstFrame } from './constellation';   // ★★ beta98
 import { parseSpotVia } from './satTune';   // ★★★ beta97 spots via a satellite
 import { noteDecision } from './protocolLog';
+import { parseInputWord } from './decoderInput';   // ★★★ b101-iq-decoders2
 import { USER_AGENT } from '../constants/version';
 import { rttyFraming, RTTY_WEATHER } from '../utils/rttySpec';
 import { guard, guardJson } from './faultLog';
@@ -252,6 +253,9 @@ export interface DecoderCallbacks {
    *  null = not arrived). Never through onImageLine: a line number going back there is a new picture. */
   onImageRepaint?: (n: number, row: (y: number) => Uint8Array | null) => void;
   onError?:     (msg: string) => void;
+  /** ★★★ b101-iq-decoders2 the server's word on what its decoder reads: 'iq' (the decoder tap — the listener's filter, AUTO,
+   *  AGC, NR, notch and squelch are not in front of it), 'audio', or null (an older server that does not say). */
+  onInput?:     (input: 'iq' | 'audio' | null) => void;
   /** ★ RTTY AUTO's tuning guide (server 0x06): how far the tones should move in AUDIO pitch (+ = up), 0 = fine. */
   onTuneHint?:  (audioHz: number) => void;
   /** ★ NAVTEX: the message just closed by NNNN, as the server's FEC counted it (0x07, VibeServer 2026-10-05). */
@@ -762,6 +766,8 @@ export class DecoderClient {
         guardJson('decoder', e.data, (m: any) => {
           if (m.type === 'audio_extension_attached') {
             this.cb.onStatus('attached');
+            // ★★★ b101-iq-decoders2 which input the server's decoder reads ("iq" = the decoder tap; absent = an older server)
+            this.cb.onInput?.(parseInputWord(m.input));
             // ★★ beta98 a (re)attached decoder: the card asks again (a reconnected socket is a new subscriber to the server)
             if (this.constOn && this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(constellationMsg(true)));
           }
@@ -770,6 +776,8 @@ export class DecoderClient {
           //    server's own words go in the status line verbatim (one definition, every client),
           //    and what was refused is FORGOTTEN so the reconnect in onopen does not ask again in
           //    a loop; the listener asks again when they choose to.
+          // ★★★ b101-iq-decoders2 the dial's mode changed what the decoder reads (an SSB dial turned FM, and back)
+          else if (m.type === 'decoder_input') this.cb.onInput?.(parseInputWord(m.input));
           else if (m.type === 'decoder_refused') {
             const msg = cleanText(m.message, 200) || 'The server could not start that decoder.';
             if (m.what === 'spots') this.spotsKind = null; else this.active = null;

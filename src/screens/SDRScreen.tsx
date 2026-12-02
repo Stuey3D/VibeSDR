@@ -181,6 +181,8 @@ const WATCH_BG_DIVISOR = 1;
 // How long the status row's gain arrow stays after the gain loop's last step.
 const GAIN_ARROW_MS = 4000;
 import { filterEdgeMax, filterEdgeMin, type SDRBackend, type BackendCallbacks, type ProfileInfo, type BackendMode, type DabProgramme, type Aircraft } from '../services/SDRBackend';
+import { decoderPath, describePath, serverExtOf, type DecoderInputCaps, type DecoderPath } from '../services/decoderInput';   // ★★★ b101-iq-decoders2
+import { noteDecision } from '../services/protocolLog';   // ★★★ b101-iq-decoders2 the decoder path, logged
 import { DecoderClient, RTTY_PRESETS, timeStationFor,
          type RttySettings, type MorseQuality,
          type SpotRow, type SpotsKind,
@@ -1055,6 +1057,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         setAisCap(o?.ais);              // ★ V12 AIS — absent where the radio cannot reach 162 MHz (no key at all)
         if (o?.aprs) setAprsCap(o.aprs);   // ★ V12 APRS — the listener's decoder, and the region's channel
         packetApplyCaps(o?.packet ?? parsePacketCaps({}));   // ★ V12 9600 / FX.25 / IL2P — what this server's packet decoder offers
+        decInputCapsRef.current = o?.decoderInput ?? null;   // ★★★ b101-iq-decoders2 which decoders read the radio's IQ here
         const b = parseAntennaBands(o?.antennaRanges, o?.antennaFilters);
         setAntBands(hasAntennaBands(b) ? b : null);
       })
@@ -6749,6 +6752,11 @@ export default function SDRScreen({ route, navigation }: Props) {
   // Uses the SAME session uuid as audio so the extension taps this session's
   // demodulated stream server-side. DEC_SIM fake data is gone.
   const decoderClient   = useRef<DecoderClient | null>(null);
+  /** ★★★ b101-iq-decoders2 this server's `decoderInput` (null = older / not a VibeServer), the path the last attach took, and
+   *  the server's own word on the running decoder's input ('iq' / 'audio', null = not said). decoderInput.ts. */
+  const decInputCapsRef = useRef<DecoderInputCaps | null>(null);
+  const decPathRef      = useRef<DecoderPath>('none');
+  const decInputRef     = useRef<'iq' | 'audio' | null>(null);
   const decoderImageRef = useRef<DecoderImageHandle | null>(null);
   const activeDecRef    = useRef<DecoderType>(null);
   /* ★★ V12 CW (docs/v12/CW-SKIMMER.md) — the web client's CW panel (main.ts renderCw). ONE SIGNAL ('cw') decodes this
@@ -6878,6 +6886,8 @@ export default function SDRScreen({ route, navigation }: Props) {
       },
       // ★ While RTTY AUTO's tuning guide is up it IS the status; the decoder's own state returns when it clears.
       onStatus: (s: string)  => { decStateText.current = s; if (!tuneHintText.current) queueDecoderStatus(s); },
+      // ★★★ b101-iq-decoders2 the server says what its decoder reads now — the protocol log only (decoderInput.ts)
+      onInput: (inp) => { decInputRef.current = inp; if (inp) noteDecision('decoder', inp === 'iq' ? 'the server decodes the radio\u2019s IQ' : 'the server decodes the listener\u2019s audio'); },
       onSatTelemetry: (t) => { if (satDecRef.current) setSatTlm((prev) => satTelemetryMerge(prev, t)); },
       onOrbcomm: (m) => { if (satDecRef.current === 'orbcomm') setSatOrb((prev) => orbViewMerge(prev, m)); },
       onConstellation: (f) => constellationBus.emit(f),   // ★★ beta98 straight to the card (never the screen's state)
@@ -7643,6 +7653,17 @@ export default function SDRScreen({ route, navigation }: Props) {
       decoderClient.current.dscParams = dscParams(st?.frequency ?? 0, String(st?.mode ?? ''));
     }
     tuneHintText.current = '';   // ★ a fresh attach starts with no tuning guide
+    /* ★★★ b101-iq-decoders2 WHERE IT DECODES (decoderInput.ts): automatic, no setting. On an updated VibeServer the server
+     *  reads the radio's IQ; an older one reads the listener's audio; UberSDR / OpenWebRX decode with their own; a Kiwi's
+     *  audio is decoded on this device. Logged (the protocol log), not drawn: the decoder box is the same either way, and
+     *  the listener's NR / AUTO / squelch are now theirs alone on the IQ path, so there is nothing for them to act on. */
+    {
+      const st = client.current?.getStatus();
+      const ext = serverExtOf(String(type), { cwSkim: !!decoderClient.current?.cwSkim, pskSkim: !!decoderClient.current?.pskSkim, rttySkim: !!decoderClient.current?.rttySkim });
+      const path = decoderPath(route.params.serverType, decInputCapsRef.current, ext, String(st?.mode ?? ''));
+      decPathRef.current = path;
+      noteDecision('decoder', `${ext}: ${describePath(path)}`);
+    }
     if (decoderClient.current) decoderClient.current.vfo = decVfoRef.current;   // ★★ "vfo":"B" when it runs on B
     // ★★★ the room's decoder: exactly the server's extension and parameters — this JOINS its run (never restarts it)
     if (roomJoin && decoderClient.current) { decoderClient.current.startShared(type, roomJoin.ext, roomJoin.params); roomFollowRef.current.noteFollowed('decoder', roomJoin.key); }
