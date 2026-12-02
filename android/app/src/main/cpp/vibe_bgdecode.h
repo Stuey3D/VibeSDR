@@ -1418,9 +1418,11 @@ public:
     HfdlGroupFeed(double rate, double centreRfHz, std::vector<double> dials)
         : rate_(rate), centre_(centreRfHz), dials_(std::move(dials)), rx_(new vibehfdl::Receiver(rate, centreRfHz, dials_)) {
         vibeavi::shareTrackerProvide();   // ★ this radio's HFDL into the AVIATION map's shared table, as HfdlRun's host does
+        vibeavshare::hfdlCounter().decoderOn();   // ★★ b101 …and into the server's HFDL msg/min (HfdlRun::countServerRate's twin):
+                                                  //    the RX888's 105-channel background HFDL counted nothing, so the map's rate chip stayed empty
         th_ = std::thread([this] { loop(); });
     }
-    ~HfdlGroupFeed() { stop(); }
+    ~HfdlGroupFeed() { stop(); vibeavshare::hfdlCounter().decoderOff(); }
     double centre() const { return centre_; }
     /** From the runner's worker: copy and return. Bounded at ~1 s of the slice — the oldest goes, counted. */
     void feed(const cf32* x, int n) {
@@ -1455,6 +1457,7 @@ private:
             rx_->feed(v.data(), v.size(), [&](const vibehfdl::Message& m) {
                 msgs_.fetch_add(1, std::memory_order_relaxed);
                 vibeavi::sharedTracker().addHfdl(m, now);
+                vibeavshare::hfdlCounter().heard((int64_t)(now * 1000));   // ★★ b101 the server's HFDL msg/min
             });
             cpu_.fetch_add(vibeThreadCpuNs() - a, std::memory_order_relaxed);
         }
