@@ -282,6 +282,12 @@ try {
     await ev(`document.getElementById('hfdlMapBtn').click()`);
     ok(await until(`!!${V} && /^AVIATION & MARITIME · HFDL$/.test(${V}.querySelector('.ttl')?.textContent || '')`, 5000), `MAP opens the AIR & SEA map, HFDL live (${await ev(`${V}?.querySelector('.ttl')?.textContent`)})`);
     ok(await ev(`${V}.querySelector('.exit').textContent`) === 'CLOSE MAP', '…CLOSE MAP (the decoder carries on)');
+    // ★★ b101 (Stuart 12-02: "no messages per minute count though for HFDL") the SERVER's HFDL rate, on the poll the map
+    //   already makes (aircraft.json "hfdlRate") — a decoder runs, nothing on air here: "HFDL 0/min", never hidden as no rate
+    ok(await until(`fetch('/vibeserver/aircraft.json', { cache: 'no-store' }).then(r => r.json()).then(j => j.hfdlRate === 0)`, 10000),
+       `aircraft.json says the server's HFDL rate while the decoder runs (${await ev(`fetch('/vibeserver/aircraft.json', { cache: 'no-store' }).then(r => r.json()).then(j => JSON.stringify(j.hfdlRate))`)})`);
+    ok(await until(`/HFDL\\s*0\\/min/.test(${V}.querySelector('.mDock[data-dock="rate"]')?.textContent || '')`, 10000),
+       `the RATE chip, top right: HFDL 0/min (${await ev(`${V}.querySelector('.mDock[data-dock="rate"]')?.textContent`)})`);
     ok(await ev(`${V}.querySelector('.trkList .hd .tab[aria-selected="true"]')?.dataset.tab`) === 'messages', '…on MESSAGES');
     await ev(`${V}.querySelector('.trkList .hd .tab[data-tab="aircraft"]').click()`);
     // ★★ tap an aircraft → MESSAGES filtered to it

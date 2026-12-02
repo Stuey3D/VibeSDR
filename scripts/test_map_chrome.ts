@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { adsbRowSizes } from '../src/services/adsbList';
 import { avHave, avHavePos } from '../src/services/aviationMap';
-import { chromeGeom, cardBox, listRowsFor, listWidthFor, liveBadges, rateRows, rateChip, gainRowFor, mapSpecWanted, mwfCrop, mwfDue, mwfDims, mwfX,
+import { chromeGeom, cardBox, listRowsFor, listWidthFor, liveBadges, rateRows, rateChip, serverRateIn, gainRowFor, mapSpecWanted, mwfCrop, mwfDue, mwfDims, mwfX,
          pillWords, padOrder, listFlowStep, chromeScale, chromeGeomAt, cardBoxAt, CHIP_ORDER, TAB_H, serversRows, sourceRows, layerOthers, fitGroupOf, fitGroups, fitMainOf, BR_ROW_W, MAP_TIME_H, MAP_TIME_W, GAP, cardRise, itemCardArea, listStops, layerCountText, layerPosWords, FTAB_H, LIST_CHIP_H, layerOtherCounts, layerSplit, layerFamilies as layerFamiliesX, pillBox, feedNotice, type ChipId, type ChromeGeom } from '../src/utils/mapChrome';
 import { scopeRadioOk, scopeList } from '../src/services/mapScope';
 import { wfModelChannels, wfModelNdb } from '../src/utils/mapWfModel';
@@ -111,6 +111,15 @@ for (const prof of [{ name: 'Stuart’s 17 Pro Max', w: 956, h: 376, ins: { top:
   ok(/messages a minute/.test(st[1].words || '') && /messages a second/.test(st[0].words || ''), 'each row\'s title says its unit');
   const mixed = rateRows({ feeds: [{ title: 'Slow', state: 'connected', perSec: 0.9 }, { title: 'Fast', state: 'connected', perSec: 2 }] });
   ok(mixed[0].name === 'Fast', `the busiest first by the number, not the text ("54/min" is not more than "2.0/s"): ${mixed.map((r) => r.name + ' ' + r.rate).join(' · ')}`);
+  // ★★ b101 (Stuart 12-02: "no messages per minute count though for HFDL") the server's HFDL beside the others
+  const hf = rateRows({ mine: { name: 'AIS', perMin: 40 }, feeds: [{ title: 'PiAware', state: 'connected', perSec: 785 }], server: serverRateIn({ hfdlRate: 12.4 }) });
+  ok(hf.map((r) => `${r.name} ${r.rate}`).join(' · ') === 'AIS 40/min · PiAware 785/s · HFDL 12/min' && hf[2].live && !hf[2].mine,
+     `HFDL is a row of its own, live, not "this radio": ${hf.map((r) => `${r.name} ${r.rate}`).join(' · ')}`);
+  const hfOnly = rateRows({ server: serverRateIn({ hfdlRate: 3 }) });
+  ok(rateChip(hfOnly).show && rateChip(hfOnly).text === 'HFDL 3/min' && rateChip(hfOnly).more === 0, `only background HFDL: the chip reads "${rateChip(hfOnly).text}"`);
+  ok(rateChip(rateRows({ server: serverRateIn({ hfdlRate: 0 }) })).text === 'HFDL 0/min', 'decoding but nothing heard: "HFDL 0/min" (the aerial check)');
+  ok(!serverRateIn({}).length && !serverRateIn(null).length && !rateChip(rateRows({ server: serverRateIn(undefined) })).show, 'no HFDL decoder (no hfdlRate): no row, never a false 0/min');
+  ok(/messages a minute/.test(hfOnly[0].words || ''), 'its title says its unit');
   ok(rateRows({ mine: { name: 'ADS-B', perSec: 0.5 } })[0].rate === '30/min' && rateRows({ mine: { name: 'VDL2', perMin: 120 } })[0].rate === '2.0/s', 'this radio\'s own row follows the same rule (a quiet ADS-B 30/min, a busy VDL2 2.0/s)');
 }
 // ── the gain row, per driver ──

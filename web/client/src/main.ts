@@ -75,7 +75,7 @@ import { liveChrome, livePresent, liveChips, liveLayerOn, liveLayersOf, liveProf
          LIVE_CHIP_COLOUR, type LiveLayerId, type LiveMode, type LiveTab, type AircraftSort, type LiveMsg } from '../../../src/services/liveMaps';
 
 import { avMerge, avNowRule, avHave, avHavePos, avName, type AvLayerId } from '../../../src/services/aviationMap';
-import { layerPosWords } from '../../../src/utils/mapChrome';   // ★★★ beta97 hotfix ON THE MAP / HEARD
+import { layerPosWords, serverRateIn } from '../../../src/utils/mapChrome';   // ★★★ beta97 hotfix ON THE MAP / HEARD · ★★ b101 HFDL msg/min
 import { parseAvMsgs, avMsgCeiling, avMsgWindowS, avMsgInWindow, avMsgToLive, avMsgLabel, avLogNew, avLogNext, avLogApply, avLogCount, avLogEndWords, AV_MSGS_POLL_MS, type AvLog } from '../../../src/services/avMsgs';   // ★★★ beta97 hotfix
 import { parseAvBands, hfdlStatusText, HFDL_HINT, type AvBand, type AvReport } from '../../../src/services/aviation';
 import { parseLrptStatus, lrptStatusText, lrptAttachParams } from '../../../src/services/lrpt';   // ★ V12 METEOR LRPT
@@ -12220,6 +12220,9 @@ function asCardsSync(v: TrackView, x: { items: any[]; rx: { lat: number; lon: nu
     //   one is left out, and no rate at all hides the chip. ★★★ b98 each in its own unit (a slow HFDL feed "12/min", never "0.0/s")
     const fr: Array<{ row: (typeof rr)[number]; ps: number }> = [];
     for (const f of avShared?.feeds ?? []) if (typeof f.perSec === 'number' && isFinite(f.perSec)) fr.push({ ps: f.perSec, row: { name: f.title, rate: rateUnit(f.perSec), live: /connected|listening|live|ok/i.test(f.state), words: `${(f.label || 'adsb').toUpperCase()} feed \u00b7 ${f.state || 'unknown'} \u00b7 messages a ${rateUnitWord(f.perSec)}` } });
+    // \u2605\u2605 b101 (Stuart 12-02: "no messages per minute count though for HFDL") the SERVER's HFDL \u2014 every radio's listeners and
+    //   background decoding (aircraft.json "hfdlRate", on the poll the map already makes) \u2014 only while one decodes
+    for (const d of serverRateIn(avShared)) { const ps = (d.perMin ?? 0) / 60; fr.push({ ps, row: { name: d.name, rate: rateUnit(ps), live: true, words: `${d.words} \u00b7 messages a ${rateUnitWord(ps)}` } }); }
     // the busiest first when this radio has no live mode (the viewer) — by the number, never the text (units differ)
     if (!rate.text) fr.sort((a, b) => b.ps - a.ps);
     for (const f of fr) rr.push(f.row);

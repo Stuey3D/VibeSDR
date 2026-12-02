@@ -2257,7 +2257,7 @@ private:
             return last->second;
         };
         hfdl_.reset(new HfdlRun(env_.aircraft ? *env_.aircraft : vibeavi::sharedTracker(), std::move(o), std::move(dialNow)));
-        if (!env_.aircraft) vibeavi::shareTrackerProvide();   // ★ V12 the AVIATION MAP: this radio's HFDL into the shared table
+        if (!env_.aircraft) { vibeavi::shareTrackerProvide(); hfdl_->countServerRate(); }   // ★ V12 the AVIATION MAP: this radio's HFDL into the shared table · ★★ b101 and its msg/min
         wantHfTapLocked_();   // ★★★ b101
         log("decoder attached: HFDL (USB dial, carrier 1440 Hz above it), on the decoder tap's IQ");
     }

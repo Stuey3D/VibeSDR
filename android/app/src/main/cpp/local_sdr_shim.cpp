@@ -2189,8 +2189,15 @@ static bool vsGsInfo(int id, std::string& name, double& lat, double& lon) {
     for (const auto& g : vibeavi::groundStations()) if (g.id == id) { name = g.name; lat = g.lat; lon = g.lon; return true; }
     return false;
 }
-/** ★★ beta96 aircraft.json + the server-level feeds' labels and banner ("feeds", "feedWarn") — one place for every answer. */
+/** ★★ beta96 aircraft.json + the server-level feeds' labels and banner ("feeds", "feedWarn") — one place for every answer.
+ *  ★★ b101 …and "hfdlRate": the whole server's HFDL messages a minute (vibe_aircraft_share.h HfdlCounter / hfdlPerMin —
+ *  every radio's listeners and background decoding), only while an HFDL decoder runs; the AIR & SEA map's rate chip.
+ *  Rides the poll the map already makes — no request of its own. */
 static std::string aircraftWithFeeds(std::string body) {
+    if (!vsModeBlocked("hfdl") && !body.empty() && body.back() == '}') {
+        const double hr = vibeavshare::table().hfdlRate(vibeavshare::wallMs());
+        if (hr >= 0) { char b[48]; std::snprintf(b, sizeof b, ",\"hfdlRate\":%.2f}", hr); body.pop_back(); body += b; }
+    }
     std::string fj, fw;
     feedsPublic(fj, fw);
     if (!fj.empty() && fj != "[]" && !body.empty() && body.back() == '}') {
@@ -29217,6 +29224,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 || path0.rfind("/vibeserver/aircraft.json", 0) == 0
                 // ★★ beta96 the standalone AIR & SEA map's viewer tickets (vibe_airsea_viewers.h) — the machine's, with the table
                 || path0.rfind("/vibeserver/airsea/", 0) == 0
+                // ★★ b101 (rx37 12-02: the landing's AIR & SEA map said "since opened" with 4,770 in the log) the datalink
+                //    MESSAGE LOG is the machine's too — one set of files under <gallery>/.avmsgs every radio appends to
+                //    (vibe_avi_msglog.h); the door's own MsgLog reads them back on each question, as a radio's does.
+                //    It was a 503 here, so the standalone map fell back to its own "since opened" feed.
+                || path0.rfind("/vibeserver/avmsgs.json", 0) == 0
                 // ★ The shortwave schedule is a MACHINE-wide file (/var/lib/vibeserver/eibi.csv),
                 //   shared by every radio process, and the setup page that asks for it is served
                 //   by this door. Refusing it here made the page report "could not reach the

@@ -268,6 +268,21 @@ minutes apart) and the map drew and counted every row as live; only 4 had been h
   on the status line: "ADS-B: this server's ADS-B radio is in use for something else" (stamp seen, now stale) / "no radio on
   this server is decoding it" (never stamped, but ADS-B rows exist) / "none heard in the last minute" / "switched off on
   this server". Nothing is said on a server ADS-B never touched.
+
+### HFDL messages a minute, server-wide (b101, Stuart 12-02)
+
+*"No messages per minute count though for HFDL"* — the RX888's 105 background channels showed aircraft and MESSAGES but
+no rate to judge the aerial by.
+- **Server** (`vibe_aircraft_share.h`): every `HfdlRun` on the radio's own table (a listener's, background decoding's —
+  never a benchmark's) registers with its process's `HfdlCounter` and counts each message by minute. The Sharer folds those
+  into the header's other 40 spare bytes (`HfdlWin`: live stamp, the run's start, a 5-minute ring) each flush, under the
+  file's lock, so every radio process meets in one figure. `hfdlPerMin`: the ring's messages over its span (4–5 min) or
+  the run's if shorter, never under a minute; no decoder for `kHfdlLiveSec` (10 s) = no rate. `aircraft.json` (full and
+  delta, so the socket's `acs` too) adds `"hfdlRate"` (per minute) only while one runs and the owner has not switched HFDL
+  off — on the poll the map already makes, no request of its own.
+- **Clients** (`aviationMap.ts sharedSanitise` → `hfdlRate`; `mapChrome.ts serverRateIn` + `rateRows`): an `HFDL 12/min`
+  row on the RATE chip (top right), after this radio's live mode and with the feeds; the chip's only row when HFDL is all
+  that is decoding. Web `main.ts asCardsSync`; app `SDRScreen` (radio map) and `AirSeaScreen` (standalone).
 - **Tests:** test-aircraft-share 54/0 (§11 new), test_aviation_map 72/0 (25 new), test-server-avmap 18/0 (3 new),
   test-web-avmap 34/0 (6 new: "ADS-B 3" while radio A decodes; radio A leaves → the in-use words, BAW117 gone, 4CA97B kept
   with "ADS-B last seen"), test-web-avdata 22/0, test_aviation_app all passed. Not verified on the Pi 500 itself.

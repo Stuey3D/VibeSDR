@@ -89,6 +89,13 @@ public:
     uint64_t messages() const { return msgs_; }
     /** The bursts and detections of the path that ran last (the tap's, else the audio's) — tests and status. */
     const vibehfdl::Stats& stats() const { return (lastIq_ && dmIq_) ? dmIq_->stats() : dm_->stats(); }
+    /** ★★ b101 count into the SERVER's HFDL messages a minute (vibe_aircraft_share.h HfdlCounter — aircraft.json "hfdlRate",
+     *  the AIR & SEA map's rate chip): every decoder on the radio's own table does (a listener's, background decoding's); a
+     *  benchmark's, on a table of its own, never. While this decoder lives, the server says HFDL is decoding. */
+    void countServerRate() { if (!serverRate_) { serverRate_ = true; vibeavshare::hfdlCounter().decoderOn(); } }
+    ~HfdlRun() { if (serverRate_) vibeavshare::hfdlCounter().decoderOff(); }
+    HfdlRun(const HfdlRun&) = delete;
+    HfdlRun& operator=(const HfdlRun&) = delete;
 
     /** The box's line: frequency, direction and station, who, where, what — never the body. */
     static std::string line(const vibehfdl::Message& m) {
@@ -121,6 +128,7 @@ private:
         const double now = nowS();
         dm.feed(y, k, [&](const vibehfdl::Message& m) {
             ++msgs_;
+            if (serverRate_) vibeavshare::hfdlCounter().heard((int64_t)(now * 1000));   // ★★ b101 the server's HFDL msg/min
             tr_.addHfdl(m, now);
             if (out_.text) out_.text(line(m) + "\n");
             if (out_.msg) out_.msg(m);
@@ -155,6 +163,7 @@ private:
     std::vector<vibedsp::cf32> z_, a_, b_;
     uint64_t msgs_ = 0, lastBursts_ = 0, lastMsgs_ = 0;
     double lastStatus_ = 0;
+    bool serverRate_ = false;
 };
 
 } // namespace vibe

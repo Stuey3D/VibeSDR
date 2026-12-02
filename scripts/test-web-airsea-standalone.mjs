@@ -25,15 +25,30 @@ const freePort = () => new Promise((res) => { const s = net.createServer(); s.li
 const kids = [];
 process.on('exit', () => { for (const k of kids) { try { k.kill('SIGTERM'); } catch {} } });
 
+/** ★★ b101 a day of HFDL messages in the machine's message log (<data>/gallery/.avmsgs — vibe_avi_msglog.h's hourly files),
+ *  as the radios would have written them: the door has no decoder, so what it answers is read back from these. */
+function seedMsgs(dir, n) {
+  const d = path.join(dir, 'data', 'gallery', '.avmsgs');
+  fs.mkdirSync(d, { recursive: true });
+  const now = Date.now() / 1000, from = now - 20 * 3600, files = new Map();
+  for (let i = 0; i < n; i++) {
+    const t = from + (i / n) * (20 * 3600 - 60);
+    const h = new Date(t * 1000);
+    const name = `${h.getUTCFullYear()}${String(h.getUTCMonth() + 1).padStart(2, '0')}${String(h.getUTCDate()).padStart(2, '0')}-${String(h.getUTCHours()).padStart(2, '0')}.tsv`;
+    files.set(name, (files.get(name) || '') + [i + 1, t.toFixed(1), (0x4CA000 + (i % 40)).toString(16).toUpperCase(), '', `EIN${i % 40}`, 'HFDL', 'HFDL 8977 Shannon', 'H1', '6.0', 'hfdl1200', ''].join('\t') + '\n');
+  }
+  for (const [f, body] of files) fs.writeFileSync(path.join(d, f), body);
+}
 async function server(tag, feeds, extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `vs-assa-${tag}-`));
   for (const d of ['data', 'run', 'edge']) fs.mkdirSync(path.join(dir, d));
+  if (extra.seedMsgs) seedMsgs(dir, extra.seedMsgs);
   process.on('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {} });
   let P = 0;
   for (let i = 0; i < 20 && !P; i++) { const p = await freePort(); if (await new Promise((r) => { const s = net.createServer(); s.once('error', () => r(false)); s.listen(p + 1, '127.0.0.1', () => s.close(() => r(true))); })) P = p; }
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ configured: true, name: 'Air and sea viewer test', locator: 'IO92nh', adminPass: 'assa-admin', port: P, fullMode: true,
     aircraftFeeds: feeds ? JSON.stringify(feeds) : '',
-    radios: [{ serial: 'assa-rtl', driver: 'rtlsdr', label: 'RTL (not running)', enabled: true, configured: true, users: 1 }], ...extra }));
+    radios: [{ serial: 'assa-rtl', driver: 'rtlsdr', label: 'RTL (not running)', enabled: true, configured: true, users: 1 }], ...Object.fromEntries(Object.entries(extra).filter(([k]) => k !== "seedMsgs")) }));
   const env = { ...process.env, VIBESERVER_NO_RADIO_SPAWN: '1', VIBESERVER_CONFIG: path.join(dir, 'config.json'),
                 VIBESERVER_DATA_DIR: path.join(dir, 'data'), VIBESERVER_RUNTIME_DIR: path.join(dir, 'run') };
   const door = spawn(BIN, [], { env, stdio: ['ignore', fs.openSync(path.join(dir, 'door.log'), 'w'), 'ignore'] });
@@ -68,7 +83,11 @@ async function browser(dir) {
 console.log('── the standalone AIR & SEA map (beta96) — no radio taken ──');
 {
   const sbsPort = await freePort();
-  const S = await server('feed', [{ fmt: 'sbs', dir: 'listen', port: sbsPort, label: 'hfdl', name: 'UberSDR HFDL' }]);
+  const SEEDED = 2345;
+  const S = await server('feed', [{ fmt: 'sbs', dir: 'listen', port: sbsPort, label: 'hfdl', name: 'UberSDR HFDL' }], { galleryMb: 50, seedMsgs: SEEDED });
+  // ★★ b101 (rx37 12-02) the machine's MESSAGE LOG through the DOOR (it was a 503: the landing's map said "since opened")
+  { const r = await fetch(`http://127.0.0.1:${S.P}/vibeserver/avmsgs.json?window=86400&max=5`); const j = r.ok ? await r.json().catch(() => null) : null;
+    ok(r.status === 200 && j?.v === 2 && j.total === SEEDED, `the door answers the message log itself: ${r.status} v${j?.v} total ${j?.total} (seeded ${SEEDED})`); }
   let c = null;
   for (let i = 0; i < 40 && !c; i++) { c = await new Promise((r) => { const s = net.connect(sbsPort, '127.0.0.1'); s.on('connect', () => r(s)); s.on('error', () => r(null)); }); if (!c) await sleep(250); }
   ok(!!c, 'the synthetic dumphfdl connects to the server\'s HFDL feed');
@@ -95,6 +114,13 @@ console.log('── the standalone AIR & SEA map (beta96) — no radio taken ─
     ok(await B.until(`/EZY77/.test(${V}?.textContent || '')`, 12000), 'LIVE: a new aircraft from the feed appears without a reload');
     // the feed goes away → the banner (the stall time is 90 s for a listen source with nobody connected: too long here,
     // so the banner is checked on the server's own word in test-server-aircraft-feeds; here: the map keeps working)
+    // ★★ b101 MESSAGES says the server's whole day, without a click: the tab's count is the log's total
+    const MT = `${V}.querySelector('.trkList .hd .tab[data-tab="messages"]')`;
+    ok(await B.until(`/last 24 h/.test(${MT}?.textContent || '') && Number(${MT}?.querySelector('.tn')?.textContent) >= ${SEEDED}`, 15000),
+       `MESSAGES reads the log's day before it is opened: "${await B.ev(`${MT}?.textContent`)}"`);
+    await B.ev(`${MT}?.click()`);
+    ok(await B.until(`Number(${V}.querySelector('.mDock[data-dock="list"] .cn')?.textContent) >= ${SEEDED}`, 4000),
+       `…and with MESSAGES shown the LIST count is the messages', not the map's items (${await B.ev(`${V}.querySelector('.mDock[data-dock="list"] .cn')?.textContent`)})`);
     ok(await B.ev(`${V}.querySelector('.exit')?.textContent`) === 'CLOSE MAP', 'its exit key is CLOSE MAP (it controls nothing)');
     await B.ev(`${V}.querySelector('.exit').click()`);
     ok(await B.until(`!document.getElementById('splash').classList.contains('hidden') && !${V}`, 4000), 'CLOSE MAP goes back to the landing');

@@ -35,7 +35,7 @@ import { navWarnSanitise, navMetSanitise, type NavWarnReport, type NavMetReport 
 import { storedLoader, type GalPos, type StoredKind } from '../services/storedLayers';
 import type { LiveTab, AircraftSort } from '../services/liveMaps';
 import type { MapCardsIn } from '../components/MapChrome';
-import { rateRows } from '../utils/mapChrome';
+import { rateRows, serverRateIn } from '../utils/mapChrome';
 import { statsSeen, statsSections, statsObsOfShared, type StatsStore } from '../utils/mapStats';
 
 export type AirSeaParams = {
@@ -215,7 +215,7 @@ export default function AirSeaScreen({ navigation, route }: { navigation: any; r
     servers: { rows: [{ id: 'back', label: 'Leave \u2014 back', sub: route.params?.name ?? base.replace(/^https?:\/\//, '') }], onPick: () => close() },
     gain: { kind: 'none', more: false }, gainH: { onAgc: () => {}, onSet: () => {} },
     stats: sections.length ? { sections, onPick: () => {} } : null,
-    rate: rateRows({ feeds: shared?.feeds ?? [] }),
+    rate: rateRows({ feeds: shared?.feeds ?? [], server: serverRateIn(shared) }),   // ★★ b101 + the server's HFDL msg/min
     health: null, time: null, wf: null,
   }), [sections, shared?.feeds, close, route.params?.name, base]);
 
