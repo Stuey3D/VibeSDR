@@ -123,6 +123,9 @@ public:
     uint64_t takeOverflows();
     uint64_t samplesIn() const;     // int16 samples received since start
     uint64_t clipsTotal() const;
+    /** ★ b101 the gain ladder's bottom rung (least gain, most attenuation) is in force — the headroom loop has nothing
+     *  left to give, so a clip now is the overload warning's business (vibe_adc_ovl_gate.h). */
+    bool     atLeastGain() const;
     double   peakDbfs() const;      // the last window's
     uint64_t usbErrors() const;
     double secondsSinceLastRx() const;
@@ -198,6 +201,7 @@ public:
     uint64_t takeOverflows() { return 0; }
     uint64_t samplesIn() const { return 0; }
     uint64_t clipsTotal() const { return 0; }
+    bool atLeastGain() const { return false; }
     double peakDbfs() const { return -200; }
     uint64_t usbErrors() const { return 0; }
     double secondsSinceLastRx() const { return 1e9; }

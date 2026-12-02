@@ -703,6 +703,7 @@ uint64_t Rx888Source::takeOverflows() {
 }
 uint64_t Rx888Source::samplesIn() const { return impl_ ? impl_->samples.load() : 0; }
 uint64_t Rx888Source::clipsTotal() const { return impl_ ? impl_->clips.load() : 0; }
+bool Rx888Source::atLeastGain() const { return impl_ && impl_->step.load() <= 0; }
 double Rx888Source::peakDbfs() const { return impl_ ? impl_->peakDb.load() : -200; }
 uint64_t Rx888Source::usbErrors() const { return impl_ ? impl_->usbErr.load() : 0; }
 double Rx888Source::secondsSinceLastRx() const { return impl_ && impl_->streaming.load() ? nowSec() - impl_->lastRx.load() : 1e9; }
