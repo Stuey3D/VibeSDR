@@ -12189,7 +12189,13 @@ function asCardsSync(v: TrackView, x: { items: any[]; rx: { lat: number; lon: nu
   // ★★★ beta97 hotfix ON THE MAP / HEARD: "0/25" where fewer can be drawn than were heard
   const acPos = x.otherPlanes.filter((p: any) => p.lat != null && p.lon != null).length + (adsbOn && x.adsbR ? x.adsbR.aircraft.filter((a) => a.lat != null && a.lon != null).length : 0);
   if (acN && AV_LAYER_IDS.some((id) => x.present.includes(id) && x.on(id))) fam.push({ glyph: 'aircraft', n: acN, pos: acPos, colour: AS_CHIP_COLOUR.adsb ?? '#ffd34d', words: layerPosWords(acN, acPos, 'aircraft', 'aircraft') });
-  if (x.present.includes('ships') && x.on('ships') && x.sh.ships) fam.push({ glyph: 'ship', n: x.sh.ships, colour: AS_CHIP_COLOUR.ships ?? '#4fa3ff', words: `${x.sh.ships} ships` });
+  // ★★ b101 (Stuart 12-02: "DSC ships are not showing under the aircraft" in the rail, as they do on the community map) — the
+  //    ship glyph counts AIS ships AND DSC positions, each only where its layer is shown
+  { const ais = x.present.includes('ships') && x.on('ships') ? x.sh.ships ?? 0 : 0;
+    const dsc = x.present.includes('dsc') && x.on('dsc') ? x.sh.dsc ?? 0 : 0;
+    const n = ais + dsc;
+    if (n) fam.push({ glyph: 'ship', n, colour: AS_CHIP_COLOUR.ships ?? '#4fa3ff',
+                      words: ais && dsc ? `${n} ships (${ais} AIS, ${dsc} DSC)` : dsc ? `${dsc} ships (DSC)` : `${ais} ships` }); }
   if (x.present.includes('navst') && x.on('navst') && x.sh.stations) fam.push({ glyph: 'navtex', n: x.sh.stations, colour: AS_CHIP_COLOUR.navst ?? '#ffad42', words: `${x.sh.stations} NAVTEX stations` });
   if (x.present.includes('sondes') && x.on('sondes')) { const n = sdOn ? sdReport?.sondes.length ?? 0 : sdStored.length; if (n) fam.push({ glyph: 'balloon', n, colour: AS_CHIP_COLOUR.sondes ?? '#c58cff', words: `${n} sondes` }); }
   if (x.present.includes('vor') && x.on('vor')) { const n = vmOn ? vmReport?.heard ?? 0 : vmStored.length; if (n) fam.push({ glyph: 'navaid', n, colour: AS_CHIP_COLOUR.vor ?? '#7ee787', words: `${n} VOR stations` }); }
