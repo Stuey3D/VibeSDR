@@ -50,9 +50,27 @@ static int synthOnce(int mode, double snr, double fOff, double echoDb, int echoD
     return good > 0;
 }
 
+/* ★ HFDL_TYPECODE=1 (12-02, the clean-room gate, docs/v12/CLEAN-FINAL.md): the LPDU type as its numeric code instead of
+ *  its label (labels are each implementation's own words) and every other field of the record too — assigned ID, the
+ *  flight's raw bytes, the whole ACARS block — so two builds can be compared byte for byte. */
+static bool typeCodeOut() { static const bool v = std::getenv("HFDL_TYPECODE") != nullptr; return v; }
 static void printMsg(const vibehfdl::Message& m) {
+    std::string label = m.typeName;
+    if (typeCodeOut()) { char tb[16]; std::snprintf(tb, sizeof tb, "type %02X", m.lpduType & 0xFF); label = tb; }
     std::printf("%8.2f %.0f kHz %4d bps %c snr %4.1f f %+5.1f | %s %s%d -> %s%d %s", m.t, m.hz / 1e3, vibehfdl::bitRate(m.mode), m.mode < 4 ? 'S' : 'D', m.snrDb, m.freqErrHz,
-                m.downlink ? "DN" : "UP", m.downlink ? "AC" : "GS", m.srcId, m.downlink ? "GS" : "AC", m.dstId, m.typeName.c_str());
+                m.downlink ? "DN" : "UP", m.downlink ? "AC" : "GS", m.srcId, m.downlink ? "GS" : "AC", m.dstId, label.c_str());
+    if (typeCodeOut()) {
+        std::printf(" aid %d flen %zu [", m.assignedId, m.flight.size());
+        for (unsigned char c : m.flight) std::printf("%02x", c);
+        std::printf("]");
+        if (m.hasAcars) {
+            const auto& a = m.acars;
+            std::printf(" acars{ok %d mode %02x ack %02x blk %02x msgno '%s' flt '%s' dl %d more %d raw ", m.acarsCrcOk, a.mode & 0xFF, a.ack & 0xFF, a.blockId & 0xFF,
+                        a.msgNo.c_str(), a.flight.c_str(), a.downlink, a.more);
+            for (uint8_t c : a.raw) std::printf("%02x", c);
+            std::printf(" rep %d lvl %.1f snr %.1f ch %d hz %.0f t %.3f}", a.repaired, a.levelDb, a.snrDb, a.channel, a.hz, a.t);
+        }
+    }
     if (m.icao) std::printf(" icao %06X", m.icao);
     if (!m.flight.empty()) std::printf(" flt %s", m.flight.c_str());
     if (!std::isnan(m.lat)) std::printf(" pos %.4f %.4f", m.lat, m.lon);
@@ -306,6 +324,62 @@ int main(int argc, char** argv) {
         const uint8_t real[8] = { 0x07, 0x03, 0xD1, 0x00, 0x01, 0x00, 0x2B, 0x6B };
         uint8_t rh[9]; std::memcpy(rh, real, 8); rh[8] = 0x76;
         CHECK(vibehfdl::crcOk(rh, 7), "the real MPDU header's CRC");
+        /* ★★ 12-02 the clean-room rewrite's unit vectors (docs/v12/CLEAN-FINAL.md): the scrambler's first 72 bits and its
+         *  restart, the deinterleaver's read order at every size (all eight modes), the CRC's catalogue check value, and
+         *  real bursts off the RX888 box (8.9 MHz, 2026-12-02) giving exactly their stated fields. */
+        {
+            vibehfdl::Scrambler sc; std::string sb;
+            for (int i = 0; i < 128; ++i) sb += sc.next() ? '1' : '0';
+            CHECK(sb.substr(0, 72) == "000100110001101111000100001001010000111110001100000101011110111111001101" && sb.substr(120, 8) == "00010011",
+                  "scrambler test vector and restart");
+            struct V { int n, s; int f[12]; int l2[2]; } vs[] = {
+                {2160, 17, {0, 369, 738, 1107, 1476, 2125, 334, 703, 1072, 1721, 2090, 299}, {1422, 1791}},
+                {4320, 17, {0, 369, 738, 1107, 1476, 2125, 2494, 2863, 3232, 3881, 4250, 299}, {3582, 3951}},
+                {6480, 17, {0, 2529, 5058, 1107, 3636, 4285, 334, 2863, 5392, 6041, 2090, 4619}, {1422, 3951}},
+                {10080, 23, {0, 9729, 9378, 9027, 8676, 7645, 7294, 6943, 6592, 5561, 5210, 4859}, {702, 351}},
+                {5040, 23, {0, 4689, 4338, 3987, 3636, 2605, 2254, 1903, 1552, 521, 170, 4859}, {702, 351}},
+                {15120, 23, {0, 4689, 9378, 14067, 3636, 12685, 2254, 6943, 11632, 5561, 10250, 14939}, {5742, 10431}} };
+            for (auto& v : vs) {
+                const auto o = vibehfdl::deinterleaveOrder(v.n, v.s);
+                bool ok = int(o.size()) == v.n;
+                for (int i = 0; i < 12 && ok; ++i) ok = o[size_t(i)] == v.f[i];
+                ok = ok && o[size_t(v.n - 2)] == v.l2[0] && o[size_t(v.n - 1)] == v.l2[1];
+                CHECK(ok, "deinterleaver read order, N %d step %d", v.n, v.s);
+            }
+            CHECK(vibehfdl::fcs16(reinterpret_cast<const uint8_t*>("123456789"), 9) == 0x906E, "CRC-16/IBM-SDLC check value 0x906E");
+            auto hexb = [](const char* t) { std::vector<uint8_t> v; unsigned x; int k; while (std::sscanf(t, " %2x%n", &x, &k) == 1) { v.push_back(uint8_t(x)); t += k; } return v; };
+            // (a) a direct-link logon request with a frequency report (Frankfurt)
+            auto a = hexb("07 03 FF 00 02 00 32 66 15 BF 1E F8 94 FF D5 43 45 53 32 32 30 47 39 52 12 06 30 5B 83 04 00 40 00 00 90 04 00 D0 01 00 86 04 00 50 04 00 8F 06 00 60 00 00 87 04 00 60 00 00 D0 AF 00 00");
+            auto ma = vibehfdl::parseMpdu(a.data(), a.size());
+            CHECK(ma.size() == 1 && ma[0].downlink && ma[0].dstId == 3 && ma[0].srcId == 255 && ma[0].lpduType == 0xBF && ma[0].icao == 0x781F29 && ma[0].hfnpdu == 0xD5
+                  && ma[0].flight == "CES220" && std::fabs(ma[0].lat - 50.03424) < 5e-6 && std::fabs(ma[0].lon - 8.53811) < 5e-6, "burst (a): logon request 781F29 CES220 50.03424 8.53811");
+            // (b) the header of a performance report (only its header CRC is given in full)
+            const uint8_t bh[9] = { 0x07, 0x07, 0xB6, 0x00, 0x04, 0x00, 0x31, 0xCE, 0x71 };
+            CHECK(vibehfdl::crcOk(bh, 7), "burst (b): header CRC 0x71CE");
+            // (c) an uplink with eight aircraft blocks
+            auto c = hexb("F1 83 FF 13 09 FF 13 09 FF 13 09 FF 13 06 FF 15 09 FF 16 09 FA 16 15 0B 13 15 14 75 "
+                          "9F 1E F8 94 01 00 00 00 F6 7F 9F 02 D6 12 02 00 00 00 67 53 9F D2 A8 1B 03 00 00 00 C9 16 "
+                          "3F 91 E6 C2 06 7A C0 9F 1E 68 19 04 00 00 00 92 A0 9F A8 04 BC C8 00 00 00 30 7E "
+                          "0D FF FF 01 32 AE AE C2 AD 4C 58 CE 38 DF 7F 45 83 8B 8C 7F C9 8F "
+                          "0D FF FF 01 32 AE C1 B6 AD 45 D5 4C B6 DF 7F CB 83 DC D4 7F C9 8F");
+            auto mc = vibehfdl::parseMpdu(c.data(), c.size());
+            CHECK(mc.size() == 8 && !mc[0].downlink && mc[0].srcId == 3 && mc[0].icao == 0x781F29 && mc[0].assignedId == 1 && mc[1].icao == 0x406B48 && mc[1].assignedId == 2
+                  && mc[2].icao == 0x4B15D8 && mc[2].assignedId == 3 && mc[3].lpduType == 0x3F && mc[3].icao == 0x896743 && mc[4].icao == 0x781698 && mc[4].assignedId == 4
+                  && mc[5].icao == 0x15203D && mc[5].assignedId == 200 && mc[6].dstId == 250 && mc[6].hasAcars && mc[6].acars.reg == "B-LXN"
+                  && mc[7].dstId == 11 && mc[7].acars.reg == "A6-EUL", "burst (c): eight uplink records (four logon accepts, a logoff, two more accepts, two ACARS)");
+            // (d) acknowledged data with an ACARS block (the flight taken from ACARS)
+            auto d = hexb("07 03 ED 00 02 00 2D D8 5F 1D FF FF 01 32 AE 4A D9 AD 52 C2 43 15 D3 C1 B5 02 D3 37 B5 C1 52 4A B0 31 31 31 B0 45 C8 31 32 B5 37 B3 37 32 D3 C8 2F 83 25 71 7F 02 AB");
+            auto md = vibehfdl::parseMpdu(d.data(), d.size());
+            CHECK(md.size() == 1 && md[0].srcId == 237 && md[0].dstId == 3 && md[0].lpduType == 0x1D && md[0].hfnpdu == 0xFF && md[0].hasAcars && md[0].acarsCrcOk
+                  && md[0].acars.reg == "JY-RBC" && md[0].acars.label == "SA" && md[0].flight == "RJ0111", "burst (d): ACARS JY-RBC SA, flight RJ0111");
+            // (e) no position fix: both coordinates 0x7FFFF, the six-NUL flight kept
+            auto e = hexb("07 87 FF 00 01 00 14 38 AB BF A8 B8 4B FF D5 00 00 00 00 00 00 FF FF F7 FF 7F 47 5B 13 0B");
+            auto me = vibehfdl::parseMpdu(e.data(), e.size());
+            CHECK(me.size() == 1 && me[0].icao == 0x151DD2 && me[0].dstId == 7 && me[0].flight.size() == 6 && std::isnan(me[0].lat), "burst (e): 151DD2, no position, flight bytes kept");
+            // an SPDU (byte 0 bit 0 clear) gives nothing
+            std::vector<uint8_t> sp(66, 0); sp[1] = 3;
+            CHECK(vibehfdl::parseMpdu(sp.data(), sp.size()).empty(), "an SPDU gives no record");
+        }
         // ★★ 12-01 the "no fix" pattern (both fields 0x7FFFF = 180.0 / 180.0, SU1008 on the RX888 box): no position, flight
         //    kept — and the aircraft JSON carries no lat/lon for it
         {
