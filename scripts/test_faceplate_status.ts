@@ -61,8 +61,9 @@ eq('step 1 packs, hides nothing', [hid(statusState(1).hidden), statusState(1).pa
   eq('dropped SHARED is not "short"', statusState(shortStep + 1).sharedShort, false);
   ok('never shortened before its turn', !statusState(shortStep - 1).sharedShort);
 }
+// ★ b101 (Stuart 12-02): the DSP badges outlast the rate — they say the audio is being altered (NR72), the rate is a stat.
 eq('the drop order is the brief\'s', [...STATUS_DROP_ORDER],
-   ['if', 'gain', 'linkIcons', 'localTime', 'dsp', 'rate', 'shared', 'utc', 'rec']);
+   ['if', 'gain', 'linkIcons', 'localTime', 'rate', 'dsp', 'shared', 'utc', 'rec']);
 
 // ── Widths → the fewest drops that fit ───────────────────────────────────────
 const L = 50 + 4 + 60 + 8 + 40;                       // 162

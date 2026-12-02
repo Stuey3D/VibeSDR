@@ -44,7 +44,7 @@ export type Chassis = 'metal' | 'default';
 export const WORST = {
   utc: '17:03 UTC', srv: '18:03 BST', srvShort: '18:03 +1', rec: '0:12:34',
   shared: 'SHARED TUNER · ASK TO TUNE · 12/20 👤', sharedShort: 'SHARED',
-  dsp: ['NR', 'NB', 'AN'], rate: '123k/s 25fps', gain: { label: 'GAIN', dir: 'down' as const, value: '44.5dB' },
+  dsp: ['NR100', 'NB', 'AN'], rate: '123k/s 25fps', gain: { label: 'GAIN', dir: 'down' as const, value: '44.5dB' },
   if: '· IF 1400k auto',
 };
 
