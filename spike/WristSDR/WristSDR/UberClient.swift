@@ -365,8 +365,8 @@ final class UberClient: ObservableObject {
      *    by a passing listener. They are settings for a radio you own. */
   }
 
-  private let adpcmL = ImaAdpcmDecoder(flavor: .kiwi)   // VibeServer audio: mid / left channel
-  private let adpcmR = ImaAdpcmDecoder(flavor: .kiwi)   // side / right channel
+  private let adpcmL = ImaAdpcmDecoder()   // VibeServer audio: mid / left channel
+  private let adpcmR = ImaAdpcmDecoder()   // side / right channel
   /// Server-advertised capabilities from the `hwinfo` message (offered capture rates + the owner's FFT/FPS
   /// ceiling). The adaptive-quality loop clamps to `maxFftRate`.
   @Published var offeredRates: [Int] = []

@@ -1,29 +1,14 @@
 /**
- * Shared IMA ADPCM decoder (v3 brief §3 — the keystone simplification).
- * One 4-bit IMA core serves four streams, but the reference implementations
- * are NOT byte-identical, so this port keeps both flavours exact:
+ * IMA ADPCM for KiwiSDR and VibeServer streams (libcsdr flavour — BSD-3, as KiwiSDR's web/openwebrx/ima_adpcm.js):
+ * the step is taken from the CURRENT index before a nibble is decoded, the index adjusts afterwards; a fresh decoder
+ * starts at step 7. Nibble order is low then high.
  *
- *  - 'kiwi' (libcsdr/Kientzle, KiwiSDR web/openwebrx/ima_adpcm.js):
- *    step is sampled from the CURRENT index before decoding a nibble; the
- *    index adjusts afterwards. First nibble after reset uses step=7.
- *  - 'owrx' (openwebrx htdocs/lib/AudioEngine.js ImaAdpcmCodec):
- *    index adjusts FIRST, the difference uses the step latched at the END of
- *    the previous nibble. First nibble after reset uses step=0, and a state
- *    load (sync frame) leaves the latched step stale for one nibble.
+ * Stream rules:
+ *  - Kiwi audio:      s16 clamp, state persists; the server may preset it via `MSG audio_adpcm_state=<index>,<prev>`.
+ *  - Kiwi waterfall:  u8 clamp (0..255 bins), reset every frame, the first 10 decoded samples are the settling pad.
+ *  - VibeServer audio (decodeVibeAdpcmFrame): self-seeded blocks, no cross-frame state.
  *
- * Stream rules (who resets when — brief §3 + source audit):
- *  - Kiwi audio:      'kiwi', s16 clamp, state persists; server may preset it
- *                     via `MSG audio_adpcm_state=<index>,<prev>`.
- *  - Kiwi waterfall:  'kiwi', u8 clamp (0..255 bins!), reset every frame,
- *                     DROP the last 10 decoded samples (decompression tail).
- *  - OWRX FFT:        'owrx', s16 clamp, reset every frame, SKIP the first 10
- *                     samples (COMPRESS_FFT_PAD_N), then dB = int16 / 100.
- *  - OWRX audio:      'owrx', s16 clamp, persistent, with embedded "SYNC"
- *                     framing — codec state (stepIndex, predictor) is
- *                     re-broadcast in-stream every 1000 payload bytes
- *                     (decodeWithSync). Reset on profile change.
- *
- * Nibble order is low-then-high in every stream.
+ * ★ OpenWebRX's audio and FFT streams use a different step rule and framing: src/services/owrxAdpcm.ts (2026-12-02).
  */
 
 const INDEX_TABLE = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
@@ -39,18 +24,14 @@ const STEP_TABLE = [
   27086, 29794, 32767,
 ];
 
-export type AdpcmFlavor = 'kiwi' | 'owrx';
-
 export class ImaAdpcmDecoder {
-  private readonly flavor: AdpcmFlavor;
   private index = 0;
   private predictor = 0;
-  private step = 0;            // owrx flavour: latched step from previous nibble
   private clampLo: number;
   private clampHi: number;
 
-  constructor(flavor: AdpcmFlavor = 'kiwi', clampLo = -32768, clampHi = 32767) {
-    this.flavor = flavor;
+  /** `_flavor` is accepted for the existing callers ('kiwi' only). */
+  constructor(_flavor: 'kiwi' = 'kiwi', clampLo = -32768, clampHi = 32767) {
     this.clampLo = clampLo;
     this.clampHi = clampHi;
   }
@@ -58,24 +39,16 @@ export class ImaAdpcmDecoder {
   reset() {
     this.index = 0;
     this.predictor = 0;
-    this.step = 0;
   }
 
-  /** Kiwi `MSG audio_adpcm_state=<index>,<prev>` / OWRX sync-frame state. */
+  /** Kiwi `MSG audio_adpcm_state=<index>,<prev>`, or a VibeServer block's seed. */
   setState(index: number, predictor: number) {
     this.index = Math.min(Math.max(index, 0), 88);
     this.predictor = predictor;
-    // owrx flavour deliberately keeps this.step stale — reference behaviour
   }
 
   decodeNibble(nibble: number): number {
-    let step: number;
-    if (this.flavor === 'kiwi') {
-      step = STEP_TABLE[this.index];
-    } else {
-      this.index = Math.min(Math.max(this.index + INDEX_TABLE[nibble], 0), 88);
-      step = this.step;
-    }
+    const step = STEP_TABLE[this.index];
 
     let diff = step >> 3;
     if (nibble & 1) diff += step >> 2;
@@ -85,11 +58,7 @@ export class ImaAdpcmDecoder {
 
     this.predictor = Math.min(Math.max(this.predictor + diff, this.clampLo), this.clampHi);
 
-    if (this.flavor === 'kiwi') {
-      this.index = Math.min(Math.max(this.index + INDEX_TABLE[nibble], 0), 88);
-    } else {
-      this.step = STEP_TABLE[this.index];
-    }
+    this.index = Math.min(Math.max(this.index + INDEX_TABLE[nibble], 0), 88);
     return this.predictor;
   }
 
@@ -170,68 +139,4 @@ export function decodeKiwiWaterfallFrame(data: Uint8Array): Uint8Array {
   const bins = new Uint8Array(n);
   for (let i = 0; i < n; i++) bins[i] = all[i + PAD];
   return bins;
-}
-
-/**
- * OWRX compressed FFT frame → Float32 dB row.
- * Fresh state per frame; first 10 samples are COMPRESS_FFT_PAD_N padding.
- */
-export function decodeOwrxFftFrame(data: Uint8Array): Float32Array {
-  const dec = new ImaAdpcmDecoder('owrx');
-  const all = dec.decode(data);
-  const n = Math.max(all.length - 10, 0);
-  const row = new Float32Array(n);
-  for (let i = 0; i < n; i++) row[i] = all[i + 10] / 100;
-  return row;
-}
-
-/**
- * OWRX audio ADPCM stream decoder with embedded "SYNC" framing — a port of
- * AudioEngine.js decodeWithSync. Every sync frame carries the codec state
- * (stepIndex s16 LE, predictor s16 LE) followed by 1000 payload bytes.
- */
-export class OwrxAudioDecoder {
-  private codec = new ImaAdpcmDecoder('owrx');
-  private phase: 0 | 1 | 2 = 0;      // 0=hunt sync word, 1=read state, 2=payload
-  private synchronized = 0;
-  private syncBuffer = new Uint8Array(4);
-  private syncBufferIndex = 0;
-  private syncCounter = 0;
-  private static SYNC = [0x53, 0x59, 0x4e, 0x43]; // "SYNC"
-
-  reset() {
-    this.codec.reset();
-    this.phase = 0;
-    this.synchronized = 0;
-    this.syncBufferIndex = 0;
-    this.syncCounter = 0;
-  }
-
-  decode(data: Uint8Array): Int16Array {
-    const output = new Int16Array(data.length * 2);
-    let oi = 0;
-    for (let i = 0; i < data.length; i++) {
-      switch (this.phase) {
-        case 0:
-          if (data[i] !== OwrxAudioDecoder.SYNC[this.synchronized++]) this.synchronized = 0;
-          if (this.synchronized === 4) { this.syncBufferIndex = 0; this.phase = 1; }
-          break;
-        case 1:
-          this.syncBuffer[this.syncBufferIndex++] = data[i];
-          if (this.syncBufferIndex === 4) {
-            const s = new Int16Array(this.syncBuffer.buffer.slice(0));
-            this.codec.setState(s[0], s[1]);
-            this.syncCounter = 1000;
-            this.phase = 2;
-          }
-          break;
-        case 2:
-          output[oi++] = this.codec.decodeNibble(data[i] & 0x0f);
-          output[oi++] = this.codec.decodeNibble(data[i] >> 4);
-          if (this.syncCounter-- === 0) { this.synchronized = 0; this.phase = 0; }
-          break;
-      }
-    }
-    return output.slice(0, oi);
-  }
 }

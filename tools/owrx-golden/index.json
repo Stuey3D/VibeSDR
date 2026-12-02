@@ -1,0 +1,25 @@
+{
+ "note": "Trimmed real captures (the first ~40 KB of each session) for scripts/test_owrx_adpcm.ts. The full 20-25 s captures were also checked, bit-identical, on 2026-12-02.",
+ "captures": [
+  {
+   "name": "owrx-1.3.0-dev-justjakob",
+   "server": "CLIENT DE SERVER server=openwebrx version=v1.3.0-dev",
+   "messages": 34
+  },
+  {
+   "name": "owrx-1.3.0-dev-justjakob-wfm",
+   "server": "CLIENT DE SERVER server=openwebrx version=v1.3.0-dev",
+   "messages": 111
+  },
+  {
+   "name": "owrxplus-1.2.131-ed3ybk",
+   "server": "CLIENT DE SERVER server=openwebrx version=v1.2.131",
+   "messages": 40
+  },
+  {
+   "name": "owrxplus-1.2.131-ed3ybk-wfm",
+   "server": "CLIENT DE SERVER server=openwebrx version=v1.2.131",
+   "messages": 55
+  }
+ ]
+}

@@ -20,7 +20,7 @@ import type {
   SDRBackend, BackendCallbacks, BackendCapabilities, BackendKind, ProfileInfo, Aircraft,
 } from './SDRBackend';
 import { NativeModules } from 'react-native';
-import { decodeOwrxFftFrame, OwrxAudioDecoder } from './imaAdpcm';
+import { decodeOwrxFftFrame, OwrxAudioDecoder } from './owrxAdpcm';
 import { USER_AGENT } from '../constants/version';
 import { guard, noteFault, msgKind } from './faultLog';
 

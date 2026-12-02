@@ -1,0 +1,218 @@
+{
+ "decoder": "src/services/imaAdpcm.ts @ rx888-play (OwrxAudioDecoder, decodeOwrxFftFrame)",
+ "endianness": "little",
+ "audio": {
+  "2": {
+   "file": "audio-type2.s16le",
+   "format": "int16 LE, one continuous decoder per message type, messages fed in seq order",
+   "perMessage": [
+    {
+     "seq": 1,
+     "inBytes": 293,
+     "outSamples": 570
+    },
+    {
+     "seq": 2,
+     "inBytes": 375,
+     "outSamples": 750
+    },
+    {
+     "seq": 4,
+     "inBytes": 383,
+     "outSamples": 750
+    },
+    {
+     "seq": 6,
+     "inBytes": 375,
+     "outSamples": 750
+    },
+    {
+     "seq": 7,
+     "inBytes": 375,
+     "outSamples": 750
+    },
+    {
+     "seq": 9,
+     "inBytes": 383,
+     "outSamples": 750
+    },
+    {
+     "seq": 10,
+     "inBytes": 375,
+     "outSamples": 750
+    },
+    {
+     "seq": 11,
+     "inBytes": 375,
+     "outSamples": 750
+    },
+    {
+     "seq": 13,
+     "inBytes": 383,
+     "outSamples": 750
+    },
+    {
+     "seq": 14,
+     "inBytes": 375,
+     "outSamples": 750
+    },
+    {
+     "seq": 16,
+     "inBytes": 383,
+     "outSamples": 750
+    },
+    {
+     "seq": 18,
+     "inBytes": 375,
+     "outSamples": 750
+    },
+    {
+     "seq": 19,
+     "inBytes": 375,
+     "outSamples": 750
+    },
+    {
+     "seq": 21,
+     "inBytes": 383,
+     "outSamples": 750
+    },
+    {
+     "seq": 22,
+     "inBytes": 375,
+     "outSamples": 750
+    },
+    {
+     "seq": 24,
+     "inBytes": 375,
+     "outSamples": 750
+    },
+    {
+     "seq": 26,
+     "inBytes": 383,
+     "outSamples": 750
+    },
+    {
+     "seq": 27,
+     "inBytes": 375,
+     "outSamples": 750
+    },
+    {
+     "seq": 29,
+     "inBytes": 383,
+     "outSamples": 750
+    },
+    {
+     "seq": 30,
+     "inBytes": 375,
+     "outSamples": 750
+    },
+    {
+     "seq": 32,
+     "inBytes": 375,
+     "outSamples": 750
+    },
+    {
+     "seq": 34,
+     "inBytes": 383,
+     "outSamples": 750
+    },
+    {
+     "seq": 35,
+     "inBytes": 375,
+     "outSamples": 750
+    },
+    {
+     "seq": 37,
+     "inBytes": 375,
+     "outSamples": 750
+    },
+    {
+     "seq": 38,
+     "inBytes": 383,
+     "outSamples": 750
+    }
+   ]
+  }
+ },
+ "fft": {
+  "file": "fft-type1.f32le",
+  "format": "float32 LE dB, rows concatenated, fresh decoder per message",
+  "rows": [
+   {
+    "seq": 0,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 3,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 5,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 8,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 12,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 15,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 17,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 20,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 23,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 25,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 28,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 31,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 33,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 36,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 39,
+    "inBytes": 2053,
+    "bins": 4096
+   }
+  ]
+ }
+}

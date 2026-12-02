@@ -1,0 +1,573 @@
+{
+ "decoder": "src/services/imaAdpcm.ts @ rx888-play (OwrxAudioDecoder, decodeOwrxFftFrame)",
+ "endianness": "little",
+ "audio": {
+  "4": {
+   "file": "audio-type4.s16le",
+   "format": "int16 LE, one continuous decoder per message type, messages fed in seq order",
+   "perMessage": [
+    {
+     "seq": 0,
+     "inBytes": 113,
+     "outSamples": 210
+    },
+    {
+     "seq": 1,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 2,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 3,
+     "inBytes": 122,
+     "outSamples": 244
+    },
+    {
+     "seq": 4,
+     "inBytes": 369,
+     "outSamples": 738
+    },
+    {
+     "seq": 5,
+     "inBytes": 254,
+     "outSamples": 492
+    },
+    {
+     "seq": 6,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 7,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 9,
+     "inBytes": 122,
+     "outSamples": 244
+    },
+    {
+     "seq": 10,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 11,
+     "inBytes": 246,
+     "outSamples": 492
+    },
+    {
+     "seq": 12,
+     "inBytes": 377,
+     "outSamples": 738
+    },
+    {
+     "seq": 13,
+     "inBytes": 245,
+     "outSamples": 490
+    },
+    {
+     "seq": 14,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 15,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 16,
+     "inBytes": 746,
+     "outSamples": 1476
+    },
+    {
+     "seq": 17,
+     "inBytes": 368,
+     "outSamples": 736
+    },
+    {
+     "seq": 18,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 20,
+     "inBytes": 131,
+     "outSamples": 246
+    },
+    {
+     "seq": 21,
+     "inBytes": 246,
+     "outSamples": 492
+    },
+    {
+     "seq": 22,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 23,
+     "inBytes": 245,
+     "outSamples": 490
+    },
+    {
+     "seq": 24,
+     "inBytes": 500,
+     "outSamples": 984
+    },
+    {
+     "seq": 25,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 26,
+     "inBytes": 245,
+     "outSamples": 490
+    },
+    {
+     "seq": 27,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 28,
+     "inBytes": 623,
+     "outSamples": 1230
+    },
+    {
+     "seq": 29,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 30,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 31,
+     "inBytes": 122,
+     "outSamples": 244
+    },
+    {
+     "seq": 33,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 34,
+     "inBytes": 246,
+     "outSamples": 492
+    },
+    {
+     "seq": 35,
+     "inBytes": 131,
+     "outSamples": 246
+    },
+    {
+     "seq": 36,
+     "inBytes": 369,
+     "outSamples": 738
+    },
+    {
+     "seq": 37,
+     "inBytes": 122,
+     "outSamples": 244
+    },
+    {
+     "seq": 38,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 39,
+     "inBytes": 246,
+     "outSamples": 492
+    },
+    {
+     "seq": 40,
+     "inBytes": 131,
+     "outSamples": 246
+    },
+    {
+     "seq": 41,
+     "inBytes": 491,
+     "outSamples": 982
+    },
+    {
+     "seq": 42,
+     "inBytes": 369,
+     "outSamples": 738
+    },
+    {
+     "seq": 43,
+     "inBytes": 131,
+     "outSamples": 246
+    },
+    {
+     "seq": 45,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 46,
+     "inBytes": 491,
+     "outSamples": 982
+    },
+    {
+     "seq": 47,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 48,
+     "inBytes": 377,
+     "outSamples": 738
+    },
+    {
+     "seq": 49,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 50,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 51,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 52,
+     "inBytes": 245,
+     "outSamples": 490
+    },
+    {
+     "seq": 53,
+     "inBytes": 254,
+     "outSamples": 492
+    },
+    {
+     "seq": 54,
+     "inBytes": 614,
+     "outSamples": 1228
+    },
+    {
+     "seq": 55,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 57,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 58,
+     "inBytes": 377,
+     "outSamples": 738
+    },
+    {
+     "seq": 59,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 60,
+     "inBytes": 246,
+     "outSamples": 492
+    },
+    {
+     "seq": 61,
+     "inBytes": 245,
+     "outSamples": 490
+    },
+    {
+     "seq": 62,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 63,
+     "inBytes": 131,
+     "outSamples": 246
+    },
+    {
+     "seq": 64,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 65,
+     "inBytes": 246,
+     "outSamples": 492
+    },
+    {
+     "seq": 66,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 67,
+     "inBytes": 622,
+     "outSamples": 1228
+    },
+    {
+     "seq": 68,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 69,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 70,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 71,
+     "inBytes": 245,
+     "outSamples": 490
+    },
+    {
+     "seq": 72,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 73,
+     "inBytes": 500,
+     "outSamples": 984
+    },
+    {
+     "seq": 74,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 76,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 77,
+     "inBytes": 122,
+     "outSamples": 244
+    },
+    {
+     "seq": 78,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 79,
+     "inBytes": 500,
+     "outSamples": 984
+    },
+    {
+     "seq": 80,
+     "inBytes": 368,
+     "outSamples": 736
+    },
+    {
+     "seq": 81,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 82,
+     "inBytes": 131,
+     "outSamples": 246
+    },
+    {
+     "seq": 83,
+     "inBytes": 492,
+     "outSamples": 984
+    },
+    {
+     "seq": 84,
+     "inBytes": 245,
+     "outSamples": 490
+    },
+    {
+     "seq": 85,
+     "inBytes": 377,
+     "outSamples": 738
+    },
+    {
+     "seq": 87,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 88,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 89,
+     "inBytes": 491,
+     "outSamples": 982
+    },
+    {
+     "seq": 90,
+     "inBytes": 254,
+     "outSamples": 492
+    },
+    {
+     "seq": 91,
+     "inBytes": 246,
+     "outSamples": 492
+    },
+    {
+     "seq": 92,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 93,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 94,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 95,
+     "inBytes": 499,
+     "outSamples": 982
+    },
+    {
+     "seq": 96,
+     "inBytes": 369,
+     "outSamples": 738
+    },
+    {
+     "seq": 97,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 99,
+     "inBytes": 122,
+     "outSamples": 244
+    },
+    {
+     "seq": 100,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 101,
+     "inBytes": 254,
+     "outSamples": 492
+    },
+    {
+     "seq": 102,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 103,
+     "inBytes": 369,
+     "outSamples": 738
+    },
+    {
+     "seq": 104,
+     "inBytes": 376,
+     "outSamples": 736
+    },
+    {
+     "seq": 105,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 106,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 107,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 108,
+     "inBytes": 246,
+     "outSamples": 492
+    },
+    {
+     "seq": 109,
+     "inBytes": 123,
+     "outSamples": 246
+    },
+    {
+     "seq": 110,
+     "inBytes": 499,
+     "outSamples": 982
+    }
+   ]
+  }
+ },
+ "fft": {
+  "file": "fft-type1.f32le",
+  "format": "float32 LE dB, rows concatenated, fresh decoder per message",
+  "rows": [
+   {
+    "seq": 8,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 19,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 32,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 44,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 56,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 75,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 86,
+    "inBytes": 2053,
+    "bins": 4096
+   },
+   {
+    "seq": 98,
+    "inBytes": 2053,
+    "bins": 4096
+   }
+  ]
+ }
+}
