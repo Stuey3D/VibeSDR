@@ -77,7 +77,7 @@ function LicencesBody({ onClose }: LicencesSheetProps) {
         <PopupWindow style={styles.scroll} metalStyle={styles.scrollWin}>
           <FlatList
             style={styles.scroll}
-            contentContainerStyle={styles.content}
+            contentContainerStyle={styles.content}   /* ★ scroll lane: content's own 18 pt side padding (as About) */
             data={data.items}
             keyExtractor={(l) => l.n}
             renderItem={renderItem}
