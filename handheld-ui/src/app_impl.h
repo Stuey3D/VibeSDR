@@ -464,13 +464,24 @@ inline void App::drawDeck(Ctx& c, const RadioState& s, Rect r) {
     const DrmQuality* drmQ = drmMeterFor(s);
     c.g.rrect(pill.x, pill.y, pill.w, pill.h, 9, th::pillBg);
     if (!drmQ) {
-        // ★ the meter IS the pill's background (#mSig): red → amber → green, its width the smoothed level
+        // ★ the meter IS the pill's background (#mSig): ONE gradient on the whole track at fixed S-unit points (ui.h
+        //   th::sigbar, Stuart 12-02), the smoothed level only REVEALS it. The fill is raw dBFS on −121…−13 and the zones
+        //   are calibrated S-units, so each zone sits at its dB less this radio's calibration — S9 lands where the S
+        //   reading says S9.
         const float w = (float)std::max(0.0, std::min(1.0, sigSmooth_)) * (pill.w - 2);
         if (w > 1) {
-            const Rgba cols[4] = {th::meterRed, th::meterAmber, th::meterLime, th::meterGreen};   // ★ deeper for the panel (ui.h)
-            const float pos[4] = {0, 0.38f, 0.68f, 1};
+            auto at = [&](double calDbZone) {
+                return (float)std::max(0.0, std::min(1.0, (calDbZone - s.calDb + 121) / (121 - 13)));
+            };
+            const float a = at(th::sigbar::redTo), b = std::max(a, at(th::sigbar::amberAt));
+            const float g = std::max(b, at(th::sigbar::greenAt)), o = std::max(g, at(th::sigbar::overloadFrom));
+            // ★ lime half-way through amber → green (ui.h: straight through RGB goes olive at these depths); the doubled
+            //   stop at `o` is the hard overload edge
+            const Rgba cols[8] = {th::meterRed, th::meterRed, th::meterAmber, th::meterLime, th::meterGreen,
+                                  th::meterGreen, th::meterRed, th::meterRed};   // ★ deeper for the panel (ui.h)
+            const float pos[8] = {0, a, b, (b + g) / 2, g, o, o, 1};
             c.g.clip(pill.x + 1, pill.y + 1, w, pill.h - 2);
-            c.g.hgrad(pill.x + 1, pill.y + 1, pill.w - 2, pill.h - 2, cols, pos, 4);
+            c.g.hgrad(pill.x + 1, pill.y + 1, pill.w - 2, pill.h - 2, cols, pos, 8);
             c.g.unclip();
         }
     }
