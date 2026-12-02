@@ -5,6 +5,8 @@
 #include "simd_internal.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace vibedsp {
@@ -173,6 +175,7 @@ SyncAm::~SyncAm() = default;
 
 void SyncAm::configure(Det d, double rate, double userEdgeHz) {
     det_ = d; fs_ = rate;
+    autoMax_ = 0.0f;   // ★ b101 wide auto: off until setAutoRange (the pipeline builds AUTO's channel and says so)
     userEdge_ = std::max(200.0, std::min(userEdgeHz, rate * 0.45));
     const double fu = rate / K, T = 1.0 / fu;
     auto gains = [&](double fnHz, float& kp, float& ki) {
@@ -225,6 +228,7 @@ void SyncAm::configure(Det d, double rate, double userEdgeHz) {
 }
 
 void SyncAm::setUserEdge(double e) {
+    if (autoMax_ > 0.0f) return;   // ★ b101 wide auto: the channel is AUTO's; the listener's width does not reach here
     userEdge_ = std::max(200.0, std::min(e, fs_ * 0.45));
     if (edgeU_ > userEdge_ || edgeU_ <= 0.0f) edgeU_ = (float)userEdge_;
     if (edgeL_ > userEdge_ || edgeL_ <= 0.0f) edgeL_ = (float)userEdge_;
@@ -240,7 +244,32 @@ void SyncAm::retune() {
     mFrames_ = 0; mFill_ = 0; mSkip_ = 0; sinceDecide_ = 0; narrowVotes_[0] = narrowVotes_[1] = 0; widenVotes_[0] = widenVotes_[1] = 0;
     edgeU_ = edgeL_ = (float)userEdge_; mrcTarget_ = 0.5f; mrcHiT_ = 0.5f; splitF_ = (float)userEdge_; notchF_[0] = notchF_[1] = 0.0f;
     pilotOn_ = false; pilotCount_ = 0; p1r_ = p1i_ = p2r_ = p2i_ = 0; pilotAmp_ = 0;
+    /* ★★ b101 WIDE AUTO ON A RETUNE: every piece of evidence goes (a verdict never travels with the dial), but the width
+     *  being PLAYED stays where it is — snapping back to the listener's own on every fine-tuning step and creeping back
+     *  in again four seconds later is exactly the pumping this must not do. The first verdict on the new signal is
+     *  taken quickly (wFirst_). */
+    wVotes_[0] = wVotes_[1] = 0; wDir_[0] = wDir_[1] = 0; holdDec_ = 0; wFirst_ = true;
+    subFrames_ = 0; histPos_ = 0; histFill_ = 0; coreSt_ = coreLt_ = 0.0f;
+    for (int sd = 0; sd < 2; ++sd) { std::fill(bSt_[sd].begin(), bSt_[sd].end(), 0.0f);
+                                     std::fill(bMin_[sd].begin(), bMin_[sd].end(), 3.0e38f); }
     applyEdges_();
+}
+
+void SyncAm::setAutoRange(double minHz, double maxHz, double startHz) {
+    if (maxHz <= 0.0 || fs_ <= 0.0) { autoMax_ = 0.0f; applyEdges_(); return; }
+    autoMax_ = (float)std::min(maxHz, userEdge_);
+    autoMin_ = (float)std::max(500.0, std::min(minHz, (double)autoMax_));
+    autoStart_ = (float)std::max((double)autoMin_, std::min(startHz, (double)autoMax_));
+    tgt_[0] = tgt_[1] = app_[0] = app_[1] = autoStart_;
+    // the 250 Hz bands the verdict is taken in, from 150 Hz to the channel's edge
+    const double bin = fs_ / mN_;
+    nbM_ = std::max(1, (int)((userEdge_ - 150.0) / 250.0));
+    binBand_.assign((size_t)(mN_ / 2), -1);
+    for (int k = 1; k < mN_ / 2; ++k) { const double f = k * bin; if (f >= 150.0 && f < 150.0 + nbM_ * 250.0) binBand_[k] = (int)((f - 150.0) / 250.0); }
+    for (int sd = 0; sd < 2; ++sd) { bSt_[sd].assign((size_t)nbM_, 0.0f); bMin_[sd].assign((size_t)nbM_, 3.0e38f);
+                                     bHist_[sd].assign((size_t)(6 * nbM_), 3.0e38f); }
+    if (rfCut_) rfCut_->setBandwidth(0.0);
+    retune();
 }
 
 void SyncAm::reset() {
@@ -260,6 +289,7 @@ void SyncAm::reset() {
 
 void SyncAm::applyEdges_() {
     if (fs_ <= 0.0) return;
+    if (autoMax_ > 0.0f) { applyWide_(); return; }
     const double E = userEdge_;
     const double inactive = std::min(E * 1.3, fs_ * 0.45);
     float eu = edgeU_, el = edgeL_;
@@ -360,6 +390,7 @@ void SyncAm::loopUpdate_() {
             if (badCount_ > 2 * fu) {
                 st_ = St::ACQ; acqFill_ = 0;
                 // ★ no lock = no honest measurement: open the filter back up rather than hold a cut
+                //   (★ b101 wide auto: AUTO's width simply holds — "open" would be its whole channel)
                 edgeU_ = edgeL_ = (float)userEdge_; notchF_[0] = notchF_[1] = 0.0f; mrcTarget_ = 0.5f; mrcHiT_ = 0.5f;
                 mFrames_ = 0; applyEdges_();
             }
@@ -476,12 +507,20 @@ void SyncAm::measure_(const float* yI, const float* yQ, int n) {
         mFill_ = 0; mSkip_ = mHop_ - mN_;
         mFft_->forward(mBuf_.data(), mOut_.data());
         const int half = mN_ / 2;
-        const float a = mFrames_ == 0 ? 1.0f : mAlpha_;
+        // ★ b101 wide auto: a running mean while it warms up (an EMA seeded by its first frame still gives that one frame
+        //   half the weight after 25 frames — the first verdict would be a verdict on 0.1 s)
+        const float a = mFrames_ == 0 ? 1.0f : (autoWide_() ? std::max(mAlpha_, 1.0f / (float)(mFrames_ + 1)) : mAlpha_);
+        /* ★★ b101 wide auto measures in CARRIER-REFERENCED units — the audio is levelled on the carrier, so this is the
+         *  programme and noise the listener hears, and a gain step or a capture's level ramp (20 dB in the first 10 s of
+         *  the 12-02 RX888 grabs) moves nothing. Measured in absolute units the minimum statistics lagged the ramp and
+         *  6150 kHz opened to 9 kHz for 7 s. */
+        const float wn = autoWide_() ? 1.0f / std::max(lvl_ * lvl_, 1e-24f) : 1.0f;
         for (int b = 1; b < half; ++b) {
             const cf32 u = mOut_[(size_t)b], l = mOut_[(size_t)(mN_ - b)];
-            const float pu = std::norm(u), pl = std::norm(l), x = u.real() * l.real() - u.imag() * l.imag();
+            const float pu = wn * std::norm(u), pl = wn * std::norm(l), x = wn * (u.real() * l.real() - u.imag() * l.imag());
             pU_[b] += a * (pu - pU_[b]); pL_[b] += a * (pl - pL_[b]); pX_[b] += a * (x - pX_[b]);
         }
+        if (autoWide_()) measureBands_();
         ++mFrames_;
         if (++sinceDecide_ >= decideEvery_) { sinceDecide_ = 0; decide_(); }
     }
@@ -494,6 +533,7 @@ void SyncAm::decide_() {
         }
         return;
     }
+    if (autoWide_()) { decideWide_(); return; }
     if (st_ != St::TRACK || mFrames_ < 25) return;      // ★ 2.5 s of evidence before any cut
     const double bin = fs_ / mN_, E = userEdge_;
     const int half = mN_ / 2;
@@ -638,6 +678,18 @@ void SyncAm::process(const cf32* in, float* outL, float* outR, int n) {
     if (autoBw_ || forceLo_ > 0.0f || forceHi_ > 0.0f) {
         if (st_ == St::TRACK) measure_(yI_.data(), yQ_.data(), n);
     } else if (edgeU_ < userEdge_ || edgeL_ < userEdge_ || notchF_[0] > 0.0f || notchF_[1] > 0.0f) decide_();
+    /* ★★ b101 WIDE AUTO GLIDES. The applied edge walks to the verdict at 1.5 kHz a second (a 2 kHz change takes ~1.3 s),
+     *  the 8th-order cut redesigned as it goes with its state kept — no step in the audio, no click, no "pumping". */
+    if (autoWide_()) {
+        const float step = (float)(1500.0 * n / fs_);
+        bool moved = false;
+        for (int sd = 0; sd < 2; ++sd) if (app_[sd] != tgt_[sd]) {
+            const float d = tgt_[sd] - app_[sd];
+            app_[sd] = std::fabs(d) <= step ? tgt_[sd] : app_[sd] + (d > 0 ? step : -step);
+            moved = true;
+        }
+        if (moved) applyWide_();
+    }
     mrcA_ += 0.02f * (mrcTarget_ - mrcA_);
     if (std::fabs(mrcA_ - mrcTarget_) < 0.001f) mrcA_ = mrcTarget_;
     mrcHi_ += 0.02f * (mrcHiT_ - mrcHi_);
@@ -646,6 +698,7 @@ void SyncAm::process(const cf32* in, float* outL, float* outR, int n) {
     switch (det_) {
         case Det::ENV: {
             yc_.resize(N);
+            if (autoWide_()) { lpYI_.run(yI_.data(), n); lpYQ_.run(yQ_.data(), n); }   // ★ b101: AUTO's symmetric RF cut
             for (int k = 0; k < n; ++k) yc_[k] = cf32(yI_[k], yQ_[k]);
             if (rfCut_) rfCut_->process(yc_.data(), n);
             env_->process(yc_.data(), outL, n);
@@ -655,6 +708,7 @@ void SyncAm::process(const cf32* in, float* outL, float* outR, int n) {
         }
         case Det::STEREO: {
             yc_.resize(N);
+            if (autoWide_()) { lpYI_.run(yI_.data(), n); lpYQ_.run(yQ_.data(), n); }   // ★ b101: AUTO's symmetric RF cut
             for (int k = 0; k < n; ++k) yc_[k] = cf32(yI_[k], yQ_[k]);
             if (rfCut_) rfCut_->process(yc_.data(), n);
             float* S = tmpA_.data(); float* D = d_.data();
@@ -729,9 +783,10 @@ void SyncAm::process(const cf32* in, float* outL, float* outR, int n) {
             if (notchF_[1] > 0.0f) for (int k = 0; k < n; ++k) U[k] = notch_[1].step(U[k]);
             if (notchF_[0] > 0.0f) for (int k = 0; k < n; ++k) L[k] = notch_[0].step(L[k]);
             float* C = U;
+            const bool wide = autoWide_();   // ★ b101: AUTO's cut is on the output (lpS_), envelope fallback included
             switch (det_) {
-                case Det::SAM_U: case Det::ECSS_U: lpA_.run(U, n); break;
-                case Det::SAM_L: case Det::ECSS_L: lpA_.run(L, n); C = L; break;
+                case Det::SAM_U: case Det::ECSS_U: if (!wide) lpA_.run(U, n); break;
+                case Det::SAM_L: case Det::ECSS_L: if (!wide) lpA_.run(L, n); C = L; break;
                 default: {                                 // SAM: both sides, two regions
                     /* C = a·U + (1−a)·L with U − L = −2·H{Q}: above the split a = aHi, below it aLo, so
                      *   out = aHi·U + (1−aHi)·L − 2(aLo − aHi)·H_low{Q}
@@ -748,6 +803,7 @@ void SyncAm::process(const cf32* in, float* outL, float* outR, int n) {
             // envelope fallback, delayed the same, and the blend
             float* ed = dE_.data();
             blendOut(C, ed, dcE_.data(), g_.data(), bl_.data(), outL, n);
+            if (wide) lpS_.run(outL, n);
             std::memmove(dI_.data(), dI_.data() + n, sizeof(float) * (size_t)M);
             std::memmove(dE_.data(), dE_.data() + n, sizeof(float) * (size_t)M);
             if (outR) std::memcpy(outR, outL, sizeof(float) * N);
@@ -758,6 +814,20 @@ void SyncAm::process(const cf32* in, float* outL, float* outR, int n) {
 
 SyncAm::Status SyncAm::status() const {
     Status s;
+    if (autoWide_()) {   // ★ b101: AUTO owns the width — always reported, so the labels say what is playing
+        s.lockQ = lockDen_ > 0.0f ? std::max(0.0f, std::min(1.0f, lockNum_ / lockDen_)) : 0.0f;
+        s.blend = blend_; s.locked = st_ == St::TRACK && blend_ > 0.5f;
+        s.offsetHz = (float)(omega_ / K * fs_ / (2.0 * M_PI));
+        s.pilot = pilotOn_ && det_ == Det::STEREO; s.pilotLevel = pilotAmp_; s.sep = sep_;
+        switch (det_) {
+            case Det::SAM_U: case Det::ECSS_U: s.edgeLoHz = 0.0f; s.edgeHiHz = tgt_[1]; break;
+            case Det::SAM_L: case Det::ECSS_L: s.edgeLoHz = tgt_[0]; s.edgeHiHz = 0.0f; break;
+            default: s.edgeLoHz = tgt_[0]; s.edgeHiHz = tgt_[1]; break;
+        }
+        s.autoCut = true; s.autoWide = true;
+        s.mrcUpper = mrcA_; s.mrcUpperHi = mrcHi_;
+        return s;
+    }
     s.lockQ = lockDen_ > 0.0f ? std::max(0.0f, std::min(1.0f, lockNum_ / lockDen_)) : 0.0f;
     s.blend = blend_;
     s.locked = st_ == St::TRACK && blend_ > 0.5f;
@@ -781,6 +851,190 @@ SyncAm::Status SyncAm::status() const {
     s.mrcUpper = mrcA_;
     s.mrcUpperHi = mrcHi_;
     return s;
+}
+
+// ── b101 WIDE AUTO: each side's width from what is actually useful ───────────────────────────────────────────────
+/* ★★★ WHY NOT THE OLD NOISE ARM. It read the programme off the mirror cross-spectrum Re(Y(f)·Y(−f)), and on skywave
+ *  selective fading turns H(f) and H(−f) different, so it under-read a healthy station (6060 kHz cut to 2 kHz, −1.8 dB).
+ *  This reads POWER only, per side, so fading cannot hide the programme:
+ *    noise N(f)    = the smaller of (a) the quietest band's long-term power anywhere in 1.5 kHz…9 kHz (both sides) and
+ *                    (b) that band's own MINIMUM over ~6 s of 0.3 s averages (minimum statistics: a pause, a trough, a
+ *                    fade lets the floor show through), times the minimum's bias;
+ *    programme S   = what stands above N, mirrored: the mean of the two sides when they agree within 6 dB, else the
+ *                    cleaner side's (a sideband 6 dB dirtier than its mirror image is carrying someone else);
+ *    interference  = the dirtier side's excess over the programme;
+ *  and each detector's band S/N from those (envelope / stereo: 4S/(Nl+Il+Nu+Iu); SAM, which weighs the sides, the
+ *  maximum-ratio sum S/(Nl+Il) + S/(Nu+Iu); one sideband: S/(N+I)). The edge is the top of the last band from 1.5 kHz
+ *  up that still stands clear enough — within 10 dB of the programme's own core, between 3 and 10 dB (keepFor) — stopping
+ *  at two poor bands running or one hopeless one (a whistle). */
+namespace { constexpr float kMinBias = 2.0f; }   // long-term power ÷ its 6 s minimum, on noise alone (measured, §13)
+void SyncAm::measureBands_() {
+    if (nbM_ <= 0 || (int)binBand_.size() < mN_ / 2) return;
+    const int half = mN_ / 2;
+    float inst[2][64]; int cnt[64];
+    const int nb = std::min(nbM_, 64);
+    for (int b = 0; b < nb; ++b) { inst[0][b] = inst[1][b] = 0.0f; cnt[b] = 0; }
+    float core = 0.0f;
+    const double bin = fs_ / mN_;
+    const float wn = 1.0f / std::max(lvl_ * lvl_, 1e-24f);   // carrier-referenced, as measure_
+    for (int k = 1; k < half; ++k) {
+        const float pu = wn * std::norm(mOut_[(size_t)k]), pl = wn * std::norm(mOut_[(size_t)(mN_ - k)]);
+        const double f = k * bin;
+        if (f >= 300.0 && f < 2000.0) core += pu + pl;
+        const int b = binBand_[k];
+        if (b < 0 || b >= nb) continue;
+        inst[1][b] += pu; inst[0][b] += pl; ++cnt[b];
+    }
+    const bool first = mFrames_ == 0;
+    for (int sd = 0; sd < 2; ++sd) for (int b = 0; b < nb; ++b) {
+        const float v = cnt[b] ? inst[sd][b] / cnt[b] : 0.0f;
+        float& st = bSt_[sd][b];
+        st = first ? v : st + 0.3f * (v - st);
+        if (st < bMin_[sd][b]) bMin_[sd][b] = st;
+    }
+    coreSt_ = first ? core : coreSt_ + 0.3f * (core - coreSt_);
+    coreLt_ = first ? core : coreLt_ + std::max(0.02f, 1.0f / (float)(mFrames_ + 1)) * (core - coreLt_);
+    if (++subFrames_ >= 10) {            // one second's minimum into the 6 s history
+        for (int sd = 0; sd < 2; ++sd) for (int b = 0; b < nb; ++b) {
+            bHist_[sd][(size_t)(histPos_ * nbM_ + b)] = bMin_[sd][b]; bMin_[sd][b] = 3.0e38f; }
+        histPos_ = (histPos_ + 1) % 6; histFill_ = std::min(6, histFill_ + 1); subFrames_ = 0;
+    }
+}
+
+void SyncAm::decideWide_() {
+    if (holdDec_ > 0) --holdDec_;
+    /* ★ 4 s of evidence first, four whole seconds of minima among it: the first try (2.5 s, two seconds of minima) read
+     *  the floor high before any trough had shown it and cut 6130 kHz to 3.75 kHz, then had to widen again. */
+    if (st_ != St::TRACK || mFrames_ < 40 || histFill_ < 4) return;
+    // ★ a pause or a deep fade says nothing about how wide the programme is: no vote either way (no pumping)
+    if (coreLt_ > 0.0f && coreSt_ < 0.1f * coreLt_) return;
+    const int nb = std::min(nbM_, 64), half = mN_ / 2;
+    double Pl[64], Pu[64], Nl[64], Nu[64], S[64], Il[64], Iu[64]; int cnt[64];
+    for (int b = 0; b < nb; ++b) { Pl[b] = Pu[b] = 0.0; cnt[b] = 0; }
+    for (int k = 1; k < half; ++k) { const int b = binBand_[k]; if (b < 0 || b >= nb) continue; Pl[b] += pL_[k]; Pu[b] += pU_[k]; ++cnt[b]; }
+    auto f0 = [](int b) { return 150.0 + 250.0 * b; };
+    double floorP = 1e300;
+    for (int b = 0; b < nb; ++b) {
+        if (cnt[b]) { Pl[b] /= cnt[b]; Pu[b] /= cnt[b]; }
+        if (f0(b) >= 1500.0 && f0(b) + 250.0 <= std::min(userEdge_ - 300.0, (double)autoMax_ + 500.0))
+            floorP = std::min(floorP, std::min(Pl[b], Pu[b]));
+    }
+    if (!(floorP < 1e300)) return;
+    for (int b = 0; b < nb; ++b) {
+        double tl = bMin_[0][b], tu = bMin_[1][b];
+        for (int h = 0; h < histFill_; ++h) { tl = std::min(tl, (double)bHist_[0][(size_t)(h * nbM_ + b)]); tu = std::min(tu, (double)bHist_[1][(size_t)(h * nbM_ + b)]); }
+        Nl[b] = std::max(1e-30, std::min(floorP, tl * kMinBias)); Nu[b] = std::max(1e-30, std::min(floorP, tu * kMinBias));
+        const double a = std::max(0.0, Pl[b] - Nl[b]), c = std::max(0.0, Pu[b] - Nu[b]);
+        const double hi = std::max(a, c), lo = std::min(a, c);
+        Il[b] = Iu[b] = 0.0;
+        if (hi <= 4.0 * lo) S[b] = 0.5 * (a + c);
+        else { S[b] = lo; (a > c ? Il[b] : Iu[b]) = hi - lo; }
+    }
+    // each detector's own band S/N
+    double snrSym[64], snrL[64], snrU[64];
+    for (int b = 0; b < nb; ++b) {
+        const double nl = Nl[b] + Il[b], nu = Nu[b] + Iu[b];
+        snrL[b] = S[b] / nl; snrU[b] = S[b] / nu;
+        snrSym[b] = det_ == Det::SAM ? snrL[b] + snrU[b] : 4.0 * S[b] / (nl + nu);
+    }
+    /* ★★ THE BAR IS THE STATION'S OWN (measured: an absolute 10 dB put weak 6150 kHz, whose whole programme stands only
+     *  8-13 dB clear, on the 2.5 kHz floor for 70 s). A band is kept while it stands within 10 dB of the programme's
+     *  CORE (300-2000 Hz, median band) — but never needs more than keepLin_ (10 dB: a strong station opens to its own
+     *  audio limit) and never gets away with under 3 dB (a band no better than the noise is not programme). */
+    auto keepFor = [&](const double* snr) {
+        double c[8]; int m = 0;
+        for (int b = 0; b < nb && m < 8; ++b) if (f0(b) >= 300.0 && f0(b) < 2000.0) c[m++] = snr[b];
+        if (!m) return (double)keepLin_;
+        std::sort(c, c + m);
+        return std::max(2.0, std::min((double)keepLin_, c[m / 2] / 10.0));
+    };
+    double keep = keepLin_;
+    auto edgeOf = [&](const double* snr) {
+        keep = keepFor(snr);
+        double e = 1500.0;
+        for (int b = 0; b < nb; ++b) {
+            if (f0(b) < 1500.0) continue;
+            if (snr[b] >= keep) { e = f0(b) + 250.0; continue; }
+            if (snr[b] < keep / 8.0 || b + 1 >= nb || snr[b + 1] < keep) break;   // two poor bands running, or a hopeless one
+        }
+        return std::max((double)autoMin_, std::min((double)autoMax_, e));
+    };
+    double want[2];
+    switch (det_) {
+        case Det::SAM_U: case Det::ECSS_U: want[0] = want[1] = edgeOf(snrU); break;
+        case Det::SAM_L: case Det::ECSS_L: want[0] = want[1] = edgeOf(snrL); break;
+        default: want[0] = want[1] = edgeOf(snrSym); break;
+    }
+    static const bool trace = std::getenv("VIBE_AMAUTO_TRACE") != nullptr;
+    if (trace) {
+        std::fprintf(stderr, "[amauto] want %.0f/%.0f tgt %.0f/%.0f keep %.1f dB floor %.2f dB |", want[0], want[1], tgt_[0], tgt_[1], 10 * std::log10(keep), 10 * std::log10(floorP + 1e-30));
+        for (int b = 0; b < nb; b += 2) std::fprintf(stderr, " %.1fk:%+.0f", f0(b) / 1000.0, 10 * std::log10(snrSym[b] + 1e-9));
+        std::fprintf(stderr, "\n");
+    }
+    /* ★★ CALM: a verdict must differ from what is playing by ≥ 500 Hz (or 8 %), and hold for six decisions running
+     *  (3 s) before the width moves — to the most cautious of those six (narrowing: the widest; widening: the narrowest).
+     *  After a move, 4 s with no other. The first verdict on a new signal needs three (1.5 s). */
+    for (int sd = 0; sd < 2; ++sd) {
+        const double cur = tgt_[sd], w = want[sd];
+        const double thr = std::max(500.0, 0.08 * cur);
+        if (std::fabs(w - cur) < thr) { wVotes_[sd] = 0; wDir_[sd] = 0; continue; }
+        const int dir = w < cur ? -1 : 1;
+        if (dir != wDir_[sd]) { wVotes_[sd] = 0; wDir_[sd] = dir; }
+        wExt_[sd] = wVotes_[sd] == 0 ? (float)w : (dir < 0 ? std::max(wExt_[sd], (float)w) : std::min(wExt_[sd], (float)w));
+        ++wVotes_[sd];
+        if (holdDec_ > 0 || wVotes_[sd] < (wFirst_ ? 3 : 6)) continue;
+        tgt_[sd] = std::round(wExt_[sd] / 250.0f) * 250.0f;
+        tgt_[sd] = std::max(autoMin_, std::min(autoMax_, tgt_[sd]));
+        wVotes_[sd] = 0; wDir_[sd] = 0;
+        if (sd == 1) { holdDec_ = 8; wFirst_ = false; }
+    }
+    if (wVotes_[0] == 0 && wVotes_[1] == 0) wFirst_ = false;   // the first verdict agreed with what is playing
+    /* SAM still weighs a dirty side down rather than throw its copy of the programme away (§2): the region split at the
+     *  lowest band from which most bands up to the edge carry a neighbour on one side, the weights from each side's
+     *  noise + interference below and above it. */
+    if (det_ == Det::SAM) {
+        const double e = std::min(tgt_[0], tgt_[1]);
+        double split = e;
+        for (int sd = 0; sd < 2; ++sd) {
+            const double* I = sd ? Iu : Il; const double* Nn = sd ? Nu : Nl;
+            for (int b = 0; b < nb && f0(b) + 250.0 <= e; ++b) {
+                if (f0(b) < 1500.0) continue;
+                int d = 0, t = 0;
+                for (int c = b; c < nb && f0(c) + 250.0 <= e; ++c) { ++t; d += I[c] > 4.0 * Nn[c] && I[c] > S[c]; }
+                const bool dirty = I[b] > 4.0 * Nn[b] && I[b] > S[b];
+                if (dirty && d >= 0.6 * t) { split = std::min(split, f0(b)); break; }
+            }
+        }
+        double nuLo = 0, nlLo = 0, nuHi = 0, nlHi = 0;
+        for (int b = 0; b < nb && f0(b) + 250.0 <= e; ++b) {
+            if (f0(b) + 250.0 <= split) { nuLo += Nu[b] + Iu[b]; nlLo += Nl[b] + Il[b]; } else { nuHi += Nu[b] + Iu[b]; nlHi += Nl[b] + Il[b]; }
+        }
+        float lo = 0.5f, hi = 0.5f;
+        if (armMrc_ && nuLo > 0 && nlLo > 0 && (nuLo > 4.0 * nlLo || nlLo > 4.0 * nuLo))
+            lo = (float)std::max(0.05, std::min(0.95, nlLo / (nuLo + nlLo)));
+        if (split < e - 1.0 && nuHi > 0 && nlHi > 0) hi = (float)std::max(0.02, std::min(0.98, nlHi / (nuHi + nlHi)));
+        else { hi = lo; split = userEdge_; }
+        if (std::fabs(split - splitF_) >= 500.0 || (split >= userEdge_ - 1.0) != (splitF_ >= (float)userEdge_ - 1.0f)) {
+            splitF_ = (float)split;
+            if (splitF_ < userEdge_ - 1.0 && splitF_ != hLowF_ && hM_ > 0) designHilbertLow_(splitF_);
+        }
+        mrcTarget_ = lo; mrcHiT_ = hi;
+    } else { mrcTarget_ = 0.5f; mrcHiT_ = 0.5f; }
+}
+
+void SyncAm::applyWide_() {
+    notchF_[0] = notchF_[1] = 0.0f;
+    switch (det_) {
+        case Det::SAM_U: case Det::ECSS_U: lpS_.design(fs_, app_[1]); break;
+        case Det::SAM_L: case Det::ECSS_L: lpS_.design(fs_, app_[0]); break;
+        case Det::SAM: lpS_.design(fs_, std::min(app_[0], app_[1])); break;
+        case Det::ENV: case Det::STEREO: {
+            const double e = std::min(app_[0], app_[1]);
+            lpYI_.design(fs_, e); lpYQ_.design(fs_, e);
+            if (rfCut_) rfCut_->setBandwidth(0.0);
+            break;
+        }
+    }
 }
 
 }  // namespace vibedsp

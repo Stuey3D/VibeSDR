@@ -2893,6 +2893,7 @@ public:
         float notchHz = 0.0f;      // heterodyne notch frequency (audio Hz; <0 = lower sideband), 0 = none
         float mrcUpper = 0.5f;     // SAM: weight given to the upper sideband below the split (0.5 = plain DSB)
         float mrcUpperHi = 0.5f;   // SAM: …and above it (where a neighbour is)
+        bool  autoWide = false;    // ★ b101 AUTO owns the width (setAutoRange): edgeLoHz/edgeHiHz are AUTO's, always reported
     };
     SyncAm();
     ~SyncAm();
@@ -2903,6 +2904,16 @@ public:
     void setUserEdge(double userEdgeHz);
     void setAutoBw(bool on) { autoBw_ = on; }
     bool autoBw() const { return autoBw_; }
+    /** ★★★ b101 AUTO CHOOSES THE WIDTH (Stuart 12-02: "Lower Auto 7 kHz / Upper Auto 7 kHz" in SAM on a weak 6130 and
+     *  nothing adapted). With a range set, auto bandwidth no longer only narrows under the listener's width against a
+     *  neighbour: it picks each side's audio width inside [minHz, maxHz] from what is actually useful — where the
+     *  programme stops standing ≥ 10 dB clear of the noise + interference on that side (§13 of docs/v12/AM-SYNC.md).
+     *  The channel the pipeline builds is then AUTO's (userEdgeHz = that channel's edge, the measurement's reach), and
+     *  startHz (the listener's own width) is where it starts. maxHz ≤ 0 = the old behaviour. */
+    void setAutoRange(double minHz, double maxHz, double startHz);
+    bool autoWide() const { return autoWide_(); }
+    /** Bench: the band S/N (dB) a band must reach to be kept (default 10). */
+    void setAutoKeepDb(float db) { keepLin_ = std::pow(10.0f, db / 10.0f); }
     /** ★ A RETUNE: re-acquire the carrier and forget every auto-bandwidth verdict (a limit must never
      *  travel with the dial). */
     void retune();
@@ -2947,6 +2958,20 @@ private:
     void hilbertLow_(int n, float* out);   // the band-limited Hilbert (|f| < hLowF_), same delay — SAM's region split
     void designHilbertLow_(double fSplit);
     void applyEdges_();
+    // ── b101 wide auto (setAutoRange) ──
+    bool autoWide_() const { return autoMax_ > 0.0f && autoBw_; }
+    void decideWide_();
+    void applyWide_();
+    void measureBands_();
+    float autoMin_ = 0.0f, autoMax_ = 0.0f, autoStart_ = 0.0f;
+    float tgt_[2] = {0, 0}, app_[2] = {0, 0};   // [0] lower, [1] upper: AUTO's verdict, and the edge applied (glides to it)
+    float wExt_[2] = {0, 0}; int wVotes_[2] = {0, 0}, wDir_[2] = {0, 0}, holdDec_ = 0; bool wFirst_ = true;
+    float keepLin_ = 10.0f;               // a band is worth its noise at ≥ 10 dB band S/N
+    Lp8 lpS_, lpYI_, lpYQ_;               // the audio cut (coherent family) / the symmetric RF cut on y (envelope, stereo)
+    int nbM_ = 0, subFrames_ = 0, histPos_ = 0, histFill_ = 0;
+    std::vector<float> bSt_[2], bMin_[2], bHist_[2];   // per 250 Hz band: short-term power, this second's minimum, 6 s of minima
+    std::vector<int> binBand_;
+    float coreSt_ = 0.0f, coreLt_ = 0.0f;
     // config
     Det det_ = Det::ENV;
     double fs_ = 0.0, userEdge_ = 5000.0;
@@ -3134,6 +3159,7 @@ public:
     }
     /** The listener's ONE-SIDED audio edge for a width in mode m. */
     static double audioEdgeHz(Mode m, double bwHz) { return isEcss(m) ? bwHz : bwHz * 0.5; }
+    static double audioEdgeWidth(Mode m, double edgeHz) { return isEcss(m) ? edgeHz : edgeHz * 2.0; }   // the inverse
     /** ★★★ THE NARROWEST WFM PASSBAND (total width, both sides). setTune() clamps to it, and it
      *  is the bottom edge of WFM's width ladder (chainBand in pipeline.cpp).
      *  ★ Why 40 kHz: a broadcast carrier swings ±75 kHz, and the narrowest IF anyone listens to
@@ -3756,7 +3782,17 @@ public:
     void setAutoBandwidth(double hz) { autoBwReq_.store(hz, std::memory_order_relaxed); }
     /** ★★ V12 AM AUTO BANDWIDTH (AM, SAM, SAM-U/L, ECSS-U/L, AM stereo) — SyncAm measures and cuts by itself;
      *  this is only the switch. ON by default, like the FM one. The listener's width stays the ceiling. */
-    void setAmAutoBandwidth(bool on) { amAutoBw_.store(on, std::memory_order_relaxed); }
+    /*  ★★★ b101: in the AM family AUTO CHOOSES THE WIDTH (SyncAm::setAutoRange, 2.5…9 kHz a side; ECSS 2.5…6 kHz), so
+     *  switching it rebuilds the chain: ON builds AUTO's own channel (±10 kHz, ECSS ±6.5 kHz — wide enough to SEE a
+     *  neighbour, the cut is SyncAm's), OFF builds the listener's width again. */
+    void setAmAutoBandwidth(bool on) {
+        const bool was = amAutoBw_.exchange(on, std::memory_order_relaxed);
+        if (was != on && isAmFamily(mode_)) dirty_ = true;
+    }
+    static constexpr double kAmAutoMinHz = 2500.0, kAmAutoMaxHz = 9000.0, kAmAutoChanHz = 10000.0;
+    static constexpr double kEcssAutoMaxHz = 6000.0, kEcssAutoChanHz = 6500.0;
+    /** True while the chain is AUTO's (built with AM-family AUTO on). */
+    bool amAutoChain() const { return amAutoChain_; }
     bool amAutoBandwidth() const { return amAutoBw_.load(std::memory_order_relaxed); }
     /** The AM family's lock / carrier offset / applied edges / pilot — a copy taken once per block. */
     SyncAm::Status amSyncStatus() const { std::lock_guard<std::mutex> lk(amStMtx_); return amSt_; }
@@ -3773,6 +3809,8 @@ public:
      *  4 = no envelope safety net. Read at the next rebuild. */
     void setAmBenchFlags(unsigned f) { amBench_ = f; dirty_ = true; }
     void setAmInterfRatio(float r) { amIRatio_.store(r, std::memory_order_relaxed); }
+    /** Bench only (b101 wide AUTO): the band S/N a band must reach to be kept, dB. Read at the next rebuild. */
+    void setAmAutoKeepDb(float db) { amKeepDb_ = db; dirty_ = true; }
     double autoBandwidth() const { return autoBwReq_.load(std::memory_order_relaxed); }
     /** How much better (dB) the signal would measure with the IF narrowed to ifCandidateHz().
      *  Positive = narrowing helps. Measured continuously on a shadow copy of the real signal. */
@@ -4107,6 +4145,8 @@ private:
     //   take this path without more work — see applySmoothBandwidth().
     std::atomic<bool> bwReq_{false};         // control thread asked for an absorbable width
     double chainBwLo_ = 0.0, chainBwHi_ = 0.0;   // the band the chain was BUILT for
+    bool amAutoChain_ = false;                     // ★ b101 the chain is AM-family AUTO's (setAmAutoBandwidth)
+    float amKeepDb_ = 0.0f;                        // bench: setAmAutoKeepDb (0 = SyncAm's default)
     double lastTrans_ = 0.0;                 // normalised transition of the selectivity filter
     double lastFs_    = 0.0;                 // the rate that filter runs at
     int    lastDecim_ = 1;                   // and its decimation factor

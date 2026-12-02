@@ -367,10 +367,14 @@ void RxPipeline::setTune(double offsetHz, Mode mode, double bwHz) {
     //   a refused retune, and applySmoothBandwidth() re-checks the band before it acts.
     const bool sameBand = !sameChain && mode == mode_ && smoothBw_ &&
                           bwHz >= chainBwLo_ && bwHz <= chainBwHi_;
+    // ★ b101 an AM-family chain built for AUTO does not depend on the listener's width at all — nothing to rebuild
+    const bool autoKeep = !sameChain && mode == mode_ && amAutoChain_ && isAmFamily(mode);
+    const double prevOff = offsetHz_;
     offsetHz_ = offsetHz;
     mode_     = mode;
     bwHz_     = bwHz;
     if (sameChain)     tuneReq_.store(true, std::memory_order_relaxed);
+    else if (autoKeep) { if (offsetHz_ != prevOff) tuneReq_.store(true, std::memory_order_relaxed); }
     else if (sameBand) { bwReq_.store(true, std::memory_order_relaxed);
                          tuneReq_.store(true, std::memory_order_relaxed); }
     else               dirty_ = true;
@@ -379,6 +383,7 @@ void RxPipeline::setTune(double offsetHz, Mode mode, double bwHz) {
 bool RxPipeline::applySmoothBandwidth() {
     // Re-checked on the DSP thread: setTune's test read state this thread owns, and the band may
     // have moved under it between the request and this block.
+    if (amAutoChain_ && isAmFamily(mode_)) return true;   // ★ b101 AUTO's channel: the listener's width is not in it
     if (!smoothBw_ || decs_.empty() || lastFs_ <= 0.0) return false;
     if (bwHz_ < chainBwLo_ || bwHz_ > chainBwHi_)       return false;
     const bool ssbLike = (mode_ == Mode::SSB_USB || mode_ == Mode::SSB_LSB || mode_ == Mode::CW);
@@ -444,9 +449,16 @@ void RxPipeline::rebuildAudio() {
     //     chainBand(). AM, SSB/CW and NFM all take this path; each has its own follow-up work
     //     inside applySmoothBandwidth() (SSB's Weaver pair, NFM's demod gain), and WFM is
     //     excluded because AdaptiveIf already does this job better for it.
-    smoothBw_ = chainBand(mode_, bwHz_, chainBwLo_, chainBwHi_);
+    /* ★★★ b101 AM-FAMILY AUTO BUILDS ITS OWN CHANNEL. AUTO chooses the width (2.5…9 kHz a side), so the channel must hold
+     *  its widest choice AND show the measurement a neighbour 9/10 kHz away: ±10 kHz (ECSS, one-sided: ±6.5 kHz), the
+     *  cut itself being SyncAm's. Sized at 2.6× that edge, not the band-top rule below — the Hilbert's cost goes as the
+     *  channel rate squared, and 2.6× holds ±10 kHz under the selectivity filter's 0.45 cap. */
+    amAutoChain_ = isAmFamily(mode_) && amAutoBw_.load(std::memory_order_relaxed);
+    const double autoEdge = isEcss(mode_) ? kEcssAutoChanHz : kAmAutoChanHz;
+    const double bwBuild = amAutoChain_ ? audioEdgeWidth(mode_, autoEdge) : bwHz_;
+    smoothBw_ = amAutoChain_ ? false : chainBand(mode_, bwHz_, chainBwLo_, chainBwHi_);
     if (!smoothBw_) { chainBwLo_ = chainBwHi_ = 0.0; }
-    const double chainBw = smoothBw_ ? chainBwHi_ : bwHz_;
+    const double chainBw = smoothBw_ ? chainBwHi_ : bwBuild;
     double targetCh = std::max(chainBw * 3.0, 12000.0);
     /* ★★ V12 THE SYNCHRONOUS AM FAMILY RUNS ITS CHANNEL AT 2x, NOT 3x (2026-10-31, measured on the Pi 2's build under
      *  qemu). Its sideband split is a Hilbert FIR whose length is set by its LOWEST audio frequency (~150 Hz), so its
@@ -455,6 +467,7 @@ void RxPipeline::rebuildAudio() {
      *  at 0.45 of the rate) and the audio is resampled to 48 kHz afterwards as always. Envelope AM keeps 3x: its
      *  shipping behaviour is not touched. */
     if (isAmFamily(mode_) && mode_ != Mode::AM) targetCh = std::max(chainBw * 2.0, 12000.0);
+    if (amAutoChain_) targetCh = std::max(autoEdge * 2.6, 12000.0);
     // WFM is the exception: its MPX runs to 57 kHz (RDS) + sidebands, so it needs a
     // real channel regardless of the RF bandwidth the user picked.
     // ★★★ FM-DX NO LONGER WIDENS THE CHANNEL — the premise was wrong, and measurement killed
@@ -534,7 +547,7 @@ void RxPipeline::rebuildAudio() {
     // ★★ SO THE CHANNEL FILTER COSTS US READOUT ACCURACY, NOT DECODE MARGIN. An earlier version
     // of this comment claimed we were "RECEIVING RDS weak and losing decode margin" — that was
     // inferred from the amplitude figure and is not true. Do not re-derive it.
-    const double chHalf = std::max(1.0, ssbLike ? bwHz_ : bwHz_ * 0.5);
+    const double chHalf = std::max(1.0, ssbLike ? bwBuild : bwBuild * 0.5);
     // The absolute transition width the old single-stage design worked out to. Keep it
     // identical so the audible filter shape does not change.
     double transHz = std::max(chHalf * 0.5, chFs_ * 0.25 - chHalf);   // re-derived below for the chosen channel rate
@@ -724,8 +737,11 @@ void RxPipeline::rebuildAudio() {
         case Mode::AM: case Mode::SAM: case Mode::SAM_U: case Mode::SAM_L:
         case Mode::ECSS_U: case Mode::ECSS_L: case Mode::AM_STEREO:
             sync_ = std::make_unique<SyncAm>();
-            sync_->configure(syncDet(mode_), chFs_, audioEdgeHz(mode_, bwHz_));
+            sync_->configure(syncDet(mode_), chFs_, audioEdgeHz(mode_, bwBuild));
             sync_->setAutoBw(amAutoBw_.load(std::memory_order_relaxed));
+            if (amAutoChain_)   // ★ b101 AUTO picks the width, starting from the listener's own
+                sync_->setAutoRange(kAmAutoMinHz, isEcss(mode_) ? kEcssAutoMaxHz : kAmAutoMaxHz, audioEdgeHz(mode_, bwHz_));
+            if (amKeepDb_ > 0.0f) sync_->setAutoKeepDb(amKeepDb_);
             useAgc_ = true; agc_.configure(chFs_);
             agc_.setMaxGain(sync_->carrierLevelled() && !(amBench_ & 1) ? 4.0f : 256.0f);
             if (amBench_ & 2) sync_->setCarrierLevel(false);
