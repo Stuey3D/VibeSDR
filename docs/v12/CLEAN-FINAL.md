@@ -10,7 +10,7 @@ Branch base: rx888-play `ac804e153`. Commits, one per item:
 | item | commit |
 |---|---|
 | JS8 15-bit locator + 28-bit callsign | `9b61ef988` |
-| WSPR reported SNR (calibration PROVISIONAL) | `73fa0abcf` |
+| WSPR reported SNR (calibration PROVISIONAL; superseded by §4b, constants 0 by decision) | `73fa0abcf`, `8eab92897` |
 | RS41 PTU | `d4df1fc4c` |
 | Chrysler / Jeep / Dodge fob | `7cbba0db2` |
 | HFDL coding layers, PDUs, ground stations | `6fd02b558` |
@@ -183,7 +183,7 @@ None of these shaped the new code:
   The new one is uncalibrated, so on a busy real band it may read a few dB away from today's figure until the
   constants are fitted. Shipping before that fit means spots to PSK Reporter and WSPRnet may carry that offset.
 
-### 4b. WSPR reported SNR: second clean-room rewrite by a fresh implementer (branch b101-wspr-snr2) ✓ synthetic, ⚠ see per-spot vs old
+### 4b. WSPR reported SNR: second clean-room rewrite by a fresh implementer (branch b101-wspr-snr2) ✓ synthetic, ✓ decided (Stuart 12-02)
 
 **Why a second rewrite.** While working, the first implementer accidentally saw about 10 lines of the old
 reported-SNR function. Stuart's rule is that the implementer never sees the original, so a fresh implementer rewrote
@@ -279,6 +279,10 @@ recorded at the same time. Files, method and references are in `~/VibeSDR-test-a
 - This is the risk the spec flagged for busy 40 m. The aim is agreement with WSPRnet, not with the old figure, so I did
   not tune towards the old numbers. Against WSPRnet the new figure is as close as the old one on 40 m and 20 m.
 - **The bar to keep.** If the ±1 dB-per-spot bar against the old estimator matters, it needs Stuart's call.
+- ✓ **Decided (Stuart, 12-02).** The per-spot "±1 dB against the old estimator" bar is **dropped**. The goal is
+  agreement with WSPRnet, not with the old figure, and against WSPRnet the new figure is as close as the old one.
+  **The calibration constants stay 0**, as above. Merged into the local6 test build (b101-local3). Refit with
+  `fit-cal.py` only when recordings from other sites and times show a real offset.
 
 **Provenance.** `check-provenance.mjs --report-only` (from origin/b101-provenance) on `wspr_decoder.cpp` flagged
 nothing. The 25 reported pairs all sit at lines 64–70, 132–167 (Bob Jenkins' lookup3, public domain), 521–526 and 641.
