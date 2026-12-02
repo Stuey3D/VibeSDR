@@ -155,6 +155,9 @@ constexpr double kBankSnr = 18.0;                     // dB: under it, every pix
 constexpr double kBankClamp = 50.0;                   // Hz: the lag-product value kept this close to the bank's
 constexpr int    kBankK = 20;                         // the bank: 20 tones 50 Hz apart, centred on 1900 Hz
 constexpr double kBankDf = 50.0;
+constexpr double kChromaSnr = 20.0, kChromaSpan = 20.0;   // colour smoothing: none above 20 dB, full at 0 dB
+constexpr double kLumaMedSnr = 10.0;                  // brightness: a 3-point median under this (a 5-point one lost the fine detail)
+constexpr double kChromaR = 4.0, kChromaV = 0.5;          // …full = a radius-4 triangle (per 320 px) twice, half the line above
 constexpr double kWin0 = 26.0, kWin1 = 0.5, kWinA = 0.03;   // the pixel window's widening with falling SNR (dB, samples/dB, /dB)
 // The tracing below (stderr) is for the bench and the harness: SSTV_RX_DEBUG=1, read once.
 static bool dbg() { static const bool d = std::getenv("SSTV_RX_DEBUG") != nullptr; return d; }
@@ -240,11 +243,12 @@ struct SstvDecoder::Impl {
         std::vector<std::vector<float>> r36y, r36c; std::vector<float> r36kind; double r36vote = 0;
         double snr = 99;
         bool wasStrong = false;
+        std::vector<float> prevC[2];      // the last colour-difference rows (chromaClean)
         int minGood = 0;                  // lines known to be the picture's when it started (confirmed / found)
     } pic;
 
     // scratch
-    std::vector<float> preRe, preIm, sRe, sIm, vals[4], tmpA, pq, bre, bim;
+    std::vector<float> preRe, preIm, sRe, sIm, vals[4], tmpA, pq, bre, bim, tmpS, cr, cb, yl;
     std::vector<uint8_t> rowBuf;
 
     Impl(SstvDecoder& owner, double fs, bool as, bool ad) : o(owner), fsIn(fs > 1000 ? fs : 12000), autoSync(as), adaptive(ad) {
@@ -1006,6 +1010,53 @@ struct SstvDecoder::Impl {
         return 0.5 * (w - dp);
     }
 
+    /** ★★ CHROMA NOISE (Stuart 12-02: the new pixels are sharper but weak pictures carry heavy colour speckle). The eye
+     *  takes its detail from brightness and forgives blurred colour — analogue TV's trick: so under ~20 dB the COLOUR
+     *  (R-Y and B-Y, sent as such by Robot and PD, or taken out of R, G, B for Martin, Scottie, Pasokon and Wraase) is
+     *  smoothed along the line and down the picture, harder as the SNR falls; brightness stays as sharp as it came. */
+    double chromaStrength() const { return std::max(0.0, std::min(1.0, (kChromaSnr - pic.snr) / kChromaSpan)); }
+    /** ★ Brightness under ~10 dB: a 3-point median along the line — it takes out the single-pixel spikes the FM threshold
+     *  leaves (a lone black or white dot) and leaves every edge where it was. */
+    void lumaClean(float* y, int n) {
+        if (pic.snr >= kLumaMedSnr || n < 3) return;
+        tmpS.assign(y, y + n);
+        for (int i = 1; i + 1 < n; i++) {
+            const float a = tmpS[i - 1], b = tmpS[i], c = tmpS[i + 1];
+            y[i] = std::max(std::min(a, b), std::min(std::max(a, b), c));
+        }
+    }
+    /** Two passes of a box of radius r (a triangle), in place. */
+    void boxSmooth(float* c, int n, int r) {
+        if (r <= 0 || n < 3) return;
+        tmpS.resize((size_t)n + 1);
+        for (int pass = 0; pass < 2; pass++) {
+            tmpS[0] = 0; for (int i = 0; i < n; i++) tmpS[i + 1] = tmpS[i] + c[i];
+            for (int i = 0; i < n; i++) { const int a = std::max(0, i - r), b = std::min(n, i + r + 1); c[i] = (tmpS[b] - tmpS[a]) / (float)(b - a); }
+        }
+    }
+    /** Smooth one colour-difference row: along the line (radius scaled to its width) and toward the line above (slot). */
+    void chromaClean(float* c, int n, int slot, double st) {
+        if (st <= 0) { pic.prevC[slot].clear(); return; }
+        const int r = (int)std::lround(st * kChromaR * n / 320.0);
+        boxSmooth(c, n, r);
+        auto& pv = pic.prevC[slot];
+        if ((int)pv.size() == n) {
+            const float a = (float)(kChromaV * st);
+            for (int i = 0; i < n; i++) c[i] = c[i] * (1 - a) + pv[i] * a;
+        }
+        pv.assign(c, c + n);
+    }
+    /** RGB modes: the two colour differences from R, G, B (BT.601 luma weights), cleaned, and back. */
+    void rgbClean(float* R, float* G, float* B, int n) {
+        const double st = chromaStrength();
+        if (st <= 0) { pic.prevC[0].clear(); pic.prevC[1].clear(); return; }
+        cr.resize(n); cb.resize(n); yl.resize(n);
+        for (int i = 0; i < n; i++) { yl[i] = 0.299f * R[i] + 0.587f * G[i] + 0.114f * B[i]; cr[i] = R[i] - yl[i]; cb[i] = B[i] - yl[i]; }
+        chromaClean(cr.data(), n, 0, st); chromaClean(cb.data(), n, 1, st);
+        lumaClean(yl.data(), n);
+        for (int i = 0; i < n; i++) { R[i] = yl[i] + cr[i]; B[i] = yl[i] + cb[i]; G[i] = (yl[i] - 0.299f * R[i] - 0.114f * B[i]) / 0.587f; }
+    }
+
     /** Draw line l with line 0 at phi, period P: channels into vals[], then the rows out. */
     void drawLine(int l, double phi, double P) {
         const Mode& m = *pic.m;
@@ -1035,17 +1086,24 @@ struct SstvDecoder::Impl {
         };
         switch (m.enc) {
         case Enc::GBR:
+            rgbClean(vals[2].data(), vals[0].data(), vals[1].data(), W);
             for (int x = 0; x < W; x++) { rowBuf[x*3] = clamp8(vals[2][x]); rowBuf[x*3+1] = clamp8(vals[0][x]); rowBuf[x*3+2] = clamp8(vals[1][x]); }
             emit(l); break;
         case Enc::RGB:
+            rgbClean(vals[0].data(), vals[1].data(), vals[2].data(), W);
             for (int x = 0; x < W; x++) { rowBuf[x*3] = clamp8(vals[0][x]); rowBuf[x*3+1] = clamp8(vals[1][x]); rowBuf[x*3+2] = clamp8(vals[2][x]); }
             emit(l); break;
         case Enc::BW:
+            lumaClean(vals[0].data(), W);
             for (int x = 0; x < W; x++) rowBuf[x*3] = rowBuf[x*3+1] = rowBuf[x*3+2] = clamp8(vals[0][x]);
             emit(l); break;
         case Enc::R72:
+            lumaClean(vals[0].data(), W);
+            chromaClean(vals[1].data(), m.scan[1].npx, 0, chromaStrength()); chromaClean(vals[2].data(), m.scan[2].npx, 1, chromaStrength());
             yuvRow(vals[0].data(), vals[1].data(), vals[2].data(), m.scan[1].npx); emit(l); break;
         case Enc::PD:
+            lumaClean(vals[0].data(), W); lumaClean(vals[3].data(), W);
+            chromaClean(vals[1].data(), W, 0, chromaStrength()); chromaClean(vals[2].data(), W, 1, chromaStrength());
             yuvRow(vals[0].data(), vals[1].data(), vals[2].data(), W); emit(2 * l);
             yuvRow(vals[3].data(), vals[1].data(), vals[2].data(), W); emit(2 * l + 1); break;
         case Enc::R36: {
@@ -1054,7 +1112,10 @@ struct SstvDecoder::Impl {
             renderScan(t + ms2s(m.sepMs + 0.5) * sc, ms2s(3.5) * sc, 1, 0, &sep);
             const double w = std::min(1.0, std::fabs(sep - 127.5) / 127.5);
             pic.r36vote += ((sep > 127.5) == (bool)(l & 1)) ? w : -w;   // + : odd lines carry B-Y (the standard)
-            pic.r36y[l] = vals[0]; pic.r36c[l] = vals[1]; pic.r36kind[l] = sep > 127.5 ? 1.0f : 0.0f;
+            pic.r36kind[l] = sep > 127.5 ? 1.0f : 0.0f;
+            lumaClean(vals[0].data(), W);
+            chromaClean(vals[1].data(), m.scan[1].npx, pic.r36kind[l] > 0.5f ? 1 : 0, chromaStrength());   // per chroma kind
+            pic.r36y[l] = vals[0]; pic.r36c[l] = vals[1];
             // rows up to l−1 can be finished now (a row needs its pair partner)
             if (l >= 1) r36Row(l - 1);
             if (l == pic.nLines - 1) r36Row(l);
@@ -1197,6 +1258,7 @@ struct SstvDecoder::Impl {
             if (o.onRedrawStart) o.onRedrawStart();
             const int sent = pic.rowsSent;
             if (m.enc == Enc::R36) { for (int l = 0; l < pic.nLines; l++) { pic.r36y[l].clear(); pic.r36c[l].clear(); } pic.r36vote = 0; }
+            pic.prevC[0].clear(); pic.prevC[1].clear();
             const int saveN = pic.nLines;
             pic.nLines = nGood;                  // R36 pairs stop at the last line of signal
             for (int l = 0; l < nGood; l++) { pic.snr = snrAt(phi + (l + 0.5) * P, 1.0 * fsI); drawLine(l, phi, P); }
