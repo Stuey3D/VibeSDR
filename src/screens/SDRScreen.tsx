@@ -37,7 +37,7 @@ import { isIcom, parseIcomRadio, mergeIcomStatus, icomBanner, icomFollowNote, ic
          icomWatchState, sMeter, type IcomStatus } from '../services/icomRadio';
 import { channelExcessDb, SQL_NEAR_CEIL_DB, SQL_NEAR_FLOOR_DB, SQL_NEAR_SMOOTH, SQL_AUTO_SEED_RISE } from '../services/squelchNeighbours';
 import { VS_SQL_OFF, vsSqlOn, vsSqlEffective, vsSqlRestore } from '../services/vibeSquelch';
-import { SqlAutoTrack } from '../utils/sqlAutoTrack';
+import { SqlAutoTrack, SQL_AUTO_SNR_OPEN, SQL_AUTO_SNR_SIGNAL } from '../utils/sqlAutoTrack';
 import { APP_PROTO } from '../constants/version';
 import { scrollLane, scrollLaneOutset } from '../constants/popupTokens';
 import React, {
@@ -10093,8 +10093,13 @@ export default function SDRScreen({ route, navigation }: Props) {
              *  squelch never engaged at all. `base` NaN makes the `<` false, so the seed branch
              *  runs first and every reader below sees a number. */
             const openish = (nowMs - trk.openAt) < SQL_AUTO_HANG_MS;
+            /* ★★★ b101 A VIBESERVER'S CHANNEL SNR AS A SECOND WITNESS (sqlAutoTrack.ts SQL_AUTO_SNR_*): VFO A's sig.snr, the
+             *  server's own passband-over-noise figure — it stops the baseline learning a signal and opens the gate on one.
+             *  The level logic and the dBFS threshold it sends are otherwise unchanged. NaN off a VibeServer / older one. */
+            const sqlSnr = isLocal ? ((client.current as { channelSnrDb?: () => number } | null)?.channelSnrDb?.() ?? NaN) : NaN;
             // ★ beta92 the seed lock: while the gate has never shut since the seed, an open gate is no evidence of a signal
-            const a = autoChan < trk.base ? SQL_AUTO_FALL : (openish ? (trk.everShut ? 0 : SQL_AUTO_SEED_RISE) : SQL_AUTO_RISE);
+            const a = autoChan < trk.base ? SQL_AUTO_FALL : sqlSnr >= SQL_AUTO_SNR_SIGNAL ? 0
+              : (openish ? (trk.everShut ? 0 : SQL_AUTO_SEED_RISE) : SQL_AUTO_RISE);
             /* ★★★ THE BASELINE ONLY RISES WHILE THE GATE IS SHUT (that is the `openish ? 0`).
              *  Falling towards a new low is always believed — the channel genuinely got quieter —
              *  but a rise is only believed while we think we are listening to NOISE. Otherwise a
@@ -10107,7 +10112,7 @@ export default function SDRScreen({ route, navigation }: Props) {
             // ★★ beta92 and a floor: the baseline follows the AGC both ways (squelchNeighbours.ts SQL_NEAR_FLOOR_DB)
             if (Number.isFinite(trk.near) && trk.base < trk.near - SQL_NEAR_FLOOR_DB) trk.base = trk.near - SQL_NEAR_FLOOR_DB;
             const decide = trk.base + sqlAutoMarginRef.current - (openish ? SQL_AUTO_HYST_DB : 0);
-            if (autoChan >= decide) trk.openAt = nowMs;
+            if (autoChan >= decide || sqlSnr >= SQL_AUTO_SNR_OPEN) trk.openAt = nowMs;
             const gateOpen = (nowMs - trk.openAt) < SQL_AUTO_HANG_MS;
             if (!gateOpen) trk.everShut = true;
             trk.shown = decide;

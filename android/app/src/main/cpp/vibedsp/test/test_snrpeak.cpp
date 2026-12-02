@@ -118,7 +118,81 @@ int main() {
         std::printf("       (rate %.0f Hz, N %d, ENBW %.1f Hz, usable ±%.0f Hz, %d half-bands)\n",
                     m.rateHz(), m.fftN(), m.enbwHz(), m.usableHz(), m.stages());
     }
-    // 7. CPU: what it costs per second of input (this machine), at a capture rate and a slice rate
+    // 7. ★★★ THE CHANNEL SNR ON A CROWDED BAND (sig.snr). A tone in a USB passband at a known S/N in 2.7 kHz, and the band
+    //    either side packed with 300 Hz-wide signals every 2 kHz out to ±50 kHz. The waterfall-window estimate (the
+    //    server's chanSnrDb, emulated: 1 kHz bins, 4 dB-averaged rows, the 10th percentile of ±50 kHz, +4.5 dB) has no gaps
+    //    left at 1 kHz and reads low; the meter's floor finds them at 100 Hz and must land within 1 dB of the truth.
+    {
+        const double fs = 256000, want = 15.0, B = 2700.0;
+        std::mt19937 rng(11); std::normal_distribution<float> g(0.0f, 1.0f);
+        std::uniform_real_distribution<double> u(0.0, 2.0 * M_PI);
+        const double n0 = 1.0 / fs;
+        const double a = std::sqrt(n0 * B * std::pow(10.0, want / 10.0));
+        std::vector<cf32> rot, ph;   // the crowd: each 300 Hz wide (tones every 25 Hz), 25 dB over N0 per 100 Hz
+        for (double c = -50000; c <= 50000; c += 2000) {
+            if (c > -4000 && c < 6000) continue;   // the channel [0, 2.7 kHz] and a little either side stay clear
+            for (double f = c - 150; f <= c + 150; f += 25) {
+                const double pt = n0 * 100.0 * std::pow(10.0, 2.5) * 25.0 / 100.0;
+                rot.push_back(cf32((float)std::cos(2 * M_PI * f / fs), (float)std::sin(2 * M_PI * f / fs)));
+                const double p0 = u(rng); ph.push_back(cf32((float)(std::sqrt(pt) * std::cos(p0)), (float)(std::sqrt(pt) * std::sin(p0))));
+            }
+        }
+        SnrPeakMeter m; m.setup(fs, 0.0, B, 0.45 * fs);
+        const int NW = 256;   // the waterfall: 1 kHz bins
+        ComplexFFT wf(NW); std::vector<cf32> wi(NW), wo(NW); std::vector<float> row(NW, 0.0f), win(NW);
+        for (int i = 0; i < NW; ++i) win[(size_t)i] = (float)(0.5 - 0.5 * std::cos(2 * M_PI * i / NW));
+        int rows = 0; float oldFloor = NAN; std::vector<double> oldR, newR;
+        const double w = 2.0 * M_PI * 1234.5 / fs; double phs = 0.0;
+        const int B0 = 4096; std::vector<cf32> x(B0);
+        for (long t = 0; t < (long)(8 * fs); t += B0) {
+            for (int i = 0; i < B0; ++i) {
+                cf32 v{g(rng) * 0.70710678f, g(rng) * 0.70710678f};
+                v += cf32((float)(a * std::cos(phs)), (float)(a * std::sin(phs))); phs += w;
+                for (size_t j = 0; j < rot.size(); ++j) { v += ph[j]; ph[j] *= rot[j]; }
+                x[(size_t)i] = v;
+            }
+            m.feed(x.data(), B0);
+            for (int o = 0; o + NW <= B0; o += NW * 4) {   // one waterfall frame in four, like a 20 fps engine row
+                for (int i = 0; i < NW; ++i) wi[(size_t)i] = x[(size_t)(o + i)] * win[(size_t)i];
+                wf.forward(wi.data(), wo.data());
+                for (int i = 0; i < NW; ++i) row[(size_t)i] += 10.0f * std::log10(std::norm(wo[(size_t)((i + NW / 2) % NW)]) + 1e-30f);
+                if (++rows < 4) continue;
+                std::vector<float> db(NW); for (int i = 0; i < NW; ++i) { db[(size_t)i] = row[(size_t)i] / 4.0f; row[(size_t)i] = 0.0f; }
+                rows = 0;
+                const double bin = fs / NW; const int cb = NW / 2 + (int)std::lround(1350.0 / bin), hw = std::max(1, (int)(B / 2 / bin));
+                double lin = 0; for (int k = -hw; k <= hw; ++k) lin += std::pow(10.0, db[(size_t)(cb + k)] / 10.0);
+                std::vector<float> ws; const int wb = std::max(hw * 8, (int)std::lround(50e3 / bin));
+                for (int k = cb - wb; k <= cb + wb; ++k) if ((k < cb - hw || k > cb + hw) && k >= 0 && k < NW) ws.push_back(db[(size_t)k]);
+                std::nth_element(ws.begin(), ws.begin() + ws.size() / 10, ws.end());
+                const float fNow = ws[ws.size() / 10];
+                oldFloor = std::isfinite(oldFloor) ? std::min(fNow, oldFloor + 0.05f) : fNow;
+                const double r = lin / ((2 * hw + 1) * std::pow(10.0, (oldFloor + 4.5) / 10.0));
+                if ((double)t / fs > 2.0) oldR.push_back(std::max(0.0, 10.0 * std::log10(r)));
+            }
+            if ((double)t / fs > 2.0 && std::isfinite(m.chanSnrDb())) newR.push_back(m.chanSnrDb());
+        }
+        std::sort(oldR.begin(), oldR.end()); std::sort(newR.begin(), newR.end());
+        const double o = oldR[oldR.size() / 2], nw = newR[newR.size() / 2];
+        // the truth in the old field's own terms is (S+N)/N = 16.1 dB; the new one reports S/N = 15
+        check(o < want - 3.0, "crowded band: the waterfall-window estimate reads LOW", o, want);
+        check(std::fabs(nw - want) <= 1.0, "crowded band: the meter's channel SNR (S/N in 2.7 kHz)", nw, want);
+    }
+    // 8. the channel SNR on a clean band, three levels (tone over white noise, S/N in the 2.7 kHz passband)
+    for (double want : {6.0, 20.0, 40.0}) {
+        SnrPeakMeter m; m.setup(48000, 0.0, 2700.0, 0.45 * 48000);
+        std::mt19937 rng(5); std::normal_distribution<float> g(0.0f, 1.0f);
+        const double a = std::sqrt(1.0 / 48000 * 2700.0 * std::pow(10.0, want / 10.0)), w = 2 * M_PI * 777.7 / 48000;
+        std::vector<cf32> x(4096); std::vector<double> r; double phs = 0;
+        for (long t = 0; t < 8 * 48000; t += 4096) {
+            for (auto& v : x) { v = cf32(g(rng) * 0.70710678f, g(rng) * 0.70710678f) + cf32((float)(a * std::cos(phs)), (float)(a * std::sin(phs))); phs += w; }
+            m.feed(x.data(), 4096);
+            if (t > 2 * 48000 && std::isfinite(m.chanSnrDb())) r.push_back(m.chanSnrDb());
+        }
+        std::sort(r.begin(), r.end());
+        char t[96]; std::snprintf(t, sizeof t, "clean band: channel SNR %g dB (S/N in 2.7 kHz)", want);
+        check(std::fabs(r[r.size() / 2] - want) <= 1.0, t, r[r.size() / 2], want);
+    }
+    // 9. CPU: what it costs per second of input (this machine), at a capture rate and a slice rate
     for (double fs : {2.4e6, 31250.0}) {
         SnrPeakMeter m; m.setup(fs, -5000, 5000, 0.45 * fs);
         std::vector<cf32> x(8192);

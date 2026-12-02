@@ -14,6 +14,7 @@ void SnrPeakMeter::disable() {
     on_ = false; inRate_ = 0;
     hb_.clear(); fft_.reset();
     out_.store(NAN, std::memory_order_relaxed);
+    chan_.store(NAN, std::memory_order_relaxed);
 }
 
 void SnrPeakMeter::setup(double inRate, double pbLoHz, double pbHiHz, double flatHz) {
@@ -63,7 +64,9 @@ void SnrPeakMeter::setup(double inRate, double pbLoHz, double pbHiHz, double fla
         frame_.assign((size_t)n_, cf32{0.0f, 0.0f});
         acc_.assign((size_t)n_, 0.0);
         accN_ = 0;
-        floorMin_ = NAN;
+        accS_.assign((size_t)n_, 0.0);
+        accSN_ = 0;
+        floorMin_ = NAN; floorPrev_ = NAN;
         // ★ out_ is KEPT until the next reading: a mode or width change must not drop the meter to its fallback scale
         // ★ 10th percentile of the mean of kFramesPerUpdate exponentials (χ² with 2K dof / 2K), Wilson–Hilferty: the
         //   noise MEAN sits this far above the percentile the floor reads. K = 12 → 1.85 dB (checked in test_snrpeak).
@@ -86,7 +89,8 @@ void SnrPeakMeter::startFrame_() {
 
 void SnrPeakMeter::feed(const cf32* x, int n) {
     if (!on_ || n <= 0) return;
-    if (retuneReq_.exchange(false, std::memory_order_relaxed)) floorMin_ = NAN;
+    // ★ a retune restarts the minimum at the NEXT reading; until then the last floor stands (the channel SNR keeps going)
+    if (retuneReq_.exchange(false, std::memory_order_relaxed)) floorFresh_ = true;
     int i = 0;
     while (i < n) {
         if (!inFrame_) {
@@ -124,8 +128,34 @@ void SnrPeakMeter::frameDone_() {
     skipLeft_ = std::max<long long>(0, period_ - used_);
     for (int i = 0; i < n_; ++i) fftIn_[(size_t)i] = frame_[(size_t)i] * win_[(size_t)i];
     fft_->forward(fftIn_.data(), fftOut_.data());
-    for (int i = 0; i < n_; ++i) acc_[(size_t)i] += (double)std::norm(fftOut_[(size_t)i]);
+    for (int i = 0; i < n_; ++i) { const double p = (double)std::norm(fftOut_[(size_t)i]); acc_[(size_t)i] += p; accS_[(size_t)i] += p; }
     if (++accN_ >= kFramesPerUpdate) update_();
+    if (++accSN_ >= kFramesPerChan) chanUpdate_();
+}
+
+/* ★★★ THE CHANNEL SNR (sig.snr — what Adaptive NR, the scanner and auto squelch decide on), every kFramesPerChan
+ *  frames (~0.25 s, so NR still catches a fade): the passband's total power over the noise in the same bandwidth, the
+ *  noise from THIS meter's floor (guard band + passband gaps, minimum statistics, bias-corrected to the mean). Hann's
+ *  bins sum to 1.5× the band power for noise and tones alike (Parseval), and the floor's per-bin mean is N0·1.5·Δf, so
+ *  the factors cancel: S/N = (Σ P − M·n̄) / (M·n̄) over the M passband bins. Clamped 0…kMaxDb (the field never went
+ *  below 0 — it was (S+N)/N; at the thresholds anything decides on, 10 dB and up, the two differ by < 0.5 dB). */
+void SnrPeakMeter::chanUpdate_() {
+    const int N = n_;
+    const double df = fsM_ / N;
+    const double k = (double)winNorm_ / (double)accSN_;
+    accSN_ = 0;
+    const int use = std::max(1, std::min(N / 2 - 1, (int)std::floor(fUse_ / df)));
+    const int iLo = std::max(N / 2 - use, N / 2 + (int)std::ceil(pbLo_ / df));
+    const int iHi = std::min(N / 2 + use, N / 2 + (int)std::floor(pbHi_ / df));
+    double sum = 0.0;
+    for (int i = iLo; i <= iHi; ++i) sum += accS_[(size_t)((i + N / 2) % N)];
+    std::fill(accS_.begin(), accS_.end(), 0.0);
+    if (iHi < iLo || !std::isfinite(floorMin_)) return;   // no floor yet: the host keeps its old estimator
+    const double nb = std::pow(10.0, (floorMin_ + biasDb_) / 10.0);
+    const double noise = nb * (iHi - iLo + 1);
+    const double s = sum * k - noise;
+    const double db = s > noise * 1e-6 ? 10.0 * std::log10(s / noise) : -60.0;
+    chan_.store((float)std::max(0.0, std::min((double)kMaxDb, db)), std::memory_order_relaxed);
 }
 
 void SnrPeakMeter::update_() {
@@ -162,8 +192,14 @@ void SnrPeakMeter::update_() {
     std::nth_element(fl, fl + q, fl + nf);
     const float fNow = fl[q];
     if (fNow <= -299.0f) { out_.store(NAN, std::memory_order_relaxed); return; }   // nothing there (an all-zero input)
-    const float rise = (float)(kFramesPerUpdate / kFramesPerSec);   // 1 dB/s, per reading
-    floorMin_ = std::isfinite(floorMin_) ? std::min(fNow, floorMin_ + rise) : fNow;
+    /* ★★ A SHORT MINIMUM — this reading and the one before (~1.5 s), NO slow rise. The guard band already gives the
+     *  percentile its noise bins, so the minimum only has to ride out one window full of a burst. A slow rise (1 dB/s, as
+     *  the waterfall-window estimate has) LAGS EVERY LEVEL CHANGE: on the RX888's raw IQ out, whose 8-bit normaliser
+     *  climbs at 3 dB/s on an empty channel, the floor fell behind and pure noise read a "channel SNR" of 11 dB (23.5 MHz,
+     *  12-02); the same shape follows any gain step up. */
+    floorMin_ = std::isfinite(floorPrev_) && !floorFresh_ ? std::min(fNow, floorPrev_) : fNow;
+    floorPrev_ = fNow;
+    floorFresh_ = false;
     const float floorMean = floorMin_ + biasDb_;
     lastPk_ = pk; lastFloor_ = floorMean;
     const float snr = pk - floorMean + (float)(10.0 * std::log10(enbwHz() / kRbwHz));

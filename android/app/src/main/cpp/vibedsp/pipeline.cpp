@@ -1148,9 +1148,8 @@ void RxPipeline::feed(const cf32* iq, int n) {
         if (mode_ != Mode::WFM) {
             const double bw = bwHz_;
             double lo = -0.5 * bw, hi = 0.5 * bw;                                  // AM-shaped, NFM, DSB
-            if (mode_ == Mode::SSB_USB || mode_ == Mode::ECSS_U) { lo = 0.0; hi = bw; }
+            if (mode_ == Mode::SSB_USB || mode_ == Mode::ECSS_U || mode_ == Mode::CW) { lo = 0.0; hi = bw; }   // CW: 0..bw, the tone at bw/2 (SsbDemod USB)
             else if (mode_ == Mode::SSB_LSB || mode_ == Mode::ECSS_L) { lo = -bw; hi = 0.0; }
-            else if (mode_ == Mode::CW) { lo = -bw; hi = bw; }                    // the channel holds ±bw (ssbLike)
             snrPk_.setup(sampleRate_, lo, hi, snrFlatFrac_.load(std::memory_order_relaxed) * sampleRate_);
             snrPk_.feed(baseBuf_.data(), n);
             snrPkOff_.store(false, std::memory_order_relaxed);

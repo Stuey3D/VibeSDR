@@ -445,6 +445,24 @@ console.log('── round 3: mutes, each VFO\'s squelch by name, B\'s auto squel
   for (let i = 0; i < 200; i++) { now += 50; tr.tick(-70, 'k', 30, 12, now); }
   ok(tr.sent === -999, `switched on during a station: still open after 10 s — the ceiling holds the baseline at the noise (${tr.base.toFixed(1)})`);
 }
+{
+  // ★★★ b101 the channel SNR as a second witness (SQL_AUTO_SNR_OPEN / _SIGNAL): opens on a signal the level tracker had
+  //     learned as its baseline; NaN / noise-level SNR = the level logic exactly as before
+  const run = (snr: number) => {
+    const tr = new SqlAutoTrack(); let now = 0;
+    // seeded ON the signal (no neighbour reference): the level alone can never open it
+    for (let i = 0; i < 200; i++) { now += 50; tr.tick(-70, 'k', NaN, 12, now, Infinity, snr); }
+    return tr;
+  };
+  ok(run(NaN).sent !== -999, 'seeded on a station, no SNR: the level logic keeps it shut (as before)');
+  ok(run(3).sent !== -999, 'seeded on a station, channel SNR 3 dB (noise): still shut — no false open');
+  ok(run(14).sent === -999, 'seeded on a station, channel SNR 14 dB: the SNR opens it');
+  const tr = new SqlAutoTrack(); let now = 0;
+  for (let i = 0; i < 40; i++) { now += 50; tr.tick(-100, 'k', 0, 12, now, Infinity, 1); }   // noise: seeded at −100
+  const b0 = tr.base;
+  for (let i = 0; i < 400; i++) { now += 50; tr.tick(-95, 'k', NaN, 12, now, Infinity, 8); }   // a weak signal, 5 dB up
+  ok(Math.abs(tr.base - b0) < 0.01, `a signal under the margin with SNR 8 dB: the baseline does not learn it (${b0.toFixed(1)} → ${tr.base.toFixed(1)})`);
+}
 console.log('── decode on either VFO ──');
 {
   ok(parseWatch({ type: 'watch', max: 1, decB: true, chans: [] })!.decB === true && parseWatch({ type: 'watch', max: 1, chans: [] })!.decB === false

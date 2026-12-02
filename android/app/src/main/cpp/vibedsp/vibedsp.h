@@ -329,7 +329,7 @@ private:
  *   · Every kFramesPerUpdate frames (~0.75 s) the averaged power gives: PEAK = the strongest bin inside the passband
  *     (the carrier on AM, the strongest component on SSB/CW), parabola-interpolated so a tone between bins reads true;
  *     FLOOR = the 10th percentile of every usable bin — the passband AND a guard band either side of it — bar the
- *     peak's own ±2 bins, MINIMUM STATISTICS over time (falls at once, rises 1 dB/s), corrected from a 10th percentile
+ *     peak's own ±2 bins, the lower of this reading and the last (~1.5 s; see update_), corrected from a 10th percentile
  *     to the mean of the noise (Wilson–Hilferty on the frames averaged). The guard band is what makes it work on AM:
  *     inside a broadcast channel the sidebands cover the passband and a floor taken there reads ~16 dB high (measured,
  *     RX888 909 kHz, 12-02).
@@ -341,6 +341,7 @@ public:
     static constexpr double kRbwHz = 100.0;        ///< the bandwidth the figure is quoted in (ENBW), Hz — see setup()
     static constexpr double kFramesPerSec = 16.0;
     static constexpr int    kFramesPerUpdate = 12; ///< ~0.75 s a reading
+    static constexpr int    kFramesPerChan = 4;    ///< ~0.25 s a channel-SNR reading (chanSnrDb)
     static constexpr float  kMaxDb = 80.0f;
     SnrPeakMeter();
     ~SnrPeakMeter();
@@ -350,11 +351,16 @@ public:
     void disable();
     bool enabled() const { return on_; }
     void feed(const cf32* x, int n);
-    /** A different station (any thread): the floor's minimum statistic starts again. The averaging window carries on, so a
-     *  Doppler lock re-pointing the NCO 25 times a second still gets readings. */
+    /** A different station (any thread): the floor's minimum statistic starts again at the next reading (the last floor
+     *  stands until then). The averaging window carries on, so a Doppler lock re-pointing the NCO 25 times a second still
+     *  gets readings. */
     void retune() { retuneReq_.store(true, std::memory_order_relaxed); }
     /** The display SNR, dB (any thread). NaN = none yet / not running. */
     float snrDb() const { return out_.load(std::memory_order_relaxed); }
+    /** ★★★ The CHANNEL SNR (any thread): the passband's power over the noise in the same bandwidth, the noise from this
+     *  meter's floor — accurate on a crowded band, where a window of the waterfall's bins has no gaps. NaN until the
+     *  first floor. See chanUpdate_(). */
+    float chanSnrDb() const { return chan_.load(std::memory_order_relaxed); }
     // ── diagnostics / tests ──
     double rateHz() const { return fsM_; }
     int    fftN() const { return n_; }
@@ -367,6 +373,7 @@ private:
     void startFrame_();
     void frameDone_();
     void update_();
+    void chanUpdate_();
     bool on_ = false;
     double inRate_ = 0, pbLo_ = 0, pbHi_ = 0, flat_ = 0;   // what setup() was last given
     double fsM_ = 0, fUse_ = 0;
@@ -381,13 +388,15 @@ private:
     std::vector<float> win_;
     float winNorm_ = 1.0f;               // 1 / (Σw)²: a tone of amplitude A reads A² in its bin
     std::vector<cf32> fftIn_, fftOut_;
-    std::vector<double> acc_;
-    int accN_ = 0;
+    std::vector<double> acc_, accS_;
+    int accN_ = 0, accSN_ = 0;
     std::vector<float> scratch_;
-    float floorMin_ = NAN, biasDb_ = 0.0f;
+    float floorMin_ = NAN, floorPrev_ = NAN, biasDb_ = 0.0f;
+    bool floorFresh_ = false;
     float lastPk_ = NAN, lastFloor_ = NAN;
     std::atomic<bool> retuneReq_{false};
     std::atomic<float> out_{NAN};
+    std::atomic<float> chan_{NAN};
 };
 
 // ── Zoom spectrum ────────────────────────────────────────────────────────--
@@ -3923,6 +3932,9 @@ public:
      *  baseband) — `sig.snrPk`. Display only: squelch, Adaptive NR and the decoders keep the channel SNR. NaN = none yet
      *  (or WFM). Any thread. */
     float  snrPkDb() const { return snrPk_.snrDb(); }
+    /** ★★★ b101 the CHANNEL SNR off the same meter (SnrPeakMeter::chanSnrDb) — `sig.snr` where it has one: what Adaptive
+     *  NR, the scanner and auto squelch decide on. NaN = none yet (the host falls back to its own estimator). */
+    float  chanSnrDb() const { return snrPk_.chanSnrDb(); }
     /** ★ True while the display SNR is deliberately NOT measured (WFM, or spectrum only — DAB) — so a host holding the last reading across a
      *  pipeline rebuild knows when to let it go. Any thread. */
     bool   snrPkOff() const { return snrPkOff_.load(std::memory_order_relaxed); }

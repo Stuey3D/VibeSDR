@@ -189,7 +189,7 @@ import { paintSnrStrip, qualityBar, snrHBar, watchSnrStrip } from './navtexSnrDo
 // ★★ beta98 WAS IT THE SIGNAL OR US? every gallery item's SNR chip + ⚠, the picture's strip, the open item's verdict
 import { SLANT_STEP, chartAlignStep, drawnAlign, parseAlign, wefaxAlignKey, wefaxFormat, wefaxOffset, wefaxPreset, type ChartAlignState, type WefaxAlign } from '../../../src/utils/wefaxAlign';
 import { channelExcessDb, SQL_NEAR_CEIL_DB, SQL_NEAR_FLOOR_DB, SQL_NEAR_SMOOTH, SQL_AUTO_SEED_RISE } from '../../../src/services/squelchNeighbours';
-import { SqlAutoTrack } from '../../../src/utils/sqlAutoTrack';
+import { SqlAutoTrack, SQL_AUTO_SNR_OPEN, SQL_AUTO_SNR_SIGNAL } from '../../../src/utils/sqlAutoTrack';
 import { VS_SQL_OFF, vsSqlOn, vsSqlRestore } from '../../../src/services/vibeSquelch';
 import { peakStep, sScaleNorm, type PeakState } from '../../../src/constants/sigBar';
 
@@ -6642,7 +6642,12 @@ function autoSquelchTick() {
    *  ★ The lesson is the ordering, not the NaN: a sentinel that means "not known yet" has to be
    *    resolved before the first reader, or every reader needs to know about it. */
   const openish = (nowMs - sqlOpenAt) < SQL_AUTO_HANG_MS;
-  const a = srvChanADb < sqlFloorEwma ? SQL_AUTO_FALL : (openish ? (sqlEverShut ? 0 : SQL_AUTO_SEED_RISE) : SQL_AUTO_RISE);
+  /* ★★★ b101 THE CHANNEL SNR AS A SECOND WITNESS (sqlAutoTrack.ts SQL_AUTO_SNR_*): VFO A's sig.snr — the server's own
+   *  passband-over-noise figure, accurate on a crowded band. It stops the baseline learning a signal and opens the gate on
+   *  one; the level logic and the threshold it sends (the manual squelch's dBFS) are otherwise exactly as they were. */
+  const sqlSnr = Number.isFinite(srvSnrDb) ? srvSnrDb : NaN;
+  const a = srvChanADb < sqlFloorEwma ? SQL_AUTO_FALL : sqlSnr >= SQL_AUTO_SNR_SIGNAL ? 0
+    : (openish ? (sqlEverShut ? 0 : SQL_AUTO_SEED_RISE) : SQL_AUTO_RISE);
   sqlFloorEwma = Number.isFinite(sqlFloorEwma) ? sqlFloorEwma + (srvChanADb - sqlFloorEwma) * a
                                                : srvChanADb;
   /* ★★ AND IT IS A CEILING. The tracker is kept exactly as measured and tuned — the neighbours only
@@ -6655,7 +6660,7 @@ function autoSquelchTick() {
   if (Number.isFinite(sqlNearRef) && sqlFloorEwma < sqlNearRef - SQL_NEAR_FLOOR_DB)
     sqlFloorEwma = sqlNearRef - SQL_NEAR_FLOOR_DB;
   const decide = sqlFloorEwma + sqlAutoMargin - (openish ? SQL_AUTO_HYST_DB : 0);
-  if (srvChanADb >= decide) sqlOpenAt = nowMs;
+  if (srvChanADb >= decide || sqlSnr >= SQL_AUTO_SNR_OPEN) sqlOpenAt = nowMs;
   const gateOpen = (nowMs - sqlOpenAt) < SQL_AUTO_HANG_MS;
   if (!gateOpen) sqlEverShut = true;
   /* ★★★ WHAT THE RED LINE SHOWS IS THE SETTING, NOT WHAT IS MOMENTARILY APPLIED. During a hang the

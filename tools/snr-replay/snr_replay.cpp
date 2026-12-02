@@ -1,5 +1,5 @@
 // snr_replay — off-air IQ through the REAL RxPipeline, printing the meter's DISPLAY SNR (RxPipeline::snrPkDb — SnrPeakMeter,
-// `sig.snrPk`) as the server computes it, per segment.
+// `sig.snrPk`) and the CHANNEL SNR (chanSnrDb — `sig.snr`) as the server computes them, per segment.
 //
 //   snr_replay <iq.u8> <am|usb|lsb|cw> <bw Hz> [seg byte offsets: b0 b1 b2 …]
 //
@@ -8,6 +8,7 @@
 // (the capture script's marks), so the reading can be shown to be the same at every zoom. ★ SILENT: no audio out.
 // Build: c++ -O2 -std=c++17 -I<vibedsp> snr_replay.cpp <vibedsp sources> (see the report in the b101-snr-display commit).
 #include "vibedsp.h"
+#include "voice_clean.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -37,12 +38,21 @@ int main(int argc, char** argv) {
     p.start(rate, 1024, 10.0, 48000, cb);
     p.setAmAutoBandwidth(false);
     p.setSnrFlatFrac(0.45);
-    p.setTune(0.0, m, bw);
-    std::vector<std::vector<float>> per(seg.size());
-    float last = NAN;
+    // ★ DIALOFF=Hz: the dial's offset from the IQ centre (an IQ grabbed with its centre off the dial)
+    p.setTune(std::getenv("DIALOFF") ? std::atof(std::getenv("DIALOFF")) : 0.0, m, bw);
+    std::vector<std::vector<float>> per(seg.size()), perCh(seg.size());
+    float last = NAN, lastCh = NAN;
     const size_t step = rate / 50;
     for (size_t i = 0; i < z.size(); i += step) {
         p.feed(z.data() + i, (int)std::min(step, z.size() - i));
+        const float ch = p.chanSnrDb();
+        if (std::isfinite(ch) && ch != lastCh) {
+            lastCh = ch;
+            size_t s = 0; while (s + 1 < seg.size() && (long)i >= seg[s + 1]) ++s;
+            if ((double)(i - seg[s]) / rate > 1.5) perCh[s].push_back(ch);
+            std::printf("t=%6.2f s  seg %zu  chanSnr %.1f  (Adaptive NR at slider 75: %.0f %%)\n", (double)i / rate, s, ch,
+                        75.0 * VoiceNR::autoFactor(ch));
+        }
         const float v = p.snrPkDb();
         if (std::isfinite(v) && v != last) {
             last = v;
@@ -56,6 +66,13 @@ int main(int argc, char** argv) {
         auto v = per[s]; if (v.empty()) continue;
         std::sort(v.begin(), v.end());
         std::printf("SEGMENT %zu: n=%zu  median %.1f  p10 %.1f  p90 %.1f\n", s, v.size(), v[v.size() / 2], v[v.size() / 10], v[v.size() * 9 / 10]);
+    }
+    for (size_t s = 0; s < perCh.size(); ++s) {
+        auto v = perCh[s]; if (v.empty()) continue;
+        std::sort(v.begin(), v.end());
+        const float m = v[v.size() / 2];
+        std::printf("CHAN %zu: n=%zu  median %.1f  p10 %.1f  p90 %.1f  NR@75 %.0f %%\n", s, v.size(), m, v[v.size() / 10], v[v.size() * 9 / 10],
+                    75.0 * VoiceNR::autoFactor(m));
     }
     return 0;
 }
