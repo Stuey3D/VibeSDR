@@ -42,6 +42,7 @@ bool isService(uint8_t w) { return w == kPhase1 || w == kAlpha || w == kBeta || 
 
 namespace {
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+inline float tanhHalf(float s) { const float t = std::tanh(0.5f * s); return std::max(-0.95f, std::min(0.95f, t)); }
 // ★ Every constant below was chosen by measurement on tools/rtty-bench/navtex_bench.sh and the 518 kHz recording.
 constexpr float kDecay = 0.93f;       // a hypothesis's score, per word of its phase
 constexpr float kPenInvalid = 0.3f;   // a word with other than four MARKs
@@ -183,6 +184,7 @@ void NavtexRx::bit_(float soft, const float* meas) {
     const long long b = nb_++;
     const size_t r = (size_t)(b & (kBits - 1));
     bs_[r] = soft;
+    { const float t = tanhHalf(soft); lg_[r][0] = std::log1p(t); lg_[r][1] = std::log1p(-t); }
     for (int k = 0; k < 4; ++k) meas_[r][k] = meas[k];
     // the slice: this bit as decided now
     {
@@ -218,14 +220,18 @@ static inline uint8_t hardWord(const float* bs, long long b, bool neg) {
  * per element), against a random word, Σ log(1 + c·t). Summed over the 7 elements of a word they weigh "this word
  * repeats the one 35 elements earlier" (an RX copy and its DX) and "these are the phasing signals" exactly as strongly
  * as the bits deserve — so the lock works where single words are mostly wrong, and noise (small |s|) moves nothing. */
-static inline float tanhHalf(float s) { const float t = std::tanh(0.5f * s); return std::max(-0.95f, std::min(0.95f, t)); }
+/* ★ Per bit, once, kept beside it: lg[0] = log(1 + t), lg[1] = log(1 − t). The other polarity swaps them, a word's
+ * evidence is sums of them — no transcendental per word but the 35 exponentials of the log-sum below. */
+static inline float lgOf(const float (*lg)[2], long long b, int i, int pol, bool mark) {
+    return lg[(size_t)((b - 6 + i) & 1023)][(mark != (pol == 1)) ? 0 : 1];
+}
 /** "Both are the same VALID word": log of (1/35)·Σ over the 35 words of Π(1 + c·t_a)(1 + c·t_b) — against two
  *  independent random words. A stuck or biased bit stream repeats itself too, but repeats no valid word. */
-static inline float pairEv(const float* bs, long long a, long long b, float sg) {
+static inline float pairEv(const float (*lg)[2], long long a, long long b, int pol) {
     float lp[7], lm[7];
     for (int i = 0; i < 7; ++i) {
-        const float ta = tanhHalf(sg * bs[(size_t)((a - 6 + i) & 1023)]), tb = tanhHalf(sg * bs[(size_t)((b - 6 + i) & 1023)]);
-        lp[i] = std::log((1 + ta) * (1 + tb)); lm[i] = std::log((1 - ta) * (1 - tb));
+        lp[i] = lgOf(lg, a, i, pol, true) + lgOf(lg, b, i, pol, true);
+        lm[i] = lgOf(lg, a, i, pol, false) + lgOf(lg, b, i, pol, false);
     }
     const uint8_t* ws = ccir476::words();
     float v[35], mx = -1e30f;
@@ -238,12 +244,9 @@ static inline float pairEv(const float* bs, long long a, long long b, float sg) 
     for (int k = 0; k < 35; ++k) sum += std::exp(v[k] - mx);
     return mx + std::log(sum / 35.0f);
 }
-static inline float patternEv(const float* bs, long long a, uint8_t w, float sg) {
+static inline float patternEv(const float (*lg)[2], long long a, uint8_t w, int pol) {
     float e = 0;
-    for (int i = 0; i < 7; ++i) {
-        const float t = tanhHalf(sg * bs[(size_t)((a - 6 + i) & 1023)]);
-        e += std::log1p((w >> i & 1) ? t : -t);
-    }
+    for (int i = 0; i < 7; ++i) e += lgOf(lg, a, i, pol, (w >> i & 1) != 0);
     return e;
 }
 
@@ -253,14 +256,13 @@ void NavtexRx::hypotheses_() {
     if (b < 41) return;
     for (int pol = 0; pol < 2; ++pol) {
         if (pol == 1 && !opt_.autoInvert) break;
-        const float sg = pol == 1 ? -1.0f : 1.0f;
         const uint8_t w = hardWord(bs_, b, pol == 1);
         const float pen = ccir476::valid(w) ? 0.0f : -kPenInvalid;
         // this word in an RX position: a repetition of the word 35 elements back, or α with phasing 1 there
-        const float rep = pairEv(bs_, b, b - 35, sg);
-        const float phR = patternEv(bs_, b, ccir476::kAlpha, sg) + patternEv(bs_, b - 35, ccir476::kPhase1, sg);
+        const float rep = pairEv(lg_, b, b - 35, pol);
+        const float phR = patternEv(lg_, b, ccir476::kAlpha, pol) + patternEv(lg_, b - 35, ccir476::kPhase1, pol);
         // in a DX position: phasing 1 with α 35 elements back (in text a DX word carries no such evidence)
-        const float phD = patternEv(bs_, b, ccir476::kPhase1, sg) + patternEv(bs_, b - 35, ccir476::kAlpha, sg);
+        const float phD = patternEv(lg_, b, ccir476::kPhase1, pol) + patternEv(lg_, b - 35, ccir476::kAlpha, pol);
         const float evRx = std::max(rep, phR), evDx = std::max(0.0f, phD);
         float* sc = score_[pol][p];
         sc[j] = std::max(kFloor, sc[j] * kDecay + evRx + pen);

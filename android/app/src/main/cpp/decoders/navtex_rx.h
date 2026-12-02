@@ -134,6 +134,7 @@ private:
     // bits
     static constexpr int kBits = 1024;   // a power of two
     float bs_[kBits] = {};               // soft bits, + = MARK under the configured polarity
+    float lg_[kBits][2] = {};            // per bit: log(1 + t), log(1 − t), t = tanh(soft / 2) (the lock's evidence)
     float meas_[kBits][4] = {};          // per bit: |a|² and residual for the upper and lower tone fits (NaN: none)
     long long nb_ = 0;                   // bits so far
     // hypotheses: [pol][phase][parity]
