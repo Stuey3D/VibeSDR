@@ -8662,7 +8662,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *    SDRplay RSP   −20  VibeAGC's IF target (vibe_rsp_vibeagc.h vagcProfile targetPk, every band: the IF AGC's −30
      *                       set point + the ~10 dB a peak reads over it)
      *    RTL-SDR       −6   VibeAGC's operating point (kAgcTargetDbfs — 6 dB back from the 8-bit rail), rtl_tcp too
-     *    RX888         −6   the headroom loop's peak target (vibe_rx888_caps.h Agc::kTargetPeakDbfs)
+     *    RX888         −6   a channel 6 dB back from the rail (vibe_rx888_caps.h Agc::kMeterOvlDbfs; since b101 the loop
+     *                       itself steers the whole band's RMS, not a peak, so this is the channel edge it always was)
      *    Airspy HF+, Airspy R2/Mini, HackRF, USRP   −20 (no target of their own in this server: Stuart's default)
      *  ★ NaN (not sent → the clients keep the fixed S9+40 edge): an Icom (its scope is not an ADC level) and SpyServer
      *    (the far end's gain and converter are not ours to know).
@@ -8671,7 +8672,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     double meterOvlDbfs() const {
         if (useIcom() || useSpy()) return NAN;
         if (useSdrplay()) return vibersp::vagcProfile(vibersp::VagcBand::HfSsb).targetPk;
-        if (useRx888()) return vibe::rx888::Agc::kTargetPeakDbfs;
+        if (useRx888()) return vibe::rx888::Agc::kMeterOvlDbfs;
         if (useAirspyHf() || useAirspy() || useHackRf() || useUsrp()) return kOvlDefaultDbfs;
         return kAgcTargetDbfs;   // RTL-SDR (USB or rtl_tcp)
     }
@@ -8703,6 +8704,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             rxOvlClips_ = c;
             autoGain = rx888->hwAgc();
             if (clip) atFloor = rx888->atLeastGain();
+            /* ★★ b101 "THE AGC IS HANDLING IT" = WITHIN ITS BUDGET (vibe_rx888_caps.h Agc). The loop no longer answers a
+             *  single clip — isolated over-ranges are normal and ignored by design — so under VibeAGC a clip is overload
+             *  evidence only when it broke the budget (the loop cut within the last half second), or the loop is at its
+             *  floor. Manual gain keeps the raw counter, judged by the gate's manual rule. */
+            if (clip && autoGain && !atFloor) clip = rx888->overBudgetWithin(0.5);
         } else if (useIcom() || useSpy() || useAirspyHf() || useAirspy() || useHackRf() || useUsrp()) {
             return false;
         } else {
@@ -31843,6 +31849,20 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                           "Cache-Control: no-store\r\nConnection: close\r\nContent-Length: "
                           + std::to_string(body.size()) + "\r\n\r\n" + body);
             sock->close();
+        } else if (reqLine.rfind("GET /vibeserver/rx888-history", 0) == 0) {
+            /* ★★ b101 THE OVER-RANGE CHART'S DATA (RX888 only): [epochS, gainDb, rmsDbfs, overRangesPerSec, clipWindows,
+             *  peakDbfs] per minute (1 h) and per hour (24 h) — vibe_rx888_caps.h FrontEndHistory. ~3 KB, fixed memory.
+             *  The page asks once a minute, and only while the RX888's status row is on screen. PIN-gated like /conditions. */
+            if (!vsPinHttpOk(sock, reqLine)) { sock->close(); return; }
+            const std::string body = frontDoorOnly ? std::string() : LocalSdrShim::instance().rx888HistoryJson();
+            if (body.empty()) {
+                sock->sendstr("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                sock->close(); return;
+            }
+            sock->sendstr("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                          "Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: "
+                          + std::to_string(body.size()) + "\r\n\r\n" + body);
+            sock->close(); return;
         } else if (reqLine.rfind("GET /vibeserver/conditions", 0) == 0) {
             if (!vsPinHttpOk(sock, reqLine)) { sock->close(); return; }   // ★ PIN-gated when a PIN is set — see vsPinHttpOk (audit 2026-10-03)
             // ★★ BOTH HALVES IN ONE REPLY, because the whole point is the comparison: what the
@@ -45152,11 +45172,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                             for (auto& pr : allSpecPeers()) sendHwInfo(pr.sock);
                         }
                         vibe::rx888::CapsView c; rx888->fillCaps(c);
-                        char b[256];
+                        char b[384];
+                        /* ★★ b101 + the RMS-steered loop's figures: rmsDbfs (last second), target, over-range samples a
+                         *  second, clipping windows in the last minute, "stable for" (s since the last clipping window). */
                         std::snprintf(b, sizeof b, "{\"type\":\"rx888stat\",\"agc\":%d,\"att\":%.1f,\"vga\":%.1f,"
-                                      "\"peakDbfs\":%.1f,\"clips\":%llu,\"usbDrops\":%llu,\"convDrops\":%llu}",
+                                      "\"peakDbfs\":%.1f,\"clips\":%llu,\"usbDrops\":%llu,\"convDrops\":%llu,"
+                                      "\"rmsDbfs\":%.1f,\"agcTarget\":%d,\"ovrPerSec\":%.0f,\"clipWinPerMin\":%u,\"stableS\":%.0f}",
                                       c.agc ? 1 : 0, c.attCode * 0.5, vibe::rx888::vgaDb(c.vgaCode), c.peakDbfs,
-                                      (unsigned long long)c.clips, (unsigned long long)c.usbDrops, (unsigned long long)c.convDrops);
+                                      (unsigned long long)c.clips, (unsigned long long)c.usbDrops, (unsigned long long)c.convDrops,
+                                      c.rmsDbfs, c.agcTarget, c.ovrPerSec, c.clipWinPerMin, c.stableS);
                         for (auto& pr : allSpecPeers()) sendText(pr.sock, b);
                     }
                 }
@@ -57540,14 +57564,21 @@ void LocalSdrShim::setUsrpOptions(const std::string& clock, const std::string& t
 }
 /* ★★ V12 THE RX888's OWNER SWITCHES — stored for the next start, applied to a running RX888 at once (the GPIO word for
  *  the randomiser / dither, the Si5351 for ppm). The HF bias-tee keeps travelling as the generic bias-T. */
-void LocalSdrShim::setRx888Options(bool randomiser, bool dither, double ppm) {
+void LocalSdrShim::setRx888Options(bool randomiser, bool dither, double ppm, int agcTargetDbfs) {
     vibe::Rx888Options o;
     { std::lock_guard<std::mutex> lk(g_rx888OptMtx); o = g_rx888Opts; o.randomiser = randomiser; o.dither = dither;
-      o.ppm = std::max(-200.0, std::min(200.0, ppm)); g_rx888Opts = o; }
+      o.ppm = std::max(-200.0, std::min(200.0, ppm)); o.agcTargetDbfs = vibe::rx888::Agc::clampTarget(agcTargetDbfs); g_rx888Opts = o; }
     if (!p || !p->useRx888() || !p->rx888) return;
     { VIBE_HW_LOCK(); p->rx888->setOptions(o); }
     broadcastHwInfo();
-    LOGI("RX888 options: randomiser %s, dither %s, ppm %+.3f", randomiser ? "on" : "off", dither ? "on" : "off", o.ppm);
+    LOGI("RX888 options: randomiser %s, dither %s, ppm %+.3f, VibeAGC target %d dBFS RMS", randomiser ? "on" : "off",
+         dither ? "on" : "off", o.ppm, o.agcTargetDbfs);
+}
+/** ★★ b101 the RX888 front end's history (gain, RMS, over-ranges a second — per minute 1 h, per hour 24 h); "" when the
+ *  open radio is not an RX888 (the endpoint then answers 404: no chart for a radio that has none). */
+std::string LocalSdrShim::rx888HistoryJson() const {
+    if (!p || !p->useRx888() || !p->rx888) return "";
+    return p->rx888->historyJson();
 }
 
 /* ★ V12: the owner uploaded or removed one of the radio's image files — open it again so UHD loads what is there now.

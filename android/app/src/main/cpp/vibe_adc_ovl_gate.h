@@ -35,10 +35,12 @@ struct Profile {
     int autoHot, autoOf;       ///< an automatic loop with gain left to give
 };
 
-/* ★ RX888 (vibe_rx888_caps.h Agc): fed every ~100 ms; ANY clipped window cuts 3 dB (6 when heavy) AT ONCE and holds
- *   10 s. A clip it handles is therefore one window, two at most — one bucket. To still clip for 2 s out of 3 it would
- *   have cut ~20 times (60+ dB): that is a loop that cannot cope. Manual: 0.75 s of clipping within 1.5 s — a 100 ms
- *   burst is one bucket (two if it straddles), a second of clipping is four or five. */
+/* ★ RX888 (vibe_rx888_caps.h Agc, b101): the loop runs on an over-range BUDGET — isolated clipping windows are normal
+ *   and not acted on. So under VibeAGC the shim passes clip evidence only when the budget was BROKEN (the loop cut within
+ *   0.5 s: ≥ 3 clipping windows in 10 s, > 1e-5 of the samples, or a protect window), or the loop is at its floor —
+ *   "the AGC is handling it" = within budget. Breaking it for 2 s out of 3 means a cut every ~0.3 s that cures nothing:
+ *   a loop that cannot cope. Manual (raw clip counter): 0.75 s of clipping within 1.5 s — a 100 ms burst is one bucket
+ *   (two if it straddles), a second of clipping is four or five. */
 constexpr Profile kRx888 { 3, 6,  8, 12 };
 /* ★ SDRplay RSP (vibe_rsp_vibeagc.h; the API IF AGC at SDRconnect's 500 ms attack): VibeAGC writes the IF at most every
  *   250 ms and the LNA at most every 1.5 s, so a big overload that needs an RF rung can legitimately stay corroborated

@@ -20,7 +20,8 @@
 //      converter is behind, the OLDEST queued buffer is dropped (and counted) and resubmitted — the USB side never
 //      waits for the DSP.
 //   4. NO HARDWARE AGC. ATT (DAT-31) + VGA (AD8370) as one ladder of gain steps (vibe_rx888_caps.h), driven by our
-//      headroom loop from the converter's clip counts and peak — AUTO = a negative gain, exactly as the USRP's AUTO.
+//      loop from the converter's RMS and over-range counts (b101: RMS-steered with an over-range budget) — AUTO = a
+//      negative gain, exactly as the USRP's AUTO.
 //   5. THE HAND-BACK: resetToBootloader() sends RESETFX3, so the device drops back to 04b4:00f3 and the next program
 //      (UberSDR's radiod, through its own rx888_boot) loads ITS firmware. Without it radiod would open whatever image
 //      we left resident.
@@ -39,6 +40,9 @@ struct Rx888Options {
     bool dither = false;       // owner / test toggle
     bool biasHf = false;       // the HF bias-tee (powers an active aerial — off unless the owner says so)
     double ppm = 0.0;          // the radio's 27 MHz crystal error, corrected in the Si5351 PLL
+    /** ★★ b101 VibeAGC's target, dBFS RMS of the raw words (Agc::kTargetMin … kTargetMax, whole dB; Stuart: −18).
+     *  Config rx888AgcTarget — persisted with the other switches, so it survives a restart. */
+    int agcTargetDbfs = rx888::Agc::kTargetDefault;
 };
 
 #if defined(VIBE_HAVE_RX888)
@@ -127,6 +131,10 @@ public:
      *  left to give, so a clip now is the overload warning's business (vibe_adc_ovl_gate.h). */
     bool     atLeastGain() const;
     double   peakDbfs() const;      // the last window's
+    /** ★ b101 the over-range budget was breached (the loop cut) within `s` seconds — vibe_adc_ovl_gate.h's evidence. */
+    bool     overBudgetWithin(double s) const;
+    /** ★ b101 the front end's history (per minute 1 h, per hour 24 h) — FrontEndHistory::json(). */
+    std::string historyJson() const;
     uint64_t usbErrors() const;
     double secondsSinceLastRx() const;
     /** CPU seconds the converter thread has used (Linux; 0 elsewhere) — for the probe's report. */
@@ -203,6 +211,8 @@ public:
     uint64_t clipsTotal() const { return 0; }
     bool atLeastGain() const { return false; }
     double peakDbfs() const { return -200; }
+    bool overBudgetWithin(double) const { return false; }
+    std::string historyJson() const { return "{\"min\":[],\"hour\":[]}"; }
     uint64_t usbErrors() const { return 0; }
     double secondsSinceLastRx() const { return 1e9; }
     double converterCpuSeconds() const { return 0; }

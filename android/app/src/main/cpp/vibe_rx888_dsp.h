@@ -3,7 +3,8 @@
 //
 // ★★★ WHAT IT DOES, IN ONE PASS PER STAGE:
 //   1. splitConvert (SIMD): the LTC2208's int16 words → de-randomised (when RAND is on: LSB 1 ⇒ XOR the other 15
-//      bits) → clipped samples counted and the peak kept (the headroom loop's inputs — the radio has no AGC) →
+//      bits) → over-ranges counted, the peak kept and Σx / Σx² summed for the RMS (the gain loop's inputs — the
+//      radio has no AGC) →
 //      float × 1/32768 → the fs/4 mix and the split into the even / odd sample streams, all at once.
 //   2. the half-band (SIMD): one decimate-by-2 low-pass. Output: complex at fs/2, centred on fs/4 — at 64.8 MS/s,
 //      32.4 MS/s complex covering 0–32.4 MHz with 16.2 MHz in the middle. Everything after it is the EXISTING wide /
@@ -97,12 +98,27 @@ inline bool simdAvailable(Simd s) {
 }
 
 // ── the ADC's rails ────────────────────────────────────────────────────────────────────────────────────────────
-constexpr int16_t kClipHi = 32760, kClipLo = -32761;   // within 8 codes of a rail counts as clipped
+/* ★★ b101 (12-02) OVER-RANGE = WITHIN ONE CODE OF A RAIL (|x| ≥ 32767, i.e. 32767 or −32768) — the reference's figure
+ *  (docs/v12/RX888-GAIN-REFERENCE.md §1: "above 32766"). It was 8 codes (32760) while ANY clip cut the gain; now that the
+ *  loop runs on an over-range BUDGET (vibe_rx888_caps.h Agc) the count must be the converter's own over-range and
+ *  nothing near it, so the budget and the over-range rate the owner sees compare with the reference's 0.1 % figure. */
+constexpr int16_t kClipHi = 32766, kClipLo = -32767;
+/** One window's figures. ★★ b101: + the DC-removed RMS — Σx and Σx² of the int16 words, accumulated in the SAME pass
+ *  that counts the clips (no second read of the samples). Exact integers, so every SIMD path agrees bit for bit. */
 struct Stats {
     uint64_t clips = 0, samples = 0;
     int peak = 0;          // max |x| seen (int16 codes, de-randomised)
-    void reset() { clips = 0; samples = 0; peak = 0; }
+    int64_t sum = 0;       // Σx   (codes)
+    uint64_t sumSq = 0;    // Σx²  (codes²) — 6.5 M samples × 2³⁰ = 2⁵³, far inside 64 bits for a 100 ms window
+    void reset() { clips = 0; samples = 0; peak = 0; sum = 0; sumSq = 0; }
     double peakDbfs() const { return peak <= 0 ? -200.0 : 20.0 * std::log10((double)peak / 32768.0); }
+    /** Mean power with the DC taken out, in dBFS (0 dBFS = a code of ±32768; a full-scale sine reads −3.0). */
+    double rmsDbfs() const {
+        if (samples == 0) return -200.0;
+        const double n = (double)samples, m = (double)sum / n;
+        const double v = (double)sumSq / n - m * m;
+        return v <= 0.0 ? -200.0 : 10.0 * std::log10(v / (32768.0 * 32768.0));
+    }
 };
 constexpr float kScale = 1.0f / 32768.0f;
 
@@ -113,17 +129,19 @@ inline int16_t derand(int16_t x) { const uint16_t u = (uint16_t)x; return (int16
 VIBE_RX_NOCONTRACT_FN
 inline void splitConvertScalar(const int16_t* in, int nPairs, float* e, float* o, int parity, bool rnd, Stats& st) {
     VIBE_RX_NOCONTRACT
-    int pk = st.peak; uint64_t cl = 0;
+    int pk = st.peak; uint64_t cl = 0, sq = 0; int64_t sm = 0;
     for (int p = 0; p < nPairs; ++p) {
         int16_t a = in[2 * p], b = in[2 * p + 1];
         if (rnd) { a = derand(a); b = derand(b); }
         cl += (a > kClipHi || a < kClipLo) + (b > kClipHi || b < kClipLo);
         pk = std::max(pk, std::max(std::abs((int)a), std::abs((int)b)));
+        sm += (int)a + (int)b;
+        sq += (uint64_t)((int64_t)a * a) + (uint64_t)((int64_t)b * b);
         const float s = ((parity + p) & 1) ? -kScale : kScale;
         e[p] = (float)a * s;
         o[p] = (float)b * -s;
     }
-    st.peak = pk; st.clips += cl; st.samples += (uint64_t)nPairs * 2;
+    st.peak = pk; st.clips += cl; st.samples += (uint64_t)nPairs * 2; st.sum += sm; st.sumSq += sq;
 }
 
 #if defined(VIBE_RX_SSE2)
@@ -134,7 +152,11 @@ inline void splitConvertSse2(const int16_t* in, int nPairs, float* e, float* o, 
     const __m128 sE = (parity & 1) ? _mm_setr_ps(-k, k, -k, k) : _mm_setr_ps(k, -k, k, -k);
     const __m128 sO = _mm_sub_ps(_mm_setzero_ps(), sE);
     __m128i mx = _mm_set1_epi16(0), mn = _mm_set1_epi16(0), cnt = _mm_setzero_si128();
-    uint64_t clips = 0;
+    // ★ b101 RMS: Σx in 32-bit lanes (emptied with the clip counters: 4096 × 2 × 32768 < 2³¹), Σx² widened to 64 at once
+    //   (one madd lane = a² + b² ≤ 2³¹, which fits an UNSIGNED 32-bit lane — so it is zero-extended, never sign-extended)
+    __m128i sAcc = _mm_setzero_si128(), qAcc = _mm_setzero_si128();
+    const __m128i z = _mm_setzero_si128();
+    uint64_t clips = 0; int64_t sm = 0;
     int p = 0, run = 0;
     for (; p + 4 <= nPairs; p += 4) {
         __m128i v = _mm_loadu_si128((const __m128i*)(in + 2 * p));
@@ -144,10 +166,15 @@ inline void splitConvertSse2(const int16_t* in, int nPairs, float* e, float* o, 
         }
         mx = _mm_max_epi16(mx, v); mn = _mm_min_epi16(mn, v);
         cnt = _mm_sub_epi16(cnt, _mm_or_si128(_mm_cmpgt_epi16(v, hi), _mm_cmplt_epi16(v, lo)));
+        sAcc = _mm_add_epi32(sAcc, _mm_madd_epi16(v, one));
+        { const __m128i q = _mm_madd_epi16(v, v);
+          qAcc = _mm_add_epi64(qAcc, _mm_add_epi64(_mm_unpacklo_epi32(q, z), _mm_unpackhi_epi32(q, z))); }
         if (++run == 4096) {   // ★ the 16-bit lane counters are emptied long before they could wrap
             alignas(16) int16_t c[8]; _mm_store_si128((__m128i*)c, cnt);
             for (int i = 0; i < 8; ++i) clips += (uint16_t)c[i];
-            cnt = _mm_setzero_si128(); run = 0;
+            alignas(16) int32_t sv[4]; _mm_store_si128((__m128i*)sv, sAcc);
+            for (int i = 0; i < 4; ++i) sm += sv[i];
+            cnt = _mm_setzero_si128(); sAcc = _mm_setzero_si128(); run = 0;
         }
         const __m128i ev = _mm_srai_epi32(_mm_slli_epi32(v, 16), 16), od = _mm_srai_epi32(v, 16);
         _mm_storeu_ps(e + p, _mm_mul_ps(_mm_cvtepi32_ps(ev), sE));
@@ -157,7 +184,9 @@ inline void splitConvertSse2(const int16_t* in, int nPairs, float* e, float* o, 
     _mm_store_si128((__m128i*)c, cnt); _mm_store_si128((__m128i*)a, mx); _mm_store_si128((__m128i*)b, mn);
     int pk = st.peak;
     for (int i = 0; i < 8; ++i) { clips += (uint16_t)c[i]; pk = std::max(pk, std::max(std::abs((int)a[i]), std::abs((int)b[i]))); }
-    st.peak = pk; st.clips += clips; st.samples += (uint64_t)p * 2;
+    { alignas(16) int32_t sv[4]; _mm_store_si128((__m128i*)sv, sAcc); for (int i = 0; i < 4; ++i) sm += sv[i];
+      alignas(16) uint64_t qv[2]; _mm_store_si128((__m128i*)qv, qAcc); st.sumSq += qv[0] + qv[1]; }
+    st.peak = pk; st.clips += clips; st.samples += (uint64_t)p * 2; st.sum += sm;
     if (p < nPairs) splitConvertScalar(in + 2 * p, nPairs - p, e + p, o + p, parity + p, rnd, st);
 }
 #endif
@@ -171,7 +200,9 @@ inline void splitConvertAvx2(const int16_t* in, int nPairs, float* e, float* o, 
     const __m256 sE = (parity & 1) ? _mm256_setr_ps(-k, k, -k, k, -k, k, -k, k) : _mm256_setr_ps(k, -k, k, -k, k, -k, k, -k);
     const __m256 sO = _mm256_sub_ps(_mm256_setzero_ps(), sE);
     __m256i mx = _mm256_setzero_si256(), mn = _mm256_setzero_si256(), cnt = _mm256_setzero_si256();
-    uint64_t clips = 0;
+    __m256i sAcc = _mm256_setzero_si256(), qAcc = _mm256_setzero_si256();   // ★ b101 RMS — as the SSE2 path
+    const __m256i z = _mm256_setzero_si256();
+    uint64_t clips = 0; int64_t sm = 0;
     int p = 0, run = 0;
     for (; p + 8 <= nPairs; p += 8) {
         __m256i v = _mm256_loadu_si256((const __m256i*)(in + 2 * p));
@@ -181,10 +212,15 @@ inline void splitConvertAvx2(const int16_t* in, int nPairs, float* e, float* o, 
         }
         mx = _mm256_max_epi16(mx, v); mn = _mm256_min_epi16(mn, v);
         cnt = _mm256_sub_epi16(cnt, _mm256_or_si256(_mm256_cmpgt_epi16(v, hi), _mm256_cmpgt_epi16(lo, v)));
+        sAcc = _mm256_add_epi32(sAcc, _mm256_madd_epi16(v, one));
+        { const __m256i q = _mm256_madd_epi16(v, v);
+          qAcc = _mm256_add_epi64(qAcc, _mm256_add_epi64(_mm256_unpacklo_epi32(q, z), _mm256_unpackhi_epi32(q, z))); }
         if (++run == 4096) {
             alignas(32) int16_t c[16]; _mm256_store_si256((__m256i*)c, cnt);
             for (int i = 0; i < 16; ++i) clips += (uint16_t)c[i];
-            cnt = _mm256_setzero_si256(); run = 0;
+            alignas(32) int32_t sv[8]; _mm256_store_si256((__m256i*)sv, sAcc);
+            for (int i = 0; i < 8; ++i) sm += sv[i];
+            cnt = _mm256_setzero_si256(); sAcc = _mm256_setzero_si256(); run = 0;
         }
         const __m256i ev = _mm256_srai_epi32(_mm256_slli_epi32(v, 16), 16), od = _mm256_srai_epi32(v, 16);
         _mm256_storeu_ps(e + p, _mm256_mul_ps(_mm256_cvtepi32_ps(ev), sE));
@@ -194,7 +230,9 @@ inline void splitConvertAvx2(const int16_t* in, int nPairs, float* e, float* o, 
     _mm256_store_si256((__m256i*)c, cnt); _mm256_store_si256((__m256i*)a, mx); _mm256_store_si256((__m256i*)b, mn);
     int pk = st.peak;
     for (int i = 0; i < 16; ++i) { clips += (uint16_t)c[i]; pk = std::max(pk, std::max(std::abs((int)a[i]), std::abs((int)b[i]))); }
-    st.peak = pk; st.clips += clips; st.samples += (uint64_t)p * 2;
+    { alignas(32) int32_t sv[8]; _mm256_store_si256((__m256i*)sv, sAcc); for (int i = 0; i < 8; ++i) sm += sv[i];
+      alignas(32) uint64_t qv[4]; _mm256_store_si256((__m256i*)qv, qAcc); st.sumSq += qv[0] + qv[1] + qv[2] + qv[3]; }
+    st.peak = pk; st.clips += clips; st.samples += (uint64_t)p * 2; st.sum += sm;
     if (p < nPairs) splitConvertScalar(in + 2 * p, nPairs - p, e + p, o + p, parity + p, rnd, st);
 }
 #endif
@@ -209,7 +247,10 @@ inline void splitConvertNeon(const int16_t* in, int nPairs, float* e, float* o, 
     const float se[4] = { (parity & 1) ? -k : k, (parity & 1) ? k : -k, (parity & 1) ? -k : k, (parity & 1) ? k : -k };
     const float32x4_t sE = vld1q_f32(se), sO = vnegq_f32(sE);
     int16x8_t mx = vdupq_n_s16(0), mn = vdupq_n_s16(0), cnt = vdupq_n_s16(0);
-    uint64_t clips = 0;
+    // ★ b101 RMS: Σx pairwise into 32-bit lanes (4 codes a lane an iteration; emptied at 4096 → < 2³¹), Σx² as 16×16→32
+    //   products (≤ 2³⁰) pairwise into 64-bit lanes. ARMv7 NEON has every one of these (no AArch64-only intrinsics).
+    int32x4_t sAcc = vdupq_n_s32(0); uint64x2_t qAcc = vdupq_n_u64(0);
+    uint64_t clips = 0; int64_t sm = 0;
     int p = 0, run = 0;
     for (; p + 8 <= nPairs; p += 8) {
         int16x8x2_t v = vld2q_s16(in + 2 * p);     // ★ de-interleaves: val[0] = even samples, val[1] = odd
@@ -222,12 +263,17 @@ inline void splitConvertNeon(const int16_t* in, int nPairs, float* e, float* o, 
             mx = vmaxq_s16(mx, x); mn = vminq_s16(mn, x);
             const uint16x8_t c = vorrq_u16(vcgtq_s16(x, hi), vcltq_s16(x, lo));
             cnt = vsubq_s16(cnt, vreinterpretq_s16_u16(c));
+            sAcc = vpadalq_s16(sAcc, x);
+            qAcc = vpadalq_u32(qAcc, vreinterpretq_u32_s32(vmull_s16(vget_low_s16(x), vget_low_s16(x))));
+            qAcc = vpadalq_u32(qAcc, vreinterpretq_u32_s32(vmull_s16(vget_high_s16(x), vget_high_s16(x))));
             v.val[h] = x;
         }
         if (++run == 4096) {
             int16_t c[8]; vst1q_s16(c, cnt);
             for (int i = 0; i < 8; ++i) clips += (uint16_t)c[i];
-            cnt = vdupq_n_s16(0); run = 0;
+            int32_t sv[4]; vst1q_s32(sv, sAcc);
+            for (int i = 0; i < 4; ++i) sm += sv[i];
+            cnt = vdupq_n_s16(0); sAcc = vdupq_n_s32(0); run = 0;
         }
         const float32x4_t e0 = vcvtq_f32_s32(vmovl_s16(vget_low_s16(v.val[0]))), e1 = vcvtq_f32_s32(vmovl_s16(vget_high_s16(v.val[0])));
         const float32x4_t o0 = vcvtq_f32_s32(vmovl_s16(vget_low_s16(v.val[1]))), o1 = vcvtq_f32_s32(vmovl_s16(vget_high_s16(v.val[1])));
@@ -238,7 +284,9 @@ inline void splitConvertNeon(const int16_t* in, int nPairs, float* e, float* o, 
     vst1q_s16(c, cnt); vst1q_s16(a, mx); vst1q_s16(b, mn);
     int pk = st.peak;
     for (int i = 0; i < 8; ++i) { clips += (uint16_t)c[i]; pk = std::max(pk, std::max(std::abs((int)a[i]), std::abs((int)b[i]))); }
-    st.peak = pk; st.clips += clips; st.samples += (uint64_t)p * 2;
+    { int32_t sv[4]; vst1q_s32(sv, sAcc); for (int i = 0; i < 4; ++i) sm += sv[i];
+      uint64_t qv[2]; vst1q_u64(qv, qAcc); st.sumSq += qv[0] + qv[1]; }
+    st.peak = pk; st.clips += clips; st.samples += (uint64_t)p * 2; st.sum += sm;
     if (p < nPairs) splitConvertScalar(in + 2 * p, nPairs - p, e + p, o + p, parity + p, rnd, st);
 }
 #endif

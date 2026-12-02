@@ -342,9 +342,12 @@ struct Config {
      *  32.4 MS/s = ADC 64.8, the default; 64.8 MS/s = ADC 129.6, advanced — vibe_rx888_caps.h adcRateFromConfig).
      *   rx888Randomiser  the LTC2208's output randomiser, undone on the host — ON (Stuart, 2026-11-30)
      *   rx888Dither      the ADC's dither — an owner / test toggle, OFF
-     *   rx888Ppm         the 27 MHz crystal's error in ppm, corrected in the Si5351 (−200 … +200) */
+     *   rx888Ppm         the 27 MHz crystal's error in ppm, corrected in the Si5351 (−200 … +200)
+     *   rx888AgcTarget   ★ b101 VibeAGC's target, dBFS RMS of the raw ADC words (−25 … −14, whole dB; −18 = Stuart's
+     *                    choice 12-02). Persisted here, so it survives a restart (vibe_rx888_caps.h Agc). */
     bool rx888Randomiser = true, rx888Dither = false;
     double rx888Ppm = 0;
+    int rx888AgcTarget = -18;
     /* ★ DAB drops the IF AGC target for OFDM peak headroom — see kDabAgcSetPoint in the shim.
      *  On by default because a breaking-up ensemble on a receiver whose figures look perfect is
      *  the worst kind of fault to leave on by omission; the target itself is adjustable for an
@@ -671,6 +674,7 @@ struct RadioConfig {
     // ★ V12 RX888 owner switches — see Config::rx888Randomiser. Carried with its neighbours at every copy site.
     bool   rx888Randomiser = true, rx888Dither = false;
     double rx888Ppm = 0;
+    int    rx888AgcTarget = -18;   // ★ b101
     // ★ Icom — see the note on Config::icomPort. Carried with its neighbours at every copy site.
     std::string icomPort = "usb", icomAudio = "auto";
     int    icomBaud = 115200, icomCiv = 0, icomScopeSpeed = 0, icomOffDelayMin = 5;

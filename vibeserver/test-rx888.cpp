@@ -10,6 +10,7 @@
 #include "vibe_rx888_dsp.h"
 #include "vibe_rx888_fx3.h"
 
+#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -215,10 +216,25 @@ int main() {
                 rx888dsp::splitConvertScalar(in.data(), np, e0.data(), o0.data(), par, rnd, s0);
                 rx888dsp::splitConvert(s, in.data(), np, e1.data(), o1.data(), par, rnd, s1);
                 same &= e0 == e1 && o0 == o1;
-                stats &= s0.clips == s1.clips && s0.peak == s1.peak && s0.samples == s1.samples;
+                stats &= s0.clips == s1.clips && s0.peak == s1.peak && s0.samples == s1.samples
+                      && s0.sum == s1.sum && s0.sumSq == s1.sumSq;
             }
             ok(same, (std::string("convert + split: ") + rx888dsp::simdName(s) + " = scalar").c_str());
-            ok(stats, (std::string("clip count + peak: ") + rx888dsp::simdName(s) + " = scalar").c_str());
+            ok(stats, (std::string("clip count + peak + Σx + Σx²: ") + rx888dsp::simdName(s) + " = scalar").c_str());
+            {   // ★ b101 the worst case for the lane accumulators: a whole 100 ms-sized run pinned to each rail
+                bool rails = true;
+                for (int16_t v : { (int16_t)-32768, (int16_t)32767 }) {
+                    const int np = 300000;
+                    std::vector<int16_t> in((size_t)np * 2, v);
+                    std::vector<float> e0((size_t)np), o0((size_t)np), e1((size_t)np), o1((size_t)np);
+                    rx888dsp::Stats s0, s1;
+                    rx888dsp::splitConvertScalar(in.data(), np, e0.data(), o0.data(), 0, false, s0);
+                    rx888dsp::splitConvert(s, in.data(), np, e1.data(), o1.data(), 0, false, s1);
+                    rails &= s0.sum == s1.sum && s0.sumSq == s1.sumSq && s0.clips == s1.clips
+                          && s0.sumSq == (uint64_t)np * 2 * (uint64_t)((int64_t)v * v) && s0.clips == (uint64_t)np * 2;
+                }
+                ok(rails, (std::string("Σx / Σx² / over-ranges on 600 000 samples at either rail: ") + rx888dsp::simdName(s)).c_str());
+            }
             // the FIR
             const auto g = rx888dsp::designHalfband(rx888dsp::kTaps, rx888dsp::kBeta);
             std::uniform_real_distribution<float> uf(-1.f, 1.f);
@@ -290,6 +306,40 @@ int main() {
             const double amp = std::sqrt(p / c);
             ok(std::fabs(amp - 0.5) < 0.005, "a 0.5 FS real tone comes out at |z| = 0.5", f2(amp, "%.4f"));
             ok(st.clips == 0 && std::fabs(st.peakDbfs() + 6.02) < 0.1, "peak −6 dBFS, no clips", f2(st.peakDbfs()));
+            // ★ b101 the RMS meter: a 0.5 FS sine is −6.02 − 3.01 = −9.03 dBFS RMS
+            ok(std::fabs(st.rmsDbfs() + 9.03) < 0.05, "RMS of a 0.5 FS sine = −9.03 dBFS", f2(st.rmsDbfs()));
+        }
+        {   // ★ b101 RMS: DC is taken out, noise reads its own σ, and the over-range test is one code from the rail
+            std::mt19937 rng(18);
+            std::normal_distribution<double> g(0.0, 32768.0 * std::pow(10.0, -18.0 / 20.0));
+            const int n = 2000000;
+            std::vector<int16_t> x((size_t)n);
+            for (auto& v : x) v = (int16_t)std::max(-32768.0, std::min(32767.0, std::round(g(rng) + 1500.0)));   // + a DC offset
+            std::vector<float> o((size_t)n); rx888dsp::Stats st;
+            rx888dsp::RealToComplex r; r.setRandomiser(false);
+            r.process(x.data(), n, o.data(), st);
+            ok(std::fabs(st.rmsDbfs() + 18.0) < 0.05, "Gaussian noise at −18 dBFS RMS with a DC offset reads −18.0", f2(st.rmsDbfs()));
+            std::vector<int16_t> y = { 32766, 32767, -32767, -32768, 0, 0, 0, 0 };
+            std::vector<float> oy(y.size()); rx888dsp::Stats sy;
+            rx888dsp::splitConvertScalar(y.data(), 4, oy.data(), oy.data() + 4, 0, false, sy);
+            ok(sy.clips == 2, "over-range = 32767 and −32768 only (32766 / −32767 are not)", std::to_string(sy.clips));
+        }
+        {   // ★ b101 THE METER'S COST: Σx and Σx² ride the convert pass — measured against the same pass before them
+            //   (the Stats are still accumulated; the extra work is two multiply-adds a vector). A whole 64.8 MS/s second.
+            const rx888dsp::Simd b = rx888dsp::bestSimd();
+            const int np = 1 << 20;   // 2 M samples a call, 31 calls ≈ 1 s of ADC
+            std::vector<int16_t> in((size_t)np * 2);
+            std::mt19937 rng(5); std::uniform_int_distribution<int> u(-6000, 6000);
+            for (auto& v : in) v = (int16_t)u(rng);
+            std::vector<float> e((size_t)np), o((size_t)np);
+            rx888dsp::Stats st;
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int k = 0; k < 31; ++k) rx888dsp::splitConvert(b, in.data(), np, e.data(), o.data(), k & 1, true, st);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            std::printf("   convert + split + over-range + peak + RMS, %s: %.1f ms per second of 64.8 MS/s ADC (%.1f %% of a core)\n",
+                        rx888dsp::simdName(b), ms, ms / 10.0);
+            // ★ a loose bound: an emulated CPU (an amd64 container on an ARM Mac) runs this ~30× slower than a real one
+            ok(ms < 1000.0, "the convert pass with the RMS meter keeps up with real time", f2(ms, "%.1f") + " ms / s");
         }
         // the alias: 35–40 MHz at 64.8 MS/s folds, mirrored, to fs − f
         std::printf("   -- the alias (above Nyquist, through a 0–40 MHz aerial filter)\n");
@@ -371,27 +421,106 @@ int main() {
         ok(l[(size_t)rx888::autoStartStep(l)].tenthDb >= 100 && l[(size_t)rx888::autoStartStep(l)].tenthDb <= 120, "AUTO starts near +11 dB");
         ok(std::fabs(rx888::vgaDb(127) - 34.0) < 0.1 && std::fabs(rx888::vgaDb(1) + 8.08) < 0.1, "AD8370 high mode: −8 … +34 dB");
     }
-    std::printf("== headroom loop\n");
+    std::printf("== VibeAGC (RMS-steered, over-range budget)\n");
     {
-        rx888::Agc a; a.reset(10, 35);
-        double t = 0;
-        int s = a.update(t, 1, 6480000, -0.1);
-        ok(s == 7, "one clipped sample: down 3 dB at once", std::to_string(s));
-        s = a.update(t += 0.1, 200, 6480000, 0.0);
-        ok(s == 1, "heavy clipping: down 6 dB", std::to_string(s));
-        for (int i = 0; i < 90; ++i) s = a.update(t += 0.1, 0, 6480000, -40);
-        ok(s == 1, "no climbing for 10 s after a clip", std::to_string(s));
-        for (int i = 0; i < 50; ++i) s = a.update(t += 0.1, 0, 6480000, -40);
-        ok(s == 2, "then 1 dB up after 3 s of quiet peaks", std::to_string(s));
-        for (int i = 0; i < 300; ++i) s = a.update(t += 0.1, 0, 6480000, -40);
-        ok(s == 12, "keeps climbing 1 dB / 3 s on a quiet band", std::to_string(s));
-        for (int i = 0; i < 100; ++i) s = a.update(t += 0.1, 0, 6480000, -9.5);
-        ok(s == 12, "holds when the peak is within margin of the target (−9.5 dBFS)", std::to_string(s));
-        s = a.update(t += 0.1, 0, 6480000, -1.5);
-        ok(s == 11, "a peak within 2 dB of the rail: down 1 dB", std::to_string(s));
-        a.reset(0, 35);
-        s = a.update(t += 0.1, 5000, 6480000, 0.0);
-        ok(s == 0, "never below the bottom of the ladder", std::to_string(s));
+        const auto lad = rx888::gainLadder();
+        std::vector<int> t; for (auto& g : lad) t.push_back(g.tenthDb);
+        const uint64_t W = 6480000;   // one 100 ms window at 64.8 MS/s
+        auto gainOf = [&](int st) { return t[(size_t)st] / 10.0; };
+        // a band whose RMS follows the gain: rms = base + gain (the test's "aerial")
+        auto win = [&](double base, int st, uint64_t clips = 0) {
+            rx888::AgcWindow w; w.samples = W; w.clips = clips; w.rmsDbfs = base + gainOf(st); w.peakDbfs = w.rmsDbfs + 14; return w;
+        };
+        rx888::Agc a; a.reset(rx888::autoStartStep(lad), t);
+        ok(a.target() == -18, "the default target is −18 dBFS RMS", std::to_string(a.target()));
+        double tm = 0; int s = a.step();
+        // base −40: target −18 wants +22 dB of gain
+        for (int i = 0; i < 25; ++i) s = a.update(tm += 0.1, win(-40, s));
+        ok(std::fabs(gainOf(s) - 22.0) <= 0.6, "RMS low → climbs to the target in one jump (within the first seconds)", f2(gainOf(s)) + " dB");
+        const unsigned mv = a.moves();
+        for (int i = 0; i < 300; ++i) s = a.update(tm += 0.1, win(-40 + 4.0 * std::sin(i * 0.05), s));   // ±4 dB of band drift
+        ok(a.moves() == mv, "the hold band: ±4 dB of drift moves nothing", std::to_string(a.moves() - mv) + " moves");
+        for (int i = 0; i < 25; ++i) s = a.update(tm += 0.1, win(-34, s));   // the band comes up 6 dB
+        ok(std::fabs(gainOf(s) - 16.0) <= 0.6, "RMS 6 dB over the target → back to it in one jump", f2(gainOf(s)) + " dB");
+        // at most once a second
+        { rx888::Agc b; b.reset(10, t); double tb = 0; int sb = 10, moves = 0, last = sb;
+          for (int i = 0; i < 50; ++i) { const double base = (i % 2) ? -60 : -10; sb = b.update(tb += 0.1, win(base, sb)); if (sb != last) { ++moves; last = sb; } }
+          ok(moves <= 5, "never more than one RMS move a second", std::to_string(moves) + " moves in 5 s"); }
+
+        // the budget
+        rx888::Agc c; c.reset(20, t); double tc = 0; int sc = 20;
+        for (int i = 0; i < 12; ++i) sc = c.update(tc += 0.1, win(-38, sc));   // settle: −38 + 20 = −18
+        const int st0 = sc;
+        sc = c.update(tc += 0.1, win(-38, sc, 40));                            // one isolated clipping window
+        for (int i = 0; i < 200; ++i) sc = c.update(tc += 0.1, win(-38, sc));
+        ok(sc == st0 && c.budgetCuts() == 0, "an isolated clipping window (40 samples) → no cut", f2(gainOf(sc)) + " dB");
+        for (int k = 0; k < 2; ++k) { sc = c.update(tc += 2.0, win(-38, sc, 30)); }   // two in 10 s: still within budget
+        ok(sc == st0, "two clipping windows in 10 s → no cut (within budget)", f2(gainOf(sc)) + " dB");
+        sc = c.update(tc += 2.0, win(-38, sc, 30));                               // the third
+        ok(std::fabs((gainOf(st0) - gainOf(sc)) - 2.0) <= 0.6 && c.budgetCuts() == 1, "three in 10 s → down 2 dB",
+           f2(gainOf(st0)) + " → " + f2(gainOf(sc)) + " dB");
+        ok(c.overBudgetWithin(tc, 0.5), "…and the overload gate sees the budget broken");
+        const int stCut = sc;
+        for (int i = 0; i < 280; ++i) sc = c.update(tc += 0.1, win(-38, sc));   // 28 s: the hold
+        ok(sc == stCut, "no climbing for 30 s after a budget cut", f2(gainOf(sc)) + " dB");
+        ok(!c.overBudgetWithin(tc, 0.5), "and the gate's evidence is gone once the budget holds");
+        for (int i = 0; i < 400; ++i) sc = c.update(tc += 0.1, win(-38, sc));   // 40 s quiet more
+        ok(sc == st0 && c.debtDb() < 0.6, "then the cut is paid back, 1 dB / 10 s, to the target — never above it",
+           f2(gainOf(sc)) + " dB, debt " + f2(c.debtDb()));
+        // the fraction: 2 windows with 4000 over-range samples each (8000 > 1e-5 of 10 s = 6480)
+        { rx888::Agc d; d.reset(20, t); double td = 0; int sd = 20;
+          for (int i = 0; i < 120; ++i) sd = d.update(td += 0.1, win(-38, sd));
+          const int s1 = sd;
+          sd = d.update(td += 0.1, win(-38, sd, 4000));
+          ok(sd == s1, "one window of 4000 over-ranges (6e-4 of it, under the protect line) → no cut");
+          sd = d.update(td += 1.0, win(-38, sd, 4000));
+          ok(sd < s1 && d.budgetCuts() == 1, "a second in 10 s takes the 10 s fraction over 1e-5 → cut", f2(gainOf(s1)) + " → " + f2(gainOf(sd))); }
+        // the ADC's protection
+        { rx888::Agc e; e.reset(20, t); double te = 0; int se = 20;
+          for (int i = 0; i < 12; ++i) se = e.update(te += 0.1, win(-38, se));
+          const int s1 = se;
+          se = e.update(te += 0.1, win(-38, se, 10000));   // 1.5e-3 of one window
+          ok(std::fabs((gainOf(s1) - gainOf(se)) - 6.0) <= 0.6 && e.protectCuts() == 1, "heavy (> 1e-3 of one window) → down 6 dB at once",
+             f2(gainOf(s1)) + " → " + f2(gainOf(se)) + " dB"); }
+        { rx888::Agc f; f.reset(0, t); double tf = 0; int sf = 0;
+          sf = f.update(tf += 0.1, win(10, sf, 100000));
+          ok(sf == 0 && f.atLeastGain(), "never below the bottom of the ladder"); }
+        // the owner's target
+        { rx888::Agc g; g.reset(10, t); g.setTarget(-30); ok(g.target() == -25, "target clamped to −25 … −14", std::to_string(g.target()));
+          g.setTarget(-16); double tg = 0; int sg = 10;
+          for (int i = 0; i < 25; ++i) sg = g.update(tg += 0.1, win(-40, sg));
+          ok(std::fabs(gainOf(sg) - 24.0) <= 0.6, "target −16 → 2 dB hotter than −18", f2(gainOf(sg)) + " dB"); }
+        // the figures
+        { rx888::Agc h; h.reset(20, t); double th = 0; int sh = 20;
+          for (int i = 0; i < 50; ++i) sh = h.update(th += 0.1, win(-38, sh, i == 45 ? 25 : 0));
+          ok(std::fabs(h.overRangePerSec(th) - 25) < 0.5 && h.clipWindowsPerMin(th) == 1 && std::fabs(h.stableFor(th) - 0.4) < 0.05,
+             "over-ranges a second, clipping windows a minute, stable for", f2(h.overRangePerSec(th)) + " /s, " + std::to_string(h.clipWindowsPerMin(th))
+             + " /min, " + f2(h.stableFor(th)) + " s");
+          ok(std::fabs(h.rmsDbfs() + 18.0) < 0.6, "the last second's RMS", f2(h.rmsDbfs())); }
+        // manual: measured, never moved
+        { rx888::Agc m; m.reset(12, t); double tm2 = 0;
+          for (int i = 0; i < 30; ++i) m.observe(tm2 += 0.1, win(-40, 12, i % 2 ? 500 : 0));
+          ok(m.step() == 12 && m.clipWindowsPerMin(tm2) == 15, "manual gain: the figures are kept, the gain never moves"); }
+    }
+    std::printf("== front-end history (the over-range chart)\n");
+    {
+        rx888::FrontEndHistory h;
+        rx888::AgcWindow w; w.samples = 6480000; w.rmsDbfs = -18; w.peakDbfs = -6;
+        const double t0 = 1796245200.0;   // 2026-12-02 21:00 UTC, on a minute and an hour
+        for (int i = 0; i < 26 * 36000; i += 1) {   // 26 h of 100 ms windows
+            w.clips = (i % 600 == 0) ? 60 : 0;          // one clipping window a minute, 60 samples
+            h.add(t0 + i * 0.1, 20.0, w);
+        }
+        int nm = 0, nh = 0; for (auto& r : h.mins) nm += r.used; for (auto& r : h.hours) nh += r.used;
+        ok(nm == 60 && nh == 24, "fixed rings: 60 minutes, 24 hours kept", std::to_string(nm) + " / " + std::to_string(nh));
+        const auto& last = h.mins[(h.minHead + 59) % 60];
+        ok(std::fabs(last.ovrPerSec - 1.0) < 1e-6 && last.clipWins == 1 && std::fabs(last.rmsDbfs + 18) < 0.01 && std::fabs(last.gainDb - 20) < 0.01,
+           "a minute: 1 over-range a second, 1 clipping window, RMS and gain", f2(last.ovrPerSec) + "/s");
+        const auto& lh = h.hours[(h.hourHead + 23) % 24];
+        ok(lh.clipWins == 60 && std::fabs(lh.ovrPerSec - 1.0) < 0.01, "an hour from its minutes", std::to_string(lh.clipWins));
+        const std::string j = h.json();
+        ok(j.size() < 6000 && j.rfind("{\"min\":[[", 0) == 0 && j.find("],\"hour\":[[") != std::string::npos, "the JSON (small, fixed)",
+           std::to_string(j.size()) + " bytes");
     }
 
     std::printf("== rates + hwinfo\n");
@@ -410,6 +539,10 @@ int main() {
         const std::string j = rx888::capsJson(c);
         ok(j.find("\"adcRates\":[64800000,129600000]") != std::string::npos && j.find("\"fw\":\"2.3\"") != std::string::npos
            && j.find("\"randomiser\":true") != std::string::npos && j.find("\"wideRateNote\":") != std::string::npos, "the hwinfo object", j.substr(0, 120));
+        ok(j.find("\"agcTarget\":-18") != std::string::npos && j.find("\"agcTargetMin\":-25") != std::string::npos
+           && j.find("\"rmsDbfs\":") != std::string::npos && j.find("\"ovrPerSec\":") != std::string::npos
+           && j.find("\"clipWinPerMin\":") != std::string::npos && j.find("\"stableS\":") != std::string::npos,
+           "the hwinfo object carries the loop's target, RMS and over-range figures");
         ok(std::string(rx888::kFwSha256).size() == 64 && rx888::kFwBytes == 128744, "firmware pin: sha256 + size");
     }
 
