@@ -262,6 +262,7 @@ struct Frame {
     std::string serial;             ///< e.g. "S1234567"
     double batteryV = NAN;
     int calIndex = -1;              ///< 0…50
+    int pcbTempC = -999;            ///< ★ b101 the 0x79 block's byte 0x10: the PCB reference area's temperature, °C (bazjo)
     int statusFlags = -1;           ///< ★ b101 the 0x79 block's bit field at 0x0D (bazjo: bit 0 = flight mode, else the
                                     ///<   START PHASE on the ground; bit 1 = descending) — −1 = not read
     uint8_t cal[16] = {0};
@@ -319,6 +320,7 @@ inline void parse(const uint8_t* f, Frame& fr) {
             fr.batteryV = d[10] / 10.0;
             fr.calIndex = d[23] < kCalSubframes ? d[23] : -1;
             fr.statusFlags = u16(d + 0x0D);
+            fr.pcbTempC = int8_t(d[0x10]);
             std::memcpy(fr.cal, d + 24, 16);
         } else if (id == 0x7A && n >= 42) {
             fr.ptuOk = true;
@@ -358,6 +360,19 @@ struct Calibration {
     /** The transmit frequency the sonde says it is on (subframe 0, bytes 2–3), Hz; 0 = not yet. Listener docs: 400 MHz +
      *  value × 10 kHz / 64. */
     double txHz() const { if (!(have & 1)) return 0; return 400e6 + double(u16(bytes + 2)) * 10e3 / 64.0; }
+    bool has(int sub) const { return sub >= 0 && sub < kCalSubframes && (have >> sub & 1); }
+    /** ★ b101 the sonde's own type string at 0x218 ("RS41-SG", "RS41-SGP", "RS41-SGM" — subframe 33), '' until heard or
+     *  when it is not printable (bazjo subframe table). */
+    std::string typeName() const {
+        if (!has(0x21)) return "";
+        std::string t;
+        for (int i = 0; i < 8; ++i) { const char ch = char(bytes[0x218 + i]); if (ch == ' ' || ch == 0) break; if (ch < 0x21 || ch > 0x7E) return ""; t += ch; }
+        return t.rfind("RS41", 0) == 0 ? t : "";
+    }
+    /** ★ b101 the burst-kill timer the sonde was set with, s (0x316, subframe 49) — −1 none / not heard. */
+    int killTimerS() const { if (!has(0x31)) return -1; const int v = u16(bytes + 0x316); return v == 0xFFFF || v == 0 ? -1 : v; }
+    /** ★ b101 frames (≈ seconds) left until the kill fires (0x320, subframe 50, run-time) — −1 inactive / not heard. */
+    int killCountdownS() const { if (!has(0x32)) return -1; const int v = int16_t(u16(bytes + 0x320)); return v < 0 ? -1 : v; }
 };
 
 // Calibration offsets used for temperature (listener documentation; unverified on air): the two reference resistors

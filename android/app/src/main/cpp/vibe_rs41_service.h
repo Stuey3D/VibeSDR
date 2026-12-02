@@ -80,6 +80,7 @@ struct SondeRow {
     Calibration cal;
     double temp = NAN, tempAt = -1;
     double rh = NAN, pres = NAN, dew = NAN;   ///< ★ b101 %RH, hPa (RS41-SGP only), °C — all from the last PTU block
+    int pcbT = -999;                ///< ★ b101 the PCB reference area's temperature, °C (the sonde's inside)
     int flags = -1;                 ///< ★ b101 the status bit field (Frame::statusFlags): bit 0 flight mode, bit 1 descending
     uint32_t ptuc[12] = {0};        ///< ★ b101 the last PTU block's raw counts (the report's "ptuc": settles the PTU on air)
     bool ptucOk = false;
@@ -117,6 +118,8 @@ public:
         if (!f.model.empty()) r->model = f.model;
         if (f.calIndex >= 0) r->cal.add(f.calIndex, f.cal);
         if (f.statusFlags >= 0) r->flags = f.statusFlags;
+        if (f.pcbTempC > -100 && f.pcbTempC < 100) r->pcbT = f.pcbTempC;
+        if (!std::strcmp(f.kind, "RS41")) { const std::string tn = r->cal.typeName(); if (!tn.empty()) r->model = tn; }   // ★ b101 the sonde's own type
         if (f.ptuOk && !std::strcmp(f.kind, "RS41")) { std::memcpy(r->ptuc, f.meas, sizeof r->ptuc); r->ptucOk = true; }
         if (f.timeOk) r->gpsUnix = gpsToUnix(f.gpsWeek, f.towMs);
         if (f.unixTime > 0) r->gpsUnix = f.unixTime;
@@ -240,6 +243,10 @@ public:
             const bool flying = r->flags >= 0 && (r->flags & 1);
             const bool held = !ptuShown(*r);
             if (rs && r->flags >= 0) o += flying ? ",\"flight\":true" : ",\"flight\":false";
+            // ★ b101 the inside temperature (status 0x10) and the burst-kill timer / countdown (calibration 0x316 / 0x320)
+            if (rs && r->pcbT > -100) { std::snprintf(b, sizeof b, ",\"intT\":%d", r->pcbT); o += b; }
+            if (rs && r->cal.killTimerS() > 0) { std::snprintf(b, sizeof b, ",\"killTimer\":%d", r->cal.killTimerS()); o += b; }
+            if (rs && r->cal.killCountdownS() >= 0) { std::snprintf(b, sizeof b, ",\"killIn\":%d", r->cal.killCountdownS()); o += b; }
             if (held && r->cal.complete()) o += ",\"ptuHeld\":true";
             if (!held && r->tempAt >= 0 && (rs ? r->cal.complete() : (calOf > 0 && calN >= calOf))) { std::snprintf(b, sizeof b, ",\"temp\":%.1f", r->temp); o += b; }
             // ★ b101 humidity / dew point / pressure (RS41 only, complete calibration only — the functions return NAN otherwise)
