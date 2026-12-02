@@ -1085,7 +1085,8 @@ public:
                    int fftSize, double fftRate, const std::string& mode, std::string& err);
     /** ★ V12 the RX888's owner switches (config rx888Randomiser / rx888Dither / rx888Ppm; the HF bias-tee rides the
      *  generic bias-T). Remembered for the next start, applied NOW to a running RX888; inert on any other radio. */
-    void setRx888Options(bool randomiser, bool dither, double ppm);
+    void setRx888Options(bool randomiser, bool dither, double ppm, int agcTargetDbfs = -18);   // ★ b101 + VibeAGC's RMS target
+    std::string rx888HistoryJson() const;   // ★ b101 the over-range chart's data; "" unless the open radio is an RX888
     int startAirspyHf(int index, double centerFreq, double sampleRate, int gainTenthDb,
                       int fftSize, double fftRate, const std::string& mode, std::string& err);
     /** ★ Start an Airspy HF+ from a USB file descriptor — Android's only route in. Reached

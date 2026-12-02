@@ -7110,13 +7110,32 @@ function rx888OptsHtml(rc, r) {
      + `<div class="hint">The radio's 27&nbsp;MHz crystal error. Tune a carrier you know (a time signal on 5, 10 or 15&nbsp;MHz, a
        broadcaster) and enter the error here: + when the crystal is fast. VibeServer programs the radio's clock chip with it,
        so every frequency on the band moves together.</div>`;
+  /* ★★ b101 VibeAGC's TARGET (vibe_rx888_caps.h Agc — RMS-steered, an over-range budget; Stuart 12-02 "go for −18").
+   *  An advanced owner setting in whole dB; the range and default come from the radio's own card when it is running. */
+  {
+    const lo = x && Number.isFinite(Number(x.agcTargetMin)) ? Number(x.agcTargetMin) : -25;
+    const hi = x && Number.isFinite(Number(x.agcTargetMax)) ? Number(x.agcTargetMax) : -14;
+    const def = x && Number.isFinite(Number(x.agcTargetDefault)) ? Number(x.agcTargetDefault) : -18;
+    const cur = Number.isFinite(Number(r.rx888AgcTarget)) ? Math.round(Number(r.rx888AgcTarget)) : def;
+    let opts = "";
+    for (let v = hi; v >= lo; v--) opts += `<option value="${v}"${v === cur ? " selected" : ""}>${v}&nbsp;dBFS${v === def ? " (recommended)" : ""}</option>`;
+    h += `<div class="row"><label for="rx888AgcTarget">VibeAGC level (advanced)</label><select id="rx888AgcTarget">${opts}</select></div>`
+       + `<div class="hint">Where AUTO holds the whole band's average level (RMS of the ADC). Higher = more gain for weak
+         signals on the upper bands; lower = more room for the strongest. It moves only when the level drifts more than
+         5&nbsp;dB away, at most once a second. <b>A few over-ranges are normal</b>: single moments when the strongest
+         signal touches the ADC's limit are counted and ignored. VibeAGC turns the gain down only when they come often
+         (3 in 10&nbsp;s), and at once if the ADC is really driven into its limits.</div>`;
+  }
   if (x) {
     const src = x.fwSource === "pinned" ? "the pinned ringof v0.1.0 image"
               : x.fwSource && x.fwSource.indexOf("owner:") === 0 ? "your own image, " + e(x.fwSource.slice(6))
               : x.fwSource === "resident" ? "already in the radio when VibeServer opened it" : e(x.fwSource || "");
     h += `<div class="hint">Now: firmware ${e(x.fw || "?")} (${src}) &middot; ADC ${(Number(x.adcRate) / 1e6).toFixed(1)}&nbsp;MS/s,
       clock ${(Number(x.clockHz) / 1e6).toFixed(6)}&nbsp;MHz &middot; attenuator ${e(x.att)}&nbsp;dB, VGA ${Number(x.vga).toFixed(1)}&nbsp;dB${x.agc ? " (AUTO)" : ""}
-      &middot; peak ${Number(x.peakDbfs).toFixed(1)}&nbsp;dBFS, ${e(x.clips)} clipped samples, ${e(x.convDrops)} buffers dropped, ${e(x.usbDrops)} USB errors</div>`;
+      &middot; level ${Number(x.rmsDbfs) > -150 ? Number(x.rmsDbfs).toFixed(1) + "&nbsp;dBFS RMS" : "—"}${x.agc ? " (target " + e(x.agcTarget) + ")" : ""},
+      peak ${Number(x.peakDbfs).toFixed(1)}&nbsp;dBFS &middot; over-ranges ${e(x.ovrPerSec)}/s, ${e(x.clipWinPerMin)} in the last minute,
+      ${Number(x.stableS) >= 0 ? "none for " + Math.round(Number(x.stableS)) + "&nbsp;s" : "none yet"} (${e(x.clips)} in all)
+      &middot; ${e(x.convDrops)} buffers dropped, ${e(x.usbDrops)} USB errors</div>`;
   } else {
     h += `<div class="hint">The firmware, the clock and the gain in force are shown here while this radio is running.</div>`;
   }
@@ -7127,6 +7146,7 @@ function rx888Collect() {
   if ($("rx888Randomiser")) o.rx888Randomiser = $("rx888Randomiser").checked;
   if ($("rx888Dither")) o.rx888Dither = $("rx888Dither").checked;
   if ($("rx888Ppm")) { const v = parseFloat($("rx888Ppm").value || "0"); o.rx888Ppm = isFinite(v) ? Math.max(-200, Math.min(200, v)) : 0; }
+  if ($("rx888AgcTarget")) { const v = parseInt($("rx888AgcTarget").value, 10); if (isFinite(v)) o.rx888AgcTarget = Math.max(-25, Math.min(-14, v)); }
   return o;
 }
 

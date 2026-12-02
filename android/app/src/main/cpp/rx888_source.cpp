@@ -48,6 +48,8 @@ constexpr uint8_t kIn  = LIBUSB_ENDPOINT_IN  | LIBUSB_REQUEST_TYPE_VENDOR | LIBU
 constexpr unsigned kCtlTimeoutMs = 1000;
 
 double nowSec() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+/** Wall-clock seconds — the front-end history's time axis (b101). */
+double epochSec() { return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 double threadCpu() { timespec t{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return (double)t.tv_sec + t.tv_nsec * 1e-9; }
 
 bool isRx888(const libusb_device_descriptor& d) {
@@ -186,8 +188,14 @@ struct Rx888Source::Impl {
     Rx888Options opt;
     std::vector<rx888::GainStep> ladder;
     std::atomic<int> step{0};
+    /* ★★ b101 the loop, its figures and the front end's history — the converter writes them once a window (~100 ms),
+     *  hwinfo / rx888stat / the history endpoint read them: one small lock, taken ten times a second. */
+    mutable std::mutex agcMtx;
     rx888::Agc agc;
+    rx888::FrontEndHistory hist;
+    std::atomic<int> agcTarget{rx888::Agc::kTargetDefault};
     mutable std::mutex optMtx;
+    std::vector<int> ladderTenths() const { std::vector<int> v; for (const auto& g : ladder) v.push_back(g.tenthDb); return v; }
 
     // ── transfers ──
     struct X { libusb_transfer* t = nullptr; uint8_t* buf = nullptr; int bytes = 0; };
@@ -507,7 +515,8 @@ bool Rx888Source::open(int index, double adcHz, int gainTenthDb, std::string& er
     I.ladder = rx888::gainLadder();
     agcOn_ = gainTenthDb < 0;
     const int s0 = agcOn_ ? rx888::autoStartStep(I.ladder) : rx888::nearestStep(I.ladder, gainTenthDb);
-    I.agc.reset(s0, (int)I.ladder.size());
+    I.agcTarget.store(rx888::Agc::clampTarget(o2.agcTargetDbfs));
+    { std::lock_guard<std::mutex> lk(I.agcMtx); I.agc.reset(s0, I.ladderTenths()); I.agc.setTarget(I.agcTarget.load()); }
     if (!I.applyStep(s0)) RXLOG("ATT/VGA write refused — the firmware may not know SETARGFX3 ids 10/11");
 
     // ── transfers (allocated once; ≤ 16 MB submitted) ──
@@ -566,15 +575,28 @@ bool Rx888Source::start(std::string& err) {
             J.samples.fetch_add((uint64_t)nS, std::memory_order_relaxed);
             { std::lock_guard<std::mutex> lk(J.qm); J.freeList.push_back(idx); }
             if (nOut > 0 && sink_) sink_(out.data(), nOut);
-            // ── the headroom loop, every ~100 ms of samples ──
+            // ── the gain loop (RMS-steered, over-range budget — vibe_rx888_caps.h Agc), every ~100 ms of samples ──
             if ((double)win.samples >= winSamples) {
                 J.clips.fetch_add(win.clips, std::memory_order_relaxed);
                 J.peakDb.store(win.peakDbfs(), std::memory_order_relaxed);
-                if (agcOn_) {
+                rx888::AgcWindow aw; aw.clips = win.clips; aw.samples = win.samples;
+                aw.rmsDbfs = win.rmsDbfs(); aw.peakDbfs = win.peakDbfs();
+                int move = -1;
+                {
+                    std::lock_guard<std::mutex> lk(J.agcMtx);
+                    const double tn = nowSec();
                     const int before = J.step.load();
-                    const int s = J.agc.update(nowSec(), win.clips, win.samples, win.peakDbfs());
-                    if (s != before) { J.applyStep(s); if (gainHook_) gainHook_(); }
+                    if (agcOn_) {
+                        J.agc.setTarget(J.agcTarget.load(std::memory_order_relaxed));
+                        const int s = J.agc.update(tn, aw);
+                        if (s != before) move = s;
+                    } else {
+                        J.agc.observe(tn, aw);
+                    }
+                    const double g = J.ladder.empty() ? 0.0 : J.ladder[(size_t)std::max(0, std::min((int)J.ladder.size() - 1, before))].tenthDb / 10.0;
+                    J.hist.add(epochSec(), g, aw);
                 }
+                if (move >= 0) { J.applyStep(move); if (gainHook_) gainHook_(); }
                 win.reset();
                 (void)winStart; winStart = nowSec();
             }
@@ -653,7 +675,12 @@ bool Rx888Source::setSampleRate(double hz) {
 
 void Rx888Source::setGainTenthDb(int tenthDb) {
     if (!impl_) { agcOn_ = tenthDb < 0; return; }
-    if (tenthDb < 0) { agcOn_ = true; impl_->agc.reset(impl_->step.load(), (int)impl_->ladder.size()); return; }
+    if (tenthDb < 0) {
+        std::lock_guard<std::mutex> lk(impl_->agcMtx);
+        impl_->agc.reset(impl_->step.load(), impl_->ladderTenths()); impl_->agc.setTarget(impl_->agcTarget.load());
+        agcOn_ = true;
+        return;
+    }
     agcOn_ = false;
     if (open_) impl_->applyStep(rx888::nearestStep(impl_->ladder, tenthDb));
 }
@@ -667,6 +694,8 @@ void Rx888Source::setOptions(const Rx888Options& o) {
     opt_ = o;
     if (!impl_) return;
     { std::lock_guard<std::mutex> lk(impl_->optMtx); impl_->opt = o; }
+    impl_->agcTarget.store(rx888::Agc::clampTarget(o.agcTargetDbfs));   // ★ b101 the loop picks it up at its next window
+    if (o.agcTargetDbfs != old.agcTargetDbfs) RXLOG("VibeAGC target %d dBFS RMS", rx888::Agc::clampTarget(o.agcTargetDbfs));
     if (!open_) return;
     if (old.randomiser != o.randomiser || old.dither != o.dither || old.biasHf != o.biasHf) impl_->applyGpio();
     if (old.ppm != o.ppm && clockByHost_) {
@@ -685,7 +714,14 @@ void Rx888Source::fillCaps(rx888::CapsView& c) const {
     c.randomiser = o.randomiser; c.dither = o.dither; c.biasHf = o.biasHf; c.ppm = o.ppm;
     c.fwMajor = fwMajor_; c.fwMinor = fwMinor_; c.hwModel = hwModel_; c.fwSource = fwSource_;
     c.agc = agcOn_; c.clockOutHz = clockHz_;
+    c.agcTarget = rx888::Agc::clampTarget(o.agcTargetDbfs);
     if (impl_) {
+        {
+            std::lock_guard<std::mutex> lk(impl_->agcMtx);
+            const double tn = nowSec();
+            c.rmsDbfs = impl_->agc.rmsDbfs(); c.ovrPerSec = impl_->agc.overRangePerSec(tn);
+            c.clipWinPerMin = impl_->agc.clipWindowsPerMin(tn); c.stableS = impl_->agc.stableFor(tn);
+        }
         c.clips = impl_->clips.load(); c.peakDbfs = impl_->peakDb.load();
         c.usbDrops = impl_->usbErr.load(); c.convDrops = impl_->drops.load();
         if (!impl_->ladder.empty()) {
@@ -705,6 +741,16 @@ uint64_t Rx888Source::samplesIn() const { return impl_ ? impl_->samples.load() :
 uint64_t Rx888Source::clipsTotal() const { return impl_ ? impl_->clips.load() : 0; }
 bool Rx888Source::atLeastGain() const { return impl_ && impl_->step.load() <= 0; }
 double Rx888Source::peakDbfs() const { return impl_ ? impl_->peakDb.load() : -200; }
+bool Rx888Source::overBudgetWithin(double s) const {
+    if (!impl_) return false;
+    std::lock_guard<std::mutex> lk(impl_->agcMtx);
+    return impl_->agc.overBudgetWithin(nowSec(), s);
+}
+std::string Rx888Source::historyJson() const {
+    if (!impl_) return "{\"min\":[],\"hour\":[]}";
+    std::lock_guard<std::mutex> lk(impl_->agcMtx);
+    return impl_->hist.json();
+}
 uint64_t Rx888Source::usbErrors() const { return impl_ ? impl_->usbErr.load() : 0; }
 double Rx888Source::secondsSinceLastRx() const { return impl_ && impl_->streaming.load() ? nowSec() - impl_->lastRx.load() : 1e9; }
 double Rx888Source::converterCpuSeconds() const { return impl_ ? impl_->convCpu.load() : 0; }

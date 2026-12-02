@@ -6573,6 +6573,11 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <label>AGC STATUS</label>
       <span class="val" id="rx888Status" style="opacity:.85;font-variant-numeric:tabular-nums"></span>
     </div>
+    <!-- ★★ b101 the over-range chart: gain + RMS lines, over-ranges a second as bars (per minute 1 h, per hour 24 h) —
+         drawn by main.ts drawRx888Chart from GET /vibeserver/rx888-history, only for an RX888. -->
+    <div class="mrow" id="rx888ChartRow" hidden>
+      <div id="rx888Chart" style="flex:1 1 100%;min-width:0"></div>
+    </div>
     <div class="mrow" id="usrpRefRow" hidden>
       <label>REFERENCE</label>
       <span class="val" id="usrpRef" style="opacity:.8"></span>

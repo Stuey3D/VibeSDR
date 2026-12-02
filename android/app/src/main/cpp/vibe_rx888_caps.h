@@ -15,7 +15,8 @@
 //   · Firmware: ringof v0.1.0 (MIT application + Cypress SDK object code, no GPL), FETCHED at install / first use and
 //     sha256-pinned — never shipped in our package. An owner folder may hold another image, which then wins.
 //   · Randomiser ON (undone on the host), dither an owner/test toggle (off by default).
-//   · Gain: the attenuator and the VGA as ONE ladder of steps; our own headroom loop (Agc below) drives it.
+//   · Gain: the attenuator and the VGA as ONE ladder of steps; our own loop (Agc below — RMS-steered with an over-range
+//     budget since b101) drives it.
 //   · Per-radio ppm correction by programming the Si5351 ourselves over the FX3's I2C passthrough.
 #pragma once
 #include <algorithm>
@@ -266,47 +267,279 @@ inline int nearestStep(const std::vector<GainStep>& l, int tenthDb) {
 /** AUTO starts here — the quiet side (~+11 dB: the VGA at its floor, 6 dB of attenuation) and climbs. */
 inline int autoStartStep(const std::vector<GainStep>& l) { return nearestStep(l, 110); }
 
-/** ★★★ THE HEADROOM LOOP (our VibeAGC for a direct-sampling ADC). The radio has no AGC of its own, and a 16-bit ADC
- *  that clips throws spurs across the WHOLE band — every listener's — so the loop is asymmetric on purpose:
- *    · any clipped sample in a window (≥ kClipFloor of them) → down at once, 3 dB (6 dB when it is heavy),
- *      and no climbing for kHoldAfterClip seconds;
- *    · it climbs 1 dB only after kClimbAfter seconds in which the PEAK stayed below kTargetPeakDbfs − margin,
- *      so a busy band's crest is respected — the peak is the max over the whole window, not an average;
- *    · a peak above kHighPeakDbfs without clips also steps down 1 dB (approaching the rail).
- *  Fed every ~100 ms from the converter's counters. Pure — the tests drive it with synthetic windows. */
+/** ★★★ THE GAIN LOOP — VibeAGC for a direct-sampling ADC (b101, 2026-12-02; Stuart: "go for −18").
+ *
+ *  WHAT CHANGED AND WHY. The first loop (11-30) steered by PEAK and cut 3–6 dB on ANY clipped sample. Measured on
+ *  Stuart's aerial on 12-02 21:01–21:14 UTC (rx888stat, 1 s, silent session): about 23 clipping windows an hour, each a
+ *  single isolated 100 ms window of 11–81 samples on the rail, and a clipped-sample fraction of 3e-9. Every one of them
+ *  cost a 3–6 dB cut and ~20–40 s of climbing back, so the gain spent its night 3–6 dB under where it could sit, for
+ *  clips nobody could hear (a few tens of samples a few % over the rail add ~1e-3 FS² of impulse to a whole window).
+ *  The reference loop (docs/v12/RX888-GAIN-REFERENCE.md, a facts-only description — no code was read) steers by the
+ *  RMS of the raw words and counts over-ranges without acting on them. This one does both halves its own way:
+ *
+ *    · STEERED BY RMS. Each ~100 ms window brings the DC-removed RMS of the int16 words (vibe_rx888_dsp.h Stats). Once
+ *      a second (kActEveryS) the mean power of the windows since the last action is compared with the owner's target
+ *      (default kTargetDefault = −18 dBFS RMS, settable kTargetMin … kTargetMax in whole dB). Inside ±kHoldBandDb it does
+ *      nothing; outside it JUMPS to the target in one move (the ladder rung nearest the gain that would put the RMS
+ *      there). The window just after a move is not used for steering (the write lands inside it).
+ *    · AN OVER-RANGE BUDGET, NOT A TRIGGER. An isolated clipping window does nothing. Over the last kBudgetWindowS:
+ *        - kBudgetWindows or more clipping windows, or more than kBudgetFraction of the samples over range
+ *          → cut kBudgetCutDb, no climbing for kBudgetHoldS;
+ *        - a single window with more than kProtectFraction over range (an ADC genuinely driven into the rails, not a
+ *          crest touching it) → cut kProtectCutDb AT ONCE, the same hold. This is the ADC's protection and is kept.
+ *      ★ One window cannot breach the fraction alone without also being a protect window (1e-5 of 10 s = 1e-3 of
+ *        100 ms), so "isolated windows do nothing" holds for both halves of the budget.
+ *    · THE CUT IS PAID BACK. What a budget/protect cut took (debtDb) is climbed back 1 dB every kRecoverEveryS once
+ *      the hold is over and kRecoverQuietS have passed with no clipping window — never above the target. Without it a
+ *      cut inside the hold band would stay for ever (nothing outside the band asks for a move).
+ *
+ *  Numbers for Stuart's aerial at −18 (12-02 report): ≈ +6–8 dB over the old loop's night average; projected ~700
+ *  isolated clipping windows an hour (0.2 a second) and a clipped fraction ~6e-7 — 1,600× under the 0.1 % rule of
+ *  thumb, and none of them acted on. Fed every ~100 ms from the converter thread. Pure — the tests drive it. */
+struct AgcWindow {
+    uint64_t clips = 0, samples = 0;   // over-range samples / samples in the window
+    double rmsDbfs = -200, peakDbfs = -200;
+};
 struct Agc {
-    static constexpr double kTargetPeakDbfs = -6.0;   // where the band's peaks may sit
-    static constexpr double kHighPeakDbfs   = -2.0;   // closer than this to the rail: back off a step
-    static constexpr double kClimbMargin    = 3.0;    // dB of headroom left after a climb
-    static constexpr double kClimbAfter     = 3.0;    // s of quiet peaks before each 1 dB climb
-    static constexpr double kHoldAfterClip  = 10.0;   // s with no climbing after a clip
-    static constexpr double kHeavyFraction  = 1e-5;   // clipped samples / samples that counts as heavy
-    static constexpr uint64_t kClipFloor    = 1;
-    int step = 0, nSteps = 1;
-    double quietSince = -1, lastClip = -1e9, windowPeak = -200;
-    void reset(int start, int n) { step = start; nSteps = n; quietSince = -1; lastClip = -1e9; windowPeak = -200; }
-    /** One window's figures. Returns the step to use (== step when unchanged). */
-    int update(double now, uint64_t clips, uint64_t samples, double peakDbfs) {
-        if (clips >= kClipFloor) {
-            const bool heavy = samples > 0 && (double)clips / (double)samples > kHeavyFraction;
-            step = std::max(0, step - (heavy ? 6 : 3));
-            lastClip = now; quietSince = -1; windowPeak = -200;
-            return step;
+    static constexpr int    kTargetDefault   = -18;     // dBFS RMS (Stuart 12-02: "go for −18")
+    static constexpr int    kTargetMin       = -25;     // the owner's range, whole dB
+    static constexpr int    kTargetMax       = -14;
+    static constexpr double kHoldBandDb      = 5.0;     // ± around the target: no move inside it
+    static constexpr double kActEveryS       = 1.0;     // at most one RMS move a second
+    static constexpr double kBudgetWindowS   = 10.0;    // the budget's memory
+    static constexpr int    kBudgetWindows   = 3;       // clipping windows in kBudgetWindowS that break the budget
+    static constexpr double kBudgetFraction  = 1e-5;    // over-range samples / samples over kBudgetWindowS
+    static constexpr double kBudgetCutDb     = 2.0;
+    static constexpr double kBudgetHoldS     = 30.0;    // no climbing after a budget or protect cut
+    static constexpr double kProtectFraction = 1e-3;    // one window this far over range = the ADC driven into the rails
+    static constexpr double kProtectCutDb    = 6.0;
+    static constexpr double kRecoverEveryS   = 10.0;    // paying a cut back: 1 dB this often…
+    static constexpr double kRecoverQuietS   = 30.0;    // …after this long with no clipping window
+    static constexpr int    kRing            = 128;     // windows remembered (≥ kBudgetWindowS of ~100 ms windows)
+    /** ★ The signal bar's overload edge (local_sdr_shim meterOvlDbfs): a CHANNEL level 6 dB back from the rail. It is
+     *  a display figure about the channel, not this loop's target (which is a whole-band RMS) — kept as it was. */
+    static constexpr double kMeterOvlDbfs    = -6.0;
+
+    static int clampTarget(int dbfs) { return std::max(kTargetMin, std::min(kTargetMax, dbfs)); }
+
+    void reset(int startStep, const std::vector<int>& ladderTenthDb) {
+        ladder_ = ladderTenthDb; if (ladder_.empty()) ladder_.push_back(0);
+        step_ = std::max(0, std::min((int)ladder_.size() - 1, startStep));
+        n_ = 0; head_ = 0; budgetFrom_ = -1e9; for (auto& b : secs_) b = Sec{}; lastAct_ = -1e9; lastRecover_ = -1e9; holdUntil_ = -1e9; lastClipWin_ = -1e9; overAt_ = -1e9;
+        powSum_ = 0; powN_ = 0; skip_ = 0; debtDb_ = 0; lastRms_ = -200; started_ = false;
+        budgetCuts_ = protectCuts_ = moves_ = 0;
+    }
+    void setTarget(int dbfs) { target_ = clampTarget(dbfs); }
+    int  target() const { return target_; }
+    int  step() const { return step_; }
+
+    /** One window. Returns the rung to use (== step() when unchanged). */
+    int update(double now, const AgcWindow& w) {
+        if (!started_) { started_ = true; lastAct_ = now; }
+        push(now, w);
+        const bool clipWin = w.clips > 0;
+        if (clipWin) lastClipWin_ = now;
+        // ── the ADC's protection: one window driven into the rails ──
+        if (w.samples > 0 && (double)w.clips > kProtectFraction * (double)w.samples) {
+            overAt_ = now; ++protectCuts_;
+            return cut(now, kProtectCutDb);
         }
-        if (peakDbfs > kHighPeakDbfs) {
-            step = std::max(0, step - 1);
-            quietSince = -1; windowPeak = -200;
-            return step;
+        // ── the budget over the last kBudgetWindowS ──
+        if (clipWin) {
+            uint64_t cl = 0, sa = 0; int wins = 0;
+            for (int i = 0; i < n_; ++i) {
+                const Slot& s = ring_[(head_ - 1 - i + kRing) % kRing];
+                if (now - s.t > kBudgetWindowS || s.t <= budgetFrom_) break;
+                cl += s.clips; sa += s.samples; wins += s.clips > 0 ? 1 : 0;
+            }
+            // ★ the denominator is never less than a full memory's worth — the first seconds after a start cannot make
+            //   one window look like a breach of the fraction
+            const double full = (double)w.samples * (kBudgetWindowS / std::max(1e-3, windowS_));
+            const double frac = (double)cl / std::max((double)sa, full);
+            if (wins >= kBudgetWindows || frac > kBudgetFraction) {
+                overAt_ = now; ++budgetCuts_;
+                return cut(now, kBudgetCutDb);
+            }
         }
-        if (now - lastClip < kHoldAfterClip) { quietSince = -1; windowPeak = -200; return step; }
-        windowPeak = std::max(windowPeak, peakDbfs);
-        if (quietSince < 0) quietSince = now;
-        if (now - quietSince >= kClimbAfter) {
-            // 1 dB up keeps the peak at least kClimbMargin under the target
-            if (windowPeak + 1.0 <= kTargetPeakDbfs - kClimbMargin && step + 1 < nSteps) step++;
-            quietSince = now; windowPeak = -200;
+        // ── the RMS, once a second ──
+        if (skip_ > 0) --skip_;
+        else if (w.samples > 0 && w.rmsDbfs > -199.0) { powSum_ += std::pow(10.0, w.rmsDbfs / 10.0); ++powN_; }
+        if (now - lastAct_ < kActEveryS || powN_ == 0) return step_;
+        const double rms = 10.0 * std::log10(powSum_ / powN_);
+        lastRms_ = rms; powSum_ = 0; powN_ = 0;
+        const double err = target_ - rms;   // + = too quiet
+        if (err > kHoldBandDb && now >= holdUntil_) {
+            debtDb_ = 0;
+            return moveBy(now, err);
         }
-        return step;
+        if (err < -kHoldBandDb) return moveBy(now, err);
+        lastAct_ = now;
+        // ── paying a cut back, inside the band ──
+        if (debtDb_ > 0 && now >= holdUntil_ && now - lastClipWin_ >= kRecoverQuietS && now - lastRecover_ >= kRecoverEveryS
+            && err > 0.5) {   // ★ still more than half a rung under the target
+            lastRecover_ = now;
+            const int before = step_;
+            moveBy(now, 1.0);
+            debtDb_ = std::max(0.0, debtDb_ - (ladder_[(size_t)step_] - ladder_[(size_t)before]) / 10.0);
+            if (step_ == before) debtDb_ = 0;   // the top of the ladder: nothing left to pay back
+        }
+        return step_;
+    }
+
+    /** Manual gain: the window is only measured (the rates, "stable for", the RMS) — no move. */
+    void observe(double now, const AgcWindow& w) {
+        if (!started_) { started_ = true; lastAct_ = now; }
+        push(now, w);
+        if (w.clips > 0) lastClipWin_ = now;
+        if (w.samples > 0 && w.rmsDbfs > -199.0) { powSum_ += std::pow(10.0, w.rmsDbfs / 10.0); ++powN_; }
+        if (now - lastAct_ >= kActEveryS && powN_ > 0) { lastRms_ = 10.0 * std::log10(powSum_ / powN_); powSum_ = 0; powN_ = 0; lastAct_ = now; }
+    }
+
+    // ── what the owner sees ──
+    double rmsDbfs() const { return lastRms_; }                 // the last second's, −200 until the first
+    double debtDb() const { return debtDb_; }
+    /** Over-range samples in the last second of windows. */
+    double overRangePerSec(double now) const { return sumOver(now, 1.0, false) / 1.0; }
+    /** Clipping windows in the last 60 s. */
+    unsigned clipWindowsPerMin(double now) const {
+        const int64_t s0 = (int64_t)std::floor(now);
+        unsigned c = 0;
+        for (const Sec& b : secs_) if (b.sec > s0 - 60 && b.sec <= s0) c += b.wins;
+        return c;
+    }
+    /** Seconds since the last clipping window (−1: none since the loop started). */
+    double stableFor(double now) const { return lastClipWin_ < -1e8 ? -1.0 : now - lastClipWin_; }
+    /** ★ vibe_adc_ovl_gate.h: the budget was breached (a cut fired) within `s` seconds — what "the loop is NOT simply
+     *  handling it" means now. A clip inside the budget is not overload evidence while the loop runs. */
+    bool overBudgetWithin(double now, double s) const { return now - overAt_ <= s; }
+    bool atLeastGain() const { return step_ == 0; }
+    unsigned budgetCuts() const { return budgetCuts_; }
+    unsigned protectCuts() const { return protectCuts_; }
+    unsigned moves() const { return moves_; }
+
+private:
+    struct Slot { double t = 0; uint64_t clips = 0, samples = 0; };
+    Slot ring_[kRing];
+    int n_ = 0, head_ = 0;
+    double budgetFrom_ = -1e9;
+    struct Sec { int64_t sec = INT64_MIN; unsigned wins = 0; };
+    Sec secs_[64];   // clipping windows per second, for the last minute (fixed memory)
+    std::vector<int> ladder_{0};
+    int step_ = 0, target_ = kTargetDefault;
+    double lastAct_ = -1e9, lastRecover_ = -1e9, holdUntil_ = -1e9, lastClipWin_ = -1e9, overAt_ = -1e9, lastT_ = -1e9;
+    double windowS_ = 0.1;
+    double powSum_ = 0, lastRms_ = -200, debtDb_ = 0;
+    int powN_ = 0, skip_ = 0;
+    bool started_ = false;
+    unsigned budgetCuts_ = 0, protectCuts_ = 0, moves_ = 0;
+
+    void push(double now, const AgcWindow& w) {
+        if (lastT_ > -1e8 && now > lastT_) windowS_ = 0.8 * windowS_ + 0.2 * std::min(1.0, now - lastT_);
+        lastT_ = now;
+        ring_[head_] = Slot{ now, w.clips, w.samples };
+        head_ = (head_ + 1) % kRing; n_ = std::min(n_ + 1, kRing);
+        const int64_t sec = (int64_t)std::floor(now);
+        Sec& b = secs_[(size_t)(((sec % 64) + 64) % 64)];
+        if (b.sec != sec) b = Sec{ sec, 0 };
+        if (w.clips > 0) ++b.wins;
+    }
+    double sumOver(double now, double span, bool windows) const {
+        double v = 0;
+        for (int i = 0; i < n_; ++i) {
+            const Slot& s = ring_[(head_ - 1 - i + kRing) % kRing];
+            if (now - s.t >= span) break;
+            v += windows ? (s.clips > 0 ? 1.0 : 0.0) : (double)s.clips;
+        }
+        return v;
+    }
+    int nearestTenths(int tenths) const {
+        int best = 0;
+        for (int i = 1; i < (int)ladder_.size(); ++i)
+            if (std::abs(ladder_[(size_t)i] - tenths) < std::abs(ladder_[(size_t)best] - tenths)) best = i;
+        return best;
+    }
+    int moveBy(double now, double db) {
+        lastAct_ = now;
+        const int to = nearestTenths(ladder_[(size_t)step_] + (int)std::lround(db * 10.0));
+        if (to != step_) { step_ = to; ++moves_; skip_ = 1; powSum_ = 0; powN_ = 0; }
+        return step_;
+    }
+    int cut(double now, double db) {
+        const int before = step_;
+        moveBy(now, -db);
+        if (step_ == before && step_ > 0) step_ = before - 1;   // the ladder's rungs below 17 dB are 0.5 dB: always move
+        debtDb_ += (ladder_[(size_t)before] - ladder_[(size_t)step_]) / 10.0;
+        holdUntil_ = now + kBudgetHoldS;
+        budgetFrom_ = now;   // ★ a fresh budget: the windows that broke it have been answered (the ring stays, for the rates)
+        return step_;
+    }
+};
+
+/** ★★ THE FRONT END'S HISTORY — the over-range chart (Stuart: "UberSDR showed a graph of the over-range rate").
+ *  Per minute for the last hour, per hour for the last day: mean gain (dB), RMS (dBFS, power mean), over-range samples a
+ *  second (mean), clipping windows, the highest peak. Fixed memory (60 + 24 records, ~3 KB), fed once a window from
+ *  the converter. `epochS` = wall-clock seconds (the chart's time axis). Pure — tested. */
+struct FrontEndHistory {
+    struct Rec { int64_t t = 0; float gainDb = 0, rmsDbfs = -200, ovrPerSec = 0, peakDbfs = -200; uint32_t clipWins = 0; bool used = false; };
+    static constexpr int kMin = 60, kHour = 24;
+    Rec mins[kMin], hours[kHour];
+    int minHead = 0, hourHead = 0;
+
+    void add(double epochS, double gainDb, const AgcWindow& w) {
+        const int64_t m = (int64_t)std::floor(epochS / 60.0);
+        if (curMin_ != m) { if (curMin_ != INT64_MIN) closeMin(); curMin_ = m; mAcc_ = Acc{}; }
+        mAcc_.add(gainDb, w);
+    }
+    std::string json() const {
+        std::string j = "{\"min\":[";
+        appendRing(j, mins, kMin, minHead, 60);
+        j += "],\"hour\":[";
+        appendRing(j, hours, kHour, hourHead, 3600);
+        j += "]}";
+        return j;
+    }
+private:
+    struct Acc {
+        double gain = 0, pow = 0, peak = -200, secs = 0; uint64_t clips = 0; uint32_t wins = 0; int n = 0, nPow = 0;
+        void add(double g, const AgcWindow& w) {
+            gain += g; ++n; peak = std::max(peak, w.peakDbfs); clips += w.clips; wins += w.clips > 0 ? 1 : 0;
+            if (w.rmsDbfs > -199.0) { pow += std::pow(10.0, w.rmsDbfs / 10.0); ++nPow; }
+        }
+        void addRec(const Rec& r) {   // an hour from its minutes
+            gain += r.gainDb; ++n; peak = std::max(peak, (double)r.peakDbfs); wins += r.clipWins;
+            clips += (uint64_t)std::llround((double)r.ovrPerSec * 60.0);
+            if (r.rmsDbfs > -199.0f) { pow += std::pow(10.0, r.rmsDbfs / 10.0); ++nPow; }
+        }
+        Rec rec(int64_t t, double spanS) const {
+            Rec r; r.t = t; r.used = n > 0;
+            r.gainDb = n ? (float)(gain / n) : 0.f;
+            r.rmsDbfs = nPow ? (float)(10.0 * std::log10(pow / nPow)) : -200.f;
+            r.ovrPerSec = (float)((double)clips / spanS); r.peakDbfs = (float)peak; r.clipWins = wins;
+            return r;
+        }
+    };
+    int64_t curMin_ = INT64_MIN, curHour_ = INT64_MIN;
+    Acc mAcc_, hAcc_;
+    void closeMin() {
+        const Rec r = mAcc_.rec(curMin_ * 60, 60.0);
+        mins[minHead] = r; minHead = (minHead + 1) % kMin;
+        const int64_t h = (curMin_ * 60) / 3600;
+        if (curHour_ != h) {
+            if (curHour_ != INT64_MIN) { hours[hourHead] = hAcc_.rec(curHour_ * 3600, 3600.0); hourHead = (hourHead + 1) % kHour; }
+            curHour_ = h; hAcc_ = Acc{};
+        }
+        hAcc_.addRec(r);
+    }
+    static void appendRing(std::string& j, const Rec* r, int n, int head, int /*spanS*/) {
+        bool first = true;
+        for (int i = 0; i < n; ++i) {
+            const Rec& x = r[(head + i) % n];
+            if (!x.used) continue;
+            char b[160];
+            std::snprintf(b, sizeof b, "%s[%lld,%.1f,%.1f,%.3g,%u,%.1f]", first ? "" : ",", (long long)x.t, x.gainDb,
+                          x.rmsDbfs, x.ovrPerSec, x.clipWins, x.peakDbfs);
+            j += b; first = false;
+        }
     }
 };
 
@@ -357,6 +590,12 @@ struct CapsView {
     int attCode = 0, vgaCode = 0;
     bool agc = true;
     double clockOutHz = 0;
+    // ★★ b101 the RMS-steered loop and its over-range budget (Agc above)
+    int agcTarget = Agc::kTargetDefault;   // the owner's target, dBFS RMS
+    double rmsDbfs = -200;                 // the last second's RMS
+    double ovrPerSec = 0;                  // over-range samples in the last second
+    unsigned clipWinPerMin = 0;            // clipping windows in the last minute
+    double stableS = -1;                   // seconds since the last clipping window (−1 none yet)
 };
 inline std::string fmt(const char* f, double v) { char b[64]; std::snprintf(b, sizeof b, f, v); return b; }
 inline std::string capsJson(const CapsView& c) {
@@ -377,6 +616,13 @@ inline std::string capsJson(const CapsView& c) {
     j += ",\"agc\":" + std::string(c.agc ? "true" : "false");
     j += ",\"clips\":" + std::to_string((unsigned long long)c.clips);
     j += ",\"peakDbfs\":" + fmt("%.1f", c.peakDbfs);
+    j += ",\"agcTarget\":" + std::to_string(c.agcTarget);
+    j += ",\"agcTargetMin\":" + std::to_string(Agc::kTargetMin) + ",\"agcTargetMax\":" + std::to_string(Agc::kTargetMax);
+    j += ",\"agcTargetDefault\":" + std::to_string(Agc::kTargetDefault);
+    j += ",\"rmsDbfs\":" + fmt("%.1f", c.rmsDbfs);
+    j += ",\"ovrPerSec\":" + fmt("%.0f", c.ovrPerSec);
+    j += ",\"clipWinPerMin\":" + std::to_string(c.clipWinPerMin);
+    j += ",\"stableS\":" + fmt("%.0f", c.stableS);
     j += ",\"usbDrops\":" + std::to_string((unsigned long long)c.usbDrops);
     j += ",\"convDrops\":" + std::to_string((unsigned long long)c.convDrops);
     j += "}";

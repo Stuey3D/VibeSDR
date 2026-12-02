@@ -2925,7 +2925,8 @@ int main(int argc, char** argv) {
     LocalSdrShim::instance().setUsrpOptions(g_runtimeConfig.usrpClock, g_runtimeConfig.usrpTime, g_runtimeConfig.usrpDcOffset,
                                  g_runtimeConfig.usrpIqBalance, g_runtimeConfig.usrpRxBw);
     // ★ V12 the RX888's owner switches, before it opens — inert on any other radio.
-    LocalSdrShim::instance().setRx888Options(g_runtimeConfig.rx888Randomiser, g_runtimeConfig.rx888Dither, g_runtimeConfig.rx888Ppm);
+    LocalSdrShim::instance().setRx888Options(g_runtimeConfig.rx888Randomiser, g_runtimeConfig.rx888Dither, g_runtimeConfig.rx888Ppm,
+                                                       g_runtimeConfig.rx888AgcTarget);
     LocalSdrShim::setVibeServerDabAgc(o.dabAgcOverride, o.dabAgcTarget);
     LocalSdrShim::setVibeServerRfAgc(o.rfAgc);
     LocalSdrShim::setVibeServerRspDabDecim(o.rspDabDecim);
@@ -3637,7 +3638,8 @@ int main(int argc, char** argv) {
                     LocalSdrShim::instance().setUsrpOptions(g_runtimeConfig.usrpClock, g_runtimeConfig.usrpTime, g_runtimeConfig.usrpDcOffset,
                                                  g_runtimeConfig.usrpIqBalance, g_runtimeConfig.usrpRxBw);
                     // ★ V12 the RX888's switches, live: randomiser / dither (the GPIO word), ppm (the Si5351) — no restart.
-                    LocalSdrShim::instance().setRx888Options(g_runtimeConfig.rx888Randomiser, g_runtimeConfig.rx888Dither, g_runtimeConfig.rx888Ppm);
+                    LocalSdrShim::instance().setRx888Options(g_runtimeConfig.rx888Randomiser, g_runtimeConfig.rx888Dither, g_runtimeConfig.rx888Ppm,
+                                                       g_runtimeConfig.rx888AgcTarget);
                     LocalSdrShim::instance().setAntennaLocked(g_runtimeConfig.antennaPortLocked);
                     // ★ In the same breath as the gain ceilings, for the same reason: both are
                     //   the owner's per-band rules and a path that applies one without the

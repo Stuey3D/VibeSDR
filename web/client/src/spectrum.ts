@@ -723,7 +723,8 @@ export interface SpectrumCallbacks {
    *     server: all of it is this one dropped argument (Stuart, 2026-09-12).
    * ★ New fields go in `msg` from here on. Do not extend the positional list again — that is the
    *   shape that let six fields go missing without a single error anywhere. */
-  /** ★ V12 RX888 {agc, att, vga, peakDbfs, clips, usbDrops, convDrops} once a second. */
+  /** ★ V12 RX888 {agc, att, vga, peakDbfs, clips, usbDrops, convDrops; b101 + rmsDbfs, agcTarget, ovrPerSec,
+   *  clipWinPerMin, stableS} once a second. */
   onRx888Stat?: (m: any) => void;
   onRspStat?: (systemGainDb: number, lna: number, ifgr: number, overload: boolean,
                settling: boolean, msg?: any) => void;
