@@ -49,6 +49,7 @@
 #include "vibe_dsc_gallery.h"
 #include "vibe_fctlm_gallery.h"   // ★ V12 beta91 FUNcube telemetry: a CSV per pass + the day's log (TELEMETRY CHARTS)
 #include "vibe_wefax_finish.h"     // ★ beta92 a WEFAX chart is saved auto-aligned and on clean paper, as the client draws it
+#include "vibe_wefax_noise.h"      // ★★ b101 …and only if it holds a picture somewhere (static pages are dropped, logged)
 #include "vibe_png.h"
 #include "vibe_callsign_country.h"
 #include "vibedsp/vibedsp.h"
@@ -307,7 +308,14 @@ inline std::string galleryKindFor(const std::string& ext, const std::string& msg
  *    speckle, rolled. It is now finished first (vibe_wefax_finish.h, a port of the clients' wefaxAlign + wefaxCrisp,
  *    held to them pixel for pixel by test-wefax-finish): auto-aligned for the station on this dial (meta.freqHz — the dial,
  *    background and listener alike), lost lines filled, the chart's own paper → white and ink → black. Background charts
- *    and listeners' alike; SSTV untouched. The keep / drop rules above are decided first, unchanged. */
+ *    and listeners' alike; SSTV untouched. The keep / drop rules above are decided first, unchanged.
+ *  ★★★ b101 A FINISHED CHART WITH NO PICTURE ANYWHERE IS NOT SAVED (Stuart 2026-12-02: weak Boston starts and interference
+ *    left ~1.4 MB pages of pure static — bars, moiré, speckle — in the gallery). The finished chart is scored for strokes
+ *    and edges (vibe_wefax_noise.h: line detector, per-band CFAR, best 128-px tile; steady bars and periodic texture score
+ *    nothing). Structure in ANY region keeps it. A page with none is dropped and ONE log line says so (time, station,
+ *    score) so every drop is auditable — EXCEPT a capture whose mean SNR read +5 dB or more: that is kept, its title
+ *    marked "no picture found?", and the log says "kept for review" (a strong signal with no picture is more likely our
+ *    bug than static — never hide it). */
 class GalleryImageTap : public DecoderTap {
 public:
     static constexpr uint32_t kMaxLines = 3000, kMaxWidth = 4096, kChartLines = 600;
@@ -357,6 +365,13 @@ public:
     size_t savedCount() const override { return saved(); }
     /** ★ Listener strips dropped (no start tone, no phasing, under kChartLines) — for the tests. */
     size_t dropped() const { std::lock_guard<std::mutex> lk(m_); return dropped_; }
+    /** ★★ b101 WEFAX pages dropped as static (vibe_wefax_noise.h), and strong ones kept for review — for the tests. */
+    size_t noiseDropped() const { std::lock_guard<std::mutex> lk(m_); return noiseDropped_; }
+    size_t noiseReview() const { std::lock_guard<std::mutex> lk(m_); return noiseReview_; }
+    /** ★★ b101 where a dropped page is said (background decoding: the VFO's log; else stderr). */
+    void setLog(std::function<void(const std::string&)> f, std::string tag) { std::lock_guard<std::mutex> lk(m_); log_ = std::move(f); tag_ = std::move(tag); }
+    /** The +5 dB "kept for review" line (dB, the capture's mean SNR). */
+    static constexpr double kReviewSnrDb = 5.0;
     /** ★★ beta98 the capture tick: the tone meter's SNR and OUR losses, before the block's lines (vibe_capture_quality.h). */
     void capture(const capq::Tick& t) override { std::lock_guard<std::mutex> lk(m_); if (!done_) rec_.tick(t); }
 
@@ -395,18 +410,40 @@ private:
             wefaxfinish::finishChart(px_.data(), w_, h, got_.data(), meta_.freqHz);
             got_.clear(); got_.shrink_to_fit();
         }
+        // ★★ beta98 WAS IT THE SIGNAL OR US? the picture's SNR, its strip (a byte a line group) and OUR losses while it came
+        const capq::Quality q = rec_.end((double)gallery::nowUtcMs() / 1000.0, (int)h, sstv_ && h_ ? (int)h_ : -1);
+        lastQ_ = q;
+        // ★★★ b101 a page with no picture anywhere is not kept (see the class note) — unless the capture was strong
+        bool review = false;
+        if (!sstv_) {
+            const wefaxnoise::Score ns = wefaxnoise::structure(px_.data(), (int)w_, (int)h);
+            lastNoise_ = ns;
+            if (!ns.keep()) {
+                const bool strong = q.haveSnr && q.avg >= kReviewSnrDb;
+                char b[320];
+                std::snprintf(b, sizeof b, "WEFAX %s %s%s %u\xc3\x97%u: no picture found (structure %.4f, keep \xe2\x89\xa5 %.3f; %s) \xe2\x80\x94 %s",
+                              gallery::freqText(meta_.freqHz).c_str(), meta_.station.empty() ? "" : "\xc2\xb7 ",
+                              meta_.station.empty() ? "" : meta_.station.c_str(), w_, h, ns.best, wefaxnoise::kKeep,
+                              q.haveSnr ? (std::to_string((int)std::lround(q.avg)) + " dB SNR").c_str() : "no SNR",
+                              strong ? "KEPT for review (strong signal)" : "dropped, not saved");
+                char t[40]; const time_t tt = (time_t)started_; struct tm g{}; gmtime_r(&tt, &g);
+                std::strftime(t, sizeof t, "%Y-%m-%d %H:%M:%S UTC", &g);
+                say(std::string(b) + " [began " + t + "]");
+                if (!strong) { px_.clear(); px_.shrink_to_fit(); ++noiseDropped_; return; }
+                review = true; ++noiseReview_;
+            }
+        }
         const std::string png = png::encode((int)w_, (int)h, ch, px_.data());
         px_.clear(); px_.shrink_to_fit();
         if (png.empty()) return;
         gallery::Meta m = meta_;
         m.utc = started_;
         m.partial = partial;
-        // ★★ beta98 WAS IT THE SIGNAL OR US? the picture's SNR, its strip (a byte a line group) and OUR losses while it came
-        { const capq::Quality q = rec_.end((double)gallery::nowUtcMs() / 1000.0, (int)h, sstv_ && h_ ? (int)h_ : -1);
-          m.capJson = q.json(); lastQ_ = q; }
+        m.capJson = q.json();
         m.title = (sstv_ ? "SSTV" + (mode_.empty() ? std::string() : " \xc2\xb7 " + mode_)
                          : meta_.station.empty() ? std::string("WEFAX chart") : "WEFAX \xc2\xb7 " + meta_.station)
-                + " \xc2\xb7 " + std::to_string(w_) + "\xc3\x97" + std::to_string(h);
+                + " \xc2\xb7 " + std::to_string(w_) + "\xc3\x97" + std::to_string(h)
+                + (review ? " \xc2\xb7 no picture found?" : "");
         if (!store_.add(m, "png", png).empty()) ++saved_;
     }
     gallery::Store& store_;
@@ -421,8 +458,17 @@ private:
     std::vector<uint8_t> got_;   // ★ WEFAX: line y was received (a line never sent is filled or left, as the client does)
     capq::Recorder rec_;         // ★★ beta98 the picture's SNR + strip + capture health
     capq::Quality lastQ_;        // …the last one saved (tests)
+    wefaxnoise::Score lastNoise_;                 // ★★ b101 the last WEFAX page's structure score (tests)
+    size_t noiseDropped_ = 0, noiseReview_ = 0;
+    std::function<void(const std::string&)> log_;
+    std::string tag_;
+    void say(const std::string& s) {
+        const std::string line = (tag_.empty() ? std::string() : tag_ + ": ") + s;
+        if (log_) log_(line); else std::fprintf(stderr, "[gallery] %s\n", line.c_str());
+    }
 public:
     capq::Quality lastQuality() const { std::lock_guard<std::mutex> lk(m_); return lastQ_; }
+    wefaxnoise::Score lastNoise() const { std::lock_guard<std::mutex> lk(m_); return lastNoise_; }
 private:
     std::string mode_;
     int64_t started_ = 0;
@@ -1151,7 +1197,11 @@ private:
 /** ★ One factory for every decoder's gallery copy — background decoding's and a listener's alike. */
 inline DecoderTapPtr makeGalleryTap(gallery::Store& st, const gallery::Meta& meta, std::function<double()> dial = nullptr,
                                     std::function<void(const std::string&)> log = nullptr, const std::string& tag = "") {
-    if (meta.kind == "wefax" || meta.kind == "sstv") return std::make_shared<GalleryImageTap>(st, meta);
+    if (meta.kind == "wefax" || meta.kind == "sstv") {
+        auto t = std::make_shared<GalleryImageTap>(st, meta);
+        if (log) t->setLog(std::move(log), tag);   // ★★ b101 a dropped static page is said under the VFO's name
+        return t;
+    }
     if (meta.kind == "lrpt") return std::make_shared<LrptGalleryTap>(st, meta);
     if (meta.kind == "orbcomm") return std::make_shared<LrptGalleryTap>(st, meta, "ORBCOMM");   // ★ the sky plot's PNG
     if (meta.kind == "aprs") return std::make_shared<StationTap>(st, meta, std::move(dial));
@@ -2440,7 +2490,9 @@ private:
                 const double la0 = p_.lat, lo0 = p_.lon;
                 auto last = c.lastItem;
                 const std::string station = sb->label;
-                env.tap = [st, dial, pi, lo_, la0, lo0, last, station](const std::string& ext, const std::string& msg) -> DecoderTapPtr {
+                auto lg = p_.log;
+                const std::string tag = "background VFO " + std::to_string(i + 1) + " (" + sb->label + ")";
+                env.tap = [st, dial, pi, lo_, la0, lo0, last, station, lg, tag](const std::string& ext, const std::string& msg) -> DecoderTapPtr {
                     gallery::Meta m;
                     m.kind = galleryKindFor(ext, msg);
                     if (m.kind.empty()) return nullptr;
@@ -2448,7 +2500,7 @@ private:
                     m.profile = "Profile " + std::to_string(pi + 1);
                     m.listenerOn = lo_; m.lat = la0; m.lon = lo0; m.lastItemAt = last;
                     m.station = station;
-                    return makeGalleryTap(*st, m);
+                    return makeGalleryTap(*st, m, nullptr, lg, tag);
                 };
             }
             sb->host = std::make_shared<DecoderHost>(env, "bg:" + std::to_string(i) + ":" + wefaxst::khzText(f));

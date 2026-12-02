@@ -881,7 +881,17 @@ static void phase2() {
         gallery::Meta lm = m; lm.origin = "live"; lm.profile.clear();
         auto count = [&](gallery::Store& st) { int n = 0; const std::string l = st.listJson("wefax", 50);
             for (size_t at = 0; (at = l.find("\"f\":", at)) != std::string::npos; at++) n++; return n; };
-        auto feed = [&](const DecoderTapPtr& t, uint32_t lines) { for (uint32_t i = 0; i < lines; i++) { auto f = wline(i, 1809, (uint8_t)(i * 7)); t->frame(f.data(), f.size()); } };
+        // ★★ b101 the lines are a CHART (white paper, three thin isobar-like curves): a finished page with no picture in it is
+        //    now dropped as static (vibe_wefax_noise.h) — these checks are about the start / phasing / 600-line rules
+        auto cline = [](uint32_t ln, uint32_t w) {
+            std::vector<uint8_t> f{ 0x01 }; for (auto b : be32(ln)) f.push_back(b); for (auto b : be32(w)) f.push_back(b);
+            for (uint32_t x = 0; x < w; x++) {
+                bool ink = false;
+                for (int k = 0; k < 3; k++) { const double c = 300 + 600 * k + 120 * std::sin(ln / 37.0 + k); ink |= std::fabs(x - c) < 2.0; }
+                f.push_back(ink ? 20 : 235);
+            }
+            return f; };
+        auto feed = [&](const DecoderTapPtr& t, uint32_t lines) { for (uint32_t i = 0; i < lines; i++) { auto f = cline(i, 1809); t->frame(f.data(), f.size()); } };
         const uint8_t st = 0x02, phasing[2] = { 0x04, 2 }, tone[2] = { 0x04, 1 }, standby[2] = { 0x04, 0 }, image[2] = { 0x04, 3 };
         auto a = bg::makeGalleryTap(ls, lm);                      // tuned onto noise with WEFAX open, then retuned
         a->frame(standby, 2); feed(a, 80); a->frame(image, 2); feed(a, 20); a->finish(true);

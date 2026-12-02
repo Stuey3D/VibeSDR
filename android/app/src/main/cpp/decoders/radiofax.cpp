@@ -40,6 +40,11 @@ constexpr float kAgree = 0.02f;                   // phasing pulses within ±2 %
 constexpr int   kLookLen = 16, kLookOn = 10, kLookOff = 4, kLookMin = 12;   // chart / noise verdict (lines)
 constexpr int   kNoiseEnd = 360;                  // background: a picture that has been noise this long is over
 constexpr int   kBackfill = 30;                   // at most this many lines drawn from before a chart was recognised
+// ★★ b101 a chart OUT OF THE NOISE (no start tone, no phasing) must be lighter than this on the line that begins it. A
+//    chart is paper with ink (a line's mean grey 0.5 … 0.95; a satellite picture's 0.3 … 0.6). Northwood 8040 at night
+//    is a steady carrier at 1424 Hz — BELOW black — whose lines read ~0.0 grey with a wavy texture that continues from
+//    line to line (corr ≈ 0.30): it began a "chart" every few hours and ran it to the 3000-line cap (Stuart 12-02).
+constexpr float kOutOfNoiseMean = 0.15f;
 
 } // namespace
 
@@ -513,7 +518,7 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
     if (stopShow_ && !li.stopTone && !stopNow) stopShow_ = 0;
 
     // ── A CHART WITHOUT A START TONE OR PHASING: waiting (background), or free-running after a stop tone ──
-    const bool lookStart = lookOn_ && !li.flat && li.chart && (st_ == St::Wait || (st_ == St::Free && postStop_));
+    const bool lookStart = lookOn_ && !li.flat && li.chart && li.mean >= kOutOfNoiseMean && (st_ == St::Wait || (st_ == St::Free && postStop_));
     if (lookStart) {
         const bool afterStop = postStop_ || stats_.stops > 0;
         std::snprintf(b, sizeof b, st_ == St::Wait
