@@ -7,6 +7,7 @@ namespace vibe {
 
 // ★ Constants, each chosen by measurement (tools/rtty-bench synthetic rows, the DWD and PBB recordings):
 constexpr double kSearchRange = 0.15;   // the per-frame timing refinement: ± this share of an element…
+constexpr int kSub = 8;                 // the soft decision's constants are refreshed every this many samples
 constexpr int kSearch = 4;              // …in this many steps each side
 constexpr double kStopLead = 0.3;       // hunting: a start element must follow (stop − this) elements of mark
 constexpr int kAfcN = 4;                // AFC: this many windows in a row must agree…
@@ -90,19 +91,25 @@ void RttyRx::processIq(const fsk::cf32* z, int n, float scale) {
 
 void RttyRx::run_(const fsk::Block& b) {
     if (b.n > 0) {
-        float cu = 1, cl = 1, bias = 0;
-        if (atc_.ready()) atc_.coeffs(cu, cl, bias);
         llr_.resize((size_t)b.n);
-        fsk::llr(b.pu, b.pl, b.n, cu, cl, bias, llr_.data());
         const float sg = cfg_.inverted ? -1.0f : 1.0f;
-        for (int i = 0; i < b.n; ++i) {
-            const size_t r = (size_t)((have_ + i) & (kRing - 1));
-            // ★ the trackers follow every sample, decided by the soft decision itself — so a tone fading away is
-            //   followed even while no frame passes (tracking only good frames would lock the fade in)
-            atc_.update(b.pu[i], b.pl[i], llr_[(size_t)i] > 0);
-            soft_[r] = sg * llr_[(size_t)i];
-            pu_[r] = b.pu[i]; pl_[r] = b.pl[i];
-            zu_[r] = fsk::cf32(b.u[2 * i], b.u[2 * i + 1]); zl_[r] = fsk::cf32(b.l[2 * i], b.l[2 * i + 1]);
+        // ★ the soft decision in short runs (kSub samples), the trackers' constants taken afresh for each — frozen over a
+        //   long block they lagged a second behind a signal that had just begun (a whole stored channel at once)
+        for (int i0 = 0; i0 < b.n; i0 += kSub) {
+            const int m = std::min(kSub, b.n - i0);
+            float cu = 1, cl = 1, bias = 0;
+            if (atc_.ready()) atc_.coeffs(cu, cl, bias);
+            fsk::llr(b.pu + i0, b.pl + i0, m, cu, cl, bias, llr_.data() + i0);
+            for (int i = i0; i < i0 + m; ++i) {
+                const size_t r = (size_t)((have_ + i) & (kRing - 1));
+                // ★ the trackers follow every sample — so a tone fading away is followed even while no frame passes —
+                //   and are taught by the plain energy comparison, never by the soft decision they shape: taught by it,
+                //   a tone whose amplitude was never learned (a start in silence) biased every decision away from itself
+                atc_.update(b.pu[i], b.pl[i], b.pu[i] > b.pl[i]);
+                soft_[r] = sg * llr_[(size_t)i];
+                pu_[r] = b.pu[i]; pl_[r] = b.pl[i];
+                zu_[r] = fsk::cf32(b.u[2 * i], b.u[2 * i + 1]); zl_[r] = fsk::cf32(b.l[2 * i], b.l[2 * i + 1]);
+            }
         }
         have_ += b.n;
     }
@@ -199,22 +206,28 @@ void RttyRx::frameDone_(double t0) {
         }
     }
     // ★ STRICT (refinement off — RTTY AUTO's competing candidates): every element must not only have the right sign
-    //   but read CLEARLY (a tenth of what elements typically read) — a reader of the wrong speed samples some element
+    //   but read CLEARLY (a tenth of the frame's median element) — a reader of the wrong speed samples some element
     //   on a transition, and a 1-stop reader of a 1.5-stop signal or a start found on a data transition reads near
     //   zero there. With the refinement on (one chosen decoder) it is
     //   not needed: the frame is read where it is clearest, and measured it only cost characters.
-    float meanAbs = 0; for (int k = 0; k < nEl; ++k) meanAbs += std::fabs(sv[k]); meanAbs /= nEl;
-    const float need = (!refine_ && typN_ >= 8) ? kEdgeFrac * typ_ : 0.0f;
-    // the typical element magnitude, from every frame (a fade lowers it with the signal); restarted once the soft
-    // decision becomes a log-likelihood (the trackers ready), as its scale changes then
-    if (atcWasReady_ != atc_.ready()) { atcWasReady_ = atc_.ready(); typ_ = 0; typN_ = 0; }
-    typ_ = typN_ == 0 ? meanAbs : typ_ + 0.1f * (meanAbs - typ_); ++typN_;
+    // the threshold: a share of the frame's own MEDIAN element (the soft decision's scale swings with the signal and
+    // the trackers; a frame read at the right speed has every element solid, a wrong reader has one near zero)
+    float need = 0;
+    if (!refine_) {
+        float a[12];
+        for (int k = 0; k < nEl; ++k) a[k] = std::fabs(sv[k]);
+        std::nth_element(a, a + nEl / 2, a + nEl);
+        need = kEdgeFrac * a[nEl / 2];
+    }
     bool clear = true;   // STRICT: every element clear of the threshold, not only the start and stop
     if (need > 0) for (int k = 1; k + 1 < nEl; ++k) if (std::fabs(sv[k]) < need) clear = false;
     const bool good = sv[0] < -need && sv[nEl - 1] > need && parOk && clear;
     const double now = (t0 + nEl * P_) / front_.rate();
     if (!good) {
-        ++bad_; ++afcBad_; consec_ = 0; ++errRun_;
+        // ★ a framing error counts once the receiver has framed anything at all: before that it is only searching (a
+        //   channel cut in mid-character, a signal still starting) — and RTTY AUTO / the skimmer score on these counts
+        if (good_ > 0) ++bad_;
+        ++afcBad_; consec_ = 0; ++errRun_;
         if (state_ == 3 && errRun_ >= 3) { setState_(1); ++resyncs_; lostBefore_ = true; lostAtSec_ = now; held_.clear(); }
         else if (state_ == 2) { setState_(1); held_.clear(); }
         // ★ a framing error: look for a start element again just after the false one

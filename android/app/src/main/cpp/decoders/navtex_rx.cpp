@@ -104,26 +104,33 @@ void NavtexRx::run_(const fsk::Block& b) {
     else if (state_ <= 0) setState_(locked_ ? ReadData : Hunting);
     if (b.n <= 0) return;
     front_.measCal(Km_, complexIn_);
-    float cu = 1, cl = 1, bias = 0;
-    if (atc_.ready()) {
-        atc_.coeffs(cu, cl, bias);
-        if (!opt_.atc) { const float a = 0.5f * (cu + cl); cu = cl = a; bias = 0; }
-    }
     llr_.resize((size_t)b.n);
-    fsk::llr(b.pu, b.pl, b.n, cu, cl, bias, llr_.data());
-    for (int i = 0; i < b.n; ++i) {
-        const size_t r = (size_t)((have_ + i) & (kRing - 1));
-        soft_[r] = llr_[(size_t)i]; pu_[r] = b.pu[i]; pl_[r] = b.pl[i];
-        zu_[r] = fsk::cf32(b.u[2 * i], b.u[2 * i + 1]); zl_[r] = fsk::cf32(b.l[2 * i], b.l[2 * i + 1]);
+    // ★ in short runs, the trackers' constants afresh for each, and the strobes due run between them (the trackers learn
+    //   at the strobes) — frozen over a long block they lagged behind a signal that had just begun
+    constexpr int kSub = 8;
+    for (int i0 = 0; i0 < b.n; i0 += kSub) {
+        const int m = std::min(kSub, b.n - i0);
+        float cu = 1, cl = 1, bias = 0;
+        if (atc_.ready()) {
+            atc_.coeffs(cu, cl, bias);
+            if (!opt_.atc) { const float a = 0.5f * (cu + cl); cu = cl = a; bias = 0; }
+        }
+        fsk::llr(b.pu + i0, b.pl + i0, m, cu, cl, bias, llr_.data() + i0);
+        for (int i = i0; i < i0 + m; ++i) {
+            const size_t r = (size_t)((have_ + i) & (kRing - 1));
+            soft_[r] = llr_[(size_t)i]; pu_[r] = b.pu[i]; pl_[r] = b.pl[i];
+            zu_[r] = fsk::cf32(b.u[2 * i], b.u[2 * i + 1]); zl_[r] = fsk::cf32(b.l[2 * i], b.l[2 * i + 1]);
+            eyeAdd_(have_ + i, std::fabs(llr_[(size_t)i]));
+        }
+        const long long upto = have_ + i0 + m;
+        while (tNext_ + 1 < (double)upto) strobe_(tNext_, upto);
     }
-    for (int i = 0; i < b.n; ++i) eyeAdd_(have_ + i, std::fabs(llr_[(size_t)i]));
     have_ += b.n;
-    while (tNext_ + 1 < (double)have_) strobe_(tNext_);
 }
 
-void NavtexRx::strobe_(double t) {
+void NavtexRx::strobe_(double t, long long upto) {
     auto at = [&](const float* a, double u) {
-        if (u < (double)(have_ - kRing + 2)) u = (double)(have_ - kRing + 2);
+        if (u < (double)(upto - kRing + 2)) u = (double)(upto - kRing + 2);
         const long long i0 = (long long)std::floor(u); const float f = (float)(u - (double)i0);
         const float x0 = a[(size_t)(i0 & (kRing - 1))], x1 = a[(size_t)((i0 + 1) & (kRing - 1))];
         return x0 + f * (x1 - x0);
@@ -156,8 +163,8 @@ void NavtexRx::strobe_(double t) {
         float au = std::sqrt(au2), al = std::sqrt(al2), b2 = au2 - al2;
         if (!opt_.atc) { au = al = 0.5f * (au + al); b2 = 0; }
         soft = fsk::lnI0(2 * au * std::sqrt(pu) / s2e) - fsk::lnI0(2 * al * std::sqrt(pl) / s2e) - b2 / s2e;
-        if (!hit) atc_.update(pu, pl, soft > 0);
-    } else atc_.update(pu, pl, xs > 0);
+        if (!hit) atc_.update(pu, pl, pu > pl);   // taught by the energies, never by the decision it shapes
+    } else atc_.update(pu, pl, pu > pl);
     // ── its measurement window (display only) ──
     float m[4] = { kNaN, kNaN, kNaN, kNaN };
     const int K = front_.boxLen();

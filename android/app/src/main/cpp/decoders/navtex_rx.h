@@ -99,7 +99,7 @@ public:
 private:
     void run_(const fsk::Block& b);
     int chunk_() const;
-    void strobe_(double t);
+    void strobe_(double t, long long upto);   // upto: samples stored so far
     void bit_(float soft, const float* meas);
     void hypotheses_();
     void decodePair_(long long bD, long long bR, bool backfill);

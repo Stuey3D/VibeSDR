@@ -121,7 +121,6 @@ private:
     bool lostBefore_ = false; double lostAtSec_ = -1e9, lastCharSec_ = -1e9;
     std::vector<int> held_;                       // the first good frame's value, printed once the lock confirms it
     unsigned long resyncs_ = 0, good_ = 0, bad_ = 0;
-    float typ_ = 0; int typN_ = 0; bool atcWasReady_ = false;   // the typical |soft| of a frame's elements
     // AFC
     fsk::cf32 afcAcc_{}; double afcWinStart_ = 0; unsigned long afcGood_ = 0, afcBad_ = 0;
     double afcHist_[8] = {}; int afcN_ = 0;
