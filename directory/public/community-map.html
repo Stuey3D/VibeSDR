@@ -55,6 +55,8 @@
   .rxRow .listen { font: 700 11px/1 system-ui, sans-serif; letter-spacing: .08em; padding: 7px 10px; border-radius: 6px; background: #ffd34d; color: #111; text-decoration: none; white-space: nowrap; }
   .rxRow.down .listen { background: transparent; color: #8596a7; border: 1px solid #33475a; }
   .rxEmpty { padding: 12px; color: #93a3b4; font-size: 12px; }
+  .msgHead { padding: 10px 12px 4px; font: 600 10px/1.2 ui-monospace, Menlo, monospace; letter-spacing: .12em; color: #8fa1b3; text-transform: uppercase; border-top: 1px solid rgba(255,255,255,.08); }
+  .msgHead span { color: #5f7183; font-weight: 400; letter-spacing: .04em; text-transform: none; }
   .trkRow .nvTx { grid-column: 1 / -1; white-space: pre-wrap; margin: 6px 0 2px; font: 11px/1.4 ui-monospace, Menlo, monospace; color: #dfe7ef; max-height: 260px; overflow: auto; cursor: text; }
   .cmSel { display: flex; flex-wrap: wrap; gap: 4px; }
   .cmSel select { background: #1e2a36; color: #e8eef5; border: 1px solid #33475a; border-radius: 6px; padding: 5px 8px; font: 600 12px system-ui, sans-serif; }
@@ -989,11 +991,21 @@ function drawListCard(now) {
   const tabs = LIST_TABS.map((t) => ({ t, items: of(t) })).filter((x) => x.items.length);
   const cur = tabs.find((x) => x.t.id === listTab) || tabs[0];
   MC.listTabs(tabs.length > 1 ? tabs.map((x) => ({ id: x.t.id, label: x.t.label, n: x.items.length })) : [], cur ? cur.t.id : '', (id) => { listTab = id; render(); });
-  const items = cur ? cur.items.slice().sort((a, b) => b.t - a.t).slice(0, LIST_ROWS) : [];
+  // ★ 12-02 (Stuart): NAVTEX copies that arrived WITHOUT their header (no message ID — "Start lost", station not placed)
+  //   are real but headless; on the MESSAGES tab they go under their own "Partial / damaged" heading after the complete ones.
+  const partial = (i) => i.kind === 'navmsg' && !i.d.id;
+  const sorted = cur ? cur.items.slice().sort((a, b) => b.t - a.t) : [];
+  const items = (cur && cur.t.id === 'msgs' ? [...sorted.filter((i) => !partial(i)), ...sorted.filter(partial)] : sorted).slice(0, LIST_ROWS);
+  const firstPartial = items.findIndex(partial), nPartial = cur && cur.t.id === 'msgs' ? cur.items.filter(partial).length : 0;
   // ★★ beta98-2 (Stuart 11-29: nothing cut silently) the LIST draws LIST_ROWS rows (DOM, a phone); the MAP draws every one — and says so
   const more = cur && cur.items.length > items.length
     ? `<div class="rxEmpty trkMore">${esc(`Showing the newest ${items.length.toLocaleString('en-GB')} of ${cur.items.length.toLocaleString('en-GB')} — every one is on the map`)}</div>` : '';
-  const rows = items.map((it) => {
+  const rows = items.map((it, idx) => {
+    const head = idx === firstPartial && firstPartial >= 0
+      ? `<div class="msgHead">Partial / damaged · ${nPartial.toLocaleString('en-GB')} <span>— heard without their header, so no message ID or station</span></div>` : '';
+    return head + rowHtml(it);
+  }).join('') + more || `<div class="rxEmpty">${esc(SERVERS.length ? 'Nothing on the map in this filter.' : 'Finding the receivers that share…')}</div>`;
+  function rowHtml(it) {
     if (it.kind === 'navmsg') {
       const subj = it.b2 && KIT ? KIT.navtexSubject(it.b2) : '';
       const st = it.d.st ? (KIT ? KIT.navName(it.d.st, it.d.sc) : it.d.st) : 'station not placed';
@@ -1007,7 +1019,7 @@ function drawListCard(now) {
     return VibeMapChrome.mapRowHtml({ key: it.key, colour: m.colour, name: it.title + (sus ? ' ?' : ''), dim: sus,
       second: [it.modes.map((x) => CM.MODE[x].label).join(', '), it.heard[0] ? `heard by ${it.heard[0].name}${it.heard.length > 1 ? ` +${it.heard.length - 1}` : ''}` : ''].filter(Boolean).join(' · '),
       age: CM.ago(now - it.t) });
-  }).join('') + more || `<div class="rxEmpty">${esc(SERVERS.length ? 'Nothing on the map in this filter.' : 'Finding the receivers that share…')}</div>`;
+  }
   const st = statusParts();
   MC.list({ items: [], rowsHtml: rows, status: st.text, count: items.length });
   for (const k of MSG_OPEN) if (!MSG_TEXT.has(k)) msgText(k);
