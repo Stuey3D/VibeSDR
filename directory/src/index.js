@@ -15,6 +15,8 @@
 import { runMirror, serveSats, serveSatsStatus } from './sats.js';
 import { runRanks, serveRanks, serveRanksStatus } from './ranks.js';
 import { countryAt } from './countries.js';
+import { gridToLatLon, kmBetween } from './grid.js';
+import { tourOf, tourOut } from './tour.js';
 import satsCurated from './sats-curated.json' with { type: 'json' };
 
 const PING_SEC = 900;              // 15 minutes — the sdr.hu interval, arrived at independently.
@@ -195,30 +197,6 @@ async function lanColumnsFor(body, row, request) {
            lan_proof: await hmacHex(String(body.key || ''), nonce) };
 }
 
-/**
- * Maidenhead locator to the CENTRE of the square.
- *
- * ★★ The centre, not the corner. A 4-character square is ~70 x 110 km; pinning its south-west
- *    corner would put every marker consistently down-left of where the operator actually is, and
- *    for a coastal square that can be in the sea.
- */
-function gridToLatLon(grid) {
-  const g = String(grid || '').trim().toUpperCase();
-  if (!/^[A-R]{2}[0-9]{2}([A-X]{2})?$/.test(g)) return null;
-  let lon = (g.charCodeAt(0) - 65) * 20 - 180;
-  let lat = (g.charCodeAt(1) - 65) * 10 - 90;
-  lon += Number(g[2]) * 2;
-  lat += Number(g[3]) * 1;
-  if (g.length === 6) {
-    lon += (g.charCodeAt(4) - 65) * (2 / 24) + (2 / 24) / 2;
-    lat += (g.charCodeAt(5) - 65) * (1 / 24) + (1 / 24) / 2;
-  } else {
-    lon += 1;        // half of 2 degrees
-    lat += 0.5;      // half of 1 degree
-  }
-  return { lat, lon };
-}
-
 /** ★ Strip control characters and cap the length. Operator-supplied text reaches the page. */
 const clean = (s, max) => String(s ?? '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, max);
 
@@ -390,8 +368,14 @@ function expandV6(h) {
  *  ★ Too big is not an error the server sees — that would risk a ping loop dropping a working listing.
  *    The oversized status is simply not stored (a ping keeps the previous one) and logged by id. */
 const STATUS_MAX_BYTES = 16 * 1024;
+const HOME_KEYS = ['homeGrid', 'homeLocator', 'home'];
 function statusJsonFor(status, fallback, who) {
   if (!status || typeof status !== 'object' || Array.isArray(status)) return fallback;
+  // ★★★ b101 ON TOUR: a home position is never stored (tour.js) — not even if a server put one in its status by mistake.
+  if (HOME_KEYS.some((k) => k in status)) {
+    status = { ...status };
+    for (const k of HOME_KEYS) delete status[k];
+  }
   let s;
   try { s = JSON.stringify(status); } catch { return fallback; }
   if (s.length > STATUS_MAX_BYTES) {
@@ -491,12 +475,39 @@ function aliasWanted(body, kind, prev) {
 }
 const aliasOn = (row) => !(row && Number(row.alias) === 0);
 /** ★ A query that reads `alias` where the column exists and runs WITHOUT it where migration 0009 has not been applied
- *  — every alias then served exactly as before. The SQL carries the marker `/*ALIAS*\/` where `, alias` belongs. */
+ *  — every alias then served exactly as before. The SQL carries the marker `/*ALIAS*\/` where `, alias` belongs.
+ *  ★★ b101 and `/*TOUR*\/` where `, on_tour, home_country` belongs (migrations/0012-on-tour.sql): before that migration
+ *     every server is simply not on tour. Each missing column drops only its own marker. */
+const OPT_COLS = { '/*ALIAS*/': [', alias', 'alias', '0009-alias.sql'], '/*TOUR*/': [', on_tour, home_country', 'on_tour|home_country', '0012-on-tour.sql'] };
 async function withAliasCol(run, sql) {
-  try { return await run(sql.replace('/*ALIAS*/', ', alias')); } catch (e) {
-    if (!/no such column: alias/i.test(String((e && e.message) || e))) throw e;
-    console.warn('alias column missing — apply migrations/0009-alias.sql');
-    return run(sql.replace('/*ALIAS*/', ''));
+  const drop = new Set();
+  for (;;) {
+    let q = sql;
+    for (const [m, [cols]] of Object.entries(OPT_COLS)) q = q.replace(m, drop.has(m) ? '' : cols);
+    try { return await run(q); } catch (e) {
+      const col = (/no such column: (\w+)/i.exec(String((e && e.message) || e)) || [])[1] || '';
+      const m = Object.keys(OPT_COLS).find((k) => !drop.has(k) && sql.includes(k) && new RegExp(`^(${OPT_COLS[k][1]})$`).test(col));
+      if (!m) throw e;
+      console.warn(`${col} column missing — apply migrations/${OPT_COLS[m][2]}`);
+      drop.add(m);
+    }
+  }
+}
+
+/** ★★ b101 ON TOUR — work out and store a server's on_tour / home_country from what it sent (tour.js has the rule and
+ *  the privacy reasoning). `grid` is the grid the row now PUBLISHES. Only where migration 0012 has been applied (`row`
+ *  from `SELECT *` carries on_tour exactly then); written only when it changes; never throws — a listing must not be
+ *  lost to the On tour half. ★★★ The home grid is used here and dropped: it is never written anywhere. */
+async function storeTour(env, row, body, grid) {
+  if (!row || !('on_tour' in row)) return undefined;
+  const t = tourOf(grid, body && body.homeGrid, body && body.onTour);
+  if (t.onTour === Number(row.on_tour) && t.homeCountry === (row.home_country || '')) return t.onTour > 0;
+  try {
+    await env.DB.prepare('UPDATE servers SET on_tour = ?, home_country = ? WHERE id = ?').bind(t.onTour, t.homeCountry, row.id).run();
+    return t.onTour > 0;
+  } catch (e) {
+    console.error('on tour not stored', row.id, (e && e.stack) || String(e));
+    return Number(row.on_tour) > 0;
   }
 }
 
@@ -783,6 +794,13 @@ async function register(request, env) {
     }
   }
 
+  // ★★ b101 ON TOUR from the first listing (storeTour; nothing happens before migration 0012).
+  if (body.homeGrid !== undefined || body.onTour === true) {
+    try { await storeTour(env, await findServer(env, id), body, grid); } catch (e) {
+      console.error('register: on tour not stored', id, (e && e.stack) || String(e));
+    }
+  }
+
   // ★★★ THE ONLY TIME THE KEY IS EVER SENT. It cannot be recovered; a lost key means re-register.
   //     `address` is what the switch shows underneath itself — the thing the owner shares. ★ None when the owner
   //     opted out of the vibesdr.net address: the slug is still held for them, but nothing serves it.
@@ -873,6 +891,9 @@ async function ping(request, env) {
       }
     }
   }
+  /* ★★ b101 ON TOUR — decided on EVERY ping from what it carries, against the grid the listing now publishes. A server that
+   *  sends no home and no switch (every one older than b101) is at home: not on tour. */
+  const onTour = await storeTour(env, row, body, gridPos ? gridPos.grid : row.grid);
   /* ★★ THE vibesdr.net ADDRESS, ON OR OFF (0009-alias.sql) — only where the column exists (`SELECT *` returns it then),
    *  and only written when it changes. A server that sends nothing keeps the row's value; a tunnel is always on. */
   let aliased = true;
@@ -921,6 +942,9 @@ async function ping(request, env) {
     slug: row.slug || null,
     alias: aliased,
     address: row.slug && aliased ? `${row.slug}.${PUBLIC_ZONE}` : null,
+    // ★★ b101 whether the listing now reads On tour — so the owner's setup page can say so. A yes/no only: never the
+    //    home grid, never the distance. Absent before migration 0012.
+    onTour,
   });
 }
 
@@ -1010,7 +1034,7 @@ async function list(env, url, request) {
   //     not selected. See schema.sql.
   const { results } = await withAliasCol((sql) => env.DB.prepare(sql).bind(now()).all(),
     `SELECT id, name, url, kind, grid, lat, lon, country, status_json, updated_at, expires_at, slug,
-            until /*ALIAS*/
+            until /*ALIAS*/ /*TOUR*/
        FROM servers WHERE ${LIVE_WHERE} ORDER BY country, name`);
 
   const servers = (results || []).map((r) => {
@@ -1026,6 +1050,9 @@ async function list(env, url, request) {
       //   rotates; this does not.
       address: aliased && r.slug ? `${r.slug}.${PUBLIC_ZONE}` : null,
       grid: r.grid, lat: r.lat, lon: r.lon, country: r.country,
+      // ★★ b101 ON TOUR (tour.js): {onTour:true, homeCountry} while away, nothing at home. The home COUNTRY only, never
+      //    the home grid — the Worker does not even have it.
+      ...tourOut(r),
       // ★ Passed through whole, `id` included — the page addresses each radio's own
       //   /r/<id>/vibeserver.json to refresh a count the ping cannot keep current.
       radios: radiosFor(status.radios),
@@ -1219,6 +1246,8 @@ export function contributorOf(r, aliased = true) {
     ...radioIdsOf(status),
     listeners: Number(status.listeners || 0), maxListeners: Number(status.maxListeners || 0),
     pin: !!status.pin, temporary: Number(r.until) > 0,
+    // ★★ b101 ON TOUR — the map draws the parasol over the radio (tour.js tourOut: never the home grid)
+    ...tourOut(r),
     // ★★ b100 an APP-ONLY server still shares its map data (that is not the web client) — the map just draws no LISTEN link.
     ...webClientOf(status),
     updatedAt: r.updated_at,
@@ -1231,7 +1260,7 @@ async function community(env, url) {
   if (hit) return hit;
   // ★ A LIKE pre-filter keeps the read small; contributorOf() is the real test.
   const { results } = await withAliasCol((sql) => env.DB.prepare(sql).bind(now()).all(),
-    `SELECT id, name, url, grid, country, status_json, updated_at, slug, until /*ALIAS*/
+    `SELECT id, name, url, grid, country, status_json, updated_at, slug, until /*ALIAS*/ /*TOUR*/
        FROM servers WHERE ${LIVE_WHERE} AND status_json LIKE '%"communityMap":true%' ORDER BY country, name`);
   // ★★ beta98-2 (Stuart 11-29: nothing cut silently) at most COMMUNITY_MAX contributors (was a silent 500): the page reads
   //    each one itself, so this bounds the page's work, not the Worker's (the list is one cached D1 read). Past it, "total"
@@ -1374,13 +1403,6 @@ function bandsFor(status) {
 function coarsePos(grid, lat, lon) {
   const p = gridToLatLon(String(grid || '').slice(0, 4));
   return p || (Number.isFinite(+lat) && Number.isFinite(+lon) ? { lat: +lat, lon: +lon } : null);
-}
-
-function kmBetween(a, b) {
-  const R = 6371, rad = Math.PI / 180;
-  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
 const parseStatus = (s) => { try { return JSON.parse(s) || {}; } catch { return {}; } };

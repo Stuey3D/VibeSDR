@@ -295,6 +295,9 @@
   .tag.temp { color: var(--temp); border-color: var(--temp); }
   /* ★ V12 SAME NETWORK → GO DIRECT: shown only to a visitor on that server's own network (the Worker's rule). */
   .tag.lan { color: var(--phosphor); border-color: var(--phosphor); }
+  /* ★★ b101 ON TOUR — sand, a parasol before the words. Not a state colour: the marker keeps free / busy / temporary. */
+  .tag.tour { color: #e8c66a; border-color: #e8c66a; display: inline-flex; align-items: center; gap: 4px; }
+  .tag.tour svg { flex: none; }
   .lanNote { font-size: 12px; color: var(--dim); margin: 6px 0 8px; line-height: 1.5; }
   .lanNote a { color: var(--phosphor); }
   /* ★ CAPABILITY BADGES — a statement about a receiver, never decoration: drawn only when the
@@ -676,6 +679,8 @@
        while nothing could produce the state, which is the only reason a key entry should exist. -->
   <span class="lg" data-glyph="temp">Temporary share</span>
   <span class="lg" data-glyph="pin">PIN</span>
+  <!-- ★★ b101 ON TOUR: the parasol over the radio, drawn in the state colour like the radio (green here, as "free") -->
+  <span class="lg" data-glyph="tour">On tour</span>
   <span style="margin-left:auto" id="count" role="button" tabindex="0"
         title="Jump to the server list" class="countJump"></span>
 </div>
@@ -863,7 +868,7 @@
 document.addEventListener('DOMContentLoaded', () => {
   for (const el of document.querySelectorAll('.legend .lg')) {
     const k = el.dataset.glyph;
-    el.insertAdjacentHTML('afterbegin', k === 'pin' ? padlockGlyph(16) : radioGlyph(STATE_COL[k], 16));
+    el.insertAdjacentHTML('afterbegin', k === 'pin' ? padlockGlyph(16) : k === 'tour' ? tourGlyph(STATE_COL.free, 16) : radioGlyph(STATE_COL[k], 16));
   }
 });
 const STATE_COL = { free: '#28A745', busy: '#e05050', temp: '#4fc3f7', down: '#6b7785', unknown: '#ffb000' };   // the page's own --free/--busy/--temp
@@ -875,6 +880,29 @@ function radioGlyph(col, size = 22) {
     + `<path d="M14.6 8.5 19.3 3.2"/>`
     + `</svg>`;
 }
+/* ★★ b101 ON TOUR (Stuart 12-02, picked from the icon sheets: "a BIG parasol over a SMALL radio"). The same strokes, size and
+ *  drop shadow as radioGlyph, and the SAME STATE COLOUR — never a fixed colour of its own, so an on-tour marker still says
+ *  free, full, temporary or not responding. */
+function tourGlyph(col, size = 22) {
+  return `<svg class="tourGlyph" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${col}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:block;filter:drop-shadow(0 0 2px rgba(0,0,0,.9))">`
+    + `<path d="M3 10a9 7 0 0 1 18 0z"/><path d="M12 10v11"/><path d="M7.5 10c0-3 1.5-5.5 4.5-7M16.5 10c0-3-1.5-5.5-4.5-7"/>`
+    + `<rect x="14" y="15" width="7" height="5" rx="1"/><path d="M19 15l1.5-2.5"/><circle cx="16.3" cy="17.5" r=".8" fill="${col}"/>`
+    + `</svg>`;
+}
+/** ★★ b101 "On tour · home <country>" — the home COUNTRY only (the directory never has the home grid). */
+function tourText(s) {
+  if (!s || s.onTour !== true) return '';
+  return /^[A-Z]{2}$/.test(s.homeCountry || '') ? `On tour \u00b7 home ${countryName(s.homeCountry)}` : 'On tour';
+}
+function tourTag(s) {
+  const t = tourText(s);
+  if (!t) return '';
+  return `<span class="tag tour" title="This receiver is away from its usual home — listed where it is now">`
+    + `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">`
+    + `<path d="M3 10a9 7 0 0 1 18 0z"/><path d="M12 10v11"/></svg>${esc(t)}</span>`;
+}
+/** The map / list glyph for one server in state colour `col`: the parasol while on tour, else the radio. */
+const serverGlyph = (s, col, size) => (s && s.onTour === true ? tourGlyph(col, size) : radioGlyph(col, size));
 function padlockGlyph(size = 22) {
   const col = '#ffd23f';
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${col}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:block;filter:drop-shadow(0 0 2px rgba(0,0,0,.9))">`
@@ -1846,7 +1874,7 @@ function serverBlock(s) {
   return `<details class="srv${s.unreachable ? ' down' : ''}" data-key="srv:${esc(s.id || s.name)}">
     <summary>
       <i class="dot ${st.cls}" title="${esc(st.label)}">${s.pin ? padlockGlyph(18)
-        : radioGlyph(STATE_COL[String(st.cls).replace(/^sh-/, '')] || st.colour || STATE_COL.unknown, 18)}</i>
+        : serverGlyph(s, STATE_COL[String(st.cls).replace(/^sh-/, '')] || st.colour || STATE_COL.unknown, 18)}</i>
       <span>${esc(s.name)}</span>
       ${s.battery && typeof s.battery.level === 'number'
         ? `<span class="battWrap" title="${s.battery.paused ? 'Low power state — the battery is being protected; back when it has charged' : (s.battery.charging ? `Battery ${s.battery.level}%, charging` : `Battery ${s.battery.level}%, not charging`)}">${batteryIcon(s.battery.level, s.battery.charging, s.battery.paused)}</span>`
@@ -1856,6 +1884,7 @@ function serverBlock(s) {
             : 'Every receiver here has its own PIN — none is open to everyone'}">\u{1F512} PIN</span>` : ''}
       <!-- ★ No 'tunnel' tag: how a server reaches the internet is the operator's business, and
            the word only asked a listener a question they cannot answer (Stuart, 2026-09-16). -->
+      ${tourTag(s)}
       ${shareLeft(s) > 0 ? `<span class="tag temp" title="This listing ends when the share does — the receiver stays running, it just stops being advertised here">Temporary share \u00b7 ${esc(untilText(shareLeft(s)))} left</span>` : ''}
       <!-- ★★ THE COUNT BELONGS TO THE RADIO, NOT THE SERVER. A machine can hold several receivers
            with different occupancy, so "2/10 listening" beside the server NAME is only ever true
@@ -3673,7 +3702,9 @@ function drawServerMarkers() {
     // ★ A PIN'd server wears the padlock; a group takes the glyph of its best state and a count.
     const pinned = group.every((g) => g.pin);
     // ★ The state carries its own colour (the page's --free/--busy/--temp); the key is the class.
-    const glyph = pinned ? padlockGlyph(24) : radioGlyph(STATE_COL[String(cls).replace(/^sh-/, '')] || st.colour || STATE_COL.unknown, 24);
+    // ★★ b101 ON TOUR: the parasol over the radio when every server under this marker is on tour — same state colour.
+    const glyphCol = STATE_COL[String(cls).replace(/^sh-/, '')] || st.colour || STATE_COL.unknown;
+    const glyph = pinned ? padlockGlyph(24) : group.every((g) => g.onTour === true) ? tourGlyph(glyphCol, 24) : radioGlyph(glyphCol, 24);
     L.marker([lat, lon], {
       title: group.map((g) => g.name).join(', '),
       icon: L.divIcon({
@@ -3682,7 +3713,7 @@ function drawServerMarkers() {
       }),
       pane: 'servers',
     }).addTo(markers).bindPopup(
-      group.map((g) => { const gs = state(g); return `<b>${esc(g.name)}</b>${serverShut(g) ? ' \u{1F512}' : ''}<br>${esc(g.grid)} · ${esc(gs.label)}<br>`
+      group.map((g) => { const gs = state(g); return `<b>${esc(g.name)}</b>${serverShut(g) ? ' \u{1F512}' : ''}<br>${esc(g.grid)} · ${esc(gs.label)}${tourText(g) ? ` · ${esc(tourText(g))}` : ''}<br>`
         + `<a href="${esc(listenUrl(g))}" target="_blank" rel="noopener noreferrer">Listen</a>`; }).join('<hr style="border:0;border-top:1px solid #333;margin:6px 0">'),
       { maxWidth: 260 }
     );
