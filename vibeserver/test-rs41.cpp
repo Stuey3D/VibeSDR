@@ -280,6 +280,106 @@ int main(int argc, char** argv) {
         CHECK(!std::isfinite(temperature(part, meas)), "50 of 51: not yet calibrated");
     }
 
+    std::printf("4b. b101 humidity, pressure, dew point (vibe_rs41.h — unverified on air; checked against their own maths)\n");
+    {
+        // ★ the reference functions against published values
+        CHECK(std::fabs(satVapourPa(0) - 611.2) < 1.0, "eₛ(0 °C) %.1f Pa (611.2)", satVapourPa(0));
+        CHECK(std::fabs(satVapourPa(20) - 2339) < 3.0, "eₛ(20 °C) %.0f Pa (2339)", satVapourPa(20));
+        CHECK(std::fabs(satVapourPa(-40) - 18.9) < 0.3, "eₛ(−40 °C) %.2f Pa over water (18.9)", satVapourPa(-40));
+        CHECK(std::fabs(isaPressureHpa(0) - 1013.25) < 0.01, "ISA sea level %.2f hPa", isaPressureHpa(0));
+        CHECK(std::fabs(isaPressureHpa(5000) - 540.48) < 0.2, "ISA 5 km %.2f hPa (US Std Atm 1976, geometric: 540.48)", isaPressureHpa(5000));
+        CHECK(std::fabs(isaPressureHpa(11000) - 227.00) < 0.2, "ISA 11 km %.2f hPa (227.00)", isaPressureHpa(11000));
+        CHECK(std::fabs(isaPressureHpa(30000) - 11.97) < 0.1, "ISA 30 km %.2f hPa (11.97)", isaPressureHpa(30000));
+        CHECK(std::fabs(dewPointC(20, 50) - 9.26) < 0.05, "dew point 20 °C 50 %% → %.2f °C (9.26)", dewPointC(20, 50));
+        CHECK(std::fabs(dewPointC(-10, 100) + 10) < 0.01, "dew point at saturation = the temperature");
+
+        // ★ a calibration whose humidity model is known in closed form: C = 40…60 pF across the references, H0 = 45,
+        //   H1 = 1 → Cp = C/45 − 1; the matrix RHs = −10 + 900·Cp (no τ terms), no pressure correction
+        vibers41tx::Sonde s(7);
+        auto putF = [&](int off, float v) { std::memcpy(s.cal + off, &v, 4); };
+        putF(kCalCf1, 40.f); putF(kCalCf2, 60.f); putF(kCalH, 45.f); putF(kCalH + 4, 1.f);
+        for (int i = 0; i < 42; ++i) putF(kCalMtxU + 4 * i, 0.f);
+        putF(kCalMtxU, -10.f); putF(kCalMtxU + 4 * 6, 900.f);
+        for (int i = 0; i < 3; ++i) putF(kCalCorHp + 4 * i, 0.f);
+        for (int i = 0; i < 12; ++i) putF(kCalCorHt + 4 * i, 0.f);
+        putF(kCalCo2, s.getF(kCalCo1)); putF(kCalCo2 + 4, s.getF(kCalCo1 + 4)); putF(kCalCo2 + 8, s.getF(kCalCo1 + 8));
+        putF(kCalT2, 1.f); putF(kCalT2 + 4, 0.f); putF(kCalT2 + 8, 0.f);
+        std::memcpy(s.cal + kCalType, "RS41-SG   ", 10);
+        Calibration cal; for (int i = 0; i < kCalSubframes; ++i) cal.add(i, s.cal + 16 * i);
+        // the PT1000 counts for a temperature (the transmitter's own rule: 200 counts/Ω, 50 Ω offset)
+        auto ptCounts = [&](double tC, uint32_t* m3) {
+            const double c0 = s.getF(kCalCo1), c1 = s.getF(kCalCo1 + 4), c2 = s.getF(kCalCo1 + 8);
+            const double R = (-c1 + std::sqrt(c1 * c1 - 4 * c2 * (c0 - tC))) / (2 * c2);
+            m3[0] = uint32_t(std::lround(200 * (R + 50))); m3[1] = uint32_t(std::lround(200 * (750 + 50))); m3[2] = uint32_t(std::lround(200 * (1100 + 50)));
+        };
+        uint32_t meas[12] = {0};
+        ptCounts(-20.0, meas); ptCounts(-20.0, meas + 6);
+        meas[4] = 400000; meas[5] = 600000; meas[3] = 500000;      // half way: C = 50 pF → Cp = 1/9 → RHs = 90 %
+        const double t = temperature(cal, meas), tu = humiditySensorTemperature(cal, meas);
+        CHECK(std::fabs(t + 20) < 0.02 && std::fabs(tu + 20) < 0.02, "air %.3f, sensor %.3f °C (both −20)", t, tu);
+        const double rh = humidity(cal, meas, t, tu, NAN);
+        CHECK(std::fabs(rh - 90.0) < 0.05, "RH %.2f %% (90: the sensor at the air's temperature)", rh);
+        // the sensor HEATED 5 K above the air: the same reading means more water in the air (eₛ(Tu)/eₛ(T))
+        ptCounts(-15.0, meas + 6);
+        const double tu2 = humiditySensorTemperature(cal, meas);
+        meas[3] = 475000;                                         // Cp = 47.5/45 − 1 = 0.0556 → RHs = 40 %
+        const double rh2 = humidity(cal, meas, t, tu2, NAN), want2 = 40.0 * satVapourPa(tu2) / satVapourPa(t);
+        CHECK(std::fabs(rh2 - want2) < 0.05 && rh2 > 60 && rh2 < 70, "heated sensor: RH %.2f %% (40 × eₛ(−15)/eₛ(−20) = %.2f)", rh2, want2);
+        // implausible results are dropped, not clamped into view
+        meas[3] = 600000;                                           // C = 60 → RHs = 290 % → NAN
+        CHECK(!std::isfinite(humidity(cal, meas, t, tu, NAN)), "290 %% from a wrong calibration: dropped");
+        meas[3] = 454800;                                           // C = 45.48 → RHs = −0.4 % → clamped to 0
+        CHECK(humidity(cal, meas, t, tu, NAN) == 0.0, "−0.4 %%: shown as 0");
+        // the pressure correction: a = corHp, with every corHt = 0 it does nothing; with one set it moves Cp
+        putF(kCalCorHp, 0.5f); putF(kCalCorHt, 0.01f);
+        Calibration calP; for (int i = 0; i < kCalSubframes; ++i) calP.add(i, s.cal + 16 * i);
+        meas[3] = 500000;
+        const double rhP = humidity(calP, meas, t, tu, 500.0);
+        // bp₀ = a·(p/(1+a·p) − 1/(1+a)), p = 0.5 bar, a = 0.5 → 0.5·(0.4 − 0.6667) = −0.1333; corr = −0.1333 × 0.01
+        const double wantP = -10 + 900 * (1.0 / 9 + 0.001333333);
+        CHECK(std::fabs(rhP - wantP) < 0.05, "pressure-corrected RH %.2f %% (%.2f)", rhP, wantP);
+        CHECK(std::fabs(humidity(calP, meas, t, tu, NAN) - 90.0) < 0.05, "no pressure known: no correction");
+        // an incomplete calibration: nothing
+        Calibration part; for (int i = 0; i < 50; ++i) part.add(i, s.cal + 16 * i);
+        CHECK(!std::isfinite(humidity(part, meas, t, tu, NAN)) && !std::isfinite(humiditySensorTemperature(part, meas)), "50 of 51: no humidity");
+
+        // PRESSURE: only an RS41-SGP. P = P0 + P4·x with x = P24 / ((f − f1)/(f2 − f1)), every other coefficient 0
+        CHECK(!std::isfinite(pressureHpa(cal, meas, 10.0)), "an RS41-SG: no pressure");
+        std::memcpy(s.cal + kCalType, "RS41-SGP  ", 10);
+        for (int i = 0; i < 18; ++i) putF(kCalP + 4 * i, 0.f);
+        putF(kCalP + 4 * 0, 100.f);      // P[0]
+        putF(kCalP + 4 * 1, 800.f);      // P[4]  (the documented order: 0, 4, 8, …)
+        putF(kCalP + 4 * 6, 0.5f);       // P[24]
+        putF(kCalP + 4 * 7, 1.f);        // P[1]: × the module's temperature
+        Calibration sgp; for (int i = 0; i < kCalSubframes; ++i) sgp.add(i, s.cal + 16 * i);
+        CHECK(hasPressureSensor(sgp) && !hasPressureSensor(cal), "the type string picks the SGP");
+        meas[9] = 300000; meas[10] = 200000; meas[11] = 400000;     // ratio 0.5 → x = 1
+        const double p = pressureHpa(sgp, meas, 12.0);
+        CHECK(std::fabs(p - (100 + 800 + 12)) < 0.01, "pressure %.2f hPa (912)", p);
+        CHECK(!std::isfinite(pressureHpa(sgp, meas, NAN)), "no module temperature: no pressure");
+        meas[9] = 210000;                                           // x = 10 → 8 112 hPa: not air
+        CHECK(!std::isfinite(pressureHpa(sgp, meas, 12.0)), "8 112 hPa: dropped");
+
+        // ★ the published frame example (bazjo/RS41_Decoding RS41-SGP "7A-MEAS" + its subframe table): the air and the
+        //   humidity sensor's temperatures from the documented counts and coefficients. The document gives no decoded
+        //   values, so this is a PLAUSIBILITY check of the layout (both in the troposphere's range), not a reference.
+        {
+            Calibration doc;
+            uint8_t z[16] = {0};
+            for (int i = 0; i < kCalSubframes; ++i) doc.add(i, z);
+            auto put = [&](int off, float v) { std::memcpy(doc.bytes + off, &v, 4); };
+            put(kCalRf1, 750.0f); put(kCalRf2, 1100.0f);
+            put(kCalCo1, -243.9108f); put(kCalCo1 + 4, 0.187654f); put(kCalCo1 + 8, 8.2e-06f);
+            put(kCalT1, 1.279928f); put(kCalT1 + 4, -0.063965678f); put(kCalT1 + 8, 0.0038336662f);
+            put(kCalCo2, -243.9108f); put(kCalCo2 + 4, 0.187654f); put(kCalCo2 + 8, 8.2e-06f);
+            put(kCalT2, 1.3234462f); put(kCalT2 + 4, -0.01772682f); put(kCalT2 + 8, 0.0073917112f);
+            const uint32_t m[12] = { 152271, 131114, 190364, 560423, 493487, 561479, 142283, 131115, 190365, 354057, 304878, 438014 };
+            const double ta = temperature(doc, m), th = humiditySensorTemperature(doc, m);
+            std::printf("   the documented frame: air %.2f °C, humidity sensor %.2f °C\n", ta, th);
+            CHECK(ta > -60 && ta < 20 && th > -60 && th < 20, "documented example in range");
+        }
+    }
+
     std::printf("5. the FM discriminator (SIMD vs double precision)\n");
     {
         std::vector<cf32> z(1001);

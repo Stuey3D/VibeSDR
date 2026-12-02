@@ -7,7 +7,8 @@
 //     serial whatever the channel). A row exists only once a frame proved it (Reed–Solomon + the status block's CRC +
 //     a plausible serial). Bounded: 64 rows, 400 track points each.
 // ★★★ NEVER A GUESSED PTU: the temperature appears only once all 51 calibration subframes are in; until then the row
-//     says how many ("calibration 17 of 51"). Humidity and pressure are not decoded (RS41.md says why).
+//     says how many ("calibration 17 of 51"). ★ b101 humidity (+ dew point) and, on an RS41-SGP, pressure the same way
+//     (vibe_rs41.h humidity / pressureHpa — UNVERIFIED ON AIR, RS41.md).
 #pragma once
 #include "vibe_rs41_rx.h"
 #include "vibe_map_ceiling.h"
@@ -78,6 +79,7 @@ struct SondeRow {
     bool encrypted = false;
     Calibration cal;
     double temp = NAN, tempAt = -1;
+    double rh = NAN, pres = NAN, dew = NAN;   ///< ★ b101 %RH, hPa (RS41-SGP only), °C — all from the last PTU block
     std::vector<TrackPt> track;
 };
 
@@ -115,6 +117,13 @@ public:
         } else if (f.ptuOk) {
             const double t = temperature(r->cal, f.meas);
             if (std::isfinite(t)) { r->temp = t; r->tempAt = now; }
+            // ★ b101 humidity, pressure, dew point — each only from THIS frame's counts (a stale one is never kept beside a
+            //   fresh temperature): the sensor's pressure on an RS41-SGP, else the standard atmosphere at the GPS height
+            r->pres = pressureHpa(r->cal, f.meas, f.pSensorC);
+            const double h = f.posOk ? f.alt : r->alt;
+            const double pForRh = std::isfinite(r->pres) ? r->pres : isaPressureHpa(h);
+            r->rh = std::isfinite(t) ? humidity(r->cal, f.meas, t, humiditySensorTemperature(r->cal, f.meas), pForRh) : NAN;
+            r->dew = std::isfinite(r->rh) ? dewPointC(t, r->rh) : NAN;
         }
         if (f.posOk) {
             r->lat = f.lat; r->lon = f.lon; r->alt = f.alt; r->vE = f.vE; r->vN = f.vN; r->vU = f.vU; r->sats = f.sats; r->posAt = now;
@@ -215,6 +224,10 @@ public:
                 o += b;
             }
             if (r->tempAt >= 0 && (rs ? r->cal.complete() : (calOf > 0 && calN >= calOf))) { std::snprintf(b, sizeof b, ",\"temp\":%.1f", r->temp); o += b; }
+            // ★ b101 humidity / dew point / pressure (RS41 only, complete calibration only — the functions return NAN otherwise)
+            if (rs && std::isfinite(r->rh)) { std::snprintf(b, sizeof b, ",\"rh\":%.1f", r->rh); o += b; }
+            if (rs && std::isfinite(r->dew)) { std::snprintf(b, sizeof b, ",\"dew\":%.1f", r->dew); o += b; }
+            if (rs && std::isfinite(r->pres)) { std::snprintf(b, sizeof b, ",\"pres\":%.1f", r->pres); o += b; }
             if (!r->track.empty()) {
                 o += ",\"track\":[";
                 const size_t n = r->track.size(), step = (n + maxPts - 1) / std::max<size_t>(1, maxPts);
