@@ -419,6 +419,50 @@ static void testAdaptive() {
     std::vector<float> ya(x.begin(), x.begin() + sr * 2), yb(ya);
     run(a, ya, 960); run(b, yb, 960);
     ok(std::memcmp(ya.data(), yb.data(), ya.size() * sizeof(float)) == 0, "Adaptive off must be today's NR exactly");
+
+    /* ★★★ Stuart 12-02 (RX888, Radio Caroline 648 kHz SAM, meter "SNR 38"): web slider 75 % = 0.9375 (vfoDsp nrStrength).
+     *  (1) a strong station settles to kAutoFloor × the slider within ~20 s (to within the 0.04 hysteresis band);
+     *  (2) the strength in use is never above the slider, at any block;
+     *  (3) 100 % → 75 %: the badge read NR87 then stuck at NR78 — the slider is a hard ceiling, at once;
+     *  (4) NaN SNR (unknown) = the whole slider: documented, so the server must never hand the NR a NaN its meter does
+     *      not show (local_sdr_shim.cpp meterSnr). */
+    {
+        const float s75 = 60.0f / 80.0f * 1.25f;   // 0.9375
+        VoiceNR c(sr); c.setStrength(s75); c.setAuto(true);
+        std::vector<float> w(x); bool over = false; float at20 = -1;
+        for (size_t i = 0; i < n + (size_t)sr * 6; i += 960) {
+            const size_t j = i % (n - 960);
+            c.setChannelSnrDb(38.0f);
+            c.process(w.data() + j, 960);
+            over = over || c.strengthInUse() > c.strength() + 1e-6f;
+            if (i >= (size_t)sr * 20 && at20 < 0) at20 = c.strengthInUse();
+        }
+        const float want = VoiceNR::kAutoFloor * s75;
+        std::printf("   slider 75 %% (%.4f), SNR 38 dB: in use after 20 s %.4f (target %.4f)\n", s75, at20, want);
+        ok(at20 >= want - 1e-4f && at20 <= want + 0.04f + 1e-4f, "SNR 38 dB did not settle to the floor × slider within 20 s");
+        ok(!over, "Adaptive NR went above the slider");
+
+        // (3) 100 % (2.0) at an unknown SNR, then 75 %: at once, and it stays there
+        VoiceNR d(sr); d.setStrength(2.0f); d.setAuto(true);
+        std::vector<float> v(x.begin(), x.begin() + sr * 4);
+        for (size_t i = 0; i + 960 <= v.size() / 2; i += 960) { d.setChannelSnrDb(NAN); d.process(v.data() + i, 960); }
+        const float before = d.strengthInUse();
+        d.setStrength(s75);
+        const float now = d.strengthInUse();
+        float worst = now;
+        for (size_t i = v.size() / 2; i + 960 <= v.size(); i += 960) { d.setChannelSnrDb(NAN); d.process(v.data() + i, 960); worst = std::max(worst, d.strengthInUse()); }
+        std::printf("   100 %% → 75 %%: in use %.4f → %.4f at once, highest after %.4f\n", before, now, worst);
+        ok(now <= s75 + 1e-6f && worst <= s75 + 1e-6f, "lowering the slider left the strength in use above it");
+        // the old parking case: 78 % (0.975) → 75 % (0.9375) is inside the 0.04 hysteresis band
+        VoiceNR e(sr); e.setStrength(0.975f); e.setAuto(true);
+        std::vector<float> u(x.begin(), x.begin() + sr * 2);
+        for (size_t i = 0; i + 960 <= u.size() / 2; i += 960) { e.setChannelSnrDb(NAN); e.process(u.data() + i, 960); }
+        e.setStrength(s75);
+        for (size_t i = u.size() / 2; i + 960 <= u.size(); i += 960) { e.setChannelSnrDb(NAN); e.process(u.data() + i, 960); }
+        ok(e.strengthInUse() <= s75 + 1e-6f, "78 % → 75 %: the hysteresis parked the strength above the slider");
+        // (4) NaN = the whole slider
+        ok(std::fabs(e.strengthInUse() - s75) < 1e-6f, "unknown SNR (NaN) must run the whole slider");
+    }
 }
 
 static void testCost() {

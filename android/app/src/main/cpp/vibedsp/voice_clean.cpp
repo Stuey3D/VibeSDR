@@ -302,7 +302,11 @@ void VoiceNR::applyStrength() {
 void VoiceNR::setStrength(float s) {
     if (!(s >= 0.0f)) s = 0.0f;
     userStrength_ = std::min(s, 2.0f);
-    if (!auto_) { strength_ = userStrength_; applyStrength(); }
+    // ★★★ THE SLIDER IS A HARD CEILING (Stuart 12-02: 100 % → 75 %, the badge read NR87 then stuck at NR78). Lowered
+    //     under the strength in use, AUTO drops to it AT ONCE — never a glide down from above, and never parked there
+    //     by the hysteresis below (78 % = 0.975 vs 75 % = 0.9375 is a 0.0375 gap, inside its 0.04). AUTO's own moves
+    //     below the ceiling still glide.
+    if (!auto_ || strength_ > userStrength_) { strength_ = userStrength_; applyStrength(); }
 }
 
 /* ★★★ NR AUTO (Stuart 12-02: "when the station comes in super strong the NR won't be needed as much so it could back off
@@ -310,7 +314,10 @@ void VoiceNR::setStrength(float s) {
  *     follows the channel's SNR (setChannelSnrDb — VibeServer's sig.snr, passband over noise in the same bandwidth):
  *     ≤ kAutoLoDb → the whole slider, ≥ kAutoHiDb → kAutoFloor of it (a little hiss shaping stays), a raised-cosine
  *     between. UP fast (τ 0.25 s: catch the hiss as a fade lets it in), DOWN slow (τ 4 s: no pumping) — and never more
- *     than ~1 dB of floor per frame, so the gain floor glides. Unknown SNR (NaN) = the whole slider (as AUTO off).
+ *     than ~1 dB of floor per frame, so the gain floor glides. Unknown SNR (NaN) = the whole slider (as AUTO off) — so a
+ *     caller must hand it a real figure: VibeServer passes the one its signal meter shows (local_sdr_shim.cpp, sig.snr,
+ *     else the meter's own chan − floor fallback), never a NaN the meter does not show.
+ *     ★★★ strengthInUse() ≤ strength() ALWAYS: lowering the slider under the strength in use takes effect at once.
  *     Everything else — the broadcast-music hint, the carrier-aware fade — reads the strength in use, so they stack:
  *     strong → light NR with full instrument protection; fading → the slider's NR, and the fade eases the hiss down. */
 float VoiceNR::autoFactor(float snrDb) {
@@ -327,11 +334,13 @@ void VoiceNR::autoStep_() {
     float target = userStrength_ * autoFactor(snrDb_);
     // ★ hysteresis: a target within 0.04 of where we are is where we are — the SNR's own wander does not pump the NR
     if (std::fabs(target - strength_) < 0.04f) target = strength_;
+    if (strength_ > userStrength_) { strength_ = userStrength_; applyStrength(); return; }   // ★★★ the ceiling (setStrength)
     const float dt = (float)h_ / rate_;
     const float a = target > strength_ ? 1.0f - std::exp(-dt / 0.25f) : 1.0f - std::exp(-dt / 4.0f);
     float next = strength_ + a * (target - strength_);
     const float maxStep = 0.03f;                                          // ≈ 1 dB of floor per frame at most
     next = std::max(strength_ - maxStep, std::min(strength_ + maxStep, next));
+    next = std::min(next, userStrength_);                                // never above the slider
     if (std::fabs(next - strength_) > 1e-5f) { strength_ = next; applyStrength(); }
 }
 

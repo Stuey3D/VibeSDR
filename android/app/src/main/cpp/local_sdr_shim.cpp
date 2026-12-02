@@ -18033,11 +18033,18 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     double lin = 0.0;
                     for (int o = -hw2; o <= hw2; o++) lin += std::pow(10.0, dbAt(cb + o) / 10.0);
                     const int wb = std::max(hw2 * 8, (int)std::lround(50e3 / binHz));
-                    const int lo = std::max(-nBinsAll / 2 + nBinsAll / 16, cb - wb), hi = std::min(nBinsAll / 2 - 1 - nBinsAll / 16, cb + wb);
-                    const int span = hi - lo + 1;
-                    const int stride = std::max(1, span / 1024);
-                    snrWin.clear();
-                    for (int k = lo; k <= hi; k += stride) if (k < cb - hw2 || k > cb + hw2) snrWin.push_back(dbAt(k));
+                    /* ★★★ THE EDGE GUARD (the outer 1/16 each side: an IQ capture's anti-alias roll-off) IS A PREFERENCE, NOT A
+                     *  WALL (Stuart 12-02, RX888, Radio Caroline 648 kHz in SAM: no sig.snr at all, so the meter fell back to
+                     *  chan − floor and read "SNR 38" while Adaptive NR got NaN and ran the whole slider). On the RX888 the
+                     *  outer 1/16 of a 0–32 MHz capture is 0–2 MHz — ALL of LW and MW — and a real-sampled capture has no
+                     *  roll-off there to avoid. A window the guard leaves (nearly) empty takes the capture's own edges. */
+                    auto fill = [&](int lo, int hi) {
+                        snrWin.clear();
+                        const int stride = std::max(1, (hi - lo + 1) / 1024);
+                        for (int k = lo; k <= hi; k += stride) if (k < cb - hw2 || k > cb + hw2) snrWin.push_back(dbAt(k));
+                    };
+                    fill(std::max(-nBinsAll / 2 + nBinsAll / 16, cb - wb), std::min(nBinsAll / 2 - 1 - nBinsAll / 16, cb + wb));
+                    if (snrWin.size() < 64) fill(std::max(-nBinsAll / 2, cb - wb), std::min(nBinsAll / 2 - 1, cb + wb));
                     if (snrWin.size() < 8) return NAN;
                     const size_t q = snrWin.size() / 10;
                     std::nth_element(snrWin.begin(), snrWin.begin() + q, snrWin.end());
@@ -18050,12 +18057,18 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     const double r = lin / nLin;
                     return r > 0.0 ? (float)std::max(0.0, 10.0 * std::log10(r)) : NAN;
                 };
+                /* ★★★ ADAPTIVE NR FOLLOWS THE FIGURE THE METER SHOWS — exactly. The clients' meter reads sig.snr when it is
+                 *  sent and otherwise its own max(0, chan − floor) (web main.ts, the `snr` const by snrSmooth); Adaptive NR
+                 *  gets the same: a NaN here ran the whole slider under a meter reading "SNR 38" (RX888 MW, 12-02). */
+                auto meterSnr = [&](float snrDb, float chanDb) -> float {
+                    if (std::isfinite(snrDb)) return snrDb;
+                    return chanDb > -1e8f && std::isfinite(floorDb) ? std::max(0.0f, chanDb - floorDb) : NAN;
+                };
                 for (auto& p : peers) {
                     float mine = peak;                       // shared VFO — the fallback
                     float mySnr = NAN;                       // ★ b101 channel SNR (chanSnrDb above)
                     if (const auto& c = p.dsp) {
                         mySnr = chanSnrDb(c->snrFloor, c->vfoHz - rtlCenter.load() - hwOffsetHz(), c->bwHz);
-                        c->chanSnr.store(mySnr, std::memory_order_relaxed);   // ★★★ for Adaptive NR (onClientAudio)
                         const double off = c->vfoHz - rtlCenter.load() - hwOffsetHz();
                         const int cb = (int)llround(off / binHz);
                         const int hw2 = std::max(1, (int)(c->bwHz / 2.0 / binHz));
@@ -18066,13 +18079,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         }
                         mine = pk;
                         c->sigChanDb.store(pk, std::memory_order_relaxed);
+                        c->chanSnr.store(meterSnr(mySnr, pk), std::memory_order_relaxed);   // ★★★ for Adaptive NR (onClientAudio)
                         /* ★★★ THE VISIT VERDICT, ACCUMULATED WHERE THE NUMBERS ALREADY ARE.
                          *  Everything here is per-listener state on their own ClientDsp, so two
                          *  people on a shared receiver get two honest verdicts. */
                         c->visit.observe(c->vfoHz, c->bwHz, pk - floorDb, (long long)time(nullptr));
                     } else if (peak > -1e8f) {
                         mySnr = chanSnrDb(sharedSnrFloor_, audioFreq.load() - rtlCenter.load() - hwOffsetHz(), vfoBwHz.load());
-                        sharedChanSnr_.store(mySnr, std::memory_order_relaxed);   // ★★★ for the shared NR's Adaptive mode
+                        sharedChanSnr_.store(meterSnr(mySnr, peak), std::memory_order_relaxed);   // ★★★ for the shared NR's Adaptive mode
                         /* ★★★ AND ON EVERY OTHER RADIO. Without a ClientDsp there is one VFO and
                          *  this listener hears it, so ITS passband peak is their signal. This
                          *  branch did not exist, and that is the whole reason the Heard column was

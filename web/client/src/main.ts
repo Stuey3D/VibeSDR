@@ -7177,7 +7177,10 @@ function updateStatus() {
     /* ★★ BOXED, LIKE THE APP. Two or three bare letters at the end of a dense status row read as
      *  leftover text; the app gives them a tinted pill so they say "this is ON" at a glance, and
      *  the two clients should not disagree about what an enabled setting looks like. */
-    tagEl.innerHTML = [nrOn ? (nrAutoOn && nrLiveShown >= 0 ? `NR${nrLiveShown}` : 'NR') : '', nbOn ? 'NB' : '', notchOn ? 'AN' : '']
+    // ★★★ the slider is the maximum, so the badge never reads above it (Stuart 12-02: slider 75, badge NR78) — the server
+    //     clamps too (VoiceNR::setStrength); this keeps the badge honest against a server that predates that
+    const nrSliderPct = Number(($('nr') as HTMLInputElement | null)?.value) || 0;
+    tagEl.innerHTML = [nrOn ? (nrAutoOn && nrLiveShown >= 0 ? `NR${Math.min(nrLiveShown, nrSliderPct)}` : 'NR') : '', nbOn ? 'NB' : '', notchOn ? 'AN' : '']
       .filter(Boolean).map((t) => `<b class="dspTag">${t}</b>`).join('');
   }
   // ★ And say what they MEAN on hover — the row has room for a label, not for a sentence.
