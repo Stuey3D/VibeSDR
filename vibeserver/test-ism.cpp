@@ -5,6 +5,7 @@
 // and a CPU row. docs/v12/ISM-DECODER.md §Tests.
 // ★ Silent: no audio anywhere. ★ The encoders below are written from the specs, independently of the decoders' code
 //   paths (bits → runs), so a decoder that misreads a spec fails here.
+#include <functional>
 #include "vibe_ism_service.h"
 #include <chrono>
 #include <cstdio>
@@ -1862,6 +1863,111 @@ static void testSec2() {
  *  Funkbus check nibble. */
 static void testCleanIsm() {
     printf("\n── clean-room ISM rewrite: the spec's worked examples ──\n");
+    /* ★★ THE PI 500's 433 MHz SUSPECTS (12-02, 15:50–16:24 UTC, ~7 °C): "Renault · 85 PSI · -21 °C" ×11, "Audi pressure
+     *  alert · 28 PSI · 112 °C", "Schrader RDC3 · 62 PSI · -33 °C", "Auriol HG02832 · 51.2 °C". A sweep of 1500 random
+     *  Hyundai/Kia VDO frames had 4 also read as Renault (e.g. 659 kPa / -19 °C: the head of the longer frame passed
+     *  Renault's CRC-8), and 1500 BMW Gen5 frames had 3 also read as the 8-byte Audi alert — the pre-rewrite build the
+     *  same (black box). These exact frames must now be their own make only. */
+    {
+        auto runAt250 = [](const Runs& r, bool fsk, uint32_t seed) {
+            Sig s{r}; s.fsk = fsk; s.devHz = 38e3; s.offHz = 60e3; s.startS = 0.1;   // the detector learns the noise first
+            return runFront(synth({s}, 250e3, 0.25, 0.02, seed), 250e3);
+        };
+        for (int pass = 0; pass < 2; ++pass) {
+            std::mt19937 rng(12345);
+            const std::vector<int> hit = pass == 0 ? std::vector<int>{33, 370, 747, 1135} : std::vector<int>{68, 454, 1066};
+            for (int k = 0, h = 0; k <= hit.back(); ++k) {
+                const uint32_t id = rng(); const int p = 120 + int(rng() % 100), t = int(rng() % 40) - 5;
+                Runs r;
+                if (pass == 0) r = hyundaiVdoTx(id, p, t);
+                else {
+                    const uint8_t s7 = uint8_t(rng()), s8 = uint8_t(rng()), s9 = uint8_t(rng());
+                    std::vector<uint8_t> by = { 0x03, uint8_t(id >> 24), uint8_t(id >> 16), uint8_t(id >> 8), uint8_t(id), uint8_t(p / 2), uint8_t(t + 52), s7, s8, s9 };
+                    by.push_back(crc8(by.data(), 10, 0x2F, 0xAA));
+                    std::string c = "1010 1010 1010 1010 1010 1010 0101 1001"; mcChips(c, bytesToBits(by), true); r = chipsToRuns(c + "0", 25);
+                }
+                if (k != hit[size_t(h)]) continue;
+                ++h;
+                const auto got = runAt250(r, true, uint32_t(k + 1));
+                const char* want = pass == 0 ? "Hyundai / Kia" : "BMW Gen4/Gen5";
+                bool mine = false, other = false;
+                for (const auto& o : got) { if (o.model.find(want) != std::string::npos) mine = true; else other = true; }
+                CHECK(mine && !other, "%s frame %d: read as its own make only (%zu readings%s%s)", want, k, got.size(),
+                      got.empty() ? "" : ", e.g. ", got.empty() ? "" : got.back().model.c_str());
+            }
+        }
+        /* ★★ THE ALL-FAMILY SWEEP (12-02): every TPMS family's random frames through the whole decoder chain. Before the
+         *  fixes: 25 % of Schrader EG53MA4 frames read as an Interlogix "smoke" sensor (and ~20 % of GM aftermarket / Gear
+         *  Hive), 13 % of truck frames as an Abarth, 1 % of Jansite TY02S as an Abarth, 0.7 % of Airpuxem as a Hyundai.
+         *  Each must now stay under 4 % read as another make (the residue is ~1 %), and be read as itself. */
+        {
+            struct Sw { const char* name; bool fsk; const char* model; std::function<Runs(std::mt19937&)> tx; };
+            auto U = [](std::mt19937& g, int lo, int hi) { return lo + int(g() % unsigned(hi - lo + 1)); };
+            const std::vector<Sw> sw = {
+                {"EG53MA4", false, "EG53MA4", [&](std::mt19937& g) { return eg53Tx(g() & 0xFFFFFF, U(g, 70, 100), U(g, 40, 100)); }},
+                {"GM aftermarket", false, "GM aftermarket", [&](std::mt19937& g) { return gmTx((uint64_t(g()) << 8 | (g() & 0xFF)) & 0xFFFFFFFFFFull, U(g, 60, 100), U(g, 0, 40)); }},
+                {"Gear Hive", false, "Gear Hive", [&](std::mt19937& g) { return gearHiveTx(g() & 0xFFFFFF, 3, U(g, 10, 30), U(g, 0, 40)); }},
+                {"TyreGuard", false, "TyreGuard", [&](std::mt19937& g) { return tyreGuardTx(g() & 0xFFFFFFF, U(g, 200, 260), U(g, 0, 40)); }},
+                {"Truck", true, "Truck", [&](std::mt19937& g) { return truckTx(g(), U(g, 600, 900), U(g, 0, 40)); }},
+                {"Jansite TY02S", true, "TY02S", [&](std::mt19937& g) { return jansiteTx(g() & 0xFFFFFFF, U(g, 40, 70), U(g, 0, 40)); }},
+                {"Airpuxem", true, "Airpuxem", [&](std::mt19937& g) { return airpuxemTx(g(), U(g, 200, 260), U(g, 0, 40)); }},
+            };
+            for (size_t i = 0; i < sw.size(); ++i) {
+                std::mt19937 g(1000 + unsigned(i)); int own = 0, other = 0; const int N = 300;
+                for (int k = 0; k < N; ++k) {
+                    const auto got = runAt250(sw[i].tx(g), sw[i].fsk, uint32_t(k + 7));
+                    bool mine = false; for (const auto& o : got) { if (o.model.find(sw[i].model) != std::string::npos) mine = true; else ++other; }
+                    own += mine;
+                }
+                // ≤ 4 %: the residue is 1 % (EG53MA4 / GM aftermarket → an Interlogix 2-bit-parity frame), listed in CLEAN-ISM.md
+                CHECK(other * 25 <= N && own * 100 >= N * 96, "sweep %s: %d/%d read as itself, %d as another make", sw[i].name, own, N, other);
+            }
+        }
+        // ★★ a car's tyre reads 0–6 bar and −40…+125 °C: a Renault frame saying 675 kPa, or a BMW one saying 140 °C, is refused
+        CHECK(!findModel(runAt250(renaultTx(0x87F293, 900, 7), true, 12), "Renault"), "Renault at 675 kPa (6.75 bar) is refused");
+        CHECK(!findModel(runAt250(bmwTx(0x23E136A1, 92, 127), true, 13), "BMW"), "BMW at 127 °C (past a sensor's 125) is refused");
+        CHECK(findModel(runAt250(truckTx(0x0581B281, 790, 30), true, 14), "Truck"), "a truck sensor at 790 kPa is still read");
+        // a Renault frame with more Manchester after it is the head of something longer: not a Renault
+        {
+            std::vector<uint8_t> by = { 0xD1, 0x26, 37, 0x93, 0xF2, 0x87, 0xFF, 0xFF };
+            by.push_back(crc8(by.data(), 8, 0x07, 0)); by.push_back(0x5A); by.push_back(0xC3);
+            const auto got = runAt250(vdoTx(bytesToBits(by)), true, 5);
+            CHECK(!findModel(got, "Renault"), "a Renault head followed by two more bytes is not a Renault");
+        }
+        // the 8-byte alert is Audi's (brand 0x88) and nobody else's
+        {
+            std::vector<uint8_t> by = { 0x03, 0x12, 0x34, 0x56, 0x78, 90, 7 + 52 };
+            for (int k = 0; k < 256; ++k) { by.push_back(uint8_t(k)); if (crc8(by.data(), 8, 0x2F, 0xAA) == 0) break; by.pop_back(); }
+            std::string c = "1010 1010 1010 1010 1010 1010 0101 1001"; mcChips(c, bytesToBits(by), true);
+            CHECK(!findModel(runAt250(chipsToRuns(c + "0", 25), true, 6), "Audi"), "an 8-byte alert from brand 0x03 is not an Audi alert");
+            by[0] = 0x88; by.pop_back();
+            for (int k = 0; k < 256; ++k) { by.push_back(uint8_t(k)); if (crc8(by.data(), 8, 0x2F, 0xAA) == 0) break; by.pop_back(); }
+            c = "1010 1010 1010 1010 1010 1010 0101 1001"; mcChips(c, bytesToBits(by), true);
+            const auto got = runAt250(chipsToRuns(c + "0", 25), true, 7);
+            const Reading* r = findModel(got, "Audi pressure alert");
+            CHECK(r && approx(r->kpa, 220.5, 0.01) && approx(r->tempC, 7, 1e-9), "Audi alert 32 PSI / 7 °C round trip");
+        }
+        // plausible values (32 PSI, 7 °C) round trip: Renault, RDC3
+        { const Reading* r = nullptr; auto g = runAt250(renaultTx(0x87F293, 294, 7), true, 8); r = findModel(g, "Renault");
+          CHECK(r && approx(r->kpa, 220.5, 0.01) && approx(r->tempC, 7, 1e-9), "Renault 32 PSI / 7 °C round trip"); }
+        { Sig s{repeatRuns(motoTx(0x420B3D, 441, 7), 2, 8000)}; s.offHz = 60e3;
+          const auto g = runFront(synth({s}, 250e3, 0.2, 0.02, 9), 250e3); const Reading* r = findModel(g, "RDC3");
+          CHECK(r && approx(r->kpa, 220.5, 0.01) && approx(r->tempC, 7, 1e-9), "RDC3 32 PSI / 7 °C round trip"); }
+        // RDC3: a frame whose CRC passes but without the six fixed ones is refused
+        { std::vector<uint8_t> by = { 0x3C, 0x10, 0x82, 0xF5, 0xB9, 57 }; by.push_back(crc8(by.data(), 6, 0x07, 0xE0));
+          Bits d(12, 1); Bits bb = bytesToBits(by); d.insert(d.end(), bb.begin(), bb.end());
+          std::string c = "0101 01"; mcChips(c, d, false);
+          Sig s{repeatRuns(chipsToRuns(c + "10", 122), 2, 8000)}; s.offHz = 60e3;
+          CHECK(!findModel(runFront(synth({s}, 250e3, 0.2, 0.02, 10), 250e3), "RDC3"), "RDC3 without its six fixed ones is refused"); }
+        // HG02832: an 8-bit check — listed only once heard twice alike
+        { Tx tx; for (int q = 0; q < 4; ++q) { tx.mark(864); tx.space(844); }
+          std::vector<uint8_t> by = { 0x5A, 64, 0x00, 70 }; const uint8_t x = uint8_t(by[0] ^ by[1] ^ by[2] ^ by[3]); by.push_back(crc8(&x, 1, 0x31, 0x53));
+          for (uint8_t b : bytesToBits(by)) { tx.mark(b ? 612 : 252); tx.space(b ? 232 : 600); }
+          tx.space(20000);
+          Sig s{tx.r}; s.offHz = 60e3;
+          const auto g = runFront(synth({s}, 250e3, 0.1, 0.02, 11), 250e3); const Reading* r = findModel(g, "HG02832");
+          CHECK(r && r->confirm && approx(r->tempC, 7, 1e-9) && approx(r->hum, 64, 1e-9), "HG02832 7 °C / 64 %% round trip, confirm set"); }
+    }
     /* ★★ KEYS DETECTED (Stuart 12-02): one row per remote, and the row says which of its buttons have been heard */
     {
         Tracker tr;

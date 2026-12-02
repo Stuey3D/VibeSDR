@@ -178,19 +178,43 @@ inline bool plausible(double kpa, double tC) {
     if (tC == tC && (tC < -45 || tC > 130)) return false;
     return true;
 }
+/** ★★ A CAR's (or a motorbike's) TYRE (12-02, Stuart: "accuracy and detection are king"): the OE passenger-car and motorcycle
+ *  families report 0–6 bar (a flat tyre and an unmounted sensor read ~0 — the corpus' bench BMW sensors read 5 kPa) and a
+ *  sensor's own −40…+125 °C. A frame saying more passed its check by chance or is another family's: refused, not shown.
+ *  The aftermarket, van and truck families (Steelmate, SmarTire, TyreGuard, Jansite, EezTire, Truck …) keep plausible(). */
+inline bool carPlausible(double kpa, double tC) {
+    if (kpa == kpa && (kpa < 0 || kpa > 600)) return false;
+    if (tC == tC && (tC < -40 || tC > 125)) return false;
+    return true;
+}
 inline bool allSame(const uint8_t* d, size_t n) { for (size_t i = 1; i < n; ++i) if (d[i] != d[0]) return false; return true; }
 
 /** Every frame in a burst's chip rows (FSK or OOK at `nominal` µs) that follows `sync` and reads `nBits` clean
  *  Manchester bits ((1,0) = 1 when hiLoIsOne): `f(bytes)` decides; true stops the search. */
+inline bool continues(const Bits& c, size_t pos, int nBits, int k = 8);
+inline int& endRuleOff() { static thread_local int v = 0; return v; }   // > 0: the frame-end rule is off (Jansite TY02S)
 template <class F> bool eachMc(Chips& ch, bool fsk, double nominal, const char* sync, int nBits, bool hiLoIsOne, F&& f) {
     const size_t n = patLen(sync);
     for (const Bits& c : ch.rows(fsk, nominal))
         for (size_t p = findChips(c, sync); p != size_t(-1); p = findChips(c, sync, p + 1)) {
             Bits d;
             if (!mcRead(c, p + n, nBits, hiLoIsOne, d)) continue;
+            // ★★ THE FRAME ENDS HERE (12-02, the all-family sweep): 8+ more valid Manchester bits after a family's own
+            //   length = the head of another family's longer frame, never this family's
+            if (!endRuleOff() && continues(c, p + n, nBits)) continue;
             if (f(pack(d), d)) return true;
         }
     return false;
+}
+
+/** ★★ THE FRAME ENDS HERE (12-02, the Pi 500's "Renault 85 PSI · -21 °C"): true when at least `k` more valid Manchester
+ *  bits follow the `nBits` read from `pos` — i.e. this is the head of a LONGER frame of another family (a Hyundai/Kia
+ *  VDO frame read as Renault: its first nine bytes pass Renault's CRC-8 one time in 256, and a parked car repeats the
+ *  same frame every minute; a BMW Gen4/5 frame read as the 8-byte Audi alert). Every corpus Renault frame ends at once
+ *  (0 more Manchester bits). */
+inline bool continues(const Bits& c, size_t pos, int nBits, int k) {
+    Bits e;
+    return mcRead(c, pos, nBits + k, false, e);   // either convention: a pair is valid when its two chips differ
 }
 
 /** A run of BITS ("0111 1111", spaces ignored) as the chips Manchester sends for it — for syncs that the notes give
@@ -237,7 +261,7 @@ inline bool schraderGG4(Chips& ch, std::vector<Reading>& out) {
             Reading r = tyre("Schrader", "Schrader", 1, id, false);
             r.kpa = by[5] * 2.5;
             r.tempC = int(by[6]) - 50;
-            if (!plausible(r.kpa, r.tempC)) continue;
+            if (!carPlausible(r.kpa, r.tempC)) continue;
             out.push_back(r);
             return true;
         }
@@ -269,7 +293,7 @@ inline bool porsche987(Chips& ch, std::vector<Reading>& out) {
             Reading r = tyre("Porsche", "Porsche 987", 2, id, false);
             r.kpa = std::max(0.0, by[4] * 2.5 - 100);
             r.tempC = int(by[5]) - 40;
-            if (!plausible(r.kpa, r.tempC)) continue;
+            if (!carPlausible(r.kpa, r.tempC)) continue;
             out.push_back(r);
             return true;
         }
@@ -300,7 +324,7 @@ inline bool toyotaC210(Chips& ch, std::vector<Reading>& out) {
             Reading r = tyre("Toyota", "Toyota PMV-C210", 3, id, false);
             r.kpa = std::max(0.0, (pr * 0.25 - 7) * kPaPerPsi);
             r.tempC = tr - 40;
-            if (!plausible(r.kpa, r.tempC)) continue;
+            if (!carPlausible(r.kpa, r.tempC)) continue;
             out.push_back(r);
             return true;
         }
@@ -337,7 +361,7 @@ inline bool toyota107J(Chips& ch, std::vector<Reading>& out) {
             r.kpa = std::max(0.0, (int(by[5]) - 40) * 2.48);
             r.tempC = int(by[7]) - 40;
             r.battOk = (by[4] & 0x20) ? 0 : 1;
-            if (!plausible(r.kpa, r.tempC)) continue;
+            if (!carPlausible(r.kpa, r.tempC)) continue;
             out.push_back(r);
             return true;
         }
@@ -379,7 +403,7 @@ inline bool schraderEG53MA4(Chips& ch, std::vector<Reading>& out) {
         Reading r = tyre("Schrader", "Schrader EG53MA4", 14, id, true);
         r.kpa = by[7] * 2.5;
         r.tempC = (by[8] - 32) / 1.8;
-        if (!plausible(r.kpa, r.tempC)) continue;
+        if (!carPlausible(r.kpa, r.tempC)) continue;
         out.push_back(r);
         return true;
     }
@@ -473,7 +497,7 @@ inline bool nissan(Chips& ch, std::vector<Reading>& out) {
             if (id == 0 || id == 0xFFFFFF) continue;
             Reading r = tyre("Nissan", "Nissan (Schrader FSK)", 19, id, true);
             r.kpa = std::max(0.0, (bitsAt(d, 28, 8) / 4.0 - 3) * kPaPerPsi);
-            if (!plausible(r.kpa, NAN)) continue;
+            if (!carPlausible(r.kpa, NAN)) continue;
             out.push_back(r);
             return true;
         }
@@ -493,6 +517,7 @@ inline bool steelmate(Chips& ch, std::vector<Reading>& out) {
         for (size_t p = findChips(c, kSync); p != size_t(-1); p = findChips(c, kSync, p + 1)) {
             Bits d;
             if (!mcRead(c, p + patLen(kSync), 48, false, d)) continue;
+            if (continues(c, p + patLen(kSync), 48)) continue;   // ★★ (12-02) the frame ends here: not a longer frame's head
             const auto by = packLsb(d, 0, 6);
             if (((0x01 + by[0] + by[1] + by[2] + by[3] + by[4]) & 0xFF) != by[5]) continue;
             const uint32_t id = uint32_t(by[0]) << 8 | by[1];
@@ -524,7 +549,7 @@ inline bool hondaTrw(Chips& ch, std::vector<Reading>& out) {
         Reading r = tyre("Honda", "Honda (TRW)", 21, id, false);
         r.kpa = by[0] * 0.2 * kPaPerPsi;
         r.tempC = int(by[1]) - 50;
-        if (!plausible(r.kpa, r.tempC)) return false;
+        if (!carPlausible(r.kpa, r.tempC)) return false;
         out.push_back(r);
         return true;
     });
@@ -686,12 +711,15 @@ inline bool bmwHuf(Chips& ch, std::vector<Reading>& out) {
                 if (!mcRead(c, p + patLen(kSync), 8 * len, true, d)) continue;
                 const auto by = pack(d);
                 if (crc8(by.data(), size_t(len), 0x2F, 0xAA) != 0 || allSame(by.data(), size_t(len))) continue;
+                /* ★★ (12-02, the Pi 500's "Audi pressure alert · 28 PSI · 112 °C"): the 8-byte alert is Audi's own — brand
+                 *  0x88 — and ends there. A BMW Gen4/5 frame's first eight bytes pass this CRC one time in 256. */
+                if (len == 8 && (by[0] != 0x88 || continues(c, p + patLen(kSync), 64))) continue;
                 const uint32_t id = uint32_t(by[1]) << 24 | uint32_t(by[2]) << 16 | uint32_t(by[3]) << 8 | by[4];
                 if (id == 0 || id == 0xFFFFFFFF) continue;
                 Reading r = tyre("BMW / Audi", len == 11 ? "BMW Gen4/Gen5" : "Audi pressure alert", 27, id, false);
                 r.kpa = by[5] * 2.45;
                 r.tempC = int(by[6]) - 52;
-                if (!plausible(r.kpa, r.tempC)) continue;
+                if (!carPlausible(r.kpa, r.tempC)) continue;
                 out.push_back(r);
                 return true;
             }
@@ -719,7 +747,7 @@ inline bool bmwGen23(Chips& ch, std::vector<Reading>& out) {
                 Reading r = tyre("BMW", len == 11 ? "BMW Gen3" : "BMW Gen2", 29, id, false);
                 r.kpa = std::max(0.0, (int(by[4]) - 43) * 2.5);
                 r.tempC = int(by[5]) - 40;
-                if (!plausible(r.kpa, r.tempC)) continue;
+                if (!carPlausible(r.kpa, r.tempC)) continue;
                 out.push_back(r);
                 return true;
             }
@@ -807,12 +835,13 @@ inline bool tyreGuard400(Chips& ch, std::vector<Reading>& out) {
 inline bool schraderMoto(Chips& ch, std::vector<Reading>& out) {
     return eachMcBits(ch, false, 122, "1111 1111 1111", 56, [&](const std::vector<uint8_t>& by, const Bits&) {
         if (crc8(by.data(), 7, 0x07, 0xE0) != 0 || allSame(by.data(), 7)) return false;
+        if ((by[0] & 0xFC) != 0xFC) return false;   // ★★ (12-02) the six fixed ones the frame starts with
         const uint32_t id = uint32_t(by[0] & 0x03) << 22 | uint32_t(by[1]) << 14 | uint32_t(by[2]) << 6 | (by[3] >> 2);
         if (id == 0 || id == 0xFFFFFF) return false;
         Reading r = tyre("Schrader", "Schrader RDC3 (motorcycle)", 33, id, false);
         r.kpa = (((by[3] & 0x03) << 8) | by[4]) * 0.5;
         r.tempC = int(by[5]) - 50;
-        if (!plausible(r.kpa, r.tempC)) return false;
+        if (!carPlausible(r.kpa, r.tempC)) return false;
         out.push_back(r);
         return true;
     });
@@ -832,7 +861,7 @@ inline bool trwChrysler(Chips& ch, std::vector<Reading>& out) {
         Reading r = tyre("TRW", "TRW (Chrysler / Jeep)", 34, id, false);
         r.kpa = by[6] * 0.4 * kPaPerPsi;
         r.tempC = int(by[7]) - 50;
-        if (!plausible(r.kpa, r.tempC)) return false;
+        if (!carPlausible(r.kpa, r.tempC)) return false;
         out.push_back(r);
         return true;
     };
@@ -855,7 +884,7 @@ inline bool kia(Chips& ch, std::vector<Reading>& out) {
         Reading r = tyre("Kia / Hyundai", "Kia Rio III", 35, id, true);
         r.kpa = bitsAt(d, 4, 8) / 5.0 * kPaPerPsi;
         r.tempC = int(bitsAt(d, 12, 8)) - 50;
-        if (!plausible(r.kpa, r.tempC)) return false;
+        if (!carPlausible(r.kpa, r.tempC)) return false;
         out.push_back(r);
         return true;
     });
@@ -871,6 +900,8 @@ inline bool kia(Chips& ch, std::vector<Reading>& out) {
 //  plausible values are required. WEAK: confirm, and tried after every make with a real check.
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 inline bool jansite(Chips& ch, std::vector<Reading>& out) {
+    // ★ the frame-end rule is off here: the TY02S carries more after its fixed trailer (the corpus' 29 recordings)
+    struct Open { Open() { ++endRuleOff(); } ~Open() { --endRuleOff(); } } open;
     return eachMc(ch, true, 52, "1010 1010 1010 1010 1010 1001", 72, false, [&](const std::vector<uint8_t>& by, const Bits&) {
         if (by[7] != 0x7F || by[8] != 0xFF) return false;
         const uint32_t id = uint32_t(by[0]) << 20 | uint32_t(by[1]) << 12 | uint32_t(by[2]) << 4 | (by[3] >> 4);
@@ -922,17 +953,29 @@ constexpr const char* kVdoSync = "1010 1010 1010 1001";
 /** RENAULT (Clio, Captur, Zoe; maybe Dacia) — tpms_renault.c notes: 9 bytes; flags (6 bits), pressure (10 bits ×
  *  0.75 kPa), temperature (°C + 30), ID (24 bits, LITTLE-endian), 2 unknown bytes, CRC-8 poly 0x07 init 0.
  *  STRONG: CRC-8 behind the 16-chip sync. */
+inline bool renaultFrame(const std::vector<uint8_t>& by, std::vector<Reading>& out);
 inline bool renault(Chips& ch, std::vector<Reading>& out) {
-    return eachMc(ch, true, 52, kVdoSync, 72, false, [&](const std::vector<uint8_t>& by, const Bits&) {
+    const size_t ns = patLen(kVdoSync);
+    for (const Bits& c : ch.rows(true, 52))
+        for (size_t p = findChips(c, kVdoSync); p != size_t(-1); p = findChips(c, kVdoSync, p + 1)) {
+            Bits d;
+            if (!mcRead(c, p + ns, 72, false, d)) continue;
+            if (continues(c, p + ns, 72)) continue;   // ★★ the head of a longer frame (see continues): not a Renault
+            if (renaultFrame(pack(d), out)) return true;
+        }
+    return false;
+}
+inline bool renaultFrame(const std::vector<uint8_t>& by, std::vector<Reading>& out) {
+    {
         if (crc8(by.data(), 8, 0x07, 0x00) != by[8] || allSame(by.data(), 9)) return false;
         const uint32_t id = uint32_t(by[5]) << 16 | uint32_t(by[4]) << 8 | by[3];
         Reading r = tyre("Renault", "Renault", 5, id, false);
         r.kpa = (((by[0] & 0x03) << 8) | by[1]) * 0.75;
         r.tempC = int(by[2]) - 30;
-        if (!plausible(r.kpa, r.tempC)) return false;
+        if (!carPlausible(r.kpa, r.tempC)) return false;
         out.push_back(r);
         return true;
-    });
+    }
 }
 /** RENAULT 0435R (VDO S180052064Z: Mégane III, Scénic III, Laguna III, Fluence, Zoe) — tpms_renault_0435r.c notes:
  *  9 bytes; ID (3), flags (seen only 0xC0), pressure (raw ÷ 0.75 kPa), temperature (°C + 50), centripetal acceleration,
@@ -948,7 +991,7 @@ inline bool renault0435R(Chips& ch, std::vector<Reading>& out) {
         Reading r = tyre("Renault", "Renault 0435R", 6, id, true);
         r.kpa = by[4] / 0.75;
         r.tempC = int(by[5]) - 50;
-        if (!plausible(r.kpa, r.tempC)) return false;
+        if (!carPlausible(r.kpa, r.tempC)) return false;
         out.push_back(r);
         return true;
     });
@@ -963,7 +1006,7 @@ inline bool hyundaiVdo(Chips& ch, std::vector<Reading>& out) {
         Reading r = tyre("Hyundai / Kia", "Hyundai / Kia (VDO)", 7, id, false);
         r.kpa = by[6] / 5.0 * kPaPerPsi;
         r.tempC = int(by[7]) - 50;
-        if (!plausible(r.kpa, r.tempC)) return false;
+        if (!carPlausible(r.kpa, r.tempC)) return false;
         out.push_back(r);
         return true;
     });
@@ -989,12 +1032,13 @@ inline bool egqQ85(Chips& ch, std::vector<Reading>& out) {
 inline bool abarth124(Chips& ch, std::vector<Reading>& out) {
     return eachMc(ch, true, 52, "1010 1010 1010 1010 1010 1001", 72, false, [&](const std::vector<uint8_t>& by, const Bits&) {
         if (xor8(by.data(), 9) != 0 || allSame(by.data(), 9)) return false;
+        if (by[7] == 0x7F && by[8] == 0xFF) return false;   // ★★ (12-02) the Jansite TY02S's fixed trailer: 1 % of its frames read as Abarth
         const uint32_t id = uint32_t(by[0]) << 24 | uint32_t(by[1]) << 16 | uint32_t(by[2]) << 8 | by[3];
         if (id == 0 || id == 0xFFFFFFFF) return false;
         Reading r = tyre("Abarth / Fiat / Mazda", "Abarth 124 / MX-5 (VDO TG1C)", 9, id, true);
         r.kpa = by[5] * 1.38;
         r.tempC = int(by[6]) - 50;
-        if (!plausible(r.kpa, r.tempC)) return false;
+        if (!carPlausible(r.kpa, r.tempC)) return false;
         out.push_back(r);
         return true;
     });
@@ -1013,7 +1057,7 @@ inline bool citroenJeep(Chips& ch, std::vector<Reading>& out) {
         Reading r = tyre("Citroën / Peugeot / Jeep", "PSA / Jeep (VDO)", 10, id, true);
         r.tempC = int(by[7]) - 50;
         r.note = "pressure scale differs by make";
-        if (!plausible(NAN, r.tempC)) return false;
+        if (!carPlausible(NAN, r.tempC)) return false;
         out.push_back(r);
         return true;
     });
@@ -1035,7 +1079,7 @@ inline bool ford(Chips& ch, std::vector<Reading>& out) {
         if (st == 0x08) r.extra = "learn";
         else r.kpa = ((((by[6] & 0x20) << 3) | by[4]) * 0.25) * kPaPerPsi;
         if (!(by[5] & 0x80)) r.tempC = (by[5] & 0x7F) - 56;
-        if (!plausible(r.kpa, r.tempC)) return false;
+        if (!carPlausible(r.kpa, r.tempC)) return false;
         out.push_back(r);
         return true;
     });
@@ -1071,7 +1115,7 @@ inline bool elantra2012(Chips& ch, std::vector<Reading>& out) {
         r.kpa = by[0] + 60;
         r.tempC = int(by[1]) - 50;
         r.battOk = (by[6] & 0x02) ? 0 : 1;
-        if (!plausible(r.kpa, r.tempC)) return false;
+        if (!carPlausible(r.kpa, r.tempC)) return false;
         out.push_back(r);
         return true;
     });
@@ -1085,6 +1129,11 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
     if (toyotaC210(ch, out)) return true;
     if (toyota107J(ch, out)) return true;
     if (renault(ch, out)) return true;
+    /* ★★ (12-02, the all-family sweep) a stricter check before a looser one where two families share a run-in: the TRW
+     *  (mode byte + CRC-8) and the Airpuxem (a fixed 0x5 nibble + CRC-8) before the Hyundai/Kia VDO (CRC-8 alone) —
+     *  0.7 % of Airpuxem frames were read as Hyundai, 0.35 % of TRW frames as Airpuxem */
+    if (trwChrysler(ch, out)) return true;
+    if (airpuxem(ch, out)) return true;
     if (hyundaiVdo(ch, out)) return true;
     if (egqQ85(ch, out)) return true;
     if (elantra2012(ch, out)) return true;
@@ -1095,10 +1144,8 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
     if (bmwHuf(ch, out)) return true;
     if (bmwGen23(ch, out)) return true;
     if (ave(ch, out)) return true;
-    if (airpuxem(ch, out)) return true;
     if (tyreGuard400(ch, out)) return true;
     if (schraderMoto(ch, out)) return true;
-    if (trwChrysler(ch, out)) return true;
     // the weak checks last: a strong family's frame must never be taken by a weak one's 8-bit sum
     if (schraderEG53MA4(ch, out)) return true;
     if (schraderSMD3MA4(ch, out)) return true;
@@ -1108,10 +1155,11 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
     // ★ the 0435R before the Abarth: both are nine bytes with an XOR of zero after a long run-in, and nothing else in the
     //   Abarth frame is fixed — the 0435R's flag nibble and tick rule make it the stricter test (test-ism caught it)
     if (renault0435R(ch, out)) return true;
+    // ★★ (12-02) the truck's 76 bits before the Abarth's 72: 13 % of truck frames were read as an Abarth
+    if (truck(ch, out)) return true;
     if (abarth124(ch, out)) return true;
     if (citroenJeep(ch, out)) return true;
     if (ford(ch, out)) return true;
-    if (truck(ch, out)) return true;
     if (smartire(ch, out)) return true;
     if (eezTire(ch, out)) return true;
     if (kia(ch, out)) return true;

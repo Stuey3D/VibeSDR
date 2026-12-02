@@ -273,3 +273,29 @@ logs follow that key, so a new key splits each device across the upgrade.
   covered, including KeeLoq, car fobs, Nice and Insteon. The list is kept per remote next to its nickname and dropped
   with it, so it lasts past the row's 15-minute life on the list. The ISM list and the day log both show it, because
   both carry the line. A gallery summary card is keyed by nickname, so it shows the latest line.
+
+### TPMS cross-family accuracy (12-02, b101-ism-evohome; Stuart: "accuracy and detection are king")
+Method: 2000 random frames from each of 32 TPMS families, built from their own encoders in test-ism, were run through
+the whole decoder chain.
+- **Fixed:**
+  - **Frame-end rule.** Every `eachMc` family, plus Steelmate, Renault and the Audi alert, now refuses a frame that
+    has 8 or more further valid Manchester bits after its own length. Those bits mean it is the head of a longer frame
+    from another family. Jansite TY02S is exempt, because its own frame runs on past its trailer.
+  - **Interlogix.** A message must stop by bit 64 and follow its 12 sync 0s. Before this, 25 % of Schrader EG53MA4
+    frames and about 20 % of GM-aftermarket and Gear Hive frames read as "smoke", "motion" and so on. The security
+    families run before TPMS, so those tyres were also lost. In the corpus, 16 false "smoke" readings on the Schrader
+    SMD3MA4 learn recordings now read as Schrader EG53MA4.
+  - **Order.** Truck runs before Abarth, which removes 13 % of truck frames read as Abarth. TRW and Airpuxem run
+    before Hyundai/Kia VDO, which removes 0.7 % of Airpuxem frames read as Hyundai.
+  - **Abarth** refuses the Jansite TY02S trailer (7F FF), which removes 1 % of Jansite frames read as Abarth.
+  - **Car limits.** OE passenger-car and motorcycle families accept only 0–6 bar and −40…+125 °C (`carPlausible`).
+    The aftermarket, van and truck families keep the generic limits.
+- **Remaining collisions** (each about 1 % or less; listed so they are not forgotten):
+  - Abarth 124 → Renault 0435R (1.5 %). Both have weak checks, so both need confirming.
+  - 9-byte XOR-checked VDO frames (Abarth, 0435R, Truck, TY02S) → Renault (0.1–0.7 %). Nothing in the bits separates
+    them, and a real Renault frame can also have an XOR of 0 (corpus `gfile070`).
+  - EG53MA4 / GM aftermarket → Interlogix or 5800 (about 1 %).
+  - SmarTire → TX141TH (0.15 %), EGQ Q85 → Abarth (0.15 %), Airpuxem → TRW (0.05 %).
+- **continental_tpms is not a cross-family error.** The folder README says these are BMW OE Continental sensors on a
+  bench at 0.05–0.10 bar, read by an Autel tool, so "BMW Gen4/Gen5 · 5 kPa" is right. Our temperature reads about
+  2 °C below the tool's; the README warns that the tool's conversion may not match the bits.

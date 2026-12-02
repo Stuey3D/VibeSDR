@@ -102,6 +102,7 @@ inline bool hg02832(const Burst& b, std::vector<Reading>& out) {
         if ((crc8(&d0, 1, 0x31, 0x53) ^ by[4]) != 0 || by[1] > 100) continue;
         Reading r = wx::wxReading("Auriol", "HG02832 / Rubicson 48957", wx::hex(by[0], 2));
         r.hum = by[1]; r.battOk = (by[2] & 0x80) ? 0 : 1; r.channel = ((by[2] >> 4) & 3) + 1;
+        r.confirm = true;   // ★★ (12-02, the Pi 500's "51.2 °C") an 8-bit check: shown once heard twice alike (it repeats)
         r.tempC = t12(unsigned(by[2] & 0xF) << 8 | by[3]);
         if (!wx::tempOk(r.tempC)) continue;
         out.push_back(r);
