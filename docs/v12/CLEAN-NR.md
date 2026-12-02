@@ -160,6 +160,32 @@ already keeps the notes (−1.2…−1.8 dB, against −5…−7 without it) whi
 drum attacks −2.3…−3.6 dB and the first ~64 ms of a new note before it counts as steady — a "music" setting could
 only buy back by suppressing less noise, which the slider already does. Recommendation: no toggle.
 
+### Real off-air (Stuart's RX888, 2026-12-02; files in ~/Desktop/NR-listening/5_real_offair, README there)
+
+Slider % → strength by the sliders' own map (`nrStrength`: 0–80 % → 0–1.0, 80–100 % → 1.0–1.4). The black-box old NR
+on the raw recordings reproduces Stuart's live sweeps: pause floor −6.7 dB at 100 % on Shannon 5505 (his live sweep:
+~6 dB), −16.4 dB on the 5399 QSO (his: ~16 dB, with the notch).
+
+- **Speech** (pause floor, 50 / 75 / 100 %, average of 5450, 5505, 5399): old −7.7 / −9.3 / −12.0 dB, new −7.4 / −9.3 /
+  −11.7 dB. Per clip the two differ by up to ±2 dB at 50–75 % and ±4.5 dB at 100 % (the old one went deeper on the
+  QSO and shallower on Shannon).
+- **Music** — Stuart: today's NR keeps the instruments only up to **25 %** on 6150 (Pink Floyd). At old-25 % the
+  measured losses on 6150 are programme −2.1, mid-level content −3.0, held notes −1.5 dB, no added wobble. The new NR
+  reaches the same mid-level loss at ~33 %, the same programme loss at ~47 %, and never reaches the held-note loss
+  (−0.7 at 100 %) or adds wobble (the "underwater" proxy: old +0.3 / +0.6 / +1.0 dB at 50 / 75 / 100 %; new −0.7 /
+  −0.8 / −0.9, steadier than the raw). On 6130 the mid-level crossing is ~95–100 % and the others never cross.
+  The price: on music the new NR removes less hiss in quiet passages (6150: −5.1 dB at 50 % against −8.6).
+- **Limit found**: the protection recognises steady lines (held notes, sustained instruments). Rock guitars and
+  vocals that move every frame are treated like speech, so on 6150 the broad "mid-level" content still goes at about
+  the old rate past ~33 %. Making NR ease off for *all* music needs a speech/music decision; three cheap features
+  (tonal share, 2–8 Hz modulation, activity) did not separate weak SSB speech (5399) from SW music, so it was not
+  built. If the measured gain is not enough in listening, the fallback is a single Voice/Music choice on the NR
+  control — whose "Music" would amount to a lower effective strength plus the protection.
+- **Heterodynes**: a 1.2 kHz carrier under the 5399 QSO was being protected as a note; protection now lapses after
+  ~4 s on one bin, so a whistle is learned as noise as before (speech curves unchanged).
+- **Blanker** (5399): the spike at 0:20 cut from 0.59 to 0.36 (old) / 0.37 (new); the new one touched 6 places in
+  4 minutes, the old one 18.
+
 ### App path (UberSDR, 12 kHz): old NR2 / old "WebSDR NR" / new (strength 1.0)
 
 The new NR now behaves like the server's at 80 %: ~8.4 dB of noise removed (old NR2: ~1 dB; old WebSDR NR: 19–41 dB,
