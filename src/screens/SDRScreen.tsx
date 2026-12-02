@@ -4627,6 +4627,10 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★ Read from the per-frame spectrum callback, whose closure is built once at connect — a
    *  state value captured there would be frozen at whatever it was when the socket opened. */
   const visualGainRef = useRef(0);
+  /** ★★ b101 a VibeServer's meter calibration (`sig.cal`, dB): joins the visual trim in the meter emit, so the needle, the
+   *  LEDs, the bar and the S text read the gain-compensated level — and is taken back off wherever the trim is (the squelch
+   *  drags), so the gate and every saved threshold stay RAW. 0 off a VibeServer / an older one. */
+  const meterCalRef = useRef(0);
   useEffect(() => { visualGainRef.current = visualGain; }, [visualGain]);
   const [specPeakScale, setSpecPeakScale] = useState(10);
   const [peakHold,      setPeakHold]      = useState(true);
@@ -5784,7 +5788,7 @@ export default function SDRScreen({ route, navigation }: Props) {
      *  had put it. DL8LDN, 2026-09-14: the S-meter moved with the trim, the squelch did not. */
     const vg = visualGain;
     if (isKiwi)       { if (kiwiSquelch > -130) s = clamp01((kiwiSquelch + vg + 130) / 90); }
-    else if (isLocal) { if (vsSqlOn(hwSquelch)) s = clamp01((hwSquelch   + vg + 130) / 90); }
+    else if (isLocal) { if (vsSqlOn(hwSquelch)) s = clamp01((hwSquelch   + vg + meterCalRef.current + 130) / 90); }   // ★ b101 + cal (re-drawn per frame in the emit)
     else if (!isOwrx) { if (snrSquelch  > -999 && signalMode === 'snr') s = sigNorm(snrSquelch); }
     sqlNormRef.current = s;   // SNR-gate in S-meter/dBFS mode is filled live in the meter emit (needs floor)
   }, [isKiwi, isLocal, isOwrx, kiwiSquelch, hwSquelch, snrSquelch, signalMode, visualGain]);
@@ -9903,7 +9907,12 @@ export default function SDRScreen({ route, navigation }: Props) {
            *  `vg` shifts every dB quantity the user can SEE. Because it is added to both the level
            *  and each squelch threshold, every comparison between them is unchanged — so the gate
            *  below, and the audio, behave exactly as before. See visualGain. */
-          const vg = visualGainRef.current;
+          /* ★★ b101 A VIBESERVER'S CALIBRATION RIDES WITH THE TRIM (`sig.cal`: K(driver) − the gain in force — see
+           *  meterCalDb in local_sdr_shim.cpp). Same contract: added to the level AND to every threshold drawn, taken back
+           *  off in the drags, never in a gate — so the S-reading stops moving with gain and no squelch setting moves. */
+          const calDb = isLocal ? ((client.current as { meterCalDb?: () => number } | null)?.meterCalDb?.() ?? 0) : 0;
+          meterCalRef.current = calDb;
+          const vg = visualGainRef.current + calDb;
           const levelDbm = (owrxDbm ?? chDbfs) + vg;
           /* ★★ V12 VFO A/B ROUND 3 — EACH VFO'S OWN LEVEL. The meter (chDbfs) is the SELECTED VFO's; the squelch rows are
            *  each VFO's own (sig.chan = A, sig.chanB = B), so A's gate and A's auto squelch judge A's level even while B
@@ -9957,6 +9966,8 @@ export default function SDRScreen({ route, navigation }: Props) {
             floorEmaRef.current = f <= -900 ? floorInst : f + 0.1 * (floorInst - f);
           }
           let sqlN = sqlNormRef.current;
+          // ★ b101 a VibeServer's line is re-drawn every frame: its calibration moves with the gain, the effect's seed does not.
+          if (isLocal) sqlN = vsSqlOn(hwSquelchRef.current) ? Math.max(0, Math.min(1, (hwSquelchRef.current + vg + 130) / 90)) : -1;
           if (owrxDbm != null) {
             // OWRX server squelch (dB on the smeter scale) → the same linear map the OWRX bar uses.
             // ★ Same trim as the bar above: the line must stay level with what it is gating.
@@ -12026,7 +12037,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (isKiwi)       onKiwiSquelch(c * 90 - 130 - vg);
     // ★ No floor here any more: -100 was the old OFF sentinel, and clamping to it made the bottom third
     //   of the bar OFF (vibeSquelch.ts). onLocalSquelch decides what this server can honour.
-    else if (isLocal) onLocalSquelch(c * 90 - 130 - vg);
+    else if (isLocal) onLocalSquelch(c * 90 - 130 - vg - meterCalRef.current);   // ★ b101 the calibration off too: the gate is raw
     else if (signalMode === 'snr') onSnrSquelch(sigDenorm(c));
     else {
       // dBFS/S-meter mode: invert `(floor + threshold + vg + 130) / 90`. Without a settled floor
@@ -12048,7 +12059,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const onSquelchDragB = useCallback((x: number) => {
     sqlDraggingRef.current = true;
     if (sqlBAutoRef.current) setSquelchAutoB(false);
-    onSquelchB(x < 0 ? VS_SQL_OFF : Math.max(0, Math.min(1, x)) * 90 - 130 - visualGainRef.current);
+    onSquelchB(x < 0 ? VS_SQL_OFF : Math.max(0, Math.min(1, x)) * 90 - 130 - visualGainRef.current - meterCalRef.current);
   }, [onSquelchB, setSquelchAutoB]);
 
   // ── FM squelch ────────────────────────────────────────────────────────────

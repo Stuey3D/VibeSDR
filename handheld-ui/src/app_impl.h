@@ -504,7 +504,7 @@ inline void App::drawDeck(Ctx& c, const RadioState& s, Rect r) {
     }
     const std::string mode = live ? modeLabel(s.mode) : "—";
     std::string reading;
-    if (set_.meterMode == 1) reading = toSUnit(lastSigDb_);
+    if (set_.meterMode == 1) reading = toSUnit(lastSigDb_ + s.calDb);   // ★ b101 calibrated, as the web card's S text
     else if (set_.meterMode == 2) { char b[24]; std::snprintf(b, sizeof b, "%d dBFS", (int)std::lround(lastSigDb_)); reading = b; }
     else { char b[24]; std::snprintf(b, sizeof b, "SNR %d dB", (int)std::lround(snrSmooth_)); reading = b; }
     if (!live) reading = "—";

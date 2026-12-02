@@ -3037,8 +3037,9 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
                                : `AGC ${(hwGainNow / 10).toFixed(1)} dB${ifText()}${pkText()}`);
       setClass(chip, 'fault', adcClipPct >= 0.01);
     },
-    onSigStat: (chan, floor, chanB) => {
+    onSigStat: (chan, floor, chanB, cal) => {
       if (!Number.isFinite(chan) || !Number.isFinite(floor)) return;
+      srvCalDb = typeof cal === 'number' && Number.isFinite(cal) ? cal : 0;   // ★ b101 display calibration (0 = none sent)
       // ★★ V12 VFO A/B round 3: `chan` is ALWAYS VFO A's (the listener's own channel) and `chanB` VFO B's, the same
       //    measurement every frame — each squelch row reads its own. The S METER follows the selected VFO (B's own
       //    level while B is tuned; its 2 Hz watch-state figure from a server too old to send chanB).
@@ -6088,7 +6089,7 @@ function drawDbAxis(ctx: CanvasRenderingContext2D, W: number, H: number) {
 // ── Signal meter (derived from the SPEC bins — the shim sends no S-meter) ────
 
 let sigSmooth = 0;
-let barSmooth = 0;   // ★ the main bar's fill on its own visual scale (BAR_MAX_DBFS) — sigSmooth stays the squelch's
+let barSmooth = 0;   // ★ the main bar's fill on the S-meter scale (barNormOf, calibrated) — sigSmooth stays the squelch's
 /** ★ Module-level so the SPECTRUM FRAME handler can repaint the card's meter. It is set
  *  during UI init, which happens before any frame arrives; the `?.` covers the gap. */
 let mobileUi: ReturnType<typeof initMobileControls> | null = null;
@@ -6104,6 +6105,11 @@ let snrSmooth = 0;
  *  the frame-derived fallback. (This client only ever talks to a VibeServer — the multi-backend
  *  Kiwi/OpenWebRX/SpyServer world is the APP's, not this one's.) */
 let srvChanDb = -160, srvFloorDb = -120, srvSigValid = false;
+/** ★★ b101 THE METER'S CALIBRATION (`sig.cal`, dB): added to the raw channel level for what is DRAWN — the main bar, its
+ *  squelch line and the S-unit text — so a gain change no longer moves the S-reading and the same station reads alike on
+ *  every radio (Stuart 12-02). 0 = none (an older server, or a radio whose gain cannot be read: the raw reading, as
+ *  before). ★ NEVER on anything compared: the squelch, auto squelch, SNR, the dBFS readout and saved thresholds stay raw. */
+let srvCalDb = 0;
 /** ★★ V12 VFO A/B round 3: VFO A's own channel level (`sig.chan`) and VFO B's (`sig.chanB`, NaN = none) — each squelch
  *  row's figure. `srvChanDb` above is the METER's (the selected VFO's). */
 let srvChanADb = -160, srvChanBDb = NaN;
@@ -6297,7 +6303,7 @@ function updateSignal(bins: Float32Array, centerHz: number, bwHz: number) {
   //    ★ Attack still faster than release. A meter that lags a signal appearing is useless; one
   //      that falls back gently is readable.
   sigSmooth += (norm - sigSmooth) * (norm > sigSmooth ? 0.30 : 0.12);
-  { const nb = barNormOf(sigDb); barSmooth += (nb - barSmooth) * (nb > barSmooth ? 0.30 : 0.12); }   // ★ main bar only (BAR_MAX_DBFS)
+  { const nb = barNormOf(sigDb + srvCalDb); barSmooth += (nb - barSmooth) * (nb > barSmooth ? 0.30 : 0.12); }   // ★ main bar only: S scale, calibrated
 
   // Feed the squelch control the same live scale and signal the main meter is drawing, so the ball
   // sits on exactly the level the fill is showing.
@@ -6886,12 +6892,23 @@ const SQL_OFF = VS_SQL_OFF;
  *  auto-contrast range: that one re-fits to whatever is on screen, which made the meter and the
  *  squelch needle drift with zoom. See updateSignal(). */
 const METER_MIN_DBFS = -121, METER_MAX_DBFS = -13;
-/** ★ THE MAIN BAR ONLY (the frequency card's fill + its squelch line): S1 … S9+30 (−43), a VISUAL scale (Stuart 12-02:
- *  the strongest real signals — 40 m SSB and Heart both S9+18 — stopped at ~60 % on S9+60, the top 40 % never used).
- *  "its just a visual on the main bar only as we dont want to break the squelch": the squelch control, its ball and
- *  every other consumer stay on METER_MIN/MAX_DBFS above. */
-const BAR_MAX_DBFS = -43;
-const barNormOf = (db: number) => Math.max(0, Math.min(1, (db - METER_MIN_DBFS) / (BAR_MAX_DBFS - METER_MIN_DBFS)));
+/** ★★ THE MAIN BAR ONLY (the frequency card's fill + its squelch line) — a real rig's S-meter scale, the app's printed one
+ *  (src/constants/meters.ts METER_SCALES.smeter + meterPos, mirrored here): S1 S3 S5 S7 S9 +10 +20 +30 +40 +60 at their
+ *  true dB, one tenth of the bar each, a label at the middle of its tenth — so S1…S9 take the first ~45 % in 6 dB S-units
+ *  and the +dB divisions the rest, +60 near the end (Stuart 12-02: "most of these do s9+60"). Fed the CALIBRATED level
+ *  (raw + srvCalDb), and the squelch line likewise, so the line still sits where the fill must reach.
+ *  "its just a visual on the main bar only as we dont want to break the squelch": the squelch control, its ball and every
+ *  other consumer stay on METER_MIN/MAX_DBFS above, raw. */
+const BAR_S_VALUES = [-121, -109, -97, -85, -73, -63, -53, -43, -33, -13];
+function barNormOf(db: number): number {
+  const v = BAR_S_VALUES, n = v.length;
+  if (!(db === db)) return 0;
+  let p: number;
+  if (db <= v[0]) p = 0.5 + (db - v[0]) / (v[1] - v[0]);
+  else if (db >= v[n - 1]) p = n - 0.5 + (db - v[n - 1]) / (v[n - 1] - v[n - 2]);
+  else { let i = 0; while (db > v[i + 1]) i++; p = i + 0.5 + (db - v[i]) / (v[i + 1] - v[i]); }
+  return Math.max(0, Math.min(1, p / n));
+}
 
 function toSUnit(dbfs: number): string {
   if (dbfs >= -73) return `S9+${Math.min(60, Math.round((dbfs + 73) / 6) * 6)}`;
@@ -13299,7 +13316,8 @@ function buildControls() {
     openStepMenu: (anchor) => openStepMenu(anchor),
     // sigSmooth is the meter's smoothed 0..1, and the three readings come from the same figures.
     signal:     () => icomSignal() ?? ({
-      level: barSmooth, snr: snrSmooth, dbfs: lastSigDb, sUnit: toSUnit(lastSigDb),   // ★ main bar: S9+30 visual scale
+      // ★ b101: the bar and the S-unit text are CALIBRATED (srvCalDb); `dbfs` stays the raw dBFS it is labelled as.
+      level: barSmooth, snr: snrSmooth, dbfs: lastSigDb, sUnit: toSUnit(lastSigDb + srvCalDb),
       // ★ The squelch threshold in the SAME normalisation the gradient is drawn in, so the
       //   line lands exactly where the signal would have to reach to open the gate. −1 = off.
       //   Computed here rather than in the card: this is the scale the meter itself uses, and
@@ -13310,11 +13328,12 @@ function buildControls() {
       // ★★ IN AUTO, THE SETTING (sqlAutoShownDb) — as the squelch bar's needle. While auto holds the gate open between
       //    words the APPLIED threshold is OFF, so drawing from squelchDb took the line away every time the audio passed
       //    (Stuart 2026-11-21: "it shows when squelch is active but when it opens to allow audio to pass the line disappears").
-      // ★ 12-02: on the MAIN BAR's visual scale (barNormOf), so the line still sits where the fill must reach.
+      // ★ 12-02: on the MAIN BAR's scale (barNormOf) and calibrated like the fill (raw threshold + srvCalDb), so the line
+      //   still sits where the fill must reach. The threshold itself stays raw.
       sqlNorm: sqlAuto && Number.isFinite(sqlAutoShownDb)
-        ? barNormOf(sqlAutoShownDb)
+        ? barNormOf(sqlAutoShownDb + srvCalDb)
         : vsSqlOn(squelchDb)
-        ? barNormOf(squelchDb)
+        ? barNormOf(squelchDb + srvCalDb)
         : -1,
     }),
     openFreqEntry: () => openFreqEntry(),
@@ -25716,7 +25735,7 @@ function initCtl() {
         mode: dabOn ? 'DAB' : (spec?.mode ?? '').toUpperCase(),
         dbfs: lastSigDb,
         smeter: Math.max(0, Math.min(1, (lastSigDb - METER_MIN_DBFS) / (METER_MAX_DBFS - METER_MIN_DBFS))),
-        sunits: toSUnit(lastSigDb),
+        sunits: toSUnit(lastSigDb + srvCalDb),   // ★ b101 calibrated, as the card's text
         station: (dabLabel ?? rdsPsRaw ?? '').trim(),
         step: formatStep(step),
         vfo: spec?.abOn ? spec.abSel : 'A',

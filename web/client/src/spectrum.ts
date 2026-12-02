@@ -657,7 +657,9 @@ export interface SpectrumCallbacks {
   /** Channel power and noise floor in the engine's dBFS, measured on the FULL-RATE FFT and so
    *  independent of zoom, view and bin width. The meter must prefer these over anything it
    *  derives from a spectrum frame — a frame's resolution is whatever the user zoomed to. */
-  onSigStat?: (chanDb: number, floorDb: number, chanBDb?: number) => void;
+  /** ★ b101 `calDb` — the server's meter calibration (dB to ADD for display; undefined = none, an older server or a
+   *  radio whose gain cannot be read). See meterCalDb in local_sdr_shim.cpp. */
+  onSigStat?: (chanDb: number, floorDb: number, chanBDb?: number, calDb?: number) => void;
   /** ★ The CONVERTER, once a second — see the 'adc' message. `clip` is the percentage of samples
    *  ON THE RAIL, which is the figure that decides harm; the peak can read a comfortable -1 dBFS
    *  a moment before the front end is 7% railed. */
@@ -2262,7 +2264,9 @@ export class SpectrumClient {
         // Channel power and noise floor, both measured server-side on the full-rate FFT so
         // they do NOT move with the view. See onSpectrum's signal-meter note.
         // ★★ V12 VFO A/B round 3: `chanB` = VFO B's own level, the same measurement (absent = no VFO B / older server).
-        this.cb.onSigStat?.(Number(msg.chan), Number(msg.floor), typeof msg.chanB === 'number' ? msg.chanB : undefined);
+        // ★ b101 `cal` = the meter calibration (display only — see meterCalDb in the server).
+        this.cb.onSigStat?.(Number(msg.chan), Number(msg.floor), typeof msg.chanB === 'number' ? msg.chanB : undefined,
+                            typeof msg.cal === 'number' && Number.isFinite(msg.cal) ? msg.cal : undefined);
         break;
       case 'adc':
         this.cb.onAdcStat?.(Number(msg.peak), Number(msg.clip));

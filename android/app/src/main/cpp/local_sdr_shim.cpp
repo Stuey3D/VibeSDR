@@ -8606,6 +8606,50 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     bool useAirspy()   const { return (bool)asp; }
     bool useUsrp()     const { return (bool)usrp; }
     bool useRx888()    const { return (bool)rx888; }
+    /* ★★★ b101 THE METER'S CALIBRATION — `sig.cal` (Stuart 12-02: "fix the meters by calibrating the reading per radio").
+     *  `sig.chan` is ADC-referred dBFS: it moves dB for dB with the gain in front of the converter, and each radio puts a
+     *  different gain there (an RSP's AGC parks Heart at −56, a V4L at gain 17 shows it at −39). The printed S-meter scale
+     *  cannot stretch per radio, so the READING is corrected instead: displayed = chan + cal, with
+     *      cal = K(driver) − the gain applied at this moment (dB, read back from the radio — the AGC's live gain where an
+     *            AGC moves it).
+     *  A gain change then no longer moves the S-reading, and K puts a strong local broadcast station at ~S9+20…+30 on
+     *  every radio (UberSDR/Wessex's RX888: TalkSport 1089 = S9+29). Measured 12-02 (listener only; raw chan → minus gain):
+     *    SAME AERIAL, SAME MINUTE, 1053 kHz TalkSport (the anchor): RSP1A −49.2 @ system gain 25.6 → −74.8;
+     *                                                               RTL V4 S9+39 (−34) @ tuner 13 → −47.
+     *    RX888 1053 −46.3 / 909 −38.9 / 40 m SSB ≈ −55, all @ VGA 19.2 ATT 0 → −65.5 / −58.1 / −74.2, matched to the Pi 500's
+     *      RTLs on the same two MW stations (V4L 1053 −38.5, 909 −44; V4 1053 −46.2).
+     *    FM (no same-aerial pair yet): RSP1A Heart −55.9 @ 12.9 → −68.8; V4L Heart −39 @ 17 → −56; Pi V4 Heart −40.8 @ 0.
+     *  So K: RTL −1; RSP 27 below 30 MHz, 16 above (an RSP's reported system gain does not carry one constant across
+     *  bands — 27 there would put Heart at S9+31 against the V4L's S9+16); RX888 17.5; HF+ 0 (no data: its reading at the
+     *  attenuator's 0 is unchanged). Results: TalkSport 1053 RSP1A/V4 S9+25, RX888 S9+25, Pi V4 S9+26, V4L S9+33 (hotter
+     *  aerial); 909 RX888 S9+32; Heart RSP1A S9+20, V4L S9+16, Pi V4 S9+31.
+     *  ★★ DISPLAY ONLY. The squelch gate, its thresholds, auto squelch and every saved setting stay on raw `chan` — the
+     *     clients add `cal` to what they DRAW (the level and the squelch line together), never to what they compare.
+     *  ★ NaN = this radio's gain cannot be read as dB (an Airspy R2/Mini's preset positions, a HackRF/USRP nobody here has
+     *    calibrated, an HF+ under its own AGC, a dongle in direct sampling, SpyServer, an Icom): `cal` is not sent and the
+     *    clients show the raw reading, exactly as before. */
+    static constexpr double kMeterCalRtl = -1.0, kMeterCalSdrplayHf = 27.0, kMeterCalSdrplayVhf = 16.0,
+                            kMeterCalRx888 = 17.5, kMeterCalAirspyHf = 0.0;
+    double meterCalDb() const {
+        if (useSdrplay()) {
+            const double g = sdrp->systemGainDb();
+            if (!(g > -998.0)) return NAN;
+            return (rtlCenter.load() + hwOffsetHz() < 30e6 ? kMeterCalSdrplayHf : kMeterCalSdrplayVhf) - g;
+        }
+        if (useRx888()) {
+            vibe::rx888::CapsView c; rx888->fillCaps(c);
+            if (c.vgaCode <= 0) return NAN;
+            return kMeterCalRx888 - (vibe::rx888::vgaDb(c.vgaCode) - c.attCode * 0.5);
+        }
+        if (useAirspyHf()) {   // ★ the +6 dB preamp is compensated digitally (airspyhf_source.h); the attenuator is not
+            return ahf->agc() ? NAN : kMeterCalAirspyHf + ahf->attenuation() * 6.0;
+        }
+        if (useSpy() || useIcom() || useAirspy() || useHackRf() || useUsrp()) return NAN;
+        if (useTcp() && !tcpHasGain()) return NAN;
+        if (g_dsNow.load(std::memory_order_relaxed) > 0) return NAN;   // direct sampling: the tuner gain is bypassed
+        const int t = lastGainTenthDb;                                 // RTL: the tuner gain in force (VibeAGC's too)
+        return t >= 0 ? kMeterCalRtl - t / 10.0 : NAN;
+    }
     // ── ★★★ ICOM (driver "icom", receive only) ─────────────────────────────────────────────
     // ★★ NOT IN anySource(), DELIBERATELY. That guard opens the IQ setters (rate, gain, direct
     //    sampling …) and every one of them would then fall to "else means dongle" against a radio
@@ -17944,6 +17988,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     }
                 }
                 const bool satLblEmpty = satLblMsg.find("\"sats\":[]") != std::string::npos;
+                const double meterCal = meterCalDb();   // ★ b101 once per frame, the same for every listener (one radio)
                 for (auto& p : peers) {
                     float mine = peak;                       // shared VFO — the fallback
                     if (const auto& c = p.dsp) {
@@ -18010,12 +18055,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                             for (auto& ch : ws->chans) if (ch->id() == 1 && !ch->parked()) chanB = ch->levelDb();
                         }
                     }
+                    // ★ b101 `cal` (meterCalDb): dB to ADD to chan/chanB for DISPLAY — absent when the gain cannot be read.
+                    char calF[24] = "";
+                    if (std::isfinite(meterCal)) snprintf(calF, sizeof calF, ",\"cal\":%.1f", meterCal);
                     if (chanB > -1e8f)
-                        snprintf(sb, sizeof sb, "{\"type\":\"sig\",\"chan\":%.1f,\"floor\":%.1f,\"chanB\":%.1f}",
-                                 mine, floorDb, (double)chanB);
+                        snprintf(sb, sizeof sb, "{\"type\":\"sig\",\"chan\":%.1f,\"floor\":%.1f,\"chanB\":%.1f%s}",
+                                 mine, floorDb, (double)chanB, calF);
                     else
-                        snprintf(sb, sizeof sb, "{\"type\":\"sig\",\"chan\":%.1f,\"floor\":%.1f}",
-                                 mine, floorDb);
+                        snprintf(sb, sizeof sb, "{\"type\":\"sig\",\"chan\":%.1f,\"floor\":%.1f%s}",
+                                 mine, floorDb, calF);
                     sendText(p.sock, sb, Out::Sig);
                     /* ★★ `adc` AND `lx` GO ON THIS LISTENER'S OWN FRAME CLOCK; `sig` DOES NOT
                      *  (efficiency audit 2026-10-03). Both were sent on EVERY ENGINE frame to every

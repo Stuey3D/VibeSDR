@@ -1072,6 +1072,9 @@ export abstract class VibeServerWsClient {
    *    paused socket) and fall back to the frame. */
   sigChanDb = NaN;
   sigAt = 0;
+  /** ★★ b101 the server's meter calibration (`sig.cal`, dB to ADD for DISPLAY — see meterCalDb in local_sdr_shim.cpp):
+   *  0 when the server sends none (older server, or a radio whose gain cannot be read). Never on the squelch. */
+  sigCalDb = 0;
   setNotch(on: boolean)    { this._sendCtl({ type: 'notch', on }); }
   // ── The broadcast-FM treatments (VibeServer 3.1) ────────────────────────────────────────────
   // ★★★ FOUR FAULTS, FOUR SWITCHES, and they are NOT interchangeable: NR answers continuous NOISE,
@@ -2689,6 +2692,7 @@ export abstract class VibeServerWsClient {
     //   them on its own frame, so nothing re-renders for a `sig`.
     if (msg.type === 'sig') {
       const c = Number(msg.chan);
+      this.sigCalDb = typeof msg.cal === 'number' && Number.isFinite(msg.cal) ? msg.cal : 0;
       // ★★ V12 VFO A/B round 3: `chan` is VFO A's, `chanB` (with a VFO B, on a current server) VFO B's — each row's own.
       const cb = typeof msg.chanB === 'number' && Number.isFinite(msg.chanB) ? msg.chanB : NaN;
       if (Number.isFinite(c) && c > -500) { this.sigChanADb = c; this.sigChanBDb = cb; this.sigVfoAt = Date.now(); }
