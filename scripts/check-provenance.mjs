@@ -30,7 +30,7 @@
 //   node scripts/check-provenance.mjs --update-pins                         # move every pin to the upstream's HEAD
 //   node scripts/check-provenance.mjs --report-only --ours-root ~/.cache/vibesdr-provenance/repos/ka9q_ubersdr \
 //        --ours audio_extensions/wefax --skip ka9q_ubersdr     # where did an UPSTREAM's file come from?
-//   options: --jobs N (default 4) · --no-fetch · --skip a,b · --min-report N (code tokens) · --md-rows N · --quiet
+//   options: --jobs N (default 4) · --no-fetch · --skip a,b · --min-report N (code tokens) · --md-rows N · --regions N · --quiet
 //
 // Runs niced, ≤ 4 workers, ~1.5 GB peak. First run tokenises the upstreams (~10 min); later runs read the cache.
 
@@ -330,7 +330,7 @@ async function main() {
       ours: of.rel, surface: of.surface.name, risk: of.surface.risk, upstream: uf.u.name, upstreamFile: uf.rel, licence: uf.u.licence,
       permissive, flagged, why: hitsTh, allowlisted: pa ? pa.reason : null,
       score: +(metrics.codeTokens + metrics.longestRegion + 0.5 * metrics.tableTokens + 25 * Math.max(0, constShared - 2) + 30 * metrics.strings + 15 * Math.max(0, metrics.keys - 1) + 300 * metrics.palettes).toFixed(0),
-      metrics, regions: r.codeRegions.slice(0, 12).map(fmtRegion), tables: tables.slice(0, 6).map(fmtRegion), constants: consts.slice(0, 8), strings: strs.slice(0, 10), keys: keys.slice(0, 20), palettes: pals.slice(0, 4),
+      metrics, regions: r.codeRegions.slice(0, +args.regions || 12).map(fmtRegion), tables: tables.slice(0, +args.regions || 6).map(fmtRegion), constants: consts.slice(0, +args.regions || 8), strings: strs.slice(0, 10), keys: keys.slice(0, +args.regions || 20), palettes: pals.slice(0, 4),
     });
   }
   results.sort((a, b) => (b.flagged - a.flagged) || (b.flagged && a.flagged ? a.risk - b.risk : 0) || b.score - a.score);
@@ -361,7 +361,7 @@ function parseArgs(a) {
   for (let i = 0; i < a.length; i++) {
     const m = /^--([^=]+)(?:=(.*))?$/.exec(a[i]); if (!m) continue;
     if (m[2] !== undefined) o[m[1]] = m[2];
-    else if (a[i + 1] && !a[i + 1].startsWith('--') && ['only', 'skip', 'ours', 'ours-root', 'out', 'jobs', 'min-report', 'md-rows'].includes(m[1])) o[m[1]] = a[++i];
+    else if (a[i + 1] && !a[i + 1].startsWith('--') && ['only', 'skip', 'ours', 'ours-root', 'out', 'jobs', 'min-report', 'md-rows', 'regions'].includes(m[1])) o[m[1]] = a[++i];
     else o[m[1]] = true;
   }
   return o;

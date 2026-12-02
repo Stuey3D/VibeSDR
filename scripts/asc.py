@@ -132,7 +132,24 @@ def versions(app):
         print("  %-8s %-7s %-24s %s  %s" % (a["versionString"], a.get("platform", "?"),
                                             a["appStoreState"], a.get("releaseType"), x["id"]))
 
+# ★★★ THE LICENCE-PROVENANCE GATE (2026-12-02, docs/v12/PROVENANCE.md). The App Store build carries only code covered by
+#     the §7 exception (APPSTORE-EXCEPTION.md) — code too close to a GPL/AGPL upstream must not reach it. Runs on THIS
+#     checkout; Xcode Cloud builds the tip of main, so trigger from an up-to-date main. VIBE_PROVENANCE_SKIP=<reason>
+#     overrides (say why — it is printed).
+def provenance_gate():
+    import os, subprocess
+    skip = os.environ.get("VIBE_PROVENANCE_SKIP", "")
+    if skip:
+        print("provenance gate SKIPPED:", skip)
+        return
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = os.path.join(os.environ.get("TMPDIR", "/tmp"), "vibesdr-provenance-scan")
+    rc = subprocess.call(["nice", "node", "--max-old-space-size=2048", "scripts/check-provenance.mjs", "--out", out], cwd=root)
+    if rc != 0:
+        raise SystemExit("provenance gate FAILED (see %s.md) — not triggering a cloud build" % out)
+
 def trigger(which):
+    provenance_gate()
     r = call("ciBuildRuns", "POST", {"data": {"type": "ciBuildRuns", "relationships": {
         "workflow": {"data": {"type": "ciWorkflows", "id": WORKFLOWS[which]}},
         "sourceBranchOrTag": {"data": {"type": "scmGitReferences", "id": MAIN_REF}}}}})

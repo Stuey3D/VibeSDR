@@ -1059,6 +1059,15 @@
     },
     {
       "contains": [
+        "719468",
+        "146097",
+        "153",
+        "399"
+      ],
+      "reason": "Howard Hinnant's days_from_civil (public domain date algorithm) — the same arithmetic in every implementation"
+    },
+    {
+      "contains": [
         "-919.228",
         "4988.61",
         "-9064.77",
