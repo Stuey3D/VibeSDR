@@ -198,7 +198,7 @@ evpz11 in two).
 | scripts/test-wefax-simd.sh (new; Mac NEON, Lenovo SSE2) | PASS / PASS |
 | test-bgdecode, test-decoder-hosts, test-decoder-hardening, test-gallery-snr-taps, test-wefax-finish, test-bench-decoders, test-gallery-quality | pass |
 | full `run-tests.sh` (VIBE_RADE_PREFIX set, Mac busy) | every C++ suite passes except two that are sensitive to load: test-passband-cost and test-sat-ft4. Both pass on a rerun and neither uses WEFAX. The ~124 Node/tsx suites failed to start because the long scratch TMPDIR overflowed tsx's IPC socket path (EINVAL). The WEFAX TS suites were then run by hand with a short TMPDIR, and all pass: test_wefax_align, test_wefax_crisp, test_wefax_lost, test_wefax_stations, test_wefax_clean 16/0 and test-setup-bg-wefax. |
-| b101 fixes: CRISP ff432ed48 (test_wefax_crisp, test-wefax-finish), CLEAN c63cf3e4f / 58f58ae41 (test_wefax_clean, test-wefax-clean) | untouched code; pass in the full suite |
+| b101 fix CRISP ff432ed48 (test_wefax_crisp, test-wefax-finish) | untouched code; pass. (CLEAN c63cf3e4f / 58f58ae41: the whole CLEAN feature was then removed, see below) |
 
 ## Build
 
@@ -206,3 +206,28 @@ evpz11 in two).
 `scripts/run-tests.sh` list `radiofax.cpp`. **The prebuilt `libvibelocalsdr_ios.a` still holds the old decoder until
 `build_ios.sh` is run** (not run on this branch, by instruction). The web client's one comment naming the old file
 (`main.ts`) was left so the built page is not touched.
+
+## WEFAX CLEAN removed (Stuart 12-02)
+
+"Happy with the wefax results — the new one looks exactly like what I was aiming for with the image cleanup tool … the
+post-processing cleanup button can be pulled as it never gave noticeable results anyway." Then, on CRISP: keep it.
+
+**Removed, end to end:**
+- Server: the gallery's `?clean=1` copy of a chart (`local_sdr_shim.cpp`) and `vibe_wefax_clean.h`. The header held the
+  CLEAN filter and the never-wired experimental STRONG CLEAN / ENHANCE (fdec246cf, b5a478b01, 2cd3c6557). An old client
+  asking for `?clean=1` on a chart simply gets the chart as saved. `gallery.json ?clean=1` is the separate quality
+  filter ("no loss on our side") and stays.
+- Web page: the `#decClean` and `#galClean` keys, the live re-clean (`cleanBand` over the crisp rows), "CLEAN repaints
+  PREV" (`repaintDecPrev`, `decPrevCrisp`), and the gallery's clean picture and download URL. The remembered switch
+  (`localStorage['vibe.wefaxClean']`) is removed once on load and never read.
+- App: the CLEAN key in `DecoderPanel` and in `GalleryOverlay`, and the live repaint in `DecoderImageCanvas` (including
+  PREV). Also `services/wefaxCleanLive.ts` and `src/utils/wefaxClean.ts`. A stale AsyncStorage value is simply never
+  read.
+- Tests: `vibeserver/test-wefax-clean.cpp`, `scripts/test_wefax_clean.ts` and `scripts/test-web-wefax-clean.mjs`, with
+  their `run-tests.sh` entries.
+- Copy: a beta101 note in About; the b100 "WEFAX: A CLEAN SWITCH" note now says it was removed. The tours, website and
+  watch tips never mentioned it.
+
+**Kept:** `vibe_wefax_finish.h` unchanged. The gallery still saves every chart auto-aligned (slant and clock), with its
+margin found and CRISP applied. The clients still do the same live: `wefaxAlign`, `wefaxCrisp`, and ADJ / SHIFT /
+SLANT.

@@ -46,8 +46,6 @@ import { parsePassRecord, passRecordOfItem, type PassRecord } from '../services/
 import { parseOutline, outlineOfItem, isOutlineItem, outlineKeyLabel, outlineKeyA11y, outlineWhyLine, outlineDownloadUrl,
          outlineLabelSize, OUTLINE_INK, type Outline } from '../utils/lrptOutline';
 import { useLrptOutline } from '../services/lrptOutlineLive';
-import { useWefaxClean } from '../services/wefaxCleanLive';   // ★★ b100 WEFAX CLEAN (the server's ?clean=1 copy)
-import { cleanUrl, cleanKeyLabel, CLEAN_KEY_TITLE } from '../utils/wefaxClean';   // ★ beta92 the DIGI MODES MAP row (the web's words)
 import SkyPlotView from './SkyPlotView';
 import MeshLogView from './MeshLogView';   // ★★ b98 the hourly mesh log, as a list
 import ModeIcon from './ModeIcon';
@@ -322,8 +320,6 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
    *  No key without an outline; a pass that failed its checks says why; an older picture shows nothing extra. */
   const ol = useLrptOutline();
   // ★★ b100 a WEFAX chart: CLEAN shows and saves the server's clean copy (works on every chart already saved)
-  const wc = useWefaxClean();
-  const openFax = !!open && open.k === 'wefax' && /\.png$/i.test(open.f);
   const [openOutline, setOpenOutline] = useState<Outline | null>(null);
   const [imgW, setImgW] = useState(0);
   const openOl = open ? outlineOfItem(open) : { geo: '', why: '' };
@@ -487,7 +483,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                   <CaptureStrip q={stripOn ? openQ : null} height={imgH} onPick={setCapAt} />
                   <View style={[s.imageBox, picAR ? { aspectRatio: picAR } : null]}
                         onLayout={(e) => { setImgW(e.nativeEvent.layout.width); setImgH(e.nativeEvent.layout.height); }}>
-                    <Image source={{ uri: cleanUrl(fileUrl(open), openFax && wc.on) }} style={[s.image, picAR ? { aspectRatio: picAR } : null]} resizeMode="contain" />
+                    <Image source={{ uri: fileUrl(open) }} style={[s.image, picAR ? { aspectRatio: picAR } : null]} resizeMode="contain" />
                     {!!openOutline && ol.on && (
                       <Svg style={StyleSheet.absoluteFill} viewBox={`0 0 ${openOutline.w} ${openOutline.h}`} preserveAspectRatio="none" pointerEvents="none">
                         {!!openOutline.grid && <SvgPath d={openOutline.grid} stroke={OUTLINE_INK.grid} strokeWidth={1} vectorEffect="non-scaling-stroke" strokeDasharray="4 3" fill="none" />}
@@ -532,7 +528,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                 </>
               )}
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 8 }}>
-                <TouchableOpacity onPress={() => { void Linking.openURL(cleanUrl(outlineDownloadUrl(fileUrl(open), ol.on, !!openOutline), openFax && wc.on)); }}
+                <TouchableOpacity onPress={() => { void Linking.openURL(outlineDownloadUrl(fileUrl(open), ol.on, !!openOutline)); }}
                                   style={[s.key, { alignSelf: 'flex-start' }]} accessibilityRole="button"
                                   accessibilityLabel={openOutline && ol.on ? 'Open or save the picture with its map outline' : undefined}>
                   <Text style={s.keyText}>OPEN / SAVE</Text>
@@ -543,13 +539,6 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                                     style={[s.key, { alignSelf: 'flex-start' }]} accessibilityRole="button"
                                     accessibilityLabel="Open or save the picture with its SNR strip down the left">
                     <Text style={s.keyText}>OPEN / SAVE WITH STRIP</Text>
-                  </TouchableOpacity>
-                )}
-                {openFax && (
-                  <TouchableOpacity onPress={wc.toggle} accessibilityRole="switch" accessibilityState={{ checked: wc.on }}
-                                    accessibilityLabel={CLEAN_KEY_TITLE}
-                                    style={[s.key, { alignSelf: 'flex-start' }, wc.on && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
-                    <Text style={[s.keyText, wc.on && { color: pt.ink.selected }]}>{cleanKeyLabel(wc.on)}</Text>
                   </TouchableOpacity>
                 )}
                 {!!openOutline && (

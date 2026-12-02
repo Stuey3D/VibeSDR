@@ -287,7 +287,6 @@ static void feedsPublic(std::string& feedsJson, std::string& warn) {
 #include "vibe_bgdecode.h"          // ★★ V12: background decoding + the gallery (2026-10-22) — see the header
 #include "vibe_bg_everything.h"      // ★★★ rx888-everything (TEST BUILD): the whole-HF plan, run as an ordinary profile
 #include "vibe_lrpt_burn.h"         // ★ V12 METEOR LRPT: a picture with its map outline burnt in (?outline=1)
-#include "vibe_wefax_clean.h"       // ★★ b100 WEFAX: the CLEAN view (?clean=1) — lone specks + paper haze, edges sharpened
 #include "vibe_strip_burn.h"        // ★★ beta98 a picture with its SNR strip down the left (?strip=1)
 #include "vibe_bgdecode_ndb.h"      // ★★ V12: …its NDB skimmer VFO (the listener's NDB service, fed the runner's slice)
 #include "vibe_skim_bands.h"        // ★★ V12 beta90: the skimmers' per-band windows (CW / RTTY / PSK, per IARU region)
@@ -32519,16 +32518,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     else std::fprintf(stderr, "[gallery] outline for %s not drawn: %s\n", name.c_str(), err.c_str());
                 }
             }
-            /* ★★ b100 ?clean=1 on a WEFAX chart = its CLEAN copy, made now (vibe_wefax_clean.h — Stuart 11-29): lone specks
-             *  and the paper's grey haze gone, ink untouched by construction, edges sharpened. The viewer's CLEAN switch
-             *  (off by default) asks for it. The saved PNG is never changed; anything that is not a WEFAX chart is served plain. */
-            bool cleanedOk = false;
-            if (qv("clean") == "1" && name.size() > 4 && name.compare(name.size() - 4, 4, ".png") == 0 && g.field(name, "k") == "wefax") {
-                std::string err;
-                std::string c = vibe::wefaxclean::cleaned(body, err);
-                if (!c.empty()) { body.swap(c); cleanedOk = true; }
-                else std::fprintf(stderr, "[gallery] clean copy of %s not made: %s\n", name.c_str(), err.c_str());
-            }
+            /* ★ b101 (Stuart 12-02): the WEFAX CLEAN copy (?clean=1 on a chart) is gone — the clean-room receiver
+             *  (decoders/radiofax.cpp) draws what it was for. An old client asking for it gets the chart as saved. */
             /* ★★ beta98 ?strip=1 on a picture whose record has an SNR strip ("cq"."st") = the picture with the strip down its
              *  left, made now (vibe_strip_burn.h) — the viewer's "DOWNLOAD WITH STRIP". No strip: served plain. */
             bool striped = false;
@@ -32545,9 +32536,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //   only letters, digits, spaces and . - _ ( ) (downloadSafe, again here), so the header cannot be broken.
             std::string dn = vibe::gallery::downloadSafe(g.field(name, "dn"));
             if (dn.empty()) dn = name;
-            if (outlined || striped || cleanedOk) {
+            if (outlined || striped) {
                 const size_t dot = dn.rfind('.');
-                dn = vibe::gallery::downloadSafe((dot == std::string::npos ? dn : dn.substr(0, dot)) + (cleanedOk ? " clean" : "") + (outlined ? " map outline" : "") + (striped ? " SNR strip" : "") + ".png");
+                dn = vibe::gallery::downloadSafe((dot == std::string::npos ? dn : dn.substr(0, dot)) + (outlined ? " map outline" : "") + (striped ? " SNR strip" : "") + ".png");
             }
             reply("200 OK", ctype.c_str(), body, qv("download") == "1"
                   ? "Content-Disposition: attachment; filename=\"" + dn + "\"\r\n" : "Content-Disposition: inline\r\n");

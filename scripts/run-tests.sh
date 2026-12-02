@@ -302,8 +302,6 @@ flags_for() {
     #    turn of the hour, an empty hour, the clock change, a restart, two radios = one log (dedupe), public only through
     #    the real MeshTable, the 2,000 cap, the owner's switch. Fast.
     test-mesh-gallery)     echo "-O2 -lpthread" ;;
-    # ★★ b100 the WEFAX CLEAN view (vibe_wefax_clean.h): ink never lighter, nothing that touches anything removed, noise not harsher
-    test-wefax-clean)      echo "-O2" ;;
     # ★★ b101 the clean-room WEFAX receiver: its kernels vs scalar, grey scale, rates, detail, a whole transmission (decoders/radiofax.cpp)
     test-wefax-demod)      echo "-O2" ;;
     # ★★★ beta96 maps2 THE DAY's SONDES AND VOR STATIONS (vibe_posgal.h): one card per kind per UTC day, never a write per report,
@@ -1402,8 +1400,6 @@ if npx tsx scripts/test_map_wf.ts; then pass=$((pass+1)); else fail=$((fail+1));
 # ★★ b98 the ISM decoder's channels on the spectrum + the drawer, and the ONE label layout both use (ismChannels.ts, labelLayout)
 if npx tsx scripts/test_ism_channels.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ b100 EXPORT / IMPORT SETTINGS (src/utils/settingsFile.ts): what travels and nothing else; store.html's key list in step
-# ★★ b100 WEFAX CLEAN on the live picture (src/utils/wefaxClean.ts): the server's promises, band = whole
-if npx tsx scripts/test_wefax_clean.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ b100 page diet: a feature still downloading on first use says so (lazy/lazyModule.ts) — never a silent, dead-looking key
 if npx tsx scripts/test_lazy_notice.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if npx tsx scripts/test_settings_file.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
@@ -1960,9 +1956,6 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 #    reason line, an older picture plain, 390 px. ~25 s, silent (headless Edge --mute-audio).
 printf '\n\033[1m── METEOR map outline in the gallery (end to end, headless) ──\033[0m\n'
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-web-lrpt-outline.mjs; rc=$?
-if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
-# ★★ b100 WEFAX CLEAN in the gallery: ?clean=1, the key only on a chart, OFF by default, remembered (vibe_wefax_clean.h)
-VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-web-wefax-clean.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ beta98 THE CONSTELLATION CARD end to end: a synthetic METEOR clip (test-constellation --write-clip, good Es/N0 12 dB and
 #    poor −3 dB) through the real server and the built page — four tight clusters vs a smear, the lights, ~4 frames a second,
