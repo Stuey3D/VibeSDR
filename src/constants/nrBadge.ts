@@ -25,6 +25,19 @@ export function nrBadgeText(o: { serverNr: boolean; level: number; adaptive: boo
   return o.adaptive && o.live >= 0 ? `NR${o.live}` : `NR${o.level * 5}`;
 }
 
+/** ★★ THE NARROW-ROW RULE (b101 12-02, "trim the fat"): the widest badge a level can make — the room a row must find for
+ *  the NR badge with its digits. */
+export const NR_WORST = 'NR100';
+/** The store's text as the row MEASURES it: always three digits (so the decision never flips as the level moves 99 ↔ 100);
+ *  the server case has no digits to lose and is measured as itself. */
+export const nrBadgeWorst = (t: string) => (t === SERVER_NR ? t : NR_WORST);
+/** The store's text with the level trimmed: plain "NR" on a text face; on the glass "NR" and three DARK digit cells (the
+ *  box keeps its fixed size). The server case is already plain. */
+export const nrBadgeNoLevel = (t: string) => (t === SERVER_NR ? t : '');
+/** When a status row cannot hold its content with the NR badge at three digits, the badge drops its level FIRST — before
+ *  anything else in the row squeezes. `need` = the row's natural width with the worst badge; `avail` = its content box. */
+export const nrPlainInRow = (o: { need: number; avail: number }) => o.avail > 0 && o.need > o.avail;
+
 /** The badge's words on a text face (Hyperlegible, Nixie) — the server case draws its mark before them. */
 export const nrBadgePlain = (t: string) => (t === SERVER_NR || !t ? 'NR' : t);
 

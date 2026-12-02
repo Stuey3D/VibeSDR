@@ -16,6 +16,7 @@ import {
   statusDotSlots, statusParts, statusRunWidth, statusSegFs, statusSegSlots, statusTags, type StatusPart, type StatusSlots,
 } from '../src/constants/statusField.ts';
 import { DOTO, HYPER, NIXIE } from './lib_font_metrics.ts';
+import { nrPlainInRow } from '../src/constants/nrBadge.ts';
 
 export type Face = 'seg' | 'dot';
 /** ★ A TEXT face (2026-10-06): the status row in the display's font, not in cells. 'doto' is the Doto run every metal
@@ -70,7 +71,7 @@ export function runs(face: Face): Record<string, StatusPart[]> {
 /** ★ A text face's item widths (pt) — ControlsBar's sd-text path: StatusText (letter-spacing 0.4), SectionIcon
  *  round(1.1 × size) + its 4 pt gap, LinkBars (3 × 3 + 2 × 1.5), GainArrow (11/12 × size), the DSP pills (pm.dspTag:
  *  11 pt, spacing 1, 5 + 5 padding, 1 + 1 border, 6 apart), the recording dot (5 + 3 gap). */
-export function textWidths(face: TextFace, size: number): Record<string, number> {
+export function textWidths(face: TextFace, size: number, dsp: readonly string[] = WORST.dsp): Record<string, number> {
   const f = face === 'nixie' ? NIXIE() : face === 'doto' ? DOTO() : HYPER();
   const t = (s: string) => f.width(s, size, 0.4);
   const icon = Math.round(size * 1.1) + 4;
@@ -78,7 +79,7 @@ export function textWidths(face: TextFace, size: number): Record<string, number>
   return {
     utc: t(WORST.utc), localTime: icon + t(WORST.srv), localTimeShort: icon + t(WORST.srvShort),
     rec: 5 + 3 + t(WORST.rec), shared: t(WORST.shared), sharedShort: t(WORST.sharedShort),
-    dsp: WORST.dsp.reduce((a, d, i) => a + tag(d) + (i ? 6 : 0), 0),
+    dsp: dsp.reduce((a, d, i) => a + tag(d) + (i ? 6 : 0), 0),
     meter: 3 * 3 + 2 * 1.5, linkIconsB: Math.round(size * 1.1),
     rate: t(WORST.rate), gain: t('· ' + WORST.gain.label) + (11 / 12) * size + t(WORST.gain.value), if: t(WORST.if),
   };
@@ -143,12 +144,21 @@ export function portraitStatsFit(face: RowFace, W: number, chassis: Chassis = 'm
   return { W, size, hidden: PORTRAIT_ORDER.slice(0, k) as unknown as string[], fits: width(k) <= avail };
 }
 
-/** Portrait row 4 (it never drops — it shrinks): both clocks, the recording timer and the DSP badges. */
-export function portraitClockRow(face: RowFace, W: number, chassis: Chassis = 'metal'): { W: number; need: number; avail: number } {
+/** Portrait row 4 (it never drops — it shrinks): both clocks, the recording timer and the DSP badges.
+ *  ★★ b101 THE NARROW-ROW RULE (ControlsBar PortraitBar, nrBadge nrPlainInRow): measured with the NR badge at three
+ *  digits (WORST, NR100); when that cannot fit, the badge drops its level to plain "NR" first — `nrPlain`, and `need`
+ *  is the row AFTER the fallback (`needFull` before it). On VCR / DOT the NR box is fixed (NR + three digit cells, dark
+ *  when plain), so the fallback changes no width there. */
+export function portraitClockRow(face: RowFace, W: number, chassis: Chassis = 'metal'):
+    { W: number; need: number; needFull: number; nrPlain: boolean; avail: number } {
   const size = statusSize(W, false, face, chassis);
   const w = widths(face, size);
-  const need = w.utc + 4 + w.localTime + 8 + w.rec + 8 + w.dsp;
-  return { W, need, avail: W - EDGE(W, false) };
+  const avail = W - EDGE(W, false);
+  const row = (dsp: number) => w.utc + 4 + w.localTime + 8 + w.rec + 8 + dsp;
+  const needFull = row(w.dsp);
+  const nrPlain = nrPlainInRow({ need: needFull, avail });
+  const plainDsp = isText(face) ? textWidths(face, size, ['NR', ...WORST.dsp.slice(1)]).dsp : w.dsp;
+  return { W, need: nrPlain ? row(plainDsp) : needFull, needFull, nrPlain, avail };
 }
 
 export const LANDSCAPE_WIDTHS = [568, 667, 844, 926, 1180, 1366, 1920];

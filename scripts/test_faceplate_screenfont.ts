@@ -31,6 +31,7 @@ import { foldForDot, screenString, toSegCells } from '../src/constants/displayTe
 import { HYPER, NIXIE, DOTO, SEG14 } from './lib_font_metrics.ts';
 import { DAB_TYPE, dabMeterType, landscapeDeck, portraitDeck, type MeterKind } from '../src/constants/meters.ts';
 import * as SR from './lib_status_row.ts';
+import * as NB from '../src/constants/nrBadge.ts';
 
 let fails = 0, passes = 0;
 function eq(what: string, got: unknown, want: unknown) {
@@ -107,7 +108,8 @@ for (const display of DISPLAYS) for (const chassis of CHASSIS) for (const text o
     ok(`banner ${i}: sizeK`, /fp\.screen\.sizeK/.test(b));
   }
   const mode = cb.slice(cb.indexOf('function ModeReadout('), cb.indexOf('const sharedBannerFont'));
-  ok('the mode box draws in dk.modeFont', (mode.match(/fontFamily: dk\.modeFont/g) ?? []).length === 3);
+  // ★ b101: four readings — mode, SQL, OVER (the ADC overload word under the LED VU / ANALOGUE) and the S / SNR reading.
+  ok('the mode box draws in dk.modeFont', (mode.match(/fontFamily: dk\.modeFont/g) ?? []).length === 4);
   ok('the mode box never asks a one-weight face for bold', /oneWeight = dot \|\| dk\.style === 'nixie'/.test(mode)
      && !/fontWeight: dot \?/.test(mode));
   ok('the mode box is sized for Nixie One (modeBox face)', /dk\.style === 'nixie' \? 'nixie'/.test(cb));
@@ -195,9 +197,42 @@ for (const face of ['nixie', 'hyper'] as const) for (const chassis of ['metal', 
   for (const W of SR.PORTRAIT_WIDTHS) {
     const p = SR.portraitStatsFit(face, W, chassis), c = SR.portraitClockRow(face, W, chassis);
     ok(`${name} portrait ${W} pt: the stats line fits after its drops`, p.fits);
-    ok(`${name} portrait ${W} pt: clocks + recording + three DSP badges fit row 4 (${c.need.toFixed(0)} of ${c.avail})`, c.need <= c.avail);
-    console.log(`  ${name} portrait ${W} pt (status ${p.size.toFixed(1)} pt): stats line drops ${p.hidden.length ? p.hidden.join(', ') : 'nothing'}; row 4 ${c.need.toFixed(0)} of ${c.avail}`);
+    ok(`${name} portrait ${W} pt: clocks + recording + three DSP badges fit row 4 (${c.need.toFixed(0)} of ${c.avail}${c.nrPlain ? `, NR level trimmed from ${c.needFull.toFixed(0)}` : ''})`, c.need <= c.avail);
+    // ★★ b101 the narrow-row rule: the NR level is trimmed ONLY when the 3-digit badge cannot fit, never otherwise.
+    ok(`${name} portrait ${W} pt: NR keeps its level whenever it fits`, c.nrPlain === c.needFull > c.avail);
+    if (W >= 375) ok(`${name} portrait ${W} pt: a phone from 375 pt up keeps the NR level`, !c.nrPlain);
+    console.log(`  ${name} portrait ${W} pt (status ${p.size.toFixed(1)} pt): stats line drops ${p.hidden.length ? p.hidden.join(', ') : 'nothing'}; row 4 ${c.need.toFixed(0)} of ${c.avail}${c.nrPlain ? ` (NR100 → NR; ${c.needFull.toFixed(0)} with the level)` : ''}`);
   }
+}
+{
+  // ★★ b101 THE NARROW-ROW RULE: the 320 pt SE on metal Nixie / Hyperlegible is where it bites (303 / 294 of 288 with
+  //   NR100) — the fallback is asserted, the width is not loosened.
+  for (const face of ['nixie', 'hyper'] as const) {
+    const c = SR.portraitClockRow(face, 320, 'metal');
+    ok(`${face} metal 320 pt: NR100 does not fit (${c.needFull.toFixed(0)} of ${c.avail})`, c.needFull > c.avail);
+    ok(`${face} metal 320 pt: the NR badge drops its level to plain NR`, c.nrPlain);
+    ok(`${face} metal 320 pt: and then the row fits (${c.need.toFixed(0)} of ${c.avail})`, c.need <= c.avail);
+  }
+  // The pure parts the app uses (constants/nrBadge): the twin measures three digits; plain trims the level; the server
+  // case has no level and is left alone; on the glass plain NR keeps the five-cell box (its digit cells dark).
+  eq('nrBadgeWorst: three digits', NB.nrBadgeWorst('NR7'), 'NR100');
+  eq('nrBadgeWorst: the server mark stays', NB.nrBadgeWorst(NB.SERVER_NR), NB.SERVER_NR);
+  eq('nrBadgeNoLevel: plain', NB.nrBadgePlain(NB.nrBadgeNoLevel('NR72')), 'NR');
+  eq('nrBadgeNoLevel: the server mark stays', NB.nrBadgeNoLevel(NB.SERVER_NR), NB.SERVER_NR);
+  eq('glass: plain NR is NR and three dark cells', NB.nrGlassTag(NB.nrBadgeNoLevel('NR72')), 'NR   ');
+  for (const face of ['seg', 'dot'] as const) {
+    const cells = (t: string) => NB.dspGlassParts(t, ['NB', 'AN'], face).parts.map(p => typeof p === 'string' ? p.length : 2)
+      .reduce((a, b) => a + b, 0);
+    eq(`${face}: plain NR keeps the badge's box`, cells(NB.nrBadgeNoLevel('NR100')), cells('NR100'));
+  }
+  ok('nrPlainInRow: only when it cannot fit', NB.nrPlainInRow({ need: 289, avail: 288 }) && !NB.nrPlainInRow({ need: 288, avail: 288 })
+     && !NB.nrPlainInRow({ need: 400, avail: 0 }));
+  // The app: row 4's twin measures the worst badge, and the drawn badge takes the trimmed level when told.
+  const cb4 = src('src/components/ControlsBar.tsx');
+  ok('ControlsBar: row 4 measures the badge at three digits', /<DspBadges[^>]*nrWorst \/>/.test(cb4));
+  ok('ControlsBar: row 4 draws the badge with nrPlain', /nrPlain=\{nrPlain4\}/.test(cb4) && /nrPlainInRow\(/.test(cb4));
+  ok('DspBadges: nrPlain trims the level, nrWorst measures NR100',
+     /nrWorst \? nrBadgeWorst\(nrStore\) : nrPlain \? nrBadgeNoLevel\(nrStore\)/.test(cb4));
 }
 {
   // ★ Against what RC18 drew under the Nixie tubes — the Doto run at the same size: Nixie One is the narrower face, so
@@ -209,7 +244,7 @@ for (const face of ['nixie', 'hyper'] as const) for (const chassis of ['metal', 
   }
   for (const W of SR.PORTRAIT_WIDTHS) {
     ok(`portrait ${W} pt: Nixie's row 4 no wider than the RC18 Doto run`,
-       SR.portraitClockRow('nixie', W).need <= SR.portraitClockRow('doto', W).need);
+       SR.portraitClockRow('nixie', W).needFull <= SR.portraitClockRow('doto', W).needFull);   // font against font: both with NR100
   }
 }
 

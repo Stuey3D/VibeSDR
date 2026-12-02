@@ -81,7 +81,7 @@ import { statusGainParts, statusGainText, statusFit, statusFits, statusState, vf
 import Svg, { Path as SvgPath } from 'react-native-svg';
 import { SupplementField, supplementWidth } from './SupplementField';
 import { deckSupplement, syncSupplement, type Supplement } from '../constants/deckSupplement';
-import { dspGlassParts, nrBadgePlain, SERVER_NR } from '../constants/nrBadge';
+import { dspGlassParts, nrBadgeNoLevel, nrBadgePlain, nrBadgeWorst, nrPlainInRow, SERVER_NR } from '../constants/nrBadge';
 import { isAmSync, type AmSyncState } from '../services/amSync';
 import type { SatDopBadge } from '../services/satellites';
 import { DECODER_MEANING, meaningsFor } from '../constants/decoderTokens';
@@ -907,13 +907,18 @@ export function setNrBadgeText(t: string) { if (t !== nrBadgeText) { nrBadgeText
 function useNrBadgeText(): string {
   return React.useSyncExternalStore((cb) => { nrBadgeSubs.add(cb); return () => { nrBadgeSubs.delete(cb); }; }, () => nrBadgeText);
 }
-export function DspBadges({ nr, nb, an, onPress, font, color }:
+export function DspBadges({ nr, nb, an, onPress, font, color, nrPlain, nrWorst }:
     { nr?: boolean; nb?: boolean; an?: boolean; onPress?: () => void;
-      font?: string; color?: string }) {
+      font?: string; color?: string;
+      /** ★★ b101 the narrow-row rule: the level's digits trimmed — plain "NR"; on the glass the digit cells go dark. */
+      nrPlain?: boolean;
+      /** The measuring twin's badge: the level at its widest (three digits), so the row's decision never flaps. */
+      nrWorst?: boolean }) {
   const ct = useFaceplate().chassis;
   const sd = React.useContext(StatusDisplayContext);
   const on: string[] = [];
-  const nrText = useNrBadgeText();
+  const nrStore = useNrBadgeText();
+  const nrText = nrWorst ? nrBadgeWorst(nrStore) : nrPlain ? nrBadgeNoLevel(nrStore) : nrStore;
   if (nr) on.push(nrBadgePlain(nrText));   // ★ b101 a level (constants/nrBadge); the server's own NR: its mark + NR
   const serverNr = !!nr && nrText === SERVER_NR;
   if (nb) on.push('NB');
@@ -2463,6 +2468,64 @@ function PortraitBar({ freqStr, unit, chanTag, chanMain, modeLabel, snrText, con
              dl: { ...dl, displayH, bannerH, bannerGap, meterGap, housingH, freqH } };
   }, [dl, s, plateInset, gloss, meterKind]);
 
+  /* Row 4's left group — the clocks and what sits beside them — drawn in the row AND in its measuring twin. */
+  const row4Left = (<>
+    <ClockRow clock={clock} color={ct.clock} font={t.font} size={CLOCK_FONT} />
+    {/* Time-limited receiver: how long before the server drops us. */}
+    {adminMode ? (
+      <StatusText style={{ color: ct.clock, fontFamily: t.font, fontSize: CLOCK_FONT,
+                     opacity: 0.9 }}
+            accessibilityLabel="Admin mode — this session is not time limited">
+        ⚿ Admin Mode
+      </StatusText>
+    ) : null}
+    {/* ★★★ NO SECOND COUNTDOWN HERE. The session timer already has a large, legible card over
+        the spectrum ("GUARANTEED TIME ENDS IN 29:13"), and repeating it as a 9pt shield in
+        the status row was both redundant and the thing that pushed this row over its width —
+        the clock printed straight through the link icons because of it.
+        ★★ Stuart, 2026-09-20: "that super tiny shield and countdown in the clock confused me and
+           that was what caused the earlier clipping and isnt needed as there is a large easier
+           to see clock in the spectrum anyway."
+        ★ The ADMIN chip above STAYS: an admin session shows no card over the spectrum
+          (see SDRScreen's rxClock, which is suppressed when adminOk), so this is its only
+          indication — removing it would leave nothing at all. */}
+    {/* The room, beside the clock — the same kind of fact as "how long have I got", and read
+        at the same moment. ★ Green when you are alone: a colour you can take in without
+        reading, because the point is to answer "may I just tune?" at a glance. */}
+    {/* ★ Who is moving the dial. The room's COUNT moved to the shared-tuner banner (2026-09-19). */}
+    {!!sharedDial?.tuning && (
+      <StatusText style={{ color: ct.clock, fontFamily: t.font, fontSize: CLOCK_FONT, opacity: 0.9 }}
+            numberOfLines={1}>
+        {sharedDial.tuning}
+      </StatusText>
+    )}
+    {!!storms && (
+      <StatusText style={{ color: ct.srvClock, fontFamily: t.font, fontSize: CLOCK_FONT, opacity: 0.9, letterSpacing: 1 }}
+            numberOfLines={1}
+            accessibilityLabel={`Lightning nearby — the broadband lines across the spectrum are sferics, not a fault (about ${Math.round(storms.rate)} a minute`
+              + (storms.ago >= 0 && storms.ago < 90 ? `, last ${Math.round(storms.ago)} seconds ago)` : ')')}>
+        ⚡ STORMS
+      </StatusText>
+    )}
+  </>);
+  /* ★★★ THE NARROW-ROW RULE (b101 12-02, "trim the fat"): row 4 never drops, it shrinks — and on the narrowest phones
+   *  (a 320 pt SE on Nixie / Hyperlegible: 303 / 294 pt of content in 288) the first thing to give is the NR badge's
+   *  LEVEL: plain "NR" (on VCR / DOT the box stays, its three digit cells dark) before anything else squeezes. The twin
+   *  measures every piece at its natural width with the level at three digits, so the choice never flaps as the level
+   *  moves (constants/nrBadge nrPlainInRow; scripts/test_faceplate_screenfont.ts). */
+  const [row4, setRow4] = useState<Record<string, number>>({});
+  const onRow4Unit = useCallback<OnUnit>((id, wd) => {
+    const v = Math.ceil(wd * 2) / 2;
+    setRow4((p) => (p[id] === v ? p : { ...p, [id]: v }));
+  }, []);
+  const onRow4Layout = useCallback((e: LayoutChangeEvent) => {
+    const v = Math.floor(e.nativeEvent.layout.width) - 2 * 2;      // por.clockRow's 2 pt padding each side
+    setRow4((p) => (p.avail === v ? p : { ...p, avail: v }));
+  }, []);
+  const dspOn4 = !!(dspNr || dspNb || dspAn);
+  const nrPlain4 = !!dspNr && nrPlainInRow({ avail: row4.avail ?? 0,
+    need: (row4.left ?? 0) + (isRecording ? 8 + (row4.rec ?? 0) : 0) + (dspOn4 ? 8 + (row4.dsp ?? 0) : 0) });
+
   return (
     <View style={{ gap: ROW_GAP }}>
 
@@ -2623,50 +2686,29 @@ function PortraitBar({ freqStr, unit, chanTag, chanMain, modeLabel, snrText, con
           default deck on HYPER keeps today's two-line footer untouched. */}
       <StatusWell plate={ct.plate} gap={ROW_GAP} size={CLOCK_FONT}>
       {/* Row 4 — clock · link quality · rec */}
-      <View style={por.clockRow}>
+      <View style={por.clockRow} onLayout={onRow4Layout}>
+        {/* Row 4's measuring twin (absolute, invisible): each piece at its natural width, the NR level at three digits. */}
+        <View style={lnd.statusGhost} pointerEvents="none"
+              accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <StatusGhostContext.Provider value={true}>
+            <Unit id="left" onUnit={onRow4Unit}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>{row4Left}</View>
+            </Unit>
+            {isRecording && <Unit id="rec" onUnit={onRow4Unit}><View style={por.recRow}>
+              <RecTimer text={recTime} font={t.font} size={CLOCK_FONT} dotStyle={por.recDot} textStyle={por.recTime} />
+            </View></Unit>}
+            {dspOn4 && <Unit id="dsp" onUnit={onRow4Unit}>
+              <DspBadges nr={dspNr} nb={dspNb} an={dspAn} font={t.font} nrWorst />
+            </Unit>}
+          </StatusGhostContext.Provider>
+        </View>
         {/* ★★ minWidth 0 + shrink, OR THE CLOCK RUNS UNDER THE LINK ICONS. A row child's default
             minWidth is its content, so `flex: 1` alone does not let this group get smaller than the
             clock plus whatever else is in it — it overflowed instead, and on the phone the time was
             printed straight through the icons and the rate ("the clock is clipping the status
             icons", Stuart, 2026-09-20). Shrinking is what should give when the row is tight. */}
         <View style={{ flex: 1, minWidth: 0, flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <ClockRow clock={clock} color={ct.clock} font={t.font} size={CLOCK_FONT} />
-          {/* Time-limited receiver: how long before the server drops us. */}
-          {adminMode ? (
-            <StatusText style={{ color: ct.clock, fontFamily: t.font, fontSize: CLOCK_FONT,
-                           opacity: 0.9 }}
-                  accessibilityLabel="Admin mode — this session is not time limited">
-              ⚿ Admin Mode
-            </StatusText>
-          ) : null}
-          {/* ★★★ NO SECOND COUNTDOWN HERE. The session timer already has a large, legible card over
-              the spectrum ("GUARANTEED TIME ENDS IN 29:13"), and repeating it as a 9pt shield in
-              the status row was both redundant and the thing that pushed this row over its width —
-              the clock printed straight through the link icons because of it.
-              ★★ Stuart, 2026-09-20: "that super tiny shield and countdown in the clock confused me and
-                 that was what caused the earlier clipping and isnt needed as there is a large easier
-                 to see clock in the spectrum anyway."
-              ★ The ADMIN chip above STAYS: an admin session shows no card over the spectrum
-                (see SDRScreen's rxClock, which is suppressed when adminOk), so this is its only
-                indication — removing it would leave nothing at all. */}
-          {/* The room, beside the clock — the same kind of fact as "how long have I got", and read
-              at the same moment. ★ Green when you are alone: a colour you can take in without
-              reading, because the point is to answer "may I just tune?" at a glance. */}
-          {/* ★ Who is moving the dial. The room's COUNT moved to the shared-tuner banner (2026-09-19). */}
-          {!!sharedDial?.tuning && (
-            <StatusText style={{ color: ct.clock, fontFamily: t.font, fontSize: CLOCK_FONT, opacity: 0.9 }}
-                  numberOfLines={1}>
-              {sharedDial.tuning}
-            </StatusText>
-          )}
-          {!!storms && (
-            <StatusText style={{ color: ct.srvClock, fontFamily: t.font, fontSize: CLOCK_FONT, opacity: 0.9, letterSpacing: 1 }}
-                  numberOfLines={1}
-                  accessibilityLabel={`Lightning nearby — the broadband lines across the spectrum are sferics, not a fault (about ${Math.round(storms.rate)} a minute`
-                    + (storms.ago >= 0 && storms.ago < 90 ? `, last ${Math.round(storms.ago)} seconds ago)` : ')')}>
-              ⚡ STORMS
-            </StatusText>
-          )}
+          {row4Left}
         </View>
         {/* ★★ THE RECORDING TIMER BELONGS BESIDE THE CLOCK, not out on the right. Pinned to the
             right-hand end it collided with the connection stats, which have grown as the AGC
@@ -2689,7 +2731,7 @@ function PortraitBar({ freqStr, unit, chanTag, chanMain, modeLabel, snrText, con
                it may sit close to the bottom, but it stays clear of the home indicator (the safe
                area inset is applied by the screen, not here). */}
         <DspBadges nr={dspNr} nb={dspNb} an={dspAn} onPress={onAudio}
-                   font={t.font} />
+                   font={t.font} nrPlain={nrPlain4} />
       </View>
 
       {/* Row 5 — the connection stats, on their own line so they can no longer be truncated. */}
