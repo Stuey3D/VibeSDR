@@ -962,7 +962,8 @@ void SyncAm::decideWide_() {
         for (int b = 0; b < nb; ++b) {
             if (f0(b) < 1500.0) continue;
             const double m3 = (snr[std::max(0, b - 1)] + snr[b] + snr[std::min(nb - 1, b + 1)]) / 3.0;
-            if (snr[b] < keep / 8.0 || m3 < keep) break;
+            if (snr[b] < keep / 8.0 || m3 < keep || snr[b] < keep / 2.0) break;   // ★ …and the band itself within 3 dB of
+            // the bar: the mean alone let 5 Live's strong 6.2 kHz band carry the empty one above it (6.65 kHz, not 6.4)
             e = f0(b) + 250.0;
         }
         return std::max((double)autoMin_, std::min((double)autoMax_, e));
