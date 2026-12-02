@@ -62,10 +62,10 @@ int main(int argc, char** argv) {
         vibe::cw::Skimmer sk(c);
         sk.rfOf = [mid](int, double off) { return mid + off; };
         sk.setStartUtcMs((int64_t)std::llround(cfStart * 1000.0));
-        std::printf("utc,call,khz,snr,how,wpm\n");
+        std::printf("utc,call,khz,snr,how,wpm,reader\n");
         sk.onSpot = [mid](const vibe::cw::Spot& p) {
             char t[32]; const time_t s2 = (time_t)(p.utcMs / 1000); struct tm gm; gmtime_r(&s2, &gm); std::strftime(t, sizeof t, "%Y-%m-%dT%H:%M:%SZ", &gm);
-            std::printf("%s,%s,%.1f,%.0f,%s,%.0f\n", t, p.call.c_str(), (mid + p.offsetHz) / 1e3, p.snrDb, p.how.c_str(), p.wpm); std::fflush(stdout);
+            std::printf("%s,%s,%.1f,%.0f,%s,%.0f,%s\n", t, p.call.c_str(), (mid + p.offsetHz) / 1e3, p.snrDb, p.how.c_str(), p.wpm, p.reader ? "nn" : "cl"); std::fflush(stdout);
         };
         std::vector<cf> buf(8192); size_t got, total = 0;
         while ((got = std::fread(buf.data(), sizeof(cf), buf.size(), g)) > 0) { sk.feedIq(buf.data(), (int)got); total += got; }
@@ -106,10 +106,10 @@ int main(int argc, char** argv) {
     vibe::cw::Skimmer sk(c);
     sk.rfOf = [mid](int, double off) { return mid + off; };
     sk.setStartUtcMs((int64_t)std::llround(start * 1000.0));
-    std::printf("utc,call,khz,snr,how,wpm\n");
+    std::printf("utc,call,khz,snr,how,wpm,reader\n");
     sk.onSpot = [mid](const vibe::cw::Spot& p) {
         char t[32]; const time_t s = (time_t)(p.utcMs / 1000); struct tm g; gmtime_r(&s, &g); std::strftime(t, sizeof t, "%Y-%m-%dT%H:%M:%SZ", &g);
-        std::printf("%s,%s,%.1f,%.0f,%s,%.0f\n", t, p.call.c_str(), (mid + p.offsetHz) / 1e3, p.snrDb, p.how.c_str(), p.wpm);
+        std::printf("%s,%s,%.1f,%.0f,%s,%.0f,%s\n", t, p.call.c_str(), (mid + p.offsetHz) / 1e3, p.snrDb, p.how.c_str(), p.wpm, p.reader ? "nn" : "cl");
         std::fflush(stdout);
     };
 
