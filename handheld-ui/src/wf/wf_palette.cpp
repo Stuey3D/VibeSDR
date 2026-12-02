@@ -15,6 +15,12 @@ static int defaultPalette() {
   return id;
 }
 const char* paletteName(int id) { return id >= 0 && id < PALETTE_COUNT ? PALETTE_NAMES[id] : PALETTE_NAMES[defaultPalette()]; }
+std::string paletteLabel(const std::string& name) {
+  if (name == "gqrx") return "Blue Flame";
+  std::string s = name;
+  if (!s.empty() && s[0] >= 'a' && s[0] <= 'z') s[0] = (char)(s[0] - 'a' + 'A');
+  return s;
+}
 int paletteByName(const std::string& raw) {
   std::string name = raw;
   if (raw == "Sonar" || raw == "sonar") name = "Sonar Green";

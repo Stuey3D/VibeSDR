@@ -76,6 +76,19 @@ const NAME_ALIASES: Record<string, string> = {
  *  fallback's too (it was 'gqrx' on the web). Only where nothing is saved: a chosen palette, gqrx included, is kept. */
 export const DEFAULT_PALETTE = 'Jet';
 
+/** ★★ 12-02 (Stuart) WHAT A PALETTE IS CALLED ON SCREEN. The key stays (saved settings, portable views, settings files and
+ *  older clients all say 'gqrx'); only the label changes. 'gqrx' is VibeSDR's own gradient now, so it must not carry
+ *  another project's name: it reads BLUE FLAME. Mirrored: handheld-ui/src/wf/wf_palette.cpp paletteLabel, Jr's
+ *  tools/gen-watch-palettes.mjs LABEL. */
+const PALETTE_LABELS: Record<string, string> = { gqrx: 'Blue Flame' };
+export function paletteLabel(name: string): string {
+  return PALETTE_LABELS[name] ?? (name.charAt(0).toUpperCase() + name.slice(1));
+}
+/** The picker's order: by what it SAYS, not by its key. */
+export function paletteNamesByLabel(): string[] {
+  return [...COLORMAP_NAMES].sort((a, b) => paletteLabel(a).localeCompare(paletteLabel(b), undefined, { sensitivity: 'base' }));
+}
+
 // ── Cache ────────────────────────────────────────────────────────────────────
 const _cache = new Map<string, Uint8Array>();
 

@@ -150,7 +150,7 @@ inline float App::secDisplay(Ctx& c, const RadioState& s, Rect a, float y) {
             c.g.rect(pr.x + sw * i / 64.f, pr.y + 4, sw / 64.f + 0.5f, pr.h - 8, {px[0] / 255.f, px[1] / 255.f, px[2] / 255.f, 1});
         }
         c.g.rframe(pr.x, pr.y + 4, sw, pr.h - 8, 2, 1, th::btnBorder);
-        c.tc.draw(c.g, c.f.body, std::string("‹ ") + (d.custom ? std::string("Custom") : set_.palette) + " ›", pr.r() - 4, pr.cy() - c.f.body.lineHeight() / 2.f, th::btnText, 2);
+        c.tc.draw(c.g, c.f.body, std::string("‹ ") + (d.custom ? std::string("Custom") : wf::paletteLabel(set_.palette)) + " ›", pr.r() - 4, pr.cy() - c.f.body.lineHeight() / 2.f, th::btnText, 2);
         if (h.focused) focusRing(c, pr, 6, true);
     }
     // CUSTOM: the five stops, weakest first (Stuart's names). Guard rail: each should be brighter than the one before,

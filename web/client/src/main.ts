@@ -143,7 +143,7 @@ import { tickStep, fmtTick } from './freqScale';
 import { resolveAuth, resolveAdminOverride, withAuth, fetchAuthChallenge, vibeAuthToken, readAuthUrl, setReadAuth, readAuthHeld,
          readAuthQuery, type AuthState } from './auth';
 import { viewTabOf, viewTabUrl, viewTabAuthOf, pinPairOf, AMAP_CHANNEL } from './viewTab';   // ★★★ 11-30 the viewer maps' own tabs
-import { COLORMAP_NAMES, DEFAULT_PALETTE } from '../../../src/assets/colormapUtils';
+import { DEFAULT_PALETTE, paletteLabel, paletteNamesByLabel } from '../../../src/assets/colormapUtils';
 import { stepsForFreq } from '../../../src/services/sdrTypes';
 import { lockedWindow as sharedLockedWindow, reachesFmBand } from '../../../src/utils/tuneWindow';
 import { serverZoneAt } from '../../../src/utils/serverZone';   // ★ the receiver's clock from OUR tz rules (2026-11-12)
@@ -22164,9 +22164,9 @@ function buildMenu() {
   // feeds SignalProcessor, which is the APP's module — so a setting here does
   // exactly what the same setting does on the phone.
   const pal = $<HTMLSelectElement>('palette');
-  for (const name of [...COLORMAP_NAMES].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))) {
+  for (const name of paletteNamesByLabel()) {   // ★★ 12-02 by its label: 'gqrx' reads Blue Flame (the key is kept)
     const o = document.createElement('option');
-    o.value = name; o.textContent = name;
+    o.value = name; o.textContent = paletteLabel(name);
     pal.appendChild(o);
   }
   pal.value = wf!.palette;

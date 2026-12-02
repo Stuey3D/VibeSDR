@@ -13,6 +13,9 @@ struct Palette { uint8_t rgba[256 * 4]; };
 
 int paletteCount();
 const char* paletteName(int id);
+/** ★★ 12-02 what a palette is CALLED on screen (src/assets/colormapUtils.ts paletteLabel): 'gqrx' reads Blue Flame —
+ *  the key stays for saved settings. Others: their name, first letter capitalised. */
+std::string paletteLabel(const std::string& name);
 /** By name (the app's NAME_ALIASES too: 'Sonar' → 'Sonar Green', 'green' → 'Classic Green'); unknown → Jet, as the app (12-02; was gqrx). */
 int paletteByName(const std::string& name);
 Palette builtinPalette(int id);

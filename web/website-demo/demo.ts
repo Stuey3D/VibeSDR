@@ -17,7 +17,7 @@
  *   repainted through the same palette, brightness and contrast — see paintBackground.
  */
 import { Waterfall } from '../client/src/waterfall';
-import { COLORMAP_NAMES, getColorLUT } from '../../src/assets/colormapUtils';
+import { getColorLUT, paletteLabel, paletteNamesByLabel } from '../../src/assets/colormapUtils';
 import { WF_BRIGHT_BASE, wfBrightLabel } from '../../src/utils/wfBright';
 
 interface ClipMeta {
@@ -182,8 +182,8 @@ async function main() {
   // ── Controls ──
   const pal = $<HTMLSelectElement>('demoPalette');
   if (pal) {
-    for (const n of [...COLORMAP_NAMES].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))) {
-      const o = document.createElement('option'); o.value = n; o.textContent = n; pal.appendChild(o);
+    for (const n of paletteNamesByLabel()) {   // ★★ 12-02 'gqrx' reads Blue Flame
+      const o = document.createElement('option'); o.value = n; o.textContent = paletteLabel(n); pal.appendChild(o);
     }
     pal.value = look.palette;
     pal.onchange = () => { look.palette = pal.value; wf.setPalette(pal.value); paintBackground(); };
