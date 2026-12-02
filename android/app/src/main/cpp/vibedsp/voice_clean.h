@@ -62,6 +62,9 @@ public:
     int sampleRate() const { return rate_; }
     /** ★ Test hook: frame length override in samples (power of two, ≥ 64); 0 = the default for the rate. */
     void setFrameOverride(int n) { frameOverride_ = n; configure(rate_); }
+    /** ★ Test hook: the automatic tonal (music) protection on/off (default on). Not a user setting. */
+    void setTonalProtect(bool on) { tonalOn_ = on; minGuard_ = on; }
+    void setMinGuard(bool on) { minGuard_ = on; }   // ★ test hook
 
 private:
     void freeAll();
@@ -79,6 +82,10 @@ private:
     float* mem_ = nullptr;
     float *win_, *in_, *frame_, *spec_, *work_, *ola_, *outq_;
     float *re_, *im_, *pow_, *lam_, *pbar_, *s2_, *gain_, *ps_, *smin_, *mins_[4];
+    float *pk1_, *pkNow_, *stab_, *tonal_, *gprev_;   // tonal protection: previous P, steady mask (padded ±4), ln-P change, mask, last gain
+    bool tonalOn_ = true, minGuard_ = true;
+    float music_ = 0.0f, aMusic_ = 0.0f, flux_ = 0.0f;
+    int broadRun_ = 0;
 };
 
 class AudioImpulseBlanker {

@@ -231,15 +231,16 @@ void VoiceNR::configure(int sampleRate) {
     fft_ = pffft_new_setup(n_, PFFFT_REAL);
 
     // win, in, frame, spec, work, ola : n each; outq: h; 7 per-bin arrays of kp
-    const size_t total = (size_t)n_ * 6 + h_ + (size_t)kp_ * 13 + 64;
+    const size_t total = (size_t)n_ * 6 + h_ + (size_t)(kp_ + 8) * 19 + 64;
     mem_ = alignedBlock(total);
     float* p = mem_;
     auto take = [&](size_t c) { float* q = p; p += (c + 3) & ~size_t(3); return q; };
     win_ = take(n_); in_ = take(n_); frame_ = take(n_); spec_ = take(n_); work_ = take(n_); ola_ = take(n_);
     outq_ = take(h_);
-    re_ = take(kp_); im_ = take(kp_); pow_ = take(kp_); lam_ = take(kp_); pbar_ = take(kp_); s2_ = take(kp_);
+    re_ = take(kp_); im_ = take(kp_); pow_ = take(kp_ + 8) + 4; lam_ = take(kp_ + 8) + 4; pbar_ = take(kp_); s2_ = take(kp_);
     gain_ = take(kp_); ps_ = take(kp_); smin_ = take(kp_);
     for (auto& m : mins_) m = take(kp_);
+    pk1_ = take(kp_ + 8) + 4; pkNow_ = take(kp_ + 8) + 4; stab_ = take(kp_ + 8) + 4; tonal_ = take(kp_); gprev_ = take(kp_);
 
     // √(periodic Hann): analysis × synthesis = Hann, which sums to exactly 1 at 50 % overlap.
     for (int i = 0; i < n_; ++i) win_[i] = (float)std::sqrt(0.5 - 0.5 * std::cos(2.0 * M_PI * i / n_));
@@ -252,7 +253,8 @@ void VoiceNR::configure(int sampleRate) {
     //   band's noise changes over seconds (QSB, a neighbour keying up), not tens of milliseconds.
     aNoise_ = (float)std::pow(0.95, hopRatio);   // Gerkmann & Hendriks 2012: α_pow (their 0.8 — see above)
     aPbar_  = (float)std::pow(0.9, hopRatio);    // … stagnation guard smoothing 0.9
-    aRel_   = (float)std::pow(0.9, hopRatio);    // speech-presence release (~150 ms)
+    aRel_   = (float)std::pow(0.9, hopRatio);
+    aMusic_ = (float)std::pow(0.97, hopRatio);   // music-likeness smoothing (~0.5 s)    // speech-presence release (~150 ms)
     aPs_    = (float)std::pow(0.3, hopRatio);    // the minimum-statistics floor's periodogram smoothing (light: ~15 ms)
     subLen_ = std::max(1, (int)std::lround(0.4 * rate_ / h_));   // four 0.4 s sub-windows = a 1.6 s minimum
     aDD_    = (float)std::pow(0.98, hopRatio);   // Ephraim & Malah decision-directed α = 0.98
@@ -283,11 +285,13 @@ float interpStrength(const float* tab, float s) {
 
 void VoiceNR::applyStrength() {
     const float s = strength_;
-    // Calibrated on the clips: the floor a few % deeper than the target lands the noise between words on it, and the
-    // extra depth ×2.2 (it only applies in proportion to the frame's speech presence) lands the noise under speech.
-    const float floorDb = 1.04f * interpStrength(kSilenceDb, s);
+    // Calibrated on the clips (CLEAN-NR.md): the LSA gain sits above its floor more often the deeper the floor is, so
+    // the floor goes 10 % deeper than the target at 5.5 dB and ~20 % at 10 dB; the extra depth ×1.7 (applied in
+    // proportion to the frame's speech presence) lands the noise under speech.
+    const float target = interpStrength(kSilenceDb, s);
+    const float floorDb = target * (1.10f + 0.025f * std::max(0.0f, -target - 5.5f));
     gmin_ = std::pow(10.0f, floorDb / 20.0f);                       // 0 dB at strength 0 = the input, untouched
-    extraDb_ = 2.2f * interpStrength(kUnderSpeech, s);              // the floor's extra depth while speech is present
+    extraDb_ = 1.7f * interpStrength(kUnderSpeech, s);              // the floor's extra depth while speech is present
     xiMin_ = std::pow(10.0f, (floorDb - 1.0f) / 10.0f);             // Cappé: ξ floor just under the gain floor
 }
 
@@ -308,8 +312,13 @@ void VoiceNR::reset() {
     std::memset(ps_, 0, sizeof(float) * kp_);
     for (int b = 0; b < kp_; ++b) smin_[b] = 3.4e38f;
     for (auto& m : mins_) for (int b = 0; b < kp_; ++b) m[b] = 3.4e38f;
+    std::memset(pk1_ - 4, 0, sizeof(float) * (kp_ + 8));
+    std::memset(pkNow_ - 4, 0, sizeof(float) * (kp_ + 8));
+    for (int b = -4; b < kp_ + 4; ++b) stab_[b] = 1.0f;          // "noise-like" until measured
+    std::memset(tonal_, 0, sizeof(float) * kp_);
+    std::memset(gprev_, 0, sizeof(float) * kp_);
     subCount_ = 0; subFilled_ = 0;
-    pos_ = 0; frames_ = 0; q_ = 0.0f;
+    pos_ = 0; frames_ = 0; q_ = 0.0f; music_ = 0.0f; flux_ = 0.0f; broadRun_ = 0;
 }
 
 void VoiceNR::process(float* io, int n) {
@@ -354,16 +363,19 @@ void VoiceNR::runFrame() {
     // ── power + noise tracking + gain (SIMD, four bins a go; kp_ is a multiple of 4, the pad lanes are zeros) ──
     const V tiny = vset(1e-20f), one = vset(1.0f), zero = vset(0.0f);
     if (frames_ < 4) {
-        // Start-up: the noise estimate is the running mean of the first four periodograms (the tracker then
-        // corrects it within ~100 ms either way — Gerkmann & Hendriks' low tracking delay).
-        const V wOld = vset((float)frames_ / (frames_ + 1)), wNew = vset(1.0f / (frames_ + 1));
+        // Start-up: the noise estimate is the MINIMUM of the first four periodograms. NR is often switched on in the
+        // middle of a programme, and a mean of four frames of music or speech is the programme itself — the tracker
+        // can take seconds to climb back down from that, eating the audio meanwhile. A minimum starts low, and an
+        // estimate that is too low is lifted by the tracker and the minimum-statistics floor within ~1.6 s.
         for (int b = 0; b < kp_; b += 4) {
             const V r = vld(re_ + b), m = vld(im_ + b);
             const V P = vmla(vmul(r, r), m, m);
             vst(pow_ + b, P);
-            const V l = vmax(vmla(vmul(vld(lam_ + b), wOld), P, wNew), tiny);
+            // frame 0 is half the zero-primed buffer: it only seeds; frames 1–3 take the minimum
+            const V l = vmax(frames_ <= 1 ? P : vmin(vld(lam_ + b), P), tiny);
             vst(lam_ + b, l);
             vst(ps_ + b, l);
+            vst(pk1_ + b, P);
         }
     } else {
         // Gerkmann & Hendriks 2012: a-posteriori speech-presence probability with a FIXED a-priori SNR (15 dB) and
@@ -378,11 +390,88 @@ void VoiceNR::runFrame() {
         const V cap = vset(0.999f);
         const V aS = vset(aPs_), aS1 = vset(1.0f - aPs_), bias = vset(1.0f);
         const bool haveMin = subFilled_ > 0;
-        V accP = vset(0.0f), accL = vset(0.0f);
         for (int b = 0; b < kp_; b += 4) {
             const V r = vld(re_ + b), m = vld(im_ + b);
-            const V P = vmla(vmul(r, r), m, m);
-            vst(pow_ + b, P);
+            vst(pow_ + b, vmla(vmul(r, r), m, m));
+        }
+        /* ★★ AUTOMATIC TONAL PROTECTION — music without a switch (Stuart 12-02: one NR slider, voice and music).
+         *    A noise tracker cannot tell a held note from hum: a partial that sits in one bin for a second is, to it,
+         *    stationary noise, and the minimum-statistics floor (1.6 s) learns it outright — the note fades away
+         *    under the NR. Noise in a bin is the opposite of steady: its periodogram jumps by ~5 dB frame to frame,
+         *    while a held partial moves by a fraction of a dB. So a bin whose level is STEADY (the frame-to-frame
+         *    change of ln P, smoothed over ~25 ms, under 0.35 neper ≈ 1.5 dB) and 6 dB over the noise estimate is
+         *    "tonal", with its two neighbours (a partial spreads over three bins): its noise estimate is frozen and
+         *    kept out of the minimum, and its gain may only fall ~1.6 dB a frame (no warble on a decaying note).
+         *    Speech seldom holds a level that steadily, and where it does the bin is high-SNR with a gain of ~1
+         *    anyway — the voice curves are unchanged (CLEAN-NR.md). */
+        /* ★★ THE MINIMUM LEARNS FROM NOISE, NOT FROM THE PROGRAMME. Martin's minimum over 1.6 s is what lets the
+         *    estimate follow a noise floor that JUMPS — but in continuous music (and AM broadcast is continuous) a bin
+         *    can hold programme energy for longer than 1.6 s, its minimum is then the music, and the floor drags the
+         *    estimate up to it: measured, the matched NR took 4–6 dB off music partials 20 dB above the hiss. A noise
+         *    jump is BROADBAND — every noisy bin rises together — and a programme is not: between its partials and
+         *    formants the bins stay at the noise. So a bin more than 6 dB over the estimate updates its minimum only
+         *    while ≥ 60 % of the noise-carrying bins have risen 6 dB with it for ~0.2 s (a 6 dB+ broadband jump puts
+         *    ~75–100 % there; a programme, with its gaps between partials, far fewer); otherwise it is left out of the
+         *    minimum. */
+        bool broadUp;
+        {
+            const V four = vset(4.0f);
+            V accL0 = zero;
+            for (int b = 0; b < kp_; b += 4) accL0 = vadd(accL0, vld(lam_ + b));
+            float t4[4];
+            vst(t4, accL0);
+            // the bins that carry noise at all (out of the passband the estimate is ~0 and does not vote)
+            const V live = vset(1e-3f * ((t4[0] + t4[2]) + (t4[1] + t4[3])) / kp_);
+            V accU = zero, accN = zero;
+            for (int b = 0; b < kp_; b += 4) {
+                const V l = vld(lam_ + b);
+                const V isLive = vsel(vgt(l, live), one, zero);
+                accN = vadd(accN, isLive);
+                accU = vadd(accU, vsel(vgt(vld(pow_ + b), vmul(four, l)), isLive, zero));
+            }
+            vst(t4, accU); const float su = (t4[0] + t4[2]) + (t4[1] + t4[3]);
+            vst(t4, accN); const float sn = (t4[0] + t4[2]) + (t4[1] + t4[3]);
+            // ★ …and SUSTAINED (~0.2 s): a drum hit or a plosive is broadband too, but brief; a new noise floor stays.
+            broadRun_ = (sn > 0.0f && su >= 0.6f * sn) ? broadRun_ + 1 : 0;
+            broadUp = broadRun_ * h_ >= (int)(0.2 * rate_);
+        }
+        float tonalShare = 0.0f, flux = 0.0f;
+        if (tonalOn_) {
+            const V four = vset(4.0f), aD = vset(0.55f), aD1 = vset(0.45f), lim = vset(0.35f), tinyP = vset(1e-20f);
+            V accT = zero, accA = zero, accF = zero, accO = zero;
+            for (int b = 0; b < kp_; b += 4) {
+                const V P = vmax(vld(pow_ + b), tinyP), Pp = vmax(vld(pk1_ + b), tinyP);
+                const V d = vabs(vsub(vlog(P), vlog(Pp)));
+                const V st = vmla(vmul(aD, vld(stab_ + b)), aD1, d);
+                vst(stab_ + b, st);
+                // prominent: 6 dB over the spectrum three bins either side (outside the partial's own main lobe) — NOT
+                // over the noise estimate, which on a programme switched on mid-note may already hold the note
+                const V side = vmax(vld(pow_ + b - 3), vld(pow_ + b + 3));
+                vst(pkNow_ + b, vsel(vlt(st, lim), vsel(vgt(P, vmul(four, side)), one, zero), zero));
+                accF = vadd(accF, vmax(vsub(P, Pp), zero));
+                accO = vadd(accO, Pp);
+                vst(pk1_ + b, P);
+            }
+            for (int b = 0; b < kp_; b += 4) {
+                const V t = vmax(vmax(vld(pkNow_ + b - 1), vld(pkNow_ + b)), vld(pkNow_ + b + 1));
+                vst(tonal_ + b, t);
+                const V P = vld(pow_ + b);
+                accT = vadd(accT, vmul(t, P)); accA = vadd(accA, P);
+            }
+            float t4[4];
+            vst(t4, accT); const float sT = (t4[0] + t4[2]) + (t4[1] + t4[3]);
+            vst(t4, accA); const float sA = (t4[0] + t4[2]) + (t4[1] + t4[3]);
+            vst(t4, accF); const float sF = (t4[0] + t4[2]) + (t4[1] + t4[3]);
+            vst(t4, accO); const float sO = (t4[0] + t4[2]) + (t4[1] + t4[3]);
+            tonalShare = sA > 0.0f ? sT / sA : 0.0f;
+            flux = sO > 0.0f ? sF / sO : 0.0f;
+            music_ = aMusic_ * music_ + (1.0f - aMusic_) * tonalShare;
+            flux_ = flux;
+        }
+        V accP = vset(0.0f), accL = vset(0.0f);
+        const V half = vset(0.5f);
+        for (int b = 0; b < kp_; b += 4) {
+            const V P = vld(pow_ + b);
             const V lam = vld(lam_ + b);
             accP = vadd(accP, P); accL = vadd(accL, lam);
             const V gam = vdiv(P, vmax(lam, tiny));
@@ -401,12 +490,20 @@ void VoiceNR::runFrame() {
             // it, still −1 dB after 6 s. A clean voice comes through at 38 dB SNR (the old server NR: 30).
             const V ps = vmla(vmul(aS, vld(ps_ + b)), aS1, P);
             vst(ps_ + b, ps);
-            const V sm = vmin(vld(smin_ + b), ps);
+            const M ton = vgt(vld(tonal_ + b), half);
+            const V sm0 = vld(smin_ + b);
+            // not offered (tonal, or loud without a broadband rise): the sub-window minimum is left as it is — it may stay
+            // empty (+inf), and an all-empty history sets no floor at all
+            const M skip = (minGuard_ && !broadUp) ? vgt(ps, vmul(vset(4.0f), lam)) : vlt(one, zero);
+            const V sm = vsel(ton, sm0, vsel(skip, sm0, vmin(sm0, ps)));
             vst(smin_ + b, sm);
             if (haveMin) {
                 const V m = vmin(vmin(vmin(vld(mins_[0] + b), vld(mins_[1] + b)), vmin(vld(mins_[2] + b), vld(mins_[3] + b))), sm);
-                l = vmax(l, vmul(bias, m));
+                l = vsel(vgt(m, vset(1e37f)), l, vmax(l, vmul(bias, m)));
             }
+            // tonal: the estimate may not rise, and is pulled down to its neighbours' (the noise either side of the
+            // partial) — which also undoes a start-up estimate that learned the note
+            l = vsel(ton, vmin(lam, vmul(half, vadd(vld(lam_ + b - 3), vld(lam_ + b + 3)))), l);
             vst(lam_ + b, l);
         }
         // Frame speech presence: the whole spectrum's a-posteriori SNR, 1 dB → 0, 6 dB → 1; instant attack, ~150 ms
@@ -428,9 +525,15 @@ void VoiceNR::runFrame() {
     }
     {
         // Ephraim & Malah: decision-directed ξ, LSA gain G = ξ/(1+ξ)·exp(½E1(v)), v = ξγ/(1+ξ); ξ ≥ ξmin; G in [Gmin, 1].
-        const V aD = vset(aDD_), aD1 = vset(1.0f - aDD_), xiMin = vset(xiMin_);
+        const V xiMin = vset(xiMin_);
         const V gmin = vset(gmin_ * std::pow(10.0f, extraDb_ * q_ / 20.0f));
+        // ★ A drum hit in MUSIC (most of the energy tonal over the last ~0.5 s, and the frame's energy more than
+        //   doubling): the decision-directed ξ would lag the hit by a frame and blunt it, so this frame takes the
+        //   instantaneous estimate instead. Speech never meets the music condition, so its onsets are unchanged.
+        const bool onset = tonalOn_ && music_ > 0.4f && flux_ > 1.0f;
+        const V aD = vset(onset ? 0.0f : aDD_), aD1 = vset(onset ? 1.0f : 1.0f - aDD_);
         const bool first = frames_ == 0;
+        const V rel = vset(0.83f), half = vset(0.5f);   // −1.6 dB per ~10.7 ms hop
         for (int b = 0; b < kp_; b += 4) {
             const V P = vld(pow_ + b);
             const V lamE = vmax(vld(lam_ + b), tiny);
@@ -441,6 +544,8 @@ void VoiceNR::runFrame() {
             const V q = vdiv(xi, vadd(one, xi));
             V g = vmul(q, vlsaFactor(vmul(q, gam)));
             g = vmax(vmin(g, one), gmin);
+            g = vsel(vgt(vld(tonal_ + b), half), vmax(g, vmul(vld(gprev_ + b), rel)), g);   // tonal: slow release
+            vst(gprev_ + b, g);
             vst(gain_ + b, g);
             vst(s2_ + b, vmul(vmul(g, g), P));
         }

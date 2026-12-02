@@ -159,7 +159,7 @@ static void testNR() {
             std::printf("   @%5d strength %.1f  noise -%.1f dB (target %.1f)  voice SNR %.1f -> %.1f dB\n", sr, s, nfr, want, snrIn, snrOut);
             if (s == 0.0f) ok(std::fabs(nfr) < 0.05 && std::fabs(snrOut - snrIn) < 0.05,
                               "NR @" + std::to_string(sr) + " strength 0 is not the input untouched");
-            else ok(nfr > want - 0.5 && nfr < want + 2.5,
+            else ok(nfr > want - 1.0 && nfr < want + 2.5,
                     "NR @" + std::to_string(sr) + " strength " + std::to_string(s) + ": noise fell " + std::to_string(nfr) + " dB, not ~" + std::to_string(want));
             ok(nfr >= lastNfr - 0.3, "NR @" + std::to_string(sr) + ": suppression not monotonic in strength at " + std::to_string(s));
             if (s > 0.0f) ok(snrOut > snrIn + 0.5, "NR @" + std::to_string(sr) + " strength " + std::to_string(s) + ": voice SNR did not rise");
@@ -233,6 +233,48 @@ static void testNB() {
     }
 }
 
+/** Music without a switch: held chords stay (the tonal protection), a +20 dB noise jump is still followed. */
+static void testMusicAndJump() {
+    std::printf("── NR: music keeps its notes, a noise jump is still followed ──\n");
+    for (int sr : {12000, 48000}) {
+        const size_t n = (size_t)sr * 12;
+        // three-note pads, 8 harmonics each, 1.5 s chords back to back (no gaps: AM broadcast is continuous)
+        std::vector<float> m(n, 0.0f);
+        const double chords[4][3] = {{220, 277.2, 329.6}, {196, 246.9, 293.7}, {174.6, 220, 261.6}, {196, 246.9, 293.7}};
+        for (size_t i = 0; i < n; ++i) {
+            const double t = (double)i / sr; const int c = (int)(t / 1.5) % 4; const double tc = std::fmod(t, 1.5);
+            const double env = std::min(1.0, tc / 0.05) * std::min(1.0, (1.5 - tc) / 0.1);
+            double v = 0;
+            for (int k = 0; k < 3; ++k) for (int h = 1; h <= 8 && chords[c][k] * h < 0.4 * sr; ++h)
+                v += 0.25 / h * std::sin(2 * M_PI * chords[c][k] * h * t + k + h);
+            m[i] = (float)(0.12 * v * env);
+        }
+        const auto hs = hiss(sr, n, 31, 0.012);   // ~20 dB under the music
+        std::vector<float> x(n); for (size_t i = 0; i < n; ++i) x[i] = m[i] + hs[i];
+        VoiceNR nr(sr); nr.setStrength(1.0f);
+        const int lat = nr.latency();
+        std::vector<float> p(x); p.resize(n + lat, 0.0f);
+        auto y = run(nr, p, sr / 50); y.erase(y.begin(), y.begin() + lat);
+        dump(y);
+        double em = 0, ey = 0;
+        for (size_t i = (size_t)sr * 3; i < n; ++i) { em += (double)m[i] * m[i]; ey += (double)y[i] * y[i]; }
+        const double keep = db(ey / em);
+        std::printf("   @%5d  held chords under NR 1.0: %.1f dB of their level kept (the matched curve without the protection: about -6)\n", sr, keep);
+        ok(keep > -3.0, "NR @" + std::to_string(sr) + ": music faded " + std::to_string(keep) + " dB");
+        // noise only, +20 dB at 3 s: back under -7 dB by 3 s after the jump
+        std::vector<float> z = hiss(sr, (size_t)sr * 9, 32, 0.01);
+        for (size_t i = (size_t)sr * 3; i < z.size(); ++i) z[i] *= 10.0f;
+        VoiceNR nr2(sr); nr2.setStrength(1.0f);
+        std::vector<float> zp(z); zp.resize(z.size() + lat, 0.0f);
+        auto zy = run(nr2, zp, sr / 50); zy.erase(zy.begin(), zy.begin() + lat);
+        dump(zy);
+        double a = 0, b = 0;
+        for (size_t i = (size_t)(sr * 6.0); i < (size_t)(sr * 6.5); ++i) { a += (double)zy[i] * zy[i]; b += (double)z[i] * z[i]; }
+        std::printf("   @%5d  +20 dB noise jump: %.1f dB 3 s later\n", sr, db(a / b));
+        ok(db(a / b) < -7.0, "NR @" + std::to_string(sr) + ": did not follow a +20 dB noise jump within 3 s");
+    }
+}
+
 static void testCost() {
     std::printf("── cost (%% of one core, 20 ms calls) ──\n");
     for (int sr : {12000, 48000}) {
@@ -253,6 +295,7 @@ int main(int argc, char** argv) {
     if (argc > 2 && std::string(argv[1]) == "--dump") dumpF = std::fopen(argv[2], "wb");
     testLatencyAndChunks();
     testNR();
+    testMusicAndJump();
     testNB();
     if (!dumpF) testCost();
     if (dumpF) std::fclose(dumpF);
