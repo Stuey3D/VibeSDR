@@ -55,6 +55,7 @@ constexpr float kQualityPrint = 0.07f;  // below this share of agreeing pairs no
 constexpr float kQualityAlpha = 1.0f / 24;
 constexpr float kPhasingPrior = 2.0f;  // log-odds for "still phasing" while the stream is phasing
 constexpr double kEyeGain = 0.7, kEyeGainLocked = 0.3;   // the share of the timing error corrected per bit
+constexpr int kHitRun = 25;           // this many "impulse" bits in a row (250 ms at 100 Bd) is a new level, not a crash
 }
 
 NavtexRx::NavtexRx(int sampleRate, double centre, double shift, double baud, bool inverted, const NavtexOptions& o)
@@ -154,6 +155,17 @@ void NavtexRx::strobe_(double t, long long upto) {
     // ── the bit's own soft value ──
     float pu = at(pu_, t), pl = at(pl_, t);
     float soft = xs;
+    /* ★★★ A LEVEL CHANGE IS NOT AN IMPULSE (12-02, Stuart's RX888: no NAVTEX for hours on live air). A bit whose energy
+     *  is well above what the trackers expect is taken as an impulse, and an impulse never teaches the trackers — so when
+     *  a station keyed up out of the noise (or came back out of a deep fade) every bit after was an "impulse", the
+     *  trackers never learned the new level, every soft value was ~0 and nothing ever locked. A crash lasts a few tens of
+     *  milliseconds (the bench's bursts: 20-200 ms); kHitRun bits in a row of it is the signal itself: the trackers start
+     *  afresh on it. (Noise alone runs past 3× its mean on ~2 % of bits: 25 in a row never happens by chance.) */
+    if (atc_.ready() && opt_.impulse) {
+        const float expect = 0.5f * (atc_.ampU2() + atc_.ampL2()) + 2 * std::max(atc_.noise(), 1e-12f);
+        if (pu + pl > 3 * expect) { if (++hitRun_ >= kHitRun) { atc_.reset(); hitRun_ = 0; } }
+        else hitRun_ = 0;
+    }
     if (atc_.ready()) {
         const float s2 = std::max(atc_.noise(), 1e-12f), au2 = atc_.ampU2(), al2 = atc_.ampL2();
         const float tot = pu + pl, expect = 0.5f * (au2 + al2) + 2 * s2;

@@ -8,8 +8,10 @@
 // so A and B see exactly the same signal; only the input differs. Each path's decode is timed on the thread CPU clock.
 //
 //   test-iq-decoders                                         the synthetic checks (silent; pass/fail)
-//   test-iq-decoders --dec hfdl|dsc|sitora --cu8 FILE RATE CENTREHZ DIALHZ... [--bw HZ] [--lsb] [--gain DB]
+//   test-iq-decoders --dec hfdl|dsc|sitora|navtex --cu8 FILE RATE CENTREHZ DIALHZ... [--bw HZ] [--lsb] [--gain DB]
 //                    [--outA FILE] [--outB FILE]            a real recording (iqgrab.py's u8 IQ): counts + CPU
+//   (NAVTEX: TIQ_RAWA=file / TIQ_RAWB=file also write what each decoder was fed — A int16 48 kS/s audio, B complex float
+//    12 kS/s analytic audio — to replay one path through tools/rtty-bench/rtty_wav without the pipeline.)
 // HFDL lines are test-hfdl's (cmp.py reads them against dumphfdl's JSON).
 #include "vibe_hf_iq.h"
 #include "vibe_hfdl.h"
@@ -84,6 +86,7 @@ struct Chan {
             c->mono.resize((size_t)frames);
             for (int i = 0; i < frames; i++) { const int s = (int)std::lround(pcm[i] * 32767.0f); c->mono[(size_t)i] = (int16_t)(s < -32768 ? -32768 : (s > 32767 ? 32767 : s)); }
             c->nA_->process(c->mono.data(), frames);
+            { static FILE* dbg = std::getenv("TIQ_RAWA") ? std::fopen(std::getenv("TIQ_RAWA"), "wb") : nullptr; if (dbg) std::fwrite(c->mono.data(), 2, (size_t)frames, dbg); }
         }
         c->cpuA += cpuNow() - t0;
     }
@@ -108,7 +111,7 @@ struct Chan {
             if (c->hB) c->hB->feedIq(c->buf.data(), m, r);
             if (c->dB) c->dB->feedIq(reinterpret_cast<const std::complex<float>*>(c->buf.data()), m, r);
             if (c->sB) c->sB->feedIq(reinterpret_cast<const std::complex<float>*>(c->buf.data()), m, r);
-            if (c->nB_) { c->level.process(c->buf.data(), m); c->nB_->processIq(reinterpret_cast<const std::complex<float>*>(c->buf.data()), m, 32767.0f); }
+            if (c->nB_) { c->level.process(c->buf.data(), m); { static FILE* dbg = std::getenv("TIQ_RAWB") ? std::fopen(std::getenv("TIQ_RAWB"), "wb") : nullptr; if (dbg) std::fwrite(c->buf.data(), 8, (size_t)m, dbg); } c->nB_->processIq(reinterpret_cast<const std::complex<float>*>(c->buf.data()), m, 32767.0f); }
         }
         c->cpuB += cpuNow() - t0;
     }
