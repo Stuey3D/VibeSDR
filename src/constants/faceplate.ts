@@ -22,7 +22,7 @@
 
 import type { Transparency } from './transparency';
 import type { Textures } from './assetDensity';
-import { SIG_BAR_COLOURS, type SigBarColours } from './sigBar';
+import { SIG_BAR_COLOURS, type SigBarColours } from './sigBar.ts';
 
 // ── Settings ──────────────────────────────────────────────────────────────────
 

@@ -4,7 +4,7 @@
  * server type, the dial modes, and the attach ack's word.
  */
 import { readFileSync } from 'node:fs';
-import { decoderPath, parseDecoderInput, parseInputWord, serverExtOf, isVibeEngine } from '../src/services/decoderInput';
+import { decoderPath, parseDecoderInput, parseInputWord, serverExtOf, isVibeEngine } from '../src/services/decoderInput.ts';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) { pass++; console.log('   ok  ', m); } else { fail++; console.log('   FAIL', m); } };

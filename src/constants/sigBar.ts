@@ -34,7 +34,7 @@
  * C++ twin: handheld-ui/src/ui.h (sigbar::), Swift: the watches' SignalGradient — keep all three in step.
  * Squelch is NOT touched by any of this: the bar is a visual, the gate and its thresholds never read these numbers.
  */
-import { S9_DB, DB_PER_S_UNIT, meterPos, VU_SEGMENTS } from './meters';
+import { S9_DB, DB_PER_S_UNIT, meterPos, VU_SEGMENTS } from './meters.ts';
 
 /** A zone set: the four readings where the colour changes, in the bar's own quantity, strictly increasing. */
 export interface SigBarZones {
