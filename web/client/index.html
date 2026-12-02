@@ -2123,6 +2123,9 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 }
 #decImage.on { display: block; }
 #decText.off, #cwPlainText.off { display: none; }
+/* ★★ b101 a decoder that is silent by nature (SAME) says so while its window is empty — data-idle set from main.ts */
+#decText[data-idle]:empty::before { content: attr(data-idle); display: block; opacity: 0.55; font-style: italic;
+  white-space: normal; line-height: 1.5; }
 #spotList { margin-top: 10px; }
 /* Active buttons in the panels. NB: an earlier edit spliced a
    `button.btn[hidden] { display: none }` rule INTO this selector list, which made

@@ -279,7 +279,7 @@ import { NCDXF_BANDS, NCDXF_HINT, NCDXF_FOLLOW_HINT, NCDXF_CALLS, ncdxfSanitise,
 import { JTTY_DIALS, JttySpots, jttySignalsFromJson, jttySpotFromJson, jttyTuneFor, renderJttyRows, renderJttySpots, type JttySignal } from './jtty';
 import { DSC_DISTRESS, DscCalls, dscFromJson, dscParams, dscTuneFor, renderDscRows, dscBandOf, dscBandLabel, dscBandChannels, dscChannelsForDial, dscChannelOn, dscTuneOffer, dscKeyTitle, type DscCall, type DscPin, type DscChannel } from './dsc';
 import { parseSitorStatus, sitorStatusText, SITORA_HINT, type SitorStatus } from '../../../src/services/sitora';
-import { SAME_HINT, SELCAL_HINT, sameStateText, selcalStateText } from '../../../src/services/alertDecoders';   // ★ V12 EAS / SAME, SELCAL
+import { SAME_HINT, SAME_IDLE, SELCAL_HINT, sameStateText, selcalStateText } from '../../../src/services/alertDecoders';   // ★ V12 EAS / SAME, SELCAL
 import { ALE_HINT, aleStateText, parseAleStatus } from '../../../src/services/aleDecoder';   // ★ V12 2G HF ALE
 import { TEXT_FAMILIES, TEXT_FAMILY_HINT, TEXT_FAMILY_KEY, isTextFamily, parseTextModeStatus, parseTextModes, textModeStatusText,
          type TextFamily, type TextMode } from '../../../src/services/textModes';   // ★ V12 MFSK / OLIVIA / THOR
@@ -18139,6 +18139,8 @@ function showDecBox(what: string) {
   $('navCard').classList.toggle('on', what === 'vor' || what === 'sarsat');
   if (what === 'vor' || what === 'sarsat') renderNavCard();
   if (what === 'ncdxf') { ncdxfLast = null; renderNcdxf(); }
+  // ★★ b101 the empty window explains itself where the decoder is silent by nature (#decText[data-idle]:empty::before)
+  { const dt = document.getElementById('decText'); if (dt) { if (what === 'same') dt.dataset.idle = SAME_IDLE; else delete dt.dataset.idle; } }
   if (what === 'sitora') { sitorLast = null; $('decStatus').textContent = 'searching for a link…'; $('decStatus').title = SITORA_HINT; }
   else if (what === 'same') { decStateText = sameStateText(0); $('decStatus').textContent = decStateText; $('decStatus').title = SAME_HINT; }
   else if (what === 'vor') { vorLast = null; vorHoldSt.good = null; decStateText = vorStateText(0, null); $('decStatus').textContent = decStateText; $('decStatus').title = VOR_HINT; }
