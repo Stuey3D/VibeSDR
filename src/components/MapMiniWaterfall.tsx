@@ -19,7 +19,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { AlphaType, Canvas, ColorType, Image as SkImage, Skia, type SkImage as SkImageT } from '@shopify/react-native-skia';
-import { getColorLUT } from '../assets/colormapUtils';
+import { DEFAULT_PALETTE, getColorLUT } from '../assets/colormapUtils';
 import { mwfCrop, mwfMinSpan, mwfDims, mwfDue, mwfX } from '../utils/mapChrome';
 import { mapWfLabelLayout, type MapWfModel } from '../utils/mapWfModel';
 import { estimateLabelWidth } from '../utils/knownSignals';
@@ -40,7 +40,7 @@ export default function MapMiniWaterfall({ width, height, screenW, screenH, mode
   /** Where the caller's spectrum frames go while this is shown (null when hidden). */
   sinkRef: React.MutableRefObject<((f: MwfFrame) => void) | null>;
 }) {
-  const lut = useMemo(() => getColorLUT(colormap || 'gqrx'), [colormap]);
+  const lut = useMemo(() => getColorLUT(colormap || DEFAULT_PALETTE), [colormap]);
   const [img, setImg] = useState<SkImageT | null>(null);
   const [tick, setTick] = useState(0);
   const modelRef = useRef(model); modelRef.current = model;

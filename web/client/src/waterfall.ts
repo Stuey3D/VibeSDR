@@ -48,7 +48,7 @@ function resampleRow(src: Uint8Array, n: number, dst: Uint8Array): Uint8Array {
   }
   return dst;
 }
-import { getColorLUT } from '../../../src/assets/colormapUtils';
+import { DEFAULT_PALETTE, getColorLUT } from '../../../src/assets/colormapUtils';
 import { WaterfallGL } from './wfgl';
 import { spanChanged, mapRunsX, visibleSpan } from './wfZoomFan';
 import { TUNE_EASE_MIN_FRAC } from '../../../src/utils/wfRowPlace.ts';
@@ -417,7 +417,7 @@ export class Waterfall {
     // Clamp here too: a bad value (e.g. a raw 0-60 slider position mistaken for a
     // fraction) would drive the waterfall height to zero and silently eat it.
     this.specRatio = clampRatio(opts.specRatio ?? 0.25);
-    this.paletteName = opts.palette ?? 'gqrx';
+    this.paletteName = opts.palette ?? DEFAULT_PALETTE;   // ★★ 12-02 Jet, as the app
     this.lut = getColorLUT(this.paletteName);
     // Try the GPU path. If WebGL isn't available (ancient browser/device) we silently keep the 2D
     // path, which is the right fallback anyway — those devices don't want a heavy sharp waterfall.

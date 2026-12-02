@@ -9,16 +9,21 @@
 namespace wf {
 
 int paletteCount() { return PALETTE_COUNT; }
-const char* paletteName(int id) { return id >= 0 && id < PALETTE_COUNT ? PALETTE_NAMES[id] : PALETTE_NAMES[0]; }
+/** ★★ 12-02 the fallback for an unknown name or id: Jet, the default everywhere (colormapUtils.ts DEFAULT_PALETTE). */
+static int defaultPalette() {
+  static const int id = [] { for (int i = 0; i < PALETTE_COUNT; i++) if (std::string(PALETTE_NAMES[i]) == "Jet") return i; return 0; }();
+  return id;
+}
+const char* paletteName(int id) { return id >= 0 && id < PALETTE_COUNT ? PALETTE_NAMES[id] : PALETTE_NAMES[defaultPalette()]; }
 int paletteByName(const std::string& raw) {
   std::string name = raw;
   if (raw == "Sonar" || raw == "sonar") name = "Sonar Green";
   else if (raw == "green") name = "Classic Green";
   for (int i = 0; i < PALETTE_COUNT; i++) if (name == PALETTE_NAMES[i]) return i;
-  return 0;   // gqrx
+  return defaultPalette();   // ★★ 12-02 Jet (was gqrx)
 }
 Palette builtinPalette(int id) {
-  if (id < 0 || id >= PALETTE_COUNT) id = 0;
+  if (id < 0 || id >= PALETTE_COUNT) id = defaultPalette();
   Palette p;
   for (int i = 0; i < 256; i++) {
     p.rgba[i * 4 + 0] = PALETTE_RGB[id][i * 3 + 0]; p.rgba[i * 4 + 1] = PALETTE_RGB[id][i * 3 + 1];

@@ -72,6 +72,10 @@ const NAME_ALIASES: Record<string, string> = {
   'green': 'Classic Green',
 };
 
+/** ★★ 12-02 (Stuart) THE DEFAULT PALETTE, EVERYWHERE: Jet — the app's default since v1, now the web page's and every
+ *  fallback's too (it was 'gqrx' on the web). Only where nothing is saved: a chosen palette, gqrx included, is kept. */
+export const DEFAULT_PALETTE = 'Jet';
+
 // ── Cache ────────────────────────────────────────────────────────────────────
 const _cache = new Map<string, Uint8Array>();
 
@@ -87,8 +91,8 @@ export function getColorLUT(rawName: string): Uint8Array {
   } else if (name in COLORMAPS_STOPS) {
     lut = lutStops(COLORMAPS_STOPS[name]);
   } else {
-    // Default to gqrx
-    lut = lut256(COLORMAPS_256['gqrx']);
+    // ★★ 12-02 an unknown name falls back to the DEFAULT palette (Jet — Stuart: "Jet everywhere"), no longer gqrx
+    lut = lutStops(COLORMAPS_STOPS[DEFAULT_PALETTE]);
   }
 
   _cache.set(name, lut);

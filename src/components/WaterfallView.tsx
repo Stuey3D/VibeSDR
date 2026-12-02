@@ -83,7 +83,7 @@ import {
 } from 'react-native-reanimated';
 import { INACTIVE_INTENSITY, SWITCH_FADE_MS } from '../services/vfoAB';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { getColorLUT } from '../assets/colormapUtils';
+import { DEFAULT_PALETTE, getColorLUT } from '../assets/colormapUtils';
 import type { SDRStatus } from '../services/UberSDRClient';
 import { FramePool, type FrameSlot } from '../services/framePool';
 /** Pooled jitter-buffer slots kept for reuse: the queue's bound (3) + the push before the bound bites + the one
@@ -683,7 +683,7 @@ function WaterfallView({
   frameSink, binCount, centerHz, bwHz, tuneHz, needleOffsetHz = 0,
   filterLow = -3000, filterHigh = 3000,
   dbMin = -120, dbMax = -20, dbOffset = 0, wfCoarse = 'auto',
-  colormap = 'gqrx', width, height, bottomGuard = 0,
+  colormap = DEFAULT_PALETTE, width, height, bottomGuard = 0,
   ituRegion = 1, fontFamily = 'Atkinson Hyperlegible',
   onPanDelta, onZoomDelta, onTapTune, onPinchZoom,
   specShow = true, specFrac = 0.26,

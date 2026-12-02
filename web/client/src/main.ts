@@ -143,7 +143,7 @@ import { tickStep, fmtTick } from './freqScale';
 import { resolveAuth, resolveAdminOverride, withAuth, fetchAuthChallenge, vibeAuthToken, readAuthUrl, setReadAuth, readAuthHeld,
          readAuthQuery, type AuthState } from './auth';
 import { viewTabOf, viewTabUrl, viewTabAuthOf, pinPairOf, AMAP_CHANNEL } from './viewTab';   // ★★★ 11-30 the viewer maps' own tabs
-import { COLORMAP_NAMES } from '../../../src/assets/colormapUtils';
+import { COLORMAP_NAMES, DEFAULT_PALETTE } from '../../../src/assets/colormapUtils';
 import { stepsForFreq } from '../../../src/services/sdrTypes';
 import { lockedWindow as sharedLockedWindow, reachesFmBand } from '../../../src/utils/tuneWindow';
 import { serverZoneAt } from '../../../src/utils/serverZone';   // ★ the receiver's clock from OUR tz rules (2026-11-12)
@@ -1787,7 +1787,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
   const canvas = $<HTMLCanvasElement>('wf');
   const p = prefs();
   wf = new Waterfall(canvas, {
-    palette: (p.palette as string) || 'gqrx',
+    palette: (p.palette as string) || DEFAULT_PALETTE,   // ★★ 12-02 Jet, as the app (a saved palette is kept)
     // The pref stores the SLIDER's value (0-60 percent), not a fraction.
     specRatio: typeof p.specRatio === 'number' ? p.specRatio / 100 : 0.25,
   });
