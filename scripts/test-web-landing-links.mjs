@@ -172,11 +172,12 @@ for (const [tag, cfg, items, exp, what, flagsOnly] of CASES) {
     if (tag === 'off') {
       /* ★★★ 11-30 A RADIO PAGE's VIEWS' AIR & SEA opens its own tab at ?view=airsea (viewTab.ts): the viewer opens at once,
        *  even where the owner shows no map on the landing (that setting is the landing's; the listener was on a radio that
-       *  offered the viewer), with no radio, and the marker is cleaned. */
+       *  offered the viewer), with no radio. ★ b101 12-02: straight into the viewer (bootViewTab), the marker kept. */
       await B.send('Page.navigate', { url: `http://127.0.0.1:${S.port}/?view=airsea` });
       ok(await B.until(`document.getElementById('splash').classList.contains('hidden') && !!document.querySelector('.trkView:not([hidden])')`, 15000),
          '?view=airsea (a radio page\'s AIR & SEA tab) opens the viewer though the landing shows no map');
-      ok(await B.ev(`location.search`) === '', `…the marker cleaned ("${await B.ev('location.search')}")`);
+      ok(await B.ev(`location.search`) === '?view=airsea', `…the marker kept — a reload is the viewer again ("${await B.ev('location.search')}")`);
+      ok(await B.ev(`window.__vibeViewTab().splashBooted`) === false, '…straight in: the landing never booted (b101 12-02)');
       ok(await B.ev(`window.__ws`) === 0, '…with no radio (no WebSocket)');
     }
     if (tag === 'both-dir') {
@@ -193,7 +194,7 @@ for (const [tag, cfg, items, exp, what, flagsOnly] of CASES) {
         let nt = null;
         for (let i = 0; i < 40 && !nt; i++) { await sleep(250); nt = (await B.targets()).find((t) => t.type === 'page' && !before.has(t.id)); }
         ok(!!nt, `VIEWS' AIR & SEA opened a new tab (${nt?.url || 'none'})`);
-        ok(new RegExp(`^http://127\\.0\\.0\\.1:${S.port}/(\\?view=airsea)?$`).test(nt?.url || ''), `…this page's own address (?view=airsea, cleaned once the viewer opens: ${nt?.url})`);
+        ok(new RegExp(`^http://127\\.0\\.0\\.1:${S.port}/\\?view=airsea$`).test(nt?.url || ''), `…this page's own address (?view=airsea: ${nt?.url})`);
         ok(await B.ev(`!document.querySelector('.trkView:not([hidden])') && document.getElementById('app').classList.contains('live')`) === true,
            '…and nothing opened over the radio, which plays on');
         if (nt) {
@@ -201,7 +202,7 @@ for (const [tag, cfg, items, exp, what, flagsOnly] of CASES) {
           ok(await N.ev(`window.opener === null`) === true, 'the new tab has no opener (noopener: its own process, no handle back)');
           ok(await N.until(`document.getElementById('splash').classList.contains('hidden') && !!document.querySelector('.trkView:not([hidden])')`, 15000),
              'the new tab shows the AIR & SEA viewer');
-          ok(await N.ev(`!document.getElementById('app').classList.contains('live') && location.search === ''`) === true, '…no radio started there, the marker cleaned');
+          ok(await N.ev(`!document.getElementById('app').classList.contains('live') && location.search === '?view=airsea'`) === true, '…no radio started there, the marker kept');
           const vj2 = await getJson(S.port, '/vibeserver.json');
           ok(vj2 && Number(vj2.listeners) === 1, `the server counts one listener — the radio tab only (${vj2?.listeners})`);
           await N.shot('landing-links-airsea-tab.png');

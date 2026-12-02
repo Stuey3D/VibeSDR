@@ -251,7 +251,7 @@ let isFrontDoor = document.documentElement.hasAttribute('data-frontdoor');
 
 /** ★★★ 11-30 THIS PAGE IS A VIEWER MAP's OWN TAB (viewTab.ts): ?view=airsea = the landing, which opens the AIR & SEA viewer
  *  at once; ?view=amateur = the Amateur map's page, written into this tab before anything else starts — no landing, no
- *  radio session, no audio or spectrum socket (bootAmateurTab). '' = an ordinary page. Read once, at load. */
+ *  radio session, no audio or spectrum socket (bootViewTab). '' = an ordinary page. Read once, at load. */
 const VIEW_TAB = viewTabOf(location.search);
 
 /** ★★★ ADMIN ON SCREEN MEANS "YOU PROVED IT ON THIS PAGE", NOT "A TICKET EXISTS SOMEWHERE".
@@ -7681,12 +7681,12 @@ async function openAirSeaViewer(): Promise<void> {
    *  should be opening in a separate tab not over the radio"). On a plain-http LAN page the audio is decoded and played on
    *  this page's main thread; a map opened and panned here — or in a popup that shares this page's process — makes it
    *  hiccup. noopener gives the tab its own process and no handle back here: it is this page's own URL with ?view=airsea,
-   *  whose landing opens the standalone viewer (landingOpenFromLink), reading the server itself. AIR & SEA LIVE — the
+   *  which boots straight into the standalone viewer (bootViewTab), reading the server itself — ★★★ 12-02 NOT through
+   *  the landing: the owner's "show maps on the landing screen" never gates it (Stuart: "why do we have to go through the
+   *  front door to get the air and sea viewer map now"). The whole-server PIN and "Map viewers" still do. AIR & SEA LIVE — the
    *  map that tunes this radio — stays here, over the waterfall, as before (it is not this function). */
   if (/^https?:$/.test(location.protocol)) {
-    window.open(viewTabUrl(location, 'airsea', {}, readAuthQuery()), '_blank', 'noopener');
-    closePanels();   // ★ the menu it was pressed in goes, as it did when the viewer opened here
-    showPill('The AIR & SEA map opens in its own tab \u2014 the radio keeps playing here.', 6000);
+    openViewTab('airsea');
     return;
   }
   // ★ no web origin to open a tab on (never a served page): the viewer over the radio, as before
@@ -7715,6 +7715,55 @@ function asImageBase(): string | null {
   if (isFrontDoor && !BASE_PATH && doorRadio && /^https?:$/.test(location.protocol)) return dataUrl(`${location.origin}/r/${doorRadio}/adsb/`);
   return adsbImageBase() || null;
 }
+/* ★★★ 12-02 THE VIEW TABS — ONE PATH FOR BOTH MAPS (Stuart 12-02: Air/Sea VIEW and Amateur VIEW "open in exactly the
+ *  SAME way" — a new tab, no radio controls, the radio stays open and playing in its own tab; "why do we have to go through
+ *  the front door to get the air and sea viewer map now when we didnt before? If a user hasnt enabled viewing of the map
+ *  from the landing screen that is going to block viewer access").
+ *  OPENING (openViewTab): this page's own URL with ?view=airsea | ?view=amateur (viewTab.ts — the path kept, so a single
+ *  radio's /r/<id>/ and a front door's / both work), window.open(…, '_blank', 'noopener') — its own process, no handle
+ *  either way (feedback: Safari's http audio hiccups) — the menu closed, one pill. Only the map differs.
+ *  BOOTING (bootViewTab): straight into the map — the landing is never drawn and its MAP button (landingFlags.maps, the
+ *  offer) is NEVER asked. What still applies, because the server enforces it on every read anyway:
+ *   · the WHOLE-SERVER PIN (landingPinLocked; the opener's proof came in the fragment — adoptViewTabAuth — else the PIN box);
+ *   · for AIR & SEA, the owner's "Map viewers" limit — the viewer ticket (airSeaViewer.ts join, vibe_airsea_viewers.h); a
+ *     refusal says so and leaves the landing in this tab. (The Amateur map polls the station store, as it always has.)
+ *  The marker stays in the address bar: a reload of the tab is the same map again. AIR & SEA LIVE and the ISM box's MAP are
+ *  not view tabs — they tune / belong to the radio and open over its waterfall. */
+function openViewTab(view: 'airsea' | 'amateur', extra: Record<string, string> = {}): void {
+  window.open(viewTabUrl(location, view, extra, readAuthQuery()), '_blank', 'noopener');
+  closePanels();   // ★ the menu it was pressed in goes
+  showPill(`The ${view === 'airsea' ? 'AIR & SEA' : 'Amateur'} map opens in its own tab \u2014 the radio keeps playing here.`, 6000);
+}
+let viewTabRadios = 0;
+async function bootViewTab(view: 'airsea' | 'amateur'): Promise<void> {
+  document.title = view === 'airsea' ? 'VibeSDR \u2014 Air & Sea Map' : 'VibeSDR \u2014 Amateur Map';
+  document.getElementById('splash')?.classList.add('hidden');   // ★ index.html drew the landing at first paint
+  initKeyboard();   // ★ the map's keys (Escape, the pad)
+  try {
+    const r = await fetch(readAuthUrl(P('/vibeserver/radios')), { cache: 'no-store' });
+    const dir = r.ok ? await r.json() : null;
+    if (dir?.frontDoor === true && !BASE_PATH) { isFrontDoor = true; doorRadio = doorRadioId(dir); }   // ★ /location, the ADS-B range
+    viewTabRadios = Array.isArray(dir?.radios) ? Math.min(64, dir.radios.length) : 0;
+  } catch { /* none: no primary radio, no RADIO picker */ }
+  await landingFlagsRead();   // ★ for landingPin ONLY (whether the server's own PIN is set) — never landingMaps
+  if (await landingPinLocked()) {
+    $('splash').classList.remove('hidden');
+    bootSplash();
+    askViewerPin(() => viewTabOpen(view));
+    return;
+  }
+  await viewTabOpen(view);
+}
+async function viewTabOpen(view: 'airsea' | 'amateur'): Promise<void> {
+  // ★ kept for this tab's reload (sessionStorage is per tab): the proof the fragment or the PIN box gave
+  const pp = pinPairOf(readAuthQuery());
+  try { if (pp) sessionStorage.setItem('vsViewAuth', pp); } catch { /* private window: a reload asks again */ }
+  if (view === 'amateur') { await amateurTabBuild(); return; }
+  try { asOffer = await airSeaOffer(asGet); } catch { asOffer = null; }   // ★ only which tab it opens on, never whether
+  await openAirSeaViewer();
+  if (!asStandalone) { $('splash').classList.remove('hidden'); bootSplash(); }   // ★ refused (full / used up): the pill said why
+}
+(window as any).__vibeViewTab = () => ({ view: VIEW_TAB, standalone: asStandalone, splashBooted, radios: viewTabRadios });
 /** ★ The page going away: the ticket ends now (else it lapses in 30 s). keepalive so it survives the unload. */
 window.addEventListener('pagehide', () => {
   const vt = asViewer?.ticket();
@@ -7842,17 +7891,9 @@ let landingOpenDone = false;
 function landingOpenFromLink(pinLocked: boolean): void {
   if (landingOpenDone) return;
   landingOpenDone = true;
-  /* ★★★ 11-30 A RADIO PAGE's VIEWS' AIR & SEA lands here, in its own tab (?view=airsea — viewTab.ts): the viewer opens at
-   *  once. NOT behind the landing's button: the owner's "show maps on the landing" is about the landing, and this listener
-   *  was already on a radio that offered the viewer. A whole-server PIN still asks first (the tab was handed the radio
-   *  page's proof when it had one — the fragment, adopted at boot). The marker is cleaned, so CLOSE MAP and a reload land. */
-  if (VIEW_TAB === 'airsea') {
-    const qs = new URLSearchParams(location.search);
-    qs.delete('view');
-    history.replaceState(null, '', `${location.pathname}${qs.toString() ? '?' + qs.toString() : ''}${location.hash}`);
-    if (pinLocked) askViewerPin(() => openAirSeaViewer()); else void openAirSeaViewer();
-    return;
-  }
+  /* ★★★ 12-02 a VIEW tab (?view=airsea / ?view=amateur) never comes here: it has its own entry (openViewTab /
+   *  bootViewTab) that does not depend on the landing's button. This is the DIRECTORY's ?open= link only. */
+  if (VIEW_TAB) return;
   const want = landingOpenOf(location.search);
   if (!want) return;
   const qs = new URLSearchParams(location.search);
@@ -11667,7 +11708,13 @@ function asClose() {
   if (asStoredT) { clearInterval(asStoredT); asStoredT = null; }
   if (asViewer) { void asViewer.leave(); asViewer = null; }   // ★★ beta96 the ticket ends at once
   if (asViewerT) { clearInterval(asViewerT); asViewerT = null; }
-  if (asStandalone) { asStandalone = false; $('splash').classList.remove('hidden'); return; }   // ★ beta96 back to the landing
+  if (asStandalone) {
+    asStandalone = false;
+    // ★★ 12-02 a VIEW tab's CLOSE MAP closes the tab (a script opened it, so it may); if the browser keeps it, its landing
+    if (VIEW_TAB === 'airsea') { try { window.close(); } catch { /* kept */ } }
+    $('splash').classList.remove('hidden'); bootSplash();
+    return;
+  }   // ★ beta96 back to the landing
   renderFreq();
 }
 /** ★ A mode that was the map's screen has ended: the map goes if the mode brought it, else it just stops being live. */
@@ -20798,17 +20845,16 @@ function openDigiModesMapImpl(o: DigiMapOpts = {}) {
   }
   const win = o.window ? digiWindowOf(o.window) : digiMapWindowPref();
   /* ★★★ 11-30 A NEW TAB (viewTab.ts): this page's URL with ?view=amateur and the map's opening choices; the tab builds the
-   *  map itself (bootAmateurTab) and says hello on the channel, and this page answers with its live layers. noopener: the
+   *  map itself (bootViewTab) and says hello on the channel, and this page answers with its live layers. noopener: the
    *  tab gets its own process, and window.open says nothing back (it is always null) — so if no hello comes, a pill says
    *  the browser may be blocking new tabs. */
   // ★ the receiver's clock rides along (the map's clock row), and — opened from a radio — that this is a map ON a radio and
   //   which one (beta96 THIS SESSION and OTHER RADIOS ON THIS SERVER), and the modes its server decodes (the KEY): the tab
   //   has no radio to ask
   const clk = srvClockNow();
-  window.open(viewTabUrl(location, 'amateur', { layer, focus: o.focus || '', window: win,
+  openViewTab('amateur', { layer, focus: o.focus || '', window: win,
     tz: clk ? String(clk.offsetMin) : '', tza: clk?.abbr ?? '', onr: spec ? '1' : '', mine: spec ? mapMine : '',
-    modes: spec ? spotModes.join(',') : '' }, readAuthQuery()), '_blank', 'noopener');
-  showPill('The Amateur map opens in its own tab \u2014 the radio keeps playing here.', 6000);
+    modes: spec ? spotModes.join(',') : '' });
   const opened = Date.now();
   setTimeout(() => {
     if ([...amapTabs.values()].some((t) => t >= opened)) return;
@@ -20821,32 +20867,11 @@ function openDigiModesMapImpl(o: DigiMapOpts = {}) {
  *  server instead: the receiver's position (/location, a front door's primary radio's — viewerLocation), how many radios
  *  (/vibeserver/radios); the live layers arrive over the channel once a radio tab answers the page's hello. Behind a
  *  whole-server PIN the landing asks for it first (the radio page's proof came in the fragment when it had one). */
-async function bootAmateurTab(): Promise<void> {
-  document.title = 'VibeSDR \u2014 Amateur Map';
-  await landingFlagsRead();
-  if (await landingPinLocked()) {
-    bootSplash();
-    askViewerPin(() => amateurTabBuild());
-    return;
-  }
-  // ★ the landing stays hidden while the map's code arrives (index.html draws it at first paint)
-  document.getElementById('splash')?.classList.add('hidden');
-  await amateurTabBuild();
-}
 let amateurTabBuilt = false;
 async function amateurTabBuild(): Promise<void> {
   if (amateurTabBuilt) return;
   amateurTabBuilt = true;
-  // ★ kept for this tab's reload (sessionStorage is per tab): the proof the fragment or the PIN box gave
-  const pp = pinPairOf(readAuthQuery());
-  try { if (pp) sessionStorage.setItem('vsViewAuth', pp); } catch { /* private window: a reload asks again */ }
-  let radioCount = 0;
-  try {
-    const r = await fetch(readAuthUrl(P('/vibeserver/radios')), { cache: 'no-store' });
-    const dir = r.ok ? await r.json() : null;
-    if (dir?.frontDoor === true) { isFrontDoor = true; doorRadio = doorRadioId(dir); }
-    radioCount = Array.isArray(dir?.radios) ? Math.min(64, dir.radios.length) : 0;
-  } catch { /* none: no RADIO picker */ }
+  const radioCount = viewTabRadios;   // ★ bootViewTab read /vibeserver/radios (0 = none: no RADIO picker)
   await viewerLocation();
   const qs = new URLSearchParams(location.search);
   const l = qs.get('layer');
@@ -20866,19 +20891,16 @@ async function amateurTabBuild(): Promise<void> {
     onRadio: qs.get('onr') === '1',
     mine: qs.get('onr') === '1' && /^[0-9a-z]{1,16}$/.test(qs.get('mine') || '') ? qs.get('mine')! : '',
     tzOff, tzAbbr,
-    msgUrl: http ? new URL(galUrl('/vibeserver/digimsgs.json'), location.href).href : '',
   };
   // ★ The renderer source comes with the map, not with the page (see the import note at the top).
   //   Fetched even when the GPU map is on offer: the page falls back to it if MapLibre fails here.
   // ★★★ b97 and the MAP CARD SYSTEM (mapChrome.ts as one plain script — gen-mapchrome-source.mjs), loaded with the map
   // ★★ b100 main.ts split: the map's page itself (digiMapPage.ts) comes with them too — never part of the first visit
-  // ★★★ b101 and the MESSAGES tab's code (digiMsgsStandalone.ts as one plain script — the same generator)
-  // ★★★ 11-30 the track layer: a station's card frame (makeCard)
   let html: string;
   try {
-    const [kit, m, mc, pg, dm, tl] = await Promise.all([probeMapGL(), loadVibemapSource(), import('./generated/mapChromeSource'),
-      import('./digiMapPage'), import('./generated/digiMsgsSource'), import('./generated/trackLayerSource')]);
-    html = pg.spotsMapHtml(page, kit, m.VIBEMAP_JS, { layer, focus, window: win }, mc.MAP_CHROME_JS, dm.DIGI_MSGS_JS, tl.TRACK_LAYER_JS);
+    const [kit, m, mc, pg] = await Promise.all([probeMapGL(), loadVibemapSource(), import('./generated/mapChromeSource'),
+      import('./digiMapPage')]);
+    html = pg.spotsMapHtml(page, kit, m.VIBEMAP_JS, { layer, focus, window: win }, mc.MAP_CHROME_JS);
   } catch (e) {
     // ★ A dropped link while the map's code was on its way: say so in this tab rather than leaving it blank.
     console.error('[map] the map could not load', e);
@@ -25733,7 +25755,10 @@ function escapeHtml(s: unknown): string {
  *     carries the directory's vibe-lan offer; with Local Network Access already granted the page proves the LAN
  *     address and moves there BEFORE the landing page draws or asks the tunnel anything. Everybody else — no offer —
  *     boots exactly as before, synchronously, with nothing waited on. */
+let splashBooted = false;
 function bootSplash(): void {
+  if (splashBooted) return;   // ★ 12-02 a VIEW tab boots it only when it lands (a PIN to ask, CLOSE MAP, a refusal)
+  splashBooted = true;
   initSplash();
   initKeyboard();   // ★ the landing page's START / ADMIN on the D-pad — see keyboardInited
 
@@ -25761,7 +25786,7 @@ function adoptViewTabAuth(): void {
 if (VIEW_TAB) {
   adoptViewTabAuth();
   // ★ no handheld, no hop to the LAN address (it would drop the marker): the viewer here and now
-  if (VIEW_TAB === 'amateur') void bootAmateurTab(); else bootSplash();
+  void bootViewTab(VIEW_TAB);   // ★★★ 12-02 one entry for both maps
 } else {
   const lanOffer = lanOfferFromPage();
   /* ★★★ V12 R36S HANDHELD: ?handheld (the image's Cog URL) asks the engine; only `vibeserver --handheld` answers. No

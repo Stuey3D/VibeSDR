@@ -498,7 +498,6 @@ function pickWindow(id) {
   win = id;
   try { if (window.opener) window.opener.postMessage({ type: 'vibesdr-digimap-window', window: win }, OPENER_ORIGIN); } catch (e) { /* the opener went */ }
   amapPost({ type: 'vibesdr-digimap-window', window: win });   // ★★★ 11-30 the radio tabs, over the channel (this map's own tab)
-  if (DMF) DMF.setWindow(dmWindow());   // ★★★ b101 the MESSAGES follow (a wider window asks the server at the poll's floor)
   paintChrome();
   render();   // ★ beta96 APRS, MESH and BEACONS follow at once (they are this page's); the spots when the store answers
   fetchStations(true);
