@@ -375,159 +375,172 @@ struct Calibration {
     int killCountdownS() const { if (!has(0x32)) return -1; const int v = int16_t(u16(bytes + 0x320)); return v < 0 ? -1 : v; }
 };
 
-// Calibration offsets used for temperature (listener documentation; unverified on air): the two reference resistors
-// (floats at 0x3D, 0x41), the sensor polynomial co1[3] (0x4D) and its correction calT1[3] (0x59).
-constexpr int kCalRf1 = 0x3D, kCalRf2 = 0x41, kCalCo1 = 0x4D, kCalT1 = 0x59;
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//  ★ b101 PTU — temperature, humidity, pressure (rewritten clean-room 2026-12-02; docs/v12/CLEAN-FINAL.md).
+//  The sensor model and the calibration-block layout follow DF9DQ's RS41 decoder in the "Ra" receiver firmware
+//  (einergehtnochrein/ra-firmware, src/rs41/, BSD-3-Clause — model and layout only, no code); saturation vapour
+//  pressure from Hyland & Wexler (1983, ASHRAE Trans. 89(2A)); the standard atmosphere from ICAO Doc 7488 / ISO 2533;
+//  the dew point in the Magnus form of Alduchov & Eskridge (1996, J. Appl. Meteor. 35). Every quantity needs the
+//  COMPLETE 51-fragment block — never a guess, never a default, never another sonde's block.
+//
+//  The measurement block (0x7A) holds four groups of three 24-bit counts: the sensor, its lower and its upper
+//  reference — 0…2 air temperature, 3…5 humidity capacitor, 6…8 the humidity sensor's own (heated) temperature,
+//  9…11 pressure (RS41-SGP only) — and at bytes 38–39 the pressure module's temperature (int16, 1/100 °C). Every
+//  channel is a straight line between its two references: q = (m − r_lo)/(r_hi − r_lo), value = V_lo + (V_hi − V_lo)·q.
+//  ★ PRESSURE IS UNVERIFIED ON AIR: no RS41-SGP has been recorded yet; its maths is pinned only on a synthetic block.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// Offsets into the 816-byte calibration block (float32, little-endian; several are odd — read byte-wise via f32()).
+constexpr int kCalRf1 = 0x03D, kCalRf2 = 0x041;     // the temperature channels' reference resistors, Ω (shared by both)
+constexpr int kCalCf1 = 0x045, kCalCf2 = 0x049;     // the humidity channel's reference capacitors, pF
+constexpr int kCalCo1 = 0x04D;                      // air sensor: a₀, a₁, a₂ of T₀ = a₀ + a₁x + a₂x²
+constexpr int kCalT1  = 0x059;                      // air sensor: resistance scale, then correction c₀ (°C), c₁ (gain), …
+constexpr int kCalH   = 0x075;                      // humidity: dry capacitance H₀ (pF), normalised-capacitance scale H₁
+constexpr int kCalMtxU = 0x07D;                     // humidity: 7 × 6 grid g(j, k) at +4·(6j + k)
+constexpr int kCalCo2 = 0x125;                      // humidity sensor's temperature: quadratic, as kCalCo1
+constexpr int kCalT2  = 0x131;                      // humidity sensor's temperature: scale + corrections, as kCalT1
+constexpr int kCalType = 0x218;                     // the model name, 10 ASCII bytes ("RS41-SG", "RS41-SGP")
+constexpr int kCalP   = 0x25E;                      // pressure: 18 floats s₀…s₁₇ (pressureHpa)
+constexpr int kCalCorHp = 0x2A6;                    // humidity pressure correction: β₀…β₂
+constexpr int kCalCorHt = 0x2BA;                    // humidity pressure correction: w(j, k) at +4·(4j + k), j 0…2, k 0…3
 
-/** ★ b101 (Stuart's Sony 12-02 00:26: two RS41s with NO GPS fix, one for over an hour, both read −70.6 °C on a +5 °C
- *  night) A reading that sits ON one of its references is the measurement multiplexer reporting a reference, not the
- *  sensor: with the references at 750 / 1100 Ω the lower one IS about −65…−72 °C through the polynomial — the very value
- *  seen. Within kRefGuard counts of either reference = not a reading. (Hypothesis from the arithmetic; the raw counts
- *  now ride in the report — "ptuc" — so the next capture settles it.) */
-constexpr double kRefGuard = 3.0;
+/** A sensor count within this many counts of either reference is the multiplexer reporting the reference, not the
+ *  sensor (it falls near −65…−72 °C with a 750 Ω reference) — no reading. */
+constexpr uint32_t kRefGuard = 3;
 inline bool onReference(const uint32_t* m3) {
-    return std::fabs(double(m3[0]) - double(m3[1])) <= kRefGuard || std::fabs(double(m3[0]) - double(m3[2])) <= kRefGuard;
+    const auto near = [](uint32_t a, uint32_t b) { return (a > b ? a - b : b - a) <= kRefGuard; };
+    return near(m3[0], m3[1]) || near(m3[0], m3[2]);
 }
-/** The air temperature, °C, from the main sensor's three counts and a COMPLETE calibration; NAN when the calibration
- *  is incomplete, the reading is one of its references (onReference), or the result is not a plausible air temperature
- *  (−100…+60 °C). */
+
+/** One Pt1000 channel (counts m3[0..2]) through the shared resistor references: R → x = R·scale → T₀ (the sonde's own
+ *  quadratic) → T = (T₀ + c₀)(1 + c₁). `quad` and `cor` are the channel's offsets (kCalCo1/kCalT1 or kCalCo2/kCalT2).
+ *  NAN when the block is incomplete, a reference is not finite or the references are not ordered. */
+inline double ptTemperature(const Calibration& c, const uint32_t* m3, int quad, int cor) {
+    if (!c.complete()) return NAN;
+    const double rLo = c.f32(kCalRf1), rHi = c.f32(kCalRf2);
+    if (!std::isfinite(rLo) || !std::isfinite(rHi) || !(rHi > rLo) || !(m3[2] > m3[1])) return NAN;
+    const double q = (double(m3[0]) - double(m3[1])) / (double(m3[2]) - double(m3[1]));
+    const double x = (rLo + (rHi - rLo) * q) * double(c.f32(cor));
+    const double t0 = double(c.f32(quad)) + double(c.f32(quad + 4)) * x + double(c.f32(quad + 8)) * x * x;
+    return (t0 + double(c.f32(cor + 4))) * (1.0 + double(c.f32(cor + 8)));
+}
+/** The air temperature, °C — NAN unless calibrated, off its references and plausible (−100…+60 °C). */
 inline double temperature(const Calibration& c, const uint32_t* meas) {
-    if (!c.complete() || onReference(meas)) return NAN;
-    const double f = meas[0], f1 = meas[1], f2 = meas[2];
-    const double rf1 = c.f32(kCalRf1), rf2 = c.f32(kCalRf2);
-    if (!(f2 > f1) || !(rf2 > rf1) || !std::isfinite(rf1) || !std::isfinite(rf2)) return NAN;
-    const double g = (f2 - f1) / (rf2 - rf1);
-    const double rb = (f1 * rf2 - f2 * rf1) / (f2 - f1);
-    const double rc = f / g - rb;
-    const double r = rc * c.f32(kCalT1);
-    const double t = (c.f32(kCalCo1) + c.f32(kCalCo1 + 4) * r + c.f32(kCalCo1 + 8) * r * r + c.f32(kCalT1 + 4)) * (1.0 + c.f32(kCalT1 + 8));
-    if (!std::isfinite(t) || t < -100 || t > 60) return NAN;
-    return t;
+    if (onReference(meas)) return NAN;
+    const double t = ptTemperature(c, meas, kCalCo1, kCalT1);
+    return (std::isfinite(t) && t >= -100.0 && t <= 60.0) ? t : NAN;
+}
+/** The humidity sensor's own (heated, so warmer than the air) temperature, °C — NAN unless calibrated, off its
+ *  references and plausible (−100…+80 °C). */
+inline double humiditySensorTemperature(const Calibration& c, const uint32_t* meas) {
+    if (onReference(meas + 6)) return NAN;
+    const double t = ptTemperature(c, meas + 6, kCalCo2, kCalT2);
+    return (std::isfinite(t) && t >= -100.0 && t <= 80.0) ? t : NAN;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-//  ★ b101 HUMIDITY, PRESSURE AND DEW POINT (Stuart 12-01: "do they actually put out telemetry data for the weather… if it
-//  is live telemetry can we read it?"). Every 0x7A block carries twelve counts in four triples — a reading and its two
-//  references (listener documentation, bazjo/RS41_Decoding "7A-MEAS"):
-//      0…2   the air-temperature sensor (PT1000) · 3…5 the capacitive humidity sensor · 6…8 the humidity sensor's own
-//      temperature sensor (it is HEATED to stay ice-free) · 9…11 the pressure sensor (RS41-SGP only), plus at bytes
-//      38–39 the pressure module's temperature (int16, 1/100 °C).
-//  The calibration subframes hold each sensor's coefficients. The LAYOUT below (offsets into the 816 calibration bytes)
-//  and the shape of the sensor model are from the community's documentation of the frame (bazjo/RS41_Decoding, and the
-//  description of the physical humidity model credited to DF9DQ in rs1729's decoder, READ for understanding — no code
-//  copied; this is our own implementation from the layout).
-//
-//  HUMIDITY. The sensor is a capacitor; its count sits between two reference capacitors (Cf1, Cf2):
-//      C  = Cf1 + (Cf2 − Cf1)·(f − f1)/(f2 − f1)            the sensor's capacitance
-//      Cp = (C / H0 − 1)·H1                                 normalised by its dry capacitance H0 and a scale H1
-//      τ  = (Tu − 20) / 180                                 Tu = the HUMIDITY SENSOR's own temperature (the heated one)
-//      a pressure correction to Cp (3 × 4 coefficients over Cpʲ and τᵏ) where a pressure is known
-//      RHs = Σⱼ₌₀…₆ Σₖ₌₀…₅ M[6j+k]·Cpʲ·τᵏ                    the 7 × 6 calibration matrix: RH at the sensor's temperature
-//      RH  = RHs · eₛ(Tu) / eₛ(T)                           moved to the AIR's temperature (eₛ: saturation vapour
-//                                                           pressure over water, Hyland & Wexler 1983)
-//  PRESSURE (RS41-SGP; the type string at 0x218 reads "RS41-SGP"): x = P24 / ((f − f1)/(f2 − f1)), y = the module's
-//  temperature; P = Σⱼ₌₀…₅ Σₖ₌₀…₃ P[4j+k]·xʲ·yᵏ hPa (18 coefficients stored in the order kPOrder).
-//  A plain RS41-SG has no pressure sensor: the humidity's pressure correction then uses the standard atmosphere's
-//  pressure at the GPS height (ICAO ISA), and NO pressure is shown.
-//
-//  ★★★ UNVERIFIED ON AIR: none of this has yet been checked against a reference (a synoptic sounding of the same
-//      launch, or another decoder on the same sonde). Like the temperature it appears only with ALL 51 subframes in,
-//      and a value outside what the air can hold is dropped, never shown.
-// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-constexpr int kCalCf1 = 0x45, kCalCf2 = 0x49, kCalH = 0x75, kCalMtxU = 0x7D, kCalCo2 = 0x125, kCalT2 = 0x131;
-constexpr int kCalP = 0x25E, kCalCorHp = 0x2A6, kCalCorHt = 0x2BA, kCalType = 0x218;
-/** Where each of the 18 stored pressure coefficients goes in P[4j+k] (P[24] = the count's scale) — the documented order. */
-constexpr int kPOrder[18] = { 0, 4, 8, 12, 16, 20, 24, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11 };
-
-/** Saturation vapour pressure over liquid water, Pa (Hyland & Wexler 1983 — also below 0 °C, the WMO convention for
- *  radiosonde humidity). */
+/** Saturation vapour pressure over liquid water, Pa (Hyland & Wexler 1983) — over water below 0 °C too, the WMO
+ *  radiosonde convention. Θ = t + 273.15 K, no temperature-scale adjustment. */
 inline double satVapourPa(double tC) {
-    const double T = tC + 273.15;
-    if (!(T > 100)) return NAN;
-    return std::exp(-5800.2206 / T + 1.3914993 + 6.5459673 * std::log(T) - 4.8640239e-2 * T + 4.1764768e-5 * T * T - 1.4452093e-8 * T * T * T);
+    const double th = tC + 273.15;
+    if (!(th > 0)) return NAN;
+    return std::exp(-5800.2206 / th + 1.3914993 + 6.5459673 * std::log(th) - 0.048640239 * th
+                    + 4.1764768e-5 * th * th - 1.4452093e-8 * th * th * th);
 }
-/** The ICAO standard atmosphere's pressure, hPa, at `hGeo` metres of GEOMETRIC height (the GPS's; the layers are in
- *  geopotential height, converted first) — 0…47 km; NAN outside. */
+
+/** The International Standard Atmosphere's pressure, hPa, at GEOMETRIC height `hGeo` m (ICAO Doc 7488 / ISO 2533:
+ *  geopotential H = r·h/(r + h), then the layers to 47 km). NAN outside −500…47 000 m. Used only inside the humidity
+ *  correction when the sonde has no pressure sensor — never shown as a pressure. */
 inline double isaPressureHpa(double hGeo) {
-    if (!(hGeo > -500 && hGeo < 47000)) return NAN;
-    const double h = 6356766.0 * hGeo / (6356766.0 + hGeo);
-    const double g0M_R = 9.80665 * 0.0289644 / 8.3144598;
-    struct L { double hb, Pb, Tb, lapse; };
-    static const L ls[] = { { 0, 1013.25, 288.15, -0.0065 }, { 11000, 226.32, 216.65, 0 }, { 20000, 54.748, 216.65, 0.001 }, { 32000, 8.6802, 228.65, 0.0028 } };
-    const L* l = &ls[0];
-    for (const L& x : ls) if (h >= x.hb) l = &x;
-    if (l->lapse == 0) return l->Pb * std::exp(-g0M_R * (h - l->hb) / l->Tb);
-    return l->Pb * std::pow(1 + l->lapse * (h - l->hb) / l->Tb, -g0M_R / l->lapse);
+    if (!(hGeo > -500.0 && hGeo < 47000.0)) return NAN;
+    constexpr double r = 6356766.0, gMR = 9.80665 * 0.0289644 / 8.3144598;
+    const double H = r * hGeo / (r + hGeo);
+    struct Layer { double base, p, t, lapse; };
+    static const Layer layers[4] = { { 0, 1013.25, 288.15, -0.0065 }, { 11000, 226.32, 216.65, 0.0 },
+                                     { 20000, 54.748, 216.65, 0.001 }, { 32000, 8.6802, 228.65, 0.0028 } };
+    int i = 3;
+    while (i > 0 && H < layers[i].base) --i;
+    const Layer& L = layers[i];
+    const double dH = H - L.base;
+    if (L.lapse == 0.0) return L.p * std::exp(-gMR * dH / L.t);
+    return L.p * std::pow(1.0 + L.lapse * dH / L.t, -gMR / L.lapse);
 }
-/** Dew point, °C, from the air temperature and RH % (Magnus form, Alduchov & Eskridge 1996 — over water). */
+
+/** Dew point, °C, from the air temperature and RH % (Magnus form, a = 17.625, b = 243.04 °C; Alduchov & Eskridge 1996).
+ *  NAN for RH ≤ 0 or > 100.5. */
 inline double dewPointC(double tC, double rh) {
-    if (!std::isfinite(tC) || !(rh > 0) || rh > 100.5) return NAN;
-    const double a = 17.625, b = 243.04, g = std::log(std::min(rh, 100.0) / 100.0) + a * tC / (b + tC);
+    if (!(rh > 0.0) || rh > 100.5 || !std::isfinite(tC)) return NAN;
+    constexpr double a = 17.625, b = 243.04;
+    const double g = std::log(std::min(rh, 100.0) / 100.0) + a * tC / (b + tC);
     return b * g / (a - g);
 }
-/** A PT1000 reading with either coefficient set: the same three-count method as temperature() (air: co1/calT1; the
- *  humidity sensor's own: co2/calT2). NAN when the calibration is incomplete or the counts are not ordered. */
-inline double ptTemperature(const Calibration& c, const uint32_t* m3, int co, int calT) {
-    if (!c.complete() || onReference(m3)) return NAN;
-    const double f = m3[0], f1 = m3[1], f2 = m3[2];
-    const double rf1 = c.f32(kCalRf1), rf2 = c.f32(kCalRf2);
-    if (!(f2 > f1) || !(rf2 > rf1) || !std::isfinite(rf1) || !std::isfinite(rf2)) return NAN;
-    const double g = (f2 - f1) / (rf2 - rf1), rb = (f1 * rf2 - f2 * rf1) / (f2 - f1), r = (f / g - rb) * c.f32(calT);
-    const double t = (c.f32(co) + c.f32(co + 4) * r + c.f32(co + 8) * r * r + c.f32(calT + 4)) * (1.0 + c.f32(calT + 8));
-    return std::isfinite(t) ? t : NAN;
+
+/** True when the complete block names the sonde "RS41-SGP" (its first 8 characters exactly). */
+inline bool hasPressureSensor(const Calibration& c) {
+    return c.complete() && std::memcmp(c.bytes + kCalType, "RS41-SGP", 8) == 0;
 }
-/** The humidity sensor's own (heated) temperature, °C — NAN unless plausible (−100…+80 °C). */
-inline double humiditySensorTemperature(const Calibration& c, const uint32_t* meas) {
-    const double t = ptTemperature(c, meas + 6, kCalCo2, kCalT2);
-    return std::isfinite(t) && t > -100 && t < 80 ? t : NAN;
-}
-/** True when the calibration names an RS41-SGP (the type string "RS41-SGP" at 0x218). */
-inline bool hasPressureSensor(const Calibration& c) { return c.complete() && std::memcmp(c.bytes + kCalType, "RS41-SG", 7) == 0 && c.bytes[kCalType + 7] == 'P'; }
-/** The pressure, hPa, from an RS41-SGP's sensor — NAN for a sonde without one, an incomplete calibration, or a value
- *  outside 1…1100 hPa. `moduleC` = the pressure module's temperature (Frame::pSensorC). ★ UNVERIFIED ON AIR. */
+
+/** Pressure, hPa (RS41-SGP). With q = (m9 − m10)/(m11 − m10) and the module temperature y (°C), the 18 stored floats
+ *  s₀…s₁₇ give x = s₆ / q and p = Σⱼ Aⱼ·xʲ, each Aⱼ a polynomial in y. Storage order (DF9DQ's layout): the six y⁰ terms
+ *  of A₀…A₅, the scale s₆, the y¹ terms of A₀…A₃, the y² terms of A₀…A₃, the y³ terms of A₀…A₂. NAN for any other
+ *  model, an incomplete block, a degenerate q, no module temperature, or a result outside 1…1100 hPa.
+ *  ★ UNVERIFIED ON AIR. */
 inline double pressureHpa(const Calibration& c, const uint32_t* meas, double moduleC) {
     if (!hasPressureSensor(c) || !std::isfinite(moduleC)) return NAN;
-    const double f = meas[9], f1 = meas[10], f2 = meas[11];
-    if (f2 == f1 || f == f1) return NAN;
-    double P[25] = {0};
-    for (int i = 0; i < 18; ++i) P[kPOrder[i]] = c.f32(kCalP + 4 * i);
-    const double x = P[24] / ((f - f1) / (f2 - f1)), y = moduleC;
+    const uint32_t m = meas[9], lo = meas[10], hi = meas[11];
+    if (hi == lo || m == lo) return NAN;
+    const double q = (double(m) - double(lo)) / (double(hi) - double(lo));
+    const auto s = [&](int i) { return double(c.f32(kCalP + 4 * i)); };
+    // which s holds A_j's y^k term (−1: none), from the storage order above
+    static const int8_t at[6][4] = { { 0, 7, 11, 15 }, { 1, 8, 12, 16 }, { 2, 9, 13, 17 },
+                                     { 3, 10, 14, -1 }, { 4, -1, -1, -1 }, { 5, -1, -1, -1 } };
+    const double x = s(6) / q, y = moduleC;
     double p = 0, xj = 1;
-    for (int j = 0; j < 6; ++j, xj *= x) { double yk = 1; for (int k = 0; k < 4; ++k, yk *= y) p += P[4 * j + k] * xj * yk; }
-    return std::isfinite(p) && p >= 1 && p <= 1100 ? p : NAN;
+    for (int j = 0; j < 6; ++j) {
+        double a = 0, yk = 1;
+        for (int k = 0; k < 4; ++k) { if (at[j][k] >= 0) a += s(at[j][k]) * yk; yk *= y; }
+        p += a * xj;
+        xj *= x;
+    }
+    return (std::isfinite(p) && p >= 1.0 && p <= 1100.0) ? p : NAN;
 }
-/** Relative humidity, % (over water), at the AIR's temperature `tC`, from the humidity counts, the sensor's own
- *  temperature `tuC` and a pressure `pHpa` (the sensor's, or the standard atmosphere's at the GPS height; NAN = none —
- *  no pressure correction). NAN when anything is missing or the result is outside −5…110 % (a wrong calibration, not
- *  weather); clamped to 0…100 otherwise. ★ UNVERIFIED ON AIR. */
+
+/** Relative humidity, % over water, at the AIR's temperature `tC`, from the capacitor counts, the humidity sensor's own
+ *  temperature `tuC` and a pressure `pHpa` for the sensor's pressure correction (the sonde's own, else the standard
+ *  atmosphere's at the GPS height; NAN or ≤ 0 = no correction). C → K = (C/H₀ − 1)·H₁; τ = (Tu − 20)/180; the
+ *  correction K ← K − Σⱼ Wⱼ(τ)·βⱼ·(s/(1 + βⱼs) − Kʲ/(1 + βⱼ)), s = p/1000; U_s = Σⱼ Σₖ g(j,k)·Kʲ·τᵏ at the sensor;
+ *  RH = U_s·eₛ(Tu)/eₛ(T). Outside −5…110 % is a wrong calibration, not weather (NAN); otherwise clamped to 0…100. */
 inline double humidity(const Calibration& c, const uint32_t* meas, double tC, double tuC, double pHpa) {
     if (!c.complete() || !std::isfinite(tC) || !std::isfinite(tuC)) return NAN;
-    const double f = meas[3], f1 = meas[4], f2 = meas[5];
-    if (f2 == f1) return NAN;
-    const double cf1 = c.f32(kCalCf1), cf2 = c.f32(kCalCf2), h0 = c.f32(kCalH), h1 = c.f32(kCalH + 4);
-    if (!std::isfinite(cf1) || !std::isfinite(cf2) || !(std::fabs(h0) > 1e-9) || !std::isfinite(h1)) return NAN;
-    const double cap = cf1 + (cf2 - cf1) * (f - f1) / (f2 - f1);
-    double cp = (cap / h0 - 1.0) * h1;
-    double tau[6]; tau[0] = 1; for (int k = 1; k < 6; ++k) tau[k] = tau[k - 1] * (tuC - 20.0) / 180.0;
+    const uint32_t m = meas[3], lo = meas[4], hi = meas[5];
+    if (hi == lo) return NAN;
+    const double cLo = c.f32(kCalCf1), cHi = c.f32(kCalCf2), h0 = c.f32(kCalH), h1 = c.f32(kCalH + 4);
+    if (!std::isfinite(cLo) || !std::isfinite(cHi) || !std::isfinite(h1) || !(std::fabs(h0) > 1e-9)) return NAN;
+    const double q = (double(m) - double(lo)) / (double(hi) - double(lo));
+    const double C = cLo + (cHi - cLo) * q;
+    double K = (C / h0 - 1.0) * h1;
+    const double tau = (tuC - 20.0) / 180.0;
     if (std::isfinite(pHpa) && pHpa > 0) {
-        const double pb = pHpa / 1000.0;              // bar
-        double corr = 0, cpj = 1;
-        for (int j = 0; j < 3; ++j, cpj *= cp) {
-            const double a = c.f32(kCalCorHp + 4 * j);
-            const double bp = a * (pb / (1.0 + a * pb) - cpj / (1.0 + a));
-            double bt = 0;
-            for (int k = 0; k < 4; ++k) bt += c.f32(kCalCorHt + 4 * (4 * j + k)) * tau[k];
-            corr += bp * bt;
+        const double sb = pHpa / 1000.0;
+        double delta = 0, kj = 1;
+        for (int j = 0; j < 3; ++j) {
+            double W = 0, tk = 1;
+            for (int k = 0; k < 4; ++k) { W += double(c.f32(kCalCorHt + 4 * (4 * j + k))) * tk; tk *= tau; }
+            const double beta = c.f32(kCalCorHp + 4 * j);
+            delta += W * beta * (sb / (1.0 + beta * sb) - kj / (1.0 + beta));
+            kj *= K;
         }
-        cp -= corr;
+        K -= delta;
     }
-    double rhs = 0, cpj = 1;
-    for (int j = 0; j < 7; ++j, cpj *= cp) for (int k = 0; k < 6; ++k) rhs += c.f32(kCalMtxU + 4 * (6 * j + k)) * cpj * tau[k];
-    const double esU = satVapourPa(tuC), esT = satVapourPa(tC);
-    if (!(esU > 0) || !(esT > 0)) return NAN;
-    const double rh = rhs * esU / esT;
-    if (!std::isfinite(rh) || rh < -5 || rh > 110) return NAN;
-    return std::max(0.0, std::min(100.0, rh));
+    double us = 0, kj = 1;
+    for (int j = 0; j < 7; ++j) {
+        double tk = 1;
+        for (int k = 0; k < 6; ++k) { us += double(c.f32(kCalMtxU + 4 * (6 * j + k))) * kj * tk; tk *= tau; }
+        kj *= K;
+    }
+    const double eu = satVapourPa(tuC), ea = satVapourPa(tC);
+    if (!(eu > 0) || !(ea > 0)) return NAN;
+    const double rh = us * eu / ea;
+    if (!std::isfinite(rh) || rh < -5.0 || rh > 110.0) return NAN;
+    return std::min(100.0, std::max(0.0, rh));
 }
 
 /** GPS week + time of week (ms) → UNIX seconds (UTC: 18 leap seconds since 2017). */

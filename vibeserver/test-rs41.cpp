@@ -156,6 +156,127 @@ static int decodeCu8(int argc, char** argv) {
     return 0;
 }
 
+// ── 4c. the PTU clean-room acceptance (2026-12-02, docs/v12/CLEAN-FINAL.md; data in vibeserver/testdata-rs41/) ──
+static bool loadCal(const std::string& path, Calibration& c) {
+    FILE* f = std::fopen(path.c_str(), "rb"); if (!f) return false;
+    uint8_t b[kCalLen]; const size_t n = std::fread(b, 1, kCalLen, f); std::fclose(f);
+    if (n != (size_t)kCalLen) return false;
+    for (int i = 0; i < kCalSubframes; ++i) c.add(i, b + 16 * i);
+    return true;
+}
+/** The behaviour-rule probes (seeded): every line as "tag args v v …", values %.4f or nan. testdata-rs41/rules-expected.txt
+ *  holds the pre-rewrite decoder's answers to the same probes (black box). */
+static std::vector<std::string> ptuProbes(const Calibration& ka, const Calibration& kb, const Calibration& sgp) {
+    std::vector<std::string> out; std::string l; char b[64];
+    auto pr = [&](double v) { if (std::isfinite(v)) std::snprintf(b, sizeof b, " %.4f", v); else std::snprintf(b, sizeof b, " nan"); l += b; };
+    auto put = [&]() { out.push_back(l); l.clear(); };
+    auto tag = [&](const char* fmt, auto... a) { std::snprintf(b, sizeof b, fmt, a...); l += b; };
+    std::mt19937_64 r(42);
+    auto U = [&](double a, double c) { return a + (c - a) * (double)(r() >> 11) / 9007199254740992.0; };
+    { uint32_t m[12] = {0}; m[9] = 350000; m[10] = 300000; m[11] = 440000; tag("Pex"); pr(pressureHpa(sgp, m, 10.0)); put(); }
+    for (int i = 0; i < 1000; ++i) {
+        uint32_t m[12] = {0}; m[10] = (uint32_t)U(200000, 400000); m[11] = m[10] + (uint32_t)U(-5000, 300000); m[9] = (uint32_t)U(100000, 600000);
+        if (i % 50 == 0) m[9] = m[10];
+        if (i % 77 == 0) m[11] = m[10];
+        const double y = (i % 91 == 0) ? NAN : U(-60, 40);
+        tag("P %u %u %u", m[9], m[10], m[11]); pr(pressureHpa(sgp, m, y)); pr(pressureHpa(ka, m, y)); put();
+    }
+    for (int i = 0; i < 20000; ++i) {
+        uint32_t m[12] = {0};
+        m[1] = (uint32_t)U(120000, 140000); m[2] = (uint32_t)U(180000, 200000);
+        const int k = i % 10;
+        if (k == 0) m[0] = m[1] + (int)U(-5, 6);
+        else if (k == 1) m[0] = m[2] + (int)U(-5, 6);
+        else if (k == 2) std::swap(m[1], m[2]), m[0] = (uint32_t)U(100000, 260000);
+        else m[0] = (uint32_t)U(60000, 260000);
+        m[7] = m[1]; m[8] = m[2]; m[6] = (k == 3) ? m[7] + (int)U(-4, 5) : (uint32_t)U(60000, 260000);
+        m[4] = (uint32_t)U(460000, 470000); m[5] = (uint32_t)U(530000, 540000); m[3] = (uint32_t)U(450000, 560000);
+        if (k == 4) m[5] = m[4];
+        const Calibration& c = (i & 1) ? ka : kb;
+        const double t = temperature(c, m), tu = humiditySensorTemperature(c, m);
+        const double p = (k == 5) ? NAN : (k == 6) ? -3 : U(1, 1100);
+        tag("T %d", i); pr(t); pr(tu); pr(humidity(c, m, t, tu, p)); pr(humidity(c, m, std::isfinite(t) ? t : -20, std::isfinite(tu) ? tu : -15, p)); put();
+    }
+    for (double h : {-600.0, -500.0, -499.9, 0.0, 5000.0, 10999.0, 11000.0, 11001.0, 19999.0, 20000.0, 25000.0, 32000.0, 40000.0, 46999.0, 47000.0, 47001.0, 60000.0, (double)NAN})
+        { tag("I %.1f", h); pr(isaPressureHpa(h)); put(); }
+    for (double rh : {-1.0, 0.0, 0.05, 1.0, 50.0, 99.9, 100.0, 100.4, 100.5, 100.6, 110.0}) for (double t : {-60.0, -10.0, 0.0, 25.0})
+        { tag("D %.2f %.1f", rh, t); pr(dewPointC(t, rh)); put(); }
+    for (double t = -100; t <= 60; t += 7.3) { tag("E %.1f", t); pr(satVapourPa(t)); put(); }
+    { const uint32_t m[12] = {139754,130600,190185,529214,466357,533217,134151,130603,190186,0,0,0};
+      for (int drop = 0; drop < kCalSubframes; ++drop) { Calibration c; uint8_t z[16];
+        for (int i = 0; i < kCalSubframes; ++i) if (i != drop) { std::memcpy(z, ka.bytes + 16 * i, 16); c.add(i, z); }
+        tag("X %d", drop); pr(temperature(c, m)); pr(humiditySensorTemperature(c, m)); pr(humidity(c, m, -43, -37, 15)); put(); } }
+    for (const char* ty : {"RS41-SGP  ", "RS41-SG   ", "RS41-SGPX ", "RS41-SGM  ", "RS41-SGP\0\0", "rs41-sgp  "}) {
+        Calibration c = sgp; uint8_t frag[16]; std::memcpy(c.bytes + kCalType, ty, 10);
+        Calibration d; for (int i = 0; i < kCalSubframes; ++i) { std::memcpy(frag, c.bytes + 16 * i, 16); d.add(i, frag); }
+        uint32_t m[12] = {0}; m[9] = 350000; m[10] = 300000; m[11] = 440000;
+        tag("Y %.8s", ty); pr(pressureHpa(d, m, 10.0)); put(); }
+    return out;
+}
+static std::vector<std::string> splitWs(const std::string& s) { std::vector<std::string> v; size_t i = 0;
+    while (i < s.size()) { while (i < s.size() && (s[i] == ' ' || s[i] == ',')) ++i; size_t j = i; while (j < s.size() && s[j] != ' ' && s[j] != ',') ++j; if (j > i) v.push_back(s.substr(i, j - i)); i = j; } return v; }
+/** Same tokens, numbers within `tol` (nan only where nan). */
+static bool sameLine(const std::string& a, const std::string& b, double tol) {
+    const auto x = splitWs(a), y = splitWs(b);
+    if (x.size() != y.size()) return false;
+    for (size_t i = 0; i < x.size(); ++i) {
+        if (x[i] == y[i]) continue;
+        if (x[i] == "nan" || y[i] == "nan") return false;
+        char* e1; char* e2; const double u = std::strtod(x[i].c_str(), &e1), v = std::strtod(y[i].c_str(), &e2);
+        if (*e1 || *e2 || std::fabs(u - v) > tol) return false;
+    }
+    return true;
+}
+static void ptuCleanRoom() {
+    const std::string dir = "vibeserver/testdata-rs41/";
+    Calibration ka, kb, sgp;
+    if (!loadCal(dir + "cal-K1930308.bin", ka) || !loadCal(dir + "cal-L1830070.bin", kb) || !loadCal(dir + "cal-synthetic-sgp.bin", sgp)) {
+        CHECK(false, "testdata-rs41 calibration blocks missing (run from the repository root)"); return;
+    }
+    // the 180 real frames: T, Tu ±0.01 °C, ISA ±0.01 hPa, both RH ±0.1 %, nan exactly where it was
+    FILE* f = std::fopen((dir + "golden.csv").c_str(), "r");
+    if (!f) { CHECK(false, "golden.csv missing"); return; }
+    char line[512]; int rows = 0, bad = 0;
+    std::fgets(line, sizeof line, f);
+    while (std::fgets(line, sizeof line, f)) {
+        std::vector<std::string> col; { std::string s(line); size_t i = 0, j;
+            while ((j = s.find(',', i)) != std::string::npos) { col.push_back(s.substr(i, j - i)); i = j + 1; }
+            col.push_back(s.substr(i, s.find_last_not_of("\r\n") + 1 - i)); }
+        if (col.size() != 11) { ++bad; continue; }
+        uint32_t m[12]; { const auto c = splitWs(col[2]); for (int i = 0; i < 12; ++i) m[i] = (uint32_t)std::strtoul(c[(size_t)i].c_str(), nullptr, 10); }
+        const Calibration& c = col[0] == "a" ? ka : kb;
+        const double modC = std::atof(col[3].c_str()), h = std::atof(col[4].c_str());
+        const double t = temperature(c, m), tu = humiditySensorTemperature(c, m), p = pressureHpa(c, m, modC), pi = isaPressureHpa(h);
+        const double rh = std::isfinite(t) ? humidity(c, m, t, tu, std::isfinite(p) ? p : pi) : NAN;
+        const double rh0 = std::isfinite(t) ? humidity(c, m, t, tu, NAN) : NAN;
+        auto near = [](double got, const std::string& want, double tol) {
+            if (want == "nan") return !std::isfinite(got);
+            return std::isfinite(got) && std::fabs(got - std::atof(want.c_str())) <= tol; };
+        const bool ok = near(t, col[5], 0.01) && near(tu, col[6], 0.01) && near(p, col[7], 0.01) && near(pi, col[8], 0.01)
+                     && near(rh, col[9], 0.1) && near(rh0, col[10], 0.1);
+        if (!ok) { ++bad; if (bad < 5) std::printf("   golden %s frame %s: T %.4f Tu %.4f P %.4f ISA %.4f RH %.4f/%.4f\n", col[0].c_str(), col[1].c_str(), t, tu, p, pi, rh, rh0); }
+        ++rows;
+    }
+    std::fclose(f);
+    CHECK(rows == 180 && bad == 0, "golden: %d of %d real frames within tolerance", rows - bad, rows);
+    std::printf("   golden: %d real frames (K1930308 120, L1830070 60) — T, Tu, RH, ISA within tolerance: %d\n", rows, rows - bad);
+    { uint32_t m[12] = {0}; m[9] = 350000; m[10] = 300000; m[11] = 440000;
+      const double p = pressureHpa(sgp, m, 10.0);
+      CHECK(std::fabs(p - 112.52) <= 0.01, "synthetic SGP block: %.4f hPa (112.52, storage order)", p); }
+    // the behaviour rules against the pre-rewrite decoder's answers
+    std::vector<std::string> want;
+    if (FILE* e = std::fopen((dir + "rules-expected.txt").c_str(), "r")) {
+        while (std::fgets(line, sizeof line, e)) { std::string s(line); while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back(); want.push_back(s); }
+        std::fclose(e);
+    }
+    const auto got = ptuProbes(ka, kb, sgp);
+    int diff = 0;
+    for (size_t i = 0; i < got.size() && i < want.size(); ++i)
+        if (!sameLine(got[i], want[i], 0.001)) { if (++diff < 5) std::printf("   rule probe differs: got '%s' want '%s'\n", got[i].c_str(), want[i].c_str()); }
+    CHECK(!want.empty() && got.size() == want.size() && diff == 0, "behaviour rules: %zu probes, %d differ", got.size(), diff);
+    std::printf("   behaviour rules: %zu probes (pressure ×1000, T/Tu/RH ×20000, ISA, dew, eₛ, each fragment missing, model name), %d differ\n", got.size(), diff);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && !std::strcmp(argv[1], "--write-clip")) return writeClip(argc, argv);
     if (argc > 1 && !std::strcmp(argv[1], "--cu8")) return decodeCu8(argc, argv);
@@ -347,10 +468,10 @@ int main(int argc, char** argv) {
         CHECK(!std::isfinite(pressureHpa(cal, meas, 10.0)), "an RS41-SG: no pressure");
         std::memcpy(s.cal + kCalType, "RS41-SGP  ", 10);
         for (int i = 0; i < 18; ++i) putF(kCalP + 4 * i, 0.f);
-        putF(kCalP + 4 * 0, 100.f);      // P[0]
-        putF(kCalP + 4 * 1, 800.f);      // P[4]  (the documented order: 0, 4, 8, …)
-        putF(kCalP + 4 * 6, 0.5f);       // P[24]
-        putF(kCalP + 4 * 7, 1.f);        // P[1]: × the module's temperature
+        putF(kCalP + 4 * 0, 100.f);      // s₀: A₀'s y⁰ term
+        putF(kCalP + 4 * 1, 800.f);      // s₁: A₁'s y⁰ term (storage order: A₀…A₅ y⁰, scale, then the y¹ … y³ terms)
+        putF(kCalP + 4 * 6, 0.5f);       // s₆: the scale, x = s₆ / q
+        putF(kCalP + 4 * 7, 1.f);        // s₇: A₀'s y¹ term (× the module's temperature)
         Calibration sgp; for (int i = 0; i < kCalSubframes; ++i) sgp.add(i, s.cal + 16 * i);
         CHECK(hasPressureSensor(sgp) && !hasPressureSensor(cal), "the type string picks the SGP");
         meas[9] = 300000; meas[10] = 200000; meas[11] = 400000;     // ratio 0.5 → x = 1
@@ -379,6 +500,9 @@ int main(int argc, char** argv) {
             CHECK(ta > -60 && ta < 20 && th > -60 && th < 20, "documented example in range");
         }
     }
+
+    std::printf("4c. PTU clean-room acceptance (real frames, synthetic SGP, behaviour rules)\n");
+    ptuCleanRoom();
 
     std::printf("5. the FM discriminator (SIMD vs double precision)\n");
     {
