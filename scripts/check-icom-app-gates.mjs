@@ -24,10 +24,10 @@ console.log('Icom gates in the app source');
 // ── hidden ──
 has(S, 'onLocalSquelch={isLocal && !icom ? onLocalSquelch', 'our squelch (audio sheet)');
 has(S, 'onLocalSquelch={isLocal && !icom ? onLocalSquelch : undefined}\n', 'our squelch (menu)');
-count(S, '={vibeFmDsp && !icom ? askWrap(', 6, 'FM DSP: NR, IMS, auto bandwidth, CEQ, our NB, NBX');
+count(S, '={vibeFmDsp && !icom && fmReach ? askWrap(', 6, 'FM DSP: NR, IMS, auto bandwidth, CEQ, our NB, NBX');
 has(S, 'onNfmVoice={nfmVoiceKnown && !icom', 'NFM voice');
-has(S, 'onDeemph={icom ? undefined', 'de-emphasis');
-has(S, 'onStereo={icom ? undefined', 'stereo');
+has(S, 'onDeemph={icom || !fmReach ? undefined', 'de-emphasis');
+has(S, 'onStereo={icom || !fmReach ? undefined', 'stereo');
 has(S, '&& !dabOn && !icom ? onBinaural', 'binaural');
 has(S, "rawIqMode !== 'off' && !sharedDial && !icom ?", 'raw IQ out');
 // ★ b7471c73d (DATA · LOW · AUTO · FULL): also hidden where the server has no data control (OWRX) — icom still first.

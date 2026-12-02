@@ -85,7 +85,7 @@ has(S, 'const secBody_zoom = (advanced && !isIcom) ? (<>', 'ZOOM DETAIL hidden')
 has(S, "const secBody_rawIq = (!isLite && !isIcom && capsAllowSetting(radioCapsNow, 'rawIq')) ? (<>", 'RAW IQ OUT hidden');
 // ★★ V12 2026-11-05 (vibe_radio_caps.h): VFO A/B and the impulse blanker too — "people will think that they are setting up a standard USB port"
 has(S, "{!isIcom && capsAllowSetting(radioCapsNow, 'vfoB') && (", 'VFO A/B hidden');
-has(S, "{!isIcom && capsAllowSetting(radioCapsNow, 'nbWide') && (<>", 'IMPULSE NOISE BLANKER hidden');
+has(S, "const secBody_nb = (!isIcom && capsAllowSetting(radioCapsNow, 'nbWide')) ? (<>", 'IMPULSE NOISE BLANKER hidden');   // b100 regroup: its own section body
 has(S, "const secBody_ceilings = (advanced && radioUseEff === 'single' && !isIcom) ? (<>", 'PER-BAND CEILINGS hidden');
 has(S, '{!isIcom && <Row C={C} F={F} k="SAMPLE RATE"', 'no sample-rate row while serving an Icom');
 // ★ e95282d89 (modes and decoders as a tree): the switches are modeTree() — BLOCKABLE plus the spots modes — filtered the same way.

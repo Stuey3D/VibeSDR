@@ -47,7 +47,7 @@ function els() {
   const e = {};
   const mk = () => ({ disabled: false, checked: false, style: { opacity: '', display: '' },
     _hide: false, classList: { toggle(c, on) { if (c === 'hide') e._last._hide = !!on; } } });
-  for (const id of ['dabRateBoost', 'dabRateBoostRow', 'dabRateBoostNote', 'dabRateBoostNo', 'dabWideNote', 'adsb256Box', 'adsb256', 'adsb256Row', 'ism256Box', 'ism256', 'ism256Row']) e[id] = mk();
+  for (const id of ['dabRateBoost', 'dabRateBoostRow', 'dabRateBoostNote', 'dabRateBoostNo', 'dabWideNote', 'dabWideWho', 'adsb256Box', 'adsb256', 'adsb256Row', 'ism256Box', 'ism256', 'ism256Row']) e[id] = mk();
   return e;
 }
 function run(r, HW = null) {

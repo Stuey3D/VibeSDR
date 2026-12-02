@@ -67,7 +67,13 @@ ok(agcFiles.length > 0 && agcDiff === '', `the AGC / gain sources are unchanged 
 /* ★ b100: moved to 7dd5153dd (b100-integrate, 11-30). The only gain-ish lines changed since d5b761c30 are the ISM / burst-mode
  *  AGC DISPLAY fix (agcShownOn / burstAgcState: the config message's and hwinfo's "agc" flag now reads g_gainTarget and
  *  g_vibeAgcRtlOn to SAY whether the mode's own rule runs) — reads only, no gain write, nothing in DAB. Reviewed 11-30. */
-const SHIM_BASE = process.env.SHIM_BASE || '7dd5153dd';
+/* ★ b101: moved to 023995189 (rx888-play, 12-02). The gain-ish lines changed since 7dd5153dd, reviewed line by line:
+ *  (a) 16e6ace6a — the RSP satellite pass: vsRspSatTick's result is kept in satHeld so the readout says "held for the
+ *      satellite pass" instead of an amber NO ADC LEVEL; the same calls in the same order (vsRspVagcTick still runs only
+ *      when the pass is not holding), the RSP only; (b) the RX888's own gain code (the agc lock's setGain(-1) when the
+ *      RX888 has no hardware AGC, its gain-write hook for the step smoother, setGainTenthDb, the hwAgc field in its report)
+ *      — a radio that never runs DAB. Nothing on the RTL / standard DAB path. */
+const SHIM_BASE = process.env.SHIM_BASE || '023995189';
 const shim = git('diff', '-U0', SHIM_BASE, '--', C + 'local_sdr_shim.cpp').split('\n');
 const gainish = /setGain|setTunerGain|g_gain|dabSeedGain|vibeAgc|Agc\(|agc_|rtlAgc|gainSteps|setLna|setIfGain/;
 ok(!shim.some((l) => l.startsWith('-') && !l.startsWith('---') && gainish.test(l)), 'the shim removes no line that touches the gain or AGC');

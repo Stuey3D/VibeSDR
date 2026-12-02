@@ -102,7 +102,8 @@ ok(dcN.children.map((o) => o.value).join() === 'sstv,aprs,dsc-vhf' && api.model(
 // ★ V12 CW: the page's decoder list mirrors the server's (vibe_bgdecode_config.h decoders()) — id, label, demodulators
 {
   const cfg = fs.readFileSync(new URL('../android/app/src/main/cpp/vibe_bgdecode_config.h', import.meta.url), 'utf8');
-  const server = [...cfg.matchAll(/\{ "([a-z0-9-]+)",\s+"([^"]+)",\s+"[^"]*",\s+"[^"]*",\s+"([a-z,]+)"/g)].map((m) => `${m[1]}|${m[2]}|${m[3]}`);
+  const server = [...cfg.matchAll(/\{ "([a-z0-9-]+)",\s+"([^"]+)",\s+"[^"]*",\s+"[^"]*",\s+"([a-z,]+)"/g)].map((m) => `${m[1]}|${m[2]}|${m[3]}`)
+    .filter((k) => !k.startsWith('hfdl-stations|'));   // ★ rx888-everything: made only by DECODE EVERYTHING — the page never offers it, the save refuses it
   const page = api.decoders().map((d) => `${d.id}|${d.label}|${d.modes.join(',')}`);
   ok(server.length >= 10 && server.join() === page.join(), `setup page decoders = the server's (${page.length})`);
 }

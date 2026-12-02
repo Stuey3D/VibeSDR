@@ -203,7 +203,7 @@ const meshDone = (async () => {
   ok(/window\.__amFocus=function\(k\)/.test(mo) && /onPick: \(row\) => amFocus\(row\.key\)/.test(mo), 'app: a row centres its station (__amFocus)');
   ok(!/amNav|amKeysNav/.test(mo), 'app: ONE pad order — the cards\' (the window keys and the old list\'s shared order deleted)');
   ok(/window\.__amListWH=function/.test(mo) && /body\.amL #toast\{bottom:calc\(var\(--amH,0px\) \+ 18px\);\}/.test(mo), 'app: the toast stands clear of the cards\u2019 LIST drawer (the summary strip went to STATS)');
-  ok(/amMeshPoints\(ismReport\?\.devices \?\? \[\], amMeshStored \?\? ismStored,/.test(main) && /savePref\('digiMapWindow', digiWindowOf\(ev\.data\.window\)\);\n  amMeshRefresh\(\);/.test(main),
+  ok(/amMeshPoints\(ismReport\?\.devices \?\? \[\], amMeshStored \?\? ismStored,/.test(main) && /savePref\('digiMapWindow', digiWindowOf\((?:ev\.data|d)\.window\)\);\n\s*amMeshRefresh\(\);/.test(main),
      'web: MESH remembers every band (amMeshLoader), and follows the window');
   const sdr = readFileSync('src/screens/SDRScreen.tsx', 'utf8');
   ok(/amMeshPoints\(ismReport\?\.devices \?\? \[\], amMeshStored \?\? ismStored\?\.nodes \?\? \[\]/.test(sdr) && /amMeshLoad\(digiWin,/.test(sdr), 'app: MESH remembers every band, and follows the window');
