@@ -23,6 +23,7 @@
 #pragma once
 #include "vibe_avi_front.h"
 #include "vibe_acars.h"
+#include "vibe_hfdl_stations.h"
 
 #include <algorithm>
 #include <array>
@@ -82,40 +83,41 @@ inline Tuning& tuning() { static Tuning t; return t; }
 inline bool debug() { static const bool d = std::getenv("HFDL_DEBUG") != nullptr; return d; }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-//  The coding layers
+//  THE CODING LAYERS: descrambler, deinterleaver, Viterbi, the frame check. The descrambler, deinterleaver and frame
+//  check were rewritten clean-room 2026-12-02 (docs/v12/CLEAN-FINAL.md) from their mathematical definitions.
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-/** The scrambler: a 15-bit maximal sequence (taps x⁰ and x¹⁴ of the state, shifted left, the new bit in at the bottom),
- *  state 0x4D4B (0x6959 bit-reversed) at the start of every 120 data symbols; a 1 turns the symbol by π. */
+/** The data-symbol scrambler: a maximal-length sequence, b[n] = b[n−1] ⊕ b[n−15] (x¹⁵ + x¹⁴ + 1), one bit per DATA
+ *  symbol (probes excluded), restarted every 120 data symbols (four 30-symbol frames). At each restart the fifteen
+ *  previous bits b[−1] … b[−15] are 0x4D4B read from its bit 0 upwards. A 1 turns the symbol by π. */
 struct Scrambler {
-    uint32_t v = 0x4D4B; int pos = 0;
-    int next() {
-        if (pos == 120) { pos = 0; v = 0x4D4B; }
-        ++pos;
-        const int b = __builtin_popcount(v & 0x4001u) & 1;
-        v = ((v << 1) | uint32_t(b)) & 0x7FFFu;
-        return b;
+    static constexpr uint16_t kSeed = 0x4D4B;
+    static constexpr int kRestart = 120;
+    uint16_t hist = kSeed;     ///< bit j = b[n − 1 − j]
+    int used = 0;
+    bool next() {
+        if (used == kRestart) { hist = kSeed; used = 0; }
+        const uint16_t b = uint16_t((hist ^ (hist >> 14)) & 1);
+        hist = uint16_t(((hist << 1) | b) & 0x7FFF);
+        ++used;
+        return b != 0;
     }
 };
 
-/** The deinterleaver's walk: values are written down 40 rows, the column stepping back `shift` after each write (and on
- *  a full column), then read in rows of 9 at a time. Returns the read order as indices into the written stream. */
-inline std::vector<int> deinterleaveOrder(int total, int shift) {
-    const int rows = 40, cols = total / rows;
-    std::vector<int> table(size_t(rows * cols), -1);
-    int r = 0, c = 0;
-    for (int i = 0; i < total; ++i) {
-        table[size_t(r * cols + c)] = i;
-        if (++r == rows) { r = 0; ++c; }
-        c -= shift; if (c < 0) c += cols;
-    }
+/** The block deinterleaver as a read order: the output's k-th value is the received value order[k]. 40 rows, C = N/40
+ *  columns; received value i sits at row i mod 40, column (⌊i/40⌋ − s·i) mod C (s = 17 single slot, 23 double); the
+ *  output walks column after column, stepping 9 rows (mod 40) each time. */
+inline std::vector<int> deinterleaveOrder(int n, int colShift) {
+    constexpr int kRows = 40, kRowStep = 9;
     std::vector<int> order;
-    order.reserve(size_t(total));
-    r = 0; c = 0;
-    for (int i = 0; i < total; ++i) {
-        order.push_back(table[size_t(r * cols + c)]);
-        r = (r + 9) % rows;
-        if (r == 0) ++c;
+    if (n <= 0 || n % kRows) return order;
+    const int cols = n / kRows;
+    std::vector<int> cell(size_t(n), 0);                     // cell[row · C + col] = received index
+    for (int i = 0; i < n; ++i) {
+        const long long c = ((long long)(i / kRows) - (long long)colShift * i) % cols;
+        cell[size_t((i % kRows) * cols + int(c < 0 ? c + cols : c))] = i;
     }
+    order.resize(size_t(n));
+    for (int k = 0; k < n; ++k) order[size_t(k)] = cell[size_t(((kRowStep * k) % kRows) * cols + k / kRows)];
     return order;
 }
 
@@ -157,34 +159,36 @@ inline std::vector<uint8_t> viterbi27(const std::vector<float>& soft) {
     return bits;
 }
 
-/** The HFDL PDU check: CRC-16 reflected 0x1021, preset 0xFFFF, complemented, sent low byte first after `n` bytes. */
-inline bool crcOk(const uint8_t* b, size_t n) {
+/** The HFDL frame check over `n` bytes, sent low byte first right after them: the CRC catalogued as CRC-16/IBM-SDLC
+ *  (x¹⁶ + x¹² + x⁵ + 1, reflected, preset all ones, final complement; check value 0x906E). */
+inline uint16_t fcs16(const uint8_t* b, size_t n) {
     uint16_t c = 0xFFFF;
-    for (size_t i = 0; i < n; ++i) { c ^= b[i]; for (int k = 0; k < 8; ++k) c = (c & 1) ? uint16_t((c >> 1) ^ 0x8408) : uint16_t(c >> 1); }
-    c ^= 0xFFFF;
-    return (b[n] | (b[n + 1] << 8)) == c;
+    for (size_t i = 0; i < n; ++i) { c ^= b[i]; for (int k = 0; k < 8; ++k) c = uint16_t(c & 1 ? (c >> 1) ^ 0x8408 : c >> 1); }
+    return uint16_t(~c);
 }
+inline bool crcOk(const uint8_t* b, size_t n) { return fcs16(b, n) == uint16_t(b[n] | b[n + 1] << 8); }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-//  PDUs
+//  THE PDUs (rewritten clean-room 2026-12-02, docs/v12/CLEAN-FINAL.md — field layouts are ICAO Doc 9741 / ARINC 635
+//  facts as restated in that file's specification; the parsing below is our own)
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-inline uint8_t rev8(uint8_t b) { b = uint8_t((b & 0xF0) >> 4 | (b & 0x0F) << 4); b = uint8_t((b & 0xCC) >> 2 | (b & 0x33) << 2); return uint8_t((b & 0xAA) >> 1 | (b & 0x55) << 1); }
-inline uint32_t icaoOf(const uint8_t* b) { return uint32_t(rev8(b[0])) << 16 | uint32_t(rev8(b[1])) << 8 | rev8(b[2]); }
-inline double coord20(uint32_t c) { int32_t r = int32_t(c << 12) >> 12; return r * 180.0 / double(0x7FFFF); }
-/** A position report's fields as sent (20 bits each) and as degrees: false for the "no fix" pattern or anything off the globe. */
+inline uint8_t rev8(uint8_t b) { uint8_t r = 0; for (int i = 0; i < 8; ++i) if (b >> i & 1) r = uint8_t(r | 0x80 >> i); return r; }
+/** A 24-bit ICAO address: three bytes, each bit-reversed, the first the most significant. */
+inline uint32_t icaoAt(const uint8_t* p) { return uint32_t(rev8(p[0])) << 16 | uint32_t(rev8(p[1])) << 8 | rev8(p[2]); }
+/** A 20-bit two's-complement coordinate → degrees (× 180 / (2¹⁹ − 1)). */
+inline double coordDeg(uint32_t raw) {
+    int32_t v = int32_t(raw & 0xFFFFF);
+    if (v & 0x80000) v -= 0x100000;
+    return double(v) * 180.0 / 524287.0;
+}
+/** A reported position is used only with neither raw field at the "no fix" value 0x7FFFF, both finite and on the globe. */
 inline bool validPos(uint32_t rawLat, uint32_t rawLon, double lat, double lon) {
-    if ((rawLat & 0xFFFFF) == 0x7FFFF || (rawLon & 0xFFFFF) == 0x7FFFF) return false;
-    return std::isfinite(lat) && std::isfinite(lon) && std::fabs(lat) <= 90.0 && std::fabs(lon) <= 180.0;
+    return rawLat != 0x7FFFF && rawLon != 0x7FFFF && std::isfinite(lat) && std::isfinite(lon) && std::fabs(lat) <= 90.0 && std::fabs(lon) <= 180.0;
 }
-
+/** A ground station's short display name ("" = show its number) — from vibe_hfdl_stations.h (attributed data). */
 inline const char* gsName(int id) {
-    switch (id) {
-        case 1: return "San Francisco"; case 2: return "Molokai"; case 3: return "Reykjavik"; case 4: return "Riverhead";
-        case 5: return "Auckland"; case 6: return "Hat Yai"; case 7: return "Shannon"; case 8: return "Johannesburg";
-        case 9: return "Barrow"; case 10: return "Muan"; case 11: return "Albrook"; case 13: return "Santa Cruz";
-        case 14: return "Krasnoyarsk"; case 15: return "Al Muharraq"; case 16: return "Agana"; case 17: return "Canarias";
-        default: return "";
-    }
+    for (const auto& s : kGroundStations) if (s.id == id) return s.name;
+    return "";
 }
 
 /** One LPDU as decoded (aircraft-sourced or uplink). */
@@ -204,105 +208,124 @@ struct Message {
     int channel = -1; double hz = 0, t = 0; int mode = -1; float snrDb = 0, freqErrHz = 0;
 };
 
-inline std::string lpduName(int t) {
-    switch (t) {
-        case 0x0D: return "Unnumbered data"; case 0x1D: return "Unnumbered ack'ed data"; case 0x2F: return "Logon denied";
-        case 0x3F: return "Logoff request"; case 0x5F: return "Logon resume confirm"; case 0x4F: return "Logon resume";
-        case 0x8F: return "Logon request (normal)"; case 0x9F: return "Logon confirm"; case 0xBF: return "Logon request (DLS)";
-        default: return "LPDU";
+/** The LPDU type in plain words (our own wording). */
+inline std::string lpduName(int type) {
+    switch (type) {
+        case 0x0D: return "Data";
+        case 0x1D: return "Data, acknowledgement asked";
+        case 0x8F: return "Logon request";
+        case 0xBF: return "Logon request (direct link)";
+        case 0x4F: return "Logon resume request";
+        case 0x9F: return "Logon accepted";
+        case 0x5F: return "Logon resume accepted";
+        case 0x3F: return "Logoff";
+        case 0x2F: return "Logon refused";
+        default: { char b[24]; std::snprintf(b, sizeof b, "LPDU type %02X", type & 0xFF); return b; }
+    }
+}
+/** How many bytes an LPDU type's own fields take, the type byte included (0 = unknown: nothing more is read). */
+inline int lpduOwnLen(int type) {
+    switch (type) {
+        case 0x0D: case 0x1D: return 1;
+        case 0x8F: case 0xBF: case 0x4F: return 4;                 // + ICAO address
+        case 0x9F: case 0x5F: return 8;                            // + ICAO, the aircraft ID given, 3 more bytes
+        case 0x3F: case 0x2F: return 5;                            // + ICAO, a reason code
+        default: return 0;
     }
 }
 
-inline void parseHfnpdu(const uint8_t* b, size_t n, Message& m) {
-    if (n < 2 || b[0] != 0xFF) return;
-    m.hfnpdu = b[1];
-    if ((b[1] == 0xD1 || b[1] == 0xD5) && n >= 15) {
-        m.flight.assign(reinterpret_cast<const char*>(b + 2), 6);
-        while (!m.flight.empty() && m.flight.back() == ' ') m.flight.pop_back();
-        while (!m.flight.empty() && m.flight.front() == ' ') m.flight.erase(0, 1);
-        const uint32_t la = uint32_t(b[8]) | uint32_t(b[9]) << 8 | uint32_t(b[10] & 0xF) << 16;
-        const uint32_t lo = uint32_t(b[10] & 0xF0) >> 4 | uint32_t(b[11]) << 4 | uint32_t(b[12]) << 12;
-        /* ★★ NO POSITION IS A POSITION TOO (12-01): an aircraft without a fix sends both fields as 0x7FFFF, which reads as
-         *  180.0 / 180.0 — SU1008 sat on the HFDL map at the antimeridian. A latitude past ±90 (or either field at
-         *  that pattern) is "not available": the message keeps its flight, the position stays NaN. */
-        const double la1 = coord20(la), lo1 = coord20(lo);
-        if (validPos(la, lo, la1, lo1)) { m.lat = la1; m.lon = lo1; }
-    } else if (b[1] == 0xFF && n > 2) {
-        // ★ enveloped ACARS: the block as VHF sends it after its sync, SOH first (measured: FF FF 01 32 C8 …)
-        size_t s0 = 2;
-        if (b[s0] == vibeacars::SOH) ++s0;
-        std::vector<uint8_t> a(b + s0, b + n);
-        if (a.size() >= 16 && (a.back() & 0x7F) == vibeacars::DEL) {
-            a.pop_back();
-            m.acarsCrcOk = vibeacars::bcs(a.data(), a.size()) == 0;
-            std::vector<uint8_t> p;
-            for (size_t i = 0; i + 2 < a.size(); ++i) p.push_back(a[i] & 0x7F);
-            m.hasAcars = vibeacars::parse(p, m.acars);
-            if (m.hasAcars && m.flight.empty()) m.flight = m.acars.flight;
-        }
+/** An HFNPDU (`h`, `n` bytes; 0xFF then its type): the type is recorded; a performance (0xD1) or frequency (0xD5) report
+ *  gives the flight and position, enveloped data (0xFF) the ACARS block, handed to the ACARS parser. */
+inline void parseHfnpdu(const uint8_t* h, size_t n, Message& m) {
+    if (n < 2 || h[0] != 0xFF) return;
+    m.hfnpdu = h[1];
+    if ((h[1] == 0xD1 || h[1] == 0xD5) && n >= 15) {
+        size_t a = 2, e = 8;                                       // the flight: six characters, spaces trimmed
+        while (a < e && h[a] == ' ') ++a;
+        while (e > a && h[e - 1] == ' ') --e;
+        m.flight.assign(reinterpret_cast<const char*>(h + a), e - a);
+        const uint32_t rawLat = uint32_t(h[8]) | uint32_t(h[9]) << 8 | uint32_t(h[10] & 0x0F) << 16;
+        const uint32_t rawLon = uint32_t(h[10] >> 4) | uint32_t(h[11]) << 4 | uint32_t(h[12]) << 12;
+        const double lat = coordDeg(rawLat), lon = coordDeg(rawLon);
+        if (validPos(rawLat, rawLon, lat, lon)) { m.lat = lat; m.lon = lon; }
+        return;
     }
+    if (h[1] != 0xFF) return;
+    // ★ enveloped data: one ACARS block as VHF sends it after its sync — [SOH] mode … ETX BCS BCS DEL
+    size_t from = 2;
+    if (from < n && h[from] == 0x01) ++from;
+    if (n - from < 16 || (h[n - 1] & 0x7F) != 0x7F) return;
+    const size_t end = n - 1;                                      // the DEL dropped
+    // CRC-16/KERMIT (0x1021 reflected, preset 0, no complement) over the block and its BCS: 0 when good
+    uint16_t c = 0;
+    for (size_t i = from; i < end; ++i) { c ^= h[i]; for (int k = 0; k < 8; ++k) c = uint16_t(c & 1 ? (c >> 1) ^ 0x8408 : c >> 1); }
+    std::vector<uint8_t> blk;
+    blk.reserve(end - 2 - from);
+    for (size_t i = from; i < end - 2; ++i) blk.push_back(uint8_t(h[i] & 0x7F));
+    vibeacars::Block ab;
+    if (!vibeacars::parse(blk, ab)) return;
+    m.hasAcars = true;
+    m.acarsCrcOk = c == 0;
+    m.acars = ab;
+    if (m.flight.empty()) m.flight = ab.flight;
 }
 
-/** An MPDU (first byte's bit 0 set): every LPDU whose own CRC passes. */
+/** One LPDU (`p`, `len` bytes including its own frame check) into a record; false = too short or a bad check. */
+inline bool parseLpdu(const uint8_t* p, size_t len, Message& m) {
+    if (len < 3 || !crcOk(p, len - 2)) return false;
+    m.lpduType = p[0];
+    m.typeName = lpduName(p[0]);
+    const size_t body = len - 2;
+    const int own = lpduOwnLen(p[0]);
+    if (own > 1 && body >= size_t(own)) {
+        m.icao = icaoAt(p + 1);
+        if (p[0] == 0x9F || p[0] == 0x5F) m.assignedId = p[4];
+    }
+    if (own >= 1 && body > size_t(own)) parseHfnpdu(p + own, body - size_t(own), m);
+    return true;
+}
+
+/** An MPDU (byte 0 bit 0 set; an SPDU — the ground station's squitter — gives nothing): its header, checked, then each
+ *  LPDU in order, one record per good LPDU. Downlink: [flags, L LPDUs][ground station][aircraft][3 link bytes][L lengths
+ *  − 1][check]. Uplink: [flags, A − 1 aircraft blocks][ground station] then per block [aircraft][Lₐ in bits 4–7][Lₐ lengths
+ *  − 1], then the check. Records: downlink srcId = aircraft, dstId = ground station; uplink the other way round. */
 inline std::vector<Message> parseMpdu(const uint8_t* b, size_t n) {
     std::vector<Message> out;
     if (n < 4 || !(b[0] & 1)) return out;
-    struct L { int dst; const uint8_t* lens; int cnt; };
-    std::vector<L> lists;
+    const bool down = (b[0] & 2) != 0;
+    const int gs = b[1] & 0x7F;
+    std::vector<std::pair<int, size_t>> lpdus;                    // (aircraft, length) in order
     size_t hdr;
-    const bool down = b[0] & 2;
     if (down) {
-        const int cnt = (b[0] >> 2) & 0xF;
-        hdr = 6 + size_t(cnt);
+        const int L = (b[0] >> 2) & 0x0F;
+        hdr = 6 + size_t(L);
         if (n < hdr + 2) return out;
-        lists.push_back({ -1, b + 6, cnt });
+        for (int i = 0; i < L; ++i) lpdus.push_back({ b[2], size_t(b[6 + i]) + 1 });
     } else {
-        const int ac = ((b[0] & 0x70) >> 4) + 1;
-        hdr = 2;
-        for (int i = 0; i < ac; ++i) {
-            if (n < hdr + 2) return out;
-            const int cnt = b[hdr + 1] >> 4;
-            lists.push_back({ b[hdr], b + hdr + 2, cnt });
-            hdr += 2 + size_t(cnt);
+        const int A = ((b[0] >> 4) & 7) + 1;
+        size_t at = 2;
+        for (int k = 0; k < A; ++k) {
+            if (at + 2 > n) return out;
+            const int ac = b[at], La = b[at + 1] >> 4;
+            at += 2;
+            if (at + size_t(La) > n) return out;
+            for (int i = 0; i < La; ++i) lpdus.push_back({ ac, size_t(b[at + size_t(i)]) + 1 });
+            at += size_t(La);
         }
+        hdr = at;
         if (n < hdr + 2) return out;
     }
     if (!crcOk(b, hdr)) return out;
-    const uint8_t* p = b + hdr + 2;
-    const uint8_t* end = b + n;
-    for (const L& l : lists)
-        for (int j = 0; j < l.cnt; ++j) {
-            const size_t len = size_t(l.lens[j]) + 1;
-            if (p + len > end) return out;
-            if (len >= 3 && crcOk(p, len - 2)) {
-                Message m;
-                m.downlink = down;
-                if (down) { m.srcId = b[2]; m.dstId = b[1] & 0x7F; } else { m.srcId = b[1] & 0x7F; m.dstId = l.dst; }
-                m.lpduType = p[0];
-                m.typeName = lpduName(p[0]);
-                const size_t body = len - 2;
-                /* ★★ 12-01 WHAT FOLLOWS A LOGON. Every LPDU's own fields come first and an HFNPDU may follow them — a logon
-                 *  request / resume carries the aircraft's FREQUENCY DATA (flight ID and POSITION) after its ICAO address
-                 *  (measured on 6535 kHz: "Logon resume" + KNE667 25.25 N 34.49 E). Only 0x0D / 0x1D were read past their
-                 *  type byte, so every logon's position was dropped. The lengths: type + ICAO (4) for a request / resume,
-                 *  + the assigned aircraft ID and its padding (8) for a confirm, + a reason (5) for a logoff / denial. */
-                size_t own = 0;
-                switch (p[0]) {
-                    case 0x0D: case 0x1D: own = 1; break;
-                    case 0x8F: case 0xBF: case 0x4F: own = 4; break;
-                    case 0x9F: case 0x5F: own = 8; break;
-                    case 0x3F: case 0x2F: own = 5; break;
-                    default: own = 0; break;
-                }
-                if (own > 1 && body >= own) {
-                    m.icao = icaoOf(p + 1);
-                    if (p[0] == 0x9F || p[0] == 0x5F) m.assignedId = p[4];
-                }
-                if (own && body > own) parseHfnpdu(p + own, body - own, m);
-                out.push_back(m);
-            }
-            p += len;
-        }
+    size_t at = hdr + 2;
+    for (const auto& [ac, len] : lpdus) {
+        if (at + len > n) break;
+        Message m;
+        m.downlink = down;
+        m.srcId = down ? ac : gs;
+        m.dstId = down ? gs : ac;
+        if (parseLpdu(b + at, len, m)) out.push_back(std::move(m));
+        at += len;
+    }
     return out;
 }
 

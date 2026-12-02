@@ -583,25 +583,99 @@ inline bool gm(const Burst& b, std::vector<Reading>& out) {
     return false;
 }
 
-inline bool chrysler(const Burst& b, std::vector<Reading>& out) {
-    // ★ a press sends two packets, 49 and 48 bits: a row must be EXACTLY one of them (an 8-bit sum over any long row let
-    //   KeeLoq and La Crosse frames through), and a lone packet is shown only once heard twice alike
-    std::vector<std::vector<uint8_t>> good;
-    for (const Bits& w0 : slicePwm(b.ook, 350, 700, 4200, true, 0.35)) {
-        if (w0.size() != 48 && w0.size() != 49) continue;
-        const Bits w = invert(w0);
-        auto by = bytesAt(w, 0, 6);   // the packet's first 48 bits (the 49-bit packet's last bit is a stop)
-        for (auto& x : by) x = kit::rev8(x);
-        const unsigned sum = kit::sumBytes(by.data(), 5);
-        if ((sum & 0xFF) != by[5] || sum == 0 || sum == 0xFF * 5) continue;
-        good.push_back(by);
+/* CHRYSLER / JEEP / DODGE 315 MHz FIXED-CODE FOB (models 56008761, 56008762, 04686366, 56021903AA; FCC ID GQ43VT7T) —
+ *  clean-room rewrite 2026-12-02 (docs/v12/CLEAN-FINAL.md). Facts: the rtl_433_tests corpus README and recordings
+ *  (test data only) and the FCC filing; timings measured on those recordings with our own envelope tool.
+ *  OOK pulse-width: every bit is one mark then one space, the MARK carries it (≈ 1 unit = 0, ≈ 2 units = 1; a unit
+ *  ≈ 320 µs) and the bit period (≈ 4.0–4.2 ms) is constant within a fob but differs between fobs — so marks are read
+ *  against the row's own marks, never against absolute spaces. A press sends three rows ~16 ms apart: a wake-up (a
+ *  ~7 ms lead mark, then 25 zeros), the 48-bit frame plus a trailing 0, and the 48-bit frame again. Frame: six bytes,
+ *  each sent LSB first — fob ID (bytes 0–3, big-endian, SECRET), byte 4 = buttons in the high nibble (1 unlock, 2 lock,
+ *  4 panic) with bit 2 set when several are pressed together, byte 5 = the 8-bit sum of bytes 0–4.
+ *  ★ An 8-bit sum is weak: a row must hold EXACTLY 48 bits (or 49 ending in 0) in clean pulse-width form, the frame may
+ *  not be all-0 or all-1, its buttons must agree with the several-buttons bit, and a frame heard once is only shown
+ *  after a repeat (confirm) — heard twice alike within the burst, it stands. */
+namespace chryslerfob {
+/** The bit rows of a run list in this fob's form: each row is its marks' bits (long = 1), cut at any space or mark
+ *  that cannot be inside a row. Rows whose marks are not two clean widths, or whose periods wander, are dropped. */
+inline std::vector<Bits> rows(const Runs& r) {
+    std::vector<Bits> out;
+    std::vector<int> marks, periods;
+    auto close = [&] {
+        const size_t n = marks.size();
+        if (n == 48 || n == 49) {
+            int lo = marks[0], hi = marks[0];
+            for (int m : marks) { lo = std::min(lo, m); hi = std::max(hi, m); }
+            bool ok = lo >= 150 && hi <= 1000 && hi >= lo * 3 / 2 && hi <= lo * 3;
+            const int cut = (lo + hi) / 2;
+            int sLo = 1 << 30, sHi = 0, lLo = 1 << 30, lHi = 0;
+            for (int m : marks) {
+                if (m < cut) { sLo = std::min(sLo, m); sHi = std::max(sHi, m); } else { lLo = std::min(lLo, m); lHi = std::max(lHi, m); }
+            }
+            ok = ok && sHi * 4 <= sLo * 5 + 4 * 60 && lHi * 4 <= lLo * 5 + 4 * 60;   // each width within ~25 % (+60 µs)
+            if (ok && periods.size() >= 40) {
+                std::vector<int> p = periods;
+                std::nth_element(p.begin(), p.begin() + long(p.size() / 2), p.end());
+                const int med = p[p.size() / 2];
+                ok = med >= 900 && med <= 6000;                        // fobs measured 3975–4200 µs; test-ism's synthetic 1050
+                for (int q : periods) ok = ok && std::abs(q - med) * 10 <= med;   // within 10 % of the row's own period
+            } else ok = false;
+            if (ok) { Bits b; for (int m : marks) b.push_back(m >= cut); out.push_back(std::move(b)); }
+        }
+        marks.clear(); periods.clear();
+    };
+    for (size_t i = 0; i < r.size(); ++i) {
+        const int d = r[i];
+        if (d > 0) {
+            if (d > 1200) { close(); continue; }                          // the wake-up's lead mark: not a bit
+            marks.push_back(d);
+            if (i + 1 < r.size() && r[i + 1] < 0) {
+                const int gap = -r[i + 1];
+                if (gap > 6000) { close(); ++i; continue; }               // the ~16 ms gap between rows
+                periods.push_back(d + gap);
+                ++i;
+            } else close();
+        } else if (-d > 6000) close();
     }
-    if (good.empty()) return false;
-    const auto& by = good[0];
+    close();
+    return out;
+}
+} // namespace chryslerfob
+
+inline bool chrysler(const Burst& b, std::vector<Reading>& out) {
+    std::array<uint8_t, 6> best{};
+    int bestN = 0;
+    for (const Runs& runs : kit::keyedRuns(b)) {
+        std::vector<std::array<uint8_t, 6>> frames;                       // this slice's good packets, in order
+        for (const Bits& row : chryslerfob::rows(runs)) {
+            if (row.size() == 49 && row[48]) continue;                    // the first packet's extra bit is always 0
+            std::array<uint8_t, 6> by{};
+            for (int i = 0; i < 48; ++i) if (row[size_t(i)]) by[size_t(i / 8)] |= uint8_t(1u << (i % 8));   // LSB first
+            if (uint8_t(kit::sumBytes(by.data(), 5)) != by[5]) continue;
+            bool zero = true, ones = true;
+            for (uint8_t v : by) { zero &= v == 0; ones &= v == 0xFF; }
+            if (zero || ones) continue;
+            const int buttons = by[4] >> 4, several = (by[4] >> 2) & 1;
+            const int pressed = (buttons & 1) + (buttons >> 1 & 1) + (buttons >> 2 & 1) + (buttons >> 3 & 1);
+            if (several ? pressed < 2 : pressed != 1) continue;           // the flag and the buttons must agree
+            frames.push_back(by);
+        }
+        // the packet heard most often in ONE slice (two rows of the same press), never counted across slices
+        for (const auto& f : frames) {
+            const int n = int(std::count(frames.begin(), frames.end(), f));
+            if (n > bestN) { bestN = n; best = f; }
+        }
+    }
+    if (!bestN) return false;
+    const auto& by = best;
     const uint32_t id = uint32_t(by[0]) << 24 | uint32_t(by[1]) << 16 | uint32_t(by[2]) << 8 | by[3];
-    const int bt = by[4] >> 4;
-    Reading r = fob("Chrysler", 43, id, bt, (std::to_string(bt) + ((by[4] & 4) ? " (several)" : "")).c_str());
-    r.confirm = std::count(good.begin(), good.end(), by) < 2;
+    const int buttons = by[4] >> 4;
+    std::string word;
+    for (const auto& nb : { std::pair<int, const char*>{1, "unlock"}, {2, "lock"}, {4, "panic"}, {8, "button 8"} })
+        if (buttons & nb.first) word += (word.empty() ? "" : " + ") + std::string(nb.second);
+    if (by[4] & 0x04) word += " (several buttons)";
+    Reading r = fob("Chrysler", 43, id, buttons, word.c_str());
+    r.confirm = bestN < 2;                                                // heard once: shown only after a repeat
     out.push_back(r);
     return true;
 }
