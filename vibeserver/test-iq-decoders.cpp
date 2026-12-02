@@ -8,10 +8,12 @@
 // so A and B see exactly the same signal; only the input differs. Each path's decode is timed on the thread CPU clock.
 //
 //   test-iq-decoders                                         the synthetic checks (silent; pass/fail)
-//   test-iq-decoders --dec hfdl|dsc|sitora|navtex --cu8 FILE RATE CENTREHZ DIALHZ... [--bw HZ] [--lsb] [--gain DB]
+//   test-iq-decoders --dec hfdl|dsc|sitora|navtex|selcal --cu8 FILE RATE CENTREHZ DIALHZ... [--bw HZ] [--lsb] [--gain DB]
 //                    [--outA FILE] [--outB FILE]            a real recording (iqgrab.py's u8 IQ): counts + CPU
 //   (NAVTEX: TIQ_RAWA=file / TIQ_RAWB=file also write what each decoder was fed — A int16 48 kS/s audio, B complex float
 //    12 kS/s analytic audio — to replay one path through tools/rtty-bench/rtty_wav without the pipeline.)
+// SELCAL (b101): A = SelcalDecoder::feed on the 48 kS/s audio, B = feedAnalytic on the tap (as feedHfIqLocked_); one line
+// per code, "t <seconds into the file> <code>", to --outA / --outB (or stdout).
 // HFDL lines are test-hfdl's (cmp.py reads them against dumphfdl's JSON).
 #include "vibe_hf_iq.h"
 #include "vibe_hfdl.h"
@@ -19,6 +21,7 @@
 #include "vibe_dsc_run.h"
 #include "vibe_sitora_run.h"
 #include "decoders/fsk_rx.h"
+#include "decoders/selcal_decoder.h"
 #include "vibedsp/vibedsp.h"
 #include "../tools/dsc-bench/dsc_synth.h"
 
@@ -37,6 +40,7 @@ using cf32 = vibedsp::cf32;
 static int g_pass = 0, g_fail = 0;
 #define CHECK(c, ...) do { if (c) ++g_pass; else { ++g_fail; std::printf("   FAIL %s:%d: ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
 
+static double g_fileSec = 0;   // ★ SELCAL lines: seconds into the recording (to the 16384-sample block)
 static double cpuNow() { timespec t{}; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
 
 static void printHfdl(FILE* o, const vibehfdl::Message& m) {
@@ -61,6 +65,7 @@ struct Chan {
     std::unique_ptr<vibe::HfdlRun> hA, hB;
     std::unique_ptr<vibe::DscRun> dA, dB;
     std::unique_ptr<vibe::SitorARun> sA, sB;
+    std::unique_ptr<vibe::SelcalDecoder> cA_, cB_;   // SELCAL: A the audio, B the tap
     std::unique_ptr<vibe::FskDecoder> nA_, nB_;   // NAVTEX: audio at 48 kS/s (int16, as the host), the tap at 12 kS/s
     vibe::HfIqLevel level;
     std::vector<int16_t> mono;
@@ -82,6 +87,7 @@ struct Chan {
         if (c->hA) c->hA->feedAudio(pcm, frames);
         if (c->dA) c->dA->feedAudio(pcm, frames);
         if (c->sA) c->sA->feedAudio(pcm, frames);
+        if (c->cA_) c->cA_->feed(pcm, frames);
         if (c->nA_) {
             c->mono.resize((size_t)frames);
             for (int i = 0; i < frames; i++) { const int s = (int)std::lround(pcm[i] * 32767.0f); c->mono[(size_t)i] = (int16_t)(s < -32768 ? -32768 : (s > 32767 ? 32767 : s)); }
@@ -111,6 +117,7 @@ struct Chan {
             if (c->hB) c->hB->feedIq(c->buf.data(), m, r);
             if (c->dB) c->dB->feedIq(reinterpret_cast<const std::complex<float>*>(c->buf.data()), m, r);
             if (c->sB) c->sB->feedIq(reinterpret_cast<const std::complex<float>*>(c->buf.data()), m, r);
+            if (c->cB_) c->cB_->feedAnalytic(reinterpret_cast<const std::complex<float>*>(c->buf.data()), m, r);
             if (c->nB_) { c->level.process(c->buf.data(), m); { static FILE* dbg = std::getenv("TIQ_RAWB") ? std::fopen(std::getenv("TIQ_RAWB"), "wb") : nullptr; if (dbg) std::fwrite(c->buf.data(), 8, (size_t)m, dbg); } c->nB_->processIq(reinterpret_cast<const std::complex<float>*>(c->buf.data()), m, 32767.0f); }
         }
         c->cpuB += cpuNow() - t0;
@@ -137,6 +144,15 @@ struct Chan {
             b.text = [this](const std::string& t) { textB += t; if (oB) std::fputs(t.c_str(), oB); };
             sA.reset(new vibe::SitorARun(cf, a));
             sB.reset(new vibe::SitorARun(cf, b));
+        } else if (dec == "selcal") {   // ★★ b101 as buildSelcalLocked_: 48 kHz audio (A) · the tap's analytic audio (B)
+            cA_.reset(new vibe::SelcalDecoder(48000));
+            cB_.reset(new vibe::SelcalDecoder(48000));
+            auto line = [](FILE* o, char ab, const vibe::SelcalDecoder::Code& k) {
+                std::fprintf(o ? o : stdout, "%s%8.1f %s  pulses %.2f + %.2f s gap %.2f s  %.0f dB\n", o ? "" : (ab == 'A' ? "A " : "B "),
+                             g_fileSec, k.code.c_str(), k.pulse1, k.pulse2, k.gap, k.snrDb);
+            };
+            cA_->onCode = [this, line](const vibe::SelcalDecoder::Code& k) { ++nA; line(oA, 'A', k); };
+            cB_->onCode = [this, line](const vibe::SelcalDecoder::Code& k) { ++nB; line(oB, 'B', k); };
         } else if (dec == "navtex") {   // ★ the background VFO's NAVTEX: tones around 500 Hz (dial 0.5 kHz below), 170 Hz, 100 Bd
             nA_.reset(new vibe::FskDecoder(48000, cf, 170, 100, "4/7", "CCIR476", false));
             nB_.reset(new vibe::FskDecoder(vibe::HfIqFront::kRate, cf, 170, 100, "4/7", "CCIR476", false));
@@ -212,6 +228,7 @@ static int fileRun(int argc, char** argv) {
             cpuPipe += (cpuNow() - t0) - (c->cpuA - a0) - (c->cpuB - b0);
         }
         secs += (double)r / rate;
+        g_fileSec = secs;
     }
     std::fclose(f);
     double cA = 0, cB = 0; unsigned long tA = 0, tB = 0;
@@ -220,7 +237,7 @@ static int fileRun(int argc, char** argv) {
         const bool txt = c->dec == "sitora" || c->dec == "navtex";
         const unsigned long a = txt ? c->charsA : c->nA, b = txt ? c->charsB : c->nB;
         std::printf("%.1f kHz (%s, tap %.1f S/s): A audio %lu  B IQ %lu%s", c->dial / 1e3, c->dec.c_str(), c->tapRate, a, b,
-                    txt ? " characters" : c->dec == "dsc" ? " calls" : " messages");
+                    txt ? " characters" : c->dec == "dsc" ? " calls" : c->dec == "selcal" ? " codes" : " messages");
         if (c->dec == "dsc") std::printf(" (with repeats: A %lu, B %lu)", c->callsA, c->callsB);
         if (c->dec == "navtex") {
             const auto& ta = c->nA_->navtex()->total; const auto& tb = c->nB_->navtex()->total;
@@ -305,6 +322,56 @@ static void synthetic() {
             if (gdb == 0.0) CHECK(c.nA == 1, "%s at 0 dB: audio decoded %lu calls, not 1", lsb ? "LSB" : "USB", c.nA);
             CHECK(c.tapRate > 0 && c.tapRate < 24000, "the tap at %.1f S/s", c.tapRate);
         }
+
+    /* ★★ b101 SELCAL on the tap, on 45 min of real IQ (Shannon Aeradio 4651 kHz, RX888, 2026-12-02 18:26:35 UTC, raw u8 at
+     *  48 kS/s centred on the dial — ~/VibeSDR-test-audio/selcal-shannon, README there; never in git: 259 MB of a real
+     *  capture; SELCAL_CU8 overrides). Fourteen calls, found by an independent tone-pair analysis and checked by eye: every
+     *  one, at its time, and nothing else. GS-CR and FK-EL are weak (tones 10-15 dB over the floor): the tap missed both
+     *  until purity was read above the noise (selcal_decoder.cpp purity_). JR-AQ twice 2.6 s apart is reported once. */
+    std::printf("3. SELCAL on the tap: Shannon 4651 kHz, 45 min of real IQ\n");
+    {
+        const char* env = std::getenv("SELCAL_CU8");
+        const std::string path = env ? std::string(env) : std::string(std::getenv("HOME") ? std::getenv("HOME") : "") +
+            "/VibeSDR-test-audio/selcal-shannon/shannon_4651_20261202T182634Z.cu8";
+        FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f) std::printf("   (not run: %s is not on this machine)\n", path.c_str());
+        else {
+            struct Want { double t; const char* code; };
+            static const Want want[] = { {5.5, "DQ-CP"}, {79.5, "ES-CQ"}, {139.9, "GJ-CR"}, {288.1, "EH-QR"}, {342.7, "GJ-CR"},
+                {466.3, "JR-AQ"}, {671.1, "JR-AQ"}, {1022.6, "AG-MQ"}, {1180.0, "FK-EL"}, {1413.8, "EL-DF"}, {1825.1, "GS-CR"},
+                {1978.4, "DQ-CG"}, {2041.5, "LP-QR"}, {2316.6, "DK-QR"} };
+            const int nWant = (int)(sizeof want / sizeof want[0]);
+            Chan c; c.dec = "selcal"; c.dial = 4651000.0;
+            std::vector<std::pair<double, std::string>> got;
+            c.start(48000.0, 4651000.0, 2700.0);
+            c.cB_->onCode = [&](const vibe::SelcalDecoder::Code& k) { got.emplace_back(g_fileSec, k.code); };
+            c.cA_->onCode = nullptr;
+            std::vector<uint8_t> b8(2 * 16384);
+            std::vector<cf32> z(16384);
+            g_fileSec = 0;
+            for (;;) {
+                const size_t r = std::fread(b8.data(), 2, 16384, f);
+                if (r == 0) break;
+                for (size_t i = 0; i < r; ++i) z[i] = cf32((b8[2 * i] - 127.5f) / 127.5f, (b8[2 * i + 1] - 127.5f) / 127.5f);
+                c.rx.feed(z.data(), (int)r);
+                g_fileSec += (double)r / 48000.0;
+            }
+            std::fclose(f);
+            int found = 0, extra = 0;
+            for (const auto& g : got) {
+                bool ok = false;
+                for (int i = 0; i < nWant; ++i) if (g.second == want[i].code && std::fabs(g.first - want[i].t) < 3.0) ok = true;
+                if (ok) ++found; else { ++extra; std::printf("   unexpected %s at %.1f s\n", g.second.c_str(), g.first); }
+            }
+            for (int i = 0; i < nWant; ++i) {
+                bool ok = false;
+                for (const auto& g : got) if (g.second == want[i].code && std::fabs(g.first - want[i].t) < 3.0) ok = true;
+                if (!ok) std::printf("   missed %s at %.1f s\n", want[i].code, want[i].t);
+            }
+            std::printf("   %d of %d calls, %d other codes\n", found, nWant, extra);
+            CHECK(found == nWant && extra == 0, "SELCAL on the tap: %d of %d calls, %d other codes", found, nWant, extra);
+        }
+    }
 }
 
 int main(int argc, char** argv) {

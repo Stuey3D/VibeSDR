@@ -18,7 +18,7 @@
 //    OFFSET), the dial searched −20 … +20 Hz in 2 Hz steps (a mistuned SSB dial moves every tone by the same Hz). A tone
 //    off on its own (the transmitter: ±0.15 %) is read on the window's main lobe (−3 dB at ±3.6 Hz).
 //    • A STRICT window: at some dial offset, the two strongest tones ≥ 9 dB over the floor (the median of the 32), within
-//      15 dB of each other, the third ≥ 8 dB under the weaker, and the pair ≥ 30 % of the energy in 250–2700 Hz (PURITY:
+//      15 dB of each other, the third ≥ 8 dB under the weaker, and the pair ≥ 30 % of the energy ABOVE THE NOISE in 250–2700 Hz (PURITY:
 //      a call is two tones and nothing else; WEFAX, AM music and voice spread theirs). Offsets compared by the weaker
 //      tone's level; within 1 dB of each other → the pair whose two tones are off by the same Hz (one dial), then the
 //      offset nearest the last code's dial.
@@ -87,6 +87,8 @@ private:
     void lead_();
     float purity_(int d, int a, int b) const;
     float band_ = 1.f;                  // this window's energy in 250–2700 Hz
+    float noiseBin_ = 0.f; int bandBins_ = 1;   // ★ its noise per bin (the 20th percentile / 0.223) and its bins — purity_
+    std::vector<float> noiseSort_;
     struct Vote { int a, b, d, n; float snr, best; };
     static constexpr int kVotes = 6;
     Vote votes_[kVotes]; int nVotes_ = 0; int curPair_ = 0;   // + windows where its pair was the two strongest, not strict   // ★ the readings of the run's strict windows (its label = the most chosen)

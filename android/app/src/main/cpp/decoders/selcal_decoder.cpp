@@ -113,11 +113,19 @@ void SelcalDecoder::feedAnalytic(const std::complex<float>* z, int n, double rat
 /* ★★ PURITY: the share of the passband's energy (250–2700 Hz) in the pair's two main lobes (±5 bins, ≈ ±10 Hz). A call
  *  is two tones and nothing else — Shannon's held 95–97 % — while WEFAX (1500–2300 Hz: S, 8 and 9 within the dial's
  *  reach), music on AM and voice spread theirs: without it they made "codes" (S8-Q9 on a Northwood chart, BG-L8 on 6150
- *  AM). 30 % keeps a call down to ≈ −3 dB SNR in 3 kHz. */
+ *  AM). 30 % keeps a call down to ≈ −3 dB SNR in 3 kHz.
+ *  ★★ b101 (12-02 evening, 45 min of Shannon 4651 kHz raw IQ): ★ OF THE ENERGY ABOVE THE NOISE. The band's noise is
+ *  subtracted from both sides (its level per bin from the band's 20th percentile: |X|² of noise is exponential, P20 =
+ *  0.223 × its mean). Measured on the whole band, a weak call's pair — tones 10–15 dB over the floor, real HF noise
+ *  across 2450 Hz — held only 10–29 %, so its pulses opened late or not at all: GS-CR (18:56:58 UTC) and FK-EL
+ *  (18:46:12) were missed on the tap, though the old receiver had GS-CR. Of the energy above the noise they hold
+ *  60–100 %; WEFAX, AM music and voice spread theirs as before (the 31-min Northwood chart, six AM stations, 3 × 10
+ *  min of ham SSB at 51 dials, the off-air WAVs: still 0 codes). */
 float SelcalDecoder::purity_(int d, int a, int b) const {
     double e = 0;
     for (int k : {a, b}) { const int c = bin_[(size_t)(d * kTones + k)]; for (int i = std::max(1, c - 5); i <= c + 5; ++i) e += pow_[(size_t)i]; }
-    return (float)(e / band_);
+    const double pe = e - 22.0 * noiseBin_, be = (double)band_ - (double)bandBins_ * noiseBin_;   // 2 × 11 bins of the pair's lobes
+    return be > 0 ? (float)(std::max(0.0, pe) / be) : 0.f;
 }
 
 SelcalDecoder::Pick SelcalDecoder::pick_(int m0, int m1, int m2, int m3) const {
@@ -200,8 +208,14 @@ void SelcalDecoder::window() {
     for (int i = 0; i < kDials * kTones; ++i) tone_[i] = pow_[(size_t)bin_[(size_t)i]];
     {   // the energy in 250–2700 Hz (the SSB passband a call can be in)
         const double binHz = fs_ / kFft;
-        double e = 0; for (int b = (int)(250 / binHz); b <= (int)(2700 / binHz); ++b) e += pow_[(size_t)b];
+        const int b0 = (int)(250 / binHz), b1 = (int)(2700 / binHz);
+        double e = 0; for (int b = b0; b <= b1; ++b) e += pow_[(size_t)b];
         band_ = (float)e + 1e-20f;
+        // ★ the noise per bin (see purity_): the band's 20th percentile / 0.223
+        bandBins_ = b1 - b0 + 1;
+        noiseSort_.assign(pow_.begin() + b0, pow_.begin() + b1 + 1);
+        std::nth_element(noiseSort_.begin(), noiseSort_.begin() + bandBins_ / 5, noiseSort_.end());
+        noiseBin_ = noiseSort_[(size_t)bandBins_ / 5] / 0.223f;
     }
     // per offset: the three strongest tones and the floor (the median of the 32)
     /* ★ the window read twice, never counting the tones of a first pulse waiting for its second — a tone of it that
