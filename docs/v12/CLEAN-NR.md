@@ -18,6 +18,8 @@ One C++ core, `android/app/src/main/cpp/vibedsp/voice_clean.{h,cpp}`, used by:
   (`modules/vibe-local-sdr/build_ios.sh`) before the iOS app links — not run on this branch.**
 - **Android app** (UberSDR audio): `VibeStreamService` → `VibeVoiceClean.kt` → `vibe_voice_clean_jni.cpp`.
 
+The NR also follows a **MODE + BAND hint** (AM family inside an AM broadcast band → eases off on music; see below).
+
 Not touched: Broadcast FM's own processing (weak-signal NR, IMS, CEQ, NB — `RxPipeline`), and the server's NOISE
 BLANKER (`ImpulseBlanker`, IQ before demodulation). WFM never passes through `VoiceNR`.
 
@@ -160,31 +162,39 @@ already keeps the notes (−1.2…−1.8 dB, against −5…−7 without it) whi
 drum attacks −2.3…−3.6 dB and the first ~64 ms of a new note before it counts as steady — a "music" setting could
 only buy back by suppressing less noise, which the slider already does. Recommendation: no toggle.
 
-### Real off-air (Stuart's RX888, 2026-12-02; files in ~/Desktop/NR-listening/5_real_offair, README there)
+### Real off-air, through the real receive chain (Stuart's RX888, 2026-12-02)
 
-Slider % → strength by the sliders' own map (`nrStrength`: 0–80 % → 0–1.0, 80–100 % → 1.0–1.4). The black-box old NR
-on the raw recordings reproduces Stuart's live sweeps: pause floor −6.7 dB at 100 % on Shannon 5505 (his live sweep:
-~6 dB), −16.4 dB on the 5399 QSO (his: ~16 dB, with the notch).
+Files: `~/Desktop/NR-listening/5_real_offair` (README there). The IQ (`~/VibeSDR-test-audio/offair-2026-12-02/*.u8`) is run
+through the server's own `RxPipeline` at the per-listener defaults (USB 2700 Hz, SAM 10 kHz, auto bandwidth off) by
+`tools/nr-replay/nr_replay.cpp`, which writes exactly the audio the per-listener NR receives; the NR is then run on it,
+which is what the server does (the NR is an in-place function of that stream). 60 m QSO at its true dial, 5398.5 kHz.
+(An earlier pass used offline demods with no or a crude AGC; those figures are superseded.)
 
-- **Speech** (pause floor, 50 / 75 / 100 %, average of 5450, 5505, 5399): old −7.7 / −9.3 / −12.0 dB, new −7.4 / −9.3 /
-  −11.7 dB. Per clip the two differ by up to ±2 dB at 50–75 % and ±4.5 dB at 100 % (the old one went deeper on the
-  QSO and shallower on Shannon).
-- **Music** — Stuart: today's NR keeps the instruments only up to **25 %** on 6150 (Pink Floyd). At old-25 % the
-  measured losses on 6150 are programme −2.1, mid-level content −3.0, held notes −1.5 dB, no added wobble. The new NR
-  reaches the same mid-level loss at ~33 %, the same programme loss at ~47 %, and never reaches the held-note loss
-  (−0.7 at 100 %) or adds wobble (the "underwater" proxy: old +0.3 / +0.6 / +1.0 dB at 50 / 75 / 100 %; new −0.7 /
-  −0.8 / −0.9, steadier than the raw). On 6130 the mid-level crossing is ~95–100 % and the others never cross.
-  The price: on music the new NR removes less hiss in quiet passages (6150: −5.1 dB at 50 % against −8.6).
-- **Limit found**: the protection recognises steady lines (held notes, sustained instruments). Rock guitars and
-  vocals that move every frame are treated like speech, so on 6150 the broad "mid-level" content still goes at about
-  the old rate past ~33 %. Making NR ease off for *all* music needs a speech/music decision; three cheap features
-  (tonal share, 2–8 Hz modulation, activity) did not separate weak SSB speech (5399) from SW music, so it was not
-  built. If the measured gain is not enough in listening, the fallback is a single Voice/Music choice on the NR
-  control — whose "Music" would amount to a lower effective strength plus the protection.
-- **Heterodynes**: a 1.2 kHz carrier under the 5399 QSO was being protected as a note; protection now lapses after
-  ~4 s on one bin, so a whistle is learned as noise as before (speech curves unchanged).
-- **Blanker** (5399): the spike at 0:20 cut from 0.59 to 0.36 (old) / 0.37 (new); the new one touched 6 places in
-  4 minutes, the old one 18.
+- **Speech** (noise between words, 50 / 75 / 100 %, average of 5450, 5505, 5398.5): old −6.4 / −7.5 / −9.7 dB, new
+  −6.7 / −8.4 / −10.2 dB. Per clip within ~1 dB at ≤ 50 %; at 100 % the new one is 1 dB deeper on 5450, 3 dB deeper on
+  5505 and 2 dB shallower on the QSO.
+- **Music, without the hint** (B): on 6150 (Pink Floyd) the new NR reaches the old NR's 25 %-limit losses (programme
+  −2.6, mid-level −3.1, held notes −2.0 dB) at ~33 % on mid-level content; on 6130 at ~95 %.
+- **Music, with the MODE + BAND hint** (C — AM family inside a broadcast band, automatic): on 6150 at 100 % programme
+  −2.1, mid-level −2.6, held −0.6 dB — **never** reaches the old-25 % loss up to 100 %; 6130 likewise (mid-level ≤ −1.5).
+  The price: it takes out about what the old NR did at 25 % (6150 quiet passages −3.0 dB at 100 %, old −3.0 at 25 %).
+- **Blanker** (5398.5): spikes at 0:06.9 and 0:20 cut from 0.64 / 0.59 to 0.21 / 0.16 (old: 0.60 / 0.53); one at 1:36
+  that sits in speech is left (old: 0.96 → 0.73). 5 places changed in 4 minutes (old 9).
+- **Heterodynes**: tonal protection lapses after ~4 s on one bin, and no noise estimate rises faster than ~0.5 dB a
+  frame, so a steady whistle fades into the estimate instead of being kept (or dropping 20 dB at once).
+
+### The MODE + BAND hint (music on AM broadcast)
+
+Rule (`vibe_bands.h` `amBroadcastMusic`, the server's own band table, so one list for server, apps and — through
+`bandplan.json` — the web): an AM-family mode (am, sam, sau, sal, ecssu, ecssl, amst) and a frequency inside a band of
+this region's table labelled *broadcast* below 30 MHz (LW 148.5–283.5 kHz, MW 526.5–1606.5 — 525–1705 in Region 2 —
+and the Article 5 SW broadcast bands). Plumbed: VibeServer per listener (`clientRetune`), VFO B (`ChannelFx::tuned`),
+the shared dial (`rxModeDial` + `audioFreq`); the apps' on-device NR via `setNrContext(hz, mode, lat, lon)` →
+`vibe_nr_broadcast_music` (same rule; the receiver's position picks the region). While on, blended over ~0.5 s: a
+bin's gain may not fall below a spectrally smoothed (±2 bins) Wiener amplitude gain √(ξ/(β+ξ)), β = 1 + 8·strength (the
+slider still acts), every gain releases at most 1.6 dB a frame, and the extra depth under speech is off. Off = the
+speech curves exactly (re-measured: unchanged). Switching it on and off every 2 s over music: no 10 ms level step
+beyond the programme's own (test-voice-clean).
 
 ### App path (UberSDR, 12 kHz): old NR2 / old "WebSDR NR" / new (strength 1.0)
 
