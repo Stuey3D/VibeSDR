@@ -180,23 +180,35 @@ public:
     using cf32 = vibedsp::cf32;
     static constexpr int kOutRate = 48000;
     static constexpr double kSsbLo = 250.0, kSsbHi = 3000.0, kCwHalf = 450.0, kEdge = 250.0;
-    /** The band in audio Hz (lo < hi). A change rebuilds the filter (and its history) — once per mode change at most. */
-    void setBand(double lo, double hi) {
-        lo = std::max(50.0, lo); hi = std::min(3150.0, std::max(lo + 100.0, hi));
-        if (lp_ && lo == lo_ && hi == hi_) return;
-        lo_ = lo; hi_ = hi;
+    /** ★★★ CW's narrowest window (Stuart 12-02, Option A: the window follows the listener's CW filter): ±50 Hz. The CW engine
+     *  (decoders/cw_skimmer.h) reads ≈ 47 Hz FFT bins, so ±50 Hz is its tone's own bin and one either side — enough for a
+     *  carrier mistuned by half a bin and for keying sidebands up to ~40 WPM (a dit rate of ~33 Hz), and no narrower than
+     *  the engine can resolve anyway. A tighter filter than that would only ring the keying, not separate anything. */
+    static constexpr double kCwMinHalf = 50.0;
+    /** The band in audio Hz (lo < hi), its edges `edgeHz` wide (flat inside lo..hi, stopped from edgeHz beyond). A change
+     *  rebuilds the filter (and its history) — a mode or CW filter change at most. */
+    void setBand(double lo, double hi, double edgeHz = kEdge) {
+        lo = std::max(50.0, lo); hi = std::min(3150.0, std::max(lo + 50.0, hi));
+        edgeHz = std::max(50.0, std::min(kEdge, edgeHz));
+        if (lp_ && lo == lo_ && hi == hi_ && edgeHz == edge_) return;
+        lo_ = lo; hi_ = hi; edge_ = edgeHz;
         const double r = HfIqFront::kRate, c = 0.5 * (lo + hi), half = 0.5 * (hi - lo);
-        lp_.reset(new vibedsp::FirDecimator(vibedsp::designLowpass((half + 0.5 * kEdge) / r, kEdge / r), 1));
+        lp_.reset(new vibedsp::FirDecimator(vibedsp::designLowpass((half + 0.5 * edgeHz) / r, edgeHz / r), 1));
         down_.setFreq(c / r); down_.reset();
         up_.setFreq(-c / r);  up_.reset();
         level_ = HfIqLevel(); level_.configure(r);
         if (!up4_) up4_.reset(new vibedsp::RationalResampler((double)HfIqFront::kRate, kOutRate, vibedsp::RationalResampler::ExactRate{},
                                                              3200.0, (double)HfIqFront::kRate - 3200.0));
     }
-    /** For the dial's mode: "usb" / "lsb" → the SSB band; "cw*" → the CW band round `cwPitchHz`. */
-    void setForMode(bool cw, double cwPitchHz) {
-        if (cw) { const double p = cwPitchHz > 50 && cwPitchHz < 2500 ? cwPitchHz : 600.0; setBand(p - kCwHalf, p + kCwHalf); }
-        else setBand(kSsbLo, kSsbHi);
+    /** For the dial's mode: "usb" / "lsb" → the SSB band; "cw*" → the CW band round `cwPitchHz`, ±`cwHalfHz` — the listener's
+     *  CW filter (Option A), clamped to [kCwMinHalf, kCwHalf]; 0 / unknown = ±kCwHalf. A narrow window gets edges as narrow
+     *  as itself (≥ 100 Hz) so a neighbour just outside it is really stopped: ±100 Hz stops from ±200 Hz. */
+    void setForMode(bool cw, double cwPitchHz, double cwHalfHz = 0) {
+        if (cw) {
+            const double p = cwPitchHz > 50 && cwPitchHz < 2500 ? cwPitchHz : 600.0;
+            const double h = cwHalfHz > 0 ? std::max(kCwMinHalf, std::min(kCwHalf, cwHalfHz)) : kCwHalf;
+            setBand(p - h, p + h, std::max(100.0, std::min(kEdge, h)));
+        } else setBand(kSsbLo, kSsbHi);
     }
     double lo() const { return lo_; }
     double hi() const { return hi_; }
@@ -219,7 +231,7 @@ public:
         out.resize((size_t)std::max(0, k));
     }
 private:
-    double lo_ = 0, hi_ = 0;
+    double lo_ = 0, hi_ = 0, edge_ = 0;
     std::unique_ptr<vibedsp::FirDecimator> lp_;
     std::unique_ptr<vibedsp::RationalResampler> up4_;
     vibedsp::NCO down_, up_;

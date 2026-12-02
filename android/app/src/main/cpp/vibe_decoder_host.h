@@ -353,6 +353,9 @@ public:
         /** ★★★ b101 The mode the decoder hears through ("usb", "am", "nfm" …); empty = unknown (a background VFO: SSB).
          *  SELCAL reads the decoder tap only off FM — an FM channel's IQ is not its audio's spectrum. */
         std::function<std::string()> modeOf;
+        /** ★★★ b101-iq-decoders2 The listener's own filter WIDTH as they set it (Hz; never AUTO's moving edges) — CW's window on
+         *  the decoder tap follows it (TapAudio::setForMode, Stuart's Option A). Empty / 0 = unknown: the CW window is ±450 Hz. */
+        std::function<double()> filterHz;
         /** ★★ V12 BAND GOVERNOR (decoders/digi_governor.h, 2026-10-27): the OWNER's word per mode in Band — +1 Always (no
          *  activity gate, never shed), −1 Off, 0 Auto (blocked-modes tokens "spotsband+<mode>" / "spotsband-<mode>").
          *  Empty = Auto for every mode. Asked at each gate period's start (cheap: a CSV lookup). */
@@ -3138,7 +3141,8 @@ private:
             else if (!ok && tapSsb_.load(std::memory_order_relaxed)) log("decoder input: the listener's audio (" + md + " is not served by the tap)");
             tapSsb_.store(ok, std::memory_order_relaxed);
             audFront_.setMapping(sign, bfo);
-            tapAudio_.setForMode(tapAudioCw(md), -bfo);
+            const double fw = env_.filterHz ? env_.filterHz() : 0.0;
+            tapAudio_.setForMode(tapAudioCw(md), -bfo, fw > 0 ? 0.5 * fw : 0.0);   // ★ CW: the listener's filter width, clamped
         }
         if (!tapSsb_.load(std::memory_order_relaxed)) return;
         audFront_.process(reinterpret_cast<const vibedsp::cf32*>(iq), count, rate, audBuf_);

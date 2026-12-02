@@ -24,6 +24,7 @@
 #include "vibe_decoder_host.h"
 #include "vibedsp/voice_clean.h"
 #include "../tools/psk-bench/psk_synth.h"
+#include "../tools/cw-bench/cw_synth.h"
 
 #include <chrono>
 #include <cmath>
@@ -97,6 +98,25 @@ static void tapAudioUnit() {
       std::vector<float> out, all;
       for (size_t i = 0; i < z.size(); i += 600) { tb.process(z.data() + i, 600, out); all.insert(all.end(), out.begin(), out.end()); }
       ok(toneDb(all, 600, 48000, 48000) - toneDb(all, 2000, 48000, 48000) > 45, "CW: a neighbour at 2000 Hz is stopped (the pitch's 600 Hz kept)"); }
+    // ★★★ Option A: the CW window follows the listener's CW filter, clamped to ±50…±450 Hz
+    { TapAudio a; a.setForMode(true, 600, 100);
+      ok(std::fabs(a.lo() - 500) < 1 && std::fabs(a.hi() - 700) < 1, "CW, a 200 Hz filter: the window is 600 ± 100 Hz");
+      std::vector<vibedsp::cf32> z((size_t)(r * 3));
+      for (size_t i = 0; i < z.size(); ++i) z[i] = std::polar(0.25f, (float)(2 * M_PI * 600.0 * (double)i / r)) + std::polar(0.25f, (float)(2 * M_PI * 900.0 * (double)i / r));
+      std::vector<float> out, all;
+      for (size_t i = 0; i < z.size(); i += 600) { a.process(z.data() + i, 600, out); all.insert(all.end(), out.begin(), out.end()); }
+      const double dd = toneDb(all, 600, 48000, 48000) - toneDb(all, 900, 48000, 48000);
+      ok(dd > 45, "…a carrier 300 Hz away is stopped: " + std::to_string((int)dd) + " dB down (≥ 45)"); }
+    { TapAudio a; a.setForMode(true, 600, 10); TapAudio b; b.setForMode(true, 600, 5000);
+      ok(std::fabs(a.lo() - 550) < 1 && std::fabs(a.hi() - 650) < 1 && std::fabs(b.lo() - 150) < 1 && std::fabs(b.hi() - 1050) < 1,
+         "CW: never narrower than ±50 Hz, never wider than ±450 Hz"); }
+    { // the default CW filter (1200 Hz → ±600, clamped to ±450) is the window the tap used before Option A, bit for bit
+      TapAudio a; a.setForMode(true, 600, 600); TapAudio b; b.setForMode(true, 600);
+      std::vector<vibedsp::cf32> z((size_t)r * 2);
+      psksynth::Rng g(5); for (auto& v : z) v = vibedsp::cf32((float)g.gauss() * 0.1f, (float)g.gauss() * 0.1f);
+      std::vector<float> oa, ob, A, B;
+      for (size_t i = 0; i < z.size(); i += 600) { a.process(z.data() + i, 600, oa); b.process(z.data() + i, 600, ob); A.insert(A.end(), oa.begin(), oa.end()); B.insert(B.end(), ob.begin(), ob.end()); }
+      ok(A == B, "CW, the default 1200 Hz filter: the same window as before (output identical)"); }
 }
 
 static void tapWants() {
@@ -194,6 +214,53 @@ static void pskThroughHost() {
     { std::string in; const std::string got = pskRun("usb", false, false, T, A, I, &in);
       ok(got.find("zz9zzz zz9zzz") != std::string::npos, "USB with no tap block: the listener's audio (ZZ9ZZZ)");
       ok(in == "audio", "inputNow() = \"audio\""); }
+}
+
+/** CW through a host: G4ABC on the dial (the 600 Hz pitch) and DL1XYZ 300 Hz above it, both on the TAP; the listener's
+ *  filter `filterHz` (0 = not told). Returns the last cw_signals list and every cw_spot line. */
+static std::string cwRun(double filterHz, std::string* spots) {
+    using namespace cwsynth;
+    const double dial = 7030000.0, tapRate = 13371.4;
+    DecoderHost::Env e;
+    e.dialHz = [dial] { return dial; };
+    e.rfOfAudio = [dial](double a) { return dial + a - 600.0; };   // this server's CW: a carrier on the dial is a 600 Hz tone
+    e.modeOf = [] { return std::string("cw"); };
+    if (filterHz > 0) e.filterHz = [filterHz] { return filterHz; };
+    DecoderHost h(e, "s1");
+    auto p = std::make_shared<Peer>(); h.addPeer(p);
+    h.start("cw", "{}");
+    Rng rng(19);
+    std::string sa, sb;
+    for (int i = 0; i < 4; ++i) { sa += "CQ CQ DE G4ABC G4ABC K  "; sb += "CQ TEST DL1XYZ DL1XYZ TEST  "; }
+    Keying ka; ka.wpm = 22; Keying kb; kb.wpm = 26;
+    Tone a; a.hz = 0; a.snrDb = 10; a.env = keyEnvelope(sa, ka, tapRate, rng);
+    Tone b; b.hz = 300; b.snrDb = 10; b.env = keyEnvelope(sb, kb, tapRate, rng); b.startSec = 0.3;
+    std::vector<Tone> ts{ a, b }; std::vector<cf> x; std::vector<float> unused;
+    synth(ts, tapRate, true, std::max(a.env.size(), b.env.size()) / tapRate + 1.0, rng, x, unused, 0.3);
+    const size_t tb = (size_t)(tapRate / 50);
+    for (size_t i = 0; i < x.size(); i += tb) {
+        h.feedChannelIq(x.data() + i, (int)std::min(tb, x.size() - i), tapRate, true);
+        while (h.queuedChannelIqSec() > 0.5) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    for (int w = 0; w < 300 && h.queuedChannelIqSec() > 0; ++w) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    std::string list;
+    { std::lock_guard<std::mutex> lk(p->m);
+      for (auto& t : p->txt) { if (t.find("\"type\":\"cw_signals\"") != std::string::npos) list = t; if (spots && t.find("\"type\":\"cw_spot\"") != std::string::npos) *spots += t + "\n"; } }
+    h.shutdown();
+    return list;
+}
+
+static void cwWindow() {
+    std::printf("── CW on the tap follows the listener's CW filter (Option A): two carriers 300 Hz apart\n");
+    { std::string sp; cwRun(200, &sp);
+      ok(sp.find("\"G4ABC\"") != std::string::npos, "a 200 Hz filter on G4ABC: G4ABC spotted");
+      ok(sp.find("DL1XYZ") == std::string::npos, "…and DL1XYZ, 300 Hz away, is not heard at all"); }
+    { std::string sp; cwRun(1200, &sp);
+      ok(sp.find("\"G4ABC\"") != std::string::npos && sp.find("\"DL1XYZ\"") != std::string::npos,
+         "the default 1200 Hz filter: both decoded, as the tap's ±450 Hz did before"); }
+    { std::string sp; cwRun(0, &sp);
+      ok(sp.find("\"G4ABC\"") != std::string::npos && sp.find("\"DL1XYZ\"") != std::string::npos, "no filter told (VFO B): ±450 Hz, both"); }
 }
 
 // ── the real chart ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -308,6 +375,7 @@ int main(int argc, char** argv) {
     tapAudioUnit();
     tapWants();
     pskThroughHost();
+    cwWindow();
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;
 }

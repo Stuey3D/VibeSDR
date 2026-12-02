@@ -36534,6 +36534,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             return audioFreq.load();
         };
         e.modeOf = modeOf;   // ★★★ b101 SELCAL: the tap off FM only
+        /* ★★★ b101-iq-decoders2 the listener's set filter width (CW's window on the tap follows it — Option A). Their own
+         *  channel's, else the one dial's; VFO B: unknown (the CW window stays ±450 Hz). Asked once a second. */
+        if (!onB) e.filterHz = [this, session] {
+            if (!session.empty()) {
+                std::lock_guard<std::mutex> lk(clientMtx);
+                for (auto& kv : clientDsp) if (kv.second && kv.second->session == session) return kv.second->bwHz;
+            }
+            return vfoBwHz.load();
+        };
         {
             auto dialOf = e.dialHz;
             e.rfOfAudio = [this, dialOf, modeOf](double a) {

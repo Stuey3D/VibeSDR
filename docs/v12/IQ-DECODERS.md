@@ -40,9 +40,20 @@ HFDL, DSC MF/HF, SITOR-A, NAVTEX and SELCAL had already moved to the pipeline's 
   real-tap low-pass (FirDecimator, NEON / SSE), **level** with the audio AGC's own law (`HfIqLevel`: 2 ms attack, 400 ms
   release, setpoint 0.25, ≤ ×256 — the level every decoder was tuned on), back up, real part, ×4 to 48 kS/s
   (RationalResampler, NEON / SSE). The decoders themselves are unchanged — they get 48 kS/s audio as before.
-  * band by the dial's mode: **USB / LSB 250–3000 Hz**; **CW ±450 Hz round the pitch** (this server's CW: a carrier on the
-    dial is a bw/2 tone — 600 Hz by default); 250 Hz edges, Hamming (≥ 53 dB): the other sideband is stopped from 0 Hz
-    (measured 67 dB down).
+  * band by the dial's mode: **USB / LSB 250–3000 Hz**, 250 Hz edges, Hamming (≥ 53 dB): the other sideband is stopped
+    from 0 Hz (measured 67 dB down).
+  * **CW (Option A, Stuart 12-02): the window follows the listener's CW filter WIDTH** — centred on the pitch (a carrier
+    on the dial is a 600 Hz tone), ± half the width they set, clamped to **±50 … ±450 Hz**; edges as narrow as the window
+    (100–250 Hz) so a neighbour just outside is really stopped (±100 Hz stops from ±200 Hz: a carrier 300 Hz away 62 dB
+    down). The width is the one the listener SET (`Env::filterHz` → their channel's `bwHz`, the one dial's `vfoBwHz`),
+    never AUTO's moving edges; NR, notch, squelch, AGC and AUTO still never touch the decode. VFO B: not told → ±450 Hz.
+    * **Floor ±50 Hz, why:** the CW engine (`decoders/cw_skimmer.h`) reads ≈ 47 Hz FFT bins, so ±50 Hz is the tone's own
+      bin and one either side — room for a carrier mistuned by half a bin and for keying sidebands up to ~40 WPM (a dit
+      rate of ~33 Hz). Narrower would only ring the keying; it cannot separate anything the engine could tell apart.
+    * **Ceiling ±450 Hz:** the default CW filter (1200 Hz → ±600) clamps to ±450 — exactly the window the tap used before
+      Option A (output bit-identical, tested), so the default behaviour is unchanged.
+    * Cost: a narrow window's sharper edges are a longer FIR (±100 Hz ≈ 400 taps at 12 kS/s, ≈ 10 M MAC/s on the decode
+      thread) — CW only, only while a narrow filter is set.
   * the sideband / BFO mapping is read from the host's own `rfOfAudio` once a second (as the HF data decoders).
 * **Which dials**: `tapAudioMode()` — usb, lsb, cw, cwu, cwl, cwr. AM / SAM / DSB / DRM / FM dials keep the listener's
   audio (an AM envelope or an FM discriminator is a different demodulator; APRS 1200 / SAME / tones live on NFM).
@@ -139,9 +150,8 @@ would be chrome without an action. The path is in the protocol log (diagnostics)
 * AUTO's 300–2700 Hz keep: released while the decoders read the tap.
 
 ### Known trade-offs
-* **CW one-signal**: it used to see the listener's passband; a listener who narrowed the filter to 200 Hz to pick one
-  carrier now has the decoder see 600 ± 450 Hz (the default CW filter is 1200 Hz wide, so the default case is narrower
-  than before). The CW engine lists every carrier it hears and decodes each; the primary is its own choice.
+* **CW one-signal** (resolved by Option A): a listener who narrows the CW filter to pick one carrier narrows the decoder's
+  window with it (≥ ±50 Hz); the default filter keeps ±450 Hz.
 * **PSK one-signal** still uses the listener's passband centre as its cursor (a parameter, sent at attach), not as a filter.
 * **Mode changes** mid-decode switch the input (≤ 1 s to notice; `decoder_input` tells the box).
 
@@ -150,6 +160,7 @@ would be chrome without an action. The path is in the protocol log (diagnostics)
 | test | result |
 |---|---|
 | `test-iq-audio` (new, in run-tests) | all pass: TapAudio level −12.3 dBFS (setpoint −12.0); other sideband 67 dB down; CW band 600 ± 450 Hz; every audio decoder + Single spots asks for the flat tap and gives it back, skimmers don't; **PSK31 through a host on USB and on LSB decodes the tap's station, NOT a different station on the listener's audio, NOT a 10 dB louder one on the other sideband**; NFM dial and no-tap fall back to the audio |
+| `test-iq-audio` — CW Option A | 200 Hz filter → window 600 ± 100 Hz, a carrier 300 Hz away 62 dB down; clamps ±50 / ±450; default 1200 Hz filter = the old ±450 window, output identical; **through a host: two CW stations 300 Hz apart on the tap — a 200 Hz filter on G4ABC spots G4ABC and never hears DL1XYZ; the default filter (and VFO B, not told) decodes and spots both** |
 | `test-iq-host` (updated) | all pass (VHF DSC and RTTY now ask for the tap) |
 | `scripts/test-iq-audio-wefax.sh` — Northwood 4610 kHz, 700 s, the server's per-listener RxPipeline | ref (fixed, NR off, audio) 1290 lines · **old** (AUTO, audio): **dLine 9 (title lost), corr 0.9758** · **tap** (AUTO + **NR 100 %** + a chattering squelch on the audio, decoder tap): **dLine 0 (header intact), corr 0.9902**, PSNR 30.9 dB, edges 97.8 % |
 | SELCAL, Shannon 4651 kHz, 45 min (`test-iq-decoders --dec selcal`, `TIQ_AUTO=1` = listener AUTO on in the chain) | tap 14 / 14 both ways; **tap output byte-identical** AUTO off vs on (audio path 13) |
