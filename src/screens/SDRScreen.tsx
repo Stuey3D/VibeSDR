@@ -2305,8 +2305,8 @@ export default function SDRScreen({ route, navigation }: Props) {
      *  The server NR's strength has two halves. 0..1 deepens the residual-noise FLOOR; above 1 it
      *  over-suppresses, and that half is dead until strength passes 1.0. `level / 15` reached 1.0
      *  and stopped there, so the aggressive half was unreachable at every setting. (The engine is
-     *  now vibedsp/voice_clean's VoiceNR, 2026-12-02 — written to keep exactly this meaning: floor
-     *  −6 … −24 dB over 0..1, over-suppression up to +1.8 dB at the 1.4 clamp.)
+     *  now vibedsp/voice_clean's VoiceNR, 2026-12-02, built to BEHAVE like the old one at every
+     *  strength — measured from its output: ~5.5 dB at 0.5, ~8.4 dB at 0.75–1.0, ~10 dB at 1.4.)
      *  ★★ The comment that used to sit here said "the server takes strength 0..1", and that belief
      *     is what capped it. setStrength() clamps at 1.4, and the engine's own note names the
      *     shape it expects: "Strength >1 (slider 16..20)" — a slider whose TOP FIFTH crosses over.

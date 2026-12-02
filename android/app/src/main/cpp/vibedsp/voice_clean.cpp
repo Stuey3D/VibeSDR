@@ -486,8 +486,8 @@ void VoiceNR::runFrame() {
             // under a stationary noise's own level (a minimum of many near-independent values), so it never acts in
             // steady noise or speech — a heavier smoothing let a voice's short gaps hold it up and cost 10 dB of
             // clean-voice fidelity. After a +20 dB jump it lifts the estimate to where the tracker's γ is small again
-            // and the tracker finishes the job. Measured (CLEAN-NR.md): back to −20 dB ~3 s after the jump; without
-            // it, still −1 dB after 6 s. A clean voice comes through at 38 dB SNR (the old server NR: 30).
+            // and the tracker finishes the job. Measured (CLEAN-NR.md): at strength 1.0, back to −9.5 dB ~2.5 s after
+            // the jump; without it, still −1 dB after 6 s. A clean voice comes through at 37 dB SNR (old server NR: 27).
             const V ps = vmla(vmul(aS, vld(ps_ + b)), aS1, P);
             vst(ps_ + b, ps);
             const M ton = vgt(vld(tonal_ + b), half);

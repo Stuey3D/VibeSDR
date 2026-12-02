@@ -8,15 +8,16 @@
 // ★★ VoiceNR — short-time spectral noise reduction:
 //      • STFT, √Hann analysis + synthesis, 50 % overlap (perfect reconstruction), frame ≈ 21 ms at any rate.
 //      • Noise PSD: the unbiased MMSE / speech-presence-probability tracker of Gerkmann & Hendriks, "Unbiased
-//        MMSE-based noise power estimation with low complexity and low tracking delay", IEEE TASLP 20(4), 2012.
-//      • …with a minimum-statistics floor under it (after R. Martin, "Noise power spectral density estimation based on
-//        optimal smoothing and minimum statistics", IEEE TSAP 9(5), 2001): the smoothed periodogram's minimum over
-//        ~1.6 s, so a noise floor that JUMPS (a QRN storm, the band opening) is caught within that time.
+//        MMSE-based noise power estimation with low complexity and low tracking delay", IEEE TASLP 20(4), 2012, with a
+//        minimum-statistics floor after R. Martin, "Noise power spectral density estimation based on optimal smoothing
+//        and minimum statistics", IEEE TSAP 9(5), 2001 — so a noise floor that JUMPS is followed.
 //      • Gain: the MMSE log-spectral-amplitude estimator of Ephraim & Malah, IEEE TASSP 33(2), 1985, with the
-//        decision-directed a-priori SNR of Ephraim & Malah, TASSP 32(6), 1984, a lower bound on that SNR
-//        (Cappé, IEEE TSAP 2(2), 1994 — the musical-noise control) and a gain floor.
-//      • Strength 0..1.4 keeps VibeServer's slider meaning: 0..1 deepens the residual-noise floor (−6 → −24 dB),
-//        1..1.4 adds over-suppression (the noise estimate scaled up to +1.8 dB).
+//        decision-directed a-priori SNR (TASSP 32(6), 1984), a lower bound on it (Cappé, IEEE TSAP 2(2), 1994) and a
+//        gain floor.
+//      • Strength 0..1.4 BEHAVES LIKE VIBESERVER'S PREVIOUS NR (measured from its output, never its code): the same
+//        noise removed between words and under speech at every slider position (0 = untouched … 1.4 ≈ −10 dB).
+//      • Automatic music protection: steady, prominent spectral lines (held notes) keep their level — one slider for
+//        voice and music, no switch; speech is unaffected.
 //      • Fixed latency = one frame (latency()); process() is IN PLACE, same count out as in, zero-primed.
 //
 // ★★ AudioImpulseBlanker — impulse (click / crash / power-line buzz) removal on demodulated audio:
@@ -51,7 +52,7 @@ public:
 
     /** (Re)build for a sample rate (8 k .. 192 k). Resets state. */
     void configure(int sampleRate);
-    /** 0 .. 1.4 (clamped). 0 = lightest, 1 = deepest floor, above 1 = over-suppression. Any time, takes effect next frame. */
+    /** 0 .. 1.4 (clamped): 0 = untouched, 0.5 ≈ 5.5 dB, 0.75–1.0 ≈ 8.4 dB, 1.4 ≈ 10 dB less noise (VibeServer's slider). Any time. */
     void setStrength(float s);
     float strength() const { return strength_; }
     /** Forget the noise estimate and the audio in flight (on/off, retune). */

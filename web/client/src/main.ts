@@ -21932,7 +21932,7 @@ function setSegmentTo(id: string, attr: string, v: number, prefKey?: string) {
  *  how far bins that are ALREADY being suppressed get pushed down — a subtle change once the noise
  *  is gone. What alters how MUCH gets suppressed is the over-suppression above 1.0, which does
  *  nothing at all until strength passes 1.0. (Since 2026-12-02 the engine is vibedsp/voice_clean's
- *  VoiceNR, built to keep this meaning: floor −6 … −24 dB over 0..1, then over-suppression to 1.4.)
+ *  VoiceNR, built to behave like the old one at every strength, measured from its output.)
  *
  *  ★★ The engine says who it was built for, right beside that line: "Strength >1 (slider 16..20)".
  *     It expects a TWENTY-STEP slider whose top quarter crosses into over-subtraction. This client
