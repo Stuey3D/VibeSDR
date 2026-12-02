@@ -162,6 +162,7 @@ static std::string ahfFirmwareJson(const vibe::AirspyHfSource& a) {
 
 #include "vibedsp/vibedsp.h"        // V5 clean-room GPL-free DSP engine (RxPipeline)
 #include "vibedsp/simd_internal.h"  // convI16ToF32 — the 16-bit radios' IQ conversion, vectorised
+#include "vibe_adc_ovl_gate.h"     // ★ b101 sig.adcOvl debounced + held
 #include "vibedsp/gainstep.h"       // GainStepSmoother — our own gain steps made level-continuous
 #include "vibe_wide_tap.h"          // ★ V12: a CW skimmer's slice on a one-pipeline radio
 #include "net_shim.h"
@@ -8678,21 +8679,47 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *    SDRplay  overloadReal() — the API's power-overload latch, corroborated by our own clip / peak measurement
      *    RTL-SDR  samples on the rail past kAdcRailNoise in the last 1 s window (g_adcClipRun) — measured only while
      *             VibeAGC runs or a tool asked (adcstats); otherwise there is no figure and nothing is sent
-     *    RX888    the converter's clip counter moved within the last half second
-     *  No flag is invented for the others. `now` = Impl::nowSecs(); the RX888's counter delta is kept here. */
-    double rxOvlClips_ = 0, rxOvlAt_ = -1e9;
+     *    RX888    the converter's clip counter moved since the last frame
+     *  No flag is invented for the others.
+     *  ★★★ DEBOUNCED AND HELD (Stuart 12-02 — the RX888 flashed red every few minutes at night, each one a clip its own
+     *  headroom loop had already cut for): the evidence goes through vibe::adcovl::Gate (vibe_adc_ovl_gate.h). Under an
+     *  automatic loop a clip it is handling is not shown, only clipping that outlasts the loop (or clipping with the loop
+     *  at its floor); under manual gain a sustained / repeated clip shows; once up the flag is held ≥ 3 s and drops only
+     *  after 3 s clean. The per-radio thresholds and why live in that header. `now` = Impl::nowSecs(). */
+    double rxOvlClips_ = 0;
+    vibe::adcovl::Gate adcOvlGate_;
+    int adcOvlDriver_ = -1;   // which radio the gate's history belongs to — a radio swap starts it clean
     bool meterAdcOverload(double now) {
-        if (useSdrplay()) return sdrp->overloadReal();
-        if (useRx888()) {
+        int drv; bool clip = false, autoGain = false, atFloor = false; const vibe::adcovl::Profile* prof;
+        if (useSdrplay()) {
+            drv = 1; prof = &vibe::adcovl::kRsp;
+            clip = sdrp->overloadReal();
+            autoGain = sdrpAgcWanted;   // the API's IF AGC or VibeAGC for the RSP — either way a loop owns the gain
+            if (clip) atFloor = sdrp->currentIfGr() >= 59 && sdrp->currentLnaState() >= sdrp->lnaStateCount() - 1;
+        } else if (useRx888()) {
+            drv = 2; prof = &vibe::adcovl::kRx888;
             const double c = (double)rx888->clipsTotal();
-            if (c > rxOvlClips_) rxOvlAt_ = now;
+            clip = c > rxOvlClips_;
             rxOvlClips_ = c;
-            return now - rxOvlAt_ < 0.5;
+            autoGain = rx888->hwAgc();
+            if (clip) atFloor = rx888->atLeastGain();
+        } else if (useIcom() || useSpy() || useAirspyHf() || useAirspy() || useHackRf() || useUsrp()) {
+            return false;
+        } else {
+            drv = 3; prof = &vibe::adcovl::kRtl;
+            autoGain = g_vibeAgcRtlOn.load(std::memory_order_relaxed);
+            const bool measuring = autoGain || now < g_adcStatsUntil.load(std::memory_order_relaxed);
+            clip = measuring && g_adcClipRun.load(std::memory_order_relaxed) >= 1;
+            if (clip && lastGainTenthDb >= 0) {   // ★ only when it matters: the table read is a local lookup, but why ask
+                int lo = -1;
+                if (useTcp()) { if (!tcpGains.empty()) lo = tcpGains.front(); }
+                else if (dev) { int n = rtlsdr_get_tuner_gains(dev, nullptr);
+                                if (n > 0) { std::vector<int> g((size_t)n); rtlsdr_get_tuner_gains(dev, g.data()); lo = g.front(); } }
+                atFloor = lo >= 0 && lastGainTenthDb <= lo;
+            }
         }
-        if (useIcom() || useSpy() || useAirspyHf() || useAirspy() || useHackRf() || useUsrp()) return false;
-        const bool measuring = g_vibeAgcRtlOn.load(std::memory_order_relaxed)
-                            || now < g_adcStatsUntil.load(std::memory_order_relaxed);
-        return measuring && g_adcClipRun.load(std::memory_order_relaxed) >= 1;
+        if (drv != adcOvlDriver_) { adcOvlGate_.reset(); adcOvlDriver_ = drv; }
+        return adcOvlGate_.update(now, clip, autoGain, atFloor, *prof);
     }
     // ── ★★★ ICOM (driver "icom", receive only) ─────────────────────────────────────────────
     // ★★ NOT IN anySource(), DELIBERATELY. That guard opens the IQ setters (rate, gain, direct

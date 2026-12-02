@@ -7,8 +7,10 @@
  */
 import {
   ovlEdgeDb, zonesWithEdge, sigBarStops, sigBarCss, sScaleNorm, appBarStops, snrOvlEdge, sigBarAdcOvlStops,
-  SIG_BAR_ZONES_DB, SIG_BAR_COLOURS, SIG_BAR_ADC_OVL_HOLD_MS,
+  SIG_BAR_ZONES_DB, SIG_BAR_COLOURS, SIG_BAR_ADC_OVL_HOLD_MS, SIG_OVL_WORD,
 } from '../src/constants/sigBar.ts';
+import { SEG_READ_CELLS, SEG_READ_OVER, segReadingCells } from '../src/constants/segField.ts';
+import { DOT_READ_CELLS, DOT_READ_OVER, dotReadingCells } from '../src/constants/dotField.ts';
 import { S9_DB } from '../src/constants/meters.ts';
 
 let pass = 0, fail = 0;
@@ -93,6 +95,22 @@ const edgePos = (st: { colors: string[]; positions: number[] }) => {
   const st = sigBarAdcOvlStops();
   ok(st.colors.every(c => c === SIG_BAR_COLOURS[4]) && st.positions.length === st.colors.length, 'ADC overload = solid overload red');
   ok(SIG_BAR_ADC_OVL_HOLD_MS >= 800 && SIG_BAR_ADC_OVL_HOLD_MS <= 1500, 'hold ≈ 1 s');
+}
+
+// ── ★★★ b101 THE WORD WHERE THERE IS NO BAR (LED VU / ANALOGUE — Stuart 12-02): "OVER" in the readout's FIXED cells ──
+{
+  ok(SIG_OVL_WORD === 'OVER', 'the word is OVER (fits every face: the VFD readout is sized for S9+99)');
+  ok(SEG_READ_OVER.length === SEG_READ_CELLS, 'VCR: OVER fills exactly the six fixed cells (no cell added)');
+  ok(SEG_READ_OVER.join('') === SIG_OVL_WORD, 'VCR: the cells spell OVER');
+  // right-aligned like the numbers: "S9+99" ends in the last cell, and so does OVER
+  const s999 = segReadingCells('S9+99', 'smeter').cells;
+  ok(s999[SEG_READ_CELLS - 1] !== '' && SEG_READ_OVER[SEG_READ_CELLS - 1] === 'R', 'VCR: OVER ends where S9+99 ends');
+  ok(SEG_READ_OVER.filter(c => c !== '').length <= s999.filter(c => c !== '').length, 'VCR: no wider than S9+99');
+  ok(DOT_READ_OVER.length === DOT_READ_CELLS, 'DOT: OVER fills exactly the ten fixed cells');
+  ok(DOT_READ_OVER.join('') === SIG_OVL_WORD, 'DOT: the cells spell OVER');
+  const d999 = dotReadingCells('S9+99', 'smeter').cells;
+  ok(d999[4] !== '' && DOT_READ_OVER[4] === 'R' && DOT_READ_OVER.slice(5).every(c => c === ''),
+     'DOT: OVER right-aligned in the value cells (0…4) like S9+99, the unit cells dark');
 }
 
 console.log(`test_sigBarOvl: ${pass} passed, ${fail} failed`);

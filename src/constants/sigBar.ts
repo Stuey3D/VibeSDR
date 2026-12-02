@@ -64,8 +64,17 @@ export const SIG_BAR_ZONES_SNR: SigBarZones = { redTo: 10, amberAt: 15, greenAt:
  *  50–65 dB as a matter of course (the converter's own overload still reds the bar where the server says so). */
 export const SIG_BAR_ZONES_SNR_PK: SigBarZones = { redTo: 18, amberAt: 26, greenAt: 35, overloadFrom: 80 };
 
-/** ★ The hold after the last `sig.adcOvl`, so a one-frame overload is still seen. */
+/** ★ The hold after the last `sig.adcOvl`. ★★★ b101 (Stuart 12-02) the SERVER now debounces and holds the flag itself
+ *  (vibe_adc_ovl_gate.h: handled AGC clips never raise it; once up it is sent on every `sig` frame for ≥ 3 s and until
+ *  3 s clean), so this only bridges a late frame — it never cuts a held flag short. An older server sends the raw flag
+ *  (≤ 0.5 s), and this keeps that one-frame overload visible as before. */
 export const SIG_BAR_ADC_OVL_HOLD_MS = 1000;
+/** ★★★ b101 THE WORD WHERE THERE IS NO BAR TO TURN RED (Stuart 12-02): under the LED VU and the ANALOGUE needle the
+ *  mode box's reading shows this, in the face's warning colour (the squelch's red — neon under Nixie), for exactly as
+ *  long as `sig.adcOvl` holds, then the number returns. "OVER" fits every face: the VFD's segment readout is sized for
+ *  "S9+99" (five cells) and the dot readout's value field for five. Fixed cells: segField SEG_READ_OVER, dotField
+ *  DOT_READ_OVER. Only the app has bar-less meters: the web, the handheld and the watches always draw a bar. */
+export const SIG_OVL_WORD = 'OVER';
 
 /**
  * ★★★ THE OVERLOAD EDGE ON THE BAR'S CALIBRATED SCALE: the raw dBFS edge plus the reading's own calibration (and the

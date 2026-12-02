@@ -273,6 +273,9 @@ export function dotReadingCells(text: string, unit: 'snr' | 'smeter' | 'dbfs' | 
 
 /** The squelch's word in the readout's cells — right-aligned with the numbers. */
 export const DOT_READ_SQL: readonly string[] = ['', '', 'S', 'Q', 'L', '', '', '', '', ''];
+/** ★★★ b101 the converter's overload word (sig.adcOvl, constants/sigBar.ts SIG_OVL_WORD) in the readout's cells —
+ *  right-aligned in the value's cells (0 … 4) like the numbers, the unit cells dark. */
+export const DOT_READ_OVER: readonly string[] = ['', 'O', 'V', 'E', 'R', '', '', '', '', ''];
 
 // ── The frequency unit ───────────────────────────────────────────────────────
 
