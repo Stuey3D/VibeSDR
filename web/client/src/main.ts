@@ -12234,9 +12234,15 @@ function asRender() {
     coverS: avLogS.spaceTrim && avLogS.from ? msgNowS - avLogS.from : null });
   const msgCount = logOk && avLogS.v2 && (!keyNow || useKey) ? avLogCount(stShown, msgsAll.length) : msgsAll.length;
   if (logMsgs) tabHave.messages = logMsgs.length;
+  /* ★ b101 A TAB'S NUMBER IS A COUNT, NEVER ITS PRESENCE (Stuart 12-02, the Pi 500: "SONDES 1" while searching, no sonde in the
+   *  list). tabHave keeps a running mode's tab on screen with a floor of 1 (sondes, ships, navaids); the label must show what
+   *  is really there, so the floor stays out of the number — an empty search shows the tab with no figure. */
+  const tabN: Partial<Record<LiveTab, number>> = { ...tabHave, ships: shipsN,
+    navaids: vmOn ? (sc.t0 ? vmR?.beacons.length ?? 0 : vmR?.heard ?? 0) : (ndbOn ? ndbView?.count() ?? 0 : 0) + (on('vor') ? vmSt.length : 0),
+    sondes: sdOn ? sdR?.sondes.length ?? 0 : on('sondes') ? sdSt.length : 0 };
   const tabs = liveTabs('airsea', tabHave, live, asOpenedTab);
   const tab = liveTabPick(tabs, asPicked, live, asOpenedTab) ?? 'aircraft';
-  v.setTabs(tabs.map((t) => ({ id: t, label: t === 'messages' ? `${TAB_LABEL[t]} \u00b7 ${msgWords}` : TAB_LABEL[t], n: t === 'messages' ? msgCount : tabHave[t] ?? 0 })), tab, (t) => { asPicked = t as LiveTab; asRender(); });
+  v.setTabs(tabs.map((t) => ({ id: t, label: t === 'messages' ? `${TAB_LABEL[t]} \u00b7 ${msgWords}` : TAB_LABEL[t], n: t === 'messages' ? msgCount : tabN[t] ?? 0 })), tab, (t) => { asPicked = t as LiveTab; asRender(); });
   // ★★ ADS-B live: one list like every other (Stuart 16:53) — nearest / latest
   if (adsbOn) { adsbChromeMount(v, tab); adsbRender(); }
   // ★★ beta96 stage 8 NDB live: its controls in MAP CONTROLS, its layer on the map; beta97 its beacons in the ONE LIST
