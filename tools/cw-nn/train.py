@@ -80,20 +80,24 @@ def main():
     # the whole set at the peak (~8 GB on the Lenovo, a live server); now the real part is ~40 KB per example, once.
     Nsyn = len(Xtr); Xre = None
     if o.real:
-        Xs, Ls, Ns = [], [Ltr], [Ntr]
+        Xs, Ls, Ns, reps = [], [Ltr], [Ntr], []
         for f in o.real.split(','):
+            # ★ v8: "set.npz@10" repeats that set 10 times an epoch (the context windows are worth more than isolated crops)
+            f, rep = (f.rsplit('@', 1)[0], int(f.rsplit('@', 1)[1])) if '@' in f else (f, o.real_rep)
             rd = np.load(f)
             # ★ v8: a spot-labelled set carries the labeller's quality per example — keep the ones whose keying matched the call
             k = (rd['elem_ok'] >= o.real_min_elem) if 'elem_ok' in rd else np.ones(len(rd['label']), bool)
             n = int(k.sum())
             Xs.append(torch.from_numpy(rd['feat'][k])); Ls.append(torch.tensor(rd['label'][k].astype(np.int64))); Ns.append(torch.tensor(rd['label_len'][k].astype(np.int64)))
-            print(f'real {f}: {n} examples x {o.real_rep}' + (f' (of {len(k)})' if n < len(k) else ''), flush=True)
+            reps.append(torch.full((n,), rep, dtype=torch.long))
+            print(f'real {f}: {n} examples x {rep}' + (f' (of {len(k)})' if n < len(k) else ''), flush=True)
         w = max(l.shape[1] for l in Ls)
         Ls = [torch.nn.functional.pad(l, (0, w - l.shape[1])) for l in Ls]
         Xre = torch.cat(Xs); Ltr, Ntr = torch.cat(Ls), torch.cat(Ns); del Xs, Ls, Ns
-        print(f'real share of each epoch: {100 * len(Xre) * o.real_rep / (Nsyn + len(Xre) * o.real_rep):.1f} %', flush=True)
+        reps = torch.cat(reps); nre = int(reps.sum())
+        print(f'real share of each epoch: {100 * nre / (Nsyn + nre):.1f} %', flush=True)
     del tr
-    order = torch.cat([torch.arange(Nsyn)] + ([torch.arange(Nsyn, Nsyn + len(Xre)).repeat(o.real_rep)] if Xre is not None else []))
+    order = torch.cat([torch.arange(Nsyn)] + ([torch.repeat_interleave(torch.arange(Nsyn, Nsyn + len(Xre)), reps)] if Xre is not None else []))
     def batch_x(idx):
         if Xre is None: return Xtr[idx]
         x = torch.empty((len(idx),) + tuple(Xtr.shape[1:]), dtype=Xtr.dtype); m = idx >= Nsyn
