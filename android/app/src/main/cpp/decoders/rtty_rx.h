@@ -78,7 +78,7 @@ public:
     void setUsos(bool on) { ita2_.setUsos(on); }
     void setAfc(bool on) { afc_ = on; }
     /** Read each frame at the offset (within ±0.15 element) where its elements read most clearly (on by default).
-     *  Off = STRICT: read at the start crossing's own timing, and the start and stop elements must read clearly — RTTY
+     *  Off = STRICT: read at the start crossing's own timing, and every element must read clearly — RTTY
      *  AUTO and the skimmer turn it off while their candidates compete (the refinement would let a wrong speed or stop
      *  length pass frames too), and on for the one they choose. */
     void setRefine(bool on) { refine_ = on; }

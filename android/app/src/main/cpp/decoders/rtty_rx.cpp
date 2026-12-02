@@ -8,6 +8,7 @@ namespace vibe {
 // ★ Constants, each chosen by measurement (tools/rtty-bench synthetic rows, the DWD and PBB recordings):
 constexpr double kSearchRange = 0.15;   // the per-frame timing refinement: ± this share of an element…
 constexpr int kSearch = 4;              // …in this many steps each side
+constexpr double kStopLead = 0.3;       // hunting: a start element must follow (stop − this) elements of mark
 constexpr int kAfcN = 4;                // AFC: this many windows in a row must agree…
 constexpr double kAfcDead = 3.0;        // …each more than this far out (Hz)…
 constexpr double kAfcWin = 1.0;         // …each window this long (s)
@@ -133,7 +134,7 @@ void RttyRx::powersAt_(double t, float& pu, float& pl) const {
 
 void RttyRx::scan_() {
     const int np = cfg_.parity == 'N' ? 0 : 1;
-    const int minMark = std::max(1, (int)std::lround(P_ / 3));
+    const int minMark = std::max(1, (int)std::lround(P_ * std::max(1.0 / 3, cfg_.stop - kStopLead)));
     for (;;) {
         if (inFrame_) {
             const double stopC = frameT_ + (1 + cfg_.bits + np + 0.5) * P_;
@@ -197,9 +198,10 @@ void RttyRx::frameDone_(double t0) {
             default: break;
         }
     }
-    // ★ STRICT (refinement off — RTTY AUTO's competing candidates): the start and stop elements must not only have the
-    //   right sign but read CLEARLY (a tenth of what elements typically read) — a 1-stop reader of a 1.5-stop signal, or
-    //   a start found on a data transition, reads near zero there. With the refinement on (one chosen decoder) it is
+    // ★ STRICT (refinement off — RTTY AUTO's competing candidates): every element must not only have the right sign
+    //   but read CLEARLY (a tenth of what elements typically read) — a reader of the wrong speed samples some element
+    //   on a transition, and a 1-stop reader of a 1.5-stop signal or a start found on a data transition reads near
+    //   zero there. With the refinement on (one chosen decoder) it is
     //   not needed: the frame is read where it is clearest, and measured it only cost characters.
     float meanAbs = 0; for (int k = 0; k < nEl; ++k) meanAbs += std::fabs(sv[k]); meanAbs /= nEl;
     const float need = (!refine_ && typN_ >= 8) ? kEdgeFrac * typ_ : 0.0f;
@@ -207,7 +209,9 @@ void RttyRx::frameDone_(double t0) {
     // decision becomes a log-likelihood (the trackers ready), as its scale changes then
     if (atcWasReady_ != atc_.ready()) { atcWasReady_ = atc_.ready(); typ_ = 0; typN_ = 0; }
     typ_ = typN_ == 0 ? meanAbs : typ_ + 0.1f * (meanAbs - typ_); ++typN_;
-    const bool good = sv[0] < -need && sv[nEl - 1] > need && parOk;
+    bool clear = true;   // STRICT: every element clear of the threshold, not only the start and stop
+    if (need > 0) for (int k = 1; k + 1 < nEl; ++k) if (std::fabs(sv[k]) < need) clear = false;
+    const bool good = sv[0] < -need && sv[nEl - 1] > need && parOk && clear;
     const double now = (t0 + nEl * P_) / front_.rate();
     if (!good) {
         ++bad_; ++afcBad_; consec_ = 0; ++errRun_;
@@ -242,7 +246,7 @@ void RttyRx::frameDone_(double t0) {
     // the next start element: from the first stop element's centre, accepted from 0.3 element before it is due
     const double stopC = t0 + (1 + nd + np + 0.5) * P_;
     huntFrom_ = t0 + (1 + nd + np + cfg_.stop - 0.3) * P_;
-    scan_i_ = (long long)std::floor(stopC); markRun_ = 0;
+    scan_i_ = (long long)std::floor(stopC); markRun_ = 1 << 20;   // in the stop element: its mark counts in full
 }
 
 void RttyRx::emitCode_(int v) {
