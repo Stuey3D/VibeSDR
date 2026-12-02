@@ -109,6 +109,15 @@ struct Config {
      *  of `profiles` — which are kept exactly as the owner left them and run again the moment this is off. Stored as
      *  "everything":true inside the same setting (every save path carries it); absent = off. */
     bool everything = false;
+    /** ★★★ b101 (Stuart 12-02: "make the background decoding profiles better suited for a wideband SDR") DECODE BY FAMILY:
+     *  the owner picks WHAT to decode — families ("dsc" "navtex" "band" "hfdl" "wefax" "rtty" "ndb" "sstv") minus single
+     *  stations/bands switched off (`skip`, vibe_bg_everything.h Item keys) — and the server works out the VFOs itself
+     *  (vibe_bg_everything.h build). Like `everything` it runs INSTEAD of `profiles`, which are kept. `centre`: the RF
+     *  centre for an UNLOCKED radio (Hz; the radio is tuned there while nobody listens) — a locked radio uses its own
+     *  window and ignores it. All absent = off: every older setting reads back unchanged. */
+    std::vector<std::string> families;
+    std::vector<std::string> skip;
+    double famCentreHz = 0;
 };
 
 constexpr size_t kMaxProfiles = 4;
@@ -319,6 +328,19 @@ inline bool parse(const std::string& json, Config& out, std::string& err) {
     if (const auto* v = j.get("waitMin")) if (v->kind == antswitch::Json::Num) out.waitSec = (int)std::lround(v->n * 60.0);
     if (const auto* v = j.get("keepInRange")) if (v->kind == antswitch::Json::Bool) out.keepInRange = v->b;
     if (const auto* v = j.get("everything")) out.everything = v->kind == antswitch::Json::Bool && v->b;   // ★★★ rx888-everything
+    {   // ★★★ b101 decode by family (bounded: 16 families, 400 skips, 32 characters a key)
+        static const char* const kFam[] = { "dsc", "navtex", "band", "hfdl", "wefax", "rtty", "ndb", "sstv" };
+        if (const auto* a = j.get("families"); a && a->kind == antswitch::Json::Arr)
+            for (const auto& f : a->a) {
+                if (f.kind != antswitch::Json::Str || out.families.size() >= 16) continue;
+                bool known = false; for (const char* k : kFam) if (f.s == k) known = true;
+                if (known && std::find(out.families.begin(), out.families.end(), f.s) == out.families.end()) out.families.push_back(f.s);
+            }
+        if (const auto* a = j.get("skip"); a && a->kind == antswitch::Json::Arr)
+            for (const auto& f : a->a)
+                if (f.kind == antswitch::Json::Str && !f.s.empty() && f.s.size() <= 32 && out.skip.size() < 400) out.skip.push_back(f.s);
+        if (const auto* v = j.get("famCentre")) if (v->kind == antswitch::Json::Num && v->n > 0 && v->n < 6e9) out.famCentreHz = v->n;
+    }
     if (const auto* sp = j.get("satPasses"); sp && sp->kind == antswitch::Json::Obj) {
         if (const auto* v = sp->get("on")) out.sat.on = v->kind == antswitch::Json::Bool && v->b;
         if (const auto* v = sp->get("minEl")) if (v->kind == antswitch::Json::Num) out.sat.minEl = std::max(0, std::min(90, (int)std::lround(v->n)));
@@ -381,7 +403,21 @@ inline std::string toJson(const Config& c) {
     std::string o = std::string("{\"on\":") + (c.on ? "true" : "false") + ",\"waitMin\":";
     char b[64]; std::snprintf(b, sizeof b, "%g", c.waitSec / 60.0); o += b;
     if (!c.keepInRange) o += ",\"keepInRange\":false";
-    if (c.everything) o += ",\"everything\":true";   // ★★★ rx888-everything: absent = off (older settings read back unchanged)   // ★ absent = on (the default), so older settings read back unchanged
+    if (c.everything) o += ",\"everything\":true";
+    if (!c.families.empty()) {   // ★★★ b101 decode by family — absent = off
+        o += ",\"families\":[";
+        for (size_t i = 0; i < c.families.size(); i++) o += std::string(i ? "," : "") + "\"" + c.families[i] + "\"";
+        o += "]";
+    }
+    if (!c.skip.empty()) {
+        o += ",\"skip\":[";
+        for (size_t i = 0; i < c.skip.size(); i++) {
+            std::string e; for (char ch : c.skip[i]) { if (ch == '"' || ch == '\\') e += '\\'; if ((unsigned char)ch >= 0x20) e += ch; }
+            o += std::string(i ? "," : "") + "\"" + e + "\"";
+        }
+        o += "]";
+    }
+    if (c.famCentreHz > 0) { char fc[48]; std::snprintf(fc, sizeof fc, ",\"famCentre\":%.0f", c.famCentreHz); o += fc; }   // ★★★ rx888-everything: absent = off (older settings read back unchanged)   // ★ absent = on (the default), so older settings read back unchanged
     o += ",\"profiles\":[";
     for (size_t i = 0; i < c.profiles.size(); i++) {
         const auto& p = c.profiles[i];
@@ -477,6 +513,12 @@ static inline std::string khz(double hz) { char b[32]; std::snprintf(b, sizeof b
 /** `aisOk` false (V12 2026-11-02): this radio cannot run AIS (it does not reach 162 MHz — an Airspy HF+, an Icom). */
 inline bool validate(const Config& c, double rate, std::string& err, int slotCap = 0, double lockCentre = 0, bool ismOk = true, bool ndbOk = true, bool aisOk = true) {
     if (c.profiles.size() > kMaxProfiles) { err = "background decoding: at most " + std::to_string(kMaxProfiles) + " profiles"; return false; }
+    /* ★★★ b101 DECODE EVERYTHING / BY FAMILY runs INSTEAD of the profiles, so they are drafts then (not required, not checked,
+     *  the b100 rule below). An unlocked radio must say where to decode: its RF centre. */
+    const bool fam = c.everything || !c.families.empty();
+    if (c.on && fam && !(lockCentre > 0) && !(c.famCentreHz > 0)) {
+        err = "background decoding: choose the RF centre to decode around (this radio is not a locked range)"; return false; }
+    if (c.on && fam) return true;
     if (c.on && c.profiles.empty()) { err = "background decoding is on but has no profile — add one, or switch it off"; return false; }
     /* ★★★ b100 PROFILES THAT DO NOT RUN ARE NOT CHECKED (Stuart 11-29, the XCover would not start: "! Profile 1: set an RF
      *  centre" with background decoding switched OFF and VDL2 chosen as the whole-radio mode — "i even disabled the background

@@ -29523,6 +29523,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 // ★ Windows: the TV-stick switch and start-at-boot — the MACHINE's drivers, not a radio's.
                 || path0.rfind("/vibeserver/windows/", 0) == 0
                 || path0.rfind("/vibeserver/benchmark", 0) == 0
+                || path0.rfind("/vibeserver/bgplan", 0) == 0   // ★★★ b101 the family plan: tables in, JSON out — no radio needed
                 // ★ V12: the owner's USRP image folder is the MACHINE's — and the radio may not be running at all
                 //   (a clone whose FPGA would not load), so the door must be able to take the upload itself.
                 || path0.rfind("/vibeserver/usrp-images", 0) == 0
@@ -32839,6 +32840,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             reply("200 OK", ctype.c_str(), body, qv("download") == "1"
                   ? "Content-Disposition: attachment; filename=\"" + dn + "\"\r\n" : "Content-Disposition: inline\r\n");
+            return;
+        } else if (reqLine.rfind("GET /vibeserver/bgplan", 0) == 0) {
+            /* ★★★ b101 (Stuart 12-02) THE SETUP PAGE'S LIVE FAMILY PLAN — what "decode these families in this window" becomes
+             *  (N decoders in M VFOs, every station inside or "outside range"), before anything is saved. The same build() the
+             *  runner uses; pure and cheap (tables in, JSON out), the machine's not a radio's (the door answers it too). */
+            const std::string b = vibe::bg::everything::planFromQuery(reqLine);
+            sock->sendstr("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
+                          "Connection: close\r\nContent-Length: " + std::to_string(b.size()) + "\r\n\r\n" + b);
+            sock->close();
             return;
         } else if (reqLine.rfind("GET /vibeserver/eibi", 0) == 0) {
             // ★ The daemon owns the fetching (it has the filesystem and the network); the shim
@@ -40920,7 +40930,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (active && bgAis_) j += "\"ships\":" + std::to_string((unsigned long long)g_ais.vesselCount()) + ",";
             j += "\"storeBytes\":" + std::to_string((unsigned long long)vibeais::store::bytesOnDisk(vibe::gallery::shared().dir())) + "}";
         } else if (active) j += ",\"runner\":" + bgRun_.statusJson(bgThreadsJson());
-        if (cfg.everything || !bgEvWhy_.empty()) j += ",\"everything\":" + bgEverythingJson();   // ★★★ rx888-everything
+        if (cfg.everything || !cfg.families.empty() || !bgEvWhy_.empty()) j += ",\"everything\":" + bgEverythingJson();   // ★★★ rx888-everything + b101 families
         return j + "}";
     }
     /** ★★★ beta96 THE ADMIN LINE FOR THE LANDING MAP / KEEP-RUNNING (adminBg.ts keepRunLines, the app's server screen): what
@@ -41935,49 +41945,90 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  the owner's own profiles are untouched and come back the moment the tick is off. Nothing else changes: the same
      *  BgRunner, slots, budget, ladder, easing — and PSK Reporter stays exactly as the owner set it. The plan is built once
      *  per window (lock centre + rate) and said in the log once, with what is left out and why. */
+    /** ★★★ b101 THE WINDOW the family plan is made for: a locked radio's own window; an UNLOCKED radio's the RF centre the
+     *  owner chose (famCentre) at the radio's rate — the runner tunes it there while nobody listens, as it does a manual
+     *  profile. false + why where there is none. */
+    bool bgFamWindow(const vibe::bg::Config& cfg, double& lc, std::string& why) const {
+        if (useIcom()) { why = "not on an Icom (one audio channel, no IQ)"; return false; }
+        lc = bgLocked() ? g_vsLockedCentre.load() : cfg.famCentreHz;
+        if (!(lc > 0)) { why = "this radio is not a locked range: choose the RF centre to decode around"; return false; }
+        if (!(sampleRate > 0)) { why = "the radio's rate is not known yet"; return false; }
+        why.clear();
+        return true;
+    }
+    static vibe::bg::everything::Select bgFamSelect(const vibe::bg::Config& cfg) {
+        vibe::bg::everything::Select sel;
+        sel.all = cfg.everything; sel.families = cfg.families; sel.skip = cfg.skip;
+        return sel;
+    }
+    /* ★★★ rx888-everything (Stuart 2026-11-30: "a single button to enable everything") — DECODE EVERYTHING, and since b101
+     *  (Stuart 12-02) DECODE BY FAMILY: the owner's setting names WHAT to decode (everything, or families minus switched-off
+     *  stations), the server works out the VFOs for the window (vibe_bg_everything.h build) and that plan REPLACES the
+     *  owner's profiles for the runner, as one all-day profile; the owner's own profiles are untouched and come back the
+     *  moment the choice is cleared. Nothing else changes: the same BgRunner, slots, budget, ladder, easing — and PSK
+     *  Reporter stays exactly as the owner set it. The plan is built once per window + choice and said in the log once. */
     vibe::bg::Config bgEffectiveCfg() {
         vibe::bg::Config cfg;
         { std::lock_guard<std::mutex> lk(g_bgMtx); cfg = g_bgCfg; }
-        if (!cfg.everything) { bgEvWhy_.clear(); return cfg; }
+        if (!cfg.everything && cfg.families.empty()) { bgEvWhy_.clear(); return cfg; }
         std::string why;
-        const double lc = g_vsLockedCentre.load();
-        if (useIcom() || !bgLocked() || !vibe::bg::everything::offered(sampleRate, lc, why)) {
-            if (why.empty()) why = "only on a radio with a locked range";
-            if (why != bgEvWhy_) LOGI("background decoding: \"Decode everything\" is ticked but cannot run on this radio \xe2\x80\x94 %s; the owner's own profiles run as set", why.c_str());
+        double lc = 0;
+        if (!bgFamWindow(cfg, lc, why)) {
+            if (why != bgEvWhy_) LOGI("background decoding: \"%s\" is chosen but cannot run on this radio \xe2\x80\x94 %s; the owner's own profiles run as set",
+                                      cfg.everything ? "Decode everything" : "Decode by family", why.c_str());
             bgEvWhy_ = why;
             return cfg;
         }
         bgEvWhy_.clear();
+        const vibe::bg::everything::Select sel = bgFamSelect(cfg);
+        std::string sig = cfg.everything ? std::string("all") : std::string();
+        for (const auto& f : sel.families) sig += "|" + f;
+        sig += "#";
+        for (const auto& k : sel.skip) sig += "|" + k;
         std::lock_guard<std::mutex> pk(bgEvMtx_);
-        if (!bgEvPlan_ || bgEvCentre_ != lc || bgEvRate_ != sampleRate) {
-            bgEvPlan_.reset(new vibe::bg::everything::Plan(vibe::bg::everything::build(lc, sampleRate)));
-            bgEvCentre_ = lc; bgEvRate_ = sampleRate;
+        if (!bgEvPlan_ || bgEvCentre_ != lc || bgEvRate_ != sampleRate || bgEvSig_ != sig) {
+            bgEvPlan_.reset(new vibe::bg::everything::Plan(vibe::bg::everything::build(lc, sampleRate, sel)));
+            bgEvCentre_ = lc; bgEvRate_ = sampleRate; bgEvSig_ = sig;
             const auto& pl = *bgEvPlan_;
             std::string cats, left;
-            for (const auto& c : pl.cats) cats += (cats.empty() ? "" : "; ") + c.id + " " + std::to_string(c.decoders) + " decoder(s) in " + std::to_string(c.vfos) + " VFO(s)" + (c.detail.empty() ? "" : " [" + c.detail + "]");
+            for (const auto& c : pl.cats) if (c.chosen) cats += (cats.empty() ? "" : "; ") + c.id + " " + std::to_string(c.decoders) + " decoder(s) in " + std::to_string(c.vfos) + " VFO(s)" + (c.detail.empty() ? "" : " [" + c.detail + "]");
             for (const auto& l : pl.left) left += (left.empty() ? "" : "; ") + l.what + " \xe2\x80\x94 " + l.why;
-            LOGI("background decoding: DECODE EVERYTHING (test build) \xe2\x80\x94 %d VFOs, %d decoders on %.3f\xe2\x80\x93%.3f MHz: %s",
+            const char* what = cfg.everything ? "DECODE EVERYTHING" : "DECODE BY FAMILY";
+            LOGI("background decoding: %s \xe2\x80\x94 %d VFOs, %d decoders on %.3f\xe2\x80\x93%.3f MHz: %s", what,
                  pl.vfos(), pl.decoders(), std::max(0.0, lc - sampleRate / 2) / 1e6, (lc + sampleRate / 2) / 1e6, cats.c_str());
-            LOGI("background decoding: DECODE EVERYTHING left out: %s", left.c_str());
-            LOGI("background decoding: DECODE EVERYTHING needs %d decoder slots (this server: %d) \xe2\x80\x94 any VFO without one waits and says so, lowest-ranked first (SSTV, NDB, RTTY, WEFAX, HFDL, then bands)",
-                 pl.vfos(), vsDecoderSlots().max());
+            LOGI("background decoding: %s left out: %s", what, left.c_str());
+            LOGI("background decoding: %s needs %d decoder slots (this server: %d) \xe2\x80\x94 any VFO without one waits and says so, lowest-ranked first (SSTV, NDB, RTTY, WEFAX, HFDL, then bands)",
+                 what, pl.vfos(), vsDecoderSlots().max());
         }
         vibe::bg::Config e;
-        e.on = true; e.waitSec = cfg.waitSec; e.keepInRange = true; e.sat = cfg.sat; e.everything = true;
+        e.on = true; e.waitSec = cfg.waitSec; e.keepInRange = true; e.sat = cfg.sat;
+        e.everything = cfg.everything; e.families = cfg.families; e.skip = cfg.skip; e.famCentreHz = cfg.famCentreHz;
         e.profiles = { bgEvPlan_->profile };
         return e;
     }
-    /** ★★★ rx888-everything: the Setup card's and the admin page's view — offered here (or why not), on, and the plan. */
+    /** ★★★ rx888-everything + b101 families: the Setup card's and the admin page's view — offered here (or why not), what is
+     *  chosen, the window, whether the radio reaches HF at all (`hf`: the families are HF stations — a radio that cannot hear
+     *  below 30 MHz is not offered them, AGENTS.md), whether the window holds all of HF (`wholeHf`), and the plan. */
     std::string bgEverythingJson() {
-        bool on;
-        { std::lock_guard<std::mutex> lk(g_bgMtx); on = g_bgCfg.everything; }
+        vibe::bg::Config cfg;
+        { std::lock_guard<std::mutex> lk(g_bgMtx); cfg = g_bgCfg; }
         std::string why;
-        const double lc = g_vsLockedCentre.load();
-        const bool ok = !useIcom() && bgLocked() && vibe::bg::everything::offered(sampleRate, lc, why);
-        if (!ok && why.empty()) why = "only on a radio with a locked range";
-        std::string j = std::string("{\"offered\":") + (ok ? "true" : "false") + ",\"on\":" + (on ? "true" : "false")
+        double lc = 0;
+        bool hf = false;
+        for (const auto& r : vsTunableRanges()) if (r.lo < 30.0e6 && r.hi > 100.0e3) hf = true;
+        const bool ok = hf && bgFamWindow(cfg, lc, why);
+        if (!hf) why = "this radio does not reach HF (below 30 MHz)";
+        std::string whyWhole;
+        const bool whole = ok && vibe::bg::everything::offered(sampleRate, lc, whyWhole);
+        std::string j = std::string("{\"offered\":") + (ok ? "true" : "false") + ",\"on\":" + (cfg.everything ? "true" : "false")
+                      + ",\"hf\":" + (hf ? "true" : "false") + ",\"locked\":" + (bgLocked() ? "true" : "false")
+                      + ",\"wholeHf\":" + (whole ? "true" : "false")
                       + ",\"why\":\"" + vibe::gallery::jsonEsc(why) + "\"";
-        if (ok) j += ",\"plan\":" + vibe::bg::everything::planJson(vibe::bg::everything::build(lc, sampleRate))
+        char b[96]; std::snprintf(b, sizeof b, ",\"centre\":%.0f,\"rate\":%.0f", lc, (double)sampleRate); j += b;
+        j += ",\"families\":[";
+        for (size_t i = 0; i < cfg.families.size(); i++) j += std::string(i ? "," : "") + "\"" + vibe::gallery::jsonEsc(cfg.families[i]) + "\"";
+        j += "]";
+        if (ok) j += ",\"plan\":" + vibe::bg::everything::planJson(vibe::bg::everything::build(lc, sampleRate, bgFamSelect(cfg)))
                    + ",\"slots\":" + std::to_string(vsDecoderSlots().max());
         return j + "}";
     }
@@ -41985,6 +42036,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::mutex bgEvMtx_;
     std::unique_ptr<vibe::bg::everything::Plan> bgEvPlan_;        // ★ the plan for the window below (built once)
     double bgEvCentre_ = 0, bgEvRate_ = 0;
+    std::string bgEvSig_;                                         // ★ b101 the choice the plan was built for
     /** ★★ THE TICK — every two seconds, on the housekeeping thread (the one that already runs the idle park). */
     void bgTick() {
         if (stopping.load() || frontDoorOnly || decoderOnly) return;
