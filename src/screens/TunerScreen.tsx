@@ -541,7 +541,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         const sn = Math.min(1, Math.max(0, s.sig / 70));
         lastSigNorm.current = sn;
         lastSig.current = s.sig;
-        meterBus.emit({ level: sn, peak: sn, snr: 0, dbfs: s.sig, active: true, link: 3 });
+        meterBus.emit({ barMap: 'dbf', level: sn, peak: sn, snr: 0, dbfs: s.sig, active: true, link: 3 });
         // The wrist gets the same frame. Throttled inside the provider (4/sec) —
         // RDS RadioText changes constantly and WCSession queues rather than drops.
         // `dBf` is FM-DX's own unit; the watch prints whatever string we send, so
@@ -619,13 +619,13 @@ export default function TunerScreen({ route, navigation }: Props) {
   useEffect(() => {
     const id = setInterval(() => {
       if (pausedRef.current) {   // paused for power saving — meter flat, SNR frozen
-        meterBus.emit({ level: 0, peak: 0, snr: 0, dbfs: 0, active: false, link: 0 });
+        meterBus.emit({ barMap: 'dbf', level: 0, peak: 0, snr: 0, dbfs: 0, active: false, link: 0 });
         return;
       }
       const gap = Date.now() - lastFrameAt.current;
       const link: 0 | 1 | 2 | 3 = gap < 2000 ? 3 : gap < 4000 ? 2 : gap < 8000 ? 1 : 0;
       const sn = link > 0 ? lastSigNorm.current : 0;
-      meterBus.emit({ level: sn, peak: sn, snr: 0, dbfs: link > 0 ? lastSig.current : 0, active: link > 0, link });
+      meterBus.emit({ barMap: 'dbf', level: sn, peak: sn, snr: 0, dbfs: link > 0 ? lastSig.current : 0, active: link > 0, link });
     }, 1000);
     return () => clearInterval(id);
   }, [meterBus]);
@@ -643,7 +643,7 @@ export default function TunerScreen({ route, navigation }: Props) {
       const b = backendRef.current as any;
       if (e.muted) {
         b?.pauseForPower?.();
-        meterBus.emit({ level: 0, peak: 0, snr: 0, dbfs: 0, active: false, link: 0 });
+        meterBus.emit({ barMap: 'dbf', level: 0, peak: 0, snr: 0, dbfs: 0, active: false, link: 0 });
       } else {
         b?.resumeFromPower?.();
       }
