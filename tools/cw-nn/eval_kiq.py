@@ -70,6 +70,7 @@ def main():
     ap.add_argument('--out', required=True); ap.add_argument('--text', default='')
     ap.add_argument('--no-rpt', action='store_true', help='do not spot callers from the runner\'s "CALL 5NN"')
     ap.add_argument('--v2', action='store_true', help='the 37-byte records (with the skimmer scope) when the size fits both')
+    ap.add_argument('--device', default='cpu', help='cpu, or cuda: the net on the GPU (the full contest in a few minutes, not ~12 at 4 cores)')
     o = ap.parse_args()
     scp = set(l.strip().upper() for l in open(o.scp) if l.strip() and l[0] not in '#!')
     SCP.update(scp)
@@ -79,7 +80,7 @@ def main():
     r = np.fromfile(o.patch, dtype=REC if size % 37 == 0 and size % 33 != 0 else REC1 if size % 33 == 0 and size % 37 != 0 else (REC if o.v2 else REC1))
     if 'sc' in r.dtype.names: r['id'] = (r['sc'].astype(np.int64) * 1000003 + r['id']) % 2147483647   # one key per skimmer + signal
     import os; v1 = 'v1' in os.path.basename(o.model)
-    net = CwNet(classes=len(ALPHABET) + 1, **({'c1': 48, 'c2': 64, 'hid': 96, 'bn': False} if v1 else {})); net.load_state_dict(torch.load(o.model, map_location='cpu')); net.eval()
+    net = CwNet(classes=len(ALPHABET) + 1, **({'c1': 48, 'c2': 64, 'hid': 96, 'bn': False} if v1 else {})); net.load_state_dict(torch.load(o.model, map_location='cpu')); net.eval(); net.to(o.device)
     by = collections.defaultdict(list)
     for i in np.argsort(r['t'], kind='stable'): by[int(r['id'][i])].append(i)
     copies = collections.defaultdict(list)          # (call, ~kHz) → [(t, how, rf)]
@@ -88,12 +89,12 @@ def main():
     for sid, idx in by.items():
         if len(idx) < 60: continue                  # under a third of a second: nothing to read
         rows = r[idx]
-        x = torch.tensor(np.clip(rows['v'].astype(np.float32) / 40.0, -1.0, 5.0))[None]   # [1, T, 17] log10 units, clipped as cwgen v2
+        x = torch.tensor(np.clip(rows['v'].astype(np.float32) / 40.0, -1.0, 5.0))[None].to(o.device)   # [1, T, 17] log10 units, clipped as cwgen v2
         # ★ 12-01 in WINDOWS the length it was trained on (6 s = 1122 hops), overlapping by a quarter each side; each window's
         #   middle half is kept — the net's state never runs past what training showed it (whole 5-minute signals ran away)
         W = 1122; Q = W // 4
         if x.shape[1] <= W:
-            with torch.no_grad(): lp = net(x)[0]
+            with torch.no_grad(): lp = net(x)[0].cpu()
         else:
             parts = []
             with torch.no_grad():
@@ -103,7 +104,7 @@ def main():
                     hi = seg.shape[0] if a0 + W >= x.shape[1] else seg.shape[0] - Q // 2
                     parts.append(seg[lo:hi])
                     if a0 + W >= x.shape[1]: break
-            lp = torch.cat(parts, 0)
+            lp = torch.cat(parts, 0).cpu()
         # greedy CTC with the frame of each character, so words carry a time
         best = lp.argmax(-1).tolist(); chars = []; prev = 0
         for k, b in enumerate(best):
