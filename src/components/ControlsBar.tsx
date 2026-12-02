@@ -49,7 +49,7 @@ import ChassisPlate, { GlossPanel, RecessedWindow } from './ChassisPlate';
 import { useDerivedValue, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import TunerKeys from './TunerKeys';
 import { keyLightReach } from '../constants/keyLight';
-import { appBarStops, peakTickOn, peakTickX, type SigBarMap } from '../constants/sigBar';
+import { appBarStops, peakTickOn, peakTickX, sigBarAdcOvlStops, type SigBarMap } from '../constants/sigBar';
 import { useMacSilenced } from '../services/macAudio';
 import NixieTubes, { nixieNaturalWidth } from './NixieTubes';
 import LedVu from './LedVu';
@@ -296,6 +296,11 @@ export interface MeterValues {
   gate?: boolean;
   /** ★ 12-02 the map `level` is drawn on (constants/sigBar.ts SigBarMap) — places the bar's fixed colour zones. Absent = 'snr'. */
   barMap?: SigBarMap;
+  /** ★★★ b101 the overload edge in the bar map's OWN quantity (calibrated dB on 'dbfs', SNR dB on 'snr') — a VibeServer
+   *  radio that sends sig.ovlDbfs (constants/sigBar.ts). Absent = the map's fixed edge (every other server type). */
+  ovlEdge?: number;
+  /** ★★★ b101 the converter overloaded (sig.adcOvl, held SIG_BAR_ADC_OVL_HOLD_MS): the whole revealed bar is overload red. */
+  adcOvl?: boolean;
   /** Incoming SPECTRUM data rate (KB/s) and frame rate (fps) — the connection-meter readout. Audio
    *  bytes are decoded natively on the phone, so this is the JS-visible (spectrum) rate. */
   kbps?: number;
@@ -775,13 +780,16 @@ function SignalCanvas({ width, height, signal: sigProp = 0, peak: peakProp = 0, 
     return {
       on: signal > 0.001,
       map: (m?.barMap ?? 'snr') as SigBarMap,
+      edge: m?.ovlEdge,
+      adcOvl: !!m?.adcOvl,
       sqlOn,
       // Prefer the gate's OWN verdict; bar geometry is only a fallback (see MeterValues.gate).
       closed: sqlOn && (m?.gate ?? (signal < sql)),
     };
   };
-  const { on, map, sqlOn, closed } = useMeterSelect(bus, sel,
-    (a, b) => a.on === b.on && a.map === b.map && a.sqlOn === b.sqlOn && a.closed === b.closed);
+  const { on, map, edge, adcOvl, sqlOn, closed } = useMeterSelect(bus, sel,
+    (a, b) => a.on === b.on && a.map === b.map && a.edge === b.edge && a.adcOvl === b.adcOvl
+           && a.sqlOn === b.sqlOn && a.closed === b.closed);
   const sig = useSharedValue(0), pk = useSharedValue(0), sq = useSharedValue(-1);
   useEffect(() => {
     const put = (m: MeterValues | null) => {
@@ -807,7 +815,10 @@ function SignalCanvas({ width, height, signal: sigProp = 0, peak: peakProp = 0, 
    *   across the FILL, so a weak signal's tip was green. Colours and positions are constant per (chassis, map), so
    *   nothing here moves per sample — and, colours and stops coming from one call, they can never disagree in length
    *   (the b16 native abort, "Positions array must have the same size as colors array"). */
-  const stops = useMemo(() => appBarStops(map, ct.meterZones), [map, ct.meterZones]);
+  /* ★★★ b101 and the edge MOVES with a VibeServer radio's gain (sig.ovlDbfs + cal — quantised upstream, so this rebuilds
+   *   only on a real move); the converter's own overload paints the whole revealed bar overload red. */
+  const stops = useMemo(() => (adcOvl ? sigBarAdcOvlStops(ct.meterZones) : appBarStops(map, ct.meterZones, edge)),
+    [map, edge, adcOvl, ct.meterZones]);
 
   if (width < 4) return null;
   return (

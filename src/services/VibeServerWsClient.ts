@@ -1076,6 +1076,11 @@ export abstract class VibeServerWsClient {
   /** ★★ b101 the server's meter calibration (`sig.cal`, dB to ADD for DISPLAY — see meterCalDb in local_sdr_shim.cpp):
    *  0 when the server sends none (older server, or a radio whose gain cannot be read). Never on the squelch. */
   sigCalDb = 0;
+  /** ★★★ b101 the radio's RAW overload edge for the signal bar (`sig.ovlDbfs` — meterOvlDbfs in local_sdr_shim.cpp):
+   *  NaN when the server sends none (older server, Icom, SpyServer) → the bar keeps its fixed edge. Display only. */
+  sigOvlDbfs = NaN;
+  /** ★★★ b101 when the server last said the converter overloaded (`sig.adcOvl`, sent only while true); 0 = never. */
+  sigAdcOvlAt = 0;
   /** ★★ b101 the server's noise floor (`sig.floor`, dBFS — the 25th percentile of the full-rate FFT's usable span, the
    *  same figure for every zoom). NaN until the first `sig`. The app's SNR on a VibeServer is sigChanDb − this. */
   sigFloorDb = NaN;
@@ -2702,6 +2707,8 @@ export abstract class VibeServerWsClient {
     if (msg.type === 'sig') {
       const c = Number(msg.chan);
       this.sigCalDb = typeof msg.cal === 'number' && Number.isFinite(msg.cal) ? msg.cal : 0;
+      this.sigOvlDbfs = typeof msg.ovlDbfs === 'number' && Number.isFinite(msg.ovlDbfs) ? msg.ovlDbfs : NaN;   // ★ b101
+      if (msg.adcOvl === 1 || msg.adcOvl === true) this.sigAdcOvlAt = Date.now();                             // ★ b101
       { const f = Number(msg.floor); if (Number.isFinite(f) && f > -500) this.sigFloorDb = f; }
       // ★ b101 channel SNR — VFO A's; while B is the meter's it is not B's, so the app falls back to B's chan − floor
       this.sigSnrDb = this.abActive !== 'B' && typeof msg.snr === 'number' && Number.isFinite(msg.snr) ? msg.snr : NaN;

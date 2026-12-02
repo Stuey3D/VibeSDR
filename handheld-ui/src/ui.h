@@ -50,6 +50,8 @@ inline const Rgba meterLime = rgb(0xb4e600);
 //    The C++ twin of src/constants/sigBar.ts SIG_BAR_ZONES_DB — keep them in step. Calibrated dB on the S scale
 //    (S9 = −73, 6 dB per S-unit): red to S3, red → amber to S6, amber → green to S9 (through this panel's lime), green to
 //    S9+40, then a HARD edge to overload red. The level only reveals it (drawDeck clips a full-width gradient).
+//    ★ b101 overloadFrom is now the FALLBACK: a server that sends sig.ovlDbfs (the radio's raw dBFS edge) moves the edge
+//    with the gain — drawDeck; an ADC overload (sig.adcOvl) paints the revealed bar red.
 namespace sigbar {
 inline constexpr double redTo = -109, amberAt = -91, greenAt = -73, overloadFrom = -33;
 }
