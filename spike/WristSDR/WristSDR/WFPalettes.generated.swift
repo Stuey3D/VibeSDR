@@ -8,17 +8,17 @@
 import Foundation
 
 extension WFPalette {
-  static let gqrx = WFPalette(id: "gqrx", name: "gqrx",
+  static let gqrx = WFPalette(id: "gqrx", name: "Blue Flame",
     hex: ["#000000", "#000001", "#000002", "#00000d", "#000024", "#00003a", "#000051", "#00006a", "#000081", "#08119b", "#1832ba", "#2853d9", "#3a79fb", "#578fdb", "#77a4b3", "#96b98a", "#b9d05c", "#d8e533", "#f7fa0a", "#fff000", "#ffd900", "#ffc400", "#ffb000", "#ff9c00", "#ff8700", "#ff7000", "#ff5c00", "#ff4700", "#ff3300", "#ff1c00", "#ff0800", "#ffffff"])
-  static let inferno = WFPalette(id: "inferno", name: "inferno",
+  static let inferno = WFPalette(id: "inferno", name: "Inferno",
     hex: ["#000004", "#040312", "#0b0724", "#160b39", "#230c4c", "#310a5c", "#3e0966", "#4d0d6c", "#5a116e", "#67166e", "#741a6e", "#801f6c", "#8f2469", "#9b2964", "#a82e5f", "#b43359", "#c13a50", "#cc4248", "#d74b3f", "#e05536", "#e9612b", "#ef6e21", "#f57b17", "#f8890c", "#fb9706", "#fca80d", "#fbb81d", "#f9c72f", "#f6d746", "#f2e865", "#f3f586", "#fcffa4"])
-  static let turbo = WFPalette(id: "turbo", name: "turbo",
+  static let turbo = WFPalette(id: "turbo", name: "Turbo",
     hex: ["#30123b", "#392a73", "#4040a2", "#4559cb", "#476ee6", "#4682f8", "#4196ff", "#33adf7", "#25c0e7", "#1ad2d2", "#18e0bd", "#22ebaa", "#3cf58e", "#59fb73", "#79fe59", "#96fe44", "#affa37", "#c3f134", "#d7e535", "#e7d739", "#f5c53a", "#fcb336", "#fe9e2f", "#fc8725", "#f76f1a", "#ed5510", "#e2430a", "#d43305", "#c32503", "#ac1701", "#950d01", "#7a0403"])
-  static let plasma = WFPalette(id: "plasma", name: "plasma",
+  static let plasma = WFPalette(id: "plasma", name: "Plasma",
     hex: ["#0d0887", "#220690", "#310597", "#41049d", "#4e02a2", "#5b01a5", "#6700a8", "#7501a8", "#8104a7", "#8d0ba5", "#9814a0", "#a21d9a", "#ad2793", "#b6308b", "#bf3984", "#c7427c", "#cf4c74", "#d6556d", "#dd5e66", "#e3685f", "#e97257", "#ef7c51", "#f3874a", "#f79143", "#fa9c3c", "#fca934", "#fdb52e", "#fdc229", "#fcce25", "#f9dd25", "#f5eb27", "#f0f921"])
-  static let viridis = WFPalette(id: "viridis", name: "viridis",
+  static let viridis = WFPalette(id: "viridis", name: "Viridis",
     hex: ["#440154", "#470d60", "#48186a", "#482475", "#472e7c", "#453882", "#424186", "#3e4c8a", "#3a548c", "#365d8d", "#32658e", "#2e6d8e", "#2b758e", "#287d8e", "#25848e", "#228c8d", "#1f948c", "#1e9c89", "#20a386", "#25ab82", "#2eb37c", "#3aba76", "#48c16e", "#58c765", "#69cd5b", "#7fd34e", "#93d741", "#a8db34", "#bddf26", "#d5e21a", "#eae51a", "#fde725"])
-  static let magma = WFPalette(id: "magma", name: "magma",
+  static let magma = WFPalette(id: "magma", name: "Magma",
     hex: ["#000004", "#030312", "#0a0822", "#140e36", "#1e1149", "#2a115c", "#38106c", "#471078", "#54137d", "#601880", "#6d1d81", "#792282", "#882781", "#942c80", "#a1307e", "#ae347b", "#bd3977", "#ca3e72", "#d6456c", "#e24d66", "#ec5860", "#f3655c", "#f8745c", "#fb835f", "#fd9266", "#fea36f", "#feb27a", "#fec185", "#fecf92", "#fde0a1", "#fceeb0", "#fcfdbf"])
   static let classic = WFPalette(id: "classic", name: "Classic",
     hex: ["#000020", "#000027", "#00002e", "#00003c", "#00004a", "#000060", "#00007d", "#061ba5", "#135ad6", "#2c97ff", "#8fc8ff", "#f2f8ff", "#ffff90", "#ffff20", "#ffd107", "#fe9111", "#fe6d16", "#fe6d16", "#fe5f13", "#ff2f0a", "#ff0000", "#ff0000", "#ff0000", "#ea0000", "#d10000", "#ba0000", "#a90000", "#970000", "#850000", "#700000", "#5d0000", "#4a0000"])
@@ -60,6 +60,8 @@ extension WFPalette {
     hex: ["#000000", "#000300", "#000600", "#000900", "#001000", "#001600", "#001d00", "#002700", "#002f00", "#003900", "#004300", "#004d00", "#005b00", "#006900", "#007600", "#008700", "#009b00", "#00ab00", "#00b700", "#00c300", "#00d200", "#00e400", "#00f500", "#14ff14", "#40ff40", "#71ff71", "#92ff92", "#acffac", "#c6ffc6", "#d7ffdc", "#e3ffed", "#efffff"])
   static let sonarorange = WFPalette(id: "sonarorange", name: "Sonar Orange",
     hex: ["#000000", "#040100", "#090300", "#0e0400", "#130600", "#170700", "#1c0900", "#240c00", "#2b0f00", "#331200", "#3d1500", "#471900", "#541e00", "#602300", "#6d2700", "#7d2e00", "#8f3600", "#a03d00", "#ae4400", "#bd4b00", "#cc5300", "#d75b00", "#e26300", "#ec6e05", "#f37a10", "#fc881c", "#ff962f", "#ffa545", "#ffb55b", "#ffc981", "#ffdda7", "#fff0cc"])
+  static let trafficlight = WFPalette(id: "trafficlight", name: "Traffic Light",
+    hex: ["#000000", "#000602", "#000c04", "#001206", "#001808", "#001e09", "#00260c", "#003d13", "#005219", "#006620", "#007b26", "#00902c", "#00a733", "#00bb3a", "#00d040", "#0dda41", "#33d336", "#55cc2d", "#77c524", "#99be1b", "#bfb711", "#e1b008", "#ffa800", "#ff9900", "#ff8a00", "#ff7a00", "#ff6b00", "#ff5c00", "#ff4d00", "#ff4400", "#ff4400", "#ff4400"])
 
   /// Every palette the phone offers, in the phone's own order.
   static let all: [WFPalette] = [
@@ -89,5 +91,6 @@ extension WFPalette {
     .nightvision,
     .sonar,
     .sonarorange,
+    .trafficlight,
   ]
 }

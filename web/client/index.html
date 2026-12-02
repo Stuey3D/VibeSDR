@@ -578,7 +578,9 @@ body.padTuck #mVfoDial, body.padTuck #mZoomDial {
 }
 #mSig {
   position: absolute; inset: 0;
-  background: linear-gradient(90deg, #e8462a 0%, #e8a02a 38%, #35e08a 100%);
+  /* ★★ 12-02 (Stuart): deeper, more contrasty — the app meter's own colours (src/constants/faceplate.ts meterGradHigh),
+     evenly spaced as the app draws them, and the same as the Traffic Light waterfall palette. */
+  background: linear-gradient(90deg, #bb1100 0%, #ff4400 33.3%, #ffaa00 66.7%, #00dd44 100%);
   /* Width is set from the live signal level; the unfilled part stays dark. */
   width: 0%; transition: width 0.12s linear;
 }
@@ -6846,7 +6848,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
   </div>
   <div class="mrow">
     <label for="bright">BRIGHTNESS</label>
-    <input type="range" id="bright" min="-20" max="20" value="0">
+    <input type="range" id="bright" min="-15" max="25" value="5"><!-- ★★ 12-02 STORED dB; reads stored − 5 (src/utils/wfBright.ts) -->
     <span class="val" id="brightVal">0</span>
   </div>
   <div class="mrow">

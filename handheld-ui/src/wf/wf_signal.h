@@ -21,7 +21,7 @@ struct SignalSettings {
   double avgFrames = 0;
   bool spatialSmooth = true;
   bool peakHold = true;
-  double wfBrightness = 0;
+  double wfBrightness = 5;      // dB — ★★ 12-02 the old +5 is the new 0 (src/utils/wfBright.ts WF_BRIGHT_BASE)
   double wfContrast = 0;
   double wfSharpness = 0;       // (the processor's copy; only its change matters here — it flushes the range)
 };

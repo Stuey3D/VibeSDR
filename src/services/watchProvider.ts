@@ -23,7 +23,7 @@
  * mirrors whatever the phone echoes back.
  */
 import { NativeModules, NativeEventEmitter, Platform } from 'react-native';
-import { getColorLUT } from '../assets/colormapUtils';
+import { DEFAULT_PALETTE, getColorLUT } from '../assets/colormapUtils';
 import { SignalProcessor, type SignalProcessorSettings } from '../assets/signalProcessor';
 import { getBandsAtRegion, bandHex } from '../constants/bandPlan';
 import { crumb } from './crumbs';
@@ -319,7 +319,7 @@ class WatchProvider {
   private cmdSubs: { remove(): void }[] = [];
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private proc = new SignalProcessor();
-  private colormap = 'gqrx';
+  private colormap = DEFAULT_PALETTE;   // ★★ 12-02 Jet, as SDRScreen's default
   private onReachable: ((r: boolean) => void) | null = null;
 
   /** WHICH SCREEN OWNS THE WATCH — and a token proving it.

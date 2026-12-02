@@ -148,7 +148,7 @@ func adsbTutorialTips() -> [TutorialTip] {
 /// its own Opus decode, its own audio. No phone in the chain at any point.
 ///
 /// The UI is a pixel-faithful clone of the shipping COMPANION watch app (waterfall, spectrum
-/// trace, orange VFO, Sonar Green palette, control menu, numpad), but wired to `SpikeLink` —
+/// trace, orange VFO, Jet palette by default, control menu, numpad), but wired to `SpikeLink` —
 /// a `WatchLink`-shaped adapter over the spike's own `UberClient` — instead of a WCSession
 /// pipe to a phone.
 ///

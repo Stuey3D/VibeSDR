@@ -32,6 +32,7 @@ const NAMES = [
   'Electric', 'Jet', 'WebSDR', 'Vivid', 'Temper', 'Smoke',
   'Greyscale', 'Black Hot',
   'Night Vision', 'Sonar Green', 'Sonar Orange',
+  'Traffic Light',
 ];
 
 // ★ Jr already persists these ids in @AppStorage("wfPalette"). They MUST keep
@@ -47,6 +48,9 @@ const LEGACY_ID = {
   'Greyscale': 'grey',
   'Black Hot': 'blackhot',
 };
+// ★★ 12-02 what the wrist SHOWS (src/assets/colormapUtils.ts paletteLabel): the id stays, 'gqrx' reads Blue Flame.
+const LABEL = { gqrx: 'Blue Flame' };
+const labelFor = (n) => LABEL[n] ?? (n.charAt(0).toUpperCase() + n.slice(1));
 const idFor = (n) => LEGACY_ID[n] ?? n.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 // ── Pull the three tables out of the TS source ───────────────────────────────
@@ -109,7 +113,7 @@ const rows = NAMES.map((name) => {
     const [r, g, b] = lut[Math.round((i / (STOPS - 1)) * 255)];
     return '"#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('') + '"';
   });
-  return `  static let ${idFor(name).replace(/^(\d)/, 'p$1')} = WFPalette(id: "${idFor(name)}", name: "${name}",\n`
+  return `  static let ${idFor(name).replace(/^(\d)/, 'p$1')} = WFPalette(id: "${idFor(name)}", name: "${labelFor(name)}",\n`
        + `    hex: [${sampled.join(', ')}])`;
 });
 

@@ -35,7 +35,7 @@ import { RotateSheet, SheetRisingCtx } from './RotateFade';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
 import Slider from '@react-native-community/slider';
-import { COLORMAP_NAMES } from '../assets/colormapUtils';
+import { paletteLabel, paletteNamesByLabel } from '../assets/colormapUtils';
 import { RTTY_PRESETS, type RttySettings } from '../services/DecoderClient';
 import { RTTY_BAUD_ROWS, RTTY_PARITIES, RTTY_SHIFTS, rttyStops } from '../utils/rttySpec';
 import {
@@ -76,6 +76,7 @@ import type { Textures } from '../constants/assetDensity';
 import { appAlert } from './AppAlert';
 import { autoVfoBColour, VFO_B_AUTO } from '../services/vfoAB';
 import { type WfSpeedSetting, DATA_LABEL, DATA_NOTE } from '../assets/wfSpeedCap';
+import { WF_BRIGHT_BASE, wfBrightLabel } from '../utils/wfBright';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -1346,7 +1347,7 @@ function MenuSheetBody({
   wfCoarse = 'auto', onWfCoarse,
   autoContrast = 5, onAutoContrast,
   spatialSmooth = true, onSpatialSmooth,
-  wfBrightness = 0, onWfBrightness,
+  wfBrightness = WF_BRIGHT_BASE, onWfBrightness,
   wfContrast = 0, onWfContrast,
   wfSharpness = 5, onWfSharpness,
   specShow = true, onSpecShow,
@@ -1440,7 +1441,7 @@ function MenuSheetBody({
   // server order on purpose — they're SDR-type ordered and re-sorting risks the
   // user tapping the wrong profile and disturbing an SDR in active use.
   const cmapSorted = useMemo(
-    () => [...COLORMAP_NAMES].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })),
+    () => paletteNamesByLabel(),   // ★★ 12-02 by its label ('gqrx' reads Blue Flame)
     [],
   );
   // OWRX profiles grouped per SDR (id = `sdrId|profileId`). The SDR name + in-use
@@ -1794,7 +1795,7 @@ function MenuSheetBody({
                 <TouchableOpacity style={styles.dropHeader}
                   onPress={() => setCmapOpen((o: boolean) => !o)} activeOpacity={0.7}>
                   <Text style={styles.dropHeaderText}>
-                    {colormap === 'gqrx' ? 'GQRX' : colormap.charAt(0).toUpperCase() + colormap.slice(1)}
+                    {paletteLabel(colormap)}
                   </Text>
                   <Text style={styles.dropChevron}>{cmapOpen ? '▴' : '▾'}</Text>
                 </TouchableOpacity>
@@ -1811,7 +1812,7 @@ function MenuSheetBody({
                         onPress={() => { onColormap(name); setCmapOpen(false); }}
                         activeOpacity={0.7}>
                         <Text style={[styles.dropItemText, name === colormap && styles.dropItemTextActive]}>
-                          {name === 'gqrx' ? 'GQRX' : name.charAt(0).toUpperCase() + name.slice(1)}
+                          {paletteLabel(name)}
                         </Text>
                       </TouchableOpacity>
                     ))}
@@ -1928,10 +1929,11 @@ function MenuSheetBody({
                 <SubLabel label="Waterfall — Fine" />
                 <View style={styles.sliderWrap}>
                   <Text style={styles.sliderLabel}>Brightness</Text>
-                  <NavSlider style={{flex:1}} minimumValue={-20} maximumValue={20} step={1}
+                  {/* ★★ 12-02 the slider holds the STORED dB (−15…+25) and reads stored − 5 (−20…+20): the old +5 is the new 0 */}
+                  <NavSlider style={{flex:1}} minimumValue={WF_BRIGHT_BASE - 20} maximumValue={WF_BRIGHT_BASE + 20} step={1}
                     value={wfBrightness} onValueChange={onWfBrightness ?? (() => {})}
                     minimumTrackTintColor={pt.gold.fill} maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
-                  <Text style={styles.sliderVal}>{(wfBrightness > 0 ? '+' : '') + wfBrightness} dB</Text>
+                  <Text style={styles.sliderVal}>{wfBrightLabel(wfBrightness)} dB</Text>
                 </View>
                 <View style={styles.sliderWrap}>
                   <Text style={styles.sliderLabel}>Contrast</Text>

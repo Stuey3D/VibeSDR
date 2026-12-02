@@ -1689,7 +1689,7 @@ final class UberClient: ObservableObject {
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   func start() {
-    // The LUT (Sonar Green) is set by SpikeLink on the shared buffer before start().
+    // The LUT (the default palette, Jet) is set by SpikeLink on the shared buffer before start().
     waterfall.contrast = 0          // the DSP does the contrast; the buffer just paints
     waterfall.brightness = 0
     proc.autoContrast = 5           // 10 (UberSDR's own) crushes the noise floor to black

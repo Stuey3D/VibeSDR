@@ -17,6 +17,10 @@
 
 namespace vibedsp {
 
+/** ★★ 12-02 (Stuart): the waterfall brightness DEFAULT, in dB — what used to be +5 is now shown as 0. The stored
+ *  value keeps its meaning (dB offset); only the default and the slider's label move. Mirrors src/utils/wfBright.ts. */
+constexpr double WF_BRIGHT_BASE = 5;
+
 struct SpectrumProcessorSettings {
     double autoContrast    = 5;      // dB, floor +N / ceiling −N
     double minRangeDb      = 30;     // the display window never shrinks below this
@@ -29,7 +33,7 @@ struct SpectrumProcessorSettings {
     double avgFrames       = 0;      // OWRX-style EMA weight 0…0.9
     bool   spatialSmooth   = true;
     bool   peakHold        = true;
-    double wfBrightness    = 0;      // dB, waterfall only
+    double wfBrightness    = WF_BRIGHT_BASE;   // dB, waterfall only — ★★ 12-02 default = the old +5 (src/utils/wfBright.ts)
     double wfContrast      = 0;      // range-affecting (flush) only — applied in the shader
     double wfSharpness     = 0;      // range-affecting (flush) only — applied in the shader
 };

@@ -97,6 +97,8 @@ const FLOOR_CLIMB_MAX = 12;
 // collapses onto the noise floor and the scale "zooms in" on pure noise — noise fills the screen,
 // peaks blow up, waterfall goes bright. A minimum span caps that: the noise keeps its real (small)
 // height near the bottom and there's headroom above for a signal. The classic auto-scale fix.
+import { WF_BRIGHT_BASE } from '../utils/wfBright.ts';   // ★ .ts: node runs this file directly (gen_spectrum_vectors, handheld goldens)
+
 const MIN_RANGE_DB = 30;
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -130,7 +132,8 @@ export interface SignalProcessorSettings {
   spatialSmooth:   boolean;
   /** Peak hold on/off. */
   peakHold:        boolean;
-  /** −20…+20 dB brightness offset (waterfall only). */
+  /** dB brightness offset (waterfall only): stored −15…+25, shown −20…+20 as (stored − WF_BRIGHT_BASE) —
+   *  utils/wfBright.ts. The default is WF_BRIGHT_BASE (Stuart 12-02: the old +5 is the new 0). */
   wfBrightness:    number;
   /** −10…+10 S-curve contrast (waterfall only). 0 = identity. */
   wfContrast:      number;
@@ -149,7 +152,7 @@ export const DEFAULT_PROCESSOR_SETTINGS: SignalProcessorSettings = {
   avgFrames:       0,        // FFT-smoothing weight OFF by default (0…0.9, OWRX-style)
   spatialSmooth:   true,
   peakHold:        true,
-  wfBrightness:    0,
+  wfBrightness:    WF_BRIGHT_BASE,   // ★★ 12-02 the old +5 is the new 0 (utils/wfBright.ts)
   wfContrast:      0,
   wfSharpness:     0,
 };

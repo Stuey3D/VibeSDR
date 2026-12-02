@@ -128,7 +128,7 @@ public:
             s.manualMaxDb = num(r, o, "manualMaxDb", -20); s.specFloor = num(r, o, "specFloor", 0);
             s.specPeakScale = num(r, o, "specPeakScale", 10); s.smoothingFrames = num(r, o, "smoothingFrames", 5);
             s.avgFrames = num(r, o, "avgFrames", 0); s.spatialSmooth = flag(r, o, "spatialSmooth", true);
-            s.peakHold = flag(r, o, "peakHold", true); s.wfBrightness = num(r, o, "wfBrightness", 0);
+            s.peakHold = flag(r, o, "peakHold", true); s.wfBrightness = num(r, o, "wfBrightness", vibedsp::WF_BRIGHT_BASE);
             s.wfContrast = num(r, o, "wfContrast", 0); s.wfSharpness = num(r, o, "wfSharpness", 0);
             en.setSettings(s);
             return jsi::Value::undefined();

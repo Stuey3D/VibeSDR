@@ -12,6 +12,7 @@ import { dabOnlyFrom } from './dabOnly';
 import { onlyModeFrom, onlyModeNote, onlyModeWhy } from './onlyMode';   // ★★ V12 the only mode — any whole-radio mode (the app reads the same)   // ★★ V12 DAB only — the rule (the app's src/services/dabOnly.ts reads the same)
 import { portLabel, portNamesFrom } from '../../../src/utils/antennaPortNames';
 import { landingMarkupHtml } from '../../../src/utils/landingMarkup';
+import { WF_BRIGHT_V, WF_BRIGHT_V_KEY, migrateWfBright, readWfBrightView, wfBrightLabel } from '../../../src/utils/wfBright';
 import { meshSortParse, meshSortOffered, MESH_SORT_KEY, type MeshSort } from '../../../src/utils/meshRoute';   // ★★ beta96 the NODES list's order
 import { meshNetsParse, meshNetsSerial, meshNetFilter, meshNetToggles, meshNetsToggle, MESH_NETS_KEY, type MeshNets } from '../../../src/services/meshNets';   // ★★ beta98
 // ★ V12 METEOR LRPT's MAP OUTLINE (the rule: src/utils/lrptOutline.ts; the drawing: lrptOutlineDom.ts)
@@ -142,7 +143,7 @@ import { tickStep, fmtTick } from './freqScale';
 import { resolveAuth, resolveAdminOverride, withAuth, fetchAuthChallenge, vibeAuthToken, readAuthUrl, setReadAuth, readAuthHeld,
          readAuthQuery, type AuthState } from './auth';
 import { viewTabOf, viewTabUrl, viewTabAuthOf, pinPairOf, AMAP_CHANNEL } from './viewTab';   // ★★★ 11-30 the viewer maps' own tabs
-import { COLORMAP_NAMES } from '../../../src/assets/colormapUtils';
+import { DEFAULT_PALETTE, paletteLabel, paletteNamesByLabel } from '../../../src/assets/colormapUtils';
 import { stepsForFreq } from '../../../src/services/sdrTypes';
 import { lockedWindow as sharedLockedWindow, reachesFmBand } from '../../../src/utils/tuneWindow';
 import { serverZoneAt } from '../../../src/utils/serverZone';   // ★ the receiver's clock from OUR tz rules (2026-11-12)
@@ -460,13 +461,23 @@ function localPrefs(): Record<string, unknown> {
  *     master into this server as overrides and nothing would ever follow master again. */
 function prefs(): Record<string, unknown> {
   const local = localPrefs();
-  const mv = masterView();
+  // ★★ 12-02 a master view saved by an older page (no wfBrightV) reads its untouched 0 as the new default (wfBright.ts)
+  const mv = readWfBrightView(masterView());
   return Object.keys(mv).length ? { ...mv, ...local } : local;
 }
 function savePref(k: string, v: unknown) {
   const p = localPrefs(); p[k] = v;
+  if (k === 'wfBrightness') p[WF_BRIGHT_V_KEY] = WF_BRIGHT_V;   // ★★ 12-02 a value set here is in the new reading (wfBright.ts)
   localStorage.setItem(LS_PREFS, JSON.stringify(p));
 }
+/* ★★ 12-02 WATERFALL BRIGHTNESS: THE OLD +5 IS THE NEW 0 (src/utils/wfBright.ts) — once per browser, before anything reads
+ *  the prefs: this server's own untouched 0 (the old default) becomes 5; any other value is the listener's and stays.
+ *  The marker (wfBrightV, a VIEW_KEY) travels with SAVE FOR ALL and the settings file, so neither is migrated twice. */
+// ★ Only where a brightness IS stored: a server with no view of its own (RESET, SAVE FOR ALL) is left with no keys at all.
+try {
+  const lp = localPrefs();
+  if ('wfBrightness' in lp && migrateWfBright(lp)) localStorage.setItem(LS_PREFS, JSON.stringify(lp));
+} catch { /* private mode: nothing stored to migrate */ }
 
 // ── Splash ───────────────────────────────────────────────────────────────────
 
@@ -1776,7 +1787,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
   const canvas = $<HTMLCanvasElement>('wf');
   const p = prefs();
   wf = new Waterfall(canvas, {
-    palette: (p.palette as string) || 'gqrx',
+    palette: (p.palette as string) || DEFAULT_PALETTE,   // ★★ 12-02 Jet, as the app (a saved palette is kept)
     // The pref stores the SLIDER's value (0-60 percent), not a fraction.
     specRatio: typeof p.specRatio === 'number' ? p.specRatio / 100 : 0.25,
   });
@@ -22153,9 +22164,9 @@ function buildMenu() {
   // feeds SignalProcessor, which is the APP's module — so a setting here does
   // exactly what the same setting does on the phone.
   const pal = $<HTMLSelectElement>('palette');
-  for (const name of [...COLORMAP_NAMES].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))) {
+  for (const name of paletteNamesByLabel()) {   // ★★ 12-02 by its label: 'gqrx' reads Blue Flame (the key is kept)
     const o = document.createElement('option');
-    o.value = name; o.textContent = name;
+    o.value = name; o.textContent = paletteLabel(name);
     pal.appendChild(o);
   }
   pal.value = wf!.palette;
@@ -22192,7 +22203,8 @@ function buildMenu() {
   slider('minDb', 'minDbVal', (v) => String(v), () => pushManual(), 'minDb');
   slider('maxDb', 'maxDbVal', (v) => String(v), () => pushManual(), 'maxDb');
 
-  slider('bright', 'brightVal', (v) => String(v),
+  // ★★ 12-02 the input holds the STORED dB (index.html: −15…+25, default 5) and reads stored − 5 (wfBright.ts)
+  slider('bright', 'brightVal', (v) => wfBrightLabel(v),
     (v) => wf!.applySettings({ wfBrightness: v }), 'wfBrightness');
   // ★ MOUSE WHEEL — zoom (0) or tune (1). Remembered, like the app's.
   segment('wheelAction', 'v', (v) => { wheelTunes = v === 1; }, 'wheelAction');
@@ -22296,7 +22308,10 @@ function buildMenu() {
     for (const [k, v] of Object.entries(file.ls)) { try { localStorage.setItem(k, v); } catch { /* private mode */ } }
     if (counts.view) {
       const lp = localPrefs();
-      Object.assign(lp, file.view);
+      // ★★ 12-02 a file from an older page (no wfBrightV) carries the old reading of brightness (wfBright.ts)
+      const v = file.view as Record<string, unknown>;
+      if (v.wfBrightness !== undefined) migrateWfBright(v);
+      Object.assign(lp, v);
       localStorage.setItem(LS_PREFS, JSON.stringify(lp));
     }
     try { sessionStorage.setItem('vsSettingsImported', SF.settingsCountWords(counts)); } catch { /* private mode: no pill after the reload */ }
@@ -22362,7 +22377,7 @@ function buildMenu() {
 
   // Back to the app's defaults, without hunting every slider.
   $('dispReset').onclick = () => {
-    for (const k of ['autoContrast', 'minDb', 'maxDb', 'wfBrightness', 'wfContrast',
+    for (const k of ['autoContrast', 'minDb', 'maxDb', 'wfBrightness', 'wfBrightV', 'wfContrast',
                      'wfSharpness', 'smoothingFrames', 'specFloor', 'specPeakScale',
                      'specAlpha', 'specRatio', 'spatialSmooth', 'peakHold', 'specShow',
                      'wfCoarse', 'palette', 'knownLabels']) {

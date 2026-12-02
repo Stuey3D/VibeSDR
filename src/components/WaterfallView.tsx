@@ -83,7 +83,7 @@ import {
 } from 'react-native-reanimated';
 import { INACTIVE_INTENSITY, SWITCH_FADE_MS } from '../services/vfoAB';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { getColorLUT } from '../assets/colormapUtils';
+import { DEFAULT_PALETTE, getColorLUT } from '../assets/colormapUtils';
 import type { SDRStatus } from '../services/UberSDRClient';
 import { FramePool, type FrameSlot } from '../services/framePool';
 /** Pooled jitter-buffer slots kept for reuse: the queue's bound (3) + the push before the bound bites + the one
@@ -111,6 +111,7 @@ import { layerWriteRow, makeToIdx, medianOf, newLayerRing, newWideState, parseWi
 import { setWideSink } from '../services/wideRowBus';
 import { contAtWholeRow, contPace, easeAt, easeCompose, paceToCont, paceToSettled, PLAYOUT_MS, rowPace, rowRate, shownRate, traceLagMs } from '../utils/wfPace';
 import { gapArrival, gapDraw, gapLogOn, gapPacerSlip } from '../utils/frameGapLog';
+import { WF_BRIGHT_BASE } from '../utils/wfBright';
 
 // ── Layout constants (vibeWaterfall.ts v1.5) ──────────────────────────────────
 
@@ -682,13 +683,13 @@ function WaterfallView({
   frameSink, binCount, centerHz, bwHz, tuneHz, needleOffsetHz = 0,
   filterLow = -3000, filterHigh = 3000,
   dbMin = -120, dbMax = -20, dbOffset = 0, wfCoarse = 'auto',
-  colormap = 'gqrx', width, height, bottomGuard = 0,
+  colormap = DEFAULT_PALETTE, width, height, bottomGuard = 0,
   ituRegion = 1, fontFamily = 'Atkinson Hyperlegible',
   onPanDelta, onZoomDelta, onTapTune, onPinchZoom,
   specShow = true, specFrac = 0.26,
   autoContrast = 5, specSmoothing = 5, avgFrames = 0, specFloor = 0, specPeakScale = 10,
   peakHold = true, spatialSmooth = true,
-  wfBrightness = 0, wfContrast = 0, wfSharpness = 0, minRangeDb = 30, clipFloorDb = null,
+  wfBrightness = WF_BRIGHT_BASE, wfContrast = 0, wfSharpness = 0, minRangeDb = 30, clipFloorDb = null,
   frameRate = '20fps', wfScroll = 'sharp', feedFloorFps = 3.3, needleColor = '#ff2020', needleIntensity = 5, needleFrost = 0,
   needleHidden = false, wideVfo = false, needleLabel, tunedStation = null, secondVfo = null, activeVfo = null,
   bgImageUrl = null, bgOpacity = 0, stationId = null, onStationIdHeight, stationIdRight = 6, stationIdLeft,

@@ -19,6 +19,15 @@ final class SignalProcessor {
   /// crushes the noise floor to black; 5 is what VibeSDR ships.
   var autoContrast: Double = 5
 
+  /// ★★ 12-02 (Stuart: "+5 is the sweet spot … being able to see the grain on the noise floor allows the faintest
+  /// signals to be seen easier"). The phone's waterfall brightness is a dB offset added before the window
+  /// (signalProcessor.ts brightDb), and its DEFAULT is now +5 dB (src/utils/wfBright.ts WF_BRIGHT_BASE). Jr had no
+  /// dB brightness at all — its Brightness crown is a lift applied AFTER the clip (WaterfallBuffer.buildTone), which
+  /// cannot show grain below the floor — so the port gains the phone's default here, the same maths as the phone.
+  /// The auto-range above is untouched; only the normalise line reads it.
+  static let wfBrightBaseDb: Double = 5
+  var brightDb: Double = SignalProcessor.wfBrightBaseDb
+
   /// ★★ MANUAL RANGE. Auto-contrast guesses wrong exactly when a strong signal dominates the
   /// span — which is when you most want to fix it, and until now Jr had no way to
   /// (briefs/BRIEF-jr-display-manual-range.md §2: "the one real gap is RANGE").
@@ -244,7 +253,7 @@ final class SignalProcessor {
     tmp.withUnsafeBufferPointer { t in
       outRow.withUnsafeMutableBufferPointer { o in
         for j in 0..<n {
-          let nrm = max(0, min(1, (Double(t[j]) - actualMinDb) * inv))
+          let nrm = max(0, min(1, (Double(t[j]) + brightDb - actualMinDb) * inv))
           var mag = nrm * 255
           mag = mag < clipThreshold ? 0 : ((mag - clipThreshold) / (255 - clipThreshold)) * 255
           o[j] = UInt8(max(0, min(255, mag.rounded())))

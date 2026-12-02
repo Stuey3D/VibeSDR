@@ -46,6 +46,8 @@ export const VIEW_KEYS = [
   // ★★ 2026-11-12, when SAVE FOR ALL moved under the categories to carry the whole menu: the rest of DISPLAY (speed up
   //    while tuning, DATA, signal labels) and of CONTROLS (mouse wheel, frequency at pointer, tuck away tune and zoom).
   'wfBoost', 'wfData', 'knownLabels', 'wheelAction', 'ptrFreq', 'padTuck',
+  // ★★ 12-02 the marker that says wfBrightness is in the new reading (src/utils/wfBright.ts) — travels WITH it
+  'wfBrightV',
 ] as const;
 
 import { PERSONAL_LS_KEYS } from '../../../src/utils/settingsKeys.ts';   // ★★ b100 page diet: not the whole settings file

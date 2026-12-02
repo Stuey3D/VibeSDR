@@ -50,6 +50,12 @@ export const COLORMAPS_POS: Record<string, Array<[number, string]>> = {
   'Kiwi':    [[0,'#000000'],[31,'#0000ff'],[71,'#00ffff'],[95,'#00ff00'],[115,'#ffff00'],[183,'#ff0000'],[255,'#ff0080']],
   'CuteSDR': [[0,'#000000'],[43,'#0000ff'],[87,'#00ffff'],[120,'#00ff00'],[154,'#ffff00'],[217,'#ff0000'],[255,'#ff0080']],
   'SdrDx':   [[0,'#000000'],[20,'#000080'],[60,'#0000ff'],[150,'#ffff00'],[180,'#ff0000'],[210,'#ffffff'],[255,'#ffffff']],
+  // ★★ 12-02 (Stuart) TRAFFIC LIGHT — VibeSDR's own: the signal meter's colours (src/constants/faceplate.ts meterGradHigh —
+  //    #00dd44 green, #ffaa00 amber, #ff4400 red; one set for every UI theme) laid weak → strong as green → amber → red.
+  //    A DARK FLOOR (black, then a dim green) so the noise grain shows at the default brightness (src/utils/wfBright.ts)
+  //    without washing the background green. The meter's deepest red (#bb1100) is left out: the strongest signal must be
+  //    the brightest colour on a waterfall, not darker than the one below it.
+  'Traffic Light': [[0,'#000000'],[48,'#00230b'],[120,'#00dd44'],[180,'#ffaa00'],[235,'#ff4400'],[255,'#ff4400']],
 };
 
 export type BandEntry = [number, number, number, string]; // [freqLow, freqHigh, regionMask, label]
