@@ -193,6 +193,16 @@ template <class F> bool eachMc(Chips& ch, bool fsk, double nominal, const char* 
     return false;
 }
 
+/** ★★ THE FRAME ENDS HERE (12-02, the Pi 500's "Renault 85 PSI · -21 °C"): true when at least `k` more valid Manchester
+ *  bits follow the `nBits` read from `pos` — i.e. this is the head of a LONGER frame of another family (a Hyundai/Kia
+ *  VDO frame read as Renault: its first nine bytes pass Renault's CRC-8 one time in 256, and a parked car repeats the
+ *  same frame every minute; a BMW Gen4/5 frame read as the 8-byte Audi alert). Every corpus Renault frame ends at once
+ *  (0 more Manchester bits). */
+inline bool continues(const Bits& c, size_t pos, int nBits, int k = 8) {
+    Bits e;
+    return mcRead(c, pos, nBits + k, false, e);   // either convention: a pair is valid when its two chips differ
+}
+
 /** A run of BITS ("0111 1111", spaces ignored) as the chips Manchester sends for it — for syncs that the notes give
  *  after decoding. */
 inline std::string mcPat(const char* bits, bool hiLoIsOne) {
@@ -686,6 +696,9 @@ inline bool bmwHuf(Chips& ch, std::vector<Reading>& out) {
                 if (!mcRead(c, p + patLen(kSync), 8 * len, true, d)) continue;
                 const auto by = pack(d);
                 if (crc8(by.data(), size_t(len), 0x2F, 0xAA) != 0 || allSame(by.data(), size_t(len))) continue;
+                /* ★★ (12-02, the Pi 500's "Audi pressure alert · 28 PSI · 112 °C"): the 8-byte alert is Audi's own — brand
+                 *  0x88 — and ends there. A BMW Gen4/5 frame's first eight bytes pass this CRC one time in 256. */
+                if (len == 8 && (by[0] != 0x88 || continues(c, p + patLen(kSync), 64))) continue;
                 const uint32_t id = uint32_t(by[1]) << 24 | uint32_t(by[2]) << 16 | uint32_t(by[3]) << 8 | by[4];
                 if (id == 0 || id == 0xFFFFFFFF) continue;
                 Reading r = tyre("BMW / Audi", len == 11 ? "BMW Gen4/Gen5" : "Audi pressure alert", 27, id, false);
@@ -807,6 +820,7 @@ inline bool tyreGuard400(Chips& ch, std::vector<Reading>& out) {
 inline bool schraderMoto(Chips& ch, std::vector<Reading>& out) {
     return eachMcBits(ch, false, 122, "1111 1111 1111", 56, [&](const std::vector<uint8_t>& by, const Bits&) {
         if (crc8(by.data(), 7, 0x07, 0xE0) != 0 || allSame(by.data(), 7)) return false;
+        if ((by[0] & 0xFC) != 0xFC) return false;   // ★★ (12-02) the six fixed ones the frame starts with
         const uint32_t id = uint32_t(by[0] & 0x03) << 22 | uint32_t(by[1]) << 14 | uint32_t(by[2]) << 6 | (by[3] >> 2);
         if (id == 0 || id == 0xFFFFFF) return false;
         Reading r = tyre("Schrader", "Schrader RDC3 (motorcycle)", 33, id, false);
@@ -922,8 +936,20 @@ constexpr const char* kVdoSync = "1010 1010 1010 1001";
 /** RENAULT (Clio, Captur, Zoe; maybe Dacia) — tpms_renault.c notes: 9 bytes; flags (6 bits), pressure (10 bits ×
  *  0.75 kPa), temperature (°C + 30), ID (24 bits, LITTLE-endian), 2 unknown bytes, CRC-8 poly 0x07 init 0.
  *  STRONG: CRC-8 behind the 16-chip sync. */
+inline bool renaultFrame(const std::vector<uint8_t>& by, std::vector<Reading>& out);
 inline bool renault(Chips& ch, std::vector<Reading>& out) {
-    return eachMc(ch, true, 52, kVdoSync, 72, false, [&](const std::vector<uint8_t>& by, const Bits&) {
+    const size_t ns = patLen(kVdoSync);
+    for (const Bits& c : ch.rows(true, 52))
+        for (size_t p = findChips(c, kVdoSync); p != size_t(-1); p = findChips(c, kVdoSync, p + 1)) {
+            Bits d;
+            if (!mcRead(c, p + ns, 72, false, d)) continue;
+            if (continues(c, p + ns, 72)) continue;   // ★★ the head of a longer frame (see continues): not a Renault
+            if (renaultFrame(pack(d), out)) return true;
+        }
+    return false;
+}
+inline bool renaultFrame(const std::vector<uint8_t>& by, std::vector<Reading>& out) {
+    {
         if (crc8(by.data(), 8, 0x07, 0x00) != by[8] || allSame(by.data(), 9)) return false;
         const uint32_t id = uint32_t(by[5]) << 16 | uint32_t(by[4]) << 8 | by[3];
         Reading r = tyre("Renault", "Renault", 5, id, false);
@@ -932,7 +958,7 @@ inline bool renault(Chips& ch, std::vector<Reading>& out) {
         if (!plausible(r.kpa, r.tempC)) return false;
         out.push_back(r);
         return true;
-    });
+    }
 }
 /** RENAULT 0435R (VDO S180052064Z: Mégane III, Scénic III, Laguna III, Fluence, Zoe) — tpms_renault_0435r.c notes:
  *  9 bytes; ID (3), flags (seen only 0xC0), pressure (raw ÷ 0.75 kPa), temperature (°C + 50), centripetal acceleration,

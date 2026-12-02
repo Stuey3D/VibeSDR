@@ -1862,6 +1862,80 @@ static void testSec2() {
  *  Funkbus check nibble. */
 static void testCleanIsm() {
     printf("\n── clean-room ISM rewrite: the spec's worked examples ──\n");
+    /* ★★ THE PI 500's 433 MHz SUSPECTS (12-02, 15:50–16:24 UTC, ~7 °C): "Renault · 85 PSI · -21 °C" ×11, "Audi pressure
+     *  alert · 28 PSI · 112 °C", "Schrader RDC3 · 62 PSI · -33 °C", "Auriol HG02832 · 51.2 °C". A sweep of 1500 random
+     *  Hyundai/Kia VDO frames had 4 also read as Renault (e.g. 659 kPa / -19 °C: the head of the longer frame passed
+     *  Renault's CRC-8), and 1500 BMW Gen5 frames had 3 also read as the 8-byte Audi alert — the pre-rewrite build the
+     *  same (black box). These exact frames must now be their own make only. */
+    {
+        auto runAt250 = [](const Runs& r, bool fsk, uint32_t seed) {
+            Sig s{r}; s.fsk = fsk; s.devHz = 38e3; s.offHz = 60e3; s.startS = 0.1;   // the detector learns the noise first
+            return runFront(synth({s}, 250e3, 0.25, 0.02, seed), 250e3);
+        };
+        for (int pass = 0; pass < 2; ++pass) {
+            std::mt19937 rng(12345);
+            const std::vector<int> hit = pass == 0 ? std::vector<int>{33, 370, 747, 1135} : std::vector<int>{68, 454, 1066};
+            for (int k = 0, h = 0; k <= hit.back(); ++k) {
+                const uint32_t id = rng(); const int p = 120 + int(rng() % 100), t = int(rng() % 40) - 5;
+                Runs r;
+                if (pass == 0) r = hyundaiVdoTx(id, p, t);
+                else {
+                    const uint8_t s7 = uint8_t(rng()), s8 = uint8_t(rng()), s9 = uint8_t(rng());
+                    std::vector<uint8_t> by = { 0x03, uint8_t(id >> 24), uint8_t(id >> 16), uint8_t(id >> 8), uint8_t(id), uint8_t(p / 2), uint8_t(t + 52), s7, s8, s9 };
+                    by.push_back(crc8(by.data(), 10, 0x2F, 0xAA));
+                    std::string c = "1010 1010 1010 1010 1010 1010 0101 1001"; mcChips(c, bytesToBits(by), true); r = chipsToRuns(c + "0", 25);
+                }
+                if (k != hit[size_t(h)]) continue;
+                ++h;
+                const auto got = runAt250(r, true, uint32_t(k + 1));
+                const char* want = pass == 0 ? "Hyundai / Kia" : "BMW Gen4/Gen5";
+                bool mine = false, other = false;
+                for (const auto& o : got) { if (o.model.find(want) != std::string::npos) mine = true; else other = true; }
+                CHECK(mine && !other, "%s frame %d: read as its own make only (%zu readings%s%s)", want, k, got.size(),
+                      got.empty() ? "" : ", e.g. ", got.empty() ? "" : got.back().model.c_str());
+            }
+        }
+        // a Renault frame with more Manchester after it is the head of something longer: not a Renault
+        {
+            std::vector<uint8_t> by = { 0xD1, 0x26, 37, 0x93, 0xF2, 0x87, 0xFF, 0xFF };
+            by.push_back(crc8(by.data(), 8, 0x07, 0)); by.push_back(0x5A); by.push_back(0xC3);
+            const auto got = runAt250(vdoTx(bytesToBits(by)), true, 5);
+            CHECK(!findModel(got, "Renault"), "a Renault head followed by two more bytes is not a Renault");
+        }
+        // the 8-byte alert is Audi's (brand 0x88) and nobody else's
+        {
+            std::vector<uint8_t> by = { 0x03, 0x12, 0x34, 0x56, 0x78, 90, 7 + 52 };
+            for (int k = 0; k < 256; ++k) { by.push_back(uint8_t(k)); if (crc8(by.data(), 8, 0x2F, 0xAA) == 0) break; by.pop_back(); }
+            std::string c = "1010 1010 1010 1010 1010 1010 0101 1001"; mcChips(c, bytesToBits(by), true);
+            CHECK(!findModel(runAt250(chipsToRuns(c + "0", 25), true, 6), "Audi"), "an 8-byte alert from brand 0x03 is not an Audi alert");
+            by[0] = 0x88; by.pop_back();
+            for (int k = 0; k < 256; ++k) { by.push_back(uint8_t(k)); if (crc8(by.data(), 8, 0x2F, 0xAA) == 0) break; by.pop_back(); }
+            c = "1010 1010 1010 1010 1010 1010 0101 1001"; mcChips(c, bytesToBits(by), true);
+            const auto got = runAt250(chipsToRuns(c + "0", 25), true, 7);
+            const Reading* r = findModel(got, "Audi pressure alert");
+            CHECK(r && approx(r->kpa, 220.5, 0.01) && approx(r->tempC, 7, 1e-9), "Audi alert 32 PSI / 7 °C round trip");
+        }
+        // plausible values (32 PSI, 7 °C) round trip: Renault, RDC3
+        { const Reading* r = nullptr; auto g = runAt250(renaultTx(0x87F293, 294, 7), true, 8); r = findModel(g, "Renault");
+          CHECK(r && approx(r->kpa, 220.5, 0.01) && approx(r->tempC, 7, 1e-9), "Renault 32 PSI / 7 °C round trip"); }
+        { Sig s{repeatRuns(motoTx(0x420B3D, 441, 7), 2, 8000)}; s.offHz = 60e3;
+          const auto g = runFront(synth({s}, 250e3, 0.2, 0.02, 9), 250e3); const Reading* r = findModel(g, "RDC3");
+          CHECK(r && approx(r->kpa, 220.5, 0.01) && approx(r->tempC, 7, 1e-9), "RDC3 32 PSI / 7 °C round trip"); }
+        // RDC3: a frame whose CRC passes but without the six fixed ones is refused
+        { std::vector<uint8_t> by = { 0x3C, 0x10, 0x82, 0xF5, 0xB9, 57 }; by.push_back(crc8(by.data(), 6, 0x07, 0xE0));
+          Bits d(12, 1); Bits bb = bytesToBits(by); d.insert(d.end(), bb.begin(), bb.end());
+          std::string c = "0101 01"; mcChips(c, d, false);
+          Sig s{repeatRuns(chipsToRuns(c + "10", 122), 2, 8000)}; s.offHz = 60e3;
+          CHECK(!findModel(runFront(synth({s}, 250e3, 0.2, 0.02, 10), 250e3), "RDC3"), "RDC3 without its six fixed ones is refused"); }
+        // HG02832: an 8-bit check — listed only once heard twice alike
+        { Tx tx; for (int q = 0; q < 4; ++q) { tx.mark(864); tx.space(844); }
+          std::vector<uint8_t> by = { 0x5A, 64, 0x00, 70 }; const uint8_t x = uint8_t(by[0] ^ by[1] ^ by[2] ^ by[3]); by.push_back(crc8(&x, 1, 0x31, 0x53));
+          for (uint8_t b : bytesToBits(by)) { tx.mark(b ? 612 : 252); tx.space(b ? 232 : 600); }
+          tx.space(20000);
+          Sig s{tx.r}; s.offHz = 60e3;
+          const auto g = runFront(synth({s}, 250e3, 0.1, 0.02, 11), 250e3); const Reading* r = findModel(g, "HG02832");
+          CHECK(r && r->confirm && approx(r->tempC, 7, 1e-9) && approx(r->hum, 64, 1e-9), "HG02832 7 °C / 64 %% round trip, confirm set"); }
+    }
     /* ★★ KEYS DETECTED (Stuart 12-02): one row per remote, and the row says which of its buttons have been heard */
     {
         Tracker tr;
