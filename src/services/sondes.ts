@@ -7,10 +7,17 @@
  *   WebView draw the same ones), every field escaped.
  * ★ NEVER A GUESSED PTU: the server sends `temp` only once the sonde's whole calibration is in (`cal` of `calOf`: 51
  *   subframes for an RS41, 6 channels for a DFM; calOf 0 = this type's temperature is not decoded); until then the line
- *   says how much has arrived. Humidity and pressure are not decoded at all.
+ *   says how much has arrived. ★ b101 the same for an RS41's humidity (`rh`, with its dew point `dew`) and, on an
+ *   RS41-SGP, its pressure (`pres`) — vibe_rs41.h, UNVERIFIED ON AIR; absent until the calibration is whole.
+ * ★ b101 TRACKS ON EVERY SONDE (Stuart 12-01: "can we put trails on all of them, as unlike aircraft the map shouldn't get
+ *   too busy with them"): sondeAllTrails — each segment in its own ALTITUDE's colour, the aircraft scale (adsbList.ts
+ *   ALT_HUES) carried on above its top for the stratosphere (sondeAltColour).
  */
 
 import { rangeBearing, type LatLon, type TrackItem, type TrackRow } from './tracks';
+import { ALT_HUES } from './adsbList';
+import type { KnownSignal } from '../utils/knownSignals';
+import type { MapWfModel } from '../utils/mapWfModel';
 
 /** One sonde from the report (vibe_rs41_service.h Tracker::json). */
 export interface Sonde {
@@ -18,6 +25,12 @@ export interface Sonde {
   age: number; n: number; frame: number; cal: number; calOf: number;
   lat?: number; lon?: number; alt?: number; climb?: number; speed?: number; heading?: number; sats?: number;
   posAge?: number; maxAlt?: number; temp?: number; batt?: number; enc?: boolean; gpsTime?: number;
+  /** ★ b101 relative humidity % (over water), its dew point °C, and an RS41-SGP's pressure hPa — RS41 only, only with the
+   *  whole calibration (the server sends none before); unverified on air */
+  rh?: number; dew?: number; pres?: number;
+  /** ★ b101 the server HOLDS an RS41's PTU while it is on the ground (no GPS fix ever, start phase): its readings there
+   *  were not trustworthy on air (−70 °C on a +5 °C night, Stuart's Sony 12-02) */
+  held?: boolean;
   /** ★ beta96 the last frame's SNR: S/N in the scan's box (dB) — only from a server that says so (report snrv ≥ 2; an
    *  older one sent the demodulator's eye figure, which saturates near 5 dB) */
   snr?: number;
@@ -38,6 +51,15 @@ const num = (v: unknown): number | undefined => (typeof v === 'number' && isFini
 const lat = (v: unknown) => { const x = num(v); return x != null && Math.abs(x) <= 90 ? x : undefined; };
 const lon = (v: unknown) => { const x = num(v); return x != null && Math.abs(x) <= 180 ? x : undefined; };
 
+const inR = (v: unknown, lo: number, hi: number) => { const x = num(v); return x != null && x >= lo && x <= hi ? x : undefined; };
+function ptuOf(s: Record<string, unknown>): Pick<Sonde, 'rh' | 'dew' | 'pres'> {
+  const o: Pick<Sonde, 'rh' | 'dew' | 'pres'> = {};
+  const rh = inR(s.rh, 0, 100), dew = inR(s.dew, -120, 60), pres = inR(s.pres, 1, 1100);
+  if (rh != null) o.rh = rh;
+  if (dew != null && rh != null) o.dew = dew;
+  if (pres != null) o.pres = pres;
+  return o;
+}
 /** Parse a report defensively (bounded; control characters out; bad numbers dropped). Null = not one. */
 export function parseSondeReport(m: unknown): SondeReport | null {
   const o = m as Record<string, unknown> | null;
@@ -67,6 +89,9 @@ export function parseSondeReport(m: unknown): SondeReport | null {
       posAge: num(s.posAge), maxAlt: num(s.maxAlt),
       temp: calOf > 0 && cal >= calOf ? num(s.temp) : undefined,   // ★ a temperature with an incomplete calibration is not shown
       batt: num(s.batt), enc: s.enc === true, gpsTime: num(s.gpsTime), track,
+      // ★ b101 humidity / dew point / pressure: only beside a whole calibration, and only where the air can hold them
+      ...(calOf > 0 && cal >= calOf ? ptuOf(s) : {}),
+      ...(s.ptuHeld === true ? { held: true } : {}),
       ...(snrOk && num(s.snr) != null ? { snr: num(s.snr) } : {}),
     });
   }
@@ -126,16 +151,36 @@ export function sondeLine(s: Sonde): string {
 /** The temperature, or how far the calibration has got — never a guess. */
 export function sondeTemp(s: Sonde): string {
   if (s.temp != null) return `${s.temp < 0 ? '\u2212' : ''}${Math.abs(s.temp).toFixed(1)} \u00b0C`;
+  if (s.held) return 'weather readings held until launch (no GPS fix yet)';
   if (!s.calOf) return 'temperature not decoded for this type';
-  return s.cal >= s.calOf ? 'temperature not decoded' : `not yet calibrated (${s.cal} of ${s.calOf})`;
+  // ★ b101 each server gathers a sonde's calibration from the frames IT hears — a server that joined late is part-way
+  //   while another has it whole: the words say it is in progress, never a fault
+  return s.cal >= s.calOf ? 'temperature not decoded' : `calibrating (${s.cal} of ${s.calOf} received)`;
+}
+/** ★ b101 "−64.0 °C" with a real minus. */
+function degC(v: number): string { return `${v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)} °C`; }
+/** ★ b101 The weather the sonde measures, for its card: "−64.0 °C · 12 %RH · dew point −79.3 °C · 85.3 hPa" — or the
+ *  calibration's progress, never a guess. Humidity and pressure are UNVERIFIED ON AIR (vibe_rs41.h). */
+export function sondeWeather(s: Sonde): string {
+  if (s.temp == null) return sondeTemp(s);
+  const parts = [degC(s.temp)];
+  if (s.rh != null) parts.push(`${Math.round(s.rh)} %RH`);
+  if (s.dew != null) parts.push(`dew point ${degC(s.dew)}`);
+  if (s.pres != null) parts.push(`${s.pres < 100 ? s.pres.toFixed(1) : Math.round(s.pres)} hPa`);
+  return parts.join(' · ');
 }
 /** The second line: where it was heard, its state, the temperature (or the calibration's progress). */
 export function sondeDetail(s: Sonde): string {
   const parts = [sondeMHz(s.hz)];
   if (s.enc) parts.push('encrypted (military RS41-SGM) — no position');
   else if (s.lat == null) parts.push('no GPS fix yet');
-  else if (s.climb != null && s.climb < -2 && s.maxAlt != null && s.alt != null && s.maxAlt - s.alt > 300) parts.push(`descending — burst near ${Math.round(s.maxAlt).toLocaleString('en-GB')} m`);
-  if (!s.enc) parts.push(sondeTemp(s));
+  else if (sondeDescending(s)) {
+    // ★★ b101 a burst is claimed only where THIS server saw the climb before the fall (sondeBurst); a sonde first heard on
+    //   its way down only says the highest it was heard (Stuart's Sony 12-02: "burst near 12,018 m" for a 17,717 m burst)
+    const b = sondeBurst(s);
+    parts.push(b ? `descending — burst near ${Math.round(b.alt).toLocaleString('en-GB')} m` : `descending · highest heard ${Math.round(s.maxAlt!).toLocaleString('en-GB')} m`);
+  }
+  if (!s.enc) parts.push(sondeTemp(s) + (s.temp != null && s.rh != null ? ` · ${Math.round(s.rh)} %RH` : ''));
   return parts.join(' · ');
 }
 /** The status line: the band, how many, the gain. */
@@ -171,13 +216,88 @@ export function sondeIcon(s?: Sonde): { html: string; w: number; h: number } {
 export function sondeCard(s: Sonde): string {
   const pos = s.lat != null && s.lon != null
     ? `<br>${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}${s.speed != null ? ` \u00b7 ${s.speed.toFixed(1)} m/s towards ${Math.round(s.heading ?? 0)}\u00b0` : ''}` : '';
-  return `<b>${esc(sondeLine(s))}</b><br>${esc(sondeDetail(s))}${pos}<br><small>${s.n} frame${s.n === 1 ? '' : 's'} \u00b7 last ${esc(sondeAge(s.age))}`
+  // ★ b101 the weather line: temperature, humidity, dew point, pressure (an RS41-SGP's) — what it is up there for
+  const wx = !s.enc && s.temp != null && (s.rh != null || s.pres != null) ? `<br>${esc(sondeWeather(s))}` : '';
+  return `<b>${esc(sondeLine(s))}</b><br>${esc(sondeDetail(s))}${wx}${pos}<br><small>${s.n} frame${s.n === 1 ? '' : 's'} \u00b7 last ${esc(sondeAge(s.age))}`
     + `${s.sats != null ? ` \u00b7 ${s.sats} satellites` : ''}</small>`;
 }
 /** A sonde's track, [lat, lon] oldest first (the map's trail — from the report, never a request). */
 export function sondeTrail(r: SondeReport | null, key: string): [number, number][] {
   const s = r?.sondes.find((x) => x.serial === key);
   return s ? s.track.map((p) => [p[0], p[1]] as [number, number]) : [];
+}
+/* ★★ b101 THE ALTITUDE COLOUR FOR A SONDE (Stuart 12-01): the aircraft scale UNCHANGED up to its top (40 000 ft ≈ 12.2 km,
+ *  adsbList.ts ALT_HUES — orange-red at the ground through to violet), then carried on for the stratosphere where only
+ *  balloons go: violet → magenta by 20 km, then paling towards white by 35 km (a burst height). The hue never wraps
+ *  back to red, so the ground and the top of a flight are never confused. Dark theme's lightness (62 %), as the aircraft
+ *  list's own copy; the trails are drawn on a dark casing so the pale top still reads on a light map. */
+export const SONDE_ALT_TOP_M = 35000;
+const FT = 0.3048;
+export function sondeAltColour(m: number): string {
+  const ft = Math.round((Number.isFinite(m) ? Math.max(0, m) : 0) / FT * 100) / 100;   // (to 0.01 ft: a metres round trip lands on the aircraft scale exactly)
+  const top = ALT_HUES[ALT_HUES.length - 1];
+  if (ft <= top[0] + 1e-6) {   // (metres → feet round trips land a hair over)
+    let h = top[1];
+    for (let i = 1; i < ALT_HUES.length; i++) {
+      const [a0, h0] = ALT_HUES[i - 1], [a1, h1] = ALT_HUES[i];
+      if (ft <= a1) { h = h0 + (h1 - h0) * (ft - a0) / (a1 - a0); break; }
+    }
+    return `hsl(${h.toFixed(0)},90%,62%)`;
+  }
+  const topM = top[0] * FT, mid = 20000, am = ft * FT;
+  if (am <= mid) { const k = (am - topM) / (mid - topM); return `hsl(${(top[1] + 35 * k).toFixed(0)},90%,${(62 + 6 * k).toFixed(0)}%)`; }
+  const k = Math.min(1, (am - mid) / (SONDE_ALT_TOP_M - mid));
+  return `hsl(320,${(90 - 40 * k).toFixed(0)}%,${(68 + 22 * k).toFixed(0)}%)`;
+}
+/** ★ b101 The KEY's lines for the sonde tracks: the scale from the ground to 35 km, the aircraft part marked. */
+export function sondeAltLegend(): string {
+  const stops = [0, 1219, 3048, 6096, 9144, 12192, 16000, 20000, 27500, 35000];
+  const grad = stops.map((m) => `${sondeAltColour(m)} ${(m / SONDE_ALT_TOP_M * 100).toFixed(1)}%`).join(',');
+  return '<div><b>Sonde tracks</b> — coloured by altitude: the aircraft colours to 12 km, then on to 35 km</div>'
+    + `<div><i style="display:inline-block;width:160px;height:7px;border-radius:3px;vertical-align:middle;background:linear-gradient(90deg,${grad})"></i></div>`
+    + '<div style="display:flex;width:160px;justify-content:space-between;font-size:10px;opacity:.85"><span>0</span><span>12 km</span><span>20</span><span>35 km</span></div>'
+    + `<div>${sondeBurstIcon(30000).html.replace('width="16" height="16"', 'width="11" height="11"')} Where a falling sonde burst (its highest point)</div>`;
+}
+/** ★ b101 One sonde's track for the all-tracks layer: its points and each SEGMENT's colour (the altitude it starts at). */
+export interface SondeTrailLine { key: string; pts: [number, number][]; cols: string[] }
+/** ★ b101 Every sonde's track at once (the map's `allTrails`), the live position appended where it has moved on. */
+export function sondeAllTrails(r: SondeReport | null, prefix = ''): SondeTrailLine[] {
+  if (!r) return [];
+  const out: SondeTrailLine[] = [];
+  for (const s of r.sondes) {
+    const tr = s.track.slice();
+    if (s.lat != null && s.lon != null) { const l = tr[tr.length - 1]; if (!l || l[0] !== s.lat || l[1] !== s.lon) tr.push([s.lat, s.lon, s.alt ?? l?.[2] ?? 0]); }
+    if (tr.length < 2) continue;
+    out.push({ key: prefix + s.serial, pts: tr.map((p) => [p[0], p[1]] as [number, number]), cols: tr.slice(0, -1).map((p) => sondeAltColour(p[2])) });
+  }
+  return out;
+}
+/** Falling faster than 2 m/s and more than 300 m below the highest this server heard it. */
+export function sondeDescending(s: Sonde): boolean {
+  return s.climb != null && s.climb < -2 && s.maxAlt != null && s.alt != null && s.maxAlt - s.alt > 300;
+}
+/** ★ b101 how much CLIMB this server must have seen below the peak before it calls the peak a burst. */
+export const SONDE_BURST_CLIMB_M = 500;
+/** ★★ b101 Where a FALLING sonde burst — only where THIS server saw the transition: its track rises at least
+ *  SONDE_BURST_CLIMB_M to its highest point before the fall (Stuart's Sony 12-02 first heard Y1713001 on its way down and
+ *  called 12,018 m the burst; the Pi 500, which tracked the climb, had 17,717 m). Null otherwise. */
+export function sondeBurst(s: Sonde): { lat: number; lon: number; alt: number } | null {
+  if (!sondeDescending(s) || s.track.length < 3) return null;
+  let bi = 0;
+  for (let i = 1; i < s.track.length; i++) if (s.track[i][2] > s.track[bi][2]) bi = i;
+  const peak = s.track[bi];
+  let low = peak[2];
+  for (let i = 0; i < bi; i++) low = Math.min(low, s.track[i][2]);
+  if (bi === 0 || peak[2] - low < SONDE_BURST_CLIMB_M || bi === s.track.length - 1) return null;
+  return { lat: peak[0], lon: peak[1], alt: Math.max(peak[2], s.maxAlt ?? peak[2]) };
+}
+/** ★ b101 The burst's mark on the map: a small star in the burst height's colour. */
+export function sondeBurstIcon(altM: number): { html: string; w: number; h: number } {
+  return { html: `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .8 9.6 5.6 14.6 4.2 11.2 8 14.6 11.8 9.6 10.4 8 15.2 6.4 10.4 1.4 11.8 4.8 8 1.4 4.2 6.4 5.6Z" fill="${sondeAltColour(altM)}" stroke="#000" stroke-width=".9"/></svg>`, w: 16, h: 16 };
+}
+/** ★ b101 The burst mark's card (escaped). */
+export function sondeBurstCard(s: Sonde, b: { alt: number }): string {
+  return `<b>${esc(`${sondeType(s)} ${s.serial}`)} burst here</b><br>${esc(`near ${Math.round(b.alt).toLocaleString('en-GB')} m — the highest point of its track; now falling at ${Math.abs(s.climb ?? 0).toFixed(1)} m/s`)}`;
 }
 /** The app's map (MapOverlay 'sondes', the shared track layer): the sondes with a position. */
 export function sondeTrackItems(r: SondeReport | null): TrackItem[] {
@@ -199,3 +319,50 @@ export function sondeTrackRows(r: SondeReport | null, rx: LatLon | null): TrackR
     ...(s.snr != null && sondeSnrMode(s) ? { snr: s.snr, snrMode: sondeSnrMode(s)! } : {}),   // ★ beta96 the last frame's SNR
   }));
 }
+
+/* ★★ b101 THE SONDES ON THE WATERFALL (Stuart 12-02: label each decoded sonde at its frequency — the main spectrum's label
+ *  layer and the map drawer's sonde-band waterfall, the same groups). Only the live report's sondes heard in the last
+ *  SONDE_LABEL_STALE_S (a remembered serial never sits on a frequency a new sonde now uses); launch sites share
+ *  frequencies (403.5 MHz at several), so sondes within SONDE_LABEL_MERGE_HZ are ONE label, the most recently heard first
+ *  ("Y1713137 / Y4312280", "+N" beyond two), at the newest one's frequency; dimmed once none of them was heard for
+ *  SONDE_LABEL_HEARD_S. `hz` is the decoder's measured channel (the report's), not the sonde's nominal. */
+export const SONDE_LABEL_MERGE_HZ = 10e3, SONDE_LABEL_HEARD_S = 30, SONDE_LABEL_STALE_S = 180;
+export interface SondeLabelGroup { hz: number; serials: string[]; heard: boolean; label: string; alts: string[] }
+export function sondeLabelGroups(r: SondeReport | null): SondeLabelGroup[] {
+  if (!r) return [];
+  const live = r.sondes.filter((s) => s.hz > 0 && s.age <= SONDE_LABEL_STALE_S).sort((a, b) => a.age - b.age);
+  const gs: Array<{ hz: number; ss: Sonde[] }> = [];
+  for (const s of live) {
+    const g = gs.find((x) => Math.abs(x.hz - s.hz) <= SONDE_LABEL_MERGE_HZ);
+    if (g) g.ss.push(s); else gs.push({ hz: s.hz, ss: [s] });
+  }
+  return gs.sort((a, b) => a.hz - b.hz).map((g) => {
+    const serials = g.ss.map((s) => s.serial), first = g.ss[0];
+    const alt = first.alt != null && first.lat != null ? ` ${(first.alt / 1000).toFixed(1)} km` : '';
+    const label = serials.length === 1 ? `${serials[0]}${alt}` : serials.length === 2 ? `${serials[0]} / ${serials[1]}` : `${serials[0]} +${serials.length - 1}`;
+    const alts = serials.length === 1 ? (alt ? [serials[0]] : []) : [`${serials[0]} +${serials.length - 1}`, serials[0]];
+    return { hz: g.hz, serials, heard: first.age <= SONDE_LABEL_HEARD_S, label, alts };
+  });
+}
+/** ★ b101 The groups as spectrum labels (knownSignals.ts): display only (no tap, no decoder), the ISM decoder channels'
+ *  rule and colours — bright while heard, dim when quiet. */
+export function sondeLabelSignals(r: SondeReport | null): KnownSignal[] {
+  return sondeLabelGroups(r).map((g) => ({
+    hz: g.hz, lo: Math.round(g.hz - 5e3), hi: Math.round(g.hz + 5e3), label: g.label, alts: g.alts,
+    dec: '', dialHz: g.hz, mode: 'nfm', prio: g.heard ? 6 : 5, src: 'ism', ism: { net: 'sonde', bw: 10e3, heard: g.heard },
+  }));
+}
+/** A key that changes only when what is drawn changes. */
+export function sondeLabelsKey(list: readonly KnownSignal[]): string { return list.map((s) => `${s.hz}:${s.label}:${s.ism?.heard ? 1 : 0}`).join(','); }
+/** ★★ b101 The map drawer's waterfall in SONDES (Stuart 12-02: "that waterfall needs to show the full span and say
+ *  sonde"): the WHOLE band the radio searches (the report's lo–hi, e.g. 404–406 MHz) — a 1 MHz slice round the dial hid
+ *  a sonde at its edge — every sonde labelled at its frequency, and the bar naming the mode and the band. */
+export function sondeWfModel(r: SondeReport | null): MapWfModel | null {
+  if (!r || !(r.hi > r.lo)) return null;
+  const gs = sondeLabelGroups(r);
+  const n = gs.reduce((a, g) => a + g.serials.length, 0);
+  return { lo: r.lo, hi: r.hi, key: `sondes:${r.band}:${Math.round(r.lo)}-${Math.round(r.hi)}`, stamps: [],
+           marks: gs.map((g) => ({ hz: g.hz, label: g.label, alts: g.alts, active: g.heard, loHz: g.hz - 5e3, hiHz: g.hz + 5e3 })),
+           info: `SONDES ${r.bandName || `${(r.lo / 1e6).toFixed(0)}–${(r.hi / 1e6).toFixed(0)} MHz`} · ${n ? `${n} sonde${n === 1 ? '' : 's'} heard` : 'searching'}` };
+}
+

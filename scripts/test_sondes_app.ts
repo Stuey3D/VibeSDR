@@ -6,7 +6,8 @@ import { sondeRanges } from '../src/services/sondes';
 import { sondeRanges as webSondeRanges } from '../web/client/src/sondes';
 import { readFileSync } from 'node:fs';
 import { sondeSnrMode, parseSondeBands, parseSondeReport, sondeCard, sondeClimb, sondeDetail, sondeEmpty, sondeLine, sondeStatus, sondeTemp,
-         sondeTrackItems, sondeTrackRows, sondeTrail, sondeMHz } from '../src/services/sondes';
+         sondeTrackItems, sondeTrackRows, sondeTrail, sondeMHz, sondeWeather, sondeAltColour, sondeAllTrails, sondeBurst } from '../src/services/sondes';
+import { altColour as acAltColour } from '../src/services/adsbList';
 
 let fail = 0;
 const ok = (c: boolean, what: string) => { console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); if (!c) fail++; };
@@ -25,12 +26,22 @@ const r = parseSondeReport(real);
 ok(!!r && r.band === 'mid' && r.sondes.length === 3 && r.frames === 56 && r.chans.length === 1, 'a real report parses');
 ok(!!r && sondeLine(r.sondes[0]) === 'RS41 S3310411 · 3,499 m · +5.2 m/s', `the line: ${r && sondeLine(r.sondes[0])}`);
 ok(!!r && sondeLine(r.sondes[1]) === 'RS41 U0912345 · 25,986 m · −14.0 m/s', `a falling one: ${r && sondeLine(r.sondes[1])}`);
-ok(!!r && sondeTemp(r.sondes[0]) === 'not yet calibrated (19 of 51)', `★ calibration 19 of 51: ${r && sondeTemp(r.sondes[0])}`);
+ok(!!r && sondeTemp(r.sondes[0]) === 'calibrating (19 of 51 received)', `★ calibration 19 of 51: ${r && sondeTemp(r.sondes[0])}`);
 ok(!!r && sondeTemp(r.sondes[1]) === '−41.3 °C', `a whole calibration: ${r && sondeTemp(r.sondes[1])}`);
 // ★ a temperature sent beside an incomplete calibration is NOT shown (never a guessed PTU, whatever a server sends)
 const liar = parseSondeReport({ type: 'sondes', sondes: [{ serial: 'S0000001', cal: 50, temp: 12.3, track: [] }] });
-ok(!!liar && liar.sondes[0].temp === undefined && sondeTemp(liar.sondes[0]) === 'not yet calibrated (50 of 51)', '★ temp with cal 50 is dropped');
-ok(!!r && /descending — burst near 31,000 m/.test(sondeDetail(r.sondes[1])), `after the burst: ${r && sondeDetail(r.sondes[1])}`);
+ok(!!liar && liar.sondes[0].temp === undefined && sondeTemp(liar.sondes[0]) === 'calibrating (50 of 51 received)', '★ temp with cal 50 is dropped');
+// ★★ b101 no track seen climbing (first heard on the way down): no burst claimed, the highest HEARD instead
+ok(!!r && /descending · highest heard 31,000 m/.test(sondeDetail(r.sondes[1])) && !/burst/.test(sondeDetail(r.sondes[1])), `first heard falling: ${r && sondeDetail(r.sondes[1])}`);
+{ // ★★ b101 Stuart's Sony vs Pi 500, 12-02: the same sonde, one server saw the climb, the other only the fall
+  const climbSeen = parseSondeReport({ type: 'sondes', sondes: [{ serial: 'Y1713001', kind: 'RS41', hz: 403.5e6, lat: 52.6, lon: -1.2, alt: 11000, climb: -10.3, maxAlt: 17717,
+    track: [[52, -1, 300], [52.2, -1.1, 6000], [52.4, -1.15, 12000], [52.5, -1.18, 17717], [52.55, -1.19, 14000], [52.6, -1.2, 11000]] }] });
+  const fallOnly = parseSondeReport({ type: 'sondes', sondes: [{ serial: 'Y1713001', kind: 'RS41', hz: 403.5e6, lat: 52.6, lon: -1.2, alt: 9000, climb: -10.3, maxAlt: 12018,
+    track: [[52.5, -1.18, 12018], [52.55, -1.19, 10500], [52.6, -1.2, 9000]] }] });
+  const a1 = climbSeen!.sondes[0], b1 = fallOnly!.sondes[0];
+  ok(/descending — burst near 17,717 m/.test(sondeDetail(a1)) && sondeBurst(a1)?.lat === 52.5, `climb + fall seen: burst at the peak (${sondeDetail(a1)})`);
+  ok(/descending · highest heard 12,018 m/.test(sondeDetail(b1)) && sondeBurst(b1) === null, `fall only: no burst claimed, no star (${sondeDetail(b1)})`);
+}
 ok(!!r && /encrypted/.test(sondeDetail(r.sondes[2])) && !/calibrated/.test(sondeDetail(r.sondes[2])), `an encrypted sonde: ${r && sondeDetail(r.sondes[2])}`);
 ok(!!r && sondeDetail(r.sondes[0]).startsWith('403.300 MHz'), 'where it was heard, to the kHz');
 ok(sondeMHz(402699771) === '402.700 MHz' && sondeClimb(-0.04) === '−0.0 m/s' && sondeClimb(undefined) === '', 'the units');
@@ -74,7 +85,7 @@ const t = parseSondeReport({ type: 'sondes', sondes: [
   { serial: 'S0000002', cal: 51, temp: -3, track: [] },   // an older server: no calOf — the RS41's 51
 ] });
 ok(!!t && sondeLine(t.sondes[0]) === 'DFM-09 19012345 · 5,000 m · +5.0 m/s', `a DFM's line: ${t && sondeLine(t.sondes[0])}`);
-ok(!!t && t.sondes[0].temp === undefined && sondeTemp(t.sondes[0]) === 'not yet calibrated (4 of 6)', `★ a DFM part-way through: ${t && sondeTemp(t.sondes[0])}`);
+ok(!!t && t.sondes[0].temp === undefined && sondeTemp(t.sondes[0]) === 'calibrating (4 of 6 received)', `★ a DFM part-way through: ${t && sondeTemp(t.sondes[0])}`);
 ok(!!t && sondeTemp(t.sondes[1]) === '−20.1 °C', `a DFM calibrated: ${t && sondeTemp(t.sondes[1])}`);
 ok(!!t && t.sondes[2].temp === undefined && sondeTemp(t.sondes[2]) === 'temperature not decoded for this type' && sondeLine(t.sondes[2]).startsWith('M10 903-2-24660'),
    `★ an M10's temperature is never shown (calOf 0): ${t && sondeTemp(t.sondes[2])}`);
@@ -89,6 +100,34 @@ ok(!!t && t.sondes[4].calOf === 51 && sondeTemp(t.sondes[4]) === '−3.0 °C', '
   ok(!!nw && sondeSnrMode(nw.sondes[0]) === 'rs41' && sondeSnrMode(nw.sondes[1]) === 'm20' && sondeSnrMode(nw.sondes[2]) === 'dfm', 'each type its scale');
   const rows = nw ? sondeTrackRows(nw, null) : [];
   ok(rows[0]?.snr === 12.5 && rows[0]?.snrMode === 'rs41' && rows[1]?.snrMode === undefined, 'the app\'s rows carry the chip');
+}
+{ // ★ b101 humidity, dew point, pressure — only beside a whole calibration, only plausible; held on the ground
+  const r = parseSondeReport({ type: 'sondes', sondes: [
+    { serial: 'S1', kind: 'RS41', cal: 51, calOf: 51, temp: -64.0, rh: 12.4, dew: -79.3, pres: 85.27, track: [] },
+    { serial: 'S2', kind: 'RS41', cal: 30, calOf: 51, temp: -1, rh: 50, dew: -10, pres: 900, track: [] },
+    { serial: 'S3', kind: 'RS41', cal: 51, calOf: 51, temp: 5, rh: 140, dew: 99, pres: 5000, track: [] },
+    { serial: 'S4', kind: 'RS41', cal: 51, calOf: 51, ptuHeld: true, track: [] }] });
+  ok(!!r && sondeWeather(r.sondes[0]) === '−64.0 °C · 12 %RH · dew point −79.3 °C · 85.3 hPa', `the weather line: ${r && sondeWeather(r.sondes[0])}`);
+  ok(!!r && r.sondes[1].rh == null && r.sondes[1].pres == null, 'nothing before the calibration is whole');
+  ok(!!r && r.sondes[2].rh == null && r.sondes[2].dew == null && r.sondes[2].pres == null, 'implausible values dropped');
+  ok(!!r && sondeTemp(r.sondes[3]).startsWith('weather readings held until launch'), `held on the ground: ${r && sondeTemp(r.sondes[3])}`);
+  ok(!!r && sondeCard(r.sondes[0]).includes('12 %RH') && sondeDetail(r.sondes[0]).endsWith('12 %RH'), 'the card and the list carry the humidity');
+}
+{ // ★ b101 the altitude colour: the aircraft scale unchanged to 40 000 ft, carried on above; trails and the burst
+  let same = true;
+  for (let ft = 0; ft <= 40000; ft += 500) if (sondeAltColour(ft * 0.3048) !== acAltColour(ft)) same = false;
+  ok(same, 'the aircraft range is identical');
+  ok(sondeAltColour(20000) !== sondeAltColour(12192) && sondeAltColour(35000) !== sondeAltColour(20000) && sondeAltColour(40000) === sondeAltColour(35000), 'it carries on to 35 km, then holds');
+  ok(!/^hsl\((1[0-4]|[0-9])\b/.test(sondeAltColour(30000)), 'the top never wraps back to the ground\'s red');
+  const r = parseSondeReport({ type: 'sondes', sondes: [
+    { serial: 'S1', kind: 'RS41', lat: 50.3, lon: -5.1, alt: 15000, climb: -12, maxAlt: 17700, track: [[50, -5, 1000], [50.1, -5.05, 9000], [50.2, -5.08, 17700], [50.25, -5.09, 16000]] },
+    { serial: 'S2', kind: 'RS41', lat: 51, lon: 0, alt: 100, track: [[51, 0, 100]] }] });
+  const tr = sondeAllTrails(r, 'sd:');
+  ok(tr.length === 1 && tr[0].key === 'sd:S1' && tr[0].pts.length === 5 && tr[0].cols.length === 4, 'every sonde with a line; the live position appended; a colour per segment');
+  ok(tr[0].cols[0] === sondeAltColour(1000) && tr[0].cols[2] === sondeAltColour(17700), 'each segment its own altitude');
+  const b = r ? sondeBurst(r.sondes[0]) : null;
+  ok(!!b && b.lat === 50.2 && b.alt === 17700, 'the burst at the highest point');
+  ok(!!r && sondeBurst(r.sondes[1]) === null, 'no burst for a climbing one');
 }
 console.log(fail ? `${fail} FAILED` : 'all passed');
 process.exit(fail ? 1 : 0);

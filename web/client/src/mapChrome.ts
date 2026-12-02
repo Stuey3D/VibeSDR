@@ -954,6 +954,8 @@ export interface TrackViewOpts {
   label: (it: any) => string;
   card: (it: any) => string;
   trail?: (key: string, done: (pts: [number, number][]) => void) => void;
+  /** ★ b101 EVERY item's track at once (tracklayer.js allTrails — the sondes): [] shows none (the host's own toggle). */
+  allTrails?: () => Array<{ key: string; pts: [number, number][]; cols?: string[]; colour?: string }>;
   /** ★ V12 the ISM map: the Leaflet zoom from which names show (the layer's own default is 11), and how far a chosen
    *  item is zoomed in to (10). */
   labelZoom?: number;
@@ -3221,7 +3223,7 @@ export class TrackView {
     w.__vibeTrkMap = map;
     this.rtMap = map; this.rtL = L;   // ★★ beta96 showRoute draws on this map, with this map's Leaflet (or the GPU adapter)
     this.layer = w.VibeTrackLayer.create(map, L, {
-      receiver: this.rx, icon: this.o.icon, label: this.o.label, card: this.o.card, trail: this.o.trail,
+      receiver: this.rx, icon: this.o.icon, label: this.o.label, card: this.o.card, trail: this.o.trail, allTrails: this.o.allTrails,
       labelZoom: this.o.labelZoom, focusZoom: this.o.focusZoom, heard: this.o.heard, labelRank: this.o.labelRank, arc: this.o.arc,
       shape: this.o.shape, cluster: this.o.cluster, clusterZoom: this.o.clusterZoom, clusterAlways: this.o.clusterAlways, yieldGroups: this.o.yieldGroups, aria: this.o.aria, onCard: this.o.onCard,
       onSelect: (k: string | null) => this.markSel(k || ''),

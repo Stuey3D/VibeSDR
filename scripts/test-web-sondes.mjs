@@ -98,7 +98,7 @@ await session('snd', CLIP, 403005000, 96100000, 'wfm', async ({ ev, send, shot, 
   ok(/S3310411 · 3,\d{3} m · \+5\.2 m\/s/.test(rows), 'a row: serial · height · climb');
   ok(/U0912345 · 2\d,\d{3} m · −14\.0 m\/s/.test(rows), 'the descending one, its climb negative');
   ok(/403\.300 MHz/.test(rows) && /402\.700 MHz/.test(rows), 'where each was heard');
-  ok(/not yet calibrated \(\d+ of 51\)/.test(rows) && !/°C/.test(rows), '★ "not yet calibrated" — no temperature before the calibration is whole');
+  ok(/calibrating \(\d+ of 51 received\)/.test(rows) && !/°C/.test(rows), '★ "calibrating (n of 51 received)" — no temperature before the calibration is whole');
   ok(/402–404 MHz · 3 sondes/.test(await ev(`document.querySelector('.trkView:not([hidden]) .st')?.textContent`) || ''), `the status: ${await ev(`document.querySelector('.trkView:not([hidden]) .st')?.textContent`)}`);
   // ★ the balloon glyph (sondes.ts sondeIcon) is the only ellipse on the map: one per sonde
   ok(await until(`document.querySelectorAll('.trkView:not([hidden]) .trkMapHost ellipse').length === 3`, 15000),
