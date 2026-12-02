@@ -8954,6 +8954,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         else       { d = -d; std::memmove(v.data() + d, v.data(), sizeof(float) * (size_t)(n - d)); std::fill(v.begin(), v.begin() + d, v[d]); }
     }
     std::vector<float> wideRowAvg_;
+    /* ★ b101 sig.snr's state (chanSnrDb in the sig block): the shared VFO's noise floor, and the window scratch. */
+    struct SnrFloorState { float db = NAN; double atHz = 0, bwHz = 0; };
+    SnrFloorState sharedSnrFloor_;
+    std::vector<float> snrWinScratch_;
     /* ★★★ V12 THE FULL-CAPTURE ROW — "SPWB" (Stuart, 2026-10-28 02:00, beta26 web, Lenovo RSP1A, MW, zoomed in then out:
      *  "the waterfall should be buffering outside the zoomed area so that the black doesn't show at all"). A listener
      *  zoomed into part of the capture only ever received rows of that part, so after zooming out the history recorded
@@ -11334,6 +11338,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::atomic<bool>  squelchOn{false};
         std::atomic<float> squelchDb{-100.0f};
         std::atomic<float> sigChanDb{-200.0f};   // the per-listener channel peak sent as sig.chan
+        /** ★ b101 the channel SNR's own noise floor (sig.snr — see chanSnrDb): DSP thread only. */
+        SnrFloorState snrFloor;
 
         VisitTally visit;   // ★ see VisitTally — what this listener actually did
         float             nrStrength = 0.5f;
@@ -17989,9 +17995,56 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 }
                 const bool satLblEmpty = satLblMsg.find("\"sats\":[]") != std::string::npos;
                 const double meterCal = meterCalDb();   // ★ b101 once per frame, the same for every listener (one radio)
+                /* ★★★ b101 `sig.snr` — CHANNEL SNR, UberSDR's definition: the power in the listener's passband over the
+                 *  NOISE POWER IN THE SAME BANDWIDTH, (S+N)/N (UberSDR: baseband power − N0 − 10·log10(filter width),
+                 *  radiod_channels_api.go). Display only — nothing gates on it.
+                 *  ✗ NOT `chan − floor`: that is a per-BIN peak against a per-BIN floor, a carrier-to-noise in one FFT bin,
+                 *    which reads high by up to 10·log10(passband / bin) (+14 dB for SSB on a 94 Hz bin) and changes with
+                 *    the FFT size. ✗ NOT the capture-wide floor either: on an RX888 that is 0–32 MHz, and MW at night is not
+                 *    the noise of 20 m.
+                 *  THE NOISE TERM — must survive a contest weekend / MW at night, where nothing next to the station is quiet
+                 *  (Stuart 12-02): the 10th percentile of the bins in a window of ±max(50 kHz, 4 × bw) around the channel
+                 *  (the channel's own bins excluded) — the GAPS between signals — then MINIMUM STATISTICS over time (it
+                 *  falls at once and rises 1 dB/s, so keying and speech gaps count), plus +4.5 dB: the measured gap between
+                 *  a 10th percentile and the mean of noise in these dB-averaged rows (FFT_AVG 4).
+                 *  ★ Measured offline (scratchpad snrstudy.py, M9PSY's 40 m / 17 m / 160 m iq96 + tones injected at a known
+                 *    SNR): quiet and real-band cases within ±1 dB of truth; 150 keyed CW neighbours in ±20 kHz (44 % of bins
+                 *    occupied) −1 dB; 400 (77 %) −4 dB at 94 Hz bins; at the RX888's ~1 kHz bins 78 % occupied −5 dB,
+                 *    89 % −13 dB (the window's gaps are gone). Today's chan − floor read +6…+15 high on the same tests.
+                 *  ★ The window is the meter's own ±bw/2 (one SSB sideband's noise more than the filter passes: ≤3 dB low).
+                 *  Cost: ≤1024 sampled window bins and one nth_element, plus one powf per passband bin, per listener frame. */
+                const int nBinsAll = bins;
+                std::vector<float>& snrWin = snrWinScratch_;
+                auto chanSnrDb = [&](Impl::SnrFloorState& st, double offHz, double bwHzW) -> float {
+                    if (!(bwHzW > 0.0) || !(binHz > 0.0)) return NAN;
+                    const int cb = (int)llround(offHz / binHz);
+                    const int hw2 = std::max(1, (int)(bwHzW / 2.0 / binHz));
+                    if (cb - hw2 < -nBinsAll / 2 || cb + hw2 >= nBinsAll / 2) return NAN;   // the channel is off the capture
+                    double lin = 0.0;
+                    for (int o = -hw2; o <= hw2; o++) lin += std::pow(10.0, dbAt(cb + o) / 10.0);
+                    const int wb = std::max(hw2 * 8, (int)std::lround(50e3 / binHz));
+                    const int lo = std::max(-nBinsAll / 2 + nBinsAll / 16, cb - wb), hi = std::min(nBinsAll / 2 - 1 - nBinsAll / 16, cb + wb);
+                    const int span = hi - lo + 1;
+                    const int stride = std::max(1, span / 1024);
+                    snrWin.clear();
+                    for (int k = lo; k <= hi; k += stride) if (k < cb - hw2 || k > cb + hw2) snrWin.push_back(dbAt(k));
+                    if (snrWin.size() < 8) return NAN;
+                    const size_t q = snrWin.size() / 10;
+                    std::nth_element(snrWin.begin(), snrWin.begin() + q, snrWin.end());
+                    const float fNow = snrWin[q];
+                    // ★ minimum statistics; a retune or a new width starts again (its old floor is another place's)
+                    if (!std::isfinite(st.db) || std::fabs(offHz - st.atHz) > bwHzW / 2.0 + binHz || st.bwHz != bwHzW) st.db = fNow;
+                    else st.db = std::min(fNow, st.db + 0.05f);   // one engine frame ≈ 50 ms → +1 dB/s
+                    st.atHz = offHz; st.bwHz = bwHzW;
+                    const double nLin = (double)(2 * hw2 + 1) * std::pow(10.0, (st.db + 4.5) / 10.0);
+                    const double r = lin / nLin;
+                    return r > 0.0 ? (float)std::max(0.0, 10.0 * std::log10(r)) : NAN;
+                };
                 for (auto& p : peers) {
                     float mine = peak;                       // shared VFO — the fallback
+                    float mySnr = NAN;                       // ★ b101 channel SNR (chanSnrDb above)
                     if (const auto& c = p.dsp) {
+                        mySnr = chanSnrDb(c->snrFloor, c->vfoHz - rtlCenter.load() - hwOffsetHz(), c->bwHz);
                         const double off = c->vfoHz - rtlCenter.load() - hwOffsetHz();
                         const int cb = (int)llround(off / binHz);
                         const int hw2 = std::max(1, (int)(c->bwHz / 2.0 / binHz));
@@ -18007,6 +18060,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                          *  people on a shared receiver get two honest verdicts. */
                         c->visit.observe(c->vfoHz, c->bwHz, pk - floorDb, (long long)time(nullptr));
                     } else if (peak > -1e8f) {
+                        mySnr = chanSnrDb(sharedSnrFloor_, audioFreq.load() - rtlCenter.load() - hwOffsetHz(), vfoBwHz.load());
                         /* ★★★ AND ON EVERY OTHER RADIO. Without a ClientDsp there is one VFO and
                          *  this listener hears it, so ITS passband peak is their signal. This
                          *  branch did not exist, and that is the whole reason the Heard column was
@@ -18056,8 +18110,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         }
                     }
                     // ★ b101 `cal` (meterCalDb): dB to ADD to chan/chanB for DISPLAY — absent when the gain cannot be read.
-                    char calF[24] = "";
-                    if (std::isfinite(meterCal)) snprintf(calF, sizeof calF, ",\"cal\":%.1f", meterCal);
+                    char calF[48] = "";
+                    { int w = 0;
+                      if (std::isfinite(meterCal)) w += snprintf(calF + w, sizeof calF - w, ",\"cal\":%.1f", meterCal);
+                      if (std::isfinite(mySnr))    snprintf(calF + w, sizeof calF - w, ",\"snr\":%.1f", (double)mySnr); }
                     if (chanB > -1e8f)
                         snprintf(sb, sizeof sb, "{\"type\":\"sig\",\"chan\":%.1f,\"floor\":%.1f,\"chanB\":%.1f%s}",
                                  mine, floorDb, (double)chanB, calF);

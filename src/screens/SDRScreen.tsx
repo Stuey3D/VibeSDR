@@ -8232,7 +8232,10 @@ export default function SDRScreen({ route, navigation }: Props) {
     // radiod channel SNR (basebandPower − noiseDensity); −30 corrects the +30 dB
     // audio-stream floor offset so the meter reads honest dB.
     const subSig = emitter.addListener('VibeSignal', (e: { snr: number; dbfs?: number }) => {
-      audioSnrRef.current = e.snr - 30;   // SNR: honest 0–50 (radiod's +30 floor offset removed)
+      /* ★★★ b101 RAW bb − N0 (dB·Hz): N0 is a DENSITY (dBFS/Hz — UberSDR radiod_channels_api.go), so the SNR is
+       *  bb − N0 − 10·log10(filter width), worked out per frame below where the filter is known. The old fixed −30 stood
+       *  for a 1 kHz filter: 10 dB high on AM's 10 kHz (Stuart 12-02, Wessex 909: UberSDR's own page 47 dB, ours 55). */
+      audioSnrRef.current = e.snr;
       // dBFS/S-meter uses the RAW basebandPower — do NOT subtract 30. radiod reports the noise floor
       // 30 dB low (which is why its SNR is inflated), but basebandPower itself is calibrated: raw ≈
       // −73 dBFS = S9, matching the ka9q web S-meter. The −30 belongs to the SNR only, never here.
@@ -9869,16 +9872,33 @@ export default function SDRScreen({ route, navigation }: Props) {
           // — the demodulator's own measurement of the tuned channel, so it's
           // independent of zoom (this is how UberSDR's meter works). 0 until the
           // first reading lands.
-          let snrDb = audioSnrRef.current ?? 0;
+          let snrDb = audioSnrRef.current != null
+            ? audioSnrRef.current - 10 * Math.log10(Math.max(100, Math.abs(s.bandwidthHigh - s.bandwidthLow)))   // ★ b101 N0 × the filter width
+            : 0;
           // Local SDR has no radiod SNR feed, so derive it from the spectrum:
           // passband peak minus the noise floor (mean of all bins ≈ the floor
           // for a mostly-empty spectrum). Cheap (no per-frame sort) and gives a
           // meaningful, zoom-tolerant reading.
+          /* ★★★ b101 A VIBESERVER'S SNR IS ITS OWN `sig` (chan − floor), NOT THIS FRAME'S — Stuart 12-02, RX888, 693 kHz:
+           *  SNR 122 dB zoomed fully out, 49 zoomed into MW. The frame estimate takes `peak` at the frame's MIDDLE (at full
+           *  span that is the capture centre, not the VFO) and a MEAN over every bin of whatever span is in view — empty or
+           *  filtered-off bins (−256 = the binary8 floor byte) drag a mean to nonsense. The server measures both on the
+           *  full-rate FFT at a fixed resolution: the channel's passband peak and the usable span's 25th percentile, the
+           *  same at every zoom (measured on the RX888: floor −100.0 full span, −100.0 at 300 Hz/bin). The frame estimate
+           *  stays only for a server too old to send `sig`. */
           if (isLocal) {
-            let sum = 0;
-            for (let i = 0; i < len; i++) sum += newBins[i];
-            const floor = sum / len;
-            snrDb = Math.max(0, peak - floor);
+            const ad = client.current as { channelLevelDb?: () => number; channelFloorDb?: () => number; channelSnrDb?: () => number } | null;
+            const sc = ad?.channelLevelDb?.() ?? NaN, sf = ad?.channelFloorDb?.() ?? NaN, ss = ad?.channelSnrDb?.() ?? NaN;
+            // ★★★ b101 the server's CHANNEL SNR first (sig.snr: passband power over the noise in the same bandwidth —
+            //     UberSDR's definition, robust on a crowded band); chan − floor (a one-bin peak) only from an older server.
+            if (Number.isFinite(ss)) snrDb = ss;
+            else if (Number.isFinite(sc) && Number.isFinite(sf)) snrDb = Math.max(0, sc - sf);
+            else {
+              let sum = 0;
+              for (let i = 0; i < len; i++) sum += newBins[i];
+              const floor = sum / len;
+              snrDb = Math.max(0, peak - floor);
+            }
           }
           // OWRX exposes a real channel S-meter (dBm) over the control WS but no
           // SNR. When present it's the honest absolute level source (and, lacking

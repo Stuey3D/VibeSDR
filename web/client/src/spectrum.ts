@@ -659,7 +659,7 @@ export interface SpectrumCallbacks {
    *  derives from a spectrum frame — a frame's resolution is whatever the user zoomed to. */
   /** ★ b101 `calDb` — the server's meter calibration (dB to ADD for display; undefined = none, an older server or a
    *  radio whose gain cannot be read). See meterCalDb in local_sdr_shim.cpp. */
-  onSigStat?: (chanDb: number, floorDb: number, chanBDb?: number, calDb?: number) => void;
+  onSigStat?: (chanDb: number, floorDb: number, chanBDb?: number, calDb?: number, snrDb?: number) => void;
   /** ★ The CONVERTER, once a second — see the 'adc' message. `clip` is the percentage of samples
    *  ON THE RAIL, which is the figure that decides harm; the peak can read a comfortable -1 dBFS
    *  a moment before the front end is 7% railed. */
@@ -2266,7 +2266,8 @@ export class SpectrumClient {
         // ★★ V12 VFO A/B round 3: `chanB` = VFO B's own level, the same measurement (absent = no VFO B / older server).
         // ★ b101 `cal` = the meter calibration (display only — see meterCalDb in the server).
         this.cb.onSigStat?.(Number(msg.chan), Number(msg.floor), typeof msg.chanB === 'number' ? msg.chanB : undefined,
-                            typeof msg.cal === 'number' && Number.isFinite(msg.cal) ? msg.cal : undefined);
+                            typeof msg.cal === 'number' && Number.isFinite(msg.cal) ? msg.cal : undefined,
+                            typeof msg.snr === 'number' && Number.isFinite(msg.snr) ? msg.snr : undefined);   // ★ b101 channel SNR
         break;
       case 'adc':
         this.cb.onAdcStat?.(Number(msg.peak), Number(msg.clip));

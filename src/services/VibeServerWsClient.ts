@@ -1075,6 +1075,12 @@ export abstract class VibeServerWsClient {
   /** ★★ b101 the server's meter calibration (`sig.cal`, dB to ADD for DISPLAY — see meterCalDb in local_sdr_shim.cpp):
    *  0 when the server sends none (older server, or a radio whose gain cannot be read). Never on the squelch. */
   sigCalDb = 0;
+  /** ★★ b101 the server's noise floor (`sig.floor`, dBFS — the 25th percentile of the full-rate FFT's usable span, the
+   *  same figure for every zoom). NaN until the first `sig`. The app's SNR on a VibeServer is sigChanDb − this. */
+  sigFloorDb = NaN;
+  /** ★★★ b101 the server's CHANNEL SNR (`sig.snr`, dB): passband power over the noise power in the same bandwidth —
+   *  UberSDR's definition (chanSnrDb in local_sdr_shim.cpp). NaN from an older server. */
+  sigSnrDb = NaN;
   setNotch(on: boolean)    { this._sendCtl({ type: 'notch', on }); }
   // ── The broadcast-FM treatments (VibeServer 3.1) ────────────────────────────────────────────
   // ★★★ FOUR FAULTS, FOUR SWITCHES, and they are NOT interchangeable: NR answers continuous NOISE,
@@ -2693,6 +2699,9 @@ export abstract class VibeServerWsClient {
     if (msg.type === 'sig') {
       const c = Number(msg.chan);
       this.sigCalDb = typeof msg.cal === 'number' && Number.isFinite(msg.cal) ? msg.cal : 0;
+      { const f = Number(msg.floor); if (Number.isFinite(f) && f > -500) this.sigFloorDb = f; }
+      // ★ b101 channel SNR — VFO A's; while B is the meter's it is not B's, so the app falls back to B's chan − floor
+      this.sigSnrDb = this.abActive !== 'B' && typeof msg.snr === 'number' && Number.isFinite(msg.snr) ? msg.snr : NaN;
       // ★★ V12 VFO A/B round 3: `chan` is VFO A's, `chanB` (with a VFO B, on a current server) VFO B's — each row's own.
       const cb = typeof msg.chanB === 'number' && Number.isFinite(msg.chanB) ? msg.chanB : NaN;
       if (Number.isFinite(c) && c > -500) { this.sigChanADb = c; this.sigChanBDb = cb; this.sigVfoAt = Date.now(); }

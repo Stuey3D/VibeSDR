@@ -252,6 +252,16 @@ export class VibeServerAdapter implements SDRBackend {
   /** ★★ b101 the server's meter calibration (`sig.cal`, dB to ADD to channelLevelDb for DISPLAY; 0 = none). The
    *  squelch never sees it — see SDRScreen's meter emit, where it joins the visual trim. */
   meterCalDb(): number { return this.client.sigCalDb || 0; }
+  /** ★★ b101 the server's noise floor (`sig.floor`, dBFS, zoom-independent) — NaN when stale or never sent. */
+  /** ★★★ b101 the server's channel SNR (`sig.snr`) — NaN when stale, never sent, or VFO B is the meter's. */
+  channelSnrDb(maxAgeMs = 1000): number {
+    const c = this.client;
+    return Number.isFinite(c.sigSnrDb) && Date.now() - c.sigAt <= maxAgeMs ? c.sigSnrDb : NaN;
+  }
+  channelFloorDb(maxAgeMs = 1000): number {
+    const c = this.client;
+    return Number.isFinite(c.sigFloorDb) && Date.now() - c.sigAt <= maxAgeMs ? c.sigFloorDb : NaN;
+  }
   setNotch(on: boolean)                 { this.client.setNotch(on); }
   // ★ Broadcast-FM treatments. Forwarded to the client rather than reimplemented — four faults,
   //   four switches, and they are not interchangeable (see UberSDRClient).

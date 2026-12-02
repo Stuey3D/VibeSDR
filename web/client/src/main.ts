@@ -3037,8 +3037,9 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
                                : `AGC ${(hwGainNow / 10).toFixed(1)} dB${ifText()}${pkText()}`);
       setClass(chip, 'fault', adcClipPct >= 0.01);
     },
-    onSigStat: (chan, floor, chanB, cal) => {
+    onSigStat: (chan, floor, chanB, cal, snr) => {
       if (!Number.isFinite(chan) || !Number.isFinite(floor)) return;
+      srvSnrDb = typeof snr === 'number' && Number.isFinite(snr) ? snr : NaN;   // ★ b101 the channel SNR (NaN = older server)
       srvCalDb = typeof cal === 'number' && Number.isFinite(cal) ? cal : 0;   // ★ b101 display calibration (0 = none sent)
       // ★★ V12 VFO A/B round 3: `chan` is ALWAYS VFO A's (the listener's own channel) and `chanB` VFO B's, the same
       //    measurement every frame — each squelch row reads its own. The S METER follows the selected VFO (B's own
@@ -6110,6 +6111,11 @@ let srvChanDb = -160, srvFloorDb = -120, srvSigValid = false;
  *  every radio (Stuart 12-02). 0 = none (an older server, or a radio whose gain cannot be read: the raw reading, as
  *  before). ★ NEVER on anything compared: the squelch, auto squelch, SNR, the dBFS readout and saved thresholds stay raw. */
 let srvCalDb = 0;
+/** ★★★ b101 THE SERVER'S CHANNEL SNR (`sig.snr`): passband power over the noise power in the same bandwidth, (S+N)/N —
+ *  UberSDR's definition — with a noise term that survives a crowded band (chanSnrDb in local_sdr_shim.cpp). Replaces
+ *  `chan − floor`, a one-bin peak over a per-bin floor that read 6–15 dB high and moved with the FFT size. NaN = an older
+ *  server: chan − floor as before. VFO A's figure; with B selected the meter falls back to B's chan − floor. */
+let srvSnrDb = NaN;
 /** ★★ V12 VFO A/B round 3: VFO A's own channel level (`sig.chan`) and VFO B's (`sig.chanB`, NaN = none) — each squelch
  *  row's figure. `srvChanDb` above is the METER's (the selected VFO's). */
 let srvChanADb = -160, srvChanBDb = NaN;
@@ -6270,7 +6276,8 @@ function updateSignal(bins: Float32Array, centerHz: number, bwHz: number) {
   //     so a client on an older VibeServer still gets a meter rather than a dead one.
   if (srvSigValid) { sigDb = srvChanDb; noiseDb = srvFloorDb; }
 
-  const snr = Math.max(0, sigDb - noiseDb);
+  const snr = srvSigValid && Number.isFinite(srvSnrDb) && !(spec?.abOn && spec.abSel === 'B') ? srvSnrDb
+    : Math.max(0, sigDb - noiseDb);
   // ★ FAST UP, SLOW DOWN — the same asymmetry the bar itself uses, and for the same reason: a
   //   meter that lags a signal appearing is useless, while one that falls back gently is readable.
   //   A single symmetric coefficient has to be a compromise between those, and was.
