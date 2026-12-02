@@ -617,6 +617,8 @@ export interface AudioSheetProps {
   snrSquelch?:   number;  onSnrSquelch?:   (v: number) => void;
   localSquelch?: number;  onLocalSquelch?: (db: number) => void;
   localNR?:      number;  onLocalNR?:      (level: number) => void;
+  /** ★★★ Adaptive NR (VibeServer): lit while on; absent handler = not offered (no button). */
+  nrAuto?: boolean; onNrAuto?: (on: boolean) => void;
   kiwiSquelch?:  number;  onKiwiSquelch?:  (v: number) => void;
   /** Squelch dragged to a 0..1 position on the meter (-1 = dragged off / Off). SDRScreen owns the
    *  position→native-unit conversion, since it owns the forward mapping the red line is drawn from. */
@@ -760,7 +762,7 @@ export default function AudioSheet({
   recording = false, onRec, pagingRecSilent = false, recSeconds = 0, onRecordings, recBuffer = 0, onRecBuffer, vfoRec = null,
   snrSquelch = -999, onSnrSquelch,
   localSquelch = -100, onLocalSquelch,
-  localNR = 0, onLocalNR,
+  localNR = 0, onLocalNR, nrAuto = false, onNrAuto,
   kiwiSquelch = 0, onKiwiSquelch, onSquelchDrag, onSquelchDragEnd,
   sqlAuto = false, onSqlAuto, sqlAutoMargin = 12, onSqlAutoMargin, sqlAutoOk = false,
   fmSquelch = -999, onFmSquelch, isFmMode = false,
@@ -1090,6 +1092,13 @@ export default function AudioSheet({
                 maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
               <Text style={st.bwVal}>{localNR <= 0 ? 'Off' : String(localNR)}</Text>
             </View>
+          )}
+          {/* ★★★ ADAPTIVE NR — beside the NR slider: the slider becomes the most NR you want; the server backs off from it
+              while the station is strong and comes straight back to it when it fades into hiss. Lit = on. */}
+          {onLocalNR && onNrAuto && (
+            <BtnRow end>
+              <Btn label="Adaptive NR" active={nrAuto} onPress={() => onNrAuto(!nrAuto)} />
+            </BtnRow>
           )}
           {/* ★★★ beta93 VFO B's own NR — writes only B (watch, id 1), shows only B's report */}
           {onLocalNR && dspB && (

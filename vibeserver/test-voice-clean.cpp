@@ -377,6 +377,50 @@ static void testLevels() {
     }
 }
 
+/** ★★★ ADAPTIVE NR: the curve (never above the slider), and the dynamics (up fast, down slow, steady when steady). */
+static void testAdaptive() {
+    std::printf("── NR: Adaptive NR — the strength curve and its dynamics ──\n");
+    ok(VoiceNR::autoFactor(NAN) == 1.0f, "unknown SNR must use the whole slider");
+    ok(VoiceNR::autoFactor(5.0f) == 1.0f && VoiceNR::autoFactor(VoiceNR::kAutoLoDb) == 1.0f, "weak: the whole slider");
+    ok(std::fabs(VoiceNR::autoFactor(40.0f) - VoiceNR::kAutoFloor) < 1e-6f, "strong: the floor");
+    float prev = 2.0f; bool mono = true, inRange = true;
+    for (float d = 0; d <= 45; d += 0.5f) { const float f = VoiceNR::autoFactor(d); mono = mono && f <= prev + 1e-6f; inRange = inRange && f <= 1.0f && f >= VoiceNR::kAutoFloor; prev = f; }
+    ok(mono, "the curve must fall monotonically with SNR"); ok(inRange, "the curve must stay within [floor, 1] — never above the slider");
+    const int sr = 48000; const size_t n = (size_t)sr * 16;
+    const auto x = hiss(sr, n, 61, 0.03);
+    VoiceNR nr(sr); nr.setStrength(1.4f); nr.setAuto(true);
+    std::vector<float> y(x); std::vector<float> st;
+    for (size_t i = 0; i < n; i += 960) {
+        const double t = (double)i / sr;
+        nr.setChannelSnrDb(t < 2.0 ? 40.0f : t < 8.0 ? 8.0f : 40.0f);    // strong, a 6 s fade, strong again
+        nr.process(y.data() + i, (int)std::min<size_t>(960, n - i));
+        st.push_back(nr.strengthInUse());
+    }
+    dump(y);
+    auto at = [&](double t) { return st[std::min(st.size() - 1, (size_t)(t * sr / 960))]; };
+    std::printf("   slider 1.4: strong %.2f → 0.5 s into the fade %.2f → end of fade %.2f → 1 s after %.2f → 6 s after %.2f\n",
+                at(1.9), at(2.5), at(7.9), at(9.0), at(14.0));
+    ok(at(2.5) > 1.3f, "did not ramp up within 0.5 s of a fade");
+    ok(at(7.9) <= 1.4f + 1e-6f, "went above the slider");
+    ok(at(9.0) > 0.9f, "backed off too fast after the fade (pumping)");
+    ok(at(14.0) < 0.6f, "did not back off within 6 s of the station returning strong");
+    // a steady SNR wandering ±1.5 dB: the strength holds still (hysteresis)
+    VoiceNR nr2(sr); nr2.setStrength(1.0f); nr2.setAuto(true);
+    std::vector<float> z(x); float lo = 9, hi = -9;
+    for (size_t i = 0; i < n; i += 960) {
+        nr2.setChannelSnrDb(20.0f + 1.5f * (float)std::sin(i * 2.0 * M_PI / (sr * 0.7)));
+        nr2.process(z.data() + i, (int)std::min<size_t>(960, n - i));
+        if (i > (size_t)sr * 8) { lo = std::min(lo, nr2.strengthInUse()); hi = std::max(hi, nr2.strengthInUse()); }
+    }
+    std::printf("   SNR wandering ±1.5 dB around 20 dB: strength spread %.3f\n", hi - lo);
+    ok(hi - lo < 0.05f, "Adaptive NR pumps on a steady station");
+    // off = today: setAuto(false) runs the slider exactly
+    VoiceNR a(sr), b(sr); a.setStrength(1.0f); b.setStrength(1.0f); b.setAuto(false); b.setChannelSnrDb(40.0f);
+    std::vector<float> ya(x.begin(), x.begin() + sr * 2), yb(ya);
+    run(a, ya, 960); run(b, yb, 960);
+    ok(std::memcmp(ya.data(), yb.data(), ya.size() * sizeof(float)) == 0, "Adaptive off must be today's NR exactly");
+}
+
 static void testCost() {
     std::printf("── cost (%% of one core, 20 ms calls) ──\n");
     for (int sr : {12000, 48000}) {
@@ -400,6 +444,7 @@ int main(int argc, char** argv) {
     testMusicAndJump();
     testBroadcastHint();
     testLevels();
+    testAdaptive();
     testNB();
     if (!dumpF) testCost();
     if (dumpF) std::fclose(dumpF);

@@ -242,7 +242,7 @@ import { useTheme }                                     from '../contexts/ThemeC
 
 import WaterfallView   from '../components/WaterfallView';
 import RotateFade from '../components/RotateFade';
-import ControlsBar, { createMeterBus, meterText, type MeterValues } from '../components/ControlsBar';
+import ControlsBar, { createMeterBus, meterText, setNrBadgeText, type MeterValues } from '../components/ControlsBar';
 import { setDrumHaptics } from '../components/DrumWheel';
 import { sweepTargetRate, createHoldSweep } from '../components/TunerKeys';
 import KeyboardShortcuts from '../components/KeyboardShortcuts';
@@ -1626,6 +1626,11 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, []);
   const [hwSquelch,     setHwSquelch]     = useState(VS_SQL_OFF);   // audio squelch dBFS (VS_SQL_OFF = off — vibeSquelch.ts)
   const [hwNrLevel,     setHwNrLevel]     = useState(0);      // audio NR strength 0=off..20 (÷15 → native 0..1.33)
+  /** ★★★ ADAPTIVE NR (Stuart 12-02): the slider is the maximum, the server backs off from it while the station is strong.
+   *  VibeServer only (the server measures the channel SNR it follows). `hwNrLive` = the slider % in use, for the badge. */
+  const [hwNrAuto,      setHwNrAuto]      = useState(false);
+  const [hwNrLive,      setHwNrLive]      = useState(-1);
+  const hwNrAutoRef = useRef(false);
   const [hwNotch,       setHwNotch]       = useState(false);  // auto notch — LOCAL (shim)
   const [netNotch,      setNetNotch]      = useState(false);  // auto notch — NETWORK (UberSDR/OWRX/Kiwi)
   /** ★ 0 sensitive, 1 linear, 2 free — SDR++'s three modes. See AirspySource::GainMode.
@@ -2023,7 +2028,8 @@ export default function SDRScreen({ route, navigation }: Props) {
         setHwAgc?: (on: boolean) => void; setHwPpm?: (n: number) => void;
         setHwSampleRate?: (r: number) => void;
         setDeemph?: (tau: number) => void; setStereo?: (on: boolean) => void;
-        setNrEnabled?: (on: boolean, strength?: number) => void;
+        setNrEnabled?: (on: boolean, strength?: number, auto?: boolean) => void;
+        nrLive?: () => number;
         setSquelchDb?: (db: number) => void; setNotch?: (on: boolean) => void;
         // ★ The broadcast-FM treatments — four faults, four switches. Listed so the compiler
         //   checks them: this cast is the exact shape that made setAdminAuth a silent no-op for
@@ -2315,10 +2321,34 @@ export default function SDRScreen({ route, navigation }: Props) {
      *  ★ BOTH PATHS. The on-device dongle runs this very same NR, so capping it there was the
      *    same bug wearing local clothes. */
     const strength = nrStrengthOfLevel(level);   // ★ vfoAB.ts: 1–12 floor, 12–15 to 1.4 (as always), 15–20 on to 2.0 (new NR)
-    if (rc) { rc.setNrEnabled?.(level > 0, strength); return; }
+    if (rc) { rc.setNrEnabled?.(level > 0, strength, hwNrAutoRef.current ? true : undefined); return; }
     LocalHw?.setNrStrength?.(strength);
     LocalHw?.setNR?.(level > 0);
   }, [LocalHw, hwClient]);
+  /** ★★★ The Adaptive NR button: lights while on; the slider itself never moves. */
+  const onNrAuto = useCallback((on: boolean) => {
+    setHwNrAuto(on); hwNrAutoRef.current = on; setHwNrLive(-1);
+    const rc = hwClient();
+    if (rc) rc.setNrEnabled?.(hwNrLevel > 0, nrStrengthOfLevel(hwNrLevel), on);
+  }, [hwClient, hwNrLevel]);
+  /* ★★★ …and the level it is running at, for the status badge (NRnn = the slider % in use), with hysteresis: the
+   *  number moves on a change of 5 points or more, or once a smaller change has held for a second. */
+  useEffect(() => {
+    if (!hwNrAuto || hwNrLevel <= 0) { setHwNrLive(-1); return; }
+    let shown = -1, pend = -1, pendAt = 0;
+    const t = setInterval(() => {
+      const live = (hwClient()?.nrLive?.() ?? NaN);
+      if (!Number.isFinite(live)) { if (shown !== -1) { shown = -1; setHwNrLive(-1); } return; }
+      const pct = nrLevelOfReport(true, live) * 5;
+      const now = Date.now();
+      if (shown < 0 || Math.abs(pct - shown) >= 5) { shown = pct; pend = -1; setHwNrLive(pct); return; }
+      if (pct === shown) { pend = -1; return; }
+      if (pct !== pend) { pend = pct; pendAt = now; return; }
+      if (now - pendAt >= 1000) { shown = pct; pend = -1; setHwNrLive(pct); }
+    }, 250);
+    return () => clearInterval(t);
+  }, [hwNrAuto, hwNrLevel, hwClient]);
+  useEffect(() => { setNrBadgeText(hwNrAuto && hwNrLevel > 0 && hwNrLive >= 0 ? `NR${hwNrLive}` : ''); }, [hwNrAuto, hwNrLevel, hwNrLive]);
   const onLocalNotch = useCallback((on: boolean) => {
     setHwNotch(on);
     const rc = hwClient();
@@ -19295,6 +19325,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         sqlAutoOk={sqlAutoOk}
         localSquelch={hwSquelch}         onLocalSquelch={isLocal && !icom ? onLocalSquelch : undefined}   /* ★ an Icom: the radio squelches, not us */
         localNR={hwNrLevel}              onLocalNR={isLocal ? askWrap(onLocalNR) : undefined}
+        nrAuto={hwNrAuto} onNrAuto={isRemoteShim ? onNrAuto : undefined}
         kiwiSquelch={kiwiSquelch}        onKiwiSquelch={isKiwi ? onKiwiSquelch : undefined}
         fmSquelch={fmSquelch}            onFmSquelch={onFmSquelch}
         isFmMode={status.mode === 'fm' || status.mode === 'nfm'}

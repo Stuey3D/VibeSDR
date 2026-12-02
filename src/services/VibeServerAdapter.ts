@@ -237,7 +237,9 @@ export class VibeServerAdapter implements SDRBackend {
   /** ★★ The audio DSP trio — same story as de-emphasis, found 2026-07-31: they worked on rtl_tcp
    *  (our DSP, on-device) and in the web client, and did nothing from the app on a VibeServer.
    *  Both halves, again — client method AND this passthrough. See UberSDRClient.setNrEnabled. */
-  setNrEnabled(on: boolean, strength?: number) { this.client.setNrEnabled(on, strength); }
+  setNrEnabled(on: boolean, strength?: number, auto?: boolean) { this.client.setNrEnabled(on, strength, auto); }
+  /** ★★★ Adaptive NR's strength in use (sig.nrLive) — NaN when stale, off, or an older server. */
+  nrLive(maxAgeMs = 1500): number { const c = this.client; return Number.isFinite(c.sigNrLive) && Date.now() - c.sigAt <= maxAgeMs ? c.sigNrLive : NaN; }
   /** ★★★ beta93 VFO B's own NR / auto notch / blanker — both halves (client method AND this passthrough). */
   setVfoBDsp(d: { nr?: boolean; nrStrength?: number; notch?: boolean; nbx?: boolean }) { this.client.setVfoBDsp(d); }
   setSquelchDb(db: number)              { this.client.setSquelchDb(db); }

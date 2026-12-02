@@ -2397,6 +2397,12 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
          *     which the reconnect restore reads); a press is what sends (nrCtlA.press). See vfoDsp.ts. */
         if (nrCtlA.report(want, Date.now())) paintNrA(want);
       }
+      // ★★★ Adaptive NR: the server says whether it has it (show the button) and whether it is on (light it)
+      if (typeof s.nrAuto === 'boolean') {
+        const b = document.getElementById('nrAuto') as HTMLButtonElement | null;
+        nrAutoShown = true;
+        if (b) { b.hidden = false; if (Date.now() - (recentPress.get('nrAuto') ?? 0) > 1500) { nrAutoOn = s.nrAuto; b.classList.toggle('on', nrAutoOn); } }
+      }
       setToggleTo('notch', s.notch, 'notch');
       // ★ Sticky, so it must be RESTORED from the server's own report — the button has to say
       //   what the radio is doing, not what this tab last asked for.
@@ -3038,8 +3044,9 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
                                : `AGC ${(hwGainNow / 10).toFixed(1)} dB${ifText()}${pkText()}`);
       setClass(chip, 'fault', adcClipPct >= 0.01);
     },
-    onSigStat: (chan, floor, chanB, cal, snr) => {
+    onSigStat: (chan, floor, chanB, cal, snr, nrLive) => {
       if (!Number.isFinite(chan) || !Number.isFinite(floor)) return;
+      nrLiveSeen(nrLive);   // ★★★ Adaptive NR: the level in use, for the status badge (NRnn)
       srvSnrDb = typeof snr === 'number' && Number.isFinite(snr) ? snr : NaN;   // ★ b101 the channel SNR (NaN = older server)
       srvCalDb = typeof cal === 'number' && Number.isFinite(cal) ? cal : 0;   // ★ b101 display calibration (0 = none sent)
       // ★★ V12 VFO A/B round 3: `chan` is ALWAYS VFO A's (the listener's own channel) and `chanB` VFO B's, the same
@@ -6815,6 +6822,19 @@ function setupSquelchRowB() {
 let nfmVoiceAsserted: { v: boolean | null; at: number } = { v: null, at: 0 };
 let blockedModesSig = '\u0000';
 const nrFmt = (v: number) => (v === 0 ? 'OFF' : `${v}%`);
+/* ★★★ ADAPTIVE NR's state and its live level. The badge shows NRnn — the slider percentage the NR is actually running at —
+ *  with hysteresis so the number does not flicker: it moves on a change of 5 points or more, or once a smaller change has
+ *  held for a second. */
+let nrAutoOn = false, nrAutoShown = false, nrLiveShown = -1, nrLivePend = -1, nrLivePendAt = 0;
+function nrLiveSeen(live: number | undefined) {
+  if (live === undefined || !nrAutoOn) { nrLiveShown = -1; return; }   // the status row repaints on its own tick
+  const pct = Math.round(nrPercent(live));
+  const now = Date.now();
+  if (nrLiveShown < 0 || Math.abs(pct - nrLiveShown) >= 5) { nrLiveShown = pct; nrLivePend = -1; return; }
+  if (pct === nrLiveShown) { nrLivePend = -1; return; }
+  if (pct !== nrLivePend) { nrLivePend = pct; nrLivePendAt = now; return; }
+  if (now - nrLivePendAt >= 1000) { nrLiveShown = pct; nrLivePend = -1; }
+}
 const nrCtlA = new ReportedControl<number>(-1);
 const nrCtlB = new ReportedControl<number>(-1);
 const notchCtlB = new ReportedControl<boolean | null>(null);
@@ -7138,7 +7158,7 @@ function updateStatus() {
     /* ★★ BOXED, LIKE THE APP. Two or three bare letters at the end of a dense status row read as
      *  leftover text; the app gives them a tinted pill so they say "this is ON" at a glance, and
      *  the two clients should not disagree about what an enabled setting looks like. */
-    tagEl.innerHTML = [nrOn ? 'NR' : '', nbOn ? 'NB' : '', notchOn ? 'AN' : '']
+    tagEl.innerHTML = [nrOn ? (nrAutoOn && nrLiveShown >= 0 ? `NR${nrLiveShown}` : 'NR') : '', nbOn ? 'NB' : '', notchOn ? 'AN' : '']
       .filter(Boolean).map((t) => `<b class="dspTag">${t}</b>`).join('');
   }
   // ★ And say what they MEAN on hover — the row has room for a label, not for a sentence.
@@ -22097,8 +22117,17 @@ function buildMenu() {
 
   slider('nr', 'nrVal',
     nrFmt,
-    (v) => { nrCtlA.press(v, Date.now()); spec!.setNr(v > 0, nrStrength(v)); },   // ★ a press — the only path to the wire
+    (v) => { nrCtlA.press(v, Date.now()); spec!.setNr(v > 0, nrStrength(v), nrAutoShown ? nrAutoOn : undefined); },   // ★ a press — the only path to the wire
     'nr');
+  /* ★★★ ADAPTIVE NR — the button beside the slider. On = it lights and the server runs the slider as a MAXIMUM (backing
+   *  off while the station is strong); off = the slider works exactly as before. The slider never moves by itself. */
+  { const b = $<HTMLButtonElement>('nrAuto');
+    if (b) b.onclick = () => {
+      nrAutoOn = !nrAutoOn; b.classList.toggle('on', nrAutoOn); recentPress.set('nrAuto', Date.now()); savePref('nrAuto', nrAutoOn);
+      const v = Number(($('nr') as HTMLInputElement | null)?.value) || 0;
+      spec!.setNr(v > 0, nrStrength(v), nrAutoOn);
+      nrLiveShown = -1;   // the status row repaints on its own tick
+    }; }
   setupVfoBDsp();   // ★★★ beta93 VFO B's own set (shown only while B is on and the server reports B's)
 
   toggle('notch', (on) => spec!.setNotch(on), 'notch');
@@ -22515,7 +22544,7 @@ function pushSettingsToServer() {
   //   back out of prefs(), so the manual restore above is what a later switch-off returns to.
   const sqlAutoPref = bool('squelchAuto');
   if (sqlAutoPref !== undefined && sqlAutoPref !== sqlAuto) setSquelchAuto(sqlAutoPref, false);
-  const nr = num('nr');             if (nr !== undefined) spec.setNr(nr > 0, nrStrength(nr));
+  const nr = num('nr');             if (nr !== undefined) spec.setNr(nr > 0, nrStrength(nr), prefs()['nrAuto'] === true ? true : undefined);   // ★★★ + Adaptive NR
   const notch = bool('notch');      if (notch !== undefined) spec.setNotch(notch);
   /* ★★★ NOT THE BROADCAST FM ROW — DE-EMPHASIS, ST, NR, IMS, CEQ, NB (2026-11-03). This re-sent this browser's saved
    *  value of each on EVERY connect, and that is why Stuart kept finding servers with CEQ OFF: one listener switched
