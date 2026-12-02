@@ -157,6 +157,8 @@ struct ChannelFx {
     /** Anything switched on? Off = the audio goes straight to the FIFO, no copy (nothing runs for a VFO B with both off). */
     virtual bool active() const = 0;
     virtual void process(std::vector<float>& io) = 0;
+    /** ★★ The channel was re-aimed (control thread): its NR's MODE + BAND hint follows. Default: nothing. */
+    virtual void tuned(double /*hz*/, const std::string& /*mode*/) {}
 };
 
 // ── One watch channel ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -182,6 +184,7 @@ public:
         std::lock_guard<std::mutex> lk(wantMtx_);
         const bool tuneChange = w.hz != want_.hz || w.rxMode != want_.rxMode || w.bwHz != want_.bwHz;
         want_ = w; dirty_ = dirty_ || tuneChange;
+        if (auto f = fx()) f->tuned(w.hz, w.mode);
         gate_.on = w.squelchOn; gate_.db = w.squelchDb;
         if (!gate_.on && !gate_.open) { gate_.open = true; }
     }

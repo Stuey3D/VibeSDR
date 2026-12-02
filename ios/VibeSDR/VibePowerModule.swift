@@ -232,6 +232,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
   private var nbH: UnsafeMutableRawPointer?
   /// The client NR's one setting (on): strength 1.0 = the server slider's 80 % (~8.5 dB) — Android's VibeVoiceClean too.
   private let clientNrStrength: Float = 1.0
+  private var nrMusic = false   // ★★ the NR's MODE + BAND hint (setNrContext)
 
   private var wsTask:       URLSessionWebSocketTask?
   private var wsSession:    URLSession?
@@ -1702,6 +1703,12 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     }
   }
 
+  /** ★★ The NR's MODE + BAND hint: AM family inside an AM broadcast band → the NR eases off on music (vibe_bands.h). */
+  @objc func setNrContext(_ hz: NSNumber, mode: String, lat: NSNumber, lon: NSNumber, havePos: Bool) {
+    let on = vibe_nr_broadcast_music(hz.doubleValue, mode, lat.doubleValue, lon.doubleValue, havePos ? 1 : 0) != 0
+    audioQ.async { [weak self] in self?.nrMusic = on }
+  }
+
   @objc func setNoiseBlanker(_ on: Bool) {
     audioQ.async { [weak self] in
       guard let self else { return }
@@ -1771,7 +1778,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     samples.withUnsafeMutableBufferPointer { buf in
       guard let p = buf.baseAddress else { return }
       if nbOn { vibe_audionb_process(nbH, p, n) }
-      if nrModeStr != "off" { vibe_voicenr_process(nrH, p, n) }
+      if nrModeStr != "off" { vibe_voicenr_set_broadcast_hint(nrH, nrMusic ? 1 : 0); vibe_voicenr_process(nrH, p, n) }
     }
   }
 

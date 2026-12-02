@@ -14,6 +14,7 @@
 // `--dump <file>` writes every output above as raw float32: scripts/test-voice-clean-simd.sh builds this file twice
 // (SIMD, and VIBE_FORCE_SCALAR + PFFFT_SIMD_DISABLE) and requires the two dumps to agree within float tolerance.
 #include "voice_clean.h"
+#include "vibe_bands.h"   // ★ the NR's MODE + BAND hint (amBroadcastMusic) — the server's own band table
 
 #include <chrono>
 #include <cmath>
@@ -275,6 +276,53 @@ static void testMusicAndJump() {
     }
 }
 
+/** The MODE + BAND hint: the rule, and a hint that switches without a jump. */
+static void testBroadcastHint() {
+    std::printf("── NR: the broadcast-music hint (mode + band) ──\n");
+    struct C { double hz; const char* mode; int region; bool want; };
+    const C cases[] = { {6150000, "sam", 1, true}, {6150000, "am", 1, true}, {6150000, "usb", 1, false}, {198000, "am", 1, true},
+                        {909000, "sau", 1, true}, {1700000, "am", 1, false}, {1700000, "am", 2, true}, {13600000, "ecssl", 3, true},
+                        {5450000, "am", 1, false}, {5398500, "usb", 1, false}, {121500000, "am", 1, false}, {7200000, "lsb", 1, false},
+                        {9600000, "nfm", 1, false}, {25800000, "amst", 1, true} };
+    for (const auto& c : cases)
+        ok(vibebands::amBroadcastMusic(c.hz, c.mode, c.region) == c.want,
+           std::string("hint ") + c.mode + " " + std::to_string(c.hz) + " region " + std::to_string(c.region));
+    // toggled every 2 s over music + hiss: the 10 ms level may not jump more than 3 dB at a switch
+    const int sr = 48000; const size_t n = (size_t)sr * 10;
+    std::vector<float> x(n);
+    const auto hs = hiss(sr, n, 41, 0.02);
+    const double chords[4][3] = {{220, 277.2, 329.6}, {196, 246.9, 293.7}, {174.6, 220, 261.6}, {196, 246.9, 293.7}};
+    for (size_t i = 0; i < n; ++i) {   // the chord programme of testMusicAndJump, changing every 0.7 s (off the 2 s switch grid)
+        const double t = (double)i / sr; const int c = (int)(t / 0.7) % 4; const double tc = std::fmod(t, 0.7);
+        const double env = std::min(1.0, tc / 0.05) * std::min(1.0, (0.7 - tc) / 0.05);
+        double v = 0;
+        for (int k = 0; k < 3; ++k) for (int h = 1; h <= 6; ++h) v += 0.25 / h * std::sin(2 * M_PI * chords[c][k] * h * t + k + h);
+        x[i] = (float)(0.12 * v * (0.3 + 0.7 * env)) + hs[i];
+    }
+    VoiceNR nr(sr); nr.setStrength(1.0f);
+    std::vector<float> y(x);
+    for (size_t i = 0; i < n; i += 960) {
+        nr.setBroadcastHint(((i / (size_t)(2 * sr)) & 1) != 0);
+        nr.process(y.data() + i, (int)std::min<size_t>(960, n - i));
+    }
+    dump(y);
+    // at each switch: the 10 ms level step across it, against the same step in the unswitched (hint-off) output
+    std::vector<float> ref(x);
+    { VoiceNR r2(sr); r2.setStrength(1.0f); run(r2, ref, 960); }
+    double worst = 0;
+    const size_t w = sr / 100;
+    auto lvl = [&](const std::vector<float>& z, size_t a) { double e = 0; for (size_t k = 0; k < w; ++k) e += (double)z[a + k] * z[a + k]; return db(e / w + 1e-20); };
+    for (size_t sw = (size_t)(2 * sr); sw + 2 * w < n; sw += (size_t)(2 * sr)) {
+        const size_t at = sw + (size_t)nr.latency();
+        for (size_t a = at - 2 * w; a <= at + 2 * w; a += w) {
+            const double step = std::fabs(lvl(y, a + w) - lvl(y, a)), base = std::fabs(lvl(ref, a + w) - lvl(ref, a));
+            worst = std::max(worst, step - base);
+        }
+    }
+    std::printf("   hint switched every 2 s: largest 10 ms level step at a switch beyond the programme's own %.2f dB\n", worst);
+    ok(worst < 3.0, "the broadcast hint switches with a jump of " + std::to_string(worst) + " dB");
+}
+
 static void testCost() {
     std::printf("── cost (%% of one core, 20 ms calls) ──\n");
     for (int sr : {12000, 48000}) {
@@ -296,6 +344,7 @@ int main(int argc, char** argv) {
     testLatencyAndChunks();
     testNR();
     testMusicAndJump();
+    testBroadcastHint();
     testNB();
     if (!dumpF) testCost();
     if (dumpF) std::fclose(dumpF);

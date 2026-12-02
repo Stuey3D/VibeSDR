@@ -75,6 +75,8 @@ import kotlin.math.min
 class VibeStreamService : MediaBrowserServiceCompat() {
 
     companion object {
+        /** ★★ the NR's MODE + BAND hint as last set from JS, so a service started later begins with it */
+        @Volatile var nrMusicWanted = false
         /** ★★ V12 RECORD BUFFER — process-wide, so the setting reaches it before the service exists (JS sends it
          *  when a screen mounts) and it outlives a service restart like the iOS module does. RecordBufferRing.kt. */
         @JvmStatic val recRing = RecordBufferRing()
@@ -249,6 +251,7 @@ class VibeStreamService : MediaBrowserServiceCompat() {
     // linear pair the old engines needed, which aliased and imaged). All DSP state is decode-thread-only.
     @Volatile var nrMode = "off"        // "off" | anything else = NR on (older JS sent "nr" / "nr2")
     @Volatile var nbOn = false
+    @Volatile var nrMusic = nrMusicWanted   // ★★ the NR's MODE + BAND hint (VibeStreamModule.setNrContext)
 
     // Client-side auto notch (NLMS), network backends only — local/RTL-TCP audio
     // arrives already notched from the shim. One filter per channel.
@@ -2417,6 +2420,7 @@ class VibeStreamService : MediaBrowserServiceCompat() {
             buf[i] = ((hi shl 8) or lo) / 32768.0f
             bi += 2
         }
+        vc.setBroadcastHint(nrMusic)
         vc.process(buf, n, nbOn, nrMode != "off")
         bi = 0
         for (i in 0 until n) {

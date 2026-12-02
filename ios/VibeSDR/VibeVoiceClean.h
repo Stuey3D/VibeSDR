@@ -14,6 +14,10 @@ void  vibe_voicenr_configure(void* h, int sampleRate);
 /** 0 .. 1.4, the VibeServer slider's strength: 0 = untouched, 0.5 ≈ 5.5 dB, 1.0 ≈ 8.5 dB, 1.4 ≈ 10 dB less noise. */
 void  vibe_voicenr_set_strength(void* h, float s);
 void  vibe_voicenr_reset(void* h);
+/** 1 = AM-family mode inside a broadcast band (music likely): eases off on music. Blended over ~0.5 s. */
+void  vibe_voicenr_set_broadcast_hint(void* h, int on);
+/** The hint itself, by VibeServer's rule and band table (vibe_bands.h amBroadcastMusic; in local_sdr_shim.cpp). */
+int   vibe_nr_broadcast_music(double hz, const char* mode, double lat, double lon, int havePos);
 /** In place: n samples in, n out, delayed by vibe_voicenr_latency (one ~21 ms frame). */
 void  vibe_voicenr_process(void* h, float* io, int n);
 int   vibe_voicenr_latency(void* h);

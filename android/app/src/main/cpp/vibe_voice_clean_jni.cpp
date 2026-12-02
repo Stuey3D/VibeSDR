@@ -5,6 +5,8 @@
 #include <cstdint>
 #include "vibedsp/voice_clean.h"
 
+extern "C" int vibe_nr_broadcast_music(double hz, const char* mode, double lat, double lon, int havePos);   // local_sdr_shim.cpp
+
 static inline void* H(jlong h) { return (void*)(intptr_t)h; }
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -36,3 +38,12 @@ Java_com_vibesdr_app_VibeVoiceClean_nProcess(JNIEnv* env, jclass, jlong nr, jlon
 }
 extern "C" JNIEXPORT jfloat JNICALL
 Java_com_vibesdr_app_VibeVoiceClean_nBlankedFraction(JNIEnv*, jclass, jlong nb) { return vibe_audionb_blanked_fraction(H(nb)); }
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nSetBroadcastHint(JNIEnv*, jclass, jlong nr, jboolean on) { vibe_voicenr_set_broadcast_hint(H(nr), on ? 1 : 0); }
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_vibesdr_app_VibeVoiceClean_nBroadcastMusic(JNIEnv* env, jclass, jdouble hz, jstring mode, jdouble lat, jdouble lon, jboolean havePos) {
+    const char* m = env->GetStringUTFChars(mode, nullptr);
+    const int r = vibe_nr_broadcast_music(hz, m ? m : "", lat, lon, havePos ? 1 : 0);
+    if (m) env->ReleaseStringUTFChars(mode, m);
+    return r ? JNI_TRUE : JNI_FALSE;
+}

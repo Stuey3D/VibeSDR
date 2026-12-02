@@ -66,6 +66,11 @@ public:
     /** ★ Test hook: the automatic tonal (music) protection on/off (default on). Not a user setting. */
     void setTonalProtect(bool on) { tonalOn_ = on; minGuard_ = on; }
     void setMinGuard(bool on) { minGuard_ = on; }   // ★ test hook
+    /** ★★ THE MODE + BAND HINT (Stuart 12-02): true while the listener is on an AM-family mode inside a broadcast band
+     *  (vibebands::amBroadcastMusic) — music is likely, so mid-level content among other content is kept and every
+     *  gain releases slowly. Blended over ~0.5 s either way. Any thread that owns the object; takes effect next frame. */
+    void setBroadcastHint(bool on) { bcastTarget_ = on; }
+    bool broadcastHint() const { return bcastTarget_; }
 
 private:
     void freeAll();
@@ -83,7 +88,9 @@ private:
     float* mem_ = nullptr;
     float *win_, *in_, *frame_, *spec_, *work_, *ola_, *outq_;
     float *re_, *im_, *pow_, *lam_, *pbar_, *s2_, *gain_, *ps_, *smin_, *mins_[4];
-    float *pk1_, *pkNow_, *stab_, *tonal_, *gprev_, *tage_;   // tonal protection: previous P, steady mask (padded ±4), ln-P change, mask, last gain
+    float *pk1_, *pkNow_, *stab_, *tonal_, *gprev_, *tage_, *xi_;
+    bool bcastTarget_ = false;
+    float bm_ = 0.0f;   // tonal protection: previous P, steady mask (padded ±4), ln-P change, mask, last gain
     bool tonalOn_ = true, minGuard_ = true;
     float music_ = 0.0f, aMusic_ = 0.0f, flux_ = 0.0f;
     int broadRun_ = 0;
@@ -151,6 +158,8 @@ void  vibe_voicenr_destroy(void* h);
 void  vibe_voicenr_configure(void* h, int sampleRate);
 void  vibe_voicenr_set_strength(void* h, float s);
 void  vibe_voicenr_reset(void* h);
+/** 1 = AM-family mode inside a broadcast band (music likely): see VoiceNR::setBroadcastHint. */
+void  vibe_voicenr_set_broadcast_hint(void* h, int on);
 void  vibe_voicenr_process(void* h, float* io, int n);
 int   vibe_voicenr_latency(void* h);
 

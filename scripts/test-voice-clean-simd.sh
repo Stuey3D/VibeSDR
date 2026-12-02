@@ -16,8 +16,8 @@ CXX="${CXX:-g++}"; CC="${CC:-cc}"
 echo "── voice_clean: SIMD vs scalar ($(uname -m)) ──"
 "$CC" -O3 -c -o "$OUT/pffft_simd.o"   "$V/third_party/pffft/pffft.c"
 "$CC" -O3 -c -DPFFFT_SIMD_DISABLE -o "$OUT/pffft_scalar.o" "$V/third_party/pffft/pffft.c"
-"$CXX" -std=c++17 -O3 -ffp-contract=fast -I vibeserver -I "$V" -o "$OUT/simd"   vibeserver/test-voice-clean.cpp "$V/voice_clean.cpp" "$OUT/pffft_simd.o"
-"$CXX" -std=c++17 -O3 -ffp-contract=fast -DVIBE_FORCE_SCALAR -I vibeserver -I "$V" -o "$OUT/scalar" vibeserver/test-voice-clean.cpp "$V/voice_clean.cpp" "$OUT/pffft_scalar.o"
+"$CXX" -std=c++17 -O3 -ffp-contract=fast -I vibeserver -I "$V" -I android/app/src/main/cpp -o "$OUT/simd"   vibeserver/test-voice-clean.cpp "$V/voice_clean.cpp" "$OUT/pffft_simd.o"
+"$CXX" -std=c++17 -O3 -ffp-contract=fast -DVIBE_FORCE_SCALAR -I vibeserver -I "$V" -I android/app/src/main/cpp -o "$OUT/scalar" vibeserver/test-voice-clean.cpp "$V/voice_clean.cpp" "$OUT/pffft_scalar.o"
 "$OUT/simd"   --dump "$OUT/simd.f32"   > "$OUT/simd.log"   || { cat "$OUT/simd.log";   echo "   FAIL the SIMD build's own checks"; exit 1; }
 "$OUT/scalar" --dump "$OUT/scalar.f32" > "$OUT/scalar.log" || { cat "$OUT/scalar.log"; echo "   FAIL the scalar build's own checks"; exit 1; }
 tail -1 "$OUT/simd.log" | sed 's/^/   SIMD:   /'; tail -1 "$OUT/scalar.log" | sed 's/^/   scalar: /'

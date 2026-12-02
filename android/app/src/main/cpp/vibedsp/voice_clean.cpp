@@ -231,7 +231,7 @@ void VoiceNR::configure(int sampleRate) {
     fft_ = pffft_new_setup(n_, PFFFT_REAL);
 
     // win, in, frame, spec, work, ola : n each; outq: h; 7 per-bin arrays of kp
-    const size_t total = (size_t)n_ * 6 + h_ + (size_t)(kp_ + 8) * 20 + 64;
+    const size_t total = (size_t)n_ * 6 + h_ + (size_t)(kp_ + 8) * 21 + 64;
     mem_ = alignedBlock(total);
     float* p = mem_;
     auto take = [&](size_t c) { float* q = p; p += (c + 3) & ~size_t(3); return q; };
@@ -241,7 +241,7 @@ void VoiceNR::configure(int sampleRate) {
     gain_ = take(kp_); ps_ = take(kp_); smin_ = take(kp_);
     for (auto& m : mins_) m = take(kp_);
     pk1_ = take(kp_ + 8) + 4; pkNow_ = take(kp_ + 8) + 4; stab_ = take(kp_ + 8) + 4; tonal_ = take(kp_); gprev_ = take(kp_);
-    tage_ = take(kp_);
+    tage_ = take(kp_); xi_ = take(kp_ + 8) + 4;
 
     // √(periodic Hann): analysis × synthesis = Hann, which sums to exactly 1 at 50 % overlap.
     for (int i = 0; i < n_; ++i) win_[i] = (float)std::sqrt(0.5 - 0.5 * std::cos(2.0 * M_PI * i / n_));
@@ -318,9 +318,10 @@ void VoiceNR::reset() {
     for (int b = -4; b < kp_ + 4; ++b) stab_[b] = 1.0f;          // "noise-like" until measured
     std::memset(tonal_, 0, sizeof(float) * kp_);
     std::memset(tage_, 0, sizeof(float) * kp_);
+    std::memset(xi_ - 4, 0, sizeof(float) * (kp_ + 8));
     std::memset(gprev_, 0, sizeof(float) * kp_);
     subCount_ = 0; subFilled_ = 0;
-    pos_ = 0; frames_ = 0; q_ = 0.0f; music_ = 0.0f; flux_ = 0.0f; broadRun_ = 0;
+    pos_ = 0; frames_ = 0; q_ = 0.0f; music_ = 0.0f; flux_ = 0.0f; broadRun_ = 0; bm_ = bcastTarget_ ? 1.0f : 0.0f;
 }
 
 void VoiceNR::process(float* io, int n) {
@@ -514,6 +515,9 @@ void VoiceNR::runFrame() {
             // tonal: the estimate may not rise, and is pulled down to its neighbours' (the noise either side of the
             // partial) — which also undoes a start-up estimate that learned the note
             l = vsel(ton, vmin(lam, vmul(half, vadd(vld(lam_ + b - 3), vld(lam_ + b + 3)))), l);
+            // ★ and no estimate rises faster than ~0.5 dB a frame (≈ 45 dB/s): a line whose protection lapses (a whistle
+            //   after 4 s, or a drone) fades into the noise estimate over ~0.5 s instead of dropping 20 dB at once
+            l = vmin(l, vmul(lam, vset(1.122f)));
             vst(lam_ + b, l);
         }
         // Frame speech presence: the whole spectrum's a-posteriori SNR, 1 dB → 0, 6 dB → 1; instant attack, ~150 ms
@@ -536,7 +540,14 @@ void VoiceNR::runFrame() {
     {
         // Ephraim & Malah: decision-directed ξ, LSA gain G = ξ/(1+ξ)·exp(½E1(v)), v = ξγ/(1+ξ); ξ ≥ ξmin; G in [Gmin, 1].
         const V xiMin = vset(xiMin_);
-        const V gmin = vset(gmin_ * std::pow(10.0f, extraDb_ * q_ / 20.0f));
+        // ★★ BROADCAST MUSIC (the mode + band hint, setBroadcastHint): blended in over ~0.5 s so a band edge or a mode
+        //    change never jumps. bm = 0 is the speech behaviour exactly.
+        {
+            const float target = bcastTarget_ ? 1.0f : 0.0f, step = (float)h_ / (0.5f * rate_);
+            bm_ += std::max(-step, std::min(step, target - bm_));
+        }
+        const float bm = bm_;
+        const V gmin = vset(gmin_ * std::pow(10.0f, (1.0f - bm) * extraDb_ * q_ / 20.0f));
         // ★ A drum hit in MUSIC (most of the energy tonal over the last ~0.5 s, and the frame's energy more than
         //   doubling): the decision-directed ξ would lag the hit by a frame and blunt it, so this frame takes the
         //   instantaneous estimate instead. Speech never meets the music condition, so its onsets are unchanged.
@@ -544,17 +555,39 @@ void VoiceNR::runFrame() {
         const V aD = vset(onset ? 0.0f : aDD_), aD1 = vset(onset ? 1.0f : 1.0f - aDD_);
         const bool first = frames_ == 0;
         const V rel = vset(0.83f), half = vset(0.5f);   // −1.6 dB per ~10.7 ms hop
+        // pass 1: the decision-directed a-priori SNR of every bin (kept: pass 2 reads its neighbours)
         for (int b = 0; b < kp_; b += 4) {
             const V P = vld(pow_ + b);
             const V lamE = vmax(vld(lam_ + b), tiny);
             const V gam = vdiv(P, lamE);
             const V ml = vmax(vsub(gam, one), zero);
             V xi = first ? ml : vmla(vmul(aD, vdiv(vld(s2_ + b), lamE)), aD1, ml);
-            xi = vmax(xi, xiMin);
+            vst(xi_ + b, vmax(xi, xiMin));
+        }
+        /* pass 2: the gain. ★★ In broadcast music the gain may not fall below a SPECTRALLY SMOOTHED Wiener amplitude
+         *    gain √(ξs/(1+ξs)), ξs the a-priori SNR averaged over ±2 bins (±94 Hz): content that sits among other content
+         *    — an instrument's partials, the body of a guitar chord, which move frame to frame and are not "tonal" —
+         *    keeps its level, while an isolated noise bin in a quiet passage is still taken down as before. And every
+         *    bin's gain releases at most 1.6 dB a frame, so what is reduced is reduced steadily: no swirl, no
+         *    "underwater". (Music masks the noise around it; it does not mask a gain that flutters.) */
+        const V bmV = vset(bm), fifth = vset(0.2f), halfE = vset(0.5f), tinyX = vset(1e-12f);
+        const V bcBeta = vset(1.0f + 8.0f * strength_);   // the slider still bites: more strength, more taken from thin content
+        for (int b = 0; b < kp_; b += 4) {
+            const V P = vld(pow_ + b);
+            const V lamE = vmax(vld(lam_ + b), tiny);
+            const V gam = vdiv(P, lamE);
+            const V xi = vld(xi_ + b);
             const V q = vdiv(xi, vadd(one, xi));
             V g = vmul(q, vlsaFactor(vmul(q, gam)));
             g = vmax(vmin(g, one), gmin);
             g = vsel(vgt(vld(tonal_ + b), half), vmax(g, vmul(vld(gprev_ + b), rel)), g);   // tonal: slow release
+            if (bm > 0.0f) {
+                const V xs = vmul(fifth, vadd(vadd(vadd(vld(xi_ + b - 2), vld(xi_ + b - 1)), vadd(xi, vld(xi_ + b + 1))), vld(xi_ + b + 2)));
+                const V gw = vexp(vmul(halfE, vlog(vmax(vdiv(xs, vadd(bcBeta, xs)), tinyX))));
+                V gb = vmax(g, vmin(gw, one));
+                gb = vmax(gb, vmul(vld(gprev_ + b), rel));
+                g = vmla(g, bmV, vsub(gb, g));
+            }
             vst(gprev_ + b, g);
             vst(gain_ + b, g);
             vst(s2_ + b, vmul(vmul(g, g), P));
@@ -875,6 +908,7 @@ void  vibe_voicenr_destroy(void* h) { delete static_cast<VoiceNR*>(h); }
 void  vibe_voicenr_configure(void* h, int sr) { if (h) static_cast<VoiceNR*>(h)->configure(sr); }
 void  vibe_voicenr_set_strength(void* h, float s) { if (h) static_cast<VoiceNR*>(h)->setStrength(s); }
 void  vibe_voicenr_reset(void* h) { if (h) static_cast<VoiceNR*>(h)->reset(); }
+void  vibe_voicenr_set_broadcast_hint(void* h, int on) { if (h) static_cast<VoiceNR*>(h)->setBroadcastHint(on != 0); }
 void  vibe_voicenr_process(void* h, float* io, int n) { if (h && io && n > 0) static_cast<VoiceNR*>(h)->process(io, n); }
 int   vibe_voicenr_latency(void* h) { return h ? static_cast<VoiceNR*>(h)->latency() : 0; }
 

@@ -129,7 +129,7 @@ flags_for() {
     test-fir-simd)         echo "-O3 -ffp-contract=fast -I $VDSP" ;;
     # ★★★ VoiceNR + AudioImpulseBlanker (vibedsp/voice_clean) — the app's NR/NB on UberSDR audio and the server's per-listener
     #     NR. Built as the server builds vibedsp. Its SIMD-vs-scalar check is scripts/test-voice-clean-simd.sh (below).
-    test-voice-clean)      echo "-O3 -ffp-contract=fast -I $VDSP" ;;
+    test-voice-clean)      echo "-O3 -ffp-contract=fast -I $VDSP -I android/app/src/main/cpp" ;;
     # ★ The real decoders on real signals (RTTY, WEFAX, an encoded FT8 slot) — optimised so FT8's
     #   slot decode finishes in a second rather than ten.
     test-sat-skim) echo "-O2 -I android/app/src/main/cpp/ft8_lib -lpthread" ;;   # ★★★ beta97 the satellite digital-mode skimmer (decoders/sat_skim.h) behind the finder's mixer

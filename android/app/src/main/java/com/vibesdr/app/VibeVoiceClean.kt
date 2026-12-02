@@ -28,6 +28,9 @@ class VibeVoiceClean(sampleRate: Int) {
     fun process(buf: FloatArray, n: Int, doNb: Boolean, doNr: Boolean) {
         if (ok && n > 0 && n <= buf.size) nProcess(nr, nb, buf, n, doNb, doNr)
     }
+    /** ★★ The NR's MODE + BAND hint (AM family inside an AM broadcast band → ease off on music); blended over ~0.5 s. */
+    fun setBroadcastHint(on: Boolean) { if (ok) nSetBroadcastHint(nr, on) }
+
     /** NB's readout: the fraction of the audio being repaired, smoothed over ~1 s (0.03 = 3 %). Not shown yet. */
     fun blankedFraction(): Float = if (ok) nBlankedFraction(nb) else 0f
 
@@ -49,6 +52,12 @@ class VibeVoiceClean(sampleRate: Int) {
         @JvmStatic private external fun nSetStrength(nr: Long, s: Float)
         @JvmStatic private external fun nReset(nr: Long, nb: Long)
         @JvmStatic private external fun nBlankedFraction(nb: Long): Float
+        @JvmStatic private external fun nSetBroadcastHint(nr: Long, on: Boolean)
+        @JvmStatic private external fun nBroadcastMusic(hz: Double, mode: String, lat: Double, lon: Double, havePos: Boolean): Boolean
+
+        /** VibeServer's rule and band table (vibe_bands.h amBroadcastMusic). False if the native library is missing. */
+        fun broadcastMusic(hz: Double, mode: String, lat: Double, lon: Double, havePos: Boolean): Boolean =
+            try { System.loadLibrary("vibelocalsdr"); nBroadcastMusic(hz, mode, lat, lon, havePos) } catch (_: Throwable) { false }
         @JvmStatic private external fun nProcess(nr: Long, nb: Long, buf: FloatArray, n: Int, doNb: Boolean, doNr: Boolean)
     }
 }

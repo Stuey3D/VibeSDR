@@ -7090,6 +7090,14 @@ export default function SDRScreen({ route, navigation }: Props) {
   serverPosRef.current = serverPos;
   /** For callbacks and timers: read at the moment, so a Kiwi gps / picked town set a tick ago counts. */
   const rxPosNow = () => receiverPos(serverPosRef.current, recvLocRef.current);
+  /* ★★ THE NR's MODE + BAND HINT (Stuart 12-02): the on-device NR (UberSDR audio) eases off on music when the mode is in
+   *  the AM family and the dial is inside an AM broadcast band — decided natively by the SAME rule and band table as
+   *  VibeServer (vibe_bands.h amBroadcastMusic, via vibe_nr_broadcast_music); the receiver's position picks the ITU region
+   *  (Region 2's medium wave runs to 1705 kHz). Cheap: one native call per tune / mode change; the NR blends over ~0.5 s. */
+  useEffect(() => {
+    const p = receiverPos(serverPos, recvLoc);
+    VibePowerModule?.setNrContext?.(Number(status.frequency) || 0, String(status.mode || ''), p?.lat ?? 0, p?.lon ?? 0, !!p);
+  }, [status.frequency, status.mode, serverPos, recvLoc]);   // eslint-disable-line react-hooks/exhaustive-deps
   const askPhoneForPlace = shouldAskPhoneForPlace(isLocal, isRemoteShim, serverPos);
   /* ★★ beta94 LOCAL HARDWARE's POSITION (Stuart 11-25: "in local hardware mode the location goes nowhere anyway"): a town
    *  or locator the user ENTERED (kept on this phone — their choice wins), else the phone's location. The same one feeds

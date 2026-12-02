@@ -11031,10 +11031,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (nrOn.load(std::memory_order_relaxed)) {
                 if (!nr) nr.reset(new vibedsp::VoiceNR((int)AUDIO_SR));
                 nr->setStrength(nrStrength.load(std::memory_order_relaxed));
+                nr->setBroadcastHint(music.load(std::memory_order_relaxed));
                 nr->process(io.data(), (int)io.size());   // ★ in place, same count, fixed latency
             }
         }
         /** Returns true when anything changed (the caller reports only then — no reply to an unchanged setting). */
+        std::atomic<bool> music{false};
+        /** ★★ VFO B's MODE + BAND hint for its NR (vibebands::amBroadcastMusic), from WatchChannel::want(). */
+        void tuned(double hz, const std::string& mode) override { music.store(vibebands::amBroadcastMusic(hz, mode), std::memory_order_relaxed); }
         bool setNr(bool on, const double* strength) {
             bool changed = on != nrOn.load();
             if (strength) {
@@ -11286,6 +11290,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
 
         VisitTally visit;   // ★ see VisitTally — what this listener actually did
         float             nrStrength = 0.5f;
+        std::atomic<bool> nrMusic{false};      // ★★ AM-family mode in a broadcast band (vibebands::amBroadcastMusic) — set in clientRetune
         double            deempTau = -1.0;      // <0 = never set; leave the pipeline's own default
         std::atomic<bool> nfmVoice{true};       // ★ NFM Voice (300 Hz-3 kHz) vs Raw — re-applied on every rebuild
         std::atomic<bool> stereoOn{true};
@@ -12248,6 +12253,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (c->rx) c->rx->requestRdsResync();
         }
         auto mp = paramsFor(c->mode);
+        // ★★ the NR's music behaviour follows MODE + BAND (VoiceNR::setBroadcastHint; it blends over ~0.5 s, so a band edge never clicks)
+        c->nrMusic.store(vibebands::amBroadcastMusic(c->vfoHz, c->mode), std::memory_order_relaxed);
         if (c->mode == "freedv" && fdvLowerSideband(c->vfoHz, c->fdvSb)) mp.kind = ModeParams::SSB_LSB;   // ★ V12 FreeDV's sideband
         double bw = c->bwHz > 0 ? c->bwHz : mp.bandwidth;
         if (c->mode == "m17") bw = mp.bandwidth;   // ★ V12 M17: the receiver needs its whole 12.5 kHz channel — a width is not a choice here
@@ -13592,6 +13599,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (!c->nrEng) { c->nrEng = new vibedsp::VoiceNR((int)AUDIO_SR); c->nrEng->setStrength(c->nrStrength); }
                 // ★ In place, the same count out, one STFT frame late: the first ~21 ms after switching on are
                 //   silence (never the raw audio, which would read as NR "not doing anything").
+                c->nrEng->setBroadcastHint(c->nrMusic.load(std::memory_order_relaxed));
                 c->nrEng->process(fx.data(), (int)fx.size());
             }
             out = fx.data();
@@ -23429,6 +23437,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 nrOut.resize((size_t)count);
                 for (int i = 0; i < count; i++) nrOut[i] = data[i].l;
                 auto t0 = std::chrono::steady_clock::now();
+                {   // ★★ the shared dial's MODE + BAND hint (VoiceNR::setBroadcastHint)
+                    using RM = vibedsp::RxPipeline::Mode;
+                    const RM m = rxModeDial();
+                    const bool amFam = vibedsp::RxPipeline::isAmShaped(m) || m == RM::ECSS_U || m == RM::ECSS_L;
+                    nrEng->setBroadcastHint(amFam && vibebands::inAmBroadcastBand(audioFreq.load()));
+                }
                 nrEng->process(nrOut.data(), count);
                 auto t1 = std::chrono::steady_clock::now();
                 nrBusyNs += std::chrono::duration<double, std::nano>(t1 - t0).count();
@@ -57515,3 +57529,11 @@ void LocalSdrShim::setIcomPowerOptions(bool powerOn, bool autoOff, int offDelayM
 }
 
 } // namespace vibe
+
+// ★★ THE NR's MODE + BAND HINT FOR THE APPS' OWN NR (UberSDR audio): the same rule and the same band table as VibeServer
+//    (vibebands::amBroadcastMusic) — iOS through VibeVoiceClean.h, Android through vibe_voice_clean_jni.cpp. The region
+//    comes from the RECEIVER's position when the app knows it (Region 2's medium wave runs to 1705 kHz); else Region 1.
+extern "C" int vibe_nr_broadcast_music(double hz, const char* mode, double lat, double lon, int havePos) {
+    if (!mode) return 0;
+    return vibebands::amBroadcastMusic(hz, std::string(mode), vibebands::ituRegion(lat, lon, havePos != 0)) ? 1 : 0;
+}
