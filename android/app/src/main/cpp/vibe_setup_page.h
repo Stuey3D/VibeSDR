@@ -578,7 +578,8 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         <span class="note" id="benchWhen"></span>
       </div>
       <!-- ★★★ V12 THE WIDE BENCHMARK (Stuart, 2026-11-18) — shown only where a configured radio can do wide rates (a USRP,
-           HackRF, SDRplay RSP or Airspy R2 / Mini: the server's vsWideOffer). The capture rows at 8 MS/s and up to the rate
+           HackRF, SDRplay RSP, Airspy R2 / Mini or — b101 — an RX888 at its 32.4 MS/s, the onboarding banner's gate: the
+           server's vsWideOffer). The capture rows at 8 MS/s and up to the rate
            the owner picks from THAT radio's own list (their verdict is the USRP's rate gate), DAB's cutting at that rate,
            the three locked-range profiles at it, then the USB bus test. A radio picker only with several.
            ★★★ 2026-11-19 (Stuart: "quick benchmark I would say should be based on RTL's") the quick run measures no rate
@@ -8354,8 +8355,10 @@ async function renderHw() {
         <b>64.8&nbsp;MS/s</b> (Span 32.4&nbsp;MS/s here). VibeServer serves it as one locked range &mdash; every listener
         tunes anywhere inside it, and background decoding works across all of it &mdash; so there is no centre to choose.
         <br><b>64.8&nbsp;MS/s span (the ADC at 129.6&nbsp;MS/s)</b> reaches 64.8&nbsp;MHz, but it doubles the USB traffic
-        (259&nbsp;MB/s), the CPU the front end needs and the radio's heat. Use it only if you need 6&nbsp;m; the benchmark
-        never chooses it.
+        (259&nbsp;MB/s), the CPU the front end needs and the radio's heat &mdash; it runs very hot, and long use may damage
+        one that has not been modified with stronger cooling, so the page asks you to confirm it. Use it only if you need
+        6&nbsp;m; the benchmark never chooses it. <b>RX888 quick setup</b>, at the top of this tab, sets the usual 0&ndash;32.4&nbsp;MHz
+        arrangement in one click.
         <br>Its gain is an <b>attenuator and an amplifier (VGA)</b> as one 0&ndash;34&nbsp;dB control; AUTO is VibeSDR's own
         headroom control, which backs off at once if the ADC clips (a clipped ADC puts spurs across the whole band) and
         climbs slowly when the band is quiet. The HF <b>bias-tee</b> powers an active aerial &mdash; leave it off unless

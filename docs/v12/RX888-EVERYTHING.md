@@ -13,9 +13,16 @@ full suite runs first.
 * **Built and measured on the Mac (synthetic capture only).** Not yet on the RX888. Next: deploy to the UberSDR box, tick
   it, and read the admin page's background line and the log (below) on a real evening.
 * **Switch it on:** Setup → the RX888's tab → **Decoders & background** → **Background decoding** card → tick **Decode
-  everything (test build)** → Save. The box appears only where the radio says it can run it (`/vibeserver/hardware`
-  `bgEverything.offered`: a locked range holding 1.8–29.7 MHz — the RX888 at 0–32.4 MHz). Untick → the owner's own
-  profiles run again exactly as they were (they are never touched).
+  everything** → Save. (b101, 12-02: "(test build)" dropped — it is the RX888 onboarding's real option now, with a **Not
+  recommended** badge from the benchmark.) Untick → the owner's own profiles run again exactly as they were.
+* **b101 DECODE BY FAMILY (Stuart 12-02):** beside it, the families (all DSC / NAVTEX / band skimmers / HFDL / WEFAX /
+  weather RTTY / NDB / SSTV) and, under each, single stations. The server makes the VFOs (`build(centre, rate, Select)`),
+  for a locked radio's own window or, on an unlocked radio, the RF centre chosen there (`famCentre`). Stored as
+  `families` / `skip` / `famCentre` beside `everything`; the page's live plan is `GET /vibeserver/bgplan`. Drawn wherever
+  the radio reaches HF (`bgEverything.hf`), no longer only on a lock holding all of HF.
+* **b101 RX888 ONBOARDING:** RX888 QUICK SETUP on the radio's tab (preset: locked, ADC 64.8 MS/s, 16.2 MHz, VibeAGC locked);
+  the banner suggests it only where the WIDE benchmark (RX888 now wide-capable, 32.4 MS/s) kept up; 129.6 MS/s confirm.
+  Tests: scripts/test-setup-rx888-onboard.mjs, scripts/test-setup-rx888-shots.mjs, test-bg-everything familyChecks.
 * Open: the Band skimmers are still fed per bank block (see "Cost"); the app (React Native) and the Android server screen
   have no tick (web Setup page only — a test build); run the bench on the Lenovo/Ryzen for x86 figures.
 
