@@ -57,7 +57,7 @@ struct Facts {
  *    "every channel" (`lora+all`), the DAB label scan and Band's per-mode list. */
 inline const std::vector<const char*>& allModes() {
     static const std::vector<const char*> v = {
-        "wfm", "rds", "nfm", "tone", "am", "usb", "sam", "sau", "sal", "ecssu", "ecssl", "amst", "lsb", "cwu", "cwl",
+        "wfm", "rds", "nfm", "tone", "am", "usb", "sam", "sau", "sal", "ecssu", "ecssl", "amst", "dsb", "lsb", "cwu", "cwl",
         "drm", "freedv", "rade", "m17", "dvsig", "dab", "rtty", "navtex", "wefax", "sstv", "ft8", "time", "spots", "spotsband", "ism", "lora", "cw", "psk",
         "dsc", "sitora", "same", "selcal", "mfsk", "hell", "ndb", "jtty", "ais", "aisstore", "aprs", "adsb", "commb", "loraaprs", "fanet", "meshcom",
         "hfdl", "avdata",   // ★ V12 aviation (docs/v12/AVIATION.md): HFDL on the dial, Aircraft datalink (ACARS / VDL2)
@@ -186,7 +186,8 @@ inline Caps compute(const Facts& f) {
             if (!listed) return false;   // ★ WFM, SAM/ECSS/C-QUAM, DRM, CTCSS (it reads channel IQ), every whole-radio mode
         }
         if (id == "nfm" || id == "am" || id == "usb" || id == "lsb" || id == "cwu" || id == "cwl"
-            || id == "tone" || id == "sam" || id == "sau" || id == "sal" || id == "ecssu" || id == "ecssl") return true;
+            || id == "tone" || id == "sam" || id == "sau" || id == "sal" || id == "ecssu" || id == "ecssl"
+            || id == "dsb") return true;   // ★ V12 b101 DSB: every band (DSB-SC turns up anywhere; a faded carrier is an HF thing)
         if (id == "wfm" || id == "rds") return touches(R, 76e6, 108e6);
         if (id == "amst") return touches(R, 520e3, 1710e3);            // ★ C-QUAM is medium wave
         if (id == "drm") return touches(R, 148.5e3, 24e6);             // ★ DRM30: LW, MW and SW (not an R820T's 24 MHz up)

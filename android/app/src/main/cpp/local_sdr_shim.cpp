@@ -937,7 +937,9 @@ ModeParams paramsFor(const std::string& mode) {
       if (mode == "sal")   return {ModeParams::AM, 15000, 10000, 1, RM::SAM_L};
       if (mode == "ecssu") return {ModeParams::AM, 15000,  4500, 1, RM::ECSS_U};
       if (mode == "ecssl") return {ModeParams::AM, 15000,  4500, 1, RM::ECSS_L};
-      if (mode == "amst")  return {ModeParams::AM, 15000, 10000, 2, RM::AM_STEREO}; }
+      if (mode == "amst")  return {ModeParams::AM, 15000, 10000, 2, RM::AM_STEREO};
+      // ★★ V12 b101 DSB: the carrier recovered from the sidebands (SyncAm Det::DSB) — AM's width, both sides
+      if (mode == "dsb")   return {ModeParams::AM, 15000, 10000, 1, RM::DSB}; }
     /* ★★ V12 DRM (vibe_drm_listener.h): an AM-shaped channel whose COMPLEX baseband goes to the DRM receiver; the AM
      *  detector's own audio is discarded and the decoded programme takes its place. 10 kHz = spectrum occupancy 3. */
     if (mode == "drm")            return {ModeParams::AM, 15000, 10000, 1};
@@ -2155,7 +2157,8 @@ struct LogoLookupSlot {
 static bool vsModeKnown(const std::string& m) {
     static const char* const kModes[] = { "usb", "lsb", "am", "sam", "cw", "cwu", "cwl",
                                           "fm", "nfm", "wfm", "fmdx", "dab", "drm",
-                                          "sau", "sal", "ecssu", "ecssl", "amst" };   // ★ V12 AM sync
+                                          "sau", "sal", "ecssu", "ecssl", "amst",     // ★ V12 AM sync
+                                          "dsb" };                                    // ★ V12 b101 DSB
     for (const char* k : kModes) if (m == k) return true;
     if (m == "freedv") return vibe::freedv::available();   // ★ V12 FreeDV: a mode only where libcodec2 loaded
     if (m == "m17") return vibe::m17::available();         // ★ V12 M17: likewise (its vocoder is Codec 2)
@@ -22041,7 +22044,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *     "The only allowed mode" = every demodulator AND every whole-radio mode that would move the radio is blocked. */
     bool dabOnlyNow() const {
         if (vsModeBlocked("dab")) return false;
-        static const char* kOthers[] = { "wfm", "nfm", "am", "sam", "sau", "sal", "ecssu", "ecssl", "amst",
+        static const char* kOthers[] = { "wfm", "nfm", "am", "sam", "sau", "sal", "ecssu", "ecssl", "amst", "dsb",
                                          "usb", "lsb", "cwu", "cwl", "drm", "freedv", "m17", "dvsig",
                                          "adsb", "ism", "ndb", "ais", "avdata", "sondes", "vormap" };
         for (const char* m : kOthers) if (!vsModeBlocked(m)) return false;
@@ -28904,7 +28907,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  in the radio: nothing is listed. */
         if (!useIcom()) {
             std::string m = "[";
-            const char* fam[] = { "am", "sam", "sau", "sal", "ecssu", "ecssl", "amst", "usb", "lsb", "cwu", "cwl" };
+            const char* fam[] = { "am", "sam", "sau", "sal", "ecssu", "ecssl", "amst", "dsb", "usb", "lsb", "cwu", "cwl" };
             bool first = true;
             if (!myDsp && !perClientDsp()) { m += "\"wfm\""; first = false; }
             for (const char* id : fam) { m += (first ? "\"" : ",\"") + std::string(id) + "\""; first = false; }
@@ -49948,8 +49951,9 @@ static std::string vsTunableJson() {
                                         "lrpt",             // ★ V12 METEOR-M LRPT (docs/v12/LRPT.md) — reach-gated (137 MHz), never an Icom
                                         "fctlm",            // ★ V12 beta90 FUNcube telemetry (AO-73) — reach-gated (145.935 MHz)
                                         "orbcomm",         // ★ V12 ORBCOMM housekeeping + sky plot — reach-gated (137–138 MHz)
-                                        "vormap" };         // ★ V12 the VOR / ILS map (docs/v12/VOR-MAP.md) — LAST: an app before
+                                        "vormap",           // ★ V12 the VOR / ILS map (docs/v12/VOR-MAP.md) — an app before
                                                             //   beta93 keeps only the first 40 names of this list
+                                        "dsb" };            // ★ V12 b101 DSB — appended AFTER everything, for that same reason
         std::string m = "[";
         bool first = true;
         // ★★ V12 (2026-11-05) THE SAME ANSWER THE SETUP PAGE DRAWS FROM (vibe_radio_caps.h): a mode this radio cannot run
@@ -49959,7 +49963,7 @@ static std::string vsTunableJson() {
             const std::string k = id;
             if (!rc.has(k)) continue;
             // ★ an Icom demodulates in the radio: our synchronous AM family does not exist there (AGENTS.md)
-            if ((k == "sam" || k == "sau" || k == "sal" || k == "ecssu" || k == "ecssl" || k == "amst") && g_icomOn.load()) continue;
+            if ((k == "sam" || k == "sau" || k == "sal" || k == "ecssu" || k == "ecssl" || k == "amst" || k == "dsb") && g_icomOn.load()) continue;
             /* ★★ V12 NOR DRM: it needs ≥ 4.5 kHz of RF with its phase intact, and the IC-7300's widest SSB filter is 3.6 kHz
              *  (AM's 10 kHz goes through an envelope detector) — vibe_icom_decode.h. Never offered rather than never decoding. */
             if (k == "drm" && g_icomOn.load()) continue;

@@ -10,7 +10,7 @@
  */
 export const MODE_ORDER: readonly string[] = [
   'wfm', 'fm', 'nfm', 'am', 'lsb', 'usb', 'cwl', 'cwu', 'cw',
-  'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst',
+  'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb',
   // ── digital ──
   'drm', 'freedv', 'm17', 'dvsig', 'data',
 ];

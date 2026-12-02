@@ -19,6 +19,7 @@ on synthetic signals where the truth is known, and on real night-time skywave re
 | **SAM-U / SAM-L** | `sau` / `sal` | the same lock, ONE sideband (the other one's splatter rejected 48 dB at 400 Hz, 88+ dB above 1.5 kHz) |
 | **ECSS-U / ECSS-L** | `ecssu` / `ecssl` | the same lock and detector with an **SSB-shaped, one-sided passband** (default 50–4500 Hz) |
 | **AM-ST** | `amst` | AM stereo, C-QUAM compatible — stereo only while the 25 Hz pilot is received |
+| **DSB** | `dsb` | (b101) double sideband with the carrier recovered **from the sidebands** — for a carrier that is faded, weak, notched or absent (DSB-SC). See §DSB below |
 | AM AUTO BW | (the `autobw` switch) | narrows the AM family's passband against a neighbour; widens again by itself |
 
 - **Offered only where the server lists them.** The six ids are in `/vibeserver.json` `modes` (never on an Icom, whose
@@ -557,3 +558,25 @@ Cortex-A7 runs this NEON code at 0.35–0.48 IPC) — the benchmark measures the
 run on a Pi or a phone.** The decoder rows (every decoder its own line) are on `v12-decoders-wave2`
 (DECODERS-WAVE2.md section 22); the two branches meet in `vibe_benchmark.h`'s step count and the readers' rule blocks.
 
+
+
+## DSB — the carrier recovered from the sidebands (b101, Stuart 12-02)
+
+"SAM and ECSS rely on a carrier, and if the carrier is damaged that is where DSB mode comes in." `SyncAm::Det::DSB`
+(amsync.cpp `acquireDsb_`, `loopDsb_`), `RxPipeline::Mode::DSB`, wire id `dsb`, mode generation 101 (new-modes rule).
+
+- **Loop.** A squaring loop (Costas-equivalent): y² of a double-sideband signal is m(t)²·e^{j2φ}, and m² has a DC term
+  whatever the programme, so the angle of a two-pole low-pass (30 Hz) of y², halved, is the phase error — with no
+  self-noise from the modulation. A carrier adds to the same line. Flywheel weight |LP y²| / its 0.5 s mean. Pull-in at
+  20 Hz natural frequency, tracking at **2 Hz** (5 Hz wandered ±2.5 Hz on skywave; 2 Hz ±1.3 Hz). The 180° ambiguity
+  only inverts the audio.
+- **Acquisition.** The FFT of y² has its line at 2·Δf (y² = Σ Y(Δf+f)·Y(Δf−f): the sideband symmetry). Three ~0.17 s
+  spectra averaged, ±250 Hz of the dial, 10 dB over the median. Lock in ~1.1 s. Noise alone never locks (20 s test).
+- **Detector.** The in-phase arm (both sidebands; the quadrature noise discarded), carrier DC removed, levelled like
+  SAM; auto bandwidth cuts it symmetrically like AM; heterodyne notches apply. No envelope fallback (the envelope of
+  DSB-SC is |m|). Lost lock: back to the search while demodulating at the last good frequency — never muted.
+- **Cost.** 0.035 % of an M-series core per listener vs SAM 0.05 % (no Hilbert); y² sums and the output pass NEON/SSE2/scalar.
+- **Measured.** `vibeserver/test-dsb.cpp` (synthetic, 30 checks) and `tools/am-sync/dsb_replay.cpp` (6130/6150 kHz off
+  air, carrier digitally removed / −20 dB): with the carrier removed DSB 24.9 / 17.0 dB vs SAM −14 / −16 (SAM locked 32 % /
+  6 %); with the carrier 20 dB down on 6130 SAM's worst 10 % falls to −10 dB, DSB's 11 dB. On a HEALTHY carrier SAM is
+  better (DSB's phase comes from sidebands that selective fading makes disagree): DSB is the tool for a damaged carrier.

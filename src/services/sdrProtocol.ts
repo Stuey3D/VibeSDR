@@ -37,7 +37,7 @@ export const UPDATE_APP_MESSAGE = 'This server needs a newer VibeSDR. Update the
 
 // 'wfm' = broadcast FM (stereo); local-hardware (RTL-SDR) only — UberSDR is HF.
 export type SDRMode = 'usb' | 'lsb' | 'am' | 'sam' | 'fm' | 'nfm' | 'cwu' | 'cwl' | 'wfm' | 'drm'   // ★ V12 'drm' — sdrTypes.ts
-                    | 'sau' | 'sal' | 'ecssu' | 'ecssl' | 'amst'   // ★ V12 synchronous AM (amSync.ts) — VibeServer only
+                    | 'sau' | 'sal' | 'ecssu' | 'ecssl' | 'amst' | 'dsb'   // ★ V12 synchronous AM (amSync.ts) — VibeServer only
                     | 'freedv'    // ★ V12 FreeDV digital voice (freedv.ts) — VibeServer only
                     | 'm17'       // ★ V12 M17 digital voice (m17.ts) — VibeServer only
                     | 'dvsig';    // ★ V12 DV ID (dvsig.ts) — VibeServer only
@@ -57,7 +57,7 @@ export const MODE_MAX_BW_HZ: Record<SDRMode, number> = {
   fm:  64_000, nfm: 64_000,
   wfm: 500_000,
   drm: 10_000,   // ★ V12 DRM: fixed — the server's DRM receiver cuts its own channel; no width control in DRM
-  sau: 48_000, sal: 48_000, amst: 48_000, ecssu: 12_000, ecssl: 12_000,   // ★ V12 synchronous AM (AM_SYNC_MAX_BW)
+  sau: 48_000, sal: 48_000, amst: 48_000, dsb: 48_000, ecssu: 12_000, ecssl: 12_000,   // ★ V12 synchronous AM (AM_SYNC_MAX_BW)
   freedv: 12_000,   // ★ V12 FreeDV rides the SSB demodulator (paramsFor "freedv"), so SSB's ceiling
   m17: 9_000,       // ★ V12 M17: fixed — the server keeps the receiver's own 12.5 kHz channel; no width control in M17
   dvsig: 12_500,    // ★ V12 DV ID likewise

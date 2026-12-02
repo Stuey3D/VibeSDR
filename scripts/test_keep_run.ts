@@ -69,7 +69,8 @@ const find = (v: ReturnType<typeof keepGate>, id: string) => v.find((o) => o.id 
 }
 // ★★★ the single-mode radio (the Setup page's same rules)
 {
-  const paul = 'wfm,nfm,am,sam,sau,sal,ecssu,ecssl,amst,usb,lsb,cwu,cwl,drm,freedv,m17,dvsig,dab,ism,ndb,ais,avdata,sondes,vormap,sat';
+  // ★ b101: as the screen passes it — the ENFORCED list, where DSB (new in 101) is off on a single-mode radio
+  const paul = 'wfm,nfm,am,sam,sau,sal,ecssu,ecssl,amst,dsb,usb,lsb,cwu,cwl,drm,freedv,m17,dvsig,dab,ism,ndb,ais,avdata,sondes,vormap,sat';
   ok(singleFromTicks(paul, '', []) === 'adsb' && singleFromTicks('dab', '', []) === '', "Paul's ticks read as ADS-B; ordinary ticks as nothing");
   const base = { driver: 'rtlsdr', isIcom: false, blockedModes: '', rate: 2_400_000, dabRateBoost: false, lockedOwnVfos: false, ismBands: ['868'] };
   const f = keepAvailLocal(base);

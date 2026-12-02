@@ -22,7 +22,7 @@ const { sam: _samLabel, ...AM_SYNC_LABEL_NO_SAM } = AM_SYNC_LABEL;   // 'sam' ke
 // ★ V12 'drm' = Digital Radio Mondiale, a VibeServer demodulator offered only where its vibeserver.json `modes` lists it
 //   (docs/v12/DRM.md); not in MODES. The server receives it whole per listener; the client draws the DRM box.
 export type SDRMode = 'usb' | 'lsb' | 'am' | 'sam' | 'fm' | 'nfm' | 'cwu' | 'cwl' | 'wfm' | 'drm'
-                    | 'sau' | 'sal' | 'ecssu' | 'ecssl' | 'amst'   // ★ V12 synchronous AM (amSync.ts)
+                    | 'sau' | 'sal' | 'ecssu' | 'ecssl' | 'amst' | 'dsb'   // ★ V12 synchronous AM (amSync.ts)
                     | 'freedv'    // ★ V12 FreeDV digital voice (freedv.ts) — VibeServer only, where its `modes` lists it
                     | 'm17'       // ★ V12 M17 digital voice (m17.ts) — VibeServer only, where its `modes` lists it
                     | 'dvsig';    // ★ V12 DV ID: DMR / D-STAR / YSF / NXDN / dPMR signalling, never voice (dvsig.ts) — likewise

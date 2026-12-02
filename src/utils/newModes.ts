@@ -16,7 +16,7 @@ const OPTION_GENS: Record<string, number> = {
   'lora+all': 63, 'tones+digits': 80, 'avdata+text': 80, 'dvsig+ids': 87, 'ale+amd': 87,
   'ft8+deep': 91, 'ft8-deep': 91, 'avdata+8m': 93, 'ais+8m': 96, 'lora-meshlog': 96,
 };
-export const LISTEN_DEMODS = ['wfm', 'nfm', 'am', 'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'usb', 'lsb', 'cwu', 'cwl',
+export const LISTEN_DEMODS = ['wfm', 'nfm', 'am', 'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb', 'usb', 'lsb', 'cwu', 'cwl',
   'drm', 'freedv', 'm17', 'dvsig'];
 export const WHOLE_MODES = ['dab', 'adsb', 'ism', 'ndb', 'ais', 'avdata', 'sondes', 'vormap'];
 

@@ -92,7 +92,7 @@ enum Btn { B_ENTER, B_BACK, B_UP, B_DOWN, B_LEFT, B_RIGHT, B_L1, B_R1, B_L2, B_R
 struct ModeDef { std::string id, label; };
 inline std::string modeLabel(const std::string& id) {
     // src/services/amSync.ts modeLegend
-    static const char* sync[][2] = {{"sam", "SAM"}, {"sau", "SAM-U"}, {"sal", "SAM-L"}, {"ecssu", "ECSS-U"}, {"ecssl", "ECSS-L"}, {"amst", "AM-ST"}};
+    static const char* sync[][2] = {{"sam", "SAM"}, {"sau", "SAM-U"}, {"sal", "SAM-L"}, {"ecssu", "ECSS-U"}, {"ecssl", "ECSS-L"}, {"amst", "AM-ST"}, {"dsb", "DSB"}};
     for (auto& p : sync) if (id == p[0]) return p[1];
     if (id == "freedv") return kFreeDvLabel;   // src/services/freedv.ts FREEDV_LABEL
     if (id == "dvsig") return kDvsigLabel;     // src/services/dvsig.ts DVSIG_LABEL
@@ -104,7 +104,7 @@ inline std::vector<ModeDef> offeredModes(const std::vector<std::string>& srvMode
     if (has(srvModes, "m17")) ids.push_back("m17");   // ★ V12 M17 beside NFM, only where the server lists it (m17.h)
     if (has(srvModes, "dvsig")) ids.push_back("dvsig");   // ★ V12 DV ID likewise (dvsig.h)
     ids.push_back("am");
-    for (const char* sy : {"sam", "sau", "sal", "ecssu", "ecssl", "amst"}) if (has(srvModes, sy)) ids.push_back(sy);
+    for (const char* sy : {"sam", "sau", "sal", "ecssu", "ecssl", "amst", "dsb"}) if (has(srvModes, sy)) ids.push_back(sy);
     for (const char* m : {"usb", "lsb", "cwu", "cwl"}) ids.push_back(m);
     if (has(srvModes, "drm")) ids.push_back("drm");
     if (has(srvModes, "freedv")) ids.push_back("freedv");   // ★ V12 only where the server's libcodec2 loaded (freedv.h)

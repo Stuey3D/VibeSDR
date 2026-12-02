@@ -169,7 +169,7 @@ function fmtHz(hz: number) {
 // offers (digital, decoders, sondes…) goes into the in-popup dropdown.
 // ★ V12 'drm' is a demodulator beside AM (a VibeServer's DRM receiver; OpenWebRX's own DRM too) — a main key, not a decoder
 // ★ V12 the synchronous AM family (sau … amst) — VibeServer's own, offered only where its server lists them (amSync.ts)
-const COMMON_IDS = ['nfm', 'fm', 'wfm', 'am', 'drm', 'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'lsb', 'usb', 'cw', 'cwu', 'cwl', 'data'];
+const COMMON_IDS = ['nfm', 'fm', 'wfm', 'am', 'drm', 'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb', 'lsb', 'usb', 'cw', 'cwu', 'cwl', 'data'];
 /* ★ V12 FreeDV is a main key only where SDRScreen marks it so (`demod: true` — a VibeServer that lists it, withFreeDv).
  *  An OpenWebRX names its own FreeDV mode "freedv" too, and that one stays in the dropdown where it has always been. */
 const isCommon = (m: { id: string; demod?: boolean }) => COMMON_IDS.includes(m.id.toLowerCase()) || m.demod === true;

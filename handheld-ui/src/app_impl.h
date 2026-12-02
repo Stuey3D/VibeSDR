@@ -854,7 +854,7 @@ inline void App::drawModeSheet(Ctx& c, const RadioState& s) {
     // main.ts BW_EDGE_MAX: the per-edge magnitude ceiling; the slider step follows it; WFM's minimum per edge is 20 kHz
     const std::string& m = s.mode;
     const int edgeMax = (m == "usb" || m == "lsb" || m == "ecssu" || m == "ecssl") ? 6000
-                      : (m == "am" || m == "sam" || m == "sau" || m == "sal" || m == "amst") ? 20000
+                      : (m == "am" || m == "sam" || m == "sau" || m == "sal" || m == "amst" || m == "dsb") ? 20000
                       : (m == "cwu" || m == "cwl") ? 2000 : (m == "fm" || m == "nfm") ? 30000 : m == "wfm" ? 250000 : 20000;
     const int stepHz = edgeMax > 50000 ? 1000 : edgeMax > 10000 ? 100 : 10;
     const int edgeMin = m == "wfm" ? 20000 : 0;
@@ -862,7 +862,7 @@ inline void App::drawModeSheet(Ctx& c, const RadioState& s) {
     // SYNC (mirror both edges): default ON for the AM family and FM, off for SSB / CW
     double& sync = num_["bw.sync"];
     if (sync < 0 || !num_.count("bw.sync.set")) {
-        const bool on = m == "am" || m == "sam" || m == "sau" || m == "sal" || m == "amst" || m == "fm" || m == "nfm" || m == "wfm";
+        const bool on = m == "am" || m == "sam" || m == "sau" || m == "sal" || m == "amst" || m == "dsb" || m == "fm" || m == "nfm" || m == "wfm";
         sync = on ? 1 : 0; num_["bw.sync.set"] = 1;
     }
     const bool autoOk = [&] { const Json& a = s.hw("autoBwModes"); for (auto& x : a.a) if (x.str() == m) return true; return false; }();

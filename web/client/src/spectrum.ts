@@ -59,7 +59,7 @@ import type { WholeKind } from '../../../src/services/wholeModeResume';   // ★
 // ★ V12 synchronous AM: sau / sal / ecssu / ecssl / amst (src/services/amSync.ts) — offered only where the server lists them
 // ★ V12 FreeDV: 'freedv' — offered only where the server lists it (freedvOffered)
 export type SDRMode = 'usb' | 'lsb' | 'am' | 'sam' | 'fm' | 'nfm' | 'cwu' | 'cwl' | 'wfm' | 'drm'
-                    | 'sau' | 'sal' | 'ecssu' | 'ecssl' | 'amst' | 'freedv' | 'm17' | 'dvsig';
+                    | 'sau' | 'sal' | 'ecssu' | 'ecssl' | 'amst' | 'dsb' | 'freedv' | 'm17' | 'dvsig';
 
 /** The server applies these on every mode change and never reports bandwidth
  *  back, so the client mirrors the table to stay in sync. */
