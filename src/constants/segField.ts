@@ -38,6 +38,9 @@ export const SEG_READ_CELLS = 6;
  *  the minus AND a "1", so −100 … −120 dBFS and 100+ dBf fit without a seventh cell (it reads "-88+88"
  *  with a "1" tucked in front, the way every 3½-digit meter's lead digit does). */
 export const SEG_READ_GHOST: readonly string[] = ['-1', '8', '8', '+', '8', '8'];
+/** ★★★ b101 the converter's overload word (sig.adcOvl, constants/sigBar.ts SIG_OVL_WORD) in the readout's six cells —
+ *  right-aligned like the numbers ("S9+99" ends in the last cell), the legends dark. */
+export const SEG_READ_OVER: readonly string[] = ['', '', 'O', 'V', 'E', 'R'];
 /** The frequency unit's cells: "KHZ", "MHZ" — the longest unit the readout shows. */
 export const SEG_UNIT_CELLS = 3;
 

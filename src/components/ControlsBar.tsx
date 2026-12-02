@@ -49,7 +49,7 @@ import ChassisPlate, { GlossPanel, RecessedWindow } from './ChassisPlate';
 import { useDerivedValue, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import TunerKeys from './TunerKeys';
 import { keyLightReach } from '../constants/keyLight';
-import { appBarStops, peakTickOn, peakTickX, sigBarAdcOvlStops, type SigBarMap } from '../constants/sigBar';
+import { appBarStops, peakTickOn, peakTickX, sigBarAdcOvlStops, SIG_OVL_WORD, type SigBarMap } from '../constants/sigBar';
 import { useMacSilenced } from '../services/macAudio';
 import NixieTubes, { nixieNaturalWidth } from './NixieTubes';
 import LedVu from './LedVu';
@@ -60,12 +60,12 @@ import { DRM_SEARCHING } from '../utils/drmQuality';
 import { GhostGrid, SegDigits, VfdFilaments } from './VfdParts';
 import { TUBE_DESIGN, PIP_H, COLLAR_SHOWN, CLEAR, type NixieLayout } from '../constants/nixie';
 import { composeModeLabel, modeBoxFit, MODE_BOX, segModeFont, segModeFieldWidth, segReadingGeometry, segUnitFont } from '../constants/modeBox';
-import { segModeCells, segReadingCells, segUnitCells, SEG_ALL, SEG_DEMOD_CELLS, SEG_READ_GHOST, SEG_UNIT_CELLS } from '../constants/segField';
+import { segModeCells, segReadingCells, segUnitCells, SEG_ALL, SEG_DEMOD_CELLS, SEG_READ_GHOST, SEG_READ_OVER, SEG_UNIT_CELLS } from '../constants/segField';
 import { SegField, segCellX, segFieldCellsWidth, type SegExtra } from './SegField';
 import { stereoRingsPath, stereoMarkWidth } from './StereoMark';
 import { DotField, type DotMark } from './DotField';
 import { dotModeCellCol, dotPitch, dotReadingCells, dotUnitCells, dotUnitPitch, toDotCells, DOT_ADV, DOT_COLON, DOT_COLON_COL,
-  DOT_MODE_CELLS, DOT_MODE_COLS, DOT_READ_CELLS, DOT_READ_COLS, DOT_READ_SQL, DOT_RINGS, DOT_RINGS_COL, DOT_UNIT_CELLS,
+  DOT_MODE_CELLS, DOT_MODE_COLS, DOT_READ_CELLS, DOT_READ_COLS, DOT_READ_OVER, DOT_READ_SQL, DOT_RINGS, DOT_RINGS_COL, DOT_UNIT_CELLS,
   DOT_UNIT_COLS } from '../constants/dotField';
 import { legendPath, LEGEND_CELL_H } from './AnnunciatorLegend';
 import { placePath } from './vfdMesh';
@@ -1344,6 +1344,10 @@ function sharedBannerLabelBase(st: SharedTuner): string {
 }
 
 interface ModeReading { text: string; active: boolean; sqlClosed: boolean; breathe: Animated.Value;
+  /** ★★★ b101 the converter is overloading (sig.adcOvl, debounced + held by the server) and this meter has NO BAR to
+   *  turn red (LED VU, ANALOGUE): the reading shows SIG_OVL_WORD in the warning colour instead of its number, for as
+   *  long as the flag holds. Outranks SQL — a fault before a state (an overloading front end can be WHY it is shut). */
+  ovl: boolean;
   /** The readout's unit — the VCR readout lights its dB / F / S legends from it. */
   unit: MeterUnit }
 
@@ -1357,7 +1361,7 @@ interface ModeReading { text: string; active: boolean; sqlClosed: boolean; breat
 const READING_TEXT_MIN_MS = 100;
 
 function useModeReading(bus: MeterBus | undefined, snrText: string | undefined, meterMode: MeterUnit | undefined,
-                        signalActive: boolean | undefined): ModeReading {
+                        signalActive: boolean | undefined, noBar = false): ModeReading {
   // Skin parity (lsvSnrDisp): plain "NNdb", not a synthetic S-meter reading.
   /* ★★★ The LIVE reading comes off the bus through the meters' own chain (meterText), so the needle and
    *  the LEDs stand under the label this text names. The screen's static label (FM-DX "28 dBf", from
@@ -1377,10 +1381,12 @@ function useModeReading(bus: MeterBus | undefined, snrText: string | undefined, 
     dab ? (dab.merDb !== undefined ? formatReading('snr', dab.merDb) : dab.short)
       : m && (m.active || !snrText) ? meterText(meterMode ?? 'snr', m) : (snrText ?? ''),
     Object.is, READING_TEXT_MIN_MS);
-  const { active, sqlClosed } = useMeterSelect(bus, m => ({
+  const { active, sqlClosed, ovl } = useMeterSelect(bus, m => ({
     active: m ? m.active : !!signalActive,
     sqlClosed: !dab && sqlClosedOf(m ? (m.sql ?? -1) : -1, m?.gate, m ? m.level : 0),
-  }), (a, b) => a.active === b.active && a.sqlClosed === b.sqlClosed);
+    // ★ b101 immediate, not on the text's 10 Hz clock: it comes and goes with the server's held flag
+    ovl: noBar && !dab && !!m?.adcOvl,
+  }), (a, b) => a.active === b.active && a.sqlClosed === b.sqlClosed && a.ovl === b.ovl);
   const breathe = useRef(new Animated.Value(1)).current;
   useEffect(() => {
     if (!sqlClosed) { breathe.setValue(1); return; }
@@ -1391,7 +1397,8 @@ function useModeReading(bus: MeterBus | undefined, snrText: string | undefined, 
     loop.start();
     return () => loop.stop();
   }, [sqlClosed, breathe]);
-  return { text, active, sqlClosed, breathe, unit: dab ? 'snr' : (meterMode ?? 'snr') };
+  // ★ an overload outranks SQL: the box shows the steady warning word, not a breathing SQL
+  return { text, active, sqlClosed: sqlClosed && !ovl, ovl, breathe, unit: dab ? 'snr' : (meterMode ?? 'snr') };
 }
 
 /** The mode label (+ stereo rings) over the reading / breathing SQL — the mode box's contents. */
@@ -1467,14 +1474,16 @@ function SegModeReadout({ reading, modeLabel, fmStereo, modeFontSize, readingFon
     return { dB: placePath(legendPath('dB'), k, g.dB.x, y), F: placePath(legendPath('F'), k, g.F.x, y),
              S: placePath(legendPath('S'), k, g.S.x, y) };
   }, [g]);
-  const sql = reading.sqlClosed;
+  const sql = reading.sqlClosed, ovl = reading.ovl;
   const rd = useMemo(() => segReadingCells(reading.text, reading.unit), [reading.text, reading.unit]);
   // ★ SQL in the readout's own cells, in the squelch colour, breathing — the other Displays' rule.
-  const readLit = sql ? SEG_READ_SQL : rd.cells;
+  // ★★★ b101 OVER (the converter overloading, no bar to show it) in the same fixed cells, right-aligned, steady.
+  const readLit = ovl ? SEG_READ_OVER : sql ? SEG_READ_SQL : rd.cells;
+  const word = sql || ovl;
   const readExtras = useMemo((): SegExtra[] => [
-    { path: legends.dB, lit: !sql && rd.dB }, { path: legends.F, lit: !sql && rd.F }, { path: legends.S, lit: !sql && rd.S },
-  ], [legends, sql, rd]);
-  const readLabel = sql ? 'Squelch closed' : reading.text;
+    { path: legends.dB, lit: !word && rd.dB }, { path: legends.F, lit: !word && rd.F }, { path: legends.S, lit: !word && rd.S },
+  ], [legends, word, rd]);
+  const readLabel = ovl ? 'Overload' : sql ? 'Squelch closed' : reading.text;
   return (<>
     <View style={{ height: Math.round(modeFontSize * 1.15), justifyContent: 'center' }}>
       <SegField fs={fs} width={width} ghost={ghost} lit={lit}
@@ -1486,7 +1495,7 @@ function SegModeReadout({ reading, modeLabel, fmStereo, modeFontSize, readingFon
     <Animated.View style={{ height: rl, justifyContent: 'center', opacity: sql ? reading.breathe : 1 }}>
       <SegField fs={g.fs} width={g.width} ghost={SEG_READ_GHOST} lit={readLit}
         extras={readExtras} extrasKey={`leg|${g.fs}`}
-        color={sql ? dk.sqlClosed : dk.reading} glow={sql ? dk.sqlGlow : dk.modeGlow} ghostColor={ghostCol}
+        color={word ? dk.sqlClosed : dk.reading} glow={word ? dk.sqlGlow : dk.modeGlow} ghostColor={ghostCol}
         accessibilityLabel={readLabel} />
     </Animated.View>
   </>);
@@ -1538,7 +1547,7 @@ function DotModeReadout({ reading, modeLabel, fmStereo, modeFontSize, readingFon
   // ── The readout ──
   const rf = readingFontSize ?? Math.max(9, Math.round(modeFontSize * 0.75));
   const rl = readingFontSize ? Math.round(readingFontSize * 1.15) : Math.round(Math.max(9, modeFontSize * 0.75) * 1.15);
-  const sql = reading.sqlClosed;
+  const sql = reading.sqlClosed, ovl = reading.ovl, word = sql || ovl;
   const rd = useMemo(() => dotReadingCells(reading.text, reading.unit), [reading.text, reading.unit]);
   return (<>
     <View style={{ height: Math.round(modeFontSize * 1.15), justifyContent: 'center' }}>
@@ -1548,9 +1557,11 @@ function DotModeReadout({ reading, modeLabel, fmStereo, modeFontSize, readingFon
     </View>
     {/* ★ SQL in the readout's own cells, in the squelch colour, breathing — the other Displays' rule. */}
     <Animated.View style={{ height: rl, justifyContent: 'center', opacity: sql ? reading.breathe : 1 }}>
-      <DotField pitch={dotPitch(rf)} cols={DOT_READ_COLS} cellCols={DOT_READ_CELL_COLS} lit={sql ? DOT_READ_SQL : rd.cells}
-        color={sql ? dk.sqlClosed : dk.reading} glow={sql ? dk.sqlGlow : dk.modeGlow} ghostColor={ghostCol}
-        accessibilityLabel={sql ? 'Squelch closed' : reading.text} />
+      {/* ★★★ b101 OVER (the converter overloading, no bar to show it): the same cells, right-aligned, steady. */}
+      <DotField pitch={dotPitch(rf)} cols={DOT_READ_COLS} cellCols={DOT_READ_CELL_COLS}
+        lit={ovl ? DOT_READ_OVER : sql ? DOT_READ_SQL : rd.cells}
+        color={word ? dk.sqlClosed : dk.reading} glow={word ? dk.sqlGlow : dk.modeGlow} ghostColor={ghostCol}
+        accessibilityLabel={ovl ? 'Overload' : sql ? 'Squelch closed' : reading.text} />
     </Animated.View>
   </>);
 }
@@ -1561,10 +1572,12 @@ function DotModeReadout({ reading, modeLabel, fmStereo, modeFontSize, readingFon
  *  a Skia canvas re-recorded from scratch for a frequency that had not moved. Counted on the XCover 4s (2026-10-12,
  *  black metal, FT8): CompactDisplay 5 renders/s, DotField 11/s. Only the box shows the reading, so only the box
  *  re-renders for it. */
-function LiveModeReadout({ bus, snrText, meterMode, signalActive, ...rest }: {
+function LiveModeReadout({ bus, snrText, meterMode, signalActive, noBar = false, ...rest }: {
   bus: MeterBus | undefined; snrText: string | undefined; meterMode: MeterUnit | undefined; signalActive: boolean | undefined;
+  /** ★ b101 the meter beside this box has no bar (LED VU, ANALOGUE) — an ADC overload shows here as SIG_OVL_WORD. */
+  noBar?: boolean;
 } & Omit<React.ComponentProps<typeof ModeReadout>, 'reading'>) {
-  const reading = useModeReading(bus, snrText, meterMode, signalActive);
+  const reading = useModeReading(bus, snrText, meterMode, signalActive, noBar);
   return <ModeReadout reading={reading} {...rest} />;
 }
 
@@ -1630,6 +1643,17 @@ function ModeReadout({ reading, modeLabel, fmStereo, modeFontSize, modeLs, snrWi
       }]}>
         SQL
       </Animated.Text>
+    ) : reading.ovl ? (
+      /* ★★★ b101 the converter overloading, no bar to turn red (LED VU / ANALOGUE): the warning word in the squelch's
+       *  colour (red; neon under Nixie) with its glow — steady, not breathing — for as long as sig.adcOvl holds. */
+      <Text accessibilityLabel="Overload" style={[pm.snr, {
+        color: dk.sqlClosed, fontFamily: dk.modeFont, width: snrWidth,
+        fontSize: rf, lineHeight: rl,
+        includeFontPadding: false, fontWeight: oneWeight ? 'normal' : '800',
+        ...(dk.sqlGlow ? { textShadowColor: dk.sqlGlow, textShadowRadius: 4, textShadowOffset: { width: 0, height: 0 } } : null),
+      }]}>
+        {SIG_OVL_WORD}
+      </Text>
     ) : (
       <Text style={[pm.snr, {
         color: dk.reading, fontFamily: dk.modeFont, width: snrWidth,
@@ -1866,6 +1890,7 @@ function CompactDisplay({ dl, land, meterKind, freqStr, unit, chanTag, chanMain,
           style={[cd.modeBox, { width: mb.width, paddingHorizontal: s.r(MODE_BOX.padH),
                                 borderLeftColor: 'rgba(255,255,255,0.10)' }]}>
           <LiveModeReadout bus={bus} snrText={snrText} meterMode={meterMode} signalActive={signalActive}
+            noBar={meterKind === 'vu' || meterKind === 'edge'}
             modeLabel={modeLabel} fmStereo={fmStereo} oneLine
             modeFontSize={mb.fontSize} modeLs={mb.letterSpacing} readingFontSize={readingFont} />
         </TouchableOpacity>
