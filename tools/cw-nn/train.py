@@ -63,7 +63,9 @@ def main():
     ap.add_argument('--epochs', type=int, default=30); ap.add_argument('--init', default='', help='start from these weights (fine-tune)'); ap.add_argument('--batch', type=int, default=64); ap.add_argument('--lr', type=float, default=2e-3)
     ap.add_argument('--real', default='', help='comma-separated REAL example sets (reallabel.py) mixed into the training data')
     ap.add_argument('--real-rep', type=int, default=8, help='each real example is repeated this many times (a few hundred beside 90 k synthetic)')
-    ap.add_argument('--real-val', default='', help='a REAL set held out (a later recording): its CER is printed each epoch')
+    ap.add_argument('--real-val', default='', help='REAL sets held out (comma-separated, later recordings): calls read exactly, each epoch')
+    ap.add_argument('--save-by', choices=['val', 'real'], default='val', help='keep the epoch with the best synthetic val CER, or the best real held-out (ties → lower CER)')
+    ap.add_argument('--keep-epochs', action='store_true', help='also save every epoch as <out>.epN.pt (to score a few on the full contest)')
     o = ap.parse_args()
     from cwgen import ALPHABET
     dev = 'cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu'   # ★ 12-01 the Lenovo's GTX 1650 (CUDA), the Mac's GPU (MPS)
@@ -71,32 +73,43 @@ def main():
     Xtr = torch.from_numpy(tr['feat']);   # ★ 12-01 kept float16 (half the RAM: 3.4 GB, not 6.9) — float32 per batch on the device
     Ltr = torch.tensor(tr['label'].astype(np.int64)); Ntr = torch.tensor(tr['label_len'].astype(np.int64))
     Xva = torch.from_numpy(va['feat']); vtext = list(va['text'])
-    # ★★ 12-01 REAL examples (M9PSY's receiver, labelled by his spots — reallabel.py): appended, repeated --real-rep times
+    # ★★ 12-01 REAL examples (M9PSY's receiver, labelled by his spots — reallabel.py), seen --real-rep times per epoch.
+    # ★ 12-02 v7: kept ONCE in RAM and repeated by INDEX — the old torch.cat of 90 k synthetic + real×rep held two copies of
+    # the whole set at the peak (~8 GB on the Lenovo, a live server); now the real part is ~40 KB per example, once.
+    Nsyn = len(Xtr); Xre = None
     if o.real:
-        Xs, Ls, Ns = [Xtr], [Ltr], [Ntr]
+        Xs, Ls, Ns = [], [Ltr], [Ntr]
         for f in o.real.split(','):
             rd = np.load(f); n = len(rd['feat'])
-            Xs.append(torch.from_numpy(rd['feat']).repeat(o.real_rep, 1, 1))
-            Ls.append(torch.tensor(rd['label'].astype(np.int64)).repeat(o.real_rep, 1)); Ns.append(torch.tensor(rd['label_len'].astype(np.int64)).repeat(o.real_rep))
+            Xs.append(torch.from_numpy(rd['feat'])); Ls.append(torch.tensor(rd['label'].astype(np.int64))); Ns.append(torch.tensor(rd['label_len'].astype(np.int64)))
             print(f'real {f}: {n} examples x {o.real_rep}', flush=True)
         w = max(l.shape[1] for l in Ls)
         Ls = [torch.nn.functional.pad(l, (0, w - l.shape[1])) for l in Ls]
-        Xtr, Ltr, Ntr = torch.cat(Xs), torch.cat(Ls), torch.cat(Ns); del Xs, Ls, Ns, tr   # ★ one copy, then the parts go
+        Xre = torch.cat(Xs); Ltr, Ntr = torch.cat(Ls), torch.cat(Ns); del Xs, Ls, Ns
+        print(f'real share of each epoch: {100 * len(Xre) * o.real_rep / (Nsyn + len(Xre) * o.real_rep):.1f} %', flush=True)
+    del tr
+    order = torch.cat([torch.arange(Nsyn)] + ([torch.arange(Nsyn, Nsyn + len(Xre)).repeat(o.real_rep)] if Xre is not None else []))
+    def batch_x(idx):
+        if Xre is None: return Xtr[idx]
+        x = torch.empty((len(idx),) + tuple(Xtr.shape[1:]), dtype=Xtr.dtype); m = idx >= Nsyn
+        x[~m] = Xtr[idx[~m]]; x[m] = Xre[idx[m] - Nsyn]
+        return x
     rv = None
     if o.real_val:
-        rd = np.load(o.real_val); rv = (torch.from_numpy(rd['feat']), [t.split('|')[0] for t in rd['text']])
+        rds = [np.load(f) for f in o.real_val.split(',')]
+        rv = (torch.cat([torch.from_numpy(rd['feat']) for rd in rds]), [t.split('|')[0] for rd in rds for t in rd['text']])
     net = CwNet(bins=Xtr.shape[2], classes=len(ALPHABET) + 1).to(dev)
     if o.init: net.load_state_dict(torch.load(o.init, map_location=dev)); print('initialised from', o.init)
-    print(f"params {sum(p.numel() for p in net.parameters()):,} on {dev}; train {len(Xtr)}, val {len(Xva)}", flush=True)
+    print(f"params {sum(p.numel() for p in net.parameters()):,} on {dev}; train {len(order)} per epoch, val {len(Xva)}", flush=True)
     opt = torch.optim.AdamW(net.parameters(), lr=o.lr, weight_decay=1e-4)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=o.lr, total_steps=o.epochs * ((len(Xtr) + o.batch - 1) // o.batch))
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=o.lr, total_steps=o.epochs * ((len(order) + o.batch - 1) // o.batch))
     ctc = nn.CTCLoss(blank=0, zero_infinity=True)
-    best = 9.0
+    best = (9.0,)
     for ep in range(o.epochs):
-        net.train(); perm = torch.randperm(len(Xtr)); tl = 0; t0 = time.time()
-        for i in range(0, len(Xtr), o.batch):
+        net.train(); perm = order[torch.randperm(len(order))]; tl = 0; t0 = time.time()
+        for i in range(0, len(perm), o.batch):
             idx = perm[i:i + o.batch]
-            x = Xtr[idx].to(dev).float(); lp = net(x)                                   # [B, T', C]
+            x = batch_x(idx).to(dev).float(); lp = net(x)                                   # [B, T', C]
             T = lp.shape[1]
             loss = ctc(lp.transpose(0, 1).cpu(), Ltr[idx], torch.full((len(idx),), T, dtype=torch.long), Ntr[idx])
             opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 1.0); opt.step(); sched.step()
@@ -106,17 +119,20 @@ def main():
             for i in range(0, len(Xva), 256):
                 lp = net(Xva[i:i + 256].to(dev).float()).cpu()
                 for j in range(lp.shape[0]): errs.append(cer(greedy(lp[j], ALPHABET), vtext[i + j]))
-        c = float(np.mean(errs))
+        c = float(np.mean(errs)); rx = 0.0
         if rv is not None:
             re = []
             with torch.no_grad():
                 for i in range(0, len(rv[0]), 256):
                     lp = net(rv[0][i:i + 256].to(dev).float()).cpu()
                     for j in range(lp.shape[0]): re.append(greedy(lp[j], ALPHABET) == rv[1][i + j])
-            print(f"           real held-out: calls read exactly {100 * float(np.mean(re)):.1f} % of {len(re)}", flush=True)
-        print(f"epoch {ep + 1:2d}  loss {tl / len(Xtr):.3f}  val CER {100 * c:5.1f} %  ({time.time() - t0:.0f} s)", flush=True)
-        if c < best: best = c; torch.save(net.state_dict(), o.out)
-    print(f"best val CER {100 * best:.1f} % → {o.out}")
+            rx = float(np.mean(re))
+            print(f"           real held-out: calls read exactly {100 * rx:.1f} % of {len(re)}", flush=True)
+        print(f"epoch {ep + 1:2d}  loss {tl / len(perm):.3f}  val CER {100 * c:5.1f} %  ({time.time() - t0:.0f} s)", flush=True)
+        if o.keep_epochs: torch.save(net.state_dict(), f'{o.out[:-3] if o.out.endswith(".pt") else o.out}.ep{ep + 1}.pt')
+        key = (-rx, c) if o.save_by == 'real' else (c,)
+        if key < best: best = key; torch.save(net.state_dict(), o.out); print(f'           saved (epoch {ep + 1})', flush=True)
+    print(f"best {'real held-out ' + format(-100 * best[0], '.1f') + ' %, ' if o.save_by == 'real' else ''}val CER {100 * best[-1]:.1f} % → {o.out}")
 
 
 if __name__ == '__main__':
