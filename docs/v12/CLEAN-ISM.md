@@ -154,9 +154,17 @@ holds two plugs, 22084 and 58027.
 
 The Pi 500's 2026-12-01 log has 189 evohome readings of four kinds: relay N % (96), heat demand N % (72), command 3EF1
 (20), zone 1 set 19.0 °C (1). Every kind is a unit test now, built from the spec's frames, and produces the same text:
-0008 `00 00` → "relay 0 %", 0008 `FC C8` → "relay 100 %", 3EF0 relay form → "relay 0 %", 3150 raw 14 → "heat demand
-7 %", 3150 raw 198 → "heat demand 99 %", 2309 0x076C → "zone 1 set 19.0 °C", 2309 0x7EFF → "zone 1 set not set", any
-3EF1 → "command 3EF1". The four corpus recordings still match.
+0008 `00 00` → "heat demand 0 %", 0008 `FC C8` → "heat demand 100 %", 3EF0 relay form → "relay 0 %", 3150 raw 14 →
+"zone 0 heat demand 7 %", 3150 raw 198 → "zone 0 heat demand 99 %", 2309 0x076C → "zone 1 set 19.0 °C", 2309 0x7EFF →
+"zone 1 set not set", any 3EF1 → "command 3EF1". The four corpus recordings still match.
+- ★★ **REGRESSION FIXED 12-02 (b101-ism-evohome): 0008 is "heat demand", not "relay".** As first written this section
+  said 0008 → "relay N %". Live on the Pi 500 from 13:41 UTC the controller's call for heat every 10 min ("heat demand
+  16–18 %" for months) then read "relay 18 %", and heat-demand readings went from 133 to 0. The public 0008 page ("Relay
+  Heat Demand") describes it as the controller's call for heat to the boiler relay. The same bytes, modulated and fed to
+  the pre-rewrite build as a black box, read "heat demand N %" for 0008, "zone N heat demand N %" for a single-entry 3150
+  and "relay N %" only for 3EF0. The wording is restored to match, with F9 / FA / FC named as heating / hot water / boiler
+  in 3150 (the old build printed "zone 252"). Half-percent values now show ".5" where the old build rounded. Unit tests:
+  test-ism `testCleanIsm`, by bytes and over the air.
 - **3EF1**: the public pages (Evsdd wiki "3EF1: Actuator Unknown") describe its payload as mostly unknown. They name
   byte 0 domain, bytes 1–2 and 3–4 unknown counters, byte 5 "state (%?)", byte 6 always FF. That does not support a
   proper reading, so it stays a named command id. Nothing was added.

@@ -222,8 +222,12 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
 //  Message: header · 1–3 device IDs of 3 bytes (6-bit type, 18-bit serial, written TT:NNNNNN) · command 2 (BE) ·
 //  payload length L · payload · a checksum making the byte sum 0 mod 256. The ID count is the one for which the length
 //  byte agrees with the message's own length (header values beyond the four seen are not guessed).
-//  Readings: 0008 relay demand and 3EF0 relay state ("relay 50 %", raw 0–200 = half-percent steps); 3150 zone heat demand
-//  (same scale); 2309 zone set points and 30C9 zone temperatures (signed /100 °C; 0x7EFF / 0x7FFF = none); 3B00 boiler
+//  Readings: 0008 the controller's call for heat ("heat demand 18 %") and 3EF0 a relay's state ("relay 100 %"), raw 0–200 =
+//  half-percent steps; 3150 a zone's heat demand ("zone 1 heat demand 18 %", same scale). ★★ 0008 IS "heat demand", NOT
+//  "relay" (regression 12-02, b101-ism-evohome): the public 0008 page calls it the "Relay Heat Demand" — a call for heat
+//  FROM the controller TO the boiler relay — and the Pi 500's controller sends it every TPI cycle (16–18 %, every 10 min).
+//  The pre-rewrite build showed it as "heat demand" (black-box check, the same bytes into both), and a relay cannot be at
+//  18 %. "relay" is kept for what a relay itself reports: 3EF0 (0 / 100 %). 2309 zone set points and 30C9 zone temperatures (signed /100 °C; 0x7EFF / 0x7FFF = none); 3B00 boiler
 //  cycle sync; 1100 boiler relay settings; 3EF0 from an OpenTherm bridge (6 or 9 bytes) = boiler modulation in WHOLE
 //  percent and the flame (the wiki's 1 % steps); 313F date/time; 0009 relay failsafe; 1FD4 OpenTherm ticker. Anything else
 //  — 3EF1 included: the public pages describe its payload as unknown ("state %?") — is named by its 4-digit number.
@@ -266,8 +270,8 @@ inline bool message(const std::vector<uint8_t>& m, std::vector<Reading>& out) {
     std::string w;
     char hx[12];
     switch (cmd) {
-        case 0x0008:
-            if (L >= 2 && p[1] <= 200) { w = "relay " + halfPct(p[1]); r.fact("zone", (long long)p[0]); r.fact("percent", p[1] / 2.0); }
+        case 0x0008:   // the controller's call for heat to the relay — "heat demand", as before the rewrite (see the header)
+            if (L >= 2 && p[1] <= 200) { w = "heat demand " + halfPct(p[1]); r.fact("zone", (long long)p[0]); r.fact("percent", p[1] / 2.0); }
             break;
         case 0x3150:
             if (L >= 2 && L % 2 == 0) {
@@ -275,7 +279,9 @@ inline bool message(const std::vector<uint8_t>& m, std::vector<Reading>& out) {
                     if (p[e + 1] > 200) { w.clear(); break; }
                     w += std::string(w.empty() ? "" : " \xc2\xb7 ") + (L > 2 ? zoneWord(p[e]) + " " : "") + "heat demand " + halfPct(p[e + 1]);
                 }
-                if (!w.empty() && L == 2) { w = "heat demand " + halfPct(p[1]); r.fact("zone", (long long)p[0]); r.fact("percent", p[1] / 2.0); }
+                // ★ one entry names its zone too, as before the rewrite ("zone 1 heat demand 18 %"; F9/FA/FC by name), so it
+                //   never reads the same as the controller's 0008
+                if (!w.empty() && L == 2) { w = zoneWord(p[0]) + " heat demand " + halfPct(p[1]); r.fact("zone", (long long)p[0]); r.fact("percent", p[1] / 2.0); }
             }
             break;
         case 0x3EF0:
