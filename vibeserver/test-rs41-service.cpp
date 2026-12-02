@@ -100,6 +100,36 @@ int main() {
         CHECK(has(j, "\"txHz\":4033"), "the sonde's own frequency (403.3 MHz in its calibration)");
         sv.stop();
     }
+    std::printf("3b. b101 the PTU is HELD on the ground: no fix ever + start phase → no temperature, \"ptuHeld\"; the raw counts ride\n");
+    {
+        vibers41tx::Sonde s(9); s.serial = "S4440001"; s.tempC = 8.5;
+        std::memcpy(s.cal + 0x218, "RS41-SGP  ", 10);                 // ★ b101 the type string, the kill timer, the countdown
+        s.cal[0x316] = uint8_t(30600 & 0xFF); s.cal[0x317] = uint8_t(30600 >> 8);
+        s.cal[0x320] = 0xFF; s.cal[0x321] = 0xFF;                      // countdown inactive
+        Tracker t;
+        for (int k = 0; k < 52; ++k) {
+            auto fb = vibers41tx::frameClear(s, k);
+            Frame f; f.len = 320; parse(fb.data(), f);
+            f.posOk = false; f.statusFlags = 0;                    // on the ground: no fix, start phase
+            t.add(f, 100 + k);
+        }
+        std::string j = t.json(152);
+        CHECK(!has(j, "\"temp\"") && has(j, "\"ptuHeld\":true") && has(j, "\"flight\":false"), "held before launch: %s", j.substr(0, 300).c_str());
+        CHECK(has(j, "\"ptuc\":["), "the raw counts are in the report");
+        CHECK(has(j, "\"model\":\"RS41-SGP\"") && has(j, "\"killTimer\":30600") && !has(j, "killIn") && has(j, "\"intT\":"),
+              "the type, the kill timer (no countdown while inactive), the inside temperature: %s", j.substr(0, 400).c_str());
+        auto fb = vibers41tx::frameClear(s, 52);
+        Frame f; f.len = 320; parse(fb.data(), f); f.statusFlags = 1;   // flight mode, still no fix
+        f.posOk = false; t.add(f, 153);
+        j = t.json(153);
+        CHECK(has(j, "\"temp\":8.5") && !has(j, "ptuHeld"), "flight mode: shown (%s)", j.substr(0, 300).c_str());
+        // a reading ON its reference is not a reading (vibe_rs41.h onReference)
+        Calibration cal; for (int i = 0; i < kCalSubframes; ++i) cal.add(i, s.cal + 16 * i);
+        uint32_t m[12] = { 160000, 160000, 230000 };
+        CHECK(!std::isfinite(temperature(cal, m)), "main count = reference 1: no temperature");
+        m[0] = 160002; CHECK(!std::isfinite(temperature(cal, m)), "2 counts from it: none");
+        m[0] = 160050; CHECK(std::isfinite(temperature(cal, m)), "50 counts from it: a reading");
+    }
     std::printf("4. the table's bounds\n");
     {
         Tracker t;

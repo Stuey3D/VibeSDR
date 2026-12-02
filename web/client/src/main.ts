@@ -80,7 +80,7 @@ import { parseAvMsgs, avMsgCeiling, avMsgWindowS, avMsgInWindow, avMsgToLive, av
 import { parseAvBands, hfdlStatusText, HFDL_HINT, type AvBand, type AvReport } from '../../../src/services/aviation';
 import { parseLrptStatus, lrptStatusText, lrptAttachParams } from '../../../src/services/lrpt';   // ★ V12 METEOR LRPT
 import { sondeCard, sondeIcon, sondeItems,  sondeRows, sondeStatus, sondeTrail } from './sondes';   // ★ V12 radiosondes
-import { parseSondeBands, type SondeBand, type SondeReport } from '../../../src/services/sondes';
+import { parseSondeBands, sondeLabelSignals, sondeLabelsKey, sondeWfModel, sondeAllTrails, sondeAltLegend, sondeBurst, sondeBurstCard, sondeBurstIcon, type SondeBand, type SondeReport } from '../../../src/services/sondes';
 import { airSeaOffer, AirSeaViewer, type AirSeaOffer } from '../../../src/services/airSeaViewer';
 import { landingButtonOn, landingFlagsOf, landingOpenOf } from '../../../src/utils/landingLinks';   // ★★ V12 beta98 the owner's landing setting
 import { galleryOffer, type GalleryOffer } from '../../../src/services/galleryOffer';   // ★★★ beta96 the landing's GALLERY key
@@ -4512,6 +4512,8 @@ function mapWfModel(prime: boolean): MapWfModel | null {
   if (ndbOn && ndbReport) return wfModelNdb(ndbReport, mapWfSeen, prime);
   // ★★ beta97 hotfix: the live band by id, else name, else the frequency its channels hold (avBandFor — the app's rule)
   if (avOn && avReport) { const band = avBandFor(avBands, avReport as any); const m = band ? wfModelChannels(band) : null; if (m) return m; }
+  // ★★ b101 SONDES: the whole band searched, each sonde labelled (sondes.ts sondeWfModel) — never the dial's 1 MHz slice
+  if (sdOn && sdReport) { const m = sondeWfModel(sdReport); if (m) return m; }
   // ★★★ beta97 hotfix: ISM / LoRa — the decoder's channels (or the capture), never the dial's 13 kHz
   if (ismOn && ismReport) { const m = wfModelIsm(ismReport as any); if (m) return m; }
   // ★ ADS-B: its one channel and the 2 MHz either side the capture holds (never a 13 kHz slice of 1090)
@@ -11469,9 +11471,14 @@ function asViewOpts() {
     liveIds: ['chatPanel'],   // ★ ADS-B mode's CHAT key is in this map's top bar: its panel stays reachable, over the map
     onTuneRefused: (why: string) => showPill(why, 5000),   // ★★★ beta96 a TUNE row this radio cannot run: the server's reason
     labelRank: (it: any) => it._rk ?? 0,
+    /* ★★ b101 EVERY live sonde's track at once (Stuart 12-01: "can we put trails on all of them, as unlike aircraft the
+     *  map shouldn't get too busy with them"), each segment in its altitude's colour (sondes.ts sondeAltColour — the
+     *  aircraft scale carried on to 35 km); TRACKS beside SONDES hides them. Only the sondes use it. */
+    allTrails: () => (sdOn && sdTracksOn ? sondeAllTrails(sdReport, 'sd:') : []),
     // ★ beta96 stage 8 a sonde's track is in its report (no request); the rest as the shipping map's
     trail: (key: string, done: (pts: [number, number][]) => void) => {
       if (key.startsWith('sd:')) { done(sondeTrail(sdReport, key.slice(3))); return; }
+      if (key.startsWith('sdb:')) { done([]); return; }   // ★ b101 a burst mark: a point
       if (key.startsWith('sds:') || key.startsWith('vos:')) { done([]); return; }   // ★ maps2 a remembered sonde / VOR: its position only
       ship.trail(key, done);
     },
@@ -11868,6 +11875,7 @@ function asRender() {
     // ★ beta96 stage 8: the VOR map and SONDES while they run (their reports are the mode's own); ★★★ maps2 else what the
     //   gallery remembers of them (storedLayers.ts), faded by age
     vor: vmOn ? (vmR ? (sc.t0 ? vmR.beacons.length : vmR.heard) : 0) : vmSt.length, sondes: sdOn ? (sdR ? sdR.sondes.length : 0) : sdSt.length,
+    sondetracks: sdOn && sdR ? sdR.sondes.filter((x) => x.track.length >= 1 && x.lat != null).length : 0,   // ★ b101 TRACKS: live sondes only
     ndb: ndbOn ? Math.max(1, ndbView?.count() ?? 0) : 0,   // ★ stage 8 NDB while it runs (the mode's own report)
   };
   const aviationAny = planesAll.length > 0 || avh.stations > 0 || live.layers.some((l) => AV_ID_SET.has(l) || l === 'vor' || l === 'ndb') || (!vmOn && vmSt.length > 0);
@@ -11898,7 +11906,7 @@ function asRender() {
       }
     }
   }
-  v.setToggles(liveChips(present, live).map((c) => ({ ...c, n: c.id === 'airports' || c.id === 'areas' ? undefined : have[c.id] ?? undefined, nPos: havePos[c.id], colour: AS_CHIP_COLOUR[c.id],
+  v.setToggles(liveChips(present, live).map((c) => ({ ...c, n: c.id === 'airports' || c.id === 'areas' || c.id === 'sondetracks' ? undefined : have[c.id] ?? undefined, nPos: havePos[c.id], colour: AS_CHIP_COLOUR[c.id],
                                                     others: others.has(c.id) ? [...others.get(c.id)!] : undefined,
                                                     nMine: c.live && others.has(c.id) ? (c.id === 'adsb' && adsbOn && adsbR ? Math.max(nMine.get('adsb') ?? 0, (adsbR.aircraft as any[]).length) : nMine.get(c.id) ?? 0) : undefined })),
                Object.fromEntries(present.map((id) => [id, on(id)])));
@@ -11935,11 +11943,17 @@ function asRender() {
   /* ★★ beta96 stage 8 the VOR map's stations, radials and fix, and the sondes — their keys prefixed (a VOR's key is its
    *  frequency in Hz and a ship's its MMSI: both nine digits) */
   const vorItems: any[] = vmOn && on('vor') ? vorMapItems(vmR).map((it: any) => ({ ...it, key: `vor:${it.key}`, _rk: (Number(it._rk) || 0) + 1e12 })) : [];
-  const sondeIts: any[] = sdOn && on('sondes') ? sondeItems(sdR).map((x) => ({ ...x, key: `sd:${x.key}`, _ic: sondeIcon(x), _lb: String(x.serial || ''), _cd: sondeCard(x), _rk: 1e12 })) : [];
+  const sondeIts: any[] = sdOn && on('sondes') ? sondeItems(sdR).map((x) => ({ ...x, key: `sd:${x.key}`, _ic: sondeIcon(x), _lb: String(x.serial || ''), _cd: sondeCard(x, rx), _rk: 1e12 })) : [];
   // ★★★ beta96 maps2 the remembered ones (the gallery) while the mode is not running — faded by age, never live
   const nowStored = Math.floor(Date.now() / 1000);
   if (!vmOn && on('vor')) vorItems.push(...storedVorItems(vmSt, nowStored));
   if (!sdOn && on('sondes')) sondeIts.push(...storedSondeItems(sdSt, nowStored));
+  // ★ b101 the tracks, and where each falling sonde burst (its highest point — sondeDetail's own rule) as a small star
+  sdTracksOn = on('sondetracks');
+  if (sdOn && on('sondes') && sdTracksOn && sdR) for (const x of sdR.sondes) {
+    const b = sondeBurst(x);
+    if (b) sondeIts.push({ key: `sdb:${x.serial}`, lat: b.lat, lon: b.lon, _ic: sondeBurstIcon(b.alt), _lb: '', _cd: sondeBurstCard(x, b), _rk: 0, _nofit: true, _y: true });
+  }
   fgTag('vor', vorItems); fgTag('sondes', sondeIts);
   const items = [...adsbItems, ...vorItems, ...sondeIts, ...avItems, ...liveShips, ...shc.items];
   const otherPlanes = liveHex.size ? avc.planes.filter((p) => !isLiveAc(p.icao)) : avc.planes;
@@ -12044,6 +12058,7 @@ function asRender() {
   // ── the KEY: the aircraft's, the ships' and NAVTEX's for the layers present ──
   const avPresent = present.map((id) => avLayerOf(id)).filter((x): x is AvLayerId => !!x);
   v.setLegend((present.includes('ndb') ? NDB_LEGEND : '') + (present.includes('vor') ? (vmOn ? VORMAP_LEGEND : STORED_VOR_LEGEND) : '') + (present.includes('sondes') && !sdOn ? STORED_SONDE_LEGEND : '')
+    + (sdOn && on('sondes') && on('sondetracks') && present.includes('sondetracks') ? sondeAltLegend() : '')
     + (avPresent.length ? avLegendHtml(avPresent, true) : '') + (shipPresent.length ? shipKeyHtml(shipPresent) : ''));
   const status = [asStandalone && asViewer ? asViewer.status().clock : '', adsbOn ? adsbStatus(adsbReport) : '', aisOn ? aisStatus(aisReport) : '', avOn ? avStatus(avReport) : '', vmOn ? vorMapStatus(vmReport) : on('vor') ? storedStatus('vormap', vmSt.length) : '',
                   sdOn ? sondeStatus(sdReport) : on('sondes') ? storedStatus('sondes', sdSt.length) : '', ndbOn && ndbView ? ndbView.status() : '',
@@ -12285,7 +12300,7 @@ function asCardsSync(v: TrackView, x: { items: any[]; rx: { lat: number; lon: nu
   if (acN && AV_LAYER_IDS.some((id) => x.present.includes(id) && x.on(id))) fam.push({ glyph: 'aircraft', n: acN, pos: acPos, colour: AS_CHIP_COLOUR.adsb ?? '#ffd34d', words: layerPosWords(acN, acPos, 'aircraft', 'aircraft') });
   if (x.present.includes('ships') && x.on('ships') && x.sh.ships) fam.push({ glyph: 'ship', n: x.sh.ships, colour: AS_CHIP_COLOUR.ships ?? '#4fa3ff', words: `${x.sh.ships} ships` });
   if (x.present.includes('navst') && x.on('navst') && x.sh.stations) fam.push({ glyph: 'navtex', n: x.sh.stations, colour: AS_CHIP_COLOUR.navst ?? '#ffad42', words: `${x.sh.stations} NAVTEX stations` });
-  if (x.present.includes('sondes') && x.on('sondes')) { const n = sdOn ? sdReport?.sondes.length ?? 0 : sdStored.length; if (n) fam.push({ glyph: 'balloon', n, colour: AS_CHIP_COLOUR.sondes ?? '#c58cff', words: `${n} sondes` }); }
+  if (x.present.includes('sondes') && x.on('sondes')) { const n = sdOn ? sdReport?.sondes.length ?? 0 : sdStored.length; if (n) fam.push({ glyph: 'balloon', n, colour: AS_CHIP_COLOUR.sondes ?? '#c58cff', words: sdOn ? `${n} sondes` : `${n} sondes remembered by this server (none live)` }); }   // ★ b101 a stored count says so
   if (x.present.includes('vor') && x.on('vor')) { const n = vmOn ? vmReport?.heard ?? 0 : vmStored.length; if (n) fam.push({ glyph: 'navaid', n, colour: AS_CHIP_COLOUR.vor ?? '#7ee787', words: `${n} VOR stations` }); }
   if (ndbOn && ndbView && x.on('ndb')) { const n = ndbView.count(); if (n) fam.push({ glyph: 'beacon', n, colour: AS_CHIP_COLOUR.ndb ?? '#ffb000', words: `${n} NDB beacons` }); }
   v.setLayerSummary(fam);
@@ -12309,6 +12324,7 @@ let sdCap: { ok: boolean; why: string } | null = null;
 let sdBands: SondeBand[] = [];
 let sdOn = false;
 let sdReport: SondeReport | null = null;
+let sdTracksOn = true;   // ★ b101 the AIR & SEA map's TRACKS toggle (asRender), read by its allTrails
 function sdReadCap(j: any) {
   if (j?.sondes === true) sdCap = { ok: true, why: '' };
   else if (j?.sondes === false) {
@@ -12332,6 +12348,7 @@ function sdUiOff() {
   sdOn = false;
   syncAudioQuiet();
   sdReport = null;
+  sdLabelSync();   // ★★ b101 their labels go with the mode
   asModeEnded();
   renderFreq();
 }
@@ -12864,6 +12881,7 @@ function onSdReport(r: SondeReport | null) {
   if (!sdOn) sdUiOn();   // ★ somebody else put the receiver here (or we joined it)
   audio?.holdHealing(8000);   // ★ nothing to hear: the server sends no audio
   sdRender();
+  sdLabelSync();   // ★★ b101 the sondes on the spectrum
 }
 
 /** ★ A report (on) or the server's `avdata_off` (null). */
@@ -21563,7 +21581,7 @@ function applyKnownSignals() {
    *  skimmer"): every CW / RTTY signal it follows, by callsign (or its mode until one is read), in its mode's colour —
    *  while Band runs, whether or not SIGNAL LABELS is on (they are the decoder's own output, as its list is). */
   // ★★ b98 + the ISM decoder's channels while ISM runs (ismChSync) — the decoder's own, so whether or not SIGNAL LABELS is on
-  const marks = withIsmChannels(bandSpots ? bandSkimLabels(bandSkim) : [], ismChList) ?? [];
+  const marks = withIsmChannels(bandSpots ? bandSkimLabels(bandSkim) : [], sdLabelList.length ? [...ismChList, ...sdLabelList].sort((a, b) => a.hz - b.hz) : ismChList) ?? [];
   if (!knownLabelsOn) { wf.knownSignals = marks.length ? marks : null; wf.knownGen++; if (dxDialList.length) { dxDialList = []; dabBlocksSync(); } return; }
   const d = new Date();
   // ★★ + this browser's own bookmarks, the server owner's saved ones and the FM names it learnt from RDS (GET /bookmarks
@@ -21598,6 +21616,19 @@ function ismChSync() {
   ismChKeyNow = key; ismChList = list;
   applyKnownSignals();
 }
+/* ★★ b101 THE SONDES ON THE SPECTRUM (sondes.ts sondeLabelSignals — Stuart 12-02): each sonde heard in the last three
+ *  minutes at its frequency, by serial; sondes sharing a frequency one label, the newest first. The ISM channels' path:
+ *  handed to the label layer only when a label changes; [] once SONDES ends. */
+let sdLabelList: KnownSignal[] = [];
+let sdLabelKeyNow = '';
+function sdLabelSync() {
+  const list = sdOn && sdReport ? sondeLabelSignals(sdReport) : [];
+  const key = sondeLabelsKey(list);
+  if (key === sdLabelKeyNow) return;
+  sdLabelKeyNow = key; sdLabelList = list;
+  applyKnownSignals();
+}
+(window as any).__vibeSondeLabels = () => sdLabelList.map((c) => ({ hz: c.hz, label: c.label, heard: !!c.ism?.heard }));
 (window as any).__vibeIsmChannels = () => ismChList.map((c) => ({ hz: c.hz, label: c.label, heard: !!c.ism?.heard }));
 /* ★★★ V12 SIGNAL TAGS (knownSignals.ts sigTagSignals, vibe_varatag.h): the server's `sigtags` message — today only the
  *     VARA HF tag, "VARA HF (proprietary — not decoded)": identified from its shape, NEVER decoded. Held until the next

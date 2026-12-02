@@ -19,6 +19,8 @@
  *       label: function (item) { return 'WILSON GOOLE'; },                       // shown at closer zooms
  *       card:  function (item) { return '<div>…</div>'; },                      // the tapped item's card (escaped HTML)
  *       trail: function (key, done) { done([[lat, lon], …]); },                  // its track so far (async; may be null)
+ *       allTrails: function () { return [{ key, pts: [[lat, lon], …], cols: [colour per segment] }]; },  // ★ b101 EVERY
+ *                                                                                 //   item's track at once ([] = none)
  *       onSelect: function (key | null) {},                                       // the selection changed ON THE MAP
  *       labelZoom: 11,                                                            // Leaflet zoom from which labels show
  *       focusZoom: 10,                                                            // focus(key) zooms in at least this far
@@ -549,11 +551,53 @@
       if (!fitted && heardCount() > 0) { fitted = true; if (opts.firstFit !== false) fit(); }
       syncArcs();
       syncShapes();
+      syncAllTrails();
       declutterSoon();
     }
 
+    /* ★★ b101 EVERY ITEM'S TRACK AT ONCE (opts.allTrails — Stuart 12-01, the sondes: "can we put trails on all of them, as
+     *  unlike aircraft the map shouldn't get too busy with them"). The host returns [{key, pts: [[lat, lon], …], cols:
+     *  [css colour per SEGMENT] | colour: css}], or [] to show none (its own toggle). Thin lines on a dark casing (so a pale
+     *  colour still reads on a light map); the SELECTED item's drawn thicker and on top, in the same colours — and its
+     *  dashed single trail (opts.trail) is not drawn beside it. Consecutive segments of one colour are one line, so a
+     *  track costs a line per colour band, not per point. Redrawn only when a track, its colours or the selection change. */
+    var allLines = [], allSig = '', allKeys = new Set();
+    function clearAll() { allLines.forEach(function (l) { try { l.remove(); } catch (err) { /* gone with the map */ } }); allLines = []; }
+    function syncAllTrails() {
+      if (!opts.allTrails || destroyed) return;
+      var list;
+      try { list = opts.allTrails() || []; } catch (err) { console.error('[tracklayer] allTrails', err); list = []; }
+      list = list.filter(function (t) { return t && t.key != null && Array.isArray(t.pts) && t.pts.length >= 2; });
+      var sig = String(sel) + '|' + list.map(function (t) {
+        var l = t.pts[t.pts.length - 1];
+        return t.key + ':' + t.pts.length + ':' + l[0] + ',' + l[1] + ':' + (t.cols ? t.cols[t.cols.length - 1] + t.cols.length : t.colour || '');
+      }).join(';');
+      if (sig === allSig) return;
+      allSig = sig;
+      clearAll();
+      allKeys = new Set(list.map(function (t) { return String(t.key); }));
+      var line = L.polyline || L.polygon;
+      // the selected one last: drawn on top
+      list.sort(function (a, b) { return (String(a.key) === sel ? 1 : 0) - (String(b.key) === sel ? 1 : 0); });
+      list.forEach(function (t) {
+        var me = String(t.key) === sel, w = me ? 4.5 : 2;
+        var pts = t.pts.filter(function (p) { return p && isFinite(p[0]) && isFinite(p[1]); }).map(function (p) { return [p[0], p[1]]; });
+        if (pts.length < 2) return;
+        var casing = line(pts, { color: '#000', weight: w + 2, opacity: me ? 0.6 : 0.35, fill: false, interactive: false, lineCap: 'round', lineJoin: 'round' });
+        casing.addTo(map); allLines.push(casing);
+        var i = 0;
+        while (i < pts.length - 1) {
+          var c = (t.cols && t.cols[i]) || t.colour || '#ffd34d', j = i;
+          while (j + 1 < pts.length - 1 && ((t.cols && t.cols[j + 1]) || t.colour || '#ffd34d') === c) j++;
+          var seg = line(pts.slice(i, j + 2), { color: c, weight: w, opacity: me ? 1 : 0.85, fill: false, interactive: false, lineCap: 'round', lineJoin: 'round' });
+          seg.addTo(map); allLines.push(seg);
+          i = j + 1;
+        }
+      });
+      drawTrail();
+    }
     function drawTrail() {
-      if (!trailPts || trailPts.length < 2) { if (trailLine) { trailLine.remove(); trailLine = null; } return; }
+      if (!trailPts || trailPts.length < 2 || allKeys.has(String(trailKey))) { if (trailLine) { trailLine.remove(); trailLine = null; } return; }
       if (!trailLine) {
         trailLine = (L.polyline || L.polygon)(trailPts, { color: '#ffd34d', weight: 2.5, opacity: 0.85, fill: false, dashArray: '6 4' });
         trailLine.addTo(map);
@@ -606,6 +650,7 @@
         else if (was && lastFocus && (doc.activeElement === x || doc.activeElement === doc.body)) { try { lastFocus.focus(); } catch (err) { /* gone */ } }
       }
       syncShapes();
+      syncAllTrails();   // ★ b101 the selected track thicker, on top
       declutterSoon();
       if (fromMap && opts.onSelect) { try { opts.onSelect(key); } catch (err) { console.error('[tracklayer] onSelect', err); } }
     }
@@ -659,6 +704,7 @@
       shapes.clear();
       items.clear();
       if (trailLine) try { trailLine.remove(); } catch (err) { /* gone with the map */ }
+      clearAll();
       if (rxMk) try { rxMk.remove(); } catch (err) { /* gone with the map */ }
       try { map.off('movestart', nogOn); map.off('zoomstart', nogOn); map.off('moveend', nogOff); map.off('zoomend', nogOff); map.off('zoomend', zoomed); map.off('moveend', declutterSoon); map.off('moveend', vbSoon); if (map._gl) { map._gl.off('idle', onIdle); IDLE_WANT.forEach(function (n) { map._gl.off(n, idleWant); }); } } catch (err) { /* gone */ }
       if (vbTimer) { clearTimeout(vbTimer); vbTimer = 0; }

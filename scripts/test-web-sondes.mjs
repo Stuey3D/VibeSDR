@@ -99,20 +99,47 @@ await session('snd', CLIP, 403005000, 96100000, 'wfm', async ({ ev, send, shot, 
   ok(/S3310411 · 3,\d{3} m · \+5\.2 m\/s/.test(rows), 'a row: serial · height · climb');
   ok(/U0912345 · 2\d,\d{3} m · −14\.0 m\/s/.test(rows), 'the descending one, its climb negative');
   ok(/403\.300 MHz/.test(rows) && /402\.700 MHz/.test(rows), 'where each was heard');
-  ok(/not yet calibrated \(\d+ of 51\)/.test(rows) && !/°C/.test(rows), '★ "not yet calibrated" — no temperature before the calibration is whole');
+  ok(/calibrating \d+\/51/.test(rows) && !/°C/.test(rows), '★ "calibrating n/51" — no temperature before the calibration is whole');
+  // ★ b101 the rows: two lines, neither truncated at the list's width
+  const trunc = await ev(`[...document.querySelectorAll('.trkView:not([hidden]) .trkRow .id > *')].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent).join(' | ')`);
+  ok(!trunc, `desktop: no row line truncated${trunc ? ': ' + trunc : ''}`);
   ok(/402–404 MHz · 3 sondes/.test(await ev(`document.querySelector('.trkView:not([hidden]) .st')?.textContent`) || ''), `the status: ${await ev(`document.querySelector('.trkView:not([hidden]) .st')?.textContent`)}`);
   // ★ the balloon glyph (sondes.ts sondeIcon) is the only ellipse on the map: one per sonde
   ok(await until(`document.querySelectorAll('.trkView:not([hidden]) .trkMapHost ellipse').length === 3`, 15000),
      `the three sondes are on the map (${await ev(`document.querySelectorAll('.trkView:not([hidden]) .trkMapHost ellipse').length`)} balloons)`);
   await ev(`[...document.querySelectorAll('.trkView:not([hidden]) .trkRow')].find(r => r.dataset.key === 'sd:S3310411')?.click()`);
   ok(await until(`/S3310411/.test(document.querySelector('.vtl-card')?.textContent || '')`, 6000), `a chosen sonde's card: ${(await ev(`document.querySelector('.vtl-card')?.textContent`) || '').slice(0, 120)}`);
+  // ★★ b101 the card holds everything, grouped
+  const cardT = await ev(`document.querySelector('.vtl-card')?.textContent || ''`);
+  ok(/POSITION & MOTION/.test(cardT) && /SONDE/.test(cardT) && /RECEPTION/.test(cardT) && /Frames\s*\d+ heard/.test(cardT), `the card's groups: ${cardT.slice(0, 200)}`);
+  // ★★ b101 TRACKS beside SONDES, every sonde's track drawn, the selected one emphasised
+  ok(await until(`[...document.querySelectorAll('.trkView:not([hidden]) [data-tgl]')].some(b => /TRACKS/.test(b.textContent))`, 20000), `TRACKS beside SONDES: chips ${await ev(`[...document.querySelectorAll('.trkView:not([hidden]) [data-tgl]')].map(b => b.textContent.trim()).join(',')`)}`);
+  const lines = async () => Number(await ev(`(() => { const m = window.__vibeTrkMap; if (!m) return -1; if (m._gl) { const s = m._gl.getSource('lc-polys'); const d = s && (s._data || s.serialize?.().data); return d && d.features ? d.features.filter(f => f.geometry && f.geometry.type === 'LineString').length : -2; } let n = 0; m.eachLayer(l => { if (l.getLatLngs && !l.getRadius) n++; }); return n; })()`));
+  const nl = await lines();
+  console.log('   track lines on the map:', nl);
+  ok(nl >= 4, `the sondes' tracks are drawn (${nl} lines: a casing + a colour band each)`);
+  // ★★ b101 the sondes labelled on the spectrum
+  const labs = await ev(`JSON.stringify(window.__vibeSondeLabels?.() || [])`);
+  ok(/S3310411|U0912345/.test(labs || ''), `the spectrum labels the sondes: ${labs}`);
   console.log('   screenshot', await shot('desktop'));
+  // ★★ b101 the map's waterfall: the whole band, "SONDES"
+  { const v = `document.querySelector('.trkView:not([hidden])')`;
+    if (await ev(`!!${v}.querySelector('.lSwapC') && !${v}.querySelector('.lSwapC').hidden`)) {
+      await ev(`${v}.querySelector('.lSwapC').click(); 1`);
+      ok(await until(`/^SONDES 402–404 MHz/.test(${v}.querySelector('.wfInfo')?.textContent || '')`, 8000), `the waterfall: "${await ev(`${v}.querySelector('.wfInfo')?.textContent`)}"`);
+      await sleep(4000);
+      console.log('   screenshot', await shot('waterfall'));
+      await ev(`${v}.querySelector('.lSwapC').click(); 1`);
+    } else ok(false, 'the waterfall swap key is there');
+  }
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await sleep(1200);
   const r = JSON.parse(await ev(`JSON.stringify(document.querySelector('.trkView:not([hidden]) .trkList').getBoundingClientRect())`));
   ok(r.left >= -2 && r.right <= 390 + 1 && r.bottom <= 844, `the list fits a phone (the LIST drawer joins the left edge, its border just past it — map cards): ${Math.round(r.left)}–${Math.round(r.right)}, bottom ${Math.round(r.bottom)}`);
   const sw = await ev(`document.documentElement.scrollWidth`);
   ok(sw <= 390, `no sideways scroll at 390 px (${sw})`);
+  const truncP = await ev(`[...document.querySelectorAll('.trkView:not([hidden]) .trkRow .id > *')].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent).join(' | ')`);
+  ok(!truncP, `phone: no row line truncated${truncP ? ': ' + truncP : ''}`);
   console.log('   screenshot', await shot('phone'));
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await sleep(600);
