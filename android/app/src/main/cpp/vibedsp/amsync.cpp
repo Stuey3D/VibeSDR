@@ -214,7 +214,11 @@ void SyncAm::configure(Det d, double rate, double userEdgeHz) {
     };
     gains(20.0, kpAcq_, kiAcq_);
     // ★ STEREO tracks slower: the loop must not follow the 25 Hz pilot or the bass of L−R.
-    gains(d == Det::STEREO ? 2.5 : 5.0, kpTrk_, kiTrk_);
+    /* ★ DSB tracks at 2 Hz: its phase comes from the sidebands, and on skywave selective fading makes them disagree a
+     *  little all the time — a slower loop averages that instead of following it (measured on 6130/6150 off air: the
+     *  readout ±2.5 Hz at 5 Hz, ±1.3 at 2 Hz; the synthetic selective fade's worst second 15.8 → 22.4 dB SINAD).
+     *  The y² low-pass stays at 30 Hz: at 10 the lock readout fell out in speech pauses. */
+    gains(d == Det::STEREO ? 2.5 : d == Det::DSB ? 2.0 : 5.0, kpTrk_, kiTrk_);
     aLpAcq_ = poleFor(fu, 120.0);
     aLpTrk_ = poleFor(fu, d == Det::STEREO ? 10.0 : 30.0);
     aRef_  = poleTau(fu, 0.5);
