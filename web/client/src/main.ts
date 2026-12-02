@@ -307,7 +307,8 @@ const explainMod = lazyModule(() => import('./lazy/explainText'), 'EXPLAIN');
 import { cwHasWpmRange, cwWpmText, cwAgeText } from '../../../src/utils/cwFormat';
 import { RTTY_WAITING, rttyShort, rttyJoin } from './rttySkim';   // ★★ V12 the RTTY skimmer's rows and card
 import { callHtml, wireQrz } from './qrzLink';
-import { autoBwOffered, shownEdges, type BwAutoState } from '../../../src/services/bwAuto';   // ★★ V12 the AUTO key
+import { autoBwOffered, shownEdges, type BwAutoState } from '../../../src/services/bwAuto';
+import { groupChanged, linkOnArrival, rememberLink, type LinkMemory } from '../../../src/services/bwLink';   // ★★ b101 SYNC follows the mode   // ★★ V12 the AUTO key
 import { amSyncOffered, amSyncLines, isAmFamily, AM_SYNC_NAME, isAmSync, type AmSyncId, type AmSyncState } from '../../../src/services/amSync';
 import { sortModes } from '../../../src/utils/modeOrder';   // ★★ one order for the mode keys, web + app (11-20)
 // ★★ V12 FreeDV digital voice (src/services/freedv.ts — the rules the app and the R36S share)
@@ -22923,6 +22924,20 @@ const BW_EDGE_MAX: Record<SDRMode, number> = {
 };
 
 let bwSync = false;
+/* ★★ b101 SYNC FOLLOWS THE MODE (bwLink.ts, Stuart 12-02): unlinked on arrival in a one-sided mode (USB/LSB/CW/ECSS), the
+ *  listener's own symmetric-group choice (saved, default linked) on arrival in AM/SAM/FM…; set only when the mode crosses
+ *  between the two groups, so a hand toggle inside a mode is never undone by a redraw. */
+let bwLinkMem: LinkMemory = null;
+let bwLinkMode: string | null = null;
+function bwLinkFollowMode() {
+  if (!spec) return;
+  const m = String(spec.mode ?? '').toLowerCase();
+  if (groupChanged(bwLinkMode, m)) {
+    bwSync = linkOnArrival(m, bwLinkMem);
+    document.getElementById('bwSync')?.classList.toggle('on', bwSync);
+  }
+  bwLinkMode = m;
+}
 /* ★★ V12 THE AUTO KEY (bwAuto.ts): the modes the server can act on, and what it has done. Server state only. */
 let autoBwModesSrv: string[] = [];
 let bwAutoState: BwAutoState | null = null;
@@ -22960,6 +22975,7 @@ function applyBw(low: number, high: number) {
 /** Re-range the sliders for the current mode and load its current passband. */
 function syncBw() {
   if (!spec) return;
+  bwLinkFollowMode();
   /* ★★ V12 DRM: the width means nothing there — the server's DRM receiver takes its channel before the AM filter — so the
    *  row is hidden rather than left as a slider that does nothing (AGENTS.md: no dead controls). */
   //  ★ V12 FreeDV likewise: the server fixes the modem's 2.7 kHz channel; the sub-mode row takes its place in the picker.
@@ -23020,15 +23036,18 @@ function initBw() {
   // passband that is symmetric about the carrier, so leaving the edges unlinked makes every change
   // a two-step and lets a user lopside a filter that has no reason to be. SSB and CW keep them
   // independent. ★ A SAVED preference still wins — this only changes the starting point.
+  // ★★ b101 the saved preference is now the SYMMETRIC group's own choice only (bwLink.ts): a one-sided mode always
+  //    arrives unlinked, whatever was saved
   const savedSync = prefs().bwSync;
-  const symmetricMode = ['am', 'sam', 'sau', 'sal', 'amst', 'dsb', 'fm', 'nfm', 'wfm']
-    .includes(String(spec?.mode ?? '').toLowerCase());
-  bwSync = typeof savedSync === 'boolean' ? savedSync : symmetricMode;
+  bwLinkMem = typeof savedSync === 'boolean' ? savedSync : null;
+  bwLinkMode = null;
+  bwLinkFollowMode();
   sync.classList.toggle('on', bwSync);
   sync.onclick = () => {
     bwSync = !bwSync;
     sync.classList.toggle('on', bwSync);
-    savePref('bwSync', bwSync);
+    const mem = rememberLink(spec?.mode, bwSync, bwLinkMem);
+    if (mem !== bwLinkMem) { bwLinkMem = mem; savePref('bwSync', bwSync); }
     // Mirror immediately off the wider edge, so turning SYNC on does something
     // predictable rather than silently waiting for the next drag.
     if (bwSync && spec) {

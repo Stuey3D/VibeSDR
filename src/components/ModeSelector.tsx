@@ -14,7 +14,10 @@ import CwTermsGuide from './CwTermsGuide';
 import { SIGID_HOME } from '../services/dialChat';
 import Slider from '@react-native-community/slider';
 import { Mode, MODES } from '../services/sdrTypes';
-import { shownEdges, type BwAutoState } from '../services/bwAuto';   // ★★ V12 the AUTO key
+import { shownEdges, type BwAutoState } from '../services/bwAuto';
+import { linkOnArrival, rememberLink, symmetricPassband, type LinkMemory } from '../services/bwLink';   // ★★ b101 SYNC follows the mode
+/** ★★ b101 the listener's own SYNC choice for the symmetric modes, kept across the sheet closing and reopening (bwLink.ts). */
+let bwLinkMem: LinkMemory = null;   // ★★ V12 the AUTO key
 import { useTheme } from '../contexts/ThemeContext';
 import { NavCtx, NavRow, usePanelNav, useNavButton, useNavRange, noteTouchInteraction, useNavFocus, NAV_ADJUST } from './PanelNav';
 import {
@@ -1695,9 +1698,12 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
   // ★★ Keyed on the CLASS, not the mode, so it flips only when crossing between symmetric and
   // single-sideband. Toggling it by hand within a mode therefore STICKS — switching AM→SAM will not
   // undo your choice, and we are not fighting the user every render.
-  const symmetric = ['am', 'sam', 'sau', 'sal', 'amst', 'dsb', 'fm', 'nfm', 'wfm'].includes(String(current).toLowerCase());
-  const [bwSync, setBwSync] = useState(symmetric);
-  useEffect(() => { setBwSync(symmetric); }, [symmetric]);
+  // ★★ b101 (Stuart 12-02, bwLink.ts): unlinked on arrival in a one-sided mode (USB/LSB/CW/ECSS); back to the listener's
+  //    OWN symmetric-group choice (default linked) on arrival in AM/SAM/FM… — an unlink by hand in AM stays for AM.
+  const symmetric = symmetricPassband(current);
+  const [bwSync, setBwSyncRaw] = useState(() => linkOnArrival(current, bwLinkMem));
+  useEffect(() => { setBwSyncRaw(linkOnArrival(current, bwLinkMem)); }, [symmetric]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const setBwSync = (f: (p: boolean) => boolean) => setBwSyncRaw(p => { const v = f(p); bwLinkMem = rememberLink(current, v, bwLinkMem); return v; });
   const bwStep = bwEdgeMax > 20000 ? 1000 : 50;
   const showBw = onFilterBoth != null;
   /* ★★ V12 AUTO: what the sliders show (AUTO's edges while it cuts — never sent back), and the manual override — a
