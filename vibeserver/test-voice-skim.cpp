@@ -262,8 +262,8 @@ static void runTier(const char* tier, double rate, int fft, double centre, doubl
     // the labels
     sk.forEachTracked([&](const std::string& band, const vibevoice::Voice& v) {
         char l[40]; vibevoice::labelOf(v, l, sizeof l);
-        std::printf("       tracked %s %.0f–%.0f stage %d%s side %+.2f syll %.1f dB spread %.1f dB conf %d \"%s\"\n", band.c_str(), v.loHz, v.hiHz,
-                    (int)v.stage, v.steady ? " STEADY" : "", v.sideScore, v.syllDb, v.spreadDb, v.conf, l);
+        std::printf("       tracked %s %.0f–%.0f stage %d%s side %+.2f syll %.1f dB shape %.1f dB spread %.1f dB conf %d \"%s\"\n", band.c_str(), v.loHz, v.hiHz,
+                    (int)v.stage, v.steady ? " STEADY" : "", v.sideScore, v.syllDb, v.shapeDb, v.spreadDb, v.conf, l);
     });
 }
 

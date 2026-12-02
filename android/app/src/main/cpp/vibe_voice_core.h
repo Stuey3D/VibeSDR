@@ -59,14 +59,17 @@ struct Params {
     double minFill = 0.4;          ///< a run must be this full of occupied bins
     double minSpreadDb = 3.0;      ///< ★ the run's bins must spread this much in level (flat noise / data blocks do not)
     double edgeShare = 0.03;       ///< the speech's edges: this share of its energy beyond each
+    bool amReject = true;          ///< a strong carrier at the speech's edge = AM broadcast, not SSB
     double minEnergyHz = 0.0;      ///< the edges (by energy) at least this far apart (HF 600 Hz; a satellite: no limit)
     double matchHz = 1500.0;       ///< a run within this of a voice's centre is that voice (HF uses less: crowded bands)
     int fastFrames = 4;            ///< ≈ 1 s of speech → FAST
     double confirmSec = 2.5;       ///< heard this long, with syllabic variation → CONFIRMED
     int syllFrames = 8;            ///< frames of band power the syllabic test needs before it may judge
-    double syllSpeechDb = 2.5;     ///< mean |Δ dB| a frame at or above this = speech-like
-    double syllSteadyDb = 1.2;     ///< …at or below this after steadyFrames = steady (carrier / data / noise): dropped
+    double syllSpeechDb = 1.5;     ///< median |Δ dB| a frame at or above this = speech-like
+    double syllSteadyDb = 0.8;     ///< …at or below this after steadyFrames = steady (carrier / data / noise): dropped
     int steadyFrames = 12;
+    double shapeSpeechDb = 2.0;    ///< ★ the spectral SHAPE must change frame to frame this much (mean |Δ| of its 16 sub-bands)
+    double shapeSteadyDb = 1.2;    ///< …a data block's shape repeats (≤ this) even while it keys on and off
     double tentativeSec = 3.0;     ///< an unconfirmed (tentative) voice not heard again within this goes
     double activeSec = 2.0;        ///< "on air now"
     double keepSec = 600.0;        ///< a FAST / CONFIRMED voice is kept this long after last heard
@@ -93,12 +96,14 @@ struct Voice {
     float sideScore = 0;            ///< the mean side score (+ = USB, − = LSB)
     float syllDb = 0;               ///< mean |Δ dB| a frame of its band power
     float spreadDb = 0;             ///< the run's level spread (smoothed)
+    float shapeDb = 0;              ///< ★ how much its spectral shape changes frame to frame (mean |Δ| dB, smoothed)
     int conf = 0;                   ///< 0–99
     // ── internal ──
     float powHist[16] = {};          ///< the band power (dB) every frame since first heard (a ring)
     int powN = 0, powAt = 0;
     double sideSum = 0; int sideN = 0, sidePos = 0;
     bool fastSeen = false;          ///< reached FAST once (a FAST voice that pauses stays listed)
+    float prof[16] = {}; bool profSet = false; int shapeN = 0;
 };
 
 /** The label a reader shows: "SSB Voice" (FAST), "LSB Voice 87%" / "USB Voice 45%" (CONFIRMED), "LSB? Voice 87%" (the
@@ -215,6 +220,39 @@ public:
 #endif
                 continue;
             }
+            /* ★ A CARRIER BESIDE THE SPEECH, WITH THE SAME SPEECH MIRRORED ON ITS OTHER SIDE, IS AM — NOT SSB. An SSB
+             *  transmitter suppresses its carrier; an AM broadcaster's carrier sits up to ~5 kHz from the far edge of each
+             *  sideband, and a music station's lower sideband passed every other test on 40 m (7279.7–7282.5 kHz beside
+             *  7285's carrier, 12-02 capture). The strongest bin within kCarrierLookHz outside the speech, kAmCarrierDb
+             *  over the speech's mean level, whose MIRROR of the speech (2·fc − f) also stands kAmMirrorDb over the floor =
+             *  AM. A lone spur beside a real voice has no mirrored sideband, so it does not end the voice. */
+            if (p_.amReject) {
+                const double mean = sp / w;
+                int best = -1; double bv = mean * std::pow(10.0, kAmCarrierDb / 10.0);
+                const int ia = std::max(0, (int)std::floor((lo - kCarrierLookHz - hz0) / binHz)), ib = std::min(n - 1, (int)std::ceil((hi + kCarrierLookHz - hz0) / binHz));
+                const int ea = (int)std::floor((lo - hz0) / binHz), eb = (int)std::ceil((hi - hz0) / binHz);
+                for (int i = ia; i <= ib; ++i) if ((i < ea || i > eb) && pw[i] > bv) { bv = pw[i]; best = i; }
+                bool am = false;
+                if (best >= 0) {
+                    double ms = 0; int mn = 0;
+                    for (int i = ea; i <= eb; ++i) {
+                        const int j = 2 * best - i;
+                        if (j >= 0 && j < n && pw[j] > 0) { ms += pw[j]; ++mn; }
+                    }
+                    // ★ the mirror off the row's end (a capture's or window's edge): the carrier alone decides, if it is very strong
+                    am = mn > (eb - ea) / 2 ? ms / mn > floor_ * std::pow(10.0, kAmMirrorDb / 10.0)
+                                            : bv > mean * std::pow(10.0, kAmAloneDb / 10.0);
+                }
+#ifdef VIBE_VOICE_DEBUG_AM
+                VIBE_VOICE_DEBUG_AM(t, lo, hi, best, best >= 0 ? hz0 + best * binHz : 0.0, 10 * std::log10(bv / floor_), 10 * std::log10(mean / floor_), ia, ib, n);
+#endif
+                if (am) {
+#ifdef VIBE_VOICE_DEBUG
+                    VIBE_VOICE_DEBUG(t, lo, hi, "AM carrier");
+#endif
+                    continue;
+                }
+            }
             const double centre = swf / sw;
             const float snr = (float)(10.0 * std::log10(std::max(1e-12, sp / w / floor_)));
             const double side = sideScore_(pw, r.a, r.b, binHz);
@@ -232,12 +270,14 @@ public:
                 v.side = p_.usbConvention ? Side::Usb : Side::Lsb;
                 v.sideSum = side; v.sideN = 1; v.sidePos = side > 0;
                 carrier_(v);
+                shape_(v, pw, n, hz0, binHz, lo, hi);
                 vs_.push_back(v); hit_.push_back(1);
                 continue;
             }
             Voice& v = vs_[(size_t)best];
             if (hit_[(size_t)best]) continue;   // one run a voice a frame
             hit_[(size_t)best] = 1;
+            shape_(v, pw, n, hz0, binHz, lo, hi);
             // ★ smoothed — speech's edges move syllable to syllable; the carrier is the slow part of them
             const double a = v.frames < p_.fastFrames ? 0.5 : 0.3;   // ★ ~0.7 s: follows a pass's Doppler rate with little lag
             v.centreHz += a * (centre - v.centreHz);
@@ -300,6 +340,7 @@ public:
 private:
     struct Run { int a, b; };
     static constexpr double kAroundSec = 0.6;
+    static constexpr double kCarrierLookHz = 5500.0, kAmCarrierDb = 15.0, kAmMirrorDb = 4.0, kAmAloneDb = 25.0;
 
     /** ★ one frame's sideband score of a run (+ = USB, − = LSB): the energy (above nothing — speech's own) in the third
      *  nearest each edge, as a dB ratio / 6, plus the two edges' steepness (dB over ~150 Hz just inside each edge). */
@@ -320,6 +361,30 @@ private:
         if (loIn > 0 && hiIn > 0 && loOut > 0 && hiOut > 0) s += 10.0 * std::log10((loOut / loIn) / (hiOut / hiIn)) / 12.0;
         return std::max(-2.0, std::min(2.0, s));
     }
+    /** ★ THE SHAPE TEST (b101, after a keyed data block on 40 m passed everything else — 7074–7076.5 kHz, 12-02): the
+     *  speech's 16 sub-bands, in dB relative to their own mean, against the last frame's. Speech's formants move syllable to
+     *  syllable (several dB); a data mode's spectrum is the same every time it keys (≈ 1 dB), however it switches on and off. */
+    void shape_(Voice& v, const float* pw, int n, double hz0, double binHz, double lo, double hi) const {
+        float pr[16]; double mu = 0;
+        for (int k = 0; k < 16; ++k) {
+            const double a = lo + (hi - lo) * k / 16.0, b = lo + (hi - lo) * (k + 1) / 16.0;
+            int ia = std::max(0, (int)std::floor((a - hz0) / binHz)), ib = std::min(n - 1, std::max(ia, (int)std::floor((b - hz0) / binHz)));
+            double e = 0; int m = 0;
+            for (int i = ia; i <= ib; ++i) { e += pw[i]; ++m; }
+            pr[k] = (float)(10.0 * std::log10(std::max(1e-30, e / std::max(1, m)) / floor_));
+            mu += pr[k];
+        }
+        mu /= 16;
+        for (float& x : pr) x -= (float)mu;
+        if (v.profSet) {
+            double d = 0;
+            for (int k = 0; k < 16; ++k) d += std::fabs(pr[k] - v.prof[k]);
+            d /= 16;
+            v.shapeDb = v.shapeN ? v.shapeDb + 0.25f * ((float)d - v.shapeDb) : (float)d;
+            ++v.shapeN;
+        }
+        std::copy(pr, pr + 16, v.prof); v.profSet = true;
+    }
     void carrier_(Voice& v) const {
         v.carrierHz = v.side == Side::Usb ? v.loHz - p_.speechAboveCarrierHz : v.hiHz + p_.speechAboveCarrierHz;
     }
@@ -333,23 +398,25 @@ private:
             else { v.side = p_.usbConvention ? Side::Usb : Side::Lsb; v.sideMeasured = false; }
             carrier_(v);
         }
-        // the syllabic variation: the mean |Δ| of the band power (dB), frame to frame
+        // the syllabic variation: the MEDIAN |Δ| of the band power (dB), frame to frame — speech changes nearly every frame;
+        // a keyed data mode sits still between its key edges, and a median does not let a few edges make it "speech"
         if (v.powN >= 2) {
-            double s = 0; int m = 0;
-            const int n = v.powN;
-            for (int k = 1; k < n; ++k) {
+            float d[16]; int m = 0;
+            for (int k = 1; k < v.powN; ++k) {
                 const float x1 = v.powHist[(v.powAt - k + 16) % 16], x0 = v.powHist[(v.powAt - k - 1 + 16) % 16];
-                s += std::fabs(x1 - x0); ++m;
+                d[m++] = std::fabs(x1 - x0);
             }
-            v.syllDb = m ? (float)(s / m) : 0.0f;
+            std::nth_element(d, d + m / 2, d + m);
+            v.syllDb = d[m / 2];
         }
         // ★ steady: heard nearly every frame for steadyFrames with almost no change — a carrier, a data block, a noise hump.
         //   Reversible: speech-like variation later clears it.
-        if (v.stage != Stage::Tentative && !v.steady && v.powN >= p_.steadyFrames && v.frames >= p_.steadyFrames
-            && v.syllDb <= p_.syllSteadyDb) v.steady = true;
-        else if (v.steady && v.syllDb >= p_.syllSpeechDb) v.steady = false;
+        const bool flatPower = v.powN >= p_.steadyFrames && v.frames >= p_.steadyFrames && v.syllDb <= p_.syllSteadyDb;
+        const bool sameShape = v.shapeN >= p_.steadyFrames && v.shapeDb <= p_.shapeSteadyDb;
+        if (v.stage != Stage::Tentative && !v.steady && (flatPower || sameShape)) v.steady = true;
+        else if (v.steady && v.syllDb >= p_.syllSpeechDb && v.shapeN >= 4 && v.shapeDb >= p_.shapeSpeechDb) v.steady = false;
         if (v.stage == Stage::Fast && !v.steady && v.powN >= p_.syllFrames && t_ - v.firstT >= p_.confirmSec
-            && v.syllDb >= p_.syllSpeechDb) v.stage = Stage::Confirmed;
+            && v.syllDb >= p_.syllSpeechDb && v.shapeN >= 4 && v.shapeDb >= p_.shapeSpeechDb) v.stage = Stage::Confirmed;
         // the confidence — built as it is heard
         auto ramp = [](double x, double a, double b) { return x <= a ? 0.0 : x >= b ? 1.0 : (x - a) / (b - a); };
         double c = 0.20 * ramp(v.frames, 2, 16)
