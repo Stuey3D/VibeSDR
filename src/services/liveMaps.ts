@@ -20,11 +20,7 @@ export type LiveMode = '' | 'adsb' | 'datalink' | 'hfdl' | 'ndb' | 'vormap' | 'a
 /** ★ One id space for both maps. The aviation map's 'stations' (HFDL ground stations) is 'hfdlst' here and the
  *  shipping map's 'stations' (NAVTEX) is 'navst' — the two old maps each had a 'stations'. */
 export type AirSeaLayerId = 'adsb' | 'acars' | 'vdl2' | 'hfdl' | 'adsc' | 'hfdlst' | 'ndb' | 'vor' | 'airports'
-<<<<<<< HEAD
-  | 'sondes' | 'ships' | 'dsc' | 'dscst' | 'navst' | 'warnings' | 'weather' | 'areas';
-=======
-  | 'sondes' | 'sondetracks' | 'ships' | 'dsc' | 'navst' | 'warnings' | 'weather' | 'areas';
->>>>>>> origin/b101-sonde-trails
+  | 'sondes' | 'sondetracks' | 'ships' | 'dsc' | 'dscst' | 'navst' | 'warnings' | 'weather' | 'areas';
 export type AmateurLayerId = 'spots' | 'aprs' | 'mesh' | 'beacons';
 export type LiveLayerId = AirSeaLayerId | AmateurLayerId;
 export type LiveGroupId = 'aviation' | 'aloft' | 'maritime' | 'amateur';
@@ -60,11 +56,7 @@ export const LIVE_LAYERS: LiveLayerDef[] = [
 ];
 const DEF = new Map(LIVE_LAYERS.map((l) => [l.id, l]));
 export const MAP_LAYERS: Record<LiveMapId, LiveLayerId[]> = {
-<<<<<<< HEAD
-  airsea: ['adsb', 'vdl2', 'acars', 'hfdl', 'adsc', 'hfdlst', 'ndb', 'vor', 'airports', 'sondes', 'ships', 'dsc', 'dscst', 'navst', 'warnings', 'weather', 'areas'],
-=======
-  airsea: ['adsb', 'vdl2', 'acars', 'hfdl', 'adsc', 'hfdlst', 'ndb', 'vor', 'airports', 'sondes', 'sondetracks', 'ships', 'dsc', 'navst', 'warnings', 'weather', 'areas'],
->>>>>>> origin/b101-sonde-trails
+  airsea: ['adsb', 'vdl2', 'acars', 'hfdl', 'adsc', 'hfdlst', 'ndb', 'vor', 'airports', 'sondes', 'sondetracks', 'ships', 'dsc', 'dscst', 'navst', 'warnings', 'weather', 'areas'],
   amateur: ['spots', 'aprs', 'mesh', 'beacons'],
 };
 /** ★ The aviation and shipping maps' own ids → ours (their composers are reused unchanged). */
@@ -316,11 +308,6 @@ export function fadeOf(ageSec: number, live: boolean, fresh = 600, full = 6 * 36
 /** ★★★ beta96 SHOW (Stuart 11-26): each layer chip's colour dot — the web's and the app's, the community map's colours. */
 export const LIVE_CHIP_COLOUR: Partial<Record<LiveLayerId, string>> = {
   adsb: '#ffd34d', vdl2: '#7ee787', acars: '#79c0ff', hfdl: '#ffa657', adsc: '#d2a8ff', hfdlst: '#ffa657', airports: '#9fb0c2',
-<<<<<<< HEAD
-  ships: '#4fc3f7', dsc: '#ff6b6b', dscst: '#4fd1c5', navst: '#f0c674', warnings: '#ff8a65', weather: '#81c784', areas: '#e0a040',
-  vor: '#c792ea', ndb: '#ffb000', sondes: '#80deea',
-=======
   ships: '#4fc3f7', dsc: '#ff6b6b', navst: '#f0c674', warnings: '#ff8a65', weather: '#81c784', areas: '#e0a040',
   vor: '#c792ea', ndb: '#ffb000', sondes: '#80deea', sondetracks: '#80deea',
->>>>>>> origin/b101-sonde-trails
 };
