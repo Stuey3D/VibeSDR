@@ -344,13 +344,32 @@ void Front::design_() {
     // ★ The final rate: at least 16 samples a bit (the bit clock interpolates between them) and room for both tones
     //   and their keying sidebands (shift + 6·baud, complex). Stage 1 dumps to twice that, stage 2 halves it.
     const double target = std::max(16.0 * baud_, shift_ + 6.0 * baud_);
+    const double fc = shift_ / 2 + 1.5 * baud_;
+    // ★★ THE MIRROR IMAGE. Real input mixed down leaves each tone's image at −(2·centre + its offset). The dump must
+    //   not fold that image onto the band we keep (at a low input rate it can land right on a tone: the RTTY skimmer's
+    //   3 kHz channels centred on 750 Hz put it at the dump's Nyquist frequency) unless the dump has already taken it
+    //   down 40 dB — so D1 shrinks until neither holds.
     D1_ = std::max(1, (int)std::floor(fs_ / (2.0 * target)));
+    for (; D1_ > 1; --D1_) {
+        const double r1 = fs_ / D1_;
+        bool bad = false;
+        for (int sg = -1; sg <= 1; sg += 2) {
+            const double fi = -(2 * centre_ + sg * shift_ / 2);
+            const double a = std::fabs(std::sin(M_PI * fi * D1_ / fs_) / (D1_ * std::sin(M_PI * fi / fs_)));
+            double w = std::fmod(fi, r1); if (w > r1 / 2) w -= r1; if (w < -r1 / 2) w += r1;
+            if (a > 0.01 && std::fabs(w) < fc + baud_) bad = true;
+        }
+        if (!bad) break;
+    }
     D2_ = D1_ > 1 ? 2 : std::max(1, (int)std::floor(fs_ / target));
     f1_ = fs_ / D1_; fo_ = f1_ / D2_;
     // Stage 2: Hann-windowed sinc; pass to fc (the tones and a baud and a half either side), stop by fo − fc (what is
-    // left there folds outside ±fc). Kept short: its impulse response adds to every bit's smearing.
-    const double fc = shift_ / 2 + 1.5 * baud_;
+    // left there folds outside ±fc). With no decimation at all (fast ASCII at 12 kS/s) nothing folds the mirror image
+    // away from the tones and the bit-long sums leak it at ~−20 dB: then the stopband starts before the image's nearest
+    // edge. Otherwise short: its impulse response adds to every bit's smearing.
     double stop = fo_ - fc; if (stop < 1.5 * fc) stop = 1.5 * fc;
+    const double img = 2 * centre_ - shift_ / 2 - 1.5 * baud_;
+    if (D1_ == 1 && D2_ == 1 && img > 1.2 * fc && img < stop) stop = img;
     int L = (int)std::ceil(3.3 * f1_ / (stop - fc)); L |= 1; L = std::max(3, std::min(255, L));
     L2_ = L;
     taps_.assign((size_t)L, 0.0f);

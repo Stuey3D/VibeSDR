@@ -89,6 +89,7 @@ public:
 
 private:
     void run_(const fsk::Block& b);
+    int chunk_() const;
     void scan_();
     float softAt_(double t) const;                // interpolated soft decision, + = MARK
     void powersAt_(double t, float& pu, float& pl) const;

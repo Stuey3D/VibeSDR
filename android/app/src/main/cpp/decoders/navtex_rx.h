@@ -98,6 +98,7 @@ public:
 
 private:
     void run_(const fsk::Block& b);
+    int chunk_() const;
     void strobe_(double t);
     void bit_(float soft, const float* meas);
     void hypotheses_();

@@ -65,16 +65,26 @@ void RttyRx::setState_(int s) {
     if (onState) onState(s);
 }
 
+// ★ In pieces of at most a quarter of the history ring (at the final rate): a caller may hand over seconds at once (the
+//   balloon bank replays its six-second history into a new decoder), and the UART reads back up to a frame.
+int RttyRx::chunk_() const { return std::max(64, (int)(kRing / 4 * front_.inputRate() / front_.rate())); }
+
 void RttyRx::process(const int16_t* x, int n) {
     if (n <= 0 || !x) return;
-    level_.addS16(x, n);
-    run_(front_.process(x, n));
+    for (int at = 0, c = chunk_(); at < n; at += c) {
+        const int m = std::min(c, n - at);
+        level_.addS16(x + at, m);
+        run_(front_.process(x + at, m));
+    }
 }
 
 void RttyRx::processIq(const fsk::cf32* z, int n, float scale) {
     if (n <= 0 || !z) return;
-    level_.addC(z, n, scale);
-    run_(front_.processC(z, n, 0.5f * scale));
+    for (int at = 0, c = chunk_(); at < n; at += c) {
+        const int m = std::min(c, n - at);
+        level_.addC(z + at, m, scale);
+        run_(front_.processC(z + at, m, 0.5f * scale));
+    }
 }
 
 void RttyRx::run_(const fsk::Block& b) {
