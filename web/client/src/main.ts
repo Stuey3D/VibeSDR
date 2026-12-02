@@ -189,7 +189,7 @@ import { paintSnrStrip, qualityBar, snrHBar, watchSnrStrip } from './navtexSnrDo
 // ★★ beta98 WAS IT THE SIGNAL OR US? every gallery item's SNR chip + ⚠, the picture's strip, the open item's verdict
 import { SLANT_STEP, chartAlignStep, drawnAlign, parseAlign, wefaxAlignKey, wefaxFormat, wefaxOffset, wefaxPreset, type ChartAlignState, type WefaxAlign } from '../../../src/utils/wefaxAlign';
 import { channelExcessDb, SQL_NEAR_CEIL_DB, SQL_NEAR_FLOOR_DB, SQL_NEAR_SMOOTH, SQL_AUTO_SEED_RISE } from '../../../src/services/squelchNeighbours';
-import { SqlAutoTrack } from '../../../src/utils/sqlAutoTrack';
+import { SqlAutoTrack, SQL_AUTO_SNR_OPEN, SQL_AUTO_SNR_SIGNAL } from '../../../src/utils/sqlAutoTrack';
 import { VS_SQL_OFF, vsSqlOn, vsSqlRestore } from '../../../src/services/vibeSquelch';
 import { ovlEdgeDb, peakStep, sScaleNorm, SIG_BAR_ADC_OVL_HOLD_MS, type PeakState } from '../../../src/constants/sigBar';
 
@@ -3066,12 +3066,13 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
                                : `AGC ${(hwGainNow / 10).toFixed(1)} dB${ifText()}${pkText()}`);
       setClass(chip, 'fault', adcClipPct >= 0.01);
     },
-    onSigStat: (chan, floor, chanB, cal, snr, nrLive, ovlDbfs, adcOvl) => {
+    onSigStat: (chan, floor, chanB, cal, snr, nrLive, ovlDbfs, adcOvl, snrPk) => {
       if (!Number.isFinite(chan) || !Number.isFinite(floor)) return;
       srvOvlDbfs = typeof ovlDbfs === 'number' && Number.isFinite(ovlDbfs) ? ovlDbfs : NaN;   // ★ b101 the bar's edge
       if (adcOvl) srvAdcOvlAt = Date.now();                                                    // ★ b101 the converter overloaded
       nrLiveSeen(nrLive);   // ★★★ Adaptive NR: the level in use, for the status badge (NRnn)
       srvSnrDb = typeof snr === 'number' && Number.isFinite(snr) ? snr : NaN;   // ★ b101 the channel SNR (NaN = older server)
+      srvSnrPkDb = typeof snrPk === 'number' && Number.isFinite(snrPk) ? snrPk : NaN;   // ★★★ b101 the display SNR
       srvCalDb = typeof cal === 'number' && Number.isFinite(cal) ? cal : 0;   // ★ b101 display calibration (0 = none sent)
       // ★★ V12 VFO A/B round 3: `chan` is ALWAYS VFO A's (the listener's own channel) and `chanB` VFO B's, the same
       //    measurement every frame — each squelch row reads its own. The S METER follows the selected VFO (B's own
@@ -6155,6 +6156,11 @@ let srvAdcOvlAt = 0;
  *  `chan − floor`, a one-bin peak over a per-bin floor that read 6–15 dB high and moved with the FFT size. NaN = an older
  *  server: chan − floor as before. VFO A's figure; with B selected the meter falls back to B's chan − floor. */
 let srvSnrDb = NaN;
+/** ★★★ b101 THE METER'S DISPLAY SNR (`sig.snrPk`): the strongest component in the passband over the noise floor, both in a
+ *  fixed 100 Hz resolution bandwidth off the listener's own baseband (SnrPeakMeter in vibedsp) — what other SDR programs
+ *  call SNR (BBC 909 kHz on the RX888: ~64 here, `snr` 31). DISPLAY ONLY: the meter text shows it where it is sent;
+ *  `srvSnrDb` stays the channel figure. NaN = an older server, WFM, or VFO B: the meter shows what it showed before. */
+let srvSnrPkDb = NaN;
 /** ★★ V12 VFO A/B round 3: VFO A's own channel level (`sig.chan`) and VFO B's (`sig.chanB`, NaN = none) — each squelch
  *  row's figure. `srvChanDb` above is the METER's (the selected VFO's). */
 let srvChanADb = -160, srvChanBDb = NaN;
@@ -6315,7 +6321,11 @@ function updateSignal(bins: Float32Array, centerHz: number, bwHz: number) {
   //     so a client on an older VibeServer still gets a meter rather than a dead one.
   if (srvSigValid) { sigDb = srvChanDb; noiseDb = srvFloorDb; }
 
-  const snr = srvSigValid && Number.isFinite(srvSnrDb) && !(spec?.abOn && spec.abSel === 'B') ? srvSnrDb
+  // ★★★ b101 the DISPLAY SNR first (sig.snrPk — peak over floor at 100 Hz, zoom-independent); the channel SNR from a
+  //     server that does not send it; chan − floor from one older still. VFO A's figures; with B selected, B's chan − floor.
+  const vfoA = !(spec?.abOn && spec.abSel === 'B');
+  const snr = srvSigValid && vfoA && Number.isFinite(srvSnrPkDb) ? srvSnrPkDb
+    : srvSigValid && vfoA && Number.isFinite(srvSnrDb) ? srvSnrDb
     : Math.max(0, sigDb - noiseDb);
   // ★ FAST UP, SLOW DOWN — the same asymmetry the bar itself uses, and for the same reason: a
   //   meter that lags a signal appearing is useless, while one that falls back gently is readable.
@@ -6641,7 +6651,12 @@ function autoSquelchTick() {
    *  ★ The lesson is the ordering, not the NaN: a sentinel that means "not known yet" has to be
    *    resolved before the first reader, or every reader needs to know about it. */
   const openish = (nowMs - sqlOpenAt) < SQL_AUTO_HANG_MS;
-  const a = srvChanADb < sqlFloorEwma ? SQL_AUTO_FALL : (openish ? (sqlEverShut ? 0 : SQL_AUTO_SEED_RISE) : SQL_AUTO_RISE);
+  /* ★★★ b101 THE CHANNEL SNR AS A SECOND WITNESS (sqlAutoTrack.ts SQL_AUTO_SNR_*): VFO A's sig.snr — the server's own
+   *  passband-over-noise figure, accurate on a crowded band. It stops the baseline learning a signal and opens the gate on
+   *  one; the level logic and the threshold it sends (the manual squelch's dBFS) are otherwise exactly as they were. */
+  const sqlSnr = Number.isFinite(srvSnrDb) ? srvSnrDb : NaN;
+  const a = srvChanADb < sqlFloorEwma ? SQL_AUTO_FALL : sqlSnr >= SQL_AUTO_SNR_SIGNAL ? 0
+    : (openish ? (sqlEverShut ? 0 : SQL_AUTO_SEED_RISE) : SQL_AUTO_RISE);
   sqlFloorEwma = Number.isFinite(sqlFloorEwma) ? sqlFloorEwma + (srvChanADb - sqlFloorEwma) * a
                                                : srvChanADb;
   /* ★★ AND IT IS A CEILING. The tracker is kept exactly as measured and tuned — the neighbours only
@@ -6654,7 +6669,7 @@ function autoSquelchTick() {
   if (Number.isFinite(sqlNearRef) && sqlFloorEwma < sqlNearRef - SQL_NEAR_FLOOR_DB)
     sqlFloorEwma = sqlNearRef - SQL_NEAR_FLOOR_DB;
   const decide = sqlFloorEwma + sqlAutoMargin - (openish ? SQL_AUTO_HYST_DB : 0);
-  if (srvChanADb >= decide) sqlOpenAt = nowMs;
+  if (srvChanADb >= decide || sqlSnr >= SQL_AUTO_SNR_OPEN) sqlOpenAt = nowMs;
   const gateOpen = (nowMs - sqlOpenAt) < SQL_AUTO_HANG_MS;
   if (!gateOpen) sqlEverShut = true;
   /* ★★★ WHAT THE RED LINE SHOWS IS THE SETTING, NOT WHAT IS MOMENTARILY APPLIED. During a hang the

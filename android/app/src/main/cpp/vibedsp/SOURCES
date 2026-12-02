@@ -28,6 +28,7 @@ fft.cpp
 channelizer.cpp
 zoomspec.cpp
 ddc.cpp
+snrpeak.cpp
 resampler.cpp
 stereo.cpp
 rds.cpp

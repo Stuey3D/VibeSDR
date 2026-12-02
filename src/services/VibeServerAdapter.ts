@@ -264,6 +264,13 @@ export class VibeServerAdapter implements SDRBackend {
     const c = this.client;
     return Number.isFinite(c.sigSnrDb) && Date.now() - c.sigAt <= maxAgeMs ? c.sigSnrDb : NaN;
   }
+  /** ★★★ b101 the server's DISPLAY SNR (`sig.snrPk`: the strongest component in the passband over the noise floor, both
+   *  in a fixed 100 Hz RBW off this listener's baseband — zoom-independent). What the meter SHOWS; never a gate (squelch,
+   *  auto squelch, the scanner keep channelSnrDb / the level). NaN when stale, never sent, or VFO B is the meter's. */
+  displaySnrDb(maxAgeMs = 1000): number {
+    const c = this.client;
+    return Number.isFinite(c.sigSnrPkDb) && Date.now() - c.sigAt <= maxAgeMs ? c.sigSnrPkDb : NaN;
+  }
   channelFloorDb(maxAgeMs = 1000): number {
     const c = this.client;
     return Number.isFinite(c.sigFloorDb) && Date.now() - c.sigAt <= maxAgeMs ? c.sigFloorDb : NaN;

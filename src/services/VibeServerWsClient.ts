@@ -1087,6 +1087,8 @@ export abstract class VibeServerWsClient {
   /** ★★★ b101 the server's CHANNEL SNR (`sig.snr`, dB): passband power over the noise power in the same bandwidth —
    *  UberSDR's definition (chanSnrDb in local_sdr_shim.cpp). NaN from an older server. */
   sigSnrDb = NaN;
+  /** ★★★ b101 `sig.snrPk` — the DISPLAY SNR (peak over floor at 100 Hz); VFO A's, NaN when not sent / B is the meter's. */
+  sigSnrPkDb = NaN;
   /** ★★★ Adaptive NR's strength in use (`sig.nrLive`), NaN = not running / older server. */
   sigNrLive = NaN;
   setNotch(on: boolean)    { this._sendCtl({ type: 'notch', on }); }
@@ -2712,6 +2714,7 @@ export abstract class VibeServerWsClient {
       { const f = Number(msg.floor); if (Number.isFinite(f) && f > -500) this.sigFloorDb = f; }
       // ★ b101 channel SNR — VFO A's; while B is the meter's it is not B's, so the app falls back to B's chan − floor
       this.sigSnrDb = this.abActive !== 'B' && typeof msg.snr === 'number' && Number.isFinite(msg.snr) ? msg.snr : NaN;
+      this.sigSnrPkDb = this.abActive !== 'B' && typeof msg.snrPk === 'number' && Number.isFinite(msg.snrPk) ? msg.snrPk : NaN;
       this.sigNrLive = typeof msg.nrLive === 'number' && Number.isFinite(msg.nrLive) ? msg.nrLive : NaN;
       // ★★ V12 VFO A/B round 3: `chan` is VFO A's, `chanB` (with a VFO B, on a current server) VFO B's — each row's own.
       const cb = typeof msg.chanB === 'number' && Number.isFinite(msg.chanB) ? msg.chanB : NaN;

@@ -29,6 +29,18 @@ export const SQL_AUTO_RISE = 0.002;
  *  ~1 s at 20/s) — still under the neighbour ceiling, so a real station on the channel keeps it open. Once it has shut,
  *  the old rule. */
 export const SQL_AUTO_SEED_RISE = SEED_RISE;
+/** ★★★ b101 THE CHANNEL SNR AS A SECOND WITNESS (Stuart 12-02: "if there is a more accurate meter for auto squelch … use
+ *  that"). A VibeServer's `sig.snr` is now its pipeline's own channel SNR — the passband over the noise in the same
+ *  bandwidth, the noise read in the gaps and a guard band at 100 Hz (vibedsp SnrPeakMeter) — so it can say "a signal is
+ *  here" without the view. The LEVEL logic above is untouched (its threshold is still what the server gates on, in the
+ *  manual squelch's own dBFS); the SNR only:
+ *   · OPENS at SQL_AUTO_SNR_OPEN or more (a voice the level tracker had learned as its baseline, a seed on a signal);
+ *   · stops the baseline RISING at SQL_AUTO_SNR_SIGNAL or more (a long over never becomes the "noise").
+ *  Measured on the RX888 off-air (12-02, 0.25 s readings): an empty 23.5 MHz max 4.6 dB, 40 m band noise between
+ *  stations max 10.2 (1 reading in 66 at ≥ 8, none at ≥ 10); weak 40 m LSB speech ≥ 10 in 28–42 % of readings. NaN (an
+ *  older server, VFO B, any other server type) = the level logic alone, exactly as before. */
+export const SQL_AUTO_SNR_OPEN = 10;
+export const SQL_AUTO_SNR_SIGNAL = 6;
 
 export class SqlAutoTrack {
   /** The channel's tracked quiet level (NaN until seeded). */
@@ -55,7 +67,7 @@ export class SqlAutoTrack {
    * say); `margin` = ABOVE NOISE, dB; `maxDb` = the top of the scale. Returns the threshold to SEND (VS_SQL_OFF = held
    * open by the hang), or null when it has not changed — every send is a message to the server.
    */
-  tick(chan: number, key: string, nearExcess: number, margin: number, nowMs: number, maxDb = Infinity): number | null {
+  tick(chan: number, key: string, nearExcess: number, margin: number, nowMs: number, maxDb = Infinity, snr = NaN): number | null {
     if (!Number.isFinite(chan)) return null;
     if (key !== this.key) { this.key = key; this.base = NaN; this.near = NaN; this.everShut = false; }
     const nearInst = Number.isFinite(nearExcess) ? chan - nearExcess : NaN;
@@ -64,13 +76,14 @@ export class SqlAutoTrack {
       if (!Number.isFinite(this.base)) this.base = nearInst;   // ★ seed from it, never from a channel that may carry the signal
     }
     const openish = (nowMs - this.openAt) < SQL_AUTO_HANG_MS;
-    const a = chan < this.base ? SQL_AUTO_FALL : (openish ? (this.everShut ? 0 : SQL_AUTO_SEED_RISE) : SQL_AUTO_RISE);
+    const sig = snr >= SQL_AUTO_SNR_SIGNAL;   // ★ b101 the channel SNR says a signal is here: never learn it as the baseline
+    const a = chan < this.base ? SQL_AUTO_FALL : sig ? 0 : (openish ? (this.everShut ? 0 : SQL_AUTO_SEED_RISE) : SQL_AUTO_RISE);
     this.base = Number.isFinite(this.base) ? this.base + (chan - this.base) * a : chan;
     if (Number.isFinite(this.near) && this.base > this.near + SQL_NEAR_CEIL_DB) this.base = this.near + SQL_NEAR_CEIL_DB;
     // ★ beta92 and a floor: the baseline follows the AGC both ways (squelchNeighbours.ts SQL_NEAR_FLOOR_DB)
     if (Number.isFinite(this.near) && this.base < this.near - SQL_NEAR_FLOOR_DB) this.base = this.near - SQL_NEAR_FLOOR_DB;
     const decide = this.base + margin - (openish ? SQL_AUTO_HYST_DB : 0);
-    if (chan >= decide) this.openAt = nowMs;
+    if (chan >= decide || snr >= SQL_AUTO_SNR_OPEN) this.openAt = nowMs;   // ★ b101 or the channel SNR says so
     const gateOpen = (nowMs - this.openAt) < SQL_AUTO_HANG_MS;
     if (!gateOpen) this.everShut = true;
     this.shown = decide;

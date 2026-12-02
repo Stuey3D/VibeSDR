@@ -37,7 +37,7 @@ import { isIcom, parseIcomRadio, mergeIcomStatus, icomBanner, icomFollowNote, ic
          icomWatchState, sMeter, type IcomStatus } from '../services/icomRadio';
 import { channelExcessDb, SQL_NEAR_CEIL_DB, SQL_NEAR_FLOOR_DB, SQL_NEAR_SMOOTH, SQL_AUTO_SEED_RISE } from '../services/squelchNeighbours';
 import { VS_SQL_OFF, vsSqlOn, vsSqlEffective, vsSqlRestore } from '../services/vibeSquelch';
-import { SqlAutoTrack } from '../utils/sqlAutoTrack';
+import { SqlAutoTrack, SQL_AUTO_SNR_OPEN, SQL_AUTO_SNR_SIGNAL } from '../utils/sqlAutoTrack';
 import { APP_PROTO } from '../constants/version';
 import { scrollLane, scrollLaneOutset } from '../constants/popupTokens';
 import React, {
@@ -9914,6 +9914,16 @@ export default function SDRScreen({ route, navigation }: Props) {
               snrDb = Math.max(0, peak - floor);
             }
           }
+          /* ★★★ b101 WHAT THE METER SHOWS: a VibeServer's DISPLAY SNR (`sig.snrPk` — the strongest component in the passband
+           *  over the noise floor, both in a fixed 100 Hz RBW off this listener's own baseband; BBC 909 kHz on the RX888
+           *  ~64 dB where `snr` reads 31 — Stuart 12-02: "keep it as it is for the functionality but for display combine
+           *  the two"). DISPLAY ONLY — the readout, the SNR bar, the watch and the squelch hand's place on the SNR scale.
+           *  `snrDb` (the channel SNR) stays the figure anything DECIDES on: the scanner, `active`, every gate. */
+          let snrShowDb = snrDb, snrIsPk = false;
+          if (isLocal) {
+            const pk = (client.current as { displaySnrDb?: () => number } | null)?.displaySnrDb?.() ?? NaN;
+            if (Number.isFinite(pk)) { snrShowDb = pk; snrIsPk = true; }
+          }
           // OWRX exposes a real channel S-meter (dBm) over the control WS but no
           // SNR. When present it's the honest absolute level source (and, lacking
           // an SNR feed, drives the bar in every mode); otherwise fall back to
@@ -9967,7 +9977,7 @@ export default function SDRScreen({ route, navigation }: Props) {
             : signalModeRef.current === 'snr'
               // ★ SNR is a DIFFERENCE, so the trim cancels in it exactly — and must, because
               //   turning real gain down moves signal and noise together. Deliberately un-shifted.
-              ? sigNorm(snrDb)
+              ? sigNorm(snrShowDb)
               : Math.max(0, Math.min(1, (chDbfs + vg + 130) / 90));
           // Skin-feel smoothing rescaled for 10Hz updates (the skin's 0.55/0.18
           // alphas assumed its ~60Hz rAF loop — at 10Hz they felt sluggish).
@@ -10084,8 +10094,13 @@ export default function SDRScreen({ route, navigation }: Props) {
              *  squelch never engaged at all. `base` NaN makes the `<` false, so the seed branch
              *  runs first and every reader below sees a number. */
             const openish = (nowMs - trk.openAt) < SQL_AUTO_HANG_MS;
+            /* ★★★ b101 A VIBESERVER'S CHANNEL SNR AS A SECOND WITNESS (sqlAutoTrack.ts SQL_AUTO_SNR_*): VFO A's sig.snr, the
+             *  server's own passband-over-noise figure — it stops the baseline learning a signal and opens the gate on one.
+             *  The level logic and the dBFS threshold it sends are otherwise unchanged. NaN off a VibeServer / older one. */
+            const sqlSnr = isLocal ? ((client.current as { channelSnrDb?: () => number } | null)?.channelSnrDb?.() ?? NaN) : NaN;
             // ★ beta92 the seed lock: while the gate has never shut since the seed, an open gate is no evidence of a signal
-            const a = autoChan < trk.base ? SQL_AUTO_FALL : (openish ? (trk.everShut ? 0 : SQL_AUTO_SEED_RISE) : SQL_AUTO_RISE);
+            const a = autoChan < trk.base ? SQL_AUTO_FALL : sqlSnr >= SQL_AUTO_SNR_SIGNAL ? 0
+              : (openish ? (trk.everShut ? 0 : SQL_AUTO_SEED_RISE) : SQL_AUTO_RISE);
             /* ★★★ THE BASELINE ONLY RISES WHILE THE GATE IS SHUT (that is the `openish ? 0`).
              *  Falling towards a new low is always believed — the channel genuinely got quieter —
              *  but a rise is only believed while we think we are listening to NOISE. Otherwise a
@@ -10098,7 +10113,7 @@ export default function SDRScreen({ route, navigation }: Props) {
             // ★★ beta92 and a floor: the baseline follows the AGC both ways (squelchNeighbours.ts SQL_NEAR_FLOOR_DB)
             if (Number.isFinite(trk.near) && trk.base < trk.near - SQL_NEAR_FLOOR_DB) trk.base = trk.near - SQL_NEAR_FLOOR_DB;
             const decide = trk.base + sqlAutoMarginRef.current - (openish ? SQL_AUTO_HYST_DB : 0);
-            if (autoChan >= decide) trk.openAt = nowMs;
+            if (autoChan >= decide || sqlSnr >= SQL_AUTO_SNR_OPEN) trk.openAt = nowMs;
             const gateOpen = (nowMs - trk.openAt) < SQL_AUTO_HANG_MS;
             if (!gateOpen) trk.everShut = true;
             trk.shown = decide;
@@ -10149,7 +10164,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           if (sqlN >= 0) {
             if (owrxDbm != null) sqlVal = sqlN * 100 - 110;
             else if (signalModeRef.current !== 'snr') sqlVal = sqlN * 90 - 130;
-            else if (isKiwi || isLocal) sqlVal = (sqlN * 90 - 130) - levelDbm + snrDb;
+            else if (isKiwi || isLocal) sqlVal = (sqlN * 90 - 130) - levelDbm + snrShowDb;
             else sqlVal = sigDenorm(sqlN);
           }
           // Send the meter TEXT THE PHONE DRAWS, not a metric of the watch's choosing.
@@ -10185,9 +10200,9 @@ export default function SDRScreen({ route, navigation }: Props) {
             ? (icomNow.tx ? 'TX' : (icomDbmRef.current == null ? '' : (sMeter(icomDbmRef.current + 73)?.text ?? '')))
             : null;
           watchProvider.setSignal(
-            snrDb, sm.level,
+            snrShowDb, sm.level,
             icomMeter ?? meterText(signalModeRef.current, {
-              level: sm.level, peak: sm.peak, snr: snrDb, dbfs: levelDbm,
+              level: sm.level, peak: sm.peak, snr: snrShowDb, dbfs: levelDbm,
               active: owrxDbm != null ? owrxDbm > -110 : snrDb > 6, link: 0,
             }),
             icomNow ? -1 : sqlN,
@@ -10225,7 +10240,7 @@ export default function SDRScreen({ route, navigation }: Props) {
             abEmit = { aLevel: sab.a, aRaw: nA, aSql: sqlN, aGate: !!gate, bLevel: sab.b, bRaw: nB, bSql: bSqlN, bGate };
             if (abActiveRef.current === 'B') {
               mSql = bSqlN; mGate = bGate;
-              mSqlVal = bSqlN < 0 ? NaN : signalModeRef.current !== 'snr' ? bSqlN * 90 - 130 : (bSqlN * 90 - 130) - levelDbm + snrDb;
+              mSqlVal = bSqlN < 0 ? NaN : signalModeRef.current !== 'snr' ? bSqlN * 90 - 130 : (bSqlN * 90 - 130) - levelDbm + snrShowDb;
             }
           }
           /* ★★★ b101 THE BAR'S OVERLOAD EDGE + THE CONVERTER'S OWN OVERLOAD — a VibeServer radio that sends them only
@@ -10238,17 +10253,18 @@ export default function SDRScreen({ route, navigation }: Props) {
             const ovlRaw = ov?.meterOvlDbfs?.() ?? NaN;
             const at = ov?.adcOverloadAt?.() ?? 0;
             barOvl = {
-              ovlEdge: signalModeRef.current === 'snr' ? snrOvlEdge(ovlRaw, vsChan, snrDb) : ovlEdgeDb(ovlRaw, vg),
+              // ★ the display-SNR map ('snrpk') has no overload band — no edge there (SIG_BAR_ZONES_SNR_PK)
+              ovlEdge: signalModeRef.current === 'snr' ? (snrIsPk ? undefined : snrOvlEdge(ovlRaw, vsChan, snrDb)) : ovlEdgeDb(ovlRaw, vg),
               adcOvl: at > 0 && Date.now() - at < SIG_BAR_ADC_OVL_HOLD_MS,
             };
           }
           if (appActiveRef.current) {
             pacedSignalEmit({
-              level: sm.level, peak: sm.peak, snr: snrDb, dbfs: levelDbm,
+              level: sm.level, peak: sm.peak, snr: snrShowDb, dbfs: levelDbm,
               // ★ The unsmoothed level, for the faceplate meters (the needle springs from it).
               raw: norm,
               // ★ 12-02 the map `norm` was drawn on, so the bar's colour zones sit on the same scale (constants/sigBar.ts)
-              barMap: (owrxDbm != null ? 'owrx' : signalModeRef.current === 'snr' ? 'snr' : 'dbfs') as SigBarMap,
+              barMap: (owrxDbm != null ? 'owrx' : signalModeRef.current === 'snr' ? (snrIsPk ? 'snrpk' : 'snr') : 'dbfs') as SigBarMap,
               ...barOvl,
               active: owrxDbm != null ? owrxDbm > -110 : snrDb > 6,
               sql: mSql, sqlVal: mSqlVal, gate: mGate,

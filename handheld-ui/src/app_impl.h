@@ -159,7 +159,8 @@ inline void App::updateSignal(const uint8_t* bins, int n, double centreHz, doubl
         for (int i = 0; i < n; i += 8) if (bins[i]) sample.push_back((double)bins[i] - 256);
         if (!sample.empty()) { std::sort(sample.begin(), sample.end()); noiseDb = sample[(size_t)(sample.size() * 0.25)]; }
     }
-    const double snr = std::max(0.0, sigDb - noiseDb);
+    // ★★★ b101 the server's DISPLAY SNR (sig.snrPk — peak over floor at 100 Hz, zoom-independent) where it sends one
+    const double snr = std::isfinite(s.snrPkDb) ? s.snrPkDb : std::max(0.0, sigDb - noiseDb);
     snrSmooth_ += (snr - snrSmooth_) * (snr > snrSmooth_ ? 0.30 : 0.12);
     lastSigDb_ = sigDb;
     const double norm = std::max(0.0, std::min(1.0, (sigDb + 121) / (121 - 13)));

@@ -50,6 +50,11 @@ add_executable(vibedsp_cfft_kernel_tests test_cfft_kernel.cpp ${DSP_SRC})
 target_include_directories(vibedsp_cfft_kernel_tests PRIVATE ${DSP})
 target_compile_options(vibedsp_cfft_kernel_tests PRIVATE -O2 -Wall)
 
+# ★★★ b101 the meter's DISPLAY SNR (SnrPeakMeter): a tone over white noise reads its C/N in 100 Hz at every input rate.
+add_executable(vibedsp_snrpeak_tests test_snrpeak.cpp ${DSP_SRC})
+target_include_directories(vibedsp_snrpeak_tests PRIVATE ${DSP})
+target_compile_options(vibedsp_snrpeak_tests PRIVATE -O2 -Wall)
+
 add_executable(vibedsp_zoomspec_tests test_zoomspec.cpp ${DSP_SRC})
 target_include_directories(vibedsp_zoomspec_tests PRIVATE ${DSP})
 target_compile_options(vibedsp_zoomspec_tests PRIVATE -O2 -Wall)

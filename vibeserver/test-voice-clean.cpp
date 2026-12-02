@@ -386,6 +386,12 @@ static void testAdaptive() {
     float prev = 2.0f; bool mono = true, inRange = true;
     for (float d = 0; d <= 45; d += 0.5f) { const float f = VoiceNR::autoFactor(d); mono = mono && f <= prev + 1e-6f; inRange = inRange && f <= 1.0f && f >= VoiceNR::kAutoFloor; prev = f; }
     ok(mono, "the curve must fall monotonically with SNR"); ok(inRange, "the curve must stay within [floor, 1] — never above the slider");
+    /* ★★★ b101 the thresholds against the ACCURATE channel SNR (vibedsp SnrPeakMeter::chanSnrDb, sig.snr from 12-02), off-air
+     *  on the RX888 (tools/snr-replay): Northwood 4610 WEFAX (a near-perfect chart) 32.4 dB median — the old window
+     *  estimate's ~14 ran it at NR72; BBC 909 kHz 44; weak 40 m LSB 7–14; the Buzzer 2.3; an empty channel ~1. */
+    ok(75.0f * VoiceNR::autoFactor(32.4f) <= 16.0f, "Northwood WEFAX at its true 32 dB: NR backs off to the floor (≤ NR16 at slider 75)");
+    ok(75.0f * VoiceNR::autoFactor(44.0f) <= 16.0f, "BBC 909 kHz at 44 dB: the floor");
+    ok(75.0f * VoiceNR::autoFactor(2.3f) == 75.0f && 75.0f * VoiceNR::autoFactor(7.3f) == 75.0f, "the Buzzer / weak LSB: the whole slider");
     const int sr = 48000; const size_t n = (size_t)sr * 16;
     const auto x = hiss(sr, n, 61, 0.03);
     VoiceNR nr(sr); nr.setStrength(1.4f); nr.setAuto(true);

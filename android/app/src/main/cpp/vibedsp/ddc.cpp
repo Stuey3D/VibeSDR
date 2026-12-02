@@ -504,6 +504,13 @@ HalfbandDecimator::HalfbandDecimator(int halfTaps) : P_(std::max(1, halfTaps)) {
     len_ = (size_t)P_;
 }
 
+void HalfbandDecimator::reset() {
+    const size_t P = (size_t)P_;
+    std::fill(eR_.begin(), eR_.begin() + P, 0.0f); std::fill(eI_.begin(), eI_.begin() + P, 0.0f);
+    std::fill(oR_.begin(), oR_.begin() + P, 0.0f); std::fill(oI_.begin(), oI_.begin() + P, 0.0f);
+    len_ = P; carry_ = false;
+}
+
 int HalfbandDecimator::process(const cf32* in, int n, cf32* out) {
     if (n <= 0) return 0;
     // 1. split into planar even / odd streams, after the history (a sample carried from the last block first)

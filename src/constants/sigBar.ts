@@ -57,6 +57,12 @@ export const SIG_BAR_ZONES_DB: SigBarZones = { redTo: sDb(3), amberAt: sDb(6), g
  *  (constants/meters.ts METER_SCALES.snr): 10 dB weak → 15 → 20 dB solid copy (the printed scale's top of the green) →
  *  50 dB, where that scale's red-zone monsters start. */
 export const SIG_BAR_ZONES_SNR: SigBarZones = { redTo: 10, amberAt: 15, greenAt: 20, overloadFrom: 50 };
+/** ★★★ b101 On a VibeServer's DISPLAY SNR (`sig.snrPk`: the strongest component over the floor in 100 Hz — not a channel
+ *  SNR) the same bar reads higher: an SSB voice +8…+15 dB over its channel SNR, an AM carrier ~+20 (measured 12-02, RX888:
+ *  noise alone 4, a just-readable 40 m LSB 12–23, BBC 909 kHz 64). So: red to 18, amber at 26, green from 35 — the sigNorm
+ *  knee, 0.8 of the bar. No overload edge: an SNR cannot see a converter overloading, and here a strong local is
+ *  50–65 dB as a matter of course (the converter's own overload still reds the bar where the server says so). */
+export const SIG_BAR_ZONES_SNR_PK: SigBarZones = { redTo: 18, amberAt: 26, greenAt: 35, overloadFrom: 80 };
 
 /** ★ The hold after the last `sig.adcOvl`, so a one-frame overload is still seen. */
 export const SIG_BAR_ADC_OVL_HOLD_MS = 1000;
@@ -207,17 +213,21 @@ export const SIG_BAR_ZONES_DBF: SigBarZones = { redTo: 15, amberAt: 25, greenAt:
  *           lands inside it.
  *   'owrx'  an OpenWebRX S-meter, (dBm + trim + 110) / 100.
  *   'snr'   the SNR readout, sigNorm — zones in SNR dB (SIG_BAR_ZONES_SNR).
+ *   'snrpk' the SNR readout on a VibeServer that sends `sig.snrPk` (the display SNR), sigNorm — SIG_BAR_ZONES_SNR_PK.
  *   'dbf'   the FM-DX tuner screen, dBf / 70.
  */
-export type SigBarMap = 'dbfs' | 'owrx' | 'snr' | 'dbf';
+export type SigBarMap = 'dbfs' | 'owrx' | 'snr' | 'snrpk' | 'dbf';
 export function appBarStops(map: SigBarMap, colours: SigBarColours = SIG_BAR_COLOURS, edge?: number) {
   /* ★★★ b101 `edge` — the overload edge in THIS map's own quantity (SDRScreen: a VibeServer radio that sends
    *  sig.ovlDbfs — calibrated dB on 'dbfs', SNR dB on 'snr'). Undefined, and always on 'owrx' / 'dbf' (other server
    *  types: Stuart 12-02, safe defaults), the fixed edge as before. */
+  /* ★★★ b101 'snrpk' (the display SNR, sig.snrPk) takes NO edge — its own zones (SIG_BAR_ZONES_SNR_PK) have no
+   *  overload band; `edge` is ignored there. */
   switch (map) {
     case 'dbfs': return sigBarStops(db => (db + 130) / 90, zonesWithEdge(SIG_BAR_ZONES_DB, edge), colours);
     case 'owrx': return sigBarStops(db => (db + 110) / 100, SIG_BAR_ZONES_DB, colours);
     case 'dbf':  return sigBarStops(v => v / 70, SIG_BAR_ZONES_DBF, colours);
+    case 'snrpk': return sigBarStops(sigNormOpen, SIG_BAR_ZONES_SNR_PK, colours);
     default:     return sigBarStops(sigNormOpen, zonesWithEdge(SIG_BAR_ZONES_SNR, edge), colours);
   }
 }
