@@ -52,6 +52,13 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
         for (size_t s : kit::findAll(row, 0x01, 8)) {
             const size_t p = s + 7;                                // the start bit (patent bit 15)
             if (p + 42 > row.size()) break;
+            /* ★★ (12-02, the all-family sweep: 25 % of Schrader EG53MA4 tyre frames read as "smoke") the message is 57–64
+             *  bits (spec 09) and then a gap: a row running on past bit 64 is some other sender's longer frame */
+            if (row.size() > p + (64 - 15) + 1) continue;
+            {   // …and it is preceded by its 12 sync 0s (bits 3–14; one may be lost to the slicer)
+                size_t z = 0; while (z < p && !row[p - 1 - z]) ++z;
+                if (z < 11) continue;
+            }
             auto bit = [&](int n) { return int(row[p + size_t(n - 15)]); };
             int odd = 0, even = 0;
             for (int n = 15; n <= 55; n += 2) odd ^= bit(n);

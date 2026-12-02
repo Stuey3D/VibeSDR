@@ -5,6 +5,7 @@
 // and a CPU row. docs/v12/ISM-DECODER.md §Tests.
 // ★ Silent: no audio anywhere. ★ The encoders below are written from the specs, independently of the decoders' code
 //   paths (bits → runs), so a decoder that misreads a spec fails here.
+#include <functional>
 #include "vibe_ism_service.h"
 #include <chrono>
 #include <cstdio>
@@ -1895,6 +1896,37 @@ static void testCleanIsm() {
                       got.empty() ? "" : ", e.g. ", got.empty() ? "" : got.back().model.c_str());
             }
         }
+        /* ★★ THE ALL-FAMILY SWEEP (12-02): every TPMS family's random frames through the whole decoder chain. Before the
+         *  fixes: 25 % of Schrader EG53MA4 frames read as an Interlogix "smoke" sensor (and ~20 % of GM aftermarket / Gear
+         *  Hive), 13 % of truck frames as an Abarth, 1 % of Jansite TY02S as an Abarth, 0.7 % of Airpuxem as a Hyundai.
+         *  Each must now stay under 4 % read as another make (the residue is ~1 %), and be read as itself. */
+        {
+            struct Sw { const char* name; bool fsk; const char* model; std::function<Runs(std::mt19937&)> tx; };
+            auto U = [](std::mt19937& g, int lo, int hi) { return lo + int(g() % unsigned(hi - lo + 1)); };
+            const std::vector<Sw> sw = {
+                {"EG53MA4", false, "EG53MA4", [&](std::mt19937& g) { return eg53Tx(g() & 0xFFFFFF, U(g, 70, 100), U(g, 40, 100)); }},
+                {"GM aftermarket", false, "GM aftermarket", [&](std::mt19937& g) { return gmTx((uint64_t(g()) << 8 | (g() & 0xFF)) & 0xFFFFFFFFFFull, U(g, 60, 100), U(g, 0, 40)); }},
+                {"Gear Hive", false, "Gear Hive", [&](std::mt19937& g) { return gearHiveTx(g() & 0xFFFFFF, 3, U(g, 10, 30), U(g, 0, 40)); }},
+                {"TyreGuard", false, "TyreGuard", [&](std::mt19937& g) { return tyreGuardTx(g() & 0xFFFFFFF, U(g, 200, 260), U(g, 0, 40)); }},
+                {"Truck", true, "Truck", [&](std::mt19937& g) { return truckTx(g(), U(g, 600, 900), U(g, 0, 40)); }},
+                {"Jansite TY02S", true, "TY02S", [&](std::mt19937& g) { return jansiteTx(g() & 0xFFFFFFF, U(g, 40, 70), U(g, 0, 40)); }},
+                {"Airpuxem", true, "Airpuxem", [&](std::mt19937& g) { return airpuxemTx(g(), U(g, 200, 260), U(g, 0, 40)); }},
+            };
+            for (size_t i = 0; i < sw.size(); ++i) {
+                std::mt19937 g(1000 + unsigned(i)); int own = 0, other = 0; const int N = 300;
+                for (int k = 0; k < N; ++k) {
+                    const auto got = runAt250(sw[i].tx(g), sw[i].fsk, uint32_t(k + 7));
+                    bool mine = false; for (const auto& o : got) { if (o.model.find(sw[i].model) != std::string::npos) mine = true; else ++other; }
+                    own += mine;
+                }
+                // ≤ 4 %: the residue is 1 % (EG53MA4 / GM aftermarket → an Interlogix 2-bit-parity frame), listed in CLEAN-ISM.md
+                CHECK(other * 25 <= N && own * 100 >= N * 96, "sweep %s: %d/%d read as itself, %d as another make", sw[i].name, own, N, other);
+            }
+        }
+        // ★★ a car's tyre reads 0–6 bar and −40…+125 °C: a Renault frame saying 675 kPa, or a BMW one saying 140 °C, is refused
+        CHECK(!findModel(runAt250(renaultTx(0x87F293, 900, 7), true, 12), "Renault"), "Renault at 675 kPa (6.75 bar) is refused");
+        CHECK(!findModel(runAt250(bmwTx(0x23E136A1, 92, 127), true, 13), "BMW"), "BMW at 127 °C (past a sensor's 125) is refused");
+        CHECK(findModel(runAt250(truckTx(0x0581B281, 790, 30), true, 14), "Truck"), "a truck sensor at 790 kPa is still read");
         // a Renault frame with more Manchester after it is the head of something longer: not a Renault
         {
             std::vector<uint8_t> by = { 0xD1, 0x26, 37, 0x93, 0xF2, 0x87, 0xFF, 0xFF };
