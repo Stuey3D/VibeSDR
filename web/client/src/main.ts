@@ -6277,7 +6277,7 @@ function updateSignal(bins: Float32Array, centerHz: number, bwHz: number) {
   //     sufficient — a correct reading divided by a moving range still moves (Stuart,
   //     2026-08-03: "if I zoom all the way in both max out nearly, which for setting squelch
   //     is no good"). A signal meter must never depend on a DISPLAY setting.
-  //   ★ The endpoints are the S-unit ladder in toSUnit(): S1 = -115 dBFS, S9+60 = -13. So the
+  //   ★ The endpoints are the S-unit ladder in toSUnit(): S1 = -115 dBFS … S9+30 = -43 (the text still reads to S9+60). So the
   //     bar and the S-unit text beside it now describe the same scale instead of two different
   //     ones, and a given signal always lands in the same place — which is what makes it
   //     possible to SET A SQUELCH THRESHOLD and have it still mean that later.
@@ -6880,10 +6880,11 @@ const SQL_OFF = VS_SQL_OFF;
 
 /** dBFS -> S-unit, 6 dB per unit (lifted from the skin's _toSUnit ladder). */
 /** ★ The signal meter's FIXED scale, in dBFS — deliberately the same span as the S-unit ladder
- *  below (S1 = -115, S9+60 = -13), with a little room under S1. It is NOT the waterfall's
+ *  below (S1 = -115), with a little room under S1, ending at S9+30 (-43) where real signals top out (12-02). It is NOT the waterfall's
  *  auto-contrast range: that one re-fits to whatever is on screen, which made the meter and the
  *  squelch needle drift with zoom. See updateSignal(). */
-const METER_MIN_DBFS = -121, METER_MAX_DBFS = -13;
+const METER_MIN_DBFS = -121, METER_MAX_DBFS = -43;   // ★ S1 … S9+30 (Stuart 12-02: was S9+60 = −13, so the strongest real
+                                                      //   signals — 40 m SSB and Heart both S9+18 — stopped at ~60 % and the top 40 % was never used)
 
 function toSUnit(dbfs: number): string {
   if (dbfs >= -73) return `S9+${Math.min(60, Math.round((dbfs + 73) / 6) * 6)}`;
