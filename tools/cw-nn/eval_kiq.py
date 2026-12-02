@@ -35,6 +35,12 @@ def unglue(w):
             return unglue(w[:-len(g)]) + [g]
     for g in ('TEST', 'CQ', 'TU'):
         if len(w) > len(g) + 2 and w.startswith(g) and is_call(w[len(g):]): return [g] + unglue(w[len(g):])
+    # ★ v8 (--unglue2, off by default): the report or a DE glued onto a KNOWN call (N1URNN, K3LRNN, WR2G5NN, DESE5T) — the
+    #   v8 net reads runs of words and glues these where v7 read only one word
+    if UNGLUE2:
+        for g in ('5NN', 'ENN', '599', 'NN'):
+            if w.endswith(g) and w[:-len(g)] in SCP: return [w[:-len(g)], g]
+        if w.startswith('DE') and w[2:] in SCP: return ['DE', w[2:]]
     # ★ a TEST with a letter lost, glued on (WK2GEST, K1BXST, TES9R…) — split ONLY when the rest is a known call (MASTER.SCP)
     for frag in ('EST', 'TST', 'TES', 'ST'):
         if w.endswith(frag) and w[:-len(frag)] in SCP: return [w[:-len(frag)], 'TEST']
@@ -43,6 +49,7 @@ def unglue(w):
 
 
 SCP = set()
+UNGLUE2 = False
 RPT = True
 import os; RPT_NEED = int(os.environ.get("RPT_NEED", "2"))   # copies a caller needs (1 → 1.9 % busts on CQ WW)
 RPT_ANY = False   # callers off MASTER.SCP too (78 % on CQ WW — too loose)
@@ -70,11 +77,12 @@ def main():
     ap.add_argument('--out', required=True); ap.add_argument('--text', default='')
     ap.add_argument('--no-rpt', action='store_true', help='do not spot callers from the runner\'s "CALL 5NN"')
     ap.add_argument('--v2', action='store_true', help='the 37-byte records (with the skimmer scope) when the size fits both')
+    ap.add_argument('--unglue2', action='store_true', help='v8: also split a report (5NN/ENN/599/NN) or a DE glued onto a MASTER.SCP call')
     ap.add_argument('--device', default='cpu', help='cpu, or cuda: the net on the GPU (the full contest in a few minutes, not ~12 at 4 cores)')
     o = ap.parse_args()
     scp = set(l.strip().upper() for l in open(o.scp) if l.strip() and l[0] not in '#!')
     SCP.update(scp)
-    global RPT; RPT = not o.no_rpt
+    global RPT, UNGLUE2; RPT = not o.no_rpt; UNGLUE2 = o.unglue2
     import os
     size = os.path.getsize(o.patch)
     r = np.fromfile(o.patch, dtype=REC if size % 37 == 0 and size % 33 != 0 else REC1 if size % 33 == 0 and size % 37 != 0 else (REC if o.v2 else REC1))
