@@ -1,11 +1,9 @@
 // sstv_harness — run REAL SSTV audio through the shipping decoder, on the Mac.
 //
-//   clang++ -std=c++17 -O2 tools/sstv_harness.cpp \
-//       android/app/src/main/cpp/decoders/sstv_decoder.cpp \
-//       android/app/src/main/cpp/ft8_lib/fft/kiss_fftr.c android/app/src/main/cpp/ft8_lib/fft/kiss_fft.c \
-//       android/app/src/main/cpp/vibedsp/third_party/pffft/pffft.c \
-//       -Iandroid/app/src/main/cpp -Iandroid/app/src/main/cpp/ft8_lib -o /tmp/sstv_harness
-//   (★ pffft.c since 2026-10-31: SstvFFT runs on PFFFT. If clang++ refuses a .c file, compile the three with cc first.)
+//   clang++ -std=c++17 -O2 tools/sstv_harness.cpp android/app/src/main/cpp/decoders/sstv_rx.cpp \
+//       -Iandroid/app/src/main/cpp -o /tmp/sstv_harness
+//   (★ b101 SSTV v2: the receiver is decoders/sstv_rx.cpp alone — no FFT library; it decodes synchronously inside
+//    process(), so pendingSamples() is always 0 and the pacing loops below never wait.)
 //   /tmp/sstv_harness in.wav out.ppm
 //
 // ★★★ WHY THIS EXISTS. This bug has been "fixed" three times, each time verified against
@@ -18,7 +16,7 @@
 // is a clock/sample-rate artefact, and audio generated with a perfect clock would flatten out the
 // very thing under test. So this replays REAL recordings. Clean MP3s are the first gate, not the
 // last word: passing them proves the decoder handles a good signal, and off-air remains the proof.
-#include "decoders/sstv_decoder.h"
+#include "decoders/sstv_rx.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>

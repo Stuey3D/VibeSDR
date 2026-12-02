@@ -306,6 +306,7 @@ flags_for() {
     test-mesh-gallery)     echo "-O2 -lpthread" ;;
     # ★★ b101 the clean-room WEFAX receiver: its kernels vs scalar, grey scale, rates, detail, a whole transmission (decoders/radiofax.cpp)
     test-wefax-demod)      echo "-O2" ;;
+    test-sstv-kernels)     echo "-O2" ;;   # ★ b101 SSTV v2: the receiver's NEON / SSE2 kernels against their references
     # ★★★ beta96 maps2 THE DAY's SONDES AND VOR STATIONS (vibe_posgal.h): one card per kind per UTC day, never a write per report,
     #     the 10-field table, newest position / first heard / highest kept, a restart, midnight, the 300-row bound. Fast.
     test-posgal)           echo "-O2 -lpthread" ;;
@@ -490,7 +491,7 @@ deps_for() {
                               $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $VDSP/iqclean.cpp \
                               $VDSP/zoomspec.cpp \
                               android/app/src/main/cpp/decoders/fsk_common.cpp android/app/src/main/cpp/decoders/rtty_rx.cpp android/app/src/main/cpp/decoders/navtex_rx.cpp android/app/src/main/cpp/decoders/rtty_auto.cpp \
-                              android/app/src/main/cpp/decoders/radiofax.cpp android/app/src/main/cpp/decoders/sstv_decoder.cpp \
+                              android/app/src/main/cpp/decoders/radiofax.cpp android/app/src/main/cpp/decoders/sstv_rx.cpp \
                               android/app/src/main/cpp/decoders/time_decoder.cpp android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp \
                               android/app/src/main/cpp/decoders/cw_skimmer.cpp android/app/src/main/cpp/decoders/psk_skimmer.cpp android/app/src/main/cpp/decoders/rtty_skimmer.cpp android/app/src/main/cpp/decoders/digi_modes.cpp android/app/src/main/cpp/decoders/digi_tuner.cpp android/app/src/main/cpp/decoders/digi_spotter.cpp android/app/src/main/cpp/decoders/sat_skim.cpp $DIGIMODES android/app/src/main/cpp/decoders/dsc_decoder.cpp android/app/src/main/cpp/decoders/sitor_a.cpp android/app/src/main/cpp/decoders/same_decoder.cpp android/app/src/main/cpp/decoders/selcal_decoder.cpp android/app/src/main/cpp/decoders/textmodes.cpp android/app/src/main/cpp/decoders/mt63.cpp android/app/src/main/cpp/decoders/ale_decoder.cpp android/app/src/main/cpp/decoders/feld_hell.cpp android/app/src/main/cpp/decoders/jtty_decoder.cpp" ;;
     test-converter)     echo "$SRC/vibeserver_config.cpp" ;;
@@ -566,7 +567,7 @@ deps_for() {
     #    with a fake /sys and /dev for the rpi_volt alarm and the USB scans.
     test-power-dips)    echo "" ;;
     test-decoder-hardening) echo "android/app/src/main/cpp/decoders/ndb_skimmer.cpp $VDSP/ddc.cpp android/app/src/main/cpp/spyserver/spyserver_messages.cpp android/app/src/main/cpp/decoders/fsk_common.cpp android/app/src/main/cpp/decoders/rtty_rx.cpp android/app/src/main/cpp/decoders/navtex_rx.cpp android/app/src/main/cpp/decoders/rtty_auto.cpp android/app/src/main/cpp/decoders/radiofax.cpp \
-                              android/app/src/main/cpp/decoders/sstv_decoder.cpp android/app/src/main/cpp/decoders/time_decoder.cpp \
+                              android/app/src/main/cpp/decoders/sstv_rx.cpp android/app/src/main/cpp/decoders/time_decoder.cpp \
                               android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp android/app/src/main/cpp/decoders/cw_skimmer.cpp android/app/src/main/cpp/decoders/psk_skimmer.cpp android/app/src/main/cpp/decoders/rtty_skimmer.cpp android/app/src/main/cpp/decoders/digi_modes.cpp android/app/src/main/cpp/decoders/digi_tuner.cpp android/app/src/main/cpp/decoders/digi_spotter.cpp android/app/src/main/cpp/decoders/sat_skim.cpp $VDSP/resampler.cpp $DIGIMODES android/app/src/main/cpp/decoders/dsc_decoder.cpp android/app/src/main/cpp/decoders/sitor_a.cpp android/app/src/main/cpp/decoders/same_decoder.cpp android/app/src/main/cpp/decoders/selcal_decoder.cpp android/app/src/main/cpp/decoders/textmodes.cpp android/app/src/main/cpp/decoders/mt63.cpp android/app/src/main/cpp/decoders/ale_decoder.cpp android/app/src/main/cpp/decoders/feld_hell.cpp android/app/src/main/cpp/decoders/jtty_decoder.cpp" ;;  # ★ pffft comes with the ft8 objects (cobjs_for)
     # ★ NAVTEX's CCIR 476 coder, word by word (audit 2026-10-04, rows 11-13); the audio half is scripts/test-navtex.sh.
     # ★★ b101 the clean-room FSK kernels: every SIMD body this machine has (NEON / SSE2) against the scalar one, and timed.
@@ -606,9 +607,9 @@ deps_for() {
     test-bench-decoders) echo "$(deps_for test-decoder-hosts) android/app/src/main/cpp/decoders/tone_id.cpp $VDSP/voice_clean.cpp \
                               android/app/src/main/cpp/decoders/auto_notch.cpp $VDSP/channelizer.cpp $VDSP/fft.cpp $VDSP/rds.cpp $VDSP/stereo.cpp $RADE_LIBS" ;;
     test-decoder-hosts|test-digi-spots|test-slot-skips|test-dec-dump|test-shared-decoders|test-sat-ft4|test-sat-skim-host) echo "android/app/src/main/cpp/decoders/ndb_skimmer.cpp $VDSP/ddc.cpp android/app/src/main/cpp/decoders/fsk_common.cpp android/app/src/main/cpp/decoders/rtty_rx.cpp android/app/src/main/cpp/decoders/navtex_rx.cpp android/app/src/main/cpp/decoders/rtty_auto.cpp android/app/src/main/cpp/decoders/radiofax.cpp \
-                              android/app/src/main/cpp/decoders/sstv_decoder.cpp android/app/src/main/cpp/decoders/time_decoder.cpp \
+                              android/app/src/main/cpp/decoders/sstv_rx.cpp android/app/src/main/cpp/decoders/time_decoder.cpp \
                               android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp android/app/src/main/cpp/decoders/cw_skimmer.cpp android/app/src/main/cpp/decoders/psk_skimmer.cpp android/app/src/main/cpp/decoders/rtty_skimmer.cpp android/app/src/main/cpp/decoders/digi_modes.cpp android/app/src/main/cpp/decoders/digi_tuner.cpp android/app/src/main/cpp/decoders/digi_spotter.cpp android/app/src/main/cpp/decoders/sat_skim.cpp $VDSP/resampler.cpp $DIGIMODES android/app/src/main/cpp/decoders/dsc_decoder.cpp android/app/src/main/cpp/decoders/sitor_a.cpp android/app/src/main/cpp/decoders/same_decoder.cpp android/app/src/main/cpp/decoders/selcal_decoder.cpp android/app/src/main/cpp/decoders/textmodes.cpp android/app/src/main/cpp/decoders/mt63.cpp android/app/src/main/cpp/decoders/ale_decoder.cpp android/app/src/main/cpp/decoders/feld_hell.cpp android/app/src/main/cpp/decoders/jtty_decoder.cpp" ;;  # ★ pffft comes with the ft8 objects (cobjs_for)
-    test-sstv-quality)  echo "$VDSP/ddc.cpp $VDSP/resampler.cpp android/app/src/main/cpp/decoders/sstv_decoder.cpp" ;;   # ★ ddc + resampler: the host carries APRS and 9600 packet (V12)
+    test-sstv-quality)  echo "$VDSP/ddc.cpp $VDSP/resampler.cpp android/app/src/main/cpp/decoders/sstv_rx.cpp" ;;   # ★ ddc + resampler: the host carries APRS and 9600 packet (V12)
     # ★★ V12 AIS + APRS (docs/v12/AIS-APRS.md): published worked examples, every message type, the modems at many SNRs,
     #    ten minutes of noise per modem with zero frames. The vibedsp FIR/NCO (NEON / SSE2) are what they run on.
     test-ais|test-aprs|test-ais-store|test-ais-binary) echo "$VDSP/ddc.cpp $VDSP/resampler.cpp" ;;   # ★ resampler: APRS carries 9600 (vibe_g3ruh.h)
@@ -616,6 +617,7 @@ deps_for() {
     #    example packets, the G3RUH modem sweep, 1200 AFSK with FEC, noise with zero frames, the run's frame log, CPU.
     test-ax25hs)        echo "$VDSP/ddc.cpp $VDSP/resampler.cpp" ;;
     test-wefax-phasing|test-wefax-demod) echo "android/app/src/main/cpp/decoders/radiofax.cpp" ;;   # ★ b101 the clean-room WEFAX receiver (decoders/radiofax.cpp)
+    test-sstv-kernels) echo "android/app/src/main/cpp/decoders/sstv_rx.cpp" ;;   # ★ b101 SSTV v2 (decoders/sstv_rx.cpp)
     test-drm|test-drm-signal|test-drm-constellation) echo "android/app/src/main/cpp/decoders/drm/drm_receiver.cpp $VDSP/fft.cpp" ;;   # ★ pffft + kiss from cobjs_for
     test-drm-faad) echo "android/app/src/main/cpp/decoders/drm/drm_receiver.cpp $VDSP/fft.cpp $FAAD_LIB $XAAC_LIB" ;;
     test-drm-xaac) echo "$XAAC_LIB" ;;   # ★ after the source, like FAAD2   # ★ pffft + kiss from cobjs_for
@@ -1026,6 +1028,8 @@ if bash scripts/test-openrsp-names.sh; then pass=$((pass+1)); else fail=$((fail+
 if bash scripts/test-voice-clean-simd.sh; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ b101 the WEFAX receiver (decoders/radiofax.cpp): the SIMD build and the scalar build draw the same chart
 if bash scripts/test-wefax-simd.sh; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b101 SSTV v2 (decoders/sstv_rx.cpp): the SIMD build and the scalar build draw the same pictures
+if bash scripts/test-sstv-simd.sh; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ …what the admin page says about it, and which action its button sends (updateOffer.ts).
 if node --no-warnings scripts/test_update_offer.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ …and the apt repository's two suites: a beta publish never touches stable (and the reverse), one revision never

@@ -203,7 +203,7 @@ four SITOR recordings.
 Also fixed: a bin's ring index is now reset if a re-measured rate shortens the ring. Before, it could index past the
 end.
 
-### SSTV (`decoders/sstv_decoder.cpp`) — FIXED
+### SSTV (`decoders/sstv_decoder.cpp`) — FIXED · ★ superseded b101: `decoders/sstv_rx.cpp` (NEON / SSE2 kernels in `sstv_kernels.h`, `docs/v12/SSTV-V2.md`)
 
 `SstvFFT` (2048 / 1024 / 512 real points) used scalar Kiss FFT: 45 % of SSTV on the Pi 2. It now uses PFFFT
 (ordered real output unpacked per bin, same convention), with Kiss kept for any size PFFFT cannot do.

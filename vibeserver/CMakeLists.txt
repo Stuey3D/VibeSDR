@@ -309,7 +309,7 @@ add_library(vibeserver_core STATIC
     "${CPP_DIR}/decoders/radiofax.cpp"
     "${CPP_DIR}/decoders/ft8_decoder.cpp"
     "${CPP_DIR}/decoders/ftx_fine.cpp"
-    "${CPP_DIR}/decoders/sstv_decoder.cpp"
+    "${CPP_DIR}/decoders/sstv_rx.cpp"
     "${CPP_DIR}/decoders/auto_notch.cpp"
     "${CPP_DIR}/decoders/time_decoder.cpp"
     "${CPP_DIR}/decoders/tone_id.cpp"   # ★ V12: CTCSS / DCS tone ID on NFM (decoders/tone_id.h)

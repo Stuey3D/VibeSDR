@@ -6,7 +6,7 @@ Branch `b101-clean-wefax-sstv` (from `rx888-play` d8cce08cb), 2026-12-02. A clea
 | Was | Now |
 |---|---|
 | `android/app/src/main/cpp/decoders/wefax_decoder.{h,cpp}` | **deleted** → `decoders/radiofax.h`, `radiofax.cpp`, `radiofax_kernels.h` |
-| `decoders/sstv_decoder.{h,cpp}` | **unchanged** (see *Scope*) |
+| `decoders/sstv_decoder.{h,cpp}` | **unchanged** (see *Scope*) — ★ later replaced for performance by `decoders/sstv_rx.*`, branch b101-sstv-v2: `docs/v12/SSTV-V2.md` |
 
 ## Scope
 

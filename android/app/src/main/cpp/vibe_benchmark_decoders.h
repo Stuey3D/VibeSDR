@@ -15,13 +15,13 @@
 //     (vibe_thread.h's order), so a burst is absorbed — what must fit is the sustained load. FT8
 //     is the bursty one: nothing for 14 s, then a whole slot's decode; its row is the slot's total
 //     CPU over the slot's 15 s.
-//  ★ Measured as PROCESS CPU (getrusage) across the row, because SSTV and FT8 decode on threads of
-//    their own. The radio is stopped while the benchmark runs, so nothing else of ours is counted.
+//  ★ Measured as PROCESS CPU (getrusage) across the row, because FT8 decodes on threads of its own (SSTV did
+//    too until b101 SSTV v2; it now decodes inside process()). The radio is stopped while the benchmark runs, so nothing else of ours is counted.
 #pragma once
 #include "vibe_map_ceiling.h"
 #include "decoders/fsk_rx.h"
 #include "decoders/radiofax.h"
-#include "decoders/sstv_decoder.h"
+#include "decoders/sstv_rx.h"
 #include "decoders/time_decoder.h"
 #include "decoders/ft8_decoder.h"
 #include "decoders/ft8_deep_auto.h"   // ★ V12 beta91 the dig-deeper green line, one number
