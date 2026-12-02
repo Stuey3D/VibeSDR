@@ -126,7 +126,7 @@ std::vector<Mode> buildModes() {
     for (auto& m : v) {
         switch (m.enc) {
         case Enc::GBR: m.edgeMs = m.syncOffMs > 0 ? 1.0 : 0.0; break;   // Scottie: porch 1.5 after, blue before · Martin: 0.572 of 1500 both sides
-        case Enc::RGB: m.edgeMs = m.syncMs < 5.4 ? 0.0 : 0.5; break;    // Pasokon: porch both sides · Wraase: porch 0.5 after
+        case Enc::RGB: m.edgeMs = 0.0; break;   // Pasokon: porch both sides · Wraase: 0.5 ms of porch is too short to time by (measured: the whole pulse is closer)
         case Enc::R36: case Enc::R72: case Enc::PD: m.edgeMs = 1.0; break;
         case Enc::BW: m.edgeMs = 0.0; break;
         }
@@ -1174,7 +1174,7 @@ struct SstvDecoder::Impl {
             }
             pic.liveT[l] = t;
             pic.snr = snrAt(t + 0.5 * pic.P, 1.0 * fsI);
-            if (dbg() && (l % 16) == 0) std::fprintf(stderr, "%s line %d snr %.1f ext %.2f (dp %.2f)\n", m.name, l, pic.snr, extFor(ms2s(m.scan[0].durMs) / m.scan[0].npx), ms2s(m.scan[0].durMs) / m.scan[0].npx);
+            if (dbg() && (l % 16) == 0) std::fprintf(stderr, "%s line %d delta %.1f snr %.1f ext %.2f (dp %.2f)\n", m.name, l, pic.delta, pic.snr, extFor(ms2s(m.scan[0].durMs) / m.scan[0].npx), ms2s(m.scan[0].durMs) / m.scan[0].npx);
             drawLine(l, pic.phi, pic.P);
             pic.next = l + 1;
             // the line clock, re-fitted to the whole train so far

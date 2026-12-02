@@ -16,7 +16,7 @@ tools and `test-sstv-quality`); build lists: both CMakeLists, `build_ios.sh` (no
 ## Results
 
 "Old" is the untouched rx888-play ac804e153 decoder (with its b101 fixes), run as a black box on the same audio.
-Images: `~/Desktop/SSTV-compare/` — `real/` (OLD | NEW, 25 pairs), `synthetic/` (TRUTH | OLD | NEW, 90 conditions).
+Images: `~/Desktop/SSTV-compare/` — `real/` (OLD | NEW | NEW-v2, 25 rows), `synthetic/` (TRUTH | OLD | NEW-v2, 90 conditions); "new" in the tables is v2.
 
 ### Summary
 
@@ -25,60 +25,76 @@ Images: `~/Desktop/SSTV-compare/` — `real/` (OLD | NEW, 25 pairs), `synthetic/
 | Pictures started at **−6 dB** (VIS + first sixth, 10 draws; M1 / S2 / R36 / PD-120) | 4 / 5 / 4 / 5 | **9 / 10 / 9 / 9** |
 | …at −3 dB | 10 / 9 / 10 / 10 | **10 / 10 / 10 / 10** |
 | …at 0 dB with Watterson fading (M1 / R36) | 8 / 5 | **10 / 8** |
-| SSIM at 10 dB (M1 / S2 / R36 / PD-120) | 0.56 / 0.56 / 0.44 / 0.33 | **0.69 / 0.62 / 0.52 / 0.41** |
-| SSIM at 0 dB (M1 / S2 / R36 / PD-120) | 0.31 / 0.22 / 0.19 / 0.12 | **0.39 / 0.32 / 0.25 / 0.18** |
+| SSIM at 10 dB (M1 / S2 / R36 / PD-120) | 0.56 / 0.56 / 0.44 / 0.33 | **0.71 / 0.64 / 0.52 / 0.42** |
+| PSNR at 10 dB (same) | 12.9 / 13.9 / 12.4 / 11.5 dB | **19.5 / 16.2 / 14.8 / 13.3 dB** |
+| SSIM at 0 dB (M1 / S2 / R36 / PD-120) | 0.31 / 0.22 / 0.19 / 0.12 | **0.38 / 0.31 / 0.26 / 0.18** |
+| PSNR at 0 dB (same) | 10.3 / 9.7 / 8.9 / 8.8 dB | **11.7 / 11.1 / 9.2 / 8.2 dB** |
 | Live picture's slant, sender ±300–500 ppm (test-sstv-quality, 38 cases) | up to 199 px, mean 40 | **up to 3.2 px, mean 0.4** |
 | Finished picture's worst slant or offset (same) | 0.83 px | **0.30 px** |
-| Joined part-way, sender +350 ppm (M1 / S2 / PD-120 at 15 dB, SSIM) | 0.33 / 0.31 / 0.20 (sheared 87–232 px) | **0.85 / 0.77 / 0.57** |
+| Joined part-way, sender +350 ppm (M1 / S2 at 15 dB, SSIM) | 0.33 / 0.31 (sheared ~90 px) | **0.86 / 0.78** |
 | Real 20 m recordings (15 + 90 min): the 15 whole transmissions | 14 (one shifted and wrapped) + 1 begun 82 lines late | **15** |
+| Real recordings: old picture, new none | — | 3, all pure noise strips (below) |
 | False starts: band noise 20 min, NAVTEX 2 h, FT8 1 h, MSF, DCF77, 2 WEFAX | 0 | **0** |
-| CPU, decoding (Mac M5, NEON) | 0.76 % of a core | **0.09 %** |
+| CPU, decoding (Mac M5, NEON) | 0.76 % of a core | **0.10 %** |
 | CPU, decoding (Lenovo i5-11300H, SSE2 / scalar) | 1.66 % | **0.27 % / 0.34 %** |
 | CPU, waiting on band noise (Mac / Lenovo) | 0.12 % / 0.36 % | **0.06 % / 0.20 %** |
-| Peak memory, bench decoding M1 / P7 (whole process) | 89 / 277 MB | **68 / 232 MB** |
+| Peak memory, bench decoding M1 / P7 (whole process) | 89 / 277 MB | **68 / 231 MB** |
 
-Where the old one is still ahead:
-- **The slow modes at 0–6 dB by SSIM** (Scottie DX, Wraase SC-2 180, Scottie S1: e.g. SDX at 3 dB 0.81 → 0.64): the
-  new leaves single-pixel speckle on flat colour where the old's longer windows give a smooth field; the new keeps the
-  fine detail the old loses (the checker), and its PSNR is higher there (SDX 3 dB 15.5 → 18.3). The speckle is the
-  choice Stuart made for SSTV in 2026-10 ("the eye reads through speckle, not streaks"); a per-mode minimum window is the
-  knob if he wants it smoother (`extFor`).
-- **PSNR at 0–3 dB on R36, R72, PD** (SSIM is higher for the new there).
-- **Martin / Scottie under Watterson fading** (M1 at 15 dB SSIM 0.44 → 0.35; S2 at 6 dB 0.16 → 0.10): the new draws
-  faded stretches toward mid-grey where the old leaves full-contrast speckle. Robot 36 and PD-120 are better under
-  fading (0.21 → 0.25, 0.17 → 0.19).
-- Bar colours at 20 dB (test-sstv-quality) read ~1 level further off for S2/M2/PD (noise near the clip points); its
-  gate (mean < 8, max < 20) passes.
+Where the old one is still ahead (66 quality rows: 57 better on both PSNR and SSIM; the 9 others below):
+- **SSIM on the slow modes at 0–3 dB** (Scottie DX 3 dB 0.81 vs 0.75, 0 dB 0.54 vs 0.49; Martin M1 / Scottie S1 at
+  3 dB 0.57 / 0.55 vs 0.52 / 0.52) — PSNR is higher for the new on every one of them (SDX 3 dB 15.5 → 18.7 dB): the old's
+  long windows give smooth flat fields, the new keeps the fine detail and a little speckle.
+- **PSNR on PD-120 at 0 dB** (8.8 vs 8.2 dB; SSIM 0.12 → 0.18) and **Wraase SC-2 180 at 10–30 dB** (0.6–1.7 dB; SSIM
+  higher for the new).
+- **Martin / Scottie under Watterson fading, by SSIM** (M1 15 dB 0.44 vs 0.37; S2 6 dB 0.16 vs 0.12; PSNR higher for
+  the new on all four); Robot 36 and PD-120 under fading are better on SSIM.
+
+### Picture noise, v2 (Stuart's review of the real side-by-sides, 12-02)
+
+Stuart: the sync, slant and timing are the win; the weak pictures carried heavy colour speckle. v2 (the pixels only —
+nothing about starting, timing or ending changed) smooths the COLOUR under 20 dB and keeps brightness sharp, as analogue
+TV does: the colour-difference rows (R-Y/B-Y as Robot and PD send them; taken out of R, G, B by BT.601 weights for
+Martin, Scottie, Pasokon and Wraase, then put back) get a triangle along the line (radius up to 4 px per 320) and half
+of the line above, both growing as the SNR falls to 0 dB; under 10 dB a 3-point median along the line takes out the
+single-pixel brightness spikes the FM threshold leaves, without moving an edge. Wraase now times its pulse whole (its
+0.5 ms porch was too short to time by: 0.14 px off). Against v1, nearly every synthetic row at ≤ 10 dB improved on PSNR
+(e.g. 6 dB: M1 16.6 → 17.2, S2 14.4 → 15.0, R36 11.8 → 13.0, PD-50 11.6 → 13.5 dB) and SSIM (SDX 3 dB 0.64 → 0.75); Scottie DX at 10 dB lost 1.4 dB PSNR (23.3 → 21.9, SSIM 0.85 → 0.86).
+`~/Desktop/SSTV-compare/real/` shows OLD | NEW | NEW-v2.
+
+**Old picture, new none** (every real recording): Martin M2 at 20 s (46 lines), Scottie S1 at 526 s (70) and Robot 36 at
+2572 s (74, cut short by the next header) — all three pure noise strips, no picture in them (the new rejects their
+headers: their sync trains never stand out). The M2 at 305 s that looked missing was the old decoder's own duplicate of
+the 306 s picture; the new decodes that picture (both now shown against it).
 
 ### Real recordings (Stuart's RX888 via UberSDR, 14.230 MHz USB, 12 kHz; 2026-10-05)
 
-| recording | start | mode | old lines | new lines | image |
-|---|---|---|---|---|---|
-| sstv14230_1937 | 21 s | Scottie S2 | 256 | 256 | real_sstv14230_1937_00021_ScottieS2.png |
-| sstv14230_1937 | 122 s | Scottie S2 | 256 | 256 | real_sstv14230_1937_00122_ScottieS2.png |
-| sstv14230_1937 | 349 s | Scottie S2 | 256 | 256 | real_sstv14230_1937_00348_ScottieS2.png |
-| sstv14230_1937 | 430 s | Scottie S2 | 256 | 256 | real_sstv14230_1937_00430_ScottieS2.png |
-| sstv14230_1937 | 966 s | Robot 36 | 240 | 240 | real_sstv14230_1937_00966_Robot36.png |
-| sstv14230_1937 | 1083 s | Robot 36 | 240 | 240 | real_sstv14230_1937_01082_Robot36.png |
-| sstv14230_1937 | 1342 s | Scottie S1 | — | 68 | real_sstv14230_1937_01342_ScottieS1.png |
-| sstv14230_1937 | 2572 s | Robot 36 | 74 | — | real_sstv14230_1937_02571_Robot36.png |
-| sstv14230_1937 | 2582 s | Robot 36 | 240 | 240 | real_sstv14230_1937_02581_Robot36.png |
-| sstv14230_1937 | 2641 s | Robot 36 | 240 | 240 | real_sstv14230_1937_02640_Robot36.png |
-| sstv14230_1937 | 2920 s | Robot 36 | — | 240 | real_sstv14230_1937_02920_Robot36.png |
-| sstv14230_1937 | 3050 s | Robot 36 | — | 114 | real_sstv14230_1937_03049_Robot36.png |
-| sstv_14230_1638 | 20 s | Martin M2 | 46 | — | real_sstv_14230_1638_00019_MartinM2.png |
-| sstv_14230_1638 | 32 s | Scottie S2 | 256 | 256 | real_sstv_14230_1638_00031_ScottieS2.png |
-| sstv_14230_1638 | 115 s | PD-50 | 256 | 256 | real_sstv_14230_1638_00115_PD-50.png |
-| sstv_14230_1638 | 306 s | Martin M2 | 256 | — | real_sstv_14230_1638_00305_MartinM2.png |
-| sstv_14230_1638 | 306 s | Martin M2 | 256 | 256 | real_sstv_14230_1638_00306_MartinM2.png |
-| sstv_14230_1638 | 374 s | PD-50 | 92 | 80 | real_sstv_14230_1638_00373_PD-50.png |
-| sstv_14230_1638 | 503 s | Scottie DX | — | 15 | real_sstv_14230_1638_00503_ScottieDX.png |
-| sstv_14230_1638 | 526 s | Scottie S1 | 70 | — | real_sstv_14230_1638_00526_ScottieS1.png |
-| sstv_14230_1638 | 556 s | PD-50 | 174 | 256 | real_sstv_14230_1638_00556_PD-50.png |
-| sstv_14230_1638 | 608 s | Scottie S2 | 256 | 254 | real_sstv_14230_1638_00607_ScottieS2.png |
-| sstv_14230_1638 | 702 s | Scottie S2 | 256 | 256 | real_sstv_14230_1638_00702_ScottieS2.png |
-| sstv_14230_1638 | 799 s | Scottie S2 | 256 | 256 | real_sstv_14230_1638_00799_ScottieS2.png |
-| sstv_14230_1638 | 920 s | Pasokon P7 | — | 17 | real_sstv_14230_1638_00919_PasokonP7.png |
+| recording | start | mode | old | new | new-v2 | image |
+|---|---|---|---|---|---|---|
+| sstv14230_1937 | 21 s | Scottie S2 | 256 | 256 | 256 | real_sstv14230_1937_00021_ScottieS2.png |
+| sstv14230_1937 | 122 s | Scottie S2 | 256 | 256 | 256 | real_sstv14230_1937_00122_ScottieS2.png |
+| sstv14230_1937 | 349 s | Scottie S2 | 256 | 256 | 256 | real_sstv14230_1937_00348_ScottieS2.png |
+| sstv14230_1937 | 430 s | Scottie S2 | 256 | 256 | 256 | real_sstv14230_1937_00430_ScottieS2.png |
+| sstv14230_1937 | 966 s | Robot 36 | 240 | 240 | 240 | real_sstv14230_1937_00966_Robot36.png |
+| sstv14230_1937 | 1083 s | Robot 36 | 240 | 240 | 240 | real_sstv14230_1937_01082_Robot36.png |
+| sstv14230_1937 | 1342 s | Scottie S1 | — | 68 | 68 | real_sstv14230_1937_01342_ScottieS1.png |
+| sstv14230_1937 | 2572 s | Robot 36 | 74 | — | — | real_sstv14230_1937_02571_Robot36.png |
+| sstv14230_1937 | 2582 s | Robot 36 | 240 | 240 | 240 | real_sstv14230_1937_02581_Robot36.png |
+| sstv14230_1937 | 2641 s | Robot 36 | 240 | 240 | 240 | real_sstv14230_1937_02640_Robot36.png |
+| sstv14230_1937 | 2920 s | Robot 36 | — | 240 | 240 | real_sstv14230_1937_02920_Robot36.png |
+| sstv14230_1937 | 3050 s | Robot 36 | — | 114 | 114 | real_sstv14230_1937_03049_Robot36.png |
+| sstv_14230_1638 | 20 s | Martin M2 | 46 | — | — | real_sstv_14230_1638_00019_MartinM2.png |
+| sstv_14230_1638 | 32 s | Scottie S2 | 256 | 256 | 256 | real_sstv_14230_1638_00031_ScottieS2.png |
+| sstv_14230_1638 | 115 s | PD-50 | 256 | 256 | 256 | real_sstv_14230_1638_00115_PD-50.png |
+| sstv_14230_1638 | 306 s | Martin M2 | 256 | 256 | 256 | real_sstv_14230_1638_00305_MartinM2.png |
+| sstv_14230_1638 | 306 s | Martin M2 | 256 | 256 | 256 | real_sstv_14230_1638_00306_MartinM2.png |
+| sstv_14230_1638 | 374 s | PD-50 | 92 | 80 | 80 | real_sstv_14230_1638_00373_PD-50.png |
+| sstv_14230_1638 | 503 s | Scottie DX | — | 15 | 15 | real_sstv_14230_1638_00503_ScottieDX.png |
+| sstv_14230_1638 | 526 s | Scottie S1 | 70 | — | — | real_sstv_14230_1638_00526_ScottieS1.png |
+| sstv_14230_1638 | 556 s | PD-50 | 174 | 256 | 256 | real_sstv_14230_1638_00556_PD-50.png |
+| sstv_14230_1638 | 608 s | Scottie S2 | 256 | 256 | 256 | real_sstv_14230_1638_00607_ScottieS2.png |
+| sstv_14230_1638 | 702 s | Scottie S2 | 256 | 256 | 256 | real_sstv_14230_1638_00702_ScottieS2.png |
+| sstv_14230_1638 | 799 s | Scottie S2 | 256 | 256 | 256 | real_sstv_14230_1638_00799_ScottieS2.png |
+| sstv_14230_1638 | 920 s | Pasokon P7 | — | 17 | 17 | real_sstv_14230_1638_00919_PasokonP7.png |
 
 - **New only, whole:** PD-50 at 556 s (HA7BJ — the old began 174 lines late, so its picture is the bottom half drawn at
   the top); Scottie S2 at 702 s (the old's is shifted and wrapped). Every other whole picture both found; side by side
@@ -155,140 +171,140 @@ Picture quality vs SNR (in 2500 Hz), 0 ppm — PSNR dB / SSIM (luma) against the
 |---|---|---|---|---|---|
 | M1 | 30 | 18.6 → 23.9 | 0.878 → 0.957 | 0.02 / 0.09 | 0.23 / 0.06 |
 | M1 | 20 | 13.0 → 22.4 | 0.699 → 0.876 | 0.04 / 0.01 | 0.24 / 0.04 |
-| M1 | 10 | 12.9 → 19.2 | 0.562 → 0.687 | 0.05 / -0.06 | 0.27 / 0.07 |
-| M1 | 6 | 13.0 → 16.6 | 0.558 → 0.589 | 0.18 / -2.17 | 0.26 / -5.81 |
-| M1 | 3 | 13.8 → 13.4 | 0.566 → 0.496 | 16.23 / -6.35 | -7.94 / -34.64 |
-| M1 | 0 | 10.3 → 10.1 | 0.310 → 0.392 | -8.43 / -7.90 | -27.23 / -66.47 |
+| M1 | 10 | 12.9 → 19.5 | 0.562 → 0.708 | 0.05 / -0.01 | 0.27 / 0.11 |
+| M1 | 6 | 13.0 → 17.2 | 0.558 → 0.666 | 0.18 / 0.58 | 0.26 / 0.24 |
+| M1 | 3 | 13.8 → 14.7 | 0.566 → 0.523 | 16.23 / -8.75 | -7.94 / -7.72 |
+| M1 | 0 | 10.3 → 11.7 | 0.310 → 0.376 | -8.43 / -40.15 | -27.23 / -41.40 |
 | M2 | 30 | 13.5 → 17.4 | 0.710 → 0.874 | -0.65 / 0.05 | 0.72 / 0.13 |
-| M2 | 20 | 13.4 → 16.9 | 0.662 → 0.762 | -0.57 / 0.14 | 0.72 / 0.14 |
-| M2 | 10 | 12.7 → 14.7 | 0.497 → 0.575 | -0.53 / 0.18 | 0.75 / 0.08 |
-| M2 | 6 | 12.2 → 13.4 | 0.453 → 0.474 | -0.02 / 2.12 | 1.21 / -4.95 |
-| M2 | 3 | 11.2 → 11.6 | 0.368 → 0.382 | 15.49 / 35.44 | -3.71 / -25.83 |
-| M2 | 0 | 9.4 → 9.2 | 0.165 → 0.276 | 5.15 / 23.29 | -20.14 / -57.03 |
+| M2 | 20 | 13.4 → 17.0 | 0.662 → 0.762 | -0.57 / 0.14 | 0.72 / 0.14 |
+| M2 | 10 | 12.7 → 15.0 | 0.497 → 0.595 | -0.53 / 0.16 | 0.75 / 0.10 |
+| M2 | 6 | 12.2 → 13.8 | 0.453 → 0.492 | -0.02 / 0.97 | 1.21 / 0.17 |
+| M2 | 3 | 11.2 → 12.5 | 0.368 → 0.386 | 15.49 / 27.09 | -3.71 / -14.74 |
+| M2 | 0 | 9.4 → 10.4 | 0.165 → 0.269 | 5.15 / 27.58 | -20.14 / -48.52 |
 | S1 | 30 | 20.6 → 23.1 | 0.902 → 0.953 | -0.01 / 0.15 | -0.08 / 0.04 |
 | S1 | 20 | 20.2 → 21.8 | 0.846 → 0.867 | -0.01 / 0.21 | -0.08 / 0.04 |
-| S1 | 10 | 17.5 → 18.8 | 0.683 → 0.673 | 0.19 / 0.02 | 0.09 / -0.03 |
-| S1 | 6 | 15.4 → 16.4 | 0.641 → 0.582 | 0.12 / 10.15 | 0.07 / -5.99 |
-| S1 | 3 | 13.5 → 13.7 | 0.545 → 0.498 | 4.89 / -10.58 | -10.88 / -34.04 |
-| S1 | 0 | 10.2 → 10.5 | 0.296 → 0.403 | 2.23 / -2.94 | -33.69 / -64.23 |
+| S1 | 10 | 17.5 → 19.2 | 0.683 → 0.693 | 0.19 / -0.03 | 0.09 / -0.03 |
+| S1 | 6 | 15.4 → 16.9 | 0.641 → 0.650 | 0.12 / 1.04 | 0.07 / 0.01 |
+| S1 | 3 | 13.5 → 14.9 | 0.545 → 0.516 | 4.89 / -12.14 | -10.88 / -13.57 |
+| S1 | 0 | 10.2 → 12.1 | 0.296 → 0.386 | 2.23 / -6.72 | -33.69 / -46.40 |
 | S2 | 30 | 15.3 → 18.9 | 0.785 → 0.904 | 0.05 / 0.03 | -0.15 / 0.14 |
-| S2 | 20 | 15.2 → 18.4 | 0.735 → 0.800 | 0.12 / 0.09 | -0.15 / 0.12 |
-| S2 | 10 | 13.9 → 15.9 | 0.557 → 0.617 | -0.06 / -0.13 | 0.18 / 0.18 |
-| S2 | 6 | 12.8 → 14.4 | 0.514 → 0.521 | 0.14 / 1.10 | 0.20 / -4.04 |
-| S2 | 3 | 11.7 → 12.4 | 0.417 → 0.429 | 26.20 / -1.78 | -4.94 / -28.67 |
-| S2 | 0 | 9.7 → 9.7 | 0.215 → 0.326 | 18.52 / 3.10 | -18.25 / -58.94 |
+| S2 | 20 | 15.2 → 18.5 | 0.735 → 0.800 | 0.12 / 0.09 | -0.15 / 0.12 |
+| S2 | 10 | 13.9 → 16.2 | 0.557 → 0.637 | -0.06 / -0.01 | 0.18 / 0.24 |
+| S2 | 6 | 12.8 → 14.7 | 0.514 → 0.547 | 0.14 / 0.16 | 0.20 / -0.10 |
+| S2 | 3 | 11.7 → 13.3 | 0.417 → 0.429 | 26.20 / 12.57 | -4.94 / -14.76 |
+| S2 | 0 | 9.7 → 11.1 | 0.215 → 0.314 | 18.52 / 19.03 | -18.25 / -44.24 |
 | SDX | 30 | 27.7 → 31.6 | 0.970 → 0.989 | 0.00 / 0.01 | 0.04 / 0.02 |
 | SDX | 20 | 25.7 → 27.7 | 0.917 → 0.962 | -0.01 / 0.01 | 0.06 / 0.00 |
-| SDX | 10 | 21.8 → 23.3 | 0.829 → 0.847 | -0.08 / 0.20 | 0.19 / 0.03 |
-| SDX | 6 | 18.9 → 21.8 | 0.831 → 0.764 | -0.00 / 0.07 | 0.18 / 0.00 |
-| SDX | 3 | 15.5 → 18.3 | 0.807 → 0.639 | 0.15 / -6.33 | 0.28 / -14.34 |
-| SDX | 0 | 10.7 → 11.6 | 0.542 → 0.453 | 7.06 / 3.43 | -10.07 / -66.70 |
+| SDX | 10 | 21.8 → 21.9 | 0.829 → 0.857 | -0.08 / 0.23 | 0.19 / 0.04 |
+| SDX | 6 | 18.9 → 20.5 | 0.831 → 0.855 | -0.00 / 0.05 | 0.18 / -0.03 |
+| SDX | 3 | 15.5 → 18.7 | 0.807 → 0.751 | 0.15 / -0.08 | 0.28 / 0.06 |
+| SDX | 0 | 10.7 → 12.9 | 0.542 → 0.486 | 7.06 / -2.35 | -10.07 / -15.08 |
 | R36 | 30 | 15.3 → 18.6 | 0.787 → 0.876 | 0.59 / 0.49 | -0.27 / 0.10 |
 | R36 | 20 | 14.8 → 17.6 | 0.662 → 0.715 | 0.60 / 0.58 | -0.25 / 0.13 |
-| R36 | 10 | 12.4 → 13.9 | 0.443 → 0.517 | 0.53 / 0.26 | -0.45 / 0.15 |
-| R36 | 6 | 11.1 → 11.8 | 0.347 → 0.428 | 0.83 / -11.81 | -16.30 / -22.77 |
-| R36 | 3 | 10.7 → 9.4 | 0.318 → 0.347 | -3.58 / -7.20 | -13.19 / -53.19 |
-| R36 | 0 | 8.9 → 7.8 | 0.190 → 0.251 | 19.21 / 6.49 | -29.12 / -67.25 |
+| R36 | 10 | 12.4 → 14.8 | 0.443 → 0.522 | 0.53 / -0.09 | -0.45 / 0.14 |
+| R36 | 6 | 11.1 → 13.0 | 0.347 → 0.434 | 0.83 / 3.74 | -16.30 / -1.48 |
+| R36 | 3 | 10.7 → 10.8 | 0.318 → 0.351 | -3.58 / -15.60 | -13.19 / -22.20 |
+| R36 | 0 | 8.9 → 9.2 | 0.190 → 0.255 | 19.21 / -7.37 | -29.12 / -50.54 |
 | R72 | 30 | 20.1 → 22.4 | 0.885 → 0.927 | -0.82 / -0.78 | -0.24 / -0.03 |
 | R72 | 20 | 18.2 → 20.7 | 0.750 → 0.786 | -2.08 / -0.87 | 0.31 / -0.03 |
-| R72 | 10 | 14.7 → 16.1 | 0.563 → 0.573 | -1.95 / -1.09 | 0.20 / -0.02 |
-| R72 | 6 | 12.7 → 13.3 | 0.470 → 0.496 | 6.53 / 42.83 | -13.99 / -25.01 |
-| R72 | 3 | 11.8 → 10.3 | 0.416 → 0.416 | 12.40 / 15.47 | -17.81 / -57.61 |
-| R72 | 0 | 9.7 → 8.5 | 0.286 → 0.327 | -39.84 / -8.50 | -40.09 / -69.76 |
+| R72 | 10 | 14.7 → 17.1 | 0.563 → 0.576 | -1.95 / -0.76 | 0.20 / -0.03 |
+| R72 | 6 | 12.7 → 14.8 | 0.470 → 0.534 | 6.53 / -0.29 | -13.99 / -0.04 |
+| R72 | 3 | 11.8 → 11.9 | 0.416 → 0.425 | 12.40 / -8.12 | -17.81 / -22.10 |
+| R72 | 0 | 9.7 → 10.3 | 0.286 → 0.325 | -39.84 / -52.92 | -40.09 / -48.30 |
 | PD50 | 30 | 16.0 → 19.4 | 0.802 → 0.883 | -0.05 / -0.04 | -0.15 / 0.02 |
 | PD50 | 20 | 15.2 → 18.1 | 0.663 → 0.718 | -0.07 / -0.07 | 0.14 / -0.01 |
-| PD50 | 10 | 12.8 → 13.9 | 0.456 → 0.519 | -0.16 / -0.30 | 0.16 / -0.00 |
-| PD50 | 6 | 11.1 → 11.6 | 0.341 → 0.433 | 5.67 / -12.26 | -9.95 / -24.06 |
-| PD50 | 3 | 10.8 → 9.4 | 0.315 → 0.352 | 2.72 / 6.55 | -12.24 / -57.10 |
-| PD50 | 0 | 9.1 → 7.5 | 0.188 → 0.220 | -19.80 / -7.22 | -43.01 / -69.30 |
+| PD50 | 10 | 12.8 → 15.4 | 0.456 → 0.529 | -0.16 / -0.10 | 0.16 / -0.04 |
+| PD50 | 6 | 11.1 → 13.5 | 0.341 → 0.443 | 5.67 / -0.41 | -9.95 / -0.23 |
+| PD50 | 3 | 10.8 → 11.4 | 0.315 → 0.360 | 2.72 / -63.77 | -12.24 / -14.84 |
+| PD50 | 0 | 9.1 → 9.1 | 0.188 → 0.226 | -19.80 / 9.67 | -43.01 / -49.78 |
 | PD120 | 30 | 13.4 → 15.6 | 0.678 → 0.804 | 0.03 / 0.13 | -0.24 / 0.03 |
 | PD120 | 20 | 13.0 → 15.1 | 0.537 → 0.629 | -0.04 / -0.00 | -0.22 / 0.01 |
-| PD120 | 10 | 11.5 → 12.2 | 0.330 → 0.410 | 1.60 / 16.63 | -0.43 / -7.70 |
-| PD120 | 6 | 10.4 → 10.5 | 0.236 → 0.323 | -14.40 / 13.62 | -41.42 / -72.30 |
-| PD120 | 3 | 10.1 → 8.7 | 0.205 → 0.252 | -52.53 / -3.15 | -45.40 / -125.45 |
-| PD120 | 0 | 8.8 → 7.1 | 0.120 → 0.176 | 21.91 / -2.06 | -92.96 / -146.39 |
+| PD120 | 10 | 11.5 → 13.3 | 0.330 → 0.421 | 1.60 / 0.21 | -0.43 / -0.05 |
+| PD120 | 6 | 10.4 → 12.1 | 0.236 → 0.332 | -14.40 / -8.94 | -41.42 / -18.74 |
+| PD120 | 3 | 10.1 → 10.4 | 0.205 → 0.261 | -52.53 / -25.00 | -45.40 / -87.61 |
+| PD120 | 0 | 8.8 → 8.2 | 0.120 → 0.182 | 21.91 / 21.40 | -92.96 / -135.58 |
 | P3 | 30 | 13.8 → 16.4 | 0.715 → 0.857 | -0.01 / -0.03 | -0.00 / -0.05 |
-| P3 | 20 | 13.7 → 16.2 | 0.660 → 0.752 | 0.01 / -0.00 | -0.00 / -0.05 |
-| P3 | 10 | 12.2 → 14.3 | 0.439 → 0.541 | 0.11 / -0.03 | 0.52 / -0.06 |
-| P3 | 6 | 11.9 → 13.1 | 0.412 → 0.440 | 1.19 / 1.55 | 0.48 / -18.09 |
-| P3 | 3 | 11.0 → 11.2 | 0.328 → 0.344 | -10.46 / -13.45 | -20.99 / -75.73 |
-| P3 | 0 | 9.6 → 8.9 | 0.161 → 0.244 | 2.87 / 2.11 | -52.41 / -135.02 |
-| SC2-180 | 30 | 28.3 → 23.5 | 0.928 → 0.966 | -0.00 / 0.04 | 0.02 / 0.14 |
-| SC2-180 | 20 | 26.6 → 22.2 | 0.874 → 0.918 | -0.04 / 0.06 | 0.02 / 0.15 |
-| SC2-180 | 10 | 21.6 → 20.8 | 0.729 → 0.782 | -0.04 / 0.08 | 0.04 / 0.13 |
-| SC2-180 | 6 | 19.0 → 18.6 | 0.724 → 0.672 | 0.03 / 0.04 | 0.07 / 0.20 |
-| SC2-180 | 3 | 15.7 → 14.8 | 0.622 → 0.536 | -4.62 / -0.03 | -12.51 / -41.01 |
-| SC2-180 | 0 | 12.1 → 11.7 | 0.453 → 0.456 | 31.38 / -4.25 | -34.12 / -66.09 |
+| P3 | 20 | 13.7 → 16.3 | 0.660 → 0.752 | 0.01 / -0.00 | -0.00 / -0.05 |
+| P3 | 10 | 12.2 → 14.7 | 0.439 → 0.564 | 0.11 / -0.03 | 0.52 / -0.03 |
+| P3 | 6 | 11.9 → 13.5 | 0.412 → 0.460 | 1.19 / 1.17 | 0.48 / -0.44 |
+| P3 | 3 | 11.0 → 12.1 | 0.328 → 0.355 | -10.46 / -10.62 | -20.99 / -49.94 |
+| P3 | 0 | 9.6 → 10.2 | 0.161 → 0.239 | 2.87 / 5.52 | -52.41 / -121.80 |
+| SC2-180 | 30 | 28.3 → 27.4 | 0.928 → 0.976 | -0.00 / -0.06 | 0.02 / 0.03 |
+| SC2-180 | 20 | 26.6 → 24.9 | 0.874 → 0.928 | -0.04 / 0.02 | 0.02 / 0.03 |
+| SC2-180 | 10 | 21.6 → 21.0 | 0.729 → 0.807 | -0.04 / -0.12 | 0.04 / 0.06 |
+| SC2-180 | 6 | 19.0 → 19.3 | 0.724 → 0.783 | 0.03 / 0.30 | 0.07 / 0.19 |
+| SC2-180 | 3 | 15.7 → 16.6 | 0.622 → 0.633 | -4.62 / 3.77 | -12.51 / -0.17 |
+| SC2-180 | 0 | 12.1 → 12.2 | 0.453 → 0.425 | 31.38 / 45.55 | -34.12 / -30.68 |
 
-CPU (decoder only, process time): old 0.759 % of a core (decoder, process time over 8267 s of audio) · new 0.091 % of a core (decoder, process time over 8267 s of audio)
+CPU (decoder only, process time): old 0.759 % of a core (decoder, process time over 8267 s of audio) · new 0.095 % of a core (decoder, process time over 8267 s of audio)
 
 Mistuned ±50 Hz at 10 dB — PSNR dB / SSIM (luma) against the clean card after the best integer alignment; slant = the bar edge's lean over the frame, offset = where it sits (px); `—` = no picture or wrong size
 
 | mode | snr | shift | PSNR old → new | SSIM old → new | slant old / new | offset old / new |
 |---|---|---|---|---|---|---|
-| M1 | 10 | -50 | 12.9 → 19.3 | 0.556 → 0.688 | 0.12 / 0.01 | 0.26 / 0.04 |
-| M1 | 10 | 50 | 12.9 → 19.1 | 0.567 → 0.684 | 0.11 / 0.14 | 0.27 / 0.04 |
-| S2 | 10 | -50 | 13.9 → 16.1 | 0.553 → 0.625 | 0.04 / 0.01 | 0.20 / 0.15 |
-| S2 | 10 | 50 | 13.9 → 15.8 | 0.565 → 0.614 | 0.14 / 0.11 | 0.16 / 0.13 |
-| R36 | 10 | -50 | 12.3 → 14.0 | 0.434 → 0.519 | -0.43 / -0.56 | -0.36 / 0.12 |
-| R36 | 10 | 50 | 12.4 → 13.9 | 0.444 → 0.512 | 1.08 / 0.95 | -0.47 / 0.11 |
-| PD120 | 10 | -50 | 11.5 → 12.3 | 0.330 → 0.413 | 0.21 / 2.38 | -0.24 / -0.52 |
-| PD120 | 10 | 50 | 11.1 → 12.2 | 0.302 → 0.409 | -0.22 / 0.49 | 0.17 / -0.07 |
+| M1 | 10 | -50 | 12.9 → 19.6 | 0.556 → 0.709 | 0.12 / -0.01 | 0.26 / 0.06 |
+| M1 | 10 | 50 | 12.9 → 19.4 | 0.567 → 0.704 | 0.11 / 0.19 | 0.27 / 0.06 |
+| S2 | 10 | -50 | 13.9 → 16.4 | 0.553 → 0.645 | 0.04 / -0.05 | 0.20 / 0.20 |
+| S2 | 10 | 50 | 13.9 → 16.2 | 0.565 → 0.633 | 0.14 / 0.06 | 0.16 / 0.18 |
+| R36 | 10 | -50 | 12.3 → 14.9 | 0.434 → 0.524 | -0.43 / -0.78 | -0.36 / 0.19 |
+| R36 | 10 | 50 | 12.4 → 14.8 | 0.444 → 0.517 | 1.08 / 1.12 | -0.47 / 0.10 |
+| PD120 | 10 | -50 | 11.5 → 13.4 | 0.330 → 0.425 | 0.21 / 0.16 | -0.24 / -0.15 |
+| PD120 | 10 | 50 | 11.1 → 13.3 | 0.302 → 0.420 | -0.22 / 0.30 | 0.17 / -0.03 |
 
-CPU (decoder only, process time): old 0.761 % of a core (decoder, process time over 758 s of audio) · new 0.117 % of a core (decoder, process time over 758 s of audio)
+CPU (decoder only, process time): old 0.761 % of a core (decoder, process time over 758 s of audio) · new 0.122 % of a core (decoder, process time over 758 s of audio)
 
 Sender's clock off −600 / +400 ppm at 10 dB — PSNR dB / SSIM (luma) against the clean card after the best integer alignment; slant = the bar edge's lean over the frame, offset = where it sits (px); `—` = no picture or wrong size
 
 | mode | snr | ppm | PSNR old → new | SSIM old → new | slant old / new | offset old / new |
 |---|---|---|---|---|---|---|
-| M1 | 10 | -600 | 17.5 → 19.1 | 0.689 → 0.686 | -0.19 / -0.14 | 0.28 / 0.05 |
-| M1 | 10 | 400 | 16.8 → 19.2 | 0.678 → 0.686 | -0.13 / -0.00 | 0.33 / 0.07 |
-| S2 | 10 | -600 | 13.9 → 16.0 | 0.561 → 0.619 | -0.31 / -0.24 | 0.23 / 0.10 |
-| S2 | 10 | 400 | 12.6 → 16.0 | 0.503 → 0.622 | 0.17 / -0.04 | 0.16 / 0.08 |
-| R36 | 10 | -600 | 11.3 → 13.9 | 0.376 → 0.515 | 1.88 / 0.24 | -0.56 / -0.05 |
-| R36 | 10 | 400 | 12.2 → 13.8 | 0.425 → 0.512 | -1.02 / 0.46 | -0.19 / 0.06 |
-| PD120 | 10 | -600 | 11.2 → 12.2 | 0.310 → 0.411 | 1.06 / 5.07 | -0.19 / -6.57 |
-| PD120 | 10 | 400 | 11.3 → 12.2 | 0.318 → 0.410 | 0.31 / -2.36 | 0.20 / -0.36 |
+| M1 | 10 | -600 | 17.5 → 19.4 | 0.689 → 0.706 | -0.19 / -0.17 | 0.28 / 0.10 |
+| M1 | 10 | 400 | 16.8 → 19.6 | 0.678 → 0.707 | -0.13 / -0.01 | 0.33 / 0.09 |
+| S2 | 10 | -600 | 13.9 → 16.4 | 0.561 → 0.638 | -0.31 / -0.26 | 0.23 / 0.11 |
+| S2 | 10 | 400 | 12.6 → 16.4 | 0.503 → 0.640 | 0.17 / -0.05 | 0.16 / 0.14 |
+| R36 | 10 | -600 | 11.3 → 14.9 | 0.376 → 0.520 | 1.88 / -0.04 | -0.56 / -0.14 |
+| R36 | 10 | 400 | 12.2 → 14.8 | 0.425 → 0.516 | -1.02 / 0.66 | -0.19 / 0.03 |
+| PD120 | 10 | -600 | 11.2 → 13.4 | 0.310 → 0.422 | 1.06 / 0.58 | -0.19 / -0.05 |
+| PD120 | 10 | 400 | 11.3 → 13.3 | 0.318 → 0.423 | 0.31 / -0.05 | 0.20 / 0.12 |
 
-CPU (decoder only, process time): old 0.755 % of a core (decoder, process time over 758 s of audio) · new 0.119 % of a core (decoder, process time over 758 s of audio)
+CPU (decoder only, process time): old 0.755 % of a core (decoder, process time over 758 s of audio) · new 0.121 % of a core (decoder, process time over 758 s of audio)
 
 Watterson fading at 15 and 6 dB — PSNR dB / SSIM (luma) against the clean card after the best integer alignment; slant = the bar edge's lean over the frame, offset = where it sits (px); `—` = no picture or wrong size
 
 | mode | snr | fade | PSNR old → new | SSIM old → new | slant old / new | offset old / new |
 |---|---|---|---|---|---|---|
-| M1 | 15 | 1 | 10.5 → 10.1 | 0.436 → 0.345 | -3.23 / -2.52 | -0.68 / -1.15 |
-| M1 | 6 | 1 | 9.7 → 9.0 | 0.292 → 0.240 | -2.68 / 24.97 | -16.88 / -33.39 |
-| S2 | 15 | 1 | 9.7 → 9.5 | 0.313 → 0.263 | 4.19 / -0.37 | 0.00 / -1.14 |
-| S2 | 6 | 1 | 8.9 → 8.3 | 0.160 → 0.102 | -12.01 / -10.77 | -8.74 / -26.76 |
-| R36 | 15 | 1 | 8.9 → 8.6 | 0.211 → 0.245 | -25.90 / -17.99 | -7.99 / -5.48 |
-| R36 | 6 | 1 | 7.8 → 7.1 | 0.090 → 0.133 | -13.65 / 28.58 | -33.37 / -48.10 |
-| PD120 | 15 | 1 | 9.2 → 8.8 | 0.165 → 0.186 | -2.74 / -4.24 | -37.63 / -34.31 |
-| PD120 | 6 | 1 | 8.0 → 7.5 | 0.071 → 0.100 | 64.36 / 84.37 | -74.03 / -105.17 |
+| M1 | 15 | 1 | 10.5 → 10.9 | 0.436 → 0.368 | -3.23 / -3.68 | -0.68 / -1.10 |
+| M1 | 6 | 1 | 9.7 → 10.3 | 0.292 → 0.249 | -2.68 / 13.66 | -16.88 / -21.80 |
+| S2 | 15 | 1 | 9.7 → 9.9 | 0.313 → 0.281 | 4.19 / 7.27 | 0.00 / -0.03 |
+| S2 | 6 | 1 | 8.9 → 9.2 | 0.160 → 0.122 | -12.01 / -2.11 | -8.74 / -22.51 |
+| R36 | 15 | 1 | 8.9 → 8.9 | 0.211 → 0.248 | -25.90 / 1.16 | -7.99 / -0.33 |
+| R36 | 6 | 1 | 7.8 → 7.7 | 0.090 → 0.134 | -13.65 / 11.33 | -33.37 / -34.86 |
+| PD120 | 15 | 1 | 9.2 → 9.3 | 0.165 → 0.197 | -2.74 / -5.88 | -37.63 / -15.29 |
+| PD120 | 6 | 1 | 8.0 → 8.5 | 0.071 → 0.101 | 64.36 / 130.30 | -74.03 / -73.33 |
 
-CPU (decoder only, process time): old 0.768 % of a core (decoder, process time over 758 s of audio) · new 0.117 % of a core (decoder, process time over 758 s of audio)
+CPU (decoder only, process time): old 0.768 % of a core (decoder, process time over 758 s of audio) · new 0.118 % of a core (decoder, process time over 758 s of audio)
 
 Joined part-way (no VIS, the first 64 rows gone), 0 / 350 ppm — PSNR dB / SSIM (luma) against the clean card after the best integer alignment; slant = the bar edge's lean over the frame, offset = where it sits (px); `—` = no picture or wrong size
 
 | mode | snr | ppm | PSNR old → new | SSIM old → new | slant old / new | offset old / new |
 |---|---|---|---|---|---|---|
-| M1 | 15 | 0 | 17.3 → 18.3 | 0.851 → 0.852 | 0.22 / 0.41 | 0.07 / 0.05 |
-| M1 | 6 | 0 | 13.9 → 15.5 | 0.723 → 0.742 | -1.18 / -14.58 | 0.66 / 1.21 |
-| M1 | 15 | 350 | 7.7 → 18.3 | 0.329 → 0.853 | -87.42 / 0.27 | -10.71 / 0.03 |
-| M1 | 6 | 350 | 8.1 → 15.8 | 0.302 → 0.743 | -87.35 / 3.43 | -10.48 / -0.16 |
-| S2 | 15 | 0 | 12.7 → 15.4 | 0.684 → 0.773 | 0.19 / 0.20 | -0.49 / 0.14 |
-| S2 | 6 | 0 | 11.9 → 13.4 | 0.586 → 0.653 | -1.33 / -8.67 | 1.98 / -5.80 |
-| S2 | 15 | 350 | 8.0 → 15.3 | 0.312 → 0.773 | -90.21 / -0.41 | -10.60 / 0.18 |
-| S2 | 6 | 350 | 8.4 → 13.1 | 0.279 → 0.646 | -90.73 / -0.67 | -10.29 / 0.22 |
-| PD120 | 15 | 0 | 11.8 → 13.3 | 0.477 → 0.574 | 0.22 / 0.32 | -0.18 / 0.02 |
-| PD120 | 6 | 0 | 9.8 → 10.3 | 0.269 → 0.411 | 43.30 / 71.84 | -36.97 / -66.52 |
-| PD120 | 15 | 350 | 7.1 → 13.3 | 0.203 → 0.573 | -232.10 / -0.03 | -40.39 / 0.08 |
-| PD120 | 6 | 350 | 7.2 → 10.3 | 0.126 → 0.411 | -82.49 / -8.29 | -65.01 / -65.16 |
+| M1 | 15 | 0 | 17.3 → 18.9 | 0.851 → 0.861 | 0.22 / 0.32 | 0.07 / 0.06 |
+| M1 | 6 | 0 | 13.9 → 16.3 | 0.723 → 0.779 | -1.18 / 1.61 | 0.66 / 0.35 |
+| M1 | 15 | 350 | 7.7 → 19.0 | 0.329 → 0.862 | -87.42 / 0.39 | -10.71 / 0.04 |
+| M1 | 6 | 350 | 8.1 → 16.7 | 0.302 → 0.772 | -87.35 / 0.58 | -10.48 / 0.17 |
+| S2 | 15 | 0 | 12.7 → 16.0 | 0.684 → 0.782 | 0.19 / 0.44 | -0.49 / 0.17 |
+| S2 | 6 | 0 | 11.9 → 13.9 | 0.586 → 0.654 | -1.33 / 0.62 | 1.98 / -0.26 |
+| S2 | 15 | 350 | 8.0 → 15.9 | 0.312 → 0.782 | -90.21 / -0.45 | -10.60 / 0.21 |
+| S2 | 6 | 350 | 8.4 → 13.7 | 0.279 → 0.646 | -90.73 / -0.32 | -10.29 / 0.23 |
+| PD120 | 15 | 0 | 11.8 → 14.0 | 0.477 → 0.585 | 0.22 / 0.33 | -0.18 / 0.03 |
+| PD120 | 6 | 0 | 9.8 → 11.8 | 0.269 → 0.417 | 43.30 / 4.76 | -36.97 / -11.86 |
+| PD120 | 15 | 350 | 7.1 → 14.0 | 0.203 → 0.583 | -232.10 / -0.04 | -40.39 / 0.08 |
+| PD120 | 6 | 350 | 7.2 → 11.8 | 0.126 → 0.417 | -82.49 / -12.08 | -65.01 / -16.27 |
 
-CPU (decoder only, process time): old 0.829 % of a core (decoder, process time over 1079 s of audio) · new 0.125 % of a core (decoder, process time over 1079 s of audio)
+CPU (decoder only, process time): old 0.829 % of a core (decoder, process time over 1079 s of audio) · new 0.126 % of a core (decoder, process time over 1079 s of audio)
 
 Band noise alone, old: 0 picture starts in 1200 s (0.00 / hour); 0 decodes begun, 0 dropped as no picture; CPU 0.120 % of a core
 
-Band noise alone, new: 0 picture starts in 1200 s (0.00 / hour); 0 decodes begun, 0 dropped as no picture; CPU 0.060 % of a core
+Band noise alone, new: 0 picture starts in 1200 s (0.00 / hour); 0 decodes begun, 0 dropped as no picture; CPU 0.058 % of a core
 
 ### SIMD
 
@@ -362,8 +378,8 @@ puts it (integrate-and-dump at a fractional pixel clock, weighted by signal powe
 DFT): |C(f)|²/(nN) is the log-likelihood of a tone at f of unknown phase, and the pixel is the **posterior mean** over the
 bank, with the lag-product value kept within ±50 Hz of it — the full resolution where the likelihood is sharp, no jump
 to full black or white where it is broad (the FM threshold). The window widens a little as the SNR falls, and is never
-under 0.33 ms (PD-120 and P3 send pixels shorter than an SSB channel carries as FM). Mistuning is followed from the sync
-pulses' own frequency. Colour: GBR / RGB as sent; Robot and PD by BT.601 (Barber's Appendix B scaling); Robot 36's chroma
+under 0.33 ms (PD-120 and P3 send pixels shorter than an SSB channel carries as FM). Under 20 dB the colour is smoothed and
+brightness spikes are removed (see *Picture noise, v2*). Mistuning is followed from the sync pulses' own frequency. Colour: GBR / RGB as sent; Robot and PD by BT.601 (Barber's Appendix B scaling); Robot 36's chroma
 pairing by its separator tone, voted over the picture.
 
 **Contract kept.** The constructor, `process()`, `pendingSamples()`/`aheadWantedSamples()` (now 0: synchronous), the
