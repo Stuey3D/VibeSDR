@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
 #include <random>
 #include <string>
 #include <vector>
@@ -164,6 +165,64 @@ static void line(const char* name, const Result& r) {
                 r.won, r.n, 100 * r.keptMin, r.st.loHz, r.st.hiHz, r.st.cut ? "" : " (not cut)");
 }
 
+// ── b101 AM-family AUTO (SyncAm wide mode): a music-like programme as broadcast AM ──
+/** Real programme, rms 1: 30 random notes from 100 Hz to topHz (amplitude ∝ 1/√f), changing every 0.15–0.3 s, with
+ *  ~20 % pauses. Band-limited at topHz the way a transmitter's audio filter does. */
+static std::vector<double> programme(double secs, unsigned seed, double topHz) {
+    std::mt19937 rng(seed); std::uniform_real_distribution<double> U(0, 1);
+    const size_t n = (size_t)(secs * FS);
+    std::vector<double> x(n, 0.0);
+    double fr[30], ph[30], am[30]; double next = 0, g = 0, gT = 1;
+    for (size_t i = 0; i < n; ++i) {
+        const double t = i / FS;
+        if (t >= next) {
+            for (int k = 0; k < 30; ++k) { fr[k] = 100 + (topHz - 100) * U(rng); am[k] = 1.0 / std::sqrt(fr[k] / 300.0); ph[k] = 2 * M_PI * U(rng); }
+            gT = U(rng) < 0.2 ? 0.0 : 1.0; next = t + 0.15 + 0.15 * U(rng);
+        }
+        g += (gT - g) * (1.0 / (0.02 * FS));
+        double v = 0; for (int k = 0; k < 30; ++k) { ph[k] += 2 * M_PI * fr[k] / FS; v += am[k] * std::sin(ph[k]); }
+        x[i] = g * v;
+    }
+    double p = 0; for (double v : x) p += v * v; p = std::sqrt(p / n);
+    for (double& v : x) v /= p;
+    return x;
+}
+/** AM at `off` Hz: carrier amplitude `c`, modulation m·programme. Added into z. */
+static void addAm(std::vector<std::complex<double>>& z, const std::vector<double>& prog, double off, double c, double m) {
+    for (size_t i = 0; i < z.size() && i < prog.size(); ++i) z[i] += c * (1.0 + m * prog[i]) * std::polar(1.0, 2 * M_PI * off * i / FS);
+}
+struct AmRun { std::vector<float> widths; SyncAm::Status last{}; };
+/** The AM family through the real pipeline with AUTO; AUTO's width once a second. */
+static AmRun runAmAuto(const std::vector<std::complex<float>>& iq, M mode, double off, double bw, bool autoOn = true,
+                       int retuneAt = -1, int offAt = -1) {
+    AmRun r;
+    RxPipeline::Callbacks cb; cb.ctx = nullptr; cb.audio = [](void*, const float*, int, int, int) {};
+    RxPipeline p; p.setMeasureThread(false);
+    p.start(FS, 1024, 20.0, 48000, cb);
+    p.setAmAutoBandwidth(autoOn);
+    p.setTune(off, mode, bw);
+    const int blk = 4800;
+    for (size_t i = 0; i < iq.size(); i += blk) {
+        const int k = (int)(i / blk);
+        if (k == retuneAt) p.setTune(off + 3, mode, bw);
+        if (k == offAt) p.setAmAutoBandwidth(false);
+        p.feed(reinterpret_cast<const cf32*>(iq.data() + i), (int)std::min<size_t>(blk, iq.size() - i));
+        if (k % 10 == 9) { const auto st = p.amSyncStatus(); r.widths.push_back(std::max(st.edgeLoHz, st.edgeHiHz)); }
+    }
+    r.last = p.amSyncStatus();
+    p.stop();
+    return r;
+}
+static std::vector<std::complex<float>> toF(const std::vector<std::complex<double>>& z, double noiseRms, unsigned seed) {
+    std::mt19937 rng(seed); std::normal_distribution<double> G(0, noiseRms / std::sqrt(2.0));
+    std::vector<std::complex<float>> o(z.size());
+    for (size_t i = 0; i < z.size(); ++i) o[i] = std::complex<float>((float)(z[i].real() + G(rng)), (float)(z[i].imag() + G(rng)));
+    return o;
+}
+static float median(std::vector<float> v, size_t from) {
+    if (v.size() <= from) return 0; v.erase(v.begin(), v.begin() + from); std::sort(v.begin(), v.end()); return v[v.size() / 2]; }
+static int changes(const std::vector<float>& v, size_t from) { int c = 0; for (size_t i = from + 1; i < v.size(); ++i) c += v[i] != v[i - 1]; return c; }
+
 int main() {
     const double secs = 40.0;
     std::printf("── SSB: a pseudo-voice through the real pipeline, fixed passband vs AUTO (paired 2 s windows, after 8 s) ──\n");
@@ -258,6 +317,62 @@ int main() {
         ok(!a.last.cut, "CW noise only: stays at the full CW passband");
     }
 
+
+    std::printf("── AM family AUTO chooses the width (b101): 2.5…9 kHz, from the programme's useful bandwidth ──\n");
+    {
+        const double secs = 40;
+        struct C { const char* name; double top, noise, nbOff, nbLevel, nbTop; M mode; };
+        // noise rms over the 48 kHz IQ: 0.02 ≈ programme 30+ dB clear in its core; 0.25 ≈ 10 dB
+        const C cs[] = {
+            { "SAM, audio to 4.5 kHz, programme ~20 dB clear",        4500, 0.08, 0, 0, 0, M::SAM },
+            { "AM,  audio to 4.5 kHz, programme ~20 dB clear",        4500, 0.08, 0, 0, 0, M::AM },
+            { "SAM, audio to 8.5 kHz, strong (a clean MW local)",     8500, 0.005, 0, 0, 0, M::SAM },
+            { "SAM, audio to 8.5 kHz, weak (core ~8 dB clear)",       8500, 0.5, 0, 0, 0, M::SAM },
+            { "AM,  audio to 6 kHz + a 9 kHz neighbour 6 dB up",      6000, 0.02, 9000, 2.0, 4500, M::AM },
+            { "SAM-U, audio to 6 kHz + a neighbour 9 kHz BELOW",      6000, 0.02, -9000, 2.0, 4500, M::SAM_U },
+            { "ECSS-U, audio to 4.5 kHz, ~20 dB clear",               4500, 0.08, 0, 0, 0, M::ECSS_U },
+        };
+        float w[8] = {0};
+        for (int i = 0; i < 7; ++i) {
+            const C& c = cs[i];
+            std::vector<std::complex<double>> z((size_t)(secs * FS), {0, 0});
+            addAm(z, programme(secs, 100 + i, c.top), FC, 1.0, 0.3);
+            if (c.nbLevel > 0) addAm(z, programme(secs, 200 + i, c.nbTop), FC + c.nbOff, c.nbLevel, 0.3);
+            const auto iq = toF(z, c.noise, 300 + i);
+            const bool ecss = c.mode == M::ECSS_U;
+            const AmRun r = runAmAuto(iq, c.mode, FC, ecss ? 7000 : 14000);
+            w[i] = median(r.widths, 12);
+            std::printf("   %-52s width median %.2f kHz (after 12 s), %d changes after that; autoWide %d\n", c.name, w[i] / 1000,
+                        changes(r.widths, 12), r.last.autoWide);
+            ok(r.last.autoWide && r.last.autoCut, "…AUTO reports the width it plays (autoWide, autoCut)");
+        }
+        ok(w[0] >= 4000 && w[0] <= 5500, "SAM: a 4.5 kHz broadcast closes to its own audio (4…5.5 kHz) from 7");
+        ok(w[1] >= 4000 && w[1] <= 5500, "AM (envelope): the same");
+        ok(w[2] >= 8000, "a strong, wide station OPENS past the listener's 7 kHz (≥ 8 kHz)");
+        ok(w[3] < w[2] - 1000 && w[3] >= 2500, "the same programme weak: narrower than strong, never under 2.5 kHz");
+        ok(w[4] <= 5000, "AM under a 9 kHz neighbour's splatter: narrows below it (≤ 5 kHz)");
+        ok(w[5] >= 5000, "SAM-U with the neighbour on the OTHER side: keeps its own sideband's width (≥ 5 kHz)");
+        ok(w[6] >= 4000 && w[6] <= 5500, "ECSS-U: one-sided, fits the audio (4…5.5 kHz)");
+    }
+    {   // retune keeps the width; AUTO off gives the listener's back
+        const double secs = 30;
+        std::vector<std::complex<double>> z((size_t)(secs * FS), {0, 0});
+        addAm(z, programme(secs, 77, 4500), FC, 1.0, 0.3);
+        const auto iq = toF(z, 0.08, 78);
+        const AmRun r = runAmAuto(iq, M::SAM, FC, 14000, true, 150);   // retune at 15 s
+        const float before = r.widths[13], after = r.widths[15];
+        std::printf("   retune at 15 s: width %.2f → %.2f kHz\n", before / 1000, after / 1000);
+        ok(before < 6000 && std::fabs(after - before) < 1.0f, "a retune keeps the width being played (no snap back to the listener's)");
+        const AmRun o = runAmAuto(iq, M::SAM, FC, 14000, true, -1, 150);  // AUTO off at 15 s
+        std::printf("   AUTO off at 15 s: edges %.0f / %.0f Hz, autoWide %d\n", o.last.edgeLoHz, o.last.edgeHiHz, o.last.autoWide);
+        ok(!o.last.autoWide && o.last.edgeHiHz == 7000.0f, "AUTO off: the listener's own 7 kHz again (the chain is rebuilt)");
+    }
+    {   // noise only: no carrier, no lock — the width it started with, never anything wild
+        std::vector<std::complex<double>> z((size_t)(15 * FS), {0, 0});
+        const auto iq = toF(z, 0.05, 79);
+        const AmRun r = runAmAuto(iq, M::SAM, FC, 14000);
+        ok(r.last.edgeHiHz >= 2500 && r.last.edgeHiHz <= 9000, "noise only: inside 2.5…9 kHz");
+    }
     std::printf("── retune and switch ──\n");
     {   // a retune clears every verdict: drive the class directly
         AutoPassband ap; ap.configure(AutoPassband::Kind::SSB, 12000, 4000);

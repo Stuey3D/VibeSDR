@@ -509,7 +509,9 @@ void SyncAm::measure_(const float* yI, const float* yQ, int n) {
         const int half = mN_ / 2;
         // ★ b101 wide auto: a running mean while it warms up (an EMA seeded by its first frame still gives that one frame
         //   half the weight after 25 frames — the first verdict would be a verdict on 0.1 s)
-        const float a = mFrames_ == 0 ? 1.0f : (autoWide_() ? std::max(mAlpha_, 1.0f / (float)(mFrames_ + 1)) : mAlpha_);
+        //   ★ and ~8 s, not 4: short-wave fading cycles over seconds, and at 4 s weak 6150 kHz's width followed them
+        //     (2.5 ↔ 4.5 kHz through its first minute)
+        const float a = mFrames_ == 0 ? 1.0f : (autoWide_() ? std::max(0.0125f, 1.0f / (float)(mFrames_ + 1)) : mAlpha_);
         /* ★★ b101 wide auto measures in CARRIER-REFERENCED units — the audio is levelled on the carrier, so this is the
          *  programme and noise the listener hears, and a gain step or a capture's level ramp (20 dB in the first 10 s of
          *  the 12-02 RX888 grabs) moves nothing. Measured in absolute units the minimum statistics lagged the ramp and
@@ -865,8 +867,8 @@ SyncAm::Status SyncAm::status() const {
  *    interference  = the dirtier side's excess over the programme;
  *  and each detector's band S/N from those (envelope / stereo: 4S/(Nl+Il+Nu+Iu); SAM, which weighs the sides, the
  *  maximum-ratio sum S/(Nl+Il) + S/(Nu+Iu); one sideband: S/(N+I)). The edge is the top of the last band from 1.5 kHz
- *  up that still stands clear enough — within 10 dB of the programme's own core, between 3 and 10 dB (keepFor) — stopping
- *  at two poor bands running or one hopeless one (a whistle). */
+ *  up that still stands clear enough — within 10 dB of the programme's own core, between 5 and 10 dB (keepFor), judged on a
+ *  750 Hz running mean — stopping at one hopeless band on its own (a whistle). */
 namespace { constexpr float kMinBias = 2.0f; }   // long-term power ÷ its 6 s minimum, on noise alone (measured, §13)
 void SyncAm::measureBands_() {
     if (nbM_ <= 0 || (int)binBand_.size() < mN_ / 2) return;
@@ -940,22 +942,28 @@ void SyncAm::decideWide_() {
     /* ★★ THE BAR IS THE STATION'S OWN (measured: an absolute 10 dB put weak 6150 kHz, whose whole programme stands only
      *  8-13 dB clear, on the 2.5 kHz floor for 70 s). A band is kept while it stands within 10 dB of the programme's
      *  CORE (300-2000 Hz, median band) — but never needs more than keepLin_ (10 dB: a strong station opens to its own
-     *  audio limit) and never gets away with under 3 dB (a band no better than the noise is not programme). */
+     *  audio limit) and never gets away with under 5 dB (measured on a weak wide synthetic: at a 3 dB floor bands only
+     *  5-7 dB clear were kept to 8.5 kHz — a band whose noise is half its programme is hiss, not treble). */
     auto keepFor = [&](const double* snr) {
         double c[8]; int m = 0;
         for (int b = 0; b < nb && m < 8; ++b) if (f0(b) >= 300.0 && f0(b) < 2000.0) c[m++] = snr[b];
         if (!m) return (double)keepLin_;
         std::sort(c, c + m);
-        return std::max(2.0, std::min((double)keepLin_, c[m / 2] / 10.0));
+        return std::max(3.2, std::min((double)keepLin_, c[m / 2] / 10.0));
     };
     double keep = keepLin_;
+    /* ★ The scan judges a 750 Hz running mean of band S/N (this band and its two neighbours), not each 250 Hz band alone:
+     *  music's treble comes and goes band by band, and judged alone one quiet band at 2.6 kHz on weak 6150 kHz stopped
+     *  the scan and flipped the width 2.5 ↔ 4.2 kHz all through its first minute. A hopeless single band (a whistle,
+     *  a neighbour's carrier: under an eighth of the bar) still stops it on its own. */
     auto edgeOf = [&](const double* snr) {
         keep = keepFor(snr);
         double e = 1500.0;
         for (int b = 0; b < nb; ++b) {
             if (f0(b) < 1500.0) continue;
-            if (snr[b] >= keep) { e = f0(b) + 250.0; continue; }
-            if (snr[b] < keep / 8.0 || b + 1 >= nb || snr[b + 1] < keep) break;   // two poor bands running, or a hopeless one
+            const double m3 = (snr[std::max(0, b - 1)] + snr[b] + snr[std::min(nb - 1, b + 1)]) / 3.0;
+            if (snr[b] < keep / 8.0 || m3 < keep) break;
+            e = f0(b) + 250.0;
         }
         return std::max((double)autoMin_, std::min((double)autoMax_, e));
     };
