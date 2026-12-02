@@ -1,0 +1,99 @@
+// test-setup-rx888-onboard.mjs — ★★★ b101 RX888 ONBOARDING + DECODE BY FAMILY on the Setup page (Stuart 12-02).
+// The page's own functions, lifted out of vibe_setup_page.h and driven with fake benchmarks — no browser, no radio, silent:
+//   1. the preset's values (locked range, ADC 64.8 MS/s = span 0–32.4 MHz, RF centre 16.2 MHz, VibeAGC on + locked) and
+//      the figures main.cpp forces for an RX888 (the same centre and rate, so the two cannot disagree);
+//   2. the banner's gate: suggested (tap = apply) ONLY when the wide benchmark kept up at 32.4 MS/s; otherwise it says what
+//      the benchmark recommends instead, and the preset stays (the benchmark sets the default, never hides);
+//   3. the 129.6 MS/s confirm: its words (heat, damage without stronger cooling, forum threads), and the rate list's words;
+//   4. "Not recommended" (Decode everything, each family, the chosen total): from the benchmark's CPU figures and the slots,
+//      with the reason in CPU %; unmeasured = no badge;
+//   5. the markup: drawn only for driver "rx888", the 129.6 confirm wired in the capture phase, "(test build)" gone.
+//   node scripts/test-setup-rx888-onboard.mjs
+import { readFileSync } from 'node:fs';
+const root = new URL('..', import.meta.url).pathname;
+const page = readFileSync(root + 'android/app/src/main/cpp/vibe_setup_page.h', 'utf8');
+const mainCpp = readFileSync(root + 'vibeserver/main.cpp', 'utf8');
+let fails = 0, passes = 0;
+const ok = (c, what) => { console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); c ? passes++ : fails++; };
+const grab = (name) => { const m = page.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`)); ok(!!m, `setup page has ${name}()`); return m ? m[0] : ''; };
+const konst = (name) => { const m = page.match(new RegExp(`const ${name} = \\{[\\s\\S]*?\\};`)); ok(!!m, `setup page has ${name}`); return m ? m[0] : ''; };
+const src = [konst('BG_FAM_ROWS'), ...['rx888PresetValues', 'rx888PresetMatches', 'rx888RateLabel', 'rx888WideConfirmText', 'rx888Verdict',
+  'rx888BannerHtml', 'bgPlanCost'].map(grab)].join('\n');
+// eslint-disable-next-line no-new-func
+const f = new Function(`${src}\nreturn { rx888PresetValues, rx888PresetMatches, rx888RateLabel, rx888WideConfirmText, rx888Verdict, rx888BannerHtml, bgPlanCost };`)();
+
+console.log('── 1. the preset ──');
+const p = f.rx888PresetValues();
+ok(p.mode === 'locked' && p.rate === 32400000 && p.adcHz === 64800000 && p.lockFreqKhz === 16200, 'locked range, complex 32.4 MS/s (ADC 64.8), centre 16 200 kHz');
+ok(p.loMHz === 0 && p.hiMHz === 32.4 && p.agcLock === 1 && p.rtlAgc === true, 'span 0–32.4 MHz, VibeAGC on and locked');
+ok(p.rate === p.adcHz / 2 && p.lockFreqKhz * 1e3 === p.adcHz / 4, 'the server\'s own rule: rate = ADC/2, centre = ADC/4');
+ok(/o\.rate = adc \/ 2\.0; o\.lockRate = adc \/ 2\.0; o\.lockFreq = adc \/ 4\.0;/.test(mainCpp), 'main.cpp still forces the same centre and rate for an RX888');
+ok(f.rx888PresetMatches({ mode: 'locked', agcLock: 1 }, '32400000', '16200'), 'matches: the button reads "on"');
+ok(!f.rx888PresetMatches({ mode: 'locked', agcLock: 0 }, '32400000', '16200'), 'AGC lock off: not the preset');
+ok(!f.rx888PresetMatches({ mode: 'locked', agcLock: 1 }, '64800000', '32400'), '129.6 MS/s: not the preset');
+
+console.log('── 2. the banner\'s gate (the wide benchmark at 32.4 MS/s) ──');
+const SER = '0009070201012B2F';
+const cap = (hz, okk, pct) => ({ rates: [{ hz, lockedOk: okk, lockedHottestPct: pct, perListenerPct: 1 }] });
+const vOk = f.rx888Verdict({ wide: { [SER]: { capture: cap(32400000, true, 41), usb: { ok: true } } } }, SER);
+ok(vOk.state === 'ok' && vOk.pct === 41, 'the RX888\'s own wide run kept up: ok (41 %)');
+const bOk = f.rx888BannerHtml(vOk);
+ok(bOk.go && /0–64 MHz SDR detected/.test(bOk.html) && /Suggested: <b>Locked range, 0–32 MHz, 16\.2 MHz centre<\/b>/.test(bOk.html),
+   'banner: "0–64 MHz SDR detected — suggested: Locked range, 0–32 MHz, 16.2 MHz centre", tappable');
+const vSlow = f.rx888Verdict({ wide: { [SER]: { capture: cap(32400000, false, 96), usb: { ok: true } } } }, SER);
+const bSlow = f.rx888BannerHtml(vSlow);
+ok(vSlow.state === 'slow' && !bSlow.go && /not suggested on this machine/.test(bSlow.html) && /96% of a core/.test(bSlow.html),
+   'too slow: NOT suggested, says the measured 96 %');
+ok(/faster machine/.test(bSlow.html) && /Decode everything<\/b> off/.test(bSlow.html) && /preset below still applies/.test(bSlow.html),
+   '…says what it recommends instead, and the preset stays');
+const vUsb = f.rx888Verdict({ wide: { [SER]: { capture: cap(32400000, true, 30), usb: { ok: false, why: '97.10 % delivered' } } } }, SER);
+ok(vUsb.state === 'usb' && !f.rx888BannerHtml(vUsb).go && /USB&nbsp;3 port/.test(f.rx888BannerHtml(vUsb).html), 'USB bus dropped samples: not suggested, a USB 3 port recommended');
+const vNot = f.rx888Verdict({ wide: {} }, SER), bNot = f.rx888BannerHtml(vNot);
+ok(vNot.state === 'unmeasured' && !bNot.go && /Run the wide benchmark/.test(bNot.html) && /data-rxgo="bench"/.test(bNot.html), 'not measured: not suggested, a link to run the wide benchmark');
+ok(f.rx888Verdict(null, SER).state === 'unmeasured', 'no benchmark at all: unmeasured');
+const vOther = f.rx888Verdict({ wide: { usrp1: { capture: cap(32000000, true, 50) } } }, SER);
+ok(vOther.state === 'ok', 'a USRP measured at 32 MS/s on this machine counts (the same work, within 1 MS/s)');
+ok(f.rx888Verdict({ wide: { usrp1: { capture: cap(16000000, true, 20) } } }, SER).state === 'unmeasured', '…16 MS/s does not');
+ok(f.rx888Verdict({ capture: cap(32400000, false, 88) }, SER).state === 'slow', 'an older quick result\'s capture block counts too');
+ok(!/<img/.test(f.rx888BannerHtml({ state: 'usb', why: '<img src=x>' }).html), 'benchmark text is escaped');
+
+console.log('── 3. 129.6 MS/s ──');
+const t = f.rx888WideConfirmText();
+ok(/very hot/.test(t) && /damage/.test(t) && /stronger cooling/.test(t) && /forums/.test(t) && /anyway\?$/.test(t), 'the confirm: very hot, may damage it without stronger cooling, forum threads, "…anyway?"');
+ok(/64\.8 MS\/s \(0–32\.4 MHz\) covers all of HF/.test(t), '…and names the recommended rate');
+ok(/ADC 64\.8 MS\/s \(recommended\)/.test(f.rx888RateLabel(32400000)) && /ADC 129\.6 MS\/s \(advanced: runs very hot\)/.test(f.rx888RateLabel(64800000))
+   && f.rx888RateLabel(2400000) === '', 'the rate list: span + ADC rate words for the RX888 only');
+ok(/sel\.addEventListener\("change", \(e\) => \{[\s\S]*?rx888WideConfirmText\(\)\)\) \{[\s\S]*?e\.stopImmediatePropagation\(\);[\s\S]*?\}, true\);/.test(page),
+   'the confirm runs in the CAPTURE phase and a cancel stops the other listeners');
+ok(/RX888_RATE_PREV = rateSel\.value;/.test(page), 'the rate drawn from the radio is what a cancel goes back to');
+ok(/32&nbsp;MHz low-pass filter in front of it keeps 10&nbsp;m and 12&nbsp;m clean/.test(page), 'the 10 / 12 m alias note is still in the RX888 card');
+
+console.log('── 4. "Not recommended" ──');
+const bench = (pcts, cores) => ({ cores, rows: Object.entries(pcts).map(([id, pct]) => ({ id, pct, grade: 'green' })) });
+const ev = [{ id: 'dsc', decoders: 6, vfos: 6 }, { id: 'band', decoders: 12, vfos: 12 }, { id: 'hfdl', decoders: 105, vfos: 13 }, { id: 'wefax', decoders: 67, vfos: 9 }];
+const fast = f.bgPlanCost(ev, bench({ dec_dsc: 0.3, dec_ft8band: 2, dec_cwskim: 1, dec_hfdl: 0.8, dec_wefax: 0.4 }, 16), 128);
+ok(fast.measured && !fast.notRec && fast.reason === '' && fast.decoders === 190 && fast.vfos === 40, 'a 16-core box: fits, no badge (190 decoders in 40 VFOs)');
+ok(Math.round(fast.corePct) === Math.round(6 * 0.3 + 12 * 3 + 105 * 0.8 + 67 * 0.4), 'the estimate: each family\'s decoders × its rows\' % of a core');
+const pi = f.bgPlanCost(ev, bench({ dec_dsc: 3, dec_ft8band: 20, dec_cwskim: 8, dec_hfdl: 6, dec_wefax: 4 }, 4), 64);
+ok(pi.notRec && /Not recommended on this box: by the benchmark’s figures it needs about \d+% of one core, and this box keeps about 210% \(4 cores, one left for the radio\)/.test(pi.reason) && /still runs/.test(pi.reason),
+   'a Pi: Not recommended, the reason in CPU % from the benchmark, and it still runs');
+const slots = f.bgPlanCost(ev, bench({ dec_dsc: 0.1 }, 16), 20);
+ok(slots.notRec && /needs 40 decoder slots and this server has 20/.test(slots.reason), 'more VFOs than decoder slots: Not recommended, said why');
+const none = f.bgPlanCost(ev, null, 0);
+ok(!none.measured && !none.notRec, 'no benchmark: no badge (the summary asks for the quick benchmark instead)');
+ok(f.bgPlanCost([{ id: 'dsc', decoders: 0, vfos: 0 }], bench({ dec_dsc: 99 }, 1), 1).notRec === false, 'a family with nothing in range costs nothing');
+
+console.log('── 5. the markup ──');
+ok(/<div class="rxOnboard hide" id="rx888Onboard">/.test(page) && /const is = !!r && String\(r\.driver \|\| ""\) === "rx888";/.test(page), 'the onboarding panel is drawn for an RX888 only');
+const at = (s) => page.indexOf(s);
+ok(at('id="rx888Onboard"') > 0 && at('id="rx888Onboard"') < at('id="usageCard"'), '…above the operating modes');
+ok(!/<h2>RX888/.test(page), '…not a collapsible section (no <h2>), so the banner is never folded away');
+ok(/<span><b>Decode everything<\/b><\/span><span class="notRec hide" id="bgEvNotRec">Not recommended<\/span>/.test(page), 'Decode everything: "(test build)" dropped, the badge beside it');
+ok(!/Decode everything \(test build\)/.test(page), 'no "(test build)" left on the page');
+for (const fam of ['dsc', 'navtex', 'band', 'hfdl', 'wefax', 'rtty', 'ndb', 'sstv'])
+  ok(new RegExp(`${fam}: \\[`).test(page), `family ${fam} has its benchmark rows`);
+ok(/HW_PREFIX \+ "\/vibeserver\/bgplan\?"/.test(page), 'the family plan comes from the server (GET /vibeserver/bgplan)');
+ok(/if \(famAny\) out\.families = bgModel\.families\.slice\(\);/.test(page) && /out\.famCentre = Math\.round\(bgModel\.famCentre\)/.test(page), 'the save carries families and an unlocked radio\'s centre');
+
+console.log(`\n${passes} passed, ${fails} failed`);
+process.exit(fails ? 1 : 0);

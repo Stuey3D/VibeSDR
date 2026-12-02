@@ -19,7 +19,9 @@ static bool hasRate(const std::vector<double>& v, double r) { for (double x : v)
 int main() {
     // ── which radios get the WIDE BENCHMARK ──
     ok(benchprof::wideCapable("usrp") && benchprof::wideCapable("hackrf") && benchprof::wideCapable("sdrplay")
-       && benchprof::wideCapable("airspy"), "wide: USRP, HackRF, SDRplay, Airspy R2/Mini");
+       && benchprof::wideCapable("airspy") && benchprof::wideCapable("rx888"), "wide: USRP, HackRF, SDRplay, Airspy R2/Mini, RX888");
+    ok(benchhw::offlineRates("rx888").size() == 1 && hasRate(benchhw::offlineRates("rx888"), 32.4e6)
+       && benchhw::wideCandidates("rx888").empty(), "RX888: measured at 32.4 MS/s only (0-32.4 MHz); 129.6 never offered");
     ok(!benchprof::wideCapable("rtl") && !benchprof::wideCapable("rtlsdr") && !benchprof::wideCapable("airspyhf")
        && !benchprof::wideCapable("icom") && !benchprof::wideCapable(""), "not wide: RTL, Airspy HF+, Icom, nothing");
 

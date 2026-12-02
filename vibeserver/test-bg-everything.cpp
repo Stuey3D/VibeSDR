@@ -97,6 +97,63 @@ static void planChecks() {
     ok(!bg::validate(hand, kRate, err, 0, kLock) && err.find("Decode everything") != std::string::npos, "a hand-made HFDL stations VFO is refused: " + err);
 }
 
+/** ★★★ b101 DECODE BY FAMILY (Stuart 12-02): the owner picks WHAT, the server makes the VFOs — selection → VFOs, the window
+ *  clipping (an unlocked radio's chosen centre), single stations switched off, the setting's round trip, the page's query. */
+static void familyChecks() {
+    std::printf("── decode by family ──\n");
+    namespace ev = bg::everything;
+    const auto all = ev::build(kLock, kRate);
+    ev::Select none; none.all = false;
+    const auto empty = ev::build(kLock, kRate, none);
+    ok(empty.vfos() == 0 && empty.decoders() == 0, "no family chosen: no VFOs");
+    bool listed = true;
+    for (const auto& c : empty.cats) if (c.items.empty() || c.chosen) listed = false;
+    ok(listed && empty.cats.size() == ev::familyIds().size(), "…but every family still lists its stations (for the page)");
+    ev::Select dsc; dsc.all = false; dsc.families = { "dsc", "hfdl" };
+    const auto two = ev::build(kLock, kRate, dsc);
+    int d = 0, h = 0, other = 0;
+    for (const auto& c : two.cats) { if (c.id == "dsc") d = c.decoders; else if (c.id == "hfdl") h = c.decoders; else other += c.decoders; }
+    int allH = 0; for (const auto& c : all.cats) if (c.id == "hfdl") allH = c.decoders;
+    ok(d == 6 && h == allH && other == 0, "DSC + HFDL chosen: exactly those (" + std::to_string(d) + " + " + std::to_string(h) + ")");
+    bool onlyThose = true;
+    for (const auto& v : two.profile.vfos) if (v.dec != "dsc" && v.dec != "hfdl-stations") onlyThose = false;
+    ok(onlyThose && two.vfos() < two.decoders(), "the server packs them: " + std::to_string(two.decoders()) + " decoders in " + std::to_string(two.vfos()) + " VFOs");
+    // ★ a station switched off
+    ev::Select sk = dsc; sk.skip = { "dsc:2187.5", "hfdl:21934" };
+    const auto less = ev::build(kLock, kRate, sk);
+    int d2 = 0, h2 = 0; bool offSeen = false;
+    for (const auto& c : less.cats) { if (c.id == "dsc") d2 = c.decoders; if (c.id == "hfdl") h2 = c.decoders;
+                                      for (const auto& it : c.items) if (it.key == "dsc:2187.5" && it.off && it.in) offSeen = true; }
+    bool no2187 = true; for (const auto& v : less.profile.vfos) if (v.dec == "dsc" && std::fabs(v.hz - (2187500 - 1700)) < 1) no2187 = false;
+    ok(d2 == 5 && h2 == allH - 1 && offSeen && no2187, "single stations switched off: DSC 2187.5 and HFDL 21934 gone, listed as off");
+    // ★ an UNLOCKED radio's window: an RSP at 8 MS/s around 7 MHz
+    ev::Select w; w.all = false; w.families = { "dsc", "navtex", "band", "wefax" };
+    const auto win = ev::build(7000000, 8000000, w);
+    bool inside = true, outsideListed = false, bandOk = false;
+    for (const auto& v : win.profile.vfos) { if (v.hz > 0 && std::fabs(v.hz - 7e6) > bg::halfWindowHz(8e6) + 3000) inside = false;
+                                             for (double f : v.fax) if (std::fabs(f - 7e6) > bg::halfWindowHz(8e6) + 3000) inside = false; }
+    for (const auto& c : win.cats) for (const auto& it : c.items) {
+        if (it.key == "dsc:16804.5" && !it.in) outsideListed = true;
+        if (it.key == "band:40m" && it.in) bandOk = true;
+    }
+    ok(inside && outsideListed && bandOk && win.profile.centreHz == 7000000, "a chosen centre (7 MHz, 8 MS/s): only what fits, 40 m in, DSC 16804.5 'outside range'");
+    // ★ the setting round trip, and an older one unchanged
+    bg::Config c; std::string err;
+    ok(bg::parse("{\"on\":true,\"waitMin\":5,\"families\":[\"dsc\",\"hfdl\",\"bogus\",\"dsc\"],\"skip\":[\"hfdl:21934\"],\"famCentre\":7000000,\"profiles\":[]}", c, err)
+       && c.families.size() == 2 && c.skip.size() == 1 && c.famCentreHz == 7000000, "families read (unknown + duplicate dropped), skip, famCentre");
+    bg::Config c2;
+    ok(bg::parse(bg::toJson(c), c2, err) && c2.families == c.families && c2.skip == c.skip && c2.famCentreHz == 7000000, "…and written back the same");
+    bg::Config old;
+    ok(bg::parse("{\"on\":true,\"waitMin\":5,\"profiles\":[]}", old, err) && bg::toJson(old).find("families") == std::string::npos
+       && bg::toJson(old).find("famCentre") == std::string::npos, "an older setting: no family keys appear");
+    // ★ the page's query (GET /vibeserver/bgplan)
+    const std::string q = ev::planFromQuery("GET /vibeserver/bgplan?centre=16200000&rate=32400000&fam=dsc%2Cnavtex&skip=navtex%3A424 HTTP/1.1");
+    ok(q.find("\"wholeHf\":true") != std::string::npos && q.find("\"k\":\"navtex:424\",\"l\":\"NAVTEX 424 kHz\",\"in\":true,\"off\":true") != std::string::npos,
+       "the query: families + an escaped skip, every item keyed");
+    ok(q.find("\"decoders\":9,") != std::string::npos, "…DSC 6 + NAVTEX 3 = 9 decoders");
+    ok(ev::planFromQuery("GET /vibeserver/bgplan?rate=1 HTTP/1.1").find("error") != std::string::npos, "no centre: refused in words");
+}
+
 /** ★★ The HFDL stations VFO DECODES: a real BgRunner (its own channeliser, 1.152 MS/s on 8.93 MHz), one VFO with four
  *  ground-station frequencies, and synthetic HFDL bursts (the test-hfdl modulator, 20 dB SNR) on one of them, interpolated
  *  up to the capture and put on that channel's carrier (dial + 1440 Hz) — fed in real time. The group decoder must report
@@ -289,7 +346,11 @@ static void bench(double seconds) {
 }
 
 int main() {
+    /* ★ b101 VIBE_EV_PLANQ="GET /vibeserver/bgplan?…": print the planner's answer to that request line and stop — the stub
+     *  server behind scripts/test-setup-rx888-shots.mjs answers the Setup page's family plan with the REAL planner this way. */
+    if (const char* q = std::getenv("VIBE_EV_PLANQ")) { std::printf("%s\n", bg::everything::planFromQuery(q).c_str()); return 0; }
     planChecks();
+    familyChecks();
     hfdlDecodes();
     if (const char* e = std::getenv("VIBE_EV_BENCH")) bench(std::max(5.0, std::atof(e)));
     std::printf("\n%d passed, %d failed\n", passes, fails);

@@ -28,7 +28,10 @@ export type BgSatPasses = { on: boolean; minEl: number; birds: { norad: number; 
   skim: boolean; skimMode: 'auto' | 'live' | 'catchup'; skimIq: boolean };
 /** ★★★ beta94 one capture holds a Meteor pass and the ORBCOMM band (backgroundCapsJson "satBoth"; null = an older engine). */
 export type BgSatBoth = { needHz: number; minRate: number; narrow: string[] };
-export type BgModel = { on: boolean; waitMin: number; keepInRange: boolean; profiles: BgProfile[]; sat: BgSatPasses };
+export type BgModel = { on: boolean; waitMin: number; keepInRange: boolean; profiles: BgProfile[]; sat: BgSatPasses;
+  /** ★★★ b101 the web Setup page's Decode everything / decode by family (vibe_bgdecode_config.h everything, families, skip,
+   *  famCentre) — not edited in the app, CARRIED: a save from the app must not switch off what the owner chose there. */
+  keep?: Record<string, unknown> };
 /** One downlink an unattended pass can keep (backgroundCapsJson "satPasses" — the engine's passKeepable list). */
 export type BgSatDownlink = { norad: number; label: string; name: string; what: string };
 export const BG_SAT_MIN_EL = [10, 20, 30, 45];
@@ -129,6 +132,7 @@ export function parseBg(json: string | null | undefined): BgModel {
       m.on = !!j.on;
       m.waitMin = j.waitMin > 0 ? +j.waitMin : 5;
       m.keepInRange = j.keepInRange !== false;
+      for (const k of ['everything', 'families', 'skip', 'famCentre']) if (j[k] !== undefined) (m.keep ??= {})[k] = j[k];   // ★★★ b101 carried
       const sp = j.satPasses && typeof j.satPasses === 'object' ? j.satPasses : null;
       if (sp) {
         const birds: { norad: number; label: string }[] = Array.isArray(sp.birds)
@@ -169,6 +173,7 @@ export function collectBg(m: BgModel): string {
     return q;
   }) };
   if (!m.keepInRange) out.keepInRange = false;   // ★ absent = on, as the engine reads it
+  if (m.keep) Object.assign(out, m.keep);         // ★★★ b101 the web page's family choice, carried untouched
   if (satAny) {
     out.satPasses = { on: m.sat.on, minEl: m.sat.minEl, birds: m.sat.birds };   // ★ V12 beta90, the Setup page's order
     if (m.sat.meteor) out.satPasses.meteor = true;            // ★★★ beta94, absent unless set

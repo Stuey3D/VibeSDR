@@ -40,7 +40,9 @@
 #include "decoders/digi_bands.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <string>
 #include <utility>
@@ -91,8 +93,13 @@ inline const std::vector<const char*>& bandOrder() {
     return v;
 }
 
-/** One line of the plan for the Setup card / admin page: a category, how many VFO rows (= decoder slots) and decoders. */
-struct Cat { std::string id, name; int vfos = 0, decoders = 0; std::string detail; };
+/** ★★★ b101 (Stuart 12-02: "make the background decoding profiles better suited for a wideband SDR") ONE STATION OR BAND
+ *  the owner can switch off — `key` is stable ("dsc:2187.5", "band:20m", "hfdl:21934", "wefax:4610", "rtty:4583", "ndb",
+ *  "sstv:14230"), `in` = inside the window (else the page greys it "outside range"), `off` = the owner switched it off. */
+struct Item { std::string key, label; bool in = false, off = false; };
+/** One line of the plan for the Setup card / admin page: a category (a FAMILY), how many VFO rows (= decoder slots) and
+ *  decoders, and every station/band of it with where it stands. `chosen` = the owner picked this family (or everything). */
+struct Cat { std::string id, name; int vfos = 0, decoders = 0; std::string detail; bool chosen = true; std::vector<Item> items; };
 struct Left { std::string what, why; };
 struct Plan {
     Profile profile;
@@ -101,6 +108,20 @@ struct Plan {
     int vfos() const { return (int)profile.vfos.size(); }
     int decoders() const { int n = 0; for (const auto& c : cats) n += c.decoders; return n; }
 };
+/** ★★★ b101 WHAT TO DECODE — everything, or the families the owner picked; minus the stations/bands switched off. */
+struct Select {
+    bool all = true;                     ///< Decode everything (the families list is then ignored)
+    std::vector<std::string> families;   ///< "dsc" "navtex" "band" "hfdl" "wefax" "rtty" "ndb" "sstv"
+    std::vector<std::string> skip;       ///< Item keys switched off
+    bool wants(const std::string& cat) const { return all || std::find(families.begin(), families.end(), cat) != families.end(); }
+    bool skips(const std::string& key) const { return std::find(skip.begin(), skip.end(), key) != skip.end(); }
+};
+/** The families, in the plan's order (= the runner's priority). */
+inline const std::vector<std::string>& familyIds() {
+    static const std::vector<std::string> v = { "dsc", "navtex", "band", "hfdl", "wefax", "rtty", "ndb", "sstv" };
+    return v;
+}
+inline bool isFamily(const std::string& id) { const auto& f = familyIds(); return std::find(f.begin(), f.end(), id) != f.end(); }
 
 /** ★ Is Decode everything offered on this radio? A locked window holding every amateur HF band 160–10 m. */
 inline bool offered(double rate, double lockCentre, std::string& why) {
@@ -119,8 +140,11 @@ inline bool offered(double rate, double lockCentre, std::string& why) {
 
 inline std::string khzS(double khz) { char b[32]; std::snprintf(b, sizeof b, "%g", khz); return b; }
 
-/** ★★ THE PLAN for a window at `centre` / `rate` (the radio's locked one). Everything outside it is listed in `left`. */
-inline Plan build(double centre, double rate) {
+/** ★★ THE PLAN for a window at `centre` / `rate` (the radio's locked one, or the RF centre the owner chose for an unlocked
+ *  radio) and the owner's choice `sel` (default: everything). Every station of every family is listed in its Cat's items
+ *  (inside the window or not, chosen or not) so the Setup page can draw the choice; only the chosen ones inside the window
+ *  that are not switched off become VFOs. Everything chosen but outside the window is listed in `left`. */
+inline Plan build(double centre, double rate, const Select& sel = Select{}) {
     installBandSpan();
     Plan pl;
     Profile& p = pl.profile;
@@ -129,32 +153,41 @@ inline Plan build(double centre, double rate) {
     // ★ the runner's own rule (place): a VFO's dial inside halfWindowHz; a Band VFO's whole span inside it + 3 kHz
     auto inWin = [&](double hz, double w = 0) { return rate <= 0 || std::fabs(hz - centre) + w <= half + (w > 0 ? 3000.0 : 0.0); };
     auto add = [&](double hz, const char* mode, const char* dec) { Vfo v; v.hz = hz; v.mode = mode; v.dec = dec; p.vfos.push_back(v); };
+    /* One station: listed; a VFO (via `use`) only when its family is chosen, it is inside and not switched off. */
+    auto item = [&](Cat& c, const std::string& key, const std::string& label, bool in) {
+        Item it; it.key = key; it.label = label; it.in = in; it.off = sel.skips(key);
+        c.items.push_back(it);
+        if (c.chosen && !in) pl.left.push_back({ label, "outside this radio's window" });
+        return c.chosen && in && !it.off;
+    };
+    auto cat = [&](const char* id, const char* name) { Cat c{ id, name }; c.chosen = sel.wants(id); return c; };
 
     // 1. DSC
-    { Cat c{ "dsc", "DSC (MF/HF distress and safety)" };
-      for (double k : dscKhz()) { if (inWin(k * 1e3)) { add(k * 1e3 - 1700.0, "usb", "dsc"); c.vfos++; c.decoders++; c.detail += (c.detail.empty() ? "" : ", ") + khzS(k); }
-                                  else pl.left.push_back({ "DSC " + khzS(k) + " kHz", "outside this radio's window" }); }
+    { Cat c = cat("dsc", "DSC (MF/HF distress and safety)");
+      for (double k : dscKhz()) if (item(c, "dsc:" + khzS(k), "DSC " + khzS(k) + " kHz", inWin(k * 1e3))) {
+          add(k * 1e3 - 1700.0, "usb", "dsc"); c.vfos++; c.decoders++; c.detail += (c.detail.empty() ? "" : ", ") + khzS(k); }
       pl.cats.push_back(c); }
     // 2. NAVTEX
-    { Cat c{ "navtex", "NAVTEX" };
-      for (double k : navtexKhz()) { if (inWin(k * 1e3)) { add(k * 1e3 - 500.0, "usb", "navtex"); c.vfos++; c.decoders++; c.detail += (c.detail.empty() ? "" : ", ") + khzS(k); }
-                                     else pl.left.push_back({ "NAVTEX " + khzS(k) + " kHz", "outside this radio's window" }); }
+    { Cat c = cat("navtex", "NAVTEX");
+      for (double k : navtexKhz()) if (item(c, "navtex:" + khzS(k), "NAVTEX " + khzS(k) + " kHz", inWin(k * 1e3))) {
+          add(k * 1e3 - 500.0, "usb", "navtex"); c.vfos++; c.decoders++; c.detail += (c.detail.empty() ? "" : ", ") + khzS(k); }
       pl.cats.push_back(c); }
     // 3. Band skimmers — every amateur band in the window (FT8/FT4/WSPR/FST4/JS8/FT2/JTTY/PSK + CW/RTTY/wide-PSK chips)
-    { Cat c{ "band", "Band skimmers (FT8, FT4, WSPR, FST4/FST4W, JS8, FT2, JTTY, PSK + CW, RTTY, wide PSK)" };
+    { Cat c = cat("band", "Band skimmers (FT8, FT4, WSPR, FST4/FST4W, JS8, FT2, JTTY, PSK + CW, RTTY, wide PSK)");
       for (const char* id : bandOrder()) {
           const digi::Band* b = digi::bandById(id);
           if (!b) continue;
           BandSpan sp;
-          if (!bandSpan(b->loHz + 1, sp)) { pl.left.push_back({ std::string("Band ") + b->name, "no registered digital mode on it" }); continue; }
+          if (!bandSpan(b->loHz + 1, sp)) { if (c.chosen) pl.left.push_back({ std::string("Band ") + b->name, "no registered digital mode on it" }); continue; }
           // ★ the band's span names it; any frequency inside it does — the span's centre, as the Setup page stores
-          if (!inWin(sp.centreHz, std::max(sp.centreHz - sp.loHz, sp.hiHz - sp.centreHz))) { pl.left.push_back({ std::string("Band ") + b->name, "outside this radio's window" }); continue; }
+          const bool in = inWin(sp.centreHz, std::max(sp.centreHz - sp.loHz, sp.hiHz - sp.centreHz));
+          if (!item(c, std::string("band:") + id, std::string("Band ") + b->name, in)) continue;
           add(sp.centreHz, "usb", "spots-band"); c.vfos++; c.decoders++;
           c.detail += (c.detail.empty() ? "" : ", ") + std::string(b->name);
       }
       pl.cats.push_back(c); }
     // 4. HFDL — one "HFDL stations" VFO per aeronautical band (frequencies within 400 kHz of the last), ≤ kMaxHfdlFreqs each
-    { Cat c{ "hfdl", "HFDL (every ground station's frequency)" };
+    { Cat c = cat("hfdl", "HFDL (every ground station's frequency)");
       std::vector<double> f;
       for (double k : hfdlKhz()) { const double hz = k * 1e3; if (std::find(f.begin(), f.end(), hz) == f.end()) f.push_back(hz); }
       std::sort(f.begin(), f.end());
@@ -168,23 +201,23 @@ inline Plan build(double centre, double rate) {
           grp.clear();
       };
       for (double hz : f) {
-          if (!inWin(hz)) { pl.left.push_back({ "HFDL " + khzS(hz / 1e3) + " kHz", "outside this radio's window" }); continue; }
+          if (!item(c, "hfdl:" + khzS(hz / 1e3), "HFDL " + khzS(hz / 1e3) + " kHz", inWin(hz))) continue;
           if (!grp.empty() && (hz - grp.back() > 400e3 || grp.size() >= kMaxHfdlFreqs)) flush();
           grp.push_back(hz);
       }
       flush();
       pl.cats.push_back(c); }
     // 5. WEFAX — every station frequency in the window, ≤ kMaxFaxFreqs a VFO, lowest first
-    { Cat c{ "wefax", "WEFAX (every station in the NWS worldwide schedule)" };
-      std::vector<double> f;
+    { Cat c = cat("wefax", "WEFAX (every station in the NWS worldwide schedule)");
+      std::vector<double> all, f;
       for (const auto& st : wefaxst::stations()) for (double k : st.khz) {
           const double hz = k * 1e3;
-          bool dup = false; for (double x : f) if (wefaxst::sameHz(x, hz)) dup = true;
-          if (dup) continue;
-          if (!faxInWindow(hz, centre, rate)) { pl.left.push_back({ "WEFAX " + wefaxst::label(hz), "outside this radio's window" }); continue; }
-          f.push_back(hz);
+          bool dup = false; for (double x : all) if (wefaxst::sameHz(x, hz)) dup = true;
+          if (!dup) all.push_back(hz);
       }
-      std::sort(f.begin(), f.end());
+      std::sort(all.begin(), all.end());
+      for (double hz : all)
+          if (item(c, "wefax:" + khzS(hz / 1e3), "WEFAX " + wefaxst::label(hz), faxInWindow(hz, centre, rate))) f.push_back(hz);
       for (size_t i = 0; i < f.size(); i += kMaxFaxFreqs) {
           Vfo v; v.hz = 0; v.mode = "usb"; v.dec = "wefax-stations";
           v.fax.assign(f.begin() + (long)i, f.begin() + (long)std::min(f.size(), i + kMaxFaxFreqs));
@@ -193,20 +226,27 @@ inline Plan build(double centre, double rate) {
       c.detail = std::to_string(f.size()) + " frequencies";
       pl.cats.push_back(c); }
     // 6. Weather RTTY (non-amateur): DWD, 50 Bd / 450 Hz
-    { Cat c{ "rtty", "Weather RTTY (DWD Pinneberg, 50 Bd / 450 Hz)" };
-      for (double k : dwdRttyKhz()) { if (inWin(k * 1e3)) { add(k * 1e3 - 1000.0, "usb", "rtty-weather"); c.vfos++; c.decoders++; c.detail += (c.detail.empty() ? "" : ", ") + khzS(k); }
-                                      else pl.left.push_back({ "DWD RTTY " + khzS(k) + " kHz", "outside this radio's window" }); }
+    { Cat c = cat("rtty", "Weather RTTY (DWD Pinneberg, 50 Bd / 450 Hz)");
+      for (double k : dwdRttyKhz()) if (item(c, "rtty:" + khzS(k), "DWD RTTY " + khzS(k) + " kHz", inWin(k * 1e3))) {
+          add(k * 1e3 - 1000.0, "usb", "rtty-weather"); c.vfos++; c.decoders++; c.detail += (c.detail.empty() ? "" : ", ") + khzS(k); }
       pl.cats.push_back(c); }
     // 7. NDB — the skimmer over as much of 190–535 kHz as the window holds
-    { Cat c{ "ndb", "NDB skimmer (190\xe2\x80\x93" "535 kHz)" };
+    { Cat c = cat("ndb", "NDB skimmer (190\xe2\x80\x93" "535 kHz)");
       double lo = 0, hi = 0;
-      if (ndbSegment(centre, rate, lo, hi)) { add(0, "usb", "ndb-skim"); c.vfos = c.decoders = 1; char b[64]; std::snprintf(b, sizeof b, "%.0f\xe2\x80\x93%.0f kHz", lo / 1e3, hi / 1e3); c.detail = b; }
-      else pl.left.push_back({ "NDB skimmer", "under 100 kHz of the NDB band is inside this radio's window" });
+      const bool in = ndbSegment(centre, rate, lo, hi);
+      if (in) { char b[64]; std::snprintf(b, sizeof b, "%.0f\xe2\x80\x93%.0f kHz", lo / 1e3, hi / 1e3); c.detail = b; }
+      Item it; it.key = "ndb"; it.label = in ? "NDB skimmer, " + c.detail : std::string("NDB skimmer"); it.in = in; it.off = sel.skips("ndb");
+      c.items.push_back(it);
+      if (c.chosen && !in) pl.left.push_back({ "NDB skimmer", "under 100 kHz of the NDB band is inside this radio's window" });
+      if (c.chosen && in && !it.off) { add(0, "usb", "ndb-skim"); c.vfos = c.decoders = 1; }
+      else if (!(c.chosen && in)) c.detail.clear();
       pl.cats.push_back(c); }
     // 8. SSTV
-    { Cat c{ "sstv", "SSTV calling frequencies" };
-      for (const auto& s : sstvDials()) { if (inWin(s.khz * 1e3)) { add(s.khz * 1e3, s.mode, "sstv"); c.vfos++; c.decoders++; c.detail += (c.detail.empty() ? "" : ", ") + khzS(s.khz) + " " + (std::string(s.mode) == "lsb" ? "LSB" : "USB"); }
-                                          else pl.left.push_back({ "SSTV " + khzS(s.khz) + " kHz", "outside this radio's window" }); }
+    { Cat c = cat("sstv", "SSTV calling frequencies");
+      for (const auto& s : sstvDials()) {
+          const std::string sb = std::string(s.mode) == "lsb" ? "LSB" : "USB";
+          if (!item(c, "sstv:" + khzS(s.khz), "SSTV " + khzS(s.khz) + " kHz " + sb, inWin(s.khz * 1e3))) continue;
+          add(s.khz * 1e3, s.mode, "sstv"); c.vfos++; c.decoders++; c.detail += (c.detail.empty() ? "" : ", ") + khzS(s.khz) + " " + sb; }
       pl.cats.push_back(c); }
 
     // ── left out, and why (the Setup card and the admin page say so) ──
@@ -227,12 +267,72 @@ inline std::string planJson(const Plan& pl) {
     for (size_t i = 0; i < pl.cats.size(); i++) {
         const auto& c = pl.cats[i];
         j += std::string(i ? "," : "") + "{\"id\":\"" + gallery::jsonEsc(c.id) + "\",\"name\":\"" + gallery::jsonEsc(c.name) + "\",\"vfos\":"
-           + std::to_string(c.vfos) + ",\"decoders\":" + std::to_string(c.decoders) + ",\"detail\":\"" + gallery::jsonEsc(c.detail) + "\"}";
+           + std::to_string(c.vfos) + ",\"decoders\":" + std::to_string(c.decoders) + ",\"detail\":\"" + gallery::jsonEsc(c.detail) + "\""
+           + ",\"chosen\":" + (c.chosen ? "true" : "false") + ",\"items\":[";
+        // ★★★ b101 every station / band of the family: k(ey), l(abel), in (the window), off (switched off by the owner)
+        for (size_t k = 0; k < c.items.size(); k++) {
+            const auto& it = c.items[k];
+            j += std::string(k ? "," : "") + "{\"k\":\"" + gallery::jsonEsc(it.key) + "\",\"l\":\"" + gallery::jsonEsc(it.label) + "\""
+               + (it.in ? ",\"in\":true" : "") + (it.off ? ",\"off\":true" : "") + "}";
+        }
+        j += "]}";
     }
     j += "],\"left\":[";
     for (size_t i = 0; i < pl.left.size(); i++)
         j += std::string(i ? "," : "") + "{\"what\":\"" + gallery::jsonEsc(pl.left[i].what) + "\",\"why\":\"" + gallery::jsonEsc(pl.left[i].why) + "\"}";
     return j + "]}";
+}
+
+/** ★★★ b101 GET /vibeserver/bgplan?centre=<Hz>&rate=<Hz>[&all=1][&fam=dsc,hfdl][&skip=hfdl:21934,...] — the Setup page's
+ *  live plan while the owner picks (before anything is saved): the same build() the runner uses, so the page can never
+ *  show a plan the server would not run. Pure: the request line in, the JSON out. Bounded: at most 400 skip keys. */
+inline std::string queryParam(const std::string& reqLine, const char* key) {
+    const size_t q = reqLine.find('?');
+    if (q == std::string::npos) return "";
+    const size_t end = reqLine.find(' ', q);
+    const std::string qs = reqLine.substr(q + 1, end == std::string::npos ? std::string::npos : end - q - 1);
+    const std::string k = std::string(key) + "=";
+    size_t at = 0;
+    while (at < qs.size()) {
+        const size_t amp = qs.find('&', at);
+        const std::string kv = qs.substr(at, amp == std::string::npos ? std::string::npos : amp - at);
+        if (kv.compare(0, k.size(), k) == 0) {
+            std::string v, raw = kv.substr(k.size());
+            for (size_t i = 0; i < raw.size(); i++) {   // ★ %XX (the page sends "%2C" and "%3A" as often as , and :)
+                if (raw[i] == '%' && i + 2 < raw.size() && std::isxdigit((unsigned char)raw[i + 1]) && std::isxdigit((unsigned char)raw[i + 2])) {
+                    v += (char)std::stoi(raw.substr(i + 1, 2), nullptr, 16); i += 2;
+                } else v += raw[i] == '+' ? ' ' : raw[i];
+            }
+            return v;
+        }
+        if (amp == std::string::npos) break;
+        at = amp + 1;
+    }
+    return "";
+}
+inline std::vector<std::string> splitList(const std::string& s, size_t max) {
+    std::vector<std::string> o;
+    size_t at = 0;
+    while (at <= s.size() && o.size() < max) {
+        const size_t c = s.find(',', at);
+        std::string t = s.substr(at, c == std::string::npos ? std::string::npos : c - at);
+        if (!t.empty() && t.size() <= 32) o.push_back(t);
+        if (c == std::string::npos) break;
+        at = c + 1;
+    }
+    return o;
+}
+inline std::string planFromQuery(const std::string& reqLine) {
+    const double centre = std::atof(queryParam(reqLine, "centre").c_str()), rate = std::atof(queryParam(reqLine, "rate").c_str());
+    if (!(centre > 0 && centre < 6e9 && rate > 0 && rate < 200e6)) return "{\"error\":\"centre and rate (Hz) needed\"}";
+    Select sel;
+    sel.all = queryParam(reqLine, "all") == "1";
+    for (const auto& f : splitList(queryParam(reqLine, "fam"), 16)) if (isFamily(f)) sel.families.push_back(f);
+    sel.skip = splitList(queryParam(reqLine, "skip"), 400);
+    std::string why;
+    const bool whole = offered(rate, centre, why);
+    char b[96]; std::snprintf(b, sizeof b, "{\"centre\":%.0f,\"rate\":%.0f,\"wholeHf\":%s,\"plan\":", centre, rate, whole ? "true" : "false");
+    return std::string(b) + planJson(build(centre, rate, sel)) + "}";
 }
 
 } // namespace everything

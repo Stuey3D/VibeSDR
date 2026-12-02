@@ -42,7 +42,8 @@ export interface BgStatus {
              /** ★★★ beta94 the load ladder: the Band VFOs' decode depth now (0 full … 5 the minimum) and its name. */
              depth?: number; depthName?: string };
   /** ★★★ rx888-everything (TEST BUILD): Decode everything — offered here (or why not), ticked, and the plan it runs. */
-  everything?: { offered: boolean; on: boolean; why?: string; slots?: number;
+  /** ★★★ b101 …and DECODE BY FAMILY: `families` the owner chose (empty = none), the plan then holds the chosen ones. */
+  everything?: { offered: boolean; on: boolean; why?: string; slots?: number; families?: string[];
                  plan?: { vfos: number; decoders: number; cats: { id: string; name: string; vfos: number; decoders: number; detail?: string }[];
                           left: { what: string; why: string }[] } };
 }
@@ -194,8 +195,10 @@ export function bgLines(bg: BgStatus | null | undefined): { head: string; rows: 
   if (r && typeof r.depth === 'number' && r.depth > 0) head += ` · Band decode depth reduced (${r.depthName || `step ${r.depth} of 5`}) — every band still decoding`;
   // ★★★ rx888-everything (TEST BUILD): say that the whole-HF plan is what runs — or why the tick does nothing here
   const ev = bg.everything;
-  if (ev && ev.on && ev.offered && ev.plan) head = `DECODE EVERYTHING (test build), ${ev.plan.decoders} decoders in ${ev.plan.vfos} VFOs · ${head}`;
-  else if (ev && ev.on && !ev.offered) head += ` · "Decode everything" is ticked but cannot run here — ${ev.why || 'not on this radio'}`;
+  const fam = ev && Array.isArray(ev.families) && ev.families.length ? ev.families : null;
+  const evWhat = ev && ev.on ? 'DECODE EVERYTHING' : fam ? `DECODE BY FAMILY (${fam.join(', ')})` : '';   // ★★★ b101 families
+  if (ev && evWhat && ev.offered && ev.plan) head = `${evWhat}, ${ev.plan.decoders} decoders in ${ev.plan.vfos} VFOs · ${head}`;
+  else if (ev && evWhat && !ev.offered) head += ` · "${ev.on ? 'Decode everything' : 'Decode by family'}" is chosen but cannot run here — ${ev.why || 'not on this radio'}`;
   const rows = r ? vfos.map(bgVfoLine) : [];
   if (r && running && typeof r.channelsCpuPct === 'number') rows.push(`channels (one FFT for every VFO) · ${pctShort(r.channelsCpuPct)}`);
   return { head: `Background decoding · ${head}`, rows, warn };
