@@ -27,7 +27,7 @@ namespace aud {
 // ── the squelch's scale and the auto tracker's constants (web/client/src/main.ts, squelchNeighbours.ts) ──
 constexpr double SQL_OFF = -999;               // vibeSquelch.ts VS_SQL_OFF
 constexpr double SQL_LEGACY_OFF_DB = -100;     // what goes out as `db` for OFF (an older server reads it the same)
-constexpr double SCALE_MIN = -121, SCALE_MAX = -43;   // METER_MIN_DBFS … METER_MAX_DBFS (S1 … S9+30, 12-02)
+constexpr double SCALE_MIN = -121, SCALE_MAX = -13;   // METER_MIN_DBFS … METER_MAX_DBFS
 constexpr double AUTO_MARGIN_DEFAULT = 12, AUTO_HYST_DB = 3, AUTO_HANG_S = 0.7;
 constexpr double AUTO_FALL = 0.20, AUTO_RISE = 0.002;  // per `sig` sample (20 a second)
 constexpr double NEAR_CEIL_DB = 3, NEAR_SMOOTH = 0.1;
