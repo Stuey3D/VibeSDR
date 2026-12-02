@@ -639,16 +639,6 @@ inline bool kinggates(const Burst& b, std::vector<Reading>& out) {
 }
 
 } // namespace alarmremote
-
-// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-//  iDo 111 / 117 gate remotes (433.92 OOK PPM) — facts from the notes in rtl_433's ido.c (from the Flipper Zero
-//  protocol): a 4.5 ms mark and 4.5 ms gap, then 48 bits on ~450 µs marks, a 450 µs gap = 1, 1450 µs = 0; LSB first:
-//  serial 20 · button 4 · a 24-bit hop code (new in every message; ~20 messages a press). NO check: two messages with
-//  the same fixed part. ★ The hop code is never read; the serial only hashed.
-//  HT680-based remotes (433.92 OOK PWM: ~260 µs mark = 1, ~660 µs = 0) — facts from rtl_433's ht680.c notes: 41 bits,
-//  a 10101 sync, then 18 tri-state address/data pins in pairs (00 = 0, 11 = 1, 10 = open) with the HT680's fixed open
-//  pins (A4, A5, AD10, AD13, AD16, AD17); buttons = the pairs at D1–D4. Twice alike (burst or Tracker).
-// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 namespace gateremote {
 
 inline bool ido(const Burst& b, std::vector<Reading>& out) {
@@ -680,27 +670,6 @@ inline bool ido(const Burst& b, std::vector<Reading>& out) {
     }
     return false;
 }
-
-inline bool ht680(const Burst& b, std::vector<Reading>& out) {
-    const auto rows = caralarm::pwmWords(b.ook, 260, 660, 0.35, 1200);
-    for (const Bits& w : rows) {
-        if (w.size() != 41 || bitsAt(w, 0, 5) != 0x15) continue;
-        const auto by = bytesAt(w, 5, 5);
-        if ((by[1] & 0xF0) != 0xA0 || (by[2] & 0x0C) != 0x08 || (by[3] & 0x30) != 0x20 || (by[4] & 0xF0) != 0xA0) continue;
-        const uint32_t addr = uint32_t(by[0]) << 12 | uint32_t(by[1]) << 4 | uint32_t(by[2] >> 4);
-        const int pins[4] = {by[3] & 3, (by[3] >> 2) & 3, (by[3] >> 6) & 3, by[2] & 3};
-        std::string bt;
-        for (int q = 0; q < 4; ++q) if (pins[q] == 3) { if (!bt.empty()) bt += "+"; bt += char('1' + q); }
-        Reading rd = remoteReading("doorbell", "Generic", "HT680 remote", 0xE1, addr);
-        rd.button = bt.empty() ? "none" : bt;
-        for (int q = 0; q < 4; ++q) { const std::string k = "button" + std::to_string(q + 1); rd.facts.emplace_back(k, pins[q] == 3 ? "\"PRESSED\"" : "\"\""); }
-        rd.confirm = !kit::twice(rows, w);   // 17 fixed bits: twice alike (in the burst, or by the Tracker)
-        out.push_back(rd);
-        return true;
-    }
-    return false;
-}
-
 } // namespace gateremote
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

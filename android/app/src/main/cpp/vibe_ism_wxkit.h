@@ -209,36 +209,6 @@ inline uint16_t crc16le(const uint8_t* d, size_t n, uint16_t polyRefl, uint16_t 
     for (size_t i = 0; i < n; ++i) { c ^= d[i]; for (int k = 0; k < 8; ++k) c = uint16_t(c & 1 ? (c >> 1) ^ polyRefl : c >> 1); }
     return c;
 }
-/** The "LFSR digest" many 433 MHz sensors use as a message check (a Galois LFSR stepped once per data bit, MSB first;
- *  the key XORed into the sum on every 1 bit): 8-bit form. `gen` the feedback, `key` the starting key. */
-inline uint8_t lfsrDigest8(const uint8_t* d, size_t n, uint8_t gen, uint8_t key) {
-    uint8_t sum = 0;
-    for (size_t i = 0; i < n; ++i)
-        for (int k = 7; k >= 0; --k) {
-            if ((d[i] >> k) & 1) sum ^= key;
-            key = uint8_t((key & 1) ? (key >> 1) ^ gen : key >> 1);
-        }
-    return sum;
-}
-/** The same digest stepping the key LEFT (the reflected form some families use). */
-inline uint8_t lfsrDigest8Refl(const uint8_t* d, size_t n, uint8_t gen, uint8_t key) {
-    uint8_t sum = 0;
-    for (size_t i = n; i-- > 0;)
-        for (int k = 0; k < 8; ++k) {
-            if ((d[i] >> k) & 1) sum ^= key;
-            key = uint8_t((key & 0x80) ? (key << 1) ^ gen : key << 1);
-        }
-    return sum;
-}
-inline uint16_t lfsrDigest16(const uint8_t* d, size_t n, uint16_t gen, uint16_t key) {
-    uint16_t sum = 0;
-    for (size_t i = 0; i < n; ++i)
-        for (int k = 7; k >= 0; --k) {
-            if ((d[i] >> k) & 1) sum ^= key;
-            key = uint16_t((key & 1) ? (key >> 1) ^ gen : key >> 1);
-        }
-    return sum;
-}
 
 /** FSK NRZ rows at `bitUs` from BOTH demodulations — the discriminator runs and, when the two tones sit so far apart that
  *  the detector opened a channel on one of them, that channel's envelope (its marks are one tone, its spaces the other) —
