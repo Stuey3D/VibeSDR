@@ -80,9 +80,17 @@ struct SondeRow {
     Calibration cal;
     double temp = NAN, tempAt = -1;
     double rh = NAN, pres = NAN, dew = NAN;   ///< ★ b101 %RH, hPa (RS41-SGP only), °C — all from the last PTU block
+    int flags = -1;                 ///< ★ b101 the status bit field (Frame::statusFlags): bit 0 flight mode, bit 1 descending
+    uint32_t ptuc[12] = {0};        ///< ★ b101 the last PTU block's raw counts (the report's "ptuc": settles the PTU on air)
+    bool ptucOk = false;
     std::vector<TrackPt> track;
 };
 
+/** ★ b101 Whether a row's PTU may be shown: not an RS41 still on the ground (no fix ever, START PHASE) — json() says why. */
+inline bool ptuShown(const SondeRow& r) {
+    if (std::strcmp(r.kind, "RS41")) return true;
+    return r.posAt >= 0 || (r.flags >= 0 && (r.flags & 1));
+}
 class Tracker {
 public:
     static constexpr size_t kMaxTrack = 400;
@@ -108,6 +116,8 @@ public:
         r->encrypted = r->encrypted || f.encrypted;
         if (!f.model.empty()) r->model = f.model;
         if (f.calIndex >= 0) r->cal.add(f.calIndex, f.cal);
+        if (f.statusFlags >= 0) r->flags = f.statusFlags;
+        if (f.ptuOk && !std::strcmp(f.kind, "RS41")) { std::memcpy(r->ptuc, f.meas, sizeof r->ptuc); r->ptucOk = true; }
         if (f.timeOk) r->gpsUnix = gpsToUnix(f.gpsWeek, f.towMs);
         if (f.unixTime > 0) r->gpsUnix = f.unixTime;
         if (std::strcmp(f.kind, "RS41")) {
@@ -180,7 +190,7 @@ public:
             const SondeRow* r = v[i];
             std::snprintf(b, sizeof b, "%s[\"%s\",\"%s\",%.4f,%.4f,%s,%s,%.0f,%s,%s,[", i ? "," : "", jsonEsc(r->serial).c_str(),
                           jsonEsc(r->model.empty() ? std::string(r->kind) : r->model).c_str(), r->lat, r->lon, f(r->alt, "%.0f").c_str(), f(r->vU, "%.1f").c_str(),
-                          r->last, f(r->maxAlt, "%.0f").c_str(), f(r->temp, "%.1f").c_str());
+                          r->last, f(r->maxAlt, "%.0f").c_str(), f(ptuShown(*r) ? r->temp : NAN, "%.1f").c_str());
             o += b;
             const size_t n = r->track.size(), step = n > maxPts && maxPts > 1 ? (n + maxPts - 2) / (maxPts - 1) : 1;
             bool first = true;
@@ -223,11 +233,26 @@ public:
                               r->lat, r->lon, r->alt, r->vU, spd, hd, r->sats, now - r->posAt, r->maxAlt);
                 o += b;
             }
-            if (r->tempAt >= 0 && (rs ? r->cal.complete() : (calOf > 0 && calN >= calOf))) { std::snprintf(b, sizeof b, ",\"temp\":%.1f", r->temp); o += b; }
+            /* ★★ b101 THE PTU IS HELD ON THE GROUND (Stuart's Sony 12-02 00:26: two RS41s with no GPS fix, one for over an
+             *  hour, read −70.6 °C on a +5 °C night). An RS41 that has never had a fix and says it is in its START PHASE
+             *  (status bit 0 clear) is before launch, and what it measures then was not trustworthy on air: nothing is
+             *  shown until it has a fix or says it is flying — "ptuHeld" tells the clients why. */
+            const bool flying = r->flags >= 0 && (r->flags & 1);
+            const bool held = !ptuShown(*r);
+            if (rs && r->flags >= 0) o += flying ? ",\"flight\":true" : ",\"flight\":false";
+            if (held && r->cal.complete()) o += ",\"ptuHeld\":true";
+            if (!held && r->tempAt >= 0 && (rs ? r->cal.complete() : (calOf > 0 && calN >= calOf))) { std::snprintf(b, sizeof b, ",\"temp\":%.1f", r->temp); o += b; }
             // ★ b101 humidity / dew point / pressure (RS41 only, complete calibration only — the functions return NAN otherwise)
-            if (rs && std::isfinite(r->rh)) { std::snprintf(b, sizeof b, ",\"rh\":%.1f", r->rh); o += b; }
-            if (rs && std::isfinite(r->dew)) { std::snprintf(b, sizeof b, ",\"dew\":%.1f", r->dew); o += b; }
-            if (rs && std::isfinite(r->pres)) { std::snprintf(b, sizeof b, ",\"pres\":%.1f", r->pres); o += b; }
+            if (!held && rs && std::isfinite(r->rh)) { std::snprintf(b, sizeof b, ",\"rh\":%.1f", r->rh); o += b; }
+            if (!held && rs && std::isfinite(r->dew)) { std::snprintf(b, sizeof b, ",\"dew\":%.1f", r->dew); o += b; }
+            if (!held && rs && std::isfinite(r->pres)) { std::snprintf(b, sizeof b, ",\"pres\":%.1f", r->pres); o += b; }
+            // ★ b101 the raw counts (air T + refs, humidity + refs, humidity sensor T + refs, pressure + refs): what checks
+            //   the PTU against a reference on air. ~80 bytes a sonde, only beside a whole calibration.
+            if (rs && r->ptucOk && r->cal.complete()) {
+                o += ",\"ptuc\":[";
+                for (int k = 0; k < 12; ++k) { std::snprintf(b, sizeof b, "%s%u", k ? "," : "", r->ptuc[k]); o += b; }
+                o += "]";
+            }
             if (!r->track.empty()) {
                 o += ",\"track\":[";
                 const size_t n = r->track.size(), step = (n + maxPts - 1) / std::max<size_t>(1, maxPts);

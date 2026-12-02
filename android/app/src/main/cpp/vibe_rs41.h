@@ -262,6 +262,8 @@ struct Frame {
     std::string serial;             ///< e.g. "S1234567"
     double batteryV = NAN;
     int calIndex = -1;              ///< 0…50
+    int statusFlags = -1;           ///< ★ b101 the 0x79 block's bit field at 0x0D (bazjo: bit 0 = flight mode, else the
+                                    ///<   START PHASE on the ground; bit 1 = descending) — −1 = not read
     uint8_t cal[16] = {0};
     bool ptuOk = false;
     uint32_t meas[12] = {0};        ///< the PTU block's 24-bit counts (0…2: temperature sensor and its two references)
@@ -316,6 +318,7 @@ inline void parse(const uint8_t* f, Frame& fr) {
             fr.serial.assign(reinterpret_cast<const char*>(d + 2), 8);
             fr.batteryV = d[10] / 10.0;
             fr.calIndex = d[23] < kCalSubframes ? d[23] : -1;
+            fr.statusFlags = u16(d + 0x0D);
             std::memcpy(fr.cal, d + 24, 16);
         } else if (id == 0x7A && n >= 42) {
             fr.ptuOk = true;
@@ -361,10 +364,20 @@ struct Calibration {
 // (floats at 0x3D, 0x41), the sensor polynomial co1[3] (0x4D) and its correction calT1[3] (0x59).
 constexpr int kCalRf1 = 0x3D, kCalRf2 = 0x41, kCalCo1 = 0x4D, kCalT1 = 0x59;
 
+/** ★ b101 (Stuart's Sony 12-02 00:26: two RS41s with NO GPS fix, one for over an hour, both read −70.6 °C on a +5 °C
+ *  night) A reading that sits ON one of its references is the measurement multiplexer reporting a reference, not the
+ *  sensor: with the references at 750 / 1100 Ω the lower one IS about −65…−72 °C through the polynomial — the very value
+ *  seen. Within kRefGuard counts of either reference = not a reading. (Hypothesis from the arithmetic; the raw counts
+ *  now ride in the report — "ptuc" — so the next capture settles it.) */
+constexpr double kRefGuard = 3.0;
+inline bool onReference(const uint32_t* m3) {
+    return std::fabs(double(m3[0]) - double(m3[1])) <= kRefGuard || std::fabs(double(m3[0]) - double(m3[2])) <= kRefGuard;
+}
 /** The air temperature, °C, from the main sensor's three counts and a COMPLETE calibration; NAN when the calibration
- *  is incomplete or the result is not a plausible air temperature (−100…+60 °C). */
+ *  is incomplete, the reading is one of its references (onReference), or the result is not a plausible air temperature
+ *  (−100…+60 °C). */
 inline double temperature(const Calibration& c, const uint32_t* meas) {
-    if (!c.complete()) return NAN;
+    if (!c.complete() || onReference(meas)) return NAN;
     const double f = meas[0], f1 = meas[1], f2 = meas[2];
     const double rf1 = c.f32(kCalRf1), rf2 = c.f32(kCalRf2);
     if (!(f2 > f1) || !(rf2 > rf1) || !std::isfinite(rf1) || !std::isfinite(rf2)) return NAN;
@@ -440,7 +453,7 @@ inline double dewPointC(double tC, double rh) {
 /** A PT1000 reading with either coefficient set: the same three-count method as temperature() (air: co1/calT1; the
  *  humidity sensor's own: co2/calT2). NAN when the calibration is incomplete or the counts are not ordered. */
 inline double ptTemperature(const Calibration& c, const uint32_t* m3, int co, int calT) {
-    if (!c.complete()) return NAN;
+    if (!c.complete() || onReference(m3)) return NAN;
     const double f = m3[0], f1 = m3[1], f2 = m3[2];
     const double rf1 = c.f32(kCalRf1), rf2 = c.f32(kCalRf2);
     if (!(f2 > f1) || !(rf2 > rf1) || !std::isfinite(rf1) || !std::isfinite(rf2)) return NAN;
