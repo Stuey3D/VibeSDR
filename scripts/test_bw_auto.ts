@@ -5,7 +5,7 @@
  * ★ SILENT: no audio, no network.
  */
 import { readFileSync } from 'node:fs';
-import { autoBwOffered, parseAutoBwModes, parseBwAuto, shownEdges } from '../src/services/bwAuto.ts';
+import { autoBwOffered, autoBwPassMode, autoBwRestate, parseAutoBwModes, parseBwAuto, shownEdges } from '../src/services/bwAuto.ts';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { (c ? pass++ : fail++); console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -48,6 +48,70 @@ ok((main.match(/autoOffForDrag\(\);/g) || []).length === 2, 'web: both sliders a
 const shim = readFileSync('android/app/src/main/cpp/local_sdr_shim.cpp', 'utf8');
 ok(/"autoBwModes\\":/.test(shim) && /\{\\"type\\":\\"bwauto\\"/.test(shim), 'server: lists the modes and reports what AUTO did');
 ok(!/"nfm"/.test(shim.slice(shim.indexOf('const char* fam[]'), shim.indexOf('const char* fam[]') + 200)), 'server: NFM is not listed (no automatic width helped it)');
+
+console.log('── b101 the listener\'s AUTO, remembered between sessions (Stuart 12-02) ──');
+const MODES = ['wfm', 'am', 'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb', 'usb', 'lsb', 'cwu', 'cwl'];
+ok(autoBwPassMode(MODES, 'am') && autoBwPassMode(MODES, 'USB') && autoBwPassMode(MODES, 'cwl') && autoBwPassMode(MODES, 'ecssu'),
+   'the AM family, SSB and CW: remembered');
+ok(!autoBwPassMode(MODES, 'wfm') && !autoBwPassMode(MODES, 'nfm'), 'WFM (the Broadcast FM row, the server\'s) and NFM (no AUTO): not');
+ok(!autoBwPassMode([], 'usb') && !autoBwPassMode(null, 'am'), 'a server that offers no AUTO (older, Icom, OWRX/Kiwi/UberSDR): nothing');
+const R = (want: unknown, server: boolean | undefined, mode = 'usb', joiner = false, modes: string[] | null = MODES) =>
+  autoBwRestate({ modes, mode, want, server, joiner });
+ok(R(undefined, false) === null && R('1', false) === null, 'never pressed (or junk stored): the server\'s default stands, nothing sent');
+ok(R(true, false) === true && R(false, true) === false, 'remembered ≠ what the server says → stated');
+ok(R(true, true) === null && R(false, false) === null, 'remembered = what the server says → nothing sent');
+ok(R(true, undefined) === true, 'no report for this mode yet (a mode change on one shared pipeline) → stated');
+ok(R(true, false, 'usb', true) === null, 'a JOINER on a shared dial with others: adopts the room\'s, sends nothing');
+ok(R(true, false, 'wfm') === null && R(true, false, 'usb', false, []) === null, 'in WFM, or on a server with no AUTO: nothing');
+/* ★ The sessions themselves: a browser's storage and a server that starts every new listener at its default (off — a
+ *  fresh ClientDsp), driven through press → reload → connect, for each family and both ways. */
+type Srv = { on: boolean };
+const connect = (store: Map<string, unknown>, mode: string): Srv => {
+  const srv: Srv = { on: false };                       // a new session: the server's default
+  const w = autoBwRestate({ modes: MODES, mode, want: store.get('autoBwPass'), server: srv.on, joiner: false });
+  if (w !== null) srv.on = w;
+  return srv;
+};
+const press = (store: Map<string, unknown>, srv: Srv, mode: string, on: boolean) => {
+  srv.on = on;
+  if (autoBwPassMode(MODES, mode)) store.set('autoBwPass', on);
+};
+for (const [fam, mode] of [['AM family', 'am'], ['SSB', 'usb'], ['CW', 'cwu']] as const) {
+  const store = new Map<string, unknown>();
+  let srv = connect(store, mode);
+  press(store, srv, mode, true);
+  srv = connect(store, mode);                           // reload
+  const onKept = srv.on === true;
+  press(store, srv, mode, false);
+  srv = connect(store, mode);                           // reconnect
+  ok(onKept && srv.on === false, `${fam}: AUTO on → reload → on; off → reconnect → off`);
+}
+{ // a drag is "off for this session": the remembered choice is untouched
+  const store = new Map<string, unknown>(); let srv = connect(store, 'usb');
+  press(store, srv, 'usb', true); srv.on = false;         // the drag (autoOffForDrag / onDragOff) saves nothing
+  srv = connect(store, 'usb');
+  ok(srv.on === true, 'a slider drag turns AUTO off for this session only — the next session has the listener\'s ON back');
+}
+{ // a press in WFM is FM's A-BW: the passband choice is not touched
+  const store = new Map<string, unknown>(); const srv = connect(store, 'wfm');
+  press(store, srv, 'wfm', true);
+  ok(!store.has('autoBwPass'), 'a press of A-BW in WFM is not remembered as the passband choice');
+}
+console.log('── b101 wiring ──');
+ok(/function rememberAutoBw\(on: boolean\) \{\s*\n\s*if \(!spec \|\| !autoBwPassMode\(autoBwModesSrv, spec\.mode\)\) return;\s*\n\s*savePref\(AUTO_BW_PASS_KEY, on\);/.test(main),
+   'web: the choice is saved only in a passband mode');
+ok((main.match(/rememberAutoBw\(on\);/g) || []).length === 2, 'web: by BOTH presses (the AUTO key and AUTO BW)');
+ok(!/autoOffForDrag\(\) \{[^}]*rememberAutoBw/.test(main) && !/savePref\(AUTO_BW_PASS_KEY/.test(main.slice(main.indexOf('function setToggleTo'), main.indexOf('function setToggleTo') + 600)),
+   'web: never by a drag, never by a server report (setToggleTo)');
+ok(/restateAutoBw\(typeof s\.autobw === 'boolean' \? s\.autobw : undefined\)/.test(main) && /restateAutoBw\(srvAutoBwMode === String\(spec\.mode\) \? srvAutoBw : undefined\)/.test(main),
+   'web: stated on the server\'s report and on a mode change (the report counts only if made in this mode)');
+ok(/autoBwRestated = false;\s+\/\/ ★★ b101 a new receiver/.test(main), 'web: once per receiver connection');
+ok(/AsyncStorage\.setItem\(AUTO_BW_PASS_KEY/.test(scr) && /onToggle: askWrap\(onAutoBwPress\), onDragOff: askWrap\(\(\) => onFmAutoBw\(false\)\)/.test(scr),
+   'app: a press is remembered (AsyncStorage); the drag\'s off is not');
+ok(/autoBwPassSentRef\.current = false; autoBwReportRef\.current = null;/.test(scr) && /tryRestateAutoBw\(\);   \/\/ ★★ b101/.test(scr),
+   'app: stated again on every connect, from the server\'s report');
+ok(/if \(autoBw\.onDragOff\) autoBw\.onDragOff\(\); else autoBw\.onToggle\(false\);/.test(ms), 'app: ModeSelector\'s drag uses onDragOff');
+ok(/impl->rx\.setAmAutoBandwidth\(g_autoBwPassOn\.load/.test(shim), 'server: a fresh Impl gets the passband AUTO back (it reported on, ran off)');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

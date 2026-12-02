@@ -40,3 +40,30 @@ export function shownEdges(own: { low: number; high: number }, autoOn: boolean, 
   const low = st.lo ?? own.low, high = st.hi ?? own.high;
   return high > low ? { low, high } : own;
 }
+
+/* ★★ b101 (Stuart 12-02: "auto bandwidth should be remembered between sessions too"). THE LISTENER'S AUTO CHOICE IS
+ *  REMEMBERED: the passband AUTO of the AM family, SSB and CW — one switch on the server (ClientDsp::autoBwOn per
+ *  listener, g_autoBwPassOn on one shared pipeline), so one remembered choice for the three. It is saved only when the
+ *  listener PRESSES the key (never from a server report, never from a slider drag — that is "off for this session"), and
+ *  stated once a connection, the first time the dial is in one of those modes.
+ *  ★ WFM's A-BW is NOT this: it is part of the Broadcast FM row, which the SERVER remembers (vibe_fm_defaults.h — the
+ *    owner's defaults or the last listener's, by the owner's choice), and a browser re-asserting that row is what spread
+ *    CEQ OFF across servers (2026-11-03).
+ *  ★ Only where the server offers AUTO for the mode (autoBwModes — an older server, an Icom, OWRX/Kiwi list nothing), and
+ *    never by a JOINER on a shared dial (others listening): the shared-dial contract — they adopt the room's. */
+
+/** Is this mode one whose AUTO choice is remembered (the server offers AUTO here, and it is the passband AUTO)? */
+export function autoBwPassMode(modes: readonly string[] | null | undefined, mode: unknown): boolean {
+  const m = String(mode ?? '').toLowerCase();
+  return m !== 'wfm' && m !== 'fm' && autoBwOffered(modes, m);
+}
+
+/** What to state on (re)connect: the remembered choice, or null = nothing to send.
+ *  `server` = the server's report for this mode (undefined = not reported yet, which states the choice anyway). */
+export function autoBwRestate(o: {
+  modes: readonly string[] | null | undefined; mode: unknown; want: unknown; server: boolean | undefined;
+  joiner: boolean;
+}): boolean | null {
+  if (typeof o.want !== 'boolean' || o.joiner || !autoBwPassMode(o.modes, o.mode)) return null;
+  return o.server === o.want ? null : o.want;
+}

@@ -464,7 +464,9 @@ interface ModeSelectorProps {
    *  the server lists the current mode (hwinfo autoBwModes, bwAuto.ts). Absent = the row exactly as it always was.
    *  While on and cutting, the sliders SHOW AUTO's edges (`state`, display only); a drag is a manual override, so
    *  it turns AUTO off first (docs/v12/AM-SYNC.md §11). */
-  autoBw?: { on: boolean; onToggle: (on: boolean) => void; state: BwAutoState | null };
+  autoBw?: { on: boolean; onToggle: (on: boolean) => void; state: BwAutoState | null;
+    /** ★★ b101 the drag's "off for this session" — not a press, so not remembered (absent = onToggle(false)). */
+    onDragOff?: () => void };
   // SERVER MAPS (relocated from MenuSheet §4.4). SDRScreen computes the guard
   // (UberSDR feeds only — hidden for OWRX/Kiwi/local); we just render the buttons.
   showServerMaps?: boolean;
@@ -1713,7 +1715,7 @@ export default function ModeSelector({ visible, current, modes, activeDecoder, o
   const autoOffSent = useRef(false);   // ★ one "off" per drag, not one per slider event before the re-render lands
   useEffect(() => { if (autoBw?.on) autoOffSent.current = false; }, [autoBw?.on]);
   const dragBw = (low: number, high: number) => {
-    if (autoBw?.on && !autoOffSent.current) { autoOffSent.current = true; autoBw.onToggle(false); }
+    if (autoBw?.on && !autoOffSent.current) { autoOffSent.current = true; if (autoBw.onDragOff) autoBw.onDragOff(); else autoBw.onToggle(false); }
     onFilterBoth?.(low, high);
   };
   // Collapse the decoder dropdown when the sheet closes, so reopening it lands on
