@@ -241,7 +241,7 @@ static const char* const kSatShared = vibe::sat::kSharedKey;   // ★ the shared
 #include "vibe_dab_txdb_cz.h"    // Czechia's, ČTÚ — matched by EId + block
 #include "vibe_dab_txdb_nl.h"    // the Netherlands', RDI — matched by block
 #include "decoders/sstv_decoder.h"  // SSTV (audio-extension image decoder)
-#include "decoders/audio_nr.h"      // self-contained spectral-subtraction audio NR
+#include "vibedsp/voice_clean.h"    // ★ VoiceNR — our own MMSE-LSA voice noise reduction (docs/v12/CLEAN-NR.md)
 #include "decoders/auto_notch.h"    // NLMS automatic notch (adaptive line enhancer)
 #include "decoders/time_decoder.h"    // MSF / DCF77 time signals
 #include "decoders/tone_id.h"         // ★ V12: CTCSS / DCS tone ID on NFM (its own discriminator on the channel IQ)
@@ -8862,7 +8862,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::atomic<bool>  nbxOn{false};       // ★ the audio-menu NOISE BLANKER, every mode but WFM
     std::atomic<float> nrCpuPct{0.0f};      // rolling CPU% (NR time / wall time)
     std::mutex         nrMtx;
-    AudioNR*           nrEng = nullptr;
+    vibedsp::VoiceNR*  nrEng = nullptr;
     double nrBusyNs = 0.0, nrWallNs = 0.0;  // CPU% accumulators
 
     // Auto notch (NLMS adaptive line enhancer). Mono only; off by default.
@@ -11019,7 +11019,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::atomic<bool>  nrOn{false}, notchOn{false};
         std::atomic<float> nrStrength{0.5f};
         std::mutex m;
-        std::unique_ptr<AudioNR> nr;
+        std::unique_ptr<vibedsp::VoiceNR> nr;
         std::unique_ptr<AutoNotch> notch;
         bool active() const override { return nrOn.load(std::memory_order_relaxed) || notchOn.load(std::memory_order_relaxed); }
         void process(std::vector<float>& io) override {
@@ -11029,11 +11029,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 notch->process(io.data(), (int)io.size());
             }
             if (nrOn.load(std::memory_order_relaxed)) {
-                if (!nr) nr.reset(new AudioNR());
+                if (!nr) nr.reset(new vibedsp::VoiceNR((int)AUDIO_SR));
                 nr->setStrength(nrStrength.load(std::memory_order_relaxed));
-                std::vector<float> o;
-                nr->process(io.data(), (int)io.size(), o);
-                io.swap(o);
+                nr->process(io.data(), (int)io.size());   // ★ in place, same count, fixed latency
             }
         }
         /** Returns true when anything changed (the caller reports only then — no reply to an unchanged setting). */
@@ -11313,7 +11311,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::atomic<bool> adminOk{false};
         std::atomic<double> lastAdminTouch{0};
         std::mutex        fxMtx;
-        AudioNR*          nrEng = nullptr;
+        vibedsp::VoiceNR* nrEng = nullptr;
         AutoNotch*        notchEng = nullptr;
 #ifdef VIBE_HAVE_OPUS
         vibe::OpusAudioEncoder opus;
@@ -13591,14 +13589,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 c->notchEng->process(fx.data(), (int)fx.size());
             }
             if (c->nrOn.load()) {
-                if (!c->nrEng) { c->nrEng = new AudioNR(); c->nrEng->setStrength(c->nrStrength); }
-                std::vector<float> nrOut;
-                c->nrEng->process(fx.data(), (int)fx.size(), nrOut);
-                // ★ STFT latency: the first frames produce NOTHING. Returning early is correct —
-                //   sending the un-processed audio instead would make switching NR on emit a
-                //   moment of raw audio, which reads as NR "not doing anything".
-                if (nrOut.empty()) return;
-                fx.swap(nrOut);
+                if (!c->nrEng) { c->nrEng = new vibedsp::VoiceNR((int)AUDIO_SR); c->nrEng->setStrength(c->nrStrength); }
+                // ★ In place, the same count out, one STFT frame late: the first ~21 ms after switching on are
+                //   silence (never the raw audio, which would read as NR "not doing anything").
+                c->nrEng->process(fx.data(), (int)fx.size());
             }
             out = fx.data();
             outFrames = (int)fx.size();
@@ -23425,23 +23419,23 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             for (int i = 0; i < count; i++) data[i].l = mono[i];
         }
 
-        // Audio NR (mono only, opt-in). Spectral subtraction with STFT latency —
-        // output count differs from input, so the NR branch sends its own frame.
+        // Audio NR (mono only, opt-in) — VoiceNR, in place with a fixed one-frame latency. The NR branch sends its
+        // own frame, exactly as it always has.
         if (nrOn.load() && ch == 1) {
             std::vector<float> nrOut;
             {
                 std::lock_guard<std::mutex> lk(nrMtx);
-                if (!nrEng) nrEng = new AudioNR();
-                std::vector<float> mono((size_t)count);
-                for (int i = 0; i < count; i++) mono[i] = data[i].l;
+                if (!nrEng) nrEng = new vibedsp::VoiceNR((int)AUDIO_SR);
+                nrOut.resize((size_t)count);
+                for (int i = 0; i < count; i++) nrOut[i] = data[i].l;
                 auto t0 = std::chrono::steady_clock::now();
-                nrEng->process(mono.data(), count, nrOut);
+                nrEng->process(nrOut.data(), count);
                 auto t1 = std::chrono::steady_clock::now();
                 nrBusyNs += std::chrono::duration<double, std::nano>(t1 - t0).count();
                 nrWallNs += (double)count / AUDIO_SR * 1e9;
                 if (nrWallNs > 5e8) { nrCpuPct.store((float)(nrBusyNs / nrWallNs * 100.0)); nrBusyNs = nrWallNs = 0.0; }
             }
-            if (nrOut.empty()) return;          // still filling the first STFT frame
+            if (nrOut.empty()) return;
             int n2 = (int)nrOut.size();
             std::vector<int16_t> pcm0((size_t)n2);
             for (int i = 0; i < n2; i++) {
@@ -25207,11 +25201,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 double st;
                 if (jsonNum(msg, "strength", st)) {
                     /* ★★★ 1.4, NOT 1.0 — CLAMPING HERE IS WHAT MADE THE SLIDER AN ON/OFF SWITCH.
-                     *     AudioNR's over-subtraction is guarded by `max(0, strength - 1)`, so every
+                     *     NR's over-suppression only begins above strength 1 (VoiceNR keeps that meaning), so every
                      *     value this let through left it switched off; only the residual floor moved,
                      *     and that is a subtle change once the noise is already gone. A clamp one
                      *     notch below where the effect begins is indistinguishable from not having
-                     *     built the effect. AudioNR::setStrength already clamps at 1.4 — its own
+                     *     built the effect. VoiceNR::setStrength already clamps at 1.4 — its own
                      *     limit — so this second, tighter clamp was pure loss. */
                     me->nrStrength = (float)std::max(0.0, std::min(1.4, st));
                     std::lock_guard<std::mutex> lk(me->fxMtx);
@@ -46273,7 +46267,7 @@ void LocalSdrShim::applyDesiredDsp(LocalSdrShim::Impl* impl) {
     const float nrs = g_dsp.nrStrength.load();
     if (nrs >= 0.0f) {   // only if the client ever set one; else leave the engine's own
         std::lock_guard<std::mutex> lk(impl->nrMtx);
-        if (!impl->nrEng) impl->nrEng = new AudioNR();
+        if (!impl->nrEng) impl->nrEng = new vibedsp::VoiceNR((int)AUDIO_SR);
         impl->nrEng->setStrength(nrs);
     }
 }
@@ -55685,7 +55679,7 @@ void LocalSdrShim::setNrStrength(float s) {
     g_dsp.nrStrength.store(s);
     if (!p) return;
     std::lock_guard<std::mutex> lk(p->nrMtx);
-    if (!p->nrEng) p->nrEng = new AudioNR();
+    if (!p->nrEng) p->nrEng = new vibedsp::VoiceNR((int)AUDIO_SR);
     p->nrEng->setStrength(s);
 }
 float LocalSdrShim::getNrCpu() { return p ? p->nrCpuPct.load() : 0.0f; }

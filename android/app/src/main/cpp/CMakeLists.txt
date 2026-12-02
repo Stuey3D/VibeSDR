@@ -152,7 +152,6 @@ add_library(vibelocalsdr SHARED
     decoders/ft8_decoder.cpp
     decoders/ftx_fine.cpp
     decoders/sstv_decoder.cpp
-    decoders/audio_nr.cpp
     decoders/auto_notch.cpp
     decoders/time_decoder.cpp
     decoders/tone_id.cpp   # ★ V12: CTCSS / DCS tone ID on NFM

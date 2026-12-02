@@ -24,8 +24,8 @@
 /** How long a press holds off the server's reports of that control (ms). A drag's echoes land inside it. */
 export const DSP_PRESS_HOLD_MS = 1500;
 
-/** ★★★ The slider's percentage → the wire's strength. 0..80 % covers AudioNR's floor (0..1.0), the last fifth crosses into
- *  over-subtraction (1.0..1.4, where AudioNR::setStrength clamps) — see the long note this carried in main.ts. */
+/** ★★★ The slider's percentage → the wire's strength. 0..80 % covers the NR's floor (0..1.0), the last fifth crosses into
+ *  over-suppression (1.0..1.4, where VoiceNR::setStrength clamps) — see the long note this carried in main.ts. */
 export function nrStrength(pct: number): number {
   const p = Math.max(0, Math.min(100, pct));
   return p <= 80 ? p / 80 : 1 + ((p - 80) / 20) * 0.4;

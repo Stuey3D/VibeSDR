@@ -118,7 +118,7 @@ function simulate(echo: boolean, rounds: number) {
 
 // ── 5. The app (src/services/vfoAB.ts): B's set from the watch state, its wire, its slider's exact inverse ──────────────
 {
-  // ★ the app's slider runs to 20 but its curve reaches AudioNR's 1.4 ceiling at 15 (SDRScreen onLocalNR, unchanged): 16–20
+  // ★ the app's slider runs to 20 but its curve reaches the NR's 1.4 ceiling at 15 (SDRScreen onLocalNR, unchanged): 16–20
   //   send the same strength, so their report reads back as 15 — every level that MEANS something round-trips exactly
   for (let l = 0; l <= 20; l++) assert.strictEqual(nrLevelOfReport(l > 0, nrStrengthOfLevel(l)), Math.min(l, 15),
     `app level ${l} round trip`);

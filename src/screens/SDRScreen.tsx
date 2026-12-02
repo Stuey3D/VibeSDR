@@ -2302,17 +2302,17 @@ export default function SDRScreen({ route, navigation }: Props) {
     /* ★★★ THE SLIDER TOPPED OUT EXACTLY AT THE BOUNDARY, so its whole travel sat in the half of the
      *     range that barely changes the sound — it behaved like an on/off switch (Stuart,
      *     2026-08-26, on the web client's copy of the same mistake).
-     *  AudioNR has two controls and they are not side by side. Strength 0..1 moves `gmin`, the
-     *  residual-noise FLOOR, which only decides how far already-suppressed bins are pushed down.
-     *  What alters how MUCH is suppressed is over-subtraction, and audio_nr.cpp guards it with
-     *  `max(0, strength - 1)` — dead until strength passes 1.0. `level / 15` reaches 1.0 and stops
-     *  there, so the aggressive half was unreachable at every setting.
+     *  The server NR's strength has two halves. 0..1 deepens the residual-noise FLOOR; above 1 it
+     *  over-suppresses, and that half is dead until strength passes 1.0. `level / 15` reached 1.0
+     *  and stopped there, so the aggressive half was unreachable at every setting. (The engine is
+     *  now vibedsp/voice_clean's VoiceNR, 2026-12-02 — written to keep exactly this meaning: floor
+     *  −6 … −24 dB over 0..1, over-suppression up to +1.8 dB at the 1.4 clamp.)
      *  ★★ The comment that used to sit here said "the server takes strength 0..1", and that belief
      *     is what capped it. setStrength() clamps at 1.4, and the engine's own note names the
      *     shape it expects: "Strength >1 (slider 16..20)" — a slider whose TOP FIFTH crosses over.
      *  ★ Same curve as the web client's nrStrength(), so one dial does not mean two things: the
      *    first four fifths work the floor, the last fifth over-subtracts.
-     *  ★ BOTH PATHS. The on-device dongle runs this very same AudioNR, so capping it there was the
+     *  ★ BOTH PATHS. The on-device dongle runs this very same NR, so capping it there was the
      *    same bug wearing local clothes. */
     const strength = level <= 12 ? level / 12 : 1 + ((level - 12) / 3) * 0.4;
     if (rc) { rc.setNrEnabled?.(level > 0, strength); return; }

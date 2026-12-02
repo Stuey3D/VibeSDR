@@ -42,7 +42,7 @@
 #include "decoders/textmodes.h"
 #include "decoders/feld_hell.h"
 #include "decoders/tone_id.h"
-#include "decoders/audio_nr.h"
+#include "vibedsp/voice_clean.h"
 #include "decoders/auto_notch.h"
 #include "vibe_ndb_service.h"
 #include "vibe_dxscan_fm.h"          // ★★★ V12 the idle DX scanner's FM hop (the dec_dxscan row)
@@ -1834,10 +1834,10 @@ inline std::vector<Row> runMoreDecoderRows(const std::vector<DecClip>& clips, co
                              + 0.1 * std::sin(2 * M_PI * 1234.0 * t)) + d(g);   // ★ a voice-like burst, a heterodyne, noise
             }
             const double c0 = processCpu(), w0 = wallNow(); double fedSec = 0; size_t pos = 0;
-            AudioNR n; AutoNotch an; std::vector<float> out, blk(960);
+            vibedsp::VoiceNR n(48000); AutoNotch an; std::vector<float> blk(960);
             while (fedSec < kRowMaxSec && (fedSec < kRowMinSec || wallNow() - w0 < kRowWallSec)) {
                 std::memcpy(blk.data(), a.data() + pos, 960 * sizeof(float));
-                if (nr) { out.clear(); n.process(blk.data(), 960, out); } else an.process(blk.data(), 960);
+                if (nr) n.process(blk.data(), 960); else an.process(blk.data(), 960);
                 pos = (pos + 960) % a.size(); fedSec += 960 / 48000.0;
             }
             r.pct = 100.0 * (processCpu() - c0) / fedSec;

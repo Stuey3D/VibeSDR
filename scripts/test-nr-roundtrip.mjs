@@ -10,7 +10,7 @@
 //         30 -> 0.375 -> 38 -> 0.475 -> 48 -> 59 -> 73 -> 92 -> 100
 //     The sweep that found four copies of the NR ceiling that morning missed this, because it
 //     searched for the CLAMP being fixed and the reverse map contains no clamp to find.
-// ★★ It also pins the RANGE. `strength > 1` is where audio_nr.cpp's over-subtraction begins; a
+// ★★ It also pins the RANGE. `strength > 1` is where the server NR's over-suppression begins (VoiceNR); a
 //    forward map that stops at 1.0 silently switches the aggressive half of the DSP off.
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -57,7 +57,7 @@ ok('20 consecutive echoes leave the setting where it was put');
 
 // 3. The top of the slider must REACH over-subtraction, or the aggressive half is unreachable.
 assert.ok(nrStrength(100) > 1.0, '100% must exceed strength 1.0 (over-subtraction)');
-assert.ok(nrStrength(100) <= 1.4, '100% must not exceed AudioNR::setStrength clamp of 1.4');
+assert.ok(nrStrength(100) <= 1.4, '100% must not exceed VoiceNR::setStrength clamp of 1.4');
 assert.strictEqual(nrStrength(0), 0, '0% is off');
 ok(`100% reaches strength ${nrStrength(100)} — past 1.0, within the engine's 1.4 clamp`);
 

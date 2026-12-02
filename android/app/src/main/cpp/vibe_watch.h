@@ -147,10 +147,11 @@ private:
 constexpr size_t kWatchPrimeFrames = 2400;
 
 // ── ★★★ beta93 A WATCH CHANNEL'S OWN AUDIO EFFECTS (Stuart, 2026-11-24: "maybe needs two sets of nr/nb controls for each vfo")
-/** The listener's NR and auto notch for ONE VFO, after its demodulator — the shim's AudioNR / AutoNotch, which this header
- *  does not include (it stays DSP-only, test-watch builds without the decoders). Called on the feeding thread with B's mono
- *  48 kHz audio, AFTER the decoder tap (a decoder hears B raw, as VFO A's decoders hear A raw). `io` may come back SHORTER
- *  or empty (NR's STFT latency) — the FIFO takes whatever it is given. */
+/** The listener's NR and auto notch for ONE VFO, after its demodulator — the shim's VoiceNR (vibedsp/voice_clean) /
+ *  AutoNotch, which this header does not include (it stays DSP-only, test-watch builds without the decoders). Called on the
+ *  feeding thread with B's mono 48 kHz audio, AFTER the decoder tap (a decoder hears B raw, as VFO A's decoders hear A raw).
+ *  VoiceNR works in place (same count, fixed latency), but `io` may still come back a different length from another
+ *  effect — the FIFO takes whatever it is given. */
 struct ChannelFx {
     virtual ~ChannelFx() = default;
     /** Anything switched on? Off = the audio goes straight to the FIFO, no copy (nothing runs for a VFO B with both off). */

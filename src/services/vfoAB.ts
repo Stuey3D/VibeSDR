@@ -53,7 +53,7 @@ export interface WatchChan {
 }
 
 /** ★★★ beta93 the app's NR slider (0 = off … 20) ⟷ the wire's strength — SDRScreen onLocalNR's curve (the first 12 steps
- *  work AudioNR's floor, the rest over-subtract, clamped at 1.4), and its exact inverse for B's REPORT. The report only
+ *  work the NR's floor, the rest over-suppress, clamped at 1.4), and its exact inverse for B's REPORT. The report only
  *  paints the slider; nothing re-sends it (the 2026-11-24 echo ring). */
 export function nrStrengthOfLevel(level: number): number {
   const l = Math.max(0, Math.min(20, level));
