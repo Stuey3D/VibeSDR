@@ -22,6 +22,7 @@
 
 import type { Transparency } from './transparency';
 import type { Textures } from './assetDensity';
+import { SIG_BAR_COLOURS, type SigBarColours } from './sigBar';
 
 // ── Settings ──────────────────────────────────────────────────────────────────
 
@@ -596,10 +597,9 @@ export interface ChassisTokens {
   keyLegend:      string;
   // Meter (bar)
   meterTrack:     string;
-  /** The bar fill's stops by level: < 0.20, < 0.58, above. Positions are ControlsBar's. */
-  meterGradLow:   string[];
-  meterGradMid:   string[];
-  meterGradHigh:  string[];
+  /** ★ 12-02 the signal bar's five zone colours — deep red, red, amber, green, overload red — laid at FIXED points on the
+   *  bar's whole scale (constants/sigBar.ts: "red amber green red", Stuart). A chassis may tint them; never re-space them. */
+  meterZones:     SigBarColours;
   peakLine:       string;
   sqlHalo:        string;
   sqlLine:        string;
@@ -749,9 +749,7 @@ export const DEFAULT_CHASSIS: ChassisTokens = {
   keyPulseChat:  'rgba(100,180,255,1)',
   keyLegend:     '#ffffff',
   meterTrack:    'rgba(105,98,82,0.30)',
-  meterGradLow:  ['#bb1100', '#ff4400'],
-  meterGradMid:  ['#bb1100', '#ff4400', '#ffaa00'],
-  meterGradHigh: ['#bb1100', '#ff4400', '#ffaa00', '#00dd44'],
+  meterZones:    SIG_BAR_COLOURS,
   peakLine:      'rgba(255,245,200,0.92)',
   sqlHalo:       'rgba(255,255,255,0.90)',
   sqlLine:       'rgba(255,50,50,1)',

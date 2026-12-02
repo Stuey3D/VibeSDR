@@ -2032,13 +2032,18 @@ struct ContentView: View {
         let closed = link.sql >= 0 && link.level < link.sql
         ZStack(alignment: .leading) {
           Color.black.opacity(0.55)                       // track + scrim in one
+          // ★★ 12-02 (Stuart) the gradient spans the WHOLE bar at fixed zones; the level only reveals it (a mask)
           LinearGradient(
-            stops: SignalGradient.stops(for: link.level),
+            stops: SignalGradient.stops,
             startPoint: .leading, endPoint: .trailing
           )
-          .frame(width: geo.size.width * min(1, max(0, link.level)))
+          .frame(width: geo.size.width)
+          .mask(alignment: .leading) {
+            Rectangle()
+              .frame(width: geo.size.width * min(1, max(0, link.level)))
+              .animation(.easeOut(duration: 0.12), value: link.level)
+          }
           .opacity(closed ? 0.55 : 1)                     // dim while squelch is muting
-          .animation(.easeOut(duration: 0.12), value: link.level)
           // Red squelch threshold line (white halo so it reads over any fill colour).
           if link.sql >= 0 {
             let x = geo.size.width * min(1, max(0, link.sql))
@@ -2093,29 +2098,26 @@ struct ContentView: View {
   }
 }
 
-/// Port of the phone's sigGradient() (ControlsBar.tsx). The ramp GROWS with the
-/// level — a weak signal is pure red, and green only enters once the bar is
-/// actually long — so the colour at the tip means the same thing on both screens.
+/// ★★★ THE BAR'S COLOUR ZONES ARE FIXED TO ITS SCALE (Stuart, 2026-12-02: "red amber green red … the colours should
+/// blend but only at FIXED POINTS on the bar"): red, red → amber, amber → green, green, then a HARD edge to overload red.
+/// The Swift twin of src/constants/sigBar.ts. The wrist gets the phone's bar level without its map, so the zones are
+/// those of the app's DEFAULT bar — the SNR readout (appBarStops('snr'): 10 · 15 · 20 · 50 dB SNR → 0.133 · 0.267 ·
+/// 0.40 · 0.95). On a phone set to the S-meter / dBFS readout they sit a little early; the colours never collapse.
 enum SignalGradient {
-  static func stops(for sig: Double) -> [Gradient.Stop] {
-    let red    = Color(red: 0xbb / 255, green: 0x11 / 255, blue: 0x00 / 255)
-    let orange = Color(red: 0xff / 255, green: 0x44 / 255, blue: 0x00 / 255)
-    let amber  = Color(red: 0xff / 255, green: 0xaa / 255, blue: 0x00 / 255)
-    let green  = Color(red: 0x00 / 255, green: 0xdd / 255, blue: 0x44 / 255)
-
-    if sig < 0.20 {
-      return [.init(color: red, location: 0), .init(color: orange, location: 1)]
-    }
-    if sig < 0.58 {
-      return [.init(color: red, location: 0),
-              .init(color: orange, location: 0.20 / sig),
-              .init(color: amber, location: 1)]
-    }
-    return [.init(color: red, location: 0),
-            .init(color: orange, location: 0.15),
-            .init(color: amber, location: 0.45),
-            .init(color: green, location: 1)]
-  }
+  static let stops: [Gradient.Stop] = {
+    let deep     = Color(red: 0xbb / 255, green: 0x11 / 255, blue: 0x00 / 255)
+    let red      = Color(red: 0xff / 255, green: 0x44 / 255, blue: 0x00 / 255)
+    let amber    = Color(red: 0xff / 255, green: 0xaa / 255, blue: 0x00 / 255)
+    let green    = Color(red: 0x00 / 255, green: 0xdd / 255, blue: 0x44 / 255)
+    let overload = Color(red: 0xff / 255, green: 0x1a / 255, blue: 0x00 / 255)
+    return [.init(color: deep, location: 0),
+            .init(color: red, location: 0.1333),
+            .init(color: amber, location: 0.2667),
+            .init(color: green, location: 0.40),
+            .init(color: green, location: 0.95),
+            .init(color: overload, location: 0.95),
+            .init(color: overload, location: 1)]
+  }()
 }
 
 extension View {

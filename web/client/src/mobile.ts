@@ -17,6 +17,7 @@
 import { sizeIsland, syncReads } from './deckStatus';   // ★★ b101 one island size (the shared-tuner banner's)
 import { SIGID_HOME } from '../../../src/services/dialChat';
 import { pushBack } from './gamepad';
+import { peakTickOn, sigBarCss, sScaleNorm } from '../../../src/constants/sigBar';
 import { lazyModule } from './lazy/lazyModule';
 /** ★★ b100 main.ts split: the CW TERMS GUIDE (and the dictionary it searches, src/utils/cwVocab) comes when it is opened. */
 const cwGuideMod = lazyModule(() => import('./cwGuide'), 'the CW terms guide');
@@ -76,6 +77,8 @@ export type MobileDeps = {
   openStepMenu: (anchor: HTMLElement) => void;
   /** 0..1 level for the pill's gradient, plus the three readings the meter can show. */
   signal: () => { level: number; snr: number; dbfs: number; sUnit: string;
+                  /** ★ 12-02 the peak-hold tick's position on the bar (0..1), as the app draws it. Absent = no tick. */
+                  peak?: number;
                   sqlNorm: number; sqlClosed: boolean;
                   /** ★ A reading that overrides the SNR/S/dBFS cycle — an Icom's own S-meter ("S7", "S9+20", "TX"),
                    *  where SNR and dBFS would be figures off SPEC bins that are relative to the radio's REF. */
@@ -686,9 +689,7 @@ export function initMobileControls(deps: MobileDeps) {
     if (paintDab()) return;
     const sig = deps.signal();
     // Clamp: a level outside 0..1 would paint the gradient past the pill or invert it.
-    const w = `${Math.max(0, Math.min(1, sig.level)) * 100}%`;
-    const mSig = $('mSig');
-    if (mSig.style.width !== w) mSig.style.width = w;   // ★ write on change — see setStyle in main.ts
+    paintBar(Math.max(0, Math.min(1, sig.level)), sig.peak);
     // ★ While the gate is shut the pill says SQL instead of a number — see the CSS.
     const snrEl = $('mSnr');
     if (snrEl.classList.contains('sql') !== sig.sqlClosed) snrEl.classList.toggle('sql', sig.sqlClosed);
@@ -696,6 +697,37 @@ export function initMobileControls(deps: MobileDeps) {
     const sql = $('mSqlLine');
     if (sig.sqlNorm >= 0) { if (sql.hidden) sql.hidden = false; const l = `${sig.sqlNorm * 100}%`; if (sql.style.left !== l) sql.style.left = l; }
     else if (!sql.hidden) sql.hidden = true;
+  }
+
+  /** ★★★ THE BAR'S COLOURS ARE FIXED TO ITS SCALE; THE LEVEL ONLY REVEALS THEM (Stuart, 2026-12-02: "red amber green
+   *  red … the colours should blend but only at FIXED POINTS on the bar"). #mSig is the WHOLE track's gradient — zones
+   *  by S-unit from src/constants/sigBar.ts, laid on this bar's own map (sScaleNorm = main.ts barNormOf) — and a
+   *  clip-path hides what the level has not reached. It used to be the fill's WIDTH, which squeezed red → green into
+   *  whatever the level gave: green on a whisper.
+   *  ★ The peak tick (#mPeak) is the app's: shared hold + decay (peakStep, in main.ts's frame handler), 2 px centred on
+   *    the peak, shown once it is more than 2 px in. Moved by transform only — the compositor's, no layout, no paint.
+   *    #mPeak is the pill's full width, so translateX(p × 100 %) of ITSELF is p of the pill; its ::before is the 2 px. */
+  let sigGradSet = false, pillW = 0, lastClip = '', lastPeakT = '';
+  function paintBar(level: number, peak: number | undefined) {
+    const mSig = $('mSig');
+    if (!sigGradSet) {
+      sigGradSet = true;
+      mSig.style.background = sigBarCss(sScaleNorm);
+      // the pill's width for the tick's 2 px threshold — measured on resize only, never per frame
+      const pill = $('mPill');
+      pillW = pill.clientWidth;
+      try { new ResizeObserver(e => { pillW = e[0]?.contentRect.width ?? pillW; }).observe(pill); } catch { /* old engine: keep the first width */ }
+    }
+    const clip = `inset(0px ${((1 - level) * 100).toFixed(2)}% 0px 0px)`;
+    // ★ write on change, against our own last string (the browser normalises what style.clipPath reads back)
+    if (clip !== lastClip) { lastClip = clip; mSig.style.clipPath = clip; }
+    const pk = $('mPeak');
+    const show = peak !== undefined && peakTickOn(peak, pillW || 1);
+    if (pk.hidden === show) pk.hidden = !show;
+    if (show) {
+      const t = `translateX(calc(${(Math.min(1, Math.max(0, peak!)) * 100).toFixed(2)}% - 1px))`;
+      if (t !== lastPeakT) { lastPeakT = t; pk.style.transform = t; }
+    }
   }
 
   /** ★★★ THE DAB RECEPTION METER (Stuart, 2026-10-06). In DAB the gradient measures power in the passband —
@@ -716,8 +748,7 @@ export function initMobileControls(deps: MobileDeps) {
       const snrEl = $('mSnr'); if (snrEl.title !== SNR_TITLE) snrEl.title = SNR_TITLE;   // ★ DRM's tooltip leaves with DRM
       return false;
     }
-    const mSig = $('mSig');
-    if (mSig.style.width !== '0%') mSig.style.width = '0%';
+    paintBar(0, 0);
     const sql = $('mSqlLine'); if (!sql.hidden) sql.hidden = true;
     const snrEl = $('mSnr');
     if (snrEl.classList.contains('sql')) snrEl.classList.remove('sql');

@@ -388,6 +388,7 @@ import { chipCollapsed, CHIP_EXPAND_DELAY_MS, type ChipRect } from '../utils/ser
 import { EDGE_TAB_W, EDGE_TAB_H } from '../components/edgeChipGeometry';
 import { useGlassTheme, type PopupTokens } from '../components/PopupShell';
 import { meaningText } from '../constants/decoderTokens';
+import { peakStep, sigDenorm, sigNorm, type SigBarMap } from '../constants/sigBar';
 import { transcribeCaps, refreshTranscribeCaps, downloadTranscribeLanguage, keepTranscribeLanguages, startTranscribe, stopTranscribe, setTranscribeTuning, onTranscribe, pickLocale, langName, transcribeLanguageList, transcribeChoiceCode, sameLanguage, translateTargetLabel, type TranscribeCaps } from '../services/transcriber';
 import { autoOrder, autoLikely, togglePreferred, parsePreferred, receiverLanguageMissing, PREFERRED_MAX, type LikelyWhy } from '../services/transcribeOrder';
 import { translateRows } from '../services/translateTargets';
@@ -423,31 +424,7 @@ const VFO_FINE_MULT  = 4;    // sensitivity multiplier at the slow end
 const VFO_VEL_FINE   = 40;   // px/s and below → fully fine
 const VFO_VEL_FAST   = 350;  // px/s and above → full speed
 
-// SNR-bar compression — the skin's sigNorm curve (30/60@0.8/80) shifted down
-// 30dB: upstream UberSDR's S-meter reads radiod's raw audio-stream SNR which
-// FLOORS at ~30dB with no signal (madpsy/ka9q_ubersdr#77); ours comes from
-// spectrum bins (the correct source), so no-signal ≈ 0-5dB. Same shape: 30dB
-// of span to the knee at 0.8 fill, top fifth compressed for 45-55dB monsters.
-const SIG_FLOOR = 5, SIG_KNEE = 35, SIG_KNEE_FILL = 0.8, SIG_CEIL = 55;
-function sigNorm(v: number): number {
-  if (v <= SIG_FLOOR) return 0;
-  if (v >= SIG_CEIL)  return 1;
-  if (v <= SIG_KNEE)
-    return SIG_KNEE_FILL * (v - SIG_FLOOR) / (SIG_KNEE - SIG_FLOOR);
-  return SIG_KNEE_FILL +
-         (1 - SIG_KNEE_FILL) * (v - SIG_KNEE) / (SIG_CEIL - SIG_KNEE);
-}
-/** The exact inverse of sigNorm — bar fraction back to dB. Piecewise-linear, so this is exact,
- *  not an approximation. Needed by the draggable squelch ball: the user grabs a POSITION on the
- *  meter and the backend needs the dB it stands for. */
-function sigDenorm(x: number): number {
-  if (x <= 0) return SIG_FLOOR;
-  if (x >= 1) return SIG_CEIL;
-  if (x <= SIG_KNEE_FILL)
-    return SIG_FLOOR + (SIG_KNEE - SIG_FLOOR) * x / SIG_KNEE_FILL;
-  return SIG_KNEE +
-         (SIG_CEIL - SIG_KNEE) * (x - SIG_KNEE_FILL) / (1 - SIG_KNEE_FILL);
-}
+// ★ sigNorm / sigDenorm (the SNR bar's compression curve) live in constants/sigBar.ts since 12-02 — unchanged.
 
 /* ── AUTO SQUELCH ────────────────────────────────────────────────────────────────────────────────
  *
@@ -9995,9 +9972,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           // alphas assumed its ~60Hz rAF loop — at 10Hz they felt sluggish).
           const sm = meterSmooth.current;
           sm.level += (norm > sm.level ? 0.85 : 0.35) * (norm - sm.level);
-          if (sm.level >= sm.peak)   { sm.peak = sm.level; sm.hold = 15; }
-          else if (sm.hold > 0)      { sm.hold--; }
-          else                       { sm.peak = Math.max(0, sm.peak - 0.02); }
+          peakStep(sm, sm.level);   // ★ the peak tick's hold + decay — shared with the web bar (constants/sigBar.ts)
           // Squelch line position (0..1 on the bar, -1 = off) — computed HERE so both the WATCH feed
           // and the phone bus share it. Effect above seeds SNR-mode/Kiwi/local; OWRX + the SNR-gate-on-
           // an-S-meter-bar case are filled in below.
@@ -10257,6 +10232,8 @@ export default function SDRScreen({ route, navigation }: Props) {
               level: sm.level, peak: sm.peak, snr: snrDb, dbfs: levelDbm,
               // ★ The unsmoothed level, for the faceplate meters (the needle springs from it).
               raw: norm,
+              // ★ 12-02 the map `norm` was drawn on, so the bar's colour zones sit on the same scale (constants/sigBar.ts)
+              barMap: (owrxDbm != null ? 'owrx' : signalModeRef.current === 'snr' ? 'snr' : 'dbfs') as SigBarMap,
               active: owrxDbm != null ? owrxDbm > -110 : snrDb > 6,
               sql: mSql, sqlVal: mSqlVal, gate: mGate,
               ...(abEmit ? { ab: abEmit } : {}),

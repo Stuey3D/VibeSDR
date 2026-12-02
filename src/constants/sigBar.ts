@@ -1,0 +1,165 @@
+/**
+ * ★★★ THE SIGNAL BAR'S COLOUR ZONES — ONE GRADIENT FIXED TO THE BAR'S FULL SCALE (Stuart, 2026-12-02).
+ *
+ * "the way the colours collapse so that there is green even on super low signal — it should be red amber green red.
+ *  The colours should blend but only at FIXED POINTS on the bar, so low signal is only red, moderate signal is red into
+ *  amber, strong is red into amber into green, and too-strong overload should be red into amber into green but the top
+ *  of the green is a hard stop and the red is a clear overload situation. Red at the bottom = signal poor due to being
+ *  too low, red at the top = signal poor due to being too strong and potentially distorting the audio / clipping the
+ *  receiver."
+ *
+ * Until 12-02 every client drew its gradient across the FILLED part only, so the whole red → green ramp squeezed into
+ * whatever width the level gave and a weak signal's tip was green. Now the gradient spans the WHOLE TRACK and the level
+ * only REVEALS it: the colour at the tip is the colour of that place on the scale, whatever the level.
+ *
+ * The zones are placed BY READING (S-units, or SNR dB on an SNR bar), never by %, and each client maps them through its
+ * own bar's level → position function (web: barNormOf, the S scale; app: the bar map of the current readout):
+ *   bottom → S3          red only (deep red deepening to red)
+ *   S3 → S6              red blending into amber
+ *   S6 → S9              amber blending into green
+ *   S9 → S9+40           solid green
+ *   S9+40 → top          HARD edge (no blend) to overload red
+ * C++ twin: handheld-ui/src/ui.h (sigbar::), Swift: the watches' SignalGradient — keep all three in step.
+ * Squelch is NOT touched by any of this: the bar is a visual, the gate and its thresholds never read these numbers.
+ */
+import { S9_DB, DB_PER_S_UNIT, meterPos, VU_SEGMENTS } from './meters';
+
+/** A zone set: the four readings where the colour changes, in the bar's own quantity, strictly increasing. */
+export interface SigBarZones {
+  /** Top of the red-only zone (the red → amber blend starts here). */
+  redTo: number;
+  /** Full amber (the amber → green blend starts here). */
+  amberAt: number;
+  /** Full green. */
+  greenAt: number;
+  /** The hard edge: overload red from here to the top. */
+  overloadFrom: number;
+}
+
+const sDb = (n: number) => S9_DB - DB_PER_S_UNIT * (9 - n);
+
+/** ★ On a LEVEL bar (S-meter scale, calibrated dB: S9 = −73, 6 dB per S-unit): S3 · S6 · S9 · S9+40. */
+export const SIG_BAR_ZONES_DB: SigBarZones = { redTo: sDb(3), amberAt: sDb(6), greenAt: sDb(9), overloadFrom: S9_DB + 40 };
+
+/** ★ On an SNR bar (the app's SNR readout) there are no S-units, so the zones are SNR dB on the printed SNR scale
+ *  (constants/meters.ts METER_SCALES.snr): 10 dB weak → 15 → 20 dB solid copy (the printed scale's top of the green) →
+ *  50 dB, where that scale's red-zone monsters start. */
+export const SIG_BAR_ZONES_SNR: SigBarZones = { redTo: 10, amberAt: 15, greenAt: 20, overloadFrom: 50 };
+
+/** The five colours, in order: deep red (bottom), red (top of the red zone), amber, green, overload red.
+ *  The meter's own colours since 12-02 (also the Traffic Light waterfall palette — which stays as it is). */
+export type SigBarColours = readonly [string, string, string, string, string];
+export const SIG_BAR_COLOURS: SigBarColours = ['#bb1100', '#ff4400', '#ffaa00', '#00dd44', '#ff1a00'];
+
+/** ★ The S-meter bar position (0..1) of a calibrated level — the app's printed S1 … +60 scale (meterPos 'smeter'), which
+ *  is exactly the web bar's barNormOf. */
+export function sScaleNorm(db: number): number {
+  return meterPos('smeter', db) / VU_SEGMENTS;
+}
+
+/**
+ * ★★ The full-track gradient: colours and positions (0..1 of the WHOLE track) for a bar whose level → position map is
+ * `posOf`. The overload edge is a doubled stop (green and overload red at one position) — a hard line, no blend. A zone
+ * the bar cannot reach (e.g. an app bar that tops out below S9+40) is simply past 1 and not drawn: never squeezed in.
+ */
+export function sigBarStops(posOf: (v: number) => number, zones: SigBarZones = SIG_BAR_ZONES_DB,
+                            colours: SigBarColours = SIG_BAR_COLOURS): { colors: string[]; positions: number[] } {
+  const c = (v: number) => Math.max(0, Math.min(1, posOf(v)));
+  const a = c(zones.redTo), b = Math.max(a, c(zones.amberAt)), g = Math.max(b, c(zones.greenAt));
+  const rawO = posOf(zones.overloadFrom);
+  const colors = [colours[0], colours[1], colours[2], colours[3]];
+  const positions = [0, a, b, g];
+  if (rawO < 1) {
+    const o = Math.max(g, rawO);
+    colors.push(colours[3], colours[4], colours[4]);
+    positions.push(o, o, 1);
+  } else {
+    colors.push(colours[3]);
+    positions.push(1);
+  }
+  return { colors, positions };
+}
+
+/** The same as a CSS `linear-gradient(90deg, …)` (the web's #mSig). */
+export function sigBarCss(posOf: (v: number) => number, zones: SigBarZones = SIG_BAR_ZONES_DB,
+                          colours: SigBarColours = SIG_BAR_COLOURS): string {
+  const { colors, positions } = sigBarStops(posOf, zones, colours);
+  return `linear-gradient(90deg, ${colors.map((col, i) => `${col} ${(positions[i] * 100).toFixed(2)}%`).join(', ')})`;
+}
+
+/**
+ * ★★ THE PEAK TICK — the app's standard bar's peak-hold (moved here from SDRScreen 12-02 so the web bar shares it).
+ * Per meter frame: a level at or above the peak takes it and re-arms the hold (15 frames); then the peak falls 0.02 of
+ * the bar per frame. Drawn as a 2 px tick centred on the peak, shown once it is more than 2 px in (peakTickX / peakTickOn).
+ */
+export interface PeakState { peak: number; hold: number }
+export const PEAK_HOLD_FRAMES = 15;
+export const PEAK_DECAY_PER_FRAME = 0.02;
+export function peakStep(st: PeakState, level: number): void {
+  if (level >= st.peak) { st.peak = level; st.hold = PEAK_HOLD_FRAMES; }
+  else if (st.hold > 0) st.hold--;
+  else st.peak = Math.max(0, st.peak - PEAK_DECAY_PER_FRAME);
+}
+/** The tick's left edge in px on a track `width` wide (2 px wide, centred on the peak). */
+export function peakTickX(peak: number, width: number): number {
+  'worklet';
+  return width * Math.min(1, Math.max(0, peak)) - 1;
+}
+/** Shown only once the peak is more than 2 px into the track. */
+export function peakTickOn(peak: number, width: number): boolean {
+  'worklet';
+  return peakTickX(peak, width) + 1 > 2;
+}
+
+// ── The app bar's maps (moved verbatim from SDRScreen 12-02 so SignalCanvas can place the zones on them) ─────────────
+
+/* SNR-bar compression — the skin's sigNorm curve (30/60@0.8/80) shifted down 30dB: upstream UberSDR's S-meter reads
+ * radiod's raw audio-stream SNR which FLOORS at ~30dB with no signal (madpsy/ka9q_ubersdr#77); ours comes from spectrum
+ * bins (the correct source), so no-signal ≈ 0-5dB. Same shape: 30dB of span to the knee at 0.8 fill, top fifth
+ * compressed for 45-55dB monsters. ★ The squelch line and its drags use these too — the maths is unchanged by the move. */
+const SIG_FLOOR = 5, SIG_KNEE = 35, SIG_KNEE_FILL = 0.8, SIG_CEIL = 55;
+export function sigNorm(v: number): number {
+  if (v <= SIG_FLOOR) return 0;
+  if (v >= SIG_CEIL)  return 1;
+  if (v <= SIG_KNEE)
+    return SIG_KNEE_FILL * (v - SIG_FLOOR) / (SIG_KNEE - SIG_FLOOR);
+  return SIG_KNEE_FILL +
+         (1 - SIG_KNEE_FILL) * (v - SIG_KNEE) / (SIG_CEIL - SIG_KNEE);
+}
+/** The exact inverse of sigNorm — bar fraction back to dB. Piecewise-linear, so this is exact,
+ *  not an approximation. Needed by the draggable squelch ball: the user grabs a POSITION on the
+ *  meter and the backend needs the dB it stands for. */
+export function sigDenorm(x: number): number {
+  if (x <= 0) return SIG_FLOOR;
+  if (x >= 1) return SIG_CEIL;
+  if (x <= SIG_KNEE_FILL)
+    return SIG_FLOOR + (SIG_KNEE - SIG_FLOOR) * x / SIG_KNEE_FILL;
+  return SIG_KNEE +
+         (SIG_CEIL - SIG_KNEE) * (x - SIG_KNEE_FILL) / (1 - SIG_KNEE_FILL);
+}
+
+/** ★ dBf on the FM-DX tuner bar (level = dBf / 70): 15 weak → 25 → 40 dBf solid stereo → 65 dBf, a local blasting the
+ *  tuner's front end. No S-units on an FM tuner, so dBf as its printed scale (METER_SCALES.dbf) reads. */
+export const SIG_BAR_ZONES_DBF: SigBarZones = { redTo: 15, amberAt: 25, greenAt: 40, overloadFrom: 65 };
+
+/**
+ * ★★ WHICH MAP THE APP'S BAR IS DRAWN ON (SDRScreen's `norm`, the same one the squelch line is placed on):
+ *   'dbfs'  S-meter / dBFS readout — calibrated level (raw + trim + cal), (dB + 130) / 90. ★ Tops out at −40 = S9+33,
+ *           so this bar never reaches the S9+40 overload edge: the zone is past the end and is NOT drawn (never squeezed).
+ *   'owrx'  an OpenWebRX S-meter, (dBm + trim + 110) / 100.
+ *   'snr'   the SNR readout, sigNorm — zones in SNR dB (SIG_BAR_ZONES_SNR).
+ *   'dbf'   the FM-DX tuner screen, dBf / 70.
+ */
+export type SigBarMap = 'dbfs' | 'owrx' | 'snr' | 'dbf';
+export function appBarStops(map: SigBarMap, colours: SigBarColours = SIG_BAR_COLOURS) {
+  switch (map) {
+    case 'dbfs': return sigBarStops(db => (db + 130) / 90, SIG_BAR_ZONES_DB, colours);
+    case 'owrx': return sigBarStops(db => (db + 110) / 100, SIG_BAR_ZONES_DB, colours);
+    case 'dbf':  return sigBarStops(v => v / 70, SIG_BAR_ZONES_DBF, colours);
+    default:     return sigBarStops(sigNormOpen, SIG_BAR_ZONES_SNR, colours);
+  }
+}
+/** sigNorm without its clamp at the ceiling, so a zone past the top reads past 1 (sigBarStops then leaves it out). */
+function sigNormOpen(v: number): number {
+  return v >= SIG_CEIL ? 1 + (v - SIG_CEIL) / (SIG_CEIL - SIG_KNEE) : sigNorm(v);
+}

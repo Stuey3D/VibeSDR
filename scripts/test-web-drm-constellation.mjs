@@ -120,7 +120,7 @@ try {
   ok(/Decoded SNR/.test(await ev(`document.getElementById('mSnr').title`)) && /signal meter/.test(await ev(`document.getElementById('mSnr').title`)),
      'its tooltip says in plain words why it differs from the signal meter');
   ok(/decoded SNR \d+ dB/.test(await ev(`document.getElementById('mDabQDet').textContent`)), `the bar names it: "${await ev(`document.getElementById('mDabQDet').textContent`)}"`);
-  ok(await ev(`document.getElementById('mSig').style.width === '0%'`), 'the passband gradient is emptied (the bars carry the level)');
+  ok(await ev(`document.getElementById('mSig').style.clipPath.replace(/\\s/g, '').startsWith('inset(0px100')`), 'the passband gradient is emptied (the bars carry the level)');
   await shot('drm-meter-desktop.png');
 
   console.log('── the compact box: no constellation, none asked for ──');

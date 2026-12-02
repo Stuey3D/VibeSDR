@@ -49,6 +49,7 @@ import ChassisPlate, { GlossPanel, RecessedWindow } from './ChassisPlate';
 import { useDerivedValue, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import TunerKeys from './TunerKeys';
 import { keyLightReach } from '../constants/keyLight';
+import { appBarStops, peakTickOn, peakTickX, type SigBarMap } from '../constants/sigBar';
 import { useMacSilenced } from '../services/macAudio';
 import NixieTubes, { nixieNaturalWidth } from './NixieTubes';
 import LedVu from './LedVu';
@@ -256,9 +257,8 @@ function formatStep(s: number): string {
        :                  s + 'Hz';
 }
 
-// ── Signal gradient — port of sigGradient() ──────────────────────────────────
-// ★ The stops are the faceplate's chassis tokens (meterGrad*); the bands (< 0.20 low, < 0.58 mid, else high) and the
-//   positions live in SignalCanvas, which moves them on the UI thread.
+// ── Signal gradient ───────────────────────────────────────────────────────────
+// ★ 12-02: fixed colour zones on the bar's whole scale (constants/sigBar.ts); the colours are the chassis's meterZones.
 
 // ── SNR text — port of snrToDisplay() ────────────────────────────────────────
 // ── Meter bus ─────────────────────────────────────────────────────────────────
@@ -294,6 +294,8 @@ export interface MeterValues {
    *  while the UberSDR gate compares raw SNR, so "fill < line" could redden while audio flowed (and
    *  miss real mutes). undefined = this backend can't say; fall back to geometry. */
   gate?: boolean;
+  /** ★ 12-02 the map `level` is drawn on (constants/sigBar.ts SigBarMap) — places the bar's fixed colour zones. Absent = 'snr'. */
+  barMap?: SigBarMap;
   /** Incoming SPECTRUM data rate (KB/s) and frame rate (fps) — the connection-meter readout. Audio
    *  bytes are decoded natively on the phone, so this is the JS-visible (spectrum) rate. */
   kbps?: number;
@@ -757,29 +759,29 @@ export interface ControlsBarProps {
 
 // ── Signal bar canvas ─────────────────────────────────────────────────────────
 
-const LOW_POS = [0, 1];
-const HIGH_POS = [0, 0.15, 0.45, 1];
+// ── (the fill's gradient: constants/sigBar.ts — fixed zones on the whole track) ──
+
 function SignalCanvas({ width, height, signal: sigProp = 0, peak: peakProp = 0, bus }:
   { width: number; height: number; signal?: number; peak?: number; bus?: MeterBus }) {
   const ct = useFaceplate().chassis;
   /* ★★ THE MOVING PARTS ARE SHARED VALUES (the diet, Moto G35, 2026-10-11). This canvas re-rendered on every meter
    *   sample (~40 a second), and every re-render re-records a Skia canvas from scratch on the JS thread. Now only
-   *   what can CHANGE THE PICTURE'S STRUCTURE is React state — the colour band (low / mid / high), squelch on, the
-   *   gate's verdict — and the fill's width, the peak tick, the squelch line and the mid band's gradient stop
-   *   move on the UI thread. Same drawing, same numbers as before. */
+   *   what can CHANGE THE PICTURE'S STRUCTURE is React state — whether there is a fill, the bar's map, squelch on,
+   *   the gate's verdict — and the fill's width, the peak tick and the squelch line move on the UI thread. */
   const sel = (m: MeterValues | null) => {
     const signal = m ? m.level : sigProp;
     const sql = m ? (m.sql ?? -1) : -1;
     const sqlOn = sql >= 0;
     return {
-      band: signal > 0.001 ? (signal < 0.20 ? 0 : signal < 0.58 ? 1 : 2) : -1,
+      on: signal > 0.001,
+      map: (m?.barMap ?? 'snr') as SigBarMap,
       sqlOn,
       // Prefer the gate's OWN verdict; bar geometry is only a fallback (see MeterValues.gate).
       closed: sqlOn && (m?.gate ?? (signal < sql)),
     };
   };
-  const { band, sqlOn, closed } = useMeterSelect(bus, sel,
-    (a, b) => a.band === b.band && a.sqlOn === b.sqlOn && a.closed === b.closed);
+  const { on, map, sqlOn, closed } = useMeterSelect(bus, sel,
+    (a, b) => a.on === b.on && a.map === b.map && a.sqlOn === b.sqlOn && a.closed === b.closed);
   const sig = useSharedValue(0), pk = useSharedValue(0), sq = useSharedValue(-1);
   useEffect(() => {
     const put = (m: MeterValues | null) => {
@@ -796,26 +798,24 @@ function SignalCanvas({ width, height, signal: sigProp = 0, peak: peakProp = 0, 
   const fillW   = useDerivedValue(() => width * Math.min(1, Math.max(0, sig.value)), [width]);
   // Squelch: while the signal is BELOW the line the gate is closed (muting) and the fill dims a touch.
   const fillOp  = useDerivedValue(() => (fillW.value > 1 ? (closed ? 0.55 : 1) : 0), [closed]);
-  const gradEnd = useDerivedValue(() => vec(Math.max(1, fillW.value), 0));
-  // ★★★ The mid band's moving stop ALWAYS has three entries. It was one derived value per band, and on a band change
-  //   React handed Skia the new colours at once while the stops caught up a frame later: 3 colours, 2 stops,
-  //   "Positions array must have the same size as colors array" — a native abort on the UI thread (b16, G35).
-  //   The low and high bands' stops are constants, passed with their colours in the same render.
-  const midPos  = useDerivedValue(() => [0, 0.20 / Math.max(0.20, sig.value), 1]);
-  const peakX   = useDerivedValue(() => width * Math.min(1, Math.max(0, pk.value)) - 1, [width]);
-  const peakOp  = useDerivedValue(() => (peakX.value + 1 > 2 ? 1 : 0));
+  const peakX   = useDerivedValue(() => peakTickX(pk.value, width), [width]);
+  const peakOp  = useDerivedValue(() => (peakTickOn(pk.value, width) ? 1 : 0), [width]);
   const sqlHalo = useDerivedValue(() => width * Math.min(1, Math.max(0, sq.value)) - 2, [width]);
   const sqlLine = useDerivedValue(() => sqlHalo.value + 1);
+  /* ★★★ ONE GRADIENT ON THE WHOLE TRACK, the fill only REVEALS it (Stuart, 2026-12-02 — constants/sigBar.ts): red to S3,
+   *   red → amber to S6, amber → green to S9, green to S9+40, then a hard edge to overload red. It used to be stretched
+   *   across the FILL, so a weak signal's tip was green. Colours and positions are constant per (chassis, map), so
+   *   nothing here moves per sample — and, colours and stops coming from one call, they can never disagree in length
+   *   (the b16 native abort, "Positions array must have the same size as colors array"). */
+  const stops = useMemo(() => appBarStops(map, ct.meterZones), [map, ct.meterZones]);
 
   if (width < 4) return null;
-  const colors = band === 0 ? ct.meterGradLow : band === 1 ? ct.meterGradMid : ct.meterGradHigh;
   return (
     <Canvas style={StyleSheet.absoluteFill}>
       <Rect x={0} y={0} width={width} height={height} color={ct.meterTrack} />
-      {band >= 0 && (
+      {on && (
         <Rect x={0} y={0} width={fillW} height={height} opacity={fillOp}>
-          <LinearGradient start={vec(0,0)} end={gradEnd} colors={colors}
-            positions={band === 1 ? midPos : band === 0 ? LOW_POS : HIGH_POS} />
+          <LinearGradient start={vec(0, 0)} end={vec(width, 0)} colors={stops.colors} positions={stops.positions} />
         </Rect>
       )}
       <Rect x={peakX} y={0} width={2} height={height} color={ct.peakLine} opacity={peakOp} />

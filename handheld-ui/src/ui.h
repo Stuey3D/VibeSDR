@@ -45,6 +45,14 @@ inline const Rgba meterAmber= rgb(0xff8c00);
 inline const Rgba meterGreen= rgb(0x00d040);
 // ★ amber → green straight through RGB goes olive at these depths; a yellow-green stop at 68 % keeps the bar bright
 inline const Rgba meterLime = rgb(0xb4e600);
+// ★★★ THE BAR'S COLOUR ZONES ARE FIXED TO ITS SCALE (Stuart, 2026-12-02: "red amber green red … the colours should blend
+//    but only at FIXED POINTS on the bar, so low signal is only red … red at the top = signal poor due to being too strong").
+//    The C++ twin of src/constants/sigBar.ts SIG_BAR_ZONES_DB — keep them in step. Calibrated dB on the S scale
+//    (S9 = −73, 6 dB per S-unit): red to S3, red → amber to S6, amber → green to S9 (through this panel's lime), green to
+//    S9+40, then a HARD edge to overload red. The level only reveals it (drawDeck clips a full-width gradient).
+namespace sigbar {
+inline constexpr double redTo = -109, amberAt = -91, greenAt = -73, overloadFrom = -33;
+}
 inline const Rgba red       = rgb(0xe05050);
 inline const Rgba green     = rgb(0x28a745);
 inline const Rgba white     = rgb(0xffffff);
