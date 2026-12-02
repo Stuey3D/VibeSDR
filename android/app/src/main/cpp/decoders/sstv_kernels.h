@@ -155,7 +155,7 @@ static inline void toneBank(const float* z, int n, float w0, float dw, int K, fl
     }
 }
 
-/** e^x for x ≤ 0 (0 below −80): 2^(x·log2 e) from the exponent bits and a 5th-order polynomial, ~2e-6 relative. */
+/** e^x for x ≤ 0 (0 below −80): 2^(x·log2 e) from the exponent bits and a 5th-order polynomial, ~1e-4 relative (posterior weights only). */
 static inline float expNeg(float x) {
     if (x < -80.0f) return 0.0f;
     const float y = x * 1.44269504f;

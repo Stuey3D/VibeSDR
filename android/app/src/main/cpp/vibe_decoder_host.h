@@ -38,7 +38,7 @@
 #include "vibe_station_store.h"
 #include "decoders/rtty_auto.h"
 #include "decoders/radiofax.h"
-#include "decoders/sstv_decoder.h"
+#include "decoders/sstv_rx.h"
 #include "decoders/time_decoder.h"
 #include "decoders/ft8_decoder.h"
 #include "decoders/digi_spotter.h"   // ★ V12: digital spots — Single (the listener's audio) or Band (a band's IQ slice)

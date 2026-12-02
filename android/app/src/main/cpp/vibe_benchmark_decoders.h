@@ -21,7 +21,7 @@
 #include "vibe_map_ceiling.h"
 #include "decoders/fsk_rx.h"
 #include "decoders/radiofax.h"
-#include "decoders/sstv_decoder.h"
+#include "decoders/sstv_rx.h"
 #include "decoders/time_decoder.h"
 #include "decoders/ft8_decoder.h"
 #include "decoders/ft8_deep_auto.h"   // ★ V12 beta91 the dig-deeper green line, one number
