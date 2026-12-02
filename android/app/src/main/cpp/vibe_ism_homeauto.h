@@ -212,6 +212,318 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
 } // namespace danfoss
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//  HONEYWELL EVOHOME / RAMSES II (CM921 / DTS92 thermostats, HR92 valves, BDR91 relays, R8810 OpenTherm bridge …) —
+//  clean-room rewrite 2026-12-02 (docs/v12/CLEAN-ISM.md). Sources: the RAMSES II community wikis (github.com/zxdavb/
+//  ramses_protocol and github.com/Evsdd/The-Evohome-Protocol: the packet, the device IDs, one page per command), the
+//  domoticaforum.eu evohome thread (radio framing), our own decoding of the corpus.
+//  868.3 MHz 2-FSK, 38.4 kbit/s NRZ (26 µs a bit); every byte on air is UART-framed (a 0 start bit, 8 bits LSB first, a
+//  1 stop bit). On air: 55 … 55 FF 00 · 33 55 53 (not valid Manchester: the start mark) · the MESSAGE, each byte as two
+//  on-air bytes read MSB first in pairs, 01 = 1, 10 = 0 · 35 · 55 …
+//  Message: header · 1–3 device IDs of 3 bytes (6-bit type, 18-bit serial, written TT:NNNNNN) · command 2 (BE) ·
+//  payload length L · payload · a checksum making the byte sum 0 mod 256. The ID count is the one for which the length
+//  byte agrees with the message's own length (header values beyond the four seen are not guessed).
+//  Readings: 0008 relay demand and 3EF0 relay state ("relay 50 %", raw 0–200 = half-percent steps); 3150 zone heat demand
+//  (same scale); 2309 zone set points and 30C9 zone temperatures (signed /100 °C; 0x7EFF / 0x7FFF = none); 3B00 boiler
+//  cycle sync; 1100 boiler relay settings; 3EF0 from an OpenTherm bridge (6 or 9 bytes) = boiler modulation in WHOLE
+//  percent and the flame (the wiki's 1 % steps); 313F date/time; 0009 relay failsafe; 1FD4 OpenTherm ticker. Anything else
+//  — 3EF1 included: the public pages describe its payload as unknown ("state %?") — is named by its 4-digit number.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+namespace ramses {
+
+inline std::string devId(const uint8_t* p) {
+    const uint32_t v = uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | p[2];
+    char b[16]; std::snprintf(b, sizeof b, "%02u:%06u", unsigned(v >> 18), unsigned(v & 0x3FFFF));
+    return b;
+}
+/** A half-percent byte (0–200) as words: "50 %", "7.5 %". */
+inline std::string halfPct(int raw) { return raw % 2 ? kit::fmt1v(raw / 2.0, 1) + " %" : std::to_string(raw / 2) + " %"; }
+inline std::string zoneWord(int z) {
+    if (z == 0xF9) return "heating"; if (z == 0xFA) return "hot water"; if (z == 0xFC) return "boiler";
+    return "zone " + std::to_string(z);
+}
+inline double centi(const uint8_t* p) { return int16_t(uint16_t(p[0] << 8 | p[1])) / 100.0; }
+
+/** One message (header … checksum). True = a reading. */
+inline bool message(const std::vector<uint8_t>& m, std::vector<Reading>& out) {
+    if (m.size() < 9 || (kit::sumBytes(m.data(), m.size()) & 0xFF) != 0) return false;
+    int n = 0;
+    for (int k = 1; k <= 3 && !n; ++k) {
+        const size_t lenAt = size_t(1 + 3 * k + 2);
+        if (lenAt < m.size() && size_t(3 * k + 5 + m[lenAt]) == m.size()) n = k;
+    }
+    if (!n) return false;
+    const size_t at = size_t(1 + 3 * n);
+    const int cmd = m[at] << 8 | m[at + 1], L = m[at + 2];
+    if (L < 1 || L > 48) return false;
+    const uint8_t* p = m.data() + at + 3;
+    Reading r;
+    r.kind = "sensor"; r.make = "Honeywell"; r.model = "evohome";
+    r.pubId = devId(m.data() + 1);
+    std::string w;
+    char hx[12];
+    switch (cmd) {
+        case 0x0008:
+            if (L >= 2 && p[1] <= 200) { w = "relay " + halfPct(p[1]); r.fact("zone", (long long)p[0]); r.fact("percent", p[1] / 2.0); }
+            break;
+        case 0x3150:
+            if (L >= 2 && L % 2 == 0) {
+                for (int e = 0; e < L; e += 2) {
+                    if (p[e + 1] > 200) { w.clear(); break; }
+                    w += std::string(w.empty() ? "" : " \xc2\xb7 ") + (L > 2 ? zoneWord(p[e]) + " " : "") + "heat demand " + halfPct(p[e + 1]);
+                }
+                if (!w.empty() && L == 2) { w = "heat demand " + halfPct(p[1]); r.fact("zone", (long long)p[0]); r.fact("percent", p[1] / 2.0); }
+            }
+            break;
+        case 0x3EF0:
+            if (L == 3 && p[1] <= 200) { w = "relay " + halfPct(p[1]); r.fact("percent", p[1] / 2.0); }
+            else if ((L == 6 || L == 9) && p[1] <= 100) {
+                w = "boiler modulation " + std::to_string(p[1]) + " % \xc2\xb7 flame " + ((p[3] & 0x08) ? "on" : "off");
+                if (p[3] & 0x04) w += " \xc2\xb7 hot water";
+                if (L == 9 && p[6] != 0xFF) w += " \xc2\xb7 heating to " + std::to_string(p[6]) + " \xc2\xb0" "C";
+                r.fact("percent", double(p[1]));
+            }
+            break;
+        case 0x2309: case 0x30C9:
+            if (L >= 3 && L % 3 == 0) {
+                for (int e = 0; e < L; e += 3) {
+                    const uint16_t raw = uint16_t(p[e + 1] << 8 | p[e + 2]);
+                    const bool none = raw == 0x7FFF || (cmd == 0x2309 && raw == 0x7EFF);
+                    const std::string v = none ? (cmd == 0x2309 ? "not set" : "no reading") : kit::fmt1v(centi(p + e + 1), 1) + " \xc2\xb0" "C";
+                    w += std::string(w.empty() ? "" : " \xc2\xb7 ") + zoneWord(p[e]) + (cmd == 0x2309 ? " set " : " ") + v;
+                }
+            }
+            break;
+        case 0x3B00:
+            if (L == 2 && p[1] <= 200) w = "boiler cycle " + halfPct(p[1]);
+            break;
+        case 0x1100:
+            if (L == 5 || L == 8) {
+                w = "boiler relay: " + kit::fmt1v(p[1] / 4.0, 0) + " cycles/h \xc2\xb7 min on " + kit::fmt1v(p[2] / 4.0, 1) +
+                    " min \xc2\xb7 min off " + kit::fmt1v(p[3] / 4.0, 1) + " min";
+                if (L == 8 && !(p[5] == 0x7F && p[6] == 0xFF)) w += " \xc2\xb7 band " + kit::fmt1v(centi(p + 5), 1) + " \xc2\xb0" "C";
+            }
+            break;
+        case 0x313F:
+            if (L == 9) {
+                const int yr = p[7] << 8 | p[8];
+                std::snprintf(hx, sizeof hx, "%02d:%02d", p[4] & 0x1F, p[3]);
+                w = std::string("clock ") + hx + " " + std::to_string(p[5]) + "/" + std::to_string(p[6]) + "/" + std::to_string(yr);
+            } else if (L == 1) w = "clock request";
+            break;
+        case 0x0009:
+            if (L >= 2) w = std::string("relay failsafe ") + (p[1] ? "on" : "off");
+            break;
+        case 0x1FD4:
+            if (L >= 3) w = "OpenTherm ticker " + std::to_string(p[1] << 8 | p[2]);
+            break;
+        default: break;
+    }
+    if (w.empty()) { std::snprintf(hx, sizeof hx, "%04X", cmd); w = std::string("command ") + hx; }
+    std::snprintf(hx, sizeof hx, "%04X", cmd);
+    r.fact("command", hx);
+    r.extra = w;
+    out.push_back(r);
+    return true;
+}
+
+/** UART bytes from `pos` (a 0 start bit, 8 bits LSB first, a 1 stop bit) until the framing breaks. */
+inline std::vector<uint8_t> uartBytes(const Bits& b, size_t pos, size_t maxBytes) {
+    std::vector<uint8_t> o;
+    while (pos + 10 <= b.size() && o.size() < maxBytes) {
+        if (b[pos] != 0 || b[pos + 9] != 1) break;
+        uint8_t v = 0; for (int i = 0; i < 8; ++i) v |= uint8_t(b[pos + 1 + size_t(i)] << i);
+        o.push_back(v);
+        pos += 10;
+    }
+    return o;
+}
+
+inline bool decode(const Burst& b, std::vector<Reading>& out) {
+    // the UART form of 55 FF 00 — 0 10101010 1 · 0 11111111 1 · 0 00000000 1
+    static const uint32_t anchor = 0x1557FC01;   // 30 bits: 0101010101 0111111111 0000000001
+    for (const Bits& row : nrzRowsClean(b, 26.04, 12, 200)) {
+        for (size_t s : kit::findAll(row, anchor, 30)) {
+            const auto by = uartBytes(row, s + 30, 120);
+            if (by.size() < 3 + 18 || by[0] != 0x33 || by[1] != 0x55 || by[2] != 0x53) continue;
+            std::vector<uint8_t> m;
+            bool ok = true;
+            size_t k = 3;
+            for (; k + 1 < by.size() && by[k] != 0x35; k += 2) {
+                uint8_t v = 0;
+                for (int h = 0; h < 2 && ok; ++h)
+                    for (int bit = 7; bit >= 1; bit -= 2) {
+                        const int a = (by[k + size_t(h)] >> bit) & 1, c = (by[k + size_t(h)] >> (bit - 1)) & 1;
+                        if (a == c) { ok = false; break; }
+                        v = uint8_t(v << 1 | (a == 0));           // 01 = 1
+                    }
+                if (!ok) break;
+                m.push_back(v);
+            }
+            if (!ok || k >= by.size() || by[k] != 0x35) continue;   // the footer closes it
+            if (message(m, out)) return true;
+        }
+    }
+    return false;
+}
+
+} // namespace ramses
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//  WATTS VISION (BT-D03-RF thermostats and the central unit; TI CC110L radio) — clean-room rewrite 2026-12-02
+//  (docs/v12/CLEAN-ISM.md). Sources: the corpus write-up watts_vision_cc110l_analysis.md (a public protocol analysis:
+//  physical layer, both CRCs, the record grammar) and README, the TI CC110L datasheet (its packet engine), the reveng
+//  CRC catalogue, our own CRC checks. 868.3 MHz 2-FSK, 38.4 kbit/s NRZ, bytes MSB first; AA… then the sync word twice,
+//  D3 91 D3 91. Packet: LEN (bytes from SRC to CRC A) · SRC 4 · C6 · DST 4 · records · CRC A (CRC-16/MODBUS over SRC …
+//  records, low byte first) · CRC B (CRC-16/CMS, poly 0x8005 init 0xFFFF unreflected, over LEN … CRC A, high byte
+//  first — the radio's own). Both CRCs are required. Records: a tag byte (0 ends), then (tag >> 6) + 1 value bytes.
+//  Known tags: 03 pairing slot · DF packed state (4) · 3B status · 4B room temperature (tenths °F; 0x084C none) · 5E a
+//  second (floor) temperature · 8A set point (tenths °F) + its bank (0 comfort, 1 off, 2 frost, 3 eco, 4 boost, 8 / 0B
+//  scheduled comfort / eco, 10 manual — provisional) · 8D report flags · 8E set-point range (whole °C) + regulation
+//  sensor · CC floor limits · 4C diagnostics. Short packets (LEN 0x14) are the central unit's commands to a thermostat;
+//  long ones (0x22) a thermostat's status.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+namespace wattsvis {
+
+inline uint16_t crcCms(const uint8_t* d, size_t n) {
+    uint16_t c = 0xFFFF;
+    for (size_t i = 0; i < n; ++i) { c ^= uint16_t(d[i] << 8); for (int k = 0; k < 8; ++k) c = uint16_t(c & 0x8000 ? (c << 1) ^ 0x8005 : c << 1); }
+    return c;
+}
+inline std::string hexOf(const uint8_t* p, size_t n) { std::string s; char b[4]; for (size_t i = 0; i < n; ++i) { std::snprintf(b, sizeof b, "%02x", p[i]); s += b; } return s; }
+inline double fTenthsToC(int raw) { return (raw / 10.0 - 32.0) / 1.8; }
+
+inline bool packet(const std::vector<uint8_t>& by, std::vector<Reading>& out) {
+    const size_t len = by[0];
+    if (len < 13 || by.size() < len + 3) return false;
+    const uint8_t* src = by.data() + 1;
+    if (by[5] != 0xC6) return false;
+    const size_t recEnd = 1 + len - 2;                             // index of CRC A
+    const uint16_t crcA = kit::crc16r(src, len - 2, 0xA001, 0xFFFF);
+    if ((crcA & 0xFF) != by[recEnd] || (crcA >> 8) != by[recEnd + 1]) return false;
+    const uint16_t crcB = crcCms(by.data(), len + 1);
+    if ((crcB >> 8) != by[len + 1] || (crcB & 0xFF) != by[len + 2]) return false;
+    const uint8_t* dst = by.data() + 6;
+    const bool command = len == 0x14;
+    Reading r;
+    r.kind = "sensor"; r.make = "Watts"; r.model = command ? "Vision central unit" : "Vision thermostat";
+    r.pubId = hexOf(command ? dst : src, 4);
+    r.fact("direction", command ? "command" : "status");
+    r.fact("to", hexOf(dst, 4).c_str());
+    std::string w;
+    double setF = NAN; int bank = -1;
+    for (size_t i = 10; i < recEnd;) {
+        const int tag = by[i];
+        if (tag == 0) break;
+        const size_t n = size_t(tag >> 6) + 1;
+        if (i + 1 + n > recEnd) return false;
+        const uint8_t* v = by.data() + i + 1;
+        switch (tag) {
+            case 0x03: w += std::string(w.empty() ? "" : " \xc2\xb7 ") + "slot " + std::to_string(v[0]); r.fact("slot", (long long)v[0]); break;
+            case 0xDF: r.fact("state", hexOf(v, 4).c_str()); break;
+            case 0x4B: { const int t = v[0] << 8 | v[1]; if (t != 0x084C) r.tempC = fTenthsToC(t); break; }
+            case 0x8A: setF = (v[0] << 8 | v[1]) / 10.0; bank = v[2]; break;
+            default: break;
+        }
+        i += 1 + n;
+    }
+    if (setF == setF) {
+        static const char* const banks[] = {"comfort", "off", "frost", "eco", "boost"};
+        const std::string bw = bank >= 0 && bank <= 4 ? banks[bank] : bank == 8 ? "scheduled comfort" : bank == 0x0B ? "scheduled eco"
+                             : bank == 0x10 ? "manual" : "bank " + std::to_string(bank);
+        w += std::string(w.empty() ? "" : " \xc2\xb7 ") + "set " + kit::fmt1v((setF - 32) / 1.8, 1) + " \xc2\xb0" "C (" + bw + ")";
+    }
+    r.extra = w.empty() ? (command ? "command" : "status") : w;
+    out.push_back(r);
+    return true;
+}
+
+inline bool decode(const Burst& b, std::vector<Reading>& out) {
+    for (const Bits& row : nrzRowsClean(b, 26.04, 48, 120)) {   // no whitening: zero runs of 18+ bits happen (a 00 00 state)
+        for (size_t s : kit::findAll(row, 0xD391D391u, 32)) {
+            const size_t at = s + 32;
+            if (at + 8 * 16 > row.size()) continue;
+            const int len = int(bitsAt(row, at, 8));
+            if (len < 13 || len > 60 || at + size_t(len + 3) * 8 > row.size()) continue;
+            if (packet(bytesAt(row, at, len + 3), out)) return true;
+        }
+    }
+    return false;
+}
+
+} // namespace wattsvis
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//  FUNKBUS / INSTAFUNK WALL AND HAND REMOTES (Insta GmbH; sold by Berker, Gira, Jung …) — clean-room rewrite 2026-12-02
+//  (docs/v12/CLEAN-ISM.md). Sources: the Insta "instafunk RX/TX-Modul" field list as published by the community (first
+//  written up by Markus Sattler, 2021), the corpus, our own decoding; the check rule is the spec writer's own GF(2)
+//  restatement, verified on every corpus frame. 433.42 MHz OOK: a ~4 ms start mark, then 48 bits biphase-mark coded —
+//  the level changes at every bit boundary, and once more in the middle of a 1 (a 0 is one ~1 ms run, a 1 two ~500 µs
+//  runs); polarity means nothing. Every field LSB first: type 4 (4 = remote) · subtype 4 (3) · serial 20 · ? 2 ·
+//  battery low 1 · ? 2 · button 3 · group 2 (0–2 = A–C, 3 = scenes) · ? 1 · action 2 (stop, off, on, scene) · repeat 1 ·
+//  long press 1 · parity 1 (even over bits 0–43) · check 4. Check: fold bits 0–42 by position mod 4 (x3 = XOR of
+//  positions ≡ 0, x2 ≡ 1, x1 ≡ 2, x0 ≡ 3); bits 44–47 as received must be x3⊕x1, x3, x2⊕x0, x0. ~13 bits with the fixed
+//  type: a frame heard once is shown once heard twice (confirm).
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+namespace instafunk {
+
+/** The 48-bit frames of a run list: a ≥ 3 ms mark, then biphase-mark runs. */
+inline std::vector<Bits> frames(const Runs& r) {
+    std::vector<Bits> out;
+    for (size_t i = 0; i < r.size(); ++i) {
+        if (r[i] < 3000 || r[i] > 6000) continue;
+        Bits bits; bool half = false, ok = true;
+        size_t k = i + 1;
+        for (; k < r.size() && bits.size() < 48; ++k) {
+            const int a = std::abs(r[k]);
+            if (a >= 330 && a <= 740) { if (half) { bits.push_back(1); half = false; } else half = true; }
+            else if (a > 740 && a <= 1450) { if (half) { ok = false; break; } bits.push_back(0); }
+            else break;   // the gap (or noise) ends it
+        }
+        if (!ok) continue;
+        if (bits.size() == 47) {
+            // the last bit ran into the silence: a pending half = 1; otherwise try both (the check decides)
+            if (half) { bits.push_back(1); out.push_back(bits); }
+            else { Bits b0 = bits; b0.push_back(0); out.push_back(b0); bits.push_back(1); out.push_back(bits); }
+        } else if (bits.size() == 48 && !half) out.push_back(bits);
+        i = k - 1;
+    }
+    return out;
+}
+
+inline bool checks(const Bits& s) {
+    int par = 0; for (int i = 0; i <= 43; ++i) par ^= s[size_t(i)];
+    if (par) return false;
+    int x[4] = {0, 0, 0, 0};                       // x[3] = positions ≡ 0, x[2] ≡ 1, x[1] ≡ 2, x[0] ≡ 3
+    for (int i = 0; i <= 42; ++i) x[3 - (i & 3)] ^= s[size_t(i)];
+    return s[44] == (x[3] ^ x[1]) && s[45] == x[3] && s[46] == (x[2] ^ x[0]) && s[47] == x[0];
+}
+
+inline bool decode(const Burst& b, std::vector<Reading>& out) {
+    if (b.ook.empty()) return false;
+    const auto fs = frames(b.ook);
+    for (const Bits& s : fs) {
+        if (!checks(s) || bitsAtLsb(s, 0, 4) != 4 || bitsAtLsb(s, 4, 4) != 3) continue;
+        const uint32_t serial = bitsAtLsb(s, 8, 20);
+        if (serial == 0 || serial == 0xFFFFF) continue;
+        const int button = int(bitsAtLsb(s, 33, 3)), group = int(bitsAtLsb(s, 36, 2)), action = int(bitsAtLsb(s, 39, 2));
+        const int repeat = s[41], longPress = s[42];
+        Reading r = homeRemote("Funkbus", "", 0x0FB, serial);
+        static const char* const acts[] = {"stop", "off", "on", "scene"};
+        r.button = std::to_string(button) + (group == 3 ? " (scenes)" : std::string(" group ") + char('A' + group));
+        r.extra = std::string(acts[action]) + (longPress ? " \xc2\xb7 long press" : "");
+        r.battOk = s[30] ? 0 : 1;
+        r.fact("button", (long long)button); r.fact("group", (long long)group); r.fact("action", (long long)action);
+        r.fact("repeat", (long long)repeat); r.fact("long", (long long)longPress);
+        r.confirm = !kit::twice(fs, s);
+        out.push_back(r);
+        return true;
+    }
+    return false;
+}
+
+} // namespace instafunk
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 //  WATTS WFHT-RF room thermostat (an ADEV design, France; underfloor-heating controllers) — 433.92 MHz OOK PWM: a ~6 ms
 //  sync mark, then 54 bits, a ~600 µs mark (then ~260 µs gap) = 1, a ~260 µs mark (then ~600 µs) = 0. Facts: the
 //  rtl_433_tests watts_thermostat README (manual + pulse captures) and rtl_433's watts_thermostat.c notes (read for
@@ -449,11 +761,11 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
 inline bool decodeHomeauto(const Burst& b, std::vector<Reading>& out) {
     if (insteon::decode(b, out)) return true;
     if (danfoss::decode(b, out)) return true;
-    if (evohome::decode(b, out)) return true;
+    if (ramses::decode(b, out)) return true;
     if (wattslcd::decode(b, out)) return true;
-    if (wattsvision::decode(b, out)) return true;
+    if (wattsvis::decode(b, out)) return true;
     if (powersmart::decode(b, out)) return true;
-    if (funkbus::decode(b, out)) return true;
+    if (instafunk::decode(b, out)) return true;
     if (adlm::decode(b, out)) return true;
     if (wattsrf::decode(b, out)) return true;
     if (feron::decode(b, out)) return true;

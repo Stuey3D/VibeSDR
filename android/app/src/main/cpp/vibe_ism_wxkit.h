@@ -210,6 +210,43 @@ inline uint16_t crc16le(const uint8_t* d, size_t n, uint16_t polyRefl, uint16_t 
     return c;
 }
 
+/* ── KEYED LFSR DIGESTS (clean-room rewrite 2026-12-02, docs/v12/CLEAN-ISM.md) ─────────────────────────────────────────
+ *  Many 433/868 MHz sensors check a frame with a digest that is LINEAR over GF(2): every message bit position owns a
+ *  key word, and the digest is the XOR of the key words of the positions that hold a 1. The key words are the states of
+ *  a Galois LFSR started at the key and stepped once per message bit. Two stepping directions are in use:
+ *    · forward (`keyedDigest`): bits in sending order (bytes first to last, each byte MSB first); each step shifts the
+ *      key word RIGHT and folds the generator in when the bit shifted out was 1;
+ *    · reversed (`keyedDigestRev`): bits in REVERSE order (bytes last to first, each byte LSB first); each step shifts
+ *      LEFT and folds the generator in when the bit shifted out of the top was 1 (8-bit only).
+ *  The word type sets the width (8 or 16 bits). Written from that definition; checked on its worked vectors in test-ism. */
+template <class W>
+inline W keyedDigest(const uint8_t* msg, size_t n, W generator, W key) {
+    W word = key, acc = 0;
+    for (size_t i = 0; i < n; ++i)
+        for (int bit = 7; bit >= 0; --bit) {
+            if ((msg[i] >> bit) & 1) acc ^= word;
+            const bool out = word & 1;
+            word = W(word >> 1);
+            if (out) word ^= generator;
+        }
+    return acc;
+}
+inline uint8_t keyedDigestRev8(const uint8_t* msg, size_t n, uint8_t generator, uint8_t key) {
+    uint8_t word = key, acc = 0;
+    for (size_t i = n; i-- > 0;)
+        for (int bit = 0; bit < 8; ++bit) {
+            if ((msg[i] >> bit) & 1) acc ^= word;
+            const bool out = word & 0x80;
+            word = uint8_t(word << 1);
+            if (out) word ^= generator;
+        }
+    return acc;
+}
+/** The names the weather families call (kept so their call sites stay as they are). */
+inline uint8_t lfsrDigest8(const uint8_t* d, size_t n, uint8_t gen, uint8_t key) { return keyedDigest<uint8_t>(d, n, gen, key); }
+inline uint8_t lfsrDigest8Refl(const uint8_t* d, size_t n, uint8_t gen, uint8_t key) { return keyedDigestRev8(d, n, gen, key); }
+inline uint16_t lfsrDigest16(const uint8_t* d, size_t n, uint16_t gen, uint16_t key) { return keyedDigest<uint16_t>(d, n, gen, key); }
+
 /** FSK NRZ rows at `bitUs` from BOTH demodulations — the discriminator runs and, when the two tones sit so far apart that
  *  the detector opened a channel on one of them, that channel's envelope (its marks are one tone, its spaces the other) —
  *  each in both polarities. `maxBits` per run before the row breaks. */

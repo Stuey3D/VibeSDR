@@ -1,3 +1,7 @@
+// vibe_ism_weather15.h — V12 ISM decoder: weather families, fifteenth file (weather pass 2, 2026-11-12) — inFactory,
+// Esun EN2053, EN2058, Marbella, Emax, Eurochron, Baldr, Missil, the Rubicson pool thermometer and the Bresser 3CH "V0"
+// format. Each family says where its facts came from. The Esun EN2053 and Bresser 3CH V0 decoders were rewritten
+// clean-room on 2026-12-02 from a facts-only specification (docs/v12/CLEAN-ISM.md).
 #pragma once
 #include "vibe_ism_wxkit.h"
 #include <array>
@@ -6,6 +10,9 @@ namespace vibeism {
 namespace wx15 {
 
 inline double fToC(double f) { return (f - 32) / 1.8; }
+/** A row that comes at least twice in the burst (a frame with no check, or a weak one, must). */
+inline bool twice(const std::vector<Bits>& rows, const Bits& w) { int n = 0; for (const Bits& r : rows) if (r == w && ++n >= 2) return true; return false; }
+inline std::string one(double v) { char b[32]; std::snprintf(b, sizeof b, "%.1f", v); return b; }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 //  inFACTORY T/H (NC-3982-913 / NX-5817-902 / NC-3982-675, nor-tec 73383, DAY 73365, FreeTec, Pearl FWS-686) — OOK
@@ -42,6 +49,43 @@ inline bool infactory(const Burst& b, std::vector<Reading>& out) {
         Reading r = wx::wxReading("inFactory", "T/H (NC-3982 / nor-tec / DAY)", wx::hex(m[0], 2));
         r.channel = ch; r.battOk = (m[1] & 0x04) ? 0 : 1;
         r.tempC = fToC(tf); r.hum = hum;
+        out.push_back(r);
+        return true;
+    }
+    return false;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//  ESUN EN2053 two-probe BBQ thermometer (FCC ID 2APN2-EN2053, Fuzhou Esun; also sold as the "Feelle" thermometer) —
+//  clean-room rewrite 2026-12-02 (docs/v12/CLEAN-ISM.md). Sources: the corpus README and codes_test.txt (37 known-good
+//  messages and the public analysis of the check), the FCC filing, our own decoding. 433.92 MHz OOK pulse-position:
+//  ~436 µs marks (we read 484–496), the space after a mark is the bit — ~1024 µs 0, ~2000 µs 1; 40 bits, 9 copies
+//  ~3.95 ms apart. Bytes: C0 · probe 1 (12 bits) and probe 2 (12 bits), whole °F (0xFD6 = no probe) · a check byte:
+//  bits 2–0 = the sum of bytes 0–3 mod 8, bit 3 = 0, bit 4 + i = 1 when byte i has an EVEN number of 1 bits. Two
+//  identical copies are required as well.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+inline bool esunCheck(const std::vector<uint8_t>& m) {
+    uint8_t want = uint8_t((m[0] + m[1] + m[2] + m[3]) & 7);
+    for (int i = 0; i < 4; ++i) if (!(__builtin_popcount(m[size_t(i)]) & 1)) want |= uint8_t(0x10 << i);
+    return m[4] == want;
+}
+inline bool esun(const Burst& b, std::vector<Reading>& out) {
+    const auto rows = wx::ppm(b.ook, 1000, 2000, 3000, 0, 800, 250);
+    for (const Bits& row : rows) {
+        if (row.size() != 40 || !twice(rows, row)) continue;
+        const auto m = bytesAt(row, 0, 5);
+        if (m[0] != 0xC0 || !esunCheck(m)) continue;
+        auto probe = [](int raw) { return raw == 0xFD6 ? -1000 : (raw & 0x800) ? raw - 0x1000 : raw; };
+        const int p1 = probe(m[1] << 4 | m[2] >> 4), p2 = probe((m[2] & 0xF) << 8 | m[3]);
+        Reading r = wx::wxReading("Esun", "EN2053 BBQ", "");
+        r.kind = "sensor";
+        if (p1 > -1000) { r.tempC = fToC(p1); r.fact("probe1_f", (long long)p1); }
+        if (p2 > -1000) {
+            r.fact("probe2_f", (long long)p2);
+            if (p1 > -1000) r.extra = "probe 2 " + one(fToC(p2)) + " \xc2\xb0" "C";
+            else r.tempC = fToC(p2), r.extra = "probe 2";
+        }
+        if (p1 == -1000 && p2 == -1000) r.extra = "no probes";
         out.push_back(r);
         return true;
     }
@@ -227,6 +271,36 @@ inline bool rubicsonPool(const Burst& b, std::vector<Reading>& out) {
         r.battOk = (m[2] & 0x80) ? 0 : 1;
         r.tempC = (((m[2] & 0x7F) << 4 | m[3] >> 4) - 1024) / 10.0;
         if (!wx::tempOk(r.tempC)) continue;
+        out.push_back(r);
+        return true;
+    }
+    return false;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//  BRESSER THERMO-/HYGRO-SENSOR 3CH, the older "V0" format (433.92 MHz) — clean-room rewrite 2026-12-02 (docs/v12/
+//  CLEAN-ISM.md). Sources: the corpus README (format notes drawn from the Flipper Zero protocol description) and our own
+//  decoding. OOK pulse-position: ~475 µs marks, the space after each is the bit — ~990 µs 0, ~1980 µs 1; 52 bits, eight
+//  copies ~3.975 ms apart (the sensor sends this before its newer format). MSB first: ID 8 (new at power-up) · channel
+//  bit 0 · channel bit 1 · test button · battery low · temperature 12 (two's complement, 0.1 °C) · 1111 · humidity 8 (%)
+//  · 16 zero bits. No check field: the fixed 1111 and zero tail, a channel of 1–3, a humidity ≤ 100, an ID other than
+//  00 / FF, and two identical copies.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+inline bool bresser3chV0(const Burst& b, std::vector<Reading>& out) {
+    const auto rows = wx::ppm(b.ook, 990, 1980, 3000, 0, 800, 250);
+    for (const Bits& row : rows) {
+        if (row.size() != 52 || !twice(rows, row)) continue;
+        if (bitsAt(row, 24, 4) != 0xF || bitsAt(row, 36, 16) != 0) continue;
+        const int id = int(bitsAt(row, 0, 8)), ch = int(row[8]) + 2 * int(row[9]);
+        const int hum = int(bitsAt(row, 28, 8));
+        if (id == 0 || id == 0xFF || ch < 1 || hum > 100) continue;
+        const int raw = int(bitsAt(row, 12, 12));
+        const double t = ((raw & 0x800) ? raw - 0x1000 : raw) / 10.0;
+        if (!wx::tempOk(t, -40, 70)) continue;
+        Reading r = wx::wxReading("Bresser", "Thermo-/Hygro 3CH (V0)", wx::hex(unsigned(id), 2));
+        r.channel = ch; r.tempC = t; r.hum = hum; r.battOk = row[11] ? 0 : 1;
+        if (row[10]) r.extra = "test button";
+        r.fact("id", (long long)id);
         out.push_back(r);
         return true;
     }

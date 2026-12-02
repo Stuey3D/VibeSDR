@@ -1,3 +1,12 @@
+// vibe_ism_security.h — V12 ISM decoder: ALARM SENSORS (door / window contacts, motion, smoke, glass break) and alarm
+// remotes: Interlogix / GE / UTC, Honeywell 5800 and 2GIG, X10 Security, DSC, SimpliSafe, a generic 433 MHz motion
+// kit, Paradox, Honeywell ActivLink.
+//
+// ★★★ SOURCES: each family cites its own above its decoder. The Interlogix, Honeywell 5800 / 2GIG and X10 Security
+//     decoders were rewritten clean-room on 2026-12-02 from a facts-only specification (patents, a DEF CON talk, public
+//     descriptions, our own measurements of the corpus) — docs/v12/CLEAN-ISM.md.
+// ★★★ PRIVACY: an alarm sensor's serial is what an intruder would need to spoof or jam it — SECRET (Reading::secret,
+//     hashed by the Tracker). Shown: "Alarm sensor #3 · Interlogix motion · inputs 1 open · battery OK".
 #pragma once
 #include "vibe_ism_kit.h"
 
@@ -11,6 +20,170 @@ inline Reading alarmReading(const char* make, const std::string& model, uint64_t
     return r;
 }
 inline void addWord(std::string& s, const std::string& w) { if (!w.empty()) s += (s.empty() ? "" : " \xc2\xb7 ") + w; }
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//  INTERLOGIX / GE / UTC (ITI) 319.5 MHz SENSORS — clean-room rewrite 2026-12-02 (docs/v12/CLEAN-ISM.md). Source: US
+//  patent 5,761,206 (the packet, bit by bit, and its two parity bits), community notes on the device-type codes, our own
+//  measurements. OOK, pulse-position: short marks (~125 µs; our envelope reads 132–156), the SPACE after a mark is the
+//  bit, ~122 µs = 0, ~244 µs = 1 (we read 88–112 / 212–232). Patent bit numbering: 12 sync 0s (bits 3–14), a start 1
+//  (bit 15), then — each field LSB first — sensor ID 20 (16–35) · device type 4 (36–39) · trigger count 3 (40–42) ·
+//  battery low (43) · inputs F1–F4 as latch / level pairs (44–51) · F5 latch / level (52–53) · F5 negative latch (54) ·
+//  parity 55 · parity 56 · programmable 57 · then stop bits. Anchor: seven sync 0s and the start 1 (00000001).
+//  Check: the XOR of the odd bits 15…55 is 0 and the XOR of the even bits 16…56 is 1 — only 2 bits, so the device type
+//  must also be a known code, the ID neither all 0s nor all 1s, and the status bits (40–55) not all one value; a frame
+//  heard once is shown once heard twice (confirm). A level of 1 = open / active.
+//  Key fobs (type 0xF) carry a button in bits 44–46 instead (community observation; no fob in the corpus — provisional).
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+namespace iti {
+
+inline const char* typeWord(int t) {
+    switch (t) {
+        case 0x2: return "smoke";        case 0x3: return "panic button"; case 0x4: return "motion";
+        case 0x6: return "heat";         case 0x9: case 0xD: return "glass break";
+        case 0xA: return "contact";      case 0xE: return "freeze";       case 0xF: return "key fob";
+        default: return nullptr;
+    }
+}
+
+inline bool decode(const Burst& b, std::vector<Reading>& out) {
+    if (b.ook.empty()) return false;
+    const auto rows = kit::ppmRows(b.ook, 122, 244, 420, 70, 260, 0.45);
+    for (const Bits& row : rows) {
+        for (size_t s : kit::findAll(row, 0x01, 8)) {
+            const size_t p = s + 7;                                // the start bit (patent bit 15)
+            if (p + 42 > row.size()) break;
+            auto bit = [&](int n) { return int(row[p + size_t(n - 15)]); };
+            int odd = 0, even = 0;
+            for (int n = 15; n <= 55; n += 2) odd ^= bit(n);
+            for (int n = 16; n <= 56; n += 2) even ^= bit(n);
+            if (odd != 0 || even != 1) continue;
+            uint32_t id = 0; for (int k = 0; k < 20; ++k) id |= uint32_t(bit(16 + k)) << k;
+            int type = 0; for (int k = 0; k < 4; ++k) type |= bit(36 + k) << k;
+            const char* tw = typeWord(type);
+            if (!tw || id == 0 || id == 0xFFFFF) continue;
+            int ones = 0; for (int n = 40; n <= 55; ++n) ones += bit(n);
+            if (ones == 0 || ones == 16) continue;
+            Reading r = alarmReading("Interlogix", tw, 0x101, uint64_t(type) << 20 | id);
+            std::string inputs, w;
+            if (type == 0xF) {
+                const int k = bit(44) << 2 | bit(45) << 1 | bit(46);   // (44,45,46)
+                const char* bt = k == 0b010 ? "1" : k == 0b100 ? "2" : k == 0b110 ? "3" : k == 0b001 ? "4" : k == 0b101 ? "5 (lock + unlock)" : nullptr;
+                w = bt ? std::string("button ") + bt : "button press";
+            } else {
+                std::string open;
+                for (int f = 0; f < 5; ++f) {
+                    const int lv = bit(45 + 2 * f);
+                    inputs += char('0' + lv);
+                    if (lv) open += (open.empty() ? "" : "+") + std::to_string(f + 1);
+                }
+                w = open.empty() ? "inputs closed" : "input" + std::string(open.size() > 1 ? "s " : " ") + open + " open";
+                r.battOk = bit(43) ? 0 : 1;
+                r.fact("inputs", inputs.c_str());
+            }
+            r.extra = w;
+            r.fact("device", tw);
+            int copies = 0;
+            for (const Bits& o : rows) if (o.size() >= row.size() && std::search(o.begin(), o.end(), row.begin() + long(p), row.begin() + long(p + 42)) != o.end()) ++copies;
+            r.confirm = copies < 2;
+            out.push_back(r);
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace iti
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//  HONEYWELL / ADEMCO 5800 SERIES AND 2GIG / RESOLUTION PRODUCTS 345 MHz SENSORS — clean-room rewrite 2026-12-02
+//  (docs/v12/CLEAN-ISM.md). Sources: Logan Lamb, "Home Insecurity", DEF CON 22 (2014); the corpus READMEs; our own
+//  decoding. OOK Manchester, half-bits ~136 µs (2GIG) to ~150 µs (Honeywell 5811); chip pair 01 = 1, 10 = 0. The lead-in
+//  is a long alternating run ending …0101 0110 (24 raw chips 0x555556 = Manchester 1111…10); then 48 bits (longer
+//  frames keep the same first 6 bytes): channel / class 4 · serial 20 · event 8 · CRC-16 of bytes 0–3, MSB first, init 0,
+//  no final XOR — polynomial 0x8005 on Honeywell 5800, 0x8050 on 2GIG; the one that holds names the family. An all-zero
+//  frame passes either: refused. Event bits: 7 contact open · 6 case open (tamper) · 5 reed open · 4 alarm · 3 battery
+//  low · 2 check-in (supervision). The chip alignment is tried around the anchor; the CRC picks the right one.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+namespace ademco {
+
+inline uint16_t crc16msb(const uint8_t* d, size_t n, uint16_t poly) {
+    uint16_t c = 0;
+    for (size_t i = 0; i < n; ++i) { c ^= uint16_t(d[i] << 8); for (int k = 0; k < 8; ++k) c = uint16_t(c & 0x8000 ? (c << 1) ^ poly : c << 1); }
+    return c;
+}
+
+/** Half-bit chips of a run list with our envelope's mark widening taken off: the half-bit and the widening come from
+ *  the burst's own single-width marks and spaces (a single mark reads ~176 µs and a single space ~96 µs at a 136 µs
+ *  half-bit on the corpus's 5816 — rounding the raw widths read a 216 µs mark as two chips). */
+inline std::vector<Bits> chipRows(const Runs& r) {
+    std::vector<int> m, s;
+    for (int d : r) { if (d > 0 && d < 260) m.push_back(d); else if (d < 0 && -d < 200) s.push_back(-d); }
+    std::vector<Bits> out;
+    if (m.size() < 12 || s.size() < 12) return out;
+    std::nth_element(m.begin(), m.begin() + long(m.size() / 2), m.end());
+    std::nth_element(s.begin(), s.begin() + long(s.size() / 2), s.end());
+    const double m1 = m[m.size() / 2], s1 = s[s.size() / 2], half = 0.5 * (m1 + s1), w = 0.5 * (m1 - s1);
+    if (half < 110 || half > 175) return out;
+    out.emplace_back();
+    for (int d : r) {
+        const long n = std::lround((d > 0 ? d - w : -d + w) / half);
+        if (n < 1 || n > 6) {
+            if (n > 6 && !out.back().empty()) out.back().push_back(uint8_t(d > 0));
+            if (out.back().size() >= 120) out.emplace_back(); else out.back().clear();
+            continue;
+        }
+        for (long k = 0; k < n; ++k) out.back().push_back(uint8_t(d > 0));
+    }
+    if (out.back().size() < 120) out.pop_back();
+    return out;
+}
+
+inline bool decode(const Burst& b, std::vector<Reading>& out) {
+    if (b.ook.empty()) return false;
+    std::vector<Bits> rows = chipRows(b.ook);
+    for (double half : {143.0, 136.0, 150.0}) for (auto& c : kit::nrzRows(b.ook, half, 6, false, 120)) rows.push_back(std::move(c));
+    {
+        for (const Bits& chips : rows) {
+            for (size_t s : kit::findAll(chips, 0x555556, 24)) {
+                for (int off : {0, -2, 2}) {
+                    const long at = long(s) + 24 + off;
+                    if (at < 0 || size_t(at) + 94 > chips.size()) continue;
+                    Bits d;
+                    for (size_t i = size_t(at); i + 1 < chips.size() && d.size() < 48; i += 2) {
+                        if (chips[i] == chips[i + 1]) break;
+                        d.push_back(uint8_t(chips[i] == 0));                 // 01 = 1
+                    }
+                    if (d.size() < 48) continue;
+                    const auto by = bytesAt(d, 0, 6);
+                    const uint16_t got = uint16_t(by[4] << 8 | by[5]);
+                    const bool hw = crc16msb(by.data(), 4, 0x8005) == got, gig = !hw && crc16msb(by.data(), 4, 0x8050) == got;
+                    if (!hw && !gig) continue;
+                    const uint32_t serial = uint32_t(by[0] & 0xF) << 16 | uint32_t(by[1]) << 8 | by[2];
+                    if (serial == 0 && got == 0) continue;
+                    const int ch = by[0] >> 4, ev = by[3];
+                    Reading r = alarmReading(hw ? "Honeywell" : "2GIG", hw ? "5800 series" : "sensor", 0x102, uint64_t(ch) << 20 | serial);
+                    std::string w = (ev & 0x80) ? "open" : "closed";
+                    if (ev & 0x20) addWord(w, "reed open");
+                    if (ev & 0x10) addWord(w, "alarm");
+                    if (ev & 0x40) addWord(w, "tamper");
+                    if (ev & 0x04) addWord(w, "check-in");
+                    r.extra = w;
+                    r.battOk = (ev & 0x08) ? 0 : 1;
+                    r.channel = ch;
+                    r.fact("channel", (long long)ch); r.fact("status", (long long)ev);
+                    r.fact("open", (long long)((ev >> 7) & 1)); r.fact("case_open", (long long)((ev >> 6) & 1));
+                    r.fact("reed", (long long)((ev >> 5) & 1)); r.fact("alarm", (long long)((ev >> 4) & 1));
+                    r.fact("check_in", (long long)((ev >> 2) & 1));
+                    out.push_back(r);
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace ademco
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 //  DSC (Digital Security Controls) contacts, motion, smoke, water — 433.92 MHz OOK, return-to-zero: 500 µs bits, a 250 µs
@@ -134,6 +307,73 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
 } // namespace genericmotion
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//  X10 SECURITY (DS10 / DS18 door-window, MS10 / MS18 motion, KR10 / KR15 / KR18 key fobs, SH624 remote; "A" models
+//  310 MHz, "E" 433.92) — clean-room rewrite 2026-12-02 (docs/v12/CLEAN-ISM.md). Facts: the X10 RF line's NEC-style
+//  timing (public X10 RF descriptions), community observations of the codes, our own decoding of the corpus. OOK
+//  pulse-position: a ~9 ms sync mark and ~4.5 ms space, then 41 bits, each a ~562 µs mark and a space of ~562 µs (0) or
+//  ~1687 µs (1), then a closing mark; ~5 copies ~40 ms apart. Bytes MSB first: ID byte A · A XOR 0x0F · code · NOT code
+//  · ID byte B, then an even-parity bit over all 41. Code byte, its bit 0 masked (battery low on sensors): 00/04/40/44
+//  door or window open, 80/84/C0/C4 closed (bit 6 tamper, bit 2 set = "min" delay, clear = "max"); 0C/4C motion,
+//  8C/CC motion sensor ready again; 06 arm, 86 disarm (fob), 82 disarm (SH624); 26 / 88 panic, 98 panic held;
+//  42 / C2 lights A on / off, 46 / C6 lights B on / off.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+namespace x10security {
+
+inline std::string words(int code) {
+    const int c = code & 0xFE;
+    std::string w;
+    const int doorBase = c & ~0x44;
+    if (doorBase == 0x00 || doorBase == 0x80) {
+        w = c & 0x80 ? "closed" : "open";
+        addWord(w, c & 0x04 ? "min delay" : "max delay");
+        if (c & 0x40) addWord(w, "tamper");
+    } else if ((c & ~0x40) == 0x0C) { w = "motion"; if (c & 0x40) addWord(w, "tamper"); }
+    else if ((c & ~0x40) == 0x8C) { w = "motion sensor ready"; if (c & 0x40) addWord(w, "tamper"); }
+    else if (c == 0x06) w = "arm";
+    else if (c == 0x86 || c == 0x82) w = "disarm";
+    else if (c == 0x26 || c == 0x88) w = "panic";
+    else if (c == 0x98) w = "panic (held)";
+    else if (c == 0x42) w = "lights A on";
+    else if (c == 0xC2) w = "lights A off";
+    else if (c == 0x46) w = "lights B on";
+    else if (c == 0xC6) w = "lights B off";
+    else { char b[16]; std::snprintf(b, sizeof b, "code %02X", code); w = b; }
+    return w;
+}
+
+inline bool decode(const Burst& b, std::vector<Reading>& out) {
+    const Runs& r = b.ook;
+    for (size_t i = 0; i + 2 < r.size(); ++i) {
+        if (r[i] < 7000 || r[i] > 11000 || r[i + 1] > -3500 || r[i + 1] < -5600) continue;
+        Bits bits;
+        size_t k = i + 2;
+        for (; k + 1 < r.size() && bits.size() < 41; k += 2) {
+            if (r[k] < 380 || r[k] > 780 || r[k + 1] >= 0) break;
+            const int g = -r[k + 1];
+            if (g >= 350 && g <= 850) bits.push_back(0);
+            else if (g >= 1350 && g <= 2100) bits.push_back(1);
+            else break;
+        }
+        if (bits.size() != 41 || k >= r.size() || r[k] < 380 || r[k] > 780) continue;   // 41 bits and the closing mark
+        const auto by = bytesAt(bits, 0, 5);
+        int par = 0; for (uint8_t x : bits) par ^= x;
+        if (by[1] != (by[0] ^ 0x0F) || uint8_t(by[2] ^ by[3]) != 0xFF || par != 0) continue;
+        const int code = by[2];
+        Reading rd = alarmReading("X10", "security sensor", 0x103, uint64_t(by[0]) << 8 | by[4]);
+        rd.extra = words(code);
+        const int c = code & 0xFE;
+        if ((c & ~0x44) == 0x00 || (c & ~0x44) == 0x80 || (c & ~0x40) == 0x0C || (c & ~0x40) == 0x8C) rd.battOk = (code & 1) ? 0 : 1;
+        char hx[4]; std::snprintf(hx, sizeof hx, "%02x", code);
+        rd.fact("status", hx);
+        out.push_back(rd);
+        return true;
+    }
+    return false;
+}
+
+} // namespace x10security
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 //  PARADOX MAGELLAN (door contacts, PIR, smoke, remotes) — 433.92 OOK PWM: 200 µs = 1, 400 µs = 0, 600 µs a bit; an 800 µs
 //  header, 12 × 1, then a 1200 µs start pulse and 32 bits (LSB first): serial 16 · event (type door 1 / motion 2 / smoke
 //  3 / remote 4–7, state alarm · tamper bits, 8 reset, 9 battery low, A battery OK, B learn) · CRC-8 0x31 over the 3
@@ -233,10 +473,10 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
 
 /** The alarm-sensor families, strongest checks first. */
 inline bool decodeSecurity(const Burst& b, std::vector<Reading>& out) {
-    if (honeywell::decode(b, out)) return true;
-    if (interlogix::decode(b, out)) return true;
+    if (ademco::decode(b, out)) return true;
+    if (iti::decode(b, out)) return true;
     if (dsc::decode(b, out)) return true;
-    if (x10sec::decode(b, out)) return true;
+    if (x10security::decode(b, out)) return true;
     if (simplisafe::decode(b, out)) return true;
     if (genericmotion::decode(b, out)) return true;
     if (paradox::decode(b, out)) return true;

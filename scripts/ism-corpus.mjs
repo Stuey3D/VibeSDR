@@ -95,9 +95,40 @@ function idmReadAsNetIdm(o, exp) {
   if (!exp.length || !exp.every((e) => e.model === 'NETIDM')) return false;
   return exp.some((e) => String(e.id) === String(o.facts.id));
 }
+/* ★ ANSWER KEYS IN OUR OWN WORDS (2026-12-02, the clean-room ISM rewrite — docs/v12/CLEAN-ISM.md). The rewritten
+ *  decoders name their bench facts (Reading::facts) in VibeSDR's own vocabulary, never the corpus's. These views
+ *  translate an answer key (the corpus's output names — test INPUT, like RTL_NAMES above) into that vocabulary, one
+ *  corpus model at a time; the key's own names stay as they are, so every other decoder is scored exactly as before. */
+const KEY_VIEWS = {
+  'HT680-Remote': (e) => ({ buttons: [1, 2, 3, 4].filter((i) => e[`button${i}`] === 'PRESSED').join('+') || 'none' }),
+  'Interlogix-Security': (e) => ({ device: e.subtype, inputs: [1, 2, 3, 4, 5].every((i) => typeof e[`switch${i}`] === 'string') ? [1, 2, 3, 4, 5].map((i) => (e[`switch${i}`] === 'OPEN' ? '1' : '0')).join('') : undefined }),
+  'Honeywell-Security': (e) => ({ status: e.event, open: e.contact_open, case_open: e.tamper, reed: e.reed_open, check_in: e.heartbeat }),
+  'X10-Security': (e) => ({ status: e.code }),
+  'Continental-KR5V2X': (e) => ({ button: e.button_code }),
+  'Funkbus-Remote': (e) => ({ button: e.command, long: e.longpress }),
+  'Honeywell-CM921': (e) => ({ zone: e.domain_id, percent: typeof e.demand === 'number' ? e.demand * 100 : typeof e.status === 'number' ? e.status * 100 : undefined }),
+  'Watts-Vision': (e) => ({ direction: e.msg_type, to: e.dest, slot: e.association_id, state: e.state_raw }),
+  'ERT-SCM': (e) => ({ reading: e.consumption_data, type: e.ert_type }),
+  'SCMplus': (e) => ({ reading: e.Consumption, type: typeof e.EndpointType === 'string' ? parseInt(e.EndpointType, 16) & 15 : undefined }),
+  'IDM': (e) => ({ reading: e.LastConsumptionCount, type: typeof e.ERTType === 'number' ? e.ERTType & 15 : undefined }),
+  'Neptune-R900': (e) => ({ reading: e.consumption, meter_type: e.metertype, no_use: e.nouse, backflow_code: e.backflow, leak_days: e.leak, leak_now: e.leaknow }),
+  'Neptune-R900BCD': (e) => ({ reading_bcd: e.consumption, meter_type: e.metertype, no_use: e.nouse, backflow_code: e.backflow, leak_days: e.leak, leak_now: e.leaknow }),
+  'RadioHead-ASK': (e) => ({ length: e.len, recipient: e.to, sender: e.from }),
+  'SensibleLiving-Moisture': (e) => ({ house: e.house_id, module: e.module_id, sensor_kind: e.sensor_type, sensors: e.sensor_count, alarm_flags: e.alarms, moisture: e.sensor_value, battery_mv: e.battery_mV }),
+  'Voltcraft-EC3k': (e) => ({ watts: e.power, peak_watts: e.power_max, kwh: e.energy, kwh_second: e.energy2, seconds: e.time_total, seconds_on: e.time_on, resets: e.reset_counter, state_flags: e.flags }),
+  'Esun-EN2053': (e) => ({ probe1_f: e.temperature_1_F, probe2_f: e.temperature_2_F }),
+};
+function inOurWords(e) {
+  const v = KEY_VIEWS[e.model];
+  if (!v) return e;
+  const o = { ...e };
+  for (const [k, x] of Object.entries(v(e))) if (x !== undefined) o[k] = x;
+  return o;
+}
 function compare(ours, exp) {
   let comparable = false, agree = false;
   ours = ours.filter((o) => !sameSensorOtherFormat(o, exp) && !idmReadAsNetIdm(o, exp));
+  exp = exp.map(inOurWords);
   for (const o of ours) for (const e of exp) {
     const eT = e.temperature_C ?? (typeof e.temperature_F === 'number' ? (e.temperature_F - 32) / 1.8 : undefined);
     const eK = e.pressure_kPa ?? (typeof e.pressure_PSI === 'number' ? e.pressure_PSI * 6.894757 : undefined)

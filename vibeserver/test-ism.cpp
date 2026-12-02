@@ -1052,7 +1052,7 @@ static void testHome() {
         Tx tx; tx.mark(976);
         for (uint8_t x : all) { tx.space(x ? 244 : 122); tx.mark(122); }
         tx.space(20000);
-        cs.push_back({"Interlogix contact", Sig{tx.r}, "contact", "subtype", "\"contact\"", true});
+        cs.push_back({"Interlogix contact", Sig{tx.r}, "contact", "device", "\"contact\"", true});
     }
     // Honeywell 5800: OOK Manchester 136 µs chips, raw preamble 55 55 56, then 01 = 1 pairs: ch 8 · id · event · CRC-16 0x8005
     {
@@ -1060,7 +1060,7 @@ static void testHome() {
         const uint16_t c16 = crc16(by.data(), 4, 0x8005, 0); by.push_back(uint8_t(c16 >> 8)); by.push_back(uint8_t(c16));
         Bits c = hb(0x5555, 16); append(c, hb(0x555556, 24)); append(c, manch01(bytesToBits(by))); append(c, hb(0, 4));
         Tx tx; for (int rep = 0; rep < 3; ++rep) { for (uint8_t x : c) { if (x) tx.mark(136); else tx.space(136); } tx.space(8000); }
-        cs.push_back({"Honeywell 5800 contact", Sig{tx.r}, "5800 series", "contact_open", "1", true});
+        cs.push_back({"Honeywell 5800 contact", Sig{tx.r}, "5800 series", "open", "1", true});
     }
     // DSC: RZ, 500 µs bits, a 250 µs pulse in a 1's second half; 4 sync 1s, a 1 before every 8 further bits; CRC
     {
@@ -1148,7 +1148,7 @@ static void testHome() {
         Bits c; for (uint8_t x : d) { c.push_back(x ? 1 : 0); c.push_back(x ? 0 : 1); }   // 10 = 1
         Tx tx; for (uint8_t x : c) { if (x) tx.mark(30.52); else tx.space(30.52); }
         Sig s{fskNrz(c, 30.52)}; s.runs.erase(s.runs.begin(), s.runs.begin() + (s.runs[0] < 0 ? 1 : 0));
-        cs.push_back({"ERT SCM meter", s, "SCM", "ert_type", "12", false});
+        cs.push_back({"ERT SCM meter", s, "SCM", "type", "12", false});
     }
     // Somfy RTS: 604 µs symbols; sync 4×(2416 on, 2416 off)…, a 4.8 ms soft sync, 604 off, 56 Manchester bits (01 = 1)
     {
@@ -1178,7 +1178,7 @@ static void testHome() {
         by[13] = kit::xorBytes(by.data(), 13);
         Bits d = hb(0xFFFFF0F06ull, 36); append(d, bytesToBits(by)); append(d, hb(0, 4));
         Sig s{fskNrz(manch01(d), 100)}; s.fsk = true; s.devHz = 30e3;
-        cs.push_back({"Continental car key", s, "Key fob", "button_code", "3", true});
+        cs.push_back({"Continental car key", s, "Key fob", "button", "3", true});
     }
     // Chrysler: PWM TE 350 µs (a short mark = 1, then the whole word inverted), two packets 49 + 48 bits, bytes reflected
     {
@@ -1202,7 +1202,7 @@ static void testHome() {
         for (uint8_t v : p) for (int half = 0; half < 2; ++half) { const uint8_t sym = k6[half ? (v & 0xF) : (v >> 4)]; for (int i = 0; i < 6; ++i) d.push_back((sym >> i) & 1); }
         append(d, hb(0, 8));
         Tx tx; for (uint8_t x : d) { if (x) tx.mark(500); else tx.space(500); }
-        cs.push_back({"RadioHead ASK packet", Sig{tx.r}, "ASK packet", "from", "7", false});
+        cs.push_back({"RadioHead ASK packet", Sig{tx.r}, "ASK packet", "sender", "7", false});
     }
     // X10 security: X10 RF line, 41 bits: ID · its top nibble · low nibble XOR · code · ¬code · ID 2 · even parity
     {
@@ -1210,7 +1210,7 @@ static void testHome() {
         std::vector<uint8_t> by = {id, uint8_t(id ^ 0x0F), code, uint8_t(~code), 0x3C};
         Bits w = bytesToBits(by); int par = 0; for (uint8_t x : w) par ^= x; w.push_back(uint8_t(par));
         Tx tx; for (int rep = 0; rep < 3; ++rep) { tx.mark(9000); tx.space(4500); for (uint8_t x : w) { tx.mark(562); tx.space(x ? 1687 : 562); } tx.mark(562); tx.space(20000); }
-        cs.push_back({"X10 motion sensor", Sig{tx.r}, "security sensor", "event", "\"MOTION TRIPPED\"", true});
+        cs.push_back({"X10 motion sensor", Sig{tx.r}, "security sensor", "status", "\"0c\"", true});
     }
     homeRun(cs);
 }
@@ -1298,7 +1298,7 @@ static void testHome2() {
         for (uint8_t x : t) { if (!x) lv ^= 1; raw.push_back(lv); }
         append(raw, hb(0xAAAA, 16));
         Sig s{fskNrz(raw, 50)}; s.fsk = true; s.devHz = 20e3;
-        cs.push_back({"Voltcraft EC3k", s, 868.3e6, "EnergyCount", "power_max", "492.100", false});
+        cs.push_back({"Voltcraft EC3k", s, 868.3e6, "EnergyCount", "peak_watts", "492.100", false});
     }
     // ESIC EMT7110: 868 FSK NRZ 104.4 µs, AA AA 2D D4, 12 bytes summing to 0; the two packets 14 ms apart
     {
@@ -1378,7 +1378,7 @@ static void testHome2() {
         const uint16_t c = crc16(by.data(), by.size(), 0x8005, 0xFFFF); by.push_back(uint8_t(c >> 8)); by.push_back(uint8_t(c));
         Bits w = hb(0xAAAAAAAA, 32); append(w, hb(0xD391D391ull, 32)); append(w, bytesToBits(by)); append(w, hb(0xAA, 8));
         Sig s{fskNrz(w, 26.04)}; s.fsk = true; s.devHz = 30e3;
-        cs.push_back({"Watts Vision", s, 868.3e6, "Vision central", "association_id", "7", false});
+        cs.push_back({"Watts Vision", s, 868.3e6, "Vision central", "slot", "7", false});
     }
     // Honeywell evohome: 868 FSK 26 µs; UART bytes (0, 8 LSB first, 1): 55 FF 00, 33 55 53, Manchester message, 35, 55 55
     {
@@ -1391,7 +1391,7 @@ static void testHome2() {
         Bits w = hb(0x5555, 16);
         for (uint8_t v : u) { w.push_back(0); for (int q = 0; q < 8; ++q) w.push_back((v >> q) & 1); w.push_back(1); }
         Sig s{fskNrz(w, 26.04)}; s.fsk = true; s.devHz = 30e3;
-        cs.push_back({"Honeywell evohome", s, 868.3e6, "evohome", "demand", "0.500", false});
+        cs.push_back({"Honeywell evohome", s, 868.3e6, "evohome", "percent", "50.000", false});
     }
     // Funkbus: OOK, 4 ms mark, biphase-mark 48 bits (0 = one 1 ms run, 1 = two 500 µs), fields LSB first, XOR-nibble check
     {
@@ -1778,7 +1778,7 @@ static void testSec2() {
         Bits d = hb(0x15, 5);
         for (const char* p = tri; *p; ++p) { const int v = *p == '1' ? 3 : *p == '0' ? 0 : 2; d.push_back(uint8_t(v >> 1)); d.push_back(uint8_t(v & 1)); }
         Tx tx; for (int rep = 0; rep < 3; ++rep) { for (uint8_t v : d) { tx.mark(v ? 260 : 660); tx.space(v ? 840 : 440); } tx.space(12000); }
-        cs.push_back({{"HT680 remote", Sig{tx.r}, "HT680", "button2", "\"PRESSED\"", true}, 433.92e6, {"961082", "EAA3A", "eaa3a"}, "HT680 remote"});
+        cs.push_back({{"HT680 remote", Sig{tx.r}, "HT680", "buttons", "\"2+3\"", true}, 433.92e6, {"961082", "EAA3A", "eaa3a"}, "HT680 remote"});
     }
     // SimpliSafe contact (the first-pass decoder, polarity fixed 2026-11-12): PIWM — every run a bit, ~500 µs = 0, ~1000 µs
     //   = 1; 1000/1000 preamble, a 2 ms gap + 2 ms mark before each copy; 33 A0 · 88 · ID 5 bytes · seq · state · seq+state,
@@ -1854,6 +1854,83 @@ static void testSec2() {
         std::vector<Reading> o; cwpirc::decode(b, o);
         CHECK(o.size() == 1 && o[0].secret && o[0].battOk == 0 && o[0].model == "CWPIRC motion sensor", "CWPIRC: %s", o.empty() ? "nothing" : readable(o[0], 1).c_str());
         CHECK(!o.empty() && (o[0].secretId & 0xFFFFFFFFFFull) == 0xD8200B1400ull, "CWPIRC: the fixed ID (less the battery bit) keys the row");
+    }
+}
+
+/** ★ THE CLEAN-ROOM ISM REWRITE (2026-12-02, docs/v12/CLEAN-ISM.md): the facts-only specification's own worked examples,
+ *  straight into the parsers — the keyed LFSR digests' vectors, the four evohome messages (every reading kind the Pi 500
+ *  logs), the published Bresser 7-in-1 frame (no recording exists), Watts Vision status reports, the Esun check, the
+ *  Funkbus check nibble. */
+static void testCleanIsm() {
+    printf("\n── clean-room ISM rewrite: the spec's worked examples ──\n");
+    // keyed LFSR digests (the weather kit's helpers; every caller's corpus folder is unchanged on the bench)
+    const std::vector<std::vector<uint8_t>> msgs = {{0x80}, {0x01}, {0x12, 0x34, 0x56}, {0xA1, 0xB2, 0xC3, 0xD4}};
+    const uint16_t w16[4] = {0xBA95, 0x6DD8, 0xE9AF, 0x110B};
+    const uint8_t r98[4] = {0xF1, 0x9B, 0x76, 0xD9}, r83[4] = {0xEC, 0x29, 0x9D, 0xEF}, l31[4] = {0x23, 0xF4, 0x76, 0x8C}, l51[4] = {0xA2, 0x04, 0x2F, 0x15};
+    for (size_t i = 0; i < msgs.size(); ++i) {
+        const auto& m = msgs[i];
+        CHECK(wx::lfsrDigest16(m.data(), m.size(), 0x8810, 0xBA95) == w16[i], "digest16 vector %zu", i);
+        CHECK(wx::lfsrDigest8(m.data(), m.size(), 0x98, 0xF1) == r98[i], "digest8 0x98/F1 vector %zu", i);
+        CHECK(wx::lfsrDigest8(m.data(), m.size(), 0x83, 0xEC) == r83[i], "digest8 0x83/EC vector %zu", i);
+        CHECK(wx::lfsrDigest8Refl(m.data(), m.size(), 0x31, 0xF4) == l31[i], "reversed digest8 0x31/F4 vector %zu", i);
+        CHECK(wx::lfsrDigest8Refl(m.data(), m.size(), 0x51, 0x04) == l51[i], "reversed digest8 0x51/04 vector %zu", i);
+    }
+    { const auto g = hexBytes("188002C318FA8FFB2768118481FFF0");
+      CHECK(wx::lfsrDigest16(g.data(), 15, 0x8810, 0x5412) == 0x5EAA, "the Bresser 6-in-1 corpus frame's digest"); }
+    // evohome: the spec's four messages → the readings the Pi 500 shows
+    struct Evo { const char* hex; const char* line; const char* id; };
+    const Evo evo[] = {
+        {"143255C10008020000" "9A", "relay 0 %", "12:153025"},
+        {"183624023624023EF00300" "00FF00", "relay 0 %", "13:140290"},
+        {"143255C1230903017EFF" "F7", "zone 1 set not set", "12:153025"},
+        {"1828AD9A884DD33150020" "0C688", "heat demand 99 %", "10:044442"},
+    };
+    for (const auto& e : evo) {
+        std::vector<Reading> o;
+        CHECK(ramses::message(hexBytes(e.hex), o) && o.size() == 1, "evohome %s decodes", e.hex);
+        if (o.size() == 1) {
+            CHECK(o[0].extra == e.line, "evohome %s: \"%s\", want \"%s\"", e.hex, o[0].extra.c_str(), e.line);
+            CHECK(o[0].pubId == e.id, "evohome %s: sender %s, want %s", e.hex, o[0].pubId.c_str(), e.id);
+        }
+    }
+    { std::vector<Reading> o;   // 3EF1 (the public pages call its payload unknown): named by its number, as before
+      std::vector<uint8_t> m = hexBytes("183624023624023EF1070000DC00DC00FF"); m.push_back(uint8_t(-int(kit::sumBytes(m.data(), m.size()))));
+      o.clear(); CHECK(ramses::message(m, o) && o.size() == 1 && o[0].extra == "command 3EF1", "3EF1 → \"command 3EF1\" (%s)", o.empty() ? "-" : o[0].extra.c_str());
+      std::vector<uint8_t> z = hexBytes("143255C123090301076C"); z.push_back(uint8_t(-int(kit::sumBytes(z.data(), z.size()))));
+      o.clear(); CHECK(ramses::message(z, o) && o.size() == 1 && o[0].extra == "zone 1 set 19.0 \xc2\xb0" "C", "2309 19.00 °C → \"zone 1 set 19.0 °C\" (%s)", o.empty() ? "-" : o[0].extra.c_str());
+      std::vector<uint8_t> h = hexBytes("1828AD9A884DD3315002000E"); h.push_back(uint8_t(-int(kit::sumBytes(h.data(), h.size()))));
+      o.clear(); CHECK(ramses::message(h, o) && o.size() == 1 && o[0].extra == "heat demand 7 %", "3150 raw 14 → \"heat demand 7 %%\" (%s)", o.empty() ? "-" : o[0].extra.c_str());
+      std::vector<uint8_t> r = hexBytes("143255C1000802FCC8"); r.push_back(uint8_t(-int(kit::sumBytes(r.data(), r.size()))));
+      o.clear(); CHECK(ramses::message(r, o) && o.size() == 1 && o[0].extra == "relay 100 %", "0008 C8 → \"relay 100 %%\" (%s)", o.empty() ? "-" : o[0].extra.c_str());
+      std::vector<uint8_t> ot = hexBytes("18284E3F284E3F3EF006002A100A0000"); ot.push_back(uint8_t(-int(kit::sumBytes(ot.data(), ot.size()))));
+      o.clear(); CHECK(ramses::message(ot, o) && o.size() == 1 && o[0].extra.rfind("boiler modulation 42 %", 0) == 0, "OpenTherm 3EF0 in whole percent (%s)", o.empty() ? "-" : o[0].extra.c_str()); }
+    // Bresser 7-in-1: the published 3-in-1 Professional frame (received bytes after 2D D4)
+    { std::vector<Reading> o;
+      const bool ok = wx10::bresserfsk::seven(hexBytes("A6B2BF4B55AAC8555555AA3E8F3EABCA33555555555555" "55AA"), o);
+      CHECK(ok && o.size() == 1, "the published 7-in-1 family frame decodes");
+      if (o.size() == 1) {
+          CHECK(o[0].model == "3-in-1 Professional" && o[0].pubId == "15E1", "7-in-1: %s %s", o[0].model.c_str(), o[0].pubId.c_str());
+          CHECK(approx(o[0].tempC, 1.6, 0.01) && approx(o[0].hum, 99, 0.01) && approx(o[0].rainMm, 942.5, 0.01), "7-in-1: %.1f °C %.0f %% %.1f mm", o[0].tempC, o[0].hum, o[0].rainMm);
+      } }
+    // Watts Vision status reports (both CRCs) — codes_test.txt in the corpus, checked by the spec writer
+    { std::vector<Reading> o;
+      CHECK(wattsvis::packet(hexBytes("22D0374654C6D0904D898D0011018A0284034B02BFCC000000008E0A24934C0000310D98A4"), o) && o.size() == 1, "Watts status 1");
+      if (o.size() == 1) CHECK(approx(o[0].tempC, (70.3 - 32) / 1.8, 0.01) && o[0].extra.find("eco") != std::string::npos, "Watts status 1: %.2f °C, %s", o[0].tempC, o[0].extra.c_str());
+      o.clear();
+      CHECK(wattsvis::packet(hexBytes("22D0374655C6D0904D898D0010088A02CC004B02CFCC000000008E0A24934C00007492FAF3"), o) && o.size() == 1, "Watts status 2");
+      if (o.size() == 1) CHECK(approx(o[0].tempC, (71.9 - 32) / 1.8, 0.01) && o[0].extra.find("comfort") != std::string::npos, "Watts status 2: %.2f °C, %s", o[0].tempC, o[0].extra.c_str());
+      o.clear();
+      CHECK(!wattsvis::packet(hexBytes("22D0374655C6D0904D898D0010088A02CC004B02CFCC000000008E0A24934C00007492FAF4"), o), "Watts: a bad CRC B is refused"); }
+    // Esun EN2053 check byte (codes_test.txt) and its probe values
+    for (const char* h : {"C0FD605451", "C0FD6053D0", "C0FD6056D3", "C0FD605855", "C0FD605754", "C0049FD651", "C0048FD611"})
+        CHECK(wx15::esunCheck(hexBytes(h)), "Esun check %s", h);
+    CHECK(!wx15::esunCheck(hexBytes("C0049FD650")), "Esun: a wrong check byte is refused");
+    // Funkbus: the spec's frames pass the parity + check nibble; one flipped bit does not
+    for (const char* h : {"2C6BE4601D97", "2C6BE4601DC5", "2C6BE4601DFD"}) {
+        const Bits b = bytesToBits(hexBytes(h));
+        CHECK(instafunk::checks(b), "Funkbus check %s", h);
+        Bits bad = b; bad[20] ^= 1;
+        CHECK(!instafunk::checks(bad), "Funkbus %s with a bit flipped is refused", h);
     }
 }
 
@@ -2626,6 +2703,7 @@ int main(int argc, char** argv) {
     testHome();
     testHome2();
     testSec2();
+    testCleanIsm();
     printf("%s: %d checks, %d failed\n", fails ? "FAILED" : "ok", checks, fails);
     return fails ? 1 : 0;
 }

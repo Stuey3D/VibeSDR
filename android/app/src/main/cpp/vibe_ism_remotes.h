@@ -324,6 +324,160 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
 }
 
 } // namespace somfy
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//  FIXED-CODE GATE / GARAGE REMOTES AND KEY-FINDER TAGS — eleven pulse-width formats (clean-room rewrite 2026-12-02,
+//  docs/v12/CLEAN-ISM.md). Facts: the manufacturers' nominal timings and bit layouts as the rtl_433_tests corpus READMEs
+//  and the public format notes they cite give them (Flipper Zero replays at 433.92 MHz). Every bit is one mark and one
+//  space whose widths add up to a fixed bit period; a message is a fixed number of bits, repeated while held. None has
+//  a check field, so a message is believed only on its exact bit count, its two mark widths, its bit period on every
+//  bit, its fixed bits (switch pairs, a start mark, a fixed tail) and a gap before and after it.
+//  ★ TOLERANCES ARE OUR OWN MEASUREMENTS (gate 2 of the rewrite): every listed corpus recording through the real front
+//    end and our own run-length dump (scratch tool runs_dump, docs/v12/CLEAN-ISM.md §Measurements). Our envelope widens
+//    every mark by 12–40 µs and narrows its space by the same, so the centres below are MEASURED (front-end) widths, not
+//    the nominal ones: e.g. Clemsa marks 372–408 / 2680–2716 µs (nominal 385 / 2695), spaces 348–384 / 2656–2692. The
+//    spread inside any one recording was ≤ 40 µs. Windows: a long mark ±9 %, a short mark ±max(70 µs, 16 %), the bit
+//    period ±9 % — the nearest look-alikes (Roger 1018 µs vs KeyFinder 1214 µs long marks, Elplast 1578 vs BETT 2006)
+//    stay apart. A message ends at a space over 1.6× the longest in-message space (KeyFinder's 4 ms repeat gap is
+//    2.5× its long space; every other format's gap is 4–10×).
+//  ★ A message of one mark width only (BETT / Elplast 3FFFF: every mark long) says nothing about the format's other
+//    width, so it is believed only when it comes twice in the burst. Anything heard once is shown once heard twice
+//    (Reading::confirm).
+//  ★ PRIVACY: the code is the remote's key — secret (the Tracker hashes it); only a button number is shown.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+namespace gatecode {
+
+struct Format {
+    const char* make; const char* model; uint16_t family;
+    int marks, marksAlt;          ///< marks in a message (a start mark included); marksAlt = a second accepted length, 0 none
+    double shortMark, longMark;   ///< µs, as our front end measures them
+    double period;                ///< µs, a mark plus its partner space
+    bool spaceFirst;              ///< the partner space comes BEFORE its mark (Nice FLO, Ansonic): the message leads with a start mark
+    bool shortIsOne;
+    int switchPairs;              ///< leading two-bit DIP switch pairs ('01' never sent), counted from `switchAt`
+    int switchAt;
+    int buttonAt, buttonBits;     ///< bit position (code bits, MSB first) and width of a button field; -1 none
+    uint32_t tail, tailBits;      ///< fixed last bits (KeyFinder 1111); tailBits 0 = none
+    bool anySpace;                ///< spaces are short or long, not the mark's complement (KeyFinder: its 1111 tail keeps short spaces)
+};
+
+/* Measured centres (runs_dump, corpus folders in brackets) — mark short / long, period = mark + its space:
+ *  Clemsa 390 / 2698, 3064 [clemsa]       MasterCode 1082 / 2170, 3228 [clemsa]   Allstar 622 / 4014, 4612 [allstar]
+ *  BETT 358 / 2006, 2340 [bett]           Elplast 228 / 1578, 1780 [elplast]       Nice FLO 722 / 1414, 2108 [nice_flo]
+ *  Ansonic 556 / 1118, 1648 [ansonic]     MultiCode 522 / 1510, 2008 [linear]      Delta-3 522 / 2006, 4000 [linear]
+ *  Roger 522 / 1018, 1516 [roger]         KeyFinder 422 / 1214, 1614 [keyfinder] */
+inline const std::vector<Format>& formats() {
+    static const std::vector<Format> f = {
+        // make            model                     fam    marks alt  short   long  period spFirst 1=short sw  at  btn  bits tail tailBits
+        {"Clemsa",        "gate remote",             0x301, 18, 0,  390, 2698, 3064, false, false, 8, 0, 16, 2, 0, 0},
+        {"Clemsa",        "MasterCode remote",       0x302, 36, 0, 1082, 2170, 3228, false, false, 8, 16, 32, 2, 0, 0},
+        {"Allstar",       "Firefly garage remote",   0x303, 18, 0,  622, 4014, 4612, false, false, 9, 0, -1, 0, 0, 0},
+        {"BETT",          "gate remote",             0x304, 18, 0,  358, 2006, 2340, false, false, 9, 0, -1, 0, 0, 0},
+        {"Elplast",       "gate remote",             0x305, 18, 0,  228, 1578, 1780, false, false, 0, 0, -1, 0, 0, 0},
+        {"Nice",          "FLO gate remote",         0x306, 13, 25, 722, 1414, 2108, true,  true,  0, 0, -1, 0, 0, 0},
+        {"Ansonic",       "gate remote",             0x307, 13, 0,  556, 1118, 1648, true,  false, 0, 0, 9, 2, 0, 0},
+        {"Linear",        "MultiCode remote",        0x308, 10, 0,  522, 1510, 2008, false, false, 0, 0, -1, 0, 0, 0},
+        {"Linear",        "Delta-3 remote",          0x309,  8, 0,  522, 2006, 4000, false, true,  0, 0, -1, 0, 0, 0},
+        {"Roger",         "gate remote",             0x30A, 28, 0,  522, 1018, 1516, false, false, 0, 0, 16, 4, 0, 0},
+        {"KeyFinder",     "key finder tag",          0x30B, 28, 0,  422, 1214, 1614, false, true,  0, 0, 20, 4, 0xF, 4, true},
+    };
+    return f;
+}
+
+struct MS { int mark, spaceBefore, spaceAfter; };
+
+/** One format over a run list: every message it accepts, as code bits (a start mark dropped), with `uniform` set when
+ *  all its marks were one width. */
+inline void messages(const Runs& r, const Format& F, std::vector<std::pair<Bits, bool>>& found) {
+    const double longSpace = F.period - F.shortMark;
+    const double endGap = 1.6 * longSpace;
+    const double sTol = std::max(70.0, 0.16 * F.shortMark), lTol = 0.09 * F.longMark, pTol = 0.09 * F.period;
+    // marks with the spaces either side (a space past the burst's ends counts as a gap)
+    std::vector<MS> m;
+    for (size_t i = 0; i < r.size(); ++i) {
+        if (r[i] <= 0) continue;
+        const int before = (i > 0 && r[i - 1] < 0) ? -r[i - 1] : 1 << 28;
+        const int after = (i + 1 < r.size() && r[i + 1] < 0) ? -r[i + 1] : 1 << 28;
+        m.push_back({r[i], before, after});
+    }
+    size_t i = 0;
+    while (i < m.size()) {
+        // a message starts after a gap
+        if (m[i].spaceBefore <= endGap) { ++i; continue; }
+        size_t j = i;
+        while (j < m.size() && m[j].spaceAfter <= endGap) ++j;   // j = the message's last mark
+        if (j >= m.size()) break;
+        const int n = int(j - i + 1);
+        if (n == F.marks || (F.marksAlt && n == F.marksAlt)) {
+            Bits bits; bool ok = true; int nShort = 0, nLong = 0;
+            for (size_t k = i; k <= j && ok; ++k) {
+                const double w = m[k].mark;
+                const bool isShort = std::fabs(w - F.shortMark) <= sTol, isLong = std::fabs(w - F.longMark) <= lTol;
+                if (isShort == isLong) { ok = false; break; }
+                (isShort ? nShort : nLong)++;
+                // the partner space: after the mark, or before it (space-first formats; the start mark has none)
+                const bool hasPartner = F.spaceFirst ? k > i : k < j;
+                if (hasPartner) {
+                    const double sp = F.spaceFirst ? m[k].spaceBefore : m[k].spaceAfter;
+                    const bool fits = F.anySpace ? std::fabs(sp - (F.period - F.longMark)) <= sTol || std::fabs(sp - (F.period - F.shortMark)) <= lTol
+                                                 : std::fabs(w + sp - F.period) <= pTol;
+                    if (!fits) { ok = false; break; }
+                }
+                bits.push_back(uint8_t(isShort == F.shortIsOne));
+            }
+            if (ok && F.spaceFirst) {
+                // the start mark is a short mark: it carries no code bit
+                if (!(std::fabs(m[i].mark - F.shortMark) <= sTol)) ok = false;
+                else bits.erase(bits.begin());
+            }
+            if (ok) found.push_back({bits, nShort == 0 || nLong == 0});
+        }
+        i = j + 1;
+    }
+}
+
+inline uint64_t value(const Bits& b, size_t from, size_t n) { uint64_t v = 0; for (size_t k = 0; k < n; ++k) v = v << 1 | b[from + k]; return v; }
+
+inline bool decode(const Burst& b, std::vector<Reading>& out) {
+    if (b.ook.empty()) return false;
+    for (const Format& F : formats()) {
+        std::vector<std::pair<Bits, bool>> found;
+        messages(b.ook, F, found);
+        for (const auto& [bits, uniform] : found) {
+            const size_t nb = bits.size();
+            bool ok = true;
+            for (int p = 0; p < F.switchPairs && ok; ++p)                      // a DIP switch is 11 (+), 10 (0) or 00 (−)
+                if (bits[size_t(F.switchAt + 2 * p)] == 0 && bits[size_t(F.switchAt + 2 * p + 1)] == 1) ok = false;
+            if (ok && F.tailBits && value(bits, nb - F.tailBits, F.tailBits) != F.tail) ok = false;
+            const uint64_t code = value(bits, 0, nb);
+            if (!ok || code == 0) continue;
+            int twice = 0;
+            for (const auto& o : found) if (o.first == bits) ++twice;
+            if (uniform && twice < 2) continue;                                  // one mark width only: needs a repeat
+            long long button = -1;
+            uint64_t key = code;
+            if (F.buttonAt >= 0) {
+                button = (long long)value(bits, size_t(F.buttonAt), size_t(F.buttonBits));
+                // the remote's row is its code without the button (one row per remote, not per button)
+                key &= ~(((uint64_t(1) << F.buttonBits) - 1) << (nb - size_t(F.buttonAt) - size_t(F.buttonBits)));
+                if (F.family == 0x30A && button == 0) continue;                  // Roger: one bit per button, never none
+            }
+            Reading rd = remoteReading("doorbell", F.make, F.model, F.family, key);
+            if (button >= 0) { rd.button = std::to_string(button); rd.fact("button", button); }
+            rd.confirm = twice < 2;
+            out.push_back(rd);
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace gatecode
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//  CAR KEY FOBS WITH A KNOWN FRAME — Continental KR5V2X (Honda), MIC 6SC2, GM, Chrysler. Each decoder says where its
+//  facts came from; all are rolling-code keys: nothing is decrypted, and the fob's ID only keys its row (secret).
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 namespace carfob {
 
 inline Reading fob(const char* make, uint64_t fam, uint64_t id, int code, const char* word) {
@@ -331,6 +485,38 @@ inline Reading fob(const char* make, uint64_t fam, uint64_t id, int code, const 
     r.button = word;
     r.fact("button_code", (long long)code);
     return r;
+}
+
+/* CONTINENTAL KR5V2X (72147-SNA-A01, OEM for Honda) — clean-room rewrite 2026-12-02 (docs/v12/CLEAN-ISM.md). Facts:
+ *  the corpus README (what each button sends), FCC ID KR5V2X, and the frames decoded in the rewrite's spec. 313.8 MHz
+ *  2-FSK, Manchester, ~100 µs half-bits (we measure ~104); upper tone then lower = 1. After a long wake-up the preamble
+ *  ends …1111 0000 1111 0000 0110; then 14 bytes: fob ID 4 · unknown 1 · button (high nibble) 1 · press counter 3 ·
+ *  rolling code 4 · a byte that makes the XOR of all 14 zero. Buttons: 1 lock, 3 unlock, 9 boot (long press), 0xA boot
+ *  or panic (short press), 0xB panic (held). Our own guard on top of the XOR: no all-0 / all-1 ID, counter or rolling
+ *  code, and a known button. Only the button is shown. */
+inline bool continental(const Burst& b, std::vector<Reading>& out) {
+    for (const Bits& d : kit::manchesterRows(b, 102, 132)) {
+        for (size_t s : kit::findAll(d, 0xF0F06, 20)) {
+            const size_t at = s + 20;
+            if (at + 112 > d.size()) break;
+            const auto by = bytesAt(d, at, 14);
+            if (kit::xorBytes(by.data(), 14) != 0) continue;
+            const uint32_t id = uint32_t(by[0]) << 24 | uint32_t(by[1]) << 16 | uint32_t(by[2]) << 8 | by[3];
+            const uint32_t count = uint32_t(by[6]) << 16 | uint32_t(by[7]) << 8 | by[8];
+            const uint32_t roll = uint32_t(by[9]) << 24 | uint32_t(by[10]) << 16 | uint32_t(by[11]) << 8 | by[12];
+            if (id == 0 || id == 0xFFFFFFFFu || count == 0 || count == 0xFFFFFF || roll == 0 || roll == 0xFFFFFFFFu) continue;
+            const int key = by[5] >> 4;
+            const char* w = key == 1 ? "lock" : key == 3 ? "unlock" : key == 9 ? "boot (held)" : key == 0xA ? "boot / panic"
+                          : key == 0xB ? "panic (held)" : nullptr;
+            if (!w) continue;
+            Reading r = remoteReading("keyfob", "Continental", "Key fob", 0x311, id);
+            r.button = w;
+            r.fact("button", (long long)key);
+            out.push_back(r);
+            return true;
+        }
+    }
+    return false;
 }
 
 inline bool sixsc2(const Burst& b, std::vector<Reading>& out) {
@@ -426,7 +612,7 @@ inline bool decodeRemotes(const Burst& b, std::vector<Reading>& out) {
     if (x10::decode(b, out)) return true;
     if (somfy::decode(b, out)) return true;
     if (carfob::decode(b, out)) return true;
-    if (pwmfam::decode(b, out)) return true;
+    if (gatecode::decode(b, out)) return true;
     return false;
 }
 

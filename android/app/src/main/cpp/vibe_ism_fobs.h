@@ -639,6 +639,13 @@ inline bool kinggates(const Burst& b, std::vector<Reading>& out) {
 }
 
 } // namespace alarmremote
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//  iDo GATE REMOTES — 433.92 MHz OOK: a 4.5 ms mark and a 4.5 ms space, then 48 bits of ~450 µs marks, a ~450 µs space
+//  = 1, ~1450 µs = 0. The first 24 bits (LSB first) are fixed — serial 20 · button 4 — and the rest change every press.
+//  No check: believed when two alike. (This block's source note was removed with the HT680 notes it shared in the
+//  clean-room rewrite of 2026-12-02; the decoder itself is unchanged.)
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 namespace gateremote {
 
 inline bool ido(const Burst& b, std::vector<Reading>& out) {
@@ -671,6 +678,113 @@ inline bool ido(const Burst& b, std::vector<Reading>& out) {
     return false;
 }
 } // namespace gateremote
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//  HOLTEK HT680 REMOTES (the 318-series encoder; corpus unit FCC ID ERY919A2) — clean-room rewrite 2026-12-02
+//  (docs/v12/CLEAN-ISM.md). Source: the Holtek HT600/HT680/HT6207 datasheet, Rev 1.20 (the corpus ships it) and our own
+//  measurements. The encoder sends 18 trinary positions A0…AD17 (high, low or floating); on the HT680 positions 0–3 and
+//  6–9 are address pins, 11, 12, 14, 15 the four data inputs (buttons), and 4, 5, 10, 13, 16, 17 are left floating by
+//  the bonding — six fixed positions, the only real check (there is no checksum). On air: OOK, one mark and one space a
+//  bit; a mark under half the bit period = 1, over = 0. A word is a 5-bit sync 10101, then 36 bits, two per position:
+//  11 high, 00 low, 10 floating (01 never sent). Words come in threes while a button is held.
+//  ★ The bit clock is an RC oscillator (the corpus unit's period ~1.1 ms; another unit's marks are 260 / 663 µs), so
+//    each word's marks are split into its own short and long cluster, never read against fixed widths. Measured on the corpus unit: our
+//    envelope's first marks of a word come out short (90–250 µs) while the AGC settles, the later ones 300–380 / 700–
+//    760 µs — the word's own two-cluster split still separates them. 16–36 µs glitch runs between words are folded away first.
+//  Shown: the buttons pressed ("button 1+3"); the address keys the row (secret).
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+namespace holtek {
+
+/** Runs with every run under `minUs` folded into the one before it, and same-sign neighbours joined. */
+inline Runs fold(const Runs& in, int minUs) {
+    Runs o;
+    for (int d : in) {
+        if (std::abs(d) < minUs && !o.empty()) { o.back() += o.back() > 0 ? std::abs(d) : -std::abs(d); continue; }
+        if (!o.empty() && (o.back() > 0) == (d > 0)) o.back() += d; else o.push_back(d);
+    }
+    return o;
+}
+
+/** The 41-bit words of a run list (sync included). Each mark is short (1) or long (0) by a two-cluster split of the
+ *  word's own marks — the RC clock sets the widths, and the first few marks after a word gap come out distorted while
+ *  our envelope settles (a 596 µs long mark with an 832 µs space on the corpus unit), so neither fixed widths nor one
+ *  bit's duty ratio is safe. Checks: two clusters 1.5–3.5× apart, every mark within 35 % of its cluster, every bit period
+ *  within 40 % of the word's median (500–2500 µs). */
+inline std::vector<Bits> words(const Runs& r0) {
+    const Runs r = fold(r0, 60);
+    std::vector<Bits> out;
+    std::vector<std::pair<int, int>> ms;   // mark, space after
+    auto flush = [&] {
+        if (ms.size() == 41) {
+            // ★ bit 0 (the sync's leading 1) is left out of the timing tests: after each ~13 ms word gap our envelope
+            //   clips that first mark (88–176 µs on the corpus unit, its space short too); the sync check covers it
+            std::vector<int> per;
+            for (size_t k = 1; k + 1 < ms.size(); ++k) per.push_back(ms[k].first + ms[k].second);
+            std::nth_element(per.begin(), per.begin() + long(per.size() / 2), per.end());
+            const double P = per[per.size() / 2];
+            bool ok = P >= 500 && P <= 2500;
+            for (size_t k = 1; ok && k + 1 < ms.size(); ++k) if (std::fabs(ms[k].first + ms[k].second - P) > 0.4 * P) ok = false;
+            double lo = 1e9, hi = 0;
+            for (size_t k = 1; k < ms.size(); ++k) { lo = std::min(lo, double(ms[k].first)); hi = std::max(hi, double(ms[k].first)); }
+            double mid = 0.5 * (lo + hi), mS = 0, mL = 0;
+            for (int it = 0; ok && it < 4; ++it) {
+                double sS = 0, sL = 0; int nS = 0, nL = 0;
+                for (size_t k = 1; k < ms.size(); ++k) {
+                    if (ms[k].first < mid) { sS += ms[k].first; ++nS; } else { sL += ms[k].first; ++nL; }
+                }
+                if (!nS || !nL) { ok = false; break; }
+                mS = sS / nS; mL = sL / nL; mid = 0.5 * (mS + mL);
+            }
+            if (ok && (mL / mS < 1.5 || mL / mS > 3.5)) ok = false;
+            Bits w(1, 1);
+            for (size_t k = 1; ok && k < ms.size(); ++k) {
+                const bool one = ms[k].first < mid;
+                if (std::fabs(ms[k].first - (one ? mS : mL)) > 0.35 * (one ? mS : mL)) { ok = false; break; }
+                w.push_back(uint8_t(one));
+            }
+            if (ok) out.push_back(w);
+        }
+        ms.clear();
+    };
+    for (size_t i = 0; i < r.size(); ++i) {
+        if (r[i] <= 0) continue;
+        const int sp = (i + 1 < r.size() && r[i + 1] < 0) ? -r[i + 1] : 1 << 28;
+        ms.push_back({r[i], sp});
+        if (sp > 4000) flush();
+    }
+    flush();
+    return out;
+}
+
+inline bool decode(const Burst& b, std::vector<Reading>& out) {
+    if (b.ook.empty()) return false;
+    const std::vector<Bits> ws = words(b.ook);
+    for (const Bits& w : ws) {
+        if (bitsAt(w, 0, 5) != 0x15) continue;
+        char pos[18];
+        bool ok = true;
+        for (int p = 0; p < 18 && ok; ++p) {
+            const int a = w[size_t(5 + 2 * p)], c = w[size_t(6 + 2 * p)];
+            if (a == 0 && c == 1) ok = false;
+            pos[p] = a && c ? '1' : a ? 'Z' : '0';
+        }
+        for (int p : {4, 5, 10, 13, 16, 17}) if (ok && pos[p] != 'Z') ok = false;
+        if (!ok) continue;
+        const uint32_t address = bitsAt(w, 5, 20);
+        std::string pressed;
+        const int btnPos[4] = {15, 14, 12, 11};   // buttons 1–4 = AD15, AD14, AD12, AD11
+        for (int k = 0; k < 4; ++k) if (pos[btnPos[k]] == '1') pressed += (pressed.empty() ? "" : "+") + std::to_string(k + 1);
+        Reading rd = remoteReading("doorbell", "Holtek", "HT680 remote", 0x312, address);
+        rd.button = pressed.empty() ? "none" : pressed;
+        rd.fact("buttons", rd.button.c_str());
+        rd.confirm = !kit::twice(ws, w);
+        out.push_back(rd);
+        return true;
+    }
+    return false;
+}
+
+} // namespace holtek
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 //  REVERS RB2 remotes (433.92 OOK "zero-bit" Manchester, 250 µs halves) — facts from rtl_433's conf/Revers-RB2.conf and
@@ -715,7 +829,7 @@ inline bool decodeFobs(const Burst& b, std::vector<Reading>& out) {
     if (alarmremote::hollarm(b, out)) return true;
     if (alarmremote::kinggates(b, out)) return true;
     if (gateremote::ido(b, out)) return true;
-    if (gateremote::ht680(b, out)) return true;
+    if (holtek::decode(b, out)) return true;
     if (revers::decode(b, out)) return true;
     if (tvremote::dish(b, out)) return true;
     return false;

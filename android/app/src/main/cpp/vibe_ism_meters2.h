@@ -172,6 +172,70 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
 } // namespace owl
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//  VOLTCRAFT ENERGYCOUNT 3000 ("EC3k"; also Technoline Cost Control RT-110, Velleman NETBESEM4, La Crosse RS3620) —
+//  clean-room rewrite 2026-12-02 (docs/v12/CLEAN-ISM.md). Sources: the onsemi AX5042 datasheet (its HDLC framing mode),
+//  sevenwatt.com "RFM69 Energy Count 3000", the avian2/ec3k and EmbedME/ec3k_decoder READMEs, Tomaž Šolc's tablix.org
+//  posts, our own decoding. 868.3 MHz 2-FSK, 50 µs a bit. Receive order: NRZI (no change = 1, change = 0), then the
+//  self-synchronising descrambler x¹⁷ + x¹² + 1 (out[i] = s[i] ⊕ s[i−12] ⊕ s[i−17]), then HDLC — a 01111110 flag, a 0
+//  after five 1s dropped — and bytes LSB first. 41 bytes, the last two a CRC-16/X-25 of the first 39, low byte first.
+//  Fields by NIBBLE (nibble 2k = byte k's high one, multi-nibble fields big-endian): ID 1–4 · seconds since reset low 16
+//  bits 5–8 · seconds powered low 16 bits 13–16 · energy (Ws) low 28 bits 24–30 · power 31–34 (0.1 W) · maximum power
+//  35–38 (0.1 W) · a second energy counter 39–44 (Ws) · seconds since reset high 12 bits 59–61 · energy high 16 bits 67–70
+//  · seconds powered high 12 bits 71–73 · resets 74–75 · flags 76 (bit 3 = drawing power). The zero nibbles (9–12,
+//  17–23, 62–66, 77) are a further check.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+namespace energycount {
+
+inline bool frame(const uint8_t* p, std::vector<Reading>& out) {
+    const uint16_t crc = kit::crc16r(p, 39, 0x8408, 0xFFFF) ^ 0xFFFF;
+    if ((crc & 0xFF) != p[39] || (crc >> 8) != p[40]) return false;
+    auto nib = [&](int k) { return uint64_t((k & 1) ? p[k / 2] & 0xF : p[k / 2] >> 4); };
+    auto field = [&](int from, int to) { uint64_t v = 0; for (int k = from; k <= to; ++k) v = v << 4 | nib(k); return v; };
+    if (field(9, 12) || field(17, 23) || field(62, 66) || nib(77)) return false;
+    const int id = int(field(1, 4));
+    const uint64_t secs = field(59, 61) << 16 | field(5, 8), secsOn = field(71, 73) << 16 | field(13, 16);
+    const uint64_t ws = field(67, 70) << 28 | field(24, 30);
+    const double watts = field(31, 34) / 10.0, maxW = field(35, 38) / 10.0;
+    Reading r;
+    r.kind = "energy"; r.make = "Voltcraft"; r.model = "EnergyCount 3000";
+    r.pubId = std::to_string(id);
+    r.watts = watts;
+    r.extra = kit::fmt1v(ws / 3.6e6, 3) + " kWh \xc2\xb7 peak " + kit::fmt1v(maxW, 1) + " W";
+    r.fact("id", (long long)id); r.fact("watts", watts); r.fact("peak_watts", maxW); r.fact("kwh", ws / 3.6e6);
+    r.fact("kwh_second", field(39, 44) / 3.6e6); r.fact("seconds", (long long)secs); r.fact("seconds_on", (long long)secsOn);
+    r.fact("resets", (long long)field(74, 75)); r.fact("state_flags", (long long)nib(76));
+    out.push_back(r);
+    return true;
+}
+
+/** Every distinct packet in the burst (two plugs can share one: the corpus's gfile007 holds IDs 22084 and 58027). */
+inline bool decode(const Burst& b, std::vector<Reading>& out) {
+    std::vector<std::vector<uint8_t>> seen;
+    for (const Bits& raw : kit::nrzRowsAny(b, 50, 24, 400)) {
+        // NRZI, then the descrambler
+        Bits s(raw.size(), 0), d(raw.size(), 0);
+        for (size_t i = 1; i < raw.size(); ++i) s[i] = uint8_t(raw[i] == raw[i - 1]);
+        for (size_t i = 17; i < raw.size(); ++i) d[i] = uint8_t(s[i] ^ s[i - 12] ^ s[i - 17]);
+        for (size_t f : kit::findAll(d, 0x7E, 8)) {
+            if (f < 17) continue;
+            std::vector<uint8_t> by;
+            uint8_t cur = 0; int nb = 0, ones = 0;
+            for (size_t i = f + 8; i < d.size() && by.size() < 41; ++i) {
+                if (ones == 5) { ones = 0; if (d[i] == 0) continue; break; }   // a stuffed 0 dropped; six 1s = a flag
+                ones = d[i] ? ones + 1 : 0;
+                cur |= uint8_t(d[i] << nb);
+                if (++nb == 8) { by.push_back(cur); cur = 0; nb = 0; }
+            }
+            if (by.size() != 41 || std::find(seen.begin(), seen.end(), by) != seen.end()) continue;
+            if (frame(by.data(), out)) seen.push_back(by);
+        }
+    }
+    return !seen.empty();
+}
+
+} // namespace energycount
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 //  ESIC EMT7110 plug-in energy meter (for the EMR7370 display; sold by Pearl / Velleman) — 868.28 MHz FSK (±90 kHz),
 //  NRZ at 9.579 kbit/s (~104.4 µs). Facts: Petter Reinholdtsen's samples and analysis as summarised in rtl_433's
 //  esic_emt7110.c notes (read for facts only). AA AA, sync 2D D4, 12 bytes: ID 32 · pairing (bit 7), load on (bit 6),
@@ -358,7 +422,7 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
  *  recording's own device; OWL's nibble sum is the weaker check.) */
 inline bool decodeMeters2(const Burst& b, std::vector<Reading>& out) {
     if (sparsnas::decode(b, out)) return true;
-    if (ec3k::decode(b, out)) return true;
+    if (energycount::decode(b, out)) return true;
     if (emt7110::decode(b, out)) return true;
     if (flowis::decode(b, out)) return true;
     if (rfxmeter::decode(b, out)) return true;
