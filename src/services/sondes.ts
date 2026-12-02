@@ -31,6 +31,8 @@ export interface Sonde {
   /** ★ b101 the server HOLDS an RS41's PTU while it is on the ground (no GPS fix ever, start phase): its readings there
    *  were not trustworthy on air (−70 °C on a +5 °C night, Stuart's Sony 12-02) */
   held?: boolean;
+  /** ★ b101 status: flight mode (else start phase), the inside temperature °C, the burst-kill timer and countdown (s) */
+  flight?: boolean; intT?: number; killTimer?: number; killIn?: number;
   /** ★ beta96 the last frame's SNR: S/N in the scan's box (dB) — only from a server that says so (report snrv ≥ 2; an
    *  older one sent the demodulator's eye figure, which saturates near 5 dB) */
   snr?: number;
@@ -92,6 +94,10 @@ export function parseSondeReport(m: unknown): SondeReport | null {
       // ★ b101 humidity / dew point / pressure: only beside a whole calibration, and only where the air can hold them
       ...(calOf > 0 && cal >= calOf ? ptuOf(s) : {}),
       ...(s.ptuHeld === true ? { held: true } : {}),
+      ...(typeof s.flight === 'boolean' ? { flight: s.flight } : {}),
+      ...(inR(s.intT, -99, 99) != null ? { intT: inR(s.intT, -99, 99) } : {}),
+      ...(inR(s.killTimer, 1, 65535) != null ? { killTimer: inR(s.killTimer, 1, 65535) } : {}),
+      ...(inR(s.killIn, 0, 65535) != null ? { killIn: inR(s.killIn, 0, 65535) } : {}),
       ...(snrOk && num(s.snr) != null ? { snr: num(s.snr) } : {}),
     });
   }
@@ -141,9 +147,10 @@ export function sondeSnrMode(s: Sonde): 'rs41' | 'dfm' | 'm10' | 'm20' | null {
 }
 /** The sonde's type as the list shows it: the finer model where the server knows it ("DFM-09", "M10+"), else the kind. */
 export function sondeType(s: Sonde): string { return s.model || s.kind || 'RS41'; }
-/** The list's first line: type · serial · altitude · climb. */
+/** The list's first line (★ b101 Stuart 12-02 — two short lines, never truncated): serial · altitude · climb. The type is
+ *  on the card. */
 export function sondeLine(s: Sonde): string {
-  const parts = [`${sondeType(s)} ${s.serial}`];
+  const parts = [s.serial];
   if (s.alt != null) parts.push(`${Math.round(s.alt).toLocaleString('en-GB')} m`);
   if (s.climb != null) parts.push(sondeClimb(s.climb));
   return parts.join(' · ');
@@ -169,18 +176,22 @@ export function sondeWeather(s: Sonde): string {
   if (s.pres != null) parts.push(`${s.pres < 100 ? s.pres.toFixed(1) : Math.round(s.pres)} hPa`);
   return parts.join(' · ');
 }
-/** The second line: where it was heard, its state, the temperature (or the calibration's progress). */
+/** ★ b101 The list's second line (Stuart 12-02: "trim it rather than add to it"): frequency · temperature (once calibrated) ·
+ *  ONE short state — "encrypted", "on the ground", "no GPS fix", "burst 17.7 km", "descending", "calibrating 22/51".
+ *  The long words (the calibration's progress, the highest heard, why it is held) are on the card. */
+export function sondeState(s: Sonde): string {
+  if (s.enc) return 'encrypted';
+  if (s.held) return 'on the ground';
+  if (s.lat == null) return 'no GPS fix';
+  if (sondeDescending(s)) { const b = sondeBurst(s); return b ? `burst ${(b.alt / 1000).toFixed(1)} km` : 'descending'; }
+  if (s.temp == null && s.calOf > 0 && s.cal < s.calOf) return `calibrating ${s.cal}/${s.calOf}`;
+  return '';
+}
 export function sondeDetail(s: Sonde): string {
   const parts = [sondeMHz(s.hz)];
-  if (s.enc) parts.push('encrypted (military RS41-SGM) — no position');
-  else if (s.lat == null) parts.push('no GPS fix yet');
-  else if (sondeDescending(s)) {
-    // ★★ b101 a burst is claimed only where THIS server saw the climb before the fall (sondeBurst); a sonde first heard on
-    //   its way down only says the highest it was heard (Stuart's Sony 12-02: "burst near 12,018 m" for a 17,717 m burst)
-    const b = sondeBurst(s);
-    parts.push(b ? `descending — burst near ${Math.round(b.alt).toLocaleString('en-GB')} m` : `descending · highest heard ${Math.round(s.maxAlt!).toLocaleString('en-GB')} m`);
-  }
-  if (!s.enc) parts.push(sondeTemp(s) + (s.temp != null && s.rh != null ? ` · ${Math.round(s.rh)} %RH` : ''));
+  if (s.temp != null && !s.enc) parts.push(degC(s.temp));
+  const st = sondeState(s);
+  if (st) parts.push(st);
   return parts.join(' · ');
 }
 /** The status line: the band, how many, the gain. */
@@ -212,14 +223,66 @@ export function sondeIcon(s?: Sonde): { html: string; w: number; h: number } {
     + `<path d="M10 15.2v4.3" stroke="#000" stroke-width="1"/><rect x="7.6" y="19" width="4.8" height="2.6" fill="#fff" stroke="#000" stroke-width="0.7"/>`
     + (down ? '<path d="M10 4.5v6M7.4 8.3 10 11l2.6-2.7" stroke="#000" stroke-width="1.2" fill="none"/>' : '') + '</svg>', w: 20, h: 22 };
 }
-/** The map's card (HTML, escaped). */
-export function sondeCard(s: Sonde): string {
-  const pos = s.lat != null && s.lon != null
-    ? `<br>${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}${s.speed != null ? ` \u00b7 ${s.speed.toFixed(1)} m/s towards ${Math.round(s.heading ?? 0)}\u00b0` : ''}` : '';
-  // ★ b101 the weather line: temperature, humidity, dew point, pressure (an RS41-SGP's) — what it is up there for
-  const wx = !s.enc && s.temp != null && (s.rh != null || s.pres != null) ? `<br>${esc(sondeWeather(s))}` : '';
-  return `<b>${esc(sondeLine(s))}</b><br>${esc(sondeDetail(s))}${wx}${pos}<br><small>${s.n} frame${s.n === 1 ? '' : 's'} \u00b7 last ${esc(sondeAge(s.age))}`
-    + `${s.sats != null ? ` \u00b7 ${s.sats} satellites` : ''}</small>`;
+/** ★★ b101 THE CARD HOLDS EVERYTHING (Stuart 12-02: the row stays two lines, "put the full field list on the CARD"),
+ *  grouped — POSITION & MOTION · WEATHER · SONDE · RECEPTION — each line only where the report has it (never a blank).
+ *  `rx` = the receiver's place, for the distance and bearing. Pure, so both clients' cards say the same. */
+export function sondeCardRows(s: Sonde, rx: LatLon | null = null): Array<{ group: string; rows: Array<[string, string]> }> {
+  const g: Array<{ group: string; rows: Array<[string, string]> }> = [];
+  const m = (v: number) => `${Math.round(v).toLocaleString('en-GB')} m`;
+  const utc = (t: number) => `${new Date(t * 1000).toISOString().slice(11, 19)} UTC`;
+  const pos: Array<[string, string]> = [];
+  if (s.lat != null && s.lon != null) pos.push(['Position', `${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}`]);
+  else pos.push(['Position', s.enc ? 'encrypted (military RS41-SGM)' : 'no GPS fix yet']);
+  if (s.alt != null) pos.push(['Altitude', m(s.alt)]);
+  if (s.climb != null) pos.push([s.climb < 0 ? 'Descent' : 'Climb', sondeClimb(s.climb)]);
+  if (s.speed != null) pos.push(['Drift', `${s.speed.toFixed(1)} m/s towards ${Math.round(s.heading ?? 0)}° ${COMPASS[Math.round((s.heading ?? 0) / 45) % 8]}`]);
+  if (sondeDescending(s)) { const b = sondeBurst(s); pos.push(b ? ['Burst', `near ${m(b.alt)}`] : ['Highest heard', m(s.maxAlt!)]); }
+  else if (s.maxAlt != null && s.alt != null && s.maxAlt - s.alt > 50) pos.push(['Highest heard', m(s.maxAlt)]);
+  if (rx && s.lat != null && s.lon != null) {
+    const rb = rangeBearing(rx, s.lat, s.lon);
+    pos.push(['From here', `${rb.km < 10 ? rb.km.toFixed(1) : Math.round(rb.km)} km ${COMPASS[Math.round(rb.brg / 45) % 8]} (${Math.round(rb.brg)}°)`]);
+  }
+  g.push({ group: 'POSITION & MOTION', rows: pos });
+  if (!s.enc) {
+    const wx: Array<[string, string]> = [];
+    if (s.temp != null) {
+      wx.push(['Temperature', degC(s.temp)]);
+      if (s.rh != null) wx.push(['Humidity', `${Math.round(s.rh)} %RH`]);
+      if (s.dew != null) wx.push(['Dew point', degC(s.dew)]);
+      if (s.pres != null) wx.push(['Pressure', `${s.pres < 100 ? s.pres.toFixed(1) : Math.round(s.pres)} hPa`]);
+      if (s.rh != null || s.pres != null) wx.push(['', 'humidity and pressure: unverified on air']);
+    } else wx.push(['Weather', sondeTemp(s)]);
+    g.push({ group: 'WEATHER', rows: wx });
+  }
+  const st: Array<[string, string]> = [];
+  st.push(['Type', `${sondeType(s)}${s.flight === true ? ' · in flight' : s.flight === false ? ' · start phase (ground)' : ''}`]);
+  if (s.batt != null) st.push(['Battery', `${s.batt.toFixed(1)} V`]);
+  if (s.intT != null) st.push(['Inside', `${s.intT} °C`]);
+  if (s.killIn != null) st.push(['Burst-kill', `in ${sondeDur(s.killIn)}`]);
+  else if (s.killTimer != null) st.push(['Burst-kill timer', sondeDur(s.killTimer)]);
+  if (s.sats != null) st.push(['GPS', `${s.sats} satellites${s.gpsTime ? ` · ${utc(s.gpsTime)}` : ''}`]);
+  else if (s.gpsTime) st.push(['GPS time', utc(s.gpsTime)]);
+  if (s.calOf && s.cal < s.calOf) st.push(['Calibration', `${s.cal} of ${s.calOf} received`]);
+  g.push({ group: 'SONDE', rows: st });
+  const rc: Array<[string, string]> = [['Heard on', sondeMHz(s.hz)]];
+  if (s.txHz && Math.abs(s.txHz - s.hz) > 500) rc.push(['Its own frequency', sondeMHz(s.txHz)]);
+  if (s.snr != null) rc.push(['Signal', `${s.snr.toFixed(1)} dB SNR`]);
+  rc.push(['Frames', `${s.n.toLocaleString('en-GB')} heard`]);
+  rc.push(['Last heard', sondeAge(s.age)]);
+  g.push({ group: 'RECEPTION', rows: rc });
+  return g;
+}
+/** "8 h 30 min", "12 min", "40 s". */
+export function sondeDur(sec: number): string {
+  const v = Math.max(0, Math.round(sec));
+  return v >= 3600 ? `${Math.floor(v / 3600)} h ${Math.round((v % 3600) / 60)} min` : v >= 60 ? `${Math.round(v / 60)} min` : `${v} s`;
+}
+/** The map's card (HTML, escaped): the title, then the groups (sondeCardRows). It scrolls in its own frame (tracklayer.js
+ *  .vtl-sc), so a phone gets all of it. */
+export function sondeCard(s: Sonde, rx: LatLon | null = null): string {
+  const body = sondeCardRows(s, rx).map((g) => `<div style="margin-top:6px;font-size:10px;letter-spacing:.06em;opacity:.7">${esc(g.group)}</div>`
+    + g.rows.map(([k, v]) => (k ? `<div><span style="opacity:.75">${esc(k)}</span> ${esc(v)}</div>` : `<div style="font-size:10px;opacity:.6">${esc(v)}</div>`)).join('')).join('');
+  return `<b>${esc(`${sondeType(s)} ${s.serial}`)}</b>${body}`;
 }
 /** A sonde's track, [lat, lon] oldest first (the map's trail — from the report, never a request). */
 export function sondeTrail(r: SondeReport | null, key: string): [number, number][] {
@@ -300,13 +363,13 @@ export function sondeBurstCard(s: Sonde, b: { alt: number }): string {
   return `<b>${esc(`${sondeType(s)} ${s.serial}`)} burst here</b><br>${esc(`near ${Math.round(b.alt).toLocaleString('en-GB')} m — the highest point of its track; now falling at ${Math.abs(s.climb ?? 0).toFixed(1)} m/s`)}`;
 }
 /** The app's map (MapOverlay 'sondes', the shared track layer): the sondes with a position. */
-export function sondeTrackItems(r: SondeReport | null): TrackItem[] {
+export function sondeTrackItems(r: SondeReport | null, rx: LatLon | null = null): TrackItem[] {
   if (!r) return [];
   return r.sondes.filter((s) => s.lat != null && s.lon != null)
     .map((s) => {
       // ★★ b101 each sonde's whole track rides with it (_trk → MapOverlay's allTrails), coloured by altitude as on the web
       const t = sondeAllTrails({ ...r, sondes: [s] })[0];
-      return { key: s.serial, lat: s.lat as number, lon: s.lon as number, _ic: sondeIcon(s), _lb: s.serial, _cd: sondeCard(s), ...(t ? { _trk: { pts: t.pts, cols: t.cols } } : {}) };
+      return { key: s.serial, lat: s.lat as number, lon: s.lon as number, _ic: sondeIcon(s), _lb: s.serial, _cd: sondeCard(s, rx), ...(t ? { _trk: { pts: t.pts, cols: t.cols } } : {}) };
     });
 }
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];

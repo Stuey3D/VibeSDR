@@ -12861,7 +12861,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [mapLockedHere, adsbViewOpen, aisViewOpen, ndbViewOpen, sdMapOpen, vmMapOpen, avMapOpen]);
   const airSeaShown = (!!mapLockedHere || adsbViewOpen || ndbViewOpen || aisViewOpen || navMapOpen || (avMapOpen && (avOn || avMapFocus !== 'datalink')) || (sdMapOpen && sdOn) || (vmMapOpen && vmOn)) && !IS_APPLE_TV;
   const sdTrk = useMemo(() => ({
-    items: sondeTrackItems(sdReportS), rows: sondeTrackRows(sdReportS, trkRx), status: sondeStatus(sdReportS), empty: sondeEmpty(sdReportS),
+    items: sondeTrackItems(sdReportS, trkRx), rows: sondeTrackRows(sdReportS, trkRx), status: sondeStatus(sdReportS), empty: sondeEmpty(sdReportS),
     trail: (key: string) => Promise.resolve(sondeTrail(sdReportRef.current, key)),
     // ★★ V12 the band keys on the map itself, as the web's (it opens straight into the map now)
     ranges: sondeRanges(sdCap?.bands ?? []), range: sdReportS?.band || '', rangeHint: 'The band searched: radiosondes use 400\u2013406 MHz',

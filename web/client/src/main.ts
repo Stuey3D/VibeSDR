@@ -11853,7 +11853,7 @@ function asRender() {
   /* ★★ beta96 stage 8 the VOR map's stations, radials and fix, and the sondes — their keys prefixed (a VOR's key is its
    *  frequency in Hz and a ship's its MMSI: both nine digits) */
   const vorItems: any[] = vmOn && on('vor') ? vorMapItems(vmR).map((it: any) => ({ ...it, key: `vor:${it.key}`, _rk: (Number(it._rk) || 0) + 1e12 })) : [];
-  const sondeIts: any[] = sdOn && on('sondes') ? sondeItems(sdR).map((x) => ({ ...x, key: `sd:${x.key}`, _ic: sondeIcon(x), _lb: String(x.serial || ''), _cd: sondeCard(x), _rk: 1e12 })) : [];
+  const sondeIts: any[] = sdOn && on('sondes') ? sondeItems(sdR).map((x) => ({ ...x, key: `sd:${x.key}`, _ic: sondeIcon(x), _lb: String(x.serial || ''), _cd: sondeCard(x, rx), _rk: 1e12 })) : [];
   // ★★★ beta96 maps2 the remembered ones (the gallery) while the mode is not running — faded by age, never live
   const nowStored = Math.floor(Date.now() / 1000);
   if (!vmOn && on('vor')) vorItems.push(...storedVorItems(vmSt, nowStored));
