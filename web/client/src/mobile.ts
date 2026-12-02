@@ -17,7 +17,7 @@
 import { sizeIsland, syncReads } from './deckStatus';   // ★★ b101 one island size (the shared-tuner banner's)
 import { SIGID_HOME } from '../../../src/services/dialChat';
 import { pushBack } from './gamepad';
-import { peakTickOn, sigBarCss, sScaleNorm } from '../../../src/constants/sigBar';
+import { peakTickOn, sigBarAdcOvlCss, sigBarCss, sScaleNorm, SIG_BAR_ZONES_DB, zonesWithEdge } from '../../../src/constants/sigBar';
 import { lazyModule } from './lazy/lazyModule';
 /** ★★ b100 main.ts split: the CW TERMS GUIDE (and the dictionary it searches, src/utils/cwVocab) comes when it is opened. */
 const cwGuideMod = lazyModule(() => import('./cwGuide'), 'the CW terms guide');
@@ -79,6 +79,11 @@ export type MobileDeps = {
   signal: () => { level: number; snr: number; dbfs: number; sUnit: string;
                   /** ★ 12-02 the peak-hold tick's position on the bar (0..1), as the app draws it. Absent = no tick. */
                   peak?: number;
+                  /** ★★★ b101 the overload edge on the bar's calibrated S scale (sig.ovlDbfs + cal — sigBar.ts ovlEdgeDb).
+                   *  Absent = the fixed S9+40 edge (an older server, an Icom). */
+                  ovlEdgeDb?: number;
+                  /** ★★★ b101 the converter overloaded (sig.adcOvl, held SIG_BAR_ADC_OVL_HOLD_MS): the bar goes overload red. */
+                  adcOvl?: boolean;
                   sqlNorm: number; sqlClosed: boolean;
                   /** ★ A reading that overrides the SNR/S/dBFS cycle — an Icom's own S-meter ("S7", "S9+20", "TX"),
                    *  where SNR and dBFS would be figures off SPEC bins that are relative to the radio's REF. */
@@ -689,7 +694,7 @@ export function initMobileControls(deps: MobileDeps) {
     if (paintDab()) return;
     const sig = deps.signal();
     // Clamp: a level outside 0..1 would paint the gradient past the pill or invert it.
-    paintBar(Math.max(0, Math.min(1, sig.level)), sig.peak);
+    paintBar(Math.max(0, Math.min(1, sig.level)), sig.peak, sig.ovlEdgeDb, !!sig.adcOvl);
     // ★ While the gate is shut the pill says SQL instead of a number — see the CSS.
     const snrEl = $('mSnr');
     if (snrEl.classList.contains('sql') !== sig.sqlClosed) snrEl.classList.toggle('sql', sig.sqlClosed);
@@ -707,12 +712,19 @@ export function initMobileControls(deps: MobileDeps) {
    *  ★ The peak tick (#mPeak) is the app's: shared hold + decay (peakStep, in main.ts's frame handler), 2 px centred on
    *    the peak, shown once it is more than 2 px in. Moved by transform only — the compositor's, no layout, no paint.
    *    #mPeak is the pill's full width, so translateX(p × 100 %) of ITSELF is p of the pill; its ::before is the 2 px. */
-  let sigGradSet = false, pillW = 0, lastClip = '', lastPeakT = '';
-  function paintBar(level: number, peak: number | undefined) {
+  /* ★★★ b101 THE OVERLOAD EDGE MOVES (sigBar.ts: the radio's raw dBFS edge + the reading's calibration, so it follows the
+   *  gain) and the converter's own overload turns the whole revealed bar red. The gradient string is rebuilt only when
+   *  the edge (0.5 dB steps) or the overload state actually changes — a style write, never per frame. */
+  let sigGradSet = false, pillW = 0, lastClip = '', lastPeakT = '', lastGradKey = '';
+  function paintBar(level: number, peak: number | undefined, edgeDb?: number, adcOvl = false) {
     const mSig = $('mSig');
+    const gradKey = adcOvl ? 'adc' : String(edgeDb ?? '');
+    if (gradKey !== lastGradKey) {
+      lastGradKey = gradKey;
+      mSig.style.background = adcOvl ? sigBarAdcOvlCss() : sigBarCss(sScaleNorm, zonesWithEdge(SIG_BAR_ZONES_DB, edgeDb));
+    }
     if (!sigGradSet) {
       sigGradSet = true;
-      mSig.style.background = sigBarCss(sScaleNorm);
       // the pill's width for the tick's 2 px threshold — measured on resize only, never per frame
       const pill = $('mPill');
       pillW = pill.clientWidth;

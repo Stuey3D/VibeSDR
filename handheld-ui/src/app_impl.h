@@ -474,14 +474,21 @@ inline void App::drawDeck(Ctx& c, const RadioState& s, Rect r) {
                 return (float)std::max(0.0, std::min(1.0, (calDbZone - s.calDb + 121) / (121 - 13)));
             };
             const float a = at(th::sigbar::redTo), b = std::max(a, at(th::sigbar::amberAt));
-            const float g = std::max(b, at(th::sigbar::greenAt)), o = std::max(g, at(th::sigbar::overloadFrom));
+            /* ★★★ b101 THE OVERLOAD EDGE IS THE RADIO'S RAW dBFS FIGURE (sig.ovlDbfs — src/constants/sigBar.ts): this fill
+             *  is raw dBFS, so the edge sits at the raw figure itself and moves with the gain against the calibrated
+             *  zones. None sent → the fixed S9+40. An edge below S9 cuts the green short (the honest place). */
+            const double edgeCal = std::isfinite(s.ovlDbfs) ? s.ovlDbfs + s.calDb : th::sigbar::overloadFrom;
+            const float o = at(edgeCal);
+            const float g = std::min(o, std::max(b, at(th::sigbar::greenAt)));
             // ★ lime half-way through amber → green (ui.h: straight through RGB goes olive at these depths); the doubled
             //   stop at `o` is the hard overload edge
             const Rgba cols[8] = {th::meterRed, th::meterRed, th::meterAmber, th::meterLime, th::meterGreen,
                                   th::meterGreen, th::meterRed, th::meterRed};   // ★ deeper for the panel (ui.h)
-            const float pos[8] = {0, a, b, (b + g) / 2, g, o, o, 1};
+            const float pos[8] = {0, std::min(a, o), std::min(b, o), std::min((b + g) / 2, o), g, o, o, 1};
             c.g.clip(pill.x + 1, pill.y + 1, w, pill.h - 2);
-            c.g.hgrad(pill.x + 1, pill.y + 1, pill.w - 2, pill.h - 2, cols, pos, 8);
+            // ★★★ b101 the converter itself overloaded (sig.adcOvl, held 1 s): the whole revealed bar is overload red
+            if (nowSec() - s.adcOvlAt < 1.0) c.g.rect(pill.x + 1, pill.y + 1, pill.w - 2, pill.h - 2, th::meterRed);
+            else c.g.hgrad(pill.x + 1, pill.y + 1, pill.w - 2, pill.h - 2, cols, pos, 8);
             c.g.unclip();
         }
     }

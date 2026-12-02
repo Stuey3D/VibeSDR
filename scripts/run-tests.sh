@@ -1364,6 +1364,8 @@ if node --no-warnings scripts/test_faceplate_nixie.ts; then pass=$((pass+1)); el
 #     table the LEDs light from, Φ((μ − T)/σ) with its σ floor, the eye filter as the only easing, the
 #     steady-LED hysteresis, and the needle's 300 ms / 1 % ballistics — the maths, checked as data.
 if node --no-warnings scripts/test_faceplate_meters.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★ b101 the signal bar's overload edge: the raw dBFS figure through the reading's calibration, moving with gain (Stuart 12-02)
+if npx tsx scripts/test_sigBarOvl.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ THE READOUT COMES FIRST, THE TUNING ROW IS NEVER SMALLER THAN THE MENU ROW (2026-10-16, iPhone 12): the
 #     portrait deck at 320–430 pt and tablets, every chassis × meter × shared × TUNE (drums / keys / DAB MUX).
 if node --no-warnings scripts/test_deck_readout_first.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi

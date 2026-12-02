@@ -191,7 +191,7 @@ import { SLANT_STEP, chartAlignStep, drawnAlign, parseAlign, wefaxAlignKey, wefa
 import { channelExcessDb, SQL_NEAR_CEIL_DB, SQL_NEAR_FLOOR_DB, SQL_NEAR_SMOOTH, SQL_AUTO_SEED_RISE } from '../../../src/services/squelchNeighbours';
 import { SqlAutoTrack } from '../../../src/utils/sqlAutoTrack';
 import { VS_SQL_OFF, vsSqlOn, vsSqlRestore } from '../../../src/services/vibeSquelch';
-import { peakStep, sScaleNorm, type PeakState } from '../../../src/constants/sigBar';
+import { ovlEdgeDb, peakStep, sScaleNorm, SIG_BAR_ADC_OVL_HOLD_MS, type PeakState } from '../../../src/constants/sigBar';
 
 /** The fastest an RTL-SDR can actually sustain over USB. Above this the dongle DROPS
  *  SAMPLES — audio glitches, gaps in the waterfall — and it does so silently, which is
@@ -3064,8 +3064,10 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
                                : `AGC ${(hwGainNow / 10).toFixed(1)} dB${ifText()}${pkText()}`);
       setClass(chip, 'fault', adcClipPct >= 0.01);
     },
-    onSigStat: (chan, floor, chanB, cal, snr, nrLive) => {
+    onSigStat: (chan, floor, chanB, cal, snr, nrLive, ovlDbfs, adcOvl) => {
       if (!Number.isFinite(chan) || !Number.isFinite(floor)) return;
+      srvOvlDbfs = typeof ovlDbfs === 'number' && Number.isFinite(ovlDbfs) ? ovlDbfs : NaN;   // ★ b101 the bar's edge
+      if (adcOvl) srvAdcOvlAt = Date.now();                                                    // ★ b101 the converter overloaded
       nrLiveSeen(nrLive);   // ★★★ Adaptive NR: the level in use, for the status badge (NRnn)
       srvSnrDb = typeof snr === 'number' && Number.isFinite(snr) ? snr : NaN;   // ★ b101 the channel SNR (NaN = older server)
       srvCalDb = typeof cal === 'number' && Number.isFinite(cal) ? cal : 0;   // ★ b101 display calibration (0 = none sent)
@@ -6141,6 +6143,11 @@ let srvChanDb = -160, srvFloorDb = -120, srvSigValid = false;
  *  every radio (Stuart 12-02). 0 = none (an older server, or a radio whose gain cannot be read: the raw reading, as
  *  before). ★ NEVER on anything compared: the squelch, auto squelch, SNR, the dBFS readout and saved thresholds stay raw. */
 let srvCalDb = 0;
+/* ★★★ b101 THE SIGNAL BAR'S OVERLOAD EDGE (sig.ovlDbfs, the radio's RAW dBFS edge — NaN = not sent, the fixed S9+40) and
+ *  the converter's own overload (sig.adcOvl — the last time it was seen; the bar holds it SIG_BAR_ADC_OVL_HOLD_MS).
+ *  DISPLAY ONLY: the squelch never reads either. */
+let srvOvlDbfs = NaN;
+let srvAdcOvlAt = 0;
 /** ★★★ b101 THE SERVER'S CHANNEL SNR (`sig.snr`): passband power over the noise power in the same bandwidth, (S+N)/N —
  *  UberSDR's definition — with a noise term that survives a crowded band (chanSnrDb in local_sdr_shim.cpp). Replaces
  *  `chan − floor`, a one-bin peak over a per-bin floor that read 6–15 dB high and moved with the FFT size. NaN = an older
@@ -13362,6 +13369,9 @@ function buildControls() {
     signal:     () => icomSignal() ?? ({
       // ★ b101: the bar and the S-unit text are CALIBRATED (srvCalDb); `dbfs` stays the raw dBFS it is labelled as.
       level: barSmooth, peak: barPeak.peak, snr: snrSmooth, dbfs: lastSigDb, sUnit: toSUnit(lastSigDb + srvCalDb),
+      // ★★★ b101 the overload edge at the reading's own calibration (it moves with the gain) and the converter's overload
+      ovlEdgeDb: ovlEdgeDb(srvOvlDbfs, srvCalDb),
+      adcOvl: srvAdcOvlAt > 0 && Date.now() - srvAdcOvlAt < SIG_BAR_ADC_OVL_HOLD_MS,
       // ★ The squelch threshold in the SAME normalisation the gradient is drawn in, so the
       //   line lands exactly where the signal would have to reach to open the gate. −1 = off.
       //   Computed here rather than in the card: this is the scale the meter itself uses, and

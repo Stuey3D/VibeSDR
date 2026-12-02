@@ -661,7 +661,10 @@ export interface SpectrumCallbacks {
    *  derives from a spectrum frame — a frame's resolution is whatever the user zoomed to. */
   /** ★ b101 `calDb` — the server's meter calibration (dB to ADD for display; undefined = none, an older server or a
    *  radio whose gain cannot be read). See meterCalDb in local_sdr_shim.cpp. */
-  onSigStat?: (chanDb: number, floorDb: number, chanBDb?: number, calDb?: number, snrDb?: number, nrLive?: number) => void;
+  onSigStat?: (chanDb: number, floorDb: number, chanBDb?: number, calDb?: number, snrDb?: number, nrLive?: number,
+               ovlDbfs?: number, adcOvl?: boolean) => void;
+  /* ★★★ b101 `ovlDbfs` — the radio's RAW overload edge for the signal bar (meterOvlDbfs in local_sdr_shim.cpp; undefined =
+   *  none sent → the bar's fixed edge) and `adcOvl` — the converter overloaded on this frame (sent only while true). */
   /** ★ The CONVERTER, once a second — see the 'adc' message. `clip` is the percentage of samples
    *  ON THE RAIL, which is the figure that decides harm; the peak can read a comfortable -1 dBFS
    *  a moment before the front end is 7% railed. */
@@ -2271,7 +2274,9 @@ export class SpectrumClient {
         this.cb.onSigStat?.(Number(msg.chan), Number(msg.floor), typeof msg.chanB === 'number' ? msg.chanB : undefined,
                             typeof msg.cal === 'number' && Number.isFinite(msg.cal) ? msg.cal : undefined,
                             typeof msg.snr === 'number' && Number.isFinite(msg.snr) ? msg.snr : undefined,   // ★ b101 channel SNR
-                            typeof msg.nrLive === 'number' && Number.isFinite(msg.nrLive) ? msg.nrLive : undefined);   // ★★★ Adaptive NR's level in use
+                            typeof msg.nrLive === 'number' && Number.isFinite(msg.nrLive) ? msg.nrLive : undefined,   // ★★★ Adaptive NR's level in use
+                            typeof msg.ovlDbfs === 'number' && Number.isFinite(msg.ovlDbfs) ? msg.ovlDbfs : undefined,   // ★★★ b101 the bar's raw overload edge
+                            msg.adcOvl === 1 || msg.adcOvl === true);   // ★★★ b101 the converter overloaded
         break;
       case 'adc':
         this.cb.onAdcStat?.(Number(msg.peak), Number(msg.clip));

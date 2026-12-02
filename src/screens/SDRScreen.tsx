@@ -388,7 +388,7 @@ import { chipCollapsed, CHIP_EXPAND_DELAY_MS, type ChipRect } from '../utils/ser
 import { EDGE_TAB_W, EDGE_TAB_H } from '../components/edgeChipGeometry';
 import { useGlassTheme, type PopupTokens } from '../components/PopupShell';
 import { meaningText } from '../constants/decoderTokens';
-import { peakStep, sigDenorm, sigNorm, type SigBarMap } from '../constants/sigBar';
+import { ovlEdgeDb, peakStep, sigDenorm, sigNorm, snrOvlEdge, SIG_BAR_ADC_OVL_HOLD_MS, type SigBarMap } from '../constants/sigBar';
 import { transcribeCaps, refreshTranscribeCaps, downloadTranscribeLanguage, keepTranscribeLanguages, startTranscribe, stopTranscribe, setTranscribeTuning, onTranscribe, pickLocale, langName, transcribeLanguageList, transcribeChoiceCode, sameLanguage, translateTargetLabel, type TranscribeCaps } from '../services/transcriber';
 import { autoOrder, autoLikely, togglePreferred, parsePreferred, receiverLanguageMissing, PREFERRED_MAX, type LikelyWhy } from '../services/transcribeOrder';
 import { translateRows } from '../services/translateTargets';
@@ -10227,6 +10227,20 @@ export default function SDRScreen({ route, navigation }: Props) {
               mSqlVal = bSqlN < 0 ? NaN : signalModeRef.current !== 'snr' ? bSqlN * 90 - 130 : (bSqlN * 90 - 130) - levelDbm + snrDb;
             }
           }
+          /* ★★★ b101 THE BAR'S OVERLOAD EDGE + THE CONVERTER'S OWN OVERLOAD — a VibeServer radio that sends them only
+           *  (sig.ovlDbfs / sig.adcOvl, constants/sigBar.ts). Every other server type, an Icom, and an older VibeServer keep
+           *  the fixed edge (Stuart 12-02: safe defaults). On the dBFS map the edge is the raw edge + trim + cal (`vg`), as
+           *  every drawn level; on the SNR map it is the SNR at which the channel would reach it (snrOvlEdge). */
+          let barOvl: { ovlEdge?: number; adcOvl?: boolean } = {};
+          if (isLocal && owrxDbm == null) {
+            const ov = client.current as { meterOvlDbfs?: () => number; adcOverloadAt?: () => number } | null;
+            const ovlRaw = ov?.meterOvlDbfs?.() ?? NaN;
+            const at = ov?.adcOverloadAt?.() ?? 0;
+            barOvl = {
+              ovlEdge: signalModeRef.current === 'snr' ? snrOvlEdge(ovlRaw, vsChan, snrDb) : ovlEdgeDb(ovlRaw, vg),
+              adcOvl: at > 0 && Date.now() - at < SIG_BAR_ADC_OVL_HOLD_MS,
+            };
+          }
           if (appActiveRef.current) {
             pacedSignalEmit({
               level: sm.level, peak: sm.peak, snr: snrDb, dbfs: levelDbm,
@@ -10234,6 +10248,7 @@ export default function SDRScreen({ route, navigation }: Props) {
               raw: norm,
               // ★ 12-02 the map `norm` was drawn on, so the bar's colour zones sit on the same scale (constants/sigBar.ts)
               barMap: (owrxDbm != null ? 'owrx' : signalModeRef.current === 'snr' ? 'snr' : 'dbfs') as SigBarMap,
+              ...barOvl,
               active: owrxDbm != null ? owrxDbm > -110 : snrDb > 6,
               sql: mSql, sqlVal: mSqlVal, gate: mGate,
               ...(abEmit ? { ab: abEmit } : {}),

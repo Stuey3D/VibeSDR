@@ -8652,6 +8652,48 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const int t = lastGainTenthDb;                                 // RTL: the tuner gain in force (VibeAGC's too)
         return t >= 0 ? kMeterCalRtl - t / 10.0 : NAN;
     }
+    /* ★★★ b101 THE SIGNAL BAR'S OVERLOAD EDGE — `sig.ovlDbfs` (Stuart 12-02: "the overload should be based on the dBFS
+     *  reading, not the S number. We already know what dBFS the radios are targeting").
+     *  The RAW channel level (`sig.chan`, ADC-referred dBFS, the same figure the squelch reads) at which this radio is
+     *  being driven as hard as its own gain loop would ever put it. The clients draw the bar's hard red edge at
+     *  ovl + cal — the same calibration as the reading — so the edge MOVES with the gain: at low gain the green runs
+     *  further before it. Each figure is the server's own operating target for that converter, by name:
+     *    SDRplay RSP   −20  VibeAGC's IF target (vibe_rsp_vibeagc.h vagcProfile targetPk, every band: the IF AGC's −30
+     *                       set point + the ~10 dB a peak reads over it)
+     *    RTL-SDR       −6   VibeAGC's operating point (kAgcTargetDbfs — 6 dB back from the 8-bit rail), rtl_tcp too
+     *    RX888         −6   the headroom loop's peak target (vibe_rx888_caps.h Agc::kTargetPeakDbfs)
+     *    Airspy HF+, Airspy R2/Mini, HackRF, USRP   −20 (no target of their own in this server: Stuart's default)
+     *  ★ NaN (not sent → the clients keep the fixed S9+40 edge): an Icom (its scope is not an ADC level) and SpyServer
+     *    (the far end's gain and converter are not ours to know).
+     *  ★★ DISPLAY ONLY, like `cal`: the squelch never reads it. */
+    static constexpr double kOvlDefaultDbfs = -20.0;
+    double meterOvlDbfs() const {
+        if (useIcom() || useSpy()) return NAN;
+        if (useSdrplay()) return vibersp::vagcProfile(vibersp::VagcBand::HfSsb).targetPk;
+        if (useRx888()) return vibe::rx888::Agc::kTargetPeakDbfs;
+        if (useAirspyHf() || useAirspy() || useHackRf() || useUsrp()) return kOvlDefaultDbfs;
+        return kAgcTargetDbfs;   // RTL-SDR (USB or rtl_tcp)
+    }
+    /* ★★★ b101 THE CONVERTER ACTUALLY OVERLOADED — `sig.adcOvl` (sent only while true). Only where the server KNOWS:
+     *    SDRplay  overloadReal() — the API's power-overload latch, corroborated by our own clip / peak measurement
+     *    RTL-SDR  samples on the rail past kAdcRailNoise in the last 1 s window (g_adcClipRun) — measured only while
+     *             VibeAGC runs or a tool asked (adcstats); otherwise there is no figure and nothing is sent
+     *    RX888    the converter's clip counter moved within the last half second
+     *  No flag is invented for the others. `now` = Impl::nowSecs(); the RX888's counter delta is kept here. */
+    double rxOvlClips_ = 0, rxOvlAt_ = -1e9;
+    bool meterAdcOverload(double now) {
+        if (useSdrplay()) return sdrp->overloadReal();
+        if (useRx888()) {
+            const double c = (double)rx888->clipsTotal();
+            if (c > rxOvlClips_) rxOvlAt_ = now;
+            rxOvlClips_ = c;
+            return now - rxOvlAt_ < 0.5;
+        }
+        if (useIcom() || useSpy() || useAirspyHf() || useAirspy() || useHackRf() || useUsrp()) return false;
+        const bool measuring = g_vibeAgcRtlOn.load(std::memory_order_relaxed)
+                            || now < g_adcStatsUntil.load(std::memory_order_relaxed);
+        return measuring && g_adcClipRun.load(std::memory_order_relaxed) >= 1;
+    }
     // ── ★★★ ICOM (driver "icom", receive only) ─────────────────────────────────────────────
     // ★★ NOT IN anySource(), DELIBERATELY. That guard opens the IQ setters (rate, gain, direct
     //    sampling …) and every one of them would then fall to "else means dongle" against a radio
@@ -18005,6 +18047,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 }
                 const bool satLblEmpty = satLblMsg.find("\"sats\":[]") != std::string::npos;
                 const double meterCal = meterCalDb();   // ★ b101 once per frame, the same for every listener (one radio)
+                const double meterOvl = meterOvlDbfs();            // ★ b101 the bar's raw overload edge (sig.ovlDbfs)
+                const bool   meterAdcOvl = meterAdcOverload(Impl::nowSecs());   // ★ b101 the converter overloaded now
                 /* ★★★ b101 `sig.snr` — CHANNEL SNR, UberSDR's definition: the power in the listener's passband over the
                  *  NOISE POWER IN THE SAME BANDWIDTH, (S+N)/N (UberSDR: baseband power − N0 − 10·log10(filter width),
                  *  radiod_channels_api.go). Display only — nothing gates on it.
@@ -18122,9 +18166,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         }
                     }
                     // ★ b101 `cal` (meterCalDb): dB to ADD to chan/chanB for DISPLAY — absent when the gain cannot be read.
-                    char calF[80] = "";
+                    char calF[112] = "";
                     { int w = 0;
                       if (std::isfinite(meterCal)) w += snprintf(calF + w, sizeof calF - w, ",\"cal\":%.1f", meterCal);
+                      // ★ b101 the bar's overload edge (raw dBFS) and the converter's own overload (only while true)
+                      if (std::isfinite(meterOvl)) w += snprintf(calF + w, sizeof calF - w, ",\"ovlDbfs\":%.0f", meterOvl);
+                      if (meterAdcOvl)             w += snprintf(calF + w, sizeof calF - w, ",\"adcOvl\":1");
                       if (std::isfinite(mySnr))    w += snprintf(calF + w, sizeof calF - w, ",\"snr\":%.1f", (double)mySnr);
                       // ★★★ ADAPTIVE NR: the strength in use right now (only while it is on) — the status badge's NRnn
                       const float live = p.dsp ? (p.dsp->nrAuto.load(std::memory_order_relaxed) && p.dsp->nrOn.load(std::memory_order_relaxed)

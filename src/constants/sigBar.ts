@@ -17,8 +17,20 @@
  *   bottom → S3          red only (deep red deepening to red)
  *   S3 → S6              red blending into amber
  *   S6 → S9              amber blending into green
- *   S9 → S9+40           solid green
- *   S9+40 → top          HARD edge (no blend) to overload red
+ *   S9 → the edge        solid green
+ *   the edge → top       HARD edge (no blend) to overload red
+ *
+ * ★★★ THE OVERLOAD EDGE IS A RAW dBFS FIGURE, NOT AN S NUMBER (Stuart, 2026-12-02: "the overload should be based on the
+ *  dBFS reading, not the S number. We already know what dBFS the radios are targeting"). A VibeServer sends, per radio,
+ *  `sig.ovlDbfs`: the RAW channel level (ADC-referred, the squelch's own reference) at which its converter is driven as
+ *  hard as the server's own gain loop would put it (RSP −20, RTL −6, RX888 −6, others −20 — meterOvlDbfs in
+ *  local_sdr_shim.cpp). The bar draws the edge at ovlDbfs + cal (+ the app's visual trim) — the SAME calibration as the
+ *  reading — so it MOVES WITH THE GAIN: at low gain the green runs further before the edge. ovlEdgeDb() below.
+ *  ★ No `ovlDbfs` (an older VibeServer, an Icom, SpyServer) and every OTHER server type (OpenWebRX, Kiwi, UberSDR, WebSDR,
+ *    FM-DX) → the fixed S9+40 edge, exactly as before (Stuart 12-02: safe defaults there, nothing invented).
+ * ★★★ AND THE CONVERTER'S OWN OVERLOAD — `sig.adcOvl`, sent only where the server KNOWS (RSP power-overload, corroborated;
+ *  RTL samples on the rail while VibeAGC measures; RX888 clip counter). While it holds, and SIG_BAR_ADC_OVL_HOLD_MS after,
+ *  the WHOLE revealed bar is overload red (sigBarAdcOvlStops): "the red is a clear overload situation".
  * C++ twin: handheld-ui/src/ui.h (sigbar::), Swift: the watches' SignalGradient — keep all three in step.
  * Squelch is NOT touched by any of this: the bar is a visual, the gate and its thresholds never read these numbers.
  */
@@ -46,6 +58,33 @@ export const SIG_BAR_ZONES_DB: SigBarZones = { redTo: sDb(3), amberAt: sDb(6), g
  *  50 dB, where that scale's red-zone monsters start. */
 export const SIG_BAR_ZONES_SNR: SigBarZones = { redTo: 10, amberAt: 15, greenAt: 20, overloadFrom: 50 };
 
+/** ★ The hold after the last `sig.adcOvl`, so a one-frame overload is still seen. */
+export const SIG_BAR_ADC_OVL_HOLD_MS = 1000;
+
+/**
+ * ★★★ THE OVERLOAD EDGE ON THE BAR'S CALIBRATED SCALE: the raw dBFS edge plus the reading's own calibration (and the
+ * app's visual trim, which every drawn level carries). undefined = no edge sent → the zone set's fixed S9+40.
+ * Rounded to 0.5 dB so a client rebuilding its gradient on a change does so only when it is really moving.
+ */
+export function ovlEdgeDb(ovlDbfs: number | undefined | null, calDb = 0, trimDb = 0): number | undefined {
+  if (ovlDbfs == null || !Number.isFinite(ovlDbfs)) return undefined;
+  const e = ovlDbfs + (Number.isFinite(calDb) ? calDb : 0) + (Number.isFinite(trimDb) ? trimDb : 0);
+  return Math.round(e * 2) / 2;
+}
+
+/** A zone set with its overload edge moved to `edge` (same quantity as the zones); undefined = unchanged. */
+export function zonesWithEdge(zones: SigBarZones, edge: number | undefined | null): SigBarZones {
+  return edge == null || !Number.isFinite(edge) ? zones : { ...zones, overloadFrom: edge };
+}
+
+/** ★★ The converter actually overloaded: the whole revealed bar in overload red (two stops — a solid fill). */
+export function sigBarAdcOvlStops(colours: SigBarColours = SIG_BAR_COLOURS): { colors: string[]; positions: number[] } {
+  return { colors: [colours[4], colours[4]], positions: [0, 1] };
+}
+export function sigBarAdcOvlCss(colours: SigBarColours = SIG_BAR_COLOURS): string {
+  return `linear-gradient(90deg, ${colours[4]} 0%, ${colours[4]} 100%)`;
+}
+
 /** The five colours, in order: deep red (bottom), red (top of the red zone), amber, green, overload red.
  *  The meter's own colours since 12-02 (also the Traffic Light waterfall palette — which stays as it is). */
 export type SigBarColours = readonly [string, string, string, string, string];
@@ -70,14 +109,33 @@ export function sigBarStops(posOf: (v: number) => number, zones: SigBarZones = S
   const colors = [colours[0], colours[1], colours[2], colours[3]];
   const positions = [0, a, b, g];
   if (rawO < 1) {
-    const o = Math.max(g, rawO);
-    colors.push(colours[3], colours[4], colours[4]);
-    positions.push(o, o, 1);
+    const o = Math.max(0, rawO);
+    if (o < g) {
+      /* ★ b101 a MOVING edge can land below S9 (a radio at very high gain: its converter fills before the S-reading gets
+       *  there). Honest, not squeezed: the gradient stops where the edge is, in the colour it has reached there. */
+      let k = 1;
+      while (k < positions.length && positions[k] <= o) k++;
+      const p0 = positions[k - 1], p1 = positions[k], t = p1 > p0 ? (o - p0) / (p1 - p0) : 0;
+      const at = mixHex(colors[k - 1], colors[k], t);
+      colors.length = k; positions.length = k;
+      colors.push(at, colours[4], colours[4]);
+      positions.push(o, o, 1);
+    } else {
+      colors.push(colours[3], colours[4], colours[4]);
+      positions.push(o, o, 1);
+    }
   } else {
     colors.push(colours[3]);
     positions.push(1);
   }
   return { colors, positions };
+}
+
+/** #rrggbb between two #rrggbb colours (t 0..1). */
+function mixHex(x: string, y: string, t: number): string {
+  const p = (h: string) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const A = p(x), B = p(y);
+  return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * Math.max(0, Math.min(1, t))).toString(16).padStart(2, '0')).join('');
 }
 
 /** The same as a CSS `linear-gradient(90deg, …)` (the web's #mSig). */
@@ -145,19 +203,33 @@ export const SIG_BAR_ZONES_DBF: SigBarZones = { redTo: 15, amberAt: 25, greenAt:
 /**
  * ★★ WHICH MAP THE APP'S BAR IS DRAWN ON (SDRScreen's `norm`, the same one the squelch line is placed on):
  *   'dbfs'  S-meter / dBFS readout — calibrated level (raw + trim + cal), (dB + 130) / 90. ★ Tops out at −40 = S9+33,
- *           so this bar never reaches the S9+40 overload edge: the zone is past the end and is NOT drawn (never squeezed).
+ *           so the fixed S9+40 edge is past the end and NOT drawn (never squeezed); a VibeServer's moving edge often
+ *           lands inside it.
  *   'owrx'  an OpenWebRX S-meter, (dBm + trim + 110) / 100.
  *   'snr'   the SNR readout, sigNorm — zones in SNR dB (SIG_BAR_ZONES_SNR).
  *   'dbf'   the FM-DX tuner screen, dBf / 70.
  */
 export type SigBarMap = 'dbfs' | 'owrx' | 'snr' | 'dbf';
-export function appBarStops(map: SigBarMap, colours: SigBarColours = SIG_BAR_COLOURS) {
+export function appBarStops(map: SigBarMap, colours: SigBarColours = SIG_BAR_COLOURS, edge?: number) {
+  /* ★★★ b101 `edge` — the overload edge in THIS map's own quantity (SDRScreen: a VibeServer radio that sends
+   *  sig.ovlDbfs — calibrated dB on 'dbfs', SNR dB on 'snr'). Undefined, and always on 'owrx' / 'dbf' (other server
+   *  types: Stuart 12-02, safe defaults), the fixed edge as before. */
   switch (map) {
-    case 'dbfs': return sigBarStops(db => (db + 130) / 90, SIG_BAR_ZONES_DB, colours);
+    case 'dbfs': return sigBarStops(db => (db + 130) / 90, zonesWithEdge(SIG_BAR_ZONES_DB, edge), colours);
     case 'owrx': return sigBarStops(db => (db + 110) / 100, SIG_BAR_ZONES_DB, colours);
     case 'dbf':  return sigBarStops(v => v / 70, SIG_BAR_ZONES_DBF, colours);
-    default:     return sigBarStops(sigNormOpen, SIG_BAR_ZONES_SNR, colours);
+    default:     return sigBarStops(sigNormOpen, zonesWithEdge(SIG_BAR_ZONES_SNR, edge), colours);
   }
+}
+
+/**
+ * ★★ THE EDGE ON THE APP's SNR BAR. An SNR has no dBFS, but a VibeServer sends both: the channel's raw level (sig.chan)
+ * and its SNR, so the noise under it is chan − snr and the raw edge is reached at SNR = snr + (ovlDbfs − chan). Rounded
+ * to 2 dB — the noise estimate breathes, and the gradient should not rebuild on every breath.
+ */
+export function snrOvlEdge(ovlDbfs: number | undefined | null, chanDb: number, snrDb: number): number | undefined {
+  if (ovlDbfs == null || !Number.isFinite(ovlDbfs) || !Number.isFinite(chanDb) || !Number.isFinite(snrDb)) return undefined;
+  return Math.round((snrDb + ovlDbfs - chanDb) / 2) * 2;
 }
 /** sigNorm without its clamp at the ceiling, so a zone past the top reads past 1 (sigBarStops then leaves it out). */
 function sigNormOpen(v: number): number {
