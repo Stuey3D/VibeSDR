@@ -1740,17 +1740,8 @@ function MenuSheetBody({
               <Btn label="DISPLAY SETTINGS" icon="monitor" full
                 onPress={() => setDispSettingsOpen((p: boolean) => !p)} />
             </BtnRow>
-            <BtnRow>
-              <Btn label="⌨ KEYBOARD" full onPress={onKeyHelp} />
-            </BtnRow>
-            {/* ★ The pad drawn with what each control does (2026-10-19). SELECT on the pad opens it too. */}
-            <BtnRow>
-              <Btn label="CONTROLLER GUIDE" full onPress={onPadGuide} />
-            </BtnRow>
-            {/* ★★ beta98 CONTROLLERS: map a MIDI controller's wheels, knobs and buttons to anything (ControllersCard). */}
-            {onControllers && <BtnRow>
-              <Btn label="CONTROLLERS…" full onPress={onControllers} />
-            </BtnRow>}
+            {/* ★★ b101 (Stuart 12-02): KEYBOARD, CONTROLLER GUIDE and CONTROLLERS… moved to CONTROLS below, beside
+                CONTROL CUSTOMISATION — they are about the controls, not the spectrum. */}
             <BtnRow>
               <Btn label="▼ HIDE CONTROLS" full onPress={onHideControls} />
             </BtnRow>
@@ -2137,6 +2128,19 @@ function MenuSheetBody({
               <Btn label={'CONTROL CUSTOMISATION  ›'} full
                 onPress={() => setCustOpen(true)} />
             </BtnRow>
+            <BtnRow>
+              <Btn label="⌨ KEYBOARD" full onPress={onKeyHelp} />
+            </BtnRow>
+            {/* ★★ b101 (Stuart 12-02) these three moved here from Spectrum / Waterfall — AGENTS.md: sdrTour, AboutOverlay
+                and the web tutorial say where they are. */}
+            {/* ★ The pad drawn with what each control does (2026-10-19). SELECT on the pad opens it too. */}
+            <BtnRow>
+              <Btn label="CONTROLLER GUIDE" full onPress={onPadGuide} />
+            </BtnRow>
+            {/* ★★ beta98 CONTROLLERS: map a MIDI controller's wheels, knobs and buttons to anything (ControllersCard). */}
+            {onControllers && <BtnRow>
+              <Btn label="CONTROLLERS…" full onPress={onControllers} />
+            </BtnRow>}
 
             {/* ── SERVER PAGES — in-app browser view. OWRX bundles map + files
                    gallery (SSTV/WEFAX/Navtex images) + settings, so we link those
