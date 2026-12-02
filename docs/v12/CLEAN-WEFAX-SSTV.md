@@ -197,6 +197,7 @@ evpz11 in two).
 | test-wefax-demod (new: kernels, grey scale, 4 rates × 4 lpm, 2/3/4-px strokes, whole transmissions, IOC 288) | 48 / 0 |
 | scripts/test-wefax-simd.sh (new; Mac NEON, Lenovo SSE2) | PASS / PASS |
 | test-bgdecode, test-decoder-hosts, test-decoder-hardening, test-gallery-snr-taps, test-wefax-finish, test-bench-decoders, test-gallery-quality | pass |
+| full `run-tests.sh` (VIBE_RADE_PREFIX set, Mac busy) | every C++ suite passes except two that are sensitive to load: test-passband-cost and test-sat-ft4. Both pass on a rerun and neither uses WEFAX. The ~124 Node/tsx suites failed to start because the long scratch TMPDIR overflowed tsx's IPC socket path (EINVAL). The WEFAX TS suites were then run by hand with a short TMPDIR, and all pass: test_wefax_align, test_wefax_crisp, test_wefax_lost, test_wefax_stations, test_wefax_clean 16/0 and test-setup-bg-wefax. |
 | b101 fixes: CRISP ff432ed48 (test_wefax_crisp, test-wefax-finish), CLEAN c63cf3e4f / 58f58ae41 (test_wefax_clean, test-wefax-clean) | untouched code; pass in the full suite |
 
 ## Build
