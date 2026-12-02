@@ -50,12 +50,12 @@ int main() {
         const NewModesState s = newModesState(tokens(own));
         CHECK(s.restricted && !s.single && s.seen == kUnstampedRestrictedSeen && s.off, "restricted (dab,drm): seen = %d, new modes off, not single", s.seen);
         const std::string e = effectiveBlocked(own, 0);
-        CHECK(e == "dab,drm,sat", "…only SATELLITE (new in 96) off: %s", e.c_str());
+        CHECK(e == "dab,drm,sat,voiceskim", "…only SATELLITE (new in 96) and the voice skimmer (b101) off: %s", e.c_str());
         CHECK(!in(e, "adsb") && !in(e, "ism") && !in(e, "dvsig") && !in(e, "vormap"), "…★ ADS-B, ISM, DV signalling, VOR MAP keep the owner's ticks (on)");
         CHECK(only(e).empty(), "…several modes left: no exit lock");
         CHECK(!in(effectiveBlocked(own + ",newmodes@on", 0), "sat"), "…the owner's 'switch them on': on");
         CHECK(!in(effectiveBlocked(own + ",+sat", 0), "sat"), "…ticked by the owner (+sat): on");
-        CHECK(effectiveBlocked("rade", 0) == "rade,sat", "a benchmark-style list (rade): only SATELLITE off");
+        CHECK(effectiveBlocked("rade", 0) == "rade,sat,voiceskim", "a benchmark-style list (rade): only SATELLITE and the voice skimmer off");
         CHECK(newModesState(tokens("dab,seen@80")).seen == 80 && in(effectiveBlocked("dab,seen@80", 0), "dvsig"),
               "…but a STAMPED restricted list is judged from its stamp (80: DV signalling new, off)");
     }
@@ -104,7 +104,8 @@ int main() {
         CHECK(in(e, "fctlm") && in(e, "vormap") && !in(e, "dvsig"), "seen 87, 'leave them off': 90+ off, 87 not new");
         CHECK(in(effectiveBlocked("dab,seen@87", 0), "vormap"), "restricted, seen 87, automatic: new off");
         CHECK(!in(effectiveBlocked("dab,seen@87,newmodes@on", 0), "vormap"), "restricted, seen 87, 'switch them on': on");
-        CHECK(effectiveBlocked("dab,seen@96", 0) == "dab", "seen = this build: nothing is new");
+        CHECK(effectiveBlocked("dab,seen@101", 0) == "dab", "seen = this build: nothing is new");
+        CHECK(effectiveBlocked("dab,seen@96", 0) == "dab,voiceskim", "seen = beta96–100 on a restricted radio: the voice skimmer (b101) comes in off");
         // a stamped single-mode list: the lock holds for anything newer than the stamp, whatever the answer
         const std::string p = allOffAt(87, {"adsb", "commb"}) + ",seen@87,newmodes@on";
         CHECK(only(effectiveBlocked(p, 0)) == "adsb", "stamped ADS-B only + 'switch them on': still locked");
@@ -113,7 +114,7 @@ int main() {
 
     std::printf("§3 the owner's words are never published\n");
     {
-        CHECK(effectiveBlocked("seen@96,newmodes@off", 0) == "", "seen@ / newmodes@ are not modes");
+        CHECK(effectiveBlocked("seen@101,newmodes@off", 0) == "", "seen@ / newmodes@ are not modes");
         CHECK(effectiveBlocked("wfm,seen@96,newmodes@on,+same", 1) == "wfm", "…nor '+' ticks");
         CHECK(isNewModesWord("seen@96") && isNewModesWord("newmodes@on") && !isNewModesWord("seen") && !isNewModesWord("wfm"), "isNewModesWord");
         CHECK(!newModeOff("lora+all", tokens(allOffAt(63, {"adsb"}))), "an option is never a new mode");
@@ -176,7 +177,7 @@ int main() {
             }
         }
         const std::string j = modeGensJson();
-        CHECK(j.find("\"modeGen\":96") != std::string::npos && j.find("\"dvsig\":87") != std::string::npos
+        CHECK(j.find("\"modeGen\":101") != std::string::npos && j.find("\"dvsig\":87") != std::string::npos
               && j.find("\"vormap\":93") != std::string::npos && j.find("lora+all") == std::string::npos, "modeGensJson: the table, no options");
     }
 

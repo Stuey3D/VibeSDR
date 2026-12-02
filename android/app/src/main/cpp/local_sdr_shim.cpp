@@ -342,6 +342,7 @@ static void vsSendSetupPage(const std::shared_ptr<net::Socket>& sock) {
 #include "vibe_airspy_limit.h"      // the owner's per-band limit on an Airspy R2 / Mini
 #include "vibe_bands.h"             // the ban list, the connection log and the machine's vitals
 #include "vibe_decoder_reach.h"      // ★ V12 which fixed-frequency decoders this radio reaches, and the region defaults
+#include "vibe_voice_skim.h"         // ★★★ b101 the HF VOICE SKIMMER + the scanner's channel check (watch, don't hop)
 #include "vibe_varatag.h"            // ★★ V12 the VARA HF identification tag — identify only, NEVER decoded (docs/v12/VARA-TAG.md)
 #include "vibe_radio_caps.h"         // ★★ V12 what this radio can do at all — the Setup page's tabs and the `modes` offer
 #include "vibe_chat_share.h"        // ★ "share a station" in the canned chat: validate, name, say
@@ -15211,7 +15212,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  ★ Its own mutex: the DAB tick sends under g_dabReportMtx and must not take clientMtx in the middle. */
     /** ★ adc / lx per socket: what was last sent and when — sent again only on a change or after 2 s (see the frame
      *  loop). Erased with the socket. */
-    struct TeleLast { std::string msg[4]; double at[4] = { 0, 0, 0, 0 }; };   // ★ [2] = sigtags (the VARA HF tag), [3] = sat_labels (beta91)
+    struct TeleLast { std::string msg[5]; double at[5] = { 0, 0, 0, 0, 0 }; };   // ★★★ b101 [4] = voices   // ★ [2] = sigtags (the VARA HF tag), [3] = sat_labels (beta91)
     std::mutex teleMtx;
     std::map<net::Socket*, TeleLast> teleLast;
     bool teleDue(net::Socket* s, int k, const char* m, double periodS = 2.0) {
@@ -15496,7 +15497,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *     that says the front end is clipping almost never arrived.
      *  ★ The enum note above adc already warned "NOT Out::Sig" — the separation was understood and
      *    then undone by a third message quietly reusing the class. One class, one quantity. */
-    enum class Out { Control, Spectrum, Audio, Sig, Adc, RspStat, Lx, Wide, Tags, SatLabels };   // ★ Wide: the full-capture row (SPWB); Tags: sigtags (V12); SatLabels: sat_labels (beta91)
+    enum class Out { Control, Spectrum, Audio, Sig, Adc, RspStat, Lx, Wide, Tags, SatLabels, Voices, ScanAct };   // ★★★ b101 Voices: the voice skimmer's list; ScanAct: the scanner's channel check   // ★ Wide: the full-capture row (SPWB); Tags: sigtags (V12); SatLabels: sat_labels (beta91)
 
     /** ★ Backlog ceiling per client. Reached = THIS listener cannot keep up, so THIS listener is
      *  dropped — which is the honest outcome and, crucially, a local one. The old code punished
@@ -15703,7 +15704,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★ Each newest-wins class supersedes only ITS OWN kind — a fresh signal reading must not
         //   discard the pending gain telemetry, which is a different quantity that has not changed.
         if (cls == Out::Spectrum || cls == Out::Sig || cls == Out::Adc
-            || cls == Out::RspStat || cls == Out::Lx || cls == Out::Wide || cls == Out::Tags || cls == Out::SatLabels) {
+            || cls == Out::RspStat || cls == Out::Lx || cls == Out::Wide || cls == Out::Tags || cls == Out::SatLabels
+            || cls == Out::Voices || cls == Out::ScanAct) {
             for (auto it = ob->q.begin(); it != ob->q.end(); ) {
                 if (it->first == cls) { ob->bytes -= it->second.size(); it = ob->q.erase(it); }
                 else ++it;
@@ -17944,6 +17946,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     }
                 }
                 const bool satLblEmpty = satLblMsg.find("\"sats\":[]") != std::string::npos;
+                voiceSkimCheck();
+                bool voicePeers;
+                { std::lock_guard<std::mutex> lk(voiceSubMtx_); voicePeers = !voiceSubs_.empty(); }
                 for (auto& p : peers) {
                     float mine = peak;                       // shared VFO — the fallback
                     if (const auto& c = p.dsp) {
@@ -18100,6 +18105,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         if (satLblEmpty) { if (teleDue(p.sock.get(), 3, "{\"sats\":[]}", 1e18)) sendText(p.sock, satLblMsg, Out::SatLabels); }
                         else if (teleDue(p.sock.get(), 3, satLblMsg.c_str(), 1e18)) sendText(p.sock, satLblMsg, Out::SatLabels);
                     }
+                    // ★★★ b101 the voice skimmer's list and the scanner's channel check — only for a peer that asked
+                    if (voicePeers) voiceSkimSend(p.sock, wideRowAvg_.data(), (int)wideRowAvg_.size());
                 }
                 // ★ The pocketed channels (see `specless`): the same measurement, nobody to send it
                 //   to — it is only the squelch gate in onClientAudio that reads it.
@@ -25050,6 +25057,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         hwDeferFlush();   // ★★★ beta93 a debounced NR report that is due (deferHwInfo) — before this message's own answer
         // ★★ V12 VFO A/B — the listener's watch channels, on every kind of radio (handleWatch).
         if (type == "watch") { handleWatch(sock, msg); return; }
+        if (type == "voiceskim") { voiceSkimControl(sock, msg); return; }   // ★★★ b101 the voice skimmer's list
+        if (type == "scanwatch") { scanWatchControl(sock, msg); return; }   // ★★★ b101 the scanner's channel check
 #if defined(__linux__) && !defined(__ANDROID__)
         if (type == "playRec") {   // ★★ the handheld plays a recording (recPlayStart) — loopback only (the handheld's own UI)
             if (!g_vsHandheld.load()) return;
@@ -34787,6 +34796,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (was) drmSharedSinkSync();
         }
         { std::lock_guard<std::mutex> tl(teleMtx); teleLast.erase(sock.get()); }
+        voiceSockGone(sock.get());   // ★★★ b101 its voice / scan subscriptions
         { std::lock_guard<std::mutex> lk(clientMtx); sockProto.erase(sock.get()); sockCc.erase(sock.get());
           /* ★★ AND THE SESSION'S LIVENESS STAMP, WHEN THIS WAS ITS LAST SOCKET (audit 2026-10-03).
            *  It was written on every text frame and never erased, so every session that ever spoke
@@ -38217,6 +38227,143 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  measurement, on the same row, as a listener's own squelch and S meter — its squelch, and whether it still lies in
      *  the window. A change goes to the listener at once; the levels twice a second. Then the 1 Hz housekeeping. */
     double watchLastBeat_ = 0, watchLastHouse_ = 0, watchLastRecheck_ = 0;
+    /* ── ★★★ b101 THE HF VOICE SKIMMER and THE SCANNER'S CHANNEL CHECK (vibe_voice_skim.h) ────────────────────────────
+     *  ONE hub per radio. The DSP thread copies the segments' bins out of the shared forward FFT (feedClientChannels'
+     *  channeliser callback — one atomic when off); the detector runs on the hub's own thread at background priority.
+     *  Listeners ASK: {"type":"voiceskim","on":1,"lo":…,"hi":…,"watch":[[lo,hi],…]} (lo/hi: the part of the list they want;
+     *  watch: extra windows their scanner needs searched — a range it scans, a priority channel) → {"type":"voices",…} on
+     *  change (≤ 1 a second, its own newest-wins class). {"type":"scanwatch","lo","hi","step","pbLo","pbHi"} → every channel
+     *  of that raster inside the capture tested on each averaged row → {"type":"scanact",…} ≤ 5 a second, on change.
+     *  The owner's switch "voiceskim" (Setup → Modes and decoders), the channeliser path (perClientDsp), a capture reaching
+     *  into HF and someone listening — or nothing runs. */
+    vibe::voiceskim::Hub voiceHub_;
+    struct VoiceSub { bool on = false; double lo = 0, hi = 0; std::vector<std::pair<double, double>> watch; uint64_t sentGen = ~0ull;
+                      bool scan = false; double sLo = 0, sHi = 0, sStep = 0, sPbLo = 0, sPbHi = 0; double scanAt = 0, scanBeat = 0; std::string scanLast; };
+    std::mutex voiceSubMtx_;
+    std::map<net::Socket*, VoiceSub> voiceSubs_;
+    double voiceCheckAt_ = -1e18;
+    void voiceSubsChanged() {
+        std::vector<std::pair<double, double>> ex;
+        { std::lock_guard<std::mutex> lk(voiceSubMtx_); for (auto& kv : voiceSubs_) if (kv.second.on) ex.insert(ex.end(), kv.second.watch.begin(), kv.second.watch.end()); }
+        voiceHub_.setExtras(std::move(ex));
+    }
+    void voiceSkimControl(const std::shared_ptr<net::Socket>& sock, const std::string& msg) {
+        if (!sock) return;
+        double v = 0;
+        {
+            std::lock_guard<std::mutex> lk(voiceSubMtx_);
+            VoiceSub& s = voiceSubs_[sock.get()];
+            s.on = jsonNum(msg, "on", v) && v != 0;
+            s.lo = jsonNum(msg, "lo", v) ? v : 0; s.hi = jsonNum(msg, "hi", v) ? v : 0;
+            s.watch.clear();
+            // "watch":[[lo,hi],…] — at most 8 windows, each ≤ 1 MHz (the hub caps them all together too)
+            const size_t w = msg.find("\"watch\":[");
+            if (w != std::string::npos) {
+                const char* q = msg.c_str() + w + 9;
+                for (int k = 0; k < 8; ++k) {
+                    while (*q == ' ' || *q == ',') ++q;
+                    if (*q != '[') break;
+                    char* e = nullptr;
+                    const double a = std::strtod(q + 1, &e);
+                    if (!e || *e != ',') break;
+                    const double b = std::strtod(e + 1, &e);
+                    if (!e || *e != ']') break;
+                    if (b > a && a > 0 && b - a <= 1e6) s.watch.push_back({ a, b });
+                    q = e + 1;
+                }
+            }
+            s.sentGen = ~0ull;
+        }
+        voiceSubsChanged();
+        voiceCheckAt_ = -1e18;   // ★ answered on the next frame, enabled or with the reason
+    }
+    void scanWatchControl(const std::shared_ptr<net::Socket>& sock, const std::string& msg) {
+        if (!sock) return;
+        double v = 0;
+        std::lock_guard<std::mutex> lk(voiceSubMtx_);
+        VoiceSub& s = voiceSubs_[sock.get()];
+        s.scan = jsonNum(msg, "on", v) ? v != 0 : true;
+        s.sLo = jsonNum(msg, "lo", v) ? v : 0; s.sHi = jsonNum(msg, "hi", v) ? v : 0;
+        s.sStep = jsonNum(msg, "step", v) ? v : 0;
+        s.sPbLo = jsonNum(msg, "pbLo", v) ? v : -5000; s.sPbHi = jsonNum(msg, "pbHi", v) ? v : 5000;
+        if (!(s.sStep >= 100) || !(s.sHi >= s.sLo) || !(s.sPbHi > s.sPbLo) || s.sPbHi - s.sPbLo > 300000) s.scan = false;
+        s.scanLast.clear(); s.scanAt = 0;
+    }
+    void voiceSockGone(net::Socket* sk) {
+        bool had;
+        { std::lock_guard<std::mutex> lk(voiceSubMtx_); had = voiceSubs_.erase(sk) > 0; }
+        if (had) voiceSubsChanged();
+    }
+    /** ≤ every 2 s from the spectrum frame: is the skimmer wanted and allowed here? */
+    void voiceSkimCheck() {
+        const double now = Impl::nowSecs();
+        if (now - voiceCheckAt_ < 2.0) return;
+        voiceCheckAt_ = now;
+        const double c = rtlCenter.load() + hwOffsetHz();
+        const char* why = "";
+        if (vsModeBlocked("voiceskim")) why = "the owner has switched the voice skimmer off";
+        else if (!perClientDsp()) why = "this radio has one shared receiver";
+        else if (c - sampleRate / 2 > 30.5e6) why = "the voice skimmer covers HF (0-30 MHz)";
+        else if (s_listenersCached.load(std::memory_order_relaxed) <= 0) why = "nobody listening";
+        voiceHub_.threadInit = [] { vibeBackgroundThread("vibe-voiceskim"); };
+        voiceHub_.setEnabled(!*why, why);
+        static double logAt = 0;
+        if (voiceHub_.enabled() && now - logAt >= 600) {
+            logAt = now;
+            const auto st = voiceHub_.stats();
+            LOGI("voice skimmer: tier %s (%.1f Hz bins), %d windows, worker %.3f %% + DSP %.3f %% of a core, %llu dropped",
+                 st.tierB ? "B" : "A", st.binHz, st.tiles, st.workPct, st.dspPct, (unsigned long long)st.dropped);
+        }
+    }
+    /** One peer, this frame: its voices (on change) and its channel check (≤ 5 a second, on change / 2 s). */
+    void voiceSkimSend(const std::shared_ptr<net::Socket>& sk, const float* row, int bins) {
+        VoiceSub s;
+        {
+            std::lock_guard<std::mutex> lk(voiceSubMtx_);
+            auto it = voiceSubs_.find(sk.get());
+            if (it == voiceSubs_.end()) return;
+            s = it->second;
+        }
+        const double c = rtlCenter.load() + hwOffsetHz();
+        if (s.on) {
+            const uint64_t g = voiceHub_.listGen() ^ (voiceHub_.enabled() ? 0x5a5aull << 40 : 0);
+            if (g != s.sentGen) {
+                const auto pl = voiceHub_.plan();
+                const std::string j = vibe::voiceskim::voicesJson(voiceHub_.rows(), voiceHub_.enabled(), voiceHub_.why().c_str(),
+                                                                  pl && pl->tierB, pl ? pl->binHz : sampleRate / bins,
+                                                                  c - sampleRate / 2, c + sampleRate / 2, s.lo, s.hi);
+                if (teleDue(sk.get(), 4, j.c_str(), 1e18)) sendText(sk, j, Out::Voices);
+                std::lock_guard<std::mutex> lk(voiceSubMtx_);
+                auto it = voiceSubs_.find(sk.get());
+                if (it != voiceSubs_.end()) it->second.sentGen = g;
+            }
+        }
+        if (s.scan && row && bins > 0) {
+            const double now = Impl::nowSecs();
+            if (now - s.scanAt < 0.2) return;
+            int checked = 0; float fl = 0;
+            const auto act = vibe::voiceskim::rasterActive(row, bins, c, sampleRate, s.sLo, s.sHi, s.sStep, s.sPbLo, s.sPbHi, 4.0f, checked, &fl);
+            std::string j = "{\"type\":\"scanact\",\"data\":{\"cap\":[";
+            char b[96];
+            std::snprintf(b, sizeof b, "%.0f,%.0f],\"n\":%d,\"floor\":%.1f,\"ch\":[", c - 0.47 * sampleRate, c + 0.47 * sampleRate, checked, fl);
+            j += b;
+            std::string body;
+            for (size_t i = 0; i < act.size() && i < 400; ++i) {
+                std::snprintf(b, sizeof b, "%s[%.0f,%.1f]", i ? "," : "", act[i].hz, std::round(act[i].snr * 2) / 2);
+                body += b;
+            }
+            j += body + "]}}";
+            const bool changed = body != s.scanLast;
+            std::lock_guard<std::mutex> lk(voiceSubMtx_);
+            auto it = voiceSubs_.find(sk.get());
+            if (it == voiceSubs_.end()) return;
+            it->second.scanAt = now;
+            if (changed || now - it->second.scanBeat >= 2.0) {
+                it->second.scanLast = body; it->second.scanBeat = now;
+                sendText(sk, j, Out::ScanAct);
+            }
+        }
+    }
     void watchOnFrame(const std::function<float(int)>& dbAt, double binHz) {
         // ★ Before the no-watch-sets return — a listener with no VFO B still needs its toggle hidden/shown (DRM, WFM, the
         //   FM broadcast band, a whole-radio mode): at once when a tune flagged it, and once a second regardless.
@@ -38481,6 +38628,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             // ★★ V12 the VARA HF tag, stage 2: ONE candidate's slice off this same forward FFT (one small inverse a block),
             //    only while stage 1 asks for it — two relaxed loads otherwise (vibe_varatag.h; identify only, never decoded)
             if (g_varaTagLive.load(std::memory_order_relaxed)) varaTagSlice(bins);
+            // ★★★ b101 the HF VOICE SKIMMER: a copy of its segments' bins (every few blocks), never a wait — one atomic when off
+            voiceHub_.onBlock(bins, nbins, chan_->blockIndex(), sampleRate, rtlCenter.load() + hwOffsetHz(), blockGap);
             fanMs += std::chrono::duration<double,std::milli>(
                          std::chrono::steady_clock::now() - f0).count();
             // ★★★ THE WIDE WATERFALL COMES OFF THIS SAME FFT — ka9q's whole point.

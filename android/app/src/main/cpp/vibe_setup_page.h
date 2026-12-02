@@ -4538,6 +4538,10 @@ const BLOCKABLE = [
    *  downlink (ORBCOMM too — since 2026-11-24 a regular satellite with its own decoder, docs/v12/ORBCOMM.md). This switch
    *  stops the server sending the labels. */
   { id: "satlabels", label: "Satellite labels on the waterfall (names only)" },
+  /* ★★★ b101 THE HF VOICE SKIMMER (vibe_voice_skim.h): SSB voices found in every HF phone segment the radio captures, off
+   *  the spectrum it already computes — markers on the waterfall, tap to listen, and the scanner's live list. Its benchmark
+   *  row (dec_voiceskim) starts it off on a box where it is not green — offered, never hidden. */
+  { id: "voiceskim", label: "Voice skimmer: SSB voices marked on the waterfall (HF)" },
   /* ★★★ beta96 SATELLITE MODE ITSELF (Paul's ADS-B-only radio drew SATELLITE): off = no SATELLITE button for listeners
    *  (hwinfo's `doppler` is not sent) and a pick is refused. New in beta96, so on a restricted radio it starts OFF. */
   { id: "sat", label: "SATELLITE mode (pick a satellite, Doppler followed)" },
@@ -4861,7 +4865,7 @@ let REGION_DEFAULTS = {};
  *  blocked anything at all. No "seen@" (a list from before beta96): unrestricted = everything seen; restricted = seen up
  *  to the newest switch the list names. ★ MODE_GENS is a COPY of the server's table (modeGens) — test-new-modes.cpp
  *  holds the two equal, and fails on a switch in BLOCKABLE that has no generation. */
-const MODE_GEN_NOW = 96;
+const MODE_GEN_NOW = 101;
 const MODE_GEN_UNSTAMPED = 95;   // ★ the server's kUnstampedRestrictedSeen
 const MODE_GENS = {
   wfm: 0, nfm: 0, am: 0, usb: 0, lsb: 0, cwu: 0, cwl: 0, dab: 0, rds: 0, rtty: 0, navtex: 0, wefax: 0, sstv: 0,
@@ -4870,7 +4874,7 @@ const MODE_GENS = {
   hell: 63, ndb: 63, jtty: 63, ais: 63, aisstore: 63, aprs: 63, adsb: 63, freedv: 80, rade: 80, m17: 80,
   loraaprs: 80, meshcom: 80, fanet: 80, hfdl: 80, ncdxf: 80, balloon: 80, tones: 80, commb: 80, avdata: 80,
   sondes: 80, dvsig: 87, varatag: 87, lrpt: 87, vor: 87, sarsat: 87, ale: 87, fctlm: 90, satlabels: 91,
-  orbcomm: 93, vormap: 93, sat: 96
+  orbcomm: 93, vormap: 93, sat: 96, voiceskim: 101
 };
 /** The options' generations — evidence of when a list was written, never a NEW switch themselves. */
 const MODE_GEN_OPTIONS = { "lora+all": 63, "tones+digits": 80, "avdata+text": 80, "dvsig+ids": 87, "ale+amd": 87,

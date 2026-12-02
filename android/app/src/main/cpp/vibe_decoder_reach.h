@@ -269,7 +269,7 @@ inline std::vector<std::string> tokens(const std::string& csv) {
 struct ModeGen { const char* id; int gen; bool option; };
 /** ★ The generation of THIS build's list. Adding a switch to BLOCKABLE (vibe_setup_page.h, ServerModeScreen.tsx)? Add it
  *  below with the release it ships in and raise this to match — test-new-modes.cpp fails on a switch missing here. */
-constexpr int kModeGenNow = 96;
+constexpr int kModeGenNow = 101;
 /** ★★ An old restricted list that is NOT single-mode counts as having seen this generation (see newModesState). */
 constexpr int kUnstampedRestrictedSeen = 95;
 inline const std::vector<ModeGen>& modeGens() {
@@ -303,6 +303,8 @@ inline const std::vector<ModeGen>& modeGens() {
         //   option, never a new mode. Dated 96 (the newest generation this table has): a list naming it was written by a
         //   b98 page, so it has seen 96 at least — evidence that is never wrong.
         {"lora-meshlog",96,true},
+        // 101 — ★★★ b101 the HF VOICE SKIMMER (vibe_voice_skim.h): voice markers on the waterfall + the scanner's live list
+        {"voiceskim",101,false},
     };
     return t;
 }
