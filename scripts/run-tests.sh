@@ -1273,6 +1273,8 @@ if TZ=UTC npx tsx scripts/test_sat_filter.ts; then pass=$((pass+1)); else fail=$
 if TZ=UTC npx tsx scripts/test_tlm_charts.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ V12 (2026-10-31, Stuart): every AUTO decoder starts in AUTO; a manual choice lasts the session only (decoderSession.ts).
 if npx tsx scripts/test_decoder_session.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ b101-iq-decoders2 the decoder path (src/services/decoderInput.ts): server IQ / server audio / the server's own / on-device
+if npx tsx scripts/test_decoder_input.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ V12 SHARED DECODERS (2026-11-24, Stuart): on a shared dial the room's decoder is followed (the server's own extension and
 #     parameters), a close is this listener's only and is remembered, a press wins — web and app alike (sharedDecoders.ts).
 if npx tsx scripts/test_shared_decoders.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
