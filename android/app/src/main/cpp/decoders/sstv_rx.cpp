@@ -150,6 +150,7 @@ constexpr float  kQUnit = 250.0f;                     // int units of q per samp
 constexpr double kSyncMid = 1350.0, kSyncSlope = 150.0;   // q: +1 at ≤ 1200 Hz, −1 at ≥ 1500 Hz
 constexpr double kVisThresh = 0.10;                   // VIS header score to fire (share of energy in its tones)
 constexpr double kConfirmZ = 6.0;                     // the first lines' sync train, in standard deviations of the rest
+constexpr double kVisLoud = 0.25, kConfirmZLoud = 4.0;   // a header read loud and clear needs less of its train
 constexpr int    kConfirmTries = 9;                   // …over the first ~2 s of lines, ~4 s, … up to ~18 s
 constexpr double kNoVisVideo = 0.75;                  // …and the share of its lines' signal in the picture band
 constexpr double kNoVisZ = 7.5;                       // a sync train with no VIS: its fold's peak, in SDs of the rest
@@ -220,7 +221,7 @@ struct SstvDecoder::Impl {
 
     struct Cand { const Mode* m; double prior; };
     std::vector<Cand> cands; double confPhi0 = 0; double confDelta = 0; int confTries = 0; bool confFromVis = true;
-    bool confStrongVis = false, confAnnounced = false;
+    bool confStrongVis = false, confAnnounced = false; double confVisScore = 0;
           // a header read cleanly: its sync train need only stand out, not dominate
 
     struct Pic {
@@ -599,7 +600,7 @@ struct SstvDecoder::Impl {
         }
         // ★ a header read cleanly is announced at once (the listener sees the mode while the first lines are checked);
         //   a faint one only when its picture's sync train confirms it — no "mode … ignored" flicker on band noise
-        confAnnounced = confStrongVis;
+        confAnnounced = confStrongVis; confVisScore = visSc;
         if (confAnnounced) {
             if (o.onMode) o.onMode(cands[0].m->index, cands[0].m->name);
             status(std::string("Decoding ") + cands[0].m->name + "...");
@@ -736,7 +737,10 @@ struct SstvDecoder::Impl {
         // ★ a weak picture is not started on a weak train: its lines are held while more come in (up to ~18 s) until the
         //   train stands clear (z ≥ 6) — a picture begun on less, on 20 m, faded back into the noise within lines and
         //   left the gallery a black frame
-        if (bm && bZ >= kConfirmZ && bS > 0.02) {
+        //   …except after a header read loud and clear (score ≥ 0.25, the mode beyond doubt): then a train at z ≥ 4 will do
+        //   (a −3 dB Martin M1, whose 4.9 ms pulses build z slowly, otherwise waits past its first 40 lines)
+        const bool loud = confVisScore >= kVisLoud && confStrongVis && bm == cands[0].m;
+        if (bm && bS > 0.0 && (bZ >= kConfirmZ || (loud && bZ >= kConfirmZLoud))) {
             if (bm != cands[0].m || !confAnnounced) {   // (or the sync spacing overruled the header's first reading)
                 if (o.onMode) o.onMode(bm->index, bm->name);
                 status(std::string("Decoding ") + bm->name + "...");
