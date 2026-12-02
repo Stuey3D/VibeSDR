@@ -432,8 +432,10 @@ export function statusGainText(agcText: string, dsLive: number | undefined): str
 /**
  * ★ Row 9's hook: the landscape status row's DROP ORDER (§8.2), first to go first. The connection
  * meter is never in it — it is never dropped. Measured with onLayout, never by device model.
+ * ★ b101 (Stuart 12-02): 'dsp' after 'rate' — the NR / NB / AN badges (with Adaptive NR's live level) say the audio is
+ *   being ALTERED, which a listener needs to know more than the stream's rate; only SHARED TUNER and the clocks outlast them.
  */
-export const STATUS_DROP_ORDER = ['if', 'gain', 'linkIcons', 'localTime', 'dsp', 'rate', 'shared', 'utc', 'rec'] as const;
+export const STATUS_DROP_ORDER = ['if', 'gain', 'linkIcons', 'localTime', 'rate', 'dsp', 'shared', 'utc', 'rec'] as const;
 export type StatusItem = typeof STATUS_DROP_ORDER[number];
 
 /**

@@ -91,7 +91,7 @@ const SECTIONS: Section[] = [
       'Hold START for a second to switch between the two. A notice says which you now have and how to switch back, and the choice is remembered.',
       'Text boxes: Enter on a box opens the on-screen controller keyboard — a number pad for frequencies and PINs, letters for everything else. The D-pad moves between its keys and Enter presses one; it has ↵ and Back keys of its own, and ⌫. Back steps out of the symbols or capitals first, then closes it and leaves the box as it was. The tune control moves the cursor. On a pad with sticks the left button is ⌫, the top button space, L shift and R symbols (on the number pad L and R switch kHz and MHz), and a tap of START finishes. Touch the screen at any time to carry on with the phone\'s own keyboard, or type on a hardware keyboard — what you typed so far comes with you.',
       'Every card, prompt and pop-up answers the controller: the highlight starts on the sensible answer, Enter presses it, and back is Cancel or the way back to the servers. A receiver\'s own web page keeps every key but back, which closes it.',
-      'SELECT shows the controller guide: the pad drawn, with what every button does, for both layouts. Left and right switch between them, and back or SELECT again closes it. It is also in the settings cog, under CONTROLLER GUIDE.',
+      'SELECT shows the controller guide: the pad drawn, with what every button does, for both layouts. Left and right switch between them, and back or SELECT again closes it. It is also in the settings cog, in the CONTROLS section, under CONTROLLER GUIDE.',
     ],
   },
   {

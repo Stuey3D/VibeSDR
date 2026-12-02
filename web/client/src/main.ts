@@ -7225,7 +7225,9 @@ function updateStatus() {
     // ★★★ the slider is the maximum, so the badge never reads above it (Stuart 12-02: slider 75, badge NR78) — the server
     //     clamps too (VoiceNR::setStrength); this keeps the badge honest against a server that predates that
     const nrSliderPct = Number(($('nr') as HTMLInputElement | null)?.value) || 0;
-    tagEl.innerHTML = [nrOn ? (nrAutoOn && nrLiveShown >= 0 ? `NR${Math.min(nrLiveShown, nrSliderPct)}` : 'NR') : '', nbOn ? 'NB' : '', notchOn ? 'AN' : '']
+    // ★★ b101 (Stuart 12-02: "in manual mode for NR just show the static number"): without Adaptive the badge reads the
+    //    slider's own percent (NR75) — the listener's value, so an older server that reports no strength reads the same
+    tagEl.innerHTML = [nrOn ? (nrAutoOn && nrLiveShown >= 0 ? `NR${Math.min(nrLiveShown, nrSliderPct)}` : `NR${Math.round(nrSliderPct)}`) : '', nbOn ? 'NB' : '', notchOn ? 'AN' : '']
       .filter(Boolean).map((t) => `<b class="dspTag">${t}</b>`).join('');
   }
   // ★ And say what they MEAN on hover — the row has room for a label, not for a sentence.

@@ -221,7 +221,8 @@ import { freedvOffered, freedvVts, FREEDV_LABEL, FREEDV_NAME, type FreeDvChoice,
 import { m17Offered, m17Line, M17_LABEL, M17_NAME, type M17State } from '../services/m17';   // ★ V12 M17
 import { dvsigOffered, dvsigLine, DVSIG_LABEL, DVSIG_NAME, type DvState } from '../services/dvsig';   // ★ V12 DV ID
 import DvsigPanel from '../components/DvsigPanel';   // ★ V12 the DV ID box
-import { autoBwOffered, type BwAutoState } from '../services/bwAuto';   // ★★ V12 the AUTO key by the passband sliders
+import { autoBwOffered, shownEdges, type BwAutoState } from '../services/bwAuto';
+import { edgeInfoFor } from '../utils/edgeLabels';   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
 import { bandSkimPassband, bandSkimLabels, withSkimLabels, type BandSkim } from '../services/bandSkim';   // ★★ beta92 the BAND SKIMMER
 import { landingSpotBand, bandPassband } from '../utils/digiModes';
@@ -2330,7 +2331,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     }, 250);
     return () => clearInterval(t);
   }, [hwNrAuto, hwNrLevel, hwClient]);
-  useEffect(() => { setNrBadgeText(hwNrAuto && hwNrLevel > 0 && hwNrLive >= 0 ? `NR${hwNrLive}` : ''); }, [hwNrAuto, hwNrLevel, hwNrLive]);
+  /* ★★ b101 (Stuart 12-02: "in manual mode for NR just show the static number"): NR on WITHOUT Adaptive = the slider's own
+   *  value (NR75, the % the audio sheet shows); with Adaptive = the live level above. NR off = no badge (dspNr). */
+  useEffect(() => {
+    setNrBadgeText(hwNrLevel <= 0 ? '' : hwNrAuto && hwNrLive >= 0 ? `NR${hwNrLive}` : `NR${hwNrLevel * 5}`);
+  }, [hwNrAuto, hwNrLevel, hwNrLive]);
   const onLocalNotch = useCallback((on: boolean) => {
     setHwNotch(on);
     const rc = hwClient();
@@ -8103,6 +8108,14 @@ export default function SDRScreen({ route, navigation }: Props) {
   const wideMode: WideVfoMode | null = dabOn ? 'dab' : adsbOn ? 'adsb' : aisOn ? 'ais' : null;
   const wideCentre = wideMode === 'dab' && dabState?.centreHz ? dabState.centreHz : status.frequency;
   const wideDrawn = wideMode ? wideVfoPassband(wideMode, status.frequency, wideCentre) : null;
+  /* ★★ b101 THE LISTENER'S PASSBAND AS THE SPECTRUM SHOWS IT (the web's syncBw, Stuart 12-02): AUTO's edges while it is
+   *  on and cutting (shownEdges — display only, never sent), the listener's own otherwise; and the Lower / Upper readouts
+   *  at those edges (utils/edgeLabels) — none for a whole-channel or band view, a skimmer's segment, ISM, or the modes
+   *  whose width means nothing. */
+  const autoBwOnNow = autoBwOffered(icom ? [] : autoBwModes, status.mode) && fmAutoBw;
+  const ownShown = shownEdges({ low: status.bandwidthLow, high: status.bandwidthHigh }, autoBwOnNow, bwAutoState);
+  const wfEdgeInfo = edgeInfoFor(ownShown, String(status.mode), autoBwOnNow, bwAutoState,
+    !!wideDrawn || !!bandDrawn || !!skimDrawn || ismOn || adsbOn || aisOn);
   const wideLabel = wideMode ? wideVfoLabel(wideMode, wideCentre, wideMode === 'dab' ? dabState?.channel ?? '' : '') : undefined;
   /* ★ V12 PSK: the same two settings, remembered apart from CW's (6/12/24 kHz, not 24/48/96). */
   const pskSkimRef = useRef(false);
@@ -16253,7 +16266,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     // ★ DISCOVERY. Neither of these is findable without opening the menu and
     //   reading every row, so the tour is where people meet them at all.
     { id: 'keys', title: 'A keyboard or controller drives it all',
-      body: 'Pair a keyboard — to an iPhone, iPad or Mac — and the arrows or W A S D move a highlight round the controls, Enter presses, Backspace or Esc steps back out, < > tune and - + zoom, and typing a number opens the frequency box with it. A game controller does the same, on Android too: the D-pad moves the highlight, SELECT shows a guide to every button, holding START switches between face buttons and the two sticks (a tap of START — or the top button on a two-stick pad — swaps VFO A and B while both are on), and Enter on a text box opens an on-screen keyboard it can type with. More in the settings cog, under KEYBOARD and CONTROLLER GUIDE.',
+      body: 'Pair a keyboard — to an iPhone, iPad or Mac — and the arrows or W A S D move a highlight round the controls, Enter presses, Backspace or Esc steps back out, < > tune and - + zoom, and typing a number opens the frequency box with it. A game controller does the same, on Android too: the D-pad moves the highlight, SELECT shows a guide to every button, holding START switches between face buttons and the two sticks (a tap of START — or the top button on a two-stick pad — swaps VFO A and B while both are on), and Enter on a text box opens an on-screen keyboard it can type with. More in the settings cog, in its CONTROLS section: KEYBOARD, CONTROLLER GUIDE, and CONTROLLERS… for a MIDI controller.',
       target: tourRef('menuBtn'), illustration: keysMock },
     // ★★ v5, not v4: the two steps above are new in V10 and describe things that
     //    already shipped invisibly. Bumping the key re-runs the tour ONCE for
@@ -17163,8 +17176,10 @@ export default function SDRScreen({ route, navigation }: Props) {
         wideVfo={!!wideDrawn}
         needleLabel={wideLabel}
         tunedStation={tunedVfo}
-        filterLow={wideDrawn ? wideDrawn[0] : bandDrawn ? bandDrawn[0] : cwDrawnPassband(skimDrawn, skimDrawnW, status.bandwidthLow, status.bandwidthHigh).low}
-        filterHigh={wideDrawn ? wideDrawn[1] : bandDrawn ? bandDrawn[1] : cwDrawnPassband(skimDrawn, skimDrawnW, status.bandwidthLow, status.bandwidthHigh).high}
+        filterLow={wideDrawn ? wideDrawn[0] : bandDrawn ? bandDrawn[0] : cwDrawnPassband(skimDrawn, skimDrawnW, ownShown.low, ownShown.high).low}
+        filterHigh={wideDrawn ? wideDrawn[1] : bandDrawn ? bandDrawn[1] : cwDrawnPassband(skimDrawn, skimDrawnW, ownShown.low, ownShown.high).high}
+        edgeInfo={wfEdgeInfo}
+        edgeGlide={autoBwOnNow /* ★★ b101 AUTO's edges glide with hysteresis (the web's passbandDrawn); a drag follows at once */}
         /* ★★★ THE VISUAL TRIM ON THE SPECTRUM — applied by shifting the RANGE, never by editing
          *  the bins. The adapters hand us a reused buffer (see the note on visualGain), so an
          *  in-place offset would accumulate every frame. Mapping through a range shifted by -vg is
@@ -17902,6 +17917,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           sharedDial={sharedDialProp}
           airChannel={airChannelNow}
           satDop={satDopplerBadge(satRo)}
+          amSync={amSyncState}   /* ★★ b101 the supplemental line's SYNC +5HZ (deckSupplement) */
           /* ★ Nixie's FIXED tube row (faceplates §7): a network radio is HF (MAX_HZ 30 MHz, 8 tubes); a
            *  local radio tunes to 2 GHz (10 tubes). A property of the radio, never of the frequency. */
           tubeLayout={isLocal ? 'wide' : 'hf'}
