@@ -206,9 +206,10 @@ struct SstvDecoder::Impl {
     std::vector<std::complex<double>> cT;     // [frame][kNF] cumulative DFT
     std::vector<double> cE;                   // cumulative energy of the DFT inputs
     int64_t fBase = 0, fCur = 0; int fN = 0;
-    std::complex<float> fAcc[kNF]; float fEn = 0; std::complex<float> wAcc{0, 0}; int wN = 0; int64_t wIdx = 0;
+    static constexpr int kNF4 = 60;           // the bank padded to a multiple of 4 lanes
+    float fEn = 0; std::complex<float> wAcc{0, 0}; int wN = 0; int64_t wIdx = 0;
     std::complex<double> mixOsc{1, 0}, mixStep{1, 0};
-    std::complex<double> tOsc[kNF], tStep[kNF];
+    float tRr[kNF4], tRi[kNF4], tSr[kNF4], tSi[kNF4], fAr[kNF4], fAi[kNF4];   // tone phasors, steps, this frame's sums
     double visBest = -1; int64_t visBestT = 0; double visBestDelta = 0; float visBestBits[8] = {0};
     int64_t visMuteUntil = 0;
 
@@ -281,7 +282,10 @@ struct SstvDecoder::Impl {
         R = (F % 4 == 0) ? 4 : (F % 3 == 0) ? 3 : (F % 2 == 0) ? 2 : 1; nW = F / R;
         cT.assign(kNF, std::complex<double>(0, 0)); cE.assign(1, 0.0);
         mixStep = std::polar(1.0, -2 * kPi * 1500.0 / fsI);
-        for (int j = 0; j < kNF; j++) { tOsc[j] = 1.0; tStep[j] = std::polar(1.0, -2 * kPi * (kF0 + kDF * j - 1500.0) * R / fsI); fAcc[j] = 0; }
+        for (int j = 0; j < kNF4; j++) {
+            const double w = 2 * kPi * (kF0 + kDF * j - 1500.0) * R / fsI;
+            tRr[j] = 1.0f; tRi[j] = 0.0f; tSr[j] = (float)std::cos(w); tSi[j] = (float)-std::sin(w); fAr[j] = fAi[j] = 0.0f;
+        }
         for (auto& q : qs) q.qp.assign(1, 0);
         status("Waiting for signal...");
     }
@@ -343,21 +347,17 @@ struct SstvDecoder::Impl {
             wAcc += std::complex<float>((float)v.real(), (float)v.imag());
             if (++wN == R) {
                 fEn += std::norm(wAcc);
-                for (int j = 0; j < kNF; j++) {
-                    const std::complex<double> t = tOsc[j];
-                    fAcc[j] += wAcc * std::complex<float>((float)t.real(), (float)t.imag());
-                    tOsc[j] = t * tStep[j];
-                }
+                sstvk::toneStep(wAcc.real(), wAcc.imag(), tRr, tRi, tSr, tSi, fAr, fAi, kNF4);
                 wAcc = 0; wN = 0; wIdx++;
             }
             if (++fN == F) {
                 const size_t base = cT.size() - kNF;
-                for (int j = 0; j < kNF; j++) { cT.push_back(cT[base + j] + std::complex<double>(fAcc[j])); fAcc[j] = 0; }
+                for (int j = 0; j < kNF; j++) { cT.push_back(cT[base + j] + std::complex<double>(fAr[j], fAi[j])); fAr[j] = fAi[j] = 0.0f; }
                 cE.push_back(cE.back() + fEn); fEn = 0;
                 fN = 0; fCur++;
                 if ((fCur & 255) == 0) {   // keep the oscillators on the unit circle
                     mixOsc /= std::abs(mixOsc);
-                    for (int j = 0; j < kNF; j++) tOsc[j] /= std::abs(tOsc[j]);
+                    sstvk::toneRenorm(tRr, tRi, kNF4);
                 }
                 onFrame();
             }
@@ -485,11 +485,15 @@ struct SstvDecoder::Impl {
         double best = -1; int bd = 0;
         const int j19 = (int)std::lround((1900.0 - kF0) / kDF), j12 = (int)std::lround((1200.0 - kF0) / kDF);
         const int j11 = (int)std::lround((1100.0 - kF0) / kDF), j13 = (int)std::lround((1300.0 - kF0) / kDF);
-        double lead[15] = {0};
+        double lead[15] = {0}, lmax = 0;
         for (int d = -7; d <= 7; d++) {
             double L = 0;
             for (int k = 0; k < 9; k++) L += toneFrac(T - 285 + 30 * k, T - 285 + 30 * (k + 1), j19 + d);
-            L /= 9; lead[d + 7] = L;
+            lead[d + 7] = L / 9; lmax = std::max(lmax, lead[d + 7]);
+        }
+        if (lmax < kVisThresh) return lmax;   // the score is at most the leader's: on band noise, no further work
+        for (int d = -7; d <= 7; d++) {
+            const double L = lead[d + 7];
             const double st = toneFrac(T + 3, T + 27, j12 + d), sp = toneFrac(T + 273, T + 297, j12 + d), ss = 0.5 * (st + sp);
             double bt = 0;
             for (int k = 0; k < 8; k++) {

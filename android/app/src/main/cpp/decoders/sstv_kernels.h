@@ -109,49 +109,54 @@ static inline void pixelValues(const float* sre, const float* sim, float* out, i
 static inline void i16ToF32(const int16_t* in, float* out, int n, float scale) { vibedsp::convI16ToF32(in, out, n, scale); }
 
 
-/** A TONE BANK's running sums: for tones k = 0..K−1 (K a multiple of 4) at ω_k = w0 + k·dw rad/sample,
+/** One input sample into a bank of K tones (K a multiple of 4): acc_k += z·r_k, then r_k ·= s_k (the tone's phasor
+ *  steps on). Lanes run across the tones. Structure-of-arrays: rr/ri phasors, sr/si steps, ar/ai sums. */
+static inline void toneStep(float zr, float zi, float* rr, float* ri, const float* sr, const float* si, float* ar, float* ai, int K) {
+    int k = 0;
+#if VIBE_NEON
+    const float32x4_t vzr = vdupq_n_f32(zr), vzi = vdupq_n_f32(zi);
+    for (; k + 4 <= K; k += 4) {
+        const float32x4_t r0 = vld1q_f32(rr + k), r1 = vld1q_f32(ri + k), s0 = vld1q_f32(sr + k), s1 = vld1q_f32(si + k);
+        vst1q_f32(ar + k, vmlsq_f32(vmlaq_f32(vld1q_f32(ar + k), vzr, r0), vzi, r1));   // + zr·rr − zi·ri
+        vst1q_f32(ai + k, vmlaq_f32(vmlaq_f32(vld1q_f32(ai + k), vzr, r1), vzi, r0));   // + zr·ri + zi·rr
+        vst1q_f32(rr + k, vmlsq_f32(vmulq_f32(r0, s0), r1, s1));
+        vst1q_f32(ri + k, vmlaq_f32(vmulq_f32(r0, s1), r1, s0));
+    }
+#elif VIBE_SSE
+    const __m128 vzr = _mm_set1_ps(zr), vzi = _mm_set1_ps(zi);
+    for (; k + 4 <= K; k += 4) {
+        const __m128 r0 = _mm_loadu_ps(rr + k), r1 = _mm_loadu_ps(ri + k), s0 = _mm_loadu_ps(sr + k), s1 = _mm_loadu_ps(si + k);
+        _mm_storeu_ps(ar + k, _mm_sub_ps(_mm_add_ps(_mm_loadu_ps(ar + k), _mm_mul_ps(vzr, r0)), _mm_mul_ps(vzi, r1)));
+        _mm_storeu_ps(ai + k, _mm_add_ps(_mm_add_ps(_mm_loadu_ps(ai + k), _mm_mul_ps(vzr, r1)), _mm_mul_ps(vzi, r0)));
+        _mm_storeu_ps(rr + k, _mm_sub_ps(_mm_mul_ps(r0, s0), _mm_mul_ps(r1, s1)));
+        _mm_storeu_ps(ri + k, _mm_add_ps(_mm_mul_ps(r0, s1), _mm_mul_ps(r1, s0)));
+    }
+#endif
+    for (; k < K; k++) {
+        ar[k] += zr * rr[k] - zi * ri[k]; ai[k] += zr * ri[k] + zi * rr[k];
+        const float t = rr[k] * sr[k] - ri[k] * si[k]; ri[k] = rr[k] * si[k] + ri[k] * sr[k]; rr[k] = t;
+    }
+}
+/** Put a bank's phasors back on the unit circle. */
+static inline void toneRenorm(float* rr, float* ri, int K) {
+    for (int q = 0; q < K; q++) { const float g = 1.0f / std::sqrt(rr[q] * rr[q] + ri[q] * ri[q]); rr[q] *= g; ri[q] *= g; }
+}
+
+/** A TONE BANK's running sums: for tones k = 0..K−1 (K a multiple of 4, ≤ 64) at ω_k = w0 + k·dw rad/sample,
  *  bre/bim[i·K + k] = Σ_{m<i} z[m]·e^{−jω_k m}, i = 0..n (row 0 is zero). Any window's DFT at every tone is then the
- *  difference of two rows. Lanes run across the tones; each tone's phasor is advanced by complex multiplication and put
- *  back on the unit circle every 256 samples. */
+ *  difference of two rows. Each tone's phasor is put back on the unit circle every 256 samples. */
 static inline void toneBank(const float* z, int n, float w0, float dw, int K, float* bre, float* bim) {
-    float rr[64], ri[64], sr[64], si[64], ar[64], ai[64];
+    float rr[64], ri[64], sr[64], si[64];
     for (int k = 0; k < K; k++) {
         const double w = (double)w0 + (double)dw * k;
-        rr[k] = 1.0f; ri[k] = 0.0f; sr[k] = (float)std::cos(w); si[k] = (float)-std::sin(w); ar[k] = ai[k] = 0.0f;
+        rr[k] = 1.0f; ri[k] = 0.0f; sr[k] = (float)std::cos(w); si[k] = (float)-std::sin(w);
         bre[k] = bim[k] = 0.0f;
     }
     for (int m = 0; m < n; m++) {
-        const float zr = z[2 * m], zi = z[2 * m + 1];
         float* ore = bre + (size_t)(m + 1) * K; float* oim = bim + (size_t)(m + 1) * K;
-        int k = 0;
-#if VIBE_NEON
-        const float32x4_t vzr = vdupq_n_f32(zr), vzi = vdupq_n_f32(zi);
-        for (; k + 4 <= K; k += 4) {
-            const float32x4_t r0 = vld1q_f32(rr + k), r1 = vld1q_f32(ri + k), s0 = vld1q_f32(sr + k), s1 = vld1q_f32(si + k);
-            const float32x4_t a0 = vmlsq_f32(vmlaq_f32(vld1q_f32(ar + k), vzr, r0), vzi, r1);   // + zr·rr − zi·ri
-            const float32x4_t a1 = vmlaq_f32(vmlaq_f32(vld1q_f32(ai + k), vzr, r1), vzi, r0);   // + zr·ri + zi·rr
-            vst1q_f32(ar + k, a0); vst1q_f32(ai + k, a1); vst1q_f32(ore + k, a0); vst1q_f32(oim + k, a1);
-            vst1q_f32(rr + k, vmlsq_f32(vmulq_f32(r0, s0), r1, s1));
-            vst1q_f32(ri + k, vmlaq_f32(vmulq_f32(r0, s1), r1, s0));
-        }
-#elif VIBE_SSE
-        const __m128 vzr = _mm_set1_ps(zr), vzi = _mm_set1_ps(zi);
-        for (; k + 4 <= K; k += 4) {
-            const __m128 r0 = _mm_loadu_ps(rr + k), r1 = _mm_loadu_ps(ri + k), s0 = _mm_loadu_ps(sr + k), s1 = _mm_loadu_ps(si + k);
-            const __m128 a0 = _mm_sub_ps(_mm_add_ps(_mm_loadu_ps(ar + k), _mm_mul_ps(vzr, r0)), _mm_mul_ps(vzi, r1));
-            const __m128 a1 = _mm_add_ps(_mm_add_ps(_mm_loadu_ps(ai + k), _mm_mul_ps(vzr, r1)), _mm_mul_ps(vzi, r0));
-            _mm_storeu_ps(ar + k, a0); _mm_storeu_ps(ai + k, a1); _mm_storeu_ps(ore + k, a0); _mm_storeu_ps(oim + k, a1);
-            _mm_storeu_ps(rr + k, _mm_sub_ps(_mm_mul_ps(r0, s0), _mm_mul_ps(r1, s1)));
-            _mm_storeu_ps(ri + k, _mm_add_ps(_mm_mul_ps(r0, s1), _mm_mul_ps(r1, s0)));
-        }
-#endif
-        for (; k < K; k++) {
-            ar[k] += zr * rr[k] - zi * ri[k]; ai[k] += zr * ri[k] + zi * rr[k];
-            ore[k] = ar[k]; oim[k] = ai[k];
-            const float t = rr[k] * sr[k] - ri[k] * si[k]; ri[k] = rr[k] * si[k] + ri[k] * sr[k]; rr[k] = t;
-        }
-        if ((m & 255) == 255)
-            for (int q = 0; q < K; q++) { const float g = 1.0f / std::sqrt(rr[q] * rr[q] + ri[q] * ri[q]); rr[q] *= g; ri[q] *= g; }
+        for (int k = 0; k < K; k++) { ore[k] = ore[k - K]; oim[k] = oim[k - K]; }
+        toneStep(z[2 * m], z[2 * m + 1], rr, ri, sr, si, ore, oim, K);
+        if ((m & 255) == 255) toneRenorm(rr, ri, K);
     }
 }
 
