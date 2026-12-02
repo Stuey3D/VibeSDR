@@ -5510,9 +5510,9 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
          strong and comes back up to it when it fades into hiss. Shown only by a server that reports it (nrAuto). -->
     <!-- ★★★ NEVER LIT WHILE THE SLIDER IS OFF (Stuart 12-02): with NR at 0 there is nothing to adapt — a press flashes
          the slider instead (main.ts flashNrSlider) and sends nothing; a saved "on" resumes when the slider comes up. -->
-    <button class="btn" id="nrAuto" hidden aria-pressed="false" aria-describedby="nrAutoNote" title="Adaptive NR: adjusts the noise reduction automatically as signals fade in and out — never more than the level you set on the slider. Set the slider first. The status bar shows the level in use (NR75, NR40 …).">Adaptive NR</button>
+    <button class="btn" id="nrAuto" hidden aria-pressed="false" aria-describedby="nrAutoNote" title="Adaptive NR: eases off on strong signals and rises as they fade — never past the slider. Set the slider first. The status bar shows the level in use (NR75, NR40 …).">Adaptive NR</button>
   </div>
-  <div class="sqlNote nrAutoNote" id="nrAutoNote" hidden>Adaptive NR: adjusts the noise reduction automatically as signals fade in and out — never more than the level you set on the slider.</div>
+  <div class="sqlNote nrAutoNote" id="nrAutoNote" hidden>Adaptive NR: eases off on strong signals and rises as they fade — never past the slider.</div>
   <div class="mrow">
     <label>AUTO NOTCH<span class="sqlVfoTag" id="notchVfoA" hidden>VFO A</span></label>
     <div class="seg"><button class="btn" id="notch">OFF</button></div>

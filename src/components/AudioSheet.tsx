@@ -1130,7 +1130,7 @@ export default function AudioSheet({
                    onPress={() => { if (localNR <= 0) { flashNr(); return; } onNrAuto(!nrAuto); }} />
             </BtnRow>
             <Text style={st.iqNote}>
-              Adaptive NR: adjusts the noise reduction automatically as signals fade in and out — never more than the level you set on the slider.
+              Adaptive NR: eases off on strong signals and rises as they fade — never past the slider.
             </Text>
           </>)}
           {/* ★★★ beta93 VFO B's own NR — writes only B (watch, id 1), shows only B's report */}

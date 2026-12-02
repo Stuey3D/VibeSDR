@@ -211,8 +211,8 @@ it fades to silence".
 ### Adaptive NR (b101-nr-auto)
 
 A button beside the NR slider ("Adaptive NR", web `#nrAuto`, app AudioSheet; lit while on), with a one-line note under
-it: "Adaptive NR: adjusts the noise reduction automatically as signals fade in and out — never more than the level you
-set on the slider." **Never lit while the slider is Off** (b101-nr-auto-ui, Stuart 12-02): the stored/server "on" is
+it: "Adaptive NR: eases off on strong signals and rises as they fade — never past the slider." (Stuart
+12-02 chose this shorter form: it fits two lines at phone width) **Never lit while the slider is Off** (b101-nr-auto-ui, Stuart 12-02): the stored/server "on" is
 kept and lights again when the slider comes up; a press at Off sends nothing and flashes the slider once (web
 `#nr.nrFlash`, app Animated border; reduced motion = a steady outline). The slider is the MAXIMUM;
 `VoiceNR::setAuto` makes the strength in use follow the channel SNR (`setChannelSnrDb` ← VibeServer's `sig.snr`,
