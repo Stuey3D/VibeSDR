@@ -206,6 +206,13 @@ static void inRangeChecks() {
       const std::string j = ev::planJson(rtl);
       ok(j.find("\"k\":\"hfdl:8977\"") != std::string::npos && j.find("\"s\":[\"Reykjavik\"],\"f\":\"8977 kHz\"") != std::string::npos,
          "…in the plan's JSON as s / f"); }
+    // ★ only what THIS radio can tune: an RTL's 500 kHz floor, an Airspy R2's 24 MHz (vsTunableRanges in the shim)
+    { ev::Select rtlR; rtlR.reach = { { 500e3, 1.766e9 } };
+      const auto lo = ev::build(1e6, 2.4e6, rtlR);
+      ok(inR(lo, "navtex:518") && !inR(lo, "navtex:490") && !inR(lo, "ndb"), "RTL reach at 1 MHz: NAVTEX 518 in, 490 and the NDB band (below 500 kHz) not");
+      ev::Select r2; r2.reach = { { 24e6, 1.8e9 } };
+      int n = 0; for (const auto& c : ev::build(6e6, 2.4e6, r2).cats) for (const auto& it : c.items) if (it.in) n++;
+      ok(n == 0, "an Airspy R2 (24 MHz up) at 6 MHz: nothing in range"); }
     // 2. VHF / UHF windows
     const auto two = ev::build(144.8e6, 2.4e6);
     ok(inR(two, "aprs:144800") && inR(two, "ft8:2m") && inR(two, "ft4:2m") && !inR(two, "ft8:40m"), "RTL on 2 m: APRS 144.800, 2 m FT8 / FT4 — no HF");

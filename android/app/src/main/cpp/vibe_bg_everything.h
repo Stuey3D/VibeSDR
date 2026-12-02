@@ -176,6 +176,15 @@ struct Select {
     std::vector<std::string> families;   ///< familyIds() (vibe_bgdecode_config.h)
     std::vector<std::string> skip;       ///< Item keys switched off, or "<family>:*"
     double aprsHz = 144.800e6;           ///< the region's 2 m APRS channel (the shim: vibeaprs::regionalHz of the server)
+    /** ★★★ b101-bg-in-range WHAT THIS RADIO CAN TUNE (the shim's vsTunableRanges: the driver's coverage — an HF+'s gap, an
+     *  RTL's 500 kHz floor, an Airspy R2's 24 MHz — and the owner's allow / block lists). Empty = not limited. Something
+     *  inside the window but outside these is not in range (Stuart: "only what is actually in range on THAT SDR"). */
+    std::vector<std::pair<double, double>> reach;
+    bool reaches(double lo, double hi) const {
+        if (reach.empty()) return true;
+        for (const auto& r : reach) if (lo >= r.first && hi <= r.second) return true;
+        return false;
+    }
     bool has(const std::string& k) const { return std::find(skip.begin(), skip.end(), k) != skip.end(); }
     bool wants(const std::string& cat) const {
         if (all) return true;
@@ -233,7 +242,8 @@ inline Plan build(double centre, double rate, const Select& sel = Select{}) {
     p.centreHz = centre; p.fromMin = p.toMin = 0;
     const double half = halfWindowHz(rate);
     // ★ the runner's own rule (place): a VFO's dial inside halfWindowHz; a Band VFO's whole span inside it + 3 kHz
-    auto inWin = [&](double hz, double w = 0) { return rate <= 0 || std::fabs(hz - centre) + w <= half + (w > 0 ? 3000.0 : 0.0); };
+    auto inWin = [&](double hz, double w = 0) {
+        return (rate <= 0 || std::fabs(hz - centre) + w <= half + (w > 0 ? 3000.0 : 0.0)) && sel.reaches(hz - w, hz + w); };
     auto add = [&](double hz, const char* mode, const char* dec) { Vfo v; v.hz = hz; v.mode = mode; v.dec = dec; p.vfos.push_back(v); };
     /* One station: listed; a VFO (via `use`) only when its family is chosen, it is inside and not switched off. */
     auto item = [&](Cat& c, const std::string& key, const std::string& label, bool in, const char* bandId = nullptr,
@@ -340,7 +350,8 @@ inline Plan build(double centre, double rate, const Select& sel = Select{}) {
       {
           std::vector<std::string> who;
           for (const wefaxst::Station* st : wefaxst::stationsOn(hz)) who.push_back(st->name);
-          if (item(c, "wefax:" + khzS(hz / 1e3), "WEFAX " + wefaxst::label(hz), faxInWindow(hz, centre, rate), nullptr, who, khzS(hz / 1e3) + " kHz")) f.push_back(hz);
+          const bool in = faxInWindow(hz, centre, rate) && sel.reaches(wefaxst::dialOf(hz), hz + 1000.0);
+          if (item(c, "wefax:" + khzS(hz / 1e3), "WEFAX " + wefaxst::label(hz), in, nullptr, who, khzS(hz / 1e3) + " kHz")) f.push_back(hz);
       }
       for (size_t i = 0; i < f.size(); i += kMaxFaxFreqs) {
           Vfo v; v.hz = 0; v.mode = "usb"; v.dec = "wefax-stations";
@@ -356,8 +367,10 @@ inline Plan build(double centre, double rate, const Select& sel = Select{}) {
       pl.cats.push_back(c); }
     // 7. NDB — the skimmer over as much of 190–535 kHz as the window holds
     { Cat c = cat("ndb", "NDB skimmer (190\xe2\x80\x93" "535 kHz)");
-      double lo = 0, hi = 0;
-      const bool in = ndbSegment(centre, rate, lo, hi);
+      double lo = 0, hi = 0, rLo = 0, rHi = 0;
+      for (const auto& r : sel.reach) if (r.first < kNdbBandHiHz && r.second > kNdbBandLoHz) {   // ★ the part of the band this radio reaches
+          rLo = rLo > 0 ? std::min(rLo, r.first) : std::max(1.0, r.first); rHi = std::max(rHi, r.second); }
+      const bool in = (sel.reach.empty() || rHi > 0) && ndbSegment(centre, rate, lo, hi, rLo, rHi);
       if (in) { char b[64]; std::snprintf(b, sizeof b, "%.0f\xe2\x80\x93%.0f kHz", lo / 1e3, hi / 1e3); c.detail = b; }
       Item it; it.key = "ndb"; it.label = in ? "NDB skimmer, " + c.detail : std::string("NDB skimmer"); it.in = in; it.off = sel.skips("ndb", "ndb");
       c.items.push_back(it);
@@ -475,13 +488,15 @@ inline std::vector<std::string> splitList(const std::string& s, size_t max) {
     }
     return o;
 }
-inline std::string planFromQuery(const std::string& reqLine, double aprsHz = 144.800e6) {
+inline std::string planFromQuery(const std::string& reqLine, double aprsHz = 144.800e6,
+                                 const std::vector<std::pair<double, double>>& reach = {}) {
     const double centre = std::atof(queryParam(reqLine, "centre").c_str()), rate = std::atof(queryParam(reqLine, "rate").c_str());
     if (!(centre > 0 && centre < 6e9 && rate > 0 && rate < 200e6)) return "{\"error\":\"centre and rate (Hz) needed\"}";
     Select sel;
     sel.all = queryParam(reqLine, "all") == "1";
     for (const auto& f : splitList(queryParam(reqLine, "fam"), 32)) if (isFamily(f)) sel.families.push_back(f);
     sel.aprsHz = aprsHz;
+    sel.reach = reach;
     sel.skip = splitList(queryParam(reqLine, "skip"), 400);
     std::string why;
     const bool whole = offered(rate, centre, why);

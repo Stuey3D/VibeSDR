@@ -32866,7 +32866,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  (N decoders in M VFOs, every station inside or "outside range"), before anything is saved. The same build() the
              *  runner uses; pure and cheap (tables in, JSON out), the machine's not a radio's (the door answers it too). */
             // ★★★ b101-bg-in-range the server's own APRS channel (its position) rides along
-            const std::string b = vibe::bg::everything::planFromQuery(reqLine, vibeaprs::regionalHz(g_bgLat.load(), g_bgLon.load()));
+            //     and (an unlocked radio) what it can actually tune: its coverage and the owner's lists (vsTunableRanges).
+            //     A locked radio's window already is its reach — and the page may be planning it unlocked, so not there.
+            std::vector<std::pair<double, double>> reach;
+            if (!(g_vsLockedCentre.load() > 0.0)) for (const auto& r : vsTunableRanges()) reach.emplace_back(r.lo, r.hi);
+            const std::string b = vibe::bg::everything::planFromQuery(reqLine, vibeaprs::regionalHz(g_bgLat.load(), g_bgLon.load()), reach);
             sock->sendstr("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
                           "Connection: close\r\nContent-Length: " + std::to_string(b.size()) + "\r\n\r\n" + b);
             sock->close();
@@ -42018,6 +42022,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         vibe::bg::everything::Select sel;
         sel.all = cfg.everything; sel.families = cfg.families; sel.skip = cfg.skip;
         sel.aprsHz = vibeaprs::regionalHz(g_bgLat.load(), g_bgLon.load());   // ★★★ b101-bg-in-range the region's APRS channel
+        if (!(g_vsLockedCentre.load() > 0.0)) for (const auto& r : vsTunableRanges()) sel.reach.emplace_back(r.lo, r.hi);   // ★ what it can tune
         return sel;
     }
     /* ★★★ rx888-everything (Stuart 2026-11-30: "a single button to enable everything") — DECODE EVERYTHING, and since b101
