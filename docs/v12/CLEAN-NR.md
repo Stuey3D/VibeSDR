@@ -167,21 +167,31 @@ only buy back by suppressing less noise, which the slider already does. Recommen
 Files: `~/Desktop/NR-listening/5_real_offair` (README there). The IQ (`~/VibeSDR-test-audio/offair-2026-12-02/*.u8`) is run
 through the server's own `RxPipeline` at the per-listener defaults (USB 2700 Hz, SAM 10 kHz, auto bandwidth off) by
 `tools/nr-replay/nr_replay.cpp`, which writes exactly the audio the per-listener NR receives; the NR is then run on it,
-which is what the server does (the NR is an in-place function of that stream). 60 m QSO at its true dial, 5398.5 kHz.
-(An earlier pass used offline demods with no or a crude AGC; those figures are superseded.)
+which is what the server does. 60 m QSO at its true dial, 5398.5 kHz. Slider % = the app's real 20-step slider
+(`vfoAB.ts nrStrengthOfLevel`): 25 % = 0.42, 30 % = 0.50, 50 % = 0.83, 60 % = 1.0, 75 % = 1.4, 100 % = old 1.4 / new 2.0.
+(Earlier figures from offline demods and a 0–80 % map are superseded.)
 
-- **Speech** (noise between words, 50 / 75 / 100 %, average of 5450, 5505, 5398.5): old −6.4 / −7.5 / −9.7 dB, new
-  −6.7 / −8.4 / −10.2 dB. Per clip within ~1 dB at ≤ 50 %; at 100 % the new one is 1 dB deeper on 5450, 3 dB deeper on
-  5505 and 2 dB shallower on the QSO.
-- **Music, without the hint** (B): on 6150 (Pink Floyd) the new NR reaches the old NR's 25 %-limit losses (programme
-  −2.6, mid-level −3.1, held notes −2.0 dB) at ~33 % on mid-level content; on 6130 at ~95 %.
-- **Music, with the MODE + BAND hint** (C — AM family inside a broadcast band, automatic): on 6150 at 100 % programme
-  −2.1, mid-level −2.6, held −0.6 dB — **never** reaches the old-25 % loss up to 100 %; 6130 likewise (mid-level ≤ −1.5).
-  The price: it takes out about what the old NR did at 25 % (6150 quiet passages −3.0 dB at 100 %, old −3.0 at 25 %).
+- **Speech** (noise between words, 25/30/50/60/75 %): old and new within ~0.5 dB on 5450 and the QSO, new up to 2.9 dB
+  deeper on 5505. At 100 % the new NR goes past the old one's ceiling: 5450 −14.4 (old −10.0), 5505 −11.7 (−6.5),
+  QSO −13.0 (−12.5) dB.
+- **Music, 6150 (Pink Floyd), with the broadcast hint** — instrument-level content lost at 25/30/50/60/75/100 %:
+  old −4.4 −5.6 −8.7 −8.7 −11.3 −11.3; new −2.1 −2.2 −2.8 −3.0 −4.4 −7.0 dB. At 50 % less than the old NR at 25 %; at
+  100 % between the old NR at 35 % (−6.8) and 40 % (−8.2), with −9.9 dB of hiss gone from the quiet passages (old at 25 %:
+  −4.4). 6130 (a strong station): new ≤ −3.3 at every position, never reaching old-25 % (−3.4).
 - **Blanker** (5398.5): spikes at 0:06.9 and 0:20 cut from 0.64 / 0.59 to 0.21 / 0.16 (old: 0.60 / 0.53); one at 1:36
   that sits in speech is left (old: 0.96 → 0.73). 5 places changed in 4 minutes (old 9).
 - **Heterodynes**: tonal protection lapses after ~4 s on one bin, and no noise estimate rises faster than ~0.5 dB a
   frame, so a steady whistle fades into the estimate instead of being kept (or dropping 20 dB at once).
+
+### The slider's top quarter (strength 1.4 → 2.0)
+
+The app's slider is 20 steps: levels 1–12 = strength 0–1.0, 12–15 = 1.0–1.4, and 15–20 were clamped at 1.4 — the top
+quarter did nothing. **Chosen: extend the strength range, not remap it.** Clients still send a strength; levels ≤ 15
+(and the web's 0–80 %) send exactly what they always did, levels 15–20 (web 80–100 %) now run on to 2.0. A new server
+accepts up to 2.0 (`local_sdr_shim.cpp` clamps, `VoiceNR::setStrength`); an OLD server clamps 2.0 to 1.4 — i.e. behaves
+as today; an OLD client never sends more than 1.4 — unchanged on a new server. `nrLevelOfReport` / `nrPercent` are the
+exact inverses (test-vfo-dsp, test-nr-roundtrip). Speech at 2.0: ~12–14 dB of noise between words, musical noise no
+higher than the old engine's at 1.4 (synthetic LKR 1.81 vs 1.97).
 
 ### The MODE + BAND hint (music on AM broadcast)
 
@@ -192,7 +202,10 @@ and the Article 5 SW broadcast bands). Plumbed: VibeServer per listener (`client
 the shared dial (`rxModeDial` + `audioFreq`); the apps' on-device NR via `setNrContext(hz, mode, lat, lon)` →
 `vibe_nr_broadcast_music` (same rule; the receiver's position picks the region). While on, blended over ~0.5 s: a
 bin's gain may not fall below a spectrally smoothed (±2 bins) Wiener amplitude gain √(ξ/(β+ξ)), β = 1 + 8·strength (the
-slider still acts), every gain releases at most 1.6 dB a frame, and the extra depth under speech is off. Off = the
+slider still acts), every gain releases at most 1.6 dB a frame, and the extra depth under speech is off. **Progressive**
+(Stuart: "could sacrifice the instruments slightly for more NR at higher levels"): the protection is full up to
+strength 0.5 and weakens with the slider (to 30 % of itself), and above strength 1.0 the noise estimate is over-weighted
+by up to 3.5 dB (at 2.0) — more hiss out of the music at the top, at a little instrument cost. Off = the
 speech curves exactly (re-measured: unchanged). Switching it on and off every 2 s over music: no 10 ms level step
 beyond the programme's own (test-voice-clean).
 

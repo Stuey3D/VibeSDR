@@ -52,17 +52,20 @@ export interface WatchChan {
   nr?: boolean; nrStrength?: number; notch?: boolean; nbx?: boolean;
 }
 
-/** ★★★ beta93 the app's NR slider (0 = off … 20) ⟷ the wire's strength — SDRScreen onLocalNR's curve (the first 12 steps
- *  work the NR's floor, the rest over-suppress, clamped at 1.4), and its exact inverse for B's REPORT. The report only
- *  paints the slider; nothing re-sends it (the 2026-11-24 echo ring). */
+/** ★★★ beta93 the app's NR slider (0 = off … 20) ⟷ the wire's strength — SDRScreen onLocalNR's curve, and its exact
+ *  inverse for B's REPORT. The report only paints the slider; nothing re-sends it (the 2026-11-24 echo ring).
+ *  ★★ The curve: levels 1–12 work the NR's floor (strength level/12), 12–15 over-suppress to 1.4 — both exactly as they
+ *     always have. 15–20 used to be clamped at 1.4, so the slider's top quarter did nothing (Stuart, 2026-12-02); it now
+ *     runs on to 2.0, which the new NR (vibedsp/voice_clean) takes deeper. An OLD server clamps it to 1.4, i.e. behaves
+ *     as today; an old client never sends more than 1.4. */
 export function nrStrengthOfLevel(level: number): number {
   const l = Math.max(0, Math.min(20, level));
-  return Math.min(1.4, l <= 12 ? l / 12 : 1 + ((l - 12) / 3) * 0.4);
+  return l <= 12 ? l / 12 : l <= 15 ? 1 + ((l - 12) / 3) * 0.4 : 1.4 + ((l - 15) / 5) * 0.6;
 }
 export function nrLevelOfReport(on: boolean, strength: number | undefined): number {
   if (!on) return 0;
-  const s = typeof strength === 'number' && Number.isFinite(strength) ? Math.max(0, Math.min(1.4, strength)) : 0.5;
-  return Math.max(1, Math.min(20, Math.round(s <= 1 ? s * 12 : 12 + ((s - 1) / 0.4) * 3)));
+  const s = typeof strength === 'number' && Number.isFinite(strength) ? Math.max(0, Math.min(2.0, strength)) : 0.5;
+  return Math.max(1, Math.min(20, Math.round(s <= 1 ? s * 12 : s <= 1.4 ? 12 + ((s - 1) / 0.4) * 3 : 15 + ((s - 1.4) / 0.6) * 5)));
 }
 
 /** ★★★ beta93 VFO B's own NR / notch / blanker, as reported (VfoABInfo.dspB). */

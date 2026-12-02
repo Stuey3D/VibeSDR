@@ -11042,7 +11042,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         bool setNr(bool on, const double* strength) {
             bool changed = on != nrOn.load();
             if (strength) {
-                const float st = (float)std::max(0.0, std::min(1.4, *strength));   // ★ the per-listener path's 1.4 ceiling
+                const float st = (float)std::max(0.0, std::min(2.0, *strength));   // ★ the per-listener path's ceiling (2.0 since VoiceNR; old clients send ≤ 1.4)
                 if (st != nrStrength.load()) { nrStrength.store(st); changed = true; }
             }
             nrOn.store(on);
@@ -25219,9 +25219,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                      *     value this let through left it switched off; only the residual floor moved,
                      *     and that is a subtle change once the noise is already gone. A clamp one
                      *     notch below where the effect begins is indistinguishable from not having
-                     *     built the effect. VoiceNR::setStrength already clamps at 1.4 — its own
+                     *     built the effect. VoiceNR::setStrength clamps at its own limit (2.0 since 12-02; 1.4 before) — its own
                      *     limit — so this second, tighter clamp was pure loss. */
-                    me->nrStrength = (float)std::max(0.0, std::min(1.4, st));
+                    me->nrStrength = (float)std::max(0.0, std::min(2.0, st));   // ★★ 2.0 since VoiceNR (the slider's top quarter); old clients send ≤ 1.4
                     std::lock_guard<std::mutex> lk(me->fxMtx);
                     if (me->nrEng) me->nrEng->setStrength(me->nrStrength);
                 }
@@ -27918,7 +27918,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //   two copies of one clamp, so they must move together or the shared radio keeps
             //   the bug the per-client path just lost.
             if (jsonNum(msg, "strength", v))
-                LocalSdrShim::instance().setNrStrength((float)std::max(0.0, std::min(1.4, v)));
+                LocalSdrShim::instance().setNrStrength((float)std::max(0.0, std::min(2.0, v)));
             if (nrOn.load() != wasOn || vsDesiredNrStrength() != wasSt)
                 deferHwInfo(nullptr);   // ★ AND SAY SO — shared, so everybody's; once the slider stops (deferHwInfo)
             return;

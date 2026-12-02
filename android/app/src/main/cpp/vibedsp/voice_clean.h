@@ -52,7 +52,7 @@ public:
 
     /** (Re)build for a sample rate (8 k .. 192 k). Resets state. */
     void configure(int sampleRate);
-    /** 0 .. 1.4 (clamped): 0 = untouched, 0.5 ≈ 5.5 dB, 0.75–1.0 ≈ 8.4 dB, 1.4 ≈ 10 dB less noise (VibeServer's slider). Any time. */
+    /** 0 .. 2.0 (clamped): 0 = untouched, 0.5 ≈ 5.5 dB, 0.75–1.0 ≈ 8.4 dB, 1.4 ≈ 10 dB (the old engine's top), 2.0 deeper. */
     void setStrength(float s);
     float strength() const { return strength_; }
     /** Forget the noise estimate and the audio in flight (on/off, retune). */

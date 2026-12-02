@@ -2314,7 +2314,7 @@ export default function SDRScreen({ route, navigation }: Props) {
      *    first four fifths work the floor, the last fifth over-subtracts.
      *  ★ BOTH PATHS. The on-device dongle runs this very same NR, so capping it there was the
      *    same bug wearing local clothes. */
-    const strength = level <= 12 ? level / 12 : 1 + ((level - 12) / 3) * 0.4;
+    const strength = nrStrengthOfLevel(level);   // ★ vfoAB.ts: 1–12 floor, 12–15 to 1.4 (as always), 15–20 on to 2.0 (new NR)
     if (rc) { rc.setNrEnabled?.(level > 0, strength); return; }
     LocalHw?.setNrStrength?.(strength);
     LocalHw?.setNR?.(level > 0);

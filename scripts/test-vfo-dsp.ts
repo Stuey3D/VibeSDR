@@ -118,10 +118,12 @@ function simulate(echo: boolean, rounds: number) {
 
 // ── 5. The app (src/services/vfoAB.ts): B's set from the watch state, its wire, its slider's exact inverse ──────────────
 {
-  // ★ the app's slider runs to 20 but its curve reaches the NR's 1.4 ceiling at 15 (SDRScreen onLocalNR, unchanged): 16–20
-  //   send the same strength, so their report reads back as 15 — every level that MEANS something round-trips exactly
-  for (let l = 0; l <= 20; l++) assert.strictEqual(nrLevelOfReport(l > 0, nrStrengthOfLevel(l)), Math.min(l, 15),
-    `app level ${l} round trip`);
+  // ★ the app's slider runs to 20: 1–12 the floor, 12–15 to 1.4 (as always), 15–20 on to 2.0 (the new NR, 2026-12-02) —
+  //   every level round-trips exactly, and levels ≤ 15 send exactly what they always did
+  for (let l = 0; l <= 20; l++) assert.strictEqual(nrLevelOfReport(l > 0, nrStrengthOfLevel(l)), l, `app level ${l} round trip`);
+  for (let l = 0; l <= 15; l++) assert.ok(Math.abs(nrStrengthOfLevel(l) - (l <= 12 ? l / 12 : 1 + ((l - 12) / 3) * 0.4)) < 1e-12,
+    `app level ${l} sends what it always sent`);
+  assert.ok(Math.abs(nrStrengthOfLevel(20) - 2.0) < 1e-12, 'level 20 = strength 2.0');
   const status: TuneStatus = { frequency: 7074000, mode: 'usb', bandwidthLow: 100, bandwidthHigh: 2800 };
   const sent: Record<string, unknown>[] = [];
   let t = 1000;

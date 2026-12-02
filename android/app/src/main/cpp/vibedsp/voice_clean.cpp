@@ -270,17 +270,19 @@ void VoiceNR::configure(int sampleRate) {
  *     and the floor below is set to land on them. Note the flat step 0.75 → 1.0: the old engine did nothing more there,
  *     and the sliders (web nrStrength, app onLocalNR) were tuned on that; kept so the slider feels the same. */
 namespace {
-const float kStrength[7]    = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.2f, 1.4f};
-const float kSilenceDb[7]   = {0.0f, -2.40f, -5.47f, -8.44f, -8.44f, -9.50f, -10.22f};   // noise between words
-const float kUnderSpeech[7] = {0.0f, -0.16f, -0.58f, -1.40f, -1.40f, -1.63f, -1.89f};    // further, under speech
+// ★★ 1.4 → 2.0 IS NEW (Stuart 12-02): the old engine stopped at 1.4, so the slider's top quarter did nothing. A new
+//    client sends up to 2.0 there; an old server clamps it to 1.4 (as today), an old client never sends more than 1.4.
+const float kStrength[8]    = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.2f, 1.4f, 2.0f};
+const float kSilenceDb[8]   = {0.0f, -2.40f, -5.47f, -8.44f, -8.44f, -9.50f, -10.22f, -15.0f};   // noise between words (2.0: a target; measured ~12–14 dB on speech)
+const float kUnderSpeech[8] = {0.0f, -0.16f, -0.58f, -1.40f, -1.40f, -1.63f, -1.89f, -2.6f};    // further, under speech
 float interpStrength(const float* tab, float s) {
     if (s <= kStrength[0]) return tab[0];
-    for (int i = 1; i < 7; ++i)
+    for (int i = 1; i < 8; ++i)
         if (s <= kStrength[i]) {
             const float t = (s - kStrength[i - 1]) / (kStrength[i] - kStrength[i - 1]);
             return tab[i - 1] + t * (tab[i] - tab[i - 1]);
         }
-    return tab[6];
+    return tab[7];
 }
 } // namespace
 
@@ -298,7 +300,7 @@ void VoiceNR::applyStrength() {
 
 void VoiceNR::setStrength(float s) {
     if (!(s >= 0.0f)) s = 0.0f;
-    strength_ = std::min(s, 1.4f);
+    strength_ = std::min(s, 2.0f);
     applyStrength();
 }
 
@@ -546,7 +548,15 @@ void VoiceNR::runFrame() {
             const float target = bcastTarget_ ? 1.0f : 0.0f, step = (float)h_ / (0.5f * rate_);
             bm_ += std::max(-step, std::min(step, target - bm_));
         }
-        const float bm = bm_;
+        // ★★ PROGRESSIVE (Stuart 12-02: "could sacrifice the instruments slightly for more NR at higher levels"): full
+        //    protection up to strength ~0.5 (30 % of the app's slider), then less as the slider rises — more hiss out of the
+        //    music, a little instrument loss at the top.
+        const float prot = std::max(0.3f, std::min(1.0f, 1.0f - (strength_ - 0.5f) * 0.5f));
+        const float bm = bm_ * prot;
+        // …and at the top of the slider, on broadcast music, the noise estimate is over-weighted (over-subtraction):
+        // the hiss under the music goes, at a little instrument cost
+        const float topDb = bm_ * 3.5f * std::max(0.0f, strength_ - 1.0f);
+        const V over = vset(std::pow(10.0f, topDb / 10.0f));
         const V gmin = vset(gmin_ * std::pow(10.0f, (1.0f - bm) * extraDb_ * q_ / 20.0f));
         // ★ A drum hit in MUSIC (most of the energy tonal over the last ~0.5 s, and the frame's energy more than
         //   doubling): the decision-directed ξ would lag the hit by a frame and blunt it, so this frame takes the
@@ -558,7 +568,7 @@ void VoiceNR::runFrame() {
         // pass 1: the decision-directed a-priori SNR of every bin (kept: pass 2 reads its neighbours)
         for (int b = 0; b < kp_; b += 4) {
             const V P = vld(pow_ + b);
-            const V lamE = vmax(vld(lam_ + b), tiny);
+            const V lamE = vmax(vmul(vld(lam_ + b), over), tiny);
             const V gam = vdiv(P, lamE);
             const V ml = vmax(vsub(gam, one), zero);
             V xi = first ? ml : vmla(vmul(aD, vdiv(vld(s2_ + b), lamE)), aD1, ml);
@@ -574,7 +584,7 @@ void VoiceNR::runFrame() {
         const V bcBeta = vset(1.0f + 8.0f * strength_);   // the slider still bites: more strength, more taken from thin content
         for (int b = 0; b < kp_; b += 4) {
             const V P = vld(pow_ + b);
-            const V lamE = vmax(vld(lam_ + b), tiny);
+            const V lamE = vmax(vmul(vld(lam_ + b), over), tiny);
             const V gam = vdiv(P, lamE);
             const V xi = vld(xi_ + b);
             const V q = vdiv(xi, vadd(one, xi));

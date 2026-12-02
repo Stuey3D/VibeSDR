@@ -138,7 +138,7 @@ static void testNR() {
         const auto v = voice(sr, 8.0, 1), h = hiss(sr, n, 2, 0.25 * std::pow(10.0, -6 / 20.0));   // 6 dB SNR
         std::vector<float> mix(n); for (size_t i = 0; i < n; ++i) mix[i] = v[i] + h[i];
         double lastNfr = -1;
-        for (float s : {0.0f, 0.5f, 1.0f, 1.4f}) {
+        for (float s : {0.0f, 0.5f, 1.0f, 1.4f, 2.0f}) {
             VoiceNR nr(sr); nr.setStrength(s);
             const int lat = nr.latency();
             std::vector<float> padded(mix); padded.resize(n + lat, 0.0f);
@@ -156,10 +156,11 @@ static void testNR() {
             // ★ The strength curve is the server's previous NR, measured (voice_clean.cpp kSilenceDb): 0 / 5.5 / 8.4 /
             //   10.2 dB between words at 0 / 0.5 / 1.0 / 1.4. Here "between words" is just after each syllable, where
             //   the floor is still a little deeper (the speech-presence release), so allow up to 2.5 dB over.
-            const double want = s == 0.0f ? 0.0 : s == 0.5f ? 5.47 : s == 1.0f ? 8.44 : 10.22;
+            const double want = s == 0.0f ? 0.0 : s == 0.5f ? 5.47 : s == 1.0f ? 8.44 : s == 1.4f ? 10.22 : 13.0;
             std::printf("   @%5d strength %.1f  noise -%.1f dB (target %.1f)  voice SNR %.1f -> %.1f dB\n", sr, s, nfr, want, snrIn, snrOut);
             if (s == 0.0f) ok(std::fabs(nfr) < 0.05 && std::fabs(snrOut - snrIn) < 0.05,
                               "NR @" + std::to_string(sr) + " strength 0 is not the input untouched");
+            else if (s == 2.0f) ok(nfr > lastNfr + 1.0, "NR @" + std::to_string(sr) + " strength 2.0 is not deeper than 1.4");   // ★ new range: past the old engine's top
             else ok(nfr > want - 1.0 && nfr < want + 2.5,
                     "NR @" + std::to_string(sr) + " strength " + std::to_string(s) + ": noise fell " + std::to_string(nfr) + " dB, not ~" + std::to_string(want));
             ok(nfr >= lastNfr - 0.3, "NR @" + std::to_string(sr) + ": suppression not monotonic in strength at " + std::to_string(s));

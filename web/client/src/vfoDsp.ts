@@ -25,17 +25,18 @@
 export const DSP_PRESS_HOLD_MS = 1500;
 
 /** ★★★ The slider's percentage → the wire's strength. 0..80 % covers the NR's floor (0..1.0), the last fifth crosses into
- *  over-suppression (1.0..1.4, where VoiceNR::setStrength clamps) — see the long note this carried in main.ts. */
+ *  over-suppression — see the long note this carried in main.ts. ★★ 2026-12-02: the last fifth now runs 1.0 → 2.0 (the
+ *  new NR goes deeper than the old one's 1.4); 0..80 % is unchanged. */
 export function nrStrength(pct: number): number {
   const p = Math.max(0, Math.min(100, pct));
-  return p <= 80 ? p / 80 : 1 + ((p - 80) / 20) * 0.4;
+  return p <= 80 ? p / 80 : 1 + ((p - 80) / 20) * 1.0;
 }
 
 /** ★★★ THE EXACT INVERSE OF nrStrength(), AND IT MUST STAY EXACT (scripts/test-nr-roundtrip.mjs). It no longer feeds a
  *  loop (reports paint, never send), but a slider that reads back a different figure from the one set is still a lie. */
 export function nrPercent(strength: number): number {
-  const s = Math.max(0, Math.min(1.4, strength));
-  return s <= 1 ? s * 80 : 80 + ((s - 1) / 0.4) * 20;
+  const s = Math.max(0, Math.min(2.0, strength));
+  return s <= 1 ? s * 80 : 80 + ((s - 1) / 1.0) * 20;
 }
 
 /** What the NR slider should show for a server report: 0 = off; on = the server's strength as a whole percent (at least 1,
