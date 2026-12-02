@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
+import { setClientNrState } from '../services/clientNrMode';
 import { decodeVibeAdpcmFrame } from '../services/imaAdpcm';
 import { noteAudioEvent } from '../services/audioPathLog';
 import { guard, noteFault } from '../services/faultLog';
@@ -179,6 +180,10 @@ export interface LocalAudioPlayerProps {
    *  'native' — the main pump (server 1, or any server playing alone); 'aux' — the second voice (server 2), whose socket
    *  is read in JS by dualServer and outlives this component. */
   dual?:         { id: string; transport: 'native' | 'aux' } | null;
+  /** ★★★ b101 CLIENT NR: a REMOTE VibeServer — ask for the per-frame NR values (`nrside=1`, vibe_nr_side.h). Harmless
+   *  to an older server (an unknown query parameter). False for this phone's own hardware (its NR runs in the shim, set
+   *  through LocalHw) and never on the second voice (aux), whose JS reader does not take format 6. */
+  clientNr?:     boolean;
 }
 
 function tuneJson(frequency: number, mode: string, bandwidthLow: number, bandwidthHigh: number) {
@@ -189,7 +194,7 @@ export default function LocalAudioPlayer(
   { port, frequency, mode, bandwidthLow, bandwidthHigh, instanceName,
     host = '127.0.0.1', authSuffix = '', sessionId = '', onBytes, raw = false,
     wsBase = '', adminAuth = '', assertTune = true, userTuneSeq = 0, restartKey = 0,
-    serverDial = null, dual = null }: LocalAudioPlayerProps,
+    serverDial = null, dual = null, clientNr = false }: LocalAudioPlayerProps,
 ) {
   const started = useRef(false);
   /** ★ V12 two servers: which voice the socket effect last opened, and whether it has run yet on this mount — the FIRST
@@ -375,7 +380,7 @@ export default function LocalAudioPlayer(
       // ★ An EMPTY initial tune is the contract on both platforms for "say nothing": Swift keeps
       //   `laTune` empty and skips the send on ready, Kotlin stores null and never sends.
       Vibe?.startLocalAudio?.(host, port, assertTune && !fromAux ? tuneJson(f, m, bl, bh) : '',
-                              combinedSuffix, wsBase ?? '');
+                              combinedSuffix + (clientNr ? '&nrside=1' : ''), wsBase ?? '');
       }
       pumpSuffix.current = baseSuffix;
       // ★ V12: the pump is a singleton — say whose it is, so a screen that goes away later cannot stop another's.
@@ -391,6 +396,7 @@ export default function LocalAudioPlayer(
       //      was written. Moving iOS native exposed that, and Android caught up the same day.
       let sub: { remove: () => void } | null = null;
       let stateSub: { remove: () => void } | null = null;
+      let nrSub: { remove: () => void } | null = null;
       try {
         const em = new NativeEventEmitter(NativeModules.VibePowerModule);
         sub = em.addListener('VibeLocalAudioBytes', (e: { bytes?: number }) => {
@@ -402,10 +408,18 @@ export default function LocalAudioPlayer(
         stateSub = em.addListener('VibeLocalAudioState', (e: { state?: string }) => {
           if (e?.state) noteAudioEvent(`native socket ${e.state}`);
         });
+        /* ★★★ b101 CLIENT NR: the pump says whether the server's per-frame AGC values are arriving (and, with Adaptive,
+         *  the level its VoiceNR is running at). VibeServerWsClient chooses at:'client' / at:'server' from it — keyed by
+         *  this listener's session, so a second server's client is not moved by it (clientNrMode.ts). */
+        if (clientNr && sessionId) nrSub = em.addListener('VibeClientNrState', (e: { fresh?: boolean; live?: number }) => {
+          setClientNrState(sessionId, { fresh: e?.fresh === true, live: typeof e?.live === 'number' && e.live >= 0 ? e.live : NaN });
+        });
       } catch { sub = null; }
       return () => {
         try { sub?.remove(); } catch {}
         try { stateSub?.remove(); } catch {}
+        try { nrSub?.remove(); } catch {}
+        if (clientNr && sessionId) setClientNrState(sessionId, { fresh: false, live: NaN });   // ★ no pump, no values
         /* ★★ V12 TWO SERVERS: stop only what is still OURS and not wanted by the pairing. dualHolds — this server is
          *  going to the background and keeps playing. releaseNative — another screen's server has the pump now (a swap,
          *  or the survivor moved across), and an unconditional stop would silence it. Outside a pairing both answers
@@ -516,7 +530,7 @@ export default function LocalAudioPlayer(
   // ★ restartKey: a reconnect asked for a NEW socket — see the prop.
   // ★ V12: `transport` too — a server left playing alone on the second voice moves to the main pump (dualServer.ts).
   // ★ listenerId: only ever '' → the id, once, and the effect does not open a socket until it has it.
-  }, [port, raw, adminKind, wsBase, host, authSuffix, sessionId, assertTune, restartKey, transport, dualId, listenerId]);
+  }, [port, raw, adminKind, wsBase, host, authSuffix, sessionId, assertTune, restartKey, transport, dualId, listenerId, clientNr]);
 
   /* Forward tune/mode/bandwidth changes — native sends on its own WS on BOTH platforms now; the
    * JS branch remains for the fallback reader.
