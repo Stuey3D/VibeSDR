@@ -13,6 +13,7 @@
 // attached) — and the BPSK is ONE row, kind "tlm", whose LISTEN puts VFO A 1.5 kHz below its carrier in USB.
 // ★ Pure — scripts/test_xpdr_app.ts.
 import type { OrbOverlay } from '../utils/orbcommView';
+import { voiceLabel } from './voiceSkim';   // ★★ b101 the combined detector's label words, one copy
 
 export type XpdrKind = 'cw' | 'voice' | 'tlm';
 export interface XpdrRow {
@@ -30,6 +31,8 @@ export interface XpdrRow {
   call: string;
   text: string;
   wpm: number;
+  /** ★★ b101 a voice's stage (1 FAST, 2 CONFIRMED), sideband (measured = sure) and confidence — absent from older servers */
+  voice?: { st: 1 | 2; sb: 'L' | 'U'; sure: boolean; conf: number };
   /** ★★★ beta94 a TELEMETRY row: its carrier (satellite frame — `dial` is 1.5 kHz below it) and the frames decoded */
   car: number;
   frames: number;
@@ -150,7 +153,9 @@ export function parseXpdrStatus(d: unknown): XpdrStatus | null {
       rows.push({ id, kind, hz, dial, snr: num(x.snr), ago: Math.max(0, num(x.ago)), on: x.on === true, beacon: x.beacon === true,
                   call: str(x.call, 12).replace(/[^A-Za-z0-9/]/g, '').toUpperCase(), text: str(x.text, 80), wpm: Math.max(0, Math.round(num(x.wpm))),
                   car: kind === 'tlm' ? (num(x.car) > 0 ? num(x.car) : dial + XPDR_TLM_LISTEN_BELOW_HZ) : 0,
-                  frames: Math.max(0, Math.round(num(x.frames))) });
+                  frames: Math.max(0, Math.round(num(x.frames))),
+                  // ★★ b101 a voice's refinements (vibe_voice_core.h) — an older server sends none: plain VOICE as before
+                  ...(kind === 'voice' && (x.st === 1 || x.st === 2) ? { voice: { st: x.st as 1 | 2, sb: (x.sb === 'L' ? 'L' : 'U') as 'L' | 'U', sure: x.sure === true, conf: Math.max(0, Math.min(99, Math.round(num(x.conf)))) } } : {}) });
     }
   }
   let follow: XpdrFollow | null = null;
@@ -184,7 +189,9 @@ export function xpdrRowsSorted(rows: XpdrRow[]): XpdrRow[] {
 export const xpdrFreqText = (r: XpdrRow): string => ((r.kind === 'tlm' ? r.car : r.dial) / 1e6).toFixed(4);
 /** What the row is, in words: "VOICE", "CW 22 wpm G4ABC", "BEACON", "TELEMETRY · 12 frames". */
 export function xpdrWhat(r: XpdrRow): string {
-  if (r.kind === 'voice') return 'VOICE';
+  // ★★ b101 the combined detector's label ("SSB Voice" → "USB Voice 82%"; "LSB?" = the downlink's convention) where the
+  //    server sends it; LISTEN is never held back for it (FAST drives a pass)
+  if (r.kind === 'voice') return r.voice ? voiceLabel(r.voice).toUpperCase() : 'VOICE';
   if (r.kind === 'tlm') return r.frames > 0 ? `TELEMETRY · ${r.frames} frame${r.frames === 1 ? '' : 's'}` : 'TELEMETRY';
   const parts = [r.beacon ? 'BEACON' : 'CW'];
   if (r.wpm > 0) parts.push(`${r.wpm} wpm`);
@@ -219,7 +226,9 @@ export function xpdrListen(r: XpdrRow, sideband: 'usb' | 'lsb' = 'usb'): { hz: n
   //   below its carrier (the row's `dial`), so the carrier is heard at ~1.5 kHz; decoding stays on the slice
   if (r.kind === 'tlm') return { hz: Math.round(r.dial), mode: 'usb', follow: { type: 'xpdr_follow', id: r.id } };
   if (r.kind !== 'voice') return null;
-  return { hz: Math.round(r.dial), mode: sideband, follow: { type: 'xpdr_follow', id: r.id } };
+  // ★★ b101 a MEASURED sideband wins (a wrong-way station on an inverting transponder); else the downlink's
+  const sb = r.voice?.sure ? (r.voice.sb === 'L' ? 'lsb' : 'usb') : sideband;
+  return { hz: Math.round(r.dial), mode: sb, follow: { type: 'xpdr_follow', id: r.id } };
 }
 /** Has this row a LISTEN key? (voices and the telemetry) */
 export const xpdrListenable = (r: XpdrRow): boolean => r.kind === 'voice' || r.kind === 'tlm';

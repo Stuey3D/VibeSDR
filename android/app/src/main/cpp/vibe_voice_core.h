@@ -76,6 +76,7 @@ struct Params {
     double speechAboveCarrierHz = 300.0;
     int maxVoices = 32;
     bool usbConvention = true;     ///< the sideband assumed until one is measured
+    bool hideSteady = true;        ///< ★ HF: a steady one is never listed. A satellite: CONFIRMING refines the label, never gates
     double sideSure = 0.5;         ///< |mean side score| at or above this (and ≥ sideFrames) = measured
     int sideFrames = 4;
 };
@@ -308,7 +309,7 @@ public:
         // forget: tentative ones not heard again; the rest after keepSec
         vs_.erase(std::remove_if(vs_.begin(), vs_.end(), [&](const Voice& v) {
             return (v.stage == Stage::Tentative && t - v.lastT > p_.tentativeSec) || (t - v.lastT > p_.keepSec)
-                || (v.steady && t - v.lastT > p_.tentativeSec * 4);
+                || (v.steady && p_.hideSteady && t - v.lastT > p_.tentativeSec * 4);
         }), vs_.end());
     }
 
@@ -317,7 +318,7 @@ public:
     std::vector<Voice> voices(Stage minStage = Stage::Fast) const {
         std::vector<Voice> v;
         for (const auto& x : vs_) {
-            if (x.steady || (int)x.stage < (int)minStage) continue;
+            if ((x.steady && p_.hideSteady) || (int)x.stage < (int)minStage) continue;
             Voice y = x; y.active = t_ - x.lastT <= p_.activeSec; v.push_back(y);
         }
         std::sort(v.begin(), v.end(), [](const Voice& a, const Voice& b) {
@@ -327,7 +328,7 @@ public:
         return v;
     }
     bool voice(int id, Voice& out) const {
-        for (const auto& x : vs_) if (x.id == id && !x.steady && x.stage != Stage::Tentative) { out = x; out.active = t_ - x.lastT <= p_.activeSec; return true; }
+        for (const auto& x : vs_) if (x.id == id && !(x.steady && p_.hideSteady) && x.stage != Stage::Tentative) { out = x; out.active = t_ - x.lastT <= p_.activeSec; return true; }
         return false;
     }
     /** Every tracked voice, tentative and steady included — the tests. */

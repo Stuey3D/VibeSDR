@@ -59,6 +59,7 @@ struct Voice {
 inline vibevoice::Params satVoiceParams(bool usb) {
     vibevoice::Params p;
     p.minWideHz = 400.0; p.matchHz = 1500.0; p.keepSec = 600.0; p.maxVoices = 32; p.usbConvention = usb;
+    p.hideSteady = false;   // ★★ b101 FAST drives a pass: the confirming tests refine the label, never take a row away
     return p;
 }
 
