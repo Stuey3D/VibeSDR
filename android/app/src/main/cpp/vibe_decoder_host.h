@@ -350,6 +350,9 @@ public:
         /** ★ A listener's AUDIO frequency → RF (their dial and mode: USB dial + a, LSB dial − a, this server's CW
          *  dial + a − 600). Empty = dial + audio. A skimmer's IQ carries its own centre. */
         std::function<double(double)> rfOfAudio;
+        /** ★★★ b101 The mode the decoder hears through ("usb", "am", "nfm" …); empty = unknown (a background VFO: SSB).
+         *  SELCAL reads the decoder tap only off FM — an FM channel's IQ is not its audio's spectrum. */
+        std::function<std::string()> modeOf;
         /** ★★ V12 BAND GOVERNOR (decoders/digi_governor.h, 2026-10-27): the OWNER's word per mode in Band — +1 Always (no
          *  activity gate, never shed), −1 Off, 0 Auto (blocked-modes tokens "spotsband+<mode>" / "spotsband-<mode>").
          *  Empty = Auto for every mode. Asked at each gate period's start (cheap: a CSV lookup). */
@@ -2314,7 +2317,12 @@ private:
             textFrame(b);
         };
         selcal_->onState = [this](int st) { uint8_t m[2] = { 0x03, (uint8_t)st }; broadcast(m, 2); };
-        log("decoder attached: SELCAL");
+        /* ★★★ b101 SELCAL READS THE DECODER TAP (Stuart 12-02, after the Shannon misses): the dial's upper sideband as analytic
+         *  audio (vibe_hf_iq.h), cut BEFORE the listener's channel filter / AUTO bandwidth, AGC, NR, notch and squelch —
+         *  the listener goes on hearing what they chose, SELCAL hears the band. The audio only where no tap comes (a path
+         *  without one: Android's own, a test). */
+        wantHfTapLocked_();
+        log("decoder attached: SELCAL, on the decoder tap's IQ");
     }
 #if defined(VIBE_PAGING)
     /** ★★ PAGING (V12, 2026-10-31): POCSAG with AUTO (vibe_paging_run.h). "mode" = a PagingDecoder::modes() id ("auto",
@@ -3013,6 +3021,7 @@ private:
                 if (env_.dialHz) { const double d = env_.dialHz(); bfo = std::round(r0 - d); if (!(std::fabs(bfo) < 5000)) bfo = 0; }
             }
             hfFront_.setMapping(sign, bfo);
+            if (env_.modeOf) { const std::string md = env_.modeOf(); hfFm_.store(md.find("fm") != std::string::npos, std::memory_order_relaxed); }
         }
         const vibedsp::cf32* x = reinterpret_cast<const vibedsp::cf32*>(iq);
         if (hfdl_) {
@@ -3026,6 +3035,7 @@ private:
             if (n > 0) {
                 if (dsc_ && dsc_->wantsIq()) dsc_->feedIq(hfBuf_.data(), n, r);
                 else if (sitora_) sitora_->feedIq(hfBuf_.data(), n, r);
+                else if (selcal_ && !hfFm_.load(std::memory_order_relaxed)) selcal_->feedAnalytic(hfBuf_.data(), n, r);   // ★★★ b101 SELCAL: the upper sideband alone
                 else if (fskIq_) {   // ★ NAVTEX: levelled as the audio AGC levelled the audio (HfIqLevel), int16 units
                     hfLevel_.process(hfBuf_.data(), n);
                     fskIq_->processIq(hfBuf_.data(), n, 32767.0f);
@@ -3118,7 +3128,8 @@ private:
                 return;
             }
             if (selcal_) {
-                selcal_->feed(data, count);
+                // ★★★ b101 the tap when it comes (feedHfIqLocked_), else — or on FM, whose IQ is not its audio — the audio
+                if (!hfTapLive_() || hfFm_.load(std::memory_order_relaxed)) selcal_->feed(data, count);
                 if (DecoderTapPtr t = tap()) t->tick();
                 return;
             }
@@ -3303,6 +3314,7 @@ private:
     //     tap whenever one comes (the audio only where none has for 2 s). hfIq_ = one of them runs here (the shim sets the
     //     tap); hfFront_ / hfBuf_ under decMtx_ (the decode thread); the mapping re-read once a second (hfMapAt_).
     std::atomic<bool> hfIq_{false};
+    std::atomic<bool> hfFm_{false};            // ★★★ b101 the dial is on FM (Env::modeOf, re-read with the mapping): SELCAL keeps the audio
     HfIqFront hfFront_;
     HfIqLevel hfLevel_;                 // ★ NAVTEX's level on the tap (the audio AGC's law)
     FskDecoder* fskIq_ = nullptr;       // ★ NAVTEX's receiver on the tap (12 kS/s), beside fsk_ on the audio

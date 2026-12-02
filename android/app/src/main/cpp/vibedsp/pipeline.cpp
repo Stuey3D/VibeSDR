@@ -2079,6 +2079,7 @@ void RxPipeline::demodTail_(std::vector<cf32>& chB, int nc, bool gap, float guar
                 if (on) {
                     if (!apbWasOn_) apb_->retune();
                     apb_->forceEdges(apbForceLo_.load(std::memory_order_relaxed), apbForceHi_.load(std::memory_order_relaxed));
+                    if (apbKeep_.load(std::memory_order_relaxed)) apb_->setKeep(300.0f, 2700.0f); else apb_->setKeep(0.0f, 0.0f);   // ★★★ b101
                     apb_->process(const_cast<float*>(audioIn), nd);
                 }
                 apbWasOn_ = on;

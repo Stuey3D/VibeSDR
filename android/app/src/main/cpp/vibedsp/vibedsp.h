@@ -3201,7 +3201,12 @@ public:
     int taps() const { return taps_; }
     /** Bench: pin the passband (Hz; hi ≤ 0 = back to automatic). */
     void forceEdges(float loHz, float hiHz) { forceLo_ = loHz; forceHi_ = hiHz; }
+    /** ★★★ b101 A band AUTO never cuts into (SSB; Hz, hi ≤ 0 = none) — 300–2700 Hz while a decoder reads this listener's
+     *  audio (Stuart 12-02: SSB AUTO cut a weak WEFAX chart's 2175–2275 Hz phasing to 2000 Hz → the chart started 11 lines
+     *  late, its header gone). Applied at once if the cut now lies inside it. */
+    void setKeep(float loHz, float hiHz);
 private:
+    float keepLo_ = 0.0f, keepHi_ = 0.0f;
     void measureSsb_(const cf32* X);
     void measureCw_(const cf32* X);
     void decideSsb_();
@@ -3910,6 +3915,9 @@ public:
     bool autoPassbandActive() const { return mode_ == Mode::SSB_USB || mode_ == Mode::SSB_LSB || mode_ == Mode::CW; }
     /** Bench only: pin SSB/CW auto's passband (audio Hz; hi ≤ 0 = automatic). Read at the next block. */
     void setAutoPassbandForce(float lo, float hi) { apbForceLo_.store(lo); apbForceHi_.store(hi); }
+    /** ★★★ b101 While a decoder reads this pipeline's audio: SSB AUTO keeps 300–2700 Hz (AutoPassband::setKeep). Read at
+     *  the next block. */
+    void setAutoPassbandKeep(bool on) { apbKeep_.store(on, std::memory_order_relaxed); }
     bool amSyncActive() const { return isAmFamily(mode_); }
     /** Bench only: switch auto bandwidth's arms (1 noise, 2 interference, 4 MRC, 8 notch); default 0xE. */
     void setAmAutoArms(unsigned mask) { amArms_.store(mask, std::memory_order_relaxed); }
@@ -4071,6 +4079,7 @@ private:
     bool apbWasOn_ = false;
     AutoPassband::Status apbSt_{};
     std::atomic<float> apbForceLo_{0.0f}, apbForceHi_{0.0f};
+    std::atomic<bool> apbKeep_{false};   // ★★★ b101 a decoder reads this audio: AUTO keeps 300–2700 Hz
     bool lastAmStereo_ = false;
     std::unique_ptr<FmDemod> fm_;
     std::unique_ptr<SsbDemod> ssb_;

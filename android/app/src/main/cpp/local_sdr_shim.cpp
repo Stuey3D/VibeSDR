@@ -12455,6 +12455,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //   control without adding it here is how it comes to look like it is working.
             c->rx->setWeakSignalProc(c->wspOn.load());
             c->rx->setAmAutoBandwidth(c->autoBwOn.load());   // ★ V12 this listener's AUTO (AM family, SSB, CW)
+            { std::shared_ptr<DecoderHost> h = decoders_.find(c->session); c->rx->setAutoPassbandKeep(h && h->wantsAudio()); }   // ★★★ b101 (pktTapSync)
             c->rx->setIms(c->imsOn.load());
             c->rx->setCeq(c->ceqOn.load());
             c->rx->setNoiseBlanker(c->nbOn.load());
@@ -13687,6 +13688,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★★★ AND THEY ARE THIS LISTENER'S OWN (B6). The host is looked up by session; with no
         //     listener decoding this costs one atomic read. The host copies the block into its own
         //     queue and returns — decoders run at decoder priority, never on this thread.
+        // ★★★ b101 DO NOT MOVE BELOW THE NR / NOTCH / SQUELCH THAT FOLLOW (Stuart 12-02): the audio decoders take the
+        //     listener's audio BEFORE their own effects. (The channel filter — AUTO bandwidth — is already in it: the HF
+        //     data decoders and SELCAL read the decoder tap instead, cut before the channel filter — vibe_hf_iq.h.)
         decoders_.feedSession(c->session, pcm, frames, ch);
         std::shared_ptr<net::Socket> sock;
         { std::lock_guard<std::mutex> lk(clientMtx); sock = c->audio; }
@@ -23458,10 +23462,19 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     void pktTapSync() {
         // ★★★ b101 packet's tap or the HF data decoders' (HFDL, DSC MF/HF, SITOR-A on IQ — vibe_hf_iq.h), whichever the host runs
         { const DecoderHost::TapWant w = perClientDsp() ? DecoderHost::TapWant{} : decoders_.sharedDecoderTap();
-          rx.setDecoderTap(w.hz, w.flat); }
+          rx.setDecoderTap(w.hz, w.flat);
+          // ★★★ b101 a decoder reading the one pipeline's audio: its SSB AUTO keeps 300–2700 Hz (AutoPassband::setKeep)
+          std::shared_ptr<DecoderHost> h = perClientDsp() ? nullptr : decoders_.shared();
+          rx.setAutoPassbandKeep(h && h->wantsAudio()); }
         std::vector<std::shared_ptr<ClientDsp>> cs;
         { std::lock_guard<std::mutex> lk(clientMtx); for (auto& kv : clientDsp) if (kv.second) cs.push_back(kv.second); }
         for (auto& c : cs) {
+            {   // ★★★ b101 …and a listener's own: AUTO never cuts inside 300–2700 Hz while their decoder reads their audio
+                std::shared_ptr<DecoderHost> h = decoders_.find(c->session);
+                const bool keep = h && h->wantsAudio();
+                std::lock_guard<std::mutex> lk(c->mtx);
+                if (c->rx) c->rx->setAutoPassbandKeep(keep);
+            }
             const DecoderHost::TapWant want = decoders_.sessionDecoderTap(c->session);
             bool same = false;
             { std::lock_guard<std::mutex> lk(c->mtx);
@@ -36493,6 +36506,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             for (auto& kv : clientDsp) if (kv.second && kv.second->session == session) return kv.second->vfoHz;
             return audioFreq.load();
         };
+        e.modeOf = modeOf;   // ★★★ b101 SELCAL: the tap off FM only
         {
             auto dialOf = e.dialHz;
             e.rfOfAudio = [this, dialOf, modeOf](double a) {
