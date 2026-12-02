@@ -83,7 +83,7 @@ def _code_edits(a, b):
 
 # ★ the decoys for each character: those whose code is ONE element away (a dit lost or added, a dit read as a dah) — what a
 #   fade, QRM or a misjudged gap turns a character into
-NEIGH = {c: [d for d in CHARS if d != c and _code_edits(MORSE[c], MORSE[d]) == 1] for c in CHARS}
+NEIGH = {c: [d for d in CHARS if d != c and _code_edits(MORSE[c], MORSE[d]) == 1] for c in MORSE}
 
 
 class Keying:
@@ -230,7 +230,7 @@ def context_window(e, x, a, b, u, call, tokens, rng):
     g0 = (words[lo][0] - (words[lo - 1][1] if lo > 0 else -10 ** 6)) / u
     g1 = ((words[hi + 1][0] if hi + 1 < len(words) else 10 ** 6) - words[hi][1]) / u
     pa = max(0, words[lo][0] - int(min(150, (g0 - 2.5) * u))); pb = min(len(x), words[hi][1] + int(min(150, (g1 - 2.5) * u)))
-    if pb - pa > W - 40: return None
+    if pb - pa > W - 60: return None
     return pa, pb, ' '.join(text)
 
 
@@ -318,7 +318,7 @@ def main():
             if g0 < 4.5 or g1 < 4.5: why['glued'] += 1; continue
             if o.context and eok >= 0.9:
                 near_calls = {c for t_, c in allsp if abs(t_ - ts) <= 1200}
-                toks = [(tk, token_units(tk)) for tk in set(CONTEST_WORDS) | EXCH | near_calls]
+                toks = [(tk, token_units(tk)) for tk in set(CONTEST_WORDS) | EXCH | near_calls if len(elements(tk)) >= 2]   # never a lone dit/dah (E, T: noise or a cut-off tail)
                 got = context_window(e, x, a, b, u, call, toks, rng)
                 if got:
                     ca, cb, ctx_text = got
