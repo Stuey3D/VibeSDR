@@ -319,24 +319,27 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 namespace x10security {
 
+/** The code byte in words, read by its structure: bit 0 battery (sensors), bit 7 the "off" side of a pair (closed,
+ *  ready again, disarm, lights off), bit 6 tamper, bit 2 the delay switch on door sensors / light group B on fobs. */
+inline bool isDoor(int c) { return (c & 0x3B) == 0x00; }       // 0 0 x x 0 x 0 0 with bits 6, 7, 2 free
+inline bool isMotion(int c) { return (c & 0x3F) == 0x0C; }
 inline std::string words(int code) {
     const int c = code & 0xFE;
+    const bool off = c & 0x80, tamper = c & 0x40;
     std::string w;
-    const int doorBase = c & ~0x44;
-    if (doorBase == 0x00 || doorBase == 0x80) {
-        w = c & 0x80 ? "closed" : "open";
-        addWord(w, c & 0x04 ? "min delay" : "max delay");
-        if (c & 0x40) addWord(w, "tamper");
-    } else if ((c & ~0x40) == 0x0C) { w = "motion"; if (c & 0x40) addWord(w, "tamper"); }
-    else if ((c & ~0x40) == 0x8C) { w = "motion sensor ready"; if (c & 0x40) addWord(w, "tamper"); }
-    else if (c == 0x06) w = "arm";
-    else if (c == 0x86 || c == 0x82) w = "disarm";
-    else if (c == 0x26 || c == 0x88) w = "panic";
-    else if (c == 0x98) w = "panic (held)";
-    else if (c == 0x42) w = "lights A on";
-    else if (c == 0xC2) w = "lights A off";
-    else if (c == 0x46) w = "lights B on";
-    else if (c == 0xC6) w = "lights B off";
+    if (isDoor(c)) {
+        w = off ? "closed" : "open";
+        addWord(w, (c & 0x04) ? "min delay" : "max delay");
+        if (tamper) addWord(w, "tamper");
+    } else if (isMotion(c)) {
+        w = off ? "motion sensor ready" : "motion";
+        if (tamper) addWord(w, "tamper");
+    } else if ((c & 0x7B) == 0x42) {
+        w = std::string("lights ") + ((c & 0x04) ? "B" : "A") + (off ? " off" : " on");
+    } else if ((c & 0x7F) == 0x06) w = off ? "disarm" : "arm";
+    else if (c == 0x82) w = "disarm";                               // SH624 remote
+    else if (c == 0x26 || c == 0x88) w = "panic";                   // KR18, KR15
+    else if (c == 0x98) w = "panic (held)";                         // KR15, held 3 s
     else { char b[16]; std::snprintf(b, sizeof b, "code %02X", code); w = b; }
     return w;
 }
@@ -361,8 +364,7 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
         const int code = by[2];
         Reading rd = alarmReading("X10", "security sensor", 0x103, uint64_t(by[0]) << 8 | by[4]);
         rd.extra = words(code);
-        const int c = code & 0xFE;
-        if ((c & ~0x44) == 0x00 || (c & ~0x44) == 0x80 || (c & ~0x40) == 0x0C || (c & ~0x40) == 0x8C) rd.battOk = (code & 1) ? 0 : 1;
+        if (isDoor(code & 0xFE) || isMotion(code & 0xFE)) rd.battOk = (code & 1) ? 0 : 1;
         char hx[4]; std::snprintf(hx, sizeof hx, "%02x", code);
         rd.fact("status", hx);
         out.push_back(rd);

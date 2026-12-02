@@ -1393,18 +1393,17 @@ static void testHome2() {
         Sig s{fskNrz(w, 26.04)}; s.fsk = true; s.devHz = 30e3;
         cs.push_back({"Honeywell evohome", s, 868.3e6, "evohome", "percent", "50.000", false});
     }
-    // Funkbus: OOK, 4 ms mark, biphase-mark 48 bits (0 = one 1 ms run, 1 = two 500 µs), fields LSB first, XOR-nibble check
+    // Funkbus: OOK, 4 ms mark, biphase-mark 48 bits (0 = one 1 ms run, 1 = two 500 µs), fields LSB first, then even parity
+    // over bits 0–43 and the check nibble — the clean-room spec's rule (docs/v12/CLEAN-ISM.md): fold bits 0–42 by position
+    // mod 4 (x3 ≡ 0, x2 ≡ 1, x1 ≡ 2, x0 ≡ 3) and send x3⊕x1, x3, x2⊕x0, x0
     {
         auto lsb = [](Bits& w, uint32_t v, int n) { for (int i = 0; i < n; ++i) w.push_back((v >> i) & 1); };
         Bits w; lsb(w, 4, 4); lsb(w, 3, 4); lsb(w, 403414, 20); lsb(w, 0, 2); lsb(w, 0, 1); lsb(w, 0, 2); lsb(w, 4, 3); lsb(w, 3, 2); lsb(w, 0, 1);
         lsb(w, 3, 2); lsb(w, 0, 1); lsb(w, 0, 1);
-        const auto by = kit::packBits(w, 0, 43);
-        const uint8_t x = kit::xorBytes(by.data(), by.size());
-        const int nib = (x >> 4) ^ (x & 0xF); uint8_t c = 0;
-        if (nib & 8) c ^= 0x8C; if (nib & 4) c ^= 0x32; if (nib & 2) c ^= 0xC8; if (nib & 1) c ^= 0x23;
-        c &= 0xF;
-        w.push_back(uint8_t(kit::parity(x)));
-        for (int k = 3; k >= 0; --k) w.push_back((c >> k) & 1);   // the check nibble, sent bit-reversed: its LSB-first read = rev(c)
+        int par = 0, x[4] = {0, 0, 0, 0};
+        for (int i = 0; i < 43; ++i) { par ^= w[size_t(i)]; x[3 - (i & 3)] ^= w[size_t(i)]; }
+        w.push_back(uint8_t(par));
+        for (int v : {x[3] ^ x[1], x[3], x[2] ^ x[0], x[0]}) w.push_back(uint8_t(v));
         Tx tx;
         for (int rep = 0; rep < 2; ++rep) {
             tx.mark(4000); bool lv = false;

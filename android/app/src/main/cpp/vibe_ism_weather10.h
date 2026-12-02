@@ -69,9 +69,9 @@ inline bool six(const std::vector<uint8_t>& f, std::vector<Reading>& out) {
             if (wx::tempOk(c, -50, 80)) r.tempC = c;
         }
         if (type == 4) {
-            static const int pct[16] = {0, 7, 13, 20, 27, 33, 40, 47, 53, 60, 67, 73, 80, 87, 93, 99};
+            // 16 equal steps over 0–100 %, the last one shown as 99 %
             const long s = digits(f, {28, 29});
-            if (s >= 1 && s <= 16) r.extra = "soil moisture " + std::to_string(pct[s - 1]) + " %";
+            if (s >= 1 && s <= 16) r.extra = "soil moisture " + std::to_string(std::min(99L, std::lround((s - 1) * 100.0 / 15.0))) + " %";
         } else {
             const long h = digits(f, {28, 29});
             if (h >= 0 && h <= 100) r.hum = double(h);

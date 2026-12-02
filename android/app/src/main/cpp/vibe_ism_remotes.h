@@ -331,7 +331,8 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
 //  and the public format notes they cite give them (Flipper Zero replays at 433.92 MHz). Every bit is one mark and one
 //  space whose widths add up to a fixed bit period; a message is a fixed number of bits, repeated while held. None has
 //  a check field, so a message is believed only on its exact bit count, its two mark widths, its bit period on every
-//  bit, its fixed bits (switch pairs, a start mark, a fixed tail) and a gap before and after it.
+//  bit (KeyFinder: each space short or long — its fixed 1111 tail keeps short spaces), its fixed bits (switch pairs,
+//  a start mark, a fixed tail) and a gap before and after it.
 //  ★ TOLERANCES ARE OUR OWN MEASUREMENTS (gate 2 of the rewrite): every listed corpus recording through the real front
 //    end and our own run-length dump (scratch tool runs_dump, docs/v12/CLEAN-ISM.md §Measurements). Our envelope widens
 //    every mark by 12–40 µs and narrows its space by the same, so the centres below are MEASURED (front-end) widths, not
@@ -368,17 +369,17 @@ struct Format {
  *  Roger 522 / 1018, 1516 [roger]         KeyFinder 422 / 1214, 1614 [keyfinder] */
 inline const std::vector<Format>& formats() {
     static const std::vector<Format> f = {
-        // make            model                     fam    marks alt  short   long  period spFirst 1=short sw  at  btn  bits tail tailBits
-        {"Clemsa",        "gate remote",             0x301, 18, 0,  390, 2698, 3064, false, false, 8, 0, 16, 2, 0, 0},
-        {"Clemsa",        "MasterCode remote",       0x302, 36, 0, 1082, 2170, 3228, false, false, 8, 16, 32, 2, 0, 0},
-        {"Allstar",       "Firefly garage remote",   0x303, 18, 0,  622, 4014, 4612, false, false, 9, 0, -1, 0, 0, 0},
-        {"BETT",          "gate remote",             0x304, 18, 0,  358, 2006, 2340, false, false, 9, 0, -1, 0, 0, 0},
-        {"Elplast",       "gate remote",             0x305, 18, 0,  228, 1578, 1780, false, false, 0, 0, -1, 0, 0, 0},
-        {"Nice",          "FLO gate remote",         0x306, 13, 25, 722, 1414, 2108, true,  true,  0, 0, -1, 0, 0, 0},
-        {"Ansonic",       "gate remote",             0x307, 13, 0,  556, 1118, 1648, true,  false, 0, 0, 9, 2, 0, 0},
-        {"Linear",        "MultiCode remote",        0x308, 10, 0,  522, 1510, 2008, false, false, 0, 0, -1, 0, 0, 0},
-        {"Linear",        "Delta-3 remote",          0x309,  8, 0,  522, 2006, 4000, false, true,  0, 0, -1, 0, 0, 0},
-        {"Roger",         "gate remote",             0x30A, 28, 0,  522, 1018, 1516, false, false, 0, 0, 16, 4, 0, 0},
+        // make            model                     fam    marks alt  short   long  period spFirst 1=short sw  at  btn  bits tail tailBits anySpace
+        {"Clemsa",        "gate remote",             0x301, 18, 0,  390, 2698, 3064, false, false, 8, 0, 16, 2, 0, 0, false},
+        {"Clemsa",        "MasterCode remote",       0x302, 36, 0, 1082, 2170, 3228, false, false, 8, 16, 32, 2, 0, 0, false},
+        {"Allstar",       "Firefly garage remote",   0x303, 18, 0,  622, 4014, 4612, false, false, 9, 0, -1, 0, 0, 0, false},
+        {"BETT",          "gate remote",             0x304, 18, 0,  358, 2006, 2340, false, false, 9, 0, -1, 0, 0, 0, false},
+        {"Elplast",       "gate remote",             0x305, 18, 0,  228, 1578, 1780, false, false, 0, 0, -1, 0, 0, 0, false},
+        {"Nice",          "FLO gate remote",         0x306, 13, 25, 722, 1414, 2108, true,  true,  0, 0, -1, 0, 0, 0, false},
+        {"Ansonic",       "gate remote",             0x307, 13, 0,  556, 1118, 1648, true,  false, 0, 0, 9, 2, 0, 0, false},
+        {"Linear",        "MultiCode remote",        0x308, 10, 0,  522, 1510, 2008, false, false, 0, 0, -1, 0, 0, 0, false},
+        {"Linear",        "Delta-3 remote",          0x309,  8, 0,  522, 2006, 4000, false, true,  0, 0, -1, 0, 0, 0, false},
+        {"Roger",         "gate remote",             0x30A, 28, 0,  522, 1018, 1516, false, false, 0, 0, 16, 4, 0, 0, false},
         {"KeyFinder",     "key finder tag",          0x30B, 28, 0,  422, 1214, 1614, false, true,  0, 0, 20, 4, 0xF, 4, true},
     };
     return f;
@@ -501,10 +502,14 @@ inline bool continental(const Burst& b, std::vector<Reading>& out) {
             if (at + 112 > d.size()) break;
             const auto by = bytesAt(d, at, 14);
             if (kit::xorBytes(by.data(), 14) != 0) continue;
-            const uint32_t id = uint32_t(by[0]) << 24 | uint32_t(by[1]) << 16 | uint32_t(by[2]) << 8 | by[3];
-            const uint32_t count = uint32_t(by[6]) << 16 | uint32_t(by[7]) << 8 | by[8];
-            const uint32_t roll = uint32_t(by[9]) << 24 | uint32_t(by[10]) << 16 | uint32_t(by[11]) << 8 | by[12];
-            if (id == 0 || id == 0xFFFFFFFFu || count == 0 || count == 0xFFFFFF || roll == 0 || roll == 0xFFFFFFFFu) continue;
+            // the three secret fields, each big-endian; none may be all 0s or all 1s
+            auto degenerate = [&](int from, int len) {
+                bool zero = true, ones = true;
+                for (int k = from; k < from + len; ++k) { zero &= by[size_t(k)] == 0; ones &= by[size_t(k)] == 0xFF; }
+                return zero || ones;
+            };
+            if (degenerate(0, 4) || degenerate(6, 3) || degenerate(9, 4)) continue;
+            uint32_t id = 0; for (int k = 0; k < 4; ++k) id = id << 8 | by[size_t(k)];
             const int key = by[5] >> 4;
             const char* w = key == 1 ? "lock" : key == 3 ? "unlock" : key == 9 ? "boot (held)" : key == 0xA ? "boot / panic"
                           : key == 0xB ? "panic (held)" : nullptr;

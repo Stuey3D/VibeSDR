@@ -287,7 +287,7 @@ inline bool rubicsonPool(const Burst& b, std::vector<Reading>& out) {
 //  00 / FF, and two identical copies.
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 inline bool bresser3chV0(const Burst& b, std::vector<Reading>& out) {
-    const auto rows = wx::ppm(b.ook, 990, 1980, 3000, 0, 800, 250);
+    const auto rows = wx::ppm(b.ook, 990, 1980, 3500, 0, 800, 250);   // our own split: bit spaces ≤ 2010, the copy gap ≥ 3948 µs
     for (const Bits& row : rows) {
         if (row.size() != 52 || !twice(rows, row)) continue;
         if (bitsAt(row, 24, 4) != 0xF || bitsAt(row, 36, 16) != 0) continue;

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -192,9 +193,9 @@ inline int repeatedRow(const std::vector<Bits>& rows, int minCount, size_t minBi
 inline std::vector<uint8_t> bytes(const Bits& b, size_t pos, int n) { return bytesAt(b, pos, n); }
 inline unsigned nib(const std::vector<uint8_t>& b, int i) { return (i & 1) ? b[size_t(i / 2)] & 0xF : b[size_t(i / 2)] >> 4; }
 
-inline unsigned addBytes(const uint8_t* d, size_t n) { unsigned s = 0; for (size_t i = 0; i < n; ++i) s += d[i]; return s; }
-inline unsigned xorBytes(const uint8_t* d, size_t n) { unsigned s = 0; for (size_t i = 0; i < n; ++i) s ^= d[i]; return s; }
-inline unsigned addNibbles(const uint8_t* d, size_t n) { unsigned s = 0; for (size_t i = 0; i < n; ++i) s += (d[i] >> 4) + (d[i] & 0xF); return s; }
+inline unsigned addBytes(const uint8_t* d, size_t n) { return std::accumulate(d, d + n, 0u); }
+inline unsigned xorBytes(const uint8_t* d, size_t n) { return std::accumulate(d, d + n, 0u, [](unsigned a, uint8_t x) { return a ^ x; }); }
+inline unsigned addNibbles(const uint8_t* d, size_t n) { return std::accumulate(d, d + n, 0u, [](unsigned a, uint8_t x) { return a + (x >> 4) + (x & 0xFu); }); }
 inline int parity8(uint8_t v) { v ^= v >> 4; v ^= v >> 2; v ^= v >> 1; return v & 1; }
 
 /** CRC-8, LSB-first (reflected) with a reflected polynomial (0x8C = Dallas/Maxim 1-Wire). */
@@ -222,24 +223,18 @@ inline uint16_t crc16le(const uint8_t* d, size_t n, uint16_t polyRefl, uint16_t 
 template <class W>
 inline W keyedDigest(const uint8_t* msg, size_t n, W generator, W key) {
     W word = key, acc = 0;
-    for (size_t i = 0; i < n; ++i)
-        for (int bit = 7; bit >= 0; --bit) {
-            if ((msg[i] >> bit) & 1) acc ^= word;
-            const bool out = word & 1;
-            word = W(word >> 1);
-            if (out) word ^= generator;
-        }
+    for (size_t t = 0; t < 8 * n; ++t) {                                   // message bit t: byte t/8, MSB first
+        if (msg[t >> 3] & (0x80 >> (t & 7))) acc ^= word;
+        word = W((word >> 1) ^ ((word & 1) ? generator : W(0)));          // k(t+1)
+    }
     return acc;
 }
 inline uint8_t keyedDigestRev8(const uint8_t* msg, size_t n, uint8_t generator, uint8_t key) {
     uint8_t word = key, acc = 0;
-    for (size_t i = n; i-- > 0;)
-        for (int bit = 0; bit < 8; ++bit) {
-            if ((msg[i] >> bit) & 1) acc ^= word;
-            const bool out = word & 0x80;
-            word = uint8_t(word << 1);
-            if (out) word ^= generator;
-        }
+    for (size_t t = 0; t < 8 * n; ++t) {                                   // bit t from the END: last byte first, LSB first
+        if (msg[n - 1 - (t >> 3)] & (1u << (t & 7))) acc ^= word;
+        word = uint8_t((word << 1) ^ ((word & 0x80) ? generator : 0));
+    }
     return acc;
 }
 /** The names the weather families call (kept so their call sites stay as they are). */

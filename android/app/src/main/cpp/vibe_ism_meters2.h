@@ -189,21 +189,21 @@ namespace energycount {
 inline bool frame(const uint8_t* p, std::vector<Reading>& out) {
     const uint16_t crc = kit::crc16r(p, 39, 0x8408, 0xFFFF) ^ 0xFFFF;
     if ((crc & 0xFF) != p[39] || (crc >> 8) != p[40]) return false;
-    auto nib = [&](int k) { return uint64_t((k & 1) ? p[k / 2] & 0xF : p[k / 2] >> 4); };
-    auto field = [&](int from, int to) { uint64_t v = 0; for (int k = from; k <= to; ++k) v = v << 4 | nib(k); return v; };
-    if (field(9, 12) || field(17, 23) || field(62, 66) || nib(77)) return false;
-    const int id = int(field(1, 4));
-    const uint64_t secs = field(59, 61) << 16 | field(5, 8), secsOn = field(71, 73) << 16 | field(13, 16);
-    const uint64_t ws = field(67, 70) << 28 | field(24, 30);
-    const double watts = field(31, 34) / 10.0, maxW = field(35, 38) / 10.0;
+    // a field = `bits` bits from bit `at` (nibble k starts at bit 4k), big-endian
+    auto field = [&](int at, int bits) { uint64_t v = 0; for (int i = at; i < at + bits; ++i) v = v << 1 | ((p[i >> 3] >> (7 - (i & 7))) & 1); return v; };
+    if (field(36, 16) || field(68, 28) || field(248, 20) || field(308, 4)) return false;   // the zero fields
+    const int id = int(field(4, 16));
+    const uint64_t secs = field(236, 12) << 16 | field(20, 16), secsOn = field(284, 12) << 16 | field(52, 16);
+    const uint64_t ws = field(268, 16) << 28 | field(96, 28);
+    const double watts = field(124, 16) / 10.0, maxW = field(140, 16) / 10.0;
     Reading r;
     r.kind = "energy"; r.make = "Voltcraft"; r.model = "EnergyCount 3000";
     r.pubId = std::to_string(id);
     r.watts = watts;
     r.extra = kit::fmt1v(ws / 3.6e6, 3) + " kWh \xc2\xb7 peak " + kit::fmt1v(maxW, 1) + " W";
     r.fact("id", (long long)id); r.fact("watts", watts); r.fact("peak_watts", maxW); r.fact("kwh", ws / 3.6e6);
-    r.fact("kwh_second", field(39, 44) / 3.6e6); r.fact("seconds", (long long)secs); r.fact("seconds_on", (long long)secsOn);
-    r.fact("resets", (long long)field(74, 75)); r.fact("state_flags", (long long)nib(76));
+    r.fact("kwh_second", field(156, 24) / 3.6e6); r.fact("seconds", (long long)secs); r.fact("seconds_on", (long long)secsOn);
+    r.fact("resets", (long long)field(296, 8)); r.fact("state_flags", (long long)field(304, 4));
     out.push_back(r);
     return true;
 }

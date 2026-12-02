@@ -238,8 +238,12 @@ inline std::string devId(const uint8_t* p) {
 /** A half-percent byte (0–200) as words: "50 %", "7.5 %". */
 inline std::string halfPct(int raw) { return raw % 2 ? kit::fmt1v(raw / 2.0, 1) + " %" : std::to_string(raw / 2) + " %"; }
 inline std::string zoneWord(int z) {
-    if (z == 0xF9) return "heating"; if (z == 0xFA) return "hot water"; if (z == 0xFC) return "boiler";
-    return "zone " + std::to_string(z);
+    switch (z) {
+        case 0xF9: return "heating";
+        case 0xFA: return "hot water";
+        case 0xFC: return "boiler";
+        default: return "zone " + std::to_string(z);
+    }
 }
 inline double centi(const uint8_t* p) { return int16_t(uint16_t(p[0] << 8 | p[1])) / 100.0; }
 
