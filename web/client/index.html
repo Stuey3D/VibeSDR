@@ -5470,6 +5470,9 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <label for="nr">NOISE REDUCTION<span class="sqlVfoTag" id="nrVfoA" hidden>VFO A</span></label>
     <input type="range" id="nr" min="0" max="100" value="0">
     <span class="val" id="nrVal">OFF</span>
+    <!-- ★★★ ADAPTIVE NR (Stuart 12-02): the slider becomes the MAXIMUM; the NR backs off from it while the station is
+         strong and comes back up to it when it fades into hiss. Shown only by a server that reports it (nrAuto). -->
+    <button class="btn" id="nrAuto" hidden title="Adaptive NR — the slider is the most noise reduction you want; while the station is strong the NR backs off from it (more of the music's detail), and when it fades into hiss it comes straight back up to the slider. The status bar shows the level in use (NR75, NR40 …).">Adaptive NR</button>
   </div>
   <div class="mrow">
     <label>AUTO NOTCH<span class="sqlVfoTag" id="notchVfoA" hidden>VFO A</span></label>

@@ -301,8 +301,38 @@ void VoiceNR::applyStrength() {
 
 void VoiceNR::setStrength(float s) {
     if (!(s >= 0.0f)) s = 0.0f;
-    strength_ = std::min(s, 2.0f);
-    applyStrength();
+    userStrength_ = std::min(s, 2.0f);
+    if (!auto_) { strength_ = userStrength_; applyStrength(); }
+}
+
+/* ★★★ NR AUTO (Stuart 12-02: "when the station comes in super strong the NR won't be needed as much so it could back off
+ *     and then when it fades and the hiss kicks in it ramps up"). The slider is the MAXIMUM; the strength actually used
+ *     follows the channel's SNR (setChannelSnrDb — VibeServer's sig.snr, passband over noise in the same bandwidth):
+ *     ≤ kAutoLoDb → the whole slider, ≥ kAutoHiDb → kAutoFloor of it (a little hiss shaping stays), a raised-cosine
+ *     between. UP fast (τ 0.25 s: catch the hiss as a fade lets it in), DOWN slow (τ 4 s: no pumping) — and never more
+ *     than ~1 dB of floor per frame, so the gain floor glides. Unknown SNR (NaN) = the whole slider (as AUTO off).
+ *     Everything else — the broadcast-music hint, the carrier-aware fade — reads the strength in use, so they stack:
+ *     strong → light NR with full instrument protection; fading → the slider's NR, and the fade eases the hiss down. */
+float VoiceNR::autoFactor(float snrDb) {
+    if (!std::isfinite(snrDb)) return 1.0f;
+    if (snrDb <= kAutoLoDb) return 1.0f;
+    if (snrDb >= kAutoHiDb) return kAutoFloor;
+    const float t = (snrDb - kAutoLoDb) / (kAutoHiDb - kAutoLoDb);
+    const float c = 0.5f + 0.5f * std::cos(3.14159265f * t);           // 1 → 0
+    return kAutoFloor + (1.0f - kAutoFloor) * c;
+}
+
+void VoiceNR::autoStep_() {
+    if (!auto_) { if (strength_ != userStrength_) { strength_ = userStrength_; applyStrength(); } return; }
+    float target = userStrength_ * autoFactor(snrDb_);
+    // ★ hysteresis: a target within 0.04 of where we are is where we are — the SNR's own wander does not pump the NR
+    if (std::fabs(target - strength_) < 0.04f) target = strength_;
+    const float dt = (float)h_ / rate_;
+    const float a = target > strength_ ? 1.0f - std::exp(-dt / 0.25f) : 1.0f - std::exp(-dt / 4.0f);
+    float next = strength_ + a * (target - strength_);
+    const float maxStep = 0.03f;                                          // ≈ 1 dB of floor per frame at most
+    next = std::max(strength_ - maxStep, std::min(strength_ + maxStep, next));
+    if (std::fabs(next - strength_) > 1e-5f) { strength_ = next; applyStrength(); }
 }
 
 void VoiceNR::reset() {
@@ -410,6 +440,7 @@ void VoiceNR::fadeFrame_() {
 void VoiceNR::runFrame() {
     const int N = n_, H = h_, K = k_;
     compensateGain_();
+    autoStep_();
     // ── analysis window (SIMD) ──
     for (int i = 0; i < N; i += 4) vst(frame_ + i, vmul(vld(in_ + i), vld(win_ + i)));
     std::memmove(in_, in_ + H, sizeof(float) * (N - H));
@@ -990,6 +1021,8 @@ void  vibe_voicenr_configure(void* h, int sr) { if (h) static_cast<VoiceNR*>(h)-
 void  vibe_voicenr_set_strength(void* h, float s) { if (h) static_cast<VoiceNR*>(h)->setStrength(s); }
 void  vibe_voicenr_reset(void* h) { if (h) static_cast<VoiceNR*>(h)->reset(); }
 void  vibe_voicenr_set_broadcast_hint(void* h, int on) { if (h) static_cast<VoiceNR*>(h)->setBroadcastHint(on != 0); }
+void  vibe_voicenr_set_auto(void* h, int on) { if (h) static_cast<VoiceNR*>(h)->setAuto(on != 0); }
+void  vibe_voicenr_set_channel_snr(void* h, float db) { if (h) static_cast<VoiceNR*>(h)->setChannelSnrDb(db); }
 void  vibe_voicenr_set_levels(void* h, float gainDb, float carrierDb) { if (h) { static_cast<VoiceNR*>(h)->setInputGainDb(gainDb); static_cast<VoiceNR*>(h)->setCarrierDb(carrierDb); } }
 void  vibe_voicenr_process(void* h, float* io, int n) { if (h && io && n > 0) static_cast<VoiceNR*>(h)->process(io, n); }
 int   vibe_voicenr_latency(void* h) { return h ? static_cast<VoiceNR*>(h)->latency() : 0; }

@@ -8907,6 +8907,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::atomic<float> nrCpuPct{0.0f};      // rolling CPU% (NR time / wall time)
     std::mutex         nrMtx;
     vibedsp::VoiceNR*  nrEng = nullptr;
+    std::atomic<bool>  nrAutoShared_{false};            // ★★★ Adaptive NR on the shared dial (the `nr` message's `auto`)
+    std::atomic<float> sharedChanSnr_{NAN}, nrLiveShared_{-1.0f};
     double nrBusyNs = 0.0, nrWallNs = 0.0;  // CPU% accumulators
 
     // Auto notch (NLMS adaptive line enhancer). Mono only; off by default.
@@ -11344,6 +11346,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         VisitTally visit;   // ★ see VisitTally — what this listener actually did
         float             nrStrength = 0.5f;
         std::atomic<bool> nrMusic{false};      // ★★ AM-family mode in a broadcast band (vibebands::amBroadcastMusic) — set in clientRetune
+        std::atomic<bool> nrAuto{false};       // ★★★ ADAPTIVE NR (the `nr` message's `auto`) — the slider becomes the maximum
+        std::atomic<float> chanSnr{NAN};       // ★★★ this listener's sig.snr, as last measured (spectrum thread) — what Adaptive NR follows
+        std::atomic<float> nrLive{-1.0f};      // ★★★ the NR strength in use (VoiceNR::strengthInUse) — reported in `sig` as nrLive
         double            deempTau = -1.0;      // <0 = never set; leave the pipeline's own default
         std::atomic<bool> nfmVoice{true};       // ★ NFM Voice (300 Hz-3 kHz) vs Raw — re-applied on every rebuild
         std::atomic<bool> stereoOn{true};
@@ -13656,7 +13661,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 // ★★★ the receive chain's levels for THIS block (this callback runs inside c->rx's feed): the AGC gain, so the
                 //     noise estimate follows every AGC move, and the AM carrier for the carrier-aware fade
                 if (c->rx) { c->nrEng->setInputGainDb(c->rx->audioGainDb()); c->nrEng->setCarrierDb(c->rx->carrierDb()); }
+                c->nrEng->setAuto(c->nrAuto.load(std::memory_order_relaxed));                 // ★★★ Adaptive NR
+                c->nrEng->setChannelSnrDb(c->chanSnr.load(std::memory_order_relaxed));
                 c->nrEng->process(fx.data(), (int)fx.size());
+                c->nrLive.store(c->nrEng->strengthInUse(), std::memory_order_relaxed);
             }
             out = fx.data();
             outFrames = (int)fx.size();
@@ -18045,6 +18053,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     float mySnr = NAN;                       // ★ b101 channel SNR (chanSnrDb above)
                     if (const auto& c = p.dsp) {
                         mySnr = chanSnrDb(c->snrFloor, c->vfoHz - rtlCenter.load() - hwOffsetHz(), c->bwHz);
+                        c->chanSnr.store(mySnr, std::memory_order_relaxed);   // ★★★ for Adaptive NR (onClientAudio)
                         const double off = c->vfoHz - rtlCenter.load() - hwOffsetHz();
                         const int cb = (int)llround(off / binHz);
                         const int hw2 = std::max(1, (int)(c->bwHz / 2.0 / binHz));
@@ -18061,6 +18070,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         c->visit.observe(c->vfoHz, c->bwHz, pk - floorDb, (long long)time(nullptr));
                     } else if (peak > -1e8f) {
                         mySnr = chanSnrDb(sharedSnrFloor_, audioFreq.load() - rtlCenter.load() - hwOffsetHz(), vfoBwHz.load());
+                        sharedChanSnr_.store(mySnr, std::memory_order_relaxed);   // ★★★ for the shared NR's Adaptive mode
                         /* ★★★ AND ON EVERY OTHER RADIO. Without a ClientDsp there is one VFO and
                          *  this listener hears it, so ITS passband peak is their signal. This
                          *  branch did not exist, and that is the whole reason the Heard column was
@@ -18110,10 +18120,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                         }
                     }
                     // ★ b101 `cal` (meterCalDb): dB to ADD to chan/chanB for DISPLAY — absent when the gain cannot be read.
-                    char calF[48] = "";
+                    char calF[80] = "";
                     { int w = 0;
                       if (std::isfinite(meterCal)) w += snprintf(calF + w, sizeof calF - w, ",\"cal\":%.1f", meterCal);
-                      if (std::isfinite(mySnr))    snprintf(calF + w, sizeof calF - w, ",\"snr\":%.1f", (double)mySnr); }
+                      if (std::isfinite(mySnr))    w += snprintf(calF + w, sizeof calF - w, ",\"snr\":%.1f", (double)mySnr);
+                      // ★★★ ADAPTIVE NR: the strength in use right now (only while it is on) — the status badge's NRnn
+                      const float live = p.dsp ? (p.dsp->nrAuto.load(std::memory_order_relaxed) && p.dsp->nrOn.load(std::memory_order_relaxed)
+                                                  ? p.dsp->nrLive.load(std::memory_order_relaxed) : -1.0f)
+                                               : (nrAutoShared_.load(std::memory_order_relaxed) && nrOn.load(std::memory_order_relaxed)
+                                                  ? nrLiveShared_.load(std::memory_order_relaxed) : -1.0f);
+                      if (live >= 0.0f) snprintf(calF + w, sizeof calF - w, ",\"nrLive\":%.3f", (double)live); }
                     if (chanB > -1e8f)
                         snprintf(sb, sizeof sb, "{\"type\":\"sig\",\"chan\":%.1f,\"floor\":%.1f,\"chanB\":%.1f%s}",
                                  mine, floorDb, (double)chanB, calF);
@@ -23554,8 +23570,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     nrEng->setBroadcastHint(amFam && vibebands::inAmBroadcastBand(audioFreq.load()));
                     nrEng->setInputGainDb(rx.audioGainDb());   // ★★★ the shared demodulator's AGC gain and AM carrier for this block
                     nrEng->setCarrierDb(rx.carrierDb());
+                    nrEng->setAuto(nrAutoShared_.load(std::memory_order_relaxed));   // ★★★ Adaptive NR on the shared dial
+                    nrEng->setChannelSnrDb(sharedChanSnr_.load(std::memory_order_relaxed));
                 }
                 nrEng->process(nrOut.data(), count);
+                nrLiveShared_.store(nrEng->strengthInUse(), std::memory_order_relaxed);
                 auto t1 = std::chrono::steady_clock::now();
                 nrBusyNs += std::chrono::duration<double, std::nano>(t1 - t0).count();
                 nrWallNs += (double)count / AUDIO_SR * 1e9;
@@ -25323,7 +25342,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                  *     value gets no answer, so the ring dies on its first lap. */
                 const bool wasOn = me->nrOn.load();
                 const float wasSt = me->nrStrength;
+                const bool wasAuto = me->nrAuto.load();
                 me->nrOn.store(jsonOn(msg));
+                // ★★★ ADAPTIVE NR — a field old servers ignore; a message without it leaves the setting as it is
+                if (msg.find("\"auto\"") != std::string::npos) me->nrAuto.store(jsonOn(msg, "auto"));
                 double st;
                 if (jsonNum(msg, "strength", st)) {
                     /* ★★★ 1.4, NOT 1.0 — CLAMPING HERE IS WHAT MADE THE SLIDER AN ON/OFF SWITCH.
@@ -25339,7 +25361,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 }
                 if (!me->nrOn.load()) { std::lock_guard<std::mutex> lk(me->fxMtx);
                                         if (me->nrEng) me->nrEng->reset(); }
-                if (me->nrOn.load() != wasOn || me->nrStrength != wasSt)
+                if (me->nrOn.load() != wasOn || me->nrStrength != wasSt || me->nrAuto.load() != wasAuto)
                     deferHwInfo(sock);   // ★ AND SAY SO — a CHANGE only, once the slider stops (deferHwInfo)
                 return;
             }
@@ -28025,13 +28047,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             //     it was worse: every listener's page echoed every broadcast, so two pages doubled the ring each lap.
             const bool wasOn = nrOn.load();
             const float wasSt = vsDesiredNrStrength();
+            const bool wasAuto = nrAutoShared_.load();
             LocalSdrShim::instance().setNR(jsonOn(msg));
+            if (msg.find("\"auto\"") != std::string::npos) nrAutoShared_.store(jsonOn(msg, "auto"));   // ★★★ Adaptive NR
             // ★ Same 1.4 ceiling as the per-listener path above, and for the same reason —
             //   two copies of one clamp, so they must move together or the shared radio keeps
             //   the bug the per-client path just lost.
             if (jsonNum(msg, "strength", v))
                 LocalSdrShim::instance().setNrStrength((float)std::max(0.0, std::min(2.0, v)));
-            if (nrOn.load() != wasOn || vsDesiredNrStrength() != wasSt)
+            if (nrOn.load() != wasOn || vsDesiredNrStrength() != wasSt || nrAutoShared_.load() != wasAuto)
                 deferHwInfo(nullptr);   // ★ AND SAY SO — shared, so everybody's; once the slider stops (deferHwInfo)
             return;
         }
@@ -28952,6 +28976,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (myDsp) j += ",\"nrStrength\":" + std::to_string(myDsp->nrStrength);
         else if (vsDesiredNrStrength() >= 0.0f)
             j += ",\"nrStrength\":" + std::to_string(vsDesiredNrStrength());
+        // ★★★ ADAPTIVE NR's switch (absent from an older server = not offered; the clients hide the button then)
+        j += std::string(",\"nrAuto\":") + ((myDsp ? myDsp->nrAuto.load() : nrAutoShared_.load()) ? "true" : "false");
         // ★★ Tri-state on the wire as well as in the store: these are only meaningful once
         //    somebody has chosen, and the RSP ones only exist on an RSP at all. Omitting the
         //    key says "no opinion", which is the truth and is what the client must not

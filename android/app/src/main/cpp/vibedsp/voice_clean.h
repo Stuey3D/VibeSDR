@@ -55,7 +55,19 @@ public:
     void configure(int sampleRate);
     /** 0 .. 2.0 (clamped): 0 = untouched, 0.5 ≈ 5.5 dB, 0.75–1.0 ≈ 8.4 dB, 1.4 ≈ 10 dB (the old engine's top), 2.0 deeper. */
     void setStrength(float s);
-    float strength() const { return strength_; }
+    float strength() const { return userStrength_; }
+    /** The strength actually in use (= strength() unless AUTO has backed it off). */
+    float strengthInUse() const { return strength_; }
+    /** ★★★ NR AUTO: the slider becomes the maximum; the strength in use follows the channel SNR (setChannelSnrDb). Off by
+     *  default — off is today's behaviour exactly. */
+    void setAuto(bool on) { auto_ = on; }
+    bool autoOn() const { return auto_; }
+    /** The channel's SNR in dB (VibeServer's sig.snr: passband power over the noise in the same bandwidth); NaN = unknown.
+     *  Call per block (or whenever it is measured). */
+    void setChannelSnrDb(float db) { snrDb_ = db; }
+    /** AUTO's strength curve (a pure function — tests): the fraction of the slider used at this SNR. */
+    static float autoFactor(float snrDb);
+    static constexpr float kAutoLoDb = 12.0f, kAutoHiDb = 32.0f, kAutoFloor = 0.2f;
     /** Forget the noise estimate and the audio in flight (on/off, retune). */
     void reset();
     /** In place: n samples in, the same n out, delayed by latency(). */
@@ -91,7 +103,9 @@ private:
     int rate_ = 0, n_ = 0, h_ = 0, k_ = 0, kp_ = 0;   // frame, hop, bins, bins padded to 4
     int frameOverride_ = 0;
     int pos_ = 0, frames_ = 0, subLen_ = 0, subCount_ = 0, subFilled_ = 0;
-    float strength_ = 0.5f;
+    float strength_ = 0.5f, userStrength_ = 0.5f, snrDb_ = NAN;
+    bool auto_ = false;
+    void autoStep_();
     float gmin_ = 0.0f, extraDb_ = 0.0f, xiMin_ = 0.0f, q_ = 0.0f, aRel_ = 0.0f;
     float aNoise_ = 0, aPbar_ = 0, aDD_ = 0, aPs_ = 0;
     void* fft_ = nullptr;                 // PFFFT_Setup*
@@ -177,6 +191,9 @@ void  vibe_voicenr_set_strength(void* h, float s);
 void  vibe_voicenr_reset(void* h);
 /** 1 = AM-family mode inside a broadcast band (music likely): see VoiceNR::setBroadcastHint. */
 void  vibe_voicenr_set_broadcast_hint(void* h, int on);
+/** NR AUTO on/off, and the channel SNR (dB, NaN = unknown) it follows. */
+void  vibe_voicenr_set_auto(void* h, int on);
+void  vibe_voicenr_set_channel_snr(void* h, float db);
 /** The receive chain's levels for the next block: AGC gain (dB) and the AM carrier (dB, NaN = not AM). */
 void  vibe_voicenr_set_levels(void* h, float gainDb, float carrierDb);
 void  vibe_voicenr_process(void* h, float* io, int n);

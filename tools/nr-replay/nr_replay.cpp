@@ -18,14 +18,15 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+#include <algorithm>
 using namespace vibedsp;
 using M = RxPipeline::Mode;
-struct Sink { std::vector<float> mono; std::vector<float> lv; RxPipeline* p = nullptr; };
+struct Sink { std::vector<float> mono; std::vector<float> lv; RxPipeline* p = nullptr; float snr = NAN; };
 static void audioCb(void* c, const float* pcm, int frames, int ch, int) {
     auto* s = (Sink*)c;
     for (int i = 0; i < frames; ++i) s->mono.push_back(ch == 2 ? 0.5f * (pcm[2 * i] + pcm[2 * i + 1]) : pcm[i]);
     // ★ the NR's per-block readouts, exactly as the server's audio callback reads them (RxPipeline::audioGainDb / carrierDb)
-    s->lv.push_back((float)frames); s->lv.push_back(s->p->audioGainDb()); s->lv.push_back(s->p->carrierDb());
+    s->lv.push_back((float)frames); s->lv.push_back(s->p->audioGainDb()); s->lv.push_back(s->p->carrierDb()); s->lv.push_back(s->snr);
 }
 int main(int argc, char** argv) {
     if (argc < 4) { std::fprintf(stderr, "usage: nr_replay <iq.u8> <usb|lsb|am|sam|sau|sal> <out.wav> [seconds]\n"); return 2; }
@@ -50,7 +51,38 @@ int main(int argc, char** argv) {
     p.start(rate, 1024, 10.0, 48000, cb);
     p.setAmAutoBandwidth(false);
     p.setTune(dialOff, m, bw);
-    for (size_t i = 0; i < z.size(); i += rate / 50) p.feed(z.data() + i, (int)std::min<size_t>(rate / 50, z.size() - i));
+    /* ★ sig.snr as the server computes it (local_sdr_shim.cpp chanSnrDb): power in ±bw/2 around the dial over the noise
+     *  in the same bandwidth — the noise from the 10th percentile of the bins outside the channel (here: the rest of this
+     *  48 kHz capture, the server uses ±max(50 kHz, 4·bw)), minimum statistics (+1 dB/s), +4.5 dB — on a 4096-point
+     *  spectrum averaged like the server's rows. Written as the 4th sidecar column (what AUTO follows). */
+    const int NF = 4096; ComplexFFT fft(NF); std::vector<cf32> fin(NF), fout(NF); std::vector<float> avg(NF, 0.0f), win(NF);
+    for (int k = 0; k < NF; ++k) win[k] = (float)(0.5 - 0.5 * std::cos(2 * M_PI * k / NF));
+    float floorDb = NAN; bool haveAvg = false;
+    const double binHz = (double)rate / NF;
+    for (size_t i = 0; i < z.size(); i += rate / 50) {
+        if (i + rate / 50 >= (size_t)NF) {
+            const size_t a = i + rate / 50 - NF;
+            for (int k = 0; k < NF; ++k) fin[k] = (a + k < z.size() ? z[a + k] : cf32(0, 0)) * win[k];
+            fft.forward(fin.data(), fout.data());
+            for (int k = 0; k < NF; ++k) { const float pw = std::norm(fout[k]); avg[k] = haveAvg ? 0.75f * avg[k] + 0.25f * pw : pw; }
+            haveAvg = true;
+            auto binOf = [&](double hz) { int b = (int)std::lround(hz / binHz); return (b % NF + NF) % NF; };
+            const int hw2 = std::max(1, (int)(bw / 2.0 / binHz));
+            double lin = 0; for (int o = -hw2; o <= hw2; ++o) lin += avg[binOf(dialOff + o * binHz)];
+            std::vector<float> ws;
+            for (int k = -NF / 2 + NF / 16; k < NF / 2 - NF / 16; k += 2) {
+                const double hz = k * binHz;
+                if (std::fabs(hz - dialOff) <= (hw2 + 1) * binHz) continue;
+                ws.push_back(10.0f * std::log10(avg[binOf(hz)] + 1e-30f));
+            }
+            std::nth_element(ws.begin(), ws.begin() + ws.size() / 10, ws.end());
+            const float fNow = ws[ws.size() / 10];
+            floorDb = std::isfinite(floorDb) ? std::min(fNow, floorDb + 0.02f) : fNow;   // +1 dB/s
+            const double nLin = (2 * hw2 + 1) * std::pow(10.0, (floorDb + 4.5) / 10.0);
+            s.snr = (float)std::max(0.0, 10.0 * std::log10(lin / nLin));
+        }
+        p.feed(z.data() + i, (int)std::min<size_t>(rate / 50, z.size() - i));
+    }
     p.stop();
     FILE* o = std::fopen(argv[3], "wb"); if (!o) return 1;
     const unsigned n = (unsigned)s.mono.size(), bytes = n * 4;
@@ -58,7 +90,7 @@ int main(int argc, char** argv) {
     std::fwrite("RIFF", 1, 4, o); u32(36 + bytes); std::fwrite("WAVEfmt ", 1, 8, o); u32(16); u16(3); u16(1);
     u32(48000); u32(48000 * 4); u16(4); u16(32); std::fwrite("data", 1, 4, o); u32(bytes);
     std::fwrite(s.mono.data(), 4, n, o); std::fclose(o);
-    // sidecar <out.wav>.lv: float triplets (frames, AGC gain dB, carrier dB or NaN) per audio callback
+    // sidecar <out.wav>.lv: float quads (frames, AGC gain dB, carrier dB or NaN, channel SNR dB) per audio callback
     { FILE* l = std::fopen((std::string(argv[3]) + ".lv").c_str(), "wb"); if (l) { std::fwrite(s.lv.data(), 4, s.lv.size(), l); std::fclose(l); } }
     double e = 0; float pk = 0; for (float v : s.mono) { e += (double)v * v; pk = std::max(pk, std::fabs(v)); }
     std::fprintf(stderr, "%s %s: %.1f s of audio, rms %.4f, peak %.3f\n", argv[1], mode.c_str(), n / 48000.0, std::sqrt(e / std::max(1u, n)), pk);

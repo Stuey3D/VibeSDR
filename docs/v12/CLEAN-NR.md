@@ -208,6 +208,24 @@ it fades to silence".
 - Apps on audio-only servers (UberSDR): no receive chain, so no gain or carrier to hand over — these two do not apply
   there; the in-app local dongle goes through the server code and gets both.
 
+### Adaptive NR (b101-nr-auto)
+
+A button beside the NR slider ("Adaptive NR", web `#nrAuto`, app AudioSheet; lit while on). The slider is the MAXIMUM;
+`VoiceNR::setAuto` makes the strength in use follow the channel SNR (`setChannelSnrDb` ← VibeServer's `sig.snr`,
+passband over the noise in the same bandwidth): ≤ 12 dB → the whole slider, ≥ 32 dB → 20 % of it, a raised cosine
+between (`autoFactor`, pure, tested). Up τ 0.25 s, down τ 4 s, ≤ ~1 dB of floor per frame, a 0.04 dead band so a steady
+station holds still; never above the slider; unknown SNR = the whole slider; off = today's NR exactly (tested
+bit-identical). Protocol: the `nr` message gains `auto` (old servers ignore it; a message without it leaves the setting),
+hwinfo reports `nrAuto` (absent = not offered → no button), `sig` carries `nrLive` (the strength in use, only while
+Adaptive is on) → the badge shows NRnn (the slider % in use), moving on ≥ 5 points or after 1 s settled.
+**Stacking**: the broadcast-music hint, its progressive protection and the carrier-aware fade all read the strength IN
+USE — strong: light NR with full instrument protection; fading: the slider's NR and the fade eases the hiss down.
+Measured (real chain; fixed vs adaptive at the same slider): 6150 strong-passage instruments −3.3 → −1.9 dB at 75 %,
+−5.1 → −2.3 at 100 %, level in fades −6.6 → −6.4 / −9.0 → −8.8 dB; 6130 −1.7 → −1.1, −2.4 → −1.3 (fades −7.4 → −7.1,
+−10.4 → −9.9). Speech barely moves (pauses pull it straight back up): 5505 −9.6 → −9.0 dB at 75 %.
+Not yet: VFO B (its own NR keeps the fixed slider); the in-app local dongle; the app's on-device NR on UberSDR — possible
+(UberSDR sends the channel SNR with every audio packet) but that NR is an on/off key at strength 1.0 with no slider.
+
 ### The slider's top quarter (strength 1.4 → 2.0)
 
 The app's slider is 20 steps: levels 1–12 = strength 0–1.0, 12–15 = 1.0–1.4, and 15–20 were clamped at 1.4 — the top

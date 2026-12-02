@@ -635,7 +635,9 @@ export interface SpectrumCallbacks {
     /** ★★ V12 the modes this server's AUTO (bandwidth) can act on, for this listener (bwAuto.ts); [] = older server. */
     autoBwModes?: string[];
     imsBlend?: number;
-    nrStrength?: number;      // 0..1.4 (>1 = over-subtraction), absent = never set
+    nrStrength?: number;      // 0..2.0 (>1 = over-suppression), absent = never set
+    /** ★★★ Adaptive NR's switch; absent = a server without it (hide the button). */
+    nrAuto?: boolean;
     rfNotch?: boolean; dabNotch?: boolean; rfAgc?: boolean;
     /** ★ TWO SEPARATE BIAS-TEES: `biasT` is the dongle's, `rspBiasT` the RSP's. Different
      *  hardware, different setter, different button — never fold them into one field. */
@@ -659,7 +661,7 @@ export interface SpectrumCallbacks {
    *  derives from a spectrum frame — a frame's resolution is whatever the user zoomed to. */
   /** ★ b101 `calDb` — the server's meter calibration (dB to ADD for display; undefined = none, an older server or a
    *  radio whose gain cannot be read). See meterCalDb in local_sdr_shim.cpp. */
-  onSigStat?: (chanDb: number, floorDb: number, chanBDb?: number, calDb?: number, snrDb?: number) => void;
+  onSigStat?: (chanDb: number, floorDb: number, chanBDb?: number, calDb?: number, snrDb?: number, nrLive?: number) => void;
   /** ★ The CONVERTER, once a second — see the 'adc' message. `clip` is the percentage of samples
    *  ON THE RAIL, which is the figure that decides harm; the peak can read a comfortable -1 dBFS
    *  a moment before the front end is 7% railed. */
@@ -2058,6 +2060,7 @@ export class SpectrumClient {
             autobwHz: typeof msg.autobwHz === 'number' ? msg.autobwHz : undefined,
             autoBwModes: parseAutoBwModes(msg.autoBwModes),   // ★★ V12 where the AUTO key is drawn
             nrStrength: typeof msg.nrStrength === 'number' ? msg.nrStrength : undefined,
+            nrAuto:   typeof msg.nrAuto   === 'boolean' ? msg.nrAuto   : undefined,
             rfNotch:  typeof msg.rfNotch  === 'boolean' ? msg.rfNotch  : undefined,
             dabNotch: typeof msg.dabNotch === 'boolean' ? msg.dabNotch : undefined,
             biasT:    typeof msg.biasT    === 'boolean' ? msg.biasT    : undefined,
@@ -2267,7 +2270,8 @@ export class SpectrumClient {
         // ★ b101 `cal` = the meter calibration (display only — see meterCalDb in the server).
         this.cb.onSigStat?.(Number(msg.chan), Number(msg.floor), typeof msg.chanB === 'number' ? msg.chanB : undefined,
                             typeof msg.cal === 'number' && Number.isFinite(msg.cal) ? msg.cal : undefined,
-                            typeof msg.snr === 'number' && Number.isFinite(msg.snr) ? msg.snr : undefined);   // ★ b101 channel SNR
+                            typeof msg.snr === 'number' && Number.isFinite(msg.snr) ? msg.snr : undefined,   // ★ b101 channel SNR
+                            typeof msg.nrLive === 'number' && Number.isFinite(msg.nrLive) ? msg.nrLive : undefined);   // ★★★ Adaptive NR's level in use
         break;
       case 'adc':
         this.cb.onAdcStat?.(Number(msg.peak), Number(msg.clip));
@@ -2964,7 +2968,8 @@ export class SpectrumClient {
     if (this.abOn && this.abSel === 'B') { this.lastLocalWatchAt = performance.now(); this._send({ type: 'watch', id: 1, sql: db, sqlOn: vsSqlOn(db) }); return; }
     this._send(vsSquelchMsg(db));
   }
-  setNr(on: boolean, strength: number) { this._send({ type: 'nr', on, strength }); }
+  /** ★★★ `auto` = Adaptive NR (omitted = leave the server's setting as it is; an older server ignores it). */
+  setNr(on: boolean, strength: number, auto?: boolean) { this._send(auto === undefined ? { type: 'nr', on, strength } : { type: 'nr', on, strength, auto }); }
   setNotch(on: boolean) { this._send({ type: 'notch', on }); }
   /** tau in seconds: 0 = off, 50e-6 or 75e-6. */
   setDeemph(tau: number) { this._send({ type: 'deemph', tau }); }

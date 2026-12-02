@@ -894,13 +894,22 @@ function PhoneGlyph({ color }: { color: string }) {
  *  ★ Tapping opens the audio sheet, so the badge is the way to the thing it is warning about
  *    rather than a dead ornament.
  */
+/** ★★★ ADAPTIVE NR's live level for the NR badge ("NR75", "NR40" …) — set by SDRScreen, read by every DspBadges (a tiny
+ *  store, so the many status rows that draw the badge need no new prop). '' = the plain "NR". */
+let nrBadgeText = '';
+const nrBadgeSubs = new Set<() => void>();
+export function setNrBadgeText(t: string) { if (t !== nrBadgeText) { nrBadgeText = t; nrBadgeSubs.forEach((f) => f()); } }
+function useNrBadgeText(): string {
+  return React.useSyncExternalStore((cb) => { nrBadgeSubs.add(cb); return () => { nrBadgeSubs.delete(cb); }; }, () => nrBadgeText);
+}
 export function DspBadges({ nr, nb, an, onPress, font, color }:
     { nr?: boolean; nb?: boolean; an?: boolean; onPress?: () => void;
       font?: string; color?: string }) {
   const ct = useFaceplate().chassis;
   const sd = React.useContext(StatusDisplayContext);
   const on: string[] = [];
-  if (nr) on.push('NR');
+  const nrText = useNrBadgeText();
+  if (nr) on.push(nrText || 'NR');
   if (nb) on.push('NB');
   if (an) on.push('AN');
   if (!on.length) return null;                 // ★ the ordinary case costs nothing

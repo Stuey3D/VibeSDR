@@ -951,10 +951,11 @@ export abstract class VibeServerWsClient {
   /** ★★★ beta93 VFO B's OWN NR / auto notch / blanker (vfoAB.ts msgDspB — watch, id 1). The listener's own, so not behind
    *  ask-before-tuning (the watch message never is). */
   setVfoBDsp(d: { nr?: boolean; nrStrength?: number; notch?: boolean; nbx?: boolean }) { this.ab.setDspB(d); }
-  setNrEnabled(on: boolean, strength?: number) {
+  setNrEnabled(on: boolean, strength?: number, auto?: boolean) {
     const m: Record<string, unknown> = { type: 'nr', on };
     // Server clamps to 0..1 itself; send only when we have a value so "toggle" stays a toggle.
     if (typeof strength === 'number' && Number.isFinite(strength)) m.strength = strength;
+    if (typeof auto === 'boolean') m.auto = auto;   // ★★★ Adaptive NR — an older server ignores it
     this._sendCtl(m);
   }
   /** ★★★ ON/OFF GOES OUT IN WORDS (vibeSquelch.ts). `db` alone with "<= -100 = off" made every
@@ -1081,6 +1082,8 @@ export abstract class VibeServerWsClient {
   /** ★★★ b101 the server's CHANNEL SNR (`sig.snr`, dB): passband power over the noise power in the same bandwidth —
    *  UberSDR's definition (chanSnrDb in local_sdr_shim.cpp). NaN from an older server. */
   sigSnrDb = NaN;
+  /** ★★★ Adaptive NR's strength in use (`sig.nrLive`), NaN = not running / older server. */
+  sigNrLive = NaN;
   setNotch(on: boolean)    { this._sendCtl({ type: 'notch', on }); }
   // ── The broadcast-FM treatments (VibeServer 3.1) ────────────────────────────────────────────
   // ★★★ FOUR FAULTS, FOUR SWITCHES, and they are NOT interchangeable: NR answers continuous NOISE,
@@ -2702,6 +2705,7 @@ export abstract class VibeServerWsClient {
       { const f = Number(msg.floor); if (Number.isFinite(f) && f > -500) this.sigFloorDb = f; }
       // ★ b101 channel SNR — VFO A's; while B is the meter's it is not B's, so the app falls back to B's chan − floor
       this.sigSnrDb = this.abActive !== 'B' && typeof msg.snr === 'number' && Number.isFinite(msg.snr) ? msg.snr : NaN;
+      this.sigNrLive = typeof msg.nrLive === 'number' && Number.isFinite(msg.nrLive) ? msg.nrLive : NaN;
       // ★★ V12 VFO A/B round 3: `chan` is VFO A's, `chanB` (with a VFO B, on a current server) VFO B's — each row's own.
       const cb = typeof msg.chanB === 'number' && Number.isFinite(msg.chanB) ? msg.chanB : NaN;
       if (Number.isFinite(c) && c > -500) { this.sigChanADb = c; this.sigChanBDb = cb; this.sigVfoAt = Date.now(); }
