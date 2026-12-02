@@ -77,9 +77,19 @@ inline void skipped(const char* mode, double tag, double slotUtc, const char* wh
  *              decoding a very busy band): always "behind".
  *  A WORK / STARVED verdict for a skip made while the last decode was running is given when that decode ENDS (its own CPU
  *  time is only known then) — at most one decode later than before.
+ *    REPLAYED — (b101, 2026-12-02) the activity gate opened and handed its HELD audio over at once (Spotter::goLive →
+ *              Engine::heldReplay), or a window was skipped while held windows were still queued or decoding. Not the
+ *              CPU and not a capture jump: never "behind", never fed to the load ladder, and its slot line says "held
+ *              audio replayed (gate opened)" — never "the capture ran ahead of real time".
  *  Use (any slotted engine): handed(lane) when a window is handed to the worker; skip(lane, slotSec, workerBusy) when one
  *  is skipped; begin() / end() around each decode on the worker. Thread-safe (atomics; one feeder, one worker). */
-struct SkipKinds { uint64_t burst = 0, starved = 0, work = 0; };
+struct SkipKinds { uint64_t burst = 0, starved = 0, work = 0, replayed = 0; };
+
+/** The slot line's words for a SkipClassifier kind. */
+inline const char* skipWhy(int k) {
+    return k == 0 ? "burst: the capture ran ahead of real time" : k == 1 ? "starved: the last window not yet picked up"
+         : k == 3 ? "held audio replayed (gate opened)" : "the last window still decoding";
+}
 
 class SkipClassifier {
 public:
@@ -89,8 +99,12 @@ public:
     static double nowSec() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
     /** A window handed over (feeder thread). `lane`: the period / submode it belongs to (0 for a one-period engine). */
     void handed(int lane = 0) { last_[idx(lane)].store(nowSec(), std::memory_order_relaxed); }
-    /** A window skipped (feeder thread). @return the kind, or -1 = decided when the running decode ends. */
-    int skip(int lane, double slotSec, bool workerBusy) {
+    /** The gate's held audio is being replayed (feeder thread): every skip until replay(false) is REPLAYED. */
+    void replay(bool on) { replay_.store(on, std::memory_order_relaxed); }
+    /** A window skipped (feeder thread). `held`: held windows of this engine are still waiting or decoding.
+     *  @return the kind (0 burst, 1 starved, 3 replayed), or -1 = decided when the running decode ends. */
+    int skip(int lane, double slotSec, bool workerBusy, bool held = false) {
+        if (held || replay_.load(std::memory_order_relaxed)) { replayed_.fetch_add(1, std::memory_order_relaxed); return 3; }
         const double last = last_[idx(lane)].load(std::memory_order_relaxed);
         if (last > 0 && nowSec() - last < kBurstFrac * slotSec) { burst_.fetch_add(1, std::memory_order_relaxed); return 0; }
         if (!workerBusy) { starved_.fetch_add(1, std::memory_order_relaxed); return 1; }
@@ -109,13 +123,14 @@ public:
     }
     SkipKinds kinds() const {
         SkipKinds k; k.burst = burst_.load(std::memory_order_relaxed); k.starved = starved_.load(std::memory_order_relaxed);
-        k.work = work_.load(std::memory_order_relaxed);
+        k.work = work_.load(std::memory_order_relaxed); k.replayed = replayed_.load(std::memory_order_relaxed);
         return k;
     }
 private:
     static int idx(int lane) { return lane < 0 ? 0 : lane % kLanes; }
     std::atomic<double> last_[kLanes] = {};
-    std::atomic<uint64_t> burst_{0}, starved_{0}, work_{0}, deferred_{0};
+    std::atomic<uint64_t> burst_{0}, starved_{0}, work_{0}, deferred_{0}, replayed_{0};
+    std::atomic<bool> replay_{false};
     double w0_ = 0, c0_ = 0;   // the worker's own
 };
 

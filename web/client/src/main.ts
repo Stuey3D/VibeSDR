@@ -317,7 +317,7 @@ const explainMod = lazyModule(() => import('./lazy/explainText'), 'EXPLAIN');
 import { cwHasWpmRange, cwWpmText, cwAgeText } from '../../../src/utils/cwFormat';
 import { RTTY_WAITING, rttyShort, rttyJoin } from './rttySkim';   // ★★ V12 the RTTY skimmer's rows and card
 import { callHtml, wireQrz } from './qrzLink';
-import { autoBwOffered, shownEdges, type BwAutoState } from '../../../src/services/bwAuto';
+import { autoBwOffered, autoBwPassMode, autoBwRestate, shownEdges, type BwAutoState } from '../../../src/services/bwAuto';
 import { groupChanged, linkOnArrival, rememberLink, type LinkMemory } from '../../../src/services/bwLink';   // ★★ b101 SYNC follows the mode   // ★★ V12 the AUTO key
 import { amSyncOffered, amSyncLines, isAmFamily, AM_SYNC_NAME, isAmSync, type AmSyncId, type AmSyncState } from '../../../src/services/amSync';
 import { sortModes } from '../../../src/utils/modeOrder';   // ★★ one order for the mode keys, web + app (11-20)
@@ -1040,6 +1040,7 @@ async function loadAudioPolicy(httpBase: string) {
   srvLan = false;
   srvSharedDial = false;
   dialModeNow = 'exclusive';   // ★ a new receiver's dial is unknown until it says
+  autoBwRestated = false;      // ★★ b101 a new receiver: the remembered AUTO is stated to it again
   adsbCap = null;              // ★ an older server (or no answer) draws no ADS-B control
   ismCap = null;               // ★ …nor an ISM one
   ndbCap = null;               // ★ …nor an NDB one
@@ -2472,13 +2473,14 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       // ★ ONLY WHEN THE SERVER ACTUALLY STATED IT. `!!s.autobw` turned "not reported" into "off"
       //   — see the note in onDspState. An older server that says nothing leaves the button alone.
       if (typeof s.autobw === 'boolean') {
-        srvAutoBw = s.autobw;
+        srvAutoBw = s.autobw; srvAutoBwMode = String(spec?.mode ?? '');   // ★ b101 the report is the CURRENT mode's AUTO
         setToggleTo('autoBwBtn', s.autobw, 'autobw',
                     (on) => on ? 'AUTO BW ON' : 'AUTO BW OFF');
         setToggleTo('bwAuto', s.autobw, 'autobw', () => 'AUTO');   // ★★ V12 the same switch
       }
       // ★★ V12 where the AUTO key is drawn — the server's list, never ours (bwAuto.ts)
       if (s.autoBwModes) { autoBwModesSrv = s.autoBwModes; syncBw(); }
+      restateAutoBw(typeof s.autobw === 'boolean' ? s.autobw : undefined);   // ★★ b101 the listener's remembered AUTO
       // ★ The RSP front-end notches, which are sticky in exactly the same way and were the
       //   other half of the same report. Absent = the server has no opinion; leave the
       //   control alone rather than inventing an "off" it never said.
@@ -22020,6 +22022,7 @@ const recentPress = new Map<string, number>();
  *  ★★ Not-yet-known stays `undefined` rather than `false`, so "no report seen" and "reported off"
  *     cannot be confused — that conflation is what made the stale pref look authoritative. */
 let srvAutoBw: boolean | undefined;
+let srvAutoBwMode = '';   // ★ b101 the mode srvAutoBw was reported in (WFM's and the passband's differ on one pipeline)
 
 function setToggleTo(id: string, on: boolean, prefKey?: string,
                      label?: (on: boolean) => string) {
@@ -22271,12 +22274,14 @@ function buildMenu() {
   toggle('autoBwBtn', (on) => {
     $('autoBwBtn').textContent = on ? 'AUTO BW ON' : 'AUTO BW OFF';
     spec!.setAutoBw(on);
+    rememberAutoBw(on);   // ★★ b101 a press is the listener's choice — remembered between sessions
     setToggleTo('bwAuto', on, 'autobw', () => 'AUTO'); syncBw();   // ★★ V12 the AUTO key is the same switch
   }, 'autobw', srvAutoBw ?? false, /*pushOnInit=*/false);
   // ★★ V12 THE AUTO KEY by the bandwidth sliders (#bwAuto) — the same per-listener server switch as AUTO BW above; each
   //    keeps the other in step. Shown only where the server lists the mode (syncBw).
   toggle('bwAuto', (on) => {
     spec!.setAutoBw(on);
+    rememberAutoBw(on);   // ★★ b101 a press is the listener's choice — remembered between sessions
     setToggleTo('autoBwBtn', on, 'autobw', (v) => v ? 'AUTO BW ON' : 'AUTO BW OFF');
     syncBw();
   }, 'autobw', srvAutoBw ?? false, /*pushOnInit=*/false);
@@ -23062,6 +23067,32 @@ function bwLinkFollowMode() {
 let autoBwModesSrv: string[] = [];
 let bwAutoState: BwAutoState | null = null;
 const autoOn = () => !$('bwAuto').hidden && $('bwAuto').classList.contains('on');
+/* ★★ b101 THE LISTENER'S AUTO, REMEMBERED BETWEEN SESSIONS (Stuart 12-02: "auto bandwidth should be remembered between
+ *  sessions too"; the rules in bwAuto.ts autoBwRestate). `autoBwPass` is written ONLY by a press of AUTO in the AM family,
+ *  SSB or CW — never by a server report (setToggleTo's `autobw` follows the server) and never by a slider drag (off for
+ *  this session only). Stated once a connection, the first time the dial is in one of those modes; a joiner on a
+ *  shared dial adopts the room's instead. WFM's A-BW is the Broadcast FM row, which the server remembers. */
+const AUTO_BW_PASS_KEY = 'autoBwPass';
+let autoBwRestated = false;
+function rememberAutoBw(on: boolean) {
+  if (!spec || !autoBwPassMode(autoBwModesSrv, spec.mode)) return;
+  savePref(AUTO_BW_PASS_KEY, on);
+  autoBwRestated = true;   // ★ pressed before the restate: the press stands
+}
+/** `server`: the server's report for the dial's current mode (undefined = none with this call). */
+function restateAutoBw(server: boolean | undefined) {
+  if (autoBwRestated || !spec || !autoBwPassMode(autoBwModesSrv, spec.mode)) return;
+  if (srvSharedDial && listenerCount <= 0) return;   // ★ a shared dial, the room not counted yet: decide when it is
+  const want = autoBwRestate({ modes: autoBwModesSrv, mode: spec.mode, want: prefs()[AUTO_BW_PASS_KEY], server,
+                               joiner: srvSharedDial && listenerCount - listenerAway > 1 });
+  autoBwRestated = true;   // ★ once: what the listener presses after this is theirs, live
+  if (want === null) return;
+  spec.setAutoBw(want);
+  srvAutoBw = want;
+  setToggleTo('bwAuto', want, 'autobw', () => 'AUTO');
+  setToggleTo('autoBwBtn', want, 'autobw', (v) => v ? 'AUTO BW ON' : 'AUTO BW OFF');
+  syncBw();
+}
 /** A drag is a manual override: AUTO goes off for this session, then the edge moves as it always did. */
 function autoOffForDrag() {
   if (!autoOn() || !spec) return;
@@ -23115,6 +23146,9 @@ function syncBw() {
   const edgeMin = spec.mode === 'wfm' ? WFM_MIN_BW_HZ / 2 : 0;
   lo.min = String(edgeMin); lo.max = String(max); lo.step = String(step);
   hi.min = String(edgeMin); hi.max = String(max); hi.step = String(step);
+  // ★★ b101 the remembered AUTO, the first time this connection's dial is in the AM family / SSB / CW (a mode change
+  //    lands here); the report counts only if it was made in this mode
+  restateAutoBw(srvAutoBwMode === String(spec.mode) ? srvAutoBw : undefined);
   // ★★ V12 AUTO: drawn only where the server lists this mode; while it cuts, the sliders SHOW its edges (never sent)
   setHidden($('bwAuto'), !autoBwOffered(autoBwModesSrv, spec.mode));
   const shown = shownEdges({ low: spec.bandwidthLow, high: spec.bandwidthHigh }, autoOn(), bwAutoState);

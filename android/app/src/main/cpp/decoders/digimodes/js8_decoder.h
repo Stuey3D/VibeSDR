@@ -169,10 +169,19 @@ struct Js8Spot {
 };
 
 /* ★★★ THE LIVE DECODER. Fed audio on the host's decode thread (process returns at once); every enabled submode's
- *  window is cut from ONE ring by capture time (slot boundary .. + period), copied, and queued for ONE worker
- *  thread. A submode whose previous window is still queued or decoding is SKIPPED AND COUNTED for that slot, never
- *  waited for. RAM: the ring (int16, the longest window + 3 s: 33 s = 0.8 MB at 12 kHz) and one float window per
- *  enabled submode (Normal 0.72 MB, Fast 0.48, Turbo 0.29, Slow 1.44) + waterfalls (~1 MB all four). */
+ *  window is cut from ONE ring by capture time (slot boundary .. + period) and queued — as its RING OFFSET, not a copy —
+ *  for ONE worker thread, which copies it out of the ring when it gets to it. In real time a submode whose previous
+ *  window is still queued or decoding is SKIPPED AND COUNTED for that slot, never waited for.
+ *  ★★★ HELD AUDIO (b101, 2026-12-02): JS8's activity gate (js8.h gateSec 30) holds ~32 s while a dial is idle and, when it
+ *  lights, hands the whole hold over at once (Spotter::goLive). With one `queued` flag a lane, the first Turbo/Fast
+ *  window of that dump queued and every later one was skipped — losing the NEWEST windows, the very ones holding the
+ *  signal that opened the gate. Now, between heldReplay(true) and heldReplay(false), a lane keeps a small queue of
+ *  windows (kHoldSec / period + 1: Turbo 6, Fast 4, Normal 3, Slow 2) and decodes them oldest → newest, none skipped;
+ *  a skip while held windows are in flight is "held audio replayed (gate opened)" (slot_log.h), never "the capture ran
+ *  ahead", and never reaches the load ladder.
+ *  RAM: the ring (int16, the longest window + 3 s + kHoldSec: 63 s = 1.5 MB at 12 kHz) and ONE float window the size of
+ *  the longest (the worker decodes one lane at a time: Slow 1.44 MB) + waterfalls (~1 MB all four) — 0.8 MB less than
+ *  the old per-lane copies (Normal 0.72, Fast 0.48, Turbo 0.29, Slow 1.44 MB) with the old 33 s ring. */
 class Js8Decoder {
 public:
     Js8Decoder(int sampleRate, unsigned submodeMask = kJs8AllSubmodes);
@@ -195,23 +204,41 @@ public:
     std::atomic<unsigned> reanchors{0};
     std::atomic<double>   lastDecodeMs{0};
 
+    /** ★★ The activity gate's held audio is being fed (Spotter::goLive, through Engine::heldReplay): windows cut until
+     *  heldReplay(false) queue per lane (up to laneCap) instead of skipping. Feeder thread. */
+    void heldReplay(bool on);
+    /** Seconds of audio the gate may hold and replay at once (js8.h gateSec: Slow's period). */
+    static constexpr double kHoldSec = 30.0;
+    /** Windows a lane may have waiting or decoding while held audio replays: kHoldSec / period + 1. */
+    static int laneCap(Js8Submode s) { return (int)std::ceil(kHoldSec / js8Info(s).period - 1e-9) + 1; }
+    /** Windows of this lane waiting or decoding now (tests). */
+    int pending(Js8Submode s);
+
 private:
+    struct Win {
+        int64_t i0 = 0;             // ring offset (absolute sample count) of the slot boundary
+        double slotUtc = 0, readyUtc = 0;
+        bool held = false;          // cut from the gate's held audio
+    };
     struct Lane {
         Js8Submode sub;
         std::unique_ptr<Js8SlotDecoder> dec;
-        std::vector<float> work;
         double nextSlot = NAN;
-        bool queued = false;        // a window waits or is being decoded
-        double slotUtc = 0, readyUtc = 0;
+        std::deque<Win> waiting;    // m_: cut, not yet picked up (oldest first)
+        bool decoding = false;      // m_: the worker is on one of this lane's windows
+        bool decodingHeld = false;  // m_: …and it was held audio
+        int cap = 1;
     };
     template <typename F> void ingest(int count, double captureUtc, F sample);
     void cutWindows(double captureUtc);
     void workerLoop();
-    void runLane(Lane& l);
+    void runLane(Lane& l, const Win& w);
 
     int rate_;
     std::vector<Lane> lanes_;
-    std::vector<int16_t> ring_;
+    std::vector<int16_t> ring_;     // ★ written under m_ (the worker copies windows out of it)
+    std::vector<float> work_;       // the worker's one window (the longest lane's size)
+    bool replaying_ = false;        // feeder thread: heldReplay(true) .. (false)
     int64_t total_ = 0, floor_ = 0;
     double utc0_ = 0;
     bool anchored_ = false;

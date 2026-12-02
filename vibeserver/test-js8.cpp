@@ -295,6 +295,67 @@ int main() {
         ok(live.slotsSkipped.load() == 0, "nothing skipped on this machine");
     }
 
+    /* ★★★ b101 (2026-12-02) HELD AUDIO: JS8's activity gate holds ~32 s while a dial is idle and, when it lights, hands the
+     *  whole hold over at once (Spotter::goLive). One `queued` flag a lane kept the hold's FIRST Turbo / Fast window and
+     *  skipped the rest — the newest, which hold the signal that opened the gate. A station only in the hold's LAST
+     *  Turbo and Fast windows must decode; nothing skipped; no skip ever read as a burst or the CPU. */
+    std::printf("5b. held audio: a 32 s gate hold handed over at once, the signal only in its newest windows\n");
+    for (int withReplay = 0; withReplay < 2; ++withReplay) {
+        Js8Decoder live(kFs, js8Bit(Js8Submode::Turbo) | js8Bit(Js8Submode::Fast));
+        std::mutex mx; std::vector<Js8Spot> spots;
+        live.onDecode = [&](const Js8Spot& s) { std::lock_guard<std::mutex> lk(mx); spots.push_back(s); };
+        const double utc0 = 1792998000.0 - 2.0;               // the hold starts 2 s before a whole minute (the lead-in)
+        std::vector<double> band((size_t)(32 * kFs), 0.0);
+        auto put = [&](const char* call, Js8Submode s, double slotFromMinute) {
+            Tx t = heartbeat(call, "IO91");
+            uint8_t info[87], tones[79]; js8Info87(t.bits72, t.flags, info); js8Tones(info, s, tones);
+            js8Add(band, tones, s, s == Js8Submode::Turbo ? 800.0 : 1600.0, 2.0 + slotFromMinute + js8Info(s).startDelay, -8, 0.3);
+        };
+        put("G0TRB", Js8Submode::Turbo, 24.0);                // Turbo's 5th window of the hold (24..30 s) — its last whole one
+        put("G0FST", Js8Submode::Fast, 20.0);                 // Fast's 3rd (20..30 s) — its last whole one
+        noise(band, rng);
+        std::vector<int16_t> pcm(band.size());
+        for (size_t i = 0; i < band.size(); ++i) pcm[i] = (int16_t)std::max(-32768.0, std::min(32767.0, band[i] * 32768.0));
+        // ★ the replay: every 20 ms block stamped with its own capture time, all at once (goLive's loop), no pauses
+        if (withReplay) live.heldReplay(true);
+        const int blk = 240;
+        for (size_t i = 0; i + blk <= pcm.size(); i += blk) live.process(pcm.data() + i, blk, utc0 + (double)(i + blk) / kFs);
+        if (withReplay) live.heldReplay(false);
+        const int turboCap = Js8Decoder::laneCap(Js8Submode::Turbo), fastCap = Js8Decoder::laneCap(Js8Submode::Fast);
+        for (int w = 0; w < 400 && live.slotsDecoded.load() + live.slotsSkipped.load() < 5 + 3; ++w) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        bool trb = false, fst = false;
+        { std::lock_guard<std::mutex> lk(mx); for (const Js8Spot& s : spots) { trb |= s.frame.from == "G0TRB"; fst |= s.frame.from == "G0FST"; } }
+        const SkipKinds k = live.skipKinds();
+        std::printf("    %s: decoded %u, skipped %u (burst %llu, starved %llu, work %llu, replayed %llu); G0TRB %s, G0FST %s\n",
+                    withReplay ? "held replay" : "as live (the old path)", live.slotsDecoded.load(), live.slotsSkipped.load(),
+                    (unsigned long long)k.burst, (unsigned long long)k.starved, (unsigned long long)k.work, (unsigned long long)k.replayed,
+                    trb ? "decoded" : "missed", fst ? "decoded" : "missed");
+        if (!withReplay) {
+            ok(live.slotsSkipped.load() > 0, "fed as live audio (no heldReplay): a burst still skips (skip, never wait — unchanged)");
+            ok(k.replayed == 0, "…and none of those skips is called REPLAYED");
+            continue;
+        }
+        ok(turboCap == 6 && fastCap == 4 && Js8Decoder::laneCap(Js8Submode::Normal) == 3 && Js8Decoder::laneCap(Js8Submode::Slow) == 2,
+           "lane caps = 30 s / period + 1: Turbo 6, Fast 4, Normal 3, Slow 2");
+        ok(trb && fst, "the station in the hold's NEWEST Turbo and Fast windows decoded (was skipped)");
+        ok(live.slotsSkipped.load() == 0 && live.slotsDecoded.load() == 5 + 3, "every window of the hold decoded, oldest to newest: 5 Turbo + 3 Fast, none skipped");
+        ok(k.burst == 0 && k.starved == 0 && k.work == 0, "no skip read as a burst or the CPU behind");
+        // ★ idle afterwards: nothing waits, nothing decodes
+        const unsigned d0 = live.slotsDecoded.load();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        ok(live.pending(Js8Submode::Turbo) == 0 && live.pending(Js8Submode::Fast) == 0 && live.slotsDecoded.load() == d0,
+           "idle after the replay: no window waiting, no decode running");
+    }
+    {   // the classifier: a skip while held audio replays, or with held windows in flight, is REPLAYED (never fed to the ladder)
+        SkipClassifier c;
+        c.handed(0);
+        c.replay(true);
+        ok(c.skip(0, 10.0, true) == 3 && c.kinds().replayed == 1 && c.kinds().burst == 0, "a skip during a replay: REPLAYED, not a burst");
+        c.replay(false);
+        ok(c.skip(0, 10.0, false, true) == 3 && c.kinds().replayed == 2, "a skip with held windows still in flight: REPLAYED");
+        ok(std::string(skipWhy(3)) == "held audio replayed (gate opened)", "its slot line: \"held audio replayed (gate opened)\"");
+    }
+
 
     std::printf("6. real JS8 off the air (Stuart's UberSDR, 2026-10-26 07:30 UTC) against STUEY3D's PSKReporter reports\n");
     if (const char* dir = std::getenv("VIBE_TEST_AUDIO")) {

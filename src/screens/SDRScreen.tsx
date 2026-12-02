@@ -221,7 +221,7 @@ import { freedvOffered, freedvVts, FREEDV_LABEL, FREEDV_NAME, type FreeDvChoice,
 import { m17Offered, m17Line, M17_LABEL, M17_NAME, type M17State } from '../services/m17';   // ★ V12 M17
 import { dvsigOffered, dvsigLine, DVSIG_LABEL, DVSIG_NAME, type DvState } from '../services/dvsig';   // ★ V12 DV ID
 import DvsigPanel from '../components/DvsigPanel';   // ★ V12 the DV ID box
-import { autoBwOffered, shownEdges, type BwAutoState } from '../services/bwAuto';
+import { autoBwOffered, autoBwPassMode, autoBwRestate, shownEdges, type BwAutoState } from '../services/bwAuto';
 import { edgeInfoFor } from '../utils/edgeLabels';
 import { isServerBlanker, nrBadgeText } from '../constants/nrBadge';   // ★★ b101 the NR badge's words   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
@@ -484,6 +484,8 @@ const SQL_AUTO_KEY = 'lsv_squelch_auto';
  *  not a property of one radio. Stuart, 2026-09-27: "default it to voice to avoid nasty static and
  *  then when user switches it in the audio menu then it is remembered for next time". Absent = Voice. */
 const NFM_VOICE_KEY = 'lsv_nfm_voice';
+/** ★★ b101 the listener's passband AUTO (AM family, SSB, CW), remembered between sessions — '1' / '0' (bwAuto.ts autoBwRestate). */
+const AUTO_BW_PASS_KEY = 'lsv_autobw_pass';
 /** ★ V12 BINAURAL TUNING — the listener's choice, '1' on; absent/'0' off (the default: it changes what you hear). */
 const BINAURAL_KEY = 'lsv_binaural';
 /** ★★ V12 VFO A/B's STEREO switch (lower VFO left / higher right) — remembered per device like binaural; absent = ON. */
@@ -2220,6 +2222,46 @@ export default function SDRScreen({ route, navigation }: Props) {
   const onFmAutoBw = useCallback((on: boolean) => {
     setFmAutoBw(on); fmClient()?.setAutoBw?.(on);
   }, [fmClient]);
+  /* ★★ b101 THE LISTENER'S AUTO, REMEMBERED BETWEEN SESSIONS (Stuart 12-02: "auto bandwidth should be remembered between
+   *  sessions too"; the rules: bwAuto.ts autoBwRestate). The passband AUTO of the AM family, SSB and CW is one switch on
+   *  the server, so one remembered choice — saved only on a PRESS of AUTO in one of those modes (never from the server's
+   *  report, never from a slider drag: that is off for this session), and stated once a connection, the first time the
+   *  dial is in one of them. A joiner on a shared dial adopts the room's. WFM's A-BW is the Broadcast FM row, which the
+   *  server remembers (and fmWantRef states on this phone's own dongle). Any server that lists the mode in autoBwModes —
+   *  this phone's dongle included; OWRX/Kiwi/UberSDR and an older VibeServer list nothing, so nothing is sent. */
+  const autoBwPassWantRef = useRef<boolean | null>(null);
+  const autoBwPassSentRef = useRef(false);
+  const autoBwReportRef = useRef<{ mode: string; on: boolean } | null>(null);   // the server's last word, and its mode
+  const autoBwModesRef = useRef<string[]>([]);
+  const [autoBwPassLoaded, setAutoBwPassLoaded] = useState(false);
+  useEffect(() => {
+    AsyncStorage.getItem(AUTO_BW_PASS_KEY).then((v) => {
+      if (v === '1' || v === '0') autoBwPassWantRef.current = v === '1';
+    }).catch(() => {}).finally(() => setAutoBwPassLoaded(true));
+  }, []);
+  const tryRestateAutoBw = useCallback(() => {
+    if (autoBwPassSentRef.current) return;
+    const mode = client.current?.getStatus().mode;
+    const modes = autoBwModesRef.current;
+    if (!autoBwPassMode(modes, mode)) return;                 // not here yet (WFM, an older server): wait
+    const d = dialStateRef.current;
+    if (!d || (d.mode !== 'exclusive' && !(d.listeners > 0))) return;   // the room not known yet: decide when it is
+    const rep = autoBwReportRef.current;
+    const want = autoBwRestate({ modes, mode, want: autoBwPassWantRef.current ?? undefined,
+                                 server: rep && rep.mode === String(mode) ? rep.on : undefined,
+                                 joiner: d.mode !== 'exclusive' && d.listeners - (d.away ?? 0) > 1 });
+    autoBwPassSentRef.current = true;   // ★ once: what the listener presses after this is theirs, live
+    if (want === null) return;
+    fmClient()?.setAutoBw?.(want); setFmAutoBw(want);
+  }, [fmClient]);
+  /** A PRESS of AUTO (the key by the sliders, or AUTO BW in the audio menu) — remembered when it is the passband's. */
+  const onAutoBwPress = useCallback((on: boolean) => {
+    onFmAutoBw(on);
+    if (!autoBwPassMode(autoBwModesRef.current, client.current?.getStatus().mode)) return;
+    autoBwPassWantRef.current = on;
+    autoBwPassSentRef.current = true;   // ★ pressed before the restate: the press stands
+    AsyncStorage.setItem(AUTO_BW_PASS_KEY, on ? '1' : '0').catch(() => {});
+  }, [onFmAutoBw]);
   /* ★★★ STATE THE REMEMBERED TREATMENTS ONCE THE RADIO HAS OWNED UP TO HAVING THEM.
    *
    *  `vibeFmDsp` goes true when hwinfo carries them, which is also the moment onFmDsp has painted
@@ -6159,6 +6201,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** ★ Each user number's `since` stamp as last heard — a change means the number has passed to somebody new. */
   const dialSinceRef = useRef<Map<number, number>>(new Map());
   useEffect(() => { dialStateRef.current = dialState; }, [dialState]);
+  // ★★ b101 the remembered AUTO, when the mode, the server's list, the room or the stored choice arrive (tryRestateAutoBw)
+  useEffect(() => { tryRestateAutoBw(); }, [dialState, status.mode, autoBwModes, autoBwPassLoaded, tryRestateAutoBw]);
   /* ★★★ ASK BEFORE TUNING (docs/TUNING-ETIQUETTE.md, Stuart 2026-10-21). The server says this listener may not move
    *  the shared dial yet (dial.tuneLocked) — so a tuning control is dimmed, and reaching for one does not tune: the
    *  CHAT key flashes and the shared-tuner banner flashes "ASK IN CHAT BEFORE TUNING". askGate() is asked at the top
@@ -8538,6 +8582,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         // ★ A NEW SESSION starts at the server's default NFM audio, so the remembered choice must
         //   be stated again on this connection — see onFmDsp.
         nfmVoiceSentRef.current = false;
+        autoBwPassSentRef.current = false; autoBwReportRef.current = null;   // ★★ b101 the remembered AUTO, stated again
         // ★ V12 FreeDV: a new socket asks for the receiver's report again (the server answers once it is in FreeDV)
         if (client.current?.getStatus().mode === 'freedv') client.current?.freedvSub?.(null);
         if (client.current?.getStatus().mode === 'm17') client.current?.m17Status?.();   // ★ V12 M17 likewise
@@ -9518,8 +9563,12 @@ export default function SDRScreen({ route, navigation }: Props) {
         setFmNr(st.wsp); setFmIms(st.ims); setFmCeq(st.ceq); setFmNb(st.nb);
         // ★ Only when the server actually stated it — see the note on onFmDsp. A server that says
         //   nothing leaves the button where it is rather than being read as "off".
-        if (typeof st.autobw === 'boolean') setFmAutoBw(st.autobw);
-        if (st.autoBwModes) setAutoBwModes(st.autoBwModes);   // ★★ V12 where the AUTO key is drawn (bwAuto.ts)
+        if (typeof st.autobw === 'boolean') {
+          setFmAutoBw(st.autobw);
+          autoBwReportRef.current = { mode: String(client.current?.getStatus().mode ?? ''), on: st.autobw };   // ★ b101
+        }
+        if (st.autoBwModes) { setAutoBwModes(st.autoBwModes); autoBwModesRef.current = st.autoBwModes; }   // ★★ V12 where the AUTO key is drawn (bwAuto.ts)
+        tryRestateAutoBw();   // ★★ b101 the listener's remembered AUTO, once a connection
         if (typeof st.nbx === 'boolean') setFmNbx(st.nbx);
         /* ★★ THE SERVER SAYS WHAT IT IS DOING; THE LISTENER'S REMEMBERED CHOICE IS STATED ONCE.
          *  A new connection starts at the server's default (Voice). If this listener chose Raw last
@@ -18936,7 +18985,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         /* ★★ V12 AUTO above SYNC — only where this server lists the mode (autoBwModes); the sliders show what AUTO chose
          *  while it cuts; a drag is a manual override, so ModeSelector turns AUTO off first (onAutoBw(false)). */
         autoBw={autoBwOffered(icom ? [] : autoBwModes, status.mode)
-          ? { on: fmAutoBw, onToggle: askWrap(onFmAutoBw), state: bwAutoState } : undefined}
+          ? { on: fmAutoBw, onToggle: askWrap(onAutoBwPress), onDragOff: askWrap(() => onFmAutoBw(false)), state: bwAutoState } : undefined}
         onSelect={onMode}
         onClose={() => setModeSelOpen(false)}
         showServerMaps={(route.params.serverType ?? 'ubersdr') !== 'owrx' && !isLocal && !isKiwi}
@@ -19417,7 +19466,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         stereo={hwStereo}   onStereo={icom || !fmReach ? undefined : askWrap(onHwStereo)}
         fmNr={fmNr}   onFmNr={vibeFmDsp && !icom && fmReach ? askWrap(onFmNr) : undefined}
         fmIms={fmIms} onFmIms={vibeFmDsp && !icom && fmReach ? askWrap(onFmIms) : undefined}
-        fmAutoBw={fmAutoBw} onFmAutoBw={vibeFmDsp && !icom && fmReach ? askWrap(onFmAutoBw) : undefined}
+        fmAutoBw={fmAutoBw} onFmAutoBw={vibeFmDsp && !icom && fmReach ? askWrap(onAutoBwPress) : undefined}
         /* ★★ V12 the AM SYNC line — what the carrier lock and auto bandwidth are doing right now. Its switch MOVED to the
          *  AUTO key by the passband sliders (ModeSelector `autoBw`). */
         amSyncLine={amSyncReadout(amSyncState, status.mode)}

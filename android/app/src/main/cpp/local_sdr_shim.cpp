@@ -46597,6 +46597,10 @@ void LocalSdrShim::applyDesiredDsp(LocalSdrShim::Impl* impl) {
     impl->deempTau = g_dsp.deempTau.load();
     impl->rx.setDeemphasis(impl->deempTau);
     impl->rx.setNfmVoice(g_nfmVoiceShared.load());
+    /* ★★ b101 (2026-12-02) AND THE PASSBAND AUTO (AM family / SSB / CW) — g_autoBwPassOn outlived every fresh Impl while
+     *  its pipeline came back OFF (RxPipeline's default), so after a reopen hwinfo said AUTO on and nothing narrowed.
+     *  The listener's remembered AUTO (bwAuto.ts autoBwRestate) is stated once a connection; this keeps it true after. */
+    impl->rx.setAmAutoBandwidth(g_autoBwPassOn.load(std::memory_order_relaxed));
     // ★ RSP controls, only when this radio IS an RSP and only what was actually chosen.
     if (impl->useSdrplay() && impl->sdrp) {
         if (g_dsp.rspLna.load()      >= 0)    impl->sdrp->setLnaState(g_dsp.rspLna.load());
