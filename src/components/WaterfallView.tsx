@@ -3248,6 +3248,14 @@ function WaterfallView({
     if (!(nominalX >= 0 && nominalX <= width) || !needle || Math.abs(needle.nX - nominalX) < 1) return null;
     const pth = Skia.Path.Make(); pth.moveTo(Math.round(nominalX) + 0.5, BAND_H); pth.lineTo(Math.round(nominalX) + 0.5, height); return pth;
   }, [nominalX, width, height, needle]);
+  /* ★★ b101 A PARKED VFO B is HATCHED across its passband (the web's waterfall.ts: diagonal lines, grey 0.35, 8 apart) —
+   *  a stopped channel, not a weak one. One path per geometry, clipped to the passband when drawn. */
+  const parkedHatch = useMemo(() => {
+    if (!second || !secondVfo?.parked || !(second.hiXc > second.loXc)) return null;
+    const H = height - BAND_H, pth = Skia.Path.Make();
+    for (let x = second.loXc - H; x < second.hiXc; x += 8) { pth.moveTo(x, BAND_H + H); pth.lineTo(x + H, BAND_H); }
+    return { pth, clip: Skia.XYWHRect(second.loXc, BAND_H, second.hiXc - second.loXc, H) };
+  }, [second, secondVfo?.parked, height]);
   const needleEls = useMemo(() => (<>
       {nominalPath && (
         <Path path={nominalPath} style="stroke" strokeWidth={1} color={hexRgba(needleColor, 0.7)}>
@@ -3260,6 +3268,11 @@ function WaterfallView({
           {second.hiXc > second.loXc && (
             <Rect x={second.loXc} y={BAND_H} width={second.hiXc - second.loXc} height={height - BAND_H}
                   color={hexRgba(secondCol, 0.16)} />
+          )}
+          {parkedHatch && (
+            <Group clip={parkedHatch.clip}>
+              <Path path={parkedHatch.pth} style="stroke" strokeWidth={1} color="rgba(160,160,160,0.35)" />
+            </Group>
           )}
           {second.loX >= 0 && second.loX <= width && (
             <Rect x={second.loX - 0.5} y={BAND_H} width={1} height={height - BAND_H} color={hexRgba(secondCol, 0.55)} />
@@ -3342,7 +3355,7 @@ function WaterfallView({
       )}
       </Group>
   </>), [width, height, needle, needleStrip, edgeStrip, needleColor, needleFrost,
-      wallOverlay, centerMarker, centerMarkerColor, second, secondCol, secondOpacity, mainOpacity, nominalPath]);
+      wallOverlay, centerMarker, centerMarkerColor, second, secondCol, secondOpacity, mainOpacity, nominalPath, parkedHatch]);
   const needleCanvas = useMemo(() => (Platform.OS === 'android' ? null : (
     <Canvas style={{ position: 'absolute', left: 0, top: 0, width, height }}>{needleEls}</Canvas>
   )), [width, height, needleEls]);
