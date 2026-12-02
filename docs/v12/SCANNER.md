@@ -409,8 +409,9 @@ list instead (it already tests every channel in its capture on every spectrum fr
 
 - **HF SSB → the voice skimmer** (`vibe_voice_skim.h` + `vibe_voice_core.h`, `src/services/voiceSkim.ts`): FAST "SSB Voice"
   in ~1 s, CONFIRMED "LSB Voice 87%" in a few s, the sideband measured per voice. Off the shared FFT: tier A reads the
-  channeliser's bins directly (≤ 80 Hz bins: RTL 2.4 MS/s, HF+, RSP 2 MS/s — ~0.02 % of an M5 core for 40 m); tier B (the
-  RX888's 989 Hz bins) cuts duty-cycled slices (~1.7 % of an M5 core for all nine HF phone segments). Switch "voiceskim".
+  channeliser's bins directly (≤ 80 Hz bins: RTL 2.4 MS/s, HF+, RSP 2 MS/s — ~0.014 % of an M5 core for 40 m, every 5th block); tier B (the
+  RX888's 989 Hz bins) cuts duty-cycled slices (~0.9 % of an M5 core, 2.3 % of the Lenovo's i5-11300H, for all nine HF phone
+  segments). Switch "voiceskim".
 - **Any other band scan → the channel check** (`rasterActive`): every raster channel inside the capture tested on each
   averaged row (`{"type":"scanwatch"}` → `scanact`) — 130 × 12.5 kHz channels in a 2.4 MS/s row in ~50 µs.
 - **The engine** (`scanner.ts` `WatchView`, state `WATCHING`): tunes straight to a live (CONFIRMED) channel, confirms it on
