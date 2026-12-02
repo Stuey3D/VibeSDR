@@ -296,142 +296,212 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
 } // namespace efergy
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-//  ITRON ERT (encoder receiver transmitter) utility meters, 902–928 MHz — SCM and SCM+. OOK Manchester, ~30.5 µs chips
-//  (16.384 kbit/s). Sources: bemasher, rtlamr wiki "Protocol" (github.com/bemasher/rtlamr/wiki/Protocol): SCM = a 21-bit
-//  preamble 0x1F2A60, then ID high bits · tamper · ERT type · encoder tamper · 24-bit consumption · ID low 24 bits ·
-//  BCH CRC, generator 0x6F63, over the 10 bytes from the third (0 when right); SCM+ = sync 0x16A31E, protocol ID ·
-//  endpoint type · 32-bit endpoint ID · 32-bit consumption · 16-bit tamper · CRC-16 (CCITT poly; rtl_433's scmplus.c
-//  gives the 0x0971 start that matches it) over bytes 2–13. Meter type from the endpoint type's low nibble (rtlamr's
-//  "Compatible meters" page). IDM / NetIDM (interval data): sync 0x16A31C, 92 bytes — endpoint type byte 6, ID bytes 7–10,
-//  last consumption bytes 27–30, CRC-16 (CCITT poly, start 0xD895 per rtl_433's ert_idm.c) over bytes 2–87 = bytes 88–89.
-//  ★ The meter's serial is shown (Stuart, 2026-10-25).
+//  32 768-CHIP/S OOK — the chip slicer the Itron ERT and Neptune R900 decoders share (clean-room rewrite 2026-12-02,
+//  docs/v12/CLEAN-ISM.md). At ~30.5 µs a chip our envelope widens every mark and narrows every space by a similar amount
+//  (measured on the corpus: an isolated 1 reads 35–46 µs, an isolated 0 16–27 µs), enough to miscount runs. The widening
+//  is estimated per run list from its single-chip marks and taken off before counting: a mark of d µs is
+//  round((d − w) / T) chips, a space round((d + w) / T).
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-namespace ert {
+namespace chip32k {
 
-inline const char* meterType(int t) {
+constexpr double kChipUs = 1e6 / 32768.0;
+
+/** The mark widening of a run list: the median single-chip mark minus a chip (0 when there are too few). */
+inline double widening(const Runs& r) {
+    std::vector<int> m;
+    for (int d : r) if (d > 0 && d < 1.7 * kChipUs) m.push_back(d);
+    if (m.size() < 8) return 0;
+    std::nth_element(m.begin(), m.begin() + long(m.size() / 2), m.end());
+    return std::clamp(m[m.size() / 2] - kChipUs, -0.3 * kChipUs, 0.55 * kChipUs);
+}
+/** Chip rows (1 = carrier), the widening `w` taken off; a run of more than `maxChips` ends a row (giving it one chip). */
+inline std::vector<Bits> rows(const Runs& r, double w, int maxChips, size_t minLen) {
+    std::vector<Bits> out(1);
+    for (int d : r) {
+        const double a = d > 0 ? d - w : -d + w;
+        const long n = std::lround(a / kChipUs);
+        if (n < 1 || n > maxChips) {
+            // a long run still gives the row ONE chip of its level: the frame's last chip runs into the idle level
+            if (n > maxChips && !out.back().empty()) out.back().push_back(uint8_t(d > 0));
+            if (out.back().size() >= minLen) out.emplace_back(); else out.back().clear();
+            continue;
+        }
+        for (long k = 0; k < n; ++k) out.back().push_back(uint8_t(d > 0));
+    }
+    if (out.back().size() < minLen) out.pop_back();
+    return out;
+}
+/** Chip rows of a burst for each widening worth trying (the estimate, a little either side, none). */
+inline std::vector<Bits> allRows(const Burst& b, int maxChips, size_t minLen) {
+    std::vector<Bits> out;
+    if (b.ook.empty()) return out;
+    const double w = widening(b.ook);
+    for (double ww : {w, w - 4, w + 4, 0.0})
+        for (auto& row : rows(b.ook, ww, maxChips, minLen)) out.push_back(std::move(row));
+    return out;
+}
+
+} // namespace chip32k
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+//  ITRON ERT UTILITY-METER RADIOS: SCM, SCM+, IDM / NetIDM — clean-room rewrite 2026-12-02 (docs/v12/CLEAN-ISM.md).
+//  Sources: the rtlamr protocol wiki and "Compatible meters" page (github.com/bemasher/rtlamr/wiki), the Itron Centron
+//  technical guide (96-bit SCM), patent WO2007030826, the reveng CRC catalogue, the corpus values, our own CRC checks.
+//  902–928 MHz OOK, Manchester at 32 768 chips/s; a chip pair carrier-then-none = 1. Each message stands alone.
+//   · SCM, 96 bits: sync 1 1111 0010 1010 0110 0000 (21) · ID bits 25–24 (2) · 0 · physical tamper 2 · ERT type 4 ·
+//     encoder tamper 2 · consumption 24 · ID bits 23–0 (24) · check 16 = CRC-16 poly 0x6F63 (MSB first, init 0) of bytes
+//     2–9 (a BCH code).
+//   · SCM+, 16 bytes: 16 A3 · protocol 1E · endpoint type (low nibble = ERT type) · ID 32 · consumption 32 · tamper 16 ·
+//     CRC-16/GENIBUS (poly 0x1021, init FFFF, final XOR FFFF) of bytes 2–13, high byte first.
+//   · IDM / NetIDM, 92 bytes: 16 A3 1C · length 92 · … · endpoint type (byte 6) · ID 32 (7–10) · … · last consumption 32
+//     (27–30) · … · CRC-16/GENIBUS of bytes 2–87 at 88–89. The two share everything on the air; we report what both
+//     agree on: type, ID, the last consumption count.
+//  ERT type → kind: 4, 5, 7, 8 electric; 0, 1, 2, 9, 12 gas; 3, 11, 13 water. The serial is shown (meters may show it).
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+namespace itron {
+
+inline const char* kindOf(int t) {
     switch (t & 0xF) {
         case 4: case 5: case 7: case 8: return "Electric";
         case 0: case 1: case 2: case 9: case 12: return "Gas";
         case 3: case 11: case 13: return "Water";
-        default: return nullptr;
+        default: return "meter";
     }
 }
+inline uint16_t crcMsb(const uint8_t* d, size_t n, uint16_t poly, uint16_t init) {
+    uint16_t c = init;
+    for (size_t i = 0; i < n; ++i) { c ^= uint16_t(d[i] << 8); for (int k = 0; k < 8; ++k) c = uint16_t(c & 0x8000 ? (c << 1) ^ poly : c << 1); }
+    return c;
+}
+inline uint32_t be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
 
-/** Manchester bit rows of a burst at ~30.5 µs chips: both slices, both polarities, both pair phases, both conventions. */
-inline std::vector<Bits> rows(const Burst& b) {
+inline Reading meter(const char* msg, int type, uint32_t id, uint32_t count) {
+    Reading r;
+    r.kind = "energy"; r.make = "Itron ERT"; r.model = std::string(msg) + " " + kindOf(type);
+    r.pubId = std::to_string(id);
+    r.extra = "count " + std::to_string(count);
+    r.fact("id", (long long)id); r.fact("reading", (long long)count); r.fact("type", (long long)(type & 0xF));
+    return r;
+}
+
+/** Manchester bit rows of the chip rows (carrier-then-none = 1), both pair phases. */
+inline std::vector<Bits> bitRows(const Burst& b) {
     std::vector<Bits> out;
-    for (const Bits& chips : kit::nrzRowsAny(b, 30.52, 8, 120))
+    for (const Bits& c : chip32k::allRows(b, 4, 160))
         for (int ph = 0; ph < 2; ++ph) {
-            // a row may hold several Manchester stretches: restart after each violation
-            size_t i = size_t(ph);
-            while (i + 1 < chips.size()) {
-                size_t end = 0;
-                Bits d = kit::manchesterAt(chips, i, 4000, true, &end);
-                if (d.size() >= 60) { out.push_back(d); out.push_back(invert(d)); }
-                i = end + 1;
+            Bits d;
+            for (size_t i = size_t(ph); i + 1 < c.size(); i += 2) {
+                if (c[i] == c[i + 1]) { if (d.size() >= 80) out.push_back(d); d.clear(); continue; }
+                d.push_back(c[i]);
             }
+            if (d.size() >= 80) out.push_back(d);
         }
     return out;
 }
 
 inline bool decode(const Burst& b, std::vector<Reading>& out) {
-    const auto rs = rows(b);
-    for (const Bits& d : rs) {
-        for (size_t s : kit::findAll(d, 0x1F2A60, 21)) {      // SCM
+    for (const Bits& d : bitRows(b)) {
+        // SCM
+        for (size_t s : kit::findAll(d, 0x1F2A60, 21)) {
             if (s + 96 > d.size()) break;
             const auto by = bytesAt(d, s, 12);
-            if (!by[0] && !by[1] && !by[2] && !by[3]) continue;
-            if (crc16(by.data() + 2, 10, 0x6F63, 0) != 0) continue;
-            const uint32_t id = uint32_t(by[2] & 0x06) << 23 | uint32_t(by[7]) << 16 | uint32_t(by[8]) << 8 | by[9];
-            const int type = (by[3] >> 2) & 0xF;
-            const uint32_t cons = uint32_t(by[4]) << 16 | uint32_t(by[5]) << 8 | by[6];
-            Reading r;
-            r.kind = "energy"; r.make = "Itron ERT"; r.model = std::string("SCM ") + (meterType(type) ? meterType(type) : "meter");
-            r.pubId = std::to_string(id);
-            r.extra = "reading " + std::to_string(cons);
-            if (by[3] & 0xC0) r.extra += " \xc2\xb7 tamper";
-            r.fact("id", (long long)id); r.fact("ert_type", (long long)type); r.fact("consumption_data", (long long)cons);
-            r.fact("physical_tamper", (long long)((by[3] & 0xC0) >> 6)); r.fact("encoder_tamper", (long long)(by[3] & 3));
+            if (crcMsb(by.data() + 2, 8, 0x6F63, 0) != uint16_t(by[10] << 8 | by[11])) continue;
+            const uint32_t id = bitsAt(d, s + 21, 2) << 24 | bitsAt(d, s + 56, 24);
+            const uint32_t count = bitsAt(d, s + 32, 24);
+            if (id == 0 && count == 0) continue;
+            Reading r = meter("SCM", int(bitsAt(d, s + 26, 4)), id, count);
+            r.fact("tamper", (long long)(bitsAt(d, s + 24, 2) << 2 | bitsAt(d, s + 30, 2)));
             out.push_back(r);
             return true;
         }
-        for (size_t s : kit::findAll(d, 0x16A31E, 24)) {      // SCM+
-            if (s + 128 > d.size()) break;
-            const auto by = bytesAt(d, s, 16);
-            if (crc16(by.data() + 2, 12, 0x1021, 0x0971) != uint16_t(by[14] << 8 | by[15])) continue;
-            const uint32_t id = uint32_t(by[4]) << 24 | uint32_t(by[5]) << 16 | uint32_t(by[6]) << 8 | by[7];
-            const uint32_t cons = uint32_t(by[8]) << 24 | uint32_t(by[9]) << 16 | uint32_t(by[10]) << 8 | by[11];
-            const char* mt = meterType(by[3]);
-            Reading r;
-            r.kind = "energy"; r.make = "Itron ERT"; r.model = std::string("SCM+ ") + (mt ? mt : "meter");
-            r.pubId = std::to_string(id);
-            r.extra = "reading " + std::to_string(cons);
-            r.fact("id", (long long)id); r.fact("Consumption", (long long)cons);
-            char et[8]; std::snprintf(et, sizeof et, "0x%02X", by[3]); r.fact("EndpointType", et);
-            out.push_back(r);
-            return true;
-        }
-        for (size_t s : kit::findAll(d, 0x16A31C, 24)) {      // IDM / NetIDM: 92 bytes
-            if (s + 90 * 8 > d.size()) break;              // to the end of the CRC (the trailer is not needed)
-            const auto by = bytesAt(d, s, 90);
-            if (crc16(by.data() + 2, 86, 0x1021, 0xD895) != uint16_t(by[88] << 8 | by[89])) continue;
-            const uint32_t id = uint32_t(by[7]) << 24 | uint32_t(by[8]) << 16 | uint32_t(by[9]) << 8 | by[10];
-            const uint32_t last = uint32_t(by[27]) << 24 | uint32_t(by[28]) << 16 | uint32_t(by[29]) << 8 | by[30];
-            const char* mt = meterType(by[6]);
-            Reading r;
-            r.kind = "energy"; r.make = "Itron ERT"; r.model = std::string("IDM ") + (mt ? mt : "meter");
-            r.pubId = std::to_string(id);
-            r.extra = "reading " + std::to_string(last);
-            r.fact("id", (long long)id); r.fact("ERTType", (long long)by[6]); r.fact("LastConsumptionCount", (long long)last);
-            out.push_back(r);
-            return true;
+        // SCM+ and IDM
+        for (size_t s : kit::findAll(d, 0x16A3, 16)) {
+            const int proto = int(bitsAt(d, s + 16, 8));
+            if (proto == 0x1E && s + 128 <= d.size()) {
+                const auto by = bytesAt(d, s, 16);
+                if ((crcMsb(by.data() + 2, 12, 0x1021, 0xFFFF) ^ 0xFFFF) != uint16_t(by[14] << 8 | by[15])) continue;
+                const uint32_t id = be32(by.data() + 4);
+                if (id == 0) continue;
+                Reading r = meter("SCM+", by[3], id, be32(by.data() + 8));
+                r.fact("tamper", (long long)(by[12] << 8 | by[13]));
+                out.push_back(r);
+                return true;
+            }
+            if (proto == 0x1C && s + 90 * 8 <= d.size()) {   // bytes 0–89: the CRC is the last thing we need
+                const auto by = bytesAt(d, s, 90);
+                if (by[3] != 92) continue;
+                if ((crcMsb(by.data() + 2, 86, 0x1021, 0xFFFF) ^ 0xFFFF) != uint16_t(by[88] << 8 | by[89])) continue;
+                const uint32_t id = be32(by.data() + 7);
+                if (id == 0) continue;
+                out.push_back(meter("IDM", by[6], id, be32(by.data() + 27)));
+                return true;
+            }
         }
     }
     return false;
 }
 
-} // namespace ert
+} // namespace itron
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-//  NEPTUNE R900 water-meter radios (E-CODER / MACH 10), 902–928 MHz — OOK, 30 µs chips. Sources: bemasher, rtlamr wiki
-//  "Protocol" § R900 consumption message (ID 32 · unknown 8 · no-use 6 · backflow · consumption 24 · leak · leak now) and
-//  issue #29; the 4-chip → base-6 symbols (0011 0, 0101 1, 0110 2, 1100 3, 1010 4, 1001 5), the 5-bit packing of each
-//  digit pair and the preamble …55 55 55 A9 66 69 65 from rtl_433's neptune_r900.c notes. The 42 symbols, every one of
-//  six valid 4-chip codes, are the check. Consumption: plain binary with 3 wrap bits above it, or six BCD digits on some
-//  meters (T-10) — the frame does not say which, so a value that is valid BCD is shown both ways.
+//  NEPTUNE R900 WATER-METER RADIO (E-CODER R900i, MACH 10 R900, T-10) — clean-room rewrite 2026-12-02 (docs/v12/
+//  CLEAN-ISM.md). Sources: the rtlamr wiki ("R900 consumption message") and issue #29, the corpus write-ups (a fully
+//  worked example), Neptune product literature (FCC ID P2SR900M), our own decoding. 902–928 MHz OOK, 32 768 chips/s, a 1
+//  chip = carrier. Lead-in: alternating chips, then the 32-chip sync 1010 1001 0110 0110 0110 1001 0110 0101. Then 168
+//  chips = 42 symbols of 4 chips, each a base-6 digit — 0011 0, 0101 1, 0110 2, 1100 3, 1010 4, 1001 5 (any other group
+//  is invalid: the only integrity check, ~6 / 16 per symbol). Digits in pairs give 6·a + b (0–35), each written as 5 bits:
+//  105 bits, the first 104 the message: ID 32 · ? 4 · meter type 4 · ? 3 · days without use 3 · backflow 2 ·
+//  consumption 24 · its high bits on binary meters 3 · days with a leak 3 · leak now 2 · 24 more bits (meaning unknown).
+//  Days scale: 0 none, 1 = 1–2, 2 = 3–7, 3 = 8–14, 4 = 15–21, 5 = 22–34, 6 = 35+. Leak now: 0 none, 1 intermittent, 2
+//  continuous. The frame does not say whether the register is binary (E-CODER) or six BCD digits (T-10): the count is
+//  shown as binary, and — our product choice, kept — also as BCD when every digit is 0–9.
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-namespace r900 {
+namespace neptune {
+
+inline int digit(uint32_t sym4) {
+    switch (sym4) { case 0x3: return 0; case 0x5: return 1; case 0x6: return 2; case 0xC: return 3; case 0xA: return 4; case 0x9: return 5; default: return -1; }
+}
+inline const char* daysWord(int v) {
+    static const char* const w[] = {"none", "1-2 days", "3-7 days", "8-14 days", "15-21 days", "22-34 days", "35+ days", "?"};
+    return w[v & 7];
+}
 
 inline bool decode(const Burst& b, std::vector<Reading>& out) {
-    static const int sym[16] = {-1, -1, -1, 0, -1, 1, 2, -1, -1, 5, 4, -1, 3, -1, -1, -1};
-    for (const Bits& row : kit::nrzRowsAny(b, 30.0, 12, 200)) {
-        for (size_t s : kit::findAll(row, 0xA9666965, 32)) {
-            if (s < 24 || bitsAt(row, s - 24, 24) != 0x555555 || s + 32 + 168 > row.size()) continue;
-            Bits pk; bool ok = true;
-            for (size_t k = 0; k < 21 && ok; ++k) {
-                const uint32_t by = bitsAt(row, s + 32 + 8 * k, 8);
-                const int hi = sym[by >> 4], lo = sym[by & 0xF];
-                if (hi < 0 || lo < 0) { ok = false; break; }
-                const int v = 6 * hi + lo;
-                for (int q = 4; q >= 0; --q) pk.push_back((v >> q) & 1);
+    for (const Bits& c : chip32k::allRows(b, 6, 200)) {
+        for (size_t s : kit::findAll(c, 0xA9666965u, 32)) {
+            const size_t at = s + 32;
+            if (at + 168 > c.size()) break;
+            Bits bits;
+            bool ok = true;
+            for (int k = 0; k < 21 && ok; ++k) {
+                const int a = digit(bitsAt(c, at + size_t(8 * k), 4)), d2 = digit(bitsAt(c, at + size_t(8 * k + 4), 4));
+                if (a < 0 || d2 < 0) { ok = false; break; }
+                const int v = 6 * a + d2;
+                for (int i = 4; i >= 0; --i) bits.push_back(uint8_t((v >> i) & 1));
             }
             if (!ok) continue;
-            const auto x = bytesAt(pk, 0, 13);
-            const uint32_t id = uint32_t(x[0]) << 24 | uint32_t(x[1]) << 16 | uint32_t(x[2]) << 8 | x[3];
-            const uint32_t raw = uint32_t(x[6]) << 16 | uint32_t(x[7]) << 8 | x[8];
-            const uint32_t bin = uint32_t(x[9] >> 5) << 24 | raw;
-            bool isBcd = true; uint32_t bcd = 0;
-            for (int i = 5; i >= 0; --i) { const uint32_t dgt = (raw >> (4 * i)) & 0xF; if (dgt > 9) isBcd = false; bcd = bcd * 10 + dgt; }
-            const int leak = ((x[9] >> 1) & 0x0F) >> 1, leakNow = x[9] & 3, back = x[5] & 3;
+            const uint32_t id = bitsAt(bits, 0, 32);
+            if (id == 0 || id == 0xFFFFFFFFu) continue;
+            const int type = int(bitsAt(bits, 36, 4)), noUse = int(bitsAt(bits, 43, 3)), back = int(bitsAt(bits, 46, 2));
+            const uint32_t raw = bitsAt(bits, 48, 24), hi = bitsAt(bits, 72, 3);
+            const int leakDays = int(bitsAt(bits, 75, 3)), leakNow = int(bitsAt(bits, 78, 2));
+            const uint64_t binary = uint64_t(hi) << 24 | raw;
+            bool bcd = true; uint32_t dec = 0;
+            for (int k = 5; k >= 0; --k) { const uint32_t n = (raw >> (4 * k)) & 0xF; if (n > 9) bcd = false; dec = dec * 10 + n; }
             Reading r;
-            r.kind = "energy"; r.make = "Neptune"; r.model = "R900 water meter";
+            r.kind = "sensor"; r.make = "Neptune"; r.model = "R900 water meter";
             r.pubId = std::to_string(id);
-            r.extra = "reading " + std::to_string(bin) + (isBcd ? " (or " + std::to_string(bcd) + ")" : "");
-            if (leakNow) r.extra += leakNow == 2 ? " \xc2\xb7 continuous leak" : " \xc2\xb7 intermittent leak";
-            if (back) r.extra += " \xc2\xb7 backflow";
-            r.fact("id", (long long)id); r.fact("metertype", (long long)(x[4] & 0xF));
-            r.fact("leak", (long long)leak); r.fact("leaknow", (long long)leakNow); r.fact("backflow", (long long)back);
-            if (!isBcd) r.fact("consumption", (long long)bin);
+            std::string w = "count " + std::to_string(binary);
+            if (bcd) w += " (BCD " + std::to_string(dec) + ")";
+            if (noUse) w += std::string(" \xc2\xb7 no use ") + daysWord(noUse);
+            if (back) w += back == 1 ? " \xc2\xb7 backflow low" : " \xc2\xb7 backflow high";
+            if (leakNow) w += leakNow == 1 ? " \xc2\xb7 leak (intermittent)" : " \xc2\xb7 leak (continuous)";
+            else if (leakDays) w += std::string(" \xc2\xb7 leak in the last ") + daysWord(leakDays);
+            r.extra = w;
+            r.fact("id", (long long)id); r.fact("reading", (long long)binary);
+            if (bcd) r.fact("reading_bcd", (long long)dec);
+            r.fact("meter_type", (long long)type); r.fact("no_use", (long long)noUse); r.fact("backflow_code", (long long)back);
+            r.fact("leak_days", (long long)leakDays); r.fact("leak_now", (long long)leakNow);
             out.push_back(r);
             return true;
         }
@@ -439,57 +509,65 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
     return false;
 }
 
-} // namespace r900
+} // namespace neptune
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-//  RADIOHEAD ASK packets (Arduino / hobby links, and the Sensible Living plant-moisture sensor built on them) — 433 OOK
-//  NRZ at 2000 bit/s (500 µs; Sensible Living 1000 µs). Source: the RadioHead library documentation (airspayce.com,
-//  RH_ASK): a 36-bit 0101… training preamble, the 12-bit start symbol 0xB38 (sent LSB first), then every byte as two
-//  4-to-6 symbols (each 6-bit symbol three 1s and three 0s; sent LSB first, high nibble first): length · to · from · id ·
-//  flags · data · CRC-16 (CCITT reflected, init 0xFFFF, complemented, low byte first) over everything before it. The
-//  Sensible Living fields (house, module, sensor type / count, alarms, value, battery × 10 mV) from rtl_433's notes.
-//  A hobby link's data are its owner's: shown as a length only, never the bytes.
+//  RADIOHEAD ASK PACKETS (RH_ASK) and the SENSIBLE LIVING plant-moisture sensor — clean-room rewrite 2026-12-02
+//  (docs/v12/CLEAN-ISM.md). Sources: the RadioHead library documentation, class RH_ASK (airspayce.com), the reveng CRC
+//  catalogue, our own decoding; the Sensible Living layout is a community observation. 315 / 433 MHz OOK NRZ at the
+//  sender's rate (500, 1000 or 2000 µs a bit in the corpus). 36 bits of 0101… training, the start symbol 0xB38 sent LSB
+//  first (0001 1100 1101 in time), then every byte as two 6-bit symbols, high nibble first, each symbol LSB first —
+//  nibble 0–F = 0D 0E 13 15 16 19 1A 1C 23 25 26 29 2A 2C 32 34 (three 1s and three 0s; anything else is invalid).
+//  Bytes: count (all of them, itself and the CRC included) · to · from · id · flags · data · CRC-16/X-25 (reflected
+//  0x1021, init FFFF, final XOR FFFF) of everything before it, low byte first.
+//  ★ A hobby link's data belong to its owner: we show the packet's length, never its bytes.
+//  Sensible Living (1000 µs bits only), 13 bytes: house · module 16 · sensor type · sensor count · alarms · moisture 16
+//  (raw) · battery 16 (× 10 mV).
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-namespace radiohead {
+namespace rhask {
 
-inline int nib6(uint32_t sym) {
-    static const uint8_t k[16] = {0x0D, 0x0E, 0x13, 0x15, 0x16, 0x19, 0x1A, 0x1C, 0x23, 0x25, 0x26, 0x29, 0x2A, 0x2C, 0x32, 0x34};
-    for (int i = 0; i < 16; ++i) if (k[i] == sym) return i;
+inline int nibbleOf(uint32_t sym) {
+    static const uint8_t t[16] = {0x0D, 0x0E, 0x13, 0x15, 0x16, 0x19, 0x1A, 0x1C, 0x23, 0x25, 0x26, 0x29, 0x2A, 0x2C, 0x32, 0x34};
+    for (int i = 0; i < 16; ++i) if (t[i] == sym) return i;
     return -1;
 }
 
 inline bool decode(const Burst& b, std::vector<Reading>& out) {
-    for (double bit : {500.0, 1000.0}) {
-        for (const Bits& row : kit::nrzRows(b.ook, bit, 6, false, 60)) {
-            for (size_t s : kit::findAll(row, 0x5551CD, 24)) {
-                if (s < 16 || bitsAt(row, s - 16, 16) != 0x5555) continue;
-                std::vector<uint8_t> p;
-                size_t pos = s + 24;
-                int len = 0;
-                while (pos + 12 <= row.size() + 3) {   // ★ the last symbol's trailing 0s run into the idle: up to 3 implied
-                    const int hi = nib6(bitsAtLsb(row, pos, 6)), lo = nib6(bitsAtLsb(row, pos + 6, 6));
-                    if (hi < 0 || lo < 0) break;
-                    p.push_back(uint8_t(hi << 4 | lo));
-                    pos += 12;
-                    if (p.size() == 1) { len = p[0]; if (len < 7 || len > 60) break; }
-                    if (len && int(p.size()) == len) break;
+    if (b.ook.empty()) return false;
+    for (double bitUs : {500.0, 1000.0, 2000.0}) {
+        for (Bits row : kit::nrzRows(b.ook, bitUs, 7, false, 60)) {
+            row.insert(row.end(), 12, 0);   // a last symbol ending in 0s ran into the silence after it: the idle level
+            for (size_t s : kit::findAll(row, 0x1CD, 12)) {
+                size_t p = s + 12;
+                std::vector<uint8_t> by;
+                size_t want = 0;
+                bool ok = true;
+                while (ok && (want == 0 || by.size() < want)) {
+                    if (p + 12 > row.size()) { ok = false; break; }
+                    const int hi = nibbleOf(bitsAtLsb(row, p, 6)), lo = nibbleOf(bitsAtLsb(row, p + 6, 6));
+                    if (hi < 0 || lo < 0) { ok = false; break; }
+                    by.push_back(uint8_t(hi << 4 | lo));
+                    p += 12;
+                    if (by.size() == 1) { want = by[0]; if (want < 7 || want > 64) ok = false; }
                 }
-                if (len < 7 || int(p.size()) != len) continue;
-                const uint16_t c = uint16_t(~kit::crc16r(p.data(), size_t(len - 2), 0x8408, 0xFFFF));
-                if (c != uint16_t(p[size_t(len - 1)] << 8 | p[size_t(len - 2)])) continue;
+                if (!ok) continue;
+                const size_t n = by.size();
+                const uint16_t crc = kit::crc16r(by.data(), n - 2, 0x8408, 0xFFFF) ^ 0xFFFF;
+                if ((crc & 0xFF) != by[n - 2] || (crc >> 8) != by[n - 1]) continue;
                 Reading r;
-                if (bit == 1000.0 && len >= 13) {
+                if (bitUs == 1000.0 && n == 13) {
                     r.kind = "sensor"; r.make = "Sensible Living"; r.model = "plant moisture sensor";
-                    r.pubId = std::to_string(p[2] << 8 | p[3]);
-                    r.extra = "moisture " + std::to_string(p[7] << 8 | p[8]);
-                    r.fact("house_id", (long long)p[1]); r.fact("module_id", (long long)(p[2] << 8 | p[3]));
-                    r.fact("sensor_value", (long long)(p[7] << 8 | p[8])); r.fact("battery_mV", (long long)((p[9] << 8 | p[10]) * 10));
+                    const int module = by[2] << 8 | by[3], moisture = by[7] << 8 | by[8], mv = (by[9] << 8 | by[10]) * 10;
+                    r.pubId = std::to_string(module);
+                    r.extra = "moisture " + std::to_string(moisture) + " \xc2\xb7 battery " + kit::fmt1v(mv / 1000.0, 2) + " V" +
+                              (by[6] ? " \xc2\xb7 alarm" : "");
+                    r.fact("house", (long long)by[1]); r.fact("module", (long long)module); r.fact("sensor_kind", (long long)by[4]);
+                    r.fact("sensors", (long long)by[5]); r.fact("alarm_flags", (long long)by[6]); r.fact("moisture", (long long)moisture);
+                    r.fact("battery_mv", (long long)mv);
                 } else {
                     r.kind = "sensor"; r.make = "RadioHead"; r.model = "ASK packet";
-                    r.pubId = std::to_string(p[2]);
-                    r.extra = std::to_string(len - 7) + " data bytes, from " + std::to_string(p[2]) + " to " + std::to_string(p[1]);
-                    r.fact("len", (long long)(len - 7)); r.fact("to", (long long)p[1]); r.fact("from", (long long)p[2]);
-                    r.fact("flags", (long long)p[4]);
+                    r.extra = std::to_string(n - 7) + "-byte message";
+                    r.fact("length", (long long)(n - 7)); r.fact("recipient", (long long)by[1]); r.fact("sender", (long long)by[2]);
                 }
                 out.push_back(r);
                 return true;
@@ -499,7 +577,7 @@ inline bool decode(const Burst& b, std::vector<Reading>& out) {
     return false;
 }
 
-} // namespace radiohead
+} // namespace rhask
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 //  VAILLANT VRT 340f (calorMatic 340f) heating thermostat — 868 MHz OOK, differential Manchester, 836 µs half-bits (a bit
@@ -554,9 +632,9 @@ inline bool decodeMeters(const Burst& b, std::vector<Reading>& out) {
     if (oiltank::decode(b, out)) return true;
     if (emontx::decode(b, out)) return true;
     if (efergy::decode(b, out)) return true;
-    if (ert::decode(b, out)) return true;
-    if (r900::decode(b, out)) return true;
-    if (radiohead::decode(b, out)) return true;
+    if (itron::decode(b, out)) return true;
+    if (neptune::decode(b, out)) return true;
+    if (rhask::decode(b, out)) return true;
     if (vaillant::decode(b, out)) return true;
     return false;
 }

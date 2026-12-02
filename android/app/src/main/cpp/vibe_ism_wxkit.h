@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -192,9 +193,9 @@ inline int repeatedRow(const std::vector<Bits>& rows, int minCount, size_t minBi
 inline std::vector<uint8_t> bytes(const Bits& b, size_t pos, int n) { return bytesAt(b, pos, n); }
 inline unsigned nib(const std::vector<uint8_t>& b, int i) { return (i & 1) ? b[size_t(i / 2)] & 0xF : b[size_t(i / 2)] >> 4; }
 
-inline unsigned addBytes(const uint8_t* d, size_t n) { unsigned s = 0; for (size_t i = 0; i < n; ++i) s += d[i]; return s; }
-inline unsigned xorBytes(const uint8_t* d, size_t n) { unsigned s = 0; for (size_t i = 0; i < n; ++i) s ^= d[i]; return s; }
-inline unsigned addNibbles(const uint8_t* d, size_t n) { unsigned s = 0; for (size_t i = 0; i < n; ++i) s += (d[i] >> 4) + (d[i] & 0xF); return s; }
+inline unsigned addBytes(const uint8_t* d, size_t n) { return std::accumulate(d, d + n, 0u); }
+inline unsigned xorBytes(const uint8_t* d, size_t n) { return std::accumulate(d, d + n, 0u, [](unsigned a, uint8_t x) { return a ^ x; }); }
+inline unsigned addNibbles(const uint8_t* d, size_t n) { return std::accumulate(d, d + n, 0u, [](unsigned a, uint8_t x) { return a + (x >> 4) + (x & 0xFu); }); }
 inline int parity8(uint8_t v) { v ^= v >> 4; v ^= v >> 2; v ^= v >> 1; return v & 1; }
 
 /** CRC-8, LSB-first (reflected) with a reflected polynomial (0x8C = Dallas/Maxim 1-Wire). */
@@ -209,36 +210,37 @@ inline uint16_t crc16le(const uint8_t* d, size_t n, uint16_t polyRefl, uint16_t 
     for (size_t i = 0; i < n; ++i) { c ^= d[i]; for (int k = 0; k < 8; ++k) c = uint16_t(c & 1 ? (c >> 1) ^ polyRefl : c >> 1); }
     return c;
 }
-/** The "LFSR digest" many 433 MHz sensors use as a message check (a Galois LFSR stepped once per data bit, MSB first;
- *  the key XORed into the sum on every 1 bit): 8-bit form. `gen` the feedback, `key` the starting key. */
-inline uint8_t lfsrDigest8(const uint8_t* d, size_t n, uint8_t gen, uint8_t key) {
-    uint8_t sum = 0;
-    for (size_t i = 0; i < n; ++i)
-        for (int k = 7; k >= 0; --k) {
-            if ((d[i] >> k) & 1) sum ^= key;
-            key = uint8_t((key & 1) ? (key >> 1) ^ gen : key >> 1);
-        }
-    return sum;
+
+/* ── KEYED LFSR DIGESTS (clean-room rewrite 2026-12-02, docs/v12/CLEAN-ISM.md) ─────────────────────────────────────────
+ *  Many 433/868 MHz sensors check a frame with a digest that is LINEAR over GF(2): every message bit position owns a
+ *  key word, and the digest is the XOR of the key words of the positions that hold a 1. The key words are the states of
+ *  a Galois LFSR started at the key and stepped once per message bit. Two stepping directions are in use:
+ *    · forward (`keyedDigest`): bits in sending order (bytes first to last, each byte MSB first); each step shifts the
+ *      key word RIGHT and folds the generator in when the bit shifted out was 1;
+ *    · reversed (`keyedDigestRev`): bits in REVERSE order (bytes last to first, each byte LSB first); each step shifts
+ *      LEFT and folds the generator in when the bit shifted out of the top was 1 (8-bit only).
+ *  The word type sets the width (8 or 16 bits). Written from that definition; checked on its worked vectors in test-ism. */
+template <class W>
+inline W keyedDigest(const uint8_t* msg, size_t n, W generator, W key) {
+    W word = key, acc = 0;
+    for (size_t t = 0; t < 8 * n; ++t) {                                   // message bit t: byte t/8, MSB first
+        if (msg[t >> 3] & (0x80 >> (t & 7))) acc ^= word;
+        word = W((word >> 1) ^ ((word & 1) ? generator : W(0)));          // k(t+1)
+    }
+    return acc;
 }
-/** The same digest stepping the key LEFT (the reflected form some families use). */
-inline uint8_t lfsrDigest8Refl(const uint8_t* d, size_t n, uint8_t gen, uint8_t key) {
-    uint8_t sum = 0;
-    for (size_t i = n; i-- > 0;)
-        for (int k = 0; k < 8; ++k) {
-            if ((d[i] >> k) & 1) sum ^= key;
-            key = uint8_t((key & 0x80) ? (key << 1) ^ gen : key << 1);
-        }
-    return sum;
+inline uint8_t keyedDigestRev8(const uint8_t* msg, size_t n, uint8_t generator, uint8_t key) {
+    uint8_t word = key, acc = 0;
+    for (size_t t = 0; t < 8 * n; ++t) {                                   // bit t from the END: last byte first, LSB first
+        if (msg[n - 1 - (t >> 3)] & (1u << (t & 7))) acc ^= word;
+        word = uint8_t((word << 1) ^ ((word & 0x80) ? generator : 0));
+    }
+    return acc;
 }
-inline uint16_t lfsrDigest16(const uint8_t* d, size_t n, uint16_t gen, uint16_t key) {
-    uint16_t sum = 0;
-    for (size_t i = 0; i < n; ++i)
-        for (int k = 7; k >= 0; --k) {
-            if ((d[i] >> k) & 1) sum ^= key;
-            key = uint16_t((key & 1) ? (key >> 1) ^ gen : key >> 1);
-        }
-    return sum;
-}
+/** The names the weather families call (kept so their call sites stay as they are). */
+inline uint8_t lfsrDigest8(const uint8_t* d, size_t n, uint8_t gen, uint8_t key) { return keyedDigest<uint8_t>(d, n, gen, key); }
+inline uint8_t lfsrDigest8Refl(const uint8_t* d, size_t n, uint8_t gen, uint8_t key) { return keyedDigestRev8(d, n, gen, key); }
+inline uint16_t lfsrDigest16(const uint8_t* d, size_t n, uint16_t gen, uint16_t key) { return keyedDigest<uint16_t>(d, n, gen, key); }
 
 /** FSK NRZ rows at `bitUs` from BOTH demodulations — the discriminator runs and, when the two tones sit so far apart that
  *  the detector opened a channel on one of them, that channel's envelope (its marks are one tone, its spaces the other) —
