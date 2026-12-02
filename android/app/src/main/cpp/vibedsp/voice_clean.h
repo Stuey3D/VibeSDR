@@ -83,7 +83,7 @@ private:
     float* mem_ = nullptr;
     float *win_, *in_, *frame_, *spec_, *work_, *ola_, *outq_;
     float *re_, *im_, *pow_, *lam_, *pbar_, *s2_, *gain_, *ps_, *smin_, *mins_[4];
-    float *pk1_, *pkNow_, *stab_, *tonal_, *gprev_;   // tonal protection: previous P, steady mask (padded ±4), ln-P change, mask, last gain
+    float *pk1_, *pkNow_, *stab_, *tonal_, *gprev_, *tage_;   // tonal protection: previous P, steady mask (padded ±4), ln-P change, mask, last gain
     bool tonalOn_ = true, minGuard_ = true;
     float music_ = 0.0f, aMusic_ = 0.0f, flux_ = 0.0f;
     int broadRun_ = 0;

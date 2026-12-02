@@ -231,7 +231,7 @@ void VoiceNR::configure(int sampleRate) {
     fft_ = pffft_new_setup(n_, PFFFT_REAL);
 
     // win, in, frame, spec, work, ola : n each; outq: h; 7 per-bin arrays of kp
-    const size_t total = (size_t)n_ * 6 + h_ + (size_t)(kp_ + 8) * 19 + 64;
+    const size_t total = (size_t)n_ * 6 + h_ + (size_t)(kp_ + 8) * 20 + 64;
     mem_ = alignedBlock(total);
     float* p = mem_;
     auto take = [&](size_t c) { float* q = p; p += (c + 3) & ~size_t(3); return q; };
@@ -241,6 +241,7 @@ void VoiceNR::configure(int sampleRate) {
     gain_ = take(kp_); ps_ = take(kp_); smin_ = take(kp_);
     for (auto& m : mins_) m = take(kp_);
     pk1_ = take(kp_ + 8) + 4; pkNow_ = take(kp_ + 8) + 4; stab_ = take(kp_ + 8) + 4; tonal_ = take(kp_); gprev_ = take(kp_);
+    tage_ = take(kp_);
 
     // √(periodic Hann): analysis × synthesis = Hann, which sums to exactly 1 at 50 % overlap.
     for (int i = 0; i < n_; ++i) win_[i] = (float)std::sqrt(0.5 - 0.5 * std::cos(2.0 * M_PI * i / n_));
@@ -316,6 +317,7 @@ void VoiceNR::reset() {
     std::memset(pkNow_ - 4, 0, sizeof(float) * (kp_ + 8));
     for (int b = -4; b < kp_ + 4; ++b) stab_[b] = 1.0f;          // "noise-like" until measured
     std::memset(tonal_, 0, sizeof(float) * kp_);
+    std::memset(tage_, 0, sizeof(float) * kp_);
     std::memset(gprev_, 0, sizeof(float) * kp_);
     subCount_ = 0; subFilled_ = 0;
     pos_ = 0; frames_ = 0; q_ = 0.0f; music_ = 0.0f; flux_ = 0.0f; broadRun_ = 0;
@@ -452,8 +454,16 @@ void VoiceNR::runFrame() {
                 accO = vadd(accO, Pp);
                 vst(pk1_ + b, P);
             }
+            const V half0 = vset(0.5f), maxAge = vset((float)std::lround(4.0 * rate_ / h_));
             for (int b = 0; b < kp_; b += 4) {
-                const V t = vmax(vmax(vld(pkNow_ + b - 1), vld(pkNow_ + b)), vld(pkNow_ + b + 1));
+                V t = vmax(vmax(vld(pkNow_ + b - 1), vld(pkNow_ + b)), vld(pkNow_ + b + 1));
+                // ★ A HETERODYNE IS NOT A NOTE. Both are steady lines; a note moves on within seconds (the melody), a
+                //   carrier or a whistle sits for ever. Protection lapses after ~4 s of one bin being continuously
+                //   tonal, so a whistle is learned as noise again, as the old NR always did (measured on Stuart's
+                //   60 m QSO, 5399 kHz: a 1.2 kHz carrier under the speech).
+                const V age = vsel(vgt(t, half0), vadd(vld(tage_ + b), one), zero);
+                vst(tage_ + b, age);
+                t = vsel(vlt(age, maxAge), t, zero);
                 vst(tonal_ + b, t);
                 const V P = vld(pow_ + b);
                 accT = vadd(accT, vmul(t, P)); accA = vadd(accA, P);
