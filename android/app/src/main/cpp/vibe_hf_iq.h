@@ -111,8 +111,9 @@ private:
     std::vector<float> fi_, fq_, oi_, oq_;
 };
 
-/** ★★★ b101 NAVTEX's LEVEL on the tap. NavtexRx was tuned on AGC'd audio: its quiet gate is an absolute level and its soft
- *  bits are log(1 + |level|) — so, unlike HFDL / DSC / SITOR-A, its input level matters. This is the audio AGC's own law
+/** ★★★ b101 NAVTEX's LEVEL on the tap. NavtexRx (decoders/navtex_rx.h) was tuned on AGC'd audio: its quiet gate is an
+ *  absolute level and its SNR readout is in dBFS of the audio it would have had — so, unlike HFDL / DSC / SITOR-A, its
+ *  input level matters (its soft decisions themselves are normalised to the noise it measures). This is the audio AGC's own law
  *  (vibedsp::Agc: ~2 ms attack, ~400 ms release, setpoint 0.25, at most ×256) on the analytic signal's magnitude — a real
  *  tone of peak A and an analytic one of magnitude A meet the same setpoint — so the decoder sees the levels it was tuned
  *  on, while the listener's filter, noise reduction, notch and squelch are still not in front of it. In place. */

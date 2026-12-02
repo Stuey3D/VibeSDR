@@ -166,7 +166,7 @@ static std::string ahfFirmwareJson(const vibe::AirspyHfSource& a) {
 #include "vibe_wide_tap.h"          // ★ V12: a CW skimmer's slice on a one-pipeline radio
 #include "net_shim.h"
 #include "spyserver/spyserver_client.h"               // V5 clean-room GPL-free TCP socket wrapper
-#include "decoders/fsk_decoder.h"   // RTTY/NAVTEX (audio-extension decoder)
+#include "decoders/fsk_rx.h"   // RTTY/NAVTEX (audio-extension decoder)
 #include "decoders/wefax_decoder.h" // WEFAX (audio-extension decoder)
 #include "decoders/ft8_decoder.h"   // FT8/FT4 → digital spots
 #include "decoders/ft8_deep_auto.h"   // ★ V12 beta91 dig deeper: automatic, the owner's word wins

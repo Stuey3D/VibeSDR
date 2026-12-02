@@ -34,7 +34,7 @@
 //     waits for it. One thread per host, not one for the box, so one listener's FT8 burst cannot
 //     starve another listener's RTTY either.
 #pragma once
-#include "decoders/fsk_decoder.h"
+#include "decoders/fsk_rx.h"
 #include "vibe_station_store.h"
 #include "decoders/rtty_auto.h"
 #include "decoders/wefax_decoder.h"

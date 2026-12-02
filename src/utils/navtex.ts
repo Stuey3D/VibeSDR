@@ -11,7 +11,7 @@
  * A message is   ZCZC B1B2B3B4 … NNNN      (ITU-R M.540, IMO NAVTEX Manual)
  *   B1 = transmitter letter A–Z · B2 = subject letter · B3B4 = serial 00–99.
  *
- * ★★ BUILT FOR A RADIO, NOT A FILE. The decoder prints '_' for a character it could not recover (fsk_decoder.cpp,
+ * ★★ BUILT FOR A RADIO, NOT A FILE. The decoder prints '_' for a character it could not recover (decoders/navtex_rx.cpp,
  *    ITU-R M.476's error symbol), so a header or trailer is often damaged:
  *    • ZCZC is found with ≥ 3 of its 4 letters in place (the miss must be '_' or a letter, never a space or a line
  *      break), followed by the 4-character id. An id is accepted with up to two lost characters.

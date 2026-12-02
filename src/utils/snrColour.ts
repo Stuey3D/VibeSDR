@@ -41,7 +41,7 @@ export interface SnrScale {
 const WSJT = 'SNR in 2500 Hz (the WSJT-X convention)';
 /** ★ The modes' scales. Keys are what callers (and the server's "sm" field) pass. docs/v12/MESSAGE-SNR.md has each row. */
 export const SNR_SCALES = {
-  /** SITOR-B bit-centre SNR in the 100 Hz bit bandwidth (fsk_decoder, beta96). */
+  /** SITOR-B bit-centre SNR in the 100 Hz bit bandwidth (decoders/navtex_rx, beta96). */
   navtex: { thr: 6, what: 'SNR in the 100 Hz bit bandwidth, measured at each bit centre',
             src: 'tools/rtty-bench: CER 28 % at a meter reading of ~6 dB, 0.6 % at ~9 dB' },
   ft8: { thr: -21, signed: true, what: WSJT, src: 'docs/v12/FTX-SENSITIVITY.md: 50 % at −20.8 dB (jt9 −20.7)' },

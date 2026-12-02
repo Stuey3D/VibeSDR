@@ -154,6 +154,7 @@ void RttyAuto::startCandidates_(double centre, double shift) {
         Cand c; c.baud = st.baud; c.inv = st.inv; c.oneStop = st.oneStop;
         c.d.reset(new FskDecoder(sr_, centre, shift, c.baud, c.oneStop ? "5N1" : "5N1.5", "ITA2", c.inv));
         c.d->setAfc(false);   // ★ AFC on the WINNER only (evaluate_) — twelve of them would double the search's CPU
+        c.d->setRefine(false);   // ★ and the per-frame timing refinement: it would let a wrong speed pass frames too
         cands_.push_back(std::move(c));
     }
     for (size_t i = 0; i < cands_.size(); i++) {
@@ -254,7 +255,7 @@ void RttyAuto::evaluate_() {
         if (best >= 0) {
             winner_ = best;
             const auto& c = cands_[best];
-            c.d->setAfc(true);
+            c.d->setAfc(true); c.d->setRefine(true);
             // ★ On its OWN line (Stuart's screenshot, 2026-10-04: "ITY[RTTY auto: …" — glued to text from an earlier search).
             std::snprintf(buf, sizeof buf, "\n[RTTY auto: %s baud, %.0f Hz shift%s%s]\n",
                           c.baud == 45.45 ? "45.45" : (c.baud == 50 ? "50" : "75"), shift_, c.inv ? ", reverse" : "",

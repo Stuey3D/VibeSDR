@@ -1,12 +1,12 @@
 #!/bin/bash
-# test-navtex.sh — NAVTEX decoding, measured (audit 2026-10-04, rows 11-13): the real decoder (decoders/fsk_decoder.cpp,
+# test-navtex.sh — NAVTEX decoding, measured (audit 2026-10-04, rows 11-13): the real decoder (decoders/navtex_rx.cpp,
 # CCIR476) on synthetic SITOR-B from tools/rtty-bench/synth_navtex.py, scored by character error rate (score.py).
 #  1. Impulse bursts (20/min, 20-200 ms, 20 dB over the signal) at 15 dB SNR, four seeds — the old decoder resynced on
 #     any 3 bad words, FEC-repaired or not, and threw away the shift and the DX/RX phase: CER 14.1 / 5.6 / 4.7 / 13.4 %
 #     (mean 9.5). New: 0.9 / 1.2 / 1.1 / 3.2 %.
 #  2. Bursts (12/min, 10 dB) on 12 dB independent mark/space fading — old 14.3 / 16.5 %, new 1.2 / 0.8 %.
-#  3. FIGS 0x4B (BEL) is printed as an apostrophe (fldigi), never as the raw control byte.
-#  4. ★ NavtexRx (2026-10-05, fldigi's receiver + ML FEC), scored against the WHOLE reference (SCORE_FULL): -3 dB SNR
+#  3. FIGS 0x4B (BEL) is printed as an apostrophe, never as the raw control byte.
+#  4. ★ NavtexRx (2026-10-05; rewritten clean-room in b101, docs/v12/CLEAN-FSK.md), scored against the WHOLE reference (SCORE_FULL): -3 dB SNR
 #     (old 21.1 / 17.9 %), 20 dB selective fading at 6 dB (old 17.4 / 95.2 %), joining mid-message with no phasing
 #     (old 8.2 %), swapped tones (old 99.8 % — nothing), and two minutes of noise prints nothing (old: 20 characters).
 #     The full table is tools/rtty-bench/navtex_bench.sh.
@@ -17,7 +17,7 @@ set -u
 cd "$(dirname "$0")/.."
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 C=android/app/src/main/cpp
-c++ -std=c++17 -O2 -I$C -o $T/nav tools/rtty-bench/rtty_wav.cpp $C/decoders/fsk_decoder.cpp $C/decoders/rtty_auto.cpp || { echo "  ✗ build"; exit 1; }
+c++ -std=c++17 -O2 -I$C -o $T/nav tools/rtty-bench/rtty_wav.cpp $C/decoders/fsk_common.cpp $C/decoders/rtty_rx.cpp $C/decoders/navtex_rx.cpp $C/decoders/rtty_auto.cpp || { echo "  ✗ build"; exit 1; }
 fail=0
 ok() { if [ "$1" = 0 ]; then echo "  ok   $2"; else echo "  FAIL $2"; fail=1; fi; }
 cer() {   # cer snr fade bursts/min burst_db seed  → the CER in %, and the decode in $T/last.txt
@@ -41,7 +41,7 @@ c=$(cer 15 0 0 0 0)
 awk "BEGIN{exit !($c <= 0.5)}"; ok $? "clean 15 dB: CER $c %"
 n=$(tr -cd '\007' < $T/last.txt | wc -c | tr -d ' ')
 [ "$n" -eq 0 ]; ok $? "no BEL (0x07) in the output ($n; old decoder: 2)"
-grep -q "^'NNNN" $T/last.txt; ok $? "...it is printed as an apostrophe, as fldigi does"
+grep -q "^'NNNN" $T/last.txt; ok $? "...it is printed as an apostrophe"
 cerf() {  # as cer, the whole reference counted; env passed to the synth
   env "$@" python3 tools/rtty-bench/synth_navtex.py $T/s.wav $SNR $FADE 120 0 0 $SEED >/dev/null
   $T/nav $T/s.wav CCIR476 > $T/last.txt 2>/dev/null

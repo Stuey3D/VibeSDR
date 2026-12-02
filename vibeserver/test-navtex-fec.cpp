@@ -1,20 +1,21 @@
 // test-navtex-fec.cpp — the NAVTEX (CCIR 476 / SITOR-B FEC) receiver's character layer, bit by bit (audit 2026-10-04,
-// rows 11-13; rewritten 2026-10-05 for NavtexRx).
+// rows 11-13; rewritten 2026-10-05; b101 12-02 for the clean-room NavtexRx, decoders/navtex_rx.h).
 //
 // ★★ WHY. SITOR-B sends every character twice — the DX copy, then the RX copy five slots later — and the decoder's
 //    whole job is to find which slots are which and use one copy to repair the other. These drive NavtexRx::pushBit
-//    with exact bit streams built the way a transmitter builds them (fldigi's create_fec), each bit a SOFT value
+//    with exact bit streams built the way a transmitter builds them (ITU-R M.476: DX of character i in slot 2i, its RX
+//    copy five character positions later, phasing 1 / α in the DX / RX positions), each bit a SOFT value
 //    (+1 mark, -1 space, smaller = less sure), so every failure is one corrupted word and the expected text is known
 //    to the character. Covered:
 //     · the lock: from phasing, one slot late, MID-MESSAGE with no phasing at all, inverted tones, and never on noise
 //       (the old rule — four valid words in a row — locks on random bits: 27 % of 7-bit words are valid);
 //     · a phasing code misread in either copy does not swap DX and RX (row 12); a real phasing run in the other
 //       parity (after a slip) is followed;
-//     · FEC: either copy lost; both lost → '_' (and only in text); the soft tiers — the two copies summed, the least
-//       certain bit flipped (BOTH ways: fldigi's flip_smallest_bit never made the 5-mark → 4-mark repair), and two
-//       valid copies that disagree settled by their soft bits;
+//     · FEC: either copy lost; both lost → '_' (and only in text); the most likely word over the two copies' summed soft
+//       values (a 5-mark or a 3-mark word repaired either way, two weak wrong bits in both copies), and two valid
+//       copies that disagree settled by their soft bits; with the ML step switched off, those print '_';
 //     · FIGS BEL prints an apostrophe (row 13); the per-message clean / repaired / lost counts.
-#include "decoders/fsk_decoder.h"
+#include "decoders/navtex_rx.h"
 #include <cstdio>
 #include <random>
 #include <string>
@@ -24,7 +25,7 @@ using namespace vibe;
 static int fails = 0;
 static void ok(bool c, const std::string& what) { std::printf("  [%s] %s\n", c ? "PASS" : "FAIL", what.c_str()); if (!c) fails++; }
 
-// code -> char, the decoder's own table (fsk_decoder.cpp Ccir476, = fldigi's code_to_ltrs / code_to_figs), rows of 16
+// code -> char, from the ITU-R M.476 table (rows of 16) — the test's own copy, independent of the decoder's
 static const char* LT = "________________" "_______J___F_CK_" "_______W___Y_PQ_" "_____G___MX_V___"
                         "_______A___S_IU_" "___D_RE__N__ ___" "___Z_L___H__\n___" "_OB_T___\r_______";
 static const char* FG = "________________" "_______'___!_:(_" "_______2___6_01_" "_____&___./_;___"
@@ -44,7 +45,7 @@ static std::vector<uint8_t> encode(const std::string& text) {
     }
     return v;
 }
-/** fldigi's create_fec: phasing pairs (DX 0x66, RX 0x0F), then DX of code i in slot 2i, its RX in slot 2i + 5. */
+/** As a transmitter sends it: phasing pairs (DX 0x66, RX 0x0F), then DX of code i in slot 2i, its RX in slot 2i + 5. */
 static std::vector<uint8_t> fec(const std::vector<uint8_t>& c, int phasing) {
     std::vector<uint8_t> s;
     for (int i = 0; i < phasing; i++) { s.push_back(REP); s.push_back(ALPHA); }
@@ -155,33 +156,33 @@ int main() {
 
     std::printf("── 5. soft FEC ──\n");
     const uint8_t S = codes[iS];
-    for (bool ml : { false, true }) {   // fldigi's tiers (sum, then the flips), and maximum likelihood over both copies
-      NavtexOptions o; o.fecMl = ml; const std::string tag = ml ? "  [ML]" : "  [fldigi's tiers]";
+    for (bool ml : { true, false }) {   // the most likely word over both copies — and, switched off, '_' for each
+      NavtexOptions o; o.mlFec = ml; const std::string tag = ml ? "  [ML]" : "  [ML off]";
+      auto want = [&](bool repairable) { std::string t = msg; if (!ml && repairable) t[t.find("SW")] = '_'; return t; };
       { // both copies one bit wrong, different bits, weakly: the sum is right
         auto b = clean; softWord(S, 1, w); softWord(S, 1, w2);
         w[0] = -w[0] * 0.3; w2[3] = -w2[3] * 0.3;                 // RX: bit 0 flipped weakly; DX: bit 3 flipped weakly
         setSlot(b, rxSlot(P, iS), w); setSlot(b, dxSlot(P, iS), w2);
-        const Run r = decode(b, 0, o); ok(r.text == msg, "both copies one bit wrong (different bits): the two summed are right" + tag); }
-      { // ★ RX with a SPACE read weakly as MARK (5 marks), DX lost: flip the weakest mark → fldigi never made this repair
+        const Run r = decode(b, 0, o); ok(r.text == want(true), "both copies one bit wrong (different bits): the two summed are right" + tag); }
+      { // RX with a SPACE read weakly as MARK (5 marks), DX lost
         auto b = clean; softWord(S, 1, w);
         int sp = -1; for (int i = 0; i < 7; i++) if (!(S >> i & 1)) { sp = i; break; }
         w[sp] = 0.2;                                               // a weak mark where a space was sent
         setSlot(b, rxSlot(P, iS), w); softWord(0x00, 1, w2); setSlot(b, dxSlot(P, iS), w2);
-        const Run r = decode(b, 0, o); ok(r.text == msg, "5 marks (a weak extra mark), DX lost: the weakest mark flipped back" + tag); }
+        const Run r = decode(b, 0, o); ok(r.text == want(true), "5 marks (a weak extra mark), DX lost: the weakest mark flipped back" + tag); }
       { // RX with a MARK read weakly as SPACE (3 marks), DX lost
         auto b = clean; softWord(S, 1, w);
         int mk = -1; for (int i = 0; i < 7; i++) if (S >> i & 1) { mk = i; break; }
         w[mk] = -0.2;
         setSlot(b, rxSlot(P, iS), w); softWord(0x00, 1, w2); setSlot(b, dxSlot(P, iS), w2);
-        const Run r = decode(b, 0, o); ok(r.text == msg, "3 marks (a weak missing mark), DX lost: the weakest space flipped back" + tag); }
-      { // two mark bits weak and wrong in BOTH copies: every tier sees 2 marks and gives up; the best word is still S
+        const Run r = decode(b, 0, o); ok(r.text == want(true), "3 marks (a weak missing mark), DX lost: the weakest space flipped back" + tag); }
+      { // two mark bits weak and wrong in BOTH copies: 2 marks each; the best word is still S
         auto b = clean; softWord(S, 1, w); softWord(S, 1, w2);
         int m1 = -1, m2 = -1; for (int i = 0; i < 7; i++) if (S >> i & 1) { if (m1 < 0) m1 = i; else if (m2 < 0) m2 = i; }
         w[m1] = w[m2] = -0.2; w2[m1] = w2[m2] = -0.3;
         setSlot(b, rxSlot(P, iS), w); setSlot(b, dxSlot(P, iS), w2);
-        std::string want = msg; if (!ml) want[want.find("SW")] = '_';
         const Run r = decode(b, 0, o);
-        ok(r.text == want, std::string(ml ? "two weak wrong bits in both copies: recovered" : "two weak wrong bits in both copies: '_'") + tag); }
+        ok(r.text == want(true), std::string(ml ? "two weak wrong bits in both copies: recovered" : "two weak wrong bits in both copies: '_'") + tag); }
     }
     { // ★ two VALID copies that disagree: a burst turned the RX copy into another letter (two weak bits); DX is sure
       auto b = clean; softWord(S, 1, w);
@@ -194,7 +195,7 @@ int main() {
     { const std::string m = "ZCZC GA43\r\n\x07NNNN\r\n";
       const Run r = decode(bits(fec(encode(m), P)));
       ok(r.text.find('\x07') == std::string::npos, "no BEL (0x07) in the output: " + show(r.text));
-      ok(r.text == "ZCZC GA43\r\n'NNNN\r\n", "printed as an apostrophe, as fldigi does"); }
+      ok(r.text == "ZCZC GA43\r\n'NNNN\r\n", "printed as an apostrophe (French NAVTEX uses it so)"); }
 
     std::printf("── 7. beta96: the decode-quality split (clean / FEC / lost + copies disagreed) — display only ──\n");
     {

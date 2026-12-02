@@ -16951,7 +16951,7 @@ function initDecoders(host: string, auth: AuthState) {
         el.appendChild(node);
       }
       // ★★★ ONLY THE TIME DECODERS SPEAK THE TERMINAL CONVENTION — RTTY's CARRIAGE RETURNS ARE
-      //     DATA. CR is a character in the Baudot alphabet (see the tables in fsk_decoder.cpp) and
+      //     DATA. CR is a character in the Baudot alphabet (see the tables in decoders/rtty_rx.cpp) and
       //     stations really send it, usually as CR CR LF and sometimes bare. Treating those as
       //     "rewrite the last line" ate the history as it decoded: the box grew while everything
       //     above vanished (Stuart, 2026-08-12).

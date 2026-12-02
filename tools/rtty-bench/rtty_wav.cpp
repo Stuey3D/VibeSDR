@@ -1,4 +1,4 @@
-// rtty_wav — run a WAV through the server's RTTY decoder (decoders/fsk_decoder.cpp), exactly as the decoder host
+// rtty_wav — run a WAV through the server's RTTY / NAVTEX decoder (decoders/fsk_rx.h), exactly as the decoder host
 // does (48 kHz mono int16), and print the text and the decoder's resync count. For before/after measurements on a
 // real recording: build once against the old decoder and once against the new, run both on the same file.
 //
@@ -9,7 +9,7 @@
 //   (★ 2026-10-04: the encoding argument was added for NAVTEX; the ITA2 and auto forms above are unchanged.)
 //   (DWD weather RTTY: 450 Hz shift, 50 baud, inverted — the app's 'weather' preset.)
 //   Convert first if needed:  ffmpeg -i rec.m4a -ac 1 -ar 48000 -c:a pcm_s16le in.wav
-#include "decoders/fsk_decoder.h"
+#include "decoders/fsk_rx.h"
 #include "decoders/rtty_auto.h"
 #include <cstdio>
 #include <cstdlib>
@@ -19,10 +19,9 @@
 
 static int runFsk(const std::vector<int16_t>& mono, size_t frames, double cf, double sh, double baud,
                   const std::string& fr, const std::string& enc, bool inv) {
-    /* ★ NAVTEX_OPTS (2026-10-05): switch one of NavtexRx's measured changes off for an A/B on the same build, e.g.
-     *  NAVTEX_OPTS=rc=0,el=0 — keys rc (raised-cosine demod), el (early/late clock), log (log soft values),
-     *  atc (½ ATC + floor clip), fec (soft FEC tiers), vote (RX/DX disagreement by soft score), ml (ML over
-     *  both copies), inv (auto polarity), afc. */
+    /* ★ NAVTEX_OPTS: switch one of NavtexRx's features off for an A/B on the same build, e.g. NAVTEX_OPTS=atc=0,ml=0 —
+     *  keys inv (auto polarity), afc, atc (per-tone log-likelihood), imp (impulse-aware soft bits), ml (ML word over
+     *  both copies), back (backfill at lock). */
     vibe::NavtexOptions no;
     if (const char* e = std::getenv("NAVTEX_OPTS")) {
         std::string o = e; o += ',';
@@ -30,9 +29,8 @@ static int runFsk(const std::vector<int16_t>& mono, size_t frames, double cf, do
             const std::string kv = o.substr(a, b - a); const size_t q = kv.find('=');
             if (q == std::string::npos) continue;
             const std::string k = kv.substr(0, q); const bool v = kv.substr(q + 1) != "0";
-            if (k == "rc") no.rcDemod = v; else if (k == "el") no.earlyLate = v; else if (k == "log") no.logSoft = v;
-            else if (k == "atc") no.atcHalf = v; else if (k == "fec") no.softFec = v; else if (k == "vote") no.fecVote = v; else if (k == "ml") no.fecMl = v; else if (k == "inv") no.autoInvert = v;
-            else if (k == "afc") no.afc = v;
+            if (k == "inv") no.autoInvert = v; else if (k == "afc") no.afc = v; else if (k == "atc") no.atc = v;
+            else if (k == "imp") no.impulse = v; else if (k == "ml") no.mlFec = v; else if (k == "back") no.backfill = v;
         }
     }
     vibe::FskDecoder d(48000, cf, sh, baud, fr, enc, inv, &no);
@@ -48,7 +46,7 @@ static int runFsk(const std::vector<int16_t>& mono, size_t frames, double cf, do
         // ★ beta96 (display only): the split by the two copies, and the SNR in the 100 Hz bit bandwidth
         double sg = 0, nz = 0;
         std::fprintf(stderr, "── NAVTEX beta96: %lu both copies agreed, %lu copies disagreed", n->total.agreed, n->total.disagreed);
-        if (const_cast<vibe::NavtexRx*>(n)->snrOf(n->total, sg, nz)) std::fprintf(stderr, "; SNR %.1f dB (signal %.1f dBFS, noise %.1f dBFS in 100 Hz)", sg - nz, sg, nz);
+        if (n->snrOf(n->total, sg, nz)) std::fprintf(stderr, "; SNR %.1f dB (signal %.1f dBFS, noise %.1f dBFS in 100 Hz)", sg - nz, sg, nz);
         std::fprintf(stderr, "\n");
     }
     else std::fprintf(stderr, "── RTTY AFC %+.1f Hz\n", d.afcOffsetHz());

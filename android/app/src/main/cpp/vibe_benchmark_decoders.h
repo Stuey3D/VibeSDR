@@ -19,7 +19,7 @@
 //    their own. The radio is stopped while the benchmark runs, so nothing else of ours is counted.
 #pragma once
 #include "vibe_map_ceiling.h"
-#include "decoders/fsk_decoder.h"
+#include "decoders/fsk_rx.h"
 #include "decoders/wefax_decoder.h"
 #include "decoders/sstv_decoder.h"
 #include "decoders/time_decoder.h"

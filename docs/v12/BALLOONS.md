@@ -49,7 +49,7 @@ last in Stuart's order: Network > Audio > Spectrum > Decoders).
    Horus once a packet has passed: before that a placement is a try (nothing passes its CRC, nothing is shown); while
    Horus is decoding (a packet in the last minute) a placement far from its tones is ignored, and only then do four
    tones stop the RTTY bank following the spectrum.
-3. **UKHAS RTTY — the RTTY decoder we already have** (`decoders/fsk_decoder.h`: its tone filters, optimal ATC and
+3. **UKHAS RTTY — the RTTY decoder we already have** (`decoders/rtty_rx.h`, rewritten clean-room in b101 — docs/v12/CLEAN-FSK.md: its tone filters, ATC and
    start-bit UART), run as a **bank of candidates** on the measured pair: 50 / 75 / 100 / 150 / 300 / 600 baud × 7 or 8
    data bits × either polarity (24). A 1-stop decoder that waits for each start bit also reads 1.5- and 2-stop signals,
    so stop bits are not searched; nothing is snapped to the teleprinter shifts (balloon transmitters are not on them).

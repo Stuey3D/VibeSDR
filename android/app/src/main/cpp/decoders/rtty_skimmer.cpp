@@ -3,7 +3,7 @@
 // (rttyscore) for the search.
 #include "rtty_skimmer.h"
 #include "cw_skimmer.h"                    // ★ the callsign rules (isCallsign / identify) — the same on every keyboard mode
-#include "fsk_decoder.h"
+#include "fsk_rx.h"
 #include "rtty_auto.h"                     // ★ rttyscore: the settings, the frame score and the winner rule
 #include "../vibedsp/simd_internal.h"     // ★ VIBE_NEON / VIBE_SSE (and VIBE_FORCE_SCALAR) — the project's one SIMD switch
 #include "../vibedsp/third_party/pffft/pffft.h"
@@ -764,7 +764,7 @@ struct Skimmer::Impl {
         auto runC = [&](int i) {
             const auto& s = all[(size_t)i];
             c[(size_t)i].d.reset(new FskDecoder((int)kChRate, j.centre, j.shift, s.baud, s.oneStop ? "5N1" : "5N1.5", "ITA2", s.inv));
-            c[(size_t)i].d->setAfc(false);
+            c[(size_t)i].d->setAfc(false); c[(size_t)i].d->setRefine(false);   // ★ as RTTY AUTO: strict while competing
             std::string* t = &c[(size_t)i].text;
             c[(size_t)i].d->onChar = [t](char32_t ch) { if (ch < 0x80 && t->size() < 4000) t->push_back((char)ch); };
             c[(size_t)i].d->process(j.audio.data(), (int)j.audio.size());
@@ -801,7 +801,7 @@ struct Skimmer::Impl {
         j.text = std::move(c[(size_t)win].text);
         j.dec = std::move(c[(size_t)win].d);
         j.dec->onChar = nullptr;
-        j.dec->setAfc(true);   // ★ AFC on the winner only, as RTTY AUTO
+        j.dec->setAfc(true); j.dec->setRefine(true);   // ★ AFC and the timing refinement on the winner only, as RTTY AUTO
     }
 
     void applyResults() {
