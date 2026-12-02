@@ -255,6 +255,7 @@ void VoiceNR::configure(int sampleRate) {
     aNoise_ = (float)std::pow(0.95, hopRatio);   // Gerkmann & Hendriks 2012: α_pow (their 0.8 — see above)
     aPbar_  = (float)std::pow(0.9, hopRatio);    // … stagnation guard smoothing 0.9
     aRel_   = (float)std::pow(0.9, hopRatio);
+    carEvery_ = std::max(1, (int)std::lround(0.085 * rate_ / h_));   // the carrier history's step (~85 ms; 118 = 10 s)
     aMusic_ = (float)std::pow(0.97, hopRatio);   // music-likeness smoothing (~0.5 s)    // speech-presence release (~150 ms)
     aPs_    = (float)std::pow(0.3, hopRatio);    // the minimum-statistics floor's periodogram smoothing (light: ~15 ms)
     subLen_ = std::max(1, (int)std::lround(0.4 * rate_ / h_));   // four 0.4 s sub-windows = a 1.6 s minimum
@@ -323,7 +324,7 @@ void VoiceNR::reset() {
     std::memset(xi_ - 4, 0, sizeof(float) * (kp_ + 8));
     std::memset(gprev_, 0, sizeof(float) * kp_);
     subCount_ = 0; subFilled_ = 0;
-    pos_ = 0; frames_ = 0; q_ = 0.0f; music_ = 0.0f; flux_ = 0.0f; broadRun_ = 0; bm_ = bcastTarget_ ? 1.0f : 0.0f;
+    pos_ = 0; frames_ = 0; q_ = 0.0f; refGainDb_ = inGainDb_; cnrMed_ = NAN; fadeDb_ = 0.0f; fadeG_ = 1.0f; carFill_ = 0; carPos_ = 0; carTick_ = 0; music_ = 0.0f; flux_ = 0.0f; broadRun_ = 0; bm_ = bcastTarget_ ? 1.0f : 0.0f;
 }
 
 void VoiceNR::process(float* io, int n) {
@@ -338,8 +339,77 @@ void VoiceNR::process(float* io, int n) {
     }
 }
 
+/* ★★★ AGC-COMPENSATED NOISE ESTIMATE (Stuart 12-02, a fading Floyd on 6150: "keep the NR at the same level … the hiss
+ *     stays removed"). The receiver's AGC raises its gain as a carrier fades, so the hiss at the NR's input jumps at
+ *     once — and an estimate that has to LEARN the new level (rate-limited, ~0.5 dB a frame) lets the fade come up as
+ *     louder hiss. The pipeline tells us the gain it applied (setInputGainDb); every level-valued piece of state is
+ *     moved by exactly that change, in the frame it happens, before the tracker runs — so the tracker's own rate limit
+ *     never sees it. SIMD. */
+void VoiceNR::compensateGain_() {
+    const float d = inGainDb_ - refGainDb_;
+    if (!(std::fabs(d) > 0.01f) || !std::isfinite(d)) return;
+    refGainDb_ = inGainDb_;
+    if (frames_ == 0) return;
+    const V r = vset(std::pow(10.0f, d / 10.0f));
+    float* arr[] = { lam_, ps_, smin_, s2_, pk1_, mins_[0], mins_[1], mins_[2], mins_[3] };
+    for (float* a : arr)
+        for (int b = 0; b < kp_; b += 4) vst(a + b, vmul(vld(a + b), r));   // +inf (an empty minimum) stays +inf
+}
+
+/* ★★★ CARRIER-AWARE FADE (AM family). When the carrier fades the programme goes and what is left is hiss — even with
+ *     the hiss at the slider's depth, a fade still sounds like the station dissolving into noise. The carrier-to-noise
+ *     ratio is measured here: the carrier at this input (setCarrierDb + the gain the pipeline applied, so in the same
+ *     units as the audio) against the noise power this NR is tracking (Parseval on its noise PSD). As the carrier sinks
+ *     below its own recent median (a slow tracker — a steady weak station sits ON its median and is never touched) AND
+ *     the CNR is towards the noise (under ~28 dB, fully at 16 dB — the estimate reads a little high, it carries some programme),
+ *     the output is eased down — from 3 dB below the median, fully by 9 dB below — to a depth the slider sets (14 dB × strength: gentle low on the slider, close to silence at the
+ *     top). Attack 200 ms, release 100 ms, a per-sample ramp: no gate, no chop, no click. Off for every other mode. */
+void VoiceNR::fadeFrame_() {
+    float target = 0.0f;
+    if (std::isfinite(carDb_) && frames_ > 4) {
+        V acc = vset(0.0f);
+        for (int b = 0; b < kp_; b += 4) acc = vadd(acc, vld(lam_ + b));
+        float t[4]; vst(t, acc);
+        const float sumLam = (t[0] + t[2]) + (t[1] + t[3]);
+        const float noiseDb = 10.0f * std::log10(std::max(4.0f * sumLam / ((float)n_ * (float)n_), 1e-30f));
+        const float cnr = carDb_ + inGainDb_ - noiseDb;
+        const float hopScale = (float)h_ / rate_ / 0.01067f;
+        (void)hopScale;
+        // the FADE DEPTH is the carrier's own drop below its MEDIAN OVER THE LAST ~10 s (a steady station, however
+        // weak, sits on it); the CNR says whether the drop has taken it towards the noise. (The CNR is not used for the
+        // depth: the noise estimate carries some programme, so it moves less than the carrier does.) The history takes a
+        // value every ~85 ms; the receiver's carrier level is itself smoothed, so nothing faster is needed.
+        if (++carTick_ >= carEvery_) {
+            carTick_ = 0;
+            carHist_[carPos_] = carDb_; carPos_ = (carPos_ + 1) % kCarHist; if (carFill_ < kCarHist) ++carFill_;
+            float tmp[kCarHist];
+            std::memcpy(tmp, carHist_, sizeof(float) * carFill_);
+            std::nth_element(tmp, tmp + carFill_ / 2, tmp + carFill_);
+            cnrMed_ = tmp[carFill_ / 2];
+        }
+        const float depth = carFill_ >= 12 ? cnrMed_ - carDb_ : 0.0f;   // ≥ ~1 s of history before it acts
+        const float f = std::min(1.0f, std::max(0.0f, (depth - 3.0f) / 6.0f))
+                      * std::min(1.0f, std::max(0.0f, (28.0f - cnr) / 12.0f));
+        target = -14.0f * strength_ * f;
+        lastCnr_ = cnr;
+    } else { cnrMed_ = NAN; carFill_ = 0; }
+    const float dt = (float)h_ / rate_;
+    const float a = target < fadeDb_ ? 1.0f - std::exp(-dt / 0.20f) : 1.0f - std::exp(-dt / 0.10f);
+    fadeDb_ += a * (target - fadeDb_);
+    const float g1 = std::pow(10.0f, fadeDb_ / 20.0f), g0 = fadeG_;
+    fadeG_ = g1;
+    if (g0 == 1.0f && g1 == 1.0f) return;
+    // linear ramp g0 → g1 over the hop (SIMD)
+    const float step = (g1 - g0) / h_;
+    const V st4 = vset(4.0f * step);
+    V g = vset(0.0f);
+    { float t4[4] = { g0 + step, g0 + 2 * step, g0 + 3 * step, g0 + 4 * step }; g = vld(t4); }
+    for (int i = 0; i < h_; i += 4) { vst(outq_ + i, vmul(vld(outq_ + i), g)); g = vadd(g, st4); }
+}
+
 void VoiceNR::runFrame() {
     const int N = n_, H = h_, K = k_;
+    compensateGain_();
     // ── analysis window (SIMD) ──
     for (int i = 0; i < N; i += 4) vst(frame_ + i, vmul(vld(in_ + i), vld(win_ + i)));
     std::memmove(in_, in_ + H, sizeof(float) * (N - H));
@@ -631,6 +701,7 @@ void VoiceNR::runFrame() {
     for (int i = 0; i < N; i += 4)
         vst(ola_ + i, vmla(vld(ola_ + i), vmul(vld(frame_ + i), sc), vld(win_ + i)));
     std::memcpy(outq_, ola_, sizeof(float) * H);
+    fadeFrame_();
     std::memmove(ola_, ola_ + H, sizeof(float) * (N - H));
     std::memset(ola_ + (N - H), 0, sizeof(float) * H);
 }
@@ -919,6 +990,7 @@ void  vibe_voicenr_configure(void* h, int sr) { if (h) static_cast<VoiceNR*>(h)-
 void  vibe_voicenr_set_strength(void* h, float s) { if (h) static_cast<VoiceNR*>(h)->setStrength(s); }
 void  vibe_voicenr_reset(void* h) { if (h) static_cast<VoiceNR*>(h)->reset(); }
 void  vibe_voicenr_set_broadcast_hint(void* h, int on) { if (h) static_cast<VoiceNR*>(h)->setBroadcastHint(on != 0); }
+void  vibe_voicenr_set_levels(void* h, float gainDb, float carrierDb) { if (h) { static_cast<VoiceNR*>(h)->setInputGainDb(gainDb); static_cast<VoiceNR*>(h)->setCarrierDb(carrierDb); } }
 void  vibe_voicenr_process(void* h, float* io, int n) { if (h && io && n > 0) static_cast<VoiceNR*>(h)->process(io, n); }
 int   vibe_voicenr_latency(void* h) { return h ? static_cast<VoiceNR*>(h)->latency() : 0; }
 

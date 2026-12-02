@@ -11032,6 +11032,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (!nr) nr.reset(new vibedsp::VoiceNR((int)AUDIO_SR));
                 nr->setStrength(nrStrength.load(std::memory_order_relaxed));
                 nr->setBroadcastHint(music.load(std::memory_order_relaxed));
+                nr->setInputGainDb(gainDb); nr->setCarrierDb(carrierDb);
                 nr->process(io.data(), (int)io.size());   // ★ in place, same count, fixed latency
             }
         }
@@ -11039,6 +11040,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::atomic<bool> music{false};
         /** ★★ VFO B's MODE + BAND hint for its NR (vibebands::amBroadcastMusic), from WatchChannel::want(). */
         void tuned(double hz, const std::string& mode) override { music.store(vibebands::amBroadcastMusic(hz, mode), std::memory_order_relaxed); }
+        float gainDb = 0.0f, carrierDb = NAN;   // ★★★ VFO B's receive-chain levels for the block about to be processed (levels())
+        void levels(float g, float car) override { gainDb = g; carrierDb = car; }
         bool setNr(bool on, const double* strength) {
             bool changed = on != nrOn.load();
             if (strength) {
@@ -13600,6 +13603,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 // ★ In place, the same count out, one STFT frame late: the first ~21 ms after switching on are
                 //   silence (never the raw audio, which would read as NR "not doing anything").
                 c->nrEng->setBroadcastHint(c->nrMusic.load(std::memory_order_relaxed));
+                // ★★★ the receive chain's levels for THIS block (this callback runs inside c->rx's feed): the AGC gain, so the
+                //     noise estimate follows every AGC move, and the AM carrier for the carrier-aware fade
+                if (c->rx) { c->nrEng->setInputGainDb(c->rx->audioGainDb()); c->nrEng->setCarrierDb(c->rx->carrierDb()); }
                 c->nrEng->process(fx.data(), (int)fx.size());
             }
             out = fx.data();
@@ -23442,6 +23448,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     const RM m = rxModeDial();
                     const bool amFam = vibedsp::RxPipeline::isAmShaped(m) || m == RM::ECSS_U || m == RM::ECSS_L;
                     nrEng->setBroadcastHint(amFam && vibebands::inAmBroadcastBand(audioFreq.load()));
+                    nrEng->setInputGainDb(rx.audioGainDb());   // ★★★ the shared demodulator's AGC gain and AM carrier for this block
+                    nrEng->setCarrierDb(rx.carrierDb());
                 }
                 nrEng->process(nrOut.data(), count);
                 auto t1 = std::chrono::steady_clock::now();

@@ -159,6 +159,9 @@ struct ChannelFx {
     virtual void process(std::vector<float>& io) = 0;
     /** ★★ The channel was re-aimed (control thread): its NR's MODE + BAND hint follows. Default: nothing. */
     virtual void tuned(double /*hz*/, const std::string& /*mode*/) {}
+    /** ★★★ The block about to be processed: its AGC gain (dB) and AM carrier (dB, NaN = not AM) — RxPipeline readouts, for
+     *  the NR's gain-compensated noise estimate and carrier-aware fade. Feeding thread, just before process(). */
+    virtual void levels(float /*gainDb*/, float /*carrierDb*/) {}
 };
 
 // ── One watch channel ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -292,6 +295,7 @@ private:
         std::shared_ptr<ChannelFx> fx;
         { std::lock_guard<std::mutex> lk(self->fxMtx_); fx = self->fx_; }
         if (fx && fx->active()) {
+            if (self->rx_) fx->levels(self->rx_->audioGainDb(), self->rx_->carrierDb());
             std::vector<float> io(mono, mono + frames);
             fx->process(io);
             if (!io.empty()) self->fifo_.push(io.data(), io.size());

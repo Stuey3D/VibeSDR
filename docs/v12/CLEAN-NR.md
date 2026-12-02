@@ -183,6 +183,31 @@ which is what the server does. 60 m QSO at its true dial, 5398.5 kHz. Slider % =
 - **Heterodynes**: tonal protection lapses after ~4 s on one bin, and no noise estimate rises faster than ~0.5 dB a
   frame, so a steady whistle fades into the estimate instead of being kept (or dropping 20 dB at once).
 
+### Fading stations: AGC-compensated noise estimate and carrier-aware fade
+
+Stuart, on a fading Floyd (6150): "keep the NR at the same level … when the music fades out this hiss stays removed and
+it fades to silence".
+- **AGC-compensated noise estimate** (every mode). `RxPipeline` now publishes, for each audio block it hands out, the
+  gain its AGC — and synchronous AM's carrier levelling — applied (`audioGainDb`) and the AM family's carrier level
+  (`carrierDb`; NaN otherwise). The server hands both to the listener's NR with every block (per-listener, the shared
+  dial, VFO B through `ChannelFx::levels`). `VoiceNR::setInputGainDb` moves every level-valued piece of its state (the
+  noise PSD, the smoothed periodogram, the minima, the last clean estimate, the previous periodogram) by exactly the
+  change, in the frame it happens, before the tracker runs — so the 0.5 dB/frame rise limit only ever applies to the
+  tracker's own learning. Test: a +12 dB AGC step keeps the reduction (−8.8 → −8.9 dB in the next 0.5 s; −1.4 dB if
+  not told).
+- **Carrier-aware fade** (AM family, while NR is on). The fade depth is the carrier's drop below its median over the
+  last ~10 s (a steady station, however weak, sits on its median — never touched); the carrier-to-noise ratio (carrier
+  at the NR input vs the NR's own noise power, Parseval) says whether the drop has taken it towards the noise. From 3 dB
+  below the median, fully by 9 dB, while the CNR is under ~28 dB (fully at 16), the output is eased down to 14 dB ×
+  strength (gentle low on the slider, ~28 dB at 2.0); attack 200 ms, release 100 ms, a per-sample ramp — no gate, no
+  chop, no click.
+- Real chain (`nr_replay` records the pipeline's own gain and carrier per block): in fades the output now sits at
+  −4.6 / −6.8 / −10.9 / −15.7 dB (6150, 30/50/75/100 %) where the hint alone left −1.9 / −2.5 / −3.7 / −5.6 and the old NR
+  −4.6 / −6.8 / −9.0 / −9.0; steady passages identical (sd ≤ 0.01 dB — no pumping); back with the carrier (6130 0.2–0.4 s;
+  6150 ~1.2 s, its carrier recovers slowly). Speech curves unchanged (SSB gets only the compensation).
+- Apps on audio-only servers (UberSDR): no receive chain, so no gain or carrier to hand over — these two do not apply
+  there; the in-app local dongle goes through the server code and gets both.
+
 ### The slider's top quarter (strength 1.4 → 2.0)
 
 The app's slider is 20 steps: levels 1–12 = strength 0–1.0, 12–15 = 1.0–1.4, and 15–20 were clamped at 1.4 — the top

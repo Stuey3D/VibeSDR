@@ -1542,8 +1542,13 @@ public:
             float g = kTarget / (env_ + 1e-6f);
             if (g > maxGain_) g = maxGain_;
             x[i] *= g;
+            gSum_ += g;
         }
+        gN_ += n;
     }
+    /** ★★ The mean gain applied since the last call (linear; 1 when nothing ran) — the NR's input-gain readout
+     *  (RxPipeline::audioGainDb → VoiceNR::setInputGainDb), so the noise estimate follows every AGC move. */
+    float takeMeanGain() { const float m = gN_ > 0 ? (float)(gSum_ / gN_) : 1.0f; gSum_ = 0; gN_ = 0; return m; }
     void reset() { env_ = kTarget; }
     /** Same latch risk as Deemphasis/DcBlocker: env_ is recursive. Checked per block. */
     void guard() { if (!std::isfinite(env_)) env_ = kTarget; }
@@ -1561,10 +1566,13 @@ public:
             float g = kTarget / (env_ + 1e-6f);
             if (g > maxGain_) g = maxGain_;
             x[i] = g;
+            gSum_ += g;
         }
+        gN_ += n;
     }
 private:
     float env_ = kTarget, atk_ = 0.05f, rel_ = 1e-4f;
+    double gSum_ = 0; long gN_ = 0;            // takeMeanGain
     float maxGain_ = 256.0f;                   // ceiling (don't amplify silence)
     static constexpr float kTarget  = 0.25f;   // output setpoint
 };
@@ -2906,6 +2914,10 @@ public:
     bool coherent() const { return det_ != Det::ENV && det_ != Det::STEREO; }
     /** True when the detector levels its own output against the carrier (everything but ENV). */
     bool carrierLevelled() const { return det_ != Det::ENV; }
+    /** ★★ The tracked carrier amplitude (input units) and the gain the detector applies to its audio (0.5/carrier when
+     *  carrier-levelled, else fixed) — RxPipeline's NR readouts (audioGainDb, carrierDb). */
+    float carrierLevel() const { return lvl_; }
+    float levelGain() const { return gb_; }
     Status status() const;
     // ── test / bench hooks ─────────────────────────────────────────────────
     /** Force the per-sideband audio edges (Hz, ≤0 = auto). Bypasses the measurement. */
@@ -3765,6 +3777,11 @@ public:
     /** How much better (dB) the signal would measure with the IF narrowed to ifCandidateHz().
      *  Positive = narrowing helps. Measured continuously on a shadow copy of the real signal. */
     float  ifGainDb() const { return ifGainDb_; }
+    /** ★★ FOR THE LISTENER'S NR (VoiceNR::setInputGainDb / setCarrierDb), read by the audio callback for the block it is
+     *  handed: the total gain (dB) the AGC — and in synchronous AM the carrier levelling — applied to that block's audio,
+     *  and the AM family's carrier level (dB, input units; NaN for every other mode). */
+    float  audioGainDb() const { return audioGainDb_.load(std::memory_order_relaxed); }
+    float  carrierDb() const { return carrierDb_.load(std::memory_order_relaxed); }
     /** ★ Diagnostics for the test: how many times each IF filter has actually been DESIGNED. The
      *  shadow is told its bandwidth on every evaluation, so without an early-out these climb
      *  forever — an allocation and a discarded filter history, on the DSP thread, about fifteen
@@ -3881,6 +3898,8 @@ private:
     std::unique_ptr<AmDemod> am_;
     /** ★★ V12 the AM family's detector (plain AM included — with auto bandwidth off it IS AmDemod). */
     std::unique_ptr<SyncAm> sync_;
+    std::atomic<float> audioGainDb_{0.0f}, carrierDb_{NAN};   // see audioGainDb()
+    void publishNrLevels_(float agcGain);
     std::atomic<bool> amAutoBw_{false};   // ★★ OFF by default on every mode (Stuart, 2026-10-31) — the AUTO key switches it on
     unsigned amBench_ = 0;
     std::atomic<float> amIRatio_{0.0f};

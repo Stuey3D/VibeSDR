@@ -324,6 +324,59 @@ static void testBroadcastHint() {
     ok(worst < 3.0, "the broadcast hint switches with a jump of " + std::to_string(worst) + " dB");
 }
 
+/** ★★★ The receive chain's levels: an AGC step does not let the hiss through; a carrier fade eases the hiss down. */
+static void testLevels() {
+    std::printf("── NR: AGC-compensated noise estimate, carrier-aware fade ──\n");
+    const int sr = 48000;
+    // 1) hiss, and at 4 s the "AGC" lifts it 12 dB (told to the NR): the reduction must hold through the step
+    {
+        const size_t n = (size_t)sr * 8;
+        auto x = hiss(sr, n, 51, 0.02);
+        for (size_t i = (size_t)sr * 4; i < n; ++i) x[i] *= 3.981f;   // +12 dB
+        auto measure = [&](bool tell) {
+            VoiceNR nr(sr); nr.setStrength(1.0f);
+            std::vector<float> y(x);
+            for (size_t i = 0; i < n; i += 960) {
+                nr.setInputGainDb(tell && i >= (size_t)sr * 4 ? 12.0f : 0.0f);
+                nr.process(y.data() + i, (int)std::min<size_t>(960, n - i));
+            }
+            const size_t L = (size_t)nr.latency();
+            auto red = [&](size_t a, size_t b) { double ei = 0, eo = 0; for (size_t i = a; i < b; ++i) { ei += (double)x[i - L] * x[i - L]; eo += (double)y[i] * y[i]; } return db(eo / ei); };
+            dump(y);
+            return std::make_pair(red((size_t)(sr * 3.0), (size_t)(sr * 4.0)), red((size_t)(sr * 4.05), (size_t)(sr * 4.55)));
+        };
+        const auto withC = measure(true), without = measure(false);
+        std::printf("   +12 dB AGC step: reduction before %.1f dB, in the 0.5 s after %.1f dB (told) / %.1f dB (not told)\n",
+                    withC.first, withC.second, without.second);
+        ok(std::fabs(withC.second - withC.first) < 1.5, "the reduction did not hold through an AGC step it was told about");
+    }
+    // 2) carrier steady at −10 dB, a 2 s dip to −22 dB at 5 s, back: output eased down only in the dip, back within 0.5 s
+    {
+        const size_t n = (size_t)sr * 10;
+        auto x = hiss(sr, n, 52, 0.05);
+        VoiceNR nr(sr); nr.setStrength(1.4f);
+        std::vector<float> y(x);
+        std::vector<float> fadeAt;
+        for (size_t i = 0; i < n; i += 960) {
+            const double t = (double)i / sr;
+            nr.setCarrierDb(t >= 5.0 && t < 7.0 ? -22.0f : -10.0f);
+            nr.process(y.data() + i, (int)std::min<size_t>(960, n - i));
+            fadeAt.push_back(nr.fadeDb());
+        }
+        dump(y);
+        auto at = [&](double t) { return fadeAt[std::min(fadeAt.size() - 1, (size_t)(t * sr / 960))]; };
+        std::printf("   carrier dip 12 dB at strength 1.4: fade %.1f dB before, %.1f dB in it, %.1f dB 0.5 s after it ends\n", at(4.5), at(6.5), at(7.5));
+        ok(at(4.5) > -0.3, "faded a steady carrier");
+        ok(at(6.5) < -8.0, "did not ease a carrier fade down");
+        ok(at(7.5) > -1.0, "did not come back within 0.5 s of the carrier");
+        // a steady WEAK station (carrier constant, low): never touched
+        VoiceNR nr2(sr); nr2.setStrength(2.0f);
+        std::vector<float> z(x); float worst = 0;
+        for (size_t i = 0; i < n; i += 960) { nr2.setCarrierDb(-40.0f); nr2.process(z.data() + i, (int)std::min<size_t>(960, n - i)); worst = std::min(worst, nr2.fadeDb()); }
+        ok(worst > -0.3, "faded a steady weak station");
+    }
+}
+
 static void testCost() {
     std::printf("── cost (%% of one core, 20 ms calls) ──\n");
     for (int sr : {12000, 48000}) {
@@ -346,6 +399,7 @@ int main(int argc, char** argv) {
     testNR();
     testMusicAndJump();
     testBroadcastHint();
+    testLevels();
     testNB();
     if (!dumpF) testCost();
     if (dumpF) std::fclose(dumpF);
