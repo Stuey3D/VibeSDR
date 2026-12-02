@@ -557,3 +557,75 @@ Cortex-A7 runs this NEON code at 0.35–0.48 IPC) — the benchmark measures the
 run on a Pi or a phone.** The decoder rows (every decoder its own line) are on `v12-decoders-wave2`
 (DECODERS-WAVE2.md section 22); the two branches meet in `vibe_benchmark.h`'s step count and the readers' rule blocks.
 
+
+## 13. AM-family AUTO chooses the width (b101, 2026-12-02)
+
+Stuart, RX888 web client, SAM on a weak 6130 kHz: the edges read "Lower Auto 7 kHz / Upper Auto 7 kHz" and nothing
+adapted. It could not: AM-family AUTO (§2, §11) only ever narrowed UNDER the listener's width, and only against a
+one-sided neighbour — the noise arm was off (§4: on skywave the mirror cross-spectrum under-reads the programme).
+**This supersedes "the listener's width is always the ceiling" for the AM family.** SSB/CW AUTO (§11.3) is unchanged.
+
+### 13.1 What a listener gets
+- With AUTO on, each side's audio width is chosen in **2.5…9 kHz** (ECSS 2.5…6 kHz, its slider's range), starting
+  from the listener's own width. A strong station opens to its own audio limit; a weak or crowded one closes.
+- The edge labels and sliders show the width PLAYING ("Lower Auto 5.2 kHz"): the `bwauto` message now always carries
+  AUTO's edges in the AM family while AUTO is on (SAM-U/L drawn on both edges, as their symmetric slider is). The AM
+  sync line reads `AUTO BW ±5.2k`. No client change was needed (`shownEdges` already drew the server's edges).
+- A drag still turns AUTO off (§11.1). Switching AUTO on or off **rebuilds the chain** — one short audio gap, as a
+  mode change: on = AUTO's own channel, off = the listener's width again.
+
+### 13.2 The design (vibedsp `SyncAm::setAutoRange`, `decideWide_`)
+- **The channel is AUTO's**: ±10 kHz (ECSS ±6.5 kHz), at 2.6× that edge (≈26 kHz; the Hilbert's cost goes as the rate²)
+  — wide enough to SEE a neighbour 9/10 kHz away; the cut is SyncAm's own: an 8th-order low-pass on I and Q (a
+  symmetric RF cut) for envelope AM and AM stereo, on the output for the coherent family (envelope fallback included).
+- **Measured in carrier-referenced units** (what the listener hears — the detector levels on the carrier), so a gain
+  step or a capture's level ramp moves nothing. Per 250 Hz band and side, power only (no mirror coherence):
+  noise = the quietest band's long-term power (1.5…9.5 kHz, both sides), capped by each band's 6 s minimum of 0.3 s
+  averages × 2 (minimum statistics); programme S = what stands above it, the mean of the sides when within 6 dB, else
+  the cleaner side's; interference = the dirtier side's excess. Band S/N per detector: envelope/stereo 4S/ΣN, SAM the
+  maximum-ratio sum, one sideband S/N.
+- **The edge**: the top of the last band from 1.5 kHz up whose 750 Hz running mean stands within 10 dB of the
+  programme's own core (300–2000 Hz median), the bar clamped to 5…10 dB, the band itself within 3 dB of the bar; one
+  hopeless band (a whistle, a carrier) stops it alone.
+- **Calm**: ~8 s long-term average; 4 s of evidence before the first verdict; a change needs ≥ 500 Hz / 8 % and six
+  decisions running (3 s; first verdict three), moves to the most cautious of them, then 4 s hold; the applied edge
+  glides at 1.5 kHz/s with the filter redesigned in place (no click); no vote in a programme pause or deep fade; a
+  retune clears the evidence but keeps the width playing (no snap back on a fine-tuning step).
+- SAM still weighs a dirty side down (§2's maximum-ratio regions) rather than cut it.
+
+### 13.3 Measured (`tools/am-sync/am_autobw.cpp`, real pipeline, SAM, from 7 kHz)
+Scores: in-passband S/N from the IQ's own whole-capture per-band S and N; "kept" = programme under the edge ÷ under
+9 kHz; audio 5.5–9 kHz vs 300–3000 Hz (noise + splatter only, on stations whose audio stops ~5 kHz).
+
+| capture | AUTO width | S/N fixed 7 k → AUTO | kept | 5.5–9 k audio, fixed 7 → AUTO |
+|---|---|---|---|---|
+| 6130 kHz, 12-02 morning, 180 s | median 5.25 (5.0–6.25), 5 changes | 17.4 → 19.9 dB | 99.3 % | −18.9 → −31.9 dB |
+| 6150 kHz, 12-02 morning, 180 s | median 4.5 (3.0–4.5), 9 changes (first minute, fading) | 13.0 → 15.4 dB | 91.6 % | −14.7 → −48.3 dB |
+| 693 kHz 5 Live, 14:05 UTC, 90 s | 6.5 | 30.6 → 30.9 | 100 % | — |
+| 1089 talkSPORT | 5.5 | 25.4 → 26.4 | 100 % | — |
+| 1053 talkSPORT | 5.5 | 24.0 → 25.0 | 99.9 % | — |
+| 648 Radio Caroline | 7.0 (its audio stops ~7.1 kHz) | 14.1 → 14.1 | 99.2 % | — |
+| 6130 kHz, afternoon | 5.25 (4.75–7.0) | 16.5 → 18.5 | 98.9 % | — |
+| 6150 kHz, afternoon (very weak) | 2.5–3.5 | — (truth unreliable this weak) | | |
+
+Envelope AM on the morning grabs: 6130 median 5.0, 6150 4.5. Synthetic (`test-auto-bw`, 37/37): a 4.5 kHz broadcast
+closes to 4.75–5.0 (SAM, AM, ECSS-U); audio to 8.5 kHz strong opens to 9.0, weak closes to 2.75; AM under a 9 kHz
+neighbour 6 dB up narrows to 4.75; SAM-U with the neighbour on the other side keeps 6.25; retune keeps the width; AUTO
+off restores the listener's 7 kHz. `test-am-sync` 39/39 (the legacy narrow-only mode, still used when no range is set).
+
+Dead ends on the way (each its own commit): an absolute 10 dB bar (weak 6150 on 2.5 kHz for 70 s); a 3 dB floor
+(bands 5–7 dB clear kept to 8.5 kHz); per-band judging (6150 flipping 2.5 ↔ 4.2 kHz); a 4 s average (followed fading);
+absolute units (lagged the captures' 20 dB level ramp: 6150 opened to 9 kHz for 7 s); the mean alone (5 Live's 6.2 kHz
+band carried the empty one above it: 6.65, inside the hysteresis of 7).
+
+Live captures were taken as an ordinary listener (own VFO, the public raw-IQ tap) from the RX888 VibeServer
+(192.168.86.11:48000 — :48001 was closed) with no other listeners on; nothing was changed on the server. IQ kept in
+`~/VibeSDR-test-audio/offair-2026-12-02-pm/` (broadcast audio, not in git).
+
+### 13.4 Owed / questions
+- The 2.5 kHz floor on weak broadcast music (afternoon 6150): keep, or ~4 kHz for the AM family?
+- Neighbours on BOTH sides at the same level (MW 9 kHz raster) mirror each other and can read as programme; seen
+  harmless here (the scan stops where the station's own audio ends first) but not proven on a crowded night band.
+- Not seen on a device: the app's sliders/labels following AUTO's width (the code path is the one §11 already uses).
+- CPU: AUTO's channel (≈26 kHz) is smaller than plain AM's default (36 kHz) and equal to SAM's; the added work is the
+  band statistics (once per 0.1 s frame) and two/one biquad cascades.
