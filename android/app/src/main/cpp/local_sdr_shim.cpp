@@ -23993,6 +23993,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 const auto pm = paramsFor(md).amMode;
                 if (pm == RM::ECSS_U)      { if (st.edgeHiHz > 0) hi = num(st.edgeHiHz); }
                 else if (pm == RM::ECSS_L) { if (st.edgeLoHz > 0) lo = num(-st.edgeLoHz); }
+                /* ★★ b101 AUTO chooses the width (SyncAm::setAutoRange): it is ALWAYS reported while AUTO is on, so the
+                 *  edge labels read "Auto 5.2 kHz" — the width playing — not the listener's own width under an "Auto" that
+                 *  was doing nothing (Stuart 12-02, SAM on 6130). SAM-U/L keep AM's symmetric slider, so the one sideband's
+                 *  width is drawn on both edges, as the listener's own symmetric width was. */
+                else if (st.autoWide && pm == RM::SAM_U) { if (st.edgeHiHz > 0) { lo = num(-st.edgeHiHz); hi = num(st.edgeHiHz); } }
+                else if (st.autoWide && pm == RM::SAM_L) { if (st.edgeLoHz > 0) { lo = num(-st.edgeLoHz); hi = num(st.edgeLoHz); } }
                 else { if (st.edgeLoHz > 0) lo = num(-st.edgeLoHz); if (st.edgeHiHz > 0) hi = num(st.edgeHiHz); }
             } else if (P->autoPassbandActive()) {
                 const auto st = P->autoPassbandStatus();
