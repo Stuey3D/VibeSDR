@@ -418,6 +418,8 @@ flags_for() {
     test-orbcomm-slice)    echo "-O2 -I $VDSP -I $KISS -lpthread" ;;
     # ★ V12 beta90 a satellite CW beacon through the listener's CW decoder (locked residual pinned; lock off printed)
     test-sat-cw|test-cw-callbook) echo "-O2 -I $VDSP" ;;
+    # ★★ V12 12-02 the CW neural reader's engine (decoders/cw_nn.h, header-only) bit-exact against export.py's golden vectors
+    test-cw-nn)            echo "-O2" ;;
     # ★ the server's zone name reads the Mac's own zone through CoreFoundation (vibe_tz_id.h).
     test-tz-id) [ "$(uname)" = Darwin ] && echo "-framework CoreFoundation" || echo "" ;;
     *)               echo "" ;;

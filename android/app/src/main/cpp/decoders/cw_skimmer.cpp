@@ -5,6 +5,7 @@
 #include "../vibedsp/third_party/pffft/pffft.h"
 #include "cw_reader.h"                    // ★ the reader: soft decisions, a beam, the small ham-CW model (V12, 2026-10-29)
 #include "cw_callbook.h"                  // ★★ b100 copies by how likely the call is, and the busted rule
+#include "cw_nn.h"                        // ★★ V12 12-02 the neural reader's engine (a second reader, off unless weights are given)
 namespace vibe { namespace cw { namespace {
 // ★★ V12 11-30 the reader's "a call that exists" (cw_reader.h scpBonus): on MASTER.SCP
 bool Reader::callExists(const char* w, int n) { return CallBook::shared().scp(std::string(w, (size_t)n)); }
@@ -506,6 +507,9 @@ struct Skimmer::Impl {
     uint64_t ghosts = 0, tentDropped = 0, broadband = 0, bustsHeld = 0;
     /** ★★ b100 this engine's own scope in the busted rule when its host gives no RF (cw_callbook.h: 0 = RF, shared). */
     const uint64_t bookScope = [] { static std::atomic<uint64_t> n{0}; return ++n; }();
+    /* ★★ V12 12-02 the neural reader's model (shared by every skimmer of the process that names the same file) */
+    std::shared_ptr<const nn::Model> nnModel;
+    int nnActive = 0;
     bool primed = false;           // ★ the trackers are seeded from the first full window's power, not from zero
     uint64_t warmEnd = 0;
 
@@ -600,6 +604,13 @@ struct Skimmer::Impl {
          *  decodes the new over but none is shown; once one lane has read it clearly (or after a few seconds) the BEST LANE
          *  FOR THIS OVER is chosen and its text so far shown in one piece — so a change of speed between overs, which can
          *  move a signal to another lane, never loses the start of the over to the lane that suited the last one. */
+        /* ★★ V12 12-02 THE NEURAL READER on this signal (null = not running on it): its stream, its word being read, its last
+         *  words, and its OWN copy counts and signed calls — the two readers hear the same audio, so one reader's copy is
+         *  never counted again as the other's (VIBE_CW_NN_SHARE=1 merges them, an experiment). */
+        std::unique_ptr<nn::Stream> nn;
+        std::string nnWord; std::vector<std::string> nnWords;
+        std::map<std::string, int> nnCount;
+        std::map<std::string, std::pair<std::string, uint64_t>> nnOwned;
         bool overHold = false; uint64_t holdSince = 0;       // ★ a confirmed signal whose keying stopped looking like Morse, since when (0 = it does)
         const Lane& bestLane() const { return lane[best]; }
     };
@@ -654,6 +665,22 @@ struct Skimmer::Impl {
         rates.cU = (float)(std::pow(10.0, 1.0 / 10.0 / hz) - 1.0);
         rates.tiny = 1e-30f;
         startMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        {   // ★★ V12 12-02 the neural reader: Config::nnWeights, else VIBE_CW_NN (the scoring tools); one load per file per process
+            std::string path = c.nnWeights;
+            if (path.empty()) { const char* e = std::getenv("VIBE_CW_NN"); if (e && *e) path = e; }
+            if (!path.empty()) {
+                static std::mutex mx; static std::map<std::string, std::shared_ptr<const nn::Model>> cache;
+                std::lock_guard<std::mutex> l(mx);
+                auto it = cache.find(path);
+                if (it == cache.end()) {
+                    std::string err; auto m = nn::loadShared(path, &err);
+                    if (!m) std::fprintf(stderr, "[cw] neural reader OFF: %s\n", err.c_str());
+                    else std::fprintf(stderr, "[cw] neural reader ON: %s (version %s, %s kernels)\n", path.c_str(), m->version.c_str(), nn::simdName());
+                    it = cache.emplace(path, m).first;
+                }
+                nnModel = it->second;
+            }
+        }
     }
     ~Impl() {
         if (setup) pffft_destroy_setup(setup);
@@ -761,16 +788,58 @@ struct Skimmer::Impl {
      *  pointer): every confirmed signal, every hop — UTC ms (i64), skimmer scope (i32), signal id (i32), RF Hz (f32), then 17 bytes: the bins
      *  bin−8 … bin+8 as round(40 · log10(P / (noise · ln 2))) clamped to int8 (cwgen.py's normalisation: the patch's median
      *  power, which is ln 2 × the noise mean the skimmer tracks). tools/cw-nn reads it to score a trained net on real IQ. */
-    void patchDump(const Sig& s) {
-        static FILE* f = [] { const char* e = std::getenv("VIBE_CW_PATCHDUMP"); return e ? std::fopen(e, "wb") : nullptr; }();
-        if (!f || !s.confirmed) return;
+    /** ★ The 17 bins around a signal as the neural reader sees them (and the patch dump writes them). */
+    void patchRow(const Sig& s, int8_t v[17]) const {
         const float mu = noiseAt(s.bin) * 0.6931f;
-        int8_t v[17];
         for (int k = -8; k <= 8; ++k) {
             const int b = std::max(0, std::min(nw - 1, s.bin + k));
             const float x = 40.0f * std::log10(std::max(P[(size_t)b], 1e-30f) / mu + 1e-3f);
             v[k + 8] = (int8_t)std::max(-128.0f, std::min(127.0f, std::round(x)));
         }
+    }
+    /** ★★ V12 12-02 THE NEURAL READER, one hop of a confirmed signal: its patch row into the stream; each word it finishes
+     *  goes through the same de-glue and the same rules as the classical reader's (checkCall, reader 1). */
+    std::vector<nn::Stream::Char> nnOut;
+    void nnStep(Sig& s) {
+        if (!s.nn) {
+            if (nnActive >= cfg.nnMaxSignals) return;
+            s.nn.reset(new nn::Stream(nnModel.get())); ++nnActive;
+        }
+        int8_t v[17]; patchRow(s, v);
+        nnOut.clear();
+        s.nn->push(v, nnOut);
+        for (const auto& ch : nnOut) {
+            if (ch.c != ' ') { if (s.nnWord.size() < 24) s.nnWord += ch.c; continue; }
+            nnEndWord(s);
+        }
+    }
+    /** ★ A report glued onto a MASTER.SCP call (the neural reader runs words together where the classical one splits them:
+     *  "N1URNN", "K3LRENN") — split before the classical de-glue (which already splits 5NN / 599 / TEST / CQ / TU tails). */
+    static std::vector<std::string> nnUnglue(const std::string& w) {
+        CallBook& cb = CallBook::shared();
+        if (cb.scp(w)) return { w };
+        for (const char* g : { "5NN", "ENN", "599", "NN" }) {
+            const size_t gl = std::strlen(g);
+            if (w.size() > gl + 2 && w.compare(w.size() - gl, gl, g) == 0 && cb.scp(w.substr(0, w.size() - gl))) return { w.substr(0, w.size() - gl), g };
+        }
+        return { w };
+    }
+    void nnEndWord(Sig& s) {
+        if (s.nnWord.empty()) return;
+        const std::string w = s.nnWord; s.nnWord.clear();
+        for (const auto& piece : nnUnglue(w))
+            for (const auto& p : deglue(piece)) {
+                s.nnWords.push_back(p);
+                if (s.nnWords.size() > 8) s.nnWords.erase(s.nnWords.begin());
+                static const bool wl = std::getenv("VIBE_CW_WORDLOG") != nullptr;
+                if (wl) std::fprintf(stderr, "WN,%lld,%d,%.0f,%s\n", (long long)now(), s.id, rfNow(s), p.c_str());
+                checkCall(s, 1);
+            }
+    }
+    void patchDump(const Sig& s) {
+        static FILE* f = [] { const char* e = std::getenv("VIBE_CW_PATCHDUMP"); return e ? std::fopen(e, "wb") : nullptr; }();
+        if (!f || !s.confirmed) return;
+        int8_t v[17]; patchRow(s, v);
         // ★ ONE fwrite per record (a server runs many skimmers on many threads; stdio locks per call, so whole records never
         //   interleave), and the skimmer's own scope in it (each numbers its signals from 1). v2 record: 37 bytes.
         unsigned char rec[37];
@@ -781,6 +850,7 @@ struct Skimmer::Impl {
     }
     void stepSignal(Sig& s) {
         patchDump(s);
+        if (nnModel && s.confirmed) nnStep(s);
         const float p = P[(size_t)s.bin];
         s.hist[s.hpos] = p;
         for (int k = 0; k < 4; ++k) s.probe[k][s.hpos] = P[(size_t)probeBin(s.bin, k)];
@@ -1510,9 +1580,16 @@ struct Skimmer::Impl {
         const double r = owner->rfOf ? owner->rfOf(s.id, off) : 0.0;
         return std::isfinite(r) && r > 0 ? r : off;
     }
-    void checkCall(Sig& s) {
+    /** `reader` 0 = the classical reader (the best lane's words), 1 = the neural reader (s.nnWords) — the same rules; the
+     *  neural one has its own copy counts and signed calls, and none of the lanes' own evidence (agreement, alternatives). */
+    void checkCall(Sig& s, int reader = 0) {
         std::string call, how;
-        const auto& words = s.lane[s.best].words;
+        static const bool nnOnly = [] { const char* e = std::getenv("VIBE_CW_NN_ONLY"); return e && std::string(e) == "1"; }();
+        static const bool nnShare = [] { const char* e = std::getenv("VIBE_CW_NN_SHARE"); return e && std::string(e) == "1"; }();
+        if (nnOnly && reader == 0 && nnModel) return;   // ★ scoring only: the neural reader alone through the rules
+        const auto& words = reader ? s.nnWords : s.lane[s.best].words;
+        auto& count = (reader && !nnShare) ? s.nnCount : s.callCount;
+        auto& owned = (reader && !nnShare) ? s.nnOwned : s.owned;
         const bool cross = rptCopies() > 0 && rptCross() && cfg.callBook && !s.agreeRecount && !words.empty();
         if (cross && isCallsign(words.back()) && CallBook::shared().scp(words.back())) {
             const int64_t tn = now();
@@ -1529,8 +1606,8 @@ struct Skimmer::Impl {
         bool bare = false;
         if (winCopies && !s.agreeRecount && !words.empty() && !identify(words, call, how)) {
             const std::string& c = words.back();
-            auto it = s.owned.find(c);
-            if (it != s.owned.end() && hopN - it->second.second <= hopsFor(120.0) && (words.size() < 2 || words[words.size() - 2] != c)) {
+            auto it = owned.find(c);
+            if (it != owned.end() && hopN - it->second.second <= hopsFor(120.0) && (words.size() < 2 || words[words.size() - 2] != c)) {
                 call = c; how = it->second.first; bare = true;
             }
         }
@@ -1539,7 +1616,7 @@ struct Skimmer::Impl {
             how = "RPT";
             /* ★★ 12-01 ONE ECHO IS ENOUGH when the reading was not in doubt (VIBE_CW_RPTALT=<nats>): no near-best reading of
              *  the word turned out to be a DIFFERENT real call of about the same length (OK1UKC vs OK1UKY, TM5G vs TM5P) */
-            if (Reader::rptAltNats() > 0) {
+            if (reader == 0 && Reader::rptAltNats() > 0) {
                 const Lane& bl = s.lane[s.best];
                 oneEcho = true;
                 for (const auto& al : bl.rd.alts)
@@ -1564,7 +1641,7 @@ struct Skimmer::Impl {
         }
         // ★★ 11-30 LANE AGREEMENT: another lane read this same call within 3 s (before this one) → one more copy, once a word
         int agreeBonus = crossBonus;
-        if (!s.agreeRecount) {
+        if (reader == 0 && !s.agreeRecount) {
             s.bestRaw = call; s.bestRawHop = hopN; s.agreeCredited = false;
             if (CallBookRules::fresh() && cfg.callBook)
                 for (int j = 0; j < kLanes; ++j)
@@ -1596,7 +1673,7 @@ struct Skimmer::Impl {
         }
         // ★★ V12 11-30 THE READER'S ALTERNATIVES (cw_reader.h, VIBE_CW_ALT): the best reading's call is not trusted, but a
         //    near-best reading of the word just read was a real call (MASTER.SCP) of about the same length → that call
-        {
+        if (reader == 0) {
             Lane& bl = s.lane[s.best];
             if (fresh && cfg.callBook && Reader::altNats() > 0 && !book.known(call, t0) && !book.scp(call)) {
                 const Reader::Alt* pick = nullptr;
@@ -1620,7 +1697,7 @@ struct Skimmer::Impl {
         static const bool selfMerge = [] { const char* e = std::getenv("VIBE_CW_SELF"); return e && std::string(e) == "1"; }();
         if (selfMerge && fresh && cfg.callBook && !book.known(call, t0) && !book.scp(call)) {
             std::string hit;
-            for (const auto& kv : s.callCount)
+            for (const auto& kv : count)
                 if (kv.first != call && oneEdit(kv.first, call) && (book.scp(kv.first) || book.known(kv.first, t0))) {
                     if (!hit.empty() && hit != kv.first) { hit.clear(); break; }   // ★ two candidates: not sure
                     hit = kv.first;
@@ -1645,7 +1722,7 @@ struct Skimmer::Impl {
         int need = cfg.spotRepeats;
         if (suffixLetters(call) >= 4 && call.find('/') == std::string::npos) {
             const std::string shorter = call.substr(0, call.size() - 1);
-            bool seen = s.callCount.count(shorter) > 0;
+            bool seen = count.count(shorter) > 0;
             for (const auto& w : words) seen |= w == shorter;
             if (isCallsign(shorter) && seen) call = shorter;
             else need = cfg.spotRepeats + 1;
@@ -1666,15 +1743,17 @@ struct Skimmer::Impl {
                 need = std::max(need, book.copiesNeededCtx(call, how, scope, hz, t, cfg.spotRepeats));
             } else need = std::max(need, book.copiesNeeded(call, t, cfg.spotRepeats));
         }
-        if (how == "CQ" || how == "DE" || how == "TEST") { auto& o = s.owned[call]; o.first = how; o.second = hopN; if (s.owned.size() > 16) s.owned.erase(s.owned.begin()); }
-        int n = ++s.callCount[call];
-        if (agreeBonus) n = ++s.callCount[call];
+        if (how == "CQ" || how == "DE" || how == "TEST") { auto& o = owned[call]; o.first = how; o.second = hopN; if (owned.size() > 16) owned.erase(owned.begin()); }
+        int n = ++count[call];
+        if (agreeBonus) n = ++count[call];
         // ★★ V12 11-30 copies at this FREQUENCY count too (a signal dropped between CQs loses its own count)
-        if (fresh && cfg.callBook) { n = std::max(n, book.noteCopy(scope, hz, call, t)); if (agreeBonus) n = std::max(n, book.noteCopy(scope, hz, call, t)); }
-        if (s.callCount.size() > 16) {   // ★ bounded; never the call just counted (a reference into the map would dangle)
-            auto victim = s.callCount.begin();
+        // ★★ V12 12-02 the neural reader's per-frequency copies in their own scope (top bit set): never the classical reader's
+        const uint64_t copyScope = (reader && !nnShare) ? (scope | (1ULL << 63)) : scope;
+        if (fresh && cfg.callBook) { n = std::max(n, book.noteCopy(copyScope, hz, call, t)); if (agreeBonus) n = std::max(n, book.noteCopy(copyScope, hz, call, t)); }
+        if (count.size() > 16) {   // ★ bounded; never the call just counted (a reference into the map would dangle)
+            auto victim = count.begin();
             if (victim->first == call) ++victim;
-            s.callCount.erase(victim);
+            count.erase(victim);
         }
         /* ★ V12 11-30 THE READ LOG (VIBE_CW_IDLOG=1, the scoring tools only — off, it costs one cached bool): every identified
          *  copy with what the rules knew of it, so kiq-cw-score can measure how often a READ is right by its evidence */
@@ -1682,7 +1761,7 @@ struct Skimmer::Impl {
         if (idlog && cfg.callBook) {
             std::string ctx;   // ★ the best lane's last words (the context the call was read in), '|'-joined
             for (const auto& w : words) { if (!ctx.empty()) ctx += '|'; ctx += w; }
-            std::fprintf(stderr, "ID,%lld,%s,%.0f,%d,%d,%s,%d,%d,%d,%d,%.1f,%s,%.0f\n", (long long)t, call.c_str(), hz, n, need, how.c_str(),
+            std::fprintf(stderr, "ID%s,%lld,%s,%.0f,%d,%d,%s,%d,%d,%d,%d,%.1f,%s,%.0f\n", reader ? "N" : "", (long long)t, call.c_str(), hz, n, need, how.c_str(),
                          book.known(call, t) ? 1 : 0, book.scp(call) ? 1 : 0, book.contestBand(scope, hz, t) ? 1 : 0,
                          s.confirmed ? 1 : 0, snrOf(s), ctx.c_str(), wpmOf(s));
         }
@@ -1708,7 +1787,7 @@ struct Skimmer::Impl {
         if (owner->onSpot) {
             Spot sp; sp.call = call; sp.offsetHz = off; sp.wpm = wpmOf(s); sp.snrDb = snrOf(s);
             wpmRange(s, sp.wpm, sp.wpmLo, sp.wpmHi);
-            sp.how = how; sp.utcMs = t; sp.signalId = s.id;
+            sp.how = how; sp.utcMs = t; sp.signalId = s.id; sp.reader = reader;
             owner->onSpot(sp);
         }
     }
@@ -1820,6 +1899,7 @@ struct Skimmer::Impl {
             gone.push_front(view(s, false));
             if (gone.size() > 300) gone.pop_back();
         }
+        if (s.nn) { nnEndWord(s); --nnActive; }   // ★ its last word, then its place for another signal
         sigs.erase(sigs.begin() + (long)i);
     }
     /** ★★ WHICH LANE IS SHOWN — and the hand-over happens only at a WORD BOUNDARY in both lanes (neither has a character
