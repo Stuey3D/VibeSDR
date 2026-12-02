@@ -1,7 +1,7 @@
 /**
  * galleryPanel.ts — THE GALLERY panel's code (b100 main.ts split, Stuart 11-29: the web page "as small as we can make it").
  * Moved out of main.ts unchanged: the list and its pages, the filters (kind, radio, range, quality), an opened item (text,
- * picture, the METEOR map outline, WEFAX CLEAN, the FUNcube charts, the sky plot, a mesh log, TRANSLATE), fetched the
+ * picture, the METEOR map outline, the FUNcube charts, the sky plot, a mesh log, TRANSLATE), fetched the
  * first time the gallery opens (main.ts galMod — the receiver's GALLERY key, the landing's, the SATELLITE window's).
  *  ★ What it reads of the rest of the page comes through GalleryHost (bindGallery), the same functions as before.
  *  ★ The panel's markup is index.html's (#galleryPanel), there from the start — the tour and the pad find it as before.
@@ -15,7 +15,6 @@ import { dscGalSummary, DSC_GAL_WORDS } from '../../../src/services/shippingMap'
 import { addModeIcon } from './modeIconDom';
 import { meshLogView, type MeshLogSource } from './meshLogDom';
 import { isMeshLog, meshIsLive, meshLogTitle, meshNetIconId, meshNetOf, parseMeshLog, sameHourItems } from '../../../src/utils/meshLog';
-import { cleanUrl } from '../../../src/utils/wefaxClean';
 import { tlmLoadPasses, tlmParseCsv, tlmSatOfTitle, type TlmPass } from '../../../src/utils/tlmCharts';
 import { tlmChartsHtml, tlmEnsureCss } from './tlmChartsWeb';
 import { galleryClampPage, galleryPageCount, galleryPageLabel, galleryPageQuery, galleryPagerSlots, type GalleryKinds, GALLERY_RANGES, GALLERY_RANGE_KEY, GALLERY_RANGE_HINT, galleryRangeOf, galleryRangeQuery, galleryRangePhrase, galleryKnowsRange, galleryRangeFooter } from '../../../src/utils/galleryPager';
@@ -43,9 +42,6 @@ export interface GalleryHost {
   ismGalMapOpen(it: GalleryItem): Promise<void>;
   navFetch(range: string): Promise<import('../../../src/services/navtexMap').NavReport | null>;
   dscGalFetch(): Promise<import('../../../src/services/shippingMap').DscPin[]>;
-  wefaxCleanOn(): boolean;
-  setWefaxCleanOn(on: boolean): void;
-  decCleanPaintKey(): void;
   translateSetup(o: { kind: string; title: string; body: string; btn: HTMLButtonElement; textEl: HTMLElement; note: HTMLElement; alive: () => boolean }): Promise<void>;
 }
 let H: GalleryHost;
@@ -58,9 +54,6 @@ const navMapOpen = (focus?: 'navtex' | 'ships' | 'dsc', key?: string) => H.navMa
 const ismGalMapOpen = (it: GalleryItem) => H.ismGalMapOpen(it);
 const navFetch = (range: string) => H.navFetch(range);
 const dscGalFetch = () => H.dscGalFetch();
-const wefaxCleanOn = () => H.wefaxCleanOn();
-const setWefaxCleanOn = (on: boolean) => H.setWefaxCleanOn(on);
-const decCleanPaintKey = () => H.decCleanPaintKey();
 const translateSetup: GalleryHost['translateSetup'] = (o) => H.translateSetup(o);
 
 /** A fresh opening: the newest page, the top, no row open (the GALLERY keys, a new filter). */
@@ -76,7 +69,7 @@ export function galSetKind(b: HTMLButtonElement): void {
   galPage = 1; galScroll = 0; galOpenedRow = -1;   // ★ a new filter starts at its newest page
   void renderGallery(1);
 }
-export { renderGallery, galleryBack, galTrReset, galOutlineToggle, galCleanToggle };
+export { renderGallery, galleryBack, galTrReset, galOutlineToggle };
 
 // ── ★★ V12 THE GALLERY (2026-10-22) ──────────────────────────────────────────────────────────────────────────────
 // What THIS SERVER's decoders heard: background decoding while nobody listened (Stuart, for NickB's NAVTEX the night
@@ -680,14 +673,13 @@ async function openGalleryItem(it: GalleryItem) {
   // ★ A chart or a picture is shown as itself; the browser fetches it (same origin, the same read auth).
   const img = $('galImg') as HTMLImageElement;
   galOutlineSetup(it, url);
-  const shownUrl = galCleanSetup(it, url);   // ★★ b100 WEFAX CLEAN: the clean copy when the switch is ON
   // ★★ beta98 the pass record (a METEOR pass's signal timeline + constellation snapshots), when the item names one
   passRecordSetup(it as { hl?: unknown }, (n) => fetch(galUrl(`/vibeserver/gallery/file/${encodeURIComponent(n)}`), { cache: 'no-store' }).then((r) => (r.ok ? r.text() : null)));
   galQualSetup(null, null);
   galCapSetup(it, url);   // ★★ beta98 the verdict, the details, the strip beside a picture, DOWNLOAD WITH STRIP
   if (/\.(png|jpg)$/i.test(it.f)) {   // ★ V12 balloons: SSDV pictures are JPEGs
     galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24
-    $('galText').hidden = true; img.hidden = false; img.src = shownUrl;
+    $('galText').hidden = true; img.hidden = false; img.src = url;
     galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
     return;
   }
@@ -781,25 +773,6 @@ function galOutlineHide() {
   ($('galOutline') as HTMLButtonElement).hidden = true;
   ($('galGeo') as unknown as SVGSVGElement).setAttribute('hidden', '');
   const why = $('galOutlineWhy'); why.hidden = true; why.textContent = '';
-}
-/** ★★ b100 a WEFAX chart in the gallery: the CLEAN key, the picture and DOWNLOAD from the server's ?clean=1 copy when ON. */
-let galCleanUrl = '';
-function galCleanSetup(it: GalleryItem, url: string): string {
-  const isFax = it.k === 'wefax' && /\.png$/i.test(it.f);
-  $('galClean').hidden = !isFax;
-  galCleanUrl = isFax ? url : '';
-  if (!isFax) return url;
-  decCleanPaintKey();
-  const on = wefaxCleanOn();
-  ($('galDl') as HTMLAnchorElement).href = cleanUrl(url + (url.includes('?') ? '&' : '?') + 'download=1', on);
-  return cleanUrl(url, on);
-}
-function galCleanToggle() {
-  if (!galCleanUrl) return;
-  setWefaxCleanOn(!wefaxCleanOn()); decCleanPaintKey();
-  const on = wefaxCleanOn();
-  ($('galImg') as HTMLImageElement).src = cleanUrl(galCleanUrl, on);
-  ($('galDl') as HTMLAnchorElement).href = cleanUrl(galCleanUrl + (galCleanUrl.includes('?') ? '&' : '?') + 'download=1', on);
 }
 function galOutlineSetup(it: GalleryItem, url: string) {
   const seq = ++galOutlineSeq;
