@@ -4502,6 +4502,8 @@ const BLOCKABLE = [
   { id: "sam",    label: "SAM"      }, { id: "sau",  label: "SAM-U"  },
   { id: "sal",    label: "SAM-L"    }, { id: "ecssu", label: "ECSS-U" },
   { id: "ecssl",  label: "ECSS-L"   }, { id: "amst", label: "AM Stereo (C-QUAM compatible)" },
+  /* ★ V12 b101 DSB — double sideband with the carrier recovered from the sidebands (for a damaged or absent carrier). */
+  { id: "dsb",    label: "DSB"      },
   { id: "lsb",    label: "LSB"      }, { id: "cwu",  label: "CW-U"   },
   { id: "cwl",    label: "CW-L"     },
   /* ★ V12 DRM (digital shortwave) — a demodulator; the server already refused it when listed here, the page never
@@ -4861,7 +4863,7 @@ let REGION_DEFAULTS = {};
  *  blocked anything at all. No "seen@" (a list from before beta96): unrestricted = everything seen; restricted = seen up
  *  to the newest switch the list names. ★ MODE_GENS is a COPY of the server's table (modeGens) — test-new-modes.cpp
  *  holds the two equal, and fails on a switch in BLOCKABLE that has no generation. */
-const MODE_GEN_NOW = 96;
+const MODE_GEN_NOW = 101;
 const MODE_GEN_UNSTAMPED = 95;   // ★ the server's kUnstampedRestrictedSeen
 const MODE_GENS = {
   wfm: 0, nfm: 0, am: 0, usb: 0, lsb: 0, cwu: 0, cwl: 0, dab: 0, rds: 0, rtty: 0, navtex: 0, wefax: 0, sstv: 0,
@@ -4870,12 +4872,12 @@ const MODE_GENS = {
   hell: 63, ndb: 63, jtty: 63, ais: 63, aisstore: 63, aprs: 63, adsb: 63, freedv: 80, rade: 80, m17: 80,
   loraaprs: 80, meshcom: 80, fanet: 80, hfdl: 80, ncdxf: 80, balloon: 80, tones: 80, commb: 80, avdata: 80,
   sondes: 80, dvsig: 87, varatag: 87, lrpt: 87, vor: 87, sarsat: 87, ale: 87, fctlm: 90, satlabels: 91,
-  orbcomm: 93, vormap: 93, sat: 96
+  orbcomm: 93, vormap: 93, sat: 96, dsb: 101
 };
 /** The options' generations — evidence of when a list was written, never a NEW switch themselves. */
 const MODE_GEN_OPTIONS = { "lora+all": 63, "tones+digits": 80, "avdata+text": 80, "dvsig+ids": 87, "ale+amd": 87,
                            "ft8+deep": 91, "ft8-deep": 91, "avdata+8m": 93, "ais+8m": 96, "lora-meshlog": 96 };
-const LISTEN_DEMODS = ["wfm", "nfm", "am", "sam", "sau", "sal", "ecssu", "ecssl", "amst", "usb", "lsb", "cwu", "cwl",
+const LISTEN_DEMODS = ["wfm", "nfm", "am", "sam", "sau", "sal", "ecssu", "ecssl", "amst", "dsb", "usb", "lsb", "cwu", "cwl",
                        "drm", "freedv", "m17", "dvsig"];
 const WHOLE_MODES = ["dab", "adsb", "ism", "ndb", "ais", "avdata", "sondes", "vormap"];
 /** The state of a list `own` (a Set): { seen, stamped, restricted, single, policy (+1 / -1 / 0), off }. */
@@ -5339,7 +5341,7 @@ function modeBlockRender() {
  *  on every change (a re-render would drop the benchmark's notes beside the boxes). */
 /** ★★ V12 DAB ONLY — the server's rule (local_sdr_shim.cpp dabOnlyNow): DAB on, and every demodulator and every whole-radio
  *  mode this radio offers off. */
-const DAB_ONLY_OTHERS = ["wfm", "nfm", "am", "sam", "sau", "sal", "ecssu", "ecssl", "amst", "usb", "lsb", "cwu", "cwl",
+const DAB_ONLY_OTHERS = ["wfm", "nfm", "am", "sam", "sau", "sal", "ecssu", "ecssl", "amst", "dsb", "usb", "lsb", "cwu", "cwl",
                          "drm", "freedv", "m17", "dvsig", "adsb", "ism", "ndb", "ais", "avdata", "sondes", "vormap"];
 function dabOnlyModes(off, tree) {
   const has = new Set(tree.map(m => m.id));

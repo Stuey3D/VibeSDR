@@ -203,7 +203,7 @@ console.log('── ALL OFF keeps the kept-running mode on (b96-newmodes modeLan
 console.log('── the SINGLE-MODE RADIO (Stuart 11-26)');
 {
   // Paul's ADS-B-only radio: every demodulator and every other whole mode off by its ticks → shown as Single mode: ADS-B
-  const paul = 'wfm,nfm,am,sam,sau,sal,ecssu,ecssl,amst,usb,lsb,cwu,cwl,drm,freedv,m17,dvsig,dab,ism,ndb,ais,avdata,sondes,vormap,sat';
+  const paul = 'wfm,nfm,am,sam,sau,sal,ecssu,ecssl,amst,dsb,usb,lsb,cwu,cwl,drm,freedv,m17,dvsig,dab,ism,ndb,ais,avdata,sondes,vormap,sat';
   P.setHW(hwRtl(2400000)); FORM = { users: 1, rate: 2400000, boost: false, blocked: false }; BLOCKS = new Set();
   RADIO = { driver: 'rtlsdr', blockedModes: paul, singleMode: '' };
   ok(P.singleFromTicks(RADIO) === 'adsb', "★ Paul's ticks read as ADS-B");

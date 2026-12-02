@@ -43,7 +43,7 @@ inline bool modePassband(const std::string& m, int& lo, int& hi, double hz = 0) 
         {"cwu", -200, 200}, {"cwl", -200, 200}, {"fm", -6000, 6000}, {"nfm", -5000, 5000},
         {"wfm", -100000, 100000}, {"drm", -5000, 5000},
         // src/services/amSync.ts AM_SYNC_PASSBAND
-        {"sau", -5000, 5000}, {"sal", -5000, 5000}, {"amst", -5000, 5000}, {"ecssu", 50, 4500}, {"ecssl", -4500, -50},
+        {"sau", -5000, 5000}, {"sal", -5000, 5000}, {"amst", -5000, 5000}, {"dsb", -5000, 5000}, {"ecssu", 50, 4500}, {"ecssl", -4500, -50},
     };
     for (auto& e : t) if (m == e.m) { lo = e.lo; hi = e.hi; return true; }
     return false;

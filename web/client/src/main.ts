@@ -22904,7 +22904,7 @@ const BW_EDGE_MAX: Record<SDRMode, number> = {
   m17: 4500,      // ★ V12 M17: unused — the server fixes the receiver's channel; the row is hidden (see syncBw)
   dvsig: 6250,    // ★ V12 DV ID likewise
   // ★ V12 synchronous AM: AM-shaped as AM; ECSS's edges are SSB's (one sideband, up to 6 kHz like USB/LSB)
-  sau: 20000, sal: 20000, amst: 20000, ecssu: 6000, ecssl: 6000,
+  sau: 20000, sal: 20000, amst: 20000, dsb: 20000, ecssu: 6000, ecssl: 6000,
 };
 
 let bwSync = false;

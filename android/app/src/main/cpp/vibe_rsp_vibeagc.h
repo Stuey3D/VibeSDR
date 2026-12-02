@@ -103,7 +103,7 @@ inline VagcProfile vagcProfile(VagcBand b) {
 inline VagcBand vagcBandFor(const std::string& mode, bool dab, double hz) {
     if (dab) return VagcBand::Dab;
     if (mode == "wfm" || mode == "fm" || mode == "wfm-st") return VagcBand::FmBroadcast;
-    if (mode == "am" || mode == "sam" || mode == "ecss" || mode == "drm") return hz < 30e6 ? VagcBand::AmMw : VagcBand::Nfm;
+    if (mode == "am" || mode == "sam" || mode == "ecss" || mode == "drm" || mode == "dsb") return hz < 30e6 ? VagcBand::AmMw : VagcBand::Nfm;
     if (hz < 30e6) return VagcBand::HfSsb;
     return VagcBand::Nfm;
 }

@@ -78,7 +78,7 @@ inline Passband tunedPassband(const std::string& modeIn, double bwLow, double bw
     else if (m == "usb" || m == "ecssu") p = {0, 3000};
     else if (m == "lsb" || m == "ecssl") p = {-3000, 0};
     else if (m == "cw" || m == "cwu" || m == "cwl") p = {-300, 300};
-    else if (m == "am" || m == "sam" || m == "sau" || m == "sal" || m == "amst" || m == "drm") p = {-5000, 5000};
+    else if (m == "am" || m == "sam" || m == "sau" || m == "sal" || m == "amst" || m == "dsb" || m == "drm") p = {-5000, 5000};
     else p = {-1500, 1500};
     return {clamp(p.lo), clamp(p.hi)};
 }

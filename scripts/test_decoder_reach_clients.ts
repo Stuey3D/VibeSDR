@@ -81,7 +81,7 @@ const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`   
   ctx.setRD({ same: 'Off by default here' });
   ctx.R.blockedModes = '';           ok(off() === 'same', 'Region 1, nothing said: SAME off');
   ctx.R.blockedModes = '+same';      ok(off() === '', 'the owner ticked SAME: on (and "+same" is not an off)');
-  ctx.R.blockedModes = 'same,rtty,seen@96';  ok(off() === 'rtty,same', 'the owner unticked SAME: off, their own list kept');
+  ctx.R.blockedModes = 'same,rtty,seen@101';  ok(off() === 'rtty,same', 'the owner unticked SAME: off, their own list kept');
   ctx.R.blockedModes = 'lora+all';   ok(off() === 'lora+all,same', 'a "+" option inside a token is kept');
   ctx.setRD({});
   ctx.R.blockedModes = '+same';      ok(off() === '', 'region unknown: nothing off by default');
@@ -91,7 +91,7 @@ const ok = (c: boolean, what: string) => { c ? pass++ : fail++; console.log(`   
     ctx.R.blockedModes = adsbOnly;               ok(off().split(',').includes('vormap'), '★ an ADS-B-only list from before VOR MAP: VOR MAP off');
     ctx.R.blockedModes = adsbOnly + ',+vormap';  ok(!off().split(',').includes('vormap'), '…ticked on by the owner: on');
     ctx.R.blockedModes = adsbOnly + ',adsb';     ok(!off().split(',').includes('vormap') && off().split(',').includes('sat'), '★★★ beta96 every whole-radio mode it names off but VOR MAP: dated by the mode it left on (VOR MAP, 93) — VOR MAP on, SATELLITE (96) off');
-    ctx.R.blockedModes = 'wfm,dab,seen@96';      ok(!off().split(',').includes('vormap'), 'a list stamped by this build: VOR MAP is not new — on');
+    ctx.R.blockedModes = 'wfm,dab,seen@101';      ok(!off().split(',').includes('vormap'), 'a list stamped by this build: VOR MAP is not new — on');
   }
   const change = page.slice(page.indexOf('const set = modeOwnerSet();\n      // ★ CHECKED means OFFERED'), page.indexOf('radio().blockedModes = [...set].join(",");\n      modeBlockSummary();\n      if (!el.dataset.on)'));
   ok(/else if \(el\.checked\) \{ set\.delete\(id\); if \(REGION_DEFAULTS\[id\](?: \|\| NEW_MODE_DEFAULTS\[id\]| \|\| modeIsNew\(id, set\))?\) set\.add\("\+" \+ id\); \}/.test(change), 'ticking a region-default switch records "+id"');

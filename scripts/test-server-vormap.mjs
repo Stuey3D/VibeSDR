@@ -161,7 +161,7 @@ try {
 } finally { s.stop(); await sleep(600); if (!fail) fs.rmSync(s.dir, { recursive: true, force: true }); }
 
 // ── 4. the only mode: the owner's ticks leave only the VOR map ──
-const DEMODS = ['wfm', 'nfm', 'am', 'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'usb', 'lsb', 'cwu', 'cwl', 'drm', 'freedv', 'm17', 'dvsig'];
+const DEMODS = ['wfm', 'nfm', 'am', 'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb', 'usb', 'lsb', 'cwu', 'cwl', 'drm', 'freedv', 'm17', 'dvsig'];
 const WHOLE = ['dab', 'adsb', 'ism', 'ndb', 'ais', 'avdata', 'sondes'];
 s = await server({ blockedModes: [...DEMODS, ...WHOLE].join(','), mode: 'single' }, 3);
 try {

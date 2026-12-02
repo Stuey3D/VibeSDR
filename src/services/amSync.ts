@@ -10,18 +10,21 @@
  *   ecssl  ECSS-L   — the same, lower
  *   amst   AM-ST    — AM stereo, C-QUAM compatible. ★ "C-QUAM" is Motorola's trademark: always "C-QUAM
  *                     compatible", never "C-QUAM".
+ *   dsb    DSB      — b101: double sideband with the carrier recovered FROM THE SIDEBANDS (a squaring loop), for a
+ *                     carrier that is weak, damaged, selectively faded or absent (DSB-SC). Its lock line reads
+ *                     "DSB LOCK ±x Hz" / "DSB SEARCHING" — it never mutes, it holds the last good frequency.
  *
  * ★★ OFFERED ONLY WHERE THE SERVER LISTS THEM (vibeserver.json `modes`). An older VibeServer accepted "sam" and played
  *    it as plain AM — a key that changes nothing — so it must never be drawn there; nor on any other backend (Kiwi,
  *    OpenWebRX and UberSDR offer only their own modes); nor on an Icom (the radio demodulates).
  */
 
-export const AM_SYNC_IDS = ['sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst'] as const;
+export const AM_SYNC_IDS = ['sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb'] as const;
 export type AmSyncId = typeof AM_SYNC_IDS[number];
 
 /** Key legends (short, as the other demodulators'). */
 export const AM_SYNC_LABEL: Record<AmSyncId, string> = {
-  sam: 'SAM', sau: 'SAM-U', sal: 'SAM-L', ecssu: 'ECSS-U', ecssl: 'ECSS-L', amst: 'AM-ST',
+  sam: 'SAM', sau: 'SAM-U', sal: 'SAM-L', ecssu: 'ECSS-U', ecssl: 'ECSS-L', amst: 'AM-ST', dsb: 'DSB',
 };
 
 /** Spoken names (VoiceOver / TalkBack) and the long form for tooltips and menus. */
@@ -32,6 +35,7 @@ export const AM_SYNC_NAME: Record<AmSyncId, string> = {
   ecssu: 'ECSS, upper sideband — carrier-locked single sideband',
   ecssl: 'ECSS, lower sideband — carrier-locked single sideband',
   amst:  'AM Stereo (C-QUAM compatible)',
+  dsb:   'Double sideband, carrier recovered from the sidebands',
 };
 
 /** One-line explanations for a tooltip / hint. */
@@ -42,6 +46,7 @@ export const AM_SYNC_HINT: Record<AmSyncId, string> = {
   ecssu: 'Carrier-locked upper sideband with an SSB-style filter: set the width as you would for USB.',
   ecssl: 'Carrier-locked lower sideband with an SSB-style filter: set the width as you would for LSB.',
   amst:  'AM stereo, compatible with C-QUAM broadcasts: stereo while the 25 Hz pilot is received, mono otherwise.',
+  dsb:   'For a damaged or missing carrier: locks to the two sidebands themselves, so it keeps going where SAM loses the carrier (deep selective fades, a carrier notched or suppressed).',
 };
 
 export function isAmSync(mode: string | null | undefined): mode is AmSyncId {
@@ -67,12 +72,12 @@ export function modeLegend(mode: string): string {
 /** Default passbands (Hz, relative to the dial): AM-shaped ±5 kHz; ECSS one-sided like SSB, 4.5 kHz. */
 export const AM_SYNC_PASSBAND: Record<AmSyncId, [number, number]> = {
   sam: [-5000, 5000], sau: [-5000, 5000], sal: [-5000, 5000],
-  ecssu: [50, 4500], ecssl: [-4500, -50], amst: [-5000, 5000],
+  ecssu: [50, 4500], ecssl: [-4500, -50], amst: [-5000, 5000], dsb: [-5000, 5000],
 };
 
 /** The widest the server builds (mirrors RxPipeline::maxBwHz): AM-shaped 48 kHz, ECSS as SSB 12 kHz. */
 export const AM_SYNC_MAX_BW: Record<AmSyncId, number> = {
-  sam: 48_000, sau: 48_000, sal: 48_000, ecssu: 12_000, ecssl: 12_000, amst: 48_000,
+  sam: 48_000, sau: 48_000, sal: 48_000, ecssu: 12_000, ecssl: 12_000, amst: 48_000, dsb: 48_000,
 };
 
 /** The server's `amsync` state (sendAmSync in the shim). Unknown fields are ignored; a malformed message is null. */
@@ -98,6 +103,12 @@ export function parseAmSync(m: unknown): AmSyncState | null {
   };
 }
 
+/** The lock half of the line: "SYNC +3.2 Hz" / "SYNC SEARCHING"; DSB "DSB LOCK +3.2 Hz" / "DSB SEARCHING". */
+export function amSyncLockText(s: AmSyncState, mode: string): string {
+  const w = mode === 'dsb' ? 'DSB' : 'SYNC';
+  return s.lock ? `${w}${mode === 'dsb' ? ' LOCK' : ''} ${s.offHz >= 0 ? '+' : '−'}${Math.abs(s.offHz).toFixed(1)} Hz` : `${w} SEARCHING`;
+}
+
 /** The readout line: "SYNC +3.2 Hz" / "SYNC SEARCHING" while acquiring, then the applied width where AUTO BW has cut. */
 /** ★★ b101 THE WEB DECK'S TWO LINES (Stuart 12-01: the sync line clipped — "SYNC +1006.9 Hz · AU…"): line 1 the lock, line 2
  *  the notch. No AUTO BW here — the deck's passband readout over the SNR (#mBwRead) carries the live edges. The app keeps
@@ -105,7 +116,7 @@ export function parseAmSync(m: unknown): AmSyncState | null {
 export function amSyncLines(s: AmSyncState | null, mode: string): string[] {
   if (!s || !isAmFamily(mode)) return [];
   const out: string[] = [];
-  if (isAmSync(mode)) out.push(s.lock ? `SYNC ${s.offHz >= 0 ? '+' : '−'}${Math.abs(s.offHz).toFixed(1)} Hz` : 'SYNC SEARCHING');
+  if (isAmSync(mode)) out.push(amSyncLockText(s, mode));
   if (s.notchHz) out.push(`NOTCH ${Math.abs(s.notchHz).toFixed(0)} Hz`);
   return out;
 }
@@ -113,7 +124,7 @@ export function amSyncReadout(s: AmSyncState | null, mode: string): string {
   if (!s || !isAmFamily(mode)) return '';
   const parts: string[] = [];
   if (isAmSync(mode)) {
-    parts.push(s.lock ? `SYNC ${s.offHz >= 0 ? '+' : '−'}${Math.abs(s.offHz).toFixed(1)} Hz` : 'SYNC SEARCHING');
+    parts.push(amSyncLockText(s, mode));
   }
   if (s.cut) {
     const k = (hz: number) => (hz / 1000).toFixed(1);

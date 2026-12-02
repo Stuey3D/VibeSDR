@@ -177,7 +177,7 @@ export function composeModeLabel(mode: string, decoder: string | null | undefine
   /* ★ V12 FreeDV the same: "FREEDV: NAVTEX" does not fit the field either, so with a decoder riding it reads FDV (the
    *  length of USB). Bare, the box keeps FREEDV. ★ V12 DV ID likewise: "DVSIG: NAVTEX" overflowed every faceplate, so
    *  with a decoder riding it reads DV. */
-  const base = dec && isAmSync(ml) ? (ml === 'amst' ? 'AM' : 'SAM') : dec && ml === 'freedv' ? 'FDV'
+  const base = dec && isAmSync(ml) ? (ml === 'amst' ? 'AM' : ml === 'dsb' ? 'DSB' : 'SAM') : dec && ml === 'freedv' ? 'FDV'
              : dec && ml === 'dvsig' ? 'DV' : modeDisplay(mode);
   return base + (dec && dec.toLowerCase() !== String(mode).toLowerCase()
     && dec.toUpperCase() !== base ? `: ${dec.toUpperCase()}` : '');
@@ -197,7 +197,7 @@ const everyDecoderListed: [MissingDecoder] extends [never] ? true : MissingDecod
 
 /** Every demod the app can be in (sdrTypes' SDRMode, held to it exactly by `satisfies`). */
 export const DEMODS = { usb: 1, lsb: 1, am: 1, sam: 1, fm: 1, nfm: 1, cwu: 1, cwl: 1, wfm: 1, drm: 1,
-                        sau: 1, sal: 1, ecssu: 1, ecssl: 1, amst: 1, freedv: 1, m17: 1, dvsig: 1 } as const satisfies
+                        sau: 1, sal: 1, ecssu: 1, ecssl: 1, amst: 1, dsb: 1, freedv: 1, m17: 1, dvsig: 1 } as const satisfies
   Record<SDRMode, 1>;
 
 /**

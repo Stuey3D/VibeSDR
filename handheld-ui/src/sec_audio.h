@@ -39,7 +39,7 @@ inline bool sqlOn(double db) { return std::isfinite(db) && db > SQL_OFF; }
 inline double retuneAllowanceHz(const std::string& m) {
     if (m == "cw" || m == "cwu" || m == "cwl") return 1000;
     if (m == "usb" || m == "lsb") return 3000;
-    if (m == "am" || m == "sam" || m == "sau" || m == "sal" || m == "sas" || m == "drm") return 10000;
+    if (m == "am" || m == "sam" || m == "sau" || m == "sal" || m == "sas" || m == "dsb" || m == "drm") return 10000;
     if (m == "nfm" || m == "fm") return 15000;
     if (m == "wfm" || m == "wbfm") return 150000;
     if (m == "dab") return 0;

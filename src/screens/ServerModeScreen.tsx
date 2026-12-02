@@ -45,6 +45,7 @@ const BLOCKABLE: ModeEntry[] = [
   /* ★★ V12 synchronous AM (docs/v12/AM-SYNC.md) — the benchmark can start one OFF (applyBench), so each is here. */
   { id: 'sam', label: 'SAM' }, { id: 'sau', label: 'SAM-U' }, { id: 'sal', label: 'SAM-L' },
   { id: 'ecssu', label: 'ECSS-U' }, { id: 'ecssl', label: 'ECSS-L' }, { id: 'amst', label: 'AM Stereo (C-QUAM compatible)' },
+  { id: 'dsb', label: 'DSB' },   // ★ V12 b101 DSB — the carrier recovered from the sidebands
   { id: 'lsb', label: 'LSB' }, { id: 'cwu', label: 'CW-U' }, { id: 'cwl', label: 'CW-L' },
   { id: 'drm', label: 'DRM' },
   /* ★★ V12 2026-11-20 FreeDV (700D / 700E / 1600) and M17: the APK now ships its own libcodec2.so (sdr-kit/build-codec2.sh,
@@ -213,7 +214,7 @@ function modeOffAncestor(tree: ModeEntry[], id: string, off: Set<string>): ModeE
  *  demodulates the AM family itself. */
 const ICOM_NEVER_MODES = ['wfm', 'dab', 'dabScan', 'rds', 'spotsband', 'bandModes', 'ism', 'lora', 'lora+all', 'lora-meshlog', 'loraaprs', 'meshcom', 'fanet', 'ndb', 'ais', 'aisstore', 'adsb', 'commb', 'drm', 'tone',
   'avdata', 'avdata+text', 'avdata+8m', 'ais+8m', 'sondes', 'vormap',
-  'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst'];
+  'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb'];
 import {
   View, Text, TouchableOpacity, ScrollView, ActivityIndicator,
   StyleSheet, Platform, PermissionsAndroid, Switch, Alert, NativeModules, BackHandler, Pressable,
@@ -2610,7 +2611,10 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     shown: (id) => { const full = modeTree(); const m = full.find((x) => x.id === id); return !!m && modeCapShown(full, m); },
     sat: !isIcom && !!bgCaps && bgCaps.satPasses.length > 0,
   });
-  const singleDerived = singleMode === '' ? singleFromTicks(blockedModes, mapModes, mapIsmBands) : '';
+  /* ★★ b101 read off the list the engine ENFORCES (the owner's + new-mode defaults), as the server's onlyModeLeft does: a
+   *  single-mode list saved before DSB (101) does not name "dsb", and DSB comes in OFF on it — it is still single-mode. */
+  const singleDerived = singleMode === ''
+    ? singleFromTicks([...NM.enforcedOff(NM.ownSet(blockedModes), regionDefaults, modeGens)].join(','), mapModes, mapIsmBands) : '';
   const singleEff = singleMode && singleMode !== 'general' ? singleMode : singleDerived;
   const setSingle = (v: string) => { setSingleMode(v); AsyncStorage.setItem(K.singleMode, v); };
   const adsbLandOn = mapLandOn && mapChosen.length === 1 && mapChosen[0] === 'adsb';

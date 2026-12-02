@@ -177,7 +177,7 @@ export function keepModeSwitch(modes: string): string {
 }
 
 // ══ ★★★ beta96 THE SINGLE-MODE RADIO (the Setup page's singleOptions / singleFromTicks; vibe_keep_store.h singleOk) ═════════
-const LISTEN_DEMODS = ['wfm', 'nfm', 'am', 'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'usb', 'lsb', 'cwu', 'cwl', 'drm', 'freedv', 'm17', 'dvsig'];
+const LISTEN_DEMODS = ['wfm', 'nfm', 'am', 'sam', 'sau', 'sal', 'ecssu', 'ecssl', 'amst', 'dsb', 'usb', 'lsb', 'cwu', 'cwl', 'drm', 'freedv', 'm17', 'dvsig'];
 const WHOLE_MODES = ['dab', 'adsb', 'ism', 'ndb', 'ais', 'avdata', 'sondes', 'vormap'];
 export type SingleOption = { tok: string; label: string; why: string };
 /** What this radio can be single-mode in — no dead entries. */
