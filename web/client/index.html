@@ -1752,6 +1752,21 @@ html #vts { bottom: calc(var(--mcard-bottom) + var(--mcard-h, 190px) + 0.7em); }
            border-radius: 50%; background: #3ddc84; box-shadow: 0 1px 4px rgba(0,0,0,0.7);
            border: 1px solid rgba(0,0,0,0.25); }
 .sqlNote { color: var(--unit); font-size: 11px; margin-top: 6px; line-height: 1.35; }
+/* ★★★ Adaptive NR's one-line explanation sits straight under the NR row — pulled up into the row's own padding so it
+   reads as that row's note, not the next row's. */
+.nrAutoNote { margin: -4px 0 4px; }
+.nrAutoNote[hidden] { display: none; }
+/* ★★★ ADAPTIVE NR PRESSED WITH NR OFF (Stuart 12-02): the slider flashes ONCE in the lit-key colour — "set me first".
+   Reduced motion: a steady outline for the same moment instead of a pulse. */
+#nr.nrFlash { animation: nrFlash 600ms ease-out 1; border-radius: 6px; }
+@keyframes nrFlash {
+  0%   { box-shadow: 0 0 0 0 transparent; }
+  30%  { box-shadow: 0 0 0 3px var(--btn-active-tx), 0 0 14px var(--btn-active-tx); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #nr.nrFlash { animation: none; outline: 2px solid var(--btn-active-tx); outline-offset: 2px; }
+}
 /* ── AUTO SQUELCH ─────────────────────────────────────────────────────────────────────────────
    ★★★ Stuart, 2026-09-25: "when activated the squelch bar fades but is still visible, and the
         green ball and line is replaced by an automatically moving red line to indicate where the
@@ -5493,8 +5508,11 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <span class="val" id="nrVal">OFF</span>
     <!-- ★★★ ADAPTIVE NR (Stuart 12-02): the slider becomes the MAXIMUM; the NR backs off from it while the station is
          strong and comes back up to it when it fades into hiss. Shown only by a server that reports it (nrAuto). -->
-    <button class="btn" id="nrAuto" hidden title="Adaptive NR — the slider is the most noise reduction you want; while the station is strong the NR backs off from it (more of the music's detail), and when it fades into hiss it comes straight back up to the slider. The status bar shows the level in use (NR75, NR40 …).">Adaptive NR</button>
+    <!-- ★★★ NEVER LIT WHILE THE SLIDER IS OFF (Stuart 12-02): with NR at 0 there is nothing to adapt — a press flashes
+         the slider instead (main.ts flashNrSlider) and sends nothing; a saved "on" resumes when the slider comes up. -->
+    <button class="btn" id="nrAuto" hidden aria-pressed="false" aria-describedby="nrAutoNote" title="Adaptive NR: adjusts the noise reduction automatically as signals fade in and out — never more than the level you set on the slider. Set the slider first. The status bar shows the level in use (NR75, NR40 …).">Adaptive NR</button>
   </div>
+  <div class="sqlNote nrAutoNote" id="nrAutoNote" hidden>Adaptive NR: adjusts the noise reduction automatically as signals fade in and out — never more than the level you set on the slider.</div>
   <div class="mrow">
     <label>AUTO NOTCH<span class="sqlVfoTag" id="notchVfoA" hidden>VFO A</span></label>
     <div class="seg"><button class="btn" id="notch">OFF</button></div>

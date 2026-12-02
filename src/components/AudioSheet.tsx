@@ -21,7 +21,8 @@ import {
 import { sMeterText, sqlClosedOf } from '../constants/meters';
 import { setMacAudioVolume, toggleMacAudioMute, useMacAudio } from '../services/macAudio';
 import { macVolumeLabel } from '../constants/macAudio';
-import { PAGING_REC_SILENT, PAGING_REC_NOTE } from '../services/paging';   // ★ V12 PAGE: REC is silent while it runs
+import { PAGING_REC_SILENT, PAGING_REC_NOTE } from '../services/paging';
+import { useReduceMotion } from '../hooks/useReduceMotion';   // ★ V12 PAGE: REC is silent while it runs
 
 // Local copy of the menu's accessibility palette so this sheet is self-contained
 // (no shared-internals refactor of MenuSheet). Values mirror MenuSheet's `C`.
@@ -782,6 +783,27 @@ export default function AudioSheet({
   const sheetDrag = useSheetDrag(onClose);   // ★ the grab handle drags the sheet closed (PopupShell)
   const C = audioC(pt);
   const [iqRate, setIqRate] = useState(48000);   // ★ raw IQ out: the rate to ask for
+  /* ★★★ ADAPTIVE NR PRESSED WITH NR OFF (Stuart 12-02): nothing to adapt — the button stays unlit, nothing is sent, and
+   *  the NR slider's row flashes ONCE (~0.6 s, the slider's own gold) to say "set me first". Reduce Motion: a steady
+   *  outline for the same moment instead of a pulse. */
+  const reduceMotion = useReduceMotion();
+  const nrFlash = useRef(new Animated.Value(0)).current;
+  const nrFlashT = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => { if (nrFlashT.current) clearTimeout(nrFlashT.current); }, []);
+  const flashNr = useCallback(() => {
+    nrFlash.stopAnimation();
+    if (nrFlashT.current) clearTimeout(nrFlashT.current);
+    if (reduceMotion) {
+      nrFlash.setValue(1);
+      nrFlashT.current = setTimeout(() => nrFlash.setValue(0), 600);
+      return;
+    }
+    nrFlash.setValue(0);
+    Animated.sequence([
+      Animated.timing(nrFlash, { toValue: 1, duration: 150, useNativeDriver: true }),
+      Animated.timing(nrFlash, { toValue: 0, duration: 450, useNativeDriver: true }),
+    ]).start();
+  }, [nrFlash, reduceMotion]);
   const { theme: t } = useTheme();
   const insets = useSafeAreaInsets();
   /* ★★★ THE SHEET MUST FIT THE SCREEN IT IS ON. In landscape on a phone it was taller than the screen: its
@@ -1091,15 +1113,26 @@ export default function AudioSheet({
                 minimumTrackTintColor={localNR > 0 ? pt.gold.fill : C.track}
                 maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
               <Text style={st.bwVal}>{localNR <= 0 ? 'Off' : String(localNR)}</Text>
+              {onNrAuto && (
+                <Animated.View pointerEvents="none"
+                  style={[StyleSheet.absoluteFill, { borderWidth: 2, borderRadius: 6, borderColor: pt.gold.fill,
+                                                     margin: -3, opacity: nrFlash }]} />
+              )}
             </View>
           )}
           {/* ★★★ ADAPTIVE NR — beside the NR slider: the slider becomes the most NR you want; the server backs off from it
-              while the station is strong and comes straight back to it when it fades into hiss. Lit = on. */}
-          {onLocalNR && onNrAuto && (
+              while the station is strong and comes straight back to it when it fades into hiss. Lit = on.
+              ★★★ NEVER LIT WHILE THE SLIDER IS OFF (Stuart 12-02): `nrAuto` stays the stored preference and lights again
+              when the slider comes up; a press at Off flashes the slider and sends nothing. */}
+          {onLocalNR && onNrAuto && (<>
             <BtnRow end>
-              <Btn label="Adaptive NR" active={nrAuto} onPress={() => onNrAuto(!nrAuto)} />
+              <Btn label="Adaptive NR" active={nrAuto && localNR > 0}
+                   onPress={() => { if (localNR <= 0) { flashNr(); return; } onNrAuto(!nrAuto); }} />
             </BtnRow>
-          )}
+            <Text style={st.iqNote}>
+              Adaptive NR: adjusts the noise reduction automatically as signals fade in and out — never more than the level you set on the slider.
+            </Text>
+          </>)}
           {/* ★★★ beta93 VFO B's own NR — writes only B (watch, id 1), shows only B's report */}
           {onLocalNR && dspB && (
             <View style={st.bwRow}>

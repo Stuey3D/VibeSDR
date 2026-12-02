@@ -2305,6 +2305,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   }, [LocalHw, hwClient]);
   /** ★★★ The Adaptive NR button: lights while on; the slider itself never moves. */
   const onNrAuto = useCallback((on: boolean) => {
+    if (on && hwNrLevel <= 0) return;   // ★★★ NR off = nothing to adapt (AudioSheet flashes the slider instead)
     setHwNrAuto(on); hwNrAutoRef.current = on; setHwNrLive(-1);
     const rc = hwClient();
     if (rc) rc.setNrEnabled?.(hwNrLevel > 0, nrStrengthOfLevel(hwNrLevel), on);

@@ -2421,7 +2421,9 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       if (typeof s.nrAuto === 'boolean') {
         const b = document.getElementById('nrAuto') as HTMLButtonElement | null;
         nrAutoShown = true;
-        if (b) { b.hidden = false; if (Date.now() - (recentPress.get('nrAuto') ?? 0) > 1500) { nrAutoOn = s.nrAuto; b.classList.toggle('on', nrAutoOn); } }
+        if (b) { b.hidden = false; if (Date.now() - (recentPress.get('nrAuto') ?? 0) > 1500) { nrAutoOn = s.nrAuto; paintNrAuto(); } }
+        const note = document.getElementById('nrAutoNote');
+        if (note) note.hidden = false;
       }
       setToggleTo('notch', s.notch, 'notch');
       // ★ Sticky, so it must be RESTORED from the server's own report — the button has to say
@@ -6869,6 +6871,30 @@ function paintNrA(v: number) {
   const l = document.getElementById('nrVal');
   if (l) l.textContent = nrFmt(v);
   try { savePref('nr', v); } catch { /* storage blocked */ }
+  paintNrAuto();
+}
+/** ★★★ ADAPTIVE NR IS NEVER DRAWN LIT WHILE NR IS OFF (Stuart 12-02 — his screenshot: the button lit with the slider at
+ *  OFF). `nrAutoOn` stays the stored/server preference; the lamp shows it only while the slider is above 0, so raising the
+ *  slider brings Adaptive back exactly as it was left. */
+function paintNrAuto() {
+  const b = document.getElementById('nrAuto');
+  if (!b) return;
+  const v = Number((document.getElementById('nr') as HTMLInputElement | null)?.value) || 0;
+  const lit = nrAutoOn && v > 0;
+  b.classList.toggle('on', lit);
+  b.setAttribute('aria-pressed', lit ? 'true' : 'false');
+}
+/** ★★★ Adaptive NR pressed with the slider OFF: the slider flashes once (CSS #nr.nrFlash; a steady outline under reduced
+ *  motion) to say "set this first". Nothing is sent. */
+let nrFlashT: ReturnType<typeof setTimeout> | undefined;
+function flashNrSlider() {
+  const el = document.getElementById('nr');
+  if (!el) return;
+  el.classList.remove('nrFlash');
+  void (el as HTMLElement).offsetWidth;   // restart the animation on a second press
+  el.classList.add('nrFlash');
+  if (nrFlashT) clearTimeout(nrFlashT);
+  nrFlashT = setTimeout(() => el.classList.remove('nrFlash'), 650);
 }
 function vfoBDspNow(): VfoBDsp | null {
   if (!spec?.abOn) return null;
@@ -22077,14 +22103,16 @@ function buildMenu() {
 
   slider('nr', 'nrVal',
     nrFmt,
-    (v) => { nrCtlA.press(v, Date.now()); spec!.setNr(v > 0, nrStrength(v), nrAutoShown ? nrAutoOn : undefined); },   // ★ a press — the only path to the wire
+    (v) => { nrCtlA.press(v, Date.now()); spec!.setNr(v > 0, nrStrength(v), nrAutoShown ? nrAutoOn : undefined); paintNrAuto(); },   // ★ a press — the only path to the wire
     'nr');
   /* ★★★ ADAPTIVE NR — the button beside the slider. On = it lights and the server runs the slider as a MAXIMUM (backing
    *  off while the station is strong); off = the slider works exactly as before. The slider never moves by itself. */
   { const b = $<HTMLButtonElement>('nrAuto');
     if (b) b.onclick = () => {
-      nrAutoOn = !nrAutoOn; b.classList.toggle('on', nrAutoOn); recentPress.set('nrAuto', Date.now()); savePref('nrAuto', nrAutoOn);
       const v = Number(($('nr') as HTMLInputElement | null)?.value) || 0;
+      // ★★★ NR OFF = NOTHING TO ADAPT (Stuart 12-02): the button stays unlit, nothing is sent, the slider flashes once.
+      if (v <= 0) { paintNrAuto(); flashNrSlider(); return; }
+      nrAutoOn = !nrAutoOn; paintNrAuto(); recentPress.set('nrAuto', Date.now()); savePref('nrAuto', nrAutoOn);
       spec!.setNr(v > 0, nrStrength(v), nrAutoOn);
       nrLiveShown = -1;   // the status row repaints on its own tick
     }; }
