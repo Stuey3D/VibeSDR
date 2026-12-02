@@ -44,6 +44,7 @@
 // ★ COST: one 4096-point real FFT 20 times a second + 2 × 21 × 32 reads a window: ≈ 0.5 ms per second of 48 kHz audio on
 //   an M-series Mac (incl. the test's noise generator) — under the old 96 Goertzels.
 #pragma once
+#include <complex>
 #include <functional>
 #include <string>
 #include <vector>
@@ -57,7 +58,11 @@ public:
     ~SelcalDecoder();
     SelcalDecoder(const SelcalDecoder&) = delete;
     SelcalDecoder& operator=(const SelcalDecoder&) = delete;
+    /** The demodulated audio (real), any rate. */
     void feed(const float* x, int n);
+    /** ★★ The decoder tap's ANALYTIC audio (vibe_hf_iq.h HfIqFront: a tone heard at a Hz sits at +a Hz; 12 kS/s): only the
+     *  positive frequencies are read, so nothing of the other sideband is folded in. Feeding one or the other resets. */
+    void feedAnalytic(const std::complex<float>* z, int n, double rateHz);
     std::function<void(const Code&)> onCode;
     std::function<void(int)> onState;   ///< 0 listening · 1 a pulse is sounding
 
@@ -72,6 +77,8 @@ public:
 
 private:
     void window();
+    void setup_(double rateHz, bool cplx);
+    bool cplx_ = false; double inRate_ = 0;
     struct Pick { int x1[kDials], x2[kDials]; float q1s[kDials], q2s[kDials], weak[kDials]; bool strict[kDials]; int bestD = -1; };
     struct Cand { int a = -1, b = -1, d = 0; float snr = 0, weak = 0; };
     Pick pick_(int m0, int m1, int m2, int m3) const;   ///< the tones m0…m3 (−1 = none) left out

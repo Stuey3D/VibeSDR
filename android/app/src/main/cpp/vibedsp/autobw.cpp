@@ -178,7 +178,19 @@ void AutoPassband::decideSsb_() {
 }
 
 /** ★ Widening is at once; narrowing needs four decisions running (2 s) and takes the widest of them. */
+void AutoPassband::setKeep(float loHz, float hiHz) {
+    if (loHz == keepLo_ && hiHz == keepHi_) return;
+    keepLo_ = loHz; keepHi_ = hiHz;
+    if (kind_ != Kind::SSB || keepHi_ <= 0.0f || !st_.cut) return;
+    const float kHi = std::min(keepHi_, (float)userHi_);
+    if (curLo_ > keepLo_ || (curHi_ > 0.0f && curHi_ < kHi)) apply_(std::min(curLo_, keepLo_), std::max(curHi_, kHi));
+}
+
 void AutoPassband::propose_(float lo, float hi, float tone) {
+    if (kind_ == Kind::SSB && keepHi_ > 0.0f) {   // ★★★ b101 never inside the band a decoder needs
+        lo = std::min(lo, keepLo_);
+        hi = std::max(hi, std::min(keepHi_, (float)userHi_));
+    }
     const float cLo = st_.cut ? curLo_ : 0.0f, cHi = st_.cut ? curHi_ : (float)userHi_;
     const bool wider = lo < cLo - 1.0f || hi > cHi + 1.0f;
     const bool narrower = lo > cLo + 1.0f || hi < cHi - 1.0f;

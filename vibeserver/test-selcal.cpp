@@ -18,6 +18,7 @@
 #include "vibedsp/voice_clean.h"
 
 #include <chrono>
+#include <complex>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -320,6 +321,39 @@ int main() {
         c.noise(25, 10);
         ok(run(c.x).empty(), "2 minutes of two steady carriers on S / 9 with a keyed tone under them: nothing");
     }
+    std::printf("\n── the decoder tap (analytic audio at 12 kS/s, vibe_hf_iq.h HfIqFront — the server's path since b101) ──\n");
+    {
+        // ★ a call heard at a Hz sits at +a Hz; the OTHER sideband at −a. Calls on the upper side decode; the same calls on
+        //   the lower side (a station on the other sideband, which real USB audio would fold in under a poor filter) never.
+        const double fs = 12000;
+        auto analytic = [&](std::vector<std::complex<float>>& z, double fa, double fb, double sec, double sgn) {
+            static double pa = 0, pb = 0; const int n = (int)(sec * fs);
+            for (int i = 0; i < n; ++i) { pa += sgn * 2 * M_PI * fa / fs; pb += sgn * 2 * M_PI * fb / fs; z.push_back(0.3f * std::complex<float>((float)(std::cos(pa) + std::cos(pb)), (float)(std::sin(pa) + std::sin(pb)))); }
+        };
+        auto runZ = [&](const std::vector<std::complex<float>>& z) {
+            SelcalDecoder d(48000); std::vector<std::string> got;
+            d.onCode = [&](const SelcalDecoder::Code& c) { got.push_back(c.code); };
+            for (size_t i = 0; i < z.size(); i += 240) d.feedAnalytic(z.data() + i, (int)std::min<size_t>(240, z.size() - i), fs);
+            return got;
+        };
+        for (double sgn : {1.0, -1.0}) {
+            std::mt19937 r(sgn > 0 ? 121 : 122); int right = 0, any = 0; const int N = 60;
+            for (int k = 0; k < N; ++k) {
+                int t[4]; pick4(r, t);
+                std::vector<std::complex<float>> z; z.insert(z.end(), (size_t)(0.5 * fs), 0.f);
+                analytic(z, SelcalDecoder::kHz[t[0]] + 2.5, SelcalDecoder::kHz[t[1]] + 2.5, 1.0, sgn); z.insert(z.end(), (size_t)(0.1 * fs), 0.f);
+                analytic(z, SelcalDecoder::kHz[t[2]] + 2.5, SelcalDecoder::kHz[t[3]] + 2.5, 1.0, sgn); z.insert(z.end(), (size_t)(1.5 * fs), 0.f);
+                std::mt19937 nr(8000u + (uint32_t)k); std::normal_distribution<float> g(0.f, 1.f);
+                const float sd = (float)std::sqrt(0.18 / std::pow(10.0, 1.5) * (fs / 2) / 3000.0 / 2);   // 15 dB in 3 kHz
+                for (auto& v : z) v += std::complex<float>(sd * g(nr), sd * g(nr));
+                const auto got = runZ(z);
+                right += got.size() == 1 && got[0] == codeOf(t[0], t[1], t[2], t[3]); any += (int)got.size();
+            }
+            if (sgn > 0) ok(right == N, "calls on the upper side of the tap: " + std::to_string(right) + "/" + std::to_string(N));
+            else ok(any == 0, "the same calls on the LOWER side: " + std::to_string(any) + " codes (none)");
+        }
+    }
+
     std::printf("\n── the recording (Shannon Aeradio 4651 kHz USB, RX888, 12-02 17:27; web client, Adaptive NR ≈ 72 %%) ──\n");
     {
         const char* env = std::getenv("SELCAL_WAV");
@@ -357,6 +391,26 @@ int main() {
                 n += (int)run(std::vector<float>(x.begin() + (ptrdiff_t)a, x.begin() + (ptrdiff_t)b), fs).size(); secs += (double)(b - a) / fs;
             }
             ok(n == 0, "its speech alone (" + std::to_string((int)secs) + " s): " + std::to_string(n) + " codes");
+            {   // ★ through the decoder tap's shape: to 12 kS/s (a windowed-sinc low-pass, 2.9 kHz) and made analytic (a 127-tap
+                //   Hilbert FIR) — the recording is the listener's USB audio, so this is its upper sideband as the tap would give it
+                const int L = 127, M = L / 2;
+                std::vector<double> lp(L), hb(L);
+                for (int i = 0; i < L; ++i) {
+                    const double n = i - M, w = 0.42 - 0.5 * std::cos(2 * M_PI * i / (L - 1)) + 0.08 * std::cos(4 * M_PI * i / (L - 1));
+                    const double fc = 2900.0 / fs;
+                    lp[(size_t)i] = w * (n == 0 ? 2 * fc : std::sin(2 * M_PI * fc * n) / (M_PI * n));
+                    hb[(size_t)i] = w * ((int)n % 2 == 0 ? 0.0 : 2.0 / (M_PI * n));
+                }
+                std::vector<float> d12;
+                for (size_t i = (size_t)L; i < x.size(); i += 4) { double a = 0; for (int k = 0; k < L; ++k) a += lp[(size_t)k] * x[i - (size_t)k]; d12.push_back((float)a); }
+                std::vector<std::complex<float>> z;
+                for (size_t i = (size_t)L; i < d12.size(); ++i) { double q = 0; for (int k = 0; k < L; ++k) q += hb[(size_t)k] * d12[i - (size_t)k]; z.emplace_back(d12[i - (size_t)M], (float)q); }
+                SelcalDecoder d(48000); std::vector<std::string> got; std::vector<double> at; double t = 0;
+                d.onCode = [&](const SelcalDecoder::Code& c) { got.push_back(c.code); at.push_back(t); };
+                for (size_t i = 0; i < z.size(); i += 240) { const int n = (int)std::min<size_t>(240, z.size() - i); d.feedAnalytic(z.data() + i, n, 12000); t = (double)(i + (size_t)n) / 12000.0; }   // (the filters' ≈ 13 ms ignored)
+                std::string s2; for (size_t i = 0; i < got.size(); ++i) { char b[48]; std::snprintf(b, sizeof b, "%s%s @ %.1f s", i ? ", " : "", got[i].c_str(), at[i]); s2 += b; }
+                ok(got.size() == 2 && got[0] == "HR-MQ" && got[1] == "GJ-DS", "through the decoder tap's shape (analytic, 12 kS/s): " + (s2.empty() ? std::string("nothing") : s2));
+            }
         }
     }
     std::printf("\nfingerprint %016llx (every code above — must equal the VIBE_FORCE_SCALAR build's)\n", (unsigned long long)g_fp);

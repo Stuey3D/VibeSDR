@@ -42,25 +42,36 @@ const char SelcalDecoder::kName[kTones] = {
 
 int SelcalDecoder::indexOf(char c) { for (int i = 0; i < kTones; ++i) if (kName[i] == c) return i; return -1; }
 
-SelcalDecoder::SelcalDecoder(double rateHz) {
-    dec_ = std::max(1, (int)std::floor(rateHz / 8000.0 + 0.5));
+SelcalDecoder::SelcalDecoder(double rateHz) { setup_(rateHz, false); }
+
+/** ★ Build for audio (real, box-averaged to ≈ 8 kHz, a 4096-point REAL FFT) or for the decoder tap's ANALYTIC audio
+ *  (complex, at its own rate — 12 kS/s from HfIqFront — a 4096-point COMPLEX FFT, of which only the positive bins are
+ *  read: the upper sideband alone, the lower never folded onto it). Resets everything. */
+void SelcalDecoder::setup_(double rateHz, bool cplx) {
+    if (fft_) { pffft_destroy_setup((PFFFT_Setup*)fft_); fft_ = nullptr; }
+    pffft_aligned_free(fin_); pffft_aligned_free(fout_); pffft_aligned_free(work_);
+    cplx_ = cplx; inRate_ = rateHz;
+    dec_ = cplx ? 1 : std::max(1, (int)std::floor(rateHz / 8000.0 + 0.5));
     fs_ = rateHz / dec_;
     N_ = (int)std::floor(kWinSec * fs_ + 0.5);
     if (N_ > kFft) N_ = kFft;
     hop_ = (int)std::floor(0.05 * fs_ + 0.5);
-    hann_.resize((size_t)N_); ring_.assign((size_t)N_, 0.f);
+    hann_.resize((size_t)N_); ring_.assign((size_t)N_ * (cplx ? 2 : 1), 0.f);
+    rPos_ = filled_ = sinceHop_ = 0; decN_ = 0; decAcc_ = 0; t_ = 0;
     for (int i = 0; i < N_; ++i) hann_[(size_t)i] = (float)(0.5 - 0.5 * std::cos(2 * M_PI * (i + 0.5) / N_));
-    fft_ = pffft_new_setup(kFft, PFFFT_REAL);
-    fin_ = (float*)pffft_aligned_malloc(kFft * sizeof(float));
-    fout_ = (float*)pffft_aligned_malloc(kFft * sizeof(float));
-    work_ = (float*)pffft_aligned_malloc(kFft * sizeof(float));
-    std::fill(fin_, fin_ + kFft, 0.f);
+    const int fl = cplx ? 2 * kFft : kFft;
+    fft_ = pffft_new_setup(kFft, cplx ? PFFFT_COMPLEX : PFFFT_REAL);
+    fin_ = (float*)pffft_aligned_malloc((size_t)fl * sizeof(float));
+    fout_ = (float*)pffft_aligned_malloc((size_t)fl * sizeof(float));
+    work_ = (float*)pffft_aligned_malloc((size_t)fl * sizeof(float));
+    std::fill(fin_, fin_ + fl, 0.f);
     pow_.assign(kFft / 2, 0.f);
-    hist_.assign((size_t)kHist * kDials * kTones, 0.f);
-    // ★ each (dial offset, tone): the bin nearest the tone moved by the offset (≤ 0.98 Hz from it: ≤ 0.2 dB lost) — the old
-    //   receiver's Goertzel at the exact frequency, 21 offsets for the price of one FFT. ★ NOT a range of bins: a range lets
-    //   a strong tone's skirt, or a SELCAL32 neighbour, be read as a tone at some other offset (tried, 12-02: a quarter of
-    //   clean synthetic codes lost to such "pairs").
+    hist_.assign((size_t)kHist * kDials * kTones, 0.f); histPos_ = histN_ = 0;
+    curA_ = curB_ = -1; havePulse_ = false; nVotes_ = 0; curStrict_ = 0; curPair_ = 0;
+    // ★ each (dial offset, tone): the bin nearest the tone moved by the offset (≤ half a bin from it: 0.98 Hz real, 1.46 Hz
+    //   complex — ≤ 0.2 / 0.4 dB lost) — the old receiver's Goertzel at the exact frequency, 21 offsets for one FFT.
+    //   ★ NOT a range of bins: a range lets a strong tone's skirt, or a SELCAL32 neighbour, be read as a tone at some other
+    //   offset (tried, 12-02: a quarter of clean synthetic codes lost to such "pairs").
     const double binHz = fs_ / kFft;
     bin_.resize((size_t)kDials * kTones);
     for (int d = 0; d < kDials; ++d)
@@ -74,12 +85,24 @@ SelcalDecoder::~SelcalDecoder() {
 }
 
 void SelcalDecoder::feed(const float* x, int n) {
+    if (cplx_ || inRate_ <= 0) setup_(inRate_ > 0 && !cplx_ ? inRate_ : 48000.0, false);
     const float inv = 1.0f / (float)dec_;
     for (int i = 0; i < n; ++i) {
         decAcc_ += x[i];
         if (++decN_ < dec_) continue;
         const float v = decAcc_ * inv; decAcc_ = 0; decN_ = 0;
         ring_[(size_t)rPos_] = v;
+        if (++rPos_ == N_) rPos_ = 0;
+        if (filled_ < N_) ++filled_;
+        t_ += 1.0 / fs_;
+        if (++sinceHop_ >= hop_) { sinceHop_ = 0; if (filled_ == N_) window(); }
+    }
+}
+
+void SelcalDecoder::feedAnalytic(const std::complex<float>* z, int n, double rateHz) {
+    if (!cplx_ || rateHz != inRate_) setup_(rateHz, true);
+    for (int i = 0; i < n; ++i) {
+        ring_[2 * (size_t)rPos_] = z[i].real(); ring_[2 * (size_t)rPos_ + 1] = z[i].imag();
         if (++rPos_ == N_) rPos_ = 0;
         if (filled_ < N_) ++filled_;
         t_ += 1.0 / fs_;
@@ -148,15 +171,27 @@ SelcalDecoder::Pick SelcalDecoder::pick_(int m0, int m1, int m2, int m3) const {
 void SelcalDecoder::window() {
     using namespace q65v;
     // unwrap the ring, remove the mean, weight (the rest of fin_ stays zero: the padding)
-    double mean = 0;
-    for (int i = 0; i < N_; ++i) mean += ring_[(size_t)i];
-    mean /= N_;
-    for (int i = 0; i < N_; ++i) {
-        const int j = rPos_ + i < N_ ? rPos_ + i : rPos_ + i - N_;
-        fin_[i] = (ring_[(size_t)j] - (float)mean) * hann_[(size_t)i];
+    if (!cplx_) {
+        double mean = 0;
+        for (int i = 0; i < N_; ++i) mean += ring_[(size_t)i];
+        mean /= N_;
+        for (int i = 0; i < N_; ++i) {
+            const int j = rPos_ + i < N_ ? rPos_ + i : rPos_ + i - N_;
+            fin_[i] = (ring_[(size_t)j] - (float)mean) * hann_[(size_t)i];
+        }
+    } else {
+        double mr = 0, mi = 0;
+        for (int i = 0; i < N_; ++i) { mr += ring_[2 * (size_t)i]; mi += ring_[2 * (size_t)i + 1]; }
+        mr /= N_; mi /= N_;
+        for (int i = 0; i < N_; ++i) {
+            const size_t j = (size_t)(rPos_ + i < N_ ? rPos_ + i : rPos_ + i - N_);
+            fin_[2 * i] = (ring_[2 * j] - (float)mr) * hann_[(size_t)i];
+            fin_[2 * i + 1] = (ring_[2 * j + 1] - (float)mi) * hann_[(size_t)i];
+        }
     }
     pffft_transform_ordered((PFFFT_Setup*)fft_, fin_, fout_, work_, PFFFT_FORWARD);
-    // fout_: [r0, r(N/2), r1, i1, r2, i2, …] — powers four bins a lane (bin 0 unused)
+    // fout_: real [r0, r(N/2), r1, i1, …] / complex [r0, i0, r1, i1, …] — the positive bins 0 … N/2 − 1 either way, their
+    // powers four a lane (bin 0 unused)
     for (int k = 0; k < kFft / 2; k += 4) {
         V re, im; ld2(fout_ + 2 * k, re, im);
         st(pow_.data() + k, add(mul(re, re), mul(im, im)));

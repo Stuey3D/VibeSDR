@@ -385,6 +385,32 @@ int main() {
         ap.retune();
         ok(cutBefore && !ap.status().cut && ap.status().hiHz == 4000.0f, "AutoPassband: a retune puts the listener's passband back at once");
     }
+    {   // ★★★ b101 a decoder reads this audio (setKeep 300–2700): AUTO never cuts inside it (Stuart 12-02 — SSB AUTO cut a
+        //     weak WEFAX chart's 2175–2275 Hz phasing to 2000 Hz). Speech that stops at 1800 Hz: without the keep AUTO
+        //     narrows below 2700; with it the top stays ≥ 2700 and the bottom ≤ 300, both from the start and switched on
+        //     after a cut.
+        auto run = [&](int keepMode) {   // 0 never, 1 from the start, 2 switched on half way
+            AutoPassband ap; ap.configure(AutoPassband::Kind::SSB, 12000, 4000);
+            if (keepMode == 1) ap.setKeep(300, 2700);
+            std::mt19937 rng(3); std::normal_distribution<float> G(0, 1);
+            auto z = voice(20, 13, 400, 1800);
+            std::vector<float> a; for (size_t i = 0; i < z.size(); i += 4) a.push_back((float)z[i].real() + 0.3f * G(rng));
+            float minHi = 1e9f, maxLo = 0;
+            for (size_t i = 0; i < a.size(); i += 600) {
+                if (keepMode == 2 && i >= a.size() / 2 && i < a.size() / 2 + 600) ap.setKeep(300, 2700);
+                ap.process(a.data() + i, (int)std::min<size_t>(600, a.size() - i));
+                const auto st = ap.status();
+                if ((keepMode != 2 || i >= a.size() / 2) && st.cut) { minHi = std::min(minHi, st.hiHz); maxLo = std::max(maxLo, st.loHz); }
+            }
+            return std::make_pair(minHi, maxLo);
+        };
+        const auto n0 = run(0), n1 = run(1), n2 = run(2);
+        std::printf("   speech to 1.8 kHz: AUTO's narrowest top %.0f Hz alone, %.0f Hz with the keep, %.0f Hz keep switched on after a cut\n",
+                    n0.first, n1.first, n2.first);
+        ok(n0.first < 2600, "without a decoder AUTO does narrow this speech (the test means something)");
+        ok(n1.first >= 2699 && n1.second <= 300, "a decoder reading the audio: AUTO never cuts inside 300–2700 Hz");
+        ok(n2.first >= 2699 && n2.second <= 300, "…and a cut already made is opened out at once when one attaches");
+    }
     {   // OFF = the old pipeline, byte for byte
         auto z = voice(6, 21, 300, 2700);
         const auto iq = addNoise(shift(z, FC), 10, 2400.0, 8);
