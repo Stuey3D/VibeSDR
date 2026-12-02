@@ -196,9 +196,10 @@ export function bgLines(bg: BgStatus | null | undefined): { head: string; rows: 
   // ★★★ rx888-everything (TEST BUILD): say that the whole-HF plan is what runs — or why the tick does nothing here
   const ev = bg.everything;
   const fam = ev && Array.isArray(ev.families) && ev.families.length ? ev.families : null;
-  const evWhat = ev && ev.on ? 'DECODE EVERYTHING' : fam ? `DECODE BY FAMILY (${fam.join(', ')})` : '';   // ★★★ b101 families
+  // ★★★ b101-bg-in-range: "Decode everything in range" on every radio (an older setting's families still named)
+  const evWhat = ev && ev.on ? 'DECODE EVERYTHING IN RANGE' : fam ? `DECODE BY FAMILY (${fam.join(', ')})` : '';   // ★★★ b101 families
   if (ev && evWhat && ev.offered && ev.plan) head = `${evWhat}, ${ev.plan.decoders} decoders in ${ev.plan.vfos} VFOs · ${head}`;
-  else if (ev && evWhat && !ev.offered) head += ` · "${ev.on ? 'Decode everything' : 'Decode by family'}" is chosen but cannot run here — ${ev.why || 'not on this radio'}`;
+  else if (ev && evWhat && !ev.offered) head += ` · "${ev.on ? 'Decode everything in range' : 'Decode by family'}" is chosen but cannot run here — ${ev.why || 'not on this radio'}`;
   const rows = r ? vfos.map(bgVfoLine) : [];
   if (r && running && typeof r.channelsCpuPct === 'number') rows.push(`channels (one FFT for every VFO) · ${pctShort(r.channelsCpuPct)}`);
   return { head: `Background decoding · ${head}`, rows, warn };
