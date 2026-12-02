@@ -187,6 +187,22 @@ static void inRangeChecks() {
       ok(w && !w->st.empty() && w->f == "4610 kHz", "WEFAX 4610: its station from the NWS table (" + (w && !w->st.empty() ? w->st[0] : std::string("?")) + ")");
       ok(d && d->st.size() == 1 && d->st[0] == "DWD Pinneberg", "weather RTTY: DWD Pinneberg");
       ok(f8 && f8->st.empty(), "FT8 40 m: a band item, no station");
+      const auto nx = ev::build(1e6, 2.4e6);
+      const auto* n518 = itemOf(nx, "navtex:518"); const auto* d2 = itemOf(nx, "dsc:2187.5");
+      ok(n518 && n518->st.empty() && n518->f == "518 kHz \xc2\xb7 International" && itemOf(nx, "navtex:490")->f == "490 kHz \xc2\xb7 National",
+         "NAVTEX: shared channels by NOMINAL frequency with their role (518 International, 490 National), no stations");
+      ok(d2 && d2->st.empty() && d2->f == "2187.5 kHz \xc2\xb7 Distress & safety" && d2->sos, "DSC: by frequency, named and marked Distress & safety, no stations");
+      { const auto p70 = ev::build(157e6, 2.4e6); const auto* c70 = itemOf(p70, "dsc:156525");   // ★ the plan outlives the pointer
+        ok(c70 && c70->sos && c70->f.find("Ch 70 \xc2\xb7 Distress & safety") != std::string::npos, "VHF channel 70: Ch 70 · Distress & safety"); }
+      // ★ the PUBLISHED frequency is what is shown — never the dial a decoder tunes (WEFAX dial = assigned − 1.9 kHz)
+      bool pub = true; int nfax = 0;
+      const auto wide = ev::build(16.2e6, 32.4e6);
+      for (const auto& st : wefaxst::stations()) for (double k : st.khz) {
+          const auto* it = itemOf(wide, "wefax:" + ev::khzS(k));
+          if (!it) continue; nfax++;
+          if (it->f != ev::khzS(k) + " kHz") pub = false; }
+      for (double k : { 518.0, 490.0, 4209.5 }) { const auto* it = itemOf(wide, "navtex:" + ev::khzS(k)); if (!it || it->f.rfind(ev::khzS(k) + " kHz", 0) != 0) pub = false; }
+      ok(pub && nfax > 50, "WEFAX (" + std::to_string(nfax) + ") and NAVTEX show the published / assigned frequency, not the dial");
       const std::string j = ev::planJson(rtl);
       ok(j.find("\"k\":\"hfdl:8977\"") != std::string::npos && j.find("\"s\":[\"Reykjavik\"],\"f\":\"8977 kHz\"") != std::string::npos,
          "…in the plan's JSON as s / f"); }

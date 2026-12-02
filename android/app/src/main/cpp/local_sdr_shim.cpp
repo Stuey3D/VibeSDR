@@ -32865,7 +32865,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             /* ★★★ b101 (Stuart 12-02) THE SETUP PAGE'S LIVE FAMILY PLAN — what "decode these families in this window" becomes
              *  (N decoders in M VFOs, every station inside or "outside range"), before anything is saved. The same build() the
              *  runner uses; pure and cheap (tables in, JSON out), the machine's not a radio's (the door answers it too). */
-            const std::string b = vibe::bg::everything::planFromQuery(reqLine);
+            // ★★★ b101-bg-in-range the server's own APRS channel (its position) rides along
+            const std::string b = vibe::bg::everything::planFromQuery(reqLine, vibeaprs::regionalHz(g_bgLat.load(), g_bgLon.load()));
             sock->sendstr("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
                           "Connection: close\r\nContent-Length: " + std::to_string(b.size()) + "\r\n\r\n" + b);
             sock->close();
@@ -40359,7 +40360,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     bool   bgListenerOn_ = false;   // ★ what the runner was last told
     std::string bgProfileJson_;     // ★ the running profile as saved — a save that leaves it alone restarts nothing
     bool   bgLoggedWait_ = false;
-    struct { bool valid = false; double centre = 0, view = 0, audio = 0; } bgSaved_;
+    /** ★★★ b101-bg-in-range `rate`: the radio's rate before background decoding changed it (Decode everything in range's
+     *  sample rate on an unlocked radio, famRate) — 0 = not changed. Given back with the dial (bgGiveBack). */
+    struct { bool valid = false; double centre = 0, view = 0, audio = 0, rate = 0; } bgSaved_;
     /* ★★ V12 2026-10-25 — AN ISM PROFILE (vibe_bgdecode_config.h Profile::ism). ISM takes the WHOLE capture, so it is not
      *  a runner of VFO channels: with nobody here, background decoding enters the listener's own ISM mode on the
      *  profile's band (ismEnter — the radio's state saved exactly as a listener's ISM button saves it) and the decoder
@@ -40384,6 +40387,30 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // ★ V12 beta90: an unattended satellite pass's own decoder is not somebody (it is ours)
         if (satPassBusy_.load()) return false;
         return sharedDecoderNeedsAudio();
+    }
+    /** ★★★ b101-bg-in-range GIVE THE DIAL BACK — where background decoding found the radio: its centre and dial, and (when
+     *  Decode everything in range changed it) its RATE. CENTRE FIRST, THEN THE RATE: setSampleRate rebuilds the source at
+     *  whatever rtlCenter says (the DAB lesson, beside the DAB path's own note). Caller holds bgOpMtx_. */
+    void bgGiveBack() {
+        if (!bgSaved_.valid) return;
+        bgPlace(bgSaved_.centre, bgSaved_.view, bgSaved_.audio);
+        if (bgSaved_.rate > 0 && std::fabs(bgSaved_.rate - sampleRate) > 1.0) {
+            LOGI("background decoding: the radio's rate back to %.3f MS/s, as it was left", bgSaved_.rate / 1e6);
+            noteHwMoved();
+            LocalSdrShim::instance().setSampleRate(bgSaved_.rate);
+            tuneHw(bgSaved_.centre);
+        }
+        bgSaved_.valid = false; bgSaved_.rate = 0;
+    }
+    /** ★★★ b101-bg-in-range Decode everything in range's own SAMPLE RATE on an unlocked radio (bgEffectiveCfg puts it in
+     *  famRateHz only where it may be used): set while nobody is here, after the dial was saved. */
+    void bgTakeRate(const vibe::bg::Config& cfg) {
+        if (!(cfg.famRateHz > 0) || bgLocked() || std::fabs(cfg.famRateHz - sampleRate) <= 1.0) return;
+        if (bgSaved_.valid && !(bgSaved_.rate > 0)) bgSaved_.rate = sampleRate;
+        LOGI("background decoding: the radio to %.3f MS/s for Decode everything in range (from %.3f; given back when somebody arrives)",
+             cfg.famRateHz / 1e6, sampleRate / 1e6);
+        noteHwMoved();
+        LocalSdrShim::instance().setSampleRate(cfg.famRateHz);
     }
     /** ★★ Put the capture at `centre` and the shared dial at `audio`, as one move. Through retune() first (unlocked) so
      *  the AGC's bookkeeping, the band's gain cap and the permitted ranges all see an ordinary tune; then the hardware
@@ -40545,6 +40572,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 LOGI("background decoding: moving the radio to the profile %d centre %.3f kHz (it goes back to %.3f kHz when somebody arrives)",
                      idx + 1, prof.centreHz / 1e3, bgSaved_.audio / 1e3);
             }
+            bgTakeRate(cfg);   // ★★★ b101-bg-in-range the span the plan was made for (nobody is here)
             { const double pc = bgBandCentre(prof, prof.centreHz); bgPlace(pc, pc, pc); }   // ★ V12: a Band VFO keeps the DC off its modes
         }
         auto params = bgParams(cfg, idx, listenerOn);
@@ -40584,7 +40612,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         // ★ An ordinary profile before this one moved the radio: give the dial back FIRST, so ISM saves the listener's
         //   own state (ismSaved_) and puts THAT back when somebody arrives.
-        if (bgSaved_.valid) { bgPlace(bgSaved_.centre, bgSaved_.view, bgSaved_.audio); bgSaved_.valid = false; }
+        if (bgSaved_.valid) bgGiveBack();
         bgIsmWhy_.clear();
         LOGI("background decoding: nobody here for %.0f s \xe2\x80\x94 profile %d puts the radio on the %s band (ISM: every sensor "
              "in it, to the gallery); it goes back to %.3f kHz when somebody arrives", vsBgWaitSec(cfg), idx + 1, b->name, audioFreq.load() / 1e3);
@@ -40613,7 +40641,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             LOGI("background decoding: profile %d (AIS) is due but another program has the radio \xe2\x80\x94 trying again in 60 s", idx + 1);
             bgNotBefore_ = nowSecs() + 60; return;
         }
-        if (bgSaved_.valid) { bgPlace(bgSaved_.centre, bgSaved_.view, bgSaved_.audio); bgSaved_.valid = false; }
+        if (bgSaved_.valid) bgGiveBack();
         bgIsmWhy_.clear();
         LOGI("background decoding: nobody here for %.0f s \xe2\x80\x94 profile %d puts the radio on 162.000 MHz (AIS: every ship, to the "
              "gallery's ship store); it goes back to %.3f kHz when somebody arrives", vsBgWaitSec(cfg), idx + 1, audioFreq.load() / 1e3);
@@ -40651,10 +40679,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         bgProfile_ = -1; bgMoved_ = false;
         if (restore && bgSaved_.valid) {
-            bgPlace(bgSaved_.centre, bgSaved_.view, bgSaved_.audio);
             LOGI("background decoding: the radio is back on %.3f kHz (centre %.3f), where it was left",
                  bgSaved_.audio / 1e3, bgSaved_.centre / 1e3);
-            bgSaved_.valid = false;
+            bgGiveBack();
         }
     }
     /** ★★ Would any of profile `idx`'s VFOs be inside the window the radio has now? */
@@ -40685,12 +40712,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         bgEmptySince_ = 0; bgLoggedWait_ = false;
         // ★★ ISM is the whole capture: nothing of it is "in range" of a listener's dial — it ends, through its own door.
         if (bgIsm_ || bgAis_) { bgStopLocked(who, true); return; }
-        if (bgActive_.load() && (bgLocked() || cfg.keepInRange)) {
+        /* ★★★ b101-bg-in-range a LOCKED radio whose owner chose "wait until listeners leave" (lockedWait) stops here like an
+         *  unlocked one with keep-in-range off. A radio whose RATE background decoding changed stops too: its runner was
+         *  cut for that rate — the tick starts the VFOs still in range again at the listener's window. */
+        const bool keepOn = bgLocked() ? !cfg.lockedWait : cfg.keepInRange;
+        const bool rateBack = bgSaved_.valid && bgSaved_.rate > 0 && std::fabs(bgSaved_.rate - sampleRate) > 1.0;
+        if (bgActive_.load() && keepOn && !rateBack) {
             if (bgSaved_.valid) {
-                bgPlace(bgSaved_.centre, bgSaved_.view, bgSaved_.audio);
                 LOGI("background decoding: the radio is back on %.3f kHz (centre %.3f), where it was left — %s",
                      bgSaved_.audio / 1e3, bgSaved_.centre / 1e3, who);
-                bgSaved_.valid = false;
+                bgGiveBack();
             }
             bgMoved_ = false;
             bgRun_.retarget(rtlCenter.load(), hwOffsetHz(), true);
@@ -41976,9 +42007,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         why.clear();
         return true;
     }
+    /** ★★★ b101-bg-in-range Decode everything in range's SAMPLE RATE: the owner's famRate on an unlocked radio — never on a
+     *  locked range (its span is the lock's), where the hardware rate is locked (Setup: "Lock the rate"), or on an Airspy
+     *  HF+ (a rate change there is refused — the lockedRate note). Otherwise the radio's own rate. */
+    double bgFamRate(const vibe::bg::Config& cfg) const {
+        if (bgLocked() || g_vsRateLock.load() || useAirspyHf() || !(cfg.famRateHz > 0)) return sampleRate;
+        return cfg.famRateHz;
+    }
     static vibe::bg::everything::Select bgFamSelect(const vibe::bg::Config& cfg) {
         vibe::bg::everything::Select sel;
         sel.all = cfg.everything; sel.families = cfg.families; sel.skip = cfg.skip;
+        sel.aprsHz = vibeaprs::regionalHz(g_bgLat.load(), g_bgLon.load());   // ★★★ b101-bg-in-range the region's APRS channel
         return sel;
     }
     /* ★★★ rx888-everything (Stuart 2026-11-30: "a single button to enable everything") — DECODE EVERYTHING, and since b101
@@ -41990,10 +42029,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     vibe::bg::Config bgEffectiveCfg() {
         vibe::bg::Config cfg;
         { std::lock_guard<std::mutex> lk(g_bgMtx); cfg = g_bgCfg; }
-        if (!cfg.everything && cfg.families.empty()) { bgEvWhy_.clear(); return cfg; }
+        if (!cfg.everything && cfg.families.empty()) { bgEvWhy_.clear(); cfg.famRateHz = 0; return cfg; }   // ★ the rate is the plan's only
         std::string why;
         double lc = 0;
         if (!bgFamWindow(cfg, lc, why)) {
+            cfg.famRateHz = 0;
             if (why != bgEvWhy_) LOGI("background decoding: \"%s\" is chosen but cannot run on this radio \xe2\x80\x94 %s; the owner's own profiles run as set",
                                       cfg.everything ? "Decode everything" : "Decode by family", why.c_str());
             bgEvWhy_ = why;
@@ -42006,23 +42046,27 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         sig += "#";
         for (const auto& k : sel.skip) sig += "|" + k;
         std::lock_guard<std::mutex> pk(bgEvMtx_);
-        if (!bgEvPlan_ || bgEvCentre_ != lc || bgEvRate_ != sampleRate || bgEvSig_ != sig) {
-            bgEvPlan_.reset(new vibe::bg::everything::Plan(vibe::bg::everything::build(lc, sampleRate, sel)));
-            bgEvCentre_ = lc; bgEvRate_ = sampleRate; bgEvSig_ = sig;
+        const double fr = bgFamRate(cfg);   // ★★★ b101-bg-in-range the span the plan is for
+        if (!bgEvPlan_ || bgEvCentre_ != lc || bgEvRate_ != fr || bgEvSig_ != sig) {
+            bgEvPlan_.reset(new vibe::bg::everything::Plan(vibe::bg::everything::build(lc, fr, sel)));
+            bgEvCentre_ = lc; bgEvRate_ = fr; bgEvSig_ = sig;
             const auto& pl = *bgEvPlan_;
             std::string cats, left;
             for (const auto& c : pl.cats) if (c.chosen) cats += (cats.empty() ? "" : "; ") + c.id + " " + std::to_string(c.decoders) + " decoder(s) in " + std::to_string(c.vfos) + " VFO(s)" + (c.detail.empty() ? "" : " [" + c.detail + "]");
             for (const auto& l : pl.left) left += (left.empty() ? "" : "; ") + l.what + " \xe2\x80\x94 " + l.why;
             const char* what = cfg.everything ? "DECODE EVERYTHING" : "DECODE BY FAMILY";
             LOGI("background decoding: %s \xe2\x80\x94 %d VFOs, %d decoders on %.3f\xe2\x80\x93%.3f MHz: %s", what,
-                 pl.vfos(), pl.decoders(), std::max(0.0, lc - sampleRate / 2) / 1e6, (lc + sampleRate / 2) / 1e6, cats.c_str());
+                 pl.vfos(), pl.decoders(), std::max(0.0, lc - fr / 2) / 1e6, (lc + fr / 2) / 1e6, cats.c_str());
             LOGI("background decoding: %s left out: %s", what, left.c_str());
             LOGI("background decoding: %s needs %d decoder slots (this server: %d) \xe2\x80\x94 any VFO without one waits and says so, lowest-ranked first (SSTV, NDB, RTTY, WEFAX, HFDL, then bands)",
                  what, pl.vfos(), vsDecoderSlots().max());
         }
         vibe::bg::Config e;
-        e.on = true; e.waitSec = cfg.waitSec; e.keepInRange = true; e.sat = cfg.sat;
+        /* ★★★ b101-bg-in-range the owner's own answers now count: keep-in-range (shared / single radios) and lockedWait
+         *  (a locked range) — b101 forced keep-in-range on. famRateHz only where the rate may be changed (bgFamRate). */
+        e.on = true; e.waitSec = cfg.waitSec; e.keepInRange = cfg.keepInRange; e.lockedWait = cfg.lockedWait; e.sat = cfg.sat;
         e.everything = cfg.everything; e.families = cfg.families; e.skip = cfg.skip; e.famCentreHz = cfg.famCentreHz;
+        e.famRateHz = std::fabs(fr - sampleRate) > 1.0 ? fr : 0;
         e.profiles = { bgEvPlan_->profile };
         return e;
     }
@@ -42036,19 +42080,26 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         double lc = 0;
         bool hf = false;
         for (const auto& r : vsTunableRanges()) if (r.lo < 30.0e6 && r.hi > 100.0e3) hf = true;
-        const bool ok = hf && bgFamWindow(cfg, lc, why);
-        if (!hf) why = "this radio does not reach HF (below 30 MHz)";
+        /* ★★★ b101-bg-in-range (Stuart 12-02) offered on EVERY radio but an Icom — whatever its window holds (an RTL on 2 m
+         *  gets 2 m's modes, APRS, DSC channel 70). `hf` stays for an older page. `rateLock`: the hardware rate is locked
+         *  (the page greys its rate); `rateFixed`: this radio's rate is never changed by background decoding (an HF+). */
+        const bool ok = bgFamWindow(cfg, lc, why) || (!useIcom() && !bgLocked() && !(cfg.famCentreHz > 0));
+        if (useIcom()) why = "not on an Icom (one audio channel, no IQ)";
+        const double fr = bgFamRate(cfg);
         std::string whyWhole;
-        const bool whole = ok && vibe::bg::everything::offered(sampleRate, lc, whyWhole);
+        const bool whole = lc > 0 && vibe::bg::everything::offered(fr, lc, whyWhole);
         std::string j = std::string("{\"offered\":") + (ok ? "true" : "false") + ",\"on\":" + (cfg.everything ? "true" : "false")
                       + ",\"hf\":" + (hf ? "true" : "false") + ",\"locked\":" + (bgLocked() ? "true" : "false")
                       + ",\"wholeHf\":" + (whole ? "true" : "false")
+                      + ",\"rateLock\":" + (g_vsRateLock.load() ? "true" : "false") + ",\"rateFixed\":" + (useAirspyHf() ? "true" : "false")
+                      + ",\"lockedWait\":" + (cfg.lockedWait ? "true" : "false")
                       + ",\"why\":\"" + vibe::gallery::jsonEsc(why) + "\"";
-        char b[96]; std::snprintf(b, sizeof b, ",\"centre\":%.0f,\"rate\":%.0f", lc, (double)sampleRate); j += b;
+        char b[160]; std::snprintf(b, sizeof b, ",\"centre\":%.0f,\"rate\":%.0f,\"famRate\":%.0f,\"aprsHz\":%.0f", lc, (double)sampleRate, fr,
+                                   vibeaprs::regionalHz(g_bgLat.load(), g_bgLon.load())); j += b;
         j += ",\"families\":[";
         for (size_t i = 0; i < cfg.families.size(); i++) j += std::string(i ? "," : "") + "\"" + vibe::gallery::jsonEsc(cfg.families[i]) + "\"";
         j += "]";
-        if (ok) j += ",\"plan\":" + vibe::bg::everything::planJson(vibe::bg::everything::build(lc, sampleRate, bgFamSelect(cfg)))
+        if (ok && lc > 0) j += ",\"plan\":" + vibe::bg::everything::planJson(vibe::bg::everything::build(lc, fr, bgFamSelect(cfg)))
                    + ",\"slots\":" + std::to_string(vsDecoderSlots().max());
         return j + "}";
     }
@@ -42116,6 +42167,23 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  listeners on or not, and at once (the wait is only for radios it would move). Listeners first for the slots and
          *  for this radio's user slots (BgRunner's budget). The park is held off only while nobody is here. */
         if (locked) {
+            /* ★★★ b101-bg-in-range (Stuart 12-02) the owner's answer for a locked radio: "wait until listeners leave and use
+             *  their slots" (lockedWait) — then it runs only with nobody here, after the owner's wait, and stops (the window
+             *  never moves, so nothing to give back) the moment anybody arrives. Absent: alongside listeners, as before. */
+            if (cfg.lockedWait) {
+                if (anyone) {
+                    bgEmptySince_ = 0; bgLoggedWait_ = false; bgWanted_.store(false);
+                    if (bgActive_.load()) bgStopLocked("a listener is on \xe2\x80\x94 this locked radio waits for listeners to leave", false);
+                    return;
+                }
+                if (bgEmptySince_ <= 0) bgEmptySince_ = now;
+                bgWanted_.store(!cfg.profiles[(size_t)want].isWhole());
+                if (!bgActive_.load() && now - bgEmptySince_ < vsBgWaitSec(cfg)) {
+                    if (!bgLoggedWait_) { bgLoggedWait_ = true; LOGI("background decoding: nobody here \xe2\x80\x94 this locked radio starts in %.0f s unless somebody arrives",
+                                                                     std::max(0.0, vsBgWaitSec(cfg) - (now - bgEmptySince_))); }
+                    return;
+                }
+            }
             if (!anyone) bgWanted_.store(true); else bgWanted_.store(false);
             if (cfg.profiles[(size_t)want].isWhole()) bgWanted_.store(false);   // ★ never runs on a locked radio: no park held off for it
             if (!bgActive_.load()) {
@@ -42133,7 +42201,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (bgIsm_ || bgAis_) { bgStopLocked("a listener arrived", true); return; }   // ★ belt and braces — see bgStopForListener
             if (!cfg.keepInRange) { if (bgActive_.load() || bgSaved_.valid) bgStopLocked("a listener arrived", true); return; }
             if (bgSaved_.valid) {   // ★ belt and braces: an arrival the connect path did not see — give the dial back first
-                bgPlace(bgSaved_.centre, bgSaved_.view, bgSaved_.audio); bgSaved_.valid = false; bgMoved_ = false;
+                if (bgSaved_.rate > 0 && std::fabs(bgSaved_.rate - sampleRate) > 1.0) { bgStopLocked("a listener arrived", true); return; }
+                bgGiveBack(); bgMoved_ = false;
             }
             // ★★ In range while a listener is on: follow the radio wherever the listener's dial takes it.
             if (bgActive_.load()) {
@@ -42164,6 +42233,13 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (now - bgEmptySince_ < wait || now < bgNotBefore_) {
             // ★ Until then, VFOs already running in range carry on, now labelled as without a listener.
             if (bgActive_.load()) bgRun_.retarget(rtlCenter.load(), hwOffsetHz(), false);
+            return;
+        }
+        if (bgActive_.load() && cfg.famRateHz > 0 && std::fabs(cfg.famRateHz - sampleRate) > 1.0) {
+            // ★★★ b101-bg-in-range the plan's own rate differs from the listener's: the runner is cut for this one, so it
+            //     starts again at the plan's rate and centre (a re-cut cannot change the rate)
+            bgStopLocked("moving to Decode everything in range's own sample rate", false);
+            bgStartLocked(cfg, want, true, false);
             return;
         }
         if (bgActive_.load()) {

@@ -130,6 +130,9 @@ struct Item {
      *  a generic rule, so a new station table needs nothing more. Empty = a band/frequency item (FT8 40 m, NAVTEX 518). */
     std::vector<std::string> st;
     std::string f;
+    /** ★★★ b101-bg-in-range a DISTRESS AND SAFETY channel (the GMDSS DSC channels, ITU RR Appendix 15) — the page marks it
+     *  (Stuart 12-02: "mark the distress/safety channels clearly as emergency"). JSON "sos":true. */
+    bool sos = false;
 };
 /** One line of the plan for the Setup card / admin page: a category (a FAMILY = a group on the page), how many VFO rows
  *  (= decoder slots) and decoders, and every station/band of it with where it stands. `chosen` = the owner picked this family
@@ -206,6 +209,10 @@ inline bool offered(double rate, double lockCentre, std::string& why) {
 
 inline std::string khzS(double khz) { char b[32]; std::snprintf(b, sizeof b, "%g", khz); return b; }
 
+/* ★★★ b101-bg-in-range (Stuart 12-02) WHAT THE OWNER SEES IS THE PUBLISHED FREQUENCY — the one in the service's own schedule:
+ *  WEFAX's assigned frequency (vibe_wefax_stations.h stores it; the decoder's USB dial is 1.9 kHz below, wefaxst::dialOf),
+ *  NAVTEX 490 / 518 / 4209.5 (the VFO's dial is 0.5 kHz below), DSC 2187.5 … (dial 1.7 kHz below), DWD's RTTY centre
+ *  (dial 1 kHz below), HFDL's published frequency. Every offset a decoder needs is applied in add() and never shown. */
 inline std::string mhzS(double hz) {
     char b[32]; std::snprintf(b, sizeof b, "%.4f", hz / 1e6);
     std::string s = b; while (s.size() > 1 && s.back() == '0') s.pop_back(); if (!s.empty() && s.back() == '.') s.pop_back();
@@ -241,14 +248,23 @@ inline Plan build(double centre, double rate, const Select& sel = Select{}) {
 
     // 1. DSC — the MF/HF channels, then VHF channel 70 (NFM)
     { Cat c = cat("dsc", "DSC (distress and safety)");
-      for (double k : dscKhz()) if (item(c, "dsc:" + khzS(k), "DSC " + khzS(k) + " kHz", inWin(k * 1e3))) {
-          add(k * 1e3 - 1700.0, "usb", "dsc"); c.vfos++; c.decoders++; note(c, khzS(k)); }
-      if (item(c, "dsc:156525", "DSC 156.525 MHz \xc2\xb7 VHF channel 70", inWin(156.525e6))) {
-          add(156.525e6, "nfm", "dsc-vhf"); c.vfos++; c.decoders++; note(c, "ch 70"); }
+      // ★★★ b101-bg-in-range a SHARED channel (every coast station on it): listed by frequency, never by station
+      //   Every channel the planner has is a GMDSS distress and safety channel (ITU RR Appendix 15) — named so, and marked
+      //   (sos). It has no routine / calling channels (Appendix 17), so none is listed or guessed at.
+      for (double k : dscKhz()) {
+          const bool u = item(c, "dsc:" + khzS(k), "DSC " + khzS(k) + " kHz \xc2\xb7 Distress & safety", inWin(k * 1e3), nullptr, {}, khzS(k) + " kHz \xc2\xb7 Distress & safety");
+          c.items.back().sos = true;
+          if (u) { add(k * 1e3 - 1700.0, "usb", "dsc"); c.vfos++; c.decoders++; note(c, khzS(k)); } }
+      { const bool u = item(c, "dsc:156525", "DSC 156.525 MHz \xc2\xb7 Ch 70 \xc2\xb7 Distress & safety", inWin(156.525e6), nullptr, {}, "156.525 MHz \xc2\xb7 Ch 70 \xc2\xb7 Distress & safety");
+        c.items.back().sos = true;
+        if (u) { add(156.525e6, "nfm", "dsc-vhf"); c.vfos++; c.decoders++; note(c, "ch 70"); } }
       pl.cats.push_back(c); }
     // 2. NAVTEX
     { Cat c = cat("navtex", "NAVTEX");
-      for (double k : navtexKhz()) if (item(c, "navtex:" + khzS(k), "NAVTEX " + khzS(k) + " kHz", inWin(k * 1e3))) {
+      // ★★★ b101-bg-in-range time-shared channels: the NOMINAL frequency (the dial is 0.5 kHz below) with its role
+      auto role = [](double k) { return k == 518 ? " \xc2\xb7 International" : k == 490 ? " \xc2\xb7 National" : k == 4209.5 ? " \xc2\xb7 Tropical / HF"
+                                       : k == 424 ? " \xc2\xb7 National (Japan)" : ""; };
+      for (double k : navtexKhz()) if (item(c, "navtex:" + khzS(k), "NAVTEX " + khzS(k) + " kHz", inWin(k * 1e3), nullptr, {}, khzS(k) + " kHz" + role(k))) {
           add(k * 1e3 - 500.0, "usb", "navtex"); c.vfos++; c.decoders++; note(c, khzS(k)); }
       pl.cats.push_back(c); }
     // 3. The band skimmers — ONE Band VFO a band in the window, its modes the groups the owner ticked (the rest Vfo::off)
@@ -275,7 +291,7 @@ inline Plan build(double centre, double rate, const Select& sel = Select{}) {
               bool use = false;
               if (!listed) {
                   const std::string where = m.iq ? mhzS(w.front().loHz) + "\xe2\x80\x93" + mhzS(w.back().hiHz) : mhzS(w.front().dial);
-                  use = item(c, key, std::string(f->name) + " " + b->name + " \xc2\xb7 " + where + " MHz", in, id);
+                  use = item(c, key, std::string(f->name) + " " + b->name + " \xc2\xb7 " + where + " MHz", in, id, {}, std::string(b->name) + " \xc2\xb7 " + where + " MHz");
                   if (use) { c.vfos++; c.decoders++; note(c, b->name); }
               } else {
                   for (const auto& it : c.items) if (it.key == key) use = c.chosen && it.in && !it.off;
@@ -400,11 +416,13 @@ inline std::string planJson(const Plan& pl) {
             const auto& it = c.items[k];
             j += std::string(k ? "," : "") + "{\"k\":\"" + gallery::jsonEsc(it.key) + "\",\"l\":\"" + gallery::jsonEsc(it.label) + "\""
                + (it.in ? ",\"in\":true" : "") + (it.off ? ",\"off\":true" : "");
-            if (!it.st.empty()) {   // ★★★ b101-bg-in-range the station layout: s(tations) + f(requency alone)
+            if (!it.st.empty()) {   // ★★★ b101-bg-in-range the station layout: s(tations)
                 j += ",\"s\":[";
                 for (size_t q = 0; q < it.st.size(); q++) j += std::string(q ? "," : "") + "\"" + gallery::jsonEsc(it.st[q]) + "\"";
-                j += "],\"f\":\"" + gallery::jsonEsc(it.f) + "\"";
+                j += "]";
             }
+            if (!it.f.empty()) j += ",\"f\":\"" + gallery::jsonEsc(it.f) + "\"";   // ★ the short text under its group
+            if (it.sos) j += ",\"sos\":true";
             j += "}";
         }
         j += "]}";
