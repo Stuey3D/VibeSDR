@@ -183,6 +183,114 @@ None of these shaped the new code:
   The new one is uncalibrated, so on a busy real band it may read a few dB away from today's figure until the
   constants are fitted. Shipping before that fit means spots to PSK Reporter and WSPRnet may carry that offset.
 
+### 4b. WSPR reported SNR: second clean-room rewrite by a fresh implementer (branch b101-wspr-snr2) ✓ synthetic, ⚠ see per-spot vs old
+
+**Why a second rewrite.** While working, the first implementer accidentally saw about 10 lines of the old
+reported-SNR function. Stuart's rule is that the implementer never sees the original, so a fresh implementer rewrote
+the estimator from the specification alone.
+
+**Fresh-implementer statement.** I wrote `symbolPower`, `cellFloor`, `measurePass` and `reportSlot` in
+`decoders/digimodes/wspr_decoder.cpp`, together with the calibration constants. My only sources were:
+- the clean-room specification `4-wspr-snr.md`;
+- the public definition of SNR in a 2500 Hz reference bandwidth (WSJT-X User Guide, WSPR 2.0 User's Guide);
+- general spectral-estimation facts: a rectangular window's sidelobes fall as 1/(πΔfT)², and noise power in a DFT cell
+  is exponential on Gaussian noise, so a quantile q estimates the mean as x_q / −ln(1 − q).
+
+I did not open, grep or diff wsprd, WSJT-X or any K1JT code, or any earlier version of `wspr_decoder.cpp`. I did not
+read the body of the first rewrite (`73fa0abcf`). I found its line range by function name, with line numbers only,
+and deleted the range unread.
+
+I did read the rest of `wspr_decoder.cpp` to learn the interface: the decode loop, `track`, `bandNoise` and `search`.
+`search` still held a Hann-window per-bin accumulation that fed the old floor; I saw it there and removed it. The new
+floor does not use a Hann window. I also read `tools/wspr-bench/fit-cal.py`, as the task asked. It named the old
+model's form (an intercept plus an occupancy slope). I rewrote that script and chose my own terms. The comments cite
+only the specification and the literature.
+
+**The method** (the comment above `symbolPower` gives the full detail):
+- **S, the signal.** For each of the 162 symbols, a one-symbol rectangular DFT at the tone that was sent, along the
+  decode's own frequency, start and drift. On average E|X|² = 256²·A² + μ. The 162 values are averaged, and each is
+  measured on the residual its own pass searched.
+- **N₀, the noise.** Taken from the last residual of the slot, the one with the most signals subtracted. It uses the
+  spectrogram cells over ±100 Hz; these are the same rectangular one-symbol DFTs, so μ is in the same units as S.
+  - Every decoded signal's span is masked. The margin is 2.2 Hz plus a leakage margin √(ρ/0.05)/(πT), capped at 30 Hz,
+    where ρ is the signal's peak cell SNR.
+  - The floor is the 20th percentile of the unmasked cells divided by −ln 0.8.
+  - If less than 24 Hz of band is left unmasked, the leakage margins shrink first.
+- **The figure.** SNR = 10·log₁₀((S − μ)/(256·μ) · 375/2500), then rounded and clamped to [−40, +30].
+- **Moved to the end of the slot.** The reported figure is now filled in when the slot ends, not inside
+  `refineAndDecode`. This lets every decode be masked out of the floor. The decodes do not change.
+- **`snrTrue` is unchanged.** It still uses pass 1's floor: `search` caches `bandNoise` before a later pass overwrites
+  the spectrogram.
+- **Cost.** About 41 k multiply-adds per spot, plus three `nth_element` calls per slot. The bench's CPU per slot is
+  unchanged (40 m 481 vs 484 ms, 20 m 157 vs 157 ms), so the code stays scalar.
+
+**Two measured features** feed the calibration. Both are exposed in `WsprSpot` and in the bench's `--cal` lines:
+- `busy`: the share of the band that the decoded signals cover.
+- `spread`: the floor cells' median over their 10th percentile, each scaled to an exponential's mean. It is 0 dB on
+  Gaussian noise.
+
+**Results: synthetic** (test-wspr; Mac arm64 and Lenovo x86_64 give identical output).
+
+| test | result | bar |
+|---|---|---|
+| sweep −10 … −28 dB, 2 dB steps, 6 slots each (frequency, DT, drift varied; fading on alternate steps): worst step mean | +0.17 dB (−0.28 before rounding) | ±0.3 dB |
+| same sweep, worst single unfaded spot | 1.0 dB | ±1.5 dB |
+| crowded band (25 stations, 4 slots, 77 spots): mean / sd / worst | −0.12 / 0.56 / 2.0 dB | −0.25 / 0.66 / 2.7 (first rewrite) |
+| one station on an empty band | −22 reported for −22, busy 0.044 | ±1 |
+| the rest of test-wspr (protocol, synthetic decodes, hashes, noise, subtraction, live) | all pass | — |
+
+**Results: real recordings.** RX888 box, 2026-12-02 from 15:54 to 16:24 UTC, 16 slots each on 40 m and 20 m,
+recorded at the same time. Files, method and references are in `~/VibeSDR-test-audio/wspr-2026-12-02/README.md`.
+- **Decodes (gate 3).** The decodes are identical to b101-clean-final's on both recordings (254 + 55 spots): every
+  field except `snr` is the same.
+- **The reference.** WSPRnet reporters within 300 km of IO92nh, from wspr.live; a station counts only if at least 3
+  of them heard it. A receiver is not the median receiver, though. Over 17 days in the same 15:54–16:30 window,
+  STUEY3D (this RX888 and antenna, running wsprd) read **+3.08 dB** above that median on 40 m and **−2.26 dB** below
+  it on 20 m. So the table shows both the raw difference and the difference against "the median plus STUEY3D's
+  offset", which is what a WSPRnet reporter on this antenna would have said.
+
+| band | matched | new − nearby median (mean / median / sd) | old − nearby median | new − STUEY3D-equivalent (mean) | old − STUEY3D-equivalent (mean) |
+|---|---|---|---|---|---|
+| 40 m (busy) | 251 | +3.75 / +4.0 / 5.9 | +4.32 / +4.0 / 5.8 | **+0.67** | +1.24 |
+| 20 m (quieter) | 53 | −4.77 / −5.5 / 6.2 | −4.70 / −5.0 / 5.9 | **−2.51** | −2.44 |
+
+- **Spread.** The per-spot spread (sd ≈ 6 dB) is the spread between receivers, and the old estimator shows the same.
+  STUEY3D's own history against its neighbours has sd 4.9–6.0 dB.
+- **20 m.** Both estimators read about 2.5 dB under STUEY3D-equivalent there. That is the receiver chain (VibeServer's
+  listener audio and AGC versus UberSDR's wsprd) or the day's propagation, not the estimator.
+
+**Calibration: all three constants stay 0**, on the evidence:
+- Without any calibration, the masked-band definition already sits at +0.7 dB on busy 40 m, closer than the old figure.
+- Within a band, the spread term's fitted slope is −0.07 dB/dB, which is nothing.
+- Across the two bands, `busy` only separates 40 m from 20 m. The fit gave +2.24 dB + (−4.45)·busy, which models the
+  antenna's per-band advantage, not the estimator. It would also put a lone station on white noise 2 dB high, which
+  the community scale does not do (spec §3.2).
+- On held-out odd slots the fitted model's sd was no better (5.6 vs 5.9 dB in-sample, 6.3 vs 6.1 overall).
+- Refit with `fit-cal.py` once recordings from other sites and times exist.
+
+**New against old (spec criterion 2).**
+- **20 m.** Mean −0.09 dB; 100 % of spots within ±1 dB and 100 % within ±3 dB.
+- **40 m.** Mean −0.58 dB, but only 79 % of spots within ±1 dB and 95 % within ±3 dB.
+  - The differences are offsets across whole slots, not single spots. For example, every spot in 15:56 reads 4 dB
+    under the old figure, and 16:00 reads +1.3.
+  - These are the first slots, where the noise was not Gaussian (spread 1.9–4.5 dB, against under 0.9 later).
+  - One spot, DK2OH (pass 2, the old figure −29), reads −38: on the residual its track holds almost no power, and the
+    definition figure (`snrTrue`) reads −40 too.
+- This is the risk the spec flagged for busy 40 m. The aim is agreement with WSPRnet, not with the old figure, so I did
+  not tune towards the old numbers. Against WSPRnet the new figure is as close as the old one on 40 m and 20 m.
+- **The bar to keep.** If the ±1 dB-per-spot bar against the old estimator matters, it needs Stuart's call.
+
+**Provenance.** `check-provenance.mjs --report-only` (from origin/b101-provenance) on `wspr_decoder.cpp` flagged
+nothing. The 25 reported pairs all sit at lines 64–70, 132–167 (Bob Jenkins' lookup3, public domain), 521–526 and 641.
+None is in the new estimator (lines 702–862).
+
+**Tools.** `tools/wspr-bench/fit-cal.py` was rewritten with three subcommands:
+- `fetch` saves the wspr.live reference for a set of slots;
+- `history` gives a reporter's usual offset from its neighbours;
+- `fit` takes `--terms`, `--offset`, `--hold-odd-slots`, `--today` and `--no-fit`.
+
+`wspr_bench --cal` now also prints `spread` and the reported figure.
+
 ### 5. Chrysler fob: corpus gate ✓
 
 - **Folder.** All 7 `chrysler_car_remote` recordings match, with today's IDs and buttons: 401A7FED lock, panic and

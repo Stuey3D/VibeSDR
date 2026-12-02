@@ -16,7 +16,8 @@
 //     the WSPRNET scale: within ±1 dB on average, ±3 dB each, of what STUEY3D reported for the same stations.
 //   • two SNRs: `snrTrue` (the definition) is exact on synthetic slots; `snr` (the reported, community-scale figure)
 //     equals it there too — on clean white noise the two conventions agree; they part only on a real, busy band. The
-//     reported figure stays within ±1 dB (mean) of the truth on a crowded synthetic band (reportedOnCrowd).
+//     reported figure reads the requested SNR within ±0.3 dB (mean per step) from −10 to −28 dB (reportedSweep) and
+//     stays unbiased on a crowded synthetic band (reportedOnCrowd).
 // ★ Silent: nothing is played. Deterministic: fixed seeds.
 #include "decoders/digimodes/wspr_decoder.h"
 #include "../tools/wspr-bench/wspr_synth.h"
@@ -188,19 +189,56 @@ static void subtraction() {
     ok(m3.count("F5AAA JN18 37") && m3.count("OH2CC KP20 23 (pass 2+)") && three.size() == 2, "with subtraction: the weak one too, found by pass 2");
 }
 
-/* ★ The REPORTED SNR on a crowded band (rewritten clean-room 2026-12-02, docs/v12/CLEAN-FINAL.md): 25 stations from −6 to
- *  −29 dB overlapping in a 200 Hz band. The floor is the band's low quantile between the signals, so a busy band must
- *  not drag the figure down (the definition's whole-band percentile reads ~5 dB low here — the same direction as the
- *  community-vs-definition gap on real busy bands). Pinned: mean within ±1 dB of the truth, every spot within ±3 dB, the
- *  occupancy term in range and higher on the busy band than on an empty one; pure white noise gives an unbiased floor. */
+/* ★★ THE REPORTED SNR ON SYNTHETIC SLOTS (second clean-room rewrite, fresh implementer, 2026-12-02 —
+ *  docs/v12/CLEAN-FINAL.md). On white noise the community scale IS the definition (spec §3.2), so the reported figure
+ *  must read the requested SNR: from −10 to −28 dB in 2 dB steps, six slots a step (frequency, DT, drift varied; every
+ *  other step with fading), the MEAN error within ±0.3 dB at every step and no unfaded spot past ±1.5 dB. */
+static void reportedSweep() {
+    std::printf("\n— the reported SNR, −10 … −28 dB —\n");
+    double worstMean = 0, worstOne = 0; int missing = 0;
+    for (int step = 0; step <= 9; ++step) {
+        const double req = -10 - 2.0 * step;
+        double sum = 0, sumM = 0; int n = 0;
+        wsprsynth::Rng r(700 + (uint64_t)step);
+        for (int t = 0; t < 6; ++t) {
+            std::vector<float> a((size_t)(12000 * 120), 0.f);
+            wsprsynth::addNoise(a, 3000 + (uint64_t)(step * 10 + t));
+            wsprsynth::Sig s; s.msg = wsprsynth::msg1("G4ABC", "IO92", 37); s.snr = req;
+            s.centreHz = 1420 + r.uni() * 160; s.dt = r.uni() * 3 - 1; s.drift = r.uni() * 4 - 2;
+            if (step % 2 && t % 2) s.fadeHz = 0.05;
+            wsprsynth::addSignal(a, 12000, s, 1.0, 4000 + (uint64_t)(step * 10 + t));
+            wspr::callHashes().clear();
+            const WsprSpot* hit = nullptr;
+            const auto out = decodeSlot(a, 12000);
+            for (auto& x : out) if (x.message == "G4ABC IO92 37") hit = &x;
+            if (!hit) { ++missing; continue; }
+            sum += hit->snr - req; sumM += hit->snrMeasured - req; ++n;
+            // a faded slot's own mean power is not the requested one (three slow phasors over 110 s): the mean only
+            if (s.fadeHz == 0) worstOne = std::max(worstOne, std::fabs(hit->snr - req));
+        }
+        const double m = n ? sum / n : 99;
+        std::printf("  %+5.0f dB: %d/6, reported − requested mean %+.2f dB (before rounding %+.2f)\n", req, n, m, n ? sumM / n : 99);
+        if (std::fabs(m) > std::fabs(worstMean)) worstMean = m;
+    }
+    char what[200];
+    std::snprintf(what, sizeof what, "every step's mean within ±0.3 dB (worst %+.2f), every unfaded spot within ±1.5 dB (worst %.1f), %d missed",
+                  worstMean, worstOne, missing);
+    ok(std::fabs(worstMean) <= 0.3 && worstOne <= 1.5 && missing <= 2, what);
+}
+
+/* ★ The REPORTED SNR on a crowded band: 25 stations from −6 to −29 dB overlapping in a 200 Hz band, four slots. The
+ *  floor masks every decoded signal, so a busy band must not drag the figure down (an unmasked whole-band quantile reads
+ *  several dB low here). The bar is the first clean-room estimator's (CLEAN-FINAL.md): mean −0.25, sd 0.66, worst 2.7 dB
+ *  — at least as good. One station alone on an empty band: the occupancy term small, the figure exact. */
 static void reportedOnCrowd() {
     std::printf("\n— the reported SNR on a crowded band —\n");
     static const char* calls[] = {"G4ABC","DL1XYZ","F5AAA","EA3BBB","OH2CC","SM5DDD","K1ABC","W9EEE","VK2FF","JA1GGG","PA3HHH","ON4III",
         "OK1JJJ","SP9KKK","HA5LLL","YO3MMM","LZ2NNN","9A1OO","S51PP","OE3QQ","HB9RRR","LA9SS","OZ1TTT","EI2UU","GM4VVV"};
     static const char* grids[] = {"IO92","JO62","JN18","JN11","KP20","JO89","FN42","EN52","QF56","PM95","JO22","JO10","JO70","KN09","JN97",
         "KN34","KN22","JN75","JN76","JN78","JN47","JP99","JO55","IO63","IO85"};
-    double sum = 0; int n = 0, outside = 0; float busyMax = 0, busyMin = 1;
-    for (int t = 0; t < 3; ++t) {
+    std::vector<double> d;
+    float busyMax = 0, busyMin = 1;
+    for (int t = 0; t < 4; ++t) {
         wspr::callHashes().clear();
         std::vector<float> a((size_t)(12000 * 120), 0.f);
         wsprsynth::addNoise(a, 8100 + (uint64_t)t);
@@ -215,23 +253,28 @@ static void reportedOnCrowd() {
         }
         for (const auto& x : decodeSlot(a, 12000)) {
             if (!req.count(x.message)) continue;
-            const double d = x.snr - req[x.message];
-            sum += d; ++n; if (std::fabs(d) > 3) ++outside;
+            d.push_back(x.snr - req[x.message]);
             busyMax = std::max(busyMax, x.busy); busyMin = std::min(busyMin, x.busy);
         }
     }
-    char what[160];
-    std::snprintf(what, sizeof what, "%d spots: reported − truth mean %+.2f dB (≤ ±1), %d outside ±3 dB", n, n ? sum / n : 0, outside);
-    ok(n >= 40 && std::fabs(sum / std::max(1, n)) <= 1.0 && outside == 0, what);
+    double m = 0, v = 0, worst = 0;
+    for (double x : d) { m += x; worst = std::max(worst, std::fabs(x)); }
+    m /= std::max<size_t>(1, d.size());
+    for (double x : d) v += (x - m) * (x - m);
+    const double sd = d.size() > 1 ? std::sqrt(v / (double)(d.size() - 1)) : 0;
+    char what[200];
+    std::snprintf(what, sizeof what, "%zu spots: reported − truth mean %+.2f dB (|·| ≤ 0.25), sd %.2f (≤ 0.66), worst %.1f (≤ 2.7)",
+                  d.size(), m, sd, worst);
+    ok(d.size() >= 60 && std::fabs(m) <= 0.25 && sd <= 0.66 && worst <= 2.7, what);
     std::snprintf(what, sizeof what, "occupancy term in range on the busy band (%.2f … %.2f)", busyMin, busyMax);
     ok(busyMin >= 0 && busyMax <= 1 && busyMin > 0.05, what);
-    // one station alone: the occupancy term is near 0 (the calibration's occupancy slope then does nothing)
     std::vector<float> a((size_t)(12000 * 120), 0.f);
     wsprsynth::addNoise(a, 99);
     wsprsynth::Sig s; s.msg = wsprsynth::msg1("G4ABC", "IO92", 37); s.snr = -22; s.centreHz = 1500;
     wsprsynth::addSignal(a, 12000, s, 1.0, 5);
     const auto out = decodeSlot(a, 12000);
-    std::snprintf(what, sizeof what, "one station on an empty band: busy %.3f (< 0.05), reported %d (−22 ± 1)", out.empty() ? -1.f : out[0].busy, out.empty() ? 99 : out[0].snr);
+    std::snprintf(what, sizeof what, "one station on an empty band: busy %.3f (< 0.05), spread %.2f dB, reported %d (−22 ± 1)",
+                  out.empty() ? -1.f : out[0].busy, out.empty() ? 0.f : out[0].spread, out.empty() ? 99 : out[0].snr);
     ok(out.size() == 1 && out[0].busy < 0.05f && std::abs(out[0].snr + 22) <= 1, what);
 }
 
@@ -394,6 +437,7 @@ int main() {
     synthetic();
     hashedAndNoise();
     subtraction();
+    reportedSweep();
     reportedOnCrowd();
     live();
     real();

@@ -628,9 +628,8 @@ int WsprSlotDecoder::search(int pass, std::vector<Cand>& cands, int maxCands) {
     const int N = (int)x.size();
     nFrames_ = (N - wspr::kSps375) / 128 + 1;
     q_.assign((size_t)nFrames_ * kQW, 0.f);
-    if (pass == 1) { p_.assign((size_t)nFrames_ * kPW, 0.f); noise375_ = 0; }
-    bandSum_.assign(kPW, 0.0);
-    int liveFrames = 0;
+    if (pass == 1) { p_.assign((size_t)nFrames_ * kPW, 0.f); noise375_ = 0; sigPow_.clear(); }
+    else bandNoise();   // ★ snrTrue's floor is pass 1's: cache it before this pass's residual overwrites p_
     float P[kPW];
     std::memset(fftIn_, 0, sizeof(float) * 2 * kFft);
     for (int f = 0; f < nFrames_; ++f) {
@@ -641,27 +640,13 @@ int WsprSlotDecoder::search(int pass, std::vector<Cand>& cands, int maxCands) {
             const int j = (b - kHalf + kFft) % kFft;
             P[b] = fftOut_[2 * j] * fftOut_[2 * j] + fftOut_[2 * j + 1] * fftOut_[2 * j + 1];
         }
-        if (pass == 1) std::memcpy(p_.data() + (size_t)f * kPW, P, sizeof P);
-        {   // the reported SNR's floor: this frame through a Hann window, summed per bin (frames of silence skipped)
-            float e = 0;
-            for (int b = 0; b < kPW; ++b) e += P[b];
-            if (e > 0) {
-                ++liveFrames;
-                for (int b = 0; b < kPW; ++b) {
-                    const int j = (b - kHalf + kFft) % kFft, jm = (j - 2 + kFft) % kFft, jp = (j + 2) % kFft;
-                    const float hr = 0.5f * fftOut_[2 * j] - 0.25f * (fftOut_[2 * jm] + fftOut_[2 * jp]);
-                    const float hi = 0.5f * fftOut_[2 * j + 1] - 0.25f * (fftOut_[2 * jm + 1] + fftOut_[2 * jp + 1]);
-                    bandSum_[(size_t)b] += (double)hr * hr + (double)hi * hi;
-                }
-            }
-        }
+        std::memcpy(p_.data() + (size_t)f * kPW, P, sizeof P);
         float* q = q_.data() + (size_t)f * kQW;
         for (int b = 0; b < kQW; ++b) {
             const float den = P[b] + P[b + 2] + P[b + 4] + P[b + 6];
             q[b] = den > 0 ? (P[b + 2] + P[b + 6] - P[b] - P[b + 4]) / den : 0.f;
         }
     }
-    measureFloor(liveFrames);   // every pass: a pass-2 station is measured on the residual, its strong neighbour gone
     constexpr int W = kBHi - kBLo;                  // 328
     static_assert(W % 4 == 0, "row width");
     float best[W], acc[W];
@@ -714,84 +699,164 @@ double WsprSlotDecoder::bandNoise() {
     return noise375_;
 }
 
-/* ★★★ THE REPORTED SNR (rewritten clean-room 2026-12-02 from docs/v12/CLEAN-FINAL.md's specification: the
- *  definition — SNR = S / (N₀ · 2500 Hz), the WSJT-X User Guide's 2500 Hz reference bandwidth — plus a calibration to
- *  what other WSPRnet reporters give the same station).
+/* ★★★ THE REPORTED SNR — clean-room, fresh implementer (2026-12-02). Written from the specification alone
+ *  (docs/v12/CLEAN-FINAL.md, "WSPR reported SNR, second rewrite") and the public definition: SNR is the signal's power
+ *  over the noise in a 2500 Hz reference bandwidth (WSJT-X User Guide; WSPR 2.0 User's Guide), i.e.
+ *      SNR = 10·log10( S / (N0 · 2500 Hz) ).
+ *  Nothing here was taken from another decoder. Every constant below was chosen here and set by measurement: the
+ *  synthetic sweep (test-wspr, wspr_bench sweep/crowd) for the estimator, WSPRnet reports of our own recordings for the
+ *  calibration.
  *
- *  THE FLOOR, N₀. Every pass, the search's frames are also taken through a Hann window (applied as the three-term
- *  kernel ½X[k] − ¼X[k−2] − ¼X[k+2] on the zero-padded 512-point transform it already makes — no second FFT) and
- *  averaged over the whole slot, per bin. Hann because its sidelobes fall at 18 dB/octave: a strong station's
- *  rectangular-window skirts would otherwise lift every bin of a busy band. Averaging ~350 frames makes each bin's
- *  noise estimate nearly Gaussian about its mean (relative spread √(v/n), v = 1 + 2ρ² with ρ = 1/6 the amplitude
- *  correlation of half-overlapped Hann frames), so the band's LOW quantile (the 10th percentile of the ±100 Hz bins)
- *  is the floor between the signals, and dividing it by its Gaussian expectation (1 + z₀.₁·√(v/n)) makes it unbiased on
- *  white noise. Measured on the residual each pass searches, so a pass-2 station's floor is free of what pass 1
- *  took away. A Hann frame's noise power is σ²·Σw² = 96·σ² (σ² per 375 Hz complex sample).
- *
- *  THE SIGNAL, S. The decode gives the whole track — tones, start, frequency, drift — so S is integrated on it, one
- *  symbol at a time and NON-coherently: c_k = (1/256)·Σ x·e^(−iωₖn) over symbol k's samples at its own tone, and
- *  S = mean |c_k|² − σ²/256 (what noise alone puts in |c_k|²). Phase steps, slow fading and wander between symbols
- *  cost nothing; a neighbour a few hertz away is rejected by the symbol-long correlation.
- *
- *  THE CALIBRATION (provisional — see kCal*). Real bands read higher on the community scale than the definition and
- *  by more on a busy band (VibeSDR's own UberSDR comparisons, Oct 2026), so the reported figure is the measured one
- *  plus kCal0 + kCal1 · busy, where `busy` is the fraction of the band's bins standing 3 dB clear of the floor. ★ Both
- *  constants are 0 until they are fitted on recordings with reference spots (tools/wspr-bench/fit-cal.py); on
- *  synthetic slots `busy` ≈ 0 and the figure equals the definition, which is where the two scales agree. */
+ *  ★ S — THE SIGNAL, ON ITS OWN TRACK. After a decode the whole tone sequence, frequency, start and drift are known.
+ *    Per symbol, a one-symbol (256-sample) rectangular DFT at the tone that was sent:
+ *        E|X_k|² = 256²·A² + μ,      μ = 256·σ² = the noise in one such cell,
+ *    averaged over the 162 symbols. WSPR is constant-envelope, so this is the carrier's power whatever the tones; a
+ *    per-symbol, non-coherent sum follows fading and phase steps. Measured on the residual the decode's own pass
+ *    searched, so a station under a stronger one that an earlier pass subtracted is not read at its neighbour's level.
+ *  ★ N0 — THE BAND, WITH THE DECODED SIGNALS MASKED. The pass's spectrogram cells (the SAME one-symbol rectangular
+ *    DFT, every half symbol, half-tone bins) over the ±100 Hz sub-band. Every decoded signal's span — its four tones
+ *    plus its drift — is masked with a margin of 2.2 Hz (past the window's main lobe, which is 1/T = 1.46 Hz wide each
+ *    side) plus a leakage margin that grows with the signal's strength: a rectangular window's sidelobes fall as
+ *    1/(π·Δf·T)², so a cell ρ times the noise leaks below kLeak of the noise only beyond Δf = √(ρ/kLeak)/(πT). On
+ *    Gaussian noise every unmasked cell is exponential with mean μ, so the low quantile q of the unmasked cells divided
+ *    by −ln(1 − q) estimates μ without bias; undecoded signals and residue sit in the top of the distribution and
+ *    barely move it. If the masks leave too little band (a crowded band), the leakage margins shrink first.
+ *  ★ THE COMMUNITY SCALE. On white noise the definition is the reported figure (spec §3.2); on real bands reporters
+ *    read higher, by more on busy bands and in non-Gaussian noise (spec §3.3). The calibration is a small linear model
+ *    in two things measured in the slot — occupancy (`busy`, the share of the band the decoded signals cover) and the
+ *    floor's `spread` (its median over its 10th percentile, both scaled to the exponential: 0 dB on Gaussian noise) —
+ *    fitted to the median report of nearby WSPRnet receivers (tools/wspr-bench/fit-cal.py). */
 namespace {
-constexpr double kFloorQuantile = 0.10;
-constexpr double kFloorZ = -1.2815516;            // the standard normal's 10th percentile
-constexpr double kHannFrameVar = 1.0 + 2.0 / 36.0;  // 1 + 2ρ², ρ = 1/6 for Hann frames overlapping by half
-constexpr double kHannNoiseGain = 96.0;           // Σ w² over 256 samples of a periodic Hann window (= 256 · 3/8)
-constexpr double kBusyRatio = 2.0;                // a bin 3 dB above the floor counts as occupied
-constexpr double kCal0 = 0.0;                     // ★ PROVISIONAL: dB, constant term to the community scale
-constexpr double kCal1 = 0.0;                     // ★ PROVISIONAL: dB per unit of `busy` (0…1)
+constexpr double kSymT      = 256.0 / 375.0;     // s: one symbol, the DFT length
+constexpr double kBandHz    = 100.0;             // the floor's band: ±100 Hz around the sub-band centre
+constexpr double kMaskBase  = 2.2;               // Hz either side of a decoded signal's span, past the main lobe
+constexpr double kLeak      = 0.05;              // a masked signal's sidelobes below 5 % of the noise
+constexpr double kLeakMaxHz = 30.0;              // the leakage margin's ceiling
+constexpr double kFloorQ    = 0.2;              // the floor's quantile ...
+constexpr double kFloorQExp = 0.22314355131;     // ... and its value on unit-mean exponential cells, −ln(0.8)
+constexpr double kMinBandHz = 24.0;              // at least this much band left unmasked, else the margins shrink
+// The calibration (dB): reported = measured + kCal0 + kCalBusy·busy + kCalSpread·spread, fitted with
+// tools/wspr-bench/fit-cal.py on the 2026-12-02 RX888 recordings (~/VibeSDR-test-audio/wspr-2026-12-02/, 16 slots each
+// of 40 m and 20 m) against WSPRnet reporters within 300 km. ★ ALL ZERO, ON PURPOSE: against "what a reporter on this
+// antenna says" (the nearby median plus STUEY3D's own historical offset there) the masked-band definition is already
+// +0.7 dB on busy 40 m and −2.5 dB on 20 m (the estimator it replaced: +1.2 and −2.4). Within a band the spread term
+// fits a slope of −0.07 dB/dB (nothing); across bands busy only separates 40 m from 20 m, so its slope (and the +2.2 dB
+// intercept it drags in) would fit the antenna's per-band advantage, not the estimator — and would put a lone station
+// on white noise 2 dB high, which the community scale does not do (spec §3.2). Hold-out spread was no better (6.3 vs
+// 6.1 dB). Refit when recordings from other sites and times exist; keep the intercept at 0 unless synthetic agrees.
+constexpr double kCal0      = 0.0;
+constexpr double kCalBusy   = 0.0;
+constexpr double kCalSpread = 0.0;
 }
 
-void WsprSlotDecoder::measureFloor(int frames) {
-    floor375_ = 0; busy_ = 0;
-    if (frames <= 0 || bandSum_.empty()) return;
-    std::vector<double> band;
-    band.reserve(2 * 137 + 1);
-    for (int b = kHalf - 137; b <= kHalf + 137; ++b) band.push_back(bandSum_[(size_t)b] / frames);
-    std::vector<double> sorted = band;
-    const size_t qi = (size_t)(kFloorQuantile * (double)(sorted.size() - 1) + 0.5);
-    std::nth_element(sorted.begin(), sorted.begin() + (long)qi, sorted.end());
-    const double expectQ = 1.0 + kFloorZ * std::sqrt(kHannFrameVar / frames);
-    const double floorBin = sorted[qi] / std::max(0.5, expectQ);
-    if (!(floorBin > 0)) return;
-    floor375_ = floorBin / kHannNoiseGain;
-    int over = 0;
-    for (double v : band) if (v > kBusyRatio * floorBin) ++over;
-    busy_ = (double)over / (double)band.size();
-}
-
-double WsprSlotDecoder::reportedSnr(double f0, int t0, float drift, const uint8_t* tones, double* measured) const {
-    if (measured) *measured = -99;
-    if (!(floor375_ > 0) || !x_) return -99;
+double WsprSlotDecoder::symbolPower(const Fit& f, const uint8_t* tones) const {
     const std::vector<std::complex<float>>& x = *x_;
-    const int N = (int)x.size(), s0 = 8 * t0;
-    double sum = 0; int used = 0;
+    const int N = (int)x.size();
+    const int s0 = 8 * f.t0;
+    double sum = 0;
+    int used = 0;
     for (int k = 0; k < wspr::kSymbols; ++k) {
-        const int a = s0 + k * wspr::kSps375;
-        if (a < 0 || a + wspr::kSps375 > N) continue;
-        const double fk = f0 + drift * (k - 80.5) / 161.0 + tones[k] * wspr::kBaud;
+        const int st = s0 + k * wspr::kSps375;
+        if (st < 0 || st + wspr::kSps375 > N) continue;
+        const double fk = f.f0 + f.drift * (k - 80.5) / 161.0 + tones[k] * wspr::kBaud;
         const double w = -2.0 * M_PI * fk / wspr::kRate375;
-        const double rr = std::cos(w), ri = std::sin(w);
+        const double wr = std::cos(w), wi = std::sin(w);
         double cr = 1, ci = 0, ar = 0, ai = 0;
+        const std::complex<float>* s = x.data() + st;
         for (int n = 0; n < wspr::kSps375; ++n) {
-            const double xr = x[(size_t)(a + n)].real(), xi = x[(size_t)(a + n)].imag();
-            ar += xr * cr - xi * ci; ai += xr * ci + xi * cr;
-            const double t = cr * rr - ci * ri; ci = cr * ri + ci * rr; cr = t;
+            const double xr = s[n].real(), xi = s[n].imag();
+            ar += xr * cr - xi * ci;
+            ai += xr * ci + xi * cr;
+            const double t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
         }
-        ar /= wspr::kSps375; ai /= wspr::kSps375;
-        sum += ar * ar + ai * ai; ++used;
+        sum += ar * ar + ai * ai;
+        ++used;
     }
-    if (!used) return -99;
-    const double S = std::max(sum / used - floor375_ / wspr::kSps375, 1e-6 * floor375_);
-    const double snr = 10.0 * std::log10(S / floor375_ * wspr::kRate375 / 2500.0);
-    if (measured) *measured = snr;
-    return snr + kCal0 + kCal1 * busy_;
+    return used ? sum / used : 0.0;
+}
+
+double WsprSlotDecoder::cellFloor(const std::vector<std::pair<Fit, std::vector<uint8_t>>>& decoded, double leakScale,
+                                  double* busy, double* spread) {
+    const int b0 = kHalf - (int)std::floor(kBandHz / kBinHz), b1 = kHalf + (int)std::floor(kBandHz / kBinHz);
+    const int nb = b1 - b0 + 1;
+    std::vector<uint8_t> masked((size_t)nb, 0), core((size_t)nb, 0);
+    for (size_t i = 0; i < decoded.size(); ++i) {
+        const Fit& f = decoded[i].first;
+        const double half = 0.5 * std::fabs(f.drift);
+        const double lo = f.f0 - half, hi = f.f0 + 3 * wspr::kBaud + half;
+        double leak = 0;
+        if (i < rho_.size() && rho_[i] > 0)
+            leak = std::min(kLeakMaxHz, leakScale * std::sqrt(rho_[i] / kLeak) / (M_PI * kSymT));
+        for (int b = 0; b < nb; ++b) {
+            const double fb = (b0 + b - kHalf) * kBinHz;
+            if (fb >= lo - kMaskBase && fb <= hi + kMaskBase) core[(size_t)b] = 1;
+            if (fb >= lo - kMaskBase - leak && fb <= hi + kMaskBase + leak) masked[(size_t)b] = 1;
+        }
+    }
+    int coreN = 0, freeN = 0;
+    for (int b = 0; b < nb; ++b) { coreN += core[(size_t)b]; freeN += !masked[(size_t)b]; }
+    if (busy) *busy = (double)coreN / nb;
+    if (freeN < (int)(kMinBandHz / kBinHz)) return -1;   // the caller shrinks the margins
+    cells_.clear();
+    cells_.reserve((size_t)nFrames_ * (size_t)freeN);
+    for (int f = 0; f < nFrames_; ++f) {
+        const float* row = p_.data() + (size_t)f * kPW + b0;
+        for (int b = 0; b < nb; ++b) if (!masked[(size_t)b]) cells_.push_back(row[b]);
+    }
+    if (cells_.size() < 64) return -1;
+    const size_t iq = (size_t)(kFloorQ * (double)cells_.size());
+    std::nth_element(cells_.begin(), cells_.begin() + (long)iq, cells_.end());
+    const double mu = cells_[iq] / kFloorQExp;
+    if (spread) {
+        // the 10th percentile and the median, each as an estimate of the exponential's mean: equal on Gaussian noise
+        const size_t i10 = cells_.size() / 10, i50 = cells_.size() / 2;
+        std::nth_element(cells_.begin(), cells_.begin() + (long)i10, cells_.begin() + (long)iq);
+        const double e10 = cells_[i10] / 0.10536051566;   // −ln(0.9)
+        std::nth_element(cells_.begin() + (long)iq, cells_.begin() + (long)i50, cells_.end());
+        const double e50 = cells_[i50] / 0.69314718056;   // ln 2
+        *spread = (e10 > 0 && e50 > 0) ? 10.0 * std::log10(e50 / e10) : 0.0;
+    }
+    return mu;
+}
+
+void WsprSlotDecoder::measurePass(const std::vector<std::pair<Fit, std::vector<uint8_t>>>& decoded, size_t firstOfPass) {
+    sigPow_.resize(decoded.size(), 0.0);
+    for (size_t i = firstOfPass; i < decoded.size(); ++i) sigPow_[i] = symbolPower(decoded[i].first, decoded[i].second.data());
+}
+
+void WsprSlotDecoder::reportSlot(std::vector<WsprSpot>& out, size_t outBase,
+                                 const std::vector<std::pair<Fit, std::vector<uint8_t>>>& decoded) {
+    if (decoded.empty() || p_.empty() || nFrames_ <= 0) return;
+    sigPow_.resize(decoded.size(), 0.0);
+    rho_.assign(decoded.size(), 0.0);
+    // a first floor with plain margins gives each signal's strength, which sets its leakage margin for the second
+    double busy = 0, spread = 0;
+    double mu = cellFloor(decoded, 0.0, &busy, nullptr);
+    if (mu > 0) {
+        for (size_t i = 0; i < decoded.size(); ++i) rho_[i] = std::max(0.0, (sigPow_[i] - mu) / mu);
+        double m = -1;
+        for (double scale = 1.0; scale > 0.1 && m <= 0; scale *= 0.5) m = cellFloor(decoded, scale, nullptr, &spread);
+        if (m > 0) mu = m;
+        else cellFloor(decoded, 0.0, nullptr, &spread);
+    } else {
+        // the decoded signals cover the band: the whole band, unmasked (only on a wall of signals)
+        const std::vector<std::pair<Fit, std::vector<uint8_t>>> none;
+        mu = cellFloor(none, 0.0, nullptr, &spread);
+    }
+    for (size_t i = 0; i < decoded.size(); ++i) {
+        WsprSpot& s = out[outBase + i];
+        double measured = -99;
+        if (mu > 0) {
+            // A² over σ² per 375 Hz complex sample: (E|X|² − μ) / (256·μ); then into 2500 Hz
+            const double a2 = std::max(sigPow_[i] - mu, 1e-4 * mu) / (wspr::kSps375 * mu);
+            measured = 10.0 * std::log10(a2 * wspr::kRate375 / 2500.0);
+        }
+        const double rep = measured + kCal0 + kCalBusy * busy + kCalSpread * spread;
+        s.snrMeasured = (float)std::max(-40.0, std::min(30.0, measured));
+        s.snr = (int)std::lround(std::max(-40.0, std::min(30.0, rep)));
+        s.busy = (float)busy;
+        s.spread = (float)spread;
+    }
 }
 
 /** The candidate's centre mixed to 0 Hz and decimated to 46.875 Hz (32 samples a symbol), into zr_/zi_. */
@@ -1017,18 +1082,14 @@ bool WsprSlotDecoder::refineAndDecode(const Cand& c, const WsprSlotOptions& o, d
     sp.freqHz = dialHz + sp.audioHz;
     /* Two SNRs. `snrTrue`, the definition: the signal's mean power (its amplitude followed through the slot) over the
      *  band's noise per 375 Hz sample, × 375/2500 — exact on test-wspr's synthetic slots. `snr`, the reported figure the
-     *  spots carry (reportedSnr above): on the community scale other receivers' reports of the same station use. */
+     *  spots carry, is filled in at the end of the slot (measurePass / reportSlot above), once every decoded signal can
+     *  be masked out of the floor: on the community scale other receivers' reports of the same station use. */
     {
         Fit tf; tf.f0 = zMix_ + bf - 1.5 * wspr::kBaud; tf.t0 = bt; tf.drift = bd;
         const double ps = track(tf, tones, false);
         const double nl = bandNoise();
         const double snr = nl > 0 ? 10.0 * std::log10(std::max(ps, 1e-6 * nl) / nl * 375.0 / 2500.0) : -99;
         sp.snrTrue = (float)std::max(-40.0, std::min(30.0, snr));
-        double measured = -99;
-        const double rep = reportedSnr(tf.f0, tf.t0, tf.drift, tones, &measured);
-        sp.snr = (int)std::lround(std::max(-40.0, std::min(30.0, rep)));
-        sp.snrMeasured = (float)std::max(-40.0, std::min(30.0, measured));
-        sp.busy = (float)busy_;
     }
     sp.dt = (float)(bt / kZRate - wspr::kLeadSec - wspr::kStartSec);
     sp.drift = bd;
@@ -1053,6 +1114,7 @@ void WsprSlotDecoder::decode(std::vector<std::complex<float>>& x, double dialHz,
     x_ = &x;
     std::vector<std::pair<Fit, std::vector<uint8_t>>> decoded;
     size_t subtracted = 0;
+    const size_t outBase = out.size();   // out[outBase + i] is decoded[i]'s spot: refineAndDecode pushes both together
     const int maxPasses = std::max(1, std::min(3, o.maxPasses));
     double lastPassMs = 0;
     for (int pass = 1; pass <= maxPasses; ++pass) {
@@ -1068,6 +1130,7 @@ void WsprSlotDecoder::decode(std::vector<std::complex<float>>& x, double dialHz,
         }
         std::vector<Cand> cands;
         const auto ts = clk::now();
+        const size_t firstOfPass = decoded.size();
         st.candidates[pass - 1] = search(pass, cands, o.maxCandidates);
         st.searchMs += std::chrono::duration<double, std::milli>(clk::now() - ts).count();
         for (const Cand& c : cands) {
@@ -1085,10 +1148,12 @@ void WsprSlotDecoder::decode(std::vector<std::complex<float>>& x, double dialHz,
             if (near) continue;
             refineAndDecode(c, o, dialHz, slotUtc, pass, out, st, decoded);
         }
+        measurePass(decoded, firstOfPass);   // ★ each signal on the residual its pass searched, before the next pass subtracts
         lastPassMs = std::chrono::duration<double, std::milli>(clk::now() - tp).count();
         st.passMs[pass - 1] = lastPassMs;
         st.passes = pass;
     }
+    reportSlot(out, outBase, decoded);   // ★ the floor from the last residual searched: the most signals taken away
     x_ = nullptr;
 }
 

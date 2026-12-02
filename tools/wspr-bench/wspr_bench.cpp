@@ -4,7 +4,7 @@
 //   wspr_bench wav FILE.wav START_UTC DIAL_HZ [--ref SPOTS.jsonl] [--passes N] [--cycles N] [--cands N]
 //       START_UTC  UTC (unix seconds) of the file's first sample (tools/ubersdr-rec prints it as start_utc=)
 //       --ref      the UberSDR's own WSPR spots (one JSON object per line, as /ws/dxcluster sends digital_spot data)
-//       --cal      also print "C slotUtc pass measured busy refSnr|NA message" per spot — the input of fit-cal.py, which
+//       --cal      also print "C slotUtc pass measured busy refSnr|NA message spread reported" per spot — the input of fit-cal.py, which
 //                  fits the reported SNR's calibration (kCal0, kCal1 in wspr_decoder.cpp) to reference reports
 //   wspr_bench sweep [--from -26] [--to -32] [--step 0.5] [--trials 40] [--passes N] [--cycles N]
 //       synthetic slots (tools/wspr-bench/wspr_synth.h): one signal, random-ish frequency, DT, drift; decode rate per SNR
@@ -140,8 +140,8 @@ static int cmdWav(int argc, char** argv) {
             std::printf("\n");
             if (cal) {
                 std::string ms = s.message; for (char& c : ms) if (c == ' ') c = '_';
-                if (hit) std::printf("C %.0f %d %.2f %.4f %d %s\n", slot, s.pass, s.snrMeasured, s.busy, hit->snr, ms.c_str());
-                else std::printf("C %.0f %d %.2f %.4f NA %s\n", slot, s.pass, s.snrMeasured, s.busy, ms.c_str());
+                if (hit) std::printf("C %.0f %d %.2f %.4f %d %s %.3f %d\n", slot, s.pass, s.snrMeasured, s.busy, hit->snr, ms.c_str(), s.spread, s.snr);
+                else std::printf("C %.0f %d %.2f %.4f NA %s %.3f %d\n", slot, s.pass, s.snrMeasured, s.busy, ms.c_str(), s.spread, s.snr);
             }
         }
         if (ref) for (auto& r : rl) if (!r.seen) { std::printf("D %s ref  %4d %5.1f %11.1f       %-22s REF ONLY\n", hm, r.snr, r.dt, r.freq, r.msg.c_str()); ++refOnly; }
