@@ -81,6 +81,7 @@ import { statusGainParts, statusGainText, statusFit, statusFits, statusState, vf
 import Svg, { Path as SvgPath } from 'react-native-svg';
 import { SupplementField, supplementWidth } from './SupplementField';
 import { deckSupplement, syncSupplement, type Supplement } from '../constants/deckSupplement';
+import { dspGlassParts, nrBadgePlain, SERVER_NR } from '../constants/nrBadge';
 import { isAmSync, type AmSyncState } from '../services/amSync';
 import type { SatDopBadge } from '../services/satellites';
 import { DECODER_MEANING, meaningsFor } from '../constants/decoderTokens';
@@ -906,11 +907,6 @@ export function setNrBadgeText(t: string) { if (t !== nrBadgeText) { nrBadgeText
 function useNrBadgeText(): string {
   return React.useSyncExternalStore((cb) => { nrBadgeSubs.add(cb); return () => { nrBadgeSubs.delete(cb); }; }, () => nrBadgeText);
 }
-/** The NR tag on the VCR / DOT glass: "NR" + the level right-aligned in three fixed cells ("NR 72", "NR   "). */
-export function nrGlassTag(nrText: string): string {
-  const lv = /^NR(\d{1,3})$/.exec(nrText)?.[1] ?? '';
-  return `NR${lv.padStart(3, ' ')}`;
-}
 export function DspBadges({ nr, nb, an, onPress, font, color }:
     { nr?: boolean; nb?: boolean; an?: boolean; onPress?: () => void;
       font?: string; color?: string }) {
@@ -918,7 +914,8 @@ export function DspBadges({ nr, nb, an, onPress, font, color }:
   const sd = React.useContext(StatusDisplayContext);
   const on: string[] = [];
   const nrText = useNrBadgeText();
-  if (nr) on.push(nrText || 'NR');
+  if (nr) on.push(nrBadgePlain(nrText));   // ★ b101 a level (constants/nrBadge); the server's own NR: its mark + NR
+  const serverNr = !!nr && nrText === SERVER_NR;
   if (nb) on.push('NB');
   if (an) on.push('AN');
   if (!on.length) return null;                 // ★ the ordinary case costs nothing
@@ -928,22 +925,36 @@ export function DspBadges({ nr, nb, an, onPress, font, color }:
     /* ★★★ FIXED ELEMENTS (b101, Stuart 12-02: "real VFDs have fixed elements"): on the glass the NR tag is "NR" and
      *  THREE digit cells, always — the level right-aligned in them ("NR 72", the hundreds cell a dim ghost; plain NR
      *  leaves all three dark), so the box is the 3-digit box whatever the level and never resizes as it moves. */
-    const glass = nr ? [nrGlassTag(nrText), ...on.slice(1)] : on;
-    const t = statusTags(glass, sd.face);
-    const cells = <StatusCells sd={sd as VfdStatus} parts={[t.text]} frames={t.frames} label={on.join(' ')} />;
+    const t = dspGlassParts(nr ? nrText : null, on.slice(nr ? 1 : 0), sd.face);
+    const cells = <StatusCells sd={sd as VfdStatus} parts={t.parts} frames={t.frames} label={(serverNr ? 'server ' : '') + on.join(' ')} />;
     return onPress
       ? <TouchableOpacity /* nav-registered: the readout carries screenNavRef on its parent */ onPress={onPress} activeOpacity={0.7} hitSlop={8}>{cells}</TouchableOpacity>
       : cells;
   }
   const body = (
     <View style={pm.dspRow}>
-      {on.map((k) => (
-        <Text key={k} style={[pm.dspTag, sd
-          ? { fontFamily: sd.font, fontWeight: 'normal', color: sd.color, borderColor: rgba(sd.rgb, 0.55),
+      {on.map((k, i) => {
+        const tagStyle = [pm.dspTag, sd
+          ? { fontFamily: sd.font, fontWeight: 'normal' as const, color: sd.color, borderColor: rgba(sd.rgb, 0.55),
               backgroundColor: rgba(sd.rgb, 0.12), textShadowColor: sd.glow, textShadowRadius: 4 }
           : { fontFamily: font, color: color ?? ct.dspTagText,
-              borderColor: ct.dspTagBorder, backgroundColor: ct.dspTagBg }]}>{k}</Text>
-      ))}
+              borderColor: ct.dspTagBorder, backgroundColor: ct.dspTagBg }];
+        if (i === 0 && serverNr) {
+          /* ★★ b101 THE SERVER'S OWN NR (Stuart 12-02: "a small server icon then NR"): the server mark — the status
+           *  row's own glyph for "the server" — inside the same box, in the tag's colour, then NR. */
+          const tc = sd ? sd.color : color ?? ct.dspTagText;
+          return (
+            <View key={k} accessible accessibilityLabel="Server NR"
+                  style={[StyleSheet.flatten(tagStyle), { flexDirection: 'row', alignItems: 'center', gap: 2 }]}>
+              <SectionIcon name="instance" size={11} color={tc} />
+              <Text style={{ fontFamily: sd ? sd.font : font, fontSize: 11, lineHeight: 13, letterSpacing: 1,
+                             fontWeight: sd ? 'normal' : '700', color: tc,
+                             ...(sd ? { textShadowColor: sd.glow, textShadowRadius: 4 } : null) }}>NR</Text>
+            </View>
+          );
+        }
+        return <Text key={k} style={tagStyle}>{k}</Text>;
+      })}
     </View>
   );
   return onPress

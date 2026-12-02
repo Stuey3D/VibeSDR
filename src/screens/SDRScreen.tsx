@@ -222,7 +222,8 @@ import { m17Offered, m17Line, M17_LABEL, M17_NAME, type M17State } from '../serv
 import { dvsigOffered, dvsigLine, DVSIG_LABEL, DVSIG_NAME, type DvState } from '../services/dvsig';   // ★ V12 DV ID
 import DvsigPanel from '../components/DvsigPanel';   // ★ V12 the DV ID box
 import { autoBwOffered, shownEdges, type BwAutoState } from '../services/bwAuto';
-import { edgeInfoFor } from '../utils/edgeLabels';   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
+import { edgeInfoFor } from '../utils/edgeLabels';
+import { isServerBlanker, nrBadgeText } from '../constants/nrBadge';   // ★★ b101 the NR badge's words   // ★★ b101 the passband readout at its edges (the web's)   // ★★ V12 the AUTO key by the passband sliders
 import { spotsTitleText, spotsBandHint, type SpotsBandCap, type SpotModeState } from '../services/spotsBand';
 import { bandSkimPassband, bandSkimLabels, withSkimLabels, type BandSkim } from '../services/bandSkim';   // ★★ beta92 the BAND SKIMMER
 import { landingSpotBand, bandPassband } from '../utils/digiModes';
@@ -2331,11 +2332,6 @@ export default function SDRScreen({ route, navigation }: Props) {
     }, 250);
     return () => clearInterval(t);
   }, [hwNrAuto, hwNrLevel, hwClient]);
-  /* ★★ b101 (Stuart 12-02: "in manual mode for NR just show the static number"): NR on WITHOUT Adaptive = the slider's own
-   *  value (NR75, the % the audio sheet shows); with Adaptive = the live level above. NR off = no badge (dspNr). */
-  useEffect(() => {
-    setNrBadgeText(hwNrLevel <= 0 ? '' : hwNrAuto && hwNrLive >= 0 ? `NR${hwNrLive}` : `NR${hwNrLevel * 5}`);
-  }, [hwNrAuto, hwNrLevel, hwNrLive]);
   const onLocalNotch = useCallback((on: boolean) => {
     setHwNotch(on);
     const rc = hwClient();
@@ -4905,6 +4901,15 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [serverDspFilter,  setServerDspFilter]  = useState('');
   const [serverDspParams,  setServerDspParams]  = useState<Record<string,string>>({});
   const [dspFilters,       setDspFilters]       = useState<DspFilterDesc[]>([]);
+  /** ★★ b101 a SERVER's own NR is in use (UberSDR server-side DSP / a Kiwi's noise filter) — its blanker lights NB instead. */
+  const serverNrOn = serverDspEnabled && dspFilters.length > 0 && !isServerBlanker(serverDspFilter);
+  const serverNbOn = serverDspEnabled && dspFilters.length > 0 && isServerBlanker(serverDspFilter);
+  /* ★★ b101 (Stuart 12-02) the NR badge's words (constants/nrBadge): our NR — the live Adaptive level, or without
+   *  Adaptive the slider's own value ("in manual mode for NR just show the static number"); a SERVER's own NR (UberSDR's
+   *  server-side DSP, a Kiwi's noise filters) — the server mark then NR ("a small server icon then NR"). */
+  useEffect(() => {
+    setNrBadgeText(nrBadgeText({ serverNr: serverNrOn, level: hwNrLevel, adaptive: hwNrAuto, live: hwNrLive }));
+  }, [serverNrOn, hwNrAuto, hwNrLevel, hwNrLive]);
   // Kiwi squelch is a CLIENT-SIDE dBFS gate (the server SNR-based squelch is
   // unreliable). Threshold in dBm: −130 = Off (open), up to −20. Driven from the
   // S-meter dBm in onSMeter → native setSquelchOpen, with a short release tail.
@@ -17996,8 +18001,8 @@ export default function SDRScreen({ route, navigation }: Props) {
            * ★ NB covers either blanker the listener can switch on; they do not distinguish them
            *   when asking "why does this sound odd", and two letters would not fit anyway.
            *   `fmNbx` is every mode BUT WFM, so it is not offered — or claimed — on broadcast FM. */
-          dspNr={hwNrLevel > 0}
-          dspNb={(fmNbx || nb) && status.mode !== 'wfm'}
+          dspNr={hwNrLevel > 0 || serverNrOn /* ★★ b101 a server's own NR lights it too (its mark + NR) */}
+          dspNb={((fmNbx || nb) && status.mode !== 'wfm') || serverNbOn}
           dspAn={isLocal ? hwNotch : netNotch}
           onFreqTap={onFreqOpen}
           onModeTap={onModeOpen}
