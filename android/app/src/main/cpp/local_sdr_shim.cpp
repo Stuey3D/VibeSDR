@@ -11624,6 +11624,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         bool nrSet = false, nrOn = false, nrAuto = false, nrAtClient = false;
         float nrStrength = 0.5f;
         bool notchSet = false, notchOn = false, notchAtClient = false;
+        // ★★ b101 the listener's own channel blanker (nb = broadcast FM's, nbx = every other mode's): set = they chose
+        bool nbSet = false, nbOn = false, nbxSet = false, nbxOn = false;
     };
     std::map<std::string, SessionAudioFx> sessionFx_;
     /** Audio sockets that asked for the per-frame NR values (`/ws/audio?nrside=1`). Erased with sockSession. clientMtx. */
@@ -11665,13 +11667,97 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 fallsToGlobal = !side;
             }
         }
+        const char* pre = nbTwinOn(sk) ? "t" : "";   // ★ b101 a listener on the NB twin has its streams there
         std::lock_guard<std::mutex> lk(fxStreamsMtx_);
-        if (autoOn) { auto it = fxStreams_.find("s:" + ses); return it != fxStreams_.end() ? it->second->nrLive.load() : -1.0f; }
-        if (fallsToGlobal && nrAutoShared_.load() && nrOn.load()) { auto it = fxStreams_.find("g"); return it != fxStreams_.end() ? it->second->nrLive.load() : -1.0f; }
+        if (autoOn) { auto it = fxStreams_.find(std::string(pre) + "s:" + ses); return it != fxStreams_.end() ? it->second->nrLive.load() : -1.0f; }
+        if (fallsToGlobal && nrAutoShared_.load() && nrOn.load()) { auto it = fxStreams_.find(std::string(pre) + "g"); return it != fxStreams_.end() ? it->second->nrLive.load() : -1.0f; }
         return -1.0f;
+    }
+    /** Is this listener (any of its session's audio sockets) on the NB twin right now? */
+    bool nbTwinOn(const net::Socket* sk) {
+        std::lock_guard<std::mutex> lk(clientMtx);
+        auto si = sockSession.find(const_cast<net::Socket*>(sk));
+        if (si == sockSession.end()) return false;
+        for (auto& kv : sockSession) if (kv.second == si->second && nbTwinSocks_.count(kv.first)) return true;
+        return false;
     }
     /** The per-frame values, to which sockets — passed down the send path (nullptr = nobody gets format 6). */
     struct SideTag { vibe::nrside::Side side; std::set<const net::Socket*> socks; };
+    /* ★★★ b101 THE NB TWIN — a listener's channel blanker on a SHARED DIAL is their own (Stuart 12-03).
+     *  ORDER, the same for every listener: the OWNER's wide impulse blanker on the whole capture (admin, shared, first —
+     *  untouched) → the shared channel (one DDC + channel filter, rx) → [the decoders' taps: cb.decIq in the cascade,
+     *  cb.iq below — before any listener's blanker, exactly as before] → the LISTENER's channel blanker (nb on WFM, nbx
+     *  on every other mode — one on/off for the dial's mode) → CEQ → demod → AGC.
+     *  The shared stream keeps the dial's own blanker setting (rx: the owner's / server default). A listener who wants the
+     *  OTHER setting is played the twin: a second RxPipeline fed the shared pipeline's CHANNEL IQ (iqCb, so the same
+     *  post-wide-NB, post-channel-filter signal — setChannelInput: no second cascade, no second filter) with the blanker
+     *  flipped and every other listener setting copied from rx each block (copyListenerSettings). ONE twin at most
+     *  (a shared dial has one mode, a blanker is on or off), made while anybody needs it, dropped 5 s after the last.
+     *  It sends its OWN per-frame values (its AGC), so client NR / notch on top of it stay AGC-aware. */
+    struct NbTwin {
+        std::unique_ptr<vibedsp::RxPipeline> rx;
+        double rate = 0, bw = -1;
+        int mode = -1;
+        AltEnc enc;                 // the twin's own "raw" stream (its listeners with no server NR / notch)
+        std::vector<stereo_t> pack;
+        std::atomic<long long> blocks{0};
+    };
+    std::mutex nbTwinMtx_;                      // the twin itself: built / fed / dropped
+    std::unique_ptr<NbTwin> nbTwin_;
+    std::atomic<bool> nbTwinWanted_{false};
+    double nbTwinLastWantS_ = 0;                // DSP thread (onAudio)
+    std::set<const net::Socket*> nbTwinSocks_;  // the sockets the twin plays to this block (clientMtx)
+    std::atomic<bool> nbTwinBlocked_{false};    // the shared audio is not the demodulator's (DAB, DRM, FreeDV, M17, DV)
+    /** Does this session want the OTHER blanker setting from the shared pipeline's? clientMtx held. */
+    bool nbTwinWantLocked(const std::string& ses) const {
+        auto fi = sessionFx_.find(ses);
+        if (fi == sessionFx_.end()) return false;
+        const SessionAudioFx& f = fi->second;
+        if (rxModeDial() == vibedsp::RxPipeline::Mode::WFM) return f.nbSet && f.nbOn != rx.noiseBlanker();
+        return f.nbxSet && f.nbxOn != rx.noiseBlankerHf();
+    }
+    /** The shared pipeline's channel, into the twin (iqCb — the DSP / demod thread, before the shared demod). */
+    void nbTwinFeed(const cf32* x, int n, double rateHz) {
+        std::lock_guard<std::mutex> lk(nbTwinMtx_);
+        if (!nbTwinWanted_.load(std::memory_order_relaxed)) return;
+        if (!nbTwin_ || nbTwin_->rate != rateHz) {
+            nbTwin_.reset(new NbTwin());
+            nbTwin_->rate = rateHz;
+            nbTwin_->rx.reset(new vibedsp::RxPipeline());
+            nbTwin_->rx->setChannelInput(true);
+            nbTwin_->rx->setMeasureThread(false);
+            nbTwin_->rx->setRdsEnabled(false);
+            vibedsp::RxPipeline::Callbacks cb; cb.ctx = this; cb.audio = &Impl::nbTwinAudioCb;
+            nbTwin_->rx->start(rateHz, 256, 1.0, (int)AUDIO_SR, cb);
+            LOGI("NB twin: built at %.0f Hz (a listener wants the other channel blanker setting)", rateHz);
+        }
+        NbTwin& t = *nbTwin_;
+        const vibedsp::RxPipeline::Mode m = rxModeDial();
+        if ((int)m != t.mode || rxBwHz != t.bw) { t.mode = (int)m; t.bw = rxBwHz; t.rx->setTune(0.0, m, rxBwHz); }
+        t.rx->copyListenerSettings(rx);
+        if (m == vibedsp::RxPipeline::Mode::WFM) t.rx->setNoiseBlanker(!rx.noiseBlanker());
+        else                                     t.rx->setNoiseBlankerHf(!rx.noiseBlankerHf());
+        t.rx->feed(x, n);
+        t.blocks.fetch_add(1, std::memory_order_relaxed);
+    }
+    static void nbTwinAudioCb(void* ctx, const float* pcm, int frames, int channels, int) {
+        auto* p = (Impl*)ctx;
+        NbTwin* t = p->nbTwin_.get();   // ★ called from inside nbTwinFeed, nbTwinMtx_ held — the twin cannot go
+        if (!t || frames <= 0) return;
+        t->pack.resize((size_t)frames);
+        for (int i = 0; i < frames; i++) { t->pack[i].l = pcm[channels == 2 ? 2 * i : i]; t->pack[i].r = pcm[channels == 2 ? 2 * i + 1 : i]; }
+        p->nbTwinPlay(t->pack.data(), frames, channels, *t);
+    }
+    void nbTwinPlay(const stereo_t* data, int count, int ch, NbTwin& t) {
+        if (nbTwinBlocked_.load(std::memory_order_relaxed)) return;
+        std::vector<std::shared_ptr<net::Socket>> socks;
+        {
+            std::lock_guard<std::mutex> lk(clientMtx);
+            if (nbTwinSocks_.empty()) return;
+            for (auto& sk : allAudioSocksLocked()) if (sk && nbTwinSocks_.count(sk.get())) socks.push_back(sk);
+        }
+        if (!socks.empty()) onAudioFxPerListener(data, count, ch, socks, &t.enc, t.rx.get(), "t");
+    }
     /** A finished audio frame ([0] ch, [1] format, [2..5] rate, payload) as format 6 with the values in front. */
     static std::vector<uint8_t> wrapNrSide(const std::vector<uint8_t>& frame, const vibe::nrside::Side& side) {
         std::vector<uint8_t> w;
@@ -14629,8 +14715,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::vector<std::shared_ptr<net::Socket>> audioExtra;
     /** Every open audio socket — primary first. Call WITHOUT clientMtx held. */
     std::vector<std::shared_ptr<net::Socket>> allAudioSocks() {
-        std::vector<std::shared_ptr<net::Socket>> out;
         std::lock_guard<std::mutex> lk(clientMtx);
+        return allAudioSocksLocked();
+    }
+    /** The same, clientMtx held. */
+    std::vector<std::shared_ptr<net::Socket>> allAudioSocksLocked() {
+        std::vector<std::shared_ptr<net::Socket>> out;
         if (audioClient && audioClient->isOpen()) out.push_back(audioClient);
         for (auto& a : audioExtra) if (a && a->isOpen()) out.push_back(a);
         return out;
@@ -23660,6 +23750,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
 
     void onAudio(stereo_t* data, int count, int ch) {
         if (count <= 0) return;
+        const stereo_t* const origData = data;   // ★ b101: replaced below = not the demodulator's audio (the NB twin stands aside)
         /* ★★ V12 DRM, shared dial: the demodulator's frames are the clock; the decoded programme replaces them, and the
          *  status goes to every spectrum socket when it changes. */
         std::vector<stereo_t> drmBuf;
@@ -23817,7 +23908,32 @@ std::atomic<long long> g_rspAgcReinitAt{0};
 
         // ★★★ b101 ON A SHARED DIAL, NR AND THE AUTO NOTCH ARE EACH LISTENER'S OWN — see sessionFx_ and onAudioFxPerListener.
         //     Everything below is the one-listener radio's path, unchanged.
-        if (sharedFxPerListener()) { onAudioFxPerListener(data, count, ch, socks); return; }
+        if (sharedFxPerListener()) {
+            // ★★★ b101 THE NB TWIN'S LISTENERS are played by the twin (nbTwinPlay), everyone else here. Not while the
+            //     audio is not the demodulator's (DAB, DRM, FreeDV, M17, DV) — the twin has nothing to say there.
+            const bool blocked = data != origData || dabInject_ || g_dabMode.load(std::memory_order_relaxed);
+            nbTwinBlocked_.store(blocked, std::memory_order_relaxed);
+            std::vector<std::shared_ptr<net::Socket>> base;
+            bool want = false;
+            {
+                std::lock_guard<std::mutex> lk(clientMtx);
+                nbTwinSocks_.clear();
+                for (auto& sk : socks) {
+                    bool tw = false;
+                    if (sk && !blocked) { auto si = sockSession.find(sk.get()); tw = si != sockSession.end() && nbTwinWantLocked(si->second); }
+                    if (tw) { nbTwinSocks_.insert(sk.get()); want = true; } else base.push_back(sk);
+                }
+            }
+            const double now = Impl::nowSecs();
+            if (want) nbTwinLastWantS_ = now;
+            nbTwinWanted_.store(want, std::memory_order_relaxed);
+            if (!want && now - nbTwinLastWantS_ > 5.0) {
+                std::lock_guard<std::mutex> lk(nbTwinMtx_);
+                if (nbTwin_) { nbTwin_.reset(); LOGI("NB twin: dropped (nobody wants the other blanker setting)"); }
+            }
+            if (!base.empty()) onAudioFxPerListener(data, count, ch, base);
+            return;
+        }
 
         // Auto notch (mono listening path, opt-in): removes steady tones before NR.
         if (notchOn.load() && ch == 1) {
@@ -23892,7 +24008,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  Squelch, VFO A/B mixing and the silence stream work on every stream as on the shared one (sendAudioPcmSquelchAware).
      *  ★ The AM trim (audioGain) is applied to EVERY stream before NR. The old shared NR path skipped it, so on AM turning
      *    NR on made the audio 6 dB louder; client NR runs after the trim, so the server's must too or the two would differ. */
-    void onAudioFxPerListener(const stereo_t* data, int count, int ch, const std::vector<std::shared_ptr<net::Socket>>& socks) {
+    void onAudioFxPerListener(const stereo_t* data, int count, int ch, const std::vector<std::shared_ptr<net::Socket>>& socks,
+                              AltEnc* rawEnc = nullptr, const vibedsp::RxPipeline* src = nullptr, const char* keyPrefix = "") {
+        // ★ b101 rawEnc / src / keyPrefix: the NB twin's audio (nbTwinPlay) — its own raw encoder, ITS AGC's values, its own
+        //   server-side NR / notch streams ("t…"). The shared stream passes none: the shared encoder and rx.
+        const vibedsp::RxPipeline& srcRx = src ? *src : rx;
         using namespace vibe::nrside;
         const float g = audioGain.load();
         SideTag tag;
@@ -23900,8 +24020,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             using RM = vibedsp::RxPipeline::Mode;
             const RM m = rxModeDial();
             const bool amFam = vibedsp::RxPipeline::isAmShaped(m) || m == RM::ECSS_U || m == RM::ECSS_L;
-            tag.side.gainDb = rx.audioGainDb();
-            tag.side.carrierDb = rx.carrierDb();
+            tag.side.gainDb = srcRx.audioGainDb();
+            tag.side.carrierDb = srcRx.carrierDb();
             tag.side.snrDb = sharedChanSnr_.load(std::memory_order_relaxed);
             tag.side.flags = (uint8_t)((amFam && vibebands::inAmBroadcastBand(audioFreq.load()) ? kBroadcast : 0) | (ch == 1 ? kMono : 0));
         }
@@ -23927,7 +24047,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (f && f->notchSet) w.notch = f->notchOn && !f->notchAtClient;
                 else                  w.notch = !side && gNotch;
                 if (!w.nr && !w.notch) { raw.push_back(sk); continue; }
-                const std::string key = (f && (f->nrSet || f->notchSet)) ? "s:" + si->second : std::string("g");
+                const std::string key = std::string(keyPrefix) + ((f && (f->nrSet || f->notchSet)) ? "s:" + si->second : std::string("g"));
                 Group& gr = groups[key];
                 gr.w = w;
                 gr.socks.push_back(sk);
@@ -23941,7 +24061,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             std::vector<int16_t> pcm((size_t)count * ch);
             if (ch == 2) { for (int i = 0; i < count; i++) { pcm[i*2] = cvt(data[i].l); pcm[i*2+1] = cvt(data[i].r); } }
             else         { for (int i = 0; i < count; i++) pcm[i] = cvt(data[i].l); }
-            sendAudioPcmSquelchAware(raw, pcm.data(), count, ch, nullptr, tag.socks.empty() ? nullptr : &tag);
+            sendAudioPcmSquelchAware(raw, pcm.data(), count, ch, rawEnc, tag.socks.empty() ? nullptr : &tag);
         }
         std::lock_guard<std::mutex> lk(fxStreamsMtx_);
         const double now = Impl::nowSecs();
@@ -28526,13 +28646,32 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             perListener(&vibedsp::RxPipeline::setWeakSignalProc, &ClientDsp::wspOn, &weakProcOn, jsonOn(msg));
             return;
         }
+        /* ★★★ b101 ON A SHARED DIAL THE CHANNEL BLANKER IS THIS LISTENER'S OWN (sessionFx_, the NB twin): it no longer
+         *  switches the shared pipeline under everyone. Locked-range radios (their own pipelines) and a one-listener radio
+         *  are unchanged — perListener below. An older client's nb / nbx gets the same per-listener behaviour. */
+        const auto nbPerSession = [&](bool fm, bool on) -> bool {
+            if (!sharedFxPerListener() || dspFor(sock)) return false;
+            const std::string ses = sessionOfSock(sock.get());
+            if (ses.empty()) return false;
+            bool changed = false;
+            {
+                std::lock_guard<std::mutex> lk(clientMtx);
+                SessionAudioFx& f = sessionFx_[ses];
+                if (fm) { changed = !f.nbSet || f.nbOn != on; f.nbSet = true; f.nbOn = on; }
+                else    { changed = !f.nbxSet || f.nbxOn != on; f.nbxSet = true; f.nbxOn = on; }
+            }
+            if (changed) deferHwInfo(sock);
+            return true;
+        };
         if (type == "nb") {
             logDsp("noise blanker", jsonOn(msg));
+            if (nbPerSession(true, jsonOn(msg))) return;
             perListener(&vibedsp::RxPipeline::setNoiseBlanker, &ClientDsp::nbOn, &nbOn, jsonOn(msg));
             return;
         }
         if (type == "nbx") {
             logDsp("HF noise blanker", jsonOn(msg));
+            if (nbPerSession(false, jsonOn(msg))) return;
             /* ★ The audio-menu NOISE BLANKER — the listener's own, every mode but WFM. */
             perListener(&vibedsp::RxPipeline::setNoiseBlankerHf, &ClientDsp::nbxOn, &nbxOn, jsonOn(msg));
             // ★ the shared pipeline's value into the desired record too (vsFmRecordDesired covers only the FM row),
@@ -29379,8 +29518,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         j += std::string(",\"ims\":") + (mine(&ClientDsp::imsOn, imsOn)      ? "true" : "false");
         j += std::string(",\"ceq\":") + (mine(&ClientDsp::ceqOn, ceqOn)      ? "true" : "false");
-        j += std::string(",\"nb\":")  + (mine(&ClientDsp::nbOn,  nbOn)       ? "true" : "false");
-        j += std::string(",\"nbx\":") + (mine(&ClientDsp::nbxOn, nbxOn)      ? "true" : "false");
+        // ★ b101 on a shared dial: THIS listener's blanker choice (sessionFx_), else the shared pipeline's
+        j += std::string(",\"nb\":")  + ((haveFx && myFx.nbSet  ? myFx.nbOn  : mine(&ClientDsp::nbOn,  nbOn))  ? "true" : "false");
+        j += std::string(",\"nbx\":") + ((haveFx && myFx.nbxSet ? myFx.nbxOn : mine(&ClientDsp::nbxOn, nbxOn)) ? "true" : "false");
         // ★ REPORTED, so a client shows the NFM Voice/Raw control only on a server that has it —
         //   an older one never states it, and a button that does nothing is worse than none.
         j += std::string(",\"nfmvoice\":") + (mine(&ClientDsp::nfmVoice, g_nfmVoiceShared) ? "true" : "false");
@@ -36064,6 +36204,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             { std::lock_guard<std::mutex> lk(p->dvSharedMtx); d = p->dvShared; }
             if (d) d->feedIq(x, n, rateHz);
         }
+        // ★★★ b101 THE NB TWIN: the shared channel (after the owner's wide NB and the channel filter, before this listener
+        //     blanker) into the twin — one relaxed load unless somebody wants the other blanker setting
+        if (p->nbTwinWanted_.load(std::memory_order_relaxed) && !p->perClientDsp()) p->nbTwinFeed(x, n, rateHz);
         // ★ V12 tone ID on the shared dial: one relaxed load unless the dial is on NFM (or a label is left to clear)
         if (p->toneSharedWant.load(std::memory_order_relaxed) || p->toneShared) p->toneFeedShared(x, n, rateHz);
         // ★ V12 PAGING on the one pipeline (the phone's own radio, one listener): one relaxed load unless paging runs

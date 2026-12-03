@@ -3513,6 +3513,17 @@ public:
     void setSpectrumOnly(bool on) { spectrumOnly_.store(on, std::memory_order_relaxed); }
     bool spectrumOnly() const { return spectrumOnly_.load(std::memory_order_relaxed); }
     void setSharedChannels(bool shared) { sharedChannels_ = shared; }
+    /** ★★★ b101 THE NB TWIN (local_sdr_shim.cpp NbTwin): this pipeline is fed ANOTHER pipeline's CHANNEL IQ (its cb.iq,
+     *  at its channel rate — after the owner's wide NB on the capture, the channel filter and the decoders' taps) instead
+     *  of raw IQ. No decimation cascade and no second channel filter: start() it at the parent's channel rate and the
+     *  chain begins where the parent's demodTail_ begins (adaptive IF, the listener's blanker, CEQ, demod, AGC). Before
+     *  start(); never changed after. */
+    void setChannelInput(bool on) { channelInput_ = on; }
+    /** ★★★ b101 Every LISTENER-facing setting of `o` onto this one (stereo, de-emphasis, NFM voice, the FM row, IF / AUTO
+     *  widths, the AM / SSB AUTO switches), so a twin cannot drift from the pipeline it doubles. The blankers too — the
+     *  caller then flips the one the twin exists for. Cheap (atomic loads/stores); call per block. ★ A new listener-facing
+     *  setting on RxPipeline belongs HERE as well, or the NB twin plays it at its default. */
+    void copyListenerSettings(const RxPipeline& o);
     bool sharedChannels() const { return sharedChannels_; }
 
     /** Ask for a narrow spectrum view: `offsetHz` from band centre, `spanHz` wide. spanHz <= 0
@@ -4047,6 +4058,7 @@ private:
     // ── Zoom spectrum ──────────────────────────────────────────────────────
     std::unique_ptr<ZoomSpectrum> zoom_;
     bool sharedChannels_ = false;
+    bool channelInput_ = false;   // ★ b101 setChannelInput
     std::atomic<double> zoomOffReq_{0.0}, zoomSpanReq_{0.0};
     std::atomic<double> zoomSpanOut_{0.0}, zoomOffOut_{0.0};
     std::atomic<bool>   zoomPrimedOut_{false};

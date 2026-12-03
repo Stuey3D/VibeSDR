@@ -94,7 +94,7 @@ const disjoint = (a, b, n = 40) => { const B = new Set(recent(b, n * 4).map(hex)
 const settle = () => sleep(1500);
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-client-nr-'));
-async function server({ users = 4, locked = false } = {}) {
+async function server({ users = 4, locked = false, impulses = 0 } = {}) {
   const dir = fs.mkdtempSync(path.join(tmp, 'srv-'));
   for (const d of ['data', 'run']) fs.mkdirSync(path.join(dir, d));
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
@@ -102,7 +102,8 @@ async function server({ users = 4, locked = false } = {}) {
     radios: [{ serial: 'cnr-test', label: 'Test radio', enabled: true, configured: true, users }],
   }));
   const rtlPort = await freePort(), port = await freePort();
-  const rtl = spawn(process.execPath, [path.join(root, 'vibeserver/fake-rtl-tcp.mjs'), '--port', String(rtlPort), '--rate', String(RATE)], { stdio: 'ignore' });
+  const rtl = spawn(process.execPath, [path.join(root, 'vibeserver/fake-rtl-tcp.mjs'), '--port', String(rtlPort), '--rate', String(RATE),
+                                       ...(impulses ? ['--impulses', String(impulses)] : [])], { stdio: 'ignore' });
   await sleep(400);
   const env = { ...process.env, VIBESERVER_CONFIG: path.join(dir, 'config.json'), VIBESERVER_DATA_DIR: path.join(dir, 'data'),
                 VIBESERVER_RUNTIME_DIR: path.join(dir, 'run') };
@@ -197,6 +198,45 @@ for (const [tag, opt] of [['H. a LOCKED-RANGE radio (per-listener DSP, unchanged
     ok(lastHw(L.sp) && lastHw(L.sp).clientNr === undefined, 'no clientNr advertised');
     ok(recent(L.au, 20).every((p) => p.fmt === 3), 'plain format 3 even though it asked nrside=1');
     L.close();
+  } finally { T.stop(); }
+}
+{
+  /* ★★★ THE NB TWIN (Stuart 12-03): a listener's channel blanker on a shared dial is their own. Clicks on the dongle
+   *  (--impulses), USB, users 12. B1/B2 never touch NB; T1..T10 turn the audio-menu blanker (nbx) on as an older app does. */
+  console.log('── J. the noise blanker on a shared dial: per listener, ONE twin ──');
+  const T = await server({ users: 12, impulses: 40 });
+  try {
+    const B1 = await listener(T, 'nbbase01', false), B2 = await listener(T, 'nbbase02', true);
+    B1.sp.send({ type: 'tune', frequency: DIAL, mode: 'usb', bandwidthLow: 300, bandwidthHigh: 2700 });
+    const L = [];
+    for (let i = 0; i < 10; i++) L.push(await listener(T, `nbtwin${String(i).padStart(2, '0')}`, i === 9));
+    ok(await until(() => L.every((l) => l.au.bin.length > 30) && B1.au.bin.length > 30, 15000), 'audio flows to twelve');
+    await settle();
+    ok(sameStream(L[0].au, B1.au) && sameStream(B2.au, B1.au), 'nobody has NB: one encode');
+    L[0].sp.send({ type: 'nbx', on: true });
+    await settle(); await sleep(1000);
+    ok(/NB twin: built/.test(T.logText()), 'one listener wants the blanker: the twin is built');
+    ok(disjoint(L[0].au, B1.au), 'that listener hears the twin');
+    ok(sameStream(B2.au, B1.au), 'the others still hear the shared stream');
+    ok(await until(() => lastHw(L[0].sp)?.nbx === true && lastHw(B1.sp)?.nbx !== true, 3000), 'hwinfo: nbx on for that listener only');
+    for (let i = 1; i < 10; i++) L[i].sp.send({ type: 'nbx', on: true });
+    await settle(); await sleep(1000);
+    ok((T.logText().match(/NB twin: built/g) || []).length === 1, `ten listeners with the blanker on: ONE twin (built ${(T.logText().match(/NB twin: built/g) || []).length}×)`);
+    ok(L.slice(1, 9).every((l) => sameStream(l.au, L[0].au)), '…all ten hear the same twin packets');
+    ok(L.every((l) => disjoint(l.au, B1.au)) && sameStream(B2.au, B1.au), '…and none of them is the shared stream, which B1 and B2 still share');
+    const f9 = recent(L[9].au, 20);
+    ok(f9.every((p) => p.fmt === 6 && Number.isFinite(p.side.gainDb) && (p.side.flags & 2)), `the twin's nrside listener gets format 6 with the TWIN's values (gain ${f9[f9.length - 1]?.side.gainDb} dB)`);
+    ok(sameStream(L[9].au, L[0].au), '…the same twin packets inside');
+    // ★ client NR on the twin: no server NR for it, the raw twin encode with bit2 clear
+    L[9].sp.send({ type: 'nr', on: true, strength: 1.4, at: 'client' });
+    await settle();
+    ok(sameStream(L[9].au, L[0].au) && recent(L[9].au, 10).every((p) => !(p.side.flags & 4)), 'client NR on the twin: the twin\'s raw encode, its values, bit2 clear');
+    for (const l of L) l.sp.send({ type: 'nbx', on: false });
+    await settle();
+    ok(L.every((l) => sameStream(l.au, B1.au)), 'everyone turns it off: back on the one shared encode');
+    ok(await until(() => /NB twin: dropped/.test(T.logText()), 9000), 'the twin is dropped ~5 s after the last leaves');
+    ok(T.alive(), 'the server is still running');
+    for (const l of [B1, B2, ...L]) l.close();
   } finally { T.stop(); }
 }
 console.log(`client NR (shared dial): ${pass} passed, ${fail} failed`);
