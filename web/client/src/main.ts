@@ -273,6 +273,12 @@ const VIEW_TAB = viewTabOf(location.search);
  *  navigation from the landing page into /r/<serial>/, which is a fresh page load. So the
  *  credential outlives the page and the CLAIM does not. */
 let adminSignedInThisView = false;
+/** ★★★ b101 the landing's admin clean-up: the gallery holds something (GALLERY CLEAN-UP drawn), the ticket renewal started
+ *  once, the last admin state the open gallery was told, and initSplash's painter (splashGalleryOffer repaints through it). */
+let splashAdminGalHas = false;
+let adminRenewing = false;
+let galAdminWas = false;
+let paintAdminModeHook: () => void = () => {};
 import {
   saveRecording, listRecordings, deleteRecording, formatSize, formatDuration,
 } from './recordings';
@@ -538,9 +544,19 @@ function initSplash() {
     if (b) (b as HTMLElement).hidden = !on;
     const tools = document.getElementById('splashAdminTools');
     if (tools) (tools as HTMLElement).hidden = !on;
+    // ★★★ b101 SETUP is the front door's page (a one-radio server's sign-in now lands here too — no dead key there)
+    const setupKey = document.getElementById('btnSplashSetup');
+    if (setupKey) (setupKey as HTMLElement).hidden = !isFrontDoor;
+    // ★★★ b101 GALLERY CLEAN-UP: admin mode AND a gallery with something in it (splashGalleryOffer)
+    const galRow = document.getElementById('splashAdminGalRow');
+    if (galRow) (galRow as HTMLElement).hidden = !(on && splashAdminGalHas);
     const btn = document.getElementById('btnAdmin');
     if (btn && btn.textContent !== 'CANCEL ADMIN') btn.textContent = on ? 'SIGN OUT' : 'ADMIN';
+    // ★★★ b101 the gallery's ADMIN key (and its controls) follow the sign-in — out, or the ticket lapsed
+    if (on !== galAdminWas) { galAdminWas = on; if (!on && galStandalone && !galAdminHeld()) galManaging = false; galAdminKeyPaint(); galMod.now()?.galAdminChanged(); }
+    else galAdminKeyPaint();
   };
+  paintAdminModeHook = paintAdminMode;
 
   // ★★ ADMIN AT THE GATE. Reveals the password field and turns CONNECT into an admin connect.
   //    A second press hides it again, so it cannot be left armed by accident.
@@ -586,11 +602,15 @@ function initSplash() {
       // Keep it for the admin PAGE too, which signs its own requests.
       adminPassword = pw;
       setBookmarkAdminAuth(async () => resolveAdminOverride(httpBase(location.host), adminPassword));
+      // ★★★ b101 the lease renews while this tab holds it (the gallery clean-up can take a while) — once
+      if (!adminRenewing) { adminRenewing = true; initAdmin(() => location.host, () => adminPassword); startAdminTicketRenewal(); }
       paintAdminMode();
       void showSplashRadios();     // busy radios become reachable the moment we are admin
       msg.className = 'ok';
-      msg.textContent = 'ADMIN MODE — pick a radio. You can take over one that is in use.';
+      msg.textContent = isFrontDoor ? 'ADMIN MODE — pick a radio. You can take over one that is in use.'
+        : 'ADMIN MODE — the radio is not started. ADMIN CONTROLS and GALLERY CLEAN-UP are below; START connects as admin.';
       adminRowEl.hidden = true;
+      $('gateAdminOnlyRow').hidden = true;
       $('btnAdmin').textContent = 'ADMIN';
       return true;
     } catch {
@@ -610,6 +630,13 @@ function initSplash() {
     startAdminTicketRenewal();
     openAdmin(location.host, adminPassword);
   });
+  // ★★★ b101 THE GALLERY WITH ITS CLEAN-UP, the radio never started (Mac Ha 12-03; Stuart: ADMIN on the landing unlocks it)
+  document.getElementById('btnSplashGallery')?.addEventListener('click', () => {
+    if (!adminSignedInThisView || !inAdminMode()) return;
+    openGalleryViewer(true);
+  });
+  // ★★★ b101 a ONE-RADIO server: sign in and start nothing (the front door's own submit already does exactly this)
+  document.getElementById('btnAdminSignIn')?.addEventListener('click', () => { void adminSignIn(); });
   document.getElementById('btnSplashSetup')?.addEventListener('click', () => {
     if (!adminSignedInThisView || !inAdminMode()) return;
     // ★ Hand the ticket over so setup does not ask for a password that was typed seconds ago.
@@ -623,6 +650,7 @@ function initSplash() {
       clearAdminTicket();
       adminSignedInThisView = false;
       adminPassword = '';
+      $('gateAdminOnlyRow').hidden = true;
       paintAdminMode();
       $('btnAdmin').textContent = 'ADMIN';
       msg.className = ''; msg.textContent = 'Signed out of admin.';
@@ -631,12 +659,13 @@ function initSplash() {
     }
     const showing = !adminRowEl.hidden;
     adminRowEl.hidden = showing;
+    $('gateAdminOnlyRow').hidden = showing || isFrontDoor;   // ★★★ b101 sign in without starting the radio
     $('btnAdmin').textContent = showing ? 'ADMIN' : 'CANCEL ADMIN';
     adminConfirmed = false;
     if (showing) adminPwEl.value = ''; else adminPwEl.focus();
     msg.textContent = showing ? ''
       : (isFrontDoor ? 'Enter the admin password to unlock every radio on this server.'
-                     : 'Connecting as admin: no time limit, all controls unlocked.');
+                     : 'START connects as admin: no time limit, all controls unlocked. SIGN IN ONLY starts nothing — for the admin tools and the gallery clean-up.');
     msg.className = showing ? '' : 'info';
   });
 
@@ -772,6 +801,7 @@ async function shapeSplash(host: string) {
     const ri = await fetchVsJson(`${httpBase(host)}/vibeserver.json`);
     const ji = await ri.json();
     if (ji.admin === true) $('btnAdmin').hidden = false;
+    serverAdminPw = ji.admin === true;   // ★★★ b101 the gallery's ADMIN key is drawn only where there is a password
   } catch { /* not a VibeServer, or unreachable — leave the button hidden */ }
   try {
     const r = await fetch(`${httpBase(host)}/vibeserver/auth`, { cache: 'no-store' });
@@ -1421,6 +1451,7 @@ function updateSharedBannerText() {
  *  made a choice — and knows there is a way in if the receiver is theirs. */
 function refreshAdminRow() {
   if (icomR) icomRefresh();   // ★ the owner lock / RF-admin rules turn on admin, so the Icom panel repaints here too
+  galAdminKeyPaint(); galMod.now()?.galAdminChanged();   // ★★★ b101 the gallery's ADMIN key + controls follow an unlock / LOCK
   const show = srvAdminProtected;
   // ★★★ THE PASSWORD BOX FOLLOWS THE TICKET, NOT THE SOCKET. Hiding it whenever `adminUnlocked`
   //     was true meant an owner whose PAGE TICKET had expired — while the socket unlock was still
@@ -7965,10 +7996,16 @@ async function splashGalleryOffer(): Promise<void> {
   b.hidden = !landingButtonOn(landingFlags.gallery, !!o?.show);   // ★★ beta98 the owner's setting (and a private gallery: never)
   b.textContent = o?.line ? `GALLERY · ${o.line}` : 'GALLERY';
   b.onclick = () => openGalleryViewer();
+  // ★★★ b101 signed in as admin: the owner's own gallery is theirs to open whatever the landing setting (the read carries
+  //     the ticket, so a private gallery answers too) — GALLERY CLEAN-UP under the admin tools, only where there is anything
+  splashAdminGalHas = !!o?.show && adminSignedInThisView && inAdminMode();
+  paintAdminModeHook();
 }
-function openGalleryViewer(): void {
+function openGalleryViewer(manage = false): void {
   initGalleryPanel();
   galStandalone = true;
+  if (manage) galManaging = true;   // ★★★ b101 GALLERY CLEAN-UP opens it managing
+  galAdminKeyPaint();
   document.body.classList.add('galViewer');
   $('splash').classList.add('hidden');
   for (const id of PANELS) document.getElementById(id)?.classList.remove('open');
@@ -7980,6 +8017,7 @@ function openGalleryViewer(): void {
 function closeGalleryViewer(): void {
   if (!galStandalone) return;
   galStandalone = false;
+  ($('galPwRow') as HTMLFormElement).hidden = true;
   document.body.classList.remove('galViewer');
   $('galleryPanel').classList.remove('open');
   galMod.now()?.galClosed();   // ★★ b100 main.ts split: nothing to drop if the gallery's code never came
@@ -7997,6 +8035,7 @@ function closeGalleryViewer(): void {
 let landingAuthReq: Promise<boolean> | null = null;
 async function landingPinLocked(): Promise<boolean> {
   if (readAuthHeld()) return false;
+  if (adminSignedInThisView && inAdminMode()) return false;   // ★★★ b101 the admin ticket rides the reads and opens the PIN
   /* ★★★ beta98 THE SERVER SAYS WHETHER ITS OWN PIN IS SET (landingPin, vibe_landing_viewers.h): a radio's own PIN — which
    *  /vibeserver/auth also calls "required" on that radio's process (a one-radio server) — never hides the map or gallery,
    *  they take no radio (Stuart 11-28). An older server sends nothing: its challenge decides, as before. */
@@ -21298,7 +21337,7 @@ function galWith(f: (g: typeof import('./galleryPanel')) => void) {
     if (!galBound) {
       galBound = true;
       g.bindGallery({ P, basePath: BASE_PATH, standalone: () => galStandalone, galUrl, galleryText, navMapOpen, ismGalMapOpen, navFetch,
-                      dscGalFetch, translateSetup });
+                      dscGalFetch, translateSetup, admin: galAdminOn, adminAuth: galAdminAuth });
     }
     f(g);
   });
@@ -21311,6 +21350,11 @@ function initGalleryPanel() {
   if (galPanelInited) return;
   galPanelInited = true;
   $('galClose').onclick = () => { if (galStandalone) closeGalleryViewer(); else $('galleryPanel').classList.remove('open'); };
+  // ★★★ b101 the gallery's own ADMIN key and its password row
+  $('galAdminKey').onclick = () => galAdminKeyPress();
+  ($('galPwRow') as HTMLFormElement).addEventListener('submit', (e) => { e.preventDefault(); void galAdminSignIn(); });
+  $('galPwCancel').onclick = () => { ($('galPwInput') as HTMLInputElement).value = ''; ($('galPwRow') as HTMLFormElement).hidden = true; };
+  galAdminKeyPaint();
   $('galBack').onclick = () => galWith((g) => { g.galTrReset(); g.galleryBack(); });
   $('galOutline').onclick = () => galWith((g) => g.galOutlineToggle());
   for (const b of Array.from($('galFilter').querySelectorAll('[data-kind]')) as HTMLButtonElement[]) {
@@ -21318,6 +21362,92 @@ function initGalleryPanel() {
   }
 }
 function galUrl(path: string): string { return readAuthUrl(P(path)); }
+/** ★★★ b101 THE GALLERY CLEAN-UP's gate (galleryPanel.ts): the landing's viewer — signed in at the landing (the ticket);
+ *  the receiver's gallery — an admin session there (a ticket, or the password it was unlocked with). */
+function galAdminOn(): boolean { return galManaging && galAdminHeld(); }
+/** Does this page hold an admin proof the delete will take? The ticket (the landing's ADMIN, the gallery's own ADMIN, a
+ *  door sign-in) anywhere; on the receiver also the password its session was unlocked with. */
+function galAdminHeld(): boolean {
+  if (inAdminMode()) return true;
+  return !galStandalone && adminUnlocked && !!adminPassword;
+}
+/* ★★★ b101 (Stuart 12-03) THE GALLERY'S OWN ADMIN KEY — small, beside CLOSE: from the receiver while listening AND from the
+ *  landing page with the radio off. Already signed in (the landing's ADMIN, an admin session): a press turns management on.
+ *  Otherwise it asks for the admin password in the panel (#galPwRow) and takes a ticket exactly as the landing's sign-in does
+ *  (/vibeserver/admin-ticket — every process on the machine accepts it; nothing connects, no listener slot). MANAGING while
+ *  on; a press leaves (and a ticket the gallery itself took is dropped — a landing / receiver session stays as it was).
+ *  Drawn only where the server has an admin password (no dead key); a listener sees just the key. */
+let galManaging = false;
+let galSelfTicket = false;
+let serverAdminPw = false;   // ★ the landing's /vibeserver.json "admin" (the receiver's is srvAdminProtected)
+function galAdminKeyPaint(): void {
+  const k = document.getElementById('galAdminKey') as HTMLButtonElement | null;
+  if (!k) return;
+  if (galManaging && !galAdminHeld()) { galManaging = false; galMod.now()?.galAdminChanged(); }   // ★ the ticket lapsed
+  const avail = srvAdminProtected || serverAdminPw || galAdminHeld();
+  k.hidden = !avail;
+  k.textContent = galManaging ? 'MANAGING' : 'ADMIN';
+  k.classList.toggle('on', galManaging);
+  k.setAttribute('aria-pressed', galManaging ? 'true' : 'false');
+  k.title = galManaging ? 'Managing this gallery — press to leave admin mode' : 'Manage this gallery (delete items) — needs the admin password';
+  if (!avail) ($('galPwRow') as HTMLFormElement).hidden = true;
+}
+function galSetManaging(on: boolean): void {
+  galManaging = on;
+  ($('galPwRow') as HTMLFormElement).hidden = true;
+  galAdminKeyPaint();
+  galMod.now()?.galAdminChanged();
+}
+function galAdminKeyPress(): void {
+  if (galManaging) {
+    // ★ leaving: a ticket only the gallery took goes with it; the landing's sign-in / a receiver admin session stays
+    if (galSelfTicket && !adminSignedInThisView && !(adminUnlocked && adminPassword)) clearAdminTicket();
+    galSelfTicket = false;
+    galSetManaging(false);
+    return;
+  }
+  if (galAdminHeld()) { galSetManaging(true); return; }
+  const f = $('galPwRow') as HTMLFormElement;
+  f.hidden = !f.hidden;
+  $('galPwMsg').textContent = '';
+  if (!f.hidden) ($('galPwInput') as HTMLInputElement).focus();
+}
+async function galAdminSignIn(): Promise<void> {
+  const input = $('galPwInput') as HTMLInputElement, go = $('galPwGo') as HTMLButtonElement, msg = $('galPwMsg');
+  const pw = input.value;
+  if (!pw) { msg.textContent = 'Enter the admin password.'; return; }
+  go.disabled = true; msg.textContent = 'Checking…';
+  try {
+    const q = await resolveAdminOverride(P(''), pw);
+    if (!q) { msg.textContent = 'This server has no admin password set.'; return; }
+    const r = await fetch(P(`/vibeserver/admin-ticket?${q}`), { cache: 'no-store' });
+    if (!r.ok) {
+      msg.textContent = r.status === 401 ? 'Wrong admin password — or too many attempts; wait a moment and try again.'
+        : r.status === 404 ? 'This server has no admin password set.' : 'This server cannot issue an admin session.';
+      return;
+    }
+    const j = await r.json();
+    saveAdminTicket(String(j.ticket || ''), Number(j.ttl) || 600);
+    if (!inAdminMode()) { msg.textContent = 'The server issued no admin session.'; return; }
+    input.value = '';   // ★ never left in the box
+    galSelfTicket = true;
+    if (!adminRenewing) {   // ★ the lease renews while this tab holds it (a long clean-up)
+      adminRenewing = true;
+      if (galStandalone) initAdmin(() => location.host, () => adminPassword);
+      startAdminTicketRenewal();
+    }
+    galSetManaging(true);
+  } catch { msg.textContent = 'Could not reach the server.'; }
+  finally { go.disabled = false; }
+}
+/** …and its proof for one request: the ticket (every process on the machine takes it), else a fresh nonce pair from THIS
+ *  page's process (P('')) — the one the delete goes to. '' = not admin. */
+async function galAdminAuth(): Promise<string> {
+  if (!galAdminOn()) return '';
+  const t = adminTicketQuery();
+  if (t) return t;
+  return adminPassword ? resolveAdminOverride(P(''), adminPassword) : '';
+}
 /** ★★ beta91 TELEMETRY CHARTS: a gallery path → its text, or null (not there / no gallery). */
 async function galleryText(path: string): Promise<string | null> {
   try { const r = await fetch(galUrl(path), { cache: 'no-store' }); return r.ok ? await r.text() : null; } catch { return null; }
@@ -21377,7 +21507,7 @@ async function translateSetup(o: { kind: string; title: string; body: string; bt
   };
 }
 function initGallery() {
-  $('galleryBtn').onclick = () => { togglePanel('galleryPanel'); if (isPanelOpen('galleryPanel')) galWith((g) => { g.galPageOne(); void g.renderGallery(1); }); };
+  $('galleryBtn').onclick = () => { togglePanel('galleryPanel'); galAdminKeyPaint(); if (isPanelOpen('galleryPanel')) galWith((g) => { g.galPageOne(); void g.renderGallery(1); }); };
   initGalleryPanel();
   $('decChan').onclick = () => lrptChanNext();   // ★★★ beta96 METEOR: the picture's channel (AUTO, composite, CH 1, 2, 4 …)
   $('decOutline').onclick = () => { setOutlineOn(!outlineOn()); decOutlinePaint(); };   // ★ …and the live picture's (the same choice)
