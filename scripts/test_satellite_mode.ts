@@ -16,7 +16,7 @@ import {
   parseSatVfoB, satVfoBMsg, SAT_VFOB_OFF_MSG, SAT_VFOB_KEY, satVfoBOffers, satVfoBHz, satDecView, satViewSwitch, satViewShown, satDecWord, satVfoBLine,
   satCwTail, satTextAppend, type SatInfo,
   satBeaconRows, satBeaconText, satOffText, satDecoderKey, SAT_BEACON_SKIM_HZ, SAT_BEACON_AUDIO_HALF_HZ, SAT_BEACON_EMPTY,
-  parseSatReadout, satDecLineShown,
+  parseSatReadout, satDecLineShown, satRowName,
 } from '../src/services/satellites';
 
 let fail = 0, pass = 0;
@@ -565,6 +565,16 @@ console.log('— ★★★ beta92 the wide telemetry pick: its passband, its par
   ok(parseSatReadout({ type: 'sat', state: 'OFF', why: 'Below the horizon', time: 'ok' })?.pickGone === undefined, 'LOS keeps the pick (no pickGone)');
   ok(satDecLineShown('attached') === '' && satDecLineShown('') === '' && satDecLineShown(null) === '' && satDecLineShown('SSTV · Robot 36') === 'SSTV · Robot 36',
      '"attached" is never the box\'s decoder line (it said "TRACK · attached"); a real status is');
+}
+
+{ // ★ b101 a pass row's NAME (Mac Ha 12-03: "ORBCOMM FM108 · ORB…") — the downlink's label only when it adds something
+  const two = (label: string, b = label) => ({ name: 'ORBCOMM FM108', tx: [{ label }, { label: b }] });
+  ok(satRowName(two('ORBCOMM'), { label: 'ORBCOMM' }) === 'ORBCOMM FM108', 'ORBCOMM FM108 · ORBCOMM → ORBCOMM FM108 (the label is a word of the name)');
+  ok(satRowName({ name: 'ISS', tx: [{ label: 'Voice' }, { label: 'APRS' }] }, { label: 'APRS' }) === 'ISS · APRS', 'ISS · APRS kept (the label tells the downlinks apart)');
+  ok(satRowName({ name: 'ISS', tx: [{ label: 'Voice' }] }, { label: 'Voice' }) === 'ISS', 'one downlink: the bare name');
+  ok(satRowName({ name: 'METEOR-M2 4', tx: [{ label: 'LRPT' }, { label: 'LRPT 80k' }] }, { label: 'LRPT 80k' }) === 'METEOR-M2 4 · LRPT 80k', 'a label with a word the name lacks is kept');
+  ok(satRowName({ name: 'FUNcube-1 (AO-73)', tx: [{ label: 'Telemetry' }, { label: 'funcube' }] }, { label: 'funcube' }) === 'FUNcube-1 (AO-73)', 'case does not matter');
+  ok(satRowName({ name: 'X', tx: [{ label: '' }, { label: 'B' }] }, { label: '' }) === 'X', 'an empty label adds nothing');
 }
 
 console.log(fail ? `\n${fail} FAILED, ${pass} passed` : `\nall ${pass} passed`);

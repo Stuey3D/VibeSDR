@@ -21,7 +21,7 @@
  *     element sets (test/fixtures/sat-preview/passes.json, written by vibeserver/gen-sat-preview-fixture.cpp).
  *
  *  ★ Pure: no DOM, no React — scripts/test_sat_preview.ts. */
-import type { GeoPt, SatList, SatPass, SatReadout, SatTrack } from './satellites';
+import { satRowName, type GeoPt, type SatList, type SatPass, type SatReadout, type SatTrack } from './satellites';
 import { skyBandOfHz, skyCellBounds, skyCellIndex, skyKindDecoded, skyPlotQuery, skyPlotXY, SKY_BAND_LABEL, SKY_KIND_LABEL, SKY_KINDS,
   type SkyBand, type SkyCell, type SkyCells, type SkyKind, type SkyPlotData } from '../utils/skyPlot';
 
@@ -433,7 +433,7 @@ export const previewId = (r: { norad: number; aos: number; tx: number }) => `${p
 export function passPreviewRow(r: { sat: { norad: number; name: string; tx: unknown[] }; tx: { label: string; hz: number; decoder?: string }; i: number;
                                     grey: boolean; up: boolean; next?: { aos: number; los: number } }, rxKnown: boolean): PassPreviewRow | null {
   if (r.grey || r.up || !r.next || !rxKnown) return null;
-  return { norad: r.sat.norad, tx: r.i, name: r.sat.tx.length > 1 ? `${r.sat.name} · ${r.tx.label}` : r.sat.name, hz: r.tx.hz,
+  return { norad: r.sat.norad, tx: r.i, name: satRowName(r.sat, r.tx), hz: r.tx.hz,
            decoder: r.tx.decoder || undefined, aos: r.next.aos, los: r.next.los };
 }
 /** ▶ pressed: the row already previewing → back to live; a live pass on the pick → no preview, the note; else this one

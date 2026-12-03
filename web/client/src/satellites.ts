@@ -30,7 +30,7 @@ import {
   satRemindText, satRemindWhy, satTelemetryAbsentText, satTelemetryHead, satTelemetryHex, satTelemetryLine, satTelemetryMerge, satTxDetail, satUplinkText, satTxModeLabel,
   satMapOverlay, type SatMapOverlay, type SatReminder, type SatTelemetry,
   globeScene, satAltKm, satBoxSize, satPassQuality, satPassText, satCorrectedHz, satCountdownText, satCreditText, satHzText, satListEveryMs, satModeRows,
-  satStateWord, satSyncedText, satTxCreditText, satWhenText, txText, txUse,
+  satStateWord, satSyncedText, satTxCreditText, satRowName, satWhenText, txText, txUse,
   satCwTail, satDecView, satDecWord, satTextAppend, satViewShown, satViewSwitch, satVfoBLine, satVfoBOffers, SAT_VFOB_KEY, type SatVfoB,
   satBeaconText, SAT_BEACON_EMPTY, type SatBeaconList, txTuneHz,
   // ★★ beta94 SHOW — which satellites' passes the list shows (one set of rules with the app)
@@ -263,9 +263,23 @@ const CSS = `
   border:solid var(--btn-active-tx);border-width:0 2px 2px 0;transform:rotate(45deg)}
 #satPanel .sat-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;width:100%;text-align:left;border-radius:6px;
   margin:3px 0;padding:6px 8px;min-height:40px}
-#satPanel .sat-row .sat-n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#satPanel .sat-row .sat-w{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-#satPanel .sat-row .sat-f{grid-column:1/-1;color:var(--text-dim);font-size:12px}
+/* ★★ b101 LINE 1 (Mac Ha 12-03: "ORBCOMM FM108 · ORB…  AOS 12:30 (in …" — the AOS cut while the space above the keys sat
+ *  empty). Line 1 spans the whole row; the keys sit beside the lines under it (the subgrid below). At rest the NAME gives
+ *  way (ellipsis) and the AOS + countdown never do — when even they do not fit they drop to their own line. Too long for
+ *  the row with motion allowed: .mq — one line, a ping-pong scroll (armLine1), running only while the row is on screen. */
+#satPanel .sat-row .sat-l1{grid-column:1/-1;min-width:0;overflow:hidden}
+#satPanel .sat-row .sat-l1i{display:flex;flex-wrap:wrap;column-gap:10px;min-width:0}
+#satPanel .sat-row .sat-n{flex:1 1 7em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#satPanel .sat-row .sat-w{flex:0 1 auto;margin-left:auto;text-align:right;font-variant-numeric:tabular-nums}
+#satPanel .sat-row .sat-l1.mq .sat-l1i{flex-wrap:nowrap;width:max-content}
+#satPanel .sat-row .sat-l1.mq .sat-n{flex:0 0 auto;overflow:visible}
+#satPanel .sat-row .sat-l1.mq .sat-w{white-space:nowrap;margin-left:0}
+#satPanel .sat-row .sat-l1.mq.run .sat-l1i{animation:satL1 var(--mqs,12s) linear infinite}
+@keyframes satL1{0%,15%{transform:translateX(0)}45%,62%{transform:translateX(var(--dx))}92%,100%{transform:translateX(0)}}
+@media (prefers-reduced-motion: reduce){#satPanel .sat-row .sat-l1.mq.run .sat-l1i{animation:none}}
+#satPanel details:not([open]) .sat-row .sat-l1.mq.run .sat-l1i{animation:none}
+#satPanel .sat-row .sat-b{grid-column:1/-1;display:flex;flex-direction:column;gap:2px;min-width:0}
+#satPanel .sat-row .sat-f{color:var(--text-dim);font-size:12px}
 #satPanel .sat-row.grey{opacity:.5;cursor:default}
 #satPanel .sat-row.up .sat-w{color:var(--amber)}
 /* ★★ THE PASS's RATING, shaded like n2yo's legend (Stuart 11-21) — from the pass's highest elevation (satPassQuality) */
@@ -277,9 +291,30 @@ const CSS = `
 /* ★★ 1.6 REMIND — the key beside each pass row (hidden where a pick would disturb anyone), the lead-time choice */
 #satPanel .sat-rw{display:flex;gap:6px;align-items:stretch}
 #satPanel .sat-rw .sat-row{flex:1 1 auto;min-width:0}
+#satPanel .sat-keys{display:flex;gap:6px;align-items:center;flex:0 0 auto}
+#satPanel .sat-keys:empty{display:none}
+/* ★★ b101 the keys BESIDE THE LINES UNDER LINE 1, line 1 over the whole row: the row's button spans both columns and both
+ *  rows, its line 1 and body (sat-b) on the row's own tracks (subgrid), the keys in the second row's right-hand cell. A
+ *  browser without subgrid keeps the keys beside the whole button, as before (line 1 still never cuts the AOS). */
+@supports (grid-template-rows: subgrid){
+  #satPanel .sat-rw{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;gap:0}
+  #satPanel .sat-rw .sat-row{grid-column:1/-1;grid-row:1/-1;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;row-gap:2px;column-gap:10px}
+  #satPanel .sat-rw .sat-row .sat-b{grid-column:1/2}
+  #satPanel .sat-rw .sat-keys{grid-column:2;grid-row:2;align-self:center;position:relative;z-index:1;margin:4px 8px 6px 0}
+}
+/* ★★ b101 very large text in a narrow window (Android font scale ~1.5+ at 360 px): beside the keys the frequency line would
+ *  be a word a line — the keys go under it instead, right-aligned (em: the query follows the text size, not the device) */
+#satPanel [data-s="rows"]{container-type:inline-size}
+@supports (grid-template-rows: subgrid){
+  @container (max-width: 18em){
+    #satPanel .sat-rw{grid-template-rows:auto auto auto}
+    #satPanel .sat-rw .sat-row .sat-b{grid-column:1/-1}
+    #satPanel .sat-rw .sat-keys{grid-column:1/-1;grid-row:3;justify-self:end;margin-top:2px}
+  }
+}
 #satPanel .sat-rem{flex:0 0 auto;align-self:center;font-size:11px !important;padding:2px 7px !important;min-height:30px;letter-spacing:.04em;white-space:nowrap}
 /* ★★★ beta96 SCHEDULE: the row's schedule line, the keys' pair, the session / overlap / status lines */
-#satPanel .sat-row .sat-s{grid-column:1/-1;color:var(--amber);font-size:12px}
+#satPanel .sat-row .sat-s{color:var(--amber);font-size:12px}
 #satPanel .sat-row .sat-s.skip{color:var(--text-dim)}
 #satPanel .sat-sk{display:flex;flex-direction:column;gap:4px;align-self:center}
 #satPanel .sat-sline{font-size:12px;margin:6px 0 2px}
@@ -426,6 +461,8 @@ export class SatPanel {
   private remTimer = 0;
   private rowsKey = '';                    // ★ the timetable's markup with the countdowns left out — see render()
   private rowWhen: HTMLElement[] = [];     // ★ each row's countdown, written in place between rebuilds
+  /** ★★ b101 line 1's scroll runs only on a row that is on screen (no frames for rows scrolled away or a hidden panel) */
+  private l1Io: IntersectionObserver | null = null;
   private globeKey = '';                   // ★ what the half-globe last drew — see drawGlobe()
   private lead = 2;
   /** ★★ beta94 SHOW — which satellites' passes the list shows (null = All), remembered in this browser by NORAD number */
@@ -1026,7 +1063,7 @@ export class SatPanel {
     const pvRows: PassPreviewRow[] = [];
     for (const r of rows.slice(0, 160)) {   // ★ 2026-11-24 every pass is a row now (was 40)
       const sel = !r.later && ((this.picked && this.picked.norad === r.sat.norad && this.picked.tx === r.i) || (this.pending && this.pending.norad === r.sat.norad && this.pending.tx === r.i));
-      const name = r.sat.tx.length > 1 ? `${r.sat.name} · ${r.tx.label}` : r.sat.name;
+      const name = satRowName(r.sat, r.tx);   // ★ b101 no "ORBCOMM FM108 · ORBCOMM"
       const inactive = r.tx.status === 'inactive' ? ' · INACTIVE' : '';
       // ★★ 1.6 REMIND — only where a pick disturbs nobody (the server's pickPrivate), on a hearable row with a pass to come;
       //    hidden, not greyed, everywhere else
@@ -1044,11 +1081,13 @@ export class SatPanel {
       if (pr) pvRows.push(pr);
       h += `<div class="sat-rw"><button class="sat-row${r.grey ? ' grey' : ''}${r.up ? ' up' : ''}${sel ? ' on' : ''}" data-act="pick" data-norad="${r.sat.norad}" data-tx="${r.i}"`
         + (r.grey ? ` aria-disabled="true" data-why="${esc(r.why)}" title="${esc(r.why)}"` : ` title="${esc((r.tx.note || r.tx.label) + ' — tune there' + (this.autoDoppler ? ' and correct the Doppler' : ''))}"`)
-        + `><span class="sat-n">${esc(name)}</span><span class="sat-w">\u0000${whens.push(satWhenText(r, now)) - 1}\u0000</span>`
-        + `<span class="sat-f">${esc(satTxDetail(r.tx))}${inactive}${r.grey ? ' — ' + esc(r.why) : ''}${r.grey ? '' : qualityHtml(r.pass)}</span>`
+        // ★★ b101 (Mac Ha 12-03): LINE 1 — name + AOS + countdown — spans the whole row, above the keys (sat-l1; the keys sit
+        //    beside the lines under it, sat-b). Too long for the row: it scrolls (armLine1), never cutting the AOS
+        + `><span class="sat-l1"><span class="sat-l1i"><span class="sat-n">${esc(name)}</span><span class="sat-w">\u0000${whens.push(satWhenText(r, now)) - 1}\u0000</span></span></span>`
+        + `<span class="sat-b"><span class="sat-f">${esc(satTxDetail(r.tx))}${inactive}${r.grey ? ' — ' + esc(r.why) : ''}${r.grey ? '' : qualityHtml(r.pass)}</span>`
         + (vd ? `<span class="sat-vd" title="${esc(PASS_GRADE_WORD[vd.grade])}"><i class="g-${vd.grade}"></i>${esc(vd.text)}</span>` : '')
         + (se ? `<span class="sat-s${slot?.state === 'skipped' ? ' skip' : ''}">${esc(sess.kind === 'remind' ? 'SCHEDULED · reminds you (another listener is on this dial)' : satSchedRowText(se, slot, sEntries))}</span>` : '')
-        + `</button>`
+        + `</span></button><span class="sat-keys">`
         + (pr ? `<button class="sat-pvb${pvOn ? ' on' : ''}" data-act="pv" data-key="${esc(previewId(pr))}" data-norad="${pr.norad}" data-tx="${pr.tx}" data-aos="${pr.aos}" data-los="${pr.los}"`
             + ` aria-pressed="${pvOn}" title="${esc(pvOn ? PASS_PREVIEW_STOP : PASS_PREVIEW_WHAT)}" aria-label="${esc(pvOn ? PASS_PREVIEW_STOP : 'Preview this pass')}">${PASS_PLAY_GLYPH}</button>` : '')
         + (offer ? `<button class="sat-rem${held ? ' on' : ''}" data-act="remind" data-norad="${r.sat.norad}" data-tx="${r.i}" aria-pressed="${!!held}"`
@@ -1058,7 +1097,7 @@ export class SatPanel {
             + ` title="${esc(se ? SAT_SCHED_CANCEL_WHAT : satOnSharedDial(sess) ? SAT_SCHED_SHARED_NOTE : SAT_SCHED_SET_WHAT)}" aria-label="${esc(se ? SAT_SCHED_CANCEL_WHAT : 'Schedule this pass: tune at AOS, back after LOS')}">${esc(satSchedKeyText(!!se))}</button>`
             + (se && slot?.over.length ? `<button class="sat-rem${se.prio ? ' on' : ''}" data-act="prio" data-key="${esc(se.key)}" aria-pressed="${!!se.prio}" title="${esc(SAT_SCHED_PRIO_WHAT)}">${esc(satSchedPrioText(!!se.prio))}</button>` : '')
             + `</span>` : '')
-        + `</div>`;
+        + `</span></div>`;
     }
     this.pv.askRows(pvRows);   // ★★★ beta97 the first few rows' tracks, one a second, for their verdicts
     if (pvRows.length) h = `<div class="sat-pvhint sat-dim" data-s="pvhint">${esc(PASS_PREVIEW_HINT)}</div>` + h;   // ★★★ beta97 the help line
@@ -1076,16 +1115,51 @@ export class SatPanel {
      *  pass rising, a pick, a reminder, the list); otherwise only each countdown's text is written. */
     if (h !== this.rowsKey) {
       this.rowsKey = h;
+      this.l1Io?.disconnect();   // ★ b101 the old rows' lines go with them
       this.sRows.innerHTML = h.replace(/\u0000(\d+)\u0000/g, (_m, i) => esc(whens[Number(i)]));
       this.rowWhen = Array.from(this.sRows.querySelectorAll<HTMLElement>('.sat-w'));
     } else {
-      whens.forEach((w, i) => { const el = this.rowWhen[i]; if (el && el.textContent !== w) el.textContent = w; });
+      whens.forEach((w, i) => {
+        const el = this.rowWhen[i];
+        if (!el || el.textContent === w) return;
+        const longer = (el.textContent || '').length !== w.length;
+        el.textContent = w;
+        if (longer) delete (el.closest('.sat-l1') as HTMLElement | null)?.dataset.mq;   // ★ b101 a new width: measured again
+      });
     }
+    this.armLine1();
     const summary = this.sList.querySelector('summary')!;
     const sumText = this.picked ? 'ALL SATELLITES' : 'SATELLITES';
     if (summary.textContent !== sumText) summary.textContent = sumText;
     const credit = satCreditText(this.list, now), txc = satTxCreditText(this.list);
     this.sCredit.textContent = credit ? credit + (txc ? ' · ' + txc : '') : '';
+  }
+
+  /** ★★ b101 LINE 1 TOO LONG FOR THE ROW → IT SCROLLS (Stuart 12-03: "and scroll if needed"), the DAB live text's way
+   *  (main.ts dabArmMarquee): each line measured ONCE while the list is showing (a hidden one measures zero), again only when
+   *  its countdown changes length or the window resizes. Reduced motion: no scroll — the name gives way, never the AOS. */
+  private armLine1() {
+    if (!this.sRows.offsetParent) return;
+    const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!this.l1Io && typeof IntersectionObserver === 'function') {
+      this.l1Io = new IntersectionObserver((es) => { for (const e of es) (e.target as HTMLElement).classList.toggle('run', e.isIntersecting); });
+      addEventListener('resize', () => this.sRows.querySelectorAll<HTMLElement>('.sat-l1[data-mq]').forEach((l) => delete l.dataset.mq));
+    }
+    for (const box of Array.from(this.sRows.querySelectorAll<HTMLElement>('.sat-l1:not([data-mq])'))) {
+      const n = box.querySelector<HTMLElement>('.sat-n'), w = box.querySelector<HTMLElement>('.sat-w');
+      if (!n || !w) continue;
+      box.dataset.mq = '1';
+      box.classList.remove('mq');
+      // the line's natural width: the whole name, the gap, the whole AOS + countdown on one line
+      const ws = w.style.whiteSpace; w.style.whiteSpace = 'nowrap';
+      const over = n.scrollWidth + 10 + w.scrollWidth - box.clientWidth;
+      w.style.whiteSpace = ws;
+      if (still || over <= 2 || !this.l1Io) { this.l1Io?.unobserve(box); continue; }
+      box.style.setProperty('--dx', `-${Math.ceil(over)}px`);
+      box.style.setProperty('--mqs', `${Math.max(8, Math.min(40, over / 10.8)).toFixed(1)}s`);   // ~36 px/s each way (30 % of the cycle), the DAB pace
+      box.classList.add('mq');
+      this.l1Io.observe(box);
+    }
   }
 
   /** ★★★ beta96 THE WATCH VIEW (single mode: satellites): the pass now / next with its countdown, what the radio is doing,
