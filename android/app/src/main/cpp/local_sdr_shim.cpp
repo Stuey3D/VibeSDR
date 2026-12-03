@@ -8317,7 +8317,24 @@ static std::string vsLandingLinksJson() {
                 q.sinceUtc = now - vibecommunity::kShipsSinceSec; q.rangeKm = 0; q.rxLat = NAN; q.rxLon = NAN; q.tracks = false; q.limit = 8;
                 for (const auto& rec : vibeais::store::read(g.dir(), q)) if (rec.lat != vibeais::store::kNoPos) { mapHas = true; break; }
             }
-            if (!mapHas && gal) mapHas = !g.names("sondes").empty() || !g.names("vormap").empty();
+            /* ★★ 12-03 (Stuart, Pi 500: the directory showed MAPS, the landing did not, and the link dropped him on a
+             *  landing with no map key): a sonde / VOR day card counts only while the map would still draw it — the same
+             *  keep the clients use (storedLayers.ts STORED_SPEC: sondes 24 h, VOR stations 7 days). A 42-hour-old
+             *  sonde card had made this true for the directory while the landing's own offer said nothing to show.
+             *  The card's time is its name's UTC stamp (YYYYMMDD-HHMMSS-…, the item's `t`); names() is oldest first. */
+            if (!mapHas && gal) {
+                auto fresh = [&](const char* kind, int64_t keepSec) {
+                    const std::vector<std::string> ns = g.names(kind);
+                    for (auto it = ns.rbegin(); it != ns.rend(); ++it) {
+                        struct tm tm{};
+                        if (it->size() < 15 || !strptime(it->substr(0, 15).c_str(), "%Y%m%d-%H%M%S", &tm)) continue;
+                        const int64_t t = (int64_t)timegm(&tm);
+                        return now - t <= keepSec;   // ★ the newest card decides
+                    }
+                    return false;
+                };
+                mapHas = fresh("sondes", 86400) || fresh("vormap", 7 * 86400);
+            }
         }
     }
     bool serverPin; { std::lock_guard<std::mutex> lk(g_vsMtx); serverPin = !g_vsSecret.empty(); }   // ★★★ the WHOLE server's PIN, not a radio's
