@@ -18,10 +18,20 @@
 //      3. CFAR, PER BAND OF 32 ROWS: each orientation's response is scored against that band's own median and MAD (the
 //         robust spread). A texture that fills the band — bars, moiré, zig-zag, the streaky row noise of a weak chart —
 //         IS the band's spread, so it scores nothing; a stroke stands out of it. z = |R − median| / (1.4826 · MAD).
-//      4. per 64×64 tile (128 chart pixels), the fraction of pixels with z > 6 at any orientation. The chart's score is
+//      4. per 64×64 tile (128 chart pixels), the fraction of pixels with z > 4 at any orientation. The chart's score is
 //         the BEST tile — structure in one region is enough.
-//    The gallery's charts measured (best tile): every chart with a visible stroke ≥ 0.0107; every static page ≤ 0.0059
-//    except one dark moiré page (0.0132, a 3000-line run on 13918 kHz). kKeep sits between with room either side.
+//
+// ★★★ A LAST-RESORT NET, NOT A FILTER (Stuart 2026-12-03: "I don't like the dropping"). The first gate (12-02) counted
+//    z > 6 and kept at 0.008: no static page passed, but FAINT real charts scored 0.000–0.006 alongside them — Athens'
+//    thin coasts, Boston's header under the radar bars, Tokyo's grid, grainy Northwood 4610 strips — and were lost (a
+//    per-station history was bolted on to rescue some; it is gone). Now that the decoder no longer turns static into
+//    charts (radiofax.cpp: zero-shift likeness, probation, the static tail trimmed), the gate leans to KEEPING: z > 4
+//    sees the faint strokes, and kKeep sits well under the faintest chart a person kept.
+//    Measured (best tile, z > 4): the 18 charts kept by eye in ~/VibeSDR-test-audio/wefax-noise-gate ≥ 0.0215 (Tokyo
+//    13988.5's faint grid; every other ≥ 0.037); the 30 charts of the RX888's first night on the new decoder ≥ 0.126;
+//    every chart the old gate kept in the 708-chart RX888 gallery ≥ 0.015. The 292 static pages deleted on 12-03: 236
+//    still score under 0.015 and are dropped; 56 — bars that start or stop part-way, moiré with a seam — score over it
+//    and would be kept. Those came from the old decoder's toneless starts, which no longer happen.
 //
 // ★ COST: 12 × 33 adds a half-resolution pixel — a 1809 × 1300 chart ~0.25 G adds, a 3000-line run ~0.5 G; auto-
 //   vectorised, once per chart, on the decoder's thread (never the audio thread). Memory: the half-resolution chart as
@@ -41,8 +51,8 @@ constexpr int    kAngles    = 12;     // orientations, 15° apart
 constexpr int    kBand      = 32;     // rows (half resolution) a CFAR band
 constexpr int    kColBlock  = 64;     // rows (half resolution) a column-mean block
 constexpr int    kTile      = 64;     // tile edge (half resolution) = 128 chart pixels
-constexpr double kZ         = 6.0;    // a pixel this far out of its band's spread is a stroke
-constexpr double kKeep      = 0.008;  // best tile's stroke fraction at or above which the chart is KEPT
+constexpr double kZ         = 4.0;    // a pixel this far out of its band's spread is a stroke (faint ones too; 12-03)
+constexpr double kKeep      = 0.015;  // best tile's stroke fraction at or above which the chart is KEPT (faintest kept chart 0.0215)
 constexpr int    kMinRows   = 32;     // a chart under 64 lines is not judged (kept)
 
 struct Score {
