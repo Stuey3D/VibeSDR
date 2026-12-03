@@ -485,36 +485,62 @@ int main() {
         ok(std::get<1>(sam) <= 3750 && std::get<0>(sam) >= 3000 && std::get<2>(sam) <= 1, "SAM: both edges inside the skirts, steady");
         ok(std::get<1>(am) <= 3750 && std::get<0>(am) >= 3000 && std::get<2>(am) <= 1, "AM (envelope): the same");
     }
-    /* ★★★ b101 THE DJ BETWEEN SONGS (Stuart 12-03 08:20: "when a DJ would speak between songs it would often drop to 2.5k
-     *  when 3.5k would have been the better choice … the narrowing doesn't have to be TOO aggressive"). A weak station
-     *  (~10 dB core S/N): music with audio to 5 kHz, then 30 s of talk (audio to 3 kHz), music, 45 s of talk, music.
-     *  local15 dropped to 3.25–3.5 kHz in every link and lagged back in the next song. The gentle noise edge (a band's
-     *  90th percentile over a minute) holds the music's width through the talk. A talk-only station still comes in —
-     *  to ~3 kHz (Stuart: "say 3K"), never the 2.5 that only another station's signal may take it to. */
+    /* ★★★ b101 THE DJ BETWEEN SONGS (Stuart 12-03: "I don't mind it narrowing on a DJ talking, it just needs to be less
+     *  aggressive — if a song kept it at say 6K, a DJ shouldn't drop it to 2.5K, it should drop to maybe 3.5–4K, and only
+     *  really if the signal is weak … A strong signal like BBC R5 should stay wide"; and "the DJ talking is where you hear
+     *  [crosstalk] creeping in, and that's where the narrowing helps"). Music with audio to 6 kHz, then 30 s of talk
+     *  (audio to 3 kHz), music, 45 s of talk, music:
+     *    weak (~10 dB): the songs ~6 kHz, the talk 3.5–4 kHz, back with the next song (local15: 3.25–3.5 every link);
+     *    strong (~30 dB): no move at all;
+     *    weak-ish with a neighbour 9 kHz up at the station's own level, its skirt from 3.5 kHz (masked by the songs,
+     *      heard in the talk): in the talk that side comes in to the skirt, under the 3.5 kHz talk floor.
+     *  And a talk-only weak station comes in to ~3 kHz. */
     {
-        auto run = [&](bool talkOnly) {
-            struct Seg { double secs, top; char k; } segs[] = { {60, 5000, 'M'}, {30, 3000, 'S'}, {45, 5000, 'M'}, {45, 3000, 'S'}, {40, 5000, 'M'} };
+        struct DjRun { float musMin = 1e9f, musMax = 0, talkMin = 1e9f, talkMax = 0, upTalkMin = 1e9f, last = 0; int moves = 0; };
+        auto run = [&](bool talkOnly, double noise, double nbr) {
+            struct Seg { double secs, top; char k; } segs[] = { {60, 6000, 'M'}, {30, 3000, 'S'}, {45, 6000, 'M'}, {45, 3000, 'S'}, {40, 6000, 'M'} };
             std::vector<double> prog; std::string lab; unsigned seed = 700;
             for (auto& s : segs) { auto p = programme(s.secs, seed++, talkOnly ? 3000 : s.top); prog.insert(prog.end(), p.begin(), p.end());
                                    lab += std::string((size_t)s.secs, s.k); }
             std::vector<std::complex<double>> z(prog.size(), {0, 0});
             addAm(z, prog, FC, 1.0, 0.3);
-            const auto iq = toF(z, 0.25, 77);
-            const AmRun r = runAmAuto(iq, M::SAM, FC, 14000);
-            float musMin = 1e9f, musMax = 0, talkMin = 1e9f; int moves = 0;
-            for (size_t t = 30; t < r.widths.size() && t < lab.size(); ++t) {
-                (lab[t] == 'M' ? musMin : talkMin) = std::min(lab[t] == 'M' ? musMin : talkMin, r.widths[t]);
-                if (lab[t] == 'M') musMax = std::max(musMax, r.widths[t]);
-                moves += r.widths[t] != r.widths[t - 1];
+            if (nbr > 0) addAm(z, programme(prog.size() / FS, 999, 5500), FC + 9000.3, nbr, 0.3);
+            const auto iq = toF(z, noise, 77);
+            std::vector<std::pair<float, float>> e;
+            RxPipeline::Callbacks cb; cb.ctx = nullptr; cb.audio = [](void*, const float*, int, int, int) {};
+            RxPipeline p; p.setMeasureThread(false); p.start(FS, 1024, 20.0, 48000, cb);
+            p.setAmAutoBandwidth(true); p.setTune(FC, M::SAM, 14000);
+            for (size_t i = 0; i < iq.size(); i += 4800) {
+                p.feed(reinterpret_cast<const cf32*>(iq.data() + i), (int)std::min<size_t>(4800, iq.size() - i));
+                if ((i / 4800) % 10 == 9) { const auto st = p.amSyncStatus(); e.emplace_back(st.edgeLoHz, st.edgeHiHz); }
             }
-            return std::make_tuple(musMin, musMax, talkMin, moves, r.widths.back());
+            p.stop();
+            DjRun r;
+            for (size_t t = 30; t < e.size() && t < lab.size(); ++t) {
+                const float w = std::max(e[t].first, e[t].second);
+                // the steady part of each segment: its last 10 s (the edge follows the programme, not ahead of it)
+                const bool tail = t + 10 >= lab.size() || lab[t + 10] != lab[t];
+                if (tail) {
+                    if (lab[t] == 'M') { r.musMin = std::min(r.musMin, w); r.musMax = std::max(r.musMax, w); }
+                    else { r.talkMin = std::min(r.talkMin, w); r.talkMax = std::max(r.talkMax, w); r.upTalkMin = std::min(r.upTalkMin, e[t].second); }
+                }
+                if (t >= 40) r.moves += e[t] != e[t - 1];
+            }
+            r.last = std::max(e.back().first, e.back().second);
+            return r;
         };
-        const auto dj = run(false), talk = run(true);
-        std::printf("   weak station, music + DJ links (30 s → 220 s): music %.2f…%.2f kHz, talk ≥ %.2f kHz, %d moves; talk-only station: %.2f kHz\n",
-                    std::get<0>(dj) / 1000, std::get<1>(dj) / 1000, std::get<2>(dj) / 1000, std::get<3>(dj), std::get<4>(talk) / 1000);
-        ok(std::get<2>(dj) >= std::get<0>(dj) && std::get<3>(dj) == 0, "a DJ's talk between songs does not pull the edge in (0 moves through two links)");
-        ok(std::get<0>(dj) >= 4500, "…and the songs keep their treble (≥ 4.5 kHz)");
-        ok(std::get<4>(talk) >= 3000 && std::get<4>(talk) <= 3500, "a talk-only weak station still comes in — to ~3 kHz, not 2.5");
+        const DjRun weak = run(false, 0.25, 0), strong = run(false, 0.02, 0), xt = run(false, 0.1, 1.0), talk = run(true, 0.25, 0);
+        std::printf("   DJ links, weak station: songs %.2f…%.2f kHz, talk %.2f…%.2f kHz, %d moves\n", weak.musMin / 1000, weak.musMax / 1000,
+                    weak.talkMin / 1000, weak.talkMax / 1000, weak.moves);
+        std::printf("   DJ links, strong station: songs %.2f…%.2f kHz, talk %.2f…%.2f kHz, %d moves\n", strong.musMin / 1000, strong.musMax / 1000,
+                    strong.talkMin / 1000, strong.talkMax / 1000, strong.moves);
+        std::printf("   DJ links + a neighbour 9 kHz up (heard in the talk): songs %.2f…%.2f, talk %.2f…%.2f, its side in talk %.2f kHz; talk-only weak station %.2f kHz\n",
+                    xt.musMin / 1000, xt.musMax / 1000, xt.talkMin / 1000, xt.talkMax / 1000, xt.upTalkMin / 1000, talk.last / 1000);
+        ok(weak.musMin >= 5500 && weak.talkMax <= 4000 && weak.talkMin >= 3500, "weak station: songs ~6 kHz, a DJ's talk 3.5–4 kHz (not 2.5), back with the songs");
+        ok(weak.moves <= 8, "…two clean steps per link, no hunting (≤ 8 moves in 180 s)");
+        ok(strong.moves == 0 && strong.musMin >= 8500, "a strong station stays wide through the talk (no move)");
+        ok(xt.upTalkMin <= 3500 && xt.musMin >= 5000, "crosstalk heard in the talk: that side comes in to the neighbour's skirt; the songs open it again");
+        ok(talk.last >= 3000 && talk.last <= 3500, "a talk-only weak station still comes in — to ~3 kHz, not 2.5");
     }
     /* ★★ b101 SANDWICHED (Stuart 12-03: "that station that had Panjab just above and another super strong one below it —
      *  the 2.5 really isolated it well"). Two stations 9 kHz either side mirror each other: the WHOSE-BAND test (the two
@@ -531,6 +557,19 @@ int main() {
             return std::make_pair(r.last.edgeLoHz, r.last.edgeHiHz);
         };
         const auto eq = run(1.0, 4500), sp = run(4.0, 6500);
+        {   // ★ and HOLD there through songs and talk (Stuart: 549 between 540 and Panjab at 2.5 kHz was right, and held "even
+            //   during a song" — the walls are not the talk rule's to open)
+            const double secs = 120;
+            std::vector<std::complex<double>> z((size_t)(secs * FS), {0, 0});
+            auto prog = programme(60, 641, 6000), p2 = programme(60, 642, 3000); prog.insert(prog.end(), p2.begin(), p2.end());
+            addAm(z, prog, FC, 1.0, 0.3);
+            addAm(z, programme(secs, 643, 6500), FC + 9000.7, 4.0, 0.3);
+            addAm(z, programme(secs, 644, 6500), FC - 8999.6, 4.0, 0.3);
+            const AmRun r = runAmAuto(toF(z, 0.05, 645), M::SAM, FC, 14000);
+            const float mx = *std::max_element(r.widths.begin() + 25, r.widths.end());
+            std::printf("   sandwiched, songs then talk, 120 s: widest after 25 s %.2f kHz, %d changes after 25 s\n", mx / 1000, changes(r.widths, 25));
+            ok(mx <= 2750 && changes(r.widths, 25) == 0, "sandwiched between two strong neighbours: 2.5 kHz and HELD through the songs and the talk");
+        }
         std::printf("   neighbours both sides, SAME level as the station: %.2f / %.2f kHz; 12 dB up, audio to 6.5 kHz: %.2f / %.2f kHz\n",
                     eq.first / 1000, eq.second / 1000, sp.first / 1000, sp.second / 1000);
         ok(eq.first <= 4500 && eq.second <= 4500 && eq.first >= 3500, "same-level neighbours both sides: both edges inside their skirts (≤ 4.5 kHz)");
@@ -582,15 +621,18 @@ int main() {
             std::printf("   549 kHz SAM, %zu s from 5/5 kHz: upper %.2f…%.2f kHz, %d moves (10 s → end; first 10 s %.2f…); "
                         "lower %.2f…%.2f kHz, %d moves\n", e.size(), up.mn / 1000, up.mx / 1000, up.moves, upAll.mx / 1000,
                         lo.mn / 1000, lo.mx / 1000, lo.moves);
-            ok(up.mn == 4500.0f && up.mx == 4500.0f && up.moves == 0,
-               "549: the upper edge sits just inside Panjab's skirt — 4.5 kHz from 10 s to the end of 480 s, not one move");
-            ok(lo.mn >= 5000.0f, "549: the lower edge never narrows on CNR5's own weak treble (local15: 2.5 kHz for 368 s)");
+            Tr upHead = trace(std::vector<std::pair<float, float>>(e.begin(), e.begin() + std::min<size_t>(220, e.size())), 10, true);
+            std::printf("   549: upper over 10–220 s (CNR5 with treble) %.2f…%.2f kHz, %d moves\n", upHead.mn / 1000, upHead.mx / 1000, upHead.moves);
+            ok(upHead.mn == 4500.0f && upHead.mx == 4500.0f && upHead.moves == 0,
+               "549: the upper edge sits just inside Panjab's skirt — 4.5 kHz, steady, while CNR5 has treble (10–220 s)");
+            ok(up.mx <= 4500.0f && up.mn >= 3500.0f, "549: …never past Panjab's wall, and in CNR5's talk later never under 3.5 kHz");
+            ok(lo.mn >= 3500.0f, "549: the lower edge never under 3.5 kHz on CNR5's own weak treble (local15: 2.5 kHz for 368 s)");
             ok(lo.mx <= 7750.0f, "549: …nor runs onto 540's carrier at −9 kHz (a whistle): ≤ 7.75 kHz");
-            ok(lo.moves <= 1, "549: the lower edge is steady (≤ 1 move)");
+            ok(lo.moves + up.moves <= 32, "549: two-state, no hunting (≥ 15 s in each talk spell)");
             const auto ea = edgesOf(a549, M::AM, 14000);
             const Tr am = trace(ea, 10, true);
             std::printf("   549 kHz AM (envelope) from 7 kHz: %.2f…%.2f kHz, %d moves\n", am.mn / 1000, am.mx / 1000, am.moves);
-            ok(am.mn == 4500.0f && am.mx == 4500.0f, "549 AM: one symmetric cut at the neighbour's wall, 4.5 kHz throughout");
+            ok(am.mx == 4500.0f && am.mn >= 3500.0f, "549 AM: one symmetric cut, never past the neighbour's wall (4.5 kHz), never under 3.5");
         }
         /* 540 kHz by day (Stuart 12-03 11:52: "a signal this weak should drop to say 3K" — local17 showed 7.5 kHz, walled
          *  only by 531/549's carriers): the programme barely over the noise (1.5–3.5 kHz p90 −1…−3 dB). From the listener's
@@ -605,6 +647,26 @@ int main() {
             ok(lo.mx <= 3250 && up.mx <= 3250 && lo.mn >= 3000 && up.mn >= 3000 && lo.moves + up.moves == 0,
                "540: a station barely over the noise comes in to ~3 kHz within 15 s of the tune and stays (local17: 7.5 kHz)");
         }
+        /* 6160 kHz just tuned (Stuart 12-03 12:44: "auto bandwidth still catching an edge spike" — 6165's carrier at +5 kHz on
+         *  the 5 kHz edge; 12:47 "it widened up to 7.5K before dropping to 4.5K … it should've dropped without widening
+         *  first"). The carrier walls the edge within 3 s of the tune (local19: 27 s), and no capture's edge ever goes
+         *  wider on the way in than where it then settles: in the first 40 s it only ever comes IN. */
+        auto noOvershoot = [](const std::vector<std::pair<float, float>>& e) {
+            for (size_t t = 1; t < std::min<size_t>(40, e.size()); ++t) if (e[t].first > e[t - 1].first || e[t].second > e[t - 1].second) return false;
+            return true;
+        };
+        const auto a6160 = load(dir + "/am-autobw-edge-6160/sw_6160000_48000.cu8", 210);
+        if (a6160.size() < (size_t)(200 * FS)) std::printf("   6160 kHz capture: NOT RUN (not found under %s)\n", dir.c_str());
+        else {
+            for (double bw : { 10000.0, 14000.0 }) {
+                const auto e = edgesOf(a6160, M::SAM, bw);
+                size_t tw = 0; while (tw < e.size() && e[tw].second > 4250.0f) ++tw;
+                std::printf("   6160 kHz SAM from %.0f kHz: upper walled (≤ 4.25) at %zu s; at 3 s %.2f/%.2f kHz\n", bw / 2000, tw + 1, e[2].first / 1000, e[2].second / 1000);
+                ok(tw + 1 <= 3 && noOvershoot(e), "6160: 6165's carrier walls the edge within 3 s of the tune, and it never widens on the way in");
+            }
+        }
+        if (a549.size() >= (size_t)(400 * FS)) ok(noOvershoot(edgesOf(a549, M::SAM, 10000)), "549: no widen-then-narrow on the way in (first 40 s only comes in)");
+        if (a540.size() >= (size_t)(200 * FS)) ok(noOvershoot(edgesOf(a540, M::SAM, 14000)), "540: no widen-then-narrow on the way in");
         const auto a630 = load(dir + "/am-autobw-spikes-630/mw_630000_48000.cu8", 120);
         if (a630.size() < (size_t)(100 * FS)) std::printf("   630 kHz capture: NOT RUN (not found under %s)\n", dir.c_str());
         else {
@@ -616,9 +678,10 @@ int main() {
                 const bool upper = c.m != M::SAM_L;
                 const Tr t = trace(e, 20, upper);
                 std::printf("   630 kHz %-5s from 7 kHz: %.2f…%.2f kHz (20 s → end), %d moves\n", c.n, t.mn / 1000, t.mx / 1000, t.moves);
-                all = all && t.mx <= 4500.0f && t.mn >= 4000.0f;
+                all = all && t.mx <= 4500.0f && t.mn >= 3500.0f;
             }
             ok(all, "630: the ±4.83 kHz spurs stay out on every detector — ≤ 4.5 kHz from 20 s to the end, never wider");
+            ok(noOvershoot(edgesOf(a630, M::SAM, 14000)), "630: no widen-then-narrow on the way in");
         }
     }
     {   // retune keeps the width; AUTO off gives the listener's back

@@ -292,6 +292,8 @@ void SyncAm::retune() {
     wVotes_[0] = wVotes_[1] = 0; wDir_[0] = wDir_[1] = 0; holdDec_ = 0; wFirst_ = true;
     subFrames_ = 0; histPos_ = 0; histFill_ = 0; coreSt_ = coreLt_ = 0.0f;
     nHistPos_ = 0; nHistFill_ = 0; noiseEdge_ = 0.0f; midP90Db_ = 99.0f;
+    nHistSPos_ = 0; nHistSFill_ = 0; weak_ = 0.0f; talkEdge_ = 0.0f; xtalk_[0] = xtalk_[1] = 0.0f; talkMode_ = false; talkCnt_ = 0;
+    for (int b = 0; b < 64; ++b) xHits_[0][b] = xHits_[1][b] = 0.0f;
     for (int b = 0; b < 64; ++b) { bs_[0][b] = bs_[1][b] = bq_[0][b] = bq_[1][b] = bx_[b] = 0.0; corrE_[b] = modE_[0][b] = modE_[1][b] = 0.0f; }
     bN_ = 0; blocks_ = 0;
     for (int sd = 0; sd < 2; ++sd) { std::fill(bSt_[sd].begin(), bSt_[sd].end(), 0.0f);
@@ -317,6 +319,7 @@ void SyncAm::setAutoRange(double minHz, double maxHz, double startHz) {
     for (int sd = 0; sd < 2; ++sd) { bSt_[sd].assign((size_t)nbM_, 0.0f); bMin_[sd].assign((size_t)nbM_, 3.0e38f);
                                      bHist_[sd].assign((size_t)(6 * nbM_), 3.0e38f); }
     nHist_.assign((size_t)(kNoiseHist * nbM_), 0.0f);
+    nHistS_.assign((size_t)(kShortDec * nbM_), 0.0f);
     if (rfCut_) rfCut_->setBandwidth(0.0);
     retune();
 }
@@ -1107,7 +1110,19 @@ void SyncAm::decideWide_() {
     if (holdDec_ > 0) --holdDec_;
     /* ★ 4 s of evidence first, four whole seconds of minima among it: the first try (2.5 s, two seconds of minima) read
      *  the floor high before any trough had shown it and cut 6130 kHz to 3.75 kHz, then had to widen again. */
-    if (st_ != St::TRACK || mFrames_ < 40 || histFill_ < 4) return;
+    if (st_ != St::TRACK) return;
+    if (mFrames_ < 40 || histFill_ < 4) {
+        /* ★★ b101 THE WALLS' QUICK LOOK (Stuart 12-03 12:44, 6160 kHz just tuned: "still catching an edge spike" — 6165's
+         *  carrier at +5 kHz sat on the 5 kHz edge). A spur or a neighbour's carrier is a stationary line: it needs none
+         *  of the 4 s the noise floor does. From 1 s after a tune the lines are looked for, and a wall narrows the edge
+         *  AT ONCE (no CALM votes — a line does not come and go with the programme). */
+        if (mFrames_ >= 10 && spurOn_ && !std::getenv("VIBE_AMAUTO_NOSPUR")) {
+            findSpurs_();
+            double e[2]; spurEdges_(std::min(nbM_, 64), e);
+            for (int sd = 0; sd < 2; ++sd) snapToWall_(sd, e[sd]);
+        }
+        return;
+    }
     // ★ a pause or a deep fade says nothing about how wide the programme is: no vote either way (no pumping)
     if (coreLt_ > 0.0f && coreSt_ < 0.1f * coreLt_) return;
     const int nb = std::min(nbM_, 64), half = mN_ / 2;
@@ -1154,25 +1169,12 @@ void SyncAm::decideWide_() {
      *  9 kHz raster carrier a line too (549: both 540's and 558's), and a line well above the spurs' level gets a wider
      *  guard (kStrongLine); a neighbour's splatter (its interference term) — findNeighbours_. The pause / fade no-vote
      *  above and the CALM below are unchanged. */
-    constexpr double kSpurGuardHz = 300.0;
     char stopSide[2] = { '-', '-' };   // (the trace: 's' = that side's edge is a spur's / carrier's wall)
-    auto wallFor = [&](int sd) -> double {
-        if (spurF_[sd] <= 0.0f) return 1e9;
-        /* ★ the audio cut is an 8th-order Butterworth: a line 300 Hz past a 4.5 kHz edge is only ~6 dB down — fine for
-         *  630's −31 dBc spurs (Stuart: "4.5 kHz was the better option"), not for a neighbour's carrier at −16 dBc
-         *  (540 beside 549: a 9 kHz whistle). A CARRIER is put ≥ 12 dB down: the edge at 0.84 × its frequency. A carrier
-         *  is a line on a broadcast raster (within 60 Hz of 5, 9 or 10 kHz — 630's spurs sat at 4.83, 170 Hz off; 549's
-         *  carriers on 9.00 to the bin) or one above kStrongLine. The raster test is what holds it as it fades: 540's
-         *  carrier fell from 32 to 23 dB over the capture, across any level threshold, and the edge went 7.5 → 8.75. */
-        const double f = spurF_[sd];
-        const bool raster = std::fabs(f - 5000.0) < 60.0 || std::fabs(f - 9000.0) < 60.0 || std::fabs(f - 10000.0) < 60.0;
-        const double guard = raster || spurLvl_[sd] > kStrongLine ? 0.16 * f : kSpurGuardHz;
-        return f - guard;
-    };
-    auto edgeUnder = [&](double wall, int sd) {   // the top of the last whole 250 Hz band under the wall (≥ 1.5 kHz)
-        double e = 150.0 + 250.0 * nb;              // no wall: the channel's last band (AUTO's ceiling clamps it)
-        if (wall < e) { e = std::max(1500.0, 150.0 + 250.0 * std::floor((wall - 150.0) / 250.0)); stopSide[sd] = 's'; }
-        return std::max((double)autoMin_, std::min((double)autoMax_, e));
+    auto wallFor = [&](int sd) { return spurWall_(sd); };
+    auto edgeUnder = [&](double wall, int sd) {
+        const double e = edgeUnderWall_(wall, nb);
+        if (wall < 1e8) stopSide[sd] = 's';
+        return e;
     };
     double want[2];
     switch (det_) {
@@ -1194,18 +1196,38 @@ void SyncAm::decideWide_() {
         if (det_ == Det::SAM) want[sd] = std::min(want[sd], w);          // ★ SAM: per side (the other sideband carries above it)
         else { want[0] = std::min(want[0], w); want[1] = std::min(want[1], w); }   // one-sided / envelope: the one width
     }
-    /* ★ NO WIDER THAN PLAYING UNTIL THE WALLS HAVE HAD THEIR TIME: a spur needs ~7.5 s of decisions as a pair (~20 s on
-     *  one side) before findSpurs_ calls it one, so a fresh tune that opened at once ran straight past it — 630's spurs
-     *  were in the audio at 9 kHz for the first 9 s. For kSettleDec decisions (20 s) after a tune AUTO may narrow at once
-     *  (a held neighbour: 1.5 s) but not widen past the width being played; then it opens to whatever the walls allow. */
     {   // ★★ the gentle noise edge (noiseEdgeOf_): never under kNoiseFloorHz, and only ever narrower than the walls
         const double ne = noiseEdgeOf_(S, Nl, Nu, nb);
         for (int sd = 0; sd < 2; ++sd) want[sd] = std::min(want[sd], ne);
+        /* ★★ CROSSTALK IN THE QUIET OF SPEECH (Stuart 12-03: "when a song is playing it's usually strong enough to hide
+         *  the crosstalk from overlapping stations, but the DJ talking is where you hear it creeping in, and that's where
+         *  the narrowing helps"). While the talk rule has the edge in (the programme NOW narrower than the songs'), on a
+         *  station that is not strong (weak_ ≥ 0.5: its 1.5–3.5 kHz p90 ≤ 15 dB over the noise), a side where another
+         *  station's signal shows now (xtalk_: the mirror or whose-band test, two bands running — in a song the
+         *  station's own sidebands own those bands, in speech the neighbour does) comes in to just under it, past the
+         *  3.5 kHz talk floor, as far as AUTO's 2.5 kHz. Back out with the songs. */
+        if (talkMode_ && talkEdge_ > 0.0f && weak_ > 0.0f) {
+            for (int sd = 0; sd < 2; ++sd) if (xtalk_[sd] > 0.0f) {
+                const bool plays = det_ == Det::SAM_U || det_ == Det::ECSS_U ? sd == 1 : det_ == Det::SAM_L || det_ == Det::ECSS_L ? sd == 0 : true;
+                if (!plays) continue;
+                const double w = std::max((double)autoMin_, (double)xtalk_[sd] - kNbrGuardHz);
+                if (det_ == Det::SAM) want[sd] = std::min(want[sd], w);
+                else { want[0] = std::min(want[0], w); want[1] = std::min(want[1], w); }
+            }
+        }
     }
-    if (++wideDec_ < kSettleDec) for (int sd = 0; sd < 2; ++sd) want[sd] = std::min(want[sd], (double)tgt_[sd]);
+    /* ★★ WIDEN ONLY ONCE EVERYTHING HAS LOOKED (Stuart 12-03 12:47: "it widened up to 7.5K before dropping to 4.5K,
+     *  which is where it should be. It should've dropped to 4.5K without widening to 7.5K first"). Narrowing may happen
+     *  as soon as anything finds a reason; widening waits until every test that could take it back has had its look
+     *  at the new width: the walls (6 decisions), the whose-band test (7 blocks, 14 s), and the noise edge (its first
+     *  verdict). Until then the edge may only come in. (Before: a flat 20 s, after which the walls alone could open it
+     *  to the carriers' guard, 7.5 kHz, and the noise edge took it back a few seconds later.) */
+    ++wideDec_;
+    if (wideDec_ < 6 || blocks_ < 7 || noiseEdge_ <= 0.0f)
+        for (int sd = 0; sd < 2; ++sd) want[sd] = std::min(want[sd], (double)tgt_[sd]);
     static const bool trace = std::getenv("VIBE_AMAUTO_TRACE") != nullptr;
     if (trace) {
-        std::fprintf(stderr, "[amauto] want %.0f/%.0f tgt %.0f/%.0f floor %.2f dB spur %.0f/%.0f (%.0f/%.0f dB) nbr %.0f/%.0f (cand %.0f/%.0f) stop %c/%c noise %.0f (%.0f dB, mid %.0f dB) core %.1f dB |", want[0], want[1], tgt_[0], tgt_[1], 10 * std::log10(floorP + 1e-30), spurF_[0], spurF_[1], 10 * std::log10(spurLvl_[0] + 1e-30), 10 * std::log10(spurLvl_[1] + 1e-30), nbrF_[0], nbrF_[1], nbrCand_[0], nbrCand_[1], stopSide[0], stopSide[1], noiseEdge_, noiseHissDb_, midP90Db_, 10 * std::log10(coreSt_ / std::max(coreLt_, 1e-30f) + 1e-9));
+        std::fprintf(stderr, "[amauto] want %.0f/%.0f tgt %.0f/%.0f floor %.2f dB spur %.0f/%.0f (%.0f/%.0f dB) nbr %.0f/%.0f (cand %.0f/%.0f) stop %c/%c noise %.0f/%.0f (%.0f dB, mid %.0f dB, weak %.2f, talk %d, xt %.0f/%.0f) core %.1f dB |", want[0], want[1], tgt_[0], tgt_[1], 10 * std::log10(floorP + 1e-30), spurF_[0], spurF_[1], 10 * std::log10(spurLvl_[0] + 1e-30), 10 * std::log10(spurLvl_[1] + 1e-30), nbrF_[0], nbrF_[1], nbrCand_[0], nbrCand_[1], stopSide[0], stopSide[1], noiseEdge_, talkEdge_, noiseHissDb_, midP90Db_, weak_, (int)talkMode_, xtalk_[0], xtalk_[1], 10 * std::log10(coreSt_ / std::max(coreLt_, 1e-30f) + 1e-9));
         for (int b = 0; b < nb; b += 2) std::fprintf(stderr, " %.1fk:%+.0f", f0(b) / 1000.0, 10 * std::log10(snrSym[b] + 1e-9));
         std::fprintf(stderr, "\n");
     }
@@ -1220,11 +1242,16 @@ void SyncAm::decideWide_() {
         if (dir != wDir_[sd]) { wVotes_[sd] = 0; wDir_[sd] = dir; }
         wExt_[sd] = wVotes_[sd] == 0 ? (float)w : (dir < 0 ? std::max(wExt_[sd], (float)w) : std::min(wExt_[sd], (float)w));
         ++wVotes_[sd];
-        if (holdDec_ > 0 || wVotes_[sd] < (wFirst_ ? 3 : 6)) continue;
+        // ★ b101 narrowing on 4 votes (2 s), widening on 6 (3 s) — Stuart 12-03: the narrowing "just a touch slow"
+        if (holdDec_ > 0 || wVotes_[sd] < (wFirst_ ? 3 : dir < 0 ? 4 : 6)) continue;
         tgt_[sd] = std::round(wExt_[sd] / 250.0f) * 250.0f;
         tgt_[sd] = std::max(autoMin_, std::min(autoMax_, tgt_[sd]));
         wVotes_[sd] = 0; wDir_[sd] = 0;
-        if (sd == 1) { holdDec_ = 8; wFirst_ = false; }
+        if (sd == 1) { holdDec_ = 6; wFirst_ = false; }
+    }
+    {   // ★ a spur / carrier wall narrows at once, past the CALM (a stationary line, not programme)
+        double e[2]; spurEdges_(nb, e);
+        for (int sd = 0; sd < 2; ++sd) snapToWall_(sd, e[sd]);
     }
     if (wVotes_[0] == 0 && wVotes_[1] == 0) wFirst_ = false;   // the first verdict agreed with what is playing
     /* SAM still weighs a dirty side down rather than throw its copy of the programme away (§2): the region split at the
@@ -1314,7 +1341,12 @@ void SyncAm::findSpurs_() {
                 for (int s2 = 0; s2 < 2; ++s2) for (int d = -1; d <= 1; ++d) lineHits_[s2][(size_t)(k + d)] = 0.0f;
                 continue;
             }
-            h[k] += 1.0f;
+            /* ★ b101 a line ON A BROADCAST RASTER (within 60 Hz of 5, 9 or 10 kHz) is a neighbour's carrier: stationary
+             *  by nature, it needs no 16 s to prove it — counted ×12, it walls in 2 decisions (1 s). Stuart 12-03 12:44,
+             *  6160 kHz just tuned: "still catching an edge spike" — 6165's carrier at +5 kHz sat on the 5 kHz edge. */
+            const double fk = k * bin;
+            const bool onRaster = std::fabs(fk - 5000.0) < 60.0 || std::fabs(fk - 9000.0) < 60.0 || std::fabs(fk - 10000.0) < 60.0;
+            h[k] += onRaster ? 12.0f : 1.0f;
         }
     }
     const float heldF[2] = { spurF_[0], spurF_[1] }, heldLvl[2] = { spurLvl_[0], spurLvl_[1] };
@@ -1375,6 +1407,14 @@ void SyncAm::findNeighbours_(const double* Pl, const double* Pu, double floorP, 
         return p[(size_t)kp] > 10.0f * v[m / 2];
     };
     const float aR = std::max(1.0f / 60.0f, 1.0f / (float)(nbrN_ + 1));
+    /* (and AUDIBLE: within 30 dB of the station's own core band level, 300–2000 Hz median — a strong station's leakage
+     *  far under its programme, modulated and uncorrelated as it is, walled a lone 9 kHz station's lower side at 6.9) */
+    double coreBand = 0.0;
+    {
+        double c[8]; int m = 0;
+        for (int b = 0; b < nb && m < 8; ++b) if (f0(b) >= 300.0 && f0(b) + 250.0 <= 2000.0) c[m++] = 0.5 * (Pl[b] + Pu[b]);
+        if (m) { std::sort(c, c + m); coreBand = c[m / 2]; }
+    }
     /* ★★ NEIGHBOURS ON BOTH SIDES AT ONCE, or one far stronger whose splatter fills a side (Stuart 12-03: "that
      *  station that had Panjab just above and another super strong one below it — the 2.5 really isolated it well").
      *  Two neighbours at the same level mirror each other, so the side-over-mirror test cannot see them, and a side
@@ -1415,7 +1455,7 @@ void SyncAm::findNeighbours_(const double* Pl, const double* Pu, double floorP, 
         //   else's — so the side must not be the much quieter one (within 6 dB of its mirror): with Panjab above, CNR5's
         //   own lower side is ~8 dB under it and is not "foreign" for being uncorrelated with Panjab
         // (only once the correlation has 15 s behind it: an early, half-formed one set the first wall anywhere)
-        auto byForeign = [&](int b) { return b < 64 && blocks_ >= 7 && modulated(b) && P[b] >= 0.25 * O[b] && sideCorr_(b) < kForeignCorr; };
+        auto byForeign = [&](int b) { return b < 64 && blocks_ >= 7 && modulated(b) && P[b] >= 1e-3 * coreBand && P[b] >= 0.25 * O[b] && sideCorr_(b) < kForeignCorr; };
         auto dirty = [&](int b) { return byMirror(b) || byForeign(b); };
         auto candOf = [&](auto&& dirtyAt) {
             for (int b = 0; b + 3 <= bTop; ++b) {
@@ -1471,34 +1511,92 @@ void SyncAm::findNeighbours_(const double* Pl, const double* Pu, double floorP, 
     }
 }
 
+/* ★ The audio cut is an 8th-order Butterworth: a line 300 Hz past a 4.5 kHz edge is only ~6 dB down — fine for 630's
+ *  −31 dBc spurs (Stuart: "4.5 kHz was the better option"), not for a neighbour's carrier at −16 dBc (540 beside 549: a
+ *  9 kHz whistle). A CARRIER is put ≥ 12 dB down: the edge at 0.84 × its frequency. A carrier is a line on a broadcast
+ *  raster (within 60 Hz of 5, 9 or 10 kHz — 630's spurs sat at 4.83, 170 Hz off; 549's carriers on 9.00 to the bin) or
+ *  one above kStrongLine. The raster test is what holds it as it fades: 540's carrier fell from 32 to 23 dB over the
+ *  capture, across any level threshold, and the edge went 7.5 → 8.75. Returns the wall (Hz), 1e9 = none. */
+double SyncAm::spurWall_(int sd) const {
+    if (spurF_[sd] <= 0.0f) return 1e9;
+    constexpr double kSpurGuardHz = 300.0;
+    const double f = spurF_[sd];
+    const bool raster = std::fabs(f - 5000.0) < 60.0 || std::fabs(f - 9000.0) < 60.0 || std::fabs(f - 10000.0) < 60.0;
+    return f - (raster || spurLvl_[sd] > kStrongLine ? 0.16 * f : kSpurGuardHz);
+}
+/** The top of the last whole 250 Hz band under a wall (≥ 1.5 kHz), clamped to AUTO's range; no wall: AUTO's ceiling. */
+double SyncAm::edgeUnderWall_(double wall, int nb) const {
+    double e = 150.0 + 250.0 * nb;
+    if (wall < e) e = std::max(1500.0, 150.0 + 250.0 * std::floor((wall - 150.0) / 250.0));
+    return std::max((double)autoMin_, std::min((double)autoMax_, e));
+}
+/** Narrow a side to a spur / carrier wall's edge at once (never widens; the CALM's votes for it are dropped). */
+void SyncAm::snapToWall_(int sd, double e) {
+    const float w = std::max(autoMin_, std::min(autoMax_, std::round((float)e / 250.0f) * 250.0f));
+    if (w < tgt_[sd] - 1.0f) { tgt_[sd] = w; wVotes_[sd] = 0; wDir_[sd] = 0; }
+}
+/** This detector's spur / carrier edge per side (as decideWide_ plays it: SAM and the symmetric ones take the lower). */
+void SyncAm::spurEdges_(int nb, double* e) const {
+    switch (det_) {
+        case Det::SAM_U: case Det::ECSS_U: e[0] = e[1] = edgeUnderWall_(spurWall_(1), nb); break;
+        case Det::SAM_L: case Det::ECSS_L: e[0] = e[1] = edgeUnderWall_(spurWall_(0), nb); break;
+        default: e[0] = e[1] = edgeUnderWall_(std::min(spurWall_(0), spurWall_(1)), nb); break;
+    }
+}
+
 /* ★★ b101 THE GENTLE NOISE EDGE (Stuart 12-03 08:20: "the narrowing when weak treble helped with noise, but … when a
  *  DJ would speak between songs it would often drop to 2.5k when 3.5k would have been the better choice … the narrowing
  *  doesn't have to be TOO aggressive"). Where the station's own treble is not worth its hiss — and only there — the edge
  *  comes in, but judged so that a stretch of speech between songs cannot pull it:
  *    • per 250 Hz band, the band S/N (the station's programme S over the noise floor N, §13.2) at every decision for the
- *      last 60 s (kNoiseHist), and its 90th PERCENTILE: a band is the station's treble if it stood clear for 6 s of
- *      the last minute — a song's worth of treble keeps it through a minute of talk;
+ *      last 48 s (kNoiseHist; 60 s until Stuart 12-03 12:47 found the narrowing "just a touch slow"), and its 90th
+ *      PERCENTILE: a band is the station's treble if it stood clear for 5 s of that — a song keeps it through a link;
  *    • the bar is ABSOLUTE, "above this the band is only noise": p90 ≥ 0 dB (the programme at least as strong as the
  *      noise in that band 10 % of the time). Measured: bands above a station's audio read −1…−8 dB (549 5.4–8 kHz,
  *      693 and 1089 above 6.5 / 5.5 kHz), real treble +3…+27 dB. The edge = the top of the last band from 3.5 kHz up
  *      that passes, the scan stopping at 750 Hz (three bands) of failures;
  *    • HYSTERESIS: the edge comes IN only to where even the 0 dB bar fails, and goes OUT as soon as the bands beyond it
  *      pass 3 dB — between the two it stays put (549's 3.5–4.9 kHz treble swings across 3 dB over minutes);
- *    • the FLOOR is 3.5 kHz (kNoiseFloorHz) — never the 2.5 kHz that only another station's signal may take it to;
+ *    • the FLOOR is 3.0 kHz (kNoiseFloorHz) — never the 2.5 kHz that only another station's signal may take it to;
  *    • and only when the hiss is AUDIBLE: the noise in the bands it would cut, against the station's programme in the
  *      bands it keeps (medians over the minute), above −25 dB. A strong clean station (693: −29 dB) stays wide —
  *      the empty bands above its audio cost nothing.
- *  Slow by construction (a band leaves after ~54 s of failing), prompt to widen (6 s of treble, plus the 8 s average
+ *  Slow by construction (a band leaves after ~43 s of failing), prompt to widen (6 s of treble, plus the 8 s average
  *  the band powers are taken over), and blind to everything the walls handle — it only ever narrows under them. */
 double SyncAm::noiseEdgeOf_(const double* S, const double* Nl, const double* Nu, int nb) {
     auto f0 = [](int b) { return 150.0 + 250.0 * b; };
     constexpr double kBarIn = 1.0, kBarOut = 2.0;   // 0 dB to stay, 3 dB to come back out
+    talkEdge_ = 0.0f; weak_ = 0.0f;                  // (no talk verdict unless reached below)
     if ((int)nHist_.size() < kNoiseHist * nbM_) return autoMax_;
     for (int b = 0; b < nb; ++b) {
         const double n = det_ == Det::SAM_U || det_ == Det::ECSS_U ? Nu[b] : det_ == Det::SAM_L || det_ == Det::ECSS_L ? Nl[b] : 0.5 * (Nl[b] + Nu[b]);
         nHist_[(size_t)(nHistPos_ * nbM_ + b)] = (float)(S[b] / std::max(n, 1e-30));
     }
     nHistPos_ = (nHistPos_ + 1) % kNoiseHist; nHistFill_ = std::min(kNoiseHist, nHistFill_ + 1);
+    /* the SHORT-term programme for the talk rule: the band powers' ~0.3 s average (bSt_), not the 8 s one — an 8 s
+     *  exponential takes ~25 s to forget a song's treble 15 dB over the noise, so the DJ had nearly finished before
+     *  the edge came in. The cleaner side's excess (a neighbour on one side is not programme). */
+    if ((int)nHistS_.size() == kShortDec * nbM_) {
+        for (int b = 0; b < nb; ++b) {
+            const double xl = std::max(0.0, (double)bSt_[0][b] - Nl[b]) / std::max(Nl[b], 1e-30), xu = std::max(0.0, (double)bSt_[1][b] - Nu[b]) / std::max(Nu[b], 1e-30);
+            const double x = det_ == Det::SAM_U || det_ == Det::ECSS_U ? xu : det_ == Det::SAM_L || det_ == Det::ECSS_L ? xl : std::min(xl, xu);
+            nHistS_[(size_t)(nHistSPos_ * nbM_ + b)] = (float)x;
+        }
+        nHistSPos_ = (nHistSPos_ + 1) % kShortDec; nHistSFill_ = std::min(kShortDec, nHistSFill_ + 1);
+    }
+    /* ★ CROSSTALK NOW: the station's own speech is a mirror; a band whose short-term power stands ≥ 6 dB over its mirror
+     *  AND ≥ 6 dB over the noise is someone else's showing through. A leaky count (×0.8 a decision) of such decisions;
+     *  where two bands running hold ≥ 3, that side's crosstalk starts (decideWide_ uses it only in talk). */
+    for (int sd = 0; sd < 2; ++sd) {
+        xtalk_[sd] = 0.0f;
+        const double* Ns = sd ? Nu : Nl;
+        for (int b = 0; b < nb && b < 64; ++b) {
+            const double p = bSt_[sd][b], o = bSt_[sd ^ 1][b];
+            xHits_[sd][b] = 0.8f * xHits_[sd][b] + ((p >= 4.0 * o && p >= 4.0 * Ns[b]) ? 1.0f : 0.0f);
+        }
+        for (int b = 0; b + 1 < nb && b + 1 < 64; ++b)
+            if (f0(b) >= 1500.0 && xHits_[sd][b] >= 3.0f && xHits_[sd][b + 1] >= 3.0f) { xtalk_[sd] = (float)f0(b); break; }
+    }
     if (nHistFill_ < 10) { noiseEdge_ = 0.0f; return autoMax_; }
     float p90[64], p50[64], v[kNoiseHist];
     for (int b = 0; b < nb; ++b) {
@@ -1514,20 +1612,21 @@ double SyncAm::noiseEdgeOf_(const double* S, const double* Nl, const double* Nu,
      *  wrong way". The minute's history protects a station that HAS treble in its songs from a DJ's talk; a station whose
      *  whole sideband is weak — even 1.5–3.5 kHz, the heart of speech, stands under 6 dB at its own 90th percentile
      *  (540: −1…+2 dB; 549 CNR5 at night +4…+12; any station with songs far more) — has none to protect, so it may act
-     *  after 5 s (10 decisions) instead of 20. */
+     *  after 5 s (10 decisions) instead of 15 (30 decisions; 20 until 12-03 12:47). */
     float mid[8]; int nm = 0;
     for (int b = 0; b < nb && nm < 8; ++b) if (f0(b) >= 1500.0 && f0(b) + 250.0 <= 3500.0) mid[nm++] = p90[b];
     std::sort(mid, mid + nm);
     midP90Db_ = nm ? (float)(10.0 * std::log10(std::max(mid[nm / 2], 1e-9f))) : 99.0f;
-    if (nHistFill_ < 40 && midP90Db_ >= kWeakMidDb) { noiseEdge_ = 0.0f; return autoMax_; }
-    auto edgeAt = [&](double bar) {
+    if (nHistFill_ < 30 && midP90Db_ >= kWeakMidDb) { noiseEdge_ = 0.0f; return autoMax_; }
+    auto edgeOn = [&](const float* p, double bar) {
         double e = kNoiseFloorHz; int fails = 0;
         for (int b = 0; b < nb; ++b) {
             if (f0(b) + 250.0 <= kNoiseFloorHz) continue;
-            if (p90[b] >= bar) { e = f0(b) + 250.0; fails = 0; } else if (++fails >= 3) break;
+            if (p[b] >= bar) { e = f0(b) + 250.0; fails = 0; } else if (++fails >= 3) break;
         }
         return std::min((double)autoMax_, e);
     };
+    auto edgeAt = [&](double bar) { return edgeOn(p90, bar); };
     const double eIn = edgeAt(kBarIn), eOut = edgeAt(kBarOut);
     double cur = noiseEdge_ > 0.0f ? noiseEdge_ : autoMax_;
     if (cur > eIn) cur = eIn; else if (cur < eOut) cur = eOut;
@@ -1540,7 +1639,42 @@ double SyncAm::noiseEdgeOf_(const double* S, const double* Nl, const double* Nu,
     }
     noiseHissDb_ = cut > 0 ? (float)(10.0 * std::log10(cut / std::max(prog, 1e-9))) : -99.0f;
     if (noiseHissDb_ < kHissDb) return autoMax_;
-    return std::max(kNoiseFloorHz, cur);
+    /* ★★ TALK BETWEEN SONGS, GENTLY (Stuart 12-03: "I don't mind it narrowing on a DJ talking, it just needs to be less
+     *  aggressive — if a song kept it at say 6K, a DJ shouldn't drop it to 2.5K, it should drop to maybe 3.5–4K, and only
+     *  really if the signal is weak like Caroline gets in the evening. A strong signal like BBC R5 should stay wide").
+     *  `cur` is the width the songs hold (the 48 s p90 above). Over the last 6 s alone (kShortDec) the same test gives
+     *  the width the programme has NOW — a DJ's voice, ~3 kHz. The edge may follow it in, but:
+     *    • never under talkFloor = 0.62 × the songs' width, and never under 3.5 kHz on talk (6 kHz songs → 3.7);
+     *    • by how WEAK the station is: the whole way for a programme ≤ 10 dB over the noise at its 1.5–3.5 kHz p90
+     *      (midP90Db_: 549 CNR5 +2…+6, 630 +3…+5, 6150 +4…+16, 648 by day +9…+11), none of it at ≥ 20 dB (693, 1089),
+     *      linearly between;
+     *    • never wider than the songs' width; and back out once the treble is back (widening through the CALM's six
+     *      votes). A station weak throughout (540) is already at its songs' width, 3.0. */
+    const int ns = std::max(1, nHistSFill_);
+    float p90s[64];
+    for (int b = 0; b < nb; ++b) {
+        for (int j = 0; j < ns; ++j) v[j] = nHistS_[(size_t)(j * nbM_ + b)];
+        const int q = (int)(0.9 * (ns - 1));
+        std::nth_element(v, v + q, v + ns); p90s[b] = v[q];
+    }
+    const double eNow = edgeOn(p90s, kBarIn);
+    const double weak = std::max(0.0, std::min(1.0, (20.0 - midP90Db_) / 10.0));   // 1 = ≤ 10 dB, 0 = ≥ 20 dB
+    weak_ = (float)weak;
+    const double talkFloor = std::min(cur, std::max(kTalkFloorHz, 0.62 * cur));
+    const double floorNow = cur - (cur - talkFloor) * weak;
+    /* ENGAGED only when the programme now is clearly narrower than the songs (≤ 80 % of their width), released when it
+     *  is back over 90 % — in a song the short window's edge swings 6.1…7.4 kHz with the music, and followed directly it
+     *  pumped the edge 6.25 ↔ 7.0 kHz through every song */
+    //   … and each change of mode must hold: in after 8 decisions (4 s) of talk; out after 10 (5 s) of music, and not
+    //   before 15 s in talk — CNR5's own speech on 549 flicked the short window across the line every few seconds and
+    //   the edge with it (21 changes in 480 s)
+    if (weak <= 0.0) { talkMode_ = false; talkCnt_ = 0; }
+    else if (!talkMode_) { talkCnt_ = eNow <= 0.8 * cur ? talkCnt_ + 1 : 0; if (talkCnt_ >= 8) { talkMode_ = true; talkCnt_ = 0; talkAge_ = 0; } }
+    else { ++talkAge_; talkCnt_ = eNow >= 0.9 * cur ? talkCnt_ + 1 : 0; if (talkCnt_ >= 10 && talkAge_ >= 30) { talkMode_ = false; talkCnt_ = 0; } }
+    //   In talk the edge sits AT the talk floor — two states, the songs' width and the talk width, not the short window's
+    //   own edge (it swung 3.5 ↔ 4.9 kHz within CNR5's talk and the edge followed)
+    talkEdge_ = talkMode_ ? (float)std::min(cur, floorNow) : (float)cur;
+    return std::max(kNoiseFloorHz, (double)talkEdge_);
 }
 
 void SyncAm::applyWide_() {
