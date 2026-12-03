@@ -825,6 +825,8 @@ export default function AudioSheet({
    *  move. Stuart caught it (2026-09-24) — "nr/nb should also work on android".
    *  ★ The lesson is the file's own: a comment is not evidence. The code two files away was. */
   const uberDsp = !recordingOnly && !isOwrx && !isLocal && !isKiwi;
+  /** ★ 12-03 the NOISE group (NR · NB · AN) has a heading and a closing rule only when it has a row to hold. */
+  const noiseGroup = uberDsp || isOwrx || !!onLocalNR || !!onNbx || !!onNotch;
 
   // Live signal reading — this sheet covers the signal bar, so show the CURRENT level next to the
   // squelch control (set the gate just above where speech sits / just below where noise shows).
@@ -942,24 +944,330 @@ export default function AudioSheet({
             </View>
           )}
 
-          {/* NR / NB (UberSDR client-side DSP) + REC — REC stays for all backends.
-              ★ Right-aligned, with every other key in this sheet (Stuart, B12: REC sat alone on the left). */}
-          <BtnRow end>
-            {uberDsp && (
+          {/* ★★ V12 two servers: THIS server's MUTE, at the TOP of the sheet (Stuart, 2026-10-30, iPhone: "when in dual server
+              mode a mute button should be here for the in view server") — where the Mac has its MUTE beside VOLUME, so
+              not on a Mac (it would be there twice). The other server's mute is on its card. ★ 12-03: on its own row now
+              that REC has moved down to the recording group. */}
+          {onDualMute && !mac.onMac && (
+            <BtnRow end>
+              <Btn label={dualMuted ? 'MUTED' : 'MUTE'} active={dualMuted} onPress={() => onDualMute(!dualMuted)} />
+            </BtnRow>
+          )}
+
+          {/* Live signal — set the gate against what you can SEE (this sheet hides the meter bar). */}
+          {!recordingOnly && liveSig ? (pt.metal ? (
+            // ★ §10.3: the SIGNAL readout in a recessed window, lit in the text colour.
+            <PopupWindow metalStyle={st.sigWin}>
+              <Text style={st.sigWinLabel}>SIGNAL</Text>
+              <Text style={st.sigWinVal}>{liveSig}</Text>
+            </PopupWindow>
+          ) : (
+            <View style={st.bwRow}>
+              <Text style={[st.bwLabel, st.sqlLabel]}>SIGNAL</Text>
+              <View style={{ flex: 1 }} />
+              <Text style={[st.bwVal, { color: pt.gold.readout, fontWeight: '700' }]}>{liveSig}</Text>
+            </View>
+          )) : null}
+
+          {/* OWRX server-side squelch (dB). Left = Off (open). Its NR is in the NOISE group below. */}
+          {isOwrx && (<>
+            <View style={st.bwRow}>
+              <Text style={[st.bwLabel, st.sqlLabel]}>SQUELCH</Text>
+              {/* ★ Slider and label on the TRIMMED scale (raw + visualGain); the server gets raw. */}
+              <NavSlider style={st.bwSlider}
+                minimumValue={-130} maximumValue={-20} step={1}
+                value={owrxSql <= -130 ? -130 : Math.max(-129, Math.min(-20, owrxSql + visualGain))}
+                onValueChange={(v: number) => { const db = v <= -130 ? -150 : v - visualGain; setOwrxSql(db); onOwrxSquelch?.(db); }}
+                minimumTrackTintColor={owrxSql > -130 ? pt.gold.fill : C.track}
+                maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
+              <Text style={st.bwVal}>{owrxSql <= -130 ? 'Off' : sqlDisp(owrxSql + visualGain)}</Text>
+            </View>
+            {/* ★ OpenWebRX's own auto squelch, one press: the server's squelch to the current level + 10 dB — as the
+                   button on their page does. Press it on the noise. The slider above shows where it landed. */}
+            {onOwrxSquelchAuto && (
+              <NavRow>
+                <View style={st.sqlAutoRow}>
+                  <Btn label="AUTO SQUELCH" onPress={onOwrxSquelchAuto} />
+                  <Text style={st.sqlAutoWhy}>Sets the squelch just above what you hear now. Press it on the noise.</Text>
+                </View>
+              </NavRow>
+            )}
+          </>)}
+
+          {/* Local SDR: power-based squelch (dBFS). ★★ V12 VFO A/B round 3: one row per VFO while B is on. */}
+          {onLocalSquelch && vfoRows ? (<>
+            <View style={st.bwRow}>
+              <VfoSqlLabel vfo="A" colour={vfoRows.colourA} muted={vfoRows.muteA} onMute={(on) => vfoRows.onMute('A', on)} dec={vfoRows.decA} />
+              <SquelchControl level={liveM?.ab?.aLevel ?? liveM?.level ?? 0} raw={liveM?.ab?.aRaw} pos={liveM?.ab?.aSql ?? -1}
+                              gate={liveM?.ab?.aGate} onDrag={onSquelchDrag} onDragEnd={onSquelchDragEnd}
+                              auto={sqlAuto} onAuto={onSqlAuto}
+                              margin={sqlAutoMargin} onMargin={onSqlAutoMargin}
+                              autoOk={sqlAutoOk} />
+            </View>
+            <View style={st.bwRow}>
+              <VfoSqlLabel vfo="B" colour={vfoRows.colourB} muted={vfoRows.muteB} onMute={(on) => vfoRows.onMute('B', on)} dec={vfoRows.decB} />
+              <SquelchControl level={liveM?.ab?.bLevel ?? 0} raw={liveM?.ab?.bRaw} pos={liveM?.ab?.bSql ?? -1}
+                              gate={liveM?.ab?.bGate} onDrag={vfoRows.onDragB} onDragEnd={onSquelchDragEnd}
+                              auto={vfoRows.autoB} onAuto={vfoRows.onAutoB}
+                              margin={sqlAutoMargin} onMargin={onSqlAutoMargin}
+                              autoOk={vfoRows.autoOkB} />
+            </View>
+            {vfoRows.onBalance && (<>
+              <VfoBalanceRow balance={vfoRows.balance ?? 0} onBalance={vfoRows.onBalance}
+                             colourA={vfoRows.colourA} colourB={vfoRows.colourB} />
+              <Text style={st.iqNote}>
+                Turn the louder VFO down — a broadcast station against an SSB contact. Slide towards the one you want to hear more of: the other is turned down (nothing is ever turned up), and all the way over plays that VFO on its own, in both ears. Works with VFO STEREO on or off.
+              </Text>
+            </>)}
+          </>) : onLocalSquelch ? (
+            <View style={st.bwRow}>
+              <Text style={[st.bwLabel, st.sqlLabel]}>SQUELCH</Text>
+              <SquelchControl level={liveM?.level ?? 0} raw={liveM?.raw} pos={liveM?.sql ?? -1}
+                              gate={liveM?.gate} onDrag={onSquelchDrag} onDragEnd={onSquelchDragEnd}
+                              auto={sqlAuto} onAuto={onSqlAuto}
+                              margin={sqlAutoMargin} onMargin={onSqlAutoMargin}
+                              autoOk={sqlAutoOk} />
+            </View>
+          ) : null}
+
+          {/* Kiwi squelch — client-side dBFS gate (dBm threshold, −130 = Off). */}
+          {onKiwiSquelch && (
+            <View style={st.bwRow}>
+              <Text style={[st.bwLabel, st.sqlLabel]}>SQUELCH</Text>
+              <SquelchControl level={liveM?.level ?? 0} raw={liveM?.raw} pos={liveM?.sql ?? -1}
+                              gate={liveM?.gate} onDrag={onSquelchDrag} onDragEnd={onSquelchDragEnd}
+                              auto={sqlAuto} onAuto={onSqlAuto}
+                              margin={sqlAutoMargin} onMargin={onSqlAutoMargin}
+                              autoOk={sqlAutoOk} />
+            </View>
+          )}
+
+          {/* SNR Squelch — UberSDR audio gate (0–50 dB in our meter's units). */}
+          {!recordingOnly && !onLocalSquelch && !onKiwiSquelch && !isOwrx && (
+            <View style={st.bwRow}>
+              <Text style={[st.bwLabel, st.sqlLabel]}>SQUELCH</Text>
+              <SquelchControl level={liveM?.level ?? 0} raw={liveM?.raw} pos={liveM?.sql ?? -1}
+                              gate={liveM?.gate} onDrag={onSquelchDrag} onDragEnd={onSquelchDragEnd}
+                              auto={sqlAuto} onAuto={onSqlAuto}
+                              margin={sqlAutoMargin} onMargin={onSqlAutoMargin}
+                              autoOk={sqlAutoOk} />
+            </View>
+          )}
+
+          {/* FM Squelch — only for fm/nfm. */}
+          {!isOwrx && isFmMode && (
+            <View style={st.bwRow}>
+              <Text style={st.bwLabel}>FM SQL</Text>
+              <NavSlider style={st.bwSlider}
+                minimumValue={0} maximumValue={100} step={1}
+                value={fmSquelch <= -999 ? 0 : Math.round((fmSquelch + 48) * 99 / 68 + 1)}
+                onValueChange={(v: number) => {
+                  const db = v === 0 ? -999 : -48 + (v - 1) * (68 / 99);
+                  onFmSquelch?.(db);
+                }}
+                minimumTrackTintColor={fmSquelch > -999 ? pt.gold.fill : C.track}
+                maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
+              <Text style={st.bwVal}>{fmSquelch <= -999 ? 'Open' : `${fmSquelch.toFixed(1)}dB`}</Text>
+            </View>
+          )}
+
+          {/* ★★ 12-03 THE NOISE GROUP (Stuart, of the web AUDIO card and "the same in the app": "NR/NB/AN need to be
+              together"). In the status badges' order — NR · NB · AN — headed, and closed by a rule. Then, as on the
+              web: which ear (binaural, VFO STEREO, two servers) · channel options · REC · outputs · broadcast FM. */}
+          {noiseGroup && <SectionLabel label="NOISE" />}
+          {/* NR / NB (UberSDR client-side DSP) — first in the NOISE group. */}
+          {uberDsp && (
+            <BtnRow end>
               <Btn
                 label={nrMode === 'serv' ? 'SERV' : 'NR'}
                 active={nrMode !== 'off'}
                 style={nrMode === 'serv' ? { borderColor: 'rgba(50,210,100,0.60)', backgroundColor: 'rgba(50,210,100,0.10)' } : undefined}
                 onPress={cycleNr}
               />
-            )}
-            {uberDsp && <Btn label="NB" active={nb} onPress={() => onNb?.(!nb)} />}
-            {/* ★★ V12 two servers: THIS server's MUTE, at the top beside REC (Stuart, 2026-10-30, iPhone: "when in dual server
-                mode a mute button should be here for the in view server") — where the Mac has its MUTE beside VOLUME, so
-                not on a Mac (it would be there twice). The other server's mute is on its card. */}
-            {onDualMute && !mac.onMac && (
-              <Btn label={dualMuted ? 'MUTED' : 'MUTE'} active={dualMuted} onPress={() => onDualMute(!dualMuted)} />
-            )}
+              <Btn label="NB" active={nb} onPress={() => onNb?.(!nb)} />
+            </BtnRow>
+          )}
+          {/* OWRX server-side NR (threshold dB): left = Off, slides up for more reduction. */}
+          {isOwrx && (
+            <View style={st.bwRow}>
+              <Text style={st.bwLabel}>NR</Text>
+              <NavSlider style={st.bwSlider}
+                minimumValue={0} maximumValue={30} step={1}
+                value={owrxNr}
+                onValueChange={(v: number) => { setOwrxNr(v); onOwrxNr?.(v); }}
+                minimumTrackTintColor={owrxNr > 0 ? pt.gold.fill : C.track}
+                maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
+              <Text style={st.bwVal}>{owrxNr <= 0 ? 'Off' : `${owrxNr}dB`}</Text>
+            </View>
+          )}
+
+          {/* Local SDR audio noise reduction — strength slider (0=off..20). */}
+          {onLocalNR && (
+            <View style={[st.bwRow, askDim]}>
+              <Text style={st.bwLabel}>NR</Text>
+              {dspB && <VfoDspTag vfo="A" colour={vfoRows!.colourA} />}
+              <NavSlider style={st.bwSlider}
+                minimumValue={0} maximumValue={20} step={1}
+                value={localNR}
+                onValueChange={(v: number) => onLocalNR?.(v)}
+                minimumTrackTintColor={localNR > 0 ? pt.gold.fill : C.track}
+                maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
+              <Text style={st.bwVal}>{localNR <= 0 ? 'Off' : String(localNR)}</Text>
+              {onNrAuto && (
+                <Animated.View pointerEvents="none"
+                  style={[StyleSheet.absoluteFill, { borderWidth: 2, borderRadius: 6, borderColor: pt.gold.fill,
+                                                     margin: -3, opacity: nrFlash }]} />
+              )}
+            </View>
+          )}
+          {/* ★★★ ADAPTIVE NR — beside the NR slider: the slider becomes the most NR you want; the server backs off from it
+              while the station is strong and comes straight back to it when it fades into hiss. Lit = on.
+              ★★★ NEVER LIT WHILE THE SLIDER IS OFF (Stuart 12-02): `nrAuto` stays the stored preference and lights again
+              when the slider comes up; a press at Off flashes the slider and sends nothing. */}
+          {onLocalNR && onNrAuto && (<>
+            <BtnRow end>
+              <Btn label="Adaptive NR" active={nrAuto && localNR > 0}
+                   onPress={() => { if (localNR <= 0) { flashNr(); return; } onNrAuto(!nrAuto); }} />
+            </BtnRow>
+            <Text style={st.iqNote}>
+              Adaptive NR: eases off on strong signals and rises as they fade — never past the slider.
+            </Text>
+          </>)}
+          {/* ★★★ beta93 VFO B's own NR — writes only B (watch, id 1), shows only B's report */}
+          {onLocalNR && dspB && (
+            <View style={st.bwRow}>
+              <Text style={st.bwLabel}>NR</Text>
+              <VfoDspTag vfo="B" colour={vfoRows!.colourB} />
+              <NavSlider style={st.bwSlider}
+                minimumValue={0} maximumValue={20} step={1}
+                value={dspB.nrLevel}
+                onValueChange={(v: number) => dspB.onNr(v)}
+                minimumTrackTintColor={dspB.nrLevel > 0 ? pt.gold.fill : C.track}
+                maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
+              <Text style={st.bwVal}>{dspB.nrLevel <= 0 ? 'Off' : String(dspB.nrLevel)}</Text>
+            </View>
+          )}
+
+          {/* ★ NOISE BLANKER — impulse noise on your own channel (lightning crackle, power-line
+              hash, ignition, switch-mode supplies), every mode but broadcast FM, which has its own
+              NB in the BCAST FM row further down. The web client has had this since the listener NB landed; the
+              app did not (Stuart, 2026-09-15: "noise blanker missing"). Same word, same place. */}
+          {onNbx && (
+            <View style={[st.bwRow, askDim]}>
+              <Text style={[st.bwLabel, { width: 78 }]}>NOISE BLANKER</Text>
+              {dspB && dspB.onNbx && <VfoDspTag vfo="A" colour={vfoRows!.colourA} />}
+              <View style={{ flex: 1 }} />
+              <Toggle label={nbx ? 'ON' : 'OFF'} on={nbx} onPress={() => onNbx?.(!nbx)} />
+            </View>
+          )}
+          {onNbx && dspB?.onNbx && (
+            <View style={st.bwRow}>
+              <Text style={[st.bwLabel, { width: 78 }]}>NOISE BLANKER</Text>
+              <VfoDspTag vfo="B" colour={vfoRows!.colourB} />
+              <View style={{ flex: 1 }} />
+              <Toggle label={dspB.nbx ? 'ON' : 'OFF'} on={!!dspB.nbx} onPress={() => dspB.onNbx?.(!dspB.nbx)} />
+            </View>
+          )}
+
+          {/* Automatic notch (adaptive line enhancer) — on/off, all backends. */}
+          {onNotch && (
+            <View style={[st.bwRow, askDim]}>
+              <Text style={[st.bwLabel, { width: 78 }]}>AUTO NOTCH</Text>
+              {dspB && <VfoDspTag vfo="A" colour={vfoRows!.colourA} />}
+              <View style={{ flex: 1 }} />
+              <Toggle label={notchOn ? 'ON' : 'OFF'} on={notchOn} onPress={() => onNotch?.(!notchOn)} />
+            </View>
+          )}
+          {onNotch && dspB && (
+            <View style={st.bwRow}>
+              <Text style={[st.bwLabel, { width: 78 }]}>AUTO NOTCH</Text>
+              <VfoDspTag vfo="B" colour={vfoRows!.colourB} />
+              <View style={{ flex: 1 }} />
+              <Toggle label={dspB.notch ? 'ON' : 'OFF'} on={dspB.notch} onPress={() => dspB.onNotch(!dspB.notch)} />
+            </View>
+          )}
+
+          {noiseGroup && <View style={st.groupRule} />}
+
+          {/* ★★ BINAURAL TUNING (V12) — opt-in: it changes what you hear. ONE switch, no style (Stuart on 476: "when
+              on signal it presents in mono as it would before and then pan left and right based on signal and audio
+              response when off tune"): on a signal the sound is untouched; off it, the sound leans toward the
+              signal and, on SSB and CW, the passband spreads across the ears — both by how far off you are. The
+              GUIDE / SPREAD row that sat here until 476 is gone. ★ Between two signals (483: "swirling them about")
+              the lean gives way and each sits on its own side — native's CROWDED judgement (vibedsp/binaural.h). */}
+          {onBinaural && (
+            <View style={{ marginTop: 2 }}>
+              <View style={st.bwRow}>
+                <Text style={[st.bwLabel, { width: 78 }]}>BINAURAL</Text>
+                <View style={{ flex: 1 }} />
+                <Toggle label={binaural ? 'ON' : 'OFF'} on={binaural} onPress={() => onBinaural(!binaural)}
+                  a11y={binaural ? 'Binaural tuning on. Tap to turn off.' : 'Binaural tuning off. Tap to turn on.'} />
+              </View>
+              <Text style={st.iqNote}>
+                For headphones. On a signal the sound is left just as it is. Tune off it and the sound leans towards the side the signal is on — right means tune up, left means tune down — and on SSB and CW what is in the passband also spreads across your ears, lower on the dial to the left, higher to the right. Between two signals, the lower stays left and the higher right.
+              </Text>
+            </View>
+          )}
+
+          {/* ★★ VFO A/B STEREO (V12) — where the two VFOs sit in your head. Beside binaural, because it is the same
+              question (which ear), and binaural stands aside while VFO B is on (it would re-pan the two). */}
+          {onVfoStereo && (
+            <View style={{ marginTop: 2 }}>
+              <View style={st.bwRow}>
+                <Text style={[st.bwLabel, { width: 78 }]}>VFO STEREO</Text>
+                <View style={{ flex: 1 }} />
+                <Toggle label={vfoStereo ? 'ON' : 'OFF'} on={vfoStereo} onPress={() => onVfoStereo(!vfoStereo)}
+                  a11y={vfoStereo ? 'VFO stereo on. Tap to put both VFOs in both ears.' : 'VFO stereo off. Tap to put each VFO in its own ear.'} />
+              </View>
+              <Text style={st.iqNote}>
+                With VFO A/B on (the frequency card): the lower frequency in your left ear, the higher in your right, crossing over smoothly if you tune one past the other. Off: both VFOs in both ears. A phone speaker or a mono headset plays both together either way. The BALANCE between them is under the two squelch rows.{vfoABOn && onBinaural ? ' Binaural tuning rests while VFO B is on.' : ''}
+              </Text>
+            </View>
+          )}
+
+          {/* ★★ V12 TWO SERVERS — the same question as VFO STEREO (which ear), so it sits beside it. Only while two
+              servers are playing (src/services/dualServer.ts). */}
+          {onDualStereo && (
+            <View style={{ marginTop: 2 }}>
+              <View style={st.bwRow}>
+                <Text style={[st.bwLabel, { width: 78 }]}>TWO SERVERS</Text>
+                <View style={{ flex: 1 }} />
+                <NavRow>
+                  {/* ★ This server's mute is at the TOP (its own row; on a Mac, beside VOLUME) — not here as well. */}
+                  <Toggle label={dualStereo ? 'STEREO' : 'MONO'} on={dualStereo} onPress={() => onDualStereo(!dualStereo)}
+                    a11y={dualStereo ? 'Two servers in stereo. Tap to hear both in both ears.' : 'Two servers in mono. Tap to put each server in its own ear.'} />
+                </NavRow>
+              </View>
+              <Text style={st.iqNote}>
+                Stereo: the first server in your left ear, the second in your right, whichever is on screen. Mono: both in both ears. Each server is heard in mono either way. When one has nothing to play (muted, a map mode such as ADS-B, the band skimmer, or its stream has stopped), the other plays in both ears. MUTE at the top of this menu mutes only this server; the card under Servers has its own mute for the other. The card's balance bar sets the balance between them; all the way to one side plays that server in both ears.
+              </Text>
+            </View>
+          )}
+
+          {/* ★★ V12 THE AM SYNC LINE (docs/v12/AM-SYNC.md) — the carrier lock and its offset, the width AUTO applied, a
+              heterodyne notch — in the standard font (a menu, not a main control). ★ Its AM AUTO BW switch MOVED to the
+              AUTO key by the passband sliders (mode sheet, §11), which serves every mode with an automatic width. */}
+          {!!amSyncLine && (
+            <View style={[st.bwRow, askDim]}>
+              <Text style={[st.bwLabel, { width: 78 }]}>AM SYNC</Text>
+              <Text style={[st.bwLabel, { flex: 1, width: undefined, opacity: 0.7, fontSize: 10 }]} accessibilityLiveRegion="none"
+                    numberOfLines={1}>{amSyncLine}</Text>
+            </View>
+          )}
+
+          {/* ★ NFM AUDIO — VOICE is how an NFM radio sounds (300 Hz-3 kHz: no CTCSS tone, softer
+              hiss); RAW is the flat output for an external decoder that needs the low end. */}
+          {onNfmVoice && (
+            <View style={[st.bwRow, askDim]}>
+              <Text style={[st.bwLabel, { width: 78 }]}>NFM AUDIO</Text>
+              <View style={{ flex: 1 }} />
+              <Toggle label={nfmVoice ? 'VOICE' : 'RAW'} on={nfmVoice} onPress={() => onNfmVoice?.(!nfmVoice)}
+                a11y={nfmVoice ? 'NFM audio: voice filtered. Tap for raw.' : 'NFM audio: raw. Tap for voice filtered.'} />
+            </View>
+          )}
+
+          {/* REC — every backend. ★ Right-aligned, with every other key in this sheet (Stuart, B12: REC sat alone on the left). */}
+          <BtnRow end>
             {/* No pip (the mockup): REC is an action whose state the timer below reports. */}
             {vfoRec
               ? <Btn label="⏺ REC A" active={vfoRec.aAt != null} pip={false} onPress={vfoRec.onRecA} />
@@ -1014,256 +1322,6 @@ export default function AudioSheet({
             </BtnRow>
           )}
 
-          {/* Live signal — set the gate against what you can SEE (this sheet hides the meter bar). */}
-          {!recordingOnly && liveSig ? (pt.metal ? (
-            // ★ §10.3: the SIGNAL readout in a recessed window, lit in the text colour.
-            <PopupWindow metalStyle={st.sigWin}>
-              <Text style={st.sigWinLabel}>SIGNAL</Text>
-              <Text style={st.sigWinVal}>{liveSig}</Text>
-            </PopupWindow>
-          ) : (
-            <View style={st.bwRow}>
-              <Text style={[st.bwLabel, st.sqlLabel]}>SIGNAL</Text>
-              <View style={{ flex: 1 }} />
-              <Text style={[st.bwVal, { color: pt.gold.readout, fontWeight: '700' }]}>{liveSig}</Text>
-            </View>
-          )) : null}
-
-          {/* OWRX server-side squelch (dB) + NR (threshold dB). Squelch left =
-              Off (open); NR left = Off, slides up for more reduction. */}
-          {isOwrx && (<>
-            <View style={st.bwRow}>
-              <Text style={[st.bwLabel, st.sqlLabel]}>SQUELCH</Text>
-              {/* ★ Slider and label on the TRIMMED scale (raw + visualGain); the server gets raw. */}
-              <NavSlider style={st.bwSlider}
-                minimumValue={-130} maximumValue={-20} step={1}
-                value={owrxSql <= -130 ? -130 : Math.max(-129, Math.min(-20, owrxSql + visualGain))}
-                onValueChange={(v: number) => { const db = v <= -130 ? -150 : v - visualGain; setOwrxSql(db); onOwrxSquelch?.(db); }}
-                minimumTrackTintColor={owrxSql > -130 ? pt.gold.fill : C.track}
-                maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
-              <Text style={st.bwVal}>{owrxSql <= -130 ? 'Off' : sqlDisp(owrxSql + visualGain)}</Text>
-            </View>
-            {/* ★ OpenWebRX's own auto squelch, one press: the server's squelch to the current level + 10 dB — as the
-                   button on their page does. Press it on the noise. The slider above shows where it landed. */}
-            {onOwrxSquelchAuto && (
-              <NavRow>
-                <View style={st.sqlAutoRow}>
-                  <Btn label="AUTO SQUELCH" onPress={onOwrxSquelchAuto} />
-                  <Text style={st.sqlAutoWhy}>Sets the squelch just above what you hear now. Press it on the noise.</Text>
-                </View>
-              </NavRow>
-            )}
-            <View style={st.bwRow}>
-              <Text style={st.bwLabel}>NR</Text>
-              <NavSlider style={st.bwSlider}
-                minimumValue={0} maximumValue={30} step={1}
-                value={owrxNr}
-                onValueChange={(v: number) => { setOwrxNr(v); onOwrxNr?.(v); }}
-                minimumTrackTintColor={owrxNr > 0 ? pt.gold.fill : C.track}
-                maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
-              <Text style={st.bwVal}>{owrxNr <= 0 ? 'Off' : `${owrxNr}dB`}</Text>
-            </View>
-          </>)}
-
-          {/* Local SDR: power-based squelch (dBFS). ★★ V12 VFO A/B round 3: one row per VFO while B is on. */}
-          {onLocalSquelch && vfoRows ? (<>
-            <View style={st.bwRow}>
-              <VfoSqlLabel vfo="A" colour={vfoRows.colourA} muted={vfoRows.muteA} onMute={(on) => vfoRows.onMute('A', on)} dec={vfoRows.decA} />
-              <SquelchControl level={liveM?.ab?.aLevel ?? liveM?.level ?? 0} raw={liveM?.ab?.aRaw} pos={liveM?.ab?.aSql ?? -1}
-                              gate={liveM?.ab?.aGate} onDrag={onSquelchDrag} onDragEnd={onSquelchDragEnd}
-                              auto={sqlAuto} onAuto={onSqlAuto}
-                              margin={sqlAutoMargin} onMargin={onSqlAutoMargin}
-                              autoOk={sqlAutoOk} />
-            </View>
-            <View style={st.bwRow}>
-              <VfoSqlLabel vfo="B" colour={vfoRows.colourB} muted={vfoRows.muteB} onMute={(on) => vfoRows.onMute('B', on)} dec={vfoRows.decB} />
-              <SquelchControl level={liveM?.ab?.bLevel ?? 0} raw={liveM?.ab?.bRaw} pos={liveM?.ab?.bSql ?? -1}
-                              gate={liveM?.ab?.bGate} onDrag={vfoRows.onDragB} onDragEnd={onSquelchDragEnd}
-                              auto={vfoRows.autoB} onAuto={vfoRows.onAutoB}
-                              margin={sqlAutoMargin} onMargin={onSqlAutoMargin}
-                              autoOk={vfoRows.autoOkB} />
-            </View>
-            {vfoRows.onBalance && (<>
-              <VfoBalanceRow balance={vfoRows.balance ?? 0} onBalance={vfoRows.onBalance}
-                             colourA={vfoRows.colourA} colourB={vfoRows.colourB} />
-              <Text style={st.iqNote}>
-                Turn the louder VFO down — a broadcast station against an SSB contact. Slide towards the one you want to hear more of: the other is turned down (nothing is ever turned up), and all the way over plays that VFO on its own, in both ears. Works with VFO STEREO on or off.
-              </Text>
-            </>)}
-          </>) : onLocalSquelch ? (
-            <View style={st.bwRow}>
-              <Text style={[st.bwLabel, st.sqlLabel]}>SQUELCH</Text>
-              <SquelchControl level={liveM?.level ?? 0} raw={liveM?.raw} pos={liveM?.sql ?? -1}
-                              gate={liveM?.gate} onDrag={onSquelchDrag} onDragEnd={onSquelchDragEnd}
-                              auto={sqlAuto} onAuto={onSqlAuto}
-                              margin={sqlAutoMargin} onMargin={onSqlAutoMargin}
-                              autoOk={sqlAutoOk} />
-            </View>
-          ) : null}
-
-          {/* Local SDR audio noise reduction — strength slider (0=off..20). */}
-          {onLocalNR && (
-            <View style={[st.bwRow, askDim]}>
-              <Text style={st.bwLabel}>NR</Text>
-              {dspB && <VfoDspTag vfo="A" colour={vfoRows!.colourA} />}
-              <NavSlider style={st.bwSlider}
-                minimumValue={0} maximumValue={20} step={1}
-                value={localNR}
-                onValueChange={(v: number) => onLocalNR?.(v)}
-                minimumTrackTintColor={localNR > 0 ? pt.gold.fill : C.track}
-                maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
-              <Text style={st.bwVal}>{localNR <= 0 ? 'Off' : String(localNR)}</Text>
-              {onNrAuto && (
-                <Animated.View pointerEvents="none"
-                  style={[StyleSheet.absoluteFill, { borderWidth: 2, borderRadius: 6, borderColor: pt.gold.fill,
-                                                     margin: -3, opacity: nrFlash }]} />
-              )}
-            </View>
-          )}
-          {/* ★★★ ADAPTIVE NR — beside the NR slider: the slider becomes the most NR you want; the server backs off from it
-              while the station is strong and comes straight back to it when it fades into hiss. Lit = on.
-              ★★★ NEVER LIT WHILE THE SLIDER IS OFF (Stuart 12-02): `nrAuto` stays the stored preference and lights again
-              when the slider comes up; a press at Off flashes the slider and sends nothing. */}
-          {onLocalNR && onNrAuto && (<>
-            <BtnRow end>
-              <Btn label="Adaptive NR" active={nrAuto && localNR > 0}
-                   onPress={() => { if (localNR <= 0) { flashNr(); return; } onNrAuto(!nrAuto); }} />
-            </BtnRow>
-            <Text style={st.iqNote}>
-              Adaptive NR: eases off on strong signals and rises as they fade — never past the slider.
-            </Text>
-          </>)}
-          {/* ★★★ beta93 VFO B's own NR — writes only B (watch, id 1), shows only B's report */}
-          {onLocalNR && dspB && (
-            <View style={st.bwRow}>
-              <Text style={st.bwLabel}>NR</Text>
-              <VfoDspTag vfo="B" colour={vfoRows!.colourB} />
-              <NavSlider style={st.bwSlider}
-                minimumValue={0} maximumValue={20} step={1}
-                value={dspB.nrLevel}
-                onValueChange={(v: number) => dspB.onNr(v)}
-                minimumTrackTintColor={dspB.nrLevel > 0 ? pt.gold.fill : C.track}
-                maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
-              <Text style={st.bwVal}>{dspB.nrLevel <= 0 ? 'Off' : String(dspB.nrLevel)}</Text>
-            </View>
-          )}
-
-          {/* Automatic notch (adaptive line enhancer) — on/off, all backends. */}
-          {onNotch && (
-            <View style={[st.bwRow, askDim]}>
-              <Text style={[st.bwLabel, { width: 78 }]}>AUTO NOTCH</Text>
-              {dspB && <VfoDspTag vfo="A" colour={vfoRows!.colourA} />}
-              <View style={{ flex: 1 }} />
-              <Toggle label={notchOn ? 'ON' : 'OFF'} on={notchOn} onPress={() => onNotch?.(!notchOn)} />
-            </View>
-          )}
-          {onNotch && dspB && (
-            <View style={st.bwRow}>
-              <Text style={[st.bwLabel, { width: 78 }]}>AUTO NOTCH</Text>
-              <VfoDspTag vfo="B" colour={vfoRows!.colourB} />
-              <View style={{ flex: 1 }} />
-              <Toggle label={dspB.notch ? 'ON' : 'OFF'} on={dspB.notch} onPress={() => dspB.onNotch(!dspB.notch)} />
-            </View>
-          )}
-
-          {/* ★★ BINAURAL TUNING (V12) — opt-in: it changes what you hear. ONE switch, no style (Stuart on 476: "when
-              on signal it presents in mono as it would before and then pan left and right based on signal and audio
-              response when off tune"): on a signal the sound is untouched; off it, the sound leans toward the
-              signal and, on SSB and CW, the passband spreads across the ears — both by how far off you are. The
-              GUIDE / SPREAD row that sat here until 476 is gone. ★ Between two signals (483: "swirling them about")
-              the lean gives way and each sits on its own side — native's CROWDED judgement (vibedsp/binaural.h). */}
-          {onBinaural && (
-            <View style={{ marginTop: 2 }}>
-              <View style={st.bwRow}>
-                <Text style={[st.bwLabel, { width: 78 }]}>BINAURAL</Text>
-                <View style={{ flex: 1 }} />
-                <Toggle label={binaural ? 'ON' : 'OFF'} on={binaural} onPress={() => onBinaural(!binaural)}
-                  a11y={binaural ? 'Binaural tuning on. Tap to turn off.' : 'Binaural tuning off. Tap to turn on.'} />
-              </View>
-              <Text style={st.iqNote}>
-                For headphones. On a signal the sound is left just as it is. Tune off it and the sound leans towards the side the signal is on — right means tune up, left means tune down — and on SSB and CW what is in the passband also spreads across your ears, lower on the dial to the left, higher to the right. Between two signals, the lower stays left and the higher right.
-              </Text>
-            </View>
-          )}
-
-          {/* ★★ VFO A/B STEREO (V12) — where the two VFOs sit in your head. Beside binaural, because it is the same
-              question (which ear), and binaural stands aside while VFO B is on (it would re-pan the two). */}
-          {onVfoStereo && (
-            <View style={{ marginTop: 2 }}>
-              <View style={st.bwRow}>
-                <Text style={[st.bwLabel, { width: 78 }]}>VFO STEREO</Text>
-                <View style={{ flex: 1 }} />
-                <Toggle label={vfoStereo ? 'ON' : 'OFF'} on={vfoStereo} onPress={() => onVfoStereo(!vfoStereo)}
-                  a11y={vfoStereo ? 'VFO stereo on. Tap to put both VFOs in both ears.' : 'VFO stereo off. Tap to put each VFO in its own ear.'} />
-              </View>
-              <Text style={st.iqNote}>
-                With VFO A/B on (the frequency card): the lower frequency in your left ear, the higher in your right, crossing over smoothly if you tune one past the other. Off: both VFOs in both ears. A phone speaker or a mono headset plays both together either way. The BALANCE between them is under the two squelch rows.{vfoABOn && onBinaural ? ' Binaural tuning rests while VFO B is on.' : ''}
-              </Text>
-            </View>
-          )}
-
-          {/* ★★ V12 TWO SERVERS — the same question as VFO STEREO (which ear), so it sits beside it. Only while two
-              servers are playing (src/services/dualServer.ts). */}
-          {onDualStereo && (
-            <View style={{ marginTop: 2 }}>
-              <View style={st.bwRow}>
-                <Text style={[st.bwLabel, { width: 78 }]}>TWO SERVERS</Text>
-                <View style={{ flex: 1 }} />
-                <NavRow>
-                  {/* ★ This server's mute is at the TOP (beside REC; on a Mac, beside VOLUME) — not here as well. */}
-                  <Toggle label={dualStereo ? 'STEREO' : 'MONO'} on={dualStereo} onPress={() => onDualStereo(!dualStereo)}
-                    a11y={dualStereo ? 'Two servers in stereo. Tap to hear both in both ears.' : 'Two servers in mono. Tap to put each server in its own ear.'} />
-                </NavRow>
-              </View>
-              <Text style={st.iqNote}>
-                Stereo: the first server in your left ear, the second in your right, whichever is on screen. Mono: both in both ears. Each server is heard in mono either way. When one has nothing to play (muted, a map mode such as ADS-B, the band skimmer, or its stream has stopped), the other plays in both ears. MUTE at the top of this menu mutes only this server; the card under Servers has its own mute for the other. The card's balance bar sets the balance between them; all the way to one side plays that server in both ears.
-              </Text>
-            </View>
-          )}
-
-          {/* ★ NOISE BLANKER — impulse noise on your own channel (lightning crackle, power-line
-              hash, ignition, switch-mode supplies), every mode but broadcast FM, which has its own
-              NB in the row below. The web client has had this since the listener NB landed; the
-              app did not (Stuart, 2026-09-15: "noise blanker missing"). Same word, same place. */}
-          {onNbx && (
-            <View style={[st.bwRow, askDim]}>
-              <Text style={[st.bwLabel, { width: 78 }]}>NOISE BLANKER</Text>
-              {dspB && dspB.onNbx && <VfoDspTag vfo="A" colour={vfoRows!.colourA} />}
-              <View style={{ flex: 1 }} />
-              <Toggle label={nbx ? 'ON' : 'OFF'} on={nbx} onPress={() => onNbx?.(!nbx)} />
-            </View>
-          )}
-          {onNbx && dspB?.onNbx && (
-            <View style={st.bwRow}>
-              <Text style={[st.bwLabel, { width: 78 }]}>NOISE BLANKER</Text>
-              <VfoDspTag vfo="B" colour={vfoRows!.colourB} />
-              <View style={{ flex: 1 }} />
-              <Toggle label={dspB.nbx ? 'ON' : 'OFF'} on={!!dspB.nbx} onPress={() => dspB.onNbx?.(!dspB.nbx)} />
-            </View>
-          )}
-
-          {/* ★★ V12 THE AM SYNC LINE (docs/v12/AM-SYNC.md) — the carrier lock and its offset, the width AUTO applied, a
-              heterodyne notch — in the standard font (a menu, not a main control). ★ Its AM AUTO BW switch MOVED to the
-              AUTO key by the passband sliders (mode sheet, §11), which serves every mode with an automatic width. */}
-          {!!amSyncLine && (
-            <View style={[st.bwRow, askDim]}>
-              <Text style={[st.bwLabel, { width: 78 }]}>AM SYNC</Text>
-              <Text style={[st.bwLabel, { flex: 1, width: undefined, opacity: 0.7, fontSize: 10 }]} accessibilityLiveRegion="none"
-                    numberOfLines={1}>{amSyncLine}</Text>
-            </View>
-          )}
-
-          {/* ★ NFM AUDIO — VOICE is how an NFM radio sounds (300 Hz-3 kHz: no CTCSS tone, softer
-              hiss); RAW is the flat output for an external decoder that needs the low end. */}
-          {onNfmVoice && (
-            <View style={[st.bwRow, askDim]}>
-              <Text style={[st.bwLabel, { width: 78 }]}>NFM AUDIO</Text>
-              <View style={{ flex: 1 }} />
-              <Toggle label={nfmVoice ? 'VOICE' : 'RAW'} on={nfmVoice} onPress={() => onNfmVoice?.(!nfmVoice)}
-                a11y={nfmVoice ? 'NFM audio: voice filtered. Tap for raw.' : 'NFM audio: raw. Tap for voice filtered.'} />
-            </View>
-          )}
-
           {/* ★ UNCOMPRESSED AUDIO — only when the owner allowed the choice. Changing it reopens
               the audio socket, because the codec is a query parameter fixed at connect. */}
           {onRawAudio && (
@@ -1310,8 +1368,8 @@ export default function AudioSheet({
             </View>
           )}
 
-          {/* ★ FM DE-EMPHASIS — ours, not the radio's. Order matches the web client: NR, notch,
-              de-emphasis, stereo. 50µs Europe/UK, 75µs Americas/Korea. Tau is in SECONDS on the
+          {/* ★ FM DE-EMPHASIS — ours, not the radio's. Order matches the web client: the broadcast-FM
+              rows come last — de-emphasis, stereo, then the treatments. 50µs Europe/UK, 75µs Americas/Korea. Tau is in SECONDS on the
               wire, which is easy to get wrong — see the wire-units note. */}
           {onDeemph && (
             <NavRow><View style={[st.bwRow, askDim]}>
@@ -1365,47 +1423,6 @@ export default function AudioSheet({
                 <Toggle key={o.l} label={o.l} on={o.on} onPress={() => o.cb?.(!o.on)} padH={9} marginLeft={6} />
               ))}
               </View></NavRow>
-            </View>
-          )}
-
-          {/* Kiwi squelch — client-side dBFS gate (dBm threshold, −130 = Off). */}
-          {onKiwiSquelch && (
-            <View style={st.bwRow}>
-              <Text style={[st.bwLabel, st.sqlLabel]}>SQUELCH</Text>
-              <SquelchControl level={liveM?.level ?? 0} raw={liveM?.raw} pos={liveM?.sql ?? -1}
-                              gate={liveM?.gate} onDrag={onSquelchDrag} onDragEnd={onSquelchDragEnd}
-                              auto={sqlAuto} onAuto={onSqlAuto}
-                              margin={sqlAutoMargin} onMargin={onSqlAutoMargin}
-                              autoOk={sqlAutoOk} />
-            </View>
-          )}
-
-          {/* SNR Squelch — UberSDR audio gate (0–50 dB in our meter's units). */}
-          {!recordingOnly && !onLocalSquelch && !onKiwiSquelch && !isOwrx && (
-            <View style={st.bwRow}>
-              <Text style={[st.bwLabel, st.sqlLabel]}>SQUELCH</Text>
-              <SquelchControl level={liveM?.level ?? 0} raw={liveM?.raw} pos={liveM?.sql ?? -1}
-                              gate={liveM?.gate} onDrag={onSquelchDrag} onDragEnd={onSquelchDragEnd}
-                              auto={sqlAuto} onAuto={onSqlAuto}
-                              margin={sqlAutoMargin} onMargin={onSqlAutoMargin}
-                              autoOk={sqlAutoOk} />
-            </View>
-          )}
-
-          {/* FM Squelch — only for fm/nfm. */}
-          {!isOwrx && isFmMode && (
-            <View style={st.bwRow}>
-              <Text style={st.bwLabel}>FM SQL</Text>
-              <NavSlider style={st.bwSlider}
-                minimumValue={0} maximumValue={100} step={1}
-                value={fmSquelch <= -999 ? 0 : Math.round((fmSquelch + 48) * 99 / 68 + 1)}
-                onValueChange={(v: number) => {
-                  const db = v === 0 ? -999 : -48 + (v - 1) * (68 / 99);
-                  onFmSquelch?.(db);
-                }}
-                minimumTrackTintColor={fmSquelch > -999 ? pt.gold.fill : C.track}
-                maximumTrackTintColor={C.track} thumbTintColor={pt.gold.thumb} />
-              <Text style={st.bwVal}>{fmSquelch <= -999 ? 'Open' : `${fmSquelch.toFixed(1)}dB`}</Text>
             </View>
           )}
 
@@ -1497,6 +1514,9 @@ const makeSt = (pt: PopupTokens) => { const C = audioC(pt); return StyleSheet.cr
   // ★ flexShrink: in a short (landscape) sheet the LIST gives up height, never the title or CLOSE.
   scroll:     { maxHeight: 420, flexShrink: 1 },
 
+  // ★ 12-03 closes the NOISE group — the section bar's own rule, without a heading.
+  groupRule: onMetal(pt, { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.divider, marginTop: 8, marginBottom: 2 },
+                     { borderTopColor: pt.rule }),
   sectionBar: onMetal(pt, {
     borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.divider,
     paddingTop: 12, paddingBottom: 6, marginTop: 6,
