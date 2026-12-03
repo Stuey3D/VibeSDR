@@ -353,7 +353,8 @@ inline void parse(const uint8_t* f, Frame& fr) {
 struct Calibration {
     uint8_t bytes[kCalLen] = {0};
     uint64_t have = 0;               ///< bit i = subframe i received (CRC-good status block)
-    void add(int idx, const uint8_t* b) { if (idx < 0 || idx >= kCalSubframes) return; std::memcpy(bytes + 16 * idx, b, 16); have |= 1ull << idx; }
+    uint64_t live = 0;               ///< ★ b101 bit i = subframe i heard by THIS run (not restored from vibe_rs41_calstore.h)
+    void add(int idx, const uint8_t* b) { if (idx < 0 || idx >= kCalSubframes) return; std::memcpy(bytes + 16 * idx, b, 16); have |= 1ull << idx; live |= 1ull << idx; }
     int count() const { return __builtin_popcountll(have); }
     bool complete() const { return count() == kCalSubframes; }
     float f32(int off) const { float v; std::memcpy(&v, bytes + off, 4); return v; }
@@ -372,7 +373,8 @@ struct Calibration {
     /** ★ b101 the burst-kill timer the sonde was set with, s (0x316, subframe 49) — −1 none / not heard. */
     int killTimerS() const { if (!has(0x31)) return -1; const int v = u16(bytes + 0x316); return v == 0xFFFF || v == 0 ? -1 : v; }
     /** ★ b101 frames (≈ seconds) left until the kill fires (0x320, subframe 50, run-time) — −1 inactive / not heard. */
-    int killCountdownS() const { if (!has(0x32)) return -1; const int v = int16_t(u16(bytes + 0x320)); return v < 0 ? -1 : v; }
+    /** ★ b101 run-time: a copy restored from vibe_rs41_calstore.h is never shown — only one heard this run (live). */
+    int killCountdownS() const { if (!has(0x32) || !(live >> 0x32 & 1)) return -1; const int v = int16_t(u16(bytes + 0x320)); return v < 0 ? -1 : v; }
 };
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
