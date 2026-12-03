@@ -646,16 +646,41 @@ function Key({ label, on, onPress, words, dim }: { label: string; on?: boolean; 
 /** ★★★ THE ONE-ROW GAIN: [AGC name] value ⌄ (AGC on) · slider value [AGC name] (manual) · 🔒 + inline password (locked). */
 /** ★★ b101 EXPERIMENTAL EXP AGC: the owner's switch (lit when on, dim + the reason for a listener who is not the owner) and
  *  the messages a second beside it, to judge it by eye while toggling. */
-export type AgcExpRowProps = { lit: boolean; locked: boolean; words: string; note: string; onPress: () => void };
-function AgcExpRow({ lit, locked, words, note, onPress }: AgcExpRowProps) {
+export type AgcExpRowProps = { lit: boolean; locked: boolean; words: string; note: string; onPress: () => void;
+  /** ★★ b101 the owner's sign-in here (the app's admin unlock); absent = no password on this receiver (nothing to sign into) */
+  onUnlock?: (password: string) => Promise<boolean> };
+function AgcExpRow({ lit, locked, words, note, onPress, onUnlock }: AgcExpRowProps) {
   const styles = useStyles();
+  const [pw, setPw] = useState(false);
+  const [pwText, setPwText] = useState('');
+  const [pwMsg, setPwMsg] = useState('');
+  const unlock = async () => {
+    if (!pwText || !onUnlock) return;
+    setPwMsg('\u2026');
+    const ok = await onUnlock(pwText).catch(() => false);
+    if (ok) { setPw(false); setPwText(''); setPwMsg(''); } else setPwMsg('Not accepted');
+  };
+  // ★ greyed, not dead: a press while locked opens the sign-in (Stuart 12-03 — "an admin prompt in this menu")
   return (
-    <NavRow>
-      <View style={styles.gainRow}>
-        <Key label="EXP AGC" on={lit} dim={locked} words={words} onPress={() => { if (!locked) onPress(); }} />
-        <Text style={[styles.gainVal, { flex: 1, textAlign: 'left' }]} numberOfLines={1}>{note}</Text>
-      </View>
-    </NavRow>
+    <>
+      <NavRow>
+        <View style={styles.gainRow}>
+          <Key label="EXP AGC" on={lit} dim={locked} words={words} onPress={() => { if (!locked) onPress(); else if (onUnlock) setPw(true); }} />
+          <Text style={[styles.gainVal, { flex: 1, textAlign: 'left' }]} numberOfLines={1}>{note}</Text>
+          {locked && !!onUnlock && <Key label="ADMIN" on={pw} words="Sign in as the owner (admin password) to change the owner-only controls here" onPress={() => setPw((v) => !v)} />}
+        </View>
+      </NavRow>
+      {locked && pw && !!onUnlock && (
+        <NavRow>
+          <View style={styles.gainRow}>
+            <TextInput style={styles.pwIn} secureTextEntry autoComplete="current-password" placeholder="Admin password" placeholderTextColor={C.faint}
+                       value={pwText} onChangeText={setPwText} onSubmitEditing={() => void unlock()} accessibilityLabel="Admin password" autoFocus />
+            <Key label="UNLOCK" words="Unlock with the admin password" onPress={() => void unlock()} />
+            {!!pwMsg && <Text style={styles.gainLbl}>{pwMsg}</Text>}
+          </View>
+        </NavRow>
+      )}
+    </>
   );
 }
 

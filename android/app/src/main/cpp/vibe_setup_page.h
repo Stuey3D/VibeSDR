@@ -2027,9 +2027,9 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       <label style="display:flex;align-items:center;gap:10px;margin-top:8px">
         <input type="checkbox" id="agcStyleBurst"
                style="width:16px;height:16px;accent-color:var(--amber)">
-        <span>Burst-tolerant AGC for ADS-B, AIS and VDL2 (experimental)</span></label>
-      <div class="hint">Holds the gain high and comes down only when a real share of the aircraft or ships clips, instead of
-        backing off for the single loudest one nearby. Off = the gain rules used today. Every change is logged, and a line a
+        <span>Burst-tolerant AGC for AIS and VDL2 (experimental)</span></label>
+      <div class="hint">Holds the gain high and comes down only when a real share of the ships or VDL2 bursts clips, instead of
+        backing off for the single loudest one nearby. (ADS-B keeps its own gain search, which counts what it decodes.) Off = the gain rules used today. Every change is logged, and a line a
         minute lets you compare the two.</div>
       <label style="display:flex;align-items:center;gap:10px;margin-top:8px">
         <input type="checkbox" id="agcBurstListen"

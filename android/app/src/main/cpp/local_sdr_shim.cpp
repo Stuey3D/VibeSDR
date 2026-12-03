@@ -19645,7 +19645,6 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             LOGI("[ADS-B] automatic gain handed back — ramping from the middle");
         }
         if (adsbManual_) return;
-        if (expAdsbGain(t, cur)) return;   // ★★ b101 EXPERIMENTAL burst AGC — false at once unless the owner switched it on
         const vibeadsb::Health h = g_adsb.health();
         auto setIdx = [&](int i) {
             if (i < 0 || i >= int(adsbGains_.size())) return;
@@ -20531,6 +20530,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         aisLastGain_ = t;
         if (aisGains_.empty() || aisGainIdx_ < 0) return;
         const int cur = g_gainTarget.load(std::memory_order_relaxed);
+        if (expAisGain(t, cur)) return;   // ★★ b101 EXPERIMENTAL burst AGC — false at once unless the owner switched it on
         if (cur >= 0 && cur != aisGainSet_) {
             if (!aisManual_) LOGI("[AIS] gain %.1f dB set by a listener — automatic gain paused", cur / 10.0);
             aisManual_ = true;
@@ -20539,7 +20539,6 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (aisManual_ && cur < 0) { aisManual_ = false; aisGainIdx_ = aisGainStart_; aisGainSet_ = aisGains_[size_t(aisGainIdx_)];
                                      LocalSdrShim::instance().setGain(aisGainSet_); return; }
         if (aisManual_) return;
-        if (expAisGain(t, cur)) return;   // ★★ b101 EXPERIMENTAL burst AGC — false at once unless the owner switched it on
         const vibeais::Health a = g_ais.health();
         vibeism::Health h; h.noiseDb = a.noiseDb; h.clipFrac = a.clipFrac; h.decoded = a.msgs; h.valid = a.valid;
         if (h.clipFrac > 0) aisQuietSince_ = t;
@@ -20817,6 +20816,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         avLastGain_ = t;
         if (avGains_.empty() || avGainIdx_ < 0) return;
         const int cur = g_gainTarget.load(std::memory_order_relaxed);
+        if (expVdl2Gain(t, cur)) return;   // ★★ b101 EXPERIMENTAL burst AGC — false at once unless the owner switched it on
         if (cur >= 0 && cur != avGainSet_) {
             if (!avManual_) LOGI("[AVDATA] gain %.1f dB set by a listener — automatic gain paused", cur / 10.0);
             avManual_ = true;
@@ -20825,7 +20825,6 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (avManual_ && cur < 0) { avManual_ = false; avGainIdx_ = avGainStart_; avGainSet_ = avGains_[size_t(avGainIdx_)];
                                     LocalSdrShim::instance().setGain(avGainSet_); return; }
         if (avManual_) return;
-        if (expVdl2Gain(t, cur)) return;   // ★★ b101 EXPERIMENTAL burst AGC — false at once unless the owner switched it on
         const vibeavi::Service::Health a = g_av.health();
         vibeism::Health h; h.clipFrac = a.clipFrac; h.decoded = a.msgs; h.valid = a.valid;
         if (h.clipFrac > 0) avQuietSince_ = t;
@@ -47834,7 +47833,7 @@ void LocalSdrShim::setAgcExperiments(const std::string& agcStyle, bool burstList
     const bool b0 = Impl::expBurst_.exchange(burst), l0 = Impl::expListen_.exchange(burstListen), d0 = Impl::expDabTight_.exchange(dabTightIf);
     if (b0 != burst || l0 != burstListen || d0 != dabTightIf)
         LOGI("[AGC-EXP] owner settings: AGC style %s%s · DAB tight IF filter %s (experimental; RTL only)", burst ? "burst" : "peak",
-             burst ? (burstListen ? " (ADS-B, AIS, VDL2, airband, FM)" : " (ADS-B, AIS, VDL2)") : "", dabTightIf ? "on" : "off");
+             burst ? (burstListen ? " (AIS, VDL2, airband, FM)" : " (AIS, VDL2)") : "", dabTightIf ? "on" : "off");
     if (d0 != dabTightIf && instance().p) instance().p->applyAutoIf();   // ★ the DAB filter follows at once
 }
 
@@ -54546,6 +54545,7 @@ void LocalSdrShim::overloadTick() {
     const int target = g_gainTarget.load(std::memory_order_relaxed);
     if (target < 0) return;            // nothing set — no ceiling to work against
     if (p->expListenGain(target)) return;   // ★★ b101 EXPERIMENTAL burst AGC (airband / FM) — false at once unless switched on
+    if (p->expDabGain(target)) return;   // ★★ b101 EXPERIMENTAL DAB climb (tight IF only) — false at once unless switched on
 
     // ★★ REMEMBER WHAT SURVIVES AT FULL SPAN. While the tuner filter is wide open (0 = wider than
     //    the capture), whatever the loop is holding is a gain that copes with the WHOLE band —

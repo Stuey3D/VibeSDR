@@ -10,6 +10,8 @@
 #include "vibe_ism_service.h"
 #include <cstdio>
 #include <random>
+#include <string>
+#include <utility>
 #include <vector>
 
 static int fails = 0, passes = 0;
@@ -106,27 +108,7 @@ int main() {
         ok(carrier.idx == n - 2, "a carrier (40 % in one second): down at once");
     }
 
-    std::printf("\n2b. ADS-B: strong-reply share, judged only at 5 msg/s or more\n");
-    {
-        const int n = 29;
-        Exp a(adsbParams(), n, 0);
-        for (int k = 1; k <= 300; ++k) a.tick(2.0 * k, true, 0.12, n);
-        ok(a.idx == n - 1, "12 % strong (a healthy feed, the FlightAware Pi ~11 %): stays at the top for 10 minutes");
-        Exp p(adsbParams(), n, 0);
-        int k = 1; for (; k <= 40 && p.idx == n - 1; ++k) p.tick(2.0 * k, true, 0.35, n);
-        ok(p.idx == n - 2, "35 % sustained (a pile-up): one rung down after the window");
-        Exp g(adsbParams(), n, 0); g.tick(2, true, 0.65, n);
-        ok(g.idx == n - 2, "65 % in one second (the FA clip at 49.6 dB was 57 %+): down at once");
-        Exp inv(adsbParams(), n, 0);
-        for (int kk = 1; kk <= 100; ++kk) inv.tick(2.0 * kk, false, 0.9, n);
-        ok(inv.idx == n - 1, "under 5 msg/s (invalid): never judged — KNOWN RISK, stays at the top (see the header)");
-        // climb back: down to n-3, then quiet (≤ 15 %) for > 120 s climbs one rung per 120 s, never past the top
-        Exp c(adsbParams(), n, 0); c.idx = n - 3;
-        int prev = c.idx, ups = 0;
-        for (int kk = 1; kk <= 600; ++kk) { c.tick(2.0 * kk, true, 0.05, n); if (c.idx > prev) ++ups; prev = c.idx; }
-        ok(c.idx == n - 1 && ups == 2, "quiet: back up one rung at a time, to the top and no further");
-    }
-
+    // ★ 2b (ADS-B) removed 12-03: ADS-B is not in the burst rule (vibe_agc_experimental.h — the Pi 500 V4L result)
     std::printf("\n2c. VDL2: less tolerant than AIS (D8PSK has an envelope)\n");
     {
         const int n = 29;
@@ -155,6 +137,54 @@ int main() {
         for (int k = 2; k <= 600; ++k) { auto st = L.tick(2.0 * k, true, 0.0, idx); if (st.d) { idx += st.d; L.stepped(2.0 * k); if (idx == 25 && reached < 0) reached = 2.0 * k; } }
         char b[120]; std::snprintf(b, sizeof b, "quiet: back up a rung a minute to the owner's ceiling (%.0f s for 8 rungs), and no further", reached);
         ok(idx == 25 && reached > 0, b);
+    }
+
+    std::printf("\n2e. DAB climb (tight IF only): one rung at a time on headroom, judged on MER / BER, back and stop when worse\n");
+    {
+        // ★ a model of 10D on the Pi 500's V4L: MER rises 0.6 dB a rung until rung `peakAt`, then falls 1 dB a rung; the ADC
+        //   peak −16.6 dBFS at rung 10 (8.7 dB), +2 dB a rung
+        auto run = [](int start, int peakAt, int ceil, double noise, std::vector<std::string>* logs, int* steps) {
+            DabClimb c; c.reset();
+            int idx = start; std::mt19937 rng(7); std::normal_distribution<double> nz(0, noise);
+            *steps = 0;
+            for (double t = 0; t < 300; t += 0.4) {
+                DabClimb::In in; in.t = t; in.locked = true; in.fib = 1.0; in.idx = idx; in.ceil = ceil;
+                const double merTrue = 11.8 + (idx <= peakAt ? 0.6 * (idx - start) : 0.6 * (peakAt - start) - 1.0 * (idx - peakAt));
+                in.mer = merTrue + nz(rng); in.ber = std::max(0.0, 0.03 - 0.002 * (merTrue - 11.8)) ;
+                in.peakDbfs = -16.6 + 2.0 * (idx - 10); in.clipPct = in.peakDbfs > -1 ? 0.5 : 0;
+                const auto o = c.tick(in);
+                if (!o.log.empty() && logs) logs->push_back(o.log);
+                if (o.idx >= 0 && o.idx != idx) { idx = o.idx; ++*steps; }
+            }
+            return std::make_pair(idx, c.phase());
+        };
+        std::vector<std::string> L; int steps = 0;
+        auto r = run(10, 13, 28, 0.05, &L, &steps);
+        ok(r.first == 13 && r.second == DabClimb::Phase::Done, "MER peaks 3 rungs up: climbs 10→13, tries 14, steps back to 13 and stops");
+        ok(steps == 5, "…in 5 writes (up ×4, back ×1) — never more than one rung at a time");
+        bool sawBack = false; for (auto& l : L) sawBack = sawBack || l.find("worse: back") != std::string::npos;
+        ok(sawBack, "…the step back is logged with MER / BER before and after");
+        auto h = run(10, 40, 28, 0.05, nullptr, &steps);
+        ok(h.first == 15 && h.second == DabClimb::Phase::Done, "MER keeps rising: the last step is taken from under −8 dBFS (rung 14, −8.6) and it holds at rung 15 (−6.6 dBFS), off the rail");
+        auto c2 = run(10, 40, 12, 0.05, nullptr, &steps);
+        ok(c2.first == 12, "never above the owner's ceiling");
+        // a step that loses the lock: back at once
+        DabClimb c; c.reset(); int idx = 10; double t = 0;
+        auto feed = [&](bool locked, double fib) { DabClimb::In in; in.t = t; in.locked = locked; in.fib = fib; in.idx = idx; in.ceil = 28;
+                                                   in.mer = 11.8; in.ber = 0.03; in.peakDbfs = -16.6; auto o = c.tick(in); if (o.idx >= 0) idx = o.idx; t += 0.4; return o; };
+        while (c.phase() != DabClimb::Phase::Trial && t < 30) feed(true, 1.0);
+        ok(idx == 11, "after 3 s locked and a 4 s baseline: one rung up");
+        feed(false, 0.0);
+        ok(idx == 10 && c.phase() == DabClimb::Phase::Done, "lock lost after the step: back at once, stopped");
+        // not locked: nothing moves
+        DabClimb w; w.reset(); int moved = 0;
+        for (double tt = 0; tt < 60; tt += 0.4) { DabClimb::In in; in.t = tt; in.locked = tt > 1 && tt < 2; in.fib = 0.95; in.idx = 10; in.ceil = 28; in.peakDbfs = -20; if (w.tick(in).idx >= 0) ++moved; }
+        ok(moved == 0 && !w.engaged(), "a lock shorter than 3 s: never engages, nothing written (VibeAGC keeps the block)");
+        // the rail at any time once engaged: down one, stop
+        DabClimb hot; hot.reset(); int hi = 10;
+        for (double tt = 0; tt < 4; tt += 0.4) { DabClimb::In in; in.t = tt; in.locked = true; in.fib = 1; in.idx = hi; in.ceil = 28; in.peakDbfs = -20; hot.tick(in); }
+        DabClimb::In in; in.t = 4.4; in.locked = true; in.fib = 1; in.idx = hi; in.ceil = 28; in.peakDbfs = -0.5; in.clipPct = 0.2;
+        ok(hot.tick(in).idx == 9 && hot.phase() == DabClimb::Phase::Done, "the rail once engaged: one rung down and stop");
     }
 
     std::printf("\n3. DAB tight IF\n");

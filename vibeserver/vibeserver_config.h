@@ -348,7 +348,7 @@ struct Config {
     bool dcRepair = true;
     /* ★★ b101 EXPERIMENTAL, OFF BY DEFAULT (Setup › the radio's hardware; the owner's EXP AGC buttons on the ADS-B / VDL2 maps and
      *  the DAB panel write the same keys). RTL only — vibe_agc_experimental.h. All three LIVE (setAgcExperiments).
-     *   agcStyle        "peak" (today: every mode's own rule, VibeAGC when listening) | "burst" (ADS-B, AIS and VDL2 hold a high
+     *   agcStyle        "peak" (today: every mode's own rule, VibeAGC when listening) | "burst" (AIS and VDL2 — not ADS-B, 12-03 — hold a high
      *                   gain and come down only when a real SHARE of what they hear clips)
      *   agcBurstListen  with "burst": airband and broadcast FM listening use the burst rule instead of VibeAGC too
      *   dabTightIf      DAB: the RTL's tuner IF filter at 1.6 MHz instead of 2.048 (strong neighbouring multiplexes) */

@@ -1405,6 +1405,11 @@ html #vts { bottom: calc(var(--mcard-bottom) + var(--mcard-h, 190px) + 0.7em); }
 /* ★★ b101 EXPERIMENTAL EXP AGC + its readout (the maps' TUNE card, the DAB header) */
 #agcExpMap { display: inline-flex; align-items: center; gap: 6px; }
 #agcExpMap[hidden] { display: none; }
+#agcExpMap { flex-wrap: wrap; }
+.agcExpPw[hidden] { display: none; }
+.agcExpPw { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 4px 0; }
+.agcExpPw input { width: 140px; font: inherit; padding: 5px 8px; }
+#agcExpMapBtn.ownerLocked, #dabAgcExp.ownerLocked { opacity: 0.5; }
 #agcExpMapRate, #dabAgcExpStat { font-variant-numeric: tabular-nums; color: var(--text-dim); font-size: 11px; letter-spacing: 0.5px; white-space: nowrap; }
 #dabAgcExpStat { overflow: hidden; text-overflow: ellipsis; max-width: 46vw; display: inline-block; vertical-align: middle; }
 #adsbGainPop .hd { letter-spacing: 2px; }
@@ -4531,6 +4536,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
          Stuart: "on shared user servers I won't enable scanning as that would be antisocial". Absent, never greyed. -->
     <!-- ★★ b101 EXPERIMENTAL EXP AGC in DAB = the tight IF filter (owner only, RTL only) and what to judge it by -->
     <button class="btn" id="dabAgcExp" aria-pressed="false" style="display:none">EXP AGC</button>
+    <button class="btn" id="dabAgcExpAdmin" style="display:none" title="Sign in as the owner (admin password) to change EXP AGC">ADMIN</button>
     <span id="dabAgcExpStat" style="display:none"></span>
     <button class="btn" id="dabScanBtn" title="Scan every DAB block for ensembles" style="display:none">SCAN</button>
     <button class="btn" id="dabPane" title="Station list / advanced signal info"
@@ -4576,6 +4582,8 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <button class="btn adjKey on" id="decSlantDone" title="Finish setting the slant">DONE</button>
   </div>
   <div id="decBody" data-navscroll>
+    <!-- ★★ b101 the owner's sign-in for EXP AGC in DAB (main.ts agcExpAdminPrompt — the page's own admin unlock) -->
+    <div id="dabAgcExpPw" class="agcExpPw" hidden></div>
     <!-- ★ DAB: one pane at a time, each getting the WHOLE box. A split would have made both
          columns narrow AND still scrolling; the toggle answers that outright. -->
     <div id="dabMux" style="display:none">
@@ -5023,7 +5031,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
   <button type="button" id="adsbGain" class="btn" hidden title="The receiver's gain in ADS-B — automatic, or set it yourself"></button>
   <!-- ★★ b101 EXPERIMENTAL EXP AGC (src/utils/agcExp.ts, main.ts agcExpMapMount): the owner's burst-AGC switch and the messages
        a second beside it — moved into the TUNE card of the ADS-B or VDL2 map while one is live (RTL only). -->
-  <span id="agcExpMap" hidden><button type="button" id="agcExpMapBtn" class="btn" aria-pressed="false">EXP AGC</button><span id="agcExpMapRate" aria-live="off"></span></span>
+  <span id="agcExpMap" hidden><button type="button" id="agcExpMapBtn" class="btn" aria-pressed="false">EXP AGC</button><span id="agcExpMapRate" aria-live="off"></span><button type="button" id="agcExpAdmin" class="btn" hidden title="Sign in as the owner (admin password) to change the owner-only controls here">ADMIN</button><span id="agcExpPw" class="agcExpPw" hidden></span></span>
   <!-- ★ The list header's chips (Stuart, 2026-10-25): NEWEST, FURTHEST, LONGEST TRACKED. Tap = show it on the map. -->
   <div id="adsbFeedWarn" hidden role="alert"><b>CHECK THE ANTENNA</b><span id="adsbFeedWarnTx"></span><button type="button" id="adsbFeedWarnX" title="Hide this until it changes" aria-label="Hide">×</button></div>
   <div id="adsbGainPop" hidden role="dialog" aria-label="ADS-B gain">

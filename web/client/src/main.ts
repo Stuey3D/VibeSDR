@@ -10633,24 +10633,54 @@ function adsbChromePark() {
 let agcExpSt: AgcExpState | null = null;
 let agcExpRd: AgcExpReadout | null = null;
 function agcExpVdl2(): boolean { return avOn && /vdl2/.test(String(avReport?.band || '')); }
+/** ★ where the map's EXP AGC is: AIS or VDL2 live — never ADS-B (12-03: its own message-count search decodes more) */
+function agcExpMapWhere(): AgcExpWhere | null { return aisOn ? 'ais' : agcExpVdl2() ? 'vdl2' : null; }
 function agcExpPaint(btn: HTMLButtonElement, where: AgcExpWhere) {
   const lit = agcExpLit(agcExpSt, where);
   const locked = ownerLock('agcExp', true);
   btn.classList.toggle('on', lit);
   btn.setAttribute('aria-pressed', String(lit));
-  btn.disabled = locked;
+  btn.disabled = false;   // ★ greyed, not dead: a press while locked opens the owner's sign-in (agcExpPress)
   btn.classList.toggle('ownerLocked', locked);
   btn.title = agcExpTip(where, lit, locked, ownerOnlyTip(srvAdminProtected));
   if (btn.textContent !== AGC_EXP_LABEL) btn.textContent = AGC_EXP_LABEL;
 }
 function agcExpPress(where: AgcExpWhere) {
-  if (ownerLock('agcExp', true)) return;
+  if (ownerLock('agcExp', true)) { agcExpAdminPrompt(where === 'dab' ? 'dabAgcExpPw' : 'agcExpPw', true); return; }
   spec?.send(agcExpToggleMsg(agcExpSt, where));
+}
+/** ★★ b101 THE OWNER'S SIGN-IN WHERE THE GREYED CONTROL IS (Stuart 12-03 on the Pi 500's ADS-B map: "there should be an admin
+ *  prompt in this menu for admin gain overrides"). The page's own admin unlock (doAdminUnlock — the challenge, the server's
+ *  lockout, the same as the main menu's), inline under the key; on success every owner-only control unlocks live
+ *  (applyOwnerLocks follows the `admin` answer). Only where the receiver has an admin password (else there is nothing to sign
+ *  into — ownerOnlyTip says so). */
+function agcExpAdminPrompt(hostId: string, open?: boolean) {
+  const pw = document.getElementById(hostId) as HTMLElement | null;
+  if (!pw) return;
+  if (!srvAdminProtected) { showPill(ownerOnlyTip(false), 3500); return; }
+  const show = open ?? pw.hidden;
+  pw.hidden = !show;
+  if (!show) { pw.innerHTML = ''; return; }
+  if (pw.querySelector('input')) { (pw.querySelector('input') as HTMLInputElement).focus(); return; }
+  pw.innerHTML = '<input type="password" autocomplete="current-password" placeholder="Admin password" aria-label="Admin password"><button type="button" class="btn">UNLOCK</button><span role="status"></span>';
+  const inp = pw.querySelector('input') as HTMLInputElement, msg = pw.querySelector('span') as HTMLElement;
+  const go = async () => {
+    const val = inp.value; if (!val) return;
+    msg.textContent = '\u2026';
+    try { await doAdminUnlock(val); } catch { /* the page says why */ }
+    setTimeout(() => {
+      if (adminUnlocked) { pw.hidden = true; pw.innerHTML = ''; agcExpRender(); }
+      else { msg.textContent = 'Not accepted'; inp.select(); }
+    }, 1200);
+  };
+  pw.querySelector('button')!.addEventListener('click', (e) => { e.stopPropagation(); void go(); });
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); void go(); } e.stopPropagation(); });
+  setTimeout(() => inp.focus(), 0);
 }
 function agcExpMapMount(v: TrackView) {
   const box = document.getElementById('agcExpMap');
   if (!box) return;
-  const want = !!agcExpSt && (adsbOn || agcExpVdl2());
+  const want = !!agcExpSt && !!agcExpMapWhere();
   if (want) { const tune = v.slot('tune'); if (box.parentElement !== tune) tune.appendChild(box); }
   else { const park = document.getElementById('adsbChrome'); if (park && box.parentElement !== park) park.appendChild(box); }
   box.hidden = !want;
@@ -10659,20 +10689,29 @@ function agcExpMapMount(v: TrackView) {
 function agcExpRender() {
   const box = document.getElementById('agcExpMap'), btn = document.getElementById('agcExpMapBtn') as HTMLButtonElement | null;
   if (box && btn) {
-    const where: AgcExpWhere = adsbOn ? 'adsb' : 'vdl2';
-    const show = !!agcExpSt && (adsbOn || agcExpVdl2());
+    const where: AgcExpWhere = agcExpMapWhere() ?? 'vdl2';
+    const show = !!agcExpSt && !!agcExpMapWhere();
     if (!show) box.hidden = true;
     else {
       agcExpPaint(btn, where);
       const rd = agcExpRd && agcExpRd.mode === where ? agcExpRd : null;
       setText(document.getElementById('agcExpMapRate'), agcExpRateText(rd));
     }
+    // ★★ [ADMIN] while an owner-only control in this card is greyed (EXP AGC, or the gain on a locked front end)
+    const adm = document.getElementById('agcExpAdmin');
+    const lockedHere = show && !adminUnlocked && (ownerLock('agcExp', true) || frontLockedNow());
+    if (adm) adm.hidden = !lockedHere;
+    if (!lockedHere) { const pw = document.getElementById('agcExpPw'); if (pw && !pw.hidden) { pw.hidden = true; pw.innerHTML = ''; } }
   }
   const db = document.getElementById('dabAgcExp') as HTMLButtonElement | null, ds = document.getElementById('dabAgcExpStat');
   if (db && ds) {
     const show = !!agcExpSt && dabOn;
     db.style.display = show ? '' : 'none';
     ds.style.display = show ? '' : 'none';
+    const dadm = document.getElementById('dabAgcExpAdmin');
+    const dLocked = show && !adminUnlocked && ownerLock('agcExp', true);
+    if (dadm) dadm.style.display = dLocked ? '' : 'none';
+    if (!dLocked) { const pw = document.getElementById('dabAgcExpPw'); if (pw && !pw.hidden) { pw.hidden = true; pw.innerHTML = ''; } }
     if (show) {
       agcExpPaint(db, 'dab');
       const t = agcExpDabText(agcExpRd && agcExpRd.mode === 'dab' ? agcExpRd : null);
@@ -13812,8 +13851,10 @@ function buildControls() {
   $('adsbGain').onclick = () => { const p = $('adsbGainPop'); p.hidden = !p.hidden; adsbGainRender(); };
   $('adsbGainAuto').onclick = () => { adsbGainTouchAt = 0; spec?.setHwGain(0, true); };
   // ★★ b101 EXPERIMENTAL EXP AGC (agcExpRender): the map's (ADS-B / VDL2 burst AGC) and the DAB header's (tight IF filter)
-  $('agcExpMapBtn').onclick = (e) => { e.stopPropagation(); agcExpPress(adsbOn ? 'adsb' : 'vdl2'); };
+  $('agcExpMapBtn').onclick = (e) => { e.stopPropagation(); agcExpPress(agcExpMapWhere() ?? 'vdl2'); };
   $('dabAgcExp').onclick = (e) => { e.stopPropagation(); agcExpPress('dab'); };
+  $('agcExpAdmin').onclick = (e) => { e.stopPropagation(); agcExpAdminPrompt('agcExpPw'); };
+  $('dabAgcExpAdmin').onclick = (e) => { e.stopPropagation(); agcExpAdminPrompt('dabAgcExpPw'); };
   $('adsbFeedWarnX').onclick = () => {
     const el = $('adsbFeedWarn');
     el.dataset.dismissed = asFeedWarnText(); el.hidden = true;

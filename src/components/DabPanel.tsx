@@ -21,7 +21,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { captureRegion, capturedRegion, useKeyboardMode, useListNav, useNavFocus, NavRing } from './PanelNav';
 import { screenNavRef } from './ScreenNav';
-import { Image, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { Image, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { LOGO_DECODE } from '../constants/logoDecode';
 import Reanimated, { Easing as REasing, cancelAnimation, useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { DecoderShell, useDecoderSplit, decoderBodyInset, useDecoderTokens, DecoderHeader, DecoderTitle, DecoderKey, DecoderBody, DECODER_FONT, engraveStyle,
@@ -522,7 +522,9 @@ export interface DabPanelProps {
   dabOnly?: boolean;
   /** ★★ b101 EXPERIMENTAL EXP AGC = DAB's tight IF filter (owner only, RTL only — src/utils/agcExp.ts) and its readout
    *  (MER, FIC, lost audio, the multiplex's time to lock). null/absent = not drawn. */
-  agcExp?: { lit: boolean; locked: boolean; words: string; status: string; onPress: () => void } | null;
+  agcExp?: { lit: boolean; locked: boolean; words: string; status: string; onPress: () => void;
+             /** ★★ b101 the owner's sign-in (the app's admin unlock); absent = no admin password on this receiver */
+             onUnlock?: (password: string) => Promise<boolean> } | null;
   /** ★ The Signal pane opened / closed — the server sends the constellation + impulse response only while it is
    *  open (dab=2, src/services/dabAssemble.ts). Optional: a host that does not pass it changes nothing. */
   onSignalPane?: (open: boolean) => void;
@@ -557,6 +559,16 @@ export interface DabPanelProps {
 }
 
 export default function DabPanel(p: DabPanelProps) {
+  // ★★ b101 EXP AGC's owner sign-in (agcExp.onUnlock)
+  const [expPw, setExpPw] = useState(false);
+  const [expPwText, setExpPwText] = useState('');
+  const [expPwMsg, setExpPwMsg] = useState('');
+  const expUnlock = async () => {
+    if (!expPwText || !p.agcExp?.onUnlock) return;
+    setExpPwMsg('\u2026');
+    const ok = await p.agcExp.onUnlock(expPwText).catch(() => false);
+    if (ok) { setExpPw(false); setExpPwText(''); setExpPwMsg(''); } else setExpPwMsg('Not accepted');
+  };
   const { s, C } = useDecoderStyles(makeStyles);
   const [pane, setPane] = React.useState<'stations' | 'signal' | 'scan'>('stations');
   const [scanOpen, setScanOpen] = React.useState<Set<string>>(() => new Set());
@@ -1209,7 +1221,7 @@ export default function DabPanel(p: DabPanelProps) {
           {/* ★ The label names where the button GOES, and the state is readable without pressing
               it — the browser's rule for this same control. */}
           {!!p.agcExp && (
-            <DecoderKey active={p.agcExp.lit} onPress={() => { if (!p.agcExp?.locked) p.agcExp?.onPress(); }}
+            <DecoderKey active={p.agcExp.lit} onPress={() => { if (!p.agcExp?.locked) p.agcExp?.onPress(); else if (p.agcExp.onUnlock) setExpPw(true); }}
                         style={p.agcExp.locked ? { opacity: 0.45 } : undefined} accessibilityLabel={p.agcExp.words} label="EXP AGC" />
           )}
           <DecoderKey active onPress={() => setPane(pane === 'signal' ? 'stations' : 'signal')}
@@ -1230,6 +1242,20 @@ export default function DabPanel(p: DabPanelProps) {
           {/* ★★ V12 DAB ONLY: EXIT DAB is gone — say why once, so nobody hunts for it */}
           {!!p.dabOnly && <Text style={[s.mux, { opacity: 0.75, fontSize: 11, marginBottom: 4 }]} accessibilityRole="text">DAB only on this receiver</Text>}
           {/* ★★ b101 EXPERIMENTAL EXP AGC's readout — the header has no room for it (EXIT DAB must never be pushed off) */}
+          {/* ★★ b101 the owner's sign-in for a greyed EXP AGC (Stuart 12-03): the app's own admin unlock, here */}
+          {!!p.agcExp?.locked && !!p.agcExp.onUnlock && (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+              {expPw ? (
+                <>
+                  <TextInput style={{ flex: 1, height: 32, borderWidth: 1, borderColor: '#666', borderRadius: 6, color: '#ddd', paddingHorizontal: 8 }}
+                             secureTextEntry autoComplete="current-password" placeholder="Admin password" placeholderTextColor="#888" autoFocus
+                             value={expPwText} onChangeText={setExpPwText} onSubmitEditing={() => void expUnlock()} accessibilityLabel="Admin password" />
+                  <DecoderKey onPress={() => void expUnlock()} label="UNLOCK" />
+                  {!!expPwMsg && <Text style={[s.mux, { fontSize: 11 }]}>{expPwMsg}</Text>}
+                </>
+              ) : <DecoderKey onPress={() => setExpPw(true)} label="ADMIN" accessibilityLabel="Sign in as the owner (admin password) to change EXP AGC" />}
+            </View>
+          )}
           {!!p.agcExp?.status && <Text style={[s.mux, { opacity: 0.8, fontSize: 11, marginBottom: 4 }]} numberOfLines={2} accessibilityRole="text">{p.agcExp.status}</Text>}
           {/* ★★ V12 beta83 own stations on: say so at the top of the list, where the pick is made (Stuart, 2026-11-18 — the
               header has no room; the banner alternates the same news, dialChat DAB_FREE_FLIP_MS). */}

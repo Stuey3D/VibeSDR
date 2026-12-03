@@ -47,13 +47,9 @@ struct Params {
 };
 
 /* ★★ THE NUMBERS, PER MODE — starting points for the A/B, not measured truths (say so in the log and the report).
- *  ADS-B  input: the share of BELIEVED REPLIES within 3 dB of full scale (vibeadsb::Health::strongFrac), judged only at
- *         ≥ 5 msg/s. Start at the TOP (dump1090-fa's --gain max). 30 % averaged over 30 s = GainControl's own measured
- *         "pile-up" figure (the FlightAware Pi runs ~11 % strong at its right gain, the V4L 8 %); 60 % in one second is
- *         the FA clip at 49.6 dB (57 %). Quiet = under 15 % (above what a healthy feed shows) for two minutes.
- *         NO noise ceiling: that is the existing rule's job, and the point of the experiment is to see what range costs
- *         without it. KNOWN RISK: an LNA that overloads the dongle at the top (the Pi 500 V4L + LaNA, 10-24) decodes
- *         almost nothing there, so strongFrac is never judged (under 5 msg/s) and the rule stays at the top.
+ *  ADS-B  NOT HERE (Stuart 12-03, live on the Pi 500 V4L): the burst rule sat at 49.6 dB with no clipping — the front end's
+ *         overload is the tuner's / LNA's intermodulation, which no clip share sees — and decoded a third fewer messages
+ *         (4844 vs 7633 a minute), 18 vs 21 aircraft, 93 vs 149 km, against the mode's own message-count search (37.2 dB).
  *  AIS    input: AIS's own share of samples ≥ 0.93 of full scale (every 4th). Start at the TOP. One close ship's 26.7 ms
  *         burst clipped in a second is ~2.7 % — today's 2 %-in-one-second rule steps down for it; averaged over 30 s a
  *         ship calling every 2–10 s is 0.3–1.3 %. So 3 % over 30 s (several close ships, or a carrier), 25 % in one
@@ -67,7 +63,6 @@ struct Params {
  *         gain ceiling. A rail is audible on AM as splatter, so the shares are small: airband 0.05 % over 20 s, 1 % in one
  *         second sheds 3 rungs at once; FM (continuous, a dense band) 0.02 % over 10 s, 0.5 % sheds 3. Quiet = 0.001 %
  *         (the impulse level) for a minute. */
-inline Params adsbParams()    { return { "adsb",    100, 100, 30.0, 0.30,  0.60,  1, 0.15,    120.0 }; }
 inline Params aisParams()     { return { "ais",     100, 100, 30.0, 0.03,  0.25,  1, 0.003,   120.0 }; }
 inline Params vdl2Params()    { return { "vdl2",    100, 100, 20.0, 0.02,  0.15,  1, 0.002,    90.0 }; }
 inline Params airbandParams() { return { "airband",  -1,  -1, 20.0, 0.0005, 0.01, 3, 0.00001,  60.0 }; }
@@ -161,6 +156,95 @@ private:
  *  switch, off by default, and logged per minute. NO OFFSET TUNING: the DAB chain's frequency correction is not touched.
  *  VibeAGC itself is unchanged. */
 constexpr int kDabTightIfHz = 1600000;
+
+/* ══ ★★ b101 DAB: USE THE HEADROOM THE TIGHT FILTER FREES (experimental, only while dabTightIf is on) ══
+ *  The Pi 500's V4L on 10D (Stuart 12-03): with the 1.6 MHz filter 10C / 11A dropped away and the ADC peak fell from −14.2 to
+ *  −16.6 dBFS — but the gain stayed at 8.7 dB, because DAB's own loop holds the gain it last decoded the block at. So once the
+ *  block is locked, this climbs the RTL's gain ONE RUNG at a time while the converter has room (peak under −8 dBFS, nothing
+ *  on the rail) and JUDGES each rung on the receiver's own figures over a few seconds: kept if MER held or improved (within
+ *  its noise) and the BER did not worsen; otherwise stepped back, and the climb stops for that block. The rung it ends on is
+ *  remembered per block — apart from DAB's own per-block memory, which is not touched. Any rail at any time: one rung down
+ *  and stop. Pure: the shim feeds it once per AGC tick and writes the rung it returns. */
+class DabClimb {
+public:
+    static constexpr double kSettleLockS = 3.0;    ///< FIB rate ≥ 0.9 this long before anything moves
+    static constexpr double kStepSettleS = 1.5;    ///< after a gain write, before the figures count
+    static constexpr double kJudgeS = 4.0;         ///< MER / BER averaged over this, before and after a step
+    static constexpr double kPeakRoomDbfs = -8.0;  ///< climb only while the ADC peak is under this
+    static constexpr double kPeakHotDbfs = -3.0;   ///< over this (or any rail): one rung down, stop
+    static constexpr double kMerNoiseDb = 0.3;     ///< MER "held" = within this
+    static constexpr double kBerSlack = 0.002;     ///< BER "not worse" = no more than this above (absolute, 0.2 %)
+
+    enum class Phase { Wait, Base, Trial, Done };
+    struct In { double t = 0; bool locked = false; double fib = 0, mer = 0, ber = 0, peakDbfs = -99, clipPct = 0; int idx = 0, ceil = 0; };
+    struct Out { int idx = -1; std::string log; };   ///< idx ≥ 0 = write this rung
+
+    void reset() { ph_ = Phase::Wait; lockSince_ = -1; n_ = 0; merSum_ = berSum_ = 0; from_ = -1; }
+    /** The shim moved the gain itself (a remembered rung for this block): measure afresh from there, after it settles. */
+    void rebase(double t) { ph_ = Phase::Base; startWindow(t + kStepSettleS); }
+    Phase phase() const { return ph_; }
+    bool engaged() const { return ph_ != Phase::Wait; }
+
+    Out tick(const In& in) {
+        Out o;
+        char b[200];
+        // ★ the rail, at any phase once engaged: one rung down and stop
+        if (engaged() && in.idx > 0 && (in.clipPct >= 0.01 || in.peakDbfs > kPeakHotDbfs)) {
+            o.idx = in.idx - 1; ph_ = Phase::Done;
+            std::snprintf(b, sizeof b, "converter hot (peak %.1f dBFS, %.3f %% on the rail) — one rung down, climb stopped", in.peakDbfs, in.clipPct);
+            o.log = b; return o;
+        }
+        switch (ph_) {
+        case Phase::Wait:
+            if (!(in.locked && in.fib >= 0.9)) { lockSince_ = -1; return o; }
+            if (lockSince_ < 0) lockSince_ = in.t;
+            if (in.t - lockSince_ >= kSettleLockS) { startWindow(in.t); ph_ = Phase::Base; }
+            return o;
+        case Phase::Base:
+            if (in.t < winFrom_) return o;
+            add(in);
+            if (in.t - winFrom_ < kJudgeS) return o;
+            merB_ = mer(); berB_ = ber();
+            if (in.idx >= in.ceil || in.peakDbfs >= kPeakRoomDbfs || in.clipPct > 0) {
+                ph_ = Phase::Done;
+                std::snprintf(b, sizeof b, "holding — MER %.1f dB, BER %.2f %%, peak %.1f dBFS%s", merB_, berB_ * 100, in.peakDbfs,
+                              in.idx >= in.ceil ? " (at the ceiling)" : " (no more headroom)");
+                o.log = b; return o;
+            }
+            from_ = in.idx; o.idx = in.idx + 1; ph_ = Phase::Trial; stepAt_ = in.t; n_ = 0; merSum_ = berSum_ = 0;
+            std::snprintf(b, sizeof b, "step up — before: MER %.1f dB, BER %.2f %%, peak %.1f dBFS", merB_, berB_ * 100, in.peakDbfs);
+            o.log = b; return o;
+        case Phase::Trial: {
+            if (!in.locked || in.fib < 0.5) {   // ★ the step lost the lock: back, stop
+                o.idx = from_; ph_ = Phase::Done; o.log = "lock lost after the step — back, climb stopped"; return o;
+            }
+            if (in.t - stepAt_ < kStepSettleS) return o;
+            if (n_ == 0) winFrom_ = in.t;
+            add(in);
+            if (in.t - winFrom_ < kJudgeS) return o;
+            const double ma = mer(), ba = ber();
+            const bool keep = ma >= merB_ - kMerNoiseDb && ba <= berB_ + kBerSlack;
+            std::snprintf(b, sizeof b, "%s — MER %.1f -> %.1f dB, BER %.2f -> %.2f %%", keep ? "kept" : "worse: back, climb stopped",
+                          merB_, ma, berB_ * 100, ba * 100);
+            o.log = b;
+            if (keep) { merB_ = ma; berB_ = ba; startWindow(in.t); ph_ = Phase::Base; best_ = in.idx; }
+            else { o.idx = from_; ph_ = Phase::Done; }
+            return o;
+        }
+        case Phase::Done: return o;
+        }
+        return o;
+    }
+
+private:
+    void startWindow(double t) { winFrom_ = t; n_ = 0; merSum_ = berSum_ = 0; }
+    void add(const In& in) { if (in.locked) { merSum_ += in.mer; berSum_ += in.ber; ++n_; } }
+    double mer() const { return n_ ? merSum_ / n_ : 0; }
+    double ber() const { return n_ ? berSum_ / n_ : 1; }
+    Phase ph_ = Phase::Wait;
+    double lockSince_ = -1, winFrom_ = 0, stepAt_ = 0, merSum_ = 0, berSum_ = 0, merB_ = 0, berB_ = 0;
+    int n_ = 0, from_ = -1, best_ = -1;
+};
 
 /** The per-minute A/B line's fixed prefix — scripts/ab-rtl-agc.sh greps for it. */
 constexpr const char* kAbTag = "[AGC-AB]";

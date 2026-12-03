@@ -15,10 +15,12 @@ export type AgcExpState = { burst: boolean; listen: boolean; dabTightIf: boolean
 export type AgcExpDab = {
   block: string; locked: boolean; mer: number; fibOk: number; auDue: number; auBad: number;
   lockFic: number; lockAudio: number; since: number; ifHz: number;
+  /** ★ the experimental DAB climb: the gain it took the block at and where it is now (dB); -1 = not climbing */
+  ber: number; expGain0: number; expGain: number;
 };
 export type AgcExpReadout = AgcExpState & { mode: string; rate10: number; clip: number; gain: number; dab: AgcExpDab | null };
-/** Where the button is: the ADS-B map, the VDL2 map, the DAB panel's header. */
-export type AgcExpWhere = 'adsb' | 'vdl2' | 'dab';
+/** Where the button is: the AIS / VDL2 map, the DAB panel's header. */
+export type AgcExpWhere = 'ais' | 'vdl2' | 'dab';   // ★ not ADS-B (12-03: its own message-count search decodes more)
 
 const num = (v: unknown, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const on = (v: unknown) => v === 1 || v === true;
@@ -40,7 +42,7 @@ export function agcExpReadoutFrom(msg: unknown): AgcExpReadout | null {
     const d = o.dab as Record<string, unknown>;
     dab = { block: typeof d.block === 'string' ? d.block : '', locked: on(d.locked), mer: num(d.mer), fibOk: num(d.fibOk),
       auDue: num(d.auDue), auBad: num(d.auBad), lockFic: num(d.lockFic, -1), lockAudio: num(d.lockAudio, -1),
-      since: num(d.since), ifHz: num(d.ifHz) };
+      since: num(d.since), ifHz: num(d.ifHz), ber: num(d.ber, -1), expGain0: num(d.expGain0, -1), expGain: num(d.expGain, -1) };
   }
   return { ...st, mode: typeof o.mode === 'string' ? o.mode : '', rate10: num(o.rate10), clip: num(o.clip, -1), gain: num(o.gain, -1), dab };
 }
@@ -64,7 +66,7 @@ export const AGC_EXP_LABEL = 'EXP AGC';
 export function agcExpTip(where: AgcExpWhere, lit: boolean, locked: boolean, ownerTip: string): string {
   const what = where === 'dab'
     ? 'Experimental: narrows the tuner’s IF filter from 2.048 to 1.6 MHz around the multiplex, to keep strong neighbouring blocks out of a weak one. VibeAGC itself is unchanged.'
-    : 'Experimental burst-tolerant AGC: holds the gain high and steps down only when a real share of what is heard clips, instead of backing off for the single loudest aircraft. Also applies to AIS and VDL2.';
+    : 'Experimental burst-tolerant AGC for AIS and VDL2: holds the gain high and steps down only when a real share of what is heard clips, instead of backing off for the single loudest ship or ground station.';
   const state = lit ? ' ON — press to go back to the standard gain rule.' : ' OFF (the standard gain rule) — press to try it.';
   return locked ? `${what} ${ownerTip}` : what + state;
 }
@@ -82,10 +84,11 @@ export function agcExpDabText(r: AgcExpReadout | null): string {
   if (!d) return '';
   const parts: string[] = [];
   parts.push(d.block || '?');
-  if (d.locked) parts.push(`MER ${d.mer.toFixed(1)} dB`, `FIC ${(d.fibOk * 100).toFixed(0)} %`);
+  if (d.locked) parts.push(`MER ${d.mer.toFixed(1)} dB`, ...(d.ber >= 0 ? [`BER ${(d.ber * 100).toFixed(1)} %`] : []), `FIC ${(d.fibOk * 100).toFixed(0)} %`);
   else parts.push('no lock');
   if (d.auDue > 0) parts.push(`audio lost ${d.auBad}/${d.auDue}`);
   parts.push(`lock FIC ${secs(d.lockFic)} · audio ${secs(d.lockAudio)}`);
+  if (d.expGain >= 0 && d.expGain0 >= 0) parts.push(`EXP gain ${d.expGain0.toFixed(1)}\u2192${d.expGain.toFixed(1)} dB`);
   return parts.join(' · ');
 }
 

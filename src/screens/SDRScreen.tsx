@@ -13416,7 +13416,9 @@ export default function SDRScreen({ route, navigation }: Props) {
     const rd = agcExpRd && agcExpRd.mode === where ? agcExpRd : null;
     return { lit, locked: agcExpLocked, words: agcExpTip(where, lit, agcExpLocked, ownerOnlyTip(adminSet)),
              note: where === 'dab' ? '' : agcExpRateText(rd), status: where === 'dab' ? agcExpDabText(rd) : '',
-             onPress: () => { if (agcExpLocked) return; (client.current as { sendAgcExp?: (m: Record<string, unknown>) => void } | null)?.sendAgcExp?.(agcExpToggleMsg(agcExpSt, where)); } };
+             onPress: () => { if (agcExpLocked) return; (client.current as { sendAgcExp?: (m: Record<string, unknown>) => void } | null)?.sendAgcExp?.(agcExpToggleMsg(agcExpSt, where)); },
+             // ★★ b101 the owner's sign-in where the greyed key is — the same unlock as the map's gain 🔒
+             onUnlock: adminSet ? async (pw: string) => { await onAdminUnlockPw(pw); await new Promise((res) => setTimeout(res, 1200)); return adminOkRef.current; } : undefined };
   };
   const [asPicked, setAsPicked] = useState<LiveTab | null>(null);
   const [ndbChip, setNdbChip] = useState(true);   // ★ beta96 stage 8 the AIR & SEA map's NDB chip (this session)
@@ -19626,7 +19628,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           onAuto: () => { markInteract(); setHwAutoGain(true); hwClient()?.setHwGain?.(0, true); },
           onSet: (tenthDb: number) => { markInteract(); onHwGain(tenthDb); },
         } : undefined}
-        agcExp={shownMap === 'airsea' && adsbLiveHere ? agcExpProps('adsb') : (shownMap === 'avdata' || shownMap === 'airsea') && agcExpVdl2 ? agcExpProps('vdl2') : null}   /* ★★ b101 EXPERIMENTAL */
+        agcExp={shownMap === 'ais' && aisOn ? agcExpProps('ais') : (shownMap === 'avdata' || shownMap === 'airsea') && agcExpVdl2 ? agcExpProps('vdl2') : null}   /* ★★ b101 EXPERIMENTAL — AIS / VDL2, never ADS-B (12-03) */
         adsbList={shownMap === 'airsea' && adsbLiveHere && airSeaTrk?.toggled?.adsb !== false ? adsbListS : undefined}   /* ★ the ADS-B chip off: no list (the web's on('adsb')) */
         adsbStarted={!!adsbReport}
         /* ★★★ beta96 (Stuart 11-26) the SHARED TUNER line + CHAT, the TUNE chip, and the dial lock on EXIT (MapTopStrip) */
