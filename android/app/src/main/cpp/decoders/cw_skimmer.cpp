@@ -135,6 +135,18 @@ bool isCallsign(const std::string& in) {
         for (char c : parts[i]) if (!isLetter(c) && !isDigit(c)) return false;
     }
     if (!isCallCore(parts[best])) return false;
+    // ★ V12 12-03 (CW net v9) a part AFTER the call is a portable MODIFIER — /P /M /MM /AM /QRP /A /LH, a call-area figure
+    // (/4), or a prefix ending in its figure (/KH6, /VE3) — never a word glued on: the neural reader faithfully reads a
+    // runner's CQ macro sent with no gap ("CQ CWT W1AW/4CQ CWT…", "SP5DU/MCQ"), and "/4CQ" or "/MCQ" passed as a call.
+    for (size_t i = best + 1; i < parts.size(); ++i) {
+        const std::string& m = parts[i];
+        static const char* const kMod[] = { "P", "M", "MM", "AM", "QRP", "A", "LH" };
+        bool ok = false; for (const char* k : kMod) ok |= m == k;
+        if (!ok && isDigit(m.back()) && m.size() <= 3) {
+            ok = true; for (size_t j = 0; j + 1 < m.size(); ++j) ok &= isLetter(m[j]) || (j == 0 && isDigit(m[j]));
+        }
+        if (!ok) return false;
+    }
     // ★ Strings noise likes to make: a call is not all one letter repeated around a digit ("EEE5E", "TTT0T").
     std::string letters; for (char c : parts[best]) if (isLetter(c)) letters += c;
     bool same = letters.size() >= 3; for (char c : letters) same &= c == letters[0];
