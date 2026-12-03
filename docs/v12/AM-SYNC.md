@@ -93,6 +93,15 @@ is N±(f) = |Y(±f)|² − S(f). Per 250 Hz band, over a 4 s average:
 - **heterodyne notch** (ON): a steady line on ONE side only (≥ 16 dB over its neighbourhood and 10 dB over the other
   side), seen on two decisions running, gets a notch (Q = f/40).
 - **noise arm** (OFF — measured harmful, §4): "narrow to where the programme stops being above the noise".
+- **spurs are a wall** (b101, Stuart 12-03 — 630 kHz on the RX888: a ±4.85 kHz pair took the wide AUTO to 5–5.5 kHz,
+  4.5 was right): a line a few bins wide (≥ 7 dB over its shoulders 200–600 Hz out, ≥ 8 dB down 3 bins away), at a FIXED
+  frequency (a leaky count of decisions at its bin: ~7.5 s as a mirrored pair, ~20 s on one side), and NOT in the
+  modulation (its mirror coherence |U·L|/√(|U|²|L|²) never ≥ 0.35 — a held programme tone's is, at least now and then,
+  even on skywave) stops the scan 300 Hz short of it. Level is not asked: the 630 spurs swung −10…+16 dB over 10–30 s.
+  Proven unchanged where there is no such line: test-auto-bw's AM cases, test-am-sync, and per-second widths on every
+  AM capture (630, 648, 693, 1053, 1089, 6130 ×2, 6150 ×2 kHz; SAM and AM, from 5 and 7 kHz) identical but SAM on the 6130 kHz pm capture,
+  whose 5 kHz-spaced neighbours' carriers (6125/6135) are such lines: 5.25 → 4.75 kHz there. `VIBE_AMAUTO_NOSPUR=1`
+  turns it off for an A/B. ~/VibeSDR-test-audio/am-autobw-spikes-630 holds the capture and Stuart's recording.
 - **time rules**: 2.5 s of evidence before any cut; narrowing needs 4 decisions (2 s) and goes to the widest of them;
   widening needs 2 (1 s); a lost lock widens at once; a retune clears everything.
 

@@ -281,7 +281,7 @@ void SyncAm::retune() {
     sA_ = sB_ = sP_ = 0; q1r_ = q1i_ = q2r_ = q2i_ = 0; qRef_ = 0; goodSet_ = false; acqAvg_ = 0;
     std::fill(acqPow_.begin(), acqPow_.end(), 0.0f);
     // measurement + every auto-bandwidth verdict: a limit never travels with the dial
-    std::fill(pU_.begin(), pU_.end(), 0.0f); std::fill(pL_.begin(), pL_.end(), 0.0f); std::fill(pX_.begin(), pX_.end(), 0.0f);
+    std::fill(pU_.begin(), pU_.end(), 0.0f); std::fill(pL_.begin(), pL_.end(), 0.0f); std::fill(pX_.begin(), pX_.end(), 0.0f); std::fill(pXi_.begin(), pXi_.end(), 0.0f);
     mFrames_ = 0; mFill_ = 0; mSkip_ = 0; sinceDecide_ = 0; narrowVotes_[0] = narrowVotes_[1] = 0; widenVotes_[0] = widenVotes_[1] = 0;
     edgeU_ = edgeL_ = (float)userEdge_; mrcTarget_ = 0.5f; mrcHiT_ = 0.5f; splitF_ = (float)userEdge_; notchF_[0] = notchF_[1] = 0.0f;
     pilotOn_ = false; pilotCount_ = 0; p1r_ = p1i_ = p2r_ = p2i_ = 0; pilotAmp_ = 0;
@@ -292,7 +292,8 @@ void SyncAm::retune() {
     wVotes_[0] = wVotes_[1] = 0; wDir_[0] = wDir_[1] = 0; holdDec_ = 0; wFirst_ = true;
     subFrames_ = 0; histPos_ = 0; histFill_ = 0; coreSt_ = coreLt_ = 0.0f;
     for (int sd = 0; sd < 2; ++sd) { std::fill(bSt_[sd].begin(), bSt_[sd].end(), 0.0f);
-                                     std::fill(bMin_[sd].begin(), bMin_[sd].end(), 3.0e38f); }
+                                     std::fill(bMin_[sd].begin(), bMin_[sd].end(), 3.0e38f);
+                                     lineHits_[sd].assign((size_t)(mN_ / 2), 0.0f); spurF_[sd] = 0.0f; }
     applyEdges_();
 }
 
@@ -318,7 +319,7 @@ void SyncAm::reset() {
     sI_ = sQ_ = sM_ = 0; dcE1_ = dcE2_ = 0; lvl_ = 0; blend_ = 0;
     dcIa_ = dcIb_ = dcEa_ = dcEb_ = ga_ = gb_ = bla_ = blb_ = 0;
     everLocked_ = false; mrcA_ = 0.5f; mrcHi_ = 0.5f;
-    pU_.assign((size_t)mN_ / 2, 0.0f); pL_.assign((size_t)mN_ / 2, 0.0f); pX_.assign((size_t)mN_ / 2, 0.0f);
+    pU_.assign((size_t)mN_ / 2, 0.0f); pL_.assign((size_t)mN_ / 2, 0.0f); pX_.assign((size_t)mN_ / 2, 0.0f); pXi_.assign((size_t)mN_ / 2, 0.0f);
     dI_.assign((size_t)hM_, 0.0f); dE_.assign((size_t)hM_, 0.0f); hBuf_.assign((size_t)(2 * hM_), 0.0f);
     lpA_ = Lp8{}; lpW1_ = Lp8{}; lpW2_ = Lp8{};
     notch_[0] = Biq{}; notch_[1] = Biq{};
@@ -674,6 +675,7 @@ void SyncAm::measure_(const float* yI, const float* yQ, int n) {
             const cf32 u = mOut_[(size_t)b], l = mOut_[(size_t)(mN_ - b)];
             const float pu = wn * std::norm(u), pl = wn * std::norm(l), x = wn * (u.real() * l.real() - u.imag() * l.imag());
             pU_[b] += a * (pu - pU_[b]); pL_[b] += a * (pl - pL_[b]); pX_[b] += a * (x - pX_[b]);
+            if (autoWide_()) { const float xi = wn * (u.real() * l.imag() + u.imag() * l.real()); pXi_[b] += a * (xi - pXi_[b]); }
         }
         if (autoWide_()) measureBands_();
         ++mFrames_;
@@ -1075,6 +1077,8 @@ void SyncAm::decideWide_() {
     // ★ a pause or a deep fade says nothing about how wide the programme is: no vote either way (no pumping)
     if (coreLt_ > 0.0f && coreSt_ < 0.1f * coreLt_) return;
     const int nb = std::min(nbM_, 64), half = mN_ / 2;
+    // (bench A/B: VIBE_AMAUTO_NOSPUR=1 — read each decision, twice a second, so one test process can run both)
+    if (spurOn_ && !std::getenv("VIBE_AMAUTO_NOSPUR")) findSpurs_(); else spurF_[0] = spurF_[1] = 0.0f;
     double Pl[64], Pu[64], Nl[64], Nu[64], S[64], Il[64], Iu[64]; int cnt[64];
     for (int b = 0; b < nb; ++b) { Pl[b] = Pu[b] = 0.0; cnt[b] = 0; }
     for (int k = 1; k < half; ++k) { const int b = binBand_[k]; if (b < 0 || b >= nb) continue; Pl[b] += pL_[k]; Pu[b] += pU_[k]; ++cnt[b]; }
@@ -1120,11 +1124,22 @@ void SyncAm::decideWide_() {
      *  music's treble comes and goes band by band, and judged alone one quiet band at 2.6 kHz on weak 6150 kHz stopped
      *  the scan and flipped the width 2.5 ↔ 4.2 kHz all through its first minute. A hopeless single band (a whistle,
      *  a neighbour's carrier: under an eighth of the bar) still stops it on its own. */
+    /* ★★ b101 …and a SPUR is a wall, not programme (findSpurs_): the scan stops a guard short of the lowest one on the
+     *  side(s) this detector plays, wherever the bands around it would have carried it on. Without one, nothing here moves. */
+    constexpr double kSpurGuardHz = 300.0;
+    double wall = 1e9;
+    auto addWall = [&](int sd) { if (spurF_[sd] > 0.0f) wall = std::min(wall, (double)spurF_[sd] - kSpurGuardHz); };
+    switch (det_) {
+        case Det::SAM_U: case Det::ECSS_U: addWall(1); break;
+        case Det::SAM_L: case Det::ECSS_L: addWall(0); break;
+        default: addWall(0); addWall(1); break;
+    }
     auto edgeOf = [&](const double* snr) {
         keep = keepFor(snr);
         double e = 1500.0;
         for (int b = 0; b < nb; ++b) {
             if (f0(b) < 1500.0) continue;
+            if (f0(b) + 250.0 > wall) break;   // ★ the spur's wall
             const double m3 = (snr[std::max(0, b - 1)] + snr[b] + snr[std::min(nb - 1, b + 1)]) / 3.0;
             if (snr[b] < keep / 8.0 || m3 < keep || snr[b] < keep / 2.0) break;   // ★ …and the band itself within 3 dB of
             // the bar: the mean alone let 5 Live's strong 6.2 kHz band carry the empty one above it (6.65 kHz, not 6.4)
@@ -1140,7 +1155,7 @@ void SyncAm::decideWide_() {
     }
     static const bool trace = std::getenv("VIBE_AMAUTO_TRACE") != nullptr;
     if (trace) {
-        std::fprintf(stderr, "[amauto] want %.0f/%.0f tgt %.0f/%.0f keep %.1f dB floor %.2f dB |", want[0], want[1], tgt_[0], tgt_[1], 10 * std::log10(keep), 10 * std::log10(floorP + 1e-30));
+        std::fprintf(stderr, "[amauto] want %.0f/%.0f tgt %.0f/%.0f keep %.1f dB floor %.2f dB spur %.0f/%.0f |", want[0], want[1], tgt_[0], tgt_[1], 10 * std::log10(keep), 10 * std::log10(floorP + 1e-30), spurF_[0], spurF_[1]);
         for (int b = 0; b < nb; b += 2) std::fprintf(stderr, " %.1fk:%+.0f", f0(b) / 1000.0, 10 * std::log10(snrSym[b] + 1e-9));
         std::fprintf(stderr, "\n");
     }
@@ -1193,6 +1208,71 @@ void SyncAm::decideWide_() {
         }
         mrcTarget_ = lo; mrcHiT_ = hi;
     } else { mrcTarget_ = 0.5f; mrcHiT_ = 0.5f; }
+}
+
+/* ★★ b101 SPURS (Stuart 12-03, RX888 on 630 kHz SAM: "2 symmetrical noise spikes either side … auto wanted 5.5 and 5 kHz
+ *  but 4.5 kHz was the better option"). A pair of lines at ±4.85 kHz, each standing in one 250 Hz band, read as programme:
+ *  they are mirrored (so S, not interference) and well above the floor, and the 750 Hz mean carried the scan through them
+ *  and a band beyond. Their LEVEL is no use — they swung 25 dB (−10…+16 dB about their mean) over 10–30 s on the capture,
+ *  and a test on steadiness would have called them programme too. What does differ:
+ *    WIDTH   — a line is a few bins: the bin at its peak stands ≥ 7 dB (×5) over the median of its shoulders 200–600 Hz
+ *              away, and the bins 3 away (outside a Hann window's main lobe) are ≥ 8 dB under it. Programme, averaged
+ *              over 8 s (pU_/pL_), is broad and fills the band; it has no such shape.
+ *    PLACE   — a spur's frequency does not move. Each decision that finds the shape credits its bin to a leaky count
+ *              (0.97 a decision: ~16 s); a line counts once the count over its bin and the two beside it reaches 24 —
+ *              ~20 s of being there on one side, ~7.5 s as a mirrored pair (each side ≥ 8). A held note moves on first.
+ *    NOT THE MODULATION — a tone IN the programme (a held note, a jingle: 2.67 kHz for 16 s on the 630 capture, as narrow
+ *              and as fixed as the spurs while it lasted) modulates the carrier, so its two sidebands are a coherent
+ *              mirror: |U·L| over the 8 s average (pX_, pXi_) is 0.7–0.9 of √(|U|²|L|²) on a ground-wave station. The
+ *              spurs' never passed 0.26 (630 kHz; and 6130 kHz's 5 kHz-spaced neighbours' carriers, the same shape).
+ *              Skywave turns the mirror's phase, so a held tone's coherence comes and goes (0.05…0.63, 2.06 kHz on
+ *              6130): a line seen coherent ONCE (≥ 0.35) is programme and its count, both sides, goes back to nothing.
+ *    SYMMETRY — supporting only: a mirrored pair needs half the time of a line on one side.
+ *  spurF_[side] = the lowest line from 1.5 kHz up to AUTO's ceiling (one side's own lines, plus the mirror's pair sum). */
+void SyncAm::findSpurs_() {
+    const int half = mN_ / 2;
+    if ((int)lineHits_[0].size() != half) { for (int sd = 0; sd < 2; ++sd) lineHits_[sd].assign((size_t)half, 0.0f); }
+    const double bin = fs_ / mN_;
+    const int sh0 = std::max(4, (int)std::lround(200.0 / bin)), sh1 = std::max(sh0 + 4, (int)std::lround(600.0 / bin));
+    const double fTop = std::min(userEdge_, (double)autoMax_ + 500.0);
+    const int kLo = std::max(sh1 + 1, (int)std::ceil(1500.0 / bin)), kHi = std::min(half - sh1 - 1, (int)(fTop / bin));
+    float shv[64];
+    for (int sd = 0; sd < 2; ++sd) {
+        const float* p = sd ? pU_.data() : pL_.data();
+        float* h = lineHits_[sd].data();
+        for (int k = 0; k < half; ++k) h[k] *= 0.97f;
+        for (int k = kLo; k <= kHi; ++k) {
+            const float pk = p[k];
+            if (!(pk > 0.0f) || pk < p[k - 1] || pk < p[k + 1]) continue;
+            if (p[k - 3] * 6.3f > pk || p[k + 3] * 6.3f > pk) continue;        // narrow: ≥ 8 dB down 3 bins away
+            int m = 0;
+            for (int d = sh0; d <= sh1 && m < 62; ++d) { shv[m++] = p[k - d]; shv[m++] = p[k + d]; }
+            std::nth_element(shv, shv + m / 2, shv + m);
+            if (pk < 5.0f * shv[m / 2]) continue;                               // stands clear of its shoulders
+            // ★ …and it is not the station's own: a tone in the programme modulates the carrier, so its two sidebands
+            //   are a coherent mirror (|U·L| averaged ≈ |U||L|); a spur is no part of the modulation. Seen coherent even
+            //   once, the line is programme and its count goes (skywave turns the mirror's phase, so a held tone's
+            //   coherence comes and goes — 0.05…0.63 on 6130 kHz — while the spurs' never passed 0.26)
+            const double xr = (double)pX_[k - 1] + pX_[k] + pX_[k + 1], xi = (double)pXi_[k - 1] + pXi_[k] + pXi_[k + 1];
+            const double uu = (double)pU_[k - 1] + pU_[k] + pU_[k + 1], ll = (double)pL_[k - 1] + pL_[k] + pL_[k + 1];
+            if (xr * xr + xi * xi > 0.35 * 0.35 * uu * ll) {
+                for (int s2 = 0; s2 < 2; ++s2) for (int d = -1; d <= 1; ++d) lineHits_[s2][(size_t)(k + d)] = 0.0f;
+                continue;
+            }
+            h[k] += 1.0f;
+        }
+    }
+    for (int sd = 0; sd < 2; ++sd) {
+        spurF_[sd] = 0.0f;
+        const float* h = lineHits_[sd].data(); const float* o = lineHits_[sd ^ 1].data();
+        for (int k = kLo; k <= kHi; ++k) {
+            const float own = h[k - 1] + h[k] + h[k + 1], mir = o[k - 1] + o[k] + o[k + 1];
+            if (own >= 24.0f || (own >= 8.0f && mir >= 8.0f && own + mir >= 24.0f)) {
+                const int kp = h[k + 1] > h[k] && h[k + 1] > h[k - 1] ? k + 1 : h[k - 1] > h[k] ? k - 1 : k;   // its own bin
+                spurF_[sd] = (float)(kp * bin); break;
+            }
+        }
+    }
 }
 
 void SyncAm::applyWide_() {
