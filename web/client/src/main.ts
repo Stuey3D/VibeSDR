@@ -6986,13 +6986,14 @@ function paintNrAuto() {
  *  motion) to say "set this first". Nothing is sent. */
 let nrFlashT: ReturnType<typeof setTimeout> | undefined;
 function flashNrSlider() {
-  const el = document.getElementById('nr');
+  const nr = document.getElementById('nr');
+  const el = (nr?.closest('.mrow') as HTMLElement | null) ?? nr;   // ★ the row — Safari paints no glow on a native slider
   if (!el) return;
   el.classList.remove('nrFlash');
   void (el as HTMLElement).offsetWidth;   // restart the animation on a second press
   el.classList.add('nrFlash');
   if (nrFlashT) clearTimeout(nrFlashT);
-  nrFlashT = setTimeout(() => el.classList.remove('nrFlash'), 650);
+  nrFlashT = setTimeout(() => el.classList.remove('nrFlash'), 750);
 }
 function vfoBDspNow(): VfoBDsp | null {
   if (!spec?.abOn) return null;
