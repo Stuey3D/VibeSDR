@@ -278,6 +278,8 @@ flags_for() {
     test-horus-names)      echo "-O1 -lpthread" ;;   # ★ V12 Horus payload names: the list's format, once a day, bounds
     # ★★ The ADS-B gain rule after Stuart's FlightAware box: the top, down only for dynamic range, never for strong aircraft.
     test-adsb-gain)        echo "-O2 -lpthread" ;;
+    # ★★ b101 the EXPERIMENTAL burst AGC (vibe_agc_experimental.h): ISM's numbers = vibeism::GainRule step for step; each mode's numbers
+    test-agc-experimental) echo "-O2 -lpthread" ;;
     # ★★ ADS-B's sample supply (vibe_adsb_capture.h — the live capture %), the boosted-rate stall/crash guard
     #    (vibe_rate_guard.h) and the benchmark's ADS-B row on a fake source (vibe_benchmark_adsb.h, which pulls in the
     #    benchmark's headers). ~12 s: two parts feed in real time, as the server does.
@@ -1468,6 +1470,8 @@ if npx tsx scripts/test_settings_file.ts; then pass=$((pass+1)); else fail=$((fa
 if node --no-warnings scripts/test_wf_bright.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 echo "── owner-only controls (b101: the server's ownerOnly list, both clients) ──"
 if node --no-warnings scripts/test_owner_only.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+echo "── b101 the EXPERIMENTAL burst AGC / DAB tight IF stay separate (the shim's diff = the guard lines) ──"
+if node --no-warnings scripts/test-agc-experimental-guard.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 T=$(mktemp -d); if c++ -std=c++17 -Ihandheld-ui/src handheld-ui/test/wf_bright_settings_test.cpp -o "$T/wfb" && "$T/wfb" "$T"; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★ …and V12 aircraft data on the clients (adsbInfo.ts): the adsb_info sanitiser + store, and the web list's rows with it.
 # ★★ V12 beta96 THE ADS-B DELTA PROTOCOL end to end (vibe_adsb_delta.h → src/services/adsbDelta.ts): the table rebuilt from

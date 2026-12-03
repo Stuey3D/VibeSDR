@@ -355,6 +355,7 @@ static void vsSendSetupPage(const std::shared_ptr<net::Socket>& sock) {
 #include "vibe_icom_decode.h"      // ★★ V12: the mode / filter an Icom needs for a decoder to hear its signal
 #include "vibe_local_speaker.h"    // ★★★ V12 R36S: the handheld engine plays its own audio (no browser audio)
 #include "vibe_setup_code.h"        // ★★★ beta96 "Set up on another device" — first-time setup only
+#include "vibe_agc_experimental.h"  // ★★ b101 EXPERIMENTAL burst AGC + DAB tight IF — off by default (vibe_agc_experimental_impl.inc)
 #if VIBE_HAVE_ICOM
 #include "icom_source.h"            // ★★★ an Icom transceiver as a RECEIVER (docs/ICOM-SUPPORT-PLAN.md)
 #endif
@@ -9737,6 +9738,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             return;
         }
+        if (expDabIf()) return;   // ★★ b101 EXPERIMENTAL DAB tight IF filter — false at once unless the owner switched it on
         if (g_dabMode.load(std::memory_order_relaxed)) {
             /* ★★★ ONE CONSTANT, READ ONCE. There were TWO of these in this function — the same
              *  getenv, the same default, twelve lines apart — so a change to either was half a
@@ -19633,6 +19635,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             LOGI("[ADS-B] automatic gain handed back — ramping from the middle");
         }
         if (adsbManual_) return;
+        if (expAdsbGain(t, cur)) return;   // ★★ b101 EXPERIMENTAL burst AGC — false at once unless the owner switched it on
         const vibeadsb::Health h = g_adsb.health();
         auto setIdx = [&](int i) {
             if (i < 0 || i >= int(adsbGains_.size())) return;
@@ -20526,6 +20529,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (aisManual_ && cur < 0) { aisManual_ = false; aisGainIdx_ = aisGainStart_; aisGainSet_ = aisGains_[size_t(aisGainIdx_)];
                                      LocalSdrShim::instance().setGain(aisGainSet_); return; }
         if (aisManual_) return;
+        if (expAisGain(t, cur)) return;   // ★★ b101 EXPERIMENTAL burst AGC — false at once unless the owner switched it on
         const vibeais::Health a = g_ais.health();
         vibeism::Health h; h.noiseDb = a.noiseDb; h.clipFrac = a.clipFrac; h.decoded = a.msgs; h.valid = a.valid;
         if (h.clipFrac > 0) aisQuietSince_ = t;
@@ -20811,6 +20815,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (avManual_ && cur < 0) { avManual_ = false; avGainIdx_ = avGainStart_; avGainSet_ = avGains_[size_t(avGainIdx_)];
                                     LocalSdrShim::instance().setGain(avGainSet_); return; }
         if (avManual_) return;
+        if (expVdl2Gain(t, cur)) return;   // ★★ b101 EXPERIMENTAL burst AGC — false at once unless the owner switched it on
         const vibeavi::Service::Health a = g_av.health();
         vibeism::Health h; h.clipFrac = a.clipFrac; h.decoded = a.msgs; h.valid = a.valid;
         if (h.clipFrac > 0) avQuietSince_ = t;
@@ -20823,6 +20828,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             LOGI("[AVDATA] gain %s to %.1f dB (%.0f %% of samples near full scale)", d < 0 ? "down" : "back up", avGainSet_ / 10.0, h.clipFrac * 100);
         } else if (cur < 0) LocalSdrShim::instance().setGain(avGainSet_);
     }
+
+    // ★★ b101 EXPERIMENTAL burst AGC + DAB tight IF (off by default) — its own file, Impl members so the modes stay untouched
+#include "vibe_agc_experimental_impl.inc"
 
     /** {"type":"avdata", on, band?, step?}. ★ The default is OFF, as every whole-radio mode's. Entering with nothing named:
      *  where the mode last was, else VDL2 (beta96), else the first band this radio reaches. */
@@ -26217,6 +26225,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         };
         // ★★★ AN ICOM ANSWERS ITS OWN CONTROLS, after the admin sign-in above and before ANY of the IQ paths below.
         if (useIcom() && icomControl(sock, type, msg, sharedGate)) return;
+        // ★★ b101 the EXPERIMENTAL burst AGC / DAB tight IF buttons — the owner's (vibe_agc_experimental_impl.inc)
+        if (type == "agcexp") { if (adminGate("the experimental AGC")) expControl(msg); else sendHwInfo(sock); return; }
         if (type == "hackrf_control") {
             /* ★★★ THE RF AMP IS BEHIND adminGate, NOT sharedGate, AND THAT IS THE WHOLE POINT OF
              *     THIS BRANCH. Every other gain control on every other radio is a listening
@@ -29249,6 +29259,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (rsp) k.push_back("vagcMode");
             if (vsAntennaLocked()) k.push_back("antenna");
             if (lockedRange && !icom) k.push_back("frontEnd");
+            if (expRtl()) k.push_back("agcExp");   // ★★ b101 the EXP AGC buttons (expControl, adminGate)
         }
         if (!ahf && !icom && (g_vsRateLock.load() || vsSharedDial())) k.push_back("sampleRate");
         if (!icom && (vsSharedDial() || (lockedRange && g_vsMaxUsers.load() > 1))) k.push_back("tunerbw");
@@ -29639,6 +29650,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
           j += std::string(",\"adminSet\":") + (aset ? "true" : "false");
           j += std::string(",\"adminOk\":")  + (adminNow(sock) ? "true" : "false"); }
         j += ownerOnlyJson(sock);   // ★★★ b101 WHICH controls are the owner's, from the gates themselves (see ownerOnlyJson)
+        j += expHwinfoJson();   // ★★ b101 EXPERIMENTAL burst AGC / DAB tight IF switches (RTL only)
         // ★★ V12: may THIS listener scan Band III for DAB (dabBandScanWhyNot)? Absent = no, so an older server draws nothing.
         if (dabBandScanWhyNot(sock).empty()) j += ",\"dabScan\":true";
         // ★★★ V12: the DX Log is offered here (dxLogOffered) — absent = no DX LOG key; an older client never looks for it
@@ -45917,6 +45929,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     // ★ The VibeAGC record's one-second snapshot, half-way through this 2 s cycle (the other
                     //   follows overloadTick below). Cheap: it returns at once unless something is moving.
                     if (i == 9 && !stopping.load() && !restarting.load()) LocalSdrShim::instance().agcRecordTick();
+                    if (!stopping.load() && !restarting.load()) expTick();   // ★★ b101 the experiments' readouts + A/B lines
                     if (++slept >= 4 && g_dabMode.load(std::memory_order_relaxed)
                         && g_dab.quality().fibRate <= 0.0f && !stopping.load() && !restarting.load()) {
                         LocalSdrShim::instance().overloadTick();
@@ -47757,6 +47770,15 @@ void LocalSdrShim::setVibeServerUncompressedAudio(int mode) { g_vsUncompressedAu
 void LocalSdrShim::setDcSpikeRepair(bool on) {
     if (g_dcRepairOn.exchange(on, std::memory_order_relaxed) != on)
         LOGI("Hide DC spike: %s (display only — the spectrum rows; audio and IQ untouched)", on ? "on" : "off");
+}
+
+void LocalSdrShim::setAgcExperiments(const std::string& agcStyle, bool burstListen, bool dabTightIf) {
+    const bool burst = vibeexpagc::parseStyle(agcStyle) == vibeexpagc::Style::Burst;
+    const bool b0 = Impl::expBurst_.exchange(burst), l0 = Impl::expListen_.exchange(burstListen), d0 = Impl::expDabTight_.exchange(dabTightIf);
+    if (b0 != burst || l0 != burstListen || d0 != dabTightIf)
+        LOGI("[AGC-EXP] owner settings: AGC style %s%s · DAB tight IF filter %s (experimental; RTL only)", burst ? "burst" : "peak",
+             burst ? (burstListen ? " (ADS-B, AIS, VDL2, airband, FM)" : " (ADS-B, AIS, VDL2)") : "", dabTightIf ? "on" : "off");
+    if (d0 != dabTightIf && instance().p) instance().p->applyAutoIf();   // ★ the DAB filter follows at once
 }
 
 void LocalSdrShim::setGainLimits(const std::string& csv) {
@@ -54466,6 +54488,7 @@ void LocalSdrShim::overloadTick() {
     if (g_dsNow.load(std::memory_order_relaxed) > 0) return;
     const int target = g_gainTarget.load(std::memory_order_relaxed);
     if (target < 0) return;            // nothing set — no ceiling to work against
+    if (p->expListenGain(target)) return;   // ★★ b101 EXPERIMENTAL burst AGC (airband / FM) — false at once unless switched on
 
     // ★★ REMEMBER WHAT SURVIVES AT FULL SPAN. While the tuner filter is wide open (0 = wider than
     //    the capture), whatever the loop is holding is a gain that copes with the WHOLE band —

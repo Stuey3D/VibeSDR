@@ -171,6 +171,21 @@ int main() {
         ok(vsconfig::fromJson("{\"radios\":[{\"serial\":\"X1\",\"driver\":\"sdrplay\"}]}", old, e2) && !old.radios.empty() && old.radios[0].dcRepair,
            "…a file written before it existed reads as ON");
     }
+    std::printf("b101 EXPERIMENTAL burst AGC / DAB tight IF (agcStyle, agcBurstListen, dabTightIf): off by default, live, kept\n");
+    {
+        ok(base.radios[0].agcStyle == "peak" && !base.radios[0].agcBurstListen && !base.radios[0].dabTightIf, "a radio is today's (peak, off, off)");
+        auto n = base; n.radios[0].agcStyle = "burst"; n.radios[0].agcBurstListen = true; n.radios[0].dabTightIf = true;
+        const auto v = vslive::classify(base, n);
+        ok(!v.restart, "switching all three on is live — no restart: " + list(v));
+        vsconfig::ServerConfig back; std::string e;
+        ok(vsconfig::fromJson(vsconfig::toJson(n), back, e) && back.radios[0].agcStyle == "burst" && back.radios[0].agcBurstListen
+           && back.radios[0].dabTightIf && back.radios[1].agcStyle == "peak", "…kept by the file, the other radio untouched");
+        const auto eff = vsconfig::effectiveFor(back, back.radios[0]);
+        ok(eff.agcStyle == "burst" && eff.agcBurstListen && eff.dabTightIf, "…and reaches the radio's effective config");
+        vsconfig::ServerConfig odd; std::string e2;
+        ok(vsconfig::fromJson("{\"radios\":[{\"serial\":\"X1\",\"driver\":\"rtlsdr\",\"agcStyle\":\"loud\"}]}", odd, e2) && !odd.radios.empty()
+           && odd.radios[0].agcStyle == "peak", "…an unknown style reads as peak (today)");
+    }
     std::printf("a key this version never listed\n");
     {
         auto n = base; n.radios[1].biasT = true; n.cpuGovernor = "ondemand";

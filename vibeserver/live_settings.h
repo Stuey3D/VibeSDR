@@ -105,6 +105,8 @@ inline void copyLiveRadio(vsconfig::RadioConfig& to, const vsconfig::RadioConfig
     to.usrpClock = from.usrpClock; to.usrpTime = from.usrpTime; to.usrpDcOffset = from.usrpDcOffset;
     to.usrpIqBalance = from.usrpIqBalance; to.usrpRxBw = from.usrpRxBw;
     to.dcRepair = from.dcRepair;   // ★ b101 "Hide DC spike" — display only, setDcSpikeRepair applies it to the next row
+    // ★★ b101 EXPERIMENTAL burst AGC / DAB tight IF (setAgcExperiments — the next 2 s tick follows; the EXP AGC buttons too)
+    to.agcStyle = from.agcStyle; to.agcBurstListen = from.agcBurstListen; to.dabTightIf = from.dabTightIf;
     to.rx888Randomiser = from.rx888Randomiser; to.rx888Dither = from.rx888Dither; to.rx888Ppm = from.rx888Ppm;
     to.rx888AgcTarget = from.rx888AgcTarget;
     // ★ An Icom's power settings (setIcomPowerOptions, live in the config watch).

@@ -119,6 +119,9 @@ public:
      *  rows — display only (vibe_dc_bin_repair.h). Live: the next row follows. Inert on a radio with no DC spike at a known
      *  place (an HF+, an RX888, a SpyServer, an Icom, a relayed rtl_tcp stream). Default ON. */
     static void setDcSpikeRepair(bool on);
+    /** ★★ b101 EXPERIMENTAL, OFF BY DEFAULT (config agcStyle "peak"|"burst", agcBurstListen, dabTightIf — Setup › the radio's
+     *  hardware; vibe_agc_experimental.h). RTL only. Live: the next 2 s tick follows. "peak" + false + false = today exactly. */
+    static void setAgcExperiments(const std::string& agcStyle, bool burstListen, bool dabTightIf);
     /** Per-band IF ceilings, kHz, "fm:1200, air:2400" — see setIfBwLimits. */
     static void setIfBwLimits(const std::string& csv);
     /** The owner's IF ceiling at this frequency in Hz, or -1 for none. */

@@ -346,6 +346,14 @@ struct Config {
      *  the IQ (vibe_dc_bin_repair.h). ON by default; LIVE (setDcSpikeRepair). Drawn only for radios that have a DC spike
      *  at a known place (RTL, rtl_tcp, an RSP, a HackRF, an Airspy R2/Mini, a USRP) — the shim ignores it on the rest. */
     bool dcRepair = true;
+    /* ★★ b101 EXPERIMENTAL, OFF BY DEFAULT (Setup › the radio's hardware; the owner's EXP AGC buttons on the ADS-B / VDL2 maps and
+     *  the DAB panel write the same keys). RTL only — vibe_agc_experimental.h. All three LIVE (setAgcExperiments).
+     *   agcStyle        "peak" (today: every mode's own rule, VibeAGC when listening) | "burst" (ADS-B, AIS and VDL2 hold a high
+     *                   gain and come down only when a real SHARE of what they hear clips)
+     *   agcBurstListen  with "burst": airband and broadcast FM listening use the burst rule instead of VibeAGC too
+     *   dabTightIf      DAB: the RTL's tuner IF filter at 1.6 MHz instead of 2.048 (strong neighbouring multiplexes) */
+    std::string agcStyle = "peak";
+    bool agcBurstListen = false, dabTightIf = false;
     /* ★★ V12 RX888 MkII — the owner's switches (rx888_source.h Rx888Options). Read only by an RX888; drawn by the Setup
      *  page only for driver "rx888". The HF bias-tee is the generic biasT. The ADC rate is `rate` (the complex rate:
      *  32.4 MS/s = ADC 64.8, the default; 64.8 MS/s = ADC 129.6, advanced — vibe_rx888_caps.h adcRateFromConfig).
@@ -687,6 +695,7 @@ struct RadioConfig {
     bool   usrpDcOffset = true, usrpIqBalance = true;
     int    usrpRxBw = 0;
     bool   dcRepair = true;   // ★ b101 "Hide DC spike" — see Config::dcRepair
+    std::string agcStyle = "peak"; bool agcBurstListen = false, dabTightIf = false;   // ★★ b101 EXPERIMENTAL — see Config::agcStyle
     // ★ V12 RX888 owner switches — see Config::rx888Randomiser. Carried with its neighbours at every copy site.
     bool   rx888Randomiser = true, rx888Dither = false;
     double rx888Ppm = 0;
