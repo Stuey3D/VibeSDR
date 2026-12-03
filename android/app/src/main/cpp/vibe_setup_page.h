@@ -14198,7 +14198,9 @@ $("saveBtn").onclick = async () => {
           const who = n === 0 ? "nobody is listening right now"
                     : n === 1 ? "1 listener will be disconnected for about 10 seconds"
                     : n + " listeners will be disconnected for about 10 seconds";
-          $("barMsg").innerHTML = '<span style="color:var(--amber)">Saving this restarts the radio: ' + esc(who) + '.</span> '
+          // ★ b101 scope: "radios" = only the radio(s) it changed restart; "server" from the front door = all of them.
+          const what = j.scope === "server" && j.frontDoor ? "the server (every radio)" : "the radio";
+          $("barMsg").innerHTML = '<span style="color:var(--amber)">Saving this restarts ' + what + ': ' + esc(who) + '.</span> '
             + (Array.isArray(j.why) && j.why.length ? "It needs a restart for: " + esc(saveWhyWords(j.why)) + ". " : "")
             + "Press the button again to save and restart.";
           $("saveBtn").textContent = "Save and restart now";
@@ -14299,6 +14301,38 @@ $("saveBtn").onclick = async () => {
       $("saveBtn").disabled = false;
       paintSaveButton();
       if (typeof renderTabs === "function") renderTabs();
+      return;
+    }
+    /* ★★★ b101 ONLY THE RADIO IT CHANGED RESTARTS (scope "radios", restart_target.h): the process that served this page
+     *  stays up, so its own instance never changes and the wait below would sit out its two minutes. Wait instead for a
+     *  NEW instance from each radio that is restarting, through the door's /r/<id>/ route. */
+    if (j.scope === "radios" && Array.isArray(j.radios) && j.radios.length && !j.self && !needReboot) {
+      const many = j.radios.length > 1;
+      $("barMsg").innerHTML = '<span class="ok">Saved. Restarting ' + (many ? j.radios.length + ' radios' : 'the radio')
+        + (SAVE_DRY && (SAVE_DRY.listeners | 0) > 0 ? ' \u2014 ' + (SAVE_DRY.listeners | 0) + ((SAVE_DRY.listeners | 0) === 1 ? ' listener reconnects' : ' listeners reconnect') + ' in about 10 seconds' : '')
+        + '. Everything else stays on air\u2026</span>';
+      const waitRadios = async () => {
+        for (let i = 0; i < 120; i++) {
+          await new Promise(r => setTimeout(r, 1000));
+          let all = true;
+          for (const w of j.radios) {
+            if (w.done) continue;
+            try {
+              const s = await fetch("/r/" + encodeURIComponent(w.id) + "/vibeserver.json", {cache: "no-store"});
+              if (!s.ok) { all = false; continue; }
+              const v = await s.json();
+              // ★ No instance read before the restart: the old rule, after a few seconds (as waitBack's fallback).
+              if (w.instance ? (v.instance && v.instance !== w.instance) : i >= 4) w.done = true; else all = false;
+            } catch (e) { all = false; }
+          }
+          if (all) { backUp(); return; }
+        }
+        $("barMsg").innerHTML = '<span class="ok">Saved.</span> The radio is taking longer than usual to come back &mdash; '
+          + 'it may still be starting.'
+          + '<a id="gotoRx" href="/" class="gotoBtn" style="margin-left:14px">Open the receiver &rarr;</a>';
+        $("saveBtn").disabled = false;
+      };
+      waitRadios();
       return;
     }
     if (needReboot) {

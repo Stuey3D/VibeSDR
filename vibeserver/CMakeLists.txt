@@ -1394,6 +1394,14 @@ add_executable(test-live-settings "${CMAKE_CURRENT_SOURCE_DIR}/test-live-setting
 target_include_directories(test-live-settings PRIVATE "${CPP_DIR}")
 vibe_sanitize(test-live-settings)
 add_test(NAME live-settings COMMAND test-live-settings)
+# ★★★ b101 WHICH PROCESS A SAVE RESTARTS (restart_target.h — the RX888 Docker box: a radio's rate saved through the door
+#     restarted the door alone). Pure logic + request files, driven against a forked fake radio process. POSIX only.
+if(NOT WIN32)
+add_executable(test-restart-target "${CMAKE_CURRENT_SOURCE_DIR}/test-restart-target.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/vibeserver_config.cpp")
+target_include_directories(test-restart-target PRIVATE "${CPP_DIR}")
+vibe_sanitize(test-restart-target)
+add_test(NAME restart-target COMMAND test-restart-target)
+endif()
 add_executable(test-agc-rules "${CMAKE_CURRENT_SOURCE_DIR}/test-agc-rules.cpp")
 target_include_directories(test-agc-rules PRIVATE "${CPP_DIR}")
 vibe_sanitize(test-agc-rules)

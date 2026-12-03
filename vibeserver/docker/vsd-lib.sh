@@ -15,7 +15,8 @@
 # ★★ /run/systemd/system IS CREATED, ON PURPOSE. It is what both the server (haveServiceManager: "something else
 #    starts my radios and restarts me") and postinst ("restart the running service after an upgrade") ask. With it,
 #    the front door leaves the radios to vibeserver-radios and a settings save exits for the runner to restart —
-#    exactly the systemd shape. Every systemctl call any package makes then lands in vsd-systemctl, which accepts
+#    exactly the systemd shape. ★ b101: and the runner's restart of the door restarts the radios with it (PartOf — see
+#    vsd-unit), while a save that changes ONE radio asks only that radio's process to restart (restart_target.h). Every systemctl call any package makes then lands in vsd-systemctl, which accepts
 #    what it does not know (daemon-reload, another package's unit) as a quiet success.
 # ★ Bash. Runs as root inside the container only.
 

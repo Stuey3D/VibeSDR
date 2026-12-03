@@ -2,6 +2,7 @@
 # vsd-unit <unit> — run ONE of VibeServer's long-lived units the way its systemd unit file says, for ever.
 #
 #   vibeserver            /usr/bin/vibeserver --config …                   Restart=always  RestartSec=5   UMask=0027
+#                         (its automatic restart restarts the radios too — PartOf, as systemd does; see the loop)
 #   vibeserver@<serial>   … --radio-serial <serial>                        Restart=always  RestartSec=5   exit 3 = stay down
 #   vibeserver-rsp        /usr/lib/vibeserver/openrsp/sdrplay_apiService   Restart=on-failure RestartSec=1 TimeoutStopSec=25
 #
@@ -72,6 +73,22 @@ while :; do
   fi
   if [ "$RESTART" = on-failure ] && [ "$RC" = 0 ]; then rm -f "$VSD_UNITS/$U.pid"; exit 0; fi
   vsd_say "$U exited ($RC) — restarting in ${SEC} s"
+  # ★★★ b101 THE DOOR'S RESTART TAKES THE RADIOS WITH IT, as systemd's does. systemd restarts a Restart=always unit with
+  #     a JOB_RESTART, which carries on to every PartOf=vibeserver.service unit — each vibeserver@<serial> and the
+  #     vibeserver-radios oneshot — and the door's Wants= then re-runs the reconcile. This loop restarted the door ALONE,
+  #     so a settings save that restarts the whole server (the door exits for it) left every radio running on its old
+  #     settings, and a radio added, removed or paused was never reconciled (RX888 box, 2026-12-03). Now: the radios are
+  #     stopped here, and vibeserver-radios is started once the door is back (it restarts each radio the config wants).
+  RESTARTED_FRONT=0
+  if [ "$KIND" = front ]; then
+    for r in $(vsd_radio_units); do vsd_stop_one "$r"; done
+    rm -f "$VSD_UNITS/vibeserver-radios.active"
+    RESTARTED_FRONT=1
+  fi
   for _ in $(seq 1 $((SEC * 10))); do [ "$STOPPING" = 1 ] && break; sleep 0.1; done
   if [ "$STOPPING" = 1 ]; then rm -f "$VSD_UNITS/$U.pid"; exit 0; fi
+  if [ "$RESTARTED_FRONT" = 1 ]; then
+    # ★ Detached, after the door's process is started at the top of the loop: Before=vibeserver-radios in the unit.
+    ( sleep 1; setsid -f /usr/local/bin/systemctl start vibeserver-radios </dev/null >/dev/null 2>&1 ) &
+  fi
 done

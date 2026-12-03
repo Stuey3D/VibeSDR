@@ -237,6 +237,45 @@ console.log('── a front door and a radio process: a save through the door �
     ok(door.exitCode === null && radio.exitCode === null && door.pid === doorPid && radio.pid === radioPid
        && !/restarting to apply it/.test(RL()) && !/restarting to apply it/.test(fs.readFileSync(doorLog, 'utf8')),
        'neither process restarted');
+
+    // ★★★ b101 A RESTART FIELD ON THE RADIO, SAVED THROUGH THE DOOR (restart_target.h — the RX888 Docker gap: the door
+    //     restarted ALONE and the radio kept its old settings). Now only the radio restarts; the door stays up.
+    console.log('── a restart field on the radio, saved through the door: only the radio restarts ──');
+    const inst0 = (await j2(P + 1, '/vibeserver.json')).instance;
+    const c3 = JSON.parse(await fetch(`http://127.0.0.1:${P}/vibeserver/config?${await admin2()}`).then((r) => r.text()));
+    c3.radios[0].users = 4;                     // not a live field: the radio's process must restart for it
+    const post2 = async (port, body, adm) => fetch(`http://127.0.0.1:${port}/vibeserver/config?${adm}`, { method: 'POST', body: JSON.stringify(body) })
+      .then(async (x) => ({ status: x.status, j: await x.json().catch(() => ({})) }));
+    const q3 = await post2(P, { ...c3, restart: true, dryRun: true }, await admin2());
+    ok(q3.status === 200 && q3.j.restart === true && q3.j.scope === 'radios', `the question: restart, scope "radios": ${JSON.stringify(q3.j)}`);
+    const r3 = await post2(P, { ...c3, restart: true }, await admin2());
+    ok(r3.status === 200 && r3.j.restart === true && r3.j.scope === 'radios' && r3.j.self === false && r3.j.radios?.length === 1
+       && r3.j.radios[0].instance === inst0, `the door answers restart:true, scope radios, the radio's old instance: ${JSON.stringify(r3.j)}`);
+    ok(await until(() => /the front door asked this radio to restart/.test(RL()), 6000), 'the radio took the door\'s request');
+    ok(await until(async () => { const i = (await j2(P + 1, '/vibeserver.json')).instance; return i && i !== inst0; }, 30000),
+       '…and came back as a NEW instance (restarted)');
+    ok(await until(async () => { const i = (await j2(P, `/r/${r3.j.radios[0].id}/vibeserver.json`)).instance; return i && i !== inst0; }, 10000),
+       '…which the page sees through the door\'s /r/<id>/ route');
+    ok(door.exitCode === null && door.pid === doorPid && !/restarting to apply it/.test(fs.readFileSync(doorLog, 'utf8')),
+       'the DOOR did not restart');
+    ok(!fs.existsSync(path.join(dir2, 'run', `${SER}.restart-request`)), 'the request was consumed');
+
+    // ★★ A MACHINE FIELD saved through the RADIO's page: the radio asks the door, which restarts the server.
+    console.log('── a machine field saved through the radio\'s own page: the door restarts the server ──');
+    const adminR = async () => {
+      const nonce = (await fetch(`http://127.0.0.1:${P + 1}/vibeserver/auth`).then((r) => r.json())).nonce;
+      return `vs_admin_nonce=${nonce}&vs_admin_auth=${crypto.createHmac('sha256', ADMIN).update(nonce).digest('hex')}`;
+    };
+    ok(await until(async () => !!(await j2(P + 1, '/vibeserver.json')).instance, 20000), 'the radio is answering again');
+    const c4 = JSON.parse(await fetch(`http://127.0.0.1:${P + 1}/vibeserver/config?${await adminR()}`).then((r) => r.text()));
+    c4.decoderMax = (c4.decoderMax | 0) + 2;    // a machine-level field every process reads at start
+    const r4 = await post2(P + 1, { ...c4, restart: true }, await adminR());
+    ok(r4.status === 200 && r4.j.restart === true && r4.j.scope === 'server' && r4.j.self === false,
+       `the radio answers restart:true, scope server, not itself: ${JSON.stringify(r4.j)}`);
+    ok(await until(() => /asked the front door to restart the server/.test(RL()), 3000), 'the radio asked the door');
+    ok(await until(() => /a radio's setup page asked the front door to restart/.test(fs.readFileSync(doorLog, 'utf8')), 6000),
+       '…and the door took the request');
+    ok(await until(() => /restarting to apply it/.test(fs.readFileSync(doorLog, 'utf8')), 6000), '…and restarted the server');
   } finally { kill2(); }
   if (!fail) fs.rmSync(dir2, { recursive: true, force: true });
 }

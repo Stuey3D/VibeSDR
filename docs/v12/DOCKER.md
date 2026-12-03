@@ -120,13 +120,18 @@ so `vibeserver-radios`, `vibeserver-maintenance` and `postinst` run unchanged.
 | `vibeserver-rsp` — OpenRSP, started by udev on an RSP | started at boot / on arrival when 1df7 is on the bus, Restart=on-failure 1 s |
 | udev → `vibeserver-radios-replug` | the supervisor's USB watch (1 s) |
 | `vibeserver-maintenance.path` → `.service` as root | the supervisor's loop (1 s) runs `/usr/lib/vibeserver/vibeserver-maintenance` |
-| PartOf= (restart/stop the front door takes the radios with it) | `vsd-lib.sh` vsd_stop / vsd_restart |
+| PartOf= (restart/stop the front door takes the radios with it — its automatic restart too) | `vsd-lib.sh` vsd_stop / vsd_restart; `vsd-unit`'s restart loop (b101) |
 | journald (capped 200 MB) | `docker logs`, and `/var/log/vibeserver-docker/journal.log` (20 MB + one older); `journalctl` prints it, so *Download diagnostics* carries the log |
 | `vibeserver-governor` (ExecStartPre) | not run — the host's |
 
 - `/run/systemd/system` is created on purpose (after the start-up update): it is how the server and postinst ask
   "is there a service manager?". With it the front door leaves the radios to `vibeserver-radios` and a settings save
   exits for the runner to restart, exactly the systemd shape.
+- ★ b101 (vibeserver/restart_target.h): a save that changes only ONE radio's restart fields restarts that radio's
+  process alone — the door drops `/run/vibeserver/<serial>.restart-request` and the radio restarts itself; the door,
+  the other radios and the listing stay up. A whole-server save restarts the door, and `vsd-unit` now restarts the
+  radios with it (an image built before that fix still works: the door also asks each radio on its way out). The
+  `vsd-unit` change reaches a box only with a rebuilt base image (`docker compose build`), not with an apt update.
 - The shim is linked into `/usr/bin` as well: apt runs dpkg with `DPkg::Path=/usr/sbin:/usr/bin:/sbin:/bin`, and
   without it postinst could not restart the server after an admin-page update ("systemctl: not found … left stopped").
 - tini is PID 1 (reaps the detached unit runners); `docker stop` → the supervisor stops every radio, then the front

@@ -54,6 +54,7 @@
 #include "vibe_usrp_caps.h"   // ★ V12 the USRP owner options' save check (validateSaved)
 #include "vibe_airspyhf_fw.h"   // ★ b100 the HF+ firmware rules: its R6 rate from the saved benchmark (vsApplyRateGate)
 #include "live_settings.h"   // ★★★ b101 which saves restart the radio and which apply live (Stuart 2026-12-03)
+#include "restart_target.h"  // ★★★ b101 …and WHICH process restarts: one radio, or the whole server (Docker gap, 12-03)
 #include "vibe_radio_caps.h"  // ★★ V12 what each radio can do — the Setup page's per-radio tabs (radioCaps below)
 #include "airspy_source.h"
 #include "sdrplay_source.h"
@@ -916,6 +917,14 @@ static bool claimRadioLock(const std::string& serial) {
 static bool haveServiceManager() {
     return ::access("/run/systemd/system", F_OK) == 0;
 }
+/** ★★ b101 WHICH supervisor (restart_target.h): our container's (vibeserver/docker makes /run/systemd/system on purpose,
+ *  so haveServiceManager() is true there too — but its vsd-unit is not systemd), real systemd, or none. */
+static vsrestart::Supervisor supervisorKind() {
+    if (!haveServiceManager()) return vsrestart::Supervisor::None;
+    return vibeInContainer() ? vsrestart::Supervisor::Container : vsrestart::Supervisor::Systemd;
+}
+/** ★ When THIS process started (wall clock): a restart request older than this was written before it read the config. */
+static const std::time_t g_processStartWall = std::time(nullptr);
 
 /** ★★★ THE FRONT DOOR OWNS NO RADIO — SO SOMETHING HAS TO START THE ONES BEHIND IT.
  *
@@ -1730,10 +1739,18 @@ static std::vector<VsBenchPeer> vsBenchPeers() {
  *  this restarts the radio: 3 listeners will be disconnected"). A radio's process: its own. The front door: every radio
  *  behind it, asked over loopback (/vibeserver.json carries `listeners`) — an upper bound, since whether systemd carries
  *  a door restart on to the radios depends on the init; the owner is better warned of three than surprised by them. */
-static int listenersARestartWouldDrop() {
-    if (!g_amFrontDoor.load()) return vibe::LocalSdrShim::instance().listenerCount();
+/*  ★★ b101 OF WHAT WILL RESTART (restart_target.h): one radio's change counts that radio's listeners only; a whole-server
+ *  restart counts every radio's, from whichever process answered (a radio's page asks the door to restart them all). */
+static int listenersARestartWouldDrop(const vsrestart::Plan& plan) {
+    const bool behindDoor = !g_amFrontDoor.load() && !g_myRadioSerial.empty() && vsconfig::needsFrontDoor(g_serverConfig);
+    if (!g_amFrontDoor.load() && !behindDoor) return vibe::LocalSdrShim::instance().listenerCount();   // ★ the one process
+    const auto wanted = [&](const std::string& serial) {
+        return plan.whole || std::find(plan.radios.begin(), plan.radios.end(), serial) != plan.radios.end();
+    };
     int n = 0;
+    if (behindDoor && wanted(g_myRadioSerial)) n += vibe::LocalSdrShim::instance().listenerCount();
     for (const auto& pr : vsBenchPeers()) {
+        if (!wanted(pr.serial)) continue;
         std::string body;
         if (vsLocalHttp("GET", pr.port, "/vibeserver.json", body, 3000) == 200) {
             const long v = vibe::benchquiet::jsonNum(body, "listeners");
@@ -3813,29 +3830,56 @@ int main(int argc, char** argv) {
              *    a marker beside config.json, and the next "Apply" restarts for it even when that save itself is live. */
             const vslive::Verdict verdict = vslive::classify(before, next);
             const std::string pendingPath = g_configPath + ".restart-pending";
+            /* ★★★ b101 AND WHAT IT MUST REACH (restart_target.h): one radio's process, or the whole server. The marker a
+             *  per-tab save leaves carries its targets too ("@radio <serial>" / "@whole"); an older marker means whole. */
+            vsrestart::Plan plan = vsrestart::plan(before, next);
             std::vector<std::string> pendingWhy;
-            if (FILE* pf = std::fopen(pendingPath.c_str(), "r")) {
-                char line[256];
-                while (std::fgets(line, sizeof line, pf) && pendingWhy.size() < 16) {
-                    std::string l = line; while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
-                    if (!l.empty()) pendingWhy.push_back(l);
+            bool pendingHad = false;
+            {
+                std::string text;
+                if (FILE* pf = std::fopen(pendingPath.c_str(), "r")) {
+                    pendingHad = true;
+                    char buf[512]; size_t n;
+                    while ((n = std::fread(buf, 1, sizeof buf, pf)) > 0 && text.size() < 16384) text.append(buf, n);
+                    std::fclose(pf);
                 }
-                std::fclose(pf);
-                if (pendingWhy.empty()) pendingWhy.push_back("an earlier save");
+                if (pendingHad) { vsrestart::Plan owed; vsrestart::decodePending(text, owed, pendingWhy); vsrestart::merge(plan, owed); }
             }
+            if (plan.whole) plan.radios.clear();
             std::vector<std::string> why = verdict.why;
             for (const auto& w : pendingWhy) { bool dup = false; for (const auto& x : why) dup = dup || x == w; if (!dup) why.push_back(w); }
-            const bool restartNeeded = verdict.restart || !pendingWhy.empty();
+            bool restartNeeded = verdict.restart || pendingHad;
+            if (restartNeeded && !plan.any()) plan.whole = true;   // ★ never "restart" with nothing to restart
+            /* ★ Who does what, from THIS process: the door, a radio behind the door, or a one-process server's one process.
+             *  A target radio that no process serves (paused, not set up) has nobody to ask — it starts with the change. */
+            const bool behindDoor = !g_amFrontDoor.load() && !g_myRadioSerial.empty() && vsconfig::needsFrontDoor(before);
+            vsrestart::Steps steps = vsrestart::steps(plan, g_amFrontDoor.load(), behindDoor, g_myRadioSerial);
+            {
+                std::vector<std::string> served;
+                for (const auto& r : next.radios) if (r.enabled && r.configured && !r.serial.empty()) served.push_back(r.serial);
+                steps.askRadios.erase(std::remove_if(steps.askRadios.begin(), steps.askRadios.end(), [&](const std::string& s) {
+                    return std::find(served.begin(), served.end(), s) == served.end(); }), steps.askRadios.end());
+            }
+            /* ★ Only radios nobody serves were changed (paused, not set up): there is no process to restart — each takes the
+             *  change when it next starts. Nothing to warn about, nothing owed. */
+            const bool nobodyRuns = restartNeeded && !plan.whole && !steps.restartSelf && !steps.askDoor && steps.askRadios.empty();
+            if (nobodyRuns) {
+                restartNeeded = false;
+                if (!dryRun) ::unlink(pendingPath.c_str());
+            }
             const auto whyJson = [&]() {
                 std::string j = "[";
                 for (size_t i = 0; i < why.size(); i++) j += (i ? ",\"" : "\"") + jsonEscape(why[i]) + "\"";
                 return j + "]";
             };
+            const char* scope = !restartNeeded ? "none" : steps.radiosOnly ? "radios" : "server";
             /* ★★ THE QUESTION BEFORE THE SAVE: "would this restart, and who would it disconnect?" — the page asks it with
-             *  dryRun and says so to the owner BEFORE anything is written. Nothing is saved or applied here. */
+             *  dryRun and says so to the owner BEFORE anything is written. Nothing is saved or applied here.
+             *  ★ b101: the listeners of what WILL restart — that radio's, not every radio's, when only one restarts. */
             if (dryRun) {
                 LocalSdrShim::setConfigSaveOutcome(std::string("{\"ok\":true,\"dryRun\":true,\"restart\":") + (restartNeeded ? "true" : "false")
-                    + ",\"why\":" + whyJson() + ",\"listeners\":" + std::to_string(restartNeeded ? listenersARestartWouldDrop() : 0)
+                    + ",\"why\":" + whyJson() + ",\"listeners\":" + std::to_string(restartNeeded ? listenersARestartWouldDrop(plan) : 0)
+                    + ",\"scope\":\"" + scope + "\""
                     + ",\"frontDoor\":" + (g_amFrontDoor.load() ? "true" : "false") + "}");
                 return true;
             }
@@ -3843,9 +3887,9 @@ int main(int argc, char** argv) {
                 wantRestart = false;
                 std::printf("VibeServer: settings saved and applied live \xe2\x80\x94 nothing in them needs a restart, so nobody is disconnected\n");
             }
-            if (!wantRestart && verdict.restart) {
-                // ★ Kept for the next "Apply": what this per-tab save changed that only a restart applies.
-                if (FILE* pf = std::fopen(pendingPath.c_str(), "w")) { for (const auto& w : why) std::fprintf(pf, "%s\n", w.c_str()); std::fclose(pf); }
+            if (!wantRestart && verdict.restart && !nobodyRuns) {
+                // ★ Kept for the next "Apply": what this per-tab save changed that only a restart applies, and what it reaches.
+                if (FILE* pf = std::fopen(pendingPath.c_str(), "w")) { std::fputs(vsrestart::encodePending(plan, why).c_str(), pf); std::fclose(pf); }
             }
             if (wantRestart) ::unlink(pendingPath.c_str());   // ★ this restart applies it
             if (!vsconfig::saveServer(g_configPath, next, err)) return false;
@@ -3891,15 +3935,56 @@ int main(int argc, char** argv) {
             //     (tgcfabian, 2026-08-09).
             // ★ A deadline rather than a sleep: the handler must return promptly so the response is
             //   written at all, and the main loop simply waits until this moment to act.
+            /* ★★★ b101 RESTART WHAT NEEDS IT, NOTHING ELSE (restart_target.h). A radio-only change: that radio's process is
+             *  asked (its request file) and restarts itself — the door, the other radios and the listing stay up. The whole
+             *  server: this process exits (the door's exit takes the radios with it), or — a radio's page — the door is
+             *  asked. Each radio's instance is read FIRST, so the page can wait for a NEW one, as it does for the door. */
+            std::string waitJson = "[";
             if (wantRestart) {
-                std::printf("VibeServer: this save needs a restart (%s)\n", [&] { std::string t; for (const auto& w : why) t += (t.empty() ? "" : ", ") + w; return t; }().c_str());
-                g_restartNotBefore.store(nowMonoSecs() + 1.5);
-                g_restartRequested.store(true);
+                const std::string whyLine = [&] { std::string t; for (const auto& w : why) t += (t.empty() ? "" : ", ") + w; return t; }();
+                std::printf("VibeServer: this save needs a restart (%s) \xe2\x80\x94 %s\n", whyLine.c_str(),
+                            steps.radiosOnly ? "only the radio it changed restarts" : "the whole server restarts");
+                const std::string dir = handoffDir();
+                if (!steps.askRadios.empty()) {
+                    const auto peers = vsBenchPeers();
+                    bool first = true;
+                    for (const auto& serial : steps.askRadios) {
+                        std::string inst;
+                        for (const auto& pr : peers) if (pr.serial == serial) {
+                            std::string body;
+                            if (vsLocalHttp("GET", pr.port, "/vibeserver.json", body, 2000) == 200) inst = vibe::benchquiet::jsonStr(body, "instance");
+                        }
+                        if (vsrestart::writeRequest(dir, serial, why)) {
+                            std::printf("VibeServer: asked radio %s to restart to apply it\n", serial.c_str());
+                            waitJson += std::string(first ? "" : ",") + "{\"id\":\"" + jsonEscape(vsconfig::radioId(serial))
+                                      + "\",\"instance\":\"" + jsonEscape(inst) + "\"}";
+                            first = false;
+                        } else {
+                            std::fprintf(stderr, "VibeServer: could not ask radio %s to restart (%s) \xe2\x80\x94 it applies the change at its next start\n",
+                                         serial.c_str(), dir.empty() ? "no runtime directory" : dir.c_str());
+                        }
+                    }
+                }
+                if (steps.askDoor) {
+                    if (vsrestart::writeRequest(dir, "", why)) std::printf("VibeServer: asked the front door to restart the server to apply it\n");
+                    else { std::fprintf(stderr, "VibeServer: could not reach the front door's restart request \xe2\x80\x94 restarting this radio instead\n");
+                           steps.restartSelf = true; }
+                }
+                if (steps.restartSelf) {
+                    g_restartNotBefore.store(nowMonoSecs() + 1.5);
+                    g_restartRequested.store(true);
+                }
             }
+            waitJson += "]";
             // ★★ b101 SAY WHAT HAPPENED: restart or live, and — for a per-tab save — whether a restart is still owed.
+            //    scope "radios" = the door stays up; `radios` = which to wait for (their /r/<id>/vibeserver.json instance),
+            //    `self` = this process restarts too.
             LocalSdrShim::setConfigSaveOutcome(std::string("{\"ok\":true,\"restart\":") + (wantRestart ? "true" : "false")
                 + ",\"live\":" + (wantRestart ? "false" : "true")
                 + ",\"pending\":" + (!wantRestart && restartNeeded ? "true" : "false")
+                + ",\"scope\":\"" + (wantRestart ? scope : "none") + "\""
+                + ",\"radios\":" + waitJson
+                + ",\"self\":" + (wantRestart && steps.restartSelf ? "true" : "false")
                 + ",\"why\":" + whyJson() + "}");
             return true;
         });
@@ -6854,6 +6939,28 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        /* ★★★ b101 A RESTART ASKED FOR BY ANOTHER PROCESS (restart_target.h). The door asks a radio when a save changed only
+         *  that radio's restart fields; a radio asks the door when a save on its page changed the machine's. The one that
+         *  restarts takes the restart path every save already takes (below): exit for systemd's / vsd-unit's Restart=always,
+         *  or execv in place where nothing supervises — so only the process asked restarts, under any init or none.
+         *  ★ Once a second, a stat of one file. A request from before this process started is already applied (it read the
+         *    saved config at start) and is only removed. */
+        if (!g_restartRequested.load() && (frontDoorOnly || (!g_myRadioSerial.empty() && vsconfig::needsFrontDoor(g_serverConfig)))) {
+            static const std::string rqDir = handoffDir();
+            std::string rqWhy;
+            const auto t = vsrestart::takeRequest(rqDir, frontDoorOnly ? std::string() : g_myRadioSerial, g_processStartWall, rqWhy);
+            if (t == vsrestart::Take::Restart) {
+                std::printf("VibeServer: %s to apply a saved setting (%s)\n",
+                            frontDoorOnly ? "a radio's setup page asked the front door to restart the server"
+                                          : "the front door asked this radio to restart",
+                            rqWhy.empty() ? "settings" : rqWhy.c_str());
+                std::fflush(stdout);
+                g_restartNotBefore.store(nowMonoSecs());
+                g_restartRequested.store(true);
+            } else if (t == vsrestart::Take::Stale) {
+                std::printf("VibeServer: a restart request from before this start was already applied \xe2\x80\x94 removed\n");
+            }
+        }
         // ★ The DSP path only raises a FLAG; the write happens here, off that thread.
         LocalSdrShim::instance().saveSpectrogramIfDue();
         LocalSdrShim::instance().saveConnLogIfDue();
@@ -6925,6 +7032,18 @@ int main(int argc, char** argv) {
         // ★ Hold off until the reply has had time to leave — see where this is set.
         if (g_restartRequested.load() && nowMonoSecs() >= g_restartNotBefore.load()) {
             std::printf("\nConfiguration saved — restarting to apply it.\n");
+            /* ★★★ b101 IN OUR CONTAINER THE DOOR'S EXIT DID NOT TAKE THE RADIOS WITH IT (restart_target.h): vsd-unit restarted
+             *  the door alone, so a whole-server save left every radio on its old settings. The door asks each radio on its
+             *  way out — the same request a one-radio change uses — so an image whose vsd-unit predates its PartOf fix still
+             *  restarts them. systemd (PartOf) and a no-init box (reap and re-fork) need nothing from here. */
+            if (frontDoorOnly && vsrestart::doorExitAsksRadios(supervisorKind())) {
+                const std::string dir = handoffDir();
+                for (const auto& r : g_serverConfig.radios) {
+                    if (!r.enabled || !r.configured || r.serial.empty()) continue;
+                    if (vsrestart::writeRequest(dir, r.serial, {"the whole server restarted"}))
+                        std::printf("VibeServer: asked radio %s to restart with the server (no systemd here to carry it on)\n", r.serial.c_str());
+                }
+            }
             // ★★ SAVE BEFORE A RESTART. This is the common case by far — every settings save
             //    restarts the server, and losing a day of history to a one-field change is what
             //    made persistence necessary in the first place.
