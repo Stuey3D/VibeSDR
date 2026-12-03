@@ -27,6 +27,7 @@
 //   VibeServer, the benches) with no new source file to add.
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -278,12 +279,19 @@ public:
             const bool keeper = (w.index == 0 ? j <= kKeep1 : (j >= kKeep0 && j <= kKeep1));
             if (!keeper) continue;
             lastLogitsHop_ = g;
+            conf(cls);
             if (cls != prev_ && cls != 0) out.push_back(Char{ kAlphabet[cls - 1], g });
             prev_ = cls;
             if (frameHook) frameHook(g, cls, logits_);
         }
     }
     uint64_t hops() const { return hops_; }
+    /** ★★ V12 12-03 HOW SURE THE NET WAS OF THE WORD JUST READ: each character's confidence is the highest posterior its
+     *  class reached over the frames it was read in (softmax of the kept frame's logits — a logit is float × 2^36); the
+     *  word's is its LEAST sure character (1 = no character). Read — and reset — when the word ends. A misreading is
+     *  mostly ONE character the net was torn on (K2SS / K2SSS, OK1UKC / OK1UKY), which the posterior shows; the greedy
+     *  text alone does not. 43 exp() a kept frame (≈ 94 frames a second a signal) — nothing beside the matrix work. */
+    float takeWordConf() { const float c = wordMin_; wordMin_ = 1.0f; return c; }
     /** ★ The test's view of each KEPT frame (the golden vectors): hop, class, the 43 int64 logits. */
     void (*frameHook)(uint64_t hop, int32_t cls, const int64_t* logits) = nullptr;
 
@@ -343,11 +351,24 @@ private:
         return true;
     }
     static int8_t clamp8(int64_t v) { return (int8_t)(v < 0 ? 0 : v > 127 ? 127 : v); }
+    /** The kept frame's posterior of its own class into the running character / word confidence (takeWordConf). */
+    void conf(int32_t cls) {
+        const double k = 1.0 / 68719476736.0;   // 2^-36: the logit's scale (export.py: out.M, out.B carry 2^(12+24))
+        const int64_t top = logits_[cls];
+        double sum = 0;
+        for (int c = 0; c < kClasses; ++c) sum += std::exp((double)(logits_[c] - top) * k);
+        const float p = (float)(1.0 / sum);
+        if (cls != prev_) {
+            if (prev_ >= 2) wordMin_ = std::min(wordMin_, runMax_);   // ★ a letter's run ended (class 1 = the space)
+            runMax_ = p;
+        } else if (p > runMax_) runMax_ = p;
+    }
 
     const Model* m_;
     Win win_[2];
     uint64_t hops_ = 0, lastLogitsHop_ = 0;
     int32_t prev_ = 0;
+    float runMax_ = 0.0f, wordMin_ = 1.0f;
     int64_t logits_[kClasses] = {};
 };
 

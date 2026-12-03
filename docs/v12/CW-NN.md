@@ -131,6 +131,47 @@ whole-weekend cluster archive (all bands, bust-flagged spots excluded): SP9IHP, 
 
 **The remaining errors** are busts of a nearby call (K8DXQ for K8DX, DR3W) and a few untraced calls (N1ETR, R4MCQ, G3TQF).
 
+## Low SNR: where the weak calls are lost (12-03)
+
+Stuart asked for spotting down to M9PSY's ~3 dB floor instead of our ~11 dB. Measured on two recordings, bucketed by
+**M9PSY's own SNR** for each call (`tools/cw-nn/snr_funnel.py`, `tools/cw-nn/heldout_score.py`; the replay logs with
+`VIBE_CW_SIGLOG=1 VIBE_CW_WORDLOG=1 VIBE_CW_IDLOG=1`).
+
+**The "11 dB floor" is mostly a scale.** Our SNR read 6 dB above M9PSY's for the same spots; the reported figure was moved
+on 12-01 (`kReportRefDb`). On the CQ WW recording, coverage barely depends on SNR: classical 35 % of M9PSY's calls at
+≤ 3 dB, 36 % overall; classical + v8c 39 % and 45 %.
+
+**On weekday traffic there is a slope.** On the held-out 20 m day (12-02, 170 min, 445 calls), classical + v8c covers about
+14 % of the calls at ≤ 6 dB and about 46 % above 9 dB. The ≤ 6 dB calls: 57 of 71 had a confirmed signal, 44 were read as a
+word, 31 were identified, 12 were spotted. So the loss is the copies gate and the context, not detection.
+
+**In the contest, the weak-signal loss is confirmation.** 38 % of the ≤ 3 dB calls had only a TENTATIVE signal under them
+(10 % above 12 dB). These are callers sending their call once and stopping, which never reaches the 20 marks / 8
+characters that confirmation asks for (the SIGLOG drop reasons).
+- Reading those tentatives at their drop (the WT lines) finds only 26 of the lost calls.
+- Their SCP calls are 87 % right.
+- Rejected as a spotting path.
+
+**Single-copy precision does not fall at low SNR.** Two NN copies of an SCP call were 16/16 right at < 6 dB. The misreads
+cluster at 6–18 dB, in QRM. A per-SNR copies rule would aim at the wrong place: rejected.
+
+**Kept: the net's own confidence** (`cw_nn.h takeWordConf`, the least sure character's posterior). An SCP call read in
+CQ / TEST / DE at ≥ 0.9 counts one copy more (`VIBE_CW_NNCONF`, default 0.9; 0 = off). Results:
+
+| | CQ WW: calls / acc / M9PSY's 412 | held-out: M9PSY's 445 / acc (verified) |
+|---|---|---|
+| classical | 249 / 99.6 % / 148 (36 %) | 117 (26 %) / 99.2 % |
+| + v8c | 421 / 99.0 % / 184 (45 %) | 160 (36 %) / 98.3 % |
+| + v8c + confident copies | **424 / 99.3 % / 188 (46 %)** | **179 (40 %) / 98.5 %**, no new error |
+
+Measured and rejected:
+- One echo enough at confidence ≥ 0.995 (`VIBE_CW_NNRPT`): 98.7 %.
+- One confident read is a spot (`VIBE_CW_NNONE`): on the held-out day, 2 busts and 2 unverified calls.
+
+★ On the held-out day, classical + v8c itself is at 98.3 % (verified against M9PSY's whole day plus the archive), below the
+99 % floor. The unverified calls are H3GU, DEE1EYL (a glued DE) and R2MMG (classical reads that one too). A stricter
+check of the live v8c is owed.
+
 ## Next
 
 - Keep training: the evening captures (v8e, `~/VibeSDR-ml/m9iq/pipeline8e.sh` → `~/VibeSDR-ml/v8e-score.txt`), and more
