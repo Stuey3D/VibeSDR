@@ -560,8 +560,10 @@
    *     David Taylor and Jim Mason: shown to the viewer, never copied into anything of ours (sessionStorage is the viewer's).
    *     It has no "is this right" flag of its own, so the SERVER'S RULE (vibe_adsb_data.h Db::judge) judges it against the
    *     aircraft's position: on a leg within max(60 NM, a quarter of the leg) — else struck through and said why.
-   *   · the TRACK: an ADS-B aircraft's whole trail from the radio that decoded it (GET /adsb/trail/<hex>, vibe_adsb.h — the
-   *     server map's own rainbow line; per RADIO, so a multi-radio server's /r/<id>/), else the fixes this page has seen
+   *   · the TRACK: an aircraft's whole trail from the radio that decoded it (GET /adsb/trail/<hex>, vibe_adsb.h — the
+   *     server map's own rainbow line; per RADIO, so a multi-radio server's /r/<id>/). ★★★ b101 (Stuart 12-03) a DATALINK
+   *     aircraft's too: the same URL answers with its HFDL / VDL2 / ACARS fixes of the last 24 h, each with its time
+   *     (vibe_avi_service.h trailJson) — every check-in, not only those since this page opened. Else the fixes this page has seen
    *     since it was opened (TRACK_MAX points, TRACK_KEEP_SEC). A gap over TRACK_GAP_SEC is drawn DASHED: a datalink fix
    *     comes minutes apart, and a solid line through a gap would claim a path nobody saw flown. */
   const ROUTE = {
@@ -703,16 +705,18 @@
     push(run, false);
     return out;
   }
-  /** A server trail's answer ({"pts":[[lat,lon,alt|null],…]}) → [[lat, lon, null]], at most TRACK_MAX * 2 (the server's own cap). */
+  /** A server trail's answer ({"pts":[[lat,lon,alt|null(,t)],…]}) → [[lat, lon, t|null]], at most TRACK_MAX * 2 (the server's
+   *  own cap). ★ b101 a datalink trail's points carry their time (unix s): its gaps are then judged by time, as this page's own. */
   function parseTrail(j) {
     const p = j && Array.isArray(j.pts) ? j.pts.slice(0, 1000) : [];
-    return p.filter((x) => Array.isArray(x) && placed(num(x[0]), num(x[1]))).map((x) => [x[0], x[1], null]);
+    return p.filter((x) => Array.isArray(x) && placed(num(x[0]), num(x[1]))).map((x) => { const t = num(x[3]); return [x[0], x[1], t !== null && t > 1e9 ? t : null]; });
   }
-  /** Where to ask for an ADS-B aircraft's trail: the receivers that heard it, newest first — for each, the radio that
-   *  answered then the server's other radios (the trail is per RADIO: only the one decoding ADS-B has it) — at most
-   *  TRAIL_FETCH_MAX URLs, one after another. [] for an aircraft with no ICAO address or not heard on ADS-B. */
+  /** Where to ask for an aircraft's trail: the receivers that heard it, newest first — for each, the radio that answered
+   *  then the server's other radios (the trail is per RADIO: only the one decoding it has it) — at most TRAIL_FETCH_MAX
+   *  URLs, one after another. [] for an aircraft with no ICAO address. ★ b101 ADS-B or datalink alike (the server answers
+   *  with whichever it has). */
   function trailUrls(it, servers, pageProto) {
-    if (!it || it.kind !== 'aircraft' || !it.modes.includes('adsb') || !/^[0-9A-F]{6}$/.test(it.d.icao || '')) return [];
+    if (!it || it.kind !== 'aircraft' || !/^[0-9A-F]{6}$/.test(it.d.icao || '')) return [];
     const out = [];
     for (const h of it.heard) {
       const s = servers.find((x) => x.id === h.sid);

@@ -649,6 +649,21 @@
    *    /adsb/trail/<hex>); the layer keeps its own from the reports too, so a server without one (OWRX) still has
    *    the part since the map opened. ★ Same step rule as the server's: 0.3 NM or 250 ft. */
   const TRAIL_STEP_NM = 0.3, TRAIL_STEP_FT = 250, TRAIL_MAX = 1000, TRAIL_STOPS = 96, TRAIL_DRAW_MS = 1600;
+  /* ★★★ b101 A DATALINK AIRCRAFT'S TRAIL (Stuart 12-03: "remembering the trails for HFDL and VDL2 aircraft when we have
+   *    tracked them over multiple check-ins"): the server answers /adsb/trail/<hex> with its datalink fixes for an aircraft
+   *    ADS-B has no line for — each point [lat, lon, alt|null, t (unix s), source]. Check-ins are minutes apart: a step longer
+   *    than TRAIL_GAP_SEC between two timed fixes is a GAP — drawn DASHED (nobody saw that part flown), as the community map
+   *    draws it. An ADS-B trail has no times, so it never has a gap. */
+  const TRAIL_GAP_SEC = 300;
+  /** Which steps of a trail are gaps: out[i] true when pts[i] → pts[i+1] are both timed and over TRAIL_GAP_SEC apart. */
+  function trailGaps(pts) {
+    const out = [];
+    for (let i = 0; i + 1 < (pts ? pts.length : 0); i++) {
+      const a = pts[i][3], b = pts[i + 1][3];
+      out.push(typeof a === 'number' && typeof b === 'number' && a > 1e9 && b > 1e9 && b - a > TRAIL_GAP_SEC);
+    }
+    return out;
+  }
   /** Altitude of a report for the trail: feet, 0 on the ground, null unknown. */
   function trailAlt(a) {
     if (!a) return null;
@@ -667,7 +682,7 @@
   /** The line-gradient for a trail (each point [lat, lon, alt|null]): the colour at each point's share of the line's
    *  length, sampled to at most TRAIL_STOPS stops; 'reveal' 0..1 = how much of it is drawn yet (the draw-in), the rest
    *  transparent. An unknown altitude takes the last known one. Returns null when there is no line to draw. */
-  function trailGradient(pts, theme, reveal) {
+  function trailGradient(pts, theme, reveal, gaps) {
     if (!pts || pts.length < 2) return null;
     const cum = [0];
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + distNm(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
@@ -682,13 +697,23 @@
     for (let i = 0; i < pts.length; i += every) pick.push(i);
     if (pick[pick.length - 1] !== pts.length - 1) pick.push(pts.length - 1);
     const rv = reveal == null ? 1 : Math.max(0, Math.min(1, reveal));
+    // ★ b101 the stops: each picked point's colour, and around every GAP its two ends with the gap itself transparent
+    //   (the dashed layer draws it — trailGapLines)
+    const stops = pick.map((i) => [cum[i] / len, cols[i]]);
+    const CLEAR = 'rgba(0,0,0,0)', EPS = 1e-6;
+    if (gaps) for (let i = 0; i < gaps.length; i++) {
+      if (!gaps[i]) continue;
+      const fa = cum[i] / len, fb = cum[i + 1] / len;
+      if (!(fb - fa > 4 * EPS)) continue;
+      stops.push([fa, cols[i]], [fa + EPS, CLEAR], [fb - EPS, CLEAR], [fb, cols[i + 1]]);
+    }
+    stops.sort((a, b) => a[0] - b[0]);
     const e = ['interpolate', ['linear'], ['line-progress']];
     let last = -1;
-    for (const i of pick) {
-      const f = cum[i] / len;
+    for (const [f, c] of stops) {
       if (f <= last) continue;                       // ★ stops must rise strictly
       if (rv < 1 && f > rv) break;
-      e.push(f, cols[i]); last = f;
+      e.push(f, c); last = f;
     }
     if (rv < 1) {
       const head = Math.max(last + 1e-6, rv);
@@ -698,12 +723,30 @@
     return e;
   }
 
+  /** ★ b101 the GAPS of a trail as dashed GeoJSON lines, each in its start's altitude colour; with 'reveal' < 1 (the draw-in)
+   *  only those already reached. */
+  function trailGapLines(pts, theme, reveal, gaps) {
+    const out = [];
+    if (!gaps || !gaps.some(Boolean)) return out;
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + distNm(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
+    const len = cum[cum.length - 1] || 1, rv = reveal == null ? 1 : reveal;
+    let known = null;
+    for (let i = 0; i < gaps.length; i++) {
+      if (pts[i][2] != null) known = pts[i][2];
+      if (!gaps[i] || cum[i + 1] / len > rv + 1e-9) continue;
+      out.push({ type: 'Feature', properties: { c: altColour(known != null ? known : 0, theme) },
+                 geometry: { type: 'LineString', coordinates: [[pts[i][1], pts[i][0]], [pts[i + 1][1], pts[i + 1][0]]] } });
+    }
+    return out;
+  }
+
   const maths = { GLIDE_MS, RING_MS, RING_REPEATS, BREATHE_MS, MAX_DR_S, SNAP_NM, SETTLE_MS, TRANSITION_FT, derivedFace, DERIVE_MIN_KM, DERIVE_MAX_GAP_MS,
                   wrapLon, distNm, bearingDeg, destination, rangeRing, rangeLabelPoint, RANGE_LABEL, rangeConsistent, rangeOffer, rangeMerge, rangeSmooth, rangeShape, RANGE_GAP_DEG, RANGE_CLOSE_DEG, RANGE_TAPER, RANGE_SPREAD_DEG, RANGE_BINS, cardinal, deadReckon, iconFor, iconClassOf, altText, altShort,
                   vsText, vsLabel, vsCardText, emergencyOf, nmPerPx, ringStep, RING_LADDER, merc, unmerc, cameraFor, screenOffset,
                   anyOutside, AutoZoom, placeLabels, easeInOut, easeOut, breath, angleTo, toneKey, isMilitary, insetFor, altHue, trendOf, altColour, ALT_HUES,
                   engText, flagEmoji, routeShort, opBadge, imgKey, WAKE, shortAirport,
-                  trailPush, trailGradient, trailAlt, TRAIL_STEP_NM, TRAIL_STEP_FT, TRAIL_MAX, commbRows };
+                  trailPush, trailGradient, trailAlt, trailGaps, trailGapLines, TRAIL_GAP_SEC, TRAIL_STEP_NM, TRAIL_STEP_FT, TRAIL_MAX, commbRows };
 
   /* ══ ACICONS — BEGIN ═══════════════════════════════════════════════════════════════════════════
    * ★★ beta96 THE AIRCRAFT GLYPHS AND THE ONE RULE THAT PICKS THEM — self-contained on purpose: scripts/build-community-kit.mjs
@@ -1108,7 +1151,7 @@
     let selected = null;
     /* ★ the selected aircraft's trail on the map — see trailGradient. 'at' = when it was picked (the draw-in). */
     const TRAIL_NONE = ['interpolate', ['linear'], ['line-progress'], 0, 'rgba(0,0,0,0)', 1, 'rgba(0,0,0,0)'];
-    let trail = { hex: null, at: 0, dataAt: 0, dirty: false, shown: false, ll: null };
+    let trail = { hex: null, at: 0, dataAt: 0, dirty: false, shown: false, ll: null, gaps: 0 };
     let paused = false;            // ★ the user moved the map: auto-zoom waits until they say otherwise
     let ourMove = 0;               // camera moves we started, still running
     let destroyed = false;
@@ -1556,6 +1599,10 @@
                     paint: { 'line-width': 9, 'line-blur': 6, 'line-opacity': 0.35, 'line-gradient': TRAIL_NONE } });
       gl.addLayer({ id: 'vsadsb-trail', type: 'line', source: 'vsadsb-trail', layout: { 'line-cap': 'round', 'line-join': 'round' },
                     paint: { 'line-width': 3, 'line-gradient': TRAIL_NONE } });
+      // ★ b101 a datalink trail's GAPS between check-ins: dashed, in the altitude colour (trailGapLines)
+      gl.addSource('vsadsb-trail-gap', { type: 'geojson', data: empty });
+      gl.addLayer({ id: 'vsadsb-trail-gap', type: 'line', source: 'vsadsb-trail-gap', layout: { 'line-cap': 'butt', 'line-join': 'round' },
+                    paint: { 'line-width': 2, 'line-color': ['get', 'c'], 'line-opacity': 0.8, 'line-dasharray': [2, 2] } });
       // ★ The breath (HFDL .pglow) and the ring (HFDL .ring), drawn only for the aircraft that are new.
       gl.addLayer({ id: 'vsadsb-halo', type: 'circle', source: 'vsadsb-ac', filter: ['has', 'ho'],
                     paint: { 'circle-radius': 15, 'circle-blur': 1, 'circle-color': ['get', 'col'], 'circle-opacity': ['get', 'ho'],
@@ -1856,7 +1903,8 @@
             if (!Array.isArray(p)) continue;
             const la = num(p[0]), lo = num(p[1]);
             if (la == null || lo == null || Math.abs(la) > 90 || Math.abs(lo) > 180) continue;
-            pts.push([la, lo, num(p[2])]);
+            const t = num(p[3]);   // ★ b101 a datalink fix's time (unix s) — the gaps between check-ins
+            pts.push(t != null && t > 1e9 ? [la, lo, num(p[2]), t] : [la, lo, num(p[2])]);
           }
           const s = ac.get(hex);
           if (pts.length >= 2 && pts.length >= (s.tr ? s.tr.length : 0)) { s.tr = pts; trail.dirty = true; kick(); }
@@ -1872,6 +1920,8 @@
           if (gl && glReady) {
             const src = gl.getSource('vsadsb-trail');
             if (src) src.setData({ type: 'FeatureCollection', features: [] });
+            const gsrc = gl.getSource('vsadsb-trail-gap');
+            if (gsrc) gsrc.setData({ type: 'FeatureCollection', features: [] });
           } else if (trail.ll) { try { lm.removeLayer(trail.ll); } catch (e) { /* gone */ } trail.ll = null; }
         }
         if (!selected) trail.hex = null;
@@ -1884,14 +1934,18 @@
       trail.dataAt = t; trail.dirty = false; trail.shown = true;
       const pts = s.tr.slice();
       pts.push([s.disp.lat, s.disp.lon, trailAlt(s.a)]);
+      const gaps = trailGaps(pts);   // ★ b101 a datalink trail's gaps between check-ins (none on an ADS-B trail)
+      trail.gaps = gaps.filter(Boolean).length;
       if (gl) {
         if (!glReady) return drawing;
         const src = gl.getSource('vsadsb-trail');
-        const grad = trailGradient(pts, th, rv);
+        const grad = trailGradient(pts, th, rv, gaps);
         if (!src || !grad) return drawing;
         src.setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: pts.map((p) => [p[1], p[0]]) } });
         gl.setPaintProperty('vsadsb-trail', 'line-gradient', grad);
         gl.setPaintProperty('vsadsb-trail-glow', 'line-gradient', grad);
+        const gsrc = gl.getSource('vsadsb-trail-gap');
+        if (gsrc) gsrc.setData({ type: 'FeatureCollection', features: trailGapLines(pts, th, rv, gaps) });
       } else if (!drawing || !trail.ll) {
         // ★ Leaflet: no gradients — short segments, each in its own altitude colour, read as a blend
         if (trail.ll) { try { lm.removeLayer(trail.ll); } catch (e) { /* gone */ } }
@@ -1904,8 +1958,10 @@
         for (let i = 0; i + 1 < pts.length; i += every) {
           const j = Math.min(pts.length - 1, i + every);
           if (pts[i][2] != null) alt = pts[i][2];
+          let gap = false; for (let k = i; k < j; k++) if (gaps[k]) gap = true;   // ★ b101 a gap between check-ins: dashed
           LL.polyline([[pts[i][0], pts[i][1]], [pts[j][0], pts[j][1]]],
-                      { color: altColour(alt != null ? alt : 0, th), weight: 3, opacity: 0.95, interactive: false, lineCap: 'round', pane: 'vsadsb-trail' }).addTo(g);
+                      gap ? { color: altColour(alt != null ? alt : 0, th), weight: 2, opacity: 0.8, dashArray: '6 6', interactive: false, lineCap: 'butt', pane: 'vsadsb-trail' }
+                          : { color: altColour(alt != null ? alt : 0, th), weight: 3, opacity: 0.95, interactive: false, lineCap: 'round', pane: 'vsadsb-trail' }).addTo(g);
         }
         g.addTo(lm);
         trail.ll = g;
@@ -2499,9 +2555,9 @@
         container.removeEventListener('error', onCardImgError, true);
         if (gl) {
           gl.off('movestart', onMoveStart); gl.off('moveend', onMoveEnd); gl.off('click', onGlClick); gl.off('mousemove', onGlHover);
-          for (const id of ['vsadsb-labels', 'vsadsb-icons', 'vsadsb-ring', 'vsadsb-halo', 'vsadsb-trail', 'vsadsb-trail-glow', 'vsadsb-rx', 'vsadsb-ringlbl', 'vsadsb-rings',
+          for (const id of ['vsadsb-labels', 'vsadsb-icons', 'vsadsb-ring', 'vsadsb-halo', 'vsadsb-trail', 'vsadsb-trail-glow', 'vsadsb-trail-gap', 'vsadsb-rx', 'vsadsb-ringlbl', 'vsadsb-rings',
                             'vsadsb-range-lbl', 'vsadsb-range-line', 'vsadsb-range-all', 'vsadsb-range-fill']) if (gl.getLayer && gl.getLayer(id)) gl.removeLayer(id);
-          for (const id of ['vsadsb-ac', 'vsadsb-trail', 'vsadsb-rx', 'vsadsb-ringlbl', 'vsadsb-rings', 'vsadsb-range']) if (gl.getSource && gl.getSource(id)) gl.removeSource(id);
+          for (const id of ['vsadsb-ac', 'vsadsb-trail', 'vsadsb-trail-gap', 'vsadsb-rx', 'vsadsb-ringlbl', 'vsadsb-rings', 'vsadsb-range']) if (gl.getSource && gl.getSource(id)) gl.removeSource(id);
         } else {
           lm.off('movestart', onMoveStart); lm.off('moveend', onMoveEnd);
           for (const s of ac.values()) removeLl(s);

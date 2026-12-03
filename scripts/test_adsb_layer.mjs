@@ -123,6 +123,22 @@ ok(M.vsCardText(0, 37000) === 'cruising' && M.vsCardText(64, 3000) === 'level' &
   ok(M.trailGradient([[51, 0, 1000]], 'dark', 1) === null, 'gradient: one point is no line');
   const unk = M.trailGradient([[51, 0, null], [51.1, 0, 30000], [51.2, 0, null]], 'dark', 1);
   ok(unk && unk.length >= 7, 'gradient: unknown altitudes take a known one');
+  // ★★★ b101 a DATALINK trail (Stuart 12-03): HFDL check-ins 15 min apart, each fix timed — the gaps dashed, never solid
+  const T = 1.8e9;
+  const dl = [[53, -15, null, T], [53.5, -17, 35000, T + 900], [53.6, -17.3, 35000, T + 1100], [54, -19, 36000, T + 2000], [54.1, -19.2, null]];
+  const gaps = M.trailGaps(dl);
+  ok(JSON.stringify(gaps) === '[true,false,true,false]', 'datalink: over 5 min between timed fixes is a gap; the live head (no time) is not: ' + JSON.stringify(gaps));
+  ok(M.trailGaps(pts).every((x) => !x), 'an ADS-B trail (no times) never has a gap');
+  const dg = M.trailGradient(dl, 'dark', 1, gaps);
+  const dstops = [];
+  for (let i = 3; i < dg.length; i += 2) dstops.push([dg[i], dg[i + 1]]);
+  ok(dstops.every((st, i) => i === 0 || st[0] > dstops[i - 1][0]), 'datalink gradient: stops still rise strictly');
+  ok(dstops.filter((st) => st[1] === 'rgba(0,0,0,0)').length === 4, 'datalink gradient: both gaps transparent in the solid line (two stops each)');
+  const gl = M.trailGapLines(dl, 'dark', 1, gaps);
+  ok(gl.length === 2 && gl.every((f) => f.geometry.coordinates.length === 2 && /^hsl/.test(f.properties.c)), 'the gaps as dashed lines, altitude-coloured');
+  ok(gl[1].properties.c === M.altColour(35000, 'dark'), 'a gap takes the altitude known at its start');
+  ok(M.trailGapLines(dl, 'dark', 0.2, gaps).length <= 1, 'the draw-in reveals the gaps as it reaches them');
+  ok(M.trailGapLines(pts, 'dark', 1, M.trailGaps(pts)).length === 0, 'no gap lines on an ADS-B trail');
 }
 ok(M.emergencyOf({ squawk: '7700' }) === 'EMERGENCY 7700' && M.emergencyOf({ emergency: 'none' }) === '' &&
    M.emergencyOf({ emergency: 'general' }) === 'EMERGENCY' && M.emergencyOf({}) === '', 'emergency states');
