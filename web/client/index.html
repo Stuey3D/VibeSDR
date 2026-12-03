@@ -1402,6 +1402,11 @@ html #vts { bottom: calc(var(--mcard-bottom) + var(--mcard-h, 190px) + 0.7em); }
   box-sizing: border-box; padding: 12px; border-radius: 10px; background: rgba(8, 6, 2, 0.94); border: 1px solid rgba(255, 160, 0, 0.35);
   color: rgba(255, 184, 51, 0.92); font-size: 12px; letter-spacing: 1px; display: grid; gap: 10px; }
 #adsbGainPop[hidden] { display: none; }
+/* ★★ b101 EXPERIMENTAL EXP AGC + its readout (the maps' TUNE card, the DAB header) */
+#agcExpMap { display: inline-flex; align-items: center; gap: 6px; }
+#agcExpMap[hidden] { display: none; }
+#agcExpMapRate, #dabAgcExpStat { font-variant-numeric: tabular-nums; color: var(--text-dim); font-size: 11px; letter-spacing: 0.5px; white-space: nowrap; }
+#dabAgcExpStat { overflow: hidden; text-overflow: ellipsis; max-width: 46vw; display: inline-block; vertical-align: middle; }
 #adsbGainPop .hd { letter-spacing: 2px; }
 #adsbGainPop #adsbGainNow { color: var(--btn-active-tx); font-variant-numeric: tabular-nums; }
 #adsbGainPop button { font: inherit; padding: 7px 10px; border-radius: 8px; cursor: pointer; background: rgba(255, 160, 0, 0.08);
@@ -4519,6 +4524,9 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <!-- ★★ V12: the DAB BAND SCAN (M7EIW, 2026-10-26: "a scan function for DAB which also shows the results"). Drawn
          ONLY where the server says this listener may scan (hwinfo `dabScan`: a single-user radio, or the admin) —
          Stuart: "on shared user servers I won't enable scanning as that would be antisocial". Absent, never greyed. -->
+    <!-- ★★ b101 EXPERIMENTAL EXP AGC in DAB = the tight IF filter (owner only, RTL only) and what to judge it by -->
+    <button class="btn" id="dabAgcExp" aria-pressed="false" style="display:none">EXP AGC</button>
+    <span id="dabAgcExpStat" style="display:none"></span>
     <button class="btn" id="dabScanBtn" title="Scan every DAB block for ensembles" style="display:none">SCAN</button>
     <button class="btn" id="dabPane" title="Station list / advanced signal info"
             style="display:none">SIGNAL &#9656;</button>
@@ -5008,6 +5016,9 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
 <div id="adsbChrome" hidden>
   <span id="adsbCapture" hidden></span>
   <button type="button" id="adsbGain" class="btn" hidden title="The receiver's gain in ADS-B — automatic, or set it yourself"></button>
+  <!-- ★★ b101 EXPERIMENTAL EXP AGC (src/utils/agcExp.ts, main.ts agcExpMapMount): the owner's burst-AGC switch and the messages
+       a second beside it — moved into the TUNE card of the ADS-B or VDL2 map while one is live (RTL only). -->
+  <span id="agcExpMap" hidden><button type="button" id="agcExpMapBtn" class="btn" aria-pressed="false">EXP AGC</button><span id="agcExpMapRate" aria-live="off"></span></span>
   <!-- ★ The list header's chips (Stuart, 2026-10-25): NEWEST, FURTHEST, LONGEST TRACKED. Tap = show it on the map. -->
   <div id="adsbFeedWarn" hidden role="alert"><b>CHECK THE ANTENNA</b><span id="adsbFeedWarnTx"></span><button type="button" id="adsbFeedWarnX" title="Hide this until it changes" aria-label="Hide">×</button></div>
   <div id="adsbGainPop" hidden role="dialog" aria-label="ADS-B gain">

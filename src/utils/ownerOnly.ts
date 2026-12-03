@@ -17,7 +17,7 @@
 /** One key per server gate. Kept in step with ownerOnlyJson's comment. */
 export type OwnerKey =
   | 'biasT' | 'amp' | 'ppm' | 'ppb' | 'hostIq' | 'directSampling' | 'autoDirectSampling' | 'vagcMode'
-  | 'antenna' | 'frontEnd' | 'sampleRate' | 'tunerbw' | 'agcSet' | 'notch';
+  | 'antenna' | 'frontEnd' | 'sampleRate' | 'tunerbw' | 'agcSet' | 'notch' | 'agcExp';
 
 /** hwinfo `ownerOnly` → a set, or null when the server did not send one (an older server: keep the old rules). */
 export function ownerOnlyFrom(v: unknown): ReadonlySet<string> | null {

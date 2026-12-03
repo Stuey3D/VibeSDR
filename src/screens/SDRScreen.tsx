@@ -25,7 +25,8 @@ import { chipHex } from '../services/adsbList';   // ★ beta96 stage 6 the live
 import { liveChrome, livePresent, liveChips, liveProfile, liveTabs, liveTabPick, aircraftOrder, msgFeedUpdate, msgFilter, avSnrByKey, avLayerOf, shipLayerOf,
          AV_ID, SHIP_ID, TAB_LABEL, LIVE_CHIP_COLOUR, type LiveLayerId, type LiveMode, type LiveTab, type AircraftSort, type LiveMsg } from '../services/liveMaps';   // ★ V12 2026-11-16 the AVIATION MAP
 import { setClientMapRows, mapRowsFromDeviceClass } from '../utils/mapCeiling';   // ★★ beta98-2 the map ceiling from this device's RAM
-import { ownerLocked } from '../utils/ownerOnly';   // ★★★ b101 the owner-only controls, from the server's hwinfo list
+import { ownerLocked, ownerOnlyTip } from '../utils/ownerOnly';   // ★★★ b101 the owner-only controls, from the server's hwinfo list
+import { agcExpFrom, agcExpReadoutFrom, agcExpLit, agcExpToggleMsg, agcExpTip, agcExpRateText, agcExpDabText, type AgcExpState, type AgcExpReadout, type AgcExpWhere } from '../utils/agcExp';   // ★★ b101 EXPERIMENTAL
 import { digiStationsSanitise, digiStationsMerge, digiStationRows, digiTotalsOf, type StoredStation, type DigiTotals } from '../services/digiStations';   // ★ beta90 the DIGI MODES MAP
 import type { LogRadio } from '../utils/logRadio';   // ★ beta92 the logs' radio filter
 import { digiAprsPoints, digiOverlayClean, type DigiMapOverlay } from '../utils/digiMapShared';
@@ -6396,6 +6397,9 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [adminOk,  setAdminOk]  = useState(false);
   /** ★★★ b101 hwinfo `ownerOnly` (src/utils/ownerOnly.ts) — null until a server says, and from one that never does. */
   const [ownerOnly, setOwnerOnly] = useState<string[] | null>(null);
+  /** ★★ b101 EXPERIMENTAL EXP AGC (src/utils/agcExp.ts): the switches (hwinfo agcExp — an RTL only) and the 2 s readout. */
+  const [agcExpSt, setAgcExpSt] = useState<AgcExpState | null>(null);
+  const [agcExpRd, setAgcExpRd] = useState<AgcExpReadout | null>(null);
   const scanLockMine = scanLock.on && !adminOk;
   useEffect(() => {
     scanLockRef.current = scanLockMine;
@@ -8702,6 +8706,14 @@ export default function SDRScreen({ route, navigation }: Props) {
       onDabScanOk: (ok) => { if (destroyed.current) return; setDabScanOk(ok); if (dabOnRef.current) client.current?.dabScanGet?.(); },   // ★ V12: the kept list on every (re)connect
       onDxLogOk: (ok) => { if (!destroyed.current) setDxLogOk(ok); },   // ★★★ V12 the DX LOG key
       // ★★★ b101 the owner-only controls, the server's own list — kept only when it changes (hwinfo comes often)
+      // ★★ b101 EXPERIMENTAL EXP AGC — hwinfo agcExp (the switches) and the server's 2 s readout
+      onAgcExp: (v, readout) => {
+        if (destroyed.current) return;
+        if (readout) { const r = agcExpReadoutFrom(v); setAgcExpRd(r); if (r) setAgcExpSt((prev) => (prev && prev.burst === r.burst && prev.listen === r.listen && prev.dabTightIf === r.dabTightIf && prev.active === r.active ? prev : r)); return; }
+        const st = agcExpFrom(v);
+        setAgcExpSt((prev) => (prev && st && prev.burst === st.burst && prev.listen === st.listen && prev.dabTightIf === st.dabTightIf && prev.active === st.active ? prev : st));
+        if (!st) setAgcExpRd(null);
+      },
       onOwnerOnly: (keys) => {
         if (destroyed.current) return;
         const sig = keys ? keys.join(',') : '\u0000';
@@ -13385,6 +13397,18 @@ export default function SDRScreen({ route, navigation }: Props) {
   const airSeaUp = airSeaShown;
   /** ★★★ beta96 stage 6: ADS-B mode's screen is the AIR & SEA map with ADS-B live (the web's stage 4) */
   const adsbLiveHere = adsbOn && adsbViewOpen && !IS_APPLE_TV;
+  /* ★★ b101 EXPERIMENTAL EXP AGC — the owner's switch beside the gain on the ADS-B / VDL2 map (burst AGC) and in the DAB
+   *  panel (tight IF filter), with what to judge it by. Only where the server says the radio has it (an RTL). */
+  const agcExpLocked = ownerLocked(ownerOnly ? new Set(ownerOnly) : null, 'agcExp', adminOk, true);
+  const agcExpVdl2 = !!avReport && /vdl2/.test(String(avReport.band ?? ''));
+  const agcExpProps = (where: AgcExpWhere) => {
+    if (!agcExpSt) return null;
+    const lit = agcExpLit(agcExpSt, where);
+    const rd = agcExpRd && agcExpRd.mode === where ? agcExpRd : null;
+    return { lit, locked: agcExpLocked, words: agcExpTip(where, lit, agcExpLocked, ownerOnlyTip(adminSet)),
+             note: where === 'dab' ? '' : agcExpRateText(rd), status: where === 'dab' ? agcExpDabText(rd) : '',
+             onPress: () => { if (agcExpLocked) return; (client.current as { sendAgcExp?: (m: Record<string, unknown>) => void } | null)?.sendAgcExp?.(agcExpToggleMsg(agcExpSt, where)); } };
+  };
   const [asPicked, setAsPicked] = useState<LiveTab | null>(null);
   const [ndbChip, setNdbChip] = useState(true);   // ★ beta96 stage 8 the AIR & SEA map's NDB chip (this session)
   const [asOpened, setAsOpened] = useState<LiveTab | null>(null);
@@ -18363,6 +18387,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           audioRunStartAt={() => audioRunStartRef.current}
           onExit={dabOnlyHere ? () => appAlert('DAB only', DAB_ONLY_WHY) : exitDab}
           dabOnly={dabOnlyHere}
+          agcExp={agcExpProps('dab')}   /* ★★ b101 EXPERIMENTAL tight IF filter */
           tall={dabTall} onTall={onDabTall}
           topLimit={boxTopLimit} topSafe={boxTopSafe}
           onBookmarks={() => { setFreqModalDab(true); setFreqModalOpen(true); }}
@@ -19591,6 +19616,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           onAuto: () => { markInteract(); setHwAutoGain(true); hwClient()?.setHwGain?.(0, true); },
           onSet: (tenthDb: number) => { markInteract(); onHwGain(tenthDb); },
         } : undefined}
+        agcExp={shownMap === 'airsea' && adsbLiveHere ? agcExpProps('adsb') : (shownMap === 'avdata' || shownMap === 'airsea') && agcExpVdl2 ? agcExpProps('vdl2') : null}   /* ★★ b101 EXPERIMENTAL */
         adsbList={shownMap === 'airsea' && adsbLiveHere && airSeaTrk?.toggled?.adsb !== false ? adsbListS : undefined}   /* ★ the ADS-B chip off: no list (the web's on('adsb')) */
         adsbStarted={!!adsbReport}
         /* ★★★ beta96 (Stuart 11-26) the SHARED TUNER line + CHAT, the TUNE chip, and the dial lock on EXIT (MapTopStrip) */

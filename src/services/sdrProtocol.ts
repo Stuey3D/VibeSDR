@@ -477,6 +477,9 @@ export interface SDRCallbacks {
   /** ★★★ b101 hwinfo `ownerOnly`: the controls on this radio the server refuses unless signed in as admin
    *  (src/utils/ownerOnly.ts). null = the server did not say (an older one) — the panel keeps its old rules. */
   onOwnerOnly?: (keys: string[] | null) => void;
+  /** ★★ b101 EXPERIMENTAL EXP AGC (src/utils/agcExp.ts): hwinfo `agcExp` (readout false; null = not an RTL / older server)
+   *  or the server's 2 s {"type":"agcexp"} readout (readout true). */
+  onAgcExp?: (v: unknown, readout: boolean) => void;
   /** ★ V12 ADS-B, VIBESERVER-ONLY like onDab: a report about once a second while the receiver is in
    *  the mode (its arrival MEANS it is on — open the box); null = it ended; `err` = the refusal. */
   onAdsb?:      (r: AdsbReport | null, err?: string) => void;

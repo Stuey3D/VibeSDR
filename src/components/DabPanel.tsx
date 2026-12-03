@@ -520,6 +520,9 @@ export interface DabPanelProps {
   onExit: () => void;
   /** ★★ V12 DAB ONLY: EXIT DAB removed and the box says why once (the server's `dabOnly`, or an older server's blocked modes). */
   dabOnly?: boolean;
+  /** ★★ b101 EXPERIMENTAL EXP AGC = DAB's tight IF filter (owner only, RTL only — src/utils/agcExp.ts) and its readout
+   *  (MER, FIC, lost audio, the multiplex's time to lock). null/absent = not drawn. */
+  agcExp?: { lit: boolean; locked: boolean; words: string; status: string; onPress: () => void } | null;
   /** ★ The Signal pane opened / closed — the server sends the constellation + impulse response only while it is
    *  open (dab=2, src/services/dabAssemble.ts). Optional: a host that does not pass it changes nothing. */
   onSignalPane?: (open: boolean) => void;
@@ -1205,6 +1208,10 @@ export default function DabPanel(p: DabPanelProps) {
           <Text style={[s.mux, { flex: 1, flexShrink: 1, minWidth: 0 }]} numberOfLines={1}>{muxTitle}</Text>
           {/* ★ The label names where the button GOES, and the state is readable without pressing
               it — the browser's rule for this same control. */}
+          {!!p.agcExp && (
+            <DecoderKey active={p.agcExp.lit} onPress={() => { if (!p.agcExp?.locked) p.agcExp?.onPress(); }}
+                        style={p.agcExp.locked ? { opacity: 0.45 } : undefined} accessibilityLabel={p.agcExp.words} label="EXP AGC" />
+          )}
           <DecoderKey active onPress={() => setPane(pane === 'signal' ? 'stations' : 'signal')}
                       style={keyHl('pane')} label={pane === 'signal' ? 'STATIONS' : 'SIGNAL'} />
           {bigUseful && <DecoderKey active={tall} style={keyHl('big')} onPress={() => p.onTall(!tall)} label={tall ? 'SMALL' : 'BIG'} />}
@@ -1222,6 +1229,8 @@ export default function DabPanel(p: DabPanelProps) {
         <DecoderBody>
           {/* ★★ V12 DAB ONLY: EXIT DAB is gone — say why once, so nobody hunts for it */}
           {!!p.dabOnly && <Text style={[s.mux, { opacity: 0.75, fontSize: 11, marginBottom: 4 }]} accessibilityRole="text">DAB only on this receiver</Text>}
+          {/* ★★ b101 EXPERIMENTAL EXP AGC's readout — the header has no room for it (EXIT DAB must never be pushed off) */}
+          {!!p.agcExp?.status && <Text style={[s.mux, { opacity: 0.8, fontSize: 11, marginBottom: 4 }]} numberOfLines={2} accessibilityRole="text">{p.agcExp.status}</Text>}
           {/* ★★ V12 beta83 own stations on: say so at the top of the list, where the pick is made (Stuart, 2026-11-18 — the
               header has no room; the banner alternates the same news, dialChat DAB_FREE_FLIP_MS). */}
           {pane === 'stations' && !!p.d?.own?.on && (

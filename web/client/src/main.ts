@@ -37,6 +37,7 @@ import { SilentMute, isSilentDecoder } from '../../../src/services/silentDecoder
 import { SharedFollower, sharedDecoderKey, roomSettingsOf, type SharedDecoder, type SharedAction, type SharedNow } from '../../../src/services/sharedDecoders.ts';   // ★★★ the room's decoder (2026-11-24)
 import { setAntennaBands, setAntennaPort } from './antennaNotice';
 import { ownerOnlyFrom, ownerLocked, antennaOwnerLocked, ownerOnlyTip, type OwnerKey } from '../../../src/utils/ownerOnly';
+import { agcExpFrom, agcExpReadoutFrom, agcExpLit, agcExpToggleMsg, agcExpTip, agcExpRateText, agcExpDabText, agcChipWord, AGC_EXP_LABEL, type AgcExpState, type AgcExpReadout, type AgcExpWhere } from '../../../src/utils/agcExp';   // ★★ b101 EXPERIMENTAL
 import { DABPLUS_LOGO_SVG } from './dabplusLogo';
 import { fmLogoKey, retryDelay } from '../../../src/services/logoCachePolicy.ts';
 import { webLogos, webLogoOffer, webLogoOutranked, webLogoForget, webLogoDead, dabIdxKey, dabWebKey } from './logoStoreWeb';   // ★ V12 persistent logo cache
@@ -2292,6 +2293,12 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     /* ★★★ b101 the server's own list of owner-only controls (src/utils/ownerOnly.ts) — onHwInfo follows at once and
      *  re-applies every lock (applyGainLocked → applyOwnerLocks), so this only records it. */
     onOwnerOnly: (keys: unknown[] | null) => { hwOwnerOnly = ownerOnlyFrom(keys); },
+    // ★★ b101 EXPERIMENTAL EXP AGC — the switches (hwinfo, RTL only) and the 2 s readout (src/utils/agcExp.ts)
+    onAgcExp: (v: unknown, readout: boolean) => {
+      if (readout) { agcExpRd = agcExpReadoutFrom(v); if (agcExpRd) agcExpSt = agcExpRd; }
+      else { agcExpSt = agcExpFrom(v); if (!agcExpSt) agcExpRd = null; }
+      agcExpRender();
+    },
     onDxLogOk: (ok: boolean) => {
       dxLogOk = ok;
       const key = `${P('/')}|${ok ? 1 : 0}`;
@@ -2643,7 +2650,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
           chip.textContent = `${DS_PAUSED}${ifText()}${pk}`;
           chip.classList.add('set', 'easing');
         } else if (agc && hwGainNow >= 0) {
-          chip.textContent = `AGC ${dB} dB${ifText()}${pk}`;
+          chip.textContent = `${agcChipWord(agcExpSt)} ${dB} dB${ifText()}${pk}`;
           chip.classList.add('set', 'easing');
         } else if ((ovlSteps ?? 0) > 0 && hwGainNow >= 0) {
           chip.textContent = `GAIN HELD ${dB} dB${pk}`;
@@ -2802,7 +2809,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
           chip.classList.add('easing');
         } else if (hwAgcOn) {
           // Settled, and the AGC owns the gain from here — show it, quietly.
-          chip.textContent = `AGC ${dB} dB${ifText()}${pk}`;
+          chip.textContent = `${agcChipWord(agcExpSt)} ${dB} dB${ifText()}${pk}`;
           chip.classList.add('easing');
         } else if (steps > 0) {
           // Still holding the gain below what was asked for: say so, or the slider and the radio
@@ -3111,7 +3118,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       if (!chip.classList.contains('easing')) return;   // a move is being announced; leave it
       // ★ Write-on-change: ADC stats arrive several times a second and the text rarely differs.
       setText(chip, hwDsActive ? `${DS_PAUSED}${ifText()}${pkText()}`
-                               : `AGC ${(hwGainNow / 10).toFixed(1)} dB${ifText()}${pkText()}`);
+                               : `${agcChipWord(agcExpSt)} ${(hwGainNow / 10).toFixed(1)} dB${ifText()}${pkText()}`);
       setClass(chip, 'fault', adcClipPct >= 0.01);
     },
     onSigStat: (chan, floor, chanB, cal, snr, nrLive, ovlDbfs, adcOvl, snrPk) => {
@@ -10609,6 +10616,63 @@ function adsbChromePark() {
   $('adsbGainPop').hidden = true;
 }
 
+/* ★★ b101 EXPERIMENTAL "EXP AGC" (Stuart 12-03) — the owner's live switch beside the gain on the ADS-B and VDL2 maps (the
+ *  burst-tolerant AGC) and in the DAB panel's header (the tight IF filter), each with what it is there to judge by eye:
+ *  messages a second (10 s average) on the maps; MER, FIC, lost audio and the multiplex's time to lock in DAB. Drawn only
+ *  where the server says the radio has it (hwinfo agcExp: an RTL); greyed with the reason for a listener who is not the
+ *  owner (ownerOnly "agcExp"). The server's state paints it — a press sends, the hwinfo that follows lights it. */
+let agcExpSt: AgcExpState | null = null;
+let agcExpRd: AgcExpReadout | null = null;
+function agcExpVdl2(): boolean { return avOn && /vdl2/.test(String(avReport?.band || '')); }
+function agcExpPaint(btn: HTMLButtonElement, where: AgcExpWhere) {
+  const lit = agcExpLit(agcExpSt, where);
+  const locked = ownerLock('agcExp', true);
+  btn.classList.toggle('on', lit);
+  btn.setAttribute('aria-pressed', String(lit));
+  btn.disabled = locked;
+  btn.classList.toggle('ownerLocked', locked);
+  btn.title = agcExpTip(where, lit, locked, ownerOnlyTip(srvAdminProtected));
+  if (btn.textContent !== AGC_EXP_LABEL) btn.textContent = AGC_EXP_LABEL;
+}
+function agcExpPress(where: AgcExpWhere) {
+  if (ownerLock('agcExp', true)) return;
+  spec?.send(agcExpToggleMsg(agcExpSt, where));
+}
+function agcExpMapMount(v: TrackView) {
+  const box = document.getElementById('agcExpMap');
+  if (!box) return;
+  const want = !!agcExpSt && (adsbOn || agcExpVdl2());
+  if (want) { const tune = v.slot('tune'); if (box.parentElement !== tune) tune.appendChild(box); }
+  else { const park = document.getElementById('adsbChrome'); if (park && box.parentElement !== park) park.appendChild(box); }
+  box.hidden = !want;
+  agcExpRender();
+}
+function agcExpRender() {
+  const box = document.getElementById('agcExpMap'), btn = document.getElementById('agcExpMapBtn') as HTMLButtonElement | null;
+  if (box && btn) {
+    const where: AgcExpWhere = adsbOn ? 'adsb' : 'vdl2';
+    const show = !!agcExpSt && (adsbOn || agcExpVdl2());
+    if (!show) box.hidden = true;
+    else {
+      agcExpPaint(btn, where);
+      const rd = agcExpRd && agcExpRd.mode === where ? agcExpRd : null;
+      setText(document.getElementById('agcExpMapRate'), agcExpRateText(rd));
+    }
+  }
+  const db = document.getElementById('dabAgcExp') as HTMLButtonElement | null, ds = document.getElementById('dabAgcExpStat');
+  if (db && ds) {
+    const show = !!agcExpSt && dabOn;
+    db.style.display = show ? '' : 'none';
+    ds.style.display = show ? '' : 'none';
+    if (show) {
+      agcExpPaint(db, 'dab');
+      const t = agcExpDabText(agcExpRd && agcExpRd.mode === 'dab' ? agcExpRd : null);
+      setText(ds, t);
+      ds.title = t ? `${t} — lock = seconds from entering this multiplex to FIC sync and to the first good audio` : '';
+    }
+  }
+}
+
 
 /* ★★★ beta96 THE SHARED TUNER ON EVERY FULL-SCREEN MAP (Stuart 11-26, "big issue" — Listen-Amateur-VLD's SHIPPING MAP on a
  *  shared dial covered the controls bar: no shared-tuner state, no CHAT). Whichever track map is open (the AIR & SEA map in
@@ -12361,6 +12425,7 @@ function asRender() {
   v.setTabs(tabs.map((t) => ({ id: t, label: t === 'messages' ? `${TAB_LABEL[t]} \u00b7 ${msgWords}` : TAB_LABEL[t], n: t === 'messages' ? msgCount : tabN[t] ?? 0 })), tab, (t) => { asPicked = t as LiveTab; asRender(); });
   // ★★ ADS-B live: one list like every other (Stuart 16:53) — nearest / latest
   if (adsbOn) { adsbChromeMount(v, tab); adsbRender(); }
+  agcExpMapMount(v);   // ★★ b101 EXPERIMENTAL EXP AGC beside the gain on the ADS-B / VDL2 map
   // ★★ beta96 stage 8 NDB live: its controls in MAP CONTROLS, its layer on the map; beta97 its beacons in the ONE LIST
   if (ndbOn && ndbView) { ndbView.mount(v); ndbView.setShown(on('ndb')); }
   v.setSort(tab === 'aircraft' ? asSort : null, (s) => { asSort = s === 'latest' ? 'latest' : 'nearest'; try { localStorage.setItem(AS_SORT_KEY, asSort); } catch { /* private */ } asRender(); });
@@ -13737,6 +13802,9 @@ function buildControls() {
    *  is under the map). EXIT ADS-B is the map's exit key (asExit); the rows are the map's (TrackView). */
   $('adsbGain').onclick = () => { const p = $('adsbGainPop'); p.hidden = !p.hidden; adsbGainRender(); };
   $('adsbGainAuto').onclick = () => { adsbGainTouchAt = 0; spec?.setHwGain(0, true); };
+  // ★★ b101 EXPERIMENTAL EXP AGC (agcExpRender): the map's (ADS-B / VDL2 burst AGC) and the DAB header's (tight IF filter)
+  $('agcExpMapBtn').onclick = (e) => { e.stopPropagation(); agcExpPress(adsbOn ? 'adsb' : 'vdl2'); };
+  $('dabAgcExp').onclick = (e) => { e.stopPropagation(); agcExpPress('dab'); };
   $('adsbFeedWarnX').onclick = () => {
     const el = $('adsbFeedWarn');
     el.dataset.dismissed = asFeedWarnText(); el.hidden = true;
@@ -23012,6 +23080,7 @@ function applyOwnerLocksNow(): void {
   const prot = srvAdminProtected;   // ★ the adminGate controls' rule before a server said which (an older server)
   const front = frontLockedNow();
   const tip = ownerOnlyTip(srvAdminProtected);
+  agcExpRender();   // ★★ b101 EXP AGC follows a sign-in / sign-out at once
   const byId = (id: string) => document.getElementById(id);
   const isOn = (id: string) => !!byId(id)?.classList.contains('on');
   const rows = new Set<HTMLElement>();

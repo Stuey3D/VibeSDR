@@ -102,7 +102,9 @@ export interface MapChromeProps {
              /** the card opened (and every 10 s while it stays open): the other radios' listeners are asked for (floored by the host) */
              onOpen?: () => void } | null;
   tune: { rows: AirSeaTuneRow[]; facts?: string; onPick: (id: string) => void; onRefused: (why: string) => void;
-          gain: GainRow; gainH: MapGainHandlers } | null;
+          gain: GainRow; gainH: MapGainHandlers;
+          /** ★★ b101 EXPERIMENTAL EXP AGC beside the gain (ADS-B / VDL2, RTL only — src/utils/agcExp.ts); null/absent = none */
+          exp?: AgcExpRowProps | null } | null;
   layers: { rows: MapLayerRow[]; toggled: Record<string, boolean>; onToggle: (id: string, on: boolean) => void;
             fam: Array<{ glyph: ModeIconName; n: number; colour: string; pos?: number }>; note?: string } | null;
   stats: { sections: MapStatsSection[]; onPick: (key: string) => void } | null;
@@ -480,6 +482,7 @@ export default function MapChrome(p: MapChromeProps) {
         <Card title="TUNE" at={at} onClose={close} faded={locked}>
           {!!p.tune.facts && <Text style={s.facts} numberOfLines={3}>{p.tune.facts}</Text>}
           <GainRowView row={p.tune.gain} h={p.tune.gainH} locked={locked} onLocked={refuse} />
+          {!!p.tune.exp && <AgcExpRow {...p.tune.exp} />}
           <TuneList t={p.tune} locked={locked} onLocked={refuse} onDone={close} />
         </Card>);
       case 'layers': return p.layers && (
@@ -641,6 +644,21 @@ function Key({ label, on, onPress, words, dim }: { label: string; on?: boolean; 
 }
 
 /** ★★★ THE ONE-ROW GAIN: [AGC name] value ⌄ (AGC on) · slider value [AGC name] (manual) · 🔒 + inline password (locked). */
+/** ★★ b101 EXPERIMENTAL EXP AGC: the owner's switch (lit when on, dim + the reason for a listener who is not the owner) and
+ *  the messages a second beside it, to judge it by eye while toggling. */
+export type AgcExpRowProps = { lit: boolean; locked: boolean; words: string; note: string; onPress: () => void };
+function AgcExpRow({ lit, locked, words, note, onPress }: AgcExpRowProps) {
+  const styles = useStyles();
+  return (
+    <NavRow>
+      <View style={styles.gainRow}>
+        <Key label="EXP AGC" on={lit} dim={locked} words={words} onPress={() => { if (!locked) onPress(); }} />
+        <Text style={[styles.gainVal, { flex: 1, textAlign: 'left' }]} numberOfLines={1}>{note}</Text>
+      </View>
+    </NavRow>
+  );
+}
+
 function GainRowView({ row, h, locked, onLocked }: { row: GainRow; h: MapGainHandlers; locked: boolean; onLocked: () => void }) {
   const styles = useStyles();
   const [pw, setPw] = useState(false);
