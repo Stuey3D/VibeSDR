@@ -35,7 +35,6 @@ import MapChrome, { type MapSharedProps, type MapTuneProps, type MapCardsIn, typ
 import { useAdsbBody, type AdsbBodyInput } from './AdsbLiveList';
 import { useNdbBody, type NdbBodyInput } from './NdbLiveList';
 import AircraftDataCredit from './AircraftDataCredit';
-import type { AgcExpRowProps } from './MapChrome';   // ★★ b101 EXPERIMENTAL
 import { adsbGainRow, layerFamilies, fitGroupOf, fitGroups, fitMainOf, rateRows, type GainRow } from '../utils/mapChrome';
 import { amStatsClean, amStatsSections, amSortRows, pageRowsClean, pageRowsAsTrack, type AmStatsIn, type PageRow } from '../utils/amCards';
 import { clientMapRows, shownOfWords } from '../utils/mapCeiling';   // ★★ beta98-2 the map ceiling (this device's RAM); lists say N of M
@@ -194,8 +193,6 @@ interface MapOverlayProps {
   adsbStarted?: boolean;
   /** ★★ kind 'airsea' while ADS-B is live: the GAIN key (adsbTypes adsbGainView) — null/absent = no key (no gain list, owner-fixed, or unknown). */
   adsbGain?: { view: AdsbGainView | null; steps: readonly number[]; onAuto: () => void; onSet: (tenthDb: number) => void } | null;
-  /** ★★ b101 EXPERIMENTAL EXP AGC in the TUNE card (ADS-B or VDL2 live on an RTL — SDRScreen builds it); null = none */
-  agcExp?: AgcExpRowProps | null;
   /** ★★ V12 NDB — since beta96 on the AIR & SEA map ('airsea') while NDB is live: the report, the readings kept, Find /
    *  stats and their answers (NdbLiveList useNdbBody, the NAVAIDS tab's body). */
   ndb?: NdbOverlay | null;
@@ -2461,7 +2458,7 @@ export type MapServersChip = Omit<React.ComponentProps<typeof ServersChip>,
 
 export default function MapOverlay(
   { visible, kind, baseUrl, radioUrl, sessionUuid, onClose, local, wsBaseOverride, rxLat, rxLon, onPickCity, spots,
-    disconnected, onBackToList, onRetry, adsbAircraft, adsbList, adsbStarted, adsbCapture, adsbFeedWarn, adsbGain, agcExp, ndb, trk, safeInsets, spotModes, overlay, only,
+    disconnected, onBackToList, onRetry, adsbAircraft, adsbList, adsbStarted, adsbCapture, adsbFeedWarn, adsbGain, ndb, trk, safeInsets, spotModes, overlay, only,
     shared, tune, dialLock, servers, leaveServer = false, cards,
     storeWindows, onDigiWindow, aprsPoints, aprsFocus, amateur, amScope, digiOverlay, digiRadios, digiWindow, digiTotals }:
     MapOverlayProps & { spots?: SpotRow[]; spotModes?: string[] },
@@ -3277,7 +3274,7 @@ export default function MapOverlay(
                           selected: trkSel && trkSel.startsWith('adsb:') ? trkSel.slice(5) : null,
                           logoBase: local ? null : (radioUrl || baseUrl).replace(/\/+$/, '') + '/adsb/',
                         } : null}
-                        adsbGain={adsbLive ? adsbGain ?? null : null} agcExp={agcExp ?? null} adsbCapture={adsbLive ? adsbCapture ?? null : null} feedWarn={kind === 'airsea' ? adsbFeedWarn ?? '' : ''}
+                        adsbGain={adsbLive ? adsbGain ?? null : null} adsbCapture={adsbLive ? adsbCapture ?? null : null} feedWarn={kind === 'airsea' ? adsbFeedWarn ?? '' : ''}
                         ndb={ndbLive && trk.tab === 'navaids' && ndb ? {
                           ndb, selected: ndbSel, onSelect: (id: number) => ndbChoose(id, true),
                           prefs: ndbPrefs ?? parseNdbMapPrefs(null), onPrefs: ndbSetPrefs,
@@ -3326,7 +3323,7 @@ function MapCardsHost(p: {
   ctl: MapCtlState; mpp: number; mapTapSeq: number; legendItems: LegendItem[]; creditsOn: boolean; pageCall: (fn: string, ...args: unknown[]) => void; onFootprint: (w: number, h: number) => void;
   selected: string | null; onFocus: (key: string) => void;
   route: { name: string; on: boolean; heard?: boolean } | null; onRoute: () => void;
-  adsb: AdsbBodyInput | null; adsbGain: MapOverlayProps['adsbGain'] | null; agcExp: AgcExpRowProps | null; adsbCapture: { short: string; rest: string } | null; feedWarn: string;
+  adsb: AdsbBodyInput | null; adsbGain: MapOverlayProps['adsbGain'] | null; adsbCapture: { short: string; rest: string } | null; feedWarn: string;
   ndb: NdbBodyInput | null;
 }) {
   const t = p.trk;
@@ -3358,7 +3355,7 @@ function MapCardsHost(p: {
   const facts = [p.adsbCapture ? `${p.adsbCapture.short}${p.adsbCapture.rest}` : '', g?.view ? [g.view.training ? 'TRAINING' : '', g.view.note].filter(Boolean).join(' · ') : '',
                  p.cards?.facts ?? ''].filter(Boolean).join(' · ');
   const tuneRows = p.tune && p.tune.rows.length > 1 ? p.tune : null;
-  const tuneOn = !!tuneRows || gain.kind !== 'none' || gain.more || !!p.agcExp;
+  const tuneOn = !!tuneRows || gain.kind !== 'none' || gain.more;
   // ★★ V12 THE ONLY MODE: the ✕ closes the map and the mode carries on (CLOSE MAP), with the note in its words
   const exitLabel = p.only ? 'CLOSE MAP' : t.exitLabel ?? TRK_EXIT[p.kind] ?? 'CLOSE MAP';
   const exitWords = p.only ? `Close the map \u2014 ${p.only}, and the mode carries on`
@@ -3383,7 +3380,7 @@ function MapCardsHost(p: {
         exit={p.leaveServer ? { label: 'LEAVE SERVER', words: 'Leave this server \u2014 back to the server list. The map is this receiver\u2019s only screen', locked: false, onPress: p.onExit }
           : { label: exitLabel, words: exitWords, locked: p.exitLocked, onPress: p.onExit }}
         servers={p.cards?.servers ?? null}
-        tune={tuneOn ? { rows: tuneRows?.rows ?? [], facts, onPick: tuneRows?.onPick ?? (() => {}), onRefused: tuneRows?.onRefused ?? (() => {}), gain, gainH, exp: p.agcExp } : null}
+        tune={tuneOn ? { rows: tuneRows?.rows ?? [], facts, onPick: tuneRows?.onPick ?? (() => {}), onRefused: tuneRows?.onRefused ?? (() => {}), gain, gainH } : null}
         layers={layerRows.length ? { rows: layerRows, toggled: t.toggled ?? {}, onToggle: (id, on) => t.onToggle?.(id, on), fam, note: [p.cards?.listNote ?? ''].filter(Boolean).join('') } : null}
         /* ★ a STATS row finds its aircraft: the live ADS-B report's are the map's `adsb:` items */
         stats={p.cards?.stats ? { ...p.cards.stats, onPick: (k: string) => { p.cards?.stats?.onPick(k); p.onFocus(p.adsb && /^a:[0-9a-f]{6}$/.test(k) ? `adsb:${k.slice(2)}` : k); } } : null}

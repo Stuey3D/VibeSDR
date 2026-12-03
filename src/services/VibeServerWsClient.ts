@@ -908,8 +908,6 @@ export abstract class VibeServerWsClient {
     this._sendCtl(auto ? { type: 'gain', auto: true } : { type: 'gain', value: tenthDb });
   }
   setHwBiasT(on: boolean) { this._sendCtl({ type: 'biasT', on }); }
-  /** ★★ b101 EXPERIMENTAL EXP AGC — {"type":"agcexp","burst"|"dabTightIf":0|1} (src/utils/agcExp.ts agcExpToggleMsg). Owner only. */
-  sendAgcExp(msg: Record<string, unknown>) { this._sendCtl(msg); }
   /** Say one of the canned phrases on a shared-dial receiver.
    *  ★★ AN ID, NEVER TEXT. The vocabulary is fixed server-side (`chatPhrases()` in the shim) and
    *  an unknown id is dropped there, so this channel cannot carry free text in either direction —
@@ -3201,10 +3199,6 @@ export abstract class VibeServerWsClient {
       this.callbacks.onDcSpike?.(Number(msg.dcHz) || 0, Number(msg.rfCentre) || 0);
       return;
     }
-    if (msg.type === 'agcexp') {   // ★★ b101 EXPERIMENTAL EXP AGC readout, every 2 s (src/utils/agcExp.ts)
-      this.callbacks.onAgcExp?.(msg, true);
-      return;
-    }
     if (msg.type === 'hwinfo') {
       this.squelchSpeaksOn = msg.sqlOn === true;   // ★ see setSquelchDb / vibeSquelch.ts
       {   // ★★★ b101 CLIENT NR: does this server offer it (a shared tuner on a new VibeServer)? See clientNrMode.ts.
@@ -3302,7 +3296,6 @@ export abstract class VibeServerWsClient {
       this.callbacks.onDabScanOk?.(msg.dabScan === true);
       // ★★★ V12: the DX LOG key beside GALLERY — absent (an older server, the owner's view lock) = no key.
       this.callbacks.onDxLogOk?.(msg.dxLog === true);
-      this.callbacks.onAgcExp?.(msg.agcExp ?? null, false);   // ★★ b101 EXPERIMENTAL EXP AGC (RTL only)
       // ★★★ b101 which controls are the owner's, from the server's own gates (src/utils/ownerOnly.ts)
       this.callbacks.onOwnerOnly?.(Array.isArray(msg.ownerOnly)
         ? (msg.ownerOnly as unknown[]).filter((x): x is string => typeof x === 'string') : null);

@@ -355,7 +355,7 @@ static void vsSendSetupPage(const std::shared_ptr<net::Socket>& sock) {
 #include "vibe_icom_decode.h"      // ★★ V12: the mode / filter an Icom needs for a decoder to hear its signal
 #include "vibe_local_speaker.h"    // ★★★ V12 R36S: the handheld engine plays its own audio (no browser audio)
 #include "vibe_setup_code.h"        // ★★★ beta96 "Set up on another device" — first-time setup only
-#include "vibe_agc_experimental.h"  // ★★ b101 EXPERIMENTAL burst AGC + DAB tight IF — off by default (vibe_agc_experimental_impl.inc)
+#include "vibe_agc_experimental.h"  // ★★ b101 EXPERIMENTAL DAB tight IF + gain climb — off by default (vibe_agc_experimental_impl.inc)
 #if VIBE_HAVE_ICOM
 #include "icom_source.h"            // ★★★ an Icom transceiver as a RECEIVER (docs/ICOM-SUPPORT-PLAN.md)
 #endif
@@ -20530,7 +20530,6 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         aisLastGain_ = t;
         if (aisGains_.empty() || aisGainIdx_ < 0) return;
         const int cur = g_gainTarget.load(std::memory_order_relaxed);
-        if (expAisGain(t, cur)) return;   // ★★ b101 EXPERIMENTAL burst AGC — false at once unless the owner switched it on
         if (cur >= 0 && cur != aisGainSet_) {
             if (!aisManual_) LOGI("[AIS] gain %.1f dB set by a listener — automatic gain paused", cur / 10.0);
             aisManual_ = true;
@@ -20816,7 +20815,6 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         avLastGain_ = t;
         if (avGains_.empty() || avGainIdx_ < 0) return;
         const int cur = g_gainTarget.load(std::memory_order_relaxed);
-        if (expVdl2Gain(t, cur)) return;   // ★★ b101 EXPERIMENTAL burst AGC — false at once unless the owner switched it on
         if (cur >= 0 && cur != avGainSet_) {
             if (!avManual_) LOGI("[AVDATA] gain %.1f dB set by a listener — automatic gain paused", cur / 10.0);
             avManual_ = true;
@@ -20838,7 +20836,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         } else if (cur < 0) LocalSdrShim::instance().setGain(avGainSet_);
     }
 
-    // ★★ b101 EXPERIMENTAL burst AGC + DAB tight IF (off by default) — its own file, Impl members so the modes stay untouched
+    // ★★ b101 EXPERIMENTAL DAB tight IF + gain climb (off by default) — its own file, Impl members so DAB's code stays untouched
 #include "vibe_agc_experimental_impl.inc"
 
     /** {"type":"avdata", on, band?, step?}. ★ The default is OFF, as every whole-radio mode's. Entering with nothing named:
@@ -26265,8 +26263,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         };
         // ★★★ AN ICOM ANSWERS ITS OWN CONTROLS, after the admin sign-in above and before ANY of the IQ paths below.
         if (useIcom() && icomControl(sock, type, msg, sharedGate)) return;
-        // ★★ b101 the EXPERIMENTAL burst AGC / DAB tight IF buttons — the owner's (vibe_agc_experimental_impl.inc)
-        if (type == "agcexp") { if (adminGate("the experimental AGC")) expControl(msg); else sendHwInfo(sock); return; }
+        // ★★ b101 the EXPERIMENTAL DAB EXP AGC button (tight IF + gain climb) — the owner's (vibe_agc_experimental_impl.inc)
+        if (type == "agcexp") { if (adminGate("the experimental DAB AGC")) expControl(msg); else sendHwInfo(sock); return; }
         if (type == "hackrf_control") {
             /* ★★★ THE RF AMP IS BEHIND adminGate, NOT sharedGate, AND THAT IS THE WHOLE POINT OF
              *     THIS BRANCH. Every other gain control on every other radio is a listening
@@ -29705,7 +29703,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
           j += std::string(",\"adminSet\":") + (aset ? "true" : "false");
           j += std::string(",\"adminOk\":")  + (adminNow(sock) ? "true" : "false"); }
         j += ownerOnlyJson(sock);   // ★★★ b101 WHICH controls are the owner's, from the gates themselves (see ownerOnlyJson)
-        j += expHwinfoJson();   // ★★ b101 EXPERIMENTAL burst AGC / DAB tight IF switches (RTL only)
+        j += expHwinfoJson();   // ★★ b101 EXPERIMENTAL DAB tight IF switch (RTL only)
         // ★★ V12: may THIS listener scan Band III for DAB (dabBandScanWhyNot)? Absent = no, so an older server draws nothing.
         if (dabBandScanWhyNot(sock).empty()) j += ",\"dabScan\":true";
         // ★★★ V12: the DX Log is offered here (dxLogOffered) — absent = no DX LOG key; an older client never looks for it
@@ -47828,13 +47826,11 @@ void LocalSdrShim::setDcSpikeRepair(bool on) {
         LOGI("Hide DC spike: %s (display only — the spectrum rows; audio and IQ untouched)", on ? "on" : "off");
 }
 
-void LocalSdrShim::setAgcExperiments(const std::string& agcStyle, bool burstListen, bool dabTightIf) {
-    const bool burst = vibeexpagc::parseStyle(agcStyle) == vibeexpagc::Style::Burst;
-    const bool b0 = Impl::expBurst_.exchange(burst), l0 = Impl::expListen_.exchange(burstListen), d0 = Impl::expDabTight_.exchange(dabTightIf);
-    if (b0 != burst || l0 != burstListen || d0 != dabTightIf)
-        LOGI("[AGC-EXP] owner settings: AGC style %s%s · DAB tight IF filter %s (experimental; RTL only)", burst ? "burst" : "peak",
-             burst ? (burstListen ? " (AIS, VDL2, airband, FM)" : " (AIS, VDL2)") : "", dabTightIf ? "on" : "off");
-    if (d0 != dabTightIf && instance().p) instance().p->applyAutoIf();   // ★ the DAB filter follows at once
+void LocalSdrShim::setDabTightIf(bool on) {
+    if (Impl::expDabTight_.exchange(on) != on) {
+        LOGI("[AGC-EXP] owner settings: DAB tight IF filter + gain climb %s (experimental; RTL only)", on ? "on" : "off");
+        if (instance().p) instance().p->applyAutoIf();   // ★ the DAB filter follows at once
+    }
 }
 
 void LocalSdrShim::setGainLimits(const std::string& csv) {
@@ -54544,7 +54540,6 @@ void LocalSdrShim::overloadTick() {
     if (g_dsNow.load(std::memory_order_relaxed) > 0) return;
     const int target = g_gainTarget.load(std::memory_order_relaxed);
     if (target < 0) return;            // nothing set — no ceiling to work against
-    if (p->expListenGain(target)) return;   // ★★ b101 EXPERIMENTAL burst AGC (airband / FM) — false at once unless switched on
     if (p->expDabGain(target)) return;   // ★★ b101 EXPERIMENTAL DAB climb (tight IF only) — false at once unless switched on
 
     // ★★ REMEMBER WHAT SURVIVES AT FULL SPAN. While the tuner filter is wide open (0 = wider than

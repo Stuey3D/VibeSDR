@@ -391,7 +391,7 @@ std::string toJson(const Config& c) {
     S("usrpClock", c.usrpClock); S("usrpTime", c.usrpTime);   // ★ V12 USRP owner options
     B("usrpDcOffset", c.usrpDcOffset); B("usrpIqBalance", c.usrpIqBalance); N("usrpRxBw", c.usrpRxBw);
     B("dcRepair", c.dcRepair);   // ★ b101 Hide DC spike
-    S("agcStyle", c.agcStyle); B("agcBurstListen", c.agcBurstListen); B("dabTightIf", c.dabTightIf);   // ★★ b101 EXPERIMENTAL burst AGC / DAB tight IF
+    B("dabTightIf", c.dabTightIf);   // ★★ b101 EXPERIMENTAL DAB tight IF + climb
     B("rx888Randomiser", c.rx888Randomiser); B("rx888Dither", c.rx888Dither); N("rx888Ppm", c.rx888Ppm);   // ★ V12 RX888
     N("rx888AgcTarget", c.rx888AgcTarget);   // ★ b101 VibeAGC's RMS target
     S("icomPort", c.icomPort); N("icomBaud", c.icomBaud); N("icomCiv", c.icomCiv); S("icomAudio", c.icomAudio);
@@ -499,8 +499,8 @@ bool fromJson(const std::string& s, Config& c, std::string& err, bool validate) 
     getStr(s, "usrpClock", c.usrpClock); getStr(s, "usrpTime", c.usrpTime);   // ★ V12 USRP owner options
     getBool(s, "usrpDcOffset", c.usrpDcOffset); getBool(s, "usrpIqBalance", c.usrpIqBalance);
     getBool(s, "dcRepair", c.dcRepair);   // ★ b101 Hide DC spike
-    getStr(s, "agcStyle", c.agcStyle); getBool(s, "agcBurstListen", c.agcBurstListen); getBool(s, "dabTightIf", c.dabTightIf);   // ★★ b101 EXPERIMENTAL burst AGC / DAB tight IF
-    if (c.agcStyle != "burst") c.agcStyle = "peak";
+    getBool(s, "dabTightIf", c.dabTightIf);   // ★★ b101 EXPERIMENTAL DAB tight IF + climb
+    { std::string gone; bool g2 = false; getStr(s, "agcStyle", gone); getBool(s, "agcBurstListen", g2); }   // ★ the retired burst AGC (12-03): read so it is dropped, never kept
     if (getNum(s, "usrpRxBw", d)) c.usrpRxBw = std::max(0, (int)d);
     getBool(s, "rx888Randomiser", c.rx888Randomiser); getBool(s, "rx888Dither", c.rx888Dither);   // ★ V12 RX888
     if (getNum(s, "rx888Ppm", d)) c.rx888Ppm = std::max(-200.0, std::min(200.0, d));
@@ -667,8 +667,8 @@ void radioFromJson(const std::string& j, RadioConfig& r) {
     S("usrpClock", r.usrpClock); S("usrpTime", r.usrpTime);
     B("usrpDcOffset", r.usrpDcOffset); B("usrpIqBalance", r.usrpIqBalance); I("usrpRxBw", r.usrpRxBw);
     B("dcRepair", r.dcRepair);   // ★ b101 Hide DC spike
-    S("agcStyle", r.agcStyle); B("agcBurstListen", r.agcBurstListen); B("dabTightIf", r.dabTightIf);   // ★★ b101 EXPERIMENTAL burst AGC / DAB tight IF
-    if (r.agcStyle != "burst") r.agcStyle = "peak";
+    B("dabTightIf", r.dabTightIf);   // ★★ b101 EXPERIMENTAL DAB tight IF + climb
+    { std::string gone; bool g2 = false; S("agcStyle", gone); B("agcBurstListen", g2); }   // ★ the retired burst AGC (12-03): read so it is dropped, never kept
     if (r.usrpRxBw < 0) r.usrpRxBw = 0;
     B("rx888Randomiser", r.rx888Randomiser); B("rx888Dither", r.rx888Dither); N("rx888Ppm", r.rx888Ppm);   // ★ V12 RX888
     r.rx888Ppm = std::max(-200.0, std::min(200.0, r.rx888Ppm));
@@ -788,7 +788,7 @@ std::string radioToJson(const RadioConfig& r) {
     S("usrpClock", r.usrpClock); S("usrpTime", r.usrpTime);   // ★ V12 USRP owner options — see the reader
     B("usrpDcOffset", r.usrpDcOffset); B("usrpIqBalance", r.usrpIqBalance); N("usrpRxBw", r.usrpRxBw);
     B("dcRepair", r.dcRepair);   // ★ b101 Hide DC spike
-    S("agcStyle", r.agcStyle); B("agcBurstListen", r.agcBurstListen); B("dabTightIf", r.dabTightIf);   // ★★ b101 EXPERIMENTAL burst AGC / DAB tight IF
+    B("dabTightIf", r.dabTightIf);   // ★★ b101 EXPERIMENTAL DAB tight IF + climb
     B("rx888Randomiser", r.rx888Randomiser); B("rx888Dither", r.rx888Dither); N("rx888Ppm", r.rx888Ppm);   // ★ V12 RX888
     N("rx888AgcTarget", r.rx888AgcTarget);   // ★ b101
     S("icomPort", r.icomPort); N("icomBaud", r.icomBaud); N("icomCiv", r.icomCiv); S("icomAudio", r.icomAudio);   // ★ Icom, read AND written
@@ -945,7 +945,7 @@ void migrateSingleRadio(const std::string& json, ServerConfig& out) {
     r.rspHdr = one.rspHdr; r.rspAmNotch = one.rspAmNotch; r.rspExtRef = one.rspExtRef;
     r.usrpClock = one.usrpClock; r.usrpTime = one.usrpTime; r.usrpDcOffset = one.usrpDcOffset;
     r.dcRepair = one.dcRepair;   // ★ b101 Hide DC spike
-    r.agcStyle = one.agcStyle; r.agcBurstListen = one.agcBurstListen; r.dabTightIf = one.dabTightIf;   // ★★ b101 EXPERIMENTAL burst AGC / DAB tight IF
+    r.dabTightIf = one.dabTightIf;   // ★★ b101 EXPERIMENTAL DAB tight IF + climb
     r.usrpIqBalance = one.usrpIqBalance; r.usrpRxBw = one.usrpRxBw;
     r.rx888Randomiser = one.rx888Randomiser; r.rx888Dither = one.rx888Dither; r.rx888Ppm = one.rx888Ppm;   // ★ V12 RX888
     r.rx888AgcTarget = one.rx888AgcTarget;   // ★ b101
@@ -1592,7 +1592,7 @@ Config effectiveFor(const ServerConfig& s, const RadioConfig& r) {
     c.rspHdr = r.rspHdr; c.rspAmNotch = r.rspAmNotch; c.rspExtRef = r.rspExtRef;
     c.usrpClock = r.usrpClock; c.usrpTime = r.usrpTime; c.usrpDcOffset = r.usrpDcOffset;   // ★ V12 USRP owner options
     c.dcRepair = r.dcRepair;   // ★ b101 Hide DC spike
-    c.agcStyle = r.agcStyle; c.agcBurstListen = r.agcBurstListen; c.dabTightIf = r.dabTightIf;   // ★★ b101 EXPERIMENTAL burst AGC / DAB tight IF
+    c.dabTightIf = r.dabTightIf;   // ★★ b101 EXPERIMENTAL DAB tight IF + climb
     c.usrpIqBalance = r.usrpIqBalance; c.usrpRxBw = r.usrpRxBw;
     c.rx888Randomiser = r.rx888Randomiser; c.rx888Dither = r.rx888Dither; c.rx888Ppm = r.rx888Ppm;   // ★ V12 RX888
     c.rx888AgcTarget = r.rx888AgcTarget;   // ★ b101

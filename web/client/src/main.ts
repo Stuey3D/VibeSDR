@@ -37,7 +37,7 @@ import { SilentMute, isSilentDecoder } from '../../../src/services/silentDecoder
 import { SharedFollower, sharedDecoderKey, roomSettingsOf, type SharedDecoder, type SharedAction, type SharedNow } from '../../../src/services/sharedDecoders.ts';   // ★★★ the room's decoder (2026-11-24)
 import { setAntennaBands, setAntennaPort } from './antennaNotice';
 import { ownerOnlyFrom, ownerLocked, antennaOwnerLocked, ownerOnlyTip, type OwnerKey } from '../../../src/utils/ownerOnly';
-import { agcExpFrom, agcExpReadoutFrom, agcExpLit, agcExpToggleMsg, agcExpTip, agcExpRateText, agcExpDabText, agcChipWord, AGC_EXP_LABEL, type AgcExpState, type AgcExpReadout, type AgcExpWhere } from '../../../src/utils/agcExp';   // ★★ b101 EXPERIMENTAL
+import { agcExpFrom, agcExpReadoutFrom, agcExpToggleMsg, agcExpTip, agcExpSignalText, AGC_EXP_LABEL, type AgcExpState, type AgcExpReadout } from '../../../src/utils/agcExp';   // ★★ b101 EXPERIMENTAL DAB
 import { DABPLUS_LOGO_SVG } from './dabplusLogo';
 import { fmLogoKey, retryDelay } from '../../../src/services/logoCachePolicy.ts';
 import { webLogos, webLogoOffer, webLogoOutranked, webLogoForget, webLogoDead, dabIdxKey, dabWebKey } from './logoStoreWeb';   // ★ V12 persistent logo cache
@@ -2293,7 +2293,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     /* ★★★ b101 the server's own list of owner-only controls (src/utils/ownerOnly.ts) — onHwInfo follows at once and
      *  re-applies every lock (applyGainLocked → applyOwnerLocks), so this only records it. */
     onOwnerOnly: (keys: unknown[] | null) => { hwOwnerOnly = ownerOnlyFrom(keys); },
-    // ★★ b101 EXPERIMENTAL EXP AGC — the switches (hwinfo, RTL only) and the 2 s readout (src/utils/agcExp.ts)
+    // ★★ b101 EXPERIMENTAL DAB EXP AGC — the switch (hwinfo, RTL only) and the 2 s readout (src/utils/agcExp.ts)
     onAgcExp: (v: unknown, readout: boolean) => {
       if (readout) { agcExpRd = agcExpReadoutFrom(v); if (agcExpRd) agcExpSt = agcExpRd; }
       else { agcExpSt = agcExpFrom(v); if (!agcExpSt) agcExpRd = null; }
@@ -2650,7 +2650,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
           chip.textContent = `${DS_PAUSED}${ifText()}${pk}`;
           chip.classList.add('set', 'easing');
         } else if (agc && hwGainNow >= 0) {
-          chip.textContent = `${agcChipWord(agcExpSt)} ${dB} dB${ifText()}${pk}`;
+          chip.textContent = `AGC ${dB} dB${ifText()}${pk}`;
           chip.classList.add('set', 'easing');
         } else if ((ovlSteps ?? 0) > 0 && hwGainNow >= 0) {
           chip.textContent = `GAIN HELD ${dB} dB${pk}`;
@@ -2809,7 +2809,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
           chip.classList.add('easing');
         } else if (hwAgcOn) {
           // Settled, and the AGC owns the gain from here — show it, quietly.
-          chip.textContent = `${agcChipWord(agcExpSt)} ${dB} dB${ifText()}${pk}`;
+          chip.textContent = `AGC ${dB} dB${ifText()}${pk}`;
           chip.classList.add('easing');
         } else if (steps > 0) {
           // Still holding the gain below what was asked for: say so, or the slider and the radio
@@ -3118,7 +3118,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       if (!chip.classList.contains('easing')) return;   // a move is being announced; leave it
       // ★ Write-on-change: ADC stats arrive several times a second and the text rarely differs.
       setText(chip, hwDsActive ? `${DS_PAUSED}${ifText()}${pkText()}`
-                               : `${agcChipWord(agcExpSt)} ${(hwGainNow / 10).toFixed(1)} dB${ifText()}${pkText()}`);
+                               : `AGC ${(hwGainNow / 10).toFixed(1)} dB${ifText()}${pkText()}`);
       setClass(chip, 'fault', adcClipPct >= 0.01);
     },
     onSigStat: (chan, floor, chanB, cal, snr, nrLive, ovlDbfs, adcOvl, snrPk) => {
@@ -9256,6 +9256,7 @@ function dabSetPane(p: 'stations' | 'signal' | 'scan') {
   // ★ The label names where the button GOES, and the state is readable without pressing it.
   if (bt) bt.innerHTML = p === 'signal' ? '&#9666; STATIONS' : 'SIGNAL &#9656;';
   dabScanSyncBtn();
+  agcExpRender();   // ★★ b101 EXPERIMENTAL DAB EXP AGC follows DAB on / off
   // ★ The pane just shown was built hidden — its labels have not been measured yet.
   const shown = p === 'stations' ? st : p === 'scan' ? sc : sg;
   // ★ Fill the signal pane NOW if renders skipped it while hidden, rather than showing it stale
@@ -9630,6 +9631,8 @@ function dabRender() {
     /* ★ Errors, not passes: "it's easier to read 5 % errors rather than 95 % pass" (Stuart). */
     + row('FIB errors this frame', tl(`${Math.max(0, d.fibTotal - d.fibOk)} of ${d.fibTotal}`, d.fibOk >= d.fibTotal ? 'ok' : d.fibOk >= d.fibTotal - 2 ? 'warn' : 'bad'))
     + row('FIB error rate', tl(((1 - d.fibRate) * 100).toFixed(1) + ' %', d.fibRate >= 0.99 ? 'ok' : d.fibRate >= 0.9 ? 'warn' : 'bad'))
+    /* ★★ b101 EXPERIMENTAL: what the tight IF + gain climb did (Stuart reads the figures here, not in the header) — only on */
+    + (agcExpSt?.dabTightIf && agcExpRd?.dab ? row('EXP AGC', escapeHtml(agcExpSignalText(agcExpRd))) : '')
     + '<h4>MULTIPLEX</h4>'
     + row('Ensemble', escapeHtml(d.label || '—'))
     + row('EId', (d.ecc !== undefined && d.ecc >= 0 ? d.ecc.toString(16).toUpperCase() + ':' : '') + d.eid.toString(16).toUpperCase().padStart(4, '0'))
@@ -10625,35 +10628,20 @@ function adsbChromePark() {
   $('adsbGainPop').hidden = true;
 }
 
-/* ★★ b101 EXPERIMENTAL "EXP AGC" (Stuart 12-03) — the owner's live switch beside the gain on the ADS-B and VDL2 maps (the
- *  burst-tolerant AGC) and in the DAB panel's header (the tight IF filter), each with what it is there to judge by eye:
- *  messages a second (10 s average) on the maps; MER, FIC, lost audio and the multiplex's time to lock in DAB. Drawn only
- *  where the server says the radio has it (hwinfo agcExp: an RTL); greyed with the reason for a listener who is not the
- *  owner (ownerOnly "agcExp"). The server's state paints it — a press sends, the hwinfo that follows lights it. */
+/* ★★ b101 EXPERIMENTAL "EXP AGC" in DAB (Stuart 12-03) — the owner's live switch for the RTL's tight IF filter + gain climb,
+ *  in the DAB header (beside it only the ADMIN key while it is locked; the figures are in the SIGNAL pane — dabRender's
+ *  "EXP AGC" row). Drawn only where the server says the radio has it (hwinfo agcExp: an RTL); greyed with the reason for a
+ *  listener who is not the owner (ownerOnly "agcExp") — a press then opens the sign-in. The server's state paints it. */
 let agcExpSt: AgcExpState | null = null;
 let agcExpRd: AgcExpReadout | null = null;
-function agcExpVdl2(): boolean { return avOn && /vdl2/.test(String(avReport?.band || '')); }
-/** ★ where the map's EXP AGC is: AIS or VDL2 live — never ADS-B (12-03: its own message-count search decodes more) */
-function agcExpMapWhere(): AgcExpWhere | null { return aisOn ? 'ais' : agcExpVdl2() ? 'vdl2' : null; }
-function agcExpPaint(btn: HTMLButtonElement, where: AgcExpWhere) {
-  const lit = agcExpLit(agcExpSt, where);
-  const locked = ownerLock('agcExp', true);
-  btn.classList.toggle('on', lit);
-  btn.setAttribute('aria-pressed', String(lit));
-  btn.disabled = false;   // ★ greyed, not dead: a press while locked opens the owner's sign-in (agcExpPress)
-  btn.classList.toggle('ownerLocked', locked);
-  btn.title = agcExpTip(where, lit, locked, ownerOnlyTip(srvAdminProtected));
-  if (btn.textContent !== AGC_EXP_LABEL) btn.textContent = AGC_EXP_LABEL;
+function agcExpPress() {
+  if (ownerLock('agcExp', true)) { agcExpAdminPrompt('dabAgcExpPw', true); return; }
+  spec?.send(agcExpToggleMsg(agcExpSt));
 }
-function agcExpPress(where: AgcExpWhere) {
-  if (ownerLock('agcExp', true)) { agcExpAdminPrompt(where === 'dab' ? 'dabAgcExpPw' : 'agcExpPw', true); return; }
-  spec?.send(agcExpToggleMsg(agcExpSt, where));
-}
-/** ★★ b101 THE OWNER'S SIGN-IN WHERE THE GREYED CONTROL IS (Stuart 12-03 on the Pi 500's ADS-B map: "there should be an admin
- *  prompt in this menu for admin gain overrides"). The page's own admin unlock (doAdminUnlock — the challenge, the server's
- *  lockout, the same as the main menu's), inline under the key; on success every owner-only control unlocks live
- *  (applyOwnerLocks follows the `admin` answer). Only where the receiver has an admin password (else there is nothing to sign
- *  into — ownerOnlyTip says so). */
+/** ★★ b101 THE OWNER'S SIGN-IN WHERE THE GREYED CONTROL IS (Stuart 12-03: "there should be an admin prompt in this menu").
+ *  The page's own admin unlock (doAdminUnlock — the challenge, the server's lockout, the main menu's), inline under the
+ *  header; on success the control unlocks live (applyOwnerLocks follows the `admin` answer). Only where the receiver has an
+ *  admin password (else there is nothing to sign into — ownerOnlyTip says so). */
 function agcExpAdminPrompt(hostId: string, open?: boolean) {
   const pw = document.getElementById(hostId) as HTMLElement | null;
   if (!pw) return;
@@ -10677,48 +10665,23 @@ function agcExpAdminPrompt(hostId: string, open?: boolean) {
   inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); void go(); } e.stopPropagation(); });
   setTimeout(() => inp.focus(), 0);
 }
-function agcExpMapMount(v: TrackView) {
-  const box = document.getElementById('agcExpMap');
-  if (!box) return;
-  const want = !!agcExpSt && !!agcExpMapWhere();
-  if (want) { const tune = v.slot('tune'); if (box.parentElement !== tune) tune.appendChild(box); }
-  else { const park = document.getElementById('adsbChrome'); if (park && box.parentElement !== park) park.appendChild(box); }
-  box.hidden = !want;
-  agcExpRender();
-}
 function agcExpRender() {
-  const box = document.getElementById('agcExpMap'), btn = document.getElementById('agcExpMapBtn') as HTMLButtonElement | null;
-  if (box && btn) {
-    const where: AgcExpWhere = agcExpMapWhere() ?? 'vdl2';
-    const show = !!agcExpSt && !!agcExpMapWhere();
-    if (!show) box.hidden = true;
-    else {
-      agcExpPaint(btn, where);
-      const rd = agcExpRd && agcExpRd.mode === where ? agcExpRd : null;
-      setText(document.getElementById('agcExpMapRate'), agcExpRateText(rd));
-    }
-    // ★★ [ADMIN] while an owner-only control in this card is greyed (EXP AGC, or the gain on a locked front end)
-    const adm = document.getElementById('agcExpAdmin');
-    const lockedHere = show && !adminUnlocked && (ownerLock('agcExp', true) || frontLockedNow());
-    if (adm) adm.hidden = !lockedHere;
-    if (!lockedHere) { const pw = document.getElementById('agcExpPw'); if (pw && !pw.hidden) { pw.hidden = true; pw.innerHTML = ''; } }
-  }
-  const db = document.getElementById('dabAgcExp') as HTMLButtonElement | null, ds = document.getElementById('dabAgcExpStat');
-  if (db && ds) {
-    const show = !!agcExpSt && dabOn;
-    db.style.display = show ? '' : 'none';
-    ds.style.display = show ? '' : 'none';
-    const dadm = document.getElementById('dabAgcExpAdmin');
-    const dLocked = show && !adminUnlocked && ownerLock('agcExp', true);
-    if (dadm) dadm.style.display = dLocked ? '' : 'none';
-    if (!dLocked) { const pw = document.getElementById('dabAgcExpPw'); if (pw && !pw.hidden) { pw.hidden = true; pw.innerHTML = ''; } }
-    if (show) {
-      agcExpPaint(db, 'dab');
-      const t = agcExpDabText(agcExpRd && agcExpRd.mode === 'dab' ? agcExpRd : null);
-      setText(ds, t);
-      ds.title = t ? `${t} — lock = seconds from entering this multiplex to FIC sync and to the first good audio` : '';
-    }
-  }
+  const db = document.getElementById('dabAgcExp') as HTMLButtonElement | null;
+  if (!db) return;
+  const show = !!agcExpSt && dabOn;
+  db.style.display = show ? '' : 'none';
+  const locked = show && !adminUnlocked && ownerLock('agcExp', true);
+  const dadm = document.getElementById('dabAgcExpAdmin');
+  if (dadm) dadm.style.display = locked ? '' : 'none';
+  if (!locked) { const pw = document.getElementById('dabAgcExpPw'); if (pw && !pw.hidden) { pw.hidden = true; pw.innerHTML = ''; } }
+  if (!show) return;
+  const lit = !!agcExpSt?.dabTightIf;
+  db.classList.toggle('on', lit);
+  db.setAttribute('aria-pressed', String(lit));
+  db.disabled = false;   // ★ greyed, not dead: a press while locked opens the owner's sign-in (agcExpPress)
+  db.classList.toggle('ownerLocked', locked);
+  db.title = agcExpTip(lit, locked, ownerOnlyTip(srvAdminProtected));
+  if (db.textContent !== AGC_EXP_LABEL) db.textContent = AGC_EXP_LABEL;
 }
 
 
@@ -12473,7 +12436,6 @@ function asRender() {
   v.setTabs(tabs.map((t) => ({ id: t, label: t === 'messages' ? `${TAB_LABEL[t]} \u00b7 ${msgWords}` : TAB_LABEL[t], n: t === 'messages' ? msgCount : tabN[t] ?? 0 })), tab, (t) => { asPicked = t as LiveTab; asRender(); });
   // ★★ ADS-B live: one list like every other (Stuart 16:53) — nearest / latest
   if (adsbOn) { adsbChromeMount(v, tab); adsbRender(); }
-  agcExpMapMount(v);   // ★★ b101 EXPERIMENTAL EXP AGC beside the gain on the ADS-B / VDL2 map
   // ★★ beta96 stage 8 NDB live: its controls in MAP CONTROLS, its layer on the map; beta97 its beacons in the ONE LIST
   if (ndbOn && ndbView) { ndbView.mount(v); ndbView.setShown(on('ndb')); }
   v.setSort(tab === 'aircraft' ? asSort : null, (s) => { asSort = s === 'latest' ? 'latest' : 'nearest'; try { localStorage.setItem(AS_SORT_KEY, asSort); } catch { /* private */ } asRender(); });
@@ -13850,10 +13812,8 @@ function buildControls() {
    *  is under the map). EXIT ADS-B is the map's exit key (asExit); the rows are the map's (TrackView). */
   $('adsbGain').onclick = () => { const p = $('adsbGainPop'); p.hidden = !p.hidden; adsbGainRender(); };
   $('adsbGainAuto').onclick = () => { adsbGainTouchAt = 0; spec?.setHwGain(0, true); };
-  // ★★ b101 EXPERIMENTAL EXP AGC (agcExpRender): the map's (ADS-B / VDL2 burst AGC) and the DAB header's (tight IF filter)
-  $('agcExpMapBtn').onclick = (e) => { e.stopPropagation(); agcExpPress(agcExpMapWhere() ?? 'vdl2'); };
-  $('dabAgcExp').onclick = (e) => { e.stopPropagation(); agcExpPress('dab'); };
-  $('agcExpAdmin').onclick = (e) => { e.stopPropagation(); agcExpAdminPrompt('agcExpPw'); };
+  // ★★ b101 EXPERIMENTAL DAB EXP AGC (agcExpRender): the header's switch and the owner's sign-in beside it
+  $('dabAgcExp').onclick = (e) => { e.stopPropagation(); agcExpPress(); };
   $('dabAgcExpAdmin').onclick = (e) => { e.stopPropagation(); agcExpAdminPrompt('dabAgcExpPw'); };
   $('adsbFeedWarnX').onclick = () => {
     const el = $('adsbFeedWarn');
