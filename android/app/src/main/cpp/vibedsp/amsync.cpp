@@ -299,7 +299,7 @@ void SyncAm::retune() {
     for (int sd = 0; sd < 2; ++sd) { std::fill(bSt_[sd].begin(), bSt_[sd].end(), 0.0f);
                                      std::fill(bMin_[sd].begin(), bMin_[sd].end(), 3.0e38f);
                                      lineHits_[sd].assign((size_t)(mN_ / 2), 0.0f); spurF_[sd] = spurLvl_[sd] = 0.0f; spurGone_[sd] = 0;
-                                     nbrF_[sd] = nbrCand_[sd] = 0.0f; nbrSeen_[sd] = nbrGone_[sd] = nbrMove_[sd] = 0;
+                                     nbrF_[sd] = nbrCand_[sd] = nbrStart_[sd] = 0.0f; nbrMirror_[sd] = true; nbrSeen_[sd] = nbrGone_[sd] = nbrMove_[sd] = 0;
                                      std::fill(nbrR_[sd], nbrR_[sd] + 64, 0.0f); }
     nbrN_ = 0; wideDec_ = 0;
     applyEdges_();
@@ -1192,7 +1192,7 @@ void SyncAm::decideWide_() {
     for (int sd = 0; sd < 2; ++sd) if (nbrF_[sd] > 0.0f) {
         const bool plays = det_ == Det::SAM_U || det_ == Det::ECSS_U ? sd == 1 : det_ == Det::SAM_L || det_ == Det::ECSS_L ? sd == 0 : true;
         if (!plays) continue;
-        const double w = std::max((double)autoMin_, (double)nbrF_[sd] - kNbrGuardHz);
+        const double w = std::max((double)autoMin_, 100.0 * std::floor(((double)nbrStart_[sd] - kNbrFineGuardHz) / 100.0));
         if (det_ == Det::SAM) want[sd] = std::min(want[sd], w);          // ★ SAM: per side (the other sideband carries above it)
         else { want[0] = std::min(want[0], w); want[1] = std::min(want[1], w); }   // one-sided / envelope: the one width
     }
@@ -1234,17 +1234,29 @@ void SyncAm::decideWide_() {
     /* ★★ CALM: a verdict must differ from what is playing by ≥ 500 Hz (or 8 %), and hold for six decisions running
      *  (3 s) before the width moves — to the most cautious of those six (narrowing: the widest; widening: the narrowest).
      *  After a move, 4 s with no other. The first verdict on a new signal needs three (1.5 s). */
+    /* ★★ b101 FINE STEPS (Stuart 12-03 14:43, 6130: "rather than large jumps it should smoothly flow up and down 3.8 3.9
+     *  4.0 4.1 etc and only do the large jumps when it has to"). Within one 100 Hz step of what plays: no vote (the hysteresis —
+     *  it does not wander on noise). A SMALL difference (under 500 Hz / 8 %) moves ONE 100 Hz step after six agreeing
+     *  decisions (3 s), the applied edge gliding there; a LARGE one jumps, as before, to the most cautious of its votes at
+     *  100 Hz resolution. Walls still narrow at once (snapToWall_), widening still only once everything has looked. */
     for (int sd = 0; sd < 2; ++sd) {
         const double cur = tgt_[sd], w = want[sd];
         const double thr = std::max(500.0, 0.08 * cur);
-        if (std::fabs(w - cur) < thr) { wVotes_[sd] = 0; wDir_[sd] = 0; continue; }
+        if (std::fabs(w - cur) < 100.0) { wVotes_[sd] = 0; wDir_[sd] = 0; continue; }
+        const bool small = std::fabs(w - cur) < thr;
         const int dir = w < cur ? -1 : 1;
         if (dir != wDir_[sd]) { wVotes_[sd] = 0; wDir_[sd] = dir; }
         wExt_[sd] = wVotes_[sd] == 0 ? (float)w : (dir < 0 ? std::max(wExt_[sd], (float)w) : std::min(wExt_[sd], (float)w));
         ++wVotes_[sd];
         // ★ b101 narrowing on 4 votes (2 s), widening on 6 (3 s) — Stuart 12-03: the narrowing "just a touch slow"
+        if (small) {
+            if (wVotes_[sd] < 6) continue;
+            tgt_[sd] = std::max(autoMin_, std::min(autoMax_, tgt_[sd] + 100.0f * dir));
+            wVotes_[sd] = 0; wDir_[sd] = 0;
+            continue;
+        }
         if (holdDec_ > 0 || wVotes_[sd] < (wFirst_ ? 3 : dir < 0 ? 4 : 6)) continue;
-        tgt_[sd] = std::round(wExt_[sd] / 250.0f) * 250.0f;
+        tgt_[sd] = std::round(wExt_[sd] / 100.0f) * 100.0f;
         tgt_[sd] = std::max(autoMin_, std::min(autoMax_, tgt_[sd]));
         wVotes_[sd] = 0; wDir_[sd] = 0;
         if (sd == 1) { holdDec_ = 6; wFirst_ = false; }
@@ -1472,9 +1484,10 @@ void SyncAm::findNeighbours_(const double* Pl, const double* Pu, double floorP, 
          *  whose-band test alone puts Panjab's outer skirt from 3.65 kHz (−36 dBc, ~8 dB over the floor), and unioned
          *  with the mirror's 4.65 the wall would sit at 3.4, not the 4.5 Stuart asked for there (SAM weighs that side
          *  down above the split in any case) */
-        float cand = candOf(byMirror);
-        if (cand <= 0.0f) cand = candOf(byForeign);
+        const float candM = candOf(byMirror);
+        float cand = candM > 0.0f ? candM : candOf(byForeign);
         nbrCand_[sd] = cand;
+        if (cand > 0.0f) nbrMirror_[sd] = candM > 0.0f;
         // a move needs `need` decisions running on that side of the wall, and goes to the MOST CAUTIOUS candidate of the
         // streak (the lowest), not the last: a wandering one (3.9 / 5.4 / 5.65 / 6.15 kHz) took the wall to the last
         auto streak = [&](int need) {
@@ -1508,6 +1521,24 @@ void SyncAm::findNeighbours_(const double* Pl, const double* Pu, double floorP, 
             nbrSeen_[sd] = 0; nbrMove_[sd] = 0;
             if (nbrF_[sd] > 0.0f && ++nbrGone_[sd] >= 40) { nbrF_[sd] = 0.0f; nbrGone_[sd] = 0; }
         }
+        /* ★ b101 WHERE IN ITS BAND THE NEIGHBOUR STARTS (Stuart 12-03 14:43, 6130: AUTO at 3.8 kHz with room to ~4.1 before
+         *  the neighbour): the wall is a 250 Hz band's lower edge; the crossing is found between the band under it and
+         *  the band itself by linear interpolation of the very test that found it — the side's excess over its mirror
+         *  through 6 dB (R, ~30 s mean), or the two sides' correlation down through kForeignCorr — between the two band
+         *  centres. The edge then sits kNbrFineGuardHz (200 Hz) under that, at 100 Hz resolution. 549: +2 → +7 dB across
+         *  4.4 / 4.65 kHz puts the crossing at ~4.73, the edge 4.5 kHz, as before. */
+        //   HELD like the wall itself: it moves only when the crossing has moved more than 200 Hz (549's wandered 4.3–4.5
+        //   kHz with the 30 s means, and the fine steps followed it)
+        const int bw = (int)std::lround((nbrF_[sd] - 150.0) / 250.0);
+        if (nbrF_[sd] <= 0.0f) nbrStart_[sd] = 0.0f;
+        else if (bw >= 1 && bw < std::min(nb, 64)) {
+            double x = 0.5;
+            if (nbrMirror_[sd]) { const double r0 = R[bw - 1], r1 = R[bw]; if (r1 > r0) x = (6.0 - r0) / (r1 - r0); }
+            else { const double c0 = sideCorr_(bw - 1), c1 = sideCorr_(bw); if (c0 > c1) x = (c0 - kForeignCorr) / (c0 - c1); }
+            x = std::max(0.0, std::min(1.0, x));
+            const float st = (float)(f0(bw - 1) + 125.0 + 250.0 * x);
+            if (nbrStart_[sd] <= 0.0f || std::fabs(st - nbrStart_[sd]) > 200.0f) nbrStart_[sd] = st;
+        } else nbrStart_[sd] = nbrF_[sd];
     }
 }
 
@@ -1527,12 +1558,13 @@ double SyncAm::spurWall_(int sd) const {
 /** The top of the last whole 250 Hz band under a wall (≥ 1.5 kHz), clamped to AUTO's range; no wall: AUTO's ceiling. */
 double SyncAm::edgeUnderWall_(double wall, int nb) const {
     double e = 150.0 + 250.0 * nb;
-    if (wall < e) e = std::max(1500.0, 150.0 + 250.0 * std::floor((wall - 150.0) / 250.0));
+    // ★ b101 at 100 Hz, not the 250 Hz band grid (Stuart 12-03 14:43, 6130: "smoothly flow up and down 3.8 3.9 4.0 4.1")
+    if (wall < e) e = std::max(1500.0, 100.0 * std::floor(wall / 100.0));
     return std::max((double)autoMin_, std::min((double)autoMax_, e));
 }
 /** Narrow a side to a spur / carrier wall's edge at once (never widens; the CALM's votes for it are dropped). */
 void SyncAm::snapToWall_(int sd, double e) {
-    const float w = std::max(autoMin_, std::min(autoMax_, std::round((float)e / 250.0f) * 250.0f));
+    const float w = std::max(autoMin_, std::min(autoMax_, std::floor((float)e / 100.0f) * 100.0f));
     if (w < tgt_[sd] - 1.0f) { tgt_[sd] = w; wVotes_[sd] = 0; wDir_[sd] = 0; }
 }
 /** This detector's spur / carrier edge per side (as decideWide_ plays it: SAM and the symmetric ones take the lower). */

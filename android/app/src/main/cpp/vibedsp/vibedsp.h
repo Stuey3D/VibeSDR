@@ -3122,7 +3122,10 @@ private:
     float nbrF_[2] = {0.0f, 0.0f}, nbrCand_[2] = {0.0f, 0.0f};
     int nbrSeen_[2] = {0, 0}, nbrGone_[2] = {0, 0}, nbrMove_[2] = {0, 0}, nbrN_ = 0;
     float nbrR_[2][64] = {};              // per 250 Hz band: the side's excess over its mirror, dB, ~30 s mean
-    float nbrTo_[2] = {0.0f, 0.0f};       // the candidate a move's streak is counting (findNeighbours_)
+    float nbrTo_[2] = {0.0f, 0.0f};
+    float nbrStart_[2] = {0.0f, 0.0f};    // the held wall's interpolated start (Hz) — the edge sits kNbrFineGuardHz under it
+    bool nbrMirror_[2] = {true, true};    // that wall was found by the mirror test (else the whose-band test)
+    static constexpr double kNbrFineGuardHz = 200.0;       // the candidate a move's streak is counting (findNeighbours_)
     static constexpr double kForeignCorr = 0.25;   // findNeighbours_: under this, a band's two sides are not one programme
     bool nbrOn_ = true;
     static constexpr double kNbrGuardHz = 250.0;   // under b*: the crossover is inside the band below it (549: +2 dB there, +7 in b*)
