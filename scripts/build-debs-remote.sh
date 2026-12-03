@@ -51,6 +51,11 @@
 #   tree, so it gets the same trimmed copy the Lenovo does — never the checkout with its 9 GB of node_modules.
 # ★ Every .deb ends up in vibeserver/build/prebuilt/ (gitignored), where publish-apt-remote.sh indexes it; the
 #   build's logs stay in ~/vibeout/<arch>/ on whichever machine built it. Build trees never leave the container.
+# ★★ THE UNSTRIPPED BINARIES (12-03 — packages are stripped now, see vibeserver/linux/strip-deb-staging.cmake) stay on
+#    the machine that built them, in ~/vibeout/<arch>/debug/ (MANIFEST.txt: path, sizes, GNU build ID). Only the .deb is
+#    copied to prebuilt/, so they can never be published. That folder is emptied by the next build of the arch, so a
+#    RELEASE revision (a plain number) also keeps a copy in ~/vibeout/debug/<package name>/ — symbolise a crash
+#    report's "exe+0x…" with: addr2line -Cfe ~/vibeout/debug/<package>/usr/bin/vibeserver 0x…
 set -euo pipefail
 
 HOST="${VIBE_REMOTE_HOST:-${VIBE_X86_HOST:-192.168.86.13}}"
@@ -175,6 +180,12 @@ build_remote() {   # build_remote <arch>
   DEB="$(rsh "ls ~/vibeout/$A/vibeserver_*_$A.deb" | head -1)"
   [ -n "$DEB" ] || { echo "!! [$A] no package came out"; return 1; }
   rsync_to_host "$HOST:$DEB" "$OUT/"
+  keep_debug_remote "$A" "$(basename "$DEB" .deb)"
+}
+keep_debug_remote() {   # keep_debug_remote <arch> <package stem> — release revisions only (see the header)
+  case "$REV" in ""|*[!0-9]*) return 0 ;; esac
+  rsh "rm -rf ~/vibeout/debug/$2 && mkdir -p ~/vibeout/debug && cp -a ~/vibeout/$1/debug ~/vibeout/debug/$2" \
+    && echo "==> [$1] unstripped binaries kept in $HOST:~/vibeout/debug/$2" || echo "!! [$1] could not keep the unstripped binaries (the package is fine)"
 }
 
 # ── this Mac's half: native arm64 containers, nice 10 ──────────────────────────────────────────
@@ -200,6 +211,12 @@ build_local() {   # build_local <arch>
   DEB="$(ls "$LOUT"/vibeserver_*_"$A".deb 2>/dev/null | head -1)"
   [ -n "$DEB" ] || { echo "!! [$A] no package came out"; return 1; }
   cp "$DEB" "$OUT/"
+  case "$REV" in
+    *[!0-9]*) echo "==> [$A] unstripped binaries in $LOUT/debug" ;;
+    *) local KEEP; KEEP="$HOME/vibeout/debug/$(basename "$DEB" .deb)"
+       rm -rf "$KEEP" && mkdir -p "$(dirname "$KEEP")" && cp -R "$LOUT/debug" "$KEEP" \
+         && echo "==> [$A] unstripped binaries kept in $KEEP" || echo "!! [$A] could not keep the unstripped binaries (the package is fine)" ;;
+  esac
 }
 
 # ── both at once ───────────────────────────────────────────────────────────────────────────────

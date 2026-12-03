@@ -1938,6 +1938,24 @@ install(FILES linux/vibeserver@.service linux/vibeserver-radios.service linux/vi
     set(CPACK_VIBE_MAX_LIBC "2.35")
     set(CPACK_POST_BUILD_SCRIPTS "${CMAKE_CURRENT_SOURCE_DIR}/linux/check-deb-depends.cmake")
   endif()
+  # ★★★ STRIPPED AND xz (12-03): the armhf package reached 101.5 MB, over the 99 MB guard in build-deb.sh (GitHub hosts
+  #     the apt repository and refuses a file over 100 MB). Every ELF in the package is stripped at package time by
+  #     linux/strip-deb-staging.cmake — executables --strip-unneeded, shared libraries --strip-debug only, so OpenRSP's
+  #     exports survive — with the UNSTRIPPED copies written beside the package, never into it ($VIBE_DEBUG_OUT;
+  #     build-deb.sh: ~/vibeout/<arch>/debug). And data.tar is xz, not gzip: dpkg has read xz since 1.15.6 (2013) — every
+  #     Debian, Ubuntu, Raspbian and DietPi we install on — and vibeserver-mapdata-detail has always been xz.
+  #  ★ It is the STAGING tree that is stripped, so md5sums, Installed-Size and dpkg-shlibdeps all see the shipped files.
+  option(VIBESERVER_STRIP_PACKAGE "Strip the ELF files in the .deb (unstripped copies kept beside it)" ON)
+  if(VIBESERVER_STRIP_PACKAGE)
+    if(NOT CMAKE_STRIP)
+      message(FATAL_ERROR "VIBESERVER_STRIP_PACKAGE is on but CMake found no strip for this toolchain")
+    endif()
+    set(CPACK_VIBE_STRIP "${CMAKE_STRIP}")
+    set(CPACK_VIBE_READELF "${CMAKE_READELF}")
+    set(CPACK_PRE_BUILD_SCRIPTS "${CMAKE_CURRENT_SOURCE_DIR}/linux/strip-deb-staging.cmake")
+    message(STATUS "package: ELF files stripped at cpack time with ${CMAKE_STRIP}")
+  endif()
+  set(CPACK_DEBIAN_COMPRESSION_TYPE "xz")
   set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
   set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
       "${CMAKE_CURRENT_SOURCE_DIR}/linux/debian/preinst"

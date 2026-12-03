@@ -110,7 +110,10 @@ if [ "$PGO" = generate ]; then
   mkdir -p "$OUT/pgogen" && cp build/vibeserver build/vibeserver-bench "$OUT/pgogen/"
   chmod -R a+rwX "$OUT"; exit 0
 fi
-(cd build && nice -n 19 cpack > "$OUT/cpack.log") || { tail -30 "$OUT/cpack.log"; fail "cpack failed"; }
+# ★★★ cpack STRIPS the staged ELF files (linux/strip-deb-staging.cmake, 12-03) and keeps the UNSTRIPPED copies here,
+#     in /out/debug = ~/vibeout/<arch>/debug on the build machine: beside the package, never in it, never published.
+DBG="$OUT/debug"
+(cd build && VIBE_DEBUG_OUT="$DBG" nice -n 19 cpack > "$OUT/cpack.log") || { tail -30 "$OUT/cpack.log"; fail "cpack failed"; }
 DEB="$(ls build/vibeserver_*_"$ARCH".deb 2>/dev/null | head -1)"
 [ -n "$DEB" ] || fail "no vibeserver_*_$ARCH.deb came out of cpack ($(ls build/*.deb 2>/dev/null | tr '\n' ' '))"
 
@@ -146,6 +149,23 @@ while IFS= read -r f; do
   fi
 done < <(find "$X" -type f)
 [ "$ELVES" -gt 0 ] || fail "no ELF binaries in the package"
+# ★★★ STRIPPED AND xz (12-03 — the armhf package had reached 101.5 MB). Every executable without its symbol table, every
+#     shared library without debug info (its symbols stay: the OpenRSP export count below reads them), data.tar in xz —
+#     and the unstripped copies beside the package, not in it.
+[ "$(ar t "$DEB" | count -x 'data.tar.xz')" -eq 1 ] || fail "data.tar is not xz ($(ar t "$DEB" | tr '\n' ' '))"
+UNSTRIPPED=""
+while IFS= read -r f; do
+  d="$(file -b "$f")"
+  case "$d" in ELF*) ;; *) continue ;; esac
+  case "$f" in
+    *.so|*.so.*) [ "$(readelf -S -W "$f" | count ' \.debug_')" -eq 0 ] || UNSTRIPPED="$UNSTRIPPED ${f#"$X"}(debug)" ;;
+    *)           case "$d" in *", stripped"*) ;; *) UNSTRIPPED="$UNSTRIPPED ${f#"$X"}" ;; esac ;;
+  esac
+done < <(find "$X" -type f)
+[ -z "$UNSTRIPPED" ] || fail "not stripped:$UNSTRIPPED"
+[ -f "$DBG/MANIFEST.txt" ] && [ -f "$DBG/usr/bin/vibeserver" ] || fail "no unstripped copies in $DBG (strip-deb-staging.cmake)"
+read -r S_N S_BEFORE S_AFTER S_SAVED < "$DBG/strip-summary.txt" || fail "no $DBG/strip-summary.txt"
+[ "$S_N" -eq "$ELVES" ] || fail "$S_N ELF files stripped but $ELVES in the package"
 # ★★★ THE BUNDLED RSP DRIVER IS IN IT, AND IS THE REAL THING (OpenRSP, 2026-10-21). Not on i386 (OpenRSP does not
 #     build for i386 Linux yet — see vibeserver/CMakeLists.txt). Three ways it could be present and useless:
 #     firmware that is not what its manifest says, a service compiled against the USB STUB (libusb not found —
@@ -216,7 +236,8 @@ fi
 #   recv(&bp) stack overwrite, fixed in beta58). It cost ~40 MB per package; never let it creep back in.
 [ ! -e "$X/usr/lib/vibeserver/diag" ] || fail "usr/lib/vibeserver/diag is in the package — the memory-check build was removed"
 {
-  echo "package   $(basename "$DEB") — $(( $(stat -c %s "$DEB") / 1048576 )) MB"
+  echo "package   $(basename "$DEB") — $(awk -v b="$(stat -c %s "$DEB")" 'BEGIN{printf "%.1f MB (%d bytes)", b/1000000, b}'), data.tar.xz; guard 99.0 MB"
+  echo "stripped  $S_N ELF files: $(awk -v a="$S_BEFORE" -v b="$S_AFTER" -v c="$S_SAVED" 'BEGIN{printf "%.1f -> %.1f MB unpacked, %.1f MB saved", a/1e6, b/1e6, c/1e6}'); unstripped copies in ~/vibeout/$ARCH/debug (MANIFEST.txt)"
   echo "Depends   $DEPENDS"
   echo "ELF files $ELVES, all $WANT_ELF; highest GLIBC_ version needed: $MAXG"
   echo "vibeserver: $(file -b "$X/usr/bin/vibeserver" 2>/dev/null || echo '?')"

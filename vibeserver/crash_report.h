@@ -8,8 +8,9 @@
 //     "status=11/SEGV" and the line before it; no thread, no address, no frame. An off-target replay
 //     of the DAB service under ThreadSanitizer and AddressSanitizer (64-bit) found nothing that
 //     crashes, so the next crash has to name itself.
-//  ★★ What it prints is enough to symbolise with addr2line against the SAME .deb's binary (the armhf
-//     package ships unstripped): the faulting PC and LR as offsets from the executable's load base,
+//  ★★ What it prints is enough to symbolise with addr2line against the SAME build's UNSTRIPPED binary — the
+//     .deb ships stripped since 12-03; the build keeps the unstripped copies in ~/vibeout/<arch>/debug (MANIFEST.txt
+//     has each one's GNU build ID): the faulting PC and LR as offsets from the executable's load base,
 //     the thread's NAME (vibe-dab, vibe-dab-msc, vibe-mp2, vibe-dsp … — the threads are named, so
 //     this alone says which half of the receiver it was), the fault address, and the version.
 //  ★ Async-signal-safe throughout bar putWhere's dladdr and backtrace(), which is primed once at install so its
@@ -205,7 +206,7 @@ inline void handler(int sig, siginfo_t* si, void* uc) {
 #endif
     /* ★ backtrace() LAST: it can malloc and dlopen, and on a corrupt heap it can die — everything above has printed by
      *  then. With libgcc linked statically it usually prints nothing; the scan above is the stack that matters. */
-    put("VibeServer CRASH: backtrace (addr2line -Cfe /usr/bin/vibeserver <exe+offset>):\n");
+    put("VibeServer CRASH: backtrace (addr2line -Cfe <this build's unstripped vibeserver, from its debug/ folder> <exe+offset>):\n");
     void* frames[48];
     const int n = ::backtrace(frames, 48);
     ::backtrace_symbols_fd(frames, n, 2);
