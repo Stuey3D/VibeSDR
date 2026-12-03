@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <algorithm>
 #include <random>
@@ -353,6 +354,53 @@ int main() {
         ok(w[4] <= 5000, "AM under a 9 kHz neighbour's splatter: narrows below it (≤ 5 kHz)");
         ok(w[5] >= 5000, "SAM-U with the neighbour on the OTHER side: keeps its own sideband's width (≥ 5 kHz)");
         ok(w[6] >= 4000 && w[6] <= 5500, "ECSS-U: one-sided, fits the audio (4…5.5 kHz)");
+    }
+    /* ★★ b101 SPURS ARE A WALL (Stuart 12-03, 630 kHz SAM on the RX888: "2 symmetrical noise spikes either side of it and
+     *  auto bandwidth wanted to go wide enough that these spikes were caught in the audio; auto wanted 5.5 and 5 kHz but
+     *  4.5 kHz was the better option"). The capture (~/VibeSDR-test-audio/am-autobw-spikes-630): a pair at ±4.85 kHz,
+     *  narrow, fixed in frequency, ~−31 dBc, their level swinging −10…+16 dB about the mean over 10–30 s, and no part of
+     *  the modulation (mirror coherence 0.0–0.1). Here: the same shape on a 4.5 kHz broadcast — each line its own slow
+     *  level swing (0.15 Hz ±8 dB, 0.6 Hz ±6 dB: 12–16 dB peak to peak), a fraction of a hertz apart from the exact
+     *  mirror. Without the spur stop AUTO is carried past them; with it, 4.5 kHz. And the guard rails: the same broadcast
+     *  without spurs, and a programme TONE held at 2.67 kHz for the whole run (narrow, fixed — but in the modulation),
+     *  give exactly the widths they gave before. */
+    {
+        const double secs = 40;
+        auto make = [&](bool spurs, bool tone, unsigned seed) {
+            std::vector<std::complex<double>> z((size_t)(secs * FS), {0, 0});
+            auto prog = programme(secs, seed, 4500);
+            if (tone) for (size_t i = 0; i < prog.size(); ++i) prog[i] += 0.35 * std::sin(2 * M_PI * 2670.0 * i / FS);
+            addAm(z, prog, FC, 1.0, 0.3);
+            if (spurs) {
+                const double A = std::pow(10.0, -31.0 / 20.0) * 2.0;   // ~−25 dBc mean: they stood well clear on the night
+                for (size_t i = 0; i < z.size(); ++i) {
+                    const double t = i / FS;
+                    const double gu = std::pow(10.0, 8.0 * std::sin(2 * M_PI * 0.15 * t) / 20.0), gl = std::pow(10.0, 6.0 * std::sin(2 * M_PI * 0.6 * t + 1.0) / 20.0);
+                    z[i] += A * gu * std::polar(1.0, 2 * M_PI * (FC + 4850.3) * t + 0.4) + A * gl * std::polar(1.0, 2 * M_PI * (FC - 4849.6) * t + 2.1);
+                }
+            }
+            return toF(z, 0.04, seed + 1);
+        };
+        auto widthOf = [&](const std::vector<std::complex<float>>& iq, bool stop, M mode) {
+            if (!stop) setenv("VIBE_AMAUTO_NOSPUR", "1", 1); else unsetenv("VIBE_AMAUTO_NOSPUR");
+            const AmRun r = runAmAuto(iq, mode, FC, 14000);
+            unsetenv("VIBE_AMAUTO_NOSPUR");
+            return std::make_pair(median(r.widths, 12), *std::max_element(r.widths.begin() + 20, r.widths.end()));
+        };
+        const auto sp = make(true, false, 501), clean = make(false, false, 501), tone = make(false, true, 503);
+        const auto a0 = widthOf(sp, false, M::SAM), a1 = widthOf(sp, true, M::SAM);
+        const auto e0 = widthOf(sp, false, M::AM), e1 = widthOf(sp, true, M::AM);
+        const auto c0 = widthOf(clean, false, M::SAM), c1 = widthOf(clean, true, M::SAM);
+        const auto t0 = widthOf(tone, false, M::SAM), t1 = widthOf(tone, true, M::SAM);
+        std::printf("   ±4.85 kHz spurs, swinging: SAM %.2f → %.2f kHz (widest after 20 s %.2f → %.2f) · AM %.2f → %.2f\n",
+                    a0.first / 1000, a1.first / 1000, a0.second / 1000, a1.second / 1000, e0.first / 1000, e1.first / 1000);
+        std::printf("   no spurs: SAM %.2f → %.2f kHz · a programme tone at 2.67 kHz: %.2f → %.2f kHz\n",
+                    c0.first / 1000, c1.first / 1000, t0.first / 1000, t1.first / 1000);
+        ok(a0.first >= 5000, "without the spur stop AUTO is carried past the spurs (≥ 5 kHz — the fault on the night)");
+        ok(a1.first == 4500 && a1.second <= 4500, "SAM with the spur stop: 4.5 kHz (median after 12 s), never wider after 20 s");
+        ok(e1.first <= 4500, "AM (envelope): the same wall");
+        ok(c1.first == c0.first && c1.second == c0.second, "no spurs: the width is exactly what it was");
+        ok(t1.first == t0.first && t1.second == t0.second, "a tone IN the programme (coherent mirror) is never a spur: unchanged");
     }
     {   // retune keeps the width; AUTO off gives the listener's back
         const double secs = 30;

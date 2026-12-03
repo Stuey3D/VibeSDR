@@ -3013,6 +3013,8 @@ public:
     bool autoWide() const { return autoWide_(); }
     /** Bench: the band S/N (dB) a band must reach to be kept (default 10). */
     void setAutoKeepDb(float db) { keepLin_ = std::pow(10.0f, db / 10.0f); }
+    /** Bench: the wide AUTO's spur stop (b101, on by default) off — the A/B for test-auto-bw and the replays. */
+    void setSpurStop(bool on) { spurOn_ = on; }
     /** ★ A RETUNE: re-acquire the carrier and forget every auto-bandwidth verdict (a limit must never
      *  travel with the dial). */
     void retune();
@@ -3064,6 +3066,7 @@ private:
     void decideWide_();
     void applyWide_();
     void measureBands_();
+    void findSpurs_();
     float autoMin_ = 0.0f, autoMax_ = 0.0f, autoStart_ = 0.0f;
     float tgt_[2] = {0, 0}, app_[2] = {0, 0};   // [0] lower, [1] upper: AUTO's verdict, and the edge applied (glides to it)
     float wExt_[2] = {0, 0}; int wVotes_[2] = {0, 0}, wDir_[2] = {0, 0}, holdDec_ = 0; bool wFirst_ = true;
@@ -3073,6 +3076,13 @@ private:
     std::vector<float> bSt_[2], bMin_[2], bHist_[2];   // per 250 Hz band: short-term power, this second's minimum, 6 s of minima
     std::vector<int> binBand_;
     float coreSt_ = 0.0f, coreLt_ = 0.0f;
+    /* ★★ b101 SPURS ARE OBSTACLES, NOT PROGRAMME (Stuart 12-03, 630 kHz: a ±4.85 kHz pair took AUTO to 5–5.5 kHz). Per
+     *  FFT bin and side, a leaky count (~16 s) of the decisions that found a narrow line standing clear of its own
+     *  shoulders there — a fixed frequency accumulates, a moving note does not; the level is not asked (theirs swung
+     *  25 dB). spurF_: each side's lowest such line in the scan's range, 0 = none (decideWide_). */
+    std::vector<float> lineHits_[2];
+    float spurF_[2] = {0.0f, 0.0f};
+    bool spurOn_ = true;                  // bench: setSpurStop
     // config
     Det det_ = Det::ENV;
     double fs_ = 0.0, userEdge_ = 5000.0;
@@ -3140,7 +3150,7 @@ private:
     std::unique_ptr<ComplexFFT> mFft_;
     int mN_ = 0, mFill_ = 0, mSkip_ = 0, mHop_ = 0;
     std::vector<cf32> mBuf_, mOut_;
-    std::vector<float> mWin_, pU_, pL_, pX_;
+    std::vector<float> mWin_, pU_, pL_, pX_, pXi_;   // pXi_: Im(U·L) — b101 wide AUTO's spur test (the mirror's coherence)
     int mFrames_ = 0, sinceDecide_ = 0, decideEvery_ = 0, narrowVotes_[2] = {0, 0}, widenVotes_[2] = {0, 0};
     float narrowMax_[2] = {0, 0}, widenMin_[2] = {0, 0};
     float mAlpha_ = 0.05f;
