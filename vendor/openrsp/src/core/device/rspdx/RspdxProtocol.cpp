@@ -622,7 +622,6 @@ void Protocol::configureDownConverter()
     // hdrActive is evaluated live (hdrActiveLive()),
     // so a Dev_Fs update after a hdrEnable change switches only the DSP.
     if (hdrActiveLive()) {
-        // VibeSDR change (2026-12-03): see VIBESDR-CHANGES 5.
         // The HDR NCO and filters are built for an 8 MHz (or 6 MHz) converter; at any other fs the output is still
         // fs/4 but not centred on Frf. Say so once, on entering HDR.
         if (!dcHdr_ && fs_.fsMHz != 8.0 && fs_.fsMHz != 6.0)
