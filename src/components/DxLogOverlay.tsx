@@ -16,7 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { usePopupTheme, scrollLane, type PopupTokens } from './PopupShell';
 import { withReadAuth } from '../services/vibeAuth';
 import { DX_SORTS, dxEmptyLine, dxFooter, dxPageCount, dxQuery, dxSubline, dxSuspectLine, dxTags, dxTitle, dxTuneTarget,
-         dxWhen, dxWhere, type DxEntry, type DxPage, type DxSort, type DxTune, type DxTuneDab } from '../utils/dxLog';
+         dxPsSeen, dxWhen, dxWhere, type DxEntry, type DxPage, type DxSort, type DxTune, type DxTuneDab } from '../utils/dxLog';
 
 export default function DxLogOverlay({ visible, base, readAuth = '', ownerQuery = '', alertsOn, onAlerts, onTune, onPromoted, onClose }: {
   visible: boolean; base: string; readAuth?: string;
@@ -115,7 +115,7 @@ export default function DxLogOverlay({ visible, base, readAuth = '', ownerQuery 
                 <Text style={s.big}>{`${dxWhere(open)}${open.band === 'FM' ? ' MHz' : ''} · ${dxTitle(open)}`}</Text>
                 <Text style={s.dim}>{dxSubline(open)}</Text>
                 {!!dxSuspectLine(open) && <Text style={s.warn}>{dxSuspectLine(open)}</Text>}
-                {open.band === 'FM' && (open.psVariants?.length ?? 0) > 1 && <Text style={s.dim}>{`PS seen: ${open.psVariants!.join(' · ')}`}</Text>}
+                {!!dxPsSeen(open) && <Text style={s.dim}>{dxPsSeen(open)}</Text>}
                 {open.band === 'DAB' && (open.services?.length ?? 0) > 0 && <Text style={s.dim}>{`Services: ${open.services!.map((x) => x.label).join(' · ')}`}</Text>}
                 <Text style={s.dim}>{`First heard ${dxWhen(open.firstHeard)} · present in ${Math.round((open.presence || 0) * 100)} % of its sweeps this week`}</Text>
                 <View style={s.actions}>

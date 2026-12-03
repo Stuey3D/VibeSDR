@@ -7,6 +7,7 @@
  */
 
 import { shownOfWords } from '../../../src/utils/mapCeiling';
+import { psAsName, psDisplay, psPlaceholder } from '../../../src/utils/psPlaceholder';   // ★ "* RDS * (No Station Name)" (12-03)
 import { syncReads, bwReadText, bwEdgeText } from './deckStatus';   // ★★ b101 the readings' shared outline
 import { dabOnlyFrom } from './dabOnly';
 import { onlyModeFrom, onlyModeNote, onlyModeWhy } from './onlyMode';   // ★★ V12 the only mode — any whole-radio mode (the app reads the same)   // ★★ V12 DAB only — the rule (the app's src/services/dabOnly.ts reads the same)
@@ -179,7 +180,7 @@ import { orbOverlayFrom, orbLabelPlan } from '../../../src/utils/orbcommView';
 import { xpdrListen, xpdrOverlayFrom } from '../../../src/services/xpdr';   // ★★★ beta94 the transponder finder (its slice + arrows, LISTEN)   // ★★ 2026-11-24 the ORBCOMM slice on the waterfall   // ★★ 2026-11-24 ORBCOMM (the SATELLITE pick's attach + max_carriers)
 import { skyRadioFromBase } from '../../../src/utils/skyRadio';   // ★★ 2026-11-24 THE SKY PLOT
 import { DX_SORTS, dxEmptyLine, dxFooter, dxNewAlerts, dxPageCount, dxQuery, dxSubline, dxSuspectLine, dxTags, dxTitle,
-         dxTuneTarget, dxWhen, dxWhere, type DxAlert, type DxEntry, type DxPage, type DxSort } from '../../../src/utils/dxLog';
+         dxTuneTarget, dxPsSeen, dxWhen, dxWhere, type DxAlert, type DxEntry, type DxPage, type DxSort } from '../../../src/utils/dxLog';
 import { galleryCanTranslate, galleryGuessLanguage, galleryHintLanguage, galleryTranslatableText, galleryTranslate,
          galleryTranslateLines } from '../../../src/utils/galleryTranslate';
 import { NavtexAssembler, navtexBody, navtexFileName, navtexFileText, navtexLostPct, navtexStationWhy, navtexTitle, type NavtexPlace } from '../../../src/utils/navtex';
@@ -4964,6 +4965,7 @@ let rdsPsRaw = '';
  *  bookmark lookups match on it. Same rule as the app's withCall (SDRScreen). ADV RDS shows them in its own row. */
 let rdsCall = '';
 function withCall(name: string): string {
+  if (rdsCall && psPlaceholder(name)) return rdsCall;   // ★ an encoder-default PS ("* RDS *") is no name — the call letters are (12-03)
   if (!rdsCall || (name && !psStab.rotating)) return name;
   // ★ A rotation that has not yet come round cleanly is only its latest piece — the call letters say more (WLZX).
   if (!psStab.settled) return rdsCall;
@@ -4995,6 +4997,9 @@ function armPsTick() {
   }, due + 20);
 }
 let rdsText = '';   // RDS RadioText — the message, distinct from the PS name
+/** ★★ The RDS name as DRAWN in text: an encoder-default PS ("* RDS *", Sloper's 101.0, Stuart 12-03) is shown as received
+ *  and labelled — "* RDS * (No Station Name)" (src/utils/psPlaceholder.ts). rdsName itself stays the raw value. */
+function rdsShown(): string { return psPlaceholder(rdsName) ? psDisplay(rdsName) : rdsName; }
 let rdsIso = '';        // transmitter country, from RDS ECC + PI
 let rdsLogoUrl = '';    // resolved station logo (radio-browser)
 /** ★ Which PI the current logo belongs to. The PI identifies the STATION; the PS is a label it
@@ -5584,7 +5589,7 @@ function updateVts() {
 
   // RDS wins — it's the station telling you who it is, rather than us guessing
   // from a bookmark that happens to be nearby.
-  let name = rdsName;
+  let name = rdsShown();   // ★ a placeholder PS labelled (12-03)
   let flag = rdsName ? isoToFlag(rdsIso) : '';
   let src = '';
   let logo = rdsName ? rdsLogoUrl : '';
@@ -5754,7 +5759,7 @@ function updateVts() {
     : fdvOn ? { name }
     : m17On ? { name, text: m17Text }
     : dvOn ? { name, text: dvText }
-    : { id: vtsHex(rdsPi), idLabel: 'PI', name: rdsName, text: rdsName ? rdsText : '' };
+    : { id: vtsHex(rdsPi), idLabel: 'PI', name: rdsShown(), text: rdsName ? rdsText : '' };
   setClass(vts, 'line', lineMode);
   applyVtsScroll(lineMode);
   // ★★ Static content gets a life; live RDS does not. A PI-only identification counts as live —
@@ -6026,7 +6031,7 @@ async function resolveRdsLogoBest(iso: string) {
   // ★ Only the opening of the RadioText: the station name, not the track.
   const rtHead = rdsText.split(/[-–|:]/)[0].trim().split(/\s+/).slice(0, 4).join(' ');
   const seen = new Set<string>();
-  for (const cand of [longPs, rdsName, rtHead]) {
+  for (const cand of [longPs, psAsName(rdsName), rtHead]) {   // ★ never look up a logo for "* RDS *" (12-03)
     const name = (cand || '').trim();
     if (name.length < 3 || seen.has(name.toLowerCase())) continue;
     seen.add(name.toLowerCase());
@@ -13906,7 +13911,7 @@ function updateMediaSession() {
     ? (dabState.services.find(x => x.sid === dabState!.sid)?.label || dabState.label || '')
     : '';
   const modeText = dabOn ? 'DAB' : adsbOn ? 'ADS-B' : modeLegend(spec.mode);
-  const station = dabSvc || rdsName || $('vtsName').textContent || '';
+  const station = dabSvc || rdsShown() || $('vtsName').textContent || '';
   // Artwork: the RTL-TCP art the app uses, so Now Playing looks the same whether
   // you're listening on the phone or in the browser. If the station has an RDS
   // logo, prefer that — it's a picture of what you're actually hearing.
@@ -15142,7 +15147,7 @@ function initBookmarks() {
   //   listener. Fixed 2026-08-07; this comment is the one that described the old behaviour.
   $('bmAddServer').onclick = async () => {
     if (!spec) return;
-    const name = nameEl.value.trim() || rdsName || `${(spec.frequency / 1e6).toFixed(3)} MHz`;
+    const name = nameEl.value.trim() || rdsShown() || `${(spec.frequency / 1e6).toFixed(3)} MHz`;   // ★ placeholder labelled (12-03)
     const ok = await saveToServer(spec.frequency, name, spec.mode, spec.bandwidthLow, spec.bandwidthHigh);
     $('bmMsg').textContent = ok
       ? `Saved "${name}" on the receiver`
@@ -18735,7 +18740,8 @@ function renderRds() {
   // anyone doing hex arithmetic to match a log entry (Stuart, 2026-07-27).
   $('rxPi').textContent  = rdsPi > 0 ? `${piHex(rdsPi)} · ${rdsPi}` : dash;
   // ★ The PS as it is ON AIR, not the stabilised display name — this is the instrument.
-  $('rxPs').textContent  = rdsPsRaw || rdsName || dash;
+  // ★ …labelled when it is only the encoder's default ("* RDS * (No Station Name)", 12-03) — still exactly as received.
+  $('rxPs').textContent  = psDisplay(rdsPsRaw) || rdsShown() || dash;
   $('rxRt').textContent  = rdsText || dash;
   // ★ RT+ — the tags point INTO RadioText, so they can only appear once group 3A has
   // announced which group carries them. That announcement is infrequent, which is why this
@@ -18776,7 +18782,7 @@ function renderRds() {
   const eons = rdsExt?.eon ?? [];
   $('rxEon').textContent = eons.length
     ? eons.map(e => {
-        const ps = e.ps.trim();
+        const ps = psDisplay(e.ps);   // ★ a sister station's placeholder PS labelled too (12-03)
         const f = e.af ? ` ${(e.af / 1000).toFixed(1)}` : '';
         return `${ps || e.pi}${f}${e.ta === 1 ? ' [TA]' : ''}`;
       }).join('  ')
@@ -21658,7 +21664,7 @@ async function openDxEntry(id: number) {
   body.innerHTML = '';
   const para = (t: string) => { if (!t) return; const p = document.createElement('p'); p.textContent = t; body.appendChild(p); };
   para(dxSuspectLine(e));
-  if (e.band === 'FM' && e.psVariants && e.psVariants.length > 1) para(`PS seen: ${e.psVariants.join(' · ')}`);
+  if (dxPsSeen(e)) para(dxPsSeen(e));   // ★ placeholders labelled, as the title (12-03)
   if (e.band === 'DAB' && e.services && e.services.length) para(`Services: ${e.services.map((s) => s.label).join(' · ')}`);
   para(`First heard ${dxWhen(e.firstHeard)} · present in ${Math.round((e.presence || 0) * 100)} % of its sweeps this week`);
   const tbl = document.createElement('table');

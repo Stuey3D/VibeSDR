@@ -37,6 +37,7 @@ import StationLogo from './StationLogo';
 import { mpxPowerParts } from '../services/mpxPower';
 import { scrollLane, SCROLL_LANE } from '../constants/popupTokens';
 import { advRdsPlotLayout } from '../utils/advRdsPlotLayout';
+import { psAsName, psDisplay } from '../utils/psPlaceholder';   // ★ "* RDS * (No Station Name)" (12-03)
 
 /* ★★ THE PALETTE IS THE SHELL'S (DecoderShell, brief §10.1), and it is LIVE: every component reads
  *  `useDecoderStyles(makeStyles)`, so a chassis / colour / Decoder-background change reaches the
@@ -1139,7 +1140,8 @@ export default function AdvRdsPanel(p: AdvRdsPanelProps) {
               forces a conversion by hand at the very moment someone is logging a catch. */}
           <Row raw={raw} label="PI"
                value={p.pi ? `${p.pi} · ${piNum}` : DASH} />
-          <Row raw={raw} label="Station"     value={p.ps || DASH} />
+          {/* ★ Exactly as received — and labelled when it is only the encoder's default ("* RDS * (No Station Name)", 12-03). */}
+          <Row raw={raw} label="Station"     value={psDisplay(p.ps) || p.ps || DASH} />
           <Row raw={raw} label="Type"        value={ptyTxt}
                conf={(x?.pty ?? -1) >= 0} />
           <Row raw={raw} label="Flags"       value={flags.length ? flags.join(' · ') : DASH}
@@ -1192,7 +1194,7 @@ export default function AdvRdsPanel(p: AdvRdsPanelProps) {
           {/* EON — the sister stations. TA on one of them is why a car radio switches over. */}
           <Row raw={raw} label="Other networks" value={eons.length
             ? eons.map(e => {
-                const ps = e.ps.trim();
+                const ps = psDisplay(e.ps);   // ★ a sister station's placeholder PS labelled too (12-03)
                 const f = e.af ? ` ${(e.af / 1000).toFixed(1)}` : '';
                 return `${ps || e.pi}${f}${e.ta === 1 ? ' [TA]' : ''}`;
               }).join('  ')
@@ -1355,9 +1357,10 @@ export default function AdvRdsPanel(p: AdvRdsPanelProps) {
             landing on the decision line, and the errors follow.
           </Text>
 
-          {!!p.ps && (
+          {/* ★ Never a name search for "* RDS *" (12-03) — a logo already found by identity still shows. */}
+          {(!!psAsName(p.ps) || (!!p.ps && !!p.logoUri)) && (
             <View style={s.logoWrap}>
-              <StationLogo name={p.ps} itu={p.countryIso} size={72} uri={p.logoUri} />
+              <StationLogo name={psAsName(p.ps)} itu={p.countryIso} size={72} uri={p.logoUri} />
             </View>
           )}
           </View>

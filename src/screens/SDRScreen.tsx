@@ -382,6 +382,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { noteRecordingServer } from '../services/recordingsIndex';
 import { crumb } from '../services/crumbs';
 import { PsStabiliser } from '../services/psStabiliser';
+import { psAsName, psDisplay, psPlaceholder } from '../utils/psPlaceholder';   // ★ "* RDS * (No Station Name)" (12-03)
 import { safeUrl, HTTP_SCHEMES } from '../utils/safeUrl';
 import { TABLET_MIN_SIDE, isFoldedFrontWindow, isFrontScreenWindow, UiWindowOverride } from '../hooks/useUiScale';
 import { useReservedRegions, avoidRects, clearBelow, rightLimitAt, deckClearance, namePlacement } from '../hooks/useReservedRegions';
@@ -3591,6 +3592,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const liveCallRef = useRef<string | undefined>(undefined);
   const withCall = (name: string | undefined): string | undefined => {
     const call = liveCallRef.current;
+    if (call && psPlaceholder(name)) return call;   // ★ an encoder-default PS ("* RDS *") is no name — the call letters are (12-03)
     if (!call || (name && !psStab.current.rotating)) return name;
     // ★ A rotation that has not yet come round cleanly is only its latest piece (a PS carrying song titles takes the
     //   length of the song to repeat): the derived call letters alone — clean, and what the bookmarks match on (WLZX).
@@ -3600,6 +3602,11 @@ export default function SDRScreen({ route, navigation }: Props) {
     //   letters lead it unless it already carries them ("WLZX-FM").
     return name.includes(call) ? name : `${call} ${name}`;
   };
+  /** ★★ An RDS name as DRAWN in text (Stuart 12-03): an encoder-default PS ("* RDS *", Sloper's 101.0) is shown as received
+   *  and labelled — "* RDS * (No Station Name)" (utils/psPlaceholder.ts). liveStation.name stays the raw value; a DAB
+   *  label or a DMR caller is never touched; and a VFD strip is given the raw name (VTSBar draws `name` on the glass). */
+  const rdsShownName = (n: string | undefined): string | undefined =>
+    n && liveBadgeRef.current === 'RDS' && psPlaceholder(n) ? (psDisplay(n) || n) : n;
   const psStationKey = (pi: string | undefined) =>
     pi ? `pi:${pi}` : `f:${Math.round((tuneRef.current.frequency || 0) / 100000)}`;
   /** A held change (see PsStabiliser.nextDueIn) lands on its own timer, with no RDS frame needed. */
@@ -15136,7 +15143,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     }
     // ★ Only a real PS names the station for the menu — RadioText is a scrolling message, not
     // an identity, and putting it here would offer "…We love the 80s…" as a bookmark name.
-    if (name) { setVtsMenuName(name); setVtsMenuFreq(status.frequency); }
+    if (name) { setVtsMenuName(rdsShownName(name) ?? name); setVtsMenuFreq(status.frequency); }
     // RDS: append the scrolling radiotext after the station name (the VTS bar
     // marquees overflow). e.g. "BBC Nhtn — BBC Radio Northampton …We love …".
     // ★ The parts travel SEPARATELY (name / rt / id) so a VFD can fold each for its own glass.
@@ -15173,7 +15180,9 @@ export default function SDRScreen({ route, navigation }: Props) {
       vtsKey.current++;
       // Live server data (RDS/DMR/DAB) holds on screen until it changes/clears
       // — only the static bookmark/band notifs time out. Badge flags the source.
-      setVtsNotif({ key: vtsKey.current, name: display, rt, id: vtsId || undefined, idLabel: isDab ? 'SId' : 'PI',
+      const nameShown = rdsShownName(display);
+      setVtsNotif({ key: vtsKey.current, name: display, nameShown: nameShown !== display ? nameShown : undefined,
+                    rt, id: vtsId || undefined, idLabel: isDab ? 'SId' : 'PI',
                     kind: 'station-on', hold: true, badge: liveBadgeRef.current ?? (vtsId ? 'RDS' : undefined), flag, logoUrl,
                     annunciators, dab });
     }
@@ -15194,7 +15203,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   // the transmitter's country outright. Refusing to look it up outside WFM meant the
   // browser client showed logos for stations the app wouldn't.
   useEffect(() => {
-    const name = liveStation.name?.trim();
+    // ★ Never a logo lookup for an encoder-default PS ("* RDS *", 12-03): no name at all, so the PI / RadioDNS path decides.
+    const name = (liveBadgeRef.current === 'RDS' ? psAsName(liveStation.name) : liveStation.name?.trim()) || undefined;
     const iso = validIso(liveStation.countryIso) ? liveStation.countryIso!.toUpperCase() : '';
     // ★★ THE KEY MUST NAME EVERYTHING THE ANSWER DEPENDS ON. It was name+country, but the
     //    identity lookup is keyed on the PI, the ECC and the FREQUENCY — RadioDNS answers per
@@ -15213,7 +15223,9 @@ export default function SDRScreen({ route, navigation }: Props) {
     const station = `${liveStation.pi ?? ''}|${Math.round((status.frequency || 0) / 100000)}`;
     const stationChanged = station !== lastLiveLogoStation.current;
     lastLiveLogoStation.current = station;
-    if (!name) { setLiveLogo(null); return; }
+    // ★ A placeholder PS withheld as a name still lets the PI ask by identity (12-03); otherwise no name, no lookup, as before.
+    const piOnly = !name && !!liveStation.pi && liveBadgeRef.current === 'RDS' && !!liveStation.name?.trim() && psPlaceholder(liveStation.name);
+    if (!name && !piOnly) { setLiveLogo(null); return; }
     if (stationChanged) setLiveLogo(null);
     // ★ The FREQUENCY goes with the PI, because RadioDNS is keyed on the BEARER — one PI can be
     //   on several transmitters and the SPI lists each by frequency. Without it the identity
@@ -15247,7 +15259,7 @@ export default function SDRScreen({ route, navigation }: Props) {
      *  on disk and drawn at once next time — it used to be drawn from the network on every tune, and a held logo is
      *  asked about at most daily (Stuart, 2026-10-30: "cache the logos and only change them when a new one is published"). */
     resolveStationLogo({
-      pi: liveStation.pi, name, iso: iso || undefined, freqHz: status.frequency || undefined, server: askServer,
+      pi: liveStation.pi, name: name ?? '', iso: iso || undefined, freqHz: status.frequency || undefined, server: askServer,
     }).then((url) => {
       /* ★★★ A MISS MUST NOT ERASE A LOGO WE ALREADY HAVE (2026-09-22) — the same fault as the web
        *  client's. The key contains the NAME, and a station that marquees its PS changes that every
@@ -15307,7 +15319,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       // keep the freq/step title with the band/bookmark as the artist.
       let title: string, artist: string;
       if (liveStationRef.current) {
-        title = liveStationRef.current;
+        title = rdsShownName(liveStationRef.current) ?? liveStationRef.current;   // ★ "* RDS * (No Station Name)" (12-03)
         artist = `VibeSDR · ${fqLine}`;
       } else {
         const nearest = findNearest(vtsBookmarks.current, hz);

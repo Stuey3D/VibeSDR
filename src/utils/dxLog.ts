@@ -11,6 +11,8 @@
  * ★ Text from the air (PS, labels) is only ever put in the page as text, never as HTML.
  */
 
+import { psDisplay } from './psPlaceholder.ts';
+
 export type DxClass = 'dx' | 'local' | 'suspect' | 'provisional';
 export type DxSort = 'last' | 'first' | 'peak' | 'times';
 
@@ -91,8 +93,14 @@ export function dxWhere(e: DxEntry): string {
 /** An FM station logged without RDS (no PI to show). */
 export function dxNoRds(e: DxEntry): boolean { return e.band === 'FM' && (e.rds === false || e.pi === '0000'); }
 export function dxTitle(e: DxEntry): string {
-  if (e.band === 'FM') return (e.ps || '').trim() || (dxNoRds(e) ? 'No RDS' : `PI ${e.pi}`);
+  // ★ An encoder-default PS ("* RDS *") is shown as received, labelled "(No Station Name)" — psPlaceholder.ts (12-03)
+  if (e.band === 'FM') return psDisplay(e.ps) || (dxNoRds(e) ? 'No RDS' : `PI ${e.pi}`);
   return (e.ensemble || '').trim() || `EId ${e.eid}`;
+}
+/** "PS seen: …" — every PS the station sent, placeholders labelled as in the title; '' when it sent only one. */
+export function dxPsSeen(e: DxEntry): string {
+  if (e.band !== 'FM' || !e.psVariants || e.psVariants.length < 2) return '';
+  return `PS seen: ${e.psVariants.map((v) => psDisplay(v) || v).join(' · ')}`;
 }
 /** The tags beside the title, in order: LIVE NOW, the class (never "DX" — that is the default), PROMOTED. */
 export function dxTags(e: DxEntry): string[] {

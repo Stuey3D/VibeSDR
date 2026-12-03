@@ -44,7 +44,9 @@ export async function resolveStationLogo(
   //        off to radio-browser's artwork for a station whose broadcaster publishes its own.
   //     ★ This is the app's PRIMARY case, not an edge one: driving local hardware there is no
   //       server to ask, so the in-app lookup is the only route to identity-keyed artwork.
-  if (!name && !(pi && ecc && freqHz)) return null;
+  // ★ No name (an encoder-default PS like "* RDS *" is withheld as a name, 12-03): the PI alone still reaches the
+  //   server's identity answer, which works out the ECC itself.
+  if (!name && !(pi && (ecc || opts.server) && freqHz)) return null;
   const cIso = (iso || receiverIso() || '').toUpperCase();
   const key = pi ? fmLogoKey(pi, cIso, freqHz) : nameLogoKey(name, iso);
   // ★ The frequency-less key the pre-V12 store used (migrated): drawn while the bearer's own entry is first resolved.

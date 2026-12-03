@@ -31,6 +31,7 @@ import { DSC_ALL, dscTuneFor } from './dscChannels.ts';
 import { NAVTEX_BANDS_KHZ } from './navtexStations.generated.ts';
 import { RTTY_WEATHER } from './rttySpec.ts';
 import { DAB_BLOCKS } from '../services/dabBlocks.ts';
+import { psDisplay, psPlaceholder } from './psPlaceholder.ts';
 
 /** Decoder ids, as the decoder panel names them (decoderBands.ts DECODER_PLACES). '' = no decoder (a voice service). */
 export type KnownDecoder = 'rtty' | 'wefax' | 'navtex' | 'dsc' | 'spots' | 'time' | 'hfdl' | 'cw' | '';
@@ -377,7 +378,9 @@ export function bookmarkSignals(personal: readonly BookmarkRow[], server: readon
   const cand: KnownSignal[] = [];
   const add = (b: BookmarkRow, prio: number, src: KnownSignal['src']) => {
     if (!(b.frequency > 0) || !Number.isFinite(b.frequency)) return;
-    const label = bookmarkLabel(b.name);
+    // ★ A name the receiver LEARNT off the air that is only the encoder's default PS ("* RDS *") is labelled, whole — the
+    //   note is the point, so it is not cut to the 16 characters (psPlaceholder.ts, 12-03). A name a person typed is theirs.
+    const label = src === 'learnt' && psPlaceholder(b.name) ? psDisplay(b.name) : bookmarkLabel(b.name);
     if (!label) return;
     cand.push({ hz: Math.round(b.frequency), label, dec: '', dialHz: Math.round(b.frequency), mode: bmMode(b.mode), prio, src });
   };
@@ -463,14 +466,15 @@ export function dxDialName(e: DxDialEntry): string {
     return [e.block ?? '', ens || (e.eid ? `EId ${e.eid}` : '')].filter(Boolean).join(' ');
   }
   const ps = String(e.ps ?? '').replace(/\s+/g, ' ').trim();
-  if (ps) return ps;
+  if (ps) return psDisplay(ps);   // ★ "* RDS * (No Station Name)" for an encoder default (12-03)
   if (e.rds !== false && e.pi && e.pi !== '0000') return `PI ${e.pi}`;
   return dxFmChannel(e.freqKhz ?? 0, e.range);
 }
 /** "RNE 1 · DX · 2 h ago" — the name (bookmarkLabel's length), the tag, when. Shortened from the END when the rows run
  *  out, so the name goes last of all; the italic and the colour still say DX. */
 export function dxDialLabel(e: DxDialEntry, nowS: number): string {
-  return `${bookmarkLabel(dxDialName(e))} · DX · ${dxDialAgo(e.lastHeard, nowS)}`;
+  const name = dxDialName(e);
+  return `${e.band !== 'DAB' && psPlaceholder(e.ps) && e.ps ? name : bookmarkLabel(name)} · DX · ${dxDialAgo(e.lastHeard, nowS)}`;
 }
 /** Where a DX catch sits (Hz): the FM channel, or the DAB block's centre (the server's freqKhz, else Band III's table). */
 function dxDialHz(e: DxDialEntry): number {

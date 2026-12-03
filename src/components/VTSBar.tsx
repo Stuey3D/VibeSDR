@@ -42,6 +42,10 @@ import { vtsIdText, vtsJoin, vtsLineSegments, vtsStationText, type VtsIdLabel } 
 export interface VtsNotifData {
   key:        number;   // bump to re-trigger even with identical text
   name:       string;
+  /** ★ The name as TEXT, when it differs from `name`: an encoder-default RDS PS labelled, "* RDS * (No Station Name)"
+   *  (utils/psPlaceholder.ts, Stuart 12-03). The plain bar draws this; a VFD (dot / seg) draws `name` — the PS exactly as
+   *  received, nothing appended to the glass. */
+  nameShown?: string;
   /** ★ LIVE station line (2026-10-01): the message (RDS RadioText / DAB DLS) and the identity (RDS PI /
    *  DAB SId, hex), kept APART from `name` so the bar composes "PI: C363 / Name: RadioText" itself —
    *  vtsLine.ts, the same file the web client uses — and a VFD can fold each part for its glass. */
@@ -338,7 +342,7 @@ export default function VTSBar({ notif, bottom, serverType, onHeight, freqLabel 
   const offsetFont = COL.style === 'seg' ? FONT_HYPER : COL.font;
   const offsetText = COL.style === 'dot' ? toUpperDisplay(shown.offset ?? '') : shown.offset;
   // ★ The scrolling line as tagged runs — the identity drawn in the sub colour, the rest as the name.
-  const runs = vtsLineSegments({ id: shown.id, idLabel: shown.idLabel, name: shown.name, text: shown.rt });
+  const runs = vtsLineSegments({ id: shown.id, idLabel: shown.idLabel, name: shown.nameShown ?? shown.name, text: shown.rt });
 
   return (
     // ★★ TWO VIEWS, NOT ONE, PURELY SO THE BAR CAN BE CAPPED AND CENTRED. The outer one does the
@@ -510,7 +514,7 @@ export default function VTSBar({ notif, bottom, serverType, onHeight, freqLabel 
 /** What a held bar's scroll restarts on: the WORDS (identity, name, message, sub-line) — never a
  *  logo or flag landing under the same words. */
 function lineKey(n: VtsNotifData): string {
-  return `${n.id ?? ''}|${n.name}|${n.rt ?? ''}|${n.secondary ?? ''}`;
+  return `${n.id ?? ''}|${n.nameShown ?? n.name}|${n.rt ?? ''}|${n.secondary ?? ''}`;
 }
 
 /**
