@@ -43,6 +43,8 @@ import { AudioSelfHeal, type HealDecision } from '../../../src/services/audioSel
 import { VS_SQL_OFF, vsSqlOn } from '../../../src/services/vibeSquelch';
 import { initSegment, mediaSegment } from './fmp4';
 import { heartbeat } from './keepAlive';
+import { parseNrFrame, type ClientNrWant } from './clientNr';
+import { VOICENR_WASM_BUILT } from './generated/voicenrWasmBuilt';
 import { guard, guardCallbacks, guardJson, noteFault } from '../../../src/services/faultLog';
 
 /** How much audio to hold before playout starts, in seconds. This is also very nearly
@@ -336,6 +338,60 @@ let rawOpus = false;
 //   'freeze' ignores the socket entirely (a half-open link) — both until the socket is reopened.
 let fault = '';
 
+/* ★★★ b101 CLIENT NR ON A SHARED TUNER (clientNr.ts — ONE RULE, TWO READERS: parseNrFrame and the freshness rule are
+ *  copied from there, change both or neither). Format 6 carries the AGC gain / carrier / SNR in front of the Opus packet;
+ *  VoiceNR (WebAssembly, posted in as a compiled Module the first time NR or the notch is switched on) runs on a decoded
+ *  frame ONLY when that frame carried them. While they are not arriving (>1 s) or the engine is not here, this says
+ *  at:'server' and the server runs this listener's NR — never NR run blind (Stuart 12-02). */
+const cnr = { want: { nr: false, strength: 0.5, auto: false, notch: false }, ex: null, mem: null, h: 0,
+              lastSideAt: -1e12, at: 'server', pend: new Map(), lastLiveAt: 0 };
+function cnrParse(buf) {
+  const u = new Uint8Array(buf);
+  const L = u[7];
+  if (buf.byteLength < 8 + L || L < 8) return null;
+  const dv = new DataView(buf, 8, L);
+  const q = (o, nanOk) => { const v = dv.getInt16(o, true); return nanOk && v === -32768 ? NaN : v / 100; };
+  const side = { gainDb: q(0, false), carrierDb: q(2, true), snrDb: q(4, true), flags: dv.getUint8(6) };
+  const inner = new Uint8Array(6 + buf.byteLength - 8 - L);
+  inner[0] = u[0]; inner[1] = u[6]; inner.set(u.subarray(2, 6), 2); inner.set(u.subarray(8 + L), 6);
+  return { side, inner: inner.buffer };
+}
+function cnrFrame(hasSide) {
+  const now = Date.now();
+  if (hasSide) cnr.lastSideAt = now;
+  const at = cnr.ex && now - cnr.lastSideAt <= 1000 ? 'client' : 'server';
+  if (at !== cnr.at) { cnr.at = at; self.postMessage({ type: 'cnrAt', at }); }
+}
+function cnrLoad(mod) {
+  const imports = { wasi_snapshot_preview1: { fd_write: () => 0, fd_close: () => 0, fd_seek: () => 0, fd_fdstat_get: () => 0,
+                                              proc_exit: () => { throw new Error('voicenr exit'); }, environ_get: () => 0,
+                                              environ_sizes_get: () => 0, clock_time_get: () => 0 },
+                    env: {} };
+  WebAssembly.instantiate(mod, imports).then((inst) => {
+    const ex = inst.exports;
+    if (ex._initialize) ex._initialize();
+    cnr.h = ex.vnr_create(48000);
+    cnr.mem = ex.memory;
+    cnr.ex = ex;
+  }).catch((e) => self.postMessage({ type: 'fault', kind: 'voicenr', why: String(e && e.message || e) }));
+}
+/** VoiceNR / the notch on one decoded frame's mono, in place; true when it ran (the caller then plays l for both ears). */
+function cnrApply(l, side) {
+  if (!cnr.ex || !side || !(side.flags & 2)) return false;
+  const doNr = cnr.want.nr && !(side.flags & 4), doNotch = cnr.want.notch && !(side.flags & 8);
+  if (!doNr && !doNotch) return false;
+  const ex = cnr.ex, n = l.length;
+  const p = ex.vnr_buffer(cnr.h, n);
+  if (!p) return false;
+  ex.vnr_set(cnr.h, cnr.want.strength, cnr.want.auto ? 1 : 0, side.gainDb, side.carrierDb, side.snrDb, side.flags & 1);
+  new Float32Array(cnr.mem.buffer, p, n).set(l);
+  ex.vnr_process(cnr.h, n, doNr ? 1 : 0, doNotch ? 1 : 0);
+  l.set(new Float32Array(cnr.mem.buffer, p, n));
+  const now = Date.now();
+  if (doNr && cnr.want.auto && now - cnr.lastLiveAt >= 500) { cnr.lastLiveAt = now; self.postMessage({ type: 'cnrLive', live: ex.vnr_live(cnr.h) }); }
+  return true;
+}
+
 function toFloat(pcm, ch, frames) {
   const l = new Float32Array(frames);
   const r = new Float32Array(frames);
@@ -347,9 +403,21 @@ function toFloat(pcm, ch, frames) {
   return [l, r];
 }
 
-function emit(pcm, ch) {
+function emit(pcm, ch, side) {
   const frames = Math.floor(pcm.length / Math.max(1, ch));
   if (frames <= 0) return;
+  // ★ b101 the listener's own NR first, so the recorder and the speaker both get what they hear
+  if (side && cnr.ex) {
+    const [l] = toFloat(pcm, ch, frames);
+    if (cnrApply(l, side)) {
+      const out = new Int16Array(frames * ch);
+      for (let i = 0; i < frames; i++) {
+        let v = Math.round(l[i] * 32767); v = v < -32768 ? -32768 : (v > 32767 ? 32767 : v);
+        for (let c = 0; c < ch; c++) out[i * ch + c] = v;
+      }
+      pcm = out;
+    }
+  }
   // ★ The recorder lives on the page and taps PCM BEFORE the node, so a recording stays perfect
   //   even when playout is not. Forward it ONLY while recording (or while the RECORD BUFFER is on —
   //   the page says which with one 'rec' flag), so the ordinary case never pays.
@@ -385,8 +453,10 @@ function ensureDec(ch) {
           pcm[i*nc + c] = v < -32768 ? -32768 : (v > 32767 ? 32767 : v);
         }
       }
+      const side = cnr.pend.get(ad.timestamp);   // ★ b101 the values its packet carried (format 6), if any
+      if (side !== undefined) cnr.pend.delete(ad.timestamp);
       ad.close();
-      emit(pcm, nc);
+      emit(pcm, nc, side);
     },
     error: (e) => self.postMessage({ type: 'decoderFailed', why: String(e && e.message || e) }),
   });
@@ -395,12 +465,20 @@ function ensureDec(ch) {
 
 function onFrame(buf) {
   if (buf.byteLength < 6) return;
-  const dv = new DataView(buf);
-  const channels = dv.getUint8(0);
-  const format = dv.getUint8(1);
+  let dv = new DataView(buf);
+  let channels = dv.getUint8(0);
+  let format = dv.getUint8(1);
   if (fault === 'freeze') return;
   self.postMessage({ type: 'bytes', n: buf.byteLength, f: format });
   if (fault === 'drop') return;
+  // ★ b101 format 6 = an ordinary frame with this listener's NR values in front (clientNr.ts)
+  let side = null;
+  if (format === 6) {
+    const p = cnrParse(buf);
+    if (!p) return;
+    side = p.side; buf = p.inner; dv = new DataView(buf); channels = dv.getUint8(0); format = dv.getUint8(1);
+  }
+  if (format === 3 || format === 0) cnrFrame(!!side);
   if (format === 3) {
     const ch = channels || 1;
     // ★ Raw mode: the page's media element decodes. Decode here too ONLY while recording, and
@@ -415,12 +493,13 @@ function onFrame(buf) {
     }
     try {
       ensureDec(ch);
+      if (side) { cnr.pend.set(ts, side); if (cnr.pend.size > 200) cnr.pend.clear(); }
       dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: ts, duration: 20000, data: buf.slice(6) }));
       ts += 20000;
     } catch (e) { self.postMessage({ type: 'decoderFailed', why: String(e && e.message || e) }); }
     return;
   }
-  if (format === 0) { emit(new Int16Array(buf, 6, (buf.byteLength - 6) >> 1), channels); return; }
+  if (format === 0) { emit(new Int16Array(buf, 6, (buf.byteLength - 6) >> 1), channels, side); return; }
   /* ★★★ DAB+ (format 4) GOES TO THE PAGE, BUT THE SOCKET STAYS HERE. It cannot be decoded in a
    *  worker: the AAC path negotiates a decoder configuration, falls back between 960 and 1024
    *  frame lengths, and falls back again to MediaSource — which needs an <audio> element and a
@@ -511,10 +590,13 @@ self.onmessage = (e) => {
   else if (d.type === 'reset') {
     if (fault === 'decoder') fault = '';
     if (dec) { try { dec.close(); } catch (err) {} }
-    dec = null; decCh = 0; ts = 0;
+    dec = null; decCh = 0; ts = 0; cnr.pend.clear();
     if (d.sinkPort) sink = d.sinkPort;
   }
   else if (d.type === 'fault') { fault = d.kind || ''; }
+  // ★ b101 the listener's NR choice, and the engine (a compiled WebAssembly.Module) the first time it is wanted
+  else if (d.type === 'cnrWant') { cnr.want = d.want; }
+  else if (d.type === 'cnrWasm') { if (!cnr.ex && d.module) cnrLoad(d.module); }
   else if (d.type === 'rec')  { recording = !!d.on; }
   else if (d.type === 'close'){
     closedByUs = true;
@@ -959,6 +1041,41 @@ export class AudioPlayer {
   /** The Worker that owns the socket and the decoder when this browser can support it — see
    *  WORKER_SRC. Null means the legacy main-thread path is running instead. */
   private worker: Worker | null = null;
+  /* ★★★ b101 CLIENT NR on a shared tuner (clientNr.ts). Where this listener's NR runs right now — 'client' only while the
+   *  Worker has the engine AND the server's per-frame values are arriving; the page re-sends nr / notch with it. */
+  cnrAt: 'client' | 'server' = 'server';
+  /** Adaptive NR's strength in use on the client engine (−1 = not running here) — the status badge's live level. */
+  cnrLive = -1;
+  onClientNrAt?: (at: 'client' | 'server') => void;
+  private cnrWant: ClientNrWant = { nr: false, strength: 0.5, auto: false, notch: false };
+  private cnrModule: WebAssembly.Module | null = null;
+  private cnrLoading = false;
+  /** The listener's NR choice. The engine (WebAssembly) is fetched the first time NR or the notch is switched on. */
+  setClientNr(want: ClientNrWant) {
+    this.cnrWant = { ...want };
+    if (!want.auto || !want.nr) this.cnrLive = -1;
+    try { this.worker?.postMessage({ type: 'cnrWant', want: this.cnrWant }); } catch { /* going */ }
+    if ((want.nr || want.notch) && VOICENR_WASM_BUILT && !this.cnrModule && !this.cnrLoading) {
+      this.cnrLoading = true;
+      import('./generated/voicenrWasm').then(async (m) => {
+        // ★ wasm simd128 where the browser has it (this tiny module uses one v128 op), else the scalar build
+        const simdProbe = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
+        const b64 = WebAssembly.validate(simdProbe) && m.VOICENR_WASM_SIMD ? m.VOICENR_WASM_SIMD : m.VOICENR_WASM_SCALAR;
+        if (!b64) return;
+        const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        this.cnrModule = await WebAssembly.compile(bytes);
+        this.worker?.postMessage({ type: 'cnrWasm', module: this.cnrModule });
+      }).catch((e) => noteFault('web-audio', 'voicenr-load', e))
+        .finally(() => { this.cnrLoading = false; });
+    }
+  }
+  private _setCnrAt(at: 'client' | 'server') {
+    if (at === this.cnrAt) return;
+    this.cnrAt = at;
+    if (at === 'server') this.cnrLive = -1;
+    console.info(`[audio] noise reduction now runs on the ${at === 'client' ? 'page (the server sends its values)' : 'server'}`);
+    this.onClientNrAt?.(at);
+  }
   /** ★★ The Worker's socket state, mirrored. `streaming` used to read this.ws directly, which is
    *  null once the Worker owns the socket — health() would then have reported 'no-stream' on a
    *  perfectly good stream, which is the sort of thing that gets chased as a server fault. */
@@ -1103,6 +1220,8 @@ export class AudioPlayer {
                    && typeof Worker !== 'undefined'
                    && typeof AudioDecoder !== 'undefined'
                    && !location.hash.includes('legacyaudio');
+    // ★ b101: only a page that can run its own NR (the Worker path, the engine built) asks for the per-frame values
+    if (canWorker && VOICENR_WASM_BUILT && !this.url.includes('nrside=')) this.url += (this.url.includes('?') ? '&' : '?') + 'nrside=1';
     if (canWorker) this._startWorker();
     else           this._openWs();
     // ★ quiet from the start (a page landing straight in ADS-B / ISM): the context is born suspended — see setQuiet
@@ -1290,6 +1409,8 @@ export class AudioPlayer {
         w.postMessage({ type: 'init', url: this.url, rawOpus: true });
       }
       if (this.rec || this.rb) w.postMessage({ type: 'rec', on: true });   // recording or the record buffer
+      w.postMessage({ type: 'cnrWant', want: this.cnrWant });               // ★ b101 the listener's NR, and its engine
+      if (this.cnrModule) w.postMessage({ type: 'cnrWasm', module: this.cnrModule });
       /* ★★★ SAY SO, BECAUSE OTHERWISE NOBODY CAN TELL. Every failure path here logs loudly, but
        *     SUCCESS said nothing — so a console with no warnings was indistinguishable from a
        *     console where the Worker had never been attempted, and the one line people DID see
@@ -1322,6 +1443,8 @@ export class AudioPlayer {
           // ★ A frame the Worker dropped — counted and logged here, where faultLog lives.
           case 'fault':    noteFault('web-audio-worker', String((d as { kind?: string }).kind ?? 'frame'), new Error(d.why || 'bad frame')); break;
           case 'opus':     if (d.buf) this._mediaFeed(d.buf as ArrayBuffer); break;
+          case 'cnrAt':    this._setCnrAt((d as { at?: string }).at === 'client' ? 'client' : 'server'); break;   // ★ b101
+          case 'cnrLive':  { const v = Number((d as { live?: number }).live); this.cnrLive = Number.isFinite(v) ? v : -1; break; }
           /* ★★★ A DECODER THAT WILL NOT WORK IN THE WORKER MUST NOT MEAN SILENCE. Fall the whole
            *     path back to the page, which still has the WASM decoder and every fallback this
            *     class has always had. Better a busy main thread than no audio. */
@@ -1348,6 +1471,7 @@ export class AudioPlayer {
 
   private _stopWorker() {
     if (!this.worker) return;
+    this._setCnrAt('server');   // ★ b101 the page's own engine lives in the Worker — the main thread runs no NR
     try { this.worker.postMessage({ type: 'close' }); } catch { /* going anyway */ }
     try { this.worker.terminate(); } catch { /* already gone */ }
     this.worker = null;
@@ -1408,6 +1532,9 @@ export class AudioPlayer {
 
   private _handleFrame(buf: ArrayBuffer) {
     if (buf.byteLength < 6) return;
+    // ★ b101 format 6 on the main-thread path (the Worker failed over): play the frame inside it. No NR here — cnrAt is
+    //   'server', so the server runs this listener's.
+    if (new Uint8Array(buf, 1, 1)[0] === 6) { const p = parseNrFrame(buf); if (!p) return; buf = p.inner; }
     const dv = new DataView(buf);
     const channels = dv.getUint8(0);
     const format = dv.getUint8(1);

@@ -1,0 +1,116 @@
+/**
+ * test-web-client-nr.ts — the WEB client's own NR on a shared tuner (web/client/src/clientNr.ts and the audio Worker's copy
+ * in audio.ts WORKER_SRC), against the wire format of android/app/src/main/cpp/vibe_nr_side.h.
+ *   Run: node --no-warnings scripts/test-web-client-nr.ts
+ * Proves:
+ *   1. format 6 unwraps to the ordinary frame (header + the same payload) with the values (NaN carrier/SNR, a longer side
+ *      block from a later version is skipped), and a short frame is refused;
+ *   2. ★★★ NEVER BLIND: the client NR runs only on a frame that carried values, on mono, where the server did not already;
+ *      the mode is 'client' only while the engine is loaded AND values arrived within 1 s — no engine, no values, or
+ *      values gone stale for >1 s → 'server';
+ *   3. the `nr` / `notch` messages carry `at` only when the page has said where (null = today's message exactly);
+ *   4. the Worker's copy (a blob with no imports) parses and decides exactly as clientNr.ts does (ONE RULE, TWO READERS);
+ *   5. the SIMD probe the page uses is valid WebAssembly; the committed engine module is from today's sources when built.
+ * ★ SILENT: no audio, no network.
+ */
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import { ClientNrMode, NR_STALE_MS, clientShouldRunNr, clientShouldRunNotch, notchMsg, nrMsg, parseNrFrame }
+  from '../web/client/src/clientNr.ts';
+
+let pass = 0, fail = 0;
+const ok = (c: boolean, what: string) => { (c ? pass++ : fail++); console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); };
+
+function frame(gainDb: number, carrierDb: number, snrDb: number, flags: number, payload = [0xfc, 1, 2, 3], sideLen = 8): ArrayBuffer {
+  const b = new Uint8Array(8 + sideLen + payload.length);
+  b[0] = 2; b[1] = 6; b[2] = 0x80; b[3] = 0xbb; b[4] = 0; b[5] = 0; b[6] = 3; b[7] = sideLen;
+  const dv = new DataView(b.buffer);
+  const q = (v: number) => (Number.isFinite(v) ? Math.round(v * 100) : -32768);
+  dv.setInt16(8, q(gainDb), true); dv.setInt16(10, q(carrierDb), true); dv.setInt16(12, q(snrDb), true);
+  b[14] = flags; b[15] = 1;
+  b.set(payload, 8 + sideLen);
+  return b.buffer;
+}
+
+console.log('── 1. format 6 ──');
+{
+  const p = parseNrFrame(frame(41.42, NaN, 12.3, 2));
+  ok(!!p && Math.abs(p.side.gainDb - 41.42) < 1e-9 && Number.isNaN(p.side.carrierDb) && Math.abs(p.side.snrDb - 12.3) < 1e-9, 'the values (NaN carrier)');
+  const inner = new Uint8Array(p!.inner);
+  ok(inner[0] === 2 && inner[1] === 3 && new DataView(p!.inner).getUint32(2, true) === 48000, 'the inner frame header: ch, Opus, 48000');
+  ok(inner.length === 10 && inner[6] === 0xfc && inner[9] === 3, 'the payload unchanged');
+  const longer = parseNrFrame(frame(-3, -20.5, NaN, 3, [9, 9], 12));
+  ok(!!longer && longer.side.carrierDb === -20.5 && new Uint8Array(longer.inner)[6] === 9, 'a longer side block (a later version) is skipped');
+  ok(parseNrFrame(frame(0, 0, 0, 2).slice(0, 12)) === null, 'a truncated frame is refused');
+  const f3 = new Uint8Array([2, 3, 0x80, 0xbb, 0, 0, 1, 2]).buffer;
+  ok(parseNrFrame(f3) === null, 'a plain format-3 frame is not format 6');
+}
+
+console.log('── 2. never blind ──');
+{
+  const s = (flags: number) => parseNrFrame(frame(10, NaN, 20, flags))!.side;
+  ok(clientShouldRunNr(s(2)) && clientShouldRunNotch(s(2)), 'mono with values: runs');
+  ok(!clientShouldRunNr(null) && !clientShouldRunNotch(null), '★ no values (format 3): REFUSES');
+  ok(!clientShouldRunNr(s(0)), 'stereo content: no');
+  ok(!clientShouldRunNr(s(2 | 4)) && clientShouldRunNotch(s(2 | 4)), 'the server already ran NR: not again (the notch still may)');
+  ok(!clientShouldRunNotch(s(2 | 8)), 'the server already ran the notch: not again');
+  const m = new ClientNrMode();
+  ok(m.at === 'server', 'starts on the server');
+  ok(!m.frame(true, false, 0) && m.at === 'server', '★ values but no engine yet: stays on the server');
+  const m0 = new ClientNrMode();
+  ok(!m0.frame(false, true, 100) && !m0.frame(false, true, 5000) && m0.at === 'server', '★ the engine but never any values: stays on the server');
+  ok(m.frame(true, true, 200) && m.at === 'client', 'engine + values: the client');
+  ok(!m.frame(false, true, 200 + NR_STALE_MS) && m.at === 'client', 'audio without values for exactly 1 s: still client');
+  ok(m.frame(false, true, 201 + NR_STALE_MS) && m.at === 'server', '★ >1 s of audio without values: back to the server');
+  ok(m.frame(true, true, 3000) && m.at === 'client', 'values again: the client');
+}
+
+console.log('── 3. the messages ──');
+{
+  ok(JSON.stringify(nrMsg(true, 1.4, undefined, null)) === '{"type":"nr","on":true,"strength":1.4}', 'no `at` said: today\'s message exactly');
+  ok(JSON.stringify(nrMsg(true, 1.4, true, 'client')) === '{"type":"nr","on":true,"strength":1.4,"auto":true,"at":"client"}', 'with `at`');
+  ok(JSON.stringify(notchMsg(true, null)) === '{"type":"notch","on":true}' && JSON.stringify(notchMsg(false, 'server')) === '{"type":"notch","on":false,"at":"server"}', 'the notch the same');
+}
+
+console.log('── 4. the Worker\'s copy ──');
+{
+  const src = fs.readFileSync(new URL('../web/client/src/audio.ts', import.meta.url), 'utf8');
+  const grab = (name: string) => { const i = src.indexOf(`function ${name}(`); const j = src.indexOf('\n}\n', i); return src.slice(i, j + 2); };
+  const posted: unknown[] = [];
+  // eslint-disable-next-line no-new-func
+  const W = new Function('self', 'Date', `const cnr = { ex: null, lastSideAt: -1e12, at: 'server' };\n${grab('cnrParse')}\n${grab('cnrFrame')}\nreturn { cnrParse, cnrFrame, cnr };`)(
+    { postMessage: (m: unknown) => posted.push(m) }, { now: () => clock }) as { cnrParse: (b: ArrayBuffer) => { side: { gainDb: number; carrierDb: number; snrDb: number; flags: number }; inner: ArrayBuffer } | null; cnrFrame: (h: boolean) => void; cnr: { ex: unknown; at: string } };
+  let clock = 0;
+  for (const f of [frame(41.42, NaN, 12.3, 2), frame(-3, -20.5, NaN, 7, [9, 9], 12), frame(0, 0, 0, 2).slice(0, 12)]) {
+    const a = W.cnrParse(f), b = parseNrFrame(f);
+    const same = (!a && !b) || (!!a && !!b && JSON.stringify(a.side) === JSON.stringify({ gainDb: b.side.gainDb, carrierDb: b.side.carrierDb, snrDb: b.side.snrDb, flags: b.side.flags })
+      && Buffer.from(a.inner).equals(Buffer.from(b.inner)));
+    ok(same, `the Worker parses as clientNr.ts does (${b ? 'gain ' + b.side.gainDb : 'refused'})`);
+  }
+  const m = new ClientNrMode();
+  const steps: Array<[boolean, boolean, number]> = [[true, false, 0], [false, true, 100], [true, true, 200], [false, true, 1200], [false, true, 1201], [true, true, 3000]];
+  let agree = true;
+  for (const [side, engine, t] of steps) {
+    clock = t; W.cnr.ex = engine ? {} : null;
+    W.cnrFrame(side); m.frame(side, engine, t);
+    if (W.cnr.at !== m.at) agree = false;
+  }
+  ok(agree, `the Worker's freshness rule = ClientNrMode's over ${steps.length} steps (${posted.length} changes posted)`);
+}
+
+console.log('── 5. the engine module ──');
+{
+  const simdProbe = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
+  ok(WebAssembly.validate(simdProbe), 'the page\'s SIMD probe is a valid simd128 module (node has simd)');
+  const built = /VOICENR_WASM_BUILT: boolean = true|VOICENR_WASM_BUILT = true/.test(fs.readFileSync(new URL('../web/client/src/generated/voicenrWasmBuilt.ts', import.meta.url), 'utf8'));
+  if (!built) console.log('  (the engine is not built yet — scripts/build-voicenr-wasm.sh needs wasi-sdk; the page then runs no NR of its own)');
+  else {
+    const g = fs.readFileSync(new URL('../web/client/src/generated/voicenrWasm.ts', import.meta.url), 'utf8');
+    const C = 'android/app/src/main/cpp', V = `${C}/vibedsp`;
+    const files = ['web/wasm/voicenr_wasm.cpp', `${V}/voice_clean.cpp`, `${C}/decoders/auto_notch.cpp`, `${V}/voice_clean.h`, `${V}/simd_internal.h`, `${V}/third_party/pffft/pffft.c`, `${C}/decoders/auto_notch.h`];
+    const h = crypto.createHash('sha256'); for (const f of files) h.update(fs.readFileSync(new URL(`../${f}`, import.meta.url)));
+    ok(g.includes(`'${h.digest('hex').slice(0, 16)}'`), 'the committed engine is built from today\'s sources');
+  }
+}
+console.log(`web client NR: ${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

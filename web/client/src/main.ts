@@ -3073,7 +3073,8 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       if (!Number.isFinite(chan) || !Number.isFinite(floor)) return;
       srvOvlDbfs = typeof ovlDbfs === 'number' && Number.isFinite(ovlDbfs) ? ovlDbfs : NaN;   // ★ b101 the bar's edge
       if (adcOvl) srvAdcOvlAt = Date.now();                                                    // ★ b101 the converter overloaded
-      nrLiveSeen(nrLive);   // ★★★ Adaptive NR: the level in use, for the status badge (NRnn)
+      // ★★★ Adaptive NR: the level in use, for the status badge (NRnn) — the page's own engine's while it runs it (b101)
+      nrLiveSeen(audio?.cnrAt === 'client' ? (audio.cnrLive >= 0 ? audio.cnrLive : undefined) : nrLive);
       srvSnrDb = typeof snr === 'number' && Number.isFinite(snr) ? snr : NaN;   // ★ b101 the channel SNR (NaN = older server)
       srvSnrPkDb = typeof snrPk === 'number' && Number.isFinite(snrPk) ? snrPk : NaN;   // ★★★ b101 the display SNR
       srvCalDb = typeof cal === 'number' && Number.isFinite(cal) ? cal : 0;   // ★ b101 display calibration (0 = none sent)
@@ -3286,6 +3287,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     onBytes: (n) => { audioBytes += n; },
     onStatus: (s) => { if (s === 'error') setStatus('error', 'audio'); },
   });
+  wireClientNr(audio);
   if (audio.speakerMode) audio.onSpeaker = sendSpeaker;   // ★ V12 R36S — the engine plays it (see audioUrl)
   applyRecBuf();
   if (adsbOn || ismOn || aisOn || ndbOn) audio.setQuiet(true);   // ★ a reconnect inside ADS-B / ISM / AIS / NDB stays quiet (syncAudioQuiet)
@@ -3310,6 +3312,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
         onBytes: (n) => { audioBytes += n; },
         onStatus: (st) => { if (st === 'error') setStatus('error', 'audio'); },
       });
+      wireClientNr(audio);
       applyRecBuf();
       if (adsbOn || ismOn || aisOn || ndbOn) audio.setQuiet(true);
       audio.start().catch((e) => console.error('audio restart failed', e));
@@ -6948,6 +6951,12 @@ const nrFmt = (v: number) => (v === 0 ? 'OFF' : `${v}%`);
 /* ★★★ ADAPTIVE NR's state and its live level. The badge shows NRnn — the slider percentage the NR is actually running at —
  *  with hysteresis so the number does not flicker: it moves on a change of 5 points or more, or once a smaller change has
  *  held for a second. */
+/** ★★★ b101 the page's own NR on a shared tuner (clientNr.ts): the audio player follows the listener's NR choice as the
+ *  spectrum socket sends it, and says where it runs; a change re-sends nr / notch with `at`. */
+function wireClientNr(a: AudioPlayer) {
+  a.onClientNrAt = (at) => spec?.setNrAt(at);
+  if (spec) spec.onNrSent = (w) => audio?.setClientNr(w);
+}
 let nrAutoOn = false, nrAutoShown = false, nrLiveShown = -1, nrLivePend = -1, nrLivePendAt = 0;
 function nrLiveSeen(live: number | undefined) {
   if (live === undefined || !nrAutoOn) { nrLiveShown = -1; return; }   // the status row repaints on its own tick
