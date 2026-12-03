@@ -1,7 +1,7 @@
 // bench-nb-twin.cpp — ★★ b101 what the NB TWIN costs (local_sdr_shim.cpp NbTwin): the shared pipeline at an RTL's rate
 // (2.4 MS/s and 2.048 MS/s, noise + clicks), and the twin fed its CHANNEL (setChannelInput, the shared pipeline's cb.iq)
-// with the listener's blanker flipped. Prints % of one core for each, per mode, and how much of the clicks' energy the
-// twin is doing its job (its blank rate, and how far its audio differs). The Opus encode of the twin's
+// with the listener's blanker flipped. Prints % of one core for each, per mode, and that the twin is doing its job (its
+// blank rate, and how far its audio differs from the shared pipeline's). The Opus encode of the twin's
 // stream is extra (see the shim's silence-stream note: ~0.4 % of an M-series core for programme). Silent.
 #include "vibedsp.h"
 #include <chrono>
