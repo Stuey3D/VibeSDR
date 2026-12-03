@@ -117,6 +117,11 @@ export interface DecoderPanelProps {
   onClear?:      () => void;
   /** ★ A line with one action key above the text (TRANSCRIBE: "this station is believed to be Mandarin … DOWNLOAD"). */
   notice?:       { text: string; action?: string; onAction?: () => void } | null;
+  /** ★★ b101 RTTY's TONE LINE (utils/rttyTones — "Searching for tones…", "Tones 147.343 / 147.258 kHz · 85 Hz shift ·
+   *  50 Bd"): pinned at the top of the text area, above the text and outside it, so it stays put while the text scrolls
+   *  and CLR / copy / save never include it (Stuart 12-03: not the header — it will not fit there on a small screen).
+   *  '' / absent = no line (another decoder, the skimmer, or an older server that sends no 0x09). */
+  toneLine?:     string;
   /** ★ beta98-2 the app's own mute ("audio muted" — a silent decoder, PAGE, Band): inline after the status, tap = unmute
    *  (the old banner's action; the listener's unmute ends the hold — services/silentDecoder.ts). Never a banner. */
   muteNote?:     string;
@@ -414,7 +419,7 @@ const FONT = DECODER_FONT;
 // ── Component ──────────────────────────────────────────────────────────────────
 
 export default function DecoderPanel({
-  activeDecoder, decoderText, aircraft, decoderStatus, decoding, notice, muteNote, onUnmute,
+  activeDecoder, decoderText, aircraft, decoderStatus, decoding, notice, toneLine, muteNote, onUnmute,
   bottomOffset, onClear, onClose, navtex, onNavtexMap,
   imageRef, onImageStatus,
   morseQuality = 'all', onMorseQuality,
@@ -1601,6 +1606,10 @@ export default function DecoderPanel({
     </Text>
   );
   const isTextFlow = !isNavtex && !isListDec && !isNcdxf && !isBalloon && !isScanner && !isImageMode && !isSpotsMode && !isAircraftMode && !isDabMode;
+  // ★★ b101 RTTY's tone line, pinned above the text (see the prop): small, dim, wrapping; read out when it changes
+  const toneRow = activeDecoder === 'rtty' && !!toneLine ? (
+    <Text style={[dp.toneLine, { color: dc.status, fontFamily: FONT }]} accessibilityLiveRegion="polite">{toneLine}</Text>
+  ) : null;
   /* ★★ V12 BAND GOVERNOR: which modes are live — a chip per mode in its map colour and letter (digiModes), its state
    *  in words for VoiceOver (spotsBand spotChipText). Only in Band (the server sends no status in Single). A piece, so the
    *  half-open split can draw it in the upper panel. */
@@ -1682,6 +1691,7 @@ export default function DecoderPanel({
           )}
         </View>
       )}
+      {isTextFlow && toneRow}
       {isTextFlow && (
         <FlowUpper flow={flow} height={upperBodyH} style={[dp.bodyContent, scrollLane]}>{flowText}</FlowUpper>
       )}
@@ -2172,6 +2182,7 @@ export default function DecoderPanel({
             )}
           </View>
         )}
+        {!minimised && isTextFlow && toneRow}
         {!minimised && !isNavtex && !isListDec && !isNcdxf && !isBalloon && !isScanner && !isImageMode && !isSpotsMode && !isAircraftMode && !isDabMode && (
           <ScrollView
             ref={outputRef}
@@ -2368,6 +2379,8 @@ const makeDp = (T: DecoderTokens) => StyleSheet.create({
   // the style and no longer hardcodes the cap.
   body:        {},
   bodyContent: { padding: 12 },
+  // ★★ b101 RTTY's tone line: the text's own left edge (bodyContent's 12), smaller and dimmer than the text, wrapping
+  toneLine:    { fontSize: 10, letterSpacing: 0.5, lineHeight: 14, paddingHorizontal: 12, paddingTop: 8, marginBottom: -6 },
   dabRow:      { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9, paddingHorizontal: 12, borderBottomWidth: StyleSheet.hairlineWidth },
   dabName:     { flex: 1, fontSize: 14 },
   dabSpeedPop: { paddingVertical: 8, paddingHorizontal: 12, borderBottomWidth: StyleSheet.hairlineWidth },

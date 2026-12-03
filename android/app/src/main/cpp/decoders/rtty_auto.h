@@ -97,6 +97,13 @@ public:
      *  PITCH (+ = higher) to sit comfortably in the passband, rounded to 100 Hz; 0 = fine (clears it). Sent only when
      *  it changes. The client turns it into a dial direction from its mode (USB: lower the dial to raise the pitch). */
     std::function<void(int)>      onTuneHint;
+    /** ★★ b101 WHAT AUTO IS DOING, FOR THE LISTENER (Stuart 12-03: DDH47 took 30 s to lock and the box sat blank — "a
+     *  status in the box saying that its searching for tones and tones found at xxxKHz and xxxKHz"). Display only: the
+     *  search is unchanged. `phase` 0 = no tone pair heard (searching), 1 = a pair heard, the speed not yet chosen,
+     *  2 = locked (a winner decoding cleanly). Tones in AUDIO Hz (lo < hi; 0 while searching); baud / polarity / stop
+     *  only when locked. Called at most once a second, and only when something a person would see has changed. */
+    struct ToneReport { int phase = 0; double loHz = 0, hiHz = 0, shiftHz = 0, baud = 0; bool inv = false, oneStop = false; };
+    std::function<void(const ToneReport&)> onTones;
     // Health, as FskDecoder's (the admin page): the WINNER's, or the first candidate's while searching.
     unsigned long resyncs() const;
     double        audioLevel() const;
@@ -144,6 +151,10 @@ private:
     void syncFeed_(const int16_t* s, int count);
     void syncCheck_();
     void hint_(int audioHz);
+    // ★★ b101 the listener's tone status (onTones): spectrum looks since a tone PAIR was last seen, and what was last said
+    int pairMiss_ = 1000;
+    ToneReport lastTones_; bool tonesSaid_ = false;
+    void reportTones_();
 };
 
 } // namespace vibe

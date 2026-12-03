@@ -229,6 +229,7 @@ void RttyAuto::startCandidates_(double centre, double shift) {
 
 // Two peaks in the smoothed spectrum, 100–1000 Hz apart (or 85 ± 18 Hz: DDH47), both well clear of the noise → centre and shift.
 void RttyAuto::spectrumStep_() {
+    if (pairMiss_ < 1000) ++pairMiss_;   // ★ b101 the tone status: reset below when a pair is seen
     std::vector<std::complex<float>> a(kN);
     for (int i = 0; i < kN; i++) {
         const float w = 0.5f - 0.5f * std::cos(2.0f * (float)M_PI * i / (kN - 1));
@@ -282,6 +283,7 @@ void RttyAuto::spectrumStep_() {
     double shift = std::fabs(f1 - f2);
     { const double s = rttyscore::snapShift(shift, true); if (s > 0) shift = s; }   // ★ the nearest standard shift within 12 % (85 Hz too)
     lastCentre_ = centre; lastShift_ = shift;
+    pairMiss_ = 0;
     // New tones, or the old ones moved (a retune): start again.
     // ★ AFC (2026-10-05): against where the WINNER is tuned now — its AFC follows a drifting station, so a slow drift no
     //   longer reads as a retune (it restarted the search every 25 Hz: 2 Hz/s DWD printed 403 garbage characters of
@@ -349,7 +351,30 @@ void RttyAuto::process(const int16_t* s, int count) {
     for (auto& c : cands_) c.d->process(s, count);
     if (!cands_.empty() && winner_ < 0 && !sySaid_) syncFeed_(s, count);
     samplesSinceEval_ += count;
-    if (samplesSinceEval_ >= sr_) { samplesSinceEval_ = 0; evaluate_(); }
+    if (samplesSinceEval_ >= sr_) { samplesSinceEval_ = 0; evaluate_(); reportTones_(); }
+}
+
+// ★★ b101 the listener's tone status (onTones) — READ from the search, never steering it. Once a second at most, and only
+//    on a change a person would see: a new phase, a tone moved 3 Hz or more (the winner's AFC follows drift), or new
+//    settings. Never per symbol.
+void RttyAuto::reportTones_() {
+    if (!onTones) return;
+    ToneReport r;
+    const bool pairNow = pairMiss_ <= 6;   // a pair seen in the last ~3 s of spectrum looks (two a second)
+    if (winner_ >= 0 && cands_[winner_].score >= -6) {
+        const auto& w = cands_[winner_];
+        const double c = w.d->centreHz() > 0 ? w.d->centreHz() : centre_;
+        r.phase = 2; r.shiftHz = shift_; r.loHz = c - shift_ / 2; r.hiHz = c + shift_ / 2;
+        r.baud = w.baud; r.inv = w.inv; r.oneStop = w.oneStop;
+    } else if (!cands_.empty() && pairNow && lastShift_ > 0) {
+        r.phase = 1; r.shiftHz = lastShift_; r.loHz = lastCentre_ - lastShift_ / 2; r.hiHz = lastCentre_ + lastShift_ / 2;
+    }
+    const ToneReport& o = lastTones_;
+    const bool same = tonesSaid_ && r.phase == o.phase && std::fabs(r.loHz - o.loHz) < 3 && std::fabs(r.hiHz - o.hiHz) < 3
+                      && r.shiftHz == o.shiftHz && r.baud == o.baud && r.inv == o.inv && r.oneStop == o.oneStop;
+    if (same) return;
+    lastTones_ = r; tonesSaid_ = true;
+    onTones(r);
 }
 
 unsigned long RttyAuto::resyncs() const { return cands_.empty() ? 0 : cands_[winner_ >= 0 ? winner_ : 0].d->resyncs(); }

@@ -173,6 +173,7 @@ import { airbandStepFrom, snapToStep, airbandChannel, airbandEntry, airbandPassb
 import { limiter } from '../../../src/utils/limit';
 import { addToHist, crispLevels, crispLine, fillLostLines, newHist } from '../../../src/utils/wefaxCrisp';
 import { tuneHintLabel } from '../../../src/utils/tuneHint';
+import { rttyTonesLabel, type RttyTones } from '../../../src/utils/rttyTones';   // ★★ b101 RTTY's tone line (0x09)
 import { rttyFraming, RTTY_WEATHER, type RttyParity } from '../../../src/utils/rttySpec';
 import { radioPasses } from '../../../src/utils/logRadio';
 import { orbAttachParams } from '../../../src/services/orbAttach';
@@ -12917,7 +12918,7 @@ function satFollow(d: SatPicked['decoder'], t: SatTx | null, prm?: Record<string
   if (d === 'aprs') { satPacketMode = satPacketBaud(t); aprsLast = null; aprsLog.length = 0; aprsFrames = []; aprsFrameT = []; }
   decVfo = 'A';
   activeDec = satDecKey(d) as Exclude<typeof activeDec, null>;
-  decTuneHint = '';
+  decTuneHint = ''; clearDecTones();
   if (d === 'lrpt' || d === 'sstv') { clearDecImage(''); $('decImage').classList.add('on'); }
   // ★ beta92: a CW beacon is the server's ONE-SIGNAL CW decoder — never the skimmer the CW key may be set to (that
   //   would replace the pick's decoder with another one)
@@ -13015,7 +13016,7 @@ function roomApply(a: SharedAction) {
     if (box === 'aprs') { aprsLast = null; aprsLog.length = 0; aprsFrames = []; aprsFrameT = []; }
     decVfo = 'A';
     activeDec = box;
-    decTuneHint = '';
+    decTuneHint = ''; clearDecTones();
     decoders.attach(mode, { ...a.entry.params } as DecoderParams, 'A', a.entry.ext);   // ★ exactly the server's: JOINS the run
     roomFollow.noteFollowed('decoder', a.entry.key);
     showDecBox(box);
@@ -17261,6 +17262,13 @@ function initDecoders(host: string, auth: AuthState) {
       if (!decTuneHint) $('decStatus').textContent = decStateText;   // ★ the tuning guide, while up, IS the status
       setDecLive(!!st);
     },
+    // ★★ b101 RTTY's tone line (0x09) — what AUTO is doing, or where manual RTTY is listening (see renderDecTones)
+    onRttyTones: (t) => {
+      if (activeDec !== 'rtty') return;
+      const v = vfoNow(decVfo);
+      decTones = { t, dial: Number(v.frequency) || 0, mode: String(v.mode ?? '') };
+      renderDecTones();
+    },
     // ★ RTTY AUTO's tuning guide ("< 100Hz or 500Hz >", Stuart 2026-10-04) — the dial direction from this mode.
     onTuneHint: (hz) => {
       decTuneHint = tuneHintLabel(hz, String(spec?.mode ?? ''));
@@ -17630,7 +17638,7 @@ function initDecoders(host: string, auth: AuthState) {
       decVfo = mode === 'rds' ? 'A' : abStartVfo();
       activeDec = mode;
       if (mode !== 'rds') roomFollow.noteOwnOpen('decoder', Date.now());   // ★★★ the listener's own press (sharedDecoders.ts)
-      decTuneHint = '';   // ★ a fresh attach starts with no tuning guide
+      decTuneHint = ''; clearDecTones();   // ★ a fresh attach starts with no tuning guide
       decoders!.attach(decExt(mode), decParams(mode), decVfo);
       if (mode === 'rds') spec?.rdsxLight(true);   // ★ the lighter eye stream — see SpectrumClient.rdsxLight
       showDecBox(mode);
@@ -17692,7 +17700,7 @@ function initDecoders(host: string, auth: AuthState) {
       + 'Tap a row for the whole message.';
   };
   segButtons('rttyView', 'rttyview', (v) => {
-    rttySkim = v === 'skim'; rttySkimHint();
+    rttySkim = v === 'skim'; rttySkimHint(); renderDecTones();
     if (activeDec === 'rtty') { cwLast = null; rttyHist.clear(); rttyCardId = 0; showDecBox('rtty'); reattachIf('rtty'); }
   });
   segButtons('rttyWidth', 'rttywidth', (v) => {
@@ -17983,7 +17991,7 @@ function syncRttyControls() {
  *  from the attach params, so it can't be tweaked in place. */
 function reattachIf(mode: string) {
   if (roomApplying) return;   // ★★★ the room's settings being shown in the panel — nothing is re-attached (sharedDecoders.ts)
-  if (activeDec === mode) { decTuneHint = ''; decoders?.attach(decExt(mode), decParams(mode)); }
+  if (activeDec === mode) { decTuneHint = ''; clearDecTones(); decoders?.attach(decExt(mode), decParams(mode)); }
 }
 
 /* ★★ APRS (V12, docs/v12/AIS-APRS.md) — the server's own decoder (vibe_aprs_run.h) on THIS listener's audio: 1200 Bd Bell 202
@@ -18101,6 +18109,7 @@ function stopDecoder() {
     decoders?.detach();
   } catch (e) { console.error('[decoders] stop', e); }
   activeDec = null;
+  clearDecTones();   // ★★ b101 RTTY's tone line goes with the decoder
   try { syncDecButtons(); }
   finally {
     if (!decoders?.spotsEnabled) hideDecBox();
@@ -20247,6 +20256,21 @@ function startDecImage(w: number, h: number) {
 /** ★ RTTY AUTO's tuning guide as shown ('' = none), and the decoder state it stands in for. */
 let decTuneHint = '';
 let decStateText = 'listening…';
+/* ★★ b101 RTTY's TONE LINE (Stuart 12-03: "a status in the box saying that its searching for tones and tones found at
+ *  xxxKHz and xxxKHz"; 12-03 layout: at the TOP OF THE TEXT BOX, not the header — it will not fit there on a small
+ *  screen). The server's 0x09 (src/utils/rttyTones.ts), with the decoding VFO's dial and mode as it arrived — the tones
+ *  were measured against that dial. #decTones sits above #decText, drawn as the top of the same box: it stays put while
+ *  the text scrolls, and CLR / copy / SAVE never see it (they read #decText). Null = nothing heard from the server
+ *  (an older one sends none): no line, the box as before. */
+let decTones: { t: RttyTones; dial: number; mode: string } | null = null;
+function renderDecTones(): void {
+  const el = document.getElementById('decTones');
+  if (!el) return;
+  const show = !!decTones && activeDec === 'rtty' && !rttySkim;
+  el.classList.toggle('on', show);
+  el.textContent = show && decTones ? rttyTonesLabel(decTones.t, decTones.dial, decTones.mode) : '';
+}
+function clearDecTones(): void { decTones = null; renderDecTones(); }
 let decLiveMaxY = -1;   // the highest line drawn into the live image (see drawDecLine)
 let decLiveRaw: Uint8Array[] = [];   // WEFAX lines as received — a SHIFT / SLANT change redraws from these
 let decLiveAl: Uint8Array[] = [];    // …and after SHIFT / SLANT: what the crisp rendering smooths (wefaxCrisp)
