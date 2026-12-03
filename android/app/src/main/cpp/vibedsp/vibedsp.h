@@ -3067,6 +3067,7 @@ private:
     void applyWide_();
     void measureBands_();
     void findSpurs_();
+    void findNeighbours_(const double* Pl, const double* Pu, double floorP, int nb);
     float autoMin_ = 0.0f, autoMax_ = 0.0f, autoStart_ = 0.0f;
     float tgt_[2] = {0, 0}, app_[2] = {0, 0};   // [0] lower, [1] upper: AUTO's verdict, and the edge applied (glides to it)
     float wExt_[2] = {0, 0}; int wVotes_[2] = {0, 0}, wDir_[2] = {0, 0}, holdDec_ = 0; bool wFirst_ = true;
@@ -3083,6 +3084,13 @@ private:
     std::vector<float> lineHits_[2];
     float spurF_[2] = {0.0f, 0.0f};
     bool spurOn_ = true;                  // bench: setSpurStop
+    /* ★★ b101 ADJACENT CHANNELS ARE A WALL on their own side (Stuart 12-03, 549 kHz beside Panjab Radio on 558 —
+     *  findNeighbours_). nbrF_: each side's held wall (the trough's frequency), 0 = none; the counters are its hold. */
+    float nbrF_[2] = {0.0f, 0.0f}, nbrCand_[2] = {0.0f, 0.0f};
+    int nbrSeen_[2] = {0, 0}, nbrGone_[2] = {0, 0}, nbrMove_[2] = {0, 0}, nbrN_ = 0;
+    float nbrR_[2][64] = {};              // per 250 Hz band: the side's excess over its mirror, dB, ~30 s mean
+    bool nbrOn_ = true;
+    static constexpr double kNbrGuardHz = 250.0;   // under b*: the crossover is inside the band below it (549: +2 dB there, +7 in b*)
     // config
     Det det_ = Det::ENV;
     double fs_ = 0.0, userEdge_ = 5000.0;
