@@ -19,6 +19,8 @@
 #include "vibe_hfdl.h"
 #include "vibe_avi_msglog.h"      // ★★★ b101 the message log: RAM + disk, 24 h
 #include "vibe_aircraft_share.h"   // ★ V12 2026-11-16 the shared table every radio on the machine writes (the AVIATION MAP)
+#include "vibe_dab_scan_store.h"    // ★★★ b101 vibedabscan::writeAtomic — the HFDL state file (temp + fsync + rename)
+#include "vibe_log_radio.h"        // ★★★ b101 …named after this radio (its own table)
 
 #include <algorithm>
 #include <atomic>
@@ -26,6 +28,8 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <map>
 #include <memory>
@@ -34,6 +38,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#include <sys/stat.h>
 
 namespace vibeavi {
 
@@ -152,6 +158,7 @@ public:
     }
     void addHfdl(const vibehfdl::Message& m0, double now) {
         std::lock_guard<std::mutex> lk(m_);
+        stateDirty_ = true;   // ★★★ b101 the HFDL state file is written at most every kStateGapS (saveStateIfDue)
         vibehfdl::Message m = m0;
         heardGs_(m.downlink ? m.dstId : m.srcId, m.hz / 1e3, m.snrDb, now);
         /* ★★★ 12-01 WHO IS AIRCRAFT n? A ground station gives each aircraft a one-byte ID in its LOGON CONFIRM (uplink:
@@ -205,6 +212,7 @@ public:
     /** Rows heard in the last `keepS` seconds, newest first: {"aircraft":[{icao, reg, flight, lat, lon, via, n, age, label, text}]}. */
     /** `withText`: the asker may see message bodies (the owner's socket) — still only when the owner switched them on. */
     std::string json(double now, double keepS = 3600, bool withText = true) {
+        loadStateIfNeeded(now);   // ★★★ b101
         std::lock_guard<std::mutex> lk(m_);
         std::vector<const Aircraft*> v;
         for (const auto& a : rows_) if (now - a.last <= keepS) v.push_back(&a);
@@ -256,11 +264,78 @@ public:
     /** Forget every row (a fresh entry into the mode keeps nothing from a radio that has moved on). */
     void clear() { std::lock_guard<std::mutex> lk(m_); rows_.clear(); gs_.clear(); msgs_ = other_ = 0; rateWin_.clear(); start_ = -1; nPos_ = nOooi_ = nAdsc_ = nCpdlc_ = nUnparsed_ = 0; reasm_ = vibeacarsapps::Reassembler(); }
 
+
+    /* ★★★ b101 THE HFDL PICTURE SURVIVES A RESTART (Stuart 12-02: after an update he has to "watch them all come back").
+     *  What a restart lost, and has to re-learn from the air: the HFDL aircraft (the HFDL map, the AIR & SEA list), the
+     *  ground stations this receiver has heard and on which frequencies (HFDL STATIONS), and — the slow one — the LOGON
+     *  table (frequency, aircraft ID) → ICAO: an aircraft logs on ONCE per ground station, so after a restart its later
+     *  bursts (performance data, ACARS, positions) came in under a one-byte ID nobody could name until its next logon,
+     *  up to an hour on. The message list was already on disk (vibe_avi_msglog.h, <gallery>/.avmsgs) and is not repeated.
+     *
+     *  ── The file: <gallery>/.hfdl/<radio id>.state (this radio's own table; "radio" where it has no id) ──
+     *  Text, one record a line, tab-separated: "HFDLSTATE 1 <saved at>" then G (a ground station heard: id, when, level,
+     *  kHz,…) · I (a logon: kHz, aircraft ID, ICAO, when) · A (an HFDL aircraft row, the fields below). Every time is the
+     *  WALL clock, as the table's own (the decoders stamp system_clock), so a restored row ages exactly as it would have
+     *  aged had the server kept running: the same "age" / "last_seen", the same keep window, never shown as live (the
+     *  message rate counts only this run). A fresh burst overrides a restored row field by field, as any burst does.
+     *  ★ Kept: aircraft HFDL heard within kStateRowS (the HFDL map's keep), logons within kIdTtlS (their own TTL), ground
+     *    stations within kStateGsS (a day — a server off longer starts its station list afresh). Never a message body.
+     *  ★★★ SD-CARD WEAR (Stuart 12-02): never a write per message. The table is RAM; the file is rewritten only when HFDL
+     *    changed something (dirty), at most every kStateGapS (5 min, the DX log's pace), by the Sharer's thread (never a
+     *    decoder's), and once more on a clean stop (saveState — an update loses nothing). ~200 B an aircraft. */
+    static constexpr double kStateGapS = 300, kStateRowS = 3600, kStateGsS = 86400;
+    /** The gallery folder the state lives under ('' = none: RAM only). The file is read the first time it is wanted. */
+    void setStateDir(const std::string& galleryDir) {
+        std::lock_guard<std::mutex> lk(m_);
+        stateDir_ = galleryDir.empty() ? std::string() : galleryDir + "/.hfdl";
+    }
+    /** The file this radio's state is in ('' = none). */
+    std::string statePath() { std::lock_guard<std::mutex> lk(m_); return statePath_(); }
+    /** Read the file if it has not been (or this radio's name changed since). Cheap after the first time. */
+    void loadStateIfNeeded(double now) {
+        std::lock_guard<std::mutex> lk(m_);
+        const std::string p = statePath_();
+        if (p.empty() || p == stateLoaded_) return;
+        stateLoaded_ = p;
+        loadState_(p, now);
+    }
+    /** From the Sharer's thread every couple of seconds: write when HFDL changed something and kStateGapS has passed. */
+    bool saveStateIfDue(double now) {
+        loadStateIfNeeded(now);
+        { std::lock_guard<std::mutex> lk(m_); if (!stateDirty_ || now - stateWrote_ < kStateGapS) return false; }
+        return saveState(now);
+    }
+    /** Write now when anything changed (a clean stop). */
+    bool saveState(double now) {
+        std::string p, text;
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            p = statePath_();
+            if (p.empty() || !stateDirty_) return false;
+            text = stateText_(now);
+            stateDirty_ = false; stateWrote_ = now;
+        }
+        ::mkdir(p.substr(0, p.find_last_of('/')).c_str(), 0755);
+        const bool ok = vibedabscan::writeAtomic(p, text);
+        std::lock_guard<std::mutex> lk(m_);
+        if (ok) { ++stateWrites_; stateBytes_ += text.size(); } else stateDirty_ = true;   // ★ tried again kStateGapS on
+        return ok;
+    }
+    uint64_t stateWrites() { std::lock_guard<std::mutex> lk(m_); return stateWrites_; }
+    uint64_t stateBytes() { std::lock_guard<std::mutex> lk(m_); return stateBytes_; }
+    /** Tests: the (kHz, aircraft ID) → ICAO the logon table holds now (0 = none, or older than its hour). */
+    uint32_t logonIcao(int khz, int id, double now) {
+        std::lock_guard<std::mutex> lk(m_);
+        auto it = idIcao_.find(idKey_(khz, id));
+        return it != idIcao_.end() && now - it->second.at <= kIdTtlS ? it->second.icao : 0;
+    }
+
     /** ★ /addon/hfdl/aircraft — the HFDL map's shape (src/components/MapOverlay.tsx fetchAC): an array of
      *  {key, icao, flight, reg, lat, lon, last_seen (unix s), gs_id, freq_khz, msg_count}. ★ No sig_level: the map reads
      *  it as dBFS and the demodulator measures an SNR — a wrong unit on a meter is worse than no meter. Rows HFDL has heard
      *  in the last `keepS` seconds; positions only where one was reported. `nowUnix` is the wall clock (the map ages by it). */
     std::string hfdlAircraftJson(double now, double nowUnix, double keepS = 3600) {
+        loadStateIfNeeded(nowUnix);   // ★★★ b101 the HFDL picture from before a restart (aged, never live)
         std::lock_guard<std::mutex> lk(m_);
         std::string o = "[";
         char b[200];
@@ -283,6 +358,7 @@ public:
     /** ★ /addon/hfdl/groundstations — every station on the public list with its position; `frequencies` are the ones
      *  THIS receiver has heard it on (never a list of our own), `last_heard` (unix s) when heard (no dBFS level: see above). */
     std::string hfdlGroundStationsJson(double now, double nowUnix) {
+        loadStateIfNeeded(nowUnix);   // ★★★ b101
         std::lock_guard<std::mutex> lk(m_);
         std::string o = "[";
         char b[200];
@@ -306,7 +382,8 @@ public:
      *  clock), as updates — never a message body — and the HFDL ground stations heard since. Under the table's lock, briefly. */
     void shareSince(int64_t sinceMs, std::vector<vibeavshare::Update>& out, std::vector<vibeavshare::GsHeard>& gs) {
         std::lock_guard<std::mutex> lk(m_);
-        const double since = sinceMs / 1000.0;
+        const double since = reshare_ ? 0.0 : sinceMs / 1000.0;   // ★★★ b101 rows just restored from the state file
+        reshare_ = false;
         for (auto& a : rows_) {
             if (a.last < since || !a.srcMask) continue;
             vibeavshare::Update u;
@@ -420,6 +497,107 @@ private:
         Aircraft& h = rows_[hit];
         h.last = now; h.count++;
         return h;
+    }
+    // ── ★★★ b101 the HFDL state file (see setStateDir) ──
+    std::string stateDir_, stateLoaded_;
+    bool stateDirty_ = false, reshare_ = false;
+    double stateWrote_ = -1e18;
+    uint64_t stateWrites_ = 0, stateBytes_ = 0;
+    std::string statePath_() const {
+        if (stateDir_.empty()) return std::string();
+        const std::string id = vibe::logradio::mine();
+        return stateDir_ + "/" + (id.empty() ? std::string("radio") : id) + ".state";
+    }
+    static std::string field_(const std::string& x) { std::string o; for (char c : x) o += (c == '\t' || c == '\n' || c == '\r') ? ' ' : c; return o; }
+    static const char* snrModeOf_(const std::string& x) {
+        static const char* k[] = { "acars", "vdl2", "hfdl300", "hfdl600", "hfdl1200", "hfdl1800" };
+        for (const char* m : k) if (x == m) return m;
+        return "";
+    }
+    std::string stateText_(double now) const {
+        std::string o;
+        char b[512];
+        std::snprintf(b, sizeof b, "HFDLSTATE\t1\t%.1f\n", now); o += b;
+        for (const auto& kv : gs_) {
+            if (now - kv.second.at > kStateGsS) continue;
+            std::snprintf(b, sizeof b, "G\t%d\t%.1f\t%.1f\t", kv.first, kv.second.at, kv.second.level); o += b;
+            for (size_t i = 0; i < kv.second.khz.size(); ++i) { std::snprintf(b, sizeof b, "%s%.0f", i ? "," : "", kv.second.khz[i]); o += b; }
+            o += '\n';
+        }
+        for (const auto& kv : idIcao_) {
+            if (now - kv.second.at > kIdTtlS) continue;
+            std::snprintf(b, sizeof b, "I\t%d\t%d\t%06X\t%.1f\n", kv.first >> 8, kv.first & 0xFF, kv.second.icao, kv.second.at); o += b;
+        }
+        for (const auto& a : rows_) {
+            if (a.hfdlAt < 0 || now - a.hfdlAt > kStateRowS) continue;
+            std::snprintf(b, sizeof b, "A\t%06X\t%.5f\t%.5f\t%.1f\t%d\t%d\t%.1f\t%.1f\t%d\t%.1f\t%.1f\t%d\t%.1f\t%.1f\t%.1f\t%.1f\t%d\t%.1f\t%d\t%d\t%u",
+                          a.icao, a.lat, a.lon, a.posAt, a.hasAlt ? 1 : 0, a.altFt, a.first, a.last, a.count, (double)a.level, (double)a.snr,
+                          a.gsId, a.hfdlKhz, a.hfdlAt, (double)a.hfdlLevel, a.dTrk, a.dSrc, a.dAt, a.fixSrc, a.countShared, (unsigned)a.srcMask);
+            o += b;
+            for (int s = 0; s < vibeavshare::kNSrc; ++s) { std::snprintf(b, sizeof b, "\t%.1f", a.srcAt[s]); o += b; }
+            for (const std::string* x : { &a.reg, &a.flight, &a.posSrc, &a.posTime, &a.from, &a.to, &a.oooi, &a.oooiTime, &a.app, &a.via, &a.lastLabel })
+                { o += '\t'; o += field_(*x); }
+            o += '\t'; o += a.snrMode ? a.snrMode : "";
+            o += '\n';
+        }
+        return o;
+    }
+    static std::vector<std::string> split_(const std::string& l) {
+        std::vector<std::string> v; size_t p = 0;
+        for (;;) { const size_t q = l.find('\t', p); v.push_back(l.substr(p, q == std::string::npos ? std::string::npos : q - p)); if (q == std::string::npos) break; p = q + 1; }
+        return v;
+    }
+    /** Merge the file in: what the table already holds (a burst since the start) wins; expired lines are skipped. */
+    void loadState_(const std::string& path, double now) {
+        FILE* f = std::fopen(path.c_str(), "r");
+        if (!f) return;
+        std::string text; char buf[4096]; size_t n;
+        while ((n = std::fread(buf, 1, sizeof buf, f)) > 0 && text.size() < (8u << 20)) text.append(buf, n);
+        std::fclose(f);
+        if (text.compare(0, 11, "HFDLSTATE\t1") != 0) return;
+        std::vector<Aircraft> add;
+        size_t p = 0;
+        while (p < text.size()) {
+            size_t e = text.find('\n', p); if (e == std::string::npos) e = text.size();
+            const std::vector<std::string> v = split_(text.substr(p, e - p));
+            p = e + 1;
+            auto d = [&](size_t i) { return i < v.size() ? std::strtod(v[i].c_str(), nullptr) : NAN; };
+            auto in = [&](size_t i) { return i < v.size() ? (int)std::strtol(v[i].c_str(), nullptr, 10) : 0; };
+            if (v[0] == "G" && v.size() >= 5) {
+                const int id = in(1); const double at = d(2);
+                if (id < 0 || id > 127 || !(now - at <= kStateGsS) || gs_.count(id)) continue;
+                GsHeard g; g.at = at; g.level = float(d(3));
+                size_t q = 0; const std::string& ks = v[4];
+                while (q < ks.size() && g.khz.size() < 16) { size_t c = ks.find(',', q); if (c == std::string::npos) c = ks.size(); const double k = std::strtod(ks.substr(q, c - q).c_str(), nullptr); if (k > 0) g.khz.push_back(k); q = c + 1; }
+                gs_[id] = g;
+            } else if (v[0] == "I" && v.size() >= 5) {
+                const int khz = in(1), id = in(2); const uint32_t icao = (uint32_t)std::strtoul(v[3].c_str(), nullptr, 16); const double at = d(4);
+                if (!icao || id < 0 || id > 255 || !(now - at <= kIdTtlS)) continue;
+                auto it = idIcao_.find(idKey_(khz, id));
+                if (it == idIcao_.end() || it->second.at < at) idIcao_[idKey_(khz, id)] = { icao, at };
+            } else if (v[0] == "A" && v.size() >= 22 + vibeavshare::kNSrc + 12) {
+                Aircraft a;
+                a.icao = (uint32_t)std::strtoul(v[1].c_str(), nullptr, 16);
+                a.lat = d(2); a.lon = d(3); a.posAt = d(4); a.hasAlt = in(5) != 0; a.altFt = in(6); a.first = d(7); a.last = d(8); a.count = in(9);
+                a.level = float(d(10)); a.snr = float(d(11)); a.gsId = in(12); a.hfdlKhz = d(13); a.hfdlAt = d(14); a.hfdlLevel = float(d(15));
+                a.dTrk = d(16); a.dSrc = in(17); a.dAt = d(18); a.fixSrc = in(19); a.countShared = in(20); a.srcMask = uint8_t(in(21));
+                for (int s = 0; s < vibeavshare::kNSrc; ++s) a.srcAt[s] = d(22 + s);
+                size_t k = 22 + vibeavshare::kNSrc;
+                for (std::string* x : { &a.reg, &a.flight, &a.posSrc, &a.posTime, &a.from, &a.to, &a.oooi, &a.oooiTime, &a.app, &a.via, &a.lastLabel }) *x = v[k++];
+                a.snrMode = snrModeOf_(v[k]);
+                if (!(a.hfdlAt >= 0) || !(now - a.hfdlAt <= kStateRowS) || !(a.last >= a.hfdlAt - 1)) continue;
+                if (!(std::fabs(a.lat) <= 90) || !(std::fabs(a.lon) <= 180)) { a.lat = a.lon = NAN; a.posAt = -1; }
+                if (!a.icao && a.reg.empty() && a.flight.empty()) continue;
+                bool have = false;
+                for (const auto& r : rows_)
+                    if ((a.icao && r.icao == a.icao) || (!a.icao && ((!a.reg.empty() && r.reg == a.reg) || (a.reg.empty() && r.flight == a.flight)))) { have = true; break; }
+                if (!have) add.push_back(std::move(a));
+            }
+        }
+        // ★ oldest first, in FRONT of anything heard since the start: the table's eviction (oldest inserted) takes them first
+        std::sort(add.begin(), add.end(), [](const Aircraft& x, const Aircraft& y) { return x.last > y.last; });
+        for (auto& a : add) { if (rows_.size() >= 2000) break; rows_.push_front(std::move(a)); }
+        if (!add.empty() || !gs_.empty()) reshare_ = true;
     }
     struct IdIcao { uint32_t icao; double at; };
     static constexpr double kIdTtlS = 3600;
@@ -583,7 +761,11 @@ inline Tracker& sharedTracker() { static Tracker t(false); return t; }
  *  datalink mode starts or a listener's HFDL decoder attaches. Idempotent (the provider is replaced by name). */
 inline void shareTrackerProvide() {
     vibeavshare::sharer().provide("avi", [](int64_t since, std::vector<vibeavshare::Update>& out, std::vector<vibeavshare::GsHeard>& gs) {
+        // ★★★ b101 the restored HFDL rows (read the first time) go to the shared table too, whatever `since` says
+        sharedTracker().loadStateIfNeeded(std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count());
         sharedTracker().shareSince(since, out, gs);
+        // ★★★ b101 the HFDL state file: on this (the Sharer's) thread, at most every 5 min, only when HFDL changed something
+        sharedTracker().saveStateIfDue(std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count());
     });
 }
 

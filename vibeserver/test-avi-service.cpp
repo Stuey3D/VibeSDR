@@ -20,6 +20,9 @@
 #include <cstring>
 #include <random>
 #include <thread>
+#include <vector>
+
+#include <unistd.h>
 
 static int g_pass = 0, g_fail = 0;
 #define CHECK(c, ...) do { if (c) ++g_pass; else { ++g_fail; std::printf("   FAIL %s:%d: ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
@@ -241,6 +244,77 @@ int main(int argc, char** argv) {
         vibeacars::Block c; c.reg = "G-NONE"; c.hz = 131.725e6; c.levelDb = -30; c.downlink = true; c.snrDb = 0;
         vibeavi::Tracker t2(false); t2.addAcars(c, 1);
         CHECK(t2.json(2).find("\"snr\":0.0,") != std::string::npos, "0 dB is a number, not 'none'");
+    }
+    {   // ★★★ b101 THE HFDL PICTURE SURVIVES A RESTART (vibe_avi_service.h setStateDir): aircraft, stations, logons — aged, never live
+        std::printf("── HFDL state across a restart ──\n");
+        char tmpl[] = "/tmp/vibe-hfdlstate-XXXXXX";
+        const std::string dir = ::mkdtemp(tmpl) ? std::string(tmpl) : std::string("/tmp");
+        const double T = 1.8e9;
+        auto has = [](const std::string& j, const std::string& x) { return j.find(x) != std::string::npos; };
+        {
+            vibeavi::Tracker tr(false);
+            tr.setStateDir(dir);
+            tr.setBodies(true);
+            vibehfdl::Message lc; lc.downlink = false; lc.icao = 0xABCDEF; lc.assignedId = 0x21; lc.srcId = 3; lc.dstId = 0x21; lc.hz = 8977e3; lc.lpduType = 0x9F;
+            tr.addHfdl(lc, T);                                                   // a logon confirm: ID 0x21 on 8977 = ABCDEF
+            vibehfdl::Message h; h.downlink = true; h.icao = 0x4070E8; h.hz = 8977e3; h.dstId = 3; h.srcId = 5; h.flight = "EXS8DE"; h.lat = 51.5; h.lon = -10.25; h.snrDb = 12; h.mode = 1;
+            h.hasAcars = true; h.acarsCrcOk = true; h.acars.reg = "G-JZHU"; h.acars.label = "H1"; h.acars.text = "SECRET BODY";
+            tr.addHfdl(h, T + 10);
+            vibehfdl::Message g; g.downlink = false; g.srcId = 4; g.dstId = 9; g.hz = 6661e3; g.icao = 0x111111; tr.addHfdl(g, T + 11);   // Riverhead heard on 6661
+            CHECK(tr.saveStateIfDue(T + 12) && tr.stateWrites() == 1, "the first change is written");
+            tr.addHfdl(h, T + 20);
+            CHECK(!tr.saveStateIfDue(T + 30) && tr.stateWrites() == 1, "…then not again within 5 minutes (no write per message)");
+            CHECK(!tr.saveStateIfDue(T + 299), "still not at 4 min 59 s");
+            h.lat = 51.75; tr.addHfdl(h, T + 40);
+            CHECK(tr.saveState(T + 50) && tr.stateWrites() == 2, "the clean stop writes what changed");
+            CHECK(!tr.saveState(T + 51), "…and nothing when nothing changed");
+            std::printf("   %llu bytes in %llu writes: %s\n", (unsigned long long)tr.stateBytes(), (unsigned long long)tr.stateWrites(), tr.statePath().c_str());
+        }
+        std::string file;
+        { FILE* f = std::fopen((dir + "/.hfdl/radio.state").c_str(), "r"); char b[4096]; size_t n; while (f && (n = std::fread(b, 1, sizeof b, f)) > 0) file.append(b, n); if (f) std::fclose(f); }
+        CHECK(!file.empty() && !has(file, "SECRET"), "the file exists and never holds a message body");
+        {   // ★ the RESTART: a new table, the same folder
+            vibeavi::Tracker tr(false);
+            tr.setStateDir(dir);
+            const double now = T + 100;
+            const std::string j = tr.json(now);
+            CHECK(has(j, "\"icao\":\"4070E8\"") && has(j, "\"reg\":\"G-JZHU\"") && has(j, "\"flight\":\"EXS8DE\"") && has(j, "\"lat\":51.7500"), "the aircraft is back: %s", j.c_str());
+            CHECK(has(j, "\"age\":60") && has(j, "\"posAge\":60"), "…aged exactly as if the server had kept running (heard 60 s ago): %s", j.c_str());
+            CHECK(has(j, "\"msgs\":0") && has(j, "\"msgRate\":0.00"), "…and never counted as live (msgs / rate are this run's)");
+            const std::string ac = tr.hfdlAircraftJson(now, now);
+            CHECK(has(ac, "\"last_seen\":1800000040") && has(ac, "\"gs_id\":3") && has(ac, "\"freq_khz\":8977"), "/addon/hfdl/aircraft: %s", ac.c_str());
+            const std::string gs = tr.hfdlGroundStationsJson(now, now);
+            CHECK(has(gs, "{\"freq_khz\":6661,\"enabled\":true}],\"last_heard\":1800000011") && has(gs, "{\"freq_khz\":8977,\"enabled\":true}],\"last_heard\":1800000040"),
+                  "the stations heard, with when: %s", gs.c_str());
+            CHECK(tr.logonIcao(8977, 0x21, now) == 0xABCDEF, "the logon table is back");
+            vibehfdl::Message d; d.downlink = true; d.icao = 0; d.srcId = 0x21; d.dstId = 3; d.hz = 8977e3; d.flight = "BAW117"; d.lat = 55; d.lon = -20;
+            tr.addHfdl(d, now + 5);
+            CHECK(has(tr.json(now + 6), "\"icao\":\"ABCDEF\""), "a burst naming only its aircraft ID is put to its ICAO at once — no hour's wait for the next logon");
+            vibehfdl::Message h; h.downlink = true; h.icao = 0x4070E8; h.hz = 8977e3; h.dstId = 3; h.lat = 52.0; h.lon = -11.0;
+            tr.addHfdl(h, now + 10);
+            const std::string k = tr.json(now + 10);
+            CHECK(tr.size() == 2 && has(k, "\"lat\":52.0000") && has(k, "\"age\":0"), "a fresh burst overrides the restored row (one row, new fix): %s", k.c_str());
+            std::vector<vibeavshare::Update> u; std::vector<vibeavshare::GsHeard> g;
+            vibeavi::Tracker t2(false); t2.setStateDir(dir); t2.loadStateIfNeeded(now);
+            t2.shareSince((int64_t)(now * 1000), u, g);
+            CHECK(u.size() == 1 && g.size() == 2, "restored rows reach the shared table even though they are older than the Sharer's cursor (%zu, %zu)", u.size(), g.size());
+        }
+        {   // ★ expiry, as the running table's: an hour for aircraft and logons; a day for the stations heard
+            vibeavi::Tracker tr(false);
+            tr.setStateDir(dir);
+            const double now = T + 40 + 3601;
+            CHECK(tr.json(now).find("4070E8") == std::string::npos && tr.size() == 0, "aircraft unheard for over an hour are not restored");
+            CHECK(tr.logonIcao(8977, 0x21, now) == 0, "…nor logons over their hour");
+            CHECK(has(tr.hfdlGroundStationsJson(now, now), "\"freq_khz\":8977"), "the stations heard stay (a day)");
+            vibeavi::Tracker t3(false); t3.setStateDir(dir);
+            CHECK(!has(t3.hfdlGroundStationsJson(T + 2 * 86400, T + 2 * 86400), "freq_khz"), "…but not past a day");
+        }
+        {   // ★ a corrupt file is nothing, never a crash
+            if (FILE* f = std::fopen((dir + "/.hfdl/radio.state").c_str(), "w")) { std::fputs("HFDLSTATE\t1\nA\tZZ\t\t\nG\t999\nI\t1\n", f); std::fclose(f); }
+            vibeavi::Tracker tr(false); tr.setStateDir(dir);
+            CHECK(tr.json(T + 50).find("\"aircraft\":[]") != std::string::npos, "a corrupt file restores nothing");
+        }
+        ::unlink((dir + "/.hfdl/radio.state").c_str()); ::rmdir((dir + "/.hfdl").c_str()); ::rmdir(dir.c_str());
     }
     return g_fail ? 1 : 0;
 }
