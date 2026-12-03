@@ -1273,7 +1273,8 @@ export class AudioPlayer {
                    && !location.hash.includes('legacyaudio');
     // ★ b101: only a page that can run its own NR (the Worker path, the engine built) asks for the per-frame values
     //   — on the Worker path AND the main-thread one (a plain-http LAN page runs the same engine here, _playPcm). Not media
-    //   playout (Safari, returned above): it never sees PCM, so its NR stays on the server.
+    //   playout (returned above — reached ONLY by the #msaudio diagnostic hash, any browser; Safari desktop and iOS take the
+    //   Web Audio path like everyone else): it never sees PCM, so its NR stays on the server.
     if (VOICENR_WASM_BUILT && !this.url.includes('nrside=')) this.url += (this.url.includes('?') ? '&' : '?') + 'nrside=1';
     if (canWorker) this._startWorker();
     else           this._openWs();

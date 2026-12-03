@@ -984,19 +984,19 @@ inline std::string runBenchmark(const std::function<void(int, int, const std::st
         j += ",\"lockedUsers\":{\"wfm\":" + std::to_string(usersFor("lk_wfm")) + ",\"nfm\":" + std::to_string(usersFor("lk_nfm"))
            + ",\"am\":" + std::to_string(usersFor("lk_am")) + ",\"ssb\":" + std::to_string(usersFor("lk_ssb"))
            + (three.empty() ? "" : "," + three) + "}";
-        /* ★★★ b101 THE SHARED DIAL'S CAP. Its listeners share one demodulation, so the CPU does not grow with them — what
-         *  the dial's own thread must also carry are two FIXED extras: ONE NB twin (WFM's where a WFM row ran) and the
-         *  older apps' ONE master NR stream. If the heaviest shared row plus both fit the green budget (70 % of a core),
-         *  the CPU sets no limit below 20 (the uplink decides, as the locked figures cap at 20); if not, 1 — said, a
-         *  DEFAULT the owner may raise (setup page), never hidden. */
+        /* ★★★ b101 THE SHARED DIAL'S EXTRAS. Its listeners share one demodulation; the listener cap is decided as it always
+         *  was. What the dial's own thread must also carry are two OPTIONAL fixed extras: ONE NB twin (WFM's where a WFM
+         *  row ran) and the older apps' ONE master NR stream. `extrasFit`: the heaviest shared row plus both inside the
+         *  green budget (70 % of a core). Where they do not, it is the EXTRAS that yield — the setup page starts the owner's
+         *  "sharedExtras" switch OFF there (offered, never hidden: the owner may switch it on) — never the listener cap. */
         {
             double base = 0;
             for (const auto& rr : res) if (rr.id == "wfm_2048" || rr.id == "nfm_2048" || rr.id == "am_2048" || rr.id == "ssb_2048") base = std::max(base, rr.pct);
             const double twin = twinWfm >= 0 ? std::max(twinWfm, twinSsb) : std::max(0.0, twinSsb);
-            const int users = fxPer >= 0 ? (base + twin + fxPer <= 70.0 ? 20 : 1) : 0;
+            const bool fit = base + twin + std::max(0.0, fxPer) <= 70.0;
             char sb[200];
-            std::snprintf(sb, sizeof sb, ",\"shared\":{\"basePct\":%.1f,\"nbTwinSsbPct\":%.2f,\"nbTwinWfmPct\":%.2f,\"masterNrPct\":%.2f,\"users\":%d}",
-                          base, twinSsb, twinWfm, fxPer, users);
+            std::snprintf(sb, sizeof sb, ",\"shared\":{\"basePct\":%.1f,\"nbTwinSsbPct\":%.2f,\"nbTwinWfmPct\":%.2f,\"masterNrPct\":%.2f,\"extrasFit\":%s}",
+                          base, twinSsb, twinWfm, fxPer, fit ? "true" : "false");
             j += sb;
         }
         char rb[96]; std::snprintf(rb, sizeof rb, ",\"ram\":{\"availKB\":%.0f,\"reserveKB\":%.0f}", availKB, benchprof::kRamReserveKB);

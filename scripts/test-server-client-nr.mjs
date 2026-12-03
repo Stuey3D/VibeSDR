@@ -94,12 +94,12 @@ const disjoint = (a, b, n = 40) => { const B = new Set(recent(b, n * 4).map(hex)
 const settle = () => sleep(1500);
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-client-nr-'));
-async function server({ users = 4, locked = false, impulses = 0 } = {}) {
+async function server({ users = 4, locked = false, impulses = 0, extras = true } = {}) {
   const dir = fs.mkdtempSync(path.join(tmp, 'srv-'));
   for (const d of ['data', 'run']) fs.mkdirSync(path.join(dir, d));
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     configured: true, name: 'Client NR test', locator: 'IO92nh', adminPass: 'client-nr-test-admin',
-    radios: [{ serial: 'cnr-test', label: 'Test radio', enabled: true, configured: true, users }],
+    radios: [{ serial: 'cnr-test', label: 'Test radio', enabled: true, configured: true, users, ...(extras ? {} : { sharedExtras: false }) }],
   }));
   const rtlPort = await freePort(), port = await freePort();
   const rtl = spawn(process.execPath, [path.join(root, 'vibeserver/fake-rtl-tcp.mjs'), '--port', String(rtlPort), '--rate', String(RATE),
@@ -247,6 +247,26 @@ for (const [tag, opt] of [['H. a LOCKED-RANGE radio (per-listener DSP, unchanged
     ok(await until(() => /NB twin: dropped/.test(T.logText()), 9000), 'the twin is dropped ~5 s after the last leaves');
     ok(T.alive(), 'the server is still running');
     for (const l of [B1, B2, ...L]) l.close();
+  } finally { T.stop(); }
+}
+{
+  /* ★★ K. the owner's shared-dial extras OFF (what the setup benchmark does on a box where they do not fit) */
+  console.log('── K. the shared-dial extras switched OFF: no master stream, no twin ──');
+  const T = await server({ users: 4, extras: false, impulses: 40 });
+  try {
+    const N1 = await listener(T, 'cnrext01', true), O1 = await listener(T, 'cnrext02', false);
+    N1.sp.send({ type: 'tune', frequency: DIAL, mode: 'usb', bandwidthLow: 300, bandwidthHigh: 2700 });
+    ok(await until(() => N1.au.bin.length > 30 && O1.au.bin.length > 30, 15000), 'audio flows');
+    O1.sp.send({ type: 'nr', on: true, strength: 1.4 });
+    await settle();
+    ok(sameStream(O1.au, N1.au), 'an older app\'s NR makes no master stream: it hears the raw stream');
+    ok(await until(() => lastHw(O1.sp)?.nr === false && lastHw(O1.sp)?.sharedExtras === false, 3000), '…and is told nr:false (sharedExtras:false)');
+    N1.sp.send({ type: 'nbx', on: true });
+    await settle();
+    ok(!/NB twin: built/.test(T.logText()), 'a listener\'s NB builds no twin: the blanker is the dial\'s, as before');
+    ok(await until(() => lastHw(O1.sp)?.nbx === true, 3000) && sameStream(O1.au, N1.au), '…switched for everyone on the one stream');
+    ok(T.alive(), 'the server is still running');
+    N1.close(); O1.close();
   } finally { T.stop(); }
 }
 console.log(`client NR (shared dial): ${pass} passed, ${fail} failed`);

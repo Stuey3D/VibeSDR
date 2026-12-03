@@ -592,6 +592,8 @@ public:
     /** Zoom spectrum on/off. It SUPPRESSES the wide path while active, so a fault in it takes
      *  the waterfall with it — hence a switch that restores the previous behaviour outright. */
     static void setVibeServerZoomSpectrum(bool on);
+    /** ★ b101 a shared dial's per-listener extras (the older apps' master NR stream, the NB twin) — vibeserver_config.h. */
+    static void setVibeServerSharedExtras(bool on);
     /** ★★ RSP front-end notches, declared by the OPERATOR and applied by the server at open.
      *  Never defaulted on: the RF notch covers broadcast FM, so assuming it would silently gut
      *  an FM receiver. A listener cannot set these on a locked receiver, so the server must. */

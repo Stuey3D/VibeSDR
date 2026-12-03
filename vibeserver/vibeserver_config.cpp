@@ -380,7 +380,7 @@ std::string toJson(const Config& c) {
     N("uncompressed", c.uncompressed);
     B("releaseWhenIdle", c.releaseWhenIdle);
     N("idleGrace", c.idleGrace);
-    B("rfNotch", c.rfNotch); B("dabNotch", c.dabNotch); B("zoomSpectrum", c.zoomSpectrum);
+    B("rfNotch", c.rfNotch); B("dabNotch", c.dabNotch); B("zoomSpectrum", c.zoomSpectrum); B("sharedExtras", c.sharedExtras);
     B("autoNotch", c.autoNotch); B("userNotch", c.userNotch);
     /* ★ The RSP sweep (GitHub #29). antennaPort is a NAME, not an index — see the note in the
      *  header for why it is not called `antenna`. */
@@ -515,6 +515,7 @@ bool fromJson(const std::string& s, Config& c, std::string& err, bool validate) 
     if (getNum(s, "agcSet", d)) c.agcSet = (int)d;
     getBool(s, "agcSetLock", c.agcSetLock);
     getBool(s, "zoomSpectrum", c.zoomSpectrum);
+    getBool(s, "sharedExtras", c.sharedExtras);   // ★ b101
     /* ★★ THE RATE SWITCH, ON THE LIVE-SETTING PATH TOO (2026-10-24). The radio object reads it (radioFromJson) but this
      *  flat reader — the one the shim's persist patches go through — never did, so {"dabRateBoost":…} from the shim (the
      *  admin's live toggle, the boosted-rate guard switching it off) was dropped and the switch came back at the next
@@ -730,7 +731,7 @@ void radioFromJson(const std::string& j, RadioConfig& r) {
     B("releaseWhenIdle", r.releaseWhenIdle);
     N("idleGrace", r.idleGrace);
     B("rfNotch", r.rfNotch);
-    B("dabNotch", r.dabNotch); B("zoomSpectrum", r.zoomSpectrum);
+    B("dabNotch", r.dabNotch); B("zoomSpectrum", r.zoomSpectrum); B("sharedExtras", r.sharedExtras);
     B("autoNotch", r.autoNotch); B("userNotch", r.userNotch);
     B("dabAgcOverride", r.dabAgcOverride); I("dabAgcTarget", r.dabAgcTarget); B("rfAgc", r.rfAgc); B("rspDabDecim", r.rspDabDecim); I("rfAgcStart", r.rfAgcStart); I("rspVibeAgc", r.rspVibeAgc);
     I("agcSet", r.agcSet); B("agcSetLock", r.agcSetLock);
@@ -827,7 +828,7 @@ std::string radioToJson(const RadioConfig& r) {
     N("uncompressed", r.uncompressed);
     B("releaseWhenIdle", r.releaseWhenIdle);
     N("idleGrace", r.idleGrace);
-    B("rfNotch", r.rfNotch); B("dabNotch", r.dabNotch); B("zoomSpectrum", r.zoomSpectrum);
+    B("rfNotch", r.rfNotch); B("dabNotch", r.dabNotch); B("zoomSpectrum", r.zoomSpectrum); B("sharedExtras", r.sharedExtras);
     B("autoNotch", r.autoNotch); B("userNotch", r.userNotch);
     B("dabAgcOverride", r.dabAgcOverride); N("dabAgcTarget", r.dabAgcTarget); B("rfAgc", r.rfAgc); B("rspDabDecim", r.rspDabDecim); N("rfAgcStart", r.rfAgcStart); N("rspVibeAgc", r.rspVibeAgc);
     N("agcSet", r.agcSet); B("agcSetLock", r.agcSetLock);
@@ -921,7 +922,7 @@ void migrateSingleRadio(const std::string& json, ServerConfig& out) {
     r.uncompressed = one.uncompressed;
     r.releaseWhenIdle = one.releaseWhenIdle;
     r.idleGrace = one.idleGrace;
-    r.rfNotch = one.rfNotch; r.dabNotch = one.dabNotch; r.zoomSpectrum = one.zoomSpectrum;
+    r.rfNotch = one.rfNotch; r.dabNotch = one.dabNotch; r.zoomSpectrum = one.zoomSpectrum; r.sharedExtras = one.sharedExtras;
     r.autoNotch = one.autoNotch; r.userNotch = one.userNotch;
     // ★ The RSP sweep (GitHub #29) — carried with its neighbours so a single-radio config and a
     //   multi-radio one cannot disagree about the aerial.
@@ -1559,7 +1560,7 @@ Config effectiveFor(const ServerConfig& s, const RadioConfig& r) {
     //   still counts, so an upgrade does not quietly switch it off.
     c.releaseWhenIdle = r.releaseWhenIdle;
     c.idleGrace = r.idleGrace;
-    c.rfNotch = r.rfNotch; c.dabNotch = r.dabNotch; c.zoomSpectrum = r.zoomSpectrum;
+    c.rfNotch = r.rfNotch; c.dabNotch = r.dabNotch; c.zoomSpectrum = r.zoomSpectrum; c.sharedExtras = r.sharedExtras;
     c.autoNotch = r.autoNotch; c.userNotch = r.userNotch;
     /* ★ The RADIO's own answer wins where it has one — a three-socket RSPdx and a one-socket
      *  dongle on the same machine cannot share a server-wide aerial setting. Falls back to the

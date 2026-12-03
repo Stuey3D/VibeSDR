@@ -800,6 +800,8 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-server-client-nr.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ …and the clients' half: the web page's (format 6, never blind, the Worker's copy) and the app's decision table.
+# ★★ b101 a shared dial's optional extras yield (never the listener cap) where they do not fit
+if node scripts/test-shared-extras-default.mjs; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if node --no-warnings scripts/test-web-client-nr.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ …and the page's own engine end to end in headless MUTED Edge (off-air VOLMET through a real server → format 6 → the
 #    Worker → WebAssembly, simd and scalar): = the native engine, never blind, notch → NR, the cost. Needs the IQ + Edge.

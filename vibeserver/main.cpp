@@ -336,6 +336,7 @@ struct Opts {
     // suppressed the wide waterfall and stuttered on a rebuild; the wide path now carries on until the zoom view is
     // primed (RxPipeline::zoomPrimed). The setup benchmark switches it off where its zoom_2048 row grades red.
     bool        zoomSpectrum = true;
+    bool        sharedExtras = true;   // ★ b101 a shared dial's per-listener extras (vibeserver_config.h)
     // ★★ Ask before tuning on a shared dial (docs/TUNING-ETIQUETTE.md). Normally per radio in config.json
     //    (RadioConfig::askBeforeTuning); this flag is for a server run from the command line, and the tests.
     bool        askBeforeTuning = false;
@@ -739,7 +740,7 @@ void applyConfig(const vsconfig::Config& c, Opts& o) {
     o.uncompressed = c.uncompressed;
     o.releaseWhenIdle = c.releaseWhenIdle;
     o.idleGrace = c.idleGrace;
-    o.rfNotch = c.rfNotch; o.dabNotch = c.dabNotch; o.zoomSpectrum = c.zoomSpectrum;
+    o.rfNotch = c.rfNotch; o.dabNotch = c.dabNotch; o.zoomSpectrum = c.zoomSpectrum; o.sharedExtras = c.sharedExtras;
     o.autoNotch = c.autoNotch; o.userNotch = c.userNotch;
     // ★ The aerial (GitHub #29) — carried in BOTH directions with its neighbours. A field copied
     //   one way only is the fault this file already records, and it is silent both ways.
@@ -780,7 +781,7 @@ void configFromOpts(const Opts& o, vsconfig::Config& c) {
     c.uncompressed = o.uncompressed;
     c.releaseWhenIdle = o.releaseWhenIdle;
     c.idleGrace = o.idleGrace;
-    c.rfNotch = o.rfNotch; c.dabNotch = o.dabNotch; c.zoomSpectrum = o.zoomSpectrum;
+    c.rfNotch = o.rfNotch; c.dabNotch = o.dabNotch; c.zoomSpectrum = o.zoomSpectrum; c.sharedExtras = o.sharedExtras;
     c.autoNotch = o.autoNotch; c.userNotch = o.userNotch;
     c.antennaPort = o.antennaPort; c.antennaPortLocked = o.antennaPortLocked;
     c.fm = o.fm;
@@ -2903,6 +2904,7 @@ int main(int argc, char** argv) {
     //    save processing power"). It filters every sample of the capture down to the zoomed span for its own FFT; off, a
     //    close zoom is magnified from the wide FFT's bins — the battery matters more here than detail on a small screen.
     LocalSdrShim::setVibeServerZoomSpectrum(o.zoomSpectrum && !g_handheldChild);
+    LocalSdrShim::setVibeServerSharedExtras(o.sharedExtras);   // ★ b101
     LocalSdrShim::setVibeServerIdleGrace(o.idleGrace);
     LocalSdrShim::setVibeServerIcomOffDelayScale(o.icomOffDelayScale);   // ★ 60 s a minute, except in a test
     LocalSdrShim::setVibeServerRfNotch(o.rfNotch);
@@ -3363,7 +3365,7 @@ int main(int argc, char** argv) {
                 r.uncompressed = c.uncompressed;
                 r.releaseWhenIdle = c.releaseWhenIdle;
                 r.idleGrace = c.idleGrace;
-                r.rfNotch = c.rfNotch; r.dabNotch = c.dabNotch; r.zoomSpectrum = c.zoomSpectrum;
+                r.rfNotch = c.rfNotch; r.dabNotch = c.dabNotch; r.zoomSpectrum = c.zoomSpectrum; r.sharedExtras = c.sharedExtras;
                 r.autoNotch = c.autoNotch; r.userNotch = c.userNotch;
                 r.dabAgcOverride = c.dabAgcOverride; r.dabAgcTarget = c.dabAgcTarget; r.rfAgc = c.rfAgc; r.rspDabDecim = c.rspDabDecim;
                 r.rfAgcStart = c.rfAgcStart; r.rspVibeAgc = c.rspVibeAgc;
@@ -4691,7 +4693,7 @@ int main(int argc, char** argv) {
             r.uncompressed = disk.uncompressed;
             r.releaseWhenIdle = disk.releaseWhenIdle;
             r.idleGrace = disk.idleGrace;
-            r.rfNotch = disk.rfNotch; r.dabNotch = disk.dabNotch; r.zoomSpectrum = disk.zoomSpectrum;
+            r.rfNotch = disk.rfNotch; r.dabNotch = disk.dabNotch; r.zoomSpectrum = disk.zoomSpectrum; r.sharedExtras = disk.sharedExtras;
             r.biasT = disk.biasT; r.ppm = disk.ppm; r.ppb = disk.ppb;
             r.autoPpm = disk.autoPpm;   // ★ V12 auto-PPM's switch (the owner's Turn off / on, persisted live)
             r.directSampling = disk.directSampling; r.dabRateBoost = disk.dabRateBoost; r.adsb256 = disk.adsb256; r.ism256 = disk.ism256;
@@ -4763,6 +4765,7 @@ int main(int argc, char** argv) {
         // ★ Only what this patch actually carries, and only for OUR radio — the loop above has
         //   already resolved that, so `next` is the truth for this process.
         LocalSdrShim::setVibeServerZoomSpectrum(next.zoomSpectrum && !g_handheldChild);   // ★ never on the handheld (above)
+        LocalSdrShim::setVibeServerSharedExtras(next.sharedExtras);   // ★ b101
         g_runtimeConfig = next;
         g_serverConfig  = srv;
     });

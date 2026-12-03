@@ -2325,6 +2325,10 @@ static std::atomic<bool>   g_dabLrNow{false};
 static std::atomic<bool>   g_vsSharedChannels{false};
 // Zoom spectrum on/off. It SUPPRESSES the wide path while active, so it needs an off switch.
 static std::atomic<bool>   g_vsZoomSpectrum{true};
+// ★★ b101 a SHARED DIAL's per-listener extras: the older apps' master NR stream and the NB twin (the owner's switch; the setup
+//    benchmark turns it OFF where they do not fit beside the demodulation). Off: older apps get no NR on a shared dial, and
+//    the channel blanker is the dial's, switched by anyone (as before b101).
+static std::atomic<bool>   g_vsSharedExtras{true};
 // ★ Operator-declared RSP front-end filters. OFF by default: the RF notch covers broadcast FM
 //   and would destroy an FM receiver's signal, so it is never assumed. See the apply site.
 // ★★★ GRACE PERIOD BEFORE THE RADIO IDLE-PARKS, in seconds. NOT a power feature — a HARDWARE
@@ -11612,7 +11616,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *   • a current client (audio socket opened with `nrside=1`, see nrSideSocks_) runs VoiceNR / the notch itself on
      *     what it decodes, driven by the AGC gain / AM carrier / channel SNR sent WITH EACH FRAME (vibe_nr_side.h,
      *     format 6). It says {"type":"nr",…,"at":"client"} and the server runs nothing for it;
-     *   • a listener whose client cannot (an older app, Safari's media playout, or a current client whose values went
+     *   • a listener whose client cannot (an older app — or a current client whose values went
      *     stale for over a second — it never runs NR blind) gets ITS OWN server-side NR / notch: a FxStream per session,
      *     its own engines and its own Opus encode, made only while somebody needs one (the shared encode is untouched);
      *   • a listener who never chose follows the server-wide setting (nrOn / notchOn — the owner's config default and the
@@ -11710,6 +11714,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::atomic<bool> nbTwinBlocked_{false};    // the shared audio is not the demodulator's (DAB, DRM, FreeDV, M17, DV)
     /** Does this session want the OTHER blanker setting from the shared pipeline's? clientMtx held. */
     bool nbTwinWantLocked(const std::string& ses) const {
+        if (!g_vsSharedExtras.load(std::memory_order_relaxed)) return false;   // ★ the owner's extras off: no twin
         auto fi = sessionFx_.find(ses);
         if (fi == sessionFx_.end()) return false;
         const SessionAudioFx& f = fi->second;
@@ -24002,7 +24007,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     /** ★★★ b101 THE SHARED DIAL'S AUDIO, PER LISTENER (sessionFx_). One demodulation as ever; then:
      *   • "raw" — the shared stream WITHOUT NR / notch, the shared encoder (opusEnc), to everyone who has neither on the
      *     server: current clients on client NR (format 6, the values in front — vibe_nr_side.h) and listeners with both off;
-     *   • a FxStream per listener who wants NR / notch ON THE SERVER (an older client, Safari's media playout, a client
+     *   • a FxStream per listener who wants NR / notch ON THE SERVER (an older client, a client
      *     whose values went stale), each with its own engines and its own encoder — made while somebody needs it, dropped
      *     5 s after. Listeners who never chose share the server-wide default's stream ("g").
      *  Squelch, VFO A/B mixing and the silence stream work on every stream as on the shared one (sendAudioPcmSquelchAware).
@@ -24030,6 +24035,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::map<std::string, Group> groups;
         std::vector<std::shared_ptr<net::Socket>> raw;
         const bool gNr = nrOn.load(), gNotch = notchOn.load(), gAuto = nrAutoShared_.load();
+        const bool extras = g_vsSharedExtras.load(std::memory_order_relaxed);
         const float gSt = vsDesiredNrStrength() >= 0.0f ? vsDesiredNrStrength() : 0.5f;
         {
             std::lock_guard<std::mutex> lk(clientMtx);
@@ -24044,9 +24050,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 Want w;
                 if (f && f->nrSet) { w.nr = f->nrOn && !f->nrAtClient; w.st = f->nrStrength; w.au = f->nrAuto; }
                 // ★★★ the older apps' MASTER ("g"): plain VoiceNR at the slider's strength, never Adaptive (Stuart 12-03)
-                else               { w.nr = !side && gNr; w.st = gSt; w.au = false; (void)gAuto; }
+                //     — only while the owner's shared-dial extras are on (g_vsSharedExtras: off where the benchmark found
+                //     they do not fit)
+                else               { w.nr = !side && gNr && extras; w.st = gSt; w.au = false; (void)gAuto; }
                 if (f && f->notchSet) w.notch = f->notchOn && !f->notchAtClient;
-                else                  w.notch = !side && gNotch;
+                else                  w.notch = !side && gNotch && extras;
                 if (!w.nr && !w.notch) { raw.push_back(sk); continue; }
                 const std::string key = std::string(keyPrefix) + ((f && (f->nrSet || f->notchSet)) ? "s:" + si->second : std::string("g"));
                 Group& gr = groups[key];
@@ -28552,7 +28560,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             /* ★★★ b101 ON A SHARED DIAL A CURRENT CLIENT'S NR IS ITS OWN (see sessionFx_) — a message WITH `at` (the page
              *  and the current app always send one). No gate: it changes nobody else's audio. "at":"client" — the client
              *  runs it on what it decodes (it has the per-frame values); "at":"server" (its values went stale, or it cannot
-             *  run its own — Safari's media playout) — its own server-side NR (a FxStream). Replied to on a CHANGE only,
+             *  run its own — only the #msaudio diagnostic page) — its own server-side NR (a FxStream). Replied to on a CHANGE only,
              *  and only to this listener (beta93's echo ring).
              *  ★★★ A message WITHOUT `at` is an OLDER APP's, and keeps the old meaning exactly (Stuart 12-03: "leave the
              *  older ones as is, so one master NR for all listeners"): the ONE shared setting below, which every older
@@ -28656,7 +28664,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  switches the shared pipeline under everyone. Locked-range radios (their own pipelines) and a one-listener radio
          *  are unchanged — perListener below. An older client's nb / nbx gets the same per-listener behaviour. */
         const auto nbPerSession = [&](bool fm, bool on) -> bool {
-            if (!sharedFxPerListener() || dspFor(sock)) return false;
+            // ★ the owner's shared-dial extras off (no twin): the blanker is the dial's, as before b101 — perListener below
+            if (!sharedFxPerListener() || dspFor(sock) || !g_vsSharedExtras.load(std::memory_order_relaxed)) return false;
             const std::string ses = sessionOfSock(sock.get());
             if (ses.empty()) return false;
             bool changed = false;
@@ -29545,8 +29554,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         /* ★★ NR AND NOTCH ARE THIS LISTENER'S TOO (2026-11-11). Their handlers store me->nrOn / me->notchOn, but this
          *  reported the SHARED pair — so with a per-listener pipeline the report never changed and AUTO NOTCH flipped
          *  back on the R36S the moment its press guard ran out. Through mine(), as nb / nbx / ceq already were. */
-        j += std::string(",\"nr\":")    + ((haveFx && myFx.nrSet ? myFx.nrOn : mine(&ClientDsp::nrOn, nrOn)) ? "true" : "false");
-        j += std::string(",\"notch\":") + ((haveFx && myFx.notchSet ? myFx.notchOn : mine(&ClientDsp::notchOn, notchOn)) ? "true" : "false");
+        // ★ b101 an older app on a shared dial with the owner's extras OFF hears no master NR / notch: say so
+        const bool noMaster = !myDsp && sharedFxPerListener() && !g_vsSharedExtras.load(std::memory_order_relaxed);
+        j += std::string(",\"nr\":")    + ((haveFx && myFx.nrSet ? myFx.nrOn : (!noMaster && mine(&ClientDsp::nrOn, nrOn))) ? "true" : "false");
+        j += std::string(",\"notch\":") + ((haveFx && myFx.notchSet ? myFx.notchOn : (!noMaster && mine(&ClientDsp::notchOn, notchOn))) ? "true" : "false");
+        if (!myDsp && sharedFxPerListener()) j += std::string(",\"sharedExtras\":") + (g_vsSharedExtras.load() ? "true" : "false");
         if (haveFx && myFx.nrSet) j += std::string(",\"nrAt\":") + (myFx.nrAtClient ? "\"client\"" : "\"server\"");   // ★ b101
         /* ★★★ DE-EMPHASIS AND STEREO WERE ACCEPTED AND NEVER REPORTED — the same shape again (Stuart,
          *  2026-10-17): set 75 µs on a US server, come home, and the app showed 75 while this server
@@ -49274,6 +49286,7 @@ void LocalSdrShim::setVibeServerBlockedModes(const std::string& csv) {
 void LocalSdrShim::setVibeServerLockedCentre(double hz) { g_vsLockedCentre.store(hz > 0 ? hz : 0.0); }
 void LocalSdrShim::setVibeServerSharedChannels(bool shared) { g_vsSharedChannels.store(shared); }
 void LocalSdrShim::setVibeServerZoomSpectrum(bool on) { g_vsZoomSpectrum.store(on); }
+void LocalSdrShim::setVibeServerSharedExtras(bool on) { g_vsSharedExtras.store(on); }
 void LocalSdrShim::setVibeServerIdleGrace(double sec) { g_vsIdleGraceSec.store(sec < 0 ? 0 : sec); }
 void LocalSdrShim::setVibeServerIcomOffDelayScale(double s) { g_vsIcomOffDelayScale.store(s > 0 ? s : 60.0); }
 void LocalSdrShim::setVibeServerReleaseWhenIdle(bool on) { g_vsReleaseWhenIdle.store(on); }
