@@ -344,7 +344,8 @@ let fault = '';
  *  frame ONLY when that frame carried them. While they are not arriving (>1 s) or the engine is not here, this says
  *  at:'server' and the server runs this listener's NR — never NR run blind (Stuart 12-02). */
 const cnr = { want: { nr: false, strength: 0.5, auto: false, notch: false }, ex: null, mem: null, h: 0,
-              lastSideAt: -1e12, at: 'server', pend: new Map(), lastLiveAt: 0 };
+              lastSideAt: -1e12, at: 'server', pend: [], lastLiveAt: 0,
+              busyMs: 0, ranSamples: 0, tap: false, dropSide: false };
 function cnrParse(buf) {
   const u = new Uint8Array(buf);
   const L = u[7];
@@ -381,12 +382,16 @@ function cnrApply(l, side) {
   const doNr = cnr.want.nr && !(side.flags & 4), doNotch = cnr.want.notch && !(side.flags & 8);
   if (!doNr && !doNotch) return false;
   const ex = cnr.ex, n = l.length;
+  const t0 = performance.now();
   const p = ex.vnr_buffer(cnr.h, n);
   if (!p) return false;
   ex.vnr_set(cnr.h, cnr.want.strength, cnr.want.auto ? 1 : 0, side.gainDb, side.carrierDb, side.snrDb, side.flags & 1);
   new Float32Array(cnr.mem.buffer, p, n).set(l);
   ex.vnr_process(cnr.h, n, doNr ? 1 : 0, doNotch ? 1 : 0);
   l.set(new Float32Array(cnr.mem.buffer, p, n));
+  // ★ what it costs here: busy time per second of audio, said every 2 s of audio processed
+  cnr.busyMs += performance.now() - t0; cnr.ranSamples += n;
+  if (cnr.ranSamples >= 96000) { self.postMessage({ type: 'cnrCpu', pct: cnr.busyMs / (cnr.ranSamples / 48) * 100 }); cnr.busyMs = 0; cnr.ranSamples = 0; }
   const now = Date.now();
   if (doNr && cnr.want.auto && now - cnr.lastLiveAt >= 500) { cnr.lastLiveAt = now; self.postMessage({ type: 'cnrLive', live: ex.vnr_live(cnr.h) }); }
   return true;
@@ -407,9 +412,13 @@ function emit(pcm, ch, side) {
   const frames = Math.floor(pcm.length / Math.max(1, ch));
   if (frames <= 0) return;
   // ★ b101 the listener's own NR first, so the recorder and the speaker both get what they hear
-  if (side && cnr.ex) {
+  if ((side && cnr.ex) || cnr.tap) {
     const [l] = toFloat(pcm, ch, frames);
-    if (cnrApply(l, side)) {
+    const inp = cnr.tap ? l.slice() : null;
+    const ran = side && cnr.ex ? cnrApply(l, side) : false;
+    // ★ test driver only (AudioPlayer.debugClientNr): each frame in and out, with its values (null = none came)
+    if (inp) self.postMessage({ type: 'cnrTap', inp, out: l.slice(), side, ran }, [inp.buffer]);
+    if (ran) {
       const out = new Int16Array(frames * ch);
       for (let i = 0; i < frames; i++) {
         let v = Math.round(l[i] * 32767); v = v < -32768 ? -32768 : (v > 32767 ? 32767 : v);
@@ -431,6 +440,7 @@ function ensureDec(ch) {
   if (dec && decCh === ch) return;
   if (dec) { try { dec.close(); } catch (e) {} }
   decCh = ch;
+  cnr.pend.length = 0;   // ★ b101 a new decoder: nothing in flight
   dec = new AudioDecoder({
     output: (ad) => {
       if (fault === 'decoder') { ad.close(); return; }
@@ -453,8 +463,10 @@ function ensureDec(ch) {
           pcm[i*nc + c] = v < -32768 ? -32768 : (v > 32767 ? 32767 : v);
         }
       }
-      const side = cnr.pend.get(ad.timestamp);   // ★ b101 the values its packet carried (format 6), if any
-      if (side !== undefined) cnr.pend.delete(ad.timestamp);
+      // ★ b101 the values its packet carried (format 6), if any — BY ORDER: one output per packet, in decode order. Matching
+      //   on the AudioData's timestamp lost ~4 % of them (the decoder does not always hand back the chunk's own), and a frame
+      //   without its values is a frame left un-NR'd.
+      const side = cnr.pend.length ? cnr.pend.shift() : null;
       ad.close();
       emit(pcm, nc, side);
     },
@@ -476,7 +488,8 @@ function onFrame(buf) {
   if (format === 6) {
     const p = cnrParse(buf);
     if (!p) return;
-    side = p.side; buf = p.inner; dv = new DataView(buf); channels = dv.getUint8(0); format = dv.getUint8(1);
+    side = cnr.dropSide ? null : p.side;   // ★ dropSide: the test driver's "the values stopped arriving"
+    buf = p.inner; dv = new DataView(buf); channels = dv.getUint8(0); format = dv.getUint8(1);
   }
   if (format === 3 || format === 0) cnrFrame(!!side);
   if (format === 3) {
@@ -493,8 +506,8 @@ function onFrame(buf) {
     }
     try {
       ensureDec(ch);
-      if (side) { cnr.pend.set(ts, side); if (cnr.pend.size > 200) cnr.pend.clear(); }
       dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: ts, duration: 20000, data: buf.slice(6) }));
+      cnr.pend.push(side); if (cnr.pend.length > 200) cnr.pend.splice(0, cnr.pend.length - 200);   // ★ only once it is queued
       ts += 20000;
     } catch (e) { self.postMessage({ type: 'decoderFailed', why: String(e && e.message || e) }); }
     return;
@@ -590,13 +603,14 @@ self.onmessage = (e) => {
   else if (d.type === 'reset') {
     if (fault === 'decoder') fault = '';
     if (dec) { try { dec.close(); } catch (err) {} }
-    dec = null; decCh = 0; ts = 0; cnr.pend.clear();
+    dec = null; decCh = 0; ts = 0; cnr.pend.length = 0;
     if (d.sinkPort) sink = d.sinkPort;
   }
   else if (d.type === 'fault') { fault = d.kind || ''; }
   // ★ b101 the listener's NR choice, and the engine (a compiled WebAssembly.Module) the first time it is wanted
   else if (d.type === 'cnrWant') { cnr.want = d.want; }
   else if (d.type === 'cnrWasm') { if (!cnr.ex && d.module) cnrLoad(d.module); }
+  else if (d.type === 'cnrDebug') { cnr.tap = !!d.tap; cnr.dropSide = !!d.dropSide; }
   else if (d.type === 'rec')  { recording = !!d.on; }
   else if (d.type === 'close'){
     closedByUs = true;
@@ -1049,6 +1063,16 @@ export class AudioPlayer {
   onClientNrAt?: (at: 'client' | 'server') => void;
   private cnrWant: ClientNrWant = { nr: false, strength: 0.5, auto: false, notch: false };
   private cnrModule: WebAssembly.Module | null = null;
+  /** Which engine build loaded ('simd' | 'scalar'), and what it costs: % of one core per 48 kHz stream (the Worker's own
+   *  timing, every 2 s of audio it processed). */
+  cnrBuild: 'simd' | 'scalar' | '' = '';
+  cnrCpuPct = -1;
+  /** Test driver (scripts/test-web-client-nr-e2e.mjs): tap every frame in/out, or drop the values to prove the fallback. */
+  cnrTaps: Array<{ inp: Float32Array; out: Float32Array; side: Record<string, number>; ran: boolean }> = [];
+  debugClientNr(o: { tap?: boolean; dropSide?: boolean }) {
+    if (o.tap) this.cnrTaps = [];
+    this.worker?.postMessage({ type: 'cnrDebug', tap: !!o.tap, dropSide: !!o.dropSide });
+  }
   private cnrLoading = false;
   /** The listener's NR choice. The engine (WebAssembly) is fetched the first time NR or the notch is switched on. */
   setClientNr(want: ClientNrWant) {
@@ -1060,8 +1084,10 @@ export class AudioPlayer {
       import('./generated/voicenrWasm').then(async (m) => {
         // ★ wasm simd128 where the browser has it (this tiny module uses one v128 op), else the scalar build
         const simdProbe = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
-        const b64 = WebAssembly.validate(simdProbe) && m.VOICENR_WASM_SIMD ? m.VOICENR_WASM_SIMD : m.VOICENR_WASM_SCALAR;
+        const simd = WebAssembly.validate(simdProbe) && !!m.VOICENR_WASM_SIMD && !location.hash.includes('cnrscalar');
+        const b64 = simd ? m.VOICENR_WASM_SIMD : m.VOICENR_WASM_SCALAR;
         if (!b64) return;
+        this.cnrBuild = simd ? 'simd' : 'scalar';
         const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
         this.cnrModule = await WebAssembly.compile(bytes);
         this.worker?.postMessage({ type: 'cnrWasm', module: this.cnrModule });
@@ -1445,6 +1471,8 @@ export class AudioPlayer {
           case 'opus':     if (d.buf) this._mediaFeed(d.buf as ArrayBuffer); break;
           case 'cnrAt':    this._setCnrAt((d as { at?: string }).at === 'client' ? 'client' : 'server'); break;   // ★ b101
           case 'cnrLive':  { const v = Number((d as { live?: number }).live); this.cnrLive = Number.isFinite(v) ? v : -1; break; }
+          case 'cnrCpu':   this.cnrCpuPct = Number((d as { pct?: number }).pct); break;
+          case 'cnrTap':   if (this.cnrTaps.length < 30000) this.cnrTaps.push(d as unknown as AudioPlayer['cnrTaps'][number]); break;
           /* ★★★ A DECODER THAT WILL NOT WORK IN THE WORKER MUST NOT MEAN SILENCE. Fall the whole
            *     path back to the page, which still has the WASM decoder and every fallback this
            *     class has always had. Better a busy main thread than no audio. */

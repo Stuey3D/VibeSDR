@@ -19,12 +19,13 @@
 // Input: ~/VibeSDR-test-audio/offair-2026-12-02/*.u8 (or VIBE_NR_IQ=dir) — NOT RUN (exit 3) without them. SILENT.
 #ifndef VIBE_HAVE_OPUS
 #include <cstdio>
-int main() { std::printf("   NOT RUN — no libopus (run-tests.sh looks in VIBE_DEPS, the Mac deps prefix, Homebrew, /usr)\n"); return 3; }
+int main(int, char**) { std::printf("   NOT RUN — no libopus (run-tests.sh looks in VIBE_DEPS, the Mac deps prefix, Homebrew, /usr)\n"); return 3; }
 #else
 #include "vibedsp.h"
 #include "voice_clean.h"
 #include "opus_audio_encoder.h"
 #include "vibe_nr_side.h"
+#include "decoders/auto_notch.h"
 #include "third_party/pffft/pffft.h"
 #include <opus/opus.h>
 #include <algorithm>
@@ -48,8 +49,9 @@ static void audioCb(void* c, const float* pcm, int frames, int ch, int) {
 }
 
 /** nr_replay's chain (tools/nr-replay): the per-listener defaults, and sig.snr as the server computes it. */
-static bool replay(const std::string& file, M mode, double bw, double dialOff, double secs, Sink& s) {
+static bool replay(const std::string& file, M mode, double bw, double dialOff, double secs, Sink& s, double startSec = 0) {
     FILE* f = std::fopen(file.c_str(), "rb"); if (!f) return false;
+    std::fseek(f, (long)(startSec * 96000), SEEK_SET);
     std::vector<unsigned char> raw((size_t)(secs * 96000));
     raw.resize(std::fread(raw.data(), 1, raw.size(), f)); std::fclose(f);
     const int rate = 48000;
@@ -149,7 +151,34 @@ static double warble(const std::vector<float>& x, const std::vector<char>& quiet
     return std::sqrt(std::max(0.0, s2 / cnt - m * m)) / std::sqrt(2.0);
 }
 
-int main() {
+/** ★ `--replay DIR STRENGTH AUTO NR NOTCH`: the native engine on frames a browser tapped (scripts/test-web-client-nr-e2e.mjs) —
+ *  DIR/in.f32 (the frames, back to back), DIR/side.f32 (per frame: samples, gain, carrier, snr, flags) → DIR/native.f32,
+ *  driven exactly as web/wasm/voicenr_wasm.cpp drives it (notch → NR, the frame's values first). */
+static int replayTap(int argc, char** argv) {
+    if (argc < 7) return 2;
+    const std::string d = argv[2];
+    const float st = (float)std::atof(argv[3]); const bool au = std::atoi(argv[4]) != 0, doNr = std::atoi(argv[5]) != 0, doNotch = std::atoi(argv[6]) != 0;
+    auto rd = [](const std::string& p) { std::vector<float> v; FILE* f = std::fopen(p.c_str(), "rb"); if (!f) return v;
+        std::fseek(f, 0, SEEK_END); v.resize((size_t)std::ftell(f) / 4); std::fseek(f, 0, SEEK_SET); v.resize(std::fread(v.data(), 4, v.size(), f)); std::fclose(f); return v; };
+    std::vector<float> x = rd(d + "/in.f32"), sd = rd(d + "/side.f32");
+    VoiceNR nr(48000); vibe::AutoNotch an; float lastSt = -1;
+    size_t pos = 0;
+    for (size_t q = 0; q + 4 < sd.size() && pos < x.size(); q += 5) {
+        const int n = (int)sd[q];
+        const int fl = (int)sd[q + 4];
+        if (st != lastSt) { nr.setStrength(st); lastSt = st; }
+        nr.setAuto(au); nr.setInputGainDb(sd[q + 1]); nr.setCarrierDb(sd[q + 2]); nr.setChannelSnrDb(sd[q + 3]); nr.setBroadcastHint(fl & 1);
+        if (doNotch && !(fl & 8)) an.process(x.data() + pos, n);
+        if (doNr && !(fl & 4)) nr.process(x.data() + pos, n);
+        pos += (size_t)n;
+    }
+    FILE* o = std::fopen((d + "/native.f32").c_str(), "wb"); if (!o) return 1;
+    std::fwrite(x.data(), 4, pos, o); std::fclose(o);
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "--replay") return replayTap(argc, argv);
     const char* home = std::getenv("HOME");
     const std::string dir = std::getenv("VIBE_NR_IQ") ? std::getenv("VIBE_NR_IQ") : std::string(home ? home : "") + "/VibeSDR-test-audio/offair-2026-12-02";
     struct Case { const char* name; const char* file; M mode; double bw, off; bool am; int lo, hi; };
@@ -247,6 +276,57 @@ int main() {
             if (!cs.am && !cd.autoOn && cd.strength >= 2.0f) {
                 std::snprintf(w, sizeof w, "%s: ★ blind NR (no values) removes less noise than told (%.2f vs %.2f) — why the clients refuse it", cs.name, mb.removedDb, mc.removedDb);
                 ok(mb.removedDb > mc.removedDb, w);
+            }
+        }
+    }
+    /* ★★★ THE AUTO NOTCH, CLIENT-SIDE (Stuart 12-03: "move it client-side alongside NR … notch → NR, the server's order").
+     *  UVB-76 at 4625 kHz, 600–720 s: the buzzer's comb plus, at 647–657 s, a steady carrier on 4625.000 (a 1 kHz tone at
+     *  the 4624.0 USB dial). S = notch [→ NR] → Opus, C = Opus → notch [→ NR] per packet. Held to: the tone removed as
+     *  deeply (the 1 kHz bin's power during the carrier, within 1 dB of S's), the overall level within ±0.2 dB. */
+    {
+        const std::string bz = std::string(home ? home : "") + "/VibeSDR-test-audio/nr-buzzer-wefax-2026-12-02/buzzer_4625000_48000.cu8";
+        Sink s;
+        if (!replay(bz, M::SSB_USB, 2700, -1000, 120.0, s, 600.0)) std::printf("   (notch rows NOT RUN — no %s)\n", bz.c_str());
+        else {
+            const std::vector<float>& x = s.mono;
+            std::vector<size_t> pktBlock;
+            const std::vector<float> R = opusRoundTrip(x, s.blocks, &pktBlock);
+            std::printf("── auto notch: UVB-76 4625 kHz + a steady carrier (1 kHz) — %.0f s ──\n", x.size() / 48000.0);
+            for (int withNr = 0; withNr < 2; ++withNr) {
+                std::vector<float> xs = x;
+                { vibe::AutoNotch an; VoiceNR nr(48000); nr.setStrength(1.4f); size_t pos = 0;
+                  for (const Block& b : s.blocks) {
+                      an.process(xs.data() + pos, b.n);                       // ★ notch FIRST, then NR — the server's order
+                      if (withNr) { nr.setInputGainDb(b.gain); nr.setCarrierDb(b.carrier); nr.setChannelSnrDb(b.snr); nr.process(xs.data() + pos, b.n); }
+                      pos += (size_t)b.n; } }
+                const std::vector<float> S = opusRoundTrip(xs, s.blocks, nullptr);
+                std::vector<float> C = R;
+                { vibe::AutoNotch an; VoiceNR nr(48000); nr.setStrength(1.4f);
+                  for (size_t k = 0; k < pktBlock.size() && (k + 1) * 960 <= C.size(); ++k) {
+                      const Block& b = s.blocks[pktBlock[k]];
+                      an.process(C.data() + k * 960, 960);
+                      if (withNr) { nr.setInputGainDb(b.gain); nr.setCarrierDb(b.carrier); nr.setChannelSnrDb(b.snr); nr.process(C.data() + k * 960, 960); }
+                  } }
+                // the 1 kHz tone during the carrier (649–656 s = 49–56 s into the window), Goertzel over 0.5 s pieces
+                auto tone = [&](const std::vector<float>& y) {
+                    double e = 0; const double w = 2 * M_PI * 1000.0 / 48000.0, c = 2 * std::cos(w);
+                    for (size_t a = 49 * 48000; a + 24000 <= 56 * 48000 && a + 24000 <= y.size(); a += 24000) {
+                        double s0 = 0, s1 = 0, s2 = 0;
+                        for (size_t i = a; i < a + 24000; ++i) { s0 = y[i] + c * s1 - s2; s2 = s1; s1 = s0; }
+                        e += s1 * s1 + s2 * s2 - c * s1 * s2;
+                    }
+                    return 10 * std::log10(e + 1e-30);
+                };
+                auto level = [&](const std::vector<float>& y) { double e = 0; size_t n = 0; for (size_t i = 3 * 48000; i < y.size(); ++i) { e += (double)y[i] * y[i]; n++; } return 10 * std::log10(e / std::max<size_t>(1, n)); };
+                const double tR = tone(R), tS = tone(S), tC = tone(C), dl = level(C) - level(S);
+                double pk = 0; for (float v : C) pk = std::max(pk, (double)std::fabs(v));
+                std::printf("   %-12s tone 1 kHz: Opus alone %.1f, S %+.1f dB, C %+.1f dB (vs Opus alone) | level C−S %+.2f dB | peak C %.3f\n",
+                            withNr ? "notch + NR" : "notch", tR, tS - tR, tC - tR, dl, pk);
+                char w[200];
+                std::snprintf(w, sizeof w, "notch%s: the steady tone removed as deeply client-side (C %+.1f vs S %+.1f dB)", withNr ? " + NR" : "", tC - tR, tS - tR);
+                ok(tS - tR < -10 && tC - tS <= 1.0, w);
+                std::snprintf(w, sizeof w, "notch%s: level within ±0.2 dB (%+.2f), peak ≤ 0 dBFS (%.3f)", withNr ? " + NR" : "", dl, pk);
+                ok(std::fabs(dl) <= 0.2 && pk <= 1.0, w);
             }
         }
     }

@@ -11,6 +11,19 @@
 #include <cmath>
 #include <cstdlib>
 
+// ★ No stdio in the module: libc++'s verbose abort and libc++abi's operator new would pull in printf, stderr and four WASI
+//   imports (~20 KB) for messages nobody can read. A broken invariant traps instead (the Worker reports the fault), and
+//   allocation is plain malloc — only vnr_create / vnr_buffer allocate.
+namespace std { inline namespace __2 {
+[[noreturn]] void __libcpp_verbose_abort(const char*, ...) noexcept { __builtin_trap(); }
+} }
+void* operator new(size_t n) { void* p = std::malloc(n ? n : 1); if (!p) __builtin_trap(); return p; }
+void* operator new[](size_t n) { return operator new(n); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, size_t) noexcept { std::free(p); }
+void operator delete[](void* p, size_t) noexcept { std::free(p); }
+
 namespace {
 struct Engine {
     vibedsp::VoiceNR nr;

@@ -3,29 +3,37 @@
 # web/client/src/generated/voicenrWasm.ts). Run it after any change to vibedsp/voice_clean.cpp, pffft or auto_notch,
 # then node scripts/build-web.mjs. scripts/test-web-client-nr.ts checks the committed module is from today's sources.
 #
-# ★ NEEDS wasi-sdk (clang + wasm-ld + wasi-libc + libc++ for wasm32; https://github.com/WebAssembly/wasi-sdk, any release
-#   ≥ 20): WASI_SDK_PATH=/path/to/wasi-sdk scripts/build-voicenr-wasm.sh. Apple's clang has the wasm32 backend but no
-#   wasm-ld and no wasm C++ library, so it cannot link this on its own.
+# ★ NEEDS wasi-sdk (clang + wasm-ld + wasi-libc + libc++ for wasm32; https://github.com/WebAssembly/wasi-sdk/releases).
+#   Built and checked in with wasi-sdk 34 (clang 23.1.0-wasi-sdk), the official arm64-macos release:
+#     WASI_SDK_PATH=~/.local/wasi-sdk-34.0-arm64-macos scripts/build-voicenr-wasm.sh
+#   Apple's clang has the wasm32 backend but no wasm-ld and no wasm C++ library, so it cannot link this on its own.
+# ★ The .wasm files are checked in (web/wasm/built/) beside the base64 module the page imports, so an ordinary web build
+#   (scripts/build-web.mjs) never needs the toolchain — only a change to the engine's sources does.
 # ★ Two modules: wasm simd128 (-msimd128: the compiler vectorises the scalar kernels — voice_clean's NEON / SSE2 paths are
 #   not used on wasm) and scalar (every browser with WebAssembly). Reactor model, no WASI calls at run time: the few
 #   imports a wasi-libc build carries (fd_write for an assert message, proc_exit) are stubbed by the page.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SDK="${WASI_SDK_PATH:-}"
-[ -n "$SDK" ] && [ -x "$SDK/bin/clang++" ] || { echo "set WASI_SDK_PATH to a wasi-sdk (see the header of this script)"; exit 2; }
+[ -n "$SDK" ] && [ -x "$SDK/bin/clang++" ] && [ -d "$SDK/share/wasi-sysroot" ] || {
+  echo "build-voicenr-wasm: wasi-sdk not found — set WASI_SDK_PATH to an unpacked wasi-sdk release (34 was used; see the header)"; exit 2; }
+echo "wasi-sdk: $("$SDK/bin/clang" --version | head -1)"
+SYS=(--target=wasm32-wasip1 --sysroot="$SDK/share/wasi-sysroot")
 CPP=android/app/src/main/cpp
 V=$CPP/vibedsp
 OUT="${TMPDIR:-/tmp}/voicenr-wasm.$$"; mkdir -p "$OUT"; trap 'rm -rf "$OUT"' EXIT
 SRCS=("web/wasm/voicenr_wasm.cpp" "$V/voice_clean.cpp" "$CPP/decoders/auto_notch.cpp")
 build() {   # $1 = name, $2.. = extra flags
   local name=$1; shift
-  "$SDK/bin/clang" --target=wasm32-wasi -O3 -DPFFFT_SIMD_DISABLE "$@" -c "$V/third_party/pffft/pffft.c" -o "$OUT/pffft-$name.o"
-  "$SDK/bin/clang++" --target=wasm32-wasi -std=c++17 -O3 -fno-exceptions -fno-rtti -DVIBE_FORCE_SCALAR -I "$CPP" -I "$V" "$@" \
-     -mexec-model=reactor -Wl,--no-entry -Wl,--strip-all -Wl,--export-dynamic -Wl,-z,stack-size=262144 \
+  "$SDK/bin/clang" "${SYS[@]}" -O3 -DNDEBUG -DPFFFT_SIMD_DISABLE "$@" -c "$V/third_party/pffft/pffft.c" -o "$OUT/pffft-$name.o"
+  "$SDK/bin/clang++" "${SYS[@]}" -std=c++17 -O3 -DNDEBUG -fno-exceptions -fno-rtti -DVIBE_FORCE_SCALAR -I "$CPP" -I "$V" "$@" \
+     -mexec-model=reactor -Wl,--no-entry -Wl,--strip-all -Wl,-z,stack-size=262144 \
      "${SRCS[@]}" "$OUT/pffft-$name.o" -o "$OUT/voicenr-$name.wasm"
 }
 build simd -msimd128
 build scalar
+mkdir -p web/wasm/built
+cp "$OUT/voicenr-simd.wasm" "$OUT/voicenr-scalar.wasm" web/wasm/built/
 HASH=$(cat "${SRCS[@]}" "$V/voice_clean.h" "$V/simd_internal.h" "$V/third_party/pffft/pffft.c" "$CPP/decoders/auto_notch.h" | shasum -a 256 | cut -c1-16)
 node - "$OUT/voicenr-simd.wasm" "$OUT/voicenr-scalar.wasm" "$HASH" > web/client/src/generated/voicenrWasm.ts <<'JS'
 const fs = require('fs');

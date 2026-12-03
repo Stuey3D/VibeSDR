@@ -497,7 +497,7 @@ deps_for() {
     #    not build is not a suite that passes, it is one nobody is running. Caught 2026-09-21.
     test-fir-simd)      echo "$VDSP/ddc.cpp" ;;
     test-voice-clean)   echo "$VDSP/voice_clean.cpp $VDSP/third_party/pffft/pffft.c" ;;
-    test-nr-client-match) echo "$VDSP/voice_clean.cpp $VDSP/pipeline.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp \
+    test-nr-client-match) echo "$VDSP/voice_clean.cpp android/app/src/main/cpp/decoders/auto_notch.cpp $VDSP/pipeline.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp \
                               $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp \
                               $VDSP/iqclean.cpp $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c $OPUS_LIB" ;;
     test-config-radios) echo "$SRC/vibeserver_config.cpp" ;;
@@ -801,6 +801,10 @@ VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-server-client-nr.mjs; rc=
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ …and the clients' half: the web page's (format 6, never blind, the Worker's copy) and the app's decision table.
 if node --no-warnings scripts/test-web-client-nr.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ …and the page's own engine end to end in headless MUTED Edge (off-air VOLMET through a real server → format 6 → the
+#    Worker → WebAssembly, simd and scalar): = the native engine, never blind, notch → NR, the cost. Needs the IQ + Edge.
+VIBESERVER_BIN="${VIBESERVER_BIN:-}" NRM_BIN="$OUT/test-nr-client-match" node scripts/test-web-client-nr-e2e.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 if node --no-warnings --max-old-space-size=512 scripts/test_client_nr.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 DAB ONLY: whole-radio and wide locked range — listeners land in DAB, may not leave; the admin may (2026-11-17).
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-server-dab-only.mjs; rc=$?
