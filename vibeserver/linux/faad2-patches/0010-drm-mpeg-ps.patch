@@ -1,0 +1,96 @@
+Subject: [PATCH 10/10] drm: apply MPEG-4 parametric stereo (SBR extension id 2) in DRM mode
+
+VibeSDR patch for FAAD2 2.11.3 (VibeServer's DRM build, libfaad_drm.a; the plain DAB+ build has no DRM and is not
+changed by it). GPL-2.0-or-later, as FAAD2. Written for VibeSDR, 2026-12-03; applied by vibeserver/linux/build-deps.sh,
+vibeserver/mac/build-deps.sh and android/app/src/main/cpp/sdr-kit/build-faad2.sh in the order of faad2-patches/series.
+
+DRM has two parametric-stereo tools in the SBR extension: id 0, DRM's own (SA + PAN, ES 201 980 V2 clause 5.7), and
+id 2, MPEG-4 PS (ISO/IEC 14496-3 ps_data()). ES 201 980 V4 table 14 keeps only id 2 ("0: shall not be used"). The DRM
+build compiles both parsers (DRM_PS and PS_DEC), and sbr_extension() parses an id 2 payload into sbr->ps. But
+sbrDecodeSingleFramePS() chose the tool by the MODE, not by the payload: in DRM mode it always called drm_ps_decode().
+With no id 0 data that routine copies left into right, so a current-spec DRM station (MPEG PS) played as centred
+mono: L = R, correlation 1.000. The id 2 parameters were read and then thrown away.
+
+Now each frame notes which tool its PS extension carried (drm_ps_tool_frame: id 2 counts once its MPEG PS header has
+been read, as ps_used does for MPEG PS outside DRM). The choice (drm_mpeg_ps) follows it only in a frame whose SBR
+CRC-8 held: a damaged frame can parse garbage as the other id, and on the 5955 capture a handful did, which flipped
+the tool for good in a first cut. The choice holds across frames with no PS extension, so each tool's own
+concealment acts as before. A DRM frame whose last PS
+was MPEG PS goes through ps_decode(), exactly as an MPEG-4 HE-AAC v2 frame does. Everything else is unchanged:
+  - id 0 (DRM PS) streams take drm_ps_decode() as before, bit for bit;
+  - mono, AAC stereo and SBR without PS never reach this branch;
+  - non-DRM builds compile none of it (the new field and both hunks sit under DRM / DRM_PS).
+Measured on DRM access units from SNR Saftica, 5955 kHz (~/VibeSDR-test-audio/drm-5955-ps). Each id 0 payload was
+rewritten as an id 2 payload of the same size (IID +3, ICC 2), with the SBR CRC-8 recomputed:
+  - before this patch: L-R +0.0 dB, correlation 1.000;
+  - after: real stereo, figures in docs/v12/DRM-AUDIO-ROUTES.md.
+The original id 0 units decode bit for bit as before.
+
+--- a/libfaad/sbr_dec.c
++++ b/libfaad/sbr_dec.c
+@@ -661,8 +661,15 @@
+     }
+ 
+     /* perform parametric stereo */
+-#ifdef DRM_PS
++#if (defined(DRM_PS) && defined(PS_DEC))
++    /* the tool follows the last PS extension that arrived in a frame whose SBR CRC held */
++    if (sbr->Is_DRM_SBR && sbr->ret == 0 && sbr->drm_ps_tool_frame != 0)
++        sbr->drm_mpeg_ps = (sbr->drm_ps_tool_frame == 2);
++    if (sbr->Is_DRM_SBR && !(sbr->drm_mpeg_ps && sbr->ps != NULL))
++#elif defined(DRM_PS)
+     if (sbr->Is_DRM_SBR)
++#endif
++#ifdef DRM_PS
+     {
+         drm_ps_decode(sbr->drm_ps, (sbr->ret > 0), X_left, X_right);
+     } else {
+--- a/libfaad/sbr_dec.h
++++ b/libfaad/sbr_dec.h
+@@ -229,6 +229,12 @@
+ 
+ #ifdef DRM
+     uint8_t Is_DRM_SBR;
++#if (defined(DRM_PS) && defined(PS_DEC))
++    /* DRM: which PS tool this frame's extension carried (0 none, 1 DRM PS id 0, 2 MPEG-4 PS id 2), and which one
++       the last frame with a good SBR CRC carried (1 = MPEG-4 PS) */
++    uint8_t drm_ps_tool_frame;
++    uint8_t drm_mpeg_ps;
++#endif
+ #endif
+ } sbr_info;
+ 
+--- a/libfaad/sbr_syntax.c
++++ b/libfaad/sbr_syntax.c
+@@ -144,6 +144,9 @@
+     uint16_t num_sbr_bits2;
+ 
+     uint8_t saved_start_freq, saved_samplerate_mode;
++#if (defined(DRM_PS) && defined(PS_DEC))
++    sbr->drm_ps_tool_frame = 0;
++#endif
+     uint8_t saved_stop_freq, saved_freq_scale;
+     uint8_t saved_alter_scale, saved_xover_band;
+ 
+@@ -882,6 +885,11 @@
+         {
+             sbr->psResetFlag = 0;
+         }
++#ifdef DRM_PS
++        /* DRM (ES 201 980 V4 table 14): id 2 is MPEG-4 PS — once its header has been read */
++        if (sbr->Is_DRM_SBR && sbr->ps_used)
++            sbr->drm_ps_tool_frame = 2;
++#endif
+ 
+         return ret;
+ #endif
+@@ -891,6 +899,9 @@
+         if (sbr->Is_DRM_SBR)
+         {
+             sbr->ps_used = 1;
++#ifdef PS_DEC
++            sbr->drm_ps_tool_frame = 1;
++#endif
+         }
+         if (!sbr->drm_ps)
+         {
