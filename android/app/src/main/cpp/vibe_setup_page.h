@@ -3791,9 +3791,9 @@ function benchApplyDefaults() {
   }
   // ★ The honest ceiling is the SMALLER of what the processor can demodulate and what the link can carry.
   const lu = BENCH.lockedUsers || {};
-  /* ★★★ b101 AN UNLOCKED (shared-dial) RADIO is capped by ITS per-listener server work — a listener's own server-side NR
-   *  + notch (older apps) and the one NB twin — not by the locked-range figures (vibe_benchmark.h "shared"). A DEFAULT:
-   *  the owner may raise it. */
+  /* ★★★ b101 AN UNLOCKED (shared-dial) RADIO is capped by what its dial's thread carries — the demodulation, the older
+   *  apps' one master NR stream and the one NB twin, fixed costs — not by the locked-range figures (vibe_benchmark.h
+   *  "shared"). A DEFAULT: the owner may raise it. */
   const sh = BENCH.shared || null;
   const sharedDial = radio().mode !== "locked";
   const cpuUsers = sharedDial && sh && sh.users > 0 ? sh.users : Math.max(lu.nfm || 0, lu.wfm || 0);
@@ -3827,8 +3827,8 @@ function benchApplyDefaults() {
 /** ★ b101 the shared dial's capacity in one plain line (vibe_benchmark.h "shared"). */
 function sharedCapLine(sh) {
   const twin = Math.max(sh.nbTwinWfmPct || 0, sh.nbTwinSsbPct || 0);
-  return "On one dial each listener whose own app can't do noise reduction gets it here (" + (sh.fxPerListenerPct || 0).toFixed(1)
-    + "% of a core each), plus one noise-blanker copy for whoever wants the other setting (" + twin.toFixed(1) + "%).";
+  return "On one dial this counts the older apps' shared noise reduction (" + (sh.masterNrPct || 0).toFixed(1)
+    + "% of a core) and one noise-blanker copy for whoever wants the other setting (" + twin.toFixed(1) + "%).";
 }
 function benchNote(el, text) {
   if (!el || !el.parentElement) return;

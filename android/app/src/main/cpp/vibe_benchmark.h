@@ -203,8 +203,10 @@ static void noExt(void*, const vibedsp::RxPipeline::Callbacks::RdsExt&) {}
  *  pipeline's own thread, beside it:
  *   • the NB TWIN — at most ONE per shared dial (a listener wanting the other channel-blanker setting): a channel-input
  *     pipeline fed the shared pipeline's channel IQ, plus the Opus encode of its stream. A fixed cost, mode-dependent;
- *   • a listener's SERVER-SIDE NR + auto notch + its own Opus encode — what an older app (or a page that cannot run its
- *     own engine) gets. A per-listener cost.
+ *   • the OLDER APPS' MASTER NR + auto notch stream and its Opus encode — ONE, shared by every listener on an app that
+ *     cannot run its own NR (Stuart 12-03: "one master NR for all listeners"), plain VoiceNR, no Adaptive. A fixed cost.
+ *     (A current client whose values go stale gets a stream of its own for as long as they are missing — a transient,
+ *     not counted.)
  *  MEASURED here, on this box, as the server runs them (thread CPU of the work itself). */
 struct TwinCtx { RxPipeline* twin = nullptr; bool started = false; RxPipeline::Mode mode = RxPipeline::Mode::SSB_USB; double bw = 0;
                  double cpu = 0; std::vector<int16_t> pcm; int ch = 1;
@@ -261,10 +263,10 @@ inline Result runNbTwin(const std::string& id, const std::string& label, double 
     return r;
 }
 inline Result runServerFx(double seconds) {
-    Result r; r.id = "sh_fx"; r.label = "Shared dial, per listener with server NR + notch"; r.rate = 48000;
+    Result r; r.id = "sh_fx"; r.label = "Shared dial, the older apps' master NR + notch stream"; r.rate = 48000;
     std::vector<float> a(960);
     std::mt19937 rng(7); std::normal_distribution<float> g(0.0f, 0.05f);
-    vibedsp::VoiceNR nr(48000); nr.setStrength(1.4f); nr.setAuto(true); vibe::AutoNotch an;
+    vibedsp::VoiceNR nr(48000); nr.setStrength(1.4f); nr.setAuto(false); vibe::AutoNotch an;   // ★ as the master runs: no Adaptive
 #if defined(VIBE_HAVE_OPUS)
     vibe::OpusAudioEncoder enc; enc.setBitrate(64000);
 #endif
@@ -901,7 +903,7 @@ inline std::string runBenchmark(const std::function<void(int, int, const std::st
     {
         const double fs = 2048000.0;
         const std::string ls = "NB twin on a shared dial (SSB) @ 2.048 MS/s", lw = "NB twin on a shared dial (WFM) @ 2.048 MS/s";
-        const std::string lf = "Shared dial, per listener with server NR + notch";
+        const std::string lf = "Shared dial, the older apps' master NR + notch stream";
         benchStep(ls); if (progress) progress(N, N, ls);
         { const auto nb = nbSignal(fs, 1.0, 200000.0); res.push_back(runNbTwin("sh_nbtwin_ssb", ls, fs, M::SSB_USB, 2700, nb, secondsPerScenario)); twinSsb = res.back().pct; }
         benchStep(lw); if (progress) progress(N, N, lw);
@@ -982,17 +984,18 @@ inline std::string runBenchmark(const std::function<void(int, int, const std::st
         j += ",\"lockedUsers\":{\"wfm\":" + std::to_string(usersFor("lk_wfm")) + ",\"nfm\":" + std::to_string(usersFor("lk_nfm"))
            + ",\"am\":" + std::to_string(usersFor("lk_am")) + ",\"ssb\":" + std::to_string(usersFor("lk_ssb"))
            + (three.empty() ? "" : "," + three) + "}";
-        /* ★★★ b101 THE SHARED DIAL'S CAP from its per-listener server DSP: one core (the shared pipeline's thread) at the
-         *  green budget, less the heaviest shared-pipeline row measured, less ONE NB twin (WFM's where a WFM row ran), each
-         *  listener then costing a server-NR stream — the worst case, every listener on an older app. Conservative, and a
-         *  DEFAULT: the owner may raise it (setup page). Capped at 20 like the locked figures (past that the uplink decides). */
+        /* ★★★ b101 THE SHARED DIAL'S CAP. Its listeners share one demodulation, so the CPU does not grow with them — what
+         *  the dial's own thread must also carry are two FIXED extras: ONE NB twin (WFM's where a WFM row ran) and the
+         *  older apps' ONE master NR stream. If the heaviest shared row plus both fit the green budget (70 % of a core),
+         *  the CPU sets no limit below 20 (the uplink decides, as the locked figures cap at 20); if not, 1 — said, a
+         *  DEFAULT the owner may raise (setup page), never hidden. */
         {
             double base = 0;
             for (const auto& rr : res) if (rr.id == "wfm_2048" || rr.id == "nfm_2048" || rr.id == "am_2048" || rr.id == "ssb_2048") base = std::max(base, rr.pct);
             const double twin = twinWfm >= 0 ? std::max(twinWfm, twinSsb) : std::max(0.0, twinSsb);
-            const int users = fxPer > 0 ? std::min(20, std::max(1, (int)std::floor((70.0 - base - twin) / fxPer))) : 0;
+            const int users = fxPer >= 0 ? (base + twin + fxPer <= 70.0 ? 20 : 1) : 0;
             char sb[200];
-            std::snprintf(sb, sizeof sb, ",\"shared\":{\"basePct\":%.1f,\"nbTwinSsbPct\":%.2f,\"nbTwinWfmPct\":%.2f,\"fxPerListenerPct\":%.2f,\"users\":%d}",
+            std::snprintf(sb, sizeof sb, ",\"shared\":{\"basePct\":%.1f,\"nbTwinSsbPct\":%.2f,\"nbTwinWfmPct\":%.2f,\"masterNrPct\":%.2f,\"users\":%d}",
                           base, twinSsb, twinWfm, fxPer, users);
             j += sb;
         }

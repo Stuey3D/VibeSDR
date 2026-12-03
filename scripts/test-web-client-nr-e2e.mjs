@@ -144,6 +144,10 @@ for (const build of ['simd', 'scalar']) {
     ok(await B.until(`window.__vibeAudio.cnrBuild === '${build}'`, 15000), `the ${build} engine loaded (${await B.js('window.__vibeAudio.cnrBuild')})`);
     ok(await B.until(`window.__vibeAudio.cnrAt === 'client'`, 15000), 'the page runs the NR ("at":"client")');
     ok(await B.until(`window.__sent.some(s => /"type":"nr"/.test(s) && /"at":"client"/.test(s))`, 5000), '…and told the server so');
+    // ★★★ the page is always new: EVERY nr it sent — the first included — carries `at`, so the server never takes it for
+    //     an older app (whose nr moves the older apps' shared master — Stuart 12-03)
+    ok(await B.js(`(() => { const n = window.__sent.filter(s => /"type":"nr"/.test(s)); return n.length > 0 && n.every(s => /"at":"(client|server)"/.test(s)); })()`),
+       `every nr the page sent carries "at" (first: ${await B.js(`window.__sent.find(s => /"type":"nr"/.test(s)) || ''`)})`);
     await sleep(40000);
     await B.js(`window.__vibeAudio.debugClientNr({ tap: false }); 1`);
     let meta = await pull(B, 'meta'), inp = await pull(B, 'inp'), out = await pull(B, 'out');
@@ -204,6 +208,31 @@ for (const build of ['simd', 'scalar']) {
       let a = 0, b = 0; for (let i = 96000; i < nat2.length; i++) { a += out2[i] * out2[i]; b += nat2[i] * nat2[i]; }
       ok(Math.abs(db(a / b)) <= 0.2, `notch → NR in the page = native notch → NR (level ${db(a / b).toFixed(3)} dB after 2 s)`);
     }
+    ok(B.errors.length === 0, `no page errors (${B.errors.slice(0, 2).join(' | ')})`);
+  } finally { B.close(); }
+}
+
+// ── the MAIN-THREAD path (a plain-http LAN page: no AudioWorklet / WebCodecs → the WASM Opus decoder → _playPcm) ──
+{
+  console.log('── the main-thread path (#legacyaudio + #wasmopus, as a plain-http LAN page plays) ──');
+  const B = await browser('main');
+  try {
+    await B.call('Runtime.enable'); await B.call('Page.enable');
+    await B.call('Page.addScriptToEvaluateOnNewDocument', { source: SNIFF });
+    await B.call('Page.navigate', { url: `http://127.0.0.1:${port}/#legacyaudio,wasmopus` });
+    await B.until(`!!document.getElementById("btnConnect")`);
+    await B.js(`document.getElementById("btnConnect").click(); 1`);
+    await B.until(`!!document.getElementById("audioGate")`, 20000);
+    for (let i = 0; i < 6; i++) {
+      const at = await B.js(`(() => { const b = document.querySelector("#audioGate button"); if (!b) return null; const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+      if (!at) break;
+      await B.tap(at[0], at[1]);
+      if (await B.until(`!document.getElementById("audioGate")`, 3000)) break;
+    }
+    ok(await B.until(`!!window.__vibeAudio && !window.__vibeAudio.worker && /nrside=1/.test(window.__vibeAudio.url || '')`, 15000), 'no Worker, and the socket asked nrside=1');
+    await B.js(`(() => { const e = document.getElementById("nr"); e.value = "75"; e.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`);
+    ok(await B.until(`!!window.__vibeAudio.cnrEngine && window.__vibeAudio.cnrAt === 'client'`, 15000), 'the page\'s own engine on the main thread: "at":"client"');
+    ok(await B.js(`(() => { const n = window.__sent.filter(s => /"type":"nr"/.test(s)); return n.length > 0 && n.every(s => /"at":"(client|server)"/.test(s)); })()`), 'every nr carries "at"');
     ok(B.errors.length === 0, `no page errors (${B.errors.slice(0, 2).join(' | ')})`);
   } finally { B.close(); }
 }

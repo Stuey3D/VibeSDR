@@ -2985,10 +2985,12 @@ export class SpectrumClient {
     this.onNrSent?.(this.nrWantNow());
   }
   setNotch(on: boolean) { this.lastNotch = on; this._send(notchMsg(on, this.nrAt)); this.onNrSent?.(this.nrWantNow()); }
-  /* ★★★ b101 WHERE THIS LISTENER'S NR RUNS (clientNr.ts): null = say nothing (the server runs it — every page until the
-   *  web engine is built), 'client' while the page's own engine has the server's per-frame values, 'server' when not. A
+  /* ★★★ b101 WHERE THIS LISTENER'S NR RUNS (clientNr.ts): 'client' while the page's own engine has the server's per-frame
+   *  values, 'server' when not (the server then runs THIS listener's own — never the older apps' master). A
    *  change re-sends the last nr / notch with it, so the server starts or stops this listener's own stream at once. */
-  nrAt: 'client' | 'server' | null = null;
+  nrAt: 'client' | 'server' | null = 'server';   // ★ b101 never null: the page is always its server's own build — a
+  //   message with no `at` is an OLDER APP's, and moves the older apps' shared master NR (Stuart 12-03). 'server' until the
+  //   audio says the page's own engine has the values.
   private lastNr: { on: boolean; strength: number; auto?: boolean } | null = null;
   private lastNotch: boolean | null = null;
   private nrAutoLast = false;

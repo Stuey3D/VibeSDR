@@ -71,3 +71,35 @@ export function nrMsg(on: boolean, strength: number, auto: boolean | undefined, 
 export function notchMsg(on: boolean, at: 'client' | 'server' | null): Record<string, unknown> {
   return at ? { type: 'notch', on, at } : { type: 'notch', on };
 }
+
+/** ★★ The engine on the MAIN thread — the page's path where there is no AudioWorklet / WebCodecs (a plain-http LAN page:
+ *  the WASM Opus decoder feeds _playPcm). The same exports, driven exactly as the Worker drives them (audio.ts cnrApply:
+ *  notch → NR, the frame's values first). ONE RULE, TWO READERS. */
+export class ClientNrEngine {
+  private ex: Record<string, unknown> & { memory: WebAssembly.Memory };
+  private h: number;
+  constructor(inst: WebAssembly.Instance) {
+    this.ex = inst.exports as never;
+    const init = this.ex._initialize as (() => void) | undefined;
+    if (init) init();
+    this.h = (this.ex.vnr_create as (sr: number) => number)(48000);
+  }
+  static async create(mod: WebAssembly.Module): Promise<ClientNrEngine> {
+    return new ClientNrEngine(await WebAssembly.instantiate(mod, {}));
+  }
+  /** In place on `l` (mono). true when it ran. */
+  apply(l: Float32Array, side: NrSide | null, want: ClientNrWant): boolean {
+    if (!side || !(side.flags & NR_FLAG_MONO)) return false;
+    const doNr = want.nr && clientShouldRunNr(side), doNotch = want.notch && clientShouldRunNotch(side);
+    if (!doNr && !doNotch) return false;
+    const n = l.length;
+    const p = (this.ex.vnr_buffer as (h: number, n: number) => number)(this.h, n);
+    if (!p) return false;
+    (this.ex.vnr_set as (...a: number[]) => void)(this.h, want.strength, want.auto ? 1 : 0, side.gainDb, side.carrierDb, side.snrDb, side.flags & 1);
+    new Float32Array(this.ex.memory.buffer, p, n).set(l);
+    (this.ex.vnr_process as (...a: number[]) => void)(this.h, n, doNr ? 1 : 0, doNotch ? 1 : 0);
+    l.set(new Float32Array(this.ex.memory.buffer, p, n));
+    return true;
+  }
+  live(): number { return (this.ex.vnr_live as (h: number) => number)(this.h); }
+}

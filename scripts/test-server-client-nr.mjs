@@ -146,46 +146,56 @@ try {
   await settle();
   ok(sameStream(L1.au, L3.au) && sameStream(L2.au, L3.au), 'L1 (inner), L2 and L3 hear the same packets');
 
-  console.log('── C. an OLDER client turns NR on: its own, nobody else\'s ──');
-  const hw3Before = jsons(L3.sp, 'hwinfo').length, hw1Before = jsons(L1.sp, 'hwinfo').length;
-  L2.sp.send({ type: 'nr', on: true, strength: 2.0 });
+  // ★ L4: a second CURRENT client that never touches NR — the raw shared stream's witness
+  const L4 = await listener(S, 'cnr00004', true);
   await settle();
-  ok(disjoint(L2.au, L3.au), 'L2 now hears its own NR\'d stream');
-  ok(sameStream(L1.au, L3.au), 'L1 and L3 still hear the shared encode');
-  ok(await until(() => lastHw(L2.sp)?.nr === true && Math.abs((lastHw(L2.sp)?.nrStrength ?? 0) - 2) < 1e-3, 3000), 'L2 is told nr:true at 2.0');
-  ok(jsons(L3.sp, 'hwinfo').length === hw3Before && jsons(L1.sp, 'hwinfo').length === hw1Before, 'nobody else is sent anything');
 
-  console.log('── D. the current client on CLIENT NR: the server runs nothing for it ──');
+  console.log('── C. the OLDER apps share ONE master NR (Stuart 12-03), plain — no Adaptive ──');
+  const hw1Before = jsons(L1.sp, 'hwinfo').length;
+  L2.sp.send({ type: 'nr', on: true, strength: 2.0, auto: true });   // ★ an older app never sends auto — and if it did, it is ignored
+  await settle();
+  ok(sameStream(L2.au, L3.au), 'L2 turned it on: L2 AND L3 (both older apps) hear the one master stream');
+  ok(disjoint(L2.au, L4.au) && sameStream(L1.au, L4.au), '…the current clients L1 and L4 do not — still the raw stream');
+  ok(await until(() => lastHw(L3.sp)?.nr === true && Math.abs((lastHw(L3.sp)?.nrStrength ?? 0) - 2) < 1e-3, 3000), 'every older app is told nr:true at 2.0 (the old shared semantics)');
+  ok(lastHw(L3.sp)?.nrAuto === false && lastHw(L2.sp)?.nrAuto === false, '★ an older app\'s auto:true is ignored: the master is never Adaptive');
+  ok(lastHw(L1.sp)?.nr === false && lastHw(L4.sp)?.nr === false, 'the current clients are told THEIR state (off), not the master\'s');
+  void hw1Before;
+
+  console.log('── D. a current client on CLIENT NR: the master does not move, nor does it ──');
   L1.sp.send({ type: 'nr', on: true, strength: 1.4, auto: true, at: 'client' });
   await settle();
-  ok(sameStream(L1.au, L3.au), 'L1 still gets the raw shared encode');
+  ok(sameStream(L1.au, L4.au), 'L1 still gets the raw shared encode');
   ok(recent(L1.au, 20).every((p) => !(p.side.flags & 4)), '…flags say the server did NOT run NR');
+  ok(sameStream(L2.au, L3.au) && disjoint(L2.au, L4.au), 'the older apps\' master is untouched by L1');
   ok(await until(() => lastHw(L1.sp)?.nr === true && lastHw(L1.sp)?.nrAt === 'client' && lastHw(L1.sp)?.nrAuto === true, 3000), 'L1 is told its own setting (nr, auto, nrAt client)');
+  ok(lastHw(L3.sp)?.nrAuto === false && Math.abs((lastHw(L3.sp)?.nrStrength ?? 0) - 2) < 1e-3, '…and the older apps are still told the master (2.0, not Adaptive)');
 
-  console.log('── E. its values went stale: it asks for the SERVER\'s NR ──');
+  console.log('── E. its values went stale: its OWN server NR, never the master ──');
   L1.sp.send({ type: 'nr', on: true, strength: 1.4, auto: true, at: 'server' });
   await settle();
   ok(recent(L1.au, 20).every((p) => p.fmt === 6 && (p.side.flags & 4)), 'L1 gets frames flagged "server ran NR" (still with the values)');
-  ok(disjoint(L1.au, L3.au), 'L1 hears its own server NR');
-  ok(disjoint(L1.au, L2.au), 'F. two listeners with different NR settings get different audio');
+  ok(disjoint(L1.au, L4.au) && disjoint(L1.au, L2.au), 'L1 hears its own server NR — neither raw nor the master');
+  ok(sameStream(L2.au, L3.au), 'the master is untouched');
 
-  console.log('── F. L2 turns NR off: back on the shared encode ──');
-  L2.sp.send({ type: 'nr', on: false });
+  console.log('── F. an older app turns it off: every older app back on the raw stream ──');
+  L3.sp.send({ type: 'nr', on: false });
   L1.sp.send({ type: 'nr', on: true, strength: 1.4, auto: true, at: 'client' });
   await settle();
-  ok(sameStream(L2.au, L3.au) && sameStream(L1.au, L3.au), 'everyone is back on the one encode');
+  ok(sameStream(L2.au, L4.au) && sameStream(L3.au, L4.au) && sameStream(L1.au, L4.au), 'everyone is back on the one encode');
 
-  console.log('── G. an older client\'s auto notch is its own too ──');
+  console.log('── G. the older apps\' auto notch is the master\'s too ──');
   L3.sp.send({ type: 'notch', on: true });
   await settle();
-  ok(disjoint(L3.au, L1.au), 'L3 hears its notch');
-  ok(sameStream(L1.au, L2.au), 'L1 and L2 do not');
+  ok(sameStream(L2.au, L3.au) && disjoint(L3.au, L4.au), 'L3 turned it on: both older apps hear it');
+  ok(sameStream(L1.au, L4.au), 'the current clients do not');
   L1.sp.send({ type: 'notch', on: true, at: 'client' });
   await settle();
-  ok(sameStream(L1.au, L2.au) && recent(L1.au, 10).every((p) => !(p.side.flags & 8)), 'L1 on client notch: the shared encode, bit3 clear');
+  ok(sameStream(L1.au, L4.au) && recent(L1.au, 10).every((p) => !(p.side.flags & 8)), 'L1 on client notch: the raw encode, bit3 clear');
+  ok(sameStream(L2.au, L3.au) && disjoint(L2.au, L4.au), '…the master unchanged by it');
+  L3.sp.send({ type: 'notch', on: false });
 
   ok(S.alive(), 'the server is still running');
-  L1.close(); L2.close(); L3.close();
+  L1.close(); L2.close(); L3.close(); L4.close();
 } finally { S.stop(); }
 for (const [tag, opt] of [['H. a LOCKED-RANGE radio (per-listener DSP, unchanged)', { users: 4, locked: true }],
                           ['I. a ONE-LISTENER radio (its one stream is its listener\'s, unchanged)', { users: 1 }]]) {

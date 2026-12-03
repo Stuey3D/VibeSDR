@@ -43,7 +43,7 @@ import { AudioSelfHeal, type HealDecision } from '../../../src/services/audioSel
 import { VS_SQL_OFF, vsSqlOn } from '../../../src/services/vibeSquelch';
 import { initSegment, mediaSegment } from './fmp4';
 import { heartbeat } from './keepAlive';
-import { parseNrFrame, type ClientNrWant } from './clientNr';
+import { parseNrFrame, ClientNrMode, ClientNrEngine, type ClientNrWant, type NrSide } from './clientNr';
 import { VOICENR_WASM_BUILT } from './generated/voicenrWasmBuilt';
 import { guard, guardCallbacks, guardJson, noteFault } from '../../../src/services/faultLog';
 
@@ -1091,9 +1091,34 @@ export class AudioPlayer {
         const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
         this.cnrModule = await WebAssembly.compile(bytes);
         this.worker?.postMessage({ type: 'cnrWasm', module: this.cnrModule });
+        this.cnrEngine = await ClientNrEngine.create(this.cnrModule);   // ★ the main-thread path's own (no Worker there)
       }).catch((e) => noteFault('web-audio', 'voicenr-load', e))
         .finally(() => { this.cnrLoading = false; });
     }
+  }
+  /** ★ b101 the main-thread path's engine, mode and the values of the packets in WebCodecs' queue (by order). */
+  private cnrEngine: ClientNrEngine | null = null;
+  private cnrMainMode = new ClientNrMode();
+  private cnrSideQ: Array<NrSide | null> = [];
+  private cnrSideNow: NrSide | null = null;
+  private _cnrMainFrame(hasSide: boolean) {
+    if (this.worker) return;   // the Worker decides on its own path
+    if (this.cnrMainMode.frame(hasSide, !!this.cnrEngine, Date.now())) this._setCnrAt(this.cnrMainMode.at);
+  }
+  /** NR / notch on a decoded frame on the main thread, when the frame carried the values. */
+  private _cnrMainApply(pcm: Int16Array, ch: number, side: NrSide | null): Int16Array {
+    if (!side || !this.cnrEngine || this.cnrAt !== 'client') return pcm;
+    const frames = Math.floor(pcm.length / Math.max(1, ch));
+    const l = new Float32Array(frames);
+    for (let i = 0; i < frames; i++) l[i] = pcm[i * ch] / 32768;
+    if (!this.cnrEngine.apply(l, side, this.cnrWant)) return pcm;
+    if (this.cnrWant.auto && this.cnrWant.nr) this.cnrLive = this.cnrEngine.live();
+    const out = new Int16Array(frames * ch);
+    for (let i = 0; i < frames; i++) {
+      let v = Math.round(l[i] * 32767); v = v < -32768 ? -32768 : (v > 32767 ? 32767 : v);
+      for (let c = 0; c < ch; c++) out[i * ch + c] = v;
+    }
+    return out;
   }
   private _setCnrAt(at: 'client' | 'server') {
     if (at === this.cnrAt) return;
@@ -1247,7 +1272,9 @@ export class AudioPlayer {
                    && typeof AudioDecoder !== 'undefined'
                    && !location.hash.includes('legacyaudio');
     // ★ b101: only a page that can run its own NR (the Worker path, the engine built) asks for the per-frame values
-    if (canWorker && VOICENR_WASM_BUILT && !this.url.includes('nrside=')) this.url += (this.url.includes('?') ? '&' : '?') + 'nrside=1';
+    //   — on the Worker path AND the main-thread one (a plain-http LAN page runs the same engine here, _playPcm). Not media
+    //   playout (Safari, returned above): it never sees PCM, so its NR stays on the server.
+    if (VOICENR_WASM_BUILT && !this.url.includes('nrside=')) this.url += (this.url.includes('?') ? '&' : '?') + 'nrside=1';
     if (canWorker) this._startWorker();
     else           this._openWs();
     // ★ quiet from the start (a page landing straight in ADS-B / ISM): the context is born suspended — see setQuiet
@@ -1562,7 +1589,9 @@ export class AudioPlayer {
     if (buf.byteLength < 6) return;
     // ★ b101 format 6 on the main-thread path (the Worker failed over): play the frame inside it. No NR here — cnrAt is
     //   'server', so the server runs this listener's.
-    if (new Uint8Array(buf, 1, 1)[0] === 6) { const p = parseNrFrame(buf); if (!p) return; buf = p.inner; }
+    this.cnrSideNow = null;
+    if (new Uint8Array(buf, 1, 1)[0] === 6) { const p = parseNrFrame(buf); if (!p) return; buf = p.inner; this.cnrSideNow = p.side; }
+    { const f = new Uint8Array(buf, 1, 1)[0]; if (f === 3 || f === 0) this._cnrMainFrame(!!this.cnrSideNow); }
     const dv = new DataView(buf);
     const channels = dv.getUint8(0);
     const format = dv.getUint8(1);
@@ -1601,7 +1630,7 @@ export class AudioPlayer {
       ch = d.channels;
       pcm = d.pcm;
     }
-    this._playPcm(pcm, ch);
+    this._playPcm(format === 0 ? this._cnrMainApply(pcm, ch, this.cnrSideNow) : pcm, ch);
   }
 
   /** ★★★ CAN THIS BROWSER PLAY OPUS AT ALL? Now always YES — we carry a WASM decoder, so the
@@ -1696,6 +1725,7 @@ export class AudioPlayer {
   private _ensureOpus(ch: number) {
     if (this.opusDec && this.opusCh === ch) return;
     if (this.opusDec) { try { this.opusDec.close(); } catch {} }
+    this.cnrSideQ = [];   // ★ b101 a new decoder: nothing in flight
     this.opusDec = new AudioDecoder({
       output: (d) => this._onOpusData(d),
       // ★★★ A DECODE ERROR USED TO ONLY BE LOGGED, on the reasoning that "the stream self-heals on
@@ -1806,6 +1836,7 @@ export class AudioPlayer {
     if (!chans.length || n <= 0) return;
     this.opusFails = 0;
     this.opusStuck = false;
+    const side = this.cnrSideNow;   // ★ b101 synchronous: this packet's own values
     const nc = chans.length;
     const pcm = new Int16Array(n * nc);
     for (let c = 0; c < nc; c++) {
@@ -1816,7 +1847,7 @@ export class AudioPlayer {
         pcm[i * nc + c] = s;
       }
     }
-    this._playPcm(pcm, nc);
+    this._playPcm(this._cnrMainApply(pcm, nc, side), nc);
   }
 
   private _decodeOpus(buf: ArrayBuffer, channels: number) {
@@ -1831,6 +1862,8 @@ export class AudioPlayer {
       this.opusDec!.decode(new EncodedAudioChunk({
         type: 'key', timestamp: this.opusTs, duration: 20000, data,
       }));
+      // ★ b101 its values, matched to the decoded frame BY ORDER (as in the Worker) — once it is queued
+      this.cnrSideQ.push(this.cnrSideNow); if (this.cnrSideQ.length > 200) this.cnrSideQ.splice(0, this.cnrSideQ.length - 200);
     } catch (e) { this._failOpus('enqueue', e); return; }
     this.opusTs += 20000;   // 20 ms in microseconds
   }
@@ -2699,7 +2732,8 @@ export class AudioPlayer {
       }
     }
     ad.close();
-    this._playPcm(pcm, ch);
+    const side = this.cnrSideQ.length ? this.cnrSideQ.shift()! : null;   // ★ b101 by order, as in the Worker
+    this._playPcm(this._cnrMainApply(pcm, ch, side), ch);
   }
 
   /** Common tail: record tap + int16 → float L/R + push to the worklet. Fed by PCM/ADPCM (sync)

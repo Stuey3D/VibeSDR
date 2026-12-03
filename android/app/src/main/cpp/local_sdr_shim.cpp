@@ -24043,7 +24043,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (si != sockSession.end()) { auto fi = sessionFx_.find(si->second); if (fi != sessionFx_.end()) f = &fi->second; }
                 Want w;
                 if (f && f->nrSet) { w.nr = f->nrOn && !f->nrAtClient; w.st = f->nrStrength; w.au = f->nrAuto; }
-                else               { w.nr = !side && gNr; w.st = gSt; w.au = gAuto; }
+                // ★★★ the older apps' MASTER ("g"): plain VoiceNR at the slider's strength, never Adaptive (Stuart 12-03)
+                else               { w.nr = !side && gNr; w.st = gSt; w.au = false; (void)gAuto; }
                 if (f && f->notchSet) w.notch = f->notchOn && !f->notchAtClient;
                 else                  w.notch = !side && gNotch;
                 if (!w.nr && !w.notch) { raw.push_back(sk); continue; }
@@ -28548,12 +28549,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             return;
         }
         if (type == "nr") {
-            /* ★★★ b101 ON A SHARED DIAL, THIS LISTENER'S OWN (see sessionFx_). No gate: it changes nobody else's audio.
-             *  "at":"client" — the client runs it on what it decodes (it has the per-frame values); anything else, including
-             *  an older client that sends no `at`, gets its own server-side NR (a FxStream). Replied to on a CHANGE only,
-             *  and only to this listener (beta93's echo ring). A socket with no session falls through to the old shared
-             *  setting, as squelch does. */
-            if (sharedFxPerListener()) {
+            /* ★★★ b101 ON A SHARED DIAL A CURRENT CLIENT'S NR IS ITS OWN (see sessionFx_) — a message WITH `at` (the page
+             *  and the current app always send one). No gate: it changes nobody else's audio. "at":"client" — the client
+             *  runs it on what it decodes (it has the per-frame values); "at":"server" (its values went stale, or it cannot
+             *  run its own — Safari's media playout) — its own server-side NR (a FxStream). Replied to on a CHANGE only,
+             *  and only to this listener (beta93's echo ring).
+             *  ★★★ A message WITHOUT `at` is an OLDER APP's, and keeps the old meaning exactly (Stuart 12-03: "leave the
+             *  older ones as is, so one master NR for all listeners"): the ONE shared setting below, which every older
+             *  app's listener hears together (the "g" stream) — and nobody on a current client. Adaptive is not part of
+             *  it (no older app has the button): see the `auto` line below and onAudioFxPerListener. */
+            if (sharedFxPerListener() && msg.find("\"at\"") != std::string::npos) {
                 const std::string ses = sessionOfSock(sock.get());
                 if (!ses.empty()) {
                     bool changed = false;
@@ -28580,7 +28585,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             const float wasSt = vsDesiredNrStrength();
             const bool wasAuto = nrAutoShared_.load();
             LocalSdrShim::instance().setNR(jsonOn(msg));
-            if (msg.find("\"auto\"") != std::string::npos) nrAutoShared_.store(jsonOn(msg, "auto"));   // ★★★ Adaptive NR
+            // ★★★ Adaptive NR — not on a shared dial, where this is the older apps' master: plain NR at the slider's strength
+            if (msg.find("\"auto\"") != std::string::npos && !sharedFxPerListener()) nrAutoShared_.store(jsonOn(msg, "auto"));
             // ★ Same 1.4 ceiling as the per-listener path above, and for the same reason —
             //   two copies of one clamp, so they must move together or the shared radio keeps
             //   the bug the per-client path just lost.
@@ -28733,7 +28739,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             return;
         }
         if (type == "notch") {
-            if (sharedFxPerListener()) {   // ★★★ b101 this listener's own on a shared dial — see the `nr` handler above
+            if (sharedFxPerListener() && msg.find("\"at\"") != std::string::npos) {   // ★★★ b101 a current client's own — see `nr` above
                 const std::string ses = sessionOfSock(sock.get());
                 if (!ses.empty()) {
                     bool changed = false;
@@ -29495,7 +29501,19 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             j += ",\"clientNr\":{\"v\":1}";
             std::lock_guard<std::mutex> lk(clientMtx);
             auto si = sockSession.find(sock.get());
-            if (si != sockSession.end()) { auto fi = sessionFx_.find(si->second); if (fi != sessionFx_.end()) { myFx = fi->second; haveFx = true; } }
+            if (si != sockSession.end()) {
+                auto fi = sessionFx_.find(si->second);
+                if (fi != sessionFx_.end()) { myFx = fi->second; haveFx = true; }
+                /* ★★ a CURRENT client (its audio asked nrside) that has not chosen yet is told OFF — never the older apps'
+                 *  master, which is not theirs (Stuart 12-03) */
+                bool cur = false;
+                for (auto& kv : sockSession) if (kv.second == si->second && nrSideSocks_.count(kv.first)) { cur = true; break; }
+                if (cur) {
+                    if (!myFx.nrSet) { myFx.nrSet = true; myFx.nrOn = false; myFx.nrAuto = false; myFx.nrAtClient = true; }
+                    if (!myFx.notchSet) { myFx.notchSet = true; myFx.notchOn = false; myFx.notchAtClient = true; }
+                    haveFx = true;
+                }
+            }
         }
         j += std::string(",\"wsp\":") + (mine(&ClientDsp::wspOn, weakProcOn) ? "true" : "false");
         // ★ Auto bandwidth is server-wide (see the autobw handler), so it is reported as it is
