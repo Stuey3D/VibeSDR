@@ -554,6 +554,9 @@ public:
             }
         }
         if (joiner) replayTo(joiner, catchUpSince);
+        // ★★ b101 RTTY: a joiner sees the tone status now, not at its next change (it is sent only on change)
+        if (joiner) { uint8_t f[sizeof toneFrame_]; size_t n; { std::lock_guard<std::mutex> tl(toneMtx_); n = toneFrameN_; std::memcpy(f, toneFrame_, n); }
+                      if (n && joiner->open()) joiner->binary(f, n); }
         // ★ APRS: a second window (a mirror, a reconnect) gets the whole station list with its tracks at once
         if (joiner) { std::string l; { std::lock_guard<std::mutex> lk(decMtx_); if (aprs_) l = aprs_->listJson(true); } if (!l.empty()) joiner->text(l); }
         return Start::Joined;
@@ -1349,6 +1352,7 @@ private:
         delete rttyAuto_; rttyAuto_ = nullptr;
         delete rttyCentre_; rttyCentre_ = nullptr;
         fskState_.store(-1, std::memory_order_relaxed);
+        { std::lock_guard<std::mutex> tl(toneMtx_); toneFrameN_ = 0; }   // ★ b101 no tone status to hand a joiner
         delete wefax_; wefax_ = nullptr;
         delete sstv_;  sstv_ = nullptr;
         toneMeter_.reset();
@@ -1768,6 +1772,8 @@ private:
                 uint8_t m[3] = { 0x06, (uint8_t)((uint16_t)v >> 8), (uint8_t)((uint16_t)v & 0xff) };
                 broadcast(m, 3);
             };
+            // ★★ b101 0x09 THE TONE STATUS (searching / tones found / locked) — see sendTones_
+            rttyAuto_->onTones = [this](const RttyAuto::ToneReport& r) { sendTones_(r.phase, r.loHz, r.hiHz, r.shiftHz, r.baud, r.inv, r.oneStop); };
             log("decoder attached: fsk auto");
         } else {
             const bool navtex = ext == "navtex";
@@ -1784,7 +1790,11 @@ private:
             // ★★ b101 MANUAL RTTY FINDS ITS TONES: the clients send a fixed 1000 Hz centre and have no centre control, so the
             //    decoder follows the pair the listener's own shift describes (decoders/rtty_auto.h RttyCentre); settings
             //    never change. Not NAVTEX (its own filter bank finds the signal).
-            if (!navtex) rttyCentre_ = new RttyCentre(48000, sh);
+            if (!navtex) {
+                rttyCentre_ = new RttyCentre(48000, sh);
+                // ★★ b101 the tone status for MANUAL RTTY (0x09 phase 3): the listener's settings, at where they are tuned
+                manTones_ = { sh, baud, inv, framing == "5N1", -1e9, 0 };
+            }
             /* ★★★ b101 NAVTEX ON THE DECODER TAP (vibe_hf_iq.h): a second receiver, at 12 kS/s, wired exactly as the first;
              *  the host feeds it while a tap arrives and the audio one otherwise. RTTY stays on audio (its biquad front end
              *  is real-valued). */
@@ -3333,7 +3343,8 @@ private:
             else if (fsk_ && fskIq_ && hfTapLive_()) {}   // ★★★ b101 NAVTEX reads the decoder tap (feedHfIqLocked_)
             else if (fsk_) {
                 // ★★ b101 manual RTTY onto the tones it is set for, wherever they sit (RttyCentre — DDH47 at ≈ 1300 Hz)
-                if (rttyCentre_) { const double c = rttyCentre_->process(mono.data(), count); if (c > 0 && std::fabs(c - fsk_->centreHz()) > 8) fsk_->retune(c); }
+                if (rttyCentre_) { const double c = rttyCentre_->process(mono.data(), count); if (c > 0 && std::fabs(c - fsk_->centreHz()) > 8) fsk_->retune(c);
+                                   manualTonesTick_(count); }
                 fsk_->process(mono.data(), count);
             }
             else if (rttyAuto_) rttyAuto_->process(mono.data(), count);
@@ -3417,6 +3428,35 @@ private:
     std::mutex decMtx_;
     std::string name_, startKey_;
     FskDecoder*   fsk_   = nullptr;
+    /** ★★ b101 THE RTTY TONE STATUS (Stuart 12-03: "a status in the box saying that its searching for tones and tones
+     *  found at xxxKHz and xxxKHz"). Op 0x09 | u8 phase | u16 BE low tone | u16 BE high tone | u16 BE shift (AUDIO Hz × 10)
+     *  | u16 BE baud × 100 | u8 flags (1 reverse, 2 one stop bit) — 12 bytes. Phase 0 searching, 1 a pair heard and the
+     *  speed not yet chosen, 2 AUTO locked, 3 MANUAL (the listener's settings, where the decoder is tuned). Sent on a
+     *  change only, at most once a second; the last is kept for a joiner. Display only: the clients turn the audio tones
+     *  into RF from their own dial and sideband. Older clients ignore an op they do not know (they act on 0x01/0x03/0x06
+     *  for RTTY); an older server sends none and the window keeps its old status. */
+    std::mutex toneMtx_; uint8_t toneFrame_[12] = {}; size_t toneFrameN_ = 0;
+    void sendTones_(int phase, double lo, double hi, double shift, double baud, bool inv, bool oneStop) {
+        auto u16 = [](double v) { return (uint16_t)std::max(0.0, std::min(65535.0, std::round(v))); };
+        const uint16_t l = u16(lo * 10), h = u16(hi * 10), sh = u16(shift * 10), bd = u16(baud * 100);
+        uint8_t m[12] = { 0x09, (uint8_t)phase, (uint8_t)(l >> 8), (uint8_t)l, (uint8_t)(h >> 8), (uint8_t)h,
+                          (uint8_t)(sh >> 8), (uint8_t)sh, (uint8_t)(bd >> 8), (uint8_t)bd,
+                          (uint8_t)((inv ? 1 : 0) | (oneStop ? 2 : 0)), 0 };
+        { std::lock_guard<std::mutex> tl(toneMtx_); std::memcpy(toneFrame_, m, sizeof m); toneFrameN_ = sizeof m; }
+        broadcast(m, sizeof m);
+    }
+    /** Manual RTTY's settings for its tone status, the centre last said, and samples since the last look (once a second). */
+    struct ManTones { double shift, baud; bool inv, oneStop; double saidCentre; long since; } manTones_ = { 170, 45.45, false, false, -1e9, 0 };
+    void manualTonesTick_(int count) {
+        if (!fsk_) return;
+        manTones_.since += count;
+        if (manTones_.saidCentre > -1e8 && manTones_.since < 48000) return;   // ★ the first at once, then once a second
+        manTones_.since = 0;
+        const double c = fsk_->centreHz();
+        if (!(c > 0) || std::fabs(c - manTones_.saidCentre) < 3) return;
+        manTones_.saidCentre = c;
+        sendTones_(3, c - manTones_.shift / 2, c + manTones_.shift / 2, manTones_.shift, manTones_.baud, manTones_.inv, manTones_.oneStop);
+    }
     RttyCentre*   rttyCentre_ = nullptr;   // ★★ b101 manual RTTY's tone finder (retunes fsk_ onto the pair)
     RttyAuto*     rttyAuto_ = nullptr;   // ★ RTTY with "auto":true — finds shift, baud and polarity itself
     WefaxDecoder* wefax_ = nullptr;

@@ -85,7 +85,14 @@ int main(int argc, char** argv) {
         std::string out;
         a.onChar = [&](char32_t c) { if (c == U'\r') return; out += c < 128 ? (char)c : '?'; };
         a.onTuneHint = [&](int hz) { std::fprintf(stderr, "── tune hint: %+d Hz (audio)\n", hz); };
-        for (size_t i = 0; i < mono.size(); i += 960) a.process(&mono[i], (int)std::min<size_t>(960, mono.size() - i));
+        // ★ b101 RTTY_TONES=1: the listener's tone status (0x09) as it would be sent, with the second it was sent at
+        size_t at = 0;
+        if (const char* e = std::getenv("RTTY_TONES"); e && *e == '1')
+            a.onTones = [&](const vibe::RttyAuto::ToneReport& r) {
+                std::fprintf(stderr, "── tones %6.1f s: phase %d  %.1f / %.1f Hz  shift %.0f  baud %.2f%s%s\n", at / 48000.0, r.phase,
+                             r.loHz, r.hiHz, r.shiftHz, r.baud, r.inv ? "  reverse" : "", r.oneStop ? "  1 stop" : "");
+            };
+        for (size_t i = 0; i < mono.size(); i += 960) { at = i; a.process(&mono[i], (int)std::min<size_t>(960, mono.size() - i)); }
         std::printf("%s\n", out.c_str());
         std::fprintf(stderr, "── auto chose: %s", a.chosen().empty() ? "nothing\n" : a.chosen().c_str());
         return 0;

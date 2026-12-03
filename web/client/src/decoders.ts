@@ -81,6 +81,7 @@
  * frames can only be parsed against the decoder currently attached. Never sniff.
  */
 
+import { parseRttyTones, RTTY_TONES_OP, type RttyTones } from '../../../src/utils/rttyTones';   // ★★ b101 RTTY's tone line
 import { xpdrSkimMsg } from '../../../src/services/xpdr';
 import { CONSTELLATION_OP, constellationMsg } from '../../../src/services/constellation';   // ★★ beta98   // ★★★ beta97 the satellite skimmer's SKIM switch
 import { parseSpotVia } from '../../../src/services/satTune';   // ★★★ beta97 spots via a satellite
@@ -152,6 +153,9 @@ export interface DecoderCallbacks {
   onState?: (state: number) => void;
   /** ★ RTTY AUTO's tuning guide (server 0x06 | i16 BE): audio-pitch move in Hz (+ = up), 0 = fine. */
   onTuneHint?: (audioHz: number) => void;
+  /** ★★ b101 RTTY's tone status (server 0x09 — src/utils/rttyTones.ts): searching, tones found, locked, or manual's tones.
+   *  An older server never sends it. */
+  onRttyTones?: (t: RttyTones) => void;
   /** ★ NAVTEX: the message just closed by NNNN, as the server's FEC counted it (0x07, 2026-10-05). */
   onNavtexFec?: (fec: { clean: number; repaired: number; lost: number; agreed?: number; disagreed?: number }) => void;
   /** ★ beta96 NAVTEX: a second's SNR slice (0x08) — signal and noise, dBFS (noise in the 100 Hz bit bandwidth). */
@@ -769,6 +773,9 @@ export class DecoderClient {
           this.cb.onState?.(dv.getUint8(1));
         } else if (op === 0x06 && buf.byteLength >= 3 && this.mode === 'rtty') {
           this.cb.onTuneHint?.(dv.getInt16(1, false));
+        } else if (op === RTTY_TONES_OP && this.mode === 'rtty') {
+          const t = parseRttyTones(new Uint8Array(buf));
+          if (t) this.cb.onRttyTones?.(t);
         } else if (op === 0x07 && buf.byteLength >= 13 && this.mode === 'navtex') {
           this.cb.onNavtexFec?.({ clean: dv.getUint32(1, false), repaired: dv.getUint32(5, false), lost: dv.getUint32(9, false),
                                   ...(buf.byteLength >= 21 ? { agreed: dv.getUint32(13, false), disagreed: dv.getUint32(17, false) } : {}) });

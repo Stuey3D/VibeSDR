@@ -44,6 +44,7 @@
  *                [{ completed, text }, …] — append completed segment text
  */
 
+import { parseRttyTones, RTTY_TONES_OP, type RttyTones } from '../utils/rttyTones';   // ★★ b101 RTTY's tone line
 import { CONSTELLATION_OP, constellationMsg, parseConstFrame, type ConstFrame } from './constellation';   // ★★ beta98
 import { parseSpotVia } from './satTune';   // ★★★ beta97 spots via a satellite
 import { noteDecision } from './protocolLog';
@@ -258,6 +259,9 @@ export interface DecoderCallbacks {
   onInput?:     (input: 'iq' | 'audio' | null) => void;
   /** ★ RTTY AUTO's tuning guide (server 0x06): how far the tones should move in AUDIO pitch (+ = up), 0 = fine. */
   onTuneHint?:  (audioHz: number) => void;
+  /** ★★ b101 RTTY's tone status (server 0x09 — utils/rttyTones): searching, tones found, locked, or manual's tones.
+   *  An older server never sends it. */
+  onRttyTones?: (t: RttyTones) => void;
   /** ★ NAVTEX: the message just closed by NNNN, as the server's FEC counted it (0x07, VibeServer 2026-10-05). */
   onNavtexFec?: (fec: { clean: number; repaired: number; lost: number; agreed?: number; disagreed?: number }) => void;
   /** ★ beta96 NAVTEX: a second's SNR slice (0x08) — signal and noise, dBFS (noise in the 100 Hz bit bandwidth). */
@@ -1233,6 +1237,9 @@ export class DecoderClient {
         if (name === 'navtex') this.cb.onNavtexState?.(s);
       } else if (name === 'rtty' && t === 0x06 && u8.length >= 3) {
         this.cb.onTuneHint?.(v.getInt16(1, false));
+      } else if (name === 'rtty' && t === RTTY_TONES_OP) {
+        const tones = parseRttyTones(u8);
+        if (tones) this.cb.onRttyTones?.(tones);
       } else if (name === 'navtex' && t === 0x07 && u8.length >= 13) {
         // ★ A server older than 2026-10-05 never sends this; the box then keeps its '_'-derived "% lost".
         this.cb.onNavtexFec?.({ clean: v.getUint32(1, false), repaired: v.getUint32(5, false), lost: v.getUint32(9, false),

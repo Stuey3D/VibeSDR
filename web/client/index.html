@@ -2292,6 +2292,14 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 }
 #decImage.on { display: block; }
 #decText.off, #cwPlainText.off { display: none; }
+/* ★★ b101 RTTY's tone line (Stuart 12-03: at the top of the text box, not the header — it will not fit there on a small
+   screen). Drawn as the top of the text box below it: it stays put while the text scrolls, small and dim, and wraps. */
+#decTones { display: none; margin: 10px 0 0; padding: 6px 10px 4px; background: #000; color: var(--text-dim, #8a8a8a);
+  font-size: 10.5px; line-height: 1.35; white-space: normal; overflow-wrap: anywhere;
+  border: 1px solid var(--btn-border); border-bottom: 0; border-radius: 6px 6px 0 0; }
+#decTones.on { display: block; }
+#decTones.on ~ #decText, #decTones.on ~ #cwPlainText { margin-top: 0; border-top: 0; border-top-left-radius: 0;
+  border-top-right-radius: 0; padding-top: 4px; }
 #spotList { margin-top: 10px; }
 /* Active buttons in the panels. NB: an earlier edit spliced a
    `button.btn[hidden] { display: none }` rule INTO this selector list, which made
@@ -4572,6 +4580,8 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <div id="dabScanBar"><b></b></div>
       <div id="dabScanList"></div>
     </div>
+    <!-- ★★ b101 RTTY's tone line (main.ts renderDecTones): the top of the text box, outside the text CLR / copy / SAVE read -->
+    <div id="decTones" aria-live="polite"></div>
     <pre id="decText"></pre>
     <pre id="cwPlainText" aria-live="off"></pre>
     <!-- ★★ NAVTEX, a message at a time (Stuart, 2026-10-05) — the stream cut into ZCZC…NNNN blocks by

@@ -370,6 +370,7 @@ import { getUserLocation, sessionLimitForUrl } from '../services/instancesApi';
 import { distanceKmToGrid, gridToLatLon, gridCentre, latLonToGrid } from '../services/grid';
 import { receiverPos, serverPosFromLocation, shouldAskPhoneForPlace, type LatLon } from '../services/receiverPlace';
 import { tuneHintLabel } from '../utils/tuneHint';
+import { rttyTonesLabel } from '../utils/rttyTones';   // ★★ b101 RTTY's tone line (0x09)
 import { NavtexAssembler } from '../utils/navtex';
 import { countryForCallsign } from '../services/callsignCountry';
 import { cleanText } from '../utils/safeText';
@@ -6760,6 +6761,9 @@ export default function SDRScreen({ route, navigation }: Props) {
   /** A decoder's own status line: latest wins on the next flush. */
   /** ★ RTTY AUTO's tuning guide, as shown ('' = none), and the decoder's own state it stands in for. */
   const tuneHintText = useRef('');
+  /** ★★ b101 RTTY's tone line ("Searching for tones…" / "Tones 147.343 / 147.258 kHz · 85 Hz shift · 50 Bd") — pinned at
+   *  the top of the RTTY text area (DecoderPanel toneLine), never the header. '' = none (an older server sends no 0x09). */
+  const [rttyToneLine, setRttyToneLine] = useState('');
   const decStateText = useRef('');
   const queueDecoderStatus = useCallback((st: string) => {
     decStatusPending.current = st;
@@ -6955,6 +6959,12 @@ export default function SDRScreen({ route, navigation }: Props) {
       // ★★ b98: the finder reports once a second; an unchanged report must not re-render the screen (and through
       //    satOrbOverlay the waterfall) — the Mac's waterfall clock runs on this JS thread. A few hundred bytes compared.
       onXpdr: (st) => { if (satDecRef.current !== 'xpdr') return; const k = JSON.stringify(st); if (k === satXpKeyRef.current) return; satXpKeyRef.current = k; setSatXp(st); },   // ★★★ beta94 the transponder finder   // ★★ 2026-11-24 ORBCOMM   // ★★ SATELLITE-BEST 1.3 (fctlm; aprs T# / SONATE-2)
+      // ★★ b101 the tones as RF from the dial they were measured against (now — the frame is sent as it changes)
+      onRttyTones: (t) => {
+        if (activeDecRef.current !== 'rtty') return;
+        const st = client.current?.getStatus();
+        setRttyToneLine(rttyTonesLabel(t, st?.frequency ?? 0, String(st?.mode ?? '')));
+      },
       onTuneHint: (audioHz: number) => {
         tuneHintText.current = tuneHintLabel(audioHz, String(client.current?.getStatus().mode ?? ''));
         queueDecoderStatus(tuneHintText.current || decStateText.current);
@@ -7714,6 +7724,7 @@ export default function SDRScreen({ route, navigation }: Props) {
       decoderClient.current.dscParams = dscParams(st?.frequency ?? 0, String(st?.mode ?? ''));
     }
     tuneHintText.current = '';   // ★ a fresh attach starts with no tuning guide
+    setRttyToneLine('');
     /* ★★★ b101-iq-decoders2 WHERE IT DECODES (decoderInput.ts): automatic, no setting. On an updated VibeServer the server
      *  reads the radio's IQ; an older one reads the listener's audio; UberSDR / OpenWebRX decode with their own; a Kiwi's
      *  audio is decoded on this device. Logged (the protocol log), not drawn: the decoder box is the same either way, and
@@ -7765,6 +7776,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     setDecoding(false);
     setDecoderText('');
     setDecoderStatus('listening…');
+    setRttyToneLine('');   // ★★ b101 RTTY's tone line goes with the decoder
     setCwList(null); setCwSpots([]);
     setJttyList([]); setJttySpots([]); setNcdxfReport(null); setBalloonReport(null); setBalloonSeen([]); setBalloonPics([]); setDscCalls([]); setDscMapOpen(false); setDscFocus('');
     aprsReset();   // ★ V12 APRS: closing the box closes its map too (the web's stopDecoder)
@@ -8048,6 +8060,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     if (activeDecRef.current === 'rtty') {
       setDecoderStatus('re-attaching…');
       tuneHintText.current = '';   // ★ a fresh attach starts with no tuning guide
+      setRttyToneLine('');
       dc.start('rtty');
     }
   }, []);
@@ -17485,6 +17498,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           // smaller screen, the box itself gets smaller" asks for, with no separate logic.
           bottomOffset={halfSide ? bottomInset + 8 : pillBottom + 8 + (vtsBarH ? vtsBarH + 6 : 0) + noticeStackH}
           onClear={clearDecoderOutput}
+          toneLine={activeDecoder === 'rtty' && !rttySkimOn ? rttyToneLine : ''}
           notice={activeDecoder === 'transcribe' && txOffer && txCaps ? (() => {
             const nm = langName(txOffer.code);
             return {
