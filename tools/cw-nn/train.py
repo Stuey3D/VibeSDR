@@ -67,20 +67,32 @@ def main():
     ap.add_argument('--save-by', choices=['val', 'real'], default='val', help='keep the epoch with the best synthetic val CER, or the best real held-out (ties → lower CER)')
     ap.add_argument('--keep-epochs', action='store_true', help='also save every epoch as <out>.epN.pt (to score a few on the full contest)')
     ap.add_argument('--real-min-elem', type=float, default=0.9, help='v8 spot-labelled sets (spotlabel.py): keep examples with at least this share of elements matching the keying')
+    ap.add_argument('--mmap', action='store_true', help='v9: write each set\'s features once as <set>.feat.npy and read them through a memory map (host RAM capped)')
+    ap.add_argument('--start-epoch', type=int, default=0, help='v9: resume — with --init the last saved epoch N, run epochs N+1… on the same lr schedule (the optimiser state restarts)')
     ap.add_argument('--sleep-frac', type=float, default=0.0, help='after each batch sleep this fraction of its time — a duty cycle that keeps the Lenovo (a live server) cool and quiet')
     o = ap.parse_args()
     from cwgen import ALPHABET
     dev = 'cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu'   # ★ 12-01 the Lenovo's GTX 1650 (CUDA), the Mac's GPU (MPS)
-    tr = np.load(o.train); va = np.load(o.val)
-    Xtr = torch.from_numpy(tr['feat']);   # ★ 12-01 kept float16 (half the RAM: 3.4 GB, not 6.9) — float32 per batch on the device
-    Ltr = torch.tensor(tr['label'].astype(np.int64)); Ntr = torch.tensor(tr['label_len'].astype(np.int64))
+    va = np.load(o.val)
     Xva = torch.from_numpy(va['feat']); vtext = list(va['text'])
-    # ★★ 12-01 REAL examples (M9PSY's receiver, labelled by his spots — reallabel.py), seen --real-rep times per epoch.
-    # ★ 12-02 v7: kept ONCE in RAM and repeated by INDEX — the old torch.cat of 90 k synthetic + real×rep held two copies of
-    # the whole set at the peak (~8 GB on the Lenovo, a live server); now the real part is ~40 KB per example, once.
-    Nsyn = len(Xtr); Xre = None
+    # ★★ V12 12-03 (v9) HOST RAM CAPPED — the Lenovo is a live server (16 GB) and v9d (train3 3.4 GB + two 40 k synthetic sets
+    # 1.5 GB each + the real sets, all in RAM) was OOM-killed beside a deb build. Every set's features are now read through a
+    # MEMORY MAP when a "<set>.feat.npy" sits beside it (--mmap writes it once): file-backed pages the kernel can drop, so the
+    # resident set stays ~1–2 GB whatever the data. Labels (small) stay in RAM. Without the .npy a set loads as before.
+    import os
+    def feat_of(path):
+        side = path[:-4] + '.feat.npy' if path.endswith('.npz') else path + '.feat.npy'
+        if not os.path.exists(side) and o.mmap:
+            np.save(side, np.load(path)['feat']); print('wrote', side, flush=True)
+        return np.load(side, mmap_mode='r') if os.path.exists(side) else np.load(path)['feat']
+    tr = np.load(o.train)
+    srcs = [feat_of(o.train)]; sels = [np.arange(len(srcs[0]))]
+    Ltr = torch.tensor(tr['label'].astype(np.int64)); Ntr = torch.tensor(tr['label_len'].astype(np.int64))
+    Nsyn = len(srcs[0]); nreal = 0
+    # ★★ 12-01 REAL examples (M9PSY's receiver, labelled by his spots — reallabel.py), seen --real-rep times per epoch, kept ONCE
+    # and repeated by INDEX (12-02 v7).
     if o.real:
-        Xs, Ls, Ns, reps = [], [Ltr], [Ntr], []
+        Ls, Ns, reps = [Ltr], [Ntr], []
         for f in o.real.split(','):
             # ★ v8: "set.npz@10" repeats that set 10 times an epoch (the context windows are worth more than isolated crops)
             f, rep = (f.rsplit('@', 1)[0], int(f.rsplit('@', 1)[1])) if '@' in f else (f, o.real_rep)
@@ -88,33 +100,40 @@ def main():
             # ★ v8: a spot-labelled set carries the labeller's quality per example — keep the ones whose keying matched the call
             k = (rd['elem_ok'] >= o.real_min_elem) if 'elem_ok' in rd else np.ones(len(rd['label']), bool)
             n = int(k.sum())
-            Xs.append(torch.from_numpy(rd['feat'][k])); Ls.append(torch.tensor(rd['label'][k].astype(np.int64))); Ns.append(torch.tensor(rd['label_len'][k].astype(np.int64)))
-            reps.append(torch.full((n,), rep, dtype=torch.long))
+            srcs.append(feat_of(f)); sels.append(np.nonzero(k)[0])
+            Ls.append(torch.tensor(rd['label'][k].astype(np.int64))); Ns.append(torch.tensor(rd['label_len'][k].astype(np.int64)))
+            reps.append(torch.full((n,), rep, dtype=torch.long)); nreal += n
             print(f'real {f}: {n} examples x {rep}' + (f' (of {len(k)})' if n < len(k) else ''), flush=True)
         w = max(l.shape[1] for l in Ls)
         Ls = [torch.nn.functional.pad(l, (0, w - l.shape[1])) for l in Ls]
-        Xre = torch.cat(Xs); Ltr, Ntr = torch.cat(Ls), torch.cat(Ns); del Xs, Ls, Ns
+        Ltr, Ntr = torch.cat(Ls), torch.cat(Ns); del Ls, Ns
         reps = torch.cat(reps); nre = int(reps.sum())
         print(f'real share of each epoch: {100 * nre / (Nsyn + nre):.1f} %', flush=True)
     del tr
-    order = torch.cat([torch.arange(Nsyn)] + ([torch.repeat_interleave(torch.arange(Nsyn, Nsyn + len(Xre)), reps)] if Xre is not None else []))
+    offs = np.cumsum([0] + [len(x) for x in sels])
+    order = torch.cat([torch.arange(Nsyn)] + ([torch.repeat_interleave(torch.arange(Nsyn, Nsyn + nreal), reps)] if nreal else []))
     def batch_x(idx):
-        if Xre is None: return Xtr[idx]
-        x = torch.empty((len(idx),) + tuple(Xtr.shape[1:]), dtype=Xtr.dtype); m = idx >= Nsyn
-        x[~m] = Xtr[idx[~m]]; x[m] = Xre[idx[m] - Nsyn]
-        return x
+        idx = idx.numpy(); x = np.empty((len(idx),) + tuple(srcs[0].shape[1:]), dtype=np.float16)
+        for si in range(len(srcs)):
+            m = (idx >= offs[si]) & (idx < offs[si + 1])
+            if m.any():
+                loc = sels[si][idx[m] - offs[si]]; srt = np.argsort(loc)
+                g = np.asarray(srcs[si][loc[srt]]); x[np.nonzero(m)[0][srt]] = g
+        return torch.from_numpy(x)
     rv = None
     if o.real_val:
         rds = [np.load(f) for f in o.real_val.split(',')]
         rv = (torch.cat([torch.from_numpy(rd['feat']) for rd in rds]), [t.split('|')[0] for rd in rds for t in rd['text']])
-    net = CwNet(bins=Xtr.shape[2], classes=len(ALPHABET) + 1).to(dev)
+    net = CwNet(bins=srcs[0].shape[2], classes=len(ALPHABET) + 1).to(dev)
     if o.init: net.load_state_dict(torch.load(o.init, map_location=dev)); print('initialised from', o.init)
     print(f"params {sum(p.numel() for p in net.parameters()):,} on {dev}; train {len(order)} per epoch, val {len(Xva)}", flush=True)
     opt = torch.optim.AdamW(net.parameters(), lr=o.lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=o.lr, total_steps=o.epochs * ((len(order) + o.batch - 1) // o.batch))
     ctc = nn.CTCLoss(blank=0, zero_infinity=True)
     best = (9.0,)
-    for ep in range(o.epochs):
+    steps = (len(order) + o.batch - 1) // o.batch
+    for _ in range(o.start_epoch * steps): sched.step()     # ★ v9 resume: the one-cycle schedule where epoch N left it
+    for ep in range(o.start_epoch, o.epochs):
         net.train(); perm = order[torch.randperm(len(order))]; tl = 0; t0 = time.time()
         for i in range(0, len(perm), o.batch):
             idx = perm[i:i + o.batch]
