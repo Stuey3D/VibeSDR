@@ -61,6 +61,10 @@ export interface DrmPanelProps {
   iqAt?: number;
   /** ★ The Signal pane opened / closed — the server sends the constellation only while it is open (DabPanel's onSignalPane). */
   onSignalPane?: (open: boolean) => void;
+  /** ★★ V12 (Stuart 12-03): this listener's RAW / BLENDED choice for an out-of-spec PS station (the note shows only while
+   *  the server says it is folding one — services/drm.ts psNote). Their own audio; the screen remembers it. */
+  psRaw?: boolean;
+  onPsRaw?: (raw: boolean) => void;
 }
 
 type NavKey = { key: string; row: number };
@@ -85,7 +89,7 @@ const DrmConstellation = React.memo(function DrmConstellation({ iq, size, plot, 
   );
 });
 
-export default function DrmPanel({ state, bottomOffset, topLimit, topSafe, tall: tallPref = false, onTall, iq = null, iqAt = 0, onSignalPane, onExit }: DrmPanelProps) {
+export default function DrmPanel({ state, bottomOffset, topLimit, topSafe, tall: tallPref = false, onTall, iq = null, iqAt = 0, onSignalPane, onExit, psRaw = false, onPsRaw }: DrmPanelProps) {
   const tk = useDecoderTokens();
   const s = useDecoderStyles(makeStyles);
   const { height: winH } = useWindowDimensions();
@@ -197,6 +201,19 @@ export default function DrmPanel({ state, bottomOffset, topLimit, topSafe, tall:
                 {!!v.codec.via && <Text style={[s.via, { color: tk.muted }]}>{v.codec.via}</Text>}
               </View>
             )}
+            {!!v.psNote && (
+              <View style={s.psRow}>
+                <Text style={[s.psNote, { color: tk.muted }]}>{v.psNote}</Text>
+                {!!onPsRaw && (
+                  <View style={s.psKeys} accessibilityRole="radiogroup" accessibilityLabel="DRM stereo">
+                    <DecoderKey label="RAW" active={!!psRaw} onPress={() => onPsRaw(true)}
+                                accessibilityLabel="Raw: the station's audio exactly as decoded" />
+                    <DecoderKey label="BLENDED" active={!psRaw} onPress={() => onPsRaw(false)}
+                                accessibilityLabel="Blended: folded to the middle, the default" />
+                  </View>
+                )}
+              </View>
+            )}
             {!!v.why && <Text style={[s.why, { color: tk.value }]} accessibilityRole="alert">{v.why}</Text>}
             {!!v.small && <Text style={[s.small, { color: tk.muted }]}>{v.small}</Text>}
             {!!v.wait && <Text style={[s.wait, { color: tk.muted }]}>{v.wait}</Text>}
@@ -257,6 +274,10 @@ const makeStyles = (_T: DecoderTokens) => StyleSheet.create({
   sig:    { fontFamily: DECODER_FONT, fontSize: 11, flexShrink: 1 },
   via:    { fontFamily: DECODER_FONT, fontSize: 10, fontStyle: 'italic' },
   // ★ the web's .drmWhy: an amber rule and wash — it must be read, silence with no reason reads as a broken receiver
+  // ★★ V12 the out-of-spec PS note: small, under the audio line; the keys wrap under it on a narrow phone
+  psRow:  { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+  psNote: { fontFamily: DECODER_FONT, fontSize: 11, lineHeight: 15, flexShrink: 1 },
+  psKeys: { flexDirection: 'row', gap: 6 },
   why:    { fontFamily: DECODER_FONT, fontSize: 12, lineHeight: 17, borderLeftWidth: 3, borderLeftColor: '#E8C547',
             backgroundColor: 'rgba(255,184,51,0.08)', paddingHorizontal: 8, paddingVertical: 4 },
   small:  { fontFamily: DECODER_FONT, fontSize: 10, fontVariant: ['tabular-nums'] },

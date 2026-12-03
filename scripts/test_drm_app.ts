@@ -7,7 +7,7 @@
  * Run: npx tsx scripts/test_drm_app.ts   (run-tests.sh does)
  */
 import { readFileSync } from 'node:fs';
-import { drmSanitise, drmView, drmViewText, drmOffered, drmSignalRows, DRM_LIGHTS, DRM_ZOOM_NOTE, type DrmState,
+import { drmSanitise, drmView, drmViewText, drmOffered, drmSignalRows, DRM_LIGHTS, DRM_ZOOM_NOTE, DRM_PS_NOTE, type DrmState,
          drmIqSanitise, drmIqLegend, drmQamGrid } from '../src/services/drm';
 import { drmRender, drmSignalRows as webSignalRows, drmSignalRender, DRM_ZOOM_NOTE as WEB_ZOOM_NOTE } from '../web/client/src/drm';
 
@@ -59,6 +59,27 @@ for (const [what, s] of cases) {
      && !webText(s).includes('Zoominghere') && !webText({ ...s, zoomMovesRadio: false }).includes('Zoominghere'));
 }
 ok('no report yet: no note', !drmView(null).note && !webText(null).includes('Zoominghere'));
+
+// ── ★★ V12 THE OUT-OF-SPEC PS NOTE (Stuart 2026-12-03): only on the server's word (`psBlend`) and only while the audio plays;
+//    Stuart's sentence on both, under the audio line; the web's RAW / BLENDED keys show the listener's choice ──
+{
+  const PS: DrmState = { ...RRI, codec: 'HE-AAC v2', audioMode: 'parametric stereo', audioRate: 24000, bitrate: 20900, label: 'SNR Saftica' };
+  const on = { ...PS, psBlend: true };
+  const keyless = (t: string) => t.replace('RAWBLENDED', '');
+  eq('PS note: box text, app = web (less the keys)', appText(on), keyless(webText(on)));
+  ok('PS note: the sentence on both', drmView(on).psNote === DRM_PS_NOTE && webText(on).includes(DRM_PS_NOTE.replace(/\s+/g, '')));
+  ok('PS note: under the audio line, keys after the sentence', /drmCodec[\s\S]*drmPsNote[\s\S]*data-drmps="raw"[\s\S]*data-drmps="blend"/.test(
+     (() => { const h = { innerHTML: '' } as unknown as HTMLElement; drmRender(h, on); return h.innerHTML; })()));
+  const keys = (raw: boolean) => { const h = { innerHTML: '' } as unknown as HTMLElement; drmRender(h, on, raw); return h.innerHTML; };
+  ok('PS note: BLENDED lit by default', /class="btn on" data-drmps="blend"/.test(keys(false)) && !/class="btn on" data-drmps="raw"/.test(keys(false)));
+  ok('PS note: RAW lit when chosen', /class="btn on" data-drmps="raw"/.test(keys(true)) && !/class="btn on" data-drmps="blend"/.test(keys(true)));
+  ok('PS note: none without psBlend', !drmView(PS).psNote && !webText(PS).includes('outofspec'));
+  ok('PS note: none while not playable', !drmView({ ...on, playable: false, why: 'x' }).psNote && !webText({ ...on, playable: false, why: 'x' }).includes('outofspec'));
+  eq('sanitised: psBlend kept when true, dropped otherwise', [drmSanitise({ type: 'drm', psBlend: true })?.psBlend,
+     drmSanitise({ type: 'drm', psBlend: false })?.psBlend, drmSanitise({ type: 'drm', psBlend: 1 })?.psBlend], [true, undefined, undefined]);
+  const panelSrc = readFileSync(new URL('../src/components/DrmPanel.tsx', import.meta.url), 'utf8');
+  ok('app: the note and both keys drawn in the box', /\{!!v\.psNote && \(/.test(panelSrc) && /label="RAW"/.test(panelSrc) && /label="BLENDED"/.test(panelSrc));
+}
 eq('sanitised: zoomMovesRadio kept when true, dropped otherwise', [drmSanitise({ type: 'drm', zoomMovesRadio: true })?.zoomMovesRadio,
    drmSanitise({ type: 'drm', zoomMovesRadio: false })?.zoomMovesRadio, drmSanitise({ type: 'drm', zoomMovesRadio: 'yes' })?.zoomMovesRadio], [true, undefined, undefined]);
 {

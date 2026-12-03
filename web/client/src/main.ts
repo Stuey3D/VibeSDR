@@ -9023,6 +9023,15 @@ function drmBoxSync() {
     (box.querySelector('#drmPane') as HTMLElement).onclick = () => drmSetPane(drmPane === 'signal' ? 'station' : 'signal');
     (box.querySelector('#drmExit') as HTMLElement).onclick = () => { setMode('am', true); airbandFollowPassband(); renderFreq(); };
     (box.querySelector('#drmMin') as HTMLElement).onclick = () => box!.classList.toggle('min');
+    // ★★ V12 (Stuart 12-03): RAW / BLENDED for an out-of-spec PS station — this listener's own audio; remembered here
+    (box.querySelector('#drmBody') as HTMLElement).addEventListener('click', (e) => {
+      const k = (e.target as HTMLElement).closest('[data-drmps]') as HTMLElement | null;
+      if (!k || !spec) return;
+      const raw = k.dataset.drmps === 'raw';
+      spec.setDrmPsRaw(raw);
+      try { localStorage.setItem('vibe.drmPsRaw', raw ? '1' : '0'); } catch { /* private window: this visit only */ }
+      drmBoxSync();
+    });
   }
   box.classList.add('open');
   const sig = drmPane === 'signal';
@@ -9034,7 +9043,7 @@ function drmBoxSync() {
   body.hidden = sig; sg.hidden = !sig;
   // ★ Only the pane on screen is drawn (DAB's rule): the hidden one is rebuilt when it is shown
   if (sig) { drmSignalRender(sg.querySelector('#drmSigRows') as HTMLElement, drmState); drmDrawScope(); }
-  else drmRender(body, drmState);
+  else drmRender(body, drmState, spec?.drmPsRaw ?? false);
 }
 /** ★★ The constellation: drawn from the last drm_iq while it is fresh; hidden with none (an older server, a lost lock). */
 function drmDrawScope() {

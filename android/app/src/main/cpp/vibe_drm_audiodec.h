@@ -218,8 +218,11 @@ public:
     static constexpr float kFadeS = 0.5f;    // crossfade into / out of the fold
     void reset() { eL_ = eR_ = 0; primed_ = 0; over_ = 0; w_ = 0; folding_ = false; }
     bool folding() const { return folding_; }
-    /** Interleaved stereo, `frames` frames at `rateHz`, adjusted in place. */
-    void process(float* st, size_t frames, int rateHz) {
+    /** Interleaved stereo, `frames` frames at `rateHz`, adjusted in place — or, with `wOut`, left as it is and the fold
+     *  weight of every frame (0 = as decoded, 1 = (L+R)/2 on both sides) appended there instead, for a caller that plays
+     *  the decoder's own audio to some listeners and the folded one to others (★ Stuart 12-03: RAW / BLENDED is each
+     *  listener's own choice — DrmListener::takePcm, applyFold). */
+    void process(float* st, size_t frames, int rateHz, std::vector<float>* wOut = nullptr) {
         if (!frames || rateHz <= 0) return;
         double l = 0, r = 0;
         for (size_t i = 0; i < frames; ++i) { l += double(st[2 * i]) * st[2 * i]; r += double(st[2 * i + 1]) * st[2 * i + 1]; }
@@ -232,12 +235,19 @@ public:
             if (!folding_) { over_ = bal > kEnterDb ? over_ + dt : 0.0f; if (over_ >= kHoldS) folding_ = true; }
             else if (bal < kLeaveDb) { folding_ = false; over_ = 0; }
         }
-        if (!folding_ && w_ <= 0.0f) return;   // ★ the common case: untouched
+        if (!folding_ && w_ <= 0.0f) { if (wOut) wOut->insert(wOut->end(), frames, 0.0f); return; }   // ★ the common case
         const float step = 1.0f / (kFadeS * float(rateHz));
         for (size_t i = 0; i < frames; ++i) {
             w_ = folding_ ? std::min(1.0f, w_ + step) : std::max(0.0f, w_ - step);
+            if (wOut) wOut->push_back(w_); else applyFold(st + 2 * i, 1, &w_);
+        }
+    }
+    /** The fold itself: frame i of interleaved stereo moves w[i] of the way to (L+R)/2. */
+    static void applyFold(float* st, size_t frames, const float* w) {
+        for (size_t i = 0; i < frames; ++i) {
+            if (w[i] <= 0.0f) continue;
             const float L = st[2 * i], R = st[2 * i + 1], m = 0.5f * (L + R);
-            st[2 * i] = L + w_ * (m - L); st[2 * i + 1] = R + w_ * (m - R);
+            st[2 * i] = L + w[i] * (m - L); st[2 * i + 1] = R + w[i] * (m - R);
         }
     }
 private:
@@ -271,7 +281,9 @@ public:
         return true;
     }
     bool ok() const { return h_ != nullptr; }
-    void decode(const vibedrm::AccessUnit& au, std::vector<float>& out) {
+    /** `wOut`: the balance guard's fold weight per 48 kHz frame appended there and `out` left as decoded (see
+     *  DrmPsBalanceGuard::process); without it the fold is applied to `out`. */
+    void decode(const vibedrm::AccessUnit& au, std::vector<float>& out, std::vector<float>* wOut = nullptr) {
         if (!h_) return;
         buf_.assign(1, au.crc);
         buf_.insert(buf_.end(), au.data.begin(), au.data.end());
@@ -303,8 +315,23 @@ public:
             }
             rate_ = int(fi.samplerate);
         }
-        if (ps_ && rate_ > 0) psGuard_.process(st.data(), st.size() / 2, rate_);
-        if (rate_ > 0 && up_.setRate(rate_)) up_.process(st.data(), int(st.size() / 2), out);
+        if (rate_ <= 0 || !up_.setRate(rate_)) return;
+        const size_t at = out.size() / 2;
+        if (!ps_) {
+            up_.process(st.data(), int(st.size() / 2), out);
+            if (wOut) wOut->insert(wOut->end(), out.size() / 2 - at, 0.0f);
+            return;
+        }
+        // ★ the guard judges the decoder's own rate; its weights are stretched to 48 kHz (each input frame → 48000/rate
+        //   output frames — the 0.5 s crossfade makes the upsampler's few-sample delay immaterial)
+        wf_.clear();
+        psGuard_.process(st.data(), st.size() / 2, rate_, &wf_);
+        up_.process(st.data(), int(st.size() / 2), out);
+        const size_t made = out.size() / 2 - at, L = wf_.empty() ? 1 : made / wf_.size();
+        w48_.resize(made);
+        for (size_t i = 0; i < made; ++i) w48_[i] = wf_.empty() ? 0.0f : wf_[std::min(wf_.size() - 1, i / std::max<size_t>(1, L))];
+        if (wOut) wOut->insert(wOut->end(), w48_.begin(), w48_.end());
+        else DrmPsBalanceGuard::applyFold(out.data() + at * 2, made, w48_.data());
     }
     void close() { if (h_) { NeAACDecClose(h_); h_ = nullptr; } }
     int64_t good() const { return good_; }
@@ -321,7 +348,7 @@ private:
     std::vector<unsigned char> buf_;
     std::vector<float> last_; float fadeGain_ = 1.0f; bool fadeIn_ = false;
     int rate_ = 0; int64_t good_ = 0, bad_ = 0;
-    bool ps_ = false; DrmPsBalanceGuard psGuard_;
+    bool ps_ = false; DrmPsBalanceGuard psGuard_; std::vector<float> wf_, w48_;
     DrmUpsampler48 up_;
 };
 #endif
@@ -398,12 +425,19 @@ public:
         return 48000;
 #endif
     }
-    /** One access unit in; whatever PCM is ready out (interleaved stereo). */
-    void decode(const vibedrm::AccessUnit& au, std::vector<float>& pcm) {
+    /** One access unit in; whatever PCM is ready out (interleaved stereo). With `wOut`, the PS balance guard's fold
+     *  weight per frame goes there (one per frame of `pcm`, 0 for every backend but FAAD2's PS) and `pcm` stays as decoded. */
+    void decode(const vibedrm::AccessUnit& au, std::vector<float>& pcm, std::vector<float>* wOut = nullptr) {
         if (!open_) return;
 #if defined(VIBE_HAVE_FAAD2)
-        if (faad_.ok()) { faad_.decode(au, pcm); return; }
+        if (faad_.ok()) { faad_.decode(au, pcm, wOut); return; }
 #endif
+        const size_t at = pcm.size() / 2;
+        decodeOther(au, pcm);
+        if (wOut) wOut->insert(wOut->end(), pcm.size() / 2 - at, 0.0f);
+    }
+    void decodeOther(const vibedrm::AccessUnit& au, std::vector<float>& pcm) {
+        (void)au; (void)pcm;
 #if defined(VIBE_HAVE_LIBXAAC)
         if (xaac_.ok()) { xaac_.decode(au.data.data(), au.data.size(), au.crcOk, pcm); return; }
 #elif defined(__ANDROID__)

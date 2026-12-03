@@ -3250,6 +3250,14 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [drmTall, setDrmTall] = useState(false);
   useEffect(() => { AsyncStorage.getItem('lsv_drm_tall').then(v => { if (v === '1') setDrmTall(true); }).catch(() => {}); }, []);
   const onDrmTall = useCallback((v: boolean) => { setDrmTall(v); AsyncStorage.setItem('lsv_drm_tall', v ? '1' : '0').catch(() => {}); }, []);
+  // ★★ V12 (Stuart 12-03): RAW / BLENDED for an out-of-spec PS station — this listener's own audio, remembered on the device
+  const [drmPsRaw, setDrmPsRaw] = useState(false);
+  const drmPsRawRef = useRef(false);
+  useEffect(() => { AsyncStorage.getItem('lsv_drm_ps_raw').then(v => { if (v === '1') { drmPsRawRef.current = true; setDrmPsRaw(true); client.current?.initDrmPsRaw?.(true); } }).catch(() => {}); }, []);
+  const onDrmPsRaw = useCallback((v: boolean) => {
+    drmPsRawRef.current = v; setDrmPsRaw(v); client.current?.setDrmPsRaw?.(v);
+    AsyncStorage.setItem('lsv_drm_ps_raw', v ? '1' : '0').catch(() => {});
+  }, []);
   useEffect(() => { ismOnRef.current = ismOn; }, [ismOn]);
   /** ★ Everything ISM leaves behind, in one place — EXIT, the key, a mode pick, the server's ism_off. */
   const ismUiOff = useCallback((keepBox = false) => {
@@ -10491,6 +10499,7 @@ export default function SDRScreen({ route, navigation }: Props) {
     noteBackend(dualIdRef.current, inner);
     const c = wrapWithConverter(inner, () => converterRef.current);
     client.current = c;
+    c.initDrmPsRaw?.(drmPsRawRef.current);   // ★★ V12 DRM: the listener's RAW / BLENDED choice, said on the first report that needs it
     // ★★ V12 VFO A/B: a NEW client knows no VFO B until the server says so (it adopts one the session still holds —
     //    vfoAB.ts PER SESSION), so the screen starts from the new client's word, not the old one's.
     abActiveRef.current = 'A'; earOrder.current.reset(); setAbInfo(null);
@@ -18414,6 +18423,7 @@ export default function SDRScreen({ route, navigation }: Props) {
         <PanelBoundary name="DRM" onClose={() => setDrmState(null)}>
         <DrmPanel state={drmState} topLimit={boxTopLimit} topSafe={boxTopSafe} tall={drmTall} onTall={onDrmTall}
                   iq={drmIq?.q ?? null} iqAt={drmIq?.at ?? 0} onSignalPane={onDrmSignalPane} onExit={() => onMode('am')}
+                  psRaw={drmPsRaw} onPsRaw={onDrmPsRaw}
                   bottomOffset={pillBottom + 8 + (!controlsHidden && vtsBarH ? vtsBarH + 6 : 0) + noticeStackH} />
         </PanelBoundary>
       )}

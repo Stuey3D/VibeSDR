@@ -155,6 +155,17 @@ export class VibeServerClient extends VibeServerWsClient {
   private drmScopesOn = false;
   private drmScopesSaidAt = 0;
   private drmIqAt = 0;
+  /** ★★ V12 (Stuart 12-03): this listener hears an out-of-spec PS station RAW rather than BLENDED (the default) — their own
+   *  audio only. Said on a press, on the first report that carries psBlend, and restated while RAW (a reconnect). */
+  private drmPsRawOn = false;
+  private drmPsSaidAt = 0;
+  setDrmPsRaw(raw: boolean) {
+    this.drmPsRawOn = raw;
+    this.drmPsSaidAt = Date.now();
+    this.sendSpectrum({ type: 'drm_ps', raw: raw ? 1 : 0 });
+  }
+  /** The remembered choice at start-up — said to the server on the first report that needs it. */
+  initDrmPsRaw(raw: boolean) { this.drmPsRawOn = raw; }
   drmScopes(on: boolean) {
     if (on === this.drmScopesOn) return;
     this.drmScopesOn = on;
@@ -562,6 +573,10 @@ export class VibeServerClient extends VibeServerWsClient {
         if (this.drmScopesOn && msg.locked === true && now - this.drmIqAt > 5000 && now - this.drmScopesSaidAt > 5000) {
           this.drmScopesSaidAt = now;
           this.sendSpectrum({ type: 'drm_scopes', on: 1 });
+        }
+        if (msg.psBlend === true && (this.drmPsRawOn || this.drmPsSaidAt === 0) && now - this.drmPsSaidAt > 20000) {
+          this.drmPsSaidAt = now;   // ★ the first report says the choice either way; RAW is restated (a reconnect)
+          this.sendSpectrum({ type: 'drm_ps', raw: this.drmPsRawOn ? 1 : 0 });
         }
         const d = drmSanitise(msg); if (d) this.callbacks.onDrm?.(d); return true;
       }
