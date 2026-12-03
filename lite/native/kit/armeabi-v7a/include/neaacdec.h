@@ -200,6 +200,16 @@ typedef struct NeAACDecFrameInfo
 
 NEAACDECAPI char* NeAACDecGetErrorMessage(unsigned char errcode);
 
+/* VibeSDR patch 0011 (DRM builds): DRM parametric stereo (SBR extension id 0, SA + PAN).
+ * NeAACDecDrmPsPan: after a decode, the PAN indices of the frame (pan[20], -7..7, as decoded — before any offset).
+ *   Returns 0 when the last PS applied was not DRM PS (none, or MPEG-4 PS); else 1, plus 2 when PAN was on in that frame.
+ * NeAACDecSetDrmPsPanOffset: added to every band's PAN index (both ends of the in-frame interpolation) where PAN is
+ *   applied, clipped to -7..7; 0 = as the stream says (the default). The decoded indices themselves are not changed, so
+ *   delta decoding is unaffected. A non-DRM build has the functions; they do nothing (return 0). */
+#define VIBE_FAAD_DRM_PS_PAN 1   /* these two exist (a caller built against an older header does without) */
+NEAACDECAPI int NeAACDecDrmPsPan(NeAACDecHandle hDecoder, signed char pan[20]);
+NEAACDECAPI void NeAACDecSetDrmPsPanOffset(NeAACDecHandle hDecoder, signed char offset);
+
 NEAACDECAPI unsigned long NeAACDecGetCapabilities(void);
 
 NEAACDECAPI NeAACDecHandle NeAACDecOpen(void);

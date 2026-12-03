@@ -14,3 +14,4 @@
 0008-aac-imdct-filterbank-simd.patch
 0009-hcr-reorder-without-scan-or-modulo.patch
 0010-drm-mpeg-ps.patch
+0011-drm-ps-pan-offset.patch
