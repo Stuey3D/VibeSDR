@@ -44,5 +44,8 @@ gives the reasoning, and covers each platform.
    after the HDR down-converter state flips.
    - src/core/device/rspdx/RspdxDevice.h / .cpp — lastHdrDsp_; applyDspRequests() forces fsChanged on a flip.
    - src/core/device/rspdx/RspdxProtocol.cpp — configureDownConverter(): one warning on entering HDR at fs ≠ 6/8 MHz.
+   Builds that carry it: the Linux .deb (vibeserver/CMakeLists.txt, ExternalProject from vendor/openrsp), the Mac app
+   (vibeserver/mac/build-app.sh) and Android (openrsp.gradle). Not covered by a unit test: the RSPdx device needs the
+   USB device stack; verify on hardware (the patch lists the steps).
    Offered upstream as docs/openrsp-patches/0001-rspdx-flag-fsChanged-when-HDR-changes-the-delivered-.patch
    (paths relative to the OpenRSP source root). Found on Sloper's RSPdx (MW / 160 m lock-up with HDR on).

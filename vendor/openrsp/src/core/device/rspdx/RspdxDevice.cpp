@@ -60,7 +60,7 @@ void RspdxDevice::configureDspAtInit(const Snapshot &s)
 {
     hdrOverride();
     hdrTrack_.valid = false;
-    lastHdrDsp_ = proto_->hdrDsp();
+    lastHdrDsp_ = proto_->hdrDsp(); // VibeSDR change (2026-12-03): see VIBESDR-CHANGES 5.
     CommonRspDevice::configureDspAtInit(s);
 }
 
@@ -68,6 +68,7 @@ void RspdxDevice::applyDspRequests()
 {
     hdrOverride(); // the engine's current choice (it requests downConverterReinit when it changes)
     CommonRspDevice::applyDspRequests();
+    // VibeSDR change (2026-12-03): see VIBESDR-CHANGES 5.
     // Entering or leaving HDR changes the delivered sample rate (the HDR down-converter decimates by 4, or by 3 at
     // 6 MHz) although no Dev_Fs update was made. Flag fsChanged on the next packet so the client can tell.
     const bool hdr = proto_->hdrDsp();
