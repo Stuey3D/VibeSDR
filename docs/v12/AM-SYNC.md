@@ -669,9 +669,8 @@ unless something narrows it, and only these do:
 - **an adjacent channel's skirt** (`findNeighbours_`), unchanged in what it detects, steadier in how it moves: a held
   wall moves IN only for a skirt ≥ 12 dB over its mirror across the whole gap for 30 s (549's candidate crept 4.65 →
   3.9 kHz after ~190 s because CNR5's own 3.7–4.5 kHz content faded, not because Panjab moved); OUT only over a clean
-  gap; either way only for the same candidate (±250 Hz) held all along. **Neighbours on both sides** (they mirror each
-  other) are found by shape when the mirror test finds nothing: both sides rising ≥ 3 dB over their lowest band below,
-  on ~30 s means, 75 % of the way to 8.5 kHz.
+  gap; either way to the most cautious candidate of a run. **Neighbours on both sides** (they mirror each other):
+  superseded in §13.6 by the whose-band test.
 - For 20 s of decisions after a tune AUTO may narrow at once but not widen past what is playing: the walls need that
   long to be found (630: 9 kHz with the spurs in for the first 9 s otherwise).
 
@@ -698,8 +697,73 @@ Measured (`tools/am-sync/am_autobw_edges`, per-second edges, local15 → this):
 neighbours 9 kHz either side 6 dB up (3.75 kHz both edges, 0 moves; 9 kHz without the wall). `test-am-sync` 39/39,
 `test-dsb` 30/30.
 
-Owed: two neighbours on both sides at the SAME level as the wanted station are not seen (no mirror excess, too little
-rise) — the edge stops at their carriers' guard (~7.5 kHz). Not yet heard on the air.
+(The owed same-level case is built in §13.6.)
+
+### 13.6 In between: gentle on the station's own treble, firm on everyone else (b101-autobw-wide, Stuart 12-03 08:20)
+"The narrowing when weak treble helped with noise, but … when a DJ would speak between songs it would often drop to 2.5k
+when 3.5k would have been the better choice … the narrowing doesn't have to be TOO aggressive." And: "that station that
+had Panjab just above and another super strong one below it — the 2.5 really isolated it well." So two rules:
+**another station's signal → narrow as far as needed (to 2.5 kHz); the station's own weak treble → gently, to 3.5.**
+
+**The gentle noise edge** (`SyncAm::noiseEdgeOf_`), under the walls, never over them:
+- per 250 Hz band, the programme's S/N at every decision for the last **60 s**, and its **90th percentile**: a band is
+  the station's treble if it stood clear for 6 s of the last minute, so one song keeps it through a minute of talk;
+- an **absolute** bar — "above this the band is only noise": p90 ≥ 0 dB to stay, ≥ 3 dB to come back out
+  (hysteresis: between the two it does not move). Measured p90 on bands above a station's audio: −1…−8 dB (549
+  5.4–8 kHz, 693 above 6.5, 1089 above 5.5); real treble +3…+27 dB;
+- scan from 3.5 kHz, stop at 750 Hz of failures; **floor 3.5 kHz**;
+- only where the hiss is **audible**: the noise in the bands it would cut against the programme kept (medians) must be
+  above −25 dB. 693 (5 Live) −29 dB and 1089 (talkSPORT) −27 dB stay wide; 648's would-be cut sits at its 9 kHz
+  carrier guard anyway (Caroline's audio ends at 7.1 kHz).
+Slow by construction (a band leaves after ~54 s of failing), prompt back (6 s of treble + the 8 s band average).
+
+**The whose-band test** (`measureBands_` → `findNeighbours_`), for neighbours the mirror test cannot see (one each side
+at the same level; a side splattered by a far stronger station while the other side has Panjab): the station's own
+programme moves BOTH sidebands' power together, frame by frame, even on skywave (selective fading turns the mirror's
+phase, not each side's gain, quickly); another station and noise do not. Per band, in 2 s blocks averaged over ~16 s
+(blocks, so a level step — a neighbour going off — spoils one block, not minutes): the correlation of the two sides'
+0.1 s powers, and each side's spread (var/mean²). A band is **someone else's** when the correlation is < 0.25, its
+spread says modulated (> 0.6), and this side is not the much quieter one (within 6 dB of its mirror). Measured:
+| | correlation | spread |
+|---|---|---|
+| CNR5's own programme (549, 1.6–3.4 kHz, night skywave) | 0.51–0.70 | 0.5–2.2 |
+| 693 / 648 / 6130 own programme | 0.8–1.0 / 0.53–0.95 / 0.32–0.91 | 0.7–5.9 |
+| Panjab's skirt on 549 | 0.09–0.19 | 0.65–2.6 |
+| 6130's 5 kHz-raster neighbours (above 5.6 kHz) | −0.03–0.11 | 1.1–3.7 |
+| noise-only bands (549, 693, 648) | ±0.1 | 0.22–0.44 |
+Used where the mirror test finds nothing, the same 75 % share to 8.5 kHz, a run starting with two such bands; the wall
+goes as low as AUTO's 2.5 kHz floor. A wall comes in only for a skirt that dominates the gap (≥ 12 dB over its mirror,
+or whose-band) for 30 s; goes out over a clean gap, to the most cautious candidate of the run.
+
+**549's lower side, checked** (Stuart's question): in the 02:25 capture 540 kHz carried almost no sideband into
+2.5–7.5 kHz — the lower side sits at the floor from 5.25 kHz, the 1.6–3.4 kHz bands correlate 0.5–0.97 with the upper
+(CNR5's own), and the whose-band test finds 540 only at 8.15–8.65 kHz (its own low audio), behind its carrier's guard.
+So local15's 2.5 kHz there was the weak-treble scan, not isolation. The night of the 19:48 reference recording (WAV
+only — no IQ) may have been different; the synthetic sandwich below shows the walls go to 2.5 when the interference is
+there. An IQ grab of that night's situation would prove it on the air.
+
+Per-second edges (`am_autobw_edges`, SAM unless noted; "wide" = 9dde9aab3):
+| capture | local15 | wide | now |
+|---|---|---|---|
+| 549 from 5/5 kHz, 480 s | 2.5 for 368 s, 7 changes | upper 4.5 from 9 s, 0 changes; lower 5 → 7.5 | **upper 4.5 from 9 s, 0 changes; lower 5.0, 0 changes** |
+| 549 AM from 7 | 2.5 for 373 s, 6 changes | 4.5, 0 | **4.5, 0** |
+| 549 SAM-L | 2.5–5.0, 6 changes | 7.0, 0 | 5.5 → 5.0 (1 change) |
+| 630, 120 s | 2.5–3.75, 9 changes | 4.5 from 15 s | 4.5 → 4.0 (weak by then; spurs out) |
+| 6130 am 12-02 09:15, 180 s | 5.0–6.25 → 5.25, 5 changes | — | lower 9.0 / upper 6.25 → 5.25 (SW neighbours above) |
+| 6150 am 12-02 09:15, 180 s | 3.0–4.5, 9 changes | — | 4.75 (2 changes) |
+| 6130 / 6150 pm | 4.75 / 2.5–3.5 | 4.25 / 4.25 | 4.25 / 4.25 lower, 4.5 upper |
+| 648 / 693 | 7.0 / 6.5 | 9.0 / 9.0 | 7.0 (its carrier guard) / **9.0** |
+| 1053 / 1089 | 5.5 / 5.5 | 7.0 | 7.0 (hiss −27 dB: inaudible) |
+
+Synthetic (`test-auto-bw`, 66/66): a weak station (~10 dB) playing music (to 5 kHz) with 30 s and 45 s DJ links (to
+3 kHz): local15 3.25–3.5 kHz in every link and lagging back into the next song (7 moves from 30 s to 220 s); now **5.25 kHz
+throughout, 0 moves**; a talk-only weak station comes in to 3.5 kHz (local15 3.25). Neighbours both sides at the
+station's own level: 4.25–4.5 kHz (wide: 9.0); 12 dB up with audio to 6.5 kHz: **2.5 / 2.5 kHz**.
+
+**Adaptive NR**: no loop is possible. AUTO measures inside SyncAm on the detector's input; the NR runs after, on the
+audio (VoiceNR in the server's per-listener path, or the client's), and Adaptive NR's strength follows the channel SNR
+(`RxPipeline::snrPk_`), which is measured over the LISTENER's width (`bwHz_`), not AUTO's edges — so AUTO moving does not
+move the NR, and the NR cannot move AUTO. Not heard together on the air yet.
 
 ## DSB — the carrier recovered from the sidebands (b101, Stuart 12-02)
 
