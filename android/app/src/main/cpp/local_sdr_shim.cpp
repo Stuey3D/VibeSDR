@@ -33135,7 +33135,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (path.rfind("/addon/hfdl/trail/", 0) == 0) {
                 /* ★★★ b101 one datalink aircraft's TRAIL (Stuart 12-03): every fix HFDL / VDL2 / ACARS / ADS-C gave it in the
                  *  last 24 h, with times (vibe_avi_service.h trailJson) — the maps draw the gaps between check-ins dashed. */
-                const std::string hex = path.substr(18, 8);
+                const std::string hex = path.substr(18, 10);   // ★ "~xxxxxx" / "%7Exxxxxx" too (no ICAO address)
                 body = (vsModeBlocked("hfdl") && vsModeBlocked("avdata")) ? std::string("{\"type\":\"avi_trail\",\"pts\":[]}")
                                                                            : vibeavi::sharedTracker().trailJson(hex, t);
             }
@@ -33575,7 +33575,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         } else if (reqLine.rfind("GET /adsb/trail/", 0) == 0) {
             size_t to = reqLine.find_first_of(" ?#", 16);
             if (to == std::string::npos) to = reqLine.size();
-            const std::string hex = reqLine.substr(16, std::min<size_t>(to - 16, 8));
+            std::string hex = reqLine.substr(16, std::min<size_t>(to - 16, 10));
+            if (hex.size() > 3 && hex.compare(0, 3, "%7E") == 0) hex = "~" + hex.substr(3);
+            else if (hex.size() > 3 && hex.compare(0, 3, "%7e") == 0) hex = "~" + hex.substr(3);   // ★ b101 a '~' sent encoded
+            if (hex.size() > 8) hex.resize(8);
             std::string body = g_adsb.trail(hex);
             /* ★★★ b101 (Stuart 12-03) an aircraft ADS-B has no line for — heard on HFDL / VDL2 / ACARS over several check-ins —
              *  answers with its DATALINK trail (the same "pts", each with its time and source after the altitude), so every

@@ -716,16 +716,33 @@
    *  URLs, one after another. [] for an aircraft with no ICAO address. ★ b101 ADS-B or datalink alike (the server answers
    *  with whichever it has). */
   function trailUrls(it, servers, pageProto) {
-    if (!it || it.kind !== 'aircraft' || !/^[0-9A-F]{6}$/.test(it.d.icao || '')) return [];
+    if (!it || it.kind !== 'aircraft') return [];
+    const hex = trailHex(it);
+    if (!hex) return [];
     const out = [];
     for (const h of it.heard) {
       const s = servers.find((x) => x.id === h.sid);
       const b = s && dataBase(s, pageProto);
       if (!b) continue;
       const rids = Array.isArray(s.radios) && s.radios.length >= 2 ? [h.rid || ''].concat(s.radios.filter((r) => r !== h.rid)).filter((r) => RID_OK.test(r)) : [''];
-      for (const rid of rids) out.push(b + radioPath(rid) + '/adsb/trail/' + it.d.icao.toLowerCase());
+      for (const rid of rids) out.push(b + radioPath(rid) + '/adsb/trail/' + hex);
     }
     return out.slice(0, TRAIL_FETCH_MAX);
+  }
+  /** ★★★ b101 the key a server knows an aircraft's trail by: its ICAO address, else — no address (UAL953 as "~1861a4") —
+   *  the AIR & SEA map's own '~' key: FNV-1a over "r:" + the registration, else "f:" + the flight (src/services/aviationMap.ts
+   *  stableHex; the server matches either). '' with neither. */
+  function stableHex(key) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < key.length; i++) { h ^= key.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return '~' + (h & 0xffffff).toString(16).padStart(6, '0');
+  }
+  function trailHex(it) {
+    const d = it && it.d ? it.d : {};
+    if (/^[0-9A-F]{6}$/.test(d.icao || '')) return d.icao.toLowerCase();
+    if (d.reg) return stableHex('r:' + String(d.reg).replace(/[.\- ]/g, '').toUpperCase());
+    if (d.flight) return stableHex('f:' + String(d.flight).replace(/[. ]/g, '').toUpperCase());
+    return '';
   }
   /** The server's aircraft table for a route: the receiver that heard it most recently, its machine-wide table (the door
    *  answers it for every radio), the last 30 min only. */
@@ -785,7 +802,7 @@
                 itemsOf, merge, mergeRadios, fixSrcOf, fixJoin, nearestRx, furthest, distWords, modeCounts, primaryMode, shipsCombined, serverLayers, targets, askFor, textSource, filter, modesPresent, navtexFacets, perServer, listenUrl, dataBase, dataUrl, textUrl, stateOf,
                 dueLayers, noteResult, sectionsOf, applyAnswer, trimmed, droppedModes, TOT_MODE, ago, fade, esc, modeTip, ADDRESS_OK, SEA, seaSeverity, seaForecasts, seaShown, seaAttribution,
                 SECTION_MAX, PAGE_CAP, ROUTE, SERVER_AC_SEC, TRAIL_FETCH_MAX, TRAIL_CACHE_SEC, TRACK_MAX, TRACK_KEEP_SEC, TRACK_GAP_SEC, TRACK_AIRCRAFT_MAX,
-                callsignOf, parseAdsbdb, serverRoute, routeJudge, routeLine, airportWords, gcNm, trackNote, trackLines, parseTrail, trailUrls, aircraftTableUrl, tableRow };
+                callsignOf, parseAdsbdb, serverRoute, routeJudge, routeLine, airportWords, gcNm, trackNote, trackLines, parseTrail, trailUrls, trailHex, stableHex, aircraftTableUrl, tableRow };
   root.CommunityMap = api;
   if (typeof module === 'object' && module && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

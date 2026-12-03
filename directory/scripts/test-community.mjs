@@ -254,8 +254,13 @@ console.log('== 3. an aircraft\'s route and track');
   ok(JSON.stringify(CM.trailUrls(ac(['hfdl'], [{ sid: 'one' }]), servers, 'https:')) === JSON.stringify(['https://one-x.trycloudflare.com/adsb/trail/4ca000']),
      '★★★ b101 a datalink-only aircraft\'s trail is asked too (the server answers with its HFDL / VDL2 fixes)');
   ok(CM.trailUrls(ac(['adsb'], [{ sid: 'slug' }]), servers, 'https:').length === 0
-     && CM.trailUrls({ kind: 'aircraft', key: 'a:r:GABC', modes: ['hfdl'], d: { icao: '' }, heard: [{ sid: 'one' }] }, servers, 'https:').length === 0,
-     'no trail asked for one without an ICAO address, or a server with no address of its own');
+     && CM.trailUrls({ kind: 'aircraft', key: 'a:x', modes: ['hfdl'], d: { icao: '' }, heard: [{ sid: 'one' }] }, servers, 'https:').length === 0,
+     'no trail asked for one with no address, registration or flight, or a server with no address of its own');
+  // ★★★ b101 no ICAO address (UAL953 drawn as "~1861a4"): asked by the AIR & SEA map's own '~' key
+  ok(CM.stableHex('f:UAL953') === '~1861a4', 'the map\'s \'~\' key: f:UAL953 = ~1861a4');
+  ok(JSON.stringify(CM.trailUrls({ kind: 'aircraft', key: 'a:f:UAL953', modes: ['hfdl'], d: { icao: '', flight: 'UAL953' }, heard: [{ sid: 'one' }] }, servers, 'https:'))
+     === JSON.stringify(['https://one-x.trycloudflare.com/adsb/trail/~1861a4']), 'a flight-only HFDL aircraft\'s trail is asked by its \'~\' key');
+  ok(CM.trailHex({ d: { icao: '', reg: 'G-JZHU', flight: 'EXS8DE' } }) === CM.stableHex('r:GJZHU'), '…by its registration\'s key where it has one (as the map)');
   ok(CM.aircraftTableUrl(servers[1], 'https:') === 'https://pi-x.trycloudflare.com/vibeserver/aircraft.json?since=1800' && CM.aircraftTableUrl(servers[2], 'https:') === '',
      'the route table: the server\'s own tunnel (its door answers for every radio), the last 30 min');
   const tr = CM.parseTrail({ type: 'adsb_trail', hex: '4ca000', pts: [[51, 0, 35000], [51.01, 0.01, null], ['x', 1], [0, 0, 0]] });
