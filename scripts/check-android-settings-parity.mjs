@@ -39,7 +39,6 @@ const TABLE = [
   N(['winAutoOn'], 'Start with Windows — a Windows server\'s own Scheduled Task / sign-in list; the card shows only on Windows'),
   N(['dabOwnStation'], 'DAB own station per listener (V12 2026-11-16): the phone\'s server follows the benchmark rule (on when N >= its user limit); the owner override is not on the app\'s screen yet — queued, see docs/v12/DAB-OWN-STATION.md'),
   N(['cpuGovernor'], 'Linux cpufreq governor — an Android app cannot set one'),
-  N(['dabTightIf'], 'EXPERIMENTAL DAB tight IF + gain climb (b101, off by default): an A/B for an RTL on a VibeServer; on a phone the owner can still use the DAB panel\'s EXP AGC live (not kept across a restart there — the phone server does not fold the key)'),
   // ★★★ b101 the owner's heat rule (Setup › CPU, beside the governor): it reads the CPU temperature sensor, which Android refuses
   //     an app (SELinux, vibe_admin.h) — on the phone it could never trigger, so it is not drawn there (no dead controls).
   N(['heatShed', 'heatShedC'], 'Reduce Decoder Load when system gets warm (b101) — it triggers on the CPU temperature sensor, which Android refuses an app (SELinux), so on the phone it could never act; Android\'s own thermal status still raises the admin warning'),

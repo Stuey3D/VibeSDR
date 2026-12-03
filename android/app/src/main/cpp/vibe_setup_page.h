@@ -2019,19 +2019,6 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
         waterfall, by filling that one spot in from the signal either side. Untick it if you would rather see the raw
         display.</div>
       </div>
-      <!-- ★★ b101 EXPERIMENTAL DAB tight IF + gain climb (Stuart 12-03 — config dabTightIf, vibe_agc_experimental.h). RTL only
-           (AGENTS.md: a control for one radio is not drawn on the others). Live; the DAB panel's EXP AGC changes the same key.
-           Off by default = today exactly. (The burst AGC rows were retired 12-03.) -->
-      <div id="agcExpRow" class="hide">
-      <div style="margin-top:14px;font-weight:600;letter-spacing:1px">EXPERIMENTAL</div>
-      <label style="display:flex;align-items:center;gap:10px;margin-top:8px">
-        <input type="checkbox" id="dabTightIf"
-               style="width:16px;height:16px;accent-color:var(--amber)">
-        <span>DAB: tight IF filter (experimental)</span></label>
-      <div class="hint">Narrows the tuner&rsquo;s filter from 2.048 to 1.6&nbsp;MHz around the multiplex, to keep strong
-        neighbouring blocks out of a weak one, then raises the gain a step at a time into the room that frees, keeping a
-        step only if the signal quality (MER) holds. It may cost a little on a multiplex with no strong neighbour.</div>
-      </div>
       <!-- ★★ b101 a SHARED DIAL's per-listener extras (vibeserver_config.h sharedExtras). Shown off the locked range. -->
       <label id="sharedExtrasRow" style="display:flex;align-items:center;gap:10px;margin-top:14px">
         <input type="checkbox" id="sharedExtras" checked
@@ -9940,11 +9927,6 @@ function fill() {
   // ★ b101 Hide DC spike — ON unless the owner unticked it; the row only for a radio that has a spike to hide
   if ($("dcRepair")) { $("dcRepair").checked = r.dcRepair !== false; $("dcRepairRow").classList.toggle("hide", !dcSpikeDriver(r.driver)); }
   if ($("sharedExtras")) $("sharedExtras").checked = r.sharedExtras !== false;   // ★ b101
-  // ★★ b101 EXPERIMENTAL DAB tight IF + climb — RTL only, off unless the owner ticked it
-  if ($("agcExpRow")) {
-    $("agcExpRow").classList.toggle("hide", !["rtl", "rtlsdr", "rtl_tcp", "rtltcp"].includes(String(r.driver || "")));
-    $("dabTightIf").checked = r.dabTightIf === true;
-  }
   $("lockFreq").value = Math.round((r.lockFreq || r.freq || 0) / 1e3);
   // ★ NOT set here: the options do not exist until renderHw() has heard back from the
   //   radio, and assigning a value to an empty <select> silently selects nothing.
@@ -12343,8 +12325,6 @@ function collectRadio() {
     zoomSpectrum: $("zoomSpectrum").checked,
     dcRepair: $("dcRepair") ? $("dcRepair").checked : true,   // ★ b101 Hide DC spike
     sharedExtras: $("sharedExtras") ? $("sharedExtras").checked : true,   // ★ b101
-    // ★★ b101 EXPERIMENTAL — kept as they were where the row is not drawn (a radio that is not an RTL)
-    dabTightIf: $("dabTightIf") && !$("agcExpRow").classList.contains("hide") ? $("dabTightIf").checked : radio().dabTightIf === true,
     lockFreq: locked ? Math.round(parseFloat($("lockFreq").value || "0") * 1e3) : 0,
     rate: parseFloat($("rate").value || "2400000"),
     // ★★★ SAVED FOR EVERY RADIO, NOT ONLY A LOCKED ONE. The card above says so in its own comment

@@ -355,7 +355,7 @@ static void vsSendSetupPage(const std::shared_ptr<net::Socket>& sock) {
 #include "vibe_icom_decode.h"      // ★★ V12: the mode / filter an Icom needs for a decoder to hear its signal
 #include "vibe_local_speaker.h"    // ★★★ V12 R36S: the handheld engine plays its own audio (no browser audio)
 #include "vibe_setup_code.h"        // ★★★ beta96 "Set up on another device" — first-time setup only
-#include "vibe_agc_experimental.h"  // ★★ b101 EXPERIMENTAL DAB tight IF + gain climb — off by default (vibe_agc_experimental_impl.inc)
+#include "vibe_dab_agc.h"          // ★★★ b101 the RTL DAB AGC — tight IF, each block's own gain, trim, climb (vibe_dab_agc_impl.inc)
 #if VIBE_HAVE_ICOM
 #include "icom_source.h"            // ★★★ an Icom transceiver as a RECEIVER (docs/ICOM-SUPPORT-PLAN.md)
 #endif
@@ -4539,6 +4539,9 @@ static std::atomic<double>   g_demodBwHz{200000.0};
  *  set it last is a register that must be asserted every time, not set once and trusted.
  *  0 = librtlsdr's automatic choice, which is what every build before this one did. */
 static std::atomic<int>      g_tunerBwHz{0};
+/** ★★★ b101 librtlsdr refused a non-zero IF bandwidth on this radio (rtlsdr_set_tuner_bandwidth rc ≠ 0): the RTL DAB AGC
+ *  (vibe_dab_agc_impl.inc dabStdCapable) stands down and DAB runs the previous path. */
+static std::atomic<bool>     g_rtlTunerBwFailed{false};
 /** ★★★ THE IF FILTER'S RUNGS — ONE LIST, THREE READERS. applyAutoIf rounds to these, and hwinfo
  *  publishes them as `tunerBws` so BOTH clients draw their manual picker from what this server can
  *  actually set, instead of each carrying its own hard-coded copy. They had drifted: the app offered
@@ -9738,7 +9741,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             }
             return;
         }
-        if (expDabIf()) return;   // ★★ b101 EXPERIMENTAL DAB tight IF filter — false at once unless the owner switched it on
+        if (dabStdIf()) return;   // ★★★ b101 the RTL DAB AGC's tight IF filter — false at once where the tuner cannot narrow it
         if (g_dabMode.load(std::memory_order_relaxed)) {
             /* ★★★ ONE CONSTANT, READ ONCE. There were TWO of these in this function — the same
              *  getenv, the same default, twelve lines apart — so a change to either was half a
@@ -20836,8 +20839,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         } else if (cur < 0) LocalSdrShim::instance().setGain(avGainSet_);
     }
 
-    // ★★ b101 EXPERIMENTAL DAB tight IF + gain climb (off by default) — its own file, Impl members so DAB's code stays untouched
-#include "vibe_agc_experimental_impl.inc"
+    // ★★★ b101 the RTL DAB AGC (R820T / R828D) — its own file, Impl members; every other radio and tuner runs the previous path
+#include "vibe_dab_agc_impl.inc"
 
     /** {"type":"avdata", on, band?, step?}. ★ The default is OFF, as every whole-radio mode's. Entering with nothing named:
      *  where the mode last was, else VDL2 (beta96), else the first band this radio reaches. */
@@ -21923,7 +21926,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             // ★ A block with no gain memory enters at the scan's noise gain — the class note says why.
             bool remembered;
             { std::lock_guard<std::mutex> lk(g_dabGainMemMtx); dabGainLoadLocked(); remembered = g_dabGainMem.count(int(idx)) > 0; }
-            if (!remembered && g_vibeAgcRtlOn.load(std::memory_order_relaxed))
+            if (dabStdCapable()) {
+                /* ★★★ b101 THE RTL DAB AGC SEEDS THE BLOCK ITSELF (its settled gain, else the safe start) the moment it is tuned
+                 *  (dabStdTick, ≤ 0.1 s): wait for that write, so gainAtStart — and the "the AGC had to cut" test — read it. */
+                const double ws = nowSecs();
+                while (dabStdBlk_.load() != int(idx) && nowSecs() - ws < 1.0) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            } else if (!remembered && g_vibeAgcRtlOn.load(std::memory_order_relaxed))
                 dabSeedGain(this, scanSeedSteps, nowSecs(), nullptr, "not heard here before: entering at the scan's noise gain");
             const int gainAtStart = lastGainTenthDb;
             bool cutSeen = false;
@@ -21962,8 +21970,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 if (complete && labelled && completeAt < 0) completeAt = t;
                 // ★★ DX MODE: the FIC has said what this block is — the label and every service named. Done.
                 if (dx) {
-                    if (complete && labelled && fibAt >= 0 && !g_dab.ensembleLabel().empty()) break;
-                    if (labelled && fibAt >= 0 && t - lastChange > kDxQuietS && t > 6.0) break;
+                    // ★★★ b101 a WEAK block's DAB AGC climb still under way: the DX log waits for it (vibedabagc::dabDxWaitForClimb)
+                    const bool climbWait = vibedabagc::dabDxWaitForClimb(dx, dabStdBusy_.load(), q.merDb, t, maxBlockS);
+                    if (complete && labelled && fibAt >= 0 && !g_dab.ensembleLabel().empty() && !climbWait) break;
+                    if (labelled && fibAt >= 0 && t - lastChange > kDxQuietS && t > 6.0 && !climbWait) break;
                     if (t > maxBlockS) break;
                     continue;
                 }
@@ -22076,7 +22086,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  where a listener's AGC would have taken it anyway); one without gets back the gain it had before the scan. */
             bool remembered;
             { std::lock_guard<std::mutex> lk(g_dabGainMemMtx); dabGainLoadLocked(); remembered = g_dabGainMem.count(prevCh) > 0; }
-            if (!remembered && g_vibeAgcRtlOn.load(std::memory_order_relaxed))
+            // ★★★ b101 the RTL DAB AGC enters the block at its own gain itself (dabStdGain) — not this one too
+            if (!remembered && g_vibeAgcRtlOn.load(std::memory_order_relaxed) && !dabStdCapable())
                 dabSeedGain(this, gainStepsBefore, nowSecs(), nullptr, "back from the scan: the gain it had before");
         }
         {
@@ -26263,8 +26274,6 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         };
         // ★★★ AN ICOM ANSWERS ITS OWN CONTROLS, after the admin sign-in above and before ANY of the IQ paths below.
         if (useIcom() && icomControl(sock, type, msg, sharedGate)) return;
-        // ★★ b101 the EXPERIMENTAL DAB EXP AGC button (tight IF + gain climb) — the owner's (vibe_agc_experimental_impl.inc)
-        if (type == "agcexp") { if (adminGate("the experimental DAB AGC")) expControl(msg); else sendHwInfo(sock); return; }
         if (type == "hackrf_control") {
             /* ★★★ THE RF AMP IS BEHIND adminGate, NOT sharedGate, AND THAT IS THE WHOLE POINT OF
              *     THIS BRANCH. Every other gain control on every other radio is a listening
@@ -27512,7 +27521,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (g_dabSeedPending.exchange(false, std::memory_order_relaxed)) {
                 int learned = -1;
                 { std::lock_guard<std::mutex> lk(g_dabGainMemMtx); dabGainLoadLocked(); auto it = g_dabGainMem.find(idx); if (it != g_dabGainMem.end()) learned = it->second; }
-                if (learned >= 0) dabSeedGain(this, learned, Impl::nowSecs());
+                // ★★★ b101 where the RTL DAB AGC runs, it enters the block at ITS gain (dabStdGain, at once) — not this one too
+                if (learned >= 0 && !dabStdCapable()) dabSeedGain(this, learned, Impl::nowSecs());
             }
             LOGI("[DAB] mode ON: channel %s, centre %.3f MHz, rate %.0f — dspLoop should follow",
                  vibedab::kBandIII[idx].name, centre / 1e6, double(vibedab::DabService::kRateHz));
@@ -29312,7 +29322,6 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (rsp) k.push_back("vagcMode");
             if (vsAntennaLocked()) k.push_back("antenna");
             if (lockedRange && !icom) k.push_back("frontEnd");
-            if (expRtl()) k.push_back("agcExp");   // ★★ b101 the EXP AGC buttons (expControl, adminGate)
         }
         if (!ahf && !icom && (g_vsRateLock.load() || vsSharedDial())) k.push_back("sampleRate");
         if (!icom && (vsSharedDial() || (lockedRange && g_vsMaxUsers.load() > 1))) k.push_back("tunerbw");
@@ -29703,7 +29712,6 @@ std::atomic<long long> g_rspAgcReinitAt{0};
           j += std::string(",\"adminSet\":") + (aset ? "true" : "false");
           j += std::string(",\"adminOk\":")  + (adminNow(sock) ? "true" : "false"); }
         j += ownerOnlyJson(sock);   // ★★★ b101 WHICH controls are the owner's, from the gates themselves (see ownerOnlyJson)
-        j += expHwinfoJson();   // ★★ b101 EXPERIMENTAL DAB tight IF switch (RTL only)
         // ★★ V12: may THIS listener scan Band III for DAB (dabBandScanWhyNot)? Absent = no, so an older server draws nothing.
         if (dabBandScanWhyNot(sock).empty()) j += ",\"dabScan\":true";
         // ★★★ V12: the DX Log is offered here (dxLogOffered) — absent = no DX LOG key; an older client never looks for it
@@ -45983,7 +45991,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     // ★ The VibeAGC record's one-second snapshot, half-way through this 2 s cycle (the other
                     //   follows overloadTick below). Cheap: it returns at once unless something is moving.
                     if (i == 9 && !stopping.load() && !restarting.load()) LocalSdrShim::instance().agcRecordTick();
-                    if (!stopping.load() && !restarting.load()) expTick();   // ★★ b101 the experiments' readouts + A/B lines
+                    if (!stopping.load() && !restarting.load()) dabStdTick();   // ★★★ b101 the RTL DAB AGC's 0.5 s steps, SIGNAL row, logs
                     if (++slept >= 4 && g_dabMode.load(std::memory_order_relaxed)
                         && g_dab.quality().fibRate <= 0.0f && !stopping.load() && !restarting.load()) {
                         LocalSdrShim::instance().overloadTick();
@@ -47015,6 +47023,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                     std::lock_guard<std::recursive_mutex> dlk(devMtx);
                     if (dev && !radioReleased.load()) {
                         const int rc = rtlsdr_set_tuner_bandwidth(dev, (uint32_t)bw);
+                        if (bw > 0) g_rtlTunerBwFailed.store(rc != 0, std::memory_order_relaxed);   // ★★★ b101 the RTL DAB AGC's capability
                         LOGI("tuner IF bandwidth -> %d Hz (rc=%d)%s", bw, rc,
                              bw == 0 ? " [0 = automatic, librtlsdr's own choice]" : "");
                     }
@@ -47824,13 +47833,6 @@ void LocalSdrShim::setVibeServerUncompressedAudio(int mode) { g_vsUncompressedAu
 void LocalSdrShim::setDcSpikeRepair(bool on) {
     if (g_dcRepairOn.exchange(on, std::memory_order_relaxed) != on)
         LOGI("Hide DC spike: %s (display only — the spectrum rows; audio and IQ untouched)", on ? "on" : "off");
-}
-
-void LocalSdrShim::setDabTightIf(bool on) {
-    if (Impl::expDabTight_.exchange(on) != on) {
-        LOGI("[AGC-EXP] owner settings: DAB tight IF filter + gain climb %s (experimental; RTL only)", on ? "on" : "off");
-        if (instance().p) instance().p->applyAutoIf();   // ★ the DAB filter follows at once
-    }
 }
 
 void LocalSdrShim::setGainLimits(const std::string& csv) {
@@ -54540,7 +54542,7 @@ void LocalSdrShim::overloadTick() {
     if (g_dsNow.load(std::memory_order_relaxed) > 0) return;
     const int target = g_gainTarget.load(std::memory_order_relaxed);
     if (target < 0) return;            // nothing set — no ceiling to work against
-    if (p->expDabGain(target)) return;   // ★★ b101 EXPERIMENTAL DAB climb (tight IF only) — false at once unless switched on
+    if (p->dabStdGain(target)) return;   // ★★★ b101 the RTL DAB AGC — false at once on any radio / tuner that cannot narrow its IF
 
     // ★★ REMEMBER WHAT SURVIVES AT FULL SPAN. While the tuner filter is wide open (0 = wider than
     //    the capture), whatever the loop is holding is a gain that copes with the WHOLE band —

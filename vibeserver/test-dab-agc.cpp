@@ -1,10 +1,11 @@
-// ★★ b101 THE EXPERIMENTAL DAB TIGHT IF + GAIN CLIMB (vibe_agc_experimental.h) — Stuart 12-03.
-//   The climb (vibeexpagc::DabClimb): one rung at a time while the converter has room, each judged on MER / BER, back and stop
-//   when worse; never on the rail, never past the owner's ceiling, nothing before a settled lock. The separation (with the
-//   switch off nothing here is reached; VibeAGC and DAB untouched) is scripts/test-agc-experimental-guard.mjs.
-//   ★ The burst AGC for ADS-B / AIS / VDL2 / airband / FM and its tests were retired 12-03 (vibe_agc_experimental.h says why).
-//   build: c++ -std=c++17 -O2 -I ../android/app/src/main/cpp -o /tmp/tae test-agc-experimental.cpp
-#include "vibe_agc_experimental.h"
+// ★★★ b101 THE RTL DAB AGC (vibe_dab_agc.h) — the standard for an RTL whose tuner can narrow its IF filter (Stuart 12-03).
+//   The climb (vibedabagc::DabClimb): one rung at a time while the converter has room, each judged on MER / BER, back and stop
+//   when worse; never on the rail, never past the owner's ceiling, nothing before a settled lock and a real BER; a hot converter
+//   trimmed at once before or after the lock; a block entered at its own gain and held; only a settled gain remembered; the
+//   band scan (hold + trim, no climb) and the DX sweep (the whole AGC, waiting on a weak block's climb).
+//   Which radios run it, and that every other one runs the previous path unchanged: scripts/test-dab-agc-guard.mjs.
+//   build: c++ -std=c++17 -O2 -I ../android/app/src/main/cpp -o /tmp/tda test-dab-agc.cpp
+#include "vibe_dab_agc.h"
 #include <algorithm>
 #include <cstdio>
 #include <random>
@@ -16,7 +17,7 @@ static int fails = 0, passes = 0;
 static void ok(bool c, const char* what) { if (c) { ++passes; std::printf("   ok   %s\n", what); } else { ++fails; std::printf("   FAIL %s\n", what); } }
 
 int main() {
-    using namespace vibeexpagc;
+    using namespace vibedabagc;
     std::printf("\n1. DAB climb (tight IF only): one rung at a time on headroom, judged on MER / BER, back and stop when worse\n");
     {
         // ★ a model of 10D on the Pi 500's V4L: MER rises 0.6 dB a rung until rung `peakAt`, then falls 1 dB a rung; the ADC
@@ -214,9 +215,37 @@ int main() {
         ok(d.second >= 20.0 && merAlone && d.first == 11, "no valid BER ever (data only): from 20 s judged on MER alone — climbs to the MER peak, steps back");
     }
 
+    std::printf("\n1f. The band scan: the block's own gain + the trim, no climb in the dwell; the DX sweep: the whole AGC\n");
+    {
+        ok(dabClimbAllowed(false, false) && !dabClimbAllowed(true, false) && dabClimbAllowed(true, true),
+           "climb: listening yes · owner's band scan no · DX sweep (the DX log) yes");
+        // ★ a scan dwell on a block that locks normally: held at its own gain, never engaged, nothing written — so the dwell
+        //   (which ends on the FIC's list) is not lengthened by anything of the AGC's
+        DabClimb c; c.reset(); c.hold(0); int writes = 0;
+        for (double t = 0; t < 16; t += 0.1) {
+            DabClimb::In in; in.t = t; in.idx = 10; in.ceil = 28; in.locked = t > 0.6; in.fib = in.locked ? 1.0 : 0; in.mer = 9; in.ber = 0.03;
+            in.berValid = t > 2.0; in.peakDbfs = -14; in.climbOk = false;
+            if (c.tick(in).idx >= 0) ++writes;
+        }
+        ok(writes == 0 && !c.engaged() && c.preHeld(), "band scan, a normal block (locks at 0.6 s): held at its own gain, no climb, no write");
+        // ★ …but a hot block in the scan is still trimmed at once
+        DabClimb h; h.reset(); h.hold(0); int hi = 10;
+        for (double t = 0; t < 4; t += 0.1) {
+            DabClimb::In in; in.t = t; in.idx = hi; in.ceil = 28; in.locked = t > 0.5; in.fib = in.locked ? 1 : 0; in.peakDbfs = -2.0 + 2.5 * (hi - 10); in.climbOk = false;
+            const auto o = h.tick(in); if (o.idx >= 0) hi = o.idx;
+        }
+        ok(hi == 7 && !h.engaged(), "band scan, a hot block: trimmed a rung per 0.5 s to under −8 dBFS (rung 7), still no climb");
+        // ★ DX sweep: waits for a WEAK block's climb, not a strong one's, and never past its limit
+        ok(dabDxWaitForClimb(true, true, 9.0, 12.0, 30.0), "DX sweep, 12D-like (MER 9) still climbing at 12 s: the log waits");
+        ok(!dabDxWaitForClimb(true, true, 22.0, 12.0, 30.0), "…a strong block (MER 22) climbing: logged as before, no wait");
+        ok(!dabDxWaitForClimb(true, false, 9.0, 12.0, 30.0), "…a weak block whose climb is done (or never started): no wait");
+        ok(!dabDxWaitForClimb(true, true, 9.0, 30.0, 30.0), "…never past the sweep's own per-block limit (30 s)");
+        ok(!dabDxWaitForClimb(false, true, 9.0, 12.0, 30.0), "…and never in the owner's band scan");
+    }
+
     std::printf("\n2. DAB tight IF\n");
     ok(kDabTightIfHz > 1536000 && kDabTightIfHz < 2048000, "1.6 MHz: wider than the 1.536 MHz ensemble, narrower than today's 2.048");
 
-    std::printf("\ntest-agc-experimental: %d passed, %d failed\n", passes, fails);
+    std::printf("\ntest-dab-agc: %d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }

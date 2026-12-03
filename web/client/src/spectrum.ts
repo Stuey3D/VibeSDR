@@ -786,8 +786,8 @@ export interface SpectrumCallbacks {
   /** ★★★ b101 hwinfo `ownerOnly` — the controls on this radio the server refuses unless signed in as admin (src/utils/ownerOnly.ts).
    *  null = an older server that does not say; the client keeps its old rules. Called BEFORE onHwInfo. */
   onOwnerOnly?: (keys: unknown[] | null) => void;
-  /** ★★ b101 EXPERIMENTAL EXP AGC (src/utils/agcExp.ts): hwinfo `agcExp` (readout false; null = no button) or the 2 s readout. */
-  onAgcExp?: (v: unknown, readout: boolean) => void;
+  /** ★★★ b101 the RTL DAB AGC's SIGNAL row (src/utils/dabAgc.ts): {"type":"dabagc"} every 2 s, only where it runs. */
+  onDabAgc?: (msg: unknown) => void;
   /** ★ ADS-B (V12, docs/v12/ADSB.md): the aircraft report, once a second while the receiver is in ADS-B
    *  and at once on joining — its arrival MEANS ADS-B is on. null = the server left ADS-B (`adsb_off`). */
   onAdsb?: (r: AdsbReport | null) => void;
@@ -1998,8 +1998,8 @@ export class SpectrumClient {
       case 'dc':
         this.cb.onDcSpike?.(Number(msg.dcHz) || 0, Number(msg.rfCentre) || 0);
         break;
-      case 'agcexp':   // ★★ b101 EXPERIMENTAL EXP AGC readout, every 2 s (src/utils/agcExp.ts)
-        this.cb.onAgcExp?.(msg, true);
+      case 'dabagc':   // ★★★ b101 the RTL DAB AGC's SIGNAL row, every 2 s (src/utils/dabAgc.ts)
+        this.cb.onDabAgc?.(msg);
         break;
       case 'hwinfo':
         /* ★★★ beta93 THE FIRST hwinfo ON THIS SOCKET (hwFirst). hwinfo is the server's standing word and comes again on
@@ -2012,7 +2012,6 @@ export class SpectrumClient {
         this.cb.onDabScanOk?.(msg.dabScan === true);   // ★ absent (an older server, a shared radio) = no SCAN key
         this.cb.onAfc?.(msg.afc && typeof msg.afc === 'object' ? (msg.afc as AfcState) : null);   // ★★ V12 auto-PPM
         this.cb.onDxLogOk?.(msg.dxLog === true);
-        this.cb.onAgcExp?.(msg.agcExp ?? null, false);   // ★★ b101 EXPERIMENTAL EXP AGC (RTL only)
         this.cb.onOwnerOnly?.(Array.isArray(msg.ownerOnly) ? (msg.ownerOnly as unknown[]) : null);   // ★★★ b101 before onHwInfo       // ★★★ V12 the DX LOG key beside GALLERY — absent = not drawn
         // ★★ V12 VFO A/B: how many watch channels a listener may add here. Absent (an older server) = 0 = no toggle.
         // ★★★ …and whether it takes the A ⟷ B balance; re-sent here so a reconnect keeps the listener's balance.

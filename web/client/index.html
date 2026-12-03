@@ -1402,11 +1402,6 @@ html #vts { bottom: calc(var(--mcard-bottom) + var(--mcard-h, 190px) + 0.7em); }
   box-sizing: border-box; padding: 12px; border-radius: 10px; background: rgba(8, 6, 2, 0.94); border: 1px solid rgba(255, 160, 0, 0.35);
   color: rgba(255, 184, 51, 0.92); font-size: 12px; letter-spacing: 1px; display: grid; gap: 10px; }
 #adsbGainPop[hidden] { display: none; }
-/* ★★ b101 EXPERIMENTAL DAB EXP AGC: the owner's sign-in under the DAB header */
-.agcExpPw[hidden] { display: none; }
-.agcExpPw { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 4px 0; }
-.agcExpPw input { width: 140px; font: inherit; padding: 5px 8px; }
-#dabAgcExp.ownerLocked { opacity: 0.5; }
 #adsbGainPop .hd { letter-spacing: 2px; }
 #adsbGainPop #adsbGainNow { color: var(--btn-active-tx); font-variant-numeric: tabular-nums; }
 #adsbGainPop button { font: inherit; padding: 7px 10px; border-radius: 8px; cursor: pointer; background: rgba(255, 160, 0, 0.08);
@@ -4529,9 +4524,6 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <!-- ★★ V12: the DAB BAND SCAN (M7EIW, 2026-10-26: "a scan function for DAB which also shows the results"). Drawn
          ONLY where the server says this listener may scan (hwinfo `dabScan`: a single-user radio, or the admin) —
          Stuart: "on shared user servers I won't enable scanning as that would be antisocial". Absent, never greyed. -->
-    <!-- ★★ b101 EXPERIMENTAL EXP AGC in DAB = the tight IF filter (owner only, RTL only) and what to judge it by -->
-    <button class="btn" id="dabAgcExp" aria-pressed="false" style="display:none">EXP AGC</button>
-    <button class="btn" id="dabAgcExpAdmin" style="display:none" title="Sign in as the owner (admin password) to change EXP AGC">ADMIN</button>
     <button class="btn" id="dabScanBtn" title="Scan every DAB block for ensembles" style="display:none">SCAN</button>
     <button class="btn" id="dabPane" title="Station list / advanced signal info"
             style="display:none">SIGNAL &#9656;</button>
@@ -4576,8 +4568,6 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <button class="btn adjKey on" id="decSlantDone" title="Finish setting the slant">DONE</button>
   </div>
   <div id="decBody" data-navscroll>
-    <!-- ★★ b101 the owner's sign-in for EXP AGC in DAB (main.ts agcExpAdminPrompt — the page's own admin unlock) -->
-    <div id="dabAgcExpPw" class="agcExpPw" hidden></div>
     <!-- ★ DAB: one pane at a time, each getting the WHOLE box. A split would have made both
          columns narrow AND still scrolling; the toggle answers that outright. -->
     <div id="dabMux" style="display:none">

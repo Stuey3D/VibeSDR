@@ -346,11 +346,6 @@ struct Config {
      *  the IQ (vibe_dc_bin_repair.h). ON by default; LIVE (setDcSpikeRepair). Drawn only for radios that have a DC spike
      *  at a known place (RTL, rtl_tcp, an RSP, a HackRF, an Airspy R2/Mini, a USRP) — the shim ignores it on the rest. */
     bool dcRepair = true;
-    /* ★★ b101 EXPERIMENTAL, OFF BY DEFAULT — DAB on an RTL: the tuner IF filter at 1.6 MHz instead of 2.048 (strong
-     *  neighbouring multiplexes), and the gain climbed into the room it frees, judged on MER / BER (vibe_agc_experimental.h).
-     *  Setup › the radio's hardware and the DAB panel's EXP AGC (owner only) write it. LIVE (setDabTightIf).
-     *  ★ The burst AGC's agcStyle / agcBurstListen were retired 12-03: read and dropped if a file still has them. */
-    bool dabTightIf = false;
     /* ★★ V12 RX888 MkII — the owner's switches (rx888_source.h Rx888Options). Read only by an RX888; drawn by the Setup
      *  page only for driver "rx888". The HF bias-tee is the generic biasT. The ADC rate is `rate` (the complex rate:
      *  32.4 MS/s = ADC 64.8, the default; 64.8 MS/s = ADC 129.6, advanced — vibe_rx888_caps.h adcRateFromConfig).
@@ -692,7 +687,6 @@ struct RadioConfig {
     bool   usrpDcOffset = true, usrpIqBalance = true;
     int    usrpRxBw = 0;
     bool   dcRepair = true;   // ★ b101 "Hide DC spike" — see Config::dcRepair
-    bool dabTightIf = false;   // ★★ b101 EXPERIMENTAL DAB tight IF + climb — see Config::dabTightIf
     // ★ V12 RX888 owner switches — see Config::rx888Randomiser. Carried with its neighbours at every copy site.
     bool   rx888Randomiser = true, rx888Dither = false;
     double rx888Ppm = 0;

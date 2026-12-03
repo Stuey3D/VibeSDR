@@ -37,7 +37,7 @@ import { SilentMute, isSilentDecoder } from '../../../src/services/silentDecoder
 import { SharedFollower, sharedDecoderKey, roomSettingsOf, type SharedDecoder, type SharedAction, type SharedNow } from '../../../src/services/sharedDecoders.ts';   // ★★★ the room's decoder (2026-11-24)
 import { setAntennaBands, setAntennaPort } from './antennaNotice';
 import { ownerOnlyFrom, ownerLocked, antennaOwnerLocked, ownerOnlyTip, type OwnerKey } from '../../../src/utils/ownerOnly';
-import { agcExpFrom, agcExpReadoutFrom, agcExpToggleMsg, agcExpTip, agcExpSignalText, AGC_EXP_LABEL, type AgcExpState, type AgcExpReadout } from '../../../src/utils/agcExp';   // ★★ b101 EXPERIMENTAL DAB
+import { dabAgcFrom, dabAgcSignalText, type DabAgcReadout } from '../../../src/utils/dabAgc';   // ★★★ b101 the RTL DAB AGC's SIGNAL row
 import { DABPLUS_LOGO_SVG } from './dabplusLogo';
 import { fmLogoKey, retryDelay } from '../../../src/services/logoCachePolicy.ts';
 import { webLogos, webLogoOffer, webLogoOutranked, webLogoForget, webLogoDead, dabIdxKey, dabWebKey } from './logoStoreWeb';   // ★ V12 persistent logo cache
@@ -2293,12 +2293,8 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     /* ★★★ b101 the server's own list of owner-only controls (src/utils/ownerOnly.ts) — onHwInfo follows at once and
      *  re-applies every lock (applyGainLocked → applyOwnerLocks), so this only records it. */
     onOwnerOnly: (keys: unknown[] | null) => { hwOwnerOnly = ownerOnlyFrom(keys); },
-    // ★★ b101 EXPERIMENTAL DAB EXP AGC — the switch (hwinfo, RTL only) and the 2 s readout (src/utils/agcExp.ts)
-    onAgcExp: (v: unknown, readout: boolean) => {
-      if (readout) { agcExpRd = agcExpReadoutFrom(v); if (agcExpRd) agcExpSt = agcExpRd; }
-      else { agcExpSt = agcExpFrom(v); if (!agcExpSt) agcExpRd = null; }
-      agcExpRender();
-    },
+    // ★★★ b101 the RTL DAB AGC's SIGNAL row (src/utils/dabAgc.ts) — only where it runs
+    onDabAgc: (msg: unknown) => { dabAgcRd = dabAgcFrom(msg); dabAgcAt = Date.now(); },
     onDxLogOk: (ok: boolean) => {
       dxLogOk = ok;
       const key = `${P('/')}|${ok ? 1 : 0}`;
@@ -9256,7 +9252,6 @@ function dabSetPane(p: 'stations' | 'signal' | 'scan') {
   // ★ The label names where the button GOES, and the state is readable without pressing it.
   if (bt) bt.innerHTML = p === 'signal' ? '&#9666; STATIONS' : 'SIGNAL &#9656;';
   dabScanSyncBtn();
-  agcExpRender();   // ★★ b101 EXPERIMENTAL DAB EXP AGC follows DAB on / off
   // ★ The pane just shown was built hidden — its labels have not been measured yet.
   const shown = p === 'stations' ? st : p === 'scan' ? sc : sg;
   // ★ Fill the signal pane NOW if renders skipped it while hidden, rather than showing it stale
@@ -9631,8 +9626,9 @@ function dabRender() {
     /* ★ Errors, not passes: "it's easier to read 5 % errors rather than 95 % pass" (Stuart). */
     + row('FIB errors this frame', tl(`${Math.max(0, d.fibTotal - d.fibOk)} of ${d.fibTotal}`, d.fibOk >= d.fibTotal ? 'ok' : d.fibOk >= d.fibTotal - 2 ? 'warn' : 'bad'))
     + row('FIB error rate', tl(((1 - d.fibRate) * 100).toFixed(1) + ' %', d.fibRate >= 0.99 ? 'ok' : d.fibRate >= 0.9 ? 'warn' : 'bad'))
-    /* ★★ b101 EXPERIMENTAL: what the tight IF + gain climb did (Stuart reads the figures here, not in the header) — only on */
-    + (agcExpSt?.dabTightIf && agcExpRd?.dab ? row('EXP AGC', escapeHtml(agcExpSignalText(agcExpRd))) : '')
+    /* ★★★ b101 the RTL DAB AGC: the gain it took the block at → where it climbed, and how long the block took to lock — only
+     *  where it runs (the server sends it there and nowhere else; a reading older than 6 s is not shown) */
+    + (dabAgcRd && Date.now() - dabAgcAt < 6000 ? row('AGC', escapeHtml(dabAgcSignalText(dabAgcRd))) : '')
     + '<h4>MULTIPLEX</h4>'
     + row('Ensemble', escapeHtml(d.label || '—'))
     + row('EId', (d.ecc !== undefined && d.ecc >= 0 ? d.ecc.toString(16).toUpperCase() + ':' : '') + d.eid.toString(16).toUpperCase().padStart(4, '0'))
@@ -10628,61 +10624,8 @@ function adsbChromePark() {
   $('adsbGainPop').hidden = true;
 }
 
-/* ★★ b101 EXPERIMENTAL "EXP AGC" in DAB (Stuart 12-03) — the owner's live switch for the RTL's tight IF filter + gain climb,
- *  in the DAB header (beside it only the ADMIN key while it is locked; the figures are in the SIGNAL pane — dabRender's
- *  "EXP AGC" row). Drawn only where the server says the radio has it (hwinfo agcExp: an RTL); greyed with the reason for a
- *  listener who is not the owner (ownerOnly "agcExp") — a press then opens the sign-in. The server's state paints it. */
-let agcExpSt: AgcExpState | null = null;
-let agcExpRd: AgcExpReadout | null = null;
-function agcExpPress() {
-  if (ownerLock('agcExp', true)) { agcExpAdminPrompt('dabAgcExpPw', true); return; }
-  spec?.send(agcExpToggleMsg(agcExpSt));
-}
-/** ★★ b101 THE OWNER'S SIGN-IN WHERE THE GREYED CONTROL IS (Stuart 12-03: "there should be an admin prompt in this menu").
- *  The page's own admin unlock (doAdminUnlock — the challenge, the server's lockout, the main menu's), inline under the
- *  header; on success the control unlocks live (applyOwnerLocks follows the `admin` answer). Only where the receiver has an
- *  admin password (else there is nothing to sign into — ownerOnlyTip says so). */
-function agcExpAdminPrompt(hostId: string, open?: boolean) {
-  const pw = document.getElementById(hostId) as HTMLElement | null;
-  if (!pw) return;
-  if (!srvAdminProtected) { showPill(ownerOnlyTip(false), 3500); return; }
-  const show = open ?? pw.hidden;
-  pw.hidden = !show;
-  if (!show) { pw.innerHTML = ''; return; }
-  if (pw.querySelector('input')) { (pw.querySelector('input') as HTMLInputElement).focus(); return; }
-  pw.innerHTML = '<input type="password" autocomplete="current-password" placeholder="Admin password" aria-label="Admin password"><button type="button" class="btn">UNLOCK</button><span role="status"></span>';
-  const inp = pw.querySelector('input') as HTMLInputElement, msg = pw.querySelector('span') as HTMLElement;
-  const go = async () => {
-    const val = inp.value; if (!val) return;
-    msg.textContent = '\u2026';
-    try { await doAdminUnlock(val); } catch { /* the page says why */ }
-    setTimeout(() => {
-      if (adminUnlocked) { pw.hidden = true; pw.innerHTML = ''; agcExpRender(); }
-      else { msg.textContent = 'Not accepted'; inp.select(); }
-    }, 1200);
-  };
-  pw.querySelector('button')!.addEventListener('click', (e) => { e.stopPropagation(); void go(); });
-  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); void go(); } e.stopPropagation(); });
-  setTimeout(() => inp.focus(), 0);
-}
-function agcExpRender() {
-  const db = document.getElementById('dabAgcExp') as HTMLButtonElement | null;
-  if (!db) return;
-  const show = !!agcExpSt && dabOn;
-  db.style.display = show ? '' : 'none';
-  const locked = show && !adminUnlocked && ownerLock('agcExp', true);
-  const dadm = document.getElementById('dabAgcExpAdmin');
-  if (dadm) dadm.style.display = locked ? '' : 'none';
-  if (!locked) { const pw = document.getElementById('dabAgcExpPw'); if (pw && !pw.hidden) { pw.hidden = true; pw.innerHTML = ''; } }
-  if (!show) return;
-  const lit = !!agcExpSt?.dabTightIf;
-  db.classList.toggle('on', lit);
-  db.setAttribute('aria-pressed', String(lit));
-  db.disabled = false;   // ★ greyed, not dead: a press while locked opens the owner's sign-in (agcExpPress)
-  db.classList.toggle('ownerLocked', locked);
-  db.title = agcExpTip(lit, locked, ownerOnlyTip(srvAdminProtected));
-  if (db.textContent !== AGC_EXP_LABEL) db.textContent = AGC_EXP_LABEL;
-}
+/** ★★★ b101 the RTL DAB AGC's last readout (onDabAgc) and when it came — the SIGNAL pane's "AGC" row. */
+let dabAgcRd: DabAgcReadout | null = null, dabAgcAt = 0;
 
 
 /* ★★★ beta96 THE SHARED TUNER ON EVERY FULL-SCREEN MAP (Stuart 11-26, "big issue" — Listen-Amateur-VLD's SHIPPING MAP on a
@@ -13812,9 +13755,6 @@ function buildControls() {
    *  is under the map). EXIT ADS-B is the map's exit key (asExit); the rows are the map's (TrackView). */
   $('adsbGain').onclick = () => { const p = $('adsbGainPop'); p.hidden = !p.hidden; adsbGainRender(); };
   $('adsbGainAuto').onclick = () => { adsbGainTouchAt = 0; spec?.setHwGain(0, true); };
-  // ★★ b101 EXPERIMENTAL DAB EXP AGC (agcExpRender): the header's switch and the owner's sign-in beside it
-  $('dabAgcExp').onclick = (e) => { e.stopPropagation(); agcExpPress(); };
-  $('dabAgcExpAdmin').onclick = (e) => { e.stopPropagation(); agcExpAdminPrompt('dabAgcExpPw'); };
   $('adsbFeedWarnX').onclick = () => {
     const el = $('adsbFeedWarn');
     el.dataset.dismissed = asFeedWarnText(); el.hidden = true;
@@ -23090,7 +23030,6 @@ function applyOwnerLocksNow(): void {
   const prot = srvAdminProtected;   // ★ the adminGate controls' rule before a server said which (an older server)
   const front = frontLockedNow();
   const tip = ownerOnlyTip(srvAdminProtected);
-  agcExpRender();   // ★★ b101 EXP AGC follows a sign-in / sign-out at once
   const byId = (id: string) => document.getElementById(id);
   const isOn = (id: string) => !!byId(id)?.classList.contains('on');
   const rows = new Set<HTMLElement>();

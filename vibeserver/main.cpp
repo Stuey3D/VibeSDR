@@ -2400,7 +2400,6 @@ static void applyRadioLive(const vsconfig::ServerConfig& srv, const vsconfig::Ra
         c.usrpClock = eff.usrpClock; c.usrpTime = eff.usrpTime; c.usrpDcOffset = eff.usrpDcOffset;
         c.usrpIqBalance = eff.usrpIqBalance; c.usrpRxBw = eff.usrpRxBw;
         c.dcRepair = eff.dcRepair;
-        c.dabTightIf = eff.dabTightIf;   // ★★ b101 EXPERIMENTAL DAB tight IF + climb
         c.rx888Randomiser = eff.rx888Randomiser; c.rx888Dither = eff.rx888Dither; c.rx888Ppm = eff.rx888Ppm;
         c.rx888AgcTarget = eff.rx888AgcTarget;
     }
@@ -2435,8 +2434,6 @@ static void applyRadioLive(const vsconfig::ServerConfig& srv, const vsconfig::Ra
                                  eff.usrpIqBalance, eff.usrpRxBw);
     // ★ b101 "Hide DC spike", live: the next spectrum row is drawn with or without the tuner's DC line (display only).
     vibe::LocalSdrShim::setDcSpikeRepair(eff.dcRepair);
-    // ★★ b101 EXPERIMENTAL DAB tight IF + climb, live (RTL only; off = today exactly).
-    vibe::LocalSdrShim::setDabTightIf(eff.dabTightIf);
     // ★ V12 the RX888's switches, live: randomiser / dither (the GPIO word), ppm (the Si5351) — no restart.
     vibe::LocalSdrShim::instance().setRx888Options(eff.rx888Randomiser, eff.rx888Dither, eff.rx888Ppm,
                                        eff.rx888AgcTarget);
@@ -3173,7 +3170,6 @@ int main(int argc, char** argv) {
     LocalSdrShim::instance().setUsrpOptions(g_runtimeConfig.usrpClock, g_runtimeConfig.usrpTime, g_runtimeConfig.usrpDcOffset,
                                  g_runtimeConfig.usrpIqBalance, g_runtimeConfig.usrpRxBw);
     LocalSdrShim::setDcSpikeRepair(g_runtimeConfig.dcRepair);   // ★ b101 "Hide DC spike" (display only; live on save too)
-    LocalSdrShim::setDabTightIf(g_runtimeConfig.dabTightIf);   // ★★ b101 EXPERIMENTAL DAB tight IF + climb (live on save too)
     // ★ V12 the RX888's owner switches, before it opens — inert on any other radio.
     LocalSdrShim::instance().setRx888Options(g_runtimeConfig.rx888Randomiser, g_runtimeConfig.rx888Dither, g_runtimeConfig.rx888Ppm,
                                                        g_runtimeConfig.rx888AgcTarget);
@@ -5007,8 +5003,6 @@ int main(int argc, char** argv) {
              *    worth having if a restart keeps it. rfAgc rides with it: the menu's RF AGC key has persisted it since
              *    09-11 and it was never folded here either, so it too lasted only until the next restart. */
             r.rspVibeAgc = disk.rspVibeAgc; r.rfAgc = disk.rfAgc;
-            // ★★ b101 the owner's EXP AGC buttons persist the EXPERIMENTAL switches here (the same keys Setup writes)
-            r.dabTightIf = disk.dabTightIf;
             // ★ The converter travels with the rest of the per-radio set — it describes what is
             //   bolted to THIS radio's aerial, so it is saved exactly where the gain and the ppm
             //   are. Left out, the setup page would appear to accept it and lose it on save.

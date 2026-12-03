@@ -171,22 +171,16 @@ int main() {
         ok(vsconfig::fromJson("{\"radios\":[{\"serial\":\"X1\",\"driver\":\"sdrplay\"}]}", old, e2) && !old.radios.empty() && old.radios[0].dcRepair,
            "…a file written before it existed reads as ON");
     }
-    std::printf("b101 EXPERIMENTAL DAB tight IF (dabTightIf): off by default, live, kept; the retired burst keys dropped\n");
+    std::printf("b101 retired switches (agcStyle, agcBurstListen, dabTightIf — the DAB AGC is now the RTL standard): read and dropped\n");
     {
-        ok(!base.radios[0].dabTightIf, "a radio is today's (off)");
-        auto n = base; n.radios[0].dabTightIf = true;
-        const auto v = vslive::classify(base, n);
-        ok(!v.restart, "switching it on is live — no restart: " + list(v));
-        vsconfig::ServerConfig back; std::string e;
-        ok(vsconfig::fromJson(vsconfig::toJson(n), back, e) && back.radios[0].dabTightIf && !back.radios[1].dabTightIf, "…kept by the file, the other radio untouched");
-        ok(vsconfig::effectiveFor(back, back.radios[0]).dabTightIf, "…and reaches the radio's effective config");
         vsconfig::ServerConfig old; std::string e2;
         ok(vsconfig::fromJson("{\"radios\":[{\"serial\":\"X1\",\"driver\":\"rtlsdr\",\"agcStyle\":\"burst\",\"agcBurstListen\":true,\"dabTightIf\":true}]}", old, e2)
-           && !old.radios.empty() && old.radios[0].dabTightIf, "a file with the retired agcStyle / agcBurstListen still reads (they are ignored)");
+           && !old.radios.empty(), "a file with the retired keys still reads");
         const std::string out = vsconfig::toJson(old);
-        ok(out.find("agcStyle") == std::string::npos && out.find("agcBurstListen") == std::string::npos, "…and they are dropped on the next save, not carried");
-        auto o2 = old; o2.radios[0].dabTightIf = false;
-        ok(!vslive::classify(old, o2).restart, "…and a save over such a file is still live");
+        ok(out.find("agcStyle") == std::string::npos && out.find("agcBurstListen") == std::string::npos && out.find("dabTightIf") == std::string::npos,
+           "…and they are dropped on the next save, not carried");
+        auto o2 = old; o2.radios[0].landingFreq = 98e6;
+        ok(!vslive::classify(old, o2).restart, "…and a live save over such a file is still live");
     }
     std::printf("a key this version never listed\n");
     {

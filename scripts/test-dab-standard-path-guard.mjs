@@ -37,11 +37,11 @@ console.log(`── 1. source, against ${BASE} ──`);
  *  header-only, included only by local_sdr_shim.cpp and called only from burstGainFields / burstGains, whose only callers are
  *  AIS's and the aircraft datalink's (ACARS / VDL2) report and entry. DAB never reaches it — the same footing as
  *  vibe_sat_gain.h. Held to its own test (vibeserver/test-avi-service.cpp). */
-/* ★★ b101 vibe_agc_experimental.h + vibe_agc_experimental_impl.inc are the EXPERIMENTAL burst AGC and DAB tight IF filter
- *  (new files, 12-03 — Stuart's rule: kept SEPARATE from the known-good code). Off by default; reached only through one
- *  guarded call per place, each false at once while the owner's switches are off. Held to their own tests:
- *  vibeserver/test-agc-experimental.cpp and scripts/test-agc-experimental-guard.mjs (the shim's diff = the guard lines). */
-const agcFiles = fs.readdirSync(path.join(root, C)).filter((f) => /agc|gain/i.test(f) && f !== 'vibe_sat_gain.h' && f !== 'vibe_sat_gain_airspy.h' && f !== 'vibe_rsp_vibeagc.h' && f !== 'vibe_mode_gain.h' && !/^vibe_agc_experimental/.test(f)).map((f) => C + f);
+/* ★★★ b101 vibe_dab_agc.h + vibe_dab_agc_impl.inc are THE RTL DAB AGC (Stuart 12-03 22:12: "make it the new DAB standard"):
+ *  on an RTL whose tuner can narrow its IF filter (R820T / R828D) the DAB gain and IF filter are now theirs, by decision — so
+ *  this file's "the AGC is untouched" holds for every OTHER radio and tuner, which run the previous path byte for byte.
+ *  scripts/test-dab-agc-guard.mjs proves that (the hooks, the capability test, the previous path's lines behind it). */
+const agcFiles = fs.readdirSync(path.join(root, C)).filter((f) => /agc|gain/i.test(f) && f !== 'vibe_sat_gain.h' && f !== 'vibe_sat_gain_airspy.h' && f !== 'vibe_rsp_vibeagc.h' && f !== 'vibe_mode_gain.h' && !/^vibe_agc_experimental|^vibe_dab_agc/.test(f)).map((f) => C + f);
 const agcDiff = git('diff', BASE, '--', ...agcFiles);
 ok(agcFiles.length > 0 && agcDiff === '', `the AGC / gain sources are unchanged (${agcFiles.length} files: ${agcFiles.map((f) => path.basename(f)).join(', ')})`);
 /* ★ The shim's gain/AGC lines are judged from SHIM_BASE: f026471cd is the end of the SDRplay AGC lock work (Stuart,
@@ -80,10 +80,15 @@ ok(agcFiles.length > 0 && agcDiff === '', `the AGC / gain sources are unchanged 
 const SHIM_BASE = process.env.SHIM_BASE || '023995189';
 const shim = git('diff', '-U0', SHIM_BASE, '--', C + 'local_sdr_shim.cpp').split('\n');
 const gainish = /setGain|setTunerGain|g_gain|dabSeedGain|vibeAgc|Agc\(|agc_|rtlAgc|gainSteps|setLna|setIfGain/;
-ok(!shim.some((l) => l.startsWith('-') && !l.startsWith('---') && gainish.test(l)), 'the shim removes no line that touches the gain or AGC');
+/* ★★★ b101 the RTL DAB AGC rewrites three of the previous path's seed lines — each kept verbatim behind `!dabStdCapable()` (or
+ *  in the `else` of `if (dabStdCapable())`), so on every other radio / tuner they run as before. Those removals are allowed
+ *  here exactly when the shim still has the same call behind the capability test (test-dab-agc-guard checks each one). */
+const rewrittenOk = (l) => /dabSeedGain\(this, learned, Impl::nowSecs\(\)\);|!remembered && g_vibeAgcRtlOn\.load\(std::memory_order_relaxed\)\)$/.test(l)
+  && /!dabStdCapable\(\)\) dabSeedGain\(this, learned|\} else if \(!remembered && g_vibeAgcRtlOn|&& !dabStdCapable\(\)\)\n/.test(fs.readFileSync(path.join(root, C, 'local_sdr_shim.cpp'), 'utf8'));
+ok(!shim.some((l) => l.startsWith('-') && !l.startsWith('---') && gainish.test(l) && !rewrittenOk(l)), 'the shim removes no line that touches the gain or AGC (beyond the RTL DAB AGC\'s guarded rewrites)');
 // ★★ b101 a line that matches only because it NAMES the experimental files (their #include, a comment) is not a gain call
-const expName = /vibe_agc_experimental[\w.]*/g;
-ok(!shim.some((l) => l.startsWith('+') && !l.startsWith('+++') && gainish.test(l.replace(expName, ''))), 'the shim adds no gain or AGC call');
+const expName = /vibe_agc_experimental[\w.]*|vibe_dab_agc[\w.]*/g;
+ok(!shim.some((l) => l.startsWith('+') && !l.startsWith('+++') && gainish.test(l.replace(expName, '')) && !/dabStdCapable\(\)|^\+\s*\} else if \(!remembered && g_vibeAgcRtlOn/.test(l)), 'the shim adds no gain or AGC call (the RTL DAB AGC\'s own are behind dabStdCapable — test-dab-agc-guard)');
 const rx = git('diff', '-U0', BASE, '--', C + 'vibe_dab_receiver.h').split('\n');
 const rxRemoved = rx.filter((l) => l.startsWith('-') && !l.startsWith('---'));
 ok(rxRemoved.length === 0, `DabReceiver: nothing removed or rewritten (${rxRemoved.length} lines)`);

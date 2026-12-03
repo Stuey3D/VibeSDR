@@ -1,39 +1,37 @@
-// vibe_agc_experimental.h — ★★ b101 EXPERIMENTAL, OFF BY DEFAULT: DAB on an RTL-SDR with a TIGHT IF FILTER and the gain climbed
-// into the headroom it frees (config dabTightIf; the DAB panel's EXP AGC, owner only). Stuart 12-03.
+// vibe_dab_agc.h — ★★★ b101 THE RTL DAB AGC (Stuart 12-03 22:12: "make it the new DAB standard and make it apply to Multiplex
+// scan and DX Log too"). Pure, header-only: the shim (vibe_dab_agc_impl.inc) feeds it and writes the gain and the filter.
 //
-// ★★★ SEPARATE ON PURPOSE (Stuart's hard rule, 12-03). Nothing here is called by VibeAGC (vibe_agc_rules.h, the shim's
-//     overloadTick) or by DAB's own path. The shim reaches it through ONE guarded call per place (vibe_agc_experimental_impl.inc):
-//     with the switch off it is not taken and the existing code runs exactly as before (scripts/test-agc-experimental-guard.mjs).
-//
-// ★★ RETIRED 12-03: the BURST-TOLERANT AGC for ADS-B / AIS / VDL2 / airband / FM (agcStyle, agcBurstListen). Live on the Pi 500
-//    V4L the modes' own rules won everywhere: ADS-B's message-count search 7633 msg/min, 21 aircraft, 149 km at 37.2 dB vs the
-//    burst rule's 4844, 18, 93 km at 49.6 (and later 0 messages) — the overload is the tuner's / LNA's intermodulation, which no
-//    ADC clip share sees; VDL2 64 msg/min at 37.2 dB vs 55–57 at 43–49 dB with 11–21 % near full scale. Those config keys are
-//    ignored if a config.json still has them. The code is in git (b101-dab-exp-gain, 1ee76af6e) should the idea come back.
-//
-// ★ Pure, header-only, no shim state: the shim owns the gain and filter writes.
+//   · a TIGHT IF FILTER (kDabTightIfHz) around the 1.536 MHz ensemble, keeping strong neighbouring blocks out of the 8-bit ADC;
+//   · each block ENTERED AT ITS OWN GAIN — the one it settled at here, else a safe low-middle start — and HELD until the lock;
+//   · a HOT CONVERTER (over −6 dBFS or on the rail) trimmed at once, before or after the lock, a rung every 0.5 s to under −8;
+//   · once the service decodes (a real BER), the gain CLIMBED a rung at a time into the freed headroom, each step judged on
+//     MER / BER and stepped back if worse (DabClimb);
+//   · only a SETTLED gain remembered (SettledGain).
+// ★ On an RTL whose tuner can narrow its IF filter (R820T / R828D). Every other radio and tuner runs the previous DAB path.
+// ★ RETIRED 12-03: the burst-tolerant AGC for AIS / VDL2 / ADS-B / airband / FM — the modes' own rules won live on the Pi 500
+//   (ADS-B 7633 vs 4844 msg/min; VDL2 64 vs 55–57). Kept in git (b101-dab-exp-gain, 1ee76af6e).
 #pragma once
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
 
-namespace vibeexpagc {
+namespace vibedabagc {
 
-/* ══ ★★ b101 DAB: TIGHT IF FILTER (experimental, RTL only, config `dabTightIf`) ══
+/* ══ ★★ b101 DAB: TIGHT IF FILTER (RTL with an R820T / R828D) ══
  *  10D (Heart Four Counties, MER ~9 on the Pi 500's V4L) sits between strong 10C and 11A, 1.712 MHz each side. At a
  *  2.048 MS/s capture the R820T/R828D's 2.048 MHz IF filter (applyAutoIf's standard DAB figure, its −3 dB corner at
  *  ±1.024 MHz) lets part of both neighbours reach the 8-bit converter, and the peak VibeAGC holds the gain down for them.
- *  The experiment asks the tuner for 1.6 MHz instead: the ensemble is 1.536 MHz, so the corner lands just past its edge
+ *  The DAB AGC asks the tuner for 1.6 MHz instead: the ensemble is 1.536 MHz, so the corner lands just past its edge
  *  (±800 kHz vs ±768) and a neighbour's near edge, 944 kHz out, sits further down the skirt. The R820T quantises the
  *  request to its own steps — the log says what was ASKED; what the chip did is not readable back. The trade-off,
  *  stated: the outermost carriers sit nearer the shoulder (applyAutoIf's note on 1.537 MHz: −3 dB AT the edge was worse
- *  on a clean multiplex), so it may cost MER on a multiplex with no strong neighbour — which is why it is the owner's
- *  switch, off by default, and logged per minute. NO OFFSET TUNING: the DAB chain's frequency correction is not touched.
+ *  on a clean multiplex), so it could cost MER on a multiplex with no strong neighbour; measured live (12-03) it did not —
+ *  11A 23.5 vs 23.6 dB, 10C 22 dB, with fewer audio errors — and the climb then uses the headroom. NO OFFSET TUNING: the DAB chain's frequency correction is not touched.
  *  VibeAGC itself is unchanged. */
 constexpr int kDabTightIfHz = 1600000;
 
-/* ══ ★★ b101 DAB: USE THE HEADROOM THE TIGHT FILTER FREES (experimental, only while dabTightIf is on) ══
+/* ══ ★★ b101 DAB: USE THE HEADROOM THE TIGHT FILTER FREES ══
  *  The Pi 500's V4L on 10D (Stuart 12-03): with the 1.6 MHz filter 10C / 11A dropped away and the ADC peak fell from −14.2 to
  *  −16.6 dBFS — but the gain stayed at 8.7 dB, because DAB's own loop holds the gain it last decoded the block at. So once the
  *  block is locked, this climbs the RTL's gain ONE RUNG at a time while the converter has room (peak under −8 dBFS, nothing
@@ -70,7 +68,9 @@ public:
     static constexpr double kNoBerS = 20.0;
     static constexpr int kRemeasure = 3;
     struct In { double t = 0; bool locked = false; double fib = 0, mer = 0, ber = 0, peakDbfs = -99, clipPct = 0; int idx = 0, ceil = 0;
-                bool berValid = true; };
+                bool berValid = true;
+                bool climbOk = true;   ///< false while the band scan dwells (dabClimbAllowed): hold + trim only, no climb
+    };
     struct Out { int idx = -1; std::string log; };   ///< idx ≥ 0 = write this rung
 
     void reset() { ph_ = Phase::Wait; lockSince_ = -1; n_ = 0; merSum_ = berSum_ = 0; from_ = -1; berN_ = 0; remeasure_ = 0; merOnly_ = false; pre_ = false; trimmed_ = false; cooling_ = false; preAt_ = preStep_ = coolStep_ = -1e9; }
@@ -127,7 +127,7 @@ public:
             }
             if (!(in.locked && in.fib >= 0.9)) { lockSince_ = -1; return o; }
             if (lockSince_ < 0) lockSince_ = in.t;
-            if (in.t - lockSince_ >= kSettleLockS && (in.berValid || in.t - lockSince_ >= kNoBerS)) {
+            if (in.climbOk && in.t - lockSince_ >= kSettleLockS && (in.berValid || in.t - lockSince_ >= kNoBerS)) {
                 startWindow(in.t); ph_ = Phase::Base; pre_ = false; merOnly_ = !in.berValid; remeasure_ = 0;
                 if (merOnly_) o.log = "no valid BER after 20 s locked (a data-only service?) — judged on MER alone";
             }
@@ -196,6 +196,20 @@ private:
     double preAt_ = -1e9, preStep_ = -1e9, coolStep_ = -1e9;
 };
 
+/* ★★ THE BAND SCAN AND THE DX SWEEP (Stuart 12-03). The owner's multiplex scan dwells a few seconds per block to read the
+ *  ensemble: it gets the tight filter, the block's own gain on tune and the pre-lock trim, but NOT the slow climb (judged in
+ *  4 s windows after a valid BER — longer than a scan dwells; a dwell must not grow for a block that locks normally). The
+ *  owner's scan leaves a block that locks without decoding after 3 s (a false lock), so "locked but did not decode" never
+ *  waits for a climb there. The DX sweep (the DX log) is the same scan in DX mode and gets the WHOLE AGC, climb included;
+ *  for a WEAK block (MER under kDxWeakMerDb) whose climb is still under way it waits for the climb, up to the sweep's own
+ *  per-block limit, before logging — so a weak multiplex like 12D Coventry gets its best chance. */
+constexpr double kDxWeakMerDb = 15.0;
+inline bool dabClimbAllowed(bool scanning, bool dxSweep) { return !scanning || dxSweep; }
+/** The DX sweep's "done with this block" is held while a weak block's climb is still under way (and within its limit). */
+inline bool dabDxWaitForClimb(bool dxSweep, bool climbBusy, double merDb, double t, double maxS) {
+    return dxSweep && climbBusy && merDb < kDxWeakMerDb && t < maxS;
+}
+
 /** A block with no remembered gain starts here: 35 % up the radio's list (an R820T's 16.6 dB) — low-middle, so a strong block
  *  is not hot at the start and a weak one is not deaf; the trim and the climb take it from there. Never the last block's. */
 inline int dabSafeStartIdx(int n) { return n <= 0 ? -1 : std::min(n - 1, n * 35 / 100); }
@@ -222,7 +236,5 @@ private:
     double since_ = -1;
 };
 
-/** The per-minute A/B line's fixed prefix — scripts/ab-rtl-agc.sh greps for it. */
-constexpr const char* kAbTag = "[AGC-AB]";
 
-}  // namespace vibeexpagc
+}  // namespace vibedabagc
