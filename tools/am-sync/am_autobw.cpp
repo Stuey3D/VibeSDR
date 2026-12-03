@@ -50,7 +50,6 @@ static std::vector<float> run(const std::vector<cf32>& z, M mode, double edge, b
     RxPipeline p; p.setMeasureThread(false);
     p.start(48000, 1024, 20.0, 48000, cb);
     p.setAmAutoBandwidth(autoOn);
-    if (const char* k = getenv("AMA_KEEPDB")) p.setAmAutoKeepDb((float)std::atof(k));
     p.setTune(0.0, mode, isEcssM(mode) ? edge : 2.0 * edge);
     const int blk = 48000 / 50;
     for (size_t i = 0; i < z.size(); i += blk) {

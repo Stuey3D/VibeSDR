@@ -592,7 +592,8 @@ one-sided neighbour — the noise arm was off (§4: on skywave the mirror cross-
 
 ### 13.1 What a listener gets
 - With AUTO on, each side's audio width is chosen in **2.5…9 kHz** (ECSS 2.5…6 kHz, its slider's range), starting
-  from the listener's own width. A strong station opens to its own audio limit; a weak or crowded one closes.
+  from the listener's own width. ★ Since 12-03 (§13.5) it stays WIDE unless someone else's signal is there: a spur or
+  carrier, or an adjacent channel's skirt. (Before: a strong station opened to its own audio limit, a weak one closed.)
 - The edge labels and sliders show the width PLAYING ("Lower Auto 5.2 kHz"): the `bwauto` message now always carries
   AUTO's edges in the AM family while AUTO is on (SAM-U/L drawn on both edges, as their symmetric slider is). The AM
   sync line reads `AUTO BW ±5.2k`. No client change was needed (`shownEdges` already drew the server's edges).
@@ -654,6 +655,51 @@ Live captures were taken as an ordinary listener (own VFO, the public raw-IQ tap
 - Not seen on a device: the app's sliders/labels following AUTO's width (the code path is the one §11 already uses).
 - CPU: AUTO's channel (≈26 kHz) is smaller than plain AM's default (36 kHz) and equal to SAM's; the added work is the
   band statistics (once per 0.1 s frame) and two/one biquad cascades.
+
+### 13.5 Wide by default (b101-autobw-wide, Stuart 12-03)
+"Try and keep the bandwidth as wide as possible to preserve audio fidelity." On 549 kHz (CNR5, Panjab Radio on 558)
+AUTO hunted 5 → 2.5/3.3 → 5 kHz, minutes apart, on CNR5's OWN weak treble. So the S/N scan (the bar from the
+programme's core, §13.2's "edge" bullet) no longer sets the edge. Each side runs to AUTO's ceiling (9 kHz; ECSS 6)
+unless something narrows it, and only these do:
+- **a spur or carrier** (`findSpurs_`): 300 Hz short of a spur, as before (630: 4.5 kHz). A line on the 5/9/10 kHz
+  raster (within 60 Hz), or above −16 dBc, is a **carrier** and gets 16 % of its frequency: the audio cut is an
+  8th-order Butterworth, so a 9 kHz carrier 250 Hz past the edge is only ~4 dB down — a whistle. 0.84 × f puts it
+  ≥ 12 dB down (549's lower side: 540's carrier at −9 kHz → 7.5 kHz). A found line is **held** 20 s after it was last
+  counted, and for as long as its mirror is still counted (630 SAM-U had sat at 9 kHz with the spur in for 16 s).
+- **an adjacent channel's skirt** (`findNeighbours_`), unchanged in what it detects, steadier in how it moves: a held
+  wall moves IN only for a skirt ≥ 12 dB over its mirror across the whole gap for 30 s (549's candidate crept 4.65 →
+  3.9 kHz after ~190 s because CNR5's own 3.7–4.5 kHz content faded, not because Panjab moved); OUT only over a clean
+  gap; either way only for the same candidate (±250 Hz) held all along. **Neighbours on both sides** (they mirror each
+  other) are found by shape when the mirror test finds nothing: both sides rising ≥ 3 dB over their lowest band below,
+  on ~30 s means, 75 % of the way to 8.5 kHz.
+- For 20 s of decisions after a tune AUTO may narrow at once but not widen past what is playing: the walls need that
+  long to be found (630: 9 kHz with the spurs in for the first 9 s otherwise).
+
+KEPT from the noise-led scan, and why: the pause / deep-fade no-vote, the CALM, the 2.5 kHz floor, SAM's per-side
+weights (they still use S, N and I). GONE: the bar itself — it only ever narrowed on the station's own programme. What
+it used to catch besides is covered above (a carrier in one band → findSpurs_; one-sided splatter → findNeighbours_).
+Accepted (the owner's choice): a weak station at night plays wide, hiss and all. `setAutoKeepDb` / `AMA_KEEPDB` are
+gone with the bar.
+
+Measured (`tools/am-sync/am_autobw_edges`, per-second edges, local15 → this):
+
+| capture | local15 | wide by default |
+|---|---|---|
+| 549 SAM from 5/5 kHz, 480 s | 2.5 for 368 s, 3.25, 3.75, 4.5, 5.25/4.5 — 7 changes | upper **4.5 from 9 s to 480 s, 0 changes**; lower 5 → 7.5 (1 change) |
+| 549 AM / AM-stereo from 7 | 2.5 for 373 s … 4.5 (6 changes) | **4.5 / 4.5** from 9 s, 0 changes |
+| 549 SAM-U / SAM-L | 2.5–4.5 (6 changes) / 2.5–5.0 (6) | 4.5, 0 changes / 7.0 (listener's), 0 |
+| 630 SAM / AM / SAM-U / SAM-L, 120 s | 2.5–3.75, 9 changes (weak by then) | **4.5** from 15 s on all four, 0 changes |
+| 6130 / 6150 SAM (12-02 pm) | 4.75 / 2.5–3.5 | 4.25 / 4.25 (the 5 kHz-raster neighbours' carriers) |
+| 648 / 693 SAM | 7.0 / 6.5 | 9.0 / 9.0 |
+| 1053 / 1089 SAM | 5.5 / 5.5 | 7.0 (listener's; 9 kHz carriers wall at 7.5) |
+
+`test-auto-bw` 61/61: the synthetic cases now pin "wide" (a 4.5 kHz broadcast and the weak one ≥ 8.5 kHz, ECSS-U
+6 kHz), the 549 and 630 captures above (run when `~/VibeSDR-test-audio` or `VIBE_TEST_AUDIO` is there), and
+neighbours 9 kHz either side 6 dB up (3.75 kHz both edges, 0 moves; 9 kHz without the wall). `test-am-sync` 39/39,
+`test-dsb` 30/30.
+
+Owed: two neighbours on both sides at the SAME level as the wanted station are not seen (no mirror excess, too little
+rise) — the edge stops at their carriers' guard (~7.5 kHz). Not yet heard on the air.
 
 ## DSB — the carrier recovered from the sidebands (b101, Stuart 12-02)
 

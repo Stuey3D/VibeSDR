@@ -3011,8 +3011,6 @@ public:
      *  startHz (the listener's own width) is where it starts. maxHz ≤ 0 = the old behaviour. */
     void setAutoRange(double minHz, double maxHz, double startHz);
     bool autoWide() const { return autoWide_(); }
-    /** Bench: the band S/N (dB) a band must reach to be kept (default 10). */
-    void setAutoKeepDb(float db) { keepLin_ = std::pow(10.0f, db / 10.0f); }
     /** Bench: the wide AUTO's spur stop (b101, on by default) off — the A/B for test-auto-bw and the replays. */
     void setSpurStop(bool on) { spurOn_ = on; }
     /** ★ A RETUNE: re-acquire the carrier and forget every auto-bandwidth verdict (a limit must never
@@ -3071,7 +3069,6 @@ private:
     float autoMin_ = 0.0f, autoMax_ = 0.0f, autoStart_ = 0.0f;
     float tgt_[2] = {0, 0}, app_[2] = {0, 0};   // [0] lower, [1] upper: AUTO's verdict, and the edge applied (glides to it)
     float wExt_[2] = {0, 0}; int wVotes_[2] = {0, 0}, wDir_[2] = {0, 0}, holdDec_ = 0; bool wFirst_ = true;
-    float keepLin_ = 10.0f;               // a band is worth its noise at ≥ 10 dB band S/N
     Lp8 lpS_, lpYI_, lpYQ_;               // the audio cut (coherent family) / the symmetric RF cut on y (envelope, stereo)
     int nbM_ = 0, subFrames_ = 0, histPos_ = 0, histFill_ = 0;
     std::vector<float> bSt_[2], bMin_[2], bHist_[2];   // per 250 Hz band: short-term power, this second's minimum, 6 s of minima
@@ -3082,13 +3079,23 @@ private:
      *  shoulders there — a fixed frequency accumulates, a moving note does not; the level is not asked (theirs swung
      *  25 dB). spurF_: each side's lowest such line in the scan's range, 0 = none (decideWide_). */
     std::vector<float> lineHits_[2];
-    float spurF_[2] = {0.0f, 0.0f};
+    float spurF_[2] = {0.0f, 0.0f}, spurLvl_[2] = {0.0f, 0.0f};   // spurLvl_: that line's 8 s power, carrier-referenced
     bool spurOn_ = true;                  // bench: setSpurStop
+    /* an OFF-raster line stronger than this (spurLvl_, the 8 s peak bin on pU_/pL_'s scale, ≈ dBc + 46 dB) is treated as
+     *  a carrier, not a spur: its guard is 16 % of its frequency, not 300 Hz (decideWide_; a line on the 5/9/10 kHz raster
+     *  is a carrier whatever its level). Measured in the trace: 630's ±4.83 kHz spurs 9…19 dB; 549's carriers at ±9 kHz
+     *  — 540 (−16 dBc) 23…32 dB as it faded, 558 (+1 dBc) 46…47 dB. 30 dB ≈ −16 dBc: as strong as a neighbour's carrier. */
+    static constexpr float kStrongLine = 1000.0f;
+    int spurGone_[2] = {0, 0};            // decisions since a held line was last seen (findSpurs_)
+    int wideDec_ = 0;                     // decisions since the tune (decideWide_: no widening before kSettleDec)
+    static constexpr int kSettleDec = 40;
     /* ★★ b101 ADJACENT CHANNELS ARE A WALL on their own side (Stuart 12-03, 549 kHz beside Panjab Radio on 558 —
      *  findNeighbours_). nbrF_: each side's held wall (the trough's frequency), 0 = none; the counters are its hold. */
     float nbrF_[2] = {0.0f, 0.0f}, nbrCand_[2] = {0.0f, 0.0f};
     int nbrSeen_[2] = {0, 0}, nbrGone_[2] = {0, 0}, nbrMove_[2] = {0, 0}, nbrN_ = 0;
     float nbrR_[2][64] = {};              // per 250 Hz band: the side's excess over its mirror, dB, ~30 s mean
+    float nbrTo_[2] = {0.0f, 0.0f};       // the candidate a move's streak is counting (findNeighbours_)
+    float nbrL_[2][64] = {};              // per 250 Hz band: the side's own level, dB (carrier-referenced), ~30 s mean
     bool nbrOn_ = true;
     static constexpr double kNbrGuardHz = 250.0;   // under b*: the crossover is inside the band below it (549: +2 dB there, +7 in b*)
     // config
@@ -3954,8 +3961,6 @@ public:
      *  4 = no envelope safety net. Read at the next rebuild. */
     void setAmBenchFlags(unsigned f) { amBench_ = f; dirty_ = true; }
     void setAmInterfRatio(float r) { amIRatio_.store(r, std::memory_order_relaxed); }
-    /** Bench only (b101 wide AUTO): the band S/N a band must reach to be kept, dB. Read at the next rebuild. */
-    void setAmAutoKeepDb(float db) { amKeepDb_ = db; dirty_ = true; }
     double autoBandwidth() const { return autoBwReq_.load(std::memory_order_relaxed); }
     /** How much better (dB) the signal would measure with the IF narrowed to ifCandidateHz().
      *  Positive = narrowing helps. Measured continuously on a shadow copy of the real signal. */
@@ -4306,7 +4311,6 @@ private:
     std::atomic<bool> bwReq_{false};         // control thread asked for an absorbable width
     double chainBwLo_ = 0.0, chainBwHi_ = 0.0;   // the band the chain was BUILT for
     bool amAutoChain_ = false;                     // ★ b101 the chain is AM-family AUTO's (setAmAutoBandwidth)
-    float amKeepDb_ = 0.0f;                        // bench: setAmAutoKeepDb (0 = SyncAm's default)
     double lastTrans_ = 0.0;                 // normalised transition of the selectivity filter
     double lastFs_    = 0.0;                 // the rate that filter runs at
     int    lastDecim_ = 1;                   // and its decimation factor

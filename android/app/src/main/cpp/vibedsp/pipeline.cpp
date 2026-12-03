@@ -764,7 +764,6 @@ void RxPipeline::rebuildAudio() {
             sync_->setAutoBw(amAutoBw_.load(std::memory_order_relaxed));
             if (amAutoChain_)   // ★ b101 AUTO picks the width, starting from the listener's own
                 sync_->setAutoRange(kAmAutoMinHz, isEcss(mode_) ? kEcssAutoMaxHz : kAmAutoMaxHz, audioEdgeHz(mode_, bwHz_));
-            if (amKeepDb_ > 0.0f) sync_->setAutoKeepDb(amKeepDb_);
             useAgc_ = true; agc_.configure(chFs_);
             agc_.setMaxGain(sync_->carrierLevelled() && !(amBench_ & 1) ? 4.0f : 256.0f);
             if (amBench_ & 2) sync_->setCarrierLevel(false);
