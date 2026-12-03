@@ -53,6 +53,22 @@ WORDS = ['GM', 'GE', 'GA', 'TNX', 'FER', 'UR', 'RST', 'RPRT', 'NAME', 'HR', 'IS'
          'VIA', 'BURO', 'LOTW', 'SUNNY', 'RAIN', 'CLOUDY', 'C', 'ALSO', 'AGN', 'PSE', 'QRS', 'QRM', 'QSB', 'HW', 'CPY', 'SRI']
 
 
+def runs_text(calls, rng):
+    """★ v9 (12-03): a RUNNER's repeated sends, where the next word follows the call at a keyer's gap — v9a's held-out and
+    contest errors were all a CQ / TEST glued onto the call (W1AW/4CQ, SP5DU/MCQ, A8VCQ, F5CQT). Portable suffixes included."""
+    def call():
+        a = rng.choice(calls)
+        if '/' not in a and rng.random() < 0.25: a += '/' + rng.choice(['P', 'M', 'QRP', '1', '2', '3', '4', '5', '6', '7', '8', '9'])
+        return a
+    a, b = call(), call()
+    k = rng.choice(['CWT', 'TEST', 'SST', 'MST'])
+    return rng.choice([
+        f"CQ {k} {a} CQ {k} {a}", f"{a} CQ {k} {a}", f"{a} CQ {k}", f"CQ {a} CQ {a}", f"{a} CQ", f"{a} {a} CQ",
+        f"TEST {a} TEST {a}", f"{a} TEST {a} TEST", f"{a} TEST", f"TU {a} CQ", f"TU {a} TEST", f"{b} TU {a} CQ",
+        f"CQ {a} {a} CQ", f"{a} CQ CQ {a}", f"{a} DE {b} CQ", f"{a} QRZ", f"{a} QRZ?", f"{a} {k}",
+    ])
+
+
 def ragchew(a, b, rst, rng):
     """Ordinary QSO lines: calls next to the words that glue to them (K, DE, BK, KN) — the v2 failure."""
     filler = ' '.join(rng.choice(WORDS) for _ in range(rng.randint(2, 6)))
@@ -101,14 +117,21 @@ def stft_patch(x, centre_bin):
     return p[:, c - PATCH // 2: c + PATCH // 2 + 1]
 
 
-def sample(calls, secs, rng):
+def sample(calls, secs, rng, heavy=False, runs=False):
     n = int(secs * FS)
     t = np.arange(n) / FS
-    text = texts(calls, rng)
+    text = runs_text(calls, rng) if runs and rng.random() < 0.7 else texts(calls, rng)
     hand = rng.random() < 0.3                                       # ★ v3: a hand key / bug — slow, irregular, short word gaps
     wpm = rng.uniform(8, 22) if hand else rng.uniform(12, 50)
     fist = ((rng.choice([0.1, 0.15, 0.2]), rng.uniform(2.4, 4.0), rng.uniform(2.2, 4.2), rng.uniform(4.0, 8.0)) if hand else
             (rng.choice([0.0, 0.02, 0.05, 0.1, 0.15]), rng.uniform(2.6, 3.6), rng.uniform(2.6, 3.8), rng.uniform(5.5, 9.0)))
+    if runs and not hand:
+        # ★ v9 runs set: a keyer with clean letter gaps and word gaps across the whole legal range, half of them tight
+        fist = (rng.choice([0.0, 0.02, 0.05]), rng.uniform(2.8, 3.4), rng.uniform(2.5, 3.1), rng.uniform(4.2, 5.5) if rng.random() < 0.5 else rng.uniform(5.5, 8.0))
+    elif heavy and not hand and rng.random() < 0.3:
+        # ★ v9 (12-03): a TIGHT keyer — contest word gaps cut to 4–5.5 units (the glue busts TUK1LTQ, K8DXQ), letter gaps kept
+        # clean (2.4–3.0) so a word gap is still longer than any letter gap and the label's space stays learnable
+        fist = (rng.choice([0.0, 0.02, 0.05]), rng.uniform(2.8, 3.4), rng.uniform(2.4, 3.0), rng.uniform(4.0, 5.5))
     runs = keying(text, wpm, fist, rng)
     t0 = rng.uniform(0.05, 0.6)
     env, tend = render(runs, t0, n, rng.uniform(0.002, 0.008), rng)
@@ -123,13 +146,21 @@ def sample(calls, secs, rng):
     if rng.random() < 0.45:
         tx2 = texts(calls, rng); r2 = keying(tx2, rng.uniform(15, 45), fist, rng)
         e2, _ = render(r2, rng.uniform(0, secs), n, 0.004, rng)
-        x += (e2 * 10 ** (rng.uniform(-25, 3) / 20) * np.exp(2j * np.pi * rng.uniform(-120, 120) * t)).astype(np.complex64)
-    for _ in range(rng.randint(0, 4)):                               # QRM: other CW nearby
+        # ★ v9 heavy: the co-channel station is clearly WEAKER (a label of the main text only is then unambiguous)
+        lvl, off2 = (rng.uniform(-30, -8), rng.uniform(-80, 80)) if heavy else (rng.uniform(-25, 3), rng.uniform(-120, 120))
+        x += (e2 * 10 ** (lvl / 20) * np.exp(2j * np.pi * off2 * t)).astype(np.complex64)
+    for _ in range(rng.randint(1, 4) if heavy else rng.randint(0, 4)):   # QRM: other CW nearby
         e3, _ = render(keying(texts(calls, rng), rng.uniform(15, 40), fist, rng), rng.uniform(-1, secs), n, 0.004, rng)
-        off = rng.choice([-1, 1]) * rng.uniform(60, 400)
-        x += (e3 * 10 ** (rng.uniform(-20, 10) / 20) * np.exp(2j * np.pi * off * t)).astype(np.complex64)
+        if heavy:
+            # ★ v9: the 12-03 low-SNR study — misreads cluster at 6–18 dB IN QRM: a STRONG neighbour 50–250 Hz off (half of them
+            # inside 120 Hz, leaking into the patch's centre bins), up to 20 dB above the signal
+            off = rng.choice([-1, 1]) * (rng.uniform(50, 120) if rng.random() < 0.5 else rng.uniform(120, 250))
+            lvl = rng.uniform(-6, 20)
+        else:
+            off = rng.choice([-1, 1]) * rng.uniform(60, 400); lvl = rng.uniform(-20, 10)
+        x += (e3 * 10 ** (lvl / 20) * np.exp(2j * np.pi * off * t)).astype(np.complex64)
     # noise: SNR in the signal's 46.875 Hz bin
-    snr = rng.triangular(0, 45, 12)        # ★ like real skimmed CW (cluster median ≈ 10 dB per bin), up to 45: contest runners (v2)
+    snr = rng.triangular(4, 24, 12) if heavy else rng.triangular(0, 45, 12)   # ★ like real skimmed CW (cluster median ≈ 10 dB per bin), up to 45: contest runners (v2); v9 heavy = the 6–18 dB QRM band
     sigma = np.sqrt(FS / 46.875 / (10 ** (snr / 10)) / 2)
     nr = np.random.default_rng(rng.randint(0, 2**31))
     x += (sigma * (nr.standard_normal(n) + 1j * nr.standard_normal(n))).astype(np.complex64)
@@ -140,10 +171,10 @@ def sample(calls, secs, rng):
     return feat, label, text, snr, wpm
 
 
-def _make(calls, secs, seed, n):
+def _make(calls, secs, seed, n, heavy=False, runs=False):
     rng = random.Random(seed); feats, labels, meta = [], [], []
     while len(feats) < n:
-        s = sample(calls, secs, rng)
+        s = sample(calls, secs, rng, heavy, runs)
         if s is None: continue
         feats.append(s[0]); labels.append(s[1]); meta.append((s[2], s[3], s[4]))
     return feats, labels, meta
@@ -154,6 +185,8 @@ def main():
     ap.add_argument('--scp', required=True); ap.add_argument('--n', type=int, default=20000)
     ap.add_argument('--secs', type=float, default=6.0); ap.add_argument('--out', required=True); ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--workers', type=int, default=0)
+    ap.add_argument('--runs', action='store_true', help='v9 (12-03): 70 %% of texts a runner\'s repeated sends (CALL CQ, CQ CWT CALL, CALL TEST…) with keyer gaps — the CQ/TEST glue')
+    ap.add_argument('--heavy', action='store_true', help='v9 (12-03): the QRM-heavy set — strong neighbours 50–250 Hz off, a weaker co-channel caller, SNR 4–24 dB, 30 %% tight keyers')
     o = ap.parse_args()
     calls = [l.strip().upper() for l in open(o.scp) if l.strip() and l[0] not in '#!' and all(ch in MORSE for ch in l.strip().upper())]
     # ★ 12-01 every core (one was doing it all): worker k makes its share from seed·1000+k — reproducible for a given --seed/--workers
@@ -161,7 +194,7 @@ def main():
     workers = max(1, o.workers or (mp.cpu_count() - 2))
     shares = [o.n // workers + (1 if k < o.n % workers else 0) for k in range(workers)]
     with mp.Pool(workers) as pool:
-        parts = pool.starmap(_make, [(calls, o.secs, o.seed * 1000 + k, shares[k]) for k in range(workers)])
+        parts = pool.starmap(_make, [(calls, o.secs, o.seed * 1000 + k, shares[k], o.heavy, o.runs) for k in range(workers)])
     feats, labels, meta = [], [], []
     for f, l, m in parts: feats += f; labels += l; meta += m
     F = np.stack(feats)                                              # [n, frames, PATCH]

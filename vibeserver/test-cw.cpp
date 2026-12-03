@@ -148,6 +148,16 @@ int main() {
         for (const char* c : { "QE5ABC", "0A1BC", "1S1AB", "E9ABC", "O1ABC", "X2ABC", "U5ABC" }) bad |= cw::isCallsign(c);
         ok(!bad, "no Q series, no 0/1 first figure, no single letter that is not a whole-letter nation (O, U, X), no unallocated E8/E9");
     }
+    // ── ★ V12 2026-12-03: a part after the call is a portable modifier, never a glued word ──
+    {
+        bool good = true;
+        for (const char* c : { "W1AW/4", "SP5DU/M", "G4ABC/MM", "K1ABC/QRP", "DL1ABC/AM", "W6XYZ/KH6", "G4ABC/VE3", "EA8/G4ABC/P" })
+            good &= cw::isCallsign(c);
+        ok(good, "portable modifiers after the call: /4 /M /MM /QRP /AM /KH6 /VE3, and prefix/call/P");
+        bool bad = false;
+        for (const char* c : { "W1AW/4CQ", "SP5DU/MCQ", "K2LE/Q", "G4ABC/TEST", "DL1ABC/TU" }) bad |= cw::isCallsign(c);
+        ok(!bad, "a CQ / TEST / TU glued after a portable call is not a call (the neural reader reads gapless CQ macros faithfully)");
+    }
     // ── the floor ──
     for (int pass = 0; pass < 2; ++pass) {
         const bool cplx = pass == 0; const double rate = cplx ? 48000 : 12000;

@@ -4,7 +4,7 @@
 // SSE2 and the scalar build (VIBE_FORCE_SCALAR) alike. Also: a file built for another architecture is refused, and the
 // per-signal cost (hops per second on this machine, one core).
 //
-//   test-cw-nn [weights.vcwn golden.bin]      (default: the committed v8c pair under test/fixtures/cw-nn)
+//   test-cw-nn [weights.vcwn golden.bin]      (default: the shipping v9b pair under test/fixtures/cw-nn; v8c kept for comparison)
 #include "decoders/cw_nn.h"
 #include <chrono>
 #include <cstdio>
@@ -23,8 +23,8 @@ static void hook(uint64_t hop, int32_t cls, const int64_t* lg) {
 }
 
 int main(int argc, char** argv) {
-    const std::string wpath = argc > 2 ? argv[1] : "test/fixtures/cw-nn/cw-v8c.vcwn";
-    const std::string gpath = argc > 2 ? argv[2] : "test/fixtures/cw-nn/golden-v8c.bin";
+    const std::string wpath = argc > 2 ? argv[1] : "test/fixtures/cw-nn/cw-v9b.vcwn";
+    const std::string gpath = argc > 2 ? argv[2] : "test/fixtures/cw-nn/golden-v9b.bin";
     std::printf("   kernels: %s\n", simdName());
     Model m; std::string err;
     if (!m.load(wpath, &err)) { std::printf("   NOT RUN: %s\n", err.c_str()); return 3; }
