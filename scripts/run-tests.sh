@@ -56,6 +56,15 @@ for d in "${VIBE_DEPS:-/nonexistent}" "${VIBE_RADE_PREFIX:-/nonexistent}" vibese
   fi
 done
 
+# ★ b101 libopus for test-nr-client-match (the server's own Opus encoder round trip) — a release's deps prefix, the Mac's,
+#   Homebrew or the system; without it that test reports NOT RUN.
+OPUS_FLAGS=""; OPUS_LIB=""
+for d in "${VIBE_DEPS:-/nonexistent}" vibeserver/mac/deps/prefix /opt/homebrew /usr/local /usr; do
+  if [ -f "$d/include/opus/opus.h" ] && ls "$d"/lib/libopus.* >/dev/null 2>&1; then
+    OPUS_FLAGS="-DVIBE_HAVE_OPUS -I $d/include"; OPUS_LIB="-L $d/lib -lopus"; break
+  fi
+done
+
 # test name -> extra compiler flags it needs
 flags_for() {
   case "$1" in
@@ -131,6 +140,10 @@ flags_for() {
     # ★★★ VoiceNR + AudioImpulseBlanker (vibedsp/voice_clean) — the app's NR/NB on UberSDR audio and the server's per-listener
     #     NR. Built as the server builds vibedsp. Its SIMD-vs-scalar check is scripts/test-voice-clean-simd.sh (below).
     test-voice-clean)      echo "-O3 -ffp-contract=fast -I $VDSP -I android/app/src/main/cpp" ;;
+    # ★★★ b101 client NR (after Opus, on the values the server sends — vibe_nr_side.h) against the server's NR, on off-air IQ
+    #     through the real chain: noise removed, warble, peaks, and the LEVEL difference reported. NOT RUN without the IQ
+    #     (~/VibeSDR-test-audio/offair-2026-12-02, or VIBE_NR_IQ) or libopus.
+    test-nr-client-match)  echo "-O3 -ffp-contract=fast -I $VDSP -I $KISS -I android/app/src/main/cpp $OPUS_FLAGS -lpthread" ;;
     # ★ The real decoders on real signals (RTTY, WEFAX, an encoded FT8 slot) — optimised so FT8's
     #   slot decode finishes in a second rather than ten.
     test-sat-skim) echo "-O2 -I android/app/src/main/cpp/ft8_lib -lpthread" ;;   # ★★★ beta97 the satellite digital-mode skimmer (decoders/sat_skim.h) behind the finder's mixer
@@ -484,6 +497,9 @@ deps_for() {
     #    not build is not a suite that passes, it is one nobody is running. Caught 2026-09-21.
     test-fir-simd)      echo "$VDSP/ddc.cpp" ;;
     test-voice-clean)   echo "$VDSP/voice_clean.cpp $VDSP/third_party/pffft/pffft.c" ;;
+    test-nr-client-match) echo "$VDSP/voice_clean.cpp $VDSP/pipeline.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp \
+                              $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp \
+                              $VDSP/iqclean.cpp $VDSP/zoomspec.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c $OPUS_LIB" ;;
     test-config-radios) echo "$SRC/vibeserver_config.cpp" ;;
     test-usrp-caps)     echo "$SRC/vibeserver_config.cpp" ;;   # ★ V12: the USRP owner options round-trip through vsconfig
     # ★ No $KISS here: the ft8 C objects (cobjs_for) already carry kiss_fft, and two copies do not link — nor pffft,
@@ -779,6 +795,13 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 #    logs it); a one-listener range is honoured as before (2026-11-17).
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-server-dab-lr-refuse.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ b101 NR / auto notch on a SHARED DIAL are each listener's own: format 6 to nrside sockets, an older client's own server
+#    NR stream, two listeners' different settings never touching each other; locked-range / one-listener radios unchanged.
+VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-server-client-nr.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ …and the clients' half: the web page's (format 6, never blind, the Worker's copy) and the app's decision table.
+if node --no-warnings scripts/test-web-client-nr.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+if node --no-warnings --max-old-space-size=512 scripts/test_client_nr.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 DAB ONLY: whole-radio and wide locked range — listeners land in DAB, may not leave; the admin may (2026-11-17).
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node scripts/test-server-dab-only.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
