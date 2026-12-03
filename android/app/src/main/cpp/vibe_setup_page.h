@@ -3791,12 +3791,18 @@ function benchApplyDefaults() {
   }
   // ★ The honest ceiling is the SMALLER of what the processor can demodulate and what the link can carry.
   const lu = BENCH.lockedUsers || {};
-  const cpuUsers = Math.max(lu.nfm || 0, lu.wfm || 0);
+  /* ★★★ b101 AN UNLOCKED (shared-dial) RADIO is capped by ITS per-listener server work — a listener's own server-side NR
+   *  + notch (older apps) and the one NB twin — not by the locked-range figures (vibe_benchmark.h "shared"). A DEFAULT:
+   *  the owner may raise it. */
+  const sh = BENCH.shared || null;
+  const sharedDial = radio().mode !== "locked";
+  const cpuUsers = sharedDial && sh && sh.users > 0 ? sh.users : Math.max(lu.nfm || 0, lu.wfm || 0);
   const netUsers = (BENCH.network && BENCH.network.users) || 0;
   const cap = Math.min(cpuUsers || 99, netUsers || 99);
   if (cap > 0 && cap < 99 && $("users") && Number($("users").value || 1) > cap) {
     $("users").value = String(cap);
-    benchNote($("users"), "Listener limit set to " + cap + " — what this box and its link measured.");
+    benchNote($("users"), "Listener limit set to " + cap + " — what this box and its link measured."
+      + (sharedDial && sh && sh.users > 0 ? " " + sharedCapLine(sh) : ""));
   }
   // ★★★ DECODERS AT ONCE — the measured figure becomes the owner's default. The SAME rule as
   //     ServerModeScreen.tsx applyBench (ONE RULE, TWO READERS): only ever tightening what is set.
@@ -3818,6 +3824,12 @@ function benchApplyDefaults() {
 
 /** The reason, beside the control it changed. A default nobody can see the reason for is a default the owner
  *  undoes on the next visit. */
+/** ★ b101 the shared dial's capacity in one plain line (vibe_benchmark.h "shared"). */
+function sharedCapLine(sh) {
+  const twin = Math.max(sh.nbTwinWfmPct || 0, sh.nbTwinSsbPct || 0);
+  return "On one dial each listener whose own app can't do noise reduction gets it here (" + (sh.fxPerListenerPct || 0).toFixed(1)
+    + "% of a core each), plus one noise-blanker copy for whoever wants the other setting (" + twin.toFixed(1) + "%).";
+}
 function benchNote(el, text) {
   if (!el || !el.parentElement) return;
   const n = document.createElement("div");

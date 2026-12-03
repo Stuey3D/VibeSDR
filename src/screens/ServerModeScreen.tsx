@@ -969,14 +969,20 @@ export default function ServerModeScreen({ navigation, route, tokens }: Props) {
     }
     // ★ The honest ceiling is the SMALLER of what the cores can demodulate and what the link can carry.
     const lu = j.lockedUsers || {};
-    const cpuUsers = Math.max(lu.nfm || 0, lu.wfm || 0);
+    /* ★★★ b101 AN UNLOCKED (one-dial) RADIO is capped by its own per-listener server work — server-side NR + notch for
+     *  listeners whose app cannot run its own, and the one NB twin (vibe_benchmark.h "shared"). The SAME rule as
+     *  vibe_setup_page.h (ONE RULE, TWO READERS). A default: the owner may raise it. */
+    const sh = j.shared && j.shared.users > 0 ? j.shared : null;
+    const sharedDial = radioUseEff !== 'locked';
+    const cpuUsers = sharedDial && sh ? sh.users : Math.max(lu.nfm || 0, lu.wfm || 0);
     const netUsers = (j.network && j.network.users) || 0;
     const cap = Math.min(cpuUsers || 99, netUsers || 99);
     if (cap > 0 && cap < 99 && Number(usersText || '1') > cap) {
       // ★ The VALUE too, not only the box (2026-10-08): this set the text alone, so the box showed the ceiling while
       //   the receiver was still configured from the old number.
       setUsersText(String(cap)); setMaxUsers(cap);
-      notes.push(`Listener limit set to ${cap} — what this device and its link measured.`);
+      notes.push(`Listener limit set to ${cap} — what this device and its link measured.`
+        + (sharedDial && sh ? ` On one dial each listener whose own app can't do noise reduction gets it here (${Number(sh.fxPerListenerPct || 0).toFixed(1)}% of a core each), plus one noise-blanker copy for whoever wants the other setting (${Math.max(Number(sh.nbTwinWfmPct) || 0, Number(sh.nbTwinSsbPct) || 0).toFixed(1)}%).` : ''));
     }
     /* ★★★ DECODERS AT ONCE — the benchmark times every decoder here and says how many fit beside a
      *  full house of listeners. The SAME rule as vibe_setup_page.h benchApplyDefaults (ONE RULE, TWO

@@ -19,6 +19,8 @@
 #include "vibe_benchmark_ahf.h"   // ★★ b100 the Airspy HF+'s own sample path (ahf_iq_1475) — the R6 rate verdict reads it
 #include "vibedsp/vibedsp.h"
 #include "vibedsp/vibe_denormals.h"
+#include "vibedsp/voice_clean.h"   // ★ b101 the shared dial's per-listener server NR (sh_fx)
+#include "decoders/auto_notch.h"
 #if defined(VIBE_HAVE_OPUS)
 #include "opus_audio_encoder.h"   // ★ a listener's audio is encoded per listener — see runListener
 #endif
@@ -30,6 +32,7 @@
 #include "vibe_benchmark_more.h"       // ★ …every decoder after the first eight, and the defaults rule (2026-10-31)
 #include "vibe_benchmark_hw.h"         // ★ V12 which rows the radios HERE can use (2026-11-03)
 #include <algorithm>
+#include <random>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -194,6 +197,94 @@ static void noSpec(void*, const float*, int) {}
 static void noPs(void*, uint16_t, const char*) {}
 static void noText(void*, const char*) {}
 static void noExt(void*, const vibedsp::RxPipeline::Callbacks::RdsExt&) {}
+
+/* ★★★ b101 THE SHARED DIAL'S PER-LISTENER SERVER DSP (local_sdr_shim.cpp onAudioFxPerListener / NbTwin) — counted in the
+ *  shared dial's user cap (Stuart: per-listener server DSP is counted in the user capacity). Both run on the shared
+ *  pipeline's own thread, beside it:
+ *   • the NB TWIN — at most ONE per shared dial (a listener wanting the other channel-blanker setting): a channel-input
+ *     pipeline fed the shared pipeline's channel IQ, plus the Opus encode of its stream. A fixed cost, mode-dependent;
+ *   • a listener's SERVER-SIDE NR + auto notch + its own Opus encode — what an older app (or a page that cannot run its
+ *     own engine) gets. A per-listener cost.
+ *  MEASURED here, on this box, as the server runs them (thread CPU of the work itself). */
+struct TwinCtx { RxPipeline* twin = nullptr; bool started = false; RxPipeline::Mode mode = RxPipeline::Mode::SSB_USB; double bw = 0;
+                 double cpu = 0; std::vector<int16_t> pcm; int ch = 1;
+#if defined(VIBE_HAVE_OPUS)
+                 vibe::OpusAudioEncoder enc;
+#endif
+};
+static void twinAudio(void* c, const float* p, int n, int ch, int) {
+    auto* x = (TwinCtx*)c;
+    x->pcm.resize((size_t)n * 2);
+    for (int i = 0; i < n; i++) {   // ★ stereo-wrapped as the server sends it
+        const float l = p[ch == 2 ? 2 * i : i], r = p[ch == 2 ? 2 * i + 1 : i];
+        x->pcm[2 * i] = (int16_t)std::lround(std::max(-1.0f, std::min(1.0f, l)) * 32767.0f);
+        x->pcm[2 * i + 1] = (int16_t)std::lround(std::max(-1.0f, std::min(1.0f, r)) * 32767.0f);
+    }
+#if defined(VIBE_HAVE_OPUS)
+    x->enc.setBitrate(ch == 2 ? 96000 : 64000);
+    std::vector<std::vector<uint8_t>> pk;
+    x->enc.encode(x->pcm.data(), n, 2, pk);
+#endif
+}
+/* ★ Timed with the steady clock, not the thread CPU clock: each call is well under a millisecond, and macOS's thread CPU
+ *  clock is too coarse for that (it read 0.04 % for a WFM twin that costs 0.9 %). The work is inline on this thread and
+ *  never waits, so its wall time IS its CPU time. */
+static double benchNow() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+static void twinTap(void* c, const cf32* z, int n, double fs) {
+    auto* x = (TwinCtx*)c;
+    const double t0 = benchNow();
+    if (!x->started) {
+        RxPipeline::Callbacks cb; cb.ctx = c; cb.audio = twinAudio;
+        x->twin->start(fs, 256, 1.0, 48000, cb); x->twin->setTune(0.0, x->mode, x->bw); x->started = true;
+    }
+    if (x->mode == RxPipeline::Mode::WFM) x->twin->setNoiseBlanker(true); else x->twin->setNoiseBlankerHf(true);
+    x->twin->feed(z, n);
+    x->cpu += benchNow() - t0;
+}
+inline Result runNbTwin(const std::string& id, const std::string& label, double fs, RxPipeline::Mode mode, double bw,
+                        const std::vector<cf32>& iq, double seconds) {
+    Result r; r.id = id; r.label = label; r.rate = fs;
+    TwinCtx c; RxPipeline twin; twin.setChannelInput(true); twin.setMeasureThread(false); twin.setRdsEnabled(false);
+    c.twin = &twin; c.mode = mode; c.bw = bw;
+    RxPipeline pipe; pipe.setMeasureThread(false);
+    RxPipeline::Callbacks cb; cb.ctx = &c; cb.audio = noAudio; cb.spectrum = noSpec; cb.iq = twinTap;
+    pipe.start(fs, 4096, 10.0, 48000, cb);
+    pipe.setTune(200000.0, mode, bw);
+    const int blk = 65536, total = (int)iq.size();
+    for (int o = 0; o < std::min(total, (int)fs / 2); o += blk) pipe.feed(iq.data() + o, std::min(blk, total - o));
+    c.cpu = 0;
+    double fed = 0;
+    while (fed < seconds * fs) { for (int o = 0; o < total; o += blk) pipe.feed(iq.data() + o, std::min(blk, total - o)); fed += total; }
+    pipe.stop(); twin.stop();
+    r.pct = 100.0 * c.cpu / (fed / fs);
+    r.hottest = "vibe-dsp"; r.threads.push_back({ "the twin + its encode", r.pct });
+    return r;
+}
+inline Result runServerFx(double seconds) {
+    Result r; r.id = "sh_fx"; r.label = "Shared dial, per listener with server NR + notch"; r.rate = 48000;
+    std::vector<float> a(960);
+    std::mt19937 rng(7); std::normal_distribution<float> g(0.0f, 0.05f);
+    vibedsp::VoiceNR nr(48000); nr.setStrength(1.4f); nr.setAuto(true); vibe::AutoNotch an;
+#if defined(VIBE_HAVE_OPUS)
+    vibe::OpusAudioEncoder enc; enc.setBitrate(64000);
+#endif
+    std::vector<int16_t> pcm(960 * 2);
+    double ph = 0, cpu = 0; const int blocks = (int)(seconds * 50);
+    for (int b = -25; b < blocks; ++b) {
+        for (int i = 0; i < 960; i++) { ph += 2 * M_PI * 1000.0 / 48000.0; a[i] = 0.2f * (float)std::sin(ph) * (b % 50 < 30 ? 1.0f : 0.0f) + g(rng); }
+        const double t0 = benchNow();
+        an.process(a.data(), 960);
+        nr.setInputGainDb(20.0f); nr.setChannelSnrDb(15.0f); nr.process(a.data(), 960);
+        for (int i = 0; i < 960; i++) pcm[2 * i] = pcm[2 * i + 1] = (int16_t)std::lround(std::max(-1.0f, std::min(1.0f, a[i])) * 32767.0f);
+#if defined(VIBE_HAVE_OPUS)
+        std::vector<std::vector<uint8_t>> pk; enc.encode(pcm.data(), 960, 2, pk);
+#endif
+        if (b >= 0) cpu += benchNow() - t0;
+    }
+    r.pct = 100.0 * cpu / std::max(1.0, blocks / 50.0);
+    r.hottest = "vibe-dsp"; r.threads.push_back({ "VoiceNR + auto notch + Opus", r.pct });
+    return r;
+}
 
 /** Run one scenario: `seconds` of signal through a fresh RxPipeline, fed as fast as it will take it; the hottest
  *  thread's CPU over the signal's duration is the score. */
@@ -805,6 +896,19 @@ inline std::string runBenchmark(const std::function<void(int, int, const std::st
     // ★★ V12: no WFM rate row ran (no radio here offers one of those rates): no recommendation, rather than 1.024 MS/s
     //    for a radio that cannot do it. The setup page reads 0 as "none".
     if (!anyWfmRate) rec = 0;
+    /* ★★★ b101 THE SHARED DIAL'S PER-LISTENER SERVER DSP — see runNbTwin / runServerFx. */
+    double twinSsb = -1, twinWfm = -1, fxPer = -1;
+    {
+        const double fs = 2048000.0;
+        const std::string ls = "NB twin on a shared dial (SSB) @ 2.048 MS/s", lw = "NB twin on a shared dial (WFM) @ 2.048 MS/s";
+        const std::string lf = "Shared dial, per listener with server NR + notch";
+        benchStep(ls); if (progress) progress(N, N, ls);
+        { const auto nb = nbSignal(fs, 1.0, 200000.0); res.push_back(runNbTwin("sh_nbtwin_ssb", ls, fs, M::SSB_USB, 2700, nb, secondsPerScenario)); twinSsb = res.back().pct; }
+        benchStep(lw); if (progress) progress(N, N, lw);
+        if (!gated("wfm_2048")) { const auto fm = fmStation(fs, 1.0, 200000.0); res.push_back(runNbTwin("sh_nbtwin_wfm", lw, fs, M::WFM, 200000, fm, secondsPerScenario)); twinWfm = res.back().pct; }
+        benchStep(lf); if (progress) progress(N, N, lf);
+        res.push_back(runServerFx(secondsPerScenario)); fxPer = res.back().pct;
+    }
     // ★ Locked range: every listener is a demodulator of their own, so the ceiling is how many fit in one core's
     //   green budget. An ESTIMATE from the single-listener figure, labelled as one.
     // ★ Spare cores = all but the one the shared front (vibe-dsp) holds; each gets the green budget (70 %).
@@ -878,6 +982,20 @@ inline std::string runBenchmark(const std::function<void(int, int, const std::st
         j += ",\"lockedUsers\":{\"wfm\":" + std::to_string(usersFor("lk_wfm")) + ",\"nfm\":" + std::to_string(usersFor("lk_nfm"))
            + ",\"am\":" + std::to_string(usersFor("lk_am")) + ",\"ssb\":" + std::to_string(usersFor("lk_ssb"))
            + (three.empty() ? "" : "," + three) + "}";
+        /* ★★★ b101 THE SHARED DIAL'S CAP from its per-listener server DSP: one core (the shared pipeline's thread) at the
+         *  green budget, less the heaviest shared-pipeline row measured, less ONE NB twin (WFM's where a WFM row ran), each
+         *  listener then costing a server-NR stream — the worst case, every listener on an older app. Conservative, and a
+         *  DEFAULT: the owner may raise it (setup page). Capped at 20 like the locked figures (past that the uplink decides). */
+        {
+            double base = 0;
+            for (const auto& rr : res) if (rr.id == "wfm_2048" || rr.id == "nfm_2048" || rr.id == "am_2048" || rr.id == "ssb_2048") base = std::max(base, rr.pct);
+            const double twin = twinWfm >= 0 ? std::max(twinWfm, twinSsb) : std::max(0.0, twinSsb);
+            const int users = fxPer > 0 ? std::min(20, std::max(1, (int)std::floor((70.0 - base - twin) / fxPer))) : 0;
+            char sb[200];
+            std::snprintf(sb, sizeof sb, ",\"shared\":{\"basePct\":%.1f,\"nbTwinSsbPct\":%.2f,\"nbTwinWfmPct\":%.2f,\"fxPerListenerPct\":%.2f,\"users\":%d}",
+                          base, twinSsb, twinWfm, fxPer, users);
+            j += sb;
+        }
         char rb[96]; std::snprintf(rb, sizeof rb, ",\"ram\":{\"availKB\":%.0f,\"reserveKB\":%.0f}", availKB, benchprof::kRamReserveKB);
         j += rb;
     }
