@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <random>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace vibedsp;
@@ -347,13 +348,16 @@ int main() {
                         changes(r.widths, 12), r.last.autoWide);
             ok(r.last.autoWide && r.last.autoCut, "…AUTO reports the width it plays (autoWide, autoCut)");
         }
-        ok(w[0] >= 4000 && w[0] <= 5500, "SAM: a 4.5 kHz broadcast closes to its own audio (4…5.5 kHz) from 7");
-        ok(w[1] >= 4000 && w[1] <= 5500, "AM (envelope): the same");
+        /* ★★★ b101 WIDE BY DEFAULT (Stuart 12-03: "try and keep the bandwidth as wide as possible to preserve audio
+         *  fidelity"): only a spur, a carrier or a neighbour's skirt narrows an edge — the station's own treble being
+         *  weak or absent does not (these closed to 4…5.5 kHz and the weak one to ~2.5 kHz before). */
+        ok(w[0] >= 8500, "SAM: a 4.5 kHz broadcast, nobody beside it: stays wide (its missing treble is no reason to cut)");
+        ok(w[1] >= 8500, "AM (envelope): the same");
         ok(w[2] >= 8000, "a strong, wide station OPENS past the listener's 7 kHz (≥ 8 kHz)");
-        ok(w[3] < w[2] - 1000 && w[3] >= 2500, "the same programme weak: narrower than strong, never under 2.5 kHz");
+        ok(w[3] >= 8500, "the same programme WEAK: wide as well (hiss accepted — the owner's choice), not the 2.5 kHz floor");
         ok(w[4] <= 5000, "AM under a 9 kHz neighbour's splatter: narrows below it (≤ 5 kHz)");
         ok(w[5] >= 5000, "SAM-U with the neighbour on the OTHER side: keeps its own sideband's width (≥ 5 kHz)");
-        ok(w[6] >= 4000 && w[6] <= 5500, "ECSS-U: one-sided, fits the audio (4…5.5 kHz)");
+        ok(w[6] >= 5750, "ECSS-U: one-sided, its own ceiling (6 kHz), nothing beside it");
     }
     /* ★★ b101 SPURS ARE A WALL (Stuart 12-03, 630 kHz SAM on the RX888: "2 symmetrical noise spikes either side of it and
      *  auto bandwidth wanted to go wide enough that these spikes were caught in the audio; auto wanted 5.5 and 5 kHz but
@@ -447,15 +451,122 @@ int main() {
         ok(at(on, 60).second <= 3750, "the neighbour gone 15 s: still held (a pause is not an exit)");
         ok(at(on, 108).second >= 4500, "gone for over a minute: the upper edge opens to the station's own width again");
     }
+    /* ★★ b101 NEIGHBOURS ON BOTH SIDES (the MW raster at night): two stations 9 kHz either side, equal and 6 dB over the
+     *  wanted one, mirror each other — the side-over-mirror test cannot see them, and with AUTO wide by default the edge
+     *  would run into both skirts to the carriers' guard. findNeighbours_'s shape test (both sides rising toward a
+     *  carrier) walls them: both edges inside the skirts (which start at 9 − 5.25 = 3.75 kHz) and steady. */
+    {
+        const double secs = 60;
+        std::vector<std::complex<double>> z((size_t)(secs * FS), {0, 0});
+        addAm(z, programme(secs, 621, 4500), FC, 1.0, 0.3);
+        addAm(z, programme(secs, 622, 5250), FC + 9000, 2.0, 0.3);
+        addAm(z, programme(secs, 623, 5250), FC - 9000, 2.0, 0.3);
+        const auto iq = toF(z, 0.02, 624);
+        auto run = [&](M mode, bool on) {
+            if (!on) setenv("VIBE_AMAUTO_NONBR", "1", 1); else unsetenv("VIBE_AMAUTO_NONBR");
+            std::vector<std::pair<float, float>> e;
+            RxPipeline::Callbacks cb; cb.ctx = nullptr; cb.audio = [](void*, const float*, int, int, int) {};
+            RxPipeline p; p.setMeasureThread(false); p.start(FS, 1024, 20.0, 48000, cb);
+            p.setAmAutoBandwidth(true); p.setTune(FC, mode, 14000);
+            for (size_t i = 0; i < iq.size(); i += 4800) {
+                p.feed(reinterpret_cast<const cf32*>(iq.data() + i), (int)std::min<size_t>(4800, iq.size() - i));
+                if ((i / 4800) % 10 == 9) { const auto st = p.amSyncStatus(); e.emplace_back(st.edgeLoHz, st.edgeHiHz); }
+            }
+            p.stop(); unsetenv("VIBE_AMAUTO_NONBR");
+            float mx = 0, mn = 1e9f; int moves = 0;
+            for (size_t t = 30; t < e.size(); ++t) { mx = std::max({ mx, e[t].first, e[t].second }); mn = std::min({ mn, e[t].first, e[t].second });
+                                                     moves += e[t] != e[t - 1]; }
+            return std::make_tuple(mn, mx, moves);
+        };
+        const auto off = run(M::SAM, false), sam = run(M::SAM, true), am = run(M::AM, true);
+        std::printf("   neighbours 9 kHz BOTH sides, 6 dB up (30 s → 60 s): SAM without the wall %.2f…%.2f kHz; with it %.2f…%.2f "
+                    "(%d moves); AM %.2f…%.2f (%d moves)\n", std::get<0>(off) / 1000, std::get<1>(off) / 1000, std::get<0>(sam) / 1000,
+                    std::get<1>(sam) / 1000, std::get<2>(sam), std::get<0>(am) / 1000, std::get<1>(am) / 1000, std::get<2>(am));
+        ok(std::get<1>(off) >= 6000, "without the wall the wide edge runs into both skirts (the risk this guards)");
+        ok(std::get<1>(sam) <= 3750 && std::get<0>(sam) >= 3000 && std::get<2>(sam) <= 1, "SAM: both edges inside the skirts, steady");
+        ok(std::get<1>(am) <= 3750 && std::get<0>(am) >= 3000 && std::get<2>(am) <= 1, "AM (envelope): the same");
+    }
+    /* ★★★ b101 WIDE BY DEFAULT on the REAL captures (Stuart 12-03: "try and keep the bandwidth as wide as possible to
+     *  preserve audio fidelity"). ~/VibeSDR-test-audio (VIBE_TEST_AUDIO overrides), raw IQ from the RX888 via RAW IQ OUT:
+     *    549 kHz SAM, 480 s — CNR5 (weak treble) with Panjab Radio on 558 far stronger. local15 hunted 2.5 ↔ 3.25 ↔ 5.25 kHz
+     *      on CNR5's OWN treble (368 s of 480 at 2.5 kHz). Now: the upper edge sits just inside the neighbour (4.5 kHz) and
+     *      STAYS for the whole recording; the lower (no skirt, 540's carrier at −9 kHz) never narrows on weak programme.
+     *    630 kHz, 120 s — the ±4.83 kHz spur pair: every AM-family detector keeps them out (≤ 4.5 kHz) once found, never
+     *      wider after. Not run (said so) where the captures are not on the machine. */
+    {
+        const char* env = std::getenv("VIBE_TEST_AUDIO"); const char* home = std::getenv("HOME");
+        const std::string dir = env ? env : std::string(home ? home : "") + "/VibeSDR-test-audio";
+        auto load = [](const std::string& path, double secs) {
+            std::vector<std::complex<float>> z;
+            FILE* f = std::fopen(path.c_str(), "rb"); if (!f) return z;
+            std::vector<unsigned char> b((size_t)(2 * secs * FS));
+            const size_t got = std::fread(b.data(), 2, b.size() / 2, f); std::fclose(f);
+            z.resize(got);
+            for (size_t i = 0; i < got; ++i) z[i] = { (b[2 * i] - 127.5f) / 128.f, (b[2 * i + 1] - 127.5f) / 128.f };
+            return z;
+        };
+        auto edgesOf = [](const std::vector<std::complex<float>>& iq, M mode, double bw) {   // both edges once a second
+            std::vector<std::pair<float, float>> e;
+            RxPipeline::Callbacks cb; cb.ctx = nullptr; cb.audio = [](void*, const float*, int, int, int) {};
+            RxPipeline p; p.setMeasureThread(false); p.start(FS, 1024, 20.0, 48000, cb);
+            p.setAmAutoBandwidth(true); p.setTune(0.0, mode, bw);
+            const int blk = 960;
+            for (size_t i = 0; i < iq.size(); i += blk) {
+                p.feed(reinterpret_cast<const cf32*>(iq.data() + i), (int)std::min<size_t>(blk, iq.size() - i));
+                if ((i / blk) % 50 == 49) { const auto st = p.amSyncStatus(); e.emplace_back(st.edgeLoHz, st.edgeHiHz); }
+            }
+            p.stop();
+            return e;
+        };
+        struct Tr { float mn = 1e9f, mx = 0; int moves = 0; };
+        auto trace = [](const std::vector<std::pair<float, float>>& e, size_t from, bool upper) {
+            Tr t; for (size_t i = from; i < e.size(); ++i) { const float v = upper ? e[i].second : e[i].first;
+                t.mn = std::min(t.mn, v); t.mx = std::max(t.mx, v); if (i > from) t.moves += v != (upper ? e[i - 1].second : e[i - 1].first); }
+            return t;
+        };
+        const auto a549 = load(dir + "/am-autobw-adjacent-549/mw_549000_48000.cu8", 480);
+        if (a549.size() < (size_t)(400 * FS)) std::printf("   549 kHz capture: NOT RUN (not found under %s)\n", dir.c_str());
+        else {
+            const auto e = edgesOf(a549, M::SAM, 10000);          // Stuart's own: Lower 5 / Upper 5 kHz
+            const Tr up = trace(e, 10, true), lo = trace(e, 10, false), upAll = trace(e, 0, true);
+            std::printf("   549 kHz SAM, %zu s from 5/5 kHz: upper %.2f…%.2f kHz, %d moves (10 s → end; first 10 s %.2f…); "
+                        "lower %.2f…%.2f kHz, %d moves\n", e.size(), up.mn / 1000, up.mx / 1000, up.moves, upAll.mx / 1000,
+                        lo.mn / 1000, lo.mx / 1000, lo.moves);
+            ok(up.mn == 4500.0f && up.mx == 4500.0f && up.moves == 0,
+               "549: the upper edge sits just inside Panjab's skirt — 4.5 kHz from 10 s to the end of 480 s, not one move");
+            ok(lo.mn >= 5000.0f, "549: the lower edge never narrows on CNR5's own weak treble (local15: 2.5 kHz for 368 s)");
+            ok(lo.mx <= 7750.0f, "549: …nor runs onto 540's carrier at −9 kHz (a whistle): ≤ 7.75 kHz");
+            ok(lo.moves <= 1, "549: the lower edge is steady (≤ 1 move)");
+            const auto ea = edgesOf(a549, M::AM, 14000);
+            const Tr am = trace(ea, 10, true);
+            std::printf("   549 kHz AM (envelope) from 7 kHz: %.2f…%.2f kHz, %d moves\n", am.mn / 1000, am.mx / 1000, am.moves);
+            ok(am.mn == 4500.0f && am.mx == 4500.0f, "549 AM: one symmetric cut at the neighbour's wall, 4.5 kHz throughout");
+        }
+        const auto a630 = load(dir + "/am-autobw-spikes-630/mw_630000_48000.cu8", 120);
+        if (a630.size() < (size_t)(100 * FS)) std::printf("   630 kHz capture: NOT RUN (not found under %s)\n", dir.c_str());
+        else {
+            const struct { M m; double bw; const char* n; } ms[] = { { M::SAM, 14000, "SAM" }, { M::AM, 14000, "AM" },
+                                                                     { M::SAM_U, 14000, "SAM-U" }, { M::SAM_L, 14000, "SAM-L" } };
+            bool all = true;
+            for (const auto& c : ms) {
+                const auto e = edgesOf(a630, c.m, c.bw);
+                const bool upper = c.m != M::SAM_L;
+                const Tr t = trace(e, 20, upper);
+                std::printf("   630 kHz %-5s from 7 kHz: %.2f…%.2f kHz (20 s → end), %d moves\n", c.n, t.mn / 1000, t.mx / 1000, t.moves);
+                all = all && t.mx <= 4500.0f && t.mn >= 4000.0f;
+            }
+            ok(all, "630: the ±4.83 kHz spurs stay out on every detector — ≤ 4.5 kHz from 20 s to the end, never wider");
+        }
+    }
     {   // retune keeps the width; AUTO off gives the listener's back
-        const double secs = 30;
+        const double secs = 40;
         std::vector<std::complex<double>> z((size_t)(secs * FS), {0, 0});
         addAm(z, programme(secs, 77, 4500), FC, 1.0, 0.3);
         const auto iq = toF(z, 0.08, 78);
-        const AmRun r = runAmAuto(iq, M::SAM, FC, 14000, true, 150);   // retune at 15 s
-        const float before = r.widths[13], after = r.widths[15];
-        std::printf("   retune at 15 s: width %.2f → %.2f kHz\n", before / 1000, after / 1000);
-        ok(before < 6000 && std::fabs(after - before) < 1.0f, "a retune keeps the width being played (no snap back to the listener's)");
+        const AmRun r = runAmAuto(iq, M::SAM, FC, 14000, true, 300);   // retune at 30 s (AUTO has opened from 7 kHz by then)
+        const float before = r.widths[28], after = r.widths[31];
+        std::printf("   retune at 30 s: width %.2f → %.2f kHz\n", before / 1000, after / 1000);
+        ok(before > 7500 && std::fabs(after - before) < 1.0f, "a retune keeps the width being played (no snap back to the listener's)");
         const AmRun o = runAmAuto(iq, M::SAM, FC, 14000, true, -1, 150);  // AUTO off at 15 s
         std::printf("   AUTO off at 15 s: edges %.0f / %.0f Hz, autoWide %d\n", o.last.edgeLoHz, o.last.edgeHiHz, o.last.autoWide);
         ok(!o.last.autoWide && o.last.edgeHiHz == 7000.0f, "AUTO off: the listener's own 7 kHz again (the chain is rebuilt)");
