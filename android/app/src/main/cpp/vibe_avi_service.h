@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -39,7 +40,10 @@
 #include <thread>
 #include <vector>
 
+#include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace vibeavi {
 
@@ -95,7 +99,49 @@ struct Aircraft {
      *  dSrc: the source of the fix it was derived at (a later fix of another source, or past the 30 min, ends it) */
     double dTrk = NAN, dAt = -1; int dSrc = -1;
     int fixSrc = -1;   ///< ★★ 11-28 the source of the fix now held (posSrcCode when it was set)
+    /** ★★★ b101 THE TRAIL (Stuart 12-03: "I thought we were remembering the trails for HFDL and VDL2 aircraft when we have
+     *  tracked them over multiple check-ins"): every position fix, from every bearer (HFDL, VDL2, ACARS, ADS-C) — see
+     *  trailAdd. Oldest first. `trailCut` = fixes the caps dropped (the answer's "N of M"); `trailSaved` = how many of
+     *  `trail` are already in the fixes file (Tracker::saveState appends only the rest). */
+    struct Fix { double t; float lat, lon; int32_t alt; uint8_t src; };
+    std::vector<Fix> trail;
+    uint32_t trailCut = 0;
+    size_t trailSaved = 0;
 };
+/** ★★★ b101 the trail's rules: 24 h, at most kTrailPerAircraft fixes an aircraft (the oldest go), and a box-wide ceiling from
+ *  the RAM (trailCeiling — no fixed small cap: vibe_map_ceiling.h, 1/128 of the machine at 32 B a fix, never fewer than
+ *  64 000). A fix within kTrailSameDeg of the last one, at the same altitude, is the same place reported again (two
+ *  bearers carrying one report, an aircraft at the gate): the last fix's time moves on instead. */
+static constexpr double kTrailKeepS = 86400;
+static constexpr size_t kTrailPerAircraft = 500;
+static constexpr int32_t kTrailNoAlt = INT32_MIN;
+static constexpr double kTrailSameDeg = 0.0005;
+inline size_t trailCeiling() { return vibe::mapceil::rows(32, 64000, 4000000); }
+inline const char* trailSrcName(int s) { return s >= 0 && s < vibeavshare::kNSrc ? vibeavshare::srcName(s) : ""; }
+/** Drop fixes older than kTrailKeepS (keeps trailSaved pointing at the same fixes). */
+inline void trailPrune(Aircraft& a, double now) {
+    size_t k = 0;
+    while (k < a.trail.size() && now - a.trail[k].t > kTrailKeepS) ++k;
+    if (!k) return;
+    a.trail.erase(a.trail.begin(), a.trail.begin() + std::ptrdiff_t(k));
+    a.trailSaved = a.trailSaved > k ? a.trailSaved - k : 0;
+}
+/** A fix for the trail (`alt` feet or kTrailNoAlt). @return true when a new fix was kept (not a repeat). */
+inline bool trailAdd(Aircraft& a, double lat, double lon, int32_t alt, int src, double now) {
+    if (!(std::fabs(lat) <= 90) || !(std::fabs(lon) <= 180)) return false;
+    trailPrune(a, now);
+    if (!a.trail.empty()) {
+        Aircraft::Fix& l = a.trail.back();
+        if (std::fabs(l.lat - lat) < kTrailSameDeg && std::fabs(l.lon - lon) < kTrailSameDeg && (alt == l.alt || alt == kTrailNoAlt)) {
+            if (now > l.t && a.trailSaved < a.trail.size()) l.t = now;   // ★ not yet written: its time moves on
+            return false;
+        }
+        if (now < l.t) return false;   // ★ never backwards (a late duplicate from a slower decoder)
+    }
+    if (a.trail.size() >= kTrailPerAircraft) { a.trail.erase(a.trail.begin()); a.trailSaved = a.trailSaved ? a.trailSaved - 1 : 0; ++a.trailCut; }
+    a.trail.push_back({ now, float(lat), float(lon), alt, uint8_t(src) });
+    return true;
+}
 /** ★ The source a datalink row's POSITION came from (the shared table's code): ADS-C, HFDL, else the bearer it was heard on. */
 inline int posSrcCode(const Aircraft& a) {
     return a.posSrc == "ADS-C" ? vibeavshare::kAdsc : a.posSrc == "HFDL" ? vibeavshare::kHfdl
@@ -109,6 +155,7 @@ inline void setFix(Aircraft& a, double lat, double lon, double now) {
     if (std::isfinite(d)) { a.dTrk = d; a.dAt = now; a.dSrc = src; }
     else if (!(a.dSrc == src && now - a.dAt <= vibeavshare::kDeriveMaxGapMs / 1000.0)) { a.dTrk = NAN; a.dSrc = -1; }   // ★ a short hop keeps it
     a.lat = lat; a.lon = lon; a.posAt = now; a.fixSrc = src;
+    trailAdd(a, lat, lon, a.hasAlt ? int32_t(a.altFt) : kTrailNoAlt, src, now);   // ★★★ b101 the trail
 }
 
 /** ★ The HFDL ground stations (the public HFDL station list: id, name, position to a tenth of a degree). */
@@ -184,7 +231,7 @@ public:
         { const int bps = vibehfdl::bitRate(m.mode); a.snrMode = bps >= 1800 ? "hfdl1800" : bps >= 1200 ? "hfdl1200" : bps >= 600 ? "hfdl600" : "hfdl300"; }
         if (!m.flight.empty()) a.flight = m.flight;
         // ★ the demodulator already refuses the "no fix" pattern; off-the-globe values are refused here too (the map)
-        if (!std::isnan(m.lat) && !std::isnan(m.lon) && std::fabs(m.lat) <= 90.0 && std::fabs(m.lon) <= 180.0) { a.posSrc = "HFDL"; setFix(a, m.lat, m.lon, now); a.posTime.clear(); a.hasAlt = false; }
+        if (!std::isnan(m.lat) && !std::isnan(m.lon) && std::fabs(m.lat) <= 90.0 && std::fabs(m.lon) <= 180.0) { a.posSrc = "HFDL"; a.posTime.clear(); a.hasAlt = false; setFix(a, m.lat, m.lon, now); fixesDirty_ = true; }
         if (m.hasAcars && m.acarsCrcOk) acars_(a, m.acars, now);
         ++msgs_; heardAt_(now);
     }
@@ -298,29 +345,108 @@ public:
         if (p.empty() || p == stateLoaded_) return;
         stateLoaded_ = p;
         loadState_(p, now);
+        loadFixes_(fixesPath_(), now);   // ★★★ b101 the trails
     }
     /** From the Sharer's thread every couple of seconds: write when HFDL changed something and kStateGapS has passed. */
     bool saveStateIfDue(double now) {
         loadStateIfNeeded(now);
-        { std::lock_guard<std::mutex> lk(m_); if (!stateDirty_ || now - stateWrote_ < kStateGapS) return false; }
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            trailBudget_(now);
+            if (!(stateDirty_ || fixesDirty_) || now - stateWrote_ < kStateGapS) return false;
+        }
         return saveState(now);
     }
-    /** Write now when anything changed (a clean stop). */
+    /** Write now when anything changed (a clean stop). The state file is rewritten (atomic); the trail's NEW fixes are
+     *  APPENDED to <radio>.fixes — only what arrived since the last write, never the whole trail again — and that file is
+     *  rewritten (atomic, the last 24 h only) when it has grown to over twice what is live. */
     bool saveState(double now) {
-        std::string p, text;
+        std::string p, fp, text, fixes;
+        bool doState = false, doFixes = false, compact = false;
         {
             std::lock_guard<std::mutex> lk(m_);
             p = statePath_();
-            if (p.empty() || !stateDirty_) return false;
-            text = stateText_(now);
-            stateDirty_ = false; stateWrote_ = now;
+            if (p.empty() || !(stateDirty_ || fixesDirty_)) return false;
+            fp = fixesPath_();
+            doState = stateDirty_; doFixes = fixesDirty_;
+            if (doState) text = stateText_(now);
+            if (doFixes) {
+                size_t live = 0;
+                for (auto& a : rows_) { trailPrune(a, now); live += a.trail.size(); }
+                compact = fixesCompact_ || fixesFileBytes_ > 2 * live * 64 + (256u << 10);
+                fixes = fixesText_(compact);
+            }
+            stateDirty_ = fixesDirty_ = false; stateWrote_ = now;
+            if (compact) fixesCompact_ = false;
         }
         ::mkdir(p.substr(0, p.find_last_of('/')).c_str(), 0755);
-        const bool ok = vibedabscan::writeAtomic(p, text);
-        std::lock_guard<std::mutex> lk(m_);
-        if (ok) { ++stateWrites_; stateBytes_ += text.size(); } else stateDirty_ = true;   // ★ tried again kStateGapS on
+        bool ok = true;
+        if (doState) {
+            const bool k = vibedabscan::writeAtomic(p, text);
+            std::lock_guard<std::mutex> lk(m_);
+            if (k) { ++stateWrites_; stateBytes_ += text.size(); } else { stateDirty_ = true; ok = false; }   // ★ tried again kStateGapS on
+        }
+        if (doFixes && (compact || !fixes.empty())) {
+            const bool k = compact ? vibedabscan::writeAtomic(fp, fixes) : appendFile_(fp, fixes);
+            std::lock_guard<std::mutex> lk(m_);
+            if (k) { ++stateWrites_; stateBytes_ += fixes.size(); fixesFileBytes_ = compact ? fixes.size() : fixesFileBytes_ + fixes.size(); }
+            else { fixesDirty_ = fixesCompact_ = true; ok = false; }   // ★ a failed append: the next write is a whole rewrite
+        }
         return ok;
     }
+    /** ★★★ b101 one aircraft's TRAIL (GET /addon/hfdl/trail/<icao>, and /adsb/trail/<hex> for an aircraft ADS-B has no trail
+     *  for): {"type":"avi_trail","hex","n","of","pts":[[lat,lon,alt ft|null,t (unix s),"HFDL"|"VDL2"|"ACARS"|"ADS-C"],…]},
+     *  oldest first. "of" > "n" when the caps dropped some ("N of M"). This radio's own table; an aircraft it never had a fix
+     *  for is looked up in the machine's other radios' fixes files (<gallery>/.hfdl/<radio>.fixes — written at most 5 min ago). */
+    std::string trailJson(const std::string& hex, double now) {
+        uint32_t icao = 0; bool ok = hex.size() == 6;
+        for (char c : hex) { const int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; if (v < 0) { ok = false; break; } icao = icao << 4 | uint32_t(v); }
+        std::vector<Aircraft::Fix> pts; uint32_t cut = 0; std::string dir, own;
+        if (ok && icao) {
+            loadStateIfNeeded(now);
+            std::lock_guard<std::mutex> lk(m_);
+            for (auto& a : rows_) if (a.icao == icao) { trailPrune(a, now); pts = a.trail; cut = a.trailCut; break; }
+            dir = stateDir_; own = fixesPath_();
+        }
+        if (ok && icao && pts.empty() && !dir.empty()) pts = trailFromFiles(dir, icao, own, now);
+        char b[160];
+        std::snprintf(b, sizeof b, "{\"type\":\"avi_trail\",\"hex\":\"%06x\",\"n\":%zu,\"of\":%zu,\"pts\":[", ok ? icao : 0, pts.size(), pts.size() + cut);
+        std::string o = b;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            const auto& f = pts[i];
+            if (f.alt == kTrailNoAlt) std::snprintf(b, sizeof b, "%s[%.4f,%.4f,null,%.0f,\"%s\"]", i ? "," : "", f.lat, f.lon, f.t, trailSrcName(f.src));
+            else std::snprintf(b, sizeof b, "%s[%.4f,%.4f,%d,%.0f,\"%s\"]", i ? "," : "", f.lat, f.lon, int(f.alt), f.t, trailSrcName(f.src));
+            o += b;
+        }
+        return o + "]}";
+    }
+    /** The fixes of `icao` in every <dir>/<radio>.fixes but `skip` (the other radios of the machine), the last 24 h, time order. */
+    static std::vector<Aircraft::Fix> trailFromFiles(const std::string& dir, uint32_t icao, const std::string& skip, double now) {
+        std::vector<Aircraft::Fix> out;
+        DIR* dp = ::opendir(dir.c_str());
+        if (!dp) return out;
+        while (dirent* e = ::readdir(dp)) {
+            const std::string n = e->d_name;
+            if (n.size() < 7 || n.compare(n.size() - 6, 6, ".fixes") != 0 || dir + "/" + n == skip) continue;
+            FILE* f = std::fopen((dir + "/" + n).c_str(), "r");
+            if (!f) continue;
+            char line[512];
+            size_t read = 0;
+            while (std::fgets(line, sizeof line, f) && (read += std::strlen(line)) < (32u << 20)) {
+                FixLine x;
+                if (!parseFixLine_(line, x) || x.icao != icao || now - x.f.t > kTrailKeepS) continue;
+                out.push_back(x.f);
+            }
+            std::fclose(f);
+        }
+        ::closedir(dp);
+        std::stable_sort(out.begin(), out.end(), [](const Aircraft::Fix& a, const Aircraft::Fix& b) { return a.t < b.t; });
+        if (out.size() > kTrailPerAircraft) out.erase(out.begin(), out.end() - std::ptrdiff_t(kTrailPerAircraft));
+        return out;
+    }
+    /** Tests: the fixes this table keeps for `icao` (0 = none). */
+    size_t trailSize(uint32_t icao) { std::lock_guard<std::mutex> lk(m_); for (const auto& a : rows_) if (a.icao == icao) return a.trail.size(); return 0; }
+    std::string fixesPath() { std::lock_guard<std::mutex> lk(m_); return fixesPath_(); }
     uint64_t stateWrites() { std::lock_guard<std::mutex> lk(m_); return stateWrites_; }
     uint64_t stateBytes() { std::lock_guard<std::mutex> lk(m_); return stateBytes_; }
     /** Tests: the (kHz, aircraft ID) → ICAO the logon table holds now (0 = none, or older than its hour). */
@@ -428,6 +554,7 @@ private:
             a.hasAlt = r.hasAlt; a.altFt = r.altFt;
             a.posSrc = r.app == "adsc" ? "ADS-C" : r.kind.compare(0, 3, "FMS") == 0 ? "FMS" : "ACARS";
             setFix(a, r.lat, r.lon, now);   // ★★ 11-28 with the heading from the fix before (same source)
+            fixesDirty_ = true;             // ★★★ b101 the trail's fixes file (saveState)
             if (r.app == "adsc") heard_(a, vibeavshare::kAdsc, now);   // ★ the map names ADS-C beside its bearer
             a.posTime = vibeacarsapps::fixTimeText(r);
         }
@@ -489,6 +616,15 @@ private:
             if (h.reg.empty()) h.reg = o.reg;
             if (h.from.empty()) { h.from = o.from; h.to = o.to; }
             h.first = std::min(h.first, o.first); h.count += o.count;
+            if (!o.trail.empty()) {   // ★★★ b101 one aircraft, one trail: the folded row's fixes join it, in time order
+                std::vector<Aircraft::Fix> all = h.trail;
+                all.insert(all.end(), o.trail.begin(), o.trail.end());
+                std::stable_sort(all.begin(), all.end(), [](const Aircraft::Fix& x, const Aircraft::Fix& y) { return x.t < y.t; });
+                h.trailCut += o.trailCut;
+                if (all.size() > kTrailPerAircraft) { h.trailCut += uint32_t(all.size() - kTrailPerAircraft); all.erase(all.begin(), all.end() - std::ptrdiff_t(kTrailPerAircraft)); }
+                h.trail.swap(all);
+                h.trailSaved = 0; fixesCompact_ = true; fixesDirty_ = true;   // ★ the file's lines name the old row: rewrite it
+            }
         }
         for (size_t k = fold.size(); k-- > 0;) {
             rows_.erase(rows_.begin() + std::ptrdiff_t(fold[k]));
@@ -507,6 +643,143 @@ private:
         if (stateDir_.empty()) return std::string();
         const std::string id = vibe::logradio::mine();
         return stateDir_ + "/" + (id.empty() ? std::string("radio") : id) + ".state";
+    }
+    // ── ★★★ b101 the trail's fixes file: <gallery>/.hfdl/<radio>.fixes, one fix a line, appended ──
+    //   F \t t \t lat \t lon \t alt ft | "" \t source \t ICAO hex | "" \t registration \t flight     (~60 B a fix)
+    bool fixesDirty_ = false, fixesCompact_ = false;
+    uint64_t fixesFileBytes_ = 0;
+    std::string fixesPath_() const { const std::string p = statePath_(); return p.empty() ? p : p.substr(0, p.size() - 6) + ".fixes"; }
+    struct FixLine { Aircraft::Fix f{}; uint32_t icao = 0; std::string reg, flight; };
+    static bool parseFixLine_(const std::string& l0, FixLine& x) {
+        std::string l = l0; while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+        const std::vector<std::string> v = split_(l);
+        if (v.size() != 9 || v[0] != "F") return false;
+        char* e = nullptr;
+        x.f.t = std::strtod(v[1].c_str(), &e); if (e == v[1].c_str() || !(x.f.t > 1e9)) return false;
+        const double la = std::strtod(v[2].c_str(), nullptr), lo = std::strtod(v[3].c_str(), nullptr);
+        if (!(std::fabs(la) <= 90) || !(std::fabs(lo) <= 180) || v[2].empty() || v[3].empty()) return false;
+        x.f.lat = float(la); x.f.lon = float(lo);
+        x.f.alt = v[4].empty() ? kTrailNoAlt : int32_t(std::strtol(v[4].c_str(), nullptr, 10));
+        const int s = int(std::strtol(v[5].c_str(), nullptr, 10)); if (s < 0 || s >= vibeavshare::kNSrc) return false;
+        x.f.src = uint8_t(s);
+        x.icao = v[6].empty() ? 0 : uint32_t(std::strtoul(v[6].c_str(), nullptr, 16));
+        x.reg = v[7]; x.flight = v[8];
+        return x.icao || !x.reg.empty() || !x.flight.empty();
+    }
+    std::string fixesText_(bool all) {
+        std::string o; char b[160];
+        for (auto& a : rows_) {
+            const size_t from = all ? 0 : std::min(a.trailSaved, a.trail.size());
+            if (from >= a.trail.size()) continue;
+            char ic[8] = ""; if (a.icao) std::snprintf(ic, sizeof ic, "%06X", a.icao);
+            const std::string tail = std::string("\t") + ic + "\t" + field_(a.reg) + "\t" + field_(a.flight) + "\n";
+            for (size_t i = from; i < a.trail.size(); ++i) {
+                const auto& f = a.trail[i];
+                if (f.alt == kTrailNoAlt) std::snprintf(b, sizeof b, "F\t%.1f\t%.5f\t%.5f\t\t%d", f.t, f.lat, f.lon, int(f.src));
+                else std::snprintf(b, sizeof b, "F\t%.1f\t%.5f\t%.5f\t%d\t%d", f.t, f.lat, f.lon, int(f.alt), int(f.src));
+                o += b; o += tail;
+            }
+            a.trailSaved = a.trail.size();
+        }
+        return o;
+    }
+    static bool appendFile_(const std::string& p, const std::string& text) {
+        const int fd = ::open(p.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+        if (fd < 0) return false;
+        size_t off = 0;
+        while (off < text.size()) {
+            const ssize_t w = ::write(fd, text.data() + off, text.size() - off);
+            if (w < 0) { if (errno == EINTR) continue; ::close(fd); return false; }
+            off += size_t(w);
+        }
+        const bool ok = ::fsync(fd) == 0;
+        ::close(fd);
+        return ok;
+    }
+    /** The box-wide ceiling (trailCeiling): over it, the oldest fixes everywhere go — the keep window shrinks a quarter at a
+     *  time until the whole fits. Counted into each aircraft's trailCut ("N of M"). */
+    void trailBudget_(double now) {
+        size_t total = 0;
+        for (const auto& a : rows_) total += a.trail.size();
+        const size_t cap = trailCeiling();
+        double keep = kTrailKeepS;
+        while (total > cap && keep > 60) {
+            keep *= 0.75; total = 0;
+            for (auto& a : rows_) {
+                size_t k = 0; while (k < a.trail.size() && now - a.trail[k].t > keep) ++k;
+                if (k) { a.trail.erase(a.trail.begin(), a.trail.begin() + std::ptrdiff_t(k)); a.trailCut += uint32_t(k); a.trailSaved = a.trailSaved > k ? a.trailSaved - k : 0; }
+                total += a.trail.size();
+            }
+        }
+    }
+    /** After the state file: the fixes file read back — each fix to its aircraft (ICAO, else registration, else flight); an
+     *  aircraft with no row yet gets a row from its fixes alone (its identity, its last fix — aged as everything restored). */
+    void loadFixes_(const std::string& path, double now) {
+        FILE* f = std::fopen(path.c_str(), "r");
+        if (!f) return;
+        std::map<Aircraft*, std::vector<Aircraft::Fix>> got;
+        std::vector<Aircraft> fresh;
+        std::vector<std::pair<size_t, Aircraft::Fix>> freshFix;
+        char line[512];
+        size_t lines = 0, kept = 0, bytes = 0;
+        auto find = [&](const FixLine& x) -> Aircraft* {
+            for (auto& r : rows_) if ((x.icao && r.icao == x.icao) || (!x.icao && ((!x.reg.empty() && r.reg == x.reg) || (x.reg.empty() && r.flight == x.flight)))) return &r;
+            return nullptr;
+        };
+        std::map<std::string, size_t> freshIdx;
+        while (std::fgets(line, sizeof line, f)) {
+            bytes += std::strlen(line); ++lines;
+            if (bytes > (64u << 20)) break;
+            FixLine x;
+            if (!parseFixLine_(line, x) || now - x.f.t > kTrailKeepS) continue;
+            ++kept;
+            if (Aircraft* r = find(x)) { got[r].push_back(x.f); continue; }
+            char k[16]; std::snprintf(k, sizeof k, "%06X", x.icao);
+            const std::string key = x.icao ? std::string(k) : "R" + x.reg + "\x01F" + x.flight;
+            auto it = freshIdx.find(key);
+            if (it == freshIdx.end()) {
+                Aircraft a; a.icao = x.icao; a.reg = x.reg; a.flight = x.flight; a.first = x.f.t;
+                it = freshIdx.emplace(key, fresh.size()).first; fresh.push_back(std::move(a));
+            }
+            freshFix.push_back({ it->second, x.f });
+        }
+        std::fclose(f);
+        fixesFileBytes_ = bytes;
+        if (lines > 2 * kept + 64) { fixesCompact_ = true; fixesDirty_ = true; }   // ★ mostly expired lines: rewrite it
+        auto settle = [&](Aircraft& a, std::vector<Aircraft::Fix>& v) {
+            std::stable_sort(v.begin(), v.end(), [](const Aircraft::Fix& x, const Aircraft::Fix& y) { return x.t < y.t; });
+            std::vector<Aircraft::Fix> all;
+            for (const auto& fx : v) {   // ★ the same rules as trailAdd: a repeat is no new fix
+                if (!all.empty() && std::fabs(all.back().lat - fx.lat) < kTrailSameDeg && std::fabs(all.back().lon - fx.lon) < kTrailSameDeg
+                    && (fx.alt == all.back().alt || fx.alt == kTrailNoAlt)) { all.back().t = std::max(all.back().t, fx.t); continue; }
+                all.push_back(fx);
+            }
+            if (all.size() > kTrailPerAircraft) { a.trailCut += uint32_t(all.size() - kTrailPerAircraft); all.erase(all.begin(), all.end() - std::ptrdiff_t(kTrailPerAircraft)); }
+            const size_t saved = all.size();
+            for (const auto& fx : a.trail) if (all.empty() || fx.t > all.back().t) all.push_back(fx);   // ★ live fixes since the start, after
+            a.trail.swap(all);
+            a.trailSaved = std::min(saved, a.trail.size());
+        };
+        for (auto& kv : got) settle(*kv.first, kv.second);
+        if (!fresh.empty()) {
+            std::vector<std::vector<Aircraft::Fix>> per(fresh.size());
+            for (auto& pf : freshFix) per[pf.first].push_back(pf.second);
+            for (size_t i = 0; i < fresh.size(); ++i) {
+                Aircraft& a = fresh[i];
+                settle(a, per[i]);
+                if (a.trail.empty()) continue;
+                const Aircraft::Fix& l = a.trail.back();
+                a.last = l.t; a.first = a.trail.front().t; a.count = 1;
+                a.lat = l.lat; a.lon = l.lon; a.posAt = l.t; a.fixSrc = l.src;
+                a.hasAlt = l.alt != kTrailNoAlt; a.altFt = a.hasAlt ? l.alt : 0;
+                a.posSrc = l.src == vibeavshare::kAdsc ? "ADS-C" : l.src == vibeavshare::kHfdl ? "HFDL" : "ACARS";
+                a.via = trailSrcName(l.src);
+                a.srcMask = uint8_t(1u << l.src); a.srcAt[l.src] = l.t;
+                a.countShared = 1;
+            }
+            std::sort(fresh.begin(), fresh.end(), [](const Aircraft& x, const Aircraft& y) { return x.last > y.last; });
+            for (auto& a : fresh) { if (a.trail.empty() || rows_.size() >= 2000) continue; rows_.push_front(std::move(a)); reshare_ = true; }
+        }
     }
     static std::string field_(const std::string& x) { std::string o; for (char c : x) o += (c == '\t' || c == '\n' || c == '\r') ? ' ' : c; return o; }
     static const char* snrModeOf_(const std::string& x) {

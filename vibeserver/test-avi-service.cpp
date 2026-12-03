@@ -261,12 +261,12 @@ int main(int argc, char** argv) {
             h.hasAcars = true; h.acarsCrcOk = true; h.acars.reg = "G-JZHU"; h.acars.label = "H1"; h.acars.text = "SECRET BODY";
             tr.addHfdl(h, T + 10);
             vibehfdl::Message g; g.downlink = false; g.srcId = 4; g.dstId = 9; g.hz = 6661e3; g.icao = 0x111111; tr.addHfdl(g, T + 11);   // Riverhead heard on 6661
-            CHECK(tr.saveStateIfDue(T + 12) && tr.stateWrites() == 1, "the first change is written");
+            CHECK(tr.saveStateIfDue(T + 12) && tr.stateWrites() == 2, "the first change is written (the state file + the trail's fixes)");
             tr.addHfdl(h, T + 20);
-            CHECK(!tr.saveStateIfDue(T + 30) && tr.stateWrites() == 1, "…then not again within 5 minutes (no write per message)");
+            CHECK(!tr.saveStateIfDue(T + 30) && tr.stateWrites() == 2, "…then not again within 5 minutes (no write per message)");
             CHECK(!tr.saveStateIfDue(T + 299), "still not at 4 min 59 s");
             h.lat = 51.75; tr.addHfdl(h, T + 40);
-            CHECK(tr.saveState(T + 50) && tr.stateWrites() == 2, "the clean stop writes what changed");
+            CHECK(tr.saveState(T + 50) && tr.stateWrites() == 4, "the clean stop writes what changed");
             CHECK(!tr.saveState(T + 51), "…and nothing when nothing changed");
             std::printf("   %llu bytes in %llu writes: %s\n", (unsigned long long)tr.stateBytes(), (unsigned long long)tr.stateWrites(), tr.statePath().c_str());
         }
@@ -303,7 +303,8 @@ int main(int argc, char** argv) {
             vibeavi::Tracker tr(false);
             tr.setStateDir(dir);
             const double now = T + 40 + 3601;
-            CHECK(tr.json(now).find("4070E8") == std::string::npos && tr.size() == 0, "aircraft unheard for over an hour are not restored");
+            CHECK(tr.json(now).find("4070E8") == std::string::npos, "aircraft unheard for over an hour are not in the list");
+            CHECK(tr.trailSize(0x4070E8) == 2, "…but their trail is kept a day (%zu fixes)", tr.trailSize(0x4070E8));
             CHECK(tr.logonIcao(8977, 0x21, now) == 0, "…nor logons over their hour");
             CHECK(has(tr.hfdlGroundStationsJson(now, now), "\"freq_khz\":8977"), "the stations heard stay (a day)");
             vibeavi::Tracker t3(false); t3.setStateDir(dir);
@@ -311,10 +312,72 @@ int main(int argc, char** argv) {
         }
         {   // ★ a corrupt file is nothing, never a crash
             if (FILE* f = std::fopen((dir + "/.hfdl/radio.state").c_str(), "w")) { std::fputs("HFDLSTATE\t1\nA\tZZ\t\t\nG\t999\nI\t1\n", f); std::fclose(f); }
+            if (FILE* f = std::fopen((dir + "/.hfdl/radio.fixes").c_str(), "w")) { std::fputs("F\tx\t1\t2\nF\t1800000000\t95\t0\t\t3\tABCDEF\t\t\nF\t1800000000.0\t51", f); std::fclose(f); }
             vibeavi::Tracker tr(false); tr.setStateDir(dir);
             CHECK(tr.json(T + 50).find("\"aircraft\":[]") != std::string::npos, "a corrupt file restores nothing");
         }
-        ::unlink((dir + "/.hfdl/radio.state").c_str()); ::rmdir((dir + "/.hfdl").c_str()); ::rmdir(dir.c_str());
+        ::unlink((dir + "/.hfdl/radio.state").c_str()); ::unlink((dir + "/.hfdl/radio.fixes").c_str()); ::rmdir((dir + "/.hfdl").c_str()); ::rmdir(dir.c_str());
+    }
+    {   // ★★★ b101 THE DATALINK TRAIL (Stuart 12-03): every check-in's fix, from every bearer, kept a day, served, saved, restored
+        std::printf("── the datalink trail ──\n");
+        char tmpl[] = "/tmp/vibe-avitrail-XXXXXX";
+        const std::string dir = ::mkdtemp(tmpl) ? std::string(tmpl) : std::string("/tmp");
+        const double T = 1.8e9;
+        auto has = [](const std::string& j, const std::string& x) { return j.find(x) != std::string::npos; };
+        auto count = [](const std::string& j) { size_t n = 0; for (size_t p = j.find("[", j.find("\"pts\":[") + 7); p != std::string::npos && p < j.size(); p = j.find(",[", p + 1)) ++n; return j.find("\"pts\":[]") != std::string::npos ? size_t(0) : n; };
+        uint64_t w1 = 0, b1 = 0;
+        {
+            vibeavi::Tracker tr(false);
+            tr.setStateDir(dir);
+            vibehfdl::Message h; h.downlink = true; h.icao = 0x4CA9B2; h.hz = 8977e3; h.dstId = 3; h.srcId = 7; h.flight = "EIN105";
+            for (int k = 0; k < 6; ++k) { h.lat = 53.0 + k * 0.5; h.lon = -15.0 - k * 2.0; tr.addHfdl(h, T + k * 900); }   // a check-in every 15 min
+            tr.addHfdl(h, T + 5 * 900 + 30);                                                                      // the same report again
+            vibevdl2::Frame v; v.src.addr = 0x4CA9B2; v.src.type = 1; v.hz = 136.975e6; v.hasAcars = true; v.acarsCrcOk = true;
+            v.acars.reg = "EI-DUO"; v.acars.label = "H1"; v.acars.downlink = true;
+            tr.addVdl2(v, T + 6 * 900);                                                                           // a VDL2 message: no position
+            CHECK(tr.trailSize(0x4CA9B2) == 6, "six check-ins, six fixes (a repeat is no fix): %zu", tr.trailSize(0x4CA9B2));
+            const std::string j = tr.trailJson("4ca9b2", T + 6 * 900);
+            CHECK(has(j, "\"type\":\"avi_trail\"") && has(j, "\"n\":6,\"of\":6") && count(j) == 6, "served: %s", j.c_str());
+            CHECK(has(j, "[53.0000,-15.0000,null,1800000000,\"HFDL\"]") && has(j, "[55.5000,-25.0000,null,1800004530,\"HFDL\"]"),
+                  "oldest first, each with its time and source (the repeat moved the last fix's time on): %s", j.c_str());
+            CHECK(has(tr.trailJson("ABCDEF", T), "\"pts\":[]") && has(tr.trailJson("../etc", T), "\"pts\":[]"), "an unknown or bad address: no points");
+            CHECK(tr.saveState(T + 6 * 900 + 1), "saved");
+            w1 = tr.stateWrites(); b1 = tr.stateBytes();
+            h.lat = 56.0; h.lon = -27.0; tr.addHfdl(h, T + 7 * 900);
+            CHECK(tr.saveState(T + 7 * 900 + 1), "saved again");
+            std::string fx; { FILE* f = std::fopen(tr.fixesPath().c_str(), "r"); char b[8192]; size_t n; while (f && (n = std::fread(b, 1, sizeof b, f)) > 0) fx.append(b, n); if (f) std::fclose(f); }
+            size_t lines = 0; for (char c : fx) lines += c == '\n';
+            CHECK(lines == 7, "the fixes file APPENDS: 6 + 1 lines, never the whole trail again (%zu)", lines);
+            std::printf("   %zu bytes for 7 fixes; the second write added %llu bytes\n", fx.size(), (unsigned long long)(tr.stateBytes() - b1));
+            CHECK(tr.stateBytes() - b1 < 400 && tr.stateWrites() == w1 + 2, "…the second write is one fix's line + the small state file");
+        }
+        {   // ★ the RESTART: the trail is back, aged — and the next check-in extends it
+            vibeavi::Tracker tr(false);
+            tr.setStateDir(dir);
+            const double now = T + 8 * 900;
+            const std::string j = tr.trailJson("4CA9B2", now);
+            CHECK(has(j, "\"n\":7") && has(j, "[53.0000,-15.0000,null,1800000000,\"HFDL\"]") && has(j, "[56.0000,-27.0000,null,1800006300,\"HFDL\"]"), "restored: %s", j.c_str());
+            vibehfdl::Message h; h.downlink = true; h.icao = 0x4CA9B2; h.hz = 8977e3; h.dstId = 3; h.lat = 56.5; h.lon = -29.0;
+            tr.addHfdl(h, now);
+            CHECK(tr.trailSize(0x4CA9B2) == 8, "a check-in after the restart extends the same trail");
+            CHECK(tr.saveState(now + 1), "saved");
+            vibeavi::Tracker t2(false); t2.setStateDir(dir);
+            CHECK(t2.trailSize(0x4CA9B2) == 0 && has(t2.trailJson("4ca9b2", now + 2), "\"n\":8"), "…and once more after another restart (8, no duplicates)");
+            // ★ another radio of the machine (no fix of its own) answers from this radio's file
+            const std::string other = vibeavi::Tracker::trailFromFiles(dir + "/.hfdl", 0x4CA9B2, dir + "/.hfdl/other.fixes", now + 2).size() == 8 ? "8" : "?";
+            CHECK(other == "8", "a sibling radio finds the trail in the machine's fixes files");
+        }
+        {   // ★ a day: older fixes go; the caps: 500 an aircraft, "N of M"
+            vibeavi::Tracker tr(false);
+            tr.setStateDir(dir);
+            CHECK(has(tr.trailJson("4CA9B2", T + 86400 + 2000), "\"n\":5"), "fixes over 24 h old are dropped (8 → 5)");
+            vibeavi::Tracker big(false);
+            vibehfdl::Message h; h.downlink = true; h.icao = 0x111222; h.hz = 8977e3; h.dstId = 3;
+            for (int k = 0; k < 600; ++k) { h.lat = 10 + k * 0.01; h.lon = 20; big.addHfdl(h, T + k * 60); }
+            const std::string j = big.trailJson("111222", T + 600 * 60);
+            CHECK(has(j, "\"n\":500,\"of\":600") && !has(j, "[10.0000,") && has(j, "[15.9900,"), "500 kept, the oldest 100 gone, the answer says so (N of M)");
+        }
+        ::unlink((dir + "/.hfdl/radio.state").c_str()); ::unlink((dir + "/.hfdl/radio.fixes").c_str()); ::rmdir((dir + "/.hfdl").c_str()); ::rmdir(dir.c_str());
     }
     return g_fail ? 1 : 0;
 }

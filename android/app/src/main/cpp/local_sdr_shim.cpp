@@ -32620,7 +32620,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             const double t = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
             std::string body;
             const char* status = "200 OK";
-            if (vsModeBlocked("hfdl")) body = "[]";
+            if (path.rfind("/addon/hfdl/trail/", 0) == 0) {
+                /* ★★★ b101 one datalink aircraft's TRAIL (Stuart 12-03): every fix HFDL / VDL2 / ACARS / ADS-C gave it in the
+                 *  last 24 h, with times (vibe_avi_service.h trailJson) — the maps draw the gaps between check-ins dashed. */
+                const std::string hex = path.substr(18, 8);
+                body = (vsModeBlocked("hfdl") && vsModeBlocked("avdata")) ? std::string("{\"type\":\"avi_trail\",\"pts\":[]}")
+                                                                           : vibeavi::sharedTracker().trailJson(hex, t);
+            }
+            else if (vsModeBlocked("hfdl")) body = "[]";
             else if (path == "/addon/hfdl/aircraft") body = vibeavi::sharedTracker().hfdlAircraftJson(t, t);
             else if (path == "/addon/hfdl/groundstations") body = vibeavi::sharedTracker().hfdlGroundStationsJson(t, t);
             else { status = "404 Not Found"; body = "{\"error\":\"unknown HFDL request\"}"; }
@@ -33057,7 +33064,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             size_t to = reqLine.find_first_of(" ?#", 16);
             if (to == std::string::npos) to = reqLine.size();
             const std::string hex = reqLine.substr(16, std::min<size_t>(to - 16, 8));
-            const std::string body = g_adsb.trail(hex);
+            std::string body = g_adsb.trail(hex);
+            /* ★★★ b101 (Stuart 12-03) an aircraft ADS-B has no line for — heard on HFDL / VDL2 / ACARS over several check-ins —
+             *  answers with its DATALINK trail (the same "pts", each with its time and source after the altitude), so every
+             *  map that already asks here (the AIR & SEA map's layer, the app's, the community map) draws it unchanged. */
+            if (body.find("],[") == std::string::npos && !(vsModeBlocked("hfdl") && vsModeBlocked("avdata"))) {
+                const double tw = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+                std::string d = vibeavi::sharedTracker().trailJson(hex, tw);
+                if (d.find("],[") != std::string::npos) body.swap(d);
+            }
             sock->sendstr("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\n"
                           "Cache-Control: no-store\r\nConnection: close\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body);
             sock->close(); return;
