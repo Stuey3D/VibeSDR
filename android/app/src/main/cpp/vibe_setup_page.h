@@ -697,6 +697,20 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
           <br>On an Intel or AMD PC the processor usually manages its own speed, so the choice there is
           <b>full speed</b> or <b>the processor's own scaling</b>. Only what this machine offers is listed.</div></label>
       <div class="hint" id="govNow"></div>
+      <!-- ★★★ b101 THE OWNER'S HEAT RULE (Stuart, 2026-12-03 — his words, his defaults: OFF, 90 °C). The ONLY thing that
+           sheds load for heat (vibe_thermal.h): background decoding's depth first, then background decoders one a minute;
+           the benchmark and scheduled updates wait; back 5 °C below. Applies live (live_settings.h). No sensor on this
+           machine (a Mac, a container) = drawn greyed and says so (heatOffer, from /vibeserver/hardware tempSensor). -->
+      <label style="display:flex;gap:10px;align-items:center;margin-top:12px">
+        <input type="checkbox" id="heatShed" style="width:16px;height:16px;accent-color:var(--amber)">
+        <span class="lbl" style="margin:0">Reduce Decoder Load when system gets warm</span></label>
+      <label id="heatShedRow"><span class="lbl">Set Temperature at which this triggers (&deg;C)</span>
+        <input type="number" id="heatShedC" min="40" max="125" step="1" value="90" style="max-width:7em"></label>
+      <div class="hint" id="heatHint">Some systems may tolerate being run hot for long periods without any issues; others
+        may get too warm and shut down. Set this if you are noticing stability issues due to heat whilst running VibeServer.
+        It reduces the decoder load at the cost of missing some decodes.</div>
+      <div class="hint" id="heatNoSensor" style="display:none"><b>No temperature sensor on this machine</b>, so this
+        cannot trigger here.</div>
     </div>
       <!-- ★★★ b100 (Stuart 11-30: "decoders at once needs to go up with the processor governor and benchmark") DECODERS AT ONCE
            sits in PERFORMANCE (THIS SERVER until the b100 regroup), after the benchmark (which fills it in) and the processor; BACKGROUND DECODING PRIORITY (#bgPrioHome)
@@ -5021,6 +5035,7 @@ function fmDefCollect() {
 document.addEventListener("change", function (e) {
   const id = e.target && e.target.id;
   if (id === "fmDeemph" || id === "fmRemember" || id === "fmReturn" || id === "users") fmDefHints();
+  if (id === "heatShed") heatOffer();   // ★ b101 the number greys with the box
 });
 
 /** The owner's own list as a Set of ids, exactly as saved — the one every EDIT reads and writes back. */
@@ -7817,6 +7832,23 @@ function fpsShow(r) {
 }
 
 let govHw = null, govAll = null;
+/* ★★★ b101 "Reduce Decoder Load when system gets warm": the number is greyed while the box is unticked, and BOTH are
+ *  greyed where the machine has no temperature sensor (hw.tempSensor false — a Mac, an Android app, a container): a
+ *  control that can never trigger must say so, not sit there looking live (AGENTS.md). Unknown (no answer yet) = live. */
+function heatShedValue() {
+  const n = parseInt(($("heatShedC") || {}).value || "90", 10);
+  return Number.isFinite(n) ? Math.max(40, Math.min(125, n)) : 90;
+}
+function heatOffer() {
+  const box = $("heatShed"), num = $("heatShedC"), none = $("heatNoSensor");
+  if (!box || !num) return;
+  const noSensor = !!(govHw && govHw.tempSensor === false);
+  box.disabled = noSensor;
+  num.disabled = noSensor || !box.checked;
+  if (none) none.style.display = noSensor ? "" : "none";
+  const row = $("heatShedRow");
+  if (row) row.style.opacity = num.disabled ? "0.5" : "";
+}
 function govOffer() {
   const hw = govHw, gsel = $("cpuGovernor");
   if (!gsel || !hw) return;
@@ -8121,6 +8153,7 @@ async function renderHw() {
   }
   govHw = hw;
   govOffer();
+  heatOffer();
   { const inBox = !!(hw && hw.container), row = $("govRow"), note = $("govHost");
     if (row) row.style.display = inBox ? "none" : "";
     if (note) note.style.display = inBox ? "" : "none"; }
@@ -9438,6 +9471,11 @@ function fill() {
     }
     gsel.value = want;
     govOffer();
+    if ($("heatShed")) {   // ★★★ b101 the owner's heat rule — absent = off, 90 °C
+      $("heatShed").checked = cfg.heatShed === true;
+      $("heatShedC").value = String(Number.isFinite(cfg.heatShedC) ? cfg.heatShedC : 90);
+      heatOffer();
+    }
   }
   $("uncompressed").value = String(cfg.uncompressed || 0);
   fpsDefaultShow();   // ★★★ beta96 b96-setupux the machine's frame rate
@@ -12175,6 +12213,7 @@ function stashServer() {
   cfg.lon = $("lon").value.trim();
   cfg.mdnsAdvertise = $("mdns").checked;
   cfg.cpuGovernor = $("cpuGovernor").value;
+  if ($("heatShed")) { cfg.heatShed = $("heatShed").checked; cfg.heatShedC = heatShedValue(); }
   cfg.uncompressed = parseInt($("uncompressed").value, 10);
   cfg.trustedProxies = $("trustedProxies").value.trim();
   cfg.maxRadiosPerIp = parseInt($("maxRadiosPerIp").value, 10) || 0;
@@ -12227,6 +12266,8 @@ function collect() {
     mdnsName: $("name").value.trim(),
 
     cpuGovernor: $("cpuGovernor").value,
+    heatShed: $("heatShed") ? $("heatShed").checked : false,
+    heatShedC: heatShedValue(),
     uncompressed: parseInt($("uncompressed").value, 10),
     trustedProxies: $("trustedProxies").value.trim(),
     maxRadiosPerIp: parseInt($("maxRadiosPerIp").value, 10) || 0,

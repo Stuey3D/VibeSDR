@@ -40,6 +40,7 @@
 #include "vibe_bg_ease.h"           // ★ V12 2026-11-24: easing off for listeners, on purpose, before it hurts
 #include "vibe_bg_fullcpu.h"        // ★★★ beta94: nobody listening — background may use the whole machine
 #include "vibe_bg_budget.h"         // ★★★ b97: ONE budget for the whole box, shed in the owner's order
+#include "vibe_thermal.h"           // ★★★ b101: overheating — the device's own limits, never a fixed °C
 #include "vibe_band_slice.h"        // ★ …and its slices: sized, tapered and placed as a listener's Band (one rule)
 #include "vibe_clock.h"             // ★ the capture time a Band slice's slots are cut by
 #include "vibe_decoder_host.h"
@@ -1824,6 +1825,7 @@ public:
         startedAt_ = std::time(nullptr);
         { std::lock_guard<std::mutex> ck(cpuMtx_); cpu_.clear(); }
         easeTaken_.clear(); easeCpu_.clear(); gov_.reset(); easeExcused_.store(false); easePaused_.store(0); easeChips_.store(0); easeDepth_.store(false);
+        heatTaken_.clear(); heatDepth_ = false; heatShed_.reset(); heatSteps_.store(0); heatDepthOn_.store(false); heatShedding_.store(false);
         easeExhaustedSaid_ = false; vfoCount_.store((int)chans_.size());   // ★ new channels, new counters: the CPU window starts again
         listenerOnFlag_->store(p_.listenerOn);
         startDecoders();
@@ -1885,6 +1887,7 @@ public:
         chans_.clear();
         decodingNow_.store(0); degrading_.store(false);
         easeTaken_.clear(); easePaused_.store(0); easeChips_.store(0); easeDepth_.store(false);
+        heatTaken_.clear(); heatDepth_ = false; heatShed_.reset(); heatSteps_.store(0); heatDepthOn_.store(false); heatShedding_.store(false);
         if (ladder_) { ladder_->forceMin(false); ladder_->setFloor(0); }
         budgetTaken_.clear();
         if (was && p_.registry) p_.registry->publish({});   // ★ beta94 only a stop that stopped something (see ~BgRunner)
@@ -2053,6 +2056,87 @@ public:
     }
     /** ★ b97: the front end's IQ drop rate, s a minute over the last ~30 s (admin, tests). */
     double frontDropPerMin() const { return frontDropPerMin_.load(std::memory_order_relaxed); }
+    /** ★ Every step background decoding could take now (not the depth step — its callers add that): a Band VFO's extra
+     *  chips and each decoding VFO's pause, measured from `ref` (the listener's dial, or the centre). chanMtx_ held. */
+    std::vector<ease::Candidate> easeCandidatesLocked(double ref) {
+        std::vector<ease::Candidate> cands;
+        for (auto& c : chans_) {
+            if (c->eased || c->budgeted || !c->inWindow || !c->blockWhy.empty() || !c->decoding) continue;
+            const double at = c->band ? c->bandCentre
+                            : c->fax ? (c->subs.empty() ? p_.centreHz : c->subs.front()->centreHz)
+                            : c->ndb ? 0.5 * (c->ndbLo + c->ndbHi) : c->hfdlIq ? c->sliceRf : c->vfo.hz;
+            ease::Candidate k;
+            k.vfo = c->index; k.distHz = std::fabs(at - ref); k.rank = c->index + 1; k.busy = busy(*c);
+            if (c->band && c->hasChips && !c->chipsOff->load()) { k.kind = ease::Kind::Chips; k.tier = ease::kTierChips; cands.push_back(k); }
+            k.kind = ease::Kind::Pause; k.tier = ease::tierOf(c->vfo.dec);
+            cands.push_back(k);
+        }
+        return cands;
+    }
+    /** ★★★ b101 THE OWNER'S HEAT RULE (vibe_thermal.h; Setup › CPU "Reduce Decoder Load when system gets warm", default
+     *  OFF, at the owner's own temperature). Every health tick: ticked and at/above their number → the depth to the minimum
+     *  first, then background VFOs paused one a minute in the listener-easing order (chips, pictures, text, skimmers —
+     *  never the distress watches, never a listener); 5 °C below their number, back a step a minute in reverse, the depth
+     *  last; unticked → everything back at once. Its own stack (heatTaken_), separate from the listener easing's, so
+     *  neither gives back what the other took. Nothing here acts on the device's own warnings — those only inform. */
+    void heatTick(int64_t nowMs, const vibethermal::OwnerRule& rule, double tempC) {
+        if (!running_.load()) return;
+        std::lock_guard<std::mutex> sl(slotMtx_);
+        std::lock_guard<std::mutex> cl(chanMtx_);
+        const double ref = std::isfinite(lastListenerHz_) ? lastListenerHz_ : p_.centreHz;
+        std::vector<ease::Candidate> cands = easeCandidatesLocked(ref);
+        bool canShed = false;
+        for (auto& k : cands) if (k.tier != ease::kTierSafety) canShed = true;
+        using A = vibethermal::Shedder::Act;
+        const A a = heatShed_.tick(nowMs, rule, tempC, (int)heatTaken_.size(), heatDepth_, canShed);
+        char fig[96] = "";
+        if (std::isfinite(tempC)) std::snprintf(fig, sizeof fig, " (CPU %.0f \xc2\xb0" "C, the owner's limit %.0f \xc2\xb0" "C)", tempC, rule.atC);
+        if (a == A::TrimDepth) {
+            heatDepth_ = true;
+            ladder_->forceMin(true);
+            say(std::string("background decoding: the system is warm") + fig + " \xe2\x80\x94 decode depth to the minimum on every band (all bands keep decoding)");
+        } else if (a == A::ShedNext) {
+            const int k = ease::pickNext(cands, false);
+            if (k >= 0) {
+                Chan& c = *chans_[(size_t)cands[(size_t)k].vfo];
+                EaseStep st{ c.index, cands[(size_t)k].kind, -1 };
+                if (st.kind == ease::Kind::Chips) {
+                    c.chipsOff->store(true);
+                    say("background decoding: still warm" + std::string(fig) + ", heat step " + std::to_string(heatTaken_.size() + 1)
+                        + " \xe2\x80\x94 VFO " + name(c) + ": its extra modes (CW, RTTY, wide PSK) off");
+                } else {
+                    pauseOne(c, "paused while the system is warm", false);
+                    c.eased = true;
+                    say("background decoding: still warm" + std::string(fig) + ", heat step " + std::to_string(heatTaken_.size() + 1)
+                        + " \xe2\x80\x94 VFO " + name(c) + " paused");
+                }
+                heatTaken_.push_back(st);
+            }
+        } else if (a == A::GiveBack && !heatTaken_.empty()) {
+            const EaseStep st = heatTaken_.back();
+            heatTaken_.pop_back();
+            say("background decoding: cooler" + std::string(fig) + " \xe2\x80\x94 heat step " + std::to_string(heatTaken_.size() + 1)
+                + " given back, VFO " + name(*chans_[(size_t)st.vfo]) + (st.kind == ease::Kind::Chips ? ": its extra modes back on" : ": resuming"));
+            undoEase(st);
+        } else if (a == A::UntrimDepth || a == A::GiveBackAll) {
+            const size_t n = heatTaken_.size();
+            while (!heatTaken_.empty()) { undoEase(heatTaken_.back()); heatTaken_.pop_back(); }
+            heatDepth_ = false;
+            if (!easeHoldsDepthLocked()) ladder_->forceMin(false);
+            if (a == A::UntrimDepth) say("background decoding: cooler" + std::string(fig) + " \xe2\x80\x94 decode depth back to the ladder's own");
+            else say("background decoding: the heat rule is off \xe2\x80\x94 " + std::to_string(n) + " heat step(s) and the depth given back");
+        }
+        heatSteps_.store((int)heatTaken_.size()); heatDepthOn_.store(heatDepth_); heatShedding_.store(heatShed_.shedding());
+        if (a != A::Hold) publish();
+    }
+    /** ★ b101: the heat steps in effect (admin, tests). */
+    int heatSteps() const { return heatSteps_.load(); }
+    bool heatShedding() const { return heatShedding_.load(); }
+    bool heatDepthTrimmed() const { return heatDepthOn_.load(); }
+    bool easeHoldsDepthLocked() const {
+        for (const auto& st : easeTaken_) if (st.kind == ease::Kind::Depth) return true;
+        return false;
+    }
     /** ★★ ONE TICK OF THE GOVERNOR: at most one step taken or given back, said in the log in plain words. Never touches a
      *  listener's own decoders (it only ever reaches this runner's VFOs). Takes the slot lock and the channel lock, as
      *  retarget() does — the worker is between blocks when it runs. */
@@ -2074,18 +2158,8 @@ public:
             return 100.0 * (double)(b.ns[(size_t)i] >= a.ns[(size_t)i] ? b.ns[(size_t)i] - a.ns[(size_t)i] : 0) / (w * 1e9);
         };
         const double ref = std::isfinite(in.listenerHz) ? in.listenerHz : p_.centreHz;
-        std::vector<ease::Candidate> cands;
-        for (auto& c : chans_) {
-            if (c->eased || c->budgeted || !c->inWindow || !c->blockWhy.empty() || !c->decoding) continue;
-            const double at = c->band ? c->bandCentre
-                            : c->fax ? (c->subs.empty() ? p_.centreHz : c->subs.front()->centreHz)
-                            : c->ndb ? 0.5 * (c->ndbLo + c->ndbHi) : c->hfdlIq ? c->sliceRf : c->vfo.hz;
-            ease::Candidate k;
-            k.vfo = c->index; k.distHz = std::fabs(at - ref); k.rank = c->index + 1; k.busy = busy(*c);
-            if (c->band && c->hasChips && !c->chipsOff->load()) { k.kind = ease::Kind::Chips; k.tier = ease::kTierChips; cands.push_back(k); }
-            k.kind = ease::Kind::Pause; k.tier = ease::tierOf(c->vfo.dec);
-            cands.push_back(k);
-        }
+        lastListenerHz_ = in.listenerHz;
+        std::vector<ease::Candidate> cands = easeCandidatesLocked(ref);
         /* ★★★ beta94: the FIRST step for a listener — decode depth to the minimum on every band (the load ladder), before
          *  any band loses its extra modes. Offered while a Band VFO decodes and the depth is not already forced. */
         if (!ladder_->forced())
@@ -2851,7 +2925,7 @@ private:
     }
     /** ★ Give one eased step back. A paused VFO resumes by the ordinary path (slotTick, a slot permitting), promptly. */
     void undoEase(const EaseStep& st) {
-        if (st.kind == ease::Kind::Depth) { ladder_->forceMin(false); return; }
+        if (st.kind == ease::Kind::Depth) { if (!heatDepth_) ladder_->forceMin(false); return; }   // ★ b101: heat still holds it
         if (st.vfo < 0 || (size_t)st.vfo >= chans_.size()) return;
         Chan& c = *chans_[(size_t)st.vfo];
         if (st.kind == ease::Kind::Chips) { c.chipsOff->store(false); return; }
@@ -3162,6 +3236,13 @@ private:
     // ★★ V12 2026-11-24 easing for listeners — see easeTick. The steps in effect (undone last-first), the governor, a
     //    20 s window of each VFO's CPU (what a step is worth), and what the health card reads (lock-free).
     std::vector<EaseStep> easeTaken_;
+    // ★★★ b101 overheating (heatTick): its own steps, the depth it holds, and the listener's dial last seen by easeTick
+    std::vector<EaseStep> heatTaken_;
+    bool heatDepth_ = false;
+    vibethermal::Shedder heatShed_;
+    std::atomic<int> heatSteps_{0};
+    std::atomic<bool> heatDepthOn_{false}, heatShedding_{false};
+    double lastListenerHz_ = NAN;
     ease::Governor gov_;
     struct EaseCpu { std::chrono::steady_clock::time_point t; std::vector<uint64_t> ns; };
     std::deque<EaseCpu> easeCpu_;         // ★ ≤ 12 samples (2 s apart, 20 s)

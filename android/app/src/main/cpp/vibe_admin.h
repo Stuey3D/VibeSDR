@@ -42,6 +42,7 @@
 #include <vector>
 #include "vibe_vcio.h"   // ★ the Pi's firmware clock and throttle flags — see readSys()
 #include "vibe_power.h"  // ★ supply dips COUNTED (episodes, USB loss) — see SysStats::power
+#include "vibe_thermal.h" // ★★★ b101 heat judged by the device's OWN limits (trip points, macOS / Android state) — never a fixed °C
 
 #if defined(__APPLE__)
   #include <mach/mach.h>
@@ -1870,25 +1871,38 @@ inline const char* loadStatus(const SysStats& s) {
     return "ok";
 }
 
-/** "ok" | "warning" | "critical" from the CPU temperature.
- *  ★ 70/80 °C are the Pi's own numbers: the firmware soft-throttles at 80 and hard-throttles at
- *    85, so 80 is not a scare figure — past it the receiver IS running slower. */
-/** ★★★ TEMPERATURE ONLY. This used to fold UNDER-VOLTAGE into the temperature verdict, so a Pi on
- *  a weak supply turned the TEMP card red and told the owner to check their cooling — at 45 °C,
- *  which is a perfectly healthy chip. The advice was not merely unnecessary, it pointed at the
- *  wrong component entirely: the Pi's throttling in that state is POWER related, and there is a
- *  POWER card three inches away already saying so (Stuart, 2026-08-08: "the throttles are not
- *  temperature they are power related so the warning under the temp box is plain wrong").
- *  ★★ One reading, one card. Ranking power above temperature INSIDE the temperature status also
- *  double-reported the same fault in two places while hiding the actual temperature behind it.
- *  ★ Thresholds sit where the hardware acts, not where a cautious guess would: a Pi 5 soft-
- *  throttles around 80 °C and hard-throttles at 85, so 80 is "it is happening now" and 75 is
- *  "close enough to mention". Anything below that is a chip doing its job. */
+/** "ok" | "warning" | "critical" for the CPU TEMP tile — ★★★ b101: FROM THE DEVICE'S OWN SIGNALS, NEVER A FIXED °C.
+ *  ✗ This was 75 / 80 °C for every machine — the Pi's throttle point — so a Mac-class or x86 chip that lives at 90 °C
+ *    by design would have read red all day (Stuart, 2026-12-03: "I regularly see this M5 Pro at over 90 °C and the fans
+ *    are only up to 50 %"), while an A64 at 100 °C — ten short of its own shutdown trip — read the same red as a Pi at
+ *    81. Now (vibe_thermal.h): Critical (within the margin of a zone's critical trip, macOS / Android critical) → red;
+ *    the Pi's ACTIVE throttle flag → amber; everything else — throttling included, which is a device coping — ok.
+ *  ★ Still "unknown" with no sensor: the tile is not drawn (Android, a container). */
 inline const char* tempStatus(const SysStats& s) {
     if (!s.haveTemp) return "unknown";
-    if (s.tempC >= 80.0) return "critical";
-    if (s.tempC >= 75.0) return "warning";
+    const vibethermal::Verdict v = vibethermal::monitor().last();
+    if (v.level == vibethermal::Critical) return "critical";
+    if (v.level == vibethermal::Hot && v.source == "pi") return "warning";
     return "ok";
+}
+
+/** ★★★ b101 — SHOULD HEAVY WORK WAIT? Only when the OWNER's Setup › CPU rule ("Reduce Decoder Load when system gets
+ *  warm", default off) is ticked and the CPU sensor is at or above their number (with the shedding's hysteresis while it
+ *  is already shedding). The setup benchmark and the SCHEDULED updates ask this; a manual update never waits (the admin
+ *  page warns instead). `why` gets the owner's line. Reads the sensor itself: the front door has no health tick. */
+inline bool heatDefersHeavyWork(std::string* why = nullptr) {
+    const vibethermal::OwnerRule r = vibethermal::ownerRule();
+    if (!r.on) return false;
+    const SysStats s = readSys();
+    if (!s.haveTemp || !vibethermal::ruleTripped(r, s.tempC, vibethermal::sheddingNow().load())) return false;
+    if (why) {
+        char b[200];
+        std::snprintf(b, sizeof b, "the CPU is at %.0f \xc2\xb0" "C, at or above the %d \xc2\xb0" "C set in Setup \xe2\x80\xba CPU "
+                      "(Reduce Decoder Load when system gets warm) \xe2\x80\x94 it waits until the CPU is below %d \xc2\xb0" "C",
+                      s.tempC, (int)r.atC, (int)(r.atC - vibethermal::kHysteresisC));
+        *why = b;
+    }
+    return true;
 }
 
 /** ★ ADDITIVE beside underVoltage / underVoltageEver, which keep their meanings for older pages.
@@ -1934,6 +1948,10 @@ inline std::string sysJson(const SysStats& s) {
     }
     if (s.havePower) j += ",\"power\":" + powerJson(s.power, s.powerDips);
     j += std::string(",\"tempStatus\":\"") + tempStatus(s) + "\"";
+    /* ★★★ b101 ADDITIVE: the device's own thermal verdict (vibe_thermal.h) and the owner's rule — an older page ignores it.
+     *  The sensor the rule reads is the tile's own (tempC); none = the setup page greys the option. */
+    j += ",\"thermal\":" + vibethermal::json(vibethermal::monitor().last(), vibethermal::ownerRule(),
+                                             vibethermal::sheddingNow().load(), s.haveTemp ? s.tempC : NAN);
     if (s.haveMem) {
         j += ",\"memTotalKB\":" + std::to_string(s.memTotalKB)
            + ",\"memAvailKB\":" + std::to_string(s.memAvailKB);

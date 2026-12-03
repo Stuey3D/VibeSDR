@@ -988,6 +988,7 @@ std::string toJson(const ServerConfig& c) {
     N("updateAllHour", c.updateAllHour); N("updateAllDay", c.updateAllDay);
     N("adminIdleMin", c.adminIdleMin);
     S("cpuGovernor", c.cpuGovernor);
+    B("heatShed", c.heatShed); N("heatShedC", c.heatShedC);   // ★★★ b101 the owner's heat rule (Setup › CPU)
     S("trustedProxies", c.trustedProxies);
     B("oneRadioPerIp", c.oneRadioPerIp);
     N("maxRadiosPerIp", c.maxRadiosPerIp);
@@ -1184,6 +1185,8 @@ bool fromJson(const std::string& j, ServerConfig& c, std::string& err) {
     I("updateAllHour", c.updateAllHour); I("updateAllDay", c.updateAllDay);
     I("adminIdleMin", c.adminIdleMin);
     S("cpuGovernor", c.cpuGovernor);
+    B("heatShed", c.heatShed); I("heatShedC", c.heatShedC);   // ★★★ b101 the owner's heat rule — absent = off, 90 °C
+    c.heatShedC = std::max(40, std::min(125, c.heatShedC));
     S("trustedProxies", c.trustedProxies);
     // ★ B() only assigns when the key is PRESENT, so a config written before this existed keeps the
     //   safe default (the rule enforced) rather than reading as "switched off".

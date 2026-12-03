@@ -31046,7 +31046,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 //    Pi 500 while the firmware held the ARM at 1000 for under-voltage (2026-09-30).
                 //    The same rule as the governor above — show what is true. sysfs is the fallback.
                 { const vibeadmin::SysStats ss = vibeadmin::readSys();
-                  if (ss.haveFw && ss.cpuKHz > 0) mhz = std::to_string((long long)ss.cpuKHz); }
+                  if (ss.haveFw && ss.cpuKHz > 0) mhz = std::to_string((long long)ss.cpuKHz);
+                  /* ★★★ b101 Setup › CPU "Reduce Decoder Load when system gets warm" reads THIS sensor: none (a Mac, an
+                   *  Android app, a container) = the option is drawn greyed with "no temperature sensor on this machine". */
+                  j += std::string(",\"tempSensor\":") + (ss.haveTemp ? "true" : "false");
+                  if (ss.haveTemp) { char tb[32]; snprintf(tb, sizeof tb, ",\"tempC\":%.1f", ss.tempC); j += tb; } }
                 if (!mhz.empty()) j += ",\"cpuKHz\":" + mhz;
             }
             /* ★★★ THE DAB LANDING STATION'S TWO FACTS (2026-09-28). `dabHw`: could this radio do DAB
@@ -41432,6 +41436,20 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         in.listenerHz = audioFreq.load();
         bgRun_.easeTick(in);
     }
+    /** ★★★ b101 THE OWNER'S HEAT RULE (Setup › CPU "Reduce Decoder Load when system gets warm"; vibe_thermal.h) — every
+     *  health tick, the CPU sensor against their number; the runner takes or gives back at most one step. No sensor (NaN)
+     *  never trips it. Never waits: a start/stop in progress skips this tick. */
+    void bgHeatTick(int64_t nowMs, double sensorC) {
+        std::unique_lock<std::mutex> op(bgOpMtx_, std::try_to_lock);
+        if (!op.owns_lock()) return;
+        if (!bgActive_.load() || !bgRun_.running()) {
+            // ★ Nothing running to shed — but the rule's state still answers "should the benchmark / updates wait?"
+            vibethermal::sheddingNow().store(vibethermal::ruleTripped(vibethermal::ownerRule(), sensorC, vibethermal::sheddingNow().load()));
+            return;
+        }
+        bgRun_.heatTick(nowMs, vibethermal::ownerRule(), sensorC);
+        vibethermal::sheddingNow().store(bgRun_.heatShedding());
+    }
     /** ★★★ beta94 NOBODY LISTENING (vibe_bg_fullcpu.h, Stuart 11-25: "if nobody is using the pi then the full cpu can be
      *  allowed for background use, soon as a listener joins … the background gets cut back as needed"). Every health tick
      *  (~2 s, the housekeeping thread): who is streaming, the machine's measured load, how many radios on the box are idle
@@ -48421,6 +48439,8 @@ static std::mutex g_adminBehindMtx;
 static std::vector<std::string> g_adminBehind;
 std::string LocalSdrShim::adminStatusJson() {
     const vibeadmin::SysStats sys = vibeadmin::readSys();
+    vibethermal::monitor().poll(std::chrono::duration_cast<std::chrono::milliseconds>(   // ★ b101: fresh in any process (rate-limited)
+        std::chrono::steady_clock::now().time_since_epoch()).count());
     std::string j = "{\"sys\":" + vibeadmin::sysJson(sys);
 
     // ★★ THE RTL'S OVERLOAD FIGURES, for whatever is drawing the gain controls. Sent for every
@@ -51311,13 +51331,20 @@ void LocalSdrShim::healthTick() {
     if (now - lastAt < 2000) return;
     lastAt = now;
     vibehealth::Health h = g_health.sample(g_vsBatteryLevel.load(), g_vsBatteryCharging.load());
+    /* ★★★ b101 HEAT (vibe_thermal.h): the device's OWN verdict (trip points, the Pi's flag, macOS / Android state), read at
+     *  most every 15 s — information only; and the OWNER's Setup › CPU rule, the only thing that sheds. */
+    const vibethermal::Verdict heat = vibethermal::monitor().poll(now);
+    { const std::string said = vibethermal::monitor().takeSaid(); if (!said.empty()) LOGI("%s", said.c_str()); }
+    if (heat.level == vibethermal::Critical) h.warns.push_back(vibethermal::pillWarn());
+    if (p) p->bgHeatTick(now, g_health.sensorC);
     // ★★ V12 2026-11-24: background decoding's easing governor first (it decides whether its drops are planned), then who
     //    is behind; an EASED background is a line of information, not a fault (vibe_bg_ease.h)
     if (p) p->bgEaseTick(now, g_health.machineBusyPct, g_health.cores);
     // ★★★ beta94: nobody listening — background may use the whole machine (never hot, never on battery: phones, the R36S)
     if (p) p->bgFullCpuTick(now, g_health.machineBusyPct, g_health.cores,
                             h.tempKind == vibehealth::TempKind::ThrottleThermal || h.tempKind == vibehealth::TempKind::ThrottlePower
-                                || h.tempKind == vibehealth::TempKind::ThrottleUnknown || h.temp >= vibehealth::HIGH,
+                                || h.tempKind == vibehealth::TempKind::ThrottleUnknown || h.temp >= vibehealth::HIGH
+                                || vibethermal::sheddingNow().load(),   // ★ b101: the owner's heat rule tripped — never the whole machine
                             h.batPresent && !h.batCharging);
     // ★★★ b97-cpu-budget: the BOX's budget, in the owner's order, after this radio's own easing and full-CPU policy
     if (p) p->bgBudgetTick(now, g_health.machineBusyPct, g_health.cores,

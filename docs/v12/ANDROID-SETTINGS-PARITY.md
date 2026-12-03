@@ -97,6 +97,7 @@ while the server is stopped, so "live" here is the next Start; the engine's tick
 | One-time setup code sign-in, its first admin password, Finish / remote access (beta96) | the page's door for setting a TV or phone up from another device; on the device itself the screen is the setup |
 | Pocket Wi-Fi, hotspot, SSH, Wi-Fi country | Android owns its network |
 | CPU governor | an app cannot set one |
+| Reduce Decoder Load when system gets warm + its temperature (`heatShed`, `heatShedC`, b101) | it triggers on the CPU temperature sensor, which Android refuses an app (SELinux) — it could never act on a phone; Android's own thermal status still raises the admin warning |
 | Server port | the phone takes the first free port of 48000–48049 |
 | Radio serials, per-radio PIN | one radio per phone; the server PIN covers it |
 | Let another program use this radio | no other program can take a USB radio the app holds |

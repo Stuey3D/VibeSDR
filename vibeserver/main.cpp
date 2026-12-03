@@ -45,6 +45,8 @@
 #include "vibedsp/vibe_denormals.h"   // ★ FTZ/DAZ inherited by every thread — see main()
 #include "airspyhf_source.h"
 #include "icom_transport.h"    // ★ listUsbIcoms — an Icom found by its USB serial, without a byte sent
+#include "vibe_admin.h"        // ★★★ b101 heatDefersHeavyWork — the owner's heat rule holds the benchmark and scheduled updates
+#include "vibe_thermal.h"
 #include "vibe_container.h"    // ★ V12 vibeInContainer — no reboot/power-off, governor "set by the host"
 #include "vibe_serial.h"       // ★ configSerial — a radio's serial in the form the config and systemd can hold
 #include "hackrf_source.h"
@@ -2503,7 +2505,18 @@ static const vsconfig::RadioConfig* liveRadioOf(const vsconfig::ServerConfig& c,
 static std::string serverLiveKey(const vsconfig::ServerConfig& c) {
     return c.name + "\x1f" + c.place + "\x1f" + c.country + "\x1f" + c.locator + "\x1f" + c.lat + "\x1f" + c.lon + "\x1f"
          + c.landingMessage + "\x1f" + c.landingLinkUrl + "\x1f" + c.landingLinkLabel + "\x1f"
-         + std::to_string(c.mapViewers) + "/" + std::to_string(c.mapTimeMin);
+         + std::to_string(c.mapViewers) + "/" + std::to_string(c.mapTimeMin) + "\x1f"
+         + (c.heatShed ? "h" : "-") + std::to_string(c.heatShedC);   // ★ b101 the owner's heat rule
+}
+/** ★★★ b101 THE OWNER'S HEAT RULE (Setup › CPU) into this process's vibe_thermal atomics — at start and on every live
+ *  change; the health tick reads them, so the next tick (≤ 2 s) acts on it. Said once when it changes. */
+static void applyHeatRule(const vsconfig::ServerConfig& c) {
+    const int at = vibethermal::clampRuleC(c.heatShedC);
+    const bool was = vibethermal::ruleOn().exchange(c.heatShed);
+    const int wasAt = vibethermal::ruleAtC().exchange(at);
+    if (was != c.heatShed || wasAt != at)
+        std::printf("VibeServer: Reduce Decoder Load when system gets warm \xe2\x80\x94 %s\n",
+                    c.heatShed ? ("on, at " + std::to_string(at) + " \xc2\xb0" "C (back below " + std::to_string(at - 5) + " \xc2\xb0" "C)").c_str() : "off");
 }
 static void applyServerLive(const vsconfig::ServerConfig& c, const vsconfig::RadioConfig* mine) {
     // ★ The location — the same steps as the handheld's live location (g_hhLocReload in the main loop).
@@ -2527,6 +2540,8 @@ static void applyServerLive(const vsconfig::ServerConfig& c, const vsconfig::Rad
     // ★ The landing message belongs to the machine; the aerial beside it to this radio (none on a front door).
     vibe::LocalSdrShim::instance().setLandingInfo(mine ? mine->antenna : std::string(), c.landingMessage, c.landingLinkUrl, c.landingLinkLabel);
     vibe::LocalSdrShim::setAirSeaViewers(c.mapViewers, c.mapTimeMin);
+    g_serverConfig.heatShed = c.heatShed; g_serverConfig.heatShedC = c.heatShedC;
+    applyHeatRule(c);
     g_serverLiveKey = serverLiveKey(c);
 }
 
@@ -3376,6 +3391,14 @@ int main(int argc, char** argv) {
             if (const std::string hold = vsQueryParam(query, "hold"); !hold.empty()) return vsBenchHoldVerb(hold, force, err);
             auto& p = vibe::benchProgress();
             if (p.running.load()) { err = "a benchmark is already running"; return ""; }
+            /* ★★★ b101 THE OWNER'S HEAT RULE (Setup › CPU, off by default): a benchmark drives every core flat out for minutes
+             *  — with an apt update on top it took Mac Ha's A64 to 100 °C and a kernel power-off. While the owner's rule is
+             *  tripped it waits (and would measure a hot, throttled machine anyway). */
+            if (std::string hw; vibeadmin::heatDefersHeavyWork(&hw)) {
+                std::printf("VibeServer: benchmark deferred \xe2\x80\x94 %s\n", hw.c_str());
+                err = "The benchmark is waiting: " + hw + ".";
+                return "";
+            }
             if (vsBenchHeldByPeer()) { err = "this radio is held still for a benchmark another part of this machine is running"; return ""; }
             /* ★★★ V12 THE WIDE BENCHMARK (wide=<hz>&radio=<serial | id | index>). It takes ONE radio to a rate for the USB
              *  bus test, so it must run in the process that HOLDS that radio: the front door owns none, and a radio
@@ -6166,6 +6189,7 @@ int main(int argc, char** argv) {
             LocalSdrShim::setGallery(vsDataDir() + "/gallery", o.galleryMb >= 0 ? o.galleryMb : g_serverConfig.galleryMb,
                                      g_serverConfig.galleryPublic, g_serverConfig.gallerySaveLive);
             LocalSdrShim::setCommunityMap(g_serverConfig.communityMap);   // ★★ V12 beta94 the community map — off unless the owner says
+            applyHeatRule(g_serverConfig);   // ★★★ b101 the owner's heat rule (Setup › CPU)
             LocalSdrShim::setLandingLinks(g_serverConfig.landingLinks, g_serverConfig.landingLinksWhere);   // ★★ V12 beta98 maps + gallery on the landing / directory
             LocalSdrShim::setCommunityModesOff(g_serverConfig.communityOff);
             // ★★ V12 2026-11-16 THE SHARED AIRCRAFT TABLE (vibe_aircraft_share.h): every radio process of this machine writes
@@ -6711,6 +6735,10 @@ int main(int argc, char** argv) {
          *  write to, and the same fault is closed by the log handler instead: while the request
          *  file exists, the page is told "waiting", never shown the old log. */
         std::printf("VibeServer: maintenance '%s' requested\n", action.c_str());
+        // ★★★ b101 a MANUAL update proceeds whatever the heat — the owner pressed it; the admin page warned them first.
+        if (action.rfind("update", 0) == 0 || action == "first-update")
+            if (std::string hw; vibeadmin::heatDefersHeavyWork(&hw))
+                std::printf("VibeServer: '%s' started while warm \xe2\x80\x94 %s (a manual update is never held)\n", action.c_str(), hw.c_str());
         return true;
     });
 
@@ -7007,15 +7035,41 @@ int main(int argc, char** argv) {
             // ★ VibeServer first when both land on the same hour: it is the small, low-risk one,
             //   and if the system upgrade then wants a reboot we have already taken ours.
             std::string err;
-            if (due(o.updateSrvHour, o.updateSrvDay, lastSrvYday)) {
-                if (LocalSdrShim::instance().adminAction("update", err))
-                     std::printf("VibeServer: scheduled VibeServer update started\n");
-                else std::printf("VibeServer: scheduled update failed to start — %s\n", err.c_str());
-            }
-            if (due(o.updateAllHour, o.updateAllDay, lastAllYday)) {
-                if (LocalSdrShim::instance().adminAction("update-all", err))
-                     std::printf("VibeServer: scheduled system update started\n");
-                else std::printf("VibeServer: scheduled system update failed to start — %s\n", err.c_str());
+            /* ★★★ b101 HELD WHILE THE OWNER'S HEAT RULE IS TRIPPED (Setup › CPU, off by default). A due update is kept
+             *  PENDING, not dropped, and starts once the CPU is 5 °C below the owner's number — up to 12 hours later; after
+             *  that it is left for the next scheduled day (said in the log). Checked once a minute, and only while one is
+             *  pending, so this costs nothing on a box that is not waiting. A MANUAL update never waits (the admin page
+             *  warns instead). */
+            static bool srvPending = false, allPending = false;
+            static std::time_t pendingSince = 0, lastHeatCheck = 0;
+            if (due(o.updateSrvHour, o.updateSrvDay, lastSrvYday)) { if (!srvPending && !allPending) pendingSince = now; srvPending = true; lastHeatCheck = 0; }
+            if (due(o.updateAllHour, o.updateAllDay, lastAllYday)) { if (!srvPending && !allPending) pendingSince = now; allPending = true; lastHeatCheck = 0; }
+            if ((srvPending || allPending) && now - lastHeatCheck >= 60) {
+                lastHeatCheck = now;
+                std::string hw;
+                if (vibeadmin::heatDefersHeavyWork(&hw)) {
+                    static std::time_t lastSaid = 0;
+                    if (now - pendingSince > 12 * 3600) {
+                        std::printf("VibeServer: scheduled update skipped for today \xe2\x80\x94 still warm after 12 hours (%s)\n", hw.c_str());
+                        srvPending = allPending = false;
+                    } else if (now - lastSaid >= 1800) {
+                        lastSaid = now;
+                        std::printf("VibeServer: scheduled update waiting \xe2\x80\x94 %s\n", hw.c_str());
+                    }
+                } else {
+                    if (srvPending) {
+                        srvPending = false;
+                        if (LocalSdrShim::instance().adminAction("update", err))
+                             std::printf("VibeServer: scheduled VibeServer update started\n");
+                        else std::printf("VibeServer: scheduled update failed to start — %s\n", err.c_str());
+                    }
+                    if (allPending) {
+                        allPending = false;
+                        if (LocalSdrShim::instance().adminAction("update-all", err))
+                             std::printf("VibeServer: scheduled system update started\n");
+                        else std::printf("VibeServer: scheduled system update failed to start — %s\n", err.c_str());
+                    }
+                }
             }
         }
         if (!shim.isRunning()) {

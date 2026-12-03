@@ -197,6 +197,9 @@ function card(k: string, v: string, sub: string, status = 'ok'): string {
        + `<div class="s" title="${esc(sub)}">${esc(sub)}</div></div>`;
 }
 
+/** ★ b101 the last thermal object (sys.thermal) — the manual update buttons warn from it. */
+let lastThermal: undefined | { level: string; warn?: string; rule?: { on: boolean; atC: number; shedding: boolean } };
+
 function renderHealth(st: any, perRadio: Array<{ radio: string; data: any }> = [],
                       connections: any[] = []) {
   const sys = st.sys ?? {};
@@ -279,17 +282,36 @@ function renderHealth(st: any, perRadio: Array<{ radio: string; data: any }> = [
   //   an owner might act on.
   // ★★ And no tile at all where there is no sensor — every Android box (a TV, a phone) is one, and a tile
   //    permanently reading "not available" is a control with nothing behind it (AGENTS.md; Sony TV, 2026-09-19).
-  if (sys.tempStatus !== 'unknown') out.push(card('CPU TEMP', `${sys.tempC.toFixed(1)}°C`,
-           // ★ Say what the number MEANS, and never blame cooling for something else. A warm chip
-           //   is not a fault: the machine throttles at 80 °C and that is where the advice starts.
-           // ★★ A Pi 3A+/3B+ also eases its clock at a SOFT limit (60 °C by default) — say so, or this tile reads
-           //    "normal" beside a clock tile saying it is held down for temperature (Stuart's pocket box, 2026-10-10).
-           sys.tempStatus === 'ok'
-             ? (sys.softLimitC && sys.tempC >= sys.softLimitC
-                 ? `above ${sys.softLimitC}°C — clock eased to 1200 MHz to stay cool; full throttle at 80°C`
-                 : sys.softLimitC ? `normal — clock eases at ${sys.softLimitC}°C, throttles at 80°C` : 'normal — throttles at 80°C')
-             : sys.tempStatus === 'warning' ? 'warm — approaching the 80°C throttle'
-             : 'throttling at 80°C — check cooling and airflow', sys.tempStatus));
+  // ★★★ b101 THE DEVICE'S OWN LIMITS, NEVER A FIXED °C (vibe_thermal.h). This said "throttles at 80°C" on EVERY machine —
+  //     the Pi's figure — so an A64 with a 110 °C shutdown trip and a Mac-class chip that lives at 90 °C were judged by
+  //     a Pi. Now: the limit the device publishes (its critical trip), or nothing. A Pi still names its firmware's soft
+  //     limit where it has one (3A+/3B+). The colour is the server's (tempStatus): red only near the shutdown limit,
+  //     amber only for the Pi's active throttle flag.
+  const th = sys.thermal as undefined | { level: string; source: string; limitC?: number; zone?: string; warn?: string;
+    detail?: string; sensor?: boolean; rule?: { on: boolean; atC: number; shedding: boolean } };
+  lastThermal = th;
+  if (sys.tempStatus !== 'unknown') {
+    const lim = th?.limitC ? ` · shutdown limit ${th.limitC.toFixed(0)}°C` : '';
+    const sub = th?.rule?.shedding
+        ? `warm — decoder load reduced (your limit ${th.rule.atC}°C)`
+      : th?.warn ? th.warn
+      : th?.level === 'hot' ? `hot — the chip is managing it${lim}`
+      : sys.softLimitC && sys.tempC >= sys.softLimitC
+        ? `above ${sys.softLimitC}°C — clock eased to 1200 MHz to stay cool`
+      : sys.softLimitC ? `normal — clock eases at ${sys.softLimitC}°C`
+      : th?.limitC ? `normal${lim}`
+      : 'normal — no limit published by this machine';
+    out.push(card('CPU TEMP', `${sys.tempC.toFixed(1)}°C`, sub, sys.tempStatus));
+  }
+  /* ★★★ b101 THE OWNER WARNING — only when the device's OWN signal says trouble (near its shutdown trip, the Pi's active
+   *  throttle flag, macOS / Android critical). A Mac has no temperature tile, so this card is how it is told. Where the
+   *  machine has a sensor and the owner has not ticked the rule, it suggests it — it never acts on its own. */
+  if (th?.warn) {
+    const hint = th.sensor && !th.rule?.on
+      ? ' If it becomes unstable, tick “Reduce Decoder Load when system gets warm” in Setup › CPU.' : '';
+    out.push(card('HEAT', th.level === 'critical' ? 'NEEDS COOLING' : 'THROTTLING', th.warn + '.' + hint,
+                  th.level === 'critical' ? 'critical' : 'warning'));
+  }
 
   if (sys.memTotalKB) {
     const usedPct = 100 * (1 - (sys.memAvailKB ?? 0) / sys.memTotalKB);
@@ -2715,14 +2737,23 @@ export function initAdmin(getHost: () => string, getPassword: () => string) {
     } finally { btn.disabled = false; }
   });
   // ★★ UPDATE VIBESERVER — or, with beta updates off on a beta, BACK TO STABLE (update-stable, the one downgrade).
+  /* ★★★ b101 A MANUAL UPDATE NEVER WAITS FOR THE HEAT — it warns. Scheduled updates are held while the owner's heat rule
+   *  is tripped (main.cpp); a person pressing the button has decided, so they are told and it goes ahead. */
+  const heatNote = (): string => {
+    const t = lastThermal;
+    if (t?.rule?.shedding) return `\n\n\u26a0 This server is warm \u2014 at or above the ${t.rule.atC}\u00b0C set in Setup \u203a CPU. `
+      + 'An update adds load; scheduled updates are waiting for it to cool. This one will run now if you go ahead.';
+    if (t?.warn) return `\n\n\u26a0 ${t.warn}. An update adds load; it will run now if you go ahead.`;
+    return '';
+  };
   $('actUpdate')?.addEventListener('click', () => {
     const b = updateButton(lastOffered.includes('update-stable') ? lastUpdates : null);
-    void act(b.action, b.confirm);
+    void act(b.action, b.confirm ? b.confirm + heatNote() : heatNote().trim() || undefined);
   });
   $('actUpdateAll')?.addEventListener('click', () => act('update-all',
     'Upgrade EVERY package on this machine?\n\n'
     + 'This is a full system upgrade, running unattended. It keeps security fixes current, but an '
-    + 'OS upgrade can occasionally need attention and nobody will be watching.'));
+    + 'OS upgrade can occasionally need attention and nobody will be watching.' + heatNote()));
   $('actRestart')?.addEventListener('click', () => act('restart', 'Restart VibeServer?'));
   $('mapglDetailBtn')?.addEventListener('click', () => void mapglDetailClick(msg));
   $('adsbDataCheck')?.addEventListener('click', () => void adsbDataAction('adsb-data-check', 'Checking for aircraft-data updates — this line says when it is done.', msg));
