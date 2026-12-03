@@ -83,7 +83,9 @@ The 12-02 licence audit flagged both picture decoders. The provenance check that
    → verdict (used if at least a third of the period's lines agree within ±2 %, at least 5) → picture → STOP on 7 of
    10 stop-tone lines. Also: phasing without a start tone (12 of the last 20 lines agree) starts a picture; in the
    background (and after a stop tone) a chart out of the noise starts one, **drawn from where it began** (up to 30
-   lines back); a background picture that has been noise for 360 lines ends. Drawn line 0 is centred on the phasing
+   lines back); a background picture that has been noise for 360 lines ends. ★ b101 12-03: "chart" lines must also
+   peak at shift 0 (psr), a chart out of the noise is on probation for its first minute, and the gallery trims a
+   background chart's static tail — see "Why static became charts" below. Drawn line 0 is centred on the phasing
    pulse. Start/stop-tone lines are held back until the tone fires or proves false, so a finished chart has no 450 Hz
    stripes at its foot and the phasing's black lines are not drawn either.
 
@@ -393,6 +395,136 @@ other. The seed runs once, on its own nice-19 thread: RX888's 480 charts took 68
 - An unlisted dial drops, unless a tone was heard.
 - History: classify, 14-day decay, seeding from a gallery's own PNGs and index SNR, persistence across a restart, two
   processes' saves adding up, and the 5-minute write limit.
+
+## Why static became charts — and the fix at the source (b101, Stuart 12-03)
+
+Stuart: *"I don't like the dropping — we need to figure out why the decoder is triggering on static."* The noise gate
+and the station rule above judge a page after it is finished, and lose some faint real charts doing it. This section
+finds which START paths fire on static and fixes them in the decoder (`radiofax.cpp`) and the gallery tap.
+
+### Which path started them
+
+The 292 deleted static pages (`~/VibeSDR-test-audio/wefax-cleanup-2026-12-03/`) carry no start reason in their index
+lines, but the tap's rules say what each one was:
+
+| what the page was | pages | how it began |
+|---|---|---|
+| unmarked (no start tone or phasing reported before its 0x02), ≥ 600 lines | **286** | "a chart out of the noise" or "a chart after the stop tone": the toneless path |
+| marked, under 600 lines (only a marked page that short is kept) | 5 | a start tone or phasing was reported (Boston ×3, Northwood 4610, Northwood 8040) |
+| ended on a stop tone (not partial) | 1 | Charleville 5100, marked |
+
+The RX888's hourly lines agree. Boston 6340.5, 00:46: "start tone at best 0 of 10 (strongest line 0.1) … phasing at best
+0 of 20 … 3 chart(s) begun". Kodiak 4298: start tone best 0 of 10, phasing 0 of 20, 1 begun, both hours. Across every
+static VFO, the strongest start-tone line was 0.1 to 0.7, against a tone line's 1.5. **Start-tone and phasing false
+positives are not the cause.** Their detectors were left as they are.
+
+**The mechanism.** The toneless path starts when 10 of the last 16 lines continue the line above (Pearson ≥ 0.30).
+Patterns that repeat ALONG the line pass that test too:
+
+- Boston's radar: a 4.7 ms pulse every 25 ms, 20 bars a line. Measured on the 30-minute IQ capture: **31 %** of the
+  static lines read as chart (bins correlation median 0.24, p90 0.42).
+- A carrier or heterodyne's wavy texture (Northwood 8040): **25 %** of lines, through the pixel correlation (median 0.27).
+- Plain receiver static (Northwood 4610 after its chart): 0 %.
+
+At 25–31 % per line, 10 of 16 happens by chance every few minutes. Once a picture had begun, the same lines kept the
+chart verdict "on" often enough that the 360-line noise end rarely completed. Pages ran to 600–3000 lines: 124 were
+600–999 lines, 107 were 1000–2999, and 55 hit the 3000-line cap. In the Boston capture the real NHC chart (toned and
+phased) had no stop tone heard, and the bars held it open for **1190 more lines** of static. Two "chart after the stop
+tone" false starts followed on the bars.
+
+### The fix
+
+1. **A chart line's likeness must peak at shift 0** (`LineInfo::psr`, `kChartPsr` 0.05). The bins of each line are
+   correlated with the line above's at every circular shift (NB² = 40 000 multiply-adds a line). psr is the best value at
+   ≤ 1 bin less the best at 4 … NB−4 bins. A chart's strokes run straight down, so they correlate at shift 0 only. Bars
+   and textures correlate as well at their period. White noise gives psr ≈ −0.12, because the best of ~190 chance
+   correlations is ~0.19. A line whose bins are too even to measure (detail finer than a bin) keeps the pixel test
+   alone, as before. They still need psr lines around them to begin a chart: a start needs the psr mean of at least
+   12 measured lines.
+2. **Out of the noise needs the mean psr of the last 16 lines ≥ 0** (`kStartPsr`). A line that correlates (≥ 0.30) but
+   fails psr counts as −0.15 (`kPeriodicPsr`), so a strong pure pattern cannot average up to a faint chart's ~0.
+3. **Holding a picture**: the chart verdict, OR a mean psr ≥ −0.05 (`kHoldPsr`). A faint chart at −3 dB reads ~0.0,
+   one at −6 dB −0.09, static −0.10 … −0.15. Static now reads as noise within ~15 lines, so the 360-line end completes.
+   The count is leaky: a held line takes 2 off it rather than zeroing it, because a static window's mean strays over
+   the line about 1 % of the time. The phase report (0x04 3/0) follows the same verdict.
+4. **Probation** (`kProbation` 120 lines): a chart out of the noise that, in its first minute, has 20 noise lines in a
+   row and fewer than 40 chart lines in all is **abandoned as static** at once. A real late join that fades after 20 s
+   of chart keeps the full 360 lines.
+5. **The gallery trims a background chart's static tail** (`GalleryImageTap::quietFrom_`). When a picture closes with no
+   stop tone (the decoder gave up, or the next chart began), the rows after the decoder's last receiving → standing-by
+   report (3 → 0) are cut. A chart that fades and comes back (0 → 3) is not cut, and nor is one that ended on its stop
+   tone. Each trim writes one log line.
+6. **Auditable**: the decoder's "new chart" diag now gives its evidence ("10 of the last 16 lines continue the line
+   above; likeness peaked +0.25"). Every `wefax:` log line names its VFO and station. The hourly line adds "N begun out
+   of the noise (no start tone or phasing), M of them abandoned as static".
+
+### Measured
+
+Replays through the real decoder, background options (`tools/wefax-bench/wefax_wav … bg`). The IQ captures were turned
+into audio by `tools/wefax-bench/cu8_usb.cpp`, a streaming converter added for this work.
+
+**Real captures (RX888 IQ):**
+
+| capture | old | new |
+|---|---|---|
+| Boston 6338.6, 30 min (radar; one toned NHC chart, no stop tone heard) | 4 begun: a late join (real), "after the stop tone" at 112 s (**static**), the toned chart, "after the stop tone" at 1595 s (**static**); the chart drawn 2371 lines (≈ 1190 of static) | 2 begun: the late join and the toned chart. The chart ended 360 lines after its end (1335 lines drawn). Through the whole background path (`wefax_bg_runner`: channeliser, USB chain, host, gallery tap) the saved page is **976 lines**, the chart and nothing after it |
+| Northwood 4610, 32 min (chart end, a whole toned chart, then empty) | late join at 5.4 s, chart 1290 lines, STOP | late join at 6.4 s, chart 1290 lines, STOP (identical) |
+| Northwood 4610 NR-on reference (late join) | begun 5.9 s, 148 lines | begun 6.4 s, 148 lines |
+| Northwood 8040, 30 min (carrier + texture) | 0 | 0 |
+| Pinneberg 7880, 32 min (carrier) | 0 | 0 |
+| Kodiak 4298, 10.5 min (12-03 02:00, static) | **1 begun** at 12.9 s, ran 410 lines | **0** |
+| Charleville 13920, Punta Arenas 4322, 10.5 min each | 0 | 0 |
+| Boston 6338.6, 20 min more (12-03 02:37) | 5 begun: a late join under the bars (real, 285 lines to its stop tone), "after the stop tone" at 158 s (**static**, 470 lines), a toned chart (845 lines, STOP), "after the stop tone" at 853 s (**static**), a toned chart | 4 begun: the same two toned charts, with the same line counts; **no static start**. The late join under the bars was begun at 49 s and 71 s and **abandoned both times** (see the limit below) |
+| Kodiak 4298, 20 min (02:37) | **1 begun** (static), ran 488 lines | **0** |
+| Guangzhou 4199.75, 20 min (02:37) | 0 | 0 |
+
+**Synthetic late joins** (5 NOAA charts, no tone or phasing, `wefax_synth.py`) **in white noise** at +3 / 0 / −3 / −6 dB:
+every chart begun and drawn exactly as before (300 / 300 / 247–294 where the old one began at −3 dB / none at −6 dB).
+**Mixed into Boston's real radar static** at +3 … −20 dB: all 35 begun and drawn by both (284–300 of 300 lines). The old
+decoder then began a **false "chart after the stop tone" on the radar static in 29 of the 35**; the new one in 0.
+
+**Detection** (`wefax_synth.py`, background): toned charts (6 charts × +6 / +3 / 0 / −3 / −5 dB) and late joins (4 charts
+× +10 / +6 / +3 / 0 / −3 dB). The result is identical, chart for chart: toned 6/6 down to −3 dB and 0/6 at −5. Joined
+4/4 down to 0 dB and 2/4 at −3. Line counts are the same. Starts come up to 1 s (2 lines) later, and the backfill covers
+that.
+
+**The limit: a late join under strong radar bars.** On the second Boston capture the bars dominate the chart's lines.
+Their correlation was 0.82, but 16-line mean psr was only −0.06 … +0.05 (static: −0.14 … −0.08), so only ~22 % of its
+lines pass the per-line test. The old decoder began it on the bars' correlation and drew 285 lines to its stop tone.
+The new one began it twice and abandoned it twice. **The gallery outcome is the same:** an unmarked strip under 600
+lines is dropped by the tap (`kChartLines`), so the old decoder's strip was never saved either. A long late join this
+deep under the bars (≥ 600 lines) would now be lost where it was kept before. The same chart on its start tone is
+unaffected (the two toned Boston charts are identical). Taking the steady bar pattern out before measuring psr (a slow
+column mean) was tried, and dropped. A frozen mean leaks its own pattern into every line, raising static's psr to
+−0.03. A running mean learns the chart, and after the chart ends it makes the static look like the chart in negative.
+Both broke tests that pass now.
+
+**Not measurable on the deleted pages themselves.** The gallery PNGs are finished pages, and `finishChart` smooths
+vertically: adjacent rows of a static page correlate 0.75–0.86. Re-modulating them makes every page look like a chart
+to either decoder, so they cannot stand in for the air. The live captures of the same stations above are the evidence.
+
+### Tests
+
+- `test-wefax-phasing`, 6 new cases. Each fails on the old decoder and passes on the new one:
+  - 10 min of 20-bar and of 25-bar radar pulses over receiver static begin no chart.
+  - 10 min of a wavy heterodyne texture at mid grey begins no chart.
+  - A chart under the bars, joined part-way, is begun and drawn (619 of 600 + backfill).
+  - A toned chart with no stop tone that runs into the bars ends 360 lines on (773 drawn, against 1599).
+  - 8 s of chart-like structure in the noise is abandoned at once (50 lines drawn, against 383).
+- Every earlier case is unchanged and passes.
+- `test-bgdecode`: three new tap checks:
+  - A chart with no stop tone, then 360 static lines, is saved as its 700 chart lines.
+  - A chart that fades and returns is kept whole.
+  - A stop-tone chart is never trimmed.
+
+### The post-hoc gate now
+
+The gate (`vibe_wefax_noise.h` + the station rule) stays as a backstop. In the evidence here, the static it dropped no
+longer becomes a page in the first place. The pages it still sees are real charts, plus the five marked static pages a
+start tone or phasing began, which are rare. Relaxing it is now reasonable: for example, keep every page whose capture
+had its START from a start tone or phasing, and let the gate judge only toneless ones. That should be decided after a
+day of the new decoder on the RX888, with the hourly "begun out of the noise / abandoned" counts as the measure. This
+branch changes neither the gate nor the station rule.
 
 ## The vertical bars on Boston (and 7793, 9108, 10128, 10553, 12748, 13072 kHz) — in the SIGNAL, not our processing
 

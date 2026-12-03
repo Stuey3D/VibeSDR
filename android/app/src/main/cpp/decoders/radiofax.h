@@ -65,6 +65,8 @@ public:
         int      stops = 0;          // stop tones
         int      phasedUsed = 0;     // phasing verdicts: used …
         int      phasedRejected = 0; // … and rejected
+        int      noiseStarts = 0;    // ★★ b101 pictures begun with no start tone or phasing (a chart out of the noise) …
+        int      abandoned = 0;      // ★★ … and of those, dropped in their first minute as static (kProbation)
     };
 
     static constexpr int    kToneWindow() { return 10; }   // lines in the start/stop tone window …
@@ -105,6 +107,15 @@ private:
         bool  paper = false;               // mostly white — a chart's paper (or the steady white after phasing)
         bool  ioc288 = false;              // the start tone was at 675 Hz
         float mean = 0;                    // the line's mean grey
+        // ★★ b101 (Stuart 12-03 "figure out why the decoder is triggering on static"): how much of the line-to-line
+        //    likeness is the CHART's. corr = the best Pearson correlation with the line above at a shift of ≤ 1 bin
+        //    (bins, or pixels at ≤ 2 px); psr = the bins' correlation at ≤ 1 bin MINUS the best at any other shift
+        //    (4 … NB−4 bins round the line). A chart's strokes continue straight down: one peak, psr > 0. A pattern
+        //    that repeats ALONG the line (radar bars 20 or 25 a line, the wavy texture of a carrier or heterodyne)
+        //    correlates as well at its period as at 0: psr ≤ 0. White noise: psr ≈ −0.12 (the best of ~190 chance
+        //    correlations is ~0.19). Measured: docs/v12/CLEAN-WEFAX-SSTV.md, "Why static became charts".
+        float corr = -1, psr = -1;
+        bool  psrOk = false;               // the bins had the contrast to measure psr
         float phRest = 1, phLift = 0, phFlank = 1;   // the phasing reading: the rest's grey, the pulse above it, its flanks above it
     };
     enum class St { Free, Wait, Tone, Phasing, Image };
@@ -152,6 +163,7 @@ private:
 
     // line reading
     std::vector<float> win_, ones_, cosT_[3], sinT_[3], bins_, prevBins_, work_, cur_, prevC_;
+    std::vector<float> cbins_, pbins2_;    // ★★ b101 this line's bins less their mean; the line above's, twice over (circular shifts)
     bool prevSays_ = false;                // the line above had something to compare with
     float prevBinStd_ = 0, prevPn_ = 0;
 
@@ -179,6 +191,11 @@ private:
     bool inPicture_ = false;
     int  picOther_ = 0;                          // non-phasing lines drawn in this picture
     int  noiseRun_ = 0;                          // lines read as noise in a row (background: ends a false start)
+    std::vector<float> psrWin_;                  // ★★ b101 psr of the last kLookLen measurable lines, newest last
+    bool fromNoise_ = false;                     // ★★ b101 this picture began out of the noise (no start tone, no phasing)
+    int  picChart_ = 0;                          //   …and this many of its lines have read as chart (its probation)
+    float psrMean_() const;                      //   mean of psrWin_ (−1 when it holds fewer than kLookMin)
+    bool holding_() const;                       //   the picture is still there: lookOn_, or a faint chart's psr
     int  shift_ = 0;                             // where a drawn line begins in the raw line (pixels)
     uint64_t nextEmit_ = 0;                      // the next raw line to draw
     uint32_t outLine_ = 0;                       // the next picture line number
