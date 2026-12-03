@@ -99,12 +99,18 @@ ok(/^if \(!expDabTight_\.load\(std::memory_order_relaxed\) && !expDabOwn_\) retu
   const writes = [...body.matchAll(/expWriteGain\(/g)].map((m) => m.index);
   const preAt = body.indexOf('if (!expDabOwn_) {'), preEnd = body.indexOf('return expDab_.preHeld();');
   const preWrites = writes.filter((w) => w > preAt && w < preEnd).length;
-  ok(wantAt > 0 && writes.length > 0 && writes.every((w) => w > wantAt) && preWrites === 1 && /pre-lock hot/.test(body) && !/dabGainMem|dabGainSave/.test(body),
-     'expDabGain: every write follows the switch-on test; before the lock only the pre-lock trim writes (else VibeAGC\'s DAB logic runs as before); DAB\'s own per-block memory is never touched');
+  const seedAt = body.indexOf('if (blk != expDabGainBlk_) {'), seedEnd = body.indexOf('expDab_.hold(t);');
+  const seedWrites = writes.filter((w) => w > seedAt && w < seedEnd).length;
+  ok(wantAt > 0 && writes.length > 0 && writes.every((w) => w > wantAt) && preWrites === 1 && seedWrites === 1 && /pre-lock hot/.test(body)
+     && !/dabGainMem\[|dabGainSave|dabGainLoad/.test(body),
+     'expDabGain: every write follows the switch-on test; before the lock only the block\'s own starting gain and the pre-lock trim write; DAB\'s own per-block memory is never touched');
 }
 {
   const at = inc.indexOf('void expTick()'), body = inc.slice(at, inc.indexOf('\n}\n', at));
-  ok(at > 0 && !/setGain|queueHwGain|setTunerBandwidth|g_gainTarget\.store|g_ovl/.test(body), 'the readout / A/B tick reads only — no gain, no filter');
+  const fast = body.match(/if \(expDabTight_\.load\(std::memory_order_relaxed\) && \(expDab_\.preHeld\(\) \|\| expDab_\.cooling\(\)[\s\S]*?expDabGain\(target\);\n\s*\}/);
+  const rest = (fast ? body.replace(fast[0], '') : body).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  ok(at > 0 && !!fast && !/setGain|queueHwGain|setTunerBandwidth|g_gainTarget\.store|g_ovl|expWriteGain|expDabGain/.test(rest),
+     'the readout / A/B tick reads only — its one exception is the climb\'s own 0.5 s call while dabTightIf is on and the climb already holds the gain');
 }
 
 console.log('── 4. the default is today ──');

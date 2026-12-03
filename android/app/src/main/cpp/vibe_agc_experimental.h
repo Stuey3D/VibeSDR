@@ -47,7 +47,9 @@ public:
     static constexpr double kStepSettleS = 1.5;    ///< after a gain write, before the figures count
     static constexpr double kJudgeS = 4.0;         ///< MER / BER averaged over this, before and after a step
     static constexpr double kPeakRoomDbfs = -8.0;  ///< climb only while the ADC peak is under this
-    static constexpr double kPeakHotDbfs = -3.0;   ///< over this (or any rail): one rung down, stop
+    /* ★★ HOT AFTER THE LOCK (Stuart 12-03, 11D on the Pi 500: one rung down at −1.8 dBFS and then it STOPPED at −4.3 — 20 of 147
+     *  super frames missing, RS 100 lost). Over kPreHotDbfs (or the rail) at any time once engaged — at the lock, or later as
+     *  the signal strengthens: down a rung every kPreStepS until under kPeakRoomDbfs, the pre-lock trim's rule; then held. */
     static constexpr double kMerNoiseDb = 0.3;     ///< MER "held" = within this
     static constexpr double kBerSlack = 0.002;     ///< BER "not worse" = no more than this above (absolute, 0.2 %)
     /* ★★ PRE-LOCK HOT (Stuart 12-03, 11A on the Pi 500: locked at a −2.9 dBFS peak, and the climb only stepped it down 3 s
@@ -63,11 +65,20 @@ public:
     struct In { double t = 0; bool locked = false; double fib = 0, mer = 0, ber = 0, peakDbfs = -99, clipPct = 0; int idx = 0, ceil = 0; };
     struct Out { int idx = -1; std::string log; };   ///< idx ≥ 0 = write this rung
 
-    void reset() { ph_ = Phase::Wait; lockSince_ = -1; n_ = 0; merSum_ = berSum_ = 0; from_ = -1; pre_ = false; trimmed_ = false; preAt_ = preStep_ = -1e9; }
+    void reset() { ph_ = Phase::Wait; lockSince_ = -1; n_ = 0; merSum_ = berSum_ = 0; from_ = -1; pre_ = false; trimmed_ = false; cooling_ = false; preAt_ = preStep_ = coolStep_ = -1e9; }
+    /* ★★ A BLOCK IS ENTERED AT ITS OWN GAIN (Stuart 12-03: "if the gain holds steady rather than climb and drop then that slight
+     *  drop should only be once" — 7D was entered at 32.8 dB left over from 9A). The shim writes the block's remembered gain (or
+     *  a safe low-middle one, dabSafeStartIdx) the moment it is tuned, then calls hold(): the gain is held (the shim owns it,
+     *  VibeAGC's acquisition does not move it) until the lock settles, the pre-lock trim still guarding it — not judged for
+     *  kSeedSettleS, while the converter's one-second peak still reads the last block. */
+    static constexpr double kSeedSettleS = 1.2;
+    void hold(double t) { reset(); pre_ = true; preAt_ = t; preStep_ = t + (kSeedSettleS - kPreStepS); }
     /** Before the lock, the pre-lock trim has the gain (stepped down for a hot converter, now held): the shim owns it. */
     bool preHeld() const { return ph_ == Phase::Wait && pre_; }
     /** The converter was hot before this lock (the trim ran): the block's remembered higher gain is not jumped back to. */
     bool trimmed() const { return trimmed_; }
+    /** Stepping down a hot converter after the lock (it wants the 0.5 s cadence until under −8 dBFS). */
+    bool cooling() const { return cooling_; }
     /** The shim moved the gain itself (a remembered rung for this block): measure afresh from there, after it settles. */
     void rebase(double t) { ph_ = Phase::Base; startWindow(t + kStepSettleS); }
     Phase phase() const { return ph_; }
@@ -76,11 +87,21 @@ public:
     Out tick(const In& in) {
         Out o;
         char b[200];
-        // ★ the rail, at any phase once engaged: one rung down and stop
-        if (engaged() && in.idx > 0 && (in.clipPct >= 0.01 || in.peakDbfs > kPeakHotDbfs)) {
-            o.idx = in.idx - 1; ph_ = Phase::Done;
-            std::snprintf(b, sizeof b, "converter hot (peak %.1f dBFS, %.3f %% on the rail) — one rung down, climb stopped", in.peakDbfs, in.clipPct);
-            o.log = b; return o;
+        // ★ hot at any phase once engaged: down a rung every 0.5 s until under −8 dBFS, then held (the climb stops)
+        if (engaged()) {
+            const bool hot = in.clipPct >= 0.01 || in.peakDbfs > (cooling_ ? kPeakRoomDbfs : kPreHotDbfs);
+            if (hot && in.idx > 0) {
+                if (in.t - coolStep_ < kPreStepS) return o;   // ★ between steps: hold
+                std::snprintf(b, sizeof b, "converter hot (peak %.1f dBFS, %.3f %% on the rail) — one rung down%s, climb stopped",
+                              in.peakDbfs, in.clipPct, cooling_ ? " again" : ", on until under -8 dBFS");
+                cooling_ = true; coolStep_ = in.t; o.idx = in.idx - 1; ph_ = Phase::Done;
+                o.log = b; return o;
+            }
+            if (cooling_ && !hot) {
+                cooling_ = false;
+                std::snprintf(b, sizeof b, "converter under -8 dBFS again (peak %.1f dBFS) — holding here", in.peakDbfs);
+                o.log = b; return o;
+            }
         }
         switch (ph_) {
         case Phase::Wait: {
@@ -145,8 +166,34 @@ private:
     Phase ph_ = Phase::Wait;
     double lockSince_ = -1, winFrom_ = 0, stepAt_ = 0, merSum_ = 0, berSum_ = 0, merB_ = 0, berB_ = 0;
     int n_ = 0, from_ = -1, best_ = -1;
-    bool pre_ = false, trimmed_ = false;
-    double preAt_ = -1e9, preStep_ = -1e9;
+    bool pre_ = false, trimmed_ = false, cooling_ = false;
+    double preAt_ = -1e9, preStep_ = -1e9, coolStep_ = -1e9;
+};
+
+/** A block with no remembered gain starts here: 35 % up the radio's list (an R820T's 16.6 dB) — low-middle, so a strong block
+ *  is not hot at the start and a weak one is not deaf; the trim and the climb take it from there. Never the last block's. */
+inline int dabSafeStartIdx(int n) { return n <= 0 ? -1 : std::min(n - 1, n * 35 / 100); }
+
+/* ★★ ONLY A SETTLED GAIN IS REMEMBERED (Stuart 12-03): never a hot or an interim one (11D would have kept 1.4 dB at −4.3 dBFS).
+ *  A block's gain is stored once it has held kSettleS with the climb not cooling or on trial, the converter's peak under
+ *  −8 dBFS and nothing on the rail; and then only when it differs from what was stored. */
+class SettledGain {
+public:
+    static constexpr double kSettleS = 10.0;
+    static constexpr double kPeakDbfs = -8.0;
+    void reset() { gain_ = -999; since_ = -1; stored_ = -999; }
+    void setStored(int g) { stored_ = g; }
+    /** Returns the gain (tenths) to store now, else -1. `steady`: the climb is holding or measuring (not cooling, not on trial). */
+    int feed(double t, int gainTenth, double peakDbfs, double clipPct, bool steady) {
+        const bool good = steady && peakDbfs < kPeakDbfs && clipPct <= 0;
+        if (!good || gainTenth != gain_) { gain_ = gainTenth; since_ = good ? t : -1; return -1; }
+        if (since_ < 0) { since_ = t; return -1; }
+        if (t - since_ >= kSettleS && gainTenth != stored_) { stored_ = gainTenth; return gainTenth; }
+        return -1;
+    }
+private:
+    int gain_ = -999, stored_ = -999;
+    double since_ = -1;
 };
 
 /** The per-minute A/B line's fixed prefix — scripts/ab-rtl-agc.sh greps for it. */

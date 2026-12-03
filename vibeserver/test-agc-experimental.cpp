@@ -99,6 +99,77 @@ int main() {
         ok(!n.preHeld() && last.find("no lock in 15 s") != std::string::npos, "no lock in 15 s: the gain goes back to VibeAGC");
     }
 
+    std::printf("\n1c. Hot after the lock (11D on the Pi 500: −2.2 dBFS at 2.7 dB): down every 0.5 s until under −8, then held; again if it strengthens\n");
+    {
+        // ★ peak −2.2 dBFS at rung 10, 2.5 dB a rung (2.7 → 1.4 dB moved it −1.8 → −4.3); locked from the start; at 60 s the
+        //   signal strengthens by 5 dB. Ticks every 0.5 s (the shim's fast call while hot).
+        DabClimb c; c.reset(); int idx = 10, firstDown = -1; double boost = 0, underAt = -1, firstAt = -1; int idxAt40 = -1, steps = 0;
+        std::vector<std::string> L;
+        for (double t = 0; t < 120; t += 0.5) {
+            if (t >= 60) boost = 5.0;
+            DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 28; in.locked = true; in.fib = 1.0; in.mer = 23; in.ber = 0.001;
+            in.peakDbfs = -2.2 + 2.5 * (idx - 10) + boost;
+            const auto o = c.tick(in);
+            if (!o.log.empty()) L.push_back(o.log);
+            if (o.idx >= 0 && o.idx != idx) { if (firstAt < 0) { firstAt = t; firstDown = o.idx; } idx = o.idx; ++steps; }
+            if (t < 60 && underAt < 0 && firstAt >= 0 && -2.2 + 2.5 * (idx - 10) < DabClimb::kPeakRoomDbfs) underAt = t;
+            if (idxAt40 < 0 && t >= 40) idxAt40 = idx;
+        }
+        // the pre-lock trim takes it first (locked but not yet settled = still before the climb holds it) — either way:
+        ok(firstDown == 9, "hot: one rung down at once");
+        char b[200]; std::snprintf(b, sizeof b, "…and on, a rung per 0.5 s, until under −8 dBFS (by %.1f s) — not stopped after one rung at −4.3; settled at rung %d (%.1f dBFS, under −6)",
+                                   underAt, idxAt40, -2.2 + 2.5 * (idxAt40 - 10));
+        ok(underAt >= 0 && underAt <= 1.5 && idxAt40 >= 7 && -2.2 + 2.5 * (idxAt40 - 10) < DabClimb::kPreHotDbfs, b);
+        ok(idx == 5, "+5 dB at 60 s (the signal strengthens past −6): stepped down again until under −8 (rung 5)");
+        bool held = false; for (auto& l : L) held = held || l.find("holding here") != std::string::npos || l.find("pre-lock hot") != std::string::npos;
+        ok(held, "logged");
+        // after the lock, engaged: the same rule (not the old one-rung stop)
+        DabClimb e; e.reset(); int ei = 10;
+        for (double t = 0; t < 8; t += 0.5) { DabClimb::In in; in.t = t; in.idx = ei; in.ceil = 28; in.locked = true; in.fib = 1; in.mer = 23; in.ber = 0.001; in.peakDbfs = -12 + 2.5 * (ei - 10); auto o = e.tick(in); if (o.idx >= 0) ei = o.idx; }
+        const int before = ei;   // engaged and climbing (cool); now the signal jumps 10 dB
+        for (double t = 8; t < 14; t += 0.5) { DabClimb::In in; in.t = t; in.idx = ei; in.ceil = 28; in.locked = true; in.fib = 1; in.mer = 23; in.ber = 0.001; in.peakDbfs = -2 + 2.5 * (ei - before); auto o = e.tick(in); if (o.idx >= 0) ei = o.idx; }
+        ok(e.engaged() && -2 + 2.5 * (ei - before) < DabClimb::kPeakRoomDbfs && ei == before - 3,
+           "engaged, then 10 dB stronger (−2 dBFS): three rungs down in 1.5 s, to under −8 dBFS, climb stopped");
+    }
+
+    std::printf("\n1d. A block is entered at its own gain, held until the lock; only a settled gain is remembered\n");
+    {
+        // ★ safe low-middle start for a block with no memory (never the last block's)
+        ok(dabSafeStartIdx(29) == 10, "no memory: 35 % up an R820T's 29 rungs = rung 10 (16.6 dB), not the 32.8 dB 9A left behind");
+        ok(dabSafeStartIdx(1) == 0 && dabSafeStartIdx(0) == -1, "…bounded on a short list");
+        // ★ hold(): held from the tune, not judged on the last block's peak for 1.2 s, then the trim guards it
+        DabClimb c; c.reset(); c.hold(100.0);
+        DabClimb::In in; in.t = 100.4; in.idx = 10; in.ceil = 28; in.peakDbfs = -2.0;   // the 1 s peak still reads 9A
+        ok(c.preHeld() && c.tick(in).idx < 0, "tuned: held at once; the stale peak of the last block (−2 dBFS at 0.4 s) is not acted on");
+        in.t = 101.3;
+        ok(c.tick(in).idx == 9, "…from 1.2 s the pre-lock trim guards it: really hot → one rung down");
+        DabClimb h; h.reset(); h.hold(0); int moved = 0;
+        for (double t = 0; t < 3; t += 0.4) { DabClimb::In x; x.t = t; x.idx = 10; x.ceil = 28; x.peakDbfs = -14; if (h.tick(x).idx >= 0) ++moved; }
+        ok(moved == 0 && h.preHeld(), "a cool block: held exactly where it was tuned — no climb-and-drop before the lock");
+        for (double t = 3; t < 8; t += 0.4) { DabClimb::In x; x.t = t; x.idx = 10; x.ceil = 28; x.peakDbfs = -14; x.locked = true; x.fib = 1; x.mer = 12; x.ber = 0.03; h.tick(x); }
+        ok(h.engaged() && !h.preHeld(), "…and the lock (3 s) hands it to the climb as before");
+        // ★ SettledGain: only a settled gain is stored
+        SettledGain g; g.reset();
+        int stored = -1;
+        for (double t = 0; t < 30; t += 0.5) { const int r = g.feed(t, 14, -4.3, 0, true); if (r >= 0) stored = r; }
+        ok(stored < 0, "11D at 1.4 dB, peak −4.3 dBFS for 30 s: never stored (hot)");
+        g.reset(); stored = -1; double at = -1;
+        for (double t = 0; t < 30; t += 0.5) { const int r = g.feed(t, 197, -9.5, 0, true); if (r >= 0 && at < 0) { stored = r; at = t; } }
+        ok(stored == 197 && at >= 10.0 && at <= 10.5, "10D at 19.7 dB, peak −9.5 dBFS: stored once it has held 10 s");
+        g.reset(); stored = -1;
+        for (double t = 0; t < 30; t += 0.5) { const int r = g.feed(t, t < 5 ? 187 : 197, -9.5, 0, t >= 8 && t < 9 ? false : true); if (r >= 0) stored = r; }
+        ok(stored == 197, "a step or a trial in between restarts the 10 s — the gain it settled on is the one stored");
+        g.reset(); stored = -1;
+        for (double t = 0; t < 30; t += 0.5) { const int r = g.feed(t, 197, -9.5, t > 4 && t < 4.6 ? 0.02 : 0, true); if (r >= 0) stored = r; }
+        ok(stored == 197, "a moment on the rail restarts it too");
+        g.reset(); g.setStored(197); int again = 0;
+        for (double t = 0; t < 60; t += 0.5) if (g.feed(t, 197, -9.5, 0, true) >= 0) ++again;
+        ok(again == 0, "the same gain as remembered: not written again");
+        g.reset(); stored = -1;
+        for (double t = 0; t < 30; t += 0.5) { const int r = g.feed(t, 197, -9.5, 0, false); if (r >= 0) stored = r; }
+        ok(stored < 0, "cooling or on trial (not steady) for 30 s: never stored");
+    }
+
     std::printf("\n2. DAB tight IF\n");
     ok(kDabTightIfHz > 1536000 && kDabTightIfHz < 2048000, "1.6 MHz: wider than the 1.536 MHz ensemble, narrower than today's 2.048");
 

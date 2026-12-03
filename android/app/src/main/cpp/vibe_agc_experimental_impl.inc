@@ -61,11 +61,45 @@ int expDabGainBlk_ = -2, expDabFrom_ = -1;
 std::atomic<int> expDabNow_{-1};   ///< tenths of a dB while the climb owns the gain, else -1 (the readout's "EXP gain")
 bool expDabOwn_ = false;
 double expDabLostSince_ = -1;
-std::map<int, int> expDabBest_;    ///< block → the gain (tenths) the climb settled on there
+std::map<int, int> expDabBest_;    ///< block → the gain (tenths) the climb SETTLED on there (vibeexpagc::SettledGain)
+vibeexpagc::SettledGain expDabSettle_;
+bool expDabBestLoaded_ = false;
+/* ★★ KEPT ACROSS A RESTART, apart from DAB's own memory: "<block> <gain tenths>" lines in dab-exp-gains.txt beside DAB's
+ *  dab-gains.txt (g_dabGainFile's folder). Written only when a settled gain changes; read once, the first time it is wanted. */
+std::string expDabBestFile() const {
+    std::string f;
+    { std::lock_guard<std::mutex> lk(g_dabGainMemMtx); f = g_dabGainFile; }
+    if (f.empty()) return f;
+    const size_t slash = f.find_last_of('/');
+    return (slash == std::string::npos ? std::string(".") : f.substr(0, slash)) + "/dab-exp-gains.txt";
+}
+void expDabBestLoad() {
+    if (expDabBestLoaded_) return;
+    expDabBestLoaded_ = true;
+    const std::string f = expDabBestFile();
+    if (f.empty()) return;
+    if (FILE* fp = std::fopen(f.c_str(), "r")) {
+        char name[16]; int g = 0;
+        while (std::fscanf(fp, "%15s %d", name, &g) == 2)
+            for (size_t i = 0; i < vibedab::kBandIIICount; ++i) if (std::strcmp(vibedab::kBandIII[i].name, name) == 0) expDabBest_[int(i)] = g;
+        std::fclose(fp);
+        if (!expDabBest_.empty()) LOGI("[AGC-EXP] dab: %zu block gain(s) remembered from %s", expDabBest_.size(), f.c_str());
+    }
+}
+void expDabBestSave() {
+    const std::string f = expDabBestFile();
+    if (f.empty()) return;
+    const std::string tmp = f + ".tmp";
+    if (FILE* fp = std::fopen(tmp.c_str(), "w")) {
+        for (const auto& kv : expDabBest_) std::fprintf(fp, "%s %d\n", expBlockName(kv.first).c_str(), kv.second);
+        std::fclose(fp);
+        std::rename(tmp.c_str(), f.c_str());
+    }
+}
 void expDabRelease(const char* why) {
     if (expDabOwn_) LOGI("[AGC-EXP] dab %s: climb releases the gain at %.1f dB — %s; VibeAGC's DAB logic resumes",
                          expBlockName(expDabGainBlk_).c_str(), lastGainTenthDb / 10.0, why);
-    expDabOwn_ = false; expDabNow_ = -1; expDabFrom_ = -1; expDab_.reset(); expDabLostSince_ = -1;
+    expDabOwn_ = false; expDabNow_ = -1; expDabFrom_ = -1; expDab_.reset(); expDabLostSince_ = -1; expDabSettle_.reset();
 }
 bool expDabGain(int target) {
     if (!expDabTight_.load(std::memory_order_relaxed) && !expDabOwn_) return false;
@@ -73,17 +107,32 @@ bool expDabGain(int target) {
     const bool want = expDabTight_.load(std::memory_order_relaxed) && g_dabMode.load(std::memory_order_relaxed)
                       && !g_dabWide.load(std::memory_order_relaxed) && !g_satGainOn.load(std::memory_order_relaxed) && expRtl();
     const int blk = g_dabChannel.load();
-    if (!want || blk != expDabGainBlk_) {
-        expDabRelease(!want ? "the experiment or DAB is off" : "a new block");
-        expDabGainBlk_ = blk;
-        if (!want) return false;
-    }
+    if (!want) { expDabRelease("the experiment or DAB is off"); expDabGainBlk_ = blk; return false; }
     if (expGains_.size() <= 1) expGains_ = LocalSdrShim::instance().getTunerGains();
     const int n = int(expGains_.size());
     if (n <= 1) return false;
     int tgtIdx = 0, cur = 0, best = 1 << 30;
     for (int i = 0; i < n; i++) if (expGains_[size_t(i)] <= target) tgtIdx = i;
     for (int i = 0; i < n; i++) { const int dd = std::abs(expGains_[size_t(i)] - lastGainTenthDb); if (dd < best) { best = dd; cur = i; } }
+    /* ★★ A NEW BLOCK IS ENTERED AT ITS OWN GAIN, AT ONCE (Stuart 12-03 — vibeexpagc::DabClimb::hold): the gain this block
+     *  SETTLED at under the experiment (dab-exp-gains.txt), else a safe low-middle start — never the last block's — written
+     *  the moment it is tuned and held until the lock; the pre-lock trim still guards it if conditions changed. */
+    if (blk != expDabGainBlk_) {
+        expDabRelease("a new block");
+        expDabGainBlk_ = blk;
+        if (blk < 0) return false;
+        expDabBestLoad();
+        const auto it = expDabBest_.find(blk);
+        int j = vibeexpagc::dabSafeStartIdx(n);
+        if (it != expDabBest_.end()) { j = 0; for (int i = 0; i < n; i++) if (expGains_[size_t(i)] <= it->second) j = i; }
+        j = std::max(0, std::min(tgtIdx, j));
+        LOGI("[AGC-EXP] dab %s: tuned — starting at %.1f dB (%s), held until the lock", expBlockName(blk).c_str(), expGains_[size_t(j)] / 10.0,
+             it != expDabBest_.end() ? "where it settled last time" : "no memory yet: a safe low-middle start");
+        if (j != cur) expWriteGain(cur, j, tgtIdx, "experimental DAB: this block's own starting gain");
+        expDab_.hold(t);
+        if (it != expDabBest_.end()) expDabSettle_.setStored(it->second);
+        return true;
+    }
     const auto q = g_dab.quality();
     if (expDabOwn_ && q.fibRate <= 0.0f) {
         if (expDabLostSince_ < 0) expDabLostSince_ = t;
@@ -100,16 +149,6 @@ bool expDabGain(int target) {
         expDabOwn_ = true; expDabFrom_ = lastGainTenthDb;
         LOGI("[AGC-EXP] dab %s: locked at %.1f dB (MER %.1f dB, BER %.2f %%, peak %.1f dBFS) — the climb takes the gain", name.c_str(),
              lastGainTenthDb / 10.0, q.merDb, q.mscBer * 100, in.peakDbfs);
-        const auto it = expDabBest_.find(blk);
-        if (it != expDabBest_.end() && it->second > lastGainTenthDb && !expDab_.trimmed()) {   // ★ not back into a hot converter
-            int j = cur; for (int i = 0; i < n; i++) if (expGains_[size_t(i)] <= it->second && i <= tgtIdx) j = i;
-            if (j > cur) {
-                LOGI("[AGC-EXP] dab %s: to %.1f dB, where the climb settled here last time — judged again from there", name.c_str(), expGains_[size_t(j)] / 10.0);
-                expWriteGain(cur, j, tgtIdx, "experimental DAB climb: this block's remembered gain");
-                expDab_.rebase(t);
-                cur = j;
-            }
-        }
     }
     // ★★ before the lock: the pre-lock trim (a hot converter stepped down at once, then held) — logged as "pre-lock hot"
     if (!expDabOwn_) {
@@ -135,9 +174,17 @@ bool expDabGain(int target) {
         }
     }
     expDabNow_ = expGains_[size_t(cur)];
-    // ★ the rung a judged step settled on (Base = kept and measuring again; Done = stopped there) is this block's
-    if (!o.log.empty() && (expDab_.phase() == vibeexpagc::DabClimb::Phase::Base || expDab_.phase() == vibeexpagc::DabClimb::Phase::Done))
-        expDabBest_[blk] = expGains_[size_t(cur)];
+    // ★★ remembered only once SETTLED: held 10 s, not cooling or on trial, peak under −8 dBFS, nothing on the rail
+    {
+        const auto ph = expDab_.phase();
+        const bool steady = !expDab_.cooling() && (ph == vibeexpagc::DabClimb::Phase::Base || ph == vibeexpagc::DabClimb::Phase::Done);
+        const int g = expDabSettle_.feed(t, expGains_[size_t(cur)], in.peakDbfs, in.clipPct, steady);
+        if (g >= 0) {
+            expDabBest_[blk] = g;
+            expDabBestSave();
+            LOGI("[AGC-EXP] dab %s: %.1f dB remembered for this block (settled 10 s, peak %.1f dBFS)", name.c_str(), g / 10.0, in.peakDbfs);
+        }
+    }
     return true;
 }
 
@@ -155,7 +202,7 @@ bool expDabIf() {
 }
 
 // ══ the DAB header's readout (EXP AGC's neighbour) and the once-a-minute A/B lines ══
-double expTickAt_ = 0, expMinAt_ = 0;
+double expTickAt_ = 0, expMinAt_ = 0, expDabFastAt_ = 0;
 double expMinMer_ = 0; double expMinFib_ = 0; int expMinDabN_ = 0; uint32_t expMinAuIn0_ = 0, expMinAuBad0_ = 0; int expMinBlk_ = -1;
 // DAB time to lock, per multiplex entry
 int expDabBlk_ = -2; double expDabEnterAt_ = 0, expLockFic_ = -1, expLockAudio_ = -1; bool expLockLogged_ = false;
@@ -187,6 +234,16 @@ void expControl(const std::string& msg) {
 void expTick() {
     if (!expRtl() || !g_dabMode.load(std::memory_order_relaxed)) { expDabBlk_ = -2; expMinBlk_ = -1; return; }
     const double t = nowSecs();
+    /* ★★ THE 0.5 s STEPS NEED A 0.5 s CALL: after the lock VibeAGC's tick (and so expDabGain from it) comes every 2 s. While the
+     *  experiment already HOLDS the gain (VibeAGC's preconditions held when it took it) and a step may be due — the pre-lock
+     *  trim, or a hot converter after the lock — it is also called from here, on this same hotplug thread. Nothing else. */
+    if (expDabTight_.load(std::memory_order_relaxed) && (expDab_.preHeld() || expDab_.cooling() || g_dabChannel.load() != expDabGainBlk_
+                                                         || (expDabOwn_ && g_adcPeakDbfs.load(std::memory_order_relaxed) > vibeexpagc::DabClimb::kPreHotDbfs))
+        && t - expDabFastAt_ >= vibeexpagc::DabClimb::kPreStepS) {
+        expDabFastAt_ = t;
+        const int target = g_gainTarget.load(std::memory_order_relaxed);
+        if (target >= 0 && g_vibeAgcRtlOn.load(std::memory_order_relaxed)) expDabGain(target);
+    }
     const auto q = g_dab.quality();
     const int blk = g_dabChannel.load();
     // ── seconds from entering a multiplex to FIC sync and to the first good audio (100 ms resolution)
