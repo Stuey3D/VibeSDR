@@ -189,7 +189,7 @@ try {
   ok(await A.until(`window.__vagc.lastSent === 1 && document.querySelector('#rspVagcSeg button[data-vagc="1"]').classList.contains('on')`, 3000), 'VIBEAGC sent and lit');
   ok(await A.until(`document.getElementById('rspAgcSetVal').textContent === '−20 dBFS · VibeAGC'`, 3000), 'AGC TARGET back to VibeAGC\'s');
 
-  console.log('── a listener (not unlocked): the choice in words, no keys ──');
+  console.log('── a listener (not unlocked): the choice in words, the keys greyed (b101) ──');
   const { bsend } = await browser();
   const ctx = (await bsend('Target.createBrowserContext')).result.browserContextId;
   const tid = (await bsend('Target.createTarget', { url: 'about:blank', browserContextId: ctx })).result.targetId;
@@ -198,7 +198,10 @@ try {
   const B = await drive(`ws://127.0.0.1:${dbg}/devtools/page/${tid}`, 1);
   await B.until(`!document.getElementById('rowRspVagc').hidden && document.getElementById('rspVagcVal').textContent === 'VibeAGC'`, 6000);
   ok(await B.ev(`!document.getElementById('rowRspVagc').hidden`), 'the AGC row is there for a listener');
-  ok(await B.ev(`document.getElementById('rspVagcSeg').style.display === 'none'`), '★ …without the keys (the server would refuse them)');
+  // ★★★ b101 (Stuart 12-03): a control an admin could use is GREYED for others, not hidden — the keys stay, disabled
+  ok(await B.ev(`document.getElementById('rspVagcSeg').style.display !== 'none'
+                 && [...document.querySelectorAll('#rspVagcSeg button[data-vagc]')].every(b => b.disabled && b.classList.contains('ownerLocked'))`),
+     '★ …the keys greyed and disabled (the server would refuse them)');
   ok(await B.txt('rspVagcVal') === 'VibeAGC', `…the choice in words ("${await B.txt('rspVagcVal')}")`);
   ok(await B.txt('rspIfAgcBy') === ' · VIBEAGC', 'IF AGC · VIBEAGC for the listener too');
   await B.shot('3-listener-locked');

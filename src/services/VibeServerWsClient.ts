@@ -3136,6 +3136,16 @@ export abstract class VibeServerWsClient {
       this.callbacks.onSatLabels?.(msg);
       return;
     }
+    /* ★★★ b101 THE RX888's AGC GAIN, once a second (Stuart 12-03: the readout said 34.0 dB, the slider's resting value,
+     *  while the loop had the radio at VGA 23.1 dB, ATT 0). Its loop moves the attenuator and the VGA, not the gain
+     *  figure, and sends no `ovl` — so the live figure (VGA − ATT, the ladder's units) comes from rx888stat. Only while
+     *  its AGC runs; under manual gain the figure is the one somebody set (hwinfo gainNow). */
+    if (msg.type === 'rx888stat') {
+      const att = Number(msg.att), vga = Number(msg.vga);
+      if ((msg.agc === 1 || msg.agc === true) && Number.isFinite(att) && Number.isFinite(vga) && vga > -50)
+        this.callbacks.onHwGainNow?.(Math.round((vga - att) * 10));
+      return;
+    }
     if (msg.type === 'ovl') {
       this.callbacks.onOverload?.({
         gainTenthDb: Number(msg.gain) || 0,
@@ -3286,6 +3296,9 @@ export abstract class VibeServerWsClient {
       this.callbacks.onDabScanOk?.(msg.dabScan === true);
       // ★★★ V12: the DX LOG key beside GALLERY — absent (an older server, the owner's view lock) = no key.
       this.callbacks.onDxLogOk?.(msg.dxLog === true);
+      // ★★★ b101 which controls are the owner's, from the server's own gates (src/utils/ownerOnly.ts)
+      this.callbacks.onOwnerOnly?.(Array.isArray(msg.ownerOnly)
+        ? (msg.ownerOnly as unknown[]).filter((x): x is string => typeof x === 'string') : null);
       if (typeof msg.adminSet === 'boolean') {
         this.adminSet = msg.adminSet;
         this.adminOkNow = msg.adminOk === true;

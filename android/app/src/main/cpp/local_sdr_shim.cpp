@@ -25689,8 +25689,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             g_tunerBwHz.load(std::memory_order_relaxed),
             (g_tunerBwAuto.load(std::memory_order_relaxed)
                 && !g_dabMode.load(std::memory_order_relaxed)) ? "true" : "false",
-            LocalSdrShim::instance().currentGainTenthDb(),
-            agcShownOn() ? 1 : 0,   // ★★★ b100 a burst mode's own rule (burstAgcState), else VibeAGC
+            hwGainNowTenthDb(),          // ★★★ b101 the RX888's live figure (see hwGainNowTenthDb), as hwinfo
+            hwAgcShownOn() ? 1 : 0,   // ★★★ b101 the radio's own loop on an RX888 / USRP · b100 a burst mode's rule, else VibeAGC
             pbField.c_str());
         // ★ snprintf returns the length it WANTED — a cut config is a deaf client.
         if (cfgLen < 0 || cfgLen >= (int)sizeof buf) { LOGE("config truncated (%d)", cfgLen); return; }
@@ -26145,6 +26145,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
              *  screen as a failed password. Now the refusal goes to the socket whose request it was; with no socket (an
              *  internal caller) nobody is told. */
             if (sock) sendText(sock, "{\"type\":\"admin\",\"ok\":false,\"refused\":true}");
+            /* ★★★ b101 AND THE RADIO'S REAL STATE, so the control snaps back (Stuart 12-03, the RX888: a listener's refused
+             *  AGC toggle stayed drawn the way they had pressed it). A client paints a switch the moment it is pressed; a
+             *  refusal that says only "refused" leaves that guess standing. hwinfo is the radio's word on every control —
+             *  deferred, so a burst of refused frames (a dragged slider) costs one. */
+            if (sock) deferHwInfo(sock);
             return false;
         };
         if (type == "admin_unlock") {
@@ -29171,6 +29176,89 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
     }
 
+    /** ★★★ b101 THE OWNER-ONLY CONTROLS, SAID BY THE SERVER THAT ENFORCES THEM (Stuart 12-03, the RX888: a listener
+     *  NOT signed in saw the AGC lit and could toggle it; the server rightly ignored it). Every client used to keep its
+     *  own copy of "which controls are behind the admin password", and each copy drifted from the gates below
+     *  (adminGate, sharedGate, and the handlers' own adminNow tests) — the RX888 and USRP AGC, the dongle's gain, the
+     *  HF+ and Airspy panels and the RSP's AGC target were never on any client's list.
+     *
+     *  `ownerOnly` = the controls ON THIS RADIO, RIGHT NOW, that the server refuses unless the asker is the signed-in
+     *  admin. It does NOT depend on whether this socket is signed in — the client combines it with its own admin
+     *  state, which changes the instant an `admin` message lands (unlock, LOCK, the idle re-lock, being superseded),
+     *  so the controls follow a sign-in or sign-out without waiting for another hwinfo.
+     *  ★ The one per-socket exception is adminGate's: the machine running the server (loopback, when no password is
+     *    set or the radio is not served) passes it without signing in, so those keys are left out for that socket —
+     *    otherwise the owner at their own desk would see their controls greyed with nothing to sign into.
+     *  ★ Keys, each one a gate below:
+     *      biasT       adminGate("bias-T")               every driver (the generic handler and each panel's own)
+     *      amp         adminGate("the HackRF preamp")    hackrf
+     *      ppm         adminGate("ppm") (+ autoppm)      every driver
+     *      ppb, hostIq adminGate (ahf_control)           airspyhf
+     *      autoDirectSampling / directSampling           every driver (the second only on a locked range: perClientDsp)
+     *      vagcMode    adminGate("the AGC choice")       sdrplay
+     *      antenna     vsAntennaLocked → adminGate
+     *      frontEnd    sharedGate: on a LOCKED RANGE every front-end control (gain, AGC, the per-radio panels, the
+     *                  aerial) is the admin's — `gain`, `agc`, rsp/ahf/airspy/hackrf_control, rsp_agc_restart
+     *      sampleRate  the owner's rate pin, or a shared dial (adminNow)
+     *      tunerbw     a shared dial, or a locked range with several listeners (adminNow)
+     *      agcSet      the owner's AGC-target lock (sdrplay, adminNow)
+     *      notch       automatic notching, or notches reserved by the owner (sdrplay, adminNow)
+     *  Absent (an older server) = the client keeps the rules it had. An Icom answers its own controls (icomControl),
+     *  so frontEnd is not listed for one. */
+    /** ★★★ b101 THE GAIN THE RADIO IS AT NOW, for hwinfo `gainNow` (Stuart 12-03, the RX888 at 5980 kHz: the deck chip
+     *  and the GAIN slider read "34.0 dB" while its AGC STATUS line said VGA 23.1 dB, ATT 0). lastGainTenthDb is the
+     *  last figure SOMEBODY SET — on an RX888 the restored start-up step (the ladder's top, 34 dB) — and its VibeAGC
+     *  moves the ladder step itself without ever writing it back. Rx888Source::gainTenthDb() is the step the loop has
+     *  the radio on (VGA − ATT, the same figure as rx888stat's att / vga), so that is what the clients are told.
+     *  Every other radio is unchanged: the RTL's VibeAGC writes lastGainTenthDb as it moves (and sends `ovl`). */
+    int hwGainNowTenthDb() {
+        if (useRx888() && rx888) return rx888->gainTenthDb();
+        return LocalSdrShim::instance().currentGainTenthDb();
+    }
+    /** ★★★ b101 hwinfo `agc` — is an automatic gain driving THIS radio? It read g_vibeAgcRtlOn (the dongle's VibeAGC) on
+     *  every radio, so on an RX888 it said nothing true about the radio's own loop: the deck chip appeared and vanished
+     *  with an unrelated flag. An RX888 answers with its loop (hwAgc); a USRP with the AD9361's AGC (gain AUTO on a radio
+     *  that has one). */
+    bool hwAgcShownOn() {
+        if (useRx888() && rx888) return rx888->hwAgc();
+        if (useUsrp() && usrp) return usrp->hasHwAgc() && LocalSdrShim::instance().currentGainTenthDb() < 0;
+        return agcShownOn();
+    }
+
+    std::string ownerOnlyJson(const std::shared_ptr<net::Socket>& sock) {
+        bool needed;
+        { std::lock_guard<std::mutex> lk(g_vsAdminMtx); needed = !g_vsAdminSecret.empty(); }
+        // ★ adminGate's loopback passes, exactly as it writes them (no password, or not serving)
+        const bool loopOwner = sock && isLoopback(sock->peerAddress()) && (!needed || !g_serveOnLan.load());
+        auto& S = LocalSdrShim::instance();
+        const bool rsp = S.isSdrplay(), ahf = S.isAirspyHf(), hrf = S.isHackRf();
+        const bool icom = useIcom();
+        const bool lockedRange = g_vsLockedCentre.load() > 0.0;
+        std::vector<const char*> k;
+        if (!loopOwner) {
+            // ★ The generic handlers (biasT, ppm / autoppm, autoDirectSampling, directSampling) gate on EVERY driver, so
+            //   they are listed on every driver; a client draws a control only where the radio has one.
+            if (!icom) {
+                k.push_back("biasT");
+                k.push_back("ppm");
+                k.push_back("autoDirectSampling");
+                if (perClientDsp()) k.push_back("directSampling");
+            }
+            if (hrf) k.push_back("amp");
+            if (ahf) { k.push_back("ppb"); k.push_back("hostIq"); }
+            if (rsp) k.push_back("vagcMode");
+            if (vsAntennaLocked()) k.push_back("antenna");
+            if (lockedRange && !icom) k.push_back("frontEnd");
+        }
+        if (!ahf && !icom && (g_vsRateLock.load() || vsSharedDial())) k.push_back("sampleRate");
+        if (!icom && (vsSharedDial() || (lockedRange && g_vsMaxUsers.load() > 1))) k.push_back("tunerbw");
+        if (rsp && g_rspAgcSetLock.load()) k.push_back("agcSet");
+        if (rsp && (vsAutoNotchOn() || !vsUserNotchAllowed())) k.push_back("notch");
+        std::string out = ",\"ownerOnly\":[";
+        for (size_t i = 0; i < k.size(); ++i) { if (i) out += ','; out += '"'; out += k[i]; out += '"'; }
+        return out + "]";
+    }
+
     void sendHwInfo(const std::shared_ptr<net::Socket>& sock) {
         std::vector<int> gains = LocalSdrShim::instance().getTunerGains();
         // ★★★ THE OWNER'S CEILING TRAVELS WITH THE HARDWARE INFO. A cap the client does not know
@@ -29258,8 +29346,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                       //    value the radio isn't using" — was right about the problem and wrong
                       //    about which end should move. The radio is the authority on its own
                       //    gain; the slider follows it.
-                      + ",\"gainNow\":" + std::to_string(
-                            LocalSdrShim::instance().currentGainTenthDb())
+                      + ",\"gainNow\":" + std::to_string(hwGainNowTenthDb())   // ★★★ b101 the RX888's LIVE figure
                       // ★ Direct sampling IN FORCE now (auto switches it at the crossover): the tuner
                       //   gain is bypassed and VibeAGC stands down — see overloadTick.
                       /* ★★★ THE RECEIVER'S OWN CLOCK — its UTC offset and what it calls its zone.
@@ -29315,7 +29402,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                       //     working (Stuart: "not seeing the current gain in the status bar").
                       //     Events say what just happened; hwinfo says what IS, and a readout is a
                       //     state.
-                      + ",\"agc\":" + (agcShownOn() ? "1" : "0")   // ★★★ b100 ISM / ADS-B / AIS…: the mode's own rule (burstAgcState)
+                      + ",\"agc\":" + (hwAgcShownOn() ? "1" : "0")   // ★★★ b101 the radio's own loop on an RX888 / USRP · b100 ISM / ADS-B / AIS…: the mode's own rule (burstAgcState)
                       /* ★★★ THE DONGLE'S OWN DIGITAL AGC — THE ONE THE BUTTON ACTUALLY COMMANDS.
                        *     `agc` above is VibeAGC (g_vibeAgcRtlOn). The client's AGC toggle sends {"type":"agc"}, and
                        *     THAT handler calls setAgc() — the RTL2832's DIGITAL AGC. So one button READ one AGC
@@ -29551,6 +29638,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
           aset = aset && g_serveOnLan.load();   // ★ not serving: nothing is protected — see gainLockedAt
           j += std::string(",\"adminSet\":") + (aset ? "true" : "false");
           j += std::string(",\"adminOk\":")  + (adminNow(sock) ? "true" : "false"); }
+        j += ownerOnlyJson(sock);   // ★★★ b101 WHICH controls are the owner's, from the gates themselves (see ownerOnlyJson)
         // ★★ V12: may THIS listener scan Band III for DAB (dabBandScanWhyNot)? Absent = no, so an older server draws nothing.
         if (dabBandScanWhyNot(sock).empty()) j += ",\"dabScan\":true";
         // ★★★ V12: the DX Log is offered here (dxLogOffered) — absent = no DX LOG key; an older client never looks for it

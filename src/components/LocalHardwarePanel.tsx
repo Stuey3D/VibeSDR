@@ -26,6 +26,7 @@ import {
   icomFilterWidths, fmtWidth, fmtSpan, fmtAtt, fmtPreamp, rfGainPct, icomBanner,
 } from '../services/icomRadio';
 import { useRenderBank } from '../utils/renderBank';
+import { ownerLocked, antennaOwnerLocked, ownerOnlyTip, type OwnerKey } from '../utils/ownerOnly';   // ★★★ b101
 import {
   CONVERTER_PRESETS, type ConverterProfile, V4_WARNING,
   fromPreset, isIdentity, outputRange, presetById,
@@ -216,6 +217,9 @@ export interface LocalHardwarePanelProps {
   ifOwnerOnly?: boolean;
   adminSet?: boolean;
   adminOk?: boolean;
+  /** ★★★ b101 hwinfo `ownerOnly` — the controls on this radio the server refuses unless signed in as admin
+   *  (src/utils/ownerOnly.ts). null/absent = an older server: the panel keeps the rules it had. */
+  ownerOnly?: string[] | null;
   /** Password entered by the user. Resolving it to a nonce+HMAC is the screen's job. */
   onAdminUnlock?: (password: string) => void;
   /** Set when the server refused something, so the panel can say why rather than sit there. */
@@ -540,7 +544,25 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
   const canRate      = isAdmin || !(p.lockedRate && p.lockedRate > 0);
   /* ★ Nothing left but the password box. Then the panel does not pretend to be a control panel:
    *  it says what it is and puts the cursor where the only useful action is. */
-  const nothingForUser = !canProtected && !canGain && !canRate;
+  /* ★★★ b101 THE SERVER'S OWN LIST OF OWNER-ONLY CONTROLS (Stuart 12-03: on the RX888 a listener who was not signed in
+   *  saw the AGC lit and could toggle it — the server ignored it). Each control asks for its own key; the signed-in admin
+   *  is never locked. An older server (no list) keeps this panel's old rule for each (`locked`, or nothing). Such a
+   *  control is GREYED, not hidden — an admin could use it, so the listener sees it is there and why it will not move
+   *  ("Owner only: sign in as ADMIN"). */
+  const ownSet       = p.ownerOnly ? new Set(p.ownerOnly) : null;
+  const ownerLk      = (k: OwnerKey, legacy: boolean) => ownerLocked(ownSet, k, isAdmin, legacy);
+  const frontLocked  = ownerLk('frontEnd', false);     // the locked range's front end (the server's sharedGate)
+  const biasLocked   = ownerLk('biasT', locked);
+  const ampLocked    = ownerLk('amp', locked);
+  const ppmLocked    = ownerLk('ppm', locked);
+  const dsLocked     = ownerLk('directSampling', locked);
+  const autoDsLocked = ownerLk('autoDirectSampling', locked);
+  const vagcLocked   = ownerLk('vagcMode', locked);
+  const digAgcLocked = ownerLk('frontEnd', locked);   // ★ {type:'agc'} is sharedGate on the server, not adminGate
+  const rateOwner    = ownerLk('sampleRate', false);  // ★ the owner's rate pin, or a shared dial
+  const antLocked    = antennaOwnerLocked(ownSet, isAdmin, !!p.radio?.antennaLocked);
+  const ownerTip     = ownerOnlyTip(!!p.adminSet);
+  const nothingForUser = !canProtected && (!canGain || frontLocked) && (!canRate || rateOwner);
   const isRtl = !p.radio || p.radio.driver === 'rtl';
 
   // ★ One flat focus order over everything on the panel, claimed during render in JSX order —
@@ -615,6 +637,11 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
     slots.current.push(p.askLocked ? () => p.onAskLockedTouch?.() : run);
     return idx === i;
   };
+  /** ★★★ b101 a pad / key slot on an owner-locked control: it still takes its place in the order (the ring shows where
+   *  the highlight is), and Enter does nothing — the same as a touch on the greyed control. */
+  const noSlot = (_run: () => void) => slot(() => {});
+  const slotIf = (lk: boolean) => (lk ? noSlot : slot);
+  const gslot = slotIf(frontLocked);
   /* ★★★ beta97 THE BODY ALONE, INLINE (Stuart, build 587: "gain controls bring up the main menu instead") — the map TUNE card's
    *  ⌄ draws these same controls in place, never this sheet over the map. `visible` stays false there, so the panel's own
    *  keys stay off (the card is the pad's scope). */
@@ -754,6 +781,15 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
               sees the figure you leave here, and cannot change it.
             </Text>
           )}
+          {/* ★★★ b101 ON A LOCKED RANGE THE FRONT END IS THE OWNER'S (the server's sharedGate): greyed, never hidden, with
+              the reason — every gain, AGC and per-radio control below. The RX888's VibeAGC switch was live here. */}
+          {canGain && frontLocked && (
+            <Text style={[styles.note, { marginTop: 12 }]}>
+              {ownerTip}. On this shared receiver the gain and the AGC are set by its owner for everybody listening.
+            </Text>
+          )}
+          <View pointerEvents={frontLocked ? 'none' : 'auto'} style={frontLocked ? { opacity: 0.45 } : undefined}
+                accessibilityState={frontLocked ? { disabled: true } : undefined}>
           {canGain && (isAhf ? (
             <>
               <Text style={styles.section}>GAIN — {p.radio?.model || 'Airspy HF+'}</Text>
@@ -770,7 +806,7 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
               {p.radio?.agcThreshold && (
                 <>
                   <Text style={styles.section}>AGC THRESHOLD</Text>
-                  <Seg slot={slot} options={[false, true]} value={!!p.ahfAgcHigh}
+                  <Seg slot={gslot} options={[false, true]} value={!!p.ahfAgcHigh}
                        onChange={(v) => p.onAhfAgcThreshold?.(v)}
                        fmt={(v) => (v ? 'High' : 'Low')} />
                   <Text style={styles.note}>
@@ -899,11 +935,13 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
                   the setup page. AUTO = VibeAGC with the OpenRSP driver, the SDRplay's own with the official API; the
                   note says which. Owner-only, the bias-T gate (canProtected; the server's adminGate refuses anyone
                   else) — a listener sees the choice in words. Drawn only when the server reports radio.vagcMode. */}
-              {typeof p.radio?.vagcMode === 'number' && (canProtected && p.onRspVagcMode ? (
+              {typeof p.radio?.vagcMode === 'number' && (p.onRspVagcMode ? (
                 <>
-                  <Text style={styles.section}>AGC</Text>
-                  <Seg slot={slot} options={VAGC_KEYS.map((k) => k.mode)} value={p.radio.vagcMode}
-                       onChange={(m) => p.onRspVagcMode?.(m)}
+                  <Text style={styles.section}>AGC{vagcLocked ? ` — ${ownerTip}` : ''}</Text>
+                  {/* ★★★ b101 greyed for a listener (was the choice in words only) — the owner's, the server's adminGate */}
+                  <Seg slot={slotIf(frontLocked || vagcLocked)} options={VAGC_KEYS.map((k) => k.mode)} value={p.radio.vagcMode}
+                       disabled={() => vagcLocked}
+                       onChange={(m) => { if (!vagcLocked) p.onRspVagcMode?.(m); }}
                        fmt={(m) => VAGC_KEYS.find((k) => k.mode === m)?.label ?? String(m)} />
                   <Text style={styles.note}>
                     {vagcAutoNote(p.radio.vagcMode, !!p.radio.vagcAuto)
@@ -1111,15 +1149,15 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
                       adding one to a component five other panels share — to fix a control nobody
                       here can test — is a change with a wider blast radius than the feature. The
                       notch rows above grey out the same way. */}
-                  <View pointerEvents={p.radio.antennaLocked && !isAdmin ? 'none' : 'auto'}
-                        style={p.radio.antennaLocked && !isAdmin ? { opacity: 0.45 } : null}>
+                  <View pointerEvents={antLocked ? 'none' : 'auto'}
+                        style={antLocked ? { opacity: 0.45 } : null}>
                     {/* ★★ b101 named or covered → one aerial per line, as the menu and the web client draw it. */}
                     {useAerialList(portNamesFrom(p.radio.antennaNames), p.radio.antennas) ? (
                       <View style={{ gap: 6 }}>
                         {aerialRows(p.radio.antennas, portNamesFrom(p.radio.antennaNames), coverageFrom(p.radio.antennaPorts),
                                     p.antennaFreqHz ?? 0, p.radio.antenna ?? p.radio.antennas[0]).map((r) => {
                           const status = aerialStatus(r);
-                          const on = slot(() => p.onRspAntenna?.(r.port));
+                          const on = gslot(() => p.onRspAntenna?.(r.port));
                           return (
                             <TouchableOpacity key={r.port} onPress={() => p.onRspAntenna?.(r.port)}
                               accessibilityRole="button" accessibilityState={{ selected: r.inUse }}
@@ -1141,7 +1179,7 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
                         })}
                       </View>
                     ) : (
-                    <Seg slot={slot}
+                    <Seg slot={gslot}
                       options={p.radio.antennas}
                       value={p.radio.antenna ?? p.radio.antennas[0]}
                       onChange={(v) => p.onRspAntenna?.(String(v))}
@@ -1149,8 +1187,8 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
                     )}
                   </View>
                   <Text style={styles.note}>
-                    {p.radio.antennaLocked && !isAdmin
-                      ? 'The server owner has locked the aerial. You can still see which is in use.'
+                    {antLocked
+                      ? `${ownerTip}. You can still see which aerial is in use.`
                       : 'Which socket the radio listens on. Everyone hears the change.'}
                     {coverageFrom(p.radio.antennaPorts)?.auto ? ' The server switches aerial by itself as you tune.' : ''}
                   </Text>
@@ -1182,30 +1220,33 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
                   correct the clock from the app at all. Same gate as the dongle's rows (canProtected: owner /
                   unlocked), and bias-T only on a model that HAS one (radio.biasT — never on an RSP1). The
                   state is the RADIO's (radio.biasTOn), never this phone's guess. */}
-              {canProtected && p.radio?.biasT && (() => {
+              {p.radio?.biasT && (() => {
                 // ★ A pad or key reaches it too: Enter flips it, the row carries the ring (the Seg pattern).
-                const on = slot(() => p.onRspBiasT?.(!p.radio?.biasTOn));
+                // ★★★ b101 greyed for a listener (was hidden): the owner's (adminGate), with the reason on the row
+                const on = slotIf(frontLocked || biasLocked)(() => p.onRspBiasT?.(!p.radio?.biasTOn));
                 return (
                 <View style={[styles.toggleRow, on && kbNav && { borderColor: focusC.ring, borderWidth: 2, borderRadius: 8 }]}>
                   <Text style={styles.toggleLabel}>Bias-T (antenna power)</Text>
+                  {biasLocked && <Text style={styles.note}>{ownerTip}</Text>}
                   {/* nav-registered: the row above is this switch's slot (Enter toggles), ring on the row */}
                   {p.radio?.biasTOn === undefined
                     ? <Text style={styles.note}>not reported</Text>
-                    : <Switch value={!!p.radio?.biasTOn}
+                    : <Switch value={!!p.radio?.biasTOn} disabled={biasLocked}
                         onValueChange={(v) => p.onRspBiasT?.(v)}
                         trackColor={{ true: K.abtn, false: '#444' }} thumbColor={p.radio?.biasTOn ? K.gold : '#ccc'} />}
                 </View>
                 );
               })()}
-              {canProtected && p.ppm !== undefined && (
+              {p.ppm !== undefined && (
                 <>
-                  <Text style={styles.section}>FREQUENCY CORRECTION (PPM)</Text>
+                  <Text style={styles.section}>FREQUENCY CORRECTION (PPM){ppmLocked ? ` — ${ownerTip}` : ''}</Text>
                   {/* nav-registered: both steppers take a slot() in their style, as the dongle's ppm row does */}
-                  <View style={styles.stepperRow}>
-                    <TouchableOpacity style={[styles.stepBtn, slot(() => p.onPpm((p.ppm ?? 0) - 1)) && kbNav && { borderColor: focusC.ring, borderWidth: 2 }]} onPress={() => p.onPpm((p.ppm ?? 0) - 1)}><Text style={styles.stepBtnTxt}>−</Text></TouchableOpacity>
+                  {/* ★★★ b101 greyed for a listener (was hidden): the owner's (adminGate "ppm") */}
+                  <View style={[styles.stepperRow, ppmLocked && { opacity: 0.45 }]} pointerEvents={ppmLocked ? 'none' : 'auto'}>
+                    <TouchableOpacity disabled={ppmLocked} style={[styles.stepBtn, slotIf(frontLocked || ppmLocked)(() => p.onPpm((p.ppm ?? 0) - 1)) && kbNav && { borderColor: focusC.ring, borderWidth: 2 }]} onPress={() => p.onPpm((p.ppm ?? 0) - 1)}><Text style={styles.stepBtnTxt}>−</Text></TouchableOpacity>
                     {/* nav-registered: slot() in the style below */}
                     <Text style={styles.stepVal}>{p.ppm > 0 ? `+${p.ppm}` : p.ppm} ppm</Text>
-                    <TouchableOpacity style={[styles.stepBtn, slot(() => p.onPpm((p.ppm ?? 0) + 1)) && kbNav && { borderColor: focusC.ring, borderWidth: 2 }]} onPress={() => p.onPpm((p.ppm ?? 0) + 1)}><Text style={styles.stepBtnTxt}>+</Text></TouchableOpacity>
+                    <TouchableOpacity disabled={ppmLocked} style={[styles.stepBtn, slotIf(frontLocked || ppmLocked)(() => p.onPpm((p.ppm ?? 0) + 1)) && kbNav && { borderColor: focusC.ring, borderWidth: 2 }]} onPress={() => p.onPpm((p.ppm ?? 0) + 1)}><Text style={styles.stepBtnTxt}>+</Text></TouchableOpacity>
                   </View>
                 </>
               )}
@@ -1263,7 +1304,7 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
                 </>
               ) : (<>
               <Text style={styles.section}>GAIN MODE</Text>
-              <Seg slot={slot} options={[0, 1, 2]}
+              <Seg slot={gslot} options={[0, 1, 2]}
                    value={aspMode}
                    onChange={(v) => p.onAspGainMode?.(Number(v))}
                    fmt={(v) => (v === 0 ? 'Sensitive' : v === 1 ? 'Linear' : 'Free')} />
@@ -1357,9 +1398,9 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
               </>)}
 
               <View style={styles.toggleRow}>
-                <Text style={styles.toggleLabel}>Bias-T (4.5V antenna power){locked ? ' — owner only' : ''}</Text>
+                <Text style={styles.toggleLabel}>Bias-T (4.5V antenna power){biasLocked ? ` — ${ownerTip}` : ''}</Text>
                 <Switch value={!!p.aspBiasT} onValueChange={(v) => p.onAspBiasT?.(v)}
-                  disabled={locked}
+                  disabled={biasLocked}
                   trackColor={{ true: K.abtn, false: '#444' }} thumbColor={p.aspBiasT ? K.gold : '#ccc'} />
               </View>
               {p.radio?.hasPacking && (
@@ -1393,9 +1434,9 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
                   an aerial can kill it. ★★ AND THE TELL IS BACKWARDS: a blown amp acts as an
                   ATTENUATOR, so switching it ON makes the band go quieter. */}
               <View style={styles.toggleRow}>
-                <Text style={styles.toggleLabel}>RF amp (+14 dB){locked ? ' — owner only' : ''}</Text>
+                <Text style={styles.toggleLabel}>RF amp (+14 dB){ampLocked ? ` — ${ownerTip}` : ''}</Text>
                 <Switch value={!!p.hrfAmp} onValueChange={(v) => p.onHrfAmp?.(v)}
-                  disabled={locked}
+                  disabled={ampLocked}
                   trackColor={{ true: K.abtn, false: '#444' }} thumbColor={p.hrfAmp ? K.gold : '#ccc'} />
               </View>
               <Text style={styles.note}>
@@ -1453,9 +1494,9 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
               {/* ★ Bias-T, owner-only for the reason it is everywhere else: feeding voltage into
                   somebody else's feedline is not a listener's decision. */}
               <View style={styles.toggleRow}>
-                <Text style={styles.toggleLabel}>Bias-T (3.3 V){locked ? ' — owner only' : ''}</Text>
+                <Text style={styles.toggleLabel}>Bias-T (3.3 V){biasLocked ? ` — ${ownerTip}` : ''}</Text>
                 <Switch value={!!p.hrfBiasT} onValueChange={(v) => p.onHrfBiasT?.(v)}
-                  disabled={locked}
+                  disabled={biasLocked}
                   trackColor={{ true: K.abtn, false: '#444' }} thumbColor={p.hrfBiasT ? K.gold : '#ccc'} />
               </View>
               <Text style={styles.note}>
@@ -1475,7 +1516,7 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
                           ink={gainSliderInk(gt)} />
               {!!p.radio?.hwAgc && (() => {
                 // ★ A pad or key reaches it too: Enter flips it, the row carries the ring (the bias-T row's pattern).
-                const on = slot(() => p.onAuto(!p.radio?.agcOn));
+                const on = gslot(() => p.onAuto(!p.radio?.agcOn));
                 return (
                 <View style={[styles.toggleRow, on && kbNav && { borderColor: focusC.ring, borderWidth: 2, borderRadius: 8 }]}>
                   <Text style={styles.toggleLabel}>The radio's own AGC (AD9361)</Text>
@@ -1517,6 +1558,7 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
                           onAuto={p.onAuto} onGain={p.onGain} vibeAgc ink={gainSliderInk(gt)} />
             </>
           ))}
+          </View>
           {p.isSpy && <Text style={styles.note}>
             The SpyServer protocol sends a gain step, not a dB value — the labels are
             this receiver's nearest published gains. There is no auto-gain over the wire.
@@ -1539,6 +1581,12 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
           ) : p.adsbOn ? (
             <Text style={styles.note}>
               {`${(p.sampleRate / 1e6).toFixed(p.sampleRate % 1e6 === 0 ? 1 : 3).replace(/0+$/, '').replace(/\.$/, '.0')}M — held by ADS-B while it runs. Leave ADS-B to change it.`}
+            </Text>
+          ) : rateOwner ? (
+            // ★★★ b101 the owner's rate pin, or a shared dial (ownerOnly sampleRate): the server drops a listener's choice,
+            //     so the rate is a readout here — as the web client shows it — rather than a picker that does nothing.
+            <Text style={styles.note}>
+              {`${(p.sampleRate / 1e6).toFixed(p.sampleRate % 1e6 === 0 ? 1 : 3).replace(/0+$/, '').replace(/\.$/, '.0')}M — ${ownerTip}.`}
             </Text>
           ) : p.lockedRate && p.lockedRate > 0 ? (
             // The SERVER pinned the rate — it IGNORES a sampleRate message outright.
@@ -1789,23 +1837,26 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
           {p.afc?.available && <>
             <Text style={styles.section}>AUTOMATIC FREQUENCY CORRECTION</Text>
             <Text style={[styles.note, p.afc.state === 'suspended' && { color: '#ff6b6b' }]}>{afcLine(p.afc)}</Text>
-            {canProtected && p.onAfcReset && p.onAfcOn && (
-              <View style={styles.stepperRow}>
+            {/* ★★★ b101 greyed for a listener (was hidden): the owner's, gated as the ppm is (adminGate "ppm") */}
+            {p.onAfcReset && p.onAfcOn && (
+              <View style={[styles.stepperRow, ppmLocked && { opacity: 0.45 }]} pointerEvents={ppmLocked ? 'none' : 'auto'}>
                 {(p.afc.state === 'applied' || p.afc.state === 'checking' || p.afc.state === 'suspended') && (
-                  <TouchableOpacity style={[styles.afcBtn, slot(() => p.onAfcReset?.()) && kbNav && { borderColor: focusC.ring, borderWidth: 2 }]} onPress={() => p.onAfcReset?.()}><Text style={styles.stepBtnTxt}>Reset</Text></TouchableOpacity>
+                  <TouchableOpacity disabled={ppmLocked} style={[styles.afcBtn, slotIf(ppmLocked)(() => p.onAfcReset?.()) && kbNav && { borderColor: focusC.ring, borderWidth: 2 }]} onPress={() => p.onAfcReset?.()}><Text style={styles.stepBtnTxt}>Reset</Text></TouchableOpacity>
                 )}
-                <TouchableOpacity style={[styles.afcBtn, slot(() => p.onAfcOn?.(!p.afc?.on)) && kbNav && { borderColor: focusC.ring, borderWidth: 2 }]} onPress={() => p.onAfcOn?.(!p.afc?.on)}><Text style={styles.stepBtnTxt}>{p.afc.on ? 'Turn off' : 'Turn on'}</Text></TouchableOpacity>
+                <TouchableOpacity disabled={ppmLocked} style={[styles.afcBtn, slotIf(ppmLocked)(() => p.onAfcOn?.(!p.afc?.on)) && kbNav && { borderColor: focusC.ring, borderWidth: 2 }]} onPress={() => p.onAfcOn?.(!p.afc?.on)}><Text style={styles.stepBtnTxt}>{p.afc.on ? 'Turn off' : 'Turn on'}</Text></TouchableOpacity>
               </View>
             )}
-            <Text style={styles.note}>If tuning looks off on this radio, turn this off to return to your manual setting.</Text>
+            <Text style={styles.note}>{ppmLocked ? `${ownerTip}. ` : ''}If tuning looks off on this radio, turn this off to return to your manual setting.</Text>
           </>}
 
           {/* ★ DONGLE-ONLY from here: PPM (the HF+ calibrates in parts per BILLION, and that
               control is admin-gated), bias-T, the RTL2832's digital AGC and direct sampling
               are all properties of an RTL dongle. Showing them for another radio is how the
               panel became a hybrid of two receivers. */}
-          {!p.isSpy && isRtl && canProtected && !p.radio?.noHwGain && <>
-          <Text style={styles.section}>FREQUENCY CORRECTION (PPM)</Text>
+          {/* ★★★ b101 GREYED FOR A LISTENER, NOT HIDDEN (Stuart 12-03): each row asks the server's list for its own key —
+              ppm / bias-T / direct sampling are adminGate; the RTL2832's digital AGC is the front end (sharedGate). */}
+          {!p.isSpy && isRtl && !p.radio?.noHwGain && <>
+          <Text style={styles.section}>FREQUENCY CORRECTION (PPM){ppmLocked ? ` — ${ownerTip}` : ''}</Text>
           {/* ★★ A VALUE THE SERVER HAS NOT STATED IS SHOWN AS UNKNOWN, never as this phone's guess —
               a stepper reading "0 ppm", a bias-T switch reading OFF, on a radio at +12 with DC on its
               feedline is the lie these rows were hidden for once already. Current servers state
@@ -1813,31 +1864,33 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
           {p.ppm === undefined ? (
             <Text style={styles.note}>Not reported by this server — it is set on the server itself.</Text>
           ) : (
-          <View style={styles.stepperRow}>
-            <TouchableOpacity style={[styles.stepBtn, slot(() => p.onPpm((p.ppm ?? 0) - 1)) && kbNav && { borderColor: focusC.ring, borderWidth: 2 }]} onPress={() => p.onPpm((p.ppm ?? 0) - 1)}><Text style={styles.stepBtnTxt}>−</Text></TouchableOpacity>
+          <View style={[styles.stepperRow, ppmLocked && { opacity: 0.45 }]} pointerEvents={ppmLocked ? 'none' : 'auto'}>
+            <TouchableOpacity disabled={ppmLocked} style={[styles.stepBtn, slotIf(ppmLocked)(() => p.onPpm((p.ppm ?? 0) - 1)) && kbNav && { borderColor: focusC.ring, borderWidth: 2 }]} onPress={() => p.onPpm((p.ppm ?? 0) - 1)}><Text style={styles.stepBtnTxt}>−</Text></TouchableOpacity>
             <Text style={styles.stepVal}>{p.ppm > 0 ? `+${p.ppm}` : p.ppm} ppm</Text>
-            <TouchableOpacity style={[styles.stepBtn, slot(() => p.onPpm((p.ppm ?? 0) + 1)) && kbNav && { borderColor: focusC.ring, borderWidth: 2 }]} onPress={() => p.onPpm((p.ppm ?? 0) + 1)}><Text style={styles.stepBtnTxt}>+</Text></TouchableOpacity>
+            <TouchableOpacity disabled={ppmLocked} style={[styles.stepBtn, slotIf(ppmLocked)(() => p.onPpm((p.ppm ?? 0) + 1)) && kbNav && { borderColor: focusC.ring, borderWidth: 2 }]} onPress={() => p.onPpm((p.ppm ?? 0) + 1)}><Text style={styles.stepBtnTxt}>+</Text></TouchableOpacity>
           </View>
           )}
 
           <View style={styles.toggleRow}>
-            <Text style={styles.toggleLabel}>Bias-T (5V antenna power)</Text>
+            <Text style={styles.toggleLabel}>Bias-T (5V antenna power){biasLocked ? ` — ${ownerTip}` : ''}</Text>
             {p.biasTee === undefined
               ? <Text style={styles.note}>not reported</Text>
-              : <Switch value={p.biasTee} onValueChange={p.onBiasTee} trackColor={{ true: K.abtn, false: '#444' }} thumbColor={p.biasTee ? K.gold : '#ccc'} />}
+              : <Switch value={p.biasTee} onValueChange={p.onBiasTee} disabled={biasLocked} trackColor={{ true: K.abtn, false: '#444' }} thumbColor={p.biasTee ? K.gold : '#ccc'} />}
           </View>
           <View style={styles.toggleRow}>
-            <Text style={styles.toggleLabel}>RTL2832 digital AGC</Text>
+            <Text style={styles.toggleLabel}>RTL2832 digital AGC{digAgcLocked ? ` — ${ownerTip}` : ''}</Text>
             {p.agc === undefined
               ? <Text style={styles.note}>not reported</Text>
-              : <Switch value={p.agc} onValueChange={p.onAgc} trackColor={{ true: K.abtn, false: '#444' }} thumbColor={p.agc ? K.gold : '#ccc'} />}
+              : <Switch value={p.agc} onValueChange={p.onAgc} disabled={digAgcLocked} trackColor={{ true: K.abtn, false: '#444' }} thumbColor={p.agc ? K.gold : '#ccc'} />}
           </View>
 
-          <Text style={styles.section}>DIRECT SAMPLING</Text>
-          <Seg slot={slot}
+          <Text style={styles.section}>DIRECT SAMPLING{(dsLocked && autoDsLocked) ? ` — ${ownerTip}` : ''}</Text>
+          <Seg slot={slotIf(dsLocked && autoDsLocked)}
                options={DS_MODES.filter(d => d.value >= 0 || !!p.onAutoDs).map(d => d.value)}
                value={p.autoDs ? -1 : p.directSampling}
+               disabled={(v) => (v === -1 ? autoDsLocked : dsLocked || (!!p.autoDs && autoDsLocked))}
                onChange={(v) => {
+                 if (v === -1 ? autoDsLocked : dsLocked || (!!p.autoDs && autoDsLocked)) return;   // ★ b101 the owner's
                  if (v === -1) { p.onAutoDs?.(true); return; }
                  if (p.autoDs) p.onAutoDs?.(false);
                  p.onDirectSampling(v);

@@ -25,6 +25,7 @@ import { chipHex } from '../services/adsbList';   // ★ beta96 stage 6 the live
 import { liveChrome, livePresent, liveChips, liveProfile, liveTabs, liveTabPick, aircraftOrder, msgFeedUpdate, msgFilter, avSnrByKey, avLayerOf, shipLayerOf,
          AV_ID, SHIP_ID, TAB_LABEL, LIVE_CHIP_COLOUR, type LiveLayerId, type LiveMode, type LiveTab, type AircraftSort, type LiveMsg } from '../services/liveMaps';   // ★ V12 2026-11-16 the AVIATION MAP
 import { setClientMapRows, mapRowsFromDeviceClass } from '../utils/mapCeiling';   // ★★ beta98-2 the map ceiling from this device's RAM
+import { ownerLocked } from '../utils/ownerOnly';   // ★★★ b101 the owner-only controls, from the server's hwinfo list
 import { digiStationsSanitise, digiStationsMerge, digiStationRows, digiTotalsOf, type StoredStation, type DigiTotals } from '../services/digiStations';   // ★ beta90 the DIGI MODES MAP
 import type { LogRadio } from '../utils/logRadio';   // ★ beta92 the logs' radio filter
 import { digiAprsPoints, digiOverlayClean, type DigiMapOverlay } from '../utils/digiMapShared';
@@ -6393,6 +6394,8 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [noticeSeen, setNoticeSeen] = useState('');
   const [adminSet, setAdminSet] = useState(false);
   const [adminOk,  setAdminOk]  = useState(false);
+  /** ★★★ b101 hwinfo `ownerOnly` (src/utils/ownerOnly.ts) — null until a server says, and from one that never does. */
+  const [ownerOnly, setOwnerOnly] = useState<string[] | null>(null);
   const scanLockMine = scanLock.on && !adminOk;
   useEffect(() => {
     scanLockRef.current = scanLockMine;
@@ -8698,6 +8701,12 @@ export default function SDRScreen({ route, navigation }: Props) {
        *  showing it as one would put a red card over a receiver that is working perfectly. */
       onDabScanOk: (ok) => { if (destroyed.current) return; setDabScanOk(ok); if (dabOnRef.current) client.current?.dabScanGet?.(); },   // ★ V12: the kept list on every (re)connect
       onDxLogOk: (ok) => { if (!destroyed.current) setDxLogOk(ok); },   // ★★★ V12 the DX LOG key
+      // ★★★ b101 the owner-only controls, the server's own list — kept only when it changes (hwinfo comes often)
+      onOwnerOnly: (keys) => {
+        if (destroyed.current) return;
+        const sig = keys ? keys.join(',') : '\u0000';
+        setOwnerOnly((prev) => ((prev ? prev.join(',') : '\u0000') === sig ? prev : keys));
+      },
       onDabScan: (st) => {
         if (destroyed.current) return;
         // ★ A refusal arrives as a not-running state with `error` — shown in the pane's line, in the server's words.
@@ -16776,7 +16785,9 @@ export default function SDRScreen({ route, navigation }: Props) {
            *  several VFOs, the IF filter is everybody's hardware and only the signed-in owner sets it.
            *  One listener's 350 kHz would outlive them and leave the next wondering why the dongle
            *  hears nothing (Stuart, 2026-09-27/28). */
-          ifOwnerOnly={!adminOk && (sharedDial || (hwLockedCentre > 0 && occMaxUsers > 1))}
+          ifOwnerOnly={ownerLocked(ownerOnly ? new Set(ownerOnly) : null, 'tunerbw', adminOk,
+                                   sharedDial || (hwLockedCentre > 0 && occMaxUsers > 1))}   // ★★★ b101 the server's list
+          ownerOnly={ownerOnly}
           fromServer={adoptHw}
           onTunerBw={(hz) => {
             // ★ Optimistic, like every other control here: the server echoes hwinfo back and the

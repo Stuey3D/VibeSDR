@@ -920,6 +920,10 @@ body.askLocked #dsSeg, body.askLocked #antSeg, body.askLocked #rspAntSeg, body.a
 body.askLocked #deemphSeg, body.askLocked #stereoBtn, body.askLocked #wspBtn, body.askLocked #imsBtn,
 body.askLocked #ceqBtn, body.askLocked #autoBwBtn, body.askLocked #bwAuto, body.askLocked #nbBtn, body.askLocked #nbxBtn,
 body.askLocked #nfmVoiceBtn { opacity: 0.35; }
+/* ★★★ b101 AN OWNER-ONLY CONTROL, FOR A LISTENER NOT SIGNED IN (main.ts applyOwnerLocks, from the server's hwinfo
+   `ownerOnly`): greyed — visibly there, never missing — and disabled; the row says why on hover ("Owner only: sign in
+   as ADMIN"). Stuart 12-03: the RX888's AGC was lit and toggleable for a listener, and the server ignored it. */
+.ownerLocked, .ownerLocked:disabled { opacity: 0.45; cursor: not-allowed; }
 /* ★★★ THE MODE MENU AND THE DECODERS PANEL, LOCKED (Stuart, 2026-11-27: "we want to prevent decoder/demodulator changing
    but still need access to the maps/gallery"). The mode pill OPENS (it is the way to the gallery); inside, every key that
    changes the demodulator, the width, a whole-radio mode or a decoder is dimmed — locked, never missing — and stopped

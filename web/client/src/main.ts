@@ -36,6 +36,7 @@ import { readAnchorsOf, readAnchorRestore, type ReadAnchor } from '../../../src/
 import { SilentMute, isSilentDecoder } from '../../../src/services/silentDecoder.ts';   // ★★ APRS + METEOR LRPT mute (one rule, web and app)
 import { SharedFollower, sharedDecoderKey, roomSettingsOf, type SharedDecoder, type SharedAction, type SharedNow } from '../../../src/services/sharedDecoders.ts';   // ★★★ the room's decoder (2026-11-24)
 import { setAntennaBands, setAntennaPort } from './antennaNotice';
+import { ownerOnlyFrom, ownerLocked, antennaOwnerLocked, ownerOnlyTip, type OwnerKey } from '../../../src/utils/ownerOnly';
 import { DABPLUS_LOGO_SVG } from './dabplusLogo';
 import { fmLogoKey, retryDelay } from '../../../src/services/logoCachePolicy.ts';
 import { webLogos, webLogoOffer, webLogoOutranked, webLogoForget, webLogoDead, dabIdxKey, dabWebKey } from './logoStoreWeb';   // ★ V12 persistent logo cache
@@ -1485,7 +1486,6 @@ function refreshAdminRow() {
   if (lockBtn) lockBtn.hidden = !show;
   // The protected controls themselves. Disabled while locked, and left alone entirely on a
   // server with no admin password so nothing changes for the vast majority of hosts.
-  const locked = show && !adminUnlocked;
   // ★ Buttons AND range inputs. bias-T is a .btn on the RSP panel and an <input> on the
   // dongle one, so both shapes have to be handled or one radio's control stays live.
   // ★★★ hrfAmp AND hrfBiasT ARE IN HERE DELIBERATELY. Stuart: "the preamp control MUST be
@@ -1495,14 +1495,17 @@ function refreshAdminRow() {
   // ★ aspBiasT too: the Airspy R2 / Mini's bias-T is owner-only on the server (adminGate in the
   //   airspy_control handler), and it was the one bias-T this list forgot — live for a stranger,
   //   refused by the server, which reads as a broken switch (2026-09-28).
-  for (const id of ['ppm', 'biasT', 'directSampling', 'ahfPpb', 'rspBiasT', 'hrfAmp', 'hrfBiasT', 'aspBiasT']) {
-    const el = document.getElementById(id) as HTMLInputElement | null;
-    if (!el) continue;
-    el.disabled = locked;
-    const rowEl = el.closest('.mrow') as HTMLElement | null;
-    if (rowEl) rowEl.style.opacity = locked ? '0.45' : '1';
-  }
-  paintAfc();   // ★★ V12 auto-PPM's buttons are the owner's — shown on unlock, gone on the re-lock
+  // ★★★ b101 (Stuart 12-03): these, and every other owner-only control, are now greyed from the SERVER's list —
+  //     applyOwnerLocks. This list was the client's own copy and had drifted: 'directSampling' named no element (the
+  //     control is #dsSeg), and the RX888 / USRP AGC, the dongle's gain on a locked range and the HF+ / Airspy panels
+  //     were never on it at all.
+  applyOwnerLocks();
+  try { syncIfMenu(); } catch { /* before the first config: syncIfMenu runs with hwinfo */ }
+  paintAfc();
+  // ★★ V12 auto-PPM's buttons are the owner's — greyed for a listener, live on unlock (b101: greyed, no longer hidden)
+  // ★ b101 the aerial's lock follows a sign-in / LOCK at once. Guarded: like bmEditing below, this can run from the first
+  //   config before that `let` is initialised.
+  try { if (antCapsSeen) renderAntenna(antCapsSeen); } catch { /* not initialised yet — renderAntenna runs with the caps */ }
   // ★ The RSP's gain controls follow a DIFFERENT rule to the list above — they are gated on the
   //   receiver being LOCKED (shared front end), not merely on a password existing. Unlocking is
   //   the moment they should appear, so re-apply it here.
@@ -2286,6 +2289,9 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
     //     (hwinfo many times a second) that was ~6,500 GET /vibeserver/dxlog.json a minute from one page through the tunnel
     //     Worker — the XCover answered 500, and the account's whole 100k/day Workers allowance went in minutes, taking
     //     every *.vibeserver.vibesdr.net address down (Stuart, 18:13). Re-armed when the server or its answer changes.
+    /* ★★★ b101 the server's own list of owner-only controls (src/utils/ownerOnly.ts) — onHwInfo follows at once and
+     *  re-applies every lock (applyGainLocked → applyOwnerLocks), so this only records it. */
+    onOwnerOnly: (keys: unknown[] | null) => { hwOwnerOnly = ownerOnlyFrom(keys); },
     onDxLogOk: (ok: boolean) => {
       dxLogOk = ok;
       const key = `${P('/')}|${ok ? 1 : 0}`;
@@ -2734,6 +2740,8 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
       const rxc = (radio as any)?.rx888;
       const radioSig = rxc ? { ...(radio as any), rx888: Object.fromEntries(Object.entries(rxc).filter(([k]) => !RX_LIVE.includes(k))) } : radio;
       applyRx888Status(rxc ?? null);   // ★ the live AGC readout — every hwinfo, before the structural check
+      rx888LiveGain(rxc ?? null);      // ★★★ b101 …and the chip and the slider follow the loop's real gain
+      syncRadioToggles(radio ?? null); // ★★★ b101 every switch shows the RADIO's state, so a refused press snaps back
       const hwSig = JSON.stringify([gains, rates, locked, maxFps, forceIdle, radioSig ?? null,
                                     lockedCentre, gainCap, agcLocked]);
       if (hwSig === lastHwSig) return;
@@ -2807,7 +2815,7 @@ function startApp(specUrl: string, audioUrl: string, host: string, auth: AuthSta
         }
       }, 4000);
     },
-    onRx888Stat: (m: any) => applyRx888Status(m),
+    onRx888Stat: (m: any) => { applyRx888Status(m); rx888LiveGain(m); },   // ★★★ b101 the chip + slider, once a second
     onRspStat: (sys, lna, ifgr, overload, settling, m: any = {}) => {
       /* ★★★ THE AGC READOUT FIRST (2026-10-30) — before the early return below, which would skip it during a re-kick.
        *  Fed every report, drawn at most twice a second and written only on a CHANGE (the same reason as the gain-stuck
@@ -3965,6 +3973,60 @@ let hwIfCap = -1;
  *  normal and are not acted on, so the line shows the RMS against its target, over-ranges a second and in the last
  *  minute, and how long since the last one — amber only past the budget's own rate (3 clipping windows in 10 s). */
 let rx888ClipLast: { n: number; t: number } | null = null;
+/** ★★★ b101 THE RX888's AGC GAIN, WHERE THE OTHER RADIOS SHOW THEIRS (Stuart 12-03, at 5980 kHz: the deck chip and the
+ *  GAIN slider both read "34.0 dB" while AGC STATUS said VGA 23.1 dB, ATT 0). On an RTL VibeAGC moves the gain slider's
+ *  own figure (and says so on `ovl`); on an RX888 the loop moves the attenuator and the VGA and never touches the
+ *  slider, so the chip was reading the slider's resting value — the ladder's top. Here the figure is the loop's own
+ *  (VGA − ATT: the ladder's units, the same as hwinfo `gainNow` from a b101 server), from hwinfo's card and the
+ *  once-a-second rx888stat; the slider follows it, read-only, as the RSP's IF slider follows its AGC.
+ *  ★ RX888 only, and only while its AGC runs — every other radio's chip and slider are exactly as they were; under
+ *    manual gain the slider is the listener's and the chip clears from hwinfo `agc`. */
+function rx888LiveGain(rx: any): void {
+  if (!rx || radioCaps?.driver !== 'rx888') return;
+  if (!(rx.agc === true || rx.agc === 1)) return;
+  const att = Number(rx.att), vga = Number(rx.vga);
+  if (!Number.isFinite(att) || !Number.isFinite(vga) || vga < -50) return;
+  const t = Math.round((vga - att) * 10);
+  hwGainNow = t;
+  hwAgcOn = true;
+  const g = document.getElementById('gain') as HTMLInputElement | null;
+  if (g && hwGains.length) {
+    const idx = nearestGainIdx(t);
+    if (g.value !== String(idx)) g.value = String(idx);
+    g.disabled = true;   // ★ the AGC's, as on every radio (applyOwnerLocks keeps it so: its base is the AGC key)
+    setText(document.getElementById('gainVal'), `${(t / 10).toFixed(1)} dB · AGC`);
+  }
+  if (hwDsActive || ismChipOwns()) return;
+  const chip = document.getElementById('ovlChip');
+  if (!chip) return;
+  setText(chip, `AGC ${(t / 10).toFixed(1)} dB${pkText()}`);
+  chip.classList.add('set', 'easing');
+}
+
+/** ★★★ b101 THE SWITCHES FOLLOW THE RADIO ON EVERY hwinfo, not only when its structure changes (Stuart 12-03: a refused
+ *  AGC press on the RX888 stayed drawn as pressed). A press paints the switch at once; when the server refuses it, the
+ *  hwinfo that follows (adminGate now sends one) carries the real state — but applyRadioCaps runs only when the radio's
+ *  shape changes, so that state was never drawn. These are the switches a press paints ahead of the server. */
+function syncRadioToggles(caps: import('./spectrum').RadioCaps | null): void {
+  if (!caps) return;
+  const paint = (id: string, on: boolean, onText = 'ON', offText = 'OFF') => {
+    const b = document.getElementById(id);
+    if (!b) return;
+    b.classList.toggle('on', on);
+    setText(b, on ? onText : offText);
+  };
+  if ((caps.driver === 'rx888' || caps.driver === 'usrp') && caps.hwAgc) {
+    paint('usrpAgc', !!caps.agcOn);
+    document.getElementById('usrpAgc')?.classList.toggle('locked', hwAgcLocked && !!caps.agcOn);   // ★ the owner's lock, seen
+  }
+  if (caps.driver === 'hackrf') { paint('hrfAmp', !!caps.amp); paint('hrfBiasT', !!caps.biast); }
+  if (caps.driver === 'airspy') {
+    paint('aspBiasT', !!caps.biasT);
+    if (typeof caps.lnaAgc === 'boolean') paint('aspLnaAgc', caps.lnaAgc);
+    if (typeof caps.mixerAgc === 'boolean') paint('aspMixerAgc', caps.mixerAgc);
+  }
+}
+
 function applyRx888Status(rx: any) {
   const row = document.getElementById('rx888StatusRow') as HTMLElement | null;
   const el = document.getElementById('rx888Status');
@@ -4034,7 +4096,8 @@ function syncIfMenu() {
    *  an admin user gets the controls." Same rule as the AGC lock earlier today: the restriction
    *  binds LISTENERS, and proving the admin password is what unlocking the controls MEANS. An
    *  owner who cannot set their own front end by hand cannot investigate their own radio. */
-  const notYours     = (sharedDial || lockedMulti) && !adminUnlocked;
+  // ★★★ b101 the server's own list (ownerOnly tunerbw); an older server keeps this rule
+  const notYours     = ownerLock('tunerbw', sharedDial || lockedMulti);
   /* ★★★ THE WHOLE ROW, VIA THE MECHANISM THIS PAGE ACTUALLY USES.
    *  ✗ This first did `sel.closest('label')` and toggled a class called 'hide' — and BOTH were
    *    assumptions I never checked. `#tunerBw` is a bare <select> inside div#rowTunerBw, not
@@ -4046,8 +4109,17 @@ function syncIfMenu() {
    *    anyway".
    *  ★ Read the markup before writing the selector. Both facts were one grep away. */
   const row = (document.getElementById('rowTunerBw') as HTMLElement | null) ?? sel;
-  row.hidden = notYours;
-  if (notYours) return;
+  /* ★★★ b101 GREYED, NOT HIDDEN (Stuart 12-03: a control the admin could use is shown greyed for others, with the
+   *  reason) — it was hidden, and the admin's own sign-in did not bring it back until the next hwinfo. */
+  row.hidden = false;
+  sel.disabled = notYours;
+  sel.classList.toggle('ownerLocked', notYours);
+  if (notYours) {
+    if (row.dataset.ownerTip === undefined) row.dataset.ownerTip = row.title || '';
+    row.title = ownerOnlyTip(srvAdminProtected);
+    return;
+  }
+  if (row.dataset.ownerTip !== undefined) { row.title = row.dataset.ownerTip; delete row.dataset.ownerTip; }
   for (const opt of Array.from(sel.options)) {
     const v = Number(opt.value);
     /* ★ Auto (-1) always stays: it is the setting the ceiling REFINES, not one it forbids.
@@ -4144,7 +4216,10 @@ let rspVagcRunning: boolean | null = null;
 let rspVagcTgt: number | undefined;
 /** ★ May this page choose the AGC? The server's rule (adminGate): an unlocked owner, or — on a receiver with no admin
  *  password — only the machine it runs on. Anybody else is shown the choice in words. */
-function rspVagcOwner(): boolean { return adminUnlocked || (!srvAdminProtected && srvLocal); }
+function rspVagcOwner(): boolean {
+  // ★★★ b101 the server's own list (ownerOnly vagcMode); an older server keeps the rule this had
+  return !ownerLock('vagcMode', !(adminUnlocked || (!srvAdminProtected && srvLocal)));
+}
 /** The AGC row, and the "· VIBEAGC" / "· SDRPLAY" beside IF AGC and RF AGC. Cheap; called from applyRspLock. */
 function renderRspVagc(): void {
   const row = document.getElementById('rowRspVagc');
@@ -4170,9 +4245,13 @@ function renderRspVagc(): void {
   const owner = rspVagcOwner();
   const seg = document.getElementById('rspVagcSeg');
   if (seg) {
-    seg.style.display = owner ? '' : 'none';   // ★ .seg is display:flex, which beats [hidden]
+    /* ★★★ b101 GREYED FOR A LISTENER, NOT HIDDEN (Stuart 12-03: a control an admin could use is shown greyed, with
+     *  "Owner only: sign in as ADMIN"). It used to vanish, leaving the choice in words alone. */
+    seg.style.display = '';
     seg.querySelectorAll<HTMLButtonElement>('button[data-vagc]').forEach((b) => {
       b.classList.toggle('on', Number(b.dataset.vagc) === mode);
+      b.disabled = !owner;
+      b.classList.toggle('ownerLocked', !owner);
       b.onclick = () => {
         if (!rspVagcOwner()) return;          // ★ the server would refuse it (adminGate) — never send a no-op
         const want = Number(b.dataset.vagc);
@@ -4184,9 +4263,10 @@ function renderRspVagc(): void {
   }
   const val = document.getElementById('rspVagcVal');
   if (val) {
+    // ★ b101 the segment now shows (greyed) for a listener too; the choice is still said in words beside it
     const t = owner ? vagcAutoNote(mode, auto) : vagcChoiceText(mode, auto);
     if (val.textContent !== t) val.textContent = t;
-    val.classList.toggle('inline', !owner);
+    val.classList.toggle('inline', false);
   }
 }
 let rspLastLna: number | null = null;
@@ -4199,6 +4279,14 @@ let hwUserNotch = true;
 /** The owner has FIXED the gain on this band — see the hwinfo field. Per band, so it changes as
  *  the listener tunes; every control it governs is re-applied on each hwinfo. */
 let hwGainLocked = false;
+/** ★★★ b101 hwinfo `ownerOnly`: the controls on this radio the server refuses unless signed in as admin; null = an
+ *  older server, where each control keeps the rule it had (the `legacy` argument). src/utils/ownerOnly.ts. */
+let hwOwnerOnly: ReadonlySet<string> | null = null;
+/** Is this control locked for this listener right now? Admin state is this page's own (it flips the moment the server's
+ *  `admin` message lands), so a sign-in or a LOCK greys and un-greys without waiting for the next hwinfo. */
+function ownerLock(key: OwnerKey, legacy: boolean): boolean { return ownerLocked(hwOwnerOnly, key, adminUnlocked, legacy); }
+/** The locked-range front end (the server's sharedGate): gain, AGC and every driver's own panel. */
+function frontLockedNow(): boolean { return ownerLock('frontEnd', hwLockedCentre > 0 && srvAdminProtected); }
 /** The least IF gain reduction the owner allows here, in dB — the slider's own units; -1 = none. */
 let hwIfGrFloor = -1;
 let hwRates: number[] = [];
@@ -14122,11 +14210,19 @@ function paintAfc(): void {
   $('afcLine').textContent = afcLineText(a);
   ($('afcLine') as HTMLElement).style.color = a.state === 'suspended' ? '#ff6b6b' : '';
   // ★ The buttons are the owner's: an ordinary listener sees what the radio is doing, never a control that only refuses
+  /* ★★★ b101 GREYED, not hidden (Stuart 12-03) — the owner's buttons stay in sight with "Owner only: sign in as ADMIN";
+   *  applyOwnerLocks disables them from the server's list (ownerOnly ppm). */
   const btns = $('afcBtns') as HTMLElement;
-  btns.style.display = adminUnlocked ? '' : 'none';
+  btns.style.display = '';
   const off = $<HTMLButtonElement>('afcOff');
   off.textContent = a.on ? 'TURN OFF' : 'TURN ON';
   $<HTMLButtonElement>('afcReset').disabled = !(a.state === 'applied' || a.state === 'checking' || a.state === 'suspended');
+  const afcLocked = ownerLock('ppm', true);
+  for (const b of [off, $<HTMLButtonElement>('afcReset')]) {
+    if (afcLocked) b.disabled = true;
+    b.classList.toggle('ownerLocked', afcLocked);
+    b.title = afcLocked ? ownerOnlyTip(srvAdminProtected) : '';
+  }
 }
 
 /** What we should be asking for right now: our own choice, clamped to the server's ceiling. */
@@ -22903,6 +22999,87 @@ function applyIfGainCap() {
     : '';
 }
 
+/** ★★★ b101 EVERY OWNER-ONLY CONTROL, GREYED FROM THE SERVER'S OWN LIST (Stuart 12-03: on the RX888 a listener who
+ *  was not signed in saw the AGC lit and could toggle it — the server ignored it, so it did nothing until he signed in).
+ *  Greyed, never hidden, where an admin could use it, with the reason on hover — a hidden control reads as a missing
+ *  feature, a live one that does nothing as a broken one. Each entry carries its OWN other reason to be disabled (the
+ *  AGC owning a slider, …) so un-greying never frees a control another rule holds. Every hwinfo, every admin change.
+ *  ★ Guarded: refreshAdminRow can run from the first config, before every `let` it reaches is initialised. */
+function applyOwnerLocks(): void {
+  try { applyOwnerLocksNow(); } catch (e) { if (!(e instanceof ReferenceError)) throw e; }
+}
+function applyOwnerLocksNow(): void {
+  const prot = srvAdminProtected;   // ★ the adminGate controls' rule before a server said which (an older server)
+  const front = frontLockedNow();
+  const tip = ownerOnlyTip(srvAdminProtected);
+  const byId = (id: string) => document.getElementById(id);
+  const isOn = (id: string) => !!byId(id)?.classList.contains('on');
+  const rows = new Set<HTMLElement>();
+  const grey = (e: Element | null | undefined, locked: boolean, base = false) => {
+    if (!e) return;
+    const c = e as HTMLButtonElement;
+    c.disabled = locked || base;
+    c.classList.toggle('ownerLocked', locked);
+    const row = c.closest('.mrow') as HTMLElement | null;
+    if (row) rows.add(row);
+  };
+  const greyAll = (sel: string, locked: boolean, base = false) => {
+    for (const b of Array.from(document.querySelectorAll(sel))) grey(b, locked, base);
+  };
+  // ── adminGate: owner-only on any receiver with a password ──
+  const bias = ownerLock('biasT', prot);
+  for (const id of ['biasT', 'rspBiasT', 'aspBiasT', 'hrfBiasT']) grey(byId(id), bias);
+  grey(byId('hrfAmp'), ownerLock('amp', prot));
+  grey(byId('ppm'), ownerLock('ppm', prot));
+  grey(byId('ahfPpb'), ownerLock('ppb', prot));
+  greyAll('#dsSeg [data-ds="-1"]', ownerLock('autoDirectSampling', prot));
+  // ★ OFF / ON also stand AUTO down (the dsSeg handler) — the owner's on an automatic receiver
+  greyAll('#dsSeg .btn:not([data-ds="-1"])', ownerLock('directSampling', prot) || (hwAutoDs && ownerLock('autoDirectSampling', prot)));
+  // (auto-PPM's RESET / TURN OFF: paintAfc, which also knows when RESET has nothing to reset)
+  // ── sharedGate: on a LOCKED RANGE the whole front end is the admin's ──
+  //   The dongle / RX888 / USRP / Airspy gain slider and its AUTO; the RTL2832 digital AGC; the RX888's VibeAGC and the
+  //   USRP's own AGC (#usrpAgc — the RX888 bug); the HF+, Airspy and HackRF panels.
+  grey(byId('gain'), front, isOn('gainAuto'));
+  grey(byId('gainAuto'), front);
+  grey(byId('agc'), front);
+  grey(byId('usrpAgc'), front);
+  grey(byId('ahfAgc'), front); grey(byId('ahfLna'), front);
+  grey(byId('ahfAtt'), front, isOn('ahfAgc'));
+  greyAll('#ahfThreshSeg > *', front, !isOn('ahfAgc'));
+  greyAll('#aspModeSeg .btn', front);
+  grey(byId('aspLnaAgc'), front); grey(byId('aspMixerAgc'), front); grey(byId('aspPacking'), front);
+  grey(byId('aspLna'), front, isOn('aspLnaAgc'));
+  grey(byId('aspMixer'), front, isOn('aspMixerAgc'));
+  grey(byId('aspVga'), front);
+  grey(byId('hrfLna'), front, hwGainLocked); grey(byId('hrfVga'), front, hwGainLocked);
+  // The SDRplay: every rsp_control key is behind sharedGate; the AGC target and the notches have locks of their own.
+  if (radioCaps?.driver === 'sdrplay') {
+    grey(byId('rspLna'), front, hwAgcLocked);
+    grey(byId('rspIfGr'), front, hwAgcLocked);
+    grey(byId('rspRfAgc'), front); grey(byId('rspIfAgc'), front);
+    grey(byId('rspAgcSet'), front || ownerLock('agcSet', false));
+    const notch = front || notchLockedNow();
+    for (const id of ['rspRfNotch', 'rspDabNotch']) grey(byId(id), notch);
+    for (const id of ['rspAmNotch', 'rspHdr', 'rspExtRef']) grey(byId(id), front);
+    greyAll('#rspVagcSeg button[data-vagc]', !rspVagcOwner());
+  }
+  // ── the reason, on the row (a disabled control takes no hover of its own in every browser) ──
+  for (const r of rows) {
+    const any = !!r.querySelector('.ownerLocked');
+    if (any) {
+      if (r.dataset.ownerTip === undefined) r.dataset.ownerTip = r.title || '';
+      r.title = tip;
+    } else if (r.dataset.ownerTip !== undefined) {
+      r.title = r.dataset.ownerTip;
+      delete r.dataset.ownerTip;
+    }
+  }
+}
+
+/** ★ b101 the RSP notches: the owner's while the server sets them (automatic) or keeps them (reserved) — but the signed-in
+ *  admin's flip is accepted (it switches automatic off, Stuart 12-01), so admin un-greys them. */
+function notchLockedNow(): boolean { return ownerLock('notch', hwAutoNotch || !hwUserNotch); }
+
 function applyGainLocked() {
   const rowOf = (id: string) => document.getElementById(id)?.closest('.mrow') as HTMLElement | null;
   for (const id of ['gain', 'gainAuto']) {
@@ -22921,6 +23098,7 @@ function applyGainLocked() {
   //   element to non-null and would throw on a dongle. This function runs on EVERY hwinfo, so it
   //   cannot assume the panel the RSP paths can.
   if (document.getElementById('rspIfAgc')) applyRspLock();
+  applyOwnerLocks();   // ★★★ b101 last: every rule above has set its own state, then the owner's lock goes on top
 }
 
 /** The server tells us its real gain steps and sample rates (hwinfo) — the
@@ -22993,7 +23171,9 @@ function populateHw() {
    *     everybody (Stuart, 2026-09-25: "on a shared tuner changing the sample rate is a no no").
    *  ★ Shown as the same "set by the server" readout as a locked window, rather than hidden
    *    outright: the rate is still a fact about the receiver worth knowing, it is simply not yours. */
-  const rateNotYours = windowLocked || (srvShared && !adminUnlocked);
+  // ★★★ b101 …and the owner's rate PIN, which this page could not see (ownerOnly sampleRate): the picker stayed live and
+  //     the server dropped every choice. An older server keeps the shared-dial rule.
+  const rateNotYours = windowLocked || ownerLock('sampleRate', srvShared);
   if (rateRow)  rateRow.hidden = ahfPinned || rateNotYours;
   if (rateLock) rateLock.hidden = !rateNotYours || ahfPinned;
   if (rateLock && rateNotYours) {
@@ -24372,7 +24552,8 @@ function applyAhfCaps(caps: import('./spectrum').RadioCaps | null) {
   renderAhfVals();
   renderAhfEnabled();
   // The radio has just told us what it is — the moment to tell it what the user last chose.
-  pushAllAhfSettings();
+  // ★ b101 …unless the front end is not ours: the server refuses it, and on a shared radio it is not ours to restate.
+  if (!frontLockedNow()) pushAllAhfSettings();
 }
 
 function initAhfControls() {
@@ -24513,7 +24694,7 @@ function applyAspCaps(caps: import('./spectrum').RadioCaps | null) {
   renderAspEnabled();
   // ★ In a limited band the server has put the radio on the band's curve and refuses any other;
   //   restating a remembered mode would only earn a refusal.
-  if (!applyAspLimit(caps)) pushAllAspSettings();
+  if (!applyAspLimit(caps) && !frontLockedNow()) pushAllAspSettings();   // ★ b101 not on a front end that is not ours
 }
 
 /** ★★★ THE OWNER'S BAND RULE ON AN AIRSPY R2 / MINI (Stuart, 2026-09-28): "tie it to one of the
@@ -24664,13 +24845,7 @@ function renderHrfVals() {
  *  receiver, admin-only on one with a locked centre. Disabled rather than hidden — they are
  *  still the right controls, just not yours to set at that moment. */
 function applyHrfLock() {
-  const restricted = rspRestricted();
-  for (const id of ['hrfLna', 'hrfVga']) {
-    const el = $<HTMLInputElement>(id);
-    el.disabled = restricted;
-    const row = el.closest('.mrow') as HTMLElement | null;
-    if (row) row.style.opacity = restricted ? '0.45' : '1';
-  }
+  applyOwnerLocks();   // ★★★ b101 the front-end lock and its reason, from the server's list (with every other radio's)
 }
 
 /** ★★ V12 USRP B2xx: the radio's OWN AGC switch (the AD9361's) — the app panel's rules exactly: drawn only when the
@@ -24693,6 +24868,14 @@ function applyUsrpCaps(caps: import('./spectrum').RadioCaps | null) {
     btn.textContent = on ? 'ON' : 'OFF';
     btn.onclick = () => {
       const want = !btn.classList.contains('on');
+      /* ★★★ b101 THE OWNER'S AGC LOCK (hwinfo agcLocked — false for the signed-in admin): a listener may not turn it off.
+       *  The server refuses it ("manual gain refused — the owner has locked the AGC on", Stuart's RX888 12-03); refusing
+       *  here too is what stops the switch showing OFF on a radio whose AGC never stopped. */
+      if (!want && hwAgcLocked) {
+        showPill(radioCaps?.driver === 'rx888' ? 'The owner has locked VibeAGC on for this receiver'
+                                               : 'The owner has locked the AGC on for this receiver', 4000);
+        return;
+      }
       btn.classList.toggle('on', want);
       btn.textContent = want ? 'ON' : 'OFF';
       if (want) spec!.setHwGain(0, true);
@@ -25011,7 +25194,10 @@ function renderAntenna(caps: import('./spectrum').RadioCaps | null) {
   list.hidden = true;
   chip.hidden = true;
   if (!show) { note.hidden = true; return; }
-  const locked = !!caps?.antennaLocked && !(srvAdminProtected ? adminUnlocked : true);
+  // ★★★ b101 the server's list: a pinned aerial (antenna) or a locked range's front end (frontEnd, sharedGate) — the
+  //     second greyed nothing before, and the server refused every switch.
+  const locked = antennaOwnerLocked(hwOwnerOnly, adminUnlocked,
+    !!caps?.antennaLocked && !(srvAdminProtected ? adminUnlocked : true));
   $<HTMLElement>('antLocked').hidden = !caps?.antennaLocked;
   // ★ V12 the owner's names ("Discone (RX2)") — read only; the PORT is what is sent. No name = the radio's own port name.
   const portNames = portNamesFrom(caps?.antennaNames);
@@ -25056,7 +25242,7 @@ function renderAntenna(caps: import('./spectrum').RadioCaps | null) {
       b.appendChild(line(r.name || r.port, [r.range, status].filter(Boolean).join(' · '), r.preferredHere, r.name ? r.port : ''));
       b.disabled = locked;
       const label = portLabel(r.port, portNames);
-      b.title = locked ? 'The server owner has locked the aerial for this receiver' : `Switch to ${label}`;
+      b.title = locked ? ownerOnlyTip(srvAdminProtected) : `Switch to ${label}`;
       b.setAttribute('aria-label', `${label}${r.range ? `, ${r.range}` : ''}${status ? `, ${status}` : ''}`);
       b.setAttribute('aria-pressed', r.inUse ? 'true' : 'false');
       b.onclick = () => { if (!locked) spec?.send({ type: 'antenna', antenna: r.port }); };
@@ -25070,7 +25256,7 @@ function renderAntenna(caps: import('./spectrum').RadioCaps | null) {
       const label = portLabel(name, portNames);
       b.textContent = label;   // ★ textContent: the owner's text is never parsed as HTML
       b.disabled = locked;
-      b.title = locked ? 'The server owner has locked the aerial for this receiver' : `Switch to ${label}`;
+      b.title = locked ? ownerOnlyTip(srvAdminProtected) : `Switch to ${label}`;
       b.onclick = () => { if (!locked) spec?.send({ type: 'antenna', antenna: name }); };
       seg.appendChild(b);
     }
@@ -25132,7 +25318,7 @@ function rspRestricted(): boolean {
   //    there is nothing to unlock — the password would not help, because the server refuses the
   //    message from anybody. Both end in the same place: hide the controls rather than offer a
   //    control whose every use is a no-op.
-  return (hwLockedCentre > 0 && srvAdminProtected && !adminUnlocked) || hwGainLocked;
+  return frontLockedNow() || hwGainLocked;   // ★★★ b101 the front-end lock is the server's word (ownerOnly frontEnd)
 }
 
 /** ★★★ THE IF SLIDER'S READ-ONLY STATE, IN ONE PLACE, CALLED FROM EVERYWHERE THAT CHANGES IT.
@@ -25161,7 +25347,7 @@ function applyRspLock() {
    *  and then allow the IF to either be AGC or manual" ("All bands" fixes it everywhere). `restricted` still hides the RF
    *  rows on such a band; the IF AGC, the IF slider and the AGC target follow `frontLocked` alone (a shared receiver
    *  behind the admin password), which is the only thing that withholds the whole front end. */
-  const frontLocked = hwLockedCentre > 0 && srvAdminProtected && !adminUnlocked;
+  const frontLocked = frontLockedNow();   // ★★★ b101 the server's own list (ownerOnly frontEnd)
   // ★ A locked band WITH an IF figure ("RF 7 · IF 25 🔒") fixes the IF as well — the server holds it there and refuses it.
   const ifLocked = frontLocked || (hwGainLocked && hwIfGrFloor >= 0);
   /* ★★★ VibeAGC OWNS EVERY GAIN CONTROL ON THIS RADIO, AND SAYS SO. It drives the LNA state and
@@ -25218,7 +25404,9 @@ function applyRspLock() {
    * ★★ Stuart asked for exactly this on the SETUP page and I applied it only there — "in auto
    *    notch filtering mode these 2 notches need to grey out ... in auto mode they are not a user
    *    control". One rule, two readers: the listen menu is the other reader. */
-  const notchOwned = hwAutoNotch || !hwUserNotch;
+  /* ★★ b101: …but NOT for the signed-in admin, whose flip the server accepts (it switches AUTO off, Stuart 12-01) — this
+   *  greyed the notches for the admin too, so the owner's own click was swallowed here and never sent. */
+  const notchOwned = notchLockedNow();
   /* ★ SAY IT ONCE, BESIDE THE ROW, rather than by dimming the buttons — the buttons have to keep
    *  showing which filters are IN, which is the only thing they are there to tell you. */
   {
@@ -25247,21 +25435,25 @@ function applyRspLock() {
                        + "here. Choose SDRPLAY on the AGC row to steer the SDRplay's own AGC with this slider.";
   } else if (sp) sp.title = '';
 
-  // ★ HIDDEN, not greyed, for a listener who cannot use them — a disabled control still reads
+  /* ★★★ b101 GREYED, NOT HIDDEN, WHEN THE ADMIN COULD USE THEM (Stuart 12-03). This hid the RF, IF, target, notch and
+   *  bias-T rows from a listener on a locked range; they could work for the admin, so they now stay, greyed with
+   *  "Owner only: sign in as ADMIN" (applyOwnerLocks). HIDDEN is kept for what nobody can change: the owner's fixed
+   *  gain on this band — there is nothing to unlock. */
+  // ★ (Before b101:) HIDDEN, not greyed, for a listener who cannot use them — a disabled control still reads
   //   as an offer, and there is nothing here for them to unlock without the password.
   //   ★ THE TWO EXCEPTIONS ARE DELIBERATE AND ARE THE WHOLE POINT OF THE PANEL FOR A LISTENER:
   //     SYSTEM GAIN (what the radio actually has) stays visible, and the IF slider stays visible
   //     but read-only BECAUSE IT MOVES — watching the AGC work is how you can tell it is working
   //     at all. A hidden slider and a frozen one look identical: broken.
   const rowOf = (id: string) => document.getElementById(id)?.closest('.mrow') as HTMLElement | null;
+  const ifFixed = hwGainLocked && hwIfGrFloor >= 0;
   for (const id of ['rspLna', 'rspRfAgc']) {
-    const r = rowOf(id); if (r) r.hidden = restricted;
+    const r = rowOf(id); if (r) r.hidden = hwGainLocked;
   }
-  { const r = rowOf('rspIfAgc'); if (r) r.hidden = ifLocked; }
-  { const r = document.getElementById('rowAgcSet'); if (r) r.hidden = ifLocked; }
-  { const r = document.getElementById('rowRspNotch'); if (r) r.hidden = frontLocked; }
-  const bias = document.getElementById('rspBiasT')?.closest('.mrow') as HTMLElement | null;
-  if (bias) bias.hidden = frontLocked;
+  { const r = rowOf('rspIfAgc'); if (r) r.hidden = ifFixed; }
+  { const r = document.getElementById('rowAgcSet'); if (r) r.hidden = ifFixed; }
+  { const r = document.getElementById('rowRspNotch'); if (r) r.hidden = false; }
+  applyOwnerLocks();
 }
 
 function renderRspVals() {
@@ -25548,7 +25740,7 @@ function initRspControls() {
       //   for the round trip and the server answers by simply ignoring it. See syncRspAgcLock.
       if ((key === 'ifagc' || key === 'rfagc') && hwAgcLocked && b.classList.contains('on')) return;
       // ★ And the notches while the server owns them — see applyRspLock. Sending would be refused.
-      if ((key === 'rfnotch' || key === 'dabnotch') && (hwAutoNotch || !hwUserNotch)) return;
+      if ((key === 'rfnotch' || key === 'dabnotch') && notchLockedNow()) return;   // ★ b101 the admin's flip goes
       const on = !b.classList.contains('on');
       b.classList.toggle('on', on);
       rspSend({ [key]: on ? 1 : 0 });
