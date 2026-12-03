@@ -52,6 +52,14 @@ long long probeSecSetting() {
     return v;
 }
 
+/** ★ b101 how long a NEW tunnel may take to answer before an existing listing is told its address anyway (90 s — a new
+ *  quick tunnel is commonly reachable in 10–30 s); VIBESERVER_TUNNEL_HOLD_SEC sets it for the tests only. Read once. */
+long long tunnelHoldSecSetting() {
+    static const long long v = [] { const char* e = std::getenv("VIBESERVER_TUNNEL_HOLD_SEC"); const long long d = e ? std::atoll(e) : 0;
+                                    return d > 0 && d < 600 ? d : 90LL; }();
+    return v;
+}
+
 std::mutex          g_mtx;
 std::string         g_stateDir = "/var/lib/vibeserver";
 Settings            g_want;
@@ -78,6 +86,10 @@ std::atomic<unsigned> g_tunnelGen{0};
  *     `--url http://127.0.0.1` pattern matched EVERY quick tunnel on the machine, so one radio
  *     process shutting its tunnel down would have taken every other radio's tunnel with it. */
 std::atomic<int>      g_tunnelPort{0};
+/** ★★★ b101 RE-PUBLISH NOW. apply() on a running worker only swapped g_want, which the worker read at its NEXT lap — up
+ *  to a ping interval (15 min) later. A live save (a new antenna, a new listing name) must reach the directory at once,
+ *  on the address it already has: this ends the worker's wait, and the next lap publishes with the same tunnel. */
+std::atomic<bool>     g_wakeNow{false};
 /** ★ See setInternet() in directory.h. True everywhere but a pocket box without an upstream. */
 std::atomic<bool>     g_netUp{true};
 
@@ -1124,6 +1136,33 @@ void worker() {
                 g_tunnelUrl = startTunnel(want.port);
                 if (g_tunnelUrl.empty()) tunnelFails++;
                 else                   { tunnelFails = 0; tunnelBorn = lastProbe = std::chrono::steady_clock::now(); probeFails = 0; }
+                /* ★★★ b101 DO NOT UNLIST OURSELVES WITH AN ADDRESS THAT IS NOT UP YET (Stuart's RX888, 2026-12-03 02:18:06:
+                 *  "listed=0 the directory could not reach this address yet", listed again at 02:18:35). A new quick tunnel
+                 *  is unroutable for its first seconds; the directory re-proves an address on every ping and, failing,
+                 *  marks the listing unverified — off the map. Its row still holds the LAST address, verified, until we
+                 *  ping. So an existing listing (we hold its id and key) waits here — bounded — until the new address
+                 *  answers the way a visitor would reach it, and only then tells the directory: no unlisted gap. A first
+                 *  registration has nothing to keep and does not wait; a tunnel that never answers is published after
+                 *  the bound anyway, exactly as before. */
+                if (!g_tunnelUrl.empty()) {
+                    std::string id, key;
+                    { std::lock_guard<std::mutex> lk(g_mtx); const std::string st = loadState(); id = jsonStr(st, "id"); key = jsonStr(st, "key"); }
+                    if (!id.empty() && !key.empty()) {
+                        const long long holdSec = tunnelHoldSecSetting();
+                        const auto t0 = std::chrono::steady_clock::now();
+                        int st = 0;
+                        while (g_running && g_tunnelAlive) {
+                            st = httpStatusPublic(g_tunnelUrl + "/vibeserver.json");
+                            if (!tunnelAnswerIsDead(st)) break;
+                            if (std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - t0).count() >= holdSec) break;
+                            std::this_thread::sleep_for(std::chrono::seconds(2));
+                        }
+                        const long long took = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - t0).count();
+                        std::fprintf(stderr, "[directory] new tunnel %s %s after %llds \xe2\x80\x94 the listing kept its last address meanwhile\n",
+                                     g_tunnelUrl.c_str(), tunnelAnswerIsDead(st) ? "still not answering" : "answers", (long long)took);
+                        lastProbe = std::chrono::steady_clock::now();
+                    }
+                }
                 /* ★★★ AND TELL THE SERVER THE TUNNEL IS OURS. cloudflared reaches us over
                  *  127.0.0.1, so without this every visitor through it arrives as loopback — which
                  *  this codebase treats as "the person at the machine": PIN waived, bans and limits
@@ -1202,6 +1241,7 @@ void worker() {
             //     The whole point is that a receiver on a flaky link restores itself unattended;
             //     sleeping out a 900 s ping interval with a dead tunnel is most of an outage.
             if (usingTunnel && !g_tunnelAlive && !g_tunnelUrl.empty()) break;
+            if (g_wakeNow.exchange(false)) break;   // ★ b101 a live save: publish what changed now, same address
             // ★ The internet went (the box fell back to its own hotspot): pause now, at the top of the lap.
             if (!g_netUp.load()) break;
             const auto now = std::chrono::steady_clock::now();
@@ -1266,8 +1306,9 @@ void apply(const Settings& s) {
         // ★★ AND WHETHER IT ACTUALLY STARTED ONE. A worker that exits leaves g_running TRUE, so
         //    every later apply() returns here and the listing is dead for the life of the process
         //    with nothing said. g_thread tells us which of the two this is.
-        std::fprintf(stderr, "[directory] apply: worker already claimed (thread alive=%d)\n",
+        std::fprintf(stderr, "[directory] apply: worker already claimed (thread alive=%d) \xe2\x80\x94 re-publishing now\n",
                      g_thread.load() ? 1 : 0);
+        g_wakeNow = true;   // ★ b101 see g_wakeNow
         return;
     }
     std::fprintf(stderr, "[directory] apply: starting worker\n");

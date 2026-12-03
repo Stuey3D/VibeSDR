@@ -1389,6 +1389,11 @@ add_executable(test-fm-defaults "${CMAKE_CURRENT_SOURCE_DIR}/test-fm-defaults.cp
 target_include_directories(test-fm-defaults PRIVATE "${CPP_DIR}")
 vibe_sanitize(test-fm-defaults)
 add_test(NAME fm-defaults COMMAND test-fm-defaults)
+# ★★★ b101 WHICH SAVES RESTART THE RADIO (live_settings.h, Stuart 2026-12-03: an antenna edit restarted the RX888). Pure.
+add_executable(test-live-settings "${CMAKE_CURRENT_SOURCE_DIR}/test-live-settings.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/vibeserver_config.cpp")
+target_include_directories(test-live-settings PRIVATE "${CPP_DIR}")
+vibe_sanitize(test-live-settings)
+add_test(NAME live-settings COMMAND test-live-settings)
 add_executable(test-agc-rules "${CMAKE_CURRENT_SOURCE_DIR}/test-agc-rules.cpp")
 target_include_directories(test-agc-rules PRIVATE "${CPP_DIR}")
 vibe_sanitize(test-agc-rules)

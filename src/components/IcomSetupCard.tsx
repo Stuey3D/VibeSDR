@@ -76,11 +76,15 @@ export default function IcomSetupCard({ icom, styles, K, doorBase, connectBase, 
     if (!body) { setMsg('This radio is no longer in the server’s settings.'); return; }
     setState('saving'); setMsg('');
     try {
-      const r = await fetch(`${base}/vibeserver/config?${authQ.replace(/^&/, '')}`, { method: 'POST', body: JSON.stringify(body) });
+      // ★★ b101 restart:true says "apply it" — the server restarts only when a change needs the radio reopened (the
+      //    port, baud, CI-V address, audio …); the power settings apply live and it answers restart:false.
+      const r = await fetch(`${base}/vibeserver/config?${authQ.replace(/^&/, '')}`, { method: 'POST', body: JSON.stringify({ ...body, restart: true }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { setState('error'); setMsg(j?.error ? `Not saved: ${j.error}` : `Not saved (${r.status}).`); return; }
       setState('saved');
-      setMsg('Saved. VibeServer is restarting to apply it — the app reconnects by itself.');
+      setMsg(j?.restart === false
+        ? 'Saved and applied — nobody was disconnected.'
+        : 'Saved. VibeServer is restarting to apply it — the app reconnects by itself.');
     } catch {
       // ★ An unreachable server is not a rejected save (the setup page learned this the hard way): say we
       //   cannot tell, rather than claim it failed.
@@ -102,9 +106,9 @@ export default function IcomSetupCard({ icom, styles, K, doorBase, connectBase, 
     {form && serial ? (<>
       <IcomSettingsFields form={form} civTxt={civTxt} onCivTxt={setCivTxt} onSet={set} styles={styles} ink={ink} />
       <TouchableOpacity style={[styles.adminBtn, { marginTop: 14, alignSelf: 'flex-start' }]} disabled={state === 'saving'} onPress={save}>
-        <Text style={styles.adminBtnTxt}>{state === 'saving' ? 'SAVING…' : 'SAVE AND RESTART'}</Text>
+        <Text style={styles.adminBtnTxt}>{state === 'saving' ? 'SAVING…' : 'SAVE'}</Text>
       </TouchableOpacity>
-      <Text style={styles.note}>Saving restarts VibeServer, so listeners reconnect.</Text>
+      <Text style={styles.note}>The power settings apply at once; a change to the others restarts VibeServer, so listeners reconnect.</Text>
     </>) : (state === 'idle' && cfg && !serial && (
       <Text style={styles.note}>This server has more than one Icom &mdash; change its settings on the setup page.</Text>
     ))}

@@ -253,6 +253,10 @@ public:
     static void setTunnelLoopbackTrust(bool on);
     /** The directory's shared secret, for answering its address challenge. */
     static void setDirectoryKey(const std::string& key);
+    /** ★★★ b101 THE ANSWER TO A CONFIG POST, from the daemon's config handler (ConfigSetFn), on the SAME thread as the
+     *  request: {"ok":true,"restart":false,"live":true,…} for a save applied live, the dry run's verdict, or a restart.
+     *  Empty (an older daemon) = the old fixed answer, {"ok":true,"restart":true}. */
+    static void setConfigSaveOutcome(const std::string& json);
     /** ★ Per-listener time limit in MINUTES; 0 = unlimited (default). For a PUBLIC receiver,
      *  where one client per radio makes the server a queue of one. Loopback and admin sessions
      *  are exempt. On expiry the listener is told, disconnected, and their address held on a

@@ -76,7 +76,10 @@ const cfg = (n) => {
   return f;
 };
 const envFor = (n) => ({ ...process.env, VIBESERVER_CONFIG: cfg(n), VIBESERVER_DATA_DIR: path.join(dir, n === 1 ? 'data' : 'data2'),
-                         VIBESERVER_RUNTIME_DIR: path.join(dir, n === 1 ? 'run' : 'run2'), VIBESERVER_DIRECTORY_URL: `http://127.0.0.1:${dirPort}` });
+                         VIBESERVER_RUNTIME_DIR: path.join(dir, n === 1 ? 'run' : 'run2'), VIBESERVER_DIRECTORY_URL: `http://127.0.0.1:${dirPort}`,
+                         // ★ b101: a restarted server with a listing waits (bounded) for its new tunnel to answer before
+                         //   publishing — the stand-in's hostname never does, so seconds here, not the real 90 s.
+                         VIBESERVER_TUNNEL_HOLD_SEC: '2' });
 const log = fs.openSync(path.join(dir, 'server.log'), 'a');
 const start = (n, p) => spawn(bin, ['--tcp', `127.0.0.1:${rtlPort}`, '--port', String(p), '--rate', '2048000', '--freq', '96100000', '--mode', 'wfm'],
                               { env: envFor(n), stdio: ['ignore', log, log] });
