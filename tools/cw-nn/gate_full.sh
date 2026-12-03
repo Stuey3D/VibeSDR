@@ -18,8 +18,11 @@ HO_START="${HO_START:-1796217571.132}"
 BASE="${BASE:-$HOME/VibeSDR-ml/vcwn/cw-v8c.vcwn}"
 OUT="${OUT:-${TMPDIR:-/tmp}/cw-nn-gate-full}"
 CONF="${CONF:-0.9 0}"
+# ★ the comparer's spots.json is a ROLLING ~48 h window: judged against it, the held-out day's verdicts drift (SM5D became a
+# "bust" on 12-03 16:09 once 12-01 rolled out). Score against a frozen copy (the 12-01 11:09 … 12-03 16:09 union).
+export SPOTS="${SPOTS:-$HOME/VibeSDR-ml/gate/heldout-spots.json}"
 mkdir -p "$OUT"
-for f in "$KIQ" "$HO" "$REF/ref-cl.csv" "$REF/ref-m9.csv" "$REF/MASTER.SCP" "$BASE"; do [ -f "$f" ] || { echo "gate: missing $f"; exit 3; }; done
+for f in "$KIQ" "$HO" "$REF/ref-cl.csv" "$REF/ref-m9.csv" "$REF/MASTER.SCP" "$BASE" "$SPOTS"; do [ -f "$f" ] || { echo "gate: missing $f"; exit 3; }; done
 C=android/app/src/main/cpp
 nice c++ -std=c++17 -O2 -I $C -I $C/vibedsp vibeserver/kiq-cw-replay.cpp $C/decoders/cw_skimmer.cpp $C/vibedsp/third_party/pffft/pffft.c \
   -lpthread -o "$OUT/replay.new" 2> "$OUT/build.log"
