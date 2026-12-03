@@ -1401,6 +1401,13 @@ add_executable(test-thermal "${CMAKE_CURRENT_SOURCE_DIR}/test-thermal.cpp")
 target_include_directories(test-thermal PRIVATE "${CPP_DIR}")
 vibe_sanitize(test-thermal)
 add_test(NAME thermal COMMAND test-thermal)
+# ★★★ b101 the Mac's CPU temperature (average of the core sensors, as iStat Menus shows it) and cluster clocks
+#     (vibe_mac_sensors.h): sensor selection, averaging, frequency-table parsing and matching — pure logic, any platform.
+#     On a Mac it also prints one live reading. No framework is linked: every Apple symbol is looked up at run time.
+add_executable(test-mac-sensors "${CMAKE_CURRENT_SOURCE_DIR}/test-mac-sensors.cpp")
+target_include_directories(test-mac-sensors PRIVATE "${CPP_DIR}")
+vibe_sanitize(test-mac-sensors)
+add_test(NAME mac-sensors COMMAND test-mac-sensors)
 # ★★★ b101 WHICH PROCESS A SAVE RESTARTS (restart_target.h — the RX888 Docker box: a radio's rate saved through the door
 #     restarted the door alone). Pure logic + request files, driven against a forked fake radio process. POSIX only.
 if(NOT WIN32)

@@ -7833,7 +7833,7 @@ function fpsShow(r) {
 
 let govHw = null, govAll = null;
 /* ★★★ b101 "Reduce Decoder Load when system gets warm": the number is greyed while the box is unticked, and BOTH are
- *  greyed where the machine has no temperature sensor (hw.tempSensor false — a Mac, an Android app, a container): a
+ *  greyed where the machine has no temperature sensor (hw.tempSensor false — an Android app, a container, a Mac whose sensors cannot be read): a
  *  control that can never trigger must say so, not sit there looking live (AGENTS.md). Unknown (no answer yet) = live. */
 function heatShedValue() {
   const n = parseInt(($("heatShedC") || {}).value || "90", 10);

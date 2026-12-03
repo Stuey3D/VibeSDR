@@ -31047,7 +31047,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 //    The same rule as the governor above — show what is true. sysfs is the fallback.
                 { const vibeadmin::SysStats ss = vibeadmin::readSys();
                   if (ss.haveFw && ss.cpuKHz > 0) mhz = std::to_string((long long)ss.cpuKHz);
-                  /* ★★★ b101 Setup › CPU "Reduce Decoder Load when system gets warm" reads THIS sensor: none (a Mac, an
+                  else if (mhz.empty() && ss.cpuKHz > 0) mhz = std::to_string((long long)ss.cpuKHz);   // ★ b101 a Mac: IOReport (vibe_mac_sensors.h)
+                  /* ★★★ b101 Setup › CPU "Reduce Decoder Load when system gets warm" reads THIS sensor: none (a Mac whose sensors cannot be read, an
                    *  Android app, a container) = the option is drawn greyed with "no temperature sensor on this machine". */
                   j += std::string(",\"tempSensor\":") + (ss.haveTemp ? "true" : "false");
                   if (ss.haveTemp) { char tb[32]; snprintf(tb, sizeof tb, ",\"tempC\":%.1f", ss.tempC); j += tb; } }

@@ -306,10 +306,13 @@ function renderHealth(st: any, perRadio: Array<{ radio: string; data: any }> = [
       : sys.softLimitC ? `normal — clock eases at ${sys.softLimitC}°C`
       : th?.limitC ? `normal${lim}`
       : 'normal — no limit published by this machine';
-    out.push(card('CPU TEMP', `${sys.tempC.toFixed(1)}°C`, sub, sys.tempStatus));
+    // ★ b101 a Mac: the figure is the AVERAGE of its CPU core sensors (iStat Menus' headline) — say so, and the hottest.
+    const cores = typeof sys.tempSensors === 'number' && typeof sys.tempMaxC === 'number'
+      ? ` · average of ${sys.tempSensors} cores, hottest ${sys.tempMaxC.toFixed(0)}°C` : '';
+    out.push(card('CPU TEMP', `${sys.tempC.toFixed(1)}°C`, sub + cores, sys.tempStatus));
   }
   /* ★★★ b101 THE OWNER WARNING — only when the device's OWN signal says trouble (near its shutdown trip, the Pi's active
-   *  throttle flag, macOS / Android critical). A Mac has no temperature tile, so this card is how it is told. Where the
+   *  throttle flag, macOS / Android critical). A Mac without readable sensors has no temperature tile, so this card is how it is told. Where the
    *  machine has a sensor and the owner has not ticked the rule, it suggests it — it never acts on its own. */
   if (th?.warn) {
     const hint = th.sensor && !th.rule?.on
@@ -400,7 +403,11 @@ function renderHealth(st: any, perRadio: Array<{ radio: string; data: any }> = [
     const capped = maxMhz > 0 && s.cpuKHz < s.cpuMaxKHz * 0.93;
     const thr = typeof s.throttled === 'number' ? s.throttled : 0;
     const why = (thr & 0x1) ? ' — under-voltage' : (thr & 0x8) ? ' — temperature limit' : '';
-    const gov = s.governor ? `governor: ${s.governor}` : '';
+    // ★ b101 a Mac: every cluster's clock while running (IOReport), fastest first — the headline is the first.
+    const cl = Array.isArray(s.cpuClusters) ? (s.cpuClusters as { name: string; mhz: number | null; maxMhz: number }[]) : [];
+    const gov = cl.length
+      ? cl.map((c) => `${c.name} ${c.mhz == null ? 'idle' : `${c.mhz}`} of ${c.maxMhz}`).join(' · ') + ' MHz'
+      : s.governor ? `governor: ${s.governor}` : '';
     out.push(card('CPU CLOCK', `${mhz} MHz`,
       !maxMhz ? gov
         : capped ? `held below ${maxMhz} MHz by the firmware${why}`

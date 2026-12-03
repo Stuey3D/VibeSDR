@@ -2,7 +2,7 @@
 //
 // Fake sysfs trees (an A64-like board with a 110 °C critical trip, a Pi 500, an x86 with no usable trips, the Lenovo's
 // hot-75/critical-80 skin sensors) and stubbed macOS / Android states. The cases Stuart named:
-//   · a Mac at 95 °C with thermalState nominal → no warning (a Mac never reports a temperature here at all);
+//   · a Mac at 95 °C with thermalState nominal → no warning (the verdict never consults the °C figure on a Mac — b101 now reads one, vibe_mac_sensors.h);
 //   · a FANLESS Mac at 'serious' through a long benchmark → no warning, nothing shed, nothing deferred;
 //   · the device's own warnings never shed anything — ONLY the owner's Setup › CPU rule does (Stuart 12-03):
 //       off (the default) → no shedding at any temperature; on at 90 → sheds at 90, restores below ~85;
@@ -143,11 +143,11 @@ static void macs() {
         ok(g.poll().level == vt::Normal, "'fair' → nothing");
     }
     {
-        // ★★ The fanless M1 Air through a long benchmark: 'serious' the whole time, no temperature sensor.
+        // ★★ The fanless M1 Air through a long benchmark: 'serious' the whole time, rule ticked but no sensor reading (NaN).
         Rig g(tree("mac-air"));
         g.m.testMac(2);
         vt::Shedder sh;
-        const vt::OwnerRule ruleOn{ true, 90 };          // even with the owner's rule ticked: a Mac has no sensor to trip it
+        const vt::OwnerRule ruleOn{ true, 90 };          // even with the owner's rule ticked: no reading = nothing to trip it
         bool depth = false; int steps = 0, acts = 0; bool warned = false;
         for (int s = 0; s < 45 * 60; s += 2) {            // 45 minutes, every health tick
             const vt::Verdict v = g.m.poll(1000000 + (int64_t)s * 1000);
