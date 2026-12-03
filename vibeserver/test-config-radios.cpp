@@ -543,6 +543,24 @@ int main() {
         ServerConfig junk;
         ok(fromJson("{\"name\":\"x\",\"radios\":[{\"serial\":\"S4\",\"driver\":\"usrp\",\"antennaNames\":\"not json\"}]}", junk, err)
            && !junk.radios.empty() && junk.radios[0].antennaNames.empty(), "★ a malformed blob loads as no names", err);
+
+        // ★★ b101 the Antenna ports group (vibe_antenna_ports.h): round trip, cleaned on load, a malformed blob = none.
+        RadioConfig dx; dx.serial = "RSPDX1"; dx.driver = "sdrplay"; dx.configured = true;
+        dx.antennaPorts = "{\"inUse\":[\"A\",\"B\"],\"default\":\"A\",\"auto\":true,\"returnDefault\":false,\"rows\":["
+                          "{\"lo\":0,\"hi\":200000000,\"unit\":\"MHz\",\"port\":\"A\"},{\"lo\":200000000,\"hi\":2000000000,\"unit\":\"MHz\",\"port\":\"B\"}]}";
+        ServerConfig ds; ds.configured = true; ds.fullMode = true; ds.radios = {dx};
+        ServerConfig dsBack;
+        ok(fromJson(toJson(ds), dsBack, err) && dsBack.radios.size() == 1 && dsBack.radios[0].antennaPorts == dx.antennaPorts,
+           "★★ the Antenna ports group survives the writer", dsBack.radios.empty() ? "" : dsBack.radios[0].antennaPorts);
+        ServerConfig dord;
+        ok(fromJson("{\"name\":\"x\",\"radios\":[{\"serial\":\"S5\",\"driver\":\"sdrplay\",\"antennaPorts\":"
+                    "\"{\\\"rows\\\":[{\\\"lo\\\":5,\\\"hi\\\":1,\\\"port\\\":\\\"A\\\"},{\\\"lo\\\":0,\\\"hi\\\":30000000,\\\"port\\\":\\\"B\\\"}]}\"}]}", dord, err)
+           && !dord.radios.empty() && dord.radios[0].antennaPorts.find("\"port\":\"A\"") == std::string::npos
+           && dord.radios[0].antennaPorts.find("\"port\":\"B\"") != std::string::npos,
+           "★ ...cleaned on load (a row with from ≥ to dropped)", dord.radios.empty() ? "" : dord.radios[0].antennaPorts);
+        ServerConfig djunk;
+        ok(fromJson("{\"name\":\"x\",\"radios\":[{\"serial\":\"S6\",\"driver\":\"sdrplay\",\"antennaPorts\":\"[oops\"}]}", djunk, err)
+           && !djunk.radios.empty() && djunk.radios[0].antennaPorts.empty(), "★ a malformed Antenna ports blob loads as none", err);
     }
 
     // ★★★ THE USB-CHANGE ACTIONS (Stuart, 2026-10-04): a radio that has gone away is REMOVED or

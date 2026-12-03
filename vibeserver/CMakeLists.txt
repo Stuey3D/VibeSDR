@@ -1400,6 +1400,13 @@ add_executable(test-live-settings "${CMAKE_CURRENT_SOURCE_DIR}/test-live-setting
 target_include_directories(test-live-settings PRIVATE "${CPP_DIR}")
 vibe_sanitize(test-live-settings)
 add_test(NAME live-settings COMMAND test-live-settings)
+# ★★ b101 EACH AERIAL SOCKET'S COVERAGE + PREFERENCE (vibe_antenna_ports.h, Stuart 2026-12-03): his RSPdx three-aerial
+#    example at 10 MHz / 100 MHz / 250 MHz / 1 GHz / 2.5 GHz, overlaps by preference, back-compat with the free-text list,
+#    the auto toggle, the listener lock. Header-only, pure.
+add_executable(test-antenna-ports "${CMAKE_CURRENT_SOURCE_DIR}/test-antenna-ports.cpp")
+target_include_directories(test-antenna-ports PRIVATE "${CPP_DIR}")
+vibe_sanitize(test-antenna-ports)
+add_test(NAME antenna-ports COMMAND test-antenna-ports)
 # ★★★ b101 OVERHEATING judged by each device's OWN limits (vibe_thermal.h): fake sysfs trees (an A64 with a 110 °C critical
 #     trip, a Pi 500, an x86 with no usable trips, the Lenovo), stubbed macOS / Android states, and the owner's Setup › CPU
 #     rule — off = no shedding at any temperature; on at 90 = sheds at 90, back below 85; no sensor = never trips.

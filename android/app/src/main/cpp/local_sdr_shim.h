@@ -356,6 +356,9 @@ public:
     /** ★ V12 the owner's names for the radio's own antenna PORTS — RadioConfig::antennaNames, a JSON object keyed by the
      *  port names hwinfo `antennas` lists. Published in hwinfo as `antennaNames` (vibe_port_names.h); "" = none. */
     void setAntennaPortNames(const std::string& json);
+    /** ★ b101 RadioConfig::antennaPorts — each port's coverage + preference + "Switch aerial automatically by band"
+     *  (vibe_antenna_ports.h). Live; published in hwinfo as `antennaPorts`; drives the auto switch for the radio's sockets. */
+    void setAntennaPorts(const std::string& json);
     void setLandingInfo(const std::string& antenna, const std::string& message,
                         const std::string& linkUrl, const std::string& linkLabel);
     void setOccupancyRegistry(const std::string& dir, const std::string& serial,

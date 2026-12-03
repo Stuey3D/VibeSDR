@@ -10,7 +10,7 @@ import { shownOfWords } from '../../../src/utils/mapCeiling';
 import { syncReads, bwReadText, bwEdgeText } from './deckStatus';   // ★★ b101 the readings' shared outline
 import { dabOnlyFrom } from './dabOnly';
 import { onlyModeFrom, onlyModeNote, onlyModeWhy } from './onlyMode';   // ★★ V12 the only mode — any whole-radio mode (the app reads the same)   // ★★ V12 DAB only — the rule (the app's src/services/dabOnly.ts reads the same)
-import { portLabel, portNamesFrom } from '../../../src/utils/antennaPortNames';
+import { portLabel, portNamesFrom, coverageFrom, useAerialList, aerialRows, aerialStatus, bandInputsFrom, bandInputRows, switchChip } from '../../../src/utils/antennaPortNames';
 import { landingMarkupHtml } from '../../../src/utils/landingMarkup';
 import { WF_BRIGHT_V, WF_BRIGHT_V_KEY, migrateWfBright, readWfBrightView, wfBrightLabel } from '../../../src/utils/wfBright';
 import { meshSortParse, meshSortOffered, MESH_SORT_KEY, type MeshSort } from '../../../src/utils/meshRoute';   // ★★ beta96 the NODES list's order
@@ -23973,6 +23973,7 @@ function renderFreq() {
   updateMediaSession();
   const hz = Math.round(spec.frequency);
   if (isPanelOpen('decodersPanel')) decoderBandsDial(hz);   // ★ V12: re-dim the decoders as the dial moves
+  renderAntennaFreq();   // ★ b101 "preferred here" / "outside its range" follow the dial
   if (kbSkimOn()) skimBandSync();   // ★ V12 beta90: the skimmer's BAND picker follows the dial ("40 m · tuned" off its centre)
   if (activeDec === 'dsc') {   // ★ V12: the DSC keys follow the dial (the band's channels, the lit one, the TUNE offer)
     renderDscKeys();
@@ -24938,35 +24939,117 @@ function applyRadioCaps(caps: import('./spectrum').RadioCaps | null) {
  *  EVERY driver. Sends {type:"antenna"} (the server routes it to the switch or the sockets). Same lock rule as the RSP row:
  *  greyed for a listener when the owner has locked it, unless this session is the admin. The RSP's own row stands down
  *  so the choice is never offered twice. */
+/** ★ b101 the aerial list follows the dial ("preferred here" / "outside its range" / which band input serves it):
+ *  renderFreq asks, and it is redrawn only when what those words say has changed — never per waterfall frame. */
+let antCapsSeen: import('./spectrum').RadioCaps | null = null;
+let antListKey = '';
+function antListKeyAt(caps: import('./spectrum').RadioCaps | null, hz: number): string {
+  const ports = Array.isArray(caps?.antennas) ? caps!.antennas! : [];
+  const bands = bandInputRows(bandInputsFrom(caps?.bandInputs), {}, hz).map(b => (b.inUse ? 1 : 0)).join('');
+  return bands + aerialRows(ports, {}, coverageFrom(caps?.antennaPorts), hz)
+    .map(r => `${r.preferredHere ? 1 : 0}${r.outside ? 1 : 0}`).join('');
+}
+function renderAntennaFreq() {
+  if (!antCapsSeen || ($<HTMLElement>('antList').hidden)) return;
+  if (antListKeyAt(antCapsSeen, spec ? Math.round(spec.frequency) : 0) !== antListKey) renderAntenna(antCapsSeen);
+}
+
 function renderAntenna(caps: import('./spectrum').RadioCaps | null) {
+  antCapsSeen = caps;
   const names = Array.isArray(caps?.antennas) ? caps!.antennas! : [];
-  const show = names.length >= 2;
+  const inputs = bandInputsFrom(caps?.bandInputs);
+  const show = names.length >= 2 || inputs.length >= 2;
   $<HTMLElement>('antHead').hidden = !show;
   $<HTMLElement>('rowAntenna').hidden = !show;
   const note = $<HTMLElement>('antNote');
+  const chip = $<HTMLElement>('antChip');
   const seg = $<HTMLElement>('antSeg');
+  const list = $<HTMLElement>('antList');
   seg.innerHTML = '';
+  list.innerHTML = '';
+  list.hidden = true;
+  chip.hidden = true;
   if (!show) { note.hidden = true; return; }
   const locked = !!caps?.antennaLocked && !(srvAdminProtected ? adminUnlocked : true);
   $<HTMLElement>('antLocked').hidden = !caps?.antennaLocked;
-  // ★ V12 the owner's names for the radio's own ports ("Discone (RX2)") — read only; the PORT is what is sent.
+  // ★ V12 the owner's names ("Discone (RX2)") — read only; the PORT is what is sent. No name = the radio's own port name.
   const portNames = portNamesFrom(caps?.antennaNames);
-  for (const name of names) {
-    const b = document.createElement('button');
-    b.className = 'btn' + (name === caps?.antenna ? ' on' : '');
-    const label = portLabel(name, portNames);
-    b.textContent = label;   // ★ textContent: the owner's text is never parsed as HTML
-    b.disabled = locked;
-    b.title = locked ? 'The owner has fixed the aerial for this receiver' : `Switch to ${label}`;
-    b.onclick = () => { if (!locked) spec?.send({ type: 'antenna', antenna: name }); };
-    seg.appendChild(b);
+  const hz = spec ? Math.round(spec.frequency) : 0;
+  antListKey = antListKeyAt(caps, hz);
+  const line = (title: string, meta: string, here: boolean, sock: string) => {
+    const txt = document.createElement('span'); txt.className = 'antTxt';
+    const nm = document.createElement('span'); nm.className = 'antName';
+    nm.textContent = title;   // ★ textContent: the owner's text is never parsed as HTML
+    txt.appendChild(nm);
+    if (meta) {
+      const m = document.createElement('span'); m.className = 'antMeta' + (here ? ' antHere' : '');
+      m.textContent = meta;
+      txt.appendChild(m);
+    }
+    const out = document.createDocumentFragment();
+    out.appendChild(txt);
+    if (sock) { const s = document.createElement('span'); s.className = 'antSock'; s.textContent = sock; out.appendChild(s); }
+    return out;
+  };
+  let lockedSay = '';
+  if (inputs.length >= 2) {
+    /* ★★ b101 BAND-FIXED INPUTS (an Airspy HF+ Dual Port): the HARDWARE picks by frequency, so nothing here switches —
+     *  one read-only line per input, "HF Antenna: Long wire", the one serving the dial marked. */
+    $<HTMLElement>('rowAntenna').hidden = true;
+    list.hidden = false;
+    for (const b of bandInputRows(inputs, portNames, hz)) {
+      const d = document.createElement('div');
+      d.className = 'antItem antFixed' + (b.inUse ? ' on' : ' out');
+      d.setAttribute('role', 'listitem');
+      d.appendChild(line(b.detail ? `${b.title}: ${b.detail}` : b.title, b.range + (b.inUse ? ' · in use here' : ''), b.inUse, ''));
+      list.appendChild(d);
+    }
+  } else if (useAerialList(portNames, names)) {
+    /* ★★ b101 NAMED → ONE PER LINE (src/utils/antennaPortNames.ts aerialRows; the app draws the same rows). */
+    $<HTMLElement>('rowAntenna').hidden = true;
+    list.hidden = false;
+    for (const r of aerialRows(names, portNames, coverageFrom(caps?.antennaPorts), hz, caps?.antenna)) {
+      const b = document.createElement('button');
+      b.className = 'btn antItem' + (r.inUse ? ' on' : '') + (r.outside ? ' out' : '');
+      const status = aerialStatus(r);
+      b.appendChild(line(r.name || r.port, [r.range, status].filter(Boolean).join(' · '), r.preferredHere, r.name ? r.port : ''));
+      b.disabled = locked;
+      const label = portLabel(r.port, portNames);
+      b.title = locked ? 'The server owner has locked the aerial for this receiver' : `Switch to ${label}`;
+      b.setAttribute('aria-label', `${label}${r.range ? `, ${r.range}` : ''}${status ? `, ${status}` : ''}`);
+      b.setAttribute('aria-pressed', r.inUse ? 'true' : 'false');
+      b.onclick = () => { if (!locked) spec?.send({ type: 'antenna', antenna: r.port }); };
+      list.appendChild(b);
+    }
+    lockedSay = locked ? 'The server owner has locked the aerial. You can still see which is in use.' : '';
+  } else {
+    for (const name of names) {
+      const b = document.createElement('button');
+      b.className = 'btn' + (name === caps?.antenna ? ' on' : '');
+      const label = portLabel(name, portNames);
+      b.textContent = label;   // ★ textContent: the owner's text is never parsed as HTML
+      b.disabled = locked;
+      b.title = locked ? 'The server owner has locked the aerial for this receiver' : `Switch to ${label}`;
+      b.onclick = () => { if (!locked) spec?.send({ type: 'antenna', antenna: name }); };
+      seg.appendChild(b);
+    }
+    lockedSay = locked ? 'The server owner has locked the aerial. You can still see which is in use.' : '';
   }
-  const sw = caps?.antennaSwitch;
-  const say = !sw ? '' : !sw.connected ? `The antenna switch is not answering${sw.error ? ` (${sw.error})` : ''}.`
-            : sw.state === 'several' ? 'The switch reports more than one antenna connected.'
-            : sw.state === 'unknown' ? 'Waiting for the switch to say which antenna is connected.' : '';
-  note.textContent = say;
-  note.hidden = !say;
+  // ★★ b101 a paired antenna switch: ONE short chip for listeners ("Switch connection: OK" / "⚠ Switch connection
+  //    issue"), the detail in its tooltip — never the word "experimental" (that is the owner's, in setup).
+  const sc = switchChip(caps?.antennaSwitch);
+  if (sc) {
+    chip.hidden = false;
+    chip.textContent = sc.text;
+    chip.title = sc.detail;
+    chip.className = 'antChip' + (sc.ok ? '' : ' warn');
+  }
+  const auto = coverageFrom(caps?.antennaPorts)?.auto && inputs.length < 2 ? 'The server switches aerial by itself as you tune.' : '';
+  // ★ The owner (signed in) also gets the switch's detail in words, not only in the tooltip.
+  const ownerSay = sc && !sc.ok && srvAdminProtected && adminUnlocked ? sc.detail : '';
+  const all = [lockedSay, auto, ownerSay].filter(Boolean).join(' ');
+  note.textContent = all;
+  note.hidden = !all;
 }
 
 function renderRspAntenna(caps: import('./spectrum').RadioCaps | null) {

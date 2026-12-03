@@ -3928,6 +3928,23 @@ a.qrz:hover { text-decoration-thickness: 2px; }
 /* `.mrow{display:flex}` overrode the UA `[hidden]{display:none}` (equal specificity, author wins), so
    a hidden row — e.g. the pinned-rate row — still showed, giving a duplicate "SAMPLE RATE" label. */
 .mrow[hidden] { display: none; }
+/* ★ b101 the aerial list — full width, wraps long names, never scrolls sideways on a phone. */
+.antList { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 0; }
+.antList[hidden] { display: none; }
+.antList .antItem { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; box-sizing: border-box;
+  text-align: left; white-space: normal; padding: 8px 10px; height: auto; }
+.antList .antTxt { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.antList .antName { overflow-wrap: anywhere; letter-spacing: 0.5px; }
+.antList .antMeta { font-size: 0.85em; opacity: 0.75; overflow-wrap: anywhere; text-transform: none; letter-spacing: 0; }
+.antList .antHere { color: var(--amber); }
+.antList .antSock { flex: 0 0 auto; opacity: 0.8; }
+.antList .antItem.out { opacity: 0.5; }
+.antList .antItem.out.on { opacity: 0.8; }
+.antList .antFixed { border: 1px solid var(--btn-border, #444); border-radius: 6px; cursor: default; }
+.antChip { display: inline-block; margin: 6px 0 0; padding: 2px 8px; border-radius: 10px; font-size: 11px;
+  border: 1px solid currentColor; opacity: 0.85; }
+.antChip[hidden] { display: none; }
+.antChip.warn { color: var(--amber); opacity: 1; }
 .mrow label { color: var(--btn-text); flex: 0 0 auto; }
 /* ★ A subsection inside a panel. The AUDIO panel mixes controls that apply to EVERY mode (squelch,
    NR, notch) with ones that only mean anything on broadcast FM (de-emphasis, stereo, high-blend,
@@ -6865,6 +6882,13 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <label>IN USE<span id="antLocked" hidden style="color:var(--amber);font-size:0.8em"> · OWNER</span></label>
     <div class="seg" id="antSeg" style="flex-wrap:wrap"></div>
   </div>
+  <!-- ★★ b101 ONE AERIAL PER LINE once the owner has named a socket or said what it covers (Stuart 12-03): name, its range
+       under it, the socket on the right; "preferred here" on the one the server would choose at this frequency; one that
+       does not cover it dimmed with "outside its range" but still selectable. Built in renderAntenna (textContent only). -->
+  <div class="antList" id="antList" role="group" aria-label="Aerials" hidden></div>
+  <!-- ★ b101 a paired antenna switch's state as ONE chip: "Switch connection: OK" / "⚠ Switch connection issue" (detail in
+       the tooltip). Only with a switch. -->
+  <div class="antChip" id="antChip" hidden></div>
   <div class="mnote" id="antNote" hidden style="margin:6px 0 0;opacity:.85"></div>
   </div>
 

@@ -7,7 +7,7 @@
  *   Reset Interface Settings
  */
 
-import { portLabel, portNamesFrom } from '../utils/antennaPortNames';
+import { portLabel, portNamesFrom, coverageFrom, useAerialList, aerialRows, aerialStatus, bandInputsFrom, bandInputRows, switchChip, type AerialRow } from '../utils/antennaPortNames';
 import StationLogo from './StationLogo';
 import { usePadField } from './ControllerKeyboard';
 import { NavCtx, NavRow, NavSlot, usePanelNav, useNavButton, useNavRange, useListNav, noteTouchInteraction, revealIn, useKeyboardMode, useFullKeyboardAccessSuspected, NAV_ADJUST } from './PanelNav';
@@ -267,6 +267,16 @@ export interface MenuSheetProps {
   antennaNote?: string;
   /** ★ V12 the owner's names for the radio's own ports (hwinfo `antennaNames`) — shown, never sent. */
   antennaNames?: Record<string, string>;
+  /** ★ b101 hwinfo `antennaPorts` — what each port covers, the preference order, auto (utils/antennaPortNames.ts). */
+  antennaPorts?: unknown;
+  /** ★ b101 the radio's frequency (Hz, the hardware's — after any converter) for "preferred here" / "outside its range". */
+  antennaFreqHz?: number;
+  /** ★ b101 hwinfo `bandInputs` — inputs the hardware picks by frequency (an HF+ Dual Port), shown read-only. */
+  antennaBandInputs?: unknown;
+  /** ★ b101 hwinfo `antennaSwitch` — a paired switch's state, shown as one chip. */
+  antennaSwitchState?: unknown;
+  /** ★ b101 this session is the signed-in owner — the switch chip then says what is wrong. */
+  antennaOwner?: boolean;
   onAntenna?: (name: string) => void;
   /** RTL-TCP session — footer shows the RTL-TCP icon + label (vs USB for direct). */
   isTcp?:          boolean;
@@ -624,6 +634,38 @@ function Btn({ label, active, danger, onPress, full, style, icon, skipNav, pip, 
       {!!label && <Text style={[styles.btnText, active && styles.btnTextActive, danger && styles.btnTextDanger]}>
         {label}
       </Text>}
+    </TouchableOpacity>
+  );
+}
+
+/** ★ b101 ONE AERIAL, ONE LINE: the owner's name (or "Socket A"), its range and status under it, the socket on the right.
+ *  Dimmed when it does not cover the dial — still pressable. Locked: shown, inert, the reason in the note under the list.
+ *  React text only — the owner's words are never markup. Full width; long names wrap rather than scroll sideways. */
+function AerialItem({ row, locked, label, onPress }: { row: AerialRow; locked: boolean; label: string; onPress: () => void }) {
+  const styles = usePopupStyles(makeStyles);
+  const pt = usePopupTheme();
+  const C = menuC(pt);
+  const press = locked ? () => {} : onPress;
+  const { focused, viewRef } = useNavButton(press);
+  const status = aerialStatus(row);
+  return (
+    <TouchableOpacity ref={viewRef as any} onPress={press} hitSlop={4} activeOpacity={locked ? 1 : 0.7}
+      accessibilityRole="button" accessibilityState={{ selected: row.inUse, disabled: locked }}
+      accessibilityLabel={`${label}${row.range ? `, ${row.range}` : ''}${status ? `, ${status}` : ''}${locked ? ' — the server owner has locked the aerial' : ''}`}
+      style={[styles.btn, styles.btnFull, row.inUse && styles.btnActive, focused && styles.btnFocused,
+              { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+                height: undefined, minHeight: 44, paddingVertical: 8, paddingHorizontal: 12, marginBottom: 6 },
+              (row.outside || locked) && { opacity: row.inUse ? 0.8 : 0.5 }]}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={[styles.btnText, row.inUse && styles.btnTextActive, { textAlign: 'left' }]}>{row.name || row.port}</Text>
+        {(!!row.range || !!status) && (
+          <Text style={{ color: C.notice, fontSize: 11, marginTop: 2 }}>
+            {row.range}{row.range && status ? ' · ' : ''}
+            <Text style={row.preferredHere ? { color: pt.gold.sel } : undefined}>{status}</Text>
+          </Text>
+        )}
+      </View>
+      {!!row.name && <Text style={[styles.btnText, { opacity: 0.8 }]}>{row.port}</Text>}
     </TouchableOpacity>
   );
 }
@@ -1330,7 +1372,7 @@ function MenuSheetBody({
   userBookmarks = [], currentFreq = 0, currentMode = '',
   onAddBookmark, onDeleteBookmark, onExportBookmarks, onImportBookmarks, onPickImportFile,
   onClose, onBack, onLocalHardware, radioModel, isTcp, onAdminLink,
-  antennas, antennaInUse, antennaLocked, antennaNote, antennaNames, onAntenna,
+  antennas, antennaInUse, antennaLocked, antennaNames, antennaPorts, antennaFreqHz, antennaBandInputs, antennaSwitchState, antennaOwner, onAntenna,
   adminSet = false, adminOk = false, adminRefused = false, adminFailReason = null, onAdminUnlock,
   onResetSettings, onReplayTour, onDisplaySettings,
   serverVersion = null, isVibeServer = false, onAbout, onRecordings, pocketWifi = null,
@@ -1660,21 +1702,56 @@ function MenuSheetBody({
             {/* ── ANTENNA — its own section just under the SDR controls (Stuart, 2026-10-09) ──
                 ★ The names the owner gave each aerial; the lit one is what the switch READS BACK. Greyed when the
                   owner has locked it and this session is not the admin — the per-band choices still switch it. */}
-            {!!antennas && antennas.length >= 2 && !!onAntenna && (<>
+            {((!!antennas && antennas.length >= 2 && !!onAntenna) || bandInputsFrom(antennaBandInputs).length >= 2) && (<>
               <SectionLabel label="ANTENNA" icon="hardware" />
+              {bandInputsFrom(antennaBandInputs).length >= 2 ? (
+                /* ★★ b101 BAND-FIXED INPUTS (an Airspy HF+ Dual Port): the hardware picks by frequency — read-only lines,
+                   "HF Antenna: Long wire", the one serving the dial marked. Never a switch. */
+                bandInputRows(bandInputsFrom(antennaBandInputs), portNamesFrom(antennaNames), antennaFreqHz ?? 0).map((b) => (
+                  <View key={b.name} accessible accessibilityLabel={`${b.title}${b.detail ? `: ${b.detail}` : ''}, ${b.range}${b.inUse ? ', in use here' : ''}`}
+                        style={{ paddingVertical: 6, paddingHorizontal: 12, opacity: b.inUse ? 1 : 0.5 }}>
+                    <Text style={{ color: C.notice, fontSize: 13 }}>{b.detail ? `${b.title}: ${b.detail}` : b.title}</Text>
+                    <Text style={{ color: C.notice, fontSize: 11, opacity: 0.8 }}>{b.range}{b.inUse ? ' · in use here' : ''}</Text>
+                  </View>
+                ))
+              ) : useAerialList(portNamesFrom(antennaNames), antennas) ? (
+                /* ★★ b101 named → one aerial per line (the web client draws the same rows: aerialRows). */
+                aerialRows(antennas!, portNamesFrom(antennaNames), coverageFrom(antennaPorts), antennaFreqHz ?? 0, antennaInUse)
+                  .map((r) => (
+                    <NavRow key={r.port}>
+                      <AerialItem row={r} locked={!!antennaLocked} label={portLabel(r.port, portNamesFrom(antennaNames))}
+                                  onPress={() => onAntenna?.(r.port)} />
+                    </NavRow>
+                  ))
+              ) : (
               <BtnRow>
-                {antennas.map((a) => {
+                {antennas!.map((a) => {
                   // ★ V12 "Discone (RX2)" when the owner named the port; the PORT is still what is sent.
                   const lbl = portLabel(a, portNamesFrom(antennaNames));
                   return (
-                  <Btn key={a} label={lbl} active={a === antennaInUse} onPress={antennaLocked ? () => {} : () => onAntenna(a)}
-                       a11y={antennaLocked ? `${lbl} — the owner has fixed the aerial` : `Switch to ${lbl}`} />
+                  <Btn key={a} label={lbl} active={a === antennaInUse} onPress={antennaLocked ? () => {} : () => onAntenna?.(a)}
+                       a11y={antennaLocked ? `${lbl} — the server owner has locked the aerial` : `Switch to ${lbl}`} />
                   );
                 })}
               </BtnRow>
-              {(antennaLocked || !!antennaNote) && (
+              )}
+              {/* ★★ b101 a paired antenna switch: one short chip — "Switch connection: OK" / "⚠ Switch connection issue";
+                  the detail for the owner (signed in) only. Listeners never see "experimental". */}
+              {!!switchChip(antennaSwitchState) && (() => {
+                const sc = switchChip(antennaSwitchState)!;
+                return (
+                  <Text accessibilityLabel={`${sc.text}. ${sc.detail}`}
+                        style={{ alignSelf: 'flex-start', color: sc.ok ? C.notice : pt.gold.sel, fontSize: 11, marginTop: 6, marginHorizontal: 4,
+                                 borderWidth: 1, borderColor: sc.ok ? C.notice : pt.gold.sel, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 2 }}>
+                    {sc.text}{!sc.ok && antennaOwner ? ` — ${sc.detail}` : ''}
+                  </Text>
+                );
+              })()}
+              {(antennaLocked || (!!coverageFrom(antennaPorts)?.auto && bandInputsFrom(antennaBandInputs).length < 2)) && (
                 <Text style={{ color: C.notice, fontSize: 11, marginTop: 4, marginHorizontal: 4 }}>
-                  {antennaLocked ? 'The owner has fixed the aerial for this receiver.' : antennaNote}
+                  {[antennaLocked ? 'The server owner has locked the aerial. You can still see which is in use.' : '',
+                    coverageFrom(antennaPorts)?.auto ? 'The server switches aerial by itself as you tune.' : '']
+                    .filter(Boolean).join(' ')}
                 </Text>
               )}
             </>)}

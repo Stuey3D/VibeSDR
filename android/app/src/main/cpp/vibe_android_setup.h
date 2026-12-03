@@ -23,6 +23,7 @@
 #pragma once
 
 #include "vibe_landing_viewers.h"   // ★★ V12 beta98 maps + gallery on the landing / directory (the words)
+#include "vibe_antenna_ports.h"   // ★ b101 each aerial port's coverage + preference + the auto toggle (normalise)
 #include "vibe_keep_store.h"   // ★★★ beta96 the landing map + keep-running modes (migration, the mirrored ADS-B pair)
 
 #include <algorithm>
@@ -320,7 +321,8 @@ inline const std::vector<Control>& controlTable() {
         { "allowPick allowLo allowHi blockPick blockLo blockHi", D_ANY, P_ADV },
         { "dabLandOn dabLandBlock dabLandStation adsbLandOn adsbKeep mapLandOn mapLandWhich mapModeList landKindPlain landKindDab landKindMap bgKindManual bgKindWhole bgModeList", D_RADIO, 0 },   // ★★★ beta96 the landing map; b96-bgsplit the landing choice + the background mode
         { "fmDeemph fmStereo fmNr fmIms fmCeq fmAutoBw fmNb fmReturn fmRemember", D_RADIO, 0 },
-        { "antRangePreset antFilterPreset antPortNames antRanges antFilters", D_ANY, 0 },   // ★ beta96 (Stuart 11-26): + the ROW containers — their generated inputs have no id, so androidKeeps read the container: without these ids the rows were hidden and "+ Add range / + Add filter" added rows nobody could see
+        { "antRangePreset antFilterPreset antPortNames antRanges antFilters antAuto antAutoRows antReturn antHfDual antBlocks", D_ANY, 0 },   // ★ b101 the Antenna ports card (inside antennaPorts) + the per-aerial details blocks
+          // ★ beta96 (Stuart 11-26): + the ROW containers — their generated inputs have no id, so androidKeeps read the container: without these ids the rows were hidden and "+ Add range / + Add filter" added rows nobody could see
         { "swYes swNo swBroker swUser swPass swLocked swAntennas", D_ANY, 0 },
         { "antennaMap antennaPortLocked",                D_RSP,   0 },
         { "ppm",                                         D_RTL | D_RSP, 0 },
@@ -606,6 +608,7 @@ inline std::string pageConfig(const std::string& raw) {
     r.set("antennaRanges", J::str(strOr(S("antennaRanges"), "")));
     r.set("antennaFilters", J::str(strOr(S("antennaFilters"), "")));
     r.set("antennaNames", J::str(strOr(S("antennaNames"), "")));
+    r.set("antennaPorts", J::str(vibe::antports::normalise(strOr(S("antennaPorts"), ""))));   // ★ b101 coverage + preference + auto
     r.set("antennaSwitch", J::str(strOr(S("antennaSwitch"), "")));
     r.set("antennaMap", J::str(strOr(S("antennaMap"), "")));
     r.set("antennaPortLocked", J::boolean(boolOr(S("antennaLocked"), false)));
@@ -933,6 +936,9 @@ inline bool settingsPatch(const std::string& body, const std::string& current, s
             }
             str(r, "antennaRanges", "antennaRanges", 600); str(r, "antennaFilters", "antennaFilters", 600);
             str(r, "antennaNames", "antennaNames", 400);
+            // ★ b101 each port's coverage + preference + "Switch aerial automatically by band" — rows inside #antPortNames,
+            //   so it rides that container's gating. Normalised (never cut mid-JSON): bounded, cleaned, or "" if malformed.
+            if (const J* v = r->get("antennaPorts"); v && v->t == J::Str) p.set("antennaPorts", J::str(vibe::antports::normalise(v->s)));
         }
         if (on("swYes")) {
             if (!jsonText(r, "antennaSwitch", "antennaSwitch", 4000, "the antenna switch")) return false;

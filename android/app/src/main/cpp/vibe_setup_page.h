@@ -65,6 +65,12 @@ static const char* const kVibeSetupPage = R"HTML(<!doctype html>
   .row{display:flex;gap:14px;flex-wrap:wrap}
   /* The aerial icon picker: the drawings ARE the labels, so they have to be big enough to read. */
   .antIcons{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+  /* ★ b101 the Experimental tag on the antenna switch, and one details block per aerial */
+  .swExp{display:inline-block;margin-left:6px;padding:1px 6px;border:1px solid var(--amber);border-radius:6px;color:var(--amber);font-size:11px;letter-spacing:.5px}
+  .antBlock{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:12px}
+  .antBlock h3{margin:0 0 6px;font-size:14px}
+  .antUse{display:flex;flex-wrap:wrap;gap:6px 14px;margin:4px 0 8px}
+  .antUse label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
   .antIcons button{
       background:#0a0704;border:1px solid var(--line);border-radius:8px;
       width:52px;height:52px;padding:0;display:flex;align-items:center;justify-content:center;
@@ -1721,11 +1727,14 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
              Antenna 1 (Name)(Details)". MQTT first (Tasmota / Home-Assistant discovery). Lite's server screen has the same
              flow (AntennaSwitchSetup.tsx); both save `antennaSwitch` + the per-band `antennaMap` + `antennaPortLocked`. -->
         <div id="swBox" style="border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:6px 0 14px">
-          <span class="lbl" style="display:block">Set up an antenna switch?</span>
-          <label style="display:inline-block;margin-right:14px"><input type="radio" name="swOn" id="swYes"> Yes</label>
-          <label style="display:inline-block"><input type="radio" name="swOn" id="swNo" checked> No</label>
-          <p class="why" id="swWhy0" style="margin:4px 0 0">For a relay box that switches between aerials over your network
-             (MQTT &mdash; Tasmota, ESP32 and Home-Assistant-style switches). Listeners then get an Antenna choice.</p>
+          <span class="lbl" style="display:block">Antenna switch <span class="swExp">Experimental</span></span>
+          <label style="display:inline-block;margin-right:14px"><input type="radio" name="swOn" id="swNo" checked> None</label>
+          <label style="display:inline-block"><input type="radio" name="swOn" id="swYes"> MQTT relay board (Tasmota, ESP32, Home Assistant)</label>
+          <p class="why" id="swWhy0" style="margin:4px 0 0">For a relay box that switches between aerials over your network.
+             Once paired, its antennas are set up like a radio&rsquo;s own sockets: details below, and
+             <b>Antenna ports</b> under Hardware.</p>
+          <p class="note" style="margin:6px 0 0">Experimental &mdash; built to the published MQTT relay conventions and tested
+             against a simulated switch, but not yet confirmed with real hardware. If you try it, please tell us how it went.</p>
           <div id="swBody" style="display:none;margin-top:8px">
             <button type="button" class="convPreset" id="swSearch">Search for switch&hellip;</button>
             <span id="swBusy" style="color:var(--dim);margin-left:8px"></span>
@@ -1744,10 +1753,8 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
               <button type="button" class="convPreset" id="swPlus">+</button>
             </div>
             <div id="swAntennas"></div>
-            <label id="swLockRow" style="display:none;margin-top:10px"><input type="checkbox" id="swLocked">
-              Lock antenna controls behind the admin password</label>
-            <p class="why" style="margin:4px 0 0">&ldquo;Chosen automatically on&rdquo; switches to that antenna when somebody
-               tunes into those frequencies &mdash; e.g. <code>0-30MHz</code> or <code>30MHz+</code>.</p>
+            <!-- ★ b101 the lock and the per-band choices moved to Antenna ports (the same controls as a radio's sockets). -->
+            <label id="swLockRow" style="display:none"><input type="checkbox" id="swLocked"></label>
           </div>
         </div>
         <label><span class="lbl">What is connected to this radio</span>
@@ -1767,7 +1774,15 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
                 every radio that existed before this. Each "+ Add" adds one row per tap.
              ★ Rows are edited straight onto the radio object (antBandEdit), like the band chips, so
                a tab switch cannot drop what was typed — stashRadio() has nothing to copy. -->
-        <div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px">
+        <!-- ★★ b101 an Airspy HF+ DUAL PORT has separate HF and VHF inputs the radio picks by frequency; the driver cannot
+             tell it from a Discovery (one input), so the owner says. Shown only for an HF+. Inside antennaPorts (hfDual). -->
+        <label class="row" id="antHfDualRow" style="display:none;gap:8px;align-items:center;margin-top:12px">
+          <input type="checkbox" id="antHfDual" style="width:16px;height:16px;accent-color:var(--amber)">
+          <span>This is an HF+ Dual Port (separate HF and VHF inputs)</span></label>
+        <!-- ★★ b101 ONE BLOCK PER AERIAL on a radio with several (ports in use, a paired switch's antennas, or band inputs):
+             its name, what it covers, its filters. Rows are the same antennaRanges / antennaFilters, tagged [port]. -->
+        <div id="antBlocks"></div>
+        <div id="antSingle" style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px">
           <span class="lbl" style="display:block">Frequency ranges this aerial covers <span style="color:var(--dim)">(optional)</span></span>
           <p class="why" style="margin:2px 0 6px">A listener tuned outside all of them is told
              &ldquo;Outside this antenna&rsquo;s range &mdash; reception may be poor&rdquo;. A wideband
@@ -1791,39 +1806,49 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
             144&ndash;148&nbsp;MHz in the US) &mdash; a preset only fills the row in, so check it and
             edit it to suit.</div>
         </div>
-        <!-- ★★★ WHICH SOCKET, AND WHEN — the RSP's aerial switch (GitHub #29). Drawn only for a
-             radio that HAS more than one socket: hidden for every RSP1 and every dongle, because
-             a selector for a radio with one aerial is a question with one answer.
-             ★★ Deliberately FREE TEXT rather than the band-picker the gain ceilings use. Stuart
-             described what an owner types — "0-30MHz Antenna C, 30-150MHz Antenna A, 150MHz+
-             antenna B" — and the parser was written to accept exactly that, including the word
-             "Antenna" in the middle and the trailing "+". A builder here would be a second way to
-             say the same thing, and the two would drift apart. -->
-        <div id="antPortCard" style="display:none;border-top:1px solid var(--line);margin-top:14px;padding-top:12px">
-          <span class="lbl" style="display:block">Aerial socket</span>
-          <p class="why" id="antPortsNote" style="margin-top:4px"></p>
-          <!-- ★★ V12 A NAME FOR EACH PORT (2026-11-03, a tester's four-port USRP: "you should be able to add a name to each
-               of them"). One box per port the RADIO lists (hwinfo `antennas`), so every multi-input radio has it and a
-               new driver gets it free. Listeners then read "Discone (RX2)". Saved as `antennaNames`; edited straight onto
-               the radio object (antPortNameEdit), so a tab switch cannot drop what was typed. -->
-          <div id="antPortNames"></div>
-          <label><span class="lbl">Switch aerial by band</span>
-            <input type="text" id="antennaMap" maxlength="300"
-                   placeholder="0-30MHz Antenna C, 30-150MHz Antenna A, 150MHz+ antenna B">
-            <div class="hint">Leave empty to choose the aerial by hand. Ranges work the way the
-              allowed bands do &mdash; a unit at either end covers both, and &ldquo;150MHz+&rdquo;
-              means that frequency and upwards. The first rule that matches wins.</div></label>
-          <label class="row" style="gap:8px;align-items:center;margin-top:10px">
-            <input type="checkbox" id="antennaPortLocked" style="width:16px;height:16px;accent-color:var(--amber)">
-            <span>Only I may change the aerial</span></label>
-          <div class="note">The aerial is shared hardware: changing it changes what every listener
-            hears. Ticked, only the admin password can move it &mdash; listeners still see which
-            socket is in use, greyed, with the reason.</div>
-        </div>
       </div>
       </div>
       <div class="setGrp" id="grp-radio-hardware" data-grp="radio:hardware">
       <h3 class="grpHead">Hardware &amp; display</h3>
+      <!-- ★★★ b101 ANTENNA PORTS (Stuart 2026-12-03) — the hardware half of the aerial: which ports are in use, the default,
+           automatic switching by frequency rows, whether listeners may switch, and return to default. Shown only where
+           there is a CHOICE: a radio listing ≥2 ports (RSPdx, RSP2, RSPduo, USRP B210…) or a paired antenna switch
+           (then the switch's antennas are the ports — the switch is the antenna selector and the radio's own sockets stay
+           where they are). Band-fixed inputs (an Airspy HF+ Dual Port) and one-input radios get none of it.
+           Saved as `antennaPorts` (vibe_antenna_ports.h); the names and details live in the Antenna card's blocks.
+           ★★ An unconfigured radio behaves exactly as before: all in use, default = the first port, auto OFF, listeners
+              may switch, return OFF. A radio with the old typed per-band list: its rules appear here as rows, auto ON. -->
+      <div class="card" id="antPortCard" style="display:none">
+          <h2>Antenna ports</h2>
+          <p class="why" id="antPortsNote" style="margin-top:4px"></p>
+          <div id="antPortNames"></div>
+          <label class="row" style="gap:8px;align-items:center;margin-top:12px">
+            <input type="checkbox" id="antAuto" style="width:16px;height:16px;accent-color:var(--amber)">
+            <span>Auto switch antenna based on frequency range</span></label>
+          <div id="antAutoBox" style="display:none">
+            <p class="why" style="margin:4px 0 6px">Enter a frequency range and pick the antenna for it. Where rows overlap,
+              the first row wins. Outside every row: the default antenna.</p>
+            <div id="antAutoRows" class="abList"></div>
+            <div class="abAdd"><button type="button" class="convPreset" id="antAutoAdd">+ Add range</button></div>
+            <p class="note" id="antAutoMsg" style="display:none"></p>
+          </div>
+          <!-- ★ The old typed list (antennaMap) is no longer edited here: its rules become the rows above when the radio
+               is opened, and the text is carried untouched (a downgrade still reads it). -->
+          <input type="hidden" id="antennaMap">
+          <!-- ★★ the EXISTING lock (antennaPortLocked), said the way round an owner thinks of it: ticked (the default) =
+               listeners may; unticked = only the admin password moves it, like the other locked hardware controls. -->
+          <label class="row" style="gap:8px;align-items:center;margin-top:12px">
+            <input type="checkbox" id="antennaPortLocked" style="width:16px;height:16px;accent-color:var(--amber)">
+            <span>Allow users to manually change antenna</span></label>
+          <div class="note">The aerial is shared hardware: changing it changes what every listener hears. Unticked, only the
+            admin password can move it &mdash; listeners still see the aerials and which is in use. Automatic switching
+            carries on either way.</div>
+          <label class="row" style="gap:8px;align-items:center;margin-top:12px">
+            <input type="checkbox" id="antReturn" style="width:16px;height:16px;accent-color:var(--amber)">
+            <span>Return to default antenna after user leaves</span></label>
+          <div class="hint">When the listener who changed the aerial leaves, go back to the default &mdash; or, with automatic
+            switching on, to the antenna for wherever the next listener tunes. Off, it stays where they left it.</div>
+      </div>
       <!-- ★★★ OUTSIDE #lockedOnly, AND THAT IS THE WHOLE FIX. This card sat INSIDE it, so the
            entire Radio section — the RF and DAB notches, and everything added to them — was
            hidden on any receiver whose RF centre is not locked. The Pi's RSP is locked and showed
@@ -7692,7 +7717,8 @@ function rspCaps(hw, r) {
   const live = hw && hw.radio && hw.radio.driver === "sdrplay" ? hw.radio : null;
   if (live) return { known: true, model: live.model || "", rfNotch: !!live.rfNotch, dabNotch: !!live.dabNotch,
                      biasT: !!live.biasT, hdr: !!live.hdr, amNotch: !!live.amNotch, extRef: !!live.extRef,
-                     antennas: Array.isArray(live.antennas) ? live.antennas : [] };
+                     // ★ b101 the radio's WHOLE list (antennasAll when the owner has unticked some), so it can be ticked back
+                     antennas: Array.isArray(live.antennasAll) ? live.antennasAll : Array.isArray(live.antennas) ? live.antennas : [] };
   const name = String((r && (r.label || r.name || r.model)) || "");
   const m = /RSP\s*dx-?R2/i.test(name) ? "RSPdx-R2" : /RSP\s*dx/i.test(name) ? "RSPdx"
           : /RSP\s*duo/i.test(name) ? "RSPduo" : /RSP\s*2/i.test(name) ? "RSP2"
@@ -8070,16 +8096,17 @@ async function renderHw() {
    *  model table to fall back on: a B200 and a B210 share a USB id, so an offline guess at "two channels" would be
    *  a guess. One port (or none known) = no card, as for every single-socket radio. */
   if (((hw && hw.driver) || r.driver) === "usrp") {
-    const ports = (hw && hw.radio && Array.isArray(hw.radio.antennas)) ? hw.radio.antennas : [];
+    const ports = (hw && hw.radio && Array.isArray(hw.radio.antennasAll)) ? hw.radio.antennasAll   // ★ b101 the whole list
+                : (hw && hw.radio && Array.isArray(hw.radio.antennas)) ? hw.radio.antennas : [];
     if (ports.length) Object.defineProperty(r, "antennas", { value: ports, enumerable: false, configurable: true, writable: true });
     paintAntPortCard();
     renderAntBands();
   } else if (((hw && hw.driver) || r.driver) !== "sdrplay" && hw && hw.radio && !hw.radio.antennaSwitch
-             && Array.isArray(hw.radio.antennas) && hw.radio.antennas.length > 1) {
+             && Array.isArray(hw.radio.antennasAll || hw.radio.antennas) && (hw.radio.antennasAll || hw.radio.antennas).length > 1) {
     /* ★ V12 ANY OTHER RADIO THAT LISTS PORTS — the same card, from the same hwinfo list, so a driver that publishes its
      *  inputs gets the socket card and its port names with nothing added here. Never while an external switch is set
      *  up: then `antennas` are the switch's antennas, which have their own names in the switch section. */
-    Object.defineProperty(r, "antennas", { value: hw.radio.antennas, enumerable: false, configurable: true, writable: true });
+    Object.defineProperty(r, "antennas", { value: hw.radio.antennasAll || hw.radio.antennas, enumerable: false, configurable: true, writable: true });
     paintAntPortCard();
     renderAntBands();
   }
@@ -8776,14 +8803,15 @@ function swServerFields() {
   const host = i > 0 && /^\d+$/.test(b.slice(i + 1)) ? b.slice(0, i) : b;
   const port = i > 0 && /^\d+$/.test(b.slice(i + 1)) ? Number(b.slice(i + 1)) : 1883;
   const antennas = named.map((a) => { const r = sw.relays[a.relay];
-    return { name: a.name.trim(), cmd: r.cmd, state: r.state, on: r.on || "ON", off: r.off || "OFF", relay: a.relay, bands: a.bands }; });
-  const map = named.flatMap((a) => a.bands.split(",").map((x) => x.trim()).filter(Boolean).map((x) => x + " " + a.name.trim())).join(", ");
+    return { name: a.name.trim(), cmd: r.cmd, state: r.state, on: r.on || "ON", off: r.off || "OFF", relay: a.relay }; });
+  // ★ b101 the per-band choices, the default and the lock are the Antenna ports card's now (antennaPorts) — the same
+  //   controls a radio's own sockets get. The switch saves only how to reach it and which relay is which antenna.
   return { antennaSwitch: JSON.stringify({ enabled: true, host, port, user: sw.user, pass: sw.pass, deviceName: sw.deviceName,
-                                           relays: sw.relays, antennas }), antennaMap: map };
+                                           relays: sw.relays, antennas }), antennaMap: null };
 }
 /* ★★ THE GATE — Lite's ANT_SWITCH_SETUP (ServerModeScreen.tsx), same rule: OFF FOR V11 (Stuart, 2026-10-10, no tester has
  *  a switch); a server already set up keeps the section so its owner can change or switch it off. true for V12. */
-const SW_SETUP = false;
+const SW_SETUP = true;   // ★★ b101 shown, labelled Experimental (Stuart 12-03) — false hides it again for an unpaired server
 let swSaved = false;   // ★ the SAVED state decides, so an owner who clicks "No" does not watch the section vanish
 function swRender() {
   $("swBox").style.display = (SW_SETUP || swSaved) ? "" : "none";
@@ -8793,8 +8821,7 @@ function swRender() {
   $("swBroker").value = sw.broker; $("swUser").value = sw.user; $("swPass").value = sw.pass;
   const have = sw.relays.length > 0;
   $("swCountRow").style.display = have ? "" : "none";
-  $("swLockRow").style.display = have ? "" : "none";
-  $("swLocked").checked = sw.locked;
+  $("swLockRow").style.display = "none";   // ★ b101 the lock is "Allow users to manually change antenna" (Antenna ports)
   $("swCountLbl").textContent = (sw.deviceName ? sw.deviceName + " — " : "") + "How many antennas are connected?";
   $("swCount").textContent = String(sw.antennas.length);
   const box = $("swAntennas"); box.innerHTML = "";
@@ -8805,12 +8832,16 @@ function swRender() {
       + '<input type="text" maxlength="40" data-k="name" placeholder="Name, e.g. VHF Vertical" value="' + swEsc(a.name) + '">'
       + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">' + sw.relays.map((r, k) =>
           '<button type="button" class="convPreset" data-relay="' + k + '"' + (a.relay === k ? ' style="border-color:var(--ok);color:var(--ok)"' : '')
-          + '>' + swEsc(r.label || "Relay " + (k + 1)) + '</button>').join("") + '</div>'
-      + '<input type="text" maxlength="120" data-k="bands" placeholder="Chosen automatically on (optional), e.g. 0-30MHz" value="' + swEsc(a.bands) + '">';
-    d.querySelectorAll("input[data-k]").forEach((inp) => inp.addEventListener("input", () => { a[inp.dataset.k] = inp.value; }));
+          + '>' + swEsc(r.label || "Relay " + (k + 1)) + '</button>').join("") + '</div>';
+    d.querySelectorAll("input[data-k]").forEach((inp) => {
+      inp.addEventListener("input", () => { a[inp.dataset.k] = inp.value; });
+      inp.addEventListener("change", () => { paintAntPortCard(); renderAntBands(); });   // ★ b101 its antennas are the ports
+    });
     d.querySelectorAll("button[data-relay]").forEach((btn) => btn.addEventListener("click", () => { a.relay = Number(btn.dataset.relay); swRender(); }));
     box.appendChild(d);
   });
+  // ★ b101 once paired, the switch's antennas are the Antenna ports and the details blocks — redraw both.
+  if (typeof paintAntPortCard === "function" && curRadio >= 0) { paintAntPortCard(); renderAntBands(); }
 }
 async function swSearch() {
   const b = sw.broker.trim(), i = b.lastIndexOf(":");
@@ -8844,7 +8875,7 @@ function swWire() {
   $("swBroker").addEventListener("input", () => { sw.broker = $("swBroker").value; });
   $("swUser").addEventListener("input", () => { sw.user = $("swUser").value; });
   $("swPass").addEventListener("input", () => { sw.pass = $("swPass").value; });
-  $("swLocked").addEventListener("change", () => { sw.locked = $("swLocked").checked; });
+  // ★ b101 the switch's own lock box is retired (hidden): "Allow users to manually change antenna" is the one lock.
   $("swMinus").addEventListener("click", () => { swSetCount(sw.antennas.length - 1); swRender(); });
   $("swPlus").addEventListener("click", () => { swSetCount(sw.antennas.length + 1); swRender(); });
   $("swSearch").addEventListener("click", () => { void swSearch(); });
@@ -9268,23 +9299,6 @@ function antBandRemove(r, list, i) {
   antCommit(r);
 }
 
-/** ★ The aerial card — painted when the tab is drawn AND again once the radio has said which sockets it has. */
-function paintAntPortCard() {
-  if (!$("antPortCard") || curRadio < 0) return;
-  const r = radio();
-  const ports = Array.isArray(r.antennas) ? r.antennas : [];
-  $("antPortCard").style.display = ports.length > 1 ? "" : "none";
-  if ($("antPortsNote")) $("antPortsNote").textContent = ports.length > 1
-    ? "This radio has " + ports.length + " sockets: " + ports.join(", ") + "."
-      + (r.driver === "sdrplay" && ports.some(p => /^Tuner /.test(p))
-         ? " On an RSPduo each is a tuner, so a change restarts the radio for a moment; a rule may say just \u201cHi-Z\u201d or \u201cTuner 2\u201d."
-         : "")
-    : "";
-  if ($("antennaMap")) $("antennaMap").value = r.antennaMap || "";
-  if ($("antennaPortLocked")) $("antennaPortLocked").checked = !!r.antennaPortLocked;
-  paintAntPortNames(r, ports.length > 1 ? ports : []);
-}
-
 /* ★★ V12 THE OWNER'S NAME FOR EACH PORT. The rule is vibe_port_names.h's (the server cleans and bounds it again on save);
  *  the label rule is src/utils/antennaPortNames.ts portLabel (scripts/test_antenna_port_names.ts checks this copy). */
 const ANT_PORT_NAME_MAX = 40;   // bytes, as the server counts
@@ -9312,39 +9326,271 @@ function antPortNameEdit(r, port, value) {
   if (v) names[port] = v; else delete names[port];
   r.antennaNames = Object.keys(names).length ? JSON.stringify(names) : "";
 }
+/** ★★ b101 THE AERIALS THIS RADIO OFFERS A CHOICE BETWEEN: a paired antenna switch's antennas (then the switch is the
+ *  selector), else the radio's own ports (its whole list — hwinfo `antennasAll`, so an unticked port can be ticked back). */
+function antChoicePorts(r) {
+  if (sw && sw.enabled) {
+    const named = sw.antennas.filter(a => a.name.trim() && sw.relays[a.relay]).map(a => a.name.trim());
+    if (named.length >= 2) return { ports: named, viaSwitch: true };
+  }
+  const ports = Array.isArray(r.antennas) ? r.antennas : [];
+  return { ports: ports.length > 1 ? ports : [], viaSwitch: false };
+}
+/** Band inputs the HARDWARE picks by frequency (vibe_antenna_ports.h bandInputsFor) — today an HF+ Dual Port. */
+function antBandInputs(r) {
+  const st = antPortsState(r);
+  return r.driver === "airspyhf" && st.hfDual
+    ? [{ name: "HF", lo: 500, hi: 31e6 }, { name: "VHF", lo: 60e6, hi: 260e6 }] : [];
+}
+
+/** ★ The Antenna ports card — painted when the tab is drawn AND again once the radio (or the switch) says what it has. */
+function paintAntPortCard() {
+  if (!$("antPortCard") || curRadio < 0) return;
+  const r = radio();
+  const { ports, viaSwitch } = antChoicePorts(r);
+  $("antPortCard").style.display = ports.length > 1 ? "" : "none";
+  if ($("antPortsNote")) $("antPortsNote").textContent = !ports.length ? ""
+    : viaSwitch
+      ? "These are the antenna switch’s antennas: this section drives the switch. The radio’s own socket stays where it is."
+      : "This radio has " + ports.length + " sockets: " + ports.join(", ") + "."
+        + (r.driver === "sdrplay" && ports.some(p => /^Tuner /.test(p))
+           ? " On an RSPduo each is a tuner, so a change restarts the radio for a moment." : "");
+  if ($("antennaMap")) $("antennaMap").value = r.antennaMap || "";
+  // ★ b101 the box reads "Allow users to manually change antenna": ticked = NOT locked.
+  if ($("antennaPortLocked")) $("antennaPortLocked").checked = !r.antennaPortLocked;
+  if ($("antHfDualRow")) {
+    $("antHfDualRow").style.display = r.driver === "airspyhf" ? "" : "none";
+    $("antHfDual").checked = !!antPortsState(r).hfDual;
+  }
+  antPortsWire();
+  paintAntPortNames(r, ports);
+}
+
+/* ★★ b101 THE ANTENNA PORTS STATE — per radio object (a WeakMap, like the aerial's ranges), so a half-typed row survives a
+ *  tab switch. Written to r.antennaPorts ONLY on an edit (antPortsCommit): an untouched radio writes nothing and behaves
+ *  exactly as before. The server's rules are vibe_antenna_ports.h (it cleans, bounds and drops bad rows again). */
+const antPortRows = new WeakMap();
+const AP_UNIT = { khz: 1e3, mhz: 1e6, ghz: 1e9 };
+const AP_UNAME = { khz: "kHz", mhz: "MHz", ghz: "GHz" };
+function antHz(txt) {   // "87.5MHz", "7074k", "530000" → Hz (a bare number is hertz, as the server reads it); -1 = not a number
+  const m = /^(\d+(?:\.\d+)?)(hz|k|khz|m|mhz|g|ghz)?$/i.exec(String(txt).replace(/\s+/g, ""));
+  if (!m) return { v: -1, k: 0 };
+  const u = (m[2] || "").toLowerCase(), k = !u ? 0 : u === "hz" ? 1 : u[0] === "k" ? 1e3 : u[0] === "m" ? 1e6 : 1e9;
+  return { v: parseFloat(m[1]) * (k || 1), k };
+}
+/** The old typed list → rows, the page's twin of vibebands::parseAntennaList (first match wins = row order). Named bands
+ *  use the server's edges (hw.bands); anything else that cannot become a row is counted, and said. */
+function antLegacyRows(text) {
+  const rows = []; let lost = 0;
+  for (const raw of String(text || "").split(/[,;\n]/)) {
+    const e = raw.trim();
+    if (!e) continue;
+    let band, port;
+    const c = e.lastIndexOf(":");
+    if (c >= 0) { band = e.slice(0, c).trim(); port = e.slice(c + 1).trim(); }
+    else {
+      const sp = e.search(/\s/);
+      if (sp < 0) { lost++; continue; }
+      band = e.slice(0, sp); port = e.slice(sp + 1).trim();
+      const first = port.split(/\s+/)[0];
+      if (/^(hz|khz|mhz|ghz)$/i.test(first)) { band += first; port = port.slice(first.length).trim(); }
+    }
+    const noun = /^(antenna|aerial|ant|port)[\s:]+/i.exec(port);
+    if (noun && port.length > noun[0].length) port = port.slice(noun[0].length).trim();
+    if (!port) { lost++; continue; }
+    let lo = -1, hi = -1;
+    const b = band.replace(/\s+/g, "");
+    if (b.endsWith("+")) { lo = antHz(b.slice(0, -1)).v; hi = 1e12; }
+    else if (b.toLowerCase() === "all") { lo = 0; hi = 1e12; }
+    else {
+      const nb = (typeof BANDS !== "undefined" ? BANDS : []).find(x => x.id === b.toLowerCase() && x.lo !== undefined);
+      if (nb) { lo = nb.lo; hi = nb.hi; }
+      else {
+        const d = b.indexOf("-");
+        if (d > 0) {
+          const A = antHz(b.slice(0, d)), B = antHz(b.slice(d + 1));
+          if (A.v >= 0 && B.v >= 0) { lo = A.v; hi = B.v; if (lo > 0 && !A.k && B.k) lo *= B.k; if (lo > hi) { const t = lo; lo = hi; hi = t; } }
+        }
+      }
+    }
+    if (!(lo >= 0 && hi > lo)) { lost++; continue; }
+    rows.push(antRowFromHz(lo, hi, "", port));
+  }
+  return { rows, lost };
+}
+function antRowFromHz(lo, hi, unit, port) {
+  const u = unit && AP_UNIT[unit.toLowerCase()] ? unit.toLowerCase()
+          : hi >= 1e11 ? (lo >= 1e9 ? "ghz" : lo >= 1e6 ? "mhz" : "khz") : hi >= 1e9 && lo % 1e9 === 0 ? "ghz" : hi >= 1e6 ? "mhz" : "khz";
+  const n = (v) => String(Math.round(v / AP_UNIT[u] * 1e6) / 1e6);
+  return { from: n(lo), to: hi >= 1e11 ? "" : n(hi), unit: AP_UNAME[u], port };
+}
+function antPortsState(r) {
+  let st = antPortRows.get(r);
+  if (st) return st;
+  let j = null;
+  try { j = r.antennaPorts ? JSON.parse(r.antennaPorts) : null; } catch (e) { j = null; }
+  if (j && typeof j === "object" && !Array.isArray(j)) {
+    st = { saved: true, inUse: Array.isArray(j.inUse) && j.inUse.length ? j.inUse.filter(x => typeof x === "string") : null,
+           def: typeof j.default === "string" ? j.default : "", auto: j.auto === true, ret: j.returnDefault === true,
+           hfDual: j.hfDual === true, lost: 0,
+           rows: (Array.isArray(j.rows) ? j.rows : []).filter(x => x && typeof x.port === "string" && isFinite(x.lo) && isFinite(x.hi))
+             .map(x => antRowFromHz(Number(x.lo), Number(x.hi), x.unit || "", x.port)) };
+  } else {
+    // ★★ Never saved: today's behaviour — all in use, default the first port, auto only if the old typed list is set
+    //    (its rules become rows here), listeners may switch, return off.
+    const lg = antLegacyRows(r.antennaMap || "");
+    st = { saved: false, inUse: null, def: "", auto: !!(r.antennaMap || "").trim(), ret: false, hfDual: false,
+           rows: lg.rows, lost: lg.lost };
+  }
+  antPortRows.set(r, st);
+  return st;
+}
+function antInUse(st, port) { return !st.inUse || st.inUse.some(p => p.toLowerCase() === String(port).toLowerCase()); }
+/** A row's Hz, or null while unfinished/invalid (from < to; an empty To = "and upwards"). */
+function antAutoRowHz(row) {
+  const k = AP_UNIT[String(row.unit || "MHz").toLowerCase()];
+  const a = String(row.from == null ? "" : row.from).trim(), b = String(row.to == null ? "" : row.to).trim();
+  if (!k || !/^\d+(\.\d+)?$/.test(a)) return null;
+  const lo = parseFloat(a) * k;
+  if (!b) return { lo, hi: 1e12 };
+  if (!/^\d+(\.\d+)?$/.test(b)) return null;
+  const hi = parseFloat(b) * k;
+  return hi > lo ? { lo, hi } : null;
+}
+function antPortsCommit(r) {
+  const st = antPortsState(r);
+  st.saved = true;
+  const rows = st.rows.map(x => { const hz = antAutoRowHz(x); return hz && x.port ? { lo: hz.lo, hi: hz.hi, unit: x.unit, port: x.port } : null; })
+    .filter(Boolean);
+  r.antennaPorts = JSON.stringify({ inUse: st.inUse || [], default: st.def, auto: !!st.auto, returnDefault: !!st.ret,
+                                    rows, ...(st.hfDual ? { hfDual: true } : {}) });
+}
+/** Ports in use + the default antenna — generated inside #antPortNames (no ids of their own). */
 function paintAntPortNames(r, ports) {
   const host = $("antPortNames");
   if (!host) return;
   host.innerHTML = "";
-  if (!ports.length) return;
+  if (!ports.length) { paintAntAuto(r, ports); return; }
+  const st = antPortsState(r);
   const names = antPortNamesOf(r);
+  const lbl = (p) => names[p] ? antPortLabel(p, names) : "Antenna " + p;
   const head = document.createElement("span");
-  head.className = "lbl"; head.style.display = "block"; head.style.marginTop = "8px";
-  head.textContent = "Name each port (optional)";
+  head.className = "lbl"; head.style.display = "block"; head.textContent = "Antenna ports in use";
   host.appendChild(head);
-  const why = document.createElement("p");
-  why.className = "why"; why.style.margin = "2px 0 6px";
-  why.textContent = "What is plugged into it \u2014 listeners then pick \u201c" + antPortLabel(ports[0], { [ports[0]]: "Discone" })
-                  + "\u201d rather than the bare socket. Leave a box empty to show just the port.";
-  host.appendChild(why);
-  for (const port of ports) {
-    const row = document.createElement("label");
-    row.style.display = "flex"; row.style.gap = "8px"; row.style.alignItems = "center"; row.style.margin = "4px 0";
-    const tag = document.createElement("span");
-    tag.style.minWidth = "92px"; tag.style.color = "var(--dim)";
-    tag.textContent = port;   // ★ textContent: a port name is the driver's, a name is the owner's — neither is HTML
-    const box = document.createElement("input");
-    box.type = "text"; box.maxLength = ANT_PORT_NAME_MAX; box.placeholder = "e.g. Discone";
-    box.value = typeof names[port] === "string" ? names[port] : "";
-    box.setAttribute("aria-label", "Name for port " + port);
-    box.addEventListener("input", () => antPortNameEdit(r, port, box.value));
+  const use = document.createElement("div"); use.className = "antUse"; host.appendChild(use);
+  for (const p of ports) {
+    const l = document.createElement("label");
+    const box = document.createElement("input"); box.type = "checkbox"; box.checked = antInUse(st, p);
+    box.setAttribute("aria-label", "Port " + p + " in use");
     box.addEventListener("change", () => {
-      antPortNameEdit(r, port, box.value); box.value = antPortNamesOf(r)[port] || "";
-      renderAntBands();   // ★ the per-band socket pickers read the names too
+      const cur = ports.filter(x => antInUse(st, x));
+      let next = box.checked ? cur.concat([p]) : cur.filter(x => x !== p);
+      if (!next.length) { box.checked = true; return; }   // ★ at least one aerial stays in use
+      st.inUse = next.length === ports.length ? null : ports.filter(x => next.indexOf(x) >= 0);
+      if (st.def && !antInUse(st, st.def)) st.def = "";
+      antPortsCommit(r); paintAntPortCard(); renderAntBands();
     });
-    row.appendChild(tag); row.appendChild(box);
-    host.appendChild(row);
+    const t = document.createElement("span"); t.textContent = p;   // ★ the driver's own name, as printed on the case
+    l.appendChild(box); l.appendChild(t); use.appendChild(l);
   }
+  const dl = document.createElement("label");
+  const dh = document.createElement("span"); dh.className = "lbl"; dh.textContent = "Default antenna";
+  const sel = document.createElement("select"); sel.setAttribute("aria-label", "Default antenna");
+  const inUse = ports.filter(p => antInUse(st, p));
+  for (const p of inUse) { const o = document.createElement("option"); o.value = p; o.textContent = lbl(p); sel.appendChild(o); }
+  sel.value = st.def && antInUse(st, st.def) ? st.def : inUse[0];
+  sel.addEventListener("change", () => { st.def = sel.value; antPortsCommit(r); });
+  dl.appendChild(dh); dl.appendChild(sel); host.appendChild(dl);
+  const why = document.createElement("p"); why.className = "why"; why.style.margin = "2px 0 0";
+  why.textContent = "Where the radio starts, where “return to default” goes, and the antenna outside every range below. "
+                  + "An unticked port is hidden from listeners and from every choice.";
+  host.appendChild(why);
+  paintAntAuto(r, ports);
+}
+/** The automatic-switch rows: From – To unit → [antenna], like the aerial's own range rows. */
+function paintAntAuto(r, ports) {
+  const st = antPortsState(r);
+  if ($("antAuto")) $("antAuto").checked = !!st.auto;
+  if ($("antReturn")) $("antReturn").checked = !!st.ret;
+  if ($("antAutoBox")) $("antAutoBox").style.display = st.auto && ports.length ? "" : "none";
+  const host = $("antAutoRows");
+  if (!host) return;
+  host.innerHTML = "";
+  const names = antPortNamesOf(r);
+  const inUse = ports.filter(p => antInUse(st, p));
+  st.rows.forEach((row, i) => {
+    const d = document.createElement("div"); d.className = "abRow";
+    const nums = document.createElement("span"); nums.className = "abNums";
+    const num = (f, ph) => { const x = document.createElement("input"); x.type = "number"; x.min = "0"; x.step = "any";
+      x.inputMode = "decimal"; x.placeholder = ph; x.value = row[f] == null ? "" : String(row[f]); x.setAttribute("aria-label", ph);
+      x.addEventListener("input", () => { row[f] = x.value; antPortsCommit(r); antAutoMsg(r); }); return x; };
+    const unit = document.createElement("select"); unit.setAttribute("aria-label", "Units");
+    for (const u of ["kHz", "MHz", "GHz"]) { const o = document.createElement("option"); o.textContent = u; unit.appendChild(o); }
+    unit.value = row.unit || "MHz";
+    unit.addEventListener("change", () => { row.unit = unit.value; antPortsCommit(r); antAutoMsg(r); });
+    const dash = document.createElement("span"); dash.className = "abDash"; dash.textContent = "–";
+    nums.appendChild(num("from", "From")); nums.appendChild(dash); nums.appendChild(num("to", "To")); nums.appendChild(unit);
+    const grp = document.createElement("span"); grp.className = "abName";
+    const sel = document.createElement("select"); sel.setAttribute("aria-label", "Antenna for this range");
+    const opts = inUse.slice();
+    if (row.port && !opts.some(p => p.toLowerCase() === row.port.toLowerCase())) opts.push(row.port);
+    for (const p of opts) { const o = document.createElement("option"); o.value = p;
+      o.textContent = (names[p] ? antPortLabel(p, names) : "Antenna " + p) + (antInUse(st, p) && ports.indexOf(p) >= 0 ? "" : " (not in use)");
+      sel.appendChild(o); }
+    const match = opts.find(p => p.toLowerCase() === String(row.port).toLowerCase());
+    sel.value = match || opts[0] || "";
+    if (!row.port) row.port = sel.value;
+    sel.addEventListener("change", () => { row.port = sel.value; antPortsCommit(r); });
+    const x = document.createElement("button"); x.type = "button"; x.className = "abX"; x.textContent = "✕";
+    x.setAttribute("aria-label", "Remove"); x.title = "Remove";
+    x.addEventListener("click", () => { st.rows.splice(i, 1); antPortsCommit(r); paintAntAuto(r, ports); });
+    grp.appendChild(sel); grp.appendChild(x);
+    d.appendChild(nums); d.appendChild(grp); host.appendChild(d);
+  });
+  antAutoMsg(r);
+}
+/** Says what the rows will do: unfinished rows, from ≥ to, overlaps (first wins), typed rules that could not convert. */
+function antAutoMsg(r) {
+  const m = $("antAutoMsg");
+  if (!m) return;
+  const st = antPortsState(r), say = [];
+  const hz = st.rows.map(antAutoRowHz);
+  const bad = hz.filter(x => !x).length;
+  if (bad) say.push(bad + (bad === 1 ? " row is" : " rows are") + " not finished (From must be below To) and will not be saved.");
+  const ov = [];
+  hz.forEach((a, i) => { if (!a) return; for (let k = 0; k < i; k++) { const b = hz[k]; if (b && a.lo < b.hi && b.lo < a.hi) { ov.push((k + 1) + " and " + (i + 1)); break; } } });
+  if (ov.length) say.push("Rows " + ov.join(", ") + " overlap: where they do, the first row wins.");
+  if (!st.saved && st.lost) say.push(st.lost + " of your typed rules could not become a row; enter " + (st.lost === 1 ? "it" : "them") + " again here.");
+  m.textContent = say.join(" ");
+  m.style.display = say.length ? "" : "none";
+}
+/** The static switches — wired once; each handler acts on the radio on screen when it fires. */
+function antPortsWire() {
+  const on = (id, f) => { const e = $(id); if (e && !e.dataset.wired) { e.dataset.wired = "1"; e.addEventListener("change", f); } };
+  on("antAuto", () => { if (curRadio < 0) return; const r = radio(), st = antPortsState(r);
+    st.auto = !!$("antAuto").checked; antPortsCommit(r); paintAntAuto(r, antChoicePorts(r).ports); });
+  on("antReturn", () => { if (curRadio < 0) return; const r = radio(), st = antPortsState(r);
+    st.ret = !!$("antReturn").checked; antPortsCommit(r); });
+  on("antHfDual", () => { if (curRadio < 0) return; const r = radio(), st = antPortsState(r);
+    st.hfDual = !!$("antHfDual").checked; antPortsCommit(r); renderAntBands(); });
+  const add = $("antAutoAdd");
+  if (add && !add.dataset.wired) {
+    add.dataset.wired = "1";
+    add.addEventListener("click", () => { if (curRadio < 0) return; const r = radio(), st = antPortsState(r);
+      const ports = antChoicePorts(r).ports.filter(p => antInUse(st, p));
+      st.rows.push({ from: "", to: "", unit: "MHz", port: ports[0] || "" }); antPortsCommit(r); paintAntAuto(r, antChoicePorts(r).ports); });
+  }
+}
+
+/** ★★ b101 THE AERIALS THE DETAILS ARE WRITTEN PER: in-use ports (or a paired switch's antennas) → one block each,
+ *  "Antenna A"; band inputs → "HF Antenna", "VHF Antenna"; a one-input radio → [] (today's single block). */
+function antDetailBlocks(r) {
+  const bi = antBandInputs(r);
+  if (bi.length) return bi.map(b => ({ port: b.name, title: b.name + " Antenna" }));
+  const { ports } = antChoicePorts(r);
+  if (!ports.length) return [];
+  const st = antPortsState(r);
+  return ports.filter(p => antInUse(st, p)).map(p => ({ port: p, title: "Antenna " + p }));
 }
 
 function renderAntBands() {
@@ -9352,17 +9598,9 @@ function renderAntBands() {
   if (!hostR || !hostF || curRadio < 0) return;
   const r = radio();                       // ★ captured: every handler below edits THIS radio
   const m = antRowsFor(r);
-  const ports = Array.isArray(r.antennas) ? r.antennas : [];
-  // ★ V12 the owner's port names: "Discone (A)" in the picker, the PORT still what is stored (antPortLabel, escaped).
+  const blocks = antDetailBlocks(r);
+  const multi = blocks.length > 0;
   const pnames = antPortNamesOf(r);
-  const portOpt = (p) => pnames[p] ? antPortLabel(p, pnames) : "Socket " + p;
-  // ★ A socket picker only where there is more than one socket — a choice of one is not a control.
-  const portSel = (row) => ports.length > 1
-    ? `<select data-f="port" aria-label="Which aerial socket">`
-      + `<option value="">Any socket</option>`
-      + ports.map(p => `<option value="${esc(p)}"${p === row.port ? " selected" : ""}>${esc(portOpt(p))}</option>`).join("")
-      + (row.port && ports.indexOf(row.port) < 0 ? `<option value="${esc(row.port)}" selected>${esc(row.port)}</option>` : "")
-      + `</select>` : "";
   const unitSel = (row) => `<select data-f="unit" aria-label="Units">`
     + ["kHz", "MHz", "GHz"].map(u => `<option${u === antUnitOf(row) ? " selected" : ""}>${u}</option>`).join("")
     + `</select>`;
@@ -9371,23 +9609,19 @@ function renderAntBands() {
   const nameIn = (v, ph) => `<input type="text" data-f="name" maxlength="40" value="${esc(v || "")}"`
     + ` placeholder="${ph}" aria-label="Name (optional)">`;
   const x = `<button type="button" class="abX" data-x="1" aria-label="Remove" title="Remove">✕</button>`;
-  hostR.innerHTML = m.ranges.map((row, i) => `<div class="abRow" data-l="ranges" data-i="${i}">`
-    + portSel(row)
+  const rangeRow = (row, i) => `<div class="abRow" data-l="ranges" data-i="${i}">`
     + `<span class="abNums">` + num("from", row.from, "From") + `<span class="abDash">–</span>` + num("to", row.to, "To")
     + unitSel(row) + `</span>`
-    + `<span class="abName">` + nameIn(row.name, "Name, e.g. 2 m (optional)") + x + `</span></div>`).join("");
-  hostF.innerHTML = m.filters.map((row, i) => {
+    + `<span class="abName">` + nameIn(row.name, "Name, e.g. 2 m (optional)") + x + `</span></div>`;
+  const filterRow = (row, i) => {
     /* ★★ FOUR TICK BOXES, NONE TICKED ON A NEW ROW (Stuart, 2026-11-13: "most of our users seem to accidentally set
-     *  their antennas to band stop not bandpass"). The type was a dropdown that opened on Band-stop, so a row added to
-     *  say "this is a band-pass" was saved as a band-stop unless its first box was noticed — and listeners were then told
-     *  the band the aerial is FOR had been deliberately cut. Now the owner ticks one (ticking another moves the tick), the
-     *  frequencies appear only once a type is chosen, and an unticked row is never written (antFormatFilters). */
+     *  their antennas to band stop not bandpass"). The owner ticks one (ticking another moves the tick), the frequencies
+     *  appear only once a type is chosen, and an unticked row is never written (antFormatFilters). */
     const band = row.kind === "bandstop" || row.kind === "bandpass";
     const kinds = `<span class="abKinds" role="group" aria-label="Filter type — tick one">`
       + AB_KIND_ORDER.map(k => `<label class="abKind"><input type="checkbox" data-kind="${k}"${k === row.kind ? " checked" : ""}>`
                               + `${AB_KIND_NAMES[k]}</label>`).join("") + `</span>`;
     return `<div class="abRow" data-l="filters" data-i="${i}">`
-      + portSel(row)
       + kinds
       + (row.kind
         ? `<span class="abNums">`
@@ -9396,8 +9630,76 @@ function renderAntBands() {
           + unitSel(row) + `</span>`
         : `<span class="abNeed">Tick the type of filter first</span>`)
       + `<span class="abName">` + nameIn(row.name, "Name, e.g. FM band-stop (optional)") + x + `</span></div>`;
-  }).join("");
-  [hostR, hostF].forEach(host => {
+  };
+  const rangePresetOpts = `<option value="">Fill in a band…</option>` + AB_RANGE_PRESETS.map((g, gi) =>
+    `<optgroup label="${esc(g[0])}">` + g[1].map((p, pi) =>
+      `<option value="${gi}:${pi}">${esc(p[0])} · ${esc(p[1])}–${esc(p[2])} ${p[3]}</option>`).join("") + `</optgroup>`).join("");
+  const filterPresetOpts = `<option value="">Fill in a filter…</option>`
+    + AB_FILTER_PRESETS.map((p, i) => `<option value="${i}">${esc(p[0])}</option>`).join("");
+  const same = (a, b) => String(a || "").toLowerCase() === String(b || "").toLowerCase();
+
+  const blocksHost = $("antBlocks");
+  if ($("antSingle")) $("antSingle").style.display = multi ? "none" : "";
+  let hosts;
+  if (!multi) {
+    if (blocksHost) blocksHost.innerHTML = "";
+    hostR.innerHTML = m.ranges.map(rangeRow).join("");
+    hostF.innerHTML = m.filters.map(filterRow).join("");
+    hosts = [hostR, hostF];
+  } else {
+    hostR.innerHTML = ""; hostF.innerHTML = "";
+    // ★ Rows written for no aerial in particular (or one no longer in use) stay visible in their own block, never lost.
+    const known = (row) => blocks.some(b => same(b.port, row.port));
+    const extra = m.ranges.some(row => !known(row)) || m.filters.some(row => !known(row));
+    const all = blocks.concat(extra ? [{ port: null, title: "All aerials" }] : []);
+    blocksHost.innerHTML = all.map((b, bi) => {
+      const mine = (row) => b.port === null ? !known(row) : same(row.port, b.port);
+      return `<div class="antBlock" data-b="${bi}"><h3>${esc(b.title)}</h3>`
+        + (b.port !== null
+          ? `<label><span class="lbl">Name <span style="color:var(--dim)">(optional)</span></span>`
+            + `<input type="text" data-pn="1" maxlength="${ANT_PORT_NAME_MAX}" placeholder="What is plugged in, e.g. Discone"`
+            + ` value="${esc(pnames[b.port] || "")}" aria-label="Name for ${esc(b.title)}"></label>` : "")
+        + `<span class="lbl" style="display:block;margin-top:8px">Frequency ranges it covers <span style="color:var(--dim)">(optional)</span></span>`
+        + `<div class="abList">` + m.ranges.map((row, i) => mine(row) ? rangeRow(row, i) : "").join("") + `</div>`
+        + (b.port !== null ? `<div class="abAdd"><button type="button" class="convPreset" data-add="ranges">+ Add range</button>`
+            + `<select data-preset="ranges" aria-label="Fill in a band">${rangePresetOpts}</select></div>` : "")
+        + `<span class="lbl" style="display:block;margin-top:10px">Filters fitted <span style="color:var(--dim)">(optional)</span></span>`
+        + `<div class="abList">` + m.filters.map((row, i) => mine(row) ? filterRow(row, i) : "").join("") + `</div>`
+        + (b.port !== null ? `<div class="abAdd"><button type="button" class="convPreset" data-add="filters">+ Add filter</button>`
+            + `<select data-preset="filters" aria-label="Fill in a filter">${filterPresetOpts}</select></div>` : "")
+        + `</div>`;
+    }).join("");
+    Array.from(blocksHost.querySelectorAll(".antBlock")).forEach(el => {
+      const b = all[parseInt(el.getAttribute("data-b"), 10)];
+      if (!b || b.port === null) return;
+      const nm = el.querySelector("[data-pn]");
+      if (nm) {
+        nm.addEventListener("input", () => antPortNameEdit(r, b.port, nm.value));
+        nm.addEventListener("change", () => { antPortNameEdit(r, b.port, nm.value); nm.value = antPortNamesOf(r)[b.port] || "";
+                                              paintAntPortCard(); });
+      }
+      Array.from(el.querySelectorAll("[data-add]")).forEach(btn => btn.onclick = () => {
+        const list = btn.getAttribute("data-add");
+        antBandAdd(r, list, list === "ranges" ? { from: "", to: "", unit: "MHz", name: "", port: b.port }
+                                              : { kind: "", from: "", to: "", unit: "MHz", name: "", port: b.port });
+        renderAntBands();
+      });
+      Array.from(el.querySelectorAll("[data-preset]")).forEach(sel => sel.onchange = () => {
+        const list = sel.getAttribute("data-preset");
+        if (list === "ranges") {
+          const ix = (sel.value || "").split(":").map(Number);
+          const g = AB_RANGE_PRESETS[ix[0]], p = g && g[1][ix[1]];
+          if (p) { antBandAdd(r, "ranges", { from: p[1], to: p[2], unit: p[3], name: p[0], port: b.port }); renderAntBands(); }
+        } else {
+          const p = AB_FILTER_PRESETS[parseInt(sel.value, 10)];
+          if (p) { antBandAdd(r, "filters", { kind: p[1], from: p[2], to: p[3], unit: p[4], name: p[5], port: b.port }); renderAntBands(); }
+        }
+        sel.value = "";
+      });
+    });
+    hosts = [blocksHost];
+  }
+  hosts.forEach(host => {
     Array.from(host.querySelectorAll(".abRow")).forEach(rowEl => {
       const list = rowEl.getAttribute("data-l"), i = parseInt(rowEl.getAttribute("data-i"), 10);
       Array.from(rowEl.querySelectorAll("input[data-kind]")).forEach(box => {
@@ -9412,7 +9714,6 @@ function renderAntBands() {
         // ★ input, not change: typing then switching tab must already be on the radio object.
         inp.oninput = inp.onchange = () => {
           antBandEdit(r, list, i, f, inp.value);
-          // ★ The type decides whether there is a "to" box, so a type change redraws the row.
           if (f === "kind") renderAntBands();
         };
       });
@@ -9424,9 +9725,7 @@ function renderAntBands() {
   if ($("antFilterAdd")) $("antFilterAdd").onclick = () => { antBandAdd(r, "filters"); renderAntBands(); };
   const rp = $("antRangePreset");
   if (rp) {
-    rp.innerHTML = `<option value="">Fill in a band…</option>` + AB_RANGE_PRESETS.map((g, gi) =>
-      `<optgroup label="${esc(g[0])}">` + g[1].map((p, pi) =>
-        `<option value="${gi}:${pi}">${esc(p[0])} · ${esc(p[1])}–${esc(p[2])} ${p[3]}</option>`).join("") + `</optgroup>`).join("");
+    rp.innerHTML = rangePresetOpts;
     rp.value = "";
     rp.onchange = () => {
       const ix = (rp.value || "").split(":").map(Number);
@@ -9437,8 +9736,7 @@ function renderAntBands() {
   }
   const fp = $("antFilterPreset");
   if (fp) {
-    fp.innerHTML = `<option value="">Fill in a filter…</option>`
-      + AB_FILTER_PRESETS.map((p, i) => `<option value="${i}">${esc(p[0])}</option>`).join("");
+    fp.innerHTML = filterPresetOpts;
     fp.value = "";
     fp.onchange = () => {
       const p = AB_FILTER_PRESETS[parseInt(fp.value, 10)];
@@ -9596,6 +9894,7 @@ function fill() {
   }
   antIconSel = r.antennaIcon || "";
   renderAntIcons();
+  paintAntPortCard();   // ★ b101 Antenna ports (and the HF+ Dual Port tick) — every radio, not only those that list ports
   renderAntBands();   // ★ ranges + filters — rows edited straight onto the radio, see antBandEdit
   fillAntennaSuggestions();
   // ★ Default ON for a shared receiver. The 1024-bin window only stays sharp BECAUSE of the zoom
@@ -12029,6 +12328,8 @@ function collectRadio() {
     antennaFilters: radio().antennaFilters || "",
     // ★ V12 the owner's per-port names — edited straight onto the radio (antPortNameEdit), carried here.
     antennaNames: radio().antennaNames || "",
+    // ★ b101 each port's coverage + preference + "Switch aerial automatically by band" — edited onto the radio (antPortsCommit).
+    antennaPorts: radio().antennaPorts || "",
     // ★ The radio's display name. Empty is sent as empty on purpose: the server refills it from
     //   the device's own name (see the save handler in main.cpp) — that IS "no name = default".
     label: ($("radioName").value || "").trim(),
@@ -12058,7 +12359,8 @@ function collectRadio() {
     antennaMap: swServerFields().antennaMap !== null ? swServerFields().antennaMap
               : ($("antennaMap") ? ($("antennaMap").value || "").trim() : ""),
     antennaSwitch: swServerFields().antennaSwitch,
-    antennaPortLocked: sw.enabled ? !!sw.locked : ($("antennaPortLocked") ? !!$("antennaPortLocked").checked : false),
+    // ★ b101 #antennaPortLocked reads "Allow listeners to switch aerial" — ticked = unlocked.
+    antennaPortLocked: $("antennaPortLocked") ? !$("antennaPortLocked").checked : !!radio().antennaPortLocked,
     demodMode: $("demodMode").value,
     // ★★★ THE DAB LANDING STATION — edited straight onto the radio object, carried through here.
     //     Never sent alongside a DAB block (the server clears that pair anyway: dropBlockedDabLanding).

@@ -144,7 +144,9 @@ inline std::string normalise(const std::string& blob) {
  *  output (already escaped); anything else leaves `caps` as it was. */
 inline std::string withNames(const std::string& caps, const std::string& namesJson) {
     if (namesJson.size() < 2 || namesJson == "{}" || caps.empty() || caps.back() != '}') return caps;
-    if (caps.find(",\"antennas\":[\"") == std::string::npos && caps.find("{\"antennas\":[\"") == std::string::npos) return caps;
+    // ★ b101 …or a radio whose inputs the HARDWARE picks by band (`bandInputs`, vibe_antenna_ports.h): "HF", "VHF".
+    if (caps.find(",\"antennas\":[\"") == std::string::npos && caps.find("{\"antennas\":[\"") == std::string::npos
+        && caps.find(",\"bandInputs\":[") == std::string::npos) return caps;
     if (caps.find("\"antennaNames\":") != std::string::npos) return caps;   // never twice
     std::string out = caps;
     out.insert(out.size() - 1, ",\"antennaNames\":" + namesJson);

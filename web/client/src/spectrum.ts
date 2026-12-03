@@ -328,6 +328,12 @@ export interface RadioCaps {
   antennaLocked?: boolean;  // the owner pinned it — admin only
   /** ★ V12 the owner's names for these ports, keyed by port ({"RX2":"Discone"}) — src/utils/antennaPortNames.ts. */
   antennaNames?: Record<string, string>;
+  /** ★ b101 what each port covers, the preference order and whether the server switches by itself
+   *  (vibe_antenna_ports.h hwinfoJson) — read with src/utils/antennaPortNames.ts coverageFrom. */
+  antennaPorts?: unknown;
+  /** ★ b101 "switchable" | "band-fixed" | "single" and, band-fixed, the inputs the hardware picks by frequency. */
+  antennaMode?: string;
+  bandInputs?: unknown;
   /** ★ Present when the aerials come from an external switch (2026-10-09): connected to its broker, and whether the
    *  read-back is clear ("ok"), unknown, or shows several on at once. */
   antennaSwitch?: { connected: boolean; state: 'ok' | 'unknown' | 'several'; error?: string };

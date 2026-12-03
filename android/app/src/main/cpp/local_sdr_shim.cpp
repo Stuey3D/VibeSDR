@@ -94,6 +94,7 @@ static std::string ahfFirmwareJson(const vibe::AirspyHfSource& a) {
 #include "vibe_mqtt.h"        // ★ the external antenna switch (2026-10-09) — see g_ext below
 #include "vibe_antswitch.h"
 #include "vibe_port_names.h"  // ★ V12 the owner's names for the radio's own antenna ports — see g_portNamesJson
+#include "vibe_antenna_ports.h" // ★ b101 each port's coverage + preference + the auto toggle — see g_antPorts
 #include "vibe_gzip.h"
 #include "vibe_rsp_init_gate.h" // ★ the AGC-initialising indicator's ending — it cannot wedge (2026-10-06)
 #include "vibe_rsp_rail_step.h" // ★ the RF loop's open-loop test — a rail must show in OUR peak (2026-10-16)
@@ -6728,6 +6729,9 @@ static bool  vsAutoNotchOn();
 static bool  vsUserNotchAllowed();
 /* ★ Same reason as its neighbours: the ctl handler sits above the block this reads. */
 static bool  vsAntennaLocked();
+static void  vsAntennaManualChoice(const void* who);     // ★ b101 the manual hold + who changed it (g_antHold)
+static void  vsAntennaListenerLeft(const void* who);     // ★ b101 return to default antenna after user leaves
+static bool  vsAntennaPortInUse(const std::string& port); // ★ b101 ports the owner has taken out of use
 /* ★ The IF AGC target the owner/listener last chose (-999 = never set). Forward-declared for the
  *  same reason as its neighbours: g_dsp is declared thousands of lines below the DAB entry path
  *  that needs to read it. ★★ THIS IS THE THIRD ACCESSOR ADDED FOR THAT REASON TONIGHT — anything
@@ -26376,10 +26380,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (!sharedGate("the antenna")) return;
             const std::string ant = jsonStr(msg, "antenna");
             if (ant.empty() || ant.size() > 64) return;
-            if (vsAntennaLocked() && !adminGate("the antenna")) {
-                sendText(sock, "{\"type\":\"notice\",\"why\":\"the server owner has fixed the aerial for this receiver\"}");
+            // ★ b101 a port the owner has taken out of use is refused for everybody (it is hidden everywhere).
+            if (!vsAntennaPortInUse(ant)) {
+                sendText(sock, "{\"type\":\"notice\",\"why\":\"that aerial is not in use on this receiver\"}");
                 return;
             }
+            // ★ b101 "Allow users to manually change antenna" off = antennaPortLocked: admin only (the other locks' rule).
+            if (vsAntennaLocked() && !adminGate("the antenna")) {
+                sendText(sock, "{\"type\":\"notice\",\"why\":\"the server owner has locked the aerial for this receiver\"}");
+                return;
+            }
+            vsAntennaManualChoice(sock.get());   // ★ b101 holds until the band's answer changes; who, for return-to-default
             if (vsExtSwitchOn()) {
                 if (!LocalSdrShim::instance().selectExtAntenna(ant))
                     sendText(sock, "{\"type\":\"notice\",\"why\":\"the antenna switch is not answering just now\"}");
@@ -26607,13 +26618,16 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             {
                 const std::string ant = jsonStr(msg, "antenna");
                 if (!ant.empty()) {
-                    if (vsAntennaLocked() && !adminGate("the antenna")) {
+                    if (!vsAntennaPortInUse(ant)) {
+                        sendText(sock, "{\"type\":\"notice\",\"why\":\"that aerial is not in use on this receiver\"}");
+                    } else if (vsAntennaLocked() && !adminGate("the antenna")) {
                         /* ★ "the server owner", not "the operator" — a listener operates the
                          *  receiver too, so the word cannot carry the distinction this sentence
                          *  exists to make (Stuart, 2026-09-24). */
-                        sendText(sock, "{\"type\":\"notice\",\"why\":\"the server owner has fixed "
+                        sendText(sock, "{\"type\":\"notice\",\"why\":\"the server owner has locked "
                                        "the aerial for this receiver\"}");
                     } else {
+                        vsAntennaManualChoice(sock.get());   // ★ b101 see the {type:"antenna"} branch
                         LocalSdrShim::instance().setRspAntenna(ant);
                         /* ★ Escaped because this string came off the WIRE. setAntenna refuses any
                          *  name the radio does not have, so nothing hostile reaches the hardware —
@@ -31004,7 +31018,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 const auto& bs = vibebands::namedBands();
                 for (size_t i = 0; i < bs.size(); ++i)
                     j += std::string(i ? "," : "") + "{\"id\":\"" + bs[i].id + "\",\"label\":\""
-                       + vibeadmin::esc(bs[i].label) + "\"}";
+                       + vibeadmin::esc(bs[i].label) + "\",\"lo\":" + std::to_string((long long)bs[i].lo)
+                       + ",\"hi\":" + std::to_string((long long)bs[i].hi) + "}";   // ★ b101 edges: the page turns a typed
+                                                                                // "hf: A" aerial rule into a row
             }
             j += "]";
             // ★★ WHAT THE MACHINE IS ACTUALLY DOING, not what was asked for. A governor is applied
@@ -35839,6 +35855,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
           clientFpsAcc.erase(sock.get());
           clientSpecAudit.erase(sock.get());
           specPaused.erase(sock.get());
+          vsAntennaListenerLeft(sock.get());   // ★ b101 return to default antenna after user leaves (g_rspAntMtx: a leaf lock)
           wideSubscribe(sock.get(), false);   // ★ V12 SPWB (wideMtx_ is a leaf lock — taking it under clientMtx is safe)
           stampSubscribe(sock.get(), false);  // ★ V12 beta83 the span stamp (stampMtx_ is a leaf lock too)
           adsbDeltaSubscribe(sock.get(), false);   // ★ V12 beta96 ADS-B deltas (a leaf lock too)
@@ -47173,6 +47190,41 @@ static std::atomic<int> g_antennaLocked{0};
  *  150MHz+ B". Parsed at every evaluation rather than at load: it is a handful of rules, and
  *  keeping the TEXT means what the owner wrote is what the setup page shows back. */
 static std::string g_antennaMap;
+/** ★ b101 the owner's "Antenna ports" group (RadioConfig::antennaPorts, vibe_antenna_ports.h): ports in use, the default,
+ *  auto switching by frequency rows, return-to-default — parsed once at the setter. Same lock. Saved, its rows win over
+ *  g_antennaMap, for the radio's own sockets AND the external switch; never saved = today's behaviour exactly. */
+static vibe::antports::Setup g_antPorts;
+/** ★ b101 a listener's hand-picked aerial stands until the band's answer changes (saved setups only — ManualHold), and
+ *  who picked it, so "return to default antenna after user leaves" knows when they have gone. `g_antReturnDue` is set by
+ *  the leaving socket and acted on by the tick (never under the close path's locks). Same lock. */
+static vibe::antports::ManualHold g_antHold;
+static const void* g_antManualBy = nullptr;
+static bool g_antReturnDue = false;
+/** The external switch's last automatic choice (vsApplyAutoExtAntenna) — here so a manual choice can forget it. */
+static std::string g_extAutoLast;
+/** ★ b101 a listener chose an aerial by hand: hold it until the band's answer changes (the tick learns what the rows
+ *  wanted at that moment), and remember who, for "return to default antenna after user leaves". */
+static void vsAntennaManualChoice(const void* who) {
+    std::lock_guard<std::mutex> lk(g_rspAntMtx);
+    g_antHold.chooseNow();
+    g_antManualBy = who;
+    // ★ Saved setups only: the switch's "only on a change" memory is forgotten so a return-to-default can move it.
+    //   Unconfigured / free-text switches keep today's rule exactly.
+    if (g_antPorts.saved) g_extAutoLast.clear();
+}
+/** ★ b101 a listener's control socket closed. If they were the last to change the aerial by hand, the next tick returns
+ *  it (vsAntennaWant) — only when the owner asked for that; otherwise, as today, it stays where they left it. */
+static void vsAntennaListenerLeft(const void* who) {
+    std::lock_guard<std::mutex> lk(g_rspAntMtx);
+    if (!who || who != g_antManualBy) return;
+    g_antManualBy = nullptr;
+    if (g_antPorts.saved && g_antPorts.returnDefault) g_antReturnDue = true;
+}
+/** ★ b101 may this request move the aerial to `port`? (vibe::antports::listenerMaySwitch — the lock + ports in use.) */
+static bool vsAntennaPortInUse(const std::string& port) {
+    std::lock_guard<std::mutex> lk(g_rspAntMtx);
+    return vibe::antports::inUse(g_antPorts, port);
+}
 
 /* ★★★ THE EXTERNAL ANTENNA SWITCH (2026-10-09, docs/v12/ANTENNA-SWITCH-ROTATOR.md). Stuart: "Set up an antenna switch?
  *  Yes → Search for switch… → How many antennas connected? → Antenna 1 (Name)(Details)…", an Antenna selector in the
@@ -47235,23 +47287,48 @@ static int   vsDesiredDabNotch()   { return g_dsp.rspDabNotch.load(); }
  *  ★ An unknown port name is dropped by SdrplaySource, which knows the sockets; a typo in the map
  *    therefore leaves the aerial alone rather than guessing at the nearest.
  *  ✗ UNTESTED ON HARDWARE — no multi-aerial RSP here. */
-static void vsApplyAutoAntennaFrom(const std::string& now, double hz);
+static void vsApplyAutoAntennaFrom(const std::string& now, double hz, const std::vector<std::string>& radioPorts);
 static void vsApplyAutoAntenna(SdrplaySource* sdrp, double hz) {
     if (!sdrp || hz <= 0) return;
-    vsApplyAutoAntennaFrom(sdrp->antenna(), hz);
+    vsApplyAutoAntennaFrom(sdrp->antenna(), hz, sdrp->antennaPorts());
 }
 /** ★ V12: the same per-band rule for a USRP B2xx's RX ports — "0-400MHz RX2, 400MHz+ TX/RX", or on a B210 "RX2 (B)".
  *  setRspAntenna routes to the USRP when one is running, and UsrpSource refuses a label it does not have. */
 static void vsApplyAutoAntennaUsrp(vibe::UsrpSource* u, double hz) {
     if (!u || hz <= 0 || u->antennas().empty()) return;
-    vsApplyAutoAntennaFrom(u->antenna(), hz);
+    vsApplyAutoAntennaFrom(u->antenna(), hz, u->antennas());
 }
-static void vsApplyAutoAntennaFrom(const std::string& now, double hz) {
-    std::string map;
-    { std::lock_guard<std::mutex> lk(g_rspAntMtx); map = g_antennaMap; }
-    if (map.empty()) return;                       // manual: the owner has not asked for this
-    const auto rules = vibebands::parseAntennaList(map);
-    const std::string want = vibebands::antennaAt(rules, hz);
+/** ★ b101 what the owner's rules want at `hz` — the radio's own sockets or the external switch — plus the manual hold and
+ *  the return-to-default, decided under g_rspAntMtx. "" = leave the aerial where it is. */
+static std::string vsAntennaWant(const std::string& now, double hz, const std::vector<std::string>& radioPorts) {
+    std::lock_guard<std::mutex> lk(g_rspAntMtx);
+    const auto& s = g_antPorts;
+    std::string want = vibe::antports::pickAt(s, g_antennaMap, hz, radioPorts);
+    if (g_antReturnDue) {
+        // ★ The listener who changed it has gone: back to the default — or, auto on, to what the rows say right here.
+        g_antReturnDue = false;
+        g_antHold.clear();
+        const std::string back = vibe::antports::returnTarget(s, g_antennaMap, radioPorts);
+        if (!back.empty()) want = back;
+        if (!want.empty()) return want;
+    }
+    // ★ An owner who has taken the current port out of use: move to the default whatever else is going on.
+    if (s.saved && !now.empty() && !vibe::antports::inUse(s, now)) {
+        g_antHold.clear();
+        const std::string d = vibe::antports::defaultPort(s, radioPorts);
+        if (!d.empty()) return d;
+    }
+    // ★ Saved setups: a listener's own choice stands until the band's answer changes (ManualHold). Unconfigured and
+    //   free-text radios keep today's tick, which re-asserts the rule.
+    if (s.saved && g_antHold.holds(want)) return std::string();
+    return want;
+}
+static void vsApplyAutoAntennaFrom(const std::string& now, double hz, const std::vector<std::string>& radioPorts) {
+    if (vsExtSwitchOn()) return;   // ★ b101 the rows then name the switch's antennas — vsApplyAutoExtAntenna's job
+    /* ★★ b101 the owner's "Antenna ports" group (vibe_antenna_ports.h): off = manual; on = the first row covering here,
+     *  else the default; never saved = the free text exactly as before. Never asks the listener lock — "Allow users to
+     *  manually change antenna" stops LISTENERS, this is the owner's own rule. */
+    const std::string want = vsAntennaWant(now, hz, radioPorts);
     if (want.empty()) return;                      // no rule covers here — leave it where it is
     if (want == now) return;
     /* ★ Case-insensitively equal counts as equal: the owner types "antenna c" and the radio calls
@@ -57866,25 +57943,42 @@ int LocalSdrShim::rfGainPositions() const {
 std::string LocalSdrShim::radioCapsJson() const {
     std::string j = radioCapsJsonCore();
     const std::string ext = vsExtAntennaFields();
-    /* ★★ V12 THE OWNER'S NAMES FOR THE RADIO'S OWN PORTS (vibe_port_names.h), for EVERY driver whose branch above listed
-     *    `antennas` — keyed by those same port names, so a driver that publishes its ports gets naming with nothing more.
-     *    `antennaNames`, an object; the clients read "Discone (RX2)" from it and still SEND the port. Not while an external
-     *    switch is set up: then `antennas` are the switch's own (already named), and these would name nothing on screen. */
-    if (ext.empty()) {
-        std::string names;
-        { std::lock_guard<std::mutex> lk(g_rspAntMtx); names = g_portNamesJson; }
-        j = vibe::portnames::withNames(j, names);
-    }
-    if (ext.empty() || j.empty() || j.back() != '}') return j;
-    const size_t a = j.find(",\"antennas\":[");
-    if (a != std::string::npos) {
-        const size_t lk = j.find(",\"antennaLocked\":", a);
-        if (lk != std::string::npos) {
-            const size_t e = j.find_first_of(",}", lk + 1);
-            if (e != std::string::npos) j.erase(a, e - a);
+    if (!ext.empty() && !j.empty() && j.back() == '}') {
+        const size_t a = j.find(",\"antennas\":[");
+        if (a != std::string::npos) {
+            const size_t lk = j.find(",\"antennaLocked\":", a);
+            if (lk != std::string::npos) {
+                const size_t e = j.find_first_of(",}", lk + 1);
+                if (e != std::string::npos) j.erase(a, e - a);
+            }
         }
+        j.insert(j.size() - 1, ext);
     }
-    j.insert(j.size() - 1, ext);
+    if (j.empty() || j.back() != '}') return j;
+    /* ★★★ b101 THE ANTENNA PORTS GROUP (vibe_antenna_ports.h), for whichever provides the aerials — the radio's own
+     *     sockets, or the external switch when one is set up (then `antennas` above are the switch's, and the switch IS
+     *     the antenna selector: the radio's own sockets stay where the owner left them, as before). */
+    std::string names, cover;
+    vibe::antports::Setup ap;
+    const std::vector<std::string> ports = vibe::antports::portsOf(j);
+    {
+        std::lock_guard<std::mutex> lk(g_rspAntMtx);
+        names = g_portNamesJson; ap = g_antPorts;
+        cover = vibe::antports::hwinfoJson(g_antPorts, g_antennaMap, ports);
+    }
+    // ★ The KIND of aerial input — switchable / band-fixed / single — before the names, which a band-fixed radio's inputs
+    //   ("HF", "VHF") carry too. Band inputs are the radio's own; never with a switch in front.
+    j = vibe::antports::withMode(j, ext.empty() ? vibe::antports::bandInputsFor(
+            j.find("\"driver\":\"airspyhf\"") != std::string::npos ? "airspyhf" : "", ap) : std::vector<vibe::antports::BandInput>{});
+    /* ★★ V12 THE OWNER'S NAMES FOR THE RADIO'S OWN PORTS (vibe_port_names.h), for EVERY driver whose branch above listed
+     *    `antennas` — keyed by those same port names. Not while an external switch is set up: then `antennas` are the
+     *    switch's own (already named), and these would name nothing on screen. */
+    if (ext.empty()) j = vibe::portnames::withNames(j, names);
+    // ★ b101 the owner's rows, the default, whether the server switches by itself — a listener's "preferred here" — and
+    //   the ports NOT in use taken out of `antennas` (the whole list kept in `antennasAll` for the setup page).
+    //   Unconfigured radios: neither, as before.
+    j = vibe::antports::withPorts(j, cover);
+    j = vibe::antports::withInUse(j, ap);
     return j;
 }
 std::string LocalSdrShim::radioCapsJsonCore() const {
@@ -58485,9 +58579,27 @@ void LocalSdrShim::setAntennaPortNames(const std::string& blob) {
     if (changed && p) broadcastHwInfo();
 }
 void LocalSdrShim::setRspAntennaMap(const std::string& csv) {
-    { std::lock_guard<std::mutex> lk(g_rspAntMtx); g_antennaMap = csv; }
+    bool changed;
+    { std::lock_guard<std::mutex> lk(g_rspAntMtx); changed = csv != g_antennaMap; g_antennaMap = csv; }
     LOGI("per-band aerial list: %s", csv.empty() ? "(none — manual)" : csv.c_str());
+    if (changed && p) broadcastHwInfo();   // ★ b101 listeners see the coverage it implies (hwinfo antennaPorts)
 }
+/* ★ b101 each socket's coverage + preference + the auto toggle — from the config at start and on every setup save
+ *  (main.cpp, Lite's boot), live. Normalised here as well as on load. Every listener's selector re-reads hwinfo. */
+void LocalSdrShim::setAntennaPorts(const std::string& blob) {
+    const vibe::antports::Setup s = vibe::antports::parse(blob);
+    const std::string clean = vibe::antports::toJson(s);
+    bool changed;
+    {
+        std::lock_guard<std::mutex> lk(g_rspAntMtx);
+        changed = clean != vibe::antports::toJson(g_antPorts);
+        g_antPorts = s;
+        if (changed) g_antHold.clear();   // ★ new rules: the next tick applies them afresh
+    }
+    if (changed) LOGI("antenna ports: %s", clean.empty() ? "(not set up — as before)" : clean.c_str());
+    if (changed && p) broadcastHwInfo();
+}
+
 void LocalSdrShim::setAntennaLocked(bool on) { g_antennaLocked.store(on ? 1 : 0); }
 
 /* ── THE EXTERNAL ANTENNA SWITCH — see g_ext ─────────────────────────────────────────────────────────────────── */
@@ -58604,13 +58716,13 @@ static std::string vsExtAntennaFields() {
 /** The per-band preset for the external switch — the same owner list (g_antennaMap) the RSP sockets use, with antenna
  *  NAMES ("0-30MHz WideBand Loop, 30MHz+ VHF Vertical"). Run on every retune (applyGainCapForFreq). Only on a CHANGE
  *  of what the band wants, so a listener's own choice stands until they tune into a band that says otherwise. */
-static std::string g_extAutoLast;
 static void vsApplyAutoExtAntenna(double hz) {
     if (hz <= 0 || !vsExtSwitchOn()) return;
-    std::string map;
-    { std::lock_guard<std::mutex> lk(g_rspAntMtx); map = g_antennaMap; }
-    if (map.empty()) return;
-    const std::string want = vibebands::antennaAt(vibebands::parseAntennaList(map), hz);
+    std::vector<std::string> names;
+    { std::lock_guard<std::mutex> lk(g_ext.m); names = g_ext.names; }
+    // ★ b101 the same rows as the radio's sockets (vsAntennaWant: rows, default, return-to-default); never saved = the
+    //   free text as before. Its own "only on a change" rule below still applies.
+    const std::string want = vsAntennaWant(std::string(), hz, names);
     if (want.empty() || strcasecmp(want.c_str(), g_extAutoLast.c_str()) == 0) return;
     g_extAutoLast = want;
     LOGI("auto antenna (switch): %s at %.3f MHz", want.c_str(), hz / 1e6);

@@ -671,6 +671,11 @@ struct RadioConfig {
      *  antennaSwitch. Normalised on load (android/app/src/main/cpp/vibe_port_names.h: 16 ports, 40-byte names, cleaned).
      *  Per PORT on the radio itself — never the external switch's antennas, which carry their own names. Empty = none. */
     std::string antennaNames;
+    /** ★ b101 what each of those ports COVERS and which is PREFERRED, plus the owner's "Switch aerial automatically by
+     *  band" toggle (Stuart 2026-12-03) — {"auto":true,"ports":[{"port":"A","covers":"0-200MHz","pref":1},…]}, a JSON
+     *  object kept as a string. Normalised on load (android/app/src/main/cpp/vibe_antenna_ports.h). When it has rows they
+     *  win over antennaMap's free text; never saved + antennaMap set = auto ON (back-compat). Empty = none. */
+    std::string antennaPorts;
     bool   rspHdr = false, rspAmNotch = false, rspExtRef = false;
     // ★ V12 USRP B2xx owner options — see Config::usrpClock. Carried with its neighbours at every copy site.
     std::string usrpClock, usrpTime;
