@@ -170,6 +170,50 @@ int main() {
         ok(stored < 0, "cooling or on trial (not steady) for 30 s: never stored");
     }
 
+    std::printf("\n1e. The BER must be real (12D Coventry: \"BER 0.00 -> 8.80 %%\" while the MSC was not decoding yet)\n");
+    {
+        // ★ 12D: locked at once; the audio (and so a real BER) only from 13.3 s; BER reads 0.0 until then, 8.8 % after at both
+        //   gains; MER 8.7 at rung 10, 8.8 at 11, 8.0 at 12 (so 11 is the keeper)
+        auto run12d = [](double audioAt, bool everValid, std::vector<std::string>* L) {
+            DabClimb c; c.reset(); int idx = 10; double firstStep = -1;
+            for (double t = 0; t < 120; t += 0.5) {
+                DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 28; in.locked = true; in.fib = 1.0; in.peakDbfs = -20;
+                in.berValid = everValid && t >= audioAt;
+                in.ber = in.berValid ? 0.088 : 0.0;
+                in.mer = idx == 10 ? 8.7 : idx == 11 ? 8.8 : 8.0;   // ★ rung 12 clearly worse (0.8 dB, past the 0.3 dB noise)
+                const auto o = c.tick(in);
+                if (L && !o.log.empty()) L->push_back(o.log);
+                if (o.idx >= 0 && o.idx != idx) { if (firstStep < 0) firstStep = t; idx = o.idx; }
+            }
+            return std::make_pair(idx, firstStep);
+        };
+        std::vector<std::string> L;
+        auto r = run12d(13.3, true, &L);
+        ok(r.second >= 13.3, "no climb before the audio (a valid BER) — the first step comes after 13.3 s");
+        ok(r.first == 11, "then judged on real BER both sides: 19.7 kept (MER 8.7 → 8.8, BER 8.8 → 8.8 %), the next rung back");
+        bool bogus = false; for (auto& l : L) bogus = bogus || l.find("0.00 -> ") != std::string::npos;
+        ok(!bogus, "no verdict ever compares a 0.00 % non-BER with a real one");
+        // ★ the BER goes invalid in the middle of a trial window: measured again, not decided
+        {
+            DabClimb c; c.reset(); int idx = 10, verdicts = 0; bool sawRemeasure = false;
+            for (double t = 0; t < 40; t += 0.5) {
+                DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 28; in.locked = true; in.fib = 1.0; in.peakDbfs = -20; in.mer = 12; in.ber = 0.02;
+                in.berValid = !(t >= 9.5 && t < 11.0);   // a gap inside the first trial window
+                const auto o = c.tick(in);
+                if (o.log.find("kept") != std::string::npos || o.log.find("worse") != std::string::npos) {
+                    ++verdicts; if (verdicts == 1) sawRemeasure = t > 13.0;
+                }
+                if (o.idx >= 0) idx = o.idx;
+            }
+            ok(sawRemeasure, "a trial window with a gap in the BER is measured again — its verdict comes later, on a whole window");
+        }
+        // ★ a data-only service: the BER never becomes valid — after 20 s locked it is judged on MER alone
+        std::vector<std::string> D;
+        auto d = run12d(1e9, false, &D);
+        bool merAlone = false; for (auto& l : D) merAlone = merAlone || l.find("judged on MER alone") != std::string::npos;
+        ok(d.second >= 20.0 && merAlone && d.first == 11, "no valid BER ever (data only): from 20 s judged on MER alone — climbs to the MER peak, steps back");
+    }
+
     std::printf("\n2. DAB tight IF\n");
     ok(kDabTightIfHz > 1536000 && kDabTightIfHz < 2048000, "1.6 MHz: wider than the 1.536 MHz ensemble, narrower than today's 2.048");
 

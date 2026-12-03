@@ -62,10 +62,18 @@ public:
     static constexpr double kPreHoldS = 15.0;
 
     enum class Phase { Wait, Base, Trial, Done };
-    struct In { double t = 0; bool locked = false; double fib = 0, mer = 0, ber = 0, peakDbfs = -99, clipPct = 0; int idx = 0, ceil = 0; };
+    /* ★★ THE BER MUST BE REAL (Stuart 12-03, 12D Coventry: "19.7 dB worse … BER 0.00 -> 8.80 %" — the 0.00 was the MSC not
+     *  decoding yet). `berValid`: the service's audio has locked (the shim: good audio units since the block was entered), so
+     *  the MSC BER means something. The climb does not start until it is, and a step is judged on BER only when BOTH windows
+     *  had it throughout — otherwise the window is measured again (up to kRemeasure times, then MER alone). A service whose
+     *  BER never becomes valid (data only) is judged on MER alone after kNoBerS of lock. */
+    static constexpr double kNoBerS = 20.0;
+    static constexpr int kRemeasure = 3;
+    struct In { double t = 0; bool locked = false; double fib = 0, mer = 0, ber = 0, peakDbfs = -99, clipPct = 0; int idx = 0, ceil = 0;
+                bool berValid = true; };
     struct Out { int idx = -1; std::string log; };   ///< idx ≥ 0 = write this rung
 
-    void reset() { ph_ = Phase::Wait; lockSince_ = -1; n_ = 0; merSum_ = berSum_ = 0; from_ = -1; pre_ = false; trimmed_ = false; cooling_ = false; preAt_ = preStep_ = coolStep_ = -1e9; }
+    void reset() { ph_ = Phase::Wait; lockSince_ = -1; n_ = 0; merSum_ = berSum_ = 0; from_ = -1; berN_ = 0; remeasure_ = 0; merOnly_ = false; pre_ = false; trimmed_ = false; cooling_ = false; preAt_ = preStep_ = coolStep_ = -1e9; }
     /* ★★ A BLOCK IS ENTERED AT ITS OWN GAIN (Stuart 12-03: "if the gain holds steady rather than climb and drop then that slight
      *  drop should only be once" — 7D was entered at 32.8 dB left over from 9A). The shim writes the block's remembered gain (or
      *  a safe low-middle one, dabSafeStartIdx) the moment it is tuned, then calls hold(): the gain is held (the shim owns it,
@@ -119,22 +127,31 @@ public:
             }
             if (!(in.locked && in.fib >= 0.9)) { lockSince_ = -1; return o; }
             if (lockSince_ < 0) lockSince_ = in.t;
-            if (in.t - lockSince_ >= kSettleLockS) { startWindow(in.t); ph_ = Phase::Base; pre_ = false; }
+            if (in.t - lockSince_ >= kSettleLockS && (in.berValid || in.t - lockSince_ >= kNoBerS)) {
+                startWindow(in.t); ph_ = Phase::Base; pre_ = false; merOnly_ = !in.berValid; remeasure_ = 0;
+                if (merOnly_) o.log = "no valid BER after 20 s locked (a data-only service?) — judged on MER alone";
+            }
             return o;
         }
         case Phase::Base:
             if (in.t < winFrom_) return o;
             add(in);
             if (in.t - winFrom_ < kJudgeS) return o;
-            merB_ = mer(); berB_ = ber();
+            if (merOnly_ && berWhole()) merOnly_ = false;   // ★ the BER came good: judged on it from here
+            if (!merOnly_ && !berWhole()) {                  // ★ a window with no / partial BER: measure again, do not decide
+                if (++remeasure_ > kRemeasure) { merOnly_ = true; o.log = "BER not valid for 4 windows — judged on MER alone"; }
+                else { startWindow(in.t); return o; }
+            }
+            remeasure_ = 0;
+            merB_ = mer(); berB_ = berWhole() ? ber() : -1;
             if (in.idx >= in.ceil || in.peakDbfs >= kPeakRoomDbfs || in.clipPct > 0) {
                 ph_ = Phase::Done;
-                std::snprintf(b, sizeof b, "holding — MER %.1f dB, BER %.2f %%, peak %.1f dBFS%s", merB_, berB_ * 100, in.peakDbfs,
+                std::snprintf(b, sizeof b, "holding — MER %.1f dB, BER %.2f %%, peak %.1f dBFS%s", merB_, berB_ >= 0 ? berB_ * 100 : -1.0, in.peakDbfs,
                               in.idx >= in.ceil ? " (at the ceiling)" : " (no more headroom)");
                 o.log = b; return o;
             }
-            from_ = in.idx; o.idx = in.idx + 1; ph_ = Phase::Trial; stepAt_ = in.t; n_ = 0; merSum_ = berSum_ = 0;
-            std::snprintf(b, sizeof b, "step up — before: MER %.1f dB, BER %.2f %%, peak %.1f dBFS", merB_, berB_ * 100, in.peakDbfs);
+            from_ = in.idx; o.idx = in.idx + 1; ph_ = Phase::Trial; stepAt_ = in.t; startWindow(in.t);
+            std::snprintf(b, sizeof b, "step up — before: MER %.1f dB, BER %.2f %%, peak %.1f dBFS", merB_, berB_ >= 0 ? berB_ * 100 : -1.0, in.peakDbfs);
             o.log = b; return o;
         case Phase::Trial: {
             if (!in.locked || in.fib < 0.5) {   // ★ the step lost the lock: back, stop
@@ -144,10 +161,17 @@ public:
             if (n_ == 0) winFrom_ = in.t;
             add(in);
             if (in.t - winFrom_ < kJudgeS) return o;
-            const double ma = mer(), ba = ber();
-            const bool keep = ma >= merB_ - kMerNoiseDb && ba <= berB_ + kBerSlack;
-            std::snprintf(b, sizeof b, "%s — MER %.1f -> %.1f dB, BER %.2f -> %.2f %%", keep ? "kept" : "worse: back, climb stopped",
-                          merB_, ma, berB_ * 100, ba * 100);
+            const bool berBoth = !merOnly_ && berB_ >= 0 && berWhole();
+            if (!merOnly_ && !berBoth && ++remeasure_ <= kRemeasure) { startWindow(in.t); return o; }   // ★ re-measure, do not decide
+            remeasure_ = 0;
+            const double ma = mer(), ba = berBoth ? ber() : -1;
+            const bool keep = ma >= merB_ - kMerNoiseDb && (!berBoth || ba <= berB_ + kBerSlack);
+            if (berBoth)
+                std::snprintf(b, sizeof b, "%s — MER %.1f -> %.1f dB, BER %.2f -> %.2f %%", keep ? "kept" : "worse: back, climb stopped",
+                              merB_, ma, berB_ * 100, ba * 100);
+            else
+                std::snprintf(b, sizeof b, "%s — MER %.1f -> %.1f dB (BER not valid: judged on MER alone)", keep ? "kept" : "worse: back, climb stopped",
+                              merB_, ma);
             o.log = b;
             if (keep) { merB_ = ma; berB_ = ba; startWindow(in.t); ph_ = Phase::Base; best_ = in.idx; }
             else { o.idx = from_; ph_ = Phase::Done; }
@@ -159,13 +183,15 @@ public:
     }
 
 private:
-    void startWindow(double t) { winFrom_ = t; n_ = 0; merSum_ = berSum_ = 0; }
-    void add(const In& in) { if (in.locked) { merSum_ += in.mer; berSum_ += in.ber; ++n_; } }
+    void startWindow(double t) { winFrom_ = t; n_ = 0; berN_ = 0; merSum_ = berSum_ = 0; }
+    void add(const In& in) { if (in.locked) { merSum_ += in.mer; ++n_; if (in.berValid) { berSum_ += in.ber; ++berN_; } } }
     double mer() const { return n_ ? merSum_ / n_ : 0; }
-    double ber() const { return n_ ? berSum_ / n_ : 1; }
+    double ber() const { return berN_ ? berSum_ / berN_ : 1; }
+    bool berWhole() const { return n_ > 0 && berN_ == n_; }   ///< every sample of the window had a valid BER
     Phase ph_ = Phase::Wait;
     double lockSince_ = -1, winFrom_ = 0, stepAt_ = 0, merSum_ = 0, berSum_ = 0, merB_ = 0, berB_ = 0;
-    int n_ = 0, from_ = -1, best_ = -1;
+    int n_ = 0, berN_ = 0, from_ = -1, best_ = -1, remeasure_ = 0;
+    bool merOnly_ = false;
     bool pre_ = false, trimmed_ = false, cooling_ = false;
     double preAt_ = -1e9, preStep_ = -1e9, coolStep_ = -1e9;
 };

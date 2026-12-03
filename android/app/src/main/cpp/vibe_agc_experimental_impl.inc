@@ -142,6 +142,7 @@ bool expDabGain(int target) {
     in.t = t; in.locked = q.locked; in.fib = q.fibRate; in.mer = q.merDb; in.ber = q.mscBer;
     in.peakDbfs = g_adcPeakDbfs.load(std::memory_order_relaxed); in.clipPct = g_adcClipPct.load(std::memory_order_relaxed);
     in.idx = cur; in.ceil = tgtIdx;
+    in.berValid = q.audioIn > q.audioBad;   // ★ the service's audio has locked since the block was entered: the MSC BER is real
     const bool was = expDab_.engaged();
     const vibeexpagc::DabClimb::Out o = expDab_.tick(in);
     const std::string name = expBlockName(blk);
