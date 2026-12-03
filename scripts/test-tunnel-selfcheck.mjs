@@ -73,7 +73,10 @@ fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
 }));
 const env = { ...process.env, VIBESERVER_CONFIG: path.join(dir, 'config.json'), VIBESERVER_DATA_DIR: path.join(dir, 'data'),
               VIBESERVER_RUNTIME_DIR: path.join(dir, 'run'), VIBESERVER_DIRECTORY_URL: `http://127.0.0.1:${dirPort}`,
-              VIBESERVER_PROBE_SEC: '3' };
+              VIBESERVER_PROBE_SEC: '3',
+              // ★ b101: a replaced tunnel waits (bounded) for its new address to answer before the directory is told — the
+              //   stand-in's hostname never does, so the bound is seconds here, not the real 90 s.
+              VIBESERVER_TUNNEL_HOLD_SEC: '2' };
 const logPath = path.join(dir, 'server.log');
 const log = fs.openSync(logPath, 'w');
 const srv = spawn(bin, ['--tcp', `127.0.0.1:${rtlPort}`, '--port', String(port), '--rate', '2048000', '--freq', '96100000', '--mode', 'wfm'],

@@ -53,6 +53,7 @@
 #include "vibe_rx888_caps.h"
 #include "vibe_usrp_caps.h"   // ★ V12 the USRP owner options' save check (validateSaved)
 #include "vibe_airspyhf_fw.h"   // ★ b100 the HF+ firmware rules: its R6 rate from the saved benchmark (vsApplyRateGate)
+#include "live_settings.h"   // ★★★ b101 which saves restart the radio and which apply live (Stuart 2026-12-03)
 #include "vibe_radio_caps.h"  // ★★ V12 what each radio can do — the Setup page's per-radio tabs (radioCaps below)
 #include "airspy_source.h"
 #include "sdrplay_source.h"
@@ -1285,6 +1286,10 @@ static void applyAircraftFeeds(const vsconfig::ServerConfig& c, bool frontDoor) 
     vibe::LocalSdrShim::setAdsbFeed(c.adsbShare, fe);
 }
 std::string g_dxLastApplied;   // ★★★ V12: …and the dxScan (the idle DX scanner)
+int g_agcSetApplied = -999; std::string g_blockedApplied = "\x01";   // ★ b101 what start-up / the last live save applied
+bool g_bgFromCmdLine = false, g_dxFromCmdLine = false;   // ★ b101 --bg-decode / --dx-scan given: applyRadioLive leaves them be
+std::string g_radioLiveKey;    // ★★★ b101: this radio's live owner settings as last applied (live_settings.h radioLiveKey)
+std::string g_serverLiveKey;   // ★★★ b101: …and the machine's (serverLiveKey) — the config watch re-applies only on a change
 /** ★★★ V12: this radio's DX log file — one per radio, beside the gallery in the data dir. */
 static std::string dxLogFileFor(const std::string& serial) {
     std::string k;
@@ -1720,6 +1725,22 @@ static std::vector<VsBenchPeer> vsBenchPeers() {
         out.push_back(pr);
     }
     return out;
+}
+/** ★★★ b101 HOW MANY LISTENERS A RESTART FROM THIS PROCESS WOULD DROP — the setup page says it BEFORE the save ("Saving
+ *  this restarts the radio: 3 listeners will be disconnected"). A radio's process: its own. The front door: every radio
+ *  behind it, asked over loopback (/vibeserver.json carries `listeners`) — an upper bound, since whether systemd carries
+ *  a door restart on to the radios depends on the init; the owner is better warned of three than surprised by them. */
+static int listenersARestartWouldDrop() {
+    if (!g_amFrontDoor.load()) return vibe::LocalSdrShim::instance().listenerCount();
+    int n = 0;
+    for (const auto& pr : vsBenchPeers()) {
+        std::string body;
+        if (vsLocalHttp("GET", pr.port, "/vibeserver.json", body, 3000) == 200) {
+            const long v = vibe::benchquiet::jsonNum(body, "listeners");
+            if (v > 0) n += (int)v;
+        }
+    }
+    return n;
 }
 /** The admin-gated route to a peer — a ticket the machine's shared admin secret signs (never an open endpoint). */
 static std::string vsPeerPath(const std::string& verb, bool force) {
@@ -2328,6 +2349,181 @@ static void applyCommunityDoorRadios(const vsconfig::ServerConfig& c) {
     for (const auto& r : c.radios) if (r.enabled && r.configured) v.push_back(r.blockedModes);
     vibe::LocalSdrShim::setCommunityDoorRadios(v);
 }
+
+/* ── ★★★ b101 LIVE SETTINGS: ONE APPLIER PER SCOPE, CALLED FROM THE SAVE AND FROM THE CONFIG WATCH ─────────────────────
+ *  (Stuart 2026-12-03, the RX888 box: an antenna edit restarted the radio, dropped every listener and moved its tunnel.)
+ *  A save is answered by ONE process — the front door, or a radio's — and the others learn of it from config.json. So
+ *  whatever a save applies live, the watch in every OTHER process must apply too, or "live" is true only for the
+ *  process that happened to answer. live_settings.h lists the fields these two functions cover; a save that changes
+ *  only those no longer restarts anything. */
+
+/** THIS radio's live owner settings — the gain rules, the aerial, the landing, background decoding, the etiquette. */
+static void applyRadioLive(const vsconfig::ServerConfig& srv, const vsconfig::RadioConfig& r, bool adopt) {
+    const vsconfig::Config eff = vsconfig::effectiveFor(srv, r);
+    /* ★ `adopt` (the save path, as it always did): this process's view becomes the file's. From the config WATCH only the
+     *  live fields are taken — the config GET overlays this process's runtime values on its radio ("what it is ACTUALLY
+     *  doing"), and a sample rate saved but not yet restarted into must keep reading as the one in use. */
+    if (adopt) g_runtimeConfig = eff;
+    else {
+        auto& c = g_runtimeConfig;
+        c.landingFreq = eff.landingFreq; c.landingDabChannel = eff.landingDabChannel; c.landingDabSid = eff.landingDabSid;
+        c.landingDabService = eff.landingDabService; c.landingAdsb = eff.landingAdsb; c.adsbKeepRunning = eff.adsbKeepRunning;
+        c.landingMap = eff.landingMap; c.landingModes = eff.landingModes; c.mapKeep = eff.mapKeep;
+        c.bgMode = eff.bgMode; c.singleMode = eff.singleMode; c.fm = eff.fm;
+        c.gainLimits = eff.gainLimits; c.ifBwLimits = eff.ifBwLimits; c.gainLock = eff.gainLock; c.gainLocks = eff.gainLocks;
+        c.ifGrLimits = eff.ifGrLimits; c.gainSplits = eff.gainSplits; c.gainCurves = eff.gainCurves; c.rateLock = eff.rateLock;
+        c.restGain = eff.restGain; c.rtlAgc = eff.rtlAgc; c.tunerBwAuto = eff.tunerBwAuto; c.agcLock = eff.agcLock;
+        c.allowRanges = eff.allowRanges; c.blockRanges = eff.blockRanges; c.antennaMap = eff.antennaMap;
+        c.antennaPortLocked = eff.antennaPortLocked;
+        c.usrpClock = eff.usrpClock; c.usrpTime = eff.usrpTime; c.usrpDcOffset = eff.usrpDcOffset;
+        c.usrpIqBalance = eff.usrpIqBalance; c.usrpRxBw = eff.usrpRxBw;
+        c.rx888Randomiser = eff.rx888Randomiser; c.rx888Dither = eff.rx888Dither; c.rx888Ppm = eff.rx888Ppm;
+        c.rx888AgcTarget = eff.rx888AgcTarget;
+    }
+    // ★★★ AND APPLY THE ONES THAT PROTECT THE RADIO, NOW. These were set ONCE, in
+    //     main(), so saving them wrote the file and changed nothing until a
+    //     restart — an owner set the RTL to return to 8.7 dB, came back a few
+    //     times, and found it still sitting at 15.7 where the last listener left
+    //     it (Stuart, 2026-08-13). The setting was saved correctly and was simply
+    //     never told to anybody.
+    // ★★ These three in particular CANNOT wait for a restart: they exist to stop a
+    //    listener overloading the front end, and "next restart" on an unattended
+    //    receiver can be weeks. A per-tab save deliberately does not bounce
+    //    listeners, which makes applying live the only way they take effect at all.
+    // ★ Everything NOT applied here still needs a restart — sample rate and ports cannot change under a running
+    //   capture. live_settings.h is the list of what IS live; a save that changes anything else restarts.
+    vibe::LocalSdrShim::setGainLimits(eff.gainLimits);
+    // ★ The aerials, live (2026-10-09): the external switch, the per-band aerial list and the lock.
+    applyAntennaSwitch(r.antennaSwitch);
+    // ★ V12 the owner's per-port antenna names, live — every listener's selector re-reads hwinfo.
+    vibe::LocalSdrShim::instance().setAntennaPortNames(r.antennaNames);
+    // ★★ V12 background decoding, live — the tick picks it up within two seconds (validated above).
+    // ★ --bg-decode / --dx-scan on the command line win over the file, as everywhere (command line > config.json).
+    if (!g_bgFromCmdLine) { std::string be; vibe::LocalSdrShim::setBackgroundDecoding(r.bgDecode, be); g_bgLastApplied = r.bgDecode; }
+    if (!g_dxFromCmdLine) { std::string de; vibe::LocalSdrShim::setDxScan(r.dxScan, de); g_dxLastApplied = r.dxScan; }   // ★★★ V12 DX scanner, live
+    applyAircraftFeeds(srv, g_amFrontDoor.load());   // ★★ beta96 server-level feeds + flight trackers, live
+    vibe::LocalSdrShim::setGalleryRadioLabel(r.label.empty() ? r.driver : r.label);
+    vibe::LocalSdrShim::instance().setRspAntennaMap(eff.antennaMap);
+    // ★ V12 the USRP's owner options, live: a new reference / correction / bandwidth with no restart.
+    vibe::LocalSdrShim::instance().setUsrpOptions(eff.usrpClock, eff.usrpTime, eff.usrpDcOffset,
+                                 eff.usrpIqBalance, eff.usrpRxBw);
+    // ★ V12 the RX888's switches, live: randomiser / dither (the GPIO word), ppm (the Si5351) — no restart.
+    vibe::LocalSdrShim::instance().setRx888Options(eff.rx888Randomiser, eff.rx888Dither, eff.rx888Ppm,
+                                       eff.rx888AgcTarget);
+    vibe::LocalSdrShim::instance().setAntennaLocked(eff.antennaPortLocked);
+    // ★ In the same breath as the gain ceilings, for the same reason: both are
+    //   the owner's per-band rules and a path that applies one without the
+    //   other enforces half of what the setup screen shows.
+    vibe::LocalSdrShim::setIfBwLimits(eff.ifBwLimits);
+    // ★ The lock and its two companions ride with the ceilings — they are the same
+    //   setting read a different way, so they must land in the same breath or a
+    //   live save leaves the server enforcing half of what the page shows.
+    vibe::LocalSdrShim::setGainLock(eff.gainLock);
+    vibe::LocalSdrShim::setGainLocks(eff.gainLocks);
+    vibe::LocalSdrShim::setIfGrFloors(eff.ifGrLimits);
+    vibe::LocalSdrShim::setGainSplits(eff.gainSplits);
+    vibe::LocalSdrShim::setGainCurves(eff.gainCurves);
+    vibe::LocalSdrShim::setVibeServerRateLock(eff.rateLock);
+    vibe::LocalSdrShim::setRestGain(eff.restGain);
+    // ★ Both, together: the AGC raises the ceiling to the tuner's maximum, so it
+    //   must be applied where the gain settings are, not somewhere that could run
+    //   before the radio exists (which is exactly how it failed on Android).
+    vibe::LocalSdrShim::instance().setVibeAgcRtl(eff.rtlAgc || eff.agcLock == 1);
+    vibe::LocalSdrShim::instance().setTunerBwAuto(eff.tunerBwAuto);
+    vibe::LocalSdrShim::setAgcLock(eff.agcLock == 1);
+    vibe::LocalSdrShim::setVibeServerTuneLimits(
+        eff.mode == vsconfig::Mode::LockedRange ? "" : eff.allowRanges,
+        eff.mode == vsconfig::Mode::LockedRange ? "" : eff.blockRanges);
+    // ★★ WHERE THE NEXT LISTENER STARTS — live, because it is read only at a new
+    //    session, so there is nobody to disturb, and an owner who sets a DAB landing
+    //    station should not have to restart to see it. (A save that blocks DAB has
+    //    already had its landing cleared by the config reader — dropBlockedDabLanding.)
+    vibe::LocalSdrShim::setVibeServerLanding(
+        eff.landingFreq > 0 ? eff.landingFreq : eff.freq,
+        eff.demodMode);
+    vibe::LocalSdrShim::setVibeServerLandingExplicit(eff.landingFreq > 0);
+    vibe::LocalSdrShim::setVibeServerLandingDab(eff.landingDabChannel,
+                                          uint32_t(std::max(0, eff.landingDabSid)));
+    vibe::LocalSdrShim::setVibeServerLandingAdsb(eff.landingAdsb, eff.adsbKeepRunning);
+    vibe::LocalSdrShim::setVibeServerMap(eff.landingMap, eff.landingModes, eff.mapKeep);   // ★★★ beta96
+    vibe::LocalSdrShim::setVibeServerBackground(eff.bgMode);   // ★★★ b96-bgsplit
+    vibe::LocalSdrShim::setVibeServerSingle(eff.singleMode);
+    // ★ The Broadcast FM defaults too — read at a NEW session, so nobody is disturbed (the shim
+    //   applies them to the radio now only when nobody is listening).
+    vibe::LocalSdrShim::setVibeServerFmDefaults("{" + vibefm::toJson(eff.fm) + "}");
+    std::printf("VibeServer: gain limits/rest gain/AGC lock applied live "
+                "(rest=%d, agcLock=%d)\n", eff.restGain,
+                eff.agcLock);
+    // ★★ b101 the aerial as listeners and /vibeserver.json see it (set once at start until now), and the session
+    //    etiquette — plain setters, read at the next request.
+    vibe::LocalSdrShim::instance().setLandingInfo(r.antenna, srv.landingMessage, srv.landingLinkUrl, srv.landingLinkLabel);
+    vibe::LocalSdrShim::instance().setAntennaIcon(r.antennaIcon);
+    vibe::LocalSdrShim::instance().setAntennaBands(r.antennaRanges, r.antennaFilters);
+    vibe::LocalSdrShim::instance().setSessionLimitSoft(r.sessionLimitSoft);
+    vibe::LocalSdrShim::instance().setAskBeforeTuning(r.askBeforeTuning);
+    vibe::LocalSdrShim::instance().setIdleKickMinutes(r.idleKickMin);
+    // ★ Only on a CHANGE: a listener may be using the AGC set point or a mode right now, and an unrelated save must not
+    //   put the owner's default back over them (start-up records what it applied — see setVibeServerBlockedModes there).
+    if (eff.agcSet > -100 && eff.agcSet != g_agcSetApplied) { vibe::LocalSdrShim::instance().setIfAgcSetPoint(eff.agcSet); g_agcSetApplied = eff.agcSet; }
+    vibe::LocalSdrShim::setVibeServerAgcSetLock(eff.agcSetLock);
+    if (eff.blockedModes != g_blockedApplied) { vibe::LocalSdrShim::setVibeServerBlockedModes(eff.blockedModes); g_blockedApplied = eff.blockedModes; }
+    g_radioLiveKey = vslive::radioLiveKey(r);
+}
+
+/** The radio this process is: by serial, or the PRIMARY radio on a one-process server (none on a front door). */
+static const vsconfig::RadioConfig* liveRadioOf(const vsconfig::ServerConfig& c, bool frontDoor) {
+    if (!g_myRadioSerial.empty()) {
+        for (const auto& r : c.radios) if (r.serial == g_myRadioSerial) return &r;
+        return nullptr;
+    }
+    if (frontDoor || c.radios.empty()) return nullptr;
+    const int pi = vsconfig::primaryRadio(c);
+    return pi >= 0 && pi < (int)c.radios.size() ? &c.radios[(size_t)pi] : nullptr;
+}
+
+/** The machine-level live settings every process holds a copy of: where the receiver is, its name on /location, the
+ *  landing message and link, the AIR & SEA map's limits. */
+static std::string serverLiveKey(const vsconfig::ServerConfig& c) {
+    return c.name + "\x1f" + c.place + "\x1f" + c.country + "\x1f" + c.locator + "\x1f" + c.lat + "\x1f" + c.lon + "\x1f"
+         + c.landingMessage + "\x1f" + c.landingLinkUrl + "\x1f" + c.landingLinkLabel + "\x1f"
+         + std::to_string(c.mapViewers) + "/" + std::to_string(c.mapTimeMin);
+}
+static void applyServerLive(const vsconfig::ServerConfig& c, const vsconfig::RadioConfig* mine) {
+    // ★ The location — the same steps as the handheld's live location (g_hhLocReload in the main loop).
+    g_serverConfig.name = c.name; g_runtimeConfig.name = c.name;
+    g_serverConfig.place = c.place; g_runtimeConfig.place = c.place;
+    g_serverConfig.country = c.country; g_runtimeConfig.country = c.country;
+    g_serverConfig.locator = c.locator; g_serverConfig.lat = c.lat; g_serverConfig.lon = c.lon;
+    g_runtimeConfig.locator = c.locator; g_runtimeConfig.lat = c.lat; g_runtimeConfig.lon = c.lon;
+    g_locOpts.rxName = c.name; g_locOpts.rxPlace = c.place; g_locOpts.rxIso = c.country;
+    g_locOpts.rxGrid = c.locator; g_locOpts.rxLat = c.lat; g_locOpts.rxLon = c.lon;
+    { bool ch; const auto mv = vsmoveloc::current(ch); publishLocation(g_locOpts, mv.valid ? &mv : nullptr); }   // ★ moving wins, as in the main loop
+    double la = 0, lo = 0; bool have = false;
+    try { if (!c.lat.empty() && !c.lon.empty()) { la = std::stod(c.lat); lo = std::stod(c.lon); have = true; } } catch (...) {}
+    if (!have && !c.locator.empty()) have = vssolar::gridToLatLon(c.locator, la, lo);
+    vibe::LocalSdrShim::setReceiverCountry(c.country);
+    if (have) {
+        vibe::LocalSdrShim::setReceiverPosition(la, lo);
+        vibebands::defaultRegion() = vibebands::ituRegion(la, lo, true);
+        vibe::LocalSdrShim::setBandRegion(vibebands::defaultRegion(), true);
+    }
+    // ★ The landing message belongs to the machine; the aerial beside it to this radio (none on a front door).
+    vibe::LocalSdrShim::instance().setLandingInfo(mine ? mine->antenna : std::string(), c.landingMessage, c.landingLinkUrl, c.landingLinkLabel);
+    vibe::LocalSdrShim::setAirSeaViewers(c.mapViewers, c.mapTimeMin);
+    g_serverLiveKey = serverLiveKey(c);
+}
+
+/** What the directory is told: the listing's own settings AND what /vibeserver/radios publishes per radio (the aerial,
+ *  the name, a PIN) — a change to any of it re-publishes at once, on the SAME address. */
+static std::string listingKey(const vsconfig::ServerConfig& c) {
+    std::string k = std::string(c.configured ? "c" : "-") + (c.dirList ? "l" : "-") + (c.locFollow ? "f" : "-") + "|" + c.dirName
+                  + "|" + c.name + "|" + c.locator + "|" + c.dirPublicUrl + (c.dirAlias ? "|a|" : "|-|") + std::to_string(c.dirShareSec)
+                  + "|" + c.landingMessage;
+    for (const auto& r : c.radios)
+        k += "|" + r.serial + "\x1f" + r.label + "\x1f" + r.antenna + "\x1f" + r.antennaIcon + "\x1f" + r.antennaRanges + "\x1f"
+           + r.antennaFilters + (r.enabled ? "e" : "-") + (r.configured ? "c" : "-") + (r.pin.empty() ? "-" : "p");
+    return k;
+}
 int main(int argc, char** argv) {
     /* ★★★ LINE-BUFFER STDOUT, ALWAYS — THE FIRST THING main DOES. Under systemd (and the docker runner, vsd-unit) stdout
      *  is a PIPE, so libc block-buffers it — and every status message this server prints sat in a 4 KB buffer until the
@@ -2863,6 +3059,7 @@ int main(int argc, char** argv) {
     LocalSdrShim::setVibeServerNbWide(o.nbWide);
     LocalSdrShim::setVibeServerVfoB(o.vfoB != 0);
     LocalSdrShim::setVibeServerBlockedModes(o.blockedModes);
+    g_blockedApplied = o.blockedModes;   // ★ b101 applyRadioLive re-applies it only on a change
 
     // ── Channel method: decided ONCE, here, and never again while the process runs ──────────
     // Stuart, 2026-08-02: "never switch methods live, it is in the setup". Switching mid-stream
@@ -2943,6 +3140,7 @@ int main(int argc, char** argv) {
     /* ★ The owner's AGC target, applied at start-up. -999 means they never chose one, so the
      *  radio keeps SDRplay's own working point rather than us inventing a value. */
     if (o.agcSet > -100) LocalSdrShim::instance().setIfAgcSetPoint(o.agcSet);
+    g_agcSetApplied = o.agcSet;   // ★ b101 applyRadioLive re-applies it only on a change
     LocalSdrShim::setVibeServerAgcSetLock(o.agcSetLock);
     // ★ SAY WHAT THE FRONT END WILL DO. These are set once at startup and a listener cannot
     //   change them on a locked receiver, so if the operator's intent and the radio disagree
@@ -3478,7 +3676,20 @@ int main(int argc, char** argv) {
             vsconfig::ServerConfig next;
             std::string ignored;
             if (!vsconfig::loadServer(g_configPath, next, ignored)) next = g_serverConfig;
+            /* ★★★ b101 THE FILE AS IT WAS, before this save — what live_settings.h compares against to decide whether the
+             *  save needs a restart at all (Stuart 2026-12-03: an antenna edit restarted the RX888 and moved its tunnel). */
+            vsconfig::ServerConfig before = next;
             if (!vsconfig::fromJson(json, next, err)) return false;
+            /* ★ The question ("dryRun") is not a setting. fromJson keeps every key it does not know (so a downgrade keeps
+             *  V12's settings), so it is dropped from both sides — never written, never mistaken for a change.
+             *  ★★ "restart" is LEFT ALONE, deliberately: every "Apply" since keepUnknown has written "restart": true into
+             *     config.json, and the app's Icom card (src/components/IcomSetupCard.tsx, already in the stores) posts the
+             *     GET's answer back — so that stray key is what has been asking for its restart. Removing it here would
+             *     quietly turn an installed app's Icom save into a per-tab save. Harmless where it is. */
+            for (auto* c : { &before, &next })
+                c->unknownKeys.erase(std::remove_if(c->unknownKeys.begin(), c->unknownKeys.end(), [](const auto& kv) {
+                    return kv.first == "dryRun"; }), c->unknownKeys.end());
+            const bool dryRun = json.find("\"dryRun\":true") != std::string::npos || json.find("\"dryRun\": true") != std::string::npos;
             /* ★★★ A BLANK NAME MEANS "THE NAME IT HAD BEFORE ANYBODY CHANGED IT". The radio's
              *  `label` is what listeners see, and until now it could only be changed by editing
              *  config.json by hand (Kiko did, 2026-09-27). The setup page now edits it, and clearing
@@ -3595,6 +3806,48 @@ int main(int argc, char** argv) {
             // ★★★ b97 the background priority list has its own card and its own save (sdr-change "bgorder"): a settings save
             //     from a page (or an app) that never saw the key must not put the default back — the file's copy stays.
             { vsconfig::ServerConfig disk; std::string de; if (vsconfig::loadServer(g_configPath, disk, de)) next.bgPriority = disk.bgPriority; }
+            /* ★★★ b101 DOES THIS SAVE NEED A RESTART AT ALL? (live_settings.h — Stuart 2026-12-03: "saving a setting that
+             *  doesn't touch the radio must NOT restart the radio process".) Only a field the running server cannot take
+             *  live restarts it; everything on the whitelist is applied below and by the other processes' config watch.
+             *  ★ A per-tab save ("Save radio settings") never restarts; if IT changed a restart field, the change waits in
+             *    a marker beside config.json, and the next "Apply" restarts for it even when that save itself is live. */
+            const vslive::Verdict verdict = vslive::classify(before, next);
+            const std::string pendingPath = g_configPath + ".restart-pending";
+            std::vector<std::string> pendingWhy;
+            if (FILE* pf = std::fopen(pendingPath.c_str(), "r")) {
+                char line[256];
+                while (std::fgets(line, sizeof line, pf) && pendingWhy.size() < 16) {
+                    std::string l = line; while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+                    if (!l.empty()) pendingWhy.push_back(l);
+                }
+                std::fclose(pf);
+                if (pendingWhy.empty()) pendingWhy.push_back("an earlier save");
+            }
+            std::vector<std::string> why = verdict.why;
+            for (const auto& w : pendingWhy) { bool dup = false; for (const auto& x : why) dup = dup || x == w; if (!dup) why.push_back(w); }
+            const bool restartNeeded = verdict.restart || !pendingWhy.empty();
+            const auto whyJson = [&]() {
+                std::string j = "[";
+                for (size_t i = 0; i < why.size(); i++) j += (i ? ",\"" : "\"") + jsonEscape(why[i]) + "\"";
+                return j + "]";
+            };
+            /* ★★ THE QUESTION BEFORE THE SAVE: "would this restart, and who would it disconnect?" — the page asks it with
+             *  dryRun and says so to the owner BEFORE anything is written. Nothing is saved or applied here. */
+            if (dryRun) {
+                LocalSdrShim::setConfigSaveOutcome(std::string("{\"ok\":true,\"dryRun\":true,\"restart\":") + (restartNeeded ? "true" : "false")
+                    + ",\"why\":" + whyJson() + ",\"listeners\":" + std::to_string(restartNeeded ? listenersARestartWouldDrop() : 0)
+                    + ",\"frontDoor\":" + (g_amFrontDoor.load() ? "true" : "false") + "}");
+                return true;
+            }
+            if (wantRestart && !restartNeeded) {
+                wantRestart = false;
+                std::printf("VibeServer: settings saved and applied live \xe2\x80\x94 nothing in them needs a restart, so nobody is disconnected\n");
+            }
+            if (!wantRestart && verdict.restart) {
+                // ★ Kept for the next "Apply": what this per-tab save changed that only a restart applies.
+                if (FILE* pf = std::fopen(pendingPath.c_str(), "w")) { for (const auto& w : why) std::fprintf(pf, "%s\n", w.c_str()); std::fclose(pf); }
+            }
+            if (wantRestart) ::unlink(pendingPath.c_str());   // ★ this restart applies it
             if (!vsconfig::saveServer(g_configPath, next, err)) return false;
             g_serverConfig = next;
             // ★★ V12 the gallery is the machine's — every process applies it from the saved file.
@@ -3616,96 +3869,16 @@ int main(int argc, char** argv) {
             if (g_applyDirectory) g_applyDirectory(next, true);
 
             // Keep this process's own view in step, so the page does not show stale values back.
-            for (const auto& r : next.radios)
-                if (!r.serial.empty() && r.serial == g_myRadioSerial) {
-                    g_runtimeConfig = vsconfig::effectiveFor(next, r);
-                    // ★★★ AND APPLY THE ONES THAT PROTECT THE RADIO, NOW. These were set ONCE, in
-                    //     main(), so saving them wrote the file and changed nothing until a
-                    //     restart — an owner set the RTL to return to 8.7 dB, came back a few
-                    //     times, and found it still sitting at 15.7 where the last listener left
-                    //     it (Stuart, 2026-08-13). The setting was saved correctly and was simply
-                    //     never told to anybody.
-                    // ★★ These three in particular CANNOT wait for a restart: they exist to stop a
-                    //    listener overloading the front end, and "next restart" on an unattended
-                    //    receiver can be weeks. A per-tab save deliberately does not bounce
-                    //    listeners, which makes applying live the only way they take effect at all.
-                    // ★ Everything else here still needs a restart, and the page still says so —
-                    //   sample rate and ports cannot change under a running capture.
-                    LocalSdrShim::setGainLimits(g_runtimeConfig.gainLimits);
-                    // ★ The aerials, live (2026-10-09): the external switch, the per-band aerial list and the lock.
-                    applyAntennaSwitch(r.antennaSwitch);
-                    // ★ V12 the owner's per-port antenna names, live — every listener's selector re-reads hwinfo.
-                    LocalSdrShim::instance().setAntennaPortNames(r.antennaNames);
-                    // ★★ V12 background decoding, live — the tick picks it up within two seconds (validated above).
-                    { std::string be; LocalSdrShim::setBackgroundDecoding(r.bgDecode, be); g_bgLastApplied = r.bgDecode; }
-                    { std::string de; LocalSdrShim::setDxScan(r.dxScan, de); g_dxLastApplied = r.dxScan; }   // ★★★ V12 DX scanner, live
-                    applyAircraftFeeds(next, g_amFrontDoor.load());   // ★★ beta96 server-level feeds + flight trackers, live
-                    LocalSdrShim::setGalleryRadioLabel(r.label.empty() ? r.driver : r.label);
-                    LocalSdrShim::instance().setRspAntennaMap(g_runtimeConfig.antennaMap);
-                    // ★ V12 the USRP's owner options, live: a new reference / correction / bandwidth with no restart.
-                    LocalSdrShim::instance().setUsrpOptions(g_runtimeConfig.usrpClock, g_runtimeConfig.usrpTime, g_runtimeConfig.usrpDcOffset,
-                                                 g_runtimeConfig.usrpIqBalance, g_runtimeConfig.usrpRxBw);
-                    // ★ V12 the RX888's switches, live: randomiser / dither (the GPIO word), ppm (the Si5351) — no restart.
-                    LocalSdrShim::instance().setRx888Options(g_runtimeConfig.rx888Randomiser, g_runtimeConfig.rx888Dither, g_runtimeConfig.rx888Ppm,
-                                                       g_runtimeConfig.rx888AgcTarget);
-                    LocalSdrShim::instance().setAntennaLocked(g_runtimeConfig.antennaPortLocked);
-                    // ★ In the same breath as the gain ceilings, for the same reason: both are
-                    //   the owner's per-band rules and a path that applies one without the
-                    //   other enforces half of what the setup screen shows.
-                    LocalSdrShim::setIfBwLimits(g_runtimeConfig.ifBwLimits);
-                    // ★ The lock and its two companions ride with the ceilings — they are the same
-                    //   setting read a different way, so they must land in the same breath or a
-                    //   live save leaves the server enforcing half of what the page shows.
-                    LocalSdrShim::setGainLock(g_runtimeConfig.gainLock);
-                    LocalSdrShim::setGainLocks(g_runtimeConfig.gainLocks);
-                    LocalSdrShim::setIfGrFloors(g_runtimeConfig.ifGrLimits);
-                    LocalSdrShim::setGainSplits(g_runtimeConfig.gainSplits);
-                    LocalSdrShim::setGainCurves(g_runtimeConfig.gainCurves);
-                    LocalSdrShim::setVibeServerRateLock(g_runtimeConfig.rateLock);
-                    LocalSdrShim::setRestGain(g_runtimeConfig.restGain);
-                    // ★ Both, together: the AGC raises the ceiling to the tuner's maximum, so it
-                    //   must be applied where the gain settings are, not somewhere that could run
-                    //   before the radio exists (which is exactly how it failed on Android).
-                    LocalSdrShim::instance().setVibeAgcRtl(g_runtimeConfig.rtlAgc || g_runtimeConfig.agcLock == 1);
-                    LocalSdrShim::instance().setTunerBwAuto(g_runtimeConfig.tunerBwAuto);
-                    LocalSdrShim::setAgcLock(g_runtimeConfig.agcLock == 1);
-                    LocalSdrShim::setVibeServerTuneLimits(
-                        g_runtimeConfig.mode == vsconfig::Mode::LockedRange ? "" : g_runtimeConfig.allowRanges,
-                        g_runtimeConfig.mode == vsconfig::Mode::LockedRange ? "" : g_runtimeConfig.blockRanges);
-                    // ★★ WHERE THE NEXT LISTENER STARTS — live, because it is read only at a new
-                    //    session, so there is nobody to disturb, and an owner who sets a DAB landing
-                    //    station should not have to restart to see it. (A save that blocks DAB has
-                    //    already had its landing cleared by the config reader — dropBlockedDabLanding.)
-                    LocalSdrShim::setVibeServerLanding(
-                        g_runtimeConfig.landingFreq > 0 ? g_runtimeConfig.landingFreq : g_runtimeConfig.freq,
-                        g_runtimeConfig.demodMode);
-                    LocalSdrShim::setVibeServerLandingExplicit(g_runtimeConfig.landingFreq > 0);
-                    LocalSdrShim::setVibeServerLandingDab(g_runtimeConfig.landingDabChannel,
-                                                          uint32_t(std::max(0, g_runtimeConfig.landingDabSid)));
-                    LocalSdrShim::setVibeServerLandingAdsb(g_runtimeConfig.landingAdsb, g_runtimeConfig.adsbKeepRunning);
-                    LocalSdrShim::setVibeServerMap(g_runtimeConfig.landingMap, g_runtimeConfig.landingModes, g_runtimeConfig.mapKeep);   // ★★★ beta96
-                    LocalSdrShim::setVibeServerBackground(g_runtimeConfig.bgMode);   // ★★★ b96-bgsplit
-                    LocalSdrShim::setVibeServerSingle(g_runtimeConfig.singleMode);
-                    // ★ The Broadcast FM defaults too — read at a NEW session, so nobody is disturbed (the shim
-                    //   applies them to the radio now only when nobody is listening).
-                    LocalSdrShim::setVibeServerFmDefaults("{" + vibefm::toJson(g_runtimeConfig.fm) + "}");
-                    std::printf("VibeServer: gain limits/rest gain/AGC lock applied live "
-                                "(rest=%d, agcLock=%d)\n", g_runtimeConfig.restGain,
-                                g_runtimeConfig.agcLock);
-                    break;
-                }
-            /* ★★ V12 background decoding on a SIMPLE server, live: the loop above matches on the radio's serial, which a
-             *  one-radio machine may not have (see "WHICH RADIO AM I?" in main) — the PRIMARY radio is this process then.
-             *  A front door takes it too and ignores it (it owns no radio — the shim's tick returns at once). */
-            if (g_myRadioSerial.empty() && !next.radios.empty() && !g_amFrontDoor.load()) {
-                const int pi = vsconfig::primaryRadio(next);
-                if (pi >= 0 && pi < (int)next.radios.size()) {
-                    std::string be; LocalSdrShim::setBackgroundDecoding(next.radios[(size_t)pi].bgDecode, be);
-                    g_bgLastApplied = next.radios[(size_t)pi].bgDecode;
-                    std::string de; LocalSdrShim::setDxScan(next.radios[(size_t)pi].dxScan, de);
-                    g_dxLastApplied = next.radios[(size_t)pi].dxScan;
-                    applyAircraftFeeds(next, g_amFrontDoor.load());   // ★★ beta96
-                }
+            /* ★★★ AND APPLY WHAT CAN BE APPLIED, NOW (applyRadioLive — the gain rules, the aerial, the landing, background
+             *  decoding …). ★★ b101: on a one-process server too — the PRIMARY radio is this process there (see "WHICH
+             *  RADIO AM I?" in main); until now only background decoding reached it live. The other processes take the
+             *  same from the file (the config watch in the main loop). */
+            {
+                const vsconfig::RadioConfig* mine = liveRadioOf(next, g_amFrontDoor.load());
+                // ★ adopt (this process's whole view follows the file) where it always did — a radio matched by serial; a
+                //   one-process server keeps reporting the values it is running with, as before, and takes the live ones.
+                if (mine) applyRadioLive(next, *mine, !g_myRadioSerial.empty());
+                applyServerLive(next, mine);
             }
             if (next.configured) LocalSdrShim::setConfigured(true);
             // ★★★ LET THE ANSWER GET OUT FIRST. Restarting is requested from inside the HTTP
@@ -3719,9 +3892,15 @@ int main(int argc, char** argv) {
             // ★ A deadline rather than a sleep: the handler must return promptly so the response is
             //   written at all, and the main loop simply waits until this moment to act.
             if (wantRestart) {
+                std::printf("VibeServer: this save needs a restart (%s)\n", [&] { std::string t; for (const auto& w : why) t += (t.empty() ? "" : ", ") + w; return t; }().c_str());
                 g_restartNotBefore.store(nowMonoSecs() + 1.5);
                 g_restartRequested.store(true);
             }
+            // ★★ b101 SAY WHAT HAPPENED: restart or live, and — for a per-tab save — whether a restart is still owed.
+            LocalSdrShim::setConfigSaveOutcome(std::string("{\"ok\":true,\"restart\":") + (wantRestart ? "true" : "false")
+                + ",\"live\":" + (wantRestart ? "false" : "true")
+                + ",\"pending\":" + (!wantRestart && restartNeeded ? "true" : "false")
+                + ",\"why\":" + whyJson() + "}");
             return true;
         });
 
@@ -5870,6 +6049,7 @@ int main(int argc, char** argv) {
         //    that every radio writes into. A front door decodes nothing but SERVES the gallery, so it is told too.
         {
             std::string be;
+            g_bgFromCmdLine = !o.bgDecode.empty(); g_dxFromCmdLine = !o.dxScan.empty();   // ★ b101 see applyRadioLive
             const std::string bj = !o.bgDecode.empty() ? o.bgDecode : (mine ? mine->bgDecode : std::string());
             if (!bj.empty() && !frontDoorOnly) LocalSdrShim::setBackgroundDecoding(bj, be);
             g_bgLastApplied = bj;
@@ -6509,14 +6689,18 @@ int main(int argc, char** argv) {
                             applyCommunityDoorRadios(fresh);   // ★★ beta95 the door's merged community feed (ignores unchanged)
                             LocalSdrShim::setCommunityMap(fresh.communityMap);
                             LocalSdrShim::setCommunityModesOff(fresh.communityOff);
-                            // ★★ the listing: only when what the directory is told changed; a new share length only when IT did
-                            const auto dirKey = [](const vsconfig::ServerConfig& c) {
-                                return std::string(c.configured ? "c" : "-") + (c.dirList ? "l" : "-") + (c.locFollow ? "f" : "-") + "|" + c.dirName + "|" + c.name
-                                     + "|" + c.locator + "|" + c.dirPublicUrl + (c.dirAlias ? "|a|" : "|-|") + std::to_string(c.dirShareSec);
-                            };
-                            const bool dirChanged = dirKey(fresh) != dirKey(g_serverConfig);
+                            // ★★ the listing: only when what the directory is told changed; a new share length only when IT did.
+                            //    ★ b101 listingKey: the radios' aerial and names too (/vibeserver/radios), so an antenna edit
+                            //      saved through a radio's process re-publishes here at once, on the same address.
+                            const bool dirChanged = listingKey(fresh) != listingKey(g_serverConfig);
                             const bool shareChanged = fresh.dirShareSec != g_serverConfig.dirShareSec;
+                            // ★★★ b101 the machine's live settings (the location, the landing message) — the door serves
+                            //     /location and /vibeserver.json too. Before g_serverConfig follows the file: applyServerLive
+                            //     keeps the door's copy of those fields itself.
+                            if (g_serverLiveKey.empty()) g_serverLiveKey = serverLiveKey(g_serverConfig);
+                            const bool liveChanged = serverLiveKey(fresh) != g_serverLiveKey;
                             g_serverConfig = fresh;   // ★ as the door's own save does: its view follows the file
+                            if (liveChanged) applyServerLive(fresh, nullptr);
                             if (dirChanged && g_applyDirectory) g_applyDirectory(fresh, shareChanged);
                             if (!first) std::printf("VibeServer: front door re-read %s (server-level settings)\n", g_configPath.c_str());
                         }
@@ -6541,8 +6725,12 @@ int main(int argc, char** argv) {
                 struct stat cst{};
                 if (::stat(g_configPath.c_str(), &cst) == 0) {
                     const long long stamp = (long long)cst.st_mtime * 1000000000LL + (long long)cst.st_size;
-                    if (lastStamp < 0) lastStamp = stamp;            // ★ the first look only remembers it
-                    else if (stamp != lastStamp) {
+                    /* ★★ b101 THE FIRST LOOK APPLIES TOO, as the door's watch above has since beta96: this loop starts well after
+                     *  the radio's port opens, and a save landing in that gap was remembered as the baseline and never applied
+                     *  (found by scripts/test-live-settings.mjs — a door save two seconds after the radio came up). Every
+                     *  applier below is keyed against what start-up applied (g_bgLastApplied, g_radioLiveKey, the statics
+                     *  that only remember on their first sight), so a first look at an unchanged file changes nothing. */
+                    if (stamp != lastStamp) {
                         lastStamp = stamp;
                         vsconfig::ServerConfig fresh; std::string e;
                         if (vsconfig::loadServer(g_configPath, fresh, e)) {
@@ -6551,6 +6739,41 @@ int main(int argc, char** argv) {
                             if (!mine && g_myRadioSerial.empty() && !fresh.radios.empty()) {
                                 const int pi = vsconfig::primaryRadio(fresh);
                                 if (pi >= 0 && pi < (int)fresh.radios.size()) mine = &fresh.radios[(size_t)pi];
+                            }
+                            /* ★★★ b101 LIVE SETTINGS FROM ANY PROCESS'S SAVE (live_settings.h): this radio's owner settings
+                             *  (the gain rules, the aerial, the landing, the etiquette — applyRadioLive), the machine's
+                             *  (location, landing message — applyServerLive) and the listing, each only when ITS key changed,
+                             *  so the radio's own state writes (where it was left) re-apply nothing. A save that changed only
+                             *  these no longer restarts anybody; this is how the process that did NOT answer it catches up. */
+                            if (mine) {
+                                if (g_radioLiveKey.empty()) {
+                                    if (const auto* boot = liveRadioOf(g_serverConfig, false)) g_radioLiveKey = vslive::radioLiveKey(*boot);
+                                }
+                                if (vslive::radioLiveKey(*mine) != g_radioLiveKey) {
+                                    // ★ applyRadioLive applies background decoding and the DX scanner too, so the two
+                                    //   lines below (which would now find nothing to do) are said here, as they were.
+                                    const bool bgNew = o.bgDecode.empty() && mine->bgDecode != g_bgLastApplied;
+                                    const bool dxNew = o.dxScan.empty() && mine->dxScan != g_dxLastApplied;
+                                    applyRadioLive(fresh, *mine, false);
+                                    if (bgNew) std::printf("VibeServer: background decoding re-read from %s\n", g_configPath.c_str());
+                                    if (dxNew) std::printf("VibeServer: DX scanner settings re-read from %s\n", g_configPath.c_str());
+                                    std::printf("VibeServer: this radio's live settings re-read from %s (no restart)\n", g_configPath.c_str()); std::fflush(stdout);
+                                }
+                            }
+                            if (g_serverLiveKey.empty()) g_serverLiveKey = serverLiveKey(g_serverConfig);
+                            if (serverLiveKey(fresh) != g_serverLiveKey) {
+                                applyServerLive(fresh, mine);
+                                std::printf("VibeServer: the server's live settings re-read from %s (no restart)\n", g_configPath.c_str()); std::fflush(stdout);
+                            }
+                            {
+                                static std::string lastListing = listingKey(g_serverConfig);
+                                static long long lastShare = g_serverConfig.dirShareSec;
+                                const std::string lk = listingKey(fresh);
+                                if (lk != lastListing) {
+                                    const bool shareChanged = fresh.dirShareSec != lastShare;
+                                    lastListing = lk; lastShare = fresh.dirShareSec;
+                                    if (g_applyDirectory) g_applyDirectory(fresh, shareChanged);
+                                }
                             }
                             if (mine && o.dxScan.empty() && mine->dxScan != g_dxLastApplied) {   // ★★★ V12 the DX scanner, the same way
                                 g_dxLastApplied = mine->dxScan;

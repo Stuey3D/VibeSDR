@@ -7117,7 +7117,7 @@ function paintSaveButton() {
     b.textContent = "Save and reboot";
     b.title = "A dongle's serial has been changed. Only a reboot puts it into effect.";
   } else if (b.textContent === "Save and reboot") {
-    b.textContent = cfg && cfg.configured ? "Apply Changes and Restart VibeServer" : "Save and start";
+    b.textContent = cfg && cfg.configured ? "Apply Changes" : "Save and start";
     b.title = "";
   }
 }
@@ -8890,7 +8890,7 @@ function paintPanes() {
   const sr = $("saveRadioBtn");
   // ★ "Save radio settings" is meaningless on the server tab — hidden rather than left to fail.
   // ★★★ BUT A SINGLE-RADIO MACHINE NEEDS IT MOST. This also hid the button whenever there was only
-  //     one radio, on the reasoning that "Apply Changes and Restart VibeServer" covers it. It does
+  //     one radio, on the reasoning that "Apply Changes" (then "…and Restart VibeServer") covers it. It did
   //     not: on a one-radio box that button drops the ONLY receiver on the machine, so the owner
   //     is made to take everyone off air to change a label. The Pi has several radios and showed
   //     the button; the OWRX box has one and did not, which read as a missing feature rather than
@@ -12322,15 +12322,19 @@ async function signIn(fromTicket) {
     // ★ Same page, two jobs. Say which one you are doing — "Save and start" on a receiver that
     //   is already running would read as if it were about to do something drastic.
     if (cfg.configured) {
+      // ★★★ b101 (Stuart 2026-12-03): most changes apply at once now — only one that needs the radio reopened restarts it,
+      //     and the page says so, with the listeners it would drop, BEFORE anything is saved.
       document.querySelector("#setup .sub").textContent =
-        "Change how this receiver is set up. Saving restarts it, so listeners will reconnect.";
+        "Change how this receiver is set up. Most changes apply at once and nobody is disconnected; a change that needs "
+        + "the radio reopened (a sample rate, a port, a new radio) restarts it, and this page says so before it saves.";
       /* ★★ SAY WHAT IT DOES, because two save buttons side by side said neither. "Save radio
        *  settings" writes THIS radio's own settings and leaves it running; this one applies the
        *  whole configuration and RESTARTS the server, which drops listeners for a moment — a
        *  difference nobody could read off "Save changes" (Stuart, 2026-08-28: "it is not clear
        *  what the 2nd save button does"). The sentence above it says the same thing; the button
        *  now says it where the hand is. */
-      $("saveBtn").textContent = "Apply Changes and Restart VibeServer";
+      $("saveBtn").textContent = "Apply Changes";
+      $("saveBtn").title = "Applies your changes. VibeServer restarts only when a change needs the radio reopened, and this page asks first.";
     }
     $("signin").classList.add("hide");
     $("setup").classList.remove("hide");
@@ -14000,7 +14004,12 @@ $("saveRadioBtn").onclick = async () => {
           : ("Save failed (" + r.status + ").");
       $("barMsg").textContent = "";
     } else {
-      $("barMsg").textContent = "Saved. Restart the server below to put it on air.";
+      // ★★★ b101 the server says whether this applied live or still owes a restart (and for what)
+      $("barMsg").textContent = j.live === true && !j.pending
+        ? "Saved \u2014 applied live, nobody was disconnected."
+        : j.pending && Array.isArray(j.why) && j.why.length
+          ? "Saved. " + saveWhyWords(j.why) + " takes effect when VibeServer restarts \u2014 press \u201cApply Changes\u201d below when it suits your listeners."
+          : "Saved. Restart the server below to put it on air.";
       renderTabs();
       // ★ A PIN just removed means this card may have no reason to exist any more — see
       //   paintRadioPinCard. renderTabs() alone left it on screen contradicting the save.
@@ -14129,6 +14138,30 @@ function dirReachStops() {
   return true;
 }
 
+/** ★★★ b101 the master save's body: the form, every radio (this one marked set up), and restart:true — the server decides
+ *  whether a restart is actually needed (live_settings.h) and answers restart:false when it is not. */
+let SAVE_ARMED = null;   // the body the owner was warned about — a second press with the SAME changes goes ahead
+let SAVE_DRY = null;     // the server's answer to the question (listeners, why)
+/** The server names what needs the restart by its config key ("rate (RX888 MkII)"); the owner reads words. */
+const SAVE_WHY_WORDS = {rate: "sample rate", lockRate: "locked sample rate", lockFreq: "locked centre", mode: "channel method",
+  configured: "putting a radio on air", enabled: "a radio switched on or off", port: "port", users: "listener limit",
+  pin: "PIN", adminPass: "admin password", driver: "radio type", directSampling: "direct sampling", biasT: "bias-T",
+  mdnsName: ".local name", mdnsAdvertise: ".local advertising", name: "server name (its .local name changes)"};
+function saveWhyWords(list) {
+  return (list || []).map((w) => {
+    const m = /^(\S+)( \(.*\))?$/.exec(String(w));
+    return m && SAVE_WHY_WORDS[m[1]] ? SAVE_WHY_WORDS[m[1]] + (m[2] || "") : String(w);
+  }).join(", ");
+}
+function saveBody() {
+  const body = collect();
+  const radios = JSON.parse(JSON.stringify(cfg && cfg.radios ? cfg.radios : []));
+  if (curRadio >= 0 && radios[curRadio]) radios[curRadio].configured = true;
+  body.radios = radios;
+  body.restart = true;
+  return body;
+}
+
 $("saveBtn").onclick = async () => {
   $("saveErr").textContent = "";
   // ★★★ beta96 the save path's refusals, each one's section shown RED on its own tab (secSaveStops); radios never set up
@@ -14141,6 +14174,45 @@ $("saveBtn").onclick = async () => {
   //     silently discard an edit made in that window. Saving a tab you have only just opened is
   //     exactly what an owner setting up two radios does, so the save waits instead.
   await hwPending;
+  /* ★★★ b101 ASK FIRST, SAVE SECOND (Stuart 2026-12-03: an antenna edit restarted the RX888, dropped every listener and
+   *  moved its tunnel). The server says whether these changes need a restart at all — most do not, and are applied live
+   *  — and if they do, who it would disconnect. That is shown HERE, before anything is written, and the owner presses
+   *  the button again to go ahead (no confirm(): this page may be in the iPhone's captive sheet, where it does nothing).
+   *  ★ Not on an Android phone's server (its own save path; it would save on the question) nor at first setup. */
+  if (cfg && cfg.configured && !ANDROID) {
+    const probe = saveBody();
+    const sig = JSON.stringify(probe);
+    if (SAVE_ARMED !== sig) {
+      SAVE_ARMED = null;
+      try {
+        const r = await adminSave("/vibeserver/config", {method: "POST", body: JSON.stringify(Object.assign({}, probe, {dryRun: true}))});
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          $("saveErr").textContent = j.error ? j.error : ("Could not check the changes (" + r.status + ").");
+          $("barMsg").textContent = ""; $("saveBtn").disabled = false; return;
+        }
+        if (j.dryRun && j.restart) {
+          SAVE_DRY = j;
+          SAVE_ARMED = sig;
+          const n = j.listeners | 0;
+          const who = n === 0 ? "nobody is listening right now"
+                    : n === 1 ? "1 listener will be disconnected for about 10 seconds"
+                    : n + " listeners will be disconnected for about 10 seconds";
+          $("barMsg").innerHTML = '<span style="color:var(--amber)">Saving this restarts the radio: ' + esc(who) + '.</span> '
+            + (Array.isArray(j.why) && j.why.length ? "It needs a restart for: " + esc(saveWhyWords(j.why)) + ". " : "")
+            + "Press the button again to save and restart.";
+          $("saveBtn").textContent = "Save and restart now";
+          $("saveBtn").disabled = false;
+          return;
+        }
+        SAVE_DRY = j;
+      } catch (e) {
+        $("saveErr").textContent = "Save failed \u2014 " + ((e && e.message) ? e.message : String(e));
+        $("barMsg").textContent = ""; $("saveBtn").disabled = false; return;
+      }
+    }
+    $("barMsg").textContent = "Saving\u2026";
+  }
   /* ★★★ WINDOWS, FIRST SETUP: "START WITH WINDOWS" IS ON BY DEFAULT (Stuart, 2026-10-26). Applied here, before the
    *  restart, because turning it on asks Windows for permission ON THE PC'S OWN SCREEN — the owner must know why a
    *  prompt appeared. Declined (or the program sits in a personal folder) → it starts when they sign in instead, which
@@ -14172,7 +14244,8 @@ $("saveBtn").onclick = async () => {
   try {
     // ★ restart:true is what separates this from the per-radio save above — see the server's
     //   config handler, which only bounces the receiver when it is asked to.
-    const body = collect();
+    const body = saveBody();
+    SAVE_ARMED = null;
     // ★★★ THE SERVER TAB HAS NO RADIO, AND curRadio IS -1 THERE. This tested only that the list was
     //     non-empty, so on the Server tab it evaluated radioList()[-1].configured = true —
     //     TypeError: Cannot set properties of undefined — thrown BEFORE the request was built. The
@@ -14187,7 +14260,6 @@ $("saveBtn").onclick = async () => {
     //   nothing to mark.
     if (curRadio >= 0 && radioList()[curRadio]) radioList()[curRadio].configured = true;
     body.radios = cfg.radios;
-    body.restart = true;
     // ★★★ beta98 a lapsed login waits for the password and sends the SAME edits again (adminSave)
     const r = await adminSave("/vibeserver/config", {method:"POST", body: JSON.stringify(body)});
     const j = await r.json().catch(() => ({}));
@@ -14220,6 +14292,15 @@ $("saveBtn").onclick = async () => {
     //     look like it had silently failed. The reboot also lets the boot-time reconciliation
     //     rename vibeserver@<serial>.service, which a restart cannot do either.
     const needReboot = SERIAL_PENDING && !SERIAL_PENDING.took;
+    /* ★★★ b101 APPLIED LIVE: nothing to wait for — the same process answers, every listener is still on. (An older server,
+     *  or an Android phone's, answers restart:true as it always did and takes the path below.) */
+    if (j.restart === false && !needReboot) {
+      $("barMsg").innerHTML = '<span class="ok">Saved \u2014 applied live. Nobody was disconnected.</span>';
+      $("saveBtn").disabled = false;
+      paintSaveButton();
+      if (typeof renderTabs === "function") renderTabs();
+      return;
+    }
     if (needReboot) {
       try {
         await fetch("/vibeserver/admin/reboot?" + await authQuery(), {method: "POST"});
@@ -14227,7 +14308,9 @@ $("saveBtn").onclick = async () => {
     }
     $("barMsg").innerHTML = needReboot
       ? '<span class="ok">Saved. Rebooting so the new serial takes effect…</span>'
-      : '<span class="ok">Saved. Restarting the receiver…</span>';
+      : '<span class="ok">Saved. Restarting the receiver'
+        + (SAVE_DRY && (SAVE_DRY.listeners | 0) > 0 ? ' \u2014 ' + (SAVE_DRY.listeners | 0) + ((SAVE_DRY.listeners | 0) === 1 ? ' listener reconnects' : ' listeners reconnect') + ' in about 10 seconds' : '')
+        + '\u2026</span>';
     // ★★★ WAIT FOR A DIFFERENT PROCESS, NOT MERELY A LIVE ONE. The old server keeps answering for
     //     the moment between our POST and its exit, so "is it up?" says yes immediately — the
     //     button appeared at once and then led to a dead page (Stuart, 2026-08-06). `instance`

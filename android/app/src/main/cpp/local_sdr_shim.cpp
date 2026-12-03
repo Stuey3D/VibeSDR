@@ -5204,6 +5204,9 @@ static std::atomic<int>    g_vsMaxRadiosPerIp{1};
 //   down. Two different meanings of "landing" in one file; this one is the site blurb.
 static std::mutex          g_vsSiteMtx;
 static std::string         g_vsAntenna, g_vsAntennaIcon, g_vsLandingMsg, g_vsLandingUrl, g_vsLandingLabel;
+/** ★★★ b101 the config POST's answer — see setConfigSaveOutcome. Thread-local: the config handler runs on the request's own
+ *  thread, so two saves at once cannot read each other's verdict. */
+static thread_local std::string g_vsCfgOutcome;
 // ★★ The aerial's ranges and filters (2026-10-06) — RadioConfig::antennaRanges / antennaFilters,
 //    carried as the owner's text and parsed by the CLIENTS (src/utils/antennaBands.ts). Same lock.
 static std::string         g_vsAntennaRanges, g_vsAntennaFilters;
@@ -31613,16 +31616,19 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 return;
             }
             std::string err;
+            g_vsCfgOutcome.clear();
             if (!setFn(body, err)) {
                 LOGI("config API rejected a save: %s", err.c_str());
                 reply(400, "Bad Request", "{\"error\":\"" + jsonEscape(err) + "\"}");
                 return;
             }
-            LOGI("config saved by %s", ip.c_str());
-            // ★ SAY THAT A RESTART IS COMING. Most of these settings are read once at start, so
-            //   the honest answer is "saved, and the server is restarting" — a page that said
-            //   only "saved" would leave the owner watching settings that have not taken effect.
-            reply(200, "OK", "{\"ok\":true,\"restart\":true}");
+            std::string outcome; outcome.swap(g_vsCfgOutcome);
+            const bool dry = outcome.find("\"dryRun\":true") != std::string::npos;
+            LOGI("config %s by %s", dry ? "checked (not saved)" : "saved", ip.c_str());
+            // ★ SAY WHAT HAPPENS NEXT. ★★ b101: the daemon now decides — a save of settings the running server takes live
+            //   answers "restart":false and nobody is disconnected; only a change that needs the radio reopened restarts.
+            //   An older daemon sets no outcome: the old answer, "saved, and the server is restarting".
+            reply(200, "OK", outcome.empty() ? std::string("{\"ok\":true,\"restart\":true}") : outcome);
             return;
 
         // ── ★★★ THE ADMIN API — /vibeserver/admin/* ───────────────────────────────────────
@@ -47748,6 +47754,8 @@ bool LocalSdrShim::claimableNow() const {
     if (!soft && !p->turnSpentLocked(p->occupantKeyLocked(), now)) return false;
     return (now - p->occupantSince) >= (double)limitMin * 60.0;
 }
+
+void LocalSdrShim::setConfigSaveOutcome(const std::string& json) { g_vsCfgOutcome = json; }
 
 void LocalSdrShim::setAntennaIcon(const std::string& key) {
     std::lock_guard<std::mutex> lk(g_vsSiteMtx);
