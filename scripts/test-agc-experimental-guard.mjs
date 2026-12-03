@@ -93,9 +93,14 @@ ok(/^if \(!expDabTight_\.load\(std::memory_order_relaxed\) && !expDabOwn_\) retu
    'expDabGain (the DAB climb): off and not holding → false before reading or touching anything; it never holds at start');
 {
   const at = inc.indexOf('bool expDabGain('), body = inc.slice(at, inc.indexOf('\n}\n', at));
-  const own = body.indexOf('expDabOwn_ = true'), firstWrite = body.indexOf('expWriteGain(');
-  ok(own > 0 && firstWrite > own && /if \(!expDabOwn_\) return false;/.test(body) && !/dabGainMem|dabGainSave/.test(body),
-     'expDabGain: no gain is written before the climb holds the block; until then VibeAGC\'s DAB logic runs; DAB\'s own per-block memory is never touched');
+  // ★ every gain write is after the switch-on test (`want`), and before the lock only the pre-lock trim writes (a hot
+  //   converter stepped down, 12-03); DAB's own per-block memory is never touched
+  const wantAt = body.indexOf('const bool want = expDabTight_.load(std::memory_order_relaxed)');
+  const writes = [...body.matchAll(/expWriteGain\(/g)].map((m) => m.index);
+  const preAt = body.indexOf('if (!expDabOwn_) {'), preEnd = body.indexOf('return expDab_.preHeld();');
+  const preWrites = writes.filter((w) => w > preAt && w < preEnd).length;
+  ok(wantAt > 0 && writes.length > 0 && writes.every((w) => w > wantAt) && preWrites === 1 && /pre-lock hot/.test(body) && !/dabGainMem|dabGainSave/.test(body),
+     'expDabGain: every write follows the switch-on test; before the lock only the pre-lock trim writes (else VibeAGC\'s DAB logic runs as before); DAB\'s own per-block memory is never touched');
 }
 {
   const at = inc.indexOf('void expTick()'), body = inc.slice(at, inc.indexOf('\n}\n', at));

@@ -65,6 +65,40 @@ int main() {
         ok(hot.tick(in).idx == 9 && hot.phase() == DabClimb::Phase::Done, "the rail once engaged: one rung down and stop");
     }
 
+    std::printf("\n1b. Pre-lock hot (11A on the Pi 500: locked at a −2.9 dBFS peak): down at once, then held until the lock\n");
+    {
+        // ★ peak −2.9 dBFS at rung 10, 2 dB a rung; no lock for the first 3 s, then locked
+        DabClimb c; c.reset(); int idx = 10, steps = 0, idxAtLock = -1; double firstAt = -1, underAt = -1; bool heldBeforeLock = true;
+        std::vector<std::string> L;
+        for (double t = 0; t < 20; t += 0.4) {
+            DabClimb::In in; in.t = t; in.idx = idx; in.ceil = 28; in.locked = t >= 3.0; in.fib = in.locked ? 1.0 : 0.0;
+            in.peakDbfs = -2.9 + 2.0 * (idx - 10); in.mer = 23.5; in.ber = 0.001;
+            const auto o = c.tick(in);
+            if (!o.log.empty()) L.push_back(o.log);
+            if (o.idx >= 0 && o.idx != idx) { if (firstAt < 0) firstAt = t; idx = o.idx; ++steps; }
+            if (underAt < 0 && -2.9 + 2.0 * (idx - 10) < DabClimb::kPeakRoomDbfs) underAt = t;
+            if (t < 3.0 && !c.preHeld() && firstAt >= 0) heldBeforeLock = false;
+            if (idxAtLock < 0 && t >= 3.0) idxAtLock = idx;
+        }
+        ok(firstAt == 0.0, "hot at the first reading (before any lock): one rung down at once");
+        ok(underAt >= 0 && underAt <= 1.6 && idxAtLock == 7, "a rung per 0.5 s (the 0.4 s tick) until the peak is under −8 dBFS (rung 7, −8.9 dBFS) — under 2 s, before the lock");
+        ok(heldBeforeLock, "…and held (the shim owns it) until the lock, so VibeAGC's acquisition cannot climb back into it");
+        bool logged = false; for (auto& l : L) logged = logged || l.find("pre-lock hot") != std::string::npos;
+        ok(logged, "logged as \"pre-lock hot\"");
+        ok(c.engaged() && !c.preHeld(), "after the 3 s lock the climb takes over as before");
+        // cool from the start: nothing moves, nothing held — VibeAGC's acquisition as before
+        DabClimb q; q.reset(); int moved = 0;
+        for (double t = 0; t < 3; t += 0.4) { DabClimb::In in; in.t = t; in.idx = 10; in.ceil = 28; in.peakDbfs = -12; if (q.tick(in).idx >= 0) ++moved; }
+        ok(moved == 0 && !q.preHeld(), "a cool converter before the lock: nothing written, nothing held");
+        // −7 dBFS: not hot enough to start (over −6 starts it), so nothing
+        DabClimb w; w.reset(); DabClimb::In wi; wi.t = 0; wi.idx = 10; wi.ceil = 28; wi.peakDbfs = -7.0;
+        ok(w.tick(wi).idx < 0, "−7 dBFS before the lock: left alone (only over −6 starts the trim)");
+        // never locks: the hold lets go after 15 s
+        DabClimb n; n.reset(); int ni = 10; std::string last;
+        for (double t = 0; t < 30; t += 0.4) { DabClimb::In in; in.t = t; in.idx = ni; in.ceil = 28; in.peakDbfs = -2.9 + 2.0 * (ni - 10); auto o = n.tick(in); if (o.idx >= 0) ni = o.idx; if (!o.log.empty()) last = o.log; }
+        ok(!n.preHeld() && last.find("no lock in 15 s") != std::string::npos, "no lock in 15 s: the gain goes back to VibeAGC");
+    }
+
     std::printf("\n2. DAB tight IF\n");
     ok(kDabTightIfHz > 1536000 && kDabTightIfHz < 2048000, "1.6 MHz: wider than the 1.536 MHz ensemble, narrower than today's 2.048");
 

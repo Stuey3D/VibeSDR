@@ -101,7 +101,7 @@ bool expDabGain(int target) {
         LOGI("[AGC-EXP] dab %s: locked at %.1f dB (MER %.1f dB, BER %.2f %%, peak %.1f dBFS) — the climb takes the gain", name.c_str(),
              lastGainTenthDb / 10.0, q.merDb, q.mscBer * 100, in.peakDbfs);
         const auto it = expDabBest_.find(blk);
-        if (it != expDabBest_.end() && it->second > lastGainTenthDb) {
+        if (it != expDabBest_.end() && it->second > lastGainTenthDb && !expDab_.trimmed()) {   // ★ not back into a hot converter
             int j = cur; for (int i = 0; i < n; i++) if (expGains_[size_t(i)] <= it->second && i <= tgtIdx) j = i;
             if (j > cur) {
                 LOGI("[AGC-EXP] dab %s: to %.1f dB, where the climb settled here last time — judged again from there", name.c_str(), expGains_[size_t(j)] / 10.0);
@@ -111,7 +111,19 @@ bool expDabGain(int target) {
             }
         }
     }
-    if (!expDabOwn_) return false;
+    // ★★ before the lock: the pre-lock trim (a hot converter stepped down at once, then held) — logged as "pre-lock hot"
+    if (!expDabOwn_) {
+        if (!o.log.empty()) LOGI("[AGC-EXP] dab %s: %.1f dB %s", name.c_str(), expGains_[size_t(cur)] / 10.0, o.log.c_str());
+        if (o.idx >= 0) {
+            const int j = std::max(0, std::min(tgtIdx, o.idx));
+            if (j != cur) {
+                LOGI("[AGC-EXP] dab %s: pre-lock gain %.1f -> %.1f dB", name.c_str(), expGains_[size_t(cur)] / 10.0, expGains_[size_t(j)] / 10.0);
+                expWriteGain(cur, j, tgtIdx, "experimental DAB: pre-lock hot — " + o.log);
+            }
+            return true;
+        }
+        return expDab_.preHeld();   // ★ held: VibeAGC's acquisition would climb back into it; not held: VibeAGC's, as before
+    }
     if (!o.log.empty())
         LOGI("[AGC-EXP] dab %s: %.1f dB %s", name.c_str(), expGains_[size_t(cur)] / 10.0, o.log.c_str());
     if (o.idx >= 0) {

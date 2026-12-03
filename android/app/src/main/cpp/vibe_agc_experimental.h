@@ -50,12 +50,24 @@ public:
     static constexpr double kPeakHotDbfs = -3.0;   ///< over this (or any rail): one rung down, stop
     static constexpr double kMerNoiseDb = 0.3;     ///< MER "held" = within this
     static constexpr double kBerSlack = 0.002;     ///< BER "not worse" = no more than this above (absolute, 0.2 %)
+    /* ★★ PRE-LOCK HOT (Stuart 12-03, 11A on the Pi 500: locked at a −2.9 dBFS peak, and the climb only stepped it down 3 s
+     *  after the lock — four frames erased / RS losses at the start). From the moment the tight filter is on, before any lock:
+     *  a peak over kPreHotDbfs steps down a rung every kPreStepS until it is under kPeakRoomDbfs, and the gain is then HELD
+     *  (VibeAGC's acquisition would climb straight back into it) until the lock settles and the climb takes over as before.
+     *  A block that does not lock within kPreHoldS goes back to VibeAGC (it may need gain to be found at all). */
+    static constexpr double kPreHotDbfs = -6.0;
+    static constexpr double kPreStepS = 0.5;
+    static constexpr double kPreHoldS = 15.0;
 
     enum class Phase { Wait, Base, Trial, Done };
     struct In { double t = 0; bool locked = false; double fib = 0, mer = 0, ber = 0, peakDbfs = -99, clipPct = 0; int idx = 0, ceil = 0; };
     struct Out { int idx = -1; std::string log; };   ///< idx ≥ 0 = write this rung
 
-    void reset() { ph_ = Phase::Wait; lockSince_ = -1; n_ = 0; merSum_ = berSum_ = 0; from_ = -1; }
+    void reset() { ph_ = Phase::Wait; lockSince_ = -1; n_ = 0; merSum_ = berSum_ = 0; from_ = -1; pre_ = false; trimmed_ = false; preAt_ = preStep_ = -1e9; }
+    /** Before the lock, the pre-lock trim has the gain (stepped down for a hot converter, now held): the shim owns it. */
+    bool preHeld() const { return ph_ == Phase::Wait && pre_; }
+    /** The converter was hot before this lock (the trim ran): the block's remembered higher gain is not jumped back to. */
+    bool trimmed() const { return trimmed_; }
     /** The shim moved the gain itself (a remembered rung for this block): measure afresh from there, after it settles. */
     void rebase(double t) { ph_ = Phase::Base; startWindow(t + kStepSettleS); }
     Phase phase() const { return ph_; }
@@ -71,11 +83,24 @@ public:
             o.log = b; return o;
         }
         switch (ph_) {
-        case Phase::Wait:
+        case Phase::Wait: {
+            // ★★ pre-lock hot: down a rung every kPreStepS while over −6 dBFS (then on to under −8), then held until the lock
+            const bool hot = in.peakDbfs > (pre_ ? kPeakRoomDbfs : kPreHotDbfs) || in.clipPct >= 0.01;
+            if (hot && in.idx > 0 && in.t - preStep_ >= kPreStepS) {
+                if (!pre_) preAt_ = in.t;
+                pre_ = true; trimmed_ = true; preStep_ = in.t; o.idx = in.idx - 1; lockSince_ = -1;   // ★ the lock's settle counts from the new gain
+                std::snprintf(b, sizeof b, "pre-lock hot: peak %.1f dBFS%s — one rung down (holding under %.0f dBFS until the lock)",
+                              in.peakDbfs, in.clipPct >= 0.01 ? ", on the rail" : "", kPeakRoomDbfs);
+                o.log = b; return o;
+            }
+            if (pre_ && !in.locked && in.t - preAt_ > kPreHoldS && in.t - preStep_ > kPreHoldS) {
+                pre_ = false; o.log = "pre-lock hold: no lock in 15 s — the gain goes back to VibeAGC"; return o;
+            }
             if (!(in.locked && in.fib >= 0.9)) { lockSince_ = -1; return o; }
             if (lockSince_ < 0) lockSince_ = in.t;
-            if (in.t - lockSince_ >= kSettleLockS) { startWindow(in.t); ph_ = Phase::Base; }
+            if (in.t - lockSince_ >= kSettleLockS) { startWindow(in.t); ph_ = Phase::Base; pre_ = false; }
             return o;
+        }
         case Phase::Base:
             if (in.t < winFrom_) return o;
             add(in);
@@ -120,6 +145,8 @@ private:
     Phase ph_ = Phase::Wait;
     double lockSince_ = -1, winFrom_ = 0, stepAt_ = 0, merSum_ = 0, berSum_ = 0, merB_ = 0, berB_ = 0;
     int n_ = 0, from_ = -1, best_ = -1;
+    bool pre_ = false, trimmed_ = false;
+    double preAt_ = -1e9, preStep_ = -1e9;
 };
 
 /** The per-minute A/B line's fixed prefix — scripts/ab-rtl-agc.sh greps for it. */
