@@ -4702,7 +4702,8 @@ function renderFrame(frameTs: number) {
    *  labels, the sliders and their values were painted only by syncBw(), and the passband changes by a dozen doors that do
    *  not all call it (a slider drag — applyBw; the server's AUTO report; a shared dial's adopt; a VFO A/B swap). The drawn
    *  passband above reads the state every frame; now the readout does too: whenever what it shows from has changed. */
-  if (bwReadoutKey() !== bwShownKey) syncBw();
+  // ★ b101 a readout repaint can never take the frame loop down with it (the waterfall froze on a lost bandwidth row)
+  if (bwReadoutKey() !== bwShownKey) { try { syncBw(); } catch (e) { bwShownKey = bwReadoutKey(); console.warn('syncBw', e); } }
   const pb = passbandDrawn(heard.low, heard.high);   // ★ with hysteresis + a glide (Stuart: "so it doesnt constantly wobble")
   wf.filterLow = wide ? wide.lo : bp ? bp[0] : skim ? -segW / 2 : pb.low;
   wf.filterHigh = wide ? wide.hi : bp ? bp[1] : skim ? segW / 2 : pb.high;
@@ -23266,6 +23267,10 @@ function syncBw() {
   const step = max > 50_000 ? 1000 : max > 10_000 ? 100 : 10;
   const lo = $<HTMLInputElement>('bwLo');
   const hi = $<HTMLInputElement>('bwHi');
+  /* ★★★ b101 A MISSING CONTROL MUST NEVER STOP THE WATERFALL (Stuart 12-03). syncBw runs from the frame loop; when the
+   *  bandwidth row was lost with a replaced demodulator menu, every frame threw here and the waterfall froze while the
+   *  audio played on. Without the row there is nothing to draw — return, and the picture keeps moving. */
+  if (!lo || !hi) return;
   // The LOW slider carries a MAGNITUDE (0..max), not the signed edge, and is mirrored
   // in CSS (#bwLo { transform: scaleX(-1) }). A native range always fills from its
   // minimum to the thumb — so with a -max..0 range the orange grew from the OUTER edge
