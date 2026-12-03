@@ -1,0 +1,203 @@
+// test-server-client-nr.mjs — ★★★ NR AND THE AUTO NOTCH ON A SHARED DIAL ARE EACH LISTENER'S OWN, through the REAL server
+// (b101, Stuart 12-02: "NR / NB / AN / squelch are per-listener choices even on a shared tuner — one listener must never
+// impose NR on another"; vibe_nr_side.h, local_sdr_shim.cpp onAudioFxPerListener).
+// A fake rtl_tcp (its synthetic tones + noise), a shared dial (users 4, unlocked), USB. Three listeners:
+//   L1 a CURRENT client — audio opened with nrside=1 (format 6: the per-frame AGC gain / carrier / SNR in front);
+//   L2 an OLDER client — no nrside, sends `nr` with no `at` (as every app before b101 does);
+//   L3 an OLDER client that never touches NR.
+// Rows:
+//   A. hwinfo advertises clientNr {v:1}; L1 gets format 6 (inner Opus, MONO flag, version 1, finite AGC gain), L2/L3 format 3.
+//   B. with nobody's NR on, all three hear the SAME encode (L1's inner packets = L3's packets = L2's).
+//   C. L2 turns NR on (old message): L2's audio changes (its own server-side NR); L1 and L3 still hear the shared encode;
+//      L2's hwinfo says nr:true, and nobody else is told anything.
+//   D. L1 turns NR on "at":"client": the server runs nothing for it — L1 still gets the raw shared encode, bit2 clear.
+//   E. L1 asks "at":"server" (its values went stale): L1 gets its OWN server NR, bit2 set; L3 untouched.
+//   F. two listeners with DIFFERENT server NR settings get different audio; L2 turns NR off → L2 back on the shared encode.
+//   G. L3 (old) turns the auto notch on: L3's audio changes; L1 unaffected.
+// Silent: nothing is played; frames are compared as bytes.
+//   VIBESERVER_BIN=…/vibeserver node scripts/test-server-client-nr.mjs
+import net from 'node:net';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BIN = process.env.VIBESERVER_BIN || '';
+if (!BIN || !fs.existsSync(BIN)) { console.log('   not run — set VIBESERVER_BIN'); process.exit(3); }
+const RATE = 1200000, DIAL = 14200000;
+let pass = 0, fail = 0;
+const ok = (c, what) => { c ? pass++ : fail++; console.log(`   ${c ? 'ok  ' : 'FAIL'} ${what}`); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
+const until = async (f, ms) => { for (let i = 0; i < ms / 200; i++) { if (await f()) return true; await sleep(200); } return !!(await f()); };
+
+function ws(port, pathq) {
+  const key = crypto.randomBytes(16).toString('base64');
+  const s = net.connect(port, '127.0.0.1');
+  const st = { txt: [], bin: [], open: false };
+  let hs = false, buf = Buffer.alloc(0);
+  s.on('connect', () => s.write(`GET ${pathq} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`));
+  s.on('error', () => {});
+  s.on('close', () => { st.open = false; });
+  s.on('data', (d) => {
+    buf = Buffer.concat([buf, d]);
+    if (!hs) { const j = buf.indexOf('\r\n\r\n'); if (j < 0) return; hs = true; st.open = true; buf = buf.subarray(j + 4); }
+    for (;;) {
+      if (buf.length < 2) break;
+      const op = buf[0] & 0x0f; let len = buf[1] & 0x7f, off = 2;
+      if (len === 126) { if (buf.length < 4) break; len = buf.readUInt16BE(2); off = 4; }
+      else if (len === 127) { if (buf.length < 10) break; len = Number(buf.readBigUInt64BE(2)); off = 10; }
+      if (buf.length < off + len) break;
+      const p = buf.subarray(off, off + len); buf = buf.subarray(off + len);
+      if (op === 0x9) { const q = Buffer.alloc(6 + p.length); q[0] = 0x8a; q[1] = 0x80 | p.length; q.writeUInt32BE(0, 2); p.copy(q, 6); s.write(q); continue; }
+      if (op === 0x1 && st.txt.length < 20000) st.txt.push(p.toString());
+      if (op === 0x2) { st.bin.push(Buffer.from(p)); if (st.bin.length > 4000) st.bin.splice(0, 1000); }
+    }
+  });
+  st.send = (o) => {
+    const b = Buffer.from(JSON.stringify(o));
+    const h = Buffer.alloc(b.length < 126 ? 6 : 8);
+    h[0] = 0x81;
+    if (b.length < 126) { h[1] = 0x80 | b.length; h.writeUInt32BE(0, 2); } else { h[1] = 0x80 | 126; h.writeUInt16BE(b.length, 2); h.writeUInt32BE(0, 4); }
+    s.write(Buffer.concat([h, b]));
+  };
+  st.close = () => { try { s.write(Buffer.from([0x88, 0x80, 0, 0, 0, 0])); } catch {} s.end(); };
+  return st;
+}
+const jsons = (st, type) => st.txt.filter((t) => t.includes(`"type":"${type}"`)).map((t) => { try { return JSON.parse(t); } catch { return null; } }).filter(Boolean);
+const lastHw = (sp) => { const l = jsons(sp, 'hwinfo'); return l.length ? l[l.length - 1] : null; };
+
+/** A frame → { fmt, inner, side, payload } (format 6 unwrapped; vibe_nr_side.h). */
+function parse(b) {
+  const fmt = b[1];
+  if (fmt !== 6) return { fmt, inner: fmt, side: null, payload: b.subarray(6) };
+  const L = b[7];
+  const s = b.subarray(8, 8 + L);
+  const i16 = (o) => s.readInt16LE(o);
+  const side = { gainDb: i16(0) / 100, carrierDb: i16(2) === -32768 ? NaN : i16(2) / 100, snrDb: i16(4) === -32768 ? NaN : i16(4) / 100,
+                 flags: s[6], ver: s[7] };
+  return { fmt, inner: b[6], side, payload: b.subarray(8 + L) };
+}
+const recent = (au, n) => au.bin.slice(-n).map(parse);
+const hex = (p) => p.payload.toString('hex');
+/** Do the last `n` packets of `a` all appear (as a run) among `b`'s recent packets? → same encode. */
+function sameStream(a, b, n = 40) {
+  const A = recent(a, n).map(hex), B = recent(b, n * 4).map(hex);
+  if (A.length < n || B.length < n) return false;
+  const set = new Set(B);
+  return A.filter((x) => set.has(x)).length >= n - 2;   // the newest one or two may not have reached the other socket yet
+}
+const disjoint = (a, b, n = 40) => { const B = new Set(recent(b, n * 4).map(hex)); return recent(a, n).filter((p) => B.has(hex(p))).length <= 2; };
+const settle = () => sleep(1500);
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-client-nr-'));
+async function server({ users = 4, locked = false } = {}) {
+  const dir = fs.mkdtempSync(path.join(tmp, 'srv-'));
+  for (const d of ['data', 'run']) fs.mkdirSync(path.join(dir, d));
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    configured: true, name: 'Client NR test', locator: 'IO92nh', adminPass: 'client-nr-test-admin',
+    radios: [{ serial: 'cnr-test', label: 'Test radio', enabled: true, configured: true, users }],
+  }));
+  const rtlPort = await freePort(), port = await freePort();
+  const rtl = spawn(process.execPath, [path.join(root, 'vibeserver/fake-rtl-tcp.mjs'), '--port', String(rtlPort), '--rate', String(RATE)], { stdio: 'ignore' });
+  await sleep(400);
+  const env = { ...process.env, VIBESERVER_CONFIG: path.join(dir, 'config.json'), VIBESERVER_DATA_DIR: path.join(dir, 'data'),
+                VIBESERVER_RUNTIME_DIR: path.join(dir, 'run') };
+  const logPath = path.join(dir, 'server.log');
+  const log = fs.openSync(logPath, 'w');
+  const args = ['--tcp', `127.0.0.1:${rtlPort}`, '--port', String(port), '--rate', String(RATE), '--freq', String(DIAL), '--mode', 'usb', '--users', String(users)];
+  if (locked) args.push('--lock-freq', String(DIAL));
+  const srv = spawn(BIN, args, { env, stdio: ['ignore', log, log] });
+  const status = async () => { try { const r = await fetch(`http://127.0.0.1:${port}/vibeserver.json`, { signal: AbortSignal.timeout(3000) }); return await r.json(); } catch { return null; } };
+  await until(async () => !!(await status()), 15000);
+  return { port, logText: () => fs.readFileSync(logPath, 'utf8'), alive: () => srv.exitCode === null, stop: () => { srv.kill('SIGTERM'); rtl.kill('SIGTERM'); } };
+}
+async function listener(S, sid, side) {
+  const sp = ws(S.port, `/ws/user-spectrum?user_session_id=${sid}&mode=binary8&bins=256&proto=1`);
+  await sleep(300);
+  const au = ws(S.port, `/ws/audio?user_session_id=${sid}&proto=1&codec=opus${side ? '&nrside=1' : ''}`);
+  await sleep(300);
+  return { sp, au, close: () => { sp.close(); au.close(); } };
+}
+
+const S = await server();
+try {
+  const L1 = await listener(S, 'cnr00001', true);
+  const L2 = await listener(S, 'cnr00002', false);
+  const L3 = await listener(S, 'cnr00003', false);
+  L1.sp.send({ type: 'tune', frequency: DIAL, mode: 'usb', bandwidthLow: 300, bandwidthHigh: 2700 });
+  ok(await until(() => L1.au.bin.length > 60 && L2.au.bin.length > 60 && L3.au.bin.length > 60, 15000),
+     `audio flows to all three (${L1.au.bin.length}/${L2.au.bin.length}/${L3.au.bin.length} frames)`);
+
+  console.log('── A. the capability and the frames ──');
+  ok(lastHw(L1.sp)?.clientNr?.v === 1 && lastHw(L2.sp)?.clientNr?.v === 1, `hwinfo advertises clientNr v1 (${JSON.stringify(lastHw(L1.sp)?.clientNr)})`);
+  const f1 = recent(L1.au, 30);
+  ok(f1.every((p) => p.fmt === 6 && p.inner === 3), 'the nrside listener gets format 6 around Opus, every frame');
+  ok(f1.every((p) => p.side.ver === 1 && (p.side.flags & 2) && !(p.side.flags & 4)), `…version 1, MONO, no server NR (flags ${f1[0]?.side.flags})`);
+  ok(f1.every((p) => Number.isFinite(p.side.gainDb)), `…with the AGC gain (${f1.slice(-3).map((p) => p.side.gainDb).join(', ')} dB)`);
+  ok(Number.isNaN(f1[f1.length - 1].side.carrierDb), 'USB: the carrier is NaN (not AM)');
+  ok(recent(L2.au, 30).every((p) => p.fmt === 3) && recent(L3.au, 30).every((p) => p.fmt === 3), 'the older listeners get plain format 3');
+
+  console.log('── B. nobody has NR: one encode for everybody ──');
+  await settle();
+  ok(sameStream(L1.au, L3.au) && sameStream(L2.au, L3.au), 'L1 (inner), L2 and L3 hear the same packets');
+
+  console.log('── C. an OLDER client turns NR on: its own, nobody else\'s ──');
+  const hw3Before = jsons(L3.sp, 'hwinfo').length, hw1Before = jsons(L1.sp, 'hwinfo').length;
+  L2.sp.send({ type: 'nr', on: true, strength: 2.0 });
+  await settle();
+  ok(disjoint(L2.au, L3.au), 'L2 now hears its own NR\'d stream');
+  ok(sameStream(L1.au, L3.au), 'L1 and L3 still hear the shared encode');
+  ok(await until(() => lastHw(L2.sp)?.nr === true && Math.abs((lastHw(L2.sp)?.nrStrength ?? 0) - 2) < 1e-3, 3000), 'L2 is told nr:true at 2.0');
+  ok(jsons(L3.sp, 'hwinfo').length === hw3Before && jsons(L1.sp, 'hwinfo').length === hw1Before, 'nobody else is sent anything');
+
+  console.log('── D. the current client on CLIENT NR: the server runs nothing for it ──');
+  L1.sp.send({ type: 'nr', on: true, strength: 1.4, auto: true, at: 'client' });
+  await settle();
+  ok(sameStream(L1.au, L3.au), 'L1 still gets the raw shared encode');
+  ok(recent(L1.au, 20).every((p) => !(p.side.flags & 4)), '…flags say the server did NOT run NR');
+  ok(await until(() => lastHw(L1.sp)?.nr === true && lastHw(L1.sp)?.nrAt === 'client' && lastHw(L1.sp)?.nrAuto === true, 3000), 'L1 is told its own setting (nr, auto, nrAt client)');
+
+  console.log('── E. its values went stale: it asks for the SERVER\'s NR ──');
+  L1.sp.send({ type: 'nr', on: true, strength: 1.4, auto: true, at: 'server' });
+  await settle();
+  ok(recent(L1.au, 20).every((p) => p.fmt === 6 && (p.side.flags & 4)), 'L1 gets frames flagged "server ran NR" (still with the values)');
+  ok(disjoint(L1.au, L3.au), 'L1 hears its own server NR');
+  ok(disjoint(L1.au, L2.au), 'F. two listeners with different NR settings get different audio');
+
+  console.log('── F. L2 turns NR off: back on the shared encode ──');
+  L2.sp.send({ type: 'nr', on: false });
+  L1.sp.send({ type: 'nr', on: true, strength: 1.4, auto: true, at: 'client' });
+  await settle();
+  ok(sameStream(L2.au, L3.au) && sameStream(L1.au, L3.au), 'everyone is back on the one encode');
+
+  console.log('── G. an older client\'s auto notch is its own too ──');
+  L3.sp.send({ type: 'notch', on: true });
+  await settle();
+  ok(disjoint(L3.au, L1.au), 'L3 hears its notch');
+  ok(sameStream(L1.au, L2.au), 'L1 and L2 do not');
+  L1.sp.send({ type: 'notch', on: true, at: 'client' });
+  await settle();
+  ok(sameStream(L1.au, L2.au) && recent(L1.au, 10).every((p) => !(p.side.flags & 8)), 'L1 on client notch: the shared encode, bit3 clear');
+
+  ok(S.alive(), 'the server is still running');
+  L1.close(); L2.close(); L3.close();
+} finally { S.stop(); }
+for (const [tag, opt] of [['H. a LOCKED-RANGE radio (per-listener DSP, unchanged)', { users: 4, locked: true }],
+                          ['I. a ONE-LISTENER radio (its one stream is its listener\'s, unchanged)', { users: 1 }]]) {
+  console.log(`── ${tag} ──`);
+  const T = await server(opt);
+  try {
+    const L = await listener(T, 'cnr00009', true);
+    L.sp.send({ type: 'tune', frequency: DIAL, mode: 'usb', bandwidthLow: 300, bandwidthHigh: 2700 });
+    ok(await until(() => L.au.bin.length > 30, 15000), `audio flows (${L.au.bin.length} frames)`);
+    ok(lastHw(L.sp) && lastHw(L.sp).clientNr === undefined, 'no clientNr advertised');
+    ok(recent(L.au, 20).every((p) => p.fmt === 3), 'plain format 3 even though it asked nrside=1');
+    L.close();
+  } finally { T.stop(); }
+}
+console.log(`client NR (shared dial): ${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
