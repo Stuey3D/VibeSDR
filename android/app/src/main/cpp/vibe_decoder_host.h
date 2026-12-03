@@ -1410,14 +1410,15 @@ private:
         auto db = [](double p) { return p > 1e-12 ? 10.0 * std::log10(p) : -120.0; };
         const double rms = st.samples ? db(st.sumSq / (double)st.samples) : -120.0;
         const double pk = st.peak > 0 ? 20.0 * std::log10(st.peak / 32768.0) : -120.0;
-        char b[640];
+        char b[768];
         std::snprintf(b, sizeof b, "wefax: %s on %s: audio %.1f dBFS rms (peak %.1f); %llu lines read; start tone at best %d of %d lines "
                       "(%d start a chart; strongest line %.1f, a tone line reads over %.1f), stop tone at best %d of %d; phasing at best "
-                      "%d of %d lines agreeing (%d start a chart without a tone); %d chart(s) begun, %zu saved; phasing %d used, %d rejected",
+                      "%d of %d lines agreeing (%d start a chart without a tone); %d chart(s) begun, %zu saved; phasing %d used, %d rejected; "
+                      "%d begun out of the noise (no start tone or phasing), %d of them abandoned as static",
                       ending ? "the part-hour before it stopped" : "the last hour", (env_.wefaxHourly + (ending ? " (" + std::to_string((int)std::lround(secs / 60.0)) + " min)" : std::string())).c_str(),
                       rms, pk, (unsigned long long)st.lines, st.bestStartHits, WefaxDecoder::kToneWindow(), WefaxDecoder::kToneHits(), st.bestStartLevel, WefaxDecoder::kToneLevel(),
                       st.bestStopHits, WefaxDecoder::kToneWindow(), st.bestLookAgree, WefaxDecoder::kLookWindow(), WefaxDecoder::kLookHits(),
-                      st.starts, saved, st.phasedUsed, st.phasedRejected);
+                      st.starts, saved, st.phasedUsed, st.phasedRejected, st.noiseStarts, st.abandoned);
         log(b);
     }
     std::vector<DecoderPeerPtr> snapshotPeers() {
@@ -1582,7 +1583,9 @@ private:
              *  native log is not in Export logs — the client files it with its decisions, which are. Rare (a few lines a
              *  chart). Older clients ignore an opcode they do not know. */
             wefax_->onDiag = [this](const std::string& m) {
-                log("wefax: " + m);
+                // ★★ b101 which VFO / station said it (a WEFAX-stations VFO runs a decoder per frequency): the 12-03 audit of
+                //    the static pages could not tell whose "a chart out of the noise" line was whose
+                log("wefax: " + m + (env_.wefaxHourly.empty() ? std::string() : " [" + env_.wefaxHourly + "]"));
                 std::vector<uint8_t> b(1 + m.size()); b[0] = 0x08; std::memcpy(b.data() + 1, m.data(), m.size());
                 broadcast(b.data(), b.size());
             };

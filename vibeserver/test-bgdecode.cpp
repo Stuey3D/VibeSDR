@@ -930,6 +930,28 @@ static void phase2() {
         auto q = bg::makeGalleryTap(bs, bm);
         q->frame(standby, 2); q->frame(&st, 1); q->frame(phasing, 2); feed(q, 120); q->frame(&sp, 1); q->finish(false);
         ok(count(bs) == 3, "…and one whose phasing came after its START (toneless phasing): a chart, kept whole");
+        // ★★★ b101 A CHART THAT ENDED IN STATIC (no stop tone) is saved without the static at its foot: the decoder's 3 → 0
+        //     report says where (Boston NMF 22:28, 12-02: a whole chart, then 1190 lines of radar bars)
+        auto feedFrom = [&](const DecoderTapPtr& t, uint32_t from, uint32_t lines) { for (uint32_t i = from; i < from + lines; i++) { auto f = cline(i, 1809); t->frame(f.data(), f.size()); } };
+        auto r = bg::makeGalleryTap(bs, bm);
+        r->frame(tone, 2); r->frame(&st, 1); r->frame(phasing, 2); r->frame(image, 2); feedFrom(r, 0, 700);
+        r->frame(standby, 2); feedFrom(r, 700, 360);                                     // the static, then the decoder gives up
+        r->frame(tone, 2); r->frame(&st, 1); feedFrom(r, 0, 80); r->finish(true);         // …and the next chart's start tone
+        const auto* gr = dynamic_cast<bg::GalleryImageTap*>(r.get());
+        const std::string rl = bs.listJson("wefax", 10);
+        ok(count(bs) == 5 && gr && gr->trimmed() >= 1 && rl.find("1809\xc3\x97" "700") != std::string::npos && rl.find("1809\xc3\x97" "1060") == std::string::npos,
+           "★★★ background: a chart with no stop tone, then 360 lines of static: saved as its 700 chart lines, the static trimmed");
+        auto u = bg::makeGalleryTap(bs, bm);                                              // a fade part-way, the chart back
+        u->frame(tone, 2); u->frame(&st, 1); u->frame(image, 2); feedFrom(u, 0, 300); u->frame(standby, 2); feedFrom(u, 300, 100);
+        u->frame(image, 2); feedFrom(u, 400, 250); u->finish(true);
+        const auto* gu = dynamic_cast<bg::GalleryImageTap*>(u.get());
+        ok(count(bs) == 6 && gu && gu->trimmed() == 0 && bs.listJson("wefax", 10).find("1809\xc3\x97" "650") != std::string::npos,
+           "…but a chart that faded part-way and came back is kept whole (nothing trimmed)");
+        auto v = bg::makeGalleryTap(bs, bm);                                              // ended on its stop tone: never trimmed
+        v->frame(tone, 2); v->frame(&st, 1); v->frame(image, 2); feedFrom(v, 0, 500); v->frame(standby, 2); feedFrom(v, 500, 20);
+        const uint8_t stopTone[2] = { 0x04, 4 }; v->frame(stopTone, 2); v->frame(&sp, 1); v->finish(false);
+        const auto* gv = dynamic_cast<bg::GalleryImageTap*>(v.get());
+        ok(count(bs) == 7 && gv && gv->trimmed() == 0, "…and a chart that ended on its stop tone is never trimmed");
     }
     {
         gallery::Meta sm = m; sm.kind = "sstv"; sm.decoder = "sstv"; sm.freqHz = 14230000;

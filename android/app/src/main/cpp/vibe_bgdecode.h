@@ -345,7 +345,12 @@ public:
             }
             if (op == 0x03 && n == 1) { save(false); return; }
             // ★ 0x04 <phase>: a start tone (1) or phasing (2) heard — whatever is drawn next belongs to a real chart
-            if (op == 0x04 && n == 2) { lastPhase_ = d[1]; if (d[1] == 1 || d[1] == 2) { if (open_) marked_ = toned_ = true; else pendingMark_ = true; } return; }
+            if (op == 0x04 && n == 2) {
+                // ★★ b101 a background picture's tail: where the decoder said the chart went back to noise (3 → 0). If it
+                //    never came back and no stop tone ends the picture, what follows is static (decoders/radiofax.cpp
+                //    holding_), and save() trims it.
+                if (open_ && !listener_) { if (d[1] == 0 && lastPhase_ == 3) quietFrom_ = maxRow_; else if (d[1] == 3) quietFrom_ = kNoQuiet; }
+                lastPhase_ = d[1]; if (d[1] == 1 || d[1] == 2) { if (open_) marked_ = toned_ = true; else pendingMark_ = true; } return; }
             if (op == 0x01 && n >= 9) {
                 const uint32_t ln = u32(1), w = u32(5);
                 if (w == 0 || w > kMaxWidth || n < 9 + (size_t)w) return;
@@ -382,6 +387,8 @@ public:
     size_t noiseReview() const { std::lock_guard<std::mutex> lk(m_); return noiseReview_; }
     /** ★★ b101 pages with no picture found KEPT because their station is rarely received here — for the tests. */
     size_t noiseRare() const { std::lock_guard<std::mutex> lk(m_); return noiseRare_; }
+    /** ★★ b101 background pictures saved without the static at their foot (no stop tone) — for the tests. */
+    size_t trimmed() const { std::lock_guard<std::mutex> lk(m_); return trimmed_; }
     /** ★ Test seam: judge against this history instead of the gallery directory's. */
     void setHistory(wefaxhist::History* h) { std::lock_guard<std::mutex> lk(m_); hist_ = h; }
     /** ★★ b101 where a dropped page is said (background decoding: the VFO's log; else stderr). */
@@ -393,7 +400,7 @@ public:
 
 private:
     void begin(uint32_t w, uint32_t h) {
-        open_ = true; px_.clear(); got_.clear(); lines_ = 0; maxRow_ = 0; started_ = gallery::nowUtc();
+        open_ = true; px_.clear(); got_.clear(); lines_ = 0; maxRow_ = 0; started_ = gallery::nowUtc(); quietFrom_ = kNoQuiet;
         rec_.begin(sstv_ ? "sstv" : "wefax", !listener_, (double)gallery::nowUtcMs() / 1000.0);   // ★★ beta98
         marked_ = toned_ = pendingMark_; pendingMark_ = false;
         w_ = w > kMaxWidth ? 0 : w; h_ = h > 2000 ? 0 : h;
@@ -413,6 +420,23 @@ private:
         if (!open_) return;
         open_ = false;
         const uint32_t minLines = sstv_ ? 16 : 50;
+        // ★★★ b101 A BACKGROUND CHART THAT ENDED IN STATIC (no stop tone: the decoder went back to waiting after kNoiseEnd
+        //     lines of noise, or the next chart began) is saved without the static at its foot — Boston NMF 22:28, 12-02:
+        //     a whole NHC chart, then 1190 lines of radar bars held it open (now 360, and those are cut here). From the
+        //     row where the decoder last said "standing by" after "receiving".
+        if (!sstv_ && !listener_ && partial && quietFrom_ != kNoQuiet && quietFrom_ < maxRow_) {
+            const uint32_t cut = maxRow_ - quietFrom_;
+            uint32_t kept = 0;
+            for (uint32_t y = 0; y < quietFrom_ && y < got_.size(); ++y) kept += got_[y];
+            char b[200];
+            std::snprintf(b, sizeof b, "WEFAX %s: the last %u lines were static after the chart (no stop tone) \xe2\x80\x94 trimmed to %u lines",
+                          gallery::freqText(meta_.freqHz).c_str(), cut, quietFrom_);
+            if (w_ && quietFrom_ >= minLines) say(b);
+            maxRow_ = quietFrom_; lines_ = kept; ++trimmed_;
+            if (w_) px_.resize(std::min(px_.size(), (size_t)w_ * maxRow_));
+            if (got_.size() > maxRow_) got_.resize(maxRow_);
+        }
+        quietFrom_ = kNoQuiet;
         if (w_ == 0 || lines_ < minLines || maxRow_ == 0) { px_.clear(); return; }
         // ★★ a WEFAX strip with no start tone, no phasing and under 5 minutes: noise from tuning round (a listener's), or a
         //    background chart out of the noise too short to be worth keeping — dropped. A background one kept is PARTIAL.
@@ -483,6 +507,9 @@ private:
     bool listener_ = false, marked_ = false, pendingMark_ = false;   // ★ a listener's tap; this chart had a start tone / phasing
     bool toned_ = false;   // ★★ b101 …and one was actually HEARD for it (marked_ also covers a listener's 0x02 and old decoders)
     int lastPhase_ = -1;                                              // ★ the decoder's last 0x04 phase report (-1 none yet)
+    static constexpr uint32_t kNoQuiet = 0xffffffffu;
+    uint32_t quietFrom_ = kNoQuiet;   // ★★ b101 background: the row where the decoder last went from receiving (3) to standing by (0)
+    size_t trimmed_ = 0;
     size_t dropped_ = 0;
     uint32_t w_ = 0, h_ = 0, lines_ = 0, maxRow_ = 0;
     std::vector<uint8_t> px_;

@@ -45,6 +45,24 @@ constexpr int   kBackfill = 30;                   // at most this many lines dra
 //    is a steady carrier at 1424 Hz — BELOW black — whose lines read ~0.0 grey with a wavy texture that continues from
 //    line to line (corr ≈ 0.30): it began a "chart" every few hours and ran it to the 3000-line cap (Stuart 12-02).
 constexpr float kOutOfNoiseMean = 0.15f;
+// ★★★ b101 WHY STATIC BECAME CHARTS (Stuart 12-03: "we need to figure out why the decoder is triggering on static").
+//    291 of the 292 static pages deleted from the galleries on 12-03 were PARTIAL and 286 were never marked by a start
+//    tone or phasing: they were begun "out of the noise" (or "after the stop tone"), and the VFOs' hourly lines read
+//    start tone 0 of 10, phasing 0 of 20. The line-to-line likeness that says "chart" (kChartCorr) was being made by
+//    patterns that repeat ALONG the line: Boston's radar pulses (40 Hz = 20 bars a line, 31 % of its static lines read
+//    as chart) and the wavy texture of a carrier or heterodyne (Northwood 8040: 25 %). A chart's strokes continue
+//    straight down — its likeness peaks at shift 0 and nowhere else; a repeating pattern's peaks again at its period.
+//    So a line continues the chart only if its likeness at shift 0 also stands above its likeness at every other shift
+//    (psr ≥ kChartPsr). Measured (docs/v12/CLEAN-WEFAX-SSTV.md, "Why static became charts"): Boston radar static 0.31 →
+//    0.03 of lines, 8040 0.25 → 0.00, real and synthetic charts unchanged (0 dB late join 0.87 → 0.86, −3 dB 0.22 → 0.21).
+constexpr float kChartPsr = 0.05f;
+constexpr float kPeriodicPsr = -0.15f;              // what a line of a repeating pattern counts as in the psr mean
+constexpr float kStartPsr = 0.0f;                // out of the noise: the mean psr of the last kLookLen lines, at least
+constexpr float kHoldPsr = -0.05f;                // a picture holds while its mean psr is at least this (a faint chart at
+                                                  // −3 dB reads ~0.0, −6 dB −0.09; static −0.10 … −0.15)
+constexpr int   kProbation = 120;                 // a chart out of the noise is on probation for its first minute: …
+constexpr int   kProbationNoise = 20;             // … this many lines of noise in a row, and …
+constexpr int   kProbationChart = 40;             // … fewer than this many chart lines since it began → abandoned
 
 } // namespace
 
@@ -114,6 +132,7 @@ WefaxDecoder::WefaxDecoder(int sampleRate, const Config& c) {
     work_.resize((size_t)W_); cur_.assign((size_t)W_, 0.0f); prevC_.assign((size_t)W_, 0.0f); ones_.assign((size_t)W_, 1.0f);
     NB_ = std::max(16, std::min(200, W_ / 4));
     bins_.assign((size_t)NB_, 0.0f); prevBins_.assign((size_t)NB_, 0.0f);
+    cbins_.assign((size_t)NB_, 0.0f); pbins2_.assign((size_t)NB_ * 2, 0.0f);
 
     ring_.assign((size_t)kRing * (size_t)W_, 255);
     info_.assign((size_t)kRing, LineInfo());
@@ -279,12 +298,23 @@ void WefaxDecoder::readLine_(const float* g, LineInfo& li) {
     float best = -1;
     if (!li.flat && !special && prevSays_) {
         if (bstd >= kFlatStd && prevBinStd_ >= kFlatStd) {
+            // ★★ b101 the correlation with the line above at EVERY circular shift of the bins (NB² multiply-adds, ~40 k a
+            //    line): the best at ≤ 1 bin is the likeness, the best anywhere else (≥ 4 bins off) is what a pattern
+            //    repeating along the line would also give — psr is the one less the other
             float pm = 0; for (float v : prevBins_) pm += v; pm /= NB_;
-            for (int sh = -1; sh <= 1; ++sh) {
-                float cov = 0;
-                for (int b = 0; b < NB_; ++b) cov += (bins_[(size_t)b] - bm) * (prevBins_[(size_t)((b + sh + NB_) % NB_)] - pm);
-                best = std::max(best, cov / (std::sqrt(bv) * prevBinStd_ * std::sqrt((float)NB_)));
+            for (int b = 0; b < NB_; ++b) {
+                cbins_[(size_t)b] = bins_[(size_t)b] - bm;
+                pbins2_[(size_t)b] = pbins2_[(size_t)(b + NB_)] = prevBins_[(size_t)b] - pm;
             }
+            const float den = std::sqrt(bv) * prevBinStd_ * std::sqrt((float)NB_);
+            float pk = -1, side = -1;
+            for (int sh = 0; sh < NB_; ++sh) {
+                const float r = vibedsp::dotReal(cbins_.data(), pbins2_.data() + sh, NB_) / den;
+                if (sh <= 1 || sh >= NB_ - 1) pk = std::max(pk, r);
+                else if (sh >= 4 && sh <= NB_ - 4) side = std::max(side, r);
+            }
+            best = std::max(best, pk);
+            li.psr = pk - side; li.psrOk = true;
         }
         if (pn > 0 && prevPn_ > 0) {
             const float den = std::sqrt(pn * prevPn_);
@@ -295,12 +325,17 @@ void WefaxDecoder::readLine_(const float* g, LineInfo& li) {
                 best = std::max(best, c / den);
             }
         }
-        li.chart = best >= kChartCorr;
+        li.corr = best;
+        // ★★ b101 a chart line continues the line above, and that likeness is the chart's: peaked at shift 0. Bins too
+        //    even to measure psr (detail finer than a bin — rare on real charts: 0 of 1270 Northwood lines): the pixels'
+        //    likeness alone, as before. Such lines never reach psrWin_, so on their own they cannot start a chart out
+        //    of the noise (lookStart needs kLookMin measured lines) — only carry one begun on its start tone or phasing.
+        li.chart = best >= kChartCorr && (!li.psrOk || li.psr >= kChartPsr);
     } else li.flat = true;                                          // nothing to compare with, or a tone / phasing
     static const bool dbg = std::getenv("WEFAX_DEBUG") != nullptr;   // ★ every line's reading, for the bench
     if (dbg)
-        std::fprintf(stderr, "line %llu: start %.2f stop %.2f bstd %.3f pxstd %.3f corr %.2f rest %.2f lift %.2f flank %.2f%s%s%s%s\n", (unsigned long long)rawLines_ - 1,
-                     li.startLvl, li.stopLvl, bstd, pxStd, best, li.phRest, li.phLift, li.phFlank, li.flat ? " flat" : "", li.chart ? " CHART" : "", li.phasing ? " PHASING" : "", li.paper ? " paper" : "");
+        std::fprintf(stderr, "line %llu: start %.2f stop %.2f bstd %.3f pxstd %.3f corr %.2f rest %.2f lift %.2f flank %.2f psr %.2f mean %.2f%s%s%s%s\n", (unsigned long long)rawLines_ - 1,
+                     li.startLvl, li.stopLvl, bstd, pxStd, best, li.phRest, li.phLift, li.phFlank, li.psrOk ? li.psr : -9.0f, mean, li.flat ? " flat" : "", li.chart ? " CHART" : "", li.phasing ? " PHASING" : "", li.paper ? " paper" : "");
     prevSays_ = !(bstd < kFlatStd && pxStd < kFlatPx) && !special;
     prevBins_.swap(bins_);
     prevBinStd_ = bstd;
@@ -323,6 +358,14 @@ void WefaxDecoder::lookPush_(int v) {
     else if (lookOn_ && (int)look_.size() >= kLookMin && n <= kLookOff) lookOn_ = false;
 }
 int WefaxDecoder::lookCount_() const { int n = 0; for (int8_t v : look_) n += v; return n; }
+float WefaxDecoder::psrMean_() const {
+    if ((int)psrWin_.size() < kLookMin) return -1.0f;
+    float s = 0; for (float v : psrWin_) s += v;
+    return s / (float)psrWin_.size();
+}
+/** ★★ b101 the picture is still there: the chart verdict is on, or the line-to-line likeness is still the chart's on
+ *  average (a faint chart whose lines seldom reach kChartCorr one by one, but whose psr stays near or above 0). */
+bool WefaxDecoder::holding_() const { return lookOn_ || psrMean_() >= kHoldPsr; }
 
 /** The most pulse positions within ±kAgree of one another (round the seam), and their centre. */
 int WefaxDecoder::phasingAgree_(const std::vector<float>& pos, float& centre) const {
@@ -342,7 +385,7 @@ int WefaxDecoder::phasingAgree_(const std::vector<float>& pos, float& centre) co
 
 void WefaxDecoder::beginPicture_() {
     ++stats_.starts;
-    inPicture_ = true; postStop_ = false;
+    inPicture_ = true; postStop_ = false; fromNoise_ = false; picChart_ = 0;
     outLine_ = 0; picOther_ = 0; noiseRun_ = 0;
     look_.clear(); lookOn_ = true;
     if (onStart) onStart();
@@ -401,6 +444,7 @@ bool WefaxDecoder::finishPhasing_(uint64_t k, uint64_t from, const char* why) {
     diag_(b);
     st_ = St::Image;
     phPos_.clear();
+    psrWin_.clear();                                              // ★★ b101 the picture's own lines from here
     nextEmit_ = from;
     look_.clear(); lookOn_ = true;
     setPhase_(3);
@@ -422,6 +466,13 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
 
     // ── the chart / noise verdict ──
     if (!li.flat) lookPush_(li.chart ? 1 : 0);
+    if (!li.flat && li.psrOk) {
+        // a line that IS like the one above but whose likeness repeats along it (bars, a wavy texture: psr ≈ 0 with corr
+        // high) says "static" as plainly as noise does (psr ≈ −0.12) — it must not pass for a faint chart (psr ≈ 0, corr low)
+        psrWin_.push_back(li.corr >= kChartCorr && li.psr < kChartPsr ? kPeriodicPsr : li.psr);
+        if ((int)psrWin_.size() > kLookLen) psrWin_.erase(psrWin_.begin());
+    }
+    if (fromNoise_ && li.chart) ++picChart_;
 
     // ── the toneless-phasing window ──
     phWin_.push_back(li.phasing ? li.pulse : -1.0f);
@@ -508,7 +559,7 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
             stopNow = true;
             nextEmit_ = k + 1;                                    // the stop tone's own lines are not drawn
             if (onStop) onStop();
-            inPicture_ = false;
+            inPicture_ = false; fromNoise_ = false;
             look_.clear(); lookOn_ = false;
             if (autoStop_) st_ = St::Wait;
             else { st_ = St::Free; postStop_ = true; }
@@ -518,13 +569,18 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
     if (stopShow_ && !li.stopTone && !stopNow) stopShow_ = 0;
 
     // ── A CHART WITHOUT A START TONE OR PHASING: waiting (background), or free-running after a stop tone ──
-    const bool lookStart = lookOn_ && !li.flat && li.chart && li.mean >= kOutOfNoiseMean && (st_ == St::Wait || (st_ == St::Free && postStop_));
+    // ★★ b101 …and the last lines' likeness, on average, is the chart's (psr): not a pattern repeating along the line
+    const bool lookStart = lookOn_ && !li.flat && li.chart && li.mean >= kOutOfNoiseMean && psrMean_() >= kStartPsr
+                           && (st_ == St::Wait || (st_ == St::Free && postStop_));
     if (lookStart) {
         const bool afterStop = postStop_ || stats_.stops > 0;
+        char ev[96];
+        std::snprintf(ev, sizeof ev, " (%d of the last %d lines continue the line above; likeness peaked %+.2f)",
+                      lookCount_(), (int)look_.size(), psrMean_());
         std::snprintf(b, sizeof b, st_ == St::Wait
-                      ? (afterStop ? "a chart after the stop tone, no start tone or phasing heard \xe2\x80\x94 new chart"
-                                   : "a chart out of the noise, no start tone or phasing heard (joined part-way) \xe2\x80\x94 new chart")
-                      : "a chart after the stop tone, no start tone or phasing heard \xe2\x80\x94 new chart");
+                      ? (afterStop ? "a chart after the stop tone, no start tone or phasing heard%s \xe2\x80\x94 new chart"
+                                   : "a chart out of the noise, no start tone or phasing heard (joined part-way)%s \xe2\x80\x94 new chart")
+                      : "a chart after the stop tone, no start tone or phasing heard%s \xe2\x80\x94 new chart", ev);
         diag_(b);
         // draw it from where it began: back over the lines that read as chart (or said nothing), one noise line forgiven
         uint64_t from = k; int miss = 0;
@@ -534,7 +590,9 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
             if (q.chart || q.paper) { from = j - 1; miss = 0; }
             else if (!q.flat && ++miss > 1) break;
         }
+        const int evidence = lookCount_();
         beginPicture_();
+        fromNoise_ = true; picChart_ = evidence; ++stats_.noiseStarts;
         st_ = St::Image;
         nextEmit_ = from;
     }
@@ -547,11 +605,22 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
 
     // ── background: a picture that has gone back to noise for three minutes is over ──
     if (autoStart_ && st_ == St::Image) {
-        noiseRun_ = lookOn_ ? 0 : noiseRun_ + 1;
-        if (noiseRun_ >= kNoiseEnd) {
+        noiseRun_ = holding_() ? 0 : noiseRun_ + 1;
+        // ★★ b101 a chart out of the noise that does not hold up in its first minute is abandoned at once — a burst of
+        //    structure in the static, not a chart. (A real one that fades after its first 20 s of chart is not: it has
+        //    kProbationChart chart lines and gets the whole kNoiseEnd.) It is not drawn on, and the gallery drops it
+        //    (unmarked and under kChartLines, vibe_bgdecode.h).
+        if (fromNoise_ && outLine_ < (uint32_t)kProbation && noiseRun_ >= kProbationNoise && picChart_ < kProbationChart) {
+            std::snprintf(b, sizeof b, "the chart out of the noise did not hold up (%d chart lines in its first %u, then %d of noise) "
+                          "\xe2\x80\x94 abandoned as static, waiting for the next", picChart_, outLine_, noiseRun_);
+            diag_(b);
+            ++stats_.abandoned;
+            st_ = St::Wait; inPicture_ = false; fromNoise_ = false;
+            look_.clear(); lookOn_ = false;
+        } else if (noiseRun_ >= kNoiseEnd) {
             std::snprintf(b, sizeof b, "the chart has been noise for %d lines \xe2\x80\x94 ended, waiting for the next", kNoiseEnd);
             diag_(b);
-            st_ = St::Wait; inPicture_ = false;
+            st_ = St::Wait; inPicture_ = false; fromNoise_ = false;
             look_.clear(); lookOn_ = false;
         }
     }
@@ -563,6 +632,7 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
     else if (st_ == St::Phasing) p = 2;
     else if (li.startTone && sh >= 2) p = 1;
     else if (st_ == St::Wait) p = 0;
+    else if (st_ == St::Image && autoStart_) p = holding_() ? 3 : 0;   // ★★ b101 the gallery trims a picture's tail at its last 3 → 0
     else p = lookOn_ ? 3 : 0;
     setPhase_(p);
 }

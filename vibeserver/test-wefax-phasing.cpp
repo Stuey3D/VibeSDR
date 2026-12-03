@@ -339,6 +339,55 @@ int main() {
       auto p = decode(t.s.out, true);
       check(p.starts == 0, "★★ background: ten minutes of a wobbling carrier below black (Northwood 8040 at night) begins no chart ("
             + std::to_string(p.starts) + " begun)"); }
+    // ★★★ b101 WHY STATIC BECAME CHARTS (Stuart 12-03). 286 of the 292 static pages deleted from the galleries were begun
+    //    "out of the noise": patterns that repeat ALONG the line correlate from one line to the next as well as a chart
+    //    does. Boston NMF 6340.5 sits under a radar's 4.7 ms pulse every 25 ms (40 Hz = 20 bars a line at 120 lpm); 31 %
+    //    of its static lines read as chart, and after a real chart with no stop tone its bars held the picture open for
+    //    another 1190 lines. Now a chart line's likeness must PEAK at shift 0 (psr, radiofax.cpp kChartPsr).
+    auto bars = [](std::vector<int16_t>& a, double periodS, double widthS, double hz, size_t from = 0) {
+        const int P = (int)std::lround(periodS * FS), Wd = (int)std::lround(widthS * FS);
+        double ph = 0;
+        for (size_t k = from; k < a.size(); k++) {
+            ph += 2 * M_PI * hz / FS;
+            if ((int)(k % (size_t)P) < Wd) a[k] = (int16_t)std::lrint(std::max(-32767.0, std::min(32767.0, a[k] * 0.1 + 30000.0 * std::sin(ph))));
+        }
+    };
+    { Tx t(51); t.rxNoise(600); bars(t.s.out, 0.025, 0.0047, 2700.0);
+      auto p = decode(t.s.out, true);
+      check(p.starts == 0, "★★★ background: ten minutes of radar pulses (20 bars a line, Boston NMF) over receiver noise begin no chart ("
+            + std::to_string(p.starts) + " begun)"); }
+    { Tx t(52); t.rxNoise(600); bars(t.s.out, 0.020, 0.0040, 2700.0);
+      auto p = decode(t.s.out, true);
+      check(p.starts == 0, "★★ …nor 25 bars a line (9108 / 10128 kHz) (" + std::to_string(p.starts) + " begun)"); }
+    { // a heterodyne's wavy texture at mid grey (the kOutOfNoiseMean rule cannot help: it is not below black)
+      Tx t(53); std::normal_distribution<double> g(0, 1); std::mt19937 rr(53);
+      for (int k = 0; k < 600 * FS; k++) {
+          const double tt = (double)k / FS;
+          const double v = 0.5 + 0.3 * std::sin(2 * M_PI * 99.95 * tt + 3 * std::sin(2 * M_PI * tt / 40.0)) + 0.06 * g(rr);
+          t.s.tone(v);
+      }
+      auto p = decode(t.s.out, true);
+      check(p.starts == 0, "★★★ background: ten minutes of a wavy heterodyne texture at mid grey begin no chart (" + std::to_string(p.starts) + " begun)"); }
+    { // …but a chart UNDER those bars, joined part-way (no start tone, no phasing), is still begun and drawn
+      Tx t(54); t.rxNoise(30); t.chart(600); t.stopTone(); t.rxNoise(20); bars(t.s.out, 0.025, 0.0047, 2700.0);
+      auto p = decode(t.s.out, true);
+      std::printf("   .. background, a chart joined part-way under radar bars: %d START(s), %d lines\n", p.starts, p.lines.back());
+      check(p.starts == 1 && p.lines.back() >= 570, "★★ background: a chart under radar bars, joined part-way, is begun and drawn ("
+            + std::to_string(p.lines.back()) + " of 600 lines)"); }
+    { // a toned chart with NO stop tone, then the bars over noise: ended 360 lines on, not held open by the bars
+      Tx t(55); t.noise(3.1); t.startTone(); t.phasing(60); t.chart(400); const size_t end = t.s.out.size();
+      t.rxNoise(600); bars(t.s.out, 0.025, 0.0047, 2700.0, end);
+      auto p = decode(t.s.out, true);
+      std::printf("   .. background, a chart with no stop tone, then radar bars: %d START(s), %d lines drawn\n", p.starts, p.lines.back());
+      check(p.starts == 1 && p.diag.find("has been noise for 360 lines") != std::string::npos && p.lines.back() <= 400 + 360 + 40,
+            "★★★ background: a chart with no stop tone that runs into radar static ends 360 lines on (" + std::to_string(p.lines.back())
+            + " lines drawn; the bars held it open for the rest of the recording before)"); }
+    { // a burst of structure out of the noise that does not hold: abandoned in its first minute, not drawn on for 3 minutes
+      Tx t(56); t.rxNoise(30); t.chart(16); t.rxNoise(300);
+      auto p = decode(t.s.out, true);
+      std::printf("   .. background, 16 lines of chart in the noise: %d START(s), %d lines drawn\n", p.starts, p.lines.back());
+      check(p.starts <= 1 && (p.starts == 0 || (p.diag.find("abandoned as static") != std::string::npos && p.lines.back() < 120)),
+            "★★ background: 8 s of chart-like structure in the noise is abandoned as static at once (" + std::to_string(p.lines.back()) + " lines drawn)"); }
     std::printf(fails ? "\n%d FAILED\n" : "\nall good\n", fails);
     return fails ? 1 : 0;
 }
