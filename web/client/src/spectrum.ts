@@ -17,6 +17,7 @@
  *      link. Keep _sendView.
  */
 
+import { nrMsg, notchMsg, type ClientNrWant } from './clientNr';
 import { parseWide, WIDE_MAGIC, type WideRow } from './wfWide';
 import { guard, guardCallbacks, noteFault, msgKind } from '../../../src/services/faultLog';
 import { mapRows } from './memBudget';
@@ -2977,8 +2978,33 @@ export class SpectrumClient {
     this._send(vsSquelchMsg(db));
   }
   /** ★★★ `auto` = Adaptive NR (omitted = leave the server's setting as it is; an older server ignores it). */
-  setNr(on: boolean, strength: number, auto?: boolean) { this._send(auto === undefined ? { type: 'nr', on, strength } : { type: 'nr', on, strength, auto }); }
-  setNotch(on: boolean) { this._send({ type: 'notch', on }); }
+  setNr(on: boolean, strength: number, auto?: boolean) {
+    if (auto !== undefined) this.nrAutoLast = auto;
+    this.lastNr = { on, strength, auto };
+    this._send(nrMsg(on, strength, auto, this.nrAt));
+    this.onNrSent?.(this.nrWantNow());
+  }
+  setNotch(on: boolean) { this.lastNotch = on; this._send(notchMsg(on, this.nrAt)); this.onNrSent?.(this.nrWantNow()); }
+  /* ★★★ b101 WHERE THIS LISTENER'S NR RUNS (clientNr.ts): 'client' while the page's own engine has the server's per-frame
+   *  values, 'server' when not (the server then runs THIS listener's own — never the older apps' master). A
+   *  change re-sends the last nr / notch with it, so the server starts or stops this listener's own stream at once. */
+  nrAt: 'client' | 'server' | null = 'server';   // ★ b101 never null: the page is always its server's own build — a
+  //   message with no `at` is an OLDER APP's, and moves the older apps' shared master NR (Stuart 12-03). 'server' until the
+  //   audio says the page's own engine has the values.
+  private lastNr: { on: boolean; strength: number; auto?: boolean } | null = null;
+  private lastNotch: boolean | null = null;
+  private nrAutoLast = false;
+  /** The listener's NR choice as sent — the audio player's own engine follows it (AudioPlayer.setClientNr). */
+  onNrSent?: (w: ClientNrWant) => void;
+  nrWantNow(): ClientNrWant {
+    return { nr: !!this.lastNr?.on, strength: this.lastNr?.strength ?? 0.5, auto: this.nrAutoLast, notch: !!this.lastNotch };
+  }
+  setNrAt(at: 'client' | 'server') {
+    if (at === this.nrAt) return;
+    this.nrAt = at;
+    if (this.lastNr) this._send(nrMsg(this.lastNr.on, this.lastNr.strength, this.lastNr.auto, at));
+    if (this.lastNotch !== null) this._send(notchMsg(this.lastNotch, at));
+  }
   /** tau in seconds: 0 = off, 50e-6 or 75e-6. */
   setDeemph(tau: number) { this._send({ type: 'deemph', tau }); }
   setStereo(on: boolean) { this._send({ type: 'stereo', on }); }

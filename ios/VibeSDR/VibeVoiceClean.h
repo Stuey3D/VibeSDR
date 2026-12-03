@@ -21,6 +21,12 @@ int   vibe_nr_broadcast_music(double hz, const char* mode, double lat, double lo
 /** In place: n samples in, n out, delayed by vibe_voicenr_latency (one ~21 ms frame). */
 void  vibe_voicenr_process(void* h, float* io, int n);
 int   vibe_voicenr_latency(void* h);
+/** ★ b101 client NR on a VibeServer shared tuner (vibe_nr_side.h): Adaptive on/off, the channel SNR it follows (dB, NaN =
+ *  unknown), the receive chain's AGC gain + AM carrier (dB, NaN = not AM) for the next block, and the strength in use. */
+void  vibe_voicenr_set_auto(void* h, int on);
+void  vibe_voicenr_set_channel_snr(void* h, float db);
+void  vibe_voicenr_set_levels(void* h, float gainDb, float carrierDb);
+float vibe_voicenr_strength_in_use(void* h);
 
 void* vibe_audionb_create(int sampleRate);
 void  vibe_audionb_destroy(void* h);

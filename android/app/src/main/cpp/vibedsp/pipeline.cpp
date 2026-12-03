@@ -380,6 +380,21 @@ void RxPipeline::setTune(double offsetHz, Mode mode, double bwHz) {
     else               dirty_ = true;
 }
 
+void RxPipeline::copyListenerSettings(const RxPipeline& o) {
+    if (stereoEnabled_.load() != o.stereoEnabled_.load()) setStereoEnabled(o.stereoEnabled_.load());
+    if (deempTau_.load() != o.deempTau_.load()) setDeemphasis(o.deempTau_.load());
+    setNfmVoice(o.nfmVoice());
+    setWeakSignalProc(o.weakSignalProc()); setIms(o.ims()); setCeq(o.ceq());
+    setNoiseBlanker(o.noiseBlanker()); setNoiseBlankerHf(o.noiseBlankerHf());
+    setIfBandwidth(o.ifBwReq_.load(std::memory_order_relaxed)); setAutoBandwidth(o.autoBandwidth());
+    setAmAutoBandwidth(o.amAutoBandwidth());
+    setAutoPassbandKeep(o.apbKeep_.load(std::memory_order_relaxed));
+    setAutoPassbandForce(o.apbForceLo_.load(), o.apbForceHi_.load());
+    setAmAutoArms(o.amArms_.load(std::memory_order_relaxed));
+    setAmInterfRatio(o.amIRatio_.load(std::memory_order_relaxed));
+    setSnrFlatFrac(o.snrFlatFrac_.load(std::memory_order_relaxed));
+}
+
 bool RxPipeline::applySmoothBandwidth() {
     // Re-checked on the DSP thread: setTune's test read state this thread owns, and the band may
     // have moved under it between the request and this block.
@@ -633,6 +648,8 @@ void RxPipeline::rebuildAudio() {
         chFs_   = sampleRate_ / chDecim_;
         transHz = bestTrans;
     }
+    // ★★★ b101 A CHANNEL-INPUT TWIN (setChannelInput): the input IS the parent's channel — no cascade, no second filter.
+    if (channelInput_) { stages.clear(); chDecim_ = 1; chFs_ = sampleRate_; lastFs_ = sampleRate_; lastDecim_ = 1; decTap_.reset(); }
 
     double fs = sampleRate_;
     for (size_t i = 0; i < stages.size(); ++i) {
@@ -729,6 +746,12 @@ void RxPipeline::rebuildAudio() {
     // Only WFM decimates inside its audio filters; every other mode's post-chain
     // runs at the channel rate, which is already as low as that mode needs.
     audioDecim_ = 1; audFs_ = chFs_;
+    /* ★★★ b101 THE CHANNEL BLANKER, CONFIGURED FOR EVERY MODE. It was configured only inside the WFM case, so the
+     *  audio-menu NOISE BLANKER (nbxOn_, every mode but WFM — added 2026-09-10) did NOTHING on a pipeline that had never
+     *  been on WFM: ImpulseBlanker::process returns at once while its rate is 0 (found 2026-12-03 measuring the NB twin —
+     *  0.0 % blanked, the output bit-identical with it on). And one that HAD been on WFM blanked with WFM's channel rate
+     *  in its time constants. Same parameters as WFM always had: 20 ms average, 4×, runs up to 8 samples. */
+    nb_.configure(chFs_, 0.020, 4.0f, 8.0 / std::max(1.0, chFs_)); nbRate_ = 0.0f;
     useFmDc_ = false;   // FM-only; must not survive a switch to AM/SSB
     switch (mode_) {
         /* ★★ V12 THE AM FAMILY IS ONE DETECTOR (SyncAm). Plain AM with auto bandwidth off is AmDemod inside it,
@@ -846,7 +869,7 @@ void RxPipeline::rebuildAudio() {
             wideMpDepth_.store(0.0f, std::memory_order_relaxed); wideMpOk_.store(true, std::memory_order_relaxed);
             wideGuardLeft_ = 0;
             adaptIf_.configure(chFs_); adaptIf_.setBandwidth(ifBwHz_);
-            nb_.configure(chFs_, 0.020, 4.0f, 8.0 / std::max(1.0, chFs_)); nbRate_ = 0.0f;   // 8 samples, as before
+            // ★ the blanker is configured for EVERY mode now — above the switch (b101)
             /* ★ The deviation peak-hold's tune-in guard ("THE DEVIATION PEAK-HOLD MUST NOT COUNT THE
              *  TUNE-IN TRANSIENT") moved with the meter to MpxMeasure: it restarts on every retune,
              *  which is what measGen_ (bumped at the end of this function) tells it. */

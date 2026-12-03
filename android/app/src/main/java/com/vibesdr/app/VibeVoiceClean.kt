@@ -31,6 +31,16 @@ class VibeVoiceClean(sampleRate: Int) {
     /** ★★ The NR's MODE + BAND hint (AM family inside an AM broadcast band → ease off on music); blended over ~0.5 s. */
     fun setBroadcastHint(on: Boolean) { if (ok) nSetBroadcastHint(nr, on) }
 
+    /* ★★★ b101 CLIENT NR on a VibeServer shared tuner (VibeClientNr.kt, vibe_nr_side.h) — the server's per-frame values. */
+    fun setStrength(s: Float) { if (ok) nSetStrength(nr, s) }
+    /** The AGC gain (dB) applied to the next block and the AM carrier (dB, NaN = not AM). */
+    fun setLevels(gainDb: Float, carrierDb: Float) { if (ok) nSetLevels(nr, gainDb, carrierDb) }
+    fun setAuto(on: Boolean) { if (ok) nSetAuto(nr, on) }
+    /** The channel SNR (dB, NaN = unknown) Adaptive follows. */
+    fun setChannelSnr(db: Float) { if (ok) nSetChannelSnr(nr, db) }
+    /** The strength in use (Adaptive backs it off below the set one). */
+    fun strengthInUse(): Float = if (ok) nStrengthInUse(nr) else -1f
+
     /** NB's readout: the fraction of the audio being repaired, smoothed over ~1 s (0.03 = 3 %). Not shown yet. */
     fun blankedFraction(): Float = if (ok) nBlankedFraction(nb) else 0f
 
@@ -53,6 +63,10 @@ class VibeVoiceClean(sampleRate: Int) {
         @JvmStatic private external fun nReset(nr: Long, nb: Long)
         @JvmStatic private external fun nBlankedFraction(nb: Long): Float
         @JvmStatic private external fun nSetBroadcastHint(nr: Long, on: Boolean)
+        @JvmStatic private external fun nSetLevels(nr: Long, gainDb: Float, carrierDb: Float)
+        @JvmStatic private external fun nSetAuto(nr: Long, on: Boolean)
+        @JvmStatic private external fun nSetChannelSnr(nr: Long, db: Float)
+        @JvmStatic private external fun nStrengthInUse(nr: Long): Float
         @JvmStatic private external fun nBroadcastMusic(hz: Double, mode: String, lat: Double, lon: Double, havePos: Boolean): Boolean
 
         /** VibeServer's rule and band table (vibe_bands.h amBroadcastMusic). False if the native library is missing. */

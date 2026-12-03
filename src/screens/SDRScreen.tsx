@@ -19850,6 +19850,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           sessionId={sessionUuid}
           // ★★ V12 two servers: which voice this server's audio rides (null = the ordinary path, untouched).
           dual={dualMyId ? { id: dualMyId, transport: dualTransport(dualMyId) } : null}
+          clientNr={isRemoteShim}   // ★★★ b101: a remote VibeServer may send the per-frame NR values (clientNrMode.ts)
           // ★★★ A RECONNECT REOPENS THIS SOCKET TOO — see the prop, and fullReconnect.
           restartKey={connEpoch}
           // ★★★ NOT ON A SHARED DIAL. This socket says `tune` as it opens, with whatever the screen

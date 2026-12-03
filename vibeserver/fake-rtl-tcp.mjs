@@ -201,6 +201,10 @@ const HF_UTC = process.argv.includes('--hf-utc');
 const HF_CENTRE = (() => { const i = process.argv.indexOf('--hf-centre'); return i >= 0 ? Number(process.argv[i + 1]) : 7.03e6; })();
 const DC_A = arg('dc', 0), SKIRT_HZ = arg('dc-skirt', 0), SKIRT_A = arg('dc-skirt-amp', 0);   // ★ --dc, --dc-skirt (V12 2026-10-27)
 const CARRIER_HZ = arg('carrier', 0), CARRIER_A = arg('carrier-amp', 8);
+// ★ b101 --impulses N: N wideband clicks a second (2 samples at near full scale, the synthetic stations only) — the
+//   listener's channel blanker has something to blank (scripts/test-server-client-nr.mjs, the NB twin rows).
+const IMPULSES = arg('impulses', 0);
+let impLeft = 0;
 if (HF_IQ) console.log(`[fake-rtl-tcp] HF clip ${hfArg}: ${HF_IQ.length / 2} samples centred on ${HF_CENTRE} Hz`);
 if (ISM_IQ) console.log(`[fake-rtl-tcp] ISM clip ${ismArg}: ${ISM_IQ.length / 2} samples`);
 if (DAB_IQ) console.log(`[fake-rtl-tcp] DAB clip ${dabArg}: ${(DAB_IQ.length / 2 / 2.048e6).toFixed(2)} s at 2.048 MS/s`);
@@ -492,6 +496,10 @@ const srv = net.createServer((sock) => {
         re += a * v.cr; im += a * v.ci;
         const r2 = v.cr * v.cw - v.ci * v.sw; v.ci = v.cr * v.sw + v.ci * v.cw; v.cr = r2;
         v.n++;
+      }
+      if (IMPULSES > 0) {
+        if (impLeft <= 0 && Math.random() < IMPULSES / rate) impLeft = 2;
+        if (impLeft > 0) { re += 0.9; im -= 0.9; impLeft--; }
       }
       buf[i * 2]     = Math.max(0, Math.min(255, Math.round(127.5 + re * 127)));
       buf[i * 2 + 1] = Math.max(0, Math.min(255, Math.round(127.5 + im * 127)));

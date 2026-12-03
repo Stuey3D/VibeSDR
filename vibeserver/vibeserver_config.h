@@ -268,6 +268,10 @@ struct Config {
 
     // Front end
     bool rfNotch = false, dabNotch = false, zoomSpectrum = true;   // ★ keep-sharp ON unless the setup benchmark grades it red (2026-10-29)
+    // ★★ b101 a SHARED DIAL's per-listener extras: the older apps' master NR stream and the NB twin. ON unless the setup
+    //    benchmark finds they do not fit beside the demodulation (vibe_benchmark.h "shared".extrasFit) — then OFF, the owner
+    //    may switch them back on. Off: older apps get no NR there, and the channel blanker is the dial's (as before b101).
+    bool sharedExtras = true;
     /* ★ AUTO NOTCH: the RSP's front-end filters follow the dial. Off by default — a hardware
      *  filter must never switch itself on over an owner's head. autoNotch owns rfNotch/dabNotch
      *  while it is on; userNotch says whether LISTENERS may touch them at all. */
@@ -652,6 +656,7 @@ struct RadioConfig {
      *  ★ The AGC includes this; with rtlAgc on, this is redundant rather than contradictory. */
     int         agcLock  = -1;  ///< 1 = AGC forced on, listener may not turn it off (RSP, HF+).
     bool   rfNotch = false, dabNotch = false, zoomSpectrum = true;   // ★ see the per-radio copy
+    bool   sharedExtras = true;   // ★ b101 see the per-radio copy
     bool   autoNotch = false, userNotch = true;   // ★ see the note on the per-radio copy
     vibefm::Defaults fm;                          // ★ Broadcast FM defaults — see Config::fm
     std::string antennaPort;                      // ★ port NAME — see the note in Config

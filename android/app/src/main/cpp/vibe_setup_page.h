@@ -1964,6 +1964,14 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       <div class="hint">Recomputes real detail as listeners zoom, instead of magnifying what is
         already on screen. Without it a close-in view goes blocky. Costs a little CPU and is
         what makes a shared receiver worth zooming into.</div>
+      <!-- ★★ b101 a SHARED DIAL's per-listener extras (vibeserver_config.h sharedExtras). Shown off the locked range. -->
+      <label id="sharedExtrasRow" style="display:flex;align-items:center;gap:10px;margin-top:14px">
+        <input type="checkbox" id="sharedExtras" checked
+               style="width:16px;height:16px;accent-color:var(--amber)">
+        <span>Noise reduction for older apps, and each listener's own noise blanker</span></label>
+      <div class="hint">On one dial: older VibeSDR apps share one noise reduction made here, and a listener who wants the
+        noise blanker the other way gets a second copy of the audio. Costs a little CPU; off, older apps have no noise
+        reduction here and the noise blanker is the dial's, for everyone.</div>
       <!-- ★ Stuart, 2026-10-24: off the locked range, each deeper zoom is recomputed on the spot and he saw the
            pause — the option stays, the owner is told. Not in locked range, where the window's full detail is
            already being computed for everyone. Shown by setMode(). -->
@@ -3806,6 +3814,15 @@ function benchApplyDefaults() {
     $("users").value = String(cap);
     benchNote($("users"), "Listener limit set to " + cap + " — what this box and its link measured.");
   }
+  /* ★★★ b101 A SHARED DIAL'S OPTIONAL EXTRAS (the older apps' shared noise reduction, the second noise blanker): where the
+   *  benchmark found they do not fit beside the demodulation, THEY yield — never the listener limit. Off on this box,
+   *  offered (the owner may tick it back on); an unlocked radio only. */
+  const sh = BENCH.shared || null;
+  if (sh && sh.extrasFit === false && $("sharedExtras") && $("sharedExtras").checked) {
+    radioList().forEach(r => { if (r.mode !== "locked") r.sharedExtras = false; });
+    $("sharedExtras").checked = false;
+    benchNote($("sharedExtras"), sharedCapLine(sh));
+  }
   // ★★★ DECODERS AT ONCE — the measured figure becomes the owner's default. The SAME rule as
   //     ServerModeScreen.tsx applyBench (ONE RULE, TWO READERS): only ever tightening what is set.
   const dec = BENCH.decoders && Number(BENCH.decoders.recommend);
@@ -3826,6 +3843,13 @@ function benchApplyDefaults() {
 
 /** The reason, beside the control it changed. A default nobody can see the reason for is a default the owner
  *  undoes on the next visit. */
+/** ★ b101 the shared dial's capacity in one plain line (vibe_benchmark.h "shared"). */
+function sharedCapLine(sh) {
+  const twin = Math.max(sh.nbTwinWfmPct || 0, sh.nbTwinSsbPct || 0);
+  return "Off on this box: the older apps' shared noise reduction (" + (sh.masterNrPct || 0).toFixed(1)
+    + "% of a core) and the second noise blanker (" + twin.toFixed(1) + "%) would not fit beside the demodulation"
+    + " — tick it to use them anyway.";
+}
 function benchNote(el, text) {
   if (!el || !el.parentElement) return;
   const n = document.createElement("div");
@@ -4475,6 +4499,7 @@ function setMode(locked) {
   if (typeof renderBands === "function") renderBands();
   $("lockedOnly").classList.toggle("hide", !locked);
   $("zoomSpectrumSlow").classList.toggle("hide", locked);
+  { const row = $("sharedExtrasRow"); if (row) { row.classList.toggle("hide", locked); if (row.nextElementSibling) row.nextElementSibling.classList.toggle("hide", locked); } }   // ★ b101 one dial only
   layoutLockedRadio(locked);
   // ★★ THE SHARED DIAL IS NOT A MODE — it is this mode with the Listeners box set above one, so
   //    the note explaining it follows the COUNT rather than a switch. See usersNote().
@@ -9526,6 +9551,7 @@ function fill() {
   //   reads as a poor receiver. Off by default was right when this was experimental; it is not
   //   right for the model a shared server is built on.
   $("zoomSpectrum").checked = r.zoomSpectrum !== false;
+  if ($("sharedExtras")) $("sharedExtras").checked = r.sharedExtras !== false;   // ★ b101
   $("lockFreq").value = Math.round((r.lockFreq || r.freq || 0) / 1e3);
   // ★ NOT set here: the options do not exist until renderHw() has heard back from the
   //   radio, and assigning a value to an empty <select> silently selects nothing.
@@ -11922,6 +11948,7 @@ function collectRadio() {
     allowRanges: locked ? "" : (radio().allowRanges || ""),
     blockRanges: locked ? "" : (radio().blockRanges || ""),
     zoomSpectrum: $("zoomSpectrum").checked,
+    sharedExtras: $("sharedExtras") ? $("sharedExtras").checked : true,   // ★ b101
     lockFreq: locked ? Math.round(parseFloat($("lockFreq").value || "0") * 1e3) : 0,
     rate: parseFloat($("rate").value || "2400000"),
     // ★★★ SAVED FOR EVERY RADIO, NOT ONLY A LOCKED ONE. The card above says so in its own comment

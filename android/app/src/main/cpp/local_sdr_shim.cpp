@@ -245,6 +245,7 @@ static const char* const kSatShared = vibe::sat::kSharedKey;   // ★ the shared
 #include "decoders/sstv_rx.h"       // SSTV (audio-extension image decoder; b101 SSTV v2)
 #include "vibedsp/voice_clean.h"    // ★ VoiceNR — our own MMSE-LSA voice noise reduction (docs/v12/CLEAN-NR.md)
 #include "decoders/auto_notch.h"    // NLMS automatic notch (adaptive line enhancer)
+#include "vibe_nr_side.h"            // ★ b101 client NR on a shared tuner: the per-block values sent with the audio (format 6)
 #include "decoders/time_decoder.h"    // MSF / DCF77 time signals
 #include "decoders/tone_id.h"         // ★ V12: CTCSS / DCS tone ID on NFM (its own discriminator on the channel IQ)
 #include "vibe_dmr_id.h"           // ★ V12 beta90: DMR ID → callsign (docs/v12/DMR-ID.md)
@@ -2328,6 +2329,10 @@ static std::atomic<bool>   g_dabLrNow{false};
 static std::atomic<bool>   g_vsSharedChannels{false};
 // Zoom spectrum on/off. It SUPPRESSES the wide path while active, so it needs an off switch.
 static std::atomic<bool>   g_vsZoomSpectrum{true};
+// ★★ b101 a SHARED DIAL's per-listener extras: the older apps' master NR stream and the NB twin (the owner's switch; the setup
+//    benchmark turns it OFF where they do not fit beside the demodulation). Off: older apps get no NR on a shared dial, and
+//    the channel blanker is the dial's, switched by anyone (as before b101).
+static std::atomic<bool>   g_vsSharedExtras{true};
 // ★ Operator-declared RSP front-end filters. OFF by default: the RF notch covers broadcast FM
 //   and would destroy an FM receiver's signal, so it is never assumed. See the apply site.
 // ★★★ GRACE PERIOD BEFORE THE RADIO IDLE-PARKS, in seconds. NOT a power feature — a HARDWARE
@@ -11619,6 +11624,169 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *     socket that receives the silence are the same listener. Guarded by clientMtx. */
     struct SessionSquelch { bool on = false; float db = -100.0f; };
     std::map<std::string, SessionSquelch> sessionSquelch;
+    /* ★★★ b101 NR AND AUTO NOTCH ON A SHARED DIAL ARE PER LISTENER TOO (Stuart 12-02: "NR / NB / AN / squelch are
+     *  per-listener choices even on a shared tuner — one listener must never impose NR on another"). The shared stream
+     *  now goes out WITHOUT them, and:
+     *   • a current client (audio socket opened with `nrside=1`, see nrSideSocks_) runs VoiceNR / the notch itself on
+     *     what it decodes, driven by the AGC gain / AM carrier / channel SNR sent WITH EACH FRAME (vibe_nr_side.h,
+     *     format 6). It says {"type":"nr",…,"at":"client"} and the server runs nothing for it;
+     *   • a listener whose client cannot (an older app — or a current client whose values went
+     *     stale for over a second — it never runs NR blind) gets ITS OWN server-side NR / notch: a FxStream per session,
+     *     its own engines and its own Opus encode, made only while somebody needs one (the shared encode is untouched);
+     *   • a listener who never chose follows the server-wide setting (nrOn / notchOn — the owner's config default and the
+     *     hosting phone's own JNI toggle), as every listener did before, minus anyone on client NR.
+     *  Keyed by SESSION, like sessionSquelch: the control arrives on the spectrum socket, the audio leaves on the audio
+     *  socket. Guarded by clientMtx. Only on a SHARED DIAL (vsSharedDial, no per-client DSP) — a locked-range radio's
+     *  listeners already have their own ClientDsp (unchanged), and a one-listener radio's single stream IS its listener's. */
+    struct SessionAudioFx {
+        bool nrSet = false, nrOn = false, nrAuto = false, nrAtClient = false;
+        float nrStrength = 0.5f;
+        bool notchSet = false, notchOn = false, notchAtClient = false;
+        // ★★ b101 the listener's own channel blanker (nb = broadcast FM's, nbx = every other mode's): set = they chose
+        bool nbSet = false, nbOn = false, nbxSet = false, nbxOn = false;
+    };
+    std::map<std::string, SessionAudioFx> sessionFx_;
+    /** Audio sockets that asked for the per-frame NR values (`/ws/audio?nrside=1`). Erased with sockSession. clientMtx. */
+    std::set<const net::Socket*> nrSideSocks_;
+    /** True where per-listener client / server NR applies on the shared stream (and `clientNr` is advertised). */
+    bool sharedFxPerListener() const { return vsSharedDial() && !perClientDsp(); }
+#ifdef VIBE_HAVE_OPUS
+    /** ★ A second Opus stream beside the shared one (a FxStream's), with its own silence counter — see sendAudioPcm. */
+    struct AltEnc { vibe::OpusAudioEncoder enc; int silencePending = 0, silenceCh = 0; };
+#else
+    struct AltEnc { int silencePending = 0, silenceCh = 0; };
+#endif
+    /** One server-side NR / notch stream: one listener's (key "s:<session>") or the server-wide default's (key "g").
+     *  DSP-side only (onAudio), under fxStreamsMtx_. Dropped 5 s after its last use. */
+    struct FxStream {
+        std::unique_ptr<vibedsp::VoiceNR> nr;
+        std::unique_ptr<AutoNotch> notch;
+        AltEnc enc;
+        double lastUsedS = 0;
+        std::atomic<float> nrLive{-1.0f};
+    };
+    std::mutex fxStreamsMtx_;
+    std::map<std::string, std::unique_ptr<FxStream>> fxStreams_;
+    /** ★ b101 Adaptive NR's strength in use for this listener's SERVER-side NR (sig `nrLive`), −1 when it is not running
+     *  here — on client NR the client reads its own engine for the badge. */
+    float fxLiveFor(const net::Socket* sk) {
+        std::string ses; bool autoOn = false, fallsToGlobal = false, side = false;
+        {
+            std::lock_guard<std::mutex> lk(clientMtx);
+            auto si = sockSession.find(const_cast<net::Socket*>(sk));
+            if (si == sockSession.end()) return -1.0f;
+            ses = si->second;
+            auto fi = sessionFx_.find(ses);
+            if (fi != sessionFx_.end() && fi->second.nrSet) {
+                if (!fi->second.nrOn || fi->second.nrAtClient || !fi->second.nrAuto) return -1.0f;
+                autoOn = true;
+            } else {
+                for (auto& kv : sockSession) if (kv.second == ses && nrSideSocks_.count(kv.first)) { side = true; break; }
+                fallsToGlobal = !side;
+            }
+        }
+        const char* pre = nbTwinOn(sk) ? "t" : "";   // ★ b101 a listener on the NB twin has its streams there
+        std::lock_guard<std::mutex> lk(fxStreamsMtx_);
+        if (autoOn) { auto it = fxStreams_.find(std::string(pre) + "s:" + ses); return it != fxStreams_.end() ? it->second->nrLive.load() : -1.0f; }
+        if (fallsToGlobal && nrAutoShared_.load() && nrOn.load()) { auto it = fxStreams_.find(std::string(pre) + "g"); return it != fxStreams_.end() ? it->second->nrLive.load() : -1.0f; }
+        return -1.0f;
+    }
+    /** Is this listener (any of its session's audio sockets) on the NB twin right now? */
+    bool nbTwinOn(const net::Socket* sk) {
+        std::lock_guard<std::mutex> lk(clientMtx);
+        auto si = sockSession.find(const_cast<net::Socket*>(sk));
+        if (si == sockSession.end()) return false;
+        for (auto& kv : sockSession) if (kv.second == si->second && nbTwinSocks_.count(kv.first)) return true;
+        return false;
+    }
+    /** The per-frame values, to which sockets — passed down the send path (nullptr = nobody gets format 6). */
+    struct SideTag { vibe::nrside::Side side; std::set<const net::Socket*> socks; };
+    /* ★★★ b101 THE NB TWIN — a listener's channel blanker on a SHARED DIAL is their own (Stuart 12-03).
+     *  ORDER, the same for every listener: the OWNER's wide impulse blanker on the whole capture (admin, shared, first —
+     *  untouched) → the shared channel (one DDC + channel filter, rx) → [the decoders' taps: cb.decIq in the cascade,
+     *  cb.iq below — before any listener's blanker, exactly as before] → the LISTENER's channel blanker (nb on WFM, nbx
+     *  on every other mode — one on/off for the dial's mode) → CEQ → demod → AGC.
+     *  The shared stream keeps the dial's own blanker setting (rx: the owner's / server default). A listener who wants the
+     *  OTHER setting is played the twin: a second RxPipeline fed the shared pipeline's CHANNEL IQ (iqCb, so the same
+     *  post-wide-NB, post-channel-filter signal — setChannelInput: no second cascade, no second filter) with the blanker
+     *  flipped and every other listener setting copied from rx each block (copyListenerSettings). ONE twin at most
+     *  (a shared dial has one mode, a blanker is on or off), made while anybody needs it, dropped 5 s after the last.
+     *  It sends its OWN per-frame values (its AGC), so client NR / notch on top of it stay AGC-aware. */
+    struct NbTwin {
+        std::unique_ptr<vibedsp::RxPipeline> rx;
+        double rate = 0, bw = -1;
+        int mode = -1;
+        AltEnc enc;                 // the twin's own "raw" stream (its listeners with no server NR / notch)
+        std::vector<stereo_t> pack;
+        std::atomic<long long> blocks{0};
+    };
+    std::mutex nbTwinMtx_;                      // the twin itself: built / fed / dropped
+    std::unique_ptr<NbTwin> nbTwin_;
+    std::atomic<bool> nbTwinWanted_{false};
+    double nbTwinLastWantS_ = 0;                // DSP thread (onAudio)
+    std::set<const net::Socket*> nbTwinSocks_;  // the sockets the twin plays to this block (clientMtx)
+    std::atomic<bool> nbTwinBlocked_{false};    // the shared audio is not the demodulator's (DAB, DRM, FreeDV, M17, DV)
+    /** Does this session want the OTHER blanker setting from the shared pipeline's? clientMtx held. */
+    bool nbTwinWantLocked(const std::string& ses) const {
+        if (!g_vsSharedExtras.load(std::memory_order_relaxed)) return false;   // ★ the owner's extras off: no twin
+        auto fi = sessionFx_.find(ses);
+        if (fi == sessionFx_.end()) return false;
+        const SessionAudioFx& f = fi->second;
+        if (rxModeDial() == vibedsp::RxPipeline::Mode::WFM) return f.nbSet && f.nbOn != rx.noiseBlanker();
+        return f.nbxSet && f.nbxOn != rx.noiseBlankerHf();
+    }
+    /** The shared pipeline's channel, into the twin (iqCb — the DSP / demod thread, before the shared demod). */
+    void nbTwinFeed(const cf32* x, int n, double rateHz) {
+        std::lock_guard<std::mutex> lk(nbTwinMtx_);
+        if (!nbTwinWanted_.load(std::memory_order_relaxed)) return;
+        if (!nbTwin_ || nbTwin_->rate != rateHz) {
+            nbTwin_.reset(new NbTwin());
+            nbTwin_->rate = rateHz;
+            nbTwin_->rx.reset(new vibedsp::RxPipeline());
+            nbTwin_->rx->setChannelInput(true);
+            nbTwin_->rx->setMeasureThread(false);
+            nbTwin_->rx->setRdsEnabled(false);
+            vibedsp::RxPipeline::Callbacks cb; cb.ctx = this; cb.audio = &Impl::nbTwinAudioCb;
+            nbTwin_->rx->start(rateHz, 256, 1.0, (int)AUDIO_SR, cb);
+            LOGI("NB twin: built at %.0f Hz (a listener wants the other channel blanker setting)", rateHz);
+        }
+        NbTwin& t = *nbTwin_;
+        const vibedsp::RxPipeline::Mode m = rxModeDial();
+        if ((int)m != t.mode || rxBwHz != t.bw) { t.mode = (int)m; t.bw = rxBwHz; t.rx->setTune(0.0, m, rxBwHz); }
+        t.rx->copyListenerSettings(rx);
+        if (m == vibedsp::RxPipeline::Mode::WFM) t.rx->setNoiseBlanker(!rx.noiseBlanker());
+        else                                     t.rx->setNoiseBlankerHf(!rx.noiseBlankerHf());
+        t.rx->feed(x, n);
+        t.blocks.fetch_add(1, std::memory_order_relaxed);
+    }
+    static void nbTwinAudioCb(void* ctx, const float* pcm, int frames, int channels, int) {
+        auto* p = (Impl*)ctx;
+        NbTwin* t = p->nbTwin_.get();   // ★ called from inside nbTwinFeed, nbTwinMtx_ held — the twin cannot go
+        if (!t || frames <= 0) return;
+        t->pack.resize((size_t)frames);
+        for (int i = 0; i < frames; i++) { t->pack[i].l = pcm[channels == 2 ? 2 * i : i]; t->pack[i].r = pcm[channels == 2 ? 2 * i + 1 : i]; }
+        p->nbTwinPlay(t->pack.data(), frames, channels, *t);
+    }
+    void nbTwinPlay(const stereo_t* data, int count, int ch, NbTwin& t) {
+        if (nbTwinBlocked_.load(std::memory_order_relaxed)) return;
+        std::vector<std::shared_ptr<net::Socket>> socks;
+        {
+            std::lock_guard<std::mutex> lk(clientMtx);
+            if (nbTwinSocks_.empty()) return;
+            for (auto& sk : allAudioSocksLocked()) if (sk && nbTwinSocks_.count(sk.get())) socks.push_back(sk);
+        }
+        if (!socks.empty()) onAudioFxPerListener(data, count, ch, socks, &t.enc, t.rx.get(), "t");
+    }
+    /** A finished audio frame ([0] ch, [1] format, [2..5] rate, payload) as format 6 with the values in front. */
+    static std::vector<uint8_t> wrapNrSide(const std::vector<uint8_t>& frame, const vibe::nrside::Side& side) {
+        std::vector<uint8_t> w;
+        if (frame.size() < 6) return frame;
+        w.resize(vibe::nrside::kHeaderLen + frame.size() - 6);
+        const uint32_t sr = (uint32_t)frame[2] | ((uint32_t)frame[3] << 8) | ((uint32_t)frame[4] << 16) | ((uint32_t)frame[5] << 24);
+        vibe::nrside::header(frame[0], frame[1], sr, side, w.data());
+        std::memcpy(w.data() + vibe::nrside::kHeaderLen, frame.data() + 6, frame.size() - 6);
+        return w;
+    }
 #ifdef VIBE_HAVE_OPUS
     /* ★★ THE SILENCE STREAM IS ONE CACHED PACKET AND A SAMPLE COUNTER, NOT A SECOND ENCODER
      *  (efficiency audit 2026-10-03). It used to be a full second OpusAudioEncoder fed zeros on
@@ -11647,6 +11815,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         silencePending_ += count;
         const int n = silencePending_ / vibe::OpusAudioEncoder::kFrameSamples;
         silencePending_ -= n * vibe::OpusAudioEncoder::kFrameSamples;
+        return n;
+    }
+    /** ★ b101 the same counter for a FxStream's own encoder (AltEnc). */
+    int altSilenceDueLocked(AltEnc& a, int count, int wireCh) {
+        if (wireCh != a.silenceCh) { a.silenceCh = wireCh; a.silencePending = 0; }
+        a.silencePending += count;
+        const int n = a.silencePending / vibe::OpusAudioEncoder::kFrameSamples;
+        a.silencePending -= n * vibe::OpusAudioEncoder::kFrameSamples;
         return n;
     }
     /** The cached silence packet for this shape, encoding it on first use or after a change. */
@@ -14580,8 +14756,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     std::vector<std::shared_ptr<net::Socket>> audioExtra;
     /** Every open audio socket — primary first. Call WITHOUT clientMtx held. */
     std::vector<std::shared_ptr<net::Socket>> allAudioSocks() {
-        std::vector<std::shared_ptr<net::Socket>> out;
         std::lock_guard<std::mutex> lk(clientMtx);
+        return allAudioSocksLocked();
+    }
+    /** The same, clientMtx held. */
+    std::vector<std::shared_ptr<net::Socket>> allAudioSocksLocked() {
+        std::vector<std::shared_ptr<net::Socket>> out;
         if (audioClient && audioClient->isOpen()) out.push_back(audioClient);
         for (auto& a : audioExtra) if (a && a->isOpen()) out.push_back(a);
         return out;
@@ -14638,6 +14818,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  cool-off ended — and the maps grew for as long as it kept knocking. Call WITH clientMtx. */
     void forgetRefusedSockLocked(net::Socket* sk) {
         sockProto.erase(sk); sockSession.erase(sk); sockBrowser.erase(sk); sockSince.erase(sk);
+        nrSideSocks_.erase(sk);   // ★ b101 client NR
         askRankLeaveLocked(sk, Impl::nowSecs());
     }
     static std::string kickedMsg(int secs) {
@@ -18325,6 +18506,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                       // ★★★ ADAPTIVE NR: the strength in use right now (only while it is on) — the status badge's NRnn
                       const float live = p.dsp ? (p.dsp->nrAuto.load(std::memory_order_relaxed) && p.dsp->nrOn.load(std::memory_order_relaxed)
                                                   ? p.dsp->nrLive.load(std::memory_order_relaxed) : -1.0f)
+                                               : sharedFxPerListener() ? fxLiveFor(p.sock.get())   // ★ b101 this listener's own
                                                : (nrAutoShared_.load(std::memory_order_relaxed) && nrOn.load(std::memory_order_relaxed)
                                                   ? nrLiveShared_.load(std::memory_order_relaxed) : -1.0f);
                       if (live >= 0.0f) snprintf(calF + w, sizeof calF - w, ",\"nrLive\":%.3f", (double)live); }
@@ -23323,7 +23505,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
      *  own squelch is closed right now (their session's threshold against the shared channel
      *  level), then send each group its own stream — the silence group from the cached silence packet. */
     void sendAudioPcmSquelchAware(const std::vector<std::shared_ptr<net::Socket>>& socksIn,
-                                  const int16_t* pcm, int count, int ch) {
+                                  const int16_t* pcm, int count, int ch,
+                                  AltEnc* alt = nullptr, const SideTag* tag = nullptr) {   // ★ b101 — see sendAudioPcm
         // ★★★ V12 PAGING: the shared stream is silence while a paging receiver runs (vibe_paging_gate.h) — the VFO A/B mixes
         //     and VFO A's own recording stream below are made from this block, so they are silent with it.
         std::vector<int16_t> pagingZeros;
@@ -23348,7 +23531,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 (closed ? muted : open).push_back(sk);
             }
         }
-        if (!open.empty()) sendAudioPcm(open, pcm, count, ch);
+        if (!open.empty()) sendAudioPcm(open, pcm, count, ch, alt, tag);
 #ifdef VIBE_HAVE_OPUS
         if (audioWantsOpus.load()) {
             // ★ The silence stream — see silencePending_. The counter advances on EVERY block,
@@ -23362,7 +23545,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             std::vector<uint8_t> frame;
             {
                 std::lock_guard<std::mutex> lk(opusMtx);   // ★ see opusMtx
-                due = silenceFramesDueLocked(count, wireCh);
+                due = alt ? altSilenceDueLocked(*alt, count, wireCh) : silenceFramesDueLocked(count, wireCh);
                 if (!muted.empty() && due > 0) {
                     const auto& pkt = silencePacketLocked(wireCh, opusBitrateFor(contentCh));
                     if (!pkt.empty()) {
@@ -23376,10 +23559,18 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 }
             }
             if (!frame.empty()) {
+                // ★ b101: a client on client NR is sent the values with the silence too, so a closed squelch never
+                //   reads as "the values stopped" (which would hand its NR back to the server for nothing)
+                std::vector<uint8_t> wrapped;
+                if (tag) wrapped = wrapNrSide(frame, tag->side);
                 for (int k = 0; k < due; k++) {
-                    for (auto& sk : muted)
-                        if (sk && sk->isOpen()) sendWs(sk, 0x2, frame.data(), frame.size(), Out::Audio);
-                    vsAudioBytes.fetch_add(frame.size() * muted.size(), std::memory_order_relaxed);
+                    for (auto& sk : muted) {
+                        if (!sk || !sk->isOpen()) continue;
+                        const bool w = tag && tag->socks.count(sk.get());
+                        const std::vector<uint8_t>& f = w ? wrapped : frame;
+                        sendWs(sk, 0x2, f.data(), f.size(), Out::Audio);
+                        vsAudioBytes.fetch_add(f.size(), std::memory_order_relaxed);
+                    }
                 }
             }
             return;
@@ -23387,17 +23578,30 @@ std::atomic<long long> g_rspAgcReinitAt{0};
 #endif
         if (!muted.empty()) {
             std::vector<int16_t> zeros((size_t)count * ch, 0);
-            sendAudioPcm(muted, zeros.data(), count, ch);   // raw PCM: zeros ARE the silence
+            sendAudioPcm(muted, zeros.data(), count, ch, alt, tag);   // raw PCM: zeros ARE the silence
         }
     }
 
+    /** ★ b101 `alt`: encode with this stream's own encoder instead of the shared one (a FxStream — one listener's
+     *  server-side NR / notch). `tag`: the sockets in tag->socks get each frame as format 6 with the per-frame NR values
+     *  in front (vibe_nr_side.h); everyone else gets it exactly as before. One encode either way. */
     void sendAudioPcm(const std::vector<std::shared_ptr<net::Socket>>& socks,
-                      const int16_t* pcm, int count, int ch) {
+                      const int16_t* pcm, int count, int ch,
+                      AltEnc* alt = nullptr, const SideTag* tag = nullptr) {
         if (socks.empty()) return;
         auto fanOut = [&](const std::vector<uint8_t>& frame) {
-            for (auto& sk : socks)
-                if (sk && sk->isOpen()) sendWs(sk, 0x2, frame.data(), frame.size(), Out::Audio);
-            vsAudioBytes.fetch_add(frame.size() * socks.size(), std::memory_order_relaxed);
+            std::vector<uint8_t> wrapped;
+            for (auto& sk : socks) {
+                if (!sk || !sk->isOpen()) continue;
+                if (tag && tag->socks.count(sk.get())) {
+                    if (wrapped.empty()) wrapped = wrapNrSide(frame, tag->side);
+                    sendWs(sk, 0x2, wrapped.data(), wrapped.size(), Out::Audio);
+                    vsAudioBytes.fetch_add(wrapped.size(), std::memory_order_relaxed);
+                } else {
+                    sendWs(sk, 0x2, frame.data(), frame.size(), Out::Audio);
+                    vsAudioBytes.fetch_add(frame.size(), std::memory_order_relaxed);
+                }
+            }
         };
         if (count <= 0) return;
         // ★★★ V12 PAGING: silence while a paging receiver runs (vibe_paging_gate.h) — whoever calls this
@@ -23426,7 +23630,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         // Opus only when THIS client opted in (see acceptWs). A client that can't decode it — the
         // current web client — is never sent it, so nothing breaks; it gets PCM below.
         if (audioWantsOpus.load()) {
-            vibe::OpusAudioEncoder& enc = opusEnc;   // ★ the silence stream never comes here — see silencePending_
+            vibe::OpusAudioEncoder& enc = alt ? alt->enc : opusEnc;   // ★ the silence stream never comes here — see silencePending_
             std::vector<std::vector<uint8_t>> packets;
             {
                 std::lock_guard<std::mutex> lk(opusMtx);   // ★ see opusMtx — the fan-out below is outside it
@@ -23619,6 +23823,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
 
     void onAudio(stereo_t* data, int count, int ch) {
         if (count <= 0) return;
+        const stereo_t* const origData = data;   // ★ b101: replaced below = not the demodulator's audio (the NB twin stands aside)
         /* ★★ V12 DRM, shared dial: the demodulator's frames are the clock; the decoded programme replaces them, and the
          *  status goes to every spectrum socket when it changes. */
         std::vector<stereo_t> drmBuf;
@@ -23774,6 +23979,35 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 socks.erase(std::remove_if(socks.begin(), socks.end(), [&](const std::shared_ptr<net::Socket>& sk) { return ov->bySock.count(sk.get()) != 0; }), socks.end());
         if (socks.empty()) return;
 
+        // ★★★ b101 ON A SHARED DIAL, NR AND THE AUTO NOTCH ARE EACH LISTENER'S OWN — see sessionFx_ and onAudioFxPerListener.
+        //     Everything below is the one-listener radio's path, unchanged.
+        if (sharedFxPerListener()) {
+            // ★★★ b101 THE NB TWIN'S LISTENERS are played by the twin (nbTwinPlay), everyone else here. Not while the
+            //     audio is not the demodulator's (DAB, DRM, FreeDV, M17, DV) — the twin has nothing to say there.
+            const bool blocked = data != origData || dabInject_ || g_dabMode.load(std::memory_order_relaxed);
+            nbTwinBlocked_.store(blocked, std::memory_order_relaxed);
+            std::vector<std::shared_ptr<net::Socket>> base;
+            bool want = false;
+            {
+                std::lock_guard<std::mutex> lk(clientMtx);
+                nbTwinSocks_.clear();
+                for (auto& sk : socks) {
+                    bool tw = false;
+                    if (sk && !blocked) { auto si = sockSession.find(sk.get()); tw = si != sockSession.end() && nbTwinWantLocked(si->second); }
+                    if (tw) { nbTwinSocks_.insert(sk.get()); want = true; } else base.push_back(sk);
+                }
+            }
+            const double now = Impl::nowSecs();
+            if (want) nbTwinLastWantS_ = now;
+            nbTwinWanted_.store(want, std::memory_order_relaxed);
+            if (!want && now - nbTwinLastWantS_ > 5.0) {
+                std::lock_guard<std::mutex> lk(nbTwinMtx_);
+                if (nbTwin_) { nbTwin_.reset(); LOGI("NB twin: dropped (nobody wants the other blanker setting)"); }
+            }
+            if (!base.empty()) onAudioFxPerListener(data, count, ch, base);
+            return;
+        }
+
         // Auto notch (mono listening path, opt-in): removes steady tones before NR.
         if (notchOn.load() && ch == 1) {
             std::lock_guard<std::mutex> lk(notchMtx);
@@ -23836,6 +24070,118 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             for (int i = 0; i < count; i++) pcm[i] = cvt(data[i].l);
         }
         sendAudioPcmSquelchAware(socks, pcm.data(), count, ch);
+    }
+
+    /** ★★★ b101 THE SHARED DIAL'S AUDIO, PER LISTENER (sessionFx_). One demodulation as ever; then:
+     *   • "raw" — the shared stream WITHOUT NR / notch, the shared encoder (opusEnc), to everyone who has neither on the
+     *     server: current clients on client NR (format 6, the values in front — vibe_nr_side.h) and listeners with both off;
+     *   • a FxStream per listener who wants NR / notch ON THE SERVER (an older client, a client
+     *     whose values went stale), each with its own engines and its own encoder — made while somebody needs it, dropped
+     *     5 s after. Listeners who never chose share the server-wide default's stream ("g").
+     *  Squelch, VFO A/B mixing and the silence stream work on every stream as on the shared one (sendAudioPcmSquelchAware).
+     *  ★ The AM trim (audioGain) is applied to EVERY stream before NR. The old shared NR path skipped it, so on AM turning
+     *    NR on made the audio 6 dB louder; client NR runs after the trim, so the server's must too or the two would differ. */
+    void onAudioFxPerListener(const stereo_t* data, int count, int ch, const std::vector<std::shared_ptr<net::Socket>>& socks,
+                              AltEnc* rawEnc = nullptr, const vibedsp::RxPipeline* src = nullptr, const char* keyPrefix = "") {
+        // ★ b101 rawEnc / src / keyPrefix: the NB twin's audio (nbTwinPlay) — its own raw encoder, ITS AGC's values, its own
+        //   server-side NR / notch streams ("t…"). The shared stream passes none: the shared encoder and rx.
+        const vibedsp::RxPipeline& srcRx = src ? *src : rx;
+        using namespace vibe::nrside;
+        const float g = audioGain.load();
+        SideTag tag;
+        {
+            using RM = vibedsp::RxPipeline::Mode;
+            const RM m = rxModeDial();
+            const bool amFam = vibedsp::RxPipeline::isAmShaped(m) || m == RM::ECSS_U || m == RM::ECSS_L;
+            tag.side.gainDb = srcRx.audioGainDb();
+            tag.side.carrierDb = srcRx.carrierDb();
+            tag.side.snrDb = sharedChanSnr_.load(std::memory_order_relaxed);
+            tag.side.flags = (uint8_t)((amFam && vibebands::inAmBroadcastBand(audioFreq.load()) ? kBroadcast : 0) | (ch == 1 ? kMono : 0));
+        }
+        struct Want { bool nr = false, notch = false, au = false; float st = 0.5f; };
+        struct Group { Want w; std::vector<std::shared_ptr<net::Socket>> socks; };
+        std::map<std::string, Group> groups;
+        std::vector<std::shared_ptr<net::Socket>> raw;
+        const bool gNr = nrOn.load(), gNotch = notchOn.load(), gAuto = nrAutoShared_.load();
+        const bool extras = g_vsSharedExtras.load(std::memory_order_relaxed);
+        const float gSt = vsDesiredNrStrength() >= 0.0f ? vsDesiredNrStrength() : 0.5f;
+        {
+            std::lock_guard<std::mutex> lk(clientMtx);
+            for (auto& sk : socks) {
+                if (!sk) continue;
+                const bool side = nrSideSocks_.count(sk.get()) != 0;
+                if (side) tag.socks.insert(sk.get());
+                if (ch != 1) { raw.push_back(sk); continue; }   // NR and the notch are mono-only, as they always were
+                auto si = sockSession.find(sk.get());
+                const SessionAudioFx* f = nullptr;
+                if (si != sockSession.end()) { auto fi = sessionFx_.find(si->second); if (fi != sessionFx_.end()) f = &fi->second; }
+                Want w;
+                if (f && f->nrSet) { w.nr = f->nrOn && !f->nrAtClient; w.st = f->nrStrength; w.au = f->nrAuto; }
+                // ★★★ the older apps' MASTER ("g"): plain VoiceNR at the slider's strength, never Adaptive (Stuart 12-03)
+                //     — only while the owner's shared-dial extras are on (g_vsSharedExtras: off where the benchmark found
+                //     they do not fit)
+                else               { w.nr = !side && gNr && extras; w.st = gSt; w.au = false; (void)gAuto; }
+                if (f && f->notchSet) w.notch = f->notchOn && !f->notchAtClient;
+                else                  w.notch = !side && gNotch && extras;
+                if (!w.nr && !w.notch) { raw.push_back(sk); continue; }
+                const std::string key = std::string(keyPrefix) + ((f && (f->nrSet || f->notchSet)) ? "s:" + si->second : std::string("g"));
+                Group& gr = groups[key];
+                gr.w = w;
+                gr.socks.push_back(sk);
+            }
+        }
+        if (!raw.empty()) {
+            auto cvt = [g](float v) -> int16_t {
+                int s = (int)lround(v * g * 32767.0f);
+                return (int16_t)(s < -32768 ? -32768 : (s > 32767 ? 32767 : s));
+            };
+            std::vector<int16_t> pcm((size_t)count * ch);
+            if (ch == 2) { for (int i = 0; i < count; i++) { pcm[i*2] = cvt(data[i].l); pcm[i*2+1] = cvt(data[i].r); } }
+            else         { for (int i = 0; i < count; i++) pcm[i] = cvt(data[i].l); }
+            sendAudioPcmSquelchAware(raw, pcm.data(), count, ch, rawEnc, tag.socks.empty() ? nullptr : &tag);
+        }
+        std::lock_guard<std::mutex> lk(fxStreamsMtx_);
+        const double now = Impl::nowSecs();
+        for (auto& [key, gr] : groups) {
+            std::unique_ptr<FxStream>& up = fxStreams_[key];
+            if (!up) up.reset(new FxStream());
+            FxStream& fs = *up;
+            fs.lastUsedS = now;
+            std::vector<float> mono((size_t)count);
+            for (int i = 0; i < count; i++) mono[i] = data[i].l * g;
+            const auto t0 = std::chrono::steady_clock::now();
+            // Notch BEFORE NR, as everywhere: it removes steady carriers NR would otherwise learn as the noise floor.
+            if (gr.w.notch) { if (!fs.notch) fs.notch.reset(new AutoNotch()); fs.notch->process(mono.data(), count); }
+            else fs.notch.reset();
+            if (gr.w.nr) {
+                if (!fs.nr) fs.nr.reset(new vibedsp::VoiceNR((int)AUDIO_SR));
+                if (fs.nr->strength() != gr.w.st) fs.nr->setStrength(gr.w.st);
+                fs.nr->setBroadcastHint((tag.side.flags & kBroadcast) != 0);
+                fs.nr->setInputGainDb(tag.side.gainDb);   // ★★★ the shared demodulator's AGC gain and AM carrier for this block
+                fs.nr->setCarrierDb(tag.side.carrierDb);
+                fs.nr->setAuto(gr.w.au);
+                fs.nr->setChannelSnrDb(tag.side.snrDb);
+                fs.nr->process(mono.data(), count);
+                fs.nrLive.store(fs.nr->strengthInUse(), std::memory_order_relaxed);
+            } else { fs.nr.reset(); fs.nrLive.store(-1.0f, std::memory_order_relaxed); }
+            nrBusyNs += std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count();
+            std::vector<int16_t> pcm((size_t)count);
+            for (int i = 0; i < count; i++) {
+                const int v = (int)lround(mono[i] * 32767.0f);
+                pcm[i] = (int16_t)(v < -32768 ? -32768 : (v > 32767 ? 32767 : v));
+            }
+            SideTag t2;
+            t2.side = tag.side;
+            t2.side.flags |= (uint8_t)((gr.w.nr ? kServerNr : 0) | (gr.w.notch ? kServerNotch : 0));
+            for (auto& sk : gr.socks) if (tag.socks.count(sk.get())) t2.socks.insert(sk.get());
+            sendAudioPcmSquelchAware(gr.socks, pcm.data(), count, 1, &fs.enc, t2.socks.empty() ? nullptr : &t2);
+        }
+        if (!groups.empty()) {
+            nrWallNs += (double)count / AUDIO_SR * 1e9;
+            if (nrWallNs > 5e8) { nrCpuPct.store((float)(nrBusyNs / nrWallNs * 100.0)); nrBusyNs = nrWallNs = 0.0; }
+        }
+        for (auto it = fxStreams_.begin(); it != fxStreams_.end();)
+            if (now - it->second->lastUsedS > 5.0) it = fxStreams_.erase(it); else ++it;
     }
 
     // ── ★ The decoders themselves live in vibe_decoder_host.h (B6) — see decoders_. ──────────
@@ -28279,6 +28625,35 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             return;
         }
         if (type == "nr") {
+            /* ★★★ b101 ON A SHARED DIAL A CURRENT CLIENT'S NR IS ITS OWN (see sessionFx_) — a message WITH `at` (the page
+             *  and the current app always send one). No gate: it changes nobody else's audio. "at":"client" — the client
+             *  runs it on what it decodes (it has the per-frame values); "at":"server" (its values went stale, or it cannot
+             *  run its own — only the #msaudio diagnostic page) — its own server-side NR (a FxStream). Replied to on a CHANGE only,
+             *  and only to this listener (beta93's echo ring).
+             *  ★★★ A message WITHOUT `at` is an OLDER APP's, and keeps the old meaning exactly (Stuart 12-03: "leave the
+             *  older ones as is, so one master NR for all listeners"): the ONE shared setting below, which every older
+             *  app's listener hears together (the "g" stream) — and nobody on a current client. Adaptive is not part of
+             *  it (no older app has the button): see the `auto` line below and onAudioFxPerListener. */
+            if (sharedFxPerListener() && msg.find("\"at\"") != std::string::npos) {
+                const std::string ses = sessionOfSock(sock.get());
+                if (!ses.empty()) {
+                    bool changed = false;
+                    {
+                        std::lock_guard<std::mutex> lk(clientMtx);
+                        SessionAudioFx& f = sessionFx_[ses];
+                        const SessionAudioFx was = f;
+                        f.nrSet = true;
+                        f.nrOn = jsonOn(msg);
+                        if (msg.find("\"auto\"") != std::string::npos) f.nrAuto = jsonOn(msg, "auto");
+                        if (jsonNum(msg, "strength", v) && std::isfinite(v)) f.nrStrength = (float)std::max(0.0, std::min(2.0, v));
+                        f.nrAtClient = jsonStr(msg, "at") == "client";
+                        changed = !was.nrSet || was.nrOn != f.nrOn || was.nrAuto != f.nrAuto || was.nrStrength != f.nrStrength
+                               || was.nrAtClient != f.nrAtClient;
+                    }
+                    if (changed) deferHwInfo(sock);
+                    return;
+                }
+            }
             if (!sharedGate("noise reduction")) return;
             // ★★★ A CHANGE ONLY is broadcast (beta93 — see the per-listener `nr` handler: the echo ring). On a shared dial
             //     it was worse: every listener's page echoed every broadcast, so two pages doubled the ring each lap.
@@ -28286,7 +28661,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             const float wasSt = vsDesiredNrStrength();
             const bool wasAuto = nrAutoShared_.load();
             LocalSdrShim::instance().setNR(jsonOn(msg));
-            if (msg.find("\"auto\"") != std::string::npos) nrAutoShared_.store(jsonOn(msg, "auto"));   // ★★★ Adaptive NR
+            // ★★★ Adaptive NR — not on a shared dial, where this is the older apps' master: plain NR at the slider's strength
+            if (msg.find("\"auto\"") != std::string::npos && !sharedFxPerListener()) nrAutoShared_.store(jsonOn(msg, "auto"));
             // ★ Same 1.4 ceiling as the per-listener path above, and for the same reason —
             //   two copies of one clamp, so they must move together or the shared radio keeps
             //   the bug the per-client path just lost.
@@ -28352,13 +28728,33 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             perListener(&vibedsp::RxPipeline::setWeakSignalProc, &ClientDsp::wspOn, &weakProcOn, jsonOn(msg));
             return;
         }
+        /* ★★★ b101 ON A SHARED DIAL THE CHANNEL BLANKER IS THIS LISTENER'S OWN (sessionFx_, the NB twin): it no longer
+         *  switches the shared pipeline under everyone. Locked-range radios (their own pipelines) and a one-listener radio
+         *  are unchanged — perListener below. An older client's nb / nbx gets the same per-listener behaviour. */
+        const auto nbPerSession = [&](bool fm, bool on) -> bool {
+            // ★ the owner's shared-dial extras off (no twin): the blanker is the dial's, as before b101 — perListener below
+            if (!sharedFxPerListener() || dspFor(sock) || !g_vsSharedExtras.load(std::memory_order_relaxed)) return false;
+            const std::string ses = sessionOfSock(sock.get());
+            if (ses.empty()) return false;
+            bool changed = false;
+            {
+                std::lock_guard<std::mutex> lk(clientMtx);
+                SessionAudioFx& f = sessionFx_[ses];
+                if (fm) { changed = !f.nbSet || f.nbOn != on; f.nbSet = true; f.nbOn = on; }
+                else    { changed = !f.nbxSet || f.nbxOn != on; f.nbxSet = true; f.nbxOn = on; }
+            }
+            if (changed) deferHwInfo(sock);
+            return true;
+        };
         if (type == "nb") {
             logDsp("noise blanker", jsonOn(msg));
+            if (nbPerSession(true, jsonOn(msg))) return;
             perListener(&vibedsp::RxPipeline::setNoiseBlanker, &ClientDsp::nbOn, &nbOn, jsonOn(msg));
             return;
         }
         if (type == "nbx") {
             logDsp("HF noise blanker", jsonOn(msg));
+            if (nbPerSession(false, jsonOn(msg))) return;
             /* ★ The audio-menu NOISE BLANKER — the listener's own, every mode but WFM. */
             perListener(&vibedsp::RxPipeline::setNoiseBlankerHf, &ClientDsp::nbxOn, &nbxOn, jsonOn(msg));
             // ★ the shared pipeline's value into the desired record too (vsFmRecordDesired covers only the FM row),
@@ -28420,6 +28816,23 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             return;
         }
         if (type == "notch") {
+            if (sharedFxPerListener() && msg.find("\"at\"") != std::string::npos) {   // ★★★ b101 a current client's own — see `nr` above
+                const std::string ses = sessionOfSock(sock.get());
+                if (!ses.empty()) {
+                    bool changed = false;
+                    {
+                        std::lock_guard<std::mutex> lk(clientMtx);
+                        SessionAudioFx& f = sessionFx_[ses];
+                        const SessionAudioFx was = f;
+                        f.notchSet = true;
+                        f.notchOn = jsonOn(msg);
+                        f.notchAtClient = jsonStr(msg, "at") == "client";
+                        changed = !was.notchSet || was.notchOn != f.notchOn || was.notchAtClient != f.notchAtClient;
+                    }
+                    if (changed) deferHwInfo(sock);
+                    return;
+                }
+            }
             if (!sharedGate("the notch filter")) return;
             const bool was = notchOn.load();
             LocalSdrShim::instance().setNotch(jsonOn(msg));
@@ -29155,6 +29568,30 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const auto mine = [&](std::atomic<bool> ClientDsp::*slot, std::atomic<bool>& shared) {
             return myDsp ? ((*myDsp).*slot).load() : shared.load();
         };
+        /* ★★★ b101 CLIENT NR (vibe_nr_side.h). On a shared dial NR and the auto notch are this listener's own (sessionFx_):
+         *  say so — `clientNr` is the versioned capability (a current client then opens its audio with nrside=1 and runs
+         *  NR itself on the per-frame values; an older one never reads it and keeps sending `nr`, which now gets its own
+         *  server-side NR) — and report THIS listener's choice, not a shared one. Absent on a locked-range radio (its
+         *  per-listener DSP is unchanged) and on a one-listener radio. */
+        SessionAudioFx myFx; bool haveFx = false;
+        if (!myDsp && sharedFxPerListener()) {
+            j += ",\"clientNr\":{\"v\":1}";
+            std::lock_guard<std::mutex> lk(clientMtx);
+            auto si = sockSession.find(sock.get());
+            if (si != sockSession.end()) {
+                auto fi = sessionFx_.find(si->second);
+                if (fi != sessionFx_.end()) { myFx = fi->second; haveFx = true; }
+                /* ★★ a CURRENT client (its audio asked nrside) that has not chosen yet is told OFF — never the older apps'
+                 *  master, which is not theirs (Stuart 12-03) */
+                bool cur = false;
+                for (auto& kv : sockSession) if (kv.second == si->second && nrSideSocks_.count(kv.first)) { cur = true; break; }
+                if (cur) {
+                    if (!myFx.nrSet) { myFx.nrSet = true; myFx.nrOn = false; myFx.nrAuto = false; myFx.nrAtClient = true; }
+                    if (!myFx.notchSet) { myFx.notchSet = true; myFx.notchOn = false; myFx.notchAtClient = true; }
+                    haveFx = true;
+                }
+            }
+        }
         j += std::string(",\"wsp\":") + (mine(&ClientDsp::wspOn, weakProcOn) ? "true" : "false");
         // ★ Auto bandwidth is server-wide (see the autobw handler), so it is reported as it is
         //   rather than through mine() — there is no per-listener value to disagree with.
@@ -29176,16 +29613,21 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         j += std::string(",\"ims\":") + (mine(&ClientDsp::imsOn, imsOn)      ? "true" : "false");
         j += std::string(",\"ceq\":") + (mine(&ClientDsp::ceqOn, ceqOn)      ? "true" : "false");
-        j += std::string(",\"nb\":")  + (mine(&ClientDsp::nbOn,  nbOn)       ? "true" : "false");
-        j += std::string(",\"nbx\":") + (mine(&ClientDsp::nbxOn, nbxOn)      ? "true" : "false");
+        // ★ b101 on a shared dial: THIS listener's blanker choice (sessionFx_), else the shared pipeline's
+        j += std::string(",\"nb\":")  + ((haveFx && myFx.nbSet  ? myFx.nbOn  : mine(&ClientDsp::nbOn,  nbOn))  ? "true" : "false");
+        j += std::string(",\"nbx\":") + ((haveFx && myFx.nbxSet ? myFx.nbxOn : mine(&ClientDsp::nbxOn, nbxOn)) ? "true" : "false");
         // ★ REPORTED, so a client shows the NFM Voice/Raw control only on a server that has it —
         //   an older one never states it, and a button that does nothing is worse than none.
         j += std::string(",\"nfmvoice\":") + (mine(&ClientDsp::nfmVoice, g_nfmVoiceShared) ? "true" : "false");
         /* ★★ NR AND NOTCH ARE THIS LISTENER'S TOO (2026-11-11). Their handlers store me->nrOn / me->notchOn, but this
          *  reported the SHARED pair — so with a per-listener pipeline the report never changed and AUTO NOTCH flipped
          *  back on the R36S the moment its press guard ran out. Through mine(), as nb / nbx / ceq already were. */
-        j += std::string(",\"nr\":")    + (mine(&ClientDsp::nrOn,    nrOn)    ? "true" : "false");
-        j += std::string(",\"notch\":") + (mine(&ClientDsp::notchOn, notchOn) ? "true" : "false");
+        // ★ b101 an older app on a shared dial with the owner's extras OFF hears no master NR / notch: say so
+        const bool noMaster = !myDsp && sharedFxPerListener() && !g_vsSharedExtras.load(std::memory_order_relaxed);
+        j += std::string(",\"nr\":")    + ((haveFx && myFx.nrSet ? myFx.nrOn : (!noMaster && mine(&ClientDsp::nrOn, nrOn))) ? "true" : "false");
+        j += std::string(",\"notch\":") + ((haveFx && myFx.notchSet ? myFx.notchOn : (!noMaster && mine(&ClientDsp::notchOn, notchOn))) ? "true" : "false");
+        if (!myDsp && sharedFxPerListener()) j += std::string(",\"sharedExtras\":") + (g_vsSharedExtras.load() ? "true" : "false");
+        if (haveFx && myFx.nrSet) j += std::string(",\"nrAt\":") + (myFx.nrAtClient ? "\"client\"" : "\"server\"");   // ★ b101
         /* ★★★ DE-EMPHASIS AND STEREO WERE ACCEPTED AND NEVER REPORTED — the same shape again (Stuart,
          *  2026-10-17): set 75 µs on a US server, come home, and the app showed 75 while this server
          *  ran 50, because the app had nothing to read and drew the last value it had saved. Stated
@@ -29214,10 +29656,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //    ★ <0 means the listener never set one — send nothing rather than invent a value.
         // ★ …and THIS listener's strength where they have their own pipeline (2026-11-11, with nr / notch above)
         if (myDsp) j += ",\"nrStrength\":" + std::to_string(myDsp->nrStrength);
+        else if (haveFx && myFx.nrSet) j += ",\"nrStrength\":" + std::to_string(myFx.nrStrength);   // ★ b101 this listener's
         else if (vsDesiredNrStrength() >= 0.0f)
             j += ",\"nrStrength\":" + std::to_string(vsDesiredNrStrength());
         // ★★★ ADAPTIVE NR's switch (absent from an older server = not offered; the clients hide the button then)
-        j += std::string(",\"nrAuto\":") + ((myDsp ? myDsp->nrAuto.load() : nrAutoShared_.load()) ? "true" : "false");
+        j += std::string(",\"nrAuto\":") + ((myDsp ? myDsp->nrAuto.load() : (haveFx && myFx.nrSet ? myFx.nrAuto : nrAutoShared_.load())) ? "true" : "false");
         // ★★ Tri-state on the wire as well as in the store: these are only meaningful once
         //    somebody has chosen, and the RSP ones only exist on an RSP at all. Omitting the
         //    key says "no opinion", which is the truth and is what the client must not
@@ -30268,6 +30711,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             // ★★★ V12 R36S: the handheld page's audio socket — its PCM plays on the device's own speaker (speakerMark).
             if (wsAudio && g_vsHandheld.load() && queryParam(reqLine, "speaker") == "1") speakerMark(sock);
 #endif
+            /* ★ b101 client NR: this audio socket wants the per-frame NR values (format 6, vibe_nr_side.h). Recorded before
+             *  acceptWs, which runs the socket's whole life; erased with sockSession when it closes. */
+            if (wsAudio && queryParam(reqLine, "nrside") == "1") { std::lock_guard<std::mutex> lk(clientMtx); nrSideSocks_.insert(sock.get()); }
             acceptWs(sock, wsKey, wsAudio, vsSessionIdOf(reqLine),
                      // ★★★ ON A SHARED DIAL, OPUS IS NOT A REQUEST — IT IS THE STREAM. One encode
                      //     is fanned out to everybody, so an older client asking for raw would
@@ -30302,6 +30748,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                           for (char c : b) if (!isalnum((unsigned char)c) && c != '-') { b.clear(); break; }
                           return b; }(),
                      queryParam(reqLine, "lv") == "1");
+            if (wsAudio) { std::lock_guard<std::mutex> lk(clientMtx); nrSideSocks_.erase(sock.get()); }   // ★ b101: gone, whatever path it left by
         // ★★ MATCHED ON A PATH, NOT A SUBSTRING ANYWHERE IN THE REQUEST LINE. This was
         //    `reqLine.find("/connection") != npos`, which quietly claimed every later route whose
         //    path merely CONTAINS that word — /vibeserver/admin/connections was answered by the
@@ -35485,10 +35932,11 @@ std::atomic<long long> g_rspAgcReinitAt{0};
               sockSession.erase(sock.get());
               sockBrowser.erase(sock.get());
               sockCc.erase(sock.get());
+              nrSideSocks_.erase(sock.get());   // ★ b101 client NR
               if (!ses.empty()) {
                   bool left = false;
                   for (auto& kv : sockSession) if (kv.second == ses) { left = true; break; }
-                  if (!left && !heldNow) sessionSquelch.erase(ses);   // ★ V12: a HELD listener keeps their squelch
+                  if (!left && !heldNow) { sessionSquelch.erase(ses); sessionFx_.erase(ses); }   // ★ b101: and its NR / notch   // ★ V12: a HELD listener keeps their squelch
                   /* ★★★ beta96 …but NOT a departure that is final ("bye"/"leave", a clean 1001 close in the foreground —
                    *  noHoldLocked): that is nobody swapping a socket, they have gone. The count dropped at once and the lock
                    *  stayed on for the 8 s grace (+ a 2 s tick) — the one listener present told "1" and locked. */
@@ -35869,6 +36317,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             { std::lock_guard<std::mutex> lk(p->dvSharedMtx); d = p->dvShared; }
             if (d) d->feedIq(x, n, rateHz);
         }
+        // ★★★ b101 THE NB TWIN: the shared channel (after the owner's wide NB and the channel filter, before this listener
+        //     blanker) into the twin — one relaxed load unless somebody wants the other blanker setting
+        if (p->nbTwinWanted_.load(std::memory_order_relaxed) && !p->perClientDsp()) p->nbTwinFeed(x, n, rateHz);
         // ★ V12 tone ID on the shared dial: one relaxed load unless the dial is on NFM (or a label is left to clear)
         if (p->toneSharedWant.load(std::memory_order_relaxed) || p->toneShared) p->toneFeedShared(x, n, rateHz);
         // ★ V12 PAGING on the one pipeline (the phone's own radio, one listener): one relaxed load unless paging runs
@@ -48927,6 +49378,7 @@ void LocalSdrShim::setVibeServerBlockedModes(const std::string& csv) {
 void LocalSdrShim::setVibeServerLockedCentre(double hz) { g_vsLockedCentre.store(hz > 0 ? hz : 0.0); }
 void LocalSdrShim::setVibeServerSharedChannels(bool shared) { g_vsSharedChannels.store(shared); }
 void LocalSdrShim::setVibeServerZoomSpectrum(bool on) { g_vsZoomSpectrum.store(on); }
+void LocalSdrShim::setVibeServerSharedExtras(bool on) { g_vsSharedExtras.store(on); }
 void LocalSdrShim::setVibeServerIdleGrace(double sec) { g_vsIdleGraceSec.store(sec < 0 ? 0 : sec); }
 void LocalSdrShim::setVibeServerIcomOffDelayScale(double s) { g_vsIcomOffDelayScale.store(s > 0 ? s : 60.0); }
 void LocalSdrShim::setVibeServerReleaseWhenIdle(bool on) { g_vsReleaseWhenIdle.store(on); }

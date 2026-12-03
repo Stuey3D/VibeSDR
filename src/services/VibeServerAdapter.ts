@@ -239,7 +239,12 @@ export class VibeServerAdapter implements SDRBackend {
    *  Both halves, again — client method AND this passthrough. See UberSDRClient.setNrEnabled. */
   setNrEnabled(on: boolean, strength?: number, auto?: boolean) { this.client.setNrEnabled(on, strength, auto); }
   /** ★★★ Adaptive NR's strength in use (sig.nrLive) — NaN when stale, off, or an older server. */
-  nrLive(maxAgeMs = 1500): number { const c = this.client; return Number.isFinite(c.sigNrLive) && Date.now() - c.sigAt <= maxAgeMs ? c.sigNrLive : NaN; }
+  nrLive(maxAgeMs = 1500): number {
+    const c = this.client;
+    // ★★★ b101: on the CLIENT route the phone's own VoiceNR is the one adapting — its level, not the server's
+    if (c.nrRouteNow() === 'client') return c.clientNrLive();
+    return Number.isFinite(c.sigNrLive) && Date.now() - c.sigAt <= maxAgeMs ? c.sigNrLive : NaN;
+  }
   /** ★★★ beta93 VFO B's own NR / auto notch / blanker — both halves (client method AND this passthrough). */
   setVfoBDsp(d: { nr?: boolean; nrStrength?: number; notch?: boolean; nbx?: boolean }) { this.client.setVfoBDsp(d); }
   setSquelchDb(db: number)              { this.client.setSquelchDb(db); }

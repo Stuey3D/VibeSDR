@@ -106,6 +106,9 @@ import { VfoABCore, watchOffered, watchBalOffered, watchMaxOf, vfoB, RESYNC_MS, 
 import { parseAsk, askLocked, ASK_SHARED_SETTINGS, setChatLangInputs } from './dialChat';
 import { SatFollowDial, type SatReadout } from './satellites';   // ★★★ beta94 the dial follows the followed station
 import { parseAutoBwModes } from './bwAuto';   // ★★ V12 the AUTO key by the passband sliders
+import { clientNrOffered, clientNrState, nrMessage, notchMessage, nrRoute, onClientNrFresh, type NrRoute } from './clientNrMode';   // ★★★ b101 client NR
+import { nativeOwnedBy } from './dualServer';
+import { noteAudioEvent } from './audioPathLog';
 
 /** ★★ THE SERVER'S OWN HEALTH, AS LEVELS AND NOTHING ELSE — 0 OK, 1 elevated, 2 high, 3 critical.
  *
@@ -952,11 +955,50 @@ export abstract class VibeServerWsClient {
    *  ask-before-tuning (the watch message never is). */
   setVfoBDsp(d: { nr?: boolean; nrStrength?: number; notch?: boolean; nbx?: boolean }) { this.ab.setDspB(d); }
   setNrEnabled(on: boolean, strength?: number, auto?: boolean) {
-    const m: Record<string, unknown> = { type: 'nr', on };
-    // Server clamps to 0..1 itself; send only when we have a value so "toggle" stays a toggle.
-    if (typeof strength === 'number' && Number.isFinite(strength)) m.strength = strength;
-    if (typeof auto === 'boolean') m.auto = auto;   // ★★★ Adaptive NR — an older server ignores it
-    this._sendCtl(m);
+    // ★★★ b101 CLIENT NR — remembered, so a change of ROUTE (the values arriving / stopping, the offer arriving) can say it
+    //     again. The message itself is clientNrMode.ts nrMessage: an older server (no hwinfo clientNr) gets exactly the old
+    //     one; strength only when we have a value so "toggle" stays a toggle; `auto` an older server ignores.
+    this.nrWant = { on, strength: typeof strength === 'number' && Number.isFinite(strength) ? strength : this.nrWant.strength,
+                    auto: typeof auto === 'boolean' ? auto : this.nrWant.auto };
+    this._pushClientNr();
+    const m = nrMessage(this.nrRouteNow(), on, strength, auto);
+    if (m) this._sendCtl(m);
+  }
+  /* ── ★★★ b101 CLIENT NR ON A SHARED TUNER (clientNrMode.ts — the decision table; vibe_nr_side.h — the wire) ──────────
+   *  Row 1: hwinfo clientNr v1 → the phone runs VoiceNR on frames that carry the server's AGC gain / carrier / SNR
+   *  (the native pump: VibeClientNr.kt / VibePowerModule.swift), at:'client' while they arrive, at:'server' when audio
+   *  keeps coming without them (never blind NR — Stuart 12-02). Rows 2/3 (no clientNr): the old message, unchanged. */
+  private clientNrV = 0;
+  private nrWant: { on: boolean; strength?: number; auto?: boolean } = { on: false };
+  private notchWant: boolean | null = null;
+  private lastNrRoute: NrRoute | null = null;
+  private clientNrUnsub: (() => void) | null = null;
+  /** Where this listener's NR runs right now. */
+  nrRouteNow(): NrRoute { return nrRoute('vibeserver', this.clientNrV, clientNrState(this.uuid).fresh); }
+  /** The level Adaptive is running at on the PHONE (client route), NaN otherwise — the badge's NRnn. */
+  clientNrLive(): number { return this.nrRouteNow() === 'client' ? clientNrState(this.uuid).live : NaN; }
+  /** Tell the native pump what to run — only when it is OUR pump (a second server rides its own voice, server NR). */
+  private _pushClientNr() {
+    if (this.clientNrV < 1 || !nativeOwnedBy(this.uuid)) return;
+    const w = this.nrWant;
+    try {
+      (VibePowerModule as unknown as { setVibeClientNr?: (en: boolean, nr: boolean, st: number, au: boolean, notch: boolean) => void } | null)
+        ?.setVibeClientNr?.(true, w.on, typeof w.strength === 'number' ? w.strength : 0.5, w.auto === true, this.notchWant === true);
+    } catch { /* an older native build: it never asked for nrside values, so the route stays 'server' */ }
+  }
+  /** The offer (hwinfo) or the values' freshness changed: re-say NR / notch where they now run. */
+  private _clientNrRouteChanged(why: string) {
+    const route = this.nrRouteNow();
+    if (route === this.lastNrRoute) return;
+    const was = this.lastNrRoute;
+    this.lastNrRoute = route;
+    if (was === null && route === 'server-legacy') return;   // ★ an older server: nothing new to say, ever
+    if (was === 'client' && route === 'server')
+      noteAudioEvent(`client NR: the server's AGC values stopped arriving (${why}) — this listener's NR moved to the server`);
+    else if (route === 'client') noteAudioEvent(`client NR: values arriving (${why}) — NR runs on this phone`);
+    this._pushClientNr();
+    if (this.nrWant.on || was === 'client') { const m = nrMessage(route, this.nrWant.on, this.nrWant.strength, this.nrWant.auto); if (m) this._sendCtl(m); }
+    if (this.notchWant !== null) { const m = notchMessage(route, this.notchWant); if (m) this._sendCtl(m); }
   }
   /** ★★★ ON/OFF GOES OUT IN WORDS (vibeSquelch.ts). `db` alone with "<= -100 = off" made every
    *  threshold below -100 dBFS an OFF — and that is where an Airspy HF+'s quiet airband channel sits,
@@ -1091,7 +1133,12 @@ export abstract class VibeServerWsClient {
   sigSnrPkDb = NaN;
   /** ★★★ Adaptive NR's strength in use (`sig.nrLive`), NaN = not running / older server. */
   sigNrLive = NaN;
-  setNotch(on: boolean)    { this._sendCtl({ type: 'notch', on }); }
+  setNotch(on: boolean)    {
+    this.notchWant = on;   // ★★★ b101: remembered for a change of route, and the phone notches on the client route
+    this._pushClientNr();
+    const m = notchMessage(this.nrRouteNow(), on);
+    if (m) this._sendCtl(m);
+  }
   // ── The broadcast-FM treatments (VibeServer 3.1) ────────────────────────────────────────────
   // ★★★ FOUR FAULTS, FOUR SWITCHES, and they are NOT interchangeable: NR answers continuous NOISE,
   //     IMS answers a REFLECTION too weak for CEQ, CEQ answers a REFLECTION, NB answers IMPULSES. Measured on
@@ -1616,6 +1663,7 @@ export abstract class VibeServerWsClient {
       try { this.spectrumWs.send(JSON.stringify({ type: 'leave' })); } catch { /* going anyway */ }
     }
     this.destroyed = true;
+    this.clientNrUnsub?.(); this.clientNrUnsub = null;
     // ★ A tune still held by the pacer goes NOW — the last tune is never dropped (tunePace.ts).
     this.tunePacer.flush();
     if (this.tuneSettleAsk) { clearTimeout(this.tuneSettleAsk); this.tuneSettleAsk = null; }
@@ -3143,6 +3191,14 @@ export abstract class VibeServerWsClient {
     }
     if (msg.type === 'hwinfo') {
       this.squelchSpeaksOn = msg.sqlOn === true;   // ★ see setSquelchDb / vibeSquelch.ts
+      {   // ★★★ b101 CLIENT NR: does this server offer it (a shared tuner on a new VibeServer)? See clientNrMode.ts.
+        const v = clientNrOffered(msg);
+        if (v !== this.clientNrV) {
+          this.clientNrV = v;
+          if (v >= 1 && !this.clientNrUnsub) this.clientNrUnsub = onClientNrFresh(this.uuid, (st) => this._clientNrRouteChanged(st.fresh ? 'values arriving' : 'over 1 s of audio without them'));
+          this._clientNrRouteChanged('hwinfo');
+        }
+      }
       // ★ V12: does this server send the full-capture row (SPWB v2)? Remembered for its next spectrum socket (wideCapsCore.ts).
       noteWideCaps(this.baseUrl, msg.wide);
       // ★★ V12 VFO A/B: does this server offer a VFO B? 0/absent = no — the toggle is not drawn (no dead control).
