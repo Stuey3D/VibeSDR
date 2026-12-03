@@ -355,3 +355,21 @@ an API 28 emulator against the Android prebuilt — 1773 frames decoded, program
 i386, arm64 and ARMv6: the FAAD2 build with each profile's flags, not the whole `build-deps.sh` (that runs on the
 Lenovo at release).
 
+
+## Parametric stereo (2026-12-03, "SNR Saftica" 5955 kHz, "all in one ear")
+
+The test material is in `~/VibeSDR-test-audio/drm-5955-ps` (raw IQ plus the access units; its README has the full
+numbers).
+
+- **Two PS tools exist in DRM.** SBR extension id 0 is DRM's own parametric stereo: SA (stereo ambience) and PAN,
+  ES 201 980 V2 clause 5.7. Id 2 is MPEG-4 PS. ES 201 980 V4 keeps only id 2; id 0 "shall not be used".
+- **FAAD2's DRM build applies only id 0.** In DRM mode `sbr_dec.c` always calls the DRM-PS routine. When no DRM-PS data
+  arrived, that routine copies left to right. So an MPEG-PS (id 2) station plays as centred mono through FAAD2. It is
+  parsed but never applied. Fixing that needs a FAAD2 patch, which is Stuart's decision.
+- **5955 sends id 0 with PAN pinned at +7 (the end stop) in every band, in every frame.** FAAD2 follows the spec
+  (clause 5.7.4.4 and the Annex I tables) and plays it 10 dB left. Stock and our patched build give the same result.
+  The encoder most likely holds PAN as 0..14 with 7 = centre.
+- **What we do (`DrmPsBalanceGuard`, `vibe_drm_audiodec.h`).** This applies only to a PS service (audio mode 1). The
+  guard watches the balance over about 3 s, held for 2 s. Past 6 dB it crossfades to (L+R)/2, which is the mono core,
+  because the two PAN gains sum to 2. Under 3 dB it crossfades back. A centred PS station passes bit for bit. Plain
+  stereo (audio mode 2) is never touched. Covered by `vibeserver/test-drm-ps-balance.cpp`.

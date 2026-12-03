@@ -190,6 +190,60 @@ private:
     std::vector<float> h_, hl_, hr_;
 };
 
+/** ★★★ A PARAMETRIC-STEREO STATION PINNED TO ONE SIDE IS PLAYED CENTRED (2026-12-03, Stuart: "SNR Saftica", 5955 kHz,
+ *  HE-AAC v2 PS — "the stereo is all in one ear"). Measured on ~/VibeSDR-test-audio/drm-5955-ps (README there):
+ *   • The station sends the OLD DRM parametric stereo (SBR extension id 0, ES 201 980 V2 cl. 5.7: SA + PAN), the tool
+ *     ES 201 980 V4 says "shall not be used" — and every frame's PAN puts all 20 bands at index +7, the quantiser's
+ *     end stop (frequency-delta frames carry 7 in band 0 and zero deltas after it). Decoded as the spec says
+ *     (cl. 5.7.4.4: left gain 2·2^G/(1+2^G), right 2/(1+2^G)), that is 8 dB left in the low bands and up to 35 dB in
+ *     the top ones: +10.3 dB L over R on the whole capture, exactly what Stuart recorded (+10.6 dB).
+ *   • FAAD2 is not wrong: stock 2.11.3 and our patched build agree to 136.7 dB, and its PAN path follows the spec's
+ *     tables and formulas. The encoder almost certainly holds PAN as 0..14 with 7 = centre and sends that raw: read
+ *     that way (7 taken off band 0) the same capture comes out at +0.1 dB, correlation 0.991.
+ *   • A PS image is the MONO core spread by gains, and the two PAN gains always sum to 2 (cl. 5.7.4.4) — so (L+R)/2 is
+ *     the core itself (within 31 dB of a PAN-off decode on the capture), at the core's level, with nothing lost but
+ *     the SA ambience (correlation 0.991 here: barely any).
+ *  So: on a PS service only, the decoded L and R energies are watched over a few seconds; a balance held beyond
+ *  kEnterDb is a broken PAN, not a mix, and the output crossfades to (L+R)/2 on both sides; it crossfades back once the
+ *  decoder's own balance is under kLeaveDb. A properly centred PS station never trips it and passes bit for bit; a
+ *  plain stereo service (audio mode 2) is never touched — real stereo can be wide.
+ *  ★ FAAD2's DRM build also cannot apply MPEG PS (extension id 2, the V4 tool): in DRM mode sbr_dec.c always calls the
+ *    DRM-PS routine, which copies left to right when no DRM-PS data came — so an MPEG-PS station plays as centred mono
+ *    there (docs/v12/DRM-AUDIO-ROUTES.md "Parametric stereo"). Not this bug, and not fixable without patching FAAD2. */
+class DrmPsBalanceGuard {
+public:
+    static constexpr float kEnterDb = 6.0f, kLeaveDb = 3.0f;
+    static constexpr float kTauS = 3.0f;     // energy smoothing
+    static constexpr float kHoldS = 2.0f;    // the balance must sit past kEnterDb this long before folding
+    static constexpr float kFadeS = 0.5f;    // crossfade into / out of the fold
+    void reset() { eL_ = eR_ = 0; primed_ = 0; over_ = 0; w_ = 0; folding_ = false; }
+    bool folding() const { return folding_; }
+    /** Interleaved stereo, `frames` frames at `rateHz`, adjusted in place. */
+    void process(float* st, size_t frames, int rateHz) {
+        if (!frames || rateHz <= 0) return;
+        double l = 0, r = 0;
+        for (size_t i = 0; i < frames; ++i) { l += double(st[2 * i]) * st[2 * i]; r += double(st[2 * i + 1]) * st[2 * i + 1]; }
+        const float dt = float(frames) / float(rateHz);
+        l /= double(frames); r /= double(frames);
+        if (l + r > 1e-8) {   // ★ silence and fades say nothing about the balance
+            const double a = primed_ < kTauS ? 1.0 / (1.0 + primed_ / dt) : double(dt / kTauS);
+            eL_ += a * (l - eL_); eR_ += a * (r - eR_); primed_ += dt;
+            const float bal = float(std::fabs(10.0 * std::log10((eL_ + 1e-20) / (eR_ + 1e-20))));
+            if (!folding_) { over_ = bal > kEnterDb ? over_ + dt : 0.0f; if (over_ >= kHoldS) folding_ = true; }
+            else if (bal < kLeaveDb) { folding_ = false; over_ = 0; }
+        }
+        if (!folding_ && w_ <= 0.0f) return;   // ★ the common case: untouched
+        const float step = 1.0f / (kFadeS * float(rateHz));
+        for (size_t i = 0; i < frames; ++i) {
+            w_ = folding_ ? std::min(1.0f, w_ + step) : std::max(0.0f, w_ - step);
+            const float L = st[2 * i], R = st[2 * i + 1], m = 0.5f * (L + R);
+            st[2 * i] = L + w_ * (m - L); st[2 * i + 1] = R + w_ * (m - R);
+        }
+    }
+private:
+    double eL_ = 0, eR_ = 0; float primed_ = 0, over_ = 0, w_ = 0; bool folding_ = false;
+};
+
 #if defined(VIBE_HAVE_FAAD2)
 /** ★★★ DRM's AAC THROUGH FAAD2's DRM MODE (Stuart's decision, 2026-10-26: build FAAD2 into the SERVER so every client
  *  hears DRM AAC as ordinary audio). Nothing else free decodes it — docs/v12/DRM-AUDIO-ROUTES.md has the evidence.
@@ -213,6 +267,7 @@ public:
         c->outputFormat = FAAD_FMT_FLOAT;
         NeAACDecSetConfiguration(h_, c);
         last_.clear(); fadeIn_ = false;
+        ps_ = a.audioMode == 1; psGuard_.reset();   // ★ DrmPsBalanceGuard: PS services only
         return true;
     }
     bool ok() const { return h_ != nullptr; }
@@ -248,11 +303,14 @@ public:
             }
             rate_ = int(fi.samplerate);
         }
+        if (ps_ && rate_ > 0) psGuard_.process(st.data(), st.size() / 2, rate_);
         if (rate_ > 0 && up_.setRate(rate_)) up_.process(st.data(), int(st.size() / 2), out);
     }
     void close() { if (h_) { NeAACDecClose(h_); h_ = nullptr; } }
     int64_t good() const { return good_; }
     int64_t bad() const { return bad_; }
+    /** A PS service whose PAN pins it to one side, being played centred (DrmPsBalanceGuard). */
+    bool psCentred() const { return ps_ && psGuard_.folding(); }
     static std::string version() {
         char* id = nullptr; char* cp = nullptr;
         NeAACDecGetVersion(&id, &cp);
@@ -263,6 +321,7 @@ private:
     std::vector<unsigned char> buf_;
     std::vector<float> last_; float fadeGain_ = 1.0f; bool fadeIn_ = false;
     int rate_ = 0; int64_t good_ = 0, bad_ = 0;
+    bool ps_ = false; DrmPsBalanceGuard psGuard_;
     DrmUpsampler48 up_;
 };
 #endif
@@ -351,6 +410,14 @@ public:
         mc_.decode(au.data.data(), au.data.size(), pcm);
 #elif defined(__APPLE__)
         if (at_.ok()) { at_.decode(au.data.data(), au.data.size(), pcm); return; }
+#endif
+    }
+    /** A parametric-stereo service pinned to one side, being played centred (DrmPsBalanceGuard) — FAAD2 route only. */
+    bool psCentred() const {
+#if defined(VIBE_HAVE_FAAD2)
+        return open_ && faad_.ok() && faad_.psCentred();
+#else
+        return false;
 #endif
     }
     void drain(std::vector<float>&) {}   // ★ every decoder here hands its PCM back in decode()
