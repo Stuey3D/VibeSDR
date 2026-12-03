@@ -765,6 +765,28 @@ audio (VoiceNR in the server's per-listener path, or the client's), and Adaptive
 (`RxPipeline::snrPk_`), which is measured over the LISTENER's width (`bwHz_`), not AUTO's edges — so AUTO moving does not
 move the NR, and the NR cannot move AUTO. Not heard together on the air yet.
 
+### 13.7 A weak station comes in to ~3 kHz, promptly (Stuart 12-03 11:52, 540 kHz by day)
+"Auto bw went the wrong way here, a signal this weak should drop to say 3K" — local17 showed 7.5 / 7.5 kHz on 540
+(walled only by 531/549's carriers), programme barely over the noise. IQ: `~/VibeSDR-test-audio/am-autobw-weak-540`.
+- **Why:** replayed, local17's code did narrow (to 3.5 kHz) — but only after 20 s of decisions + 4 s of evidence from a
+  tune. A retune keeps the width that was playing (7.5 from the station before), and every tuning step restarts the
+  clock; the gate, the bar and the window were not the cause (hiss +4 dB, far over −25; 1.5–3.5 kHz p90 −1…−3 dB).
+- **Fix:** when the whole sideband is weak — the median 90th-percentile band S/N over 1.5–3.5 kHz under 6 dB — there is
+  no treble to protect from a DJ's talk, so the noise edge acts after 5 s (10 decisions) instead of 20. Stations with
+  songs keep the minute's protection (the DJ-link synthetic is unchanged: 5.25 kHz, 0 moves). Noise-only floor
+  **3.0 kHz** (was 3.5); walls keep 2.5. Measured "mid" p90: 540 −3…−1 dB, 549 +2…+6, 630 +3…+5, 6150 pm +4…+5,
+  6150 am +4…+16, 648 +9…+11.
+
+| capture (SAM from 7 kHz) | local15 | local17 | now |
+|---|---|---|---|
+| 540 weak, day, 240 s | 2.5 from 6 s | 7.0 for 26 s, then 3.5 | **3.0 from 12 s, 0 moves** |
+| 549 from 5/5 | 2.5 for 368 s | upper 4.5 / lower 5.0, 0 moves | same |
+| 549 SAM-L | 2.5–5.0 | 5.5 → 5.0 | 5.25, 0 moves |
+| 630 | 2.5–3.75 | 4.5 → 4.0 | 4.0 from 11 s (spurs out) |
+| 6150 am | 3.0–4.5 | 4.75 | 4.75 from 11 s |
+| 693 / 1089 | 6.5 / 5.5 | 9.0 / 7.0 | 9.0 / 7.0 |
+Talk-only weak synthetic 3.25 kHz (was 3.5); sandwiched 2.5 / 2.5; same-level both sides 4.5. `test-auto-bw` 67/67.
+
 ## DSB — the carrier recovered from the sidebands (b101, Stuart 12-02)
 
 "SAM and ECSS rely on a carrier, and if the carrier is damaged that is where DSB mode comes in." `SyncAm::Det::DSB`

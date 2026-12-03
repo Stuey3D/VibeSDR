@@ -291,7 +291,7 @@ void SyncAm::retune() {
      *  taken quickly (wFirst_). */
     wVotes_[0] = wVotes_[1] = 0; wDir_[0] = wDir_[1] = 0; holdDec_ = 0; wFirst_ = true;
     subFrames_ = 0; histPos_ = 0; histFill_ = 0; coreSt_ = coreLt_ = 0.0f;
-    nHistPos_ = 0; nHistFill_ = 0; noiseEdge_ = 0.0f;
+    nHistPos_ = 0; nHistFill_ = 0; noiseEdge_ = 0.0f; midP90Db_ = 99.0f;
     for (int b = 0; b < 64; ++b) { bs_[0][b] = bs_[1][b] = bq_[0][b] = bq_[1][b] = bx_[b] = 0.0; corrE_[b] = modE_[0][b] = modE_[1][b] = 0.0f; }
     bN_ = 0; blocks_ = 0;
     for (int sd = 0; sd < 2; ++sd) { std::fill(bSt_[sd].begin(), bSt_[sd].end(), 0.0f);
@@ -1205,7 +1205,7 @@ void SyncAm::decideWide_() {
     if (++wideDec_ < kSettleDec) for (int sd = 0; sd < 2; ++sd) want[sd] = std::min(want[sd], (double)tgt_[sd]);
     static const bool trace = std::getenv("VIBE_AMAUTO_TRACE") != nullptr;
     if (trace) {
-        std::fprintf(stderr, "[amauto] want %.0f/%.0f tgt %.0f/%.0f floor %.2f dB spur %.0f/%.0f (%.0f/%.0f dB) nbr %.0f/%.0f (cand %.0f/%.0f) stop %c/%c noise %.0f (%.0f dB) core %.1f dB |", want[0], want[1], tgt_[0], tgt_[1], 10 * std::log10(floorP + 1e-30), spurF_[0], spurF_[1], 10 * std::log10(spurLvl_[0] + 1e-30), 10 * std::log10(spurLvl_[1] + 1e-30), nbrF_[0], nbrF_[1], nbrCand_[0], nbrCand_[1], stopSide[0], stopSide[1], noiseEdge_, noiseHissDb_, 10 * std::log10(coreSt_ / std::max(coreLt_, 1e-30f) + 1e-9));
+        std::fprintf(stderr, "[amauto] want %.0f/%.0f tgt %.0f/%.0f floor %.2f dB spur %.0f/%.0f (%.0f/%.0f dB) nbr %.0f/%.0f (cand %.0f/%.0f) stop %c/%c noise %.0f (%.0f dB, mid %.0f dB) core %.1f dB |", want[0], want[1], tgt_[0], tgt_[1], 10 * std::log10(floorP + 1e-30), spurF_[0], spurF_[1], 10 * std::log10(spurLvl_[0] + 1e-30), 10 * std::log10(spurLvl_[1] + 1e-30), nbrF_[0], nbrF_[1], nbrCand_[0], nbrCand_[1], stopSide[0], stopSide[1], noiseEdge_, noiseHissDb_, midP90Db_, 10 * std::log10(coreSt_ / std::max(coreLt_, 1e-30f) + 1e-9));
         for (int b = 0; b < nb; b += 2) std::fprintf(stderr, " %.1fk:%+.0f", f0(b) / 1000.0, 10 * std::log10(snrSym[b] + 1e-9));
         std::fprintf(stderr, "\n");
     }
@@ -1499,7 +1499,7 @@ double SyncAm::noiseEdgeOf_(const double* S, const double* Nl, const double* Nu,
         nHist_[(size_t)(nHistPos_ * nbM_ + b)] = (float)(S[b] / std::max(n, 1e-30));
     }
     nHistPos_ = (nHistPos_ + 1) % kNoiseHist; nHistFill_ = std::min(kNoiseHist, nHistFill_ + 1);
-    if (nHistFill_ < 40) { noiseEdge_ = 0.0f; return autoMax_; }
+    if (nHistFill_ < 10) { noiseEdge_ = 0.0f; return autoMax_; }
     float p90[64], p50[64], v[kNoiseHist];
     for (int b = 0; b < nb; ++b) {
         for (int h = 0; h < nHistFill_; ++h) v[h] = nHist_[(size_t)(h * nbM_ + b)];
@@ -1507,6 +1507,19 @@ double SyncAm::noiseEdgeOf_(const double* S, const double* Nl, const double* Nu,
         std::nth_element(v, v + q9, v + nHistFill_); p90[b] = v[q9];
         std::nth_element(v, v + q5, v + q9); p50[b] = v[q5];
     }
+    /* ★★ A WEAK STATION COMES IN PROMPTLY (Stuart 12-03 11:52, 540 kHz by day: "a signal this weak should drop to say
+     *  3K" — AUTO showed 7.5 kHz, walled only by 531/549's carriers). On the capture the edge did come in, to 3.5 kHz —
+     *  but only after 20 s of decisions + 4 s of evidence from a tune, and a retune keeps the width that was playing
+     *  (7.5 from the station before) while every tuning step starts the clock again: on the air that reads as "went the
+     *  wrong way". The minute's history protects a station that HAS treble in its songs from a DJ's talk; a station whose
+     *  whole sideband is weak — even 1.5–3.5 kHz, the heart of speech, stands under 6 dB at its own 90th percentile
+     *  (540: −1…+2 dB; 549 CNR5 at night +4…+12; any station with songs far more) — has none to protect, so it may act
+     *  after 5 s (10 decisions) instead of 20. */
+    float mid[8]; int nm = 0;
+    for (int b = 0; b < nb && nm < 8; ++b) if (f0(b) >= 1500.0 && f0(b) + 250.0 <= 3500.0) mid[nm++] = p90[b];
+    std::sort(mid, mid + nm);
+    midP90Db_ = nm ? (float)(10.0 * std::log10(std::max(mid[nm / 2], 1e-9f))) : 99.0f;
+    if (nHistFill_ < 40 && midP90Db_ >= kWeakMidDb) { noiseEdge_ = 0.0f; return autoMax_; }
     auto edgeAt = [&](double bar) {
         double e = kNoiseFloorHz; int fails = 0;
         for (int b = 0; b < nb; ++b) {
