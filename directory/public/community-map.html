@@ -731,7 +731,11 @@ async function serverTrail(it) {
     if (!OPEN || OPEN.key !== it.key) return null;                   // the card closed: stop asking
     const r = await getJson(u);
     const pts = r.status === 200 ? CM.parseTrail(r.j) : [];
-    if (pts.length >= 2) { const s = SERVERS.find((x) => u.startsWith(CM.dataBase(x, location.protocol) + '/')); out = { at: Date.now(), pts, who: s ? s.name : '' }; break; }
+    if (pts.length >= 2) {
+      const s = SERVERS.find((x) => u.startsWith(CM.dataBase(x, location.protocol) + '/'));
+      out = { at: Date.now(), pts, who: s ? s.name : '', kind: pts.some((p) => p[2] !== null) ? 'datalink' : 'ADS-B' };   // ★ b101 timed fixes = datalink
+      break;
+    }
   }
   TRAILS.set(it.key, out);
   return out;
@@ -747,7 +751,7 @@ function trailWords() {
   const el = OPEN && OPEN.popup.getElement() && OPEN.popup.getElement().querySelector('[data-trk]');
   if (!el) return;
   const n = OPEN.pts ? OPEN.pts.length : 0, was = el.textContent;
-  el.textContent = OPEN.src === 'server' ? `drawn: ${OPEN.who}’s ADS-B trail (${n} points)`
+  el.textContent = OPEN.src === 'server' ? `drawn: ${OPEN.who}’s ${OPEN.kind || 'ADS-B'} trail (${n} points)`
     : n > 1 ? `drawn: the track since you opened the map (${n} fixes)` : 'none yet: drawn from the positions that arrive while the map is open';
   if (el.textContent !== was) cardFit(OPEN.popup);
 }
@@ -781,7 +785,7 @@ function openAircraft(it, p) {
   });
   if (CM.trailUrls(it, SERVERS, location.protocol).length) serverTrail(it).then((t) => {
     if (!t || !OPEN || OPEN.popup !== p || t.pts.length < 2) return;
-    OPEN.src = 'server'; OPEN.serverPts = t.pts; OPEN.who = t.who;
+    OPEN.src = 'server'; OPEN.serverPts = t.pts; OPEN.who = t.who; OPEN.kind = t.kind;
     trailRefresh();
   });
 }

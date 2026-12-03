@@ -13,6 +13,9 @@
 #include <thread>
 #include <vector>
 
+#include <sys/stat.h>
+#include <unistd.h>
+
 static int g_pass = 0, g_fail = 0;
 #define CHECK(c, ...) do { if (c) ++g_pass; else { ++g_fail; std::printf("   FAIL %s:%d: ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
 using namespace vibers41;
@@ -156,6 +159,71 @@ int main() {
               && std::fabs(hs[0].last - 6999) < 1e-6 && std::fabs(hs[0].first - 5000) < 1e-6, "heardSondes: its serial, newest altitude, highest, first / last heard");
         CHECK(u.heardSondes(1e9, 120, 10).empty(), "heardSondes: nothing heard in the last 2 minutes");
         CHECK(t.heardSondes(1100, 1e9, 5).size() == 5 && t.heardSondes(1100, 1e9, 5)[0].serial == "S0000099", "heardSondes: bounded, newest first");
+    }
+    std::printf("5. b101 the calibration fragments survive a restart (vibe_rs41_calstore.h)\n");
+    {
+        char tmpl[] = "/tmp/vibe-rs41cal-XXXXXX";
+        const std::string dir = ::mkdtemp(tmpl) ? std::string(tmpl) : std::string("/tmp");
+        const std::string path = dir + "/.sondes-cal.dat";
+        const double T = 1.8e9;
+        vibers41tx::Sonde a(21); a.serial = "S6660001"; a.tempC = -20.5; a.frame0 = 51 * 40;   // ★ subframe k on frame k
+        vibers41tx::Sonde b(22); b.serial = "T6660002"; b.tempC = 14.0; b.frame0 = 51 * 40;
+        CHECK(std::memcmp(a.cal + 16 * 5, b.cal + 16 * 5, 16) != 0 || std::memcmp(a.cal + 16 * 7, b.cal + 16 * 7, 16) != 0, "the two sondes' calibrations differ");
+        auto frame = [](const vibers41tx::Sonde& s, int k) { auto fb = vibers41tx::frameClear(s, k); Frame f; f.len = 320; parse(fb.data(), f); f.statusFlags = 1; return f; };
+        {
+            CalStore cs; cs.setPath(path, T);
+            Tracker t; t.setCalStore(&cs);
+            for (int k = 0; k < 20; ++k) { t.add(frame(a, k), T + k); cs.flushIfDue(T + k); }          // 20 of A's 51
+            for (int k = 20; k < 30; ++k) { t.add(frame(b, k), T + k); cs.flushIfDue(T + k); }         // 10 of B's (others)
+            const std::string j = t.json(T + 30);
+            CHECK(has(j, "\"cal\":20") && has(j, "\"cal\":10") && !has(j, "\"temp\""), "partial sets, no temperature: %s", j.substr(0, 300).c_str());
+            CHECK(cs.writes() == 1, "one write in the first minute, not one per fragment (%llu)", (unsigned long long)cs.writes());
+            for (int k = 0; k < 20; ++k) t.add(frame(a, k), T + 31 + k);                                   // repeats: nothing new
+            CHECK(cs.flushIfDue(T + 120) && cs.writes() == 2, "a minute on: the 29 newer fragments written once (%llu)", (unsigned long long)cs.writes());
+            const uint64_t w = cs.writes();
+            for (int k = 0; k < 20; ++k) t.add(frame(a, k), T + 200 + k);
+            CHECK(!cs.flushIfDue(T + 400) && cs.writes() == w && !cs.dirty(), "fragments already held write nothing");
+            t.add(frame(a, 20), T + 401);
+            CHECK(cs.flush(T + 402) && cs.writes() == w + 1, "the stop writes what is new");
+            CHECK(cs.count("S6660001") == 21 && cs.count("T6660002") == 10, "held per serial: %d / %d", cs.count("S6660001"), cs.count("T6660002"));
+        }
+        struct stat st{}; ::stat(path.c_str(), &st);
+        std::printf("   the file: %lld bytes for 2 sondes\n", (long long)st.st_size);
+        CHECK(st.st_size == 8 + 2 * (long long)CalStore::kRec, "848 B a sonde (%lld)", (long long)st.st_size);
+        {   // ★ the RESTART: a new process — the table empty, the store read back
+            CalStore cs; cs.setPath(path, T + 600);
+            Tracker t; t.setCalStore(&cs);
+            t.add(frame(a, 21), T + 600);
+            std::string j = t.json(T + 600);
+            CHECK(has(j, "\"cal\":22,\"calOf\":51") && !has(j, "\"temp\""), "carries on at 22 of 51 after the restart: %s", j.substr(0, 200).c_str());
+            for (int k = 22; k < 51; ++k) { t.add(frame(a, k), T + 601 + k); cs.flushIfDue(T + 601 + k); }
+            j = t.json(T + 660);
+            CHECK(has(j, "\"cal\":51") && has(j, "\"temp\":-20.5"), "…to 51, and the PTU appears (−20.5 °C): %s", j.substr(0, 300).c_str());
+            CHECK(cs.writes() >= 1 && cs.count("S6660001") == 51, "the completed set written at once (%llu writes)", (unsigned long long)cs.writes());
+            t.add(frame(b, 31), T + 700);
+            j = t.json(T + 700);
+            const size_t bi = j.find("T6660002");
+            const std::string row = bi == std::string::npos ? std::string() : j.substr(bi, j.find("{\"serial\"", bi) - bi);
+            CHECK(has(row, "\"cal\":11") && !has(row, "\"temp\""), "the other sonde keeps its OWN 10 + 1 — never A's fragments: %s", row.substr(0, 160).c_str());
+        }
+        {   // ★ a restored copy of subframe 50 (the kill COUNTDOWN, run-time) is never shown as the countdown
+            CalStore cs; cs.setPath(path, T + 800);
+            Calibration c; CHECK(cs.seed("S6660001", c) == 51 && c.complete(), "the whole set seeds a new row");
+            CHECK(c.killCountdownS() == -1, "the restored countdown is not shown (only a live subframe 50)");
+            const Frame f0 = frame(a, 0);
+            CHECK(f0.ptuOk && std::fabs(temperature(c, f0.meas) - (-20.5)) < 0.05, "a restored whole set gives the right temperature");
+        }
+        {   // ★ bounds: rubbish refused, three days unheard dropped, a corrupt file reads as nothing
+            CalStore cs; cs.setPath(path, T + 3 * 86400 + 4000);
+            CHECK(cs.size() == 0, "three days unheard: dropped (%zu)", cs.size());
+            uint8_t z[16] = {0};
+            cs.note("bad", 3, z, T); cs.note("s1234567", 3, z, T); cs.note("S1234567", 51, z, T);
+            CHECK(cs.size() == 0, "an implausible serial or subframe is never kept");
+            if (FILE* f = std::fopen(path.c_str(), "wb")) { std::fputs("RSC1\xff\xff\xff\x7fgarbage", f); std::fclose(f); }
+            CalStore c2; c2.setPath(path, T);
+            CHECK(c2.size() == 0, "a corrupt file reads as nothing");
+        }
+        ::unlink(path.c_str()); ::unlink((path + ".lock").c_str()); ::rmdir(dir.c_str());
     }
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

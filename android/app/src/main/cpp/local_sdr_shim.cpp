@@ -1126,6 +1126,9 @@ static std::atomic<double> g_avBoostFrom{0.0};
  *  (vibe_rs41_service.h). The tune keys step the bands. No rate change. */
 static std::atomic<bool>   g_sdMode{false};
 static vibers41::Service   g_sd;
+/** ★★★ b101 the RS41 calibration fragments, by serial, kept across SONDES off/on, a row's eviction and a restart
+ *  (vibe_rs41_calstore.h): <gallery>/.sondes-cal.dat, at most a write a minute. */
+static vibers41::CalStore  g_sdCal;
 /* ★★★ VOR / ILS MAP MODE (V12, docs/v12/VOR-MAP.md — Stuart, 2026-11-24). A whole-radio, map-first mode treated as NDB is: the
  *  capture STEPS across 108–117.95 MHz window by window at the rate it runs at (never raised), every 50 kHz channel of a
  *  window decoded at once (vibe_vormap_service.h), each beacon named by its own ident off the air. No audio; the waterfall
@@ -32617,7 +32620,14 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             const double t = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
             std::string body;
             const char* status = "200 OK";
-            if (vsModeBlocked("hfdl")) body = "[]";
+            if (path.rfind("/addon/hfdl/trail/", 0) == 0) {
+                /* ★★★ b101 one datalink aircraft's TRAIL (Stuart 12-03): every fix HFDL / VDL2 / ACARS / ADS-C gave it in the
+                 *  last 24 h, with times (vibe_avi_service.h trailJson) — the maps draw the gaps between check-ins dashed. */
+                const std::string hex = path.substr(18, 8);
+                body = (vsModeBlocked("hfdl") && vsModeBlocked("avdata")) ? std::string("{\"type\":\"avi_trail\",\"pts\":[]}")
+                                                                           : vibeavi::sharedTracker().trailJson(hex, t);
+            }
+            else if (vsModeBlocked("hfdl")) body = "[]";
             else if (path == "/addon/hfdl/aircraft") body = vibeavi::sharedTracker().hfdlAircraftJson(t, t);
             else if (path == "/addon/hfdl/groundstations") body = vibeavi::sharedTracker().hfdlGroundStationsJson(t, t);
             else { status = "404 Not Found"; body = "{\"error\":\"unknown HFDL request\"}"; }
@@ -33054,7 +33064,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             size_t to = reqLine.find_first_of(" ?#", 16);
             if (to == std::string::npos) to = reqLine.size();
             const std::string hex = reqLine.substr(16, std::min<size_t>(to - 16, 8));
-            const std::string body = g_adsb.trail(hex);
+            std::string body = g_adsb.trail(hex);
+            /* ★★★ b101 (Stuart 12-03) an aircraft ADS-B has no line for — heard on HFDL / VDL2 / ACARS over several check-ins —
+             *  answers with its DATALINK trail (the same "pts", each with its time and source after the altitude), so every
+             *  map that already asks here (the AIR & SEA map's layer, the app's, the community map) draws it unchanged. */
+            if (body.find("],[") == std::string::npos && !(vsModeBlocked("hfdl") && vsModeBlocked("avdata"))) {
+                const double tw = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+                std::string d = vibeavi::sharedTracker().trailJson(hex, tw);
+                if (d.find("],[") != std::string::npos) body.swap(d);
+            }
             sock->sendstr("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\n"
                           "Cache-Control: no-store\r\nConnection: close\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body);
             sock->close(); return;
@@ -47625,6 +47643,15 @@ void LocalSdrShim::setGallery(const std::string& dir, double limitMb, bool publi
     // ★★★ b101 the datalink MESSAGE LOG's 24 h on disk (vibe_avi_msglog.h): beside the gallery, not inside its space — its own
     //     bound (96 MB, and never the disk's last 64 MB); read back the first time a message arrives or the list asks
     vibeavi::sharedTracker().setLogDir(dir.empty() ? std::string() : dir + "/.avmsgs");
+    // ★★★ b101 what had to be re-learnt from the air after a restart: the HFDL aircraft, stations heard and logons
+    //     (<gallery>/.hfdl/<radio>.state, vibe_avi_service.h setStateDir) and the RS41 calibration fragments
+    //     (<gallery>/.sondes-cal.dat, vibe_rs41_calstore.h) — both in RAM, written rarely (SD-card wear), on a clean stop too
+    vibeavi::sharedTracker().setStateDir(dir);
+    {
+        const double nowS = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+        g_sdCal.setPath(dir.empty() ? std::string() : dir + "/.sondes-cal.dat", nowS);
+        g_sd.tracker().setCalStore(&g_sdCal);
+    }
     // ★★★ b101 and the DIGITAL SPOTS' messages (vibe_digi_msglog.h) the same way: <gallery>/.digimsgs, its own bound (128 MB)
     vibedigi::sharedLog().setDir(dir.empty() ? std::string() : dir + "/.digimsgs");
     g.setLimitBytes(limitMb > 0 ? (uint64_t)(limitMb * 1024.0 * 1024.0) : 0);
@@ -52776,10 +52803,18 @@ void LocalSdrShim::stopLocked() {
     g_vormap.stop();   // ★ V12 …and the VOR map's decoder threads
     g_ais.stop();   // ★ AIS likewise (its day's log)
     g_av.stop();    // ★ …and the aircraft datalink's thread
-    g_sd.stop();    // ★ …and the sondes'
+    g_sd.stop();    // ★ …and the sondes' (★★★ b101 their calibration fragments written — Service::stop)
     posGalStop();   // ★★★ beta96 maps2 …and the day's sondes / VOR cards written once more (never left to a static destructor)
     impl->decoders_.shutdownAll();
     endWholeRadioModesForStop();
+    /* ★★★ b101 every HFDL decoder (listeners', background's) is down: the HFDL aircraft, stations and logons are written
+     *  once more (only if something changed since the last 5-minute write), so an update's restart loses none of them;
+     *  and the sonde fragments, in case SONDES was never on in this run but another radio's were merged in. */
+    {
+        const double nowS = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+        vibeavi::sharedTracker().saveState(nowS);
+        g_sdCal.flush(nowS);
+    }
     /* ★★★ beta92 THE STATION STORE'S LAST ROWS ARE WRITTEN BY THE STOP (docs/v12/SHUTDOWN-HANG.md): its final flush used to
      *  be its static destructor at exit — and the standalone server now ends without running those (main.cpp
      *  endProcessAfterStop: a library's finaliser held the Lenovo's exit for 8 s). Every decoder is down by here, so

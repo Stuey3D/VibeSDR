@@ -63,6 +63,13 @@ for (const id of Object.keys(A)) {
       // ★ the ADS-B trail is per RADIO: only the Pi 500's last V4 decodes ADS-B; everyone else knows nothing (empty pts)
       trailHits.push(id + u.pathname);
       const mine = id === 'pi500' && u.pathname.startsWith('/r/' + PI500_RADIOS[2] + '/') && u.pathname.endsWith('/4ca000');
+      // ★★★ b101 the XCover's HFDL keeps UAL917's DATALINK trail (every check-in of the last 24 h, each with its time)
+      if (id === 'xcover' && u.pathname.endsWith('/a1b2c3')) {
+        const n = Math.floor(Date.now() / 1000);
+        res.writeHead(200, h); res.end(JSON.stringify({ type: 'avi_trail', hex: 'a1b2c3', n: 4, of: 4,
+          pts: [[53.6, -40.0, null, n - 5400, 'HFDL'], [54.0, -36.0, null, n - 1700, 'HFDL'], [54.2, -34.5, 36000, n - 1500, 'HFDL'], [54.5, -30.2, null, n - 240, 'VDL2']] }));
+        return;
+      }
       // 0.3 NM steps west of Cambridge, a 60 NM hole (lost behind the hills — dashed), then on to the position
       const pts = mine ? [...Array.from({ length: 20 }, (_, i) => [51.2, -3.5 + i * 0.008, 30000 + i * 100]), ...Array.from({ length: 20 }, (_, i) => [51.95, -1.0 + i * 0.05, 35000])] : [];
       res.writeHead(200, h); res.end(JSON.stringify({ type: 'adsb_trail', hex: u.pathname.slice(-6), pts }));
@@ -369,9 +376,11 @@ try {
        `★ the SERVER's route wins and says where it came from ("${rt.line}" — ${rt.words}); the outside source not asked`);
     await sleep(400);
     tr = await js('window.__cmTrail');
-    ok(tr && tr.src === 'client' && tr.n === 3 && tr.gaps === 1 && tr.solid === 1 && tr.colour === '#c084fc' && trailHits.length === th0,
-       `no server trail for a datalink aircraft (none asked): the fixes since the map opened, the 21-min gap dashed, in HFDL's colour (${JSON.stringify(tr)})`);
-    ok(/since you opened the map/.test(await js(`document.querySelector('.maplibregl-popup [data-trk]').textContent`)), '…and the card says that is all it is');
+    ok(await until(`window.__cmTrail && window.__cmTrail.src === 'server'`, 8000), '★★★ b101 a datalink aircraft\'s TRAIL from the server that heard it');
+    tr = await js('window.__cmTrail');
+    ok(tr && tr.n >= 4 && tr.gaps === 2 && tr.solid >= 1 && tr.colour === '#c084fc' && trailHits.length > th0,
+       `every check-in of the day (from before the map opened), both gaps over 5 min dashed, in HFDL's colour (${JSON.stringify(tr)})`);
+    ok(/XCover portable’s datalink trail \(\d+ points\)/.test(await js(`document.querySelector('.maplibregl-popup [data-trk]').textContent`)), '…and the card says whose trail it is');
     await sleep(1200);
     await shot('community-aircraft-datalink-track.png');
     await js(`document.querySelector('.maplibregl-popup-close-button').click(); true`); await sleep(200);

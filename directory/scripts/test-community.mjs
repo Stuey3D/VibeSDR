@@ -251,13 +251,20 @@ console.log('== 3. an aircraft\'s route and track');
   ok(JSON.stringify(u1) === JSON.stringify(['https://pi-x.trycloudflare.com/r/r2/adsb/trail/4ca000', 'https://pi-x.trycloudflare.com/r/r1/adsb/trail/4ca000',
      'https://pi-x.trycloudflare.com/r/r3/adsb/trail/4ca000', 'https://one-x.trycloudflare.com/adsb/trail/4ca000']), `the trail: the radio that answered first, then the server's others, then the next receiver — at most ${CM.TRAIL_FETCH_MAX} (${u1.length})`);
   ok(u1.every((u) => !/vibeserver\.vibesdr\.net/.test(u)), '★★★ never the directory\'s Worker (the slug) — the server\'s own tunnel');
-  ok(CM.trailUrls(ac(['hfdl'], [{ sid: 'one' }]), servers, 'https:').length === 0 && CM.trailUrls(ac(['adsb'], [{ sid: 'slug' }]), servers, 'https:').length === 0
-     && CM.trailUrls({ kind: 'aircraft', key: 'a:r:GABC', modes: ['adsb'], d: { icao: '' }, heard: [{ sid: 'one' }] }, servers, 'https:').length === 0,
-     'no trail asked for a datalink-only aircraft, one without an ICAO address, or a server with no address of its own');
+  ok(JSON.stringify(CM.trailUrls(ac(['hfdl'], [{ sid: 'one' }]), servers, 'https:')) === JSON.stringify(['https://one-x.trycloudflare.com/adsb/trail/4ca000']),
+     '★★★ b101 a datalink-only aircraft\'s trail is asked too (the server answers with its HFDL / VDL2 fixes)');
+  ok(CM.trailUrls(ac(['adsb'], [{ sid: 'slug' }]), servers, 'https:').length === 0
+     && CM.trailUrls({ kind: 'aircraft', key: 'a:r:GABC', modes: ['hfdl'], d: { icao: '' }, heard: [{ sid: 'one' }] }, servers, 'https:').length === 0,
+     'no trail asked for one without an ICAO address, or a server with no address of its own');
   ok(CM.aircraftTableUrl(servers[1], 'https:') === 'https://pi-x.trycloudflare.com/vibeserver/aircraft.json?since=1800' && CM.aircraftTableUrl(servers[2], 'https:') === '',
      'the route table: the server\'s own tunnel (its door answers for every radio), the last 30 min');
   const tr = CM.parseTrail({ type: 'adsb_trail', hex: '4ca000', pts: [[51, 0, 35000], [51.01, 0.01, null], ['x', 1], [0, 0, 0]] });
   ok(tr.length === 2 && tr[0][2] === null, 'a server trail read (bad points dropped)');
+  // ★★★ b101 a DATALINK trail: each fix with its time — the gaps between check-ins dashed by TIME, every check-in drawn
+  const dlt = CM.parseTrail({ type: 'avi_trail', hex: 'a1b2c3', pts: [[54, -36, null, 1800000000, 'HFDL'], [54.1, -35.9, 35000, 1800000120, 'HFDL'], [54.5, -30.2, null, 1800001500, 'VDL2']] });
+  ok(dlt.length === 3 && dlt[0][2] === 1800000000 && dlt[2][2] === 1800001500, 'a datalink trail keeps each fix\'s time');
+  const dll = CM.trackLines(dlt, '#c084fc', 480);
+  ok(dll.filter((f) => f.properties.gap).length === 1 && dll.filter((f) => !f.properties.gap).length === 1, '…2 min apart solid, 23 min apart DASHED');
   // ★ the client's own fixes: bounded, aged out, the same fix not twice
   const T = 1800000000, tracks = new Map();
   const fix = (key, lat, lon, t) => ({ kind: 'aircraft', key, lat, lon, t });

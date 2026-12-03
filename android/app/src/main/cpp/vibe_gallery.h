@@ -822,6 +822,16 @@ public:
         uint64_t n = 0;
         for (const char* f : { "ais-ships.dat" }) { struct stat st{}; if (::stat(itemPath(dir, f).c_str(), &st) == 0 && S_ISREG(st.st_mode)) n += (uint64_t)st.st_size; }
         n += vibestations::Store::bytesIn(dir);   // ★ V12 beta90 the station store's day files (a 16th of the space at most)
+        // ★★★ b101 the RS41 calibration fragments and each radio's HFDL state (≤ ~0.4 MB + a few tens of KB a radio)
+        { struct stat st{}; if (::stat((dir + "/.sondes-cal.dat").c_str(), &st) == 0 && S_ISREG(st.st_mode)) n += (uint64_t)st.st_size; }
+        if (DIR* dp = ::opendir((dir + "/.hfdl").c_str())) {
+            while (dirent* e = ::readdir(dp)) {
+                if (e->d_name[0] == '.') continue;
+                struct stat st{};
+                if (::stat((dir + "/.hfdl/" + e->d_name).c_str(), &st) == 0 && S_ISREG(st.st_mode)) n += (uint64_t)st.st_size;
+            }
+            ::closedir(dp);
+        }
         // ★ V12 beta92 the shared day items' card states (vibe_gallery_shared.h, <dir>/.shared/*.state)
         if (DIR* dp = ::opendir((dir + "/.shared").c_str())) {
             while (dirent* e = ::readdir(dp)) {

@@ -11,6 +11,7 @@
 //     (vibe_rs41.h humidity / pressureHpa — UNVERIFIED ON AIR, RS41.md).
 #pragma once
 #include "vibe_rs41_rx.h"
+#include "vibe_rs41_calstore.h"   // ★★★ b101 the calibration fragments survive a restart
 #include "vibe_map_ceiling.h"
 
 #include <algorithm>
@@ -111,12 +112,18 @@ public:
             rows_.emplace_back();
             r = &rows_.back();
             r->serial = f.serial; r->kind = f.kind; r->first = now;
+            // ★★★ b101 an RS41 heard before (this run, or before a restart / an update): its calibration carries on
+            if (store_ && !std::strcmp(f.kind, "RS41")) store_->seed(f.serial, r->cal);
         }
         r->last = now; ++r->frames; r->frameNo = f.frameNo; r->hz = f.hz; r->snr = f.snrDb; r->rsFixed = f.rsFixed;
         if (std::isfinite(f.batteryV)) r->battery = f.batteryV;
         r->encrypted = r->encrypted || f.encrypted;
         if (!f.model.empty()) r->model = f.model;
-        if (f.calIndex >= 0) r->cal.add(f.calIndex, f.cal);
+        if (f.calIndex >= 0) {
+            r->cal.add(f.calIndex, f.cal);
+            // ★★★ b101 kept by serial (a proven frame only — the receiver hands nothing else over); written at most once a minute
+            if (store_ && !std::strcmp(f.kind, "RS41")) store_->note(f.serial, f.calIndex, f.cal, now);
+        }
         if (f.statusFlags >= 0) r->flags = f.statusFlags;
         if (f.pcbTempC > -100 && f.pcbTempC < 100) r->pcbT = f.pcbTempC;
         if (!std::strcmp(f.kind, "RS41")) { const std::string tn = r->cal.typeName(); if (!tn.empty()) r->model = tn; }   // ★ b101 the sonde's own type
@@ -159,6 +166,10 @@ public:
         }
     }
     void clear() { std::lock_guard<std::mutex> lk(m_); rows_.clear(); frames_ = 0; }
+    /** ★★★ b101 where RS41 calibration fragments are kept across restarts (vibe_rs41_calstore.h); null = this table only
+     *  (tests, the benchmark — never the server's file). */
+    void setCalStore(CalStore* s) { std::lock_guard<std::mutex> lk(m_); store_ = s; }
+    CalStore* calStore() { std::lock_guard<std::mutex> lk(m_); return store_; }
     uint64_t frames() { std::lock_guard<std::mutex> lk(m_); return frames_; }
     size_t size() { std::lock_guard<std::mutex> lk(m_); return rows_.size(); }
     /** ★★ V12 beta94 THE COMMUNITY MAP (vibe_community.h): the sondes with a position, heard within `maxAge` s, newest first,
@@ -281,6 +292,7 @@ private:
     std::mutex m_;
     std::vector<SondeRow> rows_;
     uint64_t frames_ = 0;
+    CalStore* store_ = nullptr;
 };
 
 // ── The service ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -301,6 +313,8 @@ public:
         cv_.notify_all();
         if (worker_.joinable()) worker_.join();
         rx_.reset();
+        // ★★★ b101 SONDES off, or the server stopping (an update): the calibration fragments not yet written go now
+        if (CalStore* cs = tr_.calStore()) cs->flush(now_());
     }
     bool running() { std::lock_guard<std::mutex> lk(mtx_); return run_; }
     /** From the DSP thread: copy and return. Over half a second queued (at most 2 M samples), the OLDEST block goes. */
@@ -359,6 +373,7 @@ private:
                 for (size_t i = 0; i < b.size(); i += 4, ++seen) if (std::fabs(b[i].real()) > 0.93f || std::fabs(b[i].imag()) > 0.93f) ++clip;
                 const double t = now_();
                 rx_->feed(b.data(), b.size(), [&](const Frame& f) { tr_.add(f, t); ++msgs_; });
+                if (CalStore* cs = tr_.calStore()) cs->flushIfDue(t);   // ★★★ b101 at most a write a minute (+ a set completing)
                 std::vector<Receiver::ChanInfo> ch = rx_->channels();
                 lk.lock();
                 chans_.swap(ch);
