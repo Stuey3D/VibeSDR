@@ -609,6 +609,7 @@ struct Skimmer::Impl {
          *  never counted again as the other's (VIBE_CW_NN_SHARE=1 merges them, an experiment). */
         std::unique_ptr<nn::Stream> nn;
         std::string nnWord; std::vector<std::string> nnWords;
+        std::vector<float> nnConf;   ///< ★ 12-03 the net's confidence in each of nnWords (cw_nn.h takeWordConf)
         std::map<std::string, int> nnCount;
         std::map<std::string, std::pair<std::string, uint64_t>> nnOwned;
         bool overHold = false; uint64_t holdSince = 0;       // ★ a confirmed signal whose keying stopped looking like Morse, since when (0 = it does)
@@ -780,6 +781,7 @@ struct Skimmer::Impl {
             s->firstMs = s->lastMs = now();
             for (int i = 0; i < kLanes; ++i) initLane(s->lane[i], kLaneSpec[i], 2.0f * m);
             sigs.push_back(std::move(s));
+            sigLog(*sigs.back(), 'B');
         }
     }
 
@@ -827,10 +829,11 @@ struct Skimmer::Impl {
     void nnEndWord(Sig& s) {
         if (s.nnWord.empty()) return;
         const std::string w = s.nnWord; s.nnWord.clear();
+        const float wc = s.nn ? s.nn->takeWordConf() : 1.0f;
         for (const auto& piece : nnUnglue(w))
             for (const auto& p : deglue(piece)) {
-                s.nnWords.push_back(p);
-                if (s.nnWords.size() > 8) s.nnWords.erase(s.nnWords.begin());
+                s.nnWords.push_back(p); s.nnConf.push_back(wc);
+                if (s.nnWords.size() > 8) { s.nnWords.erase(s.nnWords.begin()); s.nnConf.erase(s.nnConf.begin()); }
                 static const bool wl = std::getenv("VIBE_CW_WORDLOG") != nullptr;
                 if (wl) std::fprintf(stderr, "WN,%lld,%d,%.0f,%s\n", (long long)now(), s.id, rfNow(s), p.c_str());
                 checkCall(s, 1);
@@ -1495,6 +1498,7 @@ struct Skimmer::Impl {
         if (std::getenv("CW_CONF")) { const Lane& q = s.bestLane(); std::fprintf(stderr, "CONF %+.0f Hz %.0f WPM epc %.2f lm %.2f (%u)\n", offsetOf(w0 + s.bin), 1.2 / (q.unit * hopSec), q.recentEpc, q.lmAvg, q.lmN); }
 #endif
         s.confirmed = true;
+        sigLog(s, 'C');
         Lane& l = s.lane[s.best];
         s.callCount.clear();
         for (Lane& x : s.lane) { x.rd.reset(); x.word.clear(); x.words.clear(); readerCentres(x); }
@@ -1521,6 +1525,36 @@ struct Skimmer::Impl {
         l.buffering = false; l.ov.clear();
         for (auto& x : s.lane) { x.runs.clear(); x.runs.shrink_to_fit(); }
         drain(s, s.best);   // ★ shown in one piece, its words counted toward a spot
+    }
+    /** ★★ V12 12-03 A TENTATIVE'S TEXT, READ AS IT GOES. A signal that never confirmed was never read: its runs were
+     *  kept only for confirm()'s re-decode. In a contest that is most WEAK CALLERS — a station sends its call once or twice
+     *  (2–5 s) and stops, never the 20 marks / 8 characters confirmation asks for (the CQ WW recording: 38 % of M9PSY's
+     *  ≤ 3 dB calls had only a tentative signal under them, 10 % above 12 dB). Here its best lane's runs are decoded once,
+     *  with the timing it learnt, into words that are NEVER shown and never spotted. ★ MEASUREMENT ONLY (the WT lines of
+     *  VIBE_CW_WORDLOG, at a tentative's drop): on the CQ WW recording only 26 of M9PSY's lost calls were read there, the
+     *  SCP calls read were 87 % right (92 % on two tentatives), and a tentative almost never coincided with a runner's
+     *  echo of the same call — not a spotting path. Returns the words. A few hundred runs, once, logging only. */
+    std::vector<std::string> readTentative(Sig& s) {
+        std::vector<std::string> out;
+        Lane& l = s.lane[s.best];
+        if (l.runs.size() < 6) return out;
+        l.rd.reset(); l.word.clear(); readerCentres(l);
+        for (const Run& r : l.runs) {
+            const float L = (float)r.len;
+            if (r.mark) { l.rd.mark(pDashOf(l, L)); if (L > 2.5f * l.cDash) l.rd.spoil(); continue; }
+            float pE, pC, pW; gapProbs(l, L, pE, pC, pW);
+            l.rd.gap(pE, pC, pW);
+            if (L > readerFlushLen(l) && !l.rd.idle()) l.rd.flush();
+        }
+        l.rd.flush();
+        std::string w;
+        for (char c : l.rd.take() + " ") {
+            if (c != ' ') { if (w.size() < 24) w += c; continue; }
+            if (w.empty()) continue;
+            for (const auto& p : deglue(w)) out.push_back(p);
+            w.clear();
+        }
+        return out;
     }
     /** How much a lane's keying looks like Morse at its speed — what chooses the lane shown. */
     float laneScore(const Lane& l) const {
@@ -1580,6 +1614,32 @@ struct Skimmer::Impl {
         const double r = owner->rfOf ? owner->rfOf(s.id, off) : 0.0;
         return std::isfinite(r) && r > 0 ? r : off;
     }
+    /** ★ V12 12-03 THE SIGNAL LOG (VIBE_CW_SIGLOG=1, the scoring tools only — off, one cached bool): each signal's birth
+     *  (tentative), confirmation and drop, with where it is and its SNR — so the bench can say at WHICH stage a weak station
+     *  is lost (never detected, never confirmed, read but not spotted). SG,utc ms,id,RF Hz,event (B/C/D),SNR (cluster scale). */
+    static bool sigLogOn() { static const bool on = std::getenv("VIBE_CW_SIGLOG") != nullptr; return on; }
+    void sigLog(Sig& s, char ev, unsigned why = 0) {
+        if (!sigLogOn()) return;
+        const double off = preciseOffset(s), rf = owner->rfOf ? owner->rfOf(s.id, off) : off;
+        const Lane& l = s.bestLane();
+        std::fprintf(stderr, "SG,%lld,%d,%.0f,%c,%.1f,%d,%u,%d,%u,%u,%.2f,%.2f,%.2f,%.1f\n", (long long)now(), s.id, rf, ev,
+                     ev == 'B' ? (float)(10.0 * std::log10(std::max(1e-3, (double)M[(size_t)s.bin] / std::max(1e-30f, noiseAt(s.bin)))) - kReportRefDb) : snrOf(s),
+                     s.confirmed ? 1 : 0, why, l.nMarks, l.valid, l.chars, l.valid ? (double)l.elems / l.valid : 0.0, l.recentEpc, l.contrast(), wpmOf(s));
+    }
+    /** ★ (the signal log only) which of morseLike's tests the lane fails, as bits — the same tests, in the same order */
+    unsigned morseWhy(const Lane& l) const {
+        unsigned m = 0;
+        if (l.nMarks < 20) m |= 1; if (l.valid < 8) m |= 2; if (!l.markSep) m |= 4;
+        const float ratio = l.dashC / std::max(1e-6f, l.dotC);
+        if (ratio < 2.4f || ratio > 6.0f) m |= 8; if (l.markSpread > 0.45f) m |= 16;
+        if (l.unit < l.uLo * 0.8f || l.unit > l.uHi * 1.25f) m |= 32;
+        if ((float)l.elems < 2.2f * (float)l.valid || l.recentEpc < 2.2f) m |= 64;
+        if (fastLane(l) && ((float)l.elems < 2.5f * (float)l.valid || l.recentEpc < 2.5f)) m |= 128;
+        if (fastLane(l) && (l.lmN < 8 || l.lmAvg > 5.5f)) m |= 256;
+        if (l.contrast() < 3.0) m |= 512;
+        if (!((float)l.valid >= 0.8f * (float)l.chars)) m |= 1024;
+        return m;
+    }
     /** `reader` 0 = the classical reader (the best lane's words), 1 = the neural reader (s.nnWords) — the same rules; the
      *  neural one has its own copy counts and signed calls, and none of the lanes' own evidence (agreement, alternatives). */
     void checkCall(Sig& s, int reader = 0) {
@@ -1637,6 +1697,34 @@ struct Skimmer::Impl {
                     if (v.size() >= 8) v.erase(v.begin());
                     v.emplace_back(hz, tn);
                 }
+            }
+        }
+        /* ★★ V12 12-03 A CONFIDENT NEURAL READ (cw_nn.h takeWordConf): the net's least sure character of the call word, as
+         *  read. Scored on the CQ WW recording (v8c, distinct calls, every rule's state as live): an SCP call the net read in
+         *  CQ / TEST / DE at ≥ 0.9 was right 112/113 (TEST), 106/108 (DE), 17/17 (CQ) on ONE read and 167/167 on two — where
+         *  all its reads of SCP calls were 91–92 % on one. So a confident read of an SCP call counts ONE COPY MORE (two
+         *  confident reads reach the contest's three). ★ Only the exact word read (a call the rules then trim or repair
+         *  gets no bonus); never a non-SCP call (5–20 % right however sure the net was — it is confidently wrong about word
+         *  ends). ON at 0.9 (gate, v8c): CQ WW 421 calls 99.0 % → 424 at 99.3 %, M9PSY's 184 → 188 (a bust gone: the real
+         *  call got in first); the HELD-OUT 20 m day (12-02, 170 min, never trained or tuned on) 160 → 179 of M9PSY's 445,
+         *  no new bust or unverified call. 0.95 / 0.98 measured: fewer calls, no cleaner. The classical reader alone is
+         *  byte-identical (no NN, no bonus). VIBE_CW_NNCONF=0 = the old rules.
+         *  ✗ MEASURED AND REJECTED, OFF: VIBE_CW_NNRPT=<p> one caller echo enough at ≥ p (0.995: 98.7 %, YU7FY / SP9BRP);
+         *  VIBE_CW_NNONE=<p> one confident read is a spot (CQ WW +1 call; held-out 0.99: +7 calls but 2 busts + 2 unverified,
+         *  98.5 → 97.1 %). */
+        static const float kNnConf = [] { const char* e = std::getenv("VIBE_CW_NNCONF"); return e ? (float)std::atof(e) : 0.9f; }();
+        static const float kNnRpt = [] { const char* e = std::getenv("VIBE_CW_NNRPT"); return e ? (float)std::atof(e) : 0.0f; }();
+        static const float kNnOne = [] { const char* e = std::getenv("VIBE_CW_NNONE"); return e ? (float)std::atof(e) : 0.0f; }();
+        std::string confCall; bool confOne = false;
+        if (reader == 1 && cfg.callBook && CallBookRules::fresh() && (kNnConf > 0 || kNnRpt > 0 || kNnOne > 0) && CallBook::shared().scp(call)) {
+            float wc = -1.0f;
+            const size_t nw = std::min(s.nnWords.size(), s.nnConf.size());
+            if (how == "RPT") { if (nw >= 2 && s.nnWords[nw - 2] == call) wc = s.nnConf[nw - 2]; }
+            else for (size_t i = nw; i-- > 0;) if (s.nnWords[i] == call) { wc = s.nnConf[i]; break; }
+            if (how == "RPT") { if (kNnRpt > 0 && wc >= kNnRpt) oneEcho = true; }
+            else {
+                if (kNnConf > 0 && wc >= kNnConf) confCall = call;
+                if (kNnOne > 0 && wc >= kNnOne) { confCall = call; confOne = true; }   // ★ (experiment) one read is a spot
             }
         }
         // ★★ 11-30 LANE AGREEMENT: another lane read this same call within 3 s (before this one) → one more copy, once a word
@@ -1744,8 +1832,10 @@ struct Skimmer::Impl {
             } else need = std::max(need, book.copiesNeeded(call, t, cfg.spotRepeats));
         }
         if (how == "CQ" || how == "DE" || how == "TEST") { auto& o = owned[call]; o.first = how; o.second = hopN; if (owned.size() > 16) owned.erase(owned.begin()); }
+        if (!confCall.empty() && confCall == call) agreeBonus = 1;   // ★★ 12-03 a confident neural read (above)
         int n = ++count[call];
         if (agreeBonus) n = ++count[call];
+        if (confOne && confCall == call && n < need) n = need;
         // ★★ V12 11-30 copies at this FREQUENCY count too (a signal dropped between CQs loses its own count)
         // ★★ V12 12-02 the neural reader's per-frequency copies in their own scope (top bit set): never the classical reader's
         const uint64_t copyScope = (reader && !nnShare) ? (scope | (1ULL << 63)) : scope;
@@ -1761,9 +1851,11 @@ struct Skimmer::Impl {
         if (idlog && cfg.callBook) {
             std::string ctx;   // ★ the best lane's last words (the context the call was read in), '|'-joined
             for (const auto& w : words) { if (!ctx.empty()) ctx += '|'; ctx += w; }
-            std::fprintf(stderr, "ID%s,%lld,%s,%.0f,%d,%d,%s,%d,%d,%d,%d,%.1f,%s,%.0f\n", reader ? "N" : "", (long long)t, call.c_str(), hz, n, need, how.c_str(),
+            std::string cc;   // ★ 12-03 the neural reader's confidence in each of those words, '|'-joined
+            if (reader) for (float c : s.nnConf) { char b[16]; std::snprintf(b, sizeof b, "%s%.3f", cc.empty() ? "" : "|", c); cc += b; }
+            std::fprintf(stderr, "ID%s,%lld,%s,%.0f,%d,%d,%s,%d,%d,%d,%d,%.1f,%s,%.0f,%s\n", reader ? "N" : "", (long long)t, call.c_str(), hz, n, need, how.c_str(),
                          book.known(call, t) ? 1 : 0, book.scp(call) ? 1 : 0, book.contestBand(scope, hz, t) ? 1 : 0,
-                         s.confirmed ? 1 : 0, snrOf(s), ctx.c_str(), wpmOf(s));
+                         s.confirmed ? 1 : 0, snrOf(s), ctx.c_str(), wpmOf(s), cc.c_str());
         }
         if (n < need || !s.confirmed) return;
         auto it = s.callSpotted.find(call);
@@ -1900,6 +1992,7 @@ struct Skimmer::Impl {
             if (gone.size() > 300) gone.pop_back();
         }
         if (s.nn) { nnEndWord(s); --nnActive; }   // ★ its last word, then its place for another signal
+        sigLog(s, 'D');
         sigs.erase(sigs.begin() + (long)i);
     }
     /** ★★ WHICH LANE IS SHOWN — and the hand-over happens only at a WORD BOUNDARY in both lanes (neither has a character
@@ -1983,6 +2076,7 @@ struct Skimmer::Impl {
             if (s.hfill >= kHist && (!s.ghostChecked || hopN - s.lastGhostCheck >= hopsFor(2.0))) {
                 s.lastGhostCheck = hopN;
                 if (isNotCw(s)) {
+                    sigLog(s, 'G');
                     ++ghosts; hold.push_back({ s.bin, hopN + hopsFor(10.0) });
                     dropSig(i, false); continue;
                 }
@@ -2009,6 +2103,11 @@ struct Skimmer::Impl {
                             l.dashC / std::max(1e-3f, l.dotC), l.markSpread, 1.2 / (l.unit * hopSec), l.contrast(), l.quality, laneScore(l), l.text.c_str());
                     }
 #endif
+                if (sigLogOn()) sigLog(s, flat ? 'F' : 'T', morseWhy(s.bestLane()) | (s.ghostChecked ? 0u : 0x8000u));
+                {
+                    static const bool wl = std::getenv("VIBE_CW_WORDLOG") != nullptr;
+                    if (wl && !flat) for (const auto& w : readTentative(s)) std::fprintf(stderr, "WT,%lld,%d,%.0f,%lld,%s\n", (long long)now(), s.id, rfNow(s), (long long)(s.firstMs), w.c_str());
+                }
                 ++tentDropped; hold.push_back({ s.bin, hopN + hopsFor(3.0) }); dropSig(i, false); continue;
             }
             // ★★ A confirmed signal that has STOPPED looking like Morse — its station went, and what is left in the bin is
