@@ -52,6 +52,9 @@ let stopFollowing: () => void = () => {};
 let lastUpdates: UpdateState | null = null;
 let lastOffered: string[] = [];
 let betaBusy = false;
+/** ★ b101: a maintenance job is running from one of the buttons above #actLog — they are held, and the pressed one
+ *  says what it is doing, until it finishes (refresh() leaves the update button's label alone meanwhile). */
+let actBusy = false;
 /** Called once when the action being followed in #actLog finishes, whichever way. */
 let onActionFinished: (() => void) | null = null;
 let password = '';
@@ -2037,7 +2040,8 @@ async function refresh() {
       const t = offered.includes('update') ? updateOfferText(u) : '';
       if (line) { line.textContent = t; line.hidden = !t; }
       const ub = document.getElementById('actUpdate');
-      if (ub) ub.textContent = updateButton(offered.includes('update-stable') ? u : null).label;
+      // ★ b101: not while it says UPDATING… — the poll must not relabel a button mid-job
+      if (ub && !actBusy) ub.textContent = updateButton(offered.includes('update-stable') ? u : null).label;
     }
 
     // ★ The note explained a short page. The page is no longer short — only the visitor MAP is
@@ -2196,12 +2200,12 @@ async function mapglDetailClick(msg: (id: string, text: string) => void) {
   try {
     await post('action', { action });
     // ★ A download reports itself in the row (the progress), so nothing here would stay true.
-    msg('actMsg', action === 'mapgl-detail-remove' ? 'High Detail Maps removed.' : '');
+    msg('mapglMsg', action === 'mapgl-detail-remove' ? 'High Detail Maps removed.' : '');
   } catch (e) {
     console.error(`High Detail Maps: ${action} failed`, e);
     // ★ The server's own sentence ("the High Detail Maps are already downloading"), as a sentence.
     const m = String((e as Error).message || 'the server refused');
-    msg('actMsg', m.charAt(0).toUpperCase() + m.slice(1) + (/[.!?]$/.test(m) ? '' : '.'));
+    msg('mapglMsg', m.charAt(0).toUpperCase() + m.slice(1) + (/[.!?]$/.test(m) ? '' : '.'));
     if (btn) btn.disabled = false;
   }
   // ★ Show the server's answer now rather than at the next 2-second tick.
@@ -2242,7 +2246,8 @@ function renderAdsbData(d: any) {
   const t = document.getElementById('adsbDataText'); if (t) t.textContent = sentence;
   const chk = document.getElementById('adsbDataCheck') as HTMLButtonElement | null;
   // ★ no button that can only fail (AGENTS.md): a server with no downloader gets none
-  if (chk) { chk.hidden = d.available === false; chk.disabled = !!d.busy; }
+  // ★ b101: the button says it is working while the server checks (Mac Ha 12-03: a button that only greys reads as dead)
+  if (chk) { chk.hidden = d.available === false; chk.disabled = !!d.busy; chk.textContent = d.busy ? 'CHECKING\u2026' : 'CHECK NOW'; }
   const upd = document.getElementById('adsbDataUpd') as HTMLInputElement | null;
   if (upd) { upd.checked = !!d.updates; upd.disabled = d.available === false; }
   const c = document.getElementById('adsbImgCount'); if (c) c.textContent = counts;
@@ -2256,11 +2261,11 @@ function renderAdsbData(d: any) {
 }
 
 async function adsbDataAction(action: string, done: string, msg: (id: string, text: string) => void) {
-  try { await post('action', { action }); msg('actMsg', done); }
+  try { await post('action', { action }); msg('adsbMsg', done); }
   catch (e) {
     console.error(`aircraft data: ${action} failed`, e);
     const m = String((e as Error).message || 'the server refused');
-    msg('actMsg', m.charAt(0).toUpperCase() + m.slice(1) + (/[.!?]$/.test(m) ? '' : '.'));
+    msg('adsbMsg', m.charAt(0).toUpperCase() + m.slice(1) + (/[.!?]$/.test(m) ? '' : '.'));
   }
   try { adsbShown = ''; renderAdsbData((await get('status')).adsbData ?? null); }
   catch (e) { console.error('aircraft data: status after the action could not be read', e); }
@@ -2270,19 +2275,19 @@ async function adsbDataAction(action: string, done: string, msg: (id: string, te
  *  safely (vibe_adsb_images_install.h) and answers with "Installed N logos and M silhouettes (K skipped: …)". */
 async function adsbImgUpload(msg: (id: string, text: string) => void) {
   const f = (document.getElementById('adsbImgFile') as HTMLInputElement | null)?.files?.[0];
-  if (!f) { msg('actMsg', 'Choose a .zip of logos or silhouettes first.'); return; }
-  if (f.size > 64 * 1048576) { msg('actMsg', 'That zip is larger than 64 MB — split it, or remove what is not images.'); return; }
+  if (!f) { msg('adsbMsg', 'Choose a .zip of logos or silhouettes first.'); return; }
+  if (f.size > 64 * 1048576) { msg('adsbMsg', 'That zip is larger than 64 MB — split it, or remove what is not images.'); return; }
   const kind = (document.getElementById('adsbImgKind') as HTMLSelectElement | null)?.value || 'auto';
   const go = document.getElementById('adsbImgGo') as HTMLButtonElement | null;
   if (go) go.disabled = true;
-  msg('actMsg', `Uploading ${f.name} (${Math.max(1, Math.round(f.size / 1048576))} MB)…`);
+  msg('adsbMsg', `Uploading ${f.name} (${Math.max(1, Math.round(f.size / 1048576))} MB)…`);
   try {
     const r = await fetch(`${base()}/vibeserver/admin/adsb-images?${await q()}&kind=${encodeURIComponent(kind)}`, { method: 'POST', body: f });
     const j = await r.json().catch(() => ({}));
-    msg('actMsg', String(j.message || j.error || `HTTP ${r.status}`));
+    msg('adsbMsg', String(j.message || j.error || `HTTP ${r.status}`));
   } catch (e) {
     console.error('aircraft data: logo zip upload failed', e);
-    msg('actMsg', 'The upload did not reach the server.');
+    msg('adsbMsg', 'The upload did not reach the server.');
   }
   if (go) go.disabled = false;
   try { adsbShown = ''; renderAdsbData((await get('status')).adsbData ?? null); }
@@ -2370,7 +2375,7 @@ export function initAdmin(getHost: () => string, getPassword: () => string) {
   $('adminPanelClose')?.addEventListener('click', closeAdmin);
   // ★ Back (Escape, Backspace, a pad's back) closes it, like every other panel here — registered in openAdmin.
 
-  const msg = (id: string, text: string) => { const el = $(id); el.textContent = text; };
+  const msg = (id: string, text: string) => { const el = document.getElementById(id); if (el) el.textContent = text; };
 
   // ── Blocking ────────────────────────────────────────────────────────────────────────────
   $('banAdd')?.addEventListener('click', async () => {
@@ -2466,21 +2471,100 @@ export function initAdmin(getHost: () => string, getPassword: () => string) {
   // ★★ THE DESTRUCTIVE ONES ASK FIRST, AND NAME THE COST IN LISTENERS. "Reboot?" is a question
   //    about a machine; "reboot, disconnecting 6 listeners?" is a question about people, and it
   //    is the one the owner actually wants to be asked.
+  let logTimer = 0;
+  stopFollowing = () => {
+    window.clearInterval(logTimer); logTimer = 0;
+    // ★ b101: closing the panel mid-job must not leave the buttons held for the next open, with nothing following
+    if (actBusy) jobDone();
+  };
+
+  // ── ★★★ b101 THE BUTTON SAYS IT IS WORKING, AND ITS OUTPUT IS IN VIEW ────────────────────────────────────
+  //   Mac Ha (Discord, 2026-12-03): ticked beta updates, pressed UPDATE VIBESERVER, "nothing happening". It was
+  //   working — the output box had drifted to the very foot of a panel that had grown maps, aircraft data and logos
+  //   beneath these buttons (Stuart: "that menu has become bigger so the terminal has moved away from the buttons
+  //   that control it"). Now #actLog sits DIRECTLY under the buttons (index.html), a press shows it at once with a
+  //   waiting line and brings it into view, the pressed button reads UPDATING… / CHECKING…, and every button that
+  //   writes to the same root helper is held until the job ends (one helper, one job at a time). The other
+  //   sections' jobs (maps, aircraft data, logos, schedule, notice, learned stations) answer on a line of their own
+  //   beside their own buttons, never here.
+  const LOG_BUTTONS = ['actUpdateCheck', 'actUpdate', 'actUpdateAll', 'actRestart', 'actReboot', 'actDiag'];
+  const BUSY_LABEL: Record<string, string> = {
+    'update-check': 'CHECKING…', update: 'UPDATING…', 'update-stable': 'GOING BACK TO STABLE…',
+    'update-all': 'UPDATING ALL PACKAGES…', restart: 'RESTARTING…', reboot: 'REBOOTING…',
+    diagnostics: 'PREPARING…',
+  };
+  let busyBtn: HTMLElement | null = null, busyWas = '';
+  const holdButtons = (btnId: string | null, action: string) => {
+    actBusy = true;
+    for (const id of LOG_BUTTONS) { const b = document.getElementById(id) as HTMLButtonElement | null; if (b) b.disabled = true; }
+    busyBtn = btnId ? document.getElementById(btnId) : null;
+    if (busyBtn) {
+      busyWas = busyBtn.textContent ?? '';
+      busyBtn.textContent = BUSY_LABEL[action] ?? 'WORKING…';
+      busyBtn.classList.add('aBusy');
+    }
+  };
+  const releaseButtons = () => {
+    actBusy = false;
+    for (const id of LOG_BUTTONS) { const b = document.getElementById(id) as HTMLButtonElement | null; if (b) b.disabled = false; }
+    if (busyBtn) { busyBtn.textContent = busyWas; busyBtn.classList.remove('aBusy'); busyBtn = null; }
+    // ★ the update button's label is the server's again (it may now offer nothing, or BACK TO STABLE)
+    void refresh();
+  };
+  /** The job is over, whichever way: release the buttons, then whoever was waiting (the beta tick-box). */
+  const jobDone = () => {
+    const fin = onActionFinished; onActionFinished = null;
+    releaseButtons();
+    fin?.();
+  };
+  /** ★ 'nearest': no jump when it is already on screen; on a phone it brings the box up under the thumb. */
+  const showLog = () => {
+    // ★ after this frame's layout (the box has just been un-hidden); a timeout, so it also runs in a background tab
+    window.setTimeout(() => {
+      const box = $('actLog');
+      (box.hidden ? $('actMsg') : box).scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    }, 0);
+  };
+
   /** ★★ FOLLOW THE ACTION'S OUTPUT until the server says it has finished.
    *  ★ Polled SEPARATELY from the main refresh, and faster: an apt run prints in bursts and the
    *    2 s page poll would make it look frozen between them. It stops itself when the action
-   *    ends, so nothing keeps polling once there is nothing to watch. */
-  let logTimer = 0;
-  stopFollowing = () => { window.clearInterval(logTimer); logTimer = 0; };
-  /** @param before what the log said BEFORE the request — the previous action's output, which
-   *  the server only replaces once the helper starts. Seeing it again is "not started yet". */
-  const followLog = (before = '') => {
+   *    ends, so nothing keeps polling once there is nothing to watch.
+   *  ★★★ b101 THE SERVER RESTARTS UNDER AN UPDATE. Fitting a new VibeServer restarts the service, so for some seconds
+   *      every request fails — and the follower used to swallow that in silence, which is exactly when the panel
+   *      looked dead. Now the line says VibeServer is restarting, the follower keeps going until it answers again
+   *      (the root helper and its log carry on regardless), and when a new version was fitted the page RELOADS itself
+   *      so the owner is running the client that version serves, not the old one talking to the new server.
+   *  @param before what the log said BEFORE the request — the previous action's output, which
+   *  the server only replaces once the helper starts. Seeing it again is "not started yet".
+   *  @param installedBefore the version this server ran before the job (status.updates.installed). */
+  const followLog = (before = '', action = '', installedBefore = '') => {
     const box = $('actLog');
     window.clearInterval(logTimer);
-    let idleRounds = 0;
-    const tick = async () => {
+    let idleRounds = 0, down = 0, wentAway = false, inFlight = false;
+    const stop = () => { window.clearInterval(logTimer); logTimer = 0; };
+    const step = async () => {
       let j: any;
-      try { j = await get('maintenance-log'); } catch { return; }
+      try { j = await get('maintenance-log'); }
+      catch {
+        // ★ two misses in a row (~2 s) is the server going away, not a blip
+        if (++down === 2) {
+          wentAway = true;
+          msg('actMsg', action === 'restart'
+            ? 'VibeServer is restarting — this line says when it is back.'
+            : 'VibeServer is restarting to fit the new version — this panel carries on by itself when it is back.');
+        }
+        // ★ five minutes with no answer: stop polling a silent address, and say what to do
+        if (down > 330) {
+          stop();
+          msg('actMsg', 'VibeServer has not answered for five minutes. Reload this page to see whether it is back; '
+                      + 'if it is not, the machine may need restarting.');
+          jobDone();
+        }
+        return;
+      }
+      if (wentAway && down > 0) msg('actMsg', 'VibeServer is back — following the rest of the job…');
+      down = 0;
       let text = String(j.text ?? '');
       // ★★★ THE PREVIOUS RUN'S LOG IS NOT THIS RUN'S. Until the helper truncates it the file
       //     still holds the last action's output AND its end marker, so this looked finished
@@ -2503,58 +2587,117 @@ export function initAdmin(getHost: () => string, getPassword: () => string) {
       // ★ Up to ~11 s: a path unit normally fires within a second, but an apt lock or a slow
       //   SD card has been seen to hold the helper longer than the old 3.6 s allowed.
       if (++idleRounds < 12 && !text) return;
-      window.clearInterval(logTimer);
-      logTimer = 0;
-      const fin = onActionFinished; onActionFinished = null;
-      if (!text) { msg('actMsg', 'The maintenance helper did not start. Is vibeserver-maintenance.path enabled?'); fin?.(); return; }
+      stop();
+      if (!text) {
+        box.hidden = true;
+        msg('actMsg', 'The maintenance helper did not start. Is vibeserver-maintenance.path enabled?');
+        jobDone();
+        return;
+      }
       const failed = Number(j.exitCode) !== 0;
       box.classList.toggle('failed', failed);
       box.classList.toggle('done', !failed);
-      msg('actMsg', failed ? `Finished with errors (exit ${j.exitCode}).` : 'Finished.');
-      fin?.();
+      // ★★ A NEW VERSION FITTED → load its page. The version is the server's answer (dpkg), compared with what it said
+      //    before the job; a restart seen mid-update counts too, as only fitting a new package restarts it.
+      if (!failed && action.startsWith('update') && action !== 'update-check') {
+        let now = '';
+        try { now = String((await get('status')).updates?.installed ?? ''); } catch { /* compare what we have */ }
+        if ((now && installedBefore && now !== installedBefore) || wentAway) {
+          msg('actMsg', `Finished — ${now ? `VibeServer ${now} is` : 'the new VibeServer is'} running. `
+                      + 'Reloading this page in a few seconds to load it; open SERVER ADMIN from the menu again if you need it.');
+          jobDone();
+          window.setTimeout(() => location.reload(), 5000);
+          return;
+        }
+      }
+      msg('actMsg', failed ? `Finished with errors (exit ${j.exitCode}).`
+                  : wentAway ? 'Finished — VibeServer restarted and is answering again.' : 'Finished.');
+      jobDone();
+    };
+    const tick = async () => {
+      if (inFlight) return;   // ★ a slow answer (a tunnel, a restart) must not stack polls on one another
+      inFlight = true;
+      try { await step(); } finally { inFlight = false; }
     };
     void tick();
     logTimer = window.setInterval(tick, 900);
   };
 
-  const act = async (action: string, confirmText?: string) => {
+  /** ★ b101 REBOOT: the machine goes away and its log may not survive it, so watch for the machine itself instead —
+   *  gone, then answering — and say so, rather than leaving a line that ends "will stop responding". */
+  const waitForMachine = () => {
+    window.clearInterval(logTimer);
+    let rounds = 0, down = 0, inFlight = false;
+    logTimer = window.setInterval(async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        rounds++;
+        let up = true;
+        try { await get('status'); } catch { up = false; down++; }
+        if (up && down > 0) {
+          window.clearInterval(logTimer); logTimer = 0;
+          msg('actMsg', 'The machine is back up.');
+          jobDone();
+        } else if (rounds > 100) {
+          window.clearInterval(logTimer); logTimer = 0;
+          msg('actMsg', down ? 'The machine has not answered for five minutes — it may need a hand.'
+                             : 'The machine has not gone down after five minutes — the reboot may not have started.');
+          jobDone();
+        }
+      } finally { inFlight = false; }
+    }, 3000);
+  };
+
+  const act = async (action: string, confirmText?: string, btnId: string | null = null) => {
+    if (actBusy) return;
     if (confirmText) {
       let n = 0;
       try { n = (await get('status')).listeners ?? 0; } catch { /* ask anyway */ }
       const who = n > 0 ? `\n\nThis will disconnect ${n} listener${n === 1 ? '' : 's'}.` : '';
       if (!confirm(confirmText + who)) return;
     }
-    msg('actMsg', 'working…');
+    holdButtons(btnId, action);
+    msg('actMsg', 'Asking the server…');
     const box = $('actLog');
-    box.textContent = '';
-    box.hidden = true;
     box.classList.remove('done', 'failed');
+    // ★ b101: the box appears AT ONCE, under the button, with a line of its own — never a quiet gap until apt prints
+    box.textContent = 'Waiting for the server’s maintenance helper to start…';
+    box.hidden = false;
+    showLog();
+    const installedBefore = String(lastUpdates?.installed ?? '');
     // ★ Snapshot the previous action's output BEFORE asking, so the follower can tell it apart
     //   from this action's — see followLog.
     let before = '';
     try { before = String((await get('maintenance-log')).text ?? ''); } catch { /* none */ }
     try {
       await post('action', { action });
-      followLog(before);
       // ★ Reboot and shutdown take the server away mid-action, so the follower will simply stop
       //   getting answers. That is not a failure and must not be reported as one.
-      if (action === 'reboot' || action === 'shutdown') { window.clearInterval(logTimer); logTimer = 0; }
-      msg('actMsg', action === 'reboot'
-        ? 'Rebooting. This page will stop responding for a minute or two.'
-        : action === 'restart'
-        ? 'Restarting VibeServer. Reload this page in a few seconds.'
+      if (action === 'reboot' || action === 'shutdown') {
+        box.hidden = true;
+        waitForMachine();
+        msg('actMsg', 'Rebooting. This page stops responding for a minute or two — this line says when the machine is back.');
+        return;
+      }
+      followLog(before, action, installedBefore);
+      msg('actMsg', action === 'restart'
+        ? 'Restarting VibeServer — this line says when it is back.'
         : action === 'update'
-        ? 'Installing updates. VibeServer will restart itself if a new version is fitted.'
+        ? 'Installing updates. VibeServer restarts itself if a new version is fitted, and this page reloads when it is back.'
         : action === 'update-stable'
-        ? 'Going back to the stable version. VibeServer will restart itself when it is fitted.'
+        ? 'Going back to the stable version. VibeServer restarts itself when it is fitted, and this page reloads when it is back.'
+        : action === 'update-all'
+        ? 'Upgrading every package. This can take many minutes on a small board; the output is below as it happens.'
         : action === 'beta-on'
         ? 'Turning on beta updates…'
         : action === 'beta-off'
         ? 'Turning off beta updates…'
-        : 'Checking for updates.');
+        : 'Checking for updates…');
     } catch (e) {
+      box.hidden = true;
       msg('actMsg', (e as Error).message);
-      const fin = onActionFinished; onActionFinished = null; fin?.();
+      jobDone();
     }
   };
   // ★★★ RECEIVE BETA UPDATES. Asked first; then the root helper adds or removes the beta apt source and works out the
@@ -2563,6 +2706,7 @@ export function initAdmin(getHost: () => string, getPassword: () => string) {
   $('betaOptIn')?.addEventListener('change', () => {
     const box = $('betaOptIn') as HTMLInputElement;
     const want = box.checked;
+    if (actBusy) { box.checked = !want; return; }   // ★ b101: one job at a time — the helper is busy with another
     if (!window.confirm(betaConfirmText(want))) { box.checked = !want; return; }
     betaBusy = true; box.disabled = true;
     onActionFinished = () => { betaBusy = false; box.disabled = false; void refresh(); };
@@ -2605,8 +2749,8 @@ export function initAdmin(getHost: () => string, getPassword: () => string) {
         const parts: string[] = [];
         if (srv.hour >= 0) parts.push(`VibeServer at ${String(srv.hour).padStart(2, '0')}:00`);
         if (all.hour >= 0) parts.push(`all packages at ${String(all.hour).padStart(2, '0')}:00`);
-        msg('actMsg', parts.length ? `Saved — ${parts.join(', ')}.` : 'Automatic updates turned off.');
-      } catch (e) { msg('actMsg', (e as Error).message); }
+        msg('updSchedMsg', parts.length ? `Saved — ${parts.join(', ')}.` : 'Automatic updates turned off.');
+      } catch (e) { msg('updSchedMsg', (e as Error).message); }
     });
   }
 
@@ -2615,9 +2759,9 @@ export function initAdmin(getHost: () => string, getPassword: () => string) {
     const v = Math.max(0, Math.min(64, parseInt(($('admDecMax') as HTMLInputElement).value || '0', 10) || 0));
     try {
       const r = await post('decoders', { max: v });
-      msg('actMsg', v ? `Saved — at most ${r.max} decoders at once on this machine.`
+      msg('admDecMsg', v ? `Saved — at most ${r.max} decoders at once on this machine.`
                       : `Saved — automatic: ${r.max} decoders at once for this hardware.`);
-    } catch (e) { msg('actMsg', (e as Error).message); }
+    } catch (e) { msg('admDecMsg', (e as Error).message); }
   });
 
   // ── ★★ THE NOTICE TO LISTENERS ────────────────────────────────────────────────────────────
@@ -2628,12 +2772,12 @@ export function initAdmin(getHost: () => string, getPassword: () => string) {
       //   trimmed the text), and an admin page that displays what it SENT rather than what is
       //   live is the same fault as the governor and the mDNS name.
       await refreshNotice();
-      msg('actMsg', text ? 'Notice posted.' : 'Notice cleared.');
-    } catch (e) { msg('actMsg', (e as Error).message); }
+      msg('noticeMsg', text ? 'Notice posted.' : 'Notice cleared.');
+    } catch (e) { msg('noticeMsg', (e as Error).message); }
   };
   $('noticePost')?.addEventListener('click', () => {
     const t = ($('noticeText') as HTMLInputElement | null)?.value.trim() ?? '';
-    if (!t) { msg('actMsg', 'Type the message first.'); return; }
+    if (!t) { msg('noticeMsg', 'Type the message first.'); return; }
     const m = Number(($('noticeMins') as HTMLSelectElement | null)?.value ?? '30') || 0;
     void postNotice(t, m);
   });
@@ -2648,10 +2792,10 @@ export function initAdmin(getHost: () => string, getPassword: () => string) {
     if (!window.confirm(confirmText)) return;
     try {
       await post(`clear?what=${kind}`, {});
-      msg('actMsg', kind === 'logos' ? 'Logo cache cleared — the next lookup starts fresh.'
+      msg('learnedMsg', kind === 'logos' ? 'Logo cache cleared — the next lookup starts fresh.'
                   : kind === 'manual' ? 'Manual bookmarks cleared.'
                   : 'Learned stations cleared (RDS, DAB and scanned).');
-    } catch (e) { msg('actMsg', (e as Error).message); }
+    } catch (e) { msg('learnedMsg', (e as Error).message); }
   };
   $('actClearLearned')?.addEventListener('click', () => void clear('learned',
     'Clear every station this receiver has learned \u2014 from RDS, from DAB, and found by a DAB band scan?\n\n'
@@ -2664,13 +2808,13 @@ export function initAdmin(getHost: () => string, getPassword: () => string) {
     'Clear the bookmarks you typed or imported?\n\n'
     + 'Stations learned from RDS are kept. This cannot be undone.'));
 
-  $('actUpdateCheck')?.addEventListener('click', () => act('update-check'));
+  $('actUpdateCheck')?.addEventListener('click', () => act('update-check', undefined, 'actUpdateCheck'));
   // ★★★ DOWNLOAD DIAGNOSTICS (2026-10-20): ask the root helper to build the file (the maintenance action, its output
   //     shown in #actLog like any other), wait for it to finish, then fetch it as a DOWNLOAD — a plain GET answered
   //     with Content-Disposition: attachment, so every browser (iOS Safari too) saves it rather than leaving the page.
   $('actDiag')?.addEventListener('click', async () => {
-    const btn = $('actDiag') as HTMLButtonElement;
-    btn.disabled = true;
+    if (actBusy) return;
+    holdButtons('actDiag', 'diagnostics');   // ★ b101: the same helper — hold the others, and say PREPARING…
     msg('actMsg', '');
     // ★★ A PROGRESS BAR (Stuart, 2026-11-05: on Saber's box "it looked like the button wasnt working … then the
     //    download link came up"). It moves from the first second — "waiting for the helper" until the root helper
@@ -2712,18 +2856,18 @@ export function initAdmin(getHost: () => string, getPassword: () => string) {
     } catch (e) {
       prog.hidden = true;
       msg('actMsg', (e as Error).message);
-    } finally { btn.disabled = false; }
+    } finally { jobDone(); }
   });
   // ★★ UPDATE VIBESERVER — or, with beta updates off on a beta, BACK TO STABLE (update-stable, the one downgrade).
   $('actUpdate')?.addEventListener('click', () => {
     const b = updateButton(lastOffered.includes('update-stable') ? lastUpdates : null);
-    void act(b.action, b.confirm);
+    void act(b.action, b.confirm, 'actUpdate');
   });
   $('actUpdateAll')?.addEventListener('click', () => act('update-all',
     'Upgrade EVERY package on this machine?\n\n'
     + 'This is a full system upgrade, running unattended. It keeps security fixes current, but an '
-    + 'OS upgrade can occasionally need attention and nobody will be watching.'));
-  $('actRestart')?.addEventListener('click', () => act('restart', 'Restart VibeServer?'));
+    + 'OS upgrade can occasionally need attention and nobody will be watching.', 'actUpdateAll'));
+  $('actRestart')?.addEventListener('click', () => act('restart', 'Restart VibeServer?', 'actRestart'));
   $('mapglDetailBtn')?.addEventListener('click', () => void mapglDetailClick(msg));
   $('adsbDataCheck')?.addEventListener('click', () => void adsbDataAction('adsb-data-check', 'Checking for aircraft-data updates — this line says when it is done.', msg));
   $('adsbDataUpd')?.addEventListener('change', (e) => {
@@ -2733,5 +2877,5 @@ export function initAdmin(getHost: () => string, getPassword: () => string) {
   $('adsbImgGo')?.addEventListener('click', () => void adsbImgUpload(msg));
   $('adsbLogoRm')?.addEventListener('click', () => { if (window.confirm('Remove every operator logo from this server?')) void adsbDataAction('adsb-logos-remove', 'Logos removed.', msg); });
   $('adsbSilRm')?.addEventListener('click', () => { if (window.confirm('Remove every silhouette from this server?')) void adsbDataAction('adsb-silhouettes-remove', 'Silhouettes removed.', msg); });
-  $('actReboot')?.addEventListener('click', () => act('reboot', 'Reboot the whole machine?'));
+  $('actReboot')?.addEventListener('click', () => act('reboot', 'Reboot the whole machine?', 'actReboot'));
 }
