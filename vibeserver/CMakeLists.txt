@@ -1346,6 +1346,12 @@ add_executable(test-rsp-caps "${CMAKE_CURRENT_SOURCE_DIR}/test-rsp-caps.cpp")
 target_include_directories(test-rsp-caps PRIVATE "${CPP_DIR}")
 vibe_sanitize(test-rsp-caps)
 add_test(NAME rsp-caps COMMAND test-rsp-caps)
+# ★★ b101 the tuner's DC line bridged in the spectrum row only (vibe_dc_bin_repair.h, Sloper's RSPdx 12-03): every bin
+#    outside the gap bit-identical, the line gone, the AFC shift / zoom offset / deep-zoom cap followed.
+add_executable(test-dc-bin-repair "${CMAKE_CURRENT_SOURCE_DIR}/test-dc-bin-repair.cpp")
+target_include_directories(test-dc-bin-repair PRIVATE "${CPP_DIR}")
+vibe_sanitize(test-dc-bin-repair)
+add_test(NAME dc-bin-repair COMMAND test-dc-bin-repair)
 # ★★ b101 the RSPdx HDR rule (vibe_rspdx_hdr.h): HDR live only below 2 MHz at 2 MS/s with the converter at 8 MHz, moved
 #    in one Update — against a fake API that records the calls and models the HDR output (Sloper's lock-up, 12-03).
 add_executable(test-rspdx-hdr "${CMAKE_CURRENT_SOURCE_DIR}/test-rspdx-hdr.cpp")

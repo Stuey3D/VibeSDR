@@ -156,6 +156,21 @@ int main() {
         vsconfig::ServerConfig old; std::string e2;
         ok(vsconfig::fromJson(vsconfig::toJson(base), old, e2) && !old.heatShed && old.heatShedC == 90, "…a file without them reads as off, 90");
     }
+    std::printf("b101 Hide DC spike (dcRepair): ON by default, live, and kept by the file\n");
+    {
+        ok(base.radios[0].dcRepair && base.radios[1].dcRepair, "a radio is ON unless the owner unticked it");
+        auto n = base; n.radios[1].dcRepair = false;
+        const auto v = vslive::classify(base, n);
+        ok(!v.restart, "unticking it is live (display only) — no restart: " + list(v));
+        vsconfig::ServerConfig back; std::string e;
+        ok(vsconfig::fromJson(vsconfig::toJson(n), back, e) && back.radios.size() == 2 && back.radios[0].dcRepair && !back.radios[1].dcRepair,
+           "…and the OFF survives the file (toJson/fromJson), the other radio still ON");
+        ok(!vsconfig::effectiveFor(back, back.radios[1]).dcRepair && vsconfig::effectiveFor(back, back.radios[0]).dcRepair,
+           "…and reaches each radio's effective config");
+        vsconfig::ServerConfig old; std::string e2;
+        ok(vsconfig::fromJson("{\"radios\":[{\"serial\":\"X1\",\"driver\":\"sdrplay\"}]}", old, e2) && !old.radios.empty() && old.radios[0].dcRepair,
+           "…a file written before it existed reads as ON");
+    }
     std::printf("a key this version never listed\n");
     {
         auto n = base; n.radios[1].biasT = true; n.cpuGovernor = "ondemand";

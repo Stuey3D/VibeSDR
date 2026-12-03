@@ -115,6 +115,10 @@ public:
 
     /** Per-band ceilings, "fm:250, 0-30M:400". Empty = no limit anywhere (today's behaviour). */
     static void setGainLimits(const std::string& csv);
+    /** ★★ b101 "Hide DC spike" (config dcRepair, Setup › the radio's hardware): bridge the tuner's DC line in the spectrum
+     *  rows — display only (vibe_dc_bin_repair.h). Live: the next row follows. Inert on a radio with no DC spike at a known
+     *  place (an HF+, an RX888, a SpyServer, an Icom, a relayed rtl_tcp stream). Default ON. */
+    static void setDcSpikeRepair(bool on);
     /** Per-band IF ceilings, kHz, "fm:1200, air:2400" — see setIfBwLimits. */
     static void setIfBwLimits(const std::string& csv);
     /** The owner's IF ceiling at this frequency in Hz, or -1 for none. */

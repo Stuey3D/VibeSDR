@@ -2399,6 +2399,7 @@ static void applyRadioLive(const vsconfig::ServerConfig& srv, const vsconfig::Ra
         c.antennaPortLocked = eff.antennaPortLocked;
         c.usrpClock = eff.usrpClock; c.usrpTime = eff.usrpTime; c.usrpDcOffset = eff.usrpDcOffset;
         c.usrpIqBalance = eff.usrpIqBalance; c.usrpRxBw = eff.usrpRxBw;
+        c.dcRepair = eff.dcRepair;
         c.rx888Randomiser = eff.rx888Randomiser; c.rx888Dither = eff.rx888Dither; c.rx888Ppm = eff.rx888Ppm;
         c.rx888AgcTarget = eff.rx888AgcTarget;
     }
@@ -2431,6 +2432,8 @@ static void applyRadioLive(const vsconfig::ServerConfig& srv, const vsconfig::Ra
     // ★ V12 the USRP's owner options, live: a new reference / correction / bandwidth with no restart.
     vibe::LocalSdrShim::instance().setUsrpOptions(eff.usrpClock, eff.usrpTime, eff.usrpDcOffset,
                                  eff.usrpIqBalance, eff.usrpRxBw);
+    // ★ b101 "Hide DC spike", live: the next spectrum row is drawn with or without the tuner's DC line (display only).
+    vibe::LocalSdrShim::setDcSpikeRepair(eff.dcRepair);
     // ★ V12 the RX888's switches, live: randomiser / dither (the GPIO word), ppm (the Si5351) — no restart.
     vibe::LocalSdrShim::instance().setRx888Options(eff.rx888Randomiser, eff.rx888Dither, eff.rx888Ppm,
                                        eff.rx888AgcTarget);
@@ -3166,6 +3169,7 @@ int main(int argc, char** argv) {
      *  radio. From g_runtimeConfig: these have no command-line flag, so the effective config is their only source. */
     LocalSdrShim::instance().setUsrpOptions(g_runtimeConfig.usrpClock, g_runtimeConfig.usrpTime, g_runtimeConfig.usrpDcOffset,
                                  g_runtimeConfig.usrpIqBalance, g_runtimeConfig.usrpRxBw);
+    LocalSdrShim::setDcSpikeRepair(g_runtimeConfig.dcRepair);   // ★ b101 "Hide DC spike" (display only; live on save too)
     // ★ V12 the RX888's owner switches, before it opens — inert on any other radio.
     LocalSdrShim::instance().setRx888Options(g_runtimeConfig.rx888Randomiser, g_runtimeConfig.rx888Dither, g_runtimeConfig.rx888Ppm,
                                                        g_runtimeConfig.rx888AgcTarget);
