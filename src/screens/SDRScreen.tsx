@@ -16727,6 +16727,7 @@ export default function SDRScreen({ route, navigation }: Props) {
           converter={canConvert ? converter : undefined}
           onConverter={canConvert ? setConverter : undefined}
           radio={radioCaps}
+          antennaFreqHz={convToHardware(status.frequency, converterRef.current)}
           /* ★★★ AN ICOM: the panel draws the radio's own controls instead of every IQ one (icomRadio.ts). Sent as
              icom_control; the server judges the owner lock / RF-admin and answers a refusal with a notice + config. */
           icom={icom}
@@ -18669,12 +18670,13 @@ export default function SDRScreen({ route, navigation }: Props) {
         antennas={radioCaps?.antennas}
         antennaInUse={radioCaps?.antenna}
         antennaNames={radioCaps?.antennaNames}
+        antennaPorts={radioCaps?.antennaPorts}
+        antennaFreqHz={convToHardware(status.frequency, converterRef.current)}
         antennaLocked={!!radioCaps?.antennaLocked && !adminOk}
-        antennaNote={radioCaps?.antennaSwitch
-          ? (!radioCaps.antennaSwitch.connected ? `The antenna switch is not answering${radioCaps.antennaSwitch.error ? ` (${radioCaps.antennaSwitch.error})` : ''}.`
-             : radioCaps.antennaSwitch.state === 'several' ? 'The switch reports more than one antenna connected.'
-             : radioCaps.antennaSwitch.state === 'unknown' ? 'Waiting for the switch to say which antenna is connected.' : undefined)
-          : undefined}
+        /* ★ b101 the switch's state is one chip now (MenuSheet switchChip) — detail for the signed-in owner only. */
+        antennaSwitchState={radioCaps?.antennaSwitch}
+        antennaOwner={adminOk}
+        antennaBandInputs={radioCaps?.bandInputs}
         onAntenna={(name: string) => (client.current as any)?.selectAntenna?.(name)}
         radioModel={radioCaps?.model}
         isTcp={!!route.params.isTcp}

@@ -179,7 +179,7 @@ int main(int argc, char** argv) {
         "allowRanges":"fm,mw","blockRanges":"air",
         "landingDabChannel":5,"landingDabSid":49537,"landingDabService":"BBC R4","landingAdsb":true,"adsbKeepRunning":true,"landingMap":"avmar","landingModes":"adsb","mapKeep":true,"singleMode":"",
         "fmDeemph":50,"fmStereo":false,"fmNr":true,"fmIms":false,"fmCeq":false,"fmAutoBw":false,"fmNb":false,"fmRemember":true,
-        "antennaIcon":"discone","antennaRanges":"25-1300","antennaFilters":"fm","antennaNames":"A=Loop",
+        "antennaIcon":"discone","antennaRanges":"25-1300","antennaFilters":"fm","antennaNames":"A=Loop","antennaPorts":"{\"inUse\":[],\"default\":\"A\",\"auto\":true,\"returnDefault\":false,\"rows\":[{\"lo\":0,\"hi\":200000000,\"unit\":\"MHz\",\"port\":\"A\"}]}",
         "antennaSwitch":"{\"enabled\":true,\"host\":\"10.0.0.9\",\"port\":1883,\"antennas\":[{\"name\":\"Loop\",\"cmd\":\"a\"},{\"name\":\"Dipole\",\"cmd\":\"b\"}]}",
         "antennaMap":"hf Loop, fm Dipole","antennaLocked":true,
         "bgDecode":"{\"on\":true,\"profiles\":[]}","dxScan":"{\"on\":true}",
@@ -421,7 +421,7 @@ int main(int argc, char** argv) {
             {"afServe","r:adsbFeed"},{"afPort","r:adsbFeed"},{"afOpen","r:adsbFeed"},{"afPush","r:adsbFeed"},   // ★★ beta96
             {"fmDeemph","r:fmDeemph"},{"fmStereo","r:fmStereo"},{"fmNr","r:fmNr"},{"fmIms","r:fmIms"},{"fmCeq","r:fmCeq"},
             {"fmAutoBw","r:fmAutoBw"},{"fmNb","r:fmNb"},{"fmReturn","r:fmRemember"},{"fmRemember","r:fmRemember"},
-            {"antRangePreset","r:antennaRanges"},{"antFilterPreset","r:antennaFilters"},{"antPortNames","r:antennaNames"},{"antRanges","r:antennaRanges"},{"antFilters","r:antennaFilters"},   // ★ beta96 the row containers (Stuart 11-26)
+            {"antRangePreset","r:antennaRanges"},{"antFilterPreset","r:antennaFilters"},{"antPortNames","r:antennaNames"},{"antAuto","r:antennaPorts"},{"antAutoRows","r:antennaPorts"},{"antReturn","r:antennaPorts"},{"antHfDual","r:antennaPorts"},{"antBlocks","r:antennaRanges"},{"antRanges","r:antennaRanges"},{"antFilters","r:antennaFilters"},   // ★ beta96 the row containers (Stuart 11-26)
             {"swYes","r:antennaSwitch"},{"swNo","r:antennaSwitch"},{"swBroker","r:antennaSwitch"},{"swUser","r:antennaSwitch"},
             {"swPass","r:antennaSwitch"},{"swLocked","r:antennaPortLocked"},{"swAntennas","r:antennaMap"},
             {"antennaMap","r:antennaMap"},{"antennaPortLocked","r:antennaPortLocked"},{"ppm","r:ppm"},{"ppb","r:ppb"},{"biasT","r:biasT"},

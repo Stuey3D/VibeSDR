@@ -2419,6 +2419,8 @@ static void applyRadioLive(const vsconfig::ServerConfig& srv, const vsconfig::Ra
     applyAntennaSwitch(r.antennaSwitch);
     // ★ V12 the owner's per-port antenna names, live — every listener's selector re-reads hwinfo.
     vibe::LocalSdrShim::instance().setAntennaPortNames(r.antennaNames);
+    // ★ b101 each port's coverage + preference + the auto toggle, live.
+    vibe::LocalSdrShim::instance().setAntennaPorts(r.antennaPorts);
     // ★★ V12 background decoding, live — the tick picks it up within two seconds (validated above).
     // ★ --bg-decode / --dx-scan on the command line win over the file, as everywhere (command line > config.json).
     if (!g_bgFromCmdLine) { std::string be; vibe::LocalSdrShim::setBackgroundDecoding(r.bgDecode, be); g_bgLastApplied = r.bgDecode; }
@@ -6150,6 +6152,8 @@ int main(int argc, char** argv) {
         applyAntennaSwitch(mine ? mine->antennaSwitch : std::string());
         // ★ V12 the owner's names for the radio's own ports — per radio, like the bands above; live on a save too.
         LocalSdrShim::instance().setAntennaPortNames(mine ? mine->antennaNames : std::string());
+        // ★ b101 …and what each covers, which is preferred, and whether the server switches by band.
+        LocalSdrShim::instance().setAntennaPorts(mine ? mine->antennaPorts : std::string());
         // ★ Per radio, like the limit it modifies — a shared 30-listener receiver and a
         //   one-at-a-time dongle want different answers to "is the limit a deadline".
         LocalSdrShim::instance().setSessionLimitSoft(mine ? mine->sessionLimitSoft : false);

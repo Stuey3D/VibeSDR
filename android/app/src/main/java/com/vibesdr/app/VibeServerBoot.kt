@@ -150,7 +150,7 @@ object VibeServerBoot {
         "rfNotch", "dabNotch", "rspAmNotch", "rspHdr", "rspExtRef", "rspDabDecim", "rfAgc", "autoNotch", "userNotch",
         "dabAgcOverride", "dabAgcTarget", "agcSet", "agcSetLock",
         "icomBaud", "icomCiv", "icomScopeSpeed", "icomTuneLock", "icomPowerOn", "icomAutoOff", "icomOffDelayMin",
-        "antennaSwitch", "antennaMap", "antennaLocked", "antennaNames", "radioLabel", "keepRadioAlive",
+        "antennaSwitch", "antennaMap", "antennaLocked", "antennaNames", "antennaPorts", "radioLabel", "keepRadioAlive",
         "adminPassword", "autoRestore", "advertise")
     /** LAN_ONLY_OFF — community map, PSK Reporter / WSPRnet, DMR ID lookups, the ADS-B feed, background decoding, DX scan. */
     val LAN_ONLY_OFF_FALSE = listOf("communityMap", "pskrOn", "wsprnetOn", "dmrIdLookup")
@@ -357,6 +357,8 @@ object VibeServerBoot {
         VibeLocalSDR.setAntennaBands(cfg.s("antennaRanges"), cfg.s("antennaFilters"))
         // ★ V12 the owner's names for the radio's own antenna ports (ServerModeScreen) — see setAntennaPortNames.
         VibeLocalSDR.setAntennaPortNames(cfg.s("antennaNames"))
+        // ★ b101 what each port covers, which is preferred, and "Switch aerial automatically by band" — see setAntennaPorts.
+        VibeLocalSDR.setAntennaPorts(cfg.s("antennaPorts"))
 
         // ★★★ WHERE A NEW LISTENER STARTS — told to the engine, not only used as the start frequency.
         //     The daemon has always done this (main.cpp → setVibeServerLanding); this boot never did,

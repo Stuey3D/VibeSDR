@@ -342,6 +342,11 @@ export interface RadioCaps {
   antennas?: string[]; antenna?: string; antennaLocked?: boolean;
   /** ★ V12 the owner's names for these ports, keyed by port — read with utils/antennaPortNames.ts portLabel. */
   antennaNames?: Record<string, string>;
+  /** ★ b101 what each port covers + preference + auto (vibe_antenna_ports.h) — read with utils/antennaPortNames.ts coverageFrom. */
+  antennaPorts?: unknown;
+  /** ★ b101 "switchable" | "band-fixed" | "single" and, band-fixed, the inputs the hardware picks by frequency. */
+  antennaMode?: string;
+  bandInputs?: unknown;
   /** ★ When the aerials come from an external switch (2026-10-09): broker connected, read-back state, last error. */
   antennaSwitch?: { connected: boolean; state: 'ok' | 'unknown' | 'several'; error?: string };
   hdr?: boolean;     hdrOn?: boolean;        // RSPdx: high dynamic range below 2 MHz

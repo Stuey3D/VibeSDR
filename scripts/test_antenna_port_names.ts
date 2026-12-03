@@ -39,8 +39,10 @@ pg.antPortNameEdit(r, 'A', '');
 pg.antPortNameEdit(r, 'B', '   ');
 ok(r.antennaNames === '', 'clearing every box stores nothing at all');
 ok(/antennaNames: radio\(\)\.antennaNames \|\| ""/.test(page), 'the setup page saves antennaNames with the radio');
-ok(/const portOpt = \(p\) => pnames\[p\] \? antPortLabel\(p, pnames\)/.test(page) && /\$\{esc\(portOpt\(p\)\)\}/.test(page),
-   'the per-band socket pickers read the same names (escaped), and still store the port');
+// ★ b101 the per-band socket pickers became one details block per aerial: its name box and title, escaped.
+ok(/value="\$\{esc\(pnames\[b\.port\] \|\| ""\)\}"/.test(page) && /<h3>\$\{esc\(b\.title\)\}<\/h3>/.test(page)
+   && /antPortNameEdit\(r, b\.port, nm\.value\)/.test(page),
+   'each aerial\'s details block edits its name (escaped), and still stores by the port');
 
 console.log(`   ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

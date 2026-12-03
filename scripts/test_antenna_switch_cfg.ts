@@ -34,10 +34,11 @@ ok(serverFields({ ...cfg, enabled: false }).antennaSwitch === '', 'switched off:
 ok(JSON.stringify(splitBroker('mqtt.local')) === JSON.stringify({ host: 'mqtt.local', port: 1883 }), 'a broker without a port is 1883');
 ok(parseSwitchCfg('{not json').enabled === false && parseSwitchCfg(JSON.stringify(cfg)).antennas[1].name === 'VHF Vertical',
    'a stored config reads back; a corrupt one is "no switch", never a crash');
-// ★ The setup page's copy builds the per-band list the same way.
+// ★ b101 the setup page no longer builds a per-band list for the switch: once paired, its antennas are the Antenna ports
+//   (in use, default, auto rows, lock, return — vibe_antenna_ports.h), so the switch itself saves no antennaMap.
 const page = fs.readFileSync(new URL('../android/app/src/main/cpp/vibe_setup_page.h', import.meta.url), 'utf8');
-ok(/named\.flatMap\(\(a\) => a\.bands\.split\(","\)/.test(page) && /\+ " " \+ a\.name\.trim\(\)\)\)\.join\(", "\)/.test(page),
-   'the Linux setup page builds the per-band list by the same rule');
+ok(/relays: sw\.relays, antennas \}\), antennaMap: null \};/.test(page) && /function antChoicePorts\(r\)/.test(page),
+   'the setup page: a paired switch\'s antennas become the Antenna ports (no per-band list of its own)');
 
 console.log(`test_antenna_switch_cfg: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

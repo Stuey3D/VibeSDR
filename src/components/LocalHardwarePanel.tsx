@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { portLabel, portNamesFrom } from '../utils/antennaPortNames';
+import { portLabel, portNamesFrom, coverageFrom, useAerialList, aerialRows, aerialStatus } from '../utils/antennaPortNames';
 import {
   Modal, View, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback, ScrollView,
   KeyboardAvoidingView, Platform, Animated,
@@ -269,6 +269,8 @@ export interface LocalHardwarePanelProps {
    *  radio itself publishes — rather than mirrored into props here, so the panel always shows the
    *  hardware rather than what we last sent it. Only the handlers live here. */
   onRspAntenna?: (port: string) => void;
+  /** ★ b101 the radio's frequency (Hz, the hardware's) — the aerial list's "preferred here" / "outside its range". */
+  antennaFreqHz?: number;
   onRspHdr?:     (on: boolean) => void;
   onRspAmNotch?: (on: boolean) => void;
   onRspExtRef?:  (on: boolean) => void;
@@ -1111,16 +1113,46 @@ export default function LocalHardwarePanel(p: LocalHardwarePanelProps) {
                       notch rows above grey out the same way. */}
                   <View pointerEvents={p.radio.antennaLocked && !isAdmin ? 'none' : 'auto'}
                         style={p.radio.antennaLocked && !isAdmin ? { opacity: 0.45 } : null}>
+                    {/* ★★ b101 named or covered → one aerial per line, as the menu and the web client draw it. */}
+                    {useAerialList(portNamesFrom(p.radio.antennaNames), p.radio.antennas) ? (
+                      <View style={{ gap: 6 }}>
+                        {aerialRows(p.radio.antennas, portNamesFrom(p.radio.antennaNames), coverageFrom(p.radio.antennaPorts),
+                                    p.antennaFreqHz ?? 0, p.radio.antenna ?? p.radio.antennas[0]).map((r) => {
+                          const status = aerialStatus(r);
+                          const on = slot(() => p.onRspAntenna?.(r.port));
+                          return (
+                            <TouchableOpacity key={r.port} onPress={() => p.onRspAntenna?.(r.port)}
+                              accessibilityRole="button" accessibilityState={{ selected: r.inUse }}
+                              accessibilityLabel={`${portLabel(r.port, portNamesFrom(p.radio?.antennaNames))}${r.range ? `, ${r.range}` : ''}${status ? `, ${status}` : ''}`}
+                              style={[styles.seg, r.inUse && styles.segActive, r.outside && { opacity: r.inUse ? 0.8 : 0.5 },
+                                      on && kbNav && { borderColor: focusC.ring, borderWidth: 2 },
+                                      { flexDirection: 'row', alignItems: 'center', gap: 10, alignSelf: 'stretch', paddingVertical: 8 }]}>
+                              <View style={{ flex: 1, minWidth: 0 }}>
+                                <Text style={[styles.segTxt, r.inUse && styles.segTxtActive]}>{r.name || r.port}</Text>
+                                {(!!r.range || !!status) && (
+                                  <Text style={[styles.segSub, r.inUse && styles.segSubActive, { textAlign: 'left', fontSize: 10 }]}>
+                                    {[r.range, status].filter(Boolean).join(' · ')}
+                                  </Text>
+                                )}
+                              </View>
+                              {!!r.name && <Text style={[styles.segTxt, r.inUse && styles.segTxtActive, { opacity: 0.8 }]}>{r.port}</Text>}
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    ) : (
                     <Seg slot={slot}
                       options={p.radio.antennas}
                       value={p.radio.antenna ?? p.radio.antennas[0]}
                       onChange={(v) => p.onRspAntenna?.(String(v))}
                       fmt={(v) => portLabel(String(v), portNamesFrom(p.radio?.antennaNames))} />
+                    )}
                   </View>
                   <Text style={styles.note}>
                     {p.radio.antennaLocked && !isAdmin
-                      ? 'The server owner has fixed the aerial for this receiver.'
+                      ? 'The server owner has locked the aerial. You can still see which is in use.'
                       : 'Which socket the radio listens on. Everyone hears the change.'}
+                    {coverageFrom(p.radio.antennaPorts)?.auto ? ' The server switches aerial by itself as you tune.' : ''}
                   </Text>
                 </>
               )}

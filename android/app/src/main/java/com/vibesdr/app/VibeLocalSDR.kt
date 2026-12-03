@@ -553,6 +553,8 @@ object VibeLocalSDR {
     fun setAntennaBands(ranges: String, filters: String) { ensureLoaded(); nativeSetAntennaBands(ranges, filters) }
     /** ★ V12 the owner's names for the radio's own antenna ports — a JSON object keyed by port ("" = none). */
     fun setAntennaPortNames(json: String) { ensureLoaded(); nativeSetAntennaPortNames(json) }
+    /** ★ b101 each port's coverage + preference + the auto toggle (vibe_antenna_ports.h) — live, cleaned in the engine. */
+    fun setAntennaPorts(json: String) { ensureLoaded(); nativeSetAntennaPorts(json) }
     /** ★ V12 the running radio's hwinfo `radio` JSON ("" when not serving) — never loads the library just to ask. */
     fun radioCaps(): String = if (loaded) nativeRadioCaps() else ""
     /** Pin the CENTRE (Hz) — the captured window everyone shares. 0 = follows the listener. */
@@ -616,6 +618,7 @@ object VibeLocalSDR {
     private external fun nativeAntSwitchSearch(host: String, port: Int): String
     private external fun nativeSetAntennaBands(ranges: String, filters: String)
     private external fun nativeSetAntennaPortNames(json: String)
+    private external fun nativeSetAntennaPorts(json: String)
     private external fun nativeRadioCaps(): String
     private external fun nativeSetVibeServerLandingInfo(antenna: String, icon: String, message: String,
                                                         linkUrl: String, linkLabel: String)

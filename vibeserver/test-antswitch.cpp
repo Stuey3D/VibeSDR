@@ -11,6 +11,7 @@
 // ★ SILENT, loopback only.
 #include "vibe_mqtt.h"
 #include "vibe_antswitch.h"
+#include "vibe_antenna_ports.h"   // ★ b101 the Antenna ports group driving the switch
 
 #include <cstdio>
 #include <deque>
@@ -161,6 +162,36 @@ int main() {
       t3.feed("stat/antsw/RESULT", R"({"POWER3":"ON"})");
       check(t3.connected() == 2, "Tasmota's stat/<t>/RESULT JSON is read as well");
       check(antswitch::selectCommands(tas.relays, 7).empty(), "an antenna that does not exist sends nothing"); }
+
+    /* ★★ b101 THE ANTENNA PORTS GROUP DRIVING THE SWITCH (vibe_antenna_ports.h) — the switch's antennas are the ports:
+     *  "Sky Loop" 0–30 MHz, "VHF Vertical" 30–300 MHz, "Relay 3" not in use, default Sky Loop, users locked out, return on.
+     *  The same pickAt / listenerMaySwitch / returnTarget the shim runs, through the fake broker, relays read back. */
+    {
+        const std::vector<std::string> names = { tas.relays[0].label, tas.relays[1].label, tas.relays[2].label };
+        const auto s = antports::parse("{\"inUse\":[\"Sky Loop\",\"VHF Vertical\"],\"default\":\"Sky Loop\",\"auto\":true,"
+                                       "\"returnDefault\":true,\"rows\":[{\"lo\":0,\"hi\":30000000,\"port\":\"Sky Loop\"},"
+                                       "{\"lo\":30000000,\"hi\":300000000,\"port\":\"VHF Vertical\"}]}");
+        auto drive = [&](const std::string& want) {
+            int idx = -1;
+            for (size_t i = 0; i < names.size(); ++i) if (antports::sameName(names[i], want)) idx = (int)i;
+            if (idx < 0) return false;
+            { std::lock_guard<std::mutex> lk(br.m); br.fromClient.clear(); }
+            for (auto& p : antswitch::selectCommands(tas.relays, idx)) cl.publish(p.topic, p.payload);
+            return waitFor([&] { std::lock_guard<std::mutex> lk(fm); return st.connected() == idx; });
+        };
+        check(drive(antports::pickAt(s, "", 145e6, names)), "auto switch: 145 MHz → \"VHF Vertical\", read back from the switch");
+        { std::lock_guard<std::mutex> lk(br.m);
+          check(br.fromClient.size() == 3 && br.fromClient[2].payload == "ON" && br.fromClient[0].payload == "OFF",
+                "…break before make"); }
+        check(drive(antports::pickAt(s, "", 7e6, names)), "auto switch: 7 MHz → \"Sky Loop\"");
+        check(antports::pickAt(s, "", 1e9, names) == "Sky Loop", "1 GHz (no row) → the default, Sky Loop");
+        check(!antports::listenerMaySwitch(s, true, false, "VHF Vertical"), "lock on: a listener's switch to VHF Vertical is refused");
+        check(antports::listenerMaySwitch(s, true, true, "VHF Vertical") && drive("VHF Vertical"), "…an admin's goes through, to the relays");
+        check(!antports::listenerMaySwitch(s, false, true, "Relay 3"), "Relay 3 is not in use: refused even to the admin");
+        auto manual = s; manual.autoSwitch = false;
+        check(drive(antports::returnTarget(manual, "", names)), "return to default (auto off): the listener left → Sky Loop, read back");
+        check(antports::returnTarget(s, "", names).empty(), "return with auto on: the rows decide for the next listener's frequency");
+    }
 
     br.dropNext = true;
     check(waitFor([&] { return br.sessions.load() >= 2 && cl.connected(); }, 8000), "the broker drops the client: it reconnects by itself");

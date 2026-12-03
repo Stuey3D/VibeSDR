@@ -860,6 +860,12 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_vibesdr_app_VibeLocalSDR_nativeSetAntennaPortNames(JNIEnv* env, jobject, jstring json) {
     vibe::LocalSdrShim::instance().setAntennaPortNames(jstr(env, json));
 }
+/* ★ b101 each port's coverage + preference + "Switch aerial automatically by band" (vibe_antenna_ports.h) — the same setter
+ *  main.cpp calls; normalised inside it. */
+extern "C" JNIEXPORT void JNICALL
+Java_com_vibesdr_app_VibeLocalSDR_nativeSetAntennaPorts(JNIEnv* env, jobject, jstring json) {
+    vibe::LocalSdrShim::instance().setAntennaPorts(jstr(env, json));
+}
 /** ★ V12 the running radio's hwinfo `radio` object (radioCapsJson) — "" when nothing is served. The server screen reads
  *  its `antennas` (the ports to name) from here: the app knows no radio's ports of its own. */
 extern "C" JNIEXPORT jstring JNICALL

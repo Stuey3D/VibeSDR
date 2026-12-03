@@ -1,6 +1,7 @@
 #include "vibeserver_config.h"
 #include "vibe_usrp_caps.h"   // ★ V12: a new USRP's default rate (header-only, no UHD)
 #include "vibe_port_names.h"   // ★ V12: the owner's per-port antenna names (header-only)
+#include "vibe_antenna_ports.h" // ★ b101: each port's coverage + preference + the auto toggle (header-only)
 #include "vibe_serial.h"       // ★ configSerial — a serial with a space (an Icom's) migrated on read
 #include "vibe_keep_store.h"   // ★★★ beta96 the landing map + keep-running modes (header-only, no DSP)
 #include "vibe_landing_viewers.h"   // ★★ V12 beta98 maps + gallery on the landing / directory (the rule)
@@ -675,6 +676,8 @@ void radioFromJson(const std::string& j, RadioConfig& r) {
     if (r.antennaSwitch.size() > 4000) r.antennaSwitch.clear();  // a corrupt or hostile blob is dropped, never half-applied
     // ★ V12 the owner's per-port names — read AND written (radioToJson). Cleaned and bounded here, whatever the file says.
     S("antennaNames", r.antennaNames); r.antennaNames = vibe::portnames::normalise(r.antennaNames);
+    // ★ b101 each port's coverage + preference + the auto toggle — read AND written; cleaned and bounded here too.
+    S("antennaPorts", r.antennaPorts); r.antennaPorts = vibe::antports::normalise(r.antennaPorts);
     //   Cut at the last whole entry (`;`), so a clamp never leaves half a name or half a UTF-8 glyph.
     for (std::string* t : { &r.antennaRanges, &r.antennaFilters }) {
         if (t->size() <= 800) continue;
@@ -786,6 +789,7 @@ std::string radioToJson(const RadioConfig& r) {
     S("antennaRanges", r.antennaRanges); S("antennaFilters", r.antennaFilters);   // ★ see the reader
     S("antennaSwitch", r.antennaSwitch);                                             // ★ see the reader
     S("antennaNames", r.antennaNames);                                               // ★ see the reader
+    S("antennaPorts", r.antennaPorts);                                               // ★ see the reader
     B("enabled", r.enabled); B("configured", r.configured);
     N("order", r.order);
     N("port", r.port);

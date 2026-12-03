@@ -82,6 +82,7 @@ inline void copyLiveRadio(vsconfig::RadioConfig& to, const vsconfig::RadioConfig
     to.antenna = from.antenna; to.antennaIcon = from.antennaIcon;
     to.antennaRanges = from.antennaRanges; to.antennaFilters = from.antennaFilters;
     to.antennaNames = from.antennaNames; to.antennaSwitch = from.antennaSwitch;
+    to.antennaPorts = from.antennaPorts;   // ★ b101 coverage + preference + "Switch aerial automatically by band"
     to.antennaMap = from.antennaMap; to.antennaPortLocked = from.antennaPortLocked;
     to.order = from.order;   // ★ the landing cards' order (sdr-change "order" never restarted either)
     // ★ Where the next listener lands, and what the radio does with nobody here — read at a NEW session.

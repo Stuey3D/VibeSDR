@@ -1556,6 +1556,9 @@ if node --no-warnings scripts/test_antenna_switch_cfg.ts; then pass=$((pass+1));
 if node --no-warnings scripts/test_antenna_bands_presets.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 THE OWNER'S PORT NAMES, the clients' half (antennaPortNames.ts + the setup page's copy) — test-port-names.cpp is the server's.
 if node --no-warnings scripts/test_antenna_port_names.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b101 the Antenna ports group, the clients' half (aerialRows / bandInputRows / switchChip + the setup page's copy) —
+#    vibeserver/test-antenna-ports.cpp is the server's, and test-antswitch.cpp drives the fake MQTT switch with it.
+if node --no-warnings scripts/test_antenna_ports.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ A RADIO WITH ITS OWN PIN IS NEVER OPENED WITHOUT IT (2026-10-09, Buddy → the Pi 500's Airspy, blank screen).
 if node --no-warnings scripts/test_radio_pin_paths.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ TUNE PACING ON THE CLIENT (tunePace.ts, Stuart 2026-10-05: "if the server's CPU is reporting that it is

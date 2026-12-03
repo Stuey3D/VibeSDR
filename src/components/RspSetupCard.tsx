@@ -156,9 +156,15 @@ export default function RspSetupCard({ C, F, card, onChange, caps, vibeAgc, onVi
         <Text style={hint}>Leave empty to choose the aerial by hand. Ranges work the way the allowed bands do {'—'} a unit at
           either end covers both, and {'“'}150MHz+{'”'} means that frequency and upwards. The first rule that matches
           wins.</Text>
-        {sw('Only I may change the aerial', 'antennaPortLocked')}
-        <Text style={hint}>The aerial is shared hardware: changing it changes what every listener hears. On, only the admin
-          password can move it {'—'} listeners still see which socket is in use, greyed, with the reason.</Text>
+        {/* ★ b101 the same lock, said the way round the Setup page now says it (ticked = listeners may). */}
+        <View style={st.row}>
+          <Text style={{ color: C.text, fontFamily: F, fontSize: 14, flex: 1, paddingRight: 10 }}>Allow users to manually change antenna</Text>
+          <Switch value={!card.antennaPortLocked} onValueChange={(v) => set('antennaPortLocked', !v as any)}
+            trackColor={{ false: C.trackOff, true: C.trackOn }} thumbColor={C.thumb} />
+        </View>
+        <Text style={hint}>The aerial is shared hardware: changing it changes what every listener hears. Off, only the admin
+          password can move it {'—'} listeners still see which socket is in use. The Setup page{'’'}s Antenna ports card
+          also sets which ports are in use, the default antenna, frequency-range rows and return to default.</Text>
       </>)}
     </View>
   );

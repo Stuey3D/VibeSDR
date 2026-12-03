@@ -114,7 +114,7 @@ export const RADIO_KEYS = [
   'rfNotch', 'dabNotch', 'rspAmNotch', 'rspHdr', 'rspExtRef', 'rspDabDecim', 'rfAgc', 'autoNotch', 'userNotch',
   'dabAgcOverride', 'dabAgcTarget', 'agcSet', 'agcSetLock',
   'icomBaud', 'icomCiv', 'icomScopeSpeed', 'icomTuneLock', 'icomPowerOn', 'icomAutoOff', 'icomOffDelayMin',
-  'antennaSwitch', 'antennaMap', 'antennaLocked', 'antennaNames', 'radioLabel', 'keepRadioAlive',
+  'antennaSwitch', 'antennaMap', 'antennaLocked', 'antennaNames', 'antennaPorts', 'radioLabel', 'keepRadioAlive',
   'adminPassword', 'autoRestore', 'advertise',
 ] as const;
 

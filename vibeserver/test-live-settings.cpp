@@ -80,6 +80,15 @@ int main() {
         const auto v = vslive::classify(base, n);
         ok(!v.restart, "gain rules, background decoding, landing, port names, etiquette, RX888 switches are live: " + list(v));
     }
+    {
+        // ★ b101 the Antenna ports group (in use, default, auto rows, return to default) and "Allow users to manually
+        //   change antenna" (antennaPortLocked) — the owner's aerial options are HOT, never a restart.
+        auto n = base;
+        n.radios[1].antennaPorts = "{\"inUse\":[\"A\"],\"default\":\"A\",\"auto\":true,\"returnDefault\":true,\"rows\":[]}";
+        n.radios[1].antennaPortLocked = !base.radios[1].antennaPortLocked;
+        const auto v = vslive::classify(base, n);
+        ok(!v.restart, "antenna ports, default, auto switching, return to default and the listener lock are live: " + list(v));
+    }
     std::printf("runtime state the radio writes itself\n");
     {
         auto n = base; n.radios[1].freq = 145'800'000; n.radios[1].gain = 400; n.radios[1].demodMode = "nfm";
