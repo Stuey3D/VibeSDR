@@ -13,7 +13,8 @@
  * once a second by every listener's browser is a load problem we would have inflicted on
  * ourselves, on the very machine the page exists to keep an eye on.
  */
-import { fetchAuthChallenge, vibeAuthToken } from './auth';
+import { fetchAuthChallenge, vibeAuthToken, readAuthUrl } from './auth';
+import { rx888Recs, rx888ChartSvg, rx888Legend, type Rx888Rec } from './rx888Chart';
 // ★ The client already knows how to turn an ISO code into a flag — it does it for RDS station
 //   countries. Reuse it rather than growing a second copy that renders a different set.
 import { isoToFlag } from '../../../src/services/rdsCountry';
@@ -649,6 +650,95 @@ function renderGraphs(h: any, dips?: unknown) {
     parts.splice(1, 0, spark(rows, 5, marks.length ? 'CPU CLOCK MHz · DIPS' : 'CPU CLOCK MHz',
                              (n) => n.toFixed(0), marks));
   $('adminGraphs').innerHTML = parts.join('');
+}
+
+// ── The RX888's gain history ──────────────────────────────────────────────────────────────────
+//
+// ★★ b101 (Stuart 12-03): "keep the readout but move the graph to the actual admin page above the map, as here it is
+//    too small to be readable". The AGC STATUS line stays in the SDR HARDWARE panel; the charts are here, one block per
+//    RX888 on this server, and nothing at all on a server without one (AGENTS.md: a control that only works on one radio
+//    should not be there — a chart that is always empty is the same fault).
+// ★★ PAGE-LOAD RULES: asked only while this page is open (refresh() is the only caller and stops on close), at most
+//    once every 30 s per radio. The 24-hour chart moves an hour at a time, so it is redrawn only when a new hour lands or
+//    5 minutes have passed — the hour chart and the day chart come in the one ~3 KB reply (FrontEndHistory), so there is
+//    no second request to space out.
+const RX_HIST_FLOOR_MS = 30_000, RX_DAY_REDRAW_MS = 5 * 60_000;
+const rxHist = new Map<string, { at: number; busy: boolean; mins: Rx888Rec[]; hours: Rx888Rec[];
+                                 dayAt: number; dayKey: string; daySvg: string; dayW: number; label: string; err: boolean }>();
+let rxResizeWired = false;
+
+function rxBlockWidth(): number {
+  const el = document.getElementById('adminRx888');
+  return Math.max(280, (el?.clientWidth || 640) - 22);   // the block's own padding + border
+}
+
+function drawRx888Blocks(serials: string[]) {
+  const host = document.getElementById('adminRx888');
+  if (!host) return;
+  const W = rxBlockWidth(), nowMs = Date.now();
+  host.innerHTML = serials.map((serial) => {
+    const h = rxHist.get(serial);
+    if (!h) return '';
+    let body: string;
+    if (!h.mins.length && !h.hours.length) {
+      body = `<p class="dim">${h.err ? 'The radio did not answer for its history — trying again in 30 seconds.'
+                                       : 'The first minute is still being gathered.'}</p>`;
+    } else {
+      const hourSvg = h.mins.length ? rx888ChartSvg(h.mins, 60, 3600, 'LAST HOUR · per minute', W) : '';
+      const last = h.hours[h.hours.length - 1];
+      const key = h.hours.length ? `${h.hours.length}:${last[0]}` : '';
+      if (h.hours.length && (key !== h.dayKey || h.dayW !== W || nowMs - h.dayAt >= RX_DAY_REDRAW_MS || !h.daySvg)) {
+        h.daySvg = rx888ChartSvg(h.hours, 3600, 86400, 'LAST 24 HOURS · per hour', W);
+        h.dayKey = key; h.dayW = W; h.dayAt = nowMs;
+      }
+      body = rx888Legend() + hourSvg + (h.hours.length ? h.daySvg : '');
+    }
+    return `<div class="aRx" data-serial="${esc(serial)}"><div class="h">${esc(h.label)}</div>${body}</div>`;
+  }).join('');
+}
+
+function renderRx888(radios: Array<{ radio: string; serial?: string; data: any }>) {
+  const sec = document.getElementById('secRx888');
+  const rx = radios.filter((r) => r.data?.radio?.present && r.data.radio.driver === 'rx888');
+  if (sec) sec.hidden = rx.length === 0;
+  const panel = document.getElementById('adminPanel');
+  if (!rx.length) { if (panel) delete panel.dataset.scrollTo; return; }
+  const serials = rx.map((r) => r.serial || '');
+  const now = Date.now();
+  for (const r of rx) {
+    const serial = r.serial || '';
+    let h = rxHist.get(serial);
+    if (!h) { h = { at: 0, busy: false, mins: [], hours: [], dayAt: 0, dayKey: '', daySvg: '', dayW: 0, label: '', err: false }; rxHist.set(serial, h); }
+    h.label = r.radio || 'RX888';
+    if (h.busy || (h.at && now - h.at < RX_HIST_FLOOR_MS)) continue;
+    h.at = now; h.busy = true;
+    const url = serial ? `${machineBase()}/r/${encodeURIComponent(serial)}/vibeserver/rx888-history`
+                       : `${base()}/vibeserver/rx888-history`;
+    const hh = h;
+    void fetch(readAuthUrl(url), { cache: 'no-store' })
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((j) => { hh.err = !j; if (j) { hh.mins = rx888Recs(j.min); hh.hours = rx888Recs(j.hour); } })
+      .catch(() => { hh.err = true; })
+      .finally(() => { hh.busy = false; if (open) drawRx888Blocks(serials); });
+  }
+  drawRx888Blocks(serials);
+  if (!rxResizeWired) {
+    rxResizeWired = true;
+    let t = 0;
+    window.addEventListener('resize', () => {
+      if (!open) return;
+      window.clearTimeout(t);
+      t = window.setTimeout(() => drawRx888Blocks([...document.querySelectorAll<HTMLElement>('#adminRx888 .aRx')]
+        .map((b) => b.dataset.serial || '')), 200);
+    });
+  }
+  // ★ Opened from the hardware panel's GAIN HISTORY link: land on the charts, once — after this refresh has drawn the
+  //   rest of the page (the listener and history sections are unhidden later in the same pass; scrolling before that
+  //   left the page too short to reach the charts and it stayed at the top).
+  if (panel?.dataset.scrollTo === 'secRx888' && sec) {
+    delete panel.dataset.scrollTo;
+    window.setTimeout(() => { if (open && !sec.hidden) sec.scrollIntoView?.({ block: 'start' }); }, 0);
+  }
 }
 
 // ── Where listeners come from ────────────────────────────────────────────────────────────────
@@ -1864,6 +1954,7 @@ async function refresh() {
     failures = 0;
     renderHealth(st, statAll, statConns);
     renderGraphs(hist, st.sys?.power?.dips);
+    renderRx888(statAll);
     // ★★★ SIMPLE vs FULL. The gated panels are about MANAGING STRANGERS — who is connected,
     //     blocking them, where they came from. On a household receiver they are noise, and
     //     plug-and-play is the thing people already like about VibeServer (Stuart, 2026-08-07:
@@ -2225,7 +2316,7 @@ export function openAdmin(currentHost: string, adminPassword: string) {
   $('adminPanel').dataset.navscope = '';               // and the highlight moves within it (gamepad.ts)
   failures = 0;
   // ★ Fresh wholes on every open — the host may be a different receiver this time.
-  connCache.clear(); histRows = []; histFields = [];
+  connCache.clear(); histRows = []; histFields = []; rxHist.clear();
   $('adminPanel').hidden = false;
   // ★ What is showing RIGHT NOW, asked of the server — not what this page last sent.
   void refreshNotice();

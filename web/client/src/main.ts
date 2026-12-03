@@ -3930,8 +3930,10 @@ function applyRx888Status(rx: any) {
   const el = document.getElementById('rx888Status');
   if (!row || !el) return;
   row.hidden = !rx;
+  // ★ the way to the charts on the admin page — only for an unlocked owner, who is the only one that page opens for
   const chartRow = document.getElementById('rx888ChartRow') as HTMLElement | null;
-  if (chartRow) chartRow.hidden = !rx;
+  if (chartRow) chartRow.hidden = !rx || !adminUnlocked;
+  wireRx888ChartLink();
   if (!rx) return;
   const n = (v: unknown, d = 1) => (typeof v === 'number' && Number.isFinite(v) ? v.toFixed(d) : '—');
   const peak = typeof rx.peakDbfs === 'number' && rx.peakDbfs > -150 ? `${n(rx.peakDbfs)} dBFS` : '—';
@@ -3954,64 +3956,23 @@ function applyRx888Status(rx: any) {
     + (Number.isFinite(perMin) ? `, ${perMin}/min` : '') + stableTxt + (drops ? ` · drops ${drops}` : '');
   // ★ amber past the budget's rate only (≥ 18 clipping windows a minute = 3 in 10 s) — a few are normal
   el.style.color = (Number.isFinite(perMin) ? perMin >= 18 : rate >= 1) ? 'var(--amber)' : '';
-  rx888HistoryMaybe(row);
 }
-/* ★★ b101 THE OVER-RANGE CHART (Stuart: "UberSDR showed a graph of the over-range rate") — gain and RMS as lines,
- *  over-ranges a second as bars; per minute for the last hour and per hour for the last day, from the radio's own
- *  fixed-size history (GET /vibeserver/rx888-history, vibe_rx888_caps.h FrontEndHistory). Fetched at most once a
- *  minute, and only while the AGC STATUS row is actually on screen (an open hardware panel) — never in the background. */
-let rx888HistAt = 0, rx888HistBusy = false;
-function rx888HistoryMaybe(row: HTMLElement) {
-  if (rx888HistBusy || row.offsetParent === null) return;
-  const t = performance.now();
-  if (rx888HistAt && t - rx888HistAt < 60000) return;
-  rx888HistAt = t; rx888HistBusy = true;
-  fetch(readAuthUrl(P('/vibeserver/rx888-history')), { cache: 'no-store' })
-    .then((r) => (r.ok ? r.json() : null))
-    .then((j) => { if (j) drawRx888Chart(j); })
-    .catch(() => { /* no chart this minute */ })
-    .finally(() => { rx888HistBusy = false; });
-}
-type Rx888Rec = [number, number, number, number, number, number];   // [epochS, gainDb, rmsDbfs, ovr/s, clipWins, peakDbfs]
-function rx888ChartSvg(recs: Rx888Rec[], spanS: number, title: string): string {
-  const W = 300, H = 72, padL = 26, padR = 26, top = 12, bot = 12, ph = H - top - bot;
-  const now = Date.now() / 1000;
-  const x = (t: number) => padL + (W - padL - padR) * Math.max(0, Math.min(1, 1 - (now - t) / spanS));
-  // dB axis (left): RMS −40…0 dBFS; gain (right): 0…34 dB — both on the same 40 dB height so their moves compare
-  const yR = (v: number) => top + ph * Math.max(0, Math.min(1, -v / 40));
-  const yG = (v: number) => top + ph * Math.max(0, Math.min(1, 1 - v / 40));
-  const maxO = Math.max(1, ...recs.map((r) => r[3]));
-  const bw = Math.max(1, (W - padL - padR) * (spanS / 3600 >= 23 ? 3600 : 60) / spanS - 0.5);
-  let bars = '', gl = '', rl = '';
-  for (const r of recs) {
-    const bx = x(r[0]);
-    if (r[3] > 0) { const h = Math.max(1.5, ph * Math.sqrt(r[3] / maxO)); bars += `<rect x="${Math.min(bx, W - padR - bw).toFixed(1)}" y="${(top + ph - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="#e05050" fill-opacity=".55"/>`; }
-    gl += `${gl ? 'L' : 'M'}${bx.toFixed(1)} ${yG(r[1]).toFixed(1)}`;
-    if (r[2] > -150) rl += `${rl ? 'L' : 'M'}${bx.toFixed(1)} ${yR(r[2]).toFixed(1)}`;
-  }
-  const grid = [-10, -20, -30].map((v) => `<line x1="${padL}" x2="${W - padR}" y1="${yR(v)}" y2="${yR(v)}" stroke="currentColor" stroke-opacity=".12"/>`
-    + `<text x="${padL - 3}" y="${yR(v) + 3}" text-anchor="end" font-size="8" fill="#5ec8e0">${v}</text>`).join('');
-  const gAx = [10, 20, 30].map((v) => `<text x="${W - padR + 3}" y="${yG(v) + 3}" font-size="8" fill="#e8b04a">${v}</text>`).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${escapeHtml(title)}" style="display:block;max-width:420px">`
-    + `<text x="${padL}" y="8" font-size="8" fill="currentColor" fill-opacity=".7">${escapeHtml(title)}</text>`
-    + `<text x="${W - padR}" y="8" font-size="8" text-anchor="end" fill="#e05050" fill-opacity=".8">over-ranges/s (peak ${Math.round(maxO).toLocaleString('en-GB')})</text>`
-    + grid + gAx + bars
-    + (gl ? `<path d="${gl}" fill="none" stroke="#e8b04a" stroke-width="1.4"/>` : '')
-    + (rl ? `<path d="${rl}" fill="none" stroke="#5ec8e0" stroke-width="1.4"/>` : '')
-    + `<text x="${padL}" y="${H - 2}" font-size="8" fill="currentColor" fill-opacity=".55">${spanS > 7200 ? '24 h ago' : '1 h ago'}</text>`
-    + `<text x="${W - padR}" y="${H - 2}" font-size="8" text-anchor="end" fill="currentColor" fill-opacity=".55">now</text></svg>`;
-}
-function drawRx888Chart(j: any) {
-  const el = document.getElementById('rx888Chart');
-  if (!el) return;
-  const ok = (a: any): Rx888Rec[] => (Array.isArray(a) ? a.filter((r: any) => Array.isArray(r) && r.length >= 6).map((r: any) => r.map(Number) as Rx888Rec) : []);
-  const mins = ok(j.min), hours = ok(j.hour);
-  if (!mins.length && !hours.length) { el.textContent = 'Over-range history: the first minute is still being gathered.'; return; }
-  el.innerHTML = `<div style="font-size:11px;opacity:.75;margin:2px 0">`
-    + `<span style="color:#e8b04a">— gain dB</span> · <span style="color:#5ec8e0">— level dBFS RMS</span> · `
-    + `<span style="color:#e05050">▮ over-ranges a second</span> — a few are normal; VibeAGC acts only when they come often</div>`
-    + (mins.length ? rx888ChartSvg(mins, 3600, 'Last hour (per minute)') : '')
-    + (hours.length ? rx888ChartSvg(hours, 86400, 'Last 24 hours (per hour)') : '');
+/* ★★ b101 THE OVER-RANGE CHART MOVED TO THE SERVER ADMIN PAGE (Stuart 12-03: "keep the readout but move the graph to
+ *  the actual admin page above the map, as here it is too small to be readable") — admin.ts renderRx888, rx888Chart.ts.
+ *  The panel keeps the AGC STATUS line and a GAIN HISTORY button that opens the admin page at the charts: it sets
+ *  #adminPanel's data-scroll-to and presses SERVER ADMIN, so it goes through the same door (and the same password
+ *  check) as the menu's own button. */
+let rx888LinkWired = false;
+function wireRx888ChartLink() {
+  if (rx888LinkWired) return;
+  const b = document.getElementById('rx888ChartLink');
+  if (!b) return;
+  rx888LinkWired = true;
+  b.addEventListener('click', () => {
+    const panel = document.getElementById('adminPanel');
+    if (panel) panel.dataset.scrollTo = 'secRx888';
+    document.getElementById('btnServerAdmin')?.click();
+  });
 }
 /** ★ V12 the open radio's driver (applyRadioCaps) — syncIfMenu needs it: only an RTL / an RSP has a tuner IF filter. */
 let ifMenuDriver = '';
