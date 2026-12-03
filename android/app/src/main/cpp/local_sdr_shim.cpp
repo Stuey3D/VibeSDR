@@ -1126,6 +1126,9 @@ static std::atomic<double> g_avBoostFrom{0.0};
  *  (vibe_rs41_service.h). The tune keys step the bands. No rate change. */
 static std::atomic<bool>   g_sdMode{false};
 static vibers41::Service   g_sd;
+/** ★★★ b101 the RS41 calibration fragments, by serial, kept across SONDES off/on, a row's eviction and a restart
+ *  (vibe_rs41_calstore.h): <gallery>/.sondes-cal.dat, at most a write a minute. */
+static vibers41::CalStore  g_sdCal;
 /* ★★★ VOR / ILS MAP MODE (V12, docs/v12/VOR-MAP.md — Stuart, 2026-11-24). A whole-radio, map-first mode treated as NDB is: the
  *  capture STEPS across 108–117.95 MHz window by window at the rate it runs at (never raised), every 50 kHz channel of a
  *  window decoded at once (vibe_vormap_service.h), each beacon named by its own ident off the air. No audio; the waterfall
@@ -47625,6 +47628,15 @@ void LocalSdrShim::setGallery(const std::string& dir, double limitMb, bool publi
     // ★★★ b101 the datalink MESSAGE LOG's 24 h on disk (vibe_avi_msglog.h): beside the gallery, not inside its space — its own
     //     bound (96 MB, and never the disk's last 64 MB); read back the first time a message arrives or the list asks
     vibeavi::sharedTracker().setLogDir(dir.empty() ? std::string() : dir + "/.avmsgs");
+    // ★★★ b101 what had to be re-learnt from the air after a restart: the HFDL aircraft, stations heard and logons
+    //     (<gallery>/.hfdl/<radio>.state, vibe_avi_service.h setStateDir) and the RS41 calibration fragments
+    //     (<gallery>/.sondes-cal.dat, vibe_rs41_calstore.h) — both in RAM, written rarely (SD-card wear), on a clean stop too
+    vibeavi::sharedTracker().setStateDir(dir);
+    {
+        const double nowS = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+        g_sdCal.setPath(dir.empty() ? std::string() : dir + "/.sondes-cal.dat", nowS);
+        g_sd.tracker().setCalStore(&g_sdCal);
+    }
     // ★★★ b101 and the DIGITAL SPOTS' messages (vibe_digi_msglog.h) the same way: <gallery>/.digimsgs, its own bound (128 MB)
     vibedigi::sharedLog().setDir(dir.empty() ? std::string() : dir + "/.digimsgs");
     g.setLimitBytes(limitMb > 0 ? (uint64_t)(limitMb * 1024.0 * 1024.0) : 0);
@@ -52776,10 +52788,18 @@ void LocalSdrShim::stopLocked() {
     g_vormap.stop();   // ★ V12 …and the VOR map's decoder threads
     g_ais.stop();   // ★ AIS likewise (its day's log)
     g_av.stop();    // ★ …and the aircraft datalink's thread
-    g_sd.stop();    // ★ …and the sondes'
+    g_sd.stop();    // ★ …and the sondes' (★★★ b101 their calibration fragments written — Service::stop)
     posGalStop();   // ★★★ beta96 maps2 …and the day's sondes / VOR cards written once more (never left to a static destructor)
     impl->decoders_.shutdownAll();
     endWholeRadioModesForStop();
+    /* ★★★ b101 every HFDL decoder (listeners', background's) is down: the HFDL aircraft, stations and logons are written
+     *  once more (only if something changed since the last 5-minute write), so an update's restart loses none of them;
+     *  and the sonde fragments, in case SONDES was never on in this run but another radio's were merged in. */
+    {
+        const double nowS = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+        vibeavi::sharedTracker().saveState(nowS);
+        g_sdCal.flush(nowS);
+    }
     /* ★★★ beta92 THE STATION STORE'S LAST ROWS ARE WRITTEN BY THE STOP (docs/v12/SHUTDOWN-HANG.md): its final flush used to
      *  be its static destructor at exit — and the standalone server now ends without running those (main.cpp
      *  endProcessAfterStop: a library's finaliser held the Lenovo's exit for 8 s). Every decoder is down by here, so
