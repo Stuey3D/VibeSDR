@@ -37,6 +37,7 @@ struct DrmReportExtras {
     uint64_t dropped = 0;             // IQ blocks the listener's queue dropped (the decoder thread fell behind)
     uint64_t gaps = 0;                // holes in the IQ before it reached the listener (DrmListener::noteGap), bridged
     double blanked = 0;               // fraction of samples the pulse blanker zeroed
+    bool psBlend = false;             // ★ the PS balance guard is folding this station to the middle (DrmPsBalanceGuard)
 };
 
 inline std::string drmReportJson(const vibedrm::RxStatus& s, const DrmReportExtras& x) {
@@ -79,6 +80,10 @@ inline std::string drmReportJson(const vibedrm::RxStatus& s, const DrmReportExtr
             if (!x.canDecode) j += ",\"why\":" + drmJsonStr(x.why);
             else if (!x.decoderOpen && x.decoderTried) j += ",\"why\":" + drmJsonStr(x.why);
             if (x.decoderOpen) j += ",\"decoder\":" + drmJsonStr(x.backend);
+            // ★★ Stuart 12-03: the station sends parametric stereo out of spec (PAN pinned to one side) and the server is
+            //    folding it to the middle. Sent only while it is — the clients show the note and the RAW / BLENDED choice
+            //    while it is present, and nothing otherwise. Each listener's choice is theirs ({"type":"drm_ps","raw":0|1}).
+            if (x.psBlend) b("psBlend", true);
             std::snprintf(buf, sizeof buf, ",\"audioUnits\":%lld,\"audioBad\":%lld,\"concealed\":%lld,\"underruns\":%lld",
                           (long long)x.audioUnits, (long long)x.audioBad, (long long)x.concealed, (long long)x.underruns);
             j += buf;

@@ -13,3 +13,4 @@
 0007-sbr-hfadj-simd.patch
 0008-aac-imdct-filterbank-simd.patch
 0009-hcr-reorder-without-scan-or-modulo.patch
+0010-drm-mpeg-ps.patch

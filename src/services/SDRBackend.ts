@@ -300,6 +300,10 @@ export interface SDRBackend {
   dabScopes?(on: boolean): void;
   /** ★★ V12 the DRM Signal pane is open — its constellation (drm_iq) only then (VibeServer; an older one sends none). */
   drmScopes?(on: boolean): void;
+  /** ★★ V12 (Stuart 12-03): this listener hears an out-of-spec PS station RAW (true) or BLENDED (false, the default) —
+   *  their own audio only ({"type":"drm_ps"}); init… sets the remembered choice without sending. VibeServer only. */
+  setDrmPsRaw?(raw: boolean): void;
+  initDrmPsRaw?(raw: boolean): void;
   /** ★ V12 FreeDV (VibeServer): AUTO or one sub-mode by hand, and the sideband (AUTO / USB / LSB); null asks for the
    *  current report (freedv.ts). */
   freedvSub?(sub: import('./freedv').FreeDvChoice | null, sb?: import('./freedv').FreeDvSideband | null): void;

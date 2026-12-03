@@ -11339,6 +11339,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         double drmAtHz = 0;                         // ★ the dial `drm` was built for — a new receiver only when it moves
         std::atomic<bool> drmOn{false};             // ★ for the health watch, which must not take mtx (see there)
         std::atomic<uint64_t> drmDropped{0};
+        std::atomic<bool> drmPsRaw{false};          // ★ Stuart 12-03: this listener hears an out-of-spec PS station RAW (drm_ps)
         /** ★ V12 FreeDV: this listener's FreeDV receiver while their mode is "freedv" (vibe_freedv.h) — created/destroyed
          *  under mtx in clientRetune, fed and drained in onClientAudio. `fdvSub` is their AUTO / sub-mode choice, kept
          *  across retunes (freedv_sub). */
@@ -11697,6 +11698,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     };
     std::mutex fxStreamsMtx_;
     std::map<std::string, std::unique_ptr<FxStream>> fxStreams_;
+    /** ★★ V12 DRM, Stuart 12-03: the sessions that chose RAW for a parametric-stereo station the server is folding to the
+     *  middle (DrmPsBalanceGuard; {"type":"drm_ps","raw":1}). Everyone else hears it BLENDED, the default. clientMtx. On
+     *  the shared dial the RAW listeners get their own stream (drmRawEnc_, made only while one of them is on); on a
+     *  range-locked radio each listener's receiver is their own (ClientDsp::drmPsRaw). */
+    std::set<std::string> drmPsRawSessions_;
+    AltEnc drmRawEnc_;   // DSP side (onAudio) only
     /** ★ b101 Adaptive NR's strength in use for this listener's SERVER-side NR (sig `nrLive`), −1 when it is not running
      *  here — on client NR the client reads its own engine for the badge. */
     float fxLiveFor(const net::Socket* sk) {
@@ -13926,7 +13933,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::vector<float> drmPcm;
         if (c->drm) {
             drmPcm.resize(size_t(frames) * 2);
-            c->drm->takePcm(drmPcm.data(), frames);
+            if (c->drmPsRaw.load(std::memory_order_relaxed)) {   // ★ RAW: the decoder's own audio (drm_ps)
+                std::vector<float> blended(size_t(frames) * 2);
+                c->drm->takePcm(blended.data(), frames, drmPcm.data());
+            } else c->drm->takePcm(drmPcm.data(), frames);
             pcm = drmPcm.data(); ch = 2;
             drmSendStatus(c);
             c->drmDropped.store(c->drm->droppedBlocks(), std::memory_order_relaxed);
@@ -23911,6 +23921,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         /* ★★ V12 DRM, shared dial: the demodulator's frames are the clock; the decoded programme replaces them, and the
          *  status goes to every spectrum socket when it changes. */
         std::vector<stereo_t> drmBuf;
+        std::vector<stereo_t> drmRawBuf;   // ★ the same frames as decoded, for the listeners who chose RAW (drm_ps) — else empty
         /* ★★ V12 FreeDV, shared dial: the USB audio goes to the one modem, and as many frames of decoded speech (silence
          *  until there is some) go out in its place, mono; its report goes to every spectrum socket when it changes. A new
          *  station (the dial moved > 50 Hz) gets a new receiver, so AUTO searches at once rather than after a lost lock. */
@@ -24000,7 +24011,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             { std::lock_guard<std::mutex> lk(drmSharedMtx); d = drmShared; }
             if (d) {
                 drmBuf.resize(size_t(count));
-                d->takePcm(&drmBuf[0].l, count);
+                bool anyRaw = false;
+                { std::lock_guard<std::mutex> lk(clientMtx); anyRaw = !drmPsRawSessions_.empty(); }
+                if (anyRaw) { drmRawBuf.resize(size_t(count)); d->takePcm(&drmBuf[0].l, count, &drmRawBuf[0].l); }
+                else d->takePcm(&drmBuf[0].l, count);
                 data = drmBuf.data(); ch = 2;
                 uint64_t ver = 0;
                 const std::string raw = d->statusJson(&ver);
@@ -24062,6 +24076,33 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (!ov->bySock.empty())
                 socks.erase(std::remove_if(socks.begin(), socks.end(), [&](const std::shared_ptr<net::Socket>& sk) { return ov->bySock.count(sk.get()) != 0; }), socks.end());
         if (socks.empty()) return;
+
+        // ★★ V12 DRM (Stuart 12-03): the listeners who chose RAW for a station the PS balance guard folds get the decoder's
+        //    own audio on a stream of their own; everyone else carries on below with the BLENDED one
+        if (!drmRawBuf.empty() && data == drmBuf.data()) {
+            std::vector<std::shared_ptr<net::Socket>> rawSocks, rest;
+            {
+                std::lock_guard<std::mutex> lk(clientMtx);
+                for (auto& sk : socks) {
+                    auto si = sockSession.find(sk.get());
+                    (si != sockSession.end() && drmPsRawSessions_.count(si->second) ? rawSocks : rest).push_back(sk);
+                }
+            }
+            if (!rawSocks.empty()) {
+                if (!vsNoAudioMode() && squelchOn.load() && channelDb.load() < squelchDb.load())   // ★ as the shared block above
+                    for (auto& f : drmRawBuf) f = stereo_t{};
+                const float g = audioGain.load();
+                std::vector<int16_t> pcm((size_t)count * 2);
+                for (int i = 0; i < count; i++) {
+                    const int l = (int)lround(drmRawBuf[size_t(i)].l * g * 32767.0f), r = (int)lround(drmRawBuf[size_t(i)].r * g * 32767.0f);
+                    pcm[size_t(i) * 2] = (int16_t)(l < -32768 ? -32768 : (l > 32767 ? 32767 : l));
+                    pcm[size_t(i) * 2 + 1] = (int16_t)(r < -32768 ? -32768 : (r > 32767 ? 32767 : r));
+                }
+                sendAudioPcmSquelchAware(rawSocks, pcm.data(), count, 2, &drmRawEnc_);
+            }
+            socks.swap(rest);
+            if (socks.empty()) return;
+        }
 
         // ★★★ b101 ON A SHARED DIAL, NR AND THE AUTO NOTCH ARE EACH LISTENER'S OWN — see sessionFx_ and onAudioFxPerListener.
         //     Everything below is the one-listener radio's path, unchanged.
@@ -27608,6 +27649,21 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  {"type":"drm_iq"} (vibe_drm_report.h drmCellsJson), once per 1.2 s super frame, only to a socket that asked —
          *  and the receiver only copies them while one has. Asking grants nothing: it is a picture of the signal this socket
          *  already hears. */
+        /* ★★ V12 DRM, Stuart 12-03: {"type":"drm_ps","raw":0|1} — this listener's own choice for a parametric-stereo station
+         *  whose PAN pins it to one side (the report's "psBlend"): BLENDED (0, the default — folded to the middle) or RAW (1 —
+         *  exactly as the decoder made it). Like NR, a listener's choice for their own audio: it changes nobody else's. */
+        if (type == "drm_ps") {
+            double raw = 0; jsonNum(msg, "raw", raw);
+            {
+                std::lock_guard<std::mutex> lk(clientMtx);
+                auto si = sockSession.find(sock.get());
+                if (si != sockSession.end() && !si->second.empty()) {
+                    if (raw != 0) drmPsRawSessions_.insert(si->second); else drmPsRawSessions_.erase(si->second);
+                }
+            }
+            if (auto me = dspFor(sock)) me->drmPsRaw.store(raw != 0);
+            return;
+        }
         if (type == "drm_scopes") {
             double on = 0; jsonNum(msg, "on", on);
             {
@@ -35655,6 +35711,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
             if (perClientDsp() && !adopted) {
                 auto c = std::make_shared<ClientDsp>();
                 c->owner = this;
+                { std::lock_guard<std::mutex> lk(clientMtx); c->drmPsRaw.store(drmPsRawSessions_.count(session) != 0); }
                 /* ★★ THE BROADCAST FM ROW THIS LISTENER STARTS WITH (vibe_fm_defaults.h): RETURN — the owner's
                  *  defaults; REMEMBER — the last values anyone set; either way a returning session (a reload) gets
                  *  its own back. It used to copy the shared pipeline's atomics, which on a locked range nobody but

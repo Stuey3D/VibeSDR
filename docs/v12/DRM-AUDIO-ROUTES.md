@@ -355,3 +355,47 @@ an API 28 emulator against the Android prebuilt — 1773 frames decoded, program
 i386, arm64 and ARMv6: the FAAD2 build with each profile's flags, not the whole `build-deps.sh` (that runs on the
 Lenovo at release).
 
+
+## Parametric stereo (2026-12-03, "SNR Saftica" 5955 kHz, "all in one ear")
+
+The test material is in `~/VibeSDR-test-audio/drm-5955-ps` (raw IQ plus the access units; its README has the full
+numbers).
+
+- **Two PS tools exist in DRM.** SBR extension id 0 is DRM's own parametric stereo: SA (stereo ambience) and PAN,
+  ES 201 980 V2 clause 5.7. Id 2 is MPEG-4 PS. ES 201 980 V4 keeps only id 2; id 0 "shall not be used".
+- **FAAD2's DRM build applied only id 0 — fixed by our patch 0010-drm-mpeg-ps (Stuart, 12-03).** In DRM mode
+  `sbr_dec.c` chose the PS tool by the MODE, so an id 2 payload was parsed and then thrown away; the DRM-PS routine,
+  with no data of its own, copied left into right and a current-spec MPEG-PS station played as centred mono. The patch
+  makes the choice follow the last PS extension that arrived in a frame whose SBR CRC-8 held. It is held across frames
+  that carry none. Measured on the 5955 access units rewritten as MPEG PS (`craft_mpegps.py` beside the capture; each
+  id 0 payload replaced by an id 2 payload, SBR CRC recomputed):
+
+  | Stream (MPEG PS) | Before 0010 | With 0010 |
+  |---|---|---|
+  | IID +3, ICC 2 | +0.1 dB, corr 0.996 (L = R in every MPEG-PS frame) | +7.6 dB, corr 0.884 |
+  | IID 0, ICC 2 | +0.1 dB, corr 0.996 | +0.5 dB, corr 0.888 |
+  | IID −3, ICC 0 | +0.1 dB, corr 0.996 | −6.7 dB, corr 0.973 |
+
+  Everything else is unchanged, bit for bit:
+  - the id 0 capture itself;
+  - the same units forced to mono, stereo, SBR mono and SBR stereo (faad2-drm-bench `-c 1..4`);
+  - the id 0 capture damaged every 2nd, 3rd, 5th and 7th unit (`-x`).
+
+  A first cut took the tool from every frame and switched on a handful of CRC-failed frames that parsed garbage as id 2.
+- **5955 sends id 0 with PAN pinned at +7 (the end stop) in every band, in every frame.** FAAD2 follows the spec
+  (clause 5.7.4.4 and the Annex I tables) and plays it 10 dB left. Stock and our patched build give the same result.
+  The encoder most likely holds PAN as 0..14 with 7 = centre.
+- **What we do (`DrmPsBalanceGuard`, `vibe_drm_audiodec.h`).** This applies only to a PS service (audio mode 1). The
+  guard watches the balance over about 3 s, held for 2 s. Past 6 dB it crossfades to (L+R)/2, which is the mono core,
+  because the two PAN gains sum to 2. Under 3 dB it crossfades back. A centred PS station passes bit for bit. Plain
+  stereo (audio mode 2) is never touched. Covered by `vibeserver/test-drm-ps-balance.cpp`.
+- **RAW / BLENDED, each listener's own choice (Stuart, 12-03).** While the guard folds, the report carries
+  `"psBlend":true`. The DRM box (web and app) then shows, under the audio line: "Station broadcasting stereo out of
+  spec — blended to mono. Listen to unmodified audio [RAW / BLENDED]".
+  - BLENDED is the default. The choice is remembered on the device (`vibe.drmPsRaw` / `lsv_drm_ps_raw`) and sent as
+    `{"type":"drm_ps","raw":0|1}`.
+  - One decode serves both: the decoder hands back its own audio plus the guard's fold weight per frame, and
+    `DrmListener::takePcm` folds it.
+  - On a range-locked radio each listener's receiver plays their choice.
+  - On a shared dial the RAW listeners get a stream of their own (`drmRawEnc_`, encoded only while one is on).
+    Everyone else carries on with the blended one.

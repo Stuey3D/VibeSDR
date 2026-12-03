@@ -1431,6 +1431,12 @@ export class SpectrumClient {
           this.drmScopesSaidAt = now;
           this._send({ type: 'drm_scopes', on: 1 });
         }
+        // ★★ V12 the listener's RAW choice for an out-of-spec PS station: restated while the server reports the fold, at
+        //    most every 20 s — a reconnected socket, or a range-locked listener's new receiver, hears it again
+        if (msg.psBlend === true && (this.drmPsRaw || this.drmPsSaidAt === 0) && now - this.drmPsSaidAt > 20000) {
+          this.drmPsSaidAt = now;   // ★ the first report says the choice either way (a reload keeps the server's session)
+          this._send({ type: 'drm_ps', raw: this.drmPsRaw ? 1 : 0 });
+        }
         this.cb.onDrm?.(msg as DrmState);
         return;
       }
@@ -2890,6 +2896,14 @@ export class SpectrumClient {
   private dabOwnOn = false;   // ★★ V12 own station — the last report's own.on
   private drmScopesOn = false;
   private drmScopesSaidAt = 0;
+  /** ★★ V12 (Stuart 12-03): this listener hears an out-of-spec PS station RAW rather than BLENDED (the default). */
+  drmPsRaw = (() => { try { return localStorage.getItem('vibe.drmPsRaw') === '1'; } catch { return false; } })();
+  private drmPsSaidAt = 0;
+  setDrmPsRaw(raw: boolean) {
+    this.drmPsRaw = raw;
+    this.drmPsSaidAt = Date.now();
+    this._send({ type: 'drm_ps', raw: raw ? 1 : 0 });
+  }
   private drmIqAt = 0;
   /** ★★ V12 the DRM Signal pane is showing: the server sends its constellation ({"type":"drm_iq"}) only then, and copies no
    *  cells while nobody looks. Sent only on a change; restated by the self-healing check in 'drm' after a reconnect. */
