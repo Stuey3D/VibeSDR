@@ -17,6 +17,7 @@
 #include "local_sdr_shim.h"
 #include "vibe_fork.h"
 #include "vibe_container.h"   // ★ V12 vibeInContainer (hardware JSON "container")
+#include "vibe_view_priming.h"   // ★ b101 when a listener's private view is primed from the shared row (never on a pan/tune)
 #include "vibe_fm_defaults.h"   // ★ the owner's Broadcast FM defaults + REMEMBER / RETURN (2026-11-03)
 #include "sdrplay_source.h"
 #include "airspyhf_source.h"
@@ -11387,6 +11388,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  view, until the sharp one is ready: the picture keeps moving and simply becomes
          *  sharper a moment later, instead of freezing and then snapping. */
         std::atomic<bool> viewPriming{false};
+        /** ★★ b101 the span and bin count the private view was last CONFIGURED for (clientRetuneView). Only a change of
+         *  either (or a rebuilt view channel) empties the zoom FFT; a pan or a tune at the same span does not — see
+         *  vibe_view_priming.h. */
+        vibe::viewprime::Shape viewShape;
 
         // ── This listener's own audio effects ────────────────────────────────────────────────
         // ★★★ PER LISTENER, because the audio is. NR, the auto notch, de-emphasis and stereo all
@@ -12601,7 +12606,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         //     ★ Lesson: when a later fix subsumes an earlier workaround, take the workaround OUT.
         //       Two fixes for one problem is how a cheap operation becomes a 30x one.
         const int want = chanBinsFor(c->viewSpanHz * 1.25);
-        if (want != c->viewChanBins || !c->viewRx) {
+        const bool rebuilt = want != c->viewChanBins || !c->viewRx;
+        if (rebuilt) {
             c->viewChanBins = want;
             c->viewChanRate = sampleRate * (double)want / (double)fftSize;
             c->viewSlice.assign((size_t)want, cf32{0.0f, 0.0f});
@@ -12625,9 +12631,15 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const double binHz = sampleRate / (double)fftSize;
         const double off   = c->viewCentreHz - rtlCenter.load() - hwOffsetHz();
         const double resid = off - std::lround(off / binHz) * binHz;
-        c->viewRx->setZoomBins(binsFor(c->spec));
+        const int zoomBins = binsFor(c->spec);
+        c->viewRx->setZoomBins(zoomBins);
         c->viewRx->setZoomView(resid, c->viewSpanHz, fpsFor(c->spec));
-        c->viewPriming.store(true);      // cleared by the first frame out of the new view
+        /* ★★★ b101 PRIME ONLY WHEN THE VIEW REALLY EMPTIES — never on a pan or a tune (Stuart 12-03, RX888: the spectrum's
+         *  floor jumped +15…+21 dB for a frame or two on every 9 kHz step). The shared row that covers a priming view is
+         *  cut at the ENGINE's resolution (1977 Hz a bin at 64.8 MS/s against the view's 117 Hz: the same noise 12 dB
+         *  higher a bin), and a pan at the same span leaves the zoom FFT running on its own clock. vibe_view_priming.h. */
+        if (vibe::viewprime::needsPriming(c->viewShape, rebuilt, c->viewSpanHz, zoomBins))
+            c->viewPriming.store(true);  // cleared by the first frame out of the new view
     }
 
     /** The signed centre bin this listener's VIEW channel is taken from. */

@@ -416,6 +416,7 @@ flags_for() {
     test-keep-run)         echo "-O2 -lpthread" ;;
     # ★ ORBCOMM through the server's OWN slice paths (shared FFT + one-pipeline WideTap) at an HF+'s 912/768/456 kS/s, float IQ, a dial move
     test-orbcomm-slice)    echo "-O2 -I $VDSP -I $KISS -lpthread" ;;
+    test-spec-floor-pan)   echo "-O2 -I $VDSP" ;;   # ★ b101 the floor across tune / pan steps (vibe_view_priming.h)
     # ★ V12 beta90 a satellite CW beacon through the listener's CW decoder (locked residual pinned; lock off printed)
     test-sat-cw|test-cw-callbook) echo "-O2 -I $VDSP" ;;
     # ★★ V12 12-02 the CW neural reader's engine (decoders/cw_nn.h, header-only) bit-exact against export.py's golden vectors
@@ -432,6 +433,8 @@ deps_for() {
     test-wspr)          echo "android/app/src/main/cpp/decoders/digimodes/wspr_decoder.cpp $VDSP/third_party/pffft/pffft.c" ;;
     test-balloon)       echo "android/app/src/main/cpp/decoders/fsk_common.cpp android/app/src/main/cpp/decoders/rtty_rx.cpp android/app/src/main/cpp/decoders/navtex_rx.cpp" ;;   # ★ the RTTY decoder the balloon bank runs
     test-sat-cw|test-cw-callbook) echo "android/app/src/main/cpp/decoders/cw_skimmer.cpp $VDSP/third_party/pffft/pffft.c" ;;   # ★ beta90
+    # ★★★ b101 the spectrum floor across tune / pan steps (vibe_view_priming.h): no shared-row priming on a pan (RX888 12-03)
+    test-spec-floor-pan) echo "$VDSP/zoomspec.cpp $VDSP/fft.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $KISS/kiss_fft.c $KISS/kiss_fftr.c $VDSP/third_party/pffft/pffft.c" ;;
     test-dxscan-fm)     echo "$VDSP/fft.cpp $VDSP/channelizer.cpp $VDSP/ddc.cpp $VDSP/stereo.cpp $VDSP/rds.cpp" ;;   # ★ kiss + pffft: cobjs_for
     test-wfm-stereo|test-listener-batch)    echo "$VDSP/pipeline.cpp $VDSP/snrpeak.cpp $VDSP/amsync.cpp $VDSP/autobw.cpp $VDSP/mpxmeasure.cpp $VDSP/stereo.cpp $VDSP/rds.cpp $VDSP/fft.cpp \
                               $VDSP/resampler.cpp $VDSP/ddc.cpp $VDSP/channelizer.cpp $VDSP/iqclean.cpp \
