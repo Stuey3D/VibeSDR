@@ -102,6 +102,21 @@ is N±(f) = |Y(±f)|² − S(f). Per 250 Hz band, over a 4 s average:
   AM capture (630, 648, 693, 1053, 1089, 6130 ×2, 6150 ×2 kHz; SAM and AM, from 5 and 7 kHz) identical but SAM on the 6130 kHz pm capture,
   whose 5 kHz-spaced neighbours' carriers (6125/6135) are such lines: 5.25 → 4.75 kHz there. `VIBE_AMAUTO_NOSPUR=1`
   turns it off for an A/B. ~/VibeSDR-test-audio/am-autobw-spikes-630 holds the capture and Stuart's recording.
+- **an adjacent channel is a wall on its own side** (b101, Stuart 12-03 — 549 kHz SAM at night beside Panjab Radio on
+  558, far stronger: AUTO sat at 5 kHz in its skirt, "I'd cut the upper to 4.5"): per side, on a ~30 s mean of that
+  side's excess over its own mirror (the other side = the wanted station's reference), the lowest band b* ≥ 1.5 kHz from
+  which ≥ 75 % of the bands out to 8.5 kHz stand ≥ 6 dB over the mirror and over the floor (60 % when a neighbour
+  carrier sits on the 9 / 10 / 5 kHz raster on that side — supporting only) is the neighbour's skirt; that edge goes
+  250 Hz under b* (the crossover is in the band below it). HELD: set after 1.5 s of agreement, moved only by a
+  candidate ≥ 500 Hz away for 10 s, removed only after 20 s with no skirt at all (~40 s after a neighbour really goes —
+  never in its pauses). SAM plays the edges apart (the cut at the wider, the region split weighing the narrower side
+  out above its edge); envelope AM / AM stereo play one symmetric cut at the narrower; SAM-U/L, ECSS only their own
+  side's wall. `VIBE_AMAUTO_NONBR=1` turns it off. Proven: per-second BOTH edges (tools/am-sync/am_autobw_edges) byte-
+  identical on every capture without a neighbour skirt (630 spurs, 648, 693, 1053, 1089, 6130 ×2, 6150 ×2; SAM, AM,
+  SAM-U; from 5 and 7 kHz). On the 549 capture (~/VibeSDR-test-audio/am-autobw-adjacent-549, 480 s): where AUTO went
+  5.25 / 5.25 into the skirt (107–153 s) it now plays lower 5.25 / upper 4.5, steady; the drops to 2.5–3.75 kHz either
+  side of that are the wanted station's OWN weak 1.6–3.1 kHz programme (the scan's 750 Hz mean under its bar), the
+  night behaviour left as it is (am_autobw_behaviour), not the neighbour.
 - **time rules**: 2.5 s of evidence before any cut; narrowing needs 4 decisions (2 s) and goes to the widest of them;
   widening needs 2 (1 s); a lost lock widens at once; a retune clears everything.
 

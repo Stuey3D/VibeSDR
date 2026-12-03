@@ -293,7 +293,10 @@ void SyncAm::retune() {
     subFrames_ = 0; histPos_ = 0; histFill_ = 0; coreSt_ = coreLt_ = 0.0f;
     for (int sd = 0; sd < 2; ++sd) { std::fill(bSt_[sd].begin(), bSt_[sd].end(), 0.0f);
                                      std::fill(bMin_[sd].begin(), bMin_[sd].end(), 3.0e38f);
-                                     lineHits_[sd].assign((size_t)(mN_ / 2), 0.0f); spurF_[sd] = 0.0f; }
+                                     lineHits_[sd].assign((size_t)(mN_ / 2), 0.0f); spurF_[sd] = 0.0f;
+                                     nbrF_[sd] = nbrCand_[sd] = 0.0f; nbrSeen_[sd] = nbrGone_[sd] = nbrMove_[sd] = 0;
+                                     std::fill(nbrR_[sd], nbrR_[sd] + 64, 0.0f); }
+    nbrN_ = 0;
     applyEdges_();
 }
 
@@ -990,7 +993,8 @@ SyncAm::Status SyncAm::status() const {
         switch (det_) {
             case Det::SAM_U: case Det::ECSS_U: s.edgeLoHz = 0.0f; s.edgeHiHz = tgt_[1]; break;
             case Det::SAM_L: case Det::ECSS_L: s.edgeLoHz = tgt_[0]; s.edgeHiHz = 0.0f; break;
-            default: s.edgeLoHz = tgt_[0]; s.edgeHiHz = tgt_[1]; break;
+            case Det::SAM: s.edgeLoHz = tgt_[0]; s.edgeHiHz = tgt_[1]; break;
+            default: s.edgeLoHz = s.edgeHiHz = std::min(tgt_[0], tgt_[1]); break;   // envelope / stereo: one symmetric cut
         }
         s.autoCut = true; s.autoWide = true;
         s.mrcUpper = mrcA_; s.mrcUpperHi = mrcHi_;
@@ -1134,14 +1138,16 @@ void SyncAm::decideWide_() {
         case Det::SAM_L: case Det::ECSS_L: addWall(0); break;
         default: addWall(0); addWall(1); break;
     }
+    char stopWhy = '-'; double stopAt = 0.0, stopSnr = 0.0;   // (the trace: where and why the scan stopped)
     auto edgeOf = [&](const double* snr) {
         keep = keepFor(snr);
         double e = 1500.0;
         for (int b = 0; b < nb; ++b) {
             if (f0(b) < 1500.0) continue;
-            if (f0(b) + 250.0 > wall) break;   // ★ the spur's wall
+            if (f0(b) + 250.0 > wall) { stopWhy = 's'; stopAt = f0(b); break; }   // ★ the spur's wall
             const double m3 = (snr[std::max(0, b - 1)] + snr[b] + snr[std::min(nb - 1, b + 1)]) / 3.0;
-            if (snr[b] < keep / 8.0 || m3 < keep || snr[b] < keep / 2.0) break;   // ★ …and the band itself within 3 dB of
+            if (snr[b] < keep / 8.0 || m3 < keep || snr[b] < keep / 2.0) {
+                stopWhy = snr[b] < keep / 8.0 ? 'h' : m3 < keep ? 'm' : 'b'; stopAt = f0(b); stopSnr = snr[b]; break; }   // ★ …and the band itself within 3 dB of
             // the bar: the mean alone let 5 Live's strong 6.2 kHz band carry the empty one above it (6.65 kHz, not 6.4)
             e = f0(b) + 250.0;
         }
@@ -1153,9 +1159,20 @@ void SyncAm::decideWide_() {
         case Det::SAM_L: case Det::ECSS_L: want[0] = want[1] = edgeOf(snrL); break;
         default: want[0] = want[1] = edgeOf(snrSym); break;
     }
+    /* ★★ b101 …and an ADJACENT CHANNEL is a wall on its own side (findNeighbours_): that edge stops where the neighbour's
+     *  skirt takes over, the other side keeps its own width. Without a neighbour, nothing here moves. */
+    if (nbrOn_ && !std::getenv("VIBE_AMAUTO_NONBR")) findNeighbours_(Pl, Pu, floorP, nb);
+    else nbrF_[0] = nbrF_[1] = 0.0f;
+    for (int sd = 0; sd < 2; ++sd) if (nbrF_[sd] > 0.0f) {
+        const bool plays = det_ == Det::SAM_U || det_ == Det::ECSS_U ? sd == 1 : det_ == Det::SAM_L || det_ == Det::ECSS_L ? sd == 0 : true;
+        if (!plays) continue;
+        const double w = std::max((double)autoMin_, (double)nbrF_[sd] - kNbrGuardHz);
+        if (det_ == Det::SAM) want[sd] = std::min(want[sd], w);          // ★ SAM: per side (the other sideband carries above it)
+        else { want[0] = std::min(want[0], w); want[1] = std::min(want[1], w); }   // one-sided / envelope: the one width
+    }
     static const bool trace = std::getenv("VIBE_AMAUTO_TRACE") != nullptr;
     if (trace) {
-        std::fprintf(stderr, "[amauto] want %.0f/%.0f tgt %.0f/%.0f keep %.1f dB floor %.2f dB spur %.0f/%.0f |", want[0], want[1], tgt_[0], tgt_[1], 10 * std::log10(keep), 10 * std::log10(floorP + 1e-30), spurF_[0], spurF_[1]);
+        std::fprintf(stderr, "[amauto] want %.0f/%.0f tgt %.0f/%.0f keep %.1f dB floor %.2f dB spur %.0f/%.0f nbr %.0f/%.0f (cand %.0f/%.0f) stop %c@%.0f %+.1f dB core %.1f dB |", want[0], want[1], tgt_[0], tgt_[1], 10 * std::log10(keep), 10 * std::log10(floorP + 1e-30), spurF_[0], spurF_[1], nbrF_[0], nbrF_[1], nbrCand_[0], nbrCand_[1], stopWhy, stopAt, 10 * std::log10(stopSnr + 1e-9), 10 * std::log10(coreSt_ / std::max(coreLt_, 1e-30f) + 1e-9));
         for (int b = 0; b < nb; b += 2) std::fprintf(stderr, " %.1fk:%+.0f", f0(b) / 1000.0, 10 * std::log10(snrSym[b] + 1e-9));
         std::fprintf(stderr, "\n");
     }
@@ -1201,6 +1218,11 @@ void SyncAm::decideWide_() {
         if (armMrc_ && nuLo > 0 && nlLo > 0 && (nuLo > 4.0 * nlLo || nlLo > 4.0 * nuLo))
             lo = (float)std::max(0.05, std::min(0.95, nlLo / (nuLo + nlLo)));
         if (split < e - 1.0 && nuHi > 0 && nlHi > 0) hi = (float)std::max(0.02, std::min(0.98, nlHi / (nuHi + nlHi)));
+        else if (std::fabs(tgt_[0] - tgt_[1]) >= 1.0f) {
+            // ★★ b101 a neighbour's wall on one side (findNeighbours_): above the narrower edge only the other sideband
+            //    plays — the cut (lpS_) is at the wider edge, so each side ends at its own
+            split = e; hi = tgt_[1] > tgt_[0] ? 0.98f : 0.02f;
+        }
         else { hi = lo; split = userEdge_; }
         if (std::fabs(split - splitF_) >= 500.0 || (split >= userEdge_ - 1.0) != (splitF_ >= (float)userEdge_ - 1.0f)) {
             splitF_ = (float)split;
@@ -1275,12 +1297,76 @@ void SyncAm::findSpurs_() {
     }
 }
 
+/* ★★ b101 ADJACENT CHANNELS (Stuart 12-03, 549 kHz SAM at night: Panjab Radio on 558, far stronger, its lower sideband down
+ *  to ~553 — AUTO sat at 5 kHz "just into the neighbouring station", then 3.3, then 5 again: "I'd cut the upper to 4.5").
+ *  The scan read the neighbour's skirt as programme wherever the wanted station had content of its own at the same
+ *  offset on the other side (the mirror test takes two sidebands within 6 dB as programme), and its S/N bar is the
+ *  station's own, so it rose and fell with both stations' modulation.
+ *  The neighbour is read straight off the spectrum instead, per side, on the 8 s band powers (Pl, Pu):
+ *    THE SKIRT — from the lowest band b* (≥ 1.5 kHz) on, the side stands ≥ 6 dB over its own mirror (the other side, the
+ *                wanted station's reference; the excess in dB averaged over ~30 s of decisions) and ≥ 6 dB over the noise floor in ≥ 75 % of the bands out to 8.5 kHz
+ *                (≥ 1 kHz of them), with b* itself so; a DSB programme is a mirror, so a station alone never does this;
+ *    THE RASTER — supporting, never required: a carrier line on that side at 9 kHz (Europe/Asia MW), 10 kHz (Americas)
+ *                or 5 kHz (SW) eases the share to 60 %;
+ *    THE WALL — b*'s lower edge, the trough where the neighbour takes over; the edge goes kNbrGuardHz under it.
+ *  HELD, so it does not hunt with either station's modulation (8 s averages already ride over a pause): a wall is set
+ *  after 3 decisions running (1.5 s), moves only when a candidate ≥ 500 Hz away has stood for 20 (10 s), and goes only
+ *  after 40 decisions (20 s) with no skirt at all (on a ~30 s mean: ~40 s after it really goes) — a neighbour off air or faded out, not between its words. */
+void SyncAm::findNeighbours_(const double* Pl, const double* Pu, double floorP, int nb) {
+    ++nbrN_;
+    auto f0 = [](int b) { return 150.0 + 250.0 * b; };
+    const double bin = fs_ / mN_;
+    auto carrierAt = [&](const std::vector<float>& p, double fc) {       // a line within ±120 Hz of fc
+        const int half = mN_ / 2, k0 = (int)std::lround(fc / bin), w = std::max(1, (int)std::lround(120.0 / bin));
+        const int sh0 = std::max(4, (int)std::lround(200.0 / bin)), sh1 = std::max(sh0 + 4, (int)std::lround(600.0 / bin));
+        if (k0 + w + sh1 >= half) return false;
+        int kp = k0 - w; for (int k = k0 - w; k <= k0 + w; ++k) if (p[(size_t)k] > p[(size_t)kp]) kp = k;
+        float v[64]; int m = 0;
+        for (int d = sh0; d <= sh1 && m < 62; ++d) { v[m++] = p[(size_t)(kp - d)]; v[m++] = p[(size_t)(kp + d)]; }
+        std::nth_element(v, v + m / 2, v + m);
+        return p[(size_t)kp] > 10.0f * v[m / 2];
+    };
+    for (int sd = 0; sd < 2; ++sd) {
+        const double* P = sd ? Pu : Pl; const double* O = sd ? Pl : Pu;
+        const std::vector<float>& ps = sd ? pU_ : pL_;
+        const bool raster = carrierAt(ps, 9000.0) || carrierAt(ps, 10000.0) || carrierAt(ps, 5000.0);
+        const double share = raster ? 0.6 : 0.75;
+        int bTop = -1; for (int b = 0; b < nb; ++b) if (f0(b) + 250.0 <= 8500.0) bTop = b;
+        // ★ the side's excess over its mirror, in dB, averaged over ~30 s of decisions: where the trough sits moves with
+        //   both stations' modulation in the 8 s spectra (3.65…4.9 kHz on the 549 capture); the 30 s mean holds it
+        float* R = nbrR_[sd];
+        const float aR = std::max(1.0f / 60.0f, 1.0f / (float)(nbrN_ + 1));
+        for (int b = 0; b < std::min(nb, 64); ++b) {
+            const float r = (float)(10.0 * std::log10((P[b] + 1e-30) / (O[b] + 1e-30)));
+            R[b] += aR * (std::max(-30.0f, std::min(30.0f, r)) - R[b]);
+        }
+        auto dirty = [&](int b) { return R[b] >= 6.0f && P[b] >= 4.0 * floorP; };
+        float cand = 0.0f;
+        for (int b = 0; b + 3 <= bTop; ++b) {
+            if (f0(b) < 1500.0 || !dirty(b)) continue;
+            int d = 0, t = 0;
+            for (int c = b; c <= bTop; ++c) { ++t; d += dirty(c); }
+            if (d >= share * t) { cand = (float)f0(b); break; }
+        }
+        nbrCand_[sd] = cand;
+        if (cand > 0.0f) {
+            nbrGone_[sd] = 0;
+            if (nbrF_[sd] <= 0.0f) { if (++nbrSeen_[sd] >= 3) { nbrF_[sd] = cand; nbrSeen_[sd] = 0; nbrMove_[sd] = 0; } }
+            else if (std::fabs(cand - nbrF_[sd]) >= 500.0f) { if (++nbrMove_[sd] >= 20) { nbrF_[sd] = cand; nbrMove_[sd] = 0; } }
+            else nbrMove_[sd] = 0;
+        } else {
+            nbrSeen_[sd] = 0; nbrMove_[sd] = 0;
+            if (nbrF_[sd] > 0.0f && ++nbrGone_[sd] >= 40) { nbrF_[sd] = 0.0f; nbrGone_[sd] = 0; }
+        }
+    }
+}
+
 void SyncAm::applyWide_() {
     notchF_[0] = notchF_[1] = 0.0f;
     switch (det_) {
         case Det::SAM_U: case Det::ECSS_U: lpS_.design(fs_, app_[1]); break;
         case Det::SAM_L: case Det::ECSS_L: lpS_.design(fs_, app_[0]); break;
-        case Det::SAM: lpS_.design(fs_, std::min(app_[0], app_[1])); break;
+        case Det::SAM: lpS_.design(fs_, std::max(app_[0], app_[1])); break;   // ★ b101: per side (the split weighs above the narrower)
         case Det::ENV: case Det::STEREO: {
             const double e = std::min(app_[0], app_[1]);
             lpYI_.design(fs_, e); lpYQ_.design(fs_, e);

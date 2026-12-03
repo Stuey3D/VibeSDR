@@ -402,6 +402,51 @@ int main() {
         ok(c1.first == c0.first && c1.second == c0.second, "no spurs: the width is exactly what it was");
         ok(t1.first == t0.first && t1.second == t0.second, "a tone IN the programme (coherent mirror) is never a spur: unchanged");
     }
+    /* ★★ b101 AN ADJACENT CHANNEL IS A WALL ON ITS OWN SIDE (Stuart 12-03, 549 kHz SAM at night beside Panjab Radio on 558,
+     *  far stronger, its lower sideband down to ~553: AUTO sat at 5 kHz in the skirt, went to 3.3, back to 5 — "I'd cut the
+     *  upper to 4.5"). Here: a weaker station with audio to 5 kHz, and 9 kHz above it a neighbour 10 dB stronger with
+     *  audio to 5.25 kHz (its skirt down to +3.75 kHz), music-like, with pauses; the neighbour goes off air at 45 s.
+     *  SAM: the upper edge stops at the trough and STAYS (through the neighbour's loud and quiet moments), the lower keeps
+     *  the station's own width; widened again only once the neighbour has been gone for many seconds. */
+    {
+        const double secs = 110, offAt = 45;
+        std::vector<std::complex<double>> z((size_t)(secs * FS), {0, 0});
+        addAm(z, programme(secs, 611, 5000), FC, 1.0, 0.3);
+        std::vector<std::complex<double>> nbr((size_t)(secs * FS), {0, 0});
+        addAm(nbr, programme(secs, 612, 5250), FC + 9000, std::sqrt(10.0), 0.3);
+        for (size_t i = 0; i < (size_t)(offAt * FS); ++i) z[i] += nbr[i];
+        const auto iq = toF(z, 0.01, 613);
+        auto edges = [&](M mode, bool on) {
+            if (!on) setenv("VIBE_AMAUTO_NONBR", "1", 1); else unsetenv("VIBE_AMAUTO_NONBR");
+            std::vector<std::pair<float, float>> e;
+            RxPipeline::Callbacks cb; cb.ctx = nullptr; cb.audio = [](void*, const float*, int, int, int) {};
+            RxPipeline p; p.setMeasureThread(false); p.start(FS, 1024, 20.0, 48000, cb);
+            p.setAmAutoBandwidth(true); p.setTune(FC, mode, 14000);
+            for (size_t i = 0; i < iq.size(); i += 4800) {
+                p.feed(reinterpret_cast<const cf32*>(iq.data() + i), (int)std::min<size_t>(4800, iq.size() - i));
+                if ((i / 4800) % 10 == 9) { const auto st = p.amSyncStatus(); e.emplace_back(st.edgeLoHz, st.edgeHiHz); }
+            }
+            p.stop(); unsetenv("VIBE_AMAUTO_NONBR");
+            return e;
+        };
+        const auto off = edges(M::SAM, false), on = edges(M::SAM, true), am = edges(M::AM, true);
+        auto at = [](const std::vector<std::pair<float, float>>& e, int s) { return e[(size_t)std::min<int>(s, (int)e.size() - 1)]; };
+        int upMoves = 0; float upMin = 1e9f, upMax = 0, loMin = 1e9f;
+        for (int t = 15; t < 44; ++t) { const auto a = at(on, t), b = at(on, t - 1); upMoves += a.second != b.second;
+                                        upMin = std::min(upMin, a.second); upMax = std::max(upMax, a.second); loMin = std::min(loMin, a.first); }
+        std::printf("   SAM, neighbour 9 kHz up, 10 dB stronger: without the wall %.2f / %.2f kHz at 30 s; with it lower %.2f / upper %.2f "
+                    "(upper %.2f…%.2f over 15–44 s, %d moves); AM %.2f / %.2f\n", at(off, 30).first / 1000, at(off, 30).second / 1000,
+                    at(on, 30).first / 1000, at(on, 30).second / 1000, upMin / 1000, upMax / 1000, upMoves, at(am, 30).first / 1000, at(am, 30).second / 1000);
+        std::printf("   neighbour off air at 45 s: upper %.2f at 60 s, %.2f at 108 s (lower %.2f)\n", at(on, 60).second / 1000,
+                    at(on, 108).second / 1000, at(on, 108).first / 1000);
+        ok(at(off, 30).second >= 4500, "without the wall AUTO takes the upper edge into the neighbour's skirt (the fault)");
+        ok(upMax <= 3750 && upMin >= 3000, "SAM with it: the upper edge stops before the skirt (3…3.75 kHz; the skirt starts at 3.75)");
+        ok(upMoves <= 1, "…and holds there through the neighbour's modulation (≤ 1 move in 15–44 s)");
+        ok(loMin >= at(off, 30).first - 250, "the lower edge keeps the station's own width");
+        ok(at(am, 30).first == at(am, 30).second && at(am, 30).second <= 3750, "AM (envelope): one symmetric cut, inside the wall");
+        ok(at(on, 60).second <= 3750, "the neighbour gone 15 s: still held (a pause is not an exit)");
+        ok(at(on, 108).second >= 4500, "gone for over a minute: the upper edge opens to the station's own width again");
+    }
     {   // retune keeps the width; AUTO off gives the listener's back
         const double secs = 30;
         std::vector<std::complex<double>> z((size_t)(secs * FS), {0, 0});
