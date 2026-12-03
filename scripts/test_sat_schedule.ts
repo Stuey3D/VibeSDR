@@ -7,7 +7,7 @@ process.env.TZ = 'UTC';
 import { parseSatList, satModeRows, type SatRow } from '../src/services/satellites';
 import {
   SAT_SCHED_BRIDGE_S, SAT_SCHED_IDLE, SAT_SCHED_MAX, SAT_SCHED_MIN_S, SatSchedule, satPassKey, satSchedDegradedText, satSchedNowText,
-  satSchedPlan, satSchedRemindDue, satSchedRowText, satSchedStep, satSchedTimeline, satSchedWhy, satSession, satSessionLine, satKeyKind, satOnSharedDial, SAT_SCHED_SHARED_NOTE,
+  satSchedPlan, satSchedRemindDue, satSchedRowText, satSchedStep, satSchedTimeline, satSchedWhy, satSession, satSessionLine, satKeyKind, satOnSharedDial, SAT_SCHED_SHARED_NOTE, satSchedKeyText,
   type SatSchedEntry, type SatSchedPrev, type SatSchedRun,
 } from '../src/services/satSchedule';
 
@@ -224,6 +224,10 @@ console.log('4. the runner');
   ok(satSchedWhy(L, { norad: 25544, tx: 1, name: 'ISS' }).startsWith('Out of this receiver'), 'fire-time: out of range says why');
   ok(/no longer listed/.test(satSchedWhy(L, { norad: 1, tx: 0, name: 'X' })) && satSchedWhy(L, e) === '', 'fire-time: gone / fine');
   ok(/next: METEOR-M2 4 at 18:10 \(in 0:10\)/.test(satSchedNowText(SAT_SCHED_IDLE, es, satSchedPlan(es), now)), 'the next line');
+}
+
+{ // ★ b101 the pass row's layout changed (line 1 over the row), the key did NOT: its words stay (Stuart 12-03)
+  ok(satSchedKeyText(false) === 'SCHEDULE' && satSchedKeyText(true) === 'CANCEL', 'the key still reads SCHEDULE / CANCEL');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

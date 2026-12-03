@@ -665,6 +665,15 @@ export function satWhenText(r: Pick<SatRow, 'up' | 'left' | 'next'>, nowSec: num
   if (r.next) return `AOS ${hhmm(r.next.aos)} (in ${hmIn(r.next.aos, nowSec)})`;
   return 'No pass in the next day';
 }
+/** ★ b101 (Mac Ha 12-03, the pass row read "ORBCOMM FM108 · ORB…"): a row's NAME. A satellite with several downlinks
+ *  adds the downlink's label to tell them apart — unless every word of the label is already in the name ("ORBCOMM FM108"
+ *  · "ORBCOMM"): it says nothing the name does not, and those rows differ by the frequency on their second line. */
+export function satRowName(sat: { name: string; tx: readonly unknown[] }, tx: { label: string }): string {
+  if (sat.tx.length <= 1 || !tx.label) return sat.name;
+  const words = sat.name.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+  const lw = tx.label.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+  return lw.length && lw.every((w) => words.includes(w)) ? sat.name : `${sat.name} · ${tx.label}`;
+}
 /** The compact box's countdown: "In range for 9:55" while up, else "Next pass in 0:38 · AOS 16:42 · max 56°". */
 /** `geo` (beta91, the pick's track path, time order) adds "· heading north / south" while the bird is up, where certain. */
 export function satCountdownText(sat: SatInfo | undefined, nowSec: number, geo?: GeoPt[] | null): string {

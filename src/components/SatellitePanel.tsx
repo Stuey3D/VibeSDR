@@ -22,7 +22,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { plainEnglish } from '../utils/cwVocab';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import Reanimated, { Easing as REasing, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
 import { SAT_PLACE_TITLE, SAT_PLACE_TEXT, SAT_PLACE_PRIVATE, SAT_PLACE_ENTRY_HINT } from '../services/satPlace';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Text as SvgText } from 'react-native-svg';
@@ -59,7 +60,7 @@ import { SAT_SINGLE_ONLY, SAT_SINGLE_WHY, satHybridText, satSingleHead, satSingl
 import { GLOBE_ARROW_PX, GLOBE_GLYPH, GLOBE_KEY_TEXT, GLOBE_RX_DOT, globeGlyph, globeLayers, globeLandInk, globeArrowPath, globeLabels, satReadoutLayout, satRemindEnds, satRemindKeyText, SAT_REMIND_FORGET_WHAT, satRemindText, satTelemetryAbsentText, satTelemetryHead,
          satTelemetryLine, satTelemetryHex, satTxDetail, satTxModeLabel, SAT_REMIND_LEADS, type GeoPt, type SatReminder, type SatTelemetry,
          globeScene, satAltKm, satBoxSize, satPassQuality, satPassText, satCorrectedHz, satCountdownText, satCreditText, satUplinkText, satHzText, satModeRows, satStateWord,
-         satSyncedText, satTxCreditText, satWhenText, txText, txUse,
+         satSyncedText, satTxCreditText, satRowName, satWhenText, txText, txUse,
          satCwTail, satDecView, satDecWord, satViewShown, satViewSwitch, satVfoBLine, satVfoBOffers, SAT_VFOB_KEY,
          satBeaconText, SAT_BEACON_EMPTY, type SatBeaconList, satPickTlm,
          type SatInfo, type SatList, type SatPicked, type SatReadout, type SatTrack, type SatVfoB,
@@ -355,6 +356,57 @@ export function SatRemindBanner({ toasts, nowSec, picked, pickedName, top, onLis
   );
 }
 
+/* ★★ b101 A PASS ROW's LINE 1 — name + "AOS 12:30 (in 7:38)" over the WHOLE row, above the keys (Mac Ha 12-03, Galaxy A30,
+ *  large text: "ORBCOMM FM108 · ORB…  AOS 12:30 (in …" — the AOS cut while the space above the ▶ / SCHEDULE keys sat
+ *  empty). The web's .sat-l1 (web/client/src/satellites.ts), one design:
+ *   · fits → still: the name left, the AOS + countdown right;
+ *   · too long for the row (Stuart 12-03: "and scroll if needed") → ONE line that scrolls, the DAB live text's way
+ *     (DabPanel Marquee: a horizontal ScrollView measures the text unconstrained, a transform moves it): hold at the start,
+ *     slide to show the end of the countdown, hold, back — on ONE clock for every row (`phase`, the panel's, run only while
+ *     the list is showing and a line needs it: no frames otherwise; the web's keyframes, satL1);
+ *   · reduced motion → never scrolls: the NAME gives way (ellipsis), and when even the AOS + countdown do not fit beside
+ *     it they drop to their own line — the AOS is never cut. */
+const L1_GAP = 10;
+function l1Sweep(p: number): number {
+  'worklet';
+  return p < 0.15 ? 0 : p < 0.45 ? (p - 0.15) / 0.3 : p < 0.62 ? 1 : p < 0.92 ? 1 - (p - 0.62) / 0.3 : 0;
+}
+const SatLine1 = React.memo(function SatLine1({ id, name, when, up, still, phase, onOver }: {
+  id: string; name: string; when: string; up: boolean; still: boolean; phase: SharedValue<number>;
+  onOver: (id: string, on: boolean) => void;
+}) {
+  const s = useDecoderStyles(makeStyles);
+  const { fontScale } = useWindowDimensions();
+  const [boxW, setBoxW] = useState(0);
+  const [textW, setTextW] = useState(0);
+  const over = still || !boxW || !textW ? 0 : Math.max(0, Math.ceil(textW - boxW));
+  const scroll = over > 2;
+  useEffect(() => { onOver(id, scroll); }, [id, scroll, onOver]);
+  useEffect(() => () => onOver(id, false), [id, onOver]);
+  const anim = useAnimatedStyle(() => ({ transform: [{ translateX: -over * l1Sweep(phase.value) }] }), [over]);
+  const nameT = <Text style={s.txt} numberOfLines={1}>{name}</Text>;
+  const whenT = <Text style={[s.txt, s.l1When, up && s.up]} numberOfLines={1}>{when}</Text>;
+  return (
+    <View onLayout={(e) => { const w = e.nativeEvent.layout.width; if (w > 0 && Math.abs(w - boxW) > 1) setBoxW(w); }}
+          style={s.l1Box}>
+      {/* the measure (and, too long, the scrolling line itself): unconstrained, so its width is the line's own */}
+      {!still && (
+        <ScrollView horizontal scrollEnabled={false} showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}
+                    pointerEvents="none" style={scroll ? s.l1Scroll : s.l1Measure} contentContainerStyle={{ flexGrow: 0 }}
+                    onContentSizeChange={(w) => { if (w > 0 && Math.abs(w - textW) > 1) setTextW(w); }}>
+          <Reanimated.View style={[s.l1Line, { gap: L1_GAP }, scroll && anim]}>{nameT}{whenT}</Reanimated.View>
+        </ScrollView>
+      )}
+      {!scroll && (
+        <View style={[s.l1Wrap, { columnGap: L1_GAP }]}>
+          <Text style={[s.txt, s.l1Name, { flexBasis: Math.round(84 * fontScale) }]} numberOfLines={1}>{name}</Text>
+          <Text style={[s.txt, s.l1WhenWrap, up && s.up]}>{when}</Text>
+        </View>
+      )}
+    </View>
+  );
+});
+
 export default function SatellitePanel(p: SatellitePanelProps) {
   const s = useDecoderStyles(makeStyles);
   const lrptOl = useLrptOutline();   // ★ V12 the live METEOR picture's map outline + the viewer's switch
@@ -378,6 +430,36 @@ export default function SatellitePanel(p: SatellitePanelProps) {
   const toggleCwPlain = () => { const next = !cwPlain; setCwPlain(next); AsyncStorage.setItem('vibe_cw_plain', next ? '1' : '0').catch(() => {}); };
   const [listOpen, setListOpen] = useState(true);   // ★ beta92 declared before bodyH: SMALL grows while the list is open
   const [minimised, setMinimised] = useState(false);
+  /* ★★ b101 the pass rows' line 1 (SatLine1): ONE scroll clock for every row that needs it, running only while the list is
+   *  showing and at least one line is too long; none under reduced motion (the setting, followed live) */
+  const [reduceMotion, setReduceMotion] = useState(false);
+  useEffect(() => {
+    let live = true;
+    AccessibilityInfo.isReduceMotionEnabled().then((v) => { if (live) setReduceMotion(v); }).catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', (v) => setReduceMotion(v));
+    return () => { live = false; sub.remove(); };
+  }, []);
+  const l1Phase = useSharedValue(0);
+  const l1Over = useRef(new Set<string>());
+  const [l1N, setL1N] = useState(0);
+  const onL1Over = useCallback((id: string, on: boolean) => {
+    const set = l1Over.current;
+    if (on === set.has(id)) return;
+    if (on) set.add(id); else set.delete(id);
+    setL1N(set.size);
+  }, []);
+  const l1Run = listOpen && !minimised && !reduceMotion && l1N > 0;
+  useEffect(() => {
+    cancelAnimation(l1Phase);
+    l1Phase.value = 0;
+    if (l1Run) l1Phase.value = withRepeat(withTiming(1, { duration: 12000, easing: REasing.linear }), -1, false);   // the web's 12 s
+    return () => { cancelAnimation(l1Phase); };
+  }, [l1Run, l1Phase]);
+  /* ★★ b101 very large text in a narrow row: beside the keys the frequency line would be a word a line — the keys go
+   *  under it (the web's @container 18em: the row's width against the text size, never the device) */
+  const { fontScale } = useWindowDimensions();
+  const [rowsW, setRowsW] = useState(0);
+  const keysUnder = rowsW > 0 && rowsW < 18 * 13 * fontScale;
   /** ★★ beta96 the readout's width — the small globe goes beside the words only where they keep their column (satReadoutLayout) */
   const [roW, setRoW] = useState(0);
   const handBig = useRef(false);
@@ -1001,7 +1083,7 @@ export default function SatellitePanel(p: SatellitePanelProps) {
             : !rows.length ? <Text style={s.note}>{satShowEmptyText(show, allRows, (p.picked ?? p.pending)?.norad ?? null)}</Text>
             : rows.slice(0, 160).map((r) => {
                 const on = !r.later && !!sel && sel.norad === r.sat.norad && sel.tx === r.i;   // ★ 2026-11-24 a later pass: no highlight
-                const name = r.sat.tx.length > 1 ? `${r.sat.name} · ${r.tx.label}` : r.sat.name;
+                const name = satRowName(r.sat, r.tx);   // ★ b101 no "ORBCOMM FM108 · ORBCOMM"
                 // ★★★ beta96 REMIND on a shared dial, SCHEDULE where nobody else is moved (satPassKey); hidden otherwise
                 const pk = greyed ? null : satPassKey(p.list, r, p.passKind ?? 'none');
                 const se = r.next && p.sched ? p.sched.find(r.sat.norad, r.i, r.next.aos) : undefined;
@@ -1014,55 +1096,70 @@ export default function SatellitePanel(p: SatellitePanelProps) {
                 const ptR = pr ? ptFor(pr) : undefined;
                 const hR = pr && ptR ? histFor(pr.hz) : null;
                 const vd = ptR && hR?.ready ? passVerdict(ptR, hR.h) : null;
+                const rowId = `${r.sat.norad}.${r.i}.${r.pass?.aos ?? 0}`;
+                const dim = r.grey || greyed;
+                const hasKeys = !!pr || (pk === 'schedule' && !!p.sched && !!r.next) || offer;
+                /* ★★ b101 LINE 1 over the whole row, the keys BESIDE THE LINES UNDER IT (Mac Ha 12-03 — the web's .sat-rw). The
+                 *  row's tap is one Pressable laid UNDER the text (absoluteFill), so the keys can sit inside the row's own
+                 *  layout and stay their own buttons (a key nested in the row's Pressable would be swallowed by it for
+                 *  VoiceOver); the text above it is drawn only (pointerEvents none, hidden from the screen reader — the
+                 *  Pressable's label says it all). Very large text in a narrow row: the keys go under the lines (keysUnder). */
                 return (
-                  <View key={`${r.sat.norad}.${r.i}.${r.pass?.aos ?? 0}`} style={s.rw}>
+                  <View key={rowId} style={s.rw}
+                        onLayout={(e) => { const w = e.nativeEvent.layout.width; if (w > 0 && Math.abs(w - rowsW) > 2) setRowsW(w); }}>
                   <Pressable
-                    onPress={() => (r.grey || greyed ? p.onGreyed(r.grey ? r.why : p.cap.why) : p.onPick(r.sat.norad, r.i))}
-                    accessibilityRole="button" accessibilityState={{ disabled: r.grey || greyed, selected: on }}
+                    onPress={() => (dim ? p.onGreyed(r.grey ? r.why : p.cap.why) : p.onPick(r.sat.norad, r.i))}
+                    accessibilityRole="button" accessibilityState={{ disabled: dim, selected: on }}
                     accessibilityLabel={`${name}, ${txText(r.tx)}, ${satWhenText(r, now)}${r.grey ? `, unavailable: ${r.why}` : r.pass ? `, pass ${satPassText(r.pass)}` : ''}`}
-                    style={[s.row, on && s.rowOn, (r.grey || greyed) && s.grey]}>
-                    <View style={s.nameRow}>
-                      <Text style={s.txt} numberOfLines={1}>{name}</Text>
-                      <Text style={[s.txt, r.up && s.up]} numberOfLines={1}>{satWhenText(r, now)}</Text>
+                    style={[StyleSheet.absoluteFill, on && s.rowOn]} />
+                  <View pointerEvents="box-none" style={s.row}>
+                    <View pointerEvents="none" style={dim && s.grey} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                      <SatLine1 id={rowId} name={name} when={satWhenText(r, now)} up={r.up} still={reduceMotion} phase={l1Phase} onOver={onL1Over} />
                     </View>
-                    <Text style={s.detail}>{`${satTxDetail(r.tx)}${r.tx.status === 'inactive' ? ' · INACTIVE' : ''}${r.grey ? ` — ${r.why}` : ''}`}
-                      {/* ★★ the pass's rating (satPassQuality — its highest elevation), shaded like n2yo's legend (Stuart 11-21) */}
-                      {!r.grey && !!r.pass && <Text>{' · '}<Text style={[s.q, s[`q_${satPassQuality(r.pass.maxEl)}`]]}>{` ${satPassText(r.pass)} `}</Text></Text>}
-                    </Text>
-                    {/* ★★★ beta96 a scheduled pass: when it tunes, and what an overlap did to it */}
-                    {!!se && <Text style={[s.detail, slot?.state === 'skipped' ? undefined : s.up]}>
-                      {p.sched!.degraded ? 'SCHEDULED · reminds you (another listener is on this dial)' : satSchedRowText(se, slot, p.sched!.all)}</Text>}
-                    {!!vd && (
-                      <View style={s.vdRow}>
-                        <View style={[s.vdDot, vd.grade !== 'none' && { backgroundColor: PASS_GRADE_CSS[vd.grade] }]} />
-                        <Text style={[s.detail, s.vdTxt]}>{vd.text}</Text>
-                      </View>
-                    )}
-                  </Pressable>
-                  {!!pr && (
-                    <View style={s.remKey}>
-                      <DecoderKey active={pvOn} onPress={() => pvPress(pr)} testID={`satPassPlay-${previewId(pr)}`}
-                                  accessibilityLabel={pvOn ? `${name}: ${PASS_PREVIEW_STOP}` : `Preview the ${name} pass: play it out on the globe and the sky plot`}>
-                        <View style={s.pvGlyph}><PassPlayGlyph color={pvOn ? tk.accent : tk.value} /></View>
-                      </DecoderKey>
-                    </View>
-                  )}
-                  {pk === 'schedule' && !!p.sched && !!r.next && (
-                    <View style={[s.remKey, s.schedKeys]}>
-                      <DecoderKey label={satSchedKeyText(!!se)} active={!!se} onPress={() => p.sched!.onToggle(r.sat.norad, r.i, r.next!.aos)}
-                                  accessibilityLabel={se ? `${name}: ${SAT_SCHED_CANCEL_WHAT}` : p.passShared ? `Schedule ${name}: ${SAT_SCHED_SHARED_NOTE}` : `Schedule ${name}: tune at AOS, back after LOS — while the app is open and connected`} />
-                      {!!se && !!slot?.over.length && (
-                        <DecoderKey label={satSchedPrioText(!!se.prio)} active={!!se.prio} onPress={() => p.sched!.onPrio(se.key)}
-                                    accessibilityLabel={`${name}: ${SAT_SCHED_PRIO_WHAT}`} />
+                    <View pointerEvents="box-none" style={keysUnder ? s.bodyCol : s.bodyRow}>
+                    <View pointerEvents="none" style={[s.bodyTxt, dim && s.grey]} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                      <Text style={s.detail}>{`${satTxDetail(r.tx)}${r.tx.status === 'inactive' ? ' · INACTIVE' : ''}${r.grey ? ` — ${r.why}` : ''}`}
+                        {/* ★★ the pass's rating (satPassQuality — its highest elevation), shaded like n2yo's legend (Stuart 11-21) */}
+                        {!r.grey && !!r.pass && <Text>{' · '}<Text style={[s.q, s[`q_${satPassQuality(r.pass.maxEl)}`]]}>{` ${satPassText(r.pass)} `}</Text></Text>}
+                      </Text>
+                      {/* ★★★ beta96 a scheduled pass: when it tunes, and what an overlap did to it */}
+                      {!!se && <Text style={[s.detail, slot?.state === 'skipped' ? undefined : s.up]}>
+                        {p.sched!.degraded ? 'SCHEDULED · reminds you (another listener is on this dial)' : satSchedRowText(se, slot, p.sched!.all)}</Text>}
+                      {!!vd && (
+                        <View style={s.vdRow}>
+                          <View style={[s.vdDot, vd.grade !== 'none' && { backgroundColor: PASS_GRADE_CSS[vd.grade] }]} />
+                          <Text style={[s.detail, s.vdTxt]}>{vd.text}</Text>
+                        </View>
                       )}
                     </View>
-                  )}
-                  {offer && (
-                    <View style={s.remKey}>
-                      <DecoderKey label={satRemindKeyText(held)} active={held} onPress={() => p.onRemind!(r.sat.norad, r.i)}
-                                  accessibilityLabel={held ? `${name}: ${SAT_REMIND_FORGET_WHAT}` : `Remind me shortly before ${name} rises — while still connected to this server`} />
+                    {hasKeys && <View style={s.rowKeys}>
+                      {!!pr && (
+                        <View style={s.remKey}>
+                          <DecoderKey active={pvOn} onPress={() => pvPress(pr)} testID={`satPassPlay-${previewId(pr)}`}
+                                      accessibilityLabel={pvOn ? `${name}: ${PASS_PREVIEW_STOP}` : `Preview the ${name} pass: play it out on the globe and the sky plot`}>
+                            <View style={s.pvGlyph}><PassPlayGlyph color={pvOn ? tk.accent : tk.value} /></View>
+                          </DecoderKey>
+                        </View>
+                      )}
+                      {pk === 'schedule' && !!p.sched && !!r.next && (
+                        <View style={[s.remKey, s.schedKeys]}>
+                          <DecoderKey label={satSchedKeyText(!!se)} active={!!se} onPress={() => p.sched!.onToggle(r.sat.norad, r.i, r.next!.aos)}
+                                      accessibilityLabel={se ? `${name}: ${SAT_SCHED_CANCEL_WHAT}` : p.passShared ? `Schedule ${name}: ${SAT_SCHED_SHARED_NOTE}` : `Schedule ${name}: tune at AOS, back after LOS — while the app is open and connected`} />
+                          {!!se && !!slot?.over.length && (
+                            <DecoderKey label={satSchedPrioText(!!se.prio)} active={!!se.prio} onPress={() => p.sched!.onPrio(se.key)}
+                                        accessibilityLabel={`${name}: ${SAT_SCHED_PRIO_WHAT}`} />
+                          )}
+                        </View>
+                      )}
+                      {offer && (
+                        <View style={s.remKey}>
+                          <DecoderKey label={satRemindKeyText(held)} active={held} onPress={() => p.onRemind!(r.sat.norad, r.i)}
+                                      accessibilityLabel={held ? `${name}: ${SAT_REMIND_FORGET_WHAT}` : `Remind me shortly before ${name} rises — while still connected to this server`} />
+                        </View>
+                      )}
+                    </View>}
                     </View>
-                  )}
+                  </View>
                   </View>
                 );
               }))}
@@ -1149,7 +1246,20 @@ const makeStyles = (T: DecoderTokens) => StyleSheet.create({
   vdRow:   { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 1 },
   vdDot:   { width: 8, height: 8, borderRadius: 4, backgroundColor: T.muted },
   vdTxt:   { flex: 1 },
-  remKey:  { paddingRight: 6 },
+  remKey:  {},
+  // ★★ b101 the pass row: line 1 over the whole row (SatLine1), the body + keys under it
+  l1Box:   { minWidth: 0, overflow: 'hidden' },
+  l1Measure: { position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 },
+  l1Scroll:{ flexGrow: 0 },
+  l1Line:  { flexDirection: 'row', alignItems: 'baseline' },
+  l1When:  { flexShrink: 0 },
+  l1Wrap:  { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline' },
+  l1Name:  { flexGrow: 1, flexShrink: 1, minWidth: 0 },
+  l1WhenWrap: { flexShrink: 1, marginLeft: 'auto' },
+  bodyRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  bodyCol: { gap: 4 },
+  bodyTxt: { flex: 1, minWidth: 0, gap: 2 },
+  rowKeys: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-end' },
   schedKeys: { gap: 4 },                                  // ★★★ beta96 SCHEDULE over PRIORITISE
   schedLine: { paddingHorizontal: 10, paddingTop: 4 },
   leadRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6 },
@@ -1178,7 +1288,7 @@ const makeStyles = (T: DecoderTokens) => StyleSheet.create({
   remWhy:  { fontFamily: F, fontSize: 11, lineHeight: 15, color: T.muted },
   remKeys: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 2 },
   remMore: { textAlign: 'center' },
-  row:     { flex: 1, paddingHorizontal: 10, paddingVertical: 7, gap: 2, minHeight: 44, justifyContent: 'center' },
+  row:     { flex: 1, paddingHorizontal: 10, paddingVertical: 7, gap: 2, minHeight: 44, justifyContent: 'center' },   // ★ b101 the row's layout; its tap is the Pressable under it
   rowOn:   { backgroundColor: T.rowActive },
   grey:    { opacity: 0.45 },
   up:      { color: T.accent },

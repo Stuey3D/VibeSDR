@@ -2594,6 +2594,10 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 #     history verdict, pause / 2× / LOS, ✕ → nothing animates, ENTER, a live pass first; 390 px. Needs Edge + web/dist.
 node --max-old-space-size=512 scripts/test-web-pass-preview.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b101 THE PASS ROW's LINE 1 (Mac Ha 12-03): name + AOS + countdown over the whole row, the keys under it; never a cut
+#    countdown at 360 px with text ×1–×2 (scrolls; reduced motion: still, the name gives way); no "· ORBCOMM"; looks. Edge + web/dist.
+node --max-old-space-size=512 scripts/test-web-sat-row.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★★ beta96 the web window's WATCH view (single mode: satellites): no EXIT / list, refusals, LIVE, the hybrid, the admin; 390 px
 node --max-old-space-size=512 scripts/test-web-sat-single.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
