@@ -55,6 +55,8 @@ inline void copyHotServer(vsconfig::ServerConfig& to, const vsconfig::ServerConf
     to.wsprnetOn = from.wsprnetOn; to.wsprnetCall = from.wsprnetCall;
     // ★ The background priority list has its own card and its own save (the save path keeps the file's copy).
     to.bgPriority = from.bgPriority;
+    // ★ b101 "the SERVER tab was saved" — the setup page's progress mark; read by nothing that runs (vibeserver_config.h).
+    to.serverSetUp = from.serverSetUp;
     /* ★★ KEYS THIS VERSION DOES NOT KNOW cannot need this version restarted — it never reads them. They are kept in the
      *  file for a downgrade (keepUnknown), and a client that posts the config GET's answer back (the app's Icom card)
      *  sends the GET's extras with it (dirStatus, radioCaps, the stray "restart" …) — none of that is a change. */

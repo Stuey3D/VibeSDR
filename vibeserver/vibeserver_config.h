@@ -860,6 +860,11 @@ struct RadioConfig {
 /** The whole machine: what every radio shares, plus the radios themselves. */
 struct ServerConfig {
     bool configured = false;
+    /** ★★★ b101 THE SERVER TAB HAS BEEN SAVED (Stuart, 2026-12-03, after Mac Ha's PineA64). First setup is SERVER → a
+     *  radio's tab → Apply: the setup page's own "Save server settings" sets this, and keeps "Apply Changes and Restart"
+     *  greyed until it is set AND a radio is set up. A record of the owner's progress only — nothing else reads it, and
+     *  it never puts anything on air (that is `configured`, machine AND radio). Live (live_settings.h copyHotServer). */
+    bool serverSetUp = false;
     /** ★★★ SIMPLE or FULL — see needsFrontDoor(). Simple is the original plug-in-and-share
      *  receiver; Full is the shared-server product with a landing page and a front door.
      *  ★ Defaults to FALSE so a config that predates the switch stays Simple unless it plainly is

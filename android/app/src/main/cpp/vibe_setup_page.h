@@ -3293,8 +3293,11 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
 <div class="hide" id="wifiJoining"></div>
 <div class="bar hide" id="bar" style="flex-wrap:wrap;row-gap:8px">
   <span class="spacer" id="barMsg"></span>
+  <button id="saveServerBtn" class="hide" style="background:transparent;border:1px solid var(--amber);color:var(--amber)">Save server settings</button>
   <button id="saveRadioBtn" class="hide" style="background:transparent;border:1px solid var(--amber);color:var(--amber)">Save radio settings</button>
   <button id="saveBtn">Save and start</button>
+  <!-- ★★★ b101 why the master button is greyed (Stuart, 2026-12-03): one line, under it, naming the step still to do. -->
+  <span id="applyWhy" class="hide" style="flex-basis:100%;text-align:right;font-size:12px;color:var(--amber)"></span>
 </div>
 
 <script>
@@ -8832,7 +8835,7 @@ function renderTabs() {
     + ` style="padding:6px 12px;border-radius:6px;border:1px solid;cursor:pointer;margin-right:6px;`
     + (serverOn ? `background:var(--amber);color:#000;border-color:var(--amber)`
                 : `background:rgba(255,184,51,.10);color:var(--amber);border-color:var(--line)`)
-    + `">SERVER</button>`;
+    + `">SERVER${firstSetup() && !ANDROID && !POCKET ? tabBadge(serverDone() ? "SAVED" : "NOT SAVED") : ""}</button>`;
   tabs.innerHTML = serverTab + list.map((r, i) => {
     const on = i === curRadio;
     const ready = !!r.configured;
@@ -8841,7 +8844,10 @@ function renderTabs() {
     //    lent out is never highlighted), so its tab carries the warning even while it is selected.
     const paused = r.enabled === false;
     const missing = SDR_ALARM.has(r.serial);
-    const dot = paused ? " (paused)" : missing ? " ⚠" : ready ? "" : " •";
+    const dot = paused ? " (paused)" : missing ? " ⚠" : "";
+    /* ★★★ b101 SAID IN WORDS, NOT ONLY IN RED (Sloper, Mac Ha's page 12-03: the red tab was the "not set up" sign and
+     *  nobody read it that way — and the tab being edited is amber, so its colour says nothing at all). */
+    const badge = paused || missing ? "" : tabBadge(ready ? "SET UP" : "NOT SET UP");
     const colour = on     ? "background:var(--amber);color:#000;border-color:var(--amber)"
                  : paused ? "background:rgba(160,142,115,.10);color:var(--dim);border-color:var(--line);border-style:dashed"
                  : missing ? "background:rgba(255,107,94,.18);color:#ff9b9b;border-color:var(--bad)"
@@ -8853,7 +8859,7 @@ function renderTabs() {
     return `<button type="button" data-i="${i}" title="${title}"`
          + ` style="padding:6px 12px;border-radius:6px;border:1px solid;cursor:pointer;${colour}`
          + `${missing && on ? ";box-shadow:0 0 0 2px var(--bad)" : ""}">`
-         + `${esc(r.label || r.driver || "Radio " + (i + 1))}${dot}</button>`;
+         + `${esc(r.label || r.driver || "Radio " + (i + 1))}${dot}${badge}</button>`;
   }).join("");
   renderOrder();
   bgPrioRender();   // ★★★ b97 the background priority card (self-contained, below)
@@ -8876,9 +8882,12 @@ function renderTabs() {
     };
   });
   const unsaved = list.filter(r => !r.configured && r.enabled !== false).length;
+  paintApplyGate();
+  const guide = firstSetupGuide();
+  if (guide) { hint.textContent = guide; return; }
   if (curRadio < 0) { hint.textContent = "Settings that belong to this machine, not to any one radio."; return; }
   hint.textContent = unsaved
-    ? `Pick a radio to set it up. ${unsaved} still to do — a radio marked • is not on air yet.`
+    ? `Pick a radio to set it up. ${unsaved} still to do — a radio marked NOT SET UP is not on air yet.`
     : "Pick a radio to change how it is set up.";
 }
 
@@ -8898,6 +8907,11 @@ function paintPanes() {
   //     which I found odd"). Count of radios is not what makes a per-radio save meaningful — being
   //     ON a radio's tab is.
   if (sr) sr.classList.toggle("hide", curRadio < 0);
+  // ★★★ b101 the SERVER tab's own save (Stuart 2026-12-03): the master button was the only save there, so a new owner
+  //     pressed it to "save the server" before ever opening a radio. Not on a phone's server (its own save path).
+  const ss = $("saveServerBtn");
+  if (ss) ss.classList.toggle("hide", curRadio >= 0 || ANDROID);
+  paintApplyGate();
 }
 
 /** ★★★ WHETHER THIS MACHINE HAS ANY USE FOR A SECOND KIND OF PIN, redrawn whenever that could
@@ -12977,6 +12991,7 @@ let WIFI_BASELINE = "";     // ★ the Wi-Fi card as last loaded — anything di
     const j = await r.json();
     if (!j || j.pocket !== true) return;
     POCKET = j;
+    paintApplyGate();   // ★ b101 a pocket box has its own guided finish — never the first-setup gate
     document.body.classList.toggle("wifiFirst", pocketWifiFirst(j.mode, j.wired));
     if (j.claimable) {
       $("claimCard").classList.remove("hide");
@@ -13959,6 +13974,44 @@ rx888OnboardWire();   // ★★★ b101 RX888 onboarding: the preset, the banner
 for (const id of ["users","uncompressed"])
   $(id).addEventListener("input", () => { bwNote(); usersNote(); syncUncompressed(); });
 
+// ★★★ b101 SAVE THE SERVER TAB, AND ONLY SAVE IT (Stuart, 2026-12-03, after Mac Ha's PineA64). No restart: a change that
+//     applies live is applied now, one that needs a restart is kept as owed (the b101 pending file) and the master button
+//     applies it later. It marks the SERVER step of first setup done (serverSetUp), which the master button waits for.
+$("saveServerBtn").onclick = async () => {
+  $("saveErr").textContent = "";
+  if (secSaveStops(false)) return;
+  await hwPending;
+  stashServer();
+  const body = collect();
+  body.serverSetUp = true;
+  $("saveServerBtn").disabled = true;
+  $("barMsg").textContent = "Saving the server settings\u2026";
+  try {
+    const r = await adminSave("/vibeserver/config", {method: "POST", body: JSON.stringify(body)});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const proxyOutage = !j.error && (r.status === 404 || r.status === 502 || r.status === 503 || r.status === 504);
+      $("saveErr").textContent = j.error ? j.error
+        : proxyOutage ? ("Could not reach the server (" + r.status + ") \u2014 it may still have saved. Wait a moment and reload this page to check.")
+        : ("Save failed (" + r.status + ").");
+      $("barMsg").textContent = "";
+    } else {
+      cfg.serverSetUp = true;
+      const k = saveLeavesNoRadio(radioList(), -1);
+      const next = k >= 0 ? " Next: open the " + (radioList()[k].label || radioList()[k].driver || "radio")
+                            + " tab, check its settings and press \u201cSave radio settings\u201d." : "";
+      $("barMsg").textContent = (j.pending && Array.isArray(j.why) && j.why.length
+        ? "Server settings saved. " + saveWhyWords(j.why) + " takes effect when VibeServer restarts."
+        : "Server settings saved.") + next;
+      renderTabs();
+    }
+  } catch (e) {
+    $("saveErr").textContent = "Save failed \u2014 " + ((e && e.message) ? e.message : String(e));
+    $("barMsg").textContent = "";
+  }
+  $("saveServerBtn").disabled = false;
+};
+
 // ★★★ SAVE THIS RADIO, AND ONLY THIS RADIO. No restart: the owner is working through three tabs,
 //     and bouncing every listener on every radio after each one would make the page unusable. The
 //     settings are stored; they take effect when the server is restarted from the footer below.
@@ -13977,6 +14030,7 @@ $("saveRadioBtn").onclick = async () => {
   //   unsaved edits must be in cfg by now or this button would wipe them — the same fault as the
   //   tab switch, reached by a different route.
   stashServer();
+  const wasReady = !!list[curRadio].configured;   // ★ b101 a radio set up for the FIRST time goes on air only with the master button
   list[curRadio].configured = true;   // ★ THIS is what puts the radio on air after a restart
   $("saveRadioBtn").disabled = true;
   $("barMsg").textContent = "Saving " + (list[curRadio].label || "radio") + "…";
@@ -14005,7 +14059,9 @@ $("saveRadioBtn").onclick = async () => {
       $("barMsg").textContent = "";
     } else {
       // ★★★ b101 the server says whether this applied live or still owes a restart (and for what)
-      $("barMsg").textContent = j.live === true && !j.pending
+      $("barMsg").textContent = !wasReady
+        ? "Saved \u2014 this radio is set up. Press \u201c" + $("saveBtn").textContent + "\u201d to put it on air."
+        : j.live === true && !j.pending
         ? "Saved \u2014 applied live, nobody was disconnected."
         : j.pending && Array.isArray(j.why) && j.why.length
           ? "Saved. " + saveWhyWords(j.why) + " takes effect when VibeServer restarts \u2014 press \u201cApply Changes\u201d below when it suits your listeners."
@@ -14164,6 +14220,9 @@ function saveBody() {
 
 $("saveBtn").onclick = async () => {
   $("saveErr").textContent = "";
+  // ★★★ b101 greyed until first setup's steps are done (paintApplyGate) — and refused here too, in case something re-enabled it
+  { const why = cfg && !ANDROID && !POCKET ? applyGateWhy(serverDone(), radioList(), curRadio) : "";
+    if (why) { paintApplyGate(); $("saveErr").textContent = why; return; } }
   // ★★★ beta96 the save path's refusals, each one's section shown RED on its own tab (secSaveStops); radios never set up
   //     turn red too (they will not be on air after this restart) — said, not refused: the other radios still go on air
   if (secSaveStops(true)) return;
@@ -14707,6 +14766,50 @@ function saveLeavesNoRadio(list, cur) {
     if (first < 0) first = i;
   }
   return first;
+}
+/** ★★★ b101 FIRST SETUP IS SERVER → A RADIO'S TAB → APPLY (Stuart, 2026-12-03). The SERVER tab is "done" once saved with
+ *  its own button (serverSetUp, kept in the file) — or on any server already set up. */
+function serverDone() { return !!(cfg && (cfg.configured || cfg.serverSetUp)); }
+/** Still setting up: never applied, or applied with no radio set up (Mac Ha's state — the machine flag alone). */
+function firstSetup() {
+  if (!cfg) return false;
+  const on = radioList().filter(r => r && r.enabled !== false);
+  return !cfg.configured || (on.length > 0 && !on.some(r => r.configured));
+}
+/** Why the master button is greyed, or "" (go). Pure over its inputs so test-setup-no-radio runs it: `done` = serverDone(),
+ *  `list`/`cur` as saveLeavesNoRadio. A server already set up with a radio on air behaves as it always did. */
+function applyGateWhy(done, list, cur) {
+  if (!done) return "Save the server settings first (SERVER tab \u2192 \u201cSave server settings\u201d), then set up a radio on its tab.";
+  const k = saveLeavesNoRadio(list, cur);
+  if (k < 0) return "";
+  const r = list[k] || {};
+  return "Set up the " + (r.label || r.driver || "radio") + " radio first \u2014 open its tab and press \u201cSave radio settings\u201d.";
+}
+/** Grey the master button (with its reason under it) while first setup is not finished. Not on a phone (its own path)
+ *  nor a pocket box (its own guided finish, and its "set up" is the machine's flag, so it never loops). */
+function paintApplyGate() {
+  const b = $("saveBtn"), w = $("applyWhy");
+  if (!b || !w) return;
+  const why = cfg && !ANDROID && !POCKET ? applyGateWhy(serverDone(), radioList(), curRadio) : "";
+  b.disabled = !!why;
+  b.title = why;
+  w.textContent = why;
+  w.classList.toggle("hide", !why);
+}
+/** The order, said once at the top while it matters: ① SERVER ② a radio's tab ③ the master button. */
+function firstSetupGuide() {
+  if (!cfg || ANDROID || POCKET || !firstSetup()) return "";
+  const s = serverDone(), list = radioList();
+  const r = saveLeavesNoRadio(list, -1) < 0;
+  const apply = ($("saveBtn") && $("saveBtn").textContent) || "Save and start";
+  return "First setup: 1. SERVER tab \u2014 \u201cSave server settings\u201d" + (s ? " \u2713" : "")
+    + (list.length ? " \u00b7 2. each radio\u2019s tab \u2014 \u201cSave radio settings\u201d" + (r ? " \u2713" : "") : "")
+    + " \u00b7 " + (list.length ? "3" : "2") + ". \u201c" + apply + "\u201d to put it on air.";
+}
+/** A small boxed word on a tab, so its state is read, not inferred from a colour. */
+function tabBadge(word) {
+  return `<span style="font-size:10px;font-weight:700;letter-spacing:.06em;margin-left:7px;padding:1px 5px;`
+       + `border-radius:3px;border:1px solid currentColor;vertical-align:1px">${word}</span>`;
 }
 function noRadioStops(i) {
   const r = radioList()[i] || {};

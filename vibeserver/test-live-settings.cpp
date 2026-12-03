@@ -125,6 +125,15 @@ int main() {
         n.radios[0].unknownKeys.push_back({"futureKnob", "3"});
         ok(!vslive::classify(base, n).restart, "unknown keys never restart — this version never reads them");
     }
+    std::printf("b101 the SERVER tab's own save (Mac Ha 12-03)\n");
+    {
+        auto n = base; n.serverSetUp = true;
+        ok(!vslive::classify(base, n).restart, "\"Save server settings\" marking the server tab done never restarts");
+        vsconfig::ServerConfig back; std::string e;
+        ok(vsconfig::fromJson(vsconfig::toJson(n), back, e) && back.serverSetUp, "…and the mark survives the file (toJson/fromJson)");
+        vsconfig::ServerConfig old; std::string e2;
+        ok(vsconfig::fromJson(vsconfig::toJson(base), old, e2) && !old.serverSetUp, "…a file without it reads as not yet saved");
+    }
     std::printf("a key this version never listed\n");
     {
         auto n = base; n.radios[1].biasT = true; n.cpuGovernor = "ondemand";

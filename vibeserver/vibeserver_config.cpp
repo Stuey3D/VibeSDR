@@ -969,6 +969,7 @@ std::string toJson(const ServerConfig& c) {
     auto N = [&](const char* k, double v) { o += "  \"" + std::string(k) + "\": " + num(v) + ",\n"; };
     auto B = [&](const char* k, bool v)   { o += "  \"" + std::string(k) + "\": " + (v ? "true" : "false") + ",\n"; };
     B("configured", c.configured);
+    B("serverSetUp", c.serverSetUp);   // ★ b101 the SERVER tab was saved (first-setup progress only)
     B("fullMode", c.fullMode);
     S("sharing", c.sharing == Sharing::Public ? "public" : "local");
     S("name", c.name); S("place", c.place); S("country", c.country);
@@ -1164,6 +1165,7 @@ bool fromJson(const std::string& j, ServerConfig& c, std::string& err) {
     auto I = [&](const char* k, int& dst)         { if (getNum(top, k, n)) dst = (int)n; };
     auto B = [&](const char* k, bool& dst)        { if (getBool(top, k, b)) dst = b; };
     B("configured", c.configured);
+    B("serverSetUp", c.serverSetUp);
     B("fullMode", c.fullMode);
     if (getStr(top, "sharing", t)) c.sharing = (t == "public") ? Sharing::Public : Sharing::Local;
     S("name", c.name); S("place", c.place); S("country", c.country);

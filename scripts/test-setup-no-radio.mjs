@@ -29,6 +29,50 @@ ok(saveLeavesNoRadio([rtl(), rtl({ serial: 'B', configured: true })], -1) === -1
 ok(saveLeavesNoRadio([rtl(), rtl({ serial: 'B' })], 1) === -1, 'two unset radios, saved from the second\'s tab: goes ahead (that one goes on air)');
 ok(saveLeavesNoRadio(undefined, -1) === -1, 'no list (a page still loading): not refused');
 
+// ★★★ b101 (Stuart 12-03) the master button is GREYED until the server tab is saved AND a radio is (or will be) set up
+const g0 = src.indexOf('function serverDone('), g1 = src.indexOf('function noRadioStops(');
+ok(g0 > 0 && g1 > g0, 'the first-setup gate helpers are in the page');
+const H = new Function('cfg', 'radioList', '$', 'ANDROID', 'POCKET',
+  `${src.slice(a, b)}\n${src.slice(g0, g1)}\nreturn {serverDone, firstSetup, applyGateWhy, firstSetupGuide, tabBadge};`);
+const h = (cfg, list = cfg.radios, label = 'Save and start') =>
+  H(cfg, () => list, (id) => (id === 'saveBtn' ? { textContent: label } : null), false, null);
+{
+  const fresh = { configured: false, radios: [rtl()] };
+  const x = h(fresh);
+  ok(!x.serverDone() && x.firstSetup(), 'a fresh box: the server tab is not done, first setup is on');
+  ok(/^Save the server settings first/.test(x.applyGateWhy(x.serverDone(), fresh.radios, -1)), '…the master button is greyed: "Save the server settings first…"');
+  ok(/^Save the server settings first/.test(x.applyGateWhy(x.serverDone(), fresh.radios, 0)), '…even from the radio\'s own tab (the server step comes first)');
+  ok(/1\. SERVER tab.*2\. each radio.*3\. \u201cSave and start\u201d/.test(x.firstSetupGuide()), `…and the order is said: "${x.firstSetupGuide()}"`);
+  const saved = { configured: false, serverSetUp: true, radios: [rtl()] };
+  const y = h(saved);
+  ok(y.serverDone(), '"Save server settings" done (serverSetUp): the server step is done');
+  ok(y.applyGateWhy(true, saved.radios, -1) === 'Set up the RTLSDRBlog Blog V4 radio first \u2014 open its tab and press \u201cSave radio settings\u201d.',
+     '…from the SERVER tab, still greyed: "Set up the RTLSDRBlog Blog V4 radio first — open its tab and press “Save radio settings”."');
+  ok(y.applyGateWhy(true, saved.radios, 0) === '', '…on the radio\'s own tab it is live (that save sets the radio up)');
+  ok(/SERVER tab[^·]*\u2713/.test(y.firstSetupGuide()) && !/radio\u2019s tab[^·]*\u2713/.test(y.firstSetupGuide()), '…the guide ticks step 1 only');
+  const done = { configured: false, serverSetUp: true, radios: [rtl({ configured: true })] };
+  ok(h(done).applyGateWhy(true, done.radios, -1) === '', 'server saved + radio saved: the master button is live from any tab');
+  // Mac Ha's box: the machine flag set by an earlier Apply, the radio never set up
+  const macha = { configured: true, radios: [rtl()] };
+  const z = h(macha, macha.radios, 'Apply Changes');
+  ok(z.firstSetup() && /RTLSDRBlog Blog V4 radio first/.test(z.applyGateWhy(z.serverDone(), macha.radios, -1)),
+     'Mac Ha\'s state (applied, no radio set up): still first setup, greyed until the radio is saved');
+  const live = { configured: true, radios: [rtl({ configured: true }), rtl({ serial: 'B' })] };
+  const w = h(live, live.radios, 'Apply Changes');
+  ok(!w.firstSetup() && w.applyGateWhy(w.serverDone(), live.radios, -1) === '' && w.firstSetupGuide() === '',
+     'a server already set up behaves as now: no gate, no guide (an extra unset radio is only marked)');
+  const none = { configured: false, serverSetUp: true, radios: [] };
+  ok(h(none).applyGateWhy(true, [], -1) === '', 'no radios at all: the server step alone opens the button');
+  ok(/NOT SET UP/.test(w.tabBadge('NOT SET UP')), 'the tab badge carries the word, not just a colour');
+}
+// ★ the page draws them: words on every radio tab, the gate painted with the panes, the server save button wired
+ok(/tabBadge\(ready \? "SET UP" : "NOT SET UP"\)/.test(src), 'radio tabs say SET UP / NOT SET UP in words');
+ok(/id="saveServerBtn"[^>]*>Save server settings</.test(src) && /id="applyWhy"/.test(src), 'the bar has "Save server settings" and the one-line reason');
+const sv = src.slice(src.indexOf('$("saveServerBtn").onclick'), src.indexOf('$("saveRadioBtn").onclick'));
+ok(/body\.serverSetUp = true;/.test(sv) && !/restart/.test(sv.replace(/VibeServer restarts/g, '').replace(/\/\/.*$/gm, '')),
+   '"Save server settings" sends serverSetUp:true and never asks for a restart');
+ok(/if \(why\) \{ paintApplyGate\(\); \$\("saveErr"\)\.textContent = why; return; \}/.test(src), 'the master button refuses while greyed, even if something re-enabled it');
+
 // ★ wired in: the master gate (not on a phone or a pocket box), and waitBack stops waiting on a NEW instance saying not set up
 const gate = src.slice(src.indexOf('function secSaveStops('), src.indexOf('let secPending'));
 ok(/if \(master && !ANDROID && !POCKET\) \{\s*const k = saveLeavesNoRadio\(list, curRadio\);\s*if \(k >= 0\) return stop\(k, "radio:sdr-display-name"/.test(gate),
