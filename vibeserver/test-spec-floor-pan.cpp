@@ -12,7 +12,11 @@
 //      never setSharedChannels — at the channel rate the shim gives a 120 kHz view on a 64.8 MS/s RX888), driven through the exact tune → zoom sequence of 9 kHz and
 //      1 kHz steps down MW: frames keep coming at their cadence through every step (no gap for the shared row to
 //      cover), and EVERY frame's floor stays within ±1 dB of the steady floor.
-//   3. The reason the shared row may not stand in: its floor sits 10·log10(wideBin/viewBin) above the view's — computed
+//   3. ZOOM (b101 part 2, Stuart OK'd): a real zoom still primes and borrows the shared row, but each borrowed frame is
+//      levelled (borrowedShiftDb) — full → 1 MHz → 100 kHz → 10 kHz and back on RX888 figures, the borrowed frame's
+//      floor lies within ±1.5 dB of the span between the old and the new private view's floors (no bump), where
+//      unlevelled it sat far above; an RTL's frames are never touched.
+//   4. The reason the shared row may not stand in: its floor sits 10·log10(wideBin/viewBin) above the view's — computed
 //      for the RX888 (> 1 dB, the bug) and for the radios where it went unseen.
 #include "vibedsp.h"
 #include "vibe_view_priming.h"
@@ -131,10 +135,100 @@ static void runMethod(ZoomSpectrum::Method m, const char* name) {
     check(!vibe::viewprime::needsPriming(shape, false, kSpan / 2, 2048), "the same shape again does not");
 }
 
+
+// ── ZOOM: the borrowed frames, levelled ───────────────────────────────────────────────────────────────────────────
+static double pct20(std::vector<float> v) {
+    const size_t k = (size_t)(0.2 * (double)(v.size() - 1));
+    std::nth_element(v.begin(), v.begin() + (long)k, v.end());
+    return v[k];
+}
+/** The view channel the shim builds for `span` (chanBinsFor(1.25 × span): 2.5× that, ≥ 24 kHz, power of two ≥ 64). */
+static int chanBinsFor(double span) {
+    const double need = std::max(span * 1.25 * 2.5, 24000.0);
+    int b = 64; while (b * wideBinHz() < need && b < kFft) b *= 2;
+    return b;
+}
+/** White noise of ONE density at any channel rate (variance ∝ rate), the same for every view. */
+static void noise(std::mt19937& rng, std::vector<cf32>& v, double fs) {
+    std::normal_distribution<float> g(0.0f, (float)(1e-4 * std::sqrt(fs / 253125.0)));
+    for (auto& s : v) s = cf32(g(rng), g(rng));
+}
+/** Last frame (low → high) of a ZoomSpectrum at `fs` asked for `span` over `bins` bins, after ~0.6 s. */
+static std::vector<float> lastFrame(std::mt19937& rng, double fs, double span, int bins) {
+    ZoomSpectrum z(fs, ZoomSpectrum::Method::Direct, bins);
+    z.configure(0.0, span, 10.0);
+    std::vector<cf32> iq(4096); std::vector<float> out;
+    for (double t = 0; t < 0.6 || out.empty(); t += 4096.0 / fs) {
+        noise(rng, iq, fs);
+        z.feed(iq.data(), (int)iq.size(), [&](const float* db, int n) { out.assign(db, db + n); });
+    }
+    return out;
+}
+/** The private view's floor at `span` (1024 bins) — what the listener sees once its own view runs. */
+static std::vector<float> privateRow(std::mt19937& rng, double span) {
+    return lastFrame(rng, kRate * chanBinsFor(span) / kFft, span, kBins);
+}
+/** The SHARED row over a `span` view: the engine's 1977.5 Hz bins (the channel cut into chanBins of them), stretched to
+ *  1024 output bins by the shim's own linear interpolation (step < 1). */
+static std::vector<float> sharedRow(std::mt19937& rng, double span) {
+    const int cb = chanBinsFor(span);
+    const double fs = kRate * cb / kFft;
+    const std::vector<float> wide = lastFrame(rng, fs, fs, cb);       // cb bins of fs/cb = 1977.5 Hz
+    std::vector<float> out((size_t)kBins);
+    const double step = (span / kBins) / wideBinHz();
+    for (int k = 0; k < kBins; ++k) {
+        const double c = (k - kBins / 2) * step + cb / 2;                // source index (low → high)
+        const int i0 = std::max(0, std::min(cb - 2, (int)std::floor(c)));
+        const double f = c - i0;
+        out[(size_t)k] = (float)(wide[(size_t)i0] + (wide[(size_t)i0 + 1] - wide[(size_t)i0]) * f);
+    }
+    return out;
+}
+
+static void runZoom() {
+    std::printf("\nZoom on RX888 figures — the borrowed shared-row frame against the private views either side\n");
+    std::mt19937 rng(777);
+    const double ladder[] = {0 /* full span: the shared row IS the view */, 1e6, 1e5, 1e4, 1e5, 1e6};
+    vibe::viewprime::OwnRow own;          // the listener's last private frame
+    double prevFloor = NAN;
+    for (size_t i = 1; i < sizeof ladder / sizeof ladder[0]; ++i) {
+        const double span = ladder[i];
+        std::vector<float> borrowed = sharedRow(rng, span);
+        const double raw = pct20(borrowed);
+        const double shift = vibe::viewprime::borrowedShiftDb(own, borrowed.data(), kBins, 0.0, span, wideBinHz());
+        const double lev = raw - shift;
+        const std::vector<float> mine = privateRow(rng, span);
+        const double now = pct20(mine);
+        const double lo = std::min(now, prevFloor == prevFloor ? prevFloor : now) - 1.5;
+        const double hi = std::max(now, prevFloor == prevFloor ? prevFloor : now) + 1.5;
+        char what[160];
+        std::snprintf(what, sizeof what, "%s → %4.0f kHz: borrowed %.1f dB (raw %.1f, shift −%.1f) within [%.1f, %.1f]",
+                      ladder[i - 1] > 0 ? "zoom" : "full", span / 1e3, lev, raw, shift, lo, hi);
+        check(lev >= lo && lev <= hi, what, lev, now);
+        if (i == 3) check(raw > hi + 8.0, "  (unlevelled, that frame bumped the floor 8+ dB above both views — the bug)", raw, hi);
+        own.db = mine; own.centreHz = 0; own.spanHz = span; own.valid = true;
+        prevFloor = now;
+    }
+    // Back out to the full span: the shared row is the view again, nothing is borrowed (clientRetuneView invalidates own).
+
+    // An RTL at 2.4 MS/s: the engine bins (73 Hz) are finer than a 120 kHz view's — never touched.
+    std::vector<float> flat((size_t)kBins, -100.0f);
+    check(vibe::viewprime::borrowedShiftDb(own, flat.data(), kBins, 0.0, kSpan, 2.4e6 / kFft) == 0.0,
+          "an RTL's borrowed frames are left exactly as they were");
+    vibe::viewprime::OwnRow none;
+    const double rsp = vibe::viewprime::borrowedShiftDb(none, flat.data(), kBins, 0.0, kSpan, 8e6 / kFft);
+    std::printf("  RSP 8 MS/s, 120 kHz view, no private frame yet: lowered %.1f dB (the RBW ratio)\n", rsp);
+    check(rsp > 3.0 && rsp < 3.5, "an RSP's shift is its small RBW ratio", rsp, 3.2);
+    std::vector<float> up((size_t)kBins, -120.0f);
+    check(vibe::viewprime::borrowedShiftDb(own, up.data(), kBins, 0.0, 1e5, wideBinHz()) == 0.0,
+          "a borrowed frame is never shifted UP");
+}
+
 int main() {
     std::printf("Spectrum floor across tune / pan steps (vibe_view_priming.h)\n");
     // ★ Direct only: clientRetuneView's RxPipeline never calls setSharedChannels, so a listener's view is always Direct.
     runMethod(ZoomSpectrum::Method::Direct, "Direct (the listener view's method)");
+    runZoom();
 
     std::printf("\nWhy the shared row may not cover a pan: its floor over a 120 kHz / 1024-bin view's\n");
     struct R { const char* radio; double rate; } rs[] = {

@@ -11392,6 +11392,12 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  either (or a rebuilt view channel) empties the zoom FFT; a pan or a tune at the same span does not — see
          *  vibe_view_priming.h. */
         vibe::viewprime::Shape viewShape;
+        /** ★★ b101 this listener's last PRIVATE frame (wire dB, low → high), so the shared row borrowed while a zoom primes
+         *  can be levelled to it (vibe_view_priming.h borrowedShiftDb). Written by onClientZoom (the view's thread), read
+         *  by the shared-row emitter: hence its own small lock. Invalid once the view is the shared row itself. */
+        std::mutex ownRowMtx;
+        vibe::viewprime::OwnRow ownRow;
+        std::atomic<bool> borrowLogged{false};
 
         // ── This listener's own audio effects ────────────────────────────────────────────────
         // ★★★ PER LISTENER, because the audio is. NR, the auto notch, de-emphasis and stereo all
@@ -12581,6 +12587,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     void clientRetuneView(ClientDsp* c) {
         if (!c->ownView || c->viewSpanHz <= 0) {
             if (c->viewRx) { c->viewRx.reset(); c->viewChanBins = 0; }
+            { std::lock_guard<std::mutex> lk(c->ownRowMtx); c->ownRow.valid = false; }   // ★ b101 the shared row IS the view now
             return;
         }
         // ★★★ ONE FIXED WIDTH FOR EVERY ZOOM LEVEL — the view channel must NOT be resized as the
@@ -12638,8 +12645,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  floor jumped +15…+21 dB for a frame or two on every 9 kHz step). The shared row that covers a priming view is
          *  cut at the ENGINE's resolution (1977 Hz a bin at 64.8 MS/s against the view's 117 Hz: the same noise 12 dB
          *  higher a bin), and a pan at the same span leaves the zoom FFT running on its own clock. vibe_view_priming.h. */
-        if (vibe::viewprime::needsPriming(c->viewShape, rebuilt, c->viewSpanHz, zoomBins))
+        if (vibe::viewprime::needsPriming(c->viewShape, rebuilt, c->viewSpanHz, zoomBins)) {
+            c->borrowLogged.store(false);
             c->viewPriming.store(true);  // cleared by the first frame out of the new view
+        }
     }
 
     /** The signed centre bin this listener's VIEW channel is taken from. */
@@ -13669,6 +13678,18 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         }
         // ★ V12 beta83 the span stamp: the span this listener's view channel was BUILT for, not the one asked since.
         const double ownSpan = c->viewRx ? c->viewRx->zoomSpanHz() : 0.0;
+        {   // ★★ b101 remember it as the wire draws it (low → high), for levelling the next zoom's borrowed frames
+            std::lock_guard<std::mutex> lk(c->ownRowMtx);
+            auto& r = c->ownRow;
+            r.db.resize((size_t)outBins);
+            for (int k = 0; k < outBins; k++) {
+                const int so = k - half, i = so >= 0 ? so : so + outBins;
+                r.db[(size_t)k] = (float)frame[22 + i] - 256.0f;
+            }
+            r.centreHz = c->viewCentreHz;
+            r.spanHz   = ownSpan > 0.0 ? ownSpan : c->viewSpanHz;
+            r.valid    = r.spanHz > 0.0;
+        }
         vsSpecBytes.fetch_add(sendSpecFrame(sock, frame.data(), frame.size(), ownSpan > 0.0 ? ownSpan / (double)nb : 0.0),
                               std::memory_order_relaxed);
         wideAfterFrame(sock, c->viewSpanHz);   // ★ V12 SPWB — this listener's own view, the capture around it
@@ -16480,6 +16501,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 frame[22+i] = (uint8_t)(v < 1 ? 1 : (v > 255 ? 255 : v));
             }
             size_t sentBytes = 0;
+            std::vector<float> lohi;          // ★ b101 this view's frame low → high (built only if a borrower needs it)
+            std::vector<uint8_t> borrowed;    // ★ b101 a levelled copy for one borrower
             for (size_t pi = 0; pi < peers.size(); pi++) {
                 auto& p = peers[pi];
                 if (!due[pi]) continue;      // this frame is not on this listener's clock
@@ -16493,6 +16516,36 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 const double sp = (c && c->viewSpanHz > 0) ? c->viewSpanHz : shownHz;
                 const double ce = (c && c->viewSpanHz > 0) ? c->viewCentreHz : viewCenter.load();
                 if (std::fabs(sp - view.span) >= 1 || std::fabs(ce - view.centre) >= 1) continue;
+                /* ★★★ b101 A BORROWED FRAME (this listener's own view is priming after a zoom) IS LEVELLED: shifted down so
+                 *  its noise floor meets the listener's last private frame (vibe_view_priming.h). Without it an RX888 zoom
+                 *  bumped the floor +16…+26 dB for a frame or two (the engine FFT's 1977 Hz bins). One constant per frame,
+                 *  never up, 0 = no data kept; the next private frame ends it. Nothing else about the frame changes. */
+                if (c && c->ownView && c->viewPriming.load()) {
+                    if (lohi.empty()) {
+                        lohi.resize((size_t)outBins);
+                        for (int k = 0; k < outBins; k++) {
+                            const int so = k - outBins / 2, i = so >= 0 ? so : so + outBins;
+                            lohi[(size_t)k] = (float)frame[22 + i] - 256.0f;
+                        }
+                    }
+                    double shift;
+                    { std::lock_guard<std::mutex> lk(c->ownRowMtx);
+                      shift = vibe::viewprime::borrowedShiftDb(c->ownRow, lohi.data(), outBins, view.centre, view.span, srcBinHz); }
+                    const int sh = (int)lround(shift);
+                    if (sh > 0) {
+                        if (!c->borrowLogged.exchange(true))
+                            LOGI("listener %.8s: zoom priming — the shared row's frames lowered %d dB to the private view's floor",
+                                 c->session.c_str(), sh);
+                        borrowed.assign(frame.begin(), frame.end());
+                        for (int i = 0; i < outBins; i++) {
+                            const int v = (int)borrowed[22 + i];
+                            if (v) borrowed[22 + i] = (uint8_t)std::max(1, v - sh);
+                        }
+                        sentBytes += sendSpecFrame(p.sock, borrowed.data(), borrowed.size(), view.span / (double)outBins);
+                        wideAfterFrame(p.sock, view.span);
+                        continue;
+                    }
+                }
                 // ★ V12 beta83 the span stamp: the crop above takes view.span / outBins per wire bin, exactly.
                 sentBytes += sendSpecFrame(p.sock, frame.data(), frame.size(), view.span / (double)outBins);
                 wideAfterFrame(p.sock, view.span);   // ★ V12 SPWB — the rest of the capture, under this view

@@ -229,3 +229,15 @@ HOST=192.168.86.11 PREFIX=/r/<radio id> node specfloor.mjs 48000     # through t
 
 ★ Only meaningful where the view is narrower than the shared FFT's bins (≥ ~4 MS/s). Measured on a synthetic
 16 MS/s rtl_tcp source: worst +25 dB before the fix (FAIL), +6 dB after (PASS, limit 8 — whole-dB bins and frame noise).
+
+## `zoomfloor.mjs` — a zoom must not bump the spectrum floor (b101 part 2)
+
+A silent listener walks full → 1 MHz → 100 kHz → 10 kHz and back out on a locked range, and checks the frames in the
+first 600 ms of each zoom (the shared row borrowed while the private view refills, then the view's own) never sit above
+BOTH settled floors by more than 4 dB, and that frames never stop (worst gap printed). The borrowed frames are levelled to
+the listener's last private frame (`vibe_view_priming.h` `borrowedShiftDb`). 16 MS/s synthetic source: worst bump
++19/+23 dB before (FAIL), +3 dB after (PASS), worst gap 77 ms.
+
+```sh
+HOST=… PREFIX=/r/<radio id> CENTRE=7000000 node zoomfloor.mjs 48000
+```
