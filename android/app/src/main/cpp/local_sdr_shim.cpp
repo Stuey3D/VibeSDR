@@ -33154,6 +33154,128 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                           + std::to_string(body.size()) + "\r\n\r\n" + body);
             sock->close();
             return;
+        /* ★★★ b101 THE OWNER'S GALLERY CLEAN-UP (Mac Ha, Discord 12-03: "connect to the VibeServer without starting the radio,
+         *  especially as admin … the Gallery: clean up, delete unwanted/bad Meteor images, without affecting whoever is listening
+         *  or the background decoding"; Stuart: the landing page's ADMIN unlocks it).
+         *  POST /vibeserver/gallery/delete?<admin proof>            body: item names, one a line (≤ 1,000)  — those items
+         *  POST /vibeserver/gallery/delete?<admin proof>&all=1&kind=&radio=&since=&complete=&clean=&q=&until=<utc s>
+         *                                                           — "DELETE ALL SHOWN": gallery.json's own filters, items at
+         *                                                             or before `until`; ≤ 2,000 a request ("more" says what is
+         *                                                             left — the client asks again); &dry=1 = the count only,
+         *                                                             and (no until= given) the server's now as "until" to send
+         *  ★★★ ADMIN ONLY — adminOkFor (the password's nonce proof or the cross-process ticket the landing's ADMIN mints), with
+         *      its lockout. NOT vsAdminHttpOk: that lets EVERYONE through on a server with no admin password — deleting what a
+         *      server kept is not something a server with no password should offer anybody on the network. No password set:
+         *      403 (the landing's ADMIN is not drawn there either, so no control is offered).
+         *  ★★ No radio, no listener slot, no socket: it runs on the front door as on a radio (the gallery is the machine's —
+         *     one directory every process writes into), touches no tuner and no decoder. Store::remove is eviction's road:
+         *     the file unlinked and {"x":name} appended, batched, so every process's list follows and a Pi's card sees one
+         *     index write per 64 KB of removals. A filtered sweep goes 250 at a time, the gallery's lock released between
+         *     (a decoder saving a picture waits milliseconds, never the whole sweep). One clean-up at a time per process.
+         *  ★ Logged: who, how many, how much, which kinds, and the names (all of them up to 10, else first and last). */
+        } else if (reqLine.rfind("POST /vibeserver/gallery/delete", 0) == 0 && (reqLine[31] == '?' || reqLine[31] == ' ')) {
+            auto reply = [&](const char* status, const std::string& body) {
+                sock->sendstr(std::string("HTTP/1.1 ") + status + "\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
+                              "X-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body);
+                sock->close();
+            };
+            {   std::string secret;
+                { std::lock_guard<std::mutex> lk(g_vsAdminMtx); secret = g_vsAdminSecret; }
+                if (secret.empty()) { reply("403 Forbidden", "{\"ok\":false,\"error\":\"this server has no admin password, so nothing in its gallery can be deleted over the network\"}"); return; }
+            }
+            if (!adminOkFor(reqLine, sock)) { reply("401 Unauthorized", "{\"ok\":false,\"error\":\"admin sign-in needed (or it has expired)\"}"); return; }
+            auto& g = vibe::gallery::shared();
+            if (g.dir().empty()) { reply("404 Not Found", "{\"ok\":false,\"error\":\"this server keeps no gallery\"}"); return; }
+            static std::atomic<bool> busy{false};
+            if (busy.exchange(true)) { reply("429 Too Many Requests", "{\"ok\":false,\"error\":\"another clean-up is running — try again in a moment\"}"); return; }
+            struct Done { std::atomic<bool>& b; ~Done() { b.store(false); } } done{busy};
+            const std::string ip = sock->peerAddress();
+            using S = vibe::gallery::Store;
+            S::RemoveResult res;
+            size_t more = 0;
+            if (queryParam(reqLine, "all") == "1") {
+                std::string kind;
+                for (char ch : queryParam(reqLine, "kind")) if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-') kind += ch;
+                kind = kind.substr(0, 16);
+                std::string rad = queryParam(reqLine, "radio");
+                if (!vibe::logradio::validId(rad)) rad.clear();
+                long since = std::max(0L, std::atol(queryParam(reqLine, "since").c_str()));
+                if (since > 400L * 86400) since = 0;
+                uint8_t need = 0, none = 0;
+                if (queryParam(reqLine, "complete") == "1") none |= S::kPartial;
+                { const std::string q = queryParam(reqLine, "q");
+                  if (q == "good") need |= S::kGreen;
+                  else if (q == "moderate") { need |= S::kAmber; none |= S::kGreen; }
+                  else if (q == "poor") { need |= S::kSnr; none |= S::kAmber; }
+                  if (queryParam(reqLine, "clean") == "1") none |= S::kOurs; }
+                int64_t until = std::atoll(queryParam(reqLine, "until").c_str());
+                const bool dry = queryParam(reqLine, "dry") == "1";
+                // ★ the COUNT fixes the end: a dry run with no until= takes the server's own now (never the browser's clock)
+                //   and says which; the delete must then send it — a sweep with no fixed end would take whatever arrived
+                //   after the owner read the count.
+                if (until <= 0 && dry) until = vibe::gallery::nowUtc();
+                if (until <= 0) { reply("400 Bad Request", "{\"ok\":false,\"error\":\"a filtered delete needs until= (from its count)\"}"); return; }
+                if (dry) {
+                    size_t total = 0; uint64_t bytes = 0;
+                    g.matching(kind, rad, since, need, none, until, 0, &total, &bytes);
+                    reply("200 OK", "{\"ok\":true,\"matched\":" + std::to_string(total) + ",\"bytes\":" + std::to_string((unsigned long long)bytes)
+                          + ",\"until\":" + std::to_string((long long)until) + "}");
+                    return;
+                }
+                constexpr size_t kChunk = 250, kPerRequest = 2000;
+                for (size_t done2 = 0; done2 < kPerRequest;) {
+                    const auto names = g.matching(kind, rad, since, need, none, until, std::min(kChunk, kPerRequest - done2));
+                    if (names.empty()) break;
+                    const S::RemoveResult r = g.remove(names);
+                    res.removed += r.removed; res.companions += r.companions; res.missing += r.missing; res.bytes += r.bytes;
+                    res.names.insert(res.names.end(), r.names.begin(), r.names.end());
+                    res.kinds.insert(res.kinds.end(), r.kinds.begin(), r.kinds.end());
+                    done2 += names.size();
+                    if (!r.removed) break;   // ★ nothing would go (the index moved under us): never spin
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));   // ★ the lock free between chunks
+                }
+                g.matching(kind, rad, since, need, none, until, 0, &more);
+            } else {
+                const long long clen = contentLength;
+                if (clen <= 0) { reply("400 Bad Request", "{\"ok\":false,\"error\":\"no item names given\"}"); return; }
+                if (clen > 256 * 1024) { reply("413 Payload Too Large", "{\"ok\":false,\"error\":\"at most 1000 items a request\"}"); return; }
+                std::string body((size_t)clen, '\0');
+                size_t got = 0;
+                while (got < body.size()) { const int k = sock->recv((uint8_t*)&body[got], body.size() - got, false, 5000); if (k <= 0) break; got += (size_t)k; }
+                if (got != body.size()) { reply("400 Bad Request", "{\"ok\":false,\"error\":\"short body\"}"); return; }
+                std::vector<std::string> names;
+                for (size_t a = 0; a < body.size();) {
+                    size_t e = body.find('\n', a); if (e == std::string::npos) e = body.size();
+                    std::string n = body.substr(a, e - a);
+                    if (!n.empty() && n.back() == '\r') n.pop_back();
+                    if (!n.empty()) names.push_back(n);
+                    a = e + 1;
+                }
+                if (names.empty()) { reply("400 Bad Request", "{\"ok\":false,\"error\":\"no item names given\"}"); return; }
+                if (names.size() > 1000) { reply("413 Payload Too Large", "{\"ok\":false,\"error\":\"at most 1000 items a request\"}"); return; }
+                // ★★★ one name that is not ours (a path, a dot file, the index itself) refuses the WHOLE request: nothing removed
+                for (const auto& n : names) if (!S::safeName(n)) {
+                    LOGI("[gallery] clean-up REFUSED from %s — not a gallery item name: %.80s", ip.c_str(), n.c_str());
+                    reply("400 Bad Request", "{\"ok\":false,\"error\":\"not a gallery item name\"}");
+                    return;
+                }
+                res = g.remove(names);
+            }
+            {   // ★ the log: who, how many, how much, which kinds, and the names
+                std::map<std::string, size_t> per;
+                for (const auto& k : res.kinds) per[k.empty() ? "?" : k]++;
+                std::string kinds, list;
+                for (const auto& kv : per) kinds += (kinds.empty() ? "" : ", ") + kv.first + " x" + std::to_string(kv.second);
+                if (res.names.size() <= 10) for (const auto& n : res.names) list += (list.empty() ? "" : " ") + n;
+                else list = res.names.front() + " … " + res.names.back();
+                LOGI("[gallery] admin %s deleted %zu item%s (+%zu outline/record), %.1f KB%s%s%s%s", ip.c_str(), res.removed,
+                     res.removed == 1 ? "" : "s", res.companions, res.bytes / 1024.0, kinds.empty() ? "" : " — ", kinds.c_str(),
+                     list.empty() ? "" : ": ", list.c_str());
+            }
+            reply("200 OK", "{\"ok\":true,\"removed\":" + std::to_string(res.removed) + ",\"companions\":" + std::to_string(res.companions)
+                  + ",\"missing\":" + std::to_string(res.missing) + ",\"bytes\":" + std::to_string((unsigned long long)res.bytes)
+                  + ",\"more\":" + std::to_string(more) + "}");
+            return;
         } else if (reqLine.rfind("GET /vibeserver/gallery", 0) == 0) {
             if (!vsServerPinHttpOk(sock, reqLine)) { sock->close(); return; }
             auto reply = [&](const char* status, const char* ctype, const std::string& body, const std::string& extra = "") {

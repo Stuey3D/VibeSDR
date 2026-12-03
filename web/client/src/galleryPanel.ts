@@ -43,6 +43,10 @@ export interface GalleryHost {
   navFetch(range: string): Promise<import('../../../src/services/navtexMap').NavReport | null>;
   dscGalFetch(): Promise<import('../../../src/services/shippingMap').DscPin[]>;
   translateSetup(o: { kind: string; title: string; body: string; btn: HTMLButtonElement; textEl: HTMLElement; note: HTMLElement; alive: () => boolean }): Promise<void>;
+  /** ★★★ b101 signed in as the server's admin (the landing's ADMIN, or an admin session on the receiver) — the clean-up's
+   *  controls are drawn only then; and the proof for its request ("vs_admin_ticket=…" or a fresh nonce pair; '' = none). */
+  admin(): boolean;
+  adminAuth(): Promise<string>;
 }
 let H: GalleryHost;
 export function bindGallery(h: GalleryHost): void { H = h; }
@@ -70,6 +74,12 @@ export function galSetKind(b: HTMLButtonElement): void {
   void renderGallery(1);
 }
 export { renderGallery, galleryBack, galTrReset, galOutlineToggle };
+/** ★★★ b101 the admin signed out (or in) while the gallery is open: its clean-up controls follow at once. */
+export function galAdminChanged(): void {
+  if (!H.admin()) { galSelecting = false; galSel.clear(); }
+  if (!$('galList').hidden) { galAdminPaint(); galTicksPaint(); }
+  $('galDel').hidden = !H.admin() || !galViewing;
+}
 
 // ── ★★ V12 THE GALLERY (2026-10-22) ──────────────────────────────────────────────────────────────────────────────
 // What THIS SERVER's decoders heard: background decoding while nobody listened (Stuart, for NickB's NAVTEX the night
@@ -234,6 +244,7 @@ async function openGallerySky() {
   const el = galSkyEl();
   const seq = ++galSkySeq;
   $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
+  $('galAdmin').hidden = true; $('galDel').hidden = true; galViewing = false;   // ★★★ b101 the sky plot is not an item
   $('galCap').hidden = true; $('galCapStrip').hidden = true; $('galImgWrap').classList.remove('strip'); $('galDlStrip').hidden = true;   // ★★ beta98
   $('galText').hidden = true; ($('galImg') as HTMLImageElement).hidden = true; galTlmSeq++; if (document.getElementById('galCharts')) galChartsEl().hidden = true;
   galMeshHide();
@@ -329,6 +340,7 @@ async function renderGallery(page = galPage) {
     type GJ = { items?: GalleryItem[]; enabled?: boolean; error?: string; count?: number; usedBytes?: number; total?: number; kinds?: GalleryKinds;
                 radios?: LogRadio[]; since?: number; qf?: boolean };
     let j = await r.json() as GJ;
+    galViewing = false; $('galDel').hidden = true;
     renderGalRange(r.ok && galleryKnowsRange(j));
     {   // ★★ beta98 the quality keys — only for a server that knows them; the first answer tells us, then the page is re-asked
       const ok = r.ok && j.qf === true;
@@ -352,6 +364,12 @@ async function renderGallery(page = galPage) {
     if (paged && page > pages && j.total! > 0) { void renderGallery(pages); return; }   // ★ the gallery shrank under us
     galPage = paged ? galleryClampPage(page, pages) : 1;
     host.innerHTML = '';
+    {   // ★★★ b101 the clean-up: a new filter is a new set of rows — what was ticked under the old one is let go
+      const fk = galFilterQuery();
+      if (fk !== galSelFilter) { galSelFilter = fk; galSel.clear(); galAdminMsg(''); }
+      galShownTotal = r.ok && !j.error ? (typeof j.total === 'number' ? j.total : (j.items || []).length) : 0;
+      galAdminPaint();
+    }
     if (!r.ok || j.error) {
       host.innerHTML = ''; note.textContent = j.error || 'This server has no gallery.';
       if (galPages > 1 && r.status !== 404) renderGalleryPager(galPages);   // ★ a failed page keeps the pager (retry / go back)
@@ -474,11 +492,17 @@ async function renderGallery(page = galPage) {
         mb.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); };
         row.appendChild(mb);
       }
-      const open = () => { galScroll = $('galleryPanel').scrollTop; galOpenedRow = idx; void openGalleryItem(it); };
+      // ★★★ b101 in SELECT (admin only) a press ticks the row instead of opening it
+      row.dataset.f = it.f;
+      const open = () => {
+        if (galSelecting && H.admin()) { galToggle(it.f); return; }
+        galScroll = $('galleryPanel').scrollTop; galOpenedRow = idx; void openGalleryItem(it);
+      };
       row.onclick = open;
       row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
       host.appendChild(row);
     });
+    galTicksPaint();
     /* ★★ V12 2026-11-01 THE NAVTEX MAP in the gallery (Nick's 24/7 background NAVTEX): on the first page of ALL or
      *  NAVTEX, a standing row "NAVTEX · stations received" with MAP — every station in the gallery's NAVTEX messages. */
     if ((galKind === '' || galKind === 'navtex') && galPage === 1 && !H.standalone()) {
@@ -654,6 +678,7 @@ function galleryBack() {
   $('galView').hidden = true; $('galList').hidden = false; $('galFilter').hidden = false;
   galSkySeq++; if (document.getElementById('galSky')) galSkyEl().hidden = true;   // ★★ 2026-11-24 the sky plot view goes with BACK
   $('galRadio').hidden = !galRadios; $('galRange').hidden = !galRangeOk; $('galQf').hidden = !galQfOk; $('galQHelp').hidden = !galQfOk;   // ★ beta92 the filters back with the list
+  galViewing = false; $('galDel').hidden = true; galAdminPaint();   // ★★★ b101 the clean-up bar comes back with the list
   $('galPager').hidden = $('galPager').childElementCount === 0;
   $('galleryPanel').scrollTop = galScroll;
   const row = $('galList').children[galOpenedRow] as HTMLElement | undefined;
@@ -667,6 +692,9 @@ async function openGalleryItem(it: GalleryItem) {
     + ` · ${galOriginWords(it)}`;
   galMeshHide();
   $('galList').hidden = true; $('galFilter').hidden = true; $('galRadio').hidden = true; $('galRange').hidden = true; $('galQf').hidden = true; $('galQHelp').hidden = true; $('galPager').hidden = true; $('galView').hidden = false;
+  // ★★★ b101 the owner's DELETE for this item (admin only)
+  $('galAdmin').hidden = true; galViewing = true;
+  { const del = $('galDel') as HTMLButtonElement; del.hidden = !H.admin(); del.disabled = false; del.onclick = () => void galDeleteOne(it); }
   $('galleryPanel').scrollTop = 0;
   $('galBack').focus({ preventScroll: true });
   galTrReset();
@@ -824,4 +852,167 @@ async function galTranslateSetup(it: GalleryItem, body: string) {
   galTrReset();
   const seq = galTrSeq;
   await translateSetup({ kind: it.k, title: it.title, body, btn: $('galTr') as HTMLButtonElement, textEl: $('galText'), note: $('galTrNote'), alive: () => seq === galTrSeq });
+}
+
+/* ── ★★★ b101 THE OWNER'S CLEAN-UP (Mac Ha, Discord 12-03: "connect to the VibeServer without starting the radio, especially
+ *  as admin … the Gallery: clean up, delete unwanted/bad Meteor images, without affecting whoever is listening or the
+ *  background decoding"; Stuart: the landing page's ADMIN unlocks it).
+ *  Drawn ONLY while signed in as admin (H.admin()); the server refuses everyone else (POST /vibeserver/gallery/delete,
+ *  adminOkFor). Three ways, every kind alike (METEOR, WEFAX, SSTV, NAVTEX, ORBCOMM …):
+ *   · DELETE on an open item;
+ *   · SELECT → tick rows (across pages, while the filters stay the same) → DELETE SELECTED;
+ *   · DELETE ALL SHOWN → every item the filters above show, on every page (kind, radio, range, quality): the server counts
+ *     them first and the confirm says how many and how much; only those at or before that count are ever removed.
+ *  ★ No radio, no listener slot, no socket: a few HTTP requests to the machine's gallery. ── */
+let galSelecting = false;
+const galSel = new Set<string>();
+let galSelFilter = '';
+let galShownTotal = 0;
+let galViewing = false;
+let galBusy = false;
+/** The list's filters as the server's delete reads them (gallery.json's own names). */
+function galFilterQuery(): string {
+  return `${galKind ? `kind=${encodeURIComponent(galKind)}` : 'kind='}${radioQuery(galRadio)}${galleryRangeQuery(galRange)}`
+    + (galQfOk ? qualityQuery(galQf, galComplete, galNoLoss) : '');
+}
+/** What the filters show, in words, for the confirm: "METEOR · last 24 hours · complete only". */
+function galFilterWords(): string {
+  const chip = galKind ? $('galFilter').querySelector(`[data-kind="${galKind}"]`)?.textContent?.trim() : '';
+  const parts = [chip || 'every decoder'];
+  const radio = galRadio && galRadios ? galRadios.find((r) => r.id === galRadio) : null;
+  if (radio) parts.push(radioChipLabel(radio));
+  const range = galRangeOk ? galleryRangePhrase(galRange) : '';
+  if (range) parts.push(range);
+  if (galQfOk && galComplete) parts.push('complete only');
+  if (galQfOk && galNoLoss) parts.push('no loss on our side');
+  if (galQfOk && galQf) parts.push(QUALITY_FILTERS.find((f) => f.id === galQf)?.label.toLowerCase() || galQf);
+  return parts.join(' · ');
+}
+function galAdminMsg(t: string) { $('galAdminMsg').textContent = t; }
+function galAdminPaint() {
+  const bar = $('galAdmin'), row = $('galAdminRow');
+  const on = H.admin() && !$('galList').hidden;
+  bar.hidden = !on;
+  $('galList').classList.toggle('galSelecting', on && galSelecting);
+  if (!on) return;
+  row.innerHTML = '';
+  const lab = document.createElement('span'); lab.className = 'lab'; lab.textContent = 'ADMIN'; row.appendChild(lab);
+  const key = (label: string, title: string, go: () => void, danger = false, disabled = false, pressed?: boolean) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'btn' + (danger ? ' galDanger' : '') + (pressed ? ' on' : '');
+    b.textContent = label; b.title = title; b.disabled = disabled || galBusy;
+    if (pressed !== undefined) b.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+    b.onclick = go; row.appendChild(b); return b;
+  };
+  key(galSelecting ? 'DONE' : 'SELECT', galSelecting ? 'Stop selecting — a press opens an item again' : 'Tick items to delete them together',
+      () => { galSelecting = !galSelecting; if (!galSelecting) galSel.clear(); galAdminPaint(); galTicksPaint(); }, false, false, galSelecting);
+  if (galSelecting) {
+    key('SELECT PAGE', 'Tick every item on this page', () => {
+      for (const el of Array.from($('galList').querySelectorAll('.sres[data-f]')) as HTMLElement[]) galSel.add(el.dataset.f!);
+      galAdminPaint(); galTicksPaint();
+    });
+    key('CLEAR', 'Untick everything', () => { galSel.clear(); galAdminPaint(); galTicksPaint(); }, false, galSel.size === 0);
+    key(`DELETE SELECTED (${galSel.size.toLocaleString('en-GB')})`, 'Delete the ticked items from this server',
+        () => void galDeleteSelected(), true, galSel.size === 0);
+  }
+  key('DELETE ALL SHOWN', 'Delete every item the filters above show — on every page, not just this one',
+      () => void galDeleteAllShown(), true, galShownTotal === 0);
+}
+/** The ticks on the rows (SELECT only) — painted over the list as drawn, never a reload. */
+function galTicksPaint() {
+  const on = galSelecting && H.admin();
+  for (const el of Array.from($('galList').querySelectorAll('.sres[data-f]')) as HTMLElement[]) {
+    const f = el.dataset.f!;
+    let tick = el.querySelector('.galTick') as HTMLInputElement | null;
+    if (!on) { tick?.remove(); el.classList.remove('galSel'); el.removeAttribute('aria-pressed'); continue; }
+    if (!tick) {
+      tick = document.createElement('input'); tick.type = 'checkbox'; tick.className = 'galTick'; tick.tabIndex = -1;
+      tick.setAttribute('aria-hidden', 'true');
+      tick.onclick = (e) => { e.stopPropagation(); galToggle(f); };
+      el.insertBefore(tick, el.firstChild);
+    }
+    const sel = galSel.has(f);
+    tick.checked = sel; el.classList.toggle('galSel', sel); el.setAttribute('aria-pressed', sel ? 'true' : 'false');
+  }
+}
+function galToggle(f: string) {
+  if (galSel.has(f)) galSel.delete(f); else galSel.add(f);
+  galAdminPaint(); galTicksPaint();
+}
+const galKb = (b: number) => formatSize(b);
+/** One request to the server's delete. → its answer, or an error said in words. */
+async function galPost(query: string, body?: string): Promise<{ ok: boolean; j: any; err: string }> {
+  const auth = await H.adminAuth();
+  if (!auth) return { ok: false, j: null, err: 'Your admin sign-in has ended — sign in again (ADMIN on the landing page).' };
+  const u = P(`/vibeserver/gallery/delete?${query ? `${query}&` : ''}${auth}`);
+  try {
+    const r = await fetch(u, { method: 'POST', cache: 'no-store', body: body ?? '', headers: { 'Content-Type': 'text/plain' } });
+    const j = await r.json().catch(() => null);
+    if (r.ok && j?.ok) return { ok: true, j, err: '' };
+    const err = r.status === 401 ? 'Your admin sign-in has ended — sign in again (ADMIN on the landing page).'
+      : r.status === 429 ? 'Another clean-up is running on this server — try again in a moment.'
+      : String(j?.error || `The server refused (${r.status}).`);
+    return { ok: false, j, err };
+  } catch { return { ok: false, j: null, err: 'Could not reach the server.' }; }
+}
+/** After a delete: the list again where it was (renderGallery steps back a page if this one emptied). */
+async function galAfterDelete(words: string) {
+  await renderGallery(galPage);
+  galAdminMsg(words);
+}
+async function galDeleteOne(it: GalleryItem) {
+  if (galBusy || !H.admin()) return;
+  const what = isMeshLog(it) ? meshLogTitle(it, Date.now() / 1000) : (it.title || it.k.toUpperCase());
+  if (!window.confirm(`Delete this item from the server?\n\n${what} · ${galWhen(it.t)} · ${galKb(it.bytes)}\n\nIt cannot be undone. Nobody listening is affected.`)) return;
+  galBusy = true;
+  const del = $('galDel') as HTMLButtonElement; del.disabled = true; del.textContent = 'DELETING…';
+  const r = await galPost('', `${it.f}\n`);
+  galBusy = false; del.textContent = 'DELETE'; del.disabled = false;
+  if (!r.ok) { window.alert(r.err); return; }
+  galSel.delete(it.f);
+  galOpenedRow = -1;
+  galMeshHide(); passRecordHide(); galTrReset(); galOutlineHide();
+  await galAfterDelete(r.j.removed ? `Deleted: ${what}.` : 'That item had already gone.');
+}
+async function galDeleteSelected() {
+  if (galBusy || !H.admin() || !galSel.size) return;
+  const names = Array.from(galSel);
+  const n = names.length;
+  if (!window.confirm(`Delete ${n.toLocaleString('en-GB')} selected item${n === 1 ? '' : 's'} from the server?\n\nIt cannot be undone. Nobody listening is affected.`)) return;
+  galBusy = true; galAdminPaint();
+  let removed = 0, bytes = 0, err = '';
+  for (let i = 0; i < names.length; i += 1000) {   // ★ the server takes up to 1,000 names a request
+    galAdminMsg(`Deleting… ${Math.min(i + 1000, n).toLocaleString('en-GB')} of ${n.toLocaleString('en-GB')}`);
+    const r = await galPost('', names.slice(i, i + 1000).join('\n') + '\n');
+    if (!r.ok) { err = r.err; break; }
+    removed += r.j.removed || 0; bytes += r.j.bytes || 0;
+  }
+  galBusy = false;
+  if (!err) { galSel.clear(); galSelecting = false; }
+  await galAfterDelete(err ? `${err}${removed ? ` (${removed.toLocaleString('en-GB')} deleted before that)` : ''}`
+    : `Deleted ${removed.toLocaleString('en-GB')} item${removed === 1 ? '' : 's'} · ${galKb(bytes)} freed.`);
+}
+async function galDeleteAllShown() {
+  if (galBusy || !H.admin()) return;
+  const q = `all=1&${galFilterQuery()}`;
+  galBusy = true; galAdminPaint(); galAdminMsg('Counting…');
+  const c = await galPost(`${q}&dry=1`);
+  galBusy = false;
+  if (!c.ok) { galAdminPaint(); galAdminMsg(c.err); return; }
+  const n = Number(c.j.matched) || 0, until = Number(c.j.until) || 0;
+  if (!n || !until) { galAdminPaint(); galAdminMsg('Nothing to delete — the filters show no items.'); return; }
+  const ok = window.confirm(`Delete ALL ${n.toLocaleString('en-GB')} item${n === 1 ? '' : 's'} shown — ${galFilterWords()} — ${galKb(Number(c.j.bytes) || 0)}?\n\n`
+    + `That is every page of this list, not just this one. Anything saved from now on is kept. It cannot be undone. Nobody listening is affected.`);
+  if (!ok) { galAdminPaint(); galAdminMsg(''); return; }
+  galBusy = true; galAdminPaint();
+  let removed = 0, bytes = 0, err = '';
+  for (let pass = 0; pass < 1000; pass++) {   // ★ ≤ 2,000 a request; "more" = what is left of the same count
+    galAdminMsg(`Deleting… ${removed.toLocaleString('en-GB')} of ${n.toLocaleString('en-GB')}`);
+    const r = await galPost(`${q}&until=${until}`);
+    if (!r.ok) { err = r.err; break; }
+    removed += r.j.removed || 0; bytes += r.j.bytes || 0;
+    if (!r.j.more || !r.j.removed) break;
+  }
+  galBusy = false; galSel.clear();
+  await galAfterDelete(err ? `${err}${removed ? ` (${removed.toLocaleString('en-GB')} deleted before that)` : ''}`
+    : `Deleted ${removed.toLocaleString('en-GB')} item${removed === 1 ? '' : 's'} · ${galKb(bytes)} freed.`);
 }

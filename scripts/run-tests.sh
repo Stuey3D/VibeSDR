@@ -327,6 +327,10 @@ flags_for() {
     #     index counted inside it, per-kind counts, oldest-first eviction fair between kinds, append-only + compaction,
     #     two processes on one folder, the 1,000,000 backstop. ~2 s.
     test-gallery-store)    echo "-O2 -lpthread" ;;
+    # ★★★ b101 THE OWNER'S GALLERY CLEAN-UP, the store's half (Store::remove / matching): one item, a batch (one index append),
+    #     names only ever looked up (paths, dot files, the index refused), a METEOR pass's outline + record go with its last
+    #     picture, "DELETE ALL SHOWN" = the list's own view with until=. <1 s. (The HTTP half: test-server-gallery-delete.mjs.)
+    test-gallery-admin-delete) echo "-O2 -lpthread" ;;
     # ★★ beta98 WAS IT THE SIGNAL OR US? (vibe_capture_quality.h): the tone meter on FM pictures through SSB noise, the
     #    recorder (strip, redraws, our losses by line and by source), the loss clock, the record through the index and
     #    gallery.json, the quality filters, the ?strip=1 burn. Header-only. ~3 s. (The taps + a real host: test-gallery-snr-taps.)
@@ -3187,6 +3191,11 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notr
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-server-landing-pin.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-web-landing-gallery.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★★ b101 THE OWNER'S GALLERY CLEAN-UP over HTTP + the page (Mac Ha 12-03): admin only (401 / 403 with no password), names only
+#     looked up (400, nothing removed), one / batch / ticket / DELETE ALL SHOWN with until=, 413; the gallery's ADMIN key on the
+#     landing with the radio off — MANAGING, DELETE, SELECT, leave — no WebSocket, listeners 0. Silent (--mute-audio).
+VIBESERVER_BIN="${VIBESERVER_BIN:-}" node --max-old-space-size=512 scripts/test-server-gallery-delete.mjs; rc=$?
 if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 printf '\n\033[1m── beta96: the standalone AIR & SEA map + aircraft deltas, clients (test_airsea_viewer, ADSB-FEED.md) ──\033[0m\n'
 npx tsx scripts/test_airsea_viewer.ts; rc=$?

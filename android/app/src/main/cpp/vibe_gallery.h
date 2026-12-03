@@ -560,6 +560,104 @@ public:
         ::close(fd);
         return out;
     }
+    /* ── ★★★ b101 THE OWNER'S CLEAN-UP (Mac Ha, Discord 12-03: "delete unwanted/bad Meteor images, without affecting whoever
+     *  is listening or the background decoding"; Stuart: the landing page's ADMIN unlocks it). POST /vibeserver/gallery/delete
+     *  (local_sdr_shim.cpp) is the only caller, behind the admin proof. ──────────────────────────────────────────────────
+     *  ★★ THE SAME ROAD AS EVICTION: the file unlinked, ONE {"x":name} line appended for it (batched — one write per 64 KB
+     *     of removals, never one per item: a Pi's SD card), the row killed in this process's table. Every other process on
+     *     the box (each radio, the front door) reads the appended tail on its next look and drops the item too, so every
+     *     listener's gallery, the NAVTEX map's index (it keys on the live set) and the per-kind counts follow.
+     *  ★★ A NAME IS ONLY EVER LOOKED UP: safeName() first (refused names are counted, never touched), then it must be a
+     *     LIVE row of the index. Nothing outside the index can be named, so "../config.json" removes nothing.
+     *  ★ A removed picture's COMPANIONS go with it — its METEOR map outline ("geo") and its pass record ("hl") — but only
+     *    when no remaining item still names them (one pass's channels and composite share one outline).
+     *  ★ An item a writer still holds open (an RTTY run, a day log) may be removed: every writer already treats "gone" as
+     *    "start a new one" (append / replace return false), exactly as when the owner empties the folder by hand. */
+    struct RemoveResult {
+        size_t removed = 0;      ///< items removed (the ones asked for)
+        size_t companions = 0;   ///< outlines / pass records removed with them
+        size_t missing = 0;      ///< safe names that are not (or no longer) in the index
+        size_t refused = 0;      ///< names that failed safeName() — never looked up
+        uint64_t bytes = 0;      ///< bytes freed (items + companions)
+        std::vector<std::string> names;   ///< what was removed, companions included (for the log)
+        std::vector<std::string> kinds;   ///< each removed name's kind, same order
+    };
+    RemoveResult remove(const std::vector<std::string>& asked) {
+        RemoveResult res;
+        std::string dir; uint64_t limit;
+        { std::lock_guard<std::mutex> lk(m_); dir = dir_; limit = limit_; }
+        std::set<std::string> want;
+        for (const auto& n : asked) { if (safeName(n)) want.insert(n); else res.refused++; }
+        if (dir.empty() || want.empty()) { res.missing = want.size(); return res; }
+        Lock fl(dir);
+        std::lock_guard<std::mutex> ck(cacheMtx_);
+        if (!refresh(dir)) { res.missing = want.size(); return res; }
+        std::string tomb;
+        std::set<std::string> comp;
+        removeLocked(dir, want, tomb, res, &comp, false);
+        res.missing = want.size();   // ★ what removeLocked did not find
+        if (!comp.empty() && cache_.valid) {
+            // ★ a companion stays while any remaining item still names it (one outline for a whole pass)
+            const int fd = openIndex(dir);
+            std::string l;
+            for (size_t i = cache_.firstLive; fd >= 0 && i < cache_.rows.size() && !comp.empty(); i++) {
+                const Row& r = cache_.rows[i];
+                if ((r.flags & kDead) || !lineAt(fd, r, l)) continue;
+                if (l.find(",\"geo\":\"") != std::string::npos) comp.erase(lineStr(l, "geo"));
+                if (l.find(",\"hl\":\"") != std::string::npos) comp.erase(lineStr(l, "hl"));
+            }
+            if (fd >= 0) ::close(fd);
+            if (!comp.empty()) removeLocked(dir, comp, tomb, res, nullptr, true);
+        }
+        if (!tomb.empty()) appendTombs(dir, tomb);
+        if (cache_.valid && cache_.parsed > cache_.liveIdx + reserve(limit)) compactLocked(dir);
+        { std::lock_guard<std::mutex> lk(m_); for (const auto& n : res.names) open_.erase(n); }
+        return res;
+    }
+    /** ★★★ b101 the names a FILTERED delete ("DELETE ALL SHOWN") removes: exactly listJson's view — kind ("" = all, data
+     *  items hidden as there), radio, sinceSec, the quality bits — plus `untilT` (> 0: only items whose time is at or before
+     *  it, so an item saved after the owner saw the count is never swept up; a row with no time is listed under ALL and
+     *  goes with it). Newest first, at most `cap`; `total` (if given) = how many match in all, `bytes` their size. */
+    std::vector<std::string> matching(const std::string& kind, const std::string& radio, long sinceSec, uint8_t need, uint8_t none,
+                                      int64_t untilT, size_t cap, size_t* total = nullptr, uint64_t* bytes = nullptr) const {
+        std::vector<std::string> out;
+        if (total) *total = 0;
+        if (bytes) *bytes = 0;
+        if (sinceSec < 0 || sinceSec > 400L * 86400) sinceSec = 0;
+        const int64_t cutoff = sinceSec ? nowUtc() - sinceSec : 0;
+        const std::string dir = this->dir();
+        if (dir.empty()) return out;
+        Lock fl(dir, true);
+        std::lock_guard<std::mutex> ck(cacheMtx_);
+        if (!refresh(dir)) return out;
+        const Cache& c = cache_;
+        int want = -2;
+        if (!kind.empty()) { want = -1; for (size_t k = 0; k < c.kinds.size(); k++) if (c.kinds[k] == kind) want = (int)k; }
+        if (want == -1) return out;
+        uint32_t rbit = 0; bool rfilter = false;
+        if (vibe::logradio::validId(radio)) {
+            rfilter = true;
+            for (size_t b = 0; b < c.rids.size(); b++) if (c.rids[b] == radio) rbit = 1u << b;
+        }
+        const int fd = cap ? openIndex(dir) : -1;
+        std::string l;
+        size_t n = 0; uint64_t nb = 0;
+        for (size_t i = c.rows.size(); i-- > c.firstLive;) {
+            const Row& r = c.rows[i];
+            if ((r.flags & kDead) || (want >= 0 && r.kind != want)) continue;
+            if (want == -2 && dataKind(c.kinds[r.kind])) continue;
+            if (rfilter && r.radios && !(r.radios & rbit)) continue;
+            if (cutoff && !(r.t && (int64_t)r.t >= cutoff)) continue;
+            if (untilT > 0 && r.t && (int64_t)r.t > untilT) continue;
+            if ((r.flags & need) != need || (r.flags & none)) continue;
+            ++n; nb += r.bytes;
+            if (out.size() < cap && fd >= 0 && lineAt(fd, r, l)) { const std::string f = lineStr(l, "f"); if (safeName(f)) out.push_back(f); }
+        }
+        if (fd >= 0) ::close(fd);
+        if (total) *total = n;
+        if (bytes) *bytes = nb;
+        return out;
+    }
     /** ★ V12 2026-11-20 (the NAVTEX warm-up, vibe_navtex_warm.h): a fingerprint of ONE kind's live items — their count and
      *  each row's name hash, line length and bytes — from the in-memory table, no file read. It changes when an item of
      *  that kind is added, evicted, removed or replaced, and NOT when another kind is saved (an FT8 spot must not make the
@@ -1284,6 +1382,39 @@ private:
         if (fd >= 0) ::close(fd);
         if (!tomb.empty()) appendTombs(dir, tomb);
         if (c.valid && c.parsed > c.liveIdx + reserve(limit)) compactLocked(dir);
+    }
+    /** ★★★ b101 the owner's removal (remove()): every live row named in `want` — ONE pass over the table, a pread only for
+     *  a row whose name hash matches — its file unlinked, {"x":name} added to `tomb` (flushed every 64 KB), the row killed.
+     *  Found names leave `want`. `comp` (if given) collects the companions ("geo", "hl") the removed lines name. Caller
+     *  holds the EXCLUSIVE lock and cacheMtx_. */
+    void removeLocked(const std::string& dir, std::set<std::string>& want, std::string& tomb, RemoveResult& res,
+                      std::set<std::string>* comp, bool companions) {
+        Cache& c = cache_;
+        std::set<uint32_t> wantH; for (auto& w : want) wantH.insert(nameHash(w));
+        const int fd = openIndex(dir);
+        std::string l;
+        for (size_t i = c.firstLive; fd >= 0 && i < c.rows.size() && !want.empty(); i++) {
+            const Row& r = c.rows[i];
+            if ((r.flags & kDead) || !wantH.count(r.h) || !lineAt(fd, r, l)) continue;
+            const std::string f = lineStr(l, "f");
+            auto it = want.find(f);
+            if (it == want.end()) continue;
+            want.erase(it);
+            if (comp) {
+                const std::string g = lineStr(l, "geo"), h = lineStr(l, "hl");
+                if (safeName(g)) comp->insert(g);
+                if (safeName(h)) comp->insert(h);
+            }
+            ::unlink(itemPath(dir, f).c_str());
+            tomb += "{\"x\":\"" + jsonEsc(f) + "\"}\n";
+            (companions ? res.companions : res.removed)++;
+            res.bytes += r.bytes;
+            res.names.push_back(f);
+            res.kinds.push_back(r.kind < c.kinds.size() ? c.kinds[r.kind] : std::string());
+            kill(i);
+            if (tomb.size() >= 65536) { appendTombs(dir, tomb); tomb.clear(); if (!c.valid) break; }   // ★ RAM bounded
+        }
+        if (fd >= 0) ::close(fd);
     }
     /** ★ Bytes kept for dead lines in the index (old versions, removals) between compactions: an eighth of the live
      *  index, at least min(64 KB, a sixteenth of the space). Caller holds cacheMtx_. */

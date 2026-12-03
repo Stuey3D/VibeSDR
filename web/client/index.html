@@ -1977,6 +1977,27 @@ input[type=range] { accent-color: var(--amber); width: 8em; min-width: 4em; }
 .capChip .snrChip { margin-left: 0; }
 .capOurs { display: inline-block; font-size: 12px; line-height: 13px; padding: 0 3px; border-radius: 3px; background: #111; color: #ffd23f;
            border: 1px solid #ffd23f; font-weight: 700; }
+/* ★★★ b101 the gallery's own ADMIN key (small, beside CLOSE) and its password row */
+#galleryPanel .galHeadKeys { display: inline-flex; gap: 6px; align-items: center; }
+#galAdminKey { padding: 4px 8px; font-size: 11px; letter-spacing: 1px; }
+#galAdminKey.on { color: #0c0f0c; }
+#galPwRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 8px; }
+#galPwRow input { flex: 1 1 140px; min-width: 0; height: 32px; padding: 0 8px; box-sizing: border-box; font-size: 16px; }
+#galPwRow .hint { flex-basis: 100%; font-size: 12px; }
+#galPwRow .hint:empty { display: none; }
+/* ★★★ b101 THE OWNER'S CLEAN-UP (admin only): an amber-edged bar like the landing's ADMIN MODE; ticks on the rows in SELECT */
+#galAdmin { margin: 2px 0 6px; padding: 6px 8px; border: 1px solid var(--amber); border-radius: 6px; background: rgba(255,184,51,0.07); }
+#galAdmin[hidden] { display: none; }
+#galAdminRow { flex-wrap: wrap; align-items: center; gap: 6px; }
+#galAdminRow .lab { color: var(--amber); font-size: 11px; letter-spacing: 2px; margin-right: 2px; }
+#galAdminRow .btn { padding: 6px 8px; white-space: nowrap; }
+#galAdminRow .btn:disabled { opacity: 0.4; }
+#galAdminMsg { font-size: 12px; margin-top: 4px; }
+#galAdminMsg:empty { display: none; }
+.btn.galDanger { color: #e5484d; border-color: #e5484d; }
+.btn.galDanger:disabled { opacity: 0.4; }
+#galList .sres .galTick { flex: none; width: 20px; height: 20px; margin: 0 8px 0 0; accent-color: var(--amber); cursor: pointer; }
+#galList.galSelecting .sres.galSel { outline: 1px solid var(--amber); outline-offset: -1px; background: rgba(255,184,51,0.08); }
 #galQf { gap: 4px; }
 #galQf[hidden], #galQHelp[hidden] { display: none; }
 #galQf .btn { padding: 6px 8px; white-space: nowrap; }
@@ -4308,6 +4329,14 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <button type="submit" id="btnConnect">CONNECT</button>
       <button type="button" id="btnSaveConnect">SAVE &amp; CONNECT</button>
     </div>
+    <!-- ★★★ b101 SIGN IN WITHOUT THE RADIO (Mac Ha 12-03: "connect to the VibeServer without starting the radio, especially as
+         admin, for server maintenance"; Stuart: the landing page's ADMIN unlocks gallery clean-up). On a one-radio server
+         START with the password connects as admin; this signs in and starts NOTHING — no listener slot, no tuning, nobody
+         displaced — and the admin tools below (with GALLERY CLEAN-UP) appear. A front door's sign-in already works this way,
+         so it is not drawn there. Shown with the password box (main.ts). -->
+    <div class="row" id="gateAdminOnlyRow" hidden>
+      <button type="button" id="btnAdminSignIn">SIGN IN ONLY · RADIO OFF</button>
+    </div>
     <div class="row">
       <button type="button" id="btnAdmin" hidden>ADMIN</button>
     </div>
@@ -4319,6 +4348,11 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     <div class="row" id="splashAdminTools" hidden>
       <button type="button" id="btnSplashAdmin">ADMIN CONTROLS</button>
       <button type="button" id="btnSplashSetup">SETUP</button>
+    </div>
+    <!-- ★★★ b101 the GALLERY with its clean-up (delete one, select, delete all shown) — no radio started. Only in admin mode,
+         and only where the server keeps a gallery with something in it (main.ts splashGalleryOffer). -->
+    <div class="row" id="splashAdminGalRow" hidden>
+      <button type="button" id="btnSplashGallery">GALLERY CLEAN-UP</button>
     </div>
   </form>
   <div id="splashMsg"></div>
@@ -6079,8 +6113,20 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
 <div id="galleryPanel">
   <div id="menuHead">
     <span>GALLERY</span>
-    <button class="btn" id="galClose">CLOSE</button>
+    <!-- ★★★ b101 (Stuart 12-03) the gallery's own ADMIN key: the admin password, asked here, turns on its management (delete
+         one / select / delete all shown) — from the receiver while listening AND from the landing page with the radio off.
+         MANAGING while on; a press leaves it. Drawn only on a server that HAS an admin password (main.ts galAdminKeyPaint). -->
+    <span class="galHeadKeys">
+      <button class="btn" id="galAdminKey" hidden aria-pressed="false" title="Manage this gallery (delete items) — needs the admin password">ADMIN</button>
+      <button class="btn" id="galClose">CLOSE</button>
+    </span>
   </div>
+  <form id="galPwRow" hidden autocomplete="off">
+    <input id="galPwInput" type="password" autocomplete="off" spellcheck="false" placeholder="Admin password" aria-label="This server's admin password">
+    <button type="submit" class="btn" id="galPwGo">SIGN IN</button>
+    <button type="button" class="btn" id="galPwCancel">CANCEL</button>
+    <span class="hint" id="galPwMsg"></span>
+  </form>
   <div class="btnRow" id="galFilter">
     <button class="btn on" data-kind="">ALL</button>
     <button class="btn" data-kind="navtex">NAVTEX</button>
@@ -6126,6 +6172,13 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
        keys, drawn only when the server answers "qf":true; and what the chip and the ⚠ mean. -->
   <div class="btnRow" id="galQf" role="group" aria-label="Filter by signal quality" hidden></div>
   <details class="galQHelp" id="galQHelp" hidden><summary>WHAT THE COLOURS MEAN</summary><p class="hint" id="galQHelpText"></p></details>
+  <!-- ★★★ b101 THE OWNER'S CLEAN-UP (galleryPanel.ts galAdminPaint; Mac Ha 12-03, Stuart: the landing page's ADMIN unlocks it):
+       SELECT (tick rows, DELETE SELECTED) and DELETE ALL SHOWN (every item the filters above show, on every page — the
+       count is asked first). Drawn ONLY while signed in as admin; the server refuses anyone else (POST /vibeserver/gallery/delete). -->
+  <div id="galAdmin" hidden>
+    <div class="btnRow" id="galAdminRow"></div>
+    <div class="hint" id="galAdminMsg"></div>
+  </div>
   <div id="galList"></div>
   <!-- ★ V12 beta 4: pages (main.ts renderGalleryPager) — "‹ Newer · 1 … 6 7 8 … 14 · Older ›", "Page 7 of 14". -->
   <div class="btnRow" id="galPager" hidden></div>
@@ -6139,6 +6192,8 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <button class="btn" id="galOutline" hidden aria-pressed="false">MAP OUTLINE: OFF</button>
       <!-- ★ V12 2026-10-23: TRANSLATE — the browser's own Translator; drawn only where it exists and can do the pair. -->
       <button class="btn" id="galTr" hidden>TRANSLATE</button>
+      <!-- ★★★ b101 the owner's DELETE (admin only — galleryPanel.ts galDeleteOne): this item, after a confirm. -->
+      <button class="btn galDanger" id="galDel" hidden>DELETE</button>
     </div>
     <div class="hint" id="galViewMeta"></div>
     <div class="hint" id="galTrNote" hidden></div>
