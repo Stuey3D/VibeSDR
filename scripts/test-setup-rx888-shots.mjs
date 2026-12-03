@@ -192,6 +192,20 @@ try {
   ok(await ev(`[...document.querySelectorAll('[data-grp-row="bands"] input[data-cat="ft8"]')].every(i => !i.checked) && !document.querySelector('input[data-mcol="ft8"]').checked`), 'FT8 column master: FT8 off on every band');
   await ev(`document.querySelector('input[data-mcol="ft8"]').click(); 1`); await sleep(1200);
   await shot('17-question-locked-desktop', '#bgEvAsk');
+  // ★★★ the band × mode table FITS the card: no sideways scroll at ~800 px or a 375 px phone, every mode column's tick visible
+  for (const [w, mob] of [[800, false], [375, true]]) {
+    await size(w, 900, mob); await sleep(500);
+    const fit = await ev(`(() => { const box = document.getElementById('bgEvBox'), g = document.querySelector('[data-grp-row="bands"]');
+      const br = box.getBoundingClientRect();
+      const ins = [...g.querySelectorAll('input[data-mcol], input[data-item]')];
+      const cols = [...g.querySelectorAll('input[data-mcol]')].length;
+      const outside = ins.filter(i => { const r = i.getBoundingClientRect(); return r.right > br.right + 0.5 || r.left < br.left - 0.5; }).length;
+      return { boxOk: box.scrollWidth <= box.clientWidth, docOk: document.documentElement.scrollWidth <= window.innerWidth, cols, outside, n: ins.length }; })()`);
+    ok(fit.boxOk && fit.docOk && fit.outside === 0 && fit.cols >= 10,
+       `${w} px: the section has no sideways scroll and all ${fit.cols} mode columns' ${fit.n} ticks are inside the card (${fit.outside} outside)`);
+  }
+  await shot('21-band-table-800', '[data-grp-row="bands"]', 800, 900, false);
+  await shot('22-band-table-phone-375', '[data-grp-row="bands"]', 375, 844, true);
 
   // ── 2. a weak box: not suggested, badges ──
   console.log('── a box the wide benchmark says is too slow ──');

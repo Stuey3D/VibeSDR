@@ -194,15 +194,23 @@ static const char* const kVibeSetupPage = R"HTML(<!doctype html>
     font-weight:700;letter-spacing:.06em;line-height:1.5}
   .famOut{color:var(--dim);font-size:12px;margin:6px 0 0}
   .evAsk{margin:6px 0 10px}
-  .bandMx{overflow-x:auto;max-width:100%}
-  .bandMx table{border-collapse:collapse;font-size:12.5px}
-  .bandMx th,.bandMx td{padding:3px 8px;text-align:center;white-space:nowrap}
-  .bandMx thead th{color:var(--dim);font-weight:700;font-size:11.5px;letter-spacing:.04em}
-  .bandMx tbody th{text-align:left;font-weight:400}
-  .bandMx tbody th label{display:flex;gap:6px;align-items:center;margin:0}
+  /* ★★★ b101-bg-in-range the band × mode table FITS the card at every width — never a sideways scroll (Stuart 12-02):
+     fixed narrow columns, vertical headers, the band column as narrow as "70 cm". */
+  .famGrpBody.bandBody{margin-left:0}
+  .bandMx{max-width:100%}
+  .bandMx table{border-collapse:collapse;font-size:12.5px;table-layout:fixed}
+  .bandMx th,.bandMx td{padding:2px 0;text-align:center;white-space:nowrap;width:30px;min-width:0}
+  .bandMx th.mxBand,.bandMx tbody th{width:74px;text-align:left;padding-right:4px}
+  .bandMx thead th{color:var(--dim);font-weight:700;font-size:11px;letter-spacing:.04em;vertical-align:bottom;height:3.6em}
+  .bandMx thead th span{writing-mode:vertical-rl;transform:rotate(180deg);display:inline-block;line-height:30px}
+  .bandMx tbody th{font-weight:400}
+  .bandMx tbody th label{display:flex;gap:5px;align-items:center;margin:0}
   .bandMx tr.mxAll{border-bottom:1px solid var(--line)}
   .bandMx tr.mxAll th{color:var(--amber);font-weight:700}
   .bandMx input{width:15px;height:15px;accent-color:var(--amber);margin:0}
+  @media(max-width:480px){.bandMx th,.bandMx td{width:21px}.bandMx thead th span{line-height:21px}.bandMx th.mxBand,.bandMx tbody th{width:54px}
+    .bandMx tbody th label{gap:3px;font-size:12px}.bandMx input{width:13px;height:13px}
+    #bgEvBox{padding-left:6px !important;padding-right:4px !important}}
   /* ★ b101 "Not recommended" beside Decode everything: a small outlined pill, the reason under it (bgEvBadge). */
   .notRec{display:inline-block;margin-left:8px;padding:0 7px;border:1px solid var(--bad);border-radius:999px;color:var(--bad);
     font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;line-height:1.6;vertical-align:1px;white-space:nowrap}
@@ -10595,13 +10603,17 @@ function bgBandMatrixHtml(cats, skip, open, badge) {
   const rows = bgBandRows(cols);
   let nIn = 0, nOn = 0;
   for (const c of cols) { const st = bgGroupState(skip, c); nIn += st.nIn; nOn += st.nOn; }
-  const colName = (c) => String(c.name || c.id).replace(/ \(.*\)$/, "").replace(/ skimmer$/, "");
+  // ★ short headers, vertical, so every column fits the card (Stuart's 800 px Safari cut the old grid off); the full name
+  //   is the title. A mode with no band in range has no column at all.
+  const SHORT = { ft8: "FT8", ft4: "FT4", wspr: "WSPR", fst4: "FST4", js8: "JS8", ft2: "FT2", jtty: "JTTY", psk: "PSK", q65: "Q65",
+                  msk144: "MSK", cw: "CW", rttyham: "RTTY" };
+  const colName = (c) => SHORT[c.id] || String(c.name || c.id).replace(/ \(.*\)$/, "").replace(/ skimmer$/, "");
   let h = '<div class="famGrp" data-grp-row="bands"><div class="famGrpHead">'
         + '<button type="button" class="famTog" data-tog="bands" aria-expanded="' + (open ? "true" : "false") + '">' + (open ? "\u25be" : "\u25b8") + "</button>"
         + '<b>Amateur band skimming</b><span class="famCnt">\u00b7 ' + nOn + " of " + nIn + "</span>" + (badge || "")
         + '<label class="enAll">Enable all <input type="checkbox" data-allbands="1"' + (nIn && nOn === nIn ? " checked" : "") + (nIn ? "" : " disabled") + "></label></div>";
-  h += '<div class="famGrpBody' + (open ? "" : " hide") + '"><div class="bandMx"><table><thead><tr><th></th>'
-     + cols.map(c => "<th>" + e(colName(c)) + "</th>").join("") + "</tr></thead><tbody>";
+  h += '<div class="famGrpBody bandBody' + (open ? "" : " hide") + '"><div class="bandMx"><table><thead><tr><th class="mxBand"></th>'
+     + cols.map(c => '<th title="' + e(c.name || c.id) + '"><span>' + e(colName(c)) + "</span></th>").join("") + "</tr></thead><tbody>";
   h += '<tr class="mxAll"><th>All</th>' + cols.map(c => { const st = bgGroupState(skip, c);
          return '<td><input type="checkbox" data-mcol="' + e(c.id) + '" aria-label="' + e(colName(c)) + ' on every band"' + (st.all ? " checked" : "") + "></td>"; }).join("") + "</tr>";
   for (const b of rows) {
