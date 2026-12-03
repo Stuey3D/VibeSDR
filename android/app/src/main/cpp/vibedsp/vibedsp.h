@@ -3066,6 +3066,8 @@ private:
     void measureBands_();
     void findSpurs_();
     void findNeighbours_(const double* Pl, const double* Pu, double floorP, int nb);
+    double noiseEdgeOf_(const double* S, const double* Nl, const double* Nu, int nb);
+    static constexpr double kNoiseFloorHz = 3500.0;   // the noise edge's floor (walls keep autoMin_'s 2.5 kHz)
     float autoMin_ = 0.0f, autoMax_ = 0.0f, autoStart_ = 0.0f;
     float tgt_[2] = {0, 0}, app_[2] = {0, 0};   // [0] lower, [1] upper: AUTO's verdict, and the edge applied (glides to it)
     float wExt_[2] = {0, 0}; int wVotes_[2] = {0, 0}, wDir_[2] = {0, 0}, holdDec_ = 0; bool wFirst_ = true;
@@ -3087,6 +3089,19 @@ private:
      *  — 540 (−16 dBc) 23…32 dB as it faded, 558 (+1 dBc) 46…47 dB. 30 dB ≈ −16 dBc: as strong as a neighbour's carrier. */
     static constexpr float kStrongLine = 1000.0f;
     int spurGone_[2] = {0, 0};            // decisions since a held line was last seen (findSpurs_)
+    /* ★★ b101 GENTLE NOISE EDGE (Stuart 12-03 08:20): per 250 Hz band, the last kNoiseHist decisions' band S/N (the
+     *  station's programme over the noise floor) — a band is cut only when even its high percentile says noise. */
+    static constexpr int kNoiseHist = 120;      // 60 s of decisions
+    std::vector<float> nHist_; int nHistPos_ = 0, nHistFill_ = 0;
+    float noiseEdge_ = 0.0f;                    // the noise verdict (Hz, held between its two bars), 0 = not yet
+    float noiseHissDb_ = -99.0f;                // the hiss it would cut against the programme kept, dB
+    static constexpr float kHissDb = -25.0f;    // under this the cut is not worth making (a strong station stays wide)
+    /* per band, the two sides' 0.1 s band powers in 2 s blocks (sums, squares, cross), and per block their correlation
+     *  and each side's spread (var/mean²), averaged over ~16 s of blocks — in blocks, so a level STEP (a neighbour going
+     *  off air, a fade) spoils one block, not the long average (as one EMA of the raw moments did, for minutes) */
+    double bs_[2][64] = {}, bq_[2][64] = {}, bx_[64] = {}; int bN_ = 0, blocks_ = 0;
+    float corrE_[64] = {}, modE_[2][64] = {};
+    double sideCorr_(int b) const { return corrE_[b]; }
     int wideDec_ = 0;                     // decisions since the tune (decideWide_: no widening before kSettleDec)
     static constexpr int kSettleDec = 40;
     /* ★★ b101 ADJACENT CHANNELS ARE A WALL on their own side (Stuart 12-03, 549 kHz beside Panjab Radio on 558 —
@@ -3095,7 +3110,7 @@ private:
     int nbrSeen_[2] = {0, 0}, nbrGone_[2] = {0, 0}, nbrMove_[2] = {0, 0}, nbrN_ = 0;
     float nbrR_[2][64] = {};              // per 250 Hz band: the side's excess over its mirror, dB, ~30 s mean
     float nbrTo_[2] = {0.0f, 0.0f};       // the candidate a move's streak is counting (findNeighbours_)
-    float nbrL_[2][64] = {};              // per 250 Hz band: the side's own level, dB (carrier-referenced), ~30 s mean
+    static constexpr double kForeignCorr = 0.25;   // findNeighbours_: under this, a band's two sides are not one programme
     bool nbrOn_ = true;
     static constexpr double kNbrGuardHz = 250.0;   // under b*: the crossover is inside the band below it (549: +2 dB there, +7 in b*)
     // config

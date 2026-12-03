@@ -322,7 +322,7 @@ int main() {
 
     std::printf("── AM family AUTO chooses the width (b101): 2.5…9 kHz, from the programme's useful bandwidth ──\n");
     {
-        const double secs = 40;
+        const double secs = 60;   // the noise edge has a minute's history; it acts from ~24 s
         struct C { const char* name; double top, noise, nbOff, nbLevel, nbTop; M mode; };
         // noise rms over the 48 kHz IQ: 0.02 ≈ programme 30+ dB clear in its core; 0.25 ≈ 10 dB
         const C cs[] = {
@@ -334,7 +334,7 @@ int main() {
             { "SAM-U, audio to 6 kHz + a neighbour 9 kHz BELOW",      6000, 0.02, -9000, 2.0, 4500, M::SAM_U },
             { "ECSS-U, audio to 4.5 kHz, ~20 dB clear",               4500, 0.08, 0, 0, 0, M::ECSS_U },
         };
-        float w[8] = {0};
+        float w[8] = {0}, wl[8] = {0};
         for (int i = 0; i < 7; ++i) {
             const C& c = cs[i];
             std::vector<std::complex<double>> z((size_t)(secs * FS), {0, 0});
@@ -343,21 +343,20 @@ int main() {
             const auto iq = toF(z, c.noise, 300 + i);
             const bool ecss = c.mode == M::ECSS_U;
             const AmRun r = runAmAuto(iq, c.mode, FC, ecss ? 7000 : 14000);
-            w[i] = median(r.widths, 12);
-            std::printf("   %-52s width median %.2f kHz (after 12 s), %d changes after that; autoWide %d\n", c.name, w[i] / 1000,
-                        changes(r.widths, 12), r.last.autoWide);
+            w[i] = median(r.widths, 12); wl[i] = r.widths.back();
+            std::printf("   %-52s width median %.2f kHz (after 12 s), at 60 s %.2f, %d changes after 12 s; autoWide %d\n", c.name,
+                        w[i] / 1000, wl[i] / 1000, changes(r.widths, 12), r.last.autoWide);
             ok(r.last.autoWide && r.last.autoCut, "…AUTO reports the width it plays (autoWide, autoCut)");
         }
-        /* ★★★ b101 WIDE BY DEFAULT (Stuart 12-03: "try and keep the bandwidth as wide as possible to preserve audio
-         *  fidelity"): only a spur, a carrier or a neighbour's skirt narrows an edge — the station's own treble being
-         *  weak or absent does not (these closed to 4…5.5 kHz and the weak one to ~2.5 kHz before). */
-        ok(w[0] >= 8500, "SAM: a 4.5 kHz broadcast, nobody beside it: stays wide (its missing treble is no reason to cut)");
-        ok(w[1] >= 8500, "AM (envelope): the same");
-        ok(w[2] >= 8000, "a strong, wide station OPENS past the listener's 7 kHz (≥ 8 kHz)");
-        ok(w[3] >= 8500, "the same programme WEAK: wide as well (hiss accepted — the owner's choice), not the 2.5 kHz floor");
+        /* ★★★ b101 (Stuart 12-03): another station's signal narrows an edge as far as it must; the station's OWN missing
+         *  or weak treble only gently — never under its own audio, never under 3.5 kHz (the gentle noise edge). */
+        ok(wl[0] >= 4500 && wl[0] <= 5500, "SAM: a 4.5 kHz broadcast, nobody beside it: closes to its own audio (4.5…5.5 kHz), not under it");
+        ok(wl[1] >= 4500 && wl[1] <= 5500, "AM (envelope): the same");
+        ok(w[2] >= 8000 && wl[2] >= 8000, "a strong, wide station OPENS past the listener's 7 kHz (≥ 8 kHz) and stays there");
+        ok(wl[3] >= 3500 && wl[3] < wl[2], "the same programme WEAK: narrower than strong, never under the 3.5 kHz noise floor");
         ok(w[4] <= 5000, "AM under a 9 kHz neighbour's splatter: narrows below it (≤ 5 kHz)");
         ok(w[5] >= 5000, "SAM-U with the neighbour on the OTHER side: keeps its own sideband's width (≥ 5 kHz)");
-        ok(w[6] >= 5750, "ECSS-U: one-sided, its own ceiling (6 kHz), nothing beside it");
+        ok(wl[6] >= 4500 && wl[6] <= 6000, "ECSS-U: one-sided, within its own audio and its 6 kHz ceiling");
     }
     /* ★★ b101 SPURS ARE A WALL (Stuart 12-03, 630 kHz SAM on the RX888: "2 symmetrical noise spikes either side of it and
      *  auto bandwidth wanted to go wide enough that these spikes were caught in the audio; auto wanted 5.5 and 5 kHz but
@@ -486,6 +485,57 @@ int main() {
         ok(std::get<1>(sam) <= 3750 && std::get<0>(sam) >= 3000 && std::get<2>(sam) <= 1, "SAM: both edges inside the skirts, steady");
         ok(std::get<1>(am) <= 3750 && std::get<0>(am) >= 3000 && std::get<2>(am) <= 1, "AM (envelope): the same");
     }
+    /* ★★★ b101 THE DJ BETWEEN SONGS (Stuart 12-03 08:20: "when a DJ would speak between songs it would often drop to 2.5k
+     *  when 3.5k would have been the better choice … the narrowing doesn't have to be TOO aggressive"). A weak station
+     *  (~10 dB core S/N): music with audio to 5 kHz, then 30 s of talk (audio to 3 kHz), music, 45 s of talk, music.
+     *  local15 dropped to 3.25–3.5 kHz in every link and lagged back in the next song. The gentle noise edge (a band's
+     *  90th percentile over a minute) holds the music's width through the talk. A talk-only station still comes in —
+     *  to 3.5 kHz, never the 2.5 that only another station's signal may take it to. */
+    {
+        auto run = [&](bool talkOnly) {
+            struct Seg { double secs, top; char k; } segs[] = { {60, 5000, 'M'}, {30, 3000, 'S'}, {45, 5000, 'M'}, {45, 3000, 'S'}, {40, 5000, 'M'} };
+            std::vector<double> prog; std::string lab; unsigned seed = 700;
+            for (auto& s : segs) { auto p = programme(s.secs, seed++, talkOnly ? 3000 : s.top); prog.insert(prog.end(), p.begin(), p.end());
+                                   lab += std::string((size_t)s.secs, s.k); }
+            std::vector<std::complex<double>> z(prog.size(), {0, 0});
+            addAm(z, prog, FC, 1.0, 0.3);
+            const auto iq = toF(z, 0.25, 77);
+            const AmRun r = runAmAuto(iq, M::SAM, FC, 14000);
+            float musMin = 1e9f, musMax = 0, talkMin = 1e9f; int moves = 0;
+            for (size_t t = 30; t < r.widths.size() && t < lab.size(); ++t) {
+                (lab[t] == 'M' ? musMin : talkMin) = std::min(lab[t] == 'M' ? musMin : talkMin, r.widths[t]);
+                if (lab[t] == 'M') musMax = std::max(musMax, r.widths[t]);
+                moves += r.widths[t] != r.widths[t - 1];
+            }
+            return std::make_tuple(musMin, musMax, talkMin, moves, r.widths.back());
+        };
+        const auto dj = run(false), talk = run(true);
+        std::printf("   weak station, music + DJ links (30 s → 220 s): music %.2f…%.2f kHz, talk ≥ %.2f kHz, %d moves; talk-only station: %.2f kHz\n",
+                    std::get<0>(dj) / 1000, std::get<1>(dj) / 1000, std::get<2>(dj) / 1000, std::get<3>(dj), std::get<4>(talk) / 1000);
+        ok(std::get<2>(dj) >= std::get<0>(dj) && std::get<3>(dj) == 0, "a DJ's talk between songs does not pull the edge in (0 moves through two links)");
+        ok(std::get<0>(dj) >= 4500, "…and the songs keep their treble (≥ 4.5 kHz)");
+        ok(std::get<4>(talk) >= 3500 && std::get<4>(talk) <= 4000, "a talk-only weak station still comes in — to 3.5 kHz, not 2.5");
+    }
+    /* ★★ b101 SANDWICHED (Stuart 12-03: "that station that had Panjab just above and another super strong one below it —
+     *  the 2.5 really isolated it well"). Two stations 9 kHz either side mirror each other: the WHOSE-BAND test (the two
+     *  sides' powers do not move together) walls them, at any level — equal to the wanted station, or 12 dB over it with
+     *  audio to 6.5 kHz so their sidebands reach 2.5 kHz from it, where the walls go right down to AUTO's 2.5 kHz floor. */
+    {
+        auto run = [&](double lvl, double nbTop) {
+            const double secs = 60;
+            std::vector<std::complex<double>> z((size_t)(secs * FS), {0, 0});
+            addAm(z, programme(secs, 631, 4500), FC, 1.0, 0.3);
+            addAm(z, programme(secs, 632, nbTop), FC + 9000.7, lvl, 0.3);
+            addAm(z, programme(secs, 633, nbTop), FC - 8999.6, lvl, 0.3);
+            const AmRun r = runAmAuto(toF(z, 0.02, 634), M::SAM, FC, 14000);
+            return std::make_pair(r.last.edgeLoHz, r.last.edgeHiHz);
+        };
+        const auto eq = run(1.0, 4500), sp = run(4.0, 6500);
+        std::printf("   neighbours both sides, SAME level as the station: %.2f / %.2f kHz; 12 dB up, audio to 6.5 kHz: %.2f / %.2f kHz\n",
+                    eq.first / 1000, eq.second / 1000, sp.first / 1000, sp.second / 1000);
+        ok(eq.first <= 4500 && eq.second <= 4500 && eq.first >= 3500, "same-level neighbours both sides: both edges inside their skirts (≤ 4.5 kHz)");
+        ok(sp.first <= 2750 && sp.second <= 2750, "a far stronger pair whose sidebands reach 2.5 kHz: both edges to the 2.5 kHz floor");
+    }
     /* ★★★ b101 WIDE BY DEFAULT on the REAL captures (Stuart 12-03: "try and keep the bandwidth as wide as possible to
      *  preserve audio fidelity"). ~/VibeSDR-test-audio (VIBE_TEST_AUDIO overrides), raw IQ from the RX888 via RAW IQ OUT:
      *    549 kHz SAM, 480 s — CNR5 (weak treble) with Panjab Radio on 558 far stronger. local15 hunted 2.5 ↔ 3.25 ↔ 5.25 kHz
@@ -563,10 +613,10 @@ int main() {
         std::vector<std::complex<double>> z((size_t)(secs * FS), {0, 0});
         addAm(z, programme(secs, 77, 4500), FC, 1.0, 0.3);
         const auto iq = toF(z, 0.08, 78);
-        const AmRun r = runAmAuto(iq, M::SAM, FC, 14000, true, 300);   // retune at 30 s (AUTO has opened from 7 kHz by then)
+        const AmRun r = runAmAuto(iq, M::SAM, FC, 14000, true, 300);   // retune at 30 s (AUTO has moved from 7 kHz by then)
         const float before = r.widths[28], after = r.widths[31];
         std::printf("   retune at 30 s: width %.2f → %.2f kHz\n", before / 1000, after / 1000);
-        ok(before > 7500 && std::fabs(after - before) < 1.0f, "a retune keeps the width being played (no snap back to the listener's)");
+        ok(before != 7000.0f && std::fabs(after - before) < 1.0f, "a retune keeps the width being played (no snap back to the listener's)");
         const AmRun o = runAmAuto(iq, M::SAM, FC, 14000, true, -1, 150);  // AUTO off at 15 s
         std::printf("   AUTO off at 15 s: edges %.0f / %.0f Hz, autoWide %d\n", o.last.edgeLoHz, o.last.edgeHiHz, o.last.autoWide);
         ok(!o.last.autoWide && o.last.edgeHiHz == 7000.0f, "AUTO off: the listener's own 7 kHz again (the chain is rebuilt)");
