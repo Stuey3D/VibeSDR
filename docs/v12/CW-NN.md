@@ -172,6 +172,71 @@ Measured and rejected:
 99 % floor. The unverified calls are H3GU, DEE1EYL (a glued DE) and R2MMG (classical reads that one too). A stricter
 check of the live v8c is owed.
 
+## v9 (12-03): the successor to v8c — **v9b passes the full gate**
+
+Stuart (12-03): "keep the model as it is for now but train the next one on the Lenovo and then switch the model."
+
+**The full gate** (`tools/cw-nn/gate_full.sh`): both benches go through the real skimmer, with the net's confident copies
+on (`VIBE_CW_NNCONF` 0.9) and off (0).
+- (a) CQ WW 20 m: `contest_score.py`, plus `snr_funnel.py` by M9PSY's SNR.
+- (b) The held-out weekday 20 m capture (12-02 13:19, 170 min, never trained on): `heldout_score.py`.
+- The held-out verdicts are judged against a **frozen** spots copy (`~/VibeSDR-ml/gate/heldout-spots.json`). The
+  comparer's `spots.json` rolls about 48 h, and SM5D flipped to a "bust" once 12-01 rolled out of it.
+
+**Runs.** All start from v8c (avg 6–10) at lr 1e-4 for 8 epochs, averaged over epochs 5–8. Training ran on the Lenovo GTX
+1650 at nice 19, with 3 threads and a 0.5 duty cycle (about 4–6½ min an epoch).
+
+| run | data | outcome |
+|---|---|---|
+| v9a | every labelled capture so far (`v8/wide`: 12-01, 12-02 night, day 40 m, evening 80/40 m): spot ×3, context ×8 | reads more (held-out context 73 → 81 %), but glues CQ/TEST onto calls (W1AW/4CQ, SP5DU/MCQ, A8VCQ, F5CQT): CQ WW 98.8 %, held-out 97.1 %. **FAIL** |
+| **v9b** | v9a + 40 k synthetic **QRM-heavy** windows (`cwgen --heavy`) ×1 | **PASS** (below) |
+| v9c | v8c's own sets ×8 + 12-03 day 20/40 m + 40 k runner sends (`cwgen --runs`), no 12-02 evening sets | held-out context read 74 % (no gain); CQ WW 99.0 %, held-out 96.9 %. FAIL |
+| v9d | v9b + 12-03 day sets + runner sends | OOM-killed at epoch 2 beside a deb build (18:40); see below |
+
+`cwgen --heavy` adds strong neighbours 50–250 Hz off (up to +20 dB, half of them inside 120 Hz), a weaker co-channel caller,
+SNR 4–24 dB and 30 % tight keyers. It targets the 12-03 finding that misreads cluster at 6–18 dB in QRM.
+
+**One rule went with it** (`cw_skimmer.cpp isCallsign`): a part after a portable call must be a modifier — /P /M /MM /AM
+/QRP /A /LH, a figure, or a prefix ending in its figure.
+- Why: v9b's remaining held-out errors were faithful reads of gapless CQ macros ("CQ CWT W1AW/4CQ CWT…").
+- Classical output is byte-identical on both benches, and v8c's scores are unchanged.
+- Covered by `test-cw`.
+
+**Scores** (the real skimmer, with the rule; NNCONF 0.9 / 0):
+
+| | CQ WW: calls / acc / M9PSY's 412 | held-out: M9PSY's 445 / our calls / acc |
+|---|---|---|
+| classical | 249 / 99.6 % / 148 (36 %) | 117 (26 %) / 127 / 99.2 % |
+| + v8c, NNCONF 0.9 | 424 / 99.3 % / 188 (46 %) | 179 (40 %) / 194 / 98.5 % |
+| **+ v9b, NNCONF 0.9** | **428 / 99.5 % / 190 (46 %)** | **186 (42 %) / 199 / 99.5 %** |
+| + v8c, NNCONF 0 | 421 / 99.0 % / 184 (45 %) | 160 (36 %) / 174 / 98.3 % |
+| **+ v9b, NNCONF 0** | **422 / 99.5 % / 185 (45 %)** | **164 (37 %) / 175 / 99.4 %** |
+
+By M9PSY's SNR (≤3, 3–6, 6–9, 9–12, 12–15, >15 dB):
+- **v9b, CQ WW:** every bucket is 100 % except >15 dB at 98.3 % (OM3CUG, which classical spots too; N1ETR).
+- **v9b, held-out:** every bucket is 100 % except >15 dB at 99.1 %. The one unverified call is R2MMG, which classical reads too.
+- **v8c for comparison:** 6–9 dB was 94.4 % on the held-out, with H3GU and DEE1EYL gone in v9b.
+
+**Engine and cost:**
+- The architecture is unchanged (arch 98e5b70702d5d8c8), so there is **no engine change**.
+- Golden vectors `test/fixtures/cw-nn/golden-v9b.bin` are bit-exact on neon+dotprod, neon and SSE2.
+- Export check: float 80.7 % vs quantised 81.1 % exact reads on the held-out context windows.
+- CPU on the 42-min contest replay (Mac, user time): classical 49.3 s, + v8c 94.9 s, + v9b 94.3 s. That is **1.0× v8c**.
+
+**The Lenovo's RAM** (16 GB, a live server):
+- v9d held train3 (3.4 GB) plus two 40 k synthetic sets in RAM, and was OOM-killed beside a deb build.
+- `train.py --mmap` now reads every set's features through a memory map (`<set>.feat.npy`), and `--start-epoch` resumes.
+- `run9.sh` runs the trainer in a 3.5 GB cgroup (systemd-run MemoryMax).
+- `health.sh` now **kills** the trainer under any pressure: a build, MemAvailable < 4 GB, load > 7, or IQ drops. SIGSTOP
+  had kept its RAM resident. `run9.sh` resumes the run after 10 clear minutes.
+
+### Switching to v9b
+
+1. Put `cw-v9b.vcwn` beside the server: `/usr/share/vibeserver/cw-nn/cw-v9b.vcwn` in the debs, or the RX888 Docker's
+   `COPY cw-v9b.vcwn /usr/share/vibeserver/cw-nn/cw-v9b.vcwn`.
+2. Point `VIBE_CW_NN` (or `Skimmer::Config::nnWeights`) at that file.
+3. Ship the server with the `isCallsign` modifier rule (ff91314dc). Without the rule, v9b's held-out score is 98.5 %.
+
 ## Next
 
 - Keep training: the evening captures (v8e, `~/VibeSDR-ml/m9iq/pipeline8e.sh` → `~/VibeSDR-ml/v8e-score.txt`), and more
