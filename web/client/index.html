@@ -1758,14 +1758,19 @@ html #vts { bottom: calc(var(--mcard-bottom) + var(--mcard-h, 190px) + 0.7em); }
 .nrAutoNote[hidden] { display: none; }
 /* ★★★ ADAPTIVE NR PRESSED WITH NR OFF (Stuart 12-02): the slider flashes ONCE in the lit-key colour — "set me first".
    Reduced motion: a steady outline for the same moment instead of a pulse. */
-#nr.nrFlash { animation: nrFlash 600ms ease-out 1; border-radius: 6px; }
+/* ★★★ b101 THE FLASH IS ON THE ROW, NOT THE SLIDER (Stuart 12-03: "the slider doesnt flash when i press adaptive nr with
+ *  the slider at off"). Safari draws a range input natively and paints no box-shadow on it, so the old #nr glow never
+ *  showed. The whole NOISE REDUCTION row (label, slider, OFF) pulses instead, and the value text lights. */
+.mrow.nrFlash { animation: nrFlash 700ms ease-out 1; border-radius: 6px; }
+.mrow.nrFlash #nrVal { color: var(--btn-active-tx); }
+input#nr.nrFlash { outline: 2px solid var(--btn-active-tx); outline-offset: 3px; }   /* no row (a layout that moved it): outline the slider */
 @keyframes nrFlash {
-  0%   { box-shadow: 0 0 0 0 transparent; }
-  30%  { box-shadow: 0 0 0 3px var(--btn-active-tx), 0 0 14px var(--btn-active-tx); }
-  100% { box-shadow: 0 0 0 0 transparent; }
+  0%   { background: transparent; box-shadow: 0 0 0 0 transparent; }
+  30%  { background: color-mix(in srgb, var(--btn-active-tx) 22%, transparent); box-shadow: 0 0 0 2px var(--btn-active-tx), 0 0 14px var(--btn-active-tx); }
+  100% { background: transparent; box-shadow: 0 0 0 0 transparent; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #nr.nrFlash { animation: none; outline: 2px solid var(--btn-active-tx); outline-offset: 2px; }
+  .mrow.nrFlash { animation: none; outline: 2px solid var(--btn-active-tx); outline-offset: 2px; }
 }
 /* ── AUTO SQUELCH ─────────────────────────────────────────────────────────────────────────────
    ★★★ Stuart, 2026-09-25: "when activated the squelch bar fades but is still visible, and the
