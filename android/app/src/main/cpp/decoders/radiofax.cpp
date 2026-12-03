@@ -605,7 +605,9 @@ void WefaxDecoder::step_(uint64_t k, const LineInfo& li) {
 
     // ── background: a picture that has gone back to noise for three minutes is over ──
     if (autoStart_ && st_ == St::Image) {
-        noiseRun_ = holding_() ? 0 : noiseRun_ + 1;
+        // ★★ b101 leaky, not reset by one held line: a static window's psr mean strays over kHoldPsr now and then (~1 % of
+        //    lines measured on the RX888 captures), which must not restart the 360-line count
+        noiseRun_ = holding_() ? std::max(0, noiseRun_ - 2) : noiseRun_ + 1;
         // ★★ b101 a chart out of the noise that does not hold up in its first minute is abandoned at once — a burst of
         //    structure in the static, not a chart. (A real one that fades after its first 20 s of chart is not: it has
         //    kProbationChart chart lines and gets the whole kNoiseEnd.) It is not drawn on, and the gallery drops it
