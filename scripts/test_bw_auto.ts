@@ -5,7 +5,7 @@
  * ★ SILENT: no audio, no network.
  */
 import { readFileSync } from 'node:fs';
-import { autoBwOffered, autoBwPassMode, autoBwRestate, parseAutoBwModes, parseBwAuto, shownEdges } from '../src/services/bwAuto.ts';
+import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, parseAutoBwModes, parseBwAuto, shownEdges } from '../src/services/bwAuto.ts';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { (c ? pass++ : fail++); console.log(`  ${c ? 'ok  ' : 'FAIL'} ${what}`); };
@@ -29,10 +29,28 @@ ok(parseBwAuto({ type: 'bwauto', on: true, cut: true, lo: 1e9, hi: 'x' })?.lo ==
 console.log('── what the sliders show ──');
 const own = { low: 50, high: 2700 };
 ok(JSON.stringify(shownEdges(own, true, cut)) === JSON.stringify({ low: 125, high: 2675 }), 'AUTO on and cutting → AUTO\'s edges');
-ok(JSON.stringify(shownEdges(own, false, cut)) === JSON.stringify(own), 'AUTO off → the listener\'s own');
+ok(JSON.stringify(shownEdges(own, false, cut)) === JSON.stringify({ low: 125, high: 2675 }), 'the SERVER says on and cutting → its edges, whatever this page\'s key shows (b101 12-03)');
+ok(JSON.stringify(shownEdges(own, true, { on: false, cut: false, lo: null, hi: null })) === JSON.stringify(own), 'the server says AUTO off → the listener\'s own, even with the key lit here');
 ok(JSON.stringify(shownEdges(own, true, wide)) === JSON.stringify(own), 'AUTO on, not cutting → the listener\'s own');
 ok(JSON.stringify(shownEdges(own, true, nul)) === JSON.stringify({ low: 50, high: 4500 }), 'a null edge keeps the listener\'s');
 ok(JSON.stringify(shownEdges(own, true, { on: true, cut: true, lo: 3000, hi: 2000 })) === JSON.stringify(own), 'an impossible pair is ignored');
+
+console.log('── one message per burst (b101 12-03: "on / off / on" in one second in the server log) ──');
+{
+  const sent: boolean[] = []; let pending: (() => void) | null = null;
+  const s = autoBwSender((on) => sent.push(on), 250, (fn) => { pending = fn; });
+  s.set(true); s.set(false); s.set(true);
+  (pending as unknown as () => void)(); pending = null;
+  ok(JSON.stringify(sent) === '[true]', 'on, off, on within the window → ONE message, the last value');
+  s.set(true); if (pending) (pending as unknown as () => void)();
+  ok(sent.length === 1, '…and the same value again sends nothing');
+  s.set(false); s.set(true); if (pending) (pending as unknown as () => void)();
+  ok(sent.length === 1, 'off then back on before it went → nothing (the server already has on)');
+  s.reset(); s.set(true); if (pending) (pending as unknown as () => void)();
+  ok(sent.length === 2 && sent[1] === true, 'a new receiver: stated again');
+  const mainTs = readFileSync('web/client/src/main.ts', 'utf8');
+  ok(!/spec!?\.setAutoBw\(/.test(mainTs.replace('autoBwSender((on) => spec?.setAutoBw(on))', '')), 'web: every AUTO message goes through the one sender');
+}
 
 console.log('── wiring ──');
 const ms = readFileSync('src/components/ModeSelector.tsx', 'utf8');

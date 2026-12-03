@@ -833,6 +833,37 @@ same-level both sides 4.5.
 songs (the 19:48 WAV is the target; its audio is cut at 2.5 kHz, so it cannot show the neighbours' levels above it).
 Grab to `~/VibeSDR-test-audio/am-autobw-549-evening/`.
 
+### 13.9 100 Hz steps, a cut as steep as the listener's own, large jumps start afresh (Stuart 12-03 14:43–15:00, 6130 kHz)
+IQ: `~/VibeSDR-test-audio/am-autobw-6130-fine` (Xizang RTV, the 5 kHz-raster carriers at ±5.004 kHz).
+- **"It remembered 3.8 from the previous station and never changed it":** a 300 Hz difference sat under the 500 Hz move
+  threshold. Now edges are at **100 Hz** (spur/carrier walls, the CALM's rounding, the neighbour wall at its interpolated
+  start − 200 Hz, held unless it moves > 200 Hz); a small difference moves one 100 Hz step after 3 s of agreement; large
+  ones jump as before. And a **large jump** (> 20 kHz — a typed frequency, a bookmark, a band change; the server's
+  per-listener retune decides, `RxPipeline::amAutoNewStation`) starts AUTO afresh at ±5 kHz (ECSS: the listener's
+  own); tuning keys through neighbours keep the width.
+- **"It's saying 4.3 but the audio hasn't changed" / "4.3 manually set is avoiding it too":** not frozen — the filter
+  WAS applied (status now reports the applied cut too; the test checks they meet), and AUTO toggled off/on/off/on in
+  one block changes nothing. But AUTO's cut was an 8th-order Butterworth, the manual width the chain's FIR: measured in
+  the audio, the carrier's whistle sat −7.5 dB under the programme with AUTO at 4.0 kHz, −31.5 dB with the manual 4.3.
+  AUTO's cut is now a **12th-order Chebyshev type I** (0.1 dB ripple, flat to the label; ~37 dB down at 1.16 × the
+  edge): AUTO at 4.4 kHz −32.9 dB. A carrier's wall is where the cut puts it 30 dB down (0.88 × its frequency): 4.4 kHz
+  on 6130 — wider than the 4.0–4.2 Stuart chose by ear with the old cut, and as clean as his manual 4.3. Six biquads at
+  ~26 kS/s: ~0.3 M multiply-adds a second a listener more than before. No click as it glides (a steady 1 kHz tone: largest
+  20 ms step 0.22 dB while the edge went 7 → 4.4 kHz).
+- **The web page:** the readout follows the SERVER's report, never this page's key (`shownEdges` ignores the key; "Auto /
+  Manual" from the report); every AUTO message goes through one sender — a burst (on/off/on in a second in the server
+  log) becomes ONE message with the last value, none if unchanged (`autoBwSender`, scripts/test_bw_auto.ts).
+
+| capture (SAM) | 576bcf0a9 | now |
+|---|---|---|
+| 6130 from 7 kHz | 4.25 (whistle −7.5 dB), 3.75 in talk | **4.4** from 1 s (whistle −32.9 dB), 3.7 in talk (19 s), 4.4 |
+| 6130 from 3.8 (carried over) | 3.8 for 180 s | 3.8 → 4.4 at 17 s; a large jump: 5.0 at 2 s, 4.4 |
+| 6160 | 4.25 from 3 s | 4.4 from 3 s; 3.6–3.7 in the DJ's talk |
+| 549 | 4.5 / 5.0 then talk spells | 4.4 / 5.0–5.4 in 100 Hz steps, then the same talk spells |
+| 630 / 540 / 693 | 4.0 / 3.0 / 9.0 | 3.9 / 3.0 / 9.0 |
+| 1089 | 7.0 | 7.9 (its 9 kHz carrier 30 dB down) |
+`test-auto-bw` 82/82, `test-am-sync` 39/39, `test-dsb` 30/30, `test_bw_auto.ts` 52/52.
+
 ## DSB — the carrier recovered from the sidebands (b101, Stuart 12-02)
 
 "SAM and ECSS rely on a carrier, and if the carrier is damaged that is where DSB mode comes in." `SyncAm::Det::DSB`

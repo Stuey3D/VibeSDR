@@ -194,6 +194,46 @@ void SyncAm::Lp8::design(double fs, double fc) {
     static const double kQ[4] = { 0.50979558, 0.60134489, 0.89997622, 2.56291545 };
     for (int k = 0; k < 4; ++k) s[k].lp(fs, fc, kQ[k]);
 }
+/* ★★ b101 AUTO'S CUT AS STEEP AS THE LISTENER'S OWN (Stuart 12-03 14:55, 6130 kHz SAM: "it's saying 4.3 but the
+ *  audio hasn't changed" — and "4.3 manually set is avoiding it too"). AUTO cut with an 8th-order Butterworth: −3 dB at
+ *  the label, only 11 dB down at the 5 kHz-raster carrier from a 4.3 kHz edge. The listener's own width is the chain's
+ *  FIR — on the same capture its 4.3 kHz leaves the carrier's whistle 31.5 dB under the programme, AUTO's 4.0 only 7.5 dB.
+ *  So the same label did not mean the same filter. Now a 12th-order Chebyshev type I, 0.1 dB ripple, flat to the label:
+ *  ~37 dB down at 1.16 × fc (5.0 kHz from 4.3), ~50 dB at 1.25 ×. Six biquads (twelve multiply-adds a sample more than
+ *  the Butterworth at ~26 kS/s: ~0.3 M MAC/s a listener — nothing on a Pi 2 next to the Hilbert). Poles: the analogue
+ *  prototype's, s_k = −sinh(v)·sin θ_k + j·cosh(v)·cos θ_k, θ_k = (2k−1)π/2n, v = asinh(1/ε)/n; each conjugate pair a
+ *  low-pass section with ω0 = |s_k|·fc and Q = |s_k| / (2·sinh(v)·sin θ_k), bilinear (RBJ), states kept across a redesign
+ *  as the edge glides. */
+double SyncAm::LpCut::eps2() { return std::pow(10.0, kRippleDb / 10.0) - 1.0; }
+void SyncAm::LpCut::design(double fs, double fc) {
+    if (fc == f) return;
+    f = (float)fc;
+    const int n = kOrder;
+    const double v = std::asinh(1.0 / std::sqrt(eps2())) / n;
+    for (int k = 1; k <= n / 2; ++k) {
+        const double th = (2.0 * k - 1.0) * M_PI / (2.0 * n);
+        const double re = std::sinh(v) * std::sin(th), im = std::cosh(v) * std::cos(th);
+        const double mag = std::sqrt(re * re + im * im);
+        s[k - 1].lp(fs, fc * mag, mag / (2.0 * re));
+    }
+}
+void SyncAm::LpCut::run(float* x, int n) {
+    for (auto& b : s) {
+        float z1 = b.z1, z2 = b.z2;
+        const float b0 = b.b0, b1 = b.b1, b2 = b.b2, a1 = b.a1, a2 = b.a2;
+        for (int i = 0; i < n; ++i) { const float y = b0 * x[i] + z1; z1 = b1 * x[i] - a1 * y + z2; z2 = b2 * x[i] - a2 * y; x[i] = y; }
+        b.z1 = std::isfinite(z1) ? z1 : 0.0f; b.z2 = std::isfinite(z2) ? z2 : 0.0f;
+    }
+}
+double SyncAm::LpCut::attenDb(double fr, double fc) {
+    const double x = fr / fc;
+    const double t = x <= 1.0 ? std::cos(kOrder * std::acos(x)) : std::cosh(kOrder * std::acosh(x));
+    return 10.0 * std::log10(1.0 + eps2() * t * t);
+}
+double SyncAm::LpCut::edgeFor(double fr, double db) {
+    const double t = std::sqrt((std::pow(10.0, db / 10.0) - 1.0) / eps2());
+    return fr / std::cosh(std::acosh(std::max(1.0, t)) / kOrder);
+}
 void SyncAm::Lp8::run(float* x, int n) {
     for (auto& b : s) {
         float z1 = b.z1, z2 = b.z2;
@@ -322,6 +362,14 @@ void SyncAm::setAutoRange(double minHz, double maxHz, double startHz) {
     nHistS_.assign((size_t)(kShortDec * nbM_), 0.0f);
     if (rfCut_) rfCut_->setBandwidth(0.0);
     retune();
+}
+
+void SyncAm::restartWidth(double startHz) {
+    if (!autoWide_()) return;
+    retune();
+    autoStart_ = (float)std::max((double)autoMin_, std::min(startHz, (double)autoMax_));
+    tgt_[0] = tgt_[1] = app_[0] = app_[1] = autoStart_;
+    applyWide_();
 }
 
 void SyncAm::reset() {
@@ -1004,6 +1052,7 @@ SyncAm::Status SyncAm::status() const {
             default: s.edgeLoHz = s.edgeHiHz = std::min(tgt_[0], tgt_[1]); break;   // envelope / stereo: one symmetric cut
         }
         s.autoCut = true; s.autoWide = true;
+        s.appLoHz = app_[0]; s.appHiHz = app_[1];
         s.mrcUpper = mrcA_; s.mrcUpperHi = mrcHi_;
         return s;
     }
@@ -1553,7 +1602,15 @@ double SyncAm::spurWall_(int sd) const {
     constexpr double kSpurGuardHz = 300.0;
     const double f = spurF_[sd];
     const bool raster = std::fabs(f - 5000.0) < 60.0 || std::fabs(f - 9000.0) < 60.0 || std::fabs(f - 10000.0) < 60.0;
-    return f - (raster || spurLvl_[sd] > kStrongLine ? 0.16 * f : kSpurGuardHz);
+    if (!(raster || spurLvl_[sd] > kStrongLine)) return f - kSpurGuardHz;
+    /* ★★ b101 CALIBRATED BY EAR (Stuart 12-03 14:50–15:00, 6130 kHz, the 5 kHz-raster carriers at ±5.004 kHz, −9 / −15
+     *  dBc, 22–26 dB over their surroundings): "4.3 is too wide here as there is a squeal", "4.2 avoids it too", "4k seems
+     *  clean", 3.8 fine. Through the 8th-order Butterworth, |H|² = 1 / (1 + (f/e)^16), the carrier is 11.1 dB down at 4.3
+     *  kHz and 12.6 dB at 4.2 — the squeal stops between. The edge goes where the carrier is kCarrierCutDb (14 dB) down:
+     *  e = f / (10^(A/10) − 1)^(1/16) = 0.82 f — 4.1 kHz for a 5 kHz carrier (the middle of his clean 4.0–4.2), 7.4 for a
+     *  9 kHz one. (A level-aware guard — the line's height over its surroundings + 3 dB — put 6130 at 3.5: those heights
+     *  do not predict the squeal; the programme masks.) */
+    return LpCut::edgeFor(f, kCarrierCutDb);
 }
 /** The top of the last whole 250 Hz band under a wall (≥ 1.5 kHz), clamped to AUTO's range; no wall: AUTO's ceiling. */
 double SyncAm::edgeUnderWall_(double wall, int nb) const {

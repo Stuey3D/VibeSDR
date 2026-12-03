@@ -2993,6 +2993,7 @@ public:
         float mrcUpper = 0.5f;     // SAM: weight given to the upper sideband below the split (0.5 = plain DSB)
         float mrcUpperHi = 0.5f;   // SAM: …and above it (where a neighbour is)
         bool  autoWide = false;    // ★ b101 AUTO owns the width (setAutoRange): edgeLoHz/edgeHiHz are AUTO's, always reported
+        float appLoHz = 0.0f, appHiHz = 0.0f;   // ★ b101 the cut ACTUALLY applied now (gliding to edgeLo/HiHz) — tests check the two meet
     };
     SyncAm();
     ~SyncAm();
@@ -3010,6 +3011,8 @@ public:
      *  The channel the pipeline builds is then AUTO's (userEdgeHz = that channel's edge, the measurement's reach), and
      *  startHz (the listener's own width) is where it starts. maxHz ≤ 0 = the old behaviour. */
     void setAutoRange(double minHz, double maxHz, double startHz);
+    /** A new station (RxPipeline::amAutoNewStation): every verdict forgotten (retune) AND the width back to startHz. */
+    void restartWidth(double startHz);
     bool autoWide() const { return autoWide_(); }
     /** Bench: the wide AUTO's spur stop (b101, on by default) off — the A/B for test-auto-bw and the replays. */
     void setSpurStop(bool on) { spurOn_ = on; }
@@ -3049,6 +3052,16 @@ private:
                  void clear() { z1 = z2 = 0; } };
     struct Lp8 { Biq s[4]; float f = -1.0f; void design(double fs, double fc); void run(float* x, int n);
                  void clear() { for (auto& b : s) b.clear(); } };
+    /** ★★ b101 AUTO's cut: a 12th-order Chebyshev type I (0.1 dB ripple), flat to fc — as steep as the listener's own
+     *  channel filter at the same label (see LpCut::design). */
+    struct LpCut { Biq s[6]; float f = -1.0f; void design(double fs, double fc); void run(float* x, int n);
+                   void clear() { for (auto& b : s) b.clear(); }
+                   static constexpr int kOrder = 12; static constexpr double kRippleDb = 0.1;
+                   /** the attenuation (dB) at f for a cut at fc */
+                   static double attenDb(double f, double fc);
+                   /** the cut that puts a line at f `db` down */
+                   static double edgeFor(double f, double db);
+                   static double eps2(); };
     void loopUpdate_();
     void acquire_(const cf32* in, int n);
     void acquireDsb_(const cf32* in, int n);   // DSB: the line of y² at 2·Δf
@@ -3075,7 +3088,7 @@ private:
     float autoMin_ = 0.0f, autoMax_ = 0.0f, autoStart_ = 0.0f;
     float tgt_[2] = {0, 0}, app_[2] = {0, 0};   // [0] lower, [1] upper: AUTO's verdict, and the edge applied (glides to it)
     float wExt_[2] = {0, 0}; int wVotes_[2] = {0, 0}, wDir_[2] = {0, 0}, holdDec_ = 0; bool wFirst_ = true;
-    Lp8 lpS_, lpYI_, lpYQ_;               // the audio cut (coherent family) / the symmetric RF cut on y (envelope, stereo)
+    LpCut lpS_, lpYI_, lpYQ_;               // the audio cut (coherent family) / the symmetric RF cut on y (envelope, stereo)
     int nbM_ = 0, subFrames_ = 0, histPos_ = 0, histFill_ = 0;
     std::vector<float> bSt_[2], bMin_[2], bHist_[2];   // per 250 Hz band: short-term power, this second's minimum, 6 s of minima
     std::vector<int> binBand_;
@@ -3085,7 +3098,8 @@ private:
      *  shoulders there — a fixed frequency accumulates, a moving note does not; the level is not asked (theirs swung
      *  25 dB). spurF_: each side's lowest such line in the scan's range, 0 = none (decideWide_). */
     std::vector<float> lineHits_[2];
-    float spurF_[2] = {0.0f, 0.0f}, spurLvl_[2] = {0.0f, 0.0f};   // spurLvl_: that line's 8 s power, carrier-referenced
+    float spurF_[2] = {0.0f, 0.0f}, spurLvl_[2] = {0.0f, 0.0f};
+    static constexpr double kCarrierCutDb = 30.0;   // a carrier's attenuation at the edge (spurWall_; see there)   // spurLvl_: that line's 8 s power, carrier-referenced
     bool spurOn_ = true;                  // bench: setSpurStop
     /* an OFF-raster line stronger than this (spurLvl_, the 8 s peak bin on pU_/pL_'s scale, ≈ dBc + 46 dB) is treated as
      *  a carrier, not a spur: its guard is 16 % of its frequency, not 300 Hz (decideWide_; a line on the 5/9/10 kHz raster
@@ -3969,6 +3983,14 @@ public:
         const bool was = amAutoBw_.exchange(on, std::memory_order_relaxed);
         if (was != on && isAmFamily(mode_)) dirty_ = true;
     }
+    /** ★★ b101 A LARGE JUMP — a typed or clicked frequency, a bookmark, a band change (the caller decides: the server
+     *  calls it when the dial moves more than kAmAutoJumpHz) — starts AM-family AUTO afresh at the mode's default width
+     *  (±5 kHz; ECSS the listener's own) instead of carrying the last station's (Stuart 12-03: tuned from 549 to 6130 and
+     *  AUTO kept 549's 3.8 kHz — "when doing large jumps like that, starting from 5 kHz should be the default. If tuning
+     *  up and down neighbouring stations with the tuning keys … auto BW can stay as it is today"). Applied by the DSP
+     *  thread at the next block. */
+    void amAutoNewStation() { amAutoFresh_.store(true, std::memory_order_relaxed); }
+    static constexpr double kAmAutoJumpHz = 20000.0;
     static constexpr double kAmAutoMinHz = 2500.0, kAmAutoMaxHz = 9000.0, kAmAutoChanHz = 10000.0;
     static constexpr double kEcssAutoMaxHz = 6000.0, kEcssAutoChanHz = 6500.0;
     /** True while the chain is AUTO's (built with AM-family AUTO on). */
@@ -4317,6 +4339,7 @@ private:
     int    rdsFlagTp_ = -2, rdsFlagTa_ = -2, rdsFlagAf_ = -2;   // last rdsFlags sent (-2 = none yet)
     double rdsFlagAt_ = 0.0;                                     // when, steady seconds — see Callbacks::rdsFlags
     std::atomic<bool> resetReq_{false};      // see requestReset()
+    std::atomic<bool> amAutoFresh_{false};   // see amAutoNewStation()
     std::atomic<bool> gapReq_{false};        // see noteInputGap()
     std::atomic<float> gainGuardReq_{0.0f};  // see noteGainStep() — seconds of hold asked for
     std::atomic<unsigned> gainSteps_{0};

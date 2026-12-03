@@ -11326,6 +11326,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::unique_ptr<vibe::m17::M17Listener> m17;
         uint64_t m17SentVer = 0;
         double m17AtHz = 0;
+        double amAutoAtHz = 0;                 // ★ b101 where AM AUTO's width was last started afresh (amAutoNewStation)
         /** ★ V12 DV signalling: this listener's receiver while their mode is "dvsig" (vibe_dvsig.h) — made/dropped under mtx
          *  in clientRetune, fed from clientIqCb, its report sent from onClientAudio. dvPin = AUTO (0) or one system. */
         std::unique_ptr<vibe::dvsig::Listener> dv;
@@ -12744,6 +12745,10 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         c->toneAtHz = c->vfoHz;
         // ★ VFO B allowance may have changed: DRM, WFM, or a dial into / out of the FM broadcast band (watchMaxFor)
         watchAllowDirty_.store(true, std::memory_order_relaxed);
+        // ★★ b101 a LARGE jump (> 20 kHz — past any neighbour step: a typed/clicked frequency, a bookmark, a band
+        //    change) starts AM AUTO afresh at ±5 kHz; tuning keys through neighbouring channels keep its width (Stuart 12-03)
+        if (std::fabs(c->vfoHz - c->amAutoAtHz) > vibedsp::RxPipeline::kAmAutoJumpHz) { c->rx->amAutoNewStation(); c->amAutoAtHz = c->vfoHz; }
+        else if (c->amAutoAtHz == 0) c->amAutoAtHz = c->vfoHz;
         c->rx->setTune(resid, rxModeFor(mp), bw);
         c->satRxMode = rxModeFor(mp); c->satBw = bw;   // ★ V12 sat Doppler: what satApplyClient re-points the NCO with
         // ★★ ITS NAME IN ITS OWN LOG LINES ("[pilot] …") — this listener and this dial, fixed here where both change.

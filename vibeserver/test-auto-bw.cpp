@@ -445,7 +445,7 @@ int main() {
         ok(at(off, 30).second >= 4500, "without the wall AUTO takes the upper edge into the neighbour's skirt (the fault)");
         ok(upMax <= 3750 && upMin >= 3000, "SAM with it: the upper edge stops before the skirt (3…3.75 kHz; the skirt starts at 3.75)");
         ok(upMoves <= 1, "…and holds there through the neighbour's modulation (≤ 1 move in 15–44 s)");
-        ok(loMin >= at(off, 30).first - 500, "the lower edge keeps the station's own width");
+        ok(loMin >= std::min(at(off, 30).first, 7000.0f) - 250, "the lower edge keeps the station's own width (never under where it started)");
         ok(at(am, 30).first == at(am, 30).second && at(am, 30).second <= 3750, "AM (envelope): one symmetric cut, inside the wall");
         ok(at(on, 60).second <= 3750, "the neighbour gone 15 s: still held (a pause is not an exit)");
         ok(at(on, 108).second >= 4500, "gone for over a minute: the upper edge opens to the station's own width again");
@@ -671,13 +671,71 @@ int main() {
         else {
             for (double bw : { 10000.0, 14000.0 }) {
                 const auto e = edgesOf(a6160, M::SAM, bw);
-                size_t tw = 0; while (tw < e.size() && e[tw].second > 4250.0f) ++tw;
-                std::printf("   6160 kHz SAM from %.0f kHz: upper walled (≤ 4.25) at %zu s; at 3 s %.2f/%.2f kHz\n", bw / 2000, tw + 1, e[2].first / 1000, e[2].second / 1000);
+                size_t tw = 0; while (tw < e.size() && e[tw].second > 4500.0f) ++tw;   // the carrier 30 dB down: ~4.4 kHz (12th-order cut)
+                std::printf("   6160 kHz SAM from %.0f kHz: upper walled (≤ 4.5) at %zu s; at 3 s %.2f/%.2f kHz\n", bw / 2000, tw + 1, e[2].first / 1000, e[2].second / 1000);
                 ok(tw + 1 <= 3 && noOvershoot(e), "6160: 6165's carrier walls the edge within 3 s of the tune, and it never widens on the way in");
             }
         }
         if (a549.size() >= (size_t)(400 * FS)) ok(noOvershoot(edgesOf(a549, M::SAM, 10000)), "549: no widen-then-narrow on the way in (never wider on the way in than where it is at 60 s)");
         if (a540.size() >= (size_t)(200 * FS)) ok(noOvershoot(edgesOf(a540, M::SAM, 14000)), "540: no widen-then-narrow on the way in");
+        /* ★★ 6130 kHz, Xizang RTV (Stuart 12-03 14:43–15:00): "4.3 is too wide here as there is a squeal", "it's saying 4.3 but the
+         *  audio hasn't changed", "4.3 manually set is avoiding it too". AUTO's cut was an 8th-order Butterworth, far softer
+         *  than the listener's own channel filter at the same label: the 5 kHz-raster carrier's whistle, measured in the
+         *  audio. Now a 12th-order Chebyshev: AUTO's whistle as far down as the manual 4.3 kHz's; the edge 4.0–4.5; the
+         *  filter applied = the edges reported; AUTO toggled off/on/on in one block changes nothing; switched on
+         *  mid-listen from a manual ±5 kHz it walls within 3 s; a LARGE jump (amAutoNewStation) restarts it at ±5 kHz. */
+        const auto a6130 = load(dir + "/am-autobw-6130-fine/sw_6130000_48000.cu8", 60);
+        if (a6130.size() < (size_t)(55 * FS)) std::printf("   6130 kHz capture: NOT RUN (not found under %s)\n", dir.c_str());
+        else {
+            struct Out { double whistleDb; SyncAm::Status st; std::vector<std::pair<float, float>> e; };
+            auto play = [&](double bw, bool aut, int togAt, int onAt, int jumpAt) {
+                static std::vector<float> au; au.clear();
+                RxPipeline::Callbacks cb; cb.ctx = nullptr; cb.audio = [](void*, const float* x, int n, int ch, int) { for (int i = 0; i < n; ++i) au.push_back(x[i * ch]); };
+                RxPipeline p; p.setMeasureThread(false); p.start(FS, 1024, 20.0, 48000, cb);
+                p.setAmAutoBandwidth(aut && onAt < 0); p.setTune(0.0, M::SAM, bw);
+                Out o;
+                for (size_t i = 0, blk = 0; i < a6130.size(); i += 960, ++blk) {
+                    if ((int)blk == togAt) { p.setAmAutoBandwidth(false); p.setAmAutoBandwidth(true); p.setAmAutoBandwidth(false); p.setAmAutoBandwidth(true); }
+                    if ((int)blk == onAt) p.setAmAutoBandwidth(true);
+                    if ((int)blk == jumpAt) p.amAutoNewStation();
+                    p.feed(reinterpret_cast<const cf32*>(a6130.data() + i), (int)std::min<size_t>(960, a6130.size() - i));
+                    if (blk % 50 == 49) { const auto st = p.amSyncStatus(); o.e.emplace_back(st.edgeLoHz, st.edgeHiHz); }
+                }
+                o.st = p.amSyncStatus(); p.stop();
+                std::vector<float> tail(au.end() - (size_t)(10 * 48000), au.end());
+                auto pw = [&](double f0, double f1) { double s = 0; for (double f = f0; f <= f1; f += 10) { double re = 0, im = 0;
+                    for (size_t i = 0; i < tail.size(); ++i) { re += tail[i] * std::cos(2 * M_PI * f * i / 48000.0); im += tail[i] * std::sin(2 * M_PI * f * i / 48000.0); }
+                    s += re * re + im * im; } return s; };
+                o.whistleDb = 10 * std::log10(pw(4980, 5030) / (pw(500, 3000) / 251.0 * 6.0) + 1e-30);
+                return o;
+            };
+            const Out man5 = play(10000, false, -1, -1, -1), man43 = play(8600, false, -1, -1, -1), aut = play(14000, true, -1, -1, -1);
+            const Out tog = play(14000, true, 1000, -1, -1), late = play(10000, true, -1, 1000, -1);
+            std::printf("   6130 kHz SAM, the 5 kHz carrier's whistle vs the programme: manual 5.0 %+.1f dB, manual 4.3 %+.1f dB, AUTO (%.1f/%.1f kHz) %+.1f dB\n",
+                        man5.whistleDb, man43.whistleDb, aut.st.edgeLoHz / 1000, aut.st.edgeHiHz / 1000, aut.whistleDb);
+            ok(aut.whistleDb <= man43.whistleDb + 3.0 && aut.whistleDb < -25.0, "6130: AUTO's whistle as far down as the manual 4.3 kHz's (the cut means what the label says)");
+            ok(aut.st.edgeLoHz >= 4000 && aut.st.edgeHiHz <= 4500 && aut.st.edgeHiHz >= 4000, "6130: AUTO's edges 4.0–4.5 kHz");
+            ok(std::fabs(aut.st.appLoHz - aut.st.edgeLoHz) < 1 && std::fabs(aut.st.appHiHz - aut.st.edgeHiHz) < 1, "6130: the filter applied IS the edges reported");
+            ok(tog.st.edgeHiHz == aut.st.edgeHiHz && std::fabs(tog.whistleDb - aut.whistleDb) < 1.0, "AUTO off/on/off/on in one block: the same edges, the same audio");
+            size_t tw = 20; while (tw < late.e.size() && late.e[tw].second > 4500.0f) ++tw;
+            std::printf("   AUTO switched on at 20 s from a manual ±5 kHz: walled at %zu s (%zu s after)\n", tw + 1, tw + 1 - 20);
+            ok(tw + 1 - 20 <= 3, "AUTO switched on mid-listen with a carrier at the edge: walled within 3 s");
+            /* a LARGE jump: the same pipeline, the width carried from a 3.8 kHz station, then amAutoNewStation */
+            {
+                RxPipeline::Callbacks cb; cb.ctx = nullptr; cb.audio = [](void*, const float*, int, int, int) {};
+                RxPipeline p; p.setMeasureThread(false); p.start(FS, 1024, 20.0, 48000, cb);
+                p.setAmAutoBandwidth(true); p.setTune(0.0, M::SAM, 7600);   // the listener's 3.8 kHz carried in
+                std::vector<float> w;
+                for (size_t i = 0, blk = 0; i < a6130.size(); i += 960, ++blk) {
+                    if (blk == 50) p.amAutoNewStation();
+                    p.feed(reinterpret_cast<const cf32*>(a6130.data() + i), (int)std::min<size_t>(960, a6130.size() - i));
+                    if (blk % 50 == 49) w.push_back(p.amSyncStatus().edgeHiHz);
+                }
+                p.stop();
+                std::printf("   a large jump onto 6130 from a 3.8 kHz station: %.1f kHz at 1 s, %.1f at 2 s, %.1f at 20 s\n", w[0] / 1000, w[1] / 1000, w[19] / 1000);
+                ok(w[1] <= 5000 && w[19] >= 4000 && w[19] <= 4500, "a large jump starts afresh at ±5 kHz and settles to 6130's own 4.0–4.5 within 20 s");
+            }
+        }
         const auto a630 = load(dir + "/am-autobw-spikes-630/mw_630000_48000.cu8", 120);
         if (a630.size() < (size_t)(100 * FS)) std::printf("   630 kHz capture: NOT RUN (not found under %s)\n", dir.c_str());
         else {
