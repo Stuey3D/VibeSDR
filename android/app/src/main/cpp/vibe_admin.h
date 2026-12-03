@@ -43,7 +43,9 @@
 #include "vibe_vcio.h"   // ★ the Pi's firmware clock and throttle flags — see readSys()
 #include "vibe_power.h"  // ★ supply dips COUNTED (episodes, USB loss) — see SysStats::power
 #include "vibe_thermal.h" // ★★★ b101 heat judged by the device's OWN limits (trip points, macOS / Android state) — never a fixed °C
+#include "vibe_mac_sensors.h" // ★★★ b101 the Mac's CPU core temperatures + cluster clocks (SMC / IOReport, unprivileged)
 
+#include <chrono>
 #if defined(__APPLE__)
   #include <mach/mach.h>
   #include <mach/mach_host.h>
@@ -1530,6 +1532,14 @@ struct SysStats {
     bool   haveTemp = false;
     double tempC = 0;
     int    softLimitC = 0;   // ★ the firmware's SOFT limit, where it eases the clock (Pi 3A+/3B+: 60 °C), or 0
+    /** ★ b101 macOS: tempC is the AVERAGE of the CPU core sensors (iStat Menus' headline); these say how many and the
+     *  hottest one. 0 / NaN elsewhere (Linux reads one sensor). */
+    int    tempSensors = 0;
+    double tempMaxC = NAN;
+    /** ★ b101 macOS: each CPU cluster's clock while running over the last interval (vibe_mac_sensors.h), fastest first.
+     *  cpuKHz is the fastest cluster's figure. mhz NaN = idle the whole interval. */
+    struct ClusterClock { std::string name; double mhz = NAN, minMHz = 0, maxMHz = 0; };
+    std::vector<ClusterClock> cpuClusters;
     bool   haveMem = false;
     long long memTotalKB = 0, memAvailKB = 0;
     bool   haveUptime = false;
@@ -1658,11 +1668,31 @@ inline SysStats readSys() {
             s.haveUptime = s.uptimeSec > 0;
         }
     }
-    // ★★★ NO TEMPERATURE ON macOS, DELIBERATELY. There is no public API for it — reading it needs
-    //     private SMC/IOKit calls, which are undocumented, break across releases, and are exactly
-    //     the sort of thing that draws attention during notarisation. The panel already reports a
-    //     missing sensor honestly as "not available", so the cost of leaving it out is a card
-    //     that tells the truth rather than a number that might be a lie.
+    /* ★★★ b101 TEMPERATURE AND CLOCK ON macOS (Stuart, 2026-12-03: "Stats / iStat Menus show it on my M5 Pro").
+     *  ✗ This said "no temperature on macOS, deliberately — no public API, private SMC/IOKit calls draw attention during
+     *    notarisation". Half wrong: the SMC is read through PUBLIC IOKit calls (only its parameter block is undocumented),
+     *    and notarisation is a malware scan, not App Review — private API use is an App Store rule, and this server ships
+     *    Developer ID–signed + notarised outside the store. No helper or system extension: the plain server process reads
+     *    it (proved on the M5 Pro, uid 501). The "breaks across releases" half is true, so vibe_mac_sensors.h finds its
+     *    sensors by pattern, loads every symbol at run time, range-checks everything and falls back to "not available"
+     *    silently. Refreshed at most every 10 s from this call — no thread.
+     *  ★ The figure is the AVERAGE of the CPU core sensors — iStat Menus' "CPU" headline (Stuart, 12-03) — so the tile
+     *    and the owner's Setup › CPU heat rule use the number the owner reads in iStat. Heat WARNINGS still come from
+     *    macOS's thermal pressure (vibe_thermal.h), never from this: a Mac runs above 90 °C by design. */
+    {
+        const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        const vibemacsensors::Snapshot m = vibemacsensors::reader().poll(nowMs);
+        if (m.temp.ok) {
+            s.tempC = m.temp.avgC; s.haveTemp = true;
+            s.tempSensors = m.temp.n; s.tempMaxC = m.temp.maxC;
+        }
+        for (const auto& c : m.clusters) s.cpuClusters.push_back({c.name, c.mhz, c.minMHz, c.maxMHz});
+        if (!m.clusters.empty()) {
+            const auto& top = m.clusters.front();   // ★ idle all interval = its lowest step, as Linux's governor shows
+            s.cpuKHz = (long long)std::llround((std::isnan(top.mhz) ? top.minMHz : top.mhz) * 1000.0);
+        }
+    }
 #elif defined(__linux__)
     /* ★★★ ON ANDROID AN APP MAY NOT READ EITHER — ASK ONCE, THEN STOP (2026-10-17, Stuart's XCover 4S). SELinux
      *  refuses /proc/loadavg and the thermal sysfs to an untrusted app, and every refusal is an audit record:
@@ -1942,6 +1972,10 @@ inline std::string sysJson(const SysStats& s) {
     j += std::string(",\"loadStatus\":\"") + loadStatus(s) + "\"";
     if (s.haveTemp) { char b[64]; snprintf(b, sizeof b, ",\"tempC\":%.1f", s.tempC); j += b; }
     if (s.haveTemp && s.softLimitC > 0) j += ",\"softLimitC\":" + std::to_string(s.softLimitC);
+    /* ★ b101 ADDITIVE (macOS): tempC above is an average of `tempSensors` core sensors; the hottest rides along. */
+    if (s.haveTemp && s.tempSensors > 1 && std::isfinite(s.tempMaxC)) {
+        char b[80]; snprintf(b, sizeof b, ",\"tempSensors\":%d,\"tempMaxC\":%.1f", s.tempSensors, s.tempMaxC); j += b;
+    }
     if (s.haveVolt) {
         j += ",\"underVoltage\":";     j += s.underVoltageNow  ? "true" : "false";
         j += ",\"underVoltageEver\":"; j += s.underVoltageEver ? "true" : "false";
@@ -1959,6 +1993,17 @@ inline std::string sysJson(const SysStats& s) {
     if (s.haveUptime) j += ",\"uptimeSec\":" + std::to_string((long long)s.uptimeSec);
     if (!s.governor.empty()) j += ",\"governor\":\"" + esc(s.governor) + "\"";
     if (s.cpuKHz > 0)        j += ",\"cpuKHz\":" + std::to_string(s.cpuKHz);
+    /* ★ b101 ADDITIVE (macOS): every cluster's clock, fastest first — [{name, mhz|null (idle), maxMhz}]. */
+    if (!s.cpuClusters.empty()) {
+        j += ",\"cpuClusters\":[";
+        for (size_t i = 0; i < s.cpuClusters.size(); i++) {
+            const auto& c = s.cpuClusters[i];
+            j += (i ? ",{\"name\":\"" : "{\"name\":\"") + esc(c.name) + "\",\"mhz\":"
+               + (std::isnan(c.mhz) ? std::string("null") : std::to_string((long long)std::llround(c.mhz)))
+               + ",\"maxMhz\":" + std::to_string((long long)std::llround(c.maxMHz)) + "}";
+        }
+        j += "]";
+    }
     /* ★ ADDITIVE: an older admin page ignores these and shows cpuKHz, which is now the measured
      *  figure anyway. A newer one says it is the firmware's and whether it is being held down. */
     if (s.haveFw) {
