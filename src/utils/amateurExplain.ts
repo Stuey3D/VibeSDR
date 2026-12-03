@@ -22,7 +22,7 @@
  *    our own words from those documents — no GPL code was copied (memory feedback_gpl_inspiration_never_copy).
  * ★ Pure, data-driven, no network: every table is below. UK English. Display only — nothing here is stored or sent.
  */
-import { plainEnglish, looksLikeCallsign, cwTerm, CW_QSO_WORDS } from './cwVocab';
+import { plainEnglish, looksLikeCallsign, cwTerm, CW_QSO_WORDS, type PlainOpts } from './cwVocab';
 import { countryForCallsign } from '../services/callsignCountry';
 
 // ── which modes ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -499,9 +499,12 @@ export function isGarbled(line: string): boolean {
 }
 
 /** ★ Free text read through cwVocab (codes in plain words; callsigns, names, numbers as sent); garbled lines as sent. */
-export function explainFreeText(text: string): string {
-  return String(text || '').split('\n').map((line) => (isGarbled(line) ? line : plainEnglish(line))).join('\n');
+export function explainFreeText(text: string, opts?: PlainOpts): string {
+  // ★★ b101 RTTY (opts.teleprinter): codes only as whole words, lines only when they read as text (cwVocab plainEnglish)
+  return String(text || '').split('\n').map((line) => (isGarbled(line) ? line : plainEnglish(line, opts))).join('\n');
 }
+/** ★★ b101 RTTY is read as a teleprinter's text (cwVocab plainEnglish's teleprinter rules). */
+export function isTeleprinterMode(mode: string | undefined): boolean { return /^RTTY/i.test(String(mode || '').trim()); }
 
 // ── the entry points ─────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -511,13 +514,14 @@ export function explainMessage(mode: string, msg: string, countryOf?: (c: string
   const m = String(msg || '').trim();
   if (!m) return '';
   const fam = explainFamily(mode) ?? 'ftx';   // ★ an unknown mode with a message (UberSDR's) — try the FT8 grammar first
-  if (fam === 'text') return explainFreeText(m);
+  const tp = isTeleprinterMode(mode) ? { teleprinter: true } : undefined;
+  if (fam === 'text') return explainFreeText(m, tp);
   const structured = fam === 'beacon' ? explainBeacon(m, mode, countryOf)
     : fam === 'js8' ? (explainJs8(m, countryOf) ?? (() => { const f = explainFreeText(m.replace(/\s\((Normal|Fast|Turbo|Slow|Ultra)\)$/i, '')); return `Free text: ${f}`; })())
     : explainFtx(m, countryOf);
   if (structured) return structured;
   if (fam === 'beacon') return '';
-  const f = explainFreeText(m.toUpperCase());
+  const f = explainFreeText(m.toUpperCase(), tp);
   return f === m.toUpperCase() ? `Free text, as typed: ${m}` : `Free text: ${f}`;
 }
 

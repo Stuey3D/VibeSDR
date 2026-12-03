@@ -5,8 +5,8 @@
 //
 // How:
 //  • TONES — RTTY is two steady tones, so the audio spectrum (averaged over a couple of seconds) shows two peaks. Their
-//    midpoint is the centre and their spacing the shift; a spacing within 12 % of a standard shift (170, 200, 425, 450,
-//    850 Hz) is snapped to it.
+//    midpoint is the centre and their spacing the shift; a spacing within 12 % of a standard shift (85, 170, 200, 425,
+//    450, 850 Hz) is snapped to it. (85 Hz: DWD DDH47 on 147.3 kHz, b101.)
 //  • BAUD + POLARITY + STOP — twelve FskDecoders run side by side on the same audio (45.45, 50, 75 baud × normal,
 //    reverse × 1.5 or 1 stop bit) and
 //    are scored on frames that pass the start/stop check against frames that fail it (FskDecoder::goodFrames /
@@ -32,10 +32,18 @@ struct Setting { double baud; bool inv; bool oneStop; };
 /** The standard speeds (45.45, 50, 75 baud) and shifts (170, 200, 425, 450, 850 Hz). */
 const std::vector<double>& bauds();
 const std::vector<double>& shifts();
+/** ★★ b101 (Stuart 12-03): DWD DDH47 on 147.3 kHz LONGWAVE — 50 baud, 85 Hz shift, ITA2, 1.5 stop — the narrow shift
+ *  RTTY AUTO also looks for. Not in shifts(): the skimmer works the amateur HF segments, where nothing sends 85 Hz and a
+ *  45-baud signal's keying sidebands stand 70–100 Hz from its tones (they would pair as false "85 Hz" signals). */
+constexpr double kNarrowShift = 85.0;
+/** ★ …snapped from a measured spacing of 85 ± 18 Hz, not ± 12 %: at a modulation index of 1.7 (85 Hz / 50 Bd) the two
+ *  spectral peaks stand INSIDE the tones, by an amount that depends on the text (measured 74–80 Hz on synthetic DDH47). */
+constexpr double kNarrowTolHz = 18.0;
 /** The twelve settings a full search tries — every speed × 1.5 or 1 stop bit × normal or reverse, in RttyAuto's order. */
 const std::vector<Setting>& all();
-/** ★ The NEAREST standard shift within 12 % of a measured spacing (445 Hz measured is DWD's 450, not 425); 0 = none. */
-double snapShift(double measuredHz);
+/** ★ The NEAREST standard shift within 12 % of a measured spacing (445 Hz measured is DWD's 450, not 425); 0 = none.
+ *  `narrow` (RTTY AUTO): 85 Hz (kNarrowShift) is a standard shift too. */
+double snapShift(double measuredHz, bool narrow = false);
 /** A candidate's score for a stretch: frames that passed the start/stop check, less three for each that failed. */
 inline double frameScore(double good, double bad) { return good - 3.0 * bad; }
 /** ★ THE WINNER RULE: the best score, at least `minScore`, and at least `margin` ahead of every candidate with a
@@ -54,6 +62,30 @@ SyncVerdict syncVerdict(const int* runs, const bool* upper, int n, int sampleRat
 /** "45" / "50" / "75" — how a speed is written to a person. */
 const char* baudWord(double baud);
 }
+
+/** ★★ b101 MANUAL RTTY FINDS ITS TONES (Stuart 12-03: DDH47 on 147.3 kHz, dial 146.0 USB, SHIFT 85 / BAUD 50 / 1.5 /
+ *  INVERTED → garbage). Both clients send the manual decoder a fixed centre_frequency of 1000 Hz and there is no centre
+ *  control, so tones anywhere else — DDH47's sit at ≈ 1257 / 1343 Hz on that dial — were never read: an 85 Hz pair 300 Hz
+ *  off the filters is invisible to them. This finds the pair the listener's OWN shift describes in the audio spectrum
+ *  (8192-point FFT twice a second, ~2 s of smoothing, the same measure RTTY AUTO uses) and says where its centre is;
+ *  the decoder host retunes the manual decoder there. The listener's shift, speed, framing and polarity are never
+ *  changed. No clear pair (both tones ≥ ~15 dB over the noise, within 15 dB of each other, spaced the shift ± max(18 Hz,
+ *  12 %)) → no answer, and the decoder stays where it is (1000 Hz, as before). */
+class RttyCentre {
+public:
+    RttyCentre(int sampleRate, double shiftHz);
+    /** Feeds audio; returns a centre (Hz) when one is measured and has held for two looks (~1 s) — else 0. */
+    double process(const int16_t* samples, int count);
+    /** The last steady centre found (0 = none yet). */
+    double centre() const { return held_; }
+private:
+    static constexpr int kN = 8192;
+    int sr_; double shift_;
+    std::vector<float> ring_; int ringPos_ = 0, since_ = 0, frames_ = 0;
+    std::vector<double> psd_;
+    double last_ = 0, held_ = 0;
+    double look_();
+};
 
 class RttyAuto {
 public:

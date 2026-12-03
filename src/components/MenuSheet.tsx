@@ -37,7 +37,7 @@ import { BlurView } from 'expo-blur';
 import Slider from '@react-native-community/slider';
 import { paletteLabel, paletteNamesByLabel } from '../assets/colormapUtils';
 import { RTTY_PRESETS, type RttySettings } from '../services/DecoderClient';
-import { RTTY_BAUD_ROWS, RTTY_PARITIES, RTTY_SHIFTS, rttyStops } from '../utils/rttySpec';
+import { RTTY_BAUD_ROWS, RTTY_PARITIES, RTTY_SHIFTS, rttyStops, RTTY_ENCODING_LABELS } from '../utils/rttySpec';
 import {
   searchStations, fmtFreq, fmtRange, grpAbbr,
   type ServerBookmark, type ServerBand, type SearchResult,
@@ -1266,7 +1266,7 @@ function RttySettingsRows({ s, onChange }: { s: RttySettings; onChange: (s: Rtty
       ))}
       <SubLabel label="Encoding" />
       <OptRow>{(['ITA2', 'ASCII', 'CCIR476'] as const).map(v => (
-        <SegBtn key={v} label={v === 'CCIR476' ? 'SITOR-B' : v} active={man && s.encoding === v}
+        <SegBtn key={v} label={RTTY_ENCODING_LABELS[v]} active={man && s.encoding === v}
                 onPress={() => set({ encoding: v, ...(v === 'ASCII' && (s.stop ?? 1.5) === 1.5 ? { stop: 1 } : {}) })} />
       ))}</OptRow>
       {ascii && (<>

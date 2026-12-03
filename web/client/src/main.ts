@@ -16591,7 +16591,9 @@ let cwPlainQueued = false;
 /* ★★ beta96 the satellite panel's transponder rows switch the same setting (satellites.ts xpdrCwPlainSet): follow it */
 window.addEventListener('vibe:cwplain', (e) => { cwPlainOn = !!(e as CustomEvent).detail; try { syncCwPlain(); } catch { /* the box not built yet */ } });
 /** A row's text as the PLAIN key says to show it. */
-function cwRead(t: string): string { if (!(cwPlainOn && explainHere())) return t; const x = explainNow(); return x ? x.plainEnglish(t) : t; }
+function cwRead(t: string): string { if (!(cwPlainOn && explainHere())) return t; const x = explainNow(); return x ? x.plainEnglish(t, teleprinterOpts()) : t; }
+/** ★★ b101 RTTY's text is read as a teleprinter's (cwVocab plainEnglish: codes only as whole words, garbled lines as sent). */
+function teleprinterOpts(): { teleprinter: boolean } { return { teleprinter: activeDec === 'rtty' }; }
 /** ★★ b100 EXPLAIN's readers if they are here; else fetched (once) and every explained view redrawn when they land. */
 let explainAsked = false;
 function explainNow(): typeof import('./lazy/explainText') | null {
@@ -16643,7 +16645,7 @@ function queueCwPlainText() {
     const raw = document.getElementById('decText')?.textContent || '';
     const atBottom = out.scrollHeight - out.scrollTop - out.clientHeight < 24;
     const x = explainNow();   // ★★ b100 the readers on their way: the text as sent meanwhile (redrawn when they land)
-    out.textContent = x ? x.plainEnglish(raw) : raw;
+    out.textContent = x ? x.plainEnglish(raw, teleprinterOpts()) : raw;
     if (atBottom) out.scrollTop = out.scrollHeight;
   });
 }
@@ -20637,7 +20639,7 @@ function bandSkimTextHtml(sg: BandSkimSignal): string {
   // ★★ beta98 EXPLAIN: the plain reading (a garbled line stays as sent — amateurExplain isGarbled), the text as sent under it
   const ex = !wait && t && cwPlainOn && explainHere() ? explainNow() : null;   // ★★ b100 null while the readers are on their way
   if (ex) {
-    const x = ex.explainFreeText(t);
+    const x = ex.explainFreeText(t, { teleprinter: sg.mode === 'RTTY' });   // ★★ b101 RTTY as a teleprinter's text
     return `<span class="sskim q-${sg.q}"><bdi>${escapeHtml(x)}</bdi></span>`
       + (ex.showRawUnder(t, x) ? `<span class="smsg sraw" title="As decoded"><bdi>${escapeHtml(t)}</bdi></span>` : '');
   }

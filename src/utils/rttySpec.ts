@@ -5,7 +5,8 @@
  *
  * ★ Rows appear only where they mean something (AGENTS.md: no dead controls): data bits and parity are ASCII's; unshift
  *   on space is ITA2's; 1.5 stop bits is the 5-bit Baudot case only; SITOR-B (CCIR476) has its own fixed 4-of-7 framing.
- *   There is no AFC row — the decoder has none (AUTO re-centres on the tones instead).
+ *   There is no AFC or centre row: the decoder follows its tones itself — AUTO finds them, and ★★ b101 manual finds the
+ *   pair its own shift describes (decoders/rtty_auto.h RttyCentre; the clients still send center_frequency 1000).
  */
 /** ★★ THE WEATHER PRESET — DWD's RTTY (Deutscher Wetterdienst, Pinneberg: DDH47 147.3, DDK2 4583, DDH7 7646, DDK9
  *  10100.8, DDH9 11039, DDH8 14467.3 kHz): 50 Bd, 450 Hz shift, ITA2 (5N1.5), REVERSE as heard in USB 1 kHz below the
@@ -15,6 +16,10 @@
 export const RTTY_WEATHER = { shift: 450, baud: 50, encoding: 'ITA2', inverted: true } as const;
 
 export const RTTY_SHIFTS = [85, 170, 200, 425, 450, 850] as const;
+/** ★★ b101 (Stuart 12-03, decoding DDH47: "the 5 bits has no option") — the ENCODING keys say the code's length: ITA2 IS
+ *  the 5-bit (Baudot–Murray) code, ASCII is 7 or 8 bits (its DATA BITS row), SITOR-B is the 7-unit 4-of-7 code. Wording
+ *  only: the app's two menus and the web page (index.html #rttyEnc, its own copy, held to this by test-rtty-explain). */
+export const RTTY_ENCODING_LABELS: Record<'ITA2' | 'ASCII' | 'CCIR476', string> = { ITA2: 'ITA2 5-BIT', ASCII: 'ASCII 7/8-BIT', CCIR476: 'SITOR-B' };
 /** Two rows of baud keys, so nine fit a phone. */
 export const RTTY_BAUD_ROWS = [[45.45, 50, 56.88, 75, 100], [110, 150, 200, 300]] as const;
 export const RTTY_PARITIES = [['N', 'NONE'], ['E', 'EVEN'], ['O', 'ODD'], ['M', 'MARK'], ['S', 'SPACE']] as const;

@@ -76,9 +76,11 @@ const std::vector<Setting>& all() {
     }();
     return a;
 }
-double snapShift(double shift) {
+double snapShift(double shift, bool narrow) {
     double bestS = 0, bestD = 1e9;
-    for (double s : shifts()) { const double d = std::fabs(shift - s); if (d <= s * 0.12 && d < bestD) { bestD = d; bestS = s; } }
+    auto tryS = [&](double s) { const double d = std::fabs(shift - s); if (d <= s * 0.12 && d < bestD) { bestD = d; bestS = s; } };
+    for (double s : shifts()) tryS(s);
+    if (narrow && std::fabs(shift - kNarrowShift) <= kNarrowTolHz && std::fabs(shift - kNarrowShift) < bestD) { bestD = std::fabs(shift - kNarrowShift); bestS = kNarrowShift; }
     return bestS;
 }
 int pickWinner(const Setting* s, const double* score, int n, double minScore, double margin) {
@@ -91,6 +93,61 @@ int pickWinner(const Setting* s, const double* score, int n, double minScore, do
     return score[best] >= minScore && score[best] >= second + margin ? best : -1;
 }
 const char* baudWord(double b) { return b < 47 ? "45" : b < 60 ? "50" : "75"; }
+}
+
+RttyCentre::RttyCentre(int sampleRate, double shiftHz) : sr_(sampleRate), shift_(shiftHz), ring_(kN, 0.0f), psd_(kN / 2 + 1, 0.0) {}
+
+double RttyCentre::process(const int16_t* s, int count) {
+    double out = 0;
+    for (int i = 0; i < count; i++) {
+        ring_[ringPos_] = (float)s[i];
+        ringPos_ = (ringPos_ + 1) % kN;
+        if (++since_ >= sr_ / 2) {
+            since_ = 0;
+            const double c = look_();
+            // ★ two looks in a row within 6 Hz of each other: a steady pair, not a moment's noise peak
+            if (c > 0 && last_ > 0 && std::fabs(c - last_) < 6) { held_ = 0.5 * (c + last_); out = held_; }
+            last_ = c;
+        }
+    }
+    return out;
+}
+
+double RttyCentre::look_() {
+    std::vector<std::complex<float>> a(kN);
+    for (int i = 0; i < kN; i++) {
+        const float w = 0.5f - 0.5f * std::cos(2.0f * (float)M_PI * i / (kN - 1));
+        a[i] = { ring_[(ringPos_ + i) % kN] * w, 0.0f };
+    }
+    fft(a);
+    const double k = frames_ < 4 ? 1.0 / (frames_ + 1) : 0.25;
+    for (int b = 0; b <= kN / 2; b++) psd_[b] += (std::norm(a[b]) - psd_[b]) * k;
+    if (++frames_ < 4) return 0;
+    const double bin = (double)sr_ / kN;
+    const int lo = (int)(120 / bin), hi = (int)(3200 / bin);
+    std::vector<double> sorted(psd_.begin() + lo, psd_.begin() + hi);
+    std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
+    const double noise = std::max(1e-12, sorted[sorted.size() / 2]);
+    auto peakAt = [&](int b) { return b > lo && b < hi && psd_[b] >= psd_[b - 1] && psd_[b] >= psd_[b + 1]; };
+    const double tol = std::max(18.0, 0.12 * shift_);
+    int bl = -1, bh = -1; double best = 0;
+    for (int b = lo + 1; b < hi; b++) {
+        if (!peakAt(b) || psd_[b] < noise * 30) continue;
+        const int b0 = (int)((b * bin + shift_ - tol) / bin), b1 = (int)std::ceil((b * bin + shift_ + tol) / bin);
+        for (int c = std::max(b0, b + 1); c <= std::min(b1, hi - 1); c++) {
+            if (!peakAt(c) || psd_[c] < noise * 30) continue;
+            const double mn = std::min(psd_[b], psd_[c]), mx = std::max(psd_[b], psd_[c]);
+            if (mn < mx * 0.03) continue;                                     // the two tones within 15 dB
+            if (mn > best) { best = mn; bl = b; bh = c; }
+        }
+    }
+    if (bl < 0) return 0;
+    auto refine = [&](int b) {
+        const double y0 = std::log(psd_[b - 1] + 1e-12), y1 = std::log(psd_[b] + 1e-12), y2 = std::log(psd_[b + 1] + 1e-12);
+        const double den = y0 - 2 * y1 + y2;
+        return (b + (den != 0 ? 0.5 * (y0 - y2) / den : 0.0)) * bin;
+    };
+    return 0.5 * (refine(bl) + refine(bh));
 }
 
 RttyAuto::RttyAuto(int sampleRate) : sr_(sampleRate), ring_(kN, 0.0f), psd_(kN / 2 + 1, 0.0) {}
@@ -170,7 +227,7 @@ void RttyAuto::startCandidates_(double centre, double shift) {
     if (onState && lastState_ != 1) { lastState_ = 1; onState(1); }   // Sync1: hunting
 }
 
-// Two peaks in the smoothed spectrum, 100–1000 Hz apart, both well clear of the noise → centre and shift.
+// Two peaks in the smoothed spectrum, 100–1000 Hz apart (or 85 ± 18 Hz: DDH47), both well clear of the noise → centre and shift.
 void RttyAuto::spectrumStep_() {
     std::vector<std::complex<float>> a(kN);
     for (int i = 0; i < kN; i++) {
@@ -197,7 +254,9 @@ void RttyAuto::spectrumStep_() {
     int p2 = -1;
     for (int b = lo + 1; b < hi; b++) {
         const double d = std::fabs(b - p1) * bin;
-        if (d < 100 || d > 1000 || !peakAt(b)) continue;
+        // ★★ b101 below 100 Hz only DDH47's 85 Hz shift (within its 12 %): a 45/50-baud signal's keying sidebands sit a
+        //    baud or two from each tone, and an unsnapped 60–100 Hz "pair" is one of them (85 ± 18 Hz: kNarrowTolHz)
+        if ((d < 100 && std::fabs(d - rttyscore::kNarrowShift) > rttyscore::kNarrowTolHz) || d > 1000 || !peakAt(b)) continue;
         if (p2 < 0 || psd_[b] > psd_[p2]) p2 = b;
     }
     if (p2 < 0 || psd_[p2] < noise * 30 || psd_[p2] < psd_[p1] * 0.03) {   // second tone within 15 dB of the first
@@ -221,7 +280,7 @@ void RttyAuto::spectrumStep_() {
     if (std::min(f1, f2) < kLoEdge || std::max(f1, f2) > kHiEdge) hint_(round100(kAim - centre));
     else hint_(0);
     double shift = std::fabs(f1 - f2);
-    { const double s = rttyscore::snapShift(shift); if (s > 0) shift = s; }   // ★ the nearest standard shift within 12 %
+    { const double s = rttyscore::snapShift(shift, true); if (s > 0) shift = s; }   // ★ the nearest standard shift within 12 % (85 Hz too)
     lastCentre_ = centre; lastShift_ = shift;
     // New tones, or the old ones moved (a retune): start again.
     // ★ AFC (2026-10-05): against where the WINNER is tuned now — its AFC follows a drifting station, so a slow drift no

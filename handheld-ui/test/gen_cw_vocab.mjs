@@ -30,6 +30,10 @@ lines.push('};');
 lines.push('inline constexpr const char* kCwEnglishToo[] = {');
 lines.push('    ' + [...V.ENGLISH_TOO].map(q).join(', ') + ',');
 lines.push('};');
+// ★★ b101 the words that make a teleprinter's (RTTY's) line read as text (cwVocab readsAsTeleprinterText)
+lines.push('inline constexpr const char* kCwTextWords[] = {');
+lines.push('    ' + [...new Set([...V.CW_QSO_WORDS, ...V.CW_NAMES, ...V.CW_PLACES, ...V.CW_OTHER_LANGUAGE_WORDS, ...V.FOREIGN_WORDS, ...V.ENGLISH_TOO])].map(q).join(', ') + ',');
+lines.push('};');
 lines.push('/** Multi-word phrases, matched first, in this order (up to 4 words). */');
 lines.push('struct CwVocabPhrase { const char* words[4]; int n; const char* plain; };');
 lines.push('inline constexpr CwVocabPhrase kCwPhrases[] = {');
@@ -72,10 +76,28 @@ if (process.argv.includes('--golden')) {
     }
     cases.add(w.join(rnd(6) === 0 ? '  ' : ' '));
   }
+  // ★★ b101 RTTY's lines: real QSO text, the DWD shapes, and random ITA2 (letters + figures) — column 3 is the
+  //    teleprinter reading (plainEnglish(c, { teleprinter: true }))
+  [
+    'CQ CQ CQ DE G4ABC G4ABC KN', 'TNX FER CALL BOB UR RST 599 599 AR', 'NAME BOB(', 'DWD WETTERBERICHT (AMTLICH) 12+3 =',
+    'SYNOP 10384 41/96 82508 =', 'XK( QJ+ (Z KN VBT', '( +', 'K M', 'UR 599 599 KN', 'G4ABC DE DL1XYZ TNX QSO 73 SK',
+  ].forEach((c) => cases.add(c));
+  {
+    const LT = '\0E\nA SIU\rDRJNFCKTZLWHYPQOBG\0MXV\0', FG = '\0' + '3\n- \x0787\r$4\',!:(5")2#6019?&\0./;\0';
+    let fig = false, t = '';
+    for (let i = 0; i < 40000; i++) {
+      const c = rnd(32);
+      if (c === 31) { fig = false; continue; } if (c === 27) { fig = true; continue; }
+      const ch = (fig ? FG : LT)[c];
+      if (ch === '\0' || ch === '\x07' || ch === '\r') continue;
+      t += ch;
+    }
+    t.split('\n').forEach((l) => cases.add(l));
+  }
   const rows = [];
   for (const c of cases) {
     const enc = (s) => s.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/\t/g, '\\t');
-    rows.push(enc(c) + '\t' + enc(V.plainEnglish(c)));
+    rows.push(enc(c) + '\t' + enc(V.plainEnglish(c)) + '\t' + enc(V.plainEnglish(c, { teleprinter: true })));
   }
   writeFileSync(out, rows.join('\n') + '\n');
   console.log(`golden: ${rows.length} cases → ${out}`);

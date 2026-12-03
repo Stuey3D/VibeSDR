@@ -100,10 +100,10 @@ eq('the home page', QRZ_HOME, 'https://www.qrz.com');
   const rd = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
   const main = rd('web/client/src/main.ts'), cwv = rd('src/components/CwView.tsx'), qrz = rd('web/client/src/qrzLink.ts');
   ok('web renderCw draws the range with cwWpmText', /cwWpmText\(sg\)/.test(main) && /cwWpmText\(s\)/.test(main));
-  ok('web PLAIN reads plainEnglish', /plainEnglish\(t\)/.test(main) && /plainEnglish\(raw\)/.test(main));
+  ok('web PLAIN reads plainEnglish', /plainEnglish\(t, teleprinterOpts\(\)\)/.test(main) && /plainEnglish\(raw, teleprinterOpts\(\)\)/.test(main));
   ok('web links use qrzCallUrl', /qrzCallUrl\(call\)/.test(qrz));
   ok('web digital spots link the callsign', /callHtml\(sp\.callsign, escapeHtml\)/.test(main));
-  ok('app CwView reads plainEnglish and links with qrzCallUrl', /plainEnglish\(t\)/.test(cwv) && /qrzCallUrl\(call\)/.test(cwv));
+  ok('app CwView reads plainEnglish and links with qrzCallUrl', /plainEnglish\(t, rtty \? \{ teleprinter: true \} : undefined\)/.test(cwv) && /qrzCallUrl\(call\)/.test(cwv));
   ok('web guide reads searchCwTerms', /searchCwTerms\(q\)/.test(rd('web/client/src/cwGuide.ts')));
   ok('app guide reads searchCwTerms', /searchCwTerms\(q\)/.test(rd('src/components/CwTermsGuide.tsx')));
   // ★ the web page's PLAIN key and the plain-text pane exist
@@ -125,7 +125,7 @@ eq('the home page', QRZ_HOME, 'https://www.qrz.com');
      && /cwRead\(sg\.text\.trim\(\)\) : RTTY_WAITING/.test(web) && /pre\.textContent = cwRead\(/.test(web));
   const panel = readFileSync(new URL('../src/components/DecoderPanel.tsx', import.meta.url), 'utf8');
   ok('app: the EXPLAIN key on RTTY too, and its one-signal text read through plainEnglish',
-     /isCwOnly = \(isCw && \(activeDecoder === 'cw' \|\| activeDecoder === 'psk'\)\) \|\| activeDecoder === 'rtty'/.test(panel) && /activeDecoder === 'rtty' && cwPlain \? plainEnglish\(decoderText\)/.test(panel));
+     /isCwOnly = \(isCw && \(activeDecoder === 'cw' \|\| activeDecoder === 'psk'\)\) \|\| activeDecoder === 'rtty'/.test(panel) && /activeDecoder === 'rtty' && cwPlain \? plainEnglish\(decoderText, \{ teleprinter: true \}\)/.test(panel));
   const hh = readFileSync(new URL('../handheld-ui/src/dec_box.h', import.meta.url), 'utf8');
   ok('R36S: EXPLAIN on RTTY and PSK too', /decUi\(\)\.active == "cw" \|\| decUi\(\)\.active == "rtty" \|\| decUi\(\)\.active == "psk"/.test(hh) && /view == "cw" \|\| view == "rtty" \|\| view == "psk"\) ks\.push_back\(\{"dec\.k\.plain"/.test(hh));
 }

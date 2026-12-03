@@ -92,7 +92,7 @@ ok(/bandSkimSignalFor\(/.test(web) && /bandSkimSignalFor\(/.test(app), 'the expa
 ok(/bandSkimPassband\(/.test(web) && /bandSkimPassband\(/.test(scr), 'the VFO\'s width: web and app');
 ok(/bandSkimLabels\(/.test(web) && /bandSkimLabels\(/.test(scr), 'the waterfall marks: web and app');
 // ★★ beta98 through amateurExplain's explainFreeText (cwVocab + the garble guard), the text as sent kept under it
-ok(/explainFreeText\(/.test(app) && /explainFreeText\(t\)/.test(web), 'EXPLAIN / RAW reads the band skimmer\'s text: web and app');
+ok(/explainFreeText\(/.test(app) && /explainFreeText\(t, \{ teleprinter: sg\.mode === 'RTTY' \}\)/.test(web), 'EXPLAIN / RAW reads the band skimmer\'s text: web and app');
 
 console.log(`test_band_skim: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

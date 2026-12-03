@@ -4,6 +4,7 @@
 //
 //   rtty_wav in.wav [centre=1000] [shift=450] [baud=50] [framing=5N1.5] [inverted=1]
 //   rtty_wav in.wav auto        — RttyAuto: finds shift, centre, baud and polarity itself
+//   RTTY_CENTRE=1 rtty_wav …    — b101 manual as the decoder host runs it: RttyCentre moves it onto the tones
 //   rtty_wav in.wav [centre] [shift] [baud] 4/7 [inverted] — NAVTEX: CCIR476 (SITOR-B FEC); the framing "4/7" picks it
 //   rtty_wav in.wav CCIR476 [centre=500] [shift=170] [baud=100] [inverted=0] — the same, with NAVTEX's defaults
 //   (★ 2026-10-04: the encoding argument was added for NAVTEX; the ITA2 and auto forms above are unchanged.)
@@ -11,6 +12,7 @@
 //   Convert first if needed:  ffmpeg -i rec.m4a -ac 1 -ar 48000 -c:a pcm_s16le in.wav
 #include "decoders/fsk_rx.h"
 #include "decoders/rtty_auto.h"
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -37,9 +39,17 @@ static int runFsk(const std::vector<int16_t>& mono, size_t frames, double cf, do
     if (const char* e = std::getenv("RTTY_AFC")) d.setAfc(std::atoi(e) != 0);   // ★ RTTY_AFC=0: the decoder without AFC (A/B)
     std::string out; long chars = 0;
     d.onChar = [&](char32_t c) { chars++; if (c == U'\r') return; out += c < 128 ? (char)c : '?'; };
-    for (size_t i = 0; i < mono.size(); i += 960) d.process(&mono[i], (int)std::min<size_t>(960, mono.size() - i));
+    // ★★ b101 RTTY_CENTRE=1: the decoder host's manual path — RttyCentre retunes onto the pair the shift describes
+    const bool follow = !d.navtex() && std::getenv("RTTY_CENTRE") && std::atoi(std::getenv("RTTY_CENTRE")) != 0;
+    vibe::RttyCentre rc(48000, sh);
+    for (size_t i = 0; i < mono.size(); i += 960) {
+        const int n = (int)std::min<size_t>(960, mono.size() - i);
+        if (follow) { const double c = rc.process(&mono[i], n); if (c > 0 && std::fabs(c - d.centreHz()) > 8) d.retune(c); }
+        d.process(&mono[i], n);
+    }
     std::printf("%s\n", out.c_str());
-    std::fprintf(stderr, "── %.1f s, %ld chars, resyncs %lu\n", frames / 48000.0, chars, d.resyncs());
+    std::fprintf(stderr, "── %.1f s, %ld chars, resyncs %lu%s\n", frames / 48000.0, chars, d.resyncs(),
+                 follow ? (" — tones found at " + std::to_string((int)std::lround(rc.centre())) + " Hz").c_str() : "");
     if (const vibe::NavtexRx* n = d.navtex()) {
         std::fprintf(stderr, "── NAVTEX: %lu clean, %lu repaired, %lu lost; %s polarity; AFC %+.1f Hz\n", n->total.clean,
                      n->total.repaired, n->total.failed, n->invertedNow() ? "inverted" : "normal", n->afcOffsetHz());

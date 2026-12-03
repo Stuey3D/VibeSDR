@@ -209,7 +209,7 @@ ok('app imports the shared explainer', /from '\.\.\/utils\/amateurExplain'/.test
 ok('app: the key on every digital spots list', /const explainSpots = isSpotsMode && spotsKind === 'digi'/.test(app) && /\(isCwOnly \|\| explainSpots\) &&/.test(app));
 ok('app: rows explained (explainSpot) with the raw under (spotRawUnder)', /explainSpot\(\{ mode: s\.mode, msg: rawMsg, how: s\.how/.test(app) && /dp\.spotRawUnder/.test(app));
 ok('app: EXPLAIN on a collapsed list expands it', /if \(next && explainSpots && !spotsExpanded\) setSpotsExpanded\(true\)/.test(app));
-ok('app: PSK\'s text read too', /const read = \(t: string\) => \(plain \? plainEnglish\(t\) : t\)/.test(cwv));
+ok('app: PSK\'s text read too', /const read = \(t: string\) => \(plain \? plainEnglish\(t, rtty \? \{ teleprinter: true \} : undefined\) : t\)/.test(cwv));
 ok('app: a spot keeps its how', /how: d\.how/.test(dcl));
 ok('no network in the explainer', !/fetch\(|XMLHttpRequest|WebSocket/.test(readFileSync(new URL('../src/utils/amateurExplain.ts', import.meta.url), 'utf8')));
 

@@ -598,6 +598,8 @@ deps_for() {
     test-navtex-snr)    echo "android/app/src/main/cpp/decoders/fsk_common.cpp android/app/src/main/cpp/decoders/rtty_rx.cpp android/app/src/main/cpp/decoders/navtex_rx.cpp" ;;
     # ★★ RTTY's letters/figures shift across a lost signal: a lost LTRS → letters, a synop line → figures (2026-10-13).
     test-rtty-shift)    echo "android/app/src/main/cpp/decoders/fsk_common.cpp android/app/src/main/cpp/decoders/rtty_rx.cpp android/app/src/main/cpp/decoders/navtex_rx.cpp" ;;
+    # ★★ b101 DDH47 (147.3 kHz, 50 Bd / 85 Hz): AUTO finds 85 and 170 stays 170; manual finds its tones (RttyCentre).
+    test-rtty-narrow)   echo "-O2 android/app/src/main/cpp/decoders/fsk_common.cpp android/app/src/main/cpp/decoders/rtty_rx.cpp android/app/src/main/cpp/decoders/navtex_rx.cpp android/app/src/main/cpp/decoders/rtty_auto.cpp" ;;
     test-ft8-callhash)  echo "android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp" ;;
     test-ft8-passes)    echo "android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp" ;;
     test-ft8-fast)      echo "android/app/src/main/cpp/decoders/ft8_decoder.cpp android/app/src/main/cpp/decoders/ftx_fine.cpp" ;;
@@ -1169,6 +1171,7 @@ if npx tsx scripts/test_spots_band_app.ts; then pass=$((pass+1)); else fail=$((f
 if npx tsx scripts/test_spot_message_app.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ beta98 EXPLAIN for every amateur messaging mode (src/utils/amateurExplain.ts) — every message type of every mode
 if npx tsx scripts/test_amateur_explain.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+if npx tsx scripts/test-rtty-explain.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ V12 beta92 THE BAND SKIMMER (src/services/bandSkim.ts): its name, the band_skim frame (and an older server's), the VFO's
 #    width, the waterfall marks, "waiting for callsign" and the expanded CW / RTTY text — one rule for the web and the app.
 if npx tsx scripts/test_band_skim.ts; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi

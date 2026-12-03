@@ -37,14 +37,15 @@ inline bool isProsignChar(const std::string& t) { return t == "=" || t == "+" ||
 /** JS /\s+/ — the whitespace a decoder line can hold. */
 inline bool isSpace(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\v' || c == '\f'; }
 
-/** Splits glued prosign characters off a word: "=OPIS" → "=", "OPIS"; "HW?+M0PKZ" → "HW?", "+", "M0PKZ". */
-inline std::vector<std::string> tokens(const std::string& line) {
+/** Splits glued prosign characters off a word: "=OPIS" → "=", "OPIS"; "HW?+M0PKZ" → "HW?", "+", "M0PKZ".
+ *  ★★ b101 a teleprinter (RTTY): words only — "(" "+" "=" are ITA2's own characters, never split off. */
+inline std::vector<std::string> tokens(const std::string& line, bool teleprinter = false) {
     std::vector<std::string> out;
     std::string cur;
     auto endWord = [&] { if (!cur.empty()) { out.push_back(cur); cur.clear(); } };
     for (char ch : line) {
         if (isSpace(ch)) { endWord(); continue; }
-        if (ch == '=' || ch == '+' || ch == '(') { endWord(); out.push_back(std::string(1, ch)); }
+        if (!teleprinter && (ch == '=' || ch == '+' || ch == '(')) { endWord(); out.push_back(std::string(1, ch)); }
         else cur += ch;
     }
     endWord();
@@ -57,8 +58,64 @@ inline bool allDigits(const std::string& s) {
     return true;
 }
 
-inline std::string plainWord(const std::string& tok, const std::string* next, bool foreign) {
+/** JS looksLikeCallsign (cwVocab.ts): a prefix, a figure, a suffix — the longest '/' part; never a known code. */
+inline bool looksLikeCallsign(const std::string& w) {
+    std::vector<std::string> parts; std::string cur;
+    for (char ch : w) { if (ch == '/') { parts.push_back(cur); cur.clear(); } else cur += (ch >= 'a' && ch <= 'z') ? (char)(ch - 32) : ch; }
+    parts.push_back(cur);
+    if (parts.size() > 3) return false;
+    std::string best = parts[0];
+    for (auto& p : parts) if (p.size() > best.size()) best = p;
+    // /^(?:[A-Z]{1,2}|[A-Z][0-9]|[0-9][A-Z]{1,2})[0-9]{1,2}[A-Z]{1,4}$/ — tried at every prefix length
+    auto up = [](char c) { return c >= 'A' && c <= 'Z'; };
+    auto dg = [](char c) { return c >= '0' && c <= '9'; };
+    auto rest = [&](size_t i) {   // [0-9]{1,2}[A-Z]{1,4}$
+        size_t d = 0; while (i + d < best.size() && dg(best[i + d]) && d < 2) d++;
+        for (size_t dd = 1; dd <= d; dd++) {
+            size_t j = i + dd, l = 0;
+            while (j + l < best.size() && up(best[j + l])) l++;
+            if (l >= 1 && l <= 4 && j + l == best.size()) return true;
+        }
+        return false;
+    };
+    const size_t n = best.size();
+    bool ok = false;
+    if (n >= 1 && up(best[0]) && rest(1)) ok = true;
+    if (!ok && n >= 2 && up(best[0]) && up(best[1]) && rest(2)) ok = true;
+    if (!ok && n >= 2 && up(best[0]) && dg(best[1]) && rest(2)) ok = true;
+    if (!ok && n >= 2 && dg(best[0]) && up(best[1]) && rest(2)) ok = true;
+    if (!ok && n >= 3 && dg(best[0]) && up(best[1]) && up(best[2]) && rest(3)) ok = true;
+    bool letter = false; for (char ch : best) if (up(ch)) letter = true;
+    return ok && letter && !byCode().count(w);
+}
+inline bool textWord(const std::string& w) {
+    static const auto s = [] { std::unordered_set<std::string> r; for (auto* x : kCwTextWords) r.insert(x); return r; }();
+    return s.count(w) > 0;
+}
+/** ★★ b101 cwVocab.ts readsAsTeleprinterText: a teleprinter's (RTTY's) line is read only when it looks like text. */
+inline bool readsAsTeleprinterText(const std::string& line) {
+    std::vector<std::string> w; std::string cur;
+    for (char ch : line) {
+        if (isSpace(ch)) { if (!cur.empty()) { w.push_back(cur); cur.clear(); } }
+        else cur += (ch >= 'a' && ch <= 'z') ? (char)(ch - 32) : ch;
+    }
+    if (!cur.empty()) w.push_back(cur);
+    if (w.size() < 2) return false;
+    int known = 0, strong = 0, junk = 0;
+    for (const auto& x : w) {
+        std::string b = x;
+        while (!b.empty() && (b.back() == '?' || b.back() == '.' || b.back() == ',' || b.back() == '!' || b.back() == ':' || b.back() == ';')) b.pop_back();
+        if (!b.empty() && (byCode().count(b) || looksLikeCallsign(b) || allDigits(b) || textWord(b))) { known++; if (b.size() >= 2) strong++; continue; }
+        bool clean = !b.empty();
+        for (char ch : b) if (!((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '/')) clean = false;
+        if (b.empty() || b.size() == 1 || b.size() > 12 || !clean) junk++;
+    }
+    return strong >= 2 && known * 2 >= (int)w.size() && junk * 4 <= (int)w.size();
+}
+
+inline std::string plainWord(const std::string& tok, const std::string* next, bool foreign, bool teleprinter = false) {
     const auto& m = byCode();
+    if (teleprinter && isProsignChar(tok)) return tok;   // ★★ b101 ITA2's own "(" "+" "=" — never KN / AR / BT
     if (isProsignChar(tok)) {
         auto it = m.find(tok);
         if (it == m.end()) return tok;
@@ -77,8 +134,8 @@ inline std::string plainWord(const std::string& tok, const std::string* next, bo
     return t.plain;
 }
 
-inline std::string plainLine(const std::string& line) {
-    const std::vector<std::string> w = tokens(line);
+inline std::string plainLine(const std::string& line, bool teleprinter = false) {
+    const std::vector<std::string> w = tokens(line, teleprinter);
     if (w.empty()) return line;
     const bool foreign = readsAsOtherLanguage(w);
     std::vector<std::string> out;
@@ -106,7 +163,7 @@ inline std::string plainLine(const std::string& line) {
         }
         if (matched) continue;
         const std::string& tok = w[i];
-        const std::string p = plainWord(tok, i + 1 < w.size() ? &w[i + 1] : nullptr, foreign);
+        const std::string p = plainWord(tok, i + 1 < w.size() ? &w[i + 1] : nullptr, foreign, teleprinter);
         push(p, p != tok);   // ★ only a code said once — a callsign sent twice stays as sent
         i++;
     }
@@ -117,16 +174,21 @@ inline std::string plainLine(const std::string& line) {
 
 }  // namespace cwplain
 
-/** ★★ The plain-English reading of decoded CW, line by line (cwVocab.ts plainEnglish). */
-inline std::string cwPlainEnglish(const std::string& text) {
+/** ★★ The plain-English reading of decoded CW, line by line (cwVocab.ts plainEnglish); teleprinter = RTTY's rules. */
+inline std::string cwPlainEnglish(const std::string& text, bool teleprinter = false) {
     std::string r;
     size_t a = 0;
     for (;;) {
         const size_t b = text.find('\n', a);
-        r += cwplain::plainLine(text.substr(a, b == std::string::npos ? std::string::npos : b - a));
+        const std::string ln = text.substr(a, b == std::string::npos ? std::string::npos : b - a);
+        // ★★ b101 RTTY (teleprinter): a line that does not read as text is left exactly as received
+        r += teleprinter && !cwplain::readsAsTeleprinterText(ln) ? ln : cwplain::plainLine(ln, teleprinter);
         if (b == std::string::npos) break;
         r += '\n';
         a = b + 1;
     }
     return r;
 }
+/** ★★ b101 the two readings as plain function pointers (DecLog::Xform): CW / PSK, and RTTY's (a teleprinter's rules). */
+inline std::string cwPlainEnglishCw(const std::string& text) { return cwPlainEnglish(text, false); }
+inline std::string cwPlainEnglishRtty(const std::string& text) { return cwPlainEnglish(text, true); }

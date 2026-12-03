@@ -289,10 +289,11 @@ const PROSIGN_CHARS = new Set(['=', '+', '(']);
 
 /** Splits glued prosign characters off a word: "=OPIS" → "=", "OPIS"; "HW?+M0PKZ" → "HW?", "+", "M0PKZ"; "G4TPJ(" →
  *  "G4TPJ", "(" (KN). */
-function tokens(line: string): string[] {
+function tokens(line: string, teleprinter = false): string[] {
   const out: string[] = [];
   for (const raw of line.split(/\s+/)) {
     if (!raw) continue;
+    if (teleprinter) { out.push(raw); continue; }   // ★ RTTY: "(" "+" "=" are real characters, never split off a word
     let cur = '';
     for (const ch of raw) {
       if (ch === '=' || ch === '+' || ch === '(') { if (cur) out.push(cur); out.push(ch); cur = ''; }
@@ -307,12 +308,42 @@ function tokens(line: string): string[] {
  *  names, numbers and anything unrecognised are passed through exactly as decoded (upper case, so what is raw stays
  *  visibly raw). On a line that reads as another language, codes that are also ordinary words there stay as sent. A code
  *  repeated (CQ CQ CQ) is said once. */
-export function plainEnglish(text: string): string {
-  return text.split('\n').map(plainLine).join('\n');
+export function plainEnglish(text: string, opts?: PlainOpts): string {
+  if (opts?.teleprinter) return text.split('\n').map((l) => (readsAsTeleprinterText(l) ? plainLine(l, true) : l)).join('\n');
+  return text.split('\n').map((l) => plainLine(l)).join('\n');
 }
 
-function plainLine(line: string): string {
-  const w = tokens(line);
+/** ★★ b101 (Stuart 12-03, DDH47 on 147.3 kHz): RTTY's EXPLAIN printed "(over, only the station I am working)" and
+ *  "(end of message)" all through a garbled copy — ITA2 figures put "(" and "+" in noise, and the CW reading split them off
+ *  any word and expanded them. Stuart likes the CW-style reading of real RTTY text ("KN" → over, only the station I am
+ *  working), so it stays, with two rules for a TELEPRINTER (RTTY):
+ *   • a code is read only when it stands as its own word (whitespace either side) — nothing is split off a word — and
+ *     "(" "+" "=" are never read: in ITA2 they are ordinary characters, not a Morse character run together;
+ *   • a line is read only when it LOOKS LIKE TEXT (readsAsTeleprinterText): at least two words of two or more characters
+ *     that are known codes, callsigns, numbers or common QSO / name / place words, at least half its words so, and few
+ *     fragments (single letters that are not codes, words with punctuation inside them, runs longer than 12).
+ *     Otherwise the line is left exactly as received.
+ *  Random ITA2 (and the decoder's own copy of noise) never passes: scripts/test-rtty-explain.ts. */
+export interface PlainOpts { teleprinter?: boolean }
+
+let textWords: Set<string> | null = null;
+/** ★ The line a teleprinter printed reads as text (see plainEnglish's teleprinter rules). */
+export function readsAsTeleprinterText(line: string): boolean {
+  const w = line.toUpperCase().split(/\s+/).filter(Boolean);
+  if (w.length < 2) return false;
+  if (!textWords) textWords = new Set([...CW_QSO_WORDS, ...CW_NAMES, ...CW_PLACES, ...CW_OTHER_LANGUAGE_WORDS, ...FOREIGN_WORDS, ...ENGLISH_TOO]);
+  let known = 0, strong = 0, junk = 0;
+  for (const x of w) {
+    const b = x.replace(/[?.,!:;]+$/, '');
+    if (b && (BY_CODE.has(b) || looksLikeCallsign(b) || /^[0-9]+$/.test(b) || textWords.has(b))) { known++; if (b.length >= 2) strong++; }
+    else if (!b || b.length === 1 || b.length > 12 || !/^[A-Z0-9/]+$/.test(b)) junk++;
+  }
+  // ★ single-letter codes (K, R, U, M…) are what noise prints most: they never make a line text on their own
+  return strong >= 2 && known * 2 >= w.length && junk * 4 <= w.length;
+}
+
+function plainLine(line: string, teleprinter = false): string {
+  const w = tokens(line, teleprinter);
   if (!w.length) return line;
   const foreign = readsAsOtherLanguage(w);
   const out: string[] = [];
@@ -340,14 +371,16 @@ function plainLine(line: string): string {
     }
     if (matched) continue;
     const tok = w[i];
-    const p = plainWord(tok, w[i + 1], foreign);
+    const p = plainWord(tok, w[i + 1], foreign, teleprinter);
     push(p, p !== tok);   // ★ only a code said once — a callsign sent twice (G4ABC G4ABC) stays as sent
     i++;
   }
   return out.join(' ');
 }
 
-function plainWord(tok: string, next: string | undefined, foreign: boolean): string {
+function plainWord(tok: string, next: string | undefined, foreign: boolean, teleprinter = false): string {
+  // ★★ b101 on a teleprinter "(" "+" "=" are the characters ITA2 sends, never KN / AR / BT run together
+  if (teleprinter && PROSIGN_CHARS.has(tok)) return tok;
   if (PROSIGN_CHARS.has(tok)) { const t = BY_CODE.get(tok); return t ? (t.plain === '—' ? '—' : `(${t.plain})`) : tok; }
   if (/^[0-9]+$/.test(tok) && tok !== '73' && tok !== '88' && tok !== '72') return tok;   // ★ numbers untouched (599, 3560)
   const ask = tok.endsWith('?') && tok.length > 1;

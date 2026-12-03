@@ -204,7 +204,7 @@ inline int decRows(Ctx& c, Scroller& sc, Rect view, int n, float rowH, const std
 inline void decDrawLog(App& a, Ctx& c, Rect body, const std::string& idle, DecLog* log = nullptr) {
     DecUi& u = decUi();
     DecLog& L = log ? *log : u.log;
-    L.setXform(decCwPlain(a) ? &cwPlainEnglish : nullptr);
+    L.setXform(decCwPlain(a) ? (u.active == "rtty" ? &cwPlainEnglishRtty : &cwPlainEnglishCw) : nullptr);   // ★★ b101 RTTY: a teleprinter's rules
     L.setCwBreaks(u.active == "cw");   // ★ CW's stream of characters is cut into lines (DecLog::setCwBreaks)
     const Font& f = c.f.body;
     const float lh = (float)f.lineHeight();
@@ -303,7 +303,7 @@ inline void decPaneSignals(App& a, Ctx& c, const RadioState& s, Rect view) {
             float x = rr.x + 8 + 92;
             if (!g.call.empty()) x += (float)c.tc.draw(c.g, c.f.body, g.call, x, cy - c.f.body.lineHeight() / 2.f, g.active ? th::white : th::white68) + 12;
             // ★ RTTY: the settings found are inside the text ("[45 baud / 170 Hz / Reverse] ") and scroll away with it
-            const std::string tx = rtty ? (g.set ? (decCwPlain(a) ? cwPlainEnglish(g.text) : g.text) : std::string("RTTY detected — waiting for parameter detection"))
+            const std::string tx = rtty ? (g.set ? (decCwPlain(a) ? cwPlainEnglish(g.text, true) : g.text) : std::string("RTTY detected — waiting for parameter detection"))
                                  : !jtty && decCwPlain(a) ? cwPlainEnglish(g.text) : g.text;
             c.tc.draw(c.g, c.f.body, decFitTail(c, c.f.body, tx, (int)(rr.r() - 8 - tw - x)), x, cy - c.f.body.lineHeight() / 2.f,
                       rtty && !g.set ? th::amber : g.active ? th::white : th::white68);
@@ -598,7 +598,7 @@ inline void decOptionRows(App& a, const RadioState& s, const std::string& id, st
         choice("rtty.baud", "BAUD", {"45.45", "50", "56.88", "75", "100", "110", "150", "200", "300"}, bs, [&R, manual](int i) { R.baud = bauds[i]; manual(); });
         static const char* encs[] = {"ITA2", "ASCII", "CCIR476"};
         int es = -1; for (int i = 0; i < 3; i++) if (!R.autoOn && R.enc == encs[i]) es = i;
-        choice("rtty.enc", "ENCODING", {"ITA2", "ASCII", "SITOR-B"}, es, [&R, manual](int i) {
+        choice("rtty.enc", "ENCODING", {"ITA2 5-BIT", "ASCII 7/8-BIT", "SITOR-B"}, es, [&R, manual](int i) {
             R.enc = encs[i];
             if (R.enc == "ASCII" && R.stop == 1.5) R.stop = 1;   // 1.5 is the 5-bit Baudot case only
             manual();

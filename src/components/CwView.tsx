@@ -140,7 +140,8 @@ export default function CwView({ skim, psk = false, list, spots, text, bodySize,
   const ring = (i: number) => (i === focusIdx ? { borderColor: tk.focus, borderWidth: 2, borderRadius: 6 } : null);
   // ★ EXPLAIN: CW's and the RTTY skimmer's text — one dictionary, utils/cwVocab. ★★ beta98 and PSK's (Stuart 2026-11-28:
   //   EXPLAIN for every amateur messaging mode — PSK operators type the same TNX / UR / RST / QTH)
-  const read = (t: string) => (plain ? plainEnglish(t) : t);
+  // ★★ b101 the RTTY skimmer's text is read as a teleprinter's (codes only as whole words, garbled lines as sent)
+  const read = (t: string) => (plain ? plainEnglish(t, rtty ? { teleprinter: true } : undefined) : t);
   const card = rtty && cardId != null ? sigs.find((s) => s.id === cardId) ?? null : null;
   // ★ A speed RANGE ("17–21 wpm") needs a wider column — only while a row shows one, so an older server's list keeps
   //   its call column as wide as before.

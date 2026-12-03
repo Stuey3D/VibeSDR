@@ -35,7 +35,7 @@ import { decoderKeyGrid, gridRows, tabCorners, type KeyGrid as KeyGridSize, type
  *  colours too (keys = controls colour, text = text colour, a running decoder = the selected-item meaning). */
 const SHEET_BG = 'rgba(8,6,1,0.97)';
 import { RTTY_PRESETS, type RttySettings } from '../services/DecoderClient';
-import { RTTY_BAUD_ROWS, RTTY_PARITIES, RTTY_SHIFTS, rttyStops } from '../utils/rttySpec';
+import { RTTY_BAUD_ROWS, RTTY_PARITIES, RTTY_SHIFTS, rttyStops, RTTY_ENCODING_LABELS } from '../utils/rttySpec';
 import { sameLanguage, translateTargetLabel } from '../services/transcriber';
 import { CW_WIDTHS, CW_DEFAULT_WIDTH, cwHintText, PSK_WIDTHS, PSK_DEFAULT_WIDTH, pskHintText, rttySkimHintText } from '../services/cwList';
 import { NCDXF_HINT, NCDXF_FOLLOW_HINT } from '../services/ncdxf';   // ★ V12 NCDXF beacons
@@ -358,7 +358,7 @@ function RttySettingsRows({ s, onChange }: { s: RttySettings; onChange: (s: Rtty
       ))}
       <SubLabel label="Encoding" />
       <OptRow>{(['ITA2', 'ASCII', 'CCIR476'] as const).map(v => (
-        <SegBtn key={v} label={v === 'CCIR476' ? 'SITOR-B' : v} active={man && s.encoding === v}
+        <SegBtn key={v} label={RTTY_ENCODING_LABELS[v]} active={man && s.encoding === v}
                 onPress={() => set({ encoding: v, ...(v === 'ASCII' && (s.stop ?? 1.5) === 1.5 ? { stop: 1 } : {}) })} />
       ))}</OptRow>
       {ascii && (<>

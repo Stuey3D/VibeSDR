@@ -1347,6 +1347,7 @@ private:
         delete fsk_;   fsk_ = nullptr;
         delete fskIq_; fskIq_ = nullptr;   // ★★★ b101 (hfIq_ is given back below, with the other HF data decoders')
         delete rttyAuto_; rttyAuto_ = nullptr;
+        delete rttyCentre_; rttyCentre_ = nullptr;
         fskState_.store(-1, std::memory_order_relaxed);
         delete wefax_; wefax_ = nullptr;
         delete sstv_;  sstv_ = nullptr;
@@ -1777,6 +1778,10 @@ private:
             fsk_ = new FskDecoder(48000, cf, sh, baud, framing, enc, inv);
             fskState_.store(0, std::memory_order_relaxed);
             if (msg.find("\"usos\":true") != std::string::npos) fsk_->setUsos(true);   // ★ unshift on space (manual RTTY)
+            // ★★ b101 MANUAL RTTY FINDS ITS TONES: the clients send a fixed 1000 Hz centre and have no centre control, so the
+            //    decoder follows the pair the listener's own shift describes (decoders/rtty_auto.h RttyCentre); settings
+            //    never change. Not NAVTEX (its own filter bank finds the signal).
+            if (!navtex) rttyCentre_ = new RttyCentre(48000, sh);
             /* ★★★ b101 NAVTEX ON THE DECODER TAP (vibe_hf_iq.h): a second receiver, at 12 kS/s, wired exactly as the first;
              *  the host feeds it while a tap arrives and the audio one otherwise. RTTY stays on audio (its biquad front end
              *  is real-valued). */
@@ -3323,7 +3328,11 @@ private:
             //     channel, drained below (an early return once decoded perfectly and sent nothing).
             if (time_) time_->process(mono.data(), count);
             else if (fsk_ && fskIq_ && hfTapLive_()) {}   // ★★★ b101 NAVTEX reads the decoder tap (feedHfIqLocked_)
-            else if (fsk_) fsk_->process(mono.data(), count);
+            else if (fsk_) {
+                // ★★ b101 manual RTTY onto the tones it is set for, wherever they sit (RttyCentre — DDH47 at ≈ 1300 Hz)
+                if (rttyCentre_) { const double c = rttyCentre_->process(mono.data(), count); if (c > 0 && std::fabs(c - fsk_->centreHz()) > 8) fsk_->retune(c); }
+                fsk_->process(mono.data(), count);
+            }
             else if (rttyAuto_) rttyAuto_->process(mono.data(), count);
         }
         flushFskOut_();
@@ -3405,6 +3414,7 @@ private:
     std::mutex decMtx_;
     std::string name_, startKey_;
     FskDecoder*   fsk_   = nullptr;
+    RttyCentre*   rttyCentre_ = nullptr;   // ★★ b101 manual RTTY's tone finder (retunes fsk_ onto the pair)
     RttyAuto*     rttyAuto_ = nullptr;   // ★ RTTY with "auto":true — finds shift, baud and polarity itself
     WefaxDecoder* wefax_ = nullptr;
     std::chrono::steady_clock::time_point wefaxHourAt_{};   // ★ the hourly WEFAX line: this hour began (decMtx_)

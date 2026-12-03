@@ -14,6 +14,13 @@ F = {'3':1,'-':3,'8':6,'7':7,'4':10,',':12,'!':13,':':14,'(':15,'5':16,'"':17,')
 LTRS, FIGS = 31, 27
 text = ('RYRYRYRYRYRYRYRYRYRY\r\nCQ CQ CQ DE DDK2 DDH7 DDK9\r\nFREQUENCIES 4583 KHZ 7646 KHZ 10100.8 KHZ\r\n'
         'SYNOP 10384 41/96 82508 10118 20072 30115 40206 57012 8807/ 333 10173 20065 =\r\n') * 40
+# ★ b101 TEXT=ddh47: a DDH47-style (147.3 kHz, 50 Bd / 85 Hz) German + English sea-area bulletin, brackets and all
+if os.environ.get('TEXT') == 'ddh47':
+    text = ('RYRYRYRYRYRYRYRYRYRY\r\nDDH47 147.3 KHZ DDK2 DDH7 DDK9\r\n'
+            'SEEWETTERBERICHT FUER NORD- UND OSTSEE VON HEUTE 06 UTC (DWD HAMBURG)\r\n'
+            'DEUTSCHE BUCHT: SUEDWEST 5 BIS 6, SPAETER WEST 7. SEEGANG 2,5 METER. GUTE SICHT.\r\n'
+            'WESTLICHE OSTSEE: WEST 4, ZUNEHMEND 6. SEEGANG 1,5 METER.\r\n'
+            'GALE WARNING FISHER (GERMAN BIGHT): WEST 8 TO 9.\r\nNNNN\r\n') * 30
 codes, fig = [LTRS, LTRS], False
 for ch in text:
     if ch in F and not (ch in L):

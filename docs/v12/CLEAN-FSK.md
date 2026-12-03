@@ -132,3 +132,56 @@ SIMD: the NEON (AArch64 on the Mac; ARMv7 `-mfpu=neon-vfpv4` under qemu-arm, Cor
 bodies agree within float tolerance, and the whole decoders print byte-identical text on all three recordings on
 arm64 NEON, ARMv7 NEON and scalar, x86-64 SSE2 and scalar. Also compiled with the NDK for armeabi-v7a, arm64-v8a,
 x86 and x86_64. The iOS prebuilt library needs `modules/vibe-local-sdr/build_ios.sh` to pick up the new sources.
+
+## DDH47: 85 Hz shift, manual RTTY finds its tones, EXPLAIN on RTTY (b101-rtty-85, 2026-12-03)
+
+Stuart could not decode DWD DDH47 on 147.3 kHz longwave (50 Bd, 85 Hz shift, ITA2, 1.5 stop; dial 146.0 kHz USB puts
+the tones at ≈ 1257 / 1343 Hz). Three faults, none in the clean-room receiver itself (it reads 85 Hz / 50 Bd at 0.2 % edits
+once it sits on the tones). Only published facts were used: DDH47's frequency, speed and shift, and ITA2 (ITU-T S.2).
+
+1. **RTTY AUTO never looked for 85 Hz.** Its shift list was 170 / 200 / 425 / 450 / 850, and the tone-pair search skipped
+   peaks closer than 100 Hz. Now `rttyscore::kNarrowShift` (85) is searched by AUTO only (`snapShift(…, narrow)`), with
+   peaks under 100 Hz accepted only within 85 ± 18 Hz (`kNarrowTolHz`). The tolerance is wider than 12 % because at a
+   modulation index of 1.7 the spectrum's two peaks sit inside the tones by an amount that depends on the text (74–80 Hz
+   measured on synthetic DDH47). Sidebands a baud or two from a 45/50 Bd tone fall outside that window or do not snap,
+   and the skimmer is unchanged: it works amateur HF, where nothing sends 85 Hz.
+2. **Manual RTTY listened only at 1000 Hz.** Both clients send `center_frequency: 1000` and there is no centre control.
+   An 85 Hz pair 300 Hz away is outside the filters, so the output was garbage even with the right settings and INVERTED
+   on. `RttyCentre` (rtty_auto.h) now finds the pair the listener's own shift describes, using the same 8192-point
+   spectrum as AUTO twice a second. The decoder host retunes `fsk_` there once two looks agree (not NAVTEX). With no
+   clear pair the decoder stays where it is. The shift, speed, framing and polarity are never changed. PBB 2474 kHz
+   (75/850, tones at ≈ 1200 Hz) used to print garbage in manual at 1000 Hz and now gives seven clean "02A … 26Y" lines.
+3. **EXPLAIN on RTTY expanded garbage.** ITA2 figures put "(" and "+" into noise, and the CW reading split them off words
+   as KN / AR ("(over, only the station I am working)", "(end of message)"). The teleprinter reading
+   (`plainEnglish(t, { teleprinter: true })`, web + app + R36S) never splits or reads punctuation. It reads codes only
+   as whole words, and only on a line that reads as text (`readsAsTeleprinterText`). Random ITA2 (62,698 lines) and
+   the decoder's own copy of noise and wrong polarity: 0 lines changed (the CW reading changed 59 of 149).
+   Real QSO text still reads ("KN" → over…). `scripts/test-rtty-explain.ts`.
+
+The ENCODING keys now read ITA2 5-BIT / ASCII 7/8-BIT / SITOR-B ("the 5 bits has no option": ITA2 *is* the 5-bit code).
+STOP BITS 1.5 was already there for ITA2, and AUTO tries 1 and 1.5.
+
+`tools/rtty-bench/ddh47_bench.sh`, edits % / characters over seeds 0 and 1, 90 s each. AUTO includes its choice; the
+manual column is the decoder fixed on the true centre:
+
+| row | AUTO chose, before | AUTO chose, after | AUTO edits after | manual |
+|---|---|---|---|---|
+| DDH47 20 dB | 50 Bd / 112–114 Hz | 50 / 85 | 0.4 | 0.2 |
+| DDH47 20 dB reverse | 50 / 112–114, rev | 50 / 85, rev | 0.4 | 0.2 |
+| DDH47 10 / 5 / 2 dB | nothing | 50 / 85 | 0.4 / 0.4 / 0.5 | 0.2 / 0.2 / 0.4 |
+| DDH47 0 dB | nothing | 50 / 85 | 1.1 | 0.8 |
+| DDH47 fade 10 dB, 15 dB | 50 / 113–121 | 50 / 85 | 0.4 | 0.2 |
+| DDH47 drift 0.3 Hz/s | nothing / 110 | 50 / 85 | 0.4 | 0.2 |
+| DDH47 at 800 Hz | 50 / 115–121 | 50 / 85 | 0.4 | 0.2 |
+| 45/170, 50/170, 75/170, 50/450 (fades) | 170 / 450 | identical | identical | identical |
+
+The real recordings give byte-identical AUTO text before and after: DWD 4582, PBB 2474, and the NR-on 7645 file
+(~/VibeSDR-test-audio/rtty-nr-on, "DDK2 DDH7 DDK9" ×3). Manual on DWD 4582 and the NR-on file, whose tones are at
+1000 Hz: identical text, tones found at 998 / 1003 Hz.
+
+**Real DDH47.** Raw IQ from Stuart's RX888, 2026-12-03 01:59 UTC, 600 s, ~/VibeSDR-test-audio/rtty-ddh47-147k3. It was on
+the air outside the published 05:30–22:00. AUTO chose 50 Bd / 85 Hz / reverse and printed the whole bulletin cleanly:
+"CQ CQ CQ DE DDH47 DDH9 DDH8", "MITTELFRIST - SEEWETTERBERICHT FUER DEN OSTATLANTIK", every sea area. Manual
+85/50/1.5/INVERTED sent at 1000 Hz found the tones at 1303 Hz and printed the same bulletin. Before this branch AUTO
+never locked, and manual at 1000 Hz printed nothing; with INVERTED off it is garbage. `vibeserver/test-rtty-narrow.cpp`
+holds the synthetic cases. The iOS prebuilt library needs `build_ios.sh` to pick this up.

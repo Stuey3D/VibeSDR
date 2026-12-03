@@ -239,7 +239,7 @@ const SpotRowView = React.memo(function SpotRowView({ s, isCW, font, callColor, 
   //    heard it doing), and a band skimmer signal's text once its settings are known (skimColour is set then)
   const rawMsg = spotMsgLine(s.msg, skimText);
   const xMsg = explain && expanded && !skimText ? explainSpot({ mode: s.mode, msg: rawMsg, how: s.how, call: s.call }, undefined, countryForCallsign) : '';
-  const xSkim = explain && expanded && !!skimText && !!skimColour && skimText !== '\u2026' ? explainFreeText(skimText) : '';
+  const xSkim = explain && expanded && !!skimText && !!skimColour && skimText !== '\u2026' ? explainFreeText(skimText, { teleprinter: /^RTTY/i.test(s.mode || '') }) : '';
   // Line 1: Time · Call · Band · Mode · SNR · Country · Distance.
   //
   // Call moved from fifth to second (2026-07-22): it is the IDENTITY of the row, and reading it
@@ -347,11 +347,11 @@ const SkimWaitRow = React.memo(function SkimWaitRow({ sg, font, expanded, plain,
       </View>
       {expanded && (
         <Text style={[dp.skimText, { fontFamily: font }, wait ? dp.skimWaitText : { color: CW_Q_COLOURS[sg.q] }]}>
-          {wait ? t : (plain ? explainFreeText(t) : t) || '\u2026'}
+          {wait ? t : (plain ? explainFreeText(t, { teleprinter: sg.mode === 'RTTY' }) : t) || '\u2026'}
         </Text>
       )}
       {/* ★★ beta98 EXPLAIN keeps the text as sent visible under the plain reading */}
-      {expanded && !wait && plain && showRawUnder(t, explainFreeText(t)) && (
+      {expanded && !wait && plain && showRawUnder(t, explainFreeText(t, { teleprinter: sg.mode === 'RTTY' })) && (
         <Text style={[dp.spotMsg, { fontFamily: font }, dp.spotRawUnder]}>{`as sent: ${t}`}</Text>
       )}
     </TouchableOpacity>
@@ -1596,7 +1596,7 @@ export default function DecoderPanel({
     <Text style={[dp.output, { color: dc.output, fontFamily: FONT }]}>
       {activeDecoder === 'transcribe'
         ? <TranscriptText text={decoderText} linkStyle={{ color: tk.accent, fontWeight: '700' }} />
-        : activeDecoder === 'rtty' && cwPlain ? plainEnglish(decoderText)
+        : activeDecoder === 'rtty' && cwPlain ? plainEnglish(decoderText, { teleprinter: true })
         : decoderText}
     </Text>
   );
@@ -2190,7 +2190,7 @@ export default function DecoderPanel({
                   by the call, the spoken words kept as its label). Every other text decoder draws its text as is. */}
               {activeDecoder === 'transcribe'
                 ? <TranscriptText text={decoderText} linkStyle={{ color: tk.accent, fontWeight: '700' }} />
-                : activeDecoder === 'rtty' && cwPlain ? plainEnglish(decoderText)   // ★ EXPLAIN: RTTY's codes in plain English
+                : activeDecoder === 'rtty' && cwPlain ? plainEnglish(decoderText, { teleprinter: true })   // ★ EXPLAIN: RTTY's codes in plain English
                 : decoderText}
             </Text>
           </ScrollView>
