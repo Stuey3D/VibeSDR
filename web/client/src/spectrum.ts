@@ -2982,9 +2982,9 @@ export class SpectrumClient {
     if (auto !== undefined) this.nrAutoLast = auto;
     this.lastNr = { on, strength, auto };
     this._send(nrMsg(on, strength, auto, this.nrAt));
-    this.onNrSent?.(this._nrWant());
+    this.onNrSent?.(this.nrWantNow());
   }
-  setNotch(on: boolean) { this.lastNotch = on; this._send(notchMsg(on, this.nrAt)); this.onNrSent?.(this._nrWant()); }
+  setNotch(on: boolean) { this.lastNotch = on; this._send(notchMsg(on, this.nrAt)); this.onNrSent?.(this.nrWantNow()); }
   /* ★★★ b101 WHERE THIS LISTENER'S NR RUNS (clientNr.ts): null = say nothing (the server runs it — every page until the
    *  web engine is built), 'client' while the page's own engine has the server's per-frame values, 'server' when not. A
    *  change re-sends the last nr / notch with it, so the server starts or stops this listener's own stream at once. */
@@ -2994,7 +2994,7 @@ export class SpectrumClient {
   private nrAutoLast = false;
   /** The listener's NR choice as sent — the audio player's own engine follows it (AudioPlayer.setClientNr). */
   onNrSent?: (w: ClientNrWant) => void;
-  private _nrWant(): ClientNrWant {
+  nrWantNow(): ClientNrWant {
     return { nr: !!this.lastNr?.on, strength: this.lastNr?.strength ?? 0.5, auto: this.nrAutoLast, notch: !!this.lastNotch };
   }
   setNrAt(at: 'client' | 'server') {

@@ -6955,7 +6955,7 @@ const nrFmt = (v: number) => (v === 0 ? 'OFF' : `${v}%`);
  *  spectrum socket sends it, and says where it runs; a change re-sends nr / notch with `at`. */
 function wireClientNr(a: AudioPlayer) {
   a.onClientNrAt = (at) => spec?.setNrAt(at);
-  if (spec) spec.onNrSent = (w) => audio?.setClientNr(w);
+  if (spec) { spec.onNrSent = (w) => audio?.setClientNr(w); a.setClientNr(spec.nrWantNow()); }   // ★ and what was restored before it
 }
 let nrAutoOn = false, nrAutoShown = false, nrLiveShown = -1, nrLivePend = -1, nrLivePendAt = 0;
 function nrLiveSeen(live: number | undefined) {
