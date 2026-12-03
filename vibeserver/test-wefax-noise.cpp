@@ -3,22 +3,25 @@
 // Stuart, 2026-12-02: weak Boston NMF starts and interference left ~1.4 MB pages of pure static in the gallery. A chart
 // is now scored for strokes and edges before it is saved; structure in ANY region keeps it.
 //
+// Stuart, 2026-12-03 ("I don't like the dropping"): now that the decoder no longer turns static into charts, the gate is
+// a LAST-RESORT net — it keeps faint charts (z > 4, kKeep 0.015) and drops only pages with no structure at all. No
+// station history is consulted (vibe_wefax_history.h is gone).
+//
 //  1. SYNTHETIC pages, built like the finished charts (speckle smoothed [1 2 1] down / [1 4 6 4 1] along, as CRISP does):
-//     static, static + steady vertical bars (a 40 Hz interferer = 20 bars a line), static + diagonal moiré, static + fade
-//     bands → DROPPED; a chart (thin curves on paper) under speckle, a chart only in the top 250 lines, a "satellite"
-//     picture of blobs in one corner, a chart under the bars → KEPT; a 60-line strip → not judged (kept).
-//  2. REAL charts from Stuart's RX888 gallery (~/VibeSDR-test-audio/wefax-noise-gate: PGMs + labels.txt) — the four he
-//     named, the two 3000-line Northwood 8040 runs, the "almost flawless" reference, and the closest calls either side of
-//     the threshold. Without that folder this half is NOT RUN (exit 3 if nothing else failed).
-//     RARE pages (2026-12-03): kept by eye in the gallery clean-up but scoring like static — each goes through the tap
-//     from its own station with a history that has never received it well: KEPT, titled "kept — … rarely received here".
-//  3. Through the gallery tap (vibe_bgdecode.h GalleryImageTap): a REGULAR station's static page is not saved and is
-//     logged once (time, station, score); the same page with a +14 dB capture is KEPT, marked "no picture found?",
-//     logged "kept for review"; a RARE station's static page is KEPT, titled "kept — Boston NMF is rarely received here";
-//     a page on an unlisted dial is dropped unless a start tone was HEARD (then kept for review); a chart is saved.
-//  4. The station history (vibe_wefax_history.h): regular / rare by strong charts, the 14-day decay, SEEDING from a
-//     gallery, persistence across a restart and two processes' saves merging.
-//  5. Cost: ms for a 1809 × 3000 page on this machine.
+//     static, static + steady vertical bars (a 40 Hz interferer = 20 bars a line), static + diagonal moiré as strong as
+//     the speckle, static + fade bands → DROPPED (a moiré STRONGER than the speckle is now kept — reported, not failed); a chart (thin curves on paper) under speckle, a FAINT chart (a third of the ink), a chart only in
+//     the top 250 lines, a "satellite" picture of blobs in one corner, a chart under the bars → KEPT; a 60-line strip →
+//     not judged (kept).
+//  2. REAL pages from Stuart's galleries (~/VibeSDR-test-audio/wefax-noise-gate: PGMs + labels.txt). KEEP = a chart a
+//     person kept (the reference, Boston under the bars, and the faint ones the 12-02 gate lost: Athens' thin coasts,
+//     Boston's header, Tokyo's grid, grainy Northwood 4610 strips, Pinneberg 3855) — each must score as kept AND be saved
+//     through the tap from its own dial at −5 dB with no "no picture found" mark. DROP = static that must still drop.
+//     STATIC = static the net may now keep (bars that stop part-way) — reported, not failed. Without that folder this
+//     half is NOT RUN (exit 3 if nothing else failed).
+//  3. Through the gallery tap (vibe_bgdecode.h GalleryImageTap): a static page is not saved and is logged once (time,
+//     station, score) — from any station, after a start tone or not; the same page with a +14 dB capture is KEPT, marked
+//     "no picture found?", logged "kept for review"; a faint chart from Northwood (once "received well here") is saved.
+//  4. Cost: ms for a 1809 × 3000 page on this machine.
 // Silent (no audio).
 #include "vibe_bgdecode.h"
 
@@ -74,17 +77,17 @@ static void bars(Page& p, int H, uint32_t seed) {
     }
 }
 /** A diagonal, slowly wandering moiré (a carrier / data signal in the passband): period ~36 px, 0.86 px a line. */
-static void moire(Page& p, int H) {
+static void moire(Page& p, int H, float amp = 0.45f) {
     for (int y = 0; y < H; y++) {
         const double ph = 0.86 * y + 25 * std::sin(y / 300.0);
-        for (int x = 0; x < W; x++) p[(size_t)y * W + x] += 0.45f * (float)std::sin(2 * M_PI * (x - ph) / 36.0);
+        for (int x = 0; x < W; x++) p[(size_t)y * W + x] += amp * (float)std::sin(2 * M_PI * (x - ph) / 36.0);
     }
 }
 static void fades(Page& p, int H) {
     for (int y = 0; y < H; y++) { const float g = 0.2f * (float)std::sin(y / 23.0); for (int x = 0; x < W; x++) p[(size_t)y * W + x] += g; }
 }
 /** A chart over rows [y0, y1): white paper, isobar-like curves 3 px wide, a coastline, a text-like block. Noise stays. */
-static void chart(Page& p, int y0, int y1, float paper = 0.35f) {
+static void chart(Page& p, int y0, int y1, float paper = 0.35f, float inkDepth = 0.75f) {
     for (int y = y0; y < y1; y++)
         for (int x = 0; x < W; x++) {
             float& v = p[(size_t)y * W + x];
@@ -94,7 +97,7 @@ static void chart(Page& p, int y0, int y1, float paper = 0.35f) {
             const double cx = 900 + 300 * std::cos(y / 120.0), cy = std::fabs(x - cx);
             ink |= cy < 1.6 && y % 300 < 220;
             ink |= (y % 40 < 6) && (x > 1300 && x < 1700) && (x / 7) % 3 == 0;   // a line of "text"
-            if (ink) v -= 0.75f;
+            if (ink) v -= inkDepth;
         }
 }
 /** A "satellite" picture: smooth random blobs, black and white, in [x0,x1) × [y0,y1). */
@@ -117,9 +120,15 @@ static void synthetic() {
     const int H = 900;
     { auto p = speckle(H, 1); const auto s = score(finish(p), H); ok(!s.keep(), "static: DROPPED — " + sc(s)); }
     { auto p = speckle(H, 2); bars(p, H, 3); const auto s = score(finish(p), H); ok(!s.keep(), "static + 20 steady bars a line (40 Hz): DROPPED — " + sc(s)); }
-    { auto p = speckle(H, 4); moire(p, H); const auto s = score(finish(p), H); ok(!s.keep(), "static + diagonal wandering moiré: DROPPED — " + sc(s)); }
+    { auto p = speckle(H, 4); moire(p, H, 0.35f); const auto s = score(finish(p), H); ok(!s.keep(), "static + diagonal wandering moiré as strong as the speckle: DROPPED — " + sc(s)); }
+    {   // ★ 12-03 the last-resort net's known give: a moiré STRONGER than the static (0.45) reads as structure and is kept.
+        //   The decoder no longer starts a chart on it (radiofax.cpp: a texture's likeness peaks at its period, not shift 0).
+        auto p = speckle(H, 4); moire(p, H); const auto s = score(finish(p), H);
+        std::printf("  [info] static + a moiré stronger than the static → %s — %s\n", s.keep() ? "kept (the net's known give)" : "dropped", sc(s).c_str());
+    }
     { auto p = speckle(H, 5); fades(p, H); const auto s = score(finish(p), H); ok(!s.keep(), "static + fade bands: DROPPED — " + sc(s)); }
     { auto p = speckle(H, 6); chart(p, 0, H); const auto s = score(finish(p), H); ok(s.keep(), "a chart under speckle: KEPT — " + sc(s)); }
+    { auto p = speckle(H, 13); chart(p, 0, H, 0.35f, 0.25f); const auto s = score(finish(p), H); ok(s.keep(), "a FAINT chart (a third of the ink) under speckle: KEPT — " + sc(s)); }
     { auto p = speckle(H, 7, 0.5f); chart(p, 0, 250); const auto s = score(finish(p), H); ok(s.keep() && s.bestY < 250, "a chart in the top 250 lines, static below: KEPT (best tile at line " + std::to_string(s.bestY) + ") — " + sc(s)); }
     { auto p = speckle(H, 8); blobs(p, 0, 600, 0, 500, 9); const auto s = score(finish(p), H); ok(s.keep(), "a satellite picture (blobs) in one corner, static elsewhere: KEPT — " + sc(s)); }
     { auto p = speckle(H, 10); chart(p, 0, H); bars(p, H, 11); const auto s = score(finish(p), H); ok(s.keep(), "a chart under the 40 Hz bars: KEPT — " + sc(s)); }
@@ -141,8 +150,7 @@ static bool readPgm(const std::string& path, std::vector<uint8_t>& px, int& w, i
 
 static std::string tmpDir(const char* tag);
 static int count(gallery::Store& st);
-static void makeHeard(wefaxhist::History& h, double dialHz);
-static std::shared_ptr<bg::GalleryImageTap> feed(gallery::Store& s, wefaxhist::History* hist, const std::vector<uint8_t>& px,
+static std::shared_ptr<bg::GalleryImageTap> feed(gallery::Store& s, const std::vector<uint8_t>& px,
                                                  int pw, int H, double dialHz, double db, bool tone, std::vector<std::string>& said);
 static int real() {
     std::printf("── 2. real charts (Stuart's RX888 gallery, ~/VibeSDR-test-audio/wefax-noise-gate) ──\n");
@@ -159,17 +167,17 @@ static int real() {
         std::vector<uint8_t> px; int pw = 0, ph = 0;
         if (!readPgm(dir + "/" + file, px, pw, ph)) { ok(false, "read " + file); continue; }
         const auto s = wn::structure(px.data(), pw, ph);
-        if (verdict == "RARE") {   // the dial from the name: "-wefax-8105k0-" → 8105.0 kHz
+        if (verdict == "STATIC") {   // static the last-resort net may keep — reported only
+            std::printf("  [info] STATIC %s %s → %s%s\n", file.substr(0, 29).c_str(), sc(s).c_str(), s.keep() ? "kept (borderline)" : "dropped", note.c_str());
+            continue;
+        }
+        if (verdict == "KEEP") {   // …and saved through the tap from its own dial ("-wefax-8105k0-" → 8105.0 kHz), weak
             const size_t a = file.find("-wefax-"), k = file.find('k', a + 7);
             const double dial = std::atof(file.substr(a + 7, k - a - 7).c_str()) * 1e3 + std::atof(file.substr(k + 1, 1).c_str()) * 100;
-            gallery::Store st; st.setDir(tmpDir("rare-real")); std::vector<std::string> said;
-            wefaxhist::History hist(""); makeHeard(hist, dial);
-            auto t = feed(st, &hist, px, pw, ph, dial, -5, true, said);
-            const std::string name = wefaxhist::identify(dial).name;
-            ok(count(st) == 1 && st.listJson("wefax", 5).find("rarely received here") != std::string::npos,
-               "RARE " + file.substr(0, 29) + " (" + name + ") KEPT as rarely received — " + sc(s) + note);
-            n++;
-            continue;
+            gallery::Store st; st.setDir(tmpDir("keep-real")); std::vector<std::string> said;
+            feed(st, px, pw, ph, dial, -5, true, said);
+            ok(count(st) == 1 && st.listJson("wefax", 5).find("no picture found") == std::string::npos && said.empty(),
+               "…" + file.substr(0, 29) + " through the tap at −5 dB: saved, unmarked, nothing logged");
         }
         const bool want = verdict == "KEEP";
         ok(s.keep() == want, verdict + " " + file.substr(0, 29) + " " + sc(s) + note);
@@ -192,15 +200,13 @@ static int count(gallery::Store& st) { int n = 0; const std::string l = st.listJ
     for (size_t at = 0; (at = l.find("\"f\":", at)) != std::string::npos; at++) n++; return n; }
 
 /** One page through the gallery tap as background decoding sends it. `tone`: a start tone is reported first. */
-static std::shared_ptr<bg::GalleryImageTap> feed(gallery::Store& s, wefaxhist::History* hist, const std::vector<uint8_t>& px,
+static std::shared_ptr<bg::GalleryImageTap> feed(gallery::Store& s, const std::vector<uint8_t>& px,
                                                  int pw, int H, double dialHz, double db, bool tone, std::vector<std::string>& said) {
     gallery::Meta m; m.kind = "wefax"; m.origin = "background"; m.freqHz = dialHz; m.mode = "usb"; m.decoder = "wefax";
     m.profile = "Profile 1";
-    const auto who = wefaxhist::identify(dialHz);
-    if (!who.key.empty()) m.station = wefaxst::label(dialHz + wefaxst::kToneHz);
+    if (!wefaxst::stationsOn(dialHz + wefaxst::kToneHz).empty()) m.station = wefaxst::label(dialHz + wefaxst::kToneHz);
     auto t = std::dynamic_pointer_cast<bg::GalleryImageTap>(
         bg::makeGalleryTap(s, m, nullptr, [&said](const std::string& l) { said.push_back(l); }, "background VFO 3"));
-    if (hist) t->setHistory(hist);
     const double t0 = (double)gallery::nowUtc();
     const uint8_t tn[2] = { 0x04, 1 }, nt[2] = { 0x04, 0 }, st = 0x02, sp = 0x03;
     t->frame(tone ? tn : nt, 2); t->frame(&st, 1);
@@ -213,147 +219,50 @@ static std::shared_ptr<bg::GalleryImageTap> feed(gallery::Store& s, wefaxhist::H
     t->frame(&sp, 1); t->finish(false);
     return t;
 }
-/** A history in which the station is HEARD but weak (rare): two good charts at −7 dB yesterday. */
-static void makeHeard(wefaxhist::History& h, double dialHz) {
-    const auto who = wefaxhist::identify(dialHz);
-    for (int i = 0; i < 2; i++) h.add(who, gallery::nowUtc() - 86400, 0.1, -7.0);
-}
-/** A history in which `who` is REGULAR: 12 strong good charts today. */
-static void makeRegular(wefaxhist::History& h, double dialHz) {
-    const auto who = wefaxhist::identify(dialHz);
-    for (int i = 0; i < 12; i++) h.add(who, gallery::nowUtc() - 3600, 0.4, 15.0);
-}
-
 static void throughTap() {
     std::printf("── 3. through the gallery tap ──\n");
     const int H = 700;
     const double boston = 6338600, northwood = 4608100, offList = 5000000;
     const auto noise = finish(speckle(H, 21));
     Page cp = speckle(H, 22); chart(cp, 0, H); const auto ch = finish(cp);
+    Page fp = speckle(H, 23); chart(fp, 0, H, 0.35f, 0.25f); const auto faint = finish(fp);
     {
         gallery::Store s; s.setDir(tmpDir("drop")); std::vector<std::string> said;
-        wefaxhist::History hist(""); makeRegular(hist, boston);
-        auto t = feed(s, &hist, noise, W, H, boston, -6, true, said);
-        ok(count(s) == 0 && t && t->noiseDropped() == 1, "a REGULAR station's static at −6 dB, after a start tone: NOT saved (" + std::to_string(count(s)) + " in the gallery)");
+        auto t = feed(s, noise, W, H, boston, -6, true, said);
+        ok(count(s) == 0 && t && t->noiseDropped() == 1, "static at −6 dB, after a start tone: NOT saved (" + std::to_string(count(s)) + " in the gallery)");
         const bool one = said.size() == 1 && said[0].find("no picture found") != std::string::npos && said[0].find("dropped") != std::string::npos
                          && said[0].find("Boston NMF") != std::string::npos && said[0].find("6338.600") != std::string::npos
-                         && said[0].find("structure 0.") != std::string::npos && said[0].find("began 20") != std::string::npos
-                         && said[0].find("received well here") != std::string::npos;
-        ok(one, "…and ONE log line names the time, station, dial, score and why: " + (said.empty() ? std::string("(none)") : said[0]));
+                         && said[0].find("structure 0.") != std::string::npos && said[0].find("began 20") != std::string::npos;
+        ok(one, "…and ONE log line names the time, station, dial and score: " + (said.empty() ? std::string("(none)") : said[0]));
     }
     {
         gallery::Store s; s.setDir(tmpDir("review")); std::vector<std::string> said;
-        wefaxhist::History hist(""); makeRegular(hist, boston);
-        auto t = feed(s, &hist, noise, W, H, boston, 14, false, said);
+        auto t = feed(s, noise, W, H, boston, 14, false, said);
         const std::string l = s.listJson("wefax", 10);
         ok(count(s) == 1 && t->noiseReview() == 1 && l.find("no picture found?") != std::string::npos,
            "the same page at +14 dB: KEPT for review, its title marked \"no picture found?\"");
         ok(said.size() == 1 && said[0].find("KEPT for review") != std::string::npos, "…logged \"kept for review\"");
     }
     {
-        gallery::Store s; s.setDir(tmpDir("rare")); std::vector<std::string> said;
-        wefaxhist::History hist(""); makeHeard(hist, boston);   // Boston heard here, never well
-        auto t = feed(s, &hist, noise, W, H, boston, -12, true, said);
-        const std::string l = s.listJson("wefax", 10);
-        ok(count(s) == 1 && t->noiseRare() == 1 && l.find("kept \xe2\x80\x94 Boston NMF is rarely received here") != std::string::npos,
-           "a RARE station's page with no picture found (−12 dB): KEPT, titled \"kept — Boston NMF is rarely received here\"");
-        ok(said.size() == 1 && said[0].find("rarely received here") != std::string::npos, "…and the log says why");
-    }
-    {
-        gallery::Store s; s.setDir(tmpDir("seedwait")); std::vector<std::string> said;
-        wefaxhist::History hist(s.dir());   // a directory with no history file: not seeded yet
-        makeRegular(hist, northwood);
-        auto t = feed(s, &hist, noise, W, H, northwood, -6, true, said);
-        ok(!hist.seeded() && count(s) == 1 && t->noiseRare() == 1, "before the history is seeded every station is rare: Northwood's static KEPT, not dropped");
-    }
-    {
-        gallery::Store s; s.setDir(tmpDir("never")); std::vector<std::string> said;
-        wefaxhist::History hist("");   // Charleville: never a good chart here
-        auto t = feed(s, &hist, noise, W, H, 13918100, -5, true, said);
-        ok(count(s) == 0 && t->noiseDropped() == 1 && !said.empty() && said[0].find("no chart from Charleville VMC") != std::string::npos,
-           "a station NEVER HEARD here (no good chart in 14 days): its static DROPPED, even after a start tone — " + (said.empty() ? std::string() : said[0]));
-    }
-    {
         gallery::Store s; s.setDir(tmpDir("offlist")); std::vector<std::string> said;
-        wefaxhist::History hist("");
-        auto t = feed(s, &hist, noise, W, H, offList, -6, false, said);
-        ok(count(s) == 0 && t->noiseDropped() == 1, "a dial that is no listed station, no tone: static DROPPED");
-        auto t2 = feed(s, &hist, noise, W, H, offList, -6, true, said);
+        auto t = feed(s, noise, W, H, offList, -6, true, said);
+        auto t2 = feed(s, noise, W, H, 13918100, -5, false, said);
+        ok(count(s) == 0 && t->noiseDropped() == 1 && t2->noiseDropped() == 1,
+           "static on an unlisted dial after a tone, and Charleville's with none: both DROPPED (no station rule any more)");
+    }
+    {
+        gallery::Store s; s.setDir(tmpDir("faint")); std::vector<std::string> said;
+        auto t = feed(s, faint, W, H, northwood, -8, false, said);
         const std::string l = s.listJson("wefax", 10);
-        ok(count(s) == 1 && t2->noiseReview() == 1 && l.find("no picture found?") != std::string::npos,
-           "…the same page after a start tone was HEARD: KEPT for review");
+        ok(count(s) == 1 && t->noiseDropped() == 0 && said.empty() && l.find("no picture found") == std::string::npos,
+           "a FAINT chart from Northwood at −8 dB (a station heard well here: the 12-03 station rule dropped these): saved, unmarked (" + sc(t->lastNoise()) + ")");
     }
     {
         gallery::Store s; s.setDir(tmpDir("chart")); std::vector<std::string> said;
-        wefaxhist::History hist(""); makeRegular(hist, boston);
-        auto t = feed(s, &hist, ch, W, H, boston, -3, false, said);
+        auto t = feed(s, ch, W, H, boston, -3, false, said);
         const std::string l = s.listJson("wefax", 10);
-        ok(count(s) == 1 && t->noiseDropped() == 0 && said.empty() && l.find("no picture found") == std::string::npos
-           && l.find("rarely") == std::string::npos, "a chart at −3 dB: saved as before, nothing logged (" + sc(t->lastNoise()) + ")");
-    }
-}
-
-static void history() {
-    std::printf("── 4. the station history ──\n");
-    const double northwood = 4608100, boston = 6338600, athens = 8105000;
-    const int64_t now = gallery::nowUtc();
-    {
-        wefaxhist::History h("");
-        const auto nw = wefaxhist::identify(northwood), bo = wefaxhist::identify(boston);
-        ok(nw.key == "gya" && nw.name == "Northwood GYA" && bo.name == "Boston NMF" && wefaxhist::identify(3853100).name == "Pinneberg (DWD)"
-           && wefaxhist::identify(athens).name == "Athens SVJ4" && wefaxhist::identify(5000000).key.empty(),
-           "stations named from the dial: Northwood GYA, Boston NMF, Pinneberg (DWD), Athens SVJ4; an unlisted dial: none");
-        // Northwood-like: 80 strong of 190 good; Boston-like (RX888, 12-01/02): 2 strong of 81 good
-        for (int i = 0; i < 190; i++) h.add(nw, now - 86400 * (i % 3), 0.3, i < 80 ? 14.0 : 3.0);
-        for (int i = 0; i < 81; i++) h.add(bo, now - 86400 * (i % 2), 0.2, i < 2 ? 12.0 : -7.0);
-        for (int i = 0; i < 50; i++) h.add(bo, now, 0.001, -10.0);   // its static pages count, but are not good
-        using C = wefaxhist::History::Class;
-        h.add(wefaxhist::identify(athens), now - 86400, 0.05, -4.0);
-        ok(h.classify("gya", now) == C::Regular && h.classify("nmf", now) == C::Rare && h.classify("svj4", now) == C::Rare
-           && h.classify("vmc", now) == C::Never,
-           "Northwood (80 strong of 190 good) REGULAR; Boston (2 strong of 81 good — two nights at −7 dB) and Athens (one weak good chart) RARE; Charleville (nothing) NEVER HEARD: " + h.summary(now));
-        wefaxhist::History old("");
-        for (int i = 0; i < 20; i++) old.add(nw, now - 86400 * 15, 0.5, 20.0);
-        for (int i = 0; i < 6; i++) old.add(nw, now - 86400 * 13, 0.5, 20.0);
-        ok(!old.regular("gya", now), "charts 15 days old are forgotten; 6 strong 13 days ago decay below 5 (rare again)");
-    }
-    {   // SEEDING from a gallery: strong Northwood charts and Boston's weak ones saved through the tap, then a new history seeds
-        gallery::Store s; s.setDir(tmpDir("seed")); std::vector<std::string> said;
-        const int H = 300;
-        Page cp = speckle(H, 41); chart(cp, 0, H); const auto ch = finish(cp);
-        wefaxhist::History scratch("");
-        for (int i = 0; i < 6; i++) feed(s, &scratch, ch, W, H, northwood, 15, true, said);
-        for (int i = 0; i < 6; i++) feed(s, &scratch, ch, W, H, boston, -6, true, said);
-        ok(count(s) == 12, "12 charts in the gallery to seed from (6 Northwood at +15 dB, 6 Boston at −6 dB)");
-        wefaxhist::History h(s.dir());
-        h.load();
-        ok(!h.seeded(), "a gallery with no history file is not seeded yet");
-        h.seedNow(s);
-        ok(h.seeded() && h.seededCharts() == 12 && h.regular("gya", now) && !h.regular("nmf", now),
-           "seeded from the gallery's own PNGs + index SNR: " + std::to_string(h.seededCharts()) + " charts; " + h.summary(now));
-        std::ifstream f(h.path());
-        ok((bool)f, "…and the history file is written at once (" + h.path() + ")");
-        // PERSISTENCE: a restart reads it back
-        wefaxhist::History again(s.dir());
-        again.load();
-        ok(again.seeded() && again.regular("gya", now) && !again.regular("nmf", now), "after a restart the file says the same: " + again.summary(now));
-        // TWO PROCESSES (two radios): each adds and saves; neither overwrites the other
-        wefaxhist::History a(s.dir()), b(s.dir());
-        a.load(); b.load();
-        const auto bo = wefaxhist::identify(boston);
-        for (int i = 0; i < 4; i++) a.add(bo, now, 0.4, 14.0);
-        for (int i = 0; i < 4; i++) b.add(bo, now, 0.4, 14.0);
-        a.maybeSave(now);   // ★ not 5 minutes since the last save… (a fresh instance has never saved: it writes)
-        b.maybeSave(now);
-        wefaxhist::History c(s.dir()); c.load();
-        double g = 0, st = 0; c.weights("nmf", now, g, st);
-        ok(st >= 8 - 1e-9 && c.regular("nmf", now), "two processes' saves add up (Boston strong now " + std::to_string(st) + " → regular)");
-        a.add(bo, now, 0.4, 14.0); a.maybeSave(now + 60);
-        wefaxhist::History d(s.dir()); d.load(); double g2 = 0, s2 = 0; d.weights("nmf", now, g2, s2);
-        ok(std::fabs(s2 - st) < 1e-9, "a change is not written again within 5 minutes (SD card)");
-        a.maybeSave(now + 301);
-        wefaxhist::History e(s.dir()); e.load(); double g3 = 0, s3 = 0; e.weights("nmf", now, g3, s3);
-        ok(s3 > st + 0.5, "…and is written after 5 minutes");
+        ok(count(s) == 1 && t->noiseDropped() == 0 && said.empty() && l.find("no picture found") == std::string::npos,
+           "a chart at −3 dB: saved as before, nothing logged (" + sc(t->lastNoise()) + ")");
     }
 }
 
@@ -361,8 +270,7 @@ int main() {
     synthetic();
     const int r = real();
     throughTap();
-    history();
-    std::printf("── 5. cost ──\n");
+    std::printf("── 4. cost ──\n");
     {
         const int H = 3000;
         auto p = speckle(H, 31); bars(p, H, 32);

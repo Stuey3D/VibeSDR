@@ -249,6 +249,9 @@ chart with structure in ANY region stays: partial charts, fades, a chart above a
    stands out of it.
 4. Per 128-px tile, the fraction of pixels with z > 6. The score is the best tile.
 
+> **Superseded 12-03:** z > 4 and kKeep 0.015, no station rule. See "The gate relaxed: a last-resort net" below. The
+> calibration that follows is the 12-02 gate's.
+
 Line-to-line correlation (the decoder's own chart test) was tried first. Steady stripes and periodic texture fool it,
 because they continue from line to line too. Correlation with column means removed separated the four examples, but on
 the whole gallery the thin-line charts and the noise overlapped. The "paper" fraction (pixels CRISP takes to white)
@@ -310,7 +313,11 @@ been freed by then.
 - The tap: a static page is not saved and is logged once. The same page at +14 dB is kept and flagged. (The station rule's tests are listed below.)
 - `test-bgdecode`'s listener-rule checks now feed chart-like lines.
 
-### Faint charts score like static: the station rule (b101, Stuart 12-03) — `vibe_wefax_history.h`
+### Faint charts score like static: the station rule (b101, Stuart 12-03) — `vibe_wefax_history.h` (REMOVED later on 12-03)
+
+> **Removed** with the relaxed gate below. `vibe_wefax_history.h` and its tests are gone. Existing galleries may still
+> hold a stale `.wefax-stations` file (+ `.lock`), which nothing reads now and which is safe to delete. This section
+> is kept as the record of what was tried.
 
 **What the clean-up found.** On 2026-12-03, 292 static pages were deleted from the three galleries (a safety copy is in
 `~/VibeSDR-test-audio/wefax-cleanup-2026-12-03/`). Eleven more pages scored below 0.008 but were kept by eye: six short
@@ -522,9 +529,74 @@ to either decoder, so they cannot stand in for the air. The live captures of the
 The gate (`vibe_wefax_noise.h` + the station rule) stays as a backstop. In the evidence here, the static it dropped no
 longer becomes a page in the first place. The pages it still sees are real charts, plus the five marked static pages a
 start tone or phasing began, which are rare. Relaxing it is now reasonable: for example, keep every page whose capture
-had its START from a start tone or phasing, and let the gate judge only toneless ones. That should be decided after a
-day of the new decoder on the RX888, with the hourly "begun out of the noise / abandoned" counts as the measure. This
-branch changes neither the gate nor the station rule.
+had its START from a start tone or phasing, and let the gate judge only toneless ones. This
+branch changes neither the gate nor the station rule. (Both were changed the same day: see the next section.)
+
+## The gate relaxed: a last-resort net (b101, Stuart 12-03) — `vibe_wefax_noise.h`
+
+Stuart: *"I don't like the dropping."* He wants faint real charts kept: Athens, Boston, Bangkok, and the grainy
+Northwood 4608 charts. He does not want a gallery full of static, and is not fussed about tiny Northwood strips. The
+decoder fix above means static should no longer reach the gate. On the RX888's first night with local15 it saved 30
+charts, all of them real. So the gate is now a **last-resort net**: it drops a page only when it has no structure at
+all.
+
+**What changed**
+- **The structure test counts z > 4, not z > 6** (`kZ`), and keeps at a best-tile fraction of **0.015** (`kKeep`, was
+  0.008). Nothing else in the measure changed: column and row means are removed, the 33-px line detector runs at 12
+  orientations, CFAR is per 32-row band, and the score is the best 128-px tile. The cost is the same, 255 ms for a
+  1809 × 3000 page on the M5.
+- **The station rule is gone** (`vibe_wefax_history.h`, the `.wefax-stations` file, its seeding thread and the
+  `toned_` flag). It existed only because the z > 6 test could not see faint charts. The z > 4 test sees every one
+  that a person kept, so history no longer has anything to add, and it was harmful both ways. It DROPPED faint charts
+  from stations heard well here: six Northwood strips, Pinneberg 3855, and Tokyo as "never heard". It also KEPT
+  static from stations heard badly: 74 of the 292 deleted pages, Boston 51 among them. It also cost a 68 s seed pass
+  on the RX888's gallery (perhaps 20 minutes on a Pi 2) and a file written on the SD card. A gate that never drops for
+  history can't be wrong about history.
+- **Kept as before:** a page with no structure from a capture that averaged +5 dB or more is kept, titled "no picture
+  found?", and logged "kept for review". Every drop writes one log line. Strips are still governed by the tap's own
+  rules: under 50 lines dropped; unmarked under 600 lines dropped; a strip under 64 lines is never judged.
+
+**Why z > 4.** The 12-03 note above says lower z "did not separate" faint charts from static. That is true, and it
+still does not separate them completely. But the question has changed. It is no longer "drop every static page"; it is
+"never drop a faint chart". At z > 4, every faint chart a person kept scores at least 0.0215, and most static pages
+score lower. Lower z was measured with the same pipeline at segment lengths 33 and 65, z of 3.5 to 6, and with or
+without the horizontal orientation and the dominant orientation. z > 4 with 33-px segments, all orientations, gave the
+fewest static pages above the faintest kept chart. An extra orientation-diversity test cut the static kept from 56 to
+about 40, but it needed a second threshold fitted to the same 18 charts, so it was left out.
+
+**Measured** (best tile; the scorer is `~/VibeSDR-test-audio/wefax-cleanup-2026-12-03/wefax_score.cpp`, built
+against this header):
+
+| set | pages | old gate (z > 6, 0.008, + station rule as seeded 12-03) | new gate (z > 4, 0.015) |
+|---|---|---|---|
+| eye-keeps, `wefax-noise-gate` KEEP (7 + the 11 that were RARE) | 18 | kept 10 (7 + Boston 99c6, Athens ×2), dropped 8 (six Northwood strips, Pinneberg 022b, Tokyo b7d9) | **kept 18**, dropped 0 (lowest: Tokyo 0.0215; next 0.0376) |
+| static labelled in `wefax-noise-gate` (DROP / STATIC) | 5 | dropped 3 (Boston 4057, 62e8, db7b); the two Northwood 8040 runs scored as static but were kept for review (+6 dB) | by structure, dropped 2 (8040 ×2: 0.009, 0.012), which are still kept for review at +6 dB; kept 3 (Boston 62e8 bars 0.034, 13072 db7b bars 0.028, Boston 4057 −12 dB bars 0.0173, which Stuart had marked "drop") |
+| static deleted 12-03 (`wefax-cleanup-2026-12-03`, CSV) | 292 | kept 74 (rare stations: Boston 51, Guangzhou 17, Athens 6), dropped 218 | kept 56, dropped 236 |
+| RX888 overnight on local15 (12-03 03:29–07:24) | 30 | kept 30 | **kept 30** (lowest 0.126; the 67-line 7878 strip scores 0.127 and is a real faint chart) |
+| RX888 gallery 11-30…12-02 (the 12-02 calibration set) | 708 | kept 431 | kept 488. Every page the old test kept is still kept; 57 of its drops are now kept |
+
+The 56 static pages that now pass are bars that start or stop part-way through the page, and moiré with a seam: Boston
+13, Kodiak 8, Northwood 6, Guangzhou 5, Charleville 5, Pinneberg 5, and 14 more. All of them came from the old
+decoder's toneless starts, which no longer happen. **The net's known give:** a texture STRONGER than the static (the
+synthetic 0.45 moiré, which scores 0.022) reads as structure and is kept. The decoder's zero-shift test stops it
+starting a chart in the first place.
+
+**Tests** (`test-wefax-noise`, 57 checks):
+- Synthetic pages:
+  - Dropped: static, bars, moiré as strong as the speckle, fades and a blank page.
+  - Kept: a chart, a **faint chart** (a third of the ink), a partial chart, a satellite picture and a chart under
+    bars.
+  - The stronger moiré is reported.
+- Every KEEP page in `wefax-noise-gate` scores as kept AND is saved through the tap from its own dial at −5 dB,
+  unmarked, with nothing logged. The DROP pages must drop. The STATIC pages (62e8, db7b, 4057) are reported, not
+  failed. `labels.txt`: RARE became KEEP; those three became STATIC.
+- The tap:
+  - Static is dropped with one log line, from any station, after a tone or not; the same page at +14 dB is kept for
+    review.
+  - A faint chart from Northwood at −8 dB is saved (the station rule used to drop these).
+  - A chart is saved.
+
+`test-bgdecode` and `test-gallery-snr-taps` pass unchanged.
 
 ## The vertical bars on Boston (and 7793, 9108, 10128, 10553, 12748, 13072 kHz) — in the SIGNAL, not our processing
 
