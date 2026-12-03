@@ -22081,7 +22081,7 @@ function knownTap(sig: KnownSignal) {
 }
 
 function toggle(id: string, apply: (on: boolean) => void, prefKey?: string, initial = false,
-                pushOnInit = true) {
+                pushOnInit = true, label?: (on: boolean) => string) {
   const el = $<HTMLButtonElement>(id);
   const saved = prefKey ? prefs()[prefKey] : undefined;
   /* ★★★ A SERVER-AUTHORITATIVE CONTROL MUST NOT READ ITS STATE FROM STORAGE AT ALL — not even as a
@@ -22097,7 +22097,8 @@ function toggle(id: string, apply: (on: boolean) => void, prefKey?: string, init
   let on = (pushOnInit && typeof saved === 'boolean') ? saved : initial;
   const run = (push: boolean) => {
     el.classList.toggle('on', on);
-    el.textContent = on ? 'ON' : 'OFF';
+    // ★ b101 a key with a NAME (AUTO) keeps it: outlined when off, lit when on, like SYNC — never "OFF" (Stuart 12-03)
+    el.textContent = label ? label(on) : on ? 'ON' : 'OFF';
     if (push) apply(on);
   };
   el.onclick = () => {
@@ -22409,8 +22410,7 @@ function buildMenu() {
     rememberAutoBw(on);   // ★★ b101 a press is the listener's choice — remembered between sessions
     setToggleTo('autoBwBtn', on, 'autobw', (v) => v ? 'AUTO BW ON' : 'AUTO BW OFF');
     syncBw();
-  }, 'autobw', srvAutoBw ?? false, /*pushOnInit=*/false);
-  $('bwAuto').textContent = 'AUTO';
+  }, 'autobw', srvAutoBw ?? false, /*pushOnInit=*/false, () => 'AUTO');
   segment('deemphSeg', 'tau', (us) => spec!.setDeemph(us * 1e-6), 'deemph');
 
   // ★★ UNCOMPRESSED AUDIO — the one control in this panel that is NOT a live setter. Every

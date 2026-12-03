@@ -350,7 +350,16 @@ export function initMobileControls(deps: MobileDeps) {
   //   each one below a thumb's width, and the card has no room for a second row without
   //   eating the waterfall it exists to control.
   function openModePicker() {
-    document.getElementById('mModeMenu')?.remove();
+    /* ★★★ b101 RE-OPENING MUST HAND THE BANDWIDTH ROW BACK FIRST (Stuart 12-03: "entered the demodulator menu again and
+     *  the entire bw selection has crashed out"). The row is MOVED into the menu, not copied; removing an open menu
+     *  without its close() took the row with it, and it was gone until a reload. Any menu that goes away returns it. */
+    const prev = document.getElementById('mModeMenu');
+    if (prev) {
+      const home = document.getElementById('bwHome');
+      const row = prev.querySelector('.bwRow');
+      if (home && row) home.appendChild(row);
+      prev.remove();
+    }
     const menu = document.createElement('div');
     menu.id = 'mModeMenu';
     menu.dataset.navscope = '';  // the pad's and keyboard's highlight moves within it (gamepad.ts)
