@@ -490,7 +490,7 @@ int main() {
      *  (~10 dB core S/N): music with audio to 5 kHz, then 30 s of talk (audio to 3 kHz), music, 45 s of talk, music.
      *  local15 dropped to 3.25–3.5 kHz in every link and lagged back in the next song. The gentle noise edge (a band's
      *  90th percentile over a minute) holds the music's width through the talk. A talk-only station still comes in —
-     *  to 3.5 kHz, never the 2.5 that only another station's signal may take it to. */
+     *  to ~3 kHz (Stuart: "say 3K"), never the 2.5 that only another station's signal may take it to. */
     {
         auto run = [&](bool talkOnly) {
             struct Seg { double secs, top; char k; } segs[] = { {60, 5000, 'M'}, {30, 3000, 'S'}, {45, 5000, 'M'}, {45, 3000, 'S'}, {40, 5000, 'M'} };
@@ -514,7 +514,7 @@ int main() {
                     std::get<0>(dj) / 1000, std::get<1>(dj) / 1000, std::get<2>(dj) / 1000, std::get<3>(dj), std::get<4>(talk) / 1000);
         ok(std::get<2>(dj) >= std::get<0>(dj) && std::get<3>(dj) == 0, "a DJ's talk between songs does not pull the edge in (0 moves through two links)");
         ok(std::get<0>(dj) >= 4500, "…and the songs keep their treble (≥ 4.5 kHz)");
-        ok(std::get<4>(talk) >= 3500 && std::get<4>(talk) <= 4000, "a talk-only weak station still comes in — to 3.5 kHz, not 2.5");
+        ok(std::get<4>(talk) >= 3000 && std::get<4>(talk) <= 3500, "a talk-only weak station still comes in — to ~3 kHz, not 2.5");
     }
     /* ★★ b101 SANDWICHED (Stuart 12-03: "that station that had Panjab just above and another super strong one below it —
      *  the 2.5 really isolated it well"). Two stations 9 kHz either side mirror each other: the WHOSE-BAND test (the two
@@ -591,6 +591,19 @@ int main() {
             const Tr am = trace(ea, 10, true);
             std::printf("   549 kHz AM (envelope) from 7 kHz: %.2f…%.2f kHz, %d moves\n", am.mn / 1000, am.mx / 1000, am.moves);
             ok(am.mn == 4500.0f && am.mx == 4500.0f, "549 AM: one symmetric cut at the neighbour's wall, 4.5 kHz throughout");
+        }
+        /* 540 kHz by day (Stuart 12-03 11:52: "a signal this weak should drop to say 3K" — local17 showed 7.5 kHz, walled
+         *  only by 531/549's carriers): the programme barely over the noise (1.5–3.5 kHz p90 −1…−3 dB). From the listener's
+         *  7 kHz it must come in to ~3 kHz promptly (≤ 15 s) and stay. */
+        const auto a540 = load(dir + "/am-autobw-weak-540/mw_540000_48000.cu8", 240);
+        if (a540.size() < (size_t)(200 * FS)) std::printf("   540 kHz capture: NOT RUN (not found under %s)\n", dir.c_str());
+        else {
+            const auto e = edgesOf(a540, M::SAM, 14000);
+            const Tr up = trace(e, 15, true), lo = trace(e, 15, false);
+            std::printf("   540 kHz SAM (weak, day) from 7 kHz: at 15 s %.2f / %.2f kHz; 15 s → end lower %.2f…%.2f, upper %.2f…%.2f, %d+%d moves\n",
+                        e[14].first / 1000, e[14].second / 1000, lo.mn / 1000, lo.mx / 1000, up.mn / 1000, up.mx / 1000, lo.moves, up.moves);
+            ok(lo.mx <= 3250 && up.mx <= 3250 && lo.mn >= 3000 && up.mn >= 3000 && lo.moves + up.moves == 0,
+               "540: a station barely over the noise comes in to ~3 kHz within 15 s of the tune and stays (local17: 7.5 kHz)");
         }
         const auto a630 = load(dir + "/am-autobw-spikes-630/mw_630000_48000.cu8", 120);
         if (a630.size() < (size_t)(100 * FS)) std::printf("   630 kHz capture: NOT RUN (not found under %s)\n", dir.c_str());

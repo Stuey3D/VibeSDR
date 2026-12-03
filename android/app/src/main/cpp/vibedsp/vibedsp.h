@@ -3067,7 +3067,7 @@ private:
     void findSpurs_();
     void findNeighbours_(const double* Pl, const double* Pu, double floorP, int nb);
     double noiseEdgeOf_(const double* S, const double* Nl, const double* Nu, int nb);
-    static constexpr double kNoiseFloorHz = 3500.0;   // the noise edge's floor (walls keep autoMin_'s 2.5 kHz)
+    static constexpr double kNoiseFloorHz = 3000.0;   // the noise edge's floor (walls keep autoMin_'s 2.5 kHz); Stuart 12-03: "say 3K"
     float autoMin_ = 0.0f, autoMax_ = 0.0f, autoStart_ = 0.0f;
     float tgt_[2] = {0, 0}, app_[2] = {0, 0};   // [0] lower, [1] upper: AUTO's verdict, and the edge applied (glides to it)
     float wExt_[2] = {0, 0}; int wVotes_[2] = {0, 0}, wDir_[2] = {0, 0}, holdDec_ = 0; bool wFirst_ = true;
@@ -3095,6 +3095,8 @@ private:
     std::vector<float> nHist_; int nHistPos_ = 0, nHistFill_ = 0;
     float noiseEdge_ = 0.0f;                    // the noise verdict (Hz, held between its two bars), 0 = not yet
     float noiseHissDb_ = -99.0f;                // the hiss it would cut against the programme kept, dB
+    float midP90Db_ = 99.0f;                    // 1.5–3.5 kHz bands' p90 S/N (median), dB: a whole sideband this weak acts sooner
+    static constexpr float kWeakMidDb = 6.0f;
     static constexpr float kHissDb = -25.0f;    // under this the cut is not worth making (a strong station stays wide)
     /* per band, the two sides' 0.1 s band powers in 2 s blocks (sums, squares, cross), and per block their correlation
      *  and each side's spread (var/mean²), averaged over ~16 s of blocks — in blocks, so a level STEP (a neighbour going
