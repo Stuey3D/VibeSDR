@@ -21418,9 +21418,14 @@ async function galAdminSignIn(): Promise<void> {
   if (!pw) { msg.textContent = 'Enter the admin password.'; return; }
   go.disabled = true; msg.textContent = 'Checking…';
   try {
-    const q = await resolveAdminOverride(P(''), pw);
+    // ★ The challenge and the proof must reach the SAME process: the nonce store is per process. P('') at the
+    //   server root is '' (the page's own origin, through the Worker) while P('/vibeserver/admin-ticket') is the
+    //   direct data origin — two routes that can land on different processes, so a right password read as wrong
+    //   (Stuart 12-03 on the RX888: "admin ticket refused"). Both now take one base.
+    const base = P('/x').slice(0, -2);
+    const q = await resolveAdminOverride(base, pw);
     if (!q) { msg.textContent = 'This server has no admin password set.'; return; }
-    const r = await fetch(P(`/vibeserver/admin-ticket?${q}`), { cache: 'no-store' });
+    const r = await fetch(`${base}/vibeserver/admin-ticket?${q}`, { cache: 'no-store' });
     if (!r.ok) {
       msg.textContent = r.status === 401 ? 'Wrong admin password — or too many attempts; wait a moment and try again.'
         : r.status === 404 ? 'This server has no admin password set.' : 'This server cannot issue an admin session.';
