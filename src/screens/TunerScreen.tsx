@@ -52,6 +52,7 @@ import { canListenSecond, claimNative, releaseNative, dualSupported, foregroundE
          takeParked, useDualShape, dualScreenOf } from '../services/dualServer';
 import { dualEligible, secondServerHint } from '../services/dualMix';
 import DualServerCard from '../components/DualServerCard';
+import { psAsName, psDisplay, psPlaceholder } from '../utils/psPlaceholder';   // ★ "* RDS * (No Station Name)" (12-03)
 
 // FM-DX Webserver tuner screen (v7). Single shared hardware tuner: server-side
 // demod + RDS, native MP3 audio. No waterfall — station/RDS panels fill the top,
@@ -188,6 +189,9 @@ export default function TunerScreen({ route, navigation }: Props) {
   // on the vintage dial, persisted per server. Accumulate in a ref, flush to state
   // + storage debounced.
   const [dialStations, setDialStations] = useState<DialStation[]>([]);
+  /** ★ What the dial DRAWS: a pinned placeholder PS labelled ("* RDS * (No Station Name)", 12-03); the stored names stay raw. */
+  const dialShown = useMemo(() => dialStations.map((d) => (psPlaceholder(d.name) && d.name.trim() ? { ...d, name: psDisplay(d.name) } : d)),
+                            [dialStations]);
   const dialMapRef = useRef<Map<number, DialStation>>(new Map());
   const dialFlushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const DIAL_KEY = dialKeyFor(baseUrl);
@@ -203,6 +207,8 @@ export default function TunerScreen({ route, navigation }: Props) {
     // different broadcaster — replace it, don't merge, or the dial keeps
     // showing whoever used to be there.
     const displaced = !!(prev && prev.pi && pi && prev.pi !== pi);
+    // ★ An encoder-default PS ("* RDS *", 12-03) never replaces a real name already pinned for the same station.
+    if (prev && !displaced && psPlaceholder(n) && !psPlaceholder(prev.name)) return;
     const unchanged = !!prev && !displaced && prev.name === n && (!pi || prev.pi === pi);
     if (unchanged && now - (prev!.lastHeard ?? 0) < TOUCH_MS) return;  // no spam while parked
     dialMapRef.current.set(freqHz, { freqHz, name: n, lastHeard: now, pi: pi || prev?.pi });
@@ -551,7 +557,7 @@ export default function TunerScreen({ route, navigation }: Props) {
         // Lock-screen card: "STATION · 89.2" (freq beside the RDS name), or just
         // the frequency until RDS locks. Deduped so we don't spam the card.
         const mhz = (s.freqHz / 1e6).toFixed(1);
-        const psName = s.ps?.trim();
+        const psName = psDisplay(s.ps);   // ★ a placeholder PS labelled (12-03)
         const npTitle = psName ? `${psName} · ${mhz}` : `${mhz} MHz`;
         if (npTitle !== lastNpTitle.current) {
           lastNpTitle.current = npTitle;
@@ -664,7 +670,7 @@ export default function TunerScreen({ route, navigation }: Props) {
   // ── Station logo (radio-browser, EXACT-name match only so we never show the
   //    wrong station's logo). Use the transmitter's full station name — far
   //    better than the truncated RDS PS. Monogram when there's no confident hit. ──
-  const logoName = st?.tx?.tx?.trim() || st?.ps?.trim() || '';
+  const logoName = st?.tx?.tx?.trim() || psAsName(st?.ps);   // ★ never a logo search for "* RDS *" (12-03)
   const logoIso = countryOf(st);
   useEffect(() => {
     const key = `${logoName}|${logoIso}`;
@@ -1145,7 +1151,7 @@ export default function TunerScreen({ route, navigation }: Props) {
 
   /* ★★ V12 TWO SERVERS AT ONCE — this screen's part (src/services/dualServer.ts), as SDRScreen's.
    *  ★ Its card facts — the frequency, the station — are copied into the pairing while it is in front. */
-  const dualPs = st?.ps?.trim() ?? '';
+  const dualPs = psDisplay(st?.ps);   // ★ a placeholder PS labelled (12-03)
   useEffect(() => {
     if (!dualMyId || dualShape.phase === 'off') return;
     noteStatus(dualMyId, { freqHz: displayFreq, mode: 'WFM', station: dualPs, name: instanceName ?? 'FM-DX',
@@ -1216,7 +1222,9 @@ export default function TunerScreen({ route, navigation }: Props) {
     const ann = { tp: !!st.tp, ta: !!st.ta, af: (st.af?.length ?? 0) > 0 };
     const sig = `${pi}|${name}|${rt}|${flag ?? ''}|${logo ?? ''}|${+ann.tp}${+ann.ta}${+ann.af}`;
     if (sig !== vtsLastRef.current) { vtsLastRef.current = sig; vtsKeyRef.current++; }
-    return { key: vtsKeyRef.current, name, rt: rt || undefined, id: pi || undefined, idLabel: 'PI',
+    // ★ The plain strip labels a placeholder PS ("* RDS * (No Station Name)"); a VFD draws `name` as received (12-03).
+    const nameShown = psPlaceholder(name) && name ? psDisplay(name) : undefined;
+    return { key: vtsKeyRef.current, name, nameShown, rt: rt || undefined, id: pi || undefined, idLabel: 'PI',
              kind: 'station-on', hold: true, badge: 'RDS', flag, logoUrl: logo ?? undefined, annunciators: ann };
   }, [st, logo]);
   const sigNorm = Math.min(1, Math.max(0, (st?.sig ?? 0) / 70));
@@ -1355,7 +1363,7 @@ export default function TunerScreen({ route, navigation }: Props) {
           freqHz={displayFreq}
           loHz={fmLo}
           hiHz={fmHi}
-          stations={dialStations}
+          stations={dialShown}
           onTune={onDialTune}
           theme={theme}
           ink={dialInk}
@@ -1411,7 +1419,7 @@ export default function TunerScreen({ route, navigation }: Props) {
           <View style={[styles.idLogo, big && { width: lay.logoBox, height: lay.logoBox, borderRadius: Math.round(lay.logoBox * 0.15) }]}>
             {logo
               ? <Image source={{ uri: logo }} style={[styles.idLogoImg, big && { width: lay.logoBox - 4, height: lay.logoBox - 4 }]} resizeMode="contain" {...LOGO_DECODE} />
-              : <Text style={[styles.monogram, big && { fontSize: Math.round(22 * lay.logoBox / LOGO_BOX_COMPACT) }]} numberOfLines={1} adjustsFontSizeToFit>{(st?.ps?.trim() || '··').slice(0, 3).toUpperCase()}</Text>}
+              : <Text style={[styles.monogram, big && { fontSize: Math.round(22 * lay.logoBox / LOGO_BOX_COMPACT) }]} numberOfLines={1} adjustsFontSizeToFit>{(psAsName(st?.ps) || '··').slice(0, 3).toUpperCase()}</Text>}
           </View>
           <View style={[styles.idSide, styles.idSideRight]}>
             <View style={[styles.idAnn, big && { gap: Math.round(6 * cs) }]}>
