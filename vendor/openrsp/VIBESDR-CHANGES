@@ -38,3 +38,11 @@ file, and each leaves upstream behaviour unchanged unless the option is set:
 
 How VibeServer builds it: vibeserver/CMakeLists.txt, section "OpenRSP". docs/OPENRSP-BUNDLE-PLAN.md
 gives the reasoning, and covers each platform.
+
+5. VibeSDR change (2026-12-03) — RSPdx HDR: fsChanged on entering/leaving HDR, and a warning when HDR runs at an fs
+   its down-converter is not built for. Behaviour is unchanged except that fsChanged is raised on the first packet
+   after the HDR down-converter state flips.
+   - src/core/device/rspdx/RspdxDevice.h / .cpp — lastHdrDsp_; applyDspRequests() forces fsChanged on a flip.
+   - src/core/device/rspdx/RspdxProtocol.cpp — configureDownConverter(): one warning on entering HDR at fs ≠ 6/8 MHz.
+   Offered upstream as docs/openrsp-patches/0001-rspdx-flag-fsChanged-when-HDR-changes-the-delivered-.patch
+   (paths relative to the OpenRSP source root). Found on Sloper's RSPdx (MW / 160 m lock-up with HDR on).
