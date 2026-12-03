@@ -3250,7 +3250,7 @@ export default function SDRScreen({ route, navigation }: Props) {
   const [drmTall, setDrmTall] = useState(false);
   useEffect(() => { AsyncStorage.getItem('lsv_drm_tall').then(v => { if (v === '1') setDrmTall(true); }).catch(() => {}); }, []);
   const onDrmTall = useCallback((v: boolean) => { setDrmTall(v); AsyncStorage.setItem('lsv_drm_tall', v ? '1' : '0').catch(() => {}); }, []);
-  // ★★ V12 (Stuart 12-03): RAW / BLENDED for an out-of-spec PS station — this listener's own audio, remembered on the device
+  // ★★ V12 (Stuart 12-03): RAW / CORRECTED for an out-of-spec PS station — this listener's own audio, remembered on the device
   const [drmPsRaw, setDrmPsRaw] = useState(false);
   const drmPsRawRef = useRef(false);
   useEffect(() => { AsyncStorage.getItem('lsv_drm_ps_raw').then(v => { if (v === '1') { drmPsRawRef.current = true; setDrmPsRaw(true); client.current?.initDrmPsRaw?.(true); } }).catch(() => {}); }, []);

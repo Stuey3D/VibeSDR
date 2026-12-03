@@ -61,8 +61,8 @@ export interface DrmPanelProps {
   iqAt?: number;
   /** ★ The Signal pane opened / closed — the server sends the constellation only while it is open (DabPanel's onSignalPane). */
   onSignalPane?: (open: boolean) => void;
-  /** ★★ V12 (Stuart 12-03): this listener's RAW / BLENDED choice for an out-of-spec PS station (the note shows only while
-   *  the server says it is folding one — services/drm.ts psNote). Their own audio; the screen remembers it. */
+  /** ★★ V12 (Stuart 12-03): this listener's RAW / CORRECTED choice for an out-of-spec PS station (the note shows only while
+   *  the server says it is correcting one — services/drm.ts drmPsNote). Their own audio; the screen remembers it. */
   psRaw?: boolean;
   onPsRaw?: (raw: boolean) => void;
 }
@@ -208,8 +208,8 @@ export default function DrmPanel({ state, bottomOffset, topLimit, topSafe, tall:
                   <View style={s.psKeys} accessibilityRole="radiogroup" accessibilityLabel="DRM stereo">
                     <DecoderKey label="RAW" active={!!psRaw} onPress={() => onPsRaw(true)}
                                 accessibilityLabel="Raw: the station's audio exactly as decoded" />
-                    <DecoderKey label="BLENDED" active={!psRaw} onPress={() => onPsRaw(false)}
-                                accessibilityLabel="Blended: folded to the middle, the default" />
+                    <DecoderKey label="CORRECTED" active={!psRaw} onPress={() => onPsRaw(false)}
+                                accessibilityLabel="Corrected: re-centred, the default" />
                   </View>
                 )}
               </View>

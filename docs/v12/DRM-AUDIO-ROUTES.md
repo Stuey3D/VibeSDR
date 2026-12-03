@@ -385,17 +385,37 @@ numbers).
 - **5955 sends id 0 with PAN pinned at +7 (the end stop) in every band, in every frame.** FAAD2 follows the spec
   (clause 5.7.4.4 and the Annex I tables) and plays it 10 dB left. Stock and our patched build give the same result.
   The encoder most likely holds PAN as 0..14 with 7 = centre.
-- **What we do (`DrmPsBalanceGuard`, `vibe_drm_audiodec.h`).** This applies only to a PS service (audio mode 1). The
-  guard watches the balance over about 3 s, held for 2 s. Past 6 dB it crossfades to (L+R)/2, which is the mono core,
-  because the two PAN gains sum to 2. Under 3 dB it crossfades back. A centred PS station passes bit for bit. Plain
-  stereo (audio mode 2) is never touched. Covered by `vibeserver/test-drm-ps-balance.cpp`.
-- **RAW / BLENDED, each listener's own choice (Stuart, 12-03).** While the guard folds, the report carries
-  `"psBlend":true`. The DRM box (web and app) then shows, under the audio line: "Station broadcasting stereo out of
-  spec — blended to mono. Listen to unmodified audio [RAW / BLENDED]".
-  - BLENDED is the default. The choice is remembered on the device (`vibe.drmPsRaw` / `lsv_drm_ps_raw`) and sent as
-    `{"type":"drm_ps","raw":0|1}`.
-  - One decode serves both: the decoder hands back its own audio plus the guard's fold weight per frame, and
-    `DrmListener::takePcm` folds it.
+- **What we do (Stuart, 12-03: re-centre, no makeup; `vibe_drm_audiodec.h` `DrmFaad`).** PS services only:
+  1. **Re-centre.** FAAD2 patch `0011-drm-ps-pan-offset` adds `NeAACDecDrmPsPan` (the frame's PAN indices) and
+     `NeAACDecSetDrmPsPanOffset` (added where PAN is applied; the decoded indices are untouched, so delta decoding is
+     unaffected). With the offset at 0 the output is bit for bit the same.
+     - `DrmPsPinWatch` looks for DRM PS with PAN pinned at ±7 for 2 s: band 0 at the end stop and the bands' mean within
+       1.5 of it.
+     - When it finds that, a second FAAD2 decoder opens with PAN offset 7 the other way. Once that decoder has produced
+       3 good frames, the output crossfades to it over 0.5 s.
+     - The first decoder carries on untouched: it is RAW.
+     - On 5955, the re-centre takes over 2.0 s in: +0.08 dB L−R, correlation 0.991 (stereo and ambience kept).
+  2. **Fallback, "blended to mono".** Any other balance held past 6 dB for 2 s is folded to (L+R)/2
+     (`DrmPsBalanceGuard`). The PAN gains sum to 2, so that is the mono core. It crossfades back under 3 dB. It stands
+     aside while a pin is timed or re-centring, then judges the re-centred audio. A FAAD2 without patch 0011
+     (`VIBE_FAAD_DRM_PS_PAN` undefined) gets only this.
+  3. **No level makeup** (Stuart: RAW was already "far too loud and distorted").
+     - The corrected audio is about 1.2 dB below RAW's total power: −10.3 vs −9.2 dBFS on 5955.
+     - Re-centring alone does exceed full scale, because the station's own core peaks at +4.2 dBFS (597 samples in
+       170 s).
+     - Corrected frames are therefore hard-clipped at full scale, which the 16-bit conversion would do anyway.
+       Frames with no correction are never touched.
+  - A centred PS station, an MPEG-PS station and every mono, stereo and SBR service pass bit for bit. Covered by
+    `vibeserver/test-drm-ps-balance.cpp`.
+- **RAW / CORRECTED, each listener's own choice (Stuart, 12-03).** While a correction runs, the report carries
+  `"psFix":"recentre"` or `"psFix":"mono"`. The DRM box (web and app) then shows, under the audio line:
+  - re-centre: "Station broadcasting stereo out of spec — re-centred. Listen to unmodified audio [RAW / CORRECTED]";
+  - fallback: "… — blended to mono. …".
+
+  CORRECTED is the default. The choice is remembered on the device (`vibe.drmPsRaw` / `lsv_drm_ps_raw`) and sent as
+  `{"type":"drm_ps","raw":0|1}`.
+  - The receiver keeps both streams frame for frame (`DrmListener::takePcm`).
   - On a range-locked radio each listener's receiver plays their choice.
   - On a shared dial the RAW listeners get a stream of their own (`drmRawEnc_`, encoded only while one is on).
-    Everyone else carries on with the blended one.
+- **CPU.** The second FAAD2 decoder runs only while re-centring. On a Pi 2, the HE-AAC decode cost (~1.3 % of a core)
+  doubles for such a station.

@@ -383,7 +383,7 @@ export class VibeServerAdapter implements SDRBackend {
   dabService(sid: number): void { this.vibe.dabService(sid); }
   dabScopes(on: boolean): void { this.vibe.dabScopes(on); }
   drmScopes(on: boolean): void { this.vibe.drmScopes(on); }
-  setDrmPsRaw(raw: boolean): void { this.vibe.setDrmPsRaw(raw); }   // ★ V12 DRM RAW / BLENDED
+  setDrmPsRaw(raw: boolean): void { this.vibe.setDrmPsRaw(raw); }   // ★ V12 DRM RAW / CORRECTED
   initDrmPsRaw(raw: boolean): void { this.vibe.initDrmPsRaw(raw); }
   freedvSub(sub: import('./freedv').FreeDvChoice | null, sb?: import('./freedv').FreeDvSideband | null): void { this.vibe.freedvSub(sub, sb); }   // ★ V12 FreeDV
   m17Status(): void { this.vibe.m17Status(); }   // ★ V12 M17

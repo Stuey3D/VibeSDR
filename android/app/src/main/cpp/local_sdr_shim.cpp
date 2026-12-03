@@ -11696,8 +11696,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     };
     std::mutex fxStreamsMtx_;
     std::map<std::string, std::unique_ptr<FxStream>> fxStreams_;
-    /** ★★ V12 DRM, Stuart 12-03: the sessions that chose RAW for a parametric-stereo station the server is folding to the
-     *  middle (DrmPsBalanceGuard; {"type":"drm_ps","raw":1}). Everyone else hears it BLENDED, the default. clientMtx. On
+    /** ★★ V12 DRM, Stuart 12-03: the sessions that chose RAW for an out-of-spec parametric-stereo station the server is
+     *  correcting (DrmFaad re-centre / fold; {"type":"drm_ps","raw":1}). Everyone else hears it CORRECTED, the default. clientMtx. On
      *  the shared dial the RAW listeners get their own stream (drmRawEnc_, made only while one of them is on); on a
      *  range-locked radio each listener's receiver is their own (ClientDsp::drmPsRaw). */
     std::set<std::string> drmPsRawSessions_;
@@ -24070,7 +24070,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         if (socks.empty()) return;
 
         // ★★ V12 DRM (Stuart 12-03): the listeners who chose RAW for a station the PS balance guard folds get the decoder's
-        //    own audio on a stream of their own; everyone else carries on below with the BLENDED one
+        //    own audio on a stream of their own; everyone else carries on below with the CORRECTED one
         if (!drmRawBuf.empty() && data == drmBuf.data()) {
             std::vector<std::shared_ptr<net::Socket>> rawSocks, rest;
             {
@@ -27640,7 +27640,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
          *  and the receiver only copies them while one has. Asking grants nothing: it is a picture of the signal this socket
          *  already hears. */
         /* ★★ V12 DRM, Stuart 12-03: {"type":"drm_ps","raw":0|1} — this listener's own choice for a parametric-stereo station
-         *  whose PAN pins it to one side (the report's "psBlend"): BLENDED (0, the default — folded to the middle) or RAW (1 —
+         *  being corrected (the report's "psFix"): CORRECTED (0, the default — re-centred, or folded to mono) or RAW (1 —
          *  exactly as the decoder made it). Like NR, a listener's choice for their own audio: it changes nobody else's. */
         if (type == "drm_ps") {
             double raw = 0; jsonNum(msg, "raw", raw);

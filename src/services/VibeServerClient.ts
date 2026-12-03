@@ -155,8 +155,8 @@ export class VibeServerClient extends VibeServerWsClient {
   private drmScopesOn = false;
   private drmScopesSaidAt = 0;
   private drmIqAt = 0;
-  /** ★★ V12 (Stuart 12-03): this listener hears an out-of-spec PS station RAW rather than BLENDED (the default) — their own
-   *  audio only. Said on a press, on the first report that carries psBlend, and restated while RAW (a reconnect). */
+  /** ★★ V12 (Stuart 12-03): this listener hears an out-of-spec PS station RAW rather than CORRECTED (the default) — their own
+   *  audio only. Said on a press, on the first report that carries psFix, and restated while RAW (a reconnect). */
   private drmPsRawOn = false;
   private drmPsSaidAt = 0;
   setDrmPsRaw(raw: boolean) {
@@ -574,7 +574,7 @@ export class VibeServerClient extends VibeServerWsClient {
           this.drmScopesSaidAt = now;
           this.sendSpectrum({ type: 'drm_scopes', on: 1 });
         }
-        if (msg.psBlend === true && (this.drmPsRawOn || this.drmPsSaidAt === 0) && now - this.drmPsSaidAt > 20000) {
+        if ((msg.psFix === 'recentre' || msg.psFix === 'mono') && (this.drmPsRawOn || this.drmPsSaidAt === 0) && now - this.drmPsSaidAt > 20000) {
           this.drmPsSaidAt = now;   // ★ the first report says the choice either way; RAW is restated (a reconnect)
           this.sendSpectrum({ type: 'drm_ps', raw: this.drmPsRawOn ? 1 : 0 });
         }

@@ -8,7 +8,7 @@
 //    codec. When the server cannot play the codec, its own sentence says why — prominently, because silence with no
 //    reason reads as a broken receiver (AGENTS.md: the user concludes the FEATURE is broken).
 
-import { DRM_IQ_COLOURS, DRM_IQ_ORDER, DRM_IQ_TIP, DRM_PS_NOTE, drmIqLegend, drmQamGrid, type DrmIq } from '../../../src/services/drm';
+import { DRM_IQ_COLOURS, DRM_IQ_ORDER, DRM_IQ_TIP, drmPsNote, drmIqLegend, drmQamGrid, type DrmIq } from '../../../src/services/drm';
 import { DRM_SNR_EXPLAIN } from '../../../src/utils/drmQuality';
 
 export interface DrmState {
@@ -27,17 +27,16 @@ export interface DrmState {
   /** ★★ V12 (2026-10-29): this listener's zoom can retune the radio — an RTL with the IF filter on Auto, not range-locked
    *  (local_sdr_shim.cpp drmZoomMovesRadio). The SERVER says so; absent from an older server = no note. */
   zoomMovesRadio?: boolean;
-  /** ★★ V12 (Stuart 2026-12-03): the station sends parametric stereo out of spec (its PAN pins it to one side) and the
-   *  server is folding it to the middle (vibe_drm_audiodec.h DrmPsBalanceGuard). Present only while it is. Each listener
-   *  chooses BLENDED (the default) or RAW for their own audio: {"type":"drm_ps","raw":0|1}. */
-  psBlend?: boolean;
+  /** ★★ V12 (Stuart 2026-12-03): an out-of-spec PS station being corrected — 'recentre' or 'mono' (src/services/drm.ts).
+   *  Present only while it is. Each listener chooses CORRECTED (the default) or RAW: {"type":"drm_ps","raw":0|1}. */
+  psFix?: 'recentre' | 'mono';
 }
-/** ★★ The note under the audio line while the server folds an out-of-spec PS station (psBlend): Stuart's words, and the
- *  listener's own RAW / BLENDED keys (data-drmps — main.ts handles the press). Shared with the app (DrmPanel.tsx). */
-export function drmPsNoteHtml(raw: boolean): string {
-  return `<div class="drmPsNote" role="note"><span>${DRM_PS_NOTE}</span> <span class="drmPsKeys" role="group" aria-label="DRM stereo">`
+/** ★★ The note under the audio line while the server corrects an out-of-spec PS station (psFix): Stuart's words (the app's
+ *  too — drmPsNote), and the listener's own RAW / CORRECTED keys (data-drmps — main.ts handles the press). */
+export function drmPsNoteHtml(note: string, raw: boolean): string {
+  return `<div class="drmPsNote" role="note"><span>${esc(note)}</span> <span class="drmPsKeys" role="group" aria-label="DRM stereo">`
     + `<button type="button" class="btn${raw ? ' on' : ''}" data-drmps="raw" aria-pressed="${raw}" title="The station's audio exactly as decoded">RAW</button>`
-    + `<button type="button" class="btn${raw ? '' : ' on'}" data-drmps="blend" aria-pressed="${!raw}" title="Folded to the middle (the default)">BLENDED</button></span></div>`;
+    + `<button type="button" class="btn${raw ? '' : ' on'}" data-drmps="fix" aria-pressed="${!raw}" title="Corrected (the default)">CORRECTED</button></span></div>`;
 }
 
 /** ★★ The one case where a zoom can still knock DRM off its lock (Stuart, 2026-10-29: "when auto IF is detected on an RTL
@@ -99,7 +98,7 @@ export function drmRender(host: HTMLElement, s: DrmState | null, psRaw = false):
       parts.push(`<div class="drmCodec"><span class="drmLight${s.playable ? ' on' : ' off'}" title="${s.playable ? 'Playing' : 'Not playable here'}">Audio</span> ${codec}`
                + `${s.decoder ? ` <span class="drmDec">via ${esc(s.decoder)}</span>` : ''}</div>`);
     }
-    if (s.psBlend && s.playable) parts.push(drmPsNoteHtml(psRaw));
+    { const n = drmPsNote(s); if (n) parts.push(drmPsNoteHtml(n, psRaw)); }
     if (!s.playable && s.why) parts.push(`<div class="drmWhy" role="status">${esc(s.why)}</div>`);
     const small = [typeof s.offsetHz === 'number' ? `offset ${s.offsetHz >= 0 ? '+' : ''}${s.offsetHz.toFixed(1)} Hz` : '',
                    s.utc ? `station clock ${esc(s.utc)} UTC` : '',
