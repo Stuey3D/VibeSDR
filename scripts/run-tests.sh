@@ -2736,6 +2736,13 @@ else
   echo '   not run — needs VIBESERVER_BIN and libcodec2 (apt install libcodec2-1.2 / brew install codec2) or RADE (build-rade.sh)'; notrun=$((notrun+1))
 fi
 
+# ★★ b101 THE PASSBAND READOUT FOLLOWS THE FILTER (Stuart 12-03: "stuck on 2.7 when it was actually 4.3"): a slider drag, a
+#     drag under AUTO, the server's AUTO report and a mode change — the Lower / Upper blocks always say the filter in force.
+#     Headless Edge (--mute-audio), this tree's web/dist; NOT RUN without VIBESERVER_BIN.
+printf '\n\033[1m── the passband readout follows the filter (web) ──\033[0m\n'
+node scripts/test-web-bw-readout.mjs; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+
 # ★★★ V12 M17 AS A MODE (vibe_m17.h, docs/v12/M17.md): the real server on a fake rtl_tcp replaying test-m17's synthetic clip
 #     (our own M17 transmitter from the spec on 433.425 MHz: a voice over with META text, then an SMS, on a 10 s loop): the
 #     offer, the report (callsigns, kind, text, the SMS), Codec 2 speech on the audio socket, silence between overs, a

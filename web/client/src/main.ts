@@ -4702,6 +4702,11 @@ function renderFrame(frameTs: number) {
    *  under AUTO the passband drawn is the one AUTO is applying (shownEdges — the same edges the sliders and the edge labels
    *  show), not the listener's ceiling. */
   const heard = shownEdges({ low: spec.bandwidthLow, high: spec.bandwidthHigh }, autoOn(), bwAutoState);
+  /* ★★ b101 (Stuart 12-03: "stuck on 2.7 when it was actually 4.3") THE READOUT CAN NEVER LAG THE FILTER. The Lower / Upper
+   *  labels, the sliders and their values were painted only by syncBw(), and the passband changes by a dozen doors that do
+   *  not all call it (a slider drag — applyBw; the server's AUTO report; a shared dial's adopt; a VFO A/B swap). The drawn
+   *  passband above reads the state every frame; now the readout does too: whenever what it shows from has changed. */
+  if (bwReadoutKey() !== bwShownKey) syncBw();
   const pb = passbandDrawn(heard.low, heard.high);   // ★ with hysteresis + a glide (Stuart: "so it doesnt constantly wobble")
   wf.filterLow = wide ? wide.lo : bp ? bp[0] : skim ? -segW / 2 : pb.low;
   wf.filterHigh = wide ? wide.hi : bp ? bp[1] : skim ? segW / 2 : pb.high;
@@ -23103,8 +23108,13 @@ function restateAutoBw(server: boolean | undefined) {
 function autoOffForDrag() {
   if (!autoOn() || !spec) return;
   spec.setAutoBw(false);
+  /* ★★ b101 (Stuart 12-03, the readout "stuck"): the drag IS a press. setToggleTo ignores a change for 4 s after a press of
+   *  the key (so a server echo cannot undo it) — so a drag within 4 s of pressing AUTO sent AUTO off to the server and left
+   *  the key lit and the readout saying "Auto" over the listener's own width. The drag is now the latest press. */
+  for (const id of ['bwAuto', 'autoBwBtn']) recentPress.delete(id);
   setToggleTo('bwAuto', false, 'autobw', () => 'AUTO');
   setToggleTo('autoBwBtn', false, 'autobw', (v) => v ? 'AUTO BW ON' : 'AUTO BW OFF');
+  for (const id of ['bwAuto', 'autoBwBtn']) recentPress.set(id, Date.now());
 }
 
 function fmtHz(hz: number): string {
@@ -23172,6 +23182,17 @@ function syncBw() {
                                   cutting: autoOn() && !!bwAutoState?.on && !!bwAutoState?.cut };
   }
   { const rd = document.getElementById('mBwRead'); if (rd && !rd.hidden) rd.hidden = true; }
+  bwShownKey = bwReadoutKey();
+}
+/** ★ for the drivers (scripts/test-web-bw-readout.mjs): the readout drawn at the edges, and the passband it stands on */
+(window as any).__vibeEdgeInfo = () => (wf ? { info: wf.edgeInfo, low: spec?.bandwidthLow, high: spec?.bandwidthHigh } : null);
+/** ★★ b101 everything the passband readout is drawn from — the frame loop repaints it (syncBw) when this changes. */
+let bwShownKey = '';
+function bwReadoutKey(): string {
+  if (!spec) return '';
+  const a = bwAutoState;
+  return `${spec.mode}|${spec.bandwidthLow}|${spec.bandwidthHigh}|${autoOn() ? 1 : 0}|${a ? `${+a.on}${+a.cut}|${a.lo}|${a.hi}` : '-'}`
+    + `|${+!!dabOn}${+!!adsbOn}${+!!ismOn}${+!!aisOn}|${autoBwModesSrv.join(',')}`;
 }
 
 function initBw() {
