@@ -3908,6 +3908,8 @@ a.qrz:hover { text-decoration-thickness: 2px; }
         opacity: .8; border-top: 1px solid rgba(255,160,0,.22); padding-top: 10px; }
 /* The split is meaningless while the spectrum trace is hidden — show the control as inert. */
 .mrow.dim { opacity: .38; }
+/* ★ 12-03 closes the AUDIO panel's NOISE group (.msub opens it) — the same faint amber rule, no heading. */
+.mRule { margin: 10px 0 2px; border-top: 1px solid rgba(255,160,0,.22); }
 .mrow .val { color: var(--unit); font-size: 11px; min-width: 56px; text-align: right; font-variant-numeric: tabular-nums; }
 .mrow input[type=range] { flex: 1 1 auto; width: auto; min-width: 90px; }
 /* Admin password entry — plain text input in a menu row, styled like the rest of the panel. */
@@ -5479,6 +5481,73 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
   <button class="mPanelBtn mMuteBtn" id="mPanelMute" title="Mute" style="width:3.4em"><span class="mIcLive"><svg class="mGlyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M3 8H6L10 4V16L6 12H3Z" fill="currentColor"/><path d="M12.5 8a3 3 0 0 1 0 4"/><path d="M14.5 6a6 6 0 0 1 0 8"/></svg></span><span class="mIcMute"><svg class="mGlyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.45 8.6H7.55L10.35 5.8V14.2L7.55 11.4H5.45Z" fill="currentColor" stroke="none"/><path d="M12.1 8.6a2.1 2.1 0 0 1 0 2.8M13.5 7.2a4.2 4.2 0 0 1 0 5.6" stroke-width="1.2"/><circle cx="10" cy="10" r="8.9"/><path d="M3.707 3.707L16.293 16.293"/></svg></span></button>
   <input type="range" id="mPanelVol" min="0" max="100" step="1" aria-label="Volume">
 </div>
+<!-- ★★ 12-03 ORDER (Stuart: "NR/NB/AN need to be together, the same in the app"): SQUELCH · VOLUME · NOISE (NR · NB · AN,
+     the status badges' order) · VFO A/B and channel options · REC · outputs (uncompressed audio, RAW IQ) · BROADCAST FM.
+     The app's speaker sheet (src/components/AudioSheet.tsx) follows the same order. -->
+  <div class="msub">NOISE</div>
+  <div class="mrow">
+    <label for="nr">NOISE REDUCTION<span class="sqlVfoTag" id="nrVfoA" hidden>VFO A</span></label>
+    <input type="range" id="nr" min="0" max="100" value="0">
+    <span class="val" id="nrVal">OFF</span>
+    <!-- ★★★ ADAPTIVE NR (Stuart 12-02): the slider becomes the MAXIMUM; the NR backs off from it while the station is
+         strong and comes back up to it when it fades into hiss. Shown only by a server that reports it (nrAuto). -->
+    <!-- ★★★ NEVER LIT WHILE THE SLIDER IS OFF (Stuart 12-02): with NR at 0 there is nothing to adapt — a press flashes
+         the slider instead (main.ts flashNrSlider) and sends nothing; a saved "on" resumes when the slider comes up. -->
+    <button class="btn" id="nrAuto" hidden aria-pressed="false" aria-describedby="nrAutoNote" title="Adaptive NR: eases off on strong signals and rises as they fade — never past the slider. Set the slider first. The status bar shows the level in use (NR75, NR40 …).">Adaptive NR</button>
+  </div>
+  <div class="sqlNote nrAutoNote" id="nrAutoNote" hidden>Adaptive NR: eases off on strong signals and rises as they fade — never past the slider.</div>
+  <!-- ★ The listener's own impulse blanker for every mode BUT broadcast FM — the FM one is the
+       TEF6686-style NB in the Broadcast FM processing row and stays there. Shown once the server
+       reports its state, which only a VibeServer does. -->
+  <div class="mrow" id="nbxRow" hidden>
+    <label>NOISE BLANKER<span class="sqlVfoTag" id="nbxVfoA" hidden>VFO A</span></label>
+    <div class="seg"><button class="btn" id="nbxBtn" title="Impulse noise blanker on your own channel — the crackle of distant lightning, power-line hash, ignition, thermostats, switch-mode supplies. Removes the moments an impulse occupies rather than filtering continuously; on a clean signal it blanks nothing. Not for broadcast FM, which has its own NB below. The owner may also run a wider one on the whole receiver.">OFF</button></div>
+  </div>
+  <div class="mrow">
+    <label>AUTO NOTCH<span class="sqlVfoTag" id="notchVfoA" hidden>VFO A</span></label>
+    <div class="seg"><button class="btn" id="notch">OFF</button></div>
+  </div>
+  <!-- ★★★ beta93 VFO B's OWN NR / AUTO NOTCH / NOISE BLANKER (Stuart, 2026-11-24: "maybe needs two sets of nr/nb controls
+       for each vfo"). With VFO B on, the three rows above (NR · NB · AN, the status badges' order) are VFO A's (tagged in A's colour) and these are B's — each
+       writes only its own VFO and shows only its own VFO's state. Shown only when the server reports B's own (an older
+       server's VFO B has none). One VFO: hidden, and the rows above are exactly as they always were. -->
+  <div id="dspBlockB" hidden>
+    <div class="mrow">
+      <label for="nrB">NOISE REDUCTION<span class="sqlVfoTag" id="nrVfoB">VFO B</span></label>
+      <input type="range" id="nrB" min="0" max="100" value="0">
+      <span class="val" id="nrBVal">OFF</span>
+    </div>
+    <div class="mrow" id="nbxRowB" hidden>
+      <label>NOISE BLANKER<span class="sqlVfoTag" id="nbxVfoB">VFO B</span></label>
+      <div class="seg"><button class="btn" id="nbxB" title="VFO B's own impulse noise blanker — the same blanker as VFO A's, on B's channel only.">OFF</button></div>
+    </div>
+    <div class="mrow">
+      <label>AUTO NOTCH<span class="sqlVfoTag" id="notchVfoB">VFO B</span></label>
+      <div class="seg"><button class="btn" id="notchB">OFF</button></div>
+    </div>
+  </div>
+  <div class="mRule" aria-hidden="true"></div>
+  <!-- ★★ V12 VFO A/B — STEREO: the lower-frequency VFO in the LEFT ear and the higher in the RIGHT (Stuart: "like
+       binaural it can be disabled at any time but the default is the stereo mode"). Off = both VFOs in both ears.
+       Switchable while listening — the server cross-fades. Remembered on this device. Shown only where the server
+       offers VFO A/B at all (hwinfo watch), so it is never a control that does nothing anywhere. -->
+  <div class="mrow" id="abStereoRow" hidden>
+    <label>VFO A/B STEREO<span class="sub" id="abStereoSub">Lower VFO left, higher right</span></label>
+    <div class="seg"><button class="btn on" id="abStereoBtn" title="With VFO A/B on: the lower-frequency VFO plays in your LEFT ear and the higher in your RIGHT, so the waterfall and your ears agree. Off: both VFOs in both ears.">ON</button></div>
+  </div>
+  <div class="lbl wrap" id="abMonoHint" hidden>Mono output — both VFOs are mixed.</div>
+  <!-- ★★ V12 the AM AUTO BW row MOVED to the AUTO key in the bandwidth row (#bwAuto, docs/v12/AM-SYNC.md §11), which
+       serves every mode the server can widen and narrow by itself. -->
+  <!-- ★★★ NFM AUDIO: VOICE or RAW. Voice band-limits to 300 Hz - 3 kHz as every NFM radio does —
+       the repeater's CTCSS tone (the "hum" Stuart heard on 2 m) goes, and the hiss between overs is
+       much easier to live with. Raw is the flat discriminator output for an external decoder
+       (pagers, 9600-baud packet) that needs the low end. Shown only in NFM, and only once the server
+       has REPORTED the setting — an older server has no such filter, and a button that does nothing
+       would read as a broken feature. -->
+  <div class="mrow" id="nfmVoiceRow" hidden>
+    <label>NFM AUDIO</label>
+    <div class="seg"><button class="btn on" id="nfmVoiceBtn" title="VOICE: 300 Hz to 3 kHz, as a normal NFM radio sounds — removes the repeater's sub-audible CTCSS tone and softens the hiss. RAW: the flat, unfiltered demodulator output, for piping into an external decoder (pagers, 9600-baud packet) that needs the low frequencies.">VOICE</button></div>
+  </div>
 <div class="mrow mOnly mOnlyGrid">
   <button class="mPanelBtn" id="mPanelRec" title="Start / stop recording"><span class="mRecIc"><svg class="mGlyph" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="4" fill="currentColor"/></svg></span><span id="mRecLbl">REC</span></button>
   <button class="mPanelBtn" id="mPanelRecs" title="Recordings">RECORDINGS</button>
@@ -5525,68 +5594,6 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
     </div>
   </div>
   <div class="lbl wrap" id="iqNote" hidden></div>
-  <div class="mrow">
-    <label for="nr">NOISE REDUCTION<span class="sqlVfoTag" id="nrVfoA" hidden>VFO A</span></label>
-    <input type="range" id="nr" min="0" max="100" value="0">
-    <span class="val" id="nrVal">OFF</span>
-    <!-- ★★★ ADAPTIVE NR (Stuart 12-02): the slider becomes the MAXIMUM; the NR backs off from it while the station is
-         strong and comes back up to it when it fades into hiss. Shown only by a server that reports it (nrAuto). -->
-    <!-- ★★★ NEVER LIT WHILE THE SLIDER IS OFF (Stuart 12-02): with NR at 0 there is nothing to adapt — a press flashes
-         the slider instead (main.ts flashNrSlider) and sends nothing; a saved "on" resumes when the slider comes up. -->
-    <button class="btn" id="nrAuto" hidden aria-pressed="false" aria-describedby="nrAutoNote" title="Adaptive NR: eases off on strong signals and rises as they fade — never past the slider. Set the slider first. The status bar shows the level in use (NR75, NR40 …).">Adaptive NR</button>
-  </div>
-  <div class="sqlNote nrAutoNote" id="nrAutoNote" hidden>Adaptive NR: eases off on strong signals and rises as they fade — never past the slider.</div>
-  <div class="mrow">
-    <label>AUTO NOTCH<span class="sqlVfoTag" id="notchVfoA" hidden>VFO A</span></label>
-    <div class="seg"><button class="btn" id="notch">OFF</button></div>
-  </div>
-  <!-- ★ The listener's own impulse blanker for every mode BUT broadcast FM — the FM one is the
-       TEF6686-style NB in the Broadcast FM processing row and stays there. Shown once the server
-       reports its state, which only a VibeServer does. -->
-  <!-- ★★ V12 VFO A/B — STEREO: the lower-frequency VFO in the LEFT ear and the higher in the RIGHT (Stuart: "like
-       binaural it can be disabled at any time but the default is the stereo mode"). Off = both VFOs in both ears.
-       Switchable while listening — the server cross-fades. Remembered on this device. Shown only where the server
-       offers VFO A/B at all (hwinfo watch), so it is never a control that does nothing anywhere. -->
-  <div class="mrow" id="abStereoRow" hidden>
-    <label>VFO A/B STEREO<span class="sub" id="abStereoSub">Lower VFO left, higher right</span></label>
-    <div class="seg"><button class="btn on" id="abStereoBtn" title="With VFO A/B on: the lower-frequency VFO plays in your LEFT ear and the higher in your RIGHT, so the waterfall and your ears agree. Off: both VFOs in both ears.">ON</button></div>
-  </div>
-  <div class="lbl wrap" id="abMonoHint" hidden>Mono output — both VFOs are mixed.</div>
-  <!-- ★★ V12 the AM AUTO BW row MOVED to the AUTO key in the bandwidth row (#bwAuto, docs/v12/AM-SYNC.md §11), which
-       serves every mode the server can widen and narrow by itself. -->
-  <div class="mrow" id="nbxRow" hidden>
-    <label>NOISE BLANKER<span class="sqlVfoTag" id="nbxVfoA" hidden>VFO A</span></label>
-    <div class="seg"><button class="btn" id="nbxBtn" title="Impulse noise blanker on your own channel — the crackle of distant lightning, power-line hash, ignition, thermostats, switch-mode supplies. Removes the moments an impulse occupies rather than filtering continuously; on a clean signal it blanks nothing. Not for broadcast FM, which has its own NB below. The owner may also run a wider one on the whole receiver.">OFF</button></div>
-  </div>
-  <!-- ★★★ beta93 VFO B's OWN NR / AUTO NOTCH / NOISE BLANKER (Stuart, 2026-11-24: "maybe needs two sets of nr/nb controls
-       for each vfo"). With VFO B on, the three rows above are VFO A's (tagged in A's colour) and these are B's — each
-       writes only its own VFO and shows only its own VFO's state. Shown only when the server reports B's own (an older
-       server's VFO B has none). One VFO: hidden, and the rows above are exactly as they always were. -->
-  <div id="dspBlockB" hidden>
-    <div class="mrow">
-      <label for="nrB">NOISE REDUCTION<span class="sqlVfoTag" id="nrVfoB">VFO B</span></label>
-      <input type="range" id="nrB" min="0" max="100" value="0">
-      <span class="val" id="nrBVal">OFF</span>
-    </div>
-    <div class="mrow">
-      <label>AUTO NOTCH<span class="sqlVfoTag" id="notchVfoB">VFO B</span></label>
-      <div class="seg"><button class="btn" id="notchB">OFF</button></div>
-    </div>
-    <div class="mrow" id="nbxRowB" hidden>
-      <label>NOISE BLANKER<span class="sqlVfoTag" id="nbxVfoB">VFO B</span></label>
-      <div class="seg"><button class="btn" id="nbxB" title="VFO B's own impulse noise blanker — the same blanker as VFO A's, on B's channel only.">OFF</button></div>
-    </div>
-  </div>
-  <!-- ★★★ NFM AUDIO: VOICE or RAW. Voice band-limits to 300 Hz - 3 kHz as every NFM radio does —
-       the repeater's CTCSS tone (the "hum" Stuart heard on 2 m) goes, and the hiss between overs is
-       much easier to live with. Raw is the flat discriminator output for an external decoder
-       (pagers, 9600-baud packet) that needs the low end. Shown only in NFM, and only once the server
-       has REPORTED the setting — an older server has no such filter, and a button that does nothing
-       would read as a broken feature. -->
-  <div class="mrow" id="nfmVoiceRow" hidden>
-    <label>NFM AUDIO</label>
-    <div class="seg"><button class="btn on" id="nfmVoiceBtn" title="VOICE: 300 Hz to 3 kHz, as a normal NFM radio sounds — removes the repeater's sub-audible CTCSS tone and softens the hiss. RAW: the flat, unfiltered demodulator output, for piping into an external decoder (pagers, 9600-baud packet) that needs the low frequencies.">VOICE</button></div>
-  </div>
   <!-- ★★ V12 11-30 .fmBand: hidden (body.noFmBand) on a radio that cannot reach broadcast FM at all — the RX888's 0–32 MHz
        (Stuart: "broadcast fm options shouldnt be here on servers that cant reach fm"; AGENTS.md: no control that only works
        on another radio). main.ts syncFmBand(). -->
