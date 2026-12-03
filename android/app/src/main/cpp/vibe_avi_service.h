@@ -119,6 +119,19 @@ inline size_t trailCeiling() { return vibe::mapceil::rows(32, 64000, 4000000); }
 /** ★★★ b101 (no fixed count caps on maps) the fixes ONE aircraft may keep: a 128th of the box-wide ceiling — 500 on the
  *  smallest box (the 64 000 floor), 512 at 256 MB, 2 048 at 1 GB, 8 192 at 4 GB, at most 16 384 — still only 24 h of them. */
 inline size_t trailPerAircraft() { return std::min<size_t>(16384, std::max<size_t>(500, trailCeiling() / 128)); }
+/** ★★★ b101 THE MAP'S KEY FOR AN AIRCRAFT WITH NO ICAO ADDRESS (UAL953 shown as "~1861A4", Stuart 12-03): the clients
+ *  draw it under '~' + the low 24 bits of FNV-1a over its shared-table key — "r:" + the registration (vibeavshare::regKey),
+ *  else "f:" + the flight (flightKey) — src/services/aviationMap.ts stableHex. The same hash here, so the trail endpoints
+ *  find the aircraft the map asked for. */
+inline uint32_t stableHex24(const std::string& key) {
+    uint32_t h = 0x811c9dc5u;
+    for (unsigned char c : key) { h ^= c; h *= 0x01000193u; }
+    return h & 0xFFFFFFu;
+}
+/** Whether an aircraft known by `reg` / `flight` is the map's '~'-address `h` (by its registration's key or its flight's). */
+inline bool stableHexIs(uint32_t h, const std::string& reg, const std::string& flight) {
+    return (!reg.empty() && stableHex24("r:" + vibeavshare::regKey(reg)) == h) || (!flight.empty() && stableHex24("f:" + vibeavshare::flightKey(flight)) == h);
+}
 inline const char* trailSrcName(int s) { return s >= 0 && s < vibeavshare::kNSrc ? vibeavshare::srcName(s) : ""; }
 /** Drop fixes older than kTrailKeepS (keeps trailSaved pointing at the same fixes). */
 inline void trailPrune(Aircraft& a, double now) {
@@ -185,7 +198,7 @@ public:
         const bool fromAc = f.src.type == 1;
         const uint32_t ic = fromAc ? f.src.addr : (f.dst.type == 1 ? f.dst.addr : 0);
         if (!ic) { ++other_; return; }
-        Aircraft& a = row_(ic, f.hasAcars ? f.acars.reg : "", now);
+        Aircraft& a = row_(ic, f.hasAcars ? f.acars.reg : "", now, f.hasAcars && f.acarsCrcOk ? f.acars.flight : "");
         char via[48]; std::snprintf(via, sizeof via, "VDL2 %.3f", f.hz / 1e6);
         a.via = via;
         heard_(a, vibeavshare::kVdl2, now);
@@ -198,7 +211,7 @@ public:
     void addAcars(const vibeacars::Block& b, double now) {
         std::lock_guard<std::mutex> lk(m_);
         if (b.reg.empty()) { ++other_; return; }
-        Aircraft& a = row_(0, b.reg, now);
+        Aircraft& a = row_(0, b.reg, now, b.flight);
         char via[48]; std::snprintf(via, sizeof via, "ACARS %.3f", b.hz / 1e6);
         a.via = via; a.level = b.levelDb; a.snr = b.downlink ? b.snrDb : NAN; a.snrMode = "acars";
         heard_(a, vibeavshare::kAcars, now);
@@ -348,6 +361,7 @@ public:
         stateLoaded_ = p;
         loadState_(p, now);
         loadFixes_(fixesPath_(), now);   // ★★★ b101 the trails
+        { const size_t n = rows_.size(); foldAll_(); if (rows_.size() != n) { fixesCompact_ = fixesDirty_ = stateDirty_ = true; } }   // ★ one row an aircraft
     }
     /** From the Sharer's thread every couple of seconds: write when HFDL changed something and kStateGapS has passed. */
     bool saveStateIfDue(double now) {
@@ -400,19 +414,30 @@ public:
      *  for): {"type":"avi_trail","hex","n","of","pts":[[lat,lon,alt ft|null,t (unix s),"HFDL"|"VDL2"|"ACARS"|"ADS-C"],…]},
      *  oldest first. "of" > "n" when the caps dropped some ("N of M"). This radio's own table; an aircraft it never had a fix
      *  for is looked up in the machine's other radios' fixes files (<gallery>/.hfdl/<radio>.fixes — written at most 5 min ago). */
-    std::string trailJson(const std::string& hex, double now) {
+    std::string trailJson(const std::string& hex0, double now) {
+        // ★★★ b101 "~xxxxxx" (or "%7Exxxxxx"): an aircraft with no ICAO address, by the map's own key (stableHex24)
+        std::string hex = hex0;
+        bool tilde = false;
+        if (!hex.empty() && hex[0] == '~') { tilde = true; hex.erase(0, 1); }
+        else if (hex.size() > 3 && hex[0] == '%' && hex[1] == '7' && (hex[2] == 'E' || hex[2] == 'e')) { tilde = true; hex.erase(0, 3); }
         uint32_t icao = 0; bool ok = hex.size() == 6;
         for (char c : hex) { const int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; if (v < 0) { ok = false; break; } icao = icao << 4 | uint32_t(v); }
         std::vector<Aircraft::Fix> pts; uint32_t cut = 0; std::string dir, own;
-        if (ok && icao) {
+        if (ok && (icao || tilde)) {
             loadStateIfNeeded(now);
             std::lock_guard<std::mutex> lk(m_);
-            for (auto& a : rows_) if (a.icao == icao) { trailPrune(a, now); pts = a.trail; cut = a.trailCut; break; }
+            Aircraft* hit = nullptr;
+            if (!tilde) { for (auto& a : rows_) if (a.icao == icao) { hit = &a; break; } }
+            else {   // ★ the row with no address first (the map's '~' is that row's), else one that learnt its address since
+                for (auto& a : rows_) if (!a.icao && stableHexIs(icao, a.reg, a.flight)) { hit = &a; break; }
+                if (!hit) for (auto& a : rows_) if (stableHexIs(icao, a.reg, a.flight)) { hit = &a; break; }
+            }
+            if (hit) { trailPrune(*hit, now); pts = hit->trail; cut = hit->trailCut; }
             dir = stateDir_; own = fixesPath_();
         }
-        if (ok && icao && pts.empty() && !dir.empty()) pts = trailFromFiles(dir, icao, own, now);
+        if (ok && (icao || tilde) && pts.empty() && !dir.empty()) pts = trailFromFiles(dir, icao, own, now, tilde);
         char b[160];
-        std::snprintf(b, sizeof b, "{\"type\":\"avi_trail\",\"hex\":\"%06x\",\"n\":%zu,\"of\":%zu,\"pts\":[", ok ? icao : 0, pts.size(), pts.size() + cut);
+        std::snprintf(b, sizeof b, "{\"type\":\"avi_trail\",\"hex\":\"%s%06x\",\"n\":%zu,\"of\":%zu,\"pts\":[", tilde ? "~" : "", ok ? icao : 0, pts.size(), pts.size() + cut);
         std::string o = b;
         for (size_t i = 0; i < pts.size(); ++i) {
             const auto& f = pts[i];
@@ -423,7 +448,7 @@ public:
         return o + "]}";
     }
     /** The fixes of `icao` in every <dir>/<radio>.fixes but `skip` (the other radios of the machine), the last 24 h, time order. */
-    static std::vector<Aircraft::Fix> trailFromFiles(const std::string& dir, uint32_t icao, const std::string& skip, double now) {
+    static std::vector<Aircraft::Fix> trailFromFiles(const std::string& dir, uint32_t icao, const std::string& skip, double now, bool tilde = false) {
         std::vector<Aircraft::Fix> out;
         DIR* dp = ::opendir(dir.c_str());
         if (!dp) return out;
@@ -436,7 +461,8 @@ public:
             size_t read = 0;
             while (std::fgets(line, sizeof line, f) && (read += std::strlen(line)) < (32u << 20)) {
                 FixLine x;
-                if (!parseFixLine_(line, x) || x.icao != icao || now - x.f.t > kTrailKeepS) continue;
+                if (!parseFixLine_(line, x) || now - x.f.t > kTrailKeepS) continue;
+                if (tilde ? !stableHexIs(icao, x.reg, x.flight) : x.icao != icao) continue;
                 out.push_back(x.f);
             }
             std::fclose(f);
@@ -568,74 +594,130 @@ private:
         }
         if (a.flight.empty() && !r.flight.empty()) a.flight = r.flight;
     }
-    /** The row for this aircraft: by ICAO address when known, else by registration, else by flight. Adopts a row found by
-     *  registration when the ICAO address arrives later (VDL2 then ACARS for the same aircraft, or the other way). */
-    Aircraft& row_(uint32_t icao, const std::string& reg, double now, const std::string& flight = "") {
-        Aircraft* hit = nullptr;
-        for (auto& a : rows_) {
-            if ((icao && a.icao == icao) || (!reg.empty() && a.reg == reg) || (!icao && reg.empty() && !flight.empty() && a.flight == flight)) { hit = &a; break; }
+    /* ★★★ b101 ONE AIRCRAFT, ONE ROW — WHATEVER IT WAS FIRST HEARD AS (Stuart 12-03). An aircraft is known by up to three
+     *  names: its ICAO 24-bit address (VDL2's AVLC address, an HFDL logon, ADS-C), its REGISTRATION (ACARS, VDL2's ACARS) and
+     *  its FLIGHT (HFDL performance / frequency data, ACARS). Messages give whichever they carry, in any order and on any
+     *  bearer. The links:
+     *   · the same ICAO address — always;
+     *   · the same registration (compared as vibeavshare::regKey: no dots, hyphens or spaces) — unless the two rows have
+     *     DIFFERENT ICAO addresses;
+     *   · the same flight (flightKey) — only within kFlightLinkS of each other (a flight number is flown again the next day
+     *     by another airframe), and never across two different ICAO addresses or two different registrations;
+     *   · an HFDL burst that names only its one-byte aircraft ID takes the ICAO address its logon confirm gave (idIcao_).
+     *  Whenever a message joins two names, every other row of the same aircraft is FOLDED into the one it landed on: the
+     *  newest position, the whole trail (time order, repeats once), the counts, the first-heard time, the sources. The fixes
+     *  file is then rewritten (its lines named the old rows) and the state file marked changed — no orphan trail. */
+    static constexpr double kFlightLinkS = 3 * 3600;
+    /** a == b as vibeavshare::regKey / flightKey compare them (the skipped characters, case), without building either key. */
+    static bool keySame_(const std::string& a, const std::string& b, bool reg) {
+        auto skip = [reg](char c) { return c == ' ' || c == '.' || (reg && c == '-'); };
+        size_t i = 0, j = 0, n = 0;
+        for (;;) {
+            while (i < a.size() && skip(a[i])) ++i;
+            while (j < b.size() && skip(b[j])) ++j;
+            if (i == a.size() || j == b.size()) return i == a.size() && j == b.size() && n > 0;
+            if (std::toupper((unsigned char)a[i]) != std::toupper((unsigned char)b[j])) return false;
+            ++i; ++j; ++n;
         }
-        if (!hit) {
-            if (rows_.size() >= 2000) rows_.pop_front();
-            rows_.emplace_back(); hit = &rows_.back(); hit->first = now;
-        }
-        if (icao) hit->icao = icao;
-        if (!reg.empty()) hit->reg = reg;
-        hit->last = now; hit->count++;
-        return *hit;
     }
-    /** ★★★ 12-01 an HFDL row: the ICAO's, else the registration's, else the flight's — and a row the same aircraft
-     *  already has under its flight or registration alone (no ICAO) is folded into it, its fix kept if newer. */
-    Aircraft& hfdlRow_(uint32_t icao, const std::string& reg, const std::string& flight, double now) {
+    static bool regSame_(const std::string& a, const std::string& b) { return keySame_(a, b, true); }
+    static bool fltSame_(const std::string& a, const std::string& b) { return keySame_(a, b, false); }
+    /** Whether rows `h` and `o` are the same aircraft (the links above). */
+    static bool sameAircraft_(const Aircraft& h, const Aircraft& o) {
+        if (h.icao && o.icao) return h.icao == o.icao;
+        if (!h.reg.empty() && !o.reg.empty() && !regSame_(h.reg, o.reg)) return false;
+        if (regSame_(h.reg, o.reg)) return true;
+        return fltSame_(h.flight, o.flight) && std::fabs(h.last - o.last) <= kFlightLinkS;
+    }
+    /** Fold `o` into `h` (see above). */
+    void mergeRow_(Aircraft& h, const Aircraft& o) {
+        if (!h.icao) h.icao = o.icao;
+        if (h.reg.empty()) h.reg = o.reg;
+        if (h.flight.empty()) h.flight = o.flight;
+        if (!std::isnan(o.lat) && (std::isnan(h.lat) || o.posAt > h.posAt)) {
+            h.lat = o.lat; h.lon = o.lon; h.posAt = o.posAt; h.posSrc = o.posSrc; h.posTime = o.posTime;
+            h.hasAlt = o.hasAlt; h.altFt = o.altFt; h.fixSrc = o.fixSrc; h.dTrk = o.dTrk; h.dAt = o.dAt; h.dSrc = o.dSrc;
+        }
+        if (h.from.empty()) { h.from = o.from; h.to = o.to; }
+        if (o.last > h.last) {   // ★ the newer row's last-message fields
+            h.via = o.via; h.level = o.level; h.snr = o.snr; h.snrMode = o.snrMode; h.lastLabel = o.lastLabel; h.lastText = o.lastText;
+            if (!o.app.empty()) h.app = o.app;
+            if (!o.oooi.empty()) { h.oooi = o.oooi; h.oooiTime = o.oooiTime; }
+        }
+        if (o.hfdlAt > h.hfdlAt) { h.gsId = o.gsId; h.hfdlKhz = o.hfdlKhz; h.hfdlAt = o.hfdlAt; h.hfdlLevel = o.hfdlLevel; }
+        h.first = h.first > 0 && o.first > 0 ? std::min(h.first, o.first) : std::max(h.first, o.first);
+        h.last = std::max(h.last, o.last);
+        h.count += o.count; h.countShared += o.countShared;
+        h.srcMask |= o.srcMask;
+        for (int k = 0; k < vibeavshare::kNSrc; ++k) h.srcAt[k] = std::max(h.srcAt[k], o.srcAt[k]);
+        if (!o.trail.empty()) {   // ★★★ b101 one aircraft, one trail: the folded row's fixes join it, in time order, a repeat once
+            std::vector<Aircraft::Fix> all = h.trail;
+            all.insert(all.end(), o.trail.begin(), o.trail.end());
+            std::stable_sort(all.begin(), all.end(), [](const Aircraft::Fix& x, const Aircraft::Fix& y) { return x.t < y.t; });
+            std::vector<Aircraft::Fix> one;
+            for (const auto& f : all) if (one.empty() || !(one.back().t == f.t && one.back().lat == f.lat && one.back().lon == f.lon)) one.push_back(f);
+            h.trailCut += o.trailCut;
+            const size_t cap = trailPerAircraft();
+            if (one.size() > cap) { h.trailCut += uint32_t(one.size() - cap); one.erase(one.begin(), one.end() - std::ptrdiff_t(cap)); }
+            h.trail.swap(one);
+            h.trailSaved = 0; fixesCompact_ = true; fixesDirty_ = true;   // ★ the file's lines name the old row: rewrite it
+        }
+        stateDirty_ = true;
+    }
+    /** Fold every other row of the aircraft at `hit` into it. @return its index afterwards. */
+    size_t foldInto_(size_t hit) {
+        for (bool again = true; again;) {   // ★ a fold can teach `hit` a new name (an ICAO address, a registration): look again
+            again = false;
+            std::vector<size_t> fold;
+            for (size_t i = 0; i < rows_.size(); ++i) if (i != hit && sameAircraft_(rows_[hit], rows_[i])) fold.push_back(i);
+            for (size_t i : fold) {
+                const uint32_t ic = rows_[hit].icao; const std::string rg = rows_[hit].reg;
+                mergeRow_(rows_[hit], rows_[i]);
+                if (rows_[hit].icao != ic || rows_[hit].reg != rg) again = true;
+            }
+            for (size_t k = fold.size(); k-- > 0;) {
+                rows_.erase(rows_.begin() + std::ptrdiff_t(fold[k]));
+                if (fold[k] < hit) --hit;
+            }
+        }
+        return hit;
+    }
+    /** Every row folded (after a restore: lines written before a fold, rows from the state and the fixes files). */
+    void foldAll_() { for (size_t i = 0; i < rows_.size(); ++i) i = foldInto_(i); }
+    /** The row for this aircraft (any bearer): by ICAO address, else registration, else flight (the links above); a new one
+     *  if none. The names this message carries are added to it, and the aircraft's other rows folded in. */
+    Aircraft& row_(uint32_t icao, const std::string& reg, double now, const std::string& flight = "") {
         size_t hit = rows_.size();
-        if (icao) for (size_t i = 0; i < rows_.size(); ++i) if (rows_[i].icao == icao) { hit = i; break; }
-        if (hit == rows_.size() && !reg.empty()) for (size_t i = 0; i < rows_.size(); ++i) if (rows_[i].reg == reg && (!icao || !rows_[i].icao)) { hit = i; break; }
+        if (icao) for (size_t i = 0; i < rows_.size() && hit == rows_.size(); ++i) if (rows_[i].icao == icao) hit = i;
+        if (hit == rows_.size() && !reg.empty())
+            for (size_t i = 0; i < rows_.size() && hit == rows_.size(); ++i) if (regSame_(rows_[i].reg, reg) && (!icao || !rows_[i].icao)) hit = i;
         if (hit == rows_.size() && !flight.empty())
-            for (size_t i = 0; i < rows_.size(); ++i) { const Aircraft& a = rows_[i]; if (a.flight == flight && !a.icao && (reg.empty() || a.reg.empty() || a.reg == reg)) { hit = i; break; } }
-        if (hit == rows_.size()) return row_(icao, reg, now, flight);
+            for (size_t i = 0; i < rows_.size() && hit == rows_.size(); ++i) {
+                const Aircraft& a = rows_[i];
+                if (fltSame_(a.flight, flight) && (!icao || !a.icao) && (reg.empty() || a.reg.empty() || regSame_(a.reg, reg)) && now - a.last <= kFlightLinkS) hit = i;
+            }
+        if (hit == rows_.size()) {
+            if (rows_.size() >= 2000) rows_.pop_front();
+            rows_.emplace_back(); rows_.back().first = now;
+            hit = rows_.size() - 1;
+        }
         {
             Aircraft& h = rows_[hit];
+            const bool named = (icao && !h.icao) || (!reg.empty() && h.reg.empty()) || (!flight.empty() && h.flight.empty());
             if (icao) h.icao = icao;
             if (!reg.empty()) h.reg = reg;
             if (h.flight.empty() && !flight.empty()) h.flight = flight;
-        }
-        // the same aircraft's other rows (no ICAO; the same flight, or the same registration): folded in, newest fix kept
-        std::vector<size_t> fold;
-        for (size_t i = 0; i < rows_.size(); ++i) {
-            if (i == hit) continue;
-            const Aircraft& o = rows_[i]; const Aircraft& h = rows_[hit];
-            if (o.icao) continue;
-            const bool byReg = !h.reg.empty() && o.reg == h.reg;
-            const bool byFlight = !flight.empty() && o.flight == flight && (o.reg.empty() || h.reg.empty() || o.reg == h.reg);
-            if (byReg || byFlight) fold.push_back(i);
-        }
-        for (size_t i : fold) {
-            const Aircraft& o = rows_[i]; Aircraft& h = rows_[hit];
-            if (!std::isnan(o.lat) && (std::isnan(h.lat) || o.posAt > h.posAt)) {
-                h.lat = o.lat; h.lon = o.lon; h.posAt = o.posAt; h.posSrc = o.posSrc; h.posTime = o.posTime;
-                h.hasAlt = o.hasAlt; h.altFt = o.altFt; h.fixSrc = o.fixSrc; h.dTrk = o.dTrk; h.dAt = o.dAt; h.dSrc = o.dSrc;
-            }
-            if (h.reg.empty()) h.reg = o.reg;
-            if (h.from.empty()) { h.from = o.from; h.to = o.to; }
-            h.first = std::min(h.first, o.first); h.count += o.count;
-            if (!o.trail.empty()) {   // ★★★ b101 one aircraft, one trail: the folded row's fixes join it, in time order
-                std::vector<Aircraft::Fix> all = h.trail;
-                all.insert(all.end(), o.trail.begin(), o.trail.end());
-                std::stable_sort(all.begin(), all.end(), [](const Aircraft::Fix& x, const Aircraft::Fix& y) { return x.t < y.t; });
-                h.trailCut += o.trailCut;
-                if (all.size() > trailPerAircraft()) { h.trailCut += uint32_t(all.size() - trailPerAircraft()); all.erase(all.begin(), all.end() - std::ptrdiff_t(trailPerAircraft())); }
-                h.trail.swap(all);
-                h.trailSaved = 0; fixesCompact_ = true; fixesDirty_ = true;   // ★ the file's lines name the old row: rewrite it
-            }
-        }
-        for (size_t k = fold.size(); k-- > 0;) {
-            rows_.erase(rows_.begin() + std::ptrdiff_t(fold[k]));
-            if (fold[k] < hit) --hit;
+            h.last = now;
+            // ★ its fixes already in the file were written under its old names: rewrite the file at the next write (rare —
+            //   once per name an aircraft learns), so no line is left under a name the aircraft no longer goes by
+            if (named && h.trailSaved > 0) { fixesCompact_ = true; fixesDirty_ = true; }
+            if (named) hit = foldInto_(hit);   // ★ a new name is the only thing that can join it to another row
         }
         Aircraft& h = rows_[hit];
         h.last = now; h.count++;
         return h;
     }
+    Aircraft& hfdlRow_(uint32_t icao, const std::string& reg, const std::string& flight, double now) { return row_(icao, reg, now, flight); }
     // ── ★★★ b101 the HFDL state file (see setStateDir) ──
     std::string stateDir_, stateLoaded_;
     bool stateDirty_ = false, reshare_ = false;
@@ -783,6 +865,8 @@ private:
             for (auto& a : fresh) { if (a.trail.empty() || rows_.size() >= 2000) continue; rows_.push_front(std::move(a)); reshare_ = true; }
         }
     }
+    /** A field for a tab-separated line: tabs and line breaks become spaces; every other byte stays (a label "_\x7f" must
+     *  come back as itself — a fix's flight / registration is how it finds its aircraft again). */
     static std::string field_(const std::string& x) { std::string o; for (char c : x) o += (c == '\t' || c == '\n' || c == '\r') ? ' ' : c; return o; }
     static const char* snrModeOf_(const std::string& x) {
         static const char* k[] = { "acars", "vdl2", "hfdl300", "hfdl600", "hfdl1200", "hfdl1800" };

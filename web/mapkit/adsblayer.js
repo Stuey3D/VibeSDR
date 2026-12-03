@@ -1907,7 +1907,7 @@
             pts.push(t != null && t > 1e9 ? [la, lo, num(p[2]), t] : [la, lo, num(p[2])]);
           }
           const s = ac.get(hex);
-          if (pts.length >= 2 && pts.length >= (s.tr ? s.tr.length : 0)) { s.tr = pts; trail.dirty = true; kick(); }
+          if (pts.length >= 2 && pts.length >= (s.tr ? s.tr.length : 0)) { s.tr = pts; s.trServer = true; trail.dirty = true; kick(); }
         })
         .catch(() => { /* ★ a server without trails (OWRX, an older VibeServer): this map's own is drawn */ });
     }
@@ -1945,7 +1945,9 @@
         gl.setPaintProperty('vsadsb-trail', 'line-gradient', grad);
         gl.setPaintProperty('vsadsb-trail-glow', 'line-gradient', grad);
         const gsrc = gl.getSource('vsadsb-trail-gap');
-        if (gsrc) gsrc.setData({ type: 'FeatureCollection', features: trailGapLines(pts, th, rv, gaps) });
+        const gl2 = trailGapLines(pts, th, rv, gaps);
+        if (gsrc) gsrc.setData({ type: 'FeatureCollection', features: gl2 });
+        trail.drawnPts = pts.length; trail.drawnGaps = gl2.length; trail.drawnHex = trail.hex;   // ★ what is on the map (trailState)
       } else if (!drawing || !trail.ll) {
         // ★ Leaflet: no gradients — short segments, each in its own altitude colour, read as a blend
         if (trail.ll) { try { lm.removeLayer(trail.ll); } catch (e) { /* gone */ } }
@@ -1965,6 +1967,7 @@
         }
         g.addTo(lm);
         trail.ll = g;
+        trail.drawnPts = pts.length; trail.drawnGaps = gaps.filter(Boolean).length; trail.drawnHex = trail.hex;
       }
       return drawing;
     }
@@ -2487,6 +2490,23 @@
       /** ★★★ b98 an aircraft's card shut from outside (the map's Escape / the pad's BACK with an aircraft chosen): the card
        *  closes and the selection goes, as its own × does. Nothing chosen: nothing happens. */
       deselect() { if (selected || popup) select(null); },
+      /** ★ b101 the selected aircraft's trail as drawn (tests and the end-to-end check): its key, whether it is on the map,
+       *  how many points (the server's or this map's own) and how many gaps are drawn dashed. */
+      trailState() {
+        const s = trail.hex ? ac.get(trail.hex) : null;
+        return { hex: trail.hex, shown: trail.shown, n: s && s.tr ? s.tr.length : 0, gaps: trail.gaps || 0, server: !!(s && s.trServer),
+                 drawnPts: trail.drawnPts || 0, drawnGaps: trail.drawnGaps || 0, drawnHex: trail.drawnHex || null };
+      },
+      /** Tests: centre an aircraft at a zoom (auto-zoom paused, as a person's choice of view). */
+      zoomTo(hex, zoom) {
+        const s = ac.get(cleanHex(hex));
+        if (!s || !s.disp) return false;
+        if (prefs.autoZoom) { paused = true; paintCtl(); }
+        moveCamera({ center: { lat: s.disp.lat, lon: s.disp.lon }, zoom }, 0);
+        return true;
+      },
+      /** The aircraft on the map now (their keys) — tests. */
+      keys() { return Array.from(ac.keys()); },
       focus(hex) {
         const h = cleanHex(hex);
         if (!ac.has(h) || !ac.get(h).disp) return false;
@@ -2569,6 +2589,7 @@
         ac.clear();
       },
     };
+    if (typeof window !== 'undefined') (window.__vsAdsbLayers = window.__vsAdsbLayers || []).push(api);   // ★ b101 tests reach the layer
     return api;
   }
 

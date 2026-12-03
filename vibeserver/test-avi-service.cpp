@@ -158,6 +158,16 @@ static void hfPlusAndCombined() {
 }
 
 int main(int argc, char** argv) {
+    if (argc > 4 && !std::strcmp(argv[1], "--trail")) {
+        // ★ b101 the trail endpoint's answer from a server's own files: --trail <gallery dir> <radio id> <hex | ~hex>
+        //   (the end-to-end map check reads a copy of a live server's <gallery>/.hfdl through the real code)
+        vibe::logradio::setMine(argv[3]);
+        vibeavi::Tracker tr(false);
+        tr.setStateDir(argv[2]);
+        const double now = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+        std::printf("%s\n", tr.trailJson(argv[4], now).c_str());
+        return 0;
+    }
     if (argc > 3 && !std::strcmp(argv[1], "--cu8")) {
         vibeavi::Tracker tr(false);
         vibeavi::Service svc(tr);
@@ -393,6 +403,144 @@ int main(int argc, char** argv) {
             vibe::mapceil::setRamMbForTest(0);
         }
         ::unlink((dir + "/.hfdl/radio.state").c_str()); ::unlink((dir + "/.hfdl/radio.fixes").c_str()); ::rmdir((dir + "/.hfdl").c_str()); ::rmdir(dir.c_str());
+    }
+    {   // ★★★ b101 A '~' AIRCRAFT (no ICAO address — UAL953 drawn as "~1861A4", Stuart 12-03): its trail by the map's own key
+        std::printf("── a trail for an aircraft with no ICAO address ──\n");
+        char tmpl[] = "/tmp/vibe-avitilde-XXXXXX";
+        const std::string dir = ::mkdtemp(tmpl) ? std::string(tmpl) : std::string("/tmp");
+        const double T = 1.8e9;
+        auto has = [](const std::string& j, const std::string& x) { return j.find(x) != std::string::npos; };
+        CHECK(vibeavi::stableHex24("f:UAL953") == 0x1861a4, "the map's '~' hash (aviationMap.ts stableHex): f:UAL953 = ~1861a4 (%06x)", vibeavi::stableHex24("f:UAL953"));
+        {
+            vibeavi::Tracker tr(false);
+            tr.setStateDir(dir);
+            vibehfdl::Message h; h.downlink = true; h.icao = 0; h.hz = 6661e3; h.dstId = 4; h.srcId = 9; h.flight = "UAL953";
+            h.lat = 43.78163; h.lon = -79.80965; tr.addHfdl(h, T);
+            h.lat = 44.44974; h.lon = -77.59486; tr.addHfdl(h, T + 667);
+            for (const char* k : { "~1861a4", "%7E1861a4", "~1861A4" }) {
+                const std::string j = tr.trailJson(k, T + 700);
+                CHECK(has(j, "\"hex\":\"~1861a4\"") && has(j, "\"n\":2") && has(j, "[43.7816,-79.8096,null,1800000000,\"HFDL\"]"), "%s → its two fixes: %s", k, j.c_str());
+            }
+            CHECK(has(tr.trailJson("~000001", T + 700), "\"pts\":[]"), "another '~' key: nothing");
+            CHECK(tr.saveState(T + 701), "saved");
+        }
+        {   // ★ across the RESTART (UAL953's two fixes straddled one on the RX888): restored, found by the '~' key
+            vibeavi::Tracker tr(false);
+            tr.setStateDir(dir);
+            const std::string j = tr.trailJson("~1861a4", T + 800);
+            CHECK(has(j, "\"n\":2"), "restored and found by its '~' key: %s", j.c_str());
+            CHECK(vibeavi::Tracker::trailFromFiles(dir + "/.hfdl", 0x1861a4, "", T + 800, true).size() == 2, "…and by another radio, from the fixes file");
+            // ★ its ICAO address turns up later (a logon): one aircraft, one trail — the '~' fixes under the address
+            vibehfdl::Message h; h.downlink = true; h.icao = 0xA1B2C3; h.hz = 6661e3; h.dstId = 4; h.flight = "UAL953"; h.lat = 45.0; h.lon = -75.0;
+            tr.addHfdl(h, T + 900);
+            const std::string k = tr.trailJson("a1b2c3", T + 900);
+            CHECK(has(k, "\"n\":3") && has(k, "[43.7816,-79.8096,"), "the address's trail carries the fixes from before it was known: %s", k.c_str());
+            CHECK(has(tr.trailJson("~1861a4", T + 900), "\"n\":3"), "…and the map's old '~' key still finds it");
+        }
+        ::unlink((dir + "/.hfdl/radio.state").c_str()); ::unlink((dir + "/.hfdl/radio.fixes").c_str()); ::rmdir((dir + "/.hfdl").c_str()); ::rmdir(dir.c_str());
+    }
+    {   // ★★★ b101 ONE AIRCRAFT, ONE ROW — whatever it was first heard as, on whichever bearer (Stuart 12-03)
+        std::printf("── identity: every order, every bearer ──\n");
+        const double T = 1.8e9;
+        auto has = [](const std::string& j, const std::string& x) { return j.find(x) != std::string::npos; };
+        auto hf = [](uint32_t icao, const char* flight, double lat, double lon) {
+            vibehfdl::Message h; h.downlink = true; h.icao = icao; h.hz = 8977e3; h.dstId = 3; h.srcId = 5; h.flight = flight; h.lat = lat; h.lon = lon; return h; };
+        auto vd = [](uint32_t icao, const char* reg, const char* flight) {
+            vibevdl2::Frame v; v.src.addr = icao; v.src.type = 1; v.dst.addr = 0x109E6A; v.dst.type = 4; v.hz = 136.975e6;
+            v.hasAcars = true; v.acarsCrcOk = true; v.acars.reg = reg; v.acars.flight = flight; v.acars.label = "H1"; v.acars.downlink = true; return v; };
+        auto ac = [](const char* reg, const char* flight) {
+            vibeacars::Block b; b.reg = reg; b.flight = flight; b.label = "H1"; b.hz = 131.725e6; b.downlink = true; return b; };
+        {   // HFDL flight only → HFDL with its ICAO: one row, the trail and counts joined, first heard the earliest
+            vibeavi::Tracker tr(false);
+            tr.addHfdl(hf(0, "UAL953", 43.0, -79.0), T);
+            tr.addHfdl(hf(0, "UAL953", 44.0, -77.0), T + 600);
+            tr.addHfdl(hf(0xA1B2C3, "UAL953", 45.0, -75.0), T + 1200);
+            const std::string j = tr.json(T + 1201);
+            CHECK(tr.size() == 1 && has(j, "\"icao\":\"A1B2C3\"") && has(j, "\"n\":3") && tr.trailSize(0xA1B2C3) == 3, "flight first, ICAO later: one row, 3 messages, 3 fixes: %s", j.c_str());
+        }
+        {   // the reverse: HFDL with ICAO first, then bursts with only the flight
+            vibeavi::Tracker tr(false);
+            tr.addHfdl(hf(0xA1B2C3, "UAL953", 45.0, -75.0), T);
+            tr.addHfdl(hf(0, "UAL953", 46.0, -72.0), T + 600);
+            CHECK(tr.size() == 1 && tr.trailSize(0xA1B2C3) == 2, "ICAO first, flight later: the same row (%zu rows)", tr.size());
+        }
+        {   // HFDL flight only → VDL2 (ICAO + registration + flight over the coast): one row
+            vibeavi::Tracker tr(false);
+            tr.addHfdl(hf(0, "VIR104", 52.0, -30.0), T);
+            tr.addVdl2(vd(0x4CA9B2, ".G-VNEW", "VIR104"), T + 3000);
+            const std::string j = tr.json(T + 3001);
+            CHECK(tr.size() == 1 && has(j, "\"icao\":\"4CA9B2\"") && has(j, "\"reg\":\".G-VNEW\"") && tr.trailSize(0x4CA9B2) == 1, "HFDL flight, then VDL2 ICAO + reg: one row with the HFDL fix: %s", j.c_str());
+        }
+        {   // VDL2 first, then HFDL with only the flight
+            vibeavi::Tracker tr(false);
+            tr.addVdl2(vd(0x4CA9B2, ".G-VNEW", "VIR104"), T);
+            tr.addHfdl(hf(0, "VIR104", 52.0, -30.0), T + 3000);
+            CHECK(tr.size() == 1 && tr.trailSize(0x4CA9B2) == 1, "VDL2 first, HFDL flight later: one row");
+        }
+        {   // HFDL flight only → ACARS (registration + flight): one row; and the ACARS registration written two ways
+            vibeavi::Tracker tr(false);
+            tr.addHfdl(hf(0, "BAW117", 55.0, -20.0), T);
+            tr.addAcars(ac(".G-XWBA", "BAW117"), T + 100);
+            tr.addAcars(ac("GXWBA", "BA0117"), T + 200);   // ★ the same registration without the dot / hyphen
+            const std::string j = tr.json(T + 201);
+            CHECK(tr.size() == 1 && has(j, "\"n\":3"), "HFDL flight, then ACARS reg + flight (and the reg spelt another way): one row: %s", j.c_str());
+        }
+        {   // a registration-only row (ACARS) and an ICAO-only row (VDL2 with no ACARS) — a VDL2 frame with both names joins them
+            vibeavi::Tracker tr(false);
+            tr.addAcars(ac("N12345", ""), T);
+            vibevdl2::Frame v = vd(0xA00001, "", ""); v.hasAcars = true; v.acars.reg = ""; tr.addVdl2(v, T + 10);
+            tr.addHfdl(hf(0, "AAL100", 40.0, -50.0), T + 15);   // another aircraft: stays its own
+            CHECK(tr.size() == 3, "three rows before (%zu)", tr.size());
+            tr.addVdl2(vd(0xA00001, "N12345", ""), T + 20);
+            CHECK(tr.size() == 2 && has(tr.json(T + 21), "\"icao\":\"A00001\",\"reg\":\"N12345\""), "VDL2 with ICAO + reg folds the ACARS row and the ICAO row into one (%zu rows)", tr.size());
+        }
+        {   // never joined: two ICAO addresses flying the same flight number; the same flight number hours apart
+            vibeavi::Tracker tr(false);
+            tr.addHfdl(hf(0xA1B2C3, "UAL953", 45.0, -75.0), T);
+            tr.addHfdl(hf(0xA1B2C4, "UAL953", 30.0, -40.0), T + 60);
+            CHECK(tr.size() == 2, "two ICAO addresses, one flight number: two aircraft");
+            vibeavi::Tracker t2(false);
+            t2.addHfdl(hf(0, "DAL1", 40.0, -40.0), T);
+            t2.addHfdl(hf(0, "DAL1", 10.0, -10.0), T + 4 * 3600);
+            t2.addHfdl(hf(0xABCDEF, "DAL1", 10.5, -10.5), T + 4 * 3600 + 60);
+            CHECK(t2.size() == 2 && t2.trailSize(0xABCDEF) == 2, "the same flight number 4 h later is another aircraft (yesterday's flight is not joined): %zu rows", t2.size());
+            vibeavi::Tracker t3(false);
+            t3.addAcars(ac("G-AAAA", "XYZ1"), T); t3.addAcars(ac("G-BBBB", "XYZ1"), T + 10);
+            CHECK(t3.size() == 2, "two registrations, one flight number: two aircraft");
+        }
+        {   // ★ the files follow the fold: no orphan trail under the old name — and an old file (written before a fold) heals
+            char tmpl[] = "/tmp/vibe-avifold-XXXXXX";
+            const std::string dir = ::mkdtemp(tmpl) ? std::string(tmpl) : std::string("/tmp");
+            {
+                vibeavi::Tracker tr(false); tr.setStateDir(dir);
+                tr.addHfdl(hf(0, "UAL953", 43.0, -79.0), T);
+                tr.addHfdl(hf(0, "UAL953", 44.0, -77.0), T + 600);
+                CHECK(tr.saveState(T + 601), "saved under the flight");
+                tr.addHfdl(hf(0xA1B2C3, "UAL953", 45.0, -75.0), T + 1200);
+                CHECK(tr.saveState(T + 1201), "saved after the fold");
+                std::string fx; { FILE* f = std::fopen(tr.fixesPath().c_str(), "r"); char b[8192]; size_t n; while (f && (n = std::fread(b, 1, sizeof b, f)) > 0) fx.append(b, n); if (f) std::fclose(f); }
+                size_t lines = 0, named = 0; for (size_t p = 0; (p = fx.find('\n', p)) != std::string::npos; ++p) ++lines;
+                for (size_t p = 0; (p = fx.find("\tA1B2C3\t", p)) != std::string::npos; ++p) ++named;
+                CHECK(lines == 3 && named == 3, "the fixes file rewritten: 3 fixes, all under the ICAO address (%zu / %zu)", lines, named);
+            }
+            {
+                vibeavi::Tracker tr(false); tr.setStateDir(dir);
+                const std::string j = tr.trailJson("a1b2c3", T + 1300);
+                CHECK(has(j, "\"n\":3") && tr.size() == 1, "restored: one row, the whole trail (%s)", j.c_str());
+            }
+            {   // a file written before a fold, never rewritten (a power cut): its lines under both names fold on the restore
+                if (FILE* f = std::fopen((dir + "/.hfdl/radio.fixes").c_str(), "w")) {
+                    std::fputs("F\t1800000000.0\t43.00000\t-79.00000\t\t3\t\t\tUAL953\nF\t1800000600.0\t44.00000\t-77.00000\t\t3\t\t\tUAL953\n"
+                               "F\t1800001200.0\t45.00000\t-75.00000\t\t3\tA1B2C3\t\tUAL953\n", f);
+                    std::fclose(f);
+                }
+                ::unlink((dir + "/.hfdl/radio.state").c_str());
+                vibeavi::Tracker tr(false); tr.setStateDir(dir);
+                const std::string j = tr.trailJson("a1b2c3", T + 1300);
+                CHECK(has(j, "\"n\":3") && tr.size() == 1 && has(tr.trailJson("~1861a4", T + 1300), "\"n\":3"), "an old file's two names become one aircraft on the restore (%s)", j.c_str());
+            }
+            ::unlink((dir + "/.hfdl/radio.state").c_str()); ::unlink((dir + "/.hfdl/radio.fixes").c_str()); ::rmdir((dir + "/.hfdl").c_str()); ::rmdir(dir.c_str());
+        }
     }
     return g_fail ? 1 : 0;
 }
