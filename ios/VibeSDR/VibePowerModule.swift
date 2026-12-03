@@ -108,7 +108,10 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
             // ★★ V12 TWO SERVERS: the server's TEXT on the local audio socket (STILL LISTENING?, its endings). With its
             //   screen gone, the background server's audio socket is the only thing it can say anything on
             //   (src/services/dualServer.ts watchNativeText).
-            "VibeLocalAudioText"]
+            "VibeLocalAudioText",
+            // ★★★ b101 CLIENT NR: are the server's per-frame NR values arriving (and Adaptive's level on this phone)?
+            //     src/services/clientNrMode.ts moves this listener's NR to the server when they are not.
+            "VibeClientNrState"]
   }
 
   override static func requiresMainQueueSetup() -> Bool { return false }
@@ -809,7 +812,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     feedExternalOpus(pkt, sampleRate: sampleRate.intValue, channels: channels.intValue)
   }
 
-  func feedExternalOpus(_ pkt: Data, sampleRate: Int, channels: Int) {
+  func feedExternalOpus(_ pkt: Data, sampleRate: Int, channels: Int, nrSide: ClientNrSide? = nil) {
     guard externalAudio, !isMuted || VibeTranscribeTap.shared.armed, pkt.count >= 3 else { noteFeedRefused("opus"); return }
     guard VibePowerModule.audioRateOK(Double(sampleRate)) else { noteFeedRefused("opus rate \(sampleRate)"); return }
     let sr = Int32(max(8000, sampleRate))     // safe: ≤ 384000 after the guard above
@@ -857,6 +860,10 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
         return
       }
       self.extOpusFails = 0
+      // ★★★ b101 CLIENT NR — on this queue (its one thread), before the buffer is built; a no-op without values
+      if frames > 0 {
+        pcm16.withUnsafeMutableBufferPointer { bp in self.clientNrProcess(bp.baseAddress!, frames: Int(frames), ch: Int(ch), sr: sr, side: nrSide) }
+      }
 
       guard frames > 0,
             let inFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(sr),
@@ -868,6 +875,99 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
         self.fillExternalBuffer(inBuf, from: bp.baseAddress!, frames: Int(frames), ch2: ch == 2)
       }
       self.playExternalBuffer(inBuf)
+    }
+  }
+
+  // ── ★★★ b101 CLIENT NR ON A VIBESERVER SHARED TUNER (vibe_nr_side.h; src/services/clientNrMode.ts) ──────────────
+  // The phone's own VoiceNR (and auto notch) on the shared dial's audio, driven by the values the server sends WITH EACH
+  // FRAME: the AGC gain applied, the AM carrier, the channel SNR, the broadcast hint. One listener's NR is never another's.
+  // ★★★ NEVER BLIND (Stuart 12-02 — blind client NR left "a roar of noise between the passages" on Shannon VOLMET): it runs
+  //     on a frame ONLY when that frame carried the values, its content is mono and the server did not already run it.
+  //     Audio without values for over a second → VibeClientNrState fresh=false, and JS moves this listener's NR to the
+  //     server. Settings from JS (setVibeClientNr); the DSP state is audioQ's; the freshness is the WS queue's.
+  private var cnrEnabled = false, cnrNrOn = false, cnrAuto = false, cnrNotchOn = false, cnrReset = false
+  private var cnrStrength: Float = 0.5
+  private var cnrH: UnsafeMutableRawPointer?
+  private var cnrRate: Int32 = 0
+  private var cnrNotch: AutoNotch?
+  private var cnrBuf = [Float]()
+  private var cnrLiveAt = 0.0
+  private var cnrFresh = false                     // WS queue
+  private var cnrValuesAt = -1e18                  // WS queue
+
+  @objc func setVibeClientNr(_ enabled: Bool, nrOn: Bool, strength: NSNumber, adaptive auto: Bool, notchOn: Bool) {
+    let st = max(0, min(2, strength.floatValue))
+    audioQ.async { [weak self] in
+      guard let self else { return }
+      if nrOn && !self.cnrNrOn { self.cnrReset = true }
+      self.cnrEnabled = enabled; self.cnrNrOn = nrOn; self.cnrStrength = st; self.cnrAuto = auto; self.cnrNotchOn = notchOn
+    }
+  }
+
+  private func clientNrConnectionOpen() {
+    cnrValuesAt = -1e18
+    audioQ.async { [weak self] in
+      guard let self else { return }
+      if let h = self.cnrH { vibe_voicenr_reset(h) }
+      self.cnrNotch = nil
+    }
+    if cnrFresh { cnrFresh = false; sendEvent(withName: "VibeClientNrState", body: ["fresh": false, "live": -1.0]) }
+  }
+
+  /** Every AUDIO frame (formats 0/3/6), values or not — the stale rule (clientNrMode.ts NrValuesFreshness). */
+  private func clientNrNoteFrame(hasValues: Bool) {
+    let now = ProcessInfo.processInfo.systemUptime * 1000
+    if hasValues {
+      cnrValuesAt = now
+      if !cnrFresh {
+        cnrFresh = true
+        NSLog("[VibePowerModule] client NR: the server's NR values are arriving — NR runs on this phone")
+        sendEvent(withName: "VibeClientNrState", body: ["fresh": true, "live": -1.0])
+      }
+    } else if cnrFresh && now - cnrValuesAt > ClientNrSide.staleMs {
+      cnrFresh = false
+      NSLog("[VibePowerModule] client NR: audio without the server's NR values for over 1 s — asking the server to run it")
+      sendEvent(withName: "VibeClientNrState", body: ["fresh": false, "live": -1.0])
+    }
+  }
+
+  /** audioQ only. Interleaved int16 in place; mono content is L = R. */
+  private func clientNrProcess(_ pcm: UnsafeMutablePointer<Int16>, frames n: Int, ch: Int, sr: Int32, side: ClientNrSide?) {
+    guard cnrEnabled, let side, side.flags & ClientNrSide.mono != 0, n > 0 else { return }   // ★ never blind
+    let doNotch = cnrNotchOn && side.flags & ClientNrSide.serverNotch == 0
+    let doNr = cnrNrOn && side.flags & ClientNrSide.serverNr == 0
+    guard doNotch || doNr else { return }
+    let c = ch == 2 ? 2 : 1
+    if cnrBuf.count < n { cnrBuf = [Float](repeating: 0, count: n) }
+    // ★ ÷32768 in, ×32768 out — one scale both ways, so the client path adds no level offset of its own.
+    for i in 0..<n { cnrBuf[i] = Float(pcm[i * c]) / 32768 }
+    if doNotch && cnrNotch == nil { cnrNotch = AutoNotch() }
+    let notchF = doNotch ? cnrNotch : nil
+    cnrBuf.withUnsafeMutableBufferPointer { bp in
+      guard let p = bp.baseAddress else { return }
+      notchF?.process(p, n)
+      if doNr {
+        if cnrH == nil || cnrRate != sr { if let h = cnrH { vibe_voicenr_destroy(h) }; cnrH = vibe_voicenr_create(sr); cnrRate = sr }
+        guard let h = cnrH else { return }
+        if cnrReset { cnrReset = false; vibe_voicenr_reset(h) }
+        // ★★★ Exactly as the server drives its own VoiceNR per block (local_sdr_shim.cpp, the shared NR)
+        vibe_voicenr_set_strength(h, cnrStrength)
+        vibe_voicenr_set_broadcast_hint(h, side.flags & ClientNrSide.broadcast != 0 ? 1 : 0)
+        vibe_voicenr_set_levels(h, side.gainDb, side.carrierDb)
+        vibe_voicenr_set_auto(h, cnrAuto ? 1 : 0)
+        vibe_voicenr_set_channel_snr(h, side.snrDb)
+        vibe_voicenr_process(h, p, Int32(n))
+        let now = ProcessInfo.processInfo.systemUptime
+        if cnrAuto && now - cnrLiveAt >= 0.5 {
+          cnrLiveAt = now
+          sendEvent(withName: "VibeClientNrState", body: ["fresh": true, "live": Double(vibe_voicenr_strength_in_use(h))])
+        }
+      }
+    }
+    for i in 0..<n {
+      let v = Int16(max(-32768, min(32767, (cnrBuf[i] * 32768).rounded())))
+      pcm[i * c] = v
+      if c == 2 { pcm[i * c + 1] = v }
     }
   }
 
@@ -2727,6 +2827,7 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
       case .ready:
         NSLog("[VibePowerModule] local audio WS ready: %@", VibePowerModule.redactURL(url))
         self.sendEvent(withName: "VibeLocalAudioState", body: ["state": reconnect ? "ready (reopened)" : "ready"])
+        self.clientNrConnectionOpen()   // ★★★ b101: values must arrive on THIS connection before NR runs here
         // ★★ The hello. A REOPEN on a shared dial says nothing — see laAssert.
         if !self.laTune.isEmpty && (!reconnect || self.laAssert) { self.sendLocalTune(self.laTune) }
         self.laReceive(conn, gen: gen)
@@ -2936,7 +3037,17 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
     let b = [UInt8](raw)
     guard b.count > 6 else { return }
     let channels = Int(b[0]) == 2 ? 2 : 1
-    let format   = Int(b[1])
+    var format   = Int(b[1])
+    /* ★★★ b101 FORMAT 6 = format 3/0 with the server's per-frame NR values in front (vibe_nr_side.h) — only ever sent to a
+     *  socket that asked (nrside=1). Unwrapped here; the values drive the client NR on audioQ (clientNrProcess). */
+    var off = 6
+    var side: ClientNrSide? = nil
+    if format == ClientNrSide.format {
+      guard let p = ClientNrSide.parse(b) else { return }
+      side = p; format = p.inner; off = p.payloadOffset
+      guard format == 3 || format == 0 else { return }
+    }
+    if format == 0 || format == 3 { clientNrNoteFrame(hasValues: side != nil) }
     // ★★★ V12 PER-VFO RECORDING (format 5): one VFO's own audio, sent only while this listener records it (or holds a
     //     record buffer for it) — never played; its track decodes and writes it on its own queue (VibeVfoTrack).
     if format == 5 {
@@ -2983,9 +3094,20 @@ class VibePowerModule: RCTEventEmitter, CLLocationManagerDelegate {
 
     switch format {
     case 3:
-      feedExternalOpus(Data(b[6...]), sampleRate: rate, channels: channels)
+      feedExternalOpus(Data(b[off...]), sampleRate: rate, channels: channels, nrSide: side)
     case 0:
-      feedExternalPcm(Data(b[6...]), sampleRate: Double(rate), stereo: channels == 2)
+      if let side {   // ★★★ b101: the values' PCM is processed on audioQ (the NR's one thread), then fed as before
+        var pcm = [Int16](repeating: 0, count: (b.count - off) / 2)
+        for i in 0..<pcm.count { pcm[i] = Int16(bitPattern: UInt16(b[off + 2*i]) | (UInt16(b[off + 2*i + 1]) << 8)) }
+        let st = channels == 2
+        audioQ.async { [weak self] in
+          guard let self else { return }
+          pcm.withUnsafeMutableBufferPointer { bp in self.clientNrProcess(bp.baseAddress!, frames: bp.count / (st ? 2 : 1), ch: st ? 2 : 1, sr: Int32(rate), side: side) }
+          pcm.withUnsafeBufferPointer { buf in self.feedExternalPcm(Data(buffer: buf), sampleRate: Double(rate), stereo: st) }
+        }
+      } else {
+        feedExternalPcm(Data(b[off...]), sampleRate: Double(rate), stereo: channels == 2)
+      }
     case 1, 2:
       guard b.count > 8 else { return }
       let count = Int(b[6]) | (Int(b[7]) << 8)
@@ -4818,4 +4940,22 @@ final class VibeVfoTrack {
     q.async { [self] in if ring.capacitySeconds != s { ring.setCapacity(seconds: s) } }
   }
   func clearBuffer() { q.async { [self] in ring.clear() } }
+}
+
+/// ★★★ b101 the format-6 frame's NR values (android/app/src/main/cpp/vibe_nr_side.h; Kotlin VibeClientNr.Parsed).
+struct ClientNrSide {
+  static let format = 6
+  static let broadcast = 1, mono = 2, serverNr = 4, serverNotch = 8
+  static let staleMs = 1000.0
+  let gainDb: Float, carrierDb: Float, snrDb: Float
+  let flags: Int, inner: Int, payloadOffset: Int
+  static func parse(_ b: [UInt8]) -> ClientNrSide? {
+    guard b.count >= 8, Int(b[1]) == format else { return nil }
+    let len = Int(b[7])
+    guard len >= 8, b.count >= 8 + len else { return nil }
+    func i16(_ o: Int) -> Int { Int(Int16(bitPattern: UInt16(b[8 + o]) | (UInt16(b[9 + o]) << 8))) }
+    let g = i16(0), c = i16(2), r = i16(4)
+    return ClientNrSide(gainDb: Float(g) / 100, carrierDb: c == -32768 ? .nan : Float(c) / 100,
+                        snrDb: r == -32768 ? .nan : Float(r) / 100, flags: Int(b[14]), inner: Int(b[6]), payloadOffset: 8 + len)
+  }
 }
