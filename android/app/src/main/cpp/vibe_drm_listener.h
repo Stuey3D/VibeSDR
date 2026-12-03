@@ -86,10 +86,10 @@ public:
         cv_.notify_one();
     }
 
-    /** Exactly `frames` stereo frames of 48 kHz audio (zeros while there is none): BLENDED — a parametric-stereo station
-     *  whose PAN pins it to one side folded to the middle (DrmPsBalanceGuard). ★★ `raw`, when given, gets the same frames
-     *  AS DECODED — for the listeners who chose RAW (Stuart 12-03: each listener's own choice, like NR). One decode serves
-     *  both: the decoder hands back its own audio and the guard's fold weight per frame, and the fold happens here. */
+    /** Exactly `frames` stereo frames of 48 kHz audio (zeros while there is none): CORRECTED — an out-of-spec parametric-
+     *  stereo station re-centred or folded (vibe_drm_audiodec.h DrmFaad). ★★ `raw`, when given, gets the same frames AS
+     *  DECODED — for the listeners who chose RAW (Stuart 12-03: each listener's own choice, like NR). One receiver serves
+     *  both; the two streams are the same audio unless a correction runs. */
     void takePcm(float* stereo, int frames, float* raw = nullptr) {
         std::lock_guard<std::mutex> lk(pm_);
         if (!primed_ && pcm_.size() >= size_t(kPrimeFrames) * 2) primed_ = true;
@@ -97,17 +97,16 @@ public:
         if (primed_) {
             got = std::min<int>(frames, int(pcm_.size() / 2));
             std::copy(pcm_.begin(), pcm_.begin() + long(got) * 2, stereo);
-            if (raw) std::copy(pcm_.begin(), pcm_.begin() + long(got) * 2, raw);
-            DrmPsBalanceGuard::applyFold(stereo, size_t(got), fold_.data());
+            if (raw) std::copy(raw_.begin(), raw_.begin() + long(got) * 2, raw);
             pcm_.erase(pcm_.begin(), pcm_.begin() + long(got) * 2);
-            fold_.erase(fold_.begin(), fold_.begin() + long(got));
+            raw_.erase(raw_.begin(), raw_.begin() + long(got) * 2);
             if (got < frames) { primed_ = false; ++underruns_; }
         }
         std::fill(stereo + got * 2, stereo + frames * 2, 0.0f);
         if (raw) std::fill(raw + got * 2, raw + frames * 2, 0.0f);
     }
-    /** ★ The PS balance guard is folding this station right now (the report's "psBlend"). */
-    bool psBlending() const { return psBlend_.load(std::memory_order_relaxed); }
+    /** ★ An out-of-spec PS station is being corrected right now: 0 no, 1 re-centred, 2 blended to mono (the report's psFix). */
+    int psFix() const { return psFix_.load(std::memory_order_relaxed); }
 
     /** ★ The report, and a counter that moves when it changes (the caller sends on change, at most per super frame). */
     std::string statusJson(uint64_t* version) const {
@@ -153,8 +152,8 @@ private:
             rx_.wantConstellation = cellsOn_.load(std::memory_order_relaxed);   // ★ the constellation: only while a sink is set
             const bool wasLocked = rx_.status().locked;
             rx_.feed(b.iq.data(), int(b.iq.size()), b.rate);
-            if (wasLocked && !rx_.status().locked) { dec_.close(); framer_ = vibedrm::AudioFramer(); psBlend_.store(false); publish(); }
-            std::vector<float> more; dec_.drain(more); pushPcm(more, std::vector<float>(more.size() / 2, 0.0f));
+            if (wasLocked && !rx_.status().locked) { dec_.close(); framer_ = vibedrm::AudioFramer(); psFix_.store(0); publish(); }
+            std::vector<float> more; dec_.drain(more); pushPcm(more, more);
         }
     }
 
@@ -169,23 +168,23 @@ private:
         const size_t n = lf.bytes.size() - (sv->audio.text && lf.bytes.size() >= 4 ? 4 : 0);
         std::vector<vibedrm::AccessUnit> aus;
         framer_.push(lf.bytes.data(), n, aus);
-        std::vector<float> pcm, fold;
-        for (const auto& au : aus) if (au.crcOk) { dec_.decode(au, pcm, &fold); ++decodedUnits_; } else ++badUnits_;
-        psBlend_.store(dec_.psCentred(), std::memory_order_relaxed);
-        pushPcm(pcm, fold);
+        std::vector<float> pcm, raw;
+        for (const auto& au : aus) if (au.crcOk) { dec_.decode(au, pcm, &raw); ++decodedUnits_; } else ++badUnits_;
+        psFix_.store(dec_.psFix(), std::memory_order_relaxed);
+        pushPcm(pcm, raw);
     }
 
-    /** The decoder's audio and the guard's fold weight per frame (one each, always — fold_ walks with pcm_). */
-    void pushPcm(const std::vector<float>& pcm, std::vector<float> fold) {
+    /** The corrected audio and the raw (frame for frame the same length — raw_ walks with pcm_). */
+    void pushPcm(const std::vector<float>& pcm, std::vector<float> raw) {
         if (pcm.empty()) return;
-        fold.resize(pcm.size() / 2, 0.0f);
+        raw.resize(pcm.size(), 0.0f);
         std::lock_guard<std::mutex> lk(pm_);
         pcm_.insert(pcm_.end(), pcm.begin(), pcm.end());
-        fold_.insert(fold_.end(), fold.begin(), fold.end());
+        raw_.insert(raw_.end(), raw.begin(), raw.end());
         if (pcm_.size() > size_t(kMaxFrames) * 2) {
             const size_t keep = size_t(kPrimeFrames);
             pcm_.erase(pcm_.begin(), pcm_.end() - long(keep) * 2);
-            fold_.erase(fold_.begin(), fold_.end() - long(keep));
+            raw_.erase(raw_.begin(), raw_.end() - long(keep) * 2);
         }
         pcmFrames_ += pcm.size() / 2;
     }
@@ -202,7 +201,7 @@ private:
             x.why = x.canDecode ? (x.decoderOpen ? std::string() : dec_.why()) : why;
             if (x.decoderOpen) x.backend = dec_.backend();
             x.concealed = dec_.unitsConcealed();
-            x.psBlend = dec_.psCentred();
+            x.psFix = dec_.psFix();
         }
         x.audioUnits = decodedUnits_; x.audioBad = badUnits_;
         { std::lock_guard<std::mutex> lk(pm_); x.underruns = underruns_; }
@@ -243,7 +242,7 @@ private:
     int lastN_ = 0; double lastRate_ = 0; uint64_t gaps_ = 0;   // noteGap: the block length to fill a hole with
 
     std::mutex pm_;
-    std::vector<float> pcm_, fold_; bool primed_ = false; int64_t underruns_ = 0; uint64_t pcmFrames_ = 0;
+    std::vector<float> pcm_, raw_; bool primed_ = false; int64_t underruns_ = 0; uint64_t pcmFrames_ = 0;
 
     std::mutex cm_;                                           // ★ the constellation's sink (setCellsSink)
     std::function<void(const std::string&)> sink_;
@@ -251,7 +250,7 @@ private:
     std::atomic<uint64_t> cellsSent_{0};
     uint64_t cellsSeq_ = 0;                                   // the vibe-drm thread's own: the last snapshot sent
 
-    std::atomic<bool> psBlend_{false};
+    std::atomic<int> psFix_{0};
 
     mutable std::mutex sm_;
     std::string status_ = "{\"type\":\"drm\",\"sync\":false}"; uint64_t statusVer_ = 1;

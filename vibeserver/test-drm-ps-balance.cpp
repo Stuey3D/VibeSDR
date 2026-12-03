@@ -4,10 +4,11 @@
 //      stays there; a centred PS image with real width passes BIT FOR BIT; a short hard pan (2 s) is a mix, not a
 //      fault — untouched; a biased stretch that ends releases back to bit-exact pass-through; silence never trips it;
 //      the crossfade has no click.
-//   2. THE REAL STATION (FAAD2 + the capture): ~/VibeSDR-test-audio/drm-5955-ps/drm_5955000_48000.cu8 (raw IQ off the
-//      RX888 server's IQ tap, 2026-12-03 19:16 UTC, README there) through the receiver and DrmAudioDecoder. Without the
-//      guard FAAD2 gives +10.3 dB L over R (spec-correct for the PAN the station sends); with it, after the first
-//      seconds, |L−R| under 1 dB and L/R correlation above 0.98.
+//   2. THE REAL STATION (FAAD2 + patches 0010/0011 + the capture): ~/VibeSDR-test-audio/drm-5955-ps/drm_5955000_48000.cu8
+//      (raw IQ off the RX888 server's IQ tap, 2026-12-03 19:16 UTC, README there) through the receiver and
+//      DrmAudioDecoder. RAW (FAAD2 as the spec says) is +10.3 dB L over R; CORRECTED must be RE-CENTRED (PAN pinned at +7
+//      → a second decoder with PAN offset −7, Stuart 12-03 — not the mono fallback) within 8 s: |L−R| under 1 dB,
+//      stereo kept (correlation 0.95 … 0.999), no sample over full scale, no level makeup; bit for bit RAW before it.
 //   3. MPEG-4 PS (SBR extension id 2) IN DRM — FAAD2 patch 0010-drm-mpeg-ps: the same station's access units with each
 //      DRM-PS payload rewritten as an MPEG-PS one of IID 0, ICC 2 (drm_5955000_mpegps_iid0_icc2.drmau, made by
 //      craft_mpegps.py beside it; SBR CRC-8 recomputed). Must come out as REAL stereo — centred, L/R correlation well
@@ -108,15 +109,19 @@ static void part2() {
     FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) { std::printf("── 2. NOT RUN — %s missing\n", path.c_str()); return; }
     using namespace vibedrm;
-    Receiver rx; AudioFramer fr; vibe::DrmAudioDecoder dec, dec2; std::vector<float> pcm, raw, fold; int mode = -1;
-    double centredAt = -1; size_t pcmAtOpen = 0;
+    Receiver rx; AudioFramer fr; vibe::DrmAudioDecoder dec; std::vector<float> pcm, raw; int mode = -1;
+    double fixAt = -1; int fixKind = 0; bool sawMono = false; size_t pcmAtOpen = 0;
     rx.onLogicalFrame = [&](const LogicalFrame& lf) {
         const ServiceSdc& sv = rx.status().sdc.svc[0];
         if (!sv.audio.present || sv.audio.streamId != lf.stream) return;
-        if (fr.configure(sv.audio)) { dec.open(fr); dec2.open(fr); mode = sv.audio.audioMode; pcmAtOpen = pcm.size(); }
+        if (fr.configure(sv.audio)) { dec.open(fr); mode = sv.audio.audioMode; pcmAtOpen = pcm.size(); }
         std::vector<AccessUnit> aus;
         fr.push(lf.bytes.data(), lf.bytes.size() - (sv.audio.text ? 4 : 0), aus);
-        for (auto& au : aus) { dec2.decode(au, raw, &fold); dec.decode(au, pcm); if (centredAt < 0 && dec.psCentred()) centredAt = double(pcm.size() - pcmAtOpen) / 2 / 48000; }
+        for (auto& au : aus) {
+            dec.decode(au, pcm, &raw);
+            if (dec.psFix() == 2) sawMono = true;
+            if (fixAt < 0 && dec.psFix() != 0) { fixAt = double(pcm.size() - pcmAtOpen) / 2 / 48000; fixKind = dec.psFix(); }
+        }
     };
     std::vector<uint8_t> b(48000 * 2); std::vector<cf> x(48000); size_t n;
     while ((n = std::fread(b.data(), 2, 48000, f)) > 0) {
@@ -125,29 +130,46 @@ static void part2() {
     }
     std::fclose(f);
     const size_t frames = pcm.size() / 2;
-    Bal all, tail;
-    for (size_t i = 0; i < frames; ++i) { all.add(pcm[2 * i], pcm[2 * i + 1]); if (i >= 48000 * 10) tail.add(pcm[2 * i], pcm[2 * i + 1]); }
-    std::printf("── 2. SNR Saftica 5955 kHz (%s): audio mode %d, %lld frames decoded, %lld concealed, %.1f s; centred from %.1f s\n"
-                "   whole: %+.2f dB L−R, corr %.3f; after 10 s: %+.2f dB, corr %.3f\n",
-                dec.backend().c_str(), mode, (long long)dec.unitsGood(), (long long)dec.unitsConcealed(), frames / 48000.0, centredAt,
-                all.diffDb(), all.corr(), tail.diffDb(), tail.corr());
+    size_t same = 0; while (same < frames && pcm[2 * same] == raw[2 * same] && pcm[2 * same + 1] == raw[2 * same + 1]) ++same;
+    // ★ over full scale counted from where the correction starts — before it, CORRECTED is RAW (which peaks at +9 dBFS)
+    Bal tail, rt; size_t over = 0; float pk = 0;
+    for (size_t i = 0; i < frames; ++i) {
+        if (i >= 48000 * 10) { tail.add(pcm[2 * i], pcm[2 * i + 1]); rt.add(raw[2 * i], raw[2 * i + 1]); }
+        if (i >= same) for (int c = 0; c < 2; ++c) { const float v = std::fabs(pcm[2 * i + c]); pk = std::max(pk, v); if (v > 1.0f) ++over; }
+    }
+    const double rmsC = db((tail.l + tail.r) / double(2 * tail.n)), rmsR = db((rt.l + rt.r) / double(2 * rt.n));
+    std::printf("── 2. SNR Saftica 5955 kHz (%s): audio mode %d, %lld frames decoded, %lld concealed, %.1f s\n"
+                "   %s from %.1f s (corrected = raw bit for bit for the first %.1f s); mono fallback %s\n"
+                "   after 10 s — CORRECTED: %+.2f dB L−R, corr %.3f, RMS %.1f dBFS; once corrected peak %.3f, %zu samples over full scale\n"
+                "                RAW:       %+.2f dB L−R, corr %.3f, RMS %.1f dBFS (no level makeup: %+.1f dB)\n",
+                dec.backend().c_str(), mode, (long long)dec.unitsGood(), (long long)dec.unitsConcealed(), frames / 48000.0,
+                fixKind == 1 ? "RE-CENTRED" : fixKind == 2 ? "FOLDED TO MONO" : "NOT CORRECTED", fixAt, same / 48000.0,
+                sawMono ? "USED" : "never used", tail.diffDb(), tail.corr(), rmsC, pk, over, rt.diffDb(), rt.corr(), rmsR, rmsC - rmsR);
     CHECK(mode == 1, "audio mode %d, the capture is a PS service (1)", mode);
     CHECK(dec.unitsGood() > 1500, "only %lld frames decoded", (long long)dec.unitsGood());
-    CHECK(centredAt >= 0 && centredAt < 8, "centred at %.1f s (want under 8 s)", centredAt);
+#if defined(VIBE_FAAD_DRM_PS_PAN)
+    CHECK(fixKind == 1 && fixAt >= 0 && fixAt < 8, "%s at %.1f s (want RE-CENTRED under 8 s)", fixKind == 2 ? "mono" : "fix", fixAt);
+    CHECK(!sawMono, "the mono fallback ran on a PAN the re-centre handles");
+    CHECK(tail.corr() > 0.95 && tail.corr() < 0.999, "after 10 s correlation %.3f (want stereo kept: 0.95 … 0.999)", tail.corr());
+#else
+    // ★ a FAAD2 without patch 0011 cannot re-centre: the fallback (blended to mono) is what it must do instead
+    std::printf("   (this FAAD2 has no patch 0011 — the mono fallback is the expected correction)\n");
+    CHECK(fixKind == 2 && fixAt >= 0 && fixAt < 8, "fix %d at %.1f s (want the mono fallback under 8 s)", fixKind, fixAt);
+#endif
     CHECK(std::fabs(tail.diffDb()) < 1.0, "after 10 s still %+.2f dB L−R", tail.diffDb());
-    CHECK(tail.corr() > 0.98, "after 10 s correlation %.3f", tail.corr());
-    // ★★ RAW / BLENDED from ONE decode (DrmListener::takePcm): the decoder's own audio plus the fold weights; folding it
-    //    afterwards must give exactly the blended audio, and the raw must still be the station's +10 dB
-    Bal r; for (size_t i = 48000 * 10; i < raw.size() / 2; ++i) r.add(raw[2 * i], raw[2 * i + 1]);
-    std::vector<float> refold = raw; vibe::DrmPsBalanceGuard::applyFold(refold.data(), fold.size(), fold.data());
-    std::printf("   RAW (the decoder's own audio, after 10 s): %+.2f dB L−R, corr %.3f; raw + weights folded %s the blended audio\n",
-                r.diffDb(), r.corr(), refold == pcm ? "==" : "!=");
-    CHECK(fold.size() * 2 == raw.size() && raw.size() == pcm.size(), "weights %zu, raw %zu, blended %zu frames", fold.size(), raw.size() / 2, pcm.size() / 2);
-    CHECK(r.diffDb() > 8.0, "RAW is %+.2f dB — not the decoder's own audio", r.diffDb());
-    CHECK(refold == pcm, "raw + fold weights is not the blended audio bit for bit");
+    CHECK(over == 0 && pk <= 1.0f, "%zu corrected samples over full scale (peak %.3f)", over, pk);
+    CHECK(raw.size() == pcm.size(), "raw %zu, corrected %zu frames", raw.size() / 2, pcm.size() / 2);
+    CHECK(rt.diffDb() > 8.0, "RAW is %+.2f dB — not the decoder's own audio", rt.diffDb());
+    CHECK(same >= size_t(48000), "corrected differs from raw after only %.2f s — before any fault was timed", same / 48000.0);
+    CHECK(std::fabs(rmsC - rmsR) < 2.0, "corrected %.1f vs raw %.1f dBFS", rmsC, rmsR);
 }
 
 static void part3() {
+#if !defined(VIBE_FAAD_DRM_PS_PAN)
+    // ★ patches 0010 and 0011 go together in the series: a library without 0011's header is older than both
+    std::printf("── 3. NOT RUN — this FAAD2 predates patches 0010/0011 (rebuild it: build-deps.sh / build-faad2.sh)\n");
+    return;
+#endif
     const char* d = getenv("VIBE_TEST_AUDIO"); const char* home = getenv("HOME");
     const std::string path = (d ? std::string(d) : std::string(home ? home : ".") + "/VibeSDR-test-audio") + "/drm-5955-ps/drm_5955000_mpegps_iid0_icc2.drmau";
     FILE* f = std::fopen(path.c_str(), "rb");
@@ -156,12 +178,12 @@ static void part3() {
     std::fclose(f);
     vibedrm::AudioInfo a; a.present = true; a.coding = 0; a.sbr = 1; a.audioMode = 1; a.srCode = 3;   // HE-AAC v2, 24 kHz core
     vibe::DrmFaad dec; CHECK(dec.open(a), "FAAD2 refused HE-AAC v2 PS");
-    std::vector<float> pcm;
+    std::vector<float> pcm, rawOut;
     for (size_t p = 16; p + 2 <= b.size();) {
         const size_t n = size_t(b[p]) | size_t(b[p + 1]) << 8; p += 2;
         if (p + n > b.size() || n < 2) break;
         vibedrm::AccessUnit au; au.crc = b[p]; au.data.assign(b.begin() + long(p) + 1, b.begin() + long(p + n)); p += n;
-        dec.decode(au, pcm);
+        dec.decode(au, pcm, &rawOut);
     }
     Bal t; for (size_t i = 48000 * 10; i < pcm.size() / 2; ++i) t.add(pcm[2 * i], pcm[2 * i + 1]);
     std::printf("── 3. MPEG PS (id 2) in DRM, IID 0 / ICC 2: %lld frames, %.1f s; after 10 s %+.2f dB L−R, corr %.3f, guard %s\n",
@@ -169,7 +191,8 @@ static void part3() {
     CHECK(dec.good() > 4000, "only %lld frames decoded", (long long)dec.good());
     CHECK(t.corr() < 0.95, "correlation %.3f — the MPEG PS was not applied (FAAD2 without patch 0010 gives 0.996)", t.corr());
     CHECK(std::fabs(t.diffDb()) < 1.5, "%+.2f dB L−R for IID 0", t.diffDb());
-    CHECK(!dec.psCentred(), "the balance guard folded a centred MPEG-PS image");
+    CHECK(dec.psFix() == vibe::DrmFaad::kNone, "a centred MPEG-PS image was corrected (%d)", int(dec.psFix()));
+    CHECK(pcm == rawOut, "a centred MPEG-PS stream is not passed bit for bit");
 }
 #endif
 

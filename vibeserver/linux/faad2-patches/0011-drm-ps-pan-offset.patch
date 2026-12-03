@@ -1,0 +1,203 @@
+Subject: [PATCH 11/11] drm: read DRM parametric stereo's PAN, and offset it where it is applied
+
+VibeSDR patch for FAAD2 2.11.3 (VibeServer's DRM build, libfaad_drm.a). GPL-2.0-or-later, as FAAD2. Written for VibeSDR,
+2026-12-03; applied by vibeserver/linux/build-deps.sh, vibeserver/mac/build-deps.sh and
+android/app/src/main/cpp/sdr-kit/build-faad2.sh in the order of faad2-patches/series.
+
+WHY (Stuart 2026-12-03, "SNR Saftica", 5955 kHz: "the stereo is all in one ear"). The station sends DRM's own parametric
+stereo (SBR extension id 0, ES 201 980 V2 clause 5.7). Its PAN index sits at +7, the end of the quantiser, in all 20
+bands of every frame. Decoded as the spec says, that is about 8 dB left in the low bands and up to 35 dB at the top. The
+encoder almost certainly holds PAN as 0..14 with 7 = centre. Applied 7 lower, the same access units come out at
++0.1 dB L-R with correlation 0.991: centred, and the SA ambience kept.
+
+Two entry points, so the CALLER decides (VibeServer's DrmPsBalanceGuard engages only on a PAN pinned that way for
+2 s):
+  NeAACDecDrmPsPan(h, pan[20])      the frame's decoded PAN indices; 0 = the last PS was not DRM PS; 1 (+2 PAN on).
+  NeAACDecSetDrmPsPanOffset(h, k)   k added to every band's index where drm_add_pan() applies it (both ends of the
+                                    in-frame interpolation), clipped to -7..7.
+The decoded indices are never changed, so time- and frequency-delta decoding carry on exactly as before. With the
+offset at 0 (the default, and every decoder that never calls it) the output is bit-for-bit what it was. MPEG-4 PS
+(patch 0010) and every non-PS stream are untouched. In a non-DRM build the two functions exist and do nothing.
+
+--- a/include/neaacdec.h
++++ b/include/neaacdec.h
+@@ -200,6 +200,16 @@
+ 
+ NEAACDECAPI char* NeAACDecGetErrorMessage(unsigned char errcode);
+ 
++/* VibeSDR patch 0011 (DRM builds): DRM parametric stereo (SBR extension id 0, SA + PAN).
++ * NeAACDecDrmPsPan: after a decode, the PAN indices of the frame (pan[20], -7..7, as decoded — before any offset).
++ *   Returns 0 when the last PS applied was not DRM PS (none, or MPEG-4 PS); else 1, plus 2 when PAN was on in that frame.
++ * NeAACDecSetDrmPsPanOffset: added to every band's PAN index (both ends of the in-frame interpolation) where PAN is
++ *   applied, clipped to -7..7; 0 = as the stream says (the default). The decoded indices themselves are not changed, so
++ *   delta decoding is unaffected. A non-DRM build has the functions; they do nothing (return 0). */
++#define VIBE_FAAD_DRM_PS_PAN 1   /* these two exist (a caller built against an older header does without) */
++NEAACDECAPI int NeAACDecDrmPsPan(NeAACDecHandle hDecoder, signed char pan[20]);
++NEAACDECAPI void NeAACDecSetDrmPsPanOffset(NeAACDecHandle hDecoder, signed char offset);
++
+ NEAACDECAPI unsigned long NeAACDecGetCapabilities(void);
+ 
+ NEAACDECAPI NeAACDecHandle NeAACDecOpen(void);
+--- a/libfaad/decoder.c
++++ b/libfaad/decoder.c
+@@ -485,6 +485,36 @@
+     return 0;
+ }
+ 
++/* VibeSDR patch 0011 — see neaacdec.h */
++int NeAACDecDrmPsPan(NeAACDecHandle hpDecoder, signed char pan[20])
++{
++#if defined(DRM) && defined(DRM_PS)
++    NeAACDecStruct* hDecoder = (NeAACDecStruct*)hpDecoder;
++    sbr_info *sbr;
++    uint8_t i;
++    if (hDecoder == NULL || (sbr = hDecoder->sbr[0]) == NULL || !sbr->Is_DRM_SBR || sbr->drm_ps == NULL || !sbr->ps_used)
++        return 0;
++#ifdef PS_DEC
++    if (sbr->drm_mpeg_ps)
++        return 0;
++#endif
++    for (i = 0; i < DRM_NUM_PAN_BANDS && i < 20; i++)
++        pan[i] = sbr->drm_ps->g_pan_index[i];
++    return 1 | (sbr->drm_ps->g_last_had_pan ? 2 : 0);
++#else
++    (void)hpDecoder; (void)pan;
++    return 0;
++#endif
++}
++
++void NeAACDecSetDrmPsPanOffset(NeAACDecHandle hpDecoder, signed char offset)
++{
++    NeAACDecStruct* hDecoder = (NeAACDecStruct*)hpDecoder;
++    if (hDecoder == NULL)
++        return;
++    hDecoder->drm_ps_pan_offset = (int8_t)(offset < -14 ? -14 : (offset > 14 ? 14 : offset));
++}
++
+ #ifdef DRM
+ char NeAACDecInitDRM(NeAACDecHandle *hpDecoder,
+                                  unsigned long samplerate,
+--- a/libfaad/drm_dec.c
++++ b/libfaad/drm_dec.c
+@@ -810,9 +810,17 @@
+     }
+ }
+ 
++/* VibeSDR patch 0011: a PAN index as applied — the decoded one plus the caller's offset, kept in the table's range */
++static int8_t pan_applied(const drm_ps_info *ps, int8_t i)
++{
++    int v = (int)i + (int)ps->pan_offset;
++    return (int8_t)(v < -7 ? -7 : (v > 7 ? 7 : v));
++}
++
+ static void drm_add_pan(drm_ps_info *ps, qmf_t X_left[38][64], qmf_t X_right[38][64])
+ {
+     uint8_t s, b, qclass, ifreq;
++    int8_t cur, prev;
+     real_t tmp, coeff1, coeff2;
+     real_t pan_base[MAX_PAN_BAND];
+     real_t pan_delta[MAX_PAN_BAND];
+@@ -826,34 +834,36 @@
+                inverse mapping 64->20 and look up the 2^G(x,y) values directly */
+             ifreq = pan_inv_freq[b];
+             qclass = pan_quant_class[ifreq];
++            cur = pan_applied(ps, ps->g_pan_index[ifreq]);
++            prev = pan_applied(ps, ps->g_prev_pan_index[ifreq]);
+ 
+-            if (ps->g_prev_pan_index[ifreq] >= 0)
++            if (prev >= 0)
+             {
+-                pan_base[b] = pan_pow_2_pos[ps->g_prev_pan_index[ifreq]][qclass];
++                pan_base[b] = pan_pow_2_pos[prev][qclass];
+             } else {
+-                pan_base[b] = pan_pow_2_neg[-ps->g_prev_pan_index[ifreq]][qclass];
++                pan_base[b] = pan_pow_2_neg[-prev][qclass];
+             }
+ 
+             /* 2^((a-b)/30) = 2^(a/30) * 1/(2^(b/30)) */
+             /* a en b can be negative so we may need to inverse parts */
+-            if (ps->g_pan_index[ifreq] >= 0)
++            if (cur >= 0)
+             {
+-                if (ps->g_prev_pan_index[ifreq] >= 0)
++                if (prev >= 0)
+                 {
+-                    pan_delta[b] = MUL_C(pan_pow_2_30_pos[ps->g_pan_index[ifreq]][qclass],
+-                                         pan_pow_2_30_neg[ps->g_prev_pan_index[ifreq]][qclass]);
++                    pan_delta[b] = MUL_C(pan_pow_2_30_pos[cur][qclass],
++                                         pan_pow_2_30_neg[prev][qclass]);
+                 } else {
+-                    pan_delta[b] = MUL_C(pan_pow_2_30_pos[ps->g_pan_index[ifreq]][qclass],
+-                                         pan_pow_2_30_pos[-ps->g_prev_pan_index[ifreq]][qclass]);
++                    pan_delta[b] = MUL_C(pan_pow_2_30_pos[cur][qclass],
++                                         pan_pow_2_30_pos[-prev][qclass]);
+                 }
+             } else {
+-                if (ps->g_prev_pan_index[ifreq] >= 0)
++                if (prev >= 0)
+                 {
+-                    pan_delta[b] = MUL_C(pan_pow_2_30_neg[-ps->g_pan_index[ifreq]][qclass],
+-                                         pan_pow_2_30_neg[ps->g_prev_pan_index[ifreq]][qclass]);
++                    pan_delta[b] = MUL_C(pan_pow_2_30_neg[-cur][qclass],
++                                         pan_pow_2_30_neg[prev][qclass]);
+                 } else {
+-                    pan_delta[b] = MUL_C(pan_pow_2_30_neg[-ps->g_pan_index[ifreq]][qclass],
+-                                         pan_pow_2_30_pos[-ps->g_prev_pan_index[ifreq]][qclass]);
++                    pan_delta[b] = MUL_C(pan_pow_2_30_neg[-cur][qclass],
++                                         pan_pow_2_30_pos[-prev][qclass]);
+                 }
+             }
+         }
+--- a/libfaad/drm_dec.h
++++ b/libfaad/drm_dec.h
+@@ -58,6 +58,7 @@
+ 
+     uint8_t g_last_had_sa;
+     uint8_t g_last_had_pan;
++    int8_t pan_offset;   /* VibeSDR patch 0011: added to every PAN index where PAN is applied (drm_add_pan) */
+ 
+     int8_t bs_sa_data[DRM_NUM_SA_BANDS];
+     int8_t bs_pan_data[DRM_NUM_PAN_BANDS];
+--- a/libfaad/sbr_dec.c
++++ b/libfaad/sbr_dec.c
+@@ -671,6 +671,8 @@
+ #endif
+ #ifdef DRM_PS
+     {
++        if (sbr->drm_ps != NULL)
++            sbr->drm_ps->pan_offset = sbr->drm_pan_offset;   /* VibeSDR patch 0011 */
+         drm_ps_decode(sbr->drm_ps, (sbr->ret > 0), X_left, X_right);
+     } else {
+ #endif
+--- a/libfaad/sbr_dec.h
++++ b/libfaad/sbr_dec.h
+@@ -235,6 +235,9 @@
+     uint8_t drm_ps_tool_frame;
+     uint8_t drm_mpeg_ps;
+ #endif
++#ifdef DRM_PS
++    int8_t drm_pan_offset;   /* VibeSDR patch 0011: NeAACDecSetDrmPsPanOffset, handed to drm_ps before each frame */
++#endif
+ #endif
+ } sbr_info;
+ 
+--- a/libfaad/structs.h
++++ b/libfaad/structs.h
+@@ -338,6 +338,7 @@
+     uint8_t object_type;
+     uint8_t channelConfiguration;
+     uint8_t postSeekResetFlag;
++    int8_t drm_ps_pan_offset;   /* VibeSDR patch 0011: NeAACDecSetDrmPsPanOffset */
+ #ifdef ERROR_RESILIENCE
+     uint8_t aacSectionDataResilienceFlag;
+     uint8_t aacScalefactorDataResilienceFlag;
+--- a/libfaad/syntax.c
++++ b/libfaad/syntax.c
+@@ -1444,6 +1444,7 @@
+         faad_initbits(&ld_sbr, revbuffer, count);
+ 
+         hDecoder->sbr[0]->sample_rate = get_sample_rate(hDecoder->sf_index);
++        hDecoder->sbr[0]->drm_pan_offset = hDecoder->drm_ps_pan_offset;   /* VibeSDR patch 0011 */
+         hDecoder->sbr[0]->sample_rate *= 2;
+ 
+         faad_getbits(&ld_sbr, 8); /* Skip 8-bit CRC */

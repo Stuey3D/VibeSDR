@@ -190,26 +190,28 @@ private:
     std::vector<float> h_, hl_, hr_;
 };
 
-/** ★★★ A PARAMETRIC-STEREO STATION PINNED TO ONE SIDE IS PLAYED CENTRED (2026-12-03, Stuart: "SNR Saftica", 5955 kHz,
- *  HE-AAC v2 PS — "the stereo is all in one ear"). Measured on ~/VibeSDR-test-audio/drm-5955-ps (README there):
+/** ★★★ A PARAMETRIC-STEREO STATION PINNED TO ONE SIDE (2026-12-03, Stuart: "SNR Saftica", 5955 kHz, HE-AAC v2 PS — "the
+ *  stereo is all in one ear"). Measured on ~/VibeSDR-test-audio/drm-5955-ps (README there):
  *   • The station sends the OLD DRM parametric stereo (SBR extension id 0, ES 201 980 V2 cl. 5.7: SA + PAN), the tool
  *     ES 201 980 V4 says "shall not be used" — and every frame's PAN puts all 20 bands at index +7, the quantiser's
  *     end stop (frequency-delta frames carry 7 in band 0 and zero deltas after it). Decoded as the spec says
  *     (cl. 5.7.4.4: left gain 2·2^G/(1+2^G), right 2/(1+2^G)), that is 8 dB left in the low bands and up to 35 dB in
  *     the top ones: +10.3 dB L over R on the whole capture, exactly what Stuart recorded (+10.6 dB).
- *   • FAAD2 is not wrong: stock 2.11.3 and our patched build agree to 136.7 dB, and its PAN path follows the spec's
- *     tables and formulas. The encoder almost certainly holds PAN as 0..14 with 7 = centre and sends that raw: read
- *     that way (7 taken off band 0) the same capture comes out at +0.1 dB, correlation 0.991.
- *   • A PS image is the MONO core spread by gains, and the two PAN gains always sum to 2 (cl. 5.7.4.4) — so (L+R)/2 is
- *     the core itself (within 31 dB of a PAN-off decode on the capture), at the core's level, with nothing lost but
- *     the SA ambience (correlation 0.991 here: barely any).
- *  So: on a PS service only, the decoded L and R energies are watched over a few seconds; a balance held beyond
- *  kEnterDb is a broken PAN, not a mix, and the output crossfades to (L+R)/2 on both sides; it crossfades back once the
- *  decoder's own balance is under kLeaveDb. A properly centred PS station never trips it and passes bit for bit; a
- *  plain stereo service (audio mode 2) is never touched — real stereo can be wide.
- *  ★ FAAD2's DRM build also cannot apply MPEG PS (extension id 2, the V4 tool): in DRM mode sbr_dec.c always calls the
- *    DRM-PS routine, which copies left to right when no DRM-PS data came — so an MPEG-PS station plays as centred mono
- *    there (docs/v12/DRM-AUDIO-ROUTES.md "Parametric stereo"). Not this bug, and not fixable without patching FAAD2. */
+ *   • FAAD2 is not wrong: stock 2.11.3 and our patched build agree to 136.7 dB, and its PAN path follows the spec. The
+ *     encoder almost certainly holds PAN as 0..14 with 7 = centre and sends that raw: applied 7 lower the same capture
+ *     comes out at +0.1 dB, correlation 0.991 — centred, the ambience kept.
+ *  ★★★ WHAT WE DO (Stuart 12-03: "re-centre", not mono), DrmFaad below:
+ *   1. RE-CENTRE: a PAN pinned at ±7 for 2 s (DrmPsPinWatch, FAAD2 patch 0011 NeAACDecDrmPsPan) starts a SECOND FAAD2
+ *      decoder told to apply PAN 7 the other way (NeAACDecSetDrmPsPanOffset); the output crossfades to it. The first
+ *      decoder carries on untouched — it is the RAW audio a listener may choose.
+ *   2. FALLBACK — any other out-of-spec balance (this guard): an L/R balance held past kEnterDb for 2 s is folded to
+ *      (L+R)/2 ("blended to mono"). A PS image is the mono core spread by gains and the two PAN gains sum to 2, so
+ *      (L+R)/2 is the core itself. It crossfades back once the balance is under kLeaveDb.
+ *   3. NO LEVEL MAKEUP (Stuart 12-03: the RAW decode was already "far too loud and distorted"). Re-centring alone does go
+ *      over full scale — the station's own core peaks at +4.2 dBFS on 5955 (597 samples of 16.3 M in 170 s; RAW peaks
+ *      at +9.1 dBFS) — so a corrected frame is hard-clipped at full scale, exactly what the 16-bit conversion after it
+ *      would do anyway; nothing is limited or boosted.
+ *  A properly centred PS station and every MPEG-PS, stereo or mono service pass bit for bit. */
 class DrmPsBalanceGuard {
 public:
     static constexpr float kEnterDb = 6.0f, kLeaveDb = 3.0f;
@@ -219,9 +221,7 @@ public:
     void reset() { eL_ = eR_ = 0; primed_ = 0; over_ = 0; w_ = 0; folding_ = false; }
     bool folding() const { return folding_; }
     /** Interleaved stereo, `frames` frames at `rateHz`, adjusted in place — or, with `wOut`, left as it is and the fold
-     *  weight of every frame (0 = as decoded, 1 = (L+R)/2 on both sides) appended there instead, for a caller that plays
-     *  the decoder's own audio to some listeners and the folded one to others (★ Stuart 12-03: RAW / BLENDED is each
-     *  listener's own choice — DrmListener::takePcm, applyFold). */
+     *  weight of every frame (0 = as decoded, 1 = (L+R)/2 on both sides) appended there instead. */
     void process(float* st, size_t frames, int rateHz, std::vector<float>* wOut = nullptr) {
         if (!frames || rateHz <= 0) return;
         double l = 0, r = 0;
@@ -254,52 +254,153 @@ private:
     double eL_ = 0, eR_ = 0; float primed_ = 0, over_ = 0, w_ = 0; bool folding_ = false;
 };
 
+/** ★★ THE RECOGNISABLE FAULT: DRM PS (id 0) whose PAN sits at an end of the scale — band 0 at ±7 and the 20 bands on
+ *  average within 1.5 of it, the same side — frame after frame. Engages after kHoldS of it (the guard's window), releases
+ *  after kHoldS without it (a different programme or station). offset() is what to add: −7 for a +7 pin. */
+class DrmPsPinWatch {
+public:
+    static constexpr float kHoldS = 2.0f;
+    void reset() { pinS_ = clearS_ = 0; side_ = 0; engaged_ = false; }
+    /** One decoded frame (`dt` s): the result of NeAACDecDrmPsPan and its bands. */
+    void frame(int state, const signed char pan[20], float dt) {
+        int side = 0;
+        if ((state & 3) == 3 && (pan[0] == 7 || pan[0] == -7)) {
+            const int sg = pan[0] > 0 ? 1 : -1;
+            int sum = 0; for (int b = 0; b < 20; ++b) sum += sg * pan[b];
+            if (sum >= 20 * 55 / 10) side = sg;   // ★ mean ≥ 5.5 towards the same end
+        }
+        if (side != 0 && (side == side_ || !engaged_)) { side_ = side; pinS_ += dt; clearS_ = 0; if (pinS_ >= kHoldS) engaged_ = true; }
+        else if (state != 0 || side != side_) { clearS_ += dt; pinS_ = 0; if (engaged_ && clearS_ >= kHoldS) { engaged_ = false; side_ = 0; } }
+    }
+    bool engaged() const { return engaged_; }
+    signed char offset() const { return engaged_ ? static_cast<signed char>(-7 * side_) : static_cast<signed char>(0); }
+    /** A pin is being timed or is engaged — the fallback guard stands aside meanwhile (it would fold for the same 2 s). */
+    bool pinning() const { return engaged_ || (side_ != 0 && pinS_ > 0); }
+private:
+    float pinS_ = 0, clearS_ = 0; int side_ = 0; bool engaged_ = false;
+};
+
 #if defined(VIBE_HAVE_FAAD2)
 /** ★★★ DRM's AAC THROUGH FAAD2's DRM MODE (Stuart's decision, 2026-10-26: build FAAD2 into the SERVER so every client
  *  hears DRM AAC as ordinary audio). Nothing else free decodes it — docs/v12/DRM-AUDIO-ROUTES.md has the evidence.
  *  ★ FAAD2's DRM mode takes each frame with the super frame's CRC-8 IN FRONT of it and checks it (side information);
  *    SBR and PS are told by the channel code, from the SDC — the frames never say.
  *  ★★ A FRAME THAT FAILS IS CONCEALED, NOT GLITCHED: the last good frame is played again fading to silence, and the next
- *     good one fades in — a dropout on a fading HF signal sounds like a fade, not a click or a burst of garbage. */
+ *     good one fades in — a dropout on a fading HF signal sounds like a fade, not a click or a burst of garbage.
+ *  ★★★ Out-of-spec parametric stereo: see DrmPsBalanceGuard above. `out` is what the CORRECTED listeners hear; `raw`
+ *     (decode's third argument) the first decoder's own audio, for those who chose RAW. Identical unless a correction
+ *     runs. */
 class DrmFaad {
 public:
+    enum Fix { kNone = 0, kRecentre = 1, kMono = 2 };
     ~DrmFaad() { close(); }
     bool open(const vibedrm::AudioInfo& a) {
         close();
-        h_ = NeAACDecOpen();
-        if (!h_) return false;
-        unsigned char ch = DRMCH_MONO;
-        if (a.audioMode == 2) ch = a.sbr ? DRMCH_SBR_STEREO : DRMCH_STEREO;
-        else if (a.audioMode == 1) ch = DRMCH_SBR_PS_STEREO;
-        else ch = a.sbr ? DRMCH_SBR_MONO : DRMCH_MONO;
-        if (NeAACDecInitDRM(&h_, (unsigned long)a.sampleRateHz(), ch) < 0) { close(); return false; }
-        NeAACDecConfigurationPtr c = NeAACDecGetCurrentConfiguration(h_);
-        c->outputFormat = FAAD_FMT_FLOAT;
-        NeAACDecSetConfiguration(h_, c);
-        last_.clear(); fadeIn_ = false;
-        ps_ = a.audioMode == 1; psGuard_.reset();   // ★ DrmPsBalanceGuard: PS services only
+        info_ = a;
+        if (!main_.open(a)) { close(); return false; }
+        ps_ = a.audioMode == 1; psGuard_.reset(); pin_.reset(); wRec_ = 0; recGood_ = 0;
         return true;
     }
-    bool ok() const { return h_ != nullptr; }
-    /** `wOut`: the balance guard's fold weight per 48 kHz frame appended there and `out` left as decoded (see
-     *  DrmPsBalanceGuard::process); without it the fold is applied to `out`. */
-    void decode(const vibedrm::AccessUnit& au, std::vector<float>& out, std::vector<float>* wOut = nullptr) {
-        if (!h_) return;
+    bool ok() const { return main_.h != nullptr; }
+    void decode(const vibedrm::AccessUnit& au, std::vector<float>& out, std::vector<float>* rawOut = nullptr) {
+        if (!main_.h) return;
         buf_.assign(1, au.crc);
         buf_.insert(buf_.end(), au.data.begin(), au.data.end());
-        NeAACDecFrameInfo fi{};
-        void* pcm = au.data.empty() ? nullptr : NeAACDecDecode(h_, &fi, buf_.data(), (unsigned long)buf_.size());
         std::vector<float> st;
-        if (!pcm || fi.error || fi.samples == 0 || fi.channels == 0) {
-            ++bad_;
-            if (last_.empty()) return;
-            // conceal: the last good frame again, fading out
-            st = last_;
-            const size_t n = st.size() / 2;
-            for (size_t i = 0; i < n; ++i) { const float g = float(n - i) / float(n) * fadeGain_; st[2 * i] *= g; st[2 * i + 1] *= g; }
-            fadeGain_ = 0.0f; fadeIn_ = true;
-        } else {
-            ++good_;
+        const bool good = main_.run(buf_, au.data.empty(), st);
+        if (good) ++good_; else ++bad_;
+        if (st.empty() || main_.rate <= 0 || !main_.up.setRate(main_.rate)) return;
+        const size_t at = out.size() / 2;
+        main_.up.process(st.data(), int(st.size() / 2), out);
+        const size_t made = out.size() / 2 - at;
+        if (rawOut) rawOut->insert(rawOut->end(), out.begin() + long(at) * 2, out.end());
+        if (!ps_) return;
+        const float dt = float(st.size() / 2) / float(main_.rate);
+        // ── 1. the recognisable fault: PAN pinned at ±7 → a second decoder with PAN offset ──
+#if defined(VIBE_FAAD_DRM_PS_PAN)   // ★ FAAD2 patch 0011 — a library without it gets the mono fallback only
+        if (good) { signed char pan[20] = {}; const int s = NeAACDecDrmPsPan(main_.h, pan); pin_.frame(s, pan, dt); }
+        if (pin_.engaged() && !rec_.h) { if (rec_.open(info_)) { NeAACDecSetDrmPsPanOffset(rec_.h, pin_.offset()); recGood_ = 0; } }
+#else
+        (void)dt;
+#endif
+        std::vector<float> st2, rec48;
+        if (rec_.h) {
+            if (rec_.run(buf_, au.data.empty(), st2)) ++recGood_;
+            if (!st2.empty() && rec_.rate > 0 && rec_.up.setRate(rec_.rate)) rec_.up.process(st2.data(), int(st2.size() / 2), rec48);
+        }
+        const bool recLive = rec_.h && pin_.engaged() && recGood_ >= 3 && rec48.size() == made * 2;
+        // ── 2. the fallback: the energy guard, on whichever audio is going out ──
+        //    (★ standing aside while a pin is timed or re-centring: then it judges the re-centred audio, once that plays)
+        wf_.clear();
+        if (!pin_.pinning()) psGuard_.process(st.data(), st.size() / 2, main_.rate, &wf_);
+        else if (wRec_ > 0.0f && !st2.empty()) psGuard_.process(st2.data(), st2.size() / 2, rec_.rate, &wf_);
+        // ── compose: raw → re-centred (crossfade), → folded ──
+        wTot_.assign(made, 0.0f);
+        const float step = 1.0f / (0.5f * 48000.0f);
+        for (size_t i = 0; i < made; ++i) {
+            wRec_ = recLive ? std::min(1.0f, wRec_ + step) : std::max(0.0f, wRec_ - step);
+            if (wRec_ > 0.0f && rec48.size() == made * 2)
+                for (int c = 0; c < 2; ++c) out[(at + i) * 2 + c] += wRec_ * (rec48[i * 2 + c] - out[(at + i) * 2 + c]);
+            wTot_[i] = wRec_;
+        }
+        if (!rec_.h || !pin_.engaged()) { if (wRec_ <= 0.0f && rec_.h) rec_.close(); }
+        if (!wf_.empty()) {
+            const size_t L = std::max<size_t>(1, made / wf_.size());
+            w48_.resize(made);
+            for (size_t i = 0; i < made; ++i) { w48_[i] = wf_[std::min(wf_.size() - 1, i / L)]; wTot_[i] = std::max(wTot_[i], w48_[i]); }
+            DrmPsBalanceGuard::applyFold(out.data() + at * 2, made, w48_.data());
+        }
+        // ★ the hard clip at full scale, on corrected frames only (idle frames stay bit for bit)
+        for (size_t i = 0; i < made; ++i) if (wTot_[i] > 0.0f)
+            for (int c = 0; c < 2; ++c) { float& v = out[(at + i) * 2 + c]; v = std::max(-1.0f, std::min(1.0f, v)); }
+        fix_ = wRec_ > 0.0f || (pin_.engaged() && rec_.h) ? kRecentre : psGuard_.folding() ? kMono : kNone;
+    }
+    void close() { main_.close(); rec_.close(); fix_ = kNone; }
+    int64_t good() const { return good_; }
+    int64_t bad() const { return bad_; }
+    /** What is being done to an out-of-spec PS station right now (kNone, kRecentre, kMono). */
+    Fix psFix() const { return ps_ ? fix_ : kNone; }
+    bool psCentred() const { return psFix() != kNone; }
+    static std::string version() {
+        char* id = nullptr; char* cp = nullptr;
+        NeAACDecGetVersion(&id, &cp);
+        return std::string("FAAD2 ") + (id ? id : "");
+    }
+private:
+    /** One FAAD2 decoder with its concealment and its upsampler. */
+    struct Chan {
+        NeAACDecHandle h = nullptr;
+        std::vector<float> last; float fadeGain = 1.0f; bool fadeIn = false;
+        int rate = 0;
+        DrmUpsampler48 up;
+        bool open(const vibedrm::AudioInfo& a) {
+            close();
+            h = NeAACDecOpen();
+            if (!h) return false;
+            unsigned char ch = DRMCH_MONO;
+            if (a.audioMode == 2) ch = a.sbr ? DRMCH_SBR_STEREO : DRMCH_STEREO;
+            else if (a.audioMode == 1) ch = DRMCH_SBR_PS_STEREO;
+            else ch = a.sbr ? DRMCH_SBR_MONO : DRMCH_MONO;
+            if (NeAACDecInitDRM(&h, (unsigned long)a.sampleRateHz(), ch) < 0) { close(); return false; }
+            NeAACDecConfigurationPtr c = NeAACDecGetCurrentConfiguration(h);
+            c->outputFormat = FAAD_FMT_FLOAT;
+            NeAACDecSetConfiguration(h, c);
+            last.clear(); fadeIn = false; fadeGain = 1.0f; rate = 0; up = DrmUpsampler48();
+            return true;
+        }
+        void close() { if (h) { NeAACDecClose(h); h = nullptr; } }
+        /** Decode one frame into `st` (core-rate interleaved stereo); a failure conceals. True = decoded. */
+        bool run(std::vector<unsigned char>& buf, bool empty, std::vector<float>& st) {
+            NeAACDecFrameInfo fi{};
+            void* pcm = empty ? nullptr : NeAACDecDecode(h, &fi, buf.data(), (unsigned long)buf.size());
+            if (!pcm || fi.error || fi.samples == 0 || fi.channels == 0) {
+                if (last.empty()) return false;
+                st = last;   // conceal: the last good frame again, fading out
+                const size_t n = st.size() / 2;
+                for (size_t i = 0; i < n; ++i) { const float g = float(n - i) / float(n) * fadeGain; st[2 * i] *= g; st[2 * i + 1] *= g; }
+                fadeGain = 0.0f; fadeIn = true;
+                return false;
+            }
             const float* f = static_cast<const float*>(pcm);
             const size_t frames = fi.samples / fi.channels;
             st.resize(frames * 2);
@@ -307,49 +408,24 @@ public:
                 st[2 * i] = f[i * fi.channels];
                 st[2 * i + 1] = f[i * fi.channels + (fi.channels > 1 ? 1 : 0)];
             }
-            last_ = st; fadeGain_ = 1.0f;
-            if (fadeIn_) {   // after a concealed frame: in again over ~10 ms
+            last = st; fadeGain = 1.0f;
+            if (fadeIn) {   // after a concealed frame: in again over ~10 ms
                 const size_t n = std::min<size_t>(frames, size_t(fi.samplerate / 100));
                 for (size_t i = 0; i < n; ++i) { const float g = float(i) / float(n); st[2 * i] *= g; st[2 * i + 1] *= g; }
-                fadeIn_ = false;
+                fadeIn = false;
             }
-            rate_ = int(fi.samplerate);
+            rate = int(fi.samplerate);
+            return true;
         }
-        if (rate_ <= 0 || !up_.setRate(rate_)) return;
-        const size_t at = out.size() / 2;
-        if (!ps_) {
-            up_.process(st.data(), int(st.size() / 2), out);
-            if (wOut) wOut->insert(wOut->end(), out.size() / 2 - at, 0.0f);
-            return;
-        }
-        // ★ the guard judges the decoder's own rate; its weights are stretched to 48 kHz (each input frame → 48000/rate
-        //   output frames — the 0.5 s crossfade makes the upsampler's few-sample delay immaterial)
-        wf_.clear();
-        psGuard_.process(st.data(), st.size() / 2, rate_, &wf_);
-        up_.process(st.data(), int(st.size() / 2), out);
-        const size_t made = out.size() / 2 - at, L = wf_.empty() ? 1 : made / wf_.size();
-        w48_.resize(made);
-        for (size_t i = 0; i < made; ++i) w48_[i] = wf_.empty() ? 0.0f : wf_[std::min(wf_.size() - 1, i / std::max<size_t>(1, L))];
-        if (wOut) wOut->insert(wOut->end(), w48_.begin(), w48_.end());
-        else DrmPsBalanceGuard::applyFold(out.data() + at * 2, made, w48_.data());
-    }
-    void close() { if (h_) { NeAACDecClose(h_); h_ = nullptr; } }
-    int64_t good() const { return good_; }
-    int64_t bad() const { return bad_; }
-    /** A PS service whose PAN pins it to one side, being played centred (DrmPsBalanceGuard). */
-    bool psCentred() const { return ps_ && psGuard_.folding(); }
-    static std::string version() {
-        char* id = nullptr; char* cp = nullptr;
-        NeAACDecGetVersion(&id, &cp);
-        return std::string("FAAD2 ") + (id ? id : "");
-    }
-private:
-    NeAACDecHandle h_ = nullptr;
+    };
+    Chan main_, rec_;
+    vibedrm::AudioInfo info_;
     std::vector<unsigned char> buf_;
-    std::vector<float> last_; float fadeGain_ = 1.0f; bool fadeIn_ = false;
-    int rate_ = 0; int64_t good_ = 0, bad_ = 0;
-    bool ps_ = false; DrmPsBalanceGuard psGuard_; std::vector<float> wf_, w48_;
-    DrmUpsampler48 up_;
+    int64_t good_ = 0, bad_ = 0;
+    bool ps_ = false; Fix fix_ = kNone;
+    DrmPsBalanceGuard psGuard_; DrmPsPinWatch pin_;
+    float wRec_ = 0; int recGood_ = 0;
+    std::vector<float> wf_, w48_, wTot_;
 };
 #endif
 
@@ -425,16 +501,17 @@ public:
         return 48000;
 #endif
     }
-    /** One access unit in; whatever PCM is ready out (interleaved stereo). With `wOut`, the PS balance guard's fold
-     *  weight per frame goes there (one per frame of `pcm`, 0 for every backend but FAAD2's PS) and `pcm` stays as decoded. */
-    void decode(const vibedrm::AccessUnit& au, std::vector<float>& pcm, std::vector<float>* wOut = nullptr) {
+    /** One access unit in; whatever PCM is ready out (interleaved stereo) — CORRECTED where an out-of-spec PS station is
+     *  being re-centred or folded (DrmFaad). With `raw`, the same frames as the decoder made them go there too (for the
+     *  listeners who chose RAW); identical for every backend and stream but those. */
+    void decode(const vibedrm::AccessUnit& au, std::vector<float>& pcm, std::vector<float>* raw = nullptr) {
         if (!open_) return;
 #if defined(VIBE_HAVE_FAAD2)
-        if (faad_.ok()) { faad_.decode(au, pcm, wOut); return; }
+        if (faad_.ok()) { faad_.decode(au, pcm, raw); return; }
 #endif
-        const size_t at = pcm.size() / 2;
+        const size_t at = pcm.size();
         decodeOther(au, pcm);
-        if (wOut) wOut->insert(wOut->end(), pcm.size() / 2 - at, 0.0f);
+        if (raw) raw->insert(raw->end(), pcm.begin() + long(at), pcm.end());
     }
     void decodeOther(const vibedrm::AccessUnit& au, std::vector<float>& pcm) {
         (void)au; (void)pcm;
@@ -446,14 +523,15 @@ public:
         if (at_.ok()) { at_.decode(au.data.data(), au.data.size(), pcm); return; }
 #endif
     }
-    /** A parametric-stereo service pinned to one side, being played centred (DrmPsBalanceGuard) — FAAD2 route only. */
-    bool psCentred() const {
+    /** An out-of-spec PS station being corrected: 0 no, 1 re-centred, 2 blended to mono (DrmFaad::Fix) — FAAD2 only. */
+    int psFix() const {
 #if defined(VIBE_HAVE_FAAD2)
-        return open_ && faad_.ok() && faad_.psCentred();
+        return open_ && faad_.ok() ? int(faad_.psFix()) : 0;
 #else
-        return false;
+        return 0;
 #endif
     }
+    bool psCentred() const { return psFix() != 0; }
     void drain(std::vector<float>&) {}   // ★ every decoder here hands its PCM back in decode()
     /** Frames decoded / concealed (FAAD2 for DRM AAC, libxaac for xHE-AAC), for the report. */
     int64_t unitsGood() const {

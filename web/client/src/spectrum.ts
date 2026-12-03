@@ -1433,7 +1433,7 @@ export class SpectrumClient {
         }
         // ★★ V12 the listener's RAW choice for an out-of-spec PS station: restated while the server reports the fold, at
         //    most every 20 s — a reconnected socket, or a range-locked listener's new receiver, hears it again
-        if (msg.psBlend === true && (this.drmPsRaw || this.drmPsSaidAt === 0) && now - this.drmPsSaidAt > 20000) {
+        if ((msg.psFix === 'recentre' || msg.psFix === 'mono') && (this.drmPsRaw || this.drmPsSaidAt === 0) && now - this.drmPsSaidAt > 20000) {
           this.drmPsSaidAt = now;   // ★ the first report says the choice either way (a reload keeps the server's session)
           this._send({ type: 'drm_ps', raw: this.drmPsRaw ? 1 : 0 });
         }
@@ -2896,7 +2896,7 @@ export class SpectrumClient {
   private dabOwnOn = false;   // ★★ V12 own station — the last report's own.on
   private drmScopesOn = false;
   private drmScopesSaidAt = 0;
-  /** ★★ V12 (Stuart 12-03): this listener hears an out-of-spec PS station RAW rather than BLENDED (the default). */
+  /** ★★ V12 (Stuart 12-03): this listener hears an out-of-spec PS station RAW rather than CORRECTED (the default). */
   drmPsRaw = (() => { try { return localStorage.getItem('vibe.drmPsRaw') === '1'; } catch { return false; } })();
   private drmPsSaidAt = 0;
   setDrmPsRaw(raw: boolean) {

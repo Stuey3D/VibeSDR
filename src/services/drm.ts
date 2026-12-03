@@ -26,15 +26,22 @@ export interface DrmState {
   /** ★★ V12 (2026-10-29): this listener's zoom can retune the radio — an RTL with the IF filter on Auto, not range-locked
    *  (local_sdr_shim.cpp drmZoomMovesRadio). The SERVER says so; absent from an older server = no note. */
   zoomMovesRadio?: boolean;
-  /** ★★ V12 (Stuart 2026-12-03): the station sends parametric stereo out of spec (its PAN pins it to one side) and the
-   *  server is folding it to the middle (vibe_drm_audiodec.h DrmPsBalanceGuard). Present only while it is. Each listener
-   *  chooses BLENDED (the default) or RAW for their own audio: {"type":"drm_ps","raw":0|1}. */
-  psBlend?: boolean;
+  /** ★★ V12 (Stuart 2026-12-03): the station sends parametric stereo out of spec and the server is correcting it —
+   *  'recentre' (its PAN pinned at the end of the scale, applied the other way: stereo kept) or 'mono' (any other held
+   *  imbalance, folded) — vibe_drm_audiodec.h DrmFaad. Present only while it is. Each listener chooses CORRECTED (the
+   *  default) or RAW for their own audio: {"type":"drm_ps","raw":0|1}. */
+  psFix?: 'recentre' | 'mono';
 }
 
-/** ★★ The note under the audio line while the server folds an out-of-spec PS station (psBlend) — Stuart's words, the web's
- *  drmPsNoteHtml and the app's DrmPanel both from here; the RAW / BLENDED keys follow it. */
-export const DRM_PS_NOTE = 'Station broadcasting stereo out of spec — blended to mono. Listen to unmodified audio';
+/** ★★ The note under the audio line while the server corrects an out-of-spec PS station (psFix) — Stuart's words, the web's
+ *  drmPsNoteHtml and the app's DrmPanel both from here; the RAW / CORRECTED keys follow it. "blended to mono" only while
+ *  the fallback runs. */
+export const DRM_PS_NOTE = 'Station broadcasting stereo out of spec — re-centred. Listen to unmodified audio';
+export const DRM_PS_NOTE_MONO = 'Station broadcasting stereo out of spec — blended to mono. Listen to unmodified audio';
+export function drmPsNote(s: DrmState | null): string | undefined {
+  if (!s || !s.playable) return undefined;
+  return s.psFix === 'recentre' ? DRM_PS_NOTE : s.psFix === 'mono' ? DRM_PS_NOTE_MONO : undefined;
+}
 
 /** ★★ The one case where a zoom can still knock DRM off its lock — the web's DRM_ZOOM_NOTE, word for word (the test holds
  *  them equal). Shown only on the server's word (`zoomMovesRadio`), never guessed from the radio type. */
@@ -62,7 +69,7 @@ export function drmSanitise(m: any): DrmState | null {
     lockS: Array.isArray(m.lockS) && m.lockS.length === 6 && m.lockS.every((x: unknown) => typeof x === 'number' && Number.isFinite(x))
       ? (m.lockS as number[]).slice() : undefined,
     reacq: n(m.reacq), lostWhy: s(m.lostWhy, 12), lostAtS: n(m.lostAtS), blankedPct: n(m.blankedPct), iqGaps: n(m.iqGaps),
-    zoomMovesRadio: b(m.zoomMovesRadio), psBlend: b(m.psBlend),
+    zoomMovesRadio: b(m.zoomMovesRadio), psFix: m.psFix === 'recentre' || m.psFix === 'mono' ? m.psFix : undefined,
   };
   for (const k of Object.keys(out) as Array<keyof DrmState>) if (out[k] === undefined) delete out[k];
   return out;
@@ -97,7 +104,7 @@ export interface DrmView {
   small?: string;
   /** ★ DRM_ZOOM_NOTE, when the server says a zoom can retune the radio — last, under everything (the web's .drmNote). */
   note?: string;
-  /** ★★ DRM_PS_NOTE while the server folds an out-of-spec PS station (psBlend) and the audio plays — under the audio line. */
+  /** ★★ drmPsNote while the server corrects an out-of-spec PS station (psFix) and the audio plays — under the audio line. */
   psNote?: string;
 }
 
@@ -127,7 +134,7 @@ export function drmView(s: DrmState | null): DrmView {
       v.codec = { playable: !!s.playable, line: [s.codec, s.audioMode || '', rate, br].filter(Boolean).join(' · '),
                   via: s.decoder ? `via ${s.decoder}` : '' };
     }
-    if (s.psBlend && s.playable) v.psNote = DRM_PS_NOTE;
+    { const n = drmPsNote(s); if (n) v.psNote = n; }
     if (!s.playable && s.why) v.why = s.why;
     const small = [typeof s.offsetHz === 'number' ? `offset ${s.offsetHz >= 0 ? '+' : ''}${s.offsetHz.toFixed(1)} Hz` : '',
                    s.utc ? `station clock ${s.utc} UTC` : '',

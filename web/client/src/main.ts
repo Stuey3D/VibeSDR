@@ -9030,7 +9030,7 @@ function drmBoxSync() {
     (box.querySelector('#drmPane') as HTMLElement).onclick = () => drmSetPane(drmPane === 'signal' ? 'station' : 'signal');
     (box.querySelector('#drmExit') as HTMLElement).onclick = () => { setMode('am', true); airbandFollowPassband(); renderFreq(); };
     (box.querySelector('#drmMin') as HTMLElement).onclick = () => box!.classList.toggle('min');
-    // ★★ V12 (Stuart 12-03): RAW / BLENDED for an out-of-spec PS station — this listener's own audio; remembered here
+    // ★★ V12 (Stuart 12-03): RAW / CORRECTED for an out-of-spec PS station — this listener's own audio; remembered here
     (box.querySelector('#drmBody') as HTMLElement).addEventListener('click', (e) => {
       const k = (e.target as HTMLElement).closest('[data-drmps]') as HTMLElement | null;
       if (!k || !spec) return;
