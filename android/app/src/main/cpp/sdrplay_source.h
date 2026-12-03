@@ -301,6 +301,17 @@ public:
      *    more thing to explain for no gain a listener can hear. */
     bool hasHdr() const;
     void setHdr(bool on);
+    /** ★★★ b101 (Sloper's RSPdx, 2026-12-03): the OWNER's HDR choice is kept here, and the API is told hdrEnable=1
+     *  only while HDR can be served whole — below 2 MHz, at a 2 MS/s server rate, with the converter moved to 8 MHz in
+     *  the same Update (vibe_rspdx_hdr.h has the why). hdrLive() is what the hardware is doing now. */
+    bool hdrWanted() const { return hdrWanted_; }
+    bool hdrLive() const;
+    /** ★ IQ actually delivered per second over the last few seconds (0 until measured) — the stream callback's own
+     *  count. A radio that quietly re-shapes its output (HDR did: a quarter of the rate) shows here, where no silence
+     *  detector can see it. */
+    double deliveredRate() const { return delivered_.load(std::memory_order_relaxed); }
+    /** Called by the stream callback only: count `n` samples toward deliveredRate(). */
+    void noteDelivered(unsigned n);
 
     /** ★ The Duo's AM broadcast notch — a THIRD filter, separate from the FM and DAB notches, and
      *  the one that matters when a local MW transmitter is flattening 160 m. Tuner 1 only: it sits
@@ -506,6 +517,15 @@ private:
     std::atomic<bool> serviceDead_{false};
     bool dabDecim_ = false;
     bool dabLowIf_ = false;   // ★ b101 — see setDabLowIf
+    bool hdrWanted_ = false;  // ★ b101 the owner's HDR switch — see setHdr / vibe_rspdx_hdr.h
+    /** The converter rate the ordinary (non-HDR) path uses for an output of `hz` (low-IF DAB, decimated DAB, plain). */
+    double ordinaryFsFor(double hz) const;
+    // ★ deliveredRate(): the callback thread's window, and the figure readers see.
+    std::atomic<double> delivered_{0.0};
+    std::atomic<double> expectRate_{0.0};
+    uint64_t dlvCount_ = 0;
+    std::chrono::steady_clock::time_point dlvSince_{};
+    double dlvWarnedAt_ = -1e9;
     int  ifBwOverrideKHz_ = 0;   // ★ beta92 a satellite pass's narrower IF filter (0 = the rate's)
     /** The filter for `fs`: the pass's narrower one where it applies, else the rate's own. */
     int  ifBwKHzFor(double fs, bool decim) const;

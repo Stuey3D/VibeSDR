@@ -1346,6 +1346,12 @@ add_executable(test-rsp-caps "${CMAKE_CURRENT_SOURCE_DIR}/test-rsp-caps.cpp")
 target_include_directories(test-rsp-caps PRIVATE "${CPP_DIR}")
 vibe_sanitize(test-rsp-caps)
 add_test(NAME rsp-caps COMMAND test-rsp-caps)
+# ★★ b101 the RSPdx HDR rule (vibe_rspdx_hdr.h): HDR live only below 2 MHz at 2 MS/s with the converter at 8 MHz, moved
+#    in one Update — against a fake API that records the calls and models the HDR output (Sloper's lock-up, 12-03).
+add_executable(test-rspdx-hdr "${CMAKE_CURRENT_SOURCE_DIR}/test-rspdx-hdr.cpp")
+target_include_directories(test-rspdx-hdr PRIVATE "${CPP_DIR}")
+vibe_sanitize(test-rspdx-hdr)
+add_test(NAME rspdx-hdr COMMAND test-rspdx-hdr)
 # ★★ V12 the benchmark tailored to the radios here, and the USRP's rate gate (vibe_benchmark_hw.h, vibe_usrp_caps.h).
 add_executable(test-bench-hw "${CMAKE_CURRENT_SOURCE_DIR}/test-bench-hw.cpp")
 target_include_directories(test-bench-hw PRIVATE "${CPP_DIR}")

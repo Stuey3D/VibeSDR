@@ -58181,6 +58181,9 @@ std::string LocalSdrShim::radioCapsJsonCore() const {
     }
     j += std::string(",\"hdr\":")    + (d.hasHdr()       ? "true" : "false");
     if (d.hasHdr())       j += std::string(",\"hdrOn\":")    + (g_dsp.rspHdr.load()     > 0 ? "true" : "false");
+    // ★ b101 whether the API is in HDR NOW — the switch above is the owner's; HDR runs only below 2 MHz at 2 MS/s
+    //   (vibe_rspdx_hdr.h). Extra field; clients that do not read it are unaffected.
+    if (d.hasHdr())       j += std::string(",\"hdrLive\":")  + (d.hdrLive() ? "true" : "false");
     j += std::string(",\"amNotch\":") + (d.hasAmNotch()   ? "true" : "false");
     if (d.hasAmNotch())   j += std::string(",\"amNotchOn\":") + (g_dsp.rspAmNotch.load() > 0 ? "true" : "false");
     j += std::string(",\"extRef\":")  + (d.hasExtRefOut() ? "true" : "false");

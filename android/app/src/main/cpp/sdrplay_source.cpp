@@ -6,6 +6,7 @@
 #include <dlfcn.h>
 #include "vibe_sdrplay_lib.h"   // ★ the which-library / whose-service decision, pure and tested
 #include "vibe_rsp_caps.h"      // ★ what each model has — one table, tested (test-rsp-caps)
+#include "vibe_rspdx_hdr.h"     // ★ b101 when HDR may run, and the RSPdx LNA ladder — pure, tested (test-rspdx-hdr)
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>        // _NSGetExecutablePath — finding our own bundle
 #endif
@@ -682,6 +683,15 @@ bool SdrplaySource::open(int index, double sampleRateHz, double centreHz,
         ch->ctrlParams.dcOffset.DCenable = 1;
         ch->ctrlParams.dcOffset.IQenable = 1;
     }
+    /* ★★★ b101 HDR IS WRITTEN FROM THE RULE, NEVER FROM THE SWITCH ALONE (vibe_rspdx_hdr.h). A re-open keeps the
+     *  owner's choice (hdrWanted_), and the API starts with hdrEnable=1 — and the converter at 8 MHz — only if the
+     *  radio opens below 2 MHz at a rate HDR can serve. Otherwise hdrEnable=0, whatever GetDeviceParams left. */
+    if (dp && hasHdr()) {
+        const bool hl = vibe::rspdxhdr::live(hdrWanted_, centreHz, sampleRateHz);
+        dp->rspDxParams.hdrEnable = hl ? 1 : 0;
+        if (hl) dp->fsFreq.fsHz = vibe::rspdxhdr::kHdrConverterHz;
+    }
+    expectRate_.store(sampleRateHz, std::memory_order_relaxed);
     // ★ Give the AGC real loop dynamics BEFORE it starts. The API defaults them all to zero,
     // which is not "fast" but "undefined behaviour dressed as a default".
     // ★ Before Init, so the struct handed to the API is already coherent: a starting IF
@@ -868,8 +878,55 @@ void SdrplaySource::setFrequency(double hz) {
         }
     }
     impl_->params->rxChannelA->tunerParams.rfFreq.rfHz = hz;
-    api().Update(impl_->dev.dev, impl_->dev.tuner,
-                       sdrplay_api_Update_Tuner_Frf, sdrplay_api_Update_Ext1_None);
+    /* ★★★ b101 CROSSING 2 MHz ON AN RSPdx IS NOT AN ORDINARY RETUNE (Sloper, 2026-12-03 — vibe_rspdx_hdr.h). With HDR
+     *  wanted, the API engages its HDR path the moment rfHz goes below 2 MHz and from then delivers fs/4 samples
+     *  through an NCO built for an 8 MHz converter. This sent Update(Tuner_Frf) alone with hdrEnable already 1 from
+     *  FM and the converter at the server's 2 MS/s: 500 kS/s of mis-tuned IQ, a pipeline starved to a quarter speed,
+     *  "the radio locks up" — on MW and 160 m alike, and 2.100 MHz fine. Now the converter rate, hdrEnable and the
+     *  frequency move in ONE Update, and hdrEnable is 1 only while HDR can be served whole. */
+    bool hdrNow = false;
+    sdrplay_api_ErrT fe;
+    if (hasHdr() && impl_->params->devParams) {
+        auto* dp = impl_->params->devParams;
+        const auto pl = vibe::rspdxhdr::plan(hdrWanted_, hz, curRate_, ordinaryFsFor(curRate_),
+                                             dp->fsFreq.fsHz, dp->rspDxParams.hdrEnable);
+        hdrNow = pl.hdrLive;
+        if (pl.fsChange || pl.hdrChange) {
+            dp->fsFreq.fsHz = pl.fsHz;
+            dp->rspDxParams.hdrEnable = pl.hdrEnable;
+            fe = api().Update(impl_->dev.dev, impl_->dev.tuner,
+                              (sdrplay_api_ReasonForUpdateT)((pl.fsChange ? sdrplay_api_Update_Dev_Fs : 0)
+                                                           | sdrplay_api_Update_Tuner_Frf),
+                              pl.hdrChange ? sdrplay_api_Update_RspDx_HdrEnable : sdrplay_api_Update_Ext1_None);
+            std::fprintf(stderr, "sdrplay: HDR %s at %.3f MHz — converter %.0f S/s, delivering %.0f S/s (%s)\n",
+                         pl.hdrLive ? "ENGAGED" : "released", hz / 1e6, pl.fsHz, curRate_,
+                         fe == sdrplay_api_Success ? "one Update: rate + frequency + HDR" : errStr(fe));
+        } else {
+            fe = api().Update(impl_->dev.dev, impl_->dev.tuner,
+                              sdrplay_api_Update_Tuner_Frf, sdrplay_api_Update_Ext1_None);
+        }
+        if (hdrWanted_ && !pl.hdrLive && hz < vibe::rspdxhdr::kHdrBelowHz) {
+            static std::atomic<int> s_said{0};
+            if (s_said.fetch_add(1, std::memory_order_relaxed) < 5)
+                std::fprintf(stderr, "sdrplay: HDR is on but NOT applied at %.3f MHz — %s\n", hz / 1e6,
+                             vibe::rspdxhdr::whyNotLive(true, hz, curRate_));
+        }
+    } else {
+        fe = api().Update(impl_->dev.dev, impl_->dev.tuner,
+                          sdrplay_api_Update_Tuner_Frf, sdrplay_api_Update_Ext1_None);
+    }
+    /* ★ A REFUSED TUNE IS SAID OUT LOUD, like a refused gain write (gainUpdate): the return was discarded, so a radio
+     *  that stayed where it was looked exactly like one that moved. First 20, then one in 100. */
+    if (fe != sdrplay_api_Success) {
+        static std::atomic<unsigned> s_rej{0};
+        const unsigned k = s_rej.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (k <= 20 || k % 100 == 0)
+            std::fprintf(stderr, "sdrplay: the radio refused the tune to %.6f MHz: %s (refusal %u)\n",
+                         hz / 1e6, errStr(fe), k);
+    }
+    /* ★ No DC recalibration on the HDR path: its tuner is not in the signal path (no PLL is programmed) and its
+     *  output is a digital down-conversion with no zero-IF DC to correct. */
+    if (hdrNow) return;
     /* ★★★ AND RECALIBRATE THE DC OFFSET, BECAUSE IT IS FREQUENCY-DEPENDENT TOO. It is not only
      *     gain that shifts it — a retune does as well, and without this the correction computed
      *     for the OLD frequency goes on being applied to the new one until the tuner's periodic
@@ -887,9 +944,12 @@ void SdrplaySource::setFrequency(double hz) {
 }
 
 void SdrplaySource::setSampleRate(double hz) {
+    // ★ b101 under api_mtx like setFrequency: both now write fsFreq and hdrEnable, and must not interleave.
+    std::lock_guard<std::recursive_mutex> lk(impl_->api_mtx);
     if (!open_ || !impl_->params || !impl_->params->devParams) return;
     if (hz < 2000000.0) hz = 2000000.0;      // zero-IF minimum — see open()
     curRate_ = hz;                           // remembered for reopen()
+    expectRate_.store(hz, std::memory_order_relaxed);
     /* ★ Decimated DAB — see setDabDecimation(). The converter runs at 2x through the 5 MHz
      *   filter and the API hands back the requested rate. Every other rate: no decimation. */
     const bool lowIf = lowIfFor(hz);                                  // ★ b101 — see setDabLowIf; wins over decimation
@@ -906,12 +966,25 @@ void SdrplaySource::setSampleRate(double hz) {
     }
     if (decim) std::fprintf(stderr, "sdrplay: %.0f S/s served as %.0f S/s decimated by 2 through the 5 MHz filter (DAB decimation)\n", hz, hz * 2.0);
     if (lowIf) std::fprintf(stderr, "sdrplay: %.0f S/s served LOW-IF — converter 8192000 S/s, IF 2.048 MHz, 1.536 MHz filter (DAB)\n", hz);
+    /* ★★ b101 HDR follows the rate too (vibe_rspdx_hdr.h): a rate HDR cannot deliver releases it, a 2 MS/s rate
+     *  below 2 MHz with HDR wanted engages it — the converter at 8 MHz — in this same Update. */
+    bool hdrMoved = false;
+    if (hasHdr()) {
+        auto* dp = impl_->params->devParams;
+        const auto pl = vibe::rspdxhdr::plan(hdrWanted_, curCentre_, hz, dp->fsFreq.fsHz,
+                                             dp->fsFreq.fsHz, dp->rspDxParams.hdrEnable);
+        dp->fsFreq.fsHz = pl.fsHz;
+        if (pl.hdrChange) { dp->rspDxParams.hdrEnable = pl.hdrEnable; hdrMoved = true; }
+        if (pl.hdrChange)
+            std::fprintf(stderr, "sdrplay: HDR %s with the rate change to %.0f S/s\n",
+                         pl.hdrLive ? "ENGAGED" : "released", hz);
+    }
     api().Update(impl_->dev.dev, impl_->dev.tuner,
                  (sdrplay_api_ReasonForUpdateT)(sdrplay_api_Update_Dev_Fs
                                               | sdrplay_api_Update_Tuner_IfType
                                               | sdrplay_api_Update_Tuner_BwType
                                               | sdrplay_api_Update_Ctrl_Decimation),
-                 sdrplay_api_Update_Ext1_None);
+                 hdrMoved ? sdrplay_api_Update_RspDx_HdrEnable : sdrplay_api_Update_Ext1_None);
     /* ★★★ A RATE CHANGE SILENCES THE AGC. Measured 2026-09-15 on the RSP1A entering DAB
      *     (3 MS/s -> 2.048): after this Update not one GainChange event arrived, so every readout
      *     fell back to the struct's commanded 59 dB and the RF loop, steering on that echo,
@@ -1233,7 +1306,8 @@ int SdrplaySource::lnaStateCount(double hz) const {
         case SDRPLAY_RSP2_ID:    return b420 ? 6 : 9;
         case SDRPLAY_RSPduo_ID:  return am ? 7 : lband ? 9 : 10;
         case SDRPLAY_RSPdx_ID:
-        case SDRPLAY_RSPdxR2_ID: return hz < 250.0e6 ? 27 : b420 ? 21 : lband ? 19 : 28;
+        case SDRPLAY_RSPdxR2_ID:   // ★ b101 the real ladder — 27 below 250 MHz was wrong under 60 (vibe_rspdx_hdr.h)
+            return vibe::rspdxhdr::lnaStates(hz, vibe::rspdxhdr::live(hdrWanted_, hz, curRate_));
         default:                 return 4;
     }
 }
@@ -1713,14 +1787,65 @@ void SdrplaySource::setBiasT(bool on) {
  */
 bool SdrplaySource::hasHdr() const { return rspcaps::forHwVer(impl_->dev.hwVer).hdr; }
 
+/* ★★★ b101 THE SWITCH IS REMEMBERED; THE HARDWARE GETS THE RULE (vibe_rspdx_hdr.h). This wrote hdrEnable straight
+ *  through — at FM, where it does nothing until the next tune below 2 MHz engages it behind the server's back
+ *  (Sloper's RSPdx, 2026-12-03). Now hdrEnable is 1 only while live, and a change that engages or releases HDR here
+ *  moves the converter rate in the same Update. */
 void SdrplaySource::setHdr(bool on) {
-    if (!hasHdr() || !impl_->params || !impl_->params->devParams) return;
+    if (!hasHdr()) return;
     std::lock_guard<std::recursive_mutex> lk(impl_->api_mtx);
-    impl_->params->devParams->rspDxParams.hdrEnable = on ? 1 : 0;
-    if (open_) api().Update(impl_->dev.dev, impl_->dev.tuner,
-                            sdrplay_api_Update_None,
-                            sdrplay_api_Update_RspDx_HdrEnable);
-    std::fprintf(stderr, "sdrplay: HDR %s\n", on ? "on" : "off");
+    hdrWanted_ = on;
+    if (!impl_->params || !impl_->params->devParams) return;
+    auto* dp = impl_->params->devParams;
+    const auto pl = vibe::rspdxhdr::plan(on, curCentre_, curRate_, ordinaryFsFor(curRate_),
+                                         dp->fsFreq.fsHz, dp->rspDxParams.hdrEnable);
+    if (pl.fsChange || pl.hdrChange) {
+        dp->fsFreq.fsHz = pl.fsHz;
+        dp->rspDxParams.hdrEnable = pl.hdrEnable;
+        if (open_) {
+            const sdrplay_api_ErrT e = api().Update(impl_->dev.dev, impl_->dev.tuner,
+                (sdrplay_api_ReasonForUpdateT)(pl.fsChange ? sdrplay_api_Update_Dev_Fs : 0),
+                pl.hdrChange ? sdrplay_api_Update_RspDx_HdrEnable : sdrplay_api_Update_Ext1_None);
+            if (e != sdrplay_api_Success)
+                std::fprintf(stderr, "sdrplay: the radio refused the HDR change: %s\n", errStr(e));
+        }
+    }
+    const char* why = vibe::rspdxhdr::whyNotLive(on, curCentre_, curRate_);
+    std::fprintf(stderr, "sdrplay: HDR %s%s%s\n", on ? "on" : "off",
+                 pl.hdrLive ? " — ENGAGED (converter 8 MS/s, delivering 2 MS/s)" : why ? " — held off: " : "",
+                 (!pl.hdrLive && why) ? why : "");
+}
+
+bool SdrplaySource::hdrLive() const {
+    return hasHdr() && impl_->params && impl_->params->devParams
+        && impl_->params->devParams->rspDxParams.hdrEnable == 1 && curCentre_ < vibe::rspdxhdr::kHdrBelowHz;
+}
+
+double SdrplaySource::ordinaryFsFor(double hz) const {
+    const bool lowIf = lowIfFor(hz);
+    const bool decim = !lowIf && dabDecim_ && hz > 2040000.0 && hz < 2060000.0;
+    return lowIf ? 8192000.0 : decim ? hz * 2.0 : hz;
+}
+
+void SdrplaySource::noteDelivered(unsigned n) {
+    const auto now = std::chrono::steady_clock::now();
+    if (dlvSince_.time_since_epoch().count() == 0) { dlvSince_ = now; dlvCount_ = 0; return; }
+    dlvCount_ += n;
+    const double secs = std::chrono::duration<double>(now - dlvSince_).count();
+    if (secs < 5.0) return;
+    const double rate = (double)dlvCount_ / secs;
+    delivered_.store(rate, std::memory_order_relaxed);
+    dlvSince_ = now; dlvCount_ = 0;
+    /* ★★ SAY SO WHEN THE RADIO DELIVERS A DIFFERENT RATE FROM THE ONE WE PLANNED FOR. Every IQ consumer is built
+     *  for expectRate_; a stream at a quarter of it (HDR at the wrong converter rate) starves them all while the
+     *  silence watchdog sees samples arriving and stays quiet. One line a minute at most. */
+    const double want = expectRate_.load(std::memory_order_relaxed);
+    const double t = std::chrono::duration<double>(now.time_since_epoch()).count();
+    if (want > 0 && (rate < want * 0.6 || rate > want * 1.6) && t - dlvWarnedAt_ >= 60.0) {
+        dlvWarnedAt_ = t;
+        std::fprintf(stderr, "sdrplay: the radio is delivering %.0f S/s, the server expects %.0f S/s (%.0f%%)%s\n",
+                     rate, want, 100.0 * rate / want, hdrLive() ? " — HDR is engaged" : "");
+    }
 }
 
 bool SdrplaySource::hasAmNotch() const { return rspcaps::forHwVer(impl_->dev.hwVer).amNotch; }
@@ -1901,6 +2026,7 @@ static void streamCb(short* xi, short* xq, sdrplay_api_StreamCbParamsT* params,
     if (c->self && params)
         c->self->noteSampleNum(params->firstSampleNum, numSamples,
                                reset != 0 || params->fsChanged != 0);
+    if (c->self) c->self->noteDelivered(numSamples);   // ★ b101 — see deliveredRate()
     if (c->paused && *c->paused) return;      // idle: drop, never tear the device down
     auto& ilv = *c->ilv;
     if (ilv.size() < (size_t)numSamples * 2) ilv.resize((size_t)numSamples * 2);
