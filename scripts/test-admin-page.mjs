@@ -402,6 +402,20 @@ console.log('\n8d. RECEIVE BETA UPDATES — the tick is the SERVER\'S answer, th
   $('actUpdate').click();
   await new Promise((r) => setTimeout(r, 200));
   ok(posted.includes('update-stable') && !posted.includes('update'), 'BACK TO STABLE posts update-stable, not update', JSON.stringify(posted));
+  // ★★ b101 (Mac Ha 12-03, "nothing happening"): the pressed button says what it is doing, the others that share the
+  //    helper are held, and the output box is open at once — directly under the buttons, not at the foot of the section.
+  ok(text('actUpdate') === 'GOING BACK TO STABLE\u2026', 'the pressed button says it is working', text('actUpdate'));
+  ok($('actUpdateAll').disabled === true && $('actRestart').disabled === true, 'and the buttons sharing the helper are held');
+  ok($('actLog').hidden === false && /maintenance helper/.test(text('actLog')), 'the output box is open at once', text('actLog'));
+  const btnRow = $('actUpdate').parentElement;
+  ok(btnRow.nextElementSibling === $('actMsg') && $('actMsg').nextElementSibling === $('actLog'),
+     'its line and output box sit directly under the update buttons');
+  ok(!$('adsbDataCheck').closest('.aActions') && $('adsbMsg') && $('mapglMsg'), 'aircraft data and maps answer on their own lines');
+  // ★ closing the panel mid-job releases the buttons (nothing would be following on the next open)
+  mod.closeAdmin();
+  ok(text('actUpdate') !== 'GOING BACK TO STABLE\u2026' && $('actUpdateAll').disabled === false, 'closing the panel releases them');
+  mod.openAdmin('127.0.0.1:48111', 'secret');
+  await new Promise((r) => setTimeout(r, 200));
   $('betaOptIn').checked = true;
   $('betaOptIn').dispatchEvent(new window.Event('change'));
   await new Promise((r) => setTimeout(r, 200));

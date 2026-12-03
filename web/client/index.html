@@ -3874,6 +3874,14 @@ a.qrz:hover { text-decoration-thickness: 2px; }
   color: var(--unit); white-space: pre-wrap; word-break: break-word;
 }
 #actLog[hidden] { display: none; }
+/* ★ b101: an empty answer line takes no room — each section has its own, beside its own buttons */
+#adminPanel .aMsg:empty { display: none; }
+#adminPanel .aMsg { margin: 6px 0; }
+/* ★★ b101 THE PRESSED BUTTON, WHILE ITS JOB RUNS: held, but NOT greyed like the others — it is the one saying
+   UPDATING… / CHECKING…, so it stays bright with an amber edge and a slow pulse (Mac Ha 12-03: "nothing happening"). */
+#adminPanel .btn.aBusy[disabled] { opacity: 1; border-color: var(--amber); color: var(--amber); animation: aBusyPulse 1.6s ease-in-out infinite; }
+@keyframes aBusyPulse { 50% { opacity: 0.6; } }
+@media (prefers-reduced-motion: reduce) { #adminPanel .btn.aBusy[disabled] { animation: none; } }
 /* ★ The GPU map's own controls in this page's dress (the directory does the same) — MapLibre's
    defaults are white panels, which glare on a dark admin page. */
 #adminCountryMap .maplibregl-ctrl-group { background: var(--btn-bg); border: 1px solid var(--btn-border); }
@@ -5171,6 +5179,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <button class="btn" id="noticeClear">CLEAR</button>
     </div>
     <div id="noticeNow" class="dim"></div>
+    <p class="dim wrap aMsg" id="noticeMsg" aria-live="polite"></p>
     <p class="dim">Shown to everyone listening, at once, and to anyone who opens the receiver.
        A timed notice disappears on its own — so it cannot age into a lie while you are still up a
        ladder. Choose &quot;until I clear it&quot; for a fault you have not fixed yet.</p>
@@ -5192,6 +5201,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <button class="btn" id="actClearLogos">CLEAR STATION LOGO CACHE</button>
       <button class="btn" id="actClearManual">CLEAR MANUAL BOOKMARKS</button>
     </div>
+    <p class="dim wrap aMsg" id="learnedMsg" aria-live="polite"></p>
     <!-- ★★★ V12 THE OWNER'S SCANS (Stuart, 2026-11-04: "in here is where there should be a button for FM scan and DAB scan
          so a server admin can trigger a scan on a server"). One row per radio, drawn by admin.ts renderScans from the
          radio's own answer (GET /vibeserver/admin/bandscan): DAB SCAN / FM SCAN only where that radio can scan now (else
@@ -5240,6 +5250,16 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
            owner to send us. Built as root by the maintenance helper, secrets removed, saved by this browser. -->
       <button class="btn" id="actDiag" hidden>DOWNLOAD DIAGNOSTICS</button>
     </div>
+    <p class="dim wrap aMsg" id="actMsg" aria-live="polite"></p>
+    <!-- ★★ THE OUTPUT, UNDER THE BUTTON THAT CAUSED IT. "Install updates" can run for minutes;
+         without this it was a button that went quiet, and quiet is indistinguishable from broken
+         (Stuart, 2026-08-07). Hidden until there is something to show, so the panel is not
+         permanently occupied by an empty box.
+         ★★★ b101: DIRECTLY under the buttons, and it stays there. It used to sit at the foot of this section, and the
+         section grew — schedules, decoders, High Detail Maps, aircraft data, logos — until the box was a long scroll
+         below the button that fills it and UPDATE VIBESERVER looked dead (Mac Ha, Discord 2026-12-03). Nothing goes
+         between the buttons and this box; every other row here answers on its own line beside its own buttons. -->
+    <pre id="actLog" hidden></pre>
     <!-- ★★ ITS PROGRESS (Stuart, 2026-11-05): the file takes up to a minute on a small board, and a button that just went
          grey looked broken. The bar follows the helper's own "diagnostics: NN%" lines (admin.ts diagProgress). -->
     <div id="actDiagProg" hidden>
@@ -5274,6 +5294,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <select id="updAllHour" class="btn"></select>
       <button class="btn" id="updSave">SAVE</button>
     </div>
+    <p class="dim wrap aMsg" id="updSchedMsg" aria-live="polite"></p>
     <p class="dim wrap aNote" id="updNote">
       A receiver in a loft gets logged into roughly never, which makes it the machine most worth
       updating automatically. <b>Update VibeServer</b> upgrades this one package and is safe to run
@@ -5290,6 +5311,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <input id="admDecMax" class="btn" type="number" min="0" max="64" placeholder="auto" style="width:6em">
       <button class="btn" id="admDecSave">SAVE</button>
     </div>
+    <p class="dim wrap aMsg" id="admDecMsg" aria-live="polite"></p>
     <p class="dim wrap aNote" id="admDecNote"></p>
     <!-- ★★ HIGH DETAIL MAPS — the optional close-in pack for the GPU map this server serves at
          /mapgl/ (towns, lakes, runways). One row that says what is true NOW, read from the server's
@@ -5301,6 +5323,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <button class="btn" id="mapglDetailBtn" hidden></button>
     </div>
     <div id="mapglDetailBar" hidden><i></i></div>
+    <p class="dim wrap aMsg" id="mapglMsg" aria-live="polite"></p>
     <!-- ★★ V12 ADS-B AIRCRAFT DATA — beside the map pack, the same pattern: one sentence of what is TRUE now (the
          data's date and source, read from the server every refresh), the weekly update's switch and CHECK NOW, and
          the owner's own operator logos / silhouettes: a zip upload (VRS OperatorFlags/ + Silhouettes/ packs, or a
@@ -5326,12 +5349,7 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <button class="btn" id="adsbSilRm" hidden>REMOVE ALL SILHOUETTES</button>
     </div>
     <p class="dim wrap aNote" id="adsbDataNote" hidden></p>
-    <p class="dim wrap" id="actMsg"></p>
-    <!-- ★★ THE OUTPUT, UNDER THE BUTTON THAT CAUSED IT. "Install updates" can run for minutes;
-         without this it was a button that went quiet, and quiet is indistinguishable from broken
-         (Stuart, 2026-08-07). Hidden until there is something to show, so the panel is not
-         permanently occupied by an empty box. -->
-    <pre id="actLog" hidden></pre>
+    <p class="dim wrap aMsg" id="adsbMsg" aria-live="polite"></p>
     <!-- ★★★ WHY THERE IS NO TERMINAL, said out loud — its absence is a decision, and an owner
          who wants one should know that rather than assume we forgot.
          The full argument is in local_sdr_shim.cpp's /vibeserver/admin/ router. -->
