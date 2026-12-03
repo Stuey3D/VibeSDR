@@ -305,8 +305,94 @@ been freed by then.
 - Synthetic pages: static, bars, moiré and fades are dropped. A chart, a partial chart, a satellite picture and a chart
   under bars are kept.
 - The real labelled charts in `~/VibeSDR-test-audio/wefax-noise-gate/` (NOT RUN without them).
-- The tap: a static page is not saved and is logged once. The same page at +14 dB is kept and flagged.
+- The tap: a static page is not saved and is logged once. The same page at +14 dB is kept and flagged. (The station rule's tests are listed below.)
 - `test-bgdecode`'s listener-rule checks now feed chart-like lines.
+
+### Faint charts score like static: the station rule (b101, Stuart 12-03) — `vibe_wefax_history.h`
+
+**What the clean-up found.** On 2026-12-03, 292 static pages were deleted from the three galleries (a safety copy is in
+`~/VibeSDR-test-audio/wefax-cleanup-2026-12-03/`). Eleven more pages scored below 0.008 but were kept by eye: six short
+Northwood 4610 strips (373–402 lines), Boston 02:30 (header under the radar bars, −16 dB), Pinneberg 3855 11:37, two
+Athens 8106.9 pages and Tokyo 13988.5 10:24. They score 0.000–0.006, in the middle of the static.
+
+**Why they score ~0.** The strokes are thick (15–30 px), soft and low-contrast under heavy, horizontally streaky speckle.
+The detector's 66-px segments at half resolution do not lift them above the per-band spread, and z > 6 is never reached.
+Variants were tried on the eye-keeps, the 23 strong static pages and a quarter of the deleted set:
+- coarser scales (4× and 8× blocks, 100–270 px segments);
+- lower z;
+- leaving out the vertical/horizontal orientations (bars, streaks);
+- a three-part "both ends must agree" line detector.
+
+None separated the two sets. At the best setting the eye-keeps ran 0.001–0.08 and the static ran up to 0.02–0.04. At a
+coarse scale the static makes straight noise "needles" and blocks of brightness; drifting bars and partial bar blocks
+make vertical strokes. **The measure is unchanged.** Every chart with a visible stroke still scores ≥ 0.0107, every
+static page still scores below kKeep, and the labelled tests all pass.
+
+**The rule instead (Stuart: "not too fussed about the tiny strips of Northwood, but Athens I am wanting, and Boston").**
+A page with no picture found is judged by its STATION's history on this server: the gallery title's station, found
+from the dial, kept in `<gallery>/.wefax-stations`.
+
+| station is… | means | a page with no picture found |
+|---|---|---|
+| REGULAR | ≥ 5 strong charts (score ≥ 0.03 and capture ≥ +10 dB) in the last 14 days (decayed, half-life 7 d), and strong ≥ 25 % of its good charts | dropped (logged "received well here") |
+| RARE | at least one good chart (≥ 0.03) in 14 days, not regular | **KEPT**, titled "· kept — Boston NMF is rarely received here" |
+| NEVER HEARD | no good chart in 14 days | dropped (logged "no chart from … received here in 14 days") |
+| not seeded yet | the first run is still reading the gallery | KEPT as rare |
+| no listed station | a listener's dial off the list | dropped, unless a start tone or phasing was HEARD for it (then kept "for review") |
+
+The +5 dB "kept for review" rule is unchanged and applies on top of these.
+
+**Why strong charts, not a count of good ones.** Boston made 81 good charts on the RX888 in two nights, as many as
+Northwood. Only 2 of them were strong (median −7 dB), against Northwood's 80 of 190 and Pinneberg's 102 of 146. A count
+of good charts would call Boston regular; the strong rule does not. It also does not need the failed attempts, which the
+seed cannot see: deleted pages leave the index when it is compacted.
+
+**Seeded from the gallery as it stood on 2026-12-03** (decayed strong of good):
+
+| server | REGULAR | rare | never heard |
+|---|---|---|---|
+| RX888 | Pinneberg (84.6/122.1), Northwood (67.7/163.3) | Boston (1.6/70.4), Athens (0/5.9), Bangkok (0/0.9), Guangzhou (0/0.9) | Charleville, Kodiak, Tokyo, Seoul |
+| Lenovo | Pinneberg (22.6/28.1), Northwood (7.2/9.1) | — | Athens |
+| Pi 500 | Pinneberg (13.1/18.0), Northwood (14.8/14.8) | — | — |
+
+**Replaying the 292 deleted pages under the rule.**
+- 74 would now be KEPT as rare: Boston 51, Guangzhou 17, Athens 6, all on the RX888. All of them were judged static by
+  eye. That is the cost of keeping Boston's and Athens' faint charts.
+- 218 would still be dropped: Northwood and Pinneberg (regular), the never-heard stations, and Lenovo's three Athens pages.
+- Without the NEVER HEARD class the rule would have kept 246, including Charleville's 65 and Punta Arenas' 42.
+
+Of the 11 eye-keeps:
+- Kept as rare: Boston 99c6, Athens f8f6 and bd22 (RX888).
+- Dropped as regular: the six Northwood strips and Pinneberg 022b (Stuart accepts this).
+- Dropped as never heard: **Tokyo b7d9 is lost**. JMH has never put a good chart into the RX888 gallery. Its first good
+  chart makes it rare.
+
+**The start-tone safety rule.** The tap now records whether a start tone or phasing was actually HEARD for a chart
+(`toned_`, from the decoder's 0x04 phase reports). Its `marked_` flag also counts a listener's 0x02 and older decoders.
+The rule only decides pages on dials that are no listed station: a RARE station's page is kept whether or not a tone was
+heard. Applying it to NEVER HEARD stations was considered and left out. The deleted set cannot show how many of
+Charleville's or Kodiak's 160-odd static pages began on a start tone that noise tripped: 291 of the 292 were partial.
+
+**The +5 dB rule is not carrier-robust.** The 23 strong static pages (8038.1 kHz Northwood, 8457.1 kHz Kodiak, +5 to
++9 dB) read high because a steady in-band carrier lifts the tone meter. A carrier-robust SNR would have to be measured
+in the decoder (the fax band's level with a narrow steady line notched out). The tap only receives the meter's
+signal/noise ticks. This change does not do it, and those pages are still kept for review.
+
+**Storage.** The file is one text line per station per day, at most 14 days: about 25 stations × 14 lines. It is written
+only when something changed, at most every 5 minutes, by temp file + rename under `.wefax-stations.lock`. A save reads
+the file, adds this process's new counts and writes the sum, so the box's per-radio processes never overwrite each
+other. The seed runs once, on its own nice-19 thread: RX888's 480 charts took 68 s on the Mac.
+
+**Tests** (`test-wefax-noise`, 56 checks):
+- RARE: the 11 eye-keeps in `~/VibeSDR-test-audio/wefax-noise-gate/` (labels.txt verdict `RARE`; 19:48 a984 relabelled
+  from DROP) are each kept through the tap from a station heard but not regularly.
+- Regular-station static drops.
+- Rare-station static is kept with its title.
+- Never-heard static drops even after a tone.
+- Before the seed, everything is kept.
+- An unlisted dial drops, unless a tone was heard.
+- History: classify, 14-day decay, seeding from a gallery's own PNGs and index SNR, persistence across a restart, two
+  processes' saves adding up, and the 5-minute write limit.
 
 ## The vertical bars on Boston (and 7793, 9108, 10128, 10553, 12748, 13072 kHz) — in the SIGNAL, not our processing
 

@@ -50,6 +50,7 @@
 #include "vibe_fctlm_gallery.h"   // ★ V12 beta91 FUNcube telemetry: a CSV per pass + the day's log (TELEMETRY CHARTS)
 #include "vibe_wefax_finish.h"     // ★ beta92 a WEFAX chart is saved auto-aligned and on clean paper, as the client draws it
 #include "vibe_wefax_noise.h"      // ★★ b101 …and only if it holds a picture somewhere (static pages are dropped, logged)
+#include "vibe_wefax_history.h"    // ★★ b101 …unless its station is rarely received here (a faint DX chart is kept)
 #include "vibe_png.h"
 #include "vibe_callsign_country.h"
 #include "vibedsp/vibedsp.h"
@@ -315,7 +316,14 @@ inline std::string galleryKindFor(const std::string& ext, const std::string& msg
  *    nothing). Structure in ANY region keeps it. A page with none is dropped and ONE log line says so (time, station,
  *    score) so every drop is auditable — EXCEPT a capture whose mean SNR read +5 dB or more: that is kept, its title
  *    marked "no picture found?", and the log says "kept for review" (a strong signal with no picture is more likely our
- *    bug than static — never hide it). */
+ *    bug than static — never hide it).
+ *  ★★★ b101 (Stuart 2026-12-03) …AND NEVER A RARE STATION'S. A faint chart can score as low as static (Athens' thin
+ *    coasts, Boston's header under the radar bars: 0.000–0.006), so a page with no picture found from a station this
+ *    server does NOT receive well (vibe_wefax_history.h: few strong charts here in the last 14 days) is KEPT, titled
+ *    "kept — Boston NMF is rarely received here". A REGULAR station's static (Northwood, Pinneberg) is dropped, and so is
+ *    a station's NEVER HEARD here (no good chart in 14 days: Charleville, Punta Arenas … pure static on the RX888).
+ *    A page on a dial that is no listed station is dropped unless a start tone or phasing was HEARD for it (then kept
+ *    for review). Every judged chart, kept or dropped, counts towards its station's history. */
 class GalleryImageTap : public DecoderTap {
 public:
     static constexpr uint32_t kMaxLines = 3000, kMaxWidth = 4096, kChartLines = 600;
@@ -330,17 +338,21 @@ public:
         auto u32 = [&](size_t o) { return (uint32_t)d[o] << 24 | (uint32_t)d[o + 1] << 16 | (uint32_t)d[o + 2] << 8 | d[o + 3]; };
         const uint8_t op = d[0];
         if (!sstv_) {
-            if (op == 0x02 && n == 1) { save(true); begin(0, 0); marked_ = listener_ || lastPhase_ < 0 || lastPhase_ == 1 || lastPhase_ == 2; return; }
+            if (op == 0x02 && n == 1) {
+                save(true); begin(0, 0); marked_ = listener_ || lastPhase_ < 0 || lastPhase_ == 1 || lastPhase_ == 2;
+                toned_ = toned_ || lastPhase_ == 1 || lastPhase_ == 2;   // ★★ b101 a tone / phasing HEARD (not assumed)
+                return;
+            }
             if (op == 0x03 && n == 1) { save(false); return; }
             // ★ 0x04 <phase>: a start tone (1) or phasing (2) heard — whatever is drawn next belongs to a real chart
-            if (op == 0x04 && n == 2) { lastPhase_ = d[1]; if (d[1] == 1 || d[1] == 2) { if (open_) marked_ = true; else pendingMark_ = true; } return; }
+            if (op == 0x04 && n == 2) { lastPhase_ = d[1]; if (d[1] == 1 || d[1] == 2) { if (open_) marked_ = toned_ = true; else pendingMark_ = true; } return; }
             if (op == 0x01 && n >= 9) {
                 const uint32_t ln = u32(1), w = u32(5);
                 if (w == 0 || w > kMaxWidth || n < 9 + (size_t)w) return;
                 if (!open_) begin(0, 0);
                 if (w_ == 0) w_ = w;
                 if (w != w_) return;
-                if (ln >= kMaxLines) { save(true); begin(0, 0); w_ = w; marked_ = true; }   // ★ the rest of a long chart
+                if (ln >= kMaxLines) { const bool t = toned_; save(true); begin(0, 0); w_ = w; marked_ = true; toned_ = t; }   // ★ the rest of a long chart
                 const uint32_t row = ln >= kMaxLines ? ln % kMaxLines : ln;
                 put(row, d + 9, w);
             }
@@ -368,6 +380,10 @@ public:
     /** ★★ b101 WEFAX pages dropped as static (vibe_wefax_noise.h), and strong ones kept for review — for the tests. */
     size_t noiseDropped() const { std::lock_guard<std::mutex> lk(m_); return noiseDropped_; }
     size_t noiseReview() const { std::lock_guard<std::mutex> lk(m_); return noiseReview_; }
+    /** ★★ b101 pages with no picture found KEPT because their station is rarely received here — for the tests. */
+    size_t noiseRare() const { std::lock_guard<std::mutex> lk(m_); return noiseRare_; }
+    /** ★ Test seam: judge against this history instead of the gallery directory's. */
+    void setHistory(wefaxhist::History* h) { std::lock_guard<std::mutex> lk(m_); hist_ = h; }
     /** ★★ b101 where a dropped page is said (background decoding: the VFO's log; else stderr). */
     void setLog(std::function<void(const std::string&)> f, std::string tag) { std::lock_guard<std::mutex> lk(m_); log_ = std::move(f); tag_ = std::move(tag); }
     /** The +5 dB "kept for review" line (dB, the capture's mean SNR). */
@@ -379,7 +395,7 @@ private:
     void begin(uint32_t w, uint32_t h) {
         open_ = true; px_.clear(); got_.clear(); lines_ = 0; maxRow_ = 0; started_ = gallery::nowUtc();
         rec_.begin(sstv_ ? "sstv" : "wefax", !listener_, (double)gallery::nowUtcMs() / 1000.0);   // ★★ beta98
-        marked_ = pendingMark_; pendingMark_ = false;
+        marked_ = toned_ = pendingMark_; pendingMark_ = false;
         w_ = w > kMaxWidth ? 0 : w; h_ = h > 2000 ? 0 : h;
         if (sstv_ && w_ && h_) px_.assign((size_t)w_ * h_ * 3, 0);
     }
@@ -413,25 +429,39 @@ private:
         // ★★ beta98 WAS IT THE SIGNAL OR US? the picture's SNR, its strip (a byte a line group) and OUR losses while it came
         const capq::Quality q = rec_.end((double)gallery::nowUtcMs() / 1000.0, (int)h, sstv_ && h_ ? (int)h_ : -1);
         lastQ_ = q;
-        // ★★★ b101 a page with no picture anywhere is not kept (see the class note) — unless the capture was strong
-        bool review = false;
+        // ★★★ b101 a page with no picture anywhere is not kept (see the class note) — unless its station is RARE here, a
+        //     tone was heard on an unlisted dial, or the capture was strong
+        std::string why;   // the title's note on a page kept with no picture found
         if (!sstv_) {
             const wefaxnoise::Score ns = wefaxnoise::structure(px_.data(), (int)w_, (int)h);
             lastNoise_ = ns;
+            const wefaxhist::Who who = wefaxhist::identify(meta_.freqHz);
+            wefaxhist::History& hist = history();
+            const int64_t now = gallery::nowUtc();
             if (!ns.keep()) {
                 const bool strong = q.haveSnr && q.avg >= kReviewSnrDb;
-                char b[320];
+                const auto cls = who.key.empty() ? wefaxhist::History::Class::Never : hist.classify(who.key, now);
+                const bool rare = !who.key.empty() && (cls == wefaxhist::History::Class::Rare || cls == wefaxhist::History::Class::Unseeded);
+                std::string verdict;
+                if (rare) { why = "kept \xe2\x80\x94 " + who.name + " is rarely received here"; verdict = "KEPT (" + who.name + " is rarely received here)"; ++noiseRare_; }
+                else if (who.key.empty() && toned_) { why = "no picture found?"; verdict = "KEPT for review (a start tone / phasing was heard)"; ++noiseReview_; }
+                else if (strong) { why = "no picture found?"; verdict = "KEPT for review (strong signal)"; ++noiseReview_; }
+                else verdict = who.key.empty() ? "dropped, not saved"
+                             : cls == wefaxhist::History::Class::Regular ? "dropped, not saved (" + who.name + " is received well here)"
+                             : "dropped, not saved (no chart from " + who.name + " received here in 14 days)";
+                char b[400];
                 std::snprintf(b, sizeof b, "WEFAX %s %s%s %u\xc3\x97%u: no picture found (structure %.4f, keep \xe2\x89\xa5 %.3f; %s) \xe2\x80\x94 %s",
                               gallery::freqText(meta_.freqHz).c_str(), meta_.station.empty() ? "" : "\xc2\xb7 ",
                               meta_.station.empty() ? "" : meta_.station.c_str(), w_, h, ns.best, wefaxnoise::kKeep,
                               q.haveSnr ? (std::to_string((int)std::lround(q.avg)) + " dB SNR").c_str() : "no SNR",
-                              strong ? "KEPT for review (strong signal)" : "dropped, not saved");
+                              verdict.c_str());
                 char t[40]; const time_t tt = (time_t)started_; struct tm g{}; gmtime_r(&tt, &g);
                 std::strftime(t, sizeof t, "%Y-%m-%d %H:%M:%S UTC", &g);
                 say(std::string(b) + " [began " + t + "]");
-                if (!strong) { px_.clear(); px_.shrink_to_fit(); ++noiseDropped_; return; }
-                review = true; ++noiseReview_;
             }
+            // ★★ every judged chart counts towards its station's history — kept or dropped (vibe_wefax_history.h)
+            if (ns.measured) { hist.add(who, started_, ns.best, q.haveSnr ? q.avg : NAN); hist.maybeSave(now); }
+            if (!ns.keep() && why.empty()) { px_.clear(); px_.shrink_to_fit(); ++noiseDropped_; return; }
         }
         const std::string png = png::encode((int)w_, (int)h, ch, px_.data());
         px_.clear(); px_.shrink_to_fit();
@@ -443,7 +473,7 @@ private:
         m.title = (sstv_ ? "SSTV" + (mode_.empty() ? std::string() : " \xc2\xb7 " + mode_)
                          : meta_.station.empty() ? std::string("WEFAX chart") : "WEFAX \xc2\xb7 " + meta_.station)
                 + " \xc2\xb7 " + std::to_string(w_) + "\xc3\x97" + std::to_string(h)
-                + (review ? " \xc2\xb7 no picture found?" : "");
+                + (why.empty() ? std::string() : " \xc2\xb7 " + why);
         if (!store_.add(m, "png", png).empty()) ++saved_;
     }
     gallery::Store& store_;
@@ -451,6 +481,7 @@ private:
     mutable std::mutex m_;
     bool sstv_ = false, open_ = false, done_ = false;
     bool listener_ = false, marked_ = false, pendingMark_ = false;   // ★ a listener's tap; this chart had a start tone / phasing
+    bool toned_ = false;   // ★★ b101 …and one was actually HEARD for it (marked_ also covers a listener's 0x02 and old decoders)
     int lastPhase_ = -1;                                              // ★ the decoder's last 0x04 phase report (-1 none yet)
     size_t dropped_ = 0;
     uint32_t w_ = 0, h_ = 0, lines_ = 0, maxRow_ = 0;
@@ -459,7 +490,12 @@ private:
     capq::Recorder rec_;         // ★★ beta98 the picture's SNR + strip + capture health
     capq::Quality lastQ_;        // …the last one saved (tests)
     wefaxnoise::Score lastNoise_;                 // ★★ b101 the last WEFAX page's structure score (tests)
-    size_t noiseDropped_ = 0, noiseReview_ = 0;
+    size_t noiseDropped_ = 0, noiseReview_ = 0, noiseRare_ = 0;
+    wefaxhist::History* hist_ = nullptr;   // ★★ b101 the gallery's station history (tests may set their own)
+    wefaxhist::History& history() {
+        if (!hist_) hist_ = &wefaxhist::History::forDir(store_.dir());
+        return *hist_;
+    }
     std::function<void(const std::string&)> log_;
     std::string tag_;
     void say(const std::string& s) {
