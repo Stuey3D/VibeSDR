@@ -55,7 +55,6 @@ private:
     void hdrOverride(); // the DSP's down-converter configuration in HDR
 
     rspdx::HdrDspTracker hdrTrack_;
-    bool lastHdrDsp_ = false; // HDR down-converter state the stream last ran with (fsChanged on a change)
     rspdx::HdrDecim4 hdrDecim4_;
     rspdx::HdrDecim3 hdrDecim3_;
 };

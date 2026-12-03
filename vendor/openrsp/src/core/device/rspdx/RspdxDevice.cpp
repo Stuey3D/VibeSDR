@@ -60,7 +60,6 @@ void RspdxDevice::configureDspAtInit(const Snapshot &s)
 {
     hdrOverride();
     hdrTrack_.valid = false;
-    lastHdrDsp_ = proto_->hdrDsp();
     CommonRspDevice::configureDspAtInit(s);
 }
 
@@ -68,13 +67,6 @@ void RspdxDevice::applyDspRequests()
 {
     hdrOverride(); // the engine's current choice (it requests downConverterReinit when it changes)
     CommonRspDevice::applyDspRequests();
-    // Entering or leaving HDR changes the delivered sample rate (the HDR down-converter decimates by 4, or by 3 at
-    // 6 MHz) although no Dev_Fs update was made. Flag fsChanged on the next packet so the client can tell.
-    const bool hdr = proto_->hdrDsp();
-    if (hdr != lastHdrDsp_) {
-        lastHdrDsp_ = hdr;
-        proc_.forceFsChanged();
-    }
 }
 
 bool RspdxDevice::modelDownConvert(std::int16_t *xi, std::int16_t *xq, std::uint32_t n, bool reset)
