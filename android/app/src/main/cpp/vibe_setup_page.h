@@ -14363,6 +14363,15 @@ $("saveBtn").onclick = async () => {
           // ★ An older server sends no `instance`. Rather than never showing the button, fall back
           //   to the old rule but only after a few seconds, by which time the restart has begun.
           const isNew = j.instance ? (j.instance !== BOOT_ID) : (i >= 4);
+          /* ★★★ b101 BACK, BUT NOT SET UP (Mac Ha 12-03): a NEW instance saying configured:false will not change its mind
+           *  by waiting — no radio of this machine is set up (saveLeavesNoRadio). Say so now, and offer no "Open the
+           *  receiver": that link would only land on the sign-in again. */
+          if (j.instance && isNew && j.configured === false && !POCKET) {
+            $("barMsg").innerHTML = '<span class="ok">Saved and restarted.</span> No radio is set up yet, so nothing is on '
+              + 'air &mdash; open a radio&rsquo;s tab, check its settings and press the button again.';
+            $("saveBtn").disabled = false;
+            return;
+          }
           if (isNew && j.configured) {
             // ★ Verify rather than celebrate: a reboot that happened is not the same as a serial
             //   that changed, and the owner should be told which of those they got.
@@ -14682,6 +14691,30 @@ function secShow(key) {
 /** ★★★ THE SAVE GATE (both Save buttons): the save path's refusals in their order; the first one found selects its tab, opens
  *  its section red with "!" and the reason, and the save is refused with its own line (saveErr). `master`: the Save that
  *  restarts — radios never set up are marked red as well (not refused). */
+/** ★★★ b101 NOTHING WOULD BE ON AIR (Mac Ha's PineA64, 2026-12-03). The master save on the SERVER tab marks no radio set
+ *  up (only a radio's own tab does), and the server's "set up" is the machine's flag AND a radio's (effectiveFor) — so on a
+ *  machine whose radios were never saved, "Apply" restarted VibeServer into the very state it left: GET / still the setup
+ *  page, this page waiting two minutes for a `configured` that could never come, then offering "Open the receiver", which
+ *  led straight back to the sign-in. A new owner goes round that loop for ever. Returns the first enabled radio to send
+ *  the owner to, or -1: no radios at all (a box finished before its dongle — the pocket rule), or one is or will be set up.
+ *  `cur` = the tab the save is made from (a radio's own tab marks that radio set up — saveBody). Pure: test-setup-no-radio. */
+function saveLeavesNoRadio(list, cur) {
+  let first = -1;
+  for (let i = 0; i < (list || []).length; i++) {
+    const r = list[i];
+    if (!r || r.enabled === false) continue;
+    if (r.configured || i === cur) return -1;
+    if (first < 0) first = i;
+  }
+  return first;
+}
+function noRadioStops(i) {
+  const r = radioList()[i] || {};
+  $("saveErr").textContent = "Not saved \u2014 no radio is set up yet, so VibeServer would restart with nothing on air and "
+    + "come back to this page. " + (r.label || r.driver || "This radio") + "\u2019s tab is open now: check its settings, then press "
+    + "the button again to put it on air.";
+  $("barMsg").textContent = "";
+}
 function secSaveStops(master) {
   const stop = (tab, key, say) => { secGoTab(tab); secTried(key); say(); secShow(key); return true; };
   if (dirWhy()) return stop(-1, "server:advertise-on-vibesdr-net", dirReachStops);
@@ -14690,6 +14723,13 @@ function secSaveStops(master) {
     if (modeDrawn().has(modeRadioKey(list[i], i)) && modesWhy(list[i])) return stop(i, "radio:modes-and-decoders", modesStop);
   if (pskrWhy().blocking) return stop(-1, "server:psk-reporter", pskrStops);
   if (afWhy()) return stop(curRadio, "radio:share-ads-b-with-flight-trackers", afStops);
+  // ★★★ b101 refused only when NO radio would be on air (the loop above saveLeavesNoRadio); one radio left unset among
+  //     others is still "said, not refused" (below). Not on a phone (its own path) nor a pocket box (its "set up" is the
+  //     machine's own flag, so it never loops).
+  if (master && !ANDROID && !POCKET) {
+    const k = saveLeavesNoRadio(list, curRadio);
+    if (k >= 0) return stop(k, "radio:sdr-display-name", () => noRadioStops(k));
+  }
   if (master) { list.forEach((r, i) => { if (r.enabled !== false && !r.configured) SEC_TRIED[i + "|" + (r.serial || "") + "|radio:sdr-display-name"] = 1; }); secRefresh(); }
   return false;
 }
