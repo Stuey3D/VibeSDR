@@ -3067,6 +3067,10 @@ private:
     void findSpurs_();
     void findNeighbours_(const double* Pl, const double* Pu, double floorP, int nb);
     double noiseEdgeOf_(const double* S, const double* Nl, const double* Nu, int nb);
+    double spurWall_(int sd) const;
+    double edgeUnderWall_(double wall, int nb) const;
+    void spurEdges_(int nb, double* e) const;
+    void snapToWall_(int sd, double e);
     static constexpr double kNoiseFloorHz = 3000.0;   // the noise edge's floor (walls keep autoMin_'s 2.5 kHz); Stuart 12-03: "say 3K"
     float autoMin_ = 0.0f, autoMax_ = 0.0f, autoStart_ = 0.0f;
     float tgt_[2] = {0, 0}, app_[2] = {0, 0};   // [0] lower, [1] upper: AUTO's verdict, and the edge applied (glides to it)
@@ -3091,12 +3095,20 @@ private:
     int spurGone_[2] = {0, 0};            // decisions since a held line was last seen (findSpurs_)
     /* ★★ b101 GENTLE NOISE EDGE (Stuart 12-03 08:20): per 250 Hz band, the last kNoiseHist decisions' band S/N (the
      *  station's programme over the noise floor) — a band is cut only when even its high percentile says noise. */
-    static constexpr int kNoiseHist = 120;      // 60 s of decisions
+    static constexpr int kNoiseHist = 96;       // 48 s of decisions
     std::vector<float> nHist_; int nHistPos_ = 0, nHistFill_ = 0;
     float noiseEdge_ = 0.0f;                    // the noise verdict (Hz, held between its two bars), 0 = not yet
     float noiseHissDb_ = -99.0f;                // the hiss it would cut against the programme kept, dB
     float midP90Db_ = 99.0f;                    // 1.5–3.5 kHz bands' p90 S/N (median), dB: a whole sideband this weak acts sooner
     static constexpr float kWeakMidDb = 6.0f;
+    static constexpr int kShortDec = 12;        // the noise edge's "now": the last 6 s
+    static constexpr double kTalkFloorHz = 3500.0;   // talk between songs never takes it under this
+    float talkEdge_ = 0.0f;                     // the trace: the noise edge after the talk rule
+    std::vector<float> nHistS_; int nHistSPos_ = 0, nHistSFill_ = 0;   // the last kShortDec decisions' SHORT-term band S/N
+    float weak_ = 0.0f;                         // 0 strong … 1 weak (noiseEdgeOf_): how far talk may take it in
+    float xtalk_[2] = {0.0f, 0.0f};             // per side: where another station's signal starts NOW (noiseEdgeOf_), 0 = none
+    float xHits_[2][64] = {};                   // per side and band: a leaky count of decisions it stood 6 dB over its mirror
+    bool talkMode_ = false; int talkCnt_ = 0, talkAge_ = 0;                     // the talk rule is engaged (the programme now well under the songs' width)
     static constexpr float kHissDb = -25.0f;    // under this the cut is not worth making (a strong station stays wide)
     /* per band, the two sides' 0.1 s band powers in 2 s blocks (sums, squares, cross), and per block their correlation
      *  and each side's spread (var/mean²), averaged over ~16 s of blocks — in blocks, so a level STEP (a neighbour going
@@ -3104,8 +3116,7 @@ private:
     double bs_[2][64] = {}, bq_[2][64] = {}, bx_[64] = {}; int bN_ = 0, blocks_ = 0;
     float corrE_[64] = {}, modE_[2][64] = {};
     double sideCorr_(int b) const { return corrE_[b]; }
-    int wideDec_ = 0;                     // decisions since the tune (decideWide_: no widening before kSettleDec)
-    static constexpr int kSettleDec = 40;
+    int wideDec_ = 0;                     // decisions since the tune (decideWide_: no widening before every test has looked)
     /* ★★ b101 ADJACENT CHANNELS ARE A WALL on their own side (Stuart 12-03, 549 kHz beside Panjab Radio on 558 —
      *  findNeighbours_). nbrF_: each side's held wall (the trough's frequency), 0 = none; the counters are its hold. */
     float nbrF_[2] = {0.0f, 0.0f}, nbrCand_[2] = {0.0f, 0.0f};

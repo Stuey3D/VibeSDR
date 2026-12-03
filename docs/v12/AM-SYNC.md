@@ -787,6 +787,52 @@ move the NR, and the NR cannot move AUTO. Not heard together on the air yet.
 | 693 / 1089 | 6.5 / 5.5 | 9.0 / 7.0 | 9.0 / 7.0 |
 Talk-only weak synthetic 3.25 kHz (was 3.5); sandwiched 2.5 / 2.5; same-level both sides 4.5. `test-auto-bw` 67/67.
 
+### 13.8 Walls at once, widening only when confirmed, talk gently, crosstalk in the quiet (Stuart 12-03 12:44–13:00)
+Live on local19: 6160 kHz just tuned showed 6165's carrier at +5 kHz on a 5 kHz edge ("still catching an edge spike");
+"it widened up to 7.5K before dropping to 4.5K … it should've dropped without widening first"; the narrowing "just a
+touch slow". Then the talk rule: "I don't mind it narrowing on a DJ talking, it just needs to be less aggressive — if a
+song kept it at say 6K, a DJ shouldn't drop it to 2.5K, it should drop to maybe 3.5–4K, and only really if the signal
+is weak … A strong signal like BBC R5 should stay wide", "the DJ talking is where you hear [crosstalk] creeping in", and
+549 wedged between strong 540 and 558 at 2.5 kHz "was right … and stay there" (the 19:48 recording: Luther Vandross,
+harmonies intact at 2.5 kHz + NR75). IQ: `~/VibeSDR-test-audio/am-autobw-edge-6160`.
+- **Why 6160 was late:** a one-sided line needed ~16 s of decisions (after 4 s of evidence) to count as a spur, then the
+  CALM's votes. **Now:** a line on the 5/9/10 kHz raster counts ×12 (2 decisions), lines are looked for from 1 s after a
+  tune, and a spur/carrier wall narrows AT ONCE, past the CALM. 6160: walled at 3 s (local19: 27 s).
+- **No overshoot:** widening waits until every test that could take it back has looked — the walls (6 decisions), the
+  whose-band test (7 blocks, 14 s), and the noise edge's first verdict; narrowing at any time. (Before: a flat 20 s,
+  after which the walls alone could open it to the carriers' guard and the noise edge took it back.) No capture now
+  widens in its first 40 s (6160, 549, 540, 630 tested).
+- **A touch quicker narrowing:** CALM narrows on 4 votes (2 s; widening 6), 3 s hold after a move; the noise edge's long
+  window 48 s (was 60), first verdict after 15 s for a station with treble (was 20), 5 s for a weak one.
+- **Talk, gently, by weakness:** the long window gives the songs' width; a 6 s window of SHORT-term band powers (~0.3 s
+  averages — the 8 s ones took ~25 s to forget a song) gives the programme now. Talk mode = now ≤ 80 % of the songs'
+  width for 4 s (out at ≥ 90 % for 5 s, not before 15 s in talk). In talk the edge sits at max(3.5 kHz, 0.62 × the
+  songs' width) — 6 kHz songs → 3.75 — scaled by how weak the station is (1.5–3.5 kHz p90: full at ≤ 10 dB, none at
+  ≥ 20 dB). Two states, no following the short window's swings.
+- **Crosstalk in the quiet:** in talk, on a station that isn't strong, a side where a band stands ≥ 6 dB over its mirror
+  and over the noise (short-term, 2 bands running, a leaky count) comes in to just under it — past the talk floor, to
+  2.5 kHz. Back out with the songs.
+- **Sandwiched → 2.5 and HOLD:** walls are not the talk rule's to open; the synthetic pair 12 dB up holds 2.5 kHz through
+  songs and talk. The whose-band test now also asks that the band be within 30 dB of the station's own core (a strong
+  station's own leakage, modulated and uncorrelated, walled a lone station at 6.9 kHz).
+
+| capture (SAM) | local19 (f9e831ce7) | now |
+|---|---|---|
+| 6160 from 5 / 7 kHz | 5.0 for 27 s / 7.0 → 6.0 → 4.25 at 28 s (overshoot +1.75) | **4.25 from 3 s**, never wider; 3.75 in the DJ's talk later |
+| 549 from 5/5, 480 s | upper 4.5 / lower 5.0, steady | 4.5/5.0 for 228 s (CNR5 with treble), then two-state with its talk: 5.0/4.5 ↔ 3.5/3.5, spells ≥ 15 s (14 changes) |
+| 630 | 4.0 from 12 s | 4.0 from 11 s (spurs out) |
+| 540 day | 3.0 from 12 s | 3.0 from 11 s |
+| 693 / 1089 / 648 | 9.0 / 7.0 / 7.0 | 9.0 / 7.0 / 7.0 |
+| 6150 am | 4.75 | 4.75 → 3.5 (talk, 25 s) → 4.5 |
+
+Synthetic (`test-auto-bw` 76/76): DJ links, weak — songs 6.25, talk 3.75, 4 moves; strong — 9.0, 0 moves; neighbour
+heard in the talk — its side 3.5 in talk, songs 6.25; talk-only weak 3.25; sandwiched 2.5 held through songs and talk;
+same-level both sides 4.5.
+
+**Owed on the air:** 549 in the evening (~18:00–22:00 UTC) with 540 and 558 strong — must reach 2.5 kHz and hold through
+songs (the 19:48 WAV is the target; its audio is cut at 2.5 kHz, so it cannot show the neighbours' levels above it).
+Grab to `~/VibeSDR-test-audio/am-autobw-549-evening/`.
+
 ## DSB — the carrier recovered from the sidebands (b101, Stuart 12-02)
 
 "SAM and ECSS rely on a carrier, and if the carrier is damaged that is where DSB mode comes in." `SyncAm::Det::DSB`
