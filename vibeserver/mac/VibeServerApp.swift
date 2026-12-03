@@ -56,12 +56,12 @@ final class UpdateChecker: ObservableObject {
         didSet { UserDefaults.standard.set(autoCheck, forKey: "vsAutoUpdateCheck") }
     }
 
-    static func version(_ s: String) -> [Int] {
+    nonisolated static func version(_ s: String) -> [Int] {
         s.split(separator: ".").map { Int($0.filter(\.isNumber)) ?? 0 }
     }
     /// Numeric, component by component — "4.1.50" is newer than "4.1.9", which a string compare
     /// gets backwards and a release eventually trips over.
-    static func isNewer(_ a: [Int], than b: [Int]) -> Bool {
+    nonisolated static func isNewer(_ a: [Int], than b: [Int]) -> Bool {
         for i in 0..<max(a.count, b.count) {
             let x = i < a.count ? a[i] : 0, y = i < b.count ? b[i] : 0
             if x != y { return x > y }
@@ -275,6 +275,20 @@ final class Server: ObservableObject {
     ///   — the same page Linux uses, so a public receiver is configured one way everywhere.
     @AppStorage("fullMode") var fullMode = false
 
+    /// ★★★ b101 THE MODE CHOICE, REMEMBERED (Stuart 12-01: "On the Mac VibeServer Simple is the quick plug in and a couple
+    ///     of clicks the server is running on the network. VibeServer Full is the enter an admin password here then click
+    ///     to open browser and continue setup in browser."). The same two titles as the Android app (src/utils/
+    ///     serverChoice.ts CHOICE_WORDS). False = the window shows the choice; each mode's screen has "‹ Server type" back.
+    ///  ★ An install from before b101 has already chosen — `fullMode` says which — so it is never asked again
+    ///    (migrated in init: any setting it ever saved means it has been used).
+    @AppStorage("serverChoiceMade") var modeChosen = false
+    /// The two titles, exactly as Android's CHOICE_WORDS (one idea, met once).
+    static let simpleTitle = "VibeServer Simple (Local Network Only)"
+    static let fullTitle   = "VibeServer Full"
+    /// ★★ b101 Simple's RAW IQ OUT: 0 off, 1 local network only — Android's simpleRawIq (SIMPLE_RAWIQ_CHOICES). No
+    ///    "public": a Simple server has no public side, so that choice would be a dead control (AGENTS.md).
+    @AppStorage("simpleRawIq") var simpleRawIq = 0
+
     /// ── Full mode's own state. None of it is read in Simple mode. ────────────
     /// The radios the owner has ticked to serve. Rebuilt by rescan, un-ticks preserved.
     @Published var fullRadios: [FullMode.Radio] = []
@@ -371,62 +385,26 @@ final class Server: ObservableObject {
     /// the address (a privacy choice — don't announce the radio to everyone on the network).
     @AppStorage("advertise") var advertise = true
 
-    /* ── The public directory at vibesdr.net ──────────────────────────────────────────────────
-     * ★★★ A SECOND, SEPARATE SWITCH — Stuart: "the mac needs 2: advertise on local network (the
-     *     existing bonjour switch) and the new Make Public (advertise on VibeSDR.net)". They are
-     *     not degrees of the same thing: Bonjour says "the machines in this house can find it",
-     *     this says "anyone on the internet can". Folding them into one control would make the
-     *     privacy-minded choice above silently publish a receiver to the world.
-     * ★★ IT DID NOT EXIST ON THE MAC AT ALL. Linux drives vibedir from its config file, Android
-     *    over its JNI bridge, and Full mode delegates to the browser setup page — so a Mac in
-     *    Simple mode was the one host that could not list a receiver publicly (2026-08-27). */
+    /* ── The public directory at vibesdr.net — NOT IN SIMPLE ANY MORE (b101) ──────────────────────────────────────
+     * ★★★ Stuart 12-01: VibeServer Simple is LOCAL NETWORK ONLY — no listing on vibesdr.net, no tunnel. Simple's own
+     *     "List on VibeSDR.net" switch (2026-08-27) is gone; in its place the running screen says "Currently in
+     *     VibeServer Simple mode, which is for local network use only. To list publicly, switch to VibeServer Full."
+     *     with SWITCH TO VIBESERVER FULL. Full lists from its browser setup page, as Linux does.
+     * ★ `dirListed` is kept ONLY to withdraw a listing an earlier build made: the first Simple start after the update
+     *   takes the entry down eagerly (rather than leaving a map pin that refuses every visitor until it expires) and
+     *   clears the flag. Nothing sets it any more. */
     @AppStorage("dirListed")   var dirListed   = false
-    @AppStorage("dirName")     var dirName     = ""
-    /** >0 temporary, 0 = until switched off. Mirrors dirShareSec on the web setup page. */
-    @AppStorage("dirShareSec") var dirShareSec = 0
-    /** What vibedir says about the listing — the address to share, or why there is not one.
-     *  ★ RAW JSON from vibedir::statusJson(). Kept because the browser setup page reads the same
-     *    string, so the two cannot disagree — but it is NOT for showing to a person: the pane used
-     *    to print it verbatim, braces and all. Parsed into the fields below for display. */
-    @Published var dirStatus = ""
-    /** The shareable hostname vibedir issued — "stuey3d-rsp1b.vibeserver.vibesdr.net".
-     *  ★ Shown under the switch once the listing is live, which is what the Android server does
-     *    and what makes the toggle feel like it did something. An owner who cannot see the address
-     *    has no way to share the receiver, which is the entire point of switching it on. */
-    @Published var dirAddress = ""
-    /** vibedir's own complaint, if it has one. Surfaced rather than swallowed. */
-    @Published var dirError = ""
-    /** Is the listing actually live right now, as vibedir sees it — not merely switched on. */
-    @Published var dirLive = false
-
-    /* ★★★ WHAT A PUBLIC LISTING REQUIRES BEFORE IT CAN MEAN ANYTHING.
-     *
-     *  Stuart, 2026-09-02: the switch "looks like it is turning on" while nothing happens. Three
-     *  things have to be true and none of them was checked:
-     *    · A RADIO. Listing a receiver with no receiver attached publishes a map pin that refuses
-     *      every visitor — the failure this file already warns about under stopSimple().
-     *    · A NAME. vibedir derives the shareable hostname from it; with neither this nor the
-     *      receiver's own name there is no address to issue, and applyDirectory silently passes
-     *      `false` for listed.
-     *    · AN ADMIN PASSWORD. The listing puts the receiver in front of strangers, and without one
-     *      every hardware control on it is world-writable. The menu bar already warns about this
-     *      for a plain LAN server; publishing to the internet makes it not a warning but a bar.
-     * ★ Simple mode only. Full mode is configured through the browser setup page, which cannot
-     *   even be opened until the server is running WITH an admin password — so it enforces the
-     *   same rule earlier, by construction. */
-    var publicNameForListing: String {
-        let n = dirName.trimmingCharacters(in: .whitespaces)
-        return n.isEmpty ? rxName.trimmingCharacters(in: .whitespaces) : n
-    }
     var hasAdminPassword: Bool { !adminPassword.trimmingCharacters(in: .whitespaces).isEmpty }
-    var hasRadioAttached: Bool { deviceCount > 0 || !devices.isEmpty }
-    var canListPublicly: Bool { hasRadioAttached && hasAdminPassword && !publicNameForListing.isEmpty }
-    /// Why the switch is unavailable, in the order a person would fix them.
-    var publicBlockReason: String {
-        if !hasRadioAttached      { return "Plug in a radio first — a listing with no receiver turns every visitor away." }
-        if publicNameForListing.isEmpty { return "Set a public name (or a receiver name): the shareable address is made from it." }
-        if !hasAdminPassword      { return "Set an admin password: a public receiver without one lets any visitor change its hardware settings." }
-        return ""
+    /// ★★★ b101 FULL'S PASSWORD BELONGS TO config.json ONCE IT IS THERE. The window's copy is written into it only when
+    ///     it is NEW — typed for the first time, or changed in the window (`fullPwPending`) — never on every Start, which
+    ///     silently undid a password changed on the setup page. Cleared once written.
+    @AppStorage("fullPwPending") var fullPwPending = false
+    /// Full has a password: the config holds one, or the window has one waiting to be written.
+    var fullHasPassword: Bool { FullMode.configHasAdminPass || hasAdminPassword }
+    /// The owner typed (twice) and saved a password in Full's window.
+    func setFullPassword(_ pw: String) {
+        adminPassword = pw
+        fullPwPending = true
     }
     // ── Link management ceilings ─────────────────────────────────────────────
     // What the OPERATOR is willing to spend on each listener. The server enforces these, and —
@@ -481,6 +459,14 @@ final class Server: ObservableObject {
     private var timer: Timer?
 
     init() {
+        /* ★★ b101 MIGRATION: a Mac that has run VibeServer before has made its choice already (fullMode says which). Any
+         *  key an earlier build wrote means it has been used; a fresh install has none of them and is shown the choice. */
+        let d = UserDefaults.standard
+        if d.object(forKey: "serverChoiceMade") == nil {
+            let used = ["fullMode", "deviceName", "centreHz", "mode", "rxName", "rxIso", "autoStart", "port", "maxFps",
+                        "lockRate", "advertise", "dirListed"].contains { d.object(forKey: $0) != nil }
+            d.set(used, forKey: "serverChoiceMade")
+        }
         refreshDevices()
         startPlugWatch()      // notice a radio attached after launch — see startPlugWatch()
         // ★ Resolve the .local hostname ONCE, OFF THE MAIN THREAD. BOTH Host.current().name AND
@@ -664,10 +650,36 @@ final class Server: ObservableObject {
     /// Opens the shared setup page. ★ The LAN address, not loopback — an owner reading this pane
     /// may well be screen-sharing or on the machine's own display, and either works from here.
     func openSetupInBrowser() {
-        guard running, let host = accessAddresses.first,
-              let url = URL(string: "http://\(host)/setup") else { return }
+        // ★★ b101 http://localhost:<port>/setup — THIS Mac's browser, which is where the owner who just typed the password
+        //    is sitting (the Linux TUI prints the same address). The LAN address still works from another machine.
+        guard running, port > 0, let url = URL(string: "http://localhost:\(port)/setup") else { return }
         NSWorkspace.shared.open(url)
     }
+
+    // ── b101 THE MODE CHOICE ──────────────────────────────────────────────────
+
+    /// The owner picked one of the two. ★ Never starts anything: Simple starts on its own START, Full on its own.
+    func choose(full: Bool) {
+        if running { stop() }
+        fullMode = full
+        modeChosen = true
+        if full { rescanFullRadios() } else { refreshDevices() }
+        lastError = nil
+        onChange?()
+    }
+
+    /// "‹ Server type": back to the choice. ★ Stops the server first — the choice decides WHICH server runs, so leaving
+    ///   one running behind it would be serving a mode the window no longer shows. Each mode's settings are untouched.
+    func backToChoice() {
+        if running { stop() }
+        modeChosen = false
+        lastError = nil
+        onChange?()
+    }
+
+    /// ★★★ SWITCH TO VIBESERVER FULL (Simple's running screen, where Full would have "List publicly"): stops Simple and
+    ///     opens Full's screen. It NEVER auto-starts Full — Full wants its admin password typed first (Stuart 12-01).
+    func switchToFull() { choose(full: true) }
 
     /// ★★★ TWO SERVERS BEHIND ONE BUTTON. Simple runs the core in-process; Full writes a config and
     ///     spawns the front door. Dispatching here — rather than threading `if fullMode` through
@@ -765,6 +777,10 @@ final class Server: ObservableObject {
 
     private func startFull(showSetup: Bool = false) {
         lastError = nil
+        // ★★ b101 THE FIRST FULL START GOES STRAIGHT ON TO THE BROWSER: no config file yet = nothing set up yet, and the
+        //    rest of the setup is on that page ("enter an admin password here then click to open browser and continue
+        //    setup in browser"). Every later start (the app opening at login) stays quiet.
+        let firstSetup = !FileManager.default.fileExists(atPath: FullMode.configURL.path)
         guard let bin = FullMode.binaryURL,
               FileManager.default.isExecutableFile(atPath: bin.path) else {
             lastError = "The VibeServer engine is missing from this app bundle."
@@ -776,9 +792,9 @@ final class Server: ObservableObject {
         //     switch on the bias-T or rewrite the calibration. Refused HERE rather than warned
         //     about, because a warning at this point is dismissed by exactly the person who most
         //     needs to read it.
-        guard !adminPassword.trimmingCharacters(in: .whitespaces).isEmpty else {
-            lastError = "Full mode needs an admin password — it is what stops a listener changing "
-                      + "your radio's gain, bias-T or calibration. Set one in Settings, then Start."
+        guard fullHasPassword else {
+            lastError = "VibeServer Full needs an admin password — it is what stops a listener changing "
+                      + "your radio's gain, bias-T or calibration. Type one (twice) in the VibeServer window, then Start."
             return
         }
         if fullRadios.isEmpty { rescanFullRadios() }
@@ -787,7 +803,10 @@ final class Server: ObservableObject {
             return
         }
         do {
-            try FullMode.writeConfig(radios: fullRadios, adminPassword: adminPassword, pin: pin)
+            // ★ b101 the window's password only if it is new, or the config has none yet (FullMode.writeForStart).
+            if try FullMode.writeForStart(radios: fullRadios, appPassword: adminPassword, pending: fullPwPending) {
+                fullPwPending = false
+            }
         } catch {
             lastError = "Could not save the settings: \(error.localizedDescription)"
             return
@@ -805,6 +824,9 @@ final class Server: ObservableObject {
         //     what it watches with kqueue NOTE_EXIT — see the VIBESERVER_PARENT_PID block in
         //     main.cpp. Without it a crashed or force-quit app left a public server running.
         env["VIBESERVER_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
+        // ★★ b101 the admin page's CHECK FOR UPDATES / UPDATE VIBESERVER come back to THIS app (MacUpdate.swift,
+        //    vibeserver/mac_app_update.h); every radio the front door forks inherits it.
+        env["VIBESERVER_APP_UPDATE_DIR"] = AppUpdater.shared.dir.path
         p.environment = env
         // ★★ NO ARGUMENTS. `vibeserver` with none IS the front door — the same invocation systemd
         //    uses on the Pi. Passing --device or --port here would take the front-door branch out
@@ -844,7 +866,7 @@ final class Server: ObservableObject {
         //    offers to take you there must finish that job — but starting is not the same act.
         //    ★ Briefly delayed: the front door has to be listening before the page can load, and a
         //      failed first load reads as a broken server rather than an early click.
-        if showSetup {
+        if showSetup || firstSetup {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                 self?.openSetupInBrowser()
             }
@@ -882,6 +904,14 @@ final class Server: ObservableObject {
         cfg.maxFftRate     = maxFps
         cfg.maxBandwidthHz = maxBwHz
         cfg.lockedRate     = lockedRate
+        // ★★★ b101 VIBESERVER SIMPLE (LOCAL NETWORK ONLY) — Android's VibeServerBoot.effective() on the Mac: lanOnly (anyone
+        //     not on the home network is refused, tunnel included), ONE listener, RAW IQ OUT off or local only. No listing,
+        //     no tunnel (withdrawLegacyListing), and the core starts no community map / PSK Reporter / feeds / background
+        //     decoding in-process. ★ The LAN listener getting every control with no password, and the admin panel as a
+        //     resource monitor, is the shim's side (simpleLanPeer, branch b101-simple-sat) and keys off lanOnly alone.
+        cfg.lanOnly  = true
+        cfg.maxUsers = 1
+        cfg.rawIq    = Int32(simpleRawIq == 1 ? 1 : 0)
         let locJson = locationJson()
 
         // The C strings must outlive the call, so hold them across it.
@@ -913,8 +943,16 @@ final class Server: ObservableObject {
         //   off the screen stopped working. Of everything here, this must not drift.
         // ★ Simple mode serves WITHOUT a password if that is what the owner wants — see the note
         //   above. `adminMissing` drives the warning in the menu; it does not block anything.
-        let modeS = mode, pinS = pin, admS = adminPassword
-        let limitS = sessionLimitMin
+        var admS = adminPassword
+        #if VIBE_TEST_UPDATE
+        // ★ TEST BUILDS ONLY (scripts/test-mac-selfupdate.sh): the admin password for the admin API, without the Keychain.
+        if let t = ProcessInfo.processInfo.environment["VIBE_TEST_ADMIN_PASSWORD"], !t.isEmpty { admS = t }
+        #endif
+        let modeS = mode, pinS = pin
+        let updS = AppUpdater.shared.dir.path   // ★ b101 the admin page's CHECK FOR UPDATES / UPDATE (MacUpdate.swift)
+        // ★ b101 no time limit in Simple: one listener on the owner's own network, and the control is no longer shown —
+        //   a saved limit from the old pane must not keep working where nobody can see or change it.
+        let limitS = 0
         DispatchQueue.global(qos: .userInitiated).async {
             var cfg2 = cfg
             var port2 = -1
@@ -922,15 +960,18 @@ final class Server: ObservableObject {
             modeS.withCString { modePtr in
               pinS.withCString { pinPtr in
                 admS.withCString { admPtr in
+                updS.withCString { updPtr in
                 locJson.withCString { locPtr in
                     cfg2.mode = modePtr
                     cfg2.pin  = pinPtr
                     cfg2.adminPassword = admPtr
+                    cfg2.appUpdateDir = updPtr
                     cfg2.sessionLimitMin = Int32(limitS)
                     cfg2.locationJson = locJson.isEmpty ? nil : locPtr
                     var err = [CChar](repeating: 0, count: 256)
                     port2 = Int(vs_start(&cfg2, &err, 256))
                     if port2 <= 0 { errStr = String(cString: err) }
+                }
                 }
                 }
               }
@@ -943,8 +984,7 @@ final class Server: ObservableObject {
                     /* ★ AFTER the port is real. vs_directory_apply reads the port vs_start
                      *   actually bound — publishing before this point would advertise a door
                      *   that is not open yet, which is the failure main.cpp warns about. */
-                    self.vsStateDir()
-                    self.applyDirectory(ownerChanged: true)
+                    self.withdrawLegacyListing()
                 } else {
                     self.lastError = errStr.isEmpty ? "could not start" : errStr
                     self.running = false
@@ -954,38 +994,14 @@ final class Server: ObservableObject {
         }
     }
 
-    /// The operator flipped the Bonjour toggle — apply it live.
-    /* ★★★ APPLY THE PUBLIC LISTING. Called when the owner flips the switch, edits the name or
-     *     changes the duration, and once after a successful start.
-     * ★★ SHARE LENGTH IS SENT AS A CHANGE ONLY. main.cpp makes the same distinction and says why:
-     *    a renewal that re-sent the duration would nudge a temporary share further into the future
-     *    on every ping, so a "1 hour" listing would never actually end. `ownerChanged` is the only
-     *    time the number is real; otherwise -1 means "leave the window alone".
-     * ★ Nothing is published while the server is stopped — there would be no port to point at,
-     *   and vibedir would be advertising a door that is not open. */
-    func applyDirectory(ownerChanged: Bool) {
-        /* ★★★ AND START SERVING IF WE ARE NOT, because the switch is otherwise a no-op that looks
-         *   like a yes. This guard used to simply return: with the server stopped, flipping
-         *   "List on VibeSDR.net" stored the preference, published nothing, and left a toggle in
-         *   the ON position over a receiver that was not running. Stuart, 2026-09-02: "even with
-         *   the switch in the on position for VibeSDR.net the main server can look like it is not
-         *   actually serving."
-         * ★★ Nobody asks to be listed publicly and NOT to be serving — the listing exists to send
-         *   strangers to a working receiver, so switching it on is a request for both. Turning it
-         *   OFF still leaves the server running, which is what the caption promises.
-         * ★ start() is idempotent-ish and async; applyDirectory is called again after a successful
-         *   start (see the note above), so the listing lands once the port exists. */
-        if dirListed && !running && !starting && canListPublicly { start(); return }
-        guard running else { return }
-        let nm = dirName.trimmingCharacters(in: .whitespaces)
-        // ★ A listing with no name has no address: vibedir derives the shareable hostname from it.
-        //   Fall back to the receiver's own name rather than refusing, which is what the daemon
-        //   does (dirName.empty() ? srv.name : srv.dirName).
-        let use = nm.isEmpty ? rxName.trimmingCharacters(in: .whitespaces) : nm
-        vs_directory_apply(dirListed && !use.isEmpty, use,
-                           rxGrid.trimmingCharacters(in: .whitespaces), "",
-                           ownerChanged ? Int64(dirShareSec) : -1)
-        refreshDirStatus()
+    /* ★★ b101 SIMPLE NEVER LISTS — but an earlier build's Simple could, and a directory entry outlives the process that
+     *   made it. So the first Simple start after the update withdraws it eagerly (a pin that refuses every visitor is
+     *   worse than none) and forgets the switch. Called only after a successful start: vibedir needs the state dir. */
+    func withdrawLegacyListing() {
+        guard dirListed else { return }
+        vsStateDir()
+        vs_directory_apply(false, "", "", "", -1)
+        dirListed = false
     }
 
     /** ★ Where vibedir keeps the listing's id and key. Without a writable directory a Mac would
@@ -998,22 +1014,6 @@ final class Server: ObservableObject {
         let dir = base.appendingPathComponent("VibeServer", isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         vs_directory_state_dir(dir.path)
-    }
-
-    func refreshDirStatus() {
-        // ★ statusJson() is what the setup page reads; showing it here means the Mac and the
-        //   browser cannot disagree about whether a receiver is listed.
-        dirStatus = String(cString: vs_directory_status())
-        /* ★★ PARSED, BECAUSE IT IS JSON AND THE PANE WAS PRINTING IT VERBATIM. The owner saw
-         *   {"running":true,"listed":true,"address":"…"} under the switch. The address inside it is
-         *   the one thing they actually need — it is what they send to somebody else. */
-        guard let d = dirStatus.data(using: .utf8),
-              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else {
-            dirAddress = ""; dirError = ""; dirLive = false; return
-        }
-        dirAddress = (j["address"] as? String) ?? ""
-        dirError   = (j["error"] as? String) ?? ""
-        dirLive    = (j["listed"] as? Bool) ?? false
     }
 
     func applyAdvertise() {
@@ -1029,7 +1029,6 @@ final class Server: ObservableObject {
          *   listing: the map pin, the name and the address all look right, and only connecting
          *   tells you otherwise. Withdrawn EAGERLY rather than left to the share window expiring.
          * ★ The owner's switch is untouched, so pressing Start again re-lists exactly as before. */
-        if dirListed { vs_directory_apply(false, "", "", "", -1) }
         vs_stop()
         running = false
         port = 0
@@ -1101,7 +1100,8 @@ final class Server: ObservableObject {
                              name: serviceName, port: Int32(port))
         svc.setTXTRecord(NetService.data(fromTXTRecord: [
             "proto": Data("vibeserver".utf8),
-            "pin":   Data((pin.isEmpty ? "0" : "1").utf8),
+            // ★ b101 Full's PIN is the config's (set in the browser); the app's PIN is Simple's own.
+            "pin":   Data(((fullMode ? FullMode.configHasPin : !pin.isEmpty) ? "1" : "0").utf8),
         ]))
         svc.publish()
         bonjour = svc
@@ -1369,6 +1369,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         server.onChange = { [weak self] in self?.render() }
+        // ★★ b101 self-update from the admin page. `resume` first: a restart by an update serves again even with
+        //    "Start serving when VibeServer opens" off — the owner had it serving a minute ago.
+        let resume = AppUpdater.shared.resumeServing
+        AppUpdater.shared.start(server: server)
+        let autoStart = server.autoStart || resume
         // ★★★ THE RSP DRIVER FIRST (RspDriver.swift): the auto-start below counts the radios, and an RSP is
         //     only countable once its service is up. Started only when no SDRplay API is installed; when it is,
         //     a short wait lets the service create its objects before that first look.
@@ -1376,11 +1381,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                 guard let self else { return }
                 self.server.refreshDevices()   // ★ Server() first counted in init, before the driver was up
-                if self.server.autoStart && self.server.deviceCount > 0 { self.server.start() }
+                if self.server.modeChosen && autoStart && self.server.deviceCount > 0 { self.server.start() }
                 self.render()
             }
-        } else if server.autoStart && server.deviceCount > 0 { server.start() }
+        } else if server.modeChosen && autoStart && server.deviceCount > 0 { server.start() }
+        // ★★ b101 A FRESH INSTALL OPENS ON THE CHOICE — a menu-bar icon alone gives a new owner nothing to read, and the
+        //    first question (Simple or Full) is asked in the window. Nothing starts until they have answered it.
+        if !server.modeChosen { openSettings() }
         render()
+    }
+
+    /// ★ b101 Opening VibeServer again (Finder, Spotlight, the Dock) while it is already running shows its window — the
+    ///   one place the mode is chosen and Start lives. A menu-bar app that answered a second open with nothing at all
+    ///   reads as one that did not launch.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        openSettings()
+        return false
     }
 
     // ★ The server's radios go first (they are the driver's clients), then the driver.
@@ -1457,6 +1473,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// stray click — Stuart lost his own iPhone session to exactly this. Ask first, and name who is
     /// about to be interrupted. When multi-client lands this prompt simply stops appearing.
     private func primaryAction() {
+        if !server.modeChosen { openSettings(); return }   // ★ b101: the choice first
         if !server.running {
             guard server.deviceCount > 0 else { showMenu(); return }
             server.start()
@@ -1489,23 +1506,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             e.isEnabled = false
             menu.addItem(e)
         }
-        // ★★★ SAY IT WHILE IT MATTERS, AND DO NOT SCOLD. Simple mode is for HOME NETWORKS, where
-        //     no admin password is needed and running without one is the intended, liked
-        //     behaviour — the owner is at the machine, and loopback is admin-exempt, so their own
-        //     receiver is fully controllable. The two cases that DO want one are worth naming
-        //     because they are the ones an owner can walk into without noticing: being on a PUBLIC
-        //     NETWORK, and PORT FORWARDING this receiver to the internet.
-        // ★ So this states a FACT and when it matters, rather than pronouncing the setup wrong.
-        //   Wording that tells someone off for doing the normal thing teaches them to ignore it —
-        //   and this is the same line that has to still be read on the day it counts.
-        // ★ Not an alert: advice, not an error. A modal here is dismissed on reflex.
-        if server.running && !server.fullMode
-            && server.adminPassword.trimmingCharacters(in: .whitespaces).isEmpty {
-            let w = NSMenuItem(title: "No admin password — set one for a public network or port forwarding",
-                               action: nil, keyEquivalent: "")
-            w.isEnabled = false
-            menu.addItem(w)
-        }
+        // ★★ b101 NO "No admin password" LINE ANY MORE. It warned Simple owners about public networks and port
+        //    forwarding; VibeServer Simple is now LOCAL NETWORK ONLY (lanOnly refuses everyone else, a forwarded port
+        //    included), so the case it warned about cannot happen there, and Full will not start without a password.
         menu.addItem(.separator())
 
         if server.radioLost {
@@ -1527,8 +1530,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // ★ Full mode serves the radios the owner TICKED, which is not the same as "a radio is
             //   plugged in": with everything un-ticked there is nothing to serve, and the Settings
             //   pane disables its button for exactly this reason. The menu must agree with it.
-            start.isEnabled = server.fullMode ? server.fullRadios.contains { $0.serve }
-                                              : server.deviceCount > 0
+            start.isEnabled = server.modeChosen && (server.fullMode
+                ? server.fullRadios.contains { $0.serve } && server.fullHasPassword
+                : server.deviceCount > 0)
             menu.addItem(start)
         }
 
@@ -1556,6 +1560,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func statusLine() -> String {
+        if !server.modeChosen { return "Choose VibeServer Simple or VibeServer Full in Settings…" }
         if !server.running {
             // ★ NOT "RTL-SDR": the Mac build drives an SDRplay RSP and an Airspy HF+ as well, so
 //   naming the dongle told an Airspy owner their working radio was absent. Same fix as
@@ -1577,7 +1582,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let n = server.listeners
         let who = n == 0 ? "nobody listening" : (n == 1 ? "1 listener" : "\(n) listeners")
-        return "Serving on \(server.address) — \(who)"
+        // ★ b101 says which server it is: Simple is the one that answers this network only.
+        return "Simple · local network only · \(server.address) — \(who)"
     }
 
     // ── Actions ──────────────────────────────────────────────────────────────
@@ -1608,14 +1614,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // window ourselves below and let the Form scroll inside it.
             host.sizingOptions = []
             let w = NSWindow(contentViewController: host)
-            w.title = "VibeServer Settings"
+            w.title = "VibeServer"
             // ★ RESIZABLE, and BOUNDED. Without an explicit content size the window grows to the
             // Form's full ideal height — taller than the screen — and, top-anchored with no resize
             // handle, the lower sections (Startup) fall off the bottom with no way to scroll to
             // them. Pinning a sensible height shorter than the smallest screen lets the Form's own
             // scrolling engage, and .resizable lets a user who wants to see more just drag it open.
             w.styleMask = [.titled, .closable, .resizable]
-            w.setContentSize(NSSize(width: 420, height: 620))
+            // ★ b101 as tall as the screen allows, up to 860 — Simple's whole first screen (Start to the waterfall rate)
+            //   then fits without scrolling on a laptop; a small screen still gets a window that fits it.
+            let room = (NSScreen.main?.visibleFrame.height ?? 700) - 60
+            w.setContentSize(NSSize(width: 440, height: max(360, min(860, room))))
             w.contentMinSize = NSSize(width: 380, height: 360)
             w.isReleasedWhenClosed = false
             settingsWindow = w
@@ -1652,50 +1661,178 @@ struct SettingsView: View {
     /// ★ The delegate's checker, not a second one — two would disagree about what is available.
     @ObservedObject var updates: UpdateChecker
 
-    // ★★★ TWO MODES, TWO VIEWS — NOT ONE FORM FULL OF `if`s.
-    //
-    // The first attempt threaded `if !fullMode` through the single shipped Form. It compiled, and
-    // then rendered the OPPOSITE of what it said: in Simple the Access section — the PIN and the
-    // admin password — was absent, while Full showed everything. A Form carrying that many
-    // conditional children regroups them in ways the source does not describe, and the failure is
-    // SILENT, so the code reads correct while the pane is wrong.
-    //
-    // ★★ Two separate views cannot do that. Simple is the shipped Form, untouched; Full is its own
-    //    short one. Neither can lose a section the other owns.
+    // ★★★ b101 THREE SCREENS, NOT ONE FORM FULL OF `if`s (the 2026-08 lesson below still holds).
+    //   • The CHOICE — "VibeServer Simple (Local Network Only)" or "VibeServer Full", Android's titles (src/utils/
+    //     serverChoice.ts CHOICE_WORDS). Shown on a fresh install and after "‹ Server type"; remembered (modeChosen).
+    //   • SIMPLE — Stuart 12-01: "the quick plug in and a couple of clicks the server is running on the network". The
+    //     radio, START, a name, a PIN, a location, the width, the waterfall rate and RAW IQ OUT; everything rarer under
+    //     "More settings". Local network only, one listener, no listing, no admin password asked.
+    //   • FULL — "enter an admin password here then click to open browser and continue setup in browser": the radios,
+    //     the admin password typed twice, START and OPEN SETUP IN BROWSER. Everything else is the setup page's.
+    // ★ The 2026-08 lesson: a Form threading `if fullMode` through one body rendered the OPPOSITE of what it said, and
+    //   silently. Separate views cannot lose a section the other owns.
     var body: some View {
-        if server.fullMode { fullForm } else { simpleForm }
+        if !server.modeChosen { chooser } else if server.fullMode { fullForm } else { simpleForm }
     }
 
-    /// The mode switch itself, FIRST in both panes, because it decides what the rest of them show.
-    @ViewBuilder private var modeSection: some View {
-        Section {
-            Picker("Setup", selection: $server.fullMode) {
-                Text("Simple").tag(false)
-                Text("Full").tag(true)
+    // ── The choice ──────────────────────────────────────────────────────────
+
+    private var chooser: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Serve this Mac's radio").font(.title2.bold())
+                Text("Choose how. You can change it later with ‹ Server type, and each keeps its own settings.")
+                    .font(.callout).foregroundStyle(.secondary)
+                choiceCard(title: Server.simpleTitle,
+                           text: "Plug a radio in, give it a name, press Start — a couple of clicks and it is serving on "
+                               + "your network. Everyone on your home network can listen and gets every control; anyone "
+                               + "else is refused. One listener at a time, an optional PIN, no admin password. No internet "
+                               + "listing, no sharing, no feeds.") { server.choose(full: false) }
+                choiceCard(title: Server.fullTitle,
+                           text: "Type an admin password here, press Start, and carry on in your browser — the same setup "
+                               + "page as a Linux VibeServer: PIN, public listing on vibesdr.net, several radios at once, "
+                               + "shared and locked ranges, decoders, background decoding, the community map and feeds.") {
+                    server.choose(full: true)
+                }
             }
-            .pickerStyle(.segmented)
-            Text(server.fullMode
-                 ? "Everything else is set up in a browser — one settings page shared by every "
-                   + "VibeServer, rather than a different thin strip of controls per platform."
-                 : "Plug a radio in and press Start. Switch to Full to share this receiver "
-                   + "publicly and set it up in a browser.")
-                .font(.caption).foregroundStyle(.secondary)
+            .padding(20)
+        }
+        .frame(minWidth: 380)
+    }
+
+    private func choiceCard(title: String, text: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(title).font(.headline)
+                    Spacer()
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }
+                Text(text).font(.callout).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.10)))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.25)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// The top of each mode's screen: which server this is, and the way back to the choice.
+    @ViewBuilder private func modeHeader(_ title: String, _ sub: String) -> some View {
+        Section {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.title3.bold())
+                Spacer()
+                Button("‹ Server type") { server.backToChoice() }
+                    .help(server.running ? "Stops the server and goes back to the choice" : "Back to the choice")
+            }
+            Text(sub).font(.caption).foregroundStyle(.secondary)
         }
     }
 
-    /// ★ FULL — deliberately four things: the radio, the two secrets, and Start. Everything else
-    ///   moved to the browser setup page, which is where a public receiver is actually configured.
+    // ── Shared rows ─────────────────────────────────────────────────────────
+
+    @ViewBuilder private var radioLostSection: some View {
+        if server.radioLost {
+            Section {
+                Label("Radio disconnected", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                Text("Plug the receiver back in, then press Reconnect.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Reconnect Radio") { server.reconnectRadio() }
+            }
+        }
+    }
+
+    // ★★ ONLY WHEN VibeSDR IS ACTUALLY INSTALLED. With no app to open, every setting of this toggle does the same
+    //    thing — the dead control AGENTS.md forbids. Someone who installs VibeSDR later finds it here, already on.
+    @ViewBuilder private var openingSection: some View {
+        if server.vibeSDRInstalled {
+            Section("Opening the radio") {
+                Toggle("Open in VibeSDR rather than a browser", isOn: $server.openInVibeSDR)
+                    .disabled(!server.vibeSDRCanOpenLinks)
+                Text(server.vibeSDRCanOpenLinks
+                     ? "Clicking the menu-bar icon opens the radio in VibeSDR, which is on this "
+                       + "Mac \u{2014} straight to the receiver, or to the radio picker if you "
+                       + "are serving more than one. Turn it off to use your browser instead."
+                     : "VibeSDR 10.2 or newer is needed to open a receiver from here \u{2014} "
+                       + "earlier versions cannot read the link. The menu-bar icon opens your "
+                       + "browser until then.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private var startupSection: some View {
+        Section("Startup") {
+            Toggle("Open VibeServer at login", isOn: Binding(
+                get: { server.openAtLogin },
+                set: { server.openAtLogin = $0 }))
+            Toggle("Start serving when VibeServer opens", isOn: $server.autoStart)
+            Text("Both on = a rebooted Mac is serving again before anyone touches it.")
+                .font(.caption).foregroundStyle(.secondary)
+            if let err = server.loginItemError {
+                Text(err).font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /* ★★★ THE ONLY PLATFORM THAT COULD NOT TELL YOU IT WAS OLD — see UpdateChecker. The pane is where the ANSWER
+     *   lives; the menu bar is where the NEWS arrives (a red arrow beside the icon, never a dialog at launch). */
+    @ViewBuilder private var updatesSection: some View {
+        Section("Updates") {
+            Toggle("Check for updates automatically", isOn: $updates.autoCheck)
+            Text("Once a day, quietly. A red arrow appears beside the menu-bar icon when there "
+                 + "is a newer version — nothing interrupts you, and nothing installs itself.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button(updates.busy ? "Checking…" : "Check now") { updates.check() }
+                    .disabled(updates.busy)
+                if updates.newer != nil {
+                    Button("Download \(updates.newer ?? "")…") { updates.openDownload() }
+                }
+                Spacer()
+                Text("You have \(updates.running)").font(.caption).foregroundStyle(.secondary)
+            }
+            if !updates.status.isEmpty {
+                Text(updates.status).font(.caption)
+                    .foregroundStyle(updates.newer != nil ? Color.orange : .secondary)
+            }
+        }
+    }
+
+    // ── VibeServer Full ─────────────────────────────────────────────────────
+
+    /// ★★★ b101 THE ADMIN PASSWORD, TYPED TWICE BY THE OWNER — never generated (Tournesol, issue #19: a password made
+    ///     silently is one the owner meets for the first time as a lock-out). Drafts live here until both boxes agree.
+    @State private var pw1 = ""
+    @State private var pw2 = ""
+    @State private var changingPw = false
+    private var pwDraftOK: Bool { !pw1.trimmingCharacters(in: .whitespaces).isEmpty && pw1 == pw2 }
+    private var pwEditing: Bool { changingPw || !server.fullHasPassword }
+    /// Full may start: a ticked radio and a password (stored, or both boxes agreeing — Start saves it).
+    private var fullCanStart: Bool {
+        server.fullRadios.contains { $0.serve } && (pwEditing ? pwDraftOK : server.fullHasPassword)
+    }
+    private func savePasswordDraft() {
+        guard pwDraftOK else { return }
+        server.setFullPassword(pw1)
+        pw1 = ""; pw2 = ""; changingPw = false
+    }
+
     private var fullForm: some View {
         Form {
-            modeSection
-            // ★★★ A LIST, NOT A PICKER. Full mode's whole point is that a machine can serve
-            //     SEVERAL radios at once, each as its own receiver — so the question is not
-            //     "which one" but "which of these". A picker can only ever express the former,
-            //     and quietly capped Full mode at one radio however many were plugged in.
-            // ★★ ALL TICKED BY DEFAULT, as the Linux TUI does: someone who plugged three radios
-            //    in wants three receivers, and making them opt each one in asks a question their
-            //    hands have already answered. Un-ticking is for the odd one out — the dongle on
-            //    loan to another program.
+            modeHeader(Server.fullTitle,
+                       "Type an admin password, press Start, then carry on in your browser — the same setup page as "
+                     + "a Linux VibeServer.")
+            radioLostSection
+            // ★★★ A LIST, NOT A PICKER. Full mode's whole point is that a machine can serve SEVERAL radios at once,
+            //     each as its own receiver. ★★ ALL TICKED BY DEFAULT, as the Linux TUI does.
             Section("Radios") {
                 if server.fullRadios.isEmpty {
                     HStack {
@@ -1710,8 +1847,7 @@ struct SettingsView: View {
                         Toggle(isOn: $r.serve) {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(r.name)
-                                // ★ The serial only when it adds something: the Airspy's own name
-                                //   already ends with it, and printing it twice reads as a bug.
+                                // ★ The serial only when it adds something: the Airspy's own name already ends with it.
                                 if !r.serial.isEmpty, !r.name.contains(r.serial) {
                                     Text(r.serial).font(.caption).foregroundStyle(.secondary)
                                 }
@@ -1727,10 +1863,7 @@ struct SettingsView: View {
                     Text("Each ticked radio becomes its own receiver, with its own settings. "
                        + "You set each one up in the browser afterwards.")
                         .font(.caption).foregroundStyle(.secondary)
-                    // ★★ RTL dongles ship with the SAME serial, and two of them are then
-                    //    indistinguishable — so settings would follow the wrong radio. Say so
-                    //    HERE, where the owner can still act, rather than letting them discover it
-                    //    when their locked frequency range moves. The TUI warns about this too.
+                    // ★★ RTL dongles ship with the SAME serial — say so HERE, where the owner can still act.
                     if server.fullSerialsCollide {
                         Text("Two radios report the same serial number, so they cannot be told "
                            + "apart. Give one a new one:  vibeserver --set-rtl-serial <number> "
@@ -1740,228 +1873,195 @@ struct SettingsView: View {
                     }
                 }
             }
-            Section("Access") {
-                adminPasswordRow
-                SecureField("PIN", text: $server.pin, prompt: Text("Open — no PIN"))
-                Text("PASSWORD unlocks the settings and the hardware — the gain, bias-T, direct "
-                   + "sampling and calibration — from any browser, and opens the setup page "
-                   + "below. PIN decides who may connect and listen at all; a public receiver "
-                   + "usually has none.")
-                    .font(.caption).foregroundStyle(.secondary)
+            Section("Admin password") {
+                if pwEditing {
+                    SecureField("Admin password", text: $pw1, prompt: Text("Type a password"))
+                    SecureField("Type it again", text: $pw2, prompt: Text("The same again"))
+                    if !pw2.isEmpty && pw1 != pw2 {
+                        Text("The two do not match yet.").font(.caption).foregroundStyle(.orange)
+                    }
+                    HStack {
+                        Button("Save password") { savePasswordDraft() }.disabled(!pwDraftOK)
+                        if changingPw {
+                            Button("Cancel") { pw1 = ""; pw2 = ""; changingPw = false }
+                        }
+                    }
+                    Text("REQUIRED. Chosen and typed by you — nothing is made up for you. It opens the setup page and "
+                       + "unlocks the radio's gain, bias-T and calibration from any browser. VibeServer Full will not "
+                       + "start without one.")
+                        .font(.caption).foregroundStyle(server.fullHasPassword ? Color.secondary : Color.orange)
+                } else {
+                    HStack {
+                        LabeledContent("Admin password", value: "Set \u{2713}")
+                        Spacer()
+                        Button("Change…") { changingPw = true }
+                    }
+                    Text(server.running
+                         ? "A change here applies the next time you start the server. You can also change it on the "
+                           + "setup page."
+                         : "Change it here or on the setup page — either one is kept.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
-            // ★★★ ONE BUTTON: SAVE, START, AND OPEN THE BROWSER. In Full mode everything except
-            //     the radios, the password and the PIN is set in the browser — so a Start that
-            //     left the user looking at an unchanged window had finished only half the job,
-            //     and the second button was disabled at exactly the moment they needed it.
-            //     Opening the page IS the rest of the action, not a follow-up the user must know
-            //     to take.
+            // ★★★ START, THEN THE BROWSER. The first start opens the setup page by itself (nothing is set up yet); the
+            //     button is there for every visit after that.
             Section {
-                Button(server.running ? "Stop serving" : "Save, start and set up in the browser") {
-                    server.running ? server.stop() : server.start(showSetup: true)
-                }
-                .disabled(!server.running && !server.fullRadios.contains { $0.serve })
-                // ★ Still offered while running, for the second visit — the page is where a
-                //   running server is administered, not only where it is first configured.
                 if server.running {
-                    Button("Open setup in your browser…") { server.openSetupInBrowser() }
+                    Button("■ Stop server") { server.stop() }
+                } else {
+                    Button(server.starting ? "Starting…" : "▶ Start server") {
+                        if pwEditing { savePasswordDraft() }
+                        server.start()
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!fullCanStart || server.starting)
                 }
-                Text(server.running
-                     ? "Name, location, sharing, session limits, bandwidth and the link settings "
-                       + "are all on that page."
-                     : "Everything else — name, location, sharing, limits and each radio's own "
-                       + "settings — is set on the page this opens.")
+                Button("Open setup in browser") { server.openSetupInBrowser() }
+                    .disabled(!server.running)
+                if server.running {
+                    Text("Setup: http://localhost:\(String(server.port))/setup")
+                        .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                }
+                Text("Everything else — the PIN, the name, the location, the public listing on vibesdr.net, sharing, "
+                   + "limits, decoders and each radio's own settings — is on that page.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let err = server.lastError {
                     Text(err).font(.caption).foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            // ★★ ONLY WHEN VibeSDR IS ACTUALLY INSTALLED. With no app to open, every setting of
-            //    this toggle does the same thing — the dead control AGENTS.md forbids. Someone who
-            //    installs VibeSDR later finds it here, already on.
-            if server.vibeSDRInstalled {
-                Section("Opening the radio") {
-                    Toggle("Open in VibeSDR rather than a browser", isOn: $server.openInVibeSDR)
-                        .disabled(!server.vibeSDRCanOpenLinks)
-                    // ★ An old app is a REASON, not a missing control. Hiding the row would leave
-                    //   someone wondering why the icon still opens a browser.
-                    Text(server.vibeSDRCanOpenLinks
-                         ? "Clicking the menu-bar icon opens the radio in VibeSDR, which is on this "
-                           + "Mac \u{2014} straight to the receiver, or to the radio picker if you "
-                           + "are serving more than one. Turn it off to use your browser instead."
-                         : "VibeSDR 10.2 or newer is needed to open a receiver from here \u{2014} "
-                           + "earlier versions cannot read the link. The menu-bar icon opens your "
-                           + "browser until then.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Section("Startup") {
-                Toggle("Open VibeServer at login", isOn: Binding(
-                    get: { server.openAtLogin },
-                    set: { server.openAtLogin = $0 }))
-                Toggle("Start serving when VibeServer opens", isOn: $server.autoStart)
-            }
-
-            /* ★★★ THE ONLY PLATFORM THAT COULD NOT TELL YOU IT WAS OLD — see UpdateChecker. A Pi
-             *   has apt and Android will have Play; a Mac had nothing at all, and a receiver left
-             *   running for months is exactly the one that needs telling.
-             * ★ The pane is where the ANSWER lives; the menu bar is where the NEWS arrives (a red
-             *   arrow beside the icon, never a dialog at launch). */
-            Section("Updates") {
-                Toggle("Check for updates automatically", isOn: $updates.autoCheck)
-                Text("Once a day, quietly. A red arrow appears beside the menu-bar icon when there "
-                     + "is a newer version — nothing interrupts you, and nothing installs itself.")
-                    .font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Button(updates.busy ? "Checking…" : "Check now") { updates.check() }
-                        .disabled(updates.busy)
-                    if updates.newer != nil {
-                        Button("Download \(updates.newer ?? "")…") { updates.openDownload() }
-                    }
-                    Spacer()
-                    Text("You have \(updates.running)").font(.caption).foregroundStyle(.secondary)
-                }
-                if !updates.status.isEmpty {
-                    Text(updates.status).font(.caption)
-                        .foregroundStyle(updates.newer != nil ? Color.orange : .secondary)
-                }
-            }
+            openingSection
+            startupSection
+            updatesSection
         }
         .formStyle(.grouped)
         .frame(minWidth: 380)
     }
 
-    /// ★★ ONE ROW, NOT TWO. The first attempt drew a SecureField AND a separate "your control
-    ///    password" block, so the pane showed the same secret twice — once as dots and once in
-    ///    the clear — and gave no hint which was live.
-    ///
-    /// ★★★ VISIBLE ONLY WHILE IT IS OURS. A generated password must be readable: the owner has
-    ///     never seen it, and dots would lock them out of their own radio. One THEY chose is
-    ///     already known to them, so it goes behind dots — a settings pane is exactly where
-    ///     someone reads over your shoulder.
-    @ViewBuilder private var adminPasswordRow: some View {
-        // ★★ NOTHING IS GENERATED ANY MORE, so there is no "made for you" case to display — see
-        //    the note on the two modes. What is left is one box, behind dots because a settings
-        //    pane is exactly where someone reads over your shoulder, and a line saying what it is
-        //    FOR that changes with the mode: optional in Simple, required in Full.
-        /* ★ RED WHILE IT IS BLOCKING A PUBLIC LISTING. Simple mode's admin password is genuinely
-         *   optional for a LAN receiver — the prompt still says so — but the moment the owner has
-         *   asked to be listed on VibeSDR.net it stops being optional, and the field they must fill
-         *   should be the one that looks urgent. Colouring it whenever it is empty would nag every
-         *   private user about a decision they have not made. */
-        SecureField("Admin password", text: $server.adminPassword,
-                    prompt: Text(server.fullMode ? "Required in Full mode"
-                                 : (server.dirListed ? "Required to list publicly"
-                                                     : "Optional \u{2014} controls stay local")))
-            .foregroundStyle((server.fullMode || server.dirListed) && !server.hasAdminPassword
-                             ? Color.red : Color.primary)
-        if server.fullMode && server.adminPassword.trimmingCharacters(in: .whitespaces).isEmpty {
-            // ★ Stated where the empty box is, not only when Start refuses: being told what to do
-            //   BEFORE pressing the button is the difference between a rule and an obstacle.
-            Text("REQUIRED. Full mode is built for public sharing, so it will not start without "
-               + "one — it is what stops a listener changing your radio's gain, bias-T or "
-               + "calibration.")
-                .font(.caption).foregroundStyle(.orange)
-        } else if !server.fullMode && server.adminPassword.trimmingCharacters(in: .whitespaces).isEmpty {
-            Text("Optional on your own network — you are at this machine. Set one before putting "
-               + "this on the internet, or anyone who can reach it can change the gain, the "
-               + "bias-T or the calibration. For public sharing, Full mode is built for it.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
+    // ── VibeServer Simple (Local Network Only) ──────────────────────────────
+
+    @State private var showMore = false
+
+    /// Android's wording (serverChoice.ts SIMPLE_LIST_HEAD / SIMPLE_LIST_TEXT / SIMPLE_TO_FULL_KEY), word for word.
+    static let simpleListHead = "List publicly on VibeSDR.net"
+    static let simpleListText = "Currently in VibeServer Simple mode, which is for local network use only. "
+                              + "To list publicly, switch to VibeServer Full."
+    static let simpleToFullKey = "SWITCH TO VIBESERVER FULL"
+    static let simpleLocationLabel = "Server location (optional)"
+    static let simpleLocationCaption = "Fills in this receiver\u{2019}s location for everyone who connects \u{2014} used "
+        + "for satellite passes and for range estimates on the maps. Leave it empty and each listener is asked for their "
+        + "own location when they open those features."
+
+    /// ★ An Icom gives no raw IQ (Android's simpleRawIqOffered): the RAW IQ OUT row is not drawn for one.
+    private var radioIsIcom: Bool {
+        let n = server.running && !server.activeDevice.isEmpty ? server.activeDevice : server.deviceName
+        return n.localizedCaseInsensitiveContains("icom")
     }
 
-    /// ★ SIMPLE — the pane exactly as it shipped, plus the mode switch. Stuart, 2026-08-06:
-    ///   "Simple mode on both is what it is now with 0 changes."
     private var simpleForm: some View {
         Form {
-            modeSection
-            // ── The addresses to point a client at, and what the server is pushing right now. AT THE
-            // TOP because "how do I reach this / what's it doing" is the first question — and the
-            // reason a user typed the wrong port (couldn't see which one it bound). ──
-            Section("Connect") {
+            modeHeader(Server.simpleTitle,
+                       "Share " + (server.deviceName.isEmpty ? "the radio" : "the " + server.deviceName)
+                     + " with everyone on this network. Local network only.")
+            radioLostSection
+            // ★★ START FIRST (Stuart, 2026-11-26, Android: "nobody scrolls to the bottom for it"), and once serving,
+            //    the connect lines in its place — "how do I reach this" is the first question.
+            Section {
                 if server.running {
+                    Text("\u{25CF} Serving on this network").foregroundStyle(.green)
                     if server.accessAddresses.isEmpty {
                         Text("Starting…").font(.caption).foregroundStyle(.secondary)
                     } else {
-                        ForEach(server.accessAddresses, id: \.self) { a in
-                            HStack {
-                                Text(a).font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                                Spacer()
+                        Text("Use " + server.accessAddresses.map { "http://\($0)" }.joined(separator: " or "))
+                            .font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            ForEach(server.accessAddresses, id: \.self) { a in
                                 Button {
                                     NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(a, forType: .string)
-                                } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless)
+                                    NSPasteboard.general.setString("http://\(a)", forType: .string)
+                                } label: { Label("Copy " + (a.first?.isNumber == true ? "address" : ".local"),
+                                                 systemImage: "doc.on.doc") }
                             }
                         }
-                        // ★ The old copy ordered everyone to type the port, which is wrong for
-                        // almost everyone: VibeSDR and Jr already SCAN 48000–48100, so the
-                        // default server is found without it. Telling people to do work the app
-                        // does for them makes the product look fussier than it is — and it buried
-                        // the one case that genuinely needs typing, a port outside that range.
-                        Text("Point VibeSDR or Jr at one of these. They scan ports 48000–48100, "
-                             + "so you only need to add the port by hand if you have moved this "
-                             + "server outside that range.")
-                            .font(.caption).foregroundStyle(.secondary)
                     }
-                    LabeledContent("Now sending", value: server.status.clientConnected
-                        ? String(format: "spectrum %.0f · audio %.0f KB/s · %.0f fps",
-                                 server.status.specBytesPerSec/1024, server.status.audioBytesPerSec/1024, server.status.fftRate)
-                        : "nobody listening")
+                    Text("\(server.listeners)/1 listening \u{00B7} "
+                       + (server.pin.isEmpty ? "No PIN" : "PIN set") + " \u{00B7} home network only"
+                       + (server.simpleRawIq == 1 && !radioIsIcom ? " \u{00B7} RAW IQ OUT on" : ""))
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button("Open in browser") { server.openInBrowser() }
+                        Button("■ Stop server") { server.stop() }
+                    }
                 } else {
-                    Text("Not serving — start it from the menu-bar icon.").font(.caption).foregroundStyle(.secondary)
+                    Button(server.starting ? "Starting…" : "▶ Start server") { server.start() }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(server.deviceCount == 0 || server.starting)
+                    if server.deviceCount == 0 {
+                        Text("Plug a radio in first.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if let err = server.lastError {
+                    Text(err).font(.caption).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            // ★★★ b101 WHERE FULL HAS "LIST PUBLICLY" — Android's words, and the button that goes to Full. It stops this
+            //     server and opens Full's screen; it never starts Full (Full wants its password first).
+            if server.running {
+                Section(Self.simpleListHead) {
+                    Text(Self.simpleListText).font(.callout)
+                    Button(Self.simpleToFullKey) { server.switchToFull() }
+                    Text("Stops this server and opens VibeServer Full's setup — set it up there and press Start.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             Section("Radio") {
-                // ★ AT THE TOP, and always visible. A radio plugged in after launch is invisible
-                // until something rescans, and the only workaround was quitting the app — which is
-                // an absurd thing to ask of someone who just plugged a USB stick in.
+                // ★ Always visible, with Refresh: a radio plugged in after launch is otherwise invisible.
                 HStack {
                     LabeledContent("Receiver",
                                    value: server.devices.isEmpty ? "none connected" : server.deviceName)
                     Spacer()
                     Button("Refresh") { server.rescan() }
                 }
-                // ★ A PICKER once there is a choice. The app used to serve whichever radio
-                // enumerated first, with no way to say otherwise — which was invisible while a
-                // dongle was the only thing anyone owned, and became "I can't see the SDRplay"
-                // the moment a second radio was plugged in beside it.
                 if server.devices.count > 1 {
                     Picker("Use", selection: $server.wantedDevice) {
                         ForEach(server.devices, id: \.self) { d in Text(d).tag(d) }
                     }
-                    Text("Restart the server to change radio.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
-                // ★ These are the LISTENER'S STARTING POINT, not a property of the radio — the
-                // web client remembers where it was last, so in practice this only decides what a
-                // brand-new listener lands on. Labelled so an owner can tell that from the name.
-                TextField("Listener's starting frequency (Hz)", value: $server.centreHz, format: .number)
-                Picker("Listener's starting mode", selection: $server.mode) {
-                    Text("WFM").tag("wfm"); Text("AM").tag("am")
-                    Text("USB").tag("usb"); Text("LSB").tag("lsb"); Text("NFM").tag("nfm")
-                }
-                Text("Where a listener's radio is tuned when they first open the page. Their browser remembers where they were after that, so this mostly affects first-time visitors.")
+            }
+            Section("Server") {
+                TextField("Server name", text: $server.rxName, prompt: Text("VibeSDR"))
+                Text("Shown to listeners over the spectrum.")
+                    .font(.caption).foregroundStyle(.secondary)
+                // ★ READ-ONLY, and said so: on a Mac the address on the network IS the Mac's own name (macOS answers
+                //   for it), so a box here would be a control that changes nothing (AGENTS.md).
+                LabeledContent("Address on this network",
+                               value: server.localName.isEmpty ? "this Mac's name.local" : server.localName)
+                Text("This Mac's own name. Change it in System Settings \u{25B8} General \u{25B8} Sharing \u{25B8} "
+                   + "Local hostname.")
+                    .font(.caption).foregroundStyle(.secondary)
+                // ★ Digits only, up to 12 — the server PIN's own rule (Android pinProblem / pinTyped).
+                SecureField("PIN (optional)", text: Binding(
+                    get: { server.pin },
+                    set: { server.pin = String($0.filter { $0.isASCII && $0.isNumber }.prefix(12)) }),
+                    prompt: Text("No PIN"))
+                Text("Digits only, up to 12. Listeners on your network enter it once; empty = anyone on your network "
+                   + "may listen. This Mac never has to.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            // ★★ WHERE THE ANTENNA IS. Not where the listener is — distances, map centring and
-            // the ITU region all follow the receiver, and a VibeServer may be left anywhere.
-            // ★ Country alone is enough for the RDS flag, and it defaults from the Mac, so the
-            // common case needs no typing at all.
-            Section("Location") {
-                TextField("Receiver name", text: $server.rxName, prompt: Text("Coastal SDR — 60 m vertical"))
-                Text("Shown to listeners over the spectrum, with the place below it. Leave it "
-                     + "blank and they just see the location.")
-                    .font(.caption).foregroundStyle(.secondary)
-                TextField("Country", text: $server.rxIso, prompt: Text("GB"))
-                Text("Two-letter code. Sets the RDS country and flag, and the band plan's ITU region. "
-                     + "Filled in from this Mac's own region.")
-                    .font(.caption).foregroundStyle(.secondary)
-                TextField("Place", text: $server.rxPlace, prompt: Text("Cardiff"))
-                HStack {
-                    TextField("Latitude",  text: $server.rxLat, prompt: Text("52.24"))
-                    TextField("Longitude", text: $server.rxLon, prompt: Text("-0.90"))
+            Section(Self.simpleLocationLabel) {
+                TextField("Place", text: $server.rxPlace, prompt: Text("Northampton"))
+                TextField("Locator", text: $server.rxGrid, prompt: Text("IO92nh"))
+                // ★ Exact coordinates an earlier build saved still win over the locator — so they are shown while
+                //   they exist, where they can be cleared. A new owner never sees these two boxes.
+                if !server.rxLat.isEmpty || !server.rxLon.isEmpty {
+                    HStack {
+                        TextField("Latitude",  text: $server.rxLat, prompt: Text("52.24"))
+                        TextField("Longitude", text: $server.rxLon, prompt: Text("-0.90"))
+                    }
                 }
-                TextField("Or locator", text: $server.rxGrid, prompt: Text("IO81jm"))
+                TextField("Country", text: $server.rxIso, prompt: Text("GB"))
                 HStack {
                     // ★★ THE LABEL SETS THE EXPECTATION. "Use this Mac's location" promises a location and
                     // delivers a SQUARE — Hans pressed it expecting coordinates, got "JO32bl", and had
@@ -2057,197 +2157,14 @@ struct SettingsView: View {
                     Text(finder.status).font(.caption)
                         .foregroundStyle(finder.statusIsError ? .orange : .green)
                 }
-                // ★ Leads with WHY it is a grid square. A listener seeing only a locator reads it
-                // as the app being coy or limited; said plainly, it is a deliberate protection.
-                // Most operators are not happy publishing a home address to everyone who connects
-                // (Stuart, 2026-07-27, after Hans expected exact coordinates and had to look the
-                // square up to check it was even his town).
-                Text("Published to everyone who connects, so it is a grid square rather than an "
-                     + "address — about 4 km across, enough for a distance and a bearing, not "
-                     + "enough to find you by. Fill it in from this Mac (needs Wi-Fi on), or type "
-                     + "a locator. Exact coordinates win if you give both.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if !server.locationJson().isEmpty && server.running {
-                    Text("Restart the server to apply a change.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Section("Access") {
-                // ★ Also a secret, and shoulder-surfable for the same reason.
-                SecureField("PIN", text: $server.pin, prompt: Text("Open — no PIN"))
-                Text("Network listeners must enter this. This Mac never has to.")
-                    .font(.caption).foregroundStyle(.secondary)
-                // ★ SecureField, not TextField. It is a password, and a settings pane is exactly where
-                // someone reads over your shoulder (Stuart, 2026-07-27).
-                // ★★ SECURITY, as ONE section. Two secrets with two different jobs; kept
-                // apart on the screen, they invited the reading that one replaces the other
-                // (Stuart, 2026-07-27). PIN = the door. Password = the controls inside.
-                Text("SECURITY").font(.headline).padding(.top, 6)
-                // ★★ SHORT ON PURPOSE. This ran to two paragraphs plus a bulleted list and pushed
-                //    everything below it off the window; the club example carries the whole
-                //    distinction in one sentence and is the part people remember (Stuart,
-                //    2026-08-17: the explanations "are super long winded and makes the GUI long
-                //    to scroll"). Same wording as the phone app, so one idea is met once.
-                Text("PIN — the CONNECTION. Who may listen at all.\n"
-                   + "PASSWORD — the SETTINGS. Bias-T, direct sampling, calibration.\n\n"
-                   + "A radio club keeps the password and hands out the PIN. A public receiver "
-                   + "has a password and no PIN.")
-                    .font(.caption).foregroundStyle(.secondary)
-                adminPasswordRow
-                Text("Tuning, mode and audio stay open to listeners — that is what a receiver is "
-                   + "for. Listeners see the protected controls locked with a box to unlock them, "
-                   + "which is how you change them on your own server from anywhere.")
-                    .font(.caption).foregroundStyle(.secondary)
-                // ★★ THE TIME LIMIT. Only earns its place on a PUBLIC receiver, which is
-                // why the default is Unlimited and the help says plainly when to leave it alone.
-                Picker("Time limit per listener", selection: $server.sessionLimitMin) {
-                    Text("Unlimited").tag(0)
-                    Text("15 minutes").tag(15)
-                    Text("30 minutes").tag(30)
-                    Text("45 minutes").tag(45)
-                    Text("1 hour").tag(60)
-                    Text("2 hours").tag(120)
-                }
-                Text("For a receiver on the internet: one listener at a time means the first "
-                   + "person can otherwise hold it all evening. They are warned, disconnected "
-                   + "with a reason, then held off for two minutes so they cannot simply "
-                   + "reconnect. You are exempt, and so is anyone with the admin password.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Toggle("Serve the browser client", isOn: $server.serveWeb)
-                Picker("Uncompressed audio", selection: $server.uncompressedAudio) {
-                    Text("Off").tag(0)
-                    Text("Listener's choice").tag(1)
-                    Text("Compatibility only").tag(2)
-                }
-                Text("Compressed audio is about 12 KB/s per listener; uncompressed is nearer "
-                   + "187 KB/s out of YOUR connection. OFF turns it away with an explanation, "
-                   + "LISTENER'S CHOICE offers it, COMPATIBILITY ONLY gives it only to clients "
-                   + "that cannot decode the compressed stream. Listeners arriving through the "
-                   + "Cloudflare tunnel always get Opus, whatever you choose: raw audio is less "
-                   + "reliable over the tunnel and outside its usage terms. Your own network and "
-                   + "direct connections to a port you forward yourself follow this setting.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Toggle("Advertise on local network", isOn: Binding(
-                    get: { server.advertise },
-                    set: { server.advertise = $0; server.applyAdvertise() }))
-                Text("On, clients auto-discover this server (Bonjour). Off, it's reachable only by typing its address — a privacy choice if you'd rather not announce the radio to everyone on the network.")
+                Text(Self.simpleLocationCaption + " Published as a square a few km across, never an address.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            /* ★★★ THE PUBLIC LISTING — A SEPARATE SECTION FROM BONJOUR ON PURPOSE. Stuart: "the mac
-             *     needs 2: advertise on local network (the existing bonjour switch) and the new
-             *     Make Public (advertise on VibeSDR.net)." One says the machines in this house can
-             *     find it; the other says anyone on the internet can. Putting them side by side as
-             *     two settings of one switch is how somebody who wanted the first gets the second.
-             * ★★ SIMPLE MODE NEEDED IT because it was the only place that could not do it: Linux
-             *    lists from its config file, Android from its own screen, and Full mode hands you
-             *    to the browser setup page. A Mac in Simple mode could not share a receiver at all
-             *    without switching modes, which is not what Simple should mean. */
-            Section("Make public") {
-                /* ★★★ DISABLED UNTIL IT CAN ACTUALLY DO SOMETHING — see canListPublicly. It used to
-                 *   move under the pointer and publish nothing, which reads as a broken listing
-                 *   rather than as an unmet requirement: "the switch looks like it is turning on"
-                 *   (Stuart, 2026-09-02). A control that cannot work must not accept the press;
-                 *   the same rule as AGENTS.md's "never leave a control visible and inert".
-                 * ★ And it SAYS WHY, in the order a person would fix it, rather than leaving them
-                 *   to guess which of three things is missing. */
-                Toggle("List on VibeSDR.net", isOn: Binding(
-                    get: { server.dirListed && server.canListPublicly },
-                    set: { server.dirListed = $0; server.applyDirectory(ownerChanged: true) }))
-                    .disabled(!server.canListPublicly)
-                if !server.canListPublicly {
-                    Text(server.publicBlockReason)
-                        .font(.caption).foregroundStyle(.orange)
-                }
-                Text("Off by default. Nothing is published until you switch it on, and switching it "
-                   + "off removes the entry straight away. The receiver keeps running either way.")
-                    .font(.caption).foregroundStyle(.secondary)
-                /* ★★★ THE ADDRESS, ONCE THERE IS ONE — the whole reason to switch this on. The
-                 *   Android server shows it under its own switch and the Mac showed raw JSON.
-                 *   Without it the owner has nothing to send anybody. */
-                if server.dirLive && !server.dirAddress.isEmpty {
-                    Text("Anyone can listen at \(server.dirAddress) — share that address, it stays the same.")
-                        .font(.caption).foregroundStyle(.green).textSelection(.enabled)
-                }
-                if !server.dirError.isEmpty {
-                    Text(server.dirError).font(.caption).foregroundStyle(.red)
-                }
-                /* ★ RED WHILE IT IS THE THING STANDING IN THE WAY. Not red merely for being empty —
-                 *   a receiver that is never going public needs neither of these, and colouring
-                 *   them on a fresh install would be nagging about a decision nobody has made. */
-                TextField("Public name", text: Binding(
-                    get: { server.dirName },
-                    set: { server.dirName = $0 }),
-                    prompt: Text(server.rxName.isEmpty ? "e.g. Moulton RSP1B" : server.rxName))
-                    .onSubmit { server.applyDirectory(ownerChanged: false) }
-                    .foregroundStyle(server.publicNameForListing.isEmpty ? Color.red : Color.primary)
-                if server.publicNameForListing.isEmpty {
-                    Text("Needed before this receiver can be listed — the shareable address is made from it.")
-                        .font(.caption).foregroundStyle(.red)
-                }
-                Text("The shareable address is made from this name. Shown to strangers, so nothing "
-                   + "private. Left empty, the receiver's own name is used.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if !server.hasAdminPassword {
-                    Text("No admin password set — required before listing publicly. Set one above.")
-                        .font(.caption).foregroundStyle(.red)
-                }
-                /* ★ THE SAME CHOICES AS THE WEB SETUP PAGE's dirShareSec, in the same order and
-                 *   with the same meanings — two GUIs onto one setting that disagreed about what
-                 *   "temporary" offered would be worse than only one of them having it. */
-                Picker("Listing lasts", selection: Binding(
-                    get: { server.dirShareSec },
-                    set: { server.dirShareSec = $0; server.applyDirectory(ownerChanged: true) })) {
-                    Text("Until I turn it off").tag(0)
-                    Text("1 hour").tag(3600)
-                    Text("6 hours").tag(21600)
-                    Text("1 day").tag(86400)
-                    Text("1 week").tag(604800)
-                    Text("30 days").tag(2592000)
-                }
-                Text("A temporary listing is for a contest or a club night. When it ends the "
-                   + "receiver keeps running — it simply stops being advertised.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if !server.dirStatus.isEmpty {
-                    // ★ Straight from vibedir's own statusJson, which is what the browser setup
-                    //   page reads too — so the two cannot tell the owner different things.
-                    Text(server.dirStatus).font(.caption).foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
-            }
-            Section("Station search") {
-                // Off by default: it is a network fetch, and a headless/offline server should not
-                // reach out uninvited. On, the server downloads the EiBi shortwave schedule and
-                // serves it so a listener's search finds broadcast stations, not just their own
-                // bookmarks and the band plan. The list is time-filtered to what is on air now.
-                Toggle("Shortwave station list (EiBi)", isOn: Binding(
-                    get: { server.eibiStations },
-                    set: { server.eibiStations = $0; server.refreshEibi() }))
-                if !server.eibiStatus.isEmpty {
-                    Text(server.eibiStatus).font(.caption).foregroundStyle(.secondary)
-                }
-                Text("Downloads the EiBi schedule (eibispace.de) so listeners can search broadcast stations. A browser can't fetch it directly, so the server does. Refreshed once a day; cached for offline.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Link Management") {
-                // ★ Labels renamed with the 10-fps default (2026-10-20): Full/Half/Quarter → Smoother/Default/Half.
-                //   A saved 0 (the old Full) shows as Smoother · 20, which is what it serves.
-                Picker("Waterfall rate", selection: Binding(
-                    get: { server.maxFps == 0 ? 20.0 : server.maxFps },
-                    set: { server.maxFps = $0 })) {
-                    Text("Smoother · 20 fps").tag(20.0)
-                    Text("Default · 10 fps").tag(10.0)
-                    Text("Half · 5 fps").tag(5.0)
-                }
-                Text("10 fps is the default. 20 is smoother, but sends about twice the data and costs more processor time. Listeners' waterfalls scroll at the same steady speed either way.")
-                    .font(.caption).foregroundStyle(.secondary)
-                // ★★ THE RATES THIS RADIO CAN ACTUALLY DO. The list was the RTL2832U's,
-                // hardcoded — so an RSP, which runs to 10 MSPS where a dongle tops out near
-                // 2.56, was capped at less than a quarter of its capability by a menu that
-                // had never heard of it (Stuart, 2026-07-26).
-                Picker("Capture rate", selection: $server.lockedRate) {
+            Section("Capture width") {
+                // ★★ THE RATES THIS RADIO CAN ACTUALLY DO — an RSP runs to 8 MHz, a dongle near 2.4.
+                Picker("Capture width", selection: $server.lockedRate) {
                     Text("Listener chooses").tag(0.0)
                     if server.isSdrplayActive {
-                        // ★ 8 MHz is the real ceiling — 10 is accepted and then not sustained.
                         Text("Up to · 8 MHz").tag(8_000_000.0)
                         Text("Up to · 6 MHz").tag(6_000_000.0)
                         Text("Up to · 5 MHz").tag(5_000_000.0)
@@ -2262,82 +2179,72 @@ struct SettingsView: View {
                         Text("Up to · 960 kHz").tag(960_000.0)
                     }
                 }
-                Text("A CEILING, not a lock: a listener can still pick a LOWER rate (a narrower span, less server CPU) — they just cannot go above this. Single radio per user, so their choice affects only them.")
-                    .font(.caption).foregroundStyle(.secondary)
-                /* ★ NO DEMOD BANDWIDTH CEILING. It existed only here — no other platform offers
-                 *   it, the web setup page does not, and it caps a quantity a listener sets for
-                 *   themselves on their own audio. Stuart: "that seems like a weird button with no
-                 *   use and the mac app is the only one with it anyway."
-                 * ★★ The SAMPLE RATE ceiling above is a different thing and stays: that one really
-                 *    is shared — it decides how much the server captures and how much CPU and
-                 *    bandwidth every listener costs. maxBandwidthHz remains in VsConfig for the
-                 *    daemon's config file; what goes is the control nobody else has. */
-                Text("The waterfall slows when nobody is touching it, which cuts CPU and data. Listeners "
-                       + "can normally switch that off — turn this on to make it compulsory, for a metered "
-                       + "connection, battery or solar.")
+                Text("The widest the listener may open the waterfall. Narrower uses less of this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Advanced · Network") {
-                // ★ "0" is a programmer's sentinel, not an answer to a question a person asked.
-                // Say what the default IS, then what typing here would do.
-                TextField("Port", value: $server.wantedPort, format: .number,
-                          prompt: Text("48000"))
-                Text("0 keeps the default 48000, and moves to the next free port if it is taken. Set a "
-                       + "number only to match a router rule you already have.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if server.radioLost {
-                Section {
-                    Label("Radio disconnected", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
-                    Text("Plug the receiver back in, then press Reconnect.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Button("Reconnect Radio") { server.reconnectRadio() }
+            Section("Waterfall") {
+                // ★ A saved 0 (the old Full) shows as Smoother · 20, which is what it serves.
+                Picker("Waterfall rate", selection: Binding(
+                    get: { server.maxFps == 0 ? 20.0 : server.maxFps },
+                    set: { server.maxFps = $0 })) {
+                    Text("Smoother · 20 fps").tag(20.0)
+                    Text("Default · 10 fps").tag(10.0)
+                    Text("Half · 5 fps").tag(5.0)
                 }
             }
-            // ★★ ONLY WHEN VibeSDR IS ACTUALLY INSTALLED. With no app to open, every setting of
-            //    this toggle does the same thing — the dead control AGENTS.md forbids. Someone who
-            //    installs VibeSDR later finds it here, already on.
-            if server.vibeSDRInstalled {
-                Section("Opening the radio") {
-                    Toggle("Open in VibeSDR rather than a browser", isOn: $server.openInVibeSDR)
-                        .disabled(!server.vibeSDRCanOpenLinks)
-                    // ★ An old app is a REASON, not a missing control. Hiding the row would leave
-                    //   someone wondering why the icon still opens a browser.
-                    Text(server.vibeSDRCanOpenLinks
-                         ? "Clicking the menu-bar icon opens the radio in VibeSDR, which is on this "
-                           + "Mac \u{2014} straight to the receiver, or to the radio picker if you "
-                           + "are serving more than one. Turn it off to use your browser instead."
-                         : "VibeSDR 10.2 or newer is needed to open a receiver from here \u{2014} "
-                           + "earlier versions cannot read the link. The menu-bar icon opens your "
-                           + "browser until then.")
+            if !radioIsIcom {
+                Section("RAW IQ OUT") {
+                    Picker("RAW IQ OUT", selection: $server.simpleRawIq) {
+                        Text("Off").tag(0)
+                        Text("Local only").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                    Text("Lets the listener take this radio's raw IQ for SDR#, SDR++ or SDR Console (through VibeSDR or "
+                       + "VibeIQ). Local only: nobody outside your network can.")
                         .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Section("Startup") {
-                Toggle("Open VibeServer at login", isOn: Binding(
-                    get: { server.openAtLogin },
-                    set: { server.openAtLogin = $0 }))
-                Toggle("Start serving when VibeServer opens", isOn: $server.autoStart)
-                Text("Both on = a rebooted Mac is serving again before anyone touches it.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if let err = server.loginItemError {
-                    Text(err).font(.caption).foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Section {
+                DisclosureGroup("More settings", isExpanded: $showMore) {
+                    TextField("Listener's starting frequency (Hz)", value: $server.centreHz, format: .number)
+                    Picker("Listener's starting mode", selection: $server.mode) {
+                        Text("WFM").tag("wfm"); Text("AM").tag("am")
+                        Text("USB").tag("usb"); Text("LSB").tag("lsb"); Text("NFM").tag("nfm")
+                    }
+                    Toggle("Serve the browser client", isOn: $server.serveWeb)
+                    Picker("Uncompressed audio", selection: $server.uncompressedAudio) {
+                        Text("Off").tag(0)
+                        Text("Listener's choice").tag(1)
+                        Text("Compatibility only").tag(2)
+                    }
+                    Toggle("Advertise on local network", isOn: Binding(
+                        get: { server.advertise },
+                        set: { server.advertise = $0; server.applyAdvertise() }))
+                    Text("Bonjour: VibeSDR on your phone and other Macs finds this server by itself. Off, it is "
+                       + "reachable only by typing its address.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Toggle("Shortwave station list (EiBi)", isOn: Binding(
+                        get: { server.eibiStations },
+                        set: { server.eibiStations = $0; server.refreshEibi() }))
+                    if !server.eibiStatus.isEmpty {
+                        Text(server.eibiStatus).font(.caption).foregroundStyle(.secondary)
+                    }
+                    TextField("Port", value: $server.wantedPort, format: .number, prompt: Text("48000"))
+                    Text("0 keeps the default 48000, and moves to the next free port if it is taken.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            openingSection
+            startupSection
+            updatesSection
+            Section {
                 Text(server.running
-                     ? "Radio and access changes apply next time you start serving."
-                     : "Radio and access changes apply when you start serving.")
+                     ? "Changes apply next time you start the server."
+                     : "Changes apply when you start the server.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
-        // ★ NO .fixedSize(vertical:) here — it forced the Form to its full intrinsic HEIGHT, which
-        // is exactly what defeated scrolling: a Form pinned to its content height cannot scroll, so
-        // a window shorter than the content just clipped both ends. Let the grouped Form keep its
-        // native scrolling and fill whatever height the window gives it.
         .frame(minWidth: 380)
     }
 }

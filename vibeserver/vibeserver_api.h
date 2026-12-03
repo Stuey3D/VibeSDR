@@ -102,6 +102,21 @@ typedef struct {
      *    in Kotlin would be three copies of one set of rules, in a settings pane that is a thin
      *    strip and a lot to scroll before anything is added (Stuart, 2026-08-07). */
     bool        fullMode;
+    /** ★★★ b101 VIBESERVER SIMPLE (LOCAL NETWORK ONLY) — the Android model (VibeServerBoot.effective), on the Mac's
+     *  in-process core. Stuart 12-01: "simple mode is effectively the local hardware mode served over a network".
+     *   lanOnly  — refuse every request whose REAL peer is not on the home network, and anything through a tunnel: the
+     *              RTL-TCP door's rule (LocalSdrShim::setVibeServerLanOnly, g_vsLanOnly). This Mac's own browser is
+     *              loopback, which is local. The Mac app's Simple always sets it; nothing else calls vs_start.
+     *   maxUsers — ONE listener at a time (0 or 1 = one). Set every start: the shim's value is a process global.
+     *   rawIq    — RAW IQ OUT: 0 off, 1 local network only. Simple never offers 2 (public): it has no public side.
+     *  ★ Zero-initialised = the old behaviour (open to every address, one listener, raw IQ off), so a host that never
+     *    sets them is not changed by their arrival. */
+    bool        lanOnly;
+    int         maxUsers;
+    int         rawIq;
+    /** ★★ b101 the Mac app's self-update directory (vibeserver/mac_app_update.h): when set, the admin page offers CHECK FOR
+     *  UPDATES / UPDATE VIBESERVER and passes them to the app through this directory. NULL/"" = not offered. */
+    const char* appUpdateDir;
 } VsConfig;
 
 /** Live status for a status view. Deliberately the same numbers the CLI prints. */

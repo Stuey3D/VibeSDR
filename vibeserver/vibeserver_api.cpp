@@ -15,13 +15,15 @@
 #include "radios.h"
 #include "directory.h"
 #include "mapgl_curl.h"
-#include "adsb_data_curl.h"   // V12 ADS-B aircraft data
+#include "adsb_data_curl.h"
+#include "mac_app_update.h"   // ★ b101 the app updates itself from the admin page   // V12 ADS-B aircraft data
 
 #ifdef VIBE_HAVE_LIBRTLSDR
 #include <rtl-sdr.h>
 #endif
 
 #include <cstring>
+#include <cstdlib>
 #include <string>
 
 using vibe::LocalSdrShim;
@@ -48,6 +50,21 @@ static int rtlCount() {
     return 0;
 #endif
 }
+
+/* ★★ TESTS ONLY — VIBE_TEST_TCP_SOURCE=host:port adds ONE more receiver at the END of the flat list: an rtl_tcp source
+ *  (vibeserver/fake-rtl-tcp.mjs), so the Mac app's Simple mode can be started and proved on a machine with no radio
+ *  plugged in (b101, the same idea as the daemon's --tcp). Unset — every real install — and nothing here changes. */
+static bool testTcpSource(std::string& host, int& port) {
+    const char* e = std::getenv("VIBE_TEST_TCP_SOURCE");
+    if (!e || !*e) return false;
+    const std::string v(e);
+    const size_t c = v.rfind(':');
+    if (c == std::string::npos || c == 0) return false;
+    host = v.substr(0, c);
+    port = std::atoi(v.c_str() + c + 1);
+    return port > 0 && port < 65536;
+}
+static int realDeviceCount();
 
 void vs_default_config(VsConfig* cfg) {
     if (!cfg) return;
@@ -83,6 +100,11 @@ int vs_start(const VsConfig* cfg, char* errOut, int errCap) {
     LocalSdrShim::setVibeServerLockedRate(cfg->lockedRate);
     LocalSdrShim::setVibeServerWebEnabled(cfg->serveWebClient);
     LocalSdrShim::setVibeServerUncompressedAudio(cfg->uncompressedAudio);
+    // ★★★ b101 VibeServer Simple (Local Network Only) — see VsConfig.lanOnly. ALL THREE every start: they are process
+    //     globals in the shim, so a value from an earlier start would otherwise carry into this one.
+    LocalSdrShim::setVibeServerLanOnly(cfg->lanOnly);
+    LocalSdrShim::setVibeServerMaxUsers(cfg->maxUsers > 1 ? cfg->maxUsers : 1);
+    LocalSdrShim::setVibeServerRawIq(cfg->rawIq == 1 ? 1 : 0, 1);
     if (cfg->locationJson && *cfg->locationJson)
         LocalSdrShim::setLocationJson(cfg->locationJson);
 
@@ -172,6 +194,8 @@ int vs_start(const VsConfig* cfg, char* errOut, int errCap) {
         //     ★ Empty means the admin page draws no maintenance section at all, rather than
         //       buttons that would strand the machine.
         LocalSdrShim::setMaintenanceActions("");
+        // ★★ b101 …except the app's own update: the app does it (mac_app_update.h), so the buttons are real here.
+        if (cfg->appUpdateDir && *cfg->appUpdateDir) vibemacupd::install(cfg->appUpdateDir);
     }
 
     std::string err;
@@ -182,6 +206,16 @@ int vs_start(const VsConfig* cfg, char* errOut, int errCap) {
     const int nHrf = vibe::HackRfSource::deviceCount();
     const int nAsp = vibe::AirspySource::deviceCount();
     const char* mode = cfg->mode ? cfg->mode : "wfm";
+    {   // ★★ TESTS ONLY — the rtl_tcp source after every real radio (testTcpSource).
+        std::string th; int tp = 0;
+        if (testTcpSource(th, tp) && cfg->deviceIndex == realDeviceCount()) {
+            const int p = LocalSdrShim::instance().startTcp(th, tp, cfg->centreHz, cfg->sampleRate, cfg->gainTenthDb,
+                                                            cfg->fftSize, cfg->fftRate, mode, err);
+            if (p <= 0) { copyStr(errOut, errCap, err.empty() ? "could not start" : err); g_port = 0; return -1; }
+            g_port = p;
+            return p;
+        }
+    }
     /* ★ V12: the USRP B2xx, appended AFTER the R2/Mini in vs_device_count — so tested first, above its range. */
     if (cfg->deviceIndex >= nRtl + nRsp + nAhf + nHrf + nAsp) {
         const int p = LocalSdrShim::instance().startUsrp(
@@ -320,6 +354,11 @@ int vs_sdrplay_run_bundled_service(int bundleHasService) {
 // the same receiver by the same number. The operator picks a RECEIVER; which API it happens to
 // speak is our problem. Order is fixed so an index means the same thing on the next launch.
 int vs_device_count(void) {
+    std::string th; int tp = 0;
+    return realDeviceCount() + (testTcpSource(th, tp) ? 1 : 0);   // ★ TESTS ONLY: the rtl_tcp source, last
+}
+
+static int realDeviceCount() {
     return rtlCount() + vibe::SdrplaySource::deviceCount()
                       + vibe::AirspyHfSource::deviceCount()
                       + vibe::HackRfSource::deviceCount()
@@ -328,6 +367,13 @@ int vs_device_count(void) {
 }
 
 const char* vs_device_name(int index) {
+    {   // ★ TESTS ONLY (testTcpSource)
+        std::string th; int tp = 0;
+        if (testTcpSource(th, tp) && index == realDeviceCount()) {
+            g_deviceName = "rtl_tcp test source " + th + ":" + std::to_string(tp);
+            return g_deviceName.c_str();
+        }
+    }
     const int nRtl = rtlCount();
     const int nRsp = vibe::SdrplaySource::deviceCount();
     const int nAhf = vibe::AirspyHfSource::deviceCount();

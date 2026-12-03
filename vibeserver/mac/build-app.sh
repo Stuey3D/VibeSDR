@@ -193,6 +193,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# ★★ b101 TEST BUILDS ONLY: VIBE_TEST_UPDATE=1 compiles in the self-update's local test feed (VIBE_TEST_UPDATE_FEED)
+#    and leaves out Apple's notarisation check, which a locally signed test copy cannot pass (MacUpdate.swift). A
+#    release build never sets it, so neither exists in a shipped app.
+SWIFT_TEST_FLAGS=()
+if [ "${VIBE_TEST_UPDATE:-}" = "1" ]; then
+  SWIFT_TEST_FLAGS=(-D VIBE_TEST_UPDATE)
+  echo "!! TEST BUILD (VIBE_TEST_UPDATE=1): self-update test feed compiled in — never release this"
+fi
 echo "==> Compiling the Swift app"
 # -import-objc-header pulls in the flat C API; Swift needs no C++ interop.
 # ★★★ libvibe_icom.a TOO — the Icom source (CI-V, scope, audio) is its own library in CMakeLists.txt, linked
@@ -230,8 +238,10 @@ HRFLIB=$(grep -m1 '^HACKRF_LIB:' "$BUILD/CMakeCache.txt" | cut -d= -f2)
 # ★★ AND THE V12 CODECS — FAAD2 (DRM build + the vibedab_-prefixed DAB+ build) and libxaac. CMakeLists.txt links them
 #    into the core PUBLICly, and this hand-written line never named them, so the app failed with undefined NeAACDec* /
 #    vibedab_* / ixheaacd_dec_api (found 2026-11-02 building v12-usrp; the engine, linked by CMake, was fine).
+# ★★ AND RADE_LIB (FreeDV RADE V1, librade_vibe.a) — the same miss again: the core calls vrade_rx_* and only CMake's
+#    engine link named it, so the app failed with undefined _vrade_rx_* (found 2026-12-01 building b101-mac-server).
 CODECS=()
-for v in FAAD2_LIB FAAD2_DAB_LIB XAAC_LIB; do
+for v in FAAD2_LIB FAAD2_DAB_LIB XAAC_LIB RADE_LIB; do
   f="$(grep -m1 "^$v:" "$BUILD/CMakeCache.txt" | cut -d= -f2-)"
   [ -n "$f" ] && [ -f "$f" ] && CODECS+=("$f")
 done
@@ -251,6 +261,8 @@ swiftc \
   "$MAC/EibiStations.swift" \
   "$MAC/FullMode.swift" \
   "$MAC/RspDriver.swift" \
+  "$MAC/MacUpdate.swift" \
+  ${SWIFT_TEST_FLAGS[@]+"${SWIFT_TEST_FLAGS[@]}"} \
   $LIBS "$RTLSDR" "$USBLIB" "$OPUSLIB" ${AHFLIB:+"$AHFLIB"} ${HRFLIB:+"$HRFLIB"} ${UHDLINK[@]+"${UHDLINK[@]}"} \
   -lc++ \
   `# ★ ONE RULE, TWO READERS: CMakeLists.txt links these for vibeserver/dab-offline; this line is the app's own.` \

@@ -6,6 +6,8 @@
  *  ★★ The one DOWNGRADE is its own action, `update-stable`, and its own label: a button that says "update" must never
  *     install an older version. The schedule only ever sends `update`, which cannot go backwards. */
 export interface UpdateState {
+  /** ★★ b101 'mac' = the Mac app updates itself (vibeserver/mac/MacUpdate.swift): no apt, no schedule. */
+  app?: string;
   beta?: boolean;
   installed?: string;
   /** beta | stable | back-to-stable | none | unknown | '' (never checked, or checked under the other tick) */

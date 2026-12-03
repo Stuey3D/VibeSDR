@@ -46,6 +46,8 @@ async function ensureVibeMap(): Promise<void> {
 let host = '';
 /** Set by initAdmin so closeAdmin can stop the maintenance-log poll too. */
 let stopFollowing: () => void = () => {};
+/** ★ b101 this server is the Mac app, which updates itself (set from the admin status's `updates.app`). */
+let lastMacApp = false;
 /** ★★ RECEIVE BETA UPDATES — the last `updates` the server sent and the actions it offers, so the update button sends
  *  what its label says; and, while a beta-on/beta-off runs, the tick-box is left alone (the next status after the
  *  helper finishes says what the system now holds). */
@@ -2045,8 +2047,11 @@ async function refresh() {
       const sched = document.getElementById('updSchedRow');
       const schedAll = document.getElementById('updSchedAllRow');
       const snote = document.getElementById('updNote');
-      const canUpdate = offered.includes('update') || offered.includes('update-all');
-      if (sched) sched.hidden = !offered.includes('update');
+      // ★★ b101 a Mac updates ITSELF on request (MacUpdate.swift) — nothing fires a schedule there, so no schedule rows.
+      const macApp = !!st.updates && typeof st.updates === 'object' && (st.updates as UpdateState).app === 'mac';
+      lastMacApp = macApp;
+      const canUpdate = !macApp && (offered.includes('update') || offered.includes('update-all'));
+      if (sched) sched.hidden = macApp || !offered.includes('update');
       if (schedAll) schedAll.hidden = !offered.includes('update-all');
       if (snote) snote.hidden = !canUpdate;
       // ★★★ RECEIVE BETA UPDATES. The tick is the server's answer every refresh (does the beta apt source exist?),
@@ -2705,6 +2710,9 @@ export function initAdmin(getHost: () => string, getPassword: () => string) {
       followLog(before, action, installedBefore);
       msg('actMsg', action === 'restart'
         ? 'Restarting VibeServer — this line says when it is back.'
+        : action === 'update' && lastMacApp
+        ? 'Updating VibeServer on the Mac: download, check it is genuine, install, restart. The steps appear below; '
+          + 'this page carries on by itself when it is back.'
         : action === 'update'
         ? 'Installing updates. VibeServer restarts itself if a new version is fitted, and this page reloads when it is back.'
         : action === 'update-stable'

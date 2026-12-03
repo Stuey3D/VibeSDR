@@ -128,6 +128,9 @@
 #include "handheld_card.h"   // ★ hhcard::serialFile — the handheld radio's own file names (the DAB scan)
 #include "handheld.h"     // ★ V12 R36S: `vibeserver --handheld`, the handheld's supervisor (handheld.cpp)
 #include "vibe_clock.h"   // ★ vibe::clockWasSet — the handheld's clock set (SIGUSR2)
+#if defined(__APPLE__)
+#include "mac_app_update.h"   // ★ b101 VibeServer Full on a Mac: the app updates itself from the admin page
+#endif
 
 // ★ Declared out here on purpose: the anonymous namespace below closes long before
 //   reapRadios() is defined, so a declaration inside it would be a DIFFERENT function
@@ -6741,6 +6744,13 @@ int main(int argc, char** argv) {
                 std::printf("VibeServer: '%s' started while warm \xe2\x80\x94 %s (a manual update is never held)\n", action.c_str(), hw.c_str());
         return true;
     });
+
+#if defined(__APPLE__)
+    /* ★★★ b101 MAC FULL MODE: the Mac app started this process (and the radios inherit the variable) — CHECK FOR UPDATES
+     *  and UPDATE VIBESERVER go to the APP, which replaces itself (mac_app_update.h). Installed AFTER the Linux handlers
+     *  above so these are the ones in force; without the variable (a Mac CLI run) nothing is offered, as before. */
+    if (const char* d = std::getenv("VIBESERVER_APP_UPDATE_DIR"); d && *d && !g_handheldChild) vibemacupd::install(d);
+#endif
 
     while (!g_stop) {
         std::this_thread::sleep_for(std::chrono::seconds(1));

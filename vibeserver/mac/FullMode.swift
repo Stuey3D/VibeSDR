@@ -21,19 +21,44 @@ import Security
 //    it — so a user can move between modes without losing the receiver they had set up. A
 //    "helpful" sync in either direction is what turns a mode switch into data loss: the browser's
 //    carefully built public server flattening the GUI's remembered local one, or the reverse.
-//    ★ The admin password and the PIN are the one exception: both modes ask for the same
-//      credential, so they are passed through rather than kept twice.
+//    ★ The admin password is the one exception: Full's window asks for it (typed twice) and passes it through. Since
+//      b101 the PIN is NOT passed — Full's PIN is set in the browser, and the app's PIN belongs to VibeServer Simple
+//      (Android keeps simplePin apart from Full's for the same reason: neither mode may overwrite the other's).
+// ★★ b101 Simple is "VibeServer Simple (Local Network Only)" and Full is "VibeServer Full" — Android's titles. The
+//    window starts on that choice, remembers it, and each mode has "‹ Server type" back to it.
 
 enum FullMode {
 
     /// ★ NOT /etc. The Linux default path needs root and does not exist on a Mac; the core already
     ///   honours VIBESERVER_CONFIG, so the app points it at the standard per-user location instead
     ///   of the core growing a second notion of where its config lives.
+    /// ★ b101 VIBESERVER_CONFIG in the app's own environment wins too — the variable the core already reads — so a test
+    ///   copy of the app can be pointed at a scratch config and never touch the owner's real one. Unset on every install.
     static var configDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        if let p = ProcessInfo.processInfo.environment["VIBESERVER_CONFIG"], !p.isEmpty {
+            return URL(fileURLWithPath: p).deletingLastPathComponent()
+        }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("VibeServer", isDirectory: true)
     }
-    static var configURL: URL { configDirectory.appendingPathComponent("config.json") }
+    static var configURL: URL {
+        if let p = ProcessInfo.processInfo.environment["VIBESERVER_CONFIG"], !p.isEmpty { return URL(fileURLWithPath: p) }
+        return configDirectory.appendingPathComponent("config.json")
+    }
+
+    /// ★ b101 Whether Full's config already holds an admin password (set by this app earlier, or changed in the browser).
+    static var configHasAdminPass: Bool {
+        guard let data = try? Data(contentsOf: configURL),
+              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return !((j["adminPass"] as? String) ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// ★ b101 Whether Full's config (the browser's) has a PIN — for the Bonjour TXT record only.
+    static var configHasPin: Bool {
+        guard let data = try? Data(contentsOf: configURL),
+              let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return !((j["pin"] as? String) ?? "").isEmpty
+    }
 
     /// The front-door binary shipped inside the bundle (see build-app.sh).
     /// ★ Looked up rather than hard-coded so the app works wherever the user drags it.
@@ -80,14 +105,16 @@ enum FullMode {
     // ── Writing the config the front door reads ──────────────────────────────
 
     /// ★★★ PATCH, NEVER REPLACE. The browser setup page owns almost everything in this file — name,
-    ///     location, sharing, limits, per-radio settings — and the GUI owns only three things. If
+    ///     location, sharing, PIN, limits, per-radio settings — and the GUI owns only the radios ticked and the admin
+    ///     password (b101: the PIN moved to the browser). If
     ///     Start rewrote the file from what the GUI knows, every press would silently discard
     ///     whatever the owner had configured in the browser. So: read what is there, change only
     ///     our three, write it back.
     /// ★ A radio already in the file keeps its settings when it is re-ticked; `enabled` is the only
     ///   field the GUI touches, which is exactly the TUI's split between "serve this" (enabled) and
     ///   "I have said what it should do" (configured).
-    static func writeConfig(radios: [Radio], adminPassword: String, pin: String) throws {
+    /// - Parameter adminPassword: nil = LEAVE the config's password alone (b101: see Server.fullPwPending).
+    static func writeConfig(radios: [Radio], adminPassword: String?) throws {
         try FileManager.default.createDirectory(at: configDirectory,
                                                 withIntermediateDirectories: true)
         var root: [String: Any] = [:]
@@ -124,9 +151,14 @@ enum FullMode {
         //   dongle for an evening must not throw away how it was set up.
         root["radios"] = existingRadios
 
-        // The three the GUI owns. Everything else in this file belongs to the browser.
-        root["adminPass"] = adminPassword
-        root["pin"] = pin
+        // What the GUI owns. Everything else in this file belongs to the browser.
+        // ★★★ b101 ONLY WHEN THE APP HAS A NEW ONE TO GIVE (first set, or changed in the window). Writing it on every
+        //     Start silently undid a password the owner had changed on the setup page — the browser owns it after that.
+        if let pw = adminPassword { root["adminPass"] = pw }
+        // ★★ b101 NOT THE PIN ANY MORE. Full's window asks only for the radios and the admin password (typed twice), and
+        //    the PIN is set on the setup page like everything else — so writing the app's PIN here on every Start would
+        //    silently undo a PIN the owner changed in the browser. The app's PIN is VibeServer Simple's own now (as
+        //    Android keeps simplePin apart from Full's). A PIN an earlier build wrote here stays as it is.
         // ★ Full mode IS the configured state as far as the machine is concerned: the front door
         //   must come up and serve the setup page even before any radio has been set up, or there
         //   is nowhere to do the setting up.
@@ -142,6 +174,18 @@ enum FullMode {
         //     (vibeserver_config.cpp): temp file created owner-only, then renamed into place, which
         //     also tightens a config.json an earlier build left world-readable.
         try writePrivate(data, to: configURL)
+    }
+
+    /// ★★★ b101 WHAT START WRITES. The window's password goes into config.json only when it is NEW (`pending`: typed
+    ///     for the first time or changed in the window) or the config has none yet; otherwise the config's own — maybe
+    ///     changed on the setup page — is left exactly as it is. Returns whether the password was written.
+    ///  ★ Pure file logic, so scripts/test-mac-fullpw.sh can prove it without a radio or a window.
+    @discardableResult
+    static func writeForStart(radios: [Radio], appPassword: String, pending: Bool) throws -> Bool {
+        let has = !appPassword.trimmingCharacters(in: .whitespaces).isEmpty
+        let write = has && (pending || !configHasAdminPass)
+        try writeConfig(radios: radios, adminPassword: write ? appPassword : nil)
+        return write
     }
 
     /// Owner-only atomic write: O_CREAT|O_EXCL|O_NOFOLLOW at mode 0600 into a temp name beside the
@@ -190,7 +234,9 @@ enum FullMode {
 //   trusts the app's designated requirement, so a Developer-ID update reads it silently; an AD-HOC
 //   local build (`codesign --sign -`) has a new identity every build and macOS will ask once.
 enum SecretStore {
-    private static let service = "com.stuey3d.vibeserver"
+    /// ★ The app's own bundle id — "com.stuey3d.vibeserver" on every release, so nothing moves. A test copy built with
+    ///   another id (b101) then has its own items and can never read or overwrite the owner's password and PIN.
+    private static let service = Bundle.main.bundleIdentifier ?? "com.stuey3d.vibeserver"
 
     private static func baseQuery(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
@@ -198,6 +244,20 @@ enum SecretStore {
          kSecAttrAccount as String: account]
     }
 
+    #if VIBE_TEST_UPDATE
+    /// ★★★ TEST BUILDS NEVER TOUCH THE LOGIN KEYCHAIN (b101): a test copy asking for an item put a login-keychain
+    ///     password prompt on the owner's screen. Its secrets are 0600 files beside its scratch config instead.
+    private static func testFile(_ account: String) -> URL {
+        FullMode.configDirectory.appendingPathComponent("test-secret-\(account)")
+    }
+    static func read(_ account: String) -> String? { try? String(contentsOf: testFile(account), encoding: .utf8) }
+    @discardableResult
+    static func write(_ account: String, _ value: String) -> Bool {
+        if value.isEmpty { try? FileManager.default.removeItem(at: testFile(account)); return true }
+        try? FileManager.default.createDirectory(at: FullMode.configDirectory, withIntermediateDirectories: true)
+        return (try? FullMode.writePrivate(Data(value.utf8), to: testFile(account))) != nil
+    }
+    #else
     /// The stored value, or nil if there is none (or the Keychain refused).
     static func read(_ account: String) -> String? {
         var q = baseQuery(account)
@@ -227,6 +287,7 @@ enum SecretStore {
         add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
+    #endif
 
     /// Read `account`, migrating a value left in UserDefaults under `legacyKey` on first use.
     static func load(_ account: String, legacyKey: String) -> String {
