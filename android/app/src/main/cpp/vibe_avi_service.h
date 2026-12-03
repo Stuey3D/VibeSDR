@@ -108,15 +108,17 @@ struct Aircraft {
     uint32_t trailCut = 0;
     size_t trailSaved = 0;
 };
-/** ★★★ b101 the trail's rules: 24 h, at most kTrailPerAircraft fixes an aircraft (the oldest go), and a box-wide ceiling from
+/** ★★★ b101 the trail's rules: 24 h, at most trailPerAircraft() fixes an aircraft (RAM-scaled; the oldest go), and a box-wide ceiling from
  *  the RAM (trailCeiling — no fixed small cap: vibe_map_ceiling.h, 1/128 of the machine at 32 B a fix, never fewer than
  *  64 000). A fix within kTrailSameDeg of the last one, at the same altitude, is the same place reported again (two
  *  bearers carrying one report, an aircraft at the gate): the last fix's time moves on instead. */
 static constexpr double kTrailKeepS = 86400;
-static constexpr size_t kTrailPerAircraft = 500;
 static constexpr int32_t kTrailNoAlt = INT32_MIN;
 static constexpr double kTrailSameDeg = 0.0005;
 inline size_t trailCeiling() { return vibe::mapceil::rows(32, 64000, 4000000); }
+/** ★★★ b101 (no fixed count caps on maps) the fixes ONE aircraft may keep: a 128th of the box-wide ceiling — 500 on the
+ *  smallest box (the 64 000 floor), 512 at 256 MB, 2 048 at 1 GB, 8 192 at 4 GB, at most 16 384 — still only 24 h of them. */
+inline size_t trailPerAircraft() { return std::min<size_t>(16384, std::max<size_t>(500, trailCeiling() / 128)); }
 inline const char* trailSrcName(int s) { return s >= 0 && s < vibeavshare::kNSrc ? vibeavshare::srcName(s) : ""; }
 /** Drop fixes older than kTrailKeepS (keeps trailSaved pointing at the same fixes). */
 inline void trailPrune(Aircraft& a, double now) {
@@ -138,7 +140,7 @@ inline bool trailAdd(Aircraft& a, double lat, double lon, int32_t alt, int src, 
         }
         if (now < l.t) return false;   // ★ never backwards (a late duplicate from a slower decoder)
     }
-    if (a.trail.size() >= kTrailPerAircraft) { a.trail.erase(a.trail.begin()); a.trailSaved = a.trailSaved ? a.trailSaved - 1 : 0; ++a.trailCut; }
+    if (a.trail.size() >= trailPerAircraft()) { a.trail.erase(a.trail.begin()); a.trailSaved = a.trailSaved ? a.trailSaved - 1 : 0; ++a.trailCut; }
     a.trail.push_back({ now, float(lat), float(lon), alt, uint8_t(src) });
     return true;
 }
@@ -441,7 +443,7 @@ public:
         }
         ::closedir(dp);
         std::stable_sort(out.begin(), out.end(), [](const Aircraft::Fix& a, const Aircraft::Fix& b) { return a.t < b.t; });
-        if (out.size() > kTrailPerAircraft) out.erase(out.begin(), out.end() - std::ptrdiff_t(kTrailPerAircraft));
+        if (out.size() > trailPerAircraft()) out.erase(out.begin(), out.end() - std::ptrdiff_t(trailPerAircraft()));
         return out;
     }
     /** Tests: the fixes this table keeps for `icao` (0 = none). */
@@ -621,7 +623,7 @@ private:
                 all.insert(all.end(), o.trail.begin(), o.trail.end());
                 std::stable_sort(all.begin(), all.end(), [](const Aircraft::Fix& x, const Aircraft::Fix& y) { return x.t < y.t; });
                 h.trailCut += o.trailCut;
-                if (all.size() > kTrailPerAircraft) { h.trailCut += uint32_t(all.size() - kTrailPerAircraft); all.erase(all.begin(), all.end() - std::ptrdiff_t(kTrailPerAircraft)); }
+                if (all.size() > trailPerAircraft()) { h.trailCut += uint32_t(all.size() - trailPerAircraft()); all.erase(all.begin(), all.end() - std::ptrdiff_t(trailPerAircraft())); }
                 h.trail.swap(all);
                 h.trailSaved = 0; fixesCompact_ = true; fixesDirty_ = true;   // ★ the file's lines name the old row: rewrite it
             }
@@ -754,7 +756,7 @@ private:
                     && (fx.alt == all.back().alt || fx.alt == kTrailNoAlt)) { all.back().t = std::max(all.back().t, fx.t); continue; }
                 all.push_back(fx);
             }
-            if (all.size() > kTrailPerAircraft) { a.trailCut += uint32_t(all.size() - kTrailPerAircraft); all.erase(all.begin(), all.end() - std::ptrdiff_t(kTrailPerAircraft)); }
+            if (all.size() > trailPerAircraft()) { a.trailCut += uint32_t(all.size() - trailPerAircraft()); all.erase(all.begin(), all.end() - std::ptrdiff_t(trailPerAircraft())); }
             const size_t saved = all.size();
             for (const auto& fx : a.trail) if (all.empty() || fx.t > all.back().t) all.push_back(fx);   // ★ live fixes since the start, after
             a.trail.swap(all);

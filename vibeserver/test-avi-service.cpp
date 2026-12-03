@@ -371,11 +371,26 @@ int main(int argc, char** argv) {
             vibeavi::Tracker tr(false);
             tr.setStateDir(dir);
             CHECK(has(tr.trailJson("4CA9B2", T + 86400 + 2000), "\"n\":5"), "fixes over 24 h old are dropped (8 → 5)");
-            vibeavi::Tracker big(false);
-            vibehfdl::Message h; h.downlink = true; h.icao = 0x111222; h.hz = 8977e3; h.dstId = 3;
-            for (int k = 0; k < 600; ++k) { h.lat = 10 + k * 0.01; h.lon = 20; big.addHfdl(h, T + k * 60); }
-            const std::string j = big.trailJson("111222", T + 600 * 60);
-            CHECK(has(j, "\"n\":500,\"of\":600") && !has(j, "[10.0000,") && has(j, "[15.9900,"), "500 kept, the oldest 100 gone, the answer says so (N of M)");
+            // ★ the per-aircraft ceiling follows the box's RAM (no fixed count cap): 500 on the smallest box, more on bigger ones
+            vibe::mapceil::setRamMbForTest(128);
+            const size_t small = vibeavi::trailPerAircraft();
+            vibe::mapceil::setRamMbForTest(1024);
+            const size_t gb = vibeavi::trailPerAircraft();
+            vibe::mapceil::setRamMbForTest(8192);
+            const size_t big8 = vibeavi::trailPerAircraft();
+            CHECK(small == 500 && gb == 2048 && big8 == 16384, "per-aircraft ceiling by RAM: 128 MB %zu, 1 GB %zu, 8 GB %zu", small, gb, big8);
+            for (uint64_t mb : { 128ull, 1024ull }) {
+                vibe::mapceil::setRamMbForTest(mb);
+                const size_t cap = vibeavi::trailPerAircraft();
+                vibeavi::Tracker big(false);
+                vibehfdl::Message h; h.downlink = true; h.icao = 0x111222; h.hz = 8977e3; h.dstId = 3;
+                const int n = int(cap) + 100;   // ★ one fix every 30 s: all within the day
+                for (int k = 0; k < n; ++k) { h.lat = 10 + k * 0.001; h.lon = 20; big.addHfdl(h, T + k * 30); }
+                const std::string j = big.trailJson("111222", T + n * 30);
+                char want[64]; std::snprintf(want, sizeof want, "\"n\":%zu,\"of\":%d", cap, n);
+                CHECK(has(j, want) && !has(j, "[10.0000,") && has(j, "[10.1000,"), "%llu MB: %zu kept, the oldest 100 gone, the answer says so (N of M)", (unsigned long long)mb, cap);
+            }
+            vibe::mapceil::setRamMbForTest(0);
         }
         ::unlink((dir + "/.hfdl/radio.state").c_str()); ::unlink((dir + "/.hfdl/radio.fixes").c_str()); ::rmdir((dir + "/.hfdl").c_str()); ::rmdir(dir.c_str());
     }
