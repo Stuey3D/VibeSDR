@@ -3767,6 +3767,14 @@ a.qrz:hover { text-decoration-thickness: 2px; }
 #adminBg .aBg.warn { border-color: rgba(255,180,0,0.75); }
 #adminBg .aBg .h { color: var(--freq); overflow-wrap: anywhere; }
 #adminBg .aBg .r { color: var(--unit); margin-top: 3px; padding-left: 12px; overflow-wrap: anywhere; }
+/* ★★ b101 the RX888 gain history (rx888Chart.ts) — a block per radio, full width, the charts drawn at the block's own
+   pixel width so the type stays readable on a phone. */
+#adminRx888 .aRx { background: var(--btn-bg); border: 1px solid var(--btn-border); border-radius: 8px;
+  padding: 8px 10px; margin-bottom: 10px; color: var(--btn-text); min-width: 0; overflow: hidden; }
+#adminRx888 .aRx .h { color: var(--freq); font-size: 12px; letter-spacing: 1px; overflow-wrap: anywhere; }
+#adminRx888 .rxLegend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11px; margin: 4px 0 6px; }
+#adminRx888 svg.rxChart { margin-top: 6px; }
+#adminRx888 svg.rxChart .rxHov:hover { fill: currentColor !important; fill-opacity: .08; }
 #adminGraphs { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 #adminGraphs figure { margin: 0; background: var(--btn-bg); border: 1px solid var(--btn-border);
                       border-radius: 8px; padding: 8px 10px; }
@@ -3830,6 +3838,9 @@ a.qrz:hover { text-decoration-thickness: 2px; }
 .aBeta input:disabled { cursor: progress; }
 
 .aActions { display: flex; gap: 6px; flex-wrap: wrap; }
+/* ★ a long label (CLEAR LEARNED STATIONS (RDS, DAB AND SCANNED)) wraps inside its button on a 375 px phone rather than
+   pushing the admin page 13 px sideways (b101, found checking the RX888 charts at phone width) */
+.aActions .btn { max-width: 100%; white-space: normal; }
 /* ★ Same shape as .aActions but for a row that mixes a text field with its buttons — wraps on a
    phone, which is exactly where an owner posts a notice from. */
 .aRow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
@@ -4976,6 +4987,13 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
 
     <h2>THE LAST HOUR</h2>
     <div id="adminGraphs"></div>
+
+    <!-- ★★ b101 the RX888's gain history (admin.ts renderRx888), moved here from the SDR HARDWARE panel where it was too
+         small to read (Stuart 12-03). One block per RX888; hidden on a server without one. Above the map. -->
+    <div id="secRx888" hidden>
+    <h2>RX888 GAIN &amp; OVER-RANGES <span class="dim">— VibeAGC, per radio</span></h2>
+    <div id="adminRx888"></div>
+    </div>
 
     <div id="secCountries" hidden>
     <h2>WHERE THEY CONNECT FROM <span class="dim">— distinct addresses, last 24 hours</span></h2>
@@ -6578,10 +6596,12 @@ body.ctlHide .ctlHid, body.ctlHideAll #mMain, body.ctlHideAll #mStatus { opacity
       <label>AGC STATUS</label>
       <span class="val" id="rx888Status" style="opacity:.85;font-variant-numeric:tabular-nums"></span>
     </div>
-    <!-- ★★ b101 the over-range chart: gain + RMS lines, over-ranges a second as bars (per minute 1 h, per hour 24 h) —
-         drawn by main.ts drawRx888Chart from GET /vibeserver/rx888-history, only for an RX888. -->
+    <!-- ★★ b101 the over-range chart lives on the SERVER ADMIN page now (Stuart 12-03: "keep the readout but move the
+         graph to the actual admin page above the map, as here it is too small to be readable") — this line is the way
+         there, shown only for an RX888 and only to an unlocked owner (the admin page needs the unlock). -->
     <div class="mrow" id="rx888ChartRow" hidden>
-      <div id="rx888Chart" style="flex:1 1 100%;min-width:0"></div>
+      <label>GAIN HISTORY</label>
+      <button type="button" class="btn" id="rx888ChartLink" title="The last hour and the last 24 hours of gain, level and over-ranges, on the SERVER ADMIN page">SERVER ADMIN &#8594;</button>
     </div>
     <div class="mrow" id="usrpRefRow" hidden>
       <label>REFERENCE</label>

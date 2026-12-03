@@ -414,6 +414,57 @@ console.log('\n8d. RECEIVE BETA UPDATES — the tick is the SERVER\'S answer, th
   await new Promise((r) => setTimeout(r, 200));
 }
 
+console.log('\n8e. RX888 GAIN HISTORY — on the admin page above the map, not in the hardware panel (Stuart 12-03)');
+{
+  const real = global.fetch;
+  const nowS = Math.floor(Date.now() / 1000);
+  const RXH = {
+    min:  Array.from({ length: 50 }, (_, i) => [nowS - (50 - i) * 60, 20 + (i % 7), -18 - (i % 5), i % 9 === 0 ? 40 : 0, i % 9 === 0 ? 2 : 0, -3]),
+    hour: Array.from({ length: 20 }, (_, i) => [nowS - (20 - i) * 3600, 22, -19, i === 5 ? 1200 : 0, 0, -2]),
+  };
+  let histCalls = 0;
+  global.fetch = window.fetch = async (url, ...a) => {
+    if (String(url).includes('/vibeserver/rx888-history')) { histCalls++; return { ok: true, status: 200, json: async () => RXH }; }
+    return real(url, ...a);
+  };
+  // ★ a server whose only radio is an RTL: no section, and no history asked for
+  responses.status = { ...STATUS, radio: { ...STATUS.radio, driver: 'rtl' } };
+  mod.openAdmin('127.0.0.1:48111', 'secret');
+  await new Promise((r) => setTimeout(r, 200));
+  ok($('secRx888').hidden === true, 'a server with no RX888 shows no gain-history section');
+  ok(histCalls === 0, 'and never asks for the history', `(${histCalls})`);
+  // ★ an RX888
+  responses.status = { ...STATUS, radio: { ...STATUS.radio, driver: 'rx888' } };
+  $('adminPanel').dataset.scrollTo = 'secRx888';
+  mod.openAdmin('127.0.0.1:48111', 'secret');
+  await new Promise((r) => setTimeout(r, 250));
+  ok($('secRx888').hidden === false, 'an RX888 server shows the section');
+  const kids = [...$('adminPanelBody').children].map((e) => e.id);
+  ok(kids.indexOf('secRx888') >= 0 && kids.indexOf('secRx888') < kids.indexOf('secCountries'), 'placed ABOVE the map', kids.join(','));
+  const svgs = $('adminRx888').querySelectorAll('svg.rxChart');
+  ok(svgs.length === 2, 'two charts: the last hour and the last 24 hours', `(${svgs.length})`);
+  ok(svgs.length && Number(svgs[0].getAttribute('height')) >= 220, 'each at least 220 px tall', svgs[0]?.getAttribute('height'));
+  ok(/LAST HOUR/.test(svgs[0]?.textContent ?? '') && /LAST 24 HOURS/.test(svgs[1]?.textContent ?? ''), 'titled hour and day');
+  ok(/gain, dB/.test(text('adminRx888')) && /level, dBFS RMS/.test(text('adminRx888')) && /over-ranges a second/.test(text('adminRx888')), 'with a legend');
+  ok(svgs[0]?.querySelectorAll('title').length === 50, 'a hover tooltip per minute', `(${svgs[0]?.querySelectorAll('title').length})`);
+  ok(/gain \d+\.\d dB · level -?\d+\.\d dBFS · over-ranges/.test(svgs[0]?.querySelector('title')?.textContent ?? ''), 'the tooltip carries time and values', svgs[0]?.querySelector('title')?.textContent);
+  ok(svgs[0]?.querySelectorAll('rect:not(.rxHov)').length >= 5, 'over-range bars are drawn');
+  ok(!$('adminPanel').dataset.scrollTo, 'opened from the hardware panel link, it lands on the charts once');
+  // ★ page-load rule: one fetch per 30 s, not per 2-s poll
+  const before = histCalls;
+  await new Promise((r) => setTimeout(r, 2300));
+  ok(histCalls === before, 'the history is not re-asked on every 2-s poll', `(${histCalls - before} extra)`);
+  // ★ the hardware panel keeps the readout and loses the chart
+  ok(!!$('rx888StatusRow') && !!$('rx888Status'), 'the hardware panel keeps the AGC STATUS readout');
+  ok(!$('rx888Chart'), 'and no longer has the chart in it');
+  ok(!!$('rx888ChartLink') && $('rx888ChartRow')?.closest('#usrpCtls'), 'it has a GAIN HISTORY link to the admin page instead');
+  const mainSrc = fs.readFileSync(path.join(root, 'web/client/src/main.ts'), 'utf8');
+  ok(!/rx888-history/.test(mainSrc), 'main.ts no longer fetches the history (only the open admin page does)');
+  mod.closeAdmin();
+  global.fetch = window.fetch = real;
+  responses.status = STATUS;
+}
+
 console.log('\n9. CLOSING STOPS THE POLLING');
 {
   mod.closeAdmin();
