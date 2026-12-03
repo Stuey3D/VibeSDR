@@ -963,6 +963,13 @@ struct ServerConfig {
     int         updateAllHour = -1, updateAllDay = -1;
     int         adminIdleMin = 30;
     std::string cpuGovernor = "performance";
+    /** ★★★ b101 "Reduce Decoder Load when system gets warm" (Setup › CPU, beside the governor; Stuart 2026-12-03). OFF by
+     *  default: "most OSes manage their temps just fine and will slow the CPU down before cooking … This just gives owners
+     *  total control if they are finding their devices are warming up too quickly for the OS to react before shutting
+     *  down." Ticked: at/above heatShedC on the CPU sensor, background decoding sheds (depth first, then VFOs) and the
+     *  benchmark and scheduled updates wait; back 5 °C below (vibe_thermal.h). Applied LIVE (live_settings.h). */
+    bool        heatShed = false;
+    int         heatShedC = 90;
     /** ★★★ ONE CHOICE FOR THE MACHINE. Opus or uncompressed is about what this server's UPLINK can
      *  carry, and the uplink is shared by every radio on it — asking per radio invited three
      *  answers to a question that has one, and three ways to get it wrong (Stuart, 2026-08-08:

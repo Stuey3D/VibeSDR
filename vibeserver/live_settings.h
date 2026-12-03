@@ -55,6 +55,8 @@ inline void copyHotServer(vsconfig::ServerConfig& to, const vsconfig::ServerConf
     to.wsprnetOn = from.wsprnetOn; to.wsprnetCall = from.wsprnetCall;
     // ★ The background priority list has its own card and its own save (the save path keeps the file's copy).
     to.bgPriority = from.bgPriority;
+    // ★★★ b101 the owner's heat rule (Setup › CPU) — applyServerLive stores it in every process's vibethermal atomics.
+    to.heatShed = from.heatShed; to.heatShedC = from.heatShedC;
     // ★ b101 "the SERVER tab was saved" — the setup page's progress mark; read by nothing that runs (vibeserver_config.h).
     to.serverSetUp = from.serverSetUp;
     /* ★★ KEYS THIS VERSION DOES NOT KNOW cannot need this version restarted — it never reads them. They are kept in the

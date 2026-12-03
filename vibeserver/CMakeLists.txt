@@ -1394,6 +1394,13 @@ add_executable(test-live-settings "${CMAKE_CURRENT_SOURCE_DIR}/test-live-setting
 target_include_directories(test-live-settings PRIVATE "${CPP_DIR}")
 vibe_sanitize(test-live-settings)
 add_test(NAME live-settings COMMAND test-live-settings)
+# ★★★ b101 OVERHEATING judged by each device's OWN limits (vibe_thermal.h): fake sysfs trees (an A64 with a 110 °C critical
+#     trip, a Pi 500, an x86 with no usable trips, the Lenovo), stubbed macOS / Android states, and the owner's Setup › CPU
+#     rule — off = no shedding at any temperature; on at 90 = sheds at 90, back below 85; no sensor = never trips.
+add_executable(test-thermal "${CMAKE_CURRENT_SOURCE_DIR}/test-thermal.cpp")
+target_include_directories(test-thermal PRIVATE "${CPP_DIR}")
+vibe_sanitize(test-thermal)
+add_test(NAME thermal COMMAND test-thermal)
 # ★★★ b101 WHICH PROCESS A SAVE RESTARTS (restart_target.h — the RX888 Docker box: a radio's rate saved through the door
 #     restarted the door alone). Pure logic + request files, driven against a forked fake radio process. POSIX only.
 if(NOT WIN32)

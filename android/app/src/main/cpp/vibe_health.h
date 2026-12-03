@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "vibe_admin.h"
+#include "vibe_thermal.h"   // ★★★ b101 the device's own thermal verdict — the TEMP slot and the snail's cause
 
 namespace vibehealth {
 
@@ -532,6 +533,7 @@ struct FwClock {
 struct Sampler {
     double cpuEwma = -1, ramEwma = -1;
     double machineBusyPct = -1;    ///< the last sample's whole-machine busy % (0..100), -1 = not readable — see sample()
+    double sensorC = NAN;          ///< ★ b101: the CPU sensor's last reading (the owner's heat rule reads it), NaN = none
     int    cores = 0;
     int    iqDropRun = 0;          // consecutive seconds with IQ thrown away
     Health last;
@@ -672,6 +674,7 @@ struct Sampler {
         // ★ V12 2026-11-24: the WHOLE MACHINE's busy % (0..100) and its cores, for background decoding's easing governor
         //   (vibe_bg_ease.h — a step comes back only with room for it). -1 where only this process is readable (Android).
         machineBusyPct = (s.cpuPct >= 0 && !s.cpuIsProcess) ? s.cpuPct : -1.0;
+        sensorC = s.haveTemp ? s.tempC : NAN;
         cores = s.cores;
         double cpu = -1;
         if (s.cpuPct >= 0) cpu = s.cores > 0 ? s.cpuPct / s.cores : s.cpuPct;
@@ -788,32 +791,46 @@ struct Sampler {
             const bool queued = detail::queueSaturated(s.haveLoad, s.load1, s.cores, busy);
             FwClock fw;
             if (s.haveFw) { fw.ok = true; fw.kHz = s.cpuKHz; fw.maxKHz = s.fwMaxKHz; fw.throttled = s.fwThrottled; }
+            vibethermal::monitor().notePiBits(s.haveFw ? s.fwThrottled : -1);   // ★ b101: the Pi's active throttle flag
             snailTick(busy >= 90.0 || queued, detail::coreClocks(), detail::coreBusy(),
                       queued ? 60.0 : 85.0, &fw);
         }
         const bool slowed = slowNow || capped;
         // ── TEMP, or a throttle, or nothing ────────────────────────────────────────────────────
-        /* ★★ HEADROOM, NOT TEMPERATURE. 70 °C is fine on a chip that throttles at 100 and serious on
-         *    one that throttles at 80, so the level is "how far from the limit", never the reading.
-         *    readSys() has no trip point, so 80 °C is assumed — the figure the admin page has always
-         *    used for its own warning. */
-        static const double HEAD_T[3] = { 20, 10, 5 };      // lower headroom is worse
+        /* ★★★ b101 FROM THE DEVICE'S OWN LIMITS, NEVER A FIXED °C (vibe_thermal.h). This was headroom to an assumed 80 °C —
+         *  the Pi's figure — for every machine, so an x86 or ARM box that lives at 85 °C by design showed a hot thermometer
+         *  all day. Now the level is the device's own verdict: Hot → WARM, Critical → HIGH (CRIT within kHysteresisC of the
+         *  shutdown trip). With no published limit the thermometer stays OK — better silent than crying wolf. The tint
+         *  (tempPos) runs along the device's own ladder (its hot point, its critical step, its shutdown) where it has one. */
+        const vibethermal::Verdict heat = vibethermal::monitor().last();
         if (slowed) {
             /* ★★★ THROTTLED WINS THE SLOT, SENSOR OR NOT. This used to be reachable only on a machine
              *  WITHOUT a temperature sensor, so a thermometer on a throttling machine said "warm" while
              *  the real message was "running slow". The cause picks the snail: the CPU's own counters
-             *  first, then what we can see — within 10 °C of the limit is heat, under-voltage is power. */
-            const bool hot   = thermalHold > 0 || (s.haveTemp && 80.0 - s.tempC <= 10.0);
+             *  first, then the device's own thermal verdict — Hot or worse is heat, under-voltage is power. */
+            const bool hot   = thermalHold > 0 || heat.level >= vibethermal::Hot;
             const bool power = powerHold > 0 || (s.haveVolt && s.underVoltageNow);
             h.tempKind = (power && !hot) ? TempKind::ThrottlePower
                        : hot             ? TempKind::ThrottleThermal
                                          : TempKind::ThrottleUnknown;
             h.temp = HIGH;
         } else if (s.haveTemp) {
-            const double head = 80.0 - s.tempC;
-            h.temp = detail::settle(detail::bucket(head, HEAD_T, false), last.temp, head, HEAD_T, 5, false);
-            h.tempPos = detail::ladderPos(head, HEAD_T, false);
+            Level lv = heat.level == vibethermal::Critical ? HIGH : heat.level == vibethermal::Hot ? WARM : OK;
+            if (heat.level == vibethermal::Critical && vibethermal::plausible(heat.tempC) && vibethermal::plausible(heat.limitC)
+                && heat.tempC >= heat.limitC - vibethermal::kHysteresisC) lv = CRIT;
+            h.temp = lv;
+            if (vibethermal::plausible(heat.hotAt) && vibethermal::plausible(heat.critAt) && vibethermal::plausible(heat.limitC)
+                && vibethermal::plausible(heat.tempC)) {
+                const double thr[3] = { heat.hotAt, std::max(heat.hotAt + 0.1, heat.critAt),
+                                        std::max(heat.critAt + 0.1, heat.limitC - vibethermal::kHysteresisC) };
+                h.tempPos = std::max((float)lv, std::min((float)lv + 0.99f, detail::ladderPos(heat.tempC, thr, true)));
+            }
             h.tempKind = TempKind::Sensor;
+        } else if (heat.level == vibethermal::Critical && heat.source != "trips") {
+            /* ★ No sensor, but the platform's own state is CRITICAL (macOS, Android): the slot shows. "serious" / SEVERE do
+             *  not — a fanless Air sits there under sustained load as designed (Stuart 12-03: no banner for it). */
+            h.tempKind = TempKind::ThrottleThermal;
+            h.temp = HIGH;
         } else {
             h.tempKind = TempKind::None;                   // ★ slot omitted; the pill gets narrower
             h.temp = OK;

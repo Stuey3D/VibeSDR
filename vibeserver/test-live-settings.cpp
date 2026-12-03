@@ -134,6 +134,19 @@ int main() {
         vsconfig::ServerConfig old; std::string e2;
         ok(vsconfig::fromJson(vsconfig::toJson(base), old, e2) && !old.serverSetUp, "…a file without it reads as not yet saved");
     }
+    std::printf("b101 Reduce Decoder Load when system gets warm (Setup \xe2\x80\xba CPU)\n");
+    {
+        ok(!base.heatShed && base.heatShedC == 90, "defaults: off, 90 \xc2\xb0" "C");
+        auto n = base; n.heatShed = true; n.heatShedC = 85;
+        ok(!vslive::classify(base, n).restart, "ticking it or changing its temperature applies live \xe2\x80\x94 no restart");
+        vsconfig::ServerConfig back; std::string e;
+        ok(vsconfig::fromJson(vsconfig::toJson(n), back, e) && back.heatShed && back.heatShedC == 85, "…and both survive the file");
+        auto w = n; w.heatShedC = 300;
+        vsconfig::ServerConfig clamp; std::string e3;
+        ok(vsconfig::fromJson(vsconfig::toJson(w), clamp, e3) && clamp.heatShedC == 125, "…a wild number is kept to 40–125 °C");
+        vsconfig::ServerConfig old; std::string e2;
+        ok(vsconfig::fromJson(vsconfig::toJson(base), old, e2) && !old.heatShed && old.heatShedC == 90, "…a file without them reads as off, 90");
+    }
     std::printf("a key this version never listed\n");
     {
         auto n = base; n.radios[1].biasT = true; n.cpuGovernor = "ondemand";
