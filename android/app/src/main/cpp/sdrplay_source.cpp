@@ -2275,6 +2275,7 @@ std::string SdrplaySource::model() const { return ""; }
 // ★ No SDRplay API in this build: no radio, so no ports and nothing to select.
 bool SdrplaySource::hasHdr() const { return false; }
 void SdrplaySource::setHdr(bool) {}
+bool SdrplaySource::hdrLive() const { return false; }   // ★ b101 the shim asks it (dcRepairShift, hwinfo)
 bool SdrplaySource::hasAmNotch() const { return false; }
 void SdrplaySource::setAmNotch(bool) {}
 bool SdrplaySource::hasExtRefOut() const { return false; }

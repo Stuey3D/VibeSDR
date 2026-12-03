@@ -341,6 +341,11 @@ struct Config {
     std::string usrpClock, usrpTime;
     bool usrpDcOffset = true, usrpIqBalance = true;
     int  usrpRxBw = 0;
+    /* ★★ b101 "Hide DC spike" (Setup › the radio's hardware, beside the sample rate, the waterfall rate and the sharpness;
+     *  Sloper's RSPdx, Stuart 12-03): the tuner's DC line bridged in the spectrum ROW only — never the audio, a decoder or
+     *  the IQ (vibe_dc_bin_repair.h). ON by default; LIVE (setDcSpikeRepair). Drawn only for radios that have a DC spike
+     *  at a known place (RTL, rtl_tcp, an RSP, a HackRF, an Airspy R2/Mini, a USRP) — the shim ignores it on the rest. */
+    bool dcRepair = true;
     /* ★★ V12 RX888 MkII — the owner's switches (rx888_source.h Rx888Options). Read only by an RX888; drawn by the Setup
      *  page only for driver "rx888". The HF bias-tee is the generic biasT. The ADC rate is `rate` (the complex rate:
      *  32.4 MS/s = ADC 64.8, the default; 64.8 MS/s = ADC 129.6, advanced — vibe_rx888_caps.h adcRateFromConfig).
@@ -681,6 +686,7 @@ struct RadioConfig {
     std::string usrpClock, usrpTime;
     bool   usrpDcOffset = true, usrpIqBalance = true;
     int    usrpRxBw = 0;
+    bool   dcRepair = true;   // ★ b101 "Hide DC spike" — see Config::dcRepair
     // ★ V12 RX888 owner switches — see Config::rx888Randomiser. Carried with its neighbours at every copy site.
     bool   rx888Randomiser = true, rx888Dither = false;
     double rx888Ppm = 0;

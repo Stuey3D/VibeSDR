@@ -351,6 +351,7 @@ static void vsSendSetupPage(const std::shared_ptr<net::Socket>& sock) {
 #include "vibe_tune_etiquette.h"    // ★★ "Ask before tuning": who may move a shared dial (docs/TUNING-ETIQUETTE.md)
 #include "vibe_watch.h"            // ★★ V12 VFO A/B: a listener's watch channels (docs/v12/VFO-AB.md)
 #include "vibe_vfo_dc.h"           // ★★ V12: a FREE VFO's DC spike moved out of its way (vfoDcPlace)
+#include "vibe_dc_bin_repair.h"     // ★★ b101: the tuner's DC line taken off the spectrum ROW only (Sloper's RSPdx)
 #include "vibe_icom_decode.h"      // ★★ V12: the mode / filter an Icom needs for a decoder to hear its signal
 #include "vibe_local_speaker.h"    // ★★★ V12 R36S: the handheld engine plays its own audio (no browser audio)
 #include "vibe_setup_code.h"        // ★★★ beta96 "Set up on another device" — first-time setup only
@@ -4590,6 +4591,8 @@ static std::atomic<bool>      g_rtlBlogV4{false};
 static std::atomic<uint32_t>  g_rtlHwTunedHz{0};
 static std::atomic<int>       g_afcHwA{0};
 static std::atomic<double>    g_pllRemovedHz{0.0}, g_captureShiftHz{0.0};
+/** ★ b101 "Hide DC spike" (LocalSdrShim::setDcSpikeRepair, config dcRepair) — the owner's switch; ON by default. */
+static std::atomic<bool>      g_dcRepairOn{true};
 static bool pllIqEnabled() {   // ★ VIBE_PLL_IQ=0: the step stays in the IQ (A/B tests); readings then subtract it
     static const bool on = !(std::getenv("VIBE_PLL_IQ") && std::getenv("VIBE_PLL_IQ")[0] == '0');
     return on;
@@ -13846,6 +13849,17 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         c->viewPriming.store(false);     // the sharp path is live — the shared row can stand down
         std::shared_ptr<net::Socket> sock = c->spec;
         if (!sock || !sock->isOpen() || nb <= 0) return;
+        /* ★★ b101 Hide DC spike on a listener's OWN view too (vibe_dc_bin_repair.h): the view channel was built
+         *  zoomOffsetHz() from the physical centre, so the line is `shift − that` from this row's centre. Its own thread:
+         *  a thread_local copy, never the shared paths' buffers. */
+        if (c->viewRx) {
+            const double span = c->viewRx->zoomSpanHz();
+            double sh = 0.0;
+            if (span > 0.0 && dcRepairShift(sh)) {
+                thread_local std::vector<float> rep;
+                db = dcRepairRow(db, nb, span / (double)nb, sh - c->viewRx->zoomOffsetHz(), rep);
+            }
+        }
         const int outBins = nb;
         std::vector<uint8_t> frame(22 + outBins);
         frame[0]='S';frame[1]='P';frame[2]='E';frame[3]='C';frame[4]=0x01;frame[5]=0x03;
@@ -16128,6 +16142,33 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     static void specCb(void* ctx, const float* db, int bins) { ((Impl*)ctx)->onSpectrum(db, bins); }
     static void zoomSpecCb(void* ctx, const float* db, int bins) { ((Impl*)ctx)->onZoomSpectrum(db, bins); }
 
+    /** ★★ b101 THE DC LINE OFF THE PICTURE (vibe_dc_bin_repair.h — Sloper, RSPdx, 12-03: "that central 'spike' in the DC …
+     *  honestly unbearable"). Where the tuner's DC sits relative to a row's centre is arithmetic: the wide row is centred on
+     *  the PHYSICAL centre (rtlCenter + hwOffsetHz(), onSpectrum's dataCentre) and the AFC then moved the whole capture by
+     *  g_captureShiftHz, so the line is `shift` from it; a zoom row is centred zoomOffsetHz() further on. Returns false when
+     *  no repair applies: the owner unticked "Hide DC spike" (config dcRepair → setDcSpikeRepair), VIBE_DC_REPAIR=0, the
+     *  RSPdx's HDR live (no zero-IF in the path), or dcSpikeHz() saying there is no spike at a known place (an HF+, an
+     *  RX888, a SpyServer, an Icom, a relayed rtl_tcp stream; DAB, ADS-B and the other whole-radio modes). So it applies to
+     *  an RTL (USB or rtl_tcp), an RSP, a HackRF, an Airspy R2/Mini and a USRP — the radios that offset-tune round one. */
+    bool dcRepairShift(double& shiftHz) {
+        // ★ VIBE_DC_REPAIR=0 forces it off whatever the owner chose (an A/B and the tests' "before")
+        static const bool kEnvOff = [] { const char* e = std::getenv("VIBE_DC_REPAIR"); return e && *e == '0'; }();
+        if (kEnvOff || !g_dcRepairOn.load(std::memory_order_relaxed)) return false;
+        if (useSdrplay() && sdrp->hdrLive()) return false;
+        if (!(dcSpikeHz() > 0.0)) return false;
+        shiftHz = g_captureShiftHz.load(std::memory_order_relaxed);
+        return true;
+    }
+    std::vector<float> dcRepWide_, dcRepZoom_;   // ★ the repaired copies (the engine's rows are const)
+    /** ★ The row to use from here on: `db` itself, or a repaired copy of it. */
+    const float* dcRepairRow(const float* db, int bins, double binHz, double fromCentreHz, std::vector<float>& buf) {
+        if (!vibe::dcrepair::gapFor(bins, binHz, fromCentreHz).empty()) {
+            buf.assign(db, db + bins);
+            if (!vibe::dcrepair::repair(buf.data(), bins, binHz, fromCentreHz).empty()) return buf.data();
+        }
+        return db;
+    }
+
     // ★★★ HAND OVER TO THE ZOOM SPECTRUM once the view is narrower than the wide FFT can resolve.
     // `step` is source-bins-per-output-bin, so step < 1.0 IS "zoomed past real resolution" — below
     // that the wide path is magnifying nothing, which is what made high zoom blocky. Above it the
@@ -16212,6 +16253,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         const double builtSpan = rx.zoomSpanHz();
         if (builtCentre != zoomSlowCentre_ || builtSpan != zoomSlowSpan_) {
             zoomSlow_.ring.clear(); zoomSlowCentre_ = builtCentre; zoomSlowSpan_ = builtSpan; }
+        // ★★ b101 the DC line, when it is in this view at all (vibe_dc_bin_repair.h) — zoomOffsetHz() from the physical centre
+        { double sh = 0.0;
+          if (builtSpan > 0.0 && dcRepairShift(sh)) db = dcRepairRow(db, nb, builtSpan / (double)nb, sh - rx.zoomOffsetHz(), dcRepZoom_); }
         slowPush(zoomSlow_, db, nb);        // every engine frame, before the gate (see SlowAvg)
         auto due = dueForFrame(peers);
         {
@@ -16280,6 +16324,9 @@ std::atomic<long long> g_rspAgcReinitAt{0};
     }
     void onSpectrum(const float* db, int bins) {
         const float specComp = g_specCompDb.load(std::memory_order_relaxed);   // ★ vibe_agc_rules.h §7
+        // ★★ b101 the tuner's DC line bridged in THIS row before anything sums it (vibe_dc_bin_repair.h): every reader of
+        //    the row — the average, the wide and zoomed frames, SPWB, squelch/SNR — sees it once, the same way.
+        { double sh = 0.0; if (dcRepairShift(sh)) db = dcRepairRow(db, bins, sampleRate / (double)bins, sh, dcRepWide_); }
         // ★ The crossover cannot announce itself from the tuner thread — see g_dsAnnounce.
         drainDirectSamplingAnnounce();
         if ((int)fftAccum.size() != bins) { fftAccum.assign(bins, 0.0f); accumCount = 0; }
@@ -47597,6 +47644,11 @@ void LocalSdrShim::setVibeServerFpsSource(double effFps, bool follow, double ser
 }
 void LocalSdrShim::setVibeServerCompressAudio(bool on) { g_vsCompressAudio.store(on); }
 void LocalSdrShim::setVibeServerUncompressedAudio(int mode) { g_vsUncompressedAudio.store(mode); }
+void LocalSdrShim::setDcSpikeRepair(bool on) {
+    if (g_dcRepairOn.exchange(on, std::memory_order_relaxed) != on)
+        LOGI("Hide DC spike: %s (display only — the spectrum rows; audio and IQ untouched)", on ? "on" : "off");
+}
+
 void LocalSdrShim::setGainLimits(const std::string& csv) {
     std::lock_guard<std::mutex> lk(g_gainLimMtx);
     g_gainLimits = vibebands::parseGainList(csv);

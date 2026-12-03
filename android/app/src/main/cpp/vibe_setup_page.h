@@ -2003,6 +2003,22 @@ body.firstUpdBusy #setup > *:not(#firstUpdCard):not(.sub), body.firstUpdBusy #ba
       <div class="hint">Recomputes real detail as listeners zoom, instead of magnifying what is
         already on screen. Without it a close-in view goes blocky. Costs a little CPU and is
         what makes a shared receiver worth zooming into.</div>
+      <!-- ★★ b101 HIDE DC SPIKE (Sloper's RSPdx, Stuart 12-03 — config dcRepair, vibe_dc_bin_repair.h). Display only and
+           live; drawn only for a radio with a DC spike at a known place (dcSpikeDriver) — no dead control on an HF+, an
+           RX888, an Icom or a SpyServer. Not on a phone's page (vibe_android_setup.h does not list it: always on there). -->
+      <div id="dcRepairRow">
+      <label style="display:flex;align-items:center;gap:10px;margin-top:14px">
+        <input type="checkbox" id="dcRepair" checked
+               style="width:16px;height:16px;accent-color:var(--amber)">
+        <span>Hide DC spike</span></label>
+      <div class="hint">Most SDRs show a narrow spike in the middle of their spectrum. It comes from the radio itself:
+        these receivers mix the signal straight down to zero frequency (a &lsquo;zero-IF&rsquo; design), and tiny
+        mismatches and leakage between the receiver&rsquo;s two signal paths (I and Q) leave a small DC offset that shows
+        up as a spike exactly at the tuned centre. VibeSDR already tunes the radio slightly to one side of where you are
+        listening, so the spike never lands on the station you hear. This option also hides it from the spectrum and
+        waterfall, by filling that one spot in from the signal either side. Untick it if you would rather see the raw
+        display.</div>
+      </div>
       <!-- ★★ b101 a SHARED DIAL's per-listener extras (vibeserver_config.h sharedExtras). Shown off the locked range. -->
       <label id="sharedExtrasRow" style="display:flex;align-items:center;gap:10px;margin-top:14px">
         <input type="checkbox" id="sharedExtras" checked
@@ -9746,6 +9762,12 @@ function renderAntBands() {
   }
 }
 
+/** ★ b101 does this driver put a DC spike at its capture's centre (the shim's dcAtCaptureCentre + an offset of its own)?
+ *  An RTL (USB or rtl_tcp), an RSP, a HackRF, an Airspy R2/Mini, a USRP. Not an HF+ (low-IF, its IF shift removes it), an
+ *  RX888 (no LO: direct sampling), an Icom or a SpyServer (not our tuner). Hide DC spike is drawn only for these. */
+function dcSpikeDriver(drv) {
+  return ["rtl", "rtlsdr", "rtl_tcp", "rtltcp", "sdrplay", "hackrf", "airspy", "usrp"].includes(String(drv || ""));
+}
 function fill() {
   // ★ The MACHINE — the same on every tab.
   $("name").value = cfg.name || "";
@@ -9902,6 +9924,8 @@ function fill() {
   //   reads as a poor receiver. Off by default was right when this was experimental; it is not
   //   right for the model a shared server is built on.
   $("zoomSpectrum").checked = r.zoomSpectrum !== false;
+  // ★ b101 Hide DC spike — ON unless the owner unticked it; the row only for a radio that has a spike to hide
+  if ($("dcRepair")) { $("dcRepair").checked = r.dcRepair !== false; $("dcRepairRow").classList.toggle("hide", !dcSpikeDriver(r.driver)); }
   if ($("sharedExtras")) $("sharedExtras").checked = r.sharedExtras !== false;   // ★ b101
   $("lockFreq").value = Math.round((r.lockFreq || r.freq || 0) / 1e3);
   // ★ NOT set here: the options do not exist until renderHw() has heard back from the
@@ -12299,6 +12323,7 @@ function collectRadio() {
     allowRanges: locked ? "" : (radio().allowRanges || ""),
     blockRanges: locked ? "" : (radio().blockRanges || ""),
     zoomSpectrum: $("zoomSpectrum").checked,
+    dcRepair: $("dcRepair") ? $("dcRepair").checked : true,   // ★ b101 Hide DC spike
     sharedExtras: $("sharedExtras") ? $("sharedExtras").checked : true,   // ★ b101
     lockFreq: locked ? Math.round(parseFloat($("lockFreq").value || "0") * 1e3) : 0,
     rate: parseFloat($("rate").value || "2400000"),
