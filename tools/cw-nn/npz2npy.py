@@ -8,7 +8,8 @@ for path in sys.argv[1:]:
     if os.path.exists(side): print('have', side); continue
     with zipfile.ZipFile(path) as z, z.open('feat.npy') as f:
         ver = np.lib.format.read_magic(f)
-        shape, fortran, dtype = np.lib.format._read_array_header(f, ver)
+        rd = np.lib.format.read_array_header_1_0 if ver == (1, 0) else np.lib.format.read_array_header_2_0
+        shape, fortran, dtype = rd(f)
         out = np.lib.format.open_memmap(side + '.part', mode='w+', dtype=dtype, shape=shape, fortran_order=fortran)
         flat = out.reshape(-1); step = (64 << 20) // dtype.itemsize; i = 0
         while i < flat.size:
