@@ -945,6 +945,8 @@ void RxPipeline::feed(const cf32* iq, int n) {
     // this is the thread that owns them (see requestReset). The RDS decoder is the one
     // that mattered in the field: its timing hypotheses kept their scores across an
     // idle pause, so a stale one could out-score the correctly-aligned one for good.
+    if (amAutoFresh_.exchange(false, std::memory_order_relaxed) && sync_ && sync_->autoWide())
+        sync_->restartWidth(isEcss(mode_) ? audioEdgeHz(mode_, bwHz_) : 5000.0);
     if (resetReq_.exchange(false, std::memory_order_relaxed)) {
         rdsDemod_.reset();
         // ★ A FULL reset genuinely does want the loop rebuilt: a gap in the stream invalidates

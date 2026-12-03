@@ -33,10 +33,14 @@ export function autoBwOffered(modes: readonly string[] | null | undefined, mode:
   return !!modes && modes.length > 0 && modes.includes(String(mode ?? '').toLowerCase());
 }
 
-/** The edges the sliders SHOW: AUTO's while it is on and cutting, otherwise the listener's own. Display only — these
- *  are never sent back as a bandwidth (the server set them; the client has no vote). */
-export function shownEdges(own: { low: number; high: number }, autoOn: boolean, st: BwAutoState | null): { low: number; high: number } {
-  if (!autoOn || !st || !st.on || !st.cut) return own;
+/** The edges the sliders SHOW: AUTO's while the SERVER says it is on and cutting, otherwise the listener's own. Display
+ *  only — these are never sent back as a bandwidth (the server set them; the client has no vote).
+ *  ★★ b101 (Stuart 12-03 14:55, 6130: "it's saying 4.3 but the audio hasn't changed"): the SERVER's report decides, never
+ *  this page's key. `autoOn` (the key as drawn here) is kept in the signature for the callers but no longer gates: a key
+ *  that disagrees with the server for a moment (a press in flight, a report ignored for 4 s after a press) must not draw
+ *  edges the server is not applying — nor hide the ones it is. */
+export function shownEdges(own: { low: number; high: number }, _autoOn: boolean, st: BwAutoState | null): { low: number; high: number } {
+  if (!st || !st.on || !st.cut) return own;
   const low = st.lo ?? own.low, high = st.hi ?? own.high;
   return high > low ? { low, high } : own;
 }
@@ -56,6 +60,25 @@ export function shownEdges(own: { low: number; high: number }, autoOn: boolean, 
 export function autoBwPassMode(modes: readonly string[] | null | undefined, mode: unknown): boolean {
   const m = String(mode ?? '').toLowerCase();
   return m !== 'wfm' && m !== 'fm' && autoBwOffered(modes, m);
+}
+
+/** ★★ b101 ONE AUTO MESSAGE FOR A BURST OF CHANGES (the server log, 12-03: "auto bandwidth on / off / on" and "off / on"
+ *  in the same second from one page — each a rebuild of the listener's chain). Every path that sets AUTO (the key, the
+ *  remembered restate, a slider drag) goes through this: the LAST value wins, sent once after `delayMs` of quiet, and
+ *  not at all if it is what was last sent. `schedule` is setTimeout (injectable for the test). */
+export function autoBwSender(send: (on: boolean) => void, delayMs = 250,
+                             schedule: (fn: () => void, ms: number) => unknown = (fn, ms) => setTimeout(fn, ms)) {
+  let last: boolean | null = null, want: boolean | null = null, armed = false;
+  return {
+    set(on: boolean) {
+      want = on;
+      if (armed) return;
+      armed = true;
+      schedule(() => { armed = false; if (want !== null && want !== last) { last = want; send(want); } }, delayMs);
+    },
+    /** A new receiver: nothing has been sent to it yet. */
+    reset() { last = null; },
+  };
 }
 
 /** What to state on (re)connect: the remembered choice, or null = nothing to send.

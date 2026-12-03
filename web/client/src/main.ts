@@ -324,7 +324,10 @@ const explainMod = lazyModule(() => import('./lazy/explainText'), 'EXPLAIN');
 import { cwHasWpmRange, cwWpmText, cwAgeText } from '../../../src/utils/cwFormat';
 import { RTTY_WAITING, rttyShort, rttyJoin } from './rttySkim';   // ★★ V12 the RTTY skimmer's rows and card
 import { callHtml, wireQrz } from './qrzLink';
-import { autoBwOffered, autoBwPassMode, autoBwRestate, shownEdges, type BwAutoState } from '../../../src/services/bwAuto';
+import { autoBwOffered, autoBwPassMode, autoBwRestate, autoBwSender, shownEdges, type BwAutoState } from '../../../src/services/bwAuto';
+/** ★★ b101 every AUTO message goes through here — one per burst, the last value (bwAuto.ts autoBwSender). Declared up
+ *  here, before any connection code can run; `spec` is read when it fires. */
+const autoBwOut = autoBwSender((on) => spec?.setAutoBw(on));
 import { groupChanged, linkOnArrival, rememberLink, type LinkMemory } from '../../../src/services/bwLink';   // ★★ b101 SYNC follows the mode   // ★★ V12 the AUTO key
 import { amSyncOffered, amSyncLines, isAmFamily, AM_SYNC_NAME, isAmSync, type AmSyncId, type AmSyncState } from '../../../src/services/amSync';
 import { sortModes } from '../../../src/utils/modeOrder';   // ★★ one order for the mode keys, web + app (11-20)
@@ -1072,6 +1075,7 @@ async function loadAudioPolicy(httpBase: string) {
   srvSharedDial = false;
   dialModeNow = 'exclusive';   // ★ a new receiver's dial is unknown until it says
   autoBwRestated = false;      // ★★ b101 a new receiver: the remembered AUTO is stated to it again
+  autoBwOut.reset();           // ★★ b101 …and nothing has been sent to it yet
   adsbCap = null;              // ★ an older server (or no answer) draws no ADS-B control
   ismCap = null;               // ★ …nor an ISM one
   ndbCap = null;               // ★ …nor an NDB one
@@ -22400,14 +22404,14 @@ function buildMenu() {
   //    and CW (OFF by default: Stuart, "a new untested option"). Until it arrives, the first paint is off.
   toggle('autoBwBtn', (on) => {
     $('autoBwBtn').textContent = on ? 'AUTO BW ON' : 'AUTO BW OFF';
-    spec!.setAutoBw(on);
+    autoBwOut.set(on);
     rememberAutoBw(on);   // ★★ b101 a press is the listener's choice — remembered between sessions
     setToggleTo('bwAuto', on, 'autobw', () => 'AUTO'); syncBw();   // ★★ V12 the AUTO key is the same switch
   }, 'autobw', srvAutoBw ?? false, /*pushOnInit=*/false);
   // ★★ V12 THE AUTO KEY by the bandwidth sliders (#bwAuto) — the same per-listener server switch as AUTO BW above; each
   //    keeps the other in step. Shown only where the server lists the mode (syncBw).
   toggle('bwAuto', (on) => {
-    spec!.setAutoBw(on);
+    autoBwOut.set(on);
     rememberAutoBw(on);   // ★★ b101 a press is the listener's choice — remembered between sessions
     setToggleTo('autoBwBtn', on, 'autobw', (v) => v ? 'AUTO BW ON' : 'AUTO BW OFF');
     syncBw();
@@ -23213,7 +23217,7 @@ function restateAutoBw(server: boolean | undefined) {
                                joiner: srvSharedDial && listenerCount - listenerAway > 1 });
   autoBwRestated = true;   // ★ once: what the listener presses after this is theirs, live
   if (want === null) return;
-  spec.setAutoBw(want);
+  autoBwOut.set(want);
   srvAutoBw = want;
   setToggleTo('bwAuto', want, 'autobw', () => 'AUTO');
   setToggleTo('autoBwBtn', want, 'autobw', (v) => v ? 'AUTO BW ON' : 'AUTO BW OFF');
@@ -23222,7 +23226,7 @@ function restateAutoBw(server: boolean | undefined) {
 /** A drag is a manual override: AUTO goes off for this session, then the edge moves as it always did. */
 function autoOffForDrag() {
   if (!autoOn() || !spec) return;
-  spec.setAutoBw(false);
+  autoBwOut.set(false);
   /* ★★ b101 (Stuart 12-03, the readout "stuck"): the drag IS a press. setToggleTo ignores a change for 4 s after a press of
    *  the key (so a server echo cannot undo it) — so a drag within 4 s of pressing AUTO sent AUTO off to the server and left
    *  the key lit and the readout saying "Auto" over the listener's own width. The drag is now the latest press. */
@@ -23297,8 +23301,10 @@ function syncBw() {
     const none = spec.mode === 'drm' || spec.mode === 'freedv' || spec.mode === 'm17' || spec.mode === 'dvsig'
       || dabOn || adsbOn || ismOn || aisOn;
     const khz = (hz: number) => { const a = Math.abs(hz); return a < 1000 ? `${Math.round(a)} Hz` : `${(a / 1000).toFixed(1).replace(/\.0$/, '')} kHz`; };
-    wf.edgeInfo = none ? null : { lo: khz(shown.low), hi: khz(shown.high), how: autoOn() ? 'Auto' : 'Manual',
-                                  cutting: autoOn() && !!bwAutoState?.on && !!bwAutoState?.cut };
+    // ★★ b101 Auto / Manual from the SERVER's report where there is one (what is applied), the key only before it arrives
+    const srvOn = bwAutoState ? bwAutoState.on : autoOn();
+    wf.edgeInfo = none ? null : { lo: khz(shown.low), hi: khz(shown.high), how: srvOn ? 'Auto' : 'Manual',
+                                  cutting: !!bwAutoState?.on && !!bwAutoState?.cut };
   }
   { const rd = document.getElementById('mBwRead'); if (rd && !rd.hidden) rd.hidden = true; }
   bwShownKey = bwReadoutKey();
