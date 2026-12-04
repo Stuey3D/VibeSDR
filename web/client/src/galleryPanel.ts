@@ -17,7 +17,8 @@ import { meshLogView, type MeshLogSource } from './meshLogDom';
 import { isMeshLog, meshIsLive, meshLogTitle, meshNetIconId, meshNetOf, parseMeshLog, sameHourItems } from '../../../src/utils/meshLog';
 import { tlmLoadPasses, tlmParseCsv, tlmSatOfTitle, type TlmPass } from '../../../src/utils/tlmCharts';
 import { tlmChartsHtml, tlmEnsureCss } from './tlmChartsWeb';
-import { galleryClampPage, galleryPageCount, galleryPageLabel, galleryPageQuery, galleryPagerSlots, type GalleryKinds, GALLERY_RANGES, GALLERY_RANGE_KEY, GALLERY_RANGE_HINT, galleryRangeOf, galleryRangeQuery, galleryRangePhrase, galleryKnowsRange, galleryRangeFooter } from '../../../src/utils/galleryPager';
+import { galleryClampPage, galleryPageCount, galleryPageLabel, galleryPageQuery, galleryPagerSlots, type GalleryKinds, GALLERY_RANGES, GALLERY_RANGE_KEY, GALLERY_RANGE_HINT, galleryRangeOf, galleryRangeQuery, galleryRangePhrase, galleryKnowsRange, galleryRangeFooter,
+         galleryKindsOf, galleryKindShown, galleryKindKeep, galleryKindCount, galleryCount } from '../../../src/utils/galleryPager';
 import { logRadioChoices, keepRadioPick, radioQuery, heardByText, radioChipLabel, type LogRadio } from '../../../src/utils/logRadio';
 import { parseSkyPlotJson, skyLegendSourcesHtml, skyModeOf, skyModesHtml, skyPlotQuery, skyPlotSvg, skyRadioFromBase, skySceneFor, skySelKind, skySelValid, skySelWith, skySourceChipsHtml, skySourcesLine, skySummaryFor, SKY_LEGEND, SKY_PLOT_WHAT, SKY_SEL_ALL, type SkyMode, type SkyPlotData, type SkySel } from '../../../src/utils/skyPlot';
 import { galleryOriginTag, galleryOriginWords } from '../../../src/utils/galleryOrigin';
@@ -74,6 +75,27 @@ export function galSetKind(b: HTMLButtonElement): void {
   void renderGallery(1);
 }
 export { renderGallery, galleryBack, galTrReset, galOutlineToggle };
+/* ★★ b101 ONLY THE KIND KEYS THIS SERVER HAS (Stuart 12-03, the RX888's gallery showed METEOR, FUNCUBE, ORBCOMM, SONDES, VOR,
+ *  BALLOONS… "this server will never have"). gallery.json's "kinds" (the whole store's counts) decides: ALL always, every
+ *  other key only while it covers an item (a group key such as DIGITAL SPOTS while any member does — galleryPager.ts), its
+ *  count small after its name ("WEFAX 43"); the row keeps its order. No "kinds" (an older server): every key, as before.
+ *  The key's own word is kept in data-label (the footer and the clean-up's confirm read it, never the count). */
+function galKindsPaint(ks: ReturnType<typeof galleryKindsOf>, pick: string): void {
+  for (const b of Array.from($('galFilter').querySelectorAll('[data-kind]')) as HTMLElement[]) {
+    const id = b.dataset.kind || '';
+    if (b.dataset.label === undefined) b.dataset.label = (b.textContent || '').trim();
+    b.hidden = !galleryKindShown(id, ks);
+    b.classList.toggle('on', id === pick);
+    const cnt = galleryKindCount(id, ks);
+    let n = b.querySelector('.galN') as HTMLElement | null;
+    if (cnt > 0) {
+      if (!n) { n = document.createElement('span'); n.className = 'galN'; n.style.fontSize = '0.75em'; n.style.opacity = '0.7'; b.appendChild(n); }
+      n.textContent = ` ${galleryCount(cnt)}`;
+      b.setAttribute('aria-label', `${b.dataset.label}, ${galleryCount(cnt)} item${cnt === 1 ? '' : 's'}`);
+    } else { n?.remove(); b.removeAttribute('aria-label'); }
+  }
+}
+const galKindWord = (el: Element | null | undefined) => ((el as HTMLElement | null)?.dataset?.label ?? el?.textContent ?? '').trim();
 /** ★★★ b101 the admin signed out (or in) while the gallery is open: its clean-up controls follow at once. */
 export function galAdminChanged(): void {
   if (!H.admin()) { galSelecting = false; galSel.clear(); }
@@ -354,6 +376,12 @@ async function renderGallery(page = galPage) {
       if (kept !== galRadio) { galRadio = kept; void renderGallery(1); return; }
       renderGalRadioRow(choices);
     }
+    if (r.ok && !j.error) {   // ★★ b101 only the kind keys this server has; a pick a clean-up emptied falls back to ALL
+      const ks = galleryKindsOf(j.kinds);
+      const kk = galleryKindKeep(galKind, ks);
+      galKindsPaint(ks, kk);
+      if (kk !== galKind) { galKind = kk; galPage = 1; galScroll = 0; galOpenedRow = -1; void renderGallery(1); return; }
+    }
     let paged = typeof j.total === 'number';
     if (r.ok && !j.error && !paged) {   // ★ an older server: its newest 300, no pages
       r = await fetch(galUrl(`/vibeserver/gallery.json?limit=300${galKind ? `&kind=${galKind}` : ''}`), { cache: 'no-store' });
@@ -380,7 +408,7 @@ async function renderGallery(page = galPage) {
     // ★★ The footer counts what is SHOWN (galleryPager.ts galleryFooter): the filter's kind, then the whole gallery.
     const chip = galKind ? $('galFilter').querySelector(`[data-kind="${galKind}"]`) : null;
     note.textContent = j.enabled === false ? 'This server keeps no gallery.'
-      : galleryRangeFooter(j, galKind, (chip?.textContent || galKind).trim(), galRange, formatSize, items.length);
+      : galleryRangeFooter(j, galKind, galKindWord(chip) || galKind, galRange, formatSize, items.length);
     /* ★★★ beta94 the sky plot's row is a function now: an owner whose unattended ORBCOMM monitoring has filled the plot
      *  before anything else reached the gallery saw "Nothing decoded yet" and no way to the plot. */
     const skyRow = () => {
@@ -877,7 +905,7 @@ function galFilterQuery(): string {
 }
 /** What the filters show, in words, for the confirm: "METEOR · last 24 hours · complete only". */
 function galFilterWords(): string {
-  const chip = galKind ? $('galFilter').querySelector(`[data-kind="${galKind}"]`)?.textContent?.trim() : '';
+  const chip = galKind ? galKindWord($('galFilter').querySelector(`[data-kind="${galKind}"]`)) : '';
   const parts = [chip || 'every decoder'];
   const radio = galRadio && galRadios ? galRadios.find((r) => r.id === galRadio) : null;
   if (radio) parts.push(radioChipLabel(radio));

@@ -39,7 +39,8 @@ import TlmCharts from './TlmCharts';   // ★★ beta91 TELEMETRY CHARTS: a FUNc
 import { tlmLoadPasses, tlmParseCsv, tlmSatOfTitle, type TlmPass } from '../utils/tlmCharts';
 import { rankCard } from '../utils/spotRanks';   // ★ V12 beta90 this server's PSK Reporter / WSPR places
 import { galleryClampPage, galleryPageCount, galleryPageLabel, galleryPageQuery, galleryPagerSlots,
-         GALLERY_RANGES, GALLERY_RANGE_KEY, galleryRangeOf, galleryRangeQuery, galleryRangePhrase, galleryKnowsRange, galleryRangeFooter }
+         GALLERY_RANGES, GALLERY_RANGE_KEY, galleryRangeOf, galleryRangeQuery, galleryRangePhrase, galleryKnowsRange, galleryRangeFooter,
+         galleryKindsOf, galleryKindShown, galleryKindKeep, galleryKindCount, galleryCount, type GalleryKinds }
   from '../utils/galleryPager';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { galleryOriginTag, galleryOriginWords } from '../utils/galleryOrigin';
@@ -185,6 +186,9 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   const [busy, setBusy] = useState(false);
   const [shownTotal, setShownTotal] = useState(0);
   const [kind, setKind] = useState('');
+  /** ★★ b101 the whole store's per-kind counts (gallery.json "kinds") — only the keys with items are drawn; null = an older
+   *  server (every key, as before). */
+  const [kinds, setKinds] = useState<GalleryKinds | null>(null);
   /* ★★ V12 beta92 THE RADIO FILTER (src/utils/logRadio.ts, docs/v12/LOG-RADIO-FILTER.md): the gallery stays one per
    *  server; the chips ALL RADIOS · each radio by name appear only when the list holds items from 2+ radios. A view. */
   const [radio, setRadio] = useState('');
@@ -250,6 +254,12 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
         const kept = keepRadioPick(radio, choices);
         if (kept !== radio) { setRadio(kept); setPage(1); return; }
       }
+      if (r.ok && !j?.error) {   // ★★ b101 only the kinds this server has; a pick a clean-up emptied falls back to ALL
+        const ks = galleryKindsOf(j?.kinds);
+        setKinds(ks);
+        const kk = galleryKindKeep(kind, ks);
+        if (kk !== kind) { setKind(kk); setPage(1); return; }
+      }
       const paged = typeof j?.total === 'number';
       if (r.ok && !j?.error && !paged) {   // ★ an older server: its newest 300, no pages
         r = await fetch(withReadAuth(`${b}/vibeserver/gallery.json?limit=300${kind ? `&kind=${kind}` : ''}`, readAuth, ticketQ), { cache: 'no-store' } as any);
@@ -274,7 +284,7 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
   }, [b, kind, page, readAuth, radio, range, qf, complete, noLoss, ticketQ]);
   // ★ Loaded on opening, a filter and a page — NOT on BACK from an item (the list under it is still there).
   useEffect(() => { if (visible && rangeLoaded) void load(); }, [visible, load, rangeLoaded]);
-  useEffect(() => { if (!visible) { setOpen(null); setPage(1); setRadio(''); setQf(''); setComplete(false); setNoLoss(false); setQHelp(false); } }, [visible]);
+  useEffect(() => { if (!visible) { setOpen(null); setPage(1); setRadio(''); setKinds(null); setQf(''); setComplete(false); setNoLoss(false); setQHelp(false); } }, [visible]);
 
   // ★ the NAVTEX stations row: asked once per opening, on page 1 of ALL / NAVTEX
   const [navSum, setNavSum] = useState<NavReport | null>(null);
@@ -815,14 +825,21 @@ export default function GalleryOverlay({ visible, base, readAuth = '', translate
                 </View>
               )}
               <View style={s.filters}>
-                {KINDS.map((k) => (
+                {/* ★★ b101 only the kinds this server has (ALL always; an older server: every key), in the fixed order */}
+                {KINDS.filter((k) => galleryKindShown(k.id, kinds)).map((k) => {
+                  const cnt = galleryKindCount(k.id, kinds);
+                  return (
                   <TouchableOpacity key={k.id || 'all'} onPress={() => { setKind(k.id); setPage(1); }}
-                                    style={[s.key, kind === k.id && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
+                                    accessibilityRole="button" accessibilityState={{ selected: kind === k.id }}
+                                    accessibilityLabel={cnt > 0 ? `${k.label}, ${galleryCount(cnt)} item${cnt === 1 ? '' : 's'}` : k.label}
+                                    style={[s.key, { flexDirection: 'row', alignItems: 'center' }, kind === k.id && { borderColor: pt.ink.selected, backgroundColor: pt.ink.selectedBg }]}>
                     {/* ★ V12: the decoder's category glyph before its name (a ship for AIS / DSC / NAVTEX…); ALL has none */}
                     <ModeLabel id={k.id} iconSize={12} color={kind === k.id ? pt.ink.selected : pt.ink.key}
                                style={[s.keyText, kind === k.id && { color: pt.ink.selected }]}>{k.label}</ModeLabel>
+                    {cnt > 0 && <Text style={[s.kindN, kind === k.id && { color: pt.ink.selected }]}>{` ${galleryCount(cnt)}`}</Text>}
                   </TouchableOpacity>
-                ))}
+                  );
+                })}
               </View>
               {!!radios && (
                 <View style={s.filters} accessibilityRole="toolbar" accessibilityLabel="Filter by radio">
@@ -1056,6 +1073,7 @@ function makeStyles(pt: PopupTokens) {
     pageLab: { color: pt.ink.textDim, fontSize: 12, marginLeft: 'auto', marginBottom: 6 },
     off: { opacity: 0.35 },
     mapKey: { alignSelf: 'center', marginLeft: 8, marginBottom: 0 },
+    kindN: { color: pt.ink.textDim, fontSize: 10, letterSpacing: 0.5 },   // ★★ b101 a kind key's count, small
     // ★★★ b101 the clean-up
     adminBar: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingTop: 6, paddingBottom: 4, marginBottom: 8 },
     danger: { borderColor: 'rgba(255,90,90,0.65)' },
