@@ -1948,6 +1948,20 @@ public:
     void slotTickForTest() { slotTick(true); }
     /** ★ Test seam: capture samples waiting for the worker (a test paces its feed by it rather than by sleeps). */
     size_t queuedForTest() { std::lock_guard<std::mutex> lk(qm_); return qSamples_; }
+    /** ★ b101 test seam: the fullest decoder audio queue (48 kHz frames) and every decoder's dropped audio — a test feeding
+     *  faster than real time paces on these, so a hole it measures is its own, never a decoder's queue overflowing. */
+    size_t hostsQueuedForTest() {
+        std::lock_guard<std::mutex> cl(chanMtx_);
+        size_t m = 0;
+        for (auto& c : chans_) { if (c->host) m = std::max(m, c->host->queued()); for (auto& sb : c->subs) if (sb->host) m = std::max(m, sb->host->queued()); }
+        return m;
+    }
+    uint64_t hostsDroppedForTest() {
+        std::lock_guard<std::mutex> cl(chanMtx_);
+        uint64_t d = 0;
+        for (auto& c : chans_) { if (c->host) d += c->host->droppedSamples(); for (auto& sb : c->subs) if (sb->host) d += sb->host->droppedSamples(); }
+        return d;
+    }
     int  decodersRunning() const { int n = 0; for (auto& c : chans_) if (c->decoding) ++n; return n; }
     uint64_t droppedSamples() const { return dropped_.load(); }
     /** ★ b98: IQ samples (at the radio's rate) bridged into picture VFOs since start (bridgePicture) — tests, the log. */
