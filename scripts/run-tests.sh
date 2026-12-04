@@ -1083,6 +1083,12 @@ if bash scripts/test-openrsp-names.sh; then pass=$((pass+1)); else fail=$((fail+
 if bash scripts/test-voice-clean-simd.sh; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ b101 the WEFAX receiver (decoders/radiofax.cpp): the SIMD build and the scalar build draw the same chart
 if bash scripts/test-wefax-simd.sh; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
+# ★★ b101 WEFAX SIMULCAST SCORER (tools/wefax-bench/simulcast_score.py — tools/wefax-bench/SIMULCAST.md): a copy of a chart
+#    received on another frequency aligned to the reference (shift, slant, offset, dropped / doubled lines) and scored;
+#    synthetic always, then 12-04's Northwood / Pinneberg sets from ~/VibeSDR-test-audio/wefax-simulcast-2026-12
+#    (exit 3 = NOT RUN without that folder). numpy + PIL only. ~10 s.
+python3 tools/wefax-bench/test_simulcast_score.py; rc=$?
+if [ $rc -eq 0 ]; then pass=$((pass+1)); elif [ $rc -eq 3 ]; then notrun=$((notrun+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ b101 SSTV v2 (decoders/sstv_rx.cpp): the SIMD build and the scalar build draw the same pictures
 if bash scripts/test-sstv-simd.sh; then pass=$((pass+1)); else fail=$((fail+1)); echo "!!!! SUITE FAILED (the one whose output is just above)"; fi
 # ★★ …what the admin page says about it, and which action its button sends (updateOffer.ts).
