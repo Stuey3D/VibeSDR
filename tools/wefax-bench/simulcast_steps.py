@@ -138,6 +138,8 @@ def cmd_run(a):
         if a.since and os.path.basename(s["ref"])[:8] < a.since:
             continue
         ref = next(c for c in s["copies"] if c["role"] == "ref")
+        if not os.path.exists(os.path.join(a.png, ref["f"])):
+            continue
         refimg = S.load_grey(os.path.join(a.png, ref["f"]))
         rcut = blank_cut_at(refimg.astype(np.uint8))
         tw.writerow([s["id"], s["station"], ref["khz"], "ref", refimg.shape[0], rcut, rcut, ""])
@@ -161,7 +163,7 @@ def cmd_run(a):
             else:
                 cref, below = -1, 0
             tw.writerow([s["id"], s["station"], c["khz"], "test", raw.shape[0], cut, cref, below])
-            for name, ratio, mr in VARIANTS:
+            for name, ratio, mr in [v for v in VARIANTS if not a.variants or v[0] in a.variants.split(",")]:
                 fixed, rep = repair_bad_lines(raw, ratio, mr)
                 if not rep.any():
                     rw.writerow([s["id"], s["station"], c["khz"], c["snr"], name, 0] + [""] * 8)
@@ -189,6 +191,7 @@ def main():
     r.add_argument("--png", required=True)
     r.add_argument("--out", required=True)
     r.add_argument("--since", default="")
+    r.add_argument("--variants", default="", help="comma list of variant names (default all): " + ",".join(v[0] for v in VARIANTS))
     a = ap.parse_args()
     cmd_run(a)
 
