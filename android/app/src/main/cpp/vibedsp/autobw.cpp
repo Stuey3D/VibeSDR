@@ -288,7 +288,7 @@ void AutoPassband::propose_(float lo, float hi, float tone) {
     const bool wider = lo < cLo - 1.0f || hi > cHi + 1.0f;
     const bool narrower = lo > cLo + 1.0f || hi < cHi - 1.0f;
     st_.toneHz = tone;
-    /* ★★★ b101 ABOVE THE LISTENER'S OWN TOP (opened in a broadcast band, setBase): widening there is CONFIRMED like a
+    /* ★★★ b101 ABOVE THE LISTENER'S OWN TOP (opened outside the amateur bands, setBase): widening there is CONFIRMED like a
      *  narrowing — four decisions running (2 s), going to the narrowest of them. At once, noise alone opened 2.7 → 4.5 kHz
      *  for 12 s (a chance correlation of two top bands over the first seconds' short statistics; test-auto-bw-open).
      *  Widening up to the listener's top stays at once. Never reached when not opened (the base IS the ceiling). */

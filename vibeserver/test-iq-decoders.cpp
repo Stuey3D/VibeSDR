@@ -173,6 +173,9 @@ struct Chan {
         // ★★★ b101-iq-decoders2 TIQ_AUTO=1: the listener's AUTO bandwidth on in the chain (it acts on the audio, A) — B, the
         //     tap, must come out bit for bit the same (NR, notch and squelch come after the pipeline: they never reach B)
         if (std::getenv("TIQ_AUTO")) rx.setAmAutoBandwidth(true);
+        // ★★★ b101 TIQ_OPEN=HZ: AUTO opened past the listener's top, as outside the amateur bands (setAutoPassbandOpen) —
+        //     the chain is then built for the wider width, so B (the tap) must still decode the same
+        if (const char* o = std::getenv("TIQ_OPEN")) rx.setAutoPassbandOpen(std::atof(o));
     }
     void finish() {
         if (sA || nA_) for (char ch : textA) if (ch > ' ' && ch != '[' && ch != ']' && ch != '_') ++charsA;

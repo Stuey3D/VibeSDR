@@ -214,15 +214,16 @@ inline bool inAmBroadcastBand(double hz, int region = defaultRegion()) {
     }
     return false;
 }
-/** ★★★ b101 (Stuart 12-04) MAY SSB AUTO OPEN PAST THE LISTENER'S TOP HERE? Only inside one of THIS table's broadcast
- *  bands below 30 MHz (inAmBroadcastBand — the bands the dial's strip colours as broadcast) and never where an amateur
- *  band overlaps one in this region (R2's 75 m / 40 m: 3.9–4.0 and 7.2–7.3 MHz are amateur there). Everywhere else —
- *  amateur, the aeronautical and maritime HF allocations, utility — AUTO stays capped at the listener's top exactly as
- *  before (Stuart: congested bands). ★ Not "unallocated" stretches: at HF there are none in the ITU table — the gaps
- *  between the broadcast bands are fixed / mobile / maritime / aeronautical (6200–6525 kHz, just above 49 m, is the
- *  maritime mobile band) — and this table does not list those, so "not in a listed band" cannot be read as "free". */
+/** ★★★ b101 (Stuart 12-04, revised ~12:00) MAY SSB AUTO OPEN PAST THE LISTENER'S TOP HERE? EVERYWHERE EXCEPT THE AMATEUR
+ *  BANDS. Stuart: the amateur bands get the congested wall of SSB (contest weekends) where a wider top only lets the
+ *  neighbour in; broadcast, maritime (6.2–6.4 MHz, where Europe's pirates sit), aeronautical (VOLMET opening to
+ *  3.5–3.8 kHz is accepted), utility and unallocated may open. Amateur = an "amateur" band of THIS table in this region
+ *  (so R2's 3.9–4.0 and 7.2–7.3 MHz are amateur there, R1's are broadcast), plus the LF / MF amateur bands the table
+ *  does not name (2200 m 135.7–137.8 kHz, 630 m 472–479 kHz — as the dial's band strip, src/constants/bandPlan.ts).
+ *  ★ 60 m is the table's 5258.5–5406.5 kHz: RAF VOLMET on 5450 opens. */
 inline bool ssbAutoMayOpen(double hz, int region = defaultRegion()) {
-    if (!inAmBroadcastBand(hz, region)) return false;
+    if (!(hz > 0)) return false;
+    if ((hz >= 135700.0 && hz <= 137800.0) || (hz >= 472000.0 && hz <= 479000.0)) return false;
     for (const auto& b : namedBands(region))
         if (hz >= b.lo && hz <= b.hi && std::strstr(b.label, "amateur")) return false;
     return true;

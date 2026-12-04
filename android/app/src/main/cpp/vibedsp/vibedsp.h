@@ -3278,14 +3278,14 @@ public:
      *  audio (Stuart 12-02: SSB AUTO cut a weak WEFAX chart's 2175–2275 Hz phasing to 2000 Hz → the chart started 11 lines
      *  late, its header gone). Applied at once if the cut now lies inside it. */
     void setKeep(float loHz, float hiHz);
-    /** ★★★ b101 (Stuart 12-04) SSB AUTO MAY OPEN PAST THE LISTENER'S TOP — in a broadcast band only (the server
+    /** ★★★ b101 (Stuart 12-04) SSB AUTO MAY OPEN PAST THE LISTENER'S TOP — anywhere but an amateur band (the server
      *  decides: RxPipeline::setAutoPassbandOpen). The pipeline then demodulates to a wider width (the measurement
      *  ceiling, configure/setUserHi) and this is the LISTENER'S top: where AUTO starts, where it falls back with nothing
      *  to fit to, and what it holds until the correlation rule shows the voice above it. 0 (or ≥ the ceiling) = none —
      *  every decision exactly as before. */
     void setBase(double hz);
     double base() const { return base_; }
-    /** ★★★ b101 the ceiling SSB AUTO may open to by itself where the server allows it (a broadcast band). */
+    /** ★★★ b101 the ceiling SSB AUTO may open to by itself where the server allows it (anywhere but an amateur band). */
     static constexpr double kOpenHz = 4500.0;
     /** Bench only: the b101 SSB fade hold (autobw.cpp fadeCheckSsb_). OFF BY DEFAULT and nothing in the app or server
      *  sets it — Stuart 12-04: SSB AUTO's behaviour is not to change (congested bands); measured on the 6190 kHz fade it
@@ -4021,7 +4021,7 @@ public:
         if (was != on && isSsbSide(mode_) && apbOpenHz_.load(std::memory_order_relaxed) > bwHz_) requestChainWidth_();
     }
     /** ★★★ b101 (Stuart 12-04) WHERE SSB AUTO MAY OPEN PAST THE LISTENER'S TOP BY ITSELF — the server says, when the dial
-     *  moves (vibebands::ssbAutoMayOpen: a broadcast band of its band plan, never amateur / aero / marine / utility): the
+     *  moves (vibebands::ssbAutoMayOpen: anywhere but an amateur band of its band plan — Stuart 12-04): the
      *  measurement ceiling in Hz (AutoPassband::kOpenHz), 0 = not here. While AUTO is on in USB/LSB and this is wider than
      *  the listener's width, the chain demodulates to it and AutoPassband keeps the listener's top until the voice's own
      *  correlation shows more. Anything else — AUTO off, another mode, 0, or a listener already as wide — is exactly the
@@ -4057,7 +4057,12 @@ public:
     void setAutoPassbandForce(float lo, float hi) { apbForceLo_.store(lo); apbForceHi_.store(hi); }
     /** ★★★ b101 While a decoder reads this pipeline's audio: SSB AUTO keeps 300–2700 Hz (AutoPassband::setKeep). Read at
      *  the next block. */
-    void setAutoPassbandKeep(bool on) { apbKeep_.store(on, std::memory_order_relaxed); }
+    void setAutoPassbandKeep(bool on) {
+        const bool was = apbKeep_.exchange(on, std::memory_order_relaxed);
+        // ★★★ b101 a decoder arriving / leaving takes the opened SSB chain back to / away from the listener's width
+        if (was != on && isSsbSide(mode_) && amAutoBw_.load(std::memory_order_relaxed)
+            && apbOpenHz_.load(std::memory_order_relaxed) > bwHz_) requestChainWidth_();
+    }
     bool amSyncActive() const { return isAmFamily(mode_); }
     /** Bench only: switch auto bandwidth's arms (1 noise, 2 interference, 4 MRC, 8 notch); default 0xE. */
     void setAmAutoArms(unsigned mask) { amArms_.store(mask, std::memory_order_relaxed); }
@@ -4210,6 +4215,11 @@ private:
     /** The width the SSB chain is built / retuned for: the listener's, or AUTO's open ceiling (setAutoPassbandOpen). */
     double ssbChainBw_() const {
         const double o = apbOpenHz_.load(std::memory_order_relaxed);
+        /* ★★★ NEVER WHILE A DECODER READS THIS LISTENER (its IQ tap or its audio: setDecoderTap / setAutoPassbandKeep). The
+         *  wider chain runs at another channel rate (NAVTEX 518, measured: 12 → 16 kS/s), so the tap a decoder reads would
+         *  no longer be bit for bit the one it reads with AUTO capped — 2450 → 2429 characters, FEC repaired 254 → 195,
+         *  the pipeline's CPU 0.12 → 0.23 %. Data modes keep exactly today's chain; opening is for listening. */
+        if (decTapHz_.load(std::memory_order_relaxed) > 0.0 || apbKeep_.load(std::memory_order_relaxed)) return bwHz_;
         return isSsbSide(mode_) && amAutoBw_.load(std::memory_order_relaxed) && o > bwHz_ ? clampBwHz(mode_, o) : bwHz_;
     }
     /** A change of that width: the selectivity retune if the chain was built to take it, else a rebuild (feed decides). */

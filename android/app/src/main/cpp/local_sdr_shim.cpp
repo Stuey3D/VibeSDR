@@ -24763,8 +24763,8 @@ std::atomic<long long> g_rspAgcReinitAt{0};
         std::string md; { std::lock_guard<std::recursive_mutex> lk(modeMtx); md = mode; }
         return sharedAutoBwFor(md);
     }
-    /** ★★★ b101 (Stuart 12-04) SSB AUTO's ceiling at a dial: AutoPassband::kOpenHz inside a broadcast band of the server's
-     *  band plan (vibebands::ssbAutoMayOpen), 0 everywhere else (capped at the listener's top, exactly as before). Set on
+    /** ★★★ b101 (Stuart 12-04) SSB AUTO's ceiling at a dial: AutoPassband::kOpenHz anywhere but an amateur band of the
+     *  server's band plan (vibebands::ssbAutoMayOpen), 0 in one (capped at the listener's top, exactly as before). Set on
      *  the pipeline when the dial moves (retune, clientRetune) and re-checked on the meta cadence (sendBwAutoAll) — a
      *  pipeline replaced on a mode change, a landing or a shared-dial adopt that moved the dial without retune(). */
     static double apbOpenFor(double dialHz) {
@@ -24792,7 +24792,7 @@ std::atomic<long long> g_rspAgcReinitAt{0};
                 const auto st = P->autoPassbandStatus();
                 cut = st.cut;
                 // ★ SSB: only the edge AUTO moved (the bottom at 0 Hz or the top at the listener's width is theirs: null)
-                // ★★★ b101 …or, opened in a broadcast band (setAutoPassbandOpen), the top AUTO took ABOVE the listener's
+                // ★★★ b101 …or, opened outside the amateur bands (setAutoPassbandOpen), the top AUTO took ABOVE the listener's
                 const bool open = P->autoPassbandOpenNow();
                 // ★ opened: judged against the top the DSP thread has APPLIED (st.baseHz) — a drag's new width reaches it a
                 //   block later, and judged against `bw` meanwhile the old top read as a cut (the readout flicked back)

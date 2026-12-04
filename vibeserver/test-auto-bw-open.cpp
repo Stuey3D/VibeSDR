@@ -1,18 +1,17 @@
-// ★★★ b101 SSB AUTO MAY OPEN PAST THE LISTENER'S TOP — BUT ONLY IN A BROADCAST BAND (Stuart 12-04: a wide-audio station
-//     on 6190 kHz; "SSB stops at 2.7 kHz in the amateur, air and marine bands"). vibe_bands.h ssbAutoMayOpen decides
+// ★★★ b101 SSB AUTO MAY OPEN PAST THE LISTENER'S TOP — EVERYWHERE BUT THE AMATEUR BANDS (Stuart 12-04: a wide-audio station
+//     on 6190 kHz; revised 12:00 — "SSB stops at 2.7 kHz in the amateur bands and opens up elsewhere"). ssbAutoMayOpen decides
 //     where (the server's band plan); RxPipeline::setAutoPassbandOpen widens the SSB chain while AUTO is on there, and
 //     AutoPassband::setBase keeps the listener's top until the voice's own correlation shows more.
 //
-//   • WHERE: broadcast bands open (49 m, 41 m in R1, 31 m, MW, LW, tropical); amateur (40 m, 60 m, 20 m, 80 m), the HF
-//     aeronautical and maritime allocations (VOLMET 5450/5505, HFDL 8977, maritime 6215/8291), utility (NAVTEX 518,
-//     DWD 7646), the gap just above 49 m (6200–6525 kHz is the maritime band) and anything ≥ 30 MHz stay capped; and
-//     region 2's 75 m / 40 m overlaps (3.95, 7.25 MHz) are amateur there, so capped.
+//   • WHERE: broadcast, maritime (6.2–6.4 MHz included), aeronautical (VOLMET, HFDL), utility (NAVTEX, DWD) and CB open;
+//     every amateur band stays capped — 160 m to 10 m, 60 m, 30/17/12 m, 2200 m and 630 m, 6 m / 2 m / 70 cm, and
+//     region 2's 80 m / 40 m stretches that are broadcast in region 1 (3.95, 7.25 MHz).
 //   • THE CEILING, through the REAL RxPipeline (USB, listener top 2.7 kHz, AUTO on, opened to 4.5 kHz): a WIDE voice
 //     (100–4200 Hz) gets its top (≥ 4 kHz most of the time); noise only never goes past the listener's 2.7 kHz (it did,
 //     for 12 s, before the 2 s confirmation above the listener's top — a chance correlation in the first seconds); until
 //     the evidence (the first 3 s) it sits at 2.7 kHz.
-//   • NOTHING CHANGES WHERE IT IS NOT OPEN: open = 0, open with AUTO OFF, open no wider than the listener, CW, LSB/USB
-//     capped — the audio bit for bit the pipeline without the call.
+//   • NOTHING CHANGES WHERE IT IS NOT OPEN: open = 0, open with AUTO OFF, open no wider than the listener, CW, a decoder
+//     reading this listener (its IQ tap or its audio — data modes keep today's chain) — bit for bit the capped pipeline.
 //   • The listener's own wider top wins (a drag to 5 kHz: the chain is theirs, 5 kHz).
 // ★ SILENT: every signal is generated and measured in memory, never played.
 #include "vibedsp/vibedsp.h"
@@ -75,7 +74,7 @@ static std::vector<cf32> iqOf(const std::vector<std::complex<double>>& z, double
 }
 struct Run { std::vector<float> y; std::vector<float> hi; };
 /** open < 0: never call setAutoPassbandOpen (the pipeline as it was). */
-static Run run(const std::vector<cf32>& iq, M mode, double bw, bool autoOn, double open) {
+static Run run(const std::vector<cf32>& iq, M mode, double bw, bool autoOn, double open, int dec = 0) {
     Run r;
     RxPipeline::Callbacks cb; cb.ctx = &r;
     cb.audio = [](void* c, const float* pcm, int frames, int ch, int) {
@@ -84,6 +83,8 @@ static Run run(const std::vector<cf32>& iq, M mode, double bw, bool autoOn, doub
     p.start(FS, 1024, 20.0, 48000, cb);
     p.setAmAutoBandwidth(autoOn);
     if (open >= 0) p.setAutoPassbandOpen(open);
+    if (dec == 1) p.setDecoderTap(3200.0, true);   // a data decoder on the IQ tap (HFDL / DSC / SITOR's width)
+    if (dec == 2) p.setAutoPassbandKeep(true);     // a decoder reading the listener's audio
     p.setTune(mode == M::SSB_LSB ? -FC : FC, mode, bw);
     const int blk = 480;
     for (size_t i = 0; i + blk <= iq.size(); i += blk) {
@@ -103,20 +104,22 @@ int main() {
         using vibebands::ssbAutoMayOpen;
         struct C { double hz; int region; bool open; const char* what; };
         const C cs[] = {
-            { 6190e3, 1, true,  "6190 kHz — 49 m broadcast (the pirate)" },  { 5900e3, 1, true, "5900 kHz — 49 m's bottom edge" },
-            { 6200e3, 1, true,  "6200 kHz — 49 m's top edge" },             { 6215e3, 1, false, "6215 kHz — maritime mobile (6200–6525), just above 49 m" },
-            { 6300e3, 1, false, "6300 kHz — the stretch above 49 m (maritime in the ITU table): capped" },
-            { 7300e3, 1, true,  "7300 kHz — 41 m broadcast (R1)" },          { 7250e3, 2, false, "7250 kHz in Region 2 — 40 m amateur there" },
-            { 3950e3, 1, true,  "3950 kHz — 75 m broadcast (R1)" },          { 3950e3, 2, false, "3950 kHz in Region 2 — 80 m amateur there" },
-            { 9500e3, 1, true,  "9500 kHz — 31 m broadcast" },               { 1215e3, 1, true, "1215 kHz — medium wave" },
-            { 198e3,  1, true,  "198 kHz — long wave" },                    { 4800e3, 1, true, "4800 kHz — 60 m tropical broadcast" },
-            { 7100e3, 1, false, "7100 kHz — 40 m amateur" },                { 14200e3, 1, false, "14200 kHz — 20 m amateur" },
-            { 5398.5e3, 1, false, "5398.5 kHz — 60 m amateur" },            { 3700e3, 1, false, "3700 kHz — 80 m amateur" },
-            { 5450e3, 1, false, "5450 kHz — RAF VOLMET (aeronautical)" },  { 5505e3, 1, false, "5505 kHz — Shannon VOLMET (aeronautical)" },
-            { 8977e3, 1, false, "8977 kHz — HFDL (aeronautical)" },          { 8291e3, 1, false, "8291 kHz — maritime HF voice" },
-            { 518e3,  1, false, "518 kHz — NAVTEX (utility)" },              { 7646e3, 1, false, "7646 kHz — DWD RTTY (utility)" },
-            { 27155e3, 1, false, "27155 kHz — CB" },                         { 50e6, 1, false, "50 MHz — 6 m (and nothing ≥ 30 MHz opens)" },
-            { 100e6, 1, false, "100 MHz — FM broadcast, but ≥ 30 MHz: never" },
+            { 6190e3, 1, true,  "6190 kHz — 49 m broadcast (the pirate)" },  { 6300e3, 1, true, "6300 kHz — maritime, where Europe's pirates sit" },
+            { 6215e3, 1, true,  "6215 kHz — maritime mobile" },             { 8291e3, 1, true, "8291 kHz — maritime HF voice" },
+            { 5450e3, 1, true,  "5450 kHz — RAF VOLMET (aero), above 60 m's 5406.5" }, { 5505e3, 1, true, "5505 kHz — Shannon VOLMET (aero)" },
+            { 8977e3, 1, true,  "8977 kHz — HFDL (aero)" },                 { 518e3,  1, true, "518 kHz — NAVTEX (utility)" },
+            { 7646e3, 1, true,  "7646 kHz — DWD RTTY (utility)" },           { 9500e3, 1, true, "9500 kHz — 31 m broadcast" },
+            { 7300e3, 1, true,  "7300 kHz — 41 m broadcast (R1)" },          { 3950e3, 1, true, "3950 kHz — 75 m broadcast (R1)" },
+            { 1215e3, 1, true,  "1215 kHz — medium wave" },                 { 27155e3, 1, true, "27155 kHz — CB (not amateur)" },
+            { 7100e3, 1, false, "7100 kHz — 40 m amateur" },                { 7000e3, 1, false, "7000 kHz — 40 m's bottom edge" },
+            { 7200e3, 1, false, "7200 kHz — 40 m's top edge (R1)" },        { 7250e3, 2, false, "7250 kHz in Region 2 — 40 m amateur there" },
+            { 3950e3, 2, false, "3950 kHz in Region 2 — 80 m amateur there" }, { 3700e3, 1, false, "3700 kHz — 80 m amateur" },
+            { 1850e3, 1, false, "1850 kHz — 160 m amateur" },               { 5398.5e3, 1, false, "5398.5 kHz — 60 m amateur" },
+            { 10120e3, 1, false, "10120 kHz — 30 m amateur" },             { 14200e3, 1, false, "14200 kHz — 20 m amateur" },
+            { 18100e3, 1, false, "18100 kHz — 17 m" },  { 21200e3, 1, false, "21200 kHz — 15 m" }, { 24940e3, 1, false, "24940 kHz — 12 m" },
+            { 28500e3, 1, false, "28500 kHz — 10 m amateur" },             { 136e3, 1, false, "136 kHz — 2200 m amateur" },
+            { 475e3,  1, false, "475 kHz — 630 m amateur" },                { 50.2e6, 1, false, "50.2 MHz — 6 m amateur" },
+            { 144.3e6, 1, false, "144.3 MHz — 2 m amateur" },              { 432.2e6, 1, false, "432.2 MHz — 70 cm amateur" },
         };
         bool all = true;
         for (const auto& c : cs) {
@@ -124,7 +127,7 @@ int main() {
             if (got != c.open) { all = false; std::printf("      wrong: %s → %s\n", c.what, got ? "open" : "capped"); }
         }
         std::printf("   %zu frequencies checked\n", sizeof cs / sizeof cs[0]);
-        ok(all, "broadcast bands open; amateur, aero, marine, utility, CB, the gap above 49 m and ≥ 30 MHz capped; R2's overlaps capped");
+        ok(all, "everywhere opens (broadcast, maritime, aero, utility, CB) except the amateur bands — R2's overlaps, 2200 m and 630 m included");
     }
 
     std::printf("── the ceiling through the real pipeline: USB, listener top 2.7 kHz, AUTO on, opened to 4.5 kHz ──\n");
@@ -168,6 +171,12 @@ int main() {
         const Run offOpen = run(iq, M::SSB_USB, 2700, false, 4500);
         ok(offOpen.y.size() == offRef.y.size() && std::memcmp(offOpen.y.data(), offRef.y.data(), offRef.y.size() * sizeof(float)) == 0,
            "AUTO off in a broadcast band: bit for bit (the chain is the listener's)");
+        const Run tapRef = run(iq, M::SSB_USB, 2700, true, 0, 1), tapOpen = run(iq, M::SSB_USB, 2700, true, 4500, 1);
+        ok(tapOpen.y.size() == tapRef.y.size() && std::memcmp(tapOpen.y.data(), tapRef.y.data(), tapRef.y.size() * sizeof(float)) == 0,
+           "a decoder on the IQ tap: never opened — the chain (and so the tap) bit for bit the capped one");
+        const Run keepRef = run(iq, M::SSB_USB, 2700, true, 0, 2), keepOpen = run(iq, M::SSB_USB, 2700, true, 4500, 2);
+        ok(keepOpen.y.size() == keepRef.y.size() && std::memcmp(keepOpen.y.data(), keepRef.y.data(), keepRef.y.size() * sizeof(float)) == 0,
+           "a decoder reading the listener's audio (keep): never opened — bit for bit");
         const Run cwRef = run(iq, M::CW, 1200, true, -1), cwOpen = run(iq, M::CW, 1200, true, 4500);
         ok(cwOpen.y.size() == cwRef.y.size() && std::memcmp(cwOpen.y.data(), cwRef.y.data(), cwRef.y.size() * sizeof(float)) == 0,
            "CW: never opened (bit for bit)");

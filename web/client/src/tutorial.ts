@@ -110,7 +110,7 @@ const STEPS: Step[] = [
         + 'lock with an SSB-style filter), AM-ST (AM Stereo, C-QUAM compatible) and DSB (locks to the sidebands themselves, for '
         + 'when the carrier fades out or is missing). Where the server offers it for the mode you '
         + 'are in, AUTO sits above SYNC between the bandwidth sliders: the receiver sets the width itself (SSB to the voice '
-        + 'being sent \u2014 stopping at your top edge in the amateur, air and marine bands, opening up elsewhere \u2014 CW round '
+        + 'being sent \u2014 stopping at your top edge in the amateur bands, opening up elsewhere \u2014 CW round '
         + 'the keyed tone, AM away from a neighbour, FM narrower for a weak station) and the sliders show what it chose. Move a '
         + 'slider and AUTO switches off \u2014 except the upper edge in SSB, which raises AUTO\u2019s limit and leaves it on. '
         + 'Where this server has them, two digital voice modes join them, each silent until it decodes and '
